@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import { districtsOfFiles, readExpresswayFiles } from "../scripts/expresswayFiles";
 import { chunkAt, type DeckRoute } from "../scripts/qa/deckRoutes";
 import { districtRoutes, PIECE_M } from "../scripts/qa/districtRoutes";
-import { bundlesOf, OPEN_S, REOPEN_EVERY, routeWallSeconds } from "../scripts/qa/routeBundles";
+import {
+  cutLikeDriveDeck,
+  OPEN_S,
+  packRoutes,
+  routeWallSeconds,
+  routeWorstSeconds,
+} from "../scripts/qa/routeBundles";
 import { routeCoverage } from "../scripts/qa/routeCoverage";
 import type { XwChunk, XwEnd, XwRunSummary } from "../src/expressway/format";
 import { STATION_STRIDE } from "../src/expressway/format";
@@ -194,36 +200,71 @@ describe("districtRoutes on a small network", () => {
 });
 
 describe("bundles", () => {
-  const r = (id: string, seconds: number): DeckRoute =>
-    ({
-      id,
-      kind: "cruise",
-      from: { run: "A", s: 0 },
-      prefer: ["A"],
-      to: { run: "A", s: 1 },
-      kmh: 60,
-      seconds,
-      was: "",
-    }) as DeckRoute;
+  const r = (id: string, seconds: number, kind: "cruise" | "auto" = "cruise"): DeckRoute =>
+    (kind === "auto"
+      ? { id, kind, start: "35.6,139.7", entrance: "E", to: { lat: 35.6, lon: 139.7 }, seconds, was: "" }
+      : {
+          id,
+          kind,
+          from: { run: "A", s: 0 },
+          prefer: ["A"],
+          to: { run: "A", s: 1 },
+          kmh: 60,
+          seconds,
+          was: "",
+        }) as DeckRoute;
+  const budget = 20 * 60;
 
-  it("keeps each bundle within its budget, opening a page at its start and every REOPEN_EVERY routes", () => {
-    const routes = Array.from({ length: 25 }, (_, i) => r(`r${i}`, 60 + 1.5 * 100));
-    const bundles = bundlesOf(routes, 25 * 60);
+  it("cuts as drive-deck.ts does: a route starts only while the time so far and its worst case fit", () => {
+    const routes = [r("a", 600), r("b", 600), r("auto", 240, "auto"), r("c", 240), r("d", 240)];
+    const bundles = cutLikeDriveDeck(routes, budget);
     expect(bundles.flatMap((b) => b.ids)).toEqual(routes.map((x) => x.id));
-    for (const b of bundles) expect(b.seconds).toBeLessThanOrEqual(25 * 60);
-    const per = routeWallSeconds(routes[0]);
-    const firstTen = OPEN_S + REOPEN_EVERY * per;
-    expect(bundles[0].ids.length).toBeGreaterThanOrEqual(REOPEN_EVERY);
-    expect(bundles[0].seconds).toBeGreaterThanOrEqual(Math.round(firstTen));
+    const byId = new Map(routes.map((x) => [x.id, x]));
+    for (let k = 0; k < bundles.length; k++) {
+      let spent = OPEN_S;
+      for (const [n, id] of bundles[k].ids.entries()) {
+        const x = byId.get(id)!;
+        if (n > 0) expect(spent + routeWorstSeconds(x), `${id} fits`).toBeLessThanOrEqual(budget);
+        spent += routeWallSeconds(x);
+      }
+      const next = bundles[k + 1]?.ids[0];
+      if (next) expect(spent + routeWorstSeconds(byId.get(next)!), `${next} cut`).toBeGreaterThan(budget);
+    }
+    expect(bundles.length).toBeGreaterThan(1);
   });
 
-  it("flags a route longer than the budget as a bundle of its own", () => {
-    const bundles = bundlesOf([r("short", 120), r("long", 60 + 1.5 * 3000), r("after", 120)], 25 * 60);
+  it("flags a bundle whose first route alone is worse than the budget", () => {
+    const bundles = cutLikeDriveDeck([r("short", 120), r("long", 60 + 1.5 * 3000), r("after", 120)], budget);
     expect(bundles.map((b) => [b.ids, b.over])).toEqual([
       [["short"], false],
       [["long"], true],
       [["after"], false],
     ]);
+  });
+
+  it("packs the long routes first and fills with the short ones: no more bundles, the same routes, twice the same", () => {
+    const routes = [
+      r("c1", 120),
+      r("auto1", 240, "auto"),
+      r("c2", 120),
+      r("main", 700),
+      r("c3", 120),
+      r("auto2", 240, "auto"),
+      r("c4", 120),
+    ];
+    const packed = packRoutes(routes, budget);
+    expect(packed.map((x) => x.id).toSorted()).toEqual(routes.map((x) => x.id).toSorted());
+    expect(cutLikeDriveDeck(packed, budget).length).toBeLessThanOrEqual(
+      cutLikeDriveDeck(routes, budget).length,
+    );
+    expect(packed.map((x) => x.id)).toEqual(packRoutes(routes, budget).map((x) => x.id));
+    // A bundle starts with its worst route.
+    const first = cutLikeDriveDeck(packed, budget).map((b) => b.ids[0]);
+    const worstOf = (id: string) => routeWorstSeconds(routes.find((x) => x.id === id)!);
+    for (const b of cutLikeDriveDeck(packed, budget))
+      for (const id of b.ids) expect(worstOf(id)).toBeLessThanOrEqual(worstOf(b.ids[0]));
+    expect(first.length).toBeGreaterThan(0);
+    expect(OPEN_S).toBe(35);
   });
 });
 

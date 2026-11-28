@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { districtsOfFiles, readExpresswayFiles } from "../expresswayFiles.ts";
 import { districtRoutes } from "./districtRoutes.ts";
-import { estimateRound } from "./routeBundles.ts";
+import { BUDGET_MIN, estimateRound, packRoutes } from "./routeBundles.ts";
 
 const [dirArg, district, labelArg] = process.argv.slice(2);
 const isUsage = dirArg === undefined || district === undefined;
@@ -16,7 +16,9 @@ if (isUsage) throw new Error("usage: make-district-routes.ts <dir> <district> [l
 const dir = resolve(dirArg);
 const label = labelArg ?? `${basename(dir)}-${district}`;
 const files = readExpresswayFiles(dir);
-const table = districtRoutes(files, districtsOfFiles(files), district);
+const generated = districtRoutes(files, districtsOfFiles(files), district);
+// Ordered to cut into few bundles of BUDGET_MIN (routeBundles.ts packRoutes): the table drive-deck.ts drives in order.
+const table = { ...generated, routes: packRoutes(generated.routes, BUDGET_MIN * 60) };
 const estimate = estimateRound(table.routes);
 const out = join(import.meta.dirname, "..", "..", ".qa", "district-routes", `${label}.json`);
 mkdirSync(join(out, ".."), { recursive: true });
