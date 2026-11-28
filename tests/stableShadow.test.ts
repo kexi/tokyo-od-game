@@ -171,4 +171,39 @@ describe("stable shadow overrides", () => {
     expect(light.shadow.shadowNode).toBeInstanceOf(StableShadowNode);
     light.shadow.shadowNode?.dispose();
   });
+
+  it("gives a fresh copy after the shadow's reset, never one it disposed, and counts the copies alive", async () => {
+    const { node, render } = fixture();
+    const source = new MeshBasicMaterial();
+    const first = render(source);
+    expect(node.copyCount()).toBe(1);
+    const disposed = vi.fn();
+    first.addEventListener("dispose", disposed);
+    node.disposeShadowMaterial();
+    expect(disposed).toHaveBeenCalledOnce();
+    expect(node.copyCount()).toBe(0);
+    const second = render(source);
+    expect(second).not.toBe(first);
+    expect(node.copyCount()).toBe(1);
+    // The old generation's dispose listener does nothing to the new copy.
+    const secondDisposed = vi.fn();
+    second.addEventListener("dispose", secondDisposed);
+    source.dispose();
+    await Promise.resolve();
+    expect(secondDisposed).toHaveBeenCalledOnce();
+    expect(node.copyCount()).toBe(0);
+  });
+
+  it("lets go of a copy once, whether its source was disposed or collected", () => {
+    const { node, render } = fixture();
+    const copy = render(new MeshBasicMaterial());
+    const disposed = vi.fn();
+    copy.addEventListener("dispose", disposed);
+    // What the FinalizationRegistry calls when the source is collected (no GC can be forced here).
+    const release = (node as unknown as { release: (c: NodeMaterial) => void }).release.bind(node);
+    release(copy);
+    release(copy);
+    expect(disposed).toHaveBeenCalledOnce();
+    expect(node.copyCount()).toBe(0);
+  });
 });

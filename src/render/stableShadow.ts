@@ -6,11 +6,29 @@ type ShadowDraw = ReturnType<ShadowNode["getShadowRenderObjectFunction"]>;
 type ShadowEntry = {
   material: NodeMaterial;
   version: number;
-  dispose: () => void;
 };
 
+/**
+ * A directional light's shadow node that draws each caster with a shadow material of its own source
+ * material (a copy of three's shadow material), instead of three's one shared override whose
+ * alphaTest and side every draw rewrites (so its version, and getMaterialCacheKey, changed on every
+ * draw). How the copies live and go:
+ * - by source in a WeakMap, so a source nothing else holds (a retired car's cloned lamp material:
+ *   retireObject does not dispose materials) can be collected; a FinalizationRegistry then lets go
+ *   of its copy, and `copies` (the copies alive, which disposeShadowMaterial must reach) drops it;
+ * - when the source is disposed, its copy is disposed after the event (a microtask);
+ * - disposeShadowMaterial (the shadow's reset) disposes every copy and starts a new generation, so
+ *   a later dispose event of an old source does nothing.
+ * Why not a Map (as first written): it held every source material ever drawn, and its copy, for
+ * the session (the review of #147). Why not have each owner dispose its materials (vehicles, people,
+ * police, phones): the cache should not decide the lifetime of materials it does not own, and one
+ * owner missed would leak again.
+ */
 export class StableShadowNode extends ShadowNode {
-  private readonly materials = new Map<Material, ShadowEntry>();
+  private materials = new WeakMap<Material, ShadowEntry>();
+  private readonly copies = new Set<NodeMaterial>();
+  private generation = 0;
+  private readonly collected = new FinalizationRegistry<NodeMaterial>((copy) => this.release(copy));
   private readonly draws = new WeakMap<ShadowDraw, ShadowDraw>();
 
   constructor(private readonly sourceLight: DirectionalLight) {
@@ -45,13 +63,24 @@ export class StableShadowNode extends ShadowNode {
     return stableDraw;
   }
 
+  /** How many per-source copies are alive (QA: on a long drive with traffic it must level off). */
+  copyCount(): number {
+    return this.copies.size;
+  }
+
   override disposeShadowMaterial(): void {
-    for (const [source, entry] of this.materials) {
-      source.removeEventListener("dispose", entry.dispose);
-      entry.material.dispose();
-    }
-    this.materials.clear();
+    this.generation++;
+    for (const copy of this.copies) copy.dispose();
+    this.copies.clear();
+    this.materials = new WeakMap();
     super.disposeShadowMaterial();
+  }
+
+  /** Let go of a copy whose source was disposed or collected; a copy already let go of is left alone. */
+  private release(copy: NodeMaterial): void {
+    const isHeld = this.copies.delete(copy);
+    if (!isHeld) return;
+    copy.dispose();
   }
 
   private materialFor(source: Material): NodeMaterial {
@@ -70,14 +99,21 @@ export class StableShadowNode extends ShadowNode {
     // Per-source overrides keep Three's shadow nodes, side and displacement handling intact.
     const material = super.getShadowMaterial().clone();
     (material as NodeMaterial & { isShadowPassMaterial: boolean }).isShadowPassMaterial = true;
+    const generation = this.generation;
+    const entry: ShadowEntry = { material, version: source.version };
     const dispose = () => {
       source.removeEventListener("dispose", dispose);
+      const isCurrent = generation === this.generation;
+      if (!isCurrent) return;
       this.materials.delete(source);
+      this.collected.unregister(entry);
       // Three also releases render objects on source disposal. Disposing the override during
       // that event would invoke the same release twice from its copied listener list.
-      queueMicrotask(() => material.dispose());
+      queueMicrotask(() => this.release(material));
     };
-    this.materials.set(source, { material, version: source.version, dispose });
+    this.materials.set(source, entry);
+    this.copies.add(material);
+    this.collected.register(source, material, entry);
     source.addEventListener("dispose", dispose);
     return material;
   }

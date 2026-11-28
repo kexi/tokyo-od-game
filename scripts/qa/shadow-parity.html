@@ -134,6 +134,8 @@
         for (const forceWebGL of [false, true]) {
           const baseline = await capture(false, forceWebGL);
           const stable = await capture(true, forceWebGL);
+          // The new code twice: a difference between two of its own runs is not the change's.
+          const stableAgain = await capture(true, forceWebGL);
           const fresh = await capture(false, forceWebGL, true);
           // Old and new after the same steps, and the old code against itself (the same steps from
           // a moved start): a difference the old code also shows is the renderer's own, not this
@@ -147,6 +149,7 @@
             oldVsNew: diff(baseline.frames[2], stable.frames[2]),
             oldVsOld: diff(baseline.frames[2], fresh.frames[2]),
           };
+          const newVsNew = stable.frames.map((frame, i) => diff(frame, stableAgain.frames[i]));
           const shadowEffect = diff(baseline.frames[2], baseline.withoutShadows);
           const mutationEffect = diff(baseline.frames[0], baseline.frames[1]);
           const matches = differences.every((row) => row.changed === 0);
@@ -157,6 +160,7 @@
             isValid,
             differences,
             afterSwap,
+            newVsNew,
             shadowEffect,
             mutationEffect,
             nativeRefreshDifference: diff(baseline.frames[1], fresh.frames[0]),

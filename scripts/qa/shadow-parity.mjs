@@ -17,6 +17,7 @@ import { launch } from "./browser.mjs";
 const base = process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/";
 const port = Number(process.env.QA_PORT ?? 9368);
 const isLive = process.env.QA_LIVE === "1";
+const isCount = process.env.QA_COUNT === "1";
 
 // The served tree's build label (GET <base>__log/build): the fixture page logs no session, so this
 // is the report's only record of which tree served it.
@@ -157,4 +158,81 @@ async function live() {
   }
 }
 
-await (isLive ? live() : fixture());
+/**
+ * QA_COUNT=1: whether the per-source shadow copies level off on a long drive with traffic (the
+ * review of #147: a Map held every source ever drawn, such as a retired car's cloned lamp material).
+ * At night in the rain from 東京駅, the car warps between 東京駅 and 900 m north every 30 s for
+ * QA_MINUTES (10 by default), so the town and its traffic come and go; every minute, after a forced
+ * GC (and a second for the FinalizationRegistry to run), the node's copyCount and the heap are read.
+ */
+async function count() {
+  const minutes = Number(process.env.QA_MINUTES ?? 10);
+  const out = join(".qa/perf", new Date().toISOString().replace(/[:.]/g, "-") + "-shadow-copies");
+  mkdirSync(out, { recursive: true });
+  const url = new URL(base);
+  for (const [key, value] of Object.entries({
+    seed: "20261006",
+    start: "35.681236,139.767125",
+    time: "night",
+    weather: "rain",
+  }))
+    url.searchParams.set(key, value);
+  const report = {
+    url: url.href,
+    minutes,
+    served: { atStart: await servedBuild(), atEnd: null },
+    samples: [],
+  };
+  const save = () => writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
+  const browser = await launch(url.href, { port });
+  try {
+    let ready = false;
+    for (let i = 0; i < 120 && !ready; i++) {
+      ready = await browser.evaluate("window.__game?.getState() === 'ready'").catch(() => false);
+      if (!ready) await browser.sleep(1000);
+    }
+    if (!ready) throw new Error("game did not become ready");
+    await browser.evaluate("__game.start()");
+    await browser.sleep(30000);
+    const points = [
+      { lat: 35.6812, lon: 139.7671 },
+      { lat: 35.6893, lon: 139.7671 },
+    ];
+    const read = async (minute) => {
+      await browser.send("HeapProfiler.collectGarbage");
+      await browser.sleep(1000);
+      await browser.send("HeapProfiler.collectGarbage");
+      const heap = (await browser.send("Runtime.getHeapUsage")).result;
+      const copies = await browser.evaluate(
+        "(() => { const n = __game.env.sun.shadow.shadowNode; return typeof n.copyCount === 'function' ? n.copyCount() : n.materials.size; })()",
+      );
+      const cars = await browser.evaluate("__game.traffic?.cars?.length ?? null").catch(() => null);
+      const sample = { minute, copies, cars, heapMB: Math.round(Number(heap.usedSize) / 1e6) };
+      report.samples.push(sample);
+      save();
+      process.stdout.write(JSON.stringify(sample) + "\n");
+    };
+    await read(0);
+    for (let minute = 1; minute <= minutes; minute++) {
+      for (const p of [points[minute % 2], points[(minute + 1) % 2]]) {
+        await browser.evaluate(
+          `__game.debug.roads.warp({ name: "QA copies", kind: "QA", lat: ${p.lat}, lon: ${p.lon} })`,
+        );
+        await browser.sleep(30000);
+      }
+      await read(minute);
+    }
+    report.errors = await browser.evaluate(
+      "__game.debug.logs.query({event:/uncaught_error|log_schema_invalid/})",
+    );
+    report.served.atEnd = await servedBuild();
+    save();
+    const hasErrors = report.errors.length > 0;
+    if (hasErrors) throw new Error(`runtime errors: ${join(out, "report.json")}`);
+    process.stdout.write(JSON.stringify({ report: join(out, "report.json") }) + "\n");
+  } finally {
+    await browser.close();
+  }
+}
+
+await (isCount ? count() : isLive ? live() : fixture());
