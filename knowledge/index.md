@@ -4,6 +4,8 @@ okf_version: "0.2"
 
 # ナレッジ索引
 
+- [影の材質を元の材質ごとに持ち、three の共有の上書きを毎描画切り替えない（性能 PR #5 の作り直し）](shadow-cache-performance.md) - main と枝を交互に 4 往復した帰属で、1 回のワープの getMaterialCacheKey が新地域 804〜895 → 7〜15 ms（8 組とも同じ向き）、夜雨の通常プレイで 1 フレーム 3.5〜3.9 → 0 ms、メモリは前後同じ、画素は 2 本目で一致（1 本目の WebGPU の 1 組の差は繰り返さず）
+
 - [地形の水域マスクのシェーダーをチャンクの間で共有する（性能 PR #11 の作り直し）](terrain-mask-performance.md) - チャンクごとの TextureNode をやめ、materialReference で同じ式を共有。main で 8 チャンクのシェーダーの作成 8 → 1 回、WebGPU・WebGL2 の昼夜で 20 画像が旧処理と一致
 
 - [車内の連続描画で、シーンの行列更新を 1 回にする（性能 PR #7 の作り直し）](scene-matrix-performance.md) - 車内視点の 1 フレームで約 4.7 回だった updateMatrixWorld を 1 回に。main で行列の CPU 1.40〜1.46 → 0.38〜0.40 ms（−73 %、8 組とも同じ向き）、WebGPU・WebGL2 の昼夜で画素と行列が旧処理と一致
