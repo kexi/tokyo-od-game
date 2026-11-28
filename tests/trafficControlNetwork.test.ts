@@ -48,7 +48,10 @@ describe("signal matching at the edge of the road graph (TrafficControl.buildSig
     [24.999, 0, 4],
     [25, 0, 0],
     [-25, 0, 0],
+    // The bounds' low side too (west and south of the only junction): just inside still snaps.
+    [-24.999, 0, 4],
     [0, 24.999, 4],
+    [0, -24.999, 4],
     [0, -25, 0],
     [24, 24, 0],
     [5000, 0, 0],
