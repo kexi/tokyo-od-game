@@ -6,7 +6,9 @@
     <script type="module">
       import * as T from "three/webgpu";
       import { positionLocal, vec3 } from "three/tsl";
-      import { useStableShadows } from "../../src/render/stableShadow";
+      import { StableShadowNode, useStableShadows } from "../../src/render/stableShadow";
+      // ?order=1: the order run (window.__shadowOrder) instead of the parity.
+      const isOrderRun = new URLSearchParams(location.search).has("order");
 
       const width = 256;
       const diff = (a, b) => {
@@ -21,7 +23,7 @@
         return { changed, max };
       };
 
-      async function capture(stable, forceWebGL, initiallyMoved = false) {
+      async function capture(stable, forceWebGL, initiallyMoved = false, afterSwap = 1) {
         const renderer = new T.WebGPURenderer({ forceWebGL, antialias: false });
         await renderer.init();
         const isExpectedBackend = forceWebGL
@@ -107,6 +109,8 @@
         old.dispose();
         await Promise.resolve();
         frames.push(await read());
+        // More frames after the swap (the order run): which frame a difference lasts to.
+        for (let k = 1; k < afterSwap; k++) frames.push(await read());
         sun.castShadow = false;
         const withoutShadows = await read();
         const snapshot = document.createElement("canvas");
@@ -129,45 +133,88 @@
         return { frames, withoutShadows };
       }
 
-      window.__shadowParity = (async () => {
-        const rows = [];
-        for (const forceWebGL of [false, true]) {
-          const baseline = await capture(false, forceWebGL);
-          const stable = await capture(true, forceWebGL);
-          // The new code twice: a difference between two of its own runs is not the change's.
-          const stableAgain = await capture(true, forceWebGL);
-          const fresh = await capture(false, forceWebGL, true);
-          // Old and new after the same steps, and the old code against itself (the same steps from
-          // a moved start): a difference the old code also shows is the renderer's own, not this
-          // change's (WebGPU's moved shadows, opaque-facade-shadow-performance.md).
-          const differences = [
-            diff(baseline.frames[0], stable.frames[0]),
-            diff(fresh.frames[0], stable.frames[1]),
-            diff(fresh.frames[2], stable.frames[2]),
-          ];
-          const afterSwap = {
-            oldVsNew: diff(baseline.frames[2], stable.frames[2]),
-            oldVsOld: diff(baseline.frames[2], fresh.frames[2]),
-          };
-          const newVsNew = stable.frames.map((frame, i) => diff(frame, stableAgain.frames[i]));
-          const shadowEffect = diff(baseline.frames[2], baseline.withoutShadows);
-          const mutationEffect = diff(baseline.frames[0], baseline.frames[1]);
-          const matches = differences.every((row) => row.changed === 0);
-          const isExercised = shadowEffect.changed > 100 && mutationEffect.changed > 100;
-          const isValid = matches && isExercised;
-          rows.push({
-            backend: forceWebGL ? "webgl2" : "webgpu",
-            isValid,
-            differences,
-            afterSwap,
-            newVsNew,
-            shadowEffect,
-            mutationEffect,
-            nativeRefreshDifference: diff(baseline.frames[1], fresh.frames[0]),
-          });
-        }
-        return rows;
-      })();
+      /**
+       * The order run: the old (O) and the new (N) drawn three times each in the orders given, and K,
+       * the new with StableShadowNode.release patched to drop the copy without disposing it (does the
+       * deferred dispose of the replaced source's copy move the first shadow after the swap?). Each
+       * capture's frames after the swap are compared with the first O's.
+       */
+      window.__shadowOrder = isOrderRun
+        ? (async () => {
+            const release = StableShadowNode.prototype.release;
+            const keep = function (copy) {
+              this.copies.delete(copy);
+            };
+            const rows = [];
+            for (const forceWebGL of [false, true]) {
+              for (const order of ["NONONO", "OOONNN", "KOKOKO"]) {
+                const runs = [];
+                for (const kind of order) {
+                  StableShadowNode.prototype.release = kind === "K" ? keep : release;
+                  try {
+                    runs.push({ kind, ...(await capture(kind !== "O", forceWebGL, false, 3)) });
+                  } finally {
+                    StableShadowNode.prototype.release = release;
+                  }
+                }
+                const reference = runs.find((r) => r.kind === "O");
+                rows.push({
+                  backend: forceWebGL ? "webgl2" : "webgpu",
+                  order,
+                  runs: runs.map((r, i) => ({
+                    at: i,
+                    kind: r.kind,
+                    // frames: 0 first, 1 after the move, 2.. after the swap (2 = the first after it)
+                    vsFirstOld: r.frames.map((f, j) => diff(f, reference.frames[j])),
+                  })),
+                });
+              }
+            }
+            return rows;
+          })()
+        : null;
+
+      window.__shadowParity = isOrderRun
+        ? null
+        : (async () => {
+            const rows = [];
+            for (const forceWebGL of [false, true]) {
+              const baseline = await capture(false, forceWebGL);
+              const stable = await capture(true, forceWebGL);
+              // The new code twice: a difference between two of its own runs is not the change's.
+              const stableAgain = await capture(true, forceWebGL);
+              const fresh = await capture(false, forceWebGL, true);
+              // Old and new after the same steps, and the old code against itself (the same steps from
+              // a moved start): a difference the old code also shows is the renderer's own, not this
+              // change's (WebGPU's moved shadows, opaque-facade-shadow-performance.md).
+              const differences = [
+                diff(baseline.frames[0], stable.frames[0]),
+                diff(fresh.frames[0], stable.frames[1]),
+                diff(fresh.frames[2], stable.frames[2]),
+              ];
+              const afterSwap = {
+                oldVsNew: diff(baseline.frames[2], stable.frames[2]),
+                oldVsOld: diff(baseline.frames[2], fresh.frames[2]),
+              };
+              const newVsNew = stable.frames.map((frame, i) => diff(frame, stableAgain.frames[i]));
+              const shadowEffect = diff(baseline.frames[2], baseline.withoutShadows);
+              const mutationEffect = diff(baseline.frames[0], baseline.frames[1]);
+              const matches = differences.every((row) => row.changed === 0);
+              const isExercised = shadowEffect.changed > 100 && mutationEffect.changed > 100;
+              const isValid = matches && isExercised;
+              rows.push({
+                backend: forceWebGL ? "webgl2" : "webgpu",
+                isValid,
+                differences,
+                afterSwap,
+                newVsNew,
+                shadowEffect,
+                mutationEffect,
+                nativeRefreshDifference: diff(baseline.frames[1], fresh.frames[0]),
+              });
+            }
+            return rows;
+          })();
     </script>
   </body>
 </html>

@@ -18,6 +18,7 @@ const base = process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/";
 const port = Number(process.env.QA_PORT ?? 9368);
 const isLive = process.env.QA_LIVE === "1";
 const isCount = process.env.QA_COUNT === "1";
+const isOrder = process.env.QA_ORDER === "1";
 
 // The served tree's build label (GET <base>__log/build): the fixture page logs no session, so this
 // is the report's only record of which tree served it.
@@ -235,4 +236,30 @@ async function count() {
   }
 }
 
-await (isCount ? count() : isLive ? live() : fixture());
+/** QA_ORDER=1: the parity page's order run (window.__shadowOrder), written to .qa/perf/shadow-order/report.json. */
+async function order() {
+  const out = ".qa/perf/shadow-order";
+  mkdirSync(out, { recursive: true });
+  const servedAtStart = await servedBuild();
+  const browser = await launch(new URL("scripts/qa/shadow-parity.html?order=1", base).href, { port });
+  try {
+    let ready = false;
+    for (let i = 0; i < 30 && !ready; i++) {
+      ready = await browser.evaluate("Boolean(window.__shadowOrder)");
+      if (!ready) await browser.sleep(500);
+    }
+    if (!ready) throw new Error("order page did not load");
+    const rows = await browser.evaluate("window.__shadowOrder");
+    const report = {
+      served: { atStart: servedAtStart, atEnd: await servedBuild() },
+      rows,
+      logs: browser.logs,
+    };
+    writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 2));
+    process.stdout.write(JSON.stringify({ report: `${out}/report.json` }) + "\n");
+  } finally {
+    await browser.close();
+  }
+}
+
+await (isOrder ? order() : isCount ? count() : isLive ? live() : fixture());
