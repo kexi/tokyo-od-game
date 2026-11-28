@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "不透明な外壁の影で、色の段を組み立てない（性能 PR #9 の作り直し）"
-description: "近景の建物の影のシェーダーを作るとき、three は外壁の colorNode を影の材質に写して alpha を読み、窓の点灯・雨・テクスチャ・微分まで組み立てていた。外壁の alpha は常に 1 なので、影のパスでは surface() が vec4(0, 0, 0, 1) を返す。main（cd52cbb）と枝（f34ade5）を交互に 4 往復した帰属で、1 回のワープの中のノードの組み立ては新地域 1,198〜1,441 → 220〜440 ms、連続ワープ 791〜912 → 73〜101 ms（8 組とも同じ向き）、1 フレームの最大は 336〜407 → 28〜67 ms、最長フレームは 467〜617 → 133〜167 ms。8 棟の場面の影の組み立ては 12〜38 → 1.2〜2.0 ms、WebGPU と WebGL2 の 24 画像の 409,600 値ずつが旧処理と一致。10 月の旧 PR #9 の数値は引き継がない。"
+description: "近景の建物の影のシェーダーを作るとき、three は外壁の colorNode を影の材質に写して alpha を読み、窓の点灯・雨・テクスチャ・微分まで組み立てていた。外壁の alpha は常に 1 なので、影のパスでは surface() が vec4(0, 0, 0, 1) を返す。main（cd52cbb）と枝（f34ade5）を交互に 4 往復した帰属で、1 回のワープの中のノードの組み立ては新地域 1,198〜1,441 → 220〜440 ms、連続ワープ 791〜912 → 73〜101 ms（8 組とも同じ向き）、1 フレームの最大は 336〜407 → 28〜67 ms、最長フレームは 467〜617 → 133〜167 ms。8 棟の場面の影の組み立ては 14〜35 → 1.2〜2.0 ms、WebGPU と WebGL2 の 24 画像の 409,600 値ずつが旧処理と一致。10 月の旧 PR #9 の数値は引き継がない。"
 tags: [rendering, testing]
 status: draft
 stale_after: 2027-05-01T00:00:00Z
@@ -9,14 +9,14 @@ generated: { by: claude-opus-5-5/1m, at: 2026-11-28T14:40:00Z }
 verified:
   - { by: process:vitest, at: 2026-11-28T15:30:00Z }
   - { by: process:headless-chrome, at: 2026-11-28T17:20:00Z }
-  - { by: opus-review/pr-140, at: 2026-11-28T15:00:00Z }
+  - { by: opus-review/pr-140, at: 2026-11-28T20:00:00Z }
 sources:
   - id: parity
     resource: "scripts/qa/facade-shadow-parity.mjs（just measure-facade-shadows）を、この枝の commit f34ade5（origin/main cd52cbb を merge した物、src は clean）の開発サーバーで 1 本（p9d-parity、2026-11-28 16:21Z、鍵あり）。サーバーは作業木の外の with-server.sh v4 で立て、HEAD = f34ade5・src が clean・待ち受けが自分の vite・__log/build の label が木と同じことを確かめた（report の served も初めと終わりで f34ade5@0.1.0）。8 棟の固定の場面で、旧処理（配信された facade.ts から影の分岐を抜いた写し）と新しい処理を、WebGPU・WebGL2 × 窓 flat・lit・rooms × 昼夜の 12 条件で描き、影の材質の組み立ての時間と fragment の長さを数え、画素を比べた。結果は作業木の .qa/perf/2026-11-28T16-21-32-075Z-facade-shadow/report.json"
     title: 一致と組み立ての CPU
     author: claude-opus-5-5/1m
   - id: warp
-    resource: "scripts/qa/frame-attribution.ts（just measure-frame-attribution、#143 の版）を、main cd52cbb（作業木 perf-r2-main、clean）とこの枝 f34ade5 で、M B M B … と交互に 4 往復・8 本（p9d-main-1〜4・p9d-branch-1〜4、2026-11-28 16:4x〜17:2xZ、1 本ずつ鍵）。どの走りも with-server.sh v4 の確かめが通り、走りの間に自分の木のセッションが 1 つでき、その全部の行の build が望む label と同じ。report の served も初めと終わりで同じ（cd52cbb@0.1.0 / f34ade5@0.1.0）。夜雨の新地域ワープと連続ワープ。結果は作業木 perf-r2 の .qa/frame-attribution/p9d-*/report.json"
+    resource: "scripts/qa/frame-attribution.ts（just measure-frame-attribution、#143 の版）を、main cd52cbb（作業木 perf-r2-main、clean）とこの枝 f34ade5 で、M B M B … と交互に 4 往復・8 本（p9d-main-1〜4・p9d-branch-1〜4、2026-11-28 16:45〜17:06Z、1 本ずつ鍵）。どの走りも with-server.sh v4 の確かめが通り、走りの間に自分の木のセッションが 1 つでき、その全部の行の build が望む label と同じ。report の served も初めと終わりで同じ（cd52cbb@0.1.0 / f34ade5@0.1.0）。夜雨の新地域ワープと連続ワープ。結果は作業木 perf-r2 の .qa/frame-attribution/p9d-*/report.json"
     title: ワープの帰属（交互 4 往復）
     author: claude-opus-5-5/1m
   - id: tests
@@ -59,7 +59,7 @@ three r186 は影のパスで、外壁の材質の `colorNode` の alpha を影�
 | 最長フレーム               | 500.0 → 133.4 | 500.0 → 149.9 | 616.7 → 149.9 | 500.0 → 150.1 ms |
 | 50 ms 超の回数             | 11 → 11       | 16 → 13       | 14 → 11       | 10 → 9           |
 
-- 狙った値（1 回のワープの中のノードの組み立て）: 新地域 −65〜−83 %（−758〜−1,044 ms）、連続ワープ −88〜−91 %（−711〜−811 ms）。8 組とも同じ向き。計画のマージ前の条件（20 % 以上、1 ms 以上、4 往復以上で全部同じ向き）を満たす。
+- 狙った値（1 回のワープの中のノードの組み立て）: 新地域 −63〜−83 %（−758〜−1,044 ms）、連続ワープ −89〜−91 %（−711〜−811 ms）。8 組とも同じ向き。計画のマージ前の条件（20 % 以上、1 ms 以上、4 往復以上で全部同じ向き）を満たす。
 - 最長フレームの約 350〜400 ms だった影の組み立てが 1 フレーム 28〜67 ms に縮み、最長フレームは 467〜617 → 133〜167 ms。
 - 50 ms 超の回数は、新地域 116〜178 → 118〜133、連続ワープ 10〜16 → 9〜13 で、増えていない（前の 1 本ずつの比べで 280 → 422 に見えたのは、相手が別の木を測った走りで、場面の長さも違ったため）。1 秒あたりも 3.6〜6.8 → 3.8〜5.8。枝の 2 本目の新地域だけ着地が 10.8 s と早く、その分 1 秒あたりが高い。
 - 判定に使う線（perf-baseline.md の最長フレームの線）はプロファイラなしの measure-road-streaming で見るので、この表の最長はその代わりではない。マージ後のバッチの取り直しで見る。
