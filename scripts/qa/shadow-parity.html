@@ -135,21 +135,28 @@
           const baseline = await capture(false, forceWebGL);
           const stable = await capture(true, forceWebGL);
           const fresh = await capture(false, forceWebGL, true);
+          // Old and new after the same steps, and the old code against itself (the same steps from
+          // a moved start): a difference the old code also shows is the renderer's own, not this
+          // change's (WebGPU's moved shadows, opaque-facade-shadow-performance.md).
           const differences = [
             diff(baseline.frames[0], stable.frames[0]),
             diff(fresh.frames[0], stable.frames[1]),
             diff(fresh.frames[2], stable.frames[2]),
           ];
+          const afterSwap = {
+            oldVsNew: diff(baseline.frames[2], stable.frames[2]),
+            oldVsOld: diff(baseline.frames[2], fresh.frames[2]),
+          };
           const shadowEffect = diff(baseline.frames[2], baseline.withoutShadows);
           const mutationEffect = diff(baseline.frames[0], baseline.frames[1]);
           const matches = differences.every((row) => row.changed === 0);
           const isExercised = shadowEffect.changed > 100 && mutationEffect.changed > 100;
           const isValid = matches && isExercised;
-          if (!isValid)
-            throw new Error(JSON.stringify({ forceWebGL, differences, shadowEffect, mutationEffect }));
           rows.push({
             backend: forceWebGL ? "webgl2" : "webgpu",
+            isValid,
             differences,
+            afterSwap,
             shadowEffect,
             mutationEffect,
             nativeRefreshDifference: diff(baseline.frames[1], fresh.frames[0]),

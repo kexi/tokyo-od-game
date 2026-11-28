@@ -18,7 +18,20 @@ const base = process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/";
 const port = Number(process.env.QA_PORT ?? 9368);
 const isLive = process.env.QA_LIVE === "1";
 
+// The served tree's build label (GET <base>__log/build): the fixture page logs no session, so this
+// is the report's only record of which tree served it.
+const servedBuild = async () => {
+  try {
+    const res = await fetch(new URL("__log/build", base), { signal: AbortSignal.timeout(10_000) });
+    const isOk = res.ok;
+    return isOk ? ((await res.json()).build ?? null) : null;
+  } catch {
+    return null;
+  }
+};
+
 async function fixture() {
+  const servedAtStart = await servedBuild();
   const out = ".qa/perf/shadow-parity";
   mkdirSync(out, { recursive: true });
   const browser = await launch(new URL("scripts/qa/shadow-parity.html", base).href, { port });
@@ -32,12 +45,23 @@ async function fixture() {
     if (!ready) throw new Error("shadow fixture did not load");
     const rows = await browser.evaluate("window.__shadowParity");
     const errors = browser.logs.filter((row) => row.startsWith("[error]") || row.startsWith("[exception]"));
-    const report = { rows, logs: browser.logs };
+    const report = {
+      served: { atStart: servedAtStart, atEnd: await servedBuild() },
+      rows,
+      logs: browser.logs,
+    };
     writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 2));
     await browser.screenshot(`${out}/fixture.png`);
     const hasErrors = errors.length > 0;
     if (hasErrors) throw new Error(JSON.stringify(errors));
     process.stdout.write(JSON.stringify(report) + "\n");
+    // Every backend is recorded before the verdict (the page no longer stops at the first mismatch).
+    const invalid = rows.filter((row) => !row.isValid);
+    const hasInvalid = invalid.length > 0;
+    if (hasInvalid)
+      throw new Error(
+        `parity failed on ${invalid.map((row) => row.backend).join(", ")}; see ${out}/report.json`,
+      );
   } finally {
     await browser.close();
   }
