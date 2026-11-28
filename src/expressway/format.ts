@@ -33,7 +33,7 @@ export const XW_VERSION = 6;
 /**
  * Optional parts of the format a file may use within its version (meta.json `features`). "below"
  * (P9): `tunnel` / `cut` chunks, their `portals`, and `seam` ends between runs. A reader refuses a
- * file naming a feature it does not know (expresswayDeck.ts isSupportedMeta), so P9's data cannot be
+ * file naming a feature it does not know (isSupportedMeta), so P9's data cannot be
  * read as plain P7 data by a newer reader that lacks P9. P6 (3) and P7 (4) met in 5, which
  * keeps the feature list. "height-structures" (P2.7-6 PR 1, `--structures height`): a viaduct-tagged
  * run's chunks may be `embankment` (retaining walls down to the ground, no piers) or `cut` (as a below
@@ -46,11 +46,21 @@ export const XW_VERSION = 6;
 export const XW_FEATURES = ["below", "height-structures", "below-junctions"] as const;
 export type XwFeature = (typeof XW_FEATURES)[number];
 /**
- * The features the game reads (src/world/expresswayDeck.ts isSupportedMeta): since S7-4a all the
+ * The features the game reads (isSupportedMeta below): since S7-4a all the
  * writer names, "below-junctions" with its openings cut (expresswayMerge.ts openBore). Why apart from
  * XW_FEATURES: a feature the writer adds before the reader draws it is refused until then (S7-3).
  */
 export const XW_READER_FEATURES: readonly XwFeature[] = ["below", "height-structures", "below-junctions"];
+
+/**
+ * Whether meta.json is of the format this code reads: its version (XW_VERSION) and only features it
+ * reads (XW_READER_FEATURES).
+ */
+export function isSupportedMeta(meta: Pick<XwMeta, "version" | "features">): boolean {
+  const known: readonly string[] = XW_READER_FEATURES;
+  const hasOnlyKnown = (meta.features ?? []).every((f) => known.includes(f));
+  return meta.version === XW_VERSION && hasOnlyKnown;
+}
 /** Values per pier in `XwChunk.piers`: s, ground (T.P. m). */
 export const PIER_STRIDE = 2;
 /**

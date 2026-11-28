@@ -107,7 +107,7 @@ import { Minimap } from "./game/minimap";
 import { Missions } from "./game/missions";
 import { PoiField, storageKeyFor } from "./game/pois";
 import { captureFailure, reproUrl, setDiagnosticsState } from "./diagnostics";
-import { log, newSpan, recentLogs, warn, type Span } from "./log";
+import { error, log, newSpan, recentLogs, warn, type Span } from "./log";
 import type { LogFields } from "./logEvents";
 import { Vehicle, type DriveInput } from "./physics/vehicle";
 import { Buildings } from "./world/buildings";
@@ -204,6 +204,8 @@ import {
   fetchExpresswayTiles,
   type XwWarpSpot,
 } from "./game/expresswayWarp";
+import { type DeckHold, deckWarpStep, isStallMuted, isStopExcused, stepDeckHold } from "./game/deckHold";
+import { OPERATOR_KEY } from "./game/roadNames";
 import { loadDestinations, type Destination } from "./game/destinations";
 import {
   charmOf,
@@ -1184,12 +1186,12 @@ async function main(): Promise<void> {
   };
 
   /**
-   * Put on a deck standing (by 移動, or placeOnStreet's deck branch) and not yet driven off: the
-   * expressway's 停止 check excuses it. Cleared once it moves, or the car is put elsewhere.
+   * The car put on a deck standing (by 移動, or by placeOnStreet's deck branch for R and the
+   * respawns) and not yet driven off (deckHold.ts): held still, and for 移動 only excused.
    */
-  let isWaitingOnWarpDeck = false;
-  /** The car made kinematic by that hold (main loop): let go at the first pedal. */
-  let isWarpHoldParked = false;
+  let deckHold: DeckHold = null;
+  /** Whether the car is the parked car's kinematic body because of that hold (main loop). */
+  let isDeckHoldParked = false;
   /**
    * The car on a deck at (seg, s), in its left lane facing the way it runs (deckPose), 0.9 m up:
    * the pose, or null where the surface is unknown.
@@ -1210,7 +1212,7 @@ async function main(): Promise<void> {
     const graph = roadGraph;
     if (!graph) return false;
     // Put elsewhere: only the deck branch below puts the car on a deck standing again.
-    isWaitingOnWarpDeck = false;
+    deckHold = null;
     const car = vehicle.position();
     // Streets on the ground only: a ramp's ground connector is no place to put a car (spawn is open
     // to the expressway for the decks, below).
@@ -1227,8 +1229,9 @@ async function main(): Promise<void> {
       const seg = deckHit.seg;
       const s = Math.min(seg.length - 2, Math.max(2, deckHit.s));
       const isPut = putOnDeck(graph, seg, s) !== null;
-      // Put there standing, as 移動 does: not a stop on the expressway until it first moves.
-      if (isPut) isWaitingOnWarpDeck = true;
+      // Put back there standing (R, a respawn): held, so it does not roll on a grade, but not
+      // excused from the 停止 check (deckHold.ts isStopExcused). finishWarp marks a 移動's own.
+      if (isPut) deckHold = { reason: "replace" };
       return isPut;
     }
     // Wider and wider until a street turns up: a place chosen in 移動 or on the start screen (a
@@ -1438,15 +1441,8 @@ async function main(): Promise<void> {
     /** An expressway spot: the chunk to put the car on and the spot's point (frame-free). */
     deck?: { xid: string; lat: number; lon: number };
   } | null = null;
-  /** How long a warp waits for the town and the decks (ms). */
+  /** How long a warp waits for the town and the decks (ms); a spot's chunk: deckHold.ts deckWarpStep. */
   const WARP_WAIT_MS = 12000;
-  /**
-   * How long a warp to an expressway spot waits for the road graph with its chunk (ms). Why longer
-   * than WARP_WAIT_MS: the graph that has the decks is the second one built after the move (the
-   * first comes before the tiles are read), and under load it came 25–40 s after the choice
-   * (2026-11-28, load average 60); the car waits frozen until then.
-   */
-  const WARP_DECK_WAIT_MS = 30000;
   const warpTo = (place: WarpPlace) => {
     if (enforcing()) return toast(i18n.t("toast.warpBusy"), "#ff6b6b");
     if (mode === "taxi") return toast(i18n.t("toast.warpInTaxi"));
@@ -1464,7 +1460,7 @@ async function main(): Promise<void> {
     vehicle.setFrozen(true);
     const deck = place.xid ? { xid: place.xid, lat: place.lat, lon: place.lon } : undefined;
     warping = { label: place.name, since: performance.now(), yaw, span: newSpan("warp"), deck };
-    isWaitingOnWarpDeck = false;
+    deckHold = null;
     const kind = deck ? "expressway" : "street";
     log("warp_start", { to: place.name, lat: place.lat, lon: place.lon, kind, xid: deck?.xid }, warping.span);
     // The local frame follows the car there, so the far town is near the origin again.
@@ -1494,15 +1490,15 @@ async function main(): Promise<void> {
     if (!isGroundReady || !isTownReady) return;
     const landing = warping.deck ? deckLandingNow(warping.deck) : null;
     // A spot's chunk waits for the graph that has it and for its collider (isSettledAt says only
-    // that the last refresh was here). Not forever: after WARP_DECK_WAIT_MS the car takes a street.
-    const isDeckWaitOver = now - warping.since > WARP_DECK_WAIT_MS;
-    const isDeckPending = warping.deck !== undefined && landing === null && !isDeckWaitOver;
+    // that the last refresh was here). Not forever: deckWarpStep gives up for a street.
+    const step = warping.deck ? deckWarpStep(now - warping.since, landing !== null) : "street";
+    const isDeckPending = step === "wait";
     if (isDeckPending) return;
     buildings.buildCollidersNear(new Vector3());
     const durationMs = Math.round(now - warping.since);
     const pose = landing && roadGraph ? putOnDeck(roadGraph, landing.seg, landing.s) : null;
     if (pose) {
-      isWaitingOnWarpDeck = true;
+      deckHold = { reason: "warp" };
       // A street spawn left over from the start or an earlier warp would move it off the deck.
       needsStreetSpawn = false;
       expresswayWatch.reset();
@@ -1547,23 +1543,37 @@ async function main(): Promise<void> {
   /** The expressway's spots (?expressway), read once when 移動 is first opened; null until then. */
   let expresswaySpotList: XwWarpSpot[] | null = null;
   let isLoadingExpresswaySpots = false;
+  /** Whether the last read of the spots failed (the button says so; opening 移動 again retries). */
+  let hasExpresswaySpotsFailed = false;
   const loadExpresswaySpots = () => {
     const isNeeded = expressway !== null && expresswaySpotList === null && !isLoadingExpresswaySpots;
     if (!isNeeded) return;
     isLoadingExpresswaySpots = true;
-    void fetchExpresswayTiles(import.meta.env.BASE_URL).then((tiles) => {
-      expresswaySpotList = tiles ? expresswaySpots(tiles) : [];
-      log("warp_expressway_spots", { tiles: tiles?.length ?? 0, spots: expresswaySpotList.length });
-      const isOpen = $<HTMLDialogElement>("#warp").open;
-      if (isOpen) showWarpResults();
-    });
+    void fetchExpresswayTiles(import.meta.env.BASE_URL)
+      .then((tiles) => {
+        const spots = tiles ? expresswaySpots(tiles) : null;
+        log("warp_expressway_spots", { tiles: tiles?.length ?? 0, spots: spots?.length ?? 0 });
+        // Not read: left null, so the next opening of 移動 asks again (a dropped connection).
+        expresswaySpotList = spots;
+        hasExpresswaySpotsFailed = spots === null;
+      })
+      .catch((failure: unknown) => {
+        error("warp_expressway_spots_failed", { error: String(failure) });
+        hasExpresswaySpotsFailed = true;
+      })
+      .finally(() => {
+        isLoadingExpresswaySpots = false;
+        const isOpen = $<HTMLDialogElement>("#warp").open;
+        if (isOpen) showWarpResults();
+      });
   };
-  const expresswayKind = (role: XwWarpSpot["role"]) =>
-    role === "entrance"
-      ? i18n.t("warp.kind.xwEntrance")
-      : role === "exit"
-        ? i18n.t("warp.kind.xwExit")
-        : i18n.t("warp.kind.xwRoute");
+  /** A spot's kind, with the operator's name from the name layer's key (roadNames.ts OPERATOR_KEY). */
+  const expresswayKind = (role: XwWarpSpot["role"]) => {
+    const operator = i18n.t(OPERATOR_KEY);
+    if (role === "entrance") return i18n.t("warp.kind.xwEntrance", { operator });
+    if (role === "exit") return i18n.t("warp.kind.xwExit", { operator });
+    return i18n.t("warp.kind.xwRoute", { operator });
+  };
   const expresswayPlaces = (): WarpPlace[] =>
     (expresswaySpotList ?? []).map((spot) => ({
       name: spot.name,
@@ -1622,9 +1632,9 @@ async function main(): Promise<void> {
     const firstKinds = new Set([
       i18n.t("warp.kind.landmark"),
       i18n.t("warp.kind.ward"),
-      i18n.t("warp.kind.xwEntrance"),
-      i18n.t("warp.kind.xwExit"),
-      i18n.t("warp.kind.xwRoute"),
+      expresswayKind("entrance"),
+      expresswayKind("exit"),
+      expresswayKind("route"),
     ]);
     const shown = query.trim() ? searchPlaces(places, query) : places.filter((p) => firstKinds.has(p.kind));
     const pick = (p: WarpPlace) => {
@@ -1636,7 +1646,11 @@ async function main(): Promise<void> {
     const toExpressway = $<HTMLButtonElement>("#warp-expressway");
     toExpressway.hidden = expressway === null;
     toExpressway.disabled = nearestSpot === null;
-    toExpressway.title = nearestSpot ? nearestSpot.name : i18n.t("warp.expresswayLoading");
+    toExpressway.title = nearestSpot
+      ? nearestSpot.name
+      : hasExpresswaySpotsFailed
+        ? i18n.t("warp.expresswayFailed")
+        : i18n.t("warp.expresswayLoading");
     $("#warp-home-label").textContent = home
       ? i18n.t("warp.homeLabel", { place: home.label ?? i18n.t("warp.homeSet") })
       : i18n.t("warp.noHome");
@@ -2961,16 +2975,21 @@ async function main(): Promise<void> {
     if (isInCar) controls.autoOperate(autoContext(manual.throttle), dt);
     const isHeld = controls.autoHold && !autopilot && !debugDrive;
     const powered = controls.engineOn || autopilot || debugDrive ? pedals : { ...pedals, throttle: 0 };
-    // Put on a deck standing by 移動 (isWaitingOnWarpDeck): held still, as a kinematic body (the
-    // parked car's), until a pedal is pressed. Why: on a grade (the 11号台場線's approach) it rolled
-    // back and was booked for 後退 5 s after landing (2026-11-28 QA). Why not the handbrake: it was
-    // on in every frame and the car still rolled back, to 4 km/h in 6 s.
-    const isPedalIdle = pedals.throttle === 0 && pedals.brake === 0;
-    const isHeldOnWarpDeck = isWaitingOnWarpDeck && isPedalIdle && isInCar && !autopilot && !debugDrive;
-    const isWarpHoldChanged = isHeldOnWarpDeck !== isWarpHoldParked;
+    // Put on a deck standing (deckHold.ts): held still, as a kinematic body (the parked car's),
+    // until the accelerator lets it go. Why: on a grade (the 11号台場線's approach) it rolled back
+    // and was booked for 後退 5 s after landing (2026-11-28 QA). Why not the handbrake: it was on in
+    // every frame and the car still rolled back, to 4 km/h in 6 s.
+    deckHold = stepDeckHold(deckHold, {
+      throttle: pedals.throttle,
+      engineOn: controls.engineOn,
+      isInCar,
+      isAutoDriven: autopilot !== null || debugDrive !== null,
+    });
+    const isHeldOnDeck = deckHold !== null;
+    const isDeckHoldChanged = isHeldOnDeck !== isDeckHoldParked;
     // Out of the car the walker's code owns the parking (leaving parks it): only forget the hold.
-    if (isWarpHoldChanged && isInCar) vehicle.setParked(isHeldOnWarpDeck);
-    if (isWarpHoldChanged) isWarpHoldParked = isHeldOnWarpDeck;
+    if (isDeckHoldChanged && isInCar) vehicle.setParked(isHeldOnDeck);
+    if (isDeckHoldChanged) isDeckHoldParked = isHeldOnDeck;
     // At the roadside stop and through the story the car stays where it stopped.
     const drive = pursuitDirector.holdCar
       ? { ...powered, throttle: 0, brake: 0, handbrake: true }
@@ -2999,7 +3018,7 @@ async function main(): Promise<void> {
     let steps = 0;
     while (accumulator >= world.timestep && steps < 4) {
       // Held while it is being put on its street after a start or a 移動.
-      const isHeldForStreet = needsStreetSpawn || isWarpHoldParked;
+      const isHeldForStreet = needsStreetSpawn || isDeckHoldParked;
       if (!frozen && isInCar && !isHeldForStreet) vehicle.update(world.timestep, drive);
       taxi?.step(world.timestep);
       for (const unit of patrols) unit.step(world.timestep);
@@ -3159,12 +3178,8 @@ async function main(): Promise<void> {
         deckHit?.seg.line.xid !== undefined ? expressway.levelAt(deckHit.seg.line.xid, geo.lat, geo.lon) : 0;
       const isThroughBuilding = carOnDeck && vehicle.overlapsBuilding();
       if (isThroughBuilding) noteBuildingCrossed(carPos);
-      // Put there standing by 移動 (isWaitingOnWarpDeck): a still car that is meant to be, not a stall.
-      // Why not also "off the deck": in the frame it lands, carPos can still be the ground point it
-      // waited at (57 m under the 11号台場線), and the flag went before the car stood on the deck.
-      const hasDrivenOff = Math.abs(speed) > 5;
-      if (hasDrivenOff) isWaitingOnWarpDeck = false;
-      if (!isWaitingOnWarpDeck) noteDeckStall(carPos, speed, isDeckReady, now);
+      // A 移動's car held where it was put stands as meant, not stalled (deckHold.ts isStallMuted).
+      if (!isStallMuted(deckHold)) noteDeckStall(carPos, speed, isDeckReady, now);
     }
     const gy = groundY(carPos.x, carPos.z);
     // Fallen through the ground: put back. Not on a deck: in a tunnel or cut (P9) the road is more
@@ -3358,9 +3373,8 @@ async function main(): Promise<void> {
         hazard: controls.hazard,
         others,
         sinceCrashS: (now - lastCrashAt) / 1000,
-        // A car 移動 put on the deck standing has not stopped there: excused until it first moves.
-        // Why not a time limit: a player reading the map after the warp has not parked either.
-        mustStop: isAtStopLine || isHeldByPolice || isWaitingOnWarpDeck,
+        // A 移動's car while held where it was put (deckHold.ts isStopExcused: not R's, no time limit).
+        mustStop: isAtStopLine || isHeldByPolice || isStopExcused(deckHold),
         accident: emergency.incident !== null,
         yielding: autopilot?.driver.yieldingAtMerge ?? false,
         route: nav.route,

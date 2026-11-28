@@ -484,8 +484,6 @@ export const LOG_EVENTS = {
    * The car stood still on a deck for 3 s (main.ts noteDeckStall): held (`frozen`) or touching
    * something (`touching`: the chassis' overlaps, PLATEAU buildings and everything else).
    */
-  /** A warp to an expressway spot whose chunk (`xid`) had no collider in the graph in time: put on a street. */
-  warp_deck_missed: warning({ to: z.string(), xid: z.string(), durationMs: z.number() }),
   expressway_car_stalled: warning({
     lat: z.number(),
     lon: z.number(),
@@ -1015,8 +1013,15 @@ export const LOG_EVENTS = {
     surfaceY: z.number().optional(),
     yaw: z.number().optional(),
   }),
+  /**
+   * A warp to an expressway spot whose chunk (`xid`) had no collider in the graph within
+   * deckHold.ts WARP_DECK_WAIT_MS: put on a street instead.
+   */
+  warp_deck_missed: warning({ to: z.string(), xid: z.string(), durationMs: z.number() }),
   /** The expressway's spots for 移動 (?expressway): the tiles read and the spots named in them. */
   warp_expressway_spots: info({ tiles: count, spots: count }),
+  /** Reading or naming the expressway's spots threw (expresswayWarp.ts): no spots, 移動 retries when opened again. */
+  warp_expressway_spots_failed: failure({ error }),
   day_end: info({
     distanceM: z.number(),
     violations: count,

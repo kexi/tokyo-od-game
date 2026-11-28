@@ -1,5 +1,6 @@
 import type { Vector3 } from "three";
 import {
+  isSupportedMeta,
   ST,
   STATION_STRIDE,
   type XwChunk,
@@ -8,7 +9,6 @@ import {
   type XwTileRun,
 } from "../expressway/format";
 import { haversine } from "../expressway/geo";
-import { isSupportedMeta } from "../world/expresswayDeck";
 import { routeName } from "./roadNames";
 import { laneCentreOffset } from "../world/laneChange";
 import { leftOf, type RoadGraph, type Segment } from "../world/roads";
@@ -31,16 +31,34 @@ export type XwWarpSpot = {
   /** The point on that chunk's centreline (its station nearest the anchor). */
   lat: number;
   lon: number;
+  /** That station's distance along its run (m). */
+  runS: number;
+  /** The 分合流 the spot was placed from (the main line's run and its distance there), or null. */
+  junction: { run: string; s: number } | null;
 };
 
-/** How far a ramp's parent chain is followed up to a main line (a ramp branching off a ramp). */
-const MAX_PARENT_HOPS = 3;
 /**
- * How far from a ramp's open main-side end a main line is taken as the one it would meet (the
- * published ends lie 11–57 m from one). Why not any distance: a ramp far from every main line
- * would send the car to another road than the one named.
+ * How many runs a ramp's chain is followed through to its main line: seams (a ramp cut into runs
+ * where its structure changes: 汐留入口 23705286 → 45068172) and ramps branching off ramps.
  */
-const OPEN_END_REACH_M = 100;
+const MAX_CHAIN_HOPS = 6;
+/**
+ * Where an entrance's car is put: this far down the main line from the 合流 (m), on the main line
+ * proper (the ramp's deck lies along it for tens of metres before the nose).
+ */
+export const MERGE_TRAIL_M = 50;
+/**
+ * Where an exit's car is put: this far up the main line before the 分流 (m), so that it can still
+ * change lanes and take the exit. Why not at the 分流 itself: a car put there faces past it, and
+ * 2 m off a segment's end (deckLanding) can already be beyond the nose.
+ */
+export const EXIT_LEAD_M = 200;
+/**
+ * How far from a ramp's main-side end a main line is taken as the one it would meet when its chain
+ * reaches no 分合流 in the data. Why not any distance: a ramp far from every main line would send
+ * the car to another road than the one named (tests/expresswayWarp.test.ts holds it).
+ */
+export const OPEN_END_REACH_M = 100;
 
 type Station = { chunk: XwChunk; s: number; lon: number; lat: number };
 
@@ -107,37 +125,55 @@ export function expresswaySpots(tiles: readonly XwTile[]): XwWarpSpot[] {
     }
     return best;
   };
+  /** The run a ramp's chain goes on in, through a seam: after its end (entrance), before its start (exit). */
+  const seamNext = (run: XwTileRun, role: "entrance" | "exit"): XwTileRun | null => {
+    for (const r of runs.values()) {
+      const isAfter = role === "entrance" && r.start.kind === "seam" && r.start.parent === run.id;
+      const isBefore = role === "exit" && r.end.kind === "seam" && r.end.parent === run.id;
+      if (isAfter || isBefore) return r;
+    }
+    return null;
+  };
+  type Anchor = { at: Station; junction: { run: string; s: number } | null };
   /**
-   * The main line a ramp leaves or joins: its junction end's parent; where that end is open (the
-   * published range cuts the ramp before its 分合流: 汐留入口, 芝公園出入口), the main line nearest
-   * that end; else the ramp's own middle.
+   * Where a ramp's car goes: the ramp's chain is followed (seams, ramps off ramps) to its 合流
+   * (entrance: its end's junction) or 分流 (exit: its start's junction) with a main line, and the
+   * car put MERGE_TRAIL_M after the 合流 or EXIT_LEAD_M before the 分流. Without one in the data,
+   * the main line nearest the chain's main-side end within OPEN_END_REACH_M; else the ramp's
+   * middle.
    */
-  const anchorOf = (run: XwTileRun, role: "entrance" | "exit"): Station | null => {
+  const anchorOf = (run: XwTileRun, role: "entrance" | "exit"): Anchor | null => {
     let current = run;
-    for (let hop = 0; hop < MAX_PARENT_HOPS; hop++) {
+    for (let hop = 0; hop < MAX_CHAIN_HOPS; hop++) {
       const end = role === "exit" ? current.start : current.end;
       const isJunction = end.kind === "junction" && end.parent !== undefined && end.parentS !== undefined;
-      if (!isJunction) break;
-      const parent = runs.get(end.parent!);
-      const at = stationAt(end.parent!, end.parentS!);
-      if (!parent || !at) break;
-      const isMain = parent.cls === "expressway";
-      if (isMain) return at;
-      current = parent;
+      const parent = isJunction ? runs.get(end.parent!) : undefined;
+      const isOnMain = parent?.cls === "expressway";
+      if (isOnMain) {
+        const s = role === "entrance" ? end.parentS! + MERGE_TRAIL_M : end.parentS! - EXIT_LEAD_M;
+        const at = stationAt(parent!.id, s);
+        if (at) return { at, junction: { run: parent!.id, s: end.parentS! } };
+        break;
+      }
+      const next = parent ?? seamNext(current, role);
+      if (!next) break;
+      current = next;
     }
     const own = (chunksByRun.get(current.id) ?? []).flatMap(stationsOf);
     const mainSide = role === "exit" ? own[0] : own.at(-1);
     const near = mainSide ? nearestMain(mainSide) : null;
-    return near ?? middleOf(current.id);
+    const at = near ?? middleOf(current.id);
+    return at ? { at, junction: null } : null;
   };
 
   const spots: XwWarpSpot[] = [];
   const seen = new Set<string>();
-  const add = (name: string, role: XwWarpSpot["role"], at: Station | null) => {
-    const isTaken = seen.has(name) || at === null;
+  const add = (name: string, role: XwWarpSpot["role"], anchor: Anchor | null) => {
+    const isTaken = seen.has(name) || anchor === null;
     if (isTaken) return;
     seen.add(name);
-    spots.push({ name, role, xid: at.chunk.id, lat: at.lat, lon: at.lon });
+    const { at, junction } = anchor;
+    spots.push({ name, role, xid: at.chunk.id, lat: at.lat, lon: at.lon, runS: at.s, junction });
   };
   for (const [runId, list] of chunksByRun) {
     const run = runs.get(runId);
@@ -160,7 +196,10 @@ export function expresswaySpots(tiles: readonly XwTile[]): XwWarpSpot[] {
     const isLonger = !best || list.length > best.n;
     if (isLonger) routeRuns.set(name, { run: runId, n: list.length });
   }
-  for (const [name, { run }] of routeRuns) add(name, "route", middleOf(run));
+  for (const [name, { run }] of routeRuns) {
+    const at = middleOf(run);
+    add(name, "route", at ? { at, junction: null } : null);
+  }
   return spots;
 }
 

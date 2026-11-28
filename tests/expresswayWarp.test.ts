@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import type { XwMeta, XwTile } from "../src/expressway/format";
-import { deckLanding, deckPose, expresswaySpots } from "../src/game/expresswayWarp";
+import {
+  deckLanding,
+  deckPose,
+  EXIT_LEAD_M,
+  expresswaySpots,
+  MERGE_TRAIL_M,
+  OPEN_END_REACH_M,
+} from "../src/game/expresswayWarp";
 import { hasOperatorWord, OPERATOR_WORDS } from "../src/game/roadNames";
 import { LocalFrame } from "../src/geo/frame";
 import { expresswayRoadInput, joinExpressway } from "../src/world/expresswayRoads";
@@ -59,7 +66,18 @@ describe("expresswaySpots: the expressway's places for 移動", () => {
     for (const name of names) expect(hasOperatorWord(name)).toBe(false);
   });
 
-  it("anchors every spot on a main line's chunk (the ramps' open ends lie within 100 m of one)", () => {
+  it("passes route names through the name layer too", () => {
+    const operator = OPERATOR_WORDS[0];
+    const named = tiles.map((t) => ({
+      ...t,
+      chunks: t.chunks.map((c) => (c.name === "都心環状線" ? { ...c, name: `${operator}都心環状線` } : c)),
+    }));
+    const names = expresswaySpots(named).map((s) => s.name);
+    expect(names).toContain("都心環状線");
+    for (const name of names) expect(hasOperatorWord(name)).toBe(false);
+  });
+
+  it("anchors every spot on a main line's chunk", () => {
     for (const s of spots) {
       const chunk = chunkById.get(s.xid);
       expect(chunk, s.name).toBeDefined();
@@ -67,10 +85,72 @@ describe("expresswaySpots: the expressway's places for 移動", () => {
     }
   });
 
-  it("gives no spot for an entrance without a name (no name is made up)", () => {
+  it("gives no spot for an entrance without a name, and one as soon as it has a name", () => {
+    const entrances = (list: typeof spots) => list.filter((s) => s.role === "entrance").map((s) => s.name);
     const unnamed = tiles.flatMap((t) => t.entrances ?? []).filter((e) => e.name === null);
     expect(unnamed.length).toBeGreaterThan(0);
-    for (const e of unnamed) expect(spots.some((s) => s.xid.startsWith(`${e.run}:`))).toBe(false);
+    expect(entrances(spots).toSorted()).toEqual(["汐留入口", "芝公園入口"].toSorted());
+    // The control: the same entrance named gives a spot, so the one above is left out for its name.
+    const runOfUnnamed = unnamed[0].run;
+    const named = tiles.map((t) => ({
+      ...t,
+      entrances: (t.entrances ?? []).map((e) => (e.run === runOfUnnamed ? { ...e, name: "試験" } : e)),
+    }));
+    expect(entrances(expresswaySpots(named))).toContain("試験入口");
+  });
+});
+
+describe("expresswaySpots: where a ramp's spot is put (its chain followed through seams to the 分合流)", () => {
+  const spots = expresswaySpots(tiles);
+  const spot = (name: string) => spots.find((s) => s.name === name)!;
+
+  it("follows the seams to the real 合流・分流 (the open-ended ramps go on in another run)", () => {
+    expect(spot("汐留入口").junction).toEqual({ run: "45021976", s: 186.25 });
+    expect(spot("芝公園入口").junction).toEqual({ run: "24402611", s: 3413.9 });
+    expect(spot("芝公園出口").junction).toEqual({ run: "24402611", s: 2702.44 });
+    expect(spot("汐留出口").junction?.run).toBe("24402611");
+  });
+
+  it("puts an entrance's car on the main line after its 合流, within MERGE_TRAIL_M and a station", () => {
+    for (const s of spots.filter((x) => x.role === "entrance")) {
+      const { run, s: merge } = s.junction!;
+      expect(s.xid.split(":")[0], s.name).toBe(run);
+      expect(s.runS, s.name).toBeGreaterThanOrEqual(merge);
+      expect(s.runS, s.name).toBeLessThanOrEqual(merge + MERGE_TRAIL_M + 30);
+    }
+  });
+
+  it("puts an exit's car on the main line before its 分流, about EXIT_LEAD_M up, so it can take the exit", () => {
+    for (const s of spots.filter((x) => x.role === "exit")) {
+      const { run, s: diverge } = s.junction!;
+      expect(s.xid.split(":")[0], s.name).toBe(run);
+      expect(s.runS, s.name).toBeLessThan(diverge - 100);
+      expect(s.runS, s.name).toBeGreaterThanOrEqual(diverge - EXIT_LEAD_M - 30);
+    }
+  });
+
+  it("without a 分合流 in the data, takes the main line near the ramp's end, but not one beyond OPEN_END_REACH_M", () => {
+    // 芝公園出口 with its 分流 cut off (4853799's start made open): the nearest main line instead.
+    const cut = tiles.map((t) => ({
+      ...t,
+      runs: t.runs.map((r) => (r.id === "4853799" ? { ...r, start: { kind: "open" as const } } : r)),
+    }));
+    const near = expresswaySpots(cut).find((s) => s.name === "芝公園出口")!;
+    expect(near.junction).toBeNull();
+    expect(chunkById.get(near.xid)!.cls).toBe("expressway");
+    // Only the ramp and a main line kilometres away (1号羽田線): the ramp itself, not that road.
+    const far = tiles.map((t) => ({
+      ...t,
+      chunks: t.chunks.filter((c) => ["4853799", "203873821", "4848762"].includes(c.run)),
+      runs: t.runs
+        .filter((r) => ["4853799", "203873821", "4848762"].includes(r.id))
+        .map((r) => (r.id === "4853799" ? { ...r, start: { kind: "open" as const } } : r)),
+      entrances: [],
+    }));
+    const alone = expresswaySpots(far).find((s) => s.name === "芝公園出口")!;
+    expect(alone.junction).toBeNull();
+    expect(chunkById.get(alone.xid)!.cls).toBe("ramp");
+    expect(OPEN_END_REACH_M).toBe(100);
   });
 });
 
