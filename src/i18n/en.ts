@@ -1291,6 +1291,12 @@ export const en: Messages = {
     "Source: {estat}, “2020 Population Census, small area (town and block) boundary data, Tokyo”, processed by the game ({terms}: based on the Government Standard Terms of Use 2.0).",
   "credits.estat.use":
     "Used for the ward and town names of where you are, to check the spots' coordinates, and for how many pedestrians there are (population density).",
+  "credits.h.census": "Traffic and the share of heavy vehicles by hour",
+  "credits.link.census": "Road Traffic Census",
+  "credits.census.source":
+    "Source: Ministry of Land, Infrastructure, Transport and Tourism (MLIT), “FY2021 {census}, general traffic volume survey, tables by section and by hour (Tokyo)” ({url}), processed by the game (Public Data License 1.0).",
+  "credits.census.use":
+    "Used to set how many cars run at each hour and what share of them are buses and trucks, from the weekday counts of the 76 sections of the 23 wards' general roads observed for 24 hours. The figures are the game's own aggregation, not MLIT's.",
   "credits.h.geoid": "Geoid height",
   "credits.geoid":
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",

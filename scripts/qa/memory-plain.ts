@@ -31,7 +31,7 @@ const every = Number(flag("every") ?? 10);
 const view = flag("view") ?? "far";
 const isStill = argv.includes("--still");
 const stuckS = Number(flag("stuck") ?? 30);
-const url = `${base}?start=35.6812,139.7671&time=day&weather=clear&seed=20261115`;
+const url = `${base}?start=35.6812,139.7671&time=day&weather=clear&traffic=full&seed=20261115`;
 const preload = `try { localStorage.setItem("tod.graphics", JSON.stringify({ viewDistance: ${JSON.stringify(view)} })); } catch {}`;
 /** The autopilot's key in either layout (City Car Driving's A, WASD's J): sent until its chip shows. */
 const AUTOPILOT_KEYS = [

@@ -1,5 +1,11 @@
 # Directory Update Log
 
+## 2026-12-03
+
+- **Creation**: [時刻による交通量と大型車の比率](traffic-volume-by-hour.md) を追加。道路交通センサス（令和3年度・東京都）の 23 区の一般道・24 時間観測 76 区間から時間帯係数と大型車比率を集計する scripts/traffic-volume.ts（`just make-traffic-volume`、CSV の SHA-256 を照合）、交通 AI の目標台数 round(上限 × 係数) と大型の確率（bus は 6 % のまま・0〜5 時台は 0、残りをトラック。bus を大型の 6/14 に連動させた最初の版が GTFS の便数と逆向きになった経緯も）、0〜5 時台の bus 0 の根拠（scripts/bus-hours.ts・`just count-bus-hours`、都営バス GTFS の始発 05:02・終着 23:39）、視界の外で 200 m より遠い車から 1 フレーム 1 台減らす方式、幹線に偏った 76 区間（一般国道 61・主要地方道 15）を全道路に当てる仮定、交通量と密度の仮定・休日が未対応なこと、性能・メモリの計測は `?traffic=full` で満車のまま測ること、ヘッドレスでの台数（scripts/qa/traffic-hour.ts・`just measure-traffic-hour`。昼 31・夜 16→14・3:00 で 30→11）を記録。
+- **Update**: [データ・ソフトウェアの利用条件](licensing-decisions.md) に国土交通省 道路交通センサス（公共データ利用規約 1.0、URL つきの出典と「を加工して作成」。利用規約 https://www.mlit.go.jp/link.html はレビュー担当が確認）の行を追加。
+- **Update**: [性能の基準値](perf-baseline.md) に、基準値は交通が常に上限まで湧いていたときの値で、以後の計測は `?traffic=full` を付けて満車のまま測ることを追記。
+
 ## 2026-11-15
 
 - **Update**: [ヘッドレス Chrome での検証](headless-browser-testing.md) に「音を出さない」を追加。QA の Chrome を `--mute-audio` で起動し、macOS で `--mute-audio` が届かない speechSynthesis はページ側の `quietSpeech()` で黙らせること、`pmset -g assertions` での確かめ方、走行・撮影の結果が変わらないこと（tests/qaQuietSpeech.test.ts）を記録。

@@ -717,6 +717,13 @@ async function main(): Promise<void> {
   };
   const control = new TrafficControl(scene, (x, z) => groundY(x, z), world);
   const traffic = new TrafficAI(scene, world, (x, z) => groundY(x, z), control);
+  // How many cars run and how many of them are buses and trucks follow the game clock's hour
+  // (trafficVolume.ts, from the road traffic census). `?traffic=full` keeps the road full (the cap
+  // and the fixed mix, as before) at any hour: the perf and memory measurements (scripts/qa/perf*,
+  // frame-attribution.ts, memory-*.ts) compare against baselines taken with a full road, and a
+  // night start would otherwise run them with half the cars, falling further as the clock runs.
+  const isFullTraffic = new URLSearchParams(location.search).get("traffic") === "full";
+  traffic.clock = isFullTraffic ? null : () => env.nowMs();
   const regulationTiles = new RegulationTiles();
   const signs = new TrafficSigns(
     scene,

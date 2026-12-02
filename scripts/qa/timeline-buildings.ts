@@ -279,7 +279,7 @@ export function summarise(tl: Timeline) {
 
 const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
-  const url = `${base}?start=${start}&time=day&weather=clear&seed=20261116`;
+  const url = `${base}?start=${start}&time=day&weather=clear&traffic=full&seed=20261116`;
   const port = await freePort();
   const b = await launch("about:blank", { width: 1280, height: 720, port, preload: PRELOAD });
   try {

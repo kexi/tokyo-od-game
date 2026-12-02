@@ -17,6 +17,8 @@ for (const [key, value] of Object.entries({
   start: "35.681236,139.767125",
   time: "night",
   weather: "rain",
+  // The cap's cars at any hour (main.ts ?traffic=full): the baselines were taken with a full road.
+  traffic: "full",
 }))
   url.searchParams.set(key, value);
 // QA_PARAMS="start=35.656,139.756&expressway=1" overrides or adds query parameters (A/B of a flag

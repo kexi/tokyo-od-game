@@ -42,6 +42,15 @@ fetch-regs:
 fetch-road-lanes:
     pnpm exec tsx scripts/regulations.ts roadlanes
 
+# 道路交通センサス（令和3年度・東京都）から 23 区の一般道の時間帯係数と大型車比率の表 src/world/trafficVolumeTable.ts を作り直す（CSV は .cache/census-r3 に取得して SHA-256 を照合。CENSUS_DIR=<dir> で手元の写しを使う）
+make-traffic-volume:
+    pnpm exec tsx scripts/traffic-volume.ts
+    pnpm exec oxfmt src/world/trafficVolumeTable.ts
+
+# 都営バス GTFS の平日の便を数え、時台ごとの始発便数・走っている便数と始発・終着の時刻を 1 行の JSON ログに出す（交通の bus の運行時間の根拠。zip は .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
+count-bus-hours:
+    pnpm exec tsx scripts/bus-hours.ts
+
 # 車のテクスチャ（assets/car/textures）を手続き生成し直す（フォントはコミット固定の Noto Sans JP）
 make-car-textures:
     uv run scripts/textures/car_textures.py
@@ -435,6 +444,10 @@ measure-tile-memory label="run" base="http://localhost:4174/tokyo-od-game/" *arg
 # 夜雨の東京駅から、未読込の地域へのワープと移動中のワープの置き換えで CPU プロファイルを取り、50 ms を超えたフレームの中の時間を関数・ゲームのファイル・旧性能 PR の候補ごとに足し上げて .qa/frame-attribution/<label>/ に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp・--interval（µs）・--over（ms））
 measure-frame-attribution label="run" base="http://localhost:5173/tokyo-od-game/" *args:
     pnpm exec tsx scripts/qa/frame-attribution.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# 時刻の preset で開いて交通の台数・目標・車種を 3 秒ごとに読み、jump を渡すとその時刻と 17 時に跳ばして続けて読む（.qa/traffic-hour/ に書く。開発サーバーが必要。例: just measure-traffic-hour day 45 3）
+measure-traffic-hour time="day" seconds="45" jump="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/traffic-hour.ts --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
 
 # 首都高の床版の上に自車を置き、昼と雨の夜のフレーム間隔を 12 秒ずつ測って .qa/perf-deck-<label>.json に書く（A/B は変更前を別の開発サーバーで配って base を替える）
 measure-perf-deck label="run" base="http://localhost:5173/tokyo-od-game/":
