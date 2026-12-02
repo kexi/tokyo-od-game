@@ -22,6 +22,17 @@ import { laneCentreOffset } from "./laneChange";
 import { branchLink, intoTrunkLane, reachesStreets, runOf, type LaneLink } from "./laneLinks";
 import { mainCarsAt, mergeSpeedCap, taperOf } from "../game/merging";
 import { placeOnRoute } from "../game/autoTraffic";
+import {
+  kindRoll,
+  LEGACY_MIX,
+  jstHourOfMs,
+  pickKind,
+  targetCars,
+  volumeAtHour,
+  WIDE_ROAD_M,
+  wideMixAt,
+  type WideMix,
+} from "./trafficVolume";
 
 /** Route distance from a merge or diverge node over which a ramp's lane is tapered into the main line's. */
 const TAPER_REACH = 250;
@@ -86,6 +97,8 @@ type AiCar = {
   firstSeen: { m: number; kmh: number } | null;
   /** A put-back held off near the player's car (logged once until put back or within 8 m again). */
   putBackHeld: boolean;
+  /** Put where it was asked (placeCar, a QA hook): never taken off to meet the hour's target. */
+  placed: boolean;
   /** When it was last put back on its lane, and when it was last sliding from a shove (s). */
   putBackAt: number | null;
   shovedAt: number | null;
@@ -120,8 +133,30 @@ export function followTarget(gap: number, standstill: number, cruise: number, a:
   return Math.min(rule, Math.sqrt(2 * a * (gap - standstill)));
 }
 
+/**
+ * The spawn's random state after `serial` (a 32-bit LCG with Numerical Recipes' constants): each try
+ * of spawn() takes the next, and its bits pick the road, the place, the kind (kindRoll) and the colour.
+ */
+export function nextSpawnSerial(serial: number): number {
+  return (serial * 1664525 + 1013904223) >>> 0;
+}
+
 const COLORS = [0xf2f2f2, 0x111111, 0x8c939b, 0xb02a2a, 0x2a4fb0, 0xd7d2c5, 0x5b6b3a, 0x3a3f4a];
+/**
+ * The cap on the cars (the graphics setting's 10 / 22 / 34). The cars kept on the road are this times
+ * the hour's share of the busiest hour's traffic (trafficVolume.ts targetCars), never more.
+ */
 const MAX_CARS = QUALITY.maxAiCars;
+/**
+ * While there are more cars than the hour's target, one car a frame is taken off: the farthest from
+ * the focus of those out of the camera's view and farther than this (m) (trimToTarget()).
+ * Why not wait for them to leave by themselves (out of view beyond DESPAWN_RADIUS): with the player
+ * standing or circling a block, cars stay within 450 m for minutes, while the game clock runs an
+ * hour a real minute (GAME_TIME_SCALE 60): the target falls from the whole cap at 17:00 to 0.37 of it
+ * at 23:00 in six real minutes. Why 200 m and not NEAR_PLAYER_M (where cars may appear): a car that vanishes is more
+ * likely to be missed than one that appears, so it goes only from well beyond the street in sight.
+ */
+const TRIM_MIN_M = 200;
 const SPAWN_RADIUS = 350;
 /**
  * No car appears nearer than this to the focus update() is given (spawn(): the player's car, the
@@ -166,6 +201,18 @@ const isSignal = (ap: Approach): boolean => ap.kind === "signal";
 export class TrafficAI {
   /** Whether a point is in the camera's view (set by the game each frame). */
   isSeen: (p: Vector3) => boolean = () => false;
+  /**
+   * The game clock in ms since the epoch (main.ts: Environment.nowMs()), from which the hour's number
+   * of cars and heavy mix are taken (trafficVolume.ts). Null (tests, tools, `?traffic=full`): the cap
+   * and the fixed mix, as before. Why ms and not a Date: it is read every frame.
+   */
+  clock: (() => number) | null = null;
+  /** The cars to keep on the road now, and the mix a spawn on a wide road draws from. */
+  private target = MAX_CARS;
+  private mix: WideMix = LEGACY_MIX;
+  private isTargetLogged = false;
+  /** The clock's minute (ms / 60 000) the target and mix were last worked out for. */
+  private clockMinute: number | null = null;
   private cars: AiCar[] = [];
   /** Other vehicles the AI must not drive into (the robotaxi), set every frame. */
   extraObstacles: Vector3[] = [];
@@ -367,6 +414,11 @@ export class TrafficAI {
     return this.cars.length;
   }
 
+  /** The cars the AI keeps on the road at the game clock's hour (the cap without a clock). */
+  targetCount(): number {
+    return this.target;
+  }
+
   isAiCollider(handle: number): boolean {
     return this.cars.some((c) => c.body?.collider(0)?.handle === handle);
   }
@@ -411,7 +463,9 @@ export class TrafficAI {
     if (!graph || graph.segments.length === 0) return;
     this.lastPlayer = player;
     for (const p of this.parked) this.slideParked(p, dt);
+    this.followClock();
     this.spawn(graph, focus);
+    this.trimToTarget(focus);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
       const { pos, dir } = this.pose(graph, c);
@@ -1186,11 +1240,72 @@ export class TrafficAI {
     c.seg = next.seg;
   }
 
+  /**
+   * The hour's target and wide-road mix from the game clock (trafficVolume.ts); logged when the target
+   * changes. Without a clock both stay as they were set (the cap and LEGACY_MIX).
+   */
+  private followClock(): void {
+    const ms = this.clock?.();
+    if (ms === undefined) return;
+    // The tables are read to the minute: nothing to work out again until the minute turns.
+    const minute = Math.floor(ms / 60_000);
+    if (minute === this.clockMinute) return;
+    this.clockMinute = minute;
+    const hour = jstHourOfMs(ms);
+    const volume = volumeAtHour(hour);
+    const target = targetCars(MAX_CARS, volume);
+    this.mix = wideMixAt(hour);
+    const isSame = target === this.target && this.isTargetLogged;
+    this.target = target;
+    if (isSame) return;
+    this.isTargetLogged = true;
+    const { bus, truck10t, truck8t } = this.mix;
+    log("traffic_target_changed", {
+      target,
+      maxCars: MAX_CARS,
+      volume: Math.round(volume * 100) / 100,
+      clockH: Math.round(hour * 100) / 100,
+      heavyPct: Math.round((bus + truck10t + truck8t) * 10) / 10,
+      busPct: Math.round(bus * 10) / 10,
+      cars: this.cars.length,
+    });
+  }
+
+  /**
+   * Over the hour's target, take off one car this frame: the farthest from `focus` of those out of
+   * view and beyond TRIM_MIN_M, never one placed by placeCar. None qualifying: wait for the next frame
+   * (or for cars to leave by themselves). Cars already on the road keep driving whatever the hour (a
+   * bus out at midnight drives on until it leaves or is trimmed); the clock only stops new ones.
+   */
+  private trimToTarget(focus: Vector3): void {
+    if (this.cars.length <= this.target) return;
+    let farthest = -1;
+    let farthestM = TRIM_MIN_M;
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i];
+      // Not yet placed on its lane (it stands at the origin until drive() puts it there).
+      const isUnplaced = !Number.isFinite(car.rear.x);
+      if (car.placed || isUnplaced) continue;
+      // Where it was drawn last frame: why not pose() (the lane's point now), it is worked out for
+      // every car each frame the road is over the target, and a frame's travel does not matter here.
+      const pos = car.object.position;
+      const away = pos.distanceTo(focus);
+      const isCandidate = away > farthestM && !this.isSeen(pos);
+      if (!isCandidate) continue;
+      farthest = i;
+      farthestM = away;
+    }
+    if (farthest < 0) return;
+    const c = this.cars[farthest];
+    this.remove(c);
+    this.cars.splice(farthest, 1);
+  }
+
   private spawn(graph: RoadGraph, focus: Vector3): void {
     let tries = 0;
-    while ((this.cars.length < MAX_CARS || this.placeNext) && tries < 4) {
+    while ((this.cars.length < this.target || this.placeNext) && tries < 4) {
       tries++;
-      this.serial = (this.serial * 1664525 + 1013904223) >>> 0;
+      this.serial = nextSpawnSerial(this.serial);
       // A car asked for at a place (the QA hook debug.expressway.trafficAt): there, at its speed.
       const placed = this.placeNext;
       this.placeNext = null;
@@ -1217,19 +1332,10 @@ export class TrafficAI {
       const isHidden = d <= SPAWN_RADIUS && d >= NEAR_PLAYER_M && !this.isSeen(pos);
       if (!placed && !isHidden) continue;
       const dir: 1 | -1 = seg.oneway === -1 ? -1 : seg.oneway === 1 ? 1 : this.serial % 2 ? 1 : -1;
-      // Tokyo's mix: route buses and trucks on the wider roads, motorbikes anywhere.
-      const roll = (this.serial >>> 4) % 100;
-      const isWide = seg.line.width >= 9;
-      const kind: VehicleKind | null =
-        isWide && roll < 6
-          ? "bus"
-          : isWide && roll < 10
-            ? "truck10t"
-            : isWide && roll < 14
-              ? "truck8t"
-              : roll < 22
-                ? "motorbike"
-                : null;
+      // Tokyo's mix: route buses and trucks on the wider roads (their share by the hour, no route
+      // bus before 6:00: trafficVolume.ts), motorbikes anywhere.
+      const isWide = seg.line.width >= WIDE_ROAD_M;
+      const kind: VehicleKind | null = pickKind(kindRoll(this.serial), isWide, this.mix);
       const vehicle = kind && hasVehicleModel(kind) ? createVehicle(kind) : null;
       const taxi = !vehicle && this.serial % 5 < 2;
       const color = taxi ? 0x1d2a4a : COLORS[this.serial % COLORS.length];
@@ -1267,6 +1373,7 @@ export class TrafficAI {
         lookGap: null,
         firstSeen: null,
         putBackHeld: false,
+        placed: placed !== null,
         putBackAt: null,
         shovedAt: null,
         ...this.massOf(kind && vehicle ? kind : taxi ? "jpnTaxi" : "sedan", vehicle, this.serial),

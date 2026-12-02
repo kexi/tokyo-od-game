@@ -94,7 +94,7 @@ const route = isTitle ? [] : routePoints(routeCorners(flag("route") ?? "wards"),
 const startAt = isTitle ? flag("start") : route[0]?.join(",");
 /** --query adds to the page's URL as it is (?phoneTown=full for the phone's full town). */
 const extraQuery = flag("query");
-const url = `${base}?time=day&weather=clear&seed=20261115${startAt ? `&start=${startAt}` : ""}${extraQuery ? `&${extraQuery}` : ""}`;
+const url = `${base}?time=day&weather=clear&traffic=full&seed=20261115${startAt ? `&start=${startAt}` : ""}${extraQuery ? `&${extraQuery}` : ""}`;
 // Only the items asked for: parseGraphics (src/graphics.ts) gives the rest their defaults.
 const stored = { ...(view ? { viewDistance: view } : {}), ...(prebuild ? { shaderPrebuild: prebuild } : {}) };
 const isStored = Object.keys(stored).length > 0;

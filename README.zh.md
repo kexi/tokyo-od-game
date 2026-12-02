@@ -113,6 +113,7 @@ push 到 `main` 后，GitHub Actions 会部署到 GitHub Pages。
 - **交通管制**：出典：「交通規制情報」（公益財団法人日本道路交通情報センター）（https://www.jartic.or.jp/service/opendata/）（2026年10月4日に利用）を加工して作成（来源：“交通管制信息”（公益财团法人日本道路交通情报中心）（https://www.jartic.or.jp/service/opendata/）（2026 年 10 月 4 日使用），经加工制作）。从截至 2026 年 8 月的东京都部分中提取单行道、最高速度、人行横道、停止线和停车让行，并与道路中心线对应。实际驾驶时，请遵守现场的标志与标线。
 - **信号灯位置**：© OpenStreetMap contributors。提取出的数据（`public/data/signals/`）以 Open Database License 1.0 提供（同一文件夹中的 `LICENSE.txt`）。
 - **町丁、区的边界与人口**：出典：政府統計の総合窓口（e-Stat）「国勢調査 令和2年 小地域（町丁・字等別）境界データ 東京都」を加工して作成（来源：政府统计综合窗口（e-Stat）“2020 年国势调查 小地域（町丁、字等）边界数据 东京都”，经加工制作）（依据政府標準利用規約 第2.0版（《政府标准利用规约》第2.0版））。用于显示当前位置、校验地点坐标以及决定行人数量。
+- **各时段的交通量与大型车比例**：出典：国土交通省「令和3年度 全国道路・街路交通情勢調査（道路交通センサス）一般交通量調査 箇所別基本表・時間帯別交通量表（東京都）」（https://www.mlit.go.jp/road/census/r3/index.html）を加工して作成（来源：国土交通省“2021 年度道路交通普查 一般交通量调查 分路段基本表、分时段交通量表（东京都）”，经加工制作）（公共データ利用規約 第1.0版（《公共数据利用规约》第1.0版））。依据 23 区一般道路中进行 24 小时观测的路段的工作日数值，决定各时刻的车辆数以及巴士、卡车的比例（`just make-traffic-volume`）。
 - **大地水准面高**：EGM2008（NGA，公有领域。经由 PROJ-data）。
 - **语音合成**：[sanoTTS-jp](https://github.com/ayutaz/sanoTTS-jp)（代码为 MIT，模型为 LicenseRef-sanoTTS-jp-Model-1.0）。署名声明 (A) 和许可全文见 `public/tts/` 和游戏内的来源画面。
 - **对话 AI（可选）**：Google Gemma 4 E2B（Apache License 2.0）。只有启用了它的设备才会直接从 Hugging Face 下载，并用 LiteRT-LM 在设备内运行。

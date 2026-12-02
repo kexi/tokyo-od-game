@@ -41,7 +41,7 @@ const label = flag("label") ?? "run";
 const base = flag("base") ?? "http://localhost:5173/tokyo-od-game/";
 const start = flag("start") ?? "35.6812,139.7671";
 const view = flag("view") ?? "far";
-const url = `${base}?start=${start}&time=day&weather=clear&seed=20261115`;
+const url = `${base}?start=${start}&time=day&weather=clear&traffic=full&seed=20261115`;
 const isTimed = argv.includes("--time-parse");
 /** Page-side (--time-parse): the timers of the header, installed as main.ts sets window.__game. */
 const TIME_PARSE = `(() => {

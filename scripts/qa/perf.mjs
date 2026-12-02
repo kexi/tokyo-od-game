@@ -51,6 +51,8 @@ for (const [time, weather] of [
     start: "35.681236,139.767125",
     time,
     weather,
+    // The cap's cars at any hour (main.ts ?traffic=full): the baselines were taken with a full road.
+    traffic: "full",
   }))
     url.searchParams.set(key, value);
   const b = await launch(url.href, { port: Number(args.port ?? 9351) });

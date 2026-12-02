@@ -38,7 +38,7 @@ const looks = [
 type Stats = { frames: number; p50: number; p95: number; p99: number; max: number; heapMB: number | null };
 const results: Array<{ look: string } & Stats> = [];
 for (const look of looks) {
-  const url = `${base}?start=35.6537,139.7508&${look.query}&seed=20261110&expressway`;
+  const url = `${base}?start=35.6537,139.7508&${look.query}&seed=20261110&expressway&traffic=full`;
   const b = await launch(url, { width: 1280, height: 720, port: await freePort() });
   const until = async <T>(expr: string, tries = 180): Promise<T> => {
     for (let i = 0; i < tries; i++) {

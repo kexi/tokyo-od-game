@@ -203,6 +203,11 @@ export class Environment {
     return new Date(this.gameMs);
   }
 
+  /** Game time now (ms since the epoch), for readers every frame that need no Date (traffic-ai.ts). */
+  nowMs(): number {
+    return this.gameMs;
+  }
+
   /**
    * A saved replay shows its own moment: the sun, sky and rain of when it happened, while the game
    * clock runs on underneath. null goes back to the game's own time and weather.

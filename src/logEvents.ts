@@ -714,6 +714,21 @@ export const LOG_EVENTS = {
     offLaneM: z.number(),
     playerDistM: z.number().nullable(),
   }),
+  /**
+   * The number of traffic cars the AI keeps on the road changed with the game clock (traffic-ai.ts,
+   * trafficVolume.ts): the new target and the cap it is a share of, that share (the busiest hour =
+   * 1), the clock (JST hours), the heavy and bus shares of a draw on a road 9 m wide or more (%), and
+   * the cars on the road now.
+   */
+  traffic_target_changed: info({
+    target: count,
+    maxCars: count,
+    volume: z.number(),
+    clockH: z.number(),
+    heavyPct: z.number(),
+    busPct: z.number(),
+    cars: count,
+  }),
   /** Traffic AI cars on the expressway at a moment (debug.expressway.traffic, P6). */
   expressway_traffic_seen: info({
     cars: count,
@@ -1295,6 +1310,47 @@ export const LOG_EVENTS = {
   station_page_unreadable: info({ code: z.string(), name: z.string() }),
   levels_missing: info({ day: z.string() }),
   water_levels_written: info({ file: z.string(), gauges: count, tidal: count, bay: z.unknown() }),
+  /**
+   * scripts/traffic-volume.ts wrote the hourly traffic table (knowledge/traffic-volume-by-hour.md): the
+   * sections pooled (general roads observed for 24 hours), the 12-hour ones left out, the busiest
+   * hour, the quietest hour's volume (busiest = 1) and what it would be with the 12-hour ones mixed in.
+   */
+  traffic_volume_written: info({
+    file: z.string(),
+    sections: count,
+    sections12h: count,
+    peakHour: z.number().int(),
+    minVolume: z.number(),
+    minVolumeMixed12h: z.number(),
+  }),
+  /**
+   * scripts/bus-hours.ts counted the 都営バス weekday trips of a GTFS feed: its version and SHA-256,
+   * the weekday services and trips, the earliest first stop time and latest last one (GTFS HH:MM, past
+   * 24:00 the next morning), and per clock hour the trips starting and the trips on the road.
+   */
+  bus_hours_counted: info({
+    feedVersion: z.string(),
+    sha256: z.string(),
+    services: count,
+    trips: count,
+    firstDeparture: z.string(),
+    lastArrival: z.string(),
+    starts: z.array(count).length(24),
+    running: z.array(count).length(24),
+  }),
+  /**
+   * scripts/qa/traffic-hour.ts read the traffic of a page: the phase of the run (the ?time= preset or
+   * the hour jumped to), the seconds into it, the game clock (JST HH:MM), the cars on the road and the
+   * target, and the cars by kind (bus, truck10t, truck8t, motorbike, taxi, car).
+   */
+  traffic_hour_sampled: info({
+    phase: z.string(),
+    elapsedS: count,
+    clock: z.string(),
+    cars: count,
+    target: count,
+    kinds: counts,
+  }),
   // scripts/expressway.ts (the expressway compiler, knowledge/road-redesign-plan.md 4)
   expressway_osm_read: info({ ways: count, universeWays: count, nodes: count, junctions: count }),
   /** belowRuns: tunnels and cuts compiled (P9); belowDeferred: those left for later (below.ts). */

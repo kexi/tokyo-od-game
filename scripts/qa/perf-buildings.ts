@@ -196,7 +196,7 @@ const results: Array<Record<string, unknown>> = [];
 const outDir = join(ROOT, ".qa", "perf-buildings", label);
 mkdirSync(outDir, { recursive: true });
 for (const point of points) {
-  const url = `${base}?start=${point.start.join(",")}&time=day&weather=clear&seed=20261115`;
+  const url = `${base}?start=${point.start.join(",")}&time=day&weather=clear&traffic=full&seed=20261115`;
   const port = await freePort();
   // The request watch rides with the preload: it must be in the page before its first request.
   const b = await launch("about:blank", {
