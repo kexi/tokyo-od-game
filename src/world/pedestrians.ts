@@ -120,6 +120,9 @@ const SPAWN_MIN = 30;
 const SPAWN_MAX = 180;
 const DESPAWN = 230;
 const BODY_RADIUS = 70;
+// Thinning a crowd over its target (trimToCrowd): wait this long over it, then one person a second.
+const TRIM_DELAY_S = 10;
+const TRIM_INTERVAL_S = 1;
 
 /**
  * Body mass (kg) of the person with this id: their age band and sex (a girl's or a boy's given name:
@@ -163,8 +166,23 @@ export class Pedestrians {
   private nextId = 1;
   private spawnSeed = 7;
   raining = false;
-  /** Target crowd size; set from the 町丁 population density. */
+  /**
+   * Target crowd size; set from the 町丁's densities, the hour and the rain (main.ts, crowdVolume.ts).
+   * Over it, fill() adds nobody and trimToCrowd() takes people off out of view.
+   */
   crowd = 30;
+  /**
+   * Whether trimToCrowd() runs. Off under ?traffic=full (main.ts): the perf baselines were taken when
+   * people only left beyond DESPAWN, and taking them off sooner would lighten those runs.
+   */
+  trimsToCrowd = true;
+  /** Seconds over the target on end before trimToCrowd() starts (TRIM_DELAY_S; the tests set 0). */
+  trimDelayS = TRIM_DELAY_S;
+  /** Seconds between two people taken off (TRIM_INTERVAL_S; the tests set 0). */
+  trimIntervalS = TRIM_INTERVAL_S;
+  /** Seconds the crowd has been over its target on end, and since the last one was taken off. */
+  private overS = 0;
+  private sinceTrimS = 0;
   private network: SidewalkNetwork | null = null;
   private car = { pos: new Vector3(), speed: 0, forward: new Vector3(0, 0, 1) };
 
@@ -207,6 +225,7 @@ export class Pedestrians {
     this.car.speed = carSpeed;
     this.car.forward.copy(carForward);
     this.fill(focus);
+    if (this.trimsToCrowd) this.trimToCrowd(focus, dt);
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i];
       const pos = p.object.position;
@@ -556,6 +575,50 @@ export class Pedestrians {
       const p = this.spawn(new Vector3(x, g, z), a * 3.1);
       p.walk = walk;
     }
+  }
+
+  /**
+   * Over the crowd's target (the clock moved on, the rain began, a quieter town) for trimDelayS on end,
+   * take off one person every trimIntervalS: the farthest from `focus` of those walking, out of the
+   * camera's view and no nearer than SPAWN_MIN (where fill() would put a new one). Talking, filming,
+   * dodging, fallen and hurt people stay (other parts of the game hold them, or they are in the middle
+   * of something). None qualifying: try again next frame, or wait for people to leave by themselves
+   * (beyond DESPAWN).
+   *
+   * Why not only wait for them to leave: someone standing still or circling a block keeps everyone
+   * within DESPAWN for minutes, while the 60× clock runs from the evening rush to midnight in about 6
+   * real minutes (as traffic-ai.ts trimToTarget).
+   * Why one a second and not one a frame: crossing from 丸の内 (58 at noon) into the 皇居外苑 (18) took
+   * 40 people off in about 0.7 s, and coming back put them all back. The clock needs one every 6 s at
+   * most (3–5 a minute in the evening), so a second's pace still keeps up.
+   * Why the delay: a short step over a town's border (or along it) and back stays under it, so nobody
+   * is taken off to be put back a moment later (the target's own hysteresis).
+   */
+  private trimToCrowd(focus: Vector3, dt: number): void {
+    const isOver = this.list.length > this.crowd;
+    if (!isOver) {
+      this.overS = 0;
+      return;
+    }
+    this.overS += dt;
+    this.sinceTrimS += dt;
+    const isDue = this.overS >= this.trimDelayS && this.sinceTrimS >= this.trimIntervalS;
+    if (!isDue) return;
+    let farthest = -1;
+    let farthestM = SPAWN_MIN;
+    for (let i = 0; i < this.list.length; i++) {
+      const p = this.list[i];
+      if (p.state !== "walk") continue;
+      const pos = p.object.position;
+      const dist = Math.hypot(pos.x - focus.x, pos.z - focus.z);
+      const isFarther = dist > farthestM;
+      if (!isFarther || this.isSeen(pos)) continue;
+      farthest = i;
+      farthestM = dist;
+    }
+    if (farthest < 0) return;
+    this.remove(farthest);
+    this.sinceTrimS = 0;
   }
 
   private spawn(at: Vector3, heading: number): Pedestrian {

@@ -34,6 +34,10 @@ serve-qa-bundle port="4174":
 fetch-data:
     pnpm exec tsx scripts/fetch-data.ts
 
+# public/data/areas.json の各町丁に昼間人口密度 dd だけを足し直す（東京都 第11表 町丁・字等別昼間人口の CSV は .cache/tokyo-daytime-2020 に取得して SHA-256 を照合。DAYTIME_CSV=<path> で手元の写しを使う。境界は取り直さない）
+add-daytime-density:
+    pnpm exec tsx scripts/fetch-data.ts daytime
+
 # JARTIC 交通規制情報と OSM の信号機・車線などを取得し public/data/regs・signals・roadlanes 等を再生成する
 fetch-regs:
     pnpm exec tsx scripts/regulations.ts
@@ -448,6 +452,10 @@ measure-frame-attribution label="run" base="http://localhost:5173/tokyo-od-game/
 # 時刻の preset で開いて交通の台数・目標・車種を 3 秒ごとに読み、jump を渡すとその時刻と 17 時に跳ばして続けて読む（.qa/traffic-hour/ に書く。開発サーバーが必要。例: just measure-traffic-hour day 45 3）
 measure-traffic-hour time="day" seconds="45" jump="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/traffic-hour.ts --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
+
+# 開始地点と時刻の preset で開いて歩行者の目標人数・歩いている人数・町丁の昼夜の密度を 3 秒ごとに読み、jump を渡すとその時刻に跳ばして続けて読む（.qa/crowd-hour/ に書く。開発サーバーが必要。例: just measure-crowd-hour 35.6717,139.7650 ginza4 night 30 3）
+measure-crowd-hour start="35.6717,139.7650" label="ginza4" time="day" seconds="30" jump="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/crowd-hour.ts --start {{ start }} --label {{ label }} --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
 
 # 首都高の床版の上に自車を置き、昼と雨の夜のフレーム間隔を 12 秒ずつ測って .qa/perf-deck-<label>.json に書く（A/B は変更前を別の開発サーバーで配って base を替える）
 measure-perf-deck label="run" base="http://localhost:5173/tokyo-od-game/":

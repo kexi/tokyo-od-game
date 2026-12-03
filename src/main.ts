@@ -49,7 +49,7 @@ import {
   type Poi,
 } from "./data/schema";
 import { haversineMeters } from "./geo/ellipsoid";
-import { AreaIndex, type AreaFile } from "./geo/areas";
+import { AreaIndex, type AreaFile, type AreaHit } from "./geo/areas";
 import { LocalFrame } from "./geo/frame";
 import { Geoid } from "./geo/geoid";
 import { latToTileY, lonToTileX } from "./geo/tiles";
@@ -160,6 +160,8 @@ import { boardNames } from "./signs/board/content";
 import { createHuman, disposeHuman, loadHumanModels } from "./world/human";
 import { loadFacadeTextures } from "./world/facade";
 import { TrafficAI } from "./world/traffic-ai";
+import { CrowdPlanner, dayWeight, extraWitnesses } from "./world/crowdVolume";
+import { jstHourOfMs, volumeAtHour } from "./world/trafficVolume";
 import {
   formatViolation,
   injuryViolation,
@@ -722,6 +724,7 @@ async function main(): Promise<void> {
   // and the fixed mix, as before) at any hour: the perf and memory measurements (scripts/qa/perf*,
   // frame-attribution.ts, memory-*.ts) compare against baselines taken with a full road, and a
   // night start would otherwise run them with half the cars, falling further as the clock runs.
+  // It also keeps the street crowd on the old resident-only formula (updateCrowd below).
   const isFullTraffic = new URLSearchParams(location.search).get("traffic") === "full";
   traffic.clock = isFullTraffic ? null : () => env.nowMs();
   const regulationTiles = new RegulationTiles();
@@ -1657,16 +1660,51 @@ async function main(): Promise<void> {
   let wardName = "—";
   let townName = "";
   let lastLocate = -Infinity;
+  // The street crowd's target from the last town found, the game clock and the rain (crowdVolume.ts):
+  // residents' density by night, daytime density by day, times the hour's activity. Worked out again
+  // only when the town, the minute, the rain or the graphics' crowdScale changes. `?traffic=full` (the
+  // perf and memory measurements, see isFullTraffic) keeps the old formula on the residents' density:
+  // their baselines were taken with that crowd, at whatever hour the script starts, and with people
+  // leaving only beyond DESPAWN (so no trimming there either).
+  pedestrians.trimsToCrowd = !isFullTraffic;
+  let crowdTown: AreaHit | null = null;
+  const crowdPlanner = new CrowdPlanner(isFullTraffic);
+  const updateCrowd = () => {
+    if (!crowdTown) return;
+    const ms = env.nowMs();
+    const raining = env.isRaining();
+    const scale = QUALITY.crowdScale;
+    const target = crowdPlanner.next(crowdTown, ms, raining, scale);
+    if (target === null || target === pedestrians.crowd) return;
+    const hour = jstHourOfMs(ms);
+    const { density, dayDensity } = crowdTown;
+    pedestrians.crowd = target;
+    log("crowd_target_changed", {
+      target,
+      people: pedestrians.list.length,
+      town: `${crowdTown.ward} ${crowdTown.town}`,
+      residentsPerKm2: density,
+      daytimePerKm2: dayDensity,
+      clockH: Math.round(hour * 100) / 100,
+      dayWeight: Math.round(dayWeight(hour) * 100) / 100,
+      activity: Math.round(volumeAtHour(hour) * 100) / 100,
+      raining,
+      crowdScale: scale,
+      isLegacy: isFullTraffic,
+    });
+  };
   // Ward/town from bundled e-Stat 町丁 polygons (no per-player calls to GSI's reverse geocoder).
   const locate = (lat: number, lon: number) => {
     const hit = areas?.lookup(lat, lon) ?? null;
     if (hit) {
       wardName = hit.ward;
       townName = hit.town;
-      pedestrians.crowd = Math.round((18 + Math.min(26, hit.density / 600)) * QUALITY.crowdScale);
+      crowdTown = hit;
     } else {
       townName = "";
     }
+    // Every locate (twice a second), so the crowd also follows the minute and the rain.
+    updateCrowd();
   };
 
   let lastGeo = { lat: spawn.lat, lon: spawn.lon };
@@ -3956,13 +3994,14 @@ async function main(): Promise<void> {
   ]);
   /**
    * People who could see the car: pedestrians and drivers within 80 m. The people the game draws are
-   * a sample of the street: busier areas (e-Stat density sets the crowd size) have more eyes and
-   * dashcams than those modelled one by one.
+   * a sample of the street: busier streets (the crowd's target, from the town's day and night
+   * densities, the hour and the rain: updateCrowd) have more eyes and dashcams than those modelled one
+   * by one. Under 12 (an office district deep in the night, a quiet street in the rain) adds none.
    */
   const witnessesAround = (carPos: Vector3) =>
     pedestrians.list.filter((q) => q.object.position.distanceTo(carPos) < 80).length +
     traffic.positions().filter((q) => q.distanceTo(carPos) < 80).length +
-    Math.floor(pedestrians.crowd / 12);
+    extraWitnesses(pedestrians.crowd);
   /** The player drove well where people could see: one of them may thank them on Y. */
   const praise = (kind: PraiseKind) => {
     const c = social.maybePraise(kind, witnessesAround(vehicle.position()), env.now().getTime());
@@ -6334,6 +6373,14 @@ async function main(): Promise<void> {
         advance,
         start: () => startButton.click(),
         pedestrians,
+        // What the street crowd's target is worked out from (updateCrowd; scripts/qa/crowd-hour.ts).
+        getCrowd: () => ({
+          town: crowdTown ? `${crowdTown.ward} ${crowdTown.town}` : null,
+          density: crowdTown?.density ?? null,
+          dayDensity: crowdTown?.dayDensity ?? null,
+          crowdScale: QUALITY.crowdScale,
+          raining: env.isRaining(),
+        }),
         traffic,
         control,
         getRoadGraph: () => roadGraph,

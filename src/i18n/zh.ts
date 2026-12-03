@@ -1225,13 +1225,18 @@ export const zh: Messages = {
   "credits.link.terms": "使用条款",
   "credits.estat.source":
     "来源：{estat}“2020 年国势调查 小地域（町丁、字等）边界数据 东京都”，经加工制作（{terms}：依据《政府标准利用规约》第2.0版）。",
-  "credits.estat.use": "用于显示当前位置的区与町丁名称、校验地点坐标，以及决定行人数量（人口密度）。",
+  "credits.estat.use": "用于显示当前位置的区与町丁名称、校验地点坐标，以及决定行人数量（夜间的人口密度）。",
   "credits.h.census": "各时段的交通量与大型车比例",
   "credits.link.census": "道路交通普查",
   "credits.census.source":
     "来源：国土交通省“令和3年度（2021 年度）{census} 一般交通量调查 分路段基本表、分时段交通量表（东京都）”（{url}），经加工制作（《公共数据利用规约》第1.0版）。",
   "credits.census.use":
     "依据 23 区一般道路中进行 24 小时观测的 76 个路段的工作日数值，用于决定各时刻行驶的车辆数以及巴士、卡车所占比例。数值为本游戏自行汇总，并非国土交通省制作。",
+  "credits.h.daytime": "各町丁的昼间人口",
+  "credits.daytime.source":
+    "来源：东京都总务局统计部“基于令和2年（2020 年）国势调查的东京都昼间人口（按工作地、上学地统计的人口）”第11表 町丁、字等别昼间人口（推计）（{url}），东京都总务局，{license}，经加工制作。本游戏对该作品进行了改编（换算为各町丁的昼间人口密度）后使用。",
+  "credits.daytime.use":
+    "用于根据时刻与天气决定行人数量：白天依据昼间人口密度，夜间依据夜间人口（常住人口）密度。数值为本游戏自行换算，并非东京都制作。",
   "credits.h.geoid": "大地水准面高",
   "credits.geoid":
     "EGM2008（U.S. National Geospatial-Intelligence Agency，公有领域）。从 {proj} 的 us_nga_egm08_25.tif 中提取东京周边，用于将海拔转换为椭球高。",

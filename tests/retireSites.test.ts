@@ -60,6 +60,11 @@ const ALLOWED: Array<{ file: string; code: string; why: string }> = [
     why: "the phone template taken out of the loaded glTF: cloned for each phone",
   },
   { file: "src/world/pedestrians.ts", code: "this.remove(i);", why: "Pedestrians.remove, which retires" },
+  {
+    file: "src/world/pedestrians.ts",
+    code: "this.remove(farthest);",
+    why: "Pedestrians.remove, which retires (trimToCrowd)",
+  },
   { file: "src/world/traffic-ai.ts", code: "this.remove(c);", why: "TrafficAI.remove, which retires" },
 ];
 

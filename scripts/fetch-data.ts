@@ -1,6 +1,10 @@
 // Build-time data pipeline: downloads Tokyo open data, verifies each dataset's licence via the
 // catalogue API, normalises POIs for the 23 wards and writes compact JSON into public/data.
 // Run: node scripts/fetch-data.ts   (Node >= 23 strips TypeScript types natively)
+//   `just add-daytime-density` (fetch-data.ts daytime) adds only the daytime density (`dd`) to the
+//   areas.json already there.
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -14,6 +18,14 @@ import {
 import { AreaIndex, encodeRing, type AreaFile } from "../src/geo/areas.ts";
 import { readDbf, readPolygons, simplifyRing, unzip } from "./shapefile.ts";
 import {
+  addDaytimeDensity,
+  DAYTIME_CSV_SHA256,
+  DAYTIME_DATASET_ID,
+  DAYTIME_CSV_URL,
+  readDaytimeTable,
+  type DaytimeTable,
+} from "./daytimePopulation.ts";
+import {
   decodeJapanese,
   findColumn,
   parseCsv,
@@ -25,6 +37,7 @@ import {
 import { log } from "../src/log.ts";
 
 const OUT = join(import.meta.dirname, "..", "public", "data");
+const DAYTIME_CACHE = join(import.meta.dirname, "..", ".cache", "tokyo-daytime-2020", "tj20zv1100.csv");
 const CKAN = "https://catalog.data.metro.tokyo.lg.jp/api/3/action";
 const ODPT = "https://api-public.odpt.org/api/v4";
 const ALLOWED_LICENSES = new Set(["CC-BY-4.0"]);
@@ -344,10 +357,60 @@ async function buildAreas(): Promise<void> {
       w: code - 101,
       n: row.S_NAME,
       d: areaKm2 > 0 ? Math.round(Number(row.JINKO) / areaKm2) : 0,
+      dd: 0, // set below from the daytime table (addDaytimeDensity)
       b: [minX, minY, maxX, maxY].map((v) => Math.round(v * 1e5)) as [number, number, number, number],
       r: rings.map(encodeRing),
     });
   });
+  logDaytime(addDaytimeDensity(file, await loadDaytimeTable()));
+  await writeFile(join(OUT, "areas.json"), JSON.stringify(file));
+  log("areas_written", { towns: file.towns.length });
+}
+
+/**
+ * 東京都「町丁・字等別昼間人口（推計）」(令和2年国勢調査, CC BY 4.0): from DAYTIME_CSV=<path>, else the cache
+ * (downloaded once), checked against the pinned SHA-256 either way (scripts/daytimePopulation.ts).
+ */
+async function loadDaytimeTable(): Promise<DaytimeTable> {
+  // Licence gate as for the POI sources: the catalogue entry must still say CC BY 4.0.
+  const pkg = await ckanPackage(DAYTIME_DATASET_ID);
+  if (!ALLOWED_LICENSES.has(pkg.license_id)) {
+    throw new Error(`licence ${pkg.license_id} not allowed for ${DAYTIME_DATASET_ID} (${pkg.title})`);
+  }
+  log("licence_verified", { dataset: DAYTIME_DATASET_ID, license: pkg.license_id, note: null });
+  const path = process.env.DAYTIME_CSV ?? DAYTIME_CACHE;
+  const isMissing = !existsSync(path);
+  if (isMissing) {
+    log("download", { url: DAYTIME_CSV_URL });
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, await fetchBytes(DAYTIME_CSV_URL));
+  }
+  const bytes = new Uint8Array(await readFile(path));
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const isChanged = sha256 !== DAYTIME_CSV_SHA256;
+  if (isChanged) throw new Error(`${path}: SHA-256 ${sha256} is not the pinned one (the table changed?)`);
+  return readDaytimeTable(parseCsv(new TextDecoder("utf-8").decode(bytes)));
+}
+
+function logDaytime(stats: ReturnType<typeof addDaytimeDensity>): void {
+  log("areas_daytime_joined", {
+    towns: stats.towns,
+    joined: stats.joined,
+    missing: stats.missing,
+    unmatched: stats.unmatched,
+    missingNames: stats.missingNames,
+    unmatchedNames: stats.unmatchedNames,
+  });
+}
+
+/**
+ * Only the daytime density: reads the areas.json already there, sets `dd` on every town and writes it
+ * back with nothing else changed. Why not `fetch-data areas`: that downloads the e-Stat boundaries
+ * again and rebuilds every polygon, for one new field.
+ */
+async function addDaytimeToAreas(): Promise<void> {
+  const file = JSON.parse(await readFile(join(OUT, "areas.json"), "utf8")) as AreaFile;
+  logDaytime(addDaytimeDensity(file, await loadDaytimeTable()));
   await writeFile(join(OUT, "areas.json"), JSON.stringify(file));
   log("areas_written", { towns: file.towns.length });
 }
@@ -434,3 +497,4 @@ if (!only || only === "areas") await buildAreas();
 if (!only || only === "pois") await buildPois();
 if (!only || only === "busstops") await buildBusStops();
 if (!only || only === "geoid") await buildGeoid();
+if (only === "daytime") await addDaytimeToAreas();

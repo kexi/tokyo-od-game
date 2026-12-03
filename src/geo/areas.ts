@@ -1,6 +1,6 @@
 /**
  * 町丁 (small-area) lookup from e-Stat census boundaries, shared by the build script (POI
- * validation) and the game (current ward/town, crowd density). Replaces calls to GSI's reverse
+ * validation) and the game (current ward/town, crowd density by night and by day). Replaces calls to GSI's reverse
  * geocoder, which GSI provides mainly for its own map site.
  *
  * File format (public/data/areas.json): coordinates are integers in 1e-5° units, each ring
@@ -13,12 +13,16 @@ export type AreaFile = {
     w: number; // index into wards
     n: string; // town name (町丁・字)
     d: number; // residents per km² (2020 census)
+    // People there in the daytime per km² (東京都 第11表 町丁・字等別昼間人口, scripts/daytimePopulation.ts).
+    // Optional: a file from before 2026-12-03 (a browser's or a service worker's cache) has none.
+    dd?: number;
     b: [number, number, number, number]; // bbox minLon,minLat,maxLon,maxLat (1e-5°)
     r: number[][]; // rings, delta-encoded [x0,y0,dx,dy,…] (1e-5°)
   }>;
 };
 
-export type AreaHit = { ward: string; town: string; density: number };
+/** density: residents per km²; dayDensity: people there in the daytime per km². */
+export type AreaHit = { ward: string; town: string; density: number; dayDensity: number };
 
 const Q = 1e5;
 const CELL = 1000; // 0.01° grid cells in 1e-5° units
@@ -27,6 +31,7 @@ type Town = {
   ward: string;
   town: string;
   density: number;
+  dayDensity: number;
   bbox: [number, number, number, number];
   rings: Int32Array[];
 };
@@ -40,6 +45,9 @@ export class AreaIndex {
       ward: file.wards[t.w],
       town: t.n,
       density: t.d,
+      // No daytime density (an older file): the residents' one, so the crowd keeps a number (as before
+      // the field, day and night alike) instead of NaN, which would let nobody appear.
+      dayDensity: t.dd ?? t.d,
       bbox: t.b,
       rings: t.r.map(decodeRing),
     }));
@@ -78,7 +86,8 @@ export class AreaIndex {
     for (const i of candidates) {
       const t = this.towns[i];
       const isInBox = x >= t.bbox[0] && x <= t.bbox[2] && y >= t.bbox[1] && y <= t.bbox[3];
-      if (isInBox && insideRings(t.rings, x, y)) return { ward: t.ward, town: t.town, density: t.density };
+      if (isInBox && insideRings(t.rings, x, y))
+        return { ward: t.ward, town: t.town, density: t.density, dayDensity: t.dayDensity };
     }
     return null;
   }
