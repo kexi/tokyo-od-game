@@ -1,7 +1,14 @@
 # Directory Update Log
 
+## 2026-12-04
+
+- **Update**: [時刻による歩行者の人数](crowd-by-hour.md) をレビューの指摘で訂正。(1) 区部の行と単位の和の差 20 を「"-" の分」と書いたのは誤りで、区ごとに −5〜+14 と符号がばらばら・"-" の無い区にも差があるので推計の端数とした。(2) 名前の違う 11 町丁を区の昼夜間人口比で代用していたのをやめ、別名の表 TOWN_ALIASES で表の行に結んだ（戸塚町 7,618 → 234,294、神田多町 448,556 → 78,579 など。結合 3,135・"-" 6・不一致 0、dd の最大は 357,144）。(3) 目標が下がったときの減らし方を 1 フレーム 1 人から「10 秒続けて超えたら 1 秒に 1 人」に替えた（境をまたぐと 0.7 秒で 40 人消えていた）。(4) 目撃者の補正（目標 ÷ 12）が 0 になる町丁の数を仮定に書いた。dd の無い古い areas.json では d を使う。
+
 ## 2026-12-03
 
+- **Creation**: [時刻による歩行者の人数](crowd-by-hour.md) を追加。東京都 第11表 町丁・字等別昼間人口（推計、令和2年国勢調査、CC BY 4.0、CSV の SHA-256 とカタログの license_id を照合）を区と正規化した町丁名で areas.json に結ぶ scripts/daytimePopulation.ts と `just add-daytime-density`（dd だけを足す。dd を外すと元のファイルとバイト一致）、結合の数（3,125 結合・「-」5・名前の違い 11、依頼文の 37 行・3,120 との違い）、区の昼夜間人口比による代わりの値、人数の式（対数の尺度・夜と昼の基準を係数の重みで混ぜる・活動・雨 0.7・旧来の上限で頭打ち）と密度のまま混ぜなかった理由、4 地点の表、目標が下がったときの減らし方（pedestrians.ts trimToCrowd）、`?traffic=full` で旧来の式のままにしたこと、ヘッドレスの計測（scripts/qa/crowd-hour.ts・`just measure-crowd-hour`）を記録。
+- **Update**: [時刻による交通量と大型車の比率](traffic-volume-by-hour.md)・[性能の基準値](perf-baseline.md)・[POI 座標の品質](poi-coordinate-quality.md)・[目撃者の撮影](witness-phones.md)・[追跡とその後](pursuit-and-aftermath.md) に、歩行者の人数が昼夜の密度・時刻・雨で決まるようになったこと（`?traffic=full` では旧来の式のまま）への参照を追記。
+- **Update**: [データ・ソフトウェアの利用条件](licensing-decisions.md) に東京都総務局統計部の昼間人口（カタログ t000003d0000000627、CC BY 4.0）の行を追加。
 - **Creation**: [時刻による交通量と大型車の比率](traffic-volume-by-hour.md) を追加。道路交通センサス（令和3年度・東京都）の 23 区の一般道・24 時間観測 76 区間から時間帯係数と大型車比率を集計する scripts/traffic-volume.ts（`just make-traffic-volume`、CSV の SHA-256 を照合）、交通 AI の目標台数 round(上限 × 係数) と大型の確率（bus は 6 % のまま・0〜5 時台は 0、残りをトラック。bus を大型の 6/14 に連動させた最初の版が GTFS の便数と逆向きになった経緯も）、0〜5 時台の bus 0 の根拠（scripts/bus-hours.ts・`just count-bus-hours`、都営バス GTFS の始発 05:02・終着 23:39）、視界の外で 200 m より遠い車から 1 フレーム 1 台減らす方式、幹線に偏った 76 区間（一般国道 61・主要地方道 15）を全道路に当てる仮定、交通量と密度の仮定・休日が未対応なこと、性能・メモリの計測は `?traffic=full` で満車のまま測ること、ヘッドレスでの台数（scripts/qa/traffic-hour.ts・`just measure-traffic-hour`。昼 31・夜 16→14・3:00 で 30→11）を記録。
 - **Update**: [データ・ソフトウェアの利用条件](licensing-decisions.md) に国土交通省 道路交通センサス（公共データ利用規約 1.0、URL つきの出典と「を加工して作成」。利用規約 https://www.mlit.go.jp/link.html はレビュー担当が確認）の行を追加。
 - **Update**: [性能の基準値](perf-baseline.md) に、基準値は交通が常に上限まで湧いていたときの値で、以後の計測は `?traffic=full` を付けて満車のまま測ることを追記。

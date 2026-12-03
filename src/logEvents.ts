@@ -715,6 +715,26 @@ export const LOG_EVENTS = {
     playerDistM: z.number().nullable(),
   }),
   /**
+   * The street crowd's target changed (main.ts, crowdVolume.ts): on entering a town, as the game clock
+   * turns or the rain starts or stops. The new target and the people walking now, the town's residents'
+   * and daytime densities (per km²), the clock (JST hours), the day's weight between them and the
+   * hour's activity (both 0–1, from the traffic census), the rain, the graphics' crowdScale, and
+   * whether the old resident-only formula is in force (?traffic=full).
+   */
+  crowd_target_changed: info({
+    target: count,
+    people: count,
+    town: z.string(),
+    residentsPerKm2: z.number(),
+    daytimePerKm2: z.number(),
+    clockH: z.number(),
+    dayWeight: z.number(),
+    activity: z.number(),
+    raining: z.boolean(),
+    crowdScale: z.number(),
+    isLegacy: z.boolean(),
+  }),
+  /**
    * The number of traffic cars the AI keeps on the road changed with the game clock (traffic-ai.ts,
    * trafficVolume.ts): the new target and the cap it is a share of, that share (the busiest hour =
    * 1), the clock (JST hours), the heavy and bus shares of a draw on a road 9 m wide or more (%), and
@@ -1140,6 +1160,20 @@ export const LOG_EVENTS = {
   poi_dropped_ward_mismatch: info({ name: z.string(), stated: z.string(), located: z.string() }),
   pois_written: info({ total: count, counts, wards: counts }),
   areas_written: info({ towns: count }),
+  /**
+   * The daytime table (東京都 第11表 町丁・字等別昼間人口) joined to areas.json's towns by ward and name
+   * (scripts/daytimePopulation.ts): the distinct towns, those joined with a 昼間人口, those whose row has
+   * "-" and those not found (both get the ward's day/night ratio × their residents), with the names of
+   * the last two ("<ward code> <normalised name>").
+   */
+  areas_daytime_joined: info({
+    towns: count,
+    joined: count,
+    missing: count,
+    unmatched: count,
+    missingNames: ids,
+    unmatchedNames: ids,
+  }),
   busstops_written: info({ stops: count }),
   geoid_written: info({ points: count, minM: z.number(), maxM: z.number() }),
   jartic_download: info({ month: z.string(), link: z.string() }),
@@ -1350,6 +1384,24 @@ export const LOG_EVENTS = {
     cars: count,
     target: count,
     kinds: counts,
+  }),
+  /**
+   * The street crowd at a moment of scripts/qa/crowd-hour.ts: the phase (the ?time= preset or
+   * jump<h>), seconds into it, the clock (JST HH:MM), the crowd's target and the people walking, the
+   * town and its residents' and daytime densities (per km²; null before a town is found), crowdScale
+   * and the rain.
+   */
+  crowd_hour_sampled: info({
+    phase: z.string(),
+    elapsedS: count,
+    clock: z.string(),
+    target: count,
+    people: count,
+    town: z.string().nullable(),
+    density: z.number().nullable(),
+    dayDensity: z.number().nullable(),
+    crowdScale: z.number(),
+    raining: z.boolean(),
   }),
   // scripts/expressway.ts (the expressway compiler, knowledge/road-redesign-plan.md 4)
   expressway_osm_read: info({ ways: count, universeWays: count, nodes: count, junctions: count }),

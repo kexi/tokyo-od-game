@@ -10,6 +10,7 @@ const OFL_URL = "https://openfontlicense.org/";
 const OSM_COPYRIGHT = "https://www.openstreetmap.org/copyright";
 const ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/";
 const CENSUS_URL = "https://www.mlit.go.jp/road/census/r3/index.html";
+const DAYTIME_URL = "https://catalog.data.metro.tokyo.lg.jp/dataset/t000003d0000000627";
 
 const esc = (s: string) =>
   s.replace(
@@ -35,7 +36,7 @@ const html = (words: Words, key: MessageKey, params?: Params) => interpolate(esc
  * the credit follow (the original's in Japanese, the translation's translated).
  *
  * Why not translate it alone: the terms (東京都オープンデータ利用規約, PLATEAU, 地理院, JARTIC,
- * ODPT, 気象庁, e-Stat, 道路交通センサス, the つくよみちゃん corpus) give their wording in Japanese.
+ * ODPT, 気象庁, e-Stat, 道路交通センサス, 昼間人口, the つくよみちゃん corpus) give their wording in Japanese.
  */
 function required(key: MessageKey, params: (words: Words) => Params = () => ({})): string {
   const original = html(inJa, key, params(inJa));
@@ -61,7 +62,9 @@ function holder(publisher: string): string {
  * Attribution in the wording each licensor asks for (terms checked on 2026-10-04):
  * 東京都オープンデータ利用規約 2(1)イ, ODPT FAQ (CC BY credit), PLATEAU site policy / PDL1.0,
  * 地理院タイル利用規約, 気象庁ホームページ利用規約 + 留意事項; and the 道路交通センサス table baked into
- * src/world/trafficVolumeTable.ts (PDL1.0 per https://www.mlit.go.jp/link.html: source with its URL and 「加工して作成」). Kept in code next to the endpoints
+ * src/world/trafficVolumeTable.ts (PDL1.0 per https://www.mlit.go.jp/link.html: source with its URL and 「加工して作成」);
+ * and 東京都's daytime population baked into public/data/areas.json `dd` (CC BY 4.0, 利用規約 2(1)イ: title,
+ * 東京都・総務局, the licence, and 「改変して利用」, with the URL as for the census). Kept in code next to the endpoints
  * so that adding a data source without credit is visible in review.
  */
 const ttsUrl = (file: string) => new URL(`${import.meta.env.BASE_URL}tts/${file}`, location.href).href;
@@ -288,6 +291,15 @@ export function renderCredits(
       url: link(CENSUS_URL, CENSUS_URL),
     })),
     text("credits.census.use"),
+  )}</p>
+
+  <h3>${text("credits.h.daytime")}</h3>
+  <p>${then(
+    required("credits.daytime.source", () => ({
+      url: link(DAYTIME_URL, DAYTIME_URL),
+      license: link(CC_BY_DEED, "CC BY 4.0"),
+    })),
+    text("credits.daytime.use"),
   )}</p>
 
   <h3>${text("credits.h.geoid")}</h3>
