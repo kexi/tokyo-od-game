@@ -1,6 +1,6 @@
 import { Vector3 } from "three";
 import { steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
-import { isLaneChangeBanned, laneOfOffset, laneOfPoint } from "../world/laneChange";
+import { isLaneChangeBanned, laneOfOffset, laneOfPoint, laneWidth } from "../world/laneChange";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
 import { inForce, type GameClock } from "../world/ruleTime";
@@ -31,6 +31,7 @@ import {
   judgeAhead,
   junctionsAhead,
   OWN_HALF,
+  OWN_WIDTH_HALF,
   PASS_GAP,
   passPlan,
   placeOnRoute,
@@ -45,6 +46,20 @@ import {
   type Verdict,
 } from "./autoTraffic";
 import { laneCentre } from "./drivePath";
+import {
+  AUTOPILOT_GAP_MARGIN,
+  AUTOPILOT_LANE_LINE_KEEP,
+  AUTOPILOT_OVERTAKE_MARGIN,
+  AUTOPILOT_SLOW_PASS_KMH,
+  heldOf,
+  kerbPass,
+  LATCH_PAST_M,
+  LEFT_TURN_NO_PASS_M,
+  RIDER_HALF_WIDTH,
+  SHIFT_RATE,
+  sideGap,
+  type KerbPass,
+} from "./kerbPass";
 import { axisAt, laneAt, planRoute, progressOn, type Route } from "./navigation";
 import { isDrivable as isRoutable, isOnGround } from "../world/roadClass";
 import { runOf } from "../world/laneLinks";
@@ -278,6 +293,56 @@ export type FrontPick = {
 /** How far ahead along the route (m) FrontPick lists the vehicles weighed: the follow's reach. */
 const PICK_LIST_M = 60;
 
+/** How far ahead (m, centre to centre along the route) a rider at the edge is weighed (design §3.7). */
+const RIDER_LOOK_M = 40;
+/** ... or as far as the car goes in this many seconds, when farther (m/s × s). */
+const RIDER_LOOK_S = 5;
+/** A pass's cap is reached this far (m) before the nose comes to the rider's tail (the pedals lag). */
+const RIDER_CAP_BEFORE = 3;
+/** How hard (m/s²) the car comes down to a pass's cap before its nose reaches the rider's tail. */
+const RIDER_SLOWING = 1.5;
+/** How near (m) the shift and the body's gap must be to what the pass needs before the car closes in. */
+const OUT_TOLERANCE = 0.1;
+/** How hard (m/s²) the car could still brake to stay behind a rider it was passing; harder, it is committed. */
+const RIDER_COMMIT_DECEL = 3;
+/** A standing rider this close (m, its front to the crosswalk) is 横断歩道の直前 (第38条第2項). */
+const CROSSWALK_JUST_BEFORE = 5;
+
+/** A rider decision that can be held while beside it (kerbPass.ts; a follow never comes alongside). */
+type RiderDecision = Exclude<KerbPass, { action: "follow" }>;
+
+/** What kerbRiders found: the riders it handled, the speed they allow, the one followed and its gap. */
+type KerbLook = { handled: Set<Seen>; cap: number; follow: Seen | null; followGap: number };
+
+/**
+ * The last decision on a rider at the left edge (AutoDriver.riderPass), for the log only (PR B1's
+ * autopilot_rider_pass): the action and a follow's reason, the gap the car measured from its line
+ * plus the shift (m), the shift (m, right +), the cap (km/h, null: none), and whether it is beside
+ * the rider with the decision held.
+ */
+export type RiderPassNote = {
+  action: KerbPass["action"];
+  reason: Extract<KerbPass, { action: "follow" }>["reason"] | null;
+  gapM: number;
+  shiftM: number;
+  capKmh: number | null;
+  beside: boolean;
+};
+
+/**
+ * Moving traffic the junction rules (第36条・第37条) and a manoeuvre's look (第25条の2) give way to:
+ * vehicles and riders (a bicycle is a 車両, 軽車両, 第2条第1項第8号・第11号).
+ */
+const isTraffic = (o: DriveObstacle) => o.kind === "vehicle" || o.kind === "rider";
+
+/** A road user going the route's way at its place (its heading within 60° of the street's; none: yes). */
+function isSameWay(route: Route, s: Seen): boolean {
+  const h = s.o.heading;
+  if (h === undefined) return true;
+  const d = axisAt(route, Math.min(route.length, Math.max(0, s.at))).dir;
+  return Math.sin(h) * d.x + Math.cos(h) * d.z > LINED_UP;
+}
+
 const isDrivable = (seg: Segment) => isRoutable(seg.line, "autopilot") && seg.line.width >= 3;
 const SIGNAL_BEFORE = 30; // 右左折の合図は 30 m 手前から (施行令 第21条)
 /** A lane change eased at 1 m per 10 m (drivePath LANE_SLOPE) takes about this long to cross a lane. */
@@ -392,6 +457,31 @@ export class AutoDriver {
   private readonly stood = new Map<object, number>();
   private pass: Pass | null = null;
   private passShift = 0;
+  /**
+   * Moving right within the lane past a rider at the left edge (kerbRiders, kerbPass.ts): the shift
+   * now (m, left +, as passShift) and the decision held while beside a rider (LATCH_PAST_M). Why a
+   * field of its own and not passShift: passing() zeroes passShift on every look without a pass.
+   */
+  private riderShift = 0;
+  private riderLatch: { key: object; decision: RiderDecision } | null = null;
+  /**
+   * The rider the last look passed (or let be), and how: kerbPass's thresholds hold lower for it,
+   * and it is held with this decision if it is found alongside without a latch.
+   */
+  private riderLast: { key: object; decision: RiderDecision } | null = null;
+  /** The driven line off the path (m, left +) without riderShift, from the last steerFor. */
+  private lineFromPath = 0;
+  /** A rider at the edge is alongside (kerbRiders): steerFor holds the car from moving left. */
+  private isBesideRider = false;
+  /** The rider a too-late follow drops back from, shift kept, until the car is behind it again. */
+  private riderDropping: object | null = null;
+  /**
+   * The last decision on a rider at the left edge (null: none in reach), for the log only: PR B1
+   * logs autopilot_rider_pass when `riderPassChanges` moves. Why not a log line from here: the
+   * driver does not know whose it is (the autopilot's or the robotaxi's), as with frontPick.
+   */
+  riderPass: RiderPassNote | null = null;
+  riderPassChanges = 0;
   private blockedFor = 0;
   private unsureFor = 0;
   private rerouted = false;
@@ -536,6 +626,7 @@ export class AutoDriver {
     this.lateral = null;
     this.pass = null;
     this.passShift = 0;
+    this.dropRider();
     return true;
   }
 
@@ -696,6 +787,7 @@ export class AutoDriver {
     if (why) {
       this.pass = null;
       this.passShift = 0;
+      this.dropRider();
       if (Math.abs(this.speed) > 0.4) return out({ ...HOLD, steer: 0 });
       this.startPlanning(world, route, why);
       return out(HOLD);
@@ -1007,7 +1099,11 @@ export class AutoDriver {
     const nose = this.position.clone().addScaledVector(this.heading(), 1.6);
     const nosePlace = placeOnRoute(route, nose, this.at - 6, this.at + 10, Math.max(1, this.hint - 4));
     const own = nosePlace?.lateral ?? 0;
-    const vehicles = seen.filter((s) => s.o.kind !== "person");
+    // Riders at the left edge first (kerbPass.ts): those it lets be or passes within the lane are
+    // no car in front, one it stays behind is followed here. None of them is weighed by judgeAhead
+    // (a rider never stalls) or by the front's band. With no rider the look is as before.
+    const kerb = this.kerbRiders(route, world, seen, own, dt);
+    const vehicles = seen.filter((s) => s.o.kind !== "person" && !kerb.handled.has(s));
     // Lined up with the street (not crossing it in a junction).
     const isAligned = (s: Seen) => {
       const h = s.o.heading;
@@ -1057,7 +1153,23 @@ export class AutoDriver {
       this.looked.front = { gap, along: front.along, stoppedFor: front.stoppedFor, kind: front.o.kind };
       this.looked.follow = follow;
     }
-    const junction = this.junctions(route, world, vehicles);
+    // A rider it stays behind (or has not yet moved out for) is the car in front when nearer.
+    const ridden = kerb.follow;
+    const isRiderNearer = ridden !== null && (!front || ridden.at < front.at);
+    if (ridden && isRiderNearer) {
+      this.frontGap = kerb.followGap;
+      this.looked.front = {
+        gap: kerb.followGap,
+        along: ridden.along,
+        stoppedFor: ridden.stoppedFor,
+        kind: "rider",
+      };
+    }
+    if (kerb.cap < cap) {
+      cap = kerb.cap;
+      this.looked.follow = kerb.cap;
+    }
+    const junction = this.junctions(route, world, vehicles, kerb.follow);
     const merge = this.merge(route, world);
     this.looked.junction = junction;
     this.looked.merge = merge;
@@ -1068,6 +1180,286 @@ export class AutoDriver {
     this.passing(route, world, verdict, onStreet, dt);
     if (this.pass && this.pass.phase !== "signal") cap = Math.min(cap, PASS_TOP);
     return cap;
+  }
+
+  /**
+   * Riders at the left edge (第18条第3項, kerbPass.ts, design §3.7): DriveObstacle kind rider, going
+   * the car's way, left of its driven line. The one it is beside keeps its decision (besideRider)
+   * until the car's rear is LATCH_PAST_M past it. The nearest ahead is weighed (aheadRider) with the
+   * car kept in its lane (room to the lane's right line, never across the centre, no 合図):
+   * - free: no car in front;
+   * - pass: move right by the shift (riderShift, SHIFT_RATE), and under ENOUGH_GAP be down to
+   *   AUTOPILOT_SLOW_PASS_KMH before the nose reaches its tail. It stays the car in front until the
+   *   body is out where the shift puts it: the eased lateral and pure pursuit lag the shift;
+   * - follow (or a capped pass no faster than the rider by AUTOPILOT_OVERTAKE_MARGIN): the car in
+   *   front at QUEUE_GAP (第26条). It never counts as stalled, so the car never gives up behind it.
+   * Whatever is decided, the shift never moves back left while a rider is alongside.
+   * Returns those handled here (out of judgeAhead and the front's band), the speed they allow, and
+   * the rider followed with the gap to its tail.
+   */
+  private kerbRiders(
+    route: Route,
+    world: DriveWorld,
+    seen: readonly Seen[],
+    own: number,
+    dt: number,
+  ): KerbLook {
+    const look: KerbLook = { handled: new Set<Seen>(), cap: Infinity, follow: null, followGap: Infinity };
+    const line = this.lineFromPath;
+    const riders = seen.filter((s) => s.o.kind === "rider" && s.lateral - line >= 0 && isSameWay(route, s));
+    let target = 0;
+    let noted: { decision: KerbPass; gap: number } | null = null;
+    const beside = this.besideRider(riders);
+    if (beside) {
+      look.handled.add(beside.rider);
+      const held = beside.decision;
+      if (held.action === "pass") {
+        target = -held.shift;
+        look.cap = held.capMps;
+      }
+      noted = { decision: held, gap: this.riderPass?.gapM ?? 0 };
+    }
+    // Far enough to have moved out before the following distance (第26条) would slow the car: 45 m
+    // at 56 km/h, more than the 40 m of the design.
+    const reach = Math.max(RIDER_LOOK_M, Math.abs(this.speed) * RIDER_LOOK_S);
+    const front = this.at + OWN_HALF;
+    // The rider it drops back from stays the one weighed (and followed) though alongside.
+    const isDroppingFrom = (s: Seen) => this.riderDropping !== null && s.o.key === this.riderDropping;
+    const isAheadInReach = (s: Seen) =>
+      s !== beside?.rider && (s.at - s.half > front - 0.5 || isDroppingFrom(s)) && s.at - this.at < reach;
+    const next = riders.find(isAheadInReach);
+    if (next) {
+      const ahead = this.aheadRider(route, world, next, own, look);
+      target = Math.min(target, ahead.target);
+      noted = { decision: ahead.decision, gap: ahead.gap };
+    }
+    const last = this.riderLast;
+    const isLastGone = !next && last !== null && !riders.some((s) => s.o.key === last.key);
+    if (isLastGone) this.riderLast = null;
+    const dropping = this.riderDropping;
+    const isDroppingGone = dropping !== null && !riders.some((s) => s.o.key === dropping);
+    if (isDroppingGone) this.riderDropping = null;
+    // Never back left toward a rider alongside, whatever the latest decision says: a pass that turns
+    // to a follow (a left turn coming within 30 m) a few metres short of its tail is too late to stop
+    // behind it, and moving back put the car beside it at 0.76 m at 42 km/h (review, 2026-12-04).
+    const isAnyAlongside = riders.some((s) => this.isAlongside(s));
+    if (isAnyAlongside) target = Math.min(target, this.riderShift);
+    this.isBesideRider = isAnyAlongside;
+    const step = SHIFT_RATE.value * dt;
+    this.riderShift += Math.max(-step, Math.min(step, target - this.riderShift));
+    this.noteRiderPass(noted?.decision ?? null, noted?.gap ?? 0, this.riderLatch !== null);
+    return look;
+  }
+
+  /** From the nose at its tail until the rear is LATCH_PAST_M past its front. */
+  private isAlongside(s: Seen): boolean {
+    const isNoseAtTail = this.at + OWN_HALF > s.at - s.half;
+    return isNoseAtTail && !this.isPastRider(s);
+  }
+
+  /** The car's rear is LATCH_PAST_M past the rider's front. */
+  private isPastRider(s: Seen): boolean {
+    return this.at - OWN_HALF > s.at + s.half + LATCH_PAST_M.value;
+  }
+
+  /**
+   * The rider the car is beside with its decision held (riderLatch), or null. The look at which the
+   * nose came to its tail may have been stepped over (a long frame, or closing faster than 0.5 m a
+   * look, as on a stopped rider at 56 km/h): a rider alongside now that the last look passed or let
+   * be (riderLast) is held with that decision. Past it, both are let go.
+   */
+  private besideRider(riders: readonly Seen[]): { rider: Seen; decision: RiderDecision } | null {
+    const latch = this.riderLatch;
+    const latched = latch ? riders.find((s) => s.o.key === latch.key) : undefined;
+    const last = this.riderLast;
+    const isMissed = (s: Seen) => last !== null && s.o.key === last.key && this.isAlongside(s);
+    const missed = !latched && last ? riders.find(isMissed) : undefined;
+    const held = latched && latch ? latch : missed && last ? last : null;
+    const rider = latched ?? missed;
+    this.riderLatch = null;
+    if (!held || !rider) return null;
+    if (this.isPastRider(rider)) {
+      if (last?.key === held.key) this.riderLast = null;
+      return null;
+    }
+    this.riderLatch = held;
+    return { rider, decision: held.decision };
+  }
+
+  /**
+   * The nearest rider ahead: weighed (weighRider), followed or passed into `look`, held once the
+   * nose comes to its tail. A follow right after a pass of the same rider, when the car could no
+   * longer stop behind it at ease (its closing speed's stopping distance at RIDER_COMMIT_DECEL, plus
+   * a metre, is more than the gap to its tail), is too late (a hole in design §3.3, review
+   * 2026-12-04): whatever the reason, the car keeps its shift and drops back behind the rider at the
+   * follow's 第26条 speed (riderDropping), never finishing the pass. Returns the shift it wants (left +) and the decision with its gap, for the log.
+   */
+  private aheadRider(
+    route: Route,
+    world: DriveWorld,
+    next: Seen,
+    own: number,
+    look: KerbLook,
+  ): { target: number; decision: KerbPass; gap: number } {
+    look.handled.add(next);
+    const weighed = this.weighRider(route, world, next);
+    const front = this.at + OWN_HALF;
+    const tail = next.at - next.half - front;
+    const key = next.o.key;
+    const decision = weighed.decision;
+    const expected = weighed.gapNow + (decision.action === "pass" ? decision.shift : 0);
+    const passing = decision.action === "follow" ? null : decision;
+    const wasPassing = key !== undefined && this.riderLast?.key === key;
+    this.riderLast = passing && key ? { key, decision: passing } : null;
+    // A follow too late to stay behind with ease (its closing speed's stopping distance at
+    // RIDER_COMMIT_DECEL, plus a metre, more than the gap to its tail), right after a pass of the
+    // same rider: whatever the reason, keep the shift and come down to the follow's speed until the
+    // car is back behind it (riderDropping). Why not finish the pass instead: the follow may be the
+    // rider moving out (round a parked car, design §3.4), and finishing went by at 56 km/h 0.10 m
+    // from it (review, 2026-12-04).
+    const closing = Math.max(0, this.speed - next.along);
+    const isCommitted = tail < closing ** 2 / (2 * RIDER_COMMIT_DECEL) + 1;
+    const isFollow = decision.action === "follow";
+    const isLateFollow = isFollow && wasPassing && isCommitted;
+    if (isLateFollow && key) this.riderDropping = key;
+    const isDroppingFromIt = isFollow && key !== undefined && this.riderDropping === key;
+    const isBackBehind = !isCommitted && tail > 0;
+    // Overshot a standing rider (came to a stop with the nose past its front): it is behind now, no
+    // car in front to follow. Following it held the car there for good (re-review: on a crosswalk,
+    // 120 s). The shift stays by the rule for a rider alongside. A moving rider gets ahead again.
+    const isStanding = next.along < STANDING_SPEED;
+    const isOvershot = isDroppingFromIt && isStanding && front > next.at + next.half;
+    const isDroppedBack = isDroppingFromIt && (isBackBehind || isOvershot);
+    if (isDroppedBack) this.riderDropping = null;
+    if (isOvershot) return { target: this.riderShift, decision, gap: expected };
+    const isStillDropping = isDroppingFromIt && !isBackBehind;
+    const isPassingAgain = !isFollow && key !== undefined && this.riderDropping === key;
+    if (isPassingAgain) this.riderDropping = null;
+    const isAlongside = front > next.at - next.half;
+    const isHeldNow = isAlongside && passing !== null && key !== undefined;
+    if (isHeldNow && passing && key) this.riderLatch = { key, decision: passing };
+    if (decision.action === "free") return { target: 0, decision, gap: expected };
+    const isOut = decision.action === "pass" && this.isOutFor(route, next, own, decision.shift, expected);
+    if (decision.action === "pass" && Number.isFinite(decision.capMps)) {
+      const slowed = Math.sqrt(
+        decision.capMps ** 2 + 2 * RIDER_SLOWING * Math.max(0, tail - RIDER_CAP_BEFORE),
+      );
+      look.cap = Math.min(look.cap, slowed);
+    }
+    if (!isOut) {
+      look.follow = next;
+      look.followGap = tail;
+      look.cap = Math.min(look.cap, followSpeed(tail - QUEUE_GAP));
+    }
+    if (isStillDropping) return { target: this.riderShift, decision, gap: expected };
+    const target = decision.action === "pass" ? -decision.shift : 0;
+    return { target, decision, gap: expected };
+  }
+
+  /**
+   * Whether the car is out where a pass's shift puts it: the shift within OUT_TOLERANCE of what it
+   * needs, and the gap from the body's left side (the nose leads a move right, the centre lags it)
+   * within OUT_TOLERANCE of the gap the pass expects.
+   */
+  private isOutFor(route: Route, rider: Seen, own: number, shift: number, expected: number): boolean {
+    const isShifted = Math.abs(this.riderShift + shift) <= OUT_TOLERANCE;
+    if (!isShifted) return false;
+    const centre = placeOnRoute(route, this.position, this.at - 6, this.at + 10, Math.max(1, this.hint - 4));
+    const body = Math.max(own, centre?.lateral ?? own);
+    const gapBody = sideGap(rider.lateral - body, OWN_WIDTH_HALF, rider.o.halfWidth ?? RIDER_HALF_WIDTH);
+    return gapBody >= expected - OUT_TOLERANCE;
+  }
+
+  /**
+   * kerbPass for a rider ahead, the self-driving car's way: the gap from its driven line less
+   * AUTOPILOT_GAP_MARGIN, room to its lane's right line (AUTOPILOT_LANE_LINE_KEEP), never across
+   * the centre, a cap no lower than AUTOPILOT_SLOW_PASS_KMH's (kept unless the rider yields), and a
+   * capped pass not faster than the rider by AUTOPILOT_OVERTAKE_MARGIN turned into a follow.
+   * `gapNow` is the measured gap (without the margin).
+   */
+  private weighRider(route: Route, world: DriveWorld, rider: Seen): { decision: KerbPass; gapNow: number } {
+    const line = this.lineFromPath;
+    const gapNow = sideGap(rider.lateral - line, OWN_WIDTH_HALF, rider.o.halfWidth ?? RIDER_HALF_WIDTH);
+    const k = this.stepIndex(route);
+    const seg = route.steps[k].seg;
+    const plan = laneAt(route, this.at, this.hint);
+    const lanes = Math.max(1, plan.count);
+    const lane = Math.min(this.lane, lanes - 1);
+    // The lane's right line (the centre line of a two-way street of one lane each way).
+    const rightLine = laneCentre(seg, lane, lanes) - laneWidth(seg, lanes) / 2;
+    const rightSide = plan.offset + line - OWN_WIDTH_HALF;
+    const roomOwn = Math.max(0, rightSide - rightLine - AUTOPILOT_LANE_LINE_KEEP.value);
+    const isTurningLeftSoon = route.maneuvers.some(
+      (m) =>
+        m.at > this.at &&
+        m.at - this.at < LEFT_TURN_NO_PASS_M.value &&
+        (m.turn === "left" || m.turn === "slightLeft"),
+    );
+    const isSameRider = rider.o.key !== undefined && this.riderLast?.key === rider.o.key;
+    const decision = kerbPass({
+      gapNow: gapNow - AUTOPILOT_GAP_MARGIN.value,
+      roomOwn,
+      roomAcross: roomOwn,
+      mayCross: false,
+      isRiderYielding: rider.o.yielding === true,
+      isTurningLeftSoon,
+      held: isSameRider ? heldOf(this.riderLast?.decision ?? null) : null,
+    });
+    // 第38条第2項 has no exception for bicycles (第30条 and 第38条第3項 do): passing one standing just
+    // before a 横断歩道 needs a stop before getting ahead of it. Why stay behind instead of the stop:
+    // the stop and the go after it need a state of their own; staying behind keeps the article too.
+    const riderFront = rider.at + rider.half;
+    const isStanding = rider.along < STANDING_SPEED;
+    const crossings = isStanding
+      ? crossingsAhead(route, world.crossings ?? [], riderFront - 1, riderFront + CROSSWALK_JUST_BEFORE)
+      : [];
+    const isAtCrosswalk = crossings.length > 0;
+    if (isAtCrosswalk && decision.action !== "follow")
+      return { decision: { action: "follow", reason: "crosswalk" }, gapNow };
+    if (decision.action !== "pass") return { decision, gapNow };
+    const isYieldCap = rider.o.yielding === true && decision.capMps < AUTOPILOT_SLOW_PASS_KMH.value / 3.6;
+    const capMps = Number.isFinite(decision.capMps)
+      ? isYieldCap
+        ? decision.capMps
+        : Math.min(decision.capMps, AUTOPILOT_SLOW_PASS_KMH.value / 3.6)
+      : Infinity;
+    const isTooSlow = capMps < rider.along + AUTOPILOT_OVERTAKE_MARGIN.value;
+    if (isTooSlow) return { decision: { action: "follow", reason: "noRoom" }, gapNow };
+    return { decision: { ...decision, capMps }, gapNow };
+  }
+
+  /** Keeps the last rider decision for the log (riderPass), counting the changes. */
+  private noteRiderPass(decision: KerbPass | null, gap: number, beside: boolean): void {
+    const last = this.riderPass;
+    if (!decision) {
+      if (last !== null && !beside) {
+        this.riderPass = null;
+        this.riderPassChanges++;
+      }
+      return;
+    }
+    const reason = decision.action === "follow" ? decision.reason : null;
+    const shiftM = decision.action === "pass" ? decision.shift : 0;
+    const capKmh =
+      decision.action === "pass" && Number.isFinite(decision.capMps) ? decision.capMps * 3.6 : null;
+    const isSame =
+      last !== null &&
+      last.action === decision.action &&
+      last.reason === reason &&
+      last.beside === beside &&
+      last.capKmh === capKmh;
+    if (isSame) return;
+    this.riderPass = { action: decision.action, reason, gapM: gap, shiftM, capKmh, beside };
+    this.riderPassChanges++;
+  }
+
+  /** Forgets the riders (a new route, off the lane, a manoeuvre): back to the lane's line. */
+  private dropRider(): void {
+    this.riderShift = 0;
+    this.isBesideRider = false;
+    this.riderDropping = null;
+    this.riderLatch = null;
+    this.riderLast = null;
   }
 
   /**
@@ -1263,7 +1655,13 @@ export class AutoDriver {
    * - 第36条: where no signal controls it, let by traffic from a priority or clearly wider road, and
    *   on equal roads traffic from the left; 徐行 into a junction whose crossing road has priority.
    */
-  private junctions(route: Route, world: DriveWorld, vehicles: readonly Seen[]): number {
+  private junctions(
+    route: Route,
+    world: DriveWorld,
+    vehicles: readonly Seen[],
+    /** A rider at the edge it follows (kerbRiders): the car in front for 第50条 too, wherever across. */
+    followed: Seen | null = null,
+  ): number {
     let cap = Infinity;
     const front = this.at + OWN_HALF;
     // Front bumper a metre short of route distance `at`.
@@ -1280,9 +1678,10 @@ export class AutoDriver {
       const isInside = front > z.start + 0.5;
       if (isInside) continue;
       // The first slow car in our lane past the start of the zone: room for us beyond it?
-      const beyond = vehicles.find(
-        (s) => s.at + s.half > z.start && Math.abs(s.lateral) < IN_LANE && s.along < 2,
-      );
+      const isSlowPast = (s: Seen) => s.at + s.half > z.start && s.along < 2;
+      const inLane = vehicles.find((s) => isSlowPast(s) && Math.abs(s.lateral) < IN_LANE);
+      const isRiderNearer = followed !== null && isSlowPast(followed) && (!inLane || followed.at < inLane.at);
+      const beyond = isRiderNearer ? followed : inLane;
       if (!beyond) continue;
       const room = beyond.at - beyond.half - z.end;
       if (room < 2 * OWN_HALF + 1.5) stopBefore(z.start);
@@ -1312,7 +1711,7 @@ export class AutoDriver {
   /** Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). */
   private oncoming(j: JunctionAhead, world: DriveWorld): DriveObstacle[] {
     return (world.vehicles ?? []).filter((o) => {
-      if (o.kind !== "vehicle" || o.heading === undefined) return false;
+      if (!isTraffic(o) || o.heading === undefined) return false;
       const hx = Math.sin(o.heading);
       const hz = Math.cos(o.heading);
       const isOpposite = hx * j.inDir.x + hz * j.inDir.z < -0.7;
@@ -1341,7 +1740,7 @@ export class AutoDriver {
     const priority = !isOursPriority && ((widest >= 5.5 && ours < 5.5) || widest >= ours * 1.5);
     const left = leftOf(j.inDir, 1);
     const must = (world.vehicles ?? []).some((o) => {
-      if (o.kind !== "vehicle" || o.heading === undefined) return false;
+      if (!isTraffic(o) || o.heading === undefined) return false;
       const hx = Math.sin(o.heading);
       const hz = Math.cos(o.heading);
       const isCrossing = Math.abs(hx * j.inDir.x + hz * j.inDir.z) < 0.7;
@@ -1505,9 +1904,19 @@ export class AutoDriver {
     while (lane < lanes - 1 && onPavement(lane)) lane++;
     this.lane = lane;
     const wanted = lane === plan.lane ? plan.offset : laneCentre(seg, lane, lanes);
-    const target =
+    const line =
       (plan.corner ? plan.offset : keepLeftOffset(seg, lane, centre, dir, isPavement, lanes, wanted)) +
       this.passShift;
+    this.lineFromPath = line - plan.offset;
+    // In the lane past a rider at the edge: no 合図 (no 進路変更), and eased (SHIFT_RATE) so the
+    // gap to the target stays under laneSignal's 0.3 m.
+    // Beside a rider at the edge, not even the lane's own line moves the car left toward it (the
+    // path keeps to the left edge before a left turn, 第34条第1項): it holds where it is until past.
+    const isHeldBeside = this.isBesideRider && this.lateral !== null && !plan.corner;
+    const target =
+      isHeldBeside && this.lateral !== null
+        ? Math.min(line + this.riderShift, this.lateral)
+        : line + this.riderShift;
     this.lateral ??= target;
     // Fast enough to keep up with the plan's own easing (1 m per 10 m travelled); on a curve the
     // planned offset is only interpolated between two streets, so the car simply follows the curve.
@@ -1751,6 +2160,7 @@ export class AutoDriver {
     if (!isPullOut) {
       this.pass = null;
       this.passShift = 0;
+      this.dropRider();
     }
     if (mode.kind === "plan") {
       this.signal = null;
@@ -1854,7 +2264,7 @@ export class AutoDriver {
     return (world.vehicles ?? []).some((o) => {
       const isItself = o.position.distanceTo(this.position) < 1;
       const v = o.speed ?? 0;
-      if (isItself || o.kind !== "vehicle" || Math.abs(v) < 0.5 || o.heading === undefined) return false;
+      if (isItself || !isTraffic(o) || Math.abs(v) < 0.5 || o.heading === undefined) return false;
       for (let t = 0; t <= 6; t += 0.5) {
         const x = o.position.x + Math.sin(o.heading) * v * t;
         const z = o.position.z + Math.cos(o.heading) * v * t;

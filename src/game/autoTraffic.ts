@@ -17,13 +17,21 @@ import type { Route } from "./navigation";
 /** A road user the driver can see, from the traffic and parking systems (read-only). */
 export type DriveObstacle = {
   position: Vector3;
-  /** vehicle: in traffic (it may move off); parked: left at the kerb (it will not); person: on foot. */
-  kind: "vehicle" | "parked" | "person";
+  /**
+   * vehicle: in traffic (it may move off); parked: left at the kerb (it will not); person: on foot;
+   * rider: a bicycle at the left edge of the carriageway (第18条第1項), passed within the lane by
+   * kerbPass.ts (AutoDriver.kerbRiders) and never taken for a stalled car.
+   */
+  kind: "vehicle" | "parked" | "person" | "rider";
   /** Forward speed (m/s) and heading (atan2(x, z)). */
   speed?: number;
   heading?: number;
   /** Half its length: 2.25 m for a car, more for a bus or a truck. */
   halfLength?: number;
+  /** A rider's half width (m; RIDER_HALF_WIDTH 0.3 when absent). */
+  halfWidth?: number;
+  /** A rider stopped at the edge to let the car by (第27条第2項): passed at YIELD_PASS's speed. */
+  yielding?: boolean;
   /** The same thing from one look to the next (its scene object), to time how long it has stood. */
   key?: object;
   /**
@@ -50,6 +58,8 @@ export function halfLengthOf(kind: string | null): number {
     patrol: 2.47,
     unmarked: 2.47,
     shirobai: 1.08,
+    // bicycle.glb's length 1.85 m (design .qa/realism-design/bicycles-strollers.md §3.2).
+    bicycle: 0.93,
   };
   return (kind && halves[kind]) || 2.25;
 }
@@ -70,7 +80,7 @@ export type Seen = {
 };
 
 export const OWN_HALF = 2.15;
-const OWN_WIDTH_HALF = 0.92;
+export const OWN_WIDTH_HALF = 0.92;
 const OTHER_WIDTH_HALF = 0.95;
 /** 側方間隔 kept to a parked or stopped car when passing (m between the bodies). */
 export const SIDE_GAP = 0.6;
@@ -369,6 +379,12 @@ export function judgeAhead(
     chain.push(next);
   }
   const head = chain[chain.length - 1];
+  // A line with a rider in it is a queue: a standing bicycle waits (a signal, a car ahead of it) and
+  // is never passed as a stalled car nor given up behind (AutoDriver hands the riders at the edge to
+  // kerbRiders before this; one left here is in the middle of the lane). Why not only keep it out of
+  // the stalled test: the line then falls through to "unsure", and whenBlocked gives up after 60 s.
+  const hasRider = chain.some((s) => s.o.kind === "rider");
+  if (hasRider) return { kind: "queue", leader };
   const isLineStuck = chain.every((s) => s.o.kind === "parked" || s.stoppedFor >= STALL_SECONDS);
   const isAllParked = chain.every((s) => s.o.kind === "parked");
   if (isAllParked) return { kind: "blockage", leader, chain };
