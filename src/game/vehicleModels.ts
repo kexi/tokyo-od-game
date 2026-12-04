@@ -110,6 +110,12 @@ export function createVehicle(kind: VehicleKind): VehicleInstance | null {
   });
   // Beacons dark until switched on.
   for (const m of [...left, ...right]) m.emissiveIntensity = 0;
+  // Indicators too: the models give them a glow of 1, so every bus, truck and motorbike in the
+  // traffic showed amber at all times. Only a 都営バス signals (busBody.ts lights its own).
+  for (const [name, m] of lamps) {
+    const isIndicator = name.startsWith("Indicator");
+    if (isIndicator) m.emissiveIntensity = 0;
+  }
   object.add(scene);
   return {
     object,
