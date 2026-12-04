@@ -299,8 +299,10 @@ const WORLD_FILES = [
   "src/transit/busClock.ts",
   "src/transit/calendar.ts",
   "src/transit/data.ts",
+  "src/transit/fleet.ts",
   "src/transit/ledger.ts",
   "src/transit/live.ts",
+  "src/transit/pilot.ts",
   "src/transit/schedule.ts",
   "src/transit/tripIndex.ts",
   "src/world/orbis.ts",
@@ -316,10 +318,6 @@ const WALL_READS: Record<string, { calls: number; why: string }> = {
   "src/game/traffic.ts": {
     calls: 1,
     why: "a record's id and savedAt: the real date it was saved, kept over reloads",
-  },
-  "src/world/transit.ts": {
-    calls: 2,
-    why: "the old live-only buses (interpolate's now, a record without a time); PR E (feat/transit-buses) rewrites the file onto the bus clock (src/transit/busClock.ts) and removes both",
   },
 };
 

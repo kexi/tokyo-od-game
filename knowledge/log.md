@@ -2,6 +2,9 @@
 
 ## 2026-12-05
 
+- **Update**: [都営バスを時刻表とリアルタイムで走らせる](transit-buses.md) に PR E（feat/transit-buses）の節を追加。Fable のレビューで、同じ便のバスを 1〜5 秒ごとに出し入れしていたこと（出現と退場が同じ 450 m、道が終わる前に外していた、外れた便を止めるものが無かった）と直し（出す半径 350 m、外れた便を 60 s・道が終わった便は同じグラフの間出さない、止まってから外す、60 m 以内では外さない、決めた停留所の標柱が鎖から外れたら取りやめる）、出現を便の数で数え直したことも記録。再レビューで、出す半径を 350 m にした直しが誤り（400 m まで見る `isSeen` の内側なので、正面から来るバスが視界に入らない。作り物の試験で 16,200 フレーム中 0）だったことを訂正として並べて残し、450 m に戻して見えないバスの退場を 500 m に、`route_end`・`route_lost` の同じグラフでの止めを 180 s にした。src/world/transit.ts の書き直し、src/transit/pilot.ts（操縦役）・fleet.ts（上限・退場・置き直し・付け替えの純関数）、main.ts の 4 か所、前扉を標柱に合わせる `haltAhead = d − 4.425 + 0.25 + 半長` の導き方（設計書の d + 0.85 との差）、外れたバスも上限に数えること、出現前の 300 m の先読み、速すぎる区間では基準なしで走り付け替えにも出さないこと、`traffic=full` でも出す理由、ログ 8 件、tests/transitPilot.test.ts、ヘッドレス（just check-transit-buses）と銀座四丁目の負荷の結果を記録。
+- **Update**: [都営バスの shape を街路網に照合する](transit-route-match.md) の PR E への申し送りに、PR E での扱いへのリンクを追加。
+- **Update**: [ゲームの時計と壁時計](game-clock.md) に、src/world/transit.ts の `Date.now()` を消して `WALL_READS` の許可を外したことを追記。
 - **Update**: [Blender CLI での路上キャラクター](street-characters-blender.md) に「ゲームでの使い方（PR M1）」を追加。`src/world/bicycleModel.ts`（bicycle.glb の読み込み、変種の複製、乗る人の姿勢、車輪・クランク・ペダル・ハンドル、足を着いて止まる姿を IK で解く）、`tests/bicycleModel.test.ts` で足裏をペダルのノード・手と腰を extras の握りと腰に突き合わせたこと（握りとサドルにはノードが無い）、human.glb のノードで骨格を組む理由（膝の z 0.012）、デバッグのフック（設計の `debug.streetLife.place` ではなく `targets.find({ bicycle })` にした理由）と視点表 street-life.json の 9 コマ、当たりの箱の高さを human.glb の頭と髪の範囲から 1.85 m にしたこと、足を着く姿の仮定を `streetLifeAssumptions.ts` の `BICYCLE_MODEL_ASSUMPTIONS` に置いたこと。[ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) に M1 の節を追加。
 - **Update**: [車と人の質量・乗員・質量で決まる衝突](vehicle-mass-and-collisions.md) の自転車の行を、ブリヂストンサイクルの仕様表（アルミーユ 16.1〜17.4 kg、2026-12-05 取得）で出典つきにし、制動を 4 → 3.4 m/s²（JIS D 9301、二次資料）に直した。設計書の 16.1〜22.9 kg の上の端は確かめていないと明記。
 - **Update**: [アセット台帳](asset-manifest.md) に `bicycle`・`bicycle-textures` が使われるようになったことを追記。

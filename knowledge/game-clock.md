@@ -87,6 +87,8 @@ sources:
 
 都営バス（2026-12-04 追記）: 表の「バスの位置（ODPT の実時刻）」は今の `src/world/transit.ts`（旧来のリアルタイムだけのバス）のこと。都営バスの PR B で `src/transit/` にバス時計を足した。リアル時刻では `env.nowMs()`、60 倍では「時」が env の時・「分秒」が世界の時計 `now` の 3,600 s 剰余で、バスは 1 倍で進み、時の切り替わりで跳ぶ。`src/transit/` は時計を読まず、tests/gameClock.test.ts の `WORLD_FILES` に入れた（`src/signals/` と同じく、フォルダに増えたファイルも検査する）。`src/world/transit.ts` の `Date.now()` 2 か所は `WALL_READS` に理由つきで許し、書き直す PR E で消す。詳しくは [都営バスを時刻表とリアルタイムで走らせる](transit-buses.md)。
 
+都営バス（2026-12-05 追記、PR E）: `src/world/transit.ts` を書き直し、`Date.now()` の 2 か所を消して `WALL_READS` の許可を外した。便の位置はバス時計、バスの動きと停車の時間は TrafficAI の `dt`、30 秒の取得と 1 秒の台帳は `wall`。`src/transit/pilot.ts`・`fleet.ts` を `WORLD_FILES` に足した。
+
 # 自分で時計を読んでいたモジュール
 
 置く所と比べる所が別の時計になっていた物。呼ぶ側（main.ts）からゲームの時計を渡す形にした。

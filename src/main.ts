@@ -137,7 +137,7 @@ import {
 } from "./world/regulations";
 import { carriagewayWidth, isLaneChangeBanned, laneCentreOffset, laneOfOffset } from "./world/laneChange";
 import { lanesUnderPavement, sectionSummary } from "./world/roadMarkings";
-import { laneOffset, leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from "./world/roads";
+import { leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from "./world/roads";
 import { laneChangeSide, laneCountedIn } from "./world/laneLinks";
 import { RoadNetworkBuilder } from "./world/roadNetworkBuilder";
 import type { RoadNetwork } from "./world/roadNetworkData";
@@ -712,18 +712,16 @@ async function main(): Promise<void> {
   // Bystanders who film the player's violations with their phones (Y on the screen).
   const witnessPhones = new WitnessPhones(pedestrians);
   const roadTiles = new RoadTiles();
-  transit.snap = (p, heading) => {
-    const hit = roadGraph?.nearest(p, 40);
-    if (!hit) return null;
-    // Travel along the road in the direction closest to the stop-to-stop heading.
-    const fwd = new Vector3(Math.sin(heading), 0, Math.cos(heading));
-    const dir = hit.dir.clone().multiplyScalar(fwd.dot(hit.dir) >= 0 ? 1 : -1);
-    const lane = laneOffset(hit.seg);
-    const centre = p.clone().add(new Vector3(-hit.dir.z * hit.lateral, 0, hit.dir.x * hit.lateral));
-    return { pos: centre.add(leftOf(dir, lane)), heading: Math.atan2(dir.x, dir.z) };
-  };
   const control = new TrafficControl(scene, (x, z) => groundY(x, z), world);
   const traffic = new TrafficAI(scene, world, (x, z) => groundY(x, z), control);
+  // The 都営バス run as the traffic's cars under their pilots, on the bus clock (src/world/transit.ts).
+  transit.attach({
+    traffic,
+    clock: () => env.nowMs(),
+    isRealTime: () => env.timeMode === "real",
+    graph: () => roadGraph,
+    isSeen: (p) => traffic.isSeen(p),
+  });
   // How many cars run and how many of them are buses and trucks follow the game clock's hour
   // (trafficVolume.ts, from the road traffic census). `?traffic=full` keeps the road full (the cap
   // and the fixed mix, as before) at any hour: the perf and memory measurements (scripts/qa/perf*,
@@ -3128,7 +3126,6 @@ async function main(): Promise<void> {
     terrain.update(geo.lat, geo.lon);
     buildings.update(focus, wall);
     finishWarp(wall);
-    transit.update(wall, geo.lat, geo.lon, focus);
     lastGeo = { lat: geo.lat, lon: geo.lon };
     pedestrians.raining = env.isRaining();
     const carForward = new Vector3(0, 0, 1).applyQuaternion(carRot);
@@ -3195,6 +3192,9 @@ async function main(): Promise<void> {
       lastClockSync = now;
       roadGraph.setClock(gameClockNow());
     }
+    // After setClock (the bus pilots' route memo checks the one-way rules in force) and before the
+    // traffic drives the buses it adopted.
+    transit.update({ wall, now, lat: geo.lat, lon: geo.lon, focus });
     traffic.extraObstacles = taxi ? [taxi.position] : [];
     traffic.update(dt, focus, carPos, carForward, isInCar ? speed / 3.6 : 0);
     updateTaxi(dt, now);
@@ -5927,9 +5927,10 @@ async function main(): Promise<void> {
     const isTaxi = taxi !== null && taxi.car.chassis.handle === handle;
     const otherBody = unit?.car.body ?? (isTaxi ? taxi?.car.body : undefined);
     const key = fromTraffic?.key ?? unit ?? (isTaxi ? taxi : null);
-    const otherKind: AccidentOtherKind =
-      fromTraffic?.source ??
-      (unit ? "patrol" : isTaxi ? "robotaxi" : transit.isBusCollider(handle) ? "bus" : what);
+    // A 都営バス is a traffic car (adopted): asked first, or it would be counted as traffic.
+    const otherKind: AccidentOtherKind = transit.isBusCollider(handle)
+      ? "bus"
+      : (fromTraffic?.source ?? (unit ? "patrol" : isTaxi ? "robotaxi" : what));
     const base: AccidentOther = { otherKind, ...(key && { otherRef: logRefOf(key) }) };
     if (record) return base;
     const carDv = deltaVOver(vehicle.chassis.handle, vehicle.body);

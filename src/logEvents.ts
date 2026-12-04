@@ -1531,6 +1531,108 @@ export const LOG_EVENTS = {
     detached: count,
   }),
   /**
+   * src/world/transit.ts loaded the bundled 都営バス data (public/data/toei-bus): the feed it was made
+   * from and what it holds.
+   */
+  transit_data_loaded: info({
+    feedVersion: z.string(),
+    patterns: count,
+    profiles: count,
+    services: count,
+  }),
+  /** The bundled 都営バス data could not be loaded: no bus runs this session (the HUD says so). */
+  transit_data_failed: failedWith(),
+  /**
+   * A 都営バス was put on the road as a traffic car under its pilot (src/world/transit.ts, design §3.4):
+   * its id for the session, the trip it follows, the pattern, the ledger's source and the trip's
+   * phase, where along the shape it was put (m), how far before the reference (0, 40, 80; 25, 50, 80
+   * before the first stop while the trip waits) and its distance from the focus (m).
+   */
+  transit_bus_appeared: info({
+    busId: z.string(),
+    tripId: z.string(),
+    patternId: z.string(),
+    source: z.enum(["timetable", "live"]),
+    phase: z.enum(["waiting", "running", "arrived"]),
+    m: count,
+    backM: count,
+    distM: count,
+  }),
+  /**
+   * A 都営バス left the road (src/transit/fleet.ts LeaveReason, written out: the logger stays a leaf
+   * module): the traffic dropped it on a new graph (graph), beyond 600 m (far), beyond 450 m out of
+   * view (out_of_sight), at its last stop (terminus), with its route lost ahead (route_lost) or ended
+   * at the graph's edge (route_end), with no trip (detached), put back on its reference (replaced) or
+   * making room for a nearer trip (cap); its distance from the focus and the stops it called at.
+   */
+  transit_bus_left: info({
+    busId: z.string(),
+    tripId: z.string(),
+    reason: z.enum([
+      "graph",
+      "far",
+      "out_of_sight",
+      "terminus",
+      "route_lost",
+      "route_end",
+      "detached",
+      "replaced",
+      "cap",
+    ]),
+    distM: count,
+    stops: count,
+  }),
+  /**
+   * A 都営バス stood at a stop (src/transit/pilot.ts, design §3.5): the pole, the stop's index in the
+   * pattern, the dwell it takes (s), the time held for the timetable (s; 0 until PR F), its reference
+   * minus its own position along the shape (m; null without a reference) and the pole's distance ahead
+   * of its front door along its heading (m; + the door is short of it).
+   */
+  transit_bus_stop: info({
+    busId: z.string(),
+    stopId: z.string(),
+    stopIndex: count,
+    dwellS: z.number().nonnegative(),
+    holdS: z.number().nonnegative(),
+    errM: z.number().int().nullable(),
+    doorOffM: z.number(),
+  }),
+  /**
+   * A 都営バス's pilot found no road on along its shape (routeMatch.ts RouteEnd "lost"), or came round
+   * to a junction it had left from at the same shape distance (`loop`): the bus stands at the end of
+   * its road and leaves out of view. Where along the shape (m) and the road it came by. Once a bus.
+   */
+  transit_route_lost: warning({
+    busId: z.string(),
+    patternId: z.string(),
+    atM: count,
+    segId: count,
+    loop: z.boolean(),
+  }),
+  /**
+   * A 都営バス's pilot took a bridge back to its shape (routeMatch.ts RouteLeg bridged): from where
+   * along the shape, where it lands (m), the road length (m) and the roads in it. Once a pattern.
+   */
+  transit_route_bridged: info({
+    busId: z.string(),
+    patternId: z.string(),
+    atM: count,
+    landM: count,
+    pathM: count,
+    steps: count,
+  }),
+  /**
+   * scripts/qa/transit-buses.ts (just check-transit-buses) ran its phases (preset, clock, live) on the
+   * game: how many checks, the names of those that failed, the result file and the wall seconds.
+   */
+  transit_buses_checked: info({
+    phases: z.array(z.string()),
+    checks: count,
+    failed: z.array(z.string()),
+    out: z.string(),
+    seconds: count,
+  }),
+  /**
    * scripts/qa/toei-bus-match.ts walked the 都営バス patterns through the game's street graph with the
    * route matcher (src/transit/routeMatch.ts, knowledge/transit-route-match.md): the clock the
    * regulations were judged at, how the walks out of their windows ended (terminus, edge, lost,

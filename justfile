@@ -68,6 +68,10 @@ make-toei-bus-data:
 check-toei-bus-match flags="":
     pnpm exec tsx scripts/qa/toei-bus-match.ts {{ flags }}
 
+# 銀座四丁目で都営バスを走らせ、出現・前扉と標柱の差 1.0 m 以内の停車・uncaught_error 0・見えている間の 1 フレーム 3 m 以下の跳び・1 つの便の出現 3 回以下・道路グラフの作り直し後も shape の上・時刻プリセットで上限以下・ODPT を塞ぐと時刻表へ戻ることをヘッドレスで確かめ、.qa/transit-buses/result.json に書く（開発サーバーが必要。失敗は終了コード 1。flags は位置引数で、例 just check-transit-buses "--phases preset --seconds 60"）
+check-transit-buses base="http://localhost:5173/tokyo-od-game/" flags="":
+    pnpm exec tsx scripts/qa/transit-buses.ts --base {{ base }} {{ flags }}
+
 # 車のテクスチャ（assets/car/textures）を手続き生成し直す（フォントはコミット固定の Noto Sans JP）
 make-car-textures:
     uv run scripts/textures/car_textures.py
@@ -426,9 +430,9 @@ collect-final-media:
     cp out/teaser.en.mp4 out/final/teaser-en.mp4
     [ -f out/youtube-description.txt ] && cp out/youtube-description.txt out/final/ || true
 
-# 実時間で昼晴れ・夜雨のフレーム時間と描画負荷を各3回計測する（開発サーバーが必要）
-measure-perf label="sample":
-    node scripts/qa/perf.mjs --label {{ label }}
+# 実時間で昼晴れ・夜雨のフレーム時間と描画負荷を各3回計測する（開発サーバーが必要。start に lat,lon を渡すと開始地点を変える。既定は東京駅、例: just measure-perf ginza 35.6717,139.7650）
+measure-perf label="sample" start="":
+    node scripts/qa/perf.mjs --label {{ label }} {{ if start == "" { "" } else { "--start " + start } }}
 
 # シーンを固定して従来・改善後の描画CPU時間を交互に各4回計測する（開発サーバーが必要）
 measure-perf-fixed:
