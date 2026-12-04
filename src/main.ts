@@ -40,14 +40,7 @@ import { armWatch, pageStorage } from "./phoneTownWatch";
 import { buildGraphicsPanel, buildTitlePreset } from "./game/graphicsPanel";
 import { savedVoice, saveVoice } from "./game/titlePrefs";
 import type { GraphicsSettings } from "./graphics";
-import {
-  BusStopFileSchema,
-  expandPois,
-  GeoidGridSchema,
-  PoiFileSchema,
-  type Category,
-  type Poi,
-} from "./data/schema";
+import { expandPois, GeoidGridSchema, PoiFileSchema, type Category, type Poi } from "./data/schema";
 import { haversineMeters } from "./geo/ellipsoid";
 import { AreaIndex, type AreaFile, type AreaHit } from "./geo/areas";
 import { LocalFrame } from "./geo/frame";
@@ -484,10 +477,9 @@ async function main(): Promise<void> {
   await RAPIER.init();
 
   setLoading(() => i18n.t("loading.openData"), 0.1);
-  const [poiFile, geoidGrid, stopFile, areaFile] = await Promise.all([
+  const [poiFile, geoidGrid, areaFile] = await Promise.all([
     loadJson("pois.json", PoiFileSchema),
     loadJson("geoid.json", GeoidGridSchema),
-    loadJson("busstops.json", BusStopFileSchema),
     fetch(`${import.meta.env.BASE_URL}data/areas.json`)
       .then((r) => (r.ok ? (r.json() as Promise<AreaFile>) : null))
       .catch(() => null),
@@ -500,11 +492,7 @@ async function main(): Promise<void> {
     .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
   const spawn = readStart(SPAWN_DEFAULT, stations);
   initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn);
-  log("data_loaded", {
-    pois: pois.length,
-    geoid: geoidGrid !== null,
-    busStops: Object.keys(stopFile?.stops ?? {}).length,
-  });
+  log("data_loaded", { pois: pois.length, geoid: geoidGrid !== null });
 
   setLoading(() => i18n.t("loading.renderer"), 0.14);
   // WebGPU where the browser has it, WebGL 2 otherwise or when 画質 描画方式 asks (render/renderer.ts).
@@ -670,7 +658,7 @@ async function main(): Promise<void> {
   const missions = new Missions(field);
   // The floating yellow arrow over the car is not added: the route's green arrows and the navi lead
   // the way, and a pointer through the buildings only distracted.
-  const transit = new Transit(scene, world, dem, stopFile?.stops ?? {}, frame);
+  const transit = new Transit(dem, frame);
   const chase = new ChaseCamera(camera);
   const input = new Input();
   // The key that gets in and out (Q in both layouts today), as the hints should name it.
@@ -723,6 +711,8 @@ async function main(): Promise<void> {
     graph: () => roadGraph,
     isSeen: (p) => traffic.isSeen(p),
   });
+  // No generic route bus where a 都営バス route runs (design toei-bus-gtfs §3.3, routeCover.ts).
+  traffic.noGenericBus = (seg) => transit.carriesRoute(seg);
   // How many cars run and how many of them are buses and trucks follow the game clock's hour
   // (trafficVolume.ts, from the road traffic census). `?traffic=full` keeps the road full (the cap
   // and the fixed mix, as before) at any hour: the perf and memory measurements (scripts/qa/perf*,

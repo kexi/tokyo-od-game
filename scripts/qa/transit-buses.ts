@@ -10,6 +10,10 @@
 //    doors, the left and the right indicators are seen, a bus pulls in with its left side 0.2–0.8 m
 //    inside the carriageway's edge (transit_bus_stop kerbGapM), every hold for time is within 60 s;
 //    the Y post's jam (main.ts `standing >= 6`) with a bus at its stop near the focus is reported.
+//    PR G: the road graph's streets a 都営バス route runs on are found (transit_route_cover, at least
+//    one round Ginza), no generic route bus (the traffic's own, not a 都営バス) appears on one of them
+//    (its street where it is first seen: it may drive onto one later), and no generic bus shows a lit
+//    indicator. The cover's build is timed in the page (Transit.rebuildCover) and reported.
 // 2. clock: the time presets (evening, then night) are chosen in turn: transit_clock_jump appears and
 //    the buses on the road never exceed the cap (Transit.cap) while the detached run out.
 // 3. live: リアル時刻 with the page's clock moved to a weekday 08:30 JST and the ODPT feed answered by a
@@ -69,6 +73,15 @@ type Watch = {
   jamWithBusFrames: number;
   maxStandingWithBus: number;
   maxQueueBehindBus: number;
+  // PR G: the generic route buses as first seen (where they appeared), those on a 都営バス street,
+  // and the frames a generic bus showed a lit indicator.
+  genericBuses: number;
+  genericOnRoute: Array<{ x: number; z: number }>;
+  genericLitFrames: number;
+  // The 都営バス's own metres driven, and of them those on a street the cover counts as on a route:
+  // a measure of the cover apart from the bar it feeds (reported, not judged).
+  toeiM: number;
+  toeiOnRouteM: number;
 };
 
 /** Page-side: a watch of the buses every frame (the 3 m rule needs every frame, not a poll). */
@@ -77,7 +90,10 @@ const WATCH = `(() => {
   const st = { frames: 0, seenBusFrames: 0, maxRawM: 0, maxExcessM: 0, worst: null, maxShown: 0, overCap: 0,
     doorsOpened: [], leftFrames: 0, rightFrames: 0, maxShiftM: 0,
     jamFrames: 0, maxStanding: 0, busAtStopFrames: 0, jamWithBusFrames: 0, maxStandingWithBus: 0,
-    maxQueueBehindBus: 0 };
+    maxQueueBehindBus: 0, genericBuses: 0, genericOnRoute: [], genericLitFrames: 0,
+    toeiM: 0, toeiOnRouteM: 0 };
+  // The traffic's own route buses already seen (TrafficAI's cars: read here for the QA only).
+  const seenGeneric = new WeakSet();
   let last = new Map();
   let frame = G.getFrame();
   let prevT = performance.now();
@@ -144,6 +160,22 @@ const WATCH = `(() => {
       if (around >= 6) st.jamWithBusFrames++;
       st.maxStandingWithBus = Math.max(st.maxStandingWithBus, around);
       st.maxQueueBehindBus = Math.max(st.maxQueueBehindBus, behind);
+    }
+    for (const c of G.traffic.cars) {
+      if (c.pilot) {
+        const metres = Math.abs(c.speed) * dtS;
+        st.toeiM += metres;
+        if (G.transit.carriesRoute(c.seg)) st.toeiOnRouteM += metres;
+      }
+      const isGenericBus = c.vehicle?.kind === "bus" && !c.pilot;
+      if (!isGenericBus) continue;
+      const lamps = c.vehicle.lamps;
+      const isLit = ["IndicatorL", "IndicatorR"].some((n) => (lamps.get(n)?.emissiveIntensity ?? 0) > 0);
+      if (isLit) st.genericLitFrames++;
+      if (seenGeneric.has(c)) continue;
+      seenGeneric.add(c);
+      st.genericBuses++;
+      if (G.transit.carriesRoute(c.seg)) st.genericOnRoute.push({ x: c.object.position.x, z: c.object.position.z });
     }
     st.frames++;
     requestAnimationFrame(tick);
@@ -231,6 +263,17 @@ if (phases.includes("preset")) {
       );
     }
     const watch = await b.evaluate<Watch>("window.__busWatch");
+    // PR G: the cover's build on the graph in force, timed in the page (nothing in Transit reads a clock).
+    const coverTiming = await b.evaluate<{ ms: number[]; cover: unknown }>(`(() => {
+      const ms = [];
+      let cover = null;
+      for (let i = 0; i < 20; i++) {
+        const t = performance.now();
+        cover = window.__game.transit.rebuildCover();
+        ms.push(performance.now() - t);
+      }
+      return { ms, cover };
+    })()`);
     const lines = linesOf(b.logs);
     const appeared = lines.filter((l) => l.event === "transit_bus_appeared");
     const stops = lines.filter((l) => l.event === "transit_bus_stop");
@@ -264,6 +307,26 @@ if (phases.includes("preset")) {
       graphSwap: { swapped, graphBefore, busesBefore: before.length, after, offShape },
       fleet,
       schemaInvalid: lines.filter((l) => l.event === "log_schema_invalid").length,
+    };
+    const covers = lines.filter((l) => l.event === "transit_route_cover");
+    const sortedMs = coverTiming.ms.toSorted((x, y) => x - y);
+    (result.preset as Record<string, unknown>).cover = {
+      // The graphs met in play (before the timing's rebuilds, which log too).
+      graphs: covers.slice(0, Math.max(0, covers.length - coverTiming.ms.length)).map((l) => ({
+        streets: l.streets,
+        onRoute: l.onRoute,
+        shapes: l.shapes,
+        edges: l.edges,
+      })),
+      timed: coverTiming.cover,
+      firstMs: round(coverTiming.ms[0] ?? NaN),
+      medianMs: round(sortedMs[Math.floor(sortedMs.length / 2)] ?? NaN),
+      maxMs: round(sortedMs.at(-1) ?? NaN),
+      genericBuses: watch.genericBuses,
+      genericOnRoute: watch.genericOnRoute,
+      genericLitFrames: watch.genericLitFrames,
+      toeiM: round(watch.toeiM),
+      toeiOnRouteShare: watch.toeiM > 0 ? round(watch.toeiOnRouteM / watch.toeiM) : null,
     };
     const trips = tripsOf(lines);
     (result.preset as Record<string, unknown>).trips = trips;
@@ -328,6 +391,26 @@ if (phases.includes("preset")) {
         held: held.map((l) => ({ busId: l.busId, holdS: l.holdS, errM: l.errM })),
       },
     );
+    // PR G: generic route buses off the 都営バス streets. Passed with no generic bus seen too (round
+    // Ginza most wide streets carry a route): the count is in the detail, and the unit tests
+    // (tests/transitRouteCover.test.ts) prove the bar where buses do appear.
+    const onRouteStreets = Number(covers.at(-1)?.onRoute ?? 0);
+    check(
+      "the 都営バス streets are found round the start (transit_route_cover onRoute ≥ 1)",
+      onRouteStreets >= 1,
+      {
+        onRoute: onRouteStreets,
+        streets: covers.at(-1)?.streets ?? null,
+      },
+    );
+    check("no generic route bus appears on a 都営バス street", watch.genericOnRoute.length === 0, {
+      genericBuses: watch.genericBuses,
+      onRoute: watch.genericOnRoute,
+    });
+    check("no generic route bus shows a lit indicator", watch.genericLitFrames === 0, {
+      genericBuses: watch.genericBuses,
+      litFrames: watch.genericLitFrames,
+    });
     // The Y post's jam with buses standing at their stops: reported, looked at by hand.
     (result.preset as Record<string, unknown>).jam = {
       frames: watch.frames,

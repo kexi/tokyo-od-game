@@ -151,7 +151,7 @@ export const LOG_EVENTS = {
   game_started: info({}),
   /** 終了: back to the title (the page reloads). */
   title_reload: info({}),
-  data_loaded: info({ pois: count, geoid: z.boolean(), busStops: count }),
+  data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count }),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),
@@ -1217,7 +1217,6 @@ export const LOG_EVENTS = {
     missingNames: ids,
     unmatchedNames: ids,
   }),
-  busstops_written: info({ stops: count }),
   geoid_written: info({ points: count, minM: z.number(), maxM: z.number() }),
   jartic_download: info({ month: z.string(), link: z.string() }),
   jartic_parsed: info({
@@ -1652,6 +1651,17 @@ export const LOG_EVENTS = {
     landM: count,
     pathM: count,
     steps: count,
+  }),
+  /**
+   * A new road graph's streets that a 都営バス route runs on (src/transit/routeCover.ts): no generic
+   * route bus appears on them (TrafficAI.noGenericBus). The streets probed (the expressway's are
+   * not), those on a route, and the shapes and their edges near the graph. Once a graph.
+   */
+  transit_route_cover: info({
+    streets: count,
+    onRoute: count,
+    shapes: count,
+    edges: count,
   }),
   /**
    * scripts/qa/transit-buses.ts (just check-transit-buses) ran its phases (preset, clock, live) on the

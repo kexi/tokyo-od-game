@@ -1247,7 +1247,7 @@ export const zh: Messages = {
     "EGM2008（U.S. National Geospatial-Intelligence Agency，公有领域）。从 {proj} 的 us_nga_egm08_25.tif 中提取东京周边，用于将海拔转换为椭球高。",
   "credits.h.odpt": "公共交通（都营巴士、都营交通）",
   "credits.odpt.credit":
-    "本游戏对以下作品进行了改编后使用：东京都交通局、公共交通开放数据协议会，“{location}”“{stops}”{more}，知识共享 署名 4.0 国际许可协议（{deed}）。",
+    "本游戏对以下作品进行了改编后使用：东京都交通局、公共交通开放数据协议会，“{location}”{more}，知识共享 署名 4.0 国际许可协议（{deed}）。",
   "credits.odpt.disclaimer":
     "本游戏使用的公共交通数据由公共交通开放数据中心提供。数据基于公共交通运营方提供的资料，但不一定准确、完整。请勿就本游戏的显示内容直接联系公共交通运营方。关于本游戏的咨询：{issues}",
   "credits.h.water": "河流水位与潮位",

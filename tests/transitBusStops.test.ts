@@ -465,6 +465,75 @@ describe("a stop just past a joint of roads", () => {
   });
 });
 
+/** North 200 m from the origin, then west 200 m: the shape and the roads. */
+const corner = (): RoadLine[] => [
+  { coords: [139.76, 35.68, 139.76, 35.68 + 200 * LAT], width: 24, kind: "local", oneway: 0 },
+  {
+    coords: [139.76, 35.68 + 200 * LAT, 139.76 - 200 * LON, 35.68 + 200 * LAT],
+    width: 24,
+    kind: "local",
+    oneway: 0,
+  },
+];
+const turnPattern = (pole: XY, stopAt: number): Pattern => {
+  const points = [geo([0, 0]), geo([0, 200]), geo([-200, 200])];
+  const along = cumulativeM(points);
+  const total = along.at(-1) ?? 0;
+  const v = at(pole);
+  // Its first stop at 5 m, this one, the terminus 20 m before the shape's end.
+  return {
+    points,
+    stopM: [5, stopAt, total - 20],
+    poleAt: [at([0, 5]), { x: v.x, z: v.z }, at([-180, 200])],
+  };
+};
+
+describe("a stop just before a left turn", () => {
+  // The case beside the one left open (knowledge/transit-buses.md, PR G): a pole 6–20 m into the road
+  // after a left turn lies beside the end of the road before it, and the bus calls before turning. A
+  // fix that hands such a pole to the road after must still leave a pole short of the turn with the
+  // road before. doorOff along the heading would not tell the two apart; the road the bus stands on
+  // and its front door's distance to the pole on the ground do.
+  /** Drives the bus from 40 m up the first road until it has called once; where it stood. */
+  function callAt(pole: XY, stopAt: number) {
+    const t = traffic(corner());
+    try {
+      const [first] = t.graph.segments;
+      const p = turnPattern(pole, stopAt);
+      const pilot = new BusPilot(
+        pilotWorld(p, () => t.graph),
+        trip(p, calledTrip(1)),
+        40,
+      );
+      const car = adoptBus(t.ai, first, 40, pilot);
+      for (let i = 0; i < 60 * 60 && pilot.calls.length === 0; i++) step(t.ai);
+      for (let i = 0; i < 60 * 3; i++) step(t.ai);
+      const door = new Vector3(0, 0, FRONT_DOOR_Z)
+        .applyAxisAngle(new Vector3(0, 1, 0), car.object.rotation.y)
+        .add(car.object.position);
+      const pole3 = p.poleAt[1];
+      return {
+        calls: pilot.calls.length,
+        onFirst: car.seg === first,
+        // The front door's centre to the pole on the ground (m): its half width and the kerb gap at most
+        // when the door is at the pole.
+        doorToPoleM: Math.hypot(pole3.x - door.x, pole3.z - door.z),
+      };
+    } finally {
+      t.world.free();
+    }
+  }
+
+  it.each([10, 20])("calls before the turn at a pole %s m short of it", (before) => {
+    const kerb = carriagewayWidth(streetGraph(corner()).segments[0]) / 2;
+    // Heading north, the kerb on the left is to the west.
+    const r = callAt([-kerb, 200 - before], 200 - before);
+    expect(r.calls).toBe(1);
+    expect(r.onFirst).toBe(true);
+    expect(r.doorToPoleM).toBeLessThan(4);
+  });
+});
+
 describe("the start-off protection (第31条の2)", () => {
   const bus = { x: 0, z: 0, yaw: 0, half: 5.25, shift: 2 };
   // Heading +z: the bus's right is −x.

@@ -84,7 +84,7 @@ async function run(stops: number, cuts: number[], seconds: number): Promise<Line
   // In view for the traffic (no car of its own appears); out of view for the buses.
   ai.isSeen = () => true;
   ai.setGraph(graph, false);
-  const transit = new Transit(scene, world, { heightAt: () => 40 } as never, {}, frame);
+  const transit = new Transit({ heightAt: () => 40 } as never, frame);
   const startMs = jstMs(2026, 12, 7, 8, 1, 40);
   let wall = 0;
   transit.attach({
