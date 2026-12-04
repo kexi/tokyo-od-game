@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SourceSchema } from "../data/schema";
+import { haversineMeters } from "../geo/ellipsoid";
 
 /**
  * The 都営バス data derived from its GTFS feed at build time (scripts/toei-bus.ts, just
@@ -15,8 +16,9 @@ import { SourceSchema } from "../data/schema";
  * - timetable.json: the calendar, and the trips of each service compressed to time profiles (the
  *   minutes between stops of one pattern) plus the minute each trip leaves its first stop.
  *
- * Tuples and indices rather than objects keep ~59,000 trips and ~45,000 shape points small. Nothing
- * reads the files at run time yet.
+ * Tuples and indices rather than objects keep ~59,000 trips and ~45,000 shape points small. The
+ * schedule, the bus clock, the live feed's join and the ledger (src/transit/) read them; nothing in
+ * the game is wired to them yet.
  */
 
 /** The folder under the site's base URL. */
@@ -119,6 +121,52 @@ export function tripClock(startMin: number): string {
   return `${h}${m}`;
 }
 
+/** The GTFS trip_id of a trip: `${shape}-${service_id}-${HHMM}` ("08501-1-09-170-0756"). */
+export function tripId(shape: string, service: string, startMin: number): string {
+  return `${shape}-${service}-${tripClock(startMin)}`;
+}
+
+/**
+ * The stopM distances are haversine on the game's sphere (src/geo/ellipsoid.ts haversineMeters, mean
+ * radius 6,371,008.8 m), the same as every other distance in the game (the minimap, PR C's route
+ * match). Named haversineM / EARTH_M here as the build has always called them.
+ */
+export { haversineMeters as haversineM, MEAN_EARTH_M as EARTH_M } from "../geo/ellipsoid";
+
+/** Cumulative haversine distance (m) at each point of a [lat, lon] line. */
+export function cumulativeM(line: ReadonlyArray<readonly [number, number]>): number[] {
+  const out = [0];
+  for (let i = 1; i < line.length; i++) {
+    out.push(out[i - 1] + haversineMeters(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]));
+  }
+  return out;
+}
+
+/**
+ * The median scheduled speed of the 都営バス (12.3 km/h, knowledge/toei-bus-gtfs.md): what the build
+ * fits stop gaps to, and what the schedule gives stops that share the last minute of a trip.
+ */
+export const SCHEDULED_MPS = 3.4;
+
+/**
+ * A stretch whose distance needs more than this over its scheduled minutes + 1 (the most a minute
+ * timetable allows) is too fast for the timetable: the build logs it (toei_bus_too_fast) and the
+ * ledger follows no reference along it (src/transit/schedule.ts). 波01 really covers 2,867 m in 2
+ * minutes through the tunnel (57 km/h by this measure); a misplaced stop or a shape that disagrees
+ * with the timetable gives 70 km/h or more.
+ */
+export const TOO_FAST_KMH = 65;
+
+/** The slowest speed (km/h) a gap of `gapM` scheduled `minutes` apart allows: gapM over (minutes + 1). */
+export function stretchKmh(gapM: number, minutes: number): number {
+  return (gapM / ((minutes + 1) * 60)) * 3.6;
+}
+
+/** Whether a stretch of `gapM` scheduled `minutes` apart is too fast for the timetable (TOO_FAST_KMH). */
+export function isTooFast(gapM: number, minutes: number): boolean {
+  return stretchKmh(gapM, minutes) > TOO_FAST_KMH;
+}
+
 /**
  * What the schemas cannot see across the two files: indices in range, stopM never decreasing, a
  * profile per stop gap, and unique keys (pole, pattern, service, profile, and the trip key
@@ -194,7 +242,7 @@ export function toeiBusProblems(network: ToeiBusNetwork, timetable: ToeiBusTimet
       const isOutOfOrder = k >= 2 && list[k + 1] < list[k - 1];
       if (isOutOfOrder) problems.push(`trips of service ${service}: not by start minute at ${k / 2}`);
       const pattern = network.patterns[profile[0]];
-      tripKeys.push(`${pattern?.shape}-${timetable.services[service]}-${tripClock(list[k + 1])}`);
+      tripKeys.push(tripId(String(pattern?.shape), timetable.services[service], list[k + 1]));
     }
   });
   duplicates("trip", tripKeys);

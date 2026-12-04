@@ -269,10 +269,11 @@ describe("the police lights' quiet tail on the clock they are given", () => {
 // ---------- the sources ----------
 
 /**
- * The files that time the world: the law's checks, the police, the phone, the signals, the traffic
- * and the autopilot. They take the game's clock from main.ts (`now`, gameNow) and read no clock of
+ * The files that time the world: the law's checks, the police, the phone, the signals, the traffic,
+ * the autopilot and the 都営バス (src/transit/: the bus clock, the timetable, the live feed's join and
+ * the ledger). They take their times from main.ts (`now`, gameNow, env.now()) and read no clock of
  * their own: a time stamped on the wall clock and judged against the game's drifts apart on a slow
- * page (knowledge/game-clock.md).
+ * page (knowledge/game-clock.md, knowledge/transit-buses.md).
  */
 const WORLD_FILES = [
   "src/game/autoDriver.ts",
@@ -295,10 +296,18 @@ const WORLD_FILES = [
   "src/game/signalViolations.ts",
   "src/game/traffic.ts",
   "src/game/trafficStop.ts",
+  "src/transit/busClock.ts",
+  "src/transit/calendar.ts",
+  "src/transit/data.ts",
+  "src/transit/ledger.ts",
+  "src/transit/live.ts",
+  "src/transit/schedule.ts",
+  "src/transit/tripIndex.ts",
   "src/world/orbis.ts",
   "src/world/pedestrians.ts",
   "src/world/traffic-ai.ts",
   "src/world/trafficControl.ts",
+  "src/world/transit.ts",
 ];
 
 /** The wall-clock reads those files may keep: none is a time in the world. */
@@ -307,6 +316,10 @@ const WALL_READS: Record<string, { calls: number; why: string }> = {
   "src/game/traffic.ts": {
     calls: 1,
     why: "a record's id and savedAt: the real date it was saved, kept over reloads",
+  },
+  "src/world/transit.ts": {
+    calls: 2,
+    why: "the old live-only buses (interpolate's now, a record without a time); PR E (feat/transit-buses) rewrites the file onto the bus clock (src/transit/busClock.ts) and removes both",
   },
 };
 
@@ -320,9 +333,12 @@ describe("the world's files read no clock of their own (source check)", () => {
   });
 
   it("call neither performance.now() nor Date.now(), but for the reads listed with a reason", () => {
-    // The signals' plans and runs (src/signals/) too, whatever files come there.
-    const signals = [...files.keys()].filter((p) => p.startsWith("src/signals/"));
-    const reads = [...WORLD_FILES, ...signals]
+    // The signals' plans and runs (src/signals/) and the buses' ledger (src/transit/) too, whatever
+    // files come there.
+    const folders = [...files.keys()].filter(
+      (p) => (p.startsWith("src/signals/") || p.startsWith("src/transit/")) && !WORLD_FILES.includes(p),
+    );
+    const reads = [...WORLD_FILES, ...folders]
       .map((p) => [p, (files.get(p) ?? "").match(CLOCK_READ)?.length ?? 0] as const)
       .filter(([, n]) => n > 0)
       .map(([p, n]) => [p, n]);

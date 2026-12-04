@@ -1406,7 +1406,7 @@ export const LOG_EVENTS = {
   }),
   /**
    * A stretch between two stops of a 都営バス pattern is longer than its timetable allows
-   * (scripts/toei-bus.ts TOO_FAST_KMH): usually a stop placed on the wrong pass of its line. The gap
+   * (src/transit/data.ts TOO_FAST_KMH): usually a stop placed on the wrong pass of its line. The gap
    * along the line, the fewest scheduled seconds for it, gapM over (those minutes + 1) and the trips.
    */
   toei_bus_too_fast: warning({
@@ -1425,6 +1425,60 @@ export const LOG_EVENTS = {
     stopId: z.string(),
     stopIndex: count,
     distM: z.number().nonnegative(),
+  }),
+  /**
+   * The 都営バス ledger (src/transit/ledger.ts) follows another source: "live" (the ODPT feed, only in
+   * リアル時刻) or "timetable". Why (preset_clock, no_feed, feed_stale, feed_unjoined, feed_fresh), the
+   * entries now, the live join's counts (0 without a fresh feed), the feed's age (s, null with none)
+   * and the bus clock's hour (JST).
+   */
+  transit_source_changed: info({
+    source: z.enum(["timetable", "live"]),
+    // src/transit/ledger.ts SourceReason, written out: the logger stays a leaf module.
+    reason: z.enum(["preset_clock", "no_feed", "feed_stale", "feed_unjoined", "feed_fresh"]),
+    buses: count,
+    joined: count,
+    byPattern: count,
+    dropped: count,
+    stale: count,
+    feedAgeS: z.number().nullable(),
+    clockH: z.number().int().min(0).max(23),
+  }),
+  /**
+   * More than MISMATCH_SHARE of a fresh ODPT feed's records (stale ones aside) joined neither by trip
+   * nor by pattern (src/transit/live.ts): the bundled public/data/toei-bus is likely older than the
+   * feed (just make-toei-bus-data). Once a session.
+   */
+  transit_feed_mismatch: warning({
+    buses: count,
+    joined: count,
+    byPattern: count,
+    dropped: count,
+    stale: count,
+    share: z.number().min(0).max(1),
+  }),
+  /**
+   * The bus clock's service day (YYYYMMDD) is past the bundled calendar's last end date: the ledger
+   * picks services by weekday alone (src/transit/calendar.ts). Once a session.
+   */
+  transit_calendar_expired: warning({
+    ymd: z.number().int(),
+    calendarEnd: z.number().int(),
+  }),
+  /**
+   * The bus clock jumped and the buses shown were reassigned (src/transit/busClock.ts ClockJumpKind,
+   * written out: the logger stays a leaf module): the mode changed, the hour turned at 60x (+1 h),
+   * the world clock's minutes wrapped (−1 h, fromH = toH), or other (a preset or 翌朝 chosen, a tab
+   * in the background). The hours (JST), the bus clock's step beyond the world clock's (s), the buses
+   * that took a trip of their pattern within REASSIGN_M and those left without one.
+   */
+  transit_clock_jump: info({
+    kind: z.enum(["mode_change", "hour_turn", "minute_wrap", "other"]),
+    fromH: z.number().int().min(0).max(23),
+    toH: z.number().int().min(0).max(23),
+    leapS: z.number().int(),
+    kept: count,
+    detached: count,
   }),
   /**
    * scripts/qa/traffic-hour.ts read the traffic of a page: the phase of the run (the ?time= preset or
