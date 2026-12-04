@@ -7,7 +7,8 @@
 
 /**
  * Every class the game knows. Kei car, minivan, ambulance and bicycle have no physics body yet (the
- * bicycle has its model, src/world/bicycleModel.ts, but nothing rides the streets before PR B1).
+ * bicycle has its model, src/world/bicycleModel.ts; a pavement cyclist adds its curbKg to the rider's
+ * own pedestrian body, Pedestrians, and nothing rides the carriageway before PR B1).
  */
 export type MassClass =
   | "playerCar"

@@ -244,10 +244,10 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。大きさは普通自転車の範囲、ブランドのロゴは入れていない）
     license: repo
-    used_by: [src/world/bicycleModel.ts]
+    used_by: [src/world/bicycleModel.ts, src/world/pedestrians.ts]
     inputs: [bicycle-textures]
     docs: [knowledge/street-characters-blender.md]
-    notes: 2026-12-05（PR M1）からゲームが起動時に読み込む。道にはまだ出さず、置けるのは開発ビルドのデバッグのフック（視点表 scripts/qa/views/street-life.json）だけ。乗る人の姿勢は glb の extras を読み、tests/bicycleModel.test.ts がペダル・握り・腰の位置と突き合わせる。
+    notes: 2026-12-05（PR M1）からゲームが起動時に読み込む。PR P1 から JARTIC 81（普通自転車歩道通行可）の歩道を歩行者の仲間として走る（src/world/pedestrians.ts）。車道にはまだ出さない（B1）。開発ビルドのデバッグのフック（視点表 scripts/qa/views/street-life.json）でも置ける。乗る人の姿勢は glb の extras を読み、tests/bicycleModel.test.ts がペダル・握り・腰の位置と突き合わせる。
 
   - id: smartphone
     name: スマートフォン（撮影する通行人）

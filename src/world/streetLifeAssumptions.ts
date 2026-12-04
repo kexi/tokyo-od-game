@@ -1,10 +1,10 @@
 import type { Assumption } from "../expressway/assumptions";
 
 /**
- * Values the street life (people pushing strollers now; pavement cyclists and cyclists on the
+ * Values the street life (people pushing strollers and pavement cyclists now; cyclists on the
  * carriageway later) needs that no statute or count fixes, kept apart from src/law in the form of
  * src/expressway/assumptions.ts: every entry says `verified: false` and why it is what it is
- * (tests/strollers.test.ts, tests/bicycleVolume.test.ts and tests/bicycleModel.test.ts check). When a real figure is found, change the value, cite it, and say so
+ * (tests/strollers.test.ts, tests/bicycleVolume.test.ts, tests/bicycleModel.test.ts and tests/pavementCyclists.test.ts check). When a real figure is found, change the value, cite it, and say so
  * in knowledge/bicycles-and-strollers.md (the bicycles' counts: knowledge/bicycle-volume.md). The design is .qa/realism-design/bicycles-strollers.md §3.9,
  * §3.10 and §4.
  */
@@ -242,6 +242,122 @@ export const BICYCLE_MODEL_ASSUMPTIONS: Readonly<Record<string, Assumption<unkno
 };
 
 /**
+ * Riding speed (m/s) of a pavement cyclist: 徐行 (第63条の4第2項). The statute gives 徐行 no number
+ * (第2条第1項第20号「直ちに停止することができるような速度」).
+ */
+export const PAVEMENT_BICYCLE_SPEED: Assumption<number> = {
+  value: 2.1,
+  verified: false,
+  reason:
+    "仮定。法令に徐行の数値は無い。二次資料（埼玉県のページが引く警察庁の平成19年の報告書。原本は未確認）の「自転車が安定的に走行できる最も遅い速度の平均として時速約7.5km」を取った。亀戸の実測では自歩道の軽快車は平均 11.6 km/h で、現実の自転車はもっと速いが、ゲームは条文の側に置く",
+};
+
+/** How far (m) a pavement cyclist rides nearer the carriageway than the walkers' line. */
+export const PAVEMENT_BICYCLE_KERBWARD: Assumption<number> = {
+  value: 0.45,
+  verified: false,
+  reason:
+    "仮定。第63条の4第2項「当該歩道の中央から車道寄りの部分」の近似。歩道の帯の幅を持っていないので、歩行者の線（帯の中ほど、または車道の外 0.6〜1.6 m）から一律に車道へ寄せた",
+};
+
+/** The pavement cyclist's line keeps at least this far (m) outside the carriageway's half width. */
+export const PAVEMENT_BICYCLE_KERB_MARGIN: Assumption<number> = {
+  value: 0.5,
+  verified: false,
+  reason:
+    "仮定。車道寄りに寄っても縁石の上を走らない余り。歩行者が車道に出たかの判定（isRoadway、車道の半幅 − 0.4 m）より 0.9 m 外",
+};
+
+/** A pavement cyclist slows for someone on foot within this far ahead (m) and PAVEMENT_BICYCLE_LOOK_SIDE across. */
+export const PAVEMENT_BICYCLE_LOOK_AHEAD: Assumption<number> = {
+  value: 3,
+  verified: false,
+  reason:
+    "仮定。第63条の4第2項の「歩行者の通行を妨げることとなるとき」の範囲を、自転車の前方 3 m・横 0.9 m の箱で近似した（設計書 §3.8）",
+};
+
+/** How far (m) to either side of a pavement cyclist's way someone on foot counts as in the way. */
+export const PAVEMENT_BICYCLE_LOOK_SIDE: Assumption<number> = {
+  value: 0.9,
+  verified: false,
+  reason: "仮定。自転車の半幅 0.3 m と人の半幅 0.3 m に、すれ違いの余り 0.3 m を足した",
+};
+
+/**
+ * Speed (m/s) a pavement cyclist slows to for someone on foot within the look-ahead who is not
+ * walking the same way (coming toward them, standing); behind someone walking the same way they keep
+ * to that person's pace instead (Pedestrians.yieldPace).
+ */
+export const PAVEMENT_BICYCLE_SLOW: Assumption<number> = {
+  value: 1.0,
+  verified: false,
+  reason:
+    "仮定。向かってくる人・立っている人の前で、止まるまでの間の速さ。歩行者（1.10〜1.58 m/s）より少し遅い。同じ向きに歩く人の後ろではその人の速さに合わせる（1 m/s に落とすと離されてまた 2.1 m/s で追い付く揺れが約 3 秒ごとに出た。Fable のレビュー）",
+};
+
+/** A pavement cyclist stops for someone on foot within this far ahead (m): 一時停止 (第63条の4第2項). */
+export const PAVEMENT_BICYCLE_STOP_AHEAD: Assumption<number> = {
+  value: 1.2,
+  verified: false,
+  reason:
+    "仮定。条文は「歩行者の通行を妨げることとなるときは、一時停止しなければならない」で距離を言わない。自転車の前輪（中心から 0.55 m）と人の間に 0.4 m ほど残る距離",
+};
+
+/** Seconds a pavement cyclist waits behind someone standing (talking, filming, down) before getting off to push. */
+export const PAVEMENT_BICYCLE_WAIT_S: Assumption<number> = {
+  value: 8,
+  verified: false,
+  reason:
+    "仮定。押して歩けば歩行者（第2条第3項第2号）で、歩行者どうしは互いを通り抜ける今の歩き方に乗る。信号待ちの列（state が walk の人）では数えないので、信号のたびには降りない",
+};
+
+/** Acceleration (m/s²) of a pavement cyclist starting off; slowing is at once (徐行). */
+export const PAVEMENT_BICYCLE_ACCEL: Assumption<number> = {
+  value: 0.8,
+  verified: false,
+  reason: "仮定。設計書 §3.4 の車道の自転車の加速と同じ値。測っていない",
+};
+
+/** Share of the pavement cyclists on the sport bike (the rest ride the ママチャリ). */
+export const PAVEMENT_BICYCLE_SPORT_SHARE: Assumption<number> = {
+  value: 0.2,
+  verified: false,
+  reason: "仮定。設計書 §3.4 の City 80 %・Sport 20 % と同じ。歩道の自転車の車種を数えたデータは無い",
+};
+
+/** Frame paints of the pavement bikes (bicycleModel.ts keeps one material per paint and variant for good). */
+export const PAVEMENT_BICYCLE_PAINTS: Assumption<readonly number[]> = {
+  value: [0xc4c8cc, 0x2b2d31, 0xe9e7e2, 0x7a2b2b],
+  verified: false,
+  reason:
+    "仮定。銀・黒・白・えんじの 4 色。色ごとの材質は解放しない（bicycleModel.ts の painted）ので、2 車種 × 4 色 = 8 つで止まるよう少なくした。色の割合のデータは無い",
+};
+
+/** How far (m) to the side of the person pushing it (away from the carriageway) the bike's centre goes. */
+export const PAVEMENT_BICYCLE_PUSH_SIDE: Assumption<number> = {
+  value: 0.5,
+  verified: false,
+  reason:
+    "仮定。自転車の半幅 0.28 m と人の半幅に余りを足した見た目の値。多視点レビューで詰める。設計書 §3.8 は「自転車は人の右」だが、車道の端を歩く線（半幅 − 0.2 m）で車道が右に来ると箱が車道へ約 1 m 出て自車が触れうる（Fable のレビュー）ので、車道と反対の側に置く",
+};
+
+/** The pavement cyclists' numbers (PR P1, design §3.8; tests/pavementCyclists.test.ts checks). */
+export const PAVEMENT_BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
+  PAVEMENT_BICYCLE_SPEED,
+  PAVEMENT_BICYCLE_KERBWARD,
+  PAVEMENT_BICYCLE_KERB_MARGIN,
+  PAVEMENT_BICYCLE_LOOK_AHEAD,
+  PAVEMENT_BICYCLE_LOOK_SIDE,
+  PAVEMENT_BICYCLE_SLOW,
+  PAVEMENT_BICYCLE_STOP_AHEAD,
+  PAVEMENT_BICYCLE_WAIT_S,
+  PAVEMENT_BICYCLE_ACCEL,
+  PAVEMENT_BICYCLE_SPORT_SHARE,
+  PAVEMENT_BICYCLE_PAINTS,
+  PAVEMENT_BICYCLE_PUSH_SIDE,
+};
+
+/**
  * Every street-life assumption by group, for the test that they all say they are unverified. Each PR of
  * the design adds its own group here (the cyclists' counts, the pavement cyclists, ...) and leaves the
  * others as they are.
@@ -252,4 +368,5 @@ export const STREET_LIFE_ASSUMPTIONS: Readonly<
   strollers: STROLLER_ASSUMPTIONS,
   bicycles: BICYCLE_ASSUMPTIONS,
   bicycleModel: BICYCLE_MODEL_ASSUMPTIONS,
+  pavementBicycles: PAVEMENT_BICYCLE_ASSUMPTIONS,
 };

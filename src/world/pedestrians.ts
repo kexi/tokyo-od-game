@@ -1,12 +1,40 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3, type Group, type Object3D, type Scene } from "three";
+import { Group, Vector3, type Object3D, type Scene } from "three";
 import { log } from "../log";
 import { MassiveBody, massContactsFor } from "../physics/massContacts";
-import { personKg } from "../physics/masses";
+import { personKg, VEHICLE_SPECS } from "../physics/masses";
 import { retireObject } from "../render/retire";
+import {
+  BICYCLE_BOX,
+  createBicycle,
+  disposeBicycle,
+  hasBicycleModel,
+  holdFootDown,
+  mountRider,
+  rideBicycle,
+  RIDER_LIMBS,
+  setBicycleLamps,
+  solveArm,
+  steeredGrip,
+  type BicycleModel,
+  type BicycleVariant,
+} from "./bicycleModel";
 import { animateHuman, createHuman, disposeHuman, FILM_GRIP, poseFilming, type HumanModel } from "./human";
+import type { Segment } from "./roads";
 import type { SidewalkNetwork, Walk } from "./sidewalks";
 import {
+  PAVEMENT_BICYCLE_ACCEL,
+  PAVEMENT_BICYCLE_KERB_MARGIN,
+  PAVEMENT_BICYCLE_KERBWARD,
+  PAVEMENT_BICYCLE_LOOK_AHEAD,
+  PAVEMENT_BICYCLE_LOOK_SIDE,
+  PAVEMENT_BICYCLE_PAINTS,
+  PAVEMENT_BICYCLE_PUSH_SIDE,
+  PAVEMENT_BICYCLE_SLOW,
+  PAVEMENT_BICYCLE_SPEED,
+  PAVEMENT_BICYCLE_SPORT_SHARE,
+  PAVEMENT_BICYCLE_STOP_AHEAD,
+  PAVEMENT_BICYCLE_WAIT_S,
   STROLLER_DODGE_SPEED,
   STROLLER_DODGE_TURN,
   STROLLER_KG,
@@ -57,6 +85,45 @@ export type Pedestrian = {
   mass: MassiveBody;
   /** The stroller they push (strollerModel.ts), or none. Optional, so a bare person is still one. */
   stroller?: StrollerRide;
+  /**
+   * The bicycle they ride on a 普通自転車歩道通行可 pavement or push elsewhere (bicycleModel.ts), or
+   * none. While they have it, `object` is a group of its own holding the person and the bike.
+   */
+  bike?: PavementBike;
+};
+
+/**
+ * A bicycle on the pavement (PR P1, design §3.8). Its rider is a pedestrian: on a JARTIC 81 stretch
+ * (普通自転車歩道通行可, 道路交通法 第63条の4第1項第1号) they ride it at 徐行 nearer the carriageway and
+ * stop for people on foot (第2項); anywhere else they get off and push it, and are a walker again
+ * (第2条第3項第2号).
+ */
+export type PavementBike = {
+  model: BicycleModel;
+  /**
+   * ride: on the saddle (the bike at the group's origin, the person under its tilt). push: walking
+   * with it on their right, a hand on the handlebar (the person at the origin). down: lying where it
+   * fell in the scene, out of their hands (the car hurt them; knockDown).
+   */
+  mode: "ride" | "push" | "down";
+  /** The street and side (`seg.id:side`) the mode was last decided for ("" with no walk). */
+  decidedFor: string;
+  /** Riding speed now (m/s): up at PAVEMENT_BICYCLE_ACCEL, down at once (徐行 can stop at once). */
+  speed: number;
+  /** Slowing behind someone on foot, until they are half a metre past the look-ahead (hysteresis). */
+  slowing: boolean;
+  /** Seconds stopped on end behind someone standing (talking, filming, down): over WAIT_S they push. */
+  waitS: number;
+  /** Seconds under 0.3 m/s on end: the left foot goes down after a moment. */
+  stillS: number;
+  /** Last frame's heading, for the steering. */
+  lastHeading: number;
+  /** Whether its lamps are lit (Pedestrians.lampsLit). */
+  lit: boolean;
+  /** The bike's two ends on the ground (world), kept up to date: for obstaclePoints. */
+  ends: [Vector3, Vector3];
+  /** Pushing, which side of them it goes (their −X right or +X left): away from the carriageway. */
+  pushSide: 1 | -1;
 };
 
 /** A stroller in someone's hands, or left standing while they are down. */
@@ -134,6 +201,10 @@ const STROLLER_AGES = new Set(["20代", "30代", "40代", "60代"]);
 export const STROLLER_ROLE = "ベビーカーで子どもと散歩中の人";
 /** Salt of the id hash that picks who pushes a stroller (strollerHash). */
 const STROLLER_SALT = 0x5f3759df;
+/** Salts of the id hashes that pick who rides a pavement bicycle, its variant and its paint. */
+const RIDER_SALT = 0x2545f491;
+const VARIANT_SALT = 0x9e3779b9;
+const PAINT_SALT = 0x7feb352d;
 
 /**
  * A number in [0, 1) from a person's id, for picking who pushes a stroller: murmur3's finaliser.
@@ -143,7 +214,12 @@ const STROLLER_SALT = 0x5f3759df;
  * later spawn's spot (and the tests pinning them).
  */
 export function strollerHash(id: number): number {
-  let h = (id ^ STROLLER_SALT) >>> 0;
+  return idHash(id, STROLLER_SALT);
+}
+
+/** A number in [0, 1) from a person's id and a salt: murmur3's finaliser (strollerHash says why). */
+function idHash(id: number, salt: number): number {
+  let h = (id ^ salt) >>> 0;
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
   h = (h ^ (h >>> 16)) >>> 0;
@@ -160,6 +236,38 @@ export function picksStroller(id: number, share: number): boolean {
   const isOfAge = STROLLER_AGES.has(profileFor(id).age);
   if (!isOfAge) return false;
   return strollerHash(id) < (share * AGES.length) / STROLLER_AGES.size;
+}
+
+/** A number in [0, 1) from a person's id for picking who rides a pavement bicycle (as strollerHash). */
+export function riderHash(id: number): number {
+  return idHash(id, RIDER_SALT);
+}
+
+/** JARTIC 81: 普通自転車歩道通行可. */
+const BIKE_ON_PAVEMENT = 81;
+
+/** Whether a street carries JARTIC 81 普通自転車歩道通行可 (all day in the data, so read as always on). */
+export function allowsPavementCycling(seg: Segment): boolean {
+  return seg.rules.some((r) => r.code === BIKE_ON_PAVEMENT);
+}
+
+/**
+ * Whether someone walking this line may ride a bicycle on it: an 81 street, and a line outside the
+ * carriageway (a pavement), not the edge of a street without one. JARTIC's 62 one-sided 81 rows lose
+ * their side when they go into seg.rules, so both sides count (knowledge/bicycles-and-strollers.md).
+ */
+export function ridesOn(seg: Segment, lateral: number): boolean {
+  return allowsPavementCycling(seg) && lateral > seg.line.width / 2;
+}
+
+/**
+ * A pavement cyclist's line from the walkers' (both from the centreline): KERBWARD nearer the
+ * carriageway (第63条の4第2項「歩道の中央から車道寄りの部分」), never inside the carriageway's half
+ * width + KERB_MARGIN, and never further out than the walkers' line.
+ */
+export function riderLine(seg: Segment, walkLateral: number): number {
+  const kerb = seg.line.width / 2 + PAVEMENT_BICYCLE_KERB_MARGIN.value;
+  return Math.min(walkLateral, Math.max(kerb, walkLateral - PAVEMENT_BICYCLE_KERBWARD.value));
 }
 const ROLES = [
   "会社員",
@@ -213,8 +321,30 @@ const PUSHER_YAW_INERTIA = 1e6;
 
 /** The mass of someone pushing a stroller: theirs and the stroller's with the child (STROLLER_KG). */
 function pusherMass(kg: number): MassiveBody {
-  return new MassiveBody(kg + STROLLER_KG.value, PUSHER_YAW_INERTIA, BODY_GRIP, "person");
+  return carrierMass(kg + STROLLER_KG.value);
 }
+
+/**
+ * The mass of someone with a stroller or a bicycle in hand: both together, with PUSHER_YAW_INERTIA so
+ * a blow on the stroller or the bike is a blow on them (its lever turns nothing).
+ */
+function carrierMass(kg: number): MassiveBody {
+  return new MassiveBody(kg, PUSHER_YAW_INERTIA, BODY_GRIP, "person");
+}
+
+/** The pavement bicycle's own mass (masses.ts: a steel ママチャリ with its basket, assumed). */
+const BIKE_KG = VEHICLE_SPECS.bicycle.curbKg;
+/** Under this speed (m/s) for this long (s) a rider puts the left foot down. */
+const FOOT_DOWN_MPS = 0.3;
+const FOOT_DOWN_AFTER_S = 0.25;
+/** The most the handlebar turns (rad) on the pavement. */
+const MAX_STEER = 0.5;
+/** Half the bike's length (m), for its ends in obstaclePoints. */
+const BIKE_HALF_LENGTH = BICYCLE_BOX.length / 2;
+/** Faster than this (m/s) along a rider's way, someone ahead walks the same way (yieldPace keeps to their pace). */
+const SAME_WAY_MPS = 0.3;
+/** A PavementBike.decidedFor no walk ever gives (`seg.id:side` or ""): the next frame decides again. */
+const STALE_DECISION = "stale";
 
 const SPAWN_MIN = 30;
 const SPAWN_MAX = 180;
@@ -291,6 +421,16 @@ export class Pedestrians {
   strollerShare: ((offStreet: boolean) => number) | null = null;
   /** The most people pushing a stroller at once (strollerCap: 1 / 2 / 3 by crowdScale). */
   strollerMax = 1;
+  /**
+   * The chance that someone spawned on a JARTIC 81 pavement rides a bicycle (main.ts,
+   * bicycleVolume.ts pavementBicycleShareOfCrowd: the crowd's own hour and rain divided out). Null:
+   * nobody does (the tests, the tools and ?traffic=full). Riders are part of the crowd.
+   */
+  pavementBikeShare: (() => number) | null = null;
+  /** The most people with a pavement bicycle at once (pavementBicycleCapAt: by crowdScale and hour). */
+  pavementBikeMax = 0;
+  /** Bicycle lamps lit (night: 道路交通法 第52条; set by the game). */
+  lampsLit = false;
   /** Seconds the crowd has been over its target on end, and since the last one was taken off. */
   private overS = 0;
   private sinceTrimS = 0;
@@ -329,6 +469,16 @@ export class Pedestrians {
         ride.standMass.x = ride.centre.x;
         ride.standMass.z = ride.centre.z;
       }
+      const bike = p.bike;
+      if (bike) {
+        for (const end of bike.ends) offset(end);
+        bike.lastHeading += yawDelta;
+        // One lying where it fell is in the scene on its own: it moves with the world too.
+        if (bike.mode === "down") {
+          offset(bike.model.object.position);
+          bike.model.object.rotation.y += yawDelta;
+        }
+      }
       this.dropBody(p);
       // Where they are now, so the next frame's motion is not the jump of the frame itself.
       p.mass.x = p.object.position.x;
@@ -339,7 +489,11 @@ export class Pedestrians {
   /** New road network (area change or re-anchoring): everyone finds their street again. */
   setNetwork(network: SidewalkNetwork | null): void {
     this.network = network;
-    for (const p of this.list) p.walk = null;
+    for (const p of this.list) {
+      p.walk = null;
+      // Ride or push is decided again on the new graph, whose segment ids may repeat the old ones'.
+      if (p.bike) p.bike.decidedFor = STALE_DECISION;
+    }
   }
 
   /** Pavement polygons arrived: walking lines are chosen again from the next street on. */
@@ -381,8 +535,8 @@ export class Pedestrians {
       if (wantsBody && !p.body) this.createBody(p);
       else if (!wantsBody) this.dropBody(p);
       p.body?.setNextKinematicTranslation({ x: pos.x, y: pos.y + 0.9, z: pos.z });
-      // The stroller's box turns with them (the capsule alone is the same either way round).
-      if (p.stroller) p.body?.setNextKinematicRotation(yawQuaternion(p.heading));
+      // The stroller's or the bike's box turns with them (the capsule alone is the same either way round).
+      if (p.stroller || p.bike) p.body?.setNextKinematicRotation(yawQuaternion(p.heading));
       if (p.stroller) this.updateStandingStroller(p.stroller, isNear, dt);
     }
   }
@@ -469,6 +623,16 @@ export class Pedestrians {
     return this.list.reduce((n, p) => n + (p.stroller ? 1 : 0), 0);
   }
 
+  /** How many have a pavement bicycle now (riding it, pushing it, or hurt beside it). */
+  pavementBikes(): number {
+    return this.list.reduce((n, p) => n + (p.bike ? 1 : 0), 0);
+  }
+
+  /** How many ride a pavement bicycle now. */
+  pavementRiders(): number {
+    return this.list.reduce((n, p) => n + (p.bike?.mode === "ride" ? 1 : 0), 0);
+  }
+
   /**
    * Where the autopilot and the robotaxi must not drive (TaxiWorld.obstacles): everyone's feet, and the
    * centre of each stroller (0.8 m in front of whoever pushes it, or where it was left standing).
@@ -480,6 +644,8 @@ export class Pedestrians {
       if (p.state === "talk") continue;
       points.push(p.object.position);
       if (p.stroller) points.push(p.stroller.centre);
+      // A bike is 1.85 m long: its wheels reach most of a metre beyond its middle either way.
+      if (p.bike) points.push(...p.bike.ends);
     }
     return points;
   }
@@ -555,7 +721,7 @@ export class Pedestrians {
    * rather than a plan that films nothing.
    */
   canFilm(p: Pedestrian): boolean {
-    return p.state === "walk" && !p.stroller;
+    return p.state === "walk" && !p.stroller && !p.bike;
   }
 
   /** Puts the phone away at once (dodging, being talked to, done). */
@@ -646,6 +812,7 @@ export class Pedestrians {
     p.state = "injured";
     p.stateTime = 0;
     this.dropBody(p);
+    if (p.bike) this.leaveBike(p, p.bike);
     if (!p.stroller) return;
     // A hit on the stroller or on them is an injury to the one pushing it (the user's decision): the
     // stroller stays standing and no harm to the child is shown.
@@ -672,8 +839,9 @@ export class Pedestrians {
     p.state = "talk";
     const toFace = Math.atan2(face.x - p.object.position.x, face.z - p.object.position.z);
     // Someone with a stroller turns to the player over a moment (turnTo), not with a swing of it.
+    // Someone with a bike in hand stays as they are (a bike does not swing round on the spot).
     if (p.stroller) p.stroller.turnTo = toFace;
-    else p.heading = toFace;
+    else if (!hasBikeInHand(p)) p.heading = toFace;
   }
 
   endTalk(p: Pedestrian): void {
@@ -685,6 +853,7 @@ export class Pedestrians {
     const pos = p.object.position;
     const m = p.mass;
     const ride = p.stroller;
+    const bike = hasBikeInHand(p) ? p.bike : undefined;
     const x0 = pos.x;
     const z0 = pos.z;
     const isDown = p.state === "injured" || p.state === "fallen";
@@ -707,12 +876,13 @@ export class Pedestrians {
     if (p.state === "fallen") {
       // Tip over, lie for a moment, then get back up.
       const t = p.stateTime;
-      p.object.rotation.x =
+      const tip =
         t < 0.4 ? (t / 0.4) * (Math.PI / 2) : t < 3 ? Math.PI / 2 : Math.max(0, Math.PI / 2 - (t - 3) * 2);
-      if (t > 3.8) {
-        p.state = "walk";
-        p.object.rotation.x = 0;
-      }
+      const isUp = t > 3.8;
+      if (isUp) p.state = "walk";
+      // With a bike they go over sideways together with it (and get up with it).
+      if (bike) tipBike(p, bike, isUp ? 0 : tip);
+      else p.object.rotation.x = isUp ? 0 : tip;
       return;
     }
     // Up again: they take the stroller back before they walk on.
@@ -727,7 +897,9 @@ export class Pedestrians {
     const ahead = toPed.dot(carForward);
     const lateral = Math.abs(toPed.x * carForward.z - toPed.z * carForward.x);
     const isThreatened = carSpeed > 4 && ahead > 0 && ahead < carSpeed * 1.2 && lateral < 2.2;
-    if (isThreatened && p.state !== "dodge" && p.profile.id % 5 !== 0) {
+    // Someone with a bike does not hop aside with it: they stop where they are.
+    const isBraking = bike !== undefined && isThreatened;
+    if (isThreatened && !bike && p.state !== "dodge" && p.profile.id % 5 !== 0) {
       this.stopFilming(p);
       p.state = "dodge";
       p.stateTime = 0;
@@ -746,6 +918,8 @@ export class Pedestrians {
     let speed = p.state === "talk" ? 0 : p.state === "dodge" ? dodgeSpeed : p.speed;
     const network = this.network;
     if (p.state === "walk" && network) p.walk ??= network.attach(pos, p.profile.id);
+    if (bike) speed = this.bikePace(p, bike, speed, isBraking, dt);
+    const isRiding = bike?.mode === "ride";
     const isOnWalk = p.state === "walk" && network !== null && p.walk !== null;
     // On the pavement network the walk turns them (at 6 rad/s); a turn begun off it is dropped.
     const isWalkTurning = ride !== undefined && isOnWalk;
@@ -758,13 +932,19 @@ export class Pedestrians {
       if (isTurned) ride.turnTo = null;
     }
     if (p.state === "walk" && network && p.walk) {
-      const step = network.advance(p.walk, speed * dt, p.profile.id, this.car, pos, speed);
-      const dx = step.target.x - pos.x;
-      const dz = step.target.z - pos.z;
+      const w = p.walk;
+      const step = network.advance(w, speed * dt, p.profile.id, this.car, pos, speed);
+      // A rider keeps nearer the carriageway than the walkers on the street itself (a corner or a
+      // crossing leg goes kerb to kerb as everyone's does).
+      const target =
+        isRiding && !w.leg ? network.point(w.seg, w.s, w.side, riderLine(w.seg, w.lateral)) : step.target;
+      const dx = target.x - pos.x;
+      const dz = target.z - pos.z;
       const gap = Math.hypot(dx, dz);
-      // Chase the walking line a little faster than the walk, so a dodge or a corner is made up.
-      const pace = (step.crossing ? 1.25 : 1) * speed;
-      const move = Math.min(gap, pace * 1.5 * dt);
+      // Chase the walking line a little faster than the walk, so a dodge or a corner is made up. A
+      // rider never goes over their 徐行 (not even across a road).
+      const pace = isRiding ? speed : (step.crossing ? 1.25 : 1) * speed * 1.5;
+      const move = Math.min(gap, pace * dt);
       const nx = pos.x + (gap > 0.02 ? (dx / gap) * move : 0);
       const nz = pos.z + (gap > 0.02 ? (dz / gap) * move : 0);
       // Only a crossing leg may step onto the carriageway; anyone else stops at the kerb (and, if
@@ -822,6 +1002,13 @@ export class Pedestrians {
 
     p.object.rotation.set(0, p.heading, 0);
     p.phase += dt * speed * 4.2;
+    if (bike) {
+      // The walk may have come onto another street this frame (a corner's end): off or on the saddle
+      // now, not a frame later.
+      this.decideBike(p, bike);
+      this.moveBike(p, bike, Math.hypot(pos.x - x0, pos.z - z0), speed, dt);
+      return;
+    }
     // Both hands on the handle: no umbrella (the hood stays as it is).
     animateHuman(p.model, p.phase, speed, this.raining && !ride);
     if (ride) this.pushStroller(p, ride, Math.hypot(pos.x - x0, pos.z - z0), dt);
@@ -994,7 +1181,7 @@ export class Pedestrians {
       // Off the streets (a plaza, a park) only where there is a network to be off: before the first one
       // arrives everyone's walk is null.
       const isOffStreet = this.network !== null && walk === null;
-      const p = this.spawn(new Vector3(x, g, z), a * 3.1, isOffStreet);
+      const p = this.spawn(new Vector3(x, g, z), a * 3.1, isOffStreet, walk);
       p.walk = walk;
     }
   }
@@ -1004,6 +1191,18 @@ export class Pedestrians {
     const share = this.strollerShare?.(isOffStreet) ?? 0;
     const hasRoom = this.strollers() < this.strollerMax;
     return hasRoom && hasStrollerModel() && picksStroller(id, share);
+  }
+
+  /**
+   * Whether the person with this id, spawned on `walk`, is to ride a pavement bicycle: on a JARTIC 81
+   * pavement (ridesOn), with the id's hash under the share, under the cap, the model loaded.
+   */
+  private wantsBike(id: number, walk: Walk | null): boolean {
+    const share = this.pavementBikeShare?.() ?? 0;
+    const isOnRidablePavement = walk !== null && ridesOn(walk.seg, walk.lateral);
+    if (share <= 0 || !isOnRidablePavement) return false;
+    const hasRoom = this.pavementBikes() < this.pavementBikeMax;
+    return hasRoom && hasBicycleModel() && riderHash(id) < share;
   }
 
   /**
@@ -1050,11 +1249,13 @@ export class Pedestrians {
     this.sinceTrimS = 0;
   }
 
-  private spawn(at: Vector3, heading: number, isOffStreet = false): Pedestrian {
+  private spawn(at: Vector3, heading: number, isOffStreet = false, walk: Walk | null = null): Pedestrian {
     const id = this.nextId++;
-    // Decided before the model is made (the stroller follows the height scale) and from the id's hash
-    // alone, so the spawn sequence (spawnSeed) and everyone's looks stay as they were.
+    // Decided before the model is made (the stroller follows the height scale, a rider has height 1)
+    // and from the id's hash alone, so the spawn sequence (spawnSeed) and everyone's looks stay as
+    // they were. A stroller first, so its picks do not move.
     const isPusher = this.wantsStroller(id, isOffStreet);
+    const isRider = !isPusher && this.wantsBike(id, walk);
     const drawn = profileFor(id);
     const profile = isPusher ? { ...drawn, role: STROLLER_ROLE } : drawn;
     const pick = <T>(arr: T[], salt: number) => arr[Math.abs(Math.imul(profile.id, 31 + salt)) % arr.length];
@@ -1065,7 +1266,8 @@ export class Pedestrians {
       hair: pick(HAIR, 4),
       umbrella: pick([0x223355, 0xaa2233, 0x226644, 0xeeeeee], 5),
     };
-    const height = 0.92 + (profile.id % 7) * 0.025;
+    // The bike's riding pose was solved for the skeleton at height 1 (bicycleModel.ts mountRider).
+    const height = isRider ? 1 : 0.92 + (profile.id % 7) * 0.025;
     const kg = pedestrianKg(profile.id, height);
     const model = createHuman(colors, height, profile.id);
     // How to build them again for a saved violation's replay (replayClip.ts).
@@ -1076,14 +1278,22 @@ export class Pedestrians {
       variant: profile.id,
       ...(isPusher && { stroller: true }),
     };
-    model.root.position.copy(at);
-    this.scene.add(model.root);
+    const bikeModel = isRider ? createBicycle(bikeVariantFor(profile.id), bikePaintFor(profile.id)) : null;
+    // A rider is a group holding the person and the bike: mounting puts the person under the bike's
+    // tilt (and poseBicycle moves them there), so their own root cannot be what the crowd moves.
+    const object = bikeModel ? new Group() : model.root;
+    if (bikeModel) {
+      object.add(model.root, bikeModel.object);
+      object.userData.replay = { ...model.root.userData.replay, bicycle: bikeModel.variant };
+    }
+    object.position.copy(at);
+    this.scene.add(object);
     const speed = isPusher
       ? STROLLER_PACE.value + (profile.id % 3) * STROLLER_PACE_STEP.value
       : 1.1 + (profile.id % 5) * 0.12;
     const p: Pedestrian = {
       profile,
-      object: model.root,
+      object,
       model,
       heading,
       speed,
@@ -1097,7 +1307,11 @@ export class Pedestrians {
       walk: null,
       blocked: 0,
       // A standing person's yaw inertia is small (about 1.5 kg·m² for 60 kg); a blow mostly moves them.
-      mass: isPusher ? pusherMass(kg) : new MassiveBody(kg, kg * 0.025, BODY_GRIP, "person"),
+      mass: isPusher
+        ? pusherMass(kg)
+        : bikeModel
+          ? carrierMass(kg + BIKE_KG)
+          : new MassiveBody(kg, kg * 0.025, BODY_GRIP, "person"),
     };
     if (isPusher) {
       p.stroller = {
@@ -1114,6 +1328,26 @@ export class Pedestrians {
         standMass: new MassiveBody(STROLLER_KG.value, STROLLER_KG.value * 0.1, 0.3 * 9.81, "person"),
       };
       this.holdStroller(p, p.stroller);
+    }
+    if (bikeModel) {
+      p.bike = {
+        model: bikeModel,
+        mode: "push",
+        decidedFor: "",
+        speed: 0,
+        slowing: false,
+        waitS: 0,
+        stillS: 0,
+        lastHeading: heading,
+        lit: false,
+        ends: [at.clone(), at.clone()],
+        pushSide: -1,
+      };
+      // In hand on foot first (its pose), then on the saddle on this 81 pavement (decideBike).
+      this.dismountBike(p, p.bike, true);
+      p.walk = walk;
+      this.decideBike(p, p.bike);
+      placeBikeEnds(p, p.bike);
     }
     this.list.push(p);
     p.mass.setMotion(at.x, at.z, 0, 0, 0);
@@ -1136,6 +1370,7 @@ export class Pedestrians {
       p.body,
     );
     this.contacts.add(collider, p.mass);
+    if (p.bike && hasBikeInHand(p)) this.addBikeBox(p, p.bike);
     if (!p.stroller) return;
     // The stroller's box on the same body and the same mass: a blow on it is a blow on the person
     // pushing it (massContacts), and the cars' solver skips it as it skips the person.
@@ -1147,6 +1382,225 @@ export class Pedestrians {
       p.body,
     );
     this.contacts.add(box, p.mass);
+  }
+
+  /**
+   * The bike's box (BICYCLE_BOX, the rider included) on the person's body and mass, as the stroller's:
+   * a blow on it is a blow on them (the user's decision: a cyclist hit is an injury accident), and
+   * main.ts's contact events skip it through byCollider. Under them riding, beside them pushing.
+   */
+  private addBikeBox(p: Pedestrian, bike: PavementBike): void {
+    const body = p.body;
+    if (!body) return;
+    const isPushed = bike.mode === "push";
+    const half = BICYCLE_BOX.height / 2;
+    const box = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(BICYCLE_BOX.width / 2, half, BIKE_HALF_LENGTH)
+        .setTranslation(isPushed ? bike.pushSide * PAVEMENT_BICYCLE_PUSH_SIDE.value : 0, half - 0.9, 0)
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
+      body,
+    );
+    this.contacts.add(box, p.mass);
+  }
+
+  /**
+   * What a bike-holder does now and at what pace: the mode for the street they walk (decideBike);
+   * riding, 徐行 eased up from a stop and slowing or stopping for people on foot ahead (yieldPace);
+   * pushing, their walking pace. Stopped either way when a car bears down on them.
+   */
+  private bikePace(
+    p: Pedestrian,
+    bike: PavementBike,
+    walkPace: number,
+    isBraking: boolean,
+    dt: number,
+  ): number {
+    this.decideBike(p, bike);
+    if (bike.mode !== "ride") return isBraking ? 0 : walkPace;
+    const isHeld = p.state !== "walk" || isBraking;
+    const wanted = isHeld ? 0 : this.yieldPace(p, bike, dt);
+    // yieldPace may have got them off (waited out behind someone standing).
+    if (bike.mode !== "ride") return walkPace;
+    const isSlowing = wanted < bike.speed;
+    bike.speed = isSlowing ? wanted : Math.min(wanted, bike.speed + PAVEMENT_BICYCLE_ACCEL.value * dt);
+    return bike.speed;
+  }
+
+  /**
+   * Ride or push, decided again whenever they come onto another street, side or way along it (the
+   * walk's segment, side and direction; a corner or a crossing leg keeps what they had): ride on a
+   * JARTIC 81 pavement (ridesOn), get off and push anywhere else and with no walk. The way along it
+   * is in the key for the side the pushed bike goes (turning back at a dead end swaps it).
+   */
+  private decideBike(p: Pedestrian, bike: PavementBike): void {
+    const w = p.walk;
+    const key = w ? `${w.seg.id}:${w.side}:${w.dir}` : "";
+    if (key === bike.decidedFor) return;
+    bike.decidedFor = key;
+    bike.waitS = 0;
+    const isRidable = w !== null && ridesOn(w.seg, w.lateral);
+    if (isRidable) this.mountBike(p, bike);
+    else this.dismountBike(p, bike);
+  }
+
+  /**
+   * Riding pace for the people on foot ahead (第63条の4第2項): behind someone within LOOK_AHEAD and
+   * LOOK_SIDE of their way (kept until that person is half a metre further) they keep to that
+   * person's own pace along the way when they walk the same way, else slow to SLOW; within
+   * STOP_AHEAD they stop. Kept waiting behind someone standing (talking, filming, down) for WAIT_S,
+   * they get off and push for the rest of the street. Other riders are let by: two riders meeting
+   * would each stop for the other for good, and walkers pass through each other as it is.
+   * Why match the pace and not slow to SLOW alone: a walker at 1.1–1.58 m/s pulled away from a rider
+   * at 1 m/s, who rode up again at 2.1 m/s, a swing about every 3 s; there is no passing on the
+   * pavement (the walkers' line is the rider's but for 0.45 m).
+   */
+  private yieldPace(p: Pedestrian, bike: PavementBike, dt: number): number {
+    const pos = p.object.position;
+    const fx = Math.sin(p.heading);
+    const fz = Math.cos(p.heading);
+    let nearest = Infinity;
+    let blocker: Pedestrian | null = null;
+    for (const q of this.list) {
+      const isOtherRider = q.bike?.mode === "ride";
+      if (q === p || isOtherRider) continue;
+      const dx = q.object.position.x - pos.x;
+      const dz = q.object.position.z - pos.z;
+      const ahead = dx * fx + dz * fz;
+      const side = Math.abs(dx * fz - dz * fx);
+      const isInTheWay = ahead > 0 && side < PAVEMENT_BICYCLE_LOOK_SIDE.value;
+      if (!isInTheWay || ahead >= nearest) continue;
+      nearest = ahead;
+      blocker = q;
+    }
+    const reach = PAVEMENT_BICYCLE_LOOK_AHEAD.value + (bike.slowing ? 0.5 : 0);
+    bike.slowing = nearest < reach;
+    const isStopping = nearest <= PAVEMENT_BICYCLE_STOP_AHEAD.value;
+    const isBehindSomeoneStanding = isStopping && blocker !== null && blocker.state !== "walk";
+    bike.waitS = isBehindSomeoneStanding ? bike.waitS + dt : 0;
+    const isWaitedOut = bike.waitS > PAVEMENT_BICYCLE_WAIT_S.value;
+    if (isWaitedOut) {
+      this.dismountBike(p, bike);
+      return 0;
+    }
+    if (isStopping) return 0;
+    if (!bike.slowing || !blocker) return PAVEMENT_BICYCLE_SPEED.value;
+    // Their pace along the rider's way, from how far they moved last frame (massContacts' motion).
+    const along = blocker.mass.vx * fx + blocker.mass.vz * fz;
+    const isGoingTheSameWay = along > SAME_WAY_MPS;
+    return isGoingTheSameWay ? Math.min(PAVEMENT_BICYCLE_SPEED.value, along) : PAVEMENT_BICYCLE_SLOW.value;
+  }
+
+  /** Onto the saddle: the bike at the group's origin, the person under its tilt (mountRider). */
+  private mountBike(p: Pedestrian, bike: PavementBike): void {
+    if (bike.mode === "ride") return;
+    const b = bike.model;
+    b.object.position.set(0, 0, 0);
+    p.model.root.rotation.set(0, 0, 0);
+    mountRider(b, p.model);
+    bike.mode = "ride";
+    bike.speed = 0;
+    bike.slowing = false;
+    bike.waitS = 0;
+    // The bike's box moves under them: made again on the next frame.
+    this.dropBody(p);
+  }
+
+  /**
+   * Off the saddle to push it (or, `isFirst`, in hand as they appear; or onto another street while
+   * pushing): the person at the group's origin standing upright (mountRider's lean undone), the bike
+   * PUSH_SIDE to the side of them away from the carriageway (pushSideFor) with no rider on it.
+   */
+  private dismountBike(p: Pedestrian, bike: PavementBike, isFirst = false): void {
+    const side = pushSideFor(p.walk);
+    const isInPlace = bike.mode === "push" && !isFirst && side === bike.pushSide;
+    if (isInPlace) return;
+    const b = bike.model;
+    b.rider = null;
+    p.object.add(p.model.root);
+    p.model.root.position.set(0, 0, 0);
+    p.model.root.rotation.set(0, 0, 0);
+    p.model.body.position.set(0, 0, 0);
+    p.model.body.rotation.set(0, 0, 0);
+    bike.pushSide = side;
+    b.object.position.set(side * PAVEMENT_BICYCLE_PUSH_SIDE.value, 0, 0);
+    holdFootDown(b, false);
+    bike.mode = "push";
+    bike.speed = 0;
+    this.dropBody(p);
+  }
+
+  /**
+   * One frame of the bike under them: riding, the wheels rolled by the distance, pedalling when on
+   * the move, the handlebar into the turn, the left foot down once stopped (rideBicycle); pushing,
+   * their walk with the right hand on the handlebar's left grip and the wheels rolling free. The lamps
+   * follow lampsLit; the ends follow the bike.
+   */
+  private moveBike(p: Pedestrian, bike: PavementBike, moved: number, speed: number, dt: number): void {
+    const b = bike.model;
+    const actual = dt > 0 ? moved / dt : 0;
+    bike.stillS = actual < FOOT_DOWN_MPS ? bike.stillS + dt : 0;
+    const yawRate = dt > 0 ? angleBetween(bike.lastHeading, p.heading) / dt : 0;
+    bike.lastHeading = p.heading;
+    if (bike.lit !== this.lampsLit) {
+      setBicycleLamps(b, this.lampsLit);
+      bike.lit = this.lampsLit;
+    }
+    if (bike.mode === "ride") {
+      // A bike turns about its rear wheel: tan(steer) = wheelbase × yaw rate / speed.
+      const turn = Math.atan((b.spec.wheelbase * yawRate) / Math.max(actual, 1));
+      rideBicycle(b, {
+        distanceM: moved,
+        dtS: dt,
+        steer: Math.max(-MAX_STEER, Math.min(MAX_STEER, turn)),
+        isPedalling: actual > FOOT_DOWN_MPS,
+        isFootDown: bike.stillS > FOOT_DOWN_AFTER_S,
+      });
+    } else {
+      animateHuman(p.model, p.phase, speed, false);
+      rideBicycle(b, { distanceM: moved, dtS: dt, steer: 0, isPedalling: false, isFootDown: false });
+      gripHandlebar(p.model, b, bike.pushSide);
+    }
+    placeBikeEnds(p, bike);
+  }
+
+  /**
+   * The car hurt them: the bike is left lying where it was, on the side away from them, in the scene
+   * on its own, and they lie at the group's origin (the injured pose tips the group). Their mass already
+   * took the blow with the bike's (one accident, as the stroller's). Logs pavement_cyclist_injured,
+   * right before the `accident` line of the same blow (main.ts calls knockDown first).
+   */
+  private leaveBike(p: Pedestrian, bike: PavementBike): void {
+    if (bike.mode === "down") return;
+    const b = bike.model;
+    const wasRiding = bike.mode === "ride";
+    const pos = p.object.position;
+    const yaw = p.heading;
+    // The bike's middle now (riding: under them; pushing: PUSH_SIDE to the side it was on), then half a
+    // metre further out (riding: to their right), so it lies beside them rather than under them.
+    const side = wasRiding ? -1 : bike.pushSide;
+    const out = side * ((wasRiding ? 0 : PAVEMENT_BICYCLE_PUSH_SIDE.value) + 0.5);
+    b.rider = null;
+    this.scene.add(b.object);
+    // Their local +X is (cos, −sin) in the world.
+    b.object.position.set(pos.x + Math.cos(yaw) * out, pos.y, pos.z - Math.sin(yaw) * out);
+    b.object.rotation.set(0, yaw, 0);
+    holdFootDown(b, false);
+    // Lying away from them: the bike's left is +X, and a lean to its left is −rotation.z.
+    b.tilt.rotation.z = -side * (Math.PI / 2);
+    p.object.add(p.model.root);
+    p.model.root.position.set(0, 0, 0);
+    p.model.root.rotation.set(0, 0, 0);
+    p.model.body.position.set(0, 0, 0);
+    p.model.body.rotation.set(0, 0, 0);
+    bike.mode = "down";
+    placeBikeEnds(p, bike);
+    const blow = p.mass.impact;
+    log("pavement_cyclist_injured", {
+      pedestrianId: p.profile.id,
+      wasRiding,
+      otherDeltaVKmh: Math.round(blow.dvOther * 36) / 10,
+      otherMassKg: Math.round(blow.otherKg),
+    });
   }
 
   private dropBody(p: Pedestrian): void {
@@ -1166,9 +1620,89 @@ export class Pedestrians {
     const ride = p.stroller;
     const isLeftStanding = ride !== undefined && !ride.held;
     if (isLeftStanding) retireObject(ride.model.object);
+    // A bike: its own lamps, then the objects (in the group, or lying in the scene on its own).
+    const bike = p.bike;
+    if (bike) disposeBicycle(bike.model);
+    if (bike?.mode === "down") retireObject(bike.model.object);
     retireObject(p.object);
     this.list.splice(i, 1);
   }
+}
+
+/** Whether they have their bike in hand (riding or pushing it; not when it lies where they were hurt). */
+function hasBikeInHand(p: Pedestrian): boolean {
+  return p.bike !== undefined && p.bike.mode !== "down";
+}
+
+/** The pavement bike's variant from the id: the sport bike for PAVEMENT_BICYCLE_SPORT_SHARE of riders. */
+function bikeVariantFor(id: number): BicycleVariant {
+  return idHash(id, VARIANT_SALT) < PAVEMENT_BICYCLE_SPORT_SHARE.value ? "sport" : "city";
+}
+
+/** The pavement bike's paint from the id, of the few in PAVEMENT_BICYCLE_PAINTS. */
+function bikePaintFor(id: number): number {
+  const paints = PAVEMENT_BICYCLE_PAINTS.value;
+  return paints[Math.floor(idHash(id, PAINT_SALT) * paints.length)];
+}
+
+/**
+ * Going over (fallen) with the bike, by `angle` (0 upright … π/2 on the ground): riding, the bike
+ * and the rider together onto its left side; pushing, the bike away from them and they forward, as
+ * anyone falls. poseBicycle sets the tilt again once they ride or push on.
+ */
+function tipBike(p: Pedestrian, bike: PavementBike, angle: number): void {
+  const isRiding = bike.mode === "ride";
+  // The bike's left is +X: −rotation.z leans it left, so away from them is −pushSide.
+  bike.model.tilt.rotation.z = isRiding ? -angle : -bike.pushSide * angle;
+  if (!isRiding) p.model.root.rotation.x = angle;
+}
+
+/** The bike's two ends on the ground (world): its middle ± half its length along its heading. */
+function placeBikeEnds(p: Pedestrian, bike: PavementBike): void {
+  const o = bike.model.object;
+  const isApart = bike.mode === "down";
+  // In the group it sits at its local offset from them; lying in the scene, at its own spot.
+  const yaw = isApart ? o.rotation.y : p.heading;
+  const origin = isApart ? o.position : p.object.position;
+  const lx = isApart ? 0 : o.position.x;
+  const lz = isApart ? 0 : o.position.z;
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  // A turn about +Y by yaw: local (x, z) goes to (x cos + z sin, −x sin + z cos).
+  const cx = origin.x + lx * cos + lz * sin;
+  const cz = origin.z - lx * sin + lz * cos;
+  const [front, rear] = bike.ends;
+  front.set(cx + sin * BIKE_HALF_LENGTH, origin.y, cz + cos * BIKE_HALF_LENGTH);
+  rear.set(cx - sin * BIKE_HALF_LENGTH, origin.y, cz - cos * BIKE_HALF_LENGTH);
+}
+
+/**
+ * Pushing: the hand on the bike's side on the handlebar's nearer grip (the right hand on the left grip
+ * with the bike on their right, and the other way round), the arm solved as the rider's are
+ * (bicycleModel.ts solveArm). The person stands at the group's origin, upright and at height 1; the
+ * bike PUSH_SIDE to that side. The other arm keeps the walk's swing.
+ */
+function gripHandlebar(human: HumanModel, bike: BicycleModel, side: 1 | -1): void {
+  const grip = steeredGrip(bike, side === -1 ? 1 : -1).add(bike.object.position);
+  const shoulder = new Vector3(side * RIDER_LIMBS.shoulderX, RIDER_LIMBS.shoulderY, 0);
+  const arm = solveArm(grip.sub(shoulder));
+  // [right, left]: their right hand is on their −X side.
+  const k = side === -1 ? 0 : 1;
+  human.arms[k].rotation.set(arm.pitch, 0, arm.roll);
+  human.forearms[k].rotation.set(arm.elbow, 0, 0);
+}
+
+/**
+ * Which side of the person (−1 their right, +1 their left) a pushed bike goes: away from the
+ * carriageway, so it never stands out into the road where they walk its very edge (a street of 5.5 m
+ * and more with no room beside the carriageway: `half − 0.2`, sidewalks.ts). The carriageway is on
+ * their right when they walk the street's left side its own way, or its right side the other way
+ * (Walk.side +1 is the left of from → to, Walk.dir +1 is from → to). With no walk, their right.
+ */
+function pushSideFor(w: Walk | null): 1 | -1 {
+  if (!w) return -1;
+  const isCarriagewayOnTheRight = w.side === w.dir;
+  return isCarriagewayOnTheRight ? 1 : -1;
 }
 
 /** Turn `from` toward `to` (radians) by at most `max`, the short way round. */
