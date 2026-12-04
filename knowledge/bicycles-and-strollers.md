@@ -5,11 +5,13 @@ description: 歩行者の一部がベビーカーを押して歩くようにし�
 tags: [traffic-law, assets, physics, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-04T16:30:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-04T16:01:00Z }
 verified:
+  - { by: process:vitest, at: 2026-12-04T16:00:00Z }
   - { by: process:vitest, at: 2026-12-04T14:40:00Z }
   - { by: process:headless-chrome, at: 2026-12-04T14:40:00Z }
-  - { by: process:vitest, at: 2026-12-04T16:30:00Z }
+  - { by: process:vitest, at: 2026-12-04T15:00:00Z }
 sources:
   - id: design
     resource: .qa/realism-design/bicycles-strollers.md（git 管理の外。§3.9・§3.10・§3.12・§4・§5 と「利用者の決定」2026-12-04）
@@ -174,9 +176,17 @@ sources:
 6. `strollerShare` は設計の `() => number` ではなく `(offStreet: boolean) => number`（公園の 2 倍を人ごとに掛けるため）。
 7. `street_life_changed` の欄は S1 の分だけ（歩道の自転車の欄は P1 で足す）。道の外の割合 `strollerShareOffStreet` と `strollerMax` を足した。
 
+# 自転車のモデル（M1、2026-12-05）
+
+PR M1 で `src/world/bicycleModel.ts` が bicycle.glb を読み、乗る人ごと組めるようになった。道にはまだ出さない（B1）。作り方・姿勢・glb との突き合わせは [Blender CLI での路上キャラクター](street-characters-blender.md)「ゲームでの使い方」、質量（20 ＋ 60.5 kg、制動 3.4 m/s²）は [車と人の質量](vehicle-mass-and-collisions.md)。
+
+- 足を着いて止まる姿の数（傾き 0.06 rad、サドルの前へ 0.12 m、左足は腰の 5 cm 前、脚の長さの 99 %、足を下ろす 0.4 s、クランクを水平にする 3 rad/s）は `streetLifeAssumptions.ts` の `BICYCLE_MODEL_ASSUMPTIONS` に置いた（全部仮定）。止まるときはクランクを近い方の水平（0 か π）へ回してから左足を下ろす（縦のままだと左ペダルが下ろした左脚を貫いた。Fable のレビューの指摘）。
+- 多視点レビューの視点表 `scripts/qa/views/street-life.json` を作った（自転車の 10 コマ。クランク 90° で止めて足を着く姿を含む）。狙った物はデバッグのフック `__game.debug.targets.find({ bicycle: … })` で置く。設計の `__game.debug.streetLife.place` ではない（main.ts を読み込みの 1 行に留めるため、`targets` に足した）。ベビーカー・歩道の自転車を撮るなら、同じ `find` の対象の種類を足す。
+- B1 が受け取るもの: `createBicycle(variant, color?)`・`mountRider(bike, human)`・`rideBicycle(bike, { distanceM, dtS, steer, isPedalling, isFootDown })`（毎フレーム。足の上げ下ろしとクランクの水平出しはここで滑らかに進む）・`holdFootDown(bike, isDown)`（止まった姿を即座に）・`setBicycleLamps(bike, isLit)`・`disposeBicycle(bike)`・`BICYCLE_BOX`。`BicycleModel` は `VehicleInstance` ではないので、`adopt()` に渡すときは `object`・`lamps`・`BICYCLE_BOX` から作る（`wheels` は空、車輪は持ち主が回す）。
+
 # まだのこと
 
-- 画面で見ていない（姿勢・手の高さのずれ・車輪の回り・キャスター）。多視点レビュー（`scripts/qa/views/street-life.json`、`__game.debug.streetLife.place`）は設計では B1 の後。
+- ベビーカーは画面で見ていない（姿勢・手の高さのずれ・車輪の回り・キャスター）。視点表 `scripts/qa/views/street-life.json` は M1 で自転車の分だけ作った（上の節）。ベビーカーを撮るには、デバッグのフック `targets.find` に `{ stroller }` の対象を足す（設計の `__game.debug.streetLife.place` は作っていない）。
 - 割合・時刻・雨・場所・速さ・質量は全部仮定（数えたデータが無い）。
 - 住宅地と公園は密度の比と「道に付かない人」で代用。公園の多角形は持っていない。
 - 押す人どうしの体の大きさ（身長倍率）でハンドルの高さが最大 8 cm ずれる（腕の IK はしていない）。

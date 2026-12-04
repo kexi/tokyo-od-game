@@ -232,6 +232,8 @@ export const LOG_EVENTS = {
   landmark_near_node_missing: warning({ path: z.string(), node: z.string() }),
   mirror_charms_load_failed: failedWith(),
   officer_model_failed: failedWith({ kind: z.string() }),
+  /** bicycle.glb did not load or lacks a variant (src/world/bicycleModel.ts): no bicycles. */
+  bicycle_model_failed: failedWith(),
   orbis_load_failed: failedWith(),
   portable_orbis_load_failed: failedWith(),
   smartphone_load_failed: failedWith(),
@@ -2285,6 +2287,17 @@ export const LOG_EVENTS = {
     lon: z.number(),
     fovDeg: z.number(),
     isGroundReady: z.boolean(),
+  }),
+  /** A bicycle (with its rider) put down by a view or by hand (window.__game.debug.targets.find). */
+  debug_bicycle_placed: info({
+    bicycleId: z.string(),
+    variant: z.string(),
+    lat: z.number(),
+    lon: z.number(),
+    headingDeg: z.number(),
+    crankDeg: z.number(),
+    isFootDown: z.boolean(),
+    isLit: z.boolean(),
   }),
   /** A view's target is not in the game (an unknown id, or a renamed private list the hook reads). */
   debug_target_missing: warning({ kind: z.string(), targetId: z.string() }),

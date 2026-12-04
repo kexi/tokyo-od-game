@@ -86,6 +86,32 @@ export const TargetSchema = z.union([
     }),
   }),
   z.strictObject({ point: GeoPointSchema }),
+  z.strictObject({
+    /**
+     * A bicycle with its rider put down for the view (src/debug/bicycleHook.ts): nothing rides the
+     * streets yet (PR M1), so the view places one. Its front is the target's facing.
+     */
+    bicycle: z.strictObject({
+      /** Which placed bike: the same id in two views is the same bike, moved and re-posed. */
+      id: kebab.optional(),
+      variant: z.enum(["city", "sport"]).default("city"),
+      at: latLon,
+      /** Compass degrees the bike faces. */
+      headingDeg: z.number().default(0),
+      /** 0 = right crank forward, + = pedalling forward. */
+      crankDeg: z.number().default(0),
+      /** + = left. */
+      steerDeg: z.number().min(-60).max(60).default(0),
+      /** Stopped with the left foot on the ground. */
+      footDown: z.boolean().default(false),
+      /** Headlamp and reflectors lit (night). */
+      lamps: z.boolean().default(false),
+      paint: z
+        .string()
+        .regex(/^#[0-9a-f]{6}$/i)
+        .optional(),
+    }),
+  }),
 ]);
 export type TargetSpec = z.infer<typeof TargetSchema>;
 

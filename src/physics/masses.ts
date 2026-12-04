@@ -5,7 +5,10 @@
  * people and load are added on top by whoever is aboard. Values marked "assumed" have no source.
  */
 
-/** Every class the game knows. Kei car, minivan, ambulance and bicycle have no physics body yet. */
+/**
+ * Every class the game knows. Kei car, minivan, ambulance and bicycle have no physics body yet (the
+ * bicycle has its model, src/world/bicycleModel.ts, but nothing rides the streets before PR B1).
+ */
 export type MassClass =
   | "playerCar"
   | "jpnTaxi"
@@ -172,13 +175,20 @@ export const VEHICLE_SPECS: Record<MassClass, VehicleSpec> = {
     cdA: 0.55,
     source: "スズキ GSR250（2012）主要諸元（車両重量 183 kg 装備、18 kW）",
   },
+  // 20 kg is assumed, above the one range confirmed (an aluminium city bike, 16.1–17.4 kg): the
+  // street's ママチャリ is mostly a steel frame with a basket, a stand and a dynamo, and the design's
+  // survey gave 16.1–22.9 kg for the maker's 26–27 inch range (its top not re-checked here). The
+  // rider rides on top as ADULT_KG (laden), like the motorbike's: 80.5 kg in all. Power, launch and
+  // drag stay assumed; the street bicycles take their own acceleration (design §3.4), not one worked
+  // out from 0.15 kW.
   bicycle: {
     curbKg: 20,
     powerKw: 0.15,
-    brake: 4,
+    brake: 3.4,
     launchG: 0.15,
     cdA: 0.5,
-    source: "シティサイクル 20 kg（仮定。一次資料を確かめていない。ゲームにはまだ出てこない）",
+    source:
+      "ブリヂストンサイクル アルミーユ 26 インチ 16.1–17.4 kg（公式の仕様表、2026-12-05 取得）。20 kg はこの範囲の外の仮定: 町の多くは鉄のフレームにかご・スタンド・ダイナモの付いたママチャリで、それより重いと見た（設計書の調査の 16.1–22.9 kg の中ほど。上の端はこの PR で確かめていない）。制動 3.4 m/s² は JIS D 9301 の乾燥 25 km/h から 7 m（二次資料）",
   },
 };
 

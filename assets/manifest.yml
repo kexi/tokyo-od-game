@@ -244,11 +244,10 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。大きさは普通自転車の範囲、ブランドのロゴは入れていない）
     license: repo
-    used_by: []
+    used_by: [src/world/bicycleModel.ts]
     inputs: [bicycle-textures]
     docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 2026-10-05 時点でゲームはまだ読み込んでいない。
+    notes: 2026-12-05（PR M1）からゲームが起動時に読み込む。道にはまだ出さず、置けるのは開発ビルドのデバッグのフック（視点表 scripts/qa/views/street-life.json）だけ。乗る人の姿勢は glb の extras を読み、tests/bicycleModel.test.ts がペダル・握り・腰の位置と突き合わせる。
 
   - id: smartphone
     name: スマートフォン（撮影する通行人）
@@ -718,8 +717,7 @@ assets:
     license: repo
     used_by: []
     docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 材料にしている bicycle モデルがまだゲームで使われていない。
+    notes: bicycle.glb に埋め込むだけなので used_by は空（台帳では bicycle の inputs から辿る）。
 
   - id: cockpit-textures
     name: 車内のテクスチャ
