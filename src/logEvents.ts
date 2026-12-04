@@ -739,14 +739,21 @@ export const LOG_EVENTS = {
     isLegacy: z.boolean(),
   }),
   /**
-   * The share of the crowd spawned pushing a stroller changed (main.ts, strollerShare.ts): on a
-   * pavement walk and off the streets, the most at once, how many push one now, and what it came from.
+   * The share of the crowd spawned pushing a stroller or riding a pavement bicycle changed (main.ts,
+   * strollerShare.ts, bicycleVolume.ts): the stroller share on a pavement walk and off the streets,
+   * the most at once, how many push one now; the chance that someone spawned on a JARTIC 81 pavement
+   * rides a bicycle (the crowd's own hour and rain divided out), the most at that hour, how many have
+   * one now and how many of them ride it; and what it came from.
    */
   street_life_changed: info({
     strollerShare: z.number(),
     strollerShareOffStreet: z.number(),
     strollerMax: count,
     strollers: count,
+    pavementBikeShare: z.number(),
+    pavementBikeMax: count,
+    pavementBikes: count,
+    pavementRiders: count,
     town: z.string(),
     clockH: z.number(),
     raining: z.boolean(),
@@ -820,6 +827,18 @@ export const LOG_EVENTS = {
    * standing; no harm to the child is shown.
    */
   stroller_pusher_injured: info({ pedestrianId: count, otherDeltaVKmh: z.number(), otherMassKg: z.number() }),
+  /**
+   * The player's car hurt someone with a pavement bicycle (Pedestrians.knockDown, right before the
+   * `accident` line of the same blow, whose otherDeltaVKmh and otherMassKg it repeats with the same
+   * rounding, to join on): riding it (wasRiding) or pushing it. The bike is left lying beside them.
+   * An injury accident, as the user decided for a cyclist hit (design §3.5).
+   */
+  pavement_cyclist_injured: info({
+    pedestrianId: count,
+    wasRiding: z.boolean(),
+    otherDeltaVKmh: z.number(),
+    otherMassKg: z.number(),
+  }),
   /**
    * A vehicle hit the player's car while it stood (game/vehicleBlow.ts: its own speed going in at
    * 1 km/h or under), above the 5 km/h an accident takes: no accident, nothing booked. `ownKmh` the
@@ -1700,6 +1719,16 @@ export const LOG_EVENTS = {
     offStreet: count,
     strollerShare: z.number().nullable(),
     strollerShareOffStreet: z.number().nullable(),
+    /**
+     * People with a pavement bicycle now, of them riding it, of them on a JARTIC 81 street, the people
+     * walking an 81 street (riders included), and the chance and the cap now (null: none set).
+     */
+    pavementBikes: count,
+    pavementRiders: count,
+    pavementRidersOn81: count,
+    on81: count,
+    pavementBikeShare: z.number().nullable(),
+    pavementBikeMax: count,
   }),
   // scripts/expressway.ts (the expressway compiler, knowledge/road-redesign-plan.md 4)
   expressway_osm_read: info({ ways: count, universeWays: count, nodes: count, junctions: count }),

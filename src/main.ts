@@ -99,6 +99,7 @@ import { rapierClearance } from "./game/autoRecovery";
 import { halfLengthOf, type DriveSource } from "./game/autoTraffic";
 import { loadSignalModels } from "./world/signalModels";
 import { loadBicycleModels } from "./world/bicycleModel";
+import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
 import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
 import { initStartPicker, readStart } from "./game/startPoint";
@@ -1701,31 +1702,57 @@ async function main(): Promise<void> {
   // perf and memory baselines were taken without them (the design's decision).
   let strollerShares: StrollerShares | null = null;
   const strollerPlanner = new StrollerPlanner();
-  if (!isFullTraffic)
+  // The pavement cyclists (PR P1): the chance that someone spawned on a JARTIC 81 pavement rides, with
+  // the crowd's own hour and rain divided out (bicycleVolume.ts), and the cap at the hour. Worked out
+  // at the same moments as the strollers' (the minute and the rain); none under `?traffic=full`.
+  // Why the share and its hook here, outside updateStreetLife: the hook is set once (as the strollers'
+  // just above, in the same if) and only reads the value updateStreetLife keeps; set inside, it would
+  // be set again twice a second. With the bicycleVolume.ts import at the top, these are P1's only
+  // lines in main.ts outside updateStreetLife (the street-life block, apart from the transit and
+  // traffic wiring).
+  let pavementBikeShare = 0;
+  if (!isFullTraffic) {
     pedestrians.strollerShare = (offStreet) =>
       (offStreet ? strollerShares?.offStreet : strollerShares?.onStreet) ?? 0;
+    pedestrians.pavementBikeShare = () => pavementBikeShare;
+  }
   const updateStreetLife = () => {
     const town = crowdTown;
     const hasNoStreetLife = town === null || isFullTraffic;
     if (hasNoStreetLife) return;
     pedestrians.strollerMax = strollerCap(QUALITY.crowdScale);
+    // Bicycle lamps by night (法第52条), at the dusk the street lights and the player's own use.
+    pedestrians.lampsLit = env.nightFactor > 0.5;
     const ms = env.nowMs();
     const raining = env.isRaining();
     const next = strollerPlanner.next(town, ms, raining);
     if (!next) return;
+    const hour = jstHourOfMs(ms);
+    const bikeShare = pavementBicycleShareOfCrowd(hour, raining);
+    const bikeMax = pavementBicycleCapAt(QUALITY.crowdScale, hour);
+    // The bicycle share moves every minute (the shapes are linear between the hours): logged when it
+    // moves by a hundredth, or the cap or a stroller share changes.
     const isSame =
       strollerShares !== null &&
       next.onStreet === strollerShares.onStreet &&
-      next.offStreet === strollerShares.offStreet;
-    if (isSame) return;
+      next.offStreet === strollerShares.offStreet &&
+      Math.round(bikeShare * 100) === Math.round(pavementBikeShare * 100) &&
+      bikeMax === pedestrians.pavementBikeMax;
     strollerShares = next;
+    pavementBikeShare = bikeShare;
+    pedestrians.pavementBikeMax = bikeMax;
+    if (isSame) return;
     log("street_life_changed", {
       strollerShare: Math.round(next.onStreet * 10000) / 10000,
       strollerShareOffStreet: Math.round(next.offStreet * 10000) / 10000,
       strollerMax: pedestrians.strollerMax,
       strollers: pedestrians.strollers(),
+      pavementBikeShare: Math.round(bikeShare * 10000) / 10000,
+      pavementBikeMax: bikeMax,
+      pavementBikes: pedestrians.pavementBikes(),
+      pavementRiders: pedestrians.pavementRiders(),
       town: `${town.ward} ${town.town}`,
-      clockH: Math.round(jstHourOfMs(ms) * 100) / 100,
+      clockH: Math.round(hour * 100) / 100,
       raining,
     });
   };

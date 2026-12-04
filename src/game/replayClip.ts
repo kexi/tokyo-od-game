@@ -1,5 +1,6 @@
 import { Quaternion, Vector3, type Object3D } from "three";
 import type { LocalFrame } from "../geo/frame";
+import type { BicycleVariant } from "../world/bicycleModel";
 import type { HumanColors } from "../world/human";
 import type { Frame } from "./replay";
 import type { VehicleKind } from "./vehicleModels";
@@ -19,10 +20,18 @@ export type ActorDesc =
   | { type: "vehicle"; kind: VehicleKind }
   | { type: "lowCar"; color: number; taxi?: boolean }
   /**
-   * A person; `stroller` when they were pushing one (Pedestrians.spawn). Kept in the saved clip so a
-   * clip saved now can show it once the replay builds it (main.ts buildActor does not yet).
+   * A person; `stroller` when they were pushing one, `bicycle` (its variant) when they had a pavement
+   * bicycle (Pedestrians.spawn). Kept in the saved clip so a clip saved now can show it once the
+   * replay builds it (main.ts buildActor does not yet).
    */
-  | { type: "human"; colors: HumanColors; height: number; variant: number; stroller?: true };
+  | {
+      type: "human";
+      colors: HumanColors;
+      height: number;
+      variant: number;
+      stroller?: true;
+      bicycle?: BicycleVariant;
+    };
 
 export type ReplayClip = {
   /** Where the violation happened (the offsets' origin). */
