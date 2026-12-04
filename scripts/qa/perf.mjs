@@ -1,5 +1,6 @@
 // Real-time performance samples, without the virtual clock used by drive.mjs.
-// node scripts/qa/perf.mjs --label before [--seconds 20 --runs 3 --warmup 30]
+// node scripts/qa/perf.mjs --label before [--seconds 20 --runs 3 --warmup 30 --start lat,lon]
+// --start moves the start point (default Tokyo Station, where the baselines were taken).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, platform, release } from "node:os";
@@ -20,6 +21,9 @@ const warmup = Number(args.warmup ?? 30);
 const isValid = [seconds, runs, warmup].every((n) => Number.isFinite(n) && n > 0) && Number.isInteger(runs);
 if (!isValid) throw new Error("seconds, runs and warmup must be positive (runs an integer)");
 const label = args.label ?? "sample";
+const start = args.start ?? "35.681236,139.767125";
+const isStart = /^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(start);
+if (!isStart) throw new Error("start must be lat,lon");
 const isSafeLabel = /^[a-zA-Z0-9_-]+$/.test(label);
 if (!isSafeLabel) throw new Error("label must contain only letters, digits, _ or -");
 const out = join(
@@ -34,6 +38,7 @@ const report = {
   commit: git("rev-parse", "HEAD"),
   diff: git("diff", "--stat"),
   host: { platform: platform(), release: release(), cpu: cpus()[0]?.model, load: loadavg() },
+  start,
   seconds,
   runs,
   warmup,
@@ -48,7 +53,7 @@ for (const [time, weather] of [
   const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
   for (const [key, value] of Object.entries({
     seed: "20261006",
-    start: "35.681236,139.767125",
+    start,
     time,
     weather,
     // The cap's cars at any hour (main.ts ?traffic=full): the baselines were taken with a full road.
@@ -75,7 +80,9 @@ for (const [time, weather] of [
         const { GRAPHICS } = await import(new URL('src/device.ts', location.href).href);
         return { backend: G.renderInfo, graphics: GRAPHICS.settings, hidden: document.hidden,
           userAgent: navigator.userAgent, position: G.getFrame().toGeodetic(G.vehicle.position()),
-          gameTime: G.env.now().toISOString(), state: G.getState(), memory: G.renderer.info.memory };
+          gameTime: G.env.now().toISOString(), state: G.getState(), memory: G.renderer.info.memory,
+          // The 都営バス on the road (Transit.shown, PR E): a run measuring their load must have some.
+          transitShown: typeof G.transit?.shown === 'function' ? G.transit.shown() : null };
       })()`),
       samples: [],
     };

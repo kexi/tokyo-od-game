@@ -170,6 +170,8 @@ sources:
 
 ## PR E への申し送り
 
+PR E（feat/transit-buses）での扱いは [都営バスを時刻表とリアルタイムで走らせる](transit-buses.md) の「PR E: 近くのバスを道路で走らせる」にまとめた: `sync` は `Transit.update` の頭で呼び、main.ts で `transit.update` を `setClock` の後へ移した。true のとき橋渡しの残りを捨てる。同じ鍵からもう一度鎖を伸ばしたら見失い。出現の前に 300 m 先まで照合する。setGraph の後は `trackM` で付け直す。この文書は照合器と合格線の計測の記録として単独で残し、走らせ方は transit-buses.md に書く。
+
 - `RouteMemo` は 1 つで全パターンに使える（RouteLine ごとに分かれる）。`sync(graph)` は `RoadGraph.setClock` の後に呼ぶ。main.ts の順は `transit.update`（3092 行）→ `setClock`（3157 行）→ `traffic.update`（3160 行）なので、Transit.update の頭で呼ぶと、規則が変わったフレームだけ古い答えを返す（setClock の直後か traffic.update の直前に呼ぶ）。
 - `sync` は捨てたら true を返す。操縦役はその時、自分が持っている橋渡しの残りの道（前の答えから来たもの）も捨てて聞き直す。
 - 同じ鍵（来た道・向き・atM）にもう一度来た時、覚えた答え（終わりも）をそのまま返す。照合器はその「同じ所を回っている」ことを見張らない。操縦役が自分の進み（endM が増えているか）を見て、増えなければ見失いとして扱う。
