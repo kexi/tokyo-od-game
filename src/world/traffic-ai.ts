@@ -18,7 +18,34 @@ import type { Approach, TrafficControl } from "./trafficControl";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
 import { classOf, isDrivable } from "./roadClass";
-import { laneCentreOffset } from "./laneChange";
+import { carriagewayWidth, laneCentreOffset } from "./laneChange";
+import {
+  ENOUGH_GAP,
+  LATCH_PAST_M,
+  LEFT_TURN_NO_PASS_M,
+  kerbPass,
+  sideGap,
+  slowPassKmh,
+  type Held,
+  type KerbPass,
+} from "../game/kerbPass";
+import {
+  CROSSWALK_JUST_BEFORE,
+  RIDER_LOOK_M,
+  RIDER_LOOK_S,
+  RIDER_STANDING,
+  freshKerbMemory,
+  isOncomingClear,
+  kerbRoom,
+  ONCOMING_LOOK,
+  stepKerb,
+  TRAFFIC_GAP_MARGIN,
+  withOvertakeMargin,
+  type KerbMemory,
+  type KerbStep,
+  type Oncoming,
+  type RiderSight,
+} from "./trafficKerb";
 import { branchLink, intoTrunkLane, reachesStreets, runOf, type LaneLink } from "./laneLinks";
 import { mainCarsAt, mergeSpeedCap, taperOf } from "../game/merging";
 import { placeOnRoute } from "../game/autoTraffic";
@@ -106,7 +133,34 @@ type AiCar = {
   pilot: CarPilot | null;
   /** False once it is off the road (released, or lost when the graph was swapped). */
   alive: boolean;
+  /** A rider at the left edge (AdoptSpec.kerbRider; null: none): the cars behind weigh it by kerbPass. */
+  kerbRider: KerbRider | null;
+  /** Passing riders at the left edge (trafficKerb.ts): its shift right of its lane and what it holds. */
+  kerb: KerbMemory;
+  /** A rider's: seconds a car has stayed behind it without passing (0 a second after none does). */
+  followedS: number;
+  /** A rider's: when a car last stayed behind it (s of the traffic's time). */
+  followedAt: number;
+  /** What its traffic_kerb_pass and traffic_kerb_follow last said (null: nothing yet). */
+  kerbLog: { pass: string | null; follow: { riderId: number; since: number; nextAt: number } | null };
 };
+
+/** A rider at the left edge (AdoptSpec.kerbRider). */
+export type KerbRider = {
+  /** Half its width (m): kerbPass.ts RIDER_HALF_WIDTH for a 普通自転車. */
+  halfWidth: number;
+  /** It has stopped at the edge to let the car behind by (第27条第2項, design §3.3); absent: never. */
+  isYielding?: () => boolean;
+};
+
+/** The fields a car starts with for the riders at the left edge (none of its own unless `rider`). */
+const kerbFields = (rider: KerbRider | null) => ({
+  kerbRider: rider,
+  kerb: freshKerbMemory(),
+  followedS: 0,
+  followedAt: Number.NEGATIVE_INFINITY,
+  kerbLog: { pass: null, follow: null },
+});
 
 /** A road and the way along it, as a car's route holds them. */
 export type PilotStep = { seg: Segment; dir: 1 | -1 };
@@ -130,6 +184,14 @@ export type AdoptedCar = {
   readonly speed: number;
   /** False once the traffic no longer drives it (released, or lost when the graph was swapped). */
   readonly alive: boolean;
+  /** The front wheels' angle (rad, left +) and the heading (rad): a bicycle's owner turns its bars. */
+  readonly steer: number;
+  readonly yaw: number;
+  /**
+   * A rider at the left edge's (AdoptSpec.kerbRider): seconds a car has stayed behind it without
+   * passing, 0 a second after none does (its owner lets it yield after a while, design §3.3).
+   */
+  readonly followedS: number;
 };
 
 /**
@@ -176,6 +238,18 @@ export type AdoptSpec = {
    * as a spawned bus or truck does.
    */
   loadSeed: number;
+  /**
+   * The body its owner built (a bicycle with its rider: bicycleModel.ts); absent: createVehicle(kind),
+   * and none is put while the kind's model is not loaded. Given, hasVehicleModel is not asked.
+   */
+  vehicle?: VehicleInstance;
+  /** A narrow vehicle at the left edge (a bicycle): the cars behind pass it by kerbPass (design §3.3). */
+  kerbRider?: KerbRider;
+  /** Everyday acceleration and braking (m/s²); absent: from its class (massOf). */
+  accel?: number;
+  decel?: number;
+  /** Its wheelbase (m); absent: 1.45 m for a motorbike, else 0.58 of its length (2.4 m at least). */
+  wheelbase?: number;
 };
 
 /** What traffic_contact says of a traffic car the player's car touched (TrafficAI.contactInfo). */
@@ -286,6 +360,13 @@ export class TrafficAI {
    * road comes as an ordinary car, from the same draw. Null: buses wherever the mix has them.
    */
   noGenericBus: ((seg: Segment) => boolean) | null = null;
+  /**
+   * The 横断歩道 on the roads (m along each segment's coords, as RegulationsApplied.crossings): a car
+   * does not pass a rider standing just before one (第38条第2項). Empty: none known (PR B1 wires it).
+   */
+  crossings: ReadonlyArray<{ seg: Segment; s: number }> = [];
+  /** The riders at the left edge on the road this frame (adopted with kerbRider), for the looks. */
+  private kerbRiders: AiCar[] = [];
   /** The cars to keep on the road now, and the mix a spawn on a wide road draws from. */
   private target = MAX_CARS;
   private mix: WideMix = LEGACY_MIX;
@@ -499,6 +580,15 @@ export class TrafficAI {
   }
 
   /**
+   * Every car (`all`), those the hour's target counts (`generic`) and the adopted ones (`adopted`:
+   * the timetabled buses, the street bicycles), for a QA tool comparing the traffic with its target.
+   */
+  counts(): { all: number; generic: number; adopted: number } {
+    const generic = this.genericCount();
+    return { all: this.cars.length, generic, adopted: this.cars.length - generic };
+  }
+
+  /**
    * The cars the hour's target counts: all but the adopted ones (adopt()), which come and go as their
    * owner says. Why count by a loop and not a counter kept by adopt and remove: three ways off the
    * road (release, the graph swap, the despawn) and none of them may forget it; it is a few dozen cars.
@@ -583,8 +673,10 @@ export class TrafficAI {
     this.followClock();
     this.spawn(graph, focus);
     this.trimToTarget(focus);
+    this.kerbRiders = this.cars.filter((o) => o.kerbRider !== null);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
+      if (c.kerbRider) this.tickFollowed(c, dt);
       const { pos, dir } = this.pose(graph, c);
       // Never vanish in front of the camera: only out of view, or very far (or stuck at a dead end).
       // An adopted car leaves only when its owner releases it.
@@ -644,8 +736,11 @@ export class TrafficAI {
   ): Vector3 {
     const limit = speedLimit(c.seg) / 3.6;
     const cruise = c.pilot ? c.pilot.cruise(limit) : limit * (0.75 + (c.serial % 5) * 0.06);
-    const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed);
+    // Riders at the left edge first (null: none about, the look as before).
+    const kerb = this.kerbLook(graph, c, cruise, dt, player, playerForward, playerSpeed);
+    const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
+    if (kerb) this.noteKerb(c, kerb);
     // The pilot's own stop (a bus stop) is a stop line: its front halts just short of the point.
     const halt = c.pilot ? c.pilot.haltAhead(c, dt) + STOP_LINE_GAP : Infinity;
     const gap = Math.min(look.gap, this.stopGap(graph, c, dt), halt);
@@ -656,7 +751,7 @@ export class TrafficAI {
     const isOnExpressway = runOf(c.seg) !== null;
     const turnSafe = isOnExpressway ? this.bendSpeed(graph, c) : this.cornerSpeed(graph, c);
     const merge = isOnExpressway ? this.mergeCap(graph, c, player, playerForward, playerSpeed) : Infinity;
-    const wanted = Math.min(target, turnSafe, merge);
+    const wanted = Math.min(target, turnSafe, merge, kerb?.cap ?? Infinity);
     c.speed += Math.max(-c.decel * dt, Math.min(c.accel * dt, wanted - c.speed));
     if (isOnExpressway) {
       // Over into another lane only when it is clear beside and behind (第26条の2第2項: not making a
@@ -784,7 +879,8 @@ export class TrafficAI {
   }
 
   /**
-   * A lane point `ahead` m on along the car's route moved left by its pilot's shift (shiftAt).
+   * A lane point `ahead` m on along the car's route moved left by its pilot's shift (shiftAt), and
+   * right by its shift for a rider at the left edge (kerb.shift, trafficKerb.ts).
    * Not in lanePath: the look follows the lane the traffic behind drives. The others' looks take a
    * shifted car in where its lane is (laneSpot), so the car behind waits on the same line however
    * far it pulled in (a bus at its stop, design §3.5, 第31条の2).
@@ -794,7 +890,7 @@ export class TrafficAI {
     ahead: number,
     at: { pos: Vector3; dir: Vector3 },
   ): { pos: Vector3; dir: Vector3 } {
-    const shift = c.pilot?.shiftAt(c, ahead) ?? 0;
+    const shift = (c.pilot?.shiftAt(c, ahead) ?? 0) - c.kerb.shift;
     if (shift !== 0) at.pos.add(leftOf(at.dir, shift, this.tmpShift));
     return at;
   }
@@ -954,7 +1050,8 @@ export class TrafficAI {
       c.lean = 0;
       return lane.clone();
     }
-    const isBike = c.vehicle?.kind === "motorbike";
+    // Two wheels: the bike's lock and lean (a street bicycle's lean goes on its owner's inner group).
+    const isBike = c.vehicle?.kind === "motorbike" || c.vehicle?.kind === "bicycle";
     const lock = isBike ? MAX_STEER_BIKE : MAX_STEER;
     // The tightest circle the car can drive: a target inside it can never be reached, and pure
     // pursuit then circles it at full lock for ever (seen at junctions of short road pieces and on
@@ -1251,6 +1348,8 @@ export class TrafficAI {
     player: Vector3,
     pf: Vector3,
     ps: number,
+    /** What kerbLook decided on the riders at the left edge this frame (null: none about). */
+    kerb: KerbStep | null = null,
   ): { gap: number; playerAhead: number | null } {
     let gap = Infinity;
     const y = c.ground + 0.86;
@@ -1311,11 +1410,20 @@ export class TrafficAI {
     // late), as before.
     for (const o of this.cars) {
       if (o === c) continue;
-      // Where `o` really is stays at hand here (`o.object.position`): a rule that judges a car by its
-      // place beside the lane (PR T1's kerb riders, decided by kerbPass before they are taken in)
-      // goes before this line and skips `consider` for one it passes.
-      consider(this.laneSpot(o), 2.2, undefined, o.half - 2.25);
+      // A rider at the left edge it lets be or passes (kerbLook, by where the rider really is) is no
+      // car in front. One it stays behind is taken in on its lane (laneSpot) however far left it
+      // rides, as a bus pulled in at its stop is (PR F): the car waits behind it on the same line.
+      if (kerb?.letBy.has(o)) continue;
+      // A rider does not brake for a car overtaking it (faster than it by 1 m/s, its way): one that
+      // just went by would be the car in front until it was gone. A standing queue is taken in.
+      const isPasser = c.kerbRider !== null && o.kerbRider === null && o.speed > c.speed + 1;
+      const fleeing = isPasser ? (along: Vector3) => this.isHeadedAlong(o, along) : undefined;
+      consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25);
     }
+    // A rider a too-late follow drops back from is the car in front with its centre behind this car's
+    // too (the band and the line only take in what is ahead of the centre).
+    const back = kerb?.dropBack;
+    if (back) gap = Math.min(gap, back.ahead - (back.half - 2.25));
     // Kerbside parked cars only block when they actually sit in this lane.
     for (const p of this.parked) consider(p.object.position, 0.9);
     for (const p of this.extraObstacles) consider(p);
@@ -1393,6 +1501,307 @@ export class TrafficAI {
     c.firstSeen ??= { m: playerAhead, kmh: c.speed * 3.6 };
   }
 
+  /** Whether car `o` heads along `along` (within 60°). */
+  private isHeadedAlong(o: AiCar, along: Vector3): boolean {
+    return Math.sin(o.yaw) * along.x + Math.cos(o.yaw) * along.z > 0.5;
+  }
+
+  /**
+   * Riders at the left edge about `c` (adopted with kerbRider, PR T1, design §3.3), measured from
+   * where they really are and stepped through trafficKerb.ts: the one it is beside keeps its
+   * decision, the nearest ahead is weighed by kerbPass, and its shift right (kerb.shift) moves here.
+   * Null: no rider about and nothing held (the look is as before, and nothing here is asked: no road
+   * ahead is picked, no random state moves). Not for a rider itself, nor on the expressway.
+   */
+  private kerbLook(
+    graph: RoadGraph,
+    c: AiCar,
+    cruise: number,
+    dt: number,
+    player: Vector3,
+    pf: Vector3,
+    ps: number,
+  ): KerbStep | null {
+    const isWeighing = c.kerbRider === null && runOf(c.seg) === null && Number.isFinite(c.rear.x);
+    const sights =
+      isWeighing && this.kerbRiders.length > 0 ? this.riderSights(graph, c, cruise, player, pf, ps) : [];
+    const mem = c.kerb;
+    const isIdle = sights.length === 0 && mem.shift === 0 && !mem.latch && !mem.last && !mem.dropping;
+    if (isIdle) return null;
+    return stepKerb(mem, { half: c.half, speed: c.speed }, sights, dt);
+  }
+
+  /**
+   * The riders at the left edge going `c`'s way, left of its lane's line (without its shift), from
+   * LATCH_PAST_M behind it to the reach trafficKerb weighs ahead: where each is ahead and across (by
+   * its real place, o.object.position: the look's laneSpot moves a piloted car back onto its lane),
+   * and how kerbPass weighs it.
+   */
+  private riderSights(
+    graph: RoadGraph,
+    c: AiCar,
+    cruise: number,
+    player: Vector3,
+    pf: Vector3,
+    ps: number,
+  ): RiderSight[] {
+    const reach = Math.max(RIDER_LOOK_M, Math.abs(c.speed) * RIDER_LOOK_S) + c.half;
+    const self = c.object.position;
+    // None within reach as the crow flies: no path to lay (nor roads ahead to pick).
+    const isAnyNear = this.kerbRiders.some((o) => o !== c && o.object.position.distanceTo(self) < reach + 10);
+    if (!isAnyNear) return [];
+    const path = this.lanePath(graph, c, reach);
+    const selfAt = Math.max(0, placeOnRoute(path, self, 0, reach)?.at ?? 0);
+    const lineEnd = path.cum.at(-1) ?? 0;
+    // The lane at the car, without its shift: what is beside or behind it is measured from here.
+    const here = this.lanePoint(graph, c.seg, c.dir, Math.min(c.s, c.seg.length));
+    const across = (p: Vector3) => (p.x - here.pos.x) * here.dir.z - (p.z - here.pos.z) * here.dir.x;
+    const along = (p: Vector3) => (p.x - here.pos.x) * here.dir.x + (p.z - here.pos.z) * here.dir.z;
+    const selfAlong = along(self);
+    const bodyLeft = across(self);
+    const ownHalfWidth = c.vehicle ? c.vehicle.width / 2 : 0.92;
+    const sights: RiderSight[] = [];
+    for (const o of this.kerbRiders) {
+      const rider = o.kerbRider;
+      const isPlaced = Number.isFinite(o.rear.x);
+      if (o === c || !rider || !o.alive || !isPlaced) continue;
+      const isSameLevel = Math.abs(o.ground - c.ground) < 3.5;
+      if (!isSameLevel || !this.isHeadedAlong(o, here.dir)) continue;
+      const p = o.object.position;
+      const on = placeOnRoute(path, p, 0, reach);
+      const isAtLineEnd = on !== null && (on.at <= 1e-6 || on.at >= lineEnd - 1e-6);
+      const isOffLineEnd = on !== null && isAtLineEnd && on.dist > Math.abs(on.lateral) + 1e-6;
+      const isOnLine = on !== null && on.at > selfAt + 0.5 && !isOffLineEnd;
+      const ahead = isOnLine ? on.at - selfAt : along(p) - selfAlong;
+      const left = isOnLine ? on.lateral : across(p);
+      const isNear = isOnLine || Math.abs(ahead) < c.half + o.half + LATCH_PAST_M.value + 2;
+      // Left of its line (a rider right of it, or across the street, is weighed as any car).
+      const isAtLeftEdge = left >= 0 && left < carriagewayWidth(o.seg);
+      if (!isNear || !isAtLeftEdge) continue;
+      const gapNow = sideGap(left, ownHalfWidth, rider.halfWidth) - TRAFFIC_GAP_MARGIN.value;
+      const gapBody = sideGap(left - bodyLeft, ownHalfWidth, rider.halfWidth);
+      const weigh = (held: Held): KerbPass =>
+        this.weighRider(graph, c, o, {
+          gapNow,
+          ahead,
+          ownHalfWidth,
+          cruise,
+          here: here.dir,
+          held,
+          player,
+          pf,
+          ps,
+        });
+      sights.push({ rider: o, ahead, half: o.half, speed: o.speed, gapNow, gapBody, weigh });
+    }
+    return sights;
+  }
+
+  /**
+   * kerbPass for rider `o` ahead of `c`, the traffic's way (design §3.3): room from the rider's road
+   * (its carriageway and lane, KERB_ROOM_KEEP), across the centre only on a two-way road without
+   * はみ出し禁止 whose left side is under 6 m and with nothing oncoming in time (第17条第5項第4号,
+   * ONCOMING_LOOK); a left turn within LEFT_TURN_NO_PASS_M; a rider standing just before a 横断歩道 is
+   * not passed (第38条第2項, follow "crosswalk"); a capped pass not faster than the rider is a follow.
+   */
+  private weighRider(
+    graph: RoadGraph,
+    c: AiCar,
+    o: AiCar,
+    at: {
+      gapNow: number;
+      ahead: number;
+      ownHalfWidth: number;
+      cruise: number;
+      here: Vector3;
+      held: Held;
+      player: Vector3;
+      pf: Vector3;
+      ps: number;
+    },
+  ): KerbPass {
+    // Its own pilot moving it left (a bus pulling in at its stop) toward the rider, now or where the
+    // rider is: it stays behind. Why not take the pull-in off the gap: the gap is weighed on the
+    // lane's line, and a bus pulled in 2.2–2.7 m off a road of two or three lanes each way went by a
+    // rider let be up to 0.48 m into it (Fable's review); the stop comes after the rider anyway.
+    const pullIn = Math.max(c.pilot?.shiftAt(c, 0) ?? 0, c.pilot?.shiftAt(c, Math.max(0, at.ahead)) ?? 0);
+    if (pullIn > 0) return { action: "follow", reason: "noRoom" };
+    const seg = o.seg;
+    const width = carriagewayWidth(seg);
+    const isTwoWay = seg.oneway === 0;
+    const room = kerbRoom(width, laneCentreOffset(seg, 0, 1), at.ownHalfWidth, isTwoWay);
+    const mayTryCross = isTwoWay && !seg.noOvertake && width / 2 < 6;
+    // Rule 3 needs nothing across: the oncoming look only when it would be read.
+    const isOwnEnough = ENOUGH_GAP.value - at.gapNow <= room.roomOwn + 1e-9;
+    // The speed it would pass at across the centre: under ENOUGH_GAP there, the band's cap, so the
+    // pass takes longer and the oncoming comes farther in that time (not its cruise's time).
+    const gapAcross = at.gapNow + Math.min(ENOUGH_GAP.value - at.gapNow, room.roomAcross);
+    const acrossCap = gapAcross >= ENOUGH_GAP.value - 1e-9 ? Infinity : slowPassKmh(gapAcross) / 3.6;
+    const passSpeed = Math.min(Math.max(c.speed, at.cruise), acrossCap);
+    const isClear = mayTryCross && !isOwnEnough && this.isClearToCross(c, o, { ...at, passSpeed });
+    const crossBlock = !isTwoWay
+      ? null
+      : seg.noOvertake
+        ? "noOvertake"
+        : mayTryCross && !isClear
+          ? "oncoming"
+          : null;
+    const decision = kerbPass({
+      gapNow: at.gapNow,
+      roomOwn: room.roomOwn,
+      roomAcross: room.roomAcross,
+      mayCross: isClear,
+      crossBlock,
+      isRiderYielding: o.kerbRider?.isYielding?.() ?? false,
+      isTurningLeftSoon: this.isTurningLeftWithin(graph, c, LEFT_TURN_NO_PASS_M.value),
+      held: at.held,
+    });
+    // 第38条第2項 has no exception for bicycles (第30条 and 第38条第3項 do): staying behind keeps it
+    // without the stop-then-go of its own (as AutoDriver.weighRider).
+    const isAtCrosswalk = decision.action !== "follow" && this.isJustBeforeCrosswalk(o);
+    if (isAtCrosswalk) return { action: "follow", reason: "crosswalk" };
+    return withOvertakeMargin(decision, o.speed);
+  }
+
+  /**
+   * Nothing oncoming in the time a pass across the centre takes (ONCOMING_LOOK): the traffic cars and
+   * the player's car within its band heading against `c`'s way (more than 120° off it), and the
+   * vehicles outside the AI (extraObstacles, the robotaxi: no heading nor speed known, so each in the
+   * band counts as oncoming at the road's limit). Along the straight line of `c`'s lane at the car.
+   */
+  private isClearToCross(
+    c: AiCar,
+    o: AiCar,
+    at: { ahead: number; passSpeed: number; here: Vector3; player: Vector3; pf: Vector3; ps: number },
+  ): boolean {
+    const { rangeM, rightM } = ONCOMING_LOOK.value;
+    const self = c.object.position;
+    const dir = at.here;
+    const list: Oncoming[] = [];
+    const add = (p: Vector3, heading: Vector3 | null, speed: number) => {
+      const dx = p.x - self.x;
+      const dz = p.z - self.z;
+      const ahead = dx * dir.x + dz * dir.z;
+      const right = -(dx * dir.z - dz * dir.x);
+      const isInBand = ahead > 0 && ahead <= rangeM && right > -1 && right <= rightM;
+      const isOncoming = heading === null || heading.x * dir.x + heading.z * dir.z < -0.5;
+      if (isInBand && isOncoming && Math.abs(p.y - self.y) < 3.5 + 0.15 * ahead) list.push({ ahead, speed });
+    };
+    const heading = new Vector3();
+    for (const x of this.cars) {
+      if (x === c || x === o) continue;
+      add(x.object.position, heading.set(Math.sin(x.yaw), 0, Math.cos(x.yaw)), x.speed);
+    }
+    add(at.player, at.pf, at.ps);
+    const limit = speedLimit(c.seg) / 3.6;
+    for (const p of this.extraObstacles) add(p, null, limit);
+    return isOncomingClear(at.ahead, 2 * c.half, 2 * o.half, at.passSpeed, o.speed, list);
+  }
+
+  /** Whether `c` turns left at a junction within `metres` of its centre along its route (streets). */
+  private isTurningLeftWithin(graph: RoadGraph, c: AiCar, metres: number): boolean {
+    let toEnd = c.seg.length - c.s;
+    let seg = c.seg;
+    let dir = c.dir;
+    for (let k = 0; k < 4 && toEnd < metres; k++) {
+      const next = this.upcoming(graph, c, k);
+      if (!next) return false;
+      const tIn = this.lanePoint(graph, seg, dir, seg.length).dir;
+      const tOut = this.lanePoint(graph, next.seg, next.dir, 0).dir;
+      if (movementOf(tIn, tOut) === "left") return true;
+      toEnd += next.seg.length;
+      seg = next.seg;
+      dir = next.dir;
+    }
+    return false;
+  }
+
+  /**
+   * A rider standing with its front within CROSSWALK_JUST_BEFORE short of a 横断歩道 (or a metre over
+   * it), on its road or the next one it takes (crossings; none known: never).
+   */
+  private isJustBeforeCrosswalk(o: AiCar): boolean {
+    if (o.speed >= RIDER_STANDING || this.crossings.length === 0) return false;
+    const front = o.s + o.half;
+    const next = o.route[0];
+    const isJustBefore = (seg: Segment, dir: 1 | -1, s: number, from: number) => {
+      const d = from + (dir === 1 ? s : seg.length - s) - front;
+      return d >= -1 && d <= CROSSWALK_JUST_BEFORE;
+    };
+    return this.crossings.some(
+      (x) =>
+        (x.seg === o.seg && isJustBefore(o.seg, o.dir, x.s, 0)) ||
+        (next !== undefined && x.seg === next.seg && isJustBefore(next.seg, next.dir, x.s, o.seg.length)),
+    );
+  }
+
+  /**
+   * What kerbLook found, for the riders and the logs: a rider stayed behind (a follow, or a pass the
+   * car is not out for yet: stuck so behind a standing rider, it is followed too) has a car following it now (followedS); traffic_kerb_pass when the decision on a rider
+   * changes, traffic_kerb_follow once 10 s behind the same rider and every 30 s after.
+   */
+  private noteKerb(c: AiCar, step: KerbStep): void {
+    const followed = step.followed;
+    const isFollowing = followed !== null;
+    const rider = followed ? (followed.rider as AiCar) : null;
+    if (isFollowing && rider) rider.followedAt = this.time;
+    const noted = step.noted;
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    if (!noted) {
+      c.kerbLog.pass = null;
+    } else {
+      const d = noted.decision;
+      const of = noted.rider as AiCar;
+      const reason = d.action === "follow" ? d.reason : null;
+      const capKmh = d.action === "pass" && Number.isFinite(d.capMps) ? r1(d.capMps * 3.6) : null;
+      const crossesCentre = d.action === "pass" && d.crossesCentre;
+      // Capped or not, not the cap itself: it moves with the gap by 0.1 km/h a frame.
+      const key = `${of.id}/${d.action}/${reason}/${capKmh === null ? "free" : "capped"}/${crossesCentre}/${noted.beside}`;
+      if (key !== c.kerbLog.pass) {
+        c.kerbLog.pass = key;
+        log("traffic_kerb_pass", {
+          carId: c.id,
+          riderId: of.id,
+          segId: of.seg.id,
+          action: d.action,
+          reason,
+          gapM: Math.round(noted.gap * 100) / 100,
+          shiftM: Math.round((d.action === "pass" ? d.shift : 0) * 100) / 100,
+          capKmh,
+          crossesCentre,
+          beside: noted.beside,
+        });
+      }
+    }
+    const kept = c.kerbLog.follow;
+    const reason = followed?.reason;
+    if (!rider || reason === undefined) {
+      c.kerbLog.follow = null;
+      return;
+    }
+    const isSameFollow = kept !== null && kept.riderId === rider.id;
+    const follow = isSameFollow ? kept : { riderId: rider.id, since: this.time, nextAt: this.time + 10 };
+    c.kerbLog.follow = follow;
+    if (this.time < follow.nextAt) return;
+    follow.nextAt = this.time + 30;
+    log("traffic_kerb_follow", {
+      carId: c.id,
+      riderId: rider.id,
+      segId: rider.seg.id,
+      followS: r1(this.time - follow.since),
+      reason,
+      widthM: r1(carriagewayWidth(rider.seg)),
+    });
+  }
+
+  /** A rider's followedS: counts while a car stays behind it, back to 0 a second after none does. */
+  private tickFollowed(c: AiCar, dt: number): void {
+    const since = this.time - c.followedAt;
+    const isFollowed = since <= Math.max(0, dt) + 1e-6;
+    if (isFollowed) c.followedS += Math.max(0, dt);
+    else if (since > 1) c.followedS = 0;
+  }
+
   /** The next car to appear, at a place and a speed (QA: a main-line car timed to a merge). */
   private placeNext: { seg: Segment; s: number; speed: number } | null = null;
 
@@ -1419,8 +1828,8 @@ export class TrafficAI {
   adopt(spec: AdoptSpec): AdoptedCar | null {
     const graph = this.graph;
     const isOnGraph = graph !== null && graph.segments.includes(spec.seg);
-    if (!isOnGraph || !hasVehicleModel(spec.kind)) return null;
-    const vehicle = createVehicle(spec.kind);
+    if (!isOnGraph) return null;
+    const vehicle = spec.vehicle ?? (hasVehicleModel(spec.kind) ? createVehicle(spec.kind) : null);
     if (!vehicle) return null;
     const { seg, dir } = spec;
     const s = Math.max(0, Math.min(seg.length, spec.s));
@@ -1454,7 +1863,7 @@ export class TrafficAI {
       yaw: 0,
       steer: 0,
       lean: 0,
-      wheelbase: spec.kind === "motorbike" ? 1.45 : Math.max(2.4, vehicle.length * 0.58),
+      wheelbase: spec.wheelbase ?? (spec.kind === "motorbike" ? 1.45 : Math.max(2.4, vehicle.length * 0.58)),
       front: vehicle.wheels.filter((w) => FRONT_WHEEL.test(w.name)),
       route: [],
       deadEnd: 0,
@@ -1468,7 +1877,10 @@ export class TrafficAI {
       pilot: spec.pilot,
       alive: true,
       ...this.massOf(spec.kind, vehicle, seed),
+      ...kerbFields(spec.kerbRider ?? null),
     };
+    if (spec.accel !== undefined) car.accel = spec.accel;
+    if (spec.decel !== undefined) car.decel = spec.decel;
     for (const w of car.front) w.rotation.order = "YXZ";
     this.cars.push(car);
     return car;
@@ -1668,6 +2080,7 @@ export class TrafficAI {
         pilot: null,
         alive: true,
         ...this.massOf(kind && vehicle ? kind : taxi ? "jpnTaxi" : "sedan", vehicle, this.serial),
+        ...kerbFields(null),
       });
       for (const w of this.cars.at(-1)?.front ?? []) w.rotation.order = "YXZ";
     }
