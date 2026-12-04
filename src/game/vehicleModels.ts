@@ -9,9 +9,30 @@ import { sharedDraco } from "../render/draco";
  * middle of the length, +Z forward, wheels as nodes spinning about local X. Dimensions come from
  * the root node's extras (written by the scripts) with sane fallbacks.
  */
-export type VehicleKind = "bus" | "truck10t" | "truck8t" | "motorbike" | "patrol" | "unmarked" | "shirobai";
+export type VehicleKind =
+  | "bus"
+  | "truck10t"
+  | "truck8t"
+  | "motorbike"
+  | "patrol"
+  | "unmarked"
+  | "shirobai"
+  /**
+   * A street bicycle with its rider (design §3.2): a traffic car under a pilot (TrafficAI.adopt) whose
+   * body its owner builds (bicycleModel.ts createBicycle, passed as AdoptSpec.vehicle). It has no
+   * file here: hasVehicleModel is false and createVehicle gives null.
+   * Why not load bicycle.glb here: it holds both variants (City, Sport) in one file, and the whole
+   * scene cloned as one vehicle would stand two bicycles on one spot. Why not call createBicycle from
+   * createVehicle: its other readers (the spawn, the replay's buildActor, the precompile gallery)
+   * would each get a bicycle without its rider whose wheels the traffic spins at a car's 0.45 m
+   * radius; the rider, the pedals and the wheels are the owner's (PR B1), so the owner builds it all.
+   */
+  | "bicycle";
 
-const FILES: Record<VehicleKind, string> = {
+/** The kinds with a glb of their own here (all but the bicycle, which bicycleModel.ts loads). */
+type ModelKind = Exclude<VehicleKind, "bicycle">;
+
+const FILES: Record<ModelKind, string> = {
   bus: "models/bus.glb",
   truck10t: "models/truck10t.glb",
   truck8t: "models/truck8t.glb",
@@ -21,7 +42,7 @@ const FILES: Record<VehicleKind, string> = {
   shirobai: "models/police_shirobai.glb",
 };
 // Length × width × height (m) when the extras are missing.
-const SIZE: Record<VehicleKind, [number, number, number]> = {
+const SIZE: Record<ModelKind, [number, number, number]> = {
   bus: [10.5, 2.49, 3.1],
   truck10t: [11.98, 2.49, 3.79],
   truck8t: [8.81, 2.49, 2.78],
@@ -32,12 +53,12 @@ const SIZE: Record<VehicleKind, [number, number, number]> = {
 };
 
 type Template = { scene: Object3D; size: [number, number, number] };
-const templates = new Map<VehicleKind, Template>();
+const templates = new Map<ModelKind, Template>();
 
 export async function loadVehicleModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   await Promise.all(
-    (Object.keys(FILES) as VehicleKind[]).map(async (kind) => {
+    (Object.keys(FILES) as ModelKind[]).map(async (kind) => {
       try {
         const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}${FILES[kind]}`);
         const extras = (gltf.scene.children[0]?.userData ?? {}) as {
@@ -62,7 +83,7 @@ export async function loadVehicleModels(): Promise<void> {
 }
 
 export function hasVehicleModel(kind: VehicleKind): boolean {
-  return templates.has(kind);
+  return kind !== "bicycle" && templates.has(kind);
 }
 
 export type VehicleInstance = {
@@ -80,6 +101,7 @@ export type VehicleInstance = {
 
 /** A copy with its own lamp and beacon materials (so each can light up on its own). */
 export function createVehicle(kind: VehicleKind): VehicleInstance | null {
+  if (kind === "bicycle") return null;
   const t = templates.get(kind);
   if (!t) return null;
   const object = new Group();

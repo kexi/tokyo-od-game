@@ -124,7 +124,7 @@ sources:
 
 ## 操縦役つきの車は数えない（2026-12-04 追記）
 
-`TrafficAI.adopt()` で載せた操縦役（`CarPilot`）つきの車（都営バスの時刻表のバス、PR E で配線）は、目標台数に数えず、`trimToTarget` でも消さない。数えるのは `genericCount()`（操縦役の無い車）で、`spawn()` の湧く条件・`trimToTarget` の超過の判定・`traffic_target_changed` の `cars` がこれを使う。`count()` は操縦役つきも含む全車のまま（`scripts/qa/traffic-hour.ts` の `cars` もそう。バスが出ると目標より多く見える）。
+`TrafficAI.adopt()` で載せた操縦役（`CarPilot`）つきの車（都営バスの時刻表のバス、PR E で配線）は、目標台数に数えず、`trimToTarget` でも消さない。数えるのは `genericCount()`（操縦役の無い車）で、`spawn()` の湧く条件・`trimToTarget` の超過の判定・`traffic_target_changed` の `cars` がこれを使う。`count()` は操縦役つきも含む全車のまま（`scripts/qa/traffic-hour.ts` の `cars` もそう。バスが出ると目標より多く見える）。2026-12-05（PR T1）: 目標と比べる数として `counts(): { all, generic, adopted }` を足した（`generic` が `genericCount()`）。車道の自転車も操縦役つきの車なので `adopted` に入る。traffic-hour.ts を `generic` に替えるのは PR B1。
 
 - 操縦役つきの車は持ち主が出し入れする（`release()`、または `setGraph` で道が見つからず `alive = false`）。`update()` の退場（600 m・450 m で見えない・行き止まり）も、行き止まりの 25 s 後の折り返しもしない。
 - 湧かせ方の乱数（`nextSpawnSerial` の列と 1 回の試行で引く数）は変えない。`adopt()` は湧かせ方の乱数を進めず、操縦役つきの車は道を選ぶときに自分の乱数も引かない（`pilot.next()`）。`noGenericBus(seg)` が真の道路では、引いた bus を同じ乱数のまま普通の車（タクシーか乗用車、色も同じビット）にする（null で今のまま。PR G で main.ts が `transit.carriesRoute`（src/transit/routeCover.ts、都営の系統が載る街路）につないだ。[都営バス](transit-buses.md) の「PR G」）。

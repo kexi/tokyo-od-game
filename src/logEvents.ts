@@ -719,6 +719,38 @@ export const LOG_EVENTS = {
     playerDistM: z.number().nullable(),
   }),
   /**
+   * A traffic car's decision on a rider at the left edge changed (traffic-ai.ts kerbLook, kerbPass.ts,
+   * design §3.3): the car and the rider (their ids), the rider's segment, free / pass / follow and a
+   * follow's reason, the gap between the bodies the decision expects (m, with its shift), the shift
+   * right (m), the cap (km/h; null: none), whether it goes across the centre, and whether it is held
+   * beside the rider (from the nose at its tail until the rear is 3 m past its front).
+   */
+  traffic_kerb_pass: info({
+    carId: count,
+    riderId: count,
+    segId: z.number().int(),
+    action: z.enum(["free", "pass", "follow"]),
+    reason: z.enum(["noRoom", "oncoming", "noOvertake", "leftTurn", "crosswalk"]).nullable(),
+    gapM: z.number(),
+    shiftM: z.number(),
+    capKmh: z.number().nullable(),
+    crossesCentre: z.boolean(),
+    beside: z.boolean(),
+  }),
+  /**
+   * A traffic car has stayed behind the same rider at the left edge 10 s (and every 30 s after,
+   * traffic-ai.ts noteKerb): the ids, the rider's segment, the seconds behind it, why (kerbPass's
+   * follow reason, or "moving": a pass it is not out for yet) and the rider's road's carriageway width (m).
+   */
+  traffic_kerb_follow: info({
+    carId: count,
+    riderId: count,
+    segId: z.number().int(),
+    followS: z.number(),
+    reason: z.enum(["noRoom", "oncoming", "noOvertake", "leftTurn", "crosswalk", "moving"]),
+    widthM: z.number(),
+  }),
+  /**
    * The street crowd's target changed (main.ts, crowdVolume.ts): on entering a town, as the game clock
    * turns or the rain starts or stops. The new target and the people walking now, the town's residents'
    * and daytime densities (per km²), the clock (JST hours), the day's weight between them and the
