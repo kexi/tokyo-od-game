@@ -7,6 +7,7 @@ status: draft
 stale_after: 2027-05-15T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-11-15T10:00:00Z }
 verified:
+  - { by: process:vitest, at: 2026-12-04T00:50:00Z }
   - { by: process:check-deck-drive, at: 2026-11-15T19:04:30Z }
   - { by: process:check-deck-drive, at: 2026-11-15T14:09:00Z }
   - { by: process:vitest, at: 2026-11-15T09:34:00Z }
@@ -83,6 +84,8 @@ sources:
 | 電話の時計、記録の `savedAt` と id、画面の保存の名前、バスの位置（ODPT の実時刻）、environment の real モード                                                                                                                  | 実際の日時                                                                                                                          | 実時刻（`Date.now()`） |
 
 「分からない」に入れた物は無い。迷った物: ナビのテレビ・カーナビの表示（どちらでもよく、既定のゲームのまま）、通話の時間の表示（Phone の時計に合わせてゲーム）。運転席の方向指示器の表示灯は、初めは既定のゲームのままにしていた。リレーの音・HUD・車外の灯（壁時計）と位相がずれる（ゲームの時計は 50 ms を超えたフレームごとに遅れて戻らないので、読み込みの後には任意の量ずれている）とレビューで指摘され、`wall` にした。
+
+都営バス（2026-12-04 追記）: 表の「バスの位置（ODPT の実時刻）」は今の `src/world/transit.ts`（旧来のリアルタイムだけのバス）のこと。都営バスの PR B で `src/transit/` にバス時計を足した。リアル時刻では `env.nowMs()`、60 倍では「時」が env の時・「分秒」が世界の時計 `now` の 3,600 s 剰余で、バスは 1 倍で進み、時の切り替わりで跳ぶ。`src/transit/` は時計を読まず、tests/gameClock.test.ts の `WORLD_FILES` に入れた（`src/signals/` と同じく、フォルダに増えたファイルも検査する）。`src/world/transit.ts` の `Date.now()` 2 か所は `WALL_READS` に理由つきで許し、書き直す PR E で消す。詳しくは [都営バスを時刻表とリアルタイムで走らせる](transit-buses.md)。
 
 # 自分で時計を読んでいたモジュール
 

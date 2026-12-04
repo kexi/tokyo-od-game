@@ -27,6 +27,12 @@ import type { Source } from "../src/data/schema.ts";
 import { AreaIndex, type AreaFile } from "../src/geo/areas.ts";
 import { log, warn } from "../src/log.ts";
 import {
+  cumulativeM,
+  EARTH_M,
+  haversineM,
+  isTooFast,
+  SCHEDULED_MPS,
+  stretchKmh,
   TOEI_BUS_DIR,
   ToeiBusMetaSchema,
   ToeiBusNetworkSchema,
@@ -41,6 +47,11 @@ import {
 } from "../src/transit/data.ts";
 import { gtfsTable, minutesOf, readToeiBusGtfs, type GtfsRow } from "./gtfs.ts";
 import { unzip } from "./shapefile.ts";
+
+// The line's measure and the too-fast rule live with the data's schemas (src/transit/data.ts), so
+// the build and the game's schedule measure and judge a stretch the same way. Re-exported: the
+// build's tests and scratch tools have read them from here.
+export { cumulativeM, haversineM };
 
 const ROOT = join(import.meta.dirname, "..");
 const OUT = join(ROOT, "public", TOEI_BUS_DIR);
@@ -93,32 +104,8 @@ const SHORT_WEIGHT = 0.2;
  * say the spur comes after the stop.
  */
 const TIME_FIT_WEIGHT = 5;
-const SCHEDULED_MPS = 3.4;
-/**
- * A stretch whose distance needs more than this over its scheduled minutes + 1 (the most a minute
- * timetable allows) is logged (toei_bus_too_fast). 波01 really covers 2,867 m in 2 minutes through the
- * tunnel (57 km/h by this measure); a misplaced stop gives 70 km/h or more.
- */
-export const TOO_FAST_KMH = 65;
 
-const EARTH_M = 6_371_008.8;
 const RAD = Math.PI / 180;
-
-export function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const dLat = (lat2 - lat1) * RAD;
-  const dLon = (lon2 - lon1) * RAD;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH_M * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
-/** Cumulative haversine distance (m) at each point of a [lat, lon] line. */
-export function cumulativeM(line: ReadonlyArray<readonly [number, number]>): number[] {
-  const out = [0];
-  for (let i = 1; i < line.length; i++) {
-    out.push(out[i - 1] + haversineM(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]));
-  }
-  return out;
-}
 
 type Placed = { m: number; distM: number };
 
@@ -591,9 +578,9 @@ export function tooFastStretches(
     const p = patterns[pattern];
     deltas.forEach((minutes, k) => {
       const gapM = p.stopM[k + 1] - p.stopM[k];
-      const speedKmh = (gapM / ((minutes + 1) * 60)) * 3.6;
-      const isTooFast = speedKmh > TOO_FAST_KMH;
-      if (!isTooFast) return;
+      const speedKmh = stretchKmh(gapM, minutes);
+      const isFastStretch = isTooFast(gapM, minutes);
+      if (!isFastStretch) return;
       const key = `${pattern}:${k}`;
       const seen = found.get(key);
       const isFaster = !seen || speedKmh > seen.speedKmh;

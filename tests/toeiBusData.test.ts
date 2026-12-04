@@ -9,7 +9,6 @@ import {
   placeStops,
   readTables,
   STOP_FAR_M,
-  TOO_FAST_KMH,
   tooFastStretches,
   type GtfsTables,
 } from "../scripts/toei-bus";
@@ -20,6 +19,7 @@ import {
   ToeiBusMetaSchema,
   ToeiBusNetworkSchema,
   ToeiBusTimetableSchema,
+  TOO_FAST_KMH,
   toeiBusProblems,
   tripClock,
 } from "../src/transit/data";
