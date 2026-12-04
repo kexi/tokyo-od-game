@@ -305,6 +305,7 @@ const WORLD_FILES = [
   "src/transit/ledger.ts",
   "src/transit/live.ts",
   "src/transit/pilot.ts",
+  "src/transit/routeCover.ts",
   "src/transit/schedule.ts",
   "src/transit/tripIndex.ts",
   "src/world/orbis.ts",

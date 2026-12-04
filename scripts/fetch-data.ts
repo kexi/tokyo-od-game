@@ -8,7 +8,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  BusStopFileSchema,
   GeoidGridSchema,
   PoiFileSchema,
   type Category,
@@ -300,21 +299,6 @@ async function buildGeoid(): Promise<void> {
   log("geoid_written", { points: values.length, minM: Math.min(...values), maxM: Math.max(...values) });
 }
 
-async function buildBusStops(): Promise<void> {
-  type Pole = { "owl:sameAs": string; "geo:lat"?: number; "geo:long"?: number };
-  const poles = (await (
-    await fetch(`${ODPT}/odpt:BusstopPole?odpt:operator=odpt.Operator:Toei`)
-  ).json()) as Pole[];
-  const stops: Record<string, [number, number]> = {};
-  for (const p of poles) {
-    if (p["geo:lat"] === undefined || p["geo:long"] === undefined) continue;
-    stops[p["owl:sameAs"]] = [round6(p["geo:lat"]), round6(p["geo:long"])];
-  }
-  const file = BusStopFileSchema.parse({ generatedAt: new Date().toISOString(), stops });
-  await writeFile(join(OUT, "busstops.json"), JSON.stringify(file));
-  log("busstops_written", { stops: Object.keys(stops).length });
-}
-
 const ESTAT_AREAS =
   "https://www.e-stat.go.jp/gis/statmap-search/data?dlserveyId=A002005212020&code=13&coordSys=1&format=shape&downloadType=5&datum=2011";
 
@@ -495,6 +479,5 @@ await mkdir(OUT, { recursive: true });
 const only = process.argv[2];
 if (!only || only === "areas") await buildAreas();
 if (!only || only === "pois") await buildPois();
-if (!only || only === "busstops") await buildBusStops();
 if (!only || only === "geoid") await buildGeoid();
 if (only === "daytime") await addDaytimeToAreas();

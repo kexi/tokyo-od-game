@@ -61,12 +61,6 @@ export type Poi = {
   source: number;
 };
 
-export const BusStopFileSchema = z.object({
-  generatedAt: z.string(),
-  stops: z.record(z.string(), z.tuple([z.number(), z.number()])),
-});
-export type BusStopFile = z.infer<typeof BusStopFileSchema>;
-
 export function expandPois(file: PoiFile): Poi[] {
   return file.items.map(([category, lat, lon, name, ward, source], id) => ({
     id,

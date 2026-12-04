@@ -1312,7 +1312,7 @@ export const en: Messages = {
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",
   "credits.h.odpt": "Public transport (Toei buses and Toei transport)",
   "credits.odpt.credit":
-    "This game uses the following works, modified: Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation, “{location}”, “{stops}”{more}, Creative Commons Attribution 4.0 International ({deed}).",
+    "This game uses the following works, modified: Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation, “{location}”{more}, Creative Commons Attribution 4.0 International ({deed}).",
   "credits.odpt.disclaimer":
     "The public transport data this game uses is provided by the Public Transportation Open Data Center. It is based on data from the operators but is not necessarily accurate or complete. Please do not contact the operators about what this game shows. Questions about this game: {issues}",
   "credits.h.water": "River water levels and tides",

@@ -127,7 +127,7 @@ sources:
 `TrafficAI.adopt()` で載せた操縦役（`CarPilot`）つきの車（都営バスの時刻表のバス、PR E で配線）は、目標台数に数えず、`trimToTarget` でも消さない。数えるのは `genericCount()`（操縦役の無い車）で、`spawn()` の湧く条件・`trimToTarget` の超過の判定・`traffic_target_changed` の `cars` がこれを使う。`count()` は操縦役つきも含む全車のまま（`scripts/qa/traffic-hour.ts` の `cars` もそう。バスが出ると目標より多く見える）。
 
 - 操縦役つきの車は持ち主が出し入れする（`release()`、または `setGraph` で道が見つからず `alive = false`）。`update()` の退場（600 m・450 m で見えない・行き止まり）も、行き止まりの 25 s 後の折り返しもしない。
-- 湧かせ方の乱数（`nextSpawnSerial` の列と 1 回の試行で引く数）は変えない。`adopt()` は湧かせ方の乱数を進めず、操縦役つきの車は道を選ぶときに自分の乱数も引かない（`pilot.next()`）。`noGenericBus(seg)` が真の道路では、引いた bus を同じ乱数のまま普通の車（タクシーか乗用車、色も同じビット）にする（null で今のまま。配線は PR G）。
+- 湧かせ方の乱数（`nextSpawnSerial` の列と 1 回の試行で引く数）は変えない。`adopt()` は湧かせ方の乱数を進めず、操縦役つきの車は道を選ぶときに自分の乱数も引かない（`pilot.next()`）。`noGenericBus(seg)` が真の道路では、引いた bus を同じ乱数のまま普通の車（タクシーか乗用車、色も同じビット）にする（null で今のまま。PR G で main.ts が `transit.carriesRoute`（src/transit/routeCover.ts、都営の系統が載る街路）につないだ。[都営バス](transit-buses.md) の「PR G」）。
 - `release()` を操縦役の呼び出しの中（`update()` の最中）から呼ぶと、その `update()` の終わりに外す（それまで `alive` は真）。すぐ外すと、走らせている途中の車に体を作り直して残し、他の車を外すと添字がずれるため。`next()` の null は覚えない（行き止まりの車は 1 フレームに 4 回ほど聞き直す）。重い操縦役は自分で覚える。
 - **まだ**: 寄せ（`shiftAt`）は look の線（`lanePath`）に足さない。look が拾うのは車線から横 2.2 m 以内なので、2.2 m 以上寄せたバスは後ろの車に見えず、後ろの車は横を通り過ぎる（レビューでの計測: 寄せ 2.1 m では 2.50 m 空けて待ち、2.3 m・3 m では拾わない）。停留所の寄せと後ろの車の待ち方（第31条の2）を入れる PR F で直す。
 - 確かめ: tests/trafficPilot.test.ts（操縦役はスタブ）。[^pilot-tests]9 本の道で、バスを 1 台載せても湧かせ方の乱数の最後の値と普通の車の台数が載せないときと同じ、目標 + 1 台になる。3:00 に目標を下げても、最も遠い見えない車であるバスは消えない。`noGenericBus` は 20 通りの乱数の始まりで、bus の位置だけが普通の車に替わり、他の車種と乱数の最後の値は同じ。設計は .qa/realism-design/toei-bus-gtfs.md §3.3。

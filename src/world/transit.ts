@@ -1,5 +1,4 @@
-import type RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3, type Scene } from "three";
+import { Vector3 } from "three";
 import { ODPT } from "../config";
 import { QUALITY } from "../device";
 // As a namespace: `t` is a common local name here.
@@ -42,6 +41,7 @@ import {
   type Attachment,
   type RouteLine,
 } from "../transit/routeMatch";
+import { coverShape, routeCover, type CoverShape, type RouteCover } from "../transit/routeCover";
 import { buildTripIndex, type TripIndex } from "../transit/tripIndex";
 import type { DemStore } from "./dem";
 import type { RoadGraph, Segment } from "./roads";
@@ -167,6 +167,10 @@ export class Transit {
   private where = { lat: 0, lon: 0 };
   /** The player's car as update() last had it (the start-off protection, busStop.ts mustYield). */
   private player: YieldPlayer | null = null;
+  /** Each shape once (a "<shape>~2" pattern shares its shape's line), with its box (routeCover.ts). */
+  private shapes: CoverShape[] = [];
+  /** The streets the routes run on in the graph it was built for (routeCover.ts). */
+  private cover: { graph: RoadGraph; result: RouteCover } | null = null;
 
   /** The HUD's line about the buses, in the language in force. */
   get status(): string {
@@ -174,16 +178,8 @@ export class Transit {
     return i18n.t(this.data === "failed" ? "transit.failed" : "transit.loading");
   }
 
-  /**
-   * `_scene`, `_world` and `_stops` are the old live-only buses' (their own meshes and bodies, and
-   * busstops.json for the poles): kept so main.ts's call stays as it is until PR G removes
-   * busstops.json and its loading (design §5).
-   */
   constructor(
-    _scene: Scene,
-    _world: RAPIER.World,
     private readonly dem: DemStore,
-    _stops: Record<string, [number, number]>,
     frame: LocalFrame,
   ) {
     this.frame = frame;
@@ -213,6 +209,33 @@ export class Transit {
   setFrame(frame: LocalFrame): void {
     // The routes are kept per graph, and the graph is swapped with the frame (main.ts recenter).
     this.frame = frame;
+  }
+
+  /**
+   * Whether a 都営バス route runs on `seg` (TrafficAI.noGenericBus, main.ts): no generic route bus
+   * appears there. False until the data is loaded and the graph's cover built (update()), and for a
+   * road of another graph than the one it was built for.
+   */
+  carriesRoute(seg: Segment): boolean {
+    return this.cover?.result.roads.has(seg) ?? false;
+  }
+
+  /**
+   * For the QA tools (scripts/qa/transit-buses.ts): the current graph's cover built again, and its
+   * counts (null: no graph or no data yet). The page times it; nothing here reads a clock.
+   */
+  rebuildCover(): { streets: number; onRoute: number; shapes: number; edges: number } | null {
+    const graph = this.wiring?.graph() ?? null;
+    const isUnready = !graph || !this.index;
+    if (isUnready) return null;
+    this.cover = null;
+    const { result } = this.coverFor(graph);
+    return {
+      streets: result.streets,
+      onRoute: result.roads.size,
+      shapes: result.shapes,
+      edges: result.edges,
+    };
   }
 
   /** Whether this collider is a bus's (for the accident line: what the car hit). */
@@ -345,6 +368,9 @@ export class Transit {
     const ledger = this.ledger;
     if (!ledger) return;
     const graph = wiring.graph();
+    // Before traffic.update spawns on the new graph (main.ts calls this just before it).
+    const isNewGraph = graph !== null && this.cover?.graph !== graph;
+    if (isNewGraph) this.coverFor(graph);
     const isRulesChanged = graph !== null && this.memo.sync(graph);
     if (isRulesChanged) for (const bus of this.buses) bus.pilot.dropBridge();
     this.dropLost(o.focus);
@@ -386,6 +412,12 @@ export class Transit {
       const hasShape = Array.isArray(network?.patterns) && Array.isArray(timetable?.trips);
       if (!hasShape) throw new Error("network.json or timetable.json has no patterns or trips");
       this.index = buildTripIndex(network, timetable);
+      const seen = new Set<string>();
+      this.shapes = this.index.patterns.flatMap((p) => {
+        const isRepeat = seen.has(p.shape);
+        seen.add(p.shape);
+        return isRepeat ? [] : [coverShape(p.points)];
+      });
       this.ledger = new TransitLedger(this.index);
       this.data = "running";
       log("transit_data_loaded", {
@@ -688,6 +720,27 @@ export class Transit {
       const leaving = graph.sample(seg, dir === 1 ? 0 : seg.length).dir;
       return leaving.x * dir * arriving.x + leaving.z * dir * arriving.z > HAIRPIN_DOT;
     });
+  }
+
+  /**
+   * The streets of `graph` the routes run on, built once a graph (routeCover.ts; under a millisecond
+   * at Ginza, knowledge/transit-buses.md). In the frame in force, as routeOf: the graph and the frame
+   * are swapped together (main.ts recenter), and a graph's cover is built at its first update.
+   */
+  private coverFor(graph: RoadGraph): { graph: RoadGraph; result: RouteCover } {
+    const known = this.cover;
+    const isBuilt = known?.graph === graph;
+    if (isBuilt) return known;
+    const result = routeCover(graph.segments, this.shapes, this.frame);
+    const cover = { graph, result };
+    this.cover = cover;
+    log("transit_route_cover", {
+      streets: result.streets,
+      onRoute: result.roads.size,
+      shapes: result.shapes,
+      edges: result.edges,
+    });
+    return cover;
   }
 
   /** The pattern's shape and poles in `graph`'s frame (built once a graph). */

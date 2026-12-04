@@ -117,7 +117,7 @@ sources:
 
 - 設計書 §3.8 の形との違いは 1 つ: パターンに `shape` を足した。下の落とし穴 1 のとおり、20261203 以降は標柱の並びが 2 つある shape が 5 本あるため。`id` は一意（便の多い方の並びが shape_id、もう一方が `00106-2~2`）、`shape` が結合の鍵。PR B は `busroutePattern → shape` で引き、同じ shape のパターンが 2 つあれば最頻プロファイルを持つ方を取る想定。
 - 23 区に 1 点でも入る shape は線を全部残す（区の外へ延びる部分も切らない）。
-- `generatedAt` が入るので、作り直すと中身が同じでも meta.json は変わる（busstops.json と同じ）。
+- `generatedAt` が入るので、作り直すと中身が同じでも meta.json は変わる（PR G で消した旧 busstops.json と同じ）。
 
 # 落とし穴
 

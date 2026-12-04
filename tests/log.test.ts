@@ -66,7 +66,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   },
   game_started: {},
   title_reload: {},
-  data_loaded: { pois: 2310, geoid: true, busStops: 3801 },
+  data_loaded: { pois: 2310, geoid: true },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4 },
   gpu_device_lost: { reason: null, error: "device lost" },
@@ -583,7 +583,6 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     missingNames: ["108 木場4丁目"],
     unmatchedNames: ["101 三崎町1丁目"],
   },
-  busstops_written: { stops: 3800 },
   geoid_written: { points: 400, minM: 36.1, maxM: 37.2 },
   jartic_download: { month: "202609", link: "https://example.org/jartic.zip" },
   jartic_parsed: {
@@ -829,6 +828,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     seconds: 540,
   },
   transit_route_bridged: { busId: "b3", patternId: "08501-1", atM: 2210, landM: 2290, pathM: 104, steps: 3 },
+  transit_route_cover: { streets: 2140, onRoute: 312, shapes: 96, edges: 1830 },
   toei_bus_too_fast: {
     patternId: "04001-3",
     fromStopId: "2364-01",
