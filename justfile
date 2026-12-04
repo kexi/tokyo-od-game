@@ -51,6 +51,11 @@ make-traffic-volume:
     pnpm exec tsx scripts/traffic-volume.ts
     pnpm exec oxfmt src/world/trafficVolumeTable.ts
 
+# 警視庁「交通量統計表」（令和6年調査）から 23 区の主要交差点の自転車（車道・歩道）と四輪の時間帯別の表 src/world/bicycleVolumeTable.ts を作り直す（zip は .cache/mpd-r6 に取得して SHA-256 を照合。版ごとに同じ名前で上書きされるので、MPD_DIR=<dir> で令和6年の写しを使う）
+make-bicycle-volume:
+    pnpm exec tsx scripts/bicycle-volume.ts
+    pnpm exec oxfmt src/world/bicycleVolumeTable.ts
+
 # 都営バス GTFS の平日の便を数え、時台ごとの始発便数・走っている便数と始発・終着の時刻を 1 行の JSON ログに出す（交通の bus の運行時間の根拠。zip は .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
 count-bus-hours:
     pnpm exec tsx scripts/bus-hours.ts

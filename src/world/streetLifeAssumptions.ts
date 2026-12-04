@@ -4,8 +4,8 @@ import type { Assumption } from "../expressway/assumptions";
  * Values the street life (people pushing strollers now; pavement cyclists and cyclists on the
  * carriageway later) needs that no statute or count fixes, kept apart from src/law in the form of
  * src/expressway/assumptions.ts: every entry says `verified: false` and why it is what it is
- * (tests/strollers.test.ts checks). When a real figure is found, change the value, cite it, and say so
- * in knowledge/bicycles-and-strollers.md. The design is .qa/realism-design/bicycles-strollers.md §3.9,
+ * (tests/strollers.test.ts and tests/bicycleVolume.test.ts check). When a real figure is found, change the value, cite it, and say so
+ * in knowledge/bicycles-and-strollers.md (the bicycles' counts: knowledge/bicycle-volume.md). The design is .qa/realism-design/bicycles-strollers.md §3.9,
  * §3.10 and §4.
  */
 
@@ -132,6 +132,60 @@ export const STROLLER_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>>
 };
 
 /**
+ * Roadway bicycles kept on the road per AI car of the cap (QUALITY.maxAiCars) at the bicycles' busiest
+ * hour (8時台).
+ */
+export const BICYCLES_PER_CAR: Assumption<number> = {
+  value: 0.08,
+  verified: false,
+  reason:
+    "仮定。警視庁の交通量統計表（令和6年11月、23 区の 91 交差点）で 8 時台の車道の自転車 ÷ 四輪は交通量で 3.4 %（交差点ごとの p90 は 12 時間で 5.5 %、主要断面 11 本は 7.0 %）。画面にいる台数（密度）は交通量 ×（車の速さ ÷ 自転車の速さ）で、車 20〜30 km/h（仮定）・自転車 14.6 km/h（高松の実測）から 1.3〜2 倍。4〜7 % の上の方を取り、丸めて 8 %",
+};
+
+/** The share of the bicycles left out in the rain. */
+export const BICYCLE_RAIN_SHARE: Assumption<number> = {
+  value: 0.65,
+  verified: false,
+  reason:
+    "仮定。降水の有無の効果係数 0.62〜0.77（土木計画学研究・論文集 Vol.27）の中ほど。数えたのは盛岡市の駐輪場の出庫台数で、東京の路上の自転車ではない",
+};
+
+/**
+ * The bicycles' hourly shape from 0時台 to 6時台 (busiest hour = 1), where the count (7:00–19:00) says
+ * nothing. 19–23時台 go in a straight line from the counted 18時台 to the 0時台 value here.
+ */
+export const NIGHT_BICYCLE_SHAPE: Assumption<readonly number[]> = {
+  value: [0.1, 0.05, 0.05, 0.05, 0.05, 0.1, 0.3],
+  verified: false,
+  reason:
+    "仮定。夜（19〜6 時）の自転車を数えたデータは見つからなかった（PT 調査の時間帯別も無い）。18 時台の値から 24 時の 0.10 へ直線、1〜4 時 0.05、5 時 0.10、6 時 0.30 と置いた。車の時間帯係数（3 時台 0.26）を使わないのは、深夜の車はトラックとタクシーで、自転車の形の代わりにならないため",
+};
+
+/** The chance that a person drawn on a 普通自転車歩道通行可 (JARTIC 81) pavement rides a bicycle, at the busiest hour. */
+export const PAVEMENT_BICYCLE_SHARE: Assumption<number> = {
+  value: 0.2,
+  verified: false,
+  reason:
+    "仮定。歩道の自転車 ÷ 四輪 は交通量で 6.9 %（警視庁の交通量統計表）で、密度に直すと車の 2 割ほどになるが、歩行者に対する比のデータは無い",
+};
+
+/** The most pavement bicycles at once per crowdScale (round(3 × crowdScale) = 2 / 3 / 4). */
+export const PAVEMENT_BICYCLES_PER_CROWD_SCALE: Assumption<number> = {
+  value: 3,
+  verified: false,
+  reason: "仮定。歩行者の人数の内で、描画の増分（1 台 約 20 プリミティブ）を画質の「多い」で 4 台に抑える値",
+};
+
+/** The bicycles' counts (PR V1, design §3.10 and §4; tests/bicycleVolume.test.ts checks). */
+export const BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
+  BICYCLES_PER_CAR,
+  BICYCLE_RAIN_SHARE,
+  NIGHT_BICYCLE_SHAPE,
+  PAVEMENT_BICYCLE_SHARE,
+  PAVEMENT_BICYCLES_PER_CROWD_SCALE,
+};
+
+/**
  * Every street-life assumption by group, for the test that they all say they are unverified. Each PR of
  * the design adds its own group here (the cyclists' counts, the pavement cyclists, ...) and leaves the
  * others as they are.
@@ -140,4 +194,5 @@ export const STREET_LIFE_ASSUMPTIONS: Readonly<
   Record<string, Readonly<Record<string, Assumption<unknown>>>>
 > = {
   strollers: STROLLER_ASSUMPTIONS,
+  bicycles: BICYCLE_ASSUMPTIONS,
 };

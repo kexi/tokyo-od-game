@@ -1302,6 +1302,11 @@ export const en: Messages = {
     "Source: Statistics Division, Bureau of General Affairs, Tokyo Metropolitan Government, “Daytime population of Tokyo by the 2020 Population Census (population by place of work or school)”, Table 11, daytime population by town and block (estimate) ({url}), Tokyo Metropolitan Government Bureau of General Affairs, {license}, processed. The game uses this work modified (converted into each town's daytime population density).",
   "credits.daytime.use":
     "Used to set how many pedestrians there are, by the time and the weather: from the daytime population's density by day and the residents' density by night. The figures are the game's own conversion, not the Tokyo Metropolitan Government's.",
+  "credits.h.mpdVolume": "Bicycles by hour",
+  "credits.mpdVolume.source":
+    "Source: Metropolitan Police Department, “Traffic volume statistics (交通量統計表)”, 2024 survey (even-year survey), main intersections (wards) and main road sections ({url}), Metropolitan Police Department, {license}, processed. The game uses this work modified (aggregated into the ratio of bicycles to four-wheeled vehicles and the shape by hour).",
+  "credits.mpdVolume.use":
+    "A table of bicycles on the roadway and on the pavement by hour, aggregated from the 7:00–19:00 counts at 91 main intersections of the 23 wards, for setting how many bicycles ride at each hour. The figures are the game's own aggregation, not the Metropolitan Police Department's.",
   "credits.h.geoid": "Geoid height",
   "credits.geoid":
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",
