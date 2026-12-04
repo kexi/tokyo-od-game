@@ -3322,6 +3322,9 @@ async function main(): Promise<void> {
           inJapanese("violationDetail.unlicensed", { days: suspendedDays }),
         );
 
+      // Game time for the rules below. Read before the 通行禁止 check, which also needs it: declared
+      // after it, that check hit the const in its temporal dead zone and threw on a closed road.
+      const clock = gameClockNow();
       // 通行禁止 (車両通行止め, 歩行者用道路) in force: entering the street at all is the offence.
       const isOnClosed = onRoad?.seg.closed === true && speed > 5;
       closedSince = heldSince(isOnClosed, closedSince, now);
@@ -3339,7 +3342,6 @@ async function main(): Promise<void> {
       }
 
       // JARTIC section rules in force now (時間帯指定を含む).
-      const clock = gameClockNow();
       const inForce = (code: number) =>
         onRoad !== null && onRoad.seg.rules.some((r) => r.code === code && isInForce(r, clock));
       // 徐行: a speed at which the car can stop at once (about 10 km/h).
