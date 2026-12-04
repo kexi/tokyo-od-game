@@ -309,7 +309,8 @@ export function renderCredits(
   <p>${required("credits.odpt.credit", () => ({
     location: link("https://ckan.odpt.org/dataset/b_bus_location-toei", "東京都交通局 バスロケーション情報"),
     stops: link("https://ckan.odpt.org/dataset/b_busstop-toei", "東京都交通局 バス停情報"),
-    more: odpt,
+    // The GTFS feed first: public/data/toei-bus is derived from it (knowledge/toei-bus-gtfs.md).
+    more: `「${link("https://ckan.odpt.org/dataset/b_bus_gtfs_jp-toei", "東京都交通局 バス関連情報")}」${odpt}`,
     deed: link(CC_BY_DEED, CC_BY_DEED),
   }))}<br>
   ${required("credits.odpt.disclaimer", () => ({ issues: link(`${REPO_URL}/issues`, "GitHub Issues") }))}</p>

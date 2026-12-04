@@ -55,6 +55,10 @@ make-traffic-volume:
 count-bus-hours:
     pnpm exec tsx scripts/bus-hours.ts
 
+# 都営バス GTFS から系統パターン・標柱・時刻表の派生データ public/data/toei-bus/{meta,network,timetable}.json を作り直す（zip は count-bus-hours と同じ .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
+make-toei-bus-data:
+    pnpm exec tsx scripts/toei-bus.ts
+
 # 車のテクスチャ（assets/car/textures）を手続き生成し直す（フォントはコミット固定の Noto Sans JP）
 make-car-textures:
     uv run scripts/textures/car_textures.py

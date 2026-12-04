@@ -12,47 +12,14 @@
 //   CC BY 4.0) into .cache/gtfs once; GTFS_ZIP=<zip> reads a copy of your own. The feed changes with
 //   each timetable, so its feed_version and SHA-256 are logged rather than pinned.
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { parseCsv } from "./csv.ts";
+import { gtfsTable as table, minutesOf, readToeiBusGtfs } from "./gtfs.ts";
 import { unzip } from "./shapefile.ts";
 import { log } from "../src/log.ts";
 
-const ROOT = join(import.meta.dirname, "..");
-const URL_ZIP = "https://api-public.odpt.org/api/v4/files/Toei/data/ToeiBus-GTFS.zip";
-const CACHE = join(ROOT, ".cache", "gtfs", "ToeiBus-GTFS.zip");
-
-async function feed(): Promise<Buffer> {
-  const path = process.env.GTFS_ZIP ?? CACHE;
-  const isMissing = !existsSync(path);
-  if (isMissing) {
-    log("download", { url: URL_ZIP });
-    const res = await fetch(URL_ZIP);
-    if (!res.ok) throw new Error(`${URL_ZIP}: HTTP ${res.status}`);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, new Uint8Array(await res.arrayBuffer()));
-  }
-  return readFile(path);
-}
-
-/** A GTFS table as objects by its header (the BOM of the first column dropped). */
-function table(files: Map<string, Buffer>, name: string): Array<Record<string, string>> {
-  const bytes = files.get(name);
-  if (!bytes) throw new Error(`no ${name} in the feed`);
-  const rows = parseCsv(bytes.toString("utf8").replace(/^﻿/, "")).filter((r) => r.length > 1);
-  const header = rows[0];
-  return rows.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ""])));
-}
-
-const minutesOf = (t: string) => {
-  const [h, m] = t.split(":").map(Number);
-  return h * 60 + m;
-};
 const clock = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
-const zip = await feed();
+const zip = await readToeiBusGtfs();
 const files = unzip(zip);
 const weekday = new Set(
   table(files, "calendar.txt").flatMap((r) => (r.monday === "1" ? [r.service_id] : [])),
