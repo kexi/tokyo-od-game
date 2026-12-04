@@ -1602,19 +1602,32 @@ export const LOG_EVENTS = {
     stops: count,
   }),
   /**
-   * A 都営バス stood at a stop (src/transit/pilot.ts, design §3.5): the pole, the stop's index in the
-   * pattern, the dwell it takes (s), the time held for the timetable (s; 0 until PR F), its reference
-   * minus its own position along the shape (m; null without a reference) and the pole's distance ahead
-   * of its front door along its heading (m; + the door is short of it).
+   * A 都営バス called at a stop (src/transit/pilot.ts, design §3.5), written when it pulls out (at the
+   * terminus when its 20 s are done): the pole, the stop's index in the pattern and its `kind` (the
+   * first stop, one on the way, the terminus), the dwell it took (s, from when it stood until the
+   * doors start to close: the 2 s the doors take to open, 0.5 s wait and 1.5 s, count inside it; the
+   * 1.5 s closing and the 3 s right signal come on top), the time held for the timetable when early
+   * (s, at most 60), the time it waited for the player's car coming up on its right (s; 第31条の2),
+   * its reference minus its own position along the shape when it stood (m; null without a
+   * reference), the pole's distance ahead of its front door along its heading (m; + the door is
+   * short of it) and its left side's distance inside the carriageway's edge (m; null without a
+   * graph), both measured 3 s after it stood (it creeps the last few cm first), how far it was to
+   * pull in from its lane's centre (m, 0–3) and whether it called short of the pole behind something
+   * (`queued`).
    */
   transit_bus_stop: info({
     busId: z.string(),
     stopId: z.string(),
     stopIndex: count,
+    kind: z.enum(["first", "stop", "terminus"]),
     dwellS: z.number().nonnegative(),
     holdS: z.number().nonnegative(),
+    yieldS: z.number().nonnegative(),
     errM: z.number().int().nullable(),
     doorOffM: z.number(),
+    shiftM: z.number().nonnegative(),
+    kerbGapM: z.number().nullable(),
+    queued: z.boolean(),
   }),
   /**
    * A 都営バス's pilot found no road on along its shape (routeMatch.ts RouteEnd "lost"), or came round

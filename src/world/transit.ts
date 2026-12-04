@@ -29,6 +29,8 @@ import {
   type ShownBus,
 } from "../transit/ledger";
 import { parseFeed, type LiveFeed } from "../transit/live";
+import { BusBody } from "../transit/busBody";
+import { isAheadOnLine, type YieldPlayer } from "../transit/busStop";
 import { BusPilot, shareOf, type PilotRoute, type PilotWorld } from "../transit/pilot";
 import {
   attach,
@@ -86,6 +88,8 @@ type ShownBusState = {
   pattern: number;
   pilot: BusPilot;
   car: AdoptedCar;
+  /** Its doors and indicators on the model (null: the model has none, as in the tests). */
+  body: BusBody | null;
   /** Where it is (degrees), each frame. */
   lat: number;
   lon: number;
@@ -110,6 +114,13 @@ export type TransitBusSnapshot = {
   /** Distance to its shape within 60 m of selfM (m), and its heading's cosine to the shape's there. */
   offShapeM: number | null;
   alignment: number | null;
+  /** Its heading (rad, as the traffic sets rotation.y). */
+  yaw: number;
+  /** At a stop (PR F): the doors' share open, the indicator switched on, the stage, the shift (m). */
+  doors: number;
+  signal: "left" | "right" | null;
+  stage: string | null;
+  shiftM: number;
 };
 
 /**
@@ -154,6 +165,8 @@ export class Transit {
   private wallNow = 0;
   /** The focus (degrees) as update() last had it. */
   private where = { lat: 0, lon: 0 };
+  /** The player's car as update() last had it (the start-off protection, busStop.ts mustYield). */
+  private player: YieldPlayer | null = null;
 
   /** The HUD's line about the buses, in the language in force. */
   get status(): string {
@@ -179,6 +192,15 @@ export class Transit {
       route: (graph, pattern) => this.routeOf(graph, pattern),
       memo: this.memo,
       bridgedPatterns: new Set(),
+      player: () => this.player,
+      busAhead: (car, withinM) => {
+        const at = { x: car.object.position.x, z: car.object.position.z, yaw: car.object.rotation.y };
+        return this.buses.some((b) => {
+          if (b.car === car) return false;
+          const p = b.car.object.position;
+          return isAheadOnLine(at, { x: p.x, z: p.z, yaw: b.car.object.rotation.y }, withinM);
+        });
+      },
     };
     void this.load();
   }
@@ -269,6 +291,9 @@ export class Transit {
         lost: bus.pilot.lost !== null,
         offShapeM: hit ? hit.dist : null,
         alignment: tangent ? Math.sin(yaw) * tangent.tx + Math.cos(yaw) * tangent.tz : null,
+        yaw,
+        doors: bus.pilot.look.doors,
+        ...pickStop(bus.pilot.stopState),
       };
     });
   }
@@ -290,13 +315,27 @@ export class Transit {
   /**
    * Once a frame, after RoadGraph.setClock and before TrafficAI.update (main.ts): the route memo's
    * rules check (RouteMemo.sync must follow setClock), the poll, and once a second the ledger, the
-   * reassign after a jump or a change of source, and the buses that leave and appear.
+   * reassign after a jump or a change of source, and the buses that leave and appear. Each frame the
+   * buses' doors and indicators go on their models. `player` is the player's car (its heading and
+   * speed, m/s): a bus about to pull out waits for it (第31条の2, busStop.ts mustYield).
    */
-  update(o: { wall: number; now: number; lat: number; lon: number; focus: Vector3 }): void {
+  update(o: {
+    wall: number;
+    now: number;
+    lat: number;
+    lon: number;
+    focus: Vector3;
+    player?: { position: Vector3; forward: Vector3; speed: number };
+  }): void {
     const wiring = this.wiring;
     if (!wiring) return;
     this.where = { lat: o.lat, lon: o.lon };
     this.wallNow = o.wall;
+    const p = o.player;
+    this.player = p
+      ? { x: p.position.x, z: p.position.z, fx: p.forward.x, fz: p.forward.z, speed: p.speed }
+      : null;
+    for (const bus of this.buses) bus.body?.apply(bus.pilot.look);
     const isRealTime = wiring.isRealTime();
     const isPollDue = isRealTime && o.wall - this.lastPoll > POLL_MS;
     if (isPollDue) {
@@ -440,7 +479,8 @@ export class Transit {
         seen,
         detached: bus.entryId === null,
         lost: bus.pilot.lost !== null,
-        ended: bus.pilot.ended !== null,
+        // Not while it calls at a stop: at its terminus it stands TERMINUS_S before it is finished.
+        ended: bus.pilot.ended !== null && !bus.pilot.isCalling,
         finished: bus.pilot.finished,
         standing: bus.car.speed < 0.2,
         alive: bus.car.alive,
@@ -580,6 +620,7 @@ export class Transit {
       pattern: entry.pattern,
       pilot,
       car,
+      body: BusBody.bind(car.vehicle),
       lat: g.lat,
       lon: g.lon,
     });
@@ -691,6 +732,8 @@ export class Transit {
     return this.lifted(g.lat, g.lon);
   }
 }
+
+const pickStop = (s: BusPilot["stopState"]) => ({ signal: s.signal, stage: s.stage, shiftM: s.shift });
 
 /** Distance on the ground plane (m). */
 function flatDistance(a: Vector3, b: Vector3): number {
