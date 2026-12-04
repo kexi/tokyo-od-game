@@ -81,6 +81,13 @@ export type CornerSpec = {
   /** …and ends at least `minAhead`, at most `maxAhead` after it (along outDir). */
   minAhead?: number;
   maxAhead?: number;
+  /**
+   * The vehicle's own tightest arc (m): no curve tighter than this (a bus or a lorry of the traffic,
+   * trafficTurn.ts), unless the room (maxBack / maxAhead) is shorter: the room wins, and the curve is
+   * then tighter than the vehicle turns (a bus between road pieces of 10–30 m, half its cases there).
+   * Absent: the car's MIN_RADIUS, as the autopilot and the navigation have it.
+   */
+  minRadius?: number;
 };
 
 export type CornerPath = {
@@ -165,21 +172,22 @@ export function cornerPath(c: CornerSpec): CornerPath | null {
   const rRoom = tRoom > 0 ? tRoom / tanHalf : 0;
   let radius: number;
   const isRight = theta < 0 && c.kind === "right";
+  const minRadius = Math.max(MIN_RADIUS, c.minRadius ?? 0);
   if (c.kind === "left" && theta > 0) {
     // Hugging the kerb: the kerb corner's radius plus the lane's distance from the kerb.
     const gap = Math.max(0.5, (c.inHalf - la + (c.outHalf - lb)) / 2);
-    radius = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, kerbRadius(c.inHalf, c.outHalf) + gap));
+    radius = Math.min(MAX_RADIUS, Math.max(minRadius, kerbRadius(c.inHalf, c.outHalf) + gap));
   } else if (isRight && c.fromOneWay) {
     // 第4項: round the right-hand corner from the right edge, still inside the centre.
     const gap = Math.max(0.5, (c.inHalf + la + (c.outHalf + lb)) / 2);
-    radius = Math.max(MIN_RADIUS, kerbRadius(c.inHalf, c.outHalf) + gap);
+    radius = Math.max(minRadius, kerbRadius(c.inHalf, c.outHalf) + gap);
     while (radius < MAX_RADIUS && insideAt(radius) < 0) radius += 0.1;
   } else if (isRight) {
     // 第2項: the smallest arc that passes CENTRE_GAP inside the junction centre.
-    radius = MIN_RADIUS;
+    radius = minRadius;
     while (radius < MAX_RADIUS && insideAt(radius) < CENTRE_GAP) radius += 0.1;
   } else {
-    radius = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, c.inHalf + c.outHalf, BEND_TANGENT / tanHalf));
+    radius = Math.min(MAX_RADIUS, Math.max(minRadius, c.inHalf + c.outHalf, BEND_TANGENT / tanHalf));
   }
   radius = Math.min(radius, rRoom);
   // No room for an arc at all (another corner right next to it): no curve, the lanes just meet.

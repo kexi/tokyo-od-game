@@ -49,6 +49,7 @@ import {
 import { branchLink, intoTrunkLane, reachesStreets, runOf, type LaneLink } from "./laneLinks";
 import { mainCarsAt, mergeSpeedCap, taperOf } from "../game/merging";
 import { placeOnRoute } from "../game/autoTraffic";
+import { alongTurn, pointOnTurn, turnPath, type TurnPath, type TurnRoad } from "./trafficTurn";
 import {
   kindRoll,
   LEGACY_MIX,
@@ -143,7 +144,23 @@ type AiCar = {
   followedAt: number;
   /** What its traffic_kerb_pass and traffic_kerb_follow last said (null: nothing yet). */
   kerbLog: { pass: string | null; follow: { riderId: number; since: number; nextAt: number } | null };
+  /**
+   * The turn at the end of this road into the road chosen next (planTurn), and the one it has just
+   * made into this road, while it is still on its way out of it (absent or null: none).
+   * Why optional: every place a car is made would otherwise have to say "none" for them.
+   */
+  turn?: CarTurn | null;
+  turned?: CarTurn | null;
 };
+
+/** A turn between two roads, for one car (trafficTurn.ts); `path` null: no arc there (too slight, no room). */
+type CarTurn = { from: Segment; fromDir: 1 | -1; to: Segment; toDir: 1 | -1; path: TurnPath | null };
+
+/**
+ * A car on or coming up to a turn's path (turnFrame): how far along the path it is (m; − short of its
+ * start) and its route distance to the junction's node (m; − past it).
+ */
+type TurnFrame = { path: TurnPath; at: number; toNode: number };
 
 /** A rider at the left edge (AdoptSpec.kerbRider). */
 export type KerbRider = {
@@ -345,6 +362,22 @@ const PARKED_MAX = 16;
 
 /** A signal's stop line (not a 一時停止). */
 const isSignal = (ap: Approach): boolean => ap.kind === "signal";
+
+/** A turn's path is worked out this far before its junction (cornerSpeed looks no farther). */
+const TURN_LOOK = 60;
+/**
+ * Braking for a turn's arc (m/s²), gentler than cornerSpeed's 2.5 for the junction itself: the arc
+ * starts metres before the node, and a bus slowing in its last 18 m entered at 6 m/s (the review).
+ */
+const TURN_BRAKE = 2;
+/** Through a turn's arc: 15 km/h (第34条: 徐行, as the autopilot drives it), less on a tight arc. */
+const turnKeepSpeed = (radius: number) => Math.min(15 / 3.6, Math.sqrt(2.5 * radius));
+/**
+ * On a turn's path, pure pursuit aims this far along it from the rear axle (m). Why shorter than the
+ * lane's 3.5–12 m + half the wheelbase: the farther the aim, the more it cuts the corner (a right turn
+ * between 7.5 m streets crossed into the oncoming lane before the junction); 4, 6 and 8 m were tried.
+ */
+const TURN_PURSUIT = 4;
 
 export class TrafficAI {
   /** Whether a point is in the camera's view (set by the game each frame). */
@@ -749,6 +782,7 @@ export class TrafficAI {
     const target =
       c.deadEnd > 0 ? 0 : followTarget(gap, standstill, cruise, Math.min(c.decel, COMFORT_DECEL));
     const isOnExpressway = runOf(c.seg) !== null;
+    this.planTurn(graph, c);
     const turnSafe = isOnExpressway ? this.bendSpeed(graph, c) : this.cornerSpeed(graph, c);
     const merge = isOnExpressway ? this.mergeCap(graph, c, player, playerForward, playerSpeed) : Infinity;
     const wanted = Math.min(target, turnSafe, merge, kerb?.cap ?? Infinity);
@@ -873,10 +907,20 @@ export class TrafficAI {
     c.body = null;
   }
 
-  /** World pose of a car: lane centre to the left of its travel direction (and its pilot's shift). */
+  /**
+   * World pose of a car: lane centre to the left of its travel direction (and its pilot's shift), on
+   * a turn's path where it is turning (planTurn). Why the turn's path too: the put-back measures how
+   * far the car is from this, and a bus on a wide arc is metres off the lane's corner.
+   */
   private pose(graph: RoadGraph, c: AiCar): { pos: Vector3; dir: Vector3 } {
+    const centre = this.tmpPose.copy(c.rear).addScaledVector(this.forwardOf(c.yaw), c.wheelbase / 2);
+    const turn = this.turnFrame(c, centre);
+    const isOnPath = turn !== null && turn.at >= 0 && turn.at <= turn.path.total;
+    if (isOnPath) return this.shifted(c, 0, pointOnTurn(turn.path, turn.at));
     return this.shifted(c, 0, this.lanePoint(graph, c.seg, c.dir, c.s, c.xwLane));
   }
+
+  private readonly tmpPose = new Vector3();
 
   /**
    * A lane point `ahead` m on along the car's route moved left by its pilot's shift (shiftAt), and
@@ -888,9 +932,13 @@ export class TrafficAI {
   private shifted(
     c: AiCar,
     ahead: number,
-    at: { pos: Vector3; dir: Vector3 },
+    at: { pos: Vector3; dir: Vector3; right?: number },
   ): { pos: Vector3; dir: Vector3 } {
-    const shift = (c.pilot?.shiftAt(c, ahead) ?? 0) - c.kerb.shift;
+    // On a turn's path already moved right of its lane (`right`, trafficTurn.ts), it moves right for a
+    // rider only by what is left of kerb.shift: kerbRoom weighed the shift from the lane, and the two
+    // added took a car moved over for a right turn past a rider over the centre line unchecked.
+    const kerbShift = Math.max(0, c.kerb.shift - (at.right ?? 0));
+    const shift = (c.pilot?.shiftAt(c, ahead) ?? 0) - kerbShift;
     if (shift !== 0) at.pos.add(leftOf(at.dir, shift, this.tmpShift));
     return at;
   }
@@ -1060,8 +1108,11 @@ export class TrafficAI {
     const maxCurvature = Math.tan(lock) / c.wheelbase;
     const base = Math.max(3.5, Math.min(12, 3 + c.speed * 0.55));
     let curvatureWanted = 0;
+    const turn = this.turnFrame(c, centre);
+    const isOnTurn = turn !== null && turn.at >= 0;
+    const look = isOnTurn ? TURN_PURSUIT - c.wheelbase / 2 : c.wheelbase / 2 + base;
     for (let extra = 0; ; extra += 4) {
-      const target = this.ahead(graph, c, c.wheelbase / 2 + base + extra);
+      const target = this.ahead(graph, c, look + extra, turn);
       const dx = target.x - c.rear.x;
       const dz = target.z - c.rear.z;
       const along = dx * fwd.x + dz * fwd.z;
@@ -1092,7 +1143,23 @@ export class TrafficAI {
    */
   private cornerSpeed(graph: RoadGraph, c: AiCar): number {
     const left = c.seg.length - c.s;
-    if (left > 60) return Number.POSITIVE_INFINITY;
+    // Still on the way out of the turn just made: no faster than through its arc.
+    const behind = c.turned?.path;
+    const isLeavingArc = behind && c.turned?.to === c.seg && c.turned.toDir === c.dir && c.s < behind.arcEnd;
+    const outOfArc = isLeavingArc ? turnKeepSpeed(behind.radius) : Number.POSITIVE_INFINITY;
+    const isFar = left > 60;
+    if (isFar) return outOfArc;
+    // Into the turn ahead: at its pace by the start of its arc (第34条: 徐行), braked for from before.
+    const path = c.turn?.path;
+    const toArc = path ? left + path.arcStart : 0;
+    const intoArc = path
+      ? Math.sqrt(turnKeepSpeed(path.radius) ** 2 + 2 * TURN_BRAKE * Math.max(0, toArc))
+      : Number.POSITIVE_INFINITY;
+    return Math.min(outOfArc, intoArc, this.junctionSpeed(graph, c, left));
+  }
+
+  /** cornerSpeed's look at the junction ahead from its angle (as before the turning arcs). */
+  private junctionSpeed(graph: RoadGraph, c: AiCar, left: number): number {
     const next = this.peekNext(graph, c);
     if (!next) return Math.sqrt(2 * 2.5 * Math.max(0, left - 2));
     // The whole turn: the way in, and the way out 12 m past the junction (short pieces included).
@@ -1124,9 +1191,44 @@ export class TrafficAI {
     return v;
   }
 
-  /** The lane centre `metres` ahead of where the car is along its route (into the next road). */
-  private ahead(graph: RoadGraph, c: AiCar, metres: number): Vector3 {
-    return this.aheadPose(graph, c, metres).pos;
+  /**
+   * The point to steer for `metres` ahead of where the car is along its route (into the next road):
+   * the lane centre, or on a turn's path (planTurn) `metres` on along the path from where the car is
+   * on it. Why along the path from the car and not by its place along the road (`c.s`): rounding the
+   * corner its place on the road it is leaving stops short of the node, then jumps on the next road,
+   * and a target read from it sat a metre ahead of the car on the arc, then past the arc's end.
+   */
+  private ahead(graph: RoadGraph, c: AiCar, metres: number, turn: TurnFrame | null = null): Vector3 {
+    if (!turn) return this.aheadPose(graph, c, metres).pos;
+    const l = turn.at + metres;
+    const isShortOfPath = l < 0;
+    if (isShortOfPath) return this.aheadPose(graph, c, metres).pos;
+    const isOnPath = l <= turn.path.total;
+    if (isOnPath) return this.shifted(c, metres, pointOnTurn(turn.path, l)).pos;
+    // Past the path's end: on along the lane of the road it rejoins, by the route.
+    return this.aheadPose(graph, c, turn.toNode + turn.path.end + (l - turn.path.total)).pos;
+  }
+
+  /**
+   * The turn's path the car is on or coming up to (the one just made while it is still on it, else the
+   * one at the end of this road), and how far along it the car is (m; − still short of its start);
+   * null: none, or a car not placed yet.
+   */
+  private turnFrame(c: AiCar, centre: Vector3): TurnFrame | null {
+    const isPlaced = Number.isFinite(centre.x);
+    if (!isPlaced) return null;
+    const behind = c.turned;
+    const isLeaving = behind?.path && behind.to === c.seg && behind.toDir === c.dir && c.s <= behind.path.end;
+    if (isLeaving && behind?.path) {
+      return { path: behind.path, at: alongTurn(behind.path, centre), toNode: -c.s };
+    }
+    const ahead = c.turn;
+    const isComing = ahead?.path && ahead.from === c.seg && ahead.fromDir === c.dir;
+    if (!isComing || !ahead?.path) return null;
+    const toNode = c.seg.length - c.s;
+    const isShort = -toNode < ahead.path.start;
+    const at = isShort ? -toNode - ahead.path.start : alongTurn(ahead.path, centre);
+    return { path: ahead.path, at, toNode };
   }
 
   /** Lane point and direction `metres` ahead along the route, through as many roads as it takes. */
@@ -1150,6 +1252,58 @@ export class TrafficAI {
       metres,
       this.lanePoint(graph, seg, dir, Math.min(s, seg.length), isSameRun ? c.xwLane : 0),
     );
+  }
+
+  /**
+   * The car's turn at the end of this road into the road it has chosen next (TurnPath, trafficTurn.ts),
+   * worked out once as the junction comes within TURN_LOOK and kept until it gets there. Streets only.
+   * It reads the road chosen next only if it has been chosen already (look() and cornerSpeed choose
+   * it well before): choosing here would draw from the car's random state sooner than before.
+   */
+  private planTurn(graph: RoadGraph, c: AiCar): void {
+    const next = c.route[0];
+    const isNear = c.seg.length - c.s <= TURN_LOOK;
+    const isStreet = runOf(c.seg) === null && next !== undefined && runOf(next.seg) === null;
+    // Not a rider at the left edge (a bicycle, PR B1): a right turn's path would pull it out to the
+    // centre line, and a bicycle turns right in two stages (第34条第3項), which is its owner's to drive.
+    const isKerbRider = c.kerbRider !== null;
+    if (!isNear || !isStreet || !next || isKerbRider) {
+      c.turn = null;
+      return;
+    }
+    const t = c.turn;
+    const isKept = t && t.from === c.seg && t.fromDir === c.dir && t.to === next.seg && t.toDir === next.dir;
+    if (isKept) return;
+    const end = this.lanePoint(graph, c.seg, c.dir, c.seg.length);
+    const node = graph
+      .sample(c.seg, c.dir === 1 ? c.seg.length : 0)
+      .pos.clone()
+      .setY(0);
+    const into = this.turnRoad(graph, c.seg, c.dir, true);
+    const out = this.turnRoad(graph, next.seg, next.dir, false);
+    const kind = c.vehicle?.kind;
+    const isBike = kind === "motorbike" || kind === "bicycle";
+    const vehicle = {
+      wheelbase: c.wheelbase,
+      width: c.vehicle?.width ?? 1.84,
+      half: c.half,
+      lock: isBike ? MAX_STEER_BIKE : MAX_STEER,
+      isLarge: kind === "bus" || kind === "truck10t" || kind === "truck8t",
+    };
+    const outDir = this.lanePoint(graph, next.seg, next.dir, 0).dir;
+    const path = turnPath(node, end.dir, outDir, into, out, vehicle);
+    c.turn = { from: c.seg, fromDir: c.dir, to: next.seg, toDir: next.dir, path };
+  }
+
+  /** A road as a turn reads it: its lane, its half carriageway, and its lane points from the node. */
+  private turnRoad(graph: RoadGraph, seg: Segment, dir: 1 | -1, isApproach: boolean): TurnRoad {
+    return {
+      offset: laneCentreOffset(seg, 0, 1),
+      half: carriagewayWidth(seg) / 2,
+      oneway: seg.oneway !== 0,
+      room: seg.length,
+      lane: (m) => this.lanePoint(graph, seg, dir, isApproach ? seg.length - m : m),
+    };
   }
 
   /**
@@ -1931,6 +2085,11 @@ export class TrafficAI {
       return;
     }
     c.deadEnd = 0;
+    // The turn into the road it moves on to is still driven out on it (turnFrame); the next one is planned anew.
+    const turn = c.turn;
+    const isThisTurn = turn?.path && turn.from === c.seg && turn.to === next.seg && turn.toDir === next.dir;
+    c.turned = isThisTurn ? turn : null;
+    c.turn = null;
     c.dir = next.dir;
     c.s = c.s - c.seg.length;
     c.seg = next.seg;
