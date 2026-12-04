@@ -155,4 +155,39 @@ describe("the gap behind the rear of the vehicle ahead", () => {
       world.free();
     }
   });
+
+  // §3.5 (第31条の2): the cars behind a bus pulled in at its stop wait on the same line, however far
+  // it pulled in. Before PR F the look took in only what was within 2.2 m of its lane, so at 2.3 m and
+  // 3 m the sedan drove on past the standing bus.
+  it.each([2.1, 2.3, 3])(
+    "leaves a sedan waiting at least 1 m behind the rear of an adopted bus pulled in %s m at its stop",
+    (shift) => {
+      const { world, graph, ai, inside } = traffic();
+      try {
+        const seg = graph.segments[0];
+        const stopAt = 200;
+        const pilot: CarPilot = {
+          next: () => null,
+          cruise: () => 8,
+          haltAhead: (c) => stopAt - c.s,
+          shiftAt: () => shift,
+        };
+        models.isBusLoaded = true;
+        const bus = ai.adopt({ kind: "bus", seg, dir: 1, s: stopAt - 5.25, speed: 0, pilot, loadSeed: 1 })!;
+        models.isBusLoaded = false;
+        step(ai);
+        ai.placeCar(seg, 100, 30 / 3.6);
+        step(ai);
+        const sedan = inside.cars[1];
+        for (let i = 0; i < 60 * 40; i++) step(ai);
+        // Along the street (north), not centre to centre: the bus stands `shift` m to the side.
+        const along = bus.object.position.z - sedan.object.position.z;
+        const sign = Math.sign(graph.sample(seg, seg.length).pos.z - graph.sample(seg, 0).pos.z);
+        expect(sedan.speed).toBeLessThan(0.05);
+        expect(sign * along - bus.half - sedan.half).toBeGreaterThanOrEqual(1);
+      } finally {
+        world.free();
+      }
+    },
+  );
 });

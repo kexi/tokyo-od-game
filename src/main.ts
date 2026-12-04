@@ -3221,7 +3221,8 @@ async function main(): Promise<void> {
     }
     // After setClock (the bus pilots' route memo checks the one-way rules in force) and before the
     // traffic drives the buses it adopted.
-    transit.update({ wall, now, lat: geo.lat, lon: geo.lon, focus });
+    const busPlayer = { position: carPos, forward: carForward, speed: isInCar ? speed / 3.6 : 0 };
+    transit.update({ wall, now, lat: geo.lat, lon: geo.lon, focus, player: busPlayer });
     traffic.extraObstacles = taxi ? [taxi.position] : [];
     traffic.update(dt, focus, carPos, carForward, isInCar ? speed / 3.6 : 0);
     updateTaxi(dt, now);

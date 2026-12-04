@@ -1,12 +1,15 @@
 // The 都営バス on the road, headless (design toei-bus-gtfs §3.6, knowledge/transit-buses.md). Opens the
 // game at Ginza 4-chome and checks, from the page's logs and a per-frame watch of the buses:
 //
-// 1. preset (?time=day, the bus clock at 60×): over --seconds of play, at least one bus appears, at
-//    least one stands at a stop with its front door within 1.0 m of the pole (transit_bus_stop
-//    doorOffM), no uncaught_error, and no bus in view moves more than 3 m in a frame beyond its speed.
+// 1. preset (?time=day, the bus clock at 60×): over --seconds of play, at least one bus appears,
+//    every bus that stands at its pole (not queued; at least one) has its front door within 1.0 m of
+//    it (transit_bus_stop doorOffM), no uncaught_error, and no bus in view moves more than 3 m in a frame beyond its speed.
 //    Midway the road graph is rebuilt (a new graph: setGraph re-keys every road), and every bus is
 //    then checked to lie on its shape (within 25 m, heading its way): the wider re-attach of an
-//    adopted car (PR D) must not put a bus on another road.
+//    adopted car (PR D) must not put a bus on another road. At the stops (PR F): a bus opens its
+//    doors, the left and the right indicators are seen, a bus pulls in with its left side 0.2–0.8 m
+//    inside the carriageway's edge (transit_bus_stop kerbGapM), every hold for time is within 60 s;
+//    the Y post's jam (main.ts `standing >= 6`) with a bus at its stop near the focus is reported.
 // 2. clock: the time presets (evening, then night) are chosen in turn: transit_clock_jump appears and
 //    the buses on the road never exceed the cap (Transit.cap) while the detached run out.
 // 3. live: リアル時刻 with the page's clock moved to a weekday 08:30 JST and the ODPT feed answered by a
@@ -52,12 +55,29 @@ type Watch = {
   worst: { busId: string; rawM: number; excessM: number; dtS: number } | null;
   maxShown: number;
   overCap: number;
+  // PR F: at the stops (the snapshot's doors, signal, stage, shift).
+  doorsOpened: string[];
+  leftFrames: number;
+  rightFrames: number;
+  maxShiftM: number;
+  // The Y post's jam (main.ts: 6 or more cars slower than 1.5 m/s within 80 m of the focus) at the
+  // focus, and around each 都営バス at its stop as if the player stood by it; the cars standing on its
+  // line within 40 m behind it.
+  jamFrames: number;
+  maxStanding: number;
+  busAtStopFrames: number;
+  jamWithBusFrames: number;
+  maxStandingWithBus: number;
+  maxQueueBehindBus: number;
 };
 
 /** Page-side: a watch of the buses every frame (the 3 m rule needs every frame, not a poll). */
 const WATCH = `(() => {
   const G = window.__game;
-  const st = { frames: 0, seenBusFrames: 0, maxRawM: 0, maxExcessM: 0, worst: null, maxShown: 0, overCap: 0 };
+  const st = { frames: 0, seenBusFrames: 0, maxRawM: 0, maxExcessM: 0, worst: null, maxShown: 0, overCap: 0,
+    doorsOpened: [], leftFrames: 0, rightFrames: 0, maxShiftM: 0,
+    jamFrames: 0, maxStanding: 0, busAtStopFrames: 0, jamWithBusFrames: 0, maxStandingWithBus: 0,
+    maxQueueBehindBus: 0 };
   let last = new Map();
   let frame = G.getFrame();
   let prevT = performance.now();
@@ -88,6 +108,43 @@ const WATCH = `(() => {
       now.set(b.busId, { x: b.x, z: b.z, speed: b.speed, seen });
     }
     last = now;
+    const focus = G.vehicle.position();
+    const slow = [];
+    G.traffic.forEachCar((o, speed) => {
+      if (Math.abs(speed) < 1.5) slow.push(o.position);
+    });
+    const standingAround = (x, z) => slow.filter((p) => Math.hypot(p.x - x, p.z - z) < 80).length;
+    const standing = standingAround(focus.x, focus.z);
+    if (standing >= 6) st.jamFrames++;
+    st.maxStanding = Math.max(st.maxStanding, standing);
+    let busAtStop = false;
+    let around = 0;
+    let behind = 0;
+    for (const b of list) {
+      if (b.doors >= 1 && !st.doorsOpened.includes(b.busId)) st.doorsOpened.push(b.busId);
+      if (b.signal === "left") st.leftFrames++;
+      if (b.signal === "right") st.rightFrames++;
+      st.maxShiftM = Math.max(st.maxShiftM, b.shiftM);
+      const isAtStop = b.stage !== null && b.stage !== "approach";
+      if (!isAtStop) continue;
+      busAtStop = true;
+      // As if the player stood by this bus: the Y post's count around it, and the cars standing on
+      // its line within 40 m behind it (its own queue).
+      around = Math.max(around, standingAround(b.x, b.z));
+      const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
+      const queue = slow.filter((p) => {
+        const dx = p.x - b.x, dz = p.z - b.z;
+        const along = dx * fx + dz * fz;
+        return along < -1 && along > -40 && Math.abs(dx * fz - dz * fx) < 5;
+      }).length;
+      behind = Math.max(behind, queue);
+    }
+    if (busAtStop) {
+      st.busAtStopFrames++;
+      if (around >= 6) st.jamWithBusFrames++;
+      st.maxStandingWithBus = Math.max(st.maxStandingWithBus, around);
+      st.maxQueueBehindBus = Math.max(st.maxQueueBehindBus, behind);
+    }
     st.frames++;
     requestAnimationFrame(tick);
   };
@@ -185,7 +242,19 @@ if (phases.includes("preset")) {
     );
     result.preset = {
       appeared: appeared.length,
-      stops: stops.map((l) => ({ busId: l.busId, stopId: l.stopId, doorOffM: l.doorOffM, errM: l.errM })),
+      stops: stops.map((l) => ({
+        busId: l.busId,
+        stopId: l.stopId,
+        kind: l.kind,
+        doorOffM: l.doorOffM,
+        errM: l.errM,
+        dwellS: l.dwellS,
+        holdS: l.holdS,
+        yieldS: l.yieldS,
+        shiftM: l.shiftM,
+        kerbGapM: l.kerbGapM,
+        queued: l.queued,
+      })),
       left: countBy(left, "reason"),
       lost: lines.filter((l) => l.event === "transit_route_lost").length,
       bridged: lines.filter((l) => l.event === "transit_route_bridged").length,
@@ -200,7 +269,15 @@ if (phases.includes("preset")) {
     (result.preset as Record<string, unknown>).trips = trips;
     check("a bus appears", appeared.length >= 1, appeared.length);
     check(`no trip appears more than ${MAX_APPEARANCES} times`, trips.most <= MAX_APPEARANCES, trips);
-    check("a bus stops with |doorOffM| <= 1.0", near.length >= 1, { near: near.length, stops: stops.length });
+    // Every call at its pole (a queued one stands short of it on purpose), and at least one: a pole
+    // projected onto the wrong road (a joint) shows as a door metres short.
+    const atPole = stops.filter((l) => !l.queued);
+    const isEveryNear = atPole.length >= 1 && atPole.every((l) => Math.abs(Number(l.doorOffM)) <= 1);
+    check("every bus stops with |doorOffM| <= 1.0 (at least one)", isEveryNear, {
+      near: near.length,
+      atPole: atPole.length,
+      stops: stops.length,
+    });
     check("no uncaught_error", errors.length === 0, errors.length);
     // Not passed by default: buses must have been in view.
     check("no jump over 3 m in view", watch.seenBusFrames > 0 && watch.maxExcessM <= 3, {
@@ -214,6 +291,53 @@ if (phases.includes("preset")) {
       buses: after.length,
       offShape,
     });
+    // PR F: the doors, the indicators, the pull-in and holding for time (design §3.5).
+    check("a bus opens its doors at a stop", watch.doorsOpened.length >= 1, watch.doorsOpened);
+    check(
+      "the buses signal left before a stop and right as they pull out",
+      watch.leftFrames > 0 && watch.rightFrames > 0,
+      {
+        leftFrames: watch.leftFrames,
+        rightFrames: watch.rightFrames,
+      },
+    );
+    // The pull-in: every stop's left side at least 0.2 m inside the carriageway's edge, and 0.2–0.8 m
+    // where the 3 m cap did not hold it short (Ginza's wide streets mostly cap it: then the gap is more).
+    const gapOf = (l: Line) => (l.kerbGapM === null ? null : Number(l.kerbGapM));
+    const measured = stops.filter((l) => gapOf(l) !== null && !l.queued);
+    const uncapped = measured.filter((l) => Number(l.shiftM) < 2.99);
+    const isOverKerb = measured.some((l) => gapOf(l)! < 0.2);
+    const isOffKerb = uncapped.some((l) => gapOf(l)! > 0.8);
+    check(
+      "the buses pull in to the kerb: left side ≥ 0.2 m inside the edge, ≤ 0.8 m where not capped at 3 m",
+      measured.length > 0 && measured.every((l) => Number(l.shiftM) > 0) && !isOverKerb && !isOffKerb,
+      {
+        measured: measured.length,
+        uncapped: uncapped.length,
+        gaps: measured.map((l) => [l.shiftM, l.kerbGapM]),
+        maxShiftM: round(watch.maxShiftM),
+      },
+    );
+    const held = stops.filter((l) => Number(l.holdS) > 0);
+    // Not required to happen in 120 s (the bus must be early beyond 60 m when its dwell is done):
+    // tests/transitBusStops.test.ts proves it; here every hold is within its 60 s.
+    check(
+      "every hold for time is within 60 s",
+      stops.every((l) => Number(l.holdS) <= 60.1),
+      {
+        held: held.map((l) => ({ busId: l.busId, holdS: l.holdS, errM: l.errM })),
+      },
+    );
+    // The Y post's jam with buses standing at their stops: reported, looked at by hand.
+    (result.preset as Record<string, unknown>).jam = {
+      frames: watch.frames,
+      jamFrames: watch.jamFrames,
+      busAtStopFrames: watch.busAtStopFrames,
+      jamWithBusFrames: watch.jamWithBusFrames,
+      maxStanding: watch.maxStanding,
+      maxStandingWithBus: watch.maxStandingWithBus,
+      maxQueueBehindBus: watch.maxQueueBehindBus,
+    };
   } finally {
     await b.close();
   }

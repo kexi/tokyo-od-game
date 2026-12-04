@@ -785,10 +785,9 @@ export class TrafficAI {
 
   /**
    * A lane point `ahead` m on along the car's route moved left by its pilot's shift (shiftAt).
-   * Not in lanePath: the look follows the lane the traffic behind drives. That keeps a bus shifted a
-   * little in the look of the car behind (2.1 m: it waits 2.5 m back), but the look takes in only
-   * what is within 2.2 m of its lane, so a bus shifted 2.2 m or more is not seen and the car behind
-   * drives on past it (2.3 m, 3 m). Not handled yet: left to PR F (pulling in at a stop, 第31条の2).
+   * Not in lanePath: the look follows the lane the traffic behind drives. The others' looks take a
+   * shifted car in where its lane is (laneSpot), so the car behind waits on the same line however
+   * far it pulled in (a bus at its stop, design §3.5, 第31条の2).
    */
   private shifted(
     c: AiCar,
@@ -801,6 +800,32 @@ export class TrafficAI {
   }
 
   private readonly tmpShift = new Vector3();
+
+  /**
+   * Where another car is for a look: a piloted car moved back right by its pilot's shift here, onto
+   * its lane; any other car where it is. So a bus pulled in at its stop holds the car behind on the
+   * same line (design §3.5, 第31条の2: the cars behind do not cut past it as it pulls out).
+   * Why not a wider band for piloted cars: the look's 2.2 m let a bus pulled in 2.2 m or more go
+   * unseen (2.3 m and 3 m measured, PR D's review), and any width is a threshold on how far it
+   * pulled in; whether the car behind waits is decided by who the car ahead is, not by the size of
+   * its pull-in (PR T1's kerb riders are decided the same way, by their flag and the gap).
+   * Why not the shift left in and the car behind passing when there is room: TrafficAI drives one
+   * line and does not swerve, so "room" would again be a threshold on the shift.
+   * A shifted car's spot is one shared vector (tmpSpot), overwritten by the next call: use it at once.
+   */
+  private laneSpot(o: AiCar): Vector3 {
+    const shift = o.pilot?.shiftAt(o, 0) ?? 0;
+    if (shift === 0) return o.object.position;
+    const yaw = o.object.rotation.y;
+    // Right of its heading by `shift` (leftOf, negated).
+    return this.tmpSpot.set(
+      o.object.position.x - Math.cos(yaw) * shift,
+      o.object.position.y,
+      o.object.position.z + Math.sin(yaw) * shift,
+    );
+  }
+
+  private readonly tmpSpot = new Vector3();
 
   /** The lane centre `s` metres along a segment in a travel direction. */
   private lanePoint(
@@ -1284,7 +1309,13 @@ export class TrafficAI {
     // rear need not be the nearest by its centre. Why not also where the band and the line take it
     // in: they still look for its centre (a long vehicle just past a bend is taken in up to its half
     // late), as before.
-    for (const o of this.cars) if (o !== c) consider(o.object.position, 2.2, undefined, o.half - 2.25);
+    for (const o of this.cars) {
+      if (o === c) continue;
+      // Where `o` really is stays at hand here (`o.object.position`): a rule that judges a car by its
+      // place beside the lane (PR T1's kerb riders, decided by kerbPass before they are taken in)
+      // goes before this line and skips `consider` for one it passes.
+      consider(this.laneSpot(o), 2.2, undefined, o.half - 2.25);
+    }
     // Kerbside parked cars only block when they actually sit in this lane.
     for (const p of this.parked) consider(p.object.position, 0.9);
     for (const p of this.extraObstacles) consider(p);
