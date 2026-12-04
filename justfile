@@ -59,6 +59,10 @@ count-bus-hours:
 make-toei-bus-data:
     pnpm exec tsx scripts/toei-bus.ts
 
+# 都営バスの系統の shape を経路照合器（src/transit/routeMatch.ts）でゲームの街路網（地理院 z16 の 3×3 と規制、.cache/gsi-vector）に照合し、照合できた長さの割合と合否（95% 以上で合格、80〜95% は外れ区間を台帳のみ、80% 未満は設計の見直し、タイルが 1 枚も読めなければ unmeasured）・外れの分類・窓の外への歩みの終わり方・1 回の費用を 1 行の JSON ログと .qa/toei-bus-match/result.json に出す（「見直し」・unmeasured・つながらない道・進まない歩みで終了コード 1。flags は位置引数で、例 just check-toei-bus-match "--clock weekday-08 --fetch"：--clock off|weekday-08|weekday-14 で規制を判定する時刻（setClock、既定 off）、--fetch でキャッシュに無いタイルを地理院から 1 枚ずつ取る、--every <n> で n 枚に 1 枚の窓だけ、--only <パターン ID,…>）
+check-toei-bus-match flags="":
+    pnpm exec tsx scripts/qa/toei-bus-match.ts {{ flags }}
+
 # 車のテクスチャ（assets/car/textures）を手続き生成し直す（フォントはコミット固定の Noto Sans JP）
 make-car-textures:
     uv run scripts/textures/car_textures.py

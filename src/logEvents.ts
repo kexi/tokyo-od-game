@@ -1503,6 +1503,38 @@ export const LOG_EVENTS = {
     detached: count,
   }),
   /**
+   * scripts/qa/toei-bus-match.ts walked the 都営バス patterns through the game's street graph with the
+   * route matcher (src/transit/routeMatch.ts, knowledge/transit-route-match.md): the clock the
+   * regulations were judged at, how the walks out of their windows ended (terminus, edge, lost,
+   * stalled), the windows (z16
+   * tiles) walked and those with a GSI tile missing, the shape metres measured, matched within the
+   * corridor and bridged, the shares covered (bridges in) and matched (corridor only), the verdict of
+   * design §3.1 (pass ≥ 0.95,
+   * pass-with-gaps ≥ 0.8, stop; unmeasured: no tile), the unmatched metres by class, the losses and
+   * bridges, the median
+   * and p99 cost of one exit choice (µs), and the file with the details.
+   */
+  toei_bus_route_matched: info({
+    patterns: count,
+    clock: z.enum(["off", "weekday-08", "weekday-14"]),
+    outwardEnds: counts,
+    windows: count,
+    windowsUnmeasured: count,
+    measuredM: count,
+    matchedM: count,
+    bridgedM: count,
+    coveredShare: z.number().min(0).max(1),
+    matchedShare: z.number().min(0).max(1),
+    verdict: z.enum(["pass", "pass-with-gaps", "stop", "unmeasured"]),
+    byClassM: counts,
+    lost: count,
+    bridges: count,
+    exitP50Us: count,
+    exitP99Us: count,
+    out: z.string(),
+    seconds: count,
+  }),
+  /**
    * scripts/qa/traffic-hour.ts read the traffic of a page: the phase of the run (the ?time= preset or
    * the hour jumped to), the seconds into it, the game clock (JST HH:MM), the cars on the road and the
    * target, and the cars by kind (bus, truck10t, truck8t, motorbike, taxi, car).
