@@ -1242,7 +1242,14 @@ export class TrafficAI {
     const selfAt = isPlaced ? Math.max(0, placeOnRoute(path, c.object.position, 0, reach)?.at ?? 0) : 0;
     const lineEnd = path.cum.at(-1) ?? 0;
     // Returns how far ahead the point is when it is taken in (null: not), for the player's case.
-    const consider = (p: Vector3, width = 2.2, fleeing?: (along: Vector3) => boolean): number | null => {
+    // `rearBeyond`: how much farther its rear lies behind its centre than a sedan's (its half − 2.25 m),
+    // taken off the distance read, since the standstill (4.75 m + own half) was set for a sedan ahead.
+    const consider = (
+      p: Vector3,
+      width = 2.2,
+      fleeing?: (along: Vector3) => boolean,
+      rearBeyond = 0,
+    ): number | null => {
       const dx = p.x - pos.x;
       const dz = p.z - pos.z;
       const ahead = dx * dir.x + dz * dir.z;
@@ -1268,10 +1275,16 @@ export class TrafficAI {
         Math.abs(p.y - y) < 3.5 + 0.15 * on.at &&
         !fleeing?.(on.dir);
       if (isOnLine && on) taken = taken === null ? on.at - selfAt : Math.min(taken, on.at - selfAt);
-      if (taken !== null) gap = Math.min(gap, taken);
+      if (taken !== null) gap = Math.min(gap, taken - rearBeyond);
       return taken;
     };
-    for (const o of this.cars) if (o !== c) consider(o.object.position);
+    // Each car by where its rear is: behind a bus (5.25 m half) the sedan's 7 m to the centre left the
+    // sedan's front 0.5 m into the bus's rear, behind a 10t truck 1.2 m. Why not a standstill from
+    // the two halves: the look returns one gap, the nearest of all it takes in, and the nearest by its
+    // rear need not be the nearest by its centre. Why not also where the band and the line take it
+    // in: they still look for its centre (a long vehicle just past a bend is taken in up to its half
+    // late), as before.
+    for (const o of this.cars) if (o !== c) consider(o.object.position, 2.2, undefined, o.half - 2.25);
     // Kerbside parked cars only block when they actually sit in this lane.
     for (const p of this.parked) consider(p.object.position, 0.9);
     for (const p of this.extraObstacles) consider(p);
