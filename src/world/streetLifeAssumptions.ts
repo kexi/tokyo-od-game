@@ -4,7 +4,7 @@ import type { Assumption } from "../expressway/assumptions";
  * Values the street life (people pushing strollers now; pavement cyclists and cyclists on the
  * carriageway later) needs that no statute or count fixes, kept apart from src/law in the form of
  * src/expressway/assumptions.ts: every entry says `verified: false` and why it is what it is
- * (tests/strollers.test.ts and tests/bicycleVolume.test.ts check). When a real figure is found, change the value, cite it, and say so
+ * (tests/strollers.test.ts, tests/bicycleVolume.test.ts and tests/bicycleModel.test.ts check). When a real figure is found, change the value, cite it, and say so
  * in knowledge/bicycles-and-strollers.md (the bicycles' counts: knowledge/bicycle-volume.md). The design is .qa/realism-design/bicycles-strollers.md §3.9,
  * §3.10 and §4.
  */
@@ -185,6 +185,62 @@ export const BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> 
   PAVEMENT_BICYCLES_PER_CROWD_SCALE,
 };
 
+/** How far the bike leans left (rad) while its rider has the left foot on the ground. */
+export const BICYCLE_FOOT_DOWN_LEAN: Assumption<number> = {
+  value: 0.06,
+  verified: false,
+  reason: "仮定。設計書 §3.4 の値（止まって足を着いた自転車が少し傾く見た目）。傾きを測ったデータは無い",
+};
+
+/** How far the rider slides forward off the saddle to put a foot down (m). */
+export const BICYCLE_FOOT_DOWN_SLIDE: Assumption<number> = {
+  value: 0.12,
+  verified: false,
+  reason:
+    "仮定。サドルに座ったままでは左の足裏が路面から 3〜6 cm 浮き（bicycle.py のサドルは下死点で膝が曲がる高さ）、届かせるには車体を 20〜35° 傾ける必要がある。サドルの前へ降りて立つ姿にした量で、測っていない",
+};
+
+/** How far ahead of the hip the left sole lands with the foot down (m). */
+export const BICYCLE_FOOT_DOWN_AHEAD: Assumption<number> = {
+  value: 0.05,
+  verified: false,
+  reason:
+    "仮定。脚をほぼ真下に下ろす姿。多視点レビュー（street-life.json の city-foot-down）で見た目を詰める値",
+};
+
+/** Share of the leg's full reach the rider stands on with the foot down. */
+export const BICYCLE_FOOT_DOWN_REACH: Assumption<number> = {
+  value: 0.99,
+  verified: false,
+  reason:
+    "仮定。膝を伸ばし切らず少しだけ曲げる。人がどこまで下がるか（ママチャリ 4 cm・クロスバイク 7 cm）はこの値で決まる",
+};
+
+/** Seconds the rider takes to lower the left foot to the ground (and to lift it riding off). */
+export const BICYCLE_FOOT_DOWN_S: Assumption<number> = {
+  value: 0.4,
+  verified: false,
+  reason: "仮定。足を下ろす動きが 1 フレームで跳ばない程度の長さ。測っていない",
+};
+
+/** How fast the stopping rider turns the crank level before putting a foot down (rad/s). */
+export const BICYCLE_CRANK_PARK_RATE: Assumption<number> = {
+  value: 3,
+  verified: false,
+  reason:
+    "仮定。クランクを水平にしてから足を着く（縦のままだと左ペダルが下ろした左脚の線に重なる）。最も遠い 90° でも約 0.5 s で水平になる速さ。逆回しの速さは測っていない",
+};
+
+/** The bicycle model's pose numbers (PR M1, design §3.4; tests/bicycleModel.test.ts checks). */
+export const BICYCLE_MODEL_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
+  BICYCLE_FOOT_DOWN_LEAN,
+  BICYCLE_FOOT_DOWN_SLIDE,
+  BICYCLE_FOOT_DOWN_AHEAD,
+  BICYCLE_FOOT_DOWN_REACH,
+  BICYCLE_FOOT_DOWN_S,
+  BICYCLE_CRANK_PARK_RATE,
+};
+
 /**
  * Every street-life assumption by group, for the test that they all say they are unverified. Each PR of
  * the design adds its own group here (the cyclists' counts, the pavement cyclists, ...) and leaves the
@@ -195,4 +251,5 @@ export const STREET_LIFE_ASSUMPTIONS: Readonly<
 > = {
   strollers: STROLLER_ASSUMPTIONS,
   bicycles: BICYCLE_ASSUMPTIONS,
+  bicycleModel: BICYCLE_MODEL_ASSUMPTIONS,
 };

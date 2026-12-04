@@ -1,12 +1,14 @@
 ---
 type: Reference
 title: Blender CLI での路上キャラクター（警察官・ベビーカー・自転車）
-description: 歩行者と同じ骨格で動く制服警察官、ベビーカー、自転車（ママチャリとクロスバイク）を bpy で作った手順。服制・手信号・自転車の法令の読み方、押す人と乗る人の姿勢の求め方、glb を軽くする工夫と、Blender CLI で踏んだ落とし穴をまとめる。
-tags: [rendering, traffic-law, licensing]
+description: 歩行者と同じ骨格で動く制服警察官、ベビーカー、自転車（ママチャリとクロスバイク）を bpy で作った手順。服制・手信号・自転車の法令の読み方、押す人と乗る人の姿勢の求め方、glb を軽くする工夫と、Blender CLI で踏んだ落とし穴をまとめる。自転車をゲームで組む形（bicycleModel.ts の複製・乗る人・漕ぐ・足を着いて止まる）、glb のノードとの突き合わせ、デバッグのフックと視点表（PR M1）も書く。
+tags: [rendering, traffic-law, licensing, testing]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-04T13:45:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-04T16:01:00Z }
 verified:
+  - { by: process:vitest, at: 2026-12-04T16:00:00Z }
   - { by: claude-opus-5-5/1m, at: 2026-10-04T13:40:00Z }
 sources:
   - id: fukusei
@@ -40,6 +42,10 @@ sources:
     resource: scripts/blender/{police,stroller,bicycle}.py を M2 Max で実行し、出力 glb のバイト数・三角形数・glTF JSON（ノード・材質・extras）を照合。プレビュー（Cycles CPU 32 サンプル）を目視で確認
     title: 生成と出力の実測
     author: claude-opus-5-5/1m
+  - id: bicycle-game
+    resource: tests/bicycleModel.test.ts（20 件。bicycle.glb と human.glb の JSON チャンクからノードの位置・回転・extras を組み、姿勢を突き合わせる）と、開発サーバーでのヘッドレスの確認（高円寺南二丁目で 2 台置いてログと画面を見た、視点表 scripts/qa/views/street-life.json の 9 コマ、2026-12-05）
+    title: 自転車をゲームで組んだときのテストと撮影（PR M1）
+    author: claude-opus-5-5
 ---
 
 # 構成
@@ -124,6 +130,35 @@ sources:
 - 両立スタンド: `rotation.x = 1.62` が畳んだ状態、0 が下ろした状態。下ろすと後輪が 0.053m 浮くので、前輪の接地点まわりに車体を 0.048 rad 傾ける。
 - 乗る人: 人の原点を `rootOffset` に置き、`body.rotation.x = bodyLean`（ママチャリ 0.17、クロスバイク 0.45）とする。腕は左右同じ角度で、脚は extras の 24 点の表を補間するか、矢状面の 2 リンク IK をその場で解く。膝が常に曲がる範囲（ママチャリで 38〜112°）にサドルを置いた。身長倍率は 1 が前提。
 
+## ゲームでの使い方（2026-12-05、PR M1）
+
+`src/world/bicycleModel.ts` が起動時に bicycle.glb を読む（main.ts の読み込みの並びに 1 行）。道にはまだ出さない。置けるのは開発ビルドのデバッグのフックだけ（下の「デバッグのフック」）。道を走らせるのは設計の PR B1。[^bicycle-game]
+
+- 読み込み: `CityBike`・`SportBike` のノードの `userData.bicycle` を zod で読む（`parseBicycleSpec`）。読めない・変種が無いときは `bicycle_model_failed` を warn して、自転車なしで続ける（`hasBicycleModel` が偽）。テストは `registerBicycleModels(scene)` に JSON から組んだ場面を渡す（officer.ts と同じ形）。
+- 1 台の形（`createBicycle(variant, color?)`）: `object`（持ち主が動かし向ける。TrafficAI は毎フレーム rotation を書く）→ `tilt`（足を着くときの傾き）→ 変種のノードの木の複製と乗る人。形状と材質はテンプレートと共有し、フレームの色（`CityPaint`・`SportPaint`）は色ごとに 1 つの複製、灯火の材質（HeadLamp・Reflector・PedalReflector）は 1 台ごとに持つ（`setBicycleLamps` で夜だけ光らせる。glb の HeadLamp は emissive が 1 のまま書き出されているので、作った時点で 0 にする）。
+- 乗る人（`mountRider(bike, human)`）: `createHuman(colors, 1)` の人を `tilt` の子にして、根を `rootOffset`、`body.rotation.x = bodyLean`、腕を extras の角度にする。身長倍率は 1 でないと手足が届かない。傘は出さない（東京都道路交通規則 第8条第3号）。
+- 動かす（`rideBicycle(bike, { distanceM, dtS, steer, isPedalling, isFootDown })`、毎フレーム）: 車輪 `rotation.x += 距離 / 半径`、漕いでいる間だけクランク += 車輪の角度 ÷ ギア比、ペダル `−crank`、ハンドル `Steer.rotation.y`。脚は 24 点の表を線形に補間する（端は 23 → 0 でつながる）。
+- 腕はハンドルに付いて行く: 握りを Steer のノードと一緒に操舵軸まわりに回した点（`steeredGrip`）へ、腕ごとに解く（`solveArm`）。肘は上腕の面の中で曲げ（rotation.x）、上腕はその面を横へ倒し（rotation.z）前へ振る（rotation.x）。three の Euler XYZ では手は Rx(pitch)·Rz(roll)·q にあり、roll が手の x を決める。最初は面を立てたまま解いていて、10° で 4.5 cm、TrafficAI の上限 0.45 rad で 11.5 cm 握りから外れていた（Fable のレビュー）。今は 0.17 rad まで 2 mm 以内、0.45 rad ではクロスバイクの遠い側の握りが真っ直ぐな腕の届く距離を最大 1 cm 越えるので、そこだけ手が届き切らない（肩を回す動きは作っていない）。
+- 足を着いて止まる（`isFootDown`）: まずクランクを近い方の水平（0 か π）へ 3 rad/s で回し、水平になってから左足を 0.4 s で下ろす（`footDownShare` 0 → 1 で、乗った姿と足を着いた姿を混ぜる。走り出すときは同じ時間で戻す）。止まった姿を即座に作るのは `holdFootDown`。クランクが縦（ママチャリで 75〜105° と 265〜295°）のまま足を下ろすと、左ペダル（x 0.09〜0.16）と下ろした左の脛（x 0.04〜0.15）が横から見て 5 cm 以内に重なり、脚がペダルを貫いていた（Fable のレビュー。テストはクランク 24 点で脚とペダルの軸が 8 cm 以上離れることと、水平にしないと 5 cm 未満になることを見る）。サドルに座ったままでは、左の足裏が路面から 3〜6 cm 浮く（サドルは下死点で膝が曲がる高さ）。届かせるには車体を 20〜35° 傾ける必要があり、不自然なので、人をサドルの前へ 0.12 m 滑らせ、脚が届く高さまで下げ（ママチャリ 4 cm・クロスバイク 7 cm）、車体を 0.06 rad 左へ傾ける。手足は bicycle.py と同じ 2 リンクの IK（`solveLimb`）で、左足を路面、右足を右ペダル、両手を握りへ。傾き 0.06 rad・滑らせる量・左足の位置（腰の 5 cm 前、脚の長さの 99 %）は仮定で、`src/world/streetLifeAssumptions.ts` の `BICYCLE_MODEL_ASSUMPTIONS`（`verified: false` と理由）に置いた。
+- 当たりの箱 `BICYCLE_BOX` は 1.85 × 0.6 × 1.85 m。設計書の高さ 1.65 m は乗る人の頭より低い。human.glb の頭と髪の POSITION の min/max（体の座標で y 最大 1.795 m）の角を乗車姿勢の前傾で回すと、上端はママチャリで 1.85 m 以内（箱の角なので上限側の見積もり）。この計算はテストが glb から毎回する。
+
+テストで突き合わせたこと（`tests/bicycleModel.test.ts`）[^bicycle-game]:
+
+- 足: 24 点の全部で、左右の足裏（脛の先 (−0.44, +0.043)）が自分の側のペダルのノード ＋ 踏み面 0.014 m に 2 mm 以内（側面図の y・z。腰は x ±0.095、ペダルは ±0.08 で、横は作りの差）。点の間（補間）は 1.5 cm 以内。PedalR が −X（右）で、クランク 0 で前。
+- 手と腰: 手の中心が extras の `grip`、腰の関節が extras の `hip` に 2 mm 以内。**握りとサドルにはノードが無い**（どちらもハンドルとフレームのメッシュの中）ので、glb のノードではなく extras の点と比べた。
+- 車輪: 前後の車輪のノード（前輪は Steer の子）が地面から半径の高さで、軸距だけ離れている。
+- 人の骨格は human.glb のノードの位置で組んだ。ほかのテストの作り物（膝の z を 0 にしている）では足が約 1 cm ずれる。
+- 足を着いたとき: 左の足裏が路面から 1 cm 以内、右の足裏が右ペダルの踏み面に 3 cm 以内、左手が握りに 2 mm 以内。止まる途中は 1 フレームでクランクが 0.05 rad（3 rad/s）、足裏が 3 cm を超えて動かない。
+- 大きさ: 各部品の POSITION の min/max を自分のノードの変換で運んだ箱（角を運ぶので大きめに出る。車輪だけは円盤として中心 ± 半径）が、2 台とも普通自転車の 1.9 × 0.6 m に収まる（ママチャリ 1.886 × 0.556、クロスバイク 1.718 × 0.580）。
+- テストが効くことは、左右の脚を入れ替える・足を着く地面の高さを変える改変で 3 件が落ちることで確かめた。
+
+### デバッグのフック
+
+開発ビルドの `window.__game.debug.targets.find({ bicycle: { at: [lat, lon], variant, headingDeg, crankDeg, steerDeg, footDown, lamps, paint, id } }, start)` が、その点の路面（`groundY`）に乗る人ごと 1 台置き、多視点レビューの対象として返す（向きは自転車の前）。同じ `id` をもう一度置くと、足さずに動かして姿勢を変える（撮影の道具は 1 コマに 2 回以上 find を呼ぶ）。足を着かせるとクランクは水平に直す（`holdFootDown`）。路面がまだ読めずに置けなかったときは、作った自転車を片付ける（原点に残さない）。点は緯度経度で持ち、カメラを置いている間は毎フレーム置き直す（浮動原点の付け替えで動かない）。`targets.bicycles()` が一覧、`targets.clearBicycles()` が全部を片付ける。ログは `debug_bicycle_placed`。
+
+- 設計書は `__game.debug.streetLife.place(kind, …)` としていたが、`targets` に足した。main.ts の変更を読み込みの 1 行に留めるため（`targets` は main.ts がもう出している）と、視点表の対象として撮影の道具（views.ts）を変えずに使えるため。歩道の自転車・ベビーカーを置く口が要るなら、同じ `find` の対象の種類として足す。
+- 視点表 `scripts/qa/views/street-life.json`: 高円寺南二丁目の一方通行の道（35.699391, 139.651196、北北東向き）に置き、ママチャリの漕ぐ 4 位相・3/4 前・足を着いた姿（クランク 30° と 90° を頼み、どちらも水平に直して置く）・クロスバイク・夜の前後の 10 コマ。2026-12-05 に `just shoot-views street-life` で全コマ撮れた（失敗 0）。指摘の周（road-qa の収束）はまだ回していない。
+
 # 落とし穴
 
 1. **human.py の胴の UV は、右脇の 1 列で画像を丸ごと逆向きに貼っている**。`torso_uv` が θ = 1.5π の頂点を常に u = 1.0 にするので、その次の面は u が 1.0 から 0.0625 へ戻る。取り込んだ human.glb で、u の幅が 0.5 を超える Shirt の三角形が 12 枚あった（police.glb では 0 枚）。police.py のロフトは、継ぎ目から面ごとに u を展開して避けた。human.py は担当外なので直していない。
@@ -157,3 +192,5 @@ sources:
 [^photos]: 形の参考にした写真
 
 [^build-run]: 生成と出力の実測
+
+[^bicycle-game]: 自転車をゲームで組んだときのテストと撮影（PR M1）

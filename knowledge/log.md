@@ -1,5 +1,13 @@
 # Directory Update Log
 
+## 2026-12-05
+
+- **Update**: [Blender CLI での路上キャラクター](street-characters-blender.md) に「ゲームでの使い方（PR M1）」を追加。`src/world/bicycleModel.ts`（bicycle.glb の読み込み、変種の複製、乗る人の姿勢、車輪・クランク・ペダル・ハンドル、足を着いて止まる姿を IK で解く）、`tests/bicycleModel.test.ts` で足裏をペダルのノード・手と腰を extras の握りと腰に突き合わせたこと（握りとサドルにはノードが無い）、human.glb のノードで骨格を組む理由（膝の z 0.012）、デバッグのフック（設計の `debug.streetLife.place` ではなく `targets.find({ bicycle })` にした理由）と視点表 street-life.json の 9 コマ、当たりの箱の高さを human.glb の頭と髪の範囲から 1.85 m にしたこと、足を着く姿の仮定を `streetLifeAssumptions.ts` の `BICYCLE_MODEL_ASSUMPTIONS` に置いたこと。[ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) に M1 の節を追加。
+- **Update**: [車と人の質量・乗員・質量で決まる衝突](vehicle-mass-and-collisions.md) の自転車の行を、ブリヂストンサイクルの仕様表（アルミーユ 16.1〜17.4 kg、2026-12-05 取得）で出典つきにし、制動を 4 → 3.4 m/s²（JIS D 9301、二次資料）に直した。設計書の 16.1〜22.9 kg の上の端は確かめていないと明記。
+- **Update**: [アセット台帳](asset-manifest.md) に `bicycle`・`bicycle-textures` が使われるようになったことを追記。
+- **Update**: [多視点レビュー](review-loop.md) の対象の種類に `{ bicycle }` を追加。
+- **Update**: Fable のレビューで [Blender CLI での路上キャラクター](street-characters-blender.md)・[ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) を訂正。足を着くとき左脚が左ペダルを貫いていた（クランク 75〜105°・265〜295°）のを、クランクを水平にしてから 0.4 s で足を下ろすようにしたこと、腕がハンドルに付いて行かなかった（0.45 rad で 11.5 cm）のを上腕を横へ倒す解き方で直したこと、ベビーカーの「まだのこと」の古い記述、bicycles-and-strollers.md の generated・verified の時刻（コミットより後になっていたのでコミット時刻の手前に）。
+
 ## 2026-12-04
 
 - **Update**: [自動運転の復帰と他の交通](autopilot-recovery.md) を 3 回目のレビューで訂正。止まっている自転車を行き過ぎて止まると、後ろになった自転車に付き続けて動かなかった（横断歩道の上で 120 秒）ので、鼻先が前端を越えたら下がるのをやめるようにした。L1（直前に自転車が寄って詰まった通過は数えない、6 m・2 m の場合）と B1（右へ出る前の後方確認、第26条の2第2項を e-Gov で確かめた。横断歩道の手前で止まっている自転車は譲るものだけではない）への申し送りを足した。 [ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) の「自動運転・ロボタクシー」に A1 の参照を足した。

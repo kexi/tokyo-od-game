@@ -98,6 +98,7 @@ import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game
 import { rapierClearance } from "./game/autoRecovery";
 import { halfLengthOf, type DriveSource } from "./game/autoTraffic";
 import { loadSignalModels } from "./world/signalModels";
+import { loadBicycleModels } from "./world/bicycleModel";
 import { SidewalkNetwork } from "./world/sidewalks";
 import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
 import { initStartPicker, readStart } from "./game/startPoint";
@@ -531,6 +532,7 @@ async function main(): Promise<void> {
     ),
     loadCarModels(),
     loadVehicleModels(),
+    loadBicycleModels(),
     cockpit.load(),
     mirrorCharms.load(),
     loadSignModels(),

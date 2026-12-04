@@ -6,7 +6,9 @@ tags: [physics, traffic-law, testing]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-12-04T00:03:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-04T16:01:00Z }
 verified:
+  - { by: process:vitest, at: 2026-12-04T16:00:00Z }
   - { by: process:vitest, at: 2026-12-04T00:03:00Z }
   - { by: process:vitest, at: 2026-11-11T07:40:00Z }
   - { by: process:vitest, at: 2026-10-05T05:05:00Z }
@@ -64,6 +66,14 @@ sources:
   - id: tests
     resource: tests/vehicleMass.test.ts（7 件）・tests/massContacts.test.ts（6 件）。既存の tests/autoRecovery.test.ts・autoDriver.test.ts・pursuitDirector.test.ts も新しい物理で通る
     title: 単体テスト（ヘッドレスの物理シミュレーション）
+  - id: bscycle-alumiu
+    resource: https://www.bscycle.co.jp/items/bicycle/alumiu/
+    title: ブリヂストンサイクル「アルミーユ」の仕様表（26×1-3/8WO の 5 機種 16.1〜17.4 kg、2026-12-05 取得）
+    author: ブリヂストンサイクル
+  - id: bicycle-tests
+    resource: tests/bicycleModel.test.ts の「the bicycle's mass」（laden("bicycle") = 20 ＋ 60.5 kg、制動 3.4 m/s²）
+    title: 自転車の質量のテスト（PR M1）
+    author: claude-opus-5-5
   - id: rear-gap-tests
     resource: tests/trafficRearGap.test.ts（3 件。止まっている各車種の後ろに時速 30 km で来たセダンが止まった時の、相手の後端と自分の前端の間。後ろはモデルの無い車（セダンの半長 2.25 m）、前は速さ 0 で加速 0。直す前に書いて、8t 0.35 m・バス −0.50 m・10t −1.24 m・adopt したバス −0.50 m・二輪 3.70 m で落ちることを確かめた）
     title: 大型車の後ろの車間のテスト
@@ -104,11 +114,12 @@ sources:
 | `motorbike`           | 250 cc バイク                | 183 ＋ ライダー                | 18                  | スズキ GSR250[^suzuki-gsr250]                                             |
 | `kei`                 | 軽（まだ出てこない）         | 970                            | 43                  | N-BOX 3 代目 910–1,030 kg の中央[^wp-nbox]                                |
 | `minivan`             | ミニバン（まだ出てこない）   | 1,650                          | 100                 | ノア 4 代目 1,600–1,710 kg の中央、出力は 3 代目ハイブリッド[^wp-noah]    |
-| `bicycle`             | 自転車（まだ出てこない）     | 20（仮定）                     | —                   | 一次資料を確かめていない                                                  |
+| `bicycle`             | 自転車（道にはまだ出ない）   | 20 ＋ 乗る人                   | 0.15（仮定）        | シティサイクル 16.1–17.4 kg[^bscycle-alumiu] ほか（下記）                 |
 
 - **ハイブリッドの出力**: トヨタの諸元表はエンジンとモーターを別々に載せ、システム最高出力が無い。同じ 2ZR-FXE の THS II（ノア 3 代目: 73 ＋ 60 kW → システム 100 kW）[^wp-noah] の比 0.75 を和に掛けた: カローラ (72 ＋ 70) × 0.75 ≈ 107 kW、JPN TAXI (54 ＋ 45) × 0.75 ≈ 74 kW。推定であって公表値ではない。
 - **積荷と客**: 流れる交通は車ごとの番号（serial）から決める（`laden`）。同じ車はずっと同じ重さ。バスは 10.1〜12.2 t、10t 車は 11.4〜24.9 t。
-- 流れるバイクは 183 ＋ 60.5 kg、軽とミニバンと自転車は表にだけある（モデルが無い）。救急車は経路に沿って動く絵で、物理の体を持たない。
+- 流れるバイクは 183 ＋ 60.5 kg、軽とミニバンは表にだけある（モデルが無い）。救急車は経路に沿って動く絵で、物理の体を持たない。
+- **自転車**（2026-12-05、PR M1）: 20 kg ＋ 乗る人 `ADULT_KG`（60.5 kg）＝ 80.5 kg（`laden("bicycle", n)`、流れるバイクと同じ扱いで、乗る人ごとの体重にはしない）。[^bicycle-tests] 確かめた一次資料はブリヂストンサイクルのアルミーユ（26 インチの 5 機種で 16.1〜17.4 kg）[^bscycle-alumiu]だけ。設計書の調査（ブリヂストンサイクルの 26〜27 インチ 16.1〜22.9 kg）の上の端はこの PR では開いて確かめていない。**20 kg は確かめた範囲（16.1〜17.4 kg）の外の仮定**: 町の多くは鉄のフレームにかご・スタンド・ダイナモの付いたママチャリで、アルミのアルミーユより重いと見て、設計書の範囲の中ほどを取った。制動は 4 → 3.4 m/s²（JIS D 9301 の乾燥 25 km/h から 7 m。改正案の新旧対照表という二次資料で、原本は未確認。法令の下限は施行規則第9条の3第2号の 10 km/h から 3 m、約 1.3 m/s²）。出力 0.15 kW・発進 0.15 g・CdA 0.5 は仮定のまま。`massOf()` が出力から決める加速は自転車には使わず、操縦役が自分の加減速（0.8・2.0 m/s²、設計書 §3.4）を渡す予定（PR T1）。モデルは src/world/bicycleModel.ts（[Blender CLI での路上キャラクター](street-characters-blender.md)「ゲームでの使い方」）、当たり判定の箱は 1.85 × 0.6 × 1.85 m（`BICYCLE_BOX`、高さは乗る人の髪まで）。物理の体を持つのは道に出す PR B1 から。
 
 ## 人
 
@@ -253,7 +264,7 @@ Rapier の車両コントローラーを測ると、`setWheelEngineForce` は車
 
 - ゲームの画面では確かめていない（ブラウザを使わない指示のため）。
 - 流れる車の乗員のケガ（他の車に当てたときの人身事故）は扱っていない。救急の流れ（emergency.ts）は歩行者の被害者を前提にしている。相手の Δv と質量はログに残る。
-- 救急車は物理の体を持たない。軽・ミニバン・自転車はモデルが無く、表にあるだけ。
+- 救急車は物理の体を持たない。軽・ミニバンはモデルが無く、表にあるだけ。自転車はモデルがあるが道にはまだ出ず、物理の体も無い（PR B1 から）。
 - 押された交通・路上駐車は建物を通り抜けうる（運動学どうし・固定とは接触しない）。滑りは軽で 2 m 前後なので見送った。
 - はねた人が滑っても、救急の現場の位置（`incident.at`）は当たった所のまま。
 - 反発係数・ブレーキの減速度・発進のグリップ・CdA・装備の重さは仮定。
@@ -287,3 +298,7 @@ Rapier の車両コントローラーを測ると、`setWheelEngineForce` は車
 [^rapier-probe]: Rapier の車両コントローラーと質量特性の実測
 
 [^rear-gap-tests]: 大型車の後ろの車間のテスト
+
+[^bscycle-alumiu]: ブリヂストンサイクル「アルミーユ」の仕様表
+
+[^bicycle-tests]: 自転車の質量のテスト（PR M1）

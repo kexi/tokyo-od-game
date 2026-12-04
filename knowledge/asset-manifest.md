@@ -121,6 +121,8 @@ sources:
   - `roadSurface.ts` が読むのは `asphalt_albedo.jpg`・`asphalt_normal.jpg`・`asphalt_roughness.png` だけ。
   - それでもアセット管理画面の glob には入るので、本番ビルドにも出力される。
 
+2026-12-05 追記: `bicycle` と `bicycle-textures` は PR M1 で使われるようになった（`src/world/bicycleModel.ts` が起動時に読む。テクスチャは glb に埋め込むだけなので `used_by` は空のまま、`status` を外した）。道にはまだ出さず、置けるのは開発ビルドのデバッグのフックだけ（[Blender CLI での路上キャラクター](street-characters-blender.md)「ゲームでの使い方」）。
+
 ## 記録が無いもの
 
 - **アスファルトのテクスチャの作成者**（作成時 `made_by: unknown`）。knowledge にも README にも記録が無い。

@@ -6,7 +6,7 @@ tags: [testing, rendering, assets]
 status: draft
 stale_after: 2027-05-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-11-10T14:10:00Z }
-updated: { by: claude-opus-5-5, at: 2026-11-10T14:45:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-04T16:01:00Z }
 verified:
   - { by: claude-opus-5-5, at: 2026-11-10T14:00:00Z }
   - { by: claude-opus-5-5, at: 2026-11-10T14:35:00Z }
@@ -74,7 +74,7 @@ sources:
 | `overhead`（俯瞰）         | 対象の `altitudeM` 上から俯角 `pitchDeg`（90 で真下、北が画面の上）    | `angleDeg`・`bearingDeg`                                                                    |
 | `free`（自由カメラ）       | `eye` と `lookAt` を緯度・経度・高さで直に                             | 高さの基準 `ref`: `ground`・`tp`（T.P.）・`ellipsoid`                                       |
 
-- 対象（`target`）: `{ landmark, heightShare }`、`{ sign: 番号 | "*", note, near, index }`、`{ signal: { near, arrow, index } }`、`{ expressway: チャンク id, share }`、`{ point }`。床版を対象にした運転席・後方追従は、目を中心線に沿って戻した床版の上に置く（勾配で浮かない）。
+- 対象（`target`）: `{ landmark, heightShare }`、`{ sign: 番号 | "*", note, near, index }`、`{ signal: { near, arrow, index } }`、`{ expressway: チャンク id, share }`、`{ point }`、`{ bicycle: { at, variant, headingDeg, crankDeg, steerDeg, footDown, lamps, id } }`（2026-12-05、PR M1。その場に乗る人ごと 1 台置いて狙う。同じ id は動かして姿勢を変える。src/debug/bicycleHook.ts、視点表 street-life.json）。床版を対象にした運転席・後方追従は、目を中心線に沿って戻した床版の上に置く（勾配で浮かない）。
 - 視点の id は表全体で一意（指摘がコマを名前で指すため）。コマの名前は `<session>--<view>`、look があれば `<session>.<look>--<view>`。
 - look: `defaults.moment`（必須。ISO 8601 の日時で太陽と空を固定 = 季節と時刻）・`time`・`weather`・`seed`。`looks: [{id, time, weather, moment, seed}]` を `defaults` か session に書くと行列になる。`moment` は太陽・空・雨だけを固定し、ゲームの時計（時間帯の規制、ランドマークのライトアップの予定表）は `time` から進む。
 - 前照灯: `state.headlamps: { beam: "low" | "high", distanceM?, angleDeg?, lateralM?, turnDeg }` で自車を対象の前に置いて灯を点ける（車体は隠し、SpotLight は残す）。何も書かなければ目の下、書けばそこ（目から離せば観測角が大きい）。`turnDeg` で車を振って板を配光の外に出す。かんたん操作は毎フレーム灯を戻すので、その間は assist を real にする。開始から 15 s は車が道路へ移されるので、前照灯の視点がある読み込みは 16 s 待ってから置く（G3、[道路標識](sign-system.md)）。各コマの JSON の `scene.retroAtTarget` が対象の板の再帰反射の値。

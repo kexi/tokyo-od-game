@@ -57,7 +57,7 @@ okf_version: "0.2"
 - [ヘッドレス Chrome での検証](headless-browser-testing.md) - CDP 直叩きの手順と、背景タブ・HMR で検証が壊れる罠
 - [多視点レビューの収束ループ](review-loop.md) - 視点表（scripts/qa/views/*.json）からヘッドレス Chrome で撮る views.ts（just shoot-views <名前>）。視点の型（運転席・後方追従・俯瞰・自由カメラ・歩行者目線、対象の向きに対する角度）、look の行列と信号の現示の固定。window.__game.debug.camera / .targets / .signals / .settled（板の向きを描いた物から読んで「カメラが標識を向かない」を解消、読めない原因別の失敗）。各コマの JSON（offCentre は自明、箱の画面の割合）とコンタクトシート。Blender の標識の見本（registry.json の 369 面 × 3 角度）。fail-closed な収束判定（review 行必須、持ち越し、閉じるのは fixed / 理由つき wontfix だけ、完全な周だけ、metric の欠落は範囲外、6 周で差し戻し）
 - [大型車・二輪のモデリング（路線バス・大型トラック・8t トラック・バイク）](large-vehicles-blender.md) - 寸法の根拠、「8t トラック」の意味と免許区分、最大積載量の後面表示、二輪ナンバー、glb のノード・材質の規約
-- [Blender CLI での路上キャラクター（警察官・ベビーカー・自転車）](street-characters-blender.md) - 歩行者と同じ骨格の制服警察官と手信号（施行令第4条）、ベビーカーを押す手の位置、自転車の車輪・クランク・乗車姿勢
+- [Blender CLI での路上キャラクター（警察官・ベビーカー・自転車）](street-characters-blender.md) - 歩行者と同じ骨格の制服警察官と手信号（施行令第4条）、ベビーカーを押す手の位置、自転車の車輪・クランク・乗車姿勢。自転車をゲームで組む bicycleModel.ts（PR M1: 複製・乗る人・漕ぐ・足を着いて止まる、glb のペダルのノードと extras の握り・腰との突き合わせ、デバッグのフック `targets.find({ bicycle })` と視点表 street-life.json）
 - [Blender CLI での車内（運転席）モデリング](cockpit-blender.md) - 車内視点用の cockpit.glb の作り方、ゲームが動かすノードの原点・軸・角度、glTF 読み込みの落とし穴。運転姿勢を SAM・UMTRI の実測・UN R125・AIST 人体寸法で検証し、席・ペダル・ハンドル・視点を訂正した結果（5/50/95 パーセンタイルの隙間と目の位置）
 - [ランドマークのモデリングとライトアップ](landmarks-blender.md) - ランドマークを足す契約（BUILDERS・LANDMARK_MODULES・nodes.near・テストの置き場）と、東京タワー・スカイツリー・東京駅を実寸で作り、夜間照明を Light_<mode>_<part> と遠景 LOD にした手順と、前提（帯・展望台高・ダイヤモンドヴェール・粋/雅）の訂正
 - [東京の主要な建物 4 棟を実寸で作る（都庁第一本庁舎・国会議事堂・東京国際展示場 会議棟・国立競技場）](major-buildings-blender.md) - 公表値・OSM の平面と building:part・PLATEAU LOD2 の断面・写真の計測から寸法を出した表、地盤高、PLATEAU LOD1 の外形から隠す範囲を作り消し残り 0 を数える方法、PLATEAU に議事堂が無いことと `solid`、夜の Light_<mode>_<part>（点灯時刻は仮定）、多視点レビューの周回と落とし穴

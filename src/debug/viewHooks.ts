@@ -1,5 +1,7 @@
 import { Box3, Matrix4, Mesh, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
 import type { DeckSignView } from "../world/expresswaySigns";
+import { BICYCLE_BOX } from "../world/bicycleModel";
+import { createBicycleHook, type BicyclePlacement } from "./bicycleHook";
 import { STATION_STRIDE, type XwChunk, type XwMeta, type XwTile } from "../expressway/format";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
@@ -43,7 +45,7 @@ type LatLon = [number, number];
 
 /** What a view can aim at, in the local frame at the time it is read. */
 export type ViewTarget = {
-  kind: "landmark" | "sign" | "guide" | "signal" | "expressway" | "deckSign" | "point";
+  kind: "landmark" | "sign" | "guide" | "signal" | "expressway" | "deckSign" | "point" | "bicycle";
   id: string;
   name?: string;
   point: Vec3;
@@ -74,7 +76,8 @@ export type TargetQuery =
   | { guide: { kind?: string; near?: LatLon; index?: number } }
   | { expressway: string; share?: number }
   | { deckSign: { id: string; run: string; index?: number } }
-  | { point: { lat: number; lon: number; h: number; ref?: HeightRef } };
+  | { point: { lat: number; lon: number; h: number; ref?: HeightRef } }
+  | { bicycle: Omit<BicyclePlacement, "at"> & { at: LatLon } };
 
 export type FindFailure = {
   ok: false;
@@ -214,6 +217,8 @@ export function createViewHooks(deps: ViewHookDeps) {
   const fromCar = (v: Vec3) => round(vec(v).distanceTo(deps.carPosition()), 1);
 
   let placed: { eye: GeoSpot["eye"]; target: GeoSpot["target"]; fov: number; hide: HideKind[] } | null = null;
+  // Bicycles put down by a view's `{ bicycle }` target (PR M1: nothing rides the streets yet).
+  const bicycles = createBicycleHook({ scene, frame: deps.frame, groundY: deps.groundY });
   /** What this hook hid, to show again when the view changes (the game does not re-show them). */
   let hidden: Object3D[] = [];
   const showHidden = () => {
@@ -232,6 +237,7 @@ export function createViewHooks(deps: ViewHookDeps) {
         o.visible = false;
         hidden.push(o);
       }
+    bicycles.relocate();
     const eye = localOf(placed.eye);
     const target = localOf(placed.target);
     // The DEM under a ground-relative point may not be in yet: keep the last pose until it is.
@@ -747,6 +753,38 @@ export function createViewHooks(deps: ViewHookDeps) {
     };
   };
 
+  /** Places (or moves) a bicycle with its rider and aims at it: its front is the normal. */
+  const bicycle = (q: Extract<TargetQuery, { bicycle: unknown }>["bicycle"]): Found => {
+    const r = bicycles.place({ ...q, at: { lat: q.at[0], lon: q.at[1] } });
+    if (!r.ok) return fail("not-built", r.reason);
+    const { bike, point: foot } = r.placed;
+    const yaw = bike.object.rotation.y;
+    const centre = foot.clone().setY(foot.y + BICYCLE_BOX.height / 2);
+    const half = { x: BICYCLE_BOX.length / 2, y: BICYCLE_BOX.height / 2, z: BICYCLE_BOX.length / 2 };
+    return {
+      ok: true,
+      target: {
+        kind: "bicycle",
+        id: r.placed.id,
+        point: plain(centre),
+        normal: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) },
+        size: BICYCLE_BOX.length,
+        box: boxAround(centre, half),
+        geo: geoOf(centre),
+        distanceM: fromCar(centre),
+        isDrawn: true,
+        facts: {
+          variant: bike.variant,
+          crankDeg: round((bike.pose.crank * 180) / Math.PI, 1),
+          steerDeg: round((bike.pose.steer * 180) / Math.PI, 1),
+          isFootDown: bike.pose.isFootDown,
+          wheelRadiusM: bike.spec.wheelRadius,
+          ratio: bike.spec.ratio,
+        },
+      },
+    };
+  };
+
   /**
    * The target of a view table's spec; `start` (the session's [lat, lon]) is where "near" defaults
    * to. Never throws: a failure says why (a renamed private field is caught here, not in the runner).
@@ -779,6 +817,7 @@ export function createViewHooks(deps: ViewHookDeps) {
       }
       if ("expressway" in spec) return await expressway(spec.expressway, spec.share);
       if ("deckSign" in spec) return await deckSign(spec.deckSign.id, spec.deckSign.run, spec.deckSign.index);
+      if ("bicycle" in spec) return bicycle(spec.bicycle);
       return point(spec.point);
     } catch (error) {
       return fail("renamed", `lookup threw: ${String(error)}`);
@@ -805,6 +844,11 @@ export function createViewHooks(deps: ViewHookDeps) {
     health,
     landmarks: () => deps.landmarks.map((e) => ({ id: e.id, name: e.name, lat: e.lat, lon: e.lon })),
     expresswayChunks,
+    /** The bicycles placed by `{ bicycle }` targets (id, variant, local point). */
+    bicycles: () =>
+      bicycles.list().map((p) => ({ id: p.id, variant: p.bike.variant, point: plain(p.point) })),
+    /** Takes every placed bicycle away. */
+    clearBicycles: () => bicycles.clear(),
     /** Local position of a geodetic point now (null while its ground is not loaded). */
     local: (p: GeoSpot["target"]) => {
       const v = localOf(p);
