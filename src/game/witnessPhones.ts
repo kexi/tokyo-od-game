@@ -131,7 +131,10 @@ export class WitnessPhones {
    * started (or went on) filming — never more than the pedestrians among the post's witnesses.
    */
   react(record: ViolationRecord, post: SocialPost | null, carPos: Vector3): number {
-    const candidates = this.pedestrians.witnessesOf(carPos, FILM_RANGE);
+    // Those already filming film on; someone pushing a stroller has no hand free (canFilm).
+    const candidates = this.pedestrians
+      .witnessesOf(carPos, FILM_RANGE)
+      .filter((p) => p.state === "film" || this.pedestrians.canFilm(p));
     const plan = planFilming(candidates, severityOf(record), post !== null, () => this.rand());
     if (plan.length === 0) return 0;
     this.clip = { record, post, time: 0 };

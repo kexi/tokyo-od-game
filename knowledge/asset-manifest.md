@@ -110,6 +110,8 @@ sources:
 - `stroller`、`bicycle`、`stroller-textures`、`bicycle-textures`、`asphalt-texture-extras`
 - `sign-registry`（G1b で図柄の生成が読むまで、[sign-system.md](sign-system.md)）
 
+2026-12-04 追記: `stroller` と `stroller-textures` は PR S1 で使われるようになった（`src/world/strollerModel.ts` が読む。テクスチャは glb に埋め込むだけなので `used_by` は空のまま、`status` を外した。[ふだんの道の自転車とベビーカー](bicycles-and-strollers.md)）。`bicycle`・`bicycle-textures` は M1 まで未使用。
+
 下の警察官の 2 体と制服のテクスチャは、台帳では未使用でなくなっている。
 
 - モデル: `police.glb`（制服警察官）、`stroller.glb`、`bicycle.glb`、`police_rider.glb`（白バイ隊員の立ち姿）。

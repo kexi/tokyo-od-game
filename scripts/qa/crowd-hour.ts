@@ -2,7 +2,8 @@
 // (knowledge/crowd-by-hour.md): opens the game at a start point and a ?time= preset, starts it, and every
 // 3 s reads the crowd's target (Pedestrians.crowd), the people walking now (Pedestrians.list) and what
 // the target comes from (window.__game.getCrowd: the town, its two densities, crowdScale, the rain; dev
-// build only), one crowd_hour_sampled line each. With --jump <hour> it then sets the clock to that hour
+// build only) and the people pushing a stroller with the share they were drawn at (strollerShare.ts),
+// one crowd_hour_sampled line each. With --jump <hour> it then sets the clock to that hour
 // of the next day (Environment.startNextDay) and samples as long again. The player's car stands still,
 // so the people walking catch up with a lower target only as Pedestrians.trimToCrowd takes them off.
 //
@@ -25,6 +26,13 @@ type Sample = {
   dayDensity: number | null;
   crowdScale: number;
   raining: boolean;
+  /** People pushing a stroller now, those of them off the streets, everyone off the streets. */
+  strollers: number;
+  strollersOffStreet: number;
+  offStreet: number;
+  /** Pedestrians.strollerShare for a pavement walk and off the streets (null: none set). */
+  strollerShare: number | null;
+  strollerShareOffStreet: number | null;
 };
 
 const flag = (name: string) => {
@@ -43,15 +51,26 @@ const url = new URL(base);
 for (const [key, value] of Object.entries({ seed: "1", time, weather, start }))
   url.searchParams.set(key, value);
 
-/** Page-side: the crowd as it stands. */
+/**
+ * Page-side: the crowd as it stands, and the strollers in it (knowledge/bicycles-and-strollers.md).
+ * Off the streets is walk === null once a network is there (Pedestrians.fill's test for the park share).
+ */
 const READ = `(() => {
   const G = window.__game;
+  const P = G.pedestrians;
   const jst = new Date(G.env.now().getTime() + 9 * 3600e3);
+  const off = P.list.filter((p) => p.walk === null);
+  const share = (offStreet) => (P.strollerShare ? P.strollerShare(offStreet) : null);
   return {
     clock: jst.toISOString().slice(11, 16),
-    target: G.pedestrians.crowd,
-    people: G.pedestrians.list.length,
+    target: P.crowd,
+    people: P.list.length,
     ...G.getCrowd(),
+    strollers: P.strollers(),
+    strollersOffStreet: off.filter((p) => p.stroller).length,
+    offStreet: off.length,
+    strollerShare: share(false),
+    strollerShareOffStreet: share(true),
   };
 })()`;
 

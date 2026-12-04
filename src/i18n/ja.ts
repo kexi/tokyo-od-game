@@ -1371,6 +1371,7 @@ export const ja = {
   "talk.role.highSchool": "高校生",
   "talk.role.commuter": "仕事帰りの人",
   "talk.role.visitor": "旅行で来た外国出身の人",
+  "talk.role.stroller": "ベビーカーで子どもと散歩中の人",
   "talk.quick.spots": "このあたりのおすすめは？",
   "talk.quick.ward": "ここは何区ですか？",
   "talk.quick.weather": "今日の天気は？",
