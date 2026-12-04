@@ -1380,6 +1380,32 @@ export const LOG_EVENTS = {
     minVolumeMixed12h: z.number(),
   }),
   /**
+   * scripts/bicycle-volume.ts wrote the bicycle table from 警視庁「交通量統計表」(令和6年調査,
+   * knowledge/bicycle-volume.md): the intersections and their police stations, those whose bicycles'
+   * 全方向計 is not the inflows' sum (地点番号; the inflows are summed all the same), those where a cars'
+   * 流入計 was missing or not its outflow rows' sum (地点番号; the outflows are summed), the road sections, the
+   * 12-hour inflow totals (四輪, 二輪, roadway and pavement bicycles), roadway bicycles over four-wheeled
+   * (%), the roadway share of the bicycles (%), the sections' roadway bicycles over four-wheeled (%), and the
+   * intersections with a 自転車道 count and its 12-hour bicycles (kept apart from roadway and pavement).
+   */
+  bicycle_volume_written: info({
+    file: z.string(),
+    intersections: count,
+    stations: count,
+    wholeDisagrees: z.array(z.string()),
+    carInflowDisagrees: z.array(z.string()),
+    sections: count,
+    fourWheel12h: count,
+    motorbike12h: count,
+    roadwayBicycle12h: count,
+    pavementBicycle12h: count,
+    roadwayPerCarPct: z.number(),
+    roadwaySharePct: z.number(),
+    sectionRoadwayPerCarPct: z.number(),
+    bicycleTracks: count,
+    bicycleTrack12h: count,
+  }),
+  /**
    * scripts/bus-hours.ts counted the 都営バス weekday trips of a GTFS feed: its version and SHA-256,
    * the weekday services and trips, the earliest first stop time and latest last one (GTFS HH:MM, past
    * 24:00 the next morning), and per clock hour the trips starting and the trips on the road.
