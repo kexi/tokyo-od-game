@@ -1373,6 +1373,60 @@ export const LOG_EVENTS = {
     running: z.array(count).length(24),
   }),
   /**
+   * scripts/toei-bus.ts read a 都営バス GTFS feed (knowledge/toei-bus-gtfs.md): its version and SHA-256,
+   * the trips and those dropped (no shape; a shape with no point in the 23 wards), the shapes and
+   * those outside, and the stop_times rows.
+   */
+  toei_bus_gtfs_read: info({
+    feedVersion: z.string(),
+    sha256: z.string(),
+    trips: count,
+    tripsWithoutShape: count,
+    shapes: count,
+    shapesOutside: count,
+    tripsOutside: count,
+    stopTimes: count,
+  }),
+  /**
+   * scripts/toei-bus.ts wrote public/data/toei-bus: what the files hold, the stops logged as far
+   * from their line, and each file's size and gzip size in bytes.
+   */
+  toei_bus_data_written: info({
+    feedVersion: z.string(),
+    patterns: count,
+    profiles: count,
+    trips: count,
+    poles: count,
+    routes: count,
+    services: count,
+    stopsFar: count,
+    stretchesTooFast: count,
+    bytes: counts,
+    gzipBytes: counts,
+  }),
+  /**
+   * A stretch between two stops of a 都営バス pattern is longer than its timetable allows
+   * (scripts/toei-bus.ts TOO_FAST_KMH): usually a stop placed on the wrong pass of its line. The gap
+   * along the line, the fewest scheduled seconds for it, gapM over (those minutes + 1) and the trips.
+   */
+  toei_bus_too_fast: warning({
+    patternId: z.string(),
+    fromStopId: z.string(),
+    toStopId: z.string(),
+    stopIndex: count,
+    gapM: z.number().nonnegative(),
+    scheduledS: count,
+    speedKmh: z.number().nonnegative(),
+    trips: count,
+  }),
+  /** A stop of a 都営バス pattern lies farther than STOP_FAR_M from its shape (scripts/toei-bus.ts). */
+  toei_bus_stop_far: warning({
+    patternId: z.string(),
+    stopId: z.string(),
+    stopIndex: count,
+    distM: z.number().nonnegative(),
+  }),
+  /**
    * scripts/qa/traffic-hour.ts read the traffic of a page: the phase of the run (the ?time= preset or
    * the hour jumped to), the seconds into it, the game clock (JST HH:MM), the cars on the road and the
    * target, and the cars by kind (bus, truck10t, truck8t, motorbike, taxi, car).
