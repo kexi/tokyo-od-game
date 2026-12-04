@@ -738,7 +738,7 @@ export const LOG_EVENTS = {
    * The number of traffic cars the AI keeps on the road changed with the game clock (traffic-ai.ts,
    * trafficVolume.ts): the new target and the cap it is a share of, that share (the busiest hour =
    * 1), the clock (JST hours), the heavy and bus shares of a draw on a road 9 m wide or more (%), and
-   * the cars on the road now.
+   * the cars on the road now that the target counts (`cars`: not the adopted ones, TrafficAI.adopt).
    */
   traffic_target_changed: info({
     target: count,

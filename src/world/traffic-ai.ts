@@ -102,6 +102,80 @@ type AiCar = {
   /** When it was last put back on its lane, and when it was last sliding from a shove (s). */
   putBackAt: number | null;
   shovedAt: number | null;
+  /** What drives it in place of the traffic's own rules (adopt()); null: an ordinary traffic car. */
+  pilot: CarPilot | null;
+  /** False once it is off the road (released, or lost when the graph was swapped). */
+  alive: boolean;
+};
+
+/** A road and the way along it, as a car's route holds them. */
+export type PilotStep = { seg: Segment; dir: 1 | -1 };
+
+/**
+ * A traffic car driven by an owner outside the traffic (a timetabled bus): what adopt() returns, read
+ * only. The traffic keeps driving it (signals, stop signs, the look ahead, the body and the
+ * collisions); only the choices its pilot makes are the owner's.
+ */
+export type AdoptedCar = {
+  readonly id: number;
+  readonly object: Group;
+  readonly vehicle: VehicleInstance | null;
+  /** Half its length (m). */
+  readonly half: number;
+  readonly seg: Segment;
+  readonly dir: 1 | -1;
+  /** Metres along `seg` in its travel direction. */
+  readonly s: number;
+  /** m/s. */
+  readonly speed: number;
+  /** False once the traffic no longer drives it (released, or lost when the graph was swapped). */
+  readonly alive: boolean;
+};
+
+/**
+ * What an adopted car is driven by in place of the traffic's random choices and cruise tier.
+ * Why a hook and not a vehicle of its own beside the traffic: signals, stop signs, the look ahead,
+ * the kinematic body, the mass collisions, the put-backs and every reader of the traffic's cars (the
+ * hum, the replay, the self-driving cars' look, the accident line) come with it without wiring.
+ */
+export type CarPilot = {
+  /**
+   * The road after `last` (it ends at `endNode`), from `options` (the exits the traffic would draw
+   * from) or any road leaving `endNode`; null: none (it stands at the end as at a dead end). Asked
+   * ahead of the car, as far as it looks. A road not leaving `endNode` counts as null.
+   * The traffic does not remember a null: a car standing at a dead end asks again each time it looks
+   * on (about 4 times a frame). A pilot whose answer is costly to work out remembers it itself (by
+   * `last`), until its own route or the graph changes. Why not remembered here: a null is often only
+   * "not loaded yet", and the next graph may have the road.
+   */
+  next(graph: RoadGraph, last: PilotStep, endNode: number, options: Segment[]): PilotStep | null;
+  /** Its cruising speed (m/s) on a road whose limit is `limitMps`. */
+  cruise(limitMps: number): number;
+  /**
+   * Route distance from the car's centre to the point its front must stop at (Infinity: none).
+   * Called once each frame it drives itself (not while shoved).
+   */
+  haltAhead(car: AdoptedCar, dt: number): number;
+  /** How far left of its lane's centre it drives `ahead` m on along its route (m; 0: in the lane). */
+  shiftAt(car: AdoptedCar, ahead: number): number;
+};
+
+/** A car to put on the road under a pilot (adopt()). */
+export type AdoptSpec = {
+  kind: VehicleKind;
+  seg: Segment;
+  dir: 1 | -1;
+  /** Metres along `seg` in its travel direction. */
+  s: number;
+  /** m/s. */
+  speed: number;
+  pilot: CarPilot;
+  /**
+   * The seed of its load (masses.ts laden): the owner's, not the spawn's draw. Not its colour: an
+   * adopted car is always a model (adopt() puts none without one), and a model keeps its own paint,
+   * as a spawned bus or truck does.
+   */
+  loadSeed: number;
 };
 
 /** What traffic_contact says of a traffic car the player's car touched (TrafficAI.contactInfo). */
@@ -207,6 +281,11 @@ export class TrafficAI {
    * and the fixed mix, as before. Why ms and not a Date: it is read every frame.
    */
   clock: (() => number) | null = null;
+  /**
+   * Roads on which no generic route bus appears (a timetabled bus runs there): a bus drawn for such a
+   * road comes as an ordinary car, from the same draw. Null: buses wherever the mix has them.
+   */
+  noGenericBus: ((seg: Segment) => boolean) | null = null;
   /** The cars to keep on the road now, and the mix a spawn on a wide road draws from. */
   private target = MAX_CARS;
   private mix: WideMix = LEGACY_MIX;
@@ -258,12 +337,16 @@ export class TrafficAI {
     const kept: AiCar[] = [];
     const byGeometry = new Map(graph?.segments.map((seg) => [seg.line.coords.join(","), seg]));
     for (const c of this.cars) {
+      // A piloted car may drive shifted toward the kerb (shiftAt): it is found on its road anywhere
+      // across the carriageway's half, a metre over. Why not for every car: the others drive their
+      // lane centre, and 4 m is what they were always kept by.
+      const reattach = c.pilot ? Math.max(4, c.seg.line.width / 2 + 1) : 4;
       const matching = byGeometry.get(c.seg.line.coords.join(","));
       const projection = matching && graph?.nearestOn(matching, c.object.position);
-      const isOnSameRoad = matching && projection && projection.dist < 4;
+      const isOnSameRoad = matching && projection && projection.dist < reattach;
       const hit = isOnSameRoad
         ? { seg: matching, s: projection.s, dir: graph!.sample(matching, projection.s).dir }
-        : graph?.nearest(c.object.position, 4);
+        : graph?.nearest(c.object.position, reattach);
       if (!graph || !hit) {
         this.remove(c);
         continue;
@@ -410,8 +493,20 @@ export class TrafficAI {
     for (const c of this.cars) visit(c.object, c.speed, c.vehicle?.kind ?? null);
   }
 
+  /** Every car the traffic drives, adopted ones included. */
   count(): number {
     return this.cars.length;
+  }
+
+  /**
+   * The cars the hour's target counts: all but the adopted ones (adopt()), which come and go as their
+   * owner says. Why count by a loop and not a counter kept by adopt and remove: three ways off the
+   * road (release, the graph swap, the despawn) and none of them may forget it; it is a few dozen cars.
+   */
+  private genericCount(): number {
+    let n = 0;
+    for (const c of this.cars) if (!c.pilot) n++;
+    return n;
   }
 
   /** The cars the AI keeps on the road at the game clock's hour (the cap without a clock). */
@@ -458,6 +553,28 @@ export class TrafficAI {
   }
 
   update(dt: number, focus: Vector3, player: Vector3, playerForward: Vector3, playerSpeed: number): void {
+    this.isUpdating = true;
+    try {
+      this.drivePass(dt, focus, player, playerForward, playerSpeed);
+    } finally {
+      this.isUpdating = false;
+      const later = this.releaseLater.splice(0);
+      for (const car of later) this.release(car);
+    }
+  }
+
+  /** Inside update() (release() then waits for its end), and the cars released meanwhile. */
+  private isUpdating = false;
+  private readonly releaseLater: AdoptedCar[] = [];
+
+  /** One frame of the traffic: what update() does. */
+  private drivePass(
+    dt: number,
+    focus: Vector3,
+    player: Vector3,
+    playerForward: Vector3,
+    playerSpeed: number,
+  ): void {
     this.time += Math.max(0, dt);
     const graph = this.graph;
     if (!graph || graph.segments.length === 0) return;
@@ -470,9 +587,11 @@ export class TrafficAI {
       const c = this.cars[i];
       const { pos, dir } = this.pose(graph, c);
       // Never vanish in front of the camera: only out of view, or very far (or stuck at a dead end).
+      // An adopted car leaves only when its owner releases it.
       const away = pos.distanceTo(focus);
       const isGoneUnseen = (away > DESPAWN_RADIUS || c.deadEnd > 0) && !this.isSeen(pos);
-      if (away > FAR || isGoneUnseen) {
+      const isLeaving = !c.pilot && (away > FAR || isGoneUnseen);
+      if (isLeaving) {
         this.remove(c);
         this.cars.splice(i, 1);
         continue;
@@ -524,10 +643,12 @@ export class TrafficAI {
     playerSpeed: number,
   ): Vector3 {
     const limit = speedLimit(c.seg) / 3.6;
-    const cruise = limit * (0.75 + (c.serial % 5) * 0.06);
+    const cruise = c.pilot ? c.pilot.cruise(limit) : limit * (0.75 + (c.serial % 5) * 0.06);
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed);
     this.noteLook(c, look.gap, look.playerAhead);
-    const gap = Math.min(look.gap, this.stopGap(graph, c, dt));
+    // The pilot's own stop (a bus stop) is a stop line: its front halts just short of the point.
+    const halt = c.pilot ? c.pilot.haltAhead(c, dt) + STOP_LINE_GAP : Infinity;
+    const gap = Math.min(look.gap, this.stopGap(graph, c, dt), halt);
     // 7 m centre to centre for cars; longer vehicles keep their own length clear.
     const standstill = 4.75 + c.half;
     const target =
@@ -657,10 +778,29 @@ export class TrafficAI {
     c.body = null;
   }
 
-  /** World pose of a car: lane centre to the left of its travel direction. */
+  /** World pose of a car: lane centre to the left of its travel direction (and its pilot's shift). */
   private pose(graph: RoadGraph, c: AiCar): { pos: Vector3; dir: Vector3 } {
-    return this.lanePoint(graph, c.seg, c.dir, c.s, c.xwLane);
+    return this.shifted(c, 0, this.lanePoint(graph, c.seg, c.dir, c.s, c.xwLane));
   }
+
+  /**
+   * A lane point `ahead` m on along the car's route moved left by its pilot's shift (shiftAt).
+   * Not in lanePath: the look follows the lane the traffic behind drives. That keeps a bus shifted a
+   * little in the look of the car behind (2.1 m: it waits 2.5 m back), but the look takes in only
+   * what is within 2.2 m of its lane, so a bus shifted 2.2 m or more is not seen and the car behind
+   * drives on past it (2.3 m, 3 m). Not handled yet: left to PR F (pulling in at a stop, 第31条の2).
+   */
+  private shifted(
+    c: AiCar,
+    ahead: number,
+    at: { pos: Vector3; dir: Vector3 },
+  ): { pos: Vector3; dir: Vector3 } {
+    const shift = c.pilot?.shiftAt(c, ahead) ?? 0;
+    if (shift !== 0) at.pos.add(leftOf(at.dir, shift, this.tmpShift));
+    return at;
+  }
+
+  private readonly tmpShift = new Vector3();
 
   /** The lane centre `s` metres along a segment in a travel direction. */
   private lanePoint(
@@ -883,7 +1023,11 @@ export class TrafficAI {
       dir = next.dir;
     }
     const isSameRun = runOf(seg) !== null && runOf(seg) === runOf(c.seg);
-    return this.lanePoint(graph, seg, dir, Math.min(s, seg.length), isSameRun ? c.xwLane : 0);
+    return this.shifted(
+      c,
+      metres,
+      this.lanePoint(graph, seg, dir, Math.min(s, seg.length), isSameRun ? c.xwLane : 0),
+    );
   }
 
   /**
@@ -927,11 +1071,20 @@ export class TrafficAI {
         const dir: 1 | -1 = seg.from === endNode ? 1 : -1;
         return this.lanePoint(graph, seg, dir, 0).dir.dot(arriving) > -0.5;
       });
-      if (options.length === 0) return null;
+      const isNoWayOn = options.length === 0 && !c.pilot;
+      if (isNoWayOn) return null;
       // On the expressway, not into a dead end of the loaded decks (a portal, an unjoined end).
       const reach = this.reach;
       const onward = reach ? options.filter((seg) => reach.has(seg.id)) : options;
       if (onward.length > 0) options.splice(0, options.length, ...onward);
+      // An adopted car goes where its pilot says, and draws nothing from its random state.
+      if (c.pilot) {
+        const step = c.pilot.next(graph, last, endNode, options);
+        const isJoined = step !== null && (step.dir === 1 ? step.seg.from : step.seg.to) === endNode;
+        if (!isJoined) return null;
+        c.route.push({ seg: step.seg, dir: step.dir });
+        continue;
+      }
       c.serial = (c.serial * 1103515245 + 12345) >>> 0;
       const seg = options[c.serial % options.length];
       c.route.push({ seg, dir: seg.from === endNode ? 1 : -1 });
@@ -1209,6 +1362,92 @@ export class TrafficAI {
     this.placeNext = { ...at, speed };
   }
 
+  /**
+   * Put a car of `kind` on the road under a pilot, now (it is placed on its lane at the next update):
+   * the traffic drives it as its own, but its pilot picks its roads, its cruise, where it halts and how
+   * far left it drives (CarPilot). It is not counted against the hour's target, never taken off for
+   * it, and never leaves by itself: its owner releases it (release()), or it is lost when a new graph
+   * has no road for it (`alive` false). It draws nothing from the spawn's random state.
+   * Null (nothing put): no graph, `seg` is not in it, or the kind's model is not loaded yet (a bus
+   * drawn as a small car would keep a small car's gap and collider; the owner asks again later).
+   * Where it appears is the owner's to choose (out of view, as a spawn): it is put where asked.
+   */
+  adopt(spec: AdoptSpec): AdoptedCar | null {
+    const graph = this.graph;
+    const isOnGraph = graph !== null && graph.segments.includes(spec.seg);
+    if (!isOnGraph || !hasVehicleModel(spec.kind)) return null;
+    const vehicle = createVehicle(spec.kind);
+    if (!vehicle) return null;
+    const { seg, dir } = spec;
+    const s = Math.max(0, Math.min(seg.length, spec.s));
+    const along = dir === 1 ? s : seg.length - s;
+    const { pos } = graph.sample(seg, along);
+    const deckY = seg.elev ? graph.surfaceY(seg, along) : null;
+    const object = vehicle.object;
+    // How to build it again for a saved violation's replay (replayClip.ts).
+    object.userData.replay = { type: "vehicle", kind: spec.kind };
+    this.scene.add(object);
+    const seed = spec.loadSeed >>> 0;
+    const car: AiCar = {
+      id: this.nextId++,
+      object,
+      seg,
+      dir,
+      s,
+      speed: spec.speed,
+      taxi: false,
+      vehicle,
+      half: vehicle.length / 2,
+      body: null,
+      ground: deckY ?? this.groundAt(pos.x, pos.z) ?? 0,
+      groundCheck: 0,
+      // Read only where the pilot does not decide (nothing yet): the owner's seed, not the spawn's.
+      serial: seed,
+      served: -1,
+      waited: 0,
+      // Placed on its lane by drive() on the first update (isAdrift), as a spawned car is.
+      rear: new Vector3(Number.POSITIVE_INFINITY, 0, 0),
+      yaw: 0,
+      steer: 0,
+      lean: 0,
+      wheelbase: spec.kind === "motorbike" ? 1.45 : Math.max(2.4, vehicle.length * 0.58),
+      front: vehicle.wheels.filter((w) => FRONT_WHEEL.test(w.name)),
+      route: [],
+      deadEnd: 0,
+      xwLane: 0,
+      lookGap: null,
+      firstSeen: null,
+      putBackHeld: false,
+      placed: false,
+      putBackAt: null,
+      shovedAt: null,
+      pilot: spec.pilot,
+      alive: true,
+      ...this.massOf(spec.kind, vehicle, seed),
+    };
+    for (const w of car.front) w.rotation.order = "YXZ";
+    this.cars.push(car);
+    return car;
+  }
+
+  /**
+   * Take an adopted car off the road (nothing if it is gone already). Called while update() runs (from
+   * a pilot's callback), it takes the car off at the end of that update: `alive` stays true until then.
+   * Why not at once: update() walks the cars by index and goes on with the car it is driving (it would
+   * give a car already off the road a new body), and taking another car out would shift the index.
+   */
+  release(car: AdoptedCar): void {
+    if (this.isUpdating) {
+      this.releaseLater.push(car);
+      return;
+    }
+    const i = this.cars.findIndex((c) => c === car);
+    if (i < 0) return;
+    const c = this.cars[i];
+    this.remove(c);
+    this.cars.splice(i, 1);
+  }
+
   /** The cars on the expressway now, and the merges and diverges driven since the page loaded (QA). */
   expresswayStats(): { cars: number; onDeck: number; onRamps: number; merged: number; diverged: number } {
     const onDeck = this.cars.filter((c) => runOf(c.seg) !== null);
@@ -1228,7 +1467,8 @@ export class TrafficAI {
       // for long turns round (a three-point turn is not modelled).
       c.s = c.seg.length;
       c.deadEnd += 1 / 60;
-      if (c.deadEnd < 25) return;
+      // An adopted car waits there for its pilot (or its owner) instead.
+      if (c.deadEnd < 25 || c.pilot) return;
       c.deadEnd = 0;
       c.dir = c.dir === 1 ? -1 : 1;
       c.s = 0;
@@ -1267,7 +1507,7 @@ export class TrafficAI {
       clockH: Math.round(hour * 100) / 100,
       heavyPct: Math.round((bus + truck10t + truck8t) * 10) / 10,
       busPct: Math.round(bus * 10) / 10,
-      cars: this.cars.length,
+      cars: this.genericCount(),
     });
   }
 
@@ -1278,14 +1518,15 @@ export class TrafficAI {
    * bus out at midnight drives on until it leaves or is trimmed); the clock only stops new ones.
    */
   private trimToTarget(focus: Vector3): void {
-    if (this.cars.length <= this.target) return;
+    if (this.genericCount() <= this.target) return;
     let farthest = -1;
     let farthestM = TRIM_MIN_M;
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i];
       // Not yet placed on its lane (it stands at the origin until drive() puts it there).
       const isUnplaced = !Number.isFinite(car.rear.x);
-      if (car.placed || isUnplaced) continue;
+      // Nor an adopted car: its owner decides when it leaves.
+      if (car.placed || car.pilot || isUnplaced) continue;
       // Where it was drawn last frame: why not pose() (the lane's point now), it is worked out for
       // every car each frame the road is over the target, and a frame's travel does not matter here.
       const pos = car.object.position;
@@ -1303,7 +1544,7 @@ export class TrafficAI {
 
   private spawn(graph: RoadGraph, focus: Vector3): void {
     let tries = 0;
-    while ((this.cars.length < this.target || this.placeNext) && tries < 4) {
+    while ((this.genericCount() < this.target || this.placeNext) && tries < 4) {
       tries++;
       this.serial = nextSpawnSerial(this.serial);
       // A car asked for at a place (the QA hook debug.expressway.trafficAt): there, at its speed.
@@ -1335,7 +1576,11 @@ export class TrafficAI {
       // Tokyo's mix: route buses and trucks on the wider roads (their share by the hour, no route
       // bus before 6:00: trafficVolume.ts), motorbikes anywhere.
       const isWide = seg.line.width >= WIDE_ROAD_M;
-      const kind: VehicleKind | null = pickKind(kindRoll(this.serial), isWide, this.mix);
+      const drawn: VehicleKind | null = pickKind(kindRoll(this.serial), isWide, this.mix);
+      // Where a timetabled bus runs, the bus drawn comes as an ordinary car: from the same bits, so
+      // the draws and every later car stay the same.
+      const isBusBarred = drawn === "bus" && this.noGenericBus !== null && this.noGenericBus(seg);
+      const kind = isBusBarred ? null : drawn;
       const vehicle = kind && hasVehicleModel(kind) ? createVehicle(kind) : null;
       const taxi = !vehicle && this.serial % 5 < 2;
       const color = taxi ? 0x1d2a4a : COLORS[this.serial % COLORS.length];
@@ -1376,6 +1621,8 @@ export class TrafficAI {
         placed: placed !== null,
         putBackAt: null,
         shovedAt: null,
+        pilot: null,
+        alive: true,
         ...this.massOf(kind && vehicle ? kind : taxi ? "jpnTaxi" : "sedan", vehicle, this.serial),
       });
       for (const w of this.cars.at(-1)?.front ?? []) w.rotation.order = "YXZ";
@@ -1411,6 +1658,7 @@ export class TrafficAI {
   }
 
   private remove(c: AiCar): void {
+    c.alive = false;
     retireObject(c.object);
     this.dropBody(c);
   }

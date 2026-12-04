@@ -1,12 +1,13 @@
 ---
 type: Reference
 title: 時刻による交通量と大型車の比率（道路交通センサスの時間帯係数で、交通 AI の台数と車種を変える）
-description: 交通 AI の台数は画質の上限（10/22/34 台）まで昼も夜も湧き、車種も定数だった。国交省の道路交通センサス（令和3年度・東京都）から 23 区の一般道で 24 時間観測した 76 区間の平日の時間帯係数（17時台 = 1、深夜 0.26〜0.33）と大型車比率（10〜36 %）を集計し、目標台数を round(上限 × 係数)、幅 9 m 以上の道路の大型車の確率をその時刻の比率にした（bus は 6 % のまま・0〜5 時台は 0、残りをトラック）。集計の手順と数値、12 時間観測を混ぜない理由、幹線に偏った 76 区間を全道路に当てる仮定、交通量と密度の仮定、休日が未対応なこと、バスの運行時間の根拠、目標を超えたときの減らし方、性能計測は ?traffic=full で満車のまま測ること、再現の手順とヘッドレスでの確かめ。
+description: 交通 AI の台数は画質の上限（10/22/34 台）まで昼も夜も湧き、車種も定数だった。国交省の道路交通センサス（令和3年度・東京都）から 23 区の一般道で 24 時間観測した 76 区間の平日の時間帯係数（17時台 = 1、深夜 0.26〜0.33）と大型車比率（10〜36 %）を集計し、目標台数を round(上限 × 係数)、幅 9 m 以上の道路の大型車の確率をその時刻の比率にした（bus は 6 % のまま・0〜5 時台は 0、残りをトラック）。集計の手順と数値、12 時間観測を混ぜない理由、幹線に偏った 76 区間を全道路に当てる仮定、交通量と密度の仮定、休日が未対応なこと、バスの運行時間の根拠、目標を超えたときの減らし方、操縦役つきの車（adopt）を数えず消さないこと、性能計測は ?traffic=full で満車のまま測ること、再現の手順とヘッドレスでの確かめ。
 tags: [roads, opendata, licensing, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-02T23:45:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-04T00:01:00Z }
 verified:
+  - { by: process:vitest, at: 2026-12-04T00:01:00Z }
   - { by: process:vitest, at: 2026-12-02T23:45:00Z }
   - { by: process:headless-chrome, at: 2026-12-02T23:42:00Z }
   - { by: process:make-traffic-volume, at: 2026-12-02T23:41:00Z }
@@ -35,6 +36,10 @@ sources:
   - id: tests
     resource: tests/trafficVolume.test.ts（19 件：表の範囲、分の補間と日付またぎ、ms からの JST の時、深夜の目標が上限の 2〜3.5 割、時計なしで旧来と同じ車種、6:00 からの bus 6 %・残りを 4:4、10・12・17 時の bus が同じ 6 %、0〜5 時台の bus 0、spawn の乱数での大型の割合が表から 0.5 ポイント以内、9 m 未満の大型 0、TrafficAI の減らし方 6 件（200 m 以内の見えない車を消さない・placeCar の車を消さないを含む。TRIM_MIN_M を 150 にする・placed の除外を外すと、それぞれのテストが落ちることを確かめた））、tests/log.test.ts の 4 イベントの見本
     title: 振る舞いのテスト
+    author: claude-opus-5-5
+  - id: pilot-tests
+    resource: tests/trafficPilot.test.ts（操縦役のフック。スタブの操縦役で、決めた経路・乱数を引かない・haltAhead と赤で止まる・巡航・数えない・消さない・退場と折り返しをしない・release（操縦役の呼び出しの中からも）・寄せたまま setGraph・noGenericBus）
+    title: 操縦役のフックのテスト
     author: claude-opus-5-5
   - id: headless
     resource: scripts/qa/traffic-hour.ts（just measure-traffic-hour）を worktree の開発サーバーで。`?seed=1&time=day|night&weather=clear` で 3 秒おきに `__game.traffic.count()`・`targetCount()`・車種を読み、`--jump 3` で `env.startNextDay(3)`、続けて `startNextDay(17)`。画質の上限 34 台、自車は止まったまま、M2 Max・負荷平均 3〜4（2026-12-03T08:06〜08:43 JST、最初の 2 回は同じ手順の scratchpad 版）
@@ -117,6 +122,16 @@ sources:
 
 自然に消えるのを待つ（視界の外で 450 m より遠く）方式にしなかった理由: 自車が止まっているか同じ区画を回っていると、車は数分 450 m の内に留まる。時計は 60 倍（GAME_TIME_SCALE）で 1 時間が実時間 1 分、17 時から 23 時の 1.00 → 0.37 は実時間 6 分で、待つ方式では追いつかない。すでに走っている車はその時刻でも走り続ける（深夜 0 時に出ていたバスは消えるまで走る）。時計が止めるのは新しく湧く分だけ。
 
+## 操縦役つきの車は数えない（2026-12-04 追記）
+
+`TrafficAI.adopt()` で載せた操縦役（`CarPilot`）つきの車（都営バスの時刻表のバス、PR E で配線）は、目標台数に数えず、`trimToTarget` でも消さない。数えるのは `genericCount()`（操縦役の無い車）で、`spawn()` の湧く条件・`trimToTarget` の超過の判定・`traffic_target_changed` の `cars` がこれを使う。`count()` は操縦役つきも含む全車のまま（`scripts/qa/traffic-hour.ts` の `cars` もそう。バスが出ると目標より多く見える）。
+
+- 操縦役つきの車は持ち主が出し入れする（`release()`、または `setGraph` で道が見つからず `alive = false`）。`update()` の退場（600 m・450 m で見えない・行き止まり）も、行き止まりの 25 s 後の折り返しもしない。
+- 湧かせ方の乱数（`nextSpawnSerial` の列と 1 回の試行で引く数）は変えない。`adopt()` は湧かせ方の乱数を進めず、操縦役つきの車は道を選ぶときに自分の乱数も引かない（`pilot.next()`）。`noGenericBus(seg)` が真の道路では、引いた bus を同じ乱数のまま普通の車（タクシーか乗用車、色も同じビット）にする（null で今のまま。配線は PR G）。
+- `release()` を操縦役の呼び出しの中（`update()` の最中）から呼ぶと、その `update()` の終わりに外す（それまで `alive` は真）。すぐ外すと、走らせている途中の車に体を作り直して残し、他の車を外すと添字がずれるため。`next()` の null は覚えない（行き止まりの車は 1 フレームに 4 回ほど聞き直す）。重い操縦役は自分で覚える。
+- **まだ**: 寄せ（`shiftAt`）は look の線（`lanePath`）に足さない。look が拾うのは車線から横 2.2 m 以内なので、2.2 m 以上寄せたバスは後ろの車に見えず、後ろの車は横を通り過ぎる（レビューでの計測: 寄せ 2.1 m では 2.50 m 空けて待ち、2.3 m・3 m では拾わない）。停留所の寄せと後ろの車の待ち方（第31条の2）を入れる PR F で直す。
+- 確かめ: tests/trafficPilot.test.ts（操縦役はスタブ）。[^pilot-tests]9 本の道で、バスを 1 台載せても湧かせ方の乱数の最後の値と普通の車の台数が載せないときと同じ、目標 + 1 台になる。3:00 に目標を下げても、最も遠い見えない車であるバスは消えない。`noGenericBus` は 20 通りの乱数の始まりで、bus の位置だけが普通の車に替わり、他の車種と乱数の最後の値は同じ。設計は .qa/realism-design/toei-bus-gtfs.md §3.3。
+
 # 性能・メモリの計測は満車のまま（?traffic=full）
 
 `?traffic=full` を付けると、`traffic.clock` を null にして、どの時刻でも上限と従来の配分のまま走る（main.ts）。性能・メモリの計測スクリプトはこれを付ける: scripts/qa/perf.mjs・perf-road-streaming.mjs・perf-road-worker.mjs・perf-signal-network.mjs・perf-fixed-scene.mjs・perf-scene-matrices.mjs・perf-deck.ts・perf-buildings.ts・frame-attribution.ts・memory-plain.ts・memory-tiles.ts・memory-buildings.ts・shader-prebuild.ts・timeline-buildings.ts。
@@ -169,6 +184,8 @@ sources:
 [^gtfs]: 都営バスの平日の運行時間
 
 [^tests]: 振る舞いのテスト
+
+[^pilot-tests]: 操縦役のフックのテスト
 
 [^headless]: ヘッドレスでの台数の確かめ
 
