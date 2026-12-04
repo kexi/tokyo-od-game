@@ -1383,6 +1383,7 @@ export const en: Messages = {
   "talk.role.highSchool": "high school student",
   "talk.role.commuter": "on the way home from work",
   "talk.role.visitor": "visitor from abroad",
+  "talk.role.stroller": "out for a walk with a child in a stroller",
   "talk.quick.spots": "Anything worth seeing around here?",
   "talk.quick.ward": "What ward is this?",
   "talk.quick.weather": "How's the weather today?",

@@ -161,6 +161,8 @@ import { createHuman, disposeHuman, loadHumanModels } from "./world/human";
 import { loadFacadeTextures } from "./world/facade";
 import { TrafficAI } from "./world/traffic-ai";
 import { CrowdPlanner, dayWeight, extraWitnesses } from "./world/crowdVolume";
+import { loadStrollerModel } from "./world/strollerModel";
+import { StrollerPlanner, strollerCap, type StrollerShares } from "./world/strollerShare";
 import { jstHourOfMs, volumeAtHour } from "./world/trafficVolume";
 import {
   formatViolation,
@@ -535,6 +537,7 @@ async function main(): Promise<void> {
     loadSignalModels(),
     loadAmbulanceModel(),
     loadHumanModels(),
+    loadStrollerModel(),
     loadFacadeTextures(),
     // The helicopter, the 検問's props and the officers on foot (each may fail on its own).
     loadPursuitModels(),
@@ -1693,6 +1696,39 @@ async function main(): Promise<void> {
       isLegacy: isFullTraffic,
     });
   };
+  // The share of the crowd spawned pushing a stroller, from the same town, minute and rain
+  // (strollerShare.ts; strollers are part of the crowd, not added to it). `?traffic=full` has none: the
+  // perf and memory baselines were taken without them (the design's decision).
+  let strollerShares: StrollerShares | null = null;
+  const strollerPlanner = new StrollerPlanner();
+  if (!isFullTraffic)
+    pedestrians.strollerShare = (offStreet) =>
+      (offStreet ? strollerShares?.offStreet : strollerShares?.onStreet) ?? 0;
+  const updateStreetLife = () => {
+    const town = crowdTown;
+    const hasNoStreetLife = town === null || isFullTraffic;
+    if (hasNoStreetLife) return;
+    pedestrians.strollerMax = strollerCap(QUALITY.crowdScale);
+    const ms = env.nowMs();
+    const raining = env.isRaining();
+    const next = strollerPlanner.next(town, ms, raining);
+    if (!next) return;
+    const isSame =
+      strollerShares !== null &&
+      next.onStreet === strollerShares.onStreet &&
+      next.offStreet === strollerShares.offStreet;
+    if (isSame) return;
+    strollerShares = next;
+    log("street_life_changed", {
+      strollerShare: Math.round(next.onStreet * 10000) / 10000,
+      strollerShareOffStreet: Math.round(next.offStreet * 10000) / 10000,
+      strollerMax: pedestrians.strollerMax,
+      strollers: pedestrians.strollers(),
+      town: `${town.ward} ${town.town}`,
+      clockH: Math.round(jstHourOfMs(ms) * 100) / 100,
+      raining,
+    });
+  };
   // Ward/town from bundled e-Stat 町丁 polygons (no per-player calls to GSI's reverse geocoder).
   const locate = (lat: number, lon: number) => {
     const hit = areas?.lookup(lat, lon) ?? null;
@@ -1705,6 +1741,7 @@ async function main(): Promise<void> {
     }
     // Every locate (twice a second), so the crowd also follows the minute and the rain.
     updateCrowd();
+    updateStreetLife();
   };
 
   let lastGeo = { lat: spawn.lat, lon: spawn.lon };
@@ -5017,7 +5054,8 @@ async function main(): Promise<void> {
           control,
           turnRules: roadApplied?.turnRules ?? [],
           clock: gameClockNow(),
-          obstacles: pedestrians.list.filter((p) => p.state !== "talk").map((p) => p.object.position),
+          // People's feet and the strollers they push (0.8 m ahead of them).
+          obstacles: pedestrians.obstaclePoints(),
           vehicles: driveVehicles(),
           isPavement: (x: number, z: number) => pavements.contains(x, z),
           laneUse: roadApplied?.laneUse ?? [],

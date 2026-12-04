@@ -235,6 +235,8 @@ export const LOG_EVENTS = {
   orbis_load_failed: failedWith(),
   portable_orbis_load_failed: failedWith(),
   smartphone_load_failed: failedWith(),
+  /** stroller.glb did not load: nobody in the crowd pushes a stroller this session. */
+  stroller_load_failed: failedWith(),
   vehicle_model_failed: failedWith({ kind: z.string() }),
   llm_enable_failed: failedWith(),
   llm_reply_failed: failedWith(),
@@ -735,6 +737,19 @@ export const LOG_EVENTS = {
     isLegacy: z.boolean(),
   }),
   /**
+   * The share of the crowd spawned pushing a stroller changed (main.ts, strollerShare.ts): on a
+   * pavement walk and off the streets, the most at once, how many push one now, and what it came from.
+   */
+  street_life_changed: info({
+    strollerShare: z.number(),
+    strollerShareOffStreet: z.number(),
+    strollerMax: count,
+    strollers: count,
+    town: z.string(),
+    clockH: z.number(),
+    raining: z.boolean(),
+  }),
+  /**
    * The number of traffic cars the AI keeps on the road changed with the game clock (traffic-ai.ts,
    * trafficVolume.ts): the new target and the cap it is a share of, that share (the busiest hour =
    * 1), the clock (JST hours), the heavy and bus shares of a draw on a road 9 m wide or more (%), and
@@ -796,6 +811,13 @@ export const LOG_EVENTS = {
    * (game/pedestrianBlow.ts) or the person's Δv was a nudge. `carKmh` is the car's speed into the blow.
    */
   pedestrian_bump: info({ carKmh: z.number(), otherDeltaVKmh: z.number() }),
+  /**
+   * The player's car hurt someone pushing a stroller (Pedestrians.knockDown, right before the
+   * `accident` line of the same blow, whose otherDeltaVKmh and otherMassKg it repeats with the same
+   * rounding, to join on): the hit was on them or on the stroller. The stroller is left
+   * standing; no harm to the child is shown.
+   */
+  stroller_pusher_injured: info({ pedestrianId: count, otherDeltaVKmh: z.number(), otherMassKg: z.number() }),
   /**
    * A vehicle hit the player's car while it stood (game/vehicleBlow.ts: its own speed going in at
    * 1 km/h or under), above the 5 km/h an accident takes: no accident, nothing booked. `ownKmh` the
@@ -1510,6 +1532,12 @@ export const LOG_EVENTS = {
     dayDensity: z.number().nullable(),
     crowdScale: z.number(),
     raining: z.boolean(),
+    /** People pushing a stroller now, of them off the streets, and the two shares (null: none set). */
+    strollers: count,
+    strollersOffStreet: count,
+    offStreet: count,
+    strollerShare: z.number().nullable(),
+    strollerShareOffStreet: z.number().nullable(),
   }),
   // scripts/expressway.ts (the expressway compiler, knowledge/road-redesign-plan.md 4)
   expressway_osm_read: info({ ways: count, universeWays: count, nodes: count, junctions: count }),

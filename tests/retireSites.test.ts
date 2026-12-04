@@ -50,6 +50,11 @@ const ALLOWED: Array<{ file: string; code: string; why: string }> = [
     why: "a part template taken out of the loaded glTF: cloned for each person, never drawn itself",
   },
   {
+    file: "src/world/strollerModel.ts",
+    code: "stroller.removeFromParent();",
+    why: "the stroller template taken out of the loaded glTF: cloned for each person pushing one, never drawn itself",
+  },
+  {
     file: "src/game/carModel.ts",
     code: "o.removeFromParent();",
     why: "a car template taken out of the loaded glTF: cloned for each car, never drawn itself",

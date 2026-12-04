@@ -18,7 +18,11 @@ import type { VehicleKind } from "./vehicleModels";
 export type ActorDesc =
   | { type: "vehicle"; kind: VehicleKind }
   | { type: "lowCar"; color: number; taxi?: boolean }
-  | { type: "human"; colors: HumanColors; height: number; variant: number };
+  /**
+   * A person; `stroller` when they were pushing one (Pedestrians.spawn). Kept in the saved clip so a
+   * clip saved now can show it once the replay builds it (main.ts buildActor does not yet).
+   */
+  | { type: "human"; colors: HumanColors; height: number; variant: number; stroller?: true };
 
 export type ReplayClip = {
   /** Where the violation happened (the offsets' origin). */

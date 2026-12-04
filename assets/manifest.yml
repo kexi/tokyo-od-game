@@ -230,11 +230,10 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。ブランドのロゴは入れていない）
     license: repo
-    used_by: []
+    used_by: [src/world/strollerModel.ts]
     inputs: [stroller-textures]
-    docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 2026-10-05 時点でゲームはまだ読み込んでいない。
+    docs: [knowledge/street-characters-blender.md, knowledge/bicycles-and-strollers.md]
+    notes: 2026-12-04（PR S1）から歩行者の一部が押して歩く（src/world/pedestrians.ts）。押す姿勢・車輪の半径・ハンドルの位置は strollerModel.ts の定数で持ち、tests/strollers.test.ts が glb の extras と突き合わせる。
 
   - id: bicycle
     name: 自転車（ママチャリ・クロスバイク）
@@ -706,8 +705,7 @@ assets:
     license: repo
     used_by: []
     docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 材料にしている stroller モデルがまだゲームで使われていない。
+    notes: stroller.glb に埋め込むだけなので used_by は空（台帳では stroller の inputs から辿る）。
 
   - id: bicycle-textures
     name: 自転車のテクスチャ

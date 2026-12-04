@@ -1314,6 +1314,7 @@ export const zh: Messages = {
   "talk.role.highSchool": "高中生",
   "talk.role.commuter": "下班回家的人",
   "talk.role.visitor": "来旅游的外国人",
+  "talk.role.stroller": "推着婴儿车带孩子散步的人",
   "talk.quick.spots": "附近有什么推荐的？",
   "talk.quick.ward": "这里是哪个区？",
   "talk.quick.weather": "今天天气怎么样？",
