@@ -556,6 +556,15 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     capKmh: null,
     beside: true,
   },
+  side_pass_crossed: {
+    riderId: 3,
+    gapM: 0.42,
+    kmh: 41.5,
+    shiftM: 0,
+    windowS: 3.1,
+    outcome: "offence",
+    autopilot: false,
+  },
   traffic_car_put_back: {
     carId: 41,
     segId: 479,

@@ -426,6 +426,7 @@ export const ja = {
   "violation.label.seatBelt": "座席ベルト装着義務違反",
   "violation.label.keepLeft": "通行区分違反（右側通行）",
   "violation.label.pedestrianCrossing": "横断歩行者等妨害等",
+  "violation.label.sidePassing": "歩行者等側方安全通過義務違反",
   "violation.label.safeDriving": "安全運転義務違反",
   "violation.label.injury": "人身事故（付加点数・軽傷）",
   "violation.label.phone": "携帯電話使用等（保持）",
@@ -552,6 +553,8 @@ export const ja = {
   "tips.phone": "走行中はスマホを手に持たないこと。操作は安全な場所に止めてからにしましょう。",
   "tips.phoneDanger":
     "スマホを見ながらの運転は事故に直結します。通知は運転が終わるまで見ないようにしましょう。",
+  "tips.sidePassing":
+    "車道の自転車の横を通るときは、十分な間隔を空けましょう。空けられないときは、間隔に応じて速度を落として通ります（警察庁の目安は 1 m 程度、取れなければ時速 20〜30 km 程度。目安で、法令の数値ではありません）。",
   "tips.safeDriving":
     "前の車との車間距離を十分にとり、交差点や横断歩道の手前ではいつでも止まれる速度にしましょう。",
   "tips.injury":
@@ -951,6 +954,7 @@ export const ja = {
   "violationDetail.horn": "危険がないのに警音器を鳴らした",
   "violationDetail.laneDirection": "{allowed}の車線（左から {n} 番目）から{turn}",
   "violationDetail.phoneCrash": "スマホを操作しながら事故を起こした",
+  "violationDetail.sidePassing": "同じ向きに走る自転車の右側を、間隔 {gap} m・{kmh} km/h で通過した",
   "violationDetail.fled": "無免許運転を見とがめられ、停止の求めに従わず逃走",
   // 記録の詳細の中の語
   "violationWord.pedestrianRoad": "歩行者用道路",

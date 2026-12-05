@@ -11,14 +11,21 @@
 //    chases measured nothing and the check fails). No accident with a bicycle, no
 //    overlap, no uncaught_error, no log_schema_invalid. The cars that stayed behind one rider
 //    (traffic_kerb_follow), the yields, the step-outs and why riders left are reported.
+//    The autopilot's passes (side_pass_crossed with autopilot: true, PR L1) book no sidePassing; how
+//    many it went past centre past centre under 3 m off is reported (result.day.sidePass), not checked.
 // 2. full (?traffic=full): no rider (window.__game.bicycles is null, no bicycle_spawned).
 // 3. off (?riders=off): no roadway rider, no pavement rider, no stroller.
+// 4. close (PR L1, 第18条第3項): the player's car, not the autopilot, put 10 m behind a riding rider
+//    and 1.67 m right of it (centres; a 0.45 m gap) and pushed straight on at 45 km/h past it, up to
+//    --attempts riders: a crossing under 1 m above 30 km/h (side_pass_crossed offence) is booked as
+//    sidePassing (violation_booked, law.state.log); waived where the hour's target is 0. No
+//    uncaught_error, no log_schema_invalid.
 //
-// Run: pnpm exec tsx scripts/qa/bicycles.ts [--phases day,full,off] [--seconds 150] [--chases 5]
+// Run: pnpm exec tsx scripts/qa/bicycles.ts [--phases day,full,off,close] [--seconds 150] [--chases 5]
 //        [--start 35.6717,139.7650] [--hour 8] [--weather clear|rain] [--out result.json]
 //        [--base http://localhost:5173/tokyo-od-game/]
 //      (just check-bicycles; a dev server). Writes .qa/bicycles/<out>; exit 1 on a failed check.
-//      --hour 3 (target 0) waives the "appears" and the chase checks.
+//      --hour 3 (target 0) waives the "appears", the chase and the close checks.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
@@ -28,7 +35,9 @@ const flag = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
-const phases = (flag("phases") ?? "day,full,off").split(",");
+const phases = (flag("phases") ?? "day,full,off,close").split(",");
+/** Riders the close phase tries the player's own pass on (it stops at the first booked). */
+const attempts = Number(flag("attempts") ?? 5);
 const seconds = Number(flag("seconds") ?? 150);
 const chases = Number(flag("chases") ?? 5);
 const start = flag("start") ?? "35.6717,139.7650";
@@ -247,6 +256,11 @@ if (phases.includes("day")) {
     const follows = lines.filter((l) => l.event === "traffic_kerb_follow");
     const accidents = lines.filter((l) => l.event === "accident" && l.otherKind === "bicycle");
     const riderPass = lines.filter((l) => l.event === "autopilot_rider_pass");
+    // Only crossings near enough to weigh anything (a rider across a 40 m road passed 7 m off says nothing).
+    const autopilotCrossings = lines.filter(
+      (l) => l.event === "side_pass_crossed" && l.autopilot === true && Number(l.gapM) < 3,
+    );
+    const sidePassBooked = lines.filter((l) => l.event === "violation_booked" && l.kind === "sidePassing");
     const settled = counts.filter((c) => c.t >= 20);
     const offTarget = settled.filter((c) => Math.abs(c.riders - c.target) > 1);
     result.day = {
@@ -277,6 +291,14 @@ if (phases.includes("day")) {
       maxFollowS: Math.max(0, ...follows.map((l) => Number(l.followS))),
       followReasons: countBy(follows, "reason"),
       riderPass: countBy(riderPass, "action"),
+      sidePass: {
+        autopilotCrossings: autopilotCrossings.length,
+        outcomes: countBy(autopilotCrossings, "outcome"),
+        leastGap: autopilotCrossings.length
+          ? round(Math.min(...autopilotCrossings.map((l) => Number(l.gapM))))
+          : null,
+        booked: sidePassBooked.length,
+      },
       accidents: accidents.length,
       chases: chaseLog,
       watch: {
@@ -326,6 +348,13 @@ if (phases.includes("day")) {
       watch.autopilot.under1Over30 === 0,
       watch.autopilot,
     );
+    // PR L1: the autopilot's passes are weighed as the player's; none may be booked. How many it went
+    // past (result.day.sidePass) is kept as a count, not a check: the chases find a riding rider only
+    // now and then (the L1 review).
+    check("day: no sidePassing booked (the autopilot drove every pass)", sidePassBooked.length === 0, {
+      booked: sidePassBooked.length,
+      offences: autopilotCrossings.filter((l) => l.outcome === "offence").length,
+    });
     check("day: no accident with a bicycle", accidents.length === 0, accidents.length);
     // A red light holds a rider well under a minute (the plans' cycles are 50–70 s); longer, and not at
     // its dead-end halt, something holds it that should not (design §3.3).
@@ -380,6 +409,109 @@ for (const [phase, over] of [
       );
     }
     checkLogs(phase, lines);
+  } finally {
+    await b.close();
+  }
+}
+
+// ---------- 4. close: the player's own pass, close and fast (PR L1) ----------
+if (phases.includes("close")) {
+  const b = await launch(url({}), { port: await freePort(), width: 1280, height: 800 });
+  try {
+    await ready(b);
+    await sleepS(b, 10);
+    await b.evaluate(`window.__game.env.startNextDay(${hour})`);
+    await sleepS(b, 20);
+    const target = await b.evaluate<number>("window.__game.bicycles.target");
+    const tries: unknown[] = [];
+    const tried: number[] = [];
+    let booked = 0;
+    for (let k = 0; k < attempts && booked === 0; k++) {
+      // A rider riding, not tried before; 10 m behind it and 1.67 m right (0.92 + 0.3 + 0.45), then
+      // pushed on along its heading at 45 km/h for 3 s (the car's own velocity, set each frame: no
+      // autopilot, no steering), past it with about 0.45 m.
+      let placed: { riderId: number; segId: number; widthM: number } | null = null;
+      for (let wait = 0; wait < 20 && !placed; wait++) {
+        placed = await b.evaluate(`(() => {
+          const G = window.__game;
+          const tried = ${JSON.stringify(tried)};
+          const r = G.bicycles.list().find((x) => x.speed > 2 && !tried.includes(x.id));
+          if (!r) return null;
+          const V = G.camera.position.constructor;
+          const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw);
+          const across = 1.67;
+          const at = new V(r.x - fx * 10 - fz * across, r.y + 0.9, r.z - fz * 10 + fx * across);
+          G.vehicle.teleport(at, r.yaw);
+          const v = 45 / 3.6;
+          const until = performance.now() + 3000;
+          const push = () => {
+            const y = G.vehicle.body.linvel().y;
+            G.vehicle.body.setLinvel({ x: fx * v, y, z: fz * v }, true);
+            if (performance.now() < until) requestAnimationFrame(push);
+          };
+          requestAnimationFrame(push);
+          return { riderId: r.id, segId: r.segId, widthM: r.widthM };
+        })()`);
+        if (!placed) await sleepS(b, 1);
+      }
+      if (!placed) break;
+      tried.push(placed.riderId);
+      await sleepS(b, 6);
+      const crossed = parseLines(b.logs).filter(
+        (l) => l.event === "side_pass_crossed" && l.riderId === placed?.riderId,
+      );
+      booked = parseLines(b.logs).filter(
+        (l) => l.event === "violation_booked" && l.kind === "sidePassing",
+      ).length;
+      tries.push({
+        ...placed,
+        crossed: crossed.map(({ gapM, kmh, shiftM, outcome }) => ({ gapM, kmh, shiftM, outcome })),
+      });
+    }
+    const lines = parseLines(b.logs);
+    const crossings = lines.filter((l) => l.event === "side_pass_crossed");
+    const offences = crossings.filter((l) => l.outcome === "offence");
+    const bookedLines = lines.filter((l) => l.event === "violation_booked" && l.kind === "sidePassing");
+    const records = await b.evaluate<
+      Array<{
+        kind: string;
+        label: string;
+        article: string;
+        points: number;
+        fine: number | null;
+        detail?: string;
+      }>
+    >(
+      `window.__game.law.state.log.filter((r) => r.kind === "sidePassing").map((r) => ({ kind: r.kind, label: r.label, article: r.article, points: r.points, fine: r.fine, detail: r.context?.detail }))`,
+    );
+    result.close = {
+      target,
+      tries,
+      crossings: crossings.length,
+      outcomes: countBy(crossings, "outcome"),
+      booked: bookedLines.length,
+      records,
+    };
+    check(
+      "close: the player's pass under 1 m above 30 km/h is an offence (side_pass_crossed)",
+      target === 0 || offences.length >= 1,
+      crossings.map(({ gapM, kmh, shiftM, outcome, autopilot }) => ({
+        gapM,
+        kmh,
+        shiftM,
+        outcome,
+        autopilot,
+      })),
+    );
+    check(
+      "close: it is booked as sidePassing, 2 points, 7,000 yen (violation_booked, law.state.log)",
+      target === 0 ||
+        (bookedLines.length >= 1 &&
+          records.length >= 1 &&
+          records.every((r) => r.points === 2 && r.fine === 7000 && r.article === "道路交通法 第18条第3項")),
+      { target, booked: bookedLines.length, records },
+    );
+    checkLogs("close", lines);
   } finally {
     await b.close();
   }
