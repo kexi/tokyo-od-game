@@ -751,6 +751,79 @@ export const LOG_EVENTS = {
     widthM: z.number(),
   }),
   /**
+   * The roadway riders' target changed (bicycles.ts, bicycleVolume.ts roadwayBicycleTarget): as the
+   * game clock turns or the rain starts or stops. The target and the riders on the road now, the
+   * graphics' cap on the cars it is taken from, the hour's shape (8時台 = 1), the clock (JST hours), the
+   * rain and the scale over the statistics.
+   */
+  bicycle_target_changed: info({
+    target: count,
+    bicycles: count,
+    maxCars: count,
+    shape: z.number(),
+    clockH: z.number(),
+    raining: z.boolean(),
+    scale: z.number(),
+  }),
+  /**
+   * A roadway rider was put on the road (bicycles.ts, TrafficAI.adopt): its number, the traffic car's
+   * id (traffic_kerb_pass riderId), its road, the bike, its cruise (km/h) and the road's width (m).
+   */
+  bicycle_spawned: info({
+    riderId: count,
+    carId: count,
+    segId: z.number().int(),
+    variant: z.enum(["city", "sport"]),
+    cruiseKmh: z.number(),
+    widthM: z.number(),
+  }),
+  /**
+   * A roadway rider was taken off: far (600 m), unseen (450 m out of view), deadEnd (3 s at a road
+   * with no way on, out of view), overTarget, lost (a new graph without its road), blocked (30 s
+   * standing out of view) or cleared; and how far from the focus (m; null: no focus).
+   */
+  bicycle_released: info({
+    riderId: count,
+    segId: z.number().int(),
+    reason: z.enum(["far", "unseen", "deadEnd", "overTarget", "lost", "blocked", "cleared"]),
+    distM: count.nullable(),
+  }),
+  /**
+   * A roadway rider began or stopped yielding at the edge (第27条第2項, bicycles.ts): the seconds a car
+   * had stayed behind it, and why it ended (passed: nothing within 10 m behind; notPassed: 10 s
+   * standing; moved: off the road it stopped on).
+   */
+  bicycle_yield: info({
+    riderId: count,
+    segId: z.number().int(),
+    followedS: z.number(),
+    phase: z.enum(["start", "end"]),
+    reason: z.enum(["passed", "notPassed", "moved"]).nullable(),
+  }),
+  /**
+   * A roadway rider came up to a parked car in its way (bicycles.ts): out round it at once (nothing
+   * behind, 第26条の2第2項), or held behind it while a car is within 25 m behind (then out).
+   */
+  bicycle_step_out: info({
+    riderId: count,
+    segId: z.number().int(),
+    phase: z.enum(["held", "out"]),
+  }),
+  /**
+   * The autopilot's decision on a rider at the left edge changed (main.ts from AutoDriver.riderPass,
+   * kerbPass.ts; the robotaxi's driver is its own and not logged): free / pass / follow (none: no
+   * rider weighed any more) and a follow's reason, the gap the car expects (m), its
+   * shift right (m), the cap (km/h; null: none) and whether it is beside the rider with it held.
+   */
+  autopilot_rider_pass: info({
+    action: z.enum(["free", "pass", "follow", "none"]),
+    reason: z.enum(["noRoom", "oncoming", "noOvertake", "leftTurn", "crosswalk"]).nullable(),
+    gapM: z.number().nullable(),
+    shiftM: z.number().nullable(),
+    capKmh: z.number().nullable(),
+    beside: z.boolean(),
+  }),
+  /**
    * The street crowd's target changed (main.ts, crowdVolume.ts): on entering a town, as the game clock
    * turns or the rain starts or stops. The new target and the people walking now, the town's residents'
    * and daytime densities (per km²), the clock (JST hours), the day's weight between them and the
@@ -821,7 +894,7 @@ export const LOG_EVENTS = {
   /**
    * A crash: the car's speed, and for a body with a mass the blow by both masses (Δv, energy).
    * `otherKind` who was hit (a traffic car, a kerbside parked car, the robotaxi, a patrol, a bus, a
-   * person; else `kind` again); `otherRef` its number in autopilot_front_pick. Without a mass
+   * roadway bicycle (a vehicle accident in PR B1; the rider's injury is PR B2), a person; else `kind` again); `otherRef` its number in autopilot_front_pick. Without a mass
    * record, Δv from the velocities over the frame's steps (`deltaVFrom`: velocities; the other's
    * only for a patrol or the robotaxi, the dynamic cars) and `otherKmhBefore` its speed before them.
    */
@@ -834,6 +907,7 @@ export const LOG_EVENTS = {
       "robotaxi",
       "patrol",
       "bus",
+      "bicycle",
       "pedestrian",
       "vehicle",
       "building",
@@ -1740,14 +1814,16 @@ export const LOG_EVENTS = {
   }),
   /**
    * scripts/qa/traffic-hour.ts read the traffic of a page: the phase of the run (the ?time= preset or
-   * the hour jumped to), the seconds into it, the game clock (JST HH:MM), the cars on the road and the
-   * target, and the cars by kind (bus, truck10t, truck8t, motorbike, taxi, car).
+   * the hour jumped to), the seconds into it, the game clock (JST HH:MM), the cars the target counts
+   * (TrafficAI.counts().generic) and the adopted ones (the 都営バス and the roadway bicycles), the
+   * target, and every car by kind (bus, truck10t, truck8t, motorbike, bicycle, taxi, car).
    */
   traffic_hour_sampled: info({
     phase: z.string(),
     elapsedS: count,
     clock: z.string(),
     cars: count,
+    adopted: count,
     target: count,
     kinds: counts,
   }),

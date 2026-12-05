@@ -1,6 +1,10 @@
 // Real-time performance samples, without the virtual clock used by drive.mjs.
 // node scripts/qa/perf.mjs --label before [--seconds 20 --runs 3 --warmup 30 --start lat,lon]
+//   [--traffic full|clock] [--riders on|off]
 // --start moves the start point (default Tokyo Station, where the baselines were taken).
+// --traffic clock drops ?traffic=full (the hour's cars, and the street life with them: the roadway
+// riders, PR B1); --riders off adds ?riders=off, for the same run without the bicycles and strollers.
+// The baselines (knowledge/perf-baseline.md) are taken with the default, ?traffic=full.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, platform, release } from "node:os";
@@ -21,6 +25,10 @@ const warmup = Number(args.warmup ?? 30);
 const isValid = [seconds, runs, warmup].every((n) => Number.isFinite(n) && n > 0) && Number.isInteger(runs);
 if (!isValid) throw new Error("seconds, runs and warmup must be positive (runs an integer)");
 const label = args.label ?? "sample";
+const trafficMode = args.traffic ?? "full";
+const ridersMode = args.riders ?? "on";
+const isModes = ["full", "clock"].includes(trafficMode) && ["on", "off"].includes(ridersMode);
+if (!isModes) throw new Error("--traffic must be full or clock, --riders on or off");
 const start = args.start ?? "35.681236,139.767125";
 const isStart = /^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(start);
 if (!isStart) throw new Error("start must be lat,lon");
@@ -35,6 +43,7 @@ mkdirSync(out, { recursive: true });
 const git = (...params) => execFileSync("git", params, { encoding: "utf8" }).trim();
 const report = {
   label,
+  modes: { traffic: trafficMode, riders: ridersMode },
   commit: git("rev-parse", "HEAD"),
   diff: git("diff", "--stat"),
   host: { platform: platform(), release: release(), cpu: cpus()[0]?.model, load: loadavg() },
@@ -57,7 +66,8 @@ for (const [time, weather] of [
     time,
     weather,
     // The cap's cars at any hour (main.ts ?traffic=full): the baselines were taken with a full road.
-    traffic: "full",
+    ...(trafficMode === "full" && { traffic: "full" }),
+    ...(ridersMode === "off" && { riders: "off" }),
   }))
     url.searchParams.set(key, value);
   const b = await launch(url.href, { port: Number(args.port ?? 9351) });

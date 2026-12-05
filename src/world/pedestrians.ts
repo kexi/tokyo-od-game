@@ -19,7 +19,15 @@ import {
   type BicycleModel,
   type BicycleVariant,
 } from "./bicycleModel";
-import { animateHuman, createHuman, disposeHuman, FILM_GRIP, poseFilming, type HumanModel } from "./human";
+import {
+  animateHuman,
+  createHuman,
+  disposeHuman,
+  FILM_GRIP,
+  poseFilming,
+  type HumanColors,
+  type HumanModel,
+} from "./human";
 import type { Segment } from "./roads";
 import type { SidewalkNetwork, Walk } from "./sidewalks";
 import {
@@ -384,6 +392,21 @@ const SHIRTS = [
 const PANTS = [0x2b3445, 0x1e1e22, 0x5b4b3a, 0x7a8696, 0x3f5e3a];
 const HAIR = [0x1a1410, 0x3b2a1f, 0x6b4a2f, 0x888888, 0xb08a5a];
 const SKIN = [0xf1c9a5, 0xe0ac86, 0xc68b62];
+
+/**
+ * A person's colours from their id, as the crowd draws them: the roadway riders (bicycles.ts) dress
+ * from the same lists. A hash of the id, not a draw: nothing else moves.
+ */
+export function humanColorsFor(id: number): HumanColors {
+  const pick = <T>(arr: T[], salt: number) => arr[Math.abs(Math.imul(id, 31 + salt)) % arr.length];
+  return {
+    shirt: pick(SHIRTS, 1),
+    pants: pick(PANTS, 2),
+    skin: pick(SKIN, 3),
+    hair: pick(HAIR, 4),
+    umbrella: pick([0x223355, 0xaa2233, 0x226644, 0xeeeeee], 5),
+  };
+}
 
 /**
  * Street crowd around the player. Most walk the pavements of the road network and cross at
@@ -1258,14 +1281,7 @@ export class Pedestrians {
     const isRider = !isPusher && this.wantsBike(id, walk);
     const drawn = profileFor(id);
     const profile = isPusher ? { ...drawn, role: STROLLER_ROLE } : drawn;
-    const pick = <T>(arr: T[], salt: number) => arr[Math.abs(Math.imul(profile.id, 31 + salt)) % arr.length];
-    const colors = {
-      shirt: pick(SHIRTS, 1),
-      pants: pick(PANTS, 2),
-      skin: pick(SKIN, 3),
-      hair: pick(HAIR, 4),
-      umbrella: pick([0x223355, 0xaa2233, 0x226644, 0xeeeeee], 5),
-    };
+    const colors = humanColorsFor(profile.id);
     // The bike's riding pose was solved for the skeleton at height 1 (bicycleModel.ts mountRider).
     const height = isRider ? 1 : 0.92 + (profile.id % 7) * 0.025;
     const kg = pedestrianKg(profile.id, height);

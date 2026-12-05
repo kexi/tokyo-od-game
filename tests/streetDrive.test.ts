@@ -225,12 +225,16 @@ describe("the run's results: resume and exit code", () => {
   });
   const empty: StreetSummary = { pass: [], fail: [], known: [], knownMain: [], invalid: [], missing: [] };
 
-  it("resumes a result of the same data, case lists and baseline only", () => {
+  it("resumes a result of the same data, case lists, baseline and riders' mode only", () => {
     expect(isReusable(result("a", "pass"), key)).toBe(true);
     expect(isReusable(result("a", "pass", { ...key, tilesSha256: "other" }), key)).toBe(false);
     expect(isReusable(result("a", "pass", { ...key, baseline: "/main" }), key)).toBe(false);
     expect(isReusable(result("a", "pass", { ...key, siteLanes: "s" }), key)).toBe(false);
     expect(isReusable(result("a", "pass", { ...key, holeLanes: "h" }), key)).toBe(false);
+    // The riders' mode (street-drive.ts --riders, PR B1): an "off" result is no "on" one, nor one from before.
+    expect(isReusable(result("a", "pass", { ...key, riders: "off" }), { ...key, riders: "on" })).toBe(false);
+    expect(isReusable(result("a", "pass", key), { ...key, riders: "on" })).toBe(false);
+    expect(isReusable(result("a", "pass", { ...key, riders: "on" }), { ...key, riders: "on" })).toBe(true);
     expect(isReusable({ place: { id: "a" }, verdict: "pass" } as never, key)).toBe(false);
     expect(isReusable(null, key)).toBe(false);
   });

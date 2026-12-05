@@ -1,6 +1,8 @@
 // Whether the traffic follows the game clock's hour (knowledge/traffic-volume-by-hour.md): opens the
-// game at a ?time= preset, starts it, and every 3 s reads the cars on the road, the hour's target and
-// the cars by kind (window.__game.traffic, dev build only), one traffic_hour_sampled line each. With
+// game at a ?time= preset, starts it, and every 3 s reads the cars the hour's target counts
+// (TrafficAI.counts().generic: not the adopted 都営バス and roadway bicycles, which come and go as their
+// owners say), the adopted ones, the hour's target and the cars by kind (window.__game.traffic, dev
+// build only), one traffic_hour_sampled line each. With
 // --jump <hour> it then sets the clock to that hour of the next day (Environment.startNextDay) and to
 // 17:00, sampling each as long again. The player's car stands still throughout.
 //
@@ -13,7 +15,7 @@ import { launch } from "./browser.mjs";
 import { freePort } from "./ports.ts";
 import { log } from "../../src/log.ts";
 
-type Sample = { clock: string; cars: number; target: number; kinds: Record<string, number> };
+type Sample = { clock: string; cars: number; adopted: number; target: number; kinds: Record<string, number> };
 
 const flag = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -37,7 +39,8 @@ const READ = `(() => {
     const k = c.vehicle?.kind ?? (c.taxi ? "taxi" : "car");
     kinds[k] = (kinds[k] ?? 0) + 1;
   }
-  return { clock: jst.toISOString().slice(11, 16), cars: G.traffic.count(), target: G.traffic.targetCount(), kinds };
+  const counts = G.traffic.counts();
+  return { clock: jst.toISOString().slice(11, 16), cars: counts.generic, adopted: counts.adopted, target: G.traffic.targetCount(), kinds };
 })()`;
 
 const rows: Array<Sample & { phase: string; elapsedS: number }> = [];

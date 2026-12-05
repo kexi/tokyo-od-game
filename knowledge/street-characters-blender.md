@@ -132,7 +132,7 @@ sources:
 
 ## ゲームでの使い方（2026-12-05、PR M1）
 
-`src/world/bicycleModel.ts` が起動時に bicycle.glb を読む（main.ts の読み込みの並びに 1 行）。道にはまだ出さない。置けるのは開発ビルドのデバッグのフックだけ（下の「デバッグのフック」）。道を走らせるのは設計の PR B1。[^bicycle-game]
+`src/world/bicycleModel.ts` が起動時に bicycle.glb を読む（main.ts の読み込みの並びに 1 行）。道にはまだ出さない。置けるのは開発ビルドのデバッグのフックだけ（下の「デバッグのフック」）。道を走らせるのは設計の PR B1。[^bicycle-game] → 2026-12-05（PR B1）: 車道を走るようになった（`src/world/bicycles.ts` が `createBicycle`・`mountRider`・`rideBicycle`・`setBicycleLamps`・`disposeBicycle` を使う。[ふだんの道の自転車とベビーカー](bicycles-and-strollers.md)「車道の自転車（B1）」）。
 
 - 読み込み: `CityBike`・`SportBike` のノードの `userData.bicycle` を zod で読む（`parseBicycleSpec`）。読めない・変種が無いときは `bicycle_model_failed` を warn して、自転車なしで続ける（`hasBicycleModel` が偽）。テストは `registerBicycleModels(scene)` に JSON から組んだ場面を渡す（officer.ts と同じ形）。
 - 1 台の形（`createBicycle(variant, color?)`）: `object`（持ち主が動かし向ける。TrafficAI は毎フレーム rotation を書く）→ `tilt`（足を着くときの傾き）→ 変種のノードの木の複製と乗る人。形状と材質はテンプレートと共有し、フレームの色（`CityPaint`・`SportPaint`）は色ごとに 1 つの複製、灯火の材質（HeadLamp・Reflector・PedalReflector）は 1 台ごとに持つ（`setBicycleLamps` で夜だけ光らせる。glb の HeadLamp は emissive が 1 のまま書き出されているので、作った時点で 0 にする）。

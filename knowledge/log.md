@@ -2,6 +2,10 @@
 
 ## 2026-12-05
 
+- **Update**: [ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) の B1 を Fable の再レビューで訂正。「止まった自転車の横のバスが T1 の 10 km/h をわずかに超える」は自転車の向きで測った産物で誤り（バスの向きで 0.58〜0.61 m、判断は規則 5・上限 20 km/h）、テストを車の向きで測り 0.5 m に戻し、規則 6 が本物の交通のテストで未だ通っていないことを書いた。横に車がいる間は「抜かれなかった」で走り出さないようにした。`blocked` の訂正を「行き止まりの取り違えと列の待ちの両方」に、control-two-way を観察だけに直した。立っている自転車が目標の枠を埋めうること（高円寺南 84 s・雨の銀座 135 s、原因未確認）と B3 への申し送り。
+- **Update**: [ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) の B1 を Fable のレビューで訂正。譲りが止まらずに 1 s で終わっていた（中心どうし・止まった車を除く後方確認で、付いているバスを「いない」と数えた）のを、止まった後に前端から 10 m・止まった車も数える `isCarBehind` に直した。行き先の無い道の終わりを「halt に着いたか」で決め（横断歩道の 6 m 手前で止まった自転車が 30 s の `blocked` になっていた）、`deadEnd`・`blocked` は 60 m より遠い時だけにした。「blocked の多くは赤信号」「直した後の走りで uncaught_error 0」の誤りを訂正（後者は main.ts の `clock` の宣言前の読み、#165 で直った）。出現の台数を同時の最大 3 台と書き分けた。street-drive の `--riders on|off` を足して両方を走らせた。ヘッドレスに自動運転のフレーム 1 以上・行き先の無い halt でない所で画面の中に 60 s 以上立たない、を足した。#164 の曲がりの弧の上に rebase し、左端の自転車に弧が無いことが B1 の前提と合うことを書いた。
+- **Update**: [ふだんの道の自転車とベビーカー](bicycles-and-strollers.md) に「車道の自転車（B1）」を追加（feat/bicycles）。src/world/bicycles.ts（持ち主 Bicycles と操縦役 BicyclePilot）と bicycleRide.ts（規則の純関数）、出す道（幅員 5.5 m 以上・余り 0.55 m）、右左折、数と出現・退場、後ろ 25 m の確認、駐車をよける寄りと手前の halt、譲り、見た目と片付けの順、main.ts の配線、tests/bicycles.test.ts と規則を外して落ちる 20 通り（本物の TrafficAI の駐車、止まっている後ろの車を数えない、行き先の無い道の終わりの halt）、just check-bicycles のヘッドレス、just measure-perf（--traffic clock・--riders off を足した）の負荷、設計から変えたこと、まだのこと、B2・L1・B3 への申し送り。T1 の「配線は B1」「自転車はまだ道にいない」に B1 での扱いを追記。
+- **Update**: [自動運転の復帰と他の交通](autopilot-recovery.md)・[車と人の質量](vehicle-mass-and-collisions.md)・[時刻による交通量](traffic-volume-by-hour.md)・[時刻による自転車の台数](bicycle-volume.md)・[Blender CLI での路上キャラクター](street-characters-blender.md) の「B1 から」「まだ道に出ない」に B1 での扱いを追記。
 - **Update**: [交差点の曲がり方](turn-paths.md) に、Fable の再レビューの nit を反映した。
   - 先の道の曲がりは、曲がる向きにさらに曲がる所だけ数えるようにした（反対へ曲がる先の道で弧が消え 2.07 m 越えていた）。そのテストも足した。
   - `rRoom` で最小回転半径より小さくなる弧を書いた（10t の右折で半径 3.34 m）。
