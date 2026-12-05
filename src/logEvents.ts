@@ -780,12 +780,13 @@ export const LOG_EVENTS = {
   /**
    * A roadway rider was taken off: far (600 m), unseen (450 m out of view), deadEnd (3 s at a road
    * with no way on, out of view), overTarget, lost (a new graph without its road), blocked (30 s
-   * standing out of view) or cleared; and how far from the focus (m; null: no focus).
+   * standing out of view), cleared, or casualty (the player's car hurt its rider: PR B2,
+   * roadway_cyclist_injured); and how far from the focus (m; null: no focus).
    */
   bicycle_released: info({
     riderId: count,
     segId: z.number().int(),
-    reason: z.enum(["far", "unseen", "deadEnd", "overTarget", "lost", "blocked", "cleared"]),
+    reason: z.enum(["far", "unseen", "deadEnd", "overTarget", "lost", "blocked", "cleared", "casualty"]),
     distM: count.nullable(),
   }),
   /**
@@ -912,7 +913,12 @@ export const LOG_EVENTS = {
   /**
    * A crash: the car's speed, and for a body with a mass the blow by both masses (Δv, energy).
    * `otherKind` who was hit (a traffic car, a kerbside parked car, the robotaxi, a patrol, a bus, a
-   * roadway bicycle (a vehicle accident in PR B1; the rider's injury is PR B2), a person; else `kind` again); `otherRef` its number in autopilot_front_pick. Without a mass
+   * roadway bicycle, a person; else `kind` again); `otherRef` its number in autopilot_front_pick.
+   * A roadway bicycle whose rider was hurt (PR B2) is `kind` pedestrian with `otherKind` bicycle; one
+   * only touched or nudged (no blow recorded, or the rider's Δv at 3 km/h or under) stays a vehicle
+   * accident, as in PR B1. `onBicycle`: the person hurt was riding a bicycle (a roadway rider, or a
+   * pavement one on the saddle, pavement_cyclist_injured's wasRiding; someone pushing theirs is a
+   * pedestrian, 第2条第3項第2号, and has none). Without a mass
    * record, Δv from the velocities over the frame's steps (`deltaVFrom`: velocities; the other's
    * only for a patrol or the robotaxi, the dynamic cars) and `otherKmhBefore` its speed before them.
    */
@@ -938,6 +944,7 @@ export const LOG_EVENTS = {
     otherMassKg: z.number().optional(),
     deltaVFrom: z.enum(["mass", "velocities"]).optional(),
     otherKmhBefore: z.number().optional(),
+    onBicycle: z.literal(true).optional(),
   }),
   /**
    * A person and the player's car touched but it was not the driver's accident: the car stood
@@ -962,6 +969,32 @@ export const LOG_EVENTS = {
     wasRiding: z.boolean(),
     otherDeltaVKmh: z.number(),
     otherMassKg: z.number(),
+  }),
+  /**
+   * The player's car hurt a roadway rider (Bicycles.hurt, PR B2), right before the `accident` line of
+   * the same blow, whose otherDeltaVKmh and otherMassKg it repeats with the same rounding: the rider
+   * (bicycle_spawned riderId, traffic_contact carId) is taken off the road, the bike left lying, and
+   * the person is the hurt pedestrian `pedestrianId` the ambulance comes for. Where it rode: its
+   * road, its speed (km/h), how far off its line (extraLeftM, + in to the edge, − out round a parked
+   * car), stepped out or yielding. Its last move right (第26条の2第2項: the owner moves it right only
+   * with nothing coming within 25 m behind): how long before the blow (s), and the nearest road user
+   * going its way behind it then, a standing one too: its front to the rider's rear (m) and its speed
+   * (km/h; null: unknown). Nulls: it never moved right, or nothing was within 60 m behind then.
+   */
+  roadway_cyclist_injured: info({
+    riderId: count,
+    carId: count,
+    pedestrianId: count,
+    segId: z.number().int(),
+    riderKmh: z.number(),
+    extraLeftM: z.number(),
+    steppedOut: z.boolean(),
+    yielding: z.boolean(),
+    otherDeltaVKmh: z.number(),
+    otherMassKg: z.number(),
+    movedRightAgoS: z.number().nullable(),
+    rearGapAtMoveM: z.number().nullable(),
+    rearKmhAtMove: z.number().nullable(),
   }),
   /**
    * A vehicle hit the player's car while it stood (game/vehicleBlow.ts: its own speed going in at

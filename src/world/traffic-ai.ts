@@ -2267,6 +2267,17 @@ export class TrafficAI {
     };
   }
 
+  /**
+   * The car whose mass took a blow (massContacts.takeBlows): its scene object and its collider's
+   * handle (null: no body). Null: not one of the traffic's cars (a parked car, a person).
+   * Why not set the mass's owner: the blows' owner is what the people's loop in main.ts reads as a
+   * person, and a car owned there would need telling apart again.
+   */
+  carOfMass(mass: MassiveBody): { object: Object3D; handle: number | null } | null {
+    const c = this.cars.find((car) => car.mass === mass);
+    return c ? { object: c.object, handle: c.body?.collider(0)?.handle ?? null } : null;
+  }
+
   /** Class and mass of each car (for tests and the accident record), by its scene object. */
   massOfObject(object: Object3D): { massClass: MassClass; kg: number } | null {
     const c = this.cars.find((car) => car.object === object);

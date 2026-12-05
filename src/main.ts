@@ -94,7 +94,7 @@ import { RIDER_HALF_WIDTH } from "./game/kerbPass";
 import { recordedFigures, roadwayRiders, SidePassWatch } from "./game/sidePassing";
 import { CAR_HALF } from "./physics/carBody";
 import { loadSignalModels } from "./world/signalModels";
-import { createBicycle, loadBicycleModels, mountRider } from "./world/bicycleModel";
+import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
 import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
@@ -176,7 +176,8 @@ import {
 } from "./game/traffic";
 import { renderReview } from "./game/violationReview";
 import { loadViolations, saveViolations, ViolationSync } from "./game/violationStore";
-import { ClipPose, CLIP_AFTER_MS, CLIP_BEFORE_MS, cutClip, type ActorDesc } from "./game/replayClip";
+import { ClipPose, CLIP_AFTER_MS, CLIP_BEFORE_MS, cutClip } from "./game/replayClip";
+import { buildActor } from "./game/replayActors";
 import { renderTicket } from "./game/ticketForm";
 import { PolicePatrol, type PatrolKind } from "./game/policePatrol";
 import { PursuitDirector } from "./game/pursuitDirector";
@@ -2988,10 +2989,51 @@ async function main(): Promise<void> {
     vehicle.syncVisuals();
     // The charms feel the chassis' motion over the steps just taken (none: they stay as they are).
     mirrorCharms.update(vehicle.body, steps * world.timestep, cockpit.active);
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    /** traffic_contact for the traffic car of this collider (nothing: not one), Δv from `record` only. */
+    const noteTrafficContact = (other: number, own: number, record: Impact | null, isAccident: boolean) => {
+      const trafficCar = traffic.contactInfo(other);
+      if (!trafficCar) return;
+      const fwd = headingVector(vehicle.quaternion());
+      const to = vehicle.position().clone();
+      const otherPos = traffic.positionOf(other) ?? to;
+      to.subVectors(otherPos, to).setY(0);
+      const bearing = (Math.atan2(fwd.z * to.x - fwd.x * to.z, fwd.x * to.x + fwd.z * to.z) * 180) / Math.PI;
+      // Δv only from the record: `impact` without one is made from the speed after the steps.
+      log("traffic_contact", {
+        ...trafficCar,
+        ownKmh: r1(own),
+        ownDeltaVKmh: record ? r1(record.dvCar * 3.6) : null,
+        otherDeltaVKmh: record ? r1(record.dvOther * 3.6) : null,
+        bearingDeg: Math.round(bearing),
+        isAccident,
+      });
+    };
+    const blows = massContacts.takeBlows();
+    // Roadway riders hurt by the player's car (PR B2, bicycles.ts hurtByBlows): from the same blows as
+    // the people, judged as a person is, then off the road with their person hurt and the bike lying,
+    // and the rescue, the reports and ひき逃げ of anyone hurt (emergency). traffic_contact is written
+    // before the release (the last read of the car), and its contact event below is cooled down so
+    // the blow is booked once. A blow that hurts nobody is left to the contact event, a vehicle blow
+    // as in PR B1 (a scrape is not let off).
+    const ridersHurt =
+      bicycles?.hurtByBlows(blows, vehicle.chassis, pedestrians, (handle, impact) => {
+        contactCooldown.set(handle, now + 3000);
+        noteTrafficContact(handle, impact.carSpeed * 3.6, impact, true);
+      }) ?? [];
+    for (const hit of ridersHurt) {
+      input.pad.contact("impact", hit.impact.dvCar + 1);
+      emergency.start(hit.casualty, now);
+      onAccident("pedestrian", hit.judged.carKmh, hit.casualty.profile.name, hit.impact, {
+        otherKind: "bicycle",
+        otherRef: logRefOf(hit.object),
+        onBicycle: true,
+      });
+    }
     // People hit by the player's car, from the blows the mass contacts resolved (not from the
     // contact events below: a person bowled over drops their collider, and the event then named
     // nobody, so no accident was booked at speed).
-    for (const blow of massContacts.takeBlows()) {
+    for (const blow of blows) {
       const isPlayersCar = blow.car === vehicle.chassis;
       const ped = blow.body.owner as Pedestrian | null;
       const isPerson = blow.body.kind === "person" && ped !== null;
@@ -3014,9 +3056,15 @@ async function main(): Promise<void> {
       }
       pedestrianCooldown.set(ped, now + 3000);
       input.pad.contact("impact", blow.impact.dvCar + 1);
+      // On the saddle of a pavement bicycle (pavement_cyclist_injured's wasRiding: read before knockDown
+      // lays it down). Someone pushing theirs is a pedestrian (第2条第3項第2号) and has none.
+      const isRiding = ped.bike?.mode === "ride";
       pedestrians.knockDown(ped);
       emergency.start(ped, now);
-      onAccident("pedestrian", judged.carKmh, ped.profile.name, blow.impact, { otherKind: "pedestrian" });
+      onAccident("pedestrian", judged.carKmh, ped.profile.name, blow.impact, {
+        otherKind: "pedestrian",
+        ...(isRiding && { onBicycle: true as const }),
+      });
     }
     events.drainCollisionEvents((h1, h2, started) => {
       if (!started) return;
@@ -3055,7 +3103,6 @@ async function main(): Promise<void> {
       const record = massContacts.recentImpact(other);
       const own = ownKmhIntoBlow(record, ownKmhBeforeSteps);
       const { isAccident, isStandingBump } = judgeVehicleBlow(what, kmh, own);
-      const r1 = (v: number) => Math.round(v * 10) / 10;
       if (isStandingBump)
         log("vehicle_bump", {
           ownKmh: r1(own),
@@ -3064,24 +3111,7 @@ async function main(): Promise<void> {
           otherDeltaVKmh: record ? r1(record.dvOther * 3.6) : undefined,
           otherMassKg: record ? Math.round(record.otherKg) : undefined,
         });
-      const trafficCar = traffic.contactInfo(other);
-      if (trafficCar) {
-        const fwd = headingVector(vehicle.quaternion());
-        const to = vehicle.position().clone();
-        const otherPos = traffic.positionOf(other) ?? to;
-        to.subVectors(otherPos, to).setY(0);
-        const bearing =
-          (Math.atan2(fwd.z * to.x - fwd.x * to.z, fwd.x * to.x + fwd.z * to.z) * 180) / Math.PI;
-        // Δv only from the record: `impact` without one is made from the speed after the steps.
-        log("traffic_contact", {
-          ...trafficCar,
-          ownKmh: r1(own),
-          ownDeltaVKmh: record ? r1(record.dvCar * 3.6) : null,
-          otherDeltaVKmh: record ? r1(record.dvOther * 3.6) : null,
-          bearingDeg: Math.round(bearing),
-          isAccident,
-        });
-      }
+      noteTrafficContact(other, own, record, isAccident);
       // judgeVehicleBlow never calls the ground an accident; the check keeps the type narrow.
       if (isAccident && what !== "ground")
         onAccident(what, kmh, "", impact, accidentOther(other, what, record));
@@ -5835,17 +5865,6 @@ async function main(): Promise<void> {
       moment: clip.moment,
     });
   };
-  /** A model like the one recorded (vehicle kind, car colour, person's looks). */
-  const buildActor = (d: ActorDesc): Object3D | null => {
-    if (d.type === "vehicle") return createVehicle(d.kind)?.object ?? null;
-    if (d.type === "lowCar") return createLowCar({ color: d.color, taxi: d.taxi });
-    const person = createHuman(d.colors, d.height, d.variant);
-    // A rider (a roadway one, PR B1, or one on a pavement, P1): the person on the bike, riding.
-    const bike = d.bicycle ? createBicycle(d.bicycle) : null;
-    if (!bike) return person.root;
-    mountRider(bike, person);
-    return bike.object;
-  };
   // Each violation keeps 5 s either side of it, cut from the recording once the after part is in.
   setInterval(() => {
     // The records' and the recording's times are the game's clock.
@@ -6071,6 +6090,8 @@ async function main(): Promise<void> {
     carDvVelocities?: number;
     otherDvVelocities?: number;
     otherKmhBefore?: number;
+    /** The person hurt was riding a bicycle (a roadway rider, or on a pavement one's saddle). */
+    onBicycle?: true;
   };
   /**
    * Who the car hit, for the accident line: traffic, a parked car, the robotaxi, a patrol, a bus,
@@ -6085,7 +6106,7 @@ async function main(): Promise<void> {
     const otherBody = unit?.car.body ?? (isTaxi ? taxi?.car.body : undefined);
     const key = fromTraffic?.key ?? unit ?? (isTaxi ? taxi : null);
     // A 都営バス and a roadway bicycle are traffic cars (adopted): asked first, or they would be
-    // counted as traffic. A bicycle is a vehicle accident in PR B1 (the rider's injury is PR B2).
+    // counted as traffic. A bicycle here is one only nudged (a hurt rider is booked as a person, PR B2).
     const isBicycle =
       fromTraffic !== null && traffic.massOfObject(fromTraffic.key as Object3D)?.massClass === "bicycle";
     const otherKind: AccidentOtherKind = transit.isBusCollider(handle)
@@ -6159,6 +6180,7 @@ async function main(): Promise<void> {
       ...(other.otherKmhBefore !== undefined && {
         otherKmhBefore: Math.round(other.otherKmhBefore * 10) / 10,
       }),
+      ...(other.onBicycle && { onBicycle: true as const }),
     });
   };
 

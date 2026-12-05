@@ -20,8 +20,15 @@
 //    --attempts riders: a crossing under 1 m above 30 km/h (side_pass_crossed offence) is booked as
 //    sidePassing (violation_booked, law.state.log); waived where the hour's target is 0. No
 //    uncaught_error, no log_schema_invalid.
+// 5. hit (PR B2, design §3.5; on a page of its own, as the day phase books no bicycle accident): at
+//    8:00, the player's car put 10 m behind a riding rider on its line and held at 35 km/h into it
+//    for up to 3 s (up to 3 riders until one is hit). Checks: exactly one `accident` line with a
+//    bicycle, kind pedestrian, otherKind bicycle and onBicycle (a second one would be the blow booked
+//    twice); exactly one roadway_cyclist_injured and bicycle_released (casualty); the rider is off
+//    the road; a hurt person lies with the bike lying beside (mode down); the emergency has an
+//    incident for them; no uncaught_error, no log_schema_invalid.
 //
-// Run: pnpm exec tsx scripts/qa/bicycles.ts [--phases day,full,off,close] [--seconds 150] [--chases 5]
+// Run: pnpm exec tsx scripts/qa/bicycles.ts [--phases day,full,off,close,hit] [--seconds 120] [--chases 6]
 //        [--start 35.6717,139.7650] [--hour 8] [--weather clear|rain] [--out result.json]
 //        [--base http://localhost:5173/tokyo-od-game/]
 //      (just check-bicycles; a dev server). Writes .qa/bicycles/<out>; exit 1 on a failed check.
@@ -35,11 +42,11 @@ const flag = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
-const phases = (flag("phases") ?? "day,full,off,close").split(",");
+const phases = (flag("phases") ?? "day,full,off,close,hit").split(",");
 /** Riders the close phase tries the player's own pass on (it stops at the first booked). */
 const attempts = Number(flag("attempts") ?? 5);
-const seconds = Number(flag("seconds") ?? 150);
-const chases = Number(flag("chases") ?? 5);
+const seconds = Number(flag("seconds") ?? 120);
+const chases = Number(flag("chases") ?? 6);
 const start = flag("start") ?? "35.6717,139.7650";
 /** The hour of the next day the clock is moved to in the day phase (8: the riders' busiest). */
 const hour = Number(flag("hour") ?? 8);
@@ -512,6 +519,100 @@ if (phases.includes("close")) {
       { target, booked: bookedLines.length, records },
     );
     checkLogs("close", lines);
+  } finally {
+    await b.close();
+  }
+}
+
+// ---------- 5. hit ----------
+if (phases.includes("hit")) {
+  const b = await launch(url({}), { port: await freePort(), width: 1280, height: 800 });
+  try {
+    await ready(b);
+    await sleepS(b, 10);
+    await b.evaluate(`window.__game.env.startNextDay(${hour})`);
+    type Try = { riderId: number; segId: number; widthM: number; riderKmh: number; gone: boolean } | null;
+    const tries: Try[] = [];
+    const hitIds: number[] = [];
+    for (let k = 0; k < 3 && !tries.some((x) => x?.gone); k++) {
+      // A rider riding, not tried before; up to 60 s for one to come by.
+      let placed: Try = null;
+      for (let wait = 0; wait < 60 && !placed; wait++) {
+        placed = await b.evaluate<Try>(`(() => {
+          const G = window.__game;
+          const tried = ${JSON.stringify(hitIds)};
+          const r = G.bicycles.list().find((x) => x.speed > 2 && !tried.includes(x.id));
+          if (!r) return null;
+          const V = G.camera.position.constructor;
+          const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw);
+          // 10 m behind its centre on its own line, its way, then held at 35 km/h into it.
+          G.vehicle.teleport(new V(r.x - fx * 10, r.y + 0.9, r.z - fz * 10), r.yaw);
+          const until = performance.now() + 3000;
+          const push = () => {
+            const isGone = !G.bicycles.list().some((x) => x.id === r.id);
+            if (isGone || performance.now() > until) return;
+            const v = G.vehicle.body.linvel();
+            G.vehicle.body.setLinvel({ x: fx * 35 / 3.6, y: v.y, z: fz * 35 / 3.6 }, true);
+            requestAnimationFrame(push);
+          };
+          requestAnimationFrame(push);
+          return { riderId: r.id, segId: r.segId, widthM: r.widthM, riderKmh: Math.round(r.speed * 36) / 10, gone: false };
+        })()`);
+        if (!placed) await sleepS(b, 1);
+      }
+      if (!placed) break;
+      hitIds.push(placed.riderId);
+      await sleepS(b, 4);
+      placed.gone = await b.evaluate<boolean>(
+        `!window.__game.bicycles.list().some((x) => x.id === ${placed.riderId})`,
+      );
+      tries.push(placed);
+    }
+    await sleepS(b, 2);
+    const scene = await b.evaluate<{
+      injured: Array<{ id: number; bikeMode: string | null; bikeApartM: number | null }>;
+      incidentVictimId: number | null;
+    }>(`(() => {
+      const G = window.__game;
+      const injured = G.pedestrians.list.filter((p) => p.state === "injured").map((p) => ({
+        id: p.profile.id,
+        bikeMode: p.bike ? p.bike.mode : null,
+        bikeApartM: p.bike ? Math.round(p.bike.model.object.position.distanceTo(p.object.position) * 100) / 100 : null,
+      }));
+      return { injured, incidentVictimId: G.emergency?.incident?.victim.profile.id ?? null };
+    })()`);
+    const lines = parseLines(b.logs);
+    const accidents = lines.filter((l) => l.event === "accident");
+    const riderAccidents = accidents.filter((l) => l.otherKind === "bicycle");
+    const injuredLines = lines.filter((l) => l.event === "roadway_cyclist_injured");
+    const casualtyReleases = lines.filter((l) => l.event === "bicycle_released" && l.reason === "casualty");
+    const hurt = injuredLines[0];
+    const victim = scene.injured.find((p) => hurt !== undefined && p.id === hurt.pedestrianId);
+    result.hit = { tries, accidents, injuredLines, casualtyReleases: casualtyReleases.length, scene };
+    check(
+      "hit: a rider was hit and is off the road",
+      tries.some((x) => x?.gone === true),
+      tries,
+    );
+    check(
+      "hit: exactly one accident with a roadway bicycle, an injury with onBicycle (kind pedestrian, otherKind bicycle)",
+      riderAccidents.length === 1 &&
+        riderAccidents.every((l) => l.kind === "pedestrian" && l.onBicycle === true),
+      riderAccidents,
+    );
+    check(
+      "hit: exactly one roadway_cyclist_injured and one bicycle_released (casualty), Δv as the accident's",
+      injuredLines.length === 1 &&
+        casualtyReleases.length === injuredLines.length &&
+        injuredLines.every((l, i) => l.otherDeltaVKmh === riderAccidents[i]?.otherDeltaVKmh),
+      { injuredLines, releases: casualtyReleases.length },
+    );
+    check(
+      "hit: the person lies hurt with the bike lying beside (mode down), and the emergency is for them",
+      victim !== undefined && victim.bikeMode === "down" && scene.incidentVictimId === victim.id,
+      scene,
+    );
+    checkLogs("hit", lines);
   } finally {
     await b.close();
   }

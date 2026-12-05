@@ -250,6 +250,38 @@ export function isCarBehind(
 }
 
 /**
+ * The nearest road user going the rider's way behind it (or alongside: a negative gap), standing or
+ * not, within 4.5 m to its right or 1.5 m to its left, on its level, with its front within `metres`
+ * of the rider's rear: that gap (m) and its speed (m/s; null: unknown). Null: none. For the record of
+ * a rider's move right (roadway_cyclist_injured), as isCarBehind measures.
+ * Why not isRearClear's reach: it lets a standing car be, and a car standing behind a rider that
+ * moved out and then driving off past it is the case the record is for (L1's hand-over).
+ */
+export function nearestBehind(
+  position: Vector3,
+  forward: Vector3,
+  riderHalf: number,
+  users: readonly RoadUser[],
+  metres: number,
+): { gapM: number; speed: number | null } | null {
+  let best: { gapM: number; speed: number | null } | null = null;
+  for (const u of users) {
+    const dx = u.position.x - position.x;
+    const dz = u.position.z - position.z;
+    const along = dx * forward.x + dz * forward.z;
+    const left = dx * forward.z - dz * forward.x;
+    const gapM = -along - u.half - riderHalf;
+    const isNear = gapM <= metres && along <= u.half + 1;
+    const isOnItsSide = left > -4.5 && left < 1.5;
+    const isSameLevel = Math.abs(u.position.y - position.y) < 3;
+    const isSameWay = u.forward === null || u.forward.x * forward.x + u.forward.z * forward.z > 0.5;
+    const isNearest = best === null || gapM < best.gapM;
+    if (isNear && isOnItsSide && isSameLevel && isSameWay && isNearest) best = { gapM, speed: u.speed };
+  }
+  return best;
+}
+
+/**
  * `current` moved toward `target` by at most `step` (m; + is left), but not right (down) when
  * `mayGoRight` is false: a rider holds its line rather than move out in front of a car (第26条の2第2項).
  */
