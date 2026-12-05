@@ -9,7 +9,10 @@
 // a traffic car does; get out round a parked car, or wait behind it; are taken off in order
 // (person, bike, object, then the traffic's car), never inside the traffic's update; appear from their
 // own random state without moving the traffic's; and the traffic and the autopilot go by them
-// without touching.
+// without touching. PR B2 (design §3.5): the player's car hitting a rider hard enough (the car moving
+// over 1 km/h, the rider's Δv over 3 km/h) hurts its person, who lies beside the bike left lying, as
+// the crowd's casualty; the rider is then neither counted nor drawn; a nudge or a standing car hurts
+// nobody; and the rider's last move right is recorded with who was behind then.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -84,8 +87,12 @@ vi.mock("../src/world/human", async (importOriginal) => {
 import { AutoDriver, type DriveObstacle, type DriveWorld } from "../src/game/autoDriver";
 import { halfLengthOf } from "../src/game/autoTraffic";
 import { isSidePassOffence, RIDER_HALF_WIDTH } from "../src/game/kerbPass";
+import { buildActor } from "../src/game/replayActors";
 import { LocalFrame } from "../src/geo/frame";
+import { onLogLine } from "../src/log";
 import { CAR_HALF } from "../src/physics/carBody";
+import { type Blow, type Impact, massContactsFor } from "../src/physics/massContacts";
+import { ADULT_KG } from "../src/physics/masses";
 import { Vehicle } from "../src/physics/vehicle";
 import { registerBicycleModels } from "../src/world/bicycleModel";
 import {
@@ -93,6 +100,7 @@ import {
   isCarBehind,
   isRearClear,
   isYieldPassable,
+  nearestBehind,
   pickChoice,
   riderChoices,
   riderLeft,
@@ -101,9 +109,10 @@ import {
   yieldLeft,
   type RiderChoice,
 } from "../src/world/bicycleRide";
-import { Bicycles, BicyclePilot, buildRider, type BuildRider } from "../src/world/bicycles";
+import { Bicycles, BicyclePilot, buildRider, type BuildRider, type RiderHurt } from "../src/world/bicycles";
 import { roadwayBicycleTarget, streetBicycles } from "../src/world/bicycleVolume";
 import { carriagewayWidth } from "../src/world/laneChange";
+import { humanColorsFor, Pedestrians } from "../src/world/pedestrians";
 import { RoadGraph, type RoadLine, type Segment } from "../src/world/roads";
 import { gameClock } from "../src/world/ruleTime";
 import {
@@ -1331,5 +1340,566 @@ describe("taking a rider off", () => {
       expect(order.filter((x, i) => order.indexOf(x) === i)).toEqual(want);
       expect(rider.object.parent).toBeNull();
     }
+  });
+});
+
+// ------------------------------------------------------------------ a blow on a rider (PR B2)
+
+/** The crowd's private counters (read for the tests only). */
+type CrowdInside = { nextId: number; spawnSeed: number };
+
+/** An impact as the mass contacts record one: the car's own speed going in and the rider's Δv (km/h). */
+const blowOf = (carKmh: number, riderKmh: number): Impact => ({
+  closing: carKmh / 3.6,
+  carSpeed: carKmh / 3.6,
+  dvCar: 0.2,
+  dvOther: riderKmh / 3.6,
+  energy: 400,
+  carKg: 1500,
+  otherKg: 80.5,
+});
+
+/** The lines logged while `run` runs, parsed. */
+function logged(run: () => void): Array<Record<string, unknown>> {
+  const lines: Array<Record<string, unknown>> = [];
+  const stop = onLogLine((line) => lines.push(JSON.parse(line) as Record<string, unknown>));
+  try {
+    run();
+  } finally {
+    stop();
+  }
+  return lines;
+}
+
+/**
+ * A 9 m street with the real traffic on a floor, one rider placed 300 m along it northbound (its
+ * person and bike kept in `built` so the tests can listen to their disposal), the player's real car
+ * and the crowd (crowd 0: nobody spawns), all on one world.
+ */
+function hitScene() {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = 1 / 60;
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1000, 0.5, 1000).setTranslation(0, -0.5, 0));
+  const graph = new RoadGraph(street(9), frame);
+  for (const seg of graph.segments) seg.limit = 40;
+  const scene = new Scene();
+  const ai = new TrafficAI(scene, world, () => 0, null);
+  ai.isSeen = () => true;
+  ai.setGraph(graph, false);
+  const built: ReturnType<BuildRider>[] = [];
+  const build: BuildRider = (...args) => {
+    const body = buildRider(...args);
+    built.push(body);
+    return body;
+  };
+  const bikes = ownerOf(ai, graph, 1, build);
+  const peds = new Pedestrians(
+    scene,
+    world,
+    () => 0,
+    () => true,
+  );
+  peds.crowd = 0;
+  const contacts = massContactsFor(world);
+  const car = new Vehicle(world);
+  car.setOccupants([{ seat: "driver", kg: ADULT_KG }]);
+  bikes.place(graph.segments[0], 1, 300);
+  const object = bikes.list()[0].object;
+  // One frame so the traffic puts it on its lane, with its body (the player's car near).
+  bikes.update(1 / 60, FOCUS, []);
+  ai.update(1 / 60, FOCUS, object.position.clone(), NORTH, 0);
+  const body = built[0];
+  if (!body) throw new Error("no rider built");
+  return { world, scene, ai, bikes, peds, contacts, car, object, body, rider: adoptedOf(ai, object) };
+}
+
+/** One leg of the player's car's drive: `kmh` along the rider's way and `lateralMps` toward it. */
+type Leg = { kmh: number; seconds: number; lateralMps?: number; isHeld?: boolean };
+
+/**
+ * The player's car put `behind` m behind the rider's centre (and `side` m to its right), settled on
+ * its brakes, then driven leg by leg (set at each leg's start and coasting, or held each step), frame
+ * by frame as main.ts runs one: the steps, the mass contacts, the blows to Bicycles.hurtByBlows with
+ * the player's chassis, then (unless `isStill`: the rider stands where it is) the riders and the
+ * traffic, then the crowd. The riders hurt, every blow on the rider (copied) and, for each rider taken
+ * off, whether the traffic still had its car when beforeOff ran (main.ts writes traffic_contact there).
+ */
+function runInto(
+  s: ReturnType<typeof hitScene>,
+  legs: Leg[],
+  o: { behind?: number; side?: number; isStill?: boolean } = {},
+) {
+  const { world, ai, bikes, peds, contacts, car, rider } = s;
+  const yaw = rider.yaw;
+  const fwd = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const right = new Vector3(-fwd.z, 0, fwd.x);
+  const p = rider.object.position;
+  const behind = o.behind ?? 12;
+  const side = o.side ?? 0;
+  car.teleport(
+    new Vector3(p.x - fwd.x * behind + right.x * side, 0.9, p.z - fwd.z * behind + right.z * side),
+    yaw,
+  );
+  const held = { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true };
+  for (let i = 0; i < 60; i++) {
+    car.update(1 / 60, held);
+    world.step();
+  }
+  if (o.isStill) {
+    // Standing: the traffic is not run, so its motion for the blows is set to none here (the
+    // traffic's private record; it keeps the speed it was placed at otherwise, and moves away).
+    const inside = ai as unknown as { cars: Array<{ object: Object3D; mass: Blow["body"] }> };
+    inside.cars.find((c) => c.object === s.object)?.mass.setMotion(p.x, p.z, 0, 0, 0);
+  }
+  const hurt: RiderHurt[] = [];
+  const touches: Impact[] = [];
+  const atBeforeOff: Array<{ isAlive: boolean; isKnown: boolean }> = [];
+  const riderMass = (ai as unknown as { cars: Array<{ object: Object3D; mass: Blow["body"] }> }).cars.find(
+    (c) => c.object === s.object,
+  )?.mass;
+  const riderCollider = () => {
+    const handle = riderMass ? ai.carOfMass(riderMass)?.handle : null;
+    return handle === null || handle === undefined ? null : world.getCollider(handle);
+  };
+  let touchingSteps = 0;
+  const coast = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  for (const leg of legs) {
+    const lateral = leg.lateralMps ?? 0;
+    const v = {
+      x: (fwd.x * leg.kmh) / 3.6 - right.x * lateral,
+      y: 0,
+      z: (fwd.z * leg.kmh) / 3.6 - right.z * lateral,
+    };
+    car.body.setLinvel(v, true);
+    for (let t = 0; t < leg.seconds; t += 1 / 60) {
+      if (leg.isHeld) car.body.setLinvel({ ...v, y: car.body.linvel().y }, true);
+      car.update(1 / 60, coast);
+      world.step();
+      contacts.afterStep(1 / 60);
+      const blows = contacts.takeBlows();
+      for (const b of blows) if (ai.carOfMass(b.body)?.object === s.object) touches.push({ ...b.impact });
+      // Steps the car's chassis touches the rider's box (within 2 cm, as massContacts counts a touch).
+      const box = rider.alive ? riderCollider() : null;
+      let isTouching = false;
+      if (box)
+        world.contactPair(car.chassis, box, (m) => {
+          for (let i = 0; i < m.numContacts(); i++) if (m.contactDist(i) <= 0.02) isTouching = true;
+        });
+      if (isTouching) touchingSteps++;
+      hurt.push(
+        ...bikes.hurtByBlows(blows, car.chassis, peds, (handle) =>
+          atBeforeOff.push({ isAlive: rider.alive, isKnown: ai.contactInfo(handle) !== null }),
+        ),
+      );
+      if (!o.isStill) {
+        bikes.update(1 / 60, FOCUS, []);
+        ai.update(1 / 60, FOCUS, car.position(), fwd, car.forwardSpeed());
+      }
+      peds.update(1 / 60, FOCUS, car.position(), 0, fwd);
+    }
+  }
+  return { hurt, touches, atBeforeOff, touchingSteps };
+}
+
+/** Into the rider from behind at `kmh`, coasting for 4 s (the rider riding). */
+const rearInto = (s: ReturnType<typeof hitScene>, kmh: number) => runInto(s, [{ kmh, seconds: 4 }]).hurt;
+
+/** The car's front 5 cm behind the standing rider's rear (centre to centre). */
+const touchingBehind = (s: ReturnType<typeof hitScene>) =>
+  (s.car.chassis.halfExtents()?.z ?? 2.15) + s.rider.half + 0.05;
+
+describe("the player's car hits a roadway rider (PR B2, design §3.5: the user's decision, an injury)", () => {
+  it("running into it from behind at 35 km/h: its person lies hurt where it was, an injury by the pedestrians' rule, logged before the release", () => {
+    const s = hitScene();
+    let run: ReturnType<typeof runInto> | null = null;
+    const lines = logged(() => {
+      run = runInto(s, [{ kmh: 35, seconds: 4 }]);
+    });
+    const { hurt: hits, atBeforeOff } = run as unknown as ReturnType<typeof runInto>;
+    expect(hits.length).toBe(1);
+    // traffic_contact's moment (main.ts): the traffic still has the car.
+    expect(atBeforeOff).toEqual([{ isAlive: true, isKnown: true }]);
+    const [hit] = hits;
+    expect(hit.judged.isAccident).toBe(true);
+    expect(hit.judged.carKmh).toBeGreaterThan(1);
+    expect(hit.judged.victimKmh).toBeGreaterThan(3);
+    const casualty = hit.casualty;
+    if (!casualty) throw new Error("no casualty");
+    expect(casualty.state).toBe("injured");
+    expect(s.peds.list).toEqual([casualty]);
+    // Where the rider was (its object kept its last place), the person the rider's own.
+    expect(casualty.object.position.distanceTo(s.object.position)).toBeLessThan(0.01);
+    expect(casualty.model).toBe(s.body?.human);
+    expect(casualty.model.root.parent).toBe(casualty.object);
+    expect(casualty.object.parent).toBe(s.scene);
+    // Hurt people have no body: nothing more to hit (main.ts books one accident).
+    expect(casualty.body).toBeNull();
+    const events = lines.map((l) => l.event);
+    const injured = lines.find((l) => l.event === "roadway_cyclist_injured");
+    expect(injured).toMatchObject({
+      pedestrianId: casualty.profile.id,
+      otherDeltaVKmh: Math.round(hit.impact.dvOther * 36) / 10,
+      otherMassKg: Math.round(hit.impact.otherKg),
+    });
+    expect(lines.find((l) => l.event === "bicycle_released")).toMatchObject({ reason: "casualty" });
+    expect(events.indexOf("roadway_cyclist_injured")).toBeLessThan(events.indexOf("bicycle_released"));
+  });
+
+  it("leaves its bike lying beside the person, in the scene on its own, with no body; it moves with the world and goes with them", () => {
+    const s = hitScene();
+    const colliders = () => {
+      let n = 0;
+      s.world.forEachCollider(() => n++);
+      return n;
+    };
+    const collidersBefore = colliders();
+    const [hit] = rearInto(s, 35);
+    const casualty = hit?.casualty;
+    const bike = casualty?.bike;
+    if (!casualty || !bike) throw new Error("no bike left");
+    expect(bike.model).toBe(s.body?.bike);
+    expect(bike.mode).toBe("down");
+    expect(bike.model.rider).toBeNull();
+    expect(bike.model.object).not.toBe(s.object);
+    expect(bike.model.object.parent).toBe(s.scene);
+    // Half a metre to the person's left (the kerb's side), on its left side away from them, along the
+    // way the rider rode; the person out of the riding lean.
+    expect(casualty.heading).toBe(s.rider.yaw);
+    expect(bike.model.object.rotation.y).toBeCloseTo(s.rider.yaw, 9);
+    expect(bike.model.tilt.rotation.z).toBeCloseTo(-Math.PI / 2, 6);
+    const offset = bike.model.object.position.clone().sub(casualty.object.position);
+    const leftOf = new Vector3(Math.cos(s.rider.yaw), 0, -Math.sin(s.rider.yaw));
+    expect(offset.dot(leftOf)).toBeCloseTo(0.5, 3);
+    expect(offset.length()).toBeCloseTo(0.5, 3);
+    expect(casualty.model.body.rotation.x).toBe(0);
+    // The autopilot sees it; the cars go over it (no collider of its own, as P1's).
+    expect(s.peds.obstaclePoints()).toEqual(expect.arrayContaining([...bike.ends]));
+    // The rider's box went with the release, and nothing came in its place.
+    expect(colliders()).toBe(collidersBefore - 1);
+    const before = bike.model.object.position.clone();
+    s.peds.transform((v) => v.add(new Vector3(5, 0, -3)), 0);
+    expect(bike.model.object.position.toArray()).toEqual(before.add(new Vector3(5, 0, -3)).toArray());
+    s.peds.rescue(casualty);
+    expect(bike.model.object.parent).toBeNull();
+    expect(casualty.object.parent).toBeNull();
+    expect(s.peds.list).toEqual([]);
+  });
+
+  it("is then neither counted nor drawn: off the riders and the traffic, its object retired, its person and bike not freed", () => {
+    const s = hitScene();
+    const freed: string[] = [];
+    s.body?.human.umbrella.traverse((o) => {
+      if (o instanceof Mesh) o.geometry.addEventListener("dispose", () => freed.push("human"));
+    });
+    for (const m of s.body?.bike.lamps.values() ?? [])
+      m.addEventListener("dispose", () => freed.push("bike"));
+    const [hit] = rearInto(s, 35);
+    expect(hit?.casualty).not.toBeNull();
+    expect(s.bikes.count()).toBe(0);
+    expect(s.bikes.list()).toEqual([]);
+    expect(s.bikes.isRider(s.object)).toBe(false);
+    expect(s.rider.alive).toBe(false);
+    expect(s.ai.objects()).not.toContain(s.object);
+    const kinds: Array<string | null> = [];
+    s.ai.forEachCar((_o, _speed, kind) => kinds.push(kind));
+    expect(kinds).not.toContain("bicycle");
+    expect(s.ai.counts().adopted).toBe(0);
+    expect(s.object.parent).toBeNull();
+    // The replay of the last minutes clones what it recorded when it plays: the rider's object still
+    // clones to a bike with its person (a copy: the bike itself lies by the casualty).
+    const copy = s.object.clone(true);
+    const names: string[] = [];
+    let hasPerson = false;
+    copy.traverse((o) => {
+      names.push(o.name);
+      if (o instanceof Mesh && o.geometry.type === "BoxGeometry") hasPerson = true;
+    });
+    expect(names.some((n) => /^(City|Sport)Steer$/.test(n))).toBe(true);
+    expect(hasPerson).toBe(true);
+    // What the replay records (traffic.objects() and the crowd's): the person, as a person on foot.
+    const desc = hit?.casualty?.object.userData.replay;
+    expect(desc).toMatchObject({ type: "human", height: 1, variant: hit?.casualty?.profile.id });
+    expect(desc.bicycle).toBeUndefined();
+    expect(freed).toEqual([]);
+    // Frames on: nothing comes back, nothing is freed.
+    for (let i = 0; i < 60; i++) {
+      s.bikes.update(1 / 60, FOCUS, []);
+      s.ai.update(1 / 60, FOCUS, FAR_PLAYER, NORTH, 0);
+    }
+    expect(s.bikes.count()).toBe(0);
+    expect(freed).toEqual([]);
+  });
+
+  it("hurts nobody when the rider's Δv is 3 km/h or under, or the car stands (1 km/h or under): the rider rides on", () => {
+    for (const [carKmh, riderKmh] of [
+      [30, 3],
+      [30, 2.9],
+      [1, 12],
+      [0.4, 2],
+    ]) {
+      const s = hitScene();
+      const lines = logged(() => {
+        const { judged, casualty } = s.bikes.hurt(s.object, blowOf(carKmh, riderKmh), s.peds);
+        expect(judged.isAccident, `${carKmh} km/h, Δv ${riderKmh}`).toBe(false);
+        expect(casualty).toBeNull();
+      });
+      expect(s.bikes.count()).toBe(1);
+      expect(s.rider.alive).toBe(true);
+      expect(s.object.parent).toBe(s.scene);
+      expect(s.peds.list).toEqual([]);
+      expect(lines.map((l) => l.event)).not.toContain("roadway_cyclist_injured");
+    }
+    // Just over both lines: hurt.
+    const s = hitScene();
+    expect(s.bikes.hurt(s.object, blowOf(1.1, 3.1), s.peds).casualty?.state).toBe("injured");
+    expect(s.bikes.count()).toBe(0);
+  });
+
+  it("a light touch hurts nobody: from behind at a closing 0.3, 0.5 and 0.8 km/h, and a scrape along its side at 30 km/h closing 0.25 m/s", () => {
+    for (const kmh of [0.3, 0.5, 0.8]) {
+      const s = hitScene();
+      const run = runInto(s, [{ kmh, seconds: 1.5, isHeld: true }], {
+        behind: touchingBehind(s),
+        isStill: true,
+      });
+      // They did touch (the car pressed on it for a while), and it hurt nobody.
+      expect(run.touchingSteps, `${kmh} km/h`).toBeGreaterThan(10);
+      expect(run.hurt, `${kmh} km/h`).toEqual([]);
+      // No blow on it, or none that hurts (a real exchange's Δv, not one made from the car's speed).
+      for (const touch of run.touches) expect(touch.dvOther * 3.6).toBeLessThanOrEqual(3);
+      expect(s.bikes.count()).toBe(1);
+      expect(s.peds.list).toEqual([]);
+    }
+    const s = hitScene();
+    // Alongside on its right, 3 cm off, its centre a metre behind the rider's: the side meets it.
+    const side = (s.car.chassis.halfExtents()?.x ?? 0.92) + RIDER_HALF_WIDTH + 0.03;
+    const run = runInto(s, [{ kmh: 30, lateralMps: 0.25, seconds: 0.8, isHeld: true }], {
+      behind: 1,
+      side,
+      isStill: true,
+    });
+    expect(run.touchingSteps).toBeGreaterThan(5);
+    for (const touch of run.touches) expect(touch.dvOther * 3.6).toBeLessThanOrEqual(3);
+    expect(run.hurt).toEqual([]);
+    expect(s.bikes.count()).toBe(1);
+    expect(s.peds.list).toEqual([]);
+  });
+
+  it("a hard blow always hurts: into the standing rider from behind at 10, 20 and 35 km/h", () => {
+    for (const kmh of [10, 20, 35]) {
+      const s = hitScene();
+      const run = runInto(s, [{ kmh, seconds: 1.5 }], { behind: touchingBehind(s) + 1, isStill: true });
+      expect(run.hurt.length, `${kmh} km/h`).toBe(1);
+      expect(run.hurt[0].judged.victimKmh).toBeGreaterThan(3);
+      expect(run.hurt[0].casualty.state).toBe("injured");
+      expect(s.bikes.count()).toBe(0);
+    }
+  });
+
+  it("a nudge does not hold off the hard blow a second later (no cooldown on the blows)", () => {
+    const s = hitScene();
+    const run = runInto(
+      s,
+      [
+        { kmh: 1.5, seconds: 0.5, isHeld: true },
+        { kmh: -4, seconds: 0.4, isHeld: true },
+        { kmh: 30, seconds: 0.6 },
+      ],
+      { behind: touchingBehind(s), isStill: true },
+    );
+    // The nudge: a blow whose Δv hurts nobody; then the hard one, within 1.5 s of it.
+    expect(run.touches.length).toBeGreaterThanOrEqual(2);
+    expect(run.touches[0].dvOther * 3.6).toBeLessThanOrEqual(3);
+    expect(run.hurt.length).toBe(1);
+    expect(run.hurt[0].judged.victimKmh).toBeGreaterThan(20);
+    // beforeOff (main.ts: traffic_contact and the contact event's cooldown) only for the hard one: the
+    // nudge's contact event stays free to be judged as a vehicle blow.
+    expect(run.atBeforeOff.length).toBe(1);
+  });
+
+  it("only the player's car's blows count, and only on a rider the traffic still drives", () => {
+    const s = hitScene();
+    const mass = (s.ai as unknown as { cars: Array<{ object: Object3D; mass: Blow["body"] }> }).cars.find(
+      (c) => c.object === s.object,
+    )?.mass;
+    if (!mass) throw new Error("no rider mass");
+    const other = s.world.createCollider(RAPIER.ColliderDesc.ball(0.5));
+    const hard = blowOf(30, 20);
+    expect(s.bikes.hurtByBlows([{ car: other, body: mass, impact: hard }], s.car.chassis, s.peds)).toEqual(
+      [],
+    );
+    expect(s.bikes.count()).toBe(1);
+    // A car the traffic lost (alive false) has no body to be hit: nothing happens to it.
+    (s.rider as unknown as { alive: boolean }).alive = false;
+    expect(s.bikes.hurt(s.object, hard, s.peds).casualty).toBeNull();
+    expect(s.peds.list).toEqual([]);
+    (s.rider as unknown as { alive: boolean }).alive = true;
+    const hit = s.bikes.hurtByBlows(
+      [{ car: s.car.chassis, body: mass, impact: hard }],
+      s.car.chassis,
+      s.peds,
+    );
+    expect(hit.length).toBe(1);
+  });
+
+  it("a hard blow on a traffic car that is no rider (a sedan of the traffic's own) is not the riders': no beforeOff, nobody hurt", () => {
+    const s = hitScene();
+    s.ai.placeCar(s.rider.seg, 280, 8);
+    // placeCar puts it on the next update.
+    s.ai.update(1 / 60, FOCUS, s.object.position.clone(), NORTH, 0);
+    const inside = s.ai as unknown as { cars: Array<{ object: Object3D; mass: Blow["body"] }> };
+    const sedan = inside.cars.find((c) => c.object !== s.object);
+    if (!sedan) throw new Error("no sedan placed");
+    // 20 m behind the rider, near the player's car: it has a body that could have been hit.
+    expect(s.ai.carOfMass(sedan.mass)?.handle ?? null).not.toBeNull();
+    const offs: number[] = [];
+    const hit = s.bikes.hurtByBlows(
+      [{ car: s.car.chassis, body: sedan.mass, impact: blowOf(30, 20) }],
+      s.car.chassis,
+      s.peds,
+      (handle) => offs.push(handle),
+    );
+    expect(hit).toEqual([]);
+    expect(offs).toEqual([]);
+    expect(s.ai.objects()).toContain(sedan.object);
+    expect(s.bikes.count()).toBe(1);
+    expect(s.peds.list).toEqual([]);
+  });
+
+  it("a casualty with no bike handed over lies out of the riding lean, facing its way", () => {
+    const s = hitScene();
+    const human = s.body?.human;
+    if (!human) throw new Error("no person");
+    expect(human.body.rotation.x).not.toBe(0);
+    const p = s.peds.addCasualty({
+      at: new Vector3(1, 0, 2),
+      heading: 0.7,
+      colors: humanColorsFor(5),
+      profileId: 5,
+      human,
+    });
+    expect(p.model.body.rotation.x).toBe(0);
+    expect(p.heading).toBe(0.7);
+    expect(p.bike).toBeUndefined();
+    expect(p.model.root.parent).toBe(p.object);
+  });
+
+  it("a casualty does not move the crowd's ids nor its spawn sequence", () => {
+    const s = hitScene();
+    const inside = () => {
+      const c = s.peds as unknown as CrowdInside;
+      return { nextId: c.nextId, spawnSeed: c.spawnSeed };
+    };
+    const before = inside();
+    s.bikes.hurt(s.object, blowOf(30, 20), s.peds);
+    expect(s.peds.list.length).toBe(1);
+    expect(inside()).toEqual(before);
+  });
+
+  it("a saved clip draws the rider on its bike and the casualty as a person (buildActor)", () => {
+    const s = hitScene();
+    const stem = (o: Object3D) => {
+      const names: string[] = [];
+      o.traverse((x) => names.push(x.name));
+      return names;
+    };
+    const isHuman = (o: Object3D) => {
+      let found = false;
+      o.traverse((x) => {
+        if (x instanceof Mesh && x.geometry.type === "BoxGeometry") found = true;
+      });
+      return found;
+    };
+    const rider = buildActor(s.object.userData.replay);
+    if (!rider) throw new Error("no rider built");
+    expect(stem(rider).some((n) => /^(City|Sport)Steer$/.test(n))).toBe(true);
+    expect(isHuman(rider)).toBe(true);
+    const casualty = s.bikes.hurt(s.object, blowOf(30, 20), s.peds).casualty;
+    const person = casualty && buildActor(casualty.object.userData.replay);
+    if (!person) throw new Error("no person built");
+    expect(stem(person).some((n) => n.endsWith("Steer"))).toBe(false);
+    expect(isHuman(person)).toBe(true);
+  });
+});
+
+describe("the record of a rider's last move right (L1's and B2's hand-over: the 25 m look behind)", () => {
+  const setup = (behind: number | null) => {
+    const t = standIn(street(9, 0));
+    const bikes = ownerOf(t.traffic, t.graph);
+    bikes.place(t.graph.segments[0], 1, 300);
+    const rider = t.riders[0];
+    rider.speed = 4;
+    t.place(rider);
+    if (behind !== null) t.carBehind(rider, behind);
+    const seg = rider.seg;
+    const { pos, dir } = t.graph.sample(seg, 340);
+    const left = seg.line.width / 2 - 1.1;
+    t.parked.push({ position: new Vector3(pos.x + dir.z * left, 0, pos.z - dir.x * left), yaw: 0, key: {} });
+    const peds = new Pedestrians(
+      new Scene(),
+      new RAPIER.World({ x: 0, y: 0, z: 0 }),
+      () => 0,
+      () => true,
+    );
+    return { t, bikes, rider, peds };
+  };
+  const injuredLine = (s: ReturnType<typeof setup>) =>
+    logged(() => s.bikes.hurt(s.rider.object, blowOf(30, 20), s.peds)).find(
+      (l) => l.event === "roadway_cyclist_injured",
+    );
+
+  it("out round a parked car with a car 40 m behind: when it began, that car's gap to its rear and its speed", () => {
+    const s = setup(40);
+    standInFrames(s.bikes, s.t, s.rider, 6 * 30);
+    const line = injuredLine(s);
+    const half = halfLengthOf(null);
+    expect(line?.movedRightAgoS).toBeGreaterThan(0);
+    expect(line?.rearGapAtMoveM).toBeCloseTo(40 - half - s.rider.half, 0);
+    expect(line?.rearKmhAtMove).toBeCloseTo(4 * 3.6, 1);
+    expect(nearestBehind(new Vector3(), NORTH, 0.925, [], 60)).toBeNull();
+  });
+
+  it("takes the nearest road user its way behind, standing too, and only within 4.5 m right, 1.5 m left, 3 m up and 60 m back", () => {
+    const user = (
+      x: number,
+      z: number,
+      o: { y?: number; heading?: Vector3 | null; speed?: number | null } = {},
+    ) => ({
+      position: new Vector3(x, o.y ?? 0, z),
+      forward: o.heading === undefined ? NORTH : o.heading,
+      half: 2.25,
+      speed: o.speed === undefined ? 5 : o.speed,
+    });
+    const at = (users: ReturnType<typeof user>[]) => nearestBehind(new Vector3(), NORTH, 0.925, users, 60);
+    // Two behind: the nearer, a standing one (its front 10 − 2.25 − 0.925 m from the rider's rear).
+    expect(at([user(-1, -10, { speed: 0 }), user(0, -20)])).toEqual({ gapM: 10 - 2.25 - 0.925, speed: 0 });
+    expect(at([user(0, -10, { speed: null, heading: null })])?.speed).toBeNull();
+    // Each one alone is not it: coming the other way, 5 m right, 2 m left, 4 m up, ahead, too far back.
+    for (const u of [
+      user(0, -10, { heading: new Vector3(0, 0, -1) }),
+      user(-5, -10),
+      user(2, -10),
+      user(0, -10, { y: 4 }),
+      user(0, 4),
+      user(0, -64),
+    ])
+      expect(at([u]), JSON.stringify(u.position)).toBeNull();
+    // Alongside counts (a negative gap).
+    expect(at([user(-1.6, 0)])?.gapM).toBeLessThan(0);
+  });
+
+  it("with nothing behind: when it began, and no one behind; never moved right: all null", () => {
+    const s = setup(null);
+    standInFrames(s.bikes, s.t, s.rider, 6 * 30);
+    const line = injuredLine(s);
+    expect(line?.movedRightAgoS).toBeGreaterThan(0);
+    expect(line?.rearGapAtMoveM).toBeNull();
+    expect(line?.rearKmhAtMove).toBeNull();
+    const still = setup(40);
+    expect(injuredLine(still)).toMatchObject({
+      movedRightAgoS: null,
+      rearGapAtMoveM: null,
+      rearKmhAtMove: null,
+    });
   });
 });

@@ -1,8 +1,10 @@
-import { type Object3D, Vector3 } from "three";
+import { Group, type Object3D, Vector3 } from "three";
 import { halfLengthOf } from "../game/autoTraffic";
 import { RIDER_HALF_WIDTH } from "../game/kerbPass";
+import { judgePedestrianBlow, type PedestrianBlowJudgement } from "../game/pedestrianBlow";
 import type { VehicleInstance } from "../game/vehicleModels";
 import { log } from "../log";
+import type { Blow, Impact } from "../physics/massContacts";
 import { retireObject } from "../render/retire";
 import {
   BICYCLE_BOX,
@@ -20,6 +22,7 @@ import {
   isCarBehind,
   isRearClear,
   isYieldPassable,
+  nearestBehind,
   pickChoice,
   riderChoices,
   riderLeft,
@@ -32,7 +35,7 @@ import {
 } from "./bicycleRide";
 import { roadwayBicycleShapeAt, roadwayBicycleTarget, ROADWAY_BICYCLE_SCALE } from "./bicycleVolume";
 import { createHuman, disposeHuman, type HumanColors, type HumanModel } from "./human";
-import { humanColorsFor } from "./pedestrians";
+import { humanColorsFor, type Pedestrian, type Pedestrians } from "./pedestrians";
 import type { RoadGraph, Segment } from "./roads";
 import {
   PAVEMENT_BICYCLE_PAINTS,
@@ -54,7 +57,7 @@ import { jstHourOfMs } from "./trafficVolume";
  * kerbPass), on roads 5.5 m wide and more only (bicycleRide.ts ridesOn; the narrow ones are PR B3),
  * as many as the statistics give for the hour and the rain (bicycleVolume.ts), and takes them off.
  * The traffic drives them: signals, stop lines, the look ahead, the body and the collisions (a blow
- * is a vehicle accident in B1; the rider's injury is PR B2). Here: the line (ridesOn's left edge, a
+ * that hurts the rider takes it off here, hurt(): PR B2). Here: the line (ridesOn's left edge, a
  * step out round a parked car, in to the edge to let a car by), the halt for those, and the bike's
  * wheels, crank, legs and bars.
  *
@@ -263,6 +266,32 @@ type Rider = {
   /** The traffic's time before which it does not yield again. */
   yieldAgainAt: number;
   stepOut: StepOut | null;
+  /** The person's looks (humanColorsFor of humanVariant): a casualty keeps them (hurt()). */
+  colors: HumanColors;
+  humanVariant: number;
+  /** Moving right last frame, and the last move right's start: when, and who was behind then. */
+  wasMovingRight: boolean;
+  movedRight: { at: number; rear: { gapM: number; speed: number | null } | null } | null;
+};
+
+/** Where a hurt rider's person goes (Pedestrians.addCasualty; the tests their own). */
+export type CasualtySink = Pick<Pedestrians, "addCasualty">;
+
+/** What a blow of the player's car on a roadway rider came to (Bicycles.hurt). */
+export type RiderBlow = {
+  /** By the pedestrians' rule (pedestrianBlow.ts): the car moving, the rider's Δv over 3 km/h. */
+  judged: PedestrianBlowJudgement;
+  /** The person now lying hurt (null: not hurt, or not one of the riders: the rider rides on). */
+  casualty: Pedestrian | null;
+};
+
+/** A rider a blow hurt (Bicycles.hurtByBlows): the blow, the person now lying hurt, the rider's object. */
+export type RiderHurt = {
+  judged: PedestrianBlowJudgement;
+  casualty: Pedestrian;
+  impact: Impact;
+  /** The rider's scene object (retired now): the key the accident line's otherRef is made from. */
+  object: Object3D;
 };
 
 /** What the owner is wired to (main.ts; the tests their own). */
@@ -298,7 +327,15 @@ export type RiderView = {
 };
 
 /** Why a rider was taken off (bicycle_released). */
-export type ReleaseReason = "far" | "unseen" | "deadEnd" | "overTarget" | "lost" | "blocked" | "cleared";
+export type ReleaseReason =
+  | "far"
+  | "unseen"
+  | "deadEnd"
+  | "overTarget"
+  | "lost"
+  | "blocked"
+  | "cleared"
+  | "casualty";
 
 /**
  * The roadway riders' owner: the hour's target, appearing and leaving, the line and the halt each
@@ -489,6 +526,108 @@ export class Bicycles {
     });
   }
 
+  // ------------------------------------------------------------------ a blow
+
+  /**
+   * The blows of `car` (the player's chassis) on the riders, from the mass contacts' list
+   * (massContacts.takeBlows, main.ts, outside the traffic's update) as the people's are judged: each
+   * goes to hurt(), and `beforeOff(handle)` runs right before a hurt rider is taken off (main.ts writes
+   * traffic_contact there, while the traffic still has the car). The riders hurt, in order.
+   * Why the blows and not the contact events: a blow is recorded only for a real exchange (closing
+   * over 0.3 m/s, by both masses, each time the two meet again), while an event comes once per 3 s
+   * cooldown and, without a record, its Δv was made from the car's speed after the steps (a touch at
+   * 0.7 km/h read a Δv of 16 km/h and hurt the rider; a nudge then held off the hard blow after it).
+   * Why only `car`'s: another car's record on the same rider is not the player's blow.
+   */
+  hurtByBlows(
+    blows: readonly Blow[],
+    car: unknown,
+    people: CasualtySink,
+    beforeOff: (handle: number, impact: Impact) => void = () => {},
+  ): RiderHurt[] {
+    const hurt: RiderHurt[] = [];
+    for (const blow of blows) {
+      const isPlayersCar = blow.car === car;
+      if (!isPlayersCar) continue;
+      const hit = this.wiring.traffic.carOfMass(blow.body);
+      const isRiderHit = hit !== null && this.isRider(hit.object);
+      if (!isRiderHit) continue;
+      const isHurt = judgePedestrianBlow(blow.impact).isAccident;
+      if (!isHurt) continue;
+      if (hit.handle !== null) beforeOff(hit.handle, blow.impact);
+      const { judged, casualty } = this.hurt(hit.object, blow.impact, people);
+      if (casualty) hurt.push({ judged, casualty, impact: blow.impact, object: hit.object });
+    }
+    return hurt;
+  }
+
+  /**
+   * The player's car hit the rider of this scene object (hurtByBlows; outside the traffic's update,
+   * so release() takes the car off at once). Judged as a person on foot is
+   * (judgePedestrianBlow, design §3.5): the car moving by its own speed going in (over 1 km/h) and
+   * the rider's Δv over 3 km/h. Then the rider is off the road and its person is hurt: the traffic's
+   * car released, the person lying where it was and the bike lying on their kerb side, both handed to
+   * `people` (addCasualty), whose ambulance takes them; logs roadway_cyclist_injured (right before
+   * the `accident` line of the same blow) and bicycle_released (casualty). Otherwise nothing: the
+   * traffic's shove carries the rider and it rides on.
+   * The order of takeOff, less what is handed over: the person's geometry and the bike's lamps are
+   * not freed (the casualty's own now), the bike is moved out of the object, the object retired, then
+   * the traffic's car released.
+   * Why move the bike out (its `tilt` into a group of its own) and not build a new one: a new bike
+   * would need the paint kept and loses its wheels' and crank's pose; and the traffic's car object
+   * itself is retired by release(), so it may not be drawn again (render/retire.ts).
+   */
+  hurt(object: Object3D, impact: Impact, people: CasualtySink): RiderBlow {
+    const judged = judgePedestrianBlow(impact);
+    const i = this.riders.findIndex((r) => r.car.object === object);
+    // A car the traffic already lost has no body to have been hit (and its object is retired).
+    const isHurtRider = judged.isAccident && i >= 0 && this.riders[i].car.alive;
+    if (!isHurtRider) return { judged, casualty: null };
+    const r = this.riders[i];
+    const car = r.car;
+    const at = car.object.position.clone();
+    const heading = car.yaw;
+    this.riders.splice(i, 1);
+    const bike = r.body.bike;
+    // A copy stays in the traffic's object: the replay of the last minutes clones the objects it
+    // recorded when it plays (main.ts playReplay), and an empty one would show the car hit nothing.
+    const recorded = bike.tilt.clone(true);
+    const lying = new Group();
+    lying.add(bike.tilt);
+    bike.object = lying;
+    car.object.add(recorded);
+    retireObject(car.object);
+    this.wiring.traffic.release(car);
+    const casualty = people.addCasualty({
+      at,
+      heading,
+      colors: r.colors,
+      profileId: r.humanVariant,
+      human: r.body.human,
+      bike,
+    });
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    const move = r.movedRight;
+    log("roadway_cyclist_injured", {
+      riderId: r.id,
+      carId: car.id,
+      pedestrianId: casualty.profile.id,
+      segId: car.seg.id,
+      riderKmh: r1(car.speed * 3.6),
+      extraLeftM: Math.round(r.pilot.extraLeft * 100) / 100,
+      steppedOut: r.stepOut?.phase === "out",
+      yielding: r.yielding !== null,
+      // As the `accident` line of the same blow rounds them (main.ts kmh1 and otherMassKg).
+      otherDeltaVKmh: Math.round(impact.dvOther * 36) / 10,
+      otherMassKg: Math.round(impact.otherKg),
+      movedRightAgoS: move ? r1(this.time - move.at) : null,
+      rearGapAtMoveM: move?.rear ? r1(move.rear.gapM) : null,
+      rearKmhAtMove: move?.rear && move.rear.speed !== null ? r1(move.rear.speed * 3.6) : null,
+    });
+    log("bicycle_released", { riderId: r.id, segId: car.seg.id, reason: "casualty", distM: null });
+    return { judged, casualty };
+  }
+
   // ------------------------------------------------------------------ riding
 
   /** The traffic's cars other than the riders, and `others`, as the road users a rider looks back for. */
@@ -540,7 +679,16 @@ export class Bicycles {
     const deadEnd = this.deadEndHalt(r);
     if (deadEnd !== null) halt = Math.min(halt, deadEnd);
     r.pilot.halt = halt;
-    r.pilot.extraLeft = sideStep(r.pilot.extraLeft, wantLeft, ROADWAY_SIDE_RATE.value * dt, isClear);
+    const before = r.pilot.extraLeft;
+    r.pilot.extraLeft = sideStep(before, wantLeft, ROADWAY_SIDE_RATE.value * dt, isClear);
+    // A move right begins: who was behind then, for the record of a blow (roadway_cyclist_injured).
+    const isMovingRight = r.pilot.extraLeft < before - 1e-9;
+    const isMoveStart = isMovingRight && !r.wasMovingRight;
+    if (isMoveStart) {
+      const rear = nearestBehind(car.object.position, forward, car.half, users, LOOK_M);
+      r.movedRight = { at: this.time, rear };
+    }
+    r.wasMovingRight = isMovingRight;
   }
 
   /**
@@ -815,6 +963,10 @@ export class Bicycles {
       yielding: null,
       yieldAgainAt: 0,
       stepOut: null,
+      colors,
+      humanVariant,
+      wasMovingRight: false,
+      movedRight: null,
     });
     log("bicycle_spawned", {
       riderId: id,

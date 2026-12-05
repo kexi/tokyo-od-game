@@ -134,6 +134,20 @@ export type PavementBike = {
   pushSide: 1 | -1;
 };
 
+/** Someone hurt who was not walking in the crowd (Pedestrians.addCasualty): a roadway rider hit (PR B2). */
+export type Casualty = {
+  /** Where they lie (world, on the ground) and the way they faced (rad). */
+  at: Vector3;
+  heading: number;
+  colors: HumanColors;
+  /** Their profile (profileFor: the name the toast and the incident show) and looks: the rider's own number. */
+  profileId: number;
+  /** The person as they were, at height 1, handed over (out of the bike it rode); absent: made from `colors`. */
+  human?: HumanModel;
+  /** The bike they rode, handed over to lie beside them (moved into the scene); absent: none. */
+  bike?: BicycleModel;
+};
+
 /** A stroller in someone's hands, or left standing while they are down. */
 export type StrollerRide = {
   model: StrollerModel;
@@ -849,6 +863,74 @@ export class Pedestrians {
       otherDeltaVKmh: Math.round(blow.dvOther * 36) / 10,
       otherMassKg: Math.round(blow.otherKg),
     });
+  }
+
+  /**
+   * Someone hurt who was not walking in the crowd: a roadway rider the player's car hit (bicycles.ts
+   * hurt, PR B2). They lie at `at` (state injured, no body: as anyone knockDown left there) and the
+   * ambulance takes them as it takes anyone (rescue); their bike, if given, lies 0.5 m to their left
+   * (the kerb's side) as a hurt pavement cyclist's lies by them (leaveBike) and goes with them. From here on they are the crowd's: the
+   * re-anchoring moves them and the bike, the autopilot sees both (obstaclePoints).
+   * Why the profile from `profileId` and not the crowd's next id: drawing one would move the ids, and
+   * with them the looks and the strollers and bikes, of everyone spawned after (spawnSeed is not drawn
+   * either).
+   */
+  addCasualty(c: Casualty): Pedestrian {
+    const profile = profileFor(c.profileId);
+    // Height 1: a roadway rider's (the riding pose's skeleton, bicycleModel.ts mountRider).
+    const model = c.human ?? createHuman(c.colors, 1, c.profileId);
+    const object = new Group();
+    object.position.copy(c.at);
+    object.add(model.root);
+    model.root.position.set(0, 0, 0);
+    model.root.rotation.set(0, 0, 0);
+    // Out of the riding lean (mountRider's), for the injured pose to tip them straight.
+    model.body.position.set(0, 0, 0);
+    model.body.rotation.set(0, 0, 0);
+    // A saved violation's replay draws them as a person (not on the bike: they are off it).
+    object.userData.replay = { type: "human", colors: c.colors, height: 1, variant: c.profileId };
+    this.scene.add(object);
+    const kg = pedestrianKg(c.profileId, 1);
+    const p: Pedestrian = {
+      profile,
+      object,
+      model,
+      heading: c.heading,
+      speed: 0,
+      phase: c.profileId,
+      state: "injured",
+      stateTime: 0,
+      filmFor: 0,
+      phone: null,
+      body: null,
+      groundCheck: 0,
+      walk: null,
+      blocked: 0,
+      mass: new MassiveBody(kg, kg * 0.025, BODY_GRIP, "person"),
+    };
+    if (c.bike) {
+      p.bike = {
+        model: c.bike,
+        mode: "down",
+        decidedFor: "",
+        speed: 0,
+        slowing: false,
+        waitS: 0,
+        stillS: 0,
+        lastHeading: c.heading,
+        lit: false,
+        ends: [c.at.clone(), c.at.clone()],
+        pushSide: -1,
+      };
+      // Half a metre to their left, on its left side away from them: the kerb's side of a roadway
+      // rider, who keeps to the left edge (第18条第1項). Why not a ridden pavement bike's right
+      // (leaveBike): on the carriageway that lays it out toward the lane, where the cars come.
+      this.layBike(p, p.bike, 1, 0.5);
+    }
+    this.list.push(p);
+    p.mass.setMotion(c.at.x, c.at.z, 0, 0, 0);
+    p.mass.owner = p;
+    return p;
   }
 
   /** Carried away by the ambulance. */
@@ -1587,21 +1669,36 @@ export class Pedestrians {
    */
   private leaveBike(p: Pedestrian, bike: PavementBike): void {
     if (bike.mode === "down") return;
-    const b = bike.model;
     const wasRiding = bike.mode === "ride";
-    const pos = p.object.position;
-    const yaw = p.heading;
     // The bike's middle now (riding: under them; pushing: PUSH_SIDE to the side it was on), then half a
     // metre further out (riding: to their right), so it lies beside them rather than under them.
     const side = wasRiding ? -1 : bike.pushSide;
     const out = side * ((wasRiding ? 0 : PAVEMENT_BICYCLE_PUSH_SIDE.value) + 0.5);
+    this.layBike(p, bike, side, out);
+    const blow = p.mass.impact;
+    log("pavement_cyclist_injured", {
+      pedestrianId: p.profile.id,
+      wasRiding,
+      otherDeltaVKmh: Math.round(blow.dvOther * 36) / 10,
+      otherMassKg: Math.round(blow.otherKg),
+    });
+  }
+
+  /**
+   * The bike lying in the scene on its own, `out` m to their side (+X their left) and on its `side`
+   * away from them (the bike's left is +X, and a lean to its left is −rotation.z), and the person
+   * standing straight at the group's origin, out of its saddle, for the injured pose to tip.
+   */
+  private layBike(p: Pedestrian, bike: PavementBike, side: 1 | -1, out: number): void {
+    const b = bike.model;
+    const pos = p.object.position;
+    const yaw = p.heading;
     b.rider = null;
     this.scene.add(b.object);
     // Their local +X is (cos, −sin) in the world.
     b.object.position.set(pos.x + Math.cos(yaw) * out, pos.y, pos.z - Math.sin(yaw) * out);
     b.object.rotation.set(0, yaw, 0);
     holdFootDown(b, false);
-    // Lying away from them: the bike's left is +X, and a lean to its left is −rotation.z.
     b.tilt.rotation.z = -side * (Math.PI / 2);
     p.object.add(p.model.root);
     p.model.root.position.set(0, 0, 0);
@@ -1610,13 +1707,6 @@ export class Pedestrians {
     p.model.body.rotation.set(0, 0, 0);
     bike.mode = "down";
     placeBikeEnds(p, bike);
-    const blow = p.mass.impact;
-    log("pavement_cyclist_injured", {
-      pedestrianId: p.profile.id,
-      wasRiding,
-      otherDeltaVKmh: Math.round(blow.dvOther * 36) / 10,
-      otherMassKg: Math.round(blow.otherKg),
-    });
   }
 
   private dropBody(p: Pedestrian): void {

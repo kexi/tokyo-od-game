@@ -68,7 +68,7 @@ make-toei-bus-data:
 check-toei-bus-match flags="":
     pnpm exec tsx scripts/qa/toei-bus-match.ts {{ flags }}
 
-# 銀座四丁目で車道の自転車を走らせ、8 時に跳ばして出現・目標どおりの台数・交通の車と自動運転が横を抜くときの車体の間隔（最小・1 m 未満で 30 km/h 超のフレーム・重なり）・自転車との事故 0・uncaught_error 0、自動運転の通過で歩行者等側方安全通過義務違反が記録されないこと、自車で自転車の横を近く速く抜くと記録されること（close の段）と、traffic=full と riders=off で 0 台をヘッドレスで確かめ、.qa/bicycles/result.json に書く（開発サーバーが必要。失敗は終了コード 1。flags は位置引数で、例 just check-bicycles "--phases day --seconds 90"）
+# 銀座四丁目で車道の自転車を走らせ、8 時に跳ばして出現・目標どおりの台数・交通の車と自動運転が横を抜くときの車体の間隔（最小・1 m 未満で 30 km/h 超のフレーム・重なり）・自転車との事故 0・uncaught_error 0、自動運転の通過で歩行者等側方安全通過義務違反が記録されないこと、自車で自転車の横を近く速く抜くと記録されること（close の段）、traffic=full と riders=off で 0 台、自車を自転車に当てた別のページで人身事故（accident の onBicycle）・ケガ人と倒れた自転車・救護の発生（hit の段）をヘッドレスで確かめ、.qa/bicycles/result.json に書く（開発サーバーが必要。失敗は終了コード 1。flags は位置引数で、例 just check-bicycles "--phases day --seconds 90"）
 check-bicycles base="http://localhost:5173/tokyo-od-game/" flags="":
     pnpm exec tsx scripts/qa/bicycles.ts --base {{ base }} {{ flags }}
 
