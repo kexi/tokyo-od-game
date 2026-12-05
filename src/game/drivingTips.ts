@@ -22,6 +22,7 @@ const TIPS: Record<string, MessageKey> = {
   phone: "tips.phone",
   phoneDanger: "tips.phoneDanger",
   safeDriving: "tips.safeDriving",
+  sidePassing: "tips.sidePassing",
   injury: "tips.injury",
   parking: "tips.parking",
   xwCrossing: "tips.xwCrossing",

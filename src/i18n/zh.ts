@@ -404,6 +404,7 @@ export const zh: Messages = {
   "violation.label.seatBelt": "未系安全带",
   "violation.label.keepLeft": "未靠左行驶（右侧通行）",
   "violation.label.pedestrianCrossing": "未礼让过街行人",
+  "violation.label.sidePassing": "未与自行车保持安全间距或车速通过",
   "violation.label.safeDriving": "违反安全驾驶义务",
   "violation.label.injury": "致人受伤事故（附加记分·轻伤）",
   "violation.label.phone": "驾驶时手持手机",
@@ -519,6 +520,8 @@ export const zh: Messages = {
   "tips.laneDirection": "路面箭头表示该车道可行驶的方向。看导航的车道指引，提前选好车道。",
   "tips.phone": "行驶中不要手持手机。要操作就先在安全的地方停车。",
   "tips.phoneDanger": "边看手机边开车很容易出事故。通知等开完车再看。",
+  "tips.sidePassing":
+    "从车道上的自行车旁边通过时，要留出足够的间距；留不出时，要按间距减速通过（日本警察厅的参考是约 1 米，做不到时时速约 20～30 公里。这只是参考，不是法律规定的数值）。",
   "tips.safeDriving": "与前车保持足够的车距；接近路口和人行横道时，要保持随时能停下的车速。",
   "tips.injury": "你造成了人身伤害事故。在人行横道和视线不好的地方，要假设有行人并减速。",
   "tips.parking": "在禁止停车的道路上不要离开车辆。请使用投币停车场或限时停车区（咪表车位）。",
@@ -904,6 +907,7 @@ export const zh: Messages = {
   "violationDetail.horn": "没有危险却鸣了喇叭",
   "violationDetail.laneDirection": "从{allowed}车道（左数第 {n} 条）{turn}",
   "violationDetail.phoneCrash": "边操作手机边驾驶引发事故",
+  "violationDetail.sidePassing": "从同向行驶的自行车右侧通过，间距 {gap} m，车速 {kmh} km/h",
   "violationDetail.fled": "无证驾驶被发现后，不听从停车要求逃逸",
   // violationWord.*: Japanese words inside those details (closures, lanes, turns), translated in place
   "violationWord.pedestrianRoad": "行人专用",

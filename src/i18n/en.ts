@@ -414,6 +414,7 @@ export const en: Messages = {
   "violation.label.seatBelt": "Not wearing a seatbelt",
   "violation.label.keepLeft": "Driving on the right side of the road",
   "violation.label.pedestrianCrossing": "Failing to yield to pedestrians crossing",
+  "violation.label.sidePassing": "Passing a cyclist without a safe gap or speed",
   "violation.label.safeDriving": "Careless driving",
   "violation.label.injury": "Injury accident (additional points, minor injury)",
   "violation.label.phone": "Holding a phone while driving",
@@ -543,6 +544,8 @@ export const en: Messages = {
   "tips.phone": "Never hold your phone while driving. Pull over somewhere safe before using it.",
   "tips.phoneDanger":
     "Looking at your phone while driving leads straight to crashes. Leave the notifications until you've finished driving.",
+  "tips.sidePassing":
+    "Give a cyclist on the carriageway room when you pass. Where you cannot, slow down to suit the gap (the National Police Agency suggests about 1 m, or about 20–30 km/h when you cannot keep it: a guide, not a figure in the law).",
   "tips.safeDriving":
     "Leave plenty of room to the car ahead, and before junctions and crosswalks, drive at a speed you can stop from at any moment.",
   "tips.injury":
@@ -953,6 +956,8 @@ export const en: Messages = {
   "violationDetail.horn": "Sounded the horn with no danger to avoid",
   "violationDetail.laneDirection": "From the lane for {allowed} (lane {n} from the left), went {turn}",
   "violationDetail.phoneCrash": "Caused an accident while using a phone",
+  "violationDetail.sidePassing":
+    "Passed a cyclist going the same way on its right, {gap} m from it at {kmh} km/h",
   "violationDetail.fled": "Caught driving without a valid license, ignored the order to stop and fled",
   // violationWord.*: Japanese words inside those details (closures, lanes, turns), translated in place
   "violationWord.pedestrianRoad": "Pedestrians only",

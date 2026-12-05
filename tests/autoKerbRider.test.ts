@@ -14,6 +14,7 @@ vi.mock("../src/game/carModel", () => ({
 import { AutoDriver, type DriveObstacle, type DriveWorld } from "../src/game/autoDriver";
 import { halfLengthOf } from "../src/game/autoTraffic";
 import { isSidePassOffence, RIDER_HALF_WIDTH } from "../src/game/kerbPass";
+import { SidePassWatch, type SidePassCrossing } from "../src/game/sidePassing";
 import { CAR_HALF } from "../src/physics/carBody";
 import { LocalFrame } from "../src/geo/frame";
 import { Vehicle } from "../src/physics/vehicle";
@@ -466,6 +467,67 @@ describe("a pass that turns to a follow too late: keep the shift and drop back, 
       expect(fastest).toBeLessThan(40);
     });
   }
+});
+
+describe("the A1 handover to L1: a rider stepping out 2 m before the car is beside it (sidePassing.ts)", () => {
+  // A1's third review: with the tail 2 m ahead when the rider steps 1 m out, the autopilot cannot drop
+  // back and goes by it at about 39 km/h, 0.10 m off. That is the rider's doing: L1 must not book it.
+  it("goes past it close at speed, and the watch excuses it as the rider's move, not the car's offence", () => {
+    let steppedAt: number | null = null;
+    const { frames } = run(
+      {
+        lines: [northward(9)],
+        riders: [{ y: 150, speed: 14.6 / 3.6 }],
+        start: { x: -1.6, y: 5 },
+        target: { x: 0, y: 560 },
+      },
+      40,
+      (t, riders, driver) => {
+        const car = en(driver.position).y + CAR_HALF.z;
+        const tail = en(riders[0].position).y - 0.93;
+        const isTime = steppedAt === null && tail - car <= 2 && driver.riderPass?.action === "pass";
+        if (!isTime) return;
+        steppedAt = t;
+        riders[0].position.x += 1.0;
+      },
+    );
+    expect(steppedAt).not.toBeNull();
+    // The frames again through the watch, in the game's frame: the stub's step is its own move off its
+    // line (kerbward −1 m from then on), as Bicycles' extraLeft would say.
+    const watch = new SidePassWatch();
+    const crossings: SidePassCrossing[] = [];
+    for (const f of frames) {
+      const car = at(f.lateral, f.y);
+      const rider = at(f.riderAt[0].x, f.riderAt[0].y);
+      const kerbward = steppedAt !== null && f.t >= steppedAt ? -1 : 0;
+      const pose = {
+        x: car.x,
+        y: 0,
+        z: car.z,
+        yaw: yawOf(f.heading),
+        kmh: kmh(f.speed),
+        halfWidth: CAR_HALF.x,
+      };
+      const r = {
+        id: 1,
+        x: rider.x,
+        y: 0,
+        z: rider.z,
+        yaw: yawOf(0),
+        speed: 14.6 / 3.6,
+        halfWidth: RIDER_HALF_WIDTH,
+        kerbward,
+      };
+      crossings.push(...watch.update(f.t, pose, [r]));
+    }
+    expect(crossings).toHaveLength(1);
+    const [c] = crossings;
+    if (process.env.TRACE) console.log("L1 2 m", JSON.stringify(c));
+    // Not a pass that never happened (the 6 m and 4 m cases never reach the moment): close and fast.
+    expect(isSidePassOffence(c.gapM, c.kmh), `${c.gapM.toFixed(2)} m at ${c.kmh.toFixed(1)} km/h`).toBe(true);
+    expect(c.shiftM).toBeCloseTo(1, 6);
+    expect(c.outcome).toBe("excused");
+  });
 });
 
 describe("overshooting a rider that stops: it is behind, no car in front", () => {

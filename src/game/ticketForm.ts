@@ -150,6 +150,16 @@ const COMMON_VIOLATION_ENTRIES: CommonViolationEntry[] = [
       v.kind === "xwRampMethod",
   },
   {
+    // 第18条第3項（令和8年4月1日施行）: 車道の自転車の右側を、間隔に応じた安全な速度でなく通過した。
+    // Why a row of its own and not「その他」: the game books it as a 反則行為 of its own name (施行令
+    // 別表第二・第六), new enough that a real form's printed boxes were not checked.
+    id: "sidePassing",
+    code: "13",
+    label: "歩行者等側方安全通過義務違反",
+    article: "道交法18-3",
+    isMatch: (v) => v.kind === "sidePassing",
+  },
+  {
     id: "other",
     code: "99",
     label: "その他反則行為",
@@ -176,6 +186,7 @@ const COMMON_VIOLATION_ENTRIES: CommonViolationEntry[] = [
         "xwStopping",
         "xwMergeObstruct",
         "xwRampMethod",
+        "sidePassing",
       ].includes(v.kind);
       return !isHandled;
     },

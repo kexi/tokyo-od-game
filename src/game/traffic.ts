@@ -33,6 +33,7 @@ export type ViolationKind =
   | "xwMergeObstruct" // 本線車道通行車妨害
   | "xwRampMethod" // 本線車道出入方法違反
   | "pedestrianCrossing" // 横断歩行者等妨害等
+  | "sidePassing" // 歩行者等側方安全通過義務違反（自転車の横）
   | "safeDriving" // 安全運転義務違反
   | "injury" // 人身事故の付加点数（軽傷・不注意の程度が重い場合の最小）
   | "hitAndRun" // 救護義務違反（ひき逃げ）
@@ -294,6 +295,17 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     article: "道路交通法 第38条",
     points: 2,
     fine: 9000,
+  },
+  // 同じ向きに車道を走る自転車の右側を、十分な間隔なく速いまま通過した（第18条第3項、令和8年4月1日施行。
+  // 判定は sidePassing.ts）。施行令 別表第二 備考の「歩行者等側方安全通過義務違反」2 点、別表第六 普通車
+  // 7,000 円（警視庁の点数一覧・反則金一覧、設計の調査担当が確認）。間隔 1.0 m 未満・30 km/h 超という線は
+  // 警察庁の目安（あくまで目安）の端を取ったゲームの閾値で、法令の値ではない（kerbPass.ts SIDE_PASS_OFFENCE）。
+  sidePassing: {
+    kind: "sidePassing",
+    label: "歩行者等側方安全通過義務違反",
+    article: "道路交通法 第18条第3項",
+    points: 2,
+    fine: 7000,
   },
   safeDriving: {
     kind: "safeDriving",

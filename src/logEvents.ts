@@ -824,6 +824,24 @@ export const LOG_EVENTS = {
     beside: z.boolean(),
   }),
   /**
+   * The player's car went past a roadway rider going its way, centre past centre (main.ts from
+   * sidePassing.ts, 第18条第3項, PR L1): the rider, the gap between the bodies across the car's heading
+   * (m), the car's speed (km/h), the rider's own move toward the car inside the window (m) and how far
+   * back the window ran (s), what it came to (offence: booked as sidePassing; excused: the rider's move
+   * made the gap; repeat: the same rider within 30 s; clear: no offence; leftSide: passed on its left;
+   * standing: the rider stood, under 0.3 m/s) and whether the autopilot was driving. Only passes under
+   * 3 m across; the gap cut down to cm (never below 0), the speed rounded up to 0.1 km/h.
+   */
+  side_pass_crossed: info({
+    riderId: count,
+    gapM: z.number(),
+    kmh: z.number(),
+    shiftM: z.number(),
+    windowS: z.number(),
+    outcome: z.enum(["offence", "excused", "repeat", "clear", "leftSide", "standing"]),
+    autopilot: z.boolean(),
+  }),
+  /**
    * The street crowd's target changed (main.ts, crowdVolume.ts): on entering a town, as the game clock
    * turns or the rain starts or stops. The new target and the people walking now, the town's residents'
    * and daytime densities (per km²), the clock (JST hours), the day's weight between them and the

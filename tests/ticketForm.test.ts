@@ -54,6 +54,24 @@ describe("ticketForm", () => {
     expect(html).toContain("¥7,000");
   });
 
+  it("checks row 13 (歩行者等側方安全通過義務違反, 道交法18-3) for a sidePassing, not「その他」", () => {
+    const sidePassing: ViolationRecord = {
+      kind: "sidePassing",
+      label: "歩行者等側方安全通過義務違反",
+      article: "道路交通法 第18条第3項",
+      points: 2,
+      fine: 7000,
+      at: 1000,
+      status: "caught",
+    };
+    const html = renderTicketHtml({ violations: [sidePassing] });
+    const row13 =
+      /chk-item item-checked">\s*<span class="chk-code">13<\/span>\s*<span class="chk-box">☑<\/span>\s*<span class="chk-label">歩行者等側方安全通過義務違反<\/span>\s*<span class="chk-art">\(道交法18-3\)<\/span>/;
+    expect(html).toMatch(row13);
+    expect(html).toMatch(/chk-item ">\s*<span class="chk-code">99<\/span>\s*<span class="chk-box">□/);
+    expect(html).toContain("¥7,000");
+  });
+
   it("renders red ticket for non-fine criminal offenses", () => {
     const violations: ViolationRecord[] = [
       {

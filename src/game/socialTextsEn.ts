@@ -392,6 +392,29 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "{place}のカーブではみ出してくる車、見通し悪いから本当に危ない":
     "Cars drifting over on the curve at {place}. You can't see ahead there, so it's really dangerous.",
 
+  // ---------- openers: sidePassing ----------
+  "{place}、車道の左端を走ってる自転車のすぐ横を{color}{car}が速いまま抜いていった":
+    "{place}: a {color} {car} went right past a cyclist at the edge of the road without slowing down.",
+  "自転車の横をすれすれで抜いていく車。{place}":
+    "A car squeezing past a cyclist with inches to spare. {place}",
+  "{time}、{place}。自転車の真横をスピードを落とさずに通過する車が映ってた":
+    "{place}, {time}. Caught a car going right alongside a cyclist without easing off.",
+  "{place}で自転車を抜いていく{car}、間隔がほとんどなかった。見てて怖い":
+    "A {car} passing a cyclist at {place} with almost no gap. Scary to watch.",
+  "自転車で走ってたら、真横をすごい速さで抜かれた。風でふらついた。{place}":
+    "I was cycling and a car flew past right beside me. The draft made me wobble. {place}",
+  "自転車の横は、間を空けるかゆっくり通るか。それだけなのに…{place}":
+    "Next to a cyclist you either leave room or go slowly. That's all it takes… {place}",
+  "撮れなかったけど、{place}で自転車すれすれに抜いていく車がいた。自転車の人、大丈夫かな":
+    "Didn't get it on camera, but a car shaved past a cyclist at {place}. Hope the rider's okay.",
+  "自転車の横を抜くときは、間を空けるかゆっくり、って決まりができたよね":
+    "There's a rule now: give cyclists room when you pass, or slow down.",
+  "自転車側からすると、真横を速く抜かれるのが一番怖い":
+    "On a bike, being passed fast right beside you is the scariest thing.",
+  抜くなら対向が空くまで待てばいいのに: "If you want to pass, just wait until the other lane is clear.",
+  "自転車の横は、間を空けるかゆっくり": "Beside a cyclist: leave room, or go slow.",
+  自転車の人は転ばずに走っていきました: "The cyclist didn't fall and rode on.",
+
   // ---------- openers: safeDriving ----------
   "{place}で事故。車同士がぶつかった音がすごかった":
     "Crash at {place}. The sound of the two cars hitting was awful.",
@@ -550,6 +573,8 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "#交通安全": "#RoadSafety",
   "#はみ出し": "#CrossingTheLine",
   "#センターライン": "#CenterLine",
+  "#自転車": "#Cyclists",
+  "#追い抜き": "#Overtaking",
   "#前方不注意": "#EyesOnTheRoad",
   "#交通情報": "#TrafficInfo",
   "#拡散希望": "#PleaseShare",

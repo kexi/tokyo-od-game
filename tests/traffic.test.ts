@@ -27,6 +27,16 @@ describe("Road Traffic Act scoring (普通車)", () => {
     expect(VIOLATIONS.hitAndRun).toMatchObject({ points: 35, fine: null });
   });
 
+  it("books 歩行者等側方安全通過義務違反 under 第18条第3項 at 2 points and 7,000 yen (施行令 別表第二・第六)", () => {
+    expect(VIOLATIONS.sidePassing).toMatchObject({
+      kind: "sidePassing",
+      label: "歩行者等側方安全通過義務違反",
+      article: "道路交通法 第18条第3項",
+      points: 2,
+      fine: 7000,
+    });
+  });
+
   it("adds accident points by injury severity (付加点数, driver solely at fault)", () => {
     expect(injuryViolation(15).points).toBe(3);
     expect(injuryViolation(30).points).toBe(6);

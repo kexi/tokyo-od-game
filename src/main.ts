@@ -91,6 +91,8 @@ import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game
 import { rapierClearance } from "./game/autoRecovery";
 import { halfLengthOf, type DriveSource } from "./game/autoTraffic";
 import { RIDER_HALF_WIDTH } from "./game/kerbPass";
+import { recordedFigures, roadwayRiders, SidePassWatch } from "./game/sidePassing";
+import { CAR_HALF } from "./physics/carBody";
 import { loadSignalModels } from "./world/signalModels";
 import { createBicycle, loadBicycleModels, mountRider } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
@@ -3258,6 +3260,9 @@ async function main(): Promise<void> {
 
     // 道路交通法 checks while driving: speed vs (estimated) limit, keep-left on two-way roads.
     const isDriving = isInCar && !frozen && !law.state.suspended;
+    // Every frame, not in the 200 ms checks below: at 56 km/h the car moves about 3 m in 200 ms, and the
+    // gap is read the frame the car's centre goes past the rider's.
+    if (isDriving && bicycles) watchSidePassing(now, bicycles);
     if (isDriving && roadGraph && now - lastLawCheck > 200) {
       lastLawCheck = now;
       // The road under the car on its own level (RoadGraph.locate): up on a deck it is the deck, and
@@ -5103,6 +5108,48 @@ async function main(): Promise<void> {
     for (const u of patrols)
       users.push({ position: u.car.position(), forward: null, half: 2.47, speed: null });
     return users;
+  };
+  // 歩行者等側方安全通過義務違反 (第18条第3項, PR L1): the player's car past a roadway rider, weighed by
+  // sidePassing.ts. The autopilot's passes are weighed as the player's (every other check counts the
+  // car's violations whoever drives it; deck-drive's verdict is "autopilot: no violation").
+  const sidePass = new SidePassWatch();
+  const watchSidePassing = (now: number, riders: Bicycles) => {
+    const p = vehicle.position();
+    const car = {
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      yaw: vehicle.yaw(),
+      kmh: vehicle.speedKmh(),
+      halfWidth: CAR_HALF.x,
+    };
+    for (const c of sidePass.update(now / 1000, car, roadwayRiders(riders.list()))) {
+      // Only passes near enough to matter (a rider across a wide road is no 側方通過).
+      const isNear = c.gapM < 3;
+      if (!isNear) continue;
+      const { gapM, kmh } = recordedFigures(c);
+      const shiftM = Math.round(c.shiftM * 100) / 100;
+      const windowS = Math.round(c.windowS * 10) / 10;
+      const autopilotOn = autopilot !== null;
+      log("side_pass_crossed", {
+        riderId: c.riderId,
+        gapM,
+        kmh,
+        shiftM,
+        windowS,
+        outcome: c.outcome,
+        autopilot: autopilotOn,
+      });
+      const isOffence = c.outcome === "offence";
+      if (!isOffence) continue;
+      const detail = inJapanese("violationDetail.sidePassing", {
+        gap: gapM.toFixed(2),
+        kmh: kmh.toFixed(1),
+      });
+      // Cool-down 0: the once-per-rider 30 s is the watch's; law.commit's is per kind and would drop
+      // another rider's offence in the next 8 s.
+      book(VIOLATIONS.sidePassing, now, 0, detail);
+    }
   };
   // What the self-driving cars see of the vehicles about (autoTraffic.ts): traffic with its speed
   // and heading, the kerbside parked cars, the player's car (parked while they are out of it), the
