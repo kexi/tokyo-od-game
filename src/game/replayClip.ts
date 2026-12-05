@@ -20,9 +20,9 @@ export type ActorDesc =
   | { type: "vehicle"; kind: VehicleKind }
   | { type: "lowCar"; color: number; taxi?: boolean }
   /**
-   * A person; `stroller` when they were pushing one, `bicycle` (its variant) when they had a pavement
-   * bicycle (Pedestrians.spawn). Kept in the saved clip so a clip saved now can show it once the
-   * replay builds it (main.ts buildActor does not yet).
+   * A person; `stroller` when they were pushing one, `bicycle` (its variant) when they had a bicycle:
+   * a pavement one (Pedestrians.spawn) or a roadway rider (bicycles.ts, PR B1). main.ts buildActor
+   * puts them on the bike riding (PR B1); a pavement cyclist pushing theirs is drawn riding too.
    */
   | {
       type: "human";

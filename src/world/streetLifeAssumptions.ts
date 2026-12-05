@@ -358,6 +358,144 @@ export const PAVEMENT_BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<un
 };
 
 /**
+ * How far in from the carriageway's left edge a roadway rider rides (m), and how far in from the
+ * road's own edge at least (design §3.1, §4).
+ */
+export const ROADWAY_RIDER_LINE: Assumption<{ carriagewayM: number; roadEdgeM: number }> = {
+  value: { carriagewayM: 0.35, roadEdgeM: 0.5 },
+  verified: false,
+  reason:
+    "仮定（設計 §3.1・§4）。第18条第1項は「道路の左側端に寄つて」とだけ書く。路肩 0.5 m の中で、対面 9 m の道でセダンが自分の側の中で 1 m 空けられる値（余り 0.11 m）。0.45 m では余りが 1 cm になった（設計の助言）",
+};
+
+/** Roads a roadway rider rides in PR B1: this wide (m) and this much beside the carriageway on each side (m). */
+export const ROADWAY_RIDER_ROAD: Assumption<{ minWidthM: number; sideRoomM: number }> = {
+  value: { minWidthM: 5.5, sideRoomM: 0.55 },
+  verified: false,
+  reason:
+    "仮定（設計 §3.3 の段階）。幅 5.5 m 未満の道（道の 73 %）は歩行者が同じ端（道路の端 − 0.2 m、sidewalks.ts）を対面で歩くので、歩行者をよける仕事と一緒に PR B3 で開ける。車道の外の余り 0.55 m は、歩道の無い区間で道路の端を歩く人と自転車の線を 0.9 m 離すため",
+};
+
+/** A ママチャリ's cruise (km/h): mean and standard deviation, cut to ± 1σ. */
+export const CITY_CRUISE_KMH: Assumption<{ mean: number; sd: number; min: number; max: number }> = {
+  value: { mean: 14.6, sd: 3.1, min: 11.5, max: 17.7 },
+  verified: false,
+  reason:
+    "実測の二次利用。学生・大人の平均 14.6 km/h・標準偏差 3.1（土木技術資料 51-4、高松、n = 2,447）と亀戸の車道の軽快車 14.5 km/h（土木計画学研究・講演集 Vol.43。著者が重なり独立ではない）。± 1σ に切るのはゲームの仮定。東京の幹線の車道で測った値ではない",
+};
+
+/** A クロスバイク's cruise (km/h), drawn evenly. */
+export const SPORT_CRUISE_KMH: Assumption<readonly [number, number]> = {
+  value: [17, 21],
+  verified: false,
+  reason:
+    "仮定。スポーツ車の実測は見つからなかった。警察庁の「時速10キロメートルから時速20キロメートル程度」の上の端と、試験走路の電動アシストの自由速度 18.6 km/h から",
+};
+
+/** Share of the roadway riders on the sport bike (the rest ride the ママチャリ). */
+export const ROADWAY_SPORT_SHARE: Assumption<number> = {
+  value: 0.2,
+  verified: false,
+  reason: "仮定（設計 §3.4 の City 80 %・Sport 20 %）。車道の自転車の車種を数えたデータは無い",
+};
+
+/** A roadway rider's everyday acceleration and braking (m/s²). */
+export const ROADWAY_RIDER_ACCEL: Assumption<{ accel: number; decel: number }> = {
+  value: { accel: 0.8, decel: 2.0 },
+  verified: false,
+  reason:
+    "加速 0.8 は仮定（測っていない）。減速 2.0 は JIS D 9301 の水ぬれ 16 km/h から 5 m（約 2.0 m/s²、改正案の新旧対照表という二次資料）と乾燥の約 3.4 の低い方。法令の下限は施行規則第9条の3第2号の約 1.3 m/s²",
+};
+
+/** At a junction of three or more roads, the share of straight on where a left turn is also open. */
+export const ROADWAY_STRAIGHT_SHARE: Assumption<number> = {
+  value: 0.7,
+  verified: false,
+  reason:
+    "仮定（設計 §3.4）。自転車の右左折の割合のデータは無い。右折は第34条第3項の二段階右折が TrafficAI の線に載らないので選ばない",
+};
+
+/**
+ * No moving right while a car is this close behind or alongside (m, along its way): 第26条の2第2項
+ * 「進路を変更した場合にその変更した後の進路と同一の進路を後方から進行してくる車両等の速度又は方向を急に
+ * 変更させることとなるおそれがあるときは、進路を変更してはならない」.
+ */
+export const ROADWAY_REAR_CHECK_M: Assumption<number> = {
+  value: 25,
+  verified: false,
+  reason:
+    "条文は距離を言わない（第26条の2第2項、e-Gov 2026-12-04 取得、A1 の申し送り）。25 m は A1 のレビュー担当の目安。交通の車も自動運転も、自転車が後端の約 1 m〜6 m 手前で 1 m 寄ると止まりきれず横に並ぶ（T1・A1 の計測）",
+};
+
+/** How a rider stopped to let a car by (第27条第2項) yields (design §3.3). */
+export const ROADWAY_YIELD: Assumption<{
+  afterS: number;
+  beyondCarriagewayM: number;
+  roadEdgeKeepM: number;
+  clearBehindM: number;
+  maxStandS: number;
+  againAfterS: number;
+  junctionKeepM: number;
+}> = {
+  value: {
+    afterS: 8,
+    beyondCarriagewayM: 0.2,
+    roadEdgeKeepM: 0.9,
+    clearBehindM: 10,
+    maxStandS: 10,
+    againAfterS: 20,
+    junctionKeepM: 20,
+  },
+  verified: false,
+  reason:
+    "仮定。第27条第2項は「できる限り道路の左側端に寄つてこれに進路を譲らなければならない」で時間も距離も言わない。8 s 付かれたら（設計 §3.3）、車道の外 0.2 m・道路の端から 0.9 m の内（歩行者が道路の端 − 0.2 m を歩く区間でも 0.7 m 空く）へ寄って止まる。後ろ 10 m に車がいなくなるか、10 s 抜かれなければ走り出し、20 s は譲り直さない（譲っても抜かれない所で止まり続けない、T1 の申し送り）。交差点の 20 m 以内（横断歩道・停止線の手前、交差点を出た直後）では譲らない",
+};
+
+/** A rider steps out round a parked car in its way (design §3.4). */
+export const ROADWAY_STEP_OUT: Assumption<{
+  sideM: number;
+  beforeM: number;
+  afterM: number;
+  clearM: number;
+}> = {
+  value: { sideM: 1.2, beforeM: 6, afterM: 6, clearM: 0.5 },
+  verified: false,
+  reason:
+    "仮定（設計 §3.4）。自分の線の横 1.2 m 以内に路上駐車があれば、その前後（車の半長 + 6 m）で駐車の右の端 + 0.5 m まで右へ出る。後ろ 25 m に車がいる間は出ず、駐車の手前で止まって待つ（第26条の2第2項）",
+};
+
+/** How fast (m/s) a rider moves across: out round a parked car, in to yield, and back. */
+export const ROADWAY_SIDE_RATE: Assumption<number> = {
+  value: 0.5,
+  verified: false,
+  reason: "仮定。1 m を 2 s で寄る見た目の値。測っていない",
+};
+
+/** A rider standing this long out of view is taken off (s): a dead end, a crosswalk, a queue. */
+export const ROADWAY_STAND_RELEASE_S: Assumption<number> = {
+  value: 30,
+  verified: false,
+  reason:
+    "仮定（設計 §3.3 の 30 s）。行き止まり・横断歩道の手前で立ち続ける自転車の後ろで、自動運転と交通の車は諦めない（A1・T1 の申し送り）。見えていなければ外す。行き止まりは 3 s（TrafficAI の値）",
+};
+
+/** The roadway riders' behaviour (PR B1, design §3.4; tests/bicycles.test.ts checks). */
+export const ROADWAY_BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
+  ROADWAY_RIDER_LINE,
+  ROADWAY_RIDER_ROAD,
+  CITY_CRUISE_KMH,
+  SPORT_CRUISE_KMH,
+  ROADWAY_SPORT_SHARE,
+  ROADWAY_RIDER_ACCEL,
+  ROADWAY_STRAIGHT_SHARE,
+  ROADWAY_REAR_CHECK_M,
+  ROADWAY_YIELD,
+  ROADWAY_STEP_OUT,
+  ROADWAY_SIDE_RATE,
+  ROADWAY_STAND_RELEASE_S,
+};
+
+/**
  * Every street-life assumption by group, for the test that they all say they are unverified. Each PR of
  * the design adds its own group here (the cyclists' counts, the pavement cyclists, ...) and leaves the
  * others as they are.
@@ -369,4 +507,5 @@ export const STREET_LIFE_ASSUMPTIONS: Readonly<
   bicycles: BICYCLE_ASSUMPTIONS,
   bicycleModel: BICYCLE_MODEL_ASSUMPTIONS,
   pavementBicycles: PAVEMENT_BICYCLE_ASSUMPTIONS,
+  roadwayBicycles: ROADWAY_BICYCLE_ASSUMPTIONS,
 };

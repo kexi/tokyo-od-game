@@ -17,7 +17,13 @@
 //
 //   just check-street-drive [label] [ids] [base] [flags]   (the dev server: just serve-dev)
 //   pnpm exec tsx scripts/qa/street-drive.ts [--label L] [--base URL] [--only a,b] [--out DIR]
-//     [--tries N] [--site-lanes FILE] [--hole-lanes FILE] [--baseline DIR]
+//     [--tries N] [--site-lanes FILE] [--hole-lanes FILE] [--baseline DIR] [--riders on|off]
+//
+// --riders off: the page with ?riders=off (no roadway bicycle, pavement cyclist nor stroller, PR B1
+// and design §3.12); on (the default) as the game runs. A PR that adds riders drives both: off for
+// no failure main's result does not have (the code change itself), on for the same line with the
+// riders about. The mode is part of each result's key, so one folder's results are not reused for
+// the other (drive them under two labels).
 //
 // --baseline DIR: main's results (this tool's folder from main's checkout driven on main's data; only
 // the results of the run its summary.json names, streetResults.ts readMainResults). A
@@ -71,6 +77,8 @@ const siteLanes = flag("site-lanes");
 const holeLanes = flag("hole-lanes");
 /** main's results (a folder of this tool's <id>.json from main's checkout on main's data), or none. */
 const baselineDir = flag("baseline");
+const riders = flag("riders") ?? "on";
+if (riders !== "on" && riders !== "off") throw new Error("--riders must be on or off");
 const readList = <T>(file: string | undefined): T[] =>
   file === undefined ? [] : (JSON.parse(readFileSync(file, "utf8")) as T[]);
 
@@ -114,6 +122,7 @@ const key: ResultKey = {
   siteLanes: fileSha256(siteLanes),
   holeLanes: fileSha256(holeLanes),
   baseline: mainResults?.sha256 ?? null,
+  riders,
 };
 const cases = knownCasesFrom(readList<SiteLanes>(siteLanes), readList<HoleLanes>(holeLanes), files.byRun);
 const project = (run: string, lat: number, lon: number) => projectOnRun(files.byRun, run, lat, lon);
@@ -152,7 +161,8 @@ type Try = StreetDriveTry & {
 
 async function drive(p: StreetPlace, at: LatLon): Promise<Try> {
   const start = `${at.lat.toFixed(5)},${at.lon.toFixed(5)}`;
-  const url = `${base}?start=${start}&time=day&weather=clear&seed=20261110&expressway`;
+  const ridersParam = riders === "off" ? "&riders=off" : "";
+  const url = `${base}?start=${start}&time=day&weather=clear&seed=20261110&expressway${ridersParam}`;
   const b = await launch(url, { width: 960, height: 540, port: await freePort() });
   try {
     const until = untilIn(b);

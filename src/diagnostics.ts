@@ -37,6 +37,14 @@ export function seedFrom(params: URLSearchParams): number | null {
 
 let sessionSeed = 0;
 
+/**
+ * The load's seed (?seed=, or the one drawn for it): systems with a random state of their own (the
+ * roadway riders, bicycles.ts) start from it, so the same seed puts them in the same places.
+ */
+export function loadSeed(): number {
+  return sessionSeed;
+}
+
 /** The page's URL with these parameters set (and the seed): loading it starts the same way. */
 export function reproUrl(extra: Record<string, string> = {}, href = globalThis.location?.href ?? ""): string {
   const url = new URL(href || "http://localhost/");

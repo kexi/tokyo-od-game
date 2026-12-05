@@ -90,8 +90,9 @@ import { RoboTaxi, type TaxiWorld } from "./game/robotaxi";
 import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game/autoDriver";
 import { rapierClearance } from "./game/autoRecovery";
 import { halfLengthOf, type DriveSource } from "./game/autoTraffic";
+import { RIDER_HALF_WIDTH } from "./game/kerbPass";
 import { loadSignalModels } from "./world/signalModels";
-import { loadBicycleModels } from "./world/bicycleModel";
+import { createBicycle, loadBicycleModels, mountRider } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
 import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
@@ -101,7 +102,7 @@ import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
 import { Missions } from "./game/missions";
 import { PoiField, storageKeyFor } from "./game/pois";
-import { captureFailure, reproUrl, setDiagnosticsState } from "./diagnostics";
+import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
 import { log, newSpan, recentLogs, warn, type Span } from "./log";
 import type { LogFields } from "./logEvents";
 import { Vehicle, type DriveInput } from "./physics/vehicle";
@@ -234,6 +235,8 @@ import { JUMP_METRES, STANDING_KMH } from "./game/motion";
 import { judgeVehicleBlow, ownKmhIntoBlow } from "./game/vehicleBlow";
 import { Phone } from "./game/phone";
 import { Transit } from "./world/transit";
+import { Bicycles } from "./world/bicycles";
+import type { RoadUser } from "./world/bicycleRide";
 import { fetchTokyoObservation } from "./world/weather";
 import { classOf, isDrivable, isExpressway, sourceOf, usesGroundSurface } from "./world/roadClass";
 import { retireObject } from "./render/retire";
@@ -721,6 +724,25 @@ async function main(): Promise<void> {
   // It also keeps the street crowd on the old resident-only formula (updateCrowd below).
   const isFullTraffic = new URLSearchParams(location.search).get("traffic") === "full";
   traffic.clock = isFullTraffic ? null : () => env.nowMs();
+  // `?riders=off` keeps the bicycles (roadway and pavement) and the strollers off the street, the hour's
+  // cars and crowd as they are: a run to compare a riders' change against (design §3.12).
+  const isRidersOff = new URLSearchParams(location.search).get("riders") === "off";
+  const isStreetLifeOff = isFullTraffic || isRidersOff;
+  // The roadway riders (PR B1, src/world/bicycles.ts): TrafficAI's adopted cars on roads 5.5 m wide and
+  // more, as many as the statistics give for the hour and the rain. None under `?traffic=full` (the
+  // perf and memory baselines) nor `?riders=off`.
+  const bicycles = isStreetLifeOff
+    ? null
+    : new Bicycles(
+        {
+          traffic,
+          graph: () => roadGraph,
+          clock: () => env.nowMs(),
+          raining: () => env.isRaining(),
+          maxCars: QUALITY.maxAiCars,
+        },
+        loadSeed(),
+      );
   const regulationTiles = new RegulationTiles();
   const signs = new TrafficSigns(
     scene,
@@ -916,6 +938,8 @@ async function main(): Promise<void> {
         ),
       );
     roadApplied = applied;
+    // The 横断歩道 the traffic does not pass a rider standing just before (第38条第2項, PR T1).
+    traffic.crossings = applied?.crossings ?? [];
     graph.setClock(gameClockNow());
     // surfaceY on ground roads reads the terrain (bridges: their decks), unknown where not loaded.
     graph.ground = (x, z) => groundY(x, z);
@@ -1701,14 +1725,14 @@ async function main(): Promise<void> {
   // lines in main.ts outside updateStreetLife (the street-life block, apart from the transit and
   // traffic wiring).
   let pavementBikeShare = 0;
-  if (!isFullTraffic) {
+  if (!isStreetLifeOff) {
     pedestrians.strollerShare = (offStreet) =>
       (offStreet ? strollerShares?.offStreet : strollerShares?.onStreet) ?? 0;
     pedestrians.pavementBikeShare = () => pavementBikeShare;
   }
   const updateStreetLife = () => {
     const town = crowdTown;
-    const hasNoStreetLife = town === null || isFullTraffic;
+    const hasNoStreetLife = town === null || isStreetLifeOff;
     if (hasNoStreetLife) return;
     pedestrians.strollerMax = strollerCap(QUALITY.crowdScale);
     // Bicycle lamps by night (法第52条), at the dusk the street lights and the player's own use.
@@ -1834,7 +1858,11 @@ async function main(): Promise<void> {
   // 音源の位置 (game/spatialAudio.ts): the player's car, the nearest traffic, the crosswalk calls
   // (音響式信号機: walk light green, 8:00–19:00 as most are run) and people from where they stand.
   audio.spatial.car = vehicle.object;
-  audio.spatial.traffic = (visit) => traffic.forEachCar(visit);
+  // A bicycle has no engine to hum (the roadway riders are traffic cars of kind "bicycle").
+  audio.spatial.traffic = (visit) =>
+    traffic.forEachCar((object, speed, kind) => {
+      if (kind !== "bicycle") visit(object, speed, kind);
+    });
   audio.spatial.crosswalks = (visit) => {
     const hour = env.displayHour(lastGeo.lat, lastGeo.lon);
     const isOperating = hour >= 8 && hour < 19;
@@ -3214,6 +3242,12 @@ async function main(): Promise<void> {
     const busPlayer = { position: carPos, forward: carForward, speed: isInCar ? speed / 3.6 : 0 };
     transit.update({ wall, now, lat: geo.lat, lon: geo.lon, focus, player: busPlayer });
     traffic.extraObstacles = taxi ? [taxi.position] : [];
+    // The roadway riders before the traffic drives them: their line and halt, who leaves (release()
+    // outside the traffic's update), who appears. Their lamps at the street lights' dusk (法第52条).
+    if (bicycles) {
+      bicycles.lampsLit = env.nightFactor > 0.5;
+      bicycles.update(dt, focus, riderLookBack(carPos, isInCar ? carForward : null));
+    }
     traffic.update(dt, focus, carPos, carForward, isInCar ? speed / 3.6 : 0);
     updateTaxi(dt, now);
     updatePolice(dt, now);
@@ -4975,6 +5009,27 @@ async function main(): Promise<void> {
     autopilotStillS = 0;
     isAutopilotStillLogged = false;
   };
+  /** The autopilot's riderPassChanges last logged (autopilot_rider_pass), and its driver. */
+  let loggedRiderPass: { driver: AutoDriver; changes: number } | null = null;
+  /**
+   * autopilot_rider_pass when the autopilot's decision on a rider at the left edge changes (PR A1's
+   * AutoDriver.riderPass; the driver does not know whose it is, as with frontPick).
+   */
+  const traceRiderPass = (driver: AutoDriver) => {
+    const isSame = loggedRiderPass?.driver === driver && loggedRiderPass.changes === driver.riderPassChanges;
+    if (isSame || (loggedRiderPass?.driver !== driver && driver.riderPassChanges === 0)) return;
+    loggedRiderPass = { driver, changes: driver.riderPassChanges };
+    const note = driver.riderPass;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    log("autopilot_rider_pass", {
+      action: note?.action ?? "none",
+      reason: note?.reason ?? null,
+      gapM: note ? r2(note.gapM) : null,
+      shiftM: note ? r2(note.shiftM) : null,
+      capKmh: note?.capKmh ?? null,
+      beside: note?.beside ?? false,
+    });
+  };
   const updateAutopilot = (dt: number) => {
     const ap = autopilot;
     if (!ap || mode !== "car") return;
@@ -4986,6 +5041,7 @@ async function main(): Promise<void> {
     const { input, done, gaveUp } = ap.driver.update(dt, tw, pose);
     noteAutopilotStill(dt, ap.driver);
     traceFrontPick("changed", ap.driver);
+    traceRiderPass(ap.driver);
     const lost = ap.driver.lostAt;
     const isNewlyLost = !wasLost && ap.driver.lostWhy !== null && lost !== null;
     if (isNewlyLost) {
@@ -5034,6 +5090,20 @@ async function main(): Promise<void> {
   let taxiStatusAt = 0;
   /** The taxi app's status line, kept in the language in force while it stays on screen. */
   const taxiStatus = (text: () => string) => i18n.bindText($("#taxi-status"), text);
+  /**
+   * The road users outside the traffic a roadway rider looks back for before moving right (第26条の2
+   * 第2項, bicycles.ts): the player's car while driven (`forward`; null: out of it), the robotaxi and
+   * the patrols (their heading and speed unknown here: each counts whichever way it goes, as moving).
+   */
+  const riderLookBack = (carPos: Vector3, forward: Vector3 | null): RoadUser[] => {
+    const users: RoadUser[] = [];
+    if (forward)
+      users.push({ position: carPos, forward, half: 2.25, speed: Math.abs(vehicle.forwardSpeed()) });
+    if (taxi) users.push({ position: taxi.position, forward: null, half: 2.25, speed: null });
+    for (const u of patrols)
+      users.push({ position: u.car.position(), forward: null, half: 2.47, speed: null });
+    return users;
+  };
   // What the self-driving cars see of the vehicles about (autoTraffic.ts): traffic with its speed
   // and heading, the kerbside parked cars, the player's car (parked while they are out of it), the
   // robotaxi and the patrols; each driver leaves itself out.
@@ -5047,9 +5117,24 @@ async function main(): Promise<void> {
       heading: number,
       halfLength?: number,
     ) => list.push({ position, kind: "vehicle", speed, heading, halfLength, key, source });
-    traffic.forEachCar((o, speed, kind) =>
-      moving("traffic", o, o.position, speed, o.rotation.y, halfLengthOf(kind)),
-    );
+    traffic.forEachCar((o, speed, kind) => {
+      // A roadway rider (PR B1) is passed within the lane by kerbPass (AutoDriver.kerbRiders, PR A1).
+      if (kind === "bicycle") {
+        list.push({
+          position: o.position,
+          kind: "rider",
+          speed,
+          heading: o.rotation.y,
+          halfLength: halfLengthOf(kind),
+          halfWidth: RIDER_HALF_WIDTH,
+          yielding: bicycles?.isYielding(o) ?? false,
+          key: o,
+          source: "traffic",
+        });
+        return;
+      }
+      moving("traffic", o, o.position, speed, o.rotation.y, halfLengthOf(kind));
+    });
     for (const p of traffic.parkedPoses()) {
       list.push({ position: p.position, kind: "parked", heading: p.yaw, key: p.key, source: "parked" });
     }
@@ -5707,7 +5792,12 @@ async function main(): Promise<void> {
   const buildActor = (d: ActorDesc): Object3D | null => {
     if (d.type === "vehicle") return createVehicle(d.kind)?.object ?? null;
     if (d.type === "lowCar") return createLowCar({ color: d.color, taxi: d.taxi });
-    return createHuman(d.colors, d.height, d.variant).root;
+    const person = createHuman(d.colors, d.height, d.variant);
+    // A rider (a roadway one, PR B1, or one on a pavement, P1): the person on the bike, riding.
+    const bike = d.bicycle ? createBicycle(d.bicycle) : null;
+    if (!bike) return person.root;
+    mountRider(bike, person);
+    return bike.object;
   };
   // Each violation keeps 5 s either side of it, cut from the recording once the after part is in.
   setInterval(() => {
@@ -5947,10 +6037,15 @@ async function main(): Promise<void> {
     const isTaxi = taxi !== null && taxi.car.chassis.handle === handle;
     const otherBody = unit?.car.body ?? (isTaxi ? taxi?.car.body : undefined);
     const key = fromTraffic?.key ?? unit ?? (isTaxi ? taxi : null);
-    // A 都営バス is a traffic car (adopted): asked first, or it would be counted as traffic.
+    // A 都営バス and a roadway bicycle are traffic cars (adopted): asked first, or they would be
+    // counted as traffic. A bicycle is a vehicle accident in PR B1 (the rider's injury is PR B2).
+    const isBicycle =
+      fromTraffic !== null && traffic.massOfObject(fromTraffic.key as Object3D)?.massClass === "bicycle";
     const otherKind: AccidentOtherKind = transit.isBusCollider(handle)
       ? "bus"
-      : (fromTraffic?.source ?? (unit ? "patrol" : isTaxi ? "robotaxi" : what));
+      : isBicycle
+        ? "bicycle"
+        : (fromTraffic?.source ?? (unit ? "patrol" : isTaxi ? "robotaxi" : what));
     const base: AccidentOther = { otherKind, ...(key && { otherRef: logRefOf(key) }) };
     if (record) return base;
     const carDv = deltaVOver(vehicle.chassis.handle, vehicle.body);
@@ -6431,8 +6526,12 @@ async function main(): Promise<void> {
         env,
         missions,
         transit,
+        // The roadway riders (null under ?traffic=full or ?riders=off; scripts/qa/bicycles.ts).
+        bicycles,
         advance,
         start: () => startButton.click(),
+        // The autopilot cruising (or to `to`), as the A key does (scripts/qa/bicycles.ts).
+        startAutopilot: (to?: Vector3) => startAutopilot(to),
         pedestrians,
         // What the street crowd's target is worked out from (updateCrowd; scripts/qa/crowd-hour.ts).
         getCrowd: () => ({

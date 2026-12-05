@@ -82,6 +82,13 @@ export const isExpressway = (line: RoadLine): boolean => !isStreet(line);
 export const allowsPedestrians = (line: RoadLine): boolean => isStreet(line) && isOnGround(line);
 
 /**
+ * A bicycle may ride its carriageway (the roadway riders, src/world/bicycles.ts): the streets on the
+ * ground. Permanently false off the streets: a 自動車専用道路 is for motor vehicles only. Off the ground
+ * too, for now (a street on a viaduct, as allowsPedestrians).
+ */
+export const allowsBicycles = (line: RoadLine): boolean => isStreet(line) && isOnGround(line);
+
+/**
  * Street furniture and street-side equipment belong on it: lamps, hydrant signs, 信号, 横断歩道,
  * portable orbis, street-type guide sign poles. Permanently false off the streets: the
  * expressway's own furniture (壁高欄, its signs) comes with its deck. On the ground only, as above.

@@ -25,6 +25,8 @@ export type ResultKey = {
   holeLanes: string | null;
   /** SHA-256 of main's key and of every place read from the baseline (readMainResults), or null. */
   baseline: string | null;
+  /** ?riders= of the page (street-drive.ts --riders); absent in results from before PR B1. */
+  riders?: "on" | "off";
 };
 
 const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
@@ -49,7 +51,8 @@ const sameKey = (a: ResultKey, b: ResultKey) =>
   a.tilesSha256 === b.tilesSha256 &&
   a.siteLanes === b.siteLanes &&
   a.holeLanes === b.holeLanes &&
-  a.baseline === b.baseline;
+  a.baseline === b.baseline &&
+  (a.riders ?? null) === (b.riders ?? null);
 
 /** A place's earlier result that this run keeps (skips driving), or false to drive it again. */
 export function isReusable(prev: { key?: ResultKey } | null, key: ResultKey): boolean {

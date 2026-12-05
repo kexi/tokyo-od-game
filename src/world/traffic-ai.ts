@@ -395,7 +395,7 @@ export class TrafficAI {
   noGenericBus: ((seg: Segment) => boolean) | null = null;
   /**
    * The 横断歩道 on the roads (m along each segment's coords, as RegulationsApplied.crossings): a car
-   * does not pass a rider standing just before one (第38条第2項). Empty: none known (PR B1 wires it).
+   * does not pass a rider standing just before one (第38条第2項). Empty: none known (main.ts sets the regulations' crossings, PR B1).
    */
   crossings: ReadonlyArray<{ seg: Segment; s: number }> = [];
   /** The riders at the left edge on the road this frame (adopted with kerbRider), for the looks. */
