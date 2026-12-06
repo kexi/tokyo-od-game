@@ -15,7 +15,6 @@ import { POI_COLLECT_RADIUS, POI_VISIBLE_RADIUS } from "../config";
 import type { Category, Poi } from "../data/schema";
 import { haversineMeters } from "../geo/ellipsoid";
 import type { LocalFrame } from "../geo/frame";
-import type { DemStore } from "../world/dem";
 
 const CELL = 0.01; // degrees (~1 km) spatial hash cell
 const MAX_VISIBLE = 1500;
@@ -37,7 +36,8 @@ export class PoiField {
     scene: Scene,
     readonly pois: Poi[],
     readonly categories: Category[],
-    private readonly dem: DemStore,
+    /** The ground (local y) under a local (x, z), or null where not loaded: main.ts groundY. */
+    private readonly groundAt: (x: number, z: number) => number | null,
     private frame: LocalFrame,
     private readonly storageKey = `${STORAGE_PREFIX}default`,
   ) {
@@ -109,13 +109,20 @@ export class PoiField {
     return out;
   }
 
-  /** Local position of a POI on the ground (cached until the frame moves). */
+  /**
+   * Local position of a POI on the ground (cached until the frame moves): groundAt at its x and z,
+   * at the frame's origin height until that ground is loaded. Why not the DEM's height at its
+   * latitude and longitude as before: up to 4 m off the drawn ground, and the riverbed under a
+   * bridge's deck.
+   */
   localPosition(p: Poi): Vector3 {
-    let v = this.local.get(p.id);
-    if (v) return v;
-    const ground = this.dem.heightAt(p.lat, p.lon);
-    v = this.frame.toLocal(p.lat, p.lon, ground ?? this.frame.origin.h);
-    if (ground !== null) this.local.set(p.id, v);
+    const known = this.local.get(p.id);
+    if (known) return known;
+    const v = this.frame.toLocal(p.lat, p.lon, this.frame.origin.h);
+    const ground = this.groundAt(v.x, v.z);
+    if (ground === null) return v;
+    v.y = ground;
+    this.local.set(p.id, v);
     return v;
   }
 

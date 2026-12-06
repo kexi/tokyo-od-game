@@ -86,7 +86,7 @@ async function drive(fromY: number, toY: number, seconds: number) {
   // In view for the traffic (no car of its own appears).
   ai.isSeen = () => true;
   ai.setGraph(graph, false);
-  const transit = new Transit({ heightAt: () => 40 } as never, frame);
+  const transit = new Transit(() => 0, frame);
   const startMs = jstMs(2026, 12, 7, 8, 0, 0);
   let wall = 0;
   const cam = new Vector3();

@@ -43,7 +43,6 @@ import {
 } from "../transit/routeMatch";
 import { coverShape, routeCover, type CoverShape, type RouteCover } from "../transit/routeCover";
 import { buildTripIndex, type TripIndex } from "../transit/tripIndex";
-import type { DemStore } from "./dem";
 import type { RoadGraph, Segment } from "./roads";
 import type { AdoptedCar, TrafficAI } from "./traffic-ai";
 
@@ -179,7 +178,8 @@ export class Transit {
   }
 
   constructor(
-    private readonly dem: DemStore,
+    /** The ground (local y) under a local (x, z), or null where not loaded: main.ts groundY. */
+    private readonly groundAt: (x: number, z: number) => number | null,
     frame: LocalFrame,
   ) {
     this.frame = frame;
@@ -776,13 +776,19 @@ export class Transit {
 
   /** A point on the ground at (lat, lon), 1.5 m up, in the frame (for the view test). */
   private lifted(lat: number, lon: number): Vector3 {
-    const ground = this.dem.heightAt(lat, lon) ?? this.frame.origin.h;
-    return this.frame.toLocal(lat, lon, ground + 1.5);
+    return this.liftedLocal(this.frame.toLocal(lat, lon, this.frame.origin.h));
   }
 
+  /**
+   * A point on the ground under a local point, 1.5 m up (groundAt; the frame's origin height where
+   * it is not loaded). Why not the DEM's height as before: up to 4 m off the drawn ground the buses
+   * and the eye see.
+   */
   private liftedLocal(p: Vector3): Vector3 {
+    const ground = this.groundAt(p.x, p.z);
+    if (ground !== null) return new Vector3(p.x, ground + 1.5, p.z);
     const g = this.frame.toGeodetic(p);
-    return this.lifted(g.lat, g.lon);
+    return this.frame.toLocal(g.lat, g.lon, this.frame.origin.h + 1.5);
   }
 }
 

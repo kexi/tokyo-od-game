@@ -35,7 +35,6 @@ import { error, log, warn } from "../log";
 import { CAR_HALF } from "../physics/carBody";
 import { reanchorBody } from "../physics/reanchor";
 import { type DeckCutGeodetic, deckCutPoints } from "./deckCuts";
-import { meshOf } from "./terrainSurface";
 import { createDeckMaterial, DECK_COLOURS, deckSurfaceAttribute } from "./deckSurface";
 import {
   dashWindows,
@@ -2486,13 +2485,14 @@ export class ExpresswayDecks {
     private readonly bank = false,
     /** The terrain's ellipsoidal height (DemStore.heightAt): a cut's walls reach it at their sides. */
     private readonly groundAt?: (lat: number, lon: number) => number | null,
+    /**
+     * The drawn ground's ellipsoidal height (terrainSurface.ts drawnEllipsoidalAt): an embankment's
+     * walls meet it (PR 7b). Absent: groundAt.
+     */
+    private readonly terrainAt?: (lat: number, lon: number) => number | null,
   ) {
     this.frame = frame;
-    this.terrainAt = groundAt ? meshOf(groundAt) : undefined;
   }
-
-  /** The drawn terrain (its mesh) over groundAt's DEM: an embankment's walls meet it (PR 7b). */
-  private readonly terrainAt: ((lat: number, lon: number) => number | null) | undefined;
 
   /** Bring the decks around a point in (and drop far ones); cheap to call every frame. */
   update(lat: number, lon: number): void {

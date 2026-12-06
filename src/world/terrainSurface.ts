@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 import { TERRAIN_SEGMENTS, TERRAIN_ZOOM } from "../config";
 import type { LocalFrame } from "../geo/frame";
-import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
+import { latToTileY, lonToTileX } from "../geo/tiles";
 
 const S = TERRAIN_SEGMENTS;
 
@@ -75,27 +75,40 @@ export function meshHeightAt(dem: DemSampler, lat: number, lon: number): number 
 /** What drawnGroundY needs of the DEM: the vertices and the geoid (DemStore). */
 export type DrawnDem = GridDem & { ellipsoidal(lat: number, lon: number, orthometric: number): number };
 
+/**
+ * The drawn ground's WGS84 ellipsoidal height at a point, or null where a tile of its triangle is not
+ * loaded: what is read by latitude and longitude (the expressway decks' terrainAt, which an
+ * embankment's walls meet; the debug views' "ground" heights). How: drawnHeightAt and the geoid once
+ * at the point (the mesh adds it at each vertex; over a 15.5 m cell the two differ by far under a
+ * millimetre). Why not the DEM's bilinear height read at the grid's vertices (meshOf, the decks'
+ * terrainAt before): 12 pixels and 3 geoids a query, and at a tile's edge the vertex's latitude and
+ * longitude can round into the neighbour, where heightAt reads 0 for a tile not loaded rather than
+ * null.
+ */
+export function drawnEllipsoidalAt(dem: DrawnDem, lat: number, lon: number): number | null {
+  const h = drawnHeightAt(dem, lat, lon);
+  return h === null ? null : dem.ellipsoidal(lat, lon, h);
+}
+
 const queryPoint = new Vector3();
 const groundPoint = new Vector3();
 
 /**
  * The drawn ground's height (local y) under (x, z) of the frame, or null where it is not loaded:
- * main.ts groundY's terrain, which traffic, pavements, people, signals, signs and lamps stand on.
- * How: the point's latitude and longitude, drawnHeightAt, the geoid once at the point (the mesh adds
- * it at each vertex; over a 15.5 m cell the two differ by far under a millimetre), back to local.
+ * main.ts groundY's terrain, which traffic, pavements, people, signals, signs and lamps stand on,
+ * and the banks a bridge's deck lands on (water.ts groundLocal).
+ * How: the point's latitude and longitude, drawnEllipsoidalAt, back to local.
  * Away from the frame's origin the point's normal leans off the local vertical, so the height read
  * is that of a spot a hair aside (the ground's height over y = 0 times distance / Earth's radius):
  * under 3 mm 3 km out on a 30 % slope (tests/drawnHeight.test.ts).
  * Why not Terrain.surfaceAt: it is null until the chunk is drawn, and what is put once (a lamp, a
- * pavement) would then stand on the DEM instead. Why not meshOf(DemStore.heightAt): 12 pixels and
- * 3 geoids a query, and at a tile's edge the vertex's latitude and longitude can round into the
- * neighbour, where heightAt reads 0 for a tile not loaded rather than null.
+ * pavement) would then stand on the DEM instead.
  */
 export function drawnGroundY(dem: DrawnDem, frame: LocalFrame, x: number, z: number): number | null {
   const g = frame.toGeodetic(queryPoint.set(x, 0, z));
-  const h = drawnHeightAt(dem, g.lat, g.lon);
+  const h = drawnEllipsoidalAt(dem, g.lat, g.lon);
   if (h === null) return null;
-  return frame.toLocal(g.lat, g.lon, dem.ellipsoidal(g.lat, g.lon, h), groundPoint).y;
+  return frame.toLocal(g.lat, g.lon, h, groundPoint).y;
 }
 
 /** Local (x, z) → the drawn mesh's grid coordinates (gridI, gridJ). */
@@ -110,33 +123,5 @@ export function drawnGridOf(frame: LocalFrame): GridOf {
   return (x, z) => {
     const g = frame.toGeodetic(at.set(x, 0, z));
     return { i: gridI(g.lon), j: gridJ(g.lat) };
-  };
-}
-
-/**
- * The drawn terrain (its grid triangles, as meshHeightAt) from a sampler of the DEM's bilinear
- * height at any point (DemStore.heightAt: ellipsoidal, null where not loaded), read at the grid's
- * vertices. The geoid is taken at each vertex, which over a 15.5 m cell is the same to well under a
- * millimetre. Why from the sampler: the decks get only that (main.ts), not the DemStore.
- */
-export function meshOf(
-  heightAt: (lat: number, lon: number) => number | null,
-): (lat: number, lon: number) => number | null {
-  return (lat, lon) => {
-    const gi = lonToTileX(lon, TERRAIN_ZOOM) * S;
-    const gj = latToTileY(lat, TERRAIN_ZOOM) * S;
-    const i0 = Math.floor(gi);
-    const j0 = Math.floor(gj);
-    const u = gi - i0;
-    const v = gj - j0;
-    const h = (i: number, j: number) =>
-      heightAt(tileYToLat(j / S, TERRAIN_ZOOM), tileXToLon(i / S, TERRAIN_ZOOM));
-    const isNearA = u + v <= 1;
-    const corner = isNearA
-      ? [h(i0, j0), h(i0 + 1, j0), h(i0, j0 + 1)]
-      : [h(i0 + 1, j0 + 1), h(i0, j0 + 1), h(i0 + 1, j0)];
-    if (corner.some((c) => c === null)) return null;
-    const [a, b, c] = corner as number[];
-    return isNearA ? a + u * (b - a) + v * (c - a) : a + (1 - u) * (b - a) + (1 - v) * (c - a);
   };
 }

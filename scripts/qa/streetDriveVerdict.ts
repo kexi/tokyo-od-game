@@ -16,9 +16,9 @@
 export const ARRIVE_M = 10;
 /**
  * The car body's height over the ground under it on a street (m; 7c's street drive): its resting
- * ride is 0.7–0.9 m. The ground is `__game.groundY(x, z)` without a height to look from: the DEM (a
- * bridge's deck over water), so a car fallen into a cut's hole is metres under it, one up on a deck
- * metres over it.
+ * ride is 0.7–0.9 m. The ground is `__game.groundY(x, z)` without a height to look from: the drawn
+ * ground (a bridge's deck over water), so a car fallen into a cut's hole is metres under it, one up
+ * on a deck metres over it.
  */
 export const RIDE_BAND = [0.4, 1.3] as const;
 

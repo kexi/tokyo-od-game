@@ -103,7 +103,7 @@ export type GeoSpot = {
   hide?: HideKind[];
 };
 
-/** "ground": metres above the DEM there; "tp": T.P. (orthometric); "ellipsoid": WGS84. */
+/** "ground": metres above the drawn ground there; "tp": T.P. (orthometric); "ellipsoid": WGS84. */
 export type HeightRef = "ground" | "tp" | "ellipsoid";
 export type HideKind = "traffic" | "pedestrians";
 
@@ -111,7 +111,10 @@ export type ViewHookDeps = {
   scene: Scene;
   camera: PerspectiveCamera;
   frame: () => LocalFrame;
-  /** WGS84 ellipsoidal height of the ground (null while its DEM tile is not in). */
+  /**
+   * WGS84 ellipsoidal height of the drawn ground (terrainSurface.ts drawnEllipsoidalAt; null while a
+   * DEM tile of its triangle is not in).
+   */
   groundEllipsoidal: (lat: number, lon: number) => number | null;
   /** WGS84 ellipsoidal height of a T.P. one. */
   ellipsoidal: (lat: number, lon: number, orthometric: number) => number;
