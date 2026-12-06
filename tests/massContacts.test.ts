@@ -426,3 +426,97 @@ describe("main.ts reads the collision starts of every step (source check)", () =
     expect(main).not.toMatch(/drainCollisionEvents\(/);
   });
 });
+
+/**
+ * A parked-sized body of `kg` riding beside the player's car at 13 km/h, its side 0.4 m off the
+ * car's, closing sideways at `sideways` m/s (moved by its owner until the car shoves it), the game's
+ * way round with CollisionStarts, one step a frame. What it reports: the starts of the pair seen,
+ * whether the mass record was there at the first one, and the blows massContacts resolved.
+ */
+function sideTouch(kg: number, sideways: number) {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = DT;
+  world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0));
+  const contacts = massContactsFor(world);
+  const car = new Vehicle(world);
+  car.setOccupants([{ seat: "driver", kg: ADULT_KG }]);
+  car.teleport(new Vector3(0, 0.9, 0), 0);
+  for (let i = 0; i < 90; i++) {
+    car.update(DT, { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true });
+    world.step();
+  }
+  const width = 1.7;
+  const speed = 13 / 3.6;
+  let x = 0.92 + width / 2 + 0.4;
+  let z = 0;
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, 0.86, z),
+  );
+  const collider = world.createCollider(RAPIER.ColliderDesc.cuboid(width / 2, 0.7, 2.25), body);
+  const mass = new MassiveBody(kg, yawInertia(kg, 4.5, width), 0.35 * 9.81, "vehicle");
+  mass.setMotion(x, z, -sideways, speed, 0);
+  contacts.add(collider, mass);
+  const starts = new CollisionStarts(new RAPIER.EventQueue(true));
+  car.body.setLinvel({ x: 0, y: 0, z: speed }, true);
+  let seen = 0;
+  let firstHasRecord: boolean | null = null;
+  let blows = 0;
+  for (let step = 0; step < 240; step++) {
+    // A light throttle against the rolling brake, to stay alongside.
+    car.update(DT, { throttle: 0.25, brake: 0, steer: 0, handbrake: false });
+    if (mass.shoved) {
+      const p = body.translation();
+      x = p.x + mass.vx * DT;
+      z = p.z + mass.vz * DT;
+      mass.slow(DT);
+      mass.x = x;
+      mass.z = z;
+    } else {
+      x -= sideways * DT;
+      z += speed * DT;
+      mass.setMotion(x, z, -sideways, speed, 0);
+    }
+    body.setNextKinematicTranslation({ x, y: 0.86, z });
+    starts.step(world);
+    contacts.afterStep(DT);
+    blows += contacts.takeBlows().length;
+    starts.drain((h1, h2) => {
+      const isOurs = [h1, h2].includes(car.chassis.handle) && [h1, h2].includes(collider.handle);
+      if (!isOurs) return;
+      seen++;
+      firstHasRecord ??= contacts.recentImpact(collider.handle) !== null;
+    });
+  }
+  world.free();
+  return { seen, firstHasRecord, blows };
+}
+
+describe("the accident line of a contact that left no mass record", () => {
+  // What it guarantees: a touch from the side closing under 0.3 m/s starts a contact (the contact
+  // loop can book it as the car's accident) but leaves no record of a blow, so the accident line has
+  // no Δv by both masses to write; a firmer touch does leave one.
+  it.each([
+    ["an 81 kg bicycle", 81],
+    ["a 1,400 kg car", 1400],
+  ])("starts a contact but leaves no record when %s alongside closes at 0.25 m/s", (_, kg) => {
+    const touch = sideTouch(kg, 0.25);
+    expect(touch.seen).toBeGreaterThan(0);
+    expect(touch.firstHasRecord).toBe(false);
+    expect(touch.blows).toBe(0);
+    const firm = sideTouch(kg, 1);
+    expect(firm.firstHasRecord).toBe(true);
+    expect(firm.blows).toBeGreaterThan(0);
+  });
+
+  it("is written from the record alone in main.ts, the stand-in blow going to the pad only (source check)", () => {
+    // impactAgainstMass made a head-on blow at the car's speed: a bicycle only touched at 13 km/h got
+    // 16.4 km/h of Δv on its accident line, as deltaVFrom "mass".
+    const main = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
+    const start = main.indexOf("collisionStarts.drain((h1, h2) => {");
+    const loop = main.slice(start, main.indexOf("\n    });", start));
+    expect(start).toBeGreaterThan(0);
+    expect(loop).toMatch(/onAccident\(what, kmh, "", record, accidentOther\(other, what, record\)\)/);
+    expect(loop).toMatch(/const padImpact = record \?\? impactAgainstMass\(other, kmh\);/);
+    expect(main.match(/impactAgainstMass\(/g)).toHaveLength(1);
+  });
+});
