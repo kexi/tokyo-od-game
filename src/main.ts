@@ -99,6 +99,7 @@ import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
 import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
+import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import { initStartPicker, readStart } from "./game/startPoint";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
@@ -817,37 +818,104 @@ async function main(): Promise<void> {
   let roadsLoading = false;
   let roadRevision = 0;
   let roadLoadSerial = 0;
+  /** The load whose tiles roadLines and roadRegs hold: a build takes it with them, for its decks. */
+  let roadDataLoad = 0;
   const roadBuilder = new RoadNetworkBuilder();
   const roadUpdates = new SerialWork();
   /** How far from the streets' load centre a new hole is taken to lie in the area laid (3 × 3 z16 tiles). */
   const RELAY_REACH_M = 1500;
-  /** The pavements last read (PLATEAU), kept to be laid again when a cut-out arrives (P9). */
-  let lastPavements: PavementPolygon[] | null = null;
+  /** A load's PLATEAU paving: its polygons, the wards they came from, and when they arrived. */
+  type PavingLoad = { load: number; polys: PavementPolygon[]; wards: string[]; arrivedAt: number };
+  /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
+  let lastPaving: PavingLoad | null = null;
+  // The paving goes up after its load's bridge decks (src/world/pavingOrder.ts).
+  const pavingOrder = new PavingOrder<PavingLoad>();
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
     polys.filter((p) => !p.rings.some((ring) => groundCuts.touchesLonLat(ring)));
+  /** Lay a load's paving (in the road queue), with how it stands to the load's decks. */
+  const layPaving = async (paving: PavingLoad, order: Exclude<PavingArrival, "held"> | "onDecks") => {
+    lastPaving = paving;
+    const work = new FrameWork();
+    const started = performance.now();
+    // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
+    await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
+    pedestrians.pavementsChanged();
+    log("pavements_built", {
+      wards: paving.wards,
+      polygons: paving.polys.length,
+      order,
+      deckSpans: water.deckSpans,
+      sinceArrivalMs: started - paving.arrivedAt,
+      durationMs: performance.now() - started,
+      cpuMs: work.cpuMs,
+      maxSliceMs: work.maxSliceMs,
+      yields: work.yields,
+    });
+    if (roadGraph)
+      log(
+        "pavement_over_lanes",
+        lanesUnderPavement(roadGraph, (x, z) => pavements.contains(x, z)),
+      );
+  };
+  /** Queue paving that PavingOrder let go: held for decks that are now placed, or that will not come. */
+  const queuePaving = (paving: PavingLoad | null, order: "afterDecks" | "beforeDecks") => {
+    if (!paving) return;
+    void roadUpdates
+      .run(async () => {
+        const isStale = paving.load !== roadLoadSerial;
+        if (isStale) return;
+        await layPaving(paving, order);
+      })
+      .catch((error: unknown) => warn("pavements_failed", { step: "released", error: String(error) }));
+  };
+  /**
+   * The decks of `load` (the load whose tiles the installed graph was built from) are placed, called
+   * in the road queue: the paving held for them goes up after this install; paving that went up
+   * before them is laid again only if they lie under it, and not here when the cut relay at the end
+   * of the load lays it again anyway (it reads the decks too). Why not lay it again whenever decks
+   * were placed: a start with no bridge under the paving would build it twice for nothing.
+   */
+  const pavingOnDecks = (load: number) => {
+    const next = pavingOrder.decksPlaced(load);
+    if (next === null) return;
+    if (next.kind === "build") return queuePaving(next.paving, "afterDecks");
+    // Read now, before this load's chain ends and the relay takes the holes it waits for.
+    const isRelayComing = roadsLoading && load === roadLoadSerial && cutRelay.willRelay(isNearRoads);
+    void roadUpdates
+      .run(async () => {
+        const paving = lastPaving;
+        const isStale = paving === null || paving.load !== roadLoadSerial;
+        if (isStale) return;
+        const onPaving = await new FrameWork().run(water.deckPointSteps((x, z) => pavements.contains(x, z)));
+        const isUnder = onPaving > 0;
+        const outcome = !isUnder ? "none" : isRelayComing ? "relay" : "rebuild";
+        const rebuilt = outcome === "rebuild";
+        log("pavements_deck_check", { deckSpans: water.deckSpans, onPaving, rebuilt, outcome });
+        if (!rebuilt) return;
+        await layPaving(paving, "onDecks");
+      })
+      .catch((error: unknown) => warn("pavements_failed", { step: "deckCheck", error: String(error) }));
+  };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
   // a hole lies in the area laid. While the streets are loading, their own install cuts the holes.
   let isRelayQueued = false;
   const cutRelay = new CutRelay();
+  /** Whether a hole of `rings` lies in the area the streets and pavements are laid over. */
+  const isNearRoads = (rings: ReadonlyArray<ReadonlyArray<[number, number]>>) =>
+    rings.some((ring) =>
+      ring.some(([lon, lat]) => haversineMeters(lat, lon, roadCenter.lat, roadCenter.lon) <= RELAY_REACH_M),
+    );
   const relayCuts = () => {
     // The street lamps standing in a new hole go at once, wherever the camera is (P2.7-5).
     streetLights.hideInCuts();
-    const fresh = cutRelay.take(
-      groundCuts.ringsLonLat(),
-      (rings) =>
-        rings.some((ring) =>
-          ring.some(
-            ([lon, lat]) => haversineMeters(lat, lon, roadCenter.lat, roadCenter.lon) <= RELAY_REACH_M,
-          ),
-        ),
-      roadsLoading,
-    );
+    const fresh = cutRelay.take(groundCuts.ringsLonLat(), isNearRoads, roadsLoading);
     if (!fresh) return;
     void roadUpdates
       .run(async () => {
-        if (lastPavements) {
-          await pavements.rebuildAsync(pavementsOffCuts(lastPavements), frame, new FrameWork());
+        const paving = lastPaving;
+        if (paving) {
+          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, new FrameWork());
           pedestrians.pavementsChanged();
         }
         const graph = roadGraph;
@@ -856,7 +924,7 @@ async function main(): Promise<void> {
           const parts = await roadSurface.prepare(graph, roadApplied, control.approaches, work);
           await work.run(roadSurface.installSteps(parts), true);
         }
-        log("ground_cuts_relaid", { holes: fresh.length, pavements: lastPavements?.length ?? 0 });
+        log("ground_cuts_relaid", { holes: fresh.length, pavements: paving?.polys.length ?? 0 });
       })
       .catch((error: unknown) => warn("ground_cuts_relay_failed", { error: String(error) }));
   };
@@ -912,7 +980,8 @@ async function main(): Promise<void> {
       if (roadGraph) void buildRoadNetwork();
     })
     .catch(() => undefined);
-  const installRoadNetwork = async ({ graph, applied, signalRecords }: RoadNetwork) => {
+  /** `load`: the road load whose tiles the graph was built from, taken when its build started. */
+  const installRoadNetwork = async ({ graph, applied, signalRecords }: RoadNetwork, load: number) => {
     const started = performance.now();
     const work = new FrameWork();
     const stagesMs: Record<string, number> = {};
@@ -966,6 +1035,8 @@ async function main(): Promise<void> {
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
+    // The paving of the load reads them too: what waited for them goes up after this install.
+    pavingOnDecks(load);
     await measure(
       "surface",
       async () => {
@@ -1027,6 +1098,9 @@ async function main(): Promise<void> {
   const buildRoadNetwork = async () => {
     const revision = ++roadRevision;
     const requestedFrame = frame;
+    // The load of the tiles built, taken with them: the next load's can arrive before the install.
+    const load = roadDataLoad;
+    pavingOrder.buildStarted();
     try {
       const network = await roadBuilder.build(roadLines, roadRegs, requestedFrame, roadExpressway);
       return await roadUpdates.run(async () => {
@@ -1034,12 +1108,14 @@ async function main(): Promise<void> {
         await new FrameWork().yield();
         const isStale = revision !== roadRevision || requestedFrame !== frame || network === null;
         if (isStale) return false;
-        await installRoadNetwork(network);
+        await installRoadNetwork(network, load);
         return true;
       });
     } catch (error) {
       warn("road_network_failed", { error: String(error) });
       return false;
+    } finally {
+      queuePaving(pavingOrder.buildEnded(), "beforeDecks");
     }
   };
   const refreshRoads = (lat: number, lon: number) => {
@@ -1049,6 +1125,7 @@ async function main(): Promise<void> {
     roadRevision++;
     roadBuilder.invalidate();
     roadCenter = { lat, lon };
+    pavingOrder.begin(load);
     // The water of the same tiles too: the decks of the bridges are built with the streets.
     void Promise.all([
       roadTiles.around(lat, lon),
@@ -1063,17 +1140,22 @@ async function main(): Promise<void> {
         roadRegs = regs;
         roadExpressway = xw;
         roadDataCenter = { lat, lon };
+        roadDataLoad = load;
         return buildRoadNetwork();
       })
       .catch((error: unknown) => warn("road_network_failed", { error: String(error) }))
       .finally(() => {
         const isCurrent = load === roadLoadSerial;
         if (isCurrent) roadsLoading = false;
+        // Paving held for decks that did not come (a failed or empty build) goes up without them.
+        queuePaving(pavingOrder.streetsEnded(load), "beforeDecks");
         // Holes that came during the load: lay the pavements and streets round them now.
         const hasPending = isCurrent && cutRelay.hasPending;
         if (hasPending) relayCuts();
       });
     // PLATEAU pavements come separately (larger tiles, only some wards): never hold up the roads.
+    // Paving held for the decks leaves the queue at once (queuePaving brings it back): waiting in
+    // the queue, the install that lays the decks would wait behind it.
     const wards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
     void pavementTiles
       .around(lat, lon, wards)
@@ -1081,19 +1163,15 @@ async function main(): Promise<void> {
         roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
-          // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
-          lastPavements = polys;
-          await pavements.rebuildAsync(pavementsOffCuts(polys), frame, new FrameWork());
-          pedestrians.pavementsChanged();
-          log("pavements_built", { wards, polygons: polys.length });
-          if (roadGraph)
-            log(
-              "pavement_over_lanes",
-              lanesUnderPavement(roadGraph, (x, z) => pavements.contains(x, z)),
-            );
+          // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
+          const isCarWaiting = needsStreetSpawn || warping !== null;
+          const paving = { load, polys, wards, arrivedAt: performance.now() };
+          const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
+          if (arrival === "held") return;
+          await layPaving(paving, arrival);
         }),
       )
-      .catch((error: unknown) => warn("road_network_failed", { error: String(error) }));
+      .catch((error: unknown) => warn("pavements_failed", { step: "arrival", error: String(error) }));
   };
   const brain = new NpcBrain();
   const voice = new Voice(() => audio.context);
@@ -1357,6 +1435,9 @@ async function main(): Promise<void> {
     const pos = focusPos();
     const g = frame.toGeodetic(pos);
     const next = new LocalFrame(g.lat, g.lon, dem.heightAt(g.lat, g.lon) ?? g.h);
+    // Its install lays the decks of the load in flight when it makes that load's build stale.
+    const load = roadDataLoad;
+    pavingOrder.buildStarted();
     return roadBuilder
       .build(roadLines, roadRegs, next, roadExpressway)
       .then((network) =>
@@ -1407,7 +1488,7 @@ async function main(): Promise<void> {
           autopilot?.driver.transform(offset, Math.atan2(f.x, f.z));
           anchorStage("pavements", () => pavements.reanchor(m, q));
           const anchorMs = performance.now() - anchorStart;
-          await installRoadNetwork(network);
+          await installRoadNetwork(network, load);
           // Units on patrol are not carried over (another comes by): those engaged keep their record.
           for (const unit of patrols.filter((u) => u.state === "cruising" || u.state === "leaving")) {
             unit.dispose();
@@ -1426,6 +1507,7 @@ async function main(): Promise<void> {
       .finally(() => {
         const isCurrent = recentering === job;
         if (isCurrent) recentering = null;
+        queuePaving(pavingOrder.buildEnded(), "beforeDecks");
       });
   };
 
@@ -1464,6 +1546,8 @@ async function main(): Promise<void> {
     // The local frame follows the car there, so the far town is near the origin again.
     // A tile request from the previous destination must not overwrite this warp's streets.
     roadLoadSerial++;
+    // Paving held for the load in flight is stale now: drop it.
+    pavingOrder.begin(roadLoadSerial);
     roadsLoading = false;
     recenter(true);
     toast(i18n.t("toast.warping", { place: place.name }), "#4dd2ff");

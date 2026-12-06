@@ -456,7 +456,7 @@ if (isMain) {
         const markerAt = window.__qaMarker(${MARKER_MS});
         return { mode, start, elapsed, landedAt, stamps, markerAt,
           session: G.debug.logs.query({ event: 'session_start' }).at(-1)?.traceId,
-          errors: G.debug.logs.query({ event: /uncaught_error|road_network_failed|road_worker_failed|log_schema_invalid/ }) };
+          errors: G.debug.logs.query({ event: /uncaught_error|road_network_failed|pavements_failed|road_worker_failed|log_schema_invalid/ }) };
       })()`);
       const stopped = await b.send("Profiler.stop");
       const profile = stopped.result.profile as CpuProfile;

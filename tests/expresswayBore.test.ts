@@ -402,6 +402,17 @@ describe("穴の後から一般道・歩道を敷き直す時（CutRelay、P2.7-
     expect(relay.take([ring(0)], () => false, false)).toBeNull();
     expect(relay.hasPending).toBe(false);
   });
+  it("says the end of the load will lay round held holes only when one lies in the area laid then (a 移動 took the load elsewhere)", () => {
+    const relay = new CutRelay();
+    expect(relay.willRelay(near)).toBe(false);
+    expect(relay.take([ring(0)], near, true)).toBeNull();
+    expect(relay.willRelay(near)).toBe(true);
+    // The load moved away: the holes still wait, but the load's end lays nothing round them.
+    const elsewhere = () => false;
+    expect(relay.hasPending).toBe(true);
+    expect(relay.willRelay(elsewhere)).toBe(false);
+    expect(relay.take([ring(0)], elsewhere, false)).toBeNull();
+  });
 });
 
 describe("麻布台の箱（737538573:2 s 515–596 の掘割）の中に一般道・歩道の面が無い（実データ、P2.7-5）", () => {

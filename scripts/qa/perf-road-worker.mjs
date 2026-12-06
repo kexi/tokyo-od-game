@@ -174,7 +174,7 @@ try {
     Math.abs(report.warp.origin.lon - 139.7671) < 0.00001;
   if (!isLatestOrigin) throw new Error("obsolete warp changed the final origin");
   report.errors = await browser.evaluate(
-    "__game.debug.logs.query({event:/uncaught_error|road_worker_failed|road_network_failed|log_schema_invalid/})",
+    "__game.debug.logs.query({event:/uncaught_error|road_worker_failed|road_network_failed|pavements_failed|log_schema_invalid/})",
   );
   await browser.screenshot(join(out, "night-rain.png"));
   writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
