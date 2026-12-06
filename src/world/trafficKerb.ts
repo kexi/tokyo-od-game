@@ -94,7 +94,7 @@ const RIDER_CAP_BEFORE = 3;
 /** How hard (m/s²) the car comes down to a pass's cap before its nose reaches the rider's tail. */
 const RIDER_SLOWING = 1.5;
 /** How near (m) the shift and the body's gap must be to what the pass needs before the car closes in. */
-const OUT_TOLERANCE = 0.1;
+export const OUT_TOLERANCE = 0.1;
 /** How hard (m/s²) the car could still brake to stay behind a rider it was passing; harder, it is committed. */
 const RIDER_COMMIT_DECEL = 3;
 /** Below this speed (m/s) a rider is standing (overshooting one ends a drop-back). */

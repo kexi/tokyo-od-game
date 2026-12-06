@@ -2,7 +2,7 @@ import { Vector3 } from "three";
 import { log, warn } from "../log";
 import { carriagewayWidth } from "../world/laneChange";
 import type { RoadGraph, Segment } from "../world/roads";
-import type { AdoptedCar, CarPilot, PilotStep } from "../world/traffic-ai";
+import type { AdoptedCar, CarPilot, KerbRider, PilotStep } from "../world/traffic-ai";
 import {
   DOOR_DELAY_S,
   DOOR_S,
@@ -251,6 +251,8 @@ export class BusPilot implements CarPilot {
   private signal: "left" | "right" | null = null;
   private signalAt = 0;
   private primed = false;
+  /** What standingRider gives while it stands (one, made at the first ask). */
+  private rider: KerbRider | null = null;
 
   constructor(
     private readonly world: PilotWorld,
@@ -348,6 +350,21 @@ export class BusPilot implements CarPilot {
     const out = this.leaving;
     if (out) shift = Math.max(shift, out.shift * pullOutShare(this.odo - out.fromOdo + ahead, out.len));
     return shift;
+  }
+
+  /**
+   * While it stands at a stop with its doors open (its first stop's wait, a dwell, the terminus's
+   * 20 s), a rider at the left edge that yields: the cars behind go by it where kerbPass finds room,
+   * as by a rider stopped at the edge (第27条第2項's YIELD_PASS), instead of queueing up to 120 s.
+   * Why not while it shuts its doors and signals right: a car then starting to go by would be
+   * alongside as it pulls out (第31条の2; with the flag in every stage, cars started passing during
+   * the right indicator, triage of 2026-12-05).
+   */
+  standingRider(car: AdoptedCar): KerbRider | null {
+    const isStanding = this.call?.stage === "standing";
+    if (!isStanding) return null;
+    this.rider ??= { halfWidth: halfWidthOf(car), isYielding: () => true };
+    return this.rider;
   }
 
   // ---------- the owner's ----------

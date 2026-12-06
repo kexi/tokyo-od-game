@@ -659,3 +659,110 @@ describe("an exit that bends just past the turn (the exit-side bend check)", () 
     });
   }
 });
+
+/** The gap between two vehicles' outlines (m; − overlapping): the largest along their sides' normals. */
+function bodyGap(a: AdoptedCar, b: AdoptedCar): number {
+  const boxes = [a, b].map((c) => {
+    const forward = new Vector3(Math.sin(c.yaw), 0, Math.cos(c.yaw));
+    return {
+      at: c.object.position.clone().setY(0),
+      forward,
+      side: leftOf(forward, 1),
+      hw: (c.vehicle?.width ?? 1.84) / 2,
+    };
+  });
+  const reach = (o: (typeof boxes)[number], c: AdoptedCar, axis: Vector3) =>
+    o.hw * Math.abs(o.side.dot(axis)) + c.half * Math.abs(o.forward.dot(axis));
+  let gap = Number.NEGATIVE_INFINITY;
+  for (const o of boxes) {
+    for (const axis of [o.forward, o.side]) {
+      const apart = Math.abs(boxes[1].at.clone().sub(boxes[0].at).dot(axis));
+      gap = Math.max(gap, apart - reach(boxes[0], a, axis) - reach(boxes[1], b, axis));
+    }
+  }
+  return gap;
+}
+
+/** How long the car on the road turned into stands at its stop line (s). */
+const STANDING_S = 30;
+
+/**
+ * `kind` north up a two-way street to a node at (0, 200), turning `deg` into a two-way street (both
+ * 7.5 m carriageways) where a passenger car stands facing the node, its front `back` m short of it,
+ * until STANDING_S. When `kind` got by the standing car (its rear past the car's rear, s; null: not in
+ * 40 s), and how near their outlines came (m).
+ */
+function turnByStanding(
+  kind: VehicleKind,
+  deg: number,
+  back: number,
+): { byAtS: number | null; least: number } {
+  const r = (deg * Math.PI) / 180;
+  const node: XY = [0, 200];
+  const lines = [line([[0, 0], node]), line([node, [-150 * Math.sin(r), 200 + 150 * Math.cos(r)]])];
+  const { world, ai, approach, exit, dirIn, from } = setUp(lines, 1, [0, 0]);
+  try {
+    let time = 0;
+    const exitStartsAtNode = exit.from === (dirIn === 1 ? approach.to : approach.from);
+    // Its travel runs toward the node, the end of its travel: its front `back` m short of it.
+    const standS = exit.length - back - SIZES.unmarked![0] / 2;
+    const standing = ai.adopt({
+      kind: "unmarked",
+      seg: exit,
+      dir: exitStartsAtNode ? -1 : 1,
+      s: standS,
+      speed: 0,
+      pilot: { ...pilot, haltAhead: (car) => (time < STANDING_S ? Math.max(0, standS - car.s) : Infinity) },
+      loadSeed: 3,
+      wheelbase: 4.4 * 0.58,
+    }) as AdoptedCar;
+    const turning = ai.adopt({
+      kind,
+      seg: approach,
+      dir: dirIn,
+      s: 80,
+      speed: 9,
+      pilot,
+      loadSeed: 1,
+    }) as AdoptedCar;
+    const far = from.clone().add(new Vector3(400, 0, 400));
+    let least = Number.POSITIVE_INFINITY;
+    let byAtS: number | null = null;
+    for (let i = 0; i < 60 * 40 && byAtS === null; i++) {
+      time = i / 60;
+      ai.update(1 / 60, from, far, new Vector3(0, 0, 1), 0);
+      least = Math.min(least, bodyGap(turning, standing));
+      const standingRear = exit.length - standing.s + standing.half;
+      const isBy = turning.seg === exit && turning.s - turning.half > standingRear;
+      if (isBy) byAtS = time;
+    }
+    return { byAtS, least };
+  } finally {
+    world.free();
+  }
+}
+
+describe("an oncoming car standing at the stop line of the road turned into", () => {
+  /**
+   * A bus or a 10t truck turning right between 7.5 m carriageways (no arc for them) runs with its
+   * centre inside its way round, over 1 m right of its lane. Each gets by a passenger car standing at
+   * the stop line of the road it turns into (8 or 10 m short of the node, 90° and 119°) while that car
+   * still stands, their outlines more than 0.5 m apart, as on main (1.1–4.6 m in the probe of
+   * 2026-12-06). With the look reaching right as far as any street car's body was out (the fourth
+   * review's fix), each took the standing car for the car in front and the car's look took its body:
+   * all 8 stood for good.
+   */
+  for (const kind of ["truck10t", "bus"] as const) {
+    it(`a ${kind} turning right gets by it before it moves`, () => {
+      const failed: string[] = [];
+      for (const deg of [-90, -119]) {
+        for (const back of [8, 10]) {
+          const d = turnByStanding(kind, deg, back);
+          const isBy = d.byAtS !== null && d.byAtS < STANDING_S && d.least > 0.5;
+          if (!isBy) failed.push(`${deg}° ${back} m: by at ${d.byAtS} s, ${r2(d.least)} m apart`);
+        }
+      }
+      expect(failed).toEqual([]);
+    });
+  }
+});
