@@ -534,6 +534,10 @@ measure-terrain-mask:
 measure-scene-matrices:
     node scripts/qa/perf-scene-matrices.mjs
 
+# 実水域の水域マスクを、Worker・フレーム分割のフォールバックと旧処理（main の同期処理）で同じページで比べ、全画素の一致と停止時間を測る（開発サーバーが必要。QA_URL で配る木を替える）
+measure-water-masks:
+    pnpm exec tsx scripts/qa/perf-water-masks.mjs
+
 # 型チェックを行う
 check-types:
     pnpm exec tsc --noEmit

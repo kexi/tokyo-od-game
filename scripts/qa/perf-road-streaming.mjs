@@ -128,6 +128,8 @@ try {
         requestAnimationFrame(loop);
       });
       const watch = longFramesDuring(performance.now(), frames);
+      // By time, not by count: the page keeps its last 2000 log lines only (log.ts recentLogs).
+      const sceneStartTs = new Date().toISOString();
       await new Promise(r => setTimeout(r, 150));
       const beforeMeshes = new Set(__qaMeshes()), beforeParked = new Set(G.traffic.parkedPoses().map(p=>p.key));
       const beforeLines = G.debug.roads.input().lines;
@@ -181,7 +183,8 @@ try {
         recentered:G.debug.logs.query({event:'frame_recentered'}).at(-1),
         installed:G.debug.logs.query({event:'road_network_built'}).at(-1),
         session:G.debug.logs.query({event:'session_start'}).at(-1)?.traceId,
-        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|log_schema_invalid/})};
+        water:G.debug.logs.query({event:'water_masks_prepared'}).filter(e=>e.ts>=sceneStartTs),
+        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|water_worker_failed|water_tile_failed|log_schema_invalid/})};
     })()`);
     if (process.env.QA_PROFILE) {
       const profile = await browser.send("Profiler.stop");

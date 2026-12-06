@@ -82,7 +82,14 @@ export const CANDIDATES: Candidate[] = [
   { id: "pipelineCreate", prs: "#19 #24", match: fn(/^createRenderPipeline$/) },
   { id: "matrixWorld", prs: "#7", match: fn(/^updateMatrixWorld$/) },
   { id: "roadNearest", prs: "#6 #12b", match: fn(/^(nearestWhere|nearestOnSurface|locate)$/, /roads\.ts/) },
-  { id: "waterMasks", prs: "#8", match: fn(/^(rasterize|coverage|dilate)$/, /waterGeometry\.ts/) },
+  // #8 moved the masks to waterMasks.ts as generators (rasterizeSteps…) that the worker and the
+  // frame-sliced fallback run: matching the old names and file alone would read 0 after it even when
+  // the fallback runs on the page. The worker's own time is not in the page's profile at all.
+  {
+    id: "waterMasks",
+    prs: "#8",
+    match: fn(/^(rasterize|coverage|dilate)(Steps)?$/, /waterGeometry\.ts|waterMasks\.ts/),
+  },
   { id: "tileParseSync", prs: "#10", match: fn(/^__qaParseTile$/) },
   {
     id: "routePlan",
