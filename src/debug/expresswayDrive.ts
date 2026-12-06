@@ -172,6 +172,26 @@ export function rideHit(
   return located ? insideHit(graph, p, located) : null;
 }
 
+/**
+ * Why a `route` drive's autopilot ended, for `stop`: the driver the call started gave up ("stuck",
+ * "blocked"), else null when the car stopped within ARRIVED_M (`arrived`) or the autopilot drives on
+ * (`now`, the autopilot's driver at `stop`), else "stopped" (switched off short of the place).
+ * Why not null whenever `arrived`: a street drive is 80 m long, all within ARRIVED_M, so a car stuck
+ * 7 m short of its place (control-two-way, knowledge/expressway-generation.md A1) is "arrived" too.
+ */
+export function routeGaveUp(
+  arrived: boolean,
+  now: Pick<AutoDriver, "gaveUp"> | null,
+  started: Pick<AutoDriver, "gaveUp"> | null,
+): string | null {
+  const reason = started?.gaveUp ?? null;
+  const hasGivenUp = reason !== null;
+  if (hasGivenUp) return reason;
+  const isDriving = now !== null;
+  if (arrived || isDriving) return null;
+  return "stopped";
+}
+
 export function createExpresswayHooks(deps: ExpresswayDriveDeps) {
   let samples: Sample[] = [];
   let visited: string[] = [];
@@ -483,7 +503,7 @@ export function createExpresswayHooks(deps: ExpresswayDriveDeps) {
       maxAbsDyM: summary.maxAbsDyM,
       fell: summary.fell,
       arrived,
-      gaveUp: driver?.gaveUp ?? routed.gaveUp ?? (arrived || driver !== null ? null : "stopped"),
+      gaveUp: routeGaveUp(arrived, driver, routed.driver),
       yieldedS: Math.round(routed.yieldedS * 10) / 10,
     };
     routed = null;
@@ -493,6 +513,13 @@ export function createExpresswayHooks(deps: ExpresswayDriveDeps) {
 
   /** The autopilot's route of the last `route` call, and what happened on it. */
   let routed: {
+    /**
+     * The autopilot's driver the call started: `stop` reads why it gave up from it (routeGaveUp).
+     * Why not `deps.autopilot.driver()` at `stop`, nor a copy the per-frame sampler takes: main.ts
+     * drops the autopilot (stopAutopilot) in the same update its driver gives up, after that frame's
+     * sampler ran, so both see null by then. Nothing clears the driver's own `gaveUp` but its plan().
+     */
+    driver: AutoDriver | null;
     route: AutoDriver["route"];
     /**
      * The place asked for, in the frame of the moment it is asked: the world is re-anchored as the
@@ -502,7 +529,6 @@ export function createExpresswayHooks(deps: ExpresswayDriveDeps) {
     target: () => Vector3;
     violationsFrom: number;
     yieldedS: number;
-    gaveUp: string | null;
   } | null = null;
 
   /**
@@ -531,18 +557,18 @@ export function createExpresswayHooks(deps: ExpresswayDriveDeps) {
     };
     cruise({ onRoute: routeSegs });
     deps.setDrive = install;
+    const started = ap.driver();
     routed = {
-      route: ap.driver()?.route ?? null,
+      driver: started,
+      route: started?.route ?? null,
       target: () => ap.toLocal(to.lat, to.lon),
       violationsFrom: ap.violations().length,
       yieldedS: 0,
-      gaveUp: null,
     };
     install((dt) => {
       sampler?.(dt);
       const driver = ap.driver();
       if (routed && driver?.yieldingAtMerge) routed.yieldedS += dt;
-      if (routed && driver?.gaveUp) routed.gaveUp = driver.gaveUp;
       return ap.input() ?? { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true };
     });
     return true;
