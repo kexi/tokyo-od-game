@@ -8,7 +8,8 @@
 // alongside; a too-late follow keeps its shift and drops back, never finishing the pass; overshooting
 // a standing rider ends that; no pass of a rider standing just before a 横断歩道; the rider followed is
 // the car in front wherever across it rides; a yielding rider is passed at 10 km/h; a rider does not
-// brake for cars overtaking it; and the traffic's own spawn draws are the same with a rider about.
+// brake for cars overtaking it; the traffic's own spawn draws are the same with a rider about; and a
+// car moving back in after a rider goes on by an oncoming car standing in its own lane.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Group, Scene, Vector3 } from "three";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -46,7 +47,12 @@ beforeAll(() => RAPIER.init());
 
 const frame = new LocalFrame(35.68, 139.76, 40);
 const LAT = 1 / 110_950;
-const body = (kind: "bicycle" | "bus", length: number, width: number, height: number): VehicleInstance => ({
+const body = (
+  kind: "bicycle" | "bus" | "unmarked",
+  length: number,
+  width: number,
+  height: number,
+): VehicleInstance => ({
   object: new Group(),
   kind,
   length,
@@ -948,5 +954,84 @@ describe("a left turn within 30 m (no 巻き込み)", () => {
     const on = approach(false);
     expect(on.seen.some((d) => d.includes("/pass/"))).toBe(true);
     expect(on.seen.some((d) => d.includes("/follow/leftTurn/"))).toBe(false);
+  });
+});
+
+/**
+ * A two-way 5.5 m street; a rider 300 m along it, standing yielding (第27条第2項) when `kmh` is 0, or
+ * riding at `kmh`; a passenger car (4.6 × 1.8 m, adopted) 60 m behind it; another standing in the
+ * other way's lane until 40 s, its front `k` m past where the rider started. When the car got by the
+ * standing one (its rear past the other's rear, s; null: not in 40 s), and the least gap across
+ * between their bodies while alongside (m).
+ */
+function backBy(k: number, kmh: number): { byAtS: number | null; nearest: number } {
+  const { world, ai, seg, inside } = traffic(street(5.5, 0));
+  try {
+    let time = 0;
+    const onward: CarPilot = {
+      next: () => null,
+      cruise: (limit) => limit * 0.85,
+      haltAhead: () => Infinity,
+      shiftAt: () => 0,
+    };
+    adoptRider(ai, seg, 1, 300, { kmh, isYielding: () => kmh === 0 });
+    const car = (o: { dir: 1 | -1; s: number; speed: number; pilot: CarPilot; loadSeed: number }) => {
+      const adopted = ai.adopt({ kind: "unmarked", ...o, seg, vehicle: body("unmarked", 4.6, 1.8, 1.5) })!;
+      return inside.cars.find((c) => c.object === adopted.object)!;
+    };
+    const back = car({ dir: 1, s: 240, speed: 8, pilot: onward, loadSeed: 2 });
+    // Its own way runs from the street's far end: its s there.
+    const standS = seg.length - (300 + k);
+    const standing = car({
+      dir: -1,
+      s: standS,
+      speed: 0,
+      pilot: { ...onward, haltAhead: (c) => (time < 40 ? Math.max(0, standS + 2.3 - c.s) : Infinity) },
+      loadSeed: 3,
+    });
+    const p = farPlayer();
+    const travel = new Vector3();
+    let nearest = Infinity;
+    let byAtS: number | null = null;
+    for (let i = 0; i < 60 * 40 && byAtS === null; i++) {
+      time = i / 60;
+      step(ai, p);
+      travel.set(Math.sin(back.object.rotation.y), 0, Math.cos(back.object.rotation.y));
+      const d = standing.object.position.clone().sub(back.object.position);
+      const ahead = d.x * travel.x + d.z * travel.z;
+      const across = Math.abs(d.x * travel.z - d.z * travel.x);
+      const isAlongside = Math.abs(ahead) < back.half + standing.half;
+      if (isAlongside) nearest = Math.min(nearest, across - 0.9 - 0.9);
+      const isBy = back.s - back.half > seg.length - standing.s + standing.half;
+      if (isBy) byAtS = time;
+    }
+    return { byAtS, nearest };
+  } finally {
+    world.free();
+  }
+}
+
+describe("moving back in after a rider with an oncoming car standing ahead", () => {
+  /**
+   * Back from the rider with its body 0.1–0.3 m right of its line still, the car goes on by the
+   * standing car before that moves, never into it, as on main. With the look reaching right as far as
+   * its body was out (the fourth review's fix), it took the standing car facing it for the car in
+   * front, and that car's look took its body in turn: both stood for good (every placement here; 52 of
+   * 2730 in the probe of 2026-12-06, none on main).
+   */
+  it("goes on by it before it moves, never into it (a rider standing yielding or riding at 8 km/h)", () => {
+    const failed: string[] = [];
+    const cases: Array<[number, number[]]> = [
+      [0, [33, 34, 35, 36, 37, 38]],
+      [8, [55, 56, 57, 58]],
+    ];
+    for (const [kmh, ks] of cases) {
+      for (const k of ks) {
+        const d = backBy(k, kmh);
+        const isBy = d.byAtS !== null && d.nearest > 0;
+        if (!isBy) failed.push(`${kmh} km/h, ${k} m: by at ${d.byAtS} s, ${d.nearest.toFixed(3)} m apart`);
+      }
+    }
+    expect(failed).toEqual([]);
   });
 });

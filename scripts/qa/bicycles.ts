@@ -260,7 +260,10 @@ if (phases.includes("day")) {
     const lines = parseLines(b.logs);
     const spawned = lines.filter((l) => l.event === "bicycle_spawned");
     const released = lines.filter((l) => l.event === "bicycle_released");
-    const follows = lines.filter((l) => l.event === "traffic_kerb_follow");
+    // The bicycles' own (by their traffic car's id): a 都営バス standing at its stop is a rider at
+    // the edge too (BusPilot.standingRider), and a car may wait behind one through its dwell.
+    const bicycleCars = new Set(spawned.map((l) => l.carId));
+    const follows = lines.filter((l) => l.event === "traffic_kerb_follow" && bicycleCars.has(l.riderId));
     const accidents = lines.filter((l) => l.event === "accident" && l.otherKind === "bicycle");
     const riderPass = lines.filter((l) => l.event === "autopilot_rider_pass");
     // Only crossings near enough to weigh anything (a rider across a 40 m road passed 7 m off says nothing).

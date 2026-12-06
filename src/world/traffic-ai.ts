@@ -23,6 +23,7 @@ import {
   ENOUGH_GAP,
   LATCH_PAST_M,
   LEFT_TURN_NO_PASS_M,
+  SLOW_LEAST_GAP,
   kerbPass,
   sideGap,
   slowPassKmh,
@@ -31,6 +32,7 @@ import {
 } from "../game/kerbPass";
 import {
   CROSSWALK_JUST_BEFORE,
+  OUT_TOLERANCE,
   RIDER_LOOK_M,
   RIDER_LOOK_S,
   RIDER_STANDING,
@@ -47,6 +49,8 @@ import {
   type RiderSight,
 } from "./trafficKerb";
 import { branchLink, intoTrunkLane, reachesStreets, runOf, type LaneLink } from "./laneLinks";
+import { ROADWAY_REAR_CHECK_M } from "./streetLifeAssumptions";
+import { CAR_HALF } from "../physics/carBody";
 import { mainCarsAt, mergeSpeedCap, taperOf } from "../game/merging";
 import { placeOnRoute } from "../game/autoTraffic";
 import { alongTurn, pointOnTurn, turnPath, type TurnPath, type TurnRoad } from "./trafficTurn";
@@ -152,6 +156,14 @@ type AiCar = {
    */
   turn?: CarTurn | null;
   turned?: CarTurn | null;
+  /**
+   * A piloted car's: how far its body was still right of where its pilot's shift puts it (m, ≥ 0;
+   * 0 for a car without a pilot), measured each frame before it drives. A bus pulled in over a short
+   * way lags its shift by metres. Why not optional as `turn`: set after the car is made on the
+   * piloted cars only, it gave the cars two shapes, and the frame's loop over them ran about 23 %
+   * slower (tests/bicycles.test.ts's grid of streets, PR review of 2026-12-05).
+   */
+  shiftLag: number;
 };
 
 /** A turn between two roads, for one car (trafficTurn.ts); `path` null: no arc there (too slight, no room). */
@@ -179,6 +191,64 @@ const kerbFields = (rider: KerbRider | null) => ({
   followedAt: Number.NEGATIVE_INFINITY,
   kerbLog: { pass: null, follow: null },
 });
+
+/**
+ * Whether a car still holds a decision on `rider`: beside it (kerb.latch), out or moving out to go by
+ * it (kerb.last), or dropping back from it (kerb.dropping).
+ */
+const isHeldBy = (m: KerbMemory, rider: object): boolean =>
+  m.latch?.rider === rider || m.last?.rider === rider || m.dropping === rider;
+
+/**
+ * What a car not yet beside a bus whose flag has come down weighs it at: stay behind it (dropping back
+ * with its shift kept when it can no longer stop at ease, trafficKerb.ts). Why "noRoom": kerbPass's
+ * reasons are the logs' too and none says "pulling out"; the bus is about to take the room the car
+ * would go by in.
+ */
+const STAY_BEHIND: KerbPass = { action: "follow", reason: "noRoom" };
+
+/**
+ * The farthest right of its line (m) a car moves out to go by a bus standing at its stop
+ * (CarPilot.standingRider); a pass that needs more is a follow. The looks take in a car within 2.2 m
+ * of their line, and kerbPass does not ask for room to move back in past the rider: a car out
+ * 2.4–3.1 m that came up to a queue's tail past the stop stood there unseen, and the bus pulling out
+ * and the cars behind drove into it (two-way 7.5 m across the centre, and a bus standing in its lane
+ * short of its pole; up to 1.67 m into each other, PR review of 2026-12-05). 2: 0.2 m inside the
+ * band, the value the probes were run with.
+ * Why not only keep the cars from crossing the centre for a bus: the bus standing in its lane on a
+ * one-way street of two or three lanes was gone by 2.5–3.4 m out within the street, and the cars
+ * still overlapped there.
+ * Why not for the riders adopted with kerbRider (the bicycles): their passes need less and stay in
+ * the band (no overlap measured there, though kerbPass looks no farther for them either); T1's rules.
+ */
+const STANDING_PASS_MAX_SHIFT_M = 2;
+
+/**
+ * The gap between the bodies (m) a car stands behind what stands on its way out past a bus at its
+ * stop (isWayOutBlocked): the look's standstill (4.75 m + its own half, centre to centre) behind a
+ * sedan (2.25 m half).
+ */
+const WAY_OUT_STANDSTILL_M = 4.75 - 2.25;
+
+/**
+ * How far on past where it would stand behind it (m) a car going by a bus at its stop minds what
+ * stands right of its line (isWayOutBlocked): its body comes back to its line only as it goes on
+ * (kerb.shift at SHIFT_RATE, pure pursuit after it). Alone, its centre was 21–51 m past the bus's
+ * before its body was back within 0.1 m (sedan 0.22–2.05 m out, lorry 0.56–1.44 m; 51 m: a sedan
+ * 2.05 m out at 11 m/s on two-way 10.25 m; the probe of 2026-12-06), and what it would stand behind
+ * from there is up to 16–19 m past the bus's centre already.
+ */
+const WAY_BACK_M = 35;
+
+/**
+ * How long (s) a car at rest beside a bus at its stop holds it from pulling out (follow's isCarBeside):
+ * as long as the bus's pilot lets the player's car at rest hold it (busStop.ts YIELD_STANDING_S,
+ * 第31条の2: one left there is no queue). Why: held for good, a car standing beside the bus behind the
+ * player's car standing on for good kept the bus at its stop for good (4 of 18 runs of 300 s, two-way
+ * 10.25 m with はみ出し禁止; none before the hold); let go, the bus pulled out past it 0.34 m off.
+ * Why not import YIELD_STANDING_S: the world does not import the transit layer (transit imports it).
+ */
+const BESIDE_AT_REST_S = 90;
 
 /** A road and the way along it, as a car's route holds them. */
 export type PilotStep = { seg: Segment; dir: 1 | -1 };
@@ -238,6 +308,13 @@ export type CarPilot = {
   haltAhead(car: AdoptedCar, dt: number): number;
   /** How far left of its lane's centre it drives `ahead` m on along its route (m; 0: in the lane). */
   shiftAt(car: AdoptedCar, ahead: number): number;
+  /**
+   * A rider at the left edge for now only (a bus standing at its stop): the cars behind weigh it by
+   * kerbPass as they weigh AdoptSpec.kerbRider's; null or absent: not now. Asked each frame.
+   * Why not AdoptSpec.kerbRider: that is for good, and a moving bus taken for a rider at the edge
+   * would be passed by the cars behind as it pulls out of its stop (第31条の2).
+   */
+  standingRider?(car: AdoptedCar): KerbRider | null;
 };
 
 /** A car to put on the road under a pilot (adopt()). */
@@ -399,7 +476,7 @@ export class TrafficAI {
    * does not pass a rider standing just before one (第38条第2項). Empty: none known (main.ts sets the regulations' crossings, PR B1).
    */
   crossings: ReadonlyArray<{ seg: Segment; s: number }> = [];
-  /** The riders at the left edge on the road this frame (adopted with kerbRider), for the looks. */
+  /** The riders at the left edge this frame (their kerbRider, or for now: ridersNow), for the looks. */
   private kerbRiders: AiCar[] = [];
   /** The cars to keep on the road now, and the mix a spawn on a wide road draws from. */
   private target = MAX_CARS;
@@ -707,11 +784,12 @@ export class TrafficAI {
     this.followClock();
     this.spawn(graph, focus);
     this.trimToTarget(focus);
-    this.kerbRiders = this.cars.filter((o) => o.kerbRider !== null);
+    this.kerbRiders = this.ridersNow();
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
       if (c.kerbRider) this.tickFollowed(c, dt);
       const { pos, dir } = this.pose(graph, c);
+      if (c.pilot) c.shiftLag = this.lagOf(c, pos, dir);
       // Never vanish in front of the camera: only out of view, or very far (or stuck at a dead end).
       // An adopted car leaves only when its owner releases it.
       const away = pos.distanceTo(focus);
@@ -772,12 +850,14 @@ export class TrafficAI {
     const cruise = c.pilot ? c.pilot.cruise(limit) : limit * (0.75 + (c.serial % 5) * 0.06);
     // Riders at the left edge first (null: none about, the look as before).
     const kerb = this.kerbLook(graph, c, cruise, dt, player, playerForward, playerSpeed);
+    this.noteOutForRider(c, pos, dir);
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
     if (kerb) this.noteKerb(c, kerb);
     // The pilot's own stop (a bus stop) is a stop line: its front halts just short of the point.
     const halt = c.pilot ? c.pilot.haltAhead(c, dt) + STOP_LINE_GAP : Infinity;
-    const gap = Math.min(look.gap, this.stopGap(graph, c, dt), halt);
+    const isCarBeside = this.isHeldBeside(c, dt);
+    const gap = Math.min(look.gap, this.stopGap(graph, c, dt), halt, isCarBeside ? 0 : Infinity);
     // 7 m centre to centre for cars; longer vehicles keep their own length clear.
     const standstill = 4.75 + c.half;
     const target =
@@ -928,7 +1008,7 @@ export class TrafficAI {
    * right by its shift for a rider at the left edge (kerb.shift, trafficKerb.ts).
    * Not in lanePath: the look follows the lane the traffic behind drives. The others' looks take a
    * shifted car in where its lane is (laneSpot), so the car behind waits on the same line however
-   * far it pulled in (a bus at its stop, design §3.5, 第31条の2).
+   * far it pulled in (a bus at its stop, design §3.5, 第31条の2), unless kerbPass lets it by.
    */
   private shifted(
     c: AiCar,
@@ -947,19 +1027,25 @@ export class TrafficAI {
   private readonly tmpShift = new Vector3();
 
   /**
-   * Where another car is for a look: a piloted car moved back right by its pilot's shift here, onto
-   * its lane; any other car where it is. So a bus pulled in at its stop holds the car behind on the
-   * same line (design §3.5, 第31条の2: the cars behind do not cut past it as it pulls out).
+   * Where another car is for a look: a piloted car moved back right onto its lane by its pilot's
+   * shift here, less what its body still lags behind that shift (shiftLag); any other car where it
+   * is. So a bus pulled in at its stop holds the car behind on the same line (design §3.5, 第31条の2:
+   * the cars behind do not cut past it as it pulls out). One standing at its stop is weighed by
+   * kerbPass first (CarPilot.standingRider) and comes here only when the car stays behind it.
    * Why not a wider band for piloted cars: the look's 2.2 m let a bus pulled in 2.2 m or more go
    * unseen (2.3 m and 3 m measured, PR D's review), and any width is a threshold on how far it
    * pulled in; whether the car behind waits is decided by who the car ahead is, not by the size of
    * its pull-in (PR T1's kerb riders are decided the same way, by their flag and the gap).
    * Why not the shift left in and the car behind passing when there is room: TrafficAI drives one
    * line and does not swerve, so "room" would again be a threshold on the shift.
+   * Why not the whole shift: a bus pulling in over a short way stood with its body 0.21 m off its
+   * lane while its pilot said 2.64 m; moved back by all of it, it was 2.43 m right of its lane, out
+   * of the look's 2.2 m, and the car behind drove through it (one-way, three lanes).
    * A shifted car's spot is one shared vector (tmpSpot), overwritten by the next call: use it at once.
    */
   private laneSpot(o: AiCar): Vector3 {
-    const shift = o.pilot?.shiftAt(o, 0) ?? 0;
+    const said = o.pilot?.shiftAt(o, 0) ?? 0;
+    const shift = Math.max(0, said - o.shiftLag);
     if (shift === 0) return o.object.position;
     const yaw = o.object.rotation.y;
     // Right of its heading by `shift` (leftOf, negated).
@@ -971,6 +1057,125 @@ export class TrafficAI {
   }
 
   private readonly tmpSpot = new Vector3();
+
+  /** For a bus at its stop: how long (s) the cars beside it on their latch have been at rest (isHeldBeside). */
+  private readonly besideAtRest = new WeakMap<AiCar, number>();
+
+  /**
+   * For a bus at its stop (a pilot's rider, CarPilot.standingRider): whether a car beside it on the
+   * decision it took going by (its latch) holds it from pulling out this frame. It waits until every
+   * such car is by, or until all of them have stood there BESIDE_AT_REST_S together (one still moving
+   * keeps the clock at 0). Given up on them with its flag down (it pulls out), they let go of their
+   * decision on it (latch, last, dropping): from then on it is the car in front of them (laneSpot),
+   * as it is to a car that came up behind it. Not a bus at its stop: false, and nothing kept.
+   * Why: a car held beside it by something that came to stand ahead went on with the bus once that
+   * had gone, and the bus's front corner went into it (the probe of 2026-12-06: up to 0.56 m, 15 of
+   * 288 runs, all on a road crept by, with isWayOutBlocked and the look's reach right in; 1.95 m, 77
+   * runs, before them); the look takes in only what is ahead of the bus's centre.
+   * Why not the car stopping once its gap to the bus is under SLOW_LEAST_GAP (the review's way): it
+   * worked too on the same 288 runs (0.287 m at least, 0.343 m here) and in this PR's tests of it; a
+   * bus waiting for the car beside it is what its driver does (第31条の2 protects the bus pulling out,
+   * not a pull-out into a car).
+   * Why let go once given up: still holding its decision, the car kept the shift it had for the bus
+   * standing, went on at the creep's 10 km/h once what held it had gone (4 s after the bus pulled out)
+   * and did not take the bus in (kerbLook lets by a rider it is beside): into the bus standing 26–28 m
+   * on in its lane, up to 0.97 m (9 of 243 runs, two-way 10.25 m with はみ出し禁止; 0 after, 0.34 m at
+   * least). Why not only keep the clock from going back to 0 once given up: 27 of 243, 0.561 m (fifth
+   * review, 2026-12-06). Why every car beside and not the first found: with two beside, the first
+   * standing and the second still going by, the clock ran on for the second (fifth review, read).
+   */
+  private isHeldBeside(c: AiCar, dt: number): boolean {
+    const isStopBus = c.kerbRider === null && c.pilot?.standingRider !== undefined;
+    if (!isStopBus) return false;
+    const beside = this.cars.filter((x) => x.kerb.latch?.rider === c);
+    const isBeside = beside.length > 0;
+    const isAllAtRest = isBeside && beside.every((x) => Math.abs(x.speed) < RIDER_STANDING);
+    const restS = isAllAtRest ? (this.besideAtRest.get(c) ?? 0) + Math.max(0, dt) : 0;
+    this.besideAtRest.set(c, restS);
+    const isGivenUp = restS >= BESIDE_AT_REST_S;
+    const isPullingOut = isGivenUp && this.riderOf(c) === null;
+    if (isPullingOut) {
+      for (const x of beside) {
+        x.kerb.latch = null;
+        if (x.kerb.last?.rider === c) x.kerb.last = null;
+        if (x.kerb.dropping === c) x.kerb.dropping = null;
+      }
+    }
+    return isBeside && !isGivenUp;
+  }
+
+  /**
+   * The street cars out right for a rider at the left edge, their body not back yet (noteOutForRider):
+   * look reaches the band right as far as such a car's body is out. Kept by follow, read by look.
+   */
+  private readonly outForRider = new WeakSet<AiCar>();
+
+  /**
+   * Marks `c` in outForRider while it is out for a rider (kerb.shift > 0) with its body right of its
+   * pose (`pos`, `dir`) by more than OUT_TOLERANCE, and unmarks it once its body is back within that
+   * or it is on a turn's path. A car neither marked nor out for a rider is left as it is (no turnFrame).
+   */
+  private noteOutForRider(c: AiCar, pos: Vector3, dir: Vector3): void {
+    const isMarked = this.outForRider.has(c);
+    const isForRider = isMarked || c.kerb.shift > 0;
+    if (!isForRider) return;
+    const isBodyOut = this.bodyRightOf(c, pos, dir) > OUT_TOLERANCE;
+    const turn = isBodyOut ? this.turnFrame(c, c.object.position) : null;
+    const isOnTurn = turn !== null && turn.at >= 0 && turn.at <= turn.path.total;
+    const isStillOut = isBodyOut && !isOnTurn;
+    if (isStillOut) this.outForRider.add(c);
+    else this.outForRider.delete(c);
+  }
+
+  /**
+   * How far a street car's body is right of its pose (`pos`, `dir`: its lane, its pilot's shift and
+   * its kerb.shift), across its way (m; − left of it); 0 before it is first placed (it stands at the
+   * origin), on the expressway, and for a rider at the left edge itself.
+   * Why not on the expressway nor for a rider itself: a lane change there and a rider's own way are not T1's.
+   */
+  private bodyRightOf(c: AiCar, pos: Vector3, dir: Vector3): number {
+    const isPlaced = Number.isFinite(c.rear.x);
+    if (!isPlaced) return 0;
+    const isStreetCar = runOf(c.seg) === null && c.kerbRider === null;
+    if (!isStreetCar) return 0;
+    const self = c.object.position;
+    return (self.z - pos.z) * dir.x - (self.x - pos.x) * dir.z;
+  }
+
+  /**
+   * How far a car's body is right of its pose (`pos`, `dir`: its lane and its pilot's shift), across
+   * its way (m, ≥ 0); 0 before it is first placed (it stands at the origin). For laneSpot.
+   * Why not laneSpot asking lanePoint itself: every look at every piloted car (the bicycles too)
+   * would build two vectors a frame; the pose is worked out here once a frame anyway.
+   */
+  private lagOf(c: AiCar, pos: Vector3, dir: Vector3): number {
+    const isPlaced = Number.isFinite(c.rear.x);
+    if (!isPlaced) return 0;
+    const at = c.object.position;
+    const left = (at.x - pos.x) * dir.z - (at.z - pos.z) * dir.x;
+    return Math.max(0, -left);
+  }
+
+  /** The rider at the left edge a car is to the others now: its own for good, or its pilot's for now. */
+  private riderOf(o: AiCar): KerbRider | null {
+    return o.kerbRider ?? o.pilot?.standingRider?.(o) ?? null;
+  }
+
+  /**
+   * The riders at the left edge for this frame's looks: those that are now (riderOf), and any whose
+   * flag has come down that a car still holds a decision on (isHeldBy): riderSights keeps it for that
+   * car only.
+   */
+  private ridersNow(): AiCar[] {
+    const held = new Set<object>();
+    for (const c of this.cars) {
+      const m = c.kerb;
+      if (m.latch) held.add(m.latch.rider);
+      if (m.last) held.add(m.last.rider);
+      if (m.dropping) held.add(m.dropping);
+    }
+    return this.cars.filter((o) => this.riderOf(o) !== null || held.has(o));
+  }
 
   /** The lane centre `s` metres along a segment in a travel direction. */
   private lanePoint(
@@ -1552,22 +1757,47 @@ export class TrafficAI {
     const isPlaced = Number.isFinite(c.rear.x);
     const selfAt = isPlaced ? Math.max(0, placeOnRoute(path, c.object.position, 0, reach)?.at ?? 0) : 0;
     const lineEnd = path.cum.at(-1) ?? 0;
+    // A street car out for a rider at the left edge, its body not back yet (outForRider): the band
+    // reaches right as far as its body is right of its pose, except for one facing it (heading more
+    // than 120° off its way). kerb.shift comes back at SHIFT_RATE, the body only as the car goes on,
+    // and the band about the shift lost what stood right of it in the body's way (a pass turned to a
+    // follow, done, or held where its body was: up to 0.60 m into the player's car standing 2.4 m
+    // right). Why not only while kerbLook has a step: it goes idle once kerb.shift is back to 0 and
+    // the rider is behind, the body still out (1.33 m out, 0.41 m into the player's car standing 20 m
+    // past a bus). Why not any car with its body out (the fourth review's fix): a 10t truck or a bus
+    // turning right has its centre inside its way round, over 1.05 m right of its pose; the band took
+    // the oncoming car standing at the stop line of the road it turned into, that car's look took its
+    // body in turn, and both stood for good (24 of their 44 right turns by 90° and 119° between 7.5 m
+    // carriageways; main 0; fifth review, 2026-12-06). Kept to the body coming back after a rider,
+    // what the reach is for; each of the three limits alone kept those corners as on main. Why not on
+    // a turn's path (noteOutForRider): the same for a car turning just after a rider (not measured
+    // apart). Why not one facing it: back from a bicycle on a two-way 5.5–6 m street, its body
+    // 0.10–0.60 m out took the car standing in its own lane ahead the same way (52 of 2730 runs; main
+    // 0). Why not the line (lanePath) too: it is laid without kerb.shift as before.
+    const isOutForRider = this.outForRider.has(c);
+    const bodyRight = isOutForRider ? this.bodyRightOf(c, pos, dir) : 0;
+    const beyond = bodyRight > OUT_TOLERANCE ? bodyRight : 0;
     // Returns how far ahead the point is when it is taken in (null: not), for the player's case.
     // `rearBeyond`: how much farther its rear lies behind its centre than a sedan's (its half − 2.25 m),
     // taken off the distance read, since the standstill (4.75 m + own half) was set for a sedan ahead.
+    // `isAgainst`: it faces this car (heading more than 120° off its way), and the band does not reach
+    // `beyond` farther for it.
     const consider = (
       p: Vector3,
       width = 2.2,
       fleeing?: (along: Vector3) => boolean,
       rearBeyond = 0,
+      isAgainst = false,
     ): number | null => {
       const dx = p.x - pos.x;
       const dz = p.z - pos.z;
       const ahead = dx * dir.x + dz * dir.z;
-      const lateral = Math.abs(dx * dir.z - dz * dir.x);
+      const across = dx * dir.z - dz * dir.x;
+      const lateral = Math.abs(across);
       // Not a car on the street under a viaduct, nor one on the deck over the street.
       const isSameLevel = Math.abs(p.y - y) < 3.5 + 0.15 * Math.abs(ahead);
-      const isInBand = ahead > 0 && lateral < width && isSameLevel && !fleeing?.(dir);
+      const reachRight = across < 0 && !isAgainst ? beyond : 0;
+      const isInBand = ahead > 0 && lateral < width + reachRight && isSameLevel && !fleeing?.(dir);
       let taken = isInBand ? ahead : null;
       const isNear = Math.hypot(dx, dz) < reach + 10;
       const on = isNear ? placeOnRoute(path, p, 0, reach) : null;
@@ -1605,7 +1835,10 @@ export class TrafficAI {
       // just went by would be the car in front until it was gone. A standing queue is taken in.
       const isPasser = c.kerbRider !== null && o.kerbRider === null && o.speed > c.speed + 1;
       const fleeing = isPasser ? (along: Vector3) => this.isHeadedAlong(o, along) : undefined;
-      consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25);
+      // Why not a closure made at each look for the heading's test: the grid of streets
+      // (tests/bicycles.test.ts) ran 1.35–1.38 s with it, 1.33–1.37 s with it written out (5 runs each).
+      const isAgainst = beyond > 0 && Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
+      consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, isAgainst);
     }
     // A rider a too-late follow drops back from is the car in front with its centre behind this car's
     // too (the band and the line only take in what is ahead of the centre).
@@ -1617,7 +1850,7 @@ export class TrafficAI {
     // Yield to the player unless they are clearly driving away ahead of us (along the band, or
     // along the lane where the player is on it).
     const isPlayerFleeing = (along: Vector3) => ps > c.speed + 2 && pf.dot(along) > 0.8;
-    const playerAhead = consider(player, 2.2, isPlayerFleeing);
+    const playerAhead = consider(player, 2.2, isPlayerFleeing, 0, beyond > 0 && pf.dot(dir) < -0.5);
     return { gap, playerAhead };
   }
 
@@ -1749,9 +1982,27 @@ export class TrafficAI {
     const ownHalfWidth = c.vehicle ? c.vehicle.width / 2 : 0.92;
     const sights: RiderSight[] = [];
     for (const o of this.kerbRiders) {
-      const rider = o.kerbRider;
+      const flagged = this.riderOf(o);
+      // A bus whose flag has come down (it shuts its doors to pull out, 第31条の2) stays in the sights
+      // of a car still holding a decision on it, and of no other car: one beside it goes on by it with
+      // its decision held, one not yet beside it stays behind it (STAY_BEHIND; none starts to go by it
+      // now). Why: dropped from the sights, a car beside it or out to go by it went back to its line at
+      // once, into the bus (0.16 m into it, two-way 10.25 m with はみ出し禁止; stepKerb keeps a car from
+      // moving back left only toward a rider in its sights).
+      const isHeldHere = flagged === null && isHeldBy(c.kerb, o);
+      const rider = flagged ?? (isHeldHere ? { halfWidth: (o.vehicle?.width ?? 1.84) / 2 } : null);
       const isPlaced = Number.isFinite(o.rear.x);
       if (o === c || !rider || !o.alive || !isPlaced) continue;
+      // A bus does not weigh a bus at its stop (a flag of its pilot's, up or held): it waits behind it
+      // on the same line (laneSpot), as before buses had flags. Why: kerbPass weighs the room as if the
+      // car keeps to its line, and a bus going by pulled in for its own stop just past the other's (its
+      // pilot's shift, added in `shifted`) and moved left into the bus beside it (1.68 m into it, one-way
+      // 3 lanes, its pole 24 m past the other's; PR review of 2026-12-05).
+      // Why not every piloted car (`c.pilot !== null`): a car whose pilot does not stand at stops (the
+      // tests' lorries under `onward`) has no pull-in of its own, and goes by as any car does.
+      // Why not kerbPass weighing the car's own pull-in: it is shared with AutoDriver and has no input for it.
+      const isBusBehindBus = o.kerbRider === null && c.pilot?.standingRider !== undefined;
+      if (isBusBehindBus) continue;
       const isSameLevel = Math.abs(o.ground - c.ground) < 3.5;
       if (!isSameLevel || !this.isHeadedAlong(o, here.dir)) continue;
       const p = o.object.position;
@@ -1768,17 +2019,49 @@ export class TrafficAI {
       const gapNow = sideGap(left, ownHalfWidth, rider.halfWidth) - TRAFFIC_GAP_MARGIN.value;
       const gapBody = sideGap(left - bodyLeft, ownHalfWidth, rider.halfWidth);
       const weigh = (held: Held): KerbPass =>
-        this.weighRider(graph, c, o, {
-          gapNow,
-          ahead,
-          ownHalfWidth,
-          cruise,
+        flagged
+          ? this.weighRider(graph, c, o, {
+              gapNow,
+              ahead,
+              ownHalfWidth,
+              cruise,
+              here: here.dir,
+              herePos: here.pos,
+              bodyLeft,
+              held,
+              player,
+              pf,
+              ps,
+            })
+          : STAY_BEHIND;
+      // Beside a standing bus it creeps by while still moving out (held, trafficKerb's latch): kerbPass
+      // is not asked again there, so isRightClear is asked here, and the car keeps where its body is
+      // (its latched shift and its shift, so "never back left while alongside" holds it there too).
+      // Its cap is the creep's from the gap its body had when it latched. Why: a lorry creeping by
+      // 1.12 m out went on to 1.46 m into a car coming up on its right.
+      const latched = c.kerb.latch?.rider === o ? c.kerb.latch.decision : null;
+      const bodyOut = Math.max(0, -bodyLeft);
+      const latchedPass = latched?.action === "pass" ? latched : null;
+      const isLatchedOut =
+        flagged !== null &&
+        o.kerbRider === null &&
+        latchedPass !== null &&
+        latchedPass.shift - bodyOut > OUT_TOLERANCE;
+      const isBlockedBeside =
+        isLatchedOut &&
+        !this.isRightClear(c, o, latchedPass.shift, {
           here: here.dir,
-          held,
+          herePos: here.pos,
+          bodyLeft,
+          ownHalfWidth,
           player,
           pf,
           ps,
         });
+      if (isBlockedBeside && latchedPass) {
+        c.kerb.latch = { rider: o, decision: { ...latchedPass, shift: bodyOut } };
+        c.kerb.shift = Math.min(c.kerb.shift, bodyOut);
+      }
       sights.push({ rider: o, ahead, half: o.half, speed: o.speed, gapNow, gapBody, weigh });
     }
     return sights;
@@ -1789,7 +2072,11 @@ export class TrafficAI {
    * (its carriageway and lane, KERB_ROOM_KEEP), across the centre only on a two-way road without
    * はみ出し禁止 whose left side is under 6 m and with nothing oncoming in time (第17条第5項第4号,
    * ONCOMING_LOOK); a left turn within LEFT_TURN_NO_PASS_M; a rider standing just before a 横断歩道 is
-   * not passed (第38条第2項, follow "crosswalk"); a capped pass not faster than the rider is a follow.
+   * not passed (第38条第2項, follow "crosswalk"); a bus standing at its stop (its pilot's rider) is
+   * not gone by more than STANDING_PASS_MAX_SHIFT_M out, nor moved out for with a road user on the
+   * right that the move would cut into (isRightClear); a capped pass not faster than the rider is a follow.
+   * `herePos`, `here`: `c`'s lane at the car (its line, without its shift); `bodyLeft`: its body's
+   * centre left of that line (m).
    */
   private weighRider(
     graph: RoadGraph,
@@ -1801,6 +2088,8 @@ export class TrafficAI {
       ownHalfWidth: number;
       cruise: number;
       here: Vector3;
+      herePos: Vector3;
+      bodyLeft: number;
       held: Held;
       player: Vector3;
       pf: Vector3;
@@ -1839,7 +2128,7 @@ export class TrafficAI {
       roomAcross: room.roomAcross,
       mayCross: isClear,
       crossBlock,
-      isRiderYielding: o.kerbRider?.isYielding?.() ?? false,
+      isRiderYielding: this.riderOf(o)?.isYielding?.() ?? false,
       isTurningLeftSoon: this.isTurningLeftWithin(graph, c, LEFT_TURN_NO_PASS_M.value),
       held: at.held,
     });
@@ -1847,7 +2136,163 @@ export class TrafficAI {
     // without the stop-then-go of its own (as AutoDriver.weighRider).
     const isAtCrosswalk = decision.action !== "follow" && this.isJustBeforeCrosswalk(o);
     if (isAtCrosswalk) return { action: "follow", reason: "crosswalk" };
+    // Weighed only with a flag up (riderSights): without a kerbRider of its own, its pilot's flag.
+    const isStandingBus = o.kerbRider === null;
+    const isOutOfLooks =
+      isStandingBus && decision.action === "pass" && decision.shift > STANDING_PASS_MAX_SHIFT_M;
+    if (isOutOfLooks) return { action: "follow", reason: "noRoom" };
+    const isWayOutBlocked =
+      isStandingBus && decision.action === "pass" && this.isWayOutBlocked(c, o, decision.shift, at);
+    if (isWayOutBlocked) return { action: "follow", reason: "noRoom" };
+    // Only while its body still has to move out (right of its line by less than the pass's shift, by
+    // more than trafficKerb's OUT_TOLERANCE). Why not once out too: a car already out keeps its line,
+    // and turned to a follow by a car coming up on its right then, it would drop back or move back
+    // beside the bus's tail; the one coming up is the one to mind it. Why the body and not kerb.shift:
+    // the shift moves at SHIFT_RATE whether the car moves or not, and the body follows it only as the
+    // car goes on: a slow car's shift was out in 1.3 s with its body 0.3 m out, and gated on the shift
+    // its body went on 0.35–0.45 m out with a car coming up 20 m behind on its right.
+    const isMovingOut =
+      isStandingBus && decision.action === "pass" && decision.shift + at.bodyLeft > OUT_TOLERANCE;
+    const isBlockedRight = isMovingOut && !this.isRightClear(c, o, decision.shift, at);
+    if (isBlockedRight) {
+      // Held where its body is: a follow it is too late for keeps the shift stepKerb commanded
+      // (dropping back), and the body, behind that shift, went on 0.40 m out toward the car it had
+      // found there (one coming up 20 m behind). Why here and not in stepKerb: that is
+      // the riders' (T1) too, and a rider moving out keeps its shift for the reason it has there.
+      c.kerb.shift = Math.min(c.kerb.shift, Math.max(0, -at.bodyLeft));
+      return { action: "follow", reason: "noRoom" };
+    }
     return withOvertakeMargin(decision, o.speed);
+  }
+
+  /**
+   * Something standing on `c`'s way out past standing bus `o` (CarPilot.standingRider): its centre
+   * ahead of `c`'s, within the looks' 2.2 m of `c`'s line moved `shift` right, and its rear short of
+   * where `c` would stand behind it once its own rear is LATCH_PAST_M past the bus's front (the look's
+   * standstill behind a sedan, WAY_OUT_STANDSTILL_M between the bodies): a traffic car under 1 m/s,
+   * the player's car under 1 m/s, or a vehicle outside the AI (extraObstacles, the robotaxi: no speed
+   * known), the bus itself left out. WAY_BACK_M farther on, the same right of its body were it on its
+   * line (not on its line: one there is the car in front of a car back on its line, as on main).
+   * Why: going by with such a car there, the cars came up to it and stood beside the bus, and the bus
+   * could not pull out past them: 300 s on, the bus and 4–5 cars still stood (24 of 32 runs, the
+   * player's car 2.4–3.2 m right of the line and 10–14 m past the bus; PR review of 2026-12-06). As on
+   * main, they wait behind the bus, and it goes. Why WAY_BACK_M on: its body comes back to its line
+   * only as it goes on, and the look (reaching right as far as the body is out) stood it behind the
+   * player's car standing there with its body still out, for as long as that stood (103 of 180 runs
+   * with it 20–40 m past the bus, the probe of 2026-12-06); before the look reached that far, it went
+   * by it up to 0.41 m into it.
+   * Why not the moving ones too: the look follows them as they go on, as any car ahead; one that comes
+   * to a stop after the car is beside the bus holds the bus (follow's isCarBeside).
+   * Why not leave the other riders at the left edge out (kerbPass weighs them in their turn): at the
+   * left edge they are out of the band of a line moved right, and the tests went the same either way.
+   */
+  private isWayOutBlocked(
+    c: AiCar,
+    o: AiCar,
+    shift: number,
+    at: { ahead: number; ownHalfWidth: number; here: Vector3; herePos: Vector3; player: Vector3; ps: number },
+  ): boolean {
+    const dir = at.here;
+    const self = c.object.position;
+    const farEnd = at.ahead + o.half + LATCH_PAST_M.value + 2 * c.half + WAY_OUT_STANDSTILL_M;
+    const isOnWayOut = (p: Vector3, half: number, halfWidth: number) => {
+      const along = (p.x - self.x) * dir.x + (p.z - self.z) * dir.z;
+      // Left of its line (leftOf is (z, −x)), and of the line moved `shift` right.
+      const left = (p.x - at.herePos.x) * dir.z - (p.z - at.herePos.z) * dir.x;
+      const isInBand = Math.abs(left + shift) < 2.2;
+      const isSameLevel = Math.abs(p.y - self.y) < 3.5;
+      const isAhead = along > 0 && isInBand && isSameLevel;
+      const isRightOfLine = -left - halfWidth >= at.ownHalfWidth;
+      const isOnWayBack = along - half < farEnd + WAY_BACK_M && isRightOfLine;
+      return isAhead && (along - half < farEnd || isOnWayBack);
+    };
+    for (const x of this.cars) {
+      const isOther = x !== c && x !== o && x.alive && Number.isFinite(x.rear.x);
+      const isStanding = Math.abs(x.speed) < 1;
+      const halfWidth = x.vehicle ? x.vehicle.width / 2 : 0.92;
+      const isOnIt = isOnWayOut(x.object.position, x.half, halfWidth);
+      if (isOther && isStanding && isOnIt) return true;
+    }
+    const isPlayerStanding = Math.abs(at.ps) < 1;
+    if (isPlayerStanding && isOnWayOut(at.player, CAR_HALF.z, CAR_HALF.x)) return true;
+    return this.extraObstacles.some((p) => isOnWayOut(p, CAR_HALF.z, CAR_HALF.x));
+  }
+
+  /**
+   * Nothing on `c`'s right that moving out to `shift` right of its line would cut into or close in
+   * front of (第26条の2第2項, as a rider's isRearClear): no road user on its level, right of its body
+   * were it on its line and within SLOW_LEAST_GAP of where its body would be, that is alongside it (its
+   * rear up to 1 m past `c`'s front, its front up to 1 m short of `c`'s rear), whatever its heading, or
+   * behind it within ROADWAY_REAR_CHECK_M of `c`'s centre going its way (heading within 60°) and coming
+   * on (1 m/s or more, as isRearClear: one standing comes on no more). The vehicles outside the AI
+   * (extraObstacles, the robotaxi: no heading nor speed known) count as coming; the player's car is CAR_HALF.
+   * Why not only one faster than `c` (or than the pass's cap): tried for a slower player's car `c` was
+   * overtaking (6 m/s, in and out of the 25 m behind), it let `c` move out sooner and the player's car
+   * then came up beside it: 0.58 m into it at worst instead of 0.15 m (the review's 90 runs of a
+   * player's car ahead at 0–6 m/s, 2026-12-06).
+   * Why not the look: it takes in only what is ahead of the car's centre, and moving out 1.04–1.39 m
+   * past a standing bus the car drove into the player's car beside or behind it on its right (two-way
+   * 14 m, 0.39–1.19 m into it; 0.2–0.6 m off before buses were passed, PR review of 2026-12-06).
+   * Why not isRearClear itself: its band (1.5 m left to 4.5 m right of the rider) takes in the car
+   * following on the same line, which the move does not cut in front of; it would hold a car with
+   * anything behind it. Why "right of its body on its line": the same, for the car behind on its line
+   * swaying by millimetres, or itself moving out for the same bus behind it (its look keeps it behind).
+   * Why alongside whatever its heading: a body there is in the way of the move however it points (a
+   * car turned across the road, reversing); behind, only one coming its way closes in.
+   * Why SLOW_LEAST_GAP: the least gap kerbPass leaves beside anything moving; at it, the cars still
+   * move out by 0.20–0.54 m for a bus on three lanes each way with the player's car in the next
+   * lane's centre (3.25 m right, the review's).
+   */
+  private isRightClear(
+    c: AiCar,
+    o: AiCar,
+    shift: number,
+    at: {
+      here: Vector3;
+      herePos: Vector3;
+      bodyLeft: number;
+      ownHalfWidth: number;
+      player: Vector3;
+      pf: Vector3;
+      ps: number;
+    },
+  ): boolean {
+    const dir = at.here;
+    const self = c.object.position;
+    // Its body's right side, right of its line: on its line, and out there with the gap kept. Why
+    // on its line and not where the body is now: partly out, its body's right side passed the left
+    // side of the car it was moving out into, that car was taken for one following on its line, and
+    // the body went on 0.35–0.41 m out into it.
+    const rightOnLine = at.ownHalfWidth;
+    const rightOut = shift + at.ownHalfWidth + SLOW_LEAST_GAP.value;
+    const isInWay = (
+      p: Vector3,
+      heading: Vector3 | null,
+      speed: number | null,
+      half: number,
+      halfWidth: number,
+    ) => {
+      // Its left side right of `c`'s line (leftOf is (z, −x), negated).
+      const leftSide = -((p.x - at.herePos.x) * dir.z - (p.z - at.herePos.z) * dir.x) - halfWidth;
+      const isOnRight = leftSide >= rightOnLine && leftSide < rightOut;
+      const along = (p.x - self.x) * dir.x + (p.z - self.z) * dir.z;
+      const reach = c.half + half + 1;
+      const isAlongside = along >= -reach && along <= reach;
+      const isSameWay = heading === null || heading.x * dir.x + heading.z * dir.z > 0.5;
+      const isMoving = speed === null || speed >= 1;
+      const isComing = isSameWay && isMoving && along < 0 && along >= -ROADWAY_REAR_CHECK_M.value;
+      const isSameLevel = Math.abs(p.y - self.y) < 3;
+      return isOnRight && (isAlongside || isComing) && isSameLevel;
+    };
+    const heading = new Vector3();
+    for (const x of this.cars) {
+      if (x === c || x === o) continue;
+      const halfWidth = x.vehicle ? x.vehicle.width / 2 : 0.92;
+      heading.set(Math.sin(x.yaw), 0, Math.cos(x.yaw));
+      if (isInWay(x.object.position, heading, x.speed, x.half, halfWidth)) return false;
+    }
+    if (isInWay(at.player, at.pf, Math.abs(at.ps), CAR_HALF.z, CAR_HALF.x)) return false;
+    return !this.extraObstacles.some((p) => isInWay(p, null, null, CAR_HALF.z, CAR_HALF.x));
   }
 
   /**
@@ -2062,6 +2507,7 @@ export class TrafficAI {
       putBackAt: null,
       shovedAt: null,
       pilot: spec.pilot,
+      shiftLag: 0,
       alive: true,
       ...this.massOf(spec.kind, vehicle, seed),
       ...kerbFields(spec.kerbRider ?? null),
@@ -2270,6 +2716,7 @@ export class TrafficAI {
         putBackAt: null,
         shovedAt: null,
         pilot: null,
+        shiftLag: 0,
         alive: true,
         ...this.massOf(kind && vehicle ? kind : taxi ? "jpnTaxi" : "sedan", vehicle, this.serial),
         ...kerbFields(null),

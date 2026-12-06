@@ -724,6 +724,11 @@ export const LOG_EVENTS = {
    * follow's reason, the gap between the bodies the decision expects (m, with its shift), the shift
    * right (m), the cap (km/h; null: none), whether it goes across the centre, and whether it is held
    * beside the rider (from the nose at its tail until the rear is 3 m past its front).
+   * The rider is a roadway bicycle (riderId is its bicycle_spawned carId) or a 都営バス standing at its
+   * stop with its doors open (BusPilot.standingRider; any other riderId: the transit_bus_* lines carry
+   * no car id). For a bus, "noRoom" is also a pass needing more than 2 m out, one held back by a
+   * road user beside or behind on the right (traffic-ai.ts isRightClear), or one with something
+   * standing on its way out past the bus or back to its line (isWayOutBlocked).
    */
   traffic_kerb_pass: info({
     carId: count,
@@ -741,6 +746,7 @@ export const LOG_EVENTS = {
    * A traffic car has stayed behind the same rider at the left edge 10 s (and every 30 s after,
    * traffic-ai.ts noteKerb): the ids, the rider's segment, the seconds behind it, why (kerbPass's
    * follow reason, or "moving": a pass it is not out for yet) and the rider's road's carriageway width (m).
+   * The rider is a roadway bicycle or a 都営バス standing at its stop, as in traffic_kerb_pass.
    */
   traffic_kerb_follow: info({
     carId: count,
