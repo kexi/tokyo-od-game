@@ -335,8 +335,46 @@ describe("who rides (only on a JARTIC 81 pavement)", () => {
     peds.pavementBikeMax = 99;
     const p = spawnOn(peds, net, at(3, -60));
     expect(p.walk?.seg).toBe(south);
-    expect(p.walk && ridesOn(south, p.walk.lateral)).toBe(false);
+    expect(p.walk && ridesOn(south, p.walk.side, p.walk.lateral)).toBe(false);
     expect(p.bike).toBeUndefined();
+  });
+
+  it("rides only on the pavement a one-sided 81 covers (the rule's side, as Walk.side), not across the street", () => {
+    const { net, south } = crossroads();
+    const eastSide = net.attach(at(8, -60), 0)?.side;
+    if (eastSide === undefined) throw new Error("no street");
+    south.rules = [{ code: 81, time: ALWAYS, side: eastSide }];
+    const { peds } = street(net);
+    peds.pavementBikeShare = () => 1;
+    peds.pavementBikeMax = 99;
+    const east = spawnOn(peds, net, at(8, -60));
+    const west = spawnOn(peds, net, at(-8, -60));
+    expect([east.walk?.seg, west.walk?.seg]).toEqual([south, south]);
+    expect(west.walk?.side).toBe(-eastSide);
+    expect(east.bike?.mode).toBe("ride");
+    expect(west.bike).toBeUndefined();
+    // The street still carries 81 (for whatever reads it whole); the side is ridesOn's.
+    expect(allowsPavementCycling(south)).toBe(true);
+  });
+
+  it("gets off and pushes when the street's 81 turns out to cover the other pavement (decided again)", () => {
+    const { net } = crossroads();
+    const { peds } = street(net);
+    const p = rider(peds, net);
+    const side = p.walk?.side;
+    if (side === undefined) throw new Error("no walk");
+    // The same streets built again, the 81 on the rider's own side: they ride on.
+    const same = crossroads();
+    same.south.rules = [{ code: 81, time: ALWAYS, side }];
+    peds.setNetwork(same.net);
+    frameOf(peds);
+    expect(p.bike?.mode).toBe("ride");
+    const other = crossroads();
+    other.south.rules = [{ code: 81, time: ALWAYS, side: side === 1 ? -1 : 1 }];
+    peds.setNetwork(other.net);
+    frameOf(peds);
+    expect(p.walk?.seg.id).toBe(other.south.id);
+    expect(p.bike?.mode).toBe("push");
   });
 
   it("has nobody riding while the share is null (tests, tools, ?traffic=full) or the cap is reached", () => {

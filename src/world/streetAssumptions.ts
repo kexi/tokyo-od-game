@@ -1,8 +1,8 @@
 import type { Assumption } from "../expressway/assumptions";
 
 /**
- * Values the street cross-section (laneChange.ts, regulations.ts osmLaneMatcher) and the street
- * markings (roadMarkings.ts) need that no statute fixes, kept apart from src/law/roadStandards.ts
+ * Values the street cross-section (laneChange.ts, regulations.ts osmLaneMatcher), the matching of
+ * JARTIC 81 (regulations.ts) and the street markings (roadMarkings.ts) need that no statute fixes, kept apart from src/law/roadStandards.ts
  * in the form of src/expressway/assumptions.ts: every entry says `verified: false` and why it is
  * what it is (tests/roadSection.test.ts checks). When a real figure is found, change the value,
  * cite it, and move it to roadStandards.ts.
@@ -55,6 +55,17 @@ export const OSM_ONEWAY_REACH: Assumption<number> = {
     "未確認。中央分離帯のある道の上下線は OSM で別々の線になり、地理院の中心線から幅員の 1/4 前後離れる。半幅＋3 m までを同じ道とみなした（両方向の way は JARTIC と同じ 6 m）",
 };
 
+/**
+ * How far from a 両方向 JARTIC 81 (普通自転車歩道通行可) line a ground street of 5.5 m and more still
+ * takes it, where no 81 line lies within the usual reach (regulations.ts applyRegulations).
+ */
+export const WHOLE_ROAD_81_REACH: Assumption<number> = {
+  value: 22,
+  verified: false,
+  reason:
+    "未確認。JARTIC の 81 の両方向の行は上下線と地下道をまとめた中心線 1 本で、上下分離の道の地上の車道は線から 7〜20 m 離れる（京橋二丁目の昭和通りで最大 19.9 m、届き max(6, 幅員/2 + 2) の 6.5 m では付かなかった）。20 m では余裕が 0.1 m、20〜25 m の帯では線の反対側にも車道がある割合が約 2 割に落ちるので 22 m。LineGrid は 25 m 格子の 3×3 しか見ないので 25 m を超えられない。並走する別の道に付く過剰一致は幾何の目安で 13 % 前後（地図の正解は無い）。片側の行には使わない（片側の行は自分の側の車道の上に描かれ、上下線をまとめた線ではない）",
+};
+
 /** ◇ (210)'s outline width. */
 export const DIAMOND_LINE: Assumption<number> = {
   value: 0.2,
@@ -85,6 +96,7 @@ export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> =
   JARTIC_BLANK_MOST,
   MEDIAN_MOST,
   OSM_ONEWAY_REACH,
+  WHOLE_ROAD_81_REACH,
   DIAMOND_LINE,
   DIAMOND_LENGTH,
   CROSSWALK_DEPTH,

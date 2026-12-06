@@ -319,3 +319,107 @@ describe("signs and lane rules on the road graph", () => {
     expect(graph.segments[0].lanes).toBe(2);
   });
 });
+
+describe("JARTIC 81 on a divided road (WHOLE_ROAD_81_REACH)", () => {
+  it("reaches a divided road's ground carriageways 12 m and 19 m from a 両方向 81 line, on both pavements", () => {
+    // JARTIC draws 昭和通り's 81 as one line over the middle; the 9 m carriageways lie either side.
+    const north = street(35.68 + 12 * M_LAT, 9);
+    const south = street(35.68 - 19 * M_LAT, 9);
+    const graph = new RoadGraph([north, south], frame);
+    const data = empty();
+    data.sections.push([81, 1, ...T(0, 1440), 139.76, 35.68, 139.762, 35.68]);
+    applyRegulations(graph, data, frame);
+    // On both pavements: the 両方向 line covers the whole road.
+    const allDay = { on: [[0, 1440, 0]], off: [] };
+    expect(graph.segments.map((s) => s.rules)).toStrictEqual([
+      [{ code: 81, time: allDay }],
+      [{ code: 81, time: allDay }],
+    ]);
+  });
+
+  it("keeps the usual reach for a one-sided 81 row, other codes, a street 30 m off, a 4.3 m street and a tunnel", () => {
+    const lines = [
+      street(35.68 + 12 * M_LAT, 9),
+      street(35.68 - 30 * M_LAT, 9),
+      street(35.68 - 12 * M_LAT, 4.3),
+      { ...street(35.68 + 19 * M_LAT, 9), tunnel: true },
+    ];
+    const oneSided = new RoadGraph(lines, frame);
+    const data = empty();
+    data.sections.push([81, 0, ...T(0, 1440), 139.76, 35.68, 139.762, 35.68]);
+    applyRegulations(oneSided, data, frame);
+    expect(oneSided.segments[0].rules).toEqual([]);
+    const both = new RoadGraph(lines, frame);
+    const bothWays = empty();
+    bothWays.sections.push([81, 1, ...T(0, 1440), 139.76, 35.68, 139.762, 35.68]);
+    bothWays.sections.push([115, 1, ...T(0, 1440), 139.76, 35.68, 139.762, 35.68]);
+    applyRegulations(both, bothWays, frame);
+    expect(both.segments.map((s) => s.rules.map((r) => r.code))).toEqual([[81], [], [], []]);
+  });
+});
+
+describe("the side of a one-sided JARTIC 81 (片側), pavement by pavement", () => {
+  // The street runs west → east (from → to), so its left (+1, as Walk.side) is north.
+  const WEST = 139.76;
+  const EAST = 139.762;
+  const row81 = (bothWays: 0 | 1, from: number, to: number, north = 0) => [
+    81,
+    bothWays,
+    ...T(0, 1440),
+    from,
+    35.68 + north * M_LAT,
+    to,
+    35.68 + north * M_LAT,
+  ];
+  const sidesOf = (...rows: number[][]) => {
+    const graph = new RoadGraph([street()], frame);
+    const data = empty();
+    data.sections.push(...rows);
+    const applied = applyRegulations(graph, data, frame);
+    const rules = graph.segments[0].rules.filter((r) => r.code === 81);
+    const plates = applied.signs.filter((s) => s.type === SIGN.bikeOnPavement).map((s) => s.dir);
+    return { has81: rules.length === 1, side: rules[0]?.side, plates };
+  };
+
+  it("covers the street's left for a row drawn along it and its right for one drawn against it", () => {
+    expect(sidesOf(row81(0, WEST, EAST, 2))).toMatchObject({ has81: true, side: 1 });
+    expect(sidesOf(row81(0, EAST, WEST, -2))).toMatchObject({ has81: true, side: -1 });
+  });
+
+  it("stands the 81 plates on the same pavement the riders get (one convention, sectionSides)", () => {
+    // PlacedSign.dir is the travel the plate faces; it stands at that traffic's left kerb.
+    const along = sidesOf(row81(0, WEST, EAST, 2));
+    const against = sidesOf(row81(0, EAST, WEST, -2));
+    expect(along.plates.length).toBeGreaterThan(0);
+    expect(against.plates.length).toBeGreaterThan(0);
+    expect(along.plates.every((dir) => dir === along.side)).toBe(true);
+    expect(against.plates.every((dir) => dir === against.side)).toBe(true);
+  });
+
+  it("gives no side for a 両方向 row, for one-sided rows both ways 10 m apart, or for a mix", () => {
+    expect(sidesOf(row81(1, WEST, EAST))).toMatchObject({ has81: true, side: undefined });
+    // Either side of a wide road: the nearer row alone would take the other pavement away.
+    expect(sidesOf(row81(0, WEST, EAST, 4), row81(0, EAST, WEST, -6))).toMatchObject({
+      has81: true,
+      side: undefined,
+    });
+    expect(sidesOf(row81(0, WEST, EAST, 2), row81(1, EAST, WEST, -2))).toMatchObject({
+      has81: true,
+      side: undefined,
+    });
+  });
+
+  it("keeps 81 without a side where rows win the majority together but neither side does", () => {
+    // One row along under the western sample (0.2), one against under the eastern (0.8).
+    const result = sidesOf(row81(0, WEST, 139.7606, 2), row81(0, EAST, 139.7614, -2));
+    expect(result).toMatchObject({ has81: true, side: undefined });
+  });
+
+  it("does not take a divided road's wide reach for a street a one-sided row already matches", () => {
+    // A 両方向 row 15 m off (another road's middle): within WHOLE_ROAD_81_REACH, outside the 6.5 m
+    // reach; the one-sided row drawn over the street keeps its side.
+    const result = sidesOf(row81(0, WEST, EAST, 2), row81(1, WEST, EAST, -15));
+    expect(result).toMatchObject({ has81: true, side: 1 });
+    expect(sidesOf(row81(1, WEST, EAST, -15))).toMatchObject({ has81: true, side: undefined });
+  });
+});

@@ -19,7 +19,7 @@ exports[`the road model at three places is pinned (unchanged by P2, changed on p
     "surface": "9 1f8491afa48a974a",
     "surfaceUnsurveyed": "2 86c0fb15d0d04dfa",
     "traffic": "333 21500a8a8e24c6bc",
-    "wire": "337 f3a61fc025e37ef2",
+    "wire": "337 e205295b9347be6c",
   },
   "routes": [
     "0 car none",
@@ -80,7 +80,7 @@ exports[`the road model at three places is pinned (unchanged by P2, changed on p
     "surface": "8 33714caf9eacf55a",
     "surfaceUnsurveyed": "2 d001ce2c085a7f5f",
     "traffic": "410 4329bbac3ae24c28",
-    "wire": "414 683aa4ed8e426fc0",
+    "wire": "414 cad64c6662c0b9d9",
   },
   "routes": [
     "0 car none",
@@ -140,7 +140,7 @@ exports[`the road model at three places is pinned (unchanged by P2, changed on p
     "surface": "7 3a40d0f1765378f7",
     "surfaceUnsurveyed": "2 b7dcb43f0ec2dbe6",
     "traffic": "333 412a2559caaa43ff",
-    "wire": "337 ccb8dd586c23340d",
+    "wire": "337 5c98aa3653c1121d",
   },
   "routes": [
     "0 car none",

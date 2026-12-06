@@ -268,18 +268,25 @@ export function riderHash(id: number): number {
 /** JARTIC 81: 普通自転車歩道通行可. */
 const BIKE_ON_PAVEMENT = 81;
 
-/** Whether a street carries JARTIC 81 普通自転車歩道通行可 (all day in the data, so read as always on). */
+/**
+ * Whether a street carries JARTIC 81 普通自転車歩道通行可 on either side (all day in the data, so read
+ * as always on). Which pavement: ridesOn.
+ */
 export function allowsPavementCycling(seg: Segment): boolean {
   return seg.rules.some((r) => r.code === BIKE_ON_PAVEMENT);
 }
 
 /**
- * Whether someone walking this line may ride a bicycle on it: an 81 street, and a line outside the
- * carriageway (a pavement), not the edge of a street without one. JARTIC's 62 one-sided 81 rows lose
- * their side when they go into seg.rules, so both sides count (knowledge/bicycles-and-strollers.md).
+ * Whether someone walking this line may ride a bicycle on it: 81 on the side they walk (`side` as
+ * Walk.side; a rule without a side covers both, a one-sided JARTIC row gives one), and a line
+ * outside the carriageway (a pavement), not the edge of a street without one.
  */
-export function ridesOn(seg: Segment, lateral: number): boolean {
-  return allowsPavementCycling(seg) && lateral > seg.line.width / 2;
+export function ridesOn(seg: Segment, side: 1 | -1, lateral: number): boolean {
+  const isOnPavement = lateral > seg.line.width / 2;
+  const coversSide = seg.rules.some(
+    (r) => r.code === BIKE_ON_PAVEMENT && (r.side === undefined || r.side === side),
+  );
+  return isOnPavement && coversSide;
 }
 
 /**
@@ -1304,7 +1311,7 @@ export class Pedestrians {
    */
   private wantsBike(id: number, walk: Walk | null): boolean {
     const share = this.pavementBikeShare?.() ?? 0;
-    const isOnRidablePavement = walk !== null && ridesOn(walk.seg, walk.lateral);
+    const isOnRidablePavement = walk !== null && ridesOn(walk.seg, walk.side, walk.lateral);
     if (share <= 0 || !isOnRidablePavement) return false;
     const hasRoom = this.pavementBikes() < this.pavementBikeMax;
     return hasRoom && hasBicycleModel() && riderHash(id) < share;
@@ -1536,7 +1543,7 @@ export class Pedestrians {
     if (key === bike.decidedFor) return;
     bike.decidedFor = key;
     bike.waitS = 0;
-    const isRidable = w !== null && ridesOn(w.seg, w.lateral);
+    const isRidable = w !== null && ridesOn(w.seg, w.side, w.lateral);
     if (isRidable) this.mountBike(p, bike);
     else this.dismountBike(p, bike);
   }

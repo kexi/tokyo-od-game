@@ -37,6 +37,14 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * inside the 0.5 m shoulder). The darwin baseline (fingerprints.json, discrete.json) was retaken
  * with the P8 code.
  *
+ * Updated again on purpose by J81 (JARTIC 81 普通自転車歩道通行可, 2026-12-05): a 両方向 81 row reaches
+ * a ground street of 5.5 m and more up to 22 m away where no 81 row is within the usual reach
+ * (streetAssumptions.ts WHOLE_ROAD_81_REACH), and seg.rules' 81 carries the side a one-sided row
+ * covers. Against the rows before (76fa9eb): the graph's rule codes gained 81 on 11, 11 and 13
+ * segments (synthetic streets on JARTIC lines within 22 m of a 両方向 81 line; no other code moved),
+ * the wire digest moved on those and on 5 segments at 丸の内 that took side +1, and nothing else
+ * (lanes, search, surfaces, routes, autopilot, traffic, fingerprints.json) changed.
+ *
  * Inputs are the frozen regulation, turn-lane and street-lane tiles of
  * tests/fixtures/sign-placement (sources in its LICENSE.txt; read by tests/roadFixtures.ts): GSI tiles are served for real-time use, so the roads are the regulation
  * tile's own lines, as in tests/signPlacement.test.ts. Unlike there, each line gets a kind, a

@@ -13,7 +13,7 @@ import { SIGN_KERB } from "../signs/mountAssumptions";
 import { isEnterable, takesJarticRules } from "./roadClass";
 import { resolveSection, streetRoom, type LaneEvidence } from "./laneChange";
 import { ROAD_LANES_COLUMN } from "./roadLanesData";
-import { OSM_ONEWAY_REACH } from "./streetAssumptions";
+import { OSM_ONEWAY_REACH, WHOLE_ROAD_81_REACH } from "./streetAssumptions";
 
 /**
  * Traffic regulations for the area around the player, as tiled by scripts/regulations.ts:
@@ -321,6 +321,93 @@ const PARALLEL = Math.cos((25 * Math.PI) / 180);
 // the bounding roads and never marks 面規制の外周道路有無 in Tokyo, which the spec uses to say a
 // bounding road is included. A point counts as inside only this far from the ring.
 const AREA_EDGE = 8;
+/** JARTIC 81 普通自転車歩道通行可: read by pedestrians.ts (ridesOn), side and all. */
+const BIKE_ON_PAVEMENT = 81;
+/** Streets narrower than this have no pavement (sidewalks.ts NARROW: people walk the edge). */
+const PAVED_FROM_WIDTH = 5.5;
+
+/**
+ * The side of its own coordinate order (+1 left, −1 right) a one-sided JARTIC section row
+ * (r[1] === 0, 片側) covers. Measured on the data (2026-12-05): of the one-sided rows with a
+ * one-sided row of the same code running the other way 5–40 m beside them, that row lay on the
+ * coordinate order's right for 81 in 23 of 23, for 65 in 187 of 187 and for 115 in 159 of 160; and
+ * within 4 m of a JARTIC one-way line, the one-sided 81 rows ran the way of travel in 17 of 17
+ * (knowledge/road-markings-and-signs.md). JARTIC's specification is not at hand to say it.
+ * The plates (signAnchors) and 81's pavements (pavementCyclingMatcher) both read sectionSides, so
+ * a correction here moves the plates and the riders together.
+ */
+const ONE_SIDED_ROW_SIDE: 1 | -1 = 1;
+const BOTH_SIDES: ReadonlyArray<1 | -1> = [1, -1];
+const ONE_SIDE: ReadonlyArray<1 | -1> = [ONE_SIDED_ROW_SIDE];
+
+/** The sides of its own coordinate order (+1 left, −1 right) a JARTIC section row covers. */
+export function sectionSides(row: readonly number[]): ReadonlyArray<1 | -1> {
+  const isBothWays = row[1] === 1;
+  return isBothWays ? BOTH_SIDES : ONE_SIDE;
+}
+
+/** A sample point on a segment: where, the segment's way (unit, from → to), the reach of a section. */
+type SectionSample = { x: number; z: number; dx: number; dz: number; wide: number; isPavedGround: boolean };
+/** A section's vote at a sample: its hours, and whether it covers the left (+1) and right (−1) side. */
+type SectionVote = { time: RuleTime; left: boolean; right: boolean };
+/** The rows of one section code, and their vote at a sample point. */
+type SectionMatcher = { add(row: number[]): void; vote(at: SectionSample): SectionVote | null };
+
+/** A code's rows, any within the reach and parallel: a vote for the whole street, both sides. */
+function sectionMatcher(frame: LocalFrame): SectionMatcher {
+  const grid = new LineGrid<RuleTime>();
+  return {
+    add(row) {
+      const { time, next } = readTime(row, 2);
+      grid.add(time, toLocal(frame, row, next));
+    },
+    vote({ x, z, dx, dz, wide }) {
+      const hit = grid.nearest(x, z, wide, (ex, ez) => Math.abs(ex * dx + ez * dz) > PARALLEL);
+      return hit && { time: hit.owner, left: true, right: true };
+    },
+  };
+}
+
+/**
+ * 81's rows, by side: a 両方向 row within the reach covers both pavements; a one-sided row running
+ * along the segment covers the segment's side its own (sectionSides), one running against it the
+ * other. Why each way asked apart: the nearest row alone missed the second of two one-sided rows
+ * running opposite ways either side of a wide road, and took a pavement that is allowed away.
+ * Only where no 81 row is within the reach does a 両方向 row as far as WHOLE_ROAD_81_REACH count, on
+ * a ground street with pavements: JARTIC draws a divided road's 81 as one line over the middle.
+ * Why not a one-sided row that far: it is drawn over its own carriageway, not over the middle.
+ */
+function pavementCyclingMatcher(frame: LocalFrame): SectionMatcher {
+  const bothWays = new LineGrid<RuleTime>();
+  const oneSided = new LineGrid<{ time: RuleTime; side: 1 | -1 }>();
+  return {
+    add(row) {
+      const { time, next } = readTime(row, 2);
+      const pts = toLocal(frame, row, next);
+      const sides = sectionSides(row);
+      const isBothWays = sides.length === 2;
+      if (isBothWays) bothWays.add(time, pts);
+      else oneSided.add({ time, side: sides[0] }, pts);
+    },
+    vote({ x, z, dx, dz, wide, isPavedGround }) {
+      const isParallel = (ex: number, ez: number) => Math.abs(ex * dx + ez * dz) > PARALLEL;
+      const isAlong = (ex: number, ez: number) => ex * dx + ez * dz > PARALLEL;
+      const isAgainst = (ex: number, ez: number) => ex * dx + ez * dz < -PARALLEL;
+      const near = bothWays.nearest(x, z, wide, isParallel);
+      const along = oneSided.nearest(x, z, wide, isAlong);
+      const against = oneSided.nearest(x, z, wide, isAgainst);
+      const isUnmatched = near === null && along === null && against === null;
+      const takesWholeRoad = isUnmatched && isPavedGround;
+      const reach = Math.max(wide, WHOLE_ROAD_81_REACH.value);
+      const whole = takesWholeRoad ? bothWays.nearest(x, z, reach, isParallel) : near;
+      const time = whole?.owner ?? along?.owner.time ?? against?.owner.time;
+      if (time === undefined) return null;
+      const covers = (side: 1 | -1) =>
+        whole !== null || along?.owner.side === side || against?.owner.side === -side;
+      return { time, left: covers(1), right: covers(-1) };
+    },
+  };
+}
 
 function insidePolygon(x: number, z: number, ring: Vector3[]): boolean {
   let inside = false;
@@ -427,12 +514,14 @@ export function applyRegulations(
   const segs = new LineGrid<Segment>();
   for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
   const osmLanes = osmLaneMatcher(graph, data, frame, segs);
-  const sectionGrids = new Map<number, LineGrid<RuleTime>>();
+  // One matcher a code, in the order the data first lists the codes: seg.rules keeps that order.
+  const sectionMatchers = new Map<number, SectionMatcher>();
   for (const r of data.sections) {
-    const { time, next } = readTime(r, 2);
-    const grid = sectionGrids.get(r[0]) ?? new LineGrid<RuleTime>();
-    grid.add(time, toLocal(frame, r, next));
-    sectionGrids.set(r[0], grid);
+    const isBikeOnPavement = r[0] === BIKE_ON_PAVEMENT;
+    const matcher =
+      sectionMatchers.get(r[0]) ?? (isBikeOnPavement ? pavementCyclingMatcher(frame) : sectionMatcher(frame));
+    matcher.add(r);
+    sectionMatchers.set(r[0], matcher);
   }
 
   const pos = new Vector3();
@@ -451,6 +540,10 @@ export function applyRegulations(
     seg.rules = [];
     seg.closures = [];
     const fractions = seg.length < 20 ? [0.5] : [0.2, 0.5, 0.8];
+    // A divided road's carriageway on the ground, with pavements to ride (WHOLE_ROAD_81_REACH). Why
+    // not its 4.3 m underpass: the 81 line runs over it, within the usual reach already. Why not
+    // leave bridges out as well: a rider would then get off and push at every bridge.
+    const isPavedGround = !seg.line.tunnel && seg.line.width >= PAVED_FROM_WIDTH;
     let votes = 0;
     let rule: RuleTime | null = null;
     const limitVotes = new Map<number, number>();
@@ -458,7 +551,7 @@ export function applyRegulations(
     let laneChangeVotes = 0;
     let laneVotes = 0;
     let laneCount = 0;
-    const ruleVotes = new Map<number, { n: number; time: RuleTime }>();
+    const ruleVotes = new Map<number, { n: number; left: number; right: number; time: RuleTime }>();
     const closureVotes = new Map<Closure, number>();
     // The sample points, kept for the OSM lane matcher (which votes at the same points).
     const samples: LaneSample[] = [];
@@ -477,11 +570,14 @@ export function applyRegulations(
       const wide = Math.max(MATCH_DIST, seg.line.width / 2 + 2);
       if (noOvertake.nearest(pos.x, pos.z, wide, isParallel)) overtakeVotes++;
       if (noLaneChange.nearest(pos.x, pos.z, wide, isParallel)) laneChangeVotes++;
-      for (const [code, grid] of sectionGrids) {
-        const hit = grid.nearest(pos.x, pos.z, wide, isParallel);
-        if (!hit) continue;
-        const v = ruleVotes.get(code) ?? { n: 0, time: hit.owner };
+      const at: SectionSample = { x: pos.x, z: pos.z, dx: dir.x, dz: dir.z, wide, isPavedGround };
+      for (const [code, matcher] of sectionMatchers) {
+        const vote = matcher.vote(at);
+        if (!vote) continue;
+        const v = ruleVotes.get(code) ?? { n: 0, left: 0, right: 0, time: vote.time };
         v.n++;
+        if (vote.left) v.left++;
+        if (vote.right) v.right++;
         ruleVotes.set(code, v);
       }
       // A closure shuts the whole street, so its line lies on the centreline: matching within
@@ -517,7 +613,16 @@ export function applyRegulations(
       seg.section = section;
       seg.lanes = section.lanes;
     }
-    for (const [code, v] of ruleVotes) if (v.n >= majority) seg.rules.push({ code, time: v.time });
+    for (const [code, v] of ruleVotes) {
+      if (v.n < majority) continue;
+      // Both pavements, or neither by a majority of its own (a row along and one against, each at
+      // a sample): no side, as before. Why not drop the rule there: no street loses what it had.
+      const isLeft = v.left >= majority;
+      const isRight = v.right >= majority;
+      const isOneSide = isLeft !== isRight;
+      if (!isOneSide) seg.rules.push({ code, time: v.time });
+      else seg.rules.push({ code, time: v.time, side: isLeft ? 1 : -1 });
+    }
     const posted = [...limitVotes].filter(([, n]) => n >= majority).toSorted((a, b) => b[1] - a[1])[0];
     if (posted) {
       seg.limit = posted[0];
@@ -966,7 +1071,11 @@ export function signAnchors(data: RegulationData): number[][] {
   for (const coords of data.noOvertake) along(SIGN.noOvertakeRight, 0, coords, 400, true);
   for (const r of data.sections) {
     const kind = bySection[r[0]];
-    if (kind) along(kind[0], 0, r.slice(readTime(r, 2).next), kind[1], r[1] === 1);
+    if (!kind) continue;
+    const coords = r.slice(readTime(r, 2).next);
+    // A plate stands at the left kerb of the traffic it faces: the coordinate order's for the left.
+    for (const side of sectionSides(r))
+      for (const a of anchors(side === 1 ? coords : reversed(coords), kind[1])) out.push([kind[0], 0, ...a]);
   }
   for (const [cx, cy, ex, ey, mask] of data.turns) {
     // On the approach, ~12 m before the junction centre.
