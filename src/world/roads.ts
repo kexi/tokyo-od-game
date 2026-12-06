@@ -203,14 +203,20 @@ export class RoadGraph {
   /** 車線単位の接続 at the expressway's nodes (laneLinks.ts): empty on the streets. */
   laneLinks: LaneLink[] = [];
   private readonly nodeIds = new Map<string, number>();
-  /** Polyline pieces [segment id, point index] by 32 m cell, for carriageway tests. */
+  /**
+   * Polyline pieces [segment id, point index] by 32 m cell, of the roads on the ground (isOnGround):
+   * the candidates of nearest, and of carriagewaysAt, which keeps the streets among them.
+   */
   private pieces: Map<string, Array<[number, number]>> | null = null;
 
   snapshot(): RoadGraphSnapshot {
     return {
       segments: this.segments.map((seg) => ({ ...seg, pts: seg.pts.map((p) => [p.x, p.y, p.z]) })),
       nodes: this.nodes,
-      pieces: this.pieces,
+      // Built here, in the road worker, so the page restores the cells rather than building them on
+      // its first query. Why not leave them lazy: the worker built them only when a regulation sign
+      // asked carriagewaysAt, and a network without regulations reached the page without them.
+      pieces: this.pieceIndex(),
       ...(this.laneLinks.length > 0 ? { laneLinks: this.laneLinks } : {}),
     };
   }
@@ -302,7 +308,9 @@ export class RoadGraph {
     const best = new Map<number, { d: number; i: number }>();
     for (const [segId, i] of cells.get(cellKey(p.x, p.z)) ?? []) {
       const seg = this.segments[segId];
-      if (seg === except) continue;
+      // The cells hold every ground road for nearest; a carriageway here is a street's.
+      const isSkipped = seg === except || !usesGroundSurface(seg.line);
+      if (isSkipped) continue;
       const a = seg.pts[i - 1];
       const b = seg.pts[i];
       const abx = b.x - a.x;
@@ -333,7 +341,10 @@ export class RoadGraph {
     if (this.pieces) return this.pieces;
     const cells = new Map<string, Array<[number, number]>>();
     for (const seg of this.segments) {
-      if (!usesGroundSurface(seg.line)) continue;
+      // nearest searches the ground only: a deck or a tunnel never needs a cell. Why not every
+      // segment: carriagewaysAt walks each cell's list, and the decks would only be skipped there.
+      const isOffGround = !isOnGround(seg.line);
+      if (isOffGround) continue;
       const reach = seg.line.width / 2 + 3; // widest margin a caller asks for
       for (let i = 1; i < seg.pts.length; i++) {
         const a = seg.pts[i - 1];
@@ -489,12 +500,13 @@ export class RoadGraph {
     return elev[i - 1] + (elev[i] - elev[i - 1]) * t;
   }
 
+  /** The nearest of the ground roads `accept` keeps (only ground roads have cells: nearestCandidates). */
   private nearestWhere(p: Vector3, maxDist: number, accept: (seg: Segment) => boolean): RoadHit | null {
     let best: RoadHit | null = null;
     let bestD = maxDist;
     const ab = new Vector3();
     const ap = new Vector3();
-    for (const seg of this.segments) {
+    for (const seg of this.nearestCandidates(p, maxDist)) {
       if (!accept(seg)) continue;
       for (let i = 1; i < seg.pts.length; i++) {
         const a = seg.pts[i - 1];
@@ -516,6 +528,38 @@ export class RoadGraph {
       }
     }
     return best;
+  }
+
+  /**
+   * The ground segments with a piece in the cells within maxDist of p: a piece nearer than maxDist
+   * has its nearest point in one of them. In id order, so of equal distances the first segment
+   * still wins. Every segment where cells cannot bound the search: a radius or a point that is not
+   * finite, cell numbers past the safe integers (the loop counter would stop moving), or as many
+   * cells to visit as the index holds (a wide radius would walk mostly empty cells).
+   */
+  private nearestCandidates(p: Vector3, maxDist: number): Segment[] {
+    const isBounded = Number.isFinite(maxDist) && Number.isFinite(p.x) && Number.isFinite(p.z);
+    if (!isBounded) return this.segments;
+
+    const cells = this.pieceIndex();
+    const x0 = Math.floor((p.x - maxDist) / CELL);
+    const x1 = Math.floor((p.x + maxDist) / CELL);
+    const z0 = Math.floor((p.z - maxDist) / CELL);
+    const z1 = Math.floor((p.z + maxDist) / CELL);
+    const hasUnsafeCell = [x0, x1, z0, z1].some((cell) => !Number.isSafeInteger(cell));
+    if (hasUnsafeCell) return this.segments;
+    const isLargeQuery = (x1 - x0 + 1) * (z1 - z0 + 1) >= cells.size;
+    if (isLargeQuery) return this.segments;
+
+    const ids = new Set<number>();
+    for (let x = x0; x <= x1; x++) {
+      for (let z = z0; z <= z1; z++) {
+        for (const [id] of cells.get(`${x},${z}`) ?? []) ids.add(id);
+      }
+    }
+    // Why whole segments and not only their pieces in the cells: the loop then projects segment by
+    // segment, piece by piece, as it always did, with nothing to argue about the pieces left out.
+    return [...ids].toSorted((a, b) => a - b).map((id) => this.segments[id]);
   }
 
   /** Apply one-way rules and closures for a moment (time of day, day of week, 祝日). */
