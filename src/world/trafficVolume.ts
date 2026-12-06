@@ -35,6 +35,10 @@ export const LEGACY_MIX: WideMix = { bus: 6, truck10t: 4, truck8t: 4, motorbike:
 export const NARROW_MOTORBIKE_PCT = 22;
 /** Below this width a road gets no heavy vehicle (m). */
 export const WIDE_ROAD_M = 9;
+/** A heavy vehicle (the census's 大型車): the kinds pickKind draws only on a road WIDE_ROAD_M or wider. */
+export function isHeavyKind(kind: string | undefined): boolean {
+  return kind === "bus" || kind === "truck10t" || kind === "truck8t";
+}
 /**
  * The 都営バス route buses run from 05:02 (first departure) to 23:39 (last arrival) on a weekday
  * (GTFS feed 20261202_030911, 15,046 weekday trips): none in 0–4時台 and 22 trips in 5時台 against

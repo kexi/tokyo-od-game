@@ -1,12 +1,14 @@
 ---
 type: Reference
 title: 都営バスを時刻表とリアルタイムで走らせる（バス時計・台帳・リアルタイムの結合）
-description: 都営バスの PR B〜G をまとめる文書（A〜G の最終状態は末尾の節）。PR G（chore/transit-cleanup）は後片付け：都営の系統が載る街路に汎用の bus を湧かせない配線（src/transit/routeCover.ts、shape の辺を 50 m 格子に入れ街路の 1/4・1/2・3/4 点が 12 m 以内、Transit.carriesRoute を main.ts で TrafficAI.noGenericBus に、乱数の列は不変、銀座四丁目で街路 2,008 本中 322 本）、busstops.json と読み込みと出典の行（バス停情報）の削除、交通の車の方向指示器の発光を 0 に、左折の先 6〜20 m の標柱は試した直しで曲がった先の振れの中に止まったので戻して記録、始発の列と 90 s の見切りは直さない理由。PR B〜F は B（feat/transit-schedule）・E（feat/transit-buses）・F（feat/transit-bus-stops）の分。PR F は停留所での停車：左への寄せ（車道端から 0.35 m、0〜3 m、35〜12 m 手前で寄せ発進後 25 m で戻す、shiftAt）、寄せたバスを後続車が同じ線で待つ look() の直し（traffic-ai.ts laneSpot、寄せの大きさで分けない）、扉（停車 0.5 s 後から 1.5 s で開く）と合図（左は寄せる 3 s 前から・右は発進の 3 s 前から 1.5 Hz、第53条第1項・施行令第21条）、早いときの時間調整（最大 60 s）、始発で扉を開けて待つ・終点で 20 s 停車・終点の列（前のバスの後ろで止まったら 10 s でその場で停車）、第31条の2 の発進の保護（右後方 30 m・3 s 以内の自車を待つ）、transit_bus_stop を発車時に出し欄を足したこと、条文と e-Gov の取得日。PR B は src/transit/ の純関数として、暦（calendar.ts）、時刻表から決まる位置（schedule.ts）、バス時計（busClock.ts）、ODPT リアルタイムの結合（live.ts）、台帳（ledger.ts、tripIndex.ts）。実時刻では恒等で 60 倍では 1 倍で進み時の切り替わりで跳ぶバス時計、跳びの見つけ方、1 対 1 の付け替えと 300 m の出現抑止、分が変わる停留所を節にする補間、速すぎる 2 区間では基準位置を出さないこと、結合の 3 段と標柱の対、実データ 2 回での結合率（98.3 %・97.4 %）、出所の切り替えと 4 つのログ。PR E は近くの便を TrafficAI の車（bus.glb）として道路で走らせる配線。transit.ts の書き直し、操縦役 BusPilot（照合器で道を選ぶ鎖、同じ鍵への再訪を見失いとする、グラフの差し替えで trackM から付け直す、ゴムひも、前扉を標柱に合わせる haltAhead の式）、出現と退場（外れたバスも数える上限、300 m の先読み、置き直し、レビューで直した同じ便の出し入れの直し。外れた便を 60 s 出さない・出す半径 450 m と見えないバスの退場 500 m（一度 350 m にして正面から来るバスが見えなくなった誤りの訂正つき）・道が終わったバスは止まってから外す）、速すぎる区間では基準なしで走ること、出所の切り替えでの付け替え、traffic=full でも出すこと、8 つのログ、テスト、ヘッドレスの検査（just check-transit-buses）と銀座四丁目の負荷。照合器そのものは transit-route-match.md。2026-12-05 訂正、左折の後の振れ（pre_existing）は fix/traffic-turn-arcs で直した（曲がる弧、src/world/trafficTurn.ts、作り物の 14 m の角でバス 3.69 → 0 m、詳しくは turn-paths.md「交通の車（TrafficAI）の曲がり方」）。
+description: 都営バスの PR B〜G をまとめる文書（A〜G の最終状態は末尾の節）。PR G（chore/transit-cleanup）は後片付け：都営の系統が載る街路に汎用の bus を湧かせない配線（src/transit/routeCover.ts、shape の辺を 50 m 格子に入れ街路の 1/4・1/2・3/4 点が 12 m 以内、Transit.carriesRoute を main.ts で TrafficAI.noGenericBus に、乱数の列は不変、銀座四丁目で街路 2,008 本中 322 本）、busstops.json と読み込みと出典の行（バス停情報）の削除、交通の車の方向指示器の発光を 0 に、左折の先 6〜20 m の標柱は試した直しで曲がった先の振れの中に止まったので戻して記録、始発の列と 90 s の見切りは直さない理由。PR B〜F は B（feat/transit-schedule）・E（feat/transit-buses）・F（feat/transit-bus-stops）の分。PR F は停留所での停車：左への寄せ（車道端から 0.35 m、0〜3 m、35〜12 m 手前で寄せ発進後 25 m で戻す、shiftAt）、寄せたバスを後続車が同じ線で待つ look() の直し（traffic-ai.ts laneSpot、寄せの大きさで分けない）、扉（停車 0.5 s 後から 1.5 s で開く）と合図（左は寄せる 3 s 前から・右は発進の 3 s 前から 1.5 Hz、第53条第1項・施行令第21条）、早いときの時間調整（最大 60 s）、始発で扉を開けて待つ・終点で 20 s 停車・終点の列（前のバスの後ろで止まったら 10 s でその場で停車）、第31条の2 の発進の保護（右後方 30 m・3 s 以内の自車を待つ）、transit_bus_stop を発車時に出し欄を足したこと、条文と e-Gov の取得日。PR B は src/transit/ の純関数として、暦（calendar.ts）、時刻表から決まる位置（schedule.ts）、バス時計（busClock.ts）、ODPT リアルタイムの結合（live.ts）、台帳（ledger.ts、tripIndex.ts）。実時刻では恒等で 60 倍では 1 倍で進み時の切り替わりで跳ぶバス時計、跳びの見つけ方、1 対 1 の付け替えと 300 m の出現抑止、分が変わる停留所を節にする補間、速すぎる 2 区間では基準位置を出さないこと、結合の 3 段と標柱の対、実データ 2 回での結合率（98.3 %・97.4 %）、出所の切り替えと 4 つのログ。PR E は近くの便を TrafficAI の車（bus.glb）として道路で走らせる配線。transit.ts の書き直し、操縦役 BusPilot（照合器で道を選ぶ鎖、同じ鍵への再訪を見失いとする、グラフの差し替えで trackM から付け直す、ゴムひも、前扉を標柱に合わせる haltAhead の式）、出現と退場（外れたバスも数える上限、300 m の先読み、置き直し、レビューで直した同じ便の出し入れの直し。外れた便を 60 s 出さない・出す半径 450 m と見えないバスの退場 500 m（一度 350 m にして正面から来るバスが見えなくなった誤りの訂正つき）・道が終わったバスは止まってから外す）、速すぎる区間では基準なしで走ること、出所の切り替えでの付け替え、traffic=full でも出すこと、8 つのログ、テスト、ヘッドレスの検査（just check-transit-buses）と銀座四丁目の負荷。照合器そのものは transit-route-match.md。2026-12-05 訂正、左折の後の振れ（pre_existing）は fix/traffic-turn-arcs で直した（曲がる弧、src/world/trafficTurn.ts、作り物の 14 m の角でバス 3.69 → 0 m、詳しくは turn-paths.md「交通の車（TrafficAI）の曲がり方」）。2026-12-05 追記（feat/traffic-heavy-routes）、狭い道の左折に残る悪化の根（汎用のバス・トラックが幅員 2.5・4.3 m の道を選べたこと）を直した。汎用の大型車は街路では幅員 9 m 以上の出口から選び（先の道が無い切れ端は除いてから）、悪化 23 件のうち 22 件は汎用交通からは届かない（到達の探索で確かめた）。残るのは BusPilot の実の路線・先へ続く 9 m 以上の出口が無い所・10t の車道 7.5 m どうし 1 件（詳しくは turn-paths.md「大型車の道の選び方」）。
 tags: [roads, opendata, testing, logging, traffic-law]
 status: draft
 stale_after: 2027-02-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-04T20:50:00Z }
 verified:
+  - { by: process:check-transit-buses, at: 2026-12-05T09:04:00Z }
+  - { by: process:check-transit-buses, at: 2026-12-05T06:01:00Z }
   - { by: process:check-transit-buses, at: 2026-12-04T23:07:00Z }
   - { by: process:vitest, at: 2026-12-04T23:20:00Z }
   - { by: process:check-transit-buses, at: 2026-12-04T20:53:00Z }
@@ -37,6 +39,10 @@ sources:
   - id: turn-arcs
     resource: fix/traffic-turn-arcs の src/world/trafficTurn.ts・src/world/traffic-ai.ts（planTurn・turnFrame・ahead・pose・cornerSpeed）・tests/trafficTurnArc.test.ts（19 件。直す前の traffic-ai.ts で 13 件が落ちる）と、銀座四丁目の周り 3×3 z16 タイルの実のグラフで両方向通行どうしの 75〜135° の左折 52 か所を直す前後で走らせた使い捨てのテスト（2026-12-05、リポジトリに残していない）
     title: 曲がる弧の直し（turn-paths.md「交通の車（TrafficAI）の曲がり方」）
+    author: claude-opus-5-5
+  - id: heavy-routes
+    resource: feat/traffic-heavy-routes の src/world/traffic-ai.ts（upcoming）・src/world/trafficVolume.ts（isHeavyKind）・tests/trafficRoute.test.ts と、銀座四丁目の実のグラフでの道選びの歩き（turn-paths.md「大型車の道の選び方」の計測）
+    title: 大型車の道の選び方（turn-paths.md「大型車の道の選び方（根の直し）」）
     author: claude-opus-5-5
   - id: design-g
     resource: 設計書（.qa/realism-design/toei-bus-gtfs.md、リポジトリの外）の §3.3（汎用 bus の区間除外）・§3.7・§5 と、末尾の「PR F のレビューからの申し送り」（再レビューの左折の先の標柱・90 s の見切り）
@@ -855,6 +861,7 @@ PR G のレビュー（Fable）が、上の 3.7 m の振れを車種と道幅を
 - 実のグラフ（銀座四丁目の周りの 52 か所）の数は turn-paths.md にある。
   - 両方の道が 14 m 以上の 6 か所: バスは最大 2.48 → 0.04 m（初めの版は 0.18 m。レビュー後の直しの値）。
   - 7.5 m 以下の道が絡む所: まだ越える（下の「残っていること」）。
+    - 2026-12-05 追記: 汎用の大型車は、幅員 2.5・4.3 m の道へは、先へ続く幅員 9 m 以上の出口が他に無いときしか入らなくなった（feat/traffic-heavy-routes）。BusPilot の都営バスは路線どおりに走るので、路線が狭い道を通る所では残る。[^heavy-routes]
 - レビューの 5.9 m・2.5 m の 2 か所は、場所が記録に無いので特定できていない。52 か所の中に入っているかは分からない。
 - 左折の先 6〜20 m の標柱（上）は、まだ見直していない。
 
@@ -913,6 +920,8 @@ PR G のレビュー（Fable）が、上の 3.7 m の振れを車種と道幅を
 - ~~左折の後の大型車の振れ（中心線を越えて 2.5〜5.9 m、第34条に反する、pre_existing）。T1 の後の別の PR で `aheadPose` に曲がる弧を入れて直す。~~
   - 2026-12-05 訂正: fix/traffic-turn-arcs で曲がる弧を入れた（上の「訂正: 曲がる弧で直した」）。
   - 残るのは 7.5 m 以下の道が絡む左折。実のグラフでバスの中央値 2.48 → 0.59 m、最大 12.16 → 10.46 m（頭打ちの無い数え方、2026-12-05 訂正）。大型車の右折は、14 m 未満の道では弧を作らず今までどおり。
+  - 2026-12-05 追記（feat/traffic-heavy-routes）: その根（汎用の大型車が幅員 2.5・4.3 m の道を選べたこと）を直した。弧の後の 0.3 m を超える悪化のうち大型車の 23 件中 22 件（2.5 m が絡む 14・4.3 m が絡む 8）は、汎用交通の道選びからは届かない。[^heavy-routes]
+    - 残るもの: BusPilot の実の路線（操縦役が道を選ぶ）、先へ続く幅員 9 m 以上の出口が無い所で大型車が 9 m 未満へ入る分（銀座の歩きで本の 6.7 %。9 m 以上の出口が先の道の無い切れ端だけの所を含む）、10t の車道 7.5 m どうしの左折 1 件（0 → 0.63 m）、乗用車の 7 件（右折で越えた量 最大 2.92 m、弧を止めると車道から出た量が戻る交換なので直さない）、場所の分からないレビューの 5.9 m・2.5 m の 2 か所。
   - 左折の先 6〜20 m の標柱で曲がる前に止まる件（上の「左折の先 6〜20 m の標柱」）は、これから見直す。
 - 始発で 120 s 待つバス・終点で止まり続けるバスの後ろの列（T1 の kerbPass の後にバスへ旗を立てるのが筋）。
 - 自車を 90 s で見切った後の横の車との接触（look の幅は T1 の範囲）。
@@ -984,3 +993,5 @@ PR G のレビュー（Fable）が、上の 3.7 m の振れを車種と道幅を
 [^qa-g]: PR G のヘッドレス
 
 [^review-g]: PR G のレビュー
+
+[^heavy-routes]: 大型車の道の選び方（turn-paths.md「大型車の道の選び方（根の直し）」）

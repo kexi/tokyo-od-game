@@ -51,6 +51,7 @@ import { mainCarsAt, mergeSpeedCap, taperOf } from "../game/merging";
 import { placeOnRoute } from "../game/autoTraffic";
 import { alongTurn, pointOnTurn, turnPath, type TurnPath, type TurnRoad } from "./trafficTurn";
 import {
+  isHeavyKind,
   kindRoll,
   LEGACY_MIX,
   jstHourOfMs,
@@ -1288,7 +1289,7 @@ export class TrafficAI {
       width: c.vehicle?.width ?? 1.84,
       half: c.half,
       lock: isBike ? MAX_STEER_BIKE : MAX_STEER,
-      isLarge: kind === "bus" || kind === "truck10t" || kind === "truck8t",
+      isLarge: isHeavyKind(kind),
     };
     const outDir = this.lanePoint(graph, next.seg, next.dir, 0).dir;
     const path = turnPath(node, end.dir, outDir, into, out, vehicle);
@@ -1340,13 +1341,7 @@ export class TrafficAI {
     while (c.route.length <= k) {
       const last = c.route.at(-1) ?? { seg: c.seg, dir: c.dir };
       const endNode = last.dir === 1 ? last.seg.to : last.seg.from;
-      const arriving = this.lanePoint(graph, last.seg, last.dir, last.seg.length).dir;
-      // Not back the way it came: on a dual carriageway the other one-way line can be the only exit,
-      // a hairpin no car drives at a junction (more than 120°: a dead end for it instead).
-      const options = graph.exits(endNode, last.seg.id).filter((seg) => {
-        const dir: 1 | -1 = seg.from === endNode ? 1 : -1;
-        return this.lanePoint(graph, seg, dir, 0).dir.dot(arriving) > -0.5;
-      });
+      const options = this.exitsAfter(graph, last.seg, last.dir);
       const isNoWayOn = options.length === 0 && !c.pilot;
       if (isNoWayOn) return null;
       // On the expressway, not into a dead end of the loaded decks (a portal, an unjoined end).
@@ -1361,11 +1356,49 @@ export class TrafficAI {
         c.route.push({ seg: step.seg, dir: step.dir });
         continue;
       }
+      // Not into a road that ends with no way on (mostly a short stub at a z16 tile seam) while another
+      // exit leads on: junctionSpeed stops a car 2 m short of such an end, short of advance()'s dead
+      // end, and it stands in the lane with a queue behind it. Why not let it creep on to the end
+      // instead: the dead end then turns it round after 25 s against a one-way street, unchecked
+      // where it is in view. Why one road ahead and not more: the next choice looks again.
+      const leadsOn = (road: Segment) =>
+        this.exitsAfter(graph, road, road.from === endNode ? 1 : -1).length > 0;
+      const through = options.filter(leadsOn);
+      const hasThrough = through.length > 0;
+      const open = hasThrough ? through : options;
+      // A bus or lorry keeps to the streets it may appear on (spawn(): WIDE_ROAD_M or wider), and
+      // takes a narrower one only where no other road leads on (a wide stub does not count: it would
+      // stand there). Why the streets only: an on-ramp (4.75 m) and a two-lane main line (8.5 m) are
+      // narrower too, and it drives them. Why not 4 m: a 4.3 m two-way street has no room for a 2.49 m
+      // body on its side of the centre line either.
+      const isHeavy = isHeavyKind(c.vehicle?.kind);
+      const isRoomy = (road: Segment) => classOf(road.line) !== "street" || road.line.width >= WIDE_ROAD_M;
+      const roomy = isHeavy ? open.filter(isRoomy) : open;
+      const hasRoomy = roomy.length > 0;
+      const pool = hasRoomy ? roomy : open;
       c.serial = (c.serial * 1103515245 + 12345) >>> 0;
-      const seg = options[c.serial % options.length];
+      // The high bits pick: the product passes 2^53 and loses its low bits, so `serial % 2` and `% 4`
+      // were all but always 0 (every car took the same exit). Why not an exact step (Math.imul): it
+      // would change every car's random state (tests/trafficTrace.test.ts fixes it, the cruise reads
+      // it), and an exact power-of-two LCG's low bit still alternates draw by draw.
+      const seg = pool[(c.serial >>> 16) % pool.length];
       c.route.push({ seg, dir: seg.from === endNode ? 1 : -1 });
     }
     return c.route[k];
+  }
+
+  /**
+   * The roads a car may take at the end of `seg` driven in `dir` (a one-way road only its way). Not
+   * back the way it came: on a dual carriageway the other one-way line can be the only exit, a
+   * hairpin no car drives at a junction (more than 120°: a dead end for it instead).
+   */
+  private exitsAfter(graph: RoadGraph, seg: Segment, dir: 1 | -1): Segment[] {
+    const endNode = dir === 1 ? seg.to : seg.from;
+    const arriving = this.lanePoint(graph, seg, dir, seg.length).dir;
+    return graph.exits(endNode, seg.id).filter((next) => {
+      const nextDir: 1 | -1 = next.from === endNode ? 1 : -1;
+      return this.lanePoint(graph, next, nextDir, 0).dir.dot(arriving) > -0.5;
+    });
   }
 
   /**
