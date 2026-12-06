@@ -74,6 +74,7 @@ import { createLowCar, loadCarModels } from "./game/carModel";
 import { Speedometer } from "./game/speedometer";
 import { ParkingPatrol } from "./game/parkingPatrol";
 import { GROUND_QUERY_GROUPS } from "./physics/groups";
+import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
 import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
@@ -2494,7 +2495,8 @@ async function main(): Promise<void> {
   let lastHud = 0;
   let frozen = true;
   let appliedNight = -1;
-  const events = new RAPIER.EventQueue(true);
+  // Each step's collision starts, read once after the frame's steps (physics/collisionStarts.ts).
+  const collisionStarts = new CollisionStarts(new RAPIER.EventQueue(true));
   let lastLawCheck = 0;
   let lastDeckCheck = 0;
   /** Up on an expressway deck (over a river it is not adrift). */
@@ -2981,7 +2983,7 @@ async function main(): Promise<void> {
       taxi?.step(world.timestep);
       for (const unit of patrols) unit.step(world.timestep);
       if (isOnFoot && !frozen) walker.update(world.timestep, walk, env.isRaining());
-      world.step(events);
+      collisionStarts.step(world);
       massContacts.afterStep(world.timestep);
       accumulator -= world.timestep;
       steps++;
@@ -3066,8 +3068,7 @@ async function main(): Promise<void> {
         ...(isRiding && { onBicycle: true as const }),
       });
     }
-    events.drainCollisionEvents((h1, h2, started) => {
-      if (!started) return;
+    collisionStarts.drain((h1, h2) => {
       const other = h1 === vehicle.chassis.handle ? h2 : h2 === vehicle.chassis.handle ? h1 : null;
       if (other === null) return;
       const isCoolingDown = (contactCooldown.get(other) ?? 0) > now;
@@ -3087,20 +3088,22 @@ async function main(): Promise<void> {
           throttle: drive.throttle,
         });
       }
-      // The blow by both masses (massContacts.ts); a wall or a post has none, so the car's own speed.
-      const impact = massContacts.recentImpact(other) ?? impactAgainstMass(other, kmh);
+      // The blow by both masses (massContacts.ts), the only Δv the logs take: none for a wall or a
+      // post, nor for a touch closing under 0.3 m/s (massContacts keeps no record of it).
+      const record = massContacts.recentImpact(other);
       // People are judged from the blows above.
       const ped = pedestrians.byCollider(other);
       if (ped) return;
       const what = hitKind(other);
-      // The pad feels it: a kerb's bump by speed, anything else by the car's own Δv.
+      // The pad feels it: a kerb's bump by speed, anything else by the car's own Δv (without a
+      // record, impactAgainstMass's stand-in; a wall or a post has none, so the car's own speed).
+      const padImpact = record ?? impactAgainstMass(other, kmh);
       input.pad.contact(
         what === "ground" ? "bump" : "impact",
-        what === "ground" ? kmh / 3.6 : (impact?.dvCar ?? kmh / 3.6),
+        what === "ground" ? kmh / 3.6 : (padImpact?.dvCar ?? kmh / 3.6),
       );
       // Kerbs and the ground are bumps, not accidents; nor is a blow the car took standing
       // (vehicleBlow.ts: its own speed going in, from the mass contact's record or before the steps).
-      const record = massContacts.recentImpact(other);
       const own = ownKmhIntoBlow(record, ownKmhBeforeSteps);
       const { isAccident, isStandingBump } = judgeVehicleBlow(what, kmh, own);
       if (isStandingBump)
@@ -3113,8 +3116,10 @@ async function main(): Promise<void> {
         });
       noteTrafficContact(other, own, record, isAccident);
       // judgeVehicleBlow never calls the ground an accident; the check keeps the type narrow.
+      // Why not padImpact here too: written as deltaVFrom "mass", its stand-in read as a real blow
+      // (a bicycle only touched at 13 km/h got 16.4 km/h); without a record, the velocities.
       if (isAccident && what !== "ground")
-        onAccident(what, kmh, "", impact, accidentOther(other, what, record));
+        onAccident(what, kmh, "", record, accidentOther(other, what, record));
     });
 
     // The camera's view for open-world spawning (traffic and people appear and leave out of it).
@@ -6014,9 +6019,11 @@ async function main(): Promise<void> {
     return isPost ? "pole" : "ground";
   };
   /**
-   * The blow on a body with a mass when the step's own record missed it (the contact began before
-   * massContacts saw a point): head-on, at the car's speed, with the same restitution.
+   * A stand-in blow on a body with a mass where massContacts kept no record (a touch closing under
+   * 0.3 m/s), for the pad's rumble only: head-on, at the car's speed, with the same restitution.
    */
+  // Why not for the logs: it is no measurement, and it grows with the car's own speed after the
+  // steps, not with the blow; the accident line takes the velocities instead (accidentOther).
   const impactAgainstMass = (handle: number, kmh: number): Impact | null => {
     const body = massContacts.bodyOf(handle);
     if (!body) return null;
@@ -6169,8 +6176,8 @@ async function main(): Promise<void> {
         otherMassKg: Math.round(impact.otherKg),
         deltaVFrom: "mass" as const,
       }),
-      // Without a mass record (impactAgainstMass found no body): from the velocities, so a blow on
-      // a patrol or the robotaxi has its Δv too.
+      // Without a mass record (a wall, a dynamic car, a touch closing under 0.3 m/s): from the
+      // velocities, so a blow on a patrol or the robotaxi has its Δv too.
       ...(!impact &&
         other.carDvVelocities !== undefined && {
           carDeltaVKmh: kmh1(other.carDvVelocities),

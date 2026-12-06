@@ -6,8 +6,10 @@ tags: [traffic-law, roads, assets, physics, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-04T21:25:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-05T04:20:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-05T05:45:00Z }
 verified:
+  - { by: process:headless-chrome, at: 2026-12-05T05:51:00Z }
+  - { by: process:vitest, at: 2026-12-05T05:45:00Z }
   - { by: process:headless-chrome, at: 2026-12-05T04:14:00Z }
   - { by: process:headless-chrome, at: 2026-12-05T03:27:00Z }
   - { by: process:vitest, at: 2026-12-05T03:15:00Z }
@@ -83,6 +85,14 @@ sources:
   - id: headless-b2
     resource: scripts/qa/bicycles.ts の hit の段（just check-bicycles、`--phases hit`）を worktree の開発サーバー（port 5391）で。`?seed=1&weather=clear&time=day&start=35.6717,139.7650`、開始 10 s 後に env.startNextDay(8)、M2 Max（2026-12-05T02:07 UTC）。結果は .qa/bicycles/hit.json・result.json（git の外）
     title: 当てた自転車の人のヘッドレスでの確かめ
+    author: claude-opus-5-5
+  - id: contact-record-tests
+    resource: tests/massContacts.test.ts の「the accident line of a contact that left no mass record」（3 件。横に並んで 0.25 m/s で寄る 81 kg・1,400 kg の体と、main.ts のソースの確かめ）。onAccident に作り物を渡す・記録に作り物を混ぜると落ちることを確かめた（2026-12-05）
+    title: 記録の無い接触の事故の行のテスト
+    author: claude-opus-5-5
+  - id: headless-contact-events
+    resource: scripts/qa/bicycles.ts（just check-bicycles、既定の段 day・full・off・close・hit）を worktree の開発サーバー（port 5740、DevTools 5741）で 1 回、fix/contact-events の 2 つの直しの上で。M2 Max（2026-12-05T05:40〜05:51 UTC、負荷平均 30〜110 の混んだ時）。結果は .qa/bicycles/contact-events.json（git の外）
+    title: 接触の開始イベントと記録の無い接触の直しの上でのヘッドレス
     author: claude-opus-5-5
 ---
 
@@ -661,6 +671,13 @@ origin/main 7d8fd66（#164 曲がりの弧・#165 `clock` の宣言前の読み�
 5. main.ts は `emergency.start(casualty)` と `onAccident("pedestrian", 自車の速さ, 名前, impact, { otherKind: "bicycle", otherRef, onBicycle: true })` を呼ぶ。救護・通報・ひき逃げは歩行者と同じ流れ。
 6. ケガをしない当たり（質量の当たりの記録が無い 0.3 m/s 以下の触れ方、Δv 3 km/h 以下、自車がほぼ止まっている）は接触イベントの側に任せる。そこでは B1 のまま車両の当たりとして `judgeVehicleBlow` で判定する（衝突後 5 km/h 超で自車が動いていれば安全運転義務違反、`otherKind: "bicycle"`）。自転車は交通の shove で滑ってから走り続ける。
    - なぜ車両の判定を残すか: 人がケガをしない擦り傷を何もなかったことにすると、自転車にだけ当て得が生まれる（車両の事故の線は B1 のまま）。
+   - → 2026-12-05（fix/contact-events）: この車両の事故の行（`accident` の `kind: "vehicle"`・`otherKind: "bicycle"`）にも、下の訂正と同じ作り物の Δv が載っていた。main.ts の接触イベントが、記録が無いと `impactAgainstMass`（当たった後の自車の速さを closing とみなす正面衝突）を `onAccident` に渡していたため。B2 の作業中のログでは、横を 13 km/h で擦った自転車（同じ瞬間の `traffic_contact` は Δv が null）の行に、`otherDeltaVKmh` 16.4・`deltaVFrom: "mass"` が載った。交通の車の擦りも同じ形だった。
+     - いまは質量の当たりの記録だけを渡す。記録が無ければ `onAccident` の既存の枝で、自車の速度の差（`deltaVFrom: "velocities"`・`carDeltaVKmh` だけ）になる。`traffic_contact`・`vehicle_bump` と同じ読み方。
+     - `impactAgainstMass` はパッドの振動の強さにだけ使う（測った値ではないが、振動には足りる）。
+     - 判定（衝突後 5 km/h 超で自車が動いていれば事故）は変えていない。
+     - テスト[^contact-record-tests]: 横に並んだ自転車（81 kg）と車（1,400 kg）が 0.25 m/s で寄ると、開始イベントは出るが記録も当たりも無い。1 m/s なら記録がある（本物の `Vehicle`・massContacts）。main.ts の `onAccident` に記録を渡すことはソースで確かめ、作り物を渡すと落ちることも確かめた。
+     - ヘッドレス[^headless-contact-events]: 接触の開始イベントの直しと合わせた上で、`just check-bicycles` を既定の引数で全段合格（2026-12-05T05:51 UTC 頃）。day の自転車との事故 0。hit の `accident` は 1 件（`kind: "pedestrian"`・`deltaVFrom: "mass"`・Δv 28.3 km/h）で、接触イベントの側で二度数えていない。横の擦り（記録の無い接触）の行は、実ページでは確かめていない。
+     - 順序: 1 フレームに 2 ステップ以上進むと接触の開始イベントが捨てられていたのを、先に直した（[車と人の質量](vehicle-mass-and-collisions.md)「接触の開始イベントを 1 フレームの全ステップから読む」）。捨てられたままだと、本物の当たりの開始イベントが消えた後の弱い触れ直しで事故が付き、記録の無い行（ほぼ 0 の velocities）になりえた。
 
 ### 訂正（2026-12-05、Fable のレビュー I-1・I-2）
 
@@ -803,5 +820,9 @@ day の段の「自動運転が自転車の横に並んだフレーム 1 以上�
 [^headless-b1]: 車道の自転車のヘッドレスでの確かめ
 
 [^tests-b2]: 当てた自転車の人のテスト
+
+[^contact-record-tests]: 記録の無い接触の事故の行のテスト
+
+[^headless-contact-events]: 接触の開始イベントと記録の無い接触の直しの上でのヘッドレス
 
 [^headless-b2]: 当てた自転車の人のヘッドレスでの確かめ
