@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Group, Vector3 } from "three";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -12,6 +14,7 @@ vi.mock("../src/game/carModel", () => ({
 }));
 
 import { injuryViolation } from "../src/game/traffic";
+import { CollisionStarts } from "../src/physics/collisionStarts";
 import { centralImpact, MassiveBody, massContactsFor, restitution } from "../src/physics/massContacts";
 import { ADULT_KG, laden, type MassClass, VEHICLE_SPECS, yawInertia } from "../src/physics/masses";
 import { judgePedestrianBlow } from "../src/game/pedestrianBlow";
@@ -282,5 +285,144 @@ describe("injury severity from the blow, not the car's speed", () => {
     expect(restitution(5 / 3.6, "vehicle")).toBeCloseTo(0.4, 5);
     expect(restitution(60 / 3.6, "vehicle")).toBeCloseTo(0.1, 5);
     expect(restitution(30 / 3.6, "person")).toBe(0);
+  });
+});
+
+/**
+ * The player's car coasting at `kmh` along +Z into a target moved `phase` m further on, with
+ * `stepsPerFrame` physics steps to a frame, the game's way round: each step car.update, the world's
+ * step, massContacts.afterStep and the target's shove, and the contact events read once after the
+ * frame's steps. `read` says how the steps keep the events: through CollisionStarts (the game), or
+ * Rapier's queue read once a frame (the game before). What it reports: the starts of the car and the
+ * target seen, and whether the blow's mass record was there when the first one was read.
+ */
+function frameStarts(
+  kmh: number,
+  makeTarget: (world: RAPIER.World) => Target,
+  stepsPerFrame: number,
+  phase: number,
+  read: "collisionStarts" | "queueOnce",
+) {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = DT;
+  world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0));
+  const contacts = massContactsFor(world);
+  const car = new Vehicle(world);
+  car.setOccupants([{ seat: "driver", kg: ADULT_KG }]);
+  car.teleport(new Vector3(0, 0.9, 0), 0);
+  for (let i = 0; i < 90; i++) {
+    car.update(DT, { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true });
+    world.step();
+  }
+  const target = makeTarget(world);
+  const p0 = target.body.translation();
+  target.body.setTranslation({ x: p0.x, y: p0.y, z: p0.z + phase }, true);
+  target.mass.setMotion(p0.x, p0.z + phase, 0, 0, 0);
+  contacts.add(target.collider, target.mass);
+  const queue = new RAPIER.EventQueue(true);
+  const starts = new CollisionStarts(queue);
+  car.body.setLinvel({ x: 0, y: 0, z: kmh / 3.6 }, true);
+  let seen = 0;
+  let firstHasRecord: boolean | null = null;
+  const onStart = (h1: number, h2: number) => {
+    const isOurs = [h1, h2].includes(car.chassis.handle) && [h1, h2].includes(target.collider.handle);
+    if (!isOurs) return;
+    seen++;
+    firstHasRecord ??= contacts.recentImpact(target.collider.handle) !== null;
+  };
+  for (let frame = 0; frame < Math.ceil(120 / stepsPerFrame); frame++) {
+    for (let s = 0; s < stepsPerFrame; s++) {
+      car.update(DT, { throttle: 0, brake: 0, steer: 0, handbrake: false });
+      if (read === "collisionStarts") starts.step(world);
+      else world.step(queue);
+      contacts.afterStep(DT);
+      const m = target.mass;
+      if (!m.shoved) continue;
+      const p = target.body.translation();
+      target.body.setNextKinematicTranslation({ x: p.x + m.vx * DT, y: p.y, z: p.z + m.vz * DT });
+      m.slow(DT);
+      m.x = p.x + m.vx * DT;
+      m.z = p.z + m.vz * DT;
+    }
+    if (read === "collisionStarts") starts.drain(onStart);
+    else queue.drainCollisionEvents((h1, h2, started) => started && onStart(h1, h2));
+  }
+  world.free();
+  return { seen, firstHasRecord };
+}
+
+describe("collision starts over a frame of several physics steps (collisionStarts.ts)", () => {
+  // What it guarantees: on a frame of 2 or 3 steps (under 60 fps) the contact loop still sees the
+  // start of a blow, with its mass record: the queue drains itself before each step, and read once
+  // a frame it dropped the starts of all but the last step (no accident, no traffic_contact).
+  it.each([
+    ["a parked 1,400 kg car", parked(1400, 4.5, 1.7, 1.4)],
+    ["a parked 81 kg bicycle", parked(81, 1.85, 0.6, 1.85)],
+  ])(
+    "sees the start of a 20 km/h blow on %s at every phase of the frame, as at one step a frame",
+    (_, target) => {
+      // 16 phases 0.029 m apart: over the 0.28 m the car covers in a frame of 3 steps.
+      const phases = Array.from({ length: 16 }, (_phase, i) => i * 0.029);
+      const oneStep = phases.map((phase) => frameStarts(20, target, 1, phase, "collisionStarts"));
+      expect(Math.min(...oneStep.map((run) => run.seen))).toBeGreaterThan(0);
+      for (const stepsPerFrame of [2, 3]) {
+        const kept = phases.map((phase) => frameStarts(20, target, stepsPerFrame, phase, "collisionStarts"));
+        expect(kept.map((run) => run.seen)).toEqual(oneStep.map((run) => run.seen));
+        expect(kept.every((run) => run.firstHasRecord === true)).toBe(true);
+        // The same blows read the way the game did: some starts are gone (the case is not one that
+        // keeps them anyway).
+        const once = phases.map((phase) => frameStarts(20, target, stepsPerFrame, phase, "queueOnce"));
+        expect(once.filter((run) => run.seen === 0).length).toBeGreaterThan(0);
+      }
+    },
+  );
+
+  it("keeps only the starts, of every step of the frame, oldest first, and gives each one once", () => {
+    // A world whose steps report scripted events; as in Rapier's queue (autoDrain), each step's
+    // events replace the last step's.
+    type Event = [number, number, boolean];
+    const script: Event[][] = [
+      [
+        [1, 2, true],
+        [3, 4, false],
+      ],
+      [[5, 6, true]],
+      [],
+    ];
+    let pending: Event[] = [];
+    const world = { step: () => (pending = script.shift() ?? []) } as unknown as RAPIER.World;
+    const queue = {
+      drainCollisionEvents: (f: (h1: number, h2: number, started: boolean) => void) => {
+        for (const [h1, h2, started] of pending) f(h1, h2, started);
+        pending = [];
+      },
+    } as unknown as RAPIER.EventQueue;
+    const starts = new CollisionStarts(queue);
+    const read = () => {
+      const seen: number[][] = [];
+      starts.drain((h1, h2) => seen.push([h1, h2]));
+      return seen;
+    };
+    starts.step(world);
+    starts.step(world);
+    expect(read()).toEqual([
+      [1, 2],
+      [5, 6],
+    ]);
+    expect(read()).toEqual([]);
+    starts.step(world);
+    expect(read()).toEqual([]);
+  });
+});
+
+describe("main.ts reads the collision starts of every step (source check)", () => {
+  const main = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
+
+  it("steps the world only through CollisionStarts, and reads its starts after the steps", () => {
+    expect(main).toMatch(/collisionStarts\.step\(world\);\s*massContacts\.afterStep\(world\.timestep\);/);
+    expect(main).toMatch(/collisionStarts\.drain\(\(h1, h2\) => \{/);
+    // A step of its own, or a read of Rapier's queue, would drop the other steps' starts again.
+    expect(main).not.toMatch(/world\.step\(/);
+    expect(main).not.toMatch(/drainCollisionEvents\(/);
   });
 });

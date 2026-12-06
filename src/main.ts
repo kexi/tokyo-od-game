@@ -74,6 +74,7 @@ import { createLowCar, loadCarModels } from "./game/carModel";
 import { Speedometer } from "./game/speedometer";
 import { ParkingPatrol } from "./game/parkingPatrol";
 import { GROUND_QUERY_GROUPS } from "./physics/groups";
+import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
 import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
@@ -2494,7 +2495,8 @@ async function main(): Promise<void> {
   let lastHud = 0;
   let frozen = true;
   let appliedNight = -1;
-  const events = new RAPIER.EventQueue(true);
+  // Each step's collision starts, read once after the frame's steps (physics/collisionStarts.ts).
+  const collisionStarts = new CollisionStarts(new RAPIER.EventQueue(true));
   let lastLawCheck = 0;
   let lastDeckCheck = 0;
   /** Up on an expressway deck (over a river it is not adrift). */
@@ -2981,7 +2983,7 @@ async function main(): Promise<void> {
       taxi?.step(world.timestep);
       for (const unit of patrols) unit.step(world.timestep);
       if (isOnFoot && !frozen) walker.update(world.timestep, walk, env.isRaining());
-      world.step(events);
+      collisionStarts.step(world);
       massContacts.afterStep(world.timestep);
       accumulator -= world.timestep;
       steps++;
@@ -3066,8 +3068,7 @@ async function main(): Promise<void> {
         ...(isRiding && { onBicycle: true as const }),
       });
     }
-    events.drainCollisionEvents((h1, h2, started) => {
-      if (!started) return;
+    collisionStarts.drain((h1, h2) => {
       const other = h1 === vehicle.chassis.handle ? h2 : h2 === vehicle.chassis.handle ? h1 : null;
       if (other === null) return;
       const isCoolingDown = (contactCooldown.get(other) ?? 0) > now;
