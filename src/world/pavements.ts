@@ -12,7 +12,6 @@ import {
   Mesh,
   RepeatWrapping,
   SRGBColorSpace,
-  ShapeUtils,
   Vector2,
   Vector3,
   Matrix4,
@@ -24,6 +23,8 @@ import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { warn } from "../log";
 import { StreetMaterial } from "./streetLights";
 import { retireObject } from "../render/retire";
+import { pavingOnCreases } from "./meshCreases";
+import { drawnGridOf } from "./terrainSurface";
 
 /**
  * 歩道 from PLATEAU 道路モデル LOD2 (2025, PDL1.0): TrafficArea polygons whose tran:function is
@@ -272,12 +273,15 @@ export class Pavements {
     const kerb = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
     const colliderPos: number[] = [];
     const colliderIdx: number[] = [];
+    const gridOf = drawnGridOf(frame);
     for (const poly of polys) {
       yield;
-      const rings = poly.rings.map((r) => densify(toLocalRing(r, frame)));
-      if (rings[0].length < 3) continue;
-      const flat = rings.flat();
-      const tris = ShapeUtils.triangulateShape(rings[0], rings.slice(1));
+      const outline = poly.rings.map((r) => densify(toLocalRing(r, frame)));
+      if (outline[0].length < 3) continue;
+      // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
+      const { rings, pts: flat, tris } = pavingOnCreases(outline, gridOf);
+      // A wide polygon cut to the mesh is thousands of triangles: let the frame end between the two.
+      yield;
       const heights = liftedHeights(flat, tris, (x, z) => (this.groundAt(x, z) ?? 0) + KERB);
       // Top surface.
       const b = byKind[poly.kind];
@@ -317,7 +321,7 @@ export class Pavements {
         }
         offset += ring.length;
       }
-      indexedRings.push(rings);
+      indexedRings.push(outline);
     }
     const parts: Array<{ geometry: BufferGeometry; material: StreetMaterial }> = [];
     for (const [builder, material] of [
@@ -495,24 +499,29 @@ export function liftedHeights(
   heightAt: (x: number, z: number) => number,
 ): number[] {
   const h = pts.map((p) => heightAt(p.x, p.y));
-  for (let pass = 0; pass < 2; pass++) {
-    const lift = Array.from({ length: pts.length }, () => 0);
-    for (const t of tris) {
-      const probes: Array<[number, number, number]> = [
-        [1 / 3, 1 / 3, 1 / 3],
-        [0.5, 0.5, 0],
-        [0, 0.5, 0.5],
-        [0.5, 0, 0.5],
-      ];
-      for (const [wa, wb, wc] of probes) {
-        const x = pts[t[0]].x * wa + pts[t[1]].x * wb + pts[t[2]].x * wc;
-        const z = pts[t[0]].y * wa + pts[t[1]].y * wb + pts[t[2]].y * wc;
-        const deficit = heightAt(x, z) - (h[t[0]] * wa + h[t[1]] * wb + h[t[2]] * wc);
-        if (deficit > 0) for (const i of t) lift[i] = Math.max(lift[i], deficit);
-      }
+  // One pass: every vertex of a short triangle rises by at least that triangle's deficit, and a
+  // probe's height is a blend of its vertices', so no probe is left short. Why not a second pass:
+  // it never lifted anything (a mutation skipping it passed every test).
+  const lift = Array.from({ length: pts.length }, () => 0);
+  for (const t of tris) {
+    const probes: Array<[number, number, number]> = [
+      [1 / 3, 1 / 3, 1 / 3],
+      [0.5, 0.5, 0],
+      [0, 0.5, 0.5],
+      [0.5, 0, 0.5],
+    ];
+    for (const [k, [wa, wb, wc]] of probes.entries()) {
+      const x = pts[t[0]].x * wa + pts[t[1]].x * wb + pts[t[2]].x * wc;
+      const z = pts[t[0]].y * wa + pts[t[1]].y * wb + pts[t[2]].y * wc;
+      const deficit = heightAt(x, z) - (h[t[0]] * wa + h[t[1]] * wb + h[t[2]] * wc);
+      if (deficit > 0) for (const i of t) lift[i] = Math.max(lift[i], deficit);
+      // The centre on the ground: a triangle cut to one of the mesh's planes (meshCreases.ts), whose
+      // edges add nothing. Why not look at them anyway: they were most of the paving's build.
+      const isOnGroundAtCentre = k === 0 && Math.abs(deficit) < 0.001;
+      if (isOnGroundAtCentre) break;
     }
-    for (let i = 0; i < h.length; i++) h[i] += lift[i];
   }
+  for (let i = 0; i < h.length; i++) h[i] += lift[i];
   return h;
 }
 
