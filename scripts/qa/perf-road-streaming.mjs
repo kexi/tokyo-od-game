@@ -181,7 +181,7 @@ try {
         recentered:G.debug.logs.query({event:'frame_recentered'}).at(-1),
         installed:G.debug.logs.query({event:'road_network_built'}).at(-1),
         session:G.debug.logs.query({event:'session_start'}).at(-1)?.traceId,
-        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|road_worker_failed|log_schema_invalid/})};
+        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|log_schema_invalid/})};
     })()`);
     if (process.env.QA_PROFILE) {
       const profile = await browser.send("Profiler.stop");

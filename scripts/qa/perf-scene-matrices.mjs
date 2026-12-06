@@ -195,7 +195,7 @@ for (const time of process.env.QA_TIMES?.split(",") ?? ["night", "day"]) {
     save();
     if (!scenario.parity.matched) throw new Error("render parity failed: " + JSON.stringify(scenario.parity));
     scenario.errors = await browser.evaluate(
-      "__game.debug.logs.query({event:/uncaught_error|road_network_failed|road_worker_failed|log_schema_invalid/})",
+      "__game.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|log_schema_invalid/})",
     );
     const sameSession = await browser.evaluate(
       `__game.debug.logs.query({event:'session_start'}).at(-1)?.traceId===${JSON.stringify(session)}`,

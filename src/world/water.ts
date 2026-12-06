@@ -386,6 +386,38 @@ export class WaterLayer implements GroundWater {
     return best;
   }
 
+  /** How many deck spans (a street's run over water, one segment's share of a bridge) stand now. */
+  get deckSpans(): number {
+    return this.spans.length;
+  }
+
+  /**
+   * How many points of the decks, every `step` m along and across each span (current local x, z),
+   * pass `test`: with pavements.contains, whether paving built before the decks stands on them
+   * (main.ts, PavingOrder's check). One span a step, so a wide crossing does not fill a frame.
+   */
+  *deckPointSteps(test: (x: number, z: number) => boolean, step = DECK_STEP): Generator<void, number> {
+    const graph = this.graph;
+    if (!graph) return 0;
+    let passed = 0;
+    const centre = new Vector3();
+    const dir = new Vector3();
+    const side = new Vector3();
+    const at = new Vector3();
+    for (const span of this.spans) {
+      for (let s = span.s0; s <= span.s1 + 1e-6; s += step) {
+        graph.sample(span.seg, s, centre, dir);
+        side.set(dir.z, 0, -dir.x);
+        for (let t = -span.half; t <= span.half + 1e-6; t += step) {
+          at.copy(centre).addScaledVector(side, t).applyMatrix4(this.deckToCurrent);
+          if (test(at.x, at.z)) passed++;
+        }
+      }
+      yield;
+    }
+    return passed;
+  }
+
   /** Where along the segment the street is on water, as spans with their deck heights. */
   private spansOf(graph: RoadGraph, seg: Segment): Span[] {
     const n = Math.max(1, Math.ceil(seg.length / DECK_STEP));

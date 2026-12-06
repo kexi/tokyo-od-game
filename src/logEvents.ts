@@ -297,7 +297,43 @@ export const LOG_EVENTS = {
     crossings: count,
     signs: count,
   }),
-  pavements_built: info({ wards: z.array(z.string()), polygons: count }),
+  /**
+   * PLATEAU paving laid for a road load (main.ts, src/world/pavingOrder.ts). `order`: after the
+   * load's bridge decks were placed (`afterDecks`), without them while the car waited for its street
+   * or once none would come (`beforeDecks`), or again because decks landed under it (`onDecks`).
+   * `deckSpans`: deck spans standing as it was laid. `sinceArrivalMs`: from its tiles' arrival in the
+   * road queue to the start of this build (the wait for the decks). The rest is the build's
+   * FrameWork: wall time, CPU, the longest slice in one frame, and the frames it gave back.
+   */
+  pavements_built: info({
+    wards: z.array(z.string()),
+    polygons: count,
+    order: z.enum(["afterDecks", "beforeDecks", "onDecks"]),
+    deckSpans: count,
+    sinceArrivalMs: z.number(),
+    durationMs: z.number(),
+    cpuMs: z.number(),
+    maxSliceMs: z.number(),
+    yields: count,
+  }),
+  /**
+   * Bridge decks landed after the paving of their load was laid without them: deck points (every
+   * 2 m along and across each span) that lie on the paving, and what came of it (`outcome`): laid again
+   * now (`rebuild`, `rebuilt: true`), not at all with none on it (`none`: no bridge under the paving),
+   * or left to the cut relay at the end of the load, which lays it again (`relay`).
+   */
+  pavements_deck_check: info({
+    deckSpans: count,
+    onPaving: count,
+    rebuilt: z.boolean(),
+    outcome: z.enum(["rebuild", "none", "relay"]),
+  }),
+  /**
+   * Laying a load's PLATEAU paving failed (main.ts): on its tiles' arrival (`arrival`, the tiles'
+   * fetch included), once PavingOrder let it go (`released`), or in the check after its decks
+   * landed (`deckCheck`).
+   */
+  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
   /** P9: streets and pavements laid again round expressway holes (cuts, tunnel portals) read later. */
   ground_cuts_relaid: info({ holes: count, pavements: count }),
   ground_cuts_relay_failed: warning({ error: z.string() }),

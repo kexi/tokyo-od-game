@@ -285,4 +285,13 @@ export class CutRelay {
   get hasPending(): boolean {
     return this.pending.length > 0;
   }
+
+  /**
+   * Whether the end of the load will lay round holes (take() then returns some): holes wait for it
+   * and one lies in the area laid. Why not hasPending alone: a 移動 ends a load without take(), and
+   * the holes it held, far from the next load's area, then wait through that load and are not laid.
+   */
+  willRelay(isInArea: (rings: readonly Ring[]) => boolean): boolean {
+    return this.hasPending && isInArea(this.pending);
+  }
 }
