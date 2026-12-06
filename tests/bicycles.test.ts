@@ -362,7 +362,11 @@ describe("the roads a roadway rider rides (ridesOn, design §3.3)", () => {
     } finally {
       world.free();
     }
-  });
+    // 1.4 s alone, but past vitest's 5 s default on the 2-core CI runner with every file in
+    // parallel (it failed the deploy of #175). Why not a smaller grid or a shorter run: the riders
+    // must pass every junction shape in the 3 simulated minutes to show they never turn into a
+    // 4.3 m street.
+  }, 30_000);
 });
 
 describe("which way a rider goes at a junction (riderChoices, pickChoice)", () => {
