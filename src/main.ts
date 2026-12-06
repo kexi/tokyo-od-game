@@ -120,6 +120,7 @@ import {
   type WeatherMode,
 } from "./world/environment";
 import { Terrain } from "./world/terrain";
+import { drawnGroundY } from "./world/terrainSurface";
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
@@ -1101,19 +1102,22 @@ async function main(): Promise<void> {
 
   // ---------- helpers bound to the current frame ----------
   /**
-   * Height of what stands under (x, z): a bridge deck over water, else the terrain. With `nearY`
-   * (the height of a car or a person there), the nearest surface at or below nearY + 0.5 m answers
-   * (knowledge/road-redesign-plan.md 3.2): an expressway deck above the terrain, or the floor of a
-   * tunnel or cut under it (P9: there the terrain is over the head). Why not always: the street
-   * under a viaduct, and the ground over a tunnel, are what traffic, signs and lamps stand on.
+   * Height of what stands under (x, z): a bridge deck over water, else the drawn terrain (its grid
+   * triangles, the ground the car's collider and the asphalt are on: terrainSurface.ts
+   * drawnGroundY). With `nearY` (the height of a car or a person there), the nearest surface at or
+   * below nearY + 0.5 m answers (knowledge/road-redesign-plan.md 3.2): an expressway deck above the
+   * terrain, or the floor of a tunnel or cut under it (P9: there the terrain is over the head). Why
+   * not always: the street under a viaduct, and the ground over a tunnel, are what traffic, signs
+   * and lamps stand on.
+   * Why not the DEM's bilinear height (dem.heightAt) as before: where the DEM bends inside a 15.5 m
+   * cell it is up to 4 m off the drawn triangles, and pavements, traffic, people and poles floated
+   * over the asphalt or sank into it (knowledge/terrain-and-geoid.md「地面は 1 つ」).
    */
   const groundY = (x: number, z: number, nearY?: number): number | null => {
     // On a bridge the ground is its deck: the DEM there is the riverbed.
     const deck = water.deckAt(x, z);
     if (deck !== null) return deck;
-    const g = frame.toGeodetic(new Vector3(x, 0, z));
-    const h = dem.heightAt(g.lat, g.lon);
-    const terrainY = h === null ? null : frame.toLocal(g.lat, g.lon, h).y;
+    const terrainY = drawnGroundY(dem, frame, x, z);
     const isAboveGround = nearY !== undefined && expressway !== null;
     if (!isAboveGround) return terrainY;
     const xw = expressway.surfaceBelow(x, nearY + 0.5, z);

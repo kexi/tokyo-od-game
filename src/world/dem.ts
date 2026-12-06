@@ -1,4 +1,4 @@
-import { GSI, TERRAIN_ZOOM } from "../config";
+import { GSI, TERRAIN_SEGMENTS, TERRAIN_ZOOM } from "../config";
 import type { Geoid } from "../geo/geoid";
 import { decodeGsiDem, latToTileY, lonToTileX } from "../geo/tiles";
 
@@ -74,6 +74,22 @@ export class DemStore {
     const c = this.pixel(x0, y0 + 1);
     const d = this.pixel(x0 + 1, y0 + 1);
     return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+  }
+
+  /**
+   * The drawn terrain's vertex (i, j) (terrainSurface.ts GridDem): the one smoothed pixel the chunk
+   * puts there (terrain.ts buildChunk reads sampleGlobal at whole pixels, every 256 / S-th), T.P. m,
+   * or null when its tile is not loaded. How: one tile lookup by the integer indices. Why not
+   * sampleGlobal: it reads 4 pixels for the 1 it keeps, and gives 0 for a tile not loaded where the
+   * drawn ground must say "unknown".
+   */
+  vertex(i: number, j: number): number | null {
+    const tx = Math.floor(i / TERRAIN_SEGMENTS);
+    const ty = Math.floor(j / TERRAIN_SEGMENTS);
+    const tile = this.loaded.get(`${tx}/${ty}`);
+    if (!tile) return null;
+    const step = SIZE / TERRAIN_SEGMENTS;
+    return tile[(j - ty * TERRAIN_SEGMENTS) * step * SIZE + (i - tx * TERRAIN_SEGMENTS) * step];
   }
 
   /** WGS84 ellipsoidal ground height, or null when the covering tile is not loaded yet. */
