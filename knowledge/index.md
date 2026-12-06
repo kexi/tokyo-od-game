@@ -16,6 +16,8 @@ okf_version: "0.2"
 
 - [都営バス GTFS（派生データ public/data/toei-bus の作り方・数値・ID の対応）](toei-bus-gtfs.md) - ODPT の ToeiBus-GTFS.zip から、23 区に掛かる系統パターン（shape と標柱の並び）・標柱・暦・時刻プロファイルを public/data/toei-bus に焼く scripts/toei-bus.ts（just make-toei-bus-data）とスキーマ src/transit/data.ts。設計書の数値（748 本・8,297 プロファイル・170 便）を同じ feed で再現、翌日の feed で shape と標柱の並びが 1 対 1 でない 5 本（id に ~2、結合は shape）、ODPT と GTFS の ID の対応、データの形と大きさ（network 637 KB・timetable 988 KB）、CKAN のデータセット名「東京都交通局 バス関連情報」と CC BY 4.0、落とし穴
 
+- [水域マスクの計算を Worker へ移し、故障時はフレームに分ける（性能 PR #8 の作り直し）](water-mask-performance.md) - main では連続ワープの最長フレームの中に水域マスクが 46.7〜54.3 ms。Worker（Transferable）と共有予算のフォールバックで、ページの水域マスクは全フレームで 0、75 枚とも Worker。実水域 25 タイル・2 解像度の全 16,384,000 値が旧処理と一致。最長フレームの改善率は主張しない（ロードアベレージ 9〜108）
+
 - [信号の交差点照合で、道路網の外の信号を省く（性能 PR #13 の作り直し）](signal-network-performance.md) - 交差点の範囲から 25 m 以上外の信号を比べる前に省く。main で setNetwork の同期の部分が東京駅 5.4 → 4.2 ms・吾妻橋 9.6 → 4.8 ms（交互 30 回とも同じ向き）、1 回の出力 23,441 値が 31 回とも一致
 
 - [地面の高さの照会の割り当てを減らす変更は、main で条件に届かず入れない（性能 PR #25 の作り直し）](ground-height-query-performance.md) - DEM の 4 隅を 1 回のタイルの引きで読み、Vector3 を使い回す変更を 2 回測った。値は全部同じ、DEM は約半分だが 1 地域で 0.5〜0.7 ms、地面の高さは −10〜−12 % で線（20 %・1 ms）に届かず、入れない
