@@ -2025,9 +2025,9 @@ export class AutoDriver {
   /**
    * Whether (x, z) is on a ground road the route runs along near the car (its step and the two
    * either side), within `margin` of its half width. The ramps' at-grade connectors are such roads,
-   * and carriagewaysAt does not index them (usesGroundSurface: streets only): standing on one at the
-   * red of 汐留出口's foot, the car counted as off every road and 切り返し'd over the stop line. Why
-   * not index the connectors in carriagewaysAt: its callers (pedestrians, kerbs, the traffic AI's
+   * and carriagewaysAt does not answer for them (usesGroundSurface: streets only): standing on one at
+   * the red of 汐留出口's foot, the car counted as off every road and 切り返し'd over the stop line. Why
+   * not let carriagewaysAt answer for the connectors: its callers (pedestrians, kerbs, the traffic AI's
    * placing) read it as "a street", and a connector is a ramp.
    */
   private isOnRouteRoad(world: DriveWorld, route: Route, x: number, z: number, margin: number): boolean {

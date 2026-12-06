@@ -518,6 +518,10 @@ measure-road-worker:
 measure-road-streaming:
     node scripts/qa/perf-road-streaming.mjs
 
+# 実道路の近傍検索を旧全探索と交互に計測し、結果の一致とCPU時間を確かめる（開発サーバーが必要。QA_URL・QA_PORT・QA_PARAMS）
+measure-road-nearest:
+    node scripts/qa/perf-road-nearest.mjs
+
 # 信号の交差点照合を、枝の元（main）の TrafficControl と実地域（東京駅・吾妻橋）の道路網で交互に 30 回ずつ測り、出力の一致を確かめる（開発サーバーが必要）
 measure-signal-network:
     node scripts/qa/perf-signal-network.mjs

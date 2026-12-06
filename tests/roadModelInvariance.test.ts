@@ -45,6 +45,13 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * the wire digest moved on those and on 5 segments at 丸の内 that took side +1, and nothing else
  * (lanes, search, surfaces, routes, autopilot, traffic, fingerprints.json) changed.
  *
+ * Updated again on purpose by the nearest candidates (port of perf PR #6, 2026-12-07): the graph's
+ * 32 m cells, which nearest now searches, hold every ground road (isOnGround), not only the
+ * streets, and carriagewaysAt skips the rest. Against the rows before (4ad9eb7e): only the wire's
+ * pieces row moved, by the cells of the GSI 高速道路 lines (20, 24 and 20 segments; 806, 883 and
+ * 1,905 entries), with every street's entries in every cell as they were; no other row of any
+ * aspect, nor fingerprints.json or discrete.json, changed.
+ *
  * Inputs are the frozen regulation, turn-lane and street-lane tiles of
  * tests/fixtures/sign-placement (sources in its LICENSE.txt; read by tests/roadFixtures.ts): GSI tiles are served for real-time use, so the roads are the regulation
  * tile's own lines, as in tests/signPlacement.test.ts. Unlike there, each line gets a kind, a

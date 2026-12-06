@@ -12,6 +12,7 @@ verified:
   - { by: process:vite-build, at: 2026-10-05T17:46:00Z }
   - { by: process:headless-chrome-cdp, at: 2026-10-05T17:49:00Z }
   - { by: process:production-chrome-cdp, at: 2026-10-05T17:51:00Z }
+  - { by: process:headless-chrome-road-nearest, at: 2026-12-06T19:20:24Z }
 sources:
   - id: code
     resource: ../src/world/roadNetworkBuilder.ts, ../src/world/roadNetwork.worker.ts, ../src/world/roadNetworkData.ts, ../src/world/roads.ts, ../src/main.ts
@@ -40,6 +41,8 @@ sources:
 `RoadGraph` の構築と `applyRegulations` を1個の常駐module Workerへ移した。メインスレッドで初期化時にWorkerを起動し、道路タイルが揃ってから生の `RoadLine[]`・規制・原点を送る。シーン、描画、物理ワールドはメインスレッドに残る。追加パッケージは無く、production WorkerのJSは約210 KB。[^code]
 
 Workerは計算済みの区間、節点、道路の空間インデックス、規制を返す。区間への参照はID、Vector3は数値の組に変換する。受信後に本物の `RoadGraph` / `Vector3` を作り、横断歩道・標識・右左折規制・車線用途を同じ区間オブジェクトへ結び直す。停止標識と停止線の共有参照、単独の停止標識が持つ線の両方を復元する。`Object.setPrototypeOf` で全オブジェクトを巡る方法は使わず、必要な型を明示している。[^code] [^tests]
+
+> **2026-12-07 JST補足**：「道路の空間インデックスを返す」は、規制を当てる道路網に限った話だった。`snapshot()`は遅延生成のセルをそのまま返しており、Worker内でセルを作るのは規制の標識を置く`placeSigns`が`carriagewaysAt`を呼んだときだけだった（変更前のmainの実ゲームでは、東京駅・芝公園とも復元時にセルがあった）。規制なしの道路網はセルなしで届いた。[近傍検索の改善](road-nearest-performance.md)で`snapshot()`が必ずセルを作るようにし、セルは`nearest`の候補にも使うため地上の道路全部に広げた。
 
 同時に処理する依頼は1件、待ち行列は最新の1件のみ。新しい依頼で古いPromiseは `null` で完了し、古い応答は復元・適用しない。Worker起動失敗、実行エラー、返信の復号エラー、送信失敗、15秒のタイムアウトではWorkerを終了し、最新依頼を同じ計算の同期フォールバックで処理する。`dispose` は待っているPromiseをすべて完了させる。フォールバックでは計算のメインスレッド占有が戻る。[^tests]
 
