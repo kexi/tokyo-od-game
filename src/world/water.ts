@@ -38,6 +38,7 @@ import type { Environment } from "./environment";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import type { RoadGraph, Segment } from "./roads";
 import { meshHeightAt, type GroundWater } from "./terrain";
+import { drawnGroundY } from "./terrainSurface";
 import type { Tide } from "./tide";
 import { createWaterMaterial } from "./waterMaterial";
 import {
@@ -422,7 +423,7 @@ export class WaterLayer implements GroundWater {
    * from each end that is still on water; every piece then takes its share of one profile.
    */
   private spanFor(graph: RoadGraph, seg: Segment, sa: number, sb: number): Span | null {
-    // Each bank is the highest ground within BANK_REACH of the water along the street: the DEM
+    // Each bank is the highest ground within BANK_REACH of the water along the street: the ground
     // right at the water's edge is pulled down by the channel (両国橋: 1.3 m at the east edge, 4.1 m
     // a few metres on), and the deck should land on the embankment, not dip to the edge. A bridge is
     // often several segments (split at tile edges and junctions), so the search walks on along the
@@ -806,11 +807,16 @@ export class WaterLayer implements GroundWater {
     return best;
   }
 
-  /** The DEM ground (local y) at a local point, as groundY reads it, or null if not loaded. */
+  /**
+   * The drawn ground (local y) at a local point, as groundY reads it off a deck, or null if not
+   * loaded: a bridge's bank, so the deck lands where the asphalt beside it is. Why not the DEM's
+   * bilinear height (dem.heightAt) as before: up to 4 m off the drawn triangles, and a deck's end
+   * stood up to 0.73 m off the asphalt 2 m on (0.42 m after: the deck meets the ground at its end,
+   * and the ground falls away past a bank that is the highest within BANK_REACH;
+   * knowledge/terrain-and-geoid.md「PR 2」).
+   */
   private groundLocal(x: number, z: number): number | null {
-    const g = this.frame.toGeodetic(new Vector3(x, 0, z));
-    const h = this.dem.heightAt(g.lat, g.lon);
-    return h === null ? null : this.frame.toLocal(g.lat, g.lon, h).y;
+    return drawnGroundY(this.dem, this.frame, x, z);
   }
 
   private local(gx: number, gy: number, orthometric: number, target = new Vector3()): Vector3 {

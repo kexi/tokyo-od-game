@@ -7,7 +7,13 @@ import { LocalFrame } from "../src/geo/frame";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../src/geo/tiles";
 import type { DemStore } from "../src/world/dem";
 import { Terrain } from "../src/world/terrain";
-import { drawnGroundY, drawnHeightAt, meshHeightAt, type DemSampler } from "../src/world/terrainSurface";
+import {
+  drawnEllipsoidalAt,
+  drawnGroundY,
+  drawnHeightAt,
+  meshHeightAt,
+  type DemSampler,
+} from "../src/world/terrainSurface";
 import { FAR, LEANING_GEOID, MOAT, SPAWN, chunkTiles, storeWith } from "./cityDem";
 
 const S = TERRAIN_SEGMENTS;
@@ -28,6 +34,31 @@ function meshHeightBefore(dem: DemSampler, lat: number, lon: number): number {
   }
   const d = h(i0 + 1, j0 + 1);
   return d + (1 - u) * (h(i0, j0 + 1) - d) + (1 - v) * (h(i0 + 1, j0) - d);
+}
+
+/**
+ * The expressway decks' terrainAt before PR 2 of ground-unify (terrainSurface.ts meshOf over
+ * DemStore.heightAt, origin/main 055c8b9): the DEM's bilinear ellipsoidal height read at the grid's
+ * vertices by latitude and longitude, joined by the same triangles.
+ */
+function meshOfBefore(dem: DemStore): (lat: number, lon: number) => number | null {
+  return (lat, lon) => {
+    const gi = lonToTileX(lon, TERRAIN_ZOOM) * S;
+    const gj = latToTileY(lat, TERRAIN_ZOOM) * S;
+    const i0 = Math.floor(gi);
+    const j0 = Math.floor(gj);
+    const u = gi - i0;
+    const v = gj - j0;
+    const h = (i: number, j: number) =>
+      dem.heightAt(tileYToLat(j / S, TERRAIN_ZOOM), tileXToLon(i / S, TERRAIN_ZOOM));
+    const isNearA = u + v <= 1;
+    const corner = isNearA
+      ? [h(i0, j0), h(i0 + 1, j0), h(i0, j0 + 1)]
+      : [h(i0 + 1, j0 + 1), h(i0, j0 + 1), h(i0 + 1, j0)];
+    if (corner.some((c) => c === null)) return null;
+    const [a, b, c] = corner as number[];
+    return isNearA ? a + u * (b - a) + v * (c - a) : a + (1 - u) * (b - a) + (1 - v) * (c - a);
+  };
 }
 
 /** Points over a rectangle of z15 tile coordinates: a scatter, and lines along the tile edges inside it. */
@@ -166,6 +197,37 @@ describe("the drawn ground (drawnHeightAt)", () => {
         1,
       );
     });
+  });
+});
+
+describe("the drawn ground's ellipsoidal height (drawnEllipsoidalAt), what the expressway decks and the views read", () => {
+  it("is drawnHeightAt with the geoid at the point added, and null where drawnHeightAt is", () => {
+    const dem = storeWith([MOAT], LEANING_GEOID);
+    const inside = moatAt(20.3, 30.6);
+    const orthometric = drawnHeightAt(dem, inside.lat, inside.lon)!;
+    expect(drawnEllipsoidalAt(dem, inside.lat, inside.lon)).toBe(
+      dem.ellipsoidal(inside.lat, inside.lon, orthometric),
+    );
+    // The east column reads the east tile, which is not loaded.
+    const edge = moatAt(63.3, 20.2);
+    expect(drawnEllipsoidalAt(dem, edge.lat, edge.lon)).toBeNull();
+  });
+
+  it("is the surface the decks read before (meshOf over heightAt) within 1 mm, by whole vertices and one geoid", () => {
+    // A leaning geoid: meshOf added it at each vertex, this at the point; linear, so they agree.
+    const dem = storeWith(chunkTiles(MOAT.x, MOAT.y), LEANING_GEOID);
+    const before = meshOfBefore(dem);
+    let worst = 0;
+    let compared = 0;
+    for (const p of pointsIn(MOAT.x + 0.001, MOAT.y + 0.001, MOAT.x + 1.98, MOAT.y + 1.98)) {
+      const now = drawnEllipsoidalAt(dem, p.lat, p.lon);
+      const was = before(p.lat, p.lon);
+      if (now === null || was === null) continue;
+      worst = Math.max(worst, Math.abs(now - was));
+      compared++;
+    }
+    expect(compared).toBeGreaterThan(500);
+    expect(worst).toBeLessThan(0.001);
   });
 });
 

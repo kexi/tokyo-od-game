@@ -29,18 +29,34 @@
 // 3. perf: groundY over every road-graph point of 東京駅 and then 吾妻橋 (as perf-ground-queries.mjs
 //    on perf/ground-height-queries-r2), against the DEM's path in the same page, alternating 24
 //    times: groundY's median ≤ 1.1 × the old one in both.
+// 4. decks (PR 2 of the design, the readers that bypassed groundY), round SPAWN and round p0 (with the
+//    expressway's decks):
+//    - every bridge deck's end (water.ts's spans, which take their banks from groundLocal): the deck
+//      there against the drawn ground 2 m further along the street, as the asphalt on and off the deck
+//      stands (both + STREET_LIFT_M). Ends where the next 2 m is another span's deck (a bridge split
+//      into segments) or water are counted apart; an end at a node, whose own deck answers deckAt 2 m
+//      on, is measured. With --before (a base run's result.json): the largest |step| over both regions
+//      is no larger than the base's, and the keys of the ends that entered or left the count;
+//    - the expressway decks' terrainAt (expresswayDeck.ts, what an embankment's walls meet) at their
+//      slab edges and a cut's wall reach: against base's formula worked out in the page (meshOf over
+//      dem.heightAt, copied below), within 0.002 m, samples with a tile not loaded apart; with
+//      --before, the same samples' values against the base's run, within 0.002 m. Reported beside:
+//      how far a cut's wall top (the DEM, groundAt) is from the drawn ground's top over its reach.
+// 5. water: the levels at 駒形・両国・日本橋・御茶ノ水 (water.ts levelAt at the river nearest the point,
+//    and the drawn surface's nearest vertex), each on a page started there; with --before, equal to
+//    the base's. The bridge ends there are reported too (not part of the bar).
 // Every page: no uncaught_error, no log_schema_invalid. A class with nothing seen is "n/a", never a
 // pass, and at p0 (where every class has always been seen) a failure. Lamps, the paving's meshes,
-// people and the traffic's cars are read from their private fields (read only; AGENTS.md wants
-// debug hooks, src/debug/viewHooks.ts). Why not hooks now: PR 1 changes main.ts's groundY and
-// nothing else; PR 2 of the design adds the readers, and p0's failing n/a keeps a rename from
-// passing quietly until then.
+// people, the traffic's cars, the bridge spans, the water's levels and the expressway's terrainAt are
+// read from their private fields (read only). Why not debug hooks (AGENTS.md, src/debug/viewHooks.ts):
+// they would be src surface for this tool alone, and the same probe must read base's build, which has
+// none; p0's failing n/a keeps a rename from passing quietly.
 //
-// Run: pnpm exec tsx scripts/qa/ground-consistency.ts [--phases scan,spots,perf] [--spots p0-control,…]
-//        [--port 5901] [--base http://localhost:5900/tokyo-od-game/] [--out .qa/ground-consistency]
-//        [--shots DIR] (just check-ground; a dev server). Writes <out>/result.json; exit 1 on a failed
-//        check.
-import { mkdirSync, writeFileSync } from "node:fs";
+// Run: pnpm exec tsx scripts/qa/ground-consistency.ts [--phases scan,spots,perf,decks,water]
+//        [--spots p0-control,…] [--port 5901] [--base http://localhost:5900/tokyo-od-game/]
+//        [--out .qa/ground-consistency] [--shots DIR] [--before <base's result.json>] (just
+//        check-ground; a dev server). Writes <out>/result.json; exit 1 on a failed check.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
 import { freePort } from "./ports.ts";
@@ -49,7 +65,7 @@ const flag = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
-const phases = (flag("phases") ?? "scan,spots,perf").split(",");
+const phases = (flag("phases") ?? "scan,spots,perf,decks,water").split(",");
 /** The spots to visit (default all three). */
 const only = flag("spots")?.split(",") ?? null;
 const base = flag("base") ?? "http://localhost:5173/tokyo-od-game/";
@@ -57,6 +73,13 @@ const ROOT = join(import.meta.dirname, "..", "..");
 const out = flag("out") ?? join(ROOT, ".qa", "ground-consistency");
 const shots = flag("shots") ?? join(out, "shots");
 const port = flag("port") ? Number(flag("port")) : undefined;
+/** A base run's result.json (the decks' and the water's values before the change), or null. */
+const before = flag("before")
+  ? (JSON.parse(readFileSync(flag("before")!, "utf8")) as {
+      decks?: Record<string, DecksRead>;
+      water?: Record<string, WaterRead>;
+    })
+  : null;
 mkdirSync(out, { recursive: true });
 mkdirSync(shots, { recursive: true });
 
@@ -757,8 +780,374 @@ async function perf(): Promise<void> {
   }
 }
 
+// ---------- 4. decks ----------
+/** The expressway's terrainAt against base's (m): the same surface by another formula (design §7 PR 2). */
+const XW_TOL = 0.002;
+
+type BridgeEnd = {
+  /** The segment's two ends (lat/lon to 1e-5°) and which end of the span: the same across builds. */
+  key: string;
+  lat: number;
+  lon: number;
+  deck: number;
+  beyond: number;
+  /** deck − beyond: the asphalt over the deck's end over the asphalt 2 m on. */
+  step: number;
+  /** deck − the drawn ground under the end itself (null where none is drawn there). */
+  offGround?: number | null;
+  /** Whether the span ends at its segment's end (a node) rather than inside it. */
+  atNode?: boolean;
+  /** Whether the point 2 m on is on this span's own deck (a node's end): measured, not a joint. */
+  ownDeckAhead?: boolean;
+};
+type Bridges = {
+  spans: number;
+  ends: BridgeEnd[];
+  /** joint: another span's deck 2 m on; mirror: the page's copy of deckAt's test disagreed with it. */
+  skipped: { joint: number; wet: number; noGround: number; mirror?: number };
+  maxAbsStep: number | null;
+  /** PR 1's measure (reported, not the bar): street centre lines on and off a deck, groundY off − deck on. */
+  pr1: {
+    n: number;
+    p50: number | null;
+    max: number | null;
+    over03: number;
+    worst: Array<{ lat: number; lon: number; step: number }>;
+  };
+};
+type DecksRead = Bridges & {
+  xw: null | {
+    chunks: number;
+    samples: number;
+    /** Samples whose grid cell has a vertex in a tile not loaded (base's could read a 0 there). */
+    loose: number;
+    nulls: { real: number; old: number };
+    /** |terrainAt − base's formula| over the samples with every tile loaded, and over the rest. */
+    maxVsOld: number | null;
+    maxVsOldLoose: number | null;
+    /** |terrainAt − drawnHeightAt + geoid| (0 once terrainAt is the drawn ground). */
+    maxVsDrawn: number | null;
+    /** A cut's wall top (DEM, groundAt) − the drawn ground's top over the same reach, per ring and side. */
+    cut: { sides: number; min: number | null; max: number | null };
+    /** key (chunk|ring|offset) → [terrainAt, loose 0/1], for the run after. */
+    values: Record<string, [number | null, number]>;
+  };
+};
+
+/** Page code: every bridge span's two ends against the drawn ground 2 m on (Bridges). */
+const BRIDGES = `(() => {
+  const W = G.water; const wg = W.graph; const toCur = W.deckToCurrent;
+  const ends = []; const skipped = { joint: 0, wet: 0, noGround: 0, mirror: 0 };
+  const ll = (v) => { const p = v.clone().applyMatrix4(toCur); const q = geo(p.x, p.z); return q.lat.toFixed(5) + ',' + q.lon.toFixed(5); };
+  // water.ts deckAt's test (nearestOnSegment, dist ≤ half, s in [s0, s1]) for one span, in the decks'
+  // frame. Why not deckAt: it answers a height, not whose; at a node a span's own end answers for the
+  // point 2 m past it (nearestOnSegment clamps to the node, 2 m ≤ half), and such an end is no joint.
+  const covers = (span, p) => {
+    const pts = span.seg.pts; let best = { s: 0, dist: Infinity };
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1]; const ex = pts[i].x - a.x, ez = pts[i].z - a.z; const len = Math.hypot(ex, ez);
+      if (len < 1e-6) continue;
+      const t = Math.min(len, Math.max(0, ((p.x - a.x) * ex + (p.z - a.z) * ez) / len));
+      const dist = Math.hypot(a.x + (ex / len) * t - p.x, a.z + (ez / len) * t - p.z);
+      if (dist < best.dist) best = { s: span.seg.cum[i - 1] + t, dist };
+    }
+    return best.dist <= span.half && best.s >= span.s0 && best.s <= span.s1;
+  };
+  if (wg) for (const span of W.spans) {
+    const seg = span.seg; const name = ll(seg.pts[0]) + '>' + ll(seg.pts[seg.pts.length - 1]);
+    for (const end of ['s0', 's1']) {
+      const s = span[end]; const way = end === 's0' ? -1 : 1;
+      const { pos: at, dir } = wg.sample(seg, s, new V(), new V());
+      const sb = s + way * 2;
+      const isAlong = sb >= 0 && sb <= seg.length;
+      const ahead = isAlong ? wg.sample(seg, sb, new V()).pos : at.clone().addScaledVector(dir, way * 2);
+      const h = end === 's0' ? span.heights[0] : span.heights[span.heights.length - 1];
+      const e = new V(at.x, h, at.z).applyMatrix4(toCur); const b = ahead.clone().applyMatrix4(toCur);
+      const isDeckAhead = W.deckAt(b.x, b.z) !== null;
+      const pd = new V(b.x, 0, b.z).applyMatrix4(W.currentToDeck); // as deckAt reads the point
+      const isOwnCover = covers(span, pd); const isOtherCover = W.spans.some((o) => o !== span && covers(o, pd));
+      if (isDeckAhead !== (isOwnCover || isOtherCover)) { skipped.mirror++; continue; }
+      if (isOtherCover) { skipped.joint++; continue; }
+      if (W.isWaterLocal(b.x, b.z)) { skipped.wet++; continue; }
+      // On its own deck, groundY there answers the deck: only the mesh is the ground 2 m on.
+      const gy = mesh(b.x, b.z) ?? (isOwnCover ? null : ground(b.x, b.z));
+      if (gy === null) { skipped.noGround++; continue; }
+      const q = geo(e.x, e.z);
+      // Why the step is left: the deck off the ground at its own end (it ends short of its bank, at a
+      // segment's node), or the ground falling away past a bank that is the top of a rise.
+      const under = mesh(e.x, e.z); const atNode = s <= 1e-6 || s >= seg.length - 1e-6;
+      ends.push({ key: name + '|' + end, lat: q.lat, lon: q.lon, deck: r3(e.y), beyond: r3(gy), step: r3(e.y - gy), offGround: under === null ? null : r3(e.y - under), atNode, ownDeckAhead: isOwnCover });
+    }
+  }
+  ends.sort((a, c) => Math.abs(c.step) - Math.abs(a.step));
+  const maxAbsStep = ends.length === 0 ? null : Math.abs(ends[0].step);
+  // PR 1's measure (knowledge/terrain-and-geoid.md, review-1306z probe4): every street centre line
+  // every 0.5 m, where it passes on or off a deck, groundY off it − the deck on it.
+  const crossings = [];
+  for (const seg of G.getRoadGraph().segments) {
+    if (seg.line.xid !== undefined || seg.elev) continue;
+    let prev = null;
+    for (let i = 0; i + 1 < seg.pts.length; i++) {
+      const a = seg.pts[i], c = seg.pts[i + 1]; const n = Math.max(1, Math.round(Math.hypot(c.x - a.x, c.z - a.z) / 0.5));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n; const x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t; const cur = { x, z, deck: W.deckAt(x, z) };
+        const isEdge = prev !== null && (prev.deck === null) !== (cur.deck === null);
+        if (isEdge) { const on = cur.deck === null ? prev : cur, off = cur.deck === null ? cur : prev; const gy = ground(off.x, off.z);
+          if (gy !== null && mesh(off.x, off.z) !== null) crossings.push({ ...geo(off.x, off.z), step: r3(gy - on.deck) }); }
+        prev = cur;
+      }
+    }
+  }
+  const abs = crossings.map((e) => Math.abs(e.step)).sort((p, q) => p - q);
+  crossings.sort((p, q) => Math.abs(q.step) - Math.abs(p.step));
+  const pr1 = { n: abs.length, p50: abs.length ? abs[Math.floor(abs.length / 2)] : null, max: abs.at(-1) ?? null, over03: abs.filter((v) => v > 0.3).length, worst: crossings.slice(0, 5) };
+  return { spans: W.spans.length, ends, skipped, maxAbsStep, pr1 };
+})()`;
+
+/** Page code: the expressway decks' terrainAt at their slab edges and a cut's wall reach (DecksRead.xw). */
+const EXPRESSWAY = `(async () => {
+  const X = G.expressway; if (!X) return null;
+  const at = (path) => import(new URL(path, location.href).href);
+  const merge = await at('src/world/expresswayMerge.ts'); const bore = await at('src/world/expresswayBore.ts');
+  const surf = await at('src/world/terrainSurface.ts'); const tiles = await at('src/geo/tiles.ts'); const cfg = await at('src/config.ts');
+  const S = cfg.TERRAIN_SEGMENTS, Z = cfg.TERRAIN_ZOOM; const dem = G.dem;
+  // Base's terrainAt: terrainSurface.ts meshOf over dem.heightAt (deleted by PR 2), copied as it was.
+  const oldAt = (lat, lon) => {
+    const gi = tiles.lonToTileX(lon, Z) * S, gj = tiles.latToTileY(lat, Z) * S;
+    const i0 = Math.floor(gi), j0 = Math.floor(gj), u = gi - i0, v = gj - j0;
+    const h = (i, j) => dem.heightAt(tiles.tileYToLat(j / S, Z), tiles.tileXToLon(i / S, Z));
+    const isNearA = u + v <= 1;
+    const c = isNearA ? [h(i0, j0), h(i0 + 1, j0), h(i0, j0 + 1)] : [h(i0 + 1, j0 + 1), h(i0, j0 + 1), h(i0 + 1, j0)];
+    if (c.some((x) => x === null)) return null;
+    return isNearA ? c[0] + u * (c[1] - c[0]) + v * (c[2] - c[0]) : c[0] + (1 - u) * (c[1] - c[0]) + (1 - v) * (c[2] - c[0]);
+  };
+  const drawnAt = (lat, lon) => { const h = surf.drawnHeightAt(dem, lat, lon); return h === null ? null : dem.ellipsoidal(lat, lon, h); };
+  const isLoose = (lat, lon) => { const i0 = Math.floor(tiles.lonToTileX(lon, Z) * S), j0 = Math.floor(tiles.latToTileY(lat, Z) * S);
+    return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([a, b]) => dem.vertex(i0 + a, j0 + b) === null); };
+  const localY = (lat, lon, h) => h === null ? null : f.toLocal(lat, lon, h).y;
+  const place = { frame: f, ellipsoidal: (lat, lon, h) => dem.ellipsoidal(lat, lon, h) };
+  const values = {}; const nulls = { real: 0, old: 0 }; const cut = { sides: 0, min: null, max: null };
+  let chunks = 0, samples = 0, loose = 0, maxVsOld = null, maxVsOldLoose = null, maxVsDrawn = null;
+  const most = (m, d) => m === null ? d : Math.max(m, d);
+  for (const chunk of X.known.values()) {
+    chunks++;
+    const cr = merge.chunkRings(chunk, place);
+    const offsets = [...bore.EMBANKMENT_SIDE_REACH.map((d) => cr.edge + d), ...bore.CUT_WALL_GROUND_REACH.map((d) => cr.hw + d)];
+    cr.rings.forEach((r, k) => {
+      for (const side of [1, -1]) {
+        for (const off of offsets) {
+          const g = f.toGeodetic(merge.ringPoint(r, side * off, 0));
+          const real = X.terrainAt(g.lat, g.lon), old = oldAt(g.lat, g.lon), drawn = drawnAt(g.lat, g.lon), isL = isLoose(g.lat, g.lon);
+          samples++; if (isL) loose++; if (real === null) nulls.real++; if (old === null) nulls.old++;
+          values[chunk.id + '|' + k + '|' + (side * off).toFixed(2)] = [real === null ? null : +real.toFixed(5), isL ? 1 : 0];
+          if (real !== null && old !== null) { const d = Math.abs(real - old); if (isL) maxVsOldLoose = most(maxVsOldLoose, d); else maxVsOld = most(maxVsOld, d); }
+          if (real !== null && drawn !== null) maxVsDrawn = most(maxVsDrawn, Math.abs(real - drawn));
+        }
+        if (chunk.structure !== 'cut') continue;
+        const tops = bore.CUT_WALL_GROUND_REACH.map((d) => { const g = f.toGeodetic(merge.ringPoint(r, side * (cr.hw + d), 0));
+          return { dem: localY(g.lat, g.lon, dem.heightAt(g.lat, g.lon)), drawn: localY(g.lat, g.lon, drawnAt(g.lat, g.lon)) }; });
+        if (tops.some((t) => t.dem === null || t.drawn === null)) continue;
+        const shift = Math.max(...tops.map((t) => t.dem)) - Math.max(...tops.map((t) => t.drawn));
+        cut.sides++; cut.min = cut.min === null ? shift : Math.min(cut.min, shift); cut.max = cut.max === null ? shift : Math.max(cut.max, shift);
+      }
+    });
+  }
+  const r5 = (v) => v === null ? null : +v.toFixed(5);
+  return { chunks, samples, loose, nulls, maxVsOld: r5(maxVsOld), maxVsOldLoose: r5(maxVsOldLoose), maxVsDrawn: r5(maxVsDrawn),
+    cut: { sides: cut.sides, min: r3(cut.min), max: r3(cut.max) }, values };
+})()`;
+
+/** The bridge ends counted now and not in the base run (entered) and the other way (left), by key. */
+function endsMoved(now: Bridges, was: Bridges | undefined): { entered: string[]; left: string[] } | null {
+  if (!was) return null;
+  const nowKeys = new Set(now.ends.map((e) => e.key));
+  const wasKeys = new Set(was.ends.map((e) => e.key));
+  return {
+    entered: [...nowKeys].filter((k) => !wasKeys.has(k)),
+    left: [...wasKeys].filter((k) => !nowKeys.has(k)),
+  };
+}
+
+async function decks(region: string, at: string): Promise<void> {
+  const b = await open(spotUrl(at));
+  try {
+    const bridges = await b.evaluate<Bridges>(`(() => { ${HELP} return ${BRIDGES}; })()`);
+    const xw = await b.evaluate<DecksRead["xw"]>(`(async () => { ${HELP} return await ${EXPRESSWAY}; })()`);
+    const r: DecksRead = { ...bridges, xw };
+    (result.decks as Record<string, DecksRead>)[region] = r;
+    check(`decks ${region}: bridge ends seen`, r.ends.length > 0 ? true : null, {
+      spans: r.spans,
+      ends: r.ends.length,
+      skipped: r.skipped,
+      maxAbsStep: r.maxAbsStep,
+      worst: r.ends.slice(0, 3),
+      pr1: { n: r.pr1.n, p50: r.pr1.p50, max: r.pr1.max, over03: r.pr1.over03 },
+      moved: endsMoved(r, before?.decks?.[region]),
+    });
+    const isXwHere = xw !== null && xw.samples > 0;
+    if (isXwHere)
+      check(
+        `decks ${region}: expressway terrainAt within ${XW_TOL} m of base's formula`,
+        (xw.maxVsOld ?? 0) <= XW_TOL,
+        {
+          chunks: xw.chunks,
+          samples: xw.samples,
+          loose: xw.loose,
+          nulls: xw.nulls,
+          maxVsOld: xw.maxVsOld,
+          maxVsOldLoose: xw.maxVsOldLoose,
+          maxVsDrawn: xw.maxVsDrawn,
+          cutWallTopVsDrawn: xw.cut,
+        },
+      );
+    const was = before?.decks?.[region]?.xw?.values;
+    if (isXwHere && was) {
+      let common = 0;
+      let maxAbs = 0;
+      let maxLoose = 0;
+      let nullFlips = 0;
+      for (const [key, [real, isLoose]] of Object.entries(xw.values)) {
+        const prior = was[key];
+        if (!prior) continue;
+        common++;
+        const isBothKnown = real !== null && prior[0] !== null;
+        if (!isBothKnown) {
+          if ((real === null) !== (prior[0] === null)) nullFlips++;
+          continue;
+        }
+        const d = Math.abs(real - prior[0]!);
+        if (isLoose || prior[1]) maxLoose = Math.max(maxLoose, d);
+        else maxAbs = Math.max(maxAbs, d);
+      }
+      check(
+        `decks ${region}: expressway terrainAt within ${XW_TOL} m of the base run's`,
+        common > 0 ? maxAbs <= XW_TOL : null,
+        {
+          common,
+          maxAbs: +maxAbs.toFixed(5),
+          maxLoose: +maxLoose.toFixed(5),
+          nullFlips,
+        },
+      );
+    }
+    await checkLogs(`decks ${region}`, b);
+  } finally {
+    await b.close();
+  }
+}
+
+/** Over both regions: the largest |step| at a bridge's end no larger than the base run's (design §7 PR 2). */
+function checkBridgeBar(): void {
+  const now = result.decks as Record<string, DecksRead>;
+  const regions = Object.keys(now);
+  const worst = (read: Record<string, DecksRead | undefined>) =>
+    regions.reduce<number | null>((m, k) => {
+      const v = read[k]?.maxAbsStep ?? null;
+      if (v === null) return m;
+      return m === null ? v : Math.max(m, v);
+    }, null);
+  const after = worst(now);
+  const was = before?.decks ? worst(before.decks) : null;
+  const isComparable = after !== null && was !== null;
+  check(
+    "decks: the largest step at a bridge's end no larger than the base run's",
+    isComparable ? after <= was + 0.0005 : null,
+    {
+      after,
+      before: was,
+      byRegion: Object.fromEntries(
+        regions.map((k) => [
+          k,
+          {
+            after: now[k].maxAbsStep,
+            before: before?.decks?.[k]?.maxAbsStep ?? null,
+            pr1After: now[k].pr1?.max ?? null,
+            pr1Before: before?.decks?.[k]?.pr1?.max ?? null,
+          },
+        ]),
+      ),
+    },
+  );
+}
+
+// ---------- 5. water ----------
+/** The rivers of knowledge/rivers-and-water.md's game run, at their bridges. */
+const WATER_PLACES = [
+  { tag: "komagata", at: "35.70747,139.79735" },
+  { tag: "ryogoku", at: "35.69395,139.78970" },
+  { tag: "nihonbashi", at: "35.68405,139.77445" },
+  { tag: "ochanomizu", at: "35.69985,139.76400" },
+];
+type WaterRead = {
+  at: { lat: number; lon: number };
+  dist: number;
+  /** water.ts levelAt at the water nearest the point: T.P. m, its source and tide share. */
+  level: number;
+  source: string;
+  tide: number;
+  /** The drawn surface's vertex nearest that water (nearestShore): T.P. m and tide share. */
+  surface: number;
+  surfaceTide: number;
+  bridges: Bridges;
+} | null;
+
+async function water(tag: string, at: string): Promise<void> {
+  const b = await open(url({ start: at, time: "day", weather: "clear", seed: "20261110" }));
+  try {
+    const [lat, lon] = at.split(",").map(Number);
+    // The gauges and the water tile there (its shores carry the levels) before reading.
+    for (let i = 0; i < 60; i++) {
+      const isReady =
+        await b.evaluate<boolean>(`(() => { ${HELP} const W = G.water; const P = f.toLocal(${lat}, ${lon}, f.origin.h);
+        return W.gaugeList.length > 0 && W.isKnownLocal(P.x, P.z) && [...W.tiles.values()].some((t) => t.shores); })()`);
+      if (isReady) break;
+      await b.sleep(1000);
+    }
+    const r = await b.evaluate<WaterRead>(`(async () => { ${HELP}
+      const tiles = await import(new URL('src/geo/tiles.ts', location.href).href);
+      const { WATER_ZOOM } = await import(new URL('src/world/waterGeometry.ts', location.href).href);
+      const W = G.water; const P = f.toLocal(${lat}, ${lon}, f.origin.h); let best = null;
+      for (let dz = -120; dz <= 120; dz += 2) for (let dx = -120; dx <= 120; dx += 2) {
+        const d = Math.hypot(dx, dz); if (best && d >= best.d) continue;
+        if (W.isWaterLocal(P.x + dx, P.z + dz)) best = { x: P.x + dx, z: P.z + dz, d };
+      }
+      if (!best) return null;
+      const g = f.toGeodetic(new V(best.x, 0, best.z));
+      const c = W.levelAt(tiles.lonToTileX(g.lon, WATER_ZOOM), tiles.latToTileY(g.lat, WATER_ZOOM));
+      const s = W.nearestShore(best.x, best.z); const r4 = (v) => +v.toFixed(4);
+      return { at: geo(best.x, best.z), dist: Math.round(best.d), level: r4(c.level), source: c.source, tide: r4(c.tide),
+        surface: r4(s.level), surfaceTide: r4(s.tide), bridges: ${BRIDGES} };
+    })()`);
+    (result.water as Record<string, WaterRead>)[tag] = r;
+    const was = before?.water?.[tag];
+    const isComparable = r !== null && was !== undefined && was !== null;
+    const isSame =
+      isComparable &&
+      Math.abs(r.level - was.level) <= 0.0005 &&
+      r.source === was.source &&
+      Math.abs(r.surface - was.surface) <= 0.0005;
+    check(
+      `water ${tag}: level ${was === undefined ? "read" : "as the base run's"}`,
+      r === null ? null : was === undefined ? true : isSame,
+      {
+        level: r?.level,
+        source: r?.source,
+        surface: r?.surface,
+        before: was ? { level: was.level, source: was.source, surface: was.surface } : null,
+        bridgeMaxAbsStep: r?.bridges.maxAbsStep,
+        bridgeEndsMoved: r ? endsMoved(r.bridges, was?.bridges) : null,
+      },
+    );
+    await checkLogs(`water ${tag}`, b);
+  } finally {
+    await b.close();
+  }
+}
+
 result.scan = {};
 result.spots = {};
+result.decks = {};
+result.water = {};
 try {
   if (phases.includes("scan")) {
     await scan("spawn", SPAWN);
@@ -773,6 +1162,19 @@ try {
     }
   }
   if (phases.includes("perf")) await perf();
+  if (phases.includes("decks")) {
+    await decks("spawn", SPAWN);
+    save();
+    await decks("p0", SPOTS[0].at);
+    save();
+    checkBridgeBar();
+  }
+  if (phases.includes("water")) {
+    for (const p of WATER_PLACES) {
+      await water(p.tag, p.at);
+      save();
+    }
+  }
 } finally {
   save();
 }

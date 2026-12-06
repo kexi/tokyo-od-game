@@ -132,7 +132,7 @@ describe("generic buses and the 都営バス routes, wired as main.ts wires them
       const ai = new TrafficAI(new Scene(), world, () => 0);
       ai.setGraph(graph, false);
       ai.isSeen = () => false;
-      const transit = new Transit({ heightAt: () => 40 } as never, frame);
+      const transit = new Transit(() => 0, frame);
       const startMs = jstMs(2026, 12, 7, 3, 0, 0);
       let wall = 0;
       transit.attach({

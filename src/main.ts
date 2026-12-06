@@ -120,7 +120,7 @@ import {
   type WeatherMode,
 } from "./world/environment";
 import { Terrain } from "./world/terrain";
-import { drawnGroundY } from "./world/terrainSurface";
+import { drawnEllipsoidalAt, drawnGroundY } from "./world/terrainSurface";
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
@@ -566,7 +566,11 @@ async function main(): Promise<void> {
           frame,
           import.meta.env.BASE_URL,
           expresswayFlag === "bank",
+          // A cut's retaining walls still read the DEM (P2.7-5): their tops sit up to 1.2 m off the
+          // drawn ground (knowledge/terrain-and-geoid.md). Why not the drawn ground here too: it shifts
+          // the shipped cuts' walls by up to 1.2 m, a PR of its own.
           (lat, lon) => dem.heightAt(lat, lon),
+          (lat, lon) => drawnEllipsoidalAt(dem, lat, lon),
         );
   // The terrain's cut-outs: the water's, and over the expressway's cuts and tunnel portals (P9).
   const groundCuts = new GroundCuts(water);
@@ -655,18 +659,19 @@ async function main(): Promise<void> {
   let wasTvOnScreen = false;
   scene.add(vehicle.object);
   vehicle.setFrozen(true);
+  // The POIs and the buses' view test stand on groundY (declared below, read only once the game runs).
   const field = new PoiField(
     scene,
     pois,
     categories,
-    dem,
+    (x, z) => groundY(x, z),
     frame,
     storageKeyFor(poiFile?.generatedAt ?? "none"),
   );
   const missions = new Missions(field);
   // The floating yellow arrow over the car is not added: the route's green arrows and the navi lead
   // the way, and a pointer through the buildings only distracted.
-  const transit = new Transit(dem, frame);
+  const transit = new Transit((x, z) => groundY(x, z), frame);
   const chase = new ChaseCamera(camera);
   const input = new Input();
   // The key that gets in and out (Q in both layouts today), as the hints should name it.
@@ -696,16 +701,15 @@ async function main(): Promise<void> {
           : vehicle.position(target);
   const pavementTiles = new PavementTiles();
   const pavements = new Pavements(scene, world, (x, z) => groundY(x, z));
+  /** The kerb under (x, z): KERB on a PLATEAU pavement (its paving is that much over the ground), else 0. */
+  const kerbAt = (x: number, z: number) => (pavements.contains(x, z) ? KERB : 0);
+  /** Where a foot or a post stands at (x, z): groundY, on a pavement a kerb above it. */
+  const footY = (x: number, z: number): number | null => {
+    const g = groundY(x, z);
+    return g === null ? null : g + kerbAt(x, z);
+  };
   // People on a PLATEAU pavement stand on the paving, a kerb above the road.
-  const pedestrians = new Pedestrians(
-    scene,
-    world,
-    (x, z) => {
-      const g = groundY(x, z);
-      return g === null ? null : g + (pavements.contains(x, z) ? KERB : 0);
-    },
-    (x, z, g) => isOpenGround(x, z, g),
-  );
+  const pedestrians = new Pedestrians(scene, world, footY, (x, z, g) => isOpenGround(x, z, g));
   // Bystanders who film the player's violations with their phones (Y on the screen).
   const witnessPhones = new WitnessPhones(pedestrians);
   const roadTiles = new RoadTiles();
@@ -876,10 +880,7 @@ async function main(): Promise<void> {
   const furniture = new StreetFurniture(scene, (x, z) => groundY(x, z));
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {
-    groundAt: (x, z) => {
-      const g = groundY(x, z);
-      return g === null ? null : g + (pavements.contains(x, z) ? KERB : 0);
-    },
+    groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
       const isNone = groundCuts.isEmpty();
@@ -900,7 +901,7 @@ async function main(): Promise<void> {
     () => ({
       day: tokyoDate(env.now()),
       schools: places?.schools ?? [],
-      kerbAt: (x, z) => (pavements.contains(x, z) ? KERB : 0),
+      kerbAt,
     }),
   );
   let places: Places | null = null;
@@ -6496,7 +6497,7 @@ async function main(): Promise<void> {
       scene,
       camera,
       frame: () => frame,
-      groundEllipsoidal: (lat, lon) => dem.heightAt(lat, lon),
+      groundEllipsoidal: (lat, lon) => drawnEllipsoidalAt(dem, lat, lon),
       ellipsoidal: (lat, lon, h) => dem.ellipsoidal(lat, lon, h),
       groundY,
       setDebugCamera: (fn) => (debugCamera = fn),
