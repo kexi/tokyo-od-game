@@ -1,6 +1,16 @@
+import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { insideHit, rideHit } from "../src/debug/expresswayDrive";
+import {
+  createExpresswayHooks,
+  type ExpresswayDriveDeps,
+  insideHit,
+  rideHit,
+  routeGaveUp,
+} from "../src/debug/expresswayDrive";
+import type { AutoDriver } from "../src/game/autoDriver";
 import { LocalFrame } from "../src/geo/frame";
+import type { DriveInput, Vehicle } from "../src/physics/vehicle";
+import type { ExpresswayDecks } from "../src/world/expresswayDeck";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 
 // The drive hook's surface under the car (P2.7-5, 4.4's |dy|): a hit clamped to the end of one chunk
@@ -105,5 +115,114 @@ describe("rideHit: the ride on the autopilot's route (review of 7c1, A)", () => 
   it("falls back to the graph's locate off the route (the main line here, as before)", () => {
     expect(rideHit(graph, p, [], null)?.seg).toBe(m);
     expect(rideHit(graph, p, [], new Set())?.seg).toBe(m);
+  });
+});
+
+describe("route → stop: why the autopilot gave up (fix/drive-gave-up)", () => {
+  // control-two-way (riders off): the autopilot gave up stuck 7 m short of the place, and the street
+  // drive's result said gaveUp null. main.ts drops the autopilot in the same update its driver gives
+  // up, so the hook's deps.autopilot.driver() is null from then on, at its sampler and at stop.
+  type FakeDriver = { route: null; gaveUp: AutoDriver["gaveUp"]; yieldingAtMerge: boolean };
+  const drive = () => {
+    // The place 7 m ahead of the car (within ARRIVED_M), no road graph (the sampler only brakes).
+    const place = new Vector3(0, 0, 7);
+    let driver: FakeDriver | null = null;
+    let frame: ((dt: number) => DriveInput) | null = null;
+    const deps: ExpresswayDriveDeps = {
+      graph: () => null,
+      vehicle: { position: () => new Vector3(), forwardSpeed: () => 0, yaw: () => 0 } as unknown as Vehicle,
+      decks: { colliderCount: () => 0 } as unknown as ExpresswayDecks,
+      setDrive: (fn) => {
+        frame = fn;
+      },
+      snapCamera: () => {},
+      blocker: () => null,
+      autopilot: {
+        start: () => {
+          driver = { route: null, gaveUp: null, yieldingAtMerge: false };
+          return true;
+        },
+        driver: () => driver as unknown as AutoDriver | null,
+        input: () => null,
+        violations: () => [],
+        toLocal: () => place.clone(),
+      },
+    };
+    const hooks = createExpresswayHooks(deps);
+    expect(hooks.route({ lat: 35.666, lon: 139.75 })).toBe(true);
+    const step = () => frame?.(1 / 60);
+    // main.ts's frame where the driver gives up: AutoDriver.update sets its gaveUp, then
+    // updateAutopilot logs autopilot_gave_up and stopAutopilot sets the autopilot to null.
+    const giveUp = (why: "stuck" | "blocked") => {
+      driver!.gaveUp = why;
+      driver = null;
+    };
+    const switchOff = () => {
+      driver = null;
+    };
+    return { hooks, step, giveUp, switchOff };
+  };
+
+  it.each(["stuck", "blocked"] as const)(
+    "says %s when the driver gave up within ARRIVED_M, the autopilot already dropped",
+    (why) => {
+      const d = drive();
+      for (let i = 0; i < 30; i++) d.step();
+      d.giveUp(why);
+      for (let i = 0; i < 30; i++) d.step();
+      expect(d.hooks.stop("control-two-way")).toMatchObject({ arrived: true, gaveUp: why });
+    },
+  );
+
+  it("says null when the autopilot was switched off at the place with nothing given up", () => {
+    const d = drive();
+    d.step();
+    d.switchOff();
+    d.step();
+    expect(d.hooks.stop("arrived")).toMatchObject({ arrived: true, gaveUp: null });
+  });
+});
+
+describe("routeGaveUp: what stop() writes as the autopilot's end", () => {
+  const driver = (gaveUp: AutoDriver["gaveUp"]) => ({ gaveUp });
+  it.each([
+    {
+      what: "stuck within ARRIVED_M, dropped",
+      arrived: true,
+      now: null,
+      started: driver("stuck"),
+      is: "stuck",
+    },
+    {
+      what: "blocked within ARRIVED_M, dropped",
+      arrived: true,
+      now: null,
+      started: driver("blocked"),
+      is: "blocked",
+    },
+    {
+      what: "stuck far short: its reason, not stopped",
+      arrived: false,
+      now: null,
+      started: driver("stuck"),
+      is: "stuck",
+    },
+    { what: "arrived with nothing given up", arrived: true, now: null, started: driver(null), is: null },
+    {
+      what: "still driving at stop (the 60 s cap)",
+      arrived: false,
+      now: driver(null),
+      started: driver(null),
+      is: null,
+    },
+    {
+      what: "switched off short with nothing given up",
+      arrived: false,
+      now: null,
+      started: driver(null),
+      is: "stopped",
+    },
+  ])("$what → $is", ({ arrived, now, started, is }) => {
+    expect(routeGaveUp(arrived, now, started)).toBe(is);
   });
 });
