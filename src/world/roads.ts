@@ -108,8 +108,13 @@ export type Segment = {
    * section (the expressway) and on segments written by hand (streetSection derives one).
    */
   section?: StreetSection;
-  /** JARTIC sections on this segment: 115 駐車禁止, 65 駐停車禁止, 51 転回禁止, 61 徐行. */
-  rules: Array<{ code: number; time: RuleTime }>;
+  /**
+   * JARTIC sections on this segment: 115 駐車禁止, 65 駐停車禁止, 51 転回禁止, 61 徐行, 81 普通自転車歩道通行可.
+   * `side`: the one side it covers (+1 left of from → to, as sidewalks.ts Walk.side); absent, both.
+   * Only 81 gets one (regulations.ts pavementCyclingMatcher): the other codes' readers take the
+   * whole street.
+   */
+  rules: Array<{ code: number; time: RuleTime; side?: 1 | -1 }>;
   /** JARTIC 通行禁止 (車両通行止め, 歩行者用道路 …) on this segment, and whether one applies now. */
   closures: Array<{ kind: ClosureKind; time: RuleTime }>;
   closed: boolean;
