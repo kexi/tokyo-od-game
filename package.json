@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "preinstall": "npx --yes only-allow@1.2.2 pnpm",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
@@ -41,5 +42,5 @@
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@11.22.0"
+  "packageManager": "pnpm@12.26.0"
 }
