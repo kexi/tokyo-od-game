@@ -490,6 +490,10 @@ check-deck-drive label="run" route="" base="http://localhost:5173/tokyo-od-game/
 check-street-drive label="run" ids="" base="http://localhost:5173/tokyo-od-game/" flags="":
     pnpm exec tsx scripts/qa/street-drive.ts --label {{ label }} --base {{ base }} {{ if ids != "" { "--only " + ids } else { "" } }} {{ flags }}
 
+# 地面が 1 つか（groundY が描かれた地形のメッシュと同じか）をヘッドレスで確かめ、.qa/ground-consistency/result.json に書く: SPAWN と p0 の街路の中心線 2 m 刻みで |surfaceAt − groundY| ≤ 5 mm、p0・p1・p2 の 50 m 以内の街灯・信号柱・標識の柱・立ち止まった歩行者・歩道の頂点が描かれた地面 ±0.10 m（p0 で 1 つも見えなければ失敗）、p0 の止めた車（placeCar の印）の原点がアスファルトから模型の高さ ±0.10 m、p0 の 30 m 以内の歩道のコライダーと縁石の上端が groundY から 0.25 m 以内、そこに立つ人の足（groundY + KERB）と舗装の上面が ±0.10 m、東京駅と吾妻橋の groundY の時間が旧 1.1 倍以内、撮影は報告の構図で（開発サーバーが必要。port は Chrome の DevTools の番号で空ならその場で選ぶ。失敗は終了コード 1。flags は位置引数で、例 just check-ground "" "" "--phases spots --shots .qa/realism-design/floating-after"）
+check-ground base="http://localhost:5173/tokyo-od-game/" port="" flags="":
+    pnpm exec tsx scripts/qa/ground-consistency.ts --base {{ base }} {{ if port != "" { "--port " + port } else { "" } }} {{ flags }}
+
 # 交通と雨が動く通常プレイで夜雨の従来・改善後を交互に各4回計測する
 measure-perf-night:
     node scripts/qa/perf-fixed-scene.mjs --live --seconds 20
