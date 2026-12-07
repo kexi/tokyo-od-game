@@ -317,7 +317,10 @@ const WORLD_FILES = [
 
 /** The wall-clock reads those files may keep: none is a time in the world. */
 const WALL_READS: Record<string, { calls: number; why: string }> = {
-  "src/game/autoDriver.ts": { calls: 1, why: "the planner's budget in a frame (PLAN_MS): the page's time" },
+  "src/game/autoDriver.ts": {
+    calls: 2,
+    why: "the planner's budget in a frame (PLAN_MS) and planAsync's main-thread time in route_plan_applied: the page's time",
+  },
   "src/game/traffic.ts": {
     calls: 1,
     why: "a record's id and savedAt: the real date it was saved, kept over reloads",

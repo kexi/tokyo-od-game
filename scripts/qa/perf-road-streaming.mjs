@@ -1,6 +1,7 @@
 // Measure the complete streamed install, including the frames after new GPU data is published.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
@@ -11,6 +12,21 @@ const out = join(
   new Date().toISOString().replace(/[:.]/g, "-") + "-streaming",
 );
 mkdirSync(out, { recursive: true });
+const currentSources = {};
+for (const file of [
+  "src/main.ts",
+  "src/game/autoDriver.ts",
+  "src/game/policePatrol.ts",
+  "src/game/robotaxi.ts",
+  "src/game/drivingRoute.ts",
+  "src/game/drivingRouteData.ts",
+  "src/game/drivingRoutePlanner.ts",
+  "src/game/drivingRoute.worker.ts",
+]) {
+  const source = readFileSync(file, "utf8");
+  currentSources[file] = createHash("sha256").update(source).digest("hex");
+  writeFileSync(join(out, file.replaceAll("/", "-") + ".txt"), source);
+}
 const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 for (const [key, value] of Object.entries({
   seed: "20261006",
@@ -27,12 +43,14 @@ for (const [key, value] of new URLSearchParams(process.env.QA_PARAMS ?? "")) url
 const report = {
   commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   status: execFileSync("git", ["status", "--short"], { encoding: "utf8" }),
+  currentSources,
   host: { cpu: cpus()[0]?.model, load: loadavg() },
   url: url.href,
   samples: [],
 };
 const save = () => writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
-const browser = await launch(url.href, { port: 9359 });
+// QA_CDP_PORT: another Chrome port, for runs side by side (each run its own debugging port).
+const browser = await launch(url.href, { port: Number(process.env.QA_CDP_PORT ?? 9359) });
 try {
   let ready = false;
   for (let i = 0; i < 120; i++) {
@@ -63,10 +81,16 @@ try {
   const started = await browser.evaluate("__game.getState() === 'playing'");
   if (!started) throw new Error("game did not enter playing state");
   await browser.sleep(30000);
-  const warmed = await browser.evaluate(`__game.getState() === 'playing' &&
-    __game.debug.roads.input().lines.length > 100 &&
-    __game.debug.logs.query({event:'road_network_built'}).at(-1)?.segments > 100 &&
-    !__game.debug.roads.input().loading`);
+  // Why not the 30 s alone: with other runs on the host (load average 170, 2026-12-07) the first
+  // road graph had not arrived by then. A page that never gets it still fails below.
+  let warmed = false;
+  for (let i = 0; i < 180 && !warmed; i++) {
+    warmed = await browser.evaluate(`__game.getState() === 'playing' &&
+      __game.debug.roads.input().lines.length > 100 &&
+      __game.debug.logs.query({event:'road_network_built'}).at(-1)?.segments > 100 &&
+      !__game.debug.roads.input().loading`);
+    if (!warmed) await browser.sleep(1000);
+  }
   if (!warmed) throw new Error("game or road data not ready after warmup (check for HMR)");
   report.context = await browser.evaluate(`(async () => {
     const { GRAPHICS } = await import(new URL('src/device.ts', location.href).href);
@@ -184,7 +208,8 @@ try {
         installed:G.debug.logs.query({event:'road_network_built'}).at(-1),
         session:G.debug.logs.query({event:'session_start'}).at(-1)?.traceId,
         water:G.debug.logs.query({event:'water_masks_prepared'}).filter(e=>e.ts>=sceneStartTs),
-        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|water_worker_failed|water_tile_failed|log_schema_invalid/})};
+        routes:G.debug.logs.query({event:/route_plan_prepared|route_plan_applied|route_plan_discarded/}).filter(e=>e.ts>=sceneStartTs),
+        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|route_worker_failed|water_worker_failed|water_tile_failed|log_schema_invalid/})};
     })()`);
     if (process.env.QA_PROFILE) {
       const profile = await browser.send("Profiler.stop");
