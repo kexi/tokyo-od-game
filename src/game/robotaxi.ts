@@ -167,6 +167,7 @@ export class RoboTaxi {
   }
 
   dispose(): void {
+    this.driver.cancelPlanning();
     retireObject(this.car.object);
     this.car.dispose();
   }

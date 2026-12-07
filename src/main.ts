@@ -89,6 +89,7 @@ import { classifyTurn, laneAllows, laneIndex, planRoute, type Turn } from "./gam
 import { RouteArrows } from "./game/routeArrows";
 import { RoboTaxi, type TaxiWorld } from "./game/robotaxi";
 import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game/autoDriver";
+import { DrivingRoutePlanner } from "./game/drivingRoutePlanner";
 import { rapierClearance } from "./game/autoRecovery";
 import { halfLengthOf, type DriveSource } from "./game/autoTraffic";
 import { RIDER_HALF_WIDTH } from "./game/kerbPass";
@@ -958,6 +959,10 @@ async function main(): Promise<void> {
   });
   roadBuilder.inline = import.meta.env.DEV && new URLSearchParams(location.search).has("inlineRoads");
   roadBuilder.warm();
+  const routePlanner = new DrivingRoutePlanner();
+  const syncRoutes = import.meta.env.DEV && new URLSearchParams(location.search).has("syncRoutes");
+  routePlanner.inline = import.meta.env.DEV && new URLSearchParams(location.search).has("inlineRoutes");
+  routePlanner.warm();
   /** The moment regulations are judged at: the game's date and time in Japan (曜日・祝日). */
   const gameClockNow = (): GameClock => {
     const minutes = env.displayHour(lastGeo.lat, lastGeo.lon) * 60;
@@ -4832,7 +4837,7 @@ async function main(): Promise<void> {
     const isOffDuty = (u: PolicePatrol) =>
       u.state !== "pursuing" &&
       u.state !== "ticketing" &&
-      (u.position.distanceTo(focus) > 1100 || isLingering(u));
+      (u.routeUnavailable || u.position.distanceTo(focus) > 1100 || isLingering(u));
     for (const unit of patrols.filter(isOffDuty)) {
       unit.dispose();
       patrols.splice(patrols.indexOf(unit), 1);
@@ -5163,8 +5168,14 @@ async function main(): Promise<void> {
     const seg = far[Math.floor(Math.random() * far.length)];
     return seg && roadGraph ? roadGraph.sample(seg, seg.length / 2).pos.clone() : null;
   };
-  /** `to`: a place to drive to (the dev hook debug.expressway.route), else the mission or a cruise. */
-  const startAutopilot = (to?: Vector3) => {
+  /**
+   * `to`: a place to drive to (the dev hook debug.expressway.route), else the mission or a cruise.
+   * The first route comes from the route worker while the car holds the brake, unless `planNow`
+   * (the dev hooks): their callers (drive-deck, street-drive, bicycles) read "started" as "has a
+   * route" and take the route at once, which an answer before the reply cannot give. Re-plans on
+   * the way go through the worker either way (taxiWorld's planner).
+   */
+  const startAutopilot = (to?: Vector3, planNow = false) => {
     if (mode !== "car") return toast(i18n.t("toast.autopilotCarOnly"));
     const tw = taxiWorld();
     if (!tw) return toast(i18n.t("toast.roadsLoading"));
@@ -5173,14 +5184,39 @@ async function main(): Promise<void> {
     if (!target) return toast(i18n.t("toast.noDestination"));
     const driver = new AutoDriver();
     driver.place(vehicle.position(), vehicle.yaw());
-    if (!driver.plan(tw, target)) return toast(i18n.t("toast.noRoute"));
-    autopilot = { driver, cruising: !mission, input: { throttle: 0, brake: 0, steer: 0, handbrake: false } };
+    const announce = () => {
+      toast(i18n.t(mission ? "toast.autopilotToTarget" : "toast.autopilotCruise"), "#3cd17a");
+      log("autopilot_on", { cruising: !mission, routeM: Math.round(driver.route?.length ?? 0) });
+    };
+    if (planNow) {
+      if (!driver.plan({ ...tw, planner: undefined }, target)) return toast(i18n.t("toast.noRoute"));
+      autopilot = {
+        driver,
+        cruising: !mission,
+        input: { throttle: 0, brake: 0, steer: 0, handbrake: false },
+      };
+      $("#autopilot-chip").hidden = false;
+      announce();
+      return;
+    }
+    const ap = {
+      driver,
+      cruising: !mission,
+      input: { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true },
+    };
+    autopilot = ap;
     $("#autopilot-chip").hidden = false;
-    toast(i18n.t(mission ? "toast.autopilotToTarget" : "toast.autopilotCruise"), "#3cd17a");
-    log("autopilot_on", { cruising: !mission, routeM: Math.round(driver.route?.length ?? 0) });
+    void driver.planAsync(tw, target).then((planned) => {
+      const isCurrent = autopilot === ap && planned !== null;
+      if (!isCurrent) return;
+      const hasRoute = planned === true;
+      if (!hasRoute) return stopAutopilot(i18n.t("toast.noRoute"));
+      announce();
+    });
   };
   const stopAutopilot = (message: string) => {
     if (!autopilot) return;
+    autopilot.driver.cancelPlanning();
     autopilot = null;
     vehicle.lightOverride = null;
     $("#autopilot-chip").hidden = true;
@@ -5394,7 +5430,14 @@ async function main(): Promise<void> {
     if (!done) return;
     if (ap.cruising) {
       const next = cruiseTarget();
-      if (next && ap.driver.plan(tw, next)) return;
+      const hasNext = next !== null;
+      if (hasNext) {
+        void ap.driver.planAsync(tw, next).then((planned) => {
+          const failed = autopilot === ap && planned === false;
+          if (failed) stopAutopilot(i18n.t("toast.autopilotArrived"));
+        });
+        return;
+      }
     }
     stopAutopilot(i18n.t("toast.autopilotArrived"));
   };
@@ -5517,6 +5560,7 @@ async function main(): Promise<void> {
     roadGraph
       ? {
           graph: roadGraph,
+          planner: syncRoutes ? undefined : routePlanner,
           control,
           turnRules: roadApplied?.turnRules ?? [],
           clock: gameClockNow(),
@@ -6817,7 +6861,7 @@ async function main(): Promise<void> {
                   : null,
           autopilot: {
             start: (target) => {
-              startAutopilot(target);
+              startAutopilot(target, true);
               return autopilot !== null;
             },
             driver: () => autopilot?.driver ?? null,
@@ -6884,7 +6928,7 @@ async function main(): Promise<void> {
         advance,
         start: () => startButton.click(),
         // The autopilot cruising (or to `to`), as the A key does (scripts/qa/bicycles.ts).
-        startAutopilot: (to?: Vector3) => startAutopilot(to),
+        startAutopilot: (to?: Vector3) => startAutopilot(to, true),
         pedestrians,
         // What the street crowd's target is worked out from (updateCrowd; scripts/qa/crowd-hour.ts).
         getCrowd: () => ({

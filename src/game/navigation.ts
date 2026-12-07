@@ -229,7 +229,7 @@ export function planRoute(
   laneUse: readonly LaneUse[] = [],
   /**
    * Whether a goal the start cannot reach may give way to the nearest one it can (F2). False: null
-   * as before 7c1, for a caller that tries other starts first (AutoDriver.bestStart).
+   * as before 7c1, for a caller that tries other starts first (bestStart in drivingRoute.ts).
    */
   aimInReach = true,
 ): Route | null {
@@ -250,7 +250,7 @@ export function planRoute(
   // the other carriageway), and a goal made of it alone left no route although the next one was
   // in reach (芝公園 → 汐留, 45068172:1 at 175 m against 24402125:0 at 224 m). Why not the reachable
   // ones always: a start on the wrong one of two decks sharing a slab (45021972 on 45021976's at
-  // 浜崎橋) then got a route to its own far end, where before it failed and AutoDriver.bestStart
+  // 浜崎橋) then got a route to its own far end, where before it failed and bestStart in drivingRoute.ts
   // tried the deck beside it.
   // Not for a target on the road map (a road within REACHED_TARGET_M) whose reachable roads all
   // stop short of it: that route would not reach the target, and a driver waits at its end for a

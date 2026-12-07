@@ -94,7 +94,12 @@ export const CANDIDATES: Candidate[] = [
   {
     id: "routePlan",
     prs: "#12 #14",
-    match: fn(/^(plan|bestStart|routeFrom)$/, /autoDriver\.ts|navigation\.ts/),
+    // #14 moved bestStart/routeFrom to drivingRoute.ts and the page's share to planAsync and the
+    // planner (pump/finish, runInline on fallback): the old names and files alone would read 0.
+    match: fn(
+      /^(plan|planAsync|bestStart|startTowards|routeFrom|pump|finish|runInline)$/,
+      /autoDriver\.ts|navigation\.ts|drivingRoute(Data|Planner)?\.ts/,
+    ),
   },
   { id: "signalMatch", prs: "#13", match: fn(/^buildSignals$/, /trafficControl\.ts/) },
   { id: "buildingLoadModel", prs: "#16", match: fn(/^__qaLoadModel$/) },
