@@ -14,9 +14,9 @@ import {
 import { CUT_WALL, PARAPET_HEIGHT, PARAPET_WIDTH, TUNNEL_WALKWAY, ZEBRA } from "../expressway/assumptions";
 import { cutWallHeight, TUNNEL_INNER_HEIGHT_M } from "../expressway/below";
 import {
+  isSupportedMeta,
   PIER_STRIDE,
   STATION_STRIDE,
-  XW_READER_FEATURES,
   XW_VERSION,
   type XwChunk,
   type XwEntrance,
@@ -2403,15 +2403,8 @@ export function isBore(c: Pick<XwChunk, "structure">): boolean {
   return c.structure === "tunnel" || c.structure === "cut";
 }
 
-/**
- * Whether meta.json is of the format this code reads: its version (format.ts XW_VERSION) and only
- * features it reads (XW_READER_FEATURES).
- */
-export function isSupportedMeta(meta: Pick<XwMeta, "version" | "features">): boolean {
-  const known: readonly string[] = XW_READER_FEATURES;
-  const hasOnlyKnown = (meta.features ?? []).every((f) => known.includes(f));
-  return meta.version === XW_VERSION && hasOnlyKnown;
-}
+// In format.ts (pure: the 移動's spot list reads it without the decks' three.js and Rapier).
+export { isSupportedMeta };
 
 /** The fixed body of a chunk: its trimesh and pier cuboids, placed in the current frame. */
 export function createDeckBody(

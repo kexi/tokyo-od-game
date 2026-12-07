@@ -7,8 +7,13 @@ status: draft
 stale_after: 2027-05-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-11-11T10:00:00+09:00 }
 verified:
+  - { by: process:headless-chrome-cdp-warp-expressway-review-bfedf8c0, at: 2026-12-08T00:00:00Z }
+  - { by: process:headless-chrome-cdp-warp-expressway-port-bfedf8c0, at: 2026-12-07T15:29:00Z }
+  - { by: process:headless-chrome-cdp-warp-expressway-port-0ae2f3e9, at: 2026-12-07T14:45:00Z }
   - { by: process:vitest-dem-fill-regen-r2, at: 2026-12-07T00:36:00Z }
   - { by: process:vitest-dem-fill-regen-r1, at: 2026-12-06T18:40:00Z }
+  - { by: process:headless-chrome-cdp-warp-expressway, at: 2026-11-28T16:56:00Z }
+  - { by: process:vitest-warp-expressway, at: 2026-11-28T16:30:00Z }
   - { by: process:make-district-routes-r1-5b, at: 2026-11-28T13:30:00Z }
   - { by: process:step0-r1-5b, at: 2026-11-23T18:52:00Z }
   - { by: process:vitest-r1-5-pr133, at: 2026-11-24T04:00:00Z }
@@ -5227,6 +5232,46 @@ PR #135 の差分（main e361dd24 から分かれた 5 コミット）を、111 
 [^p277-a1]: 指示は scratchpad の p27/s7r/plan.md 8 節と a1-answer.md（設計 Fable、2026-11-14〜15）。計測は `.qa/a1/`（dividers.mts・sides.mts・cmp.py・before.txt・after.txt、ローカル、git 管理外）。main は同じ commit の一時 worktree と vite :5312、A1 は :5311。
 
 [^r1-1a]: 指示は scratchpad の p27/s7r/r1-1a-instructions.md・r1a-answer1.md・r1a-answer2.md（設計 Fable、2026-11-17）と、ユーザーの決定 U2・U10・U11。計測は `scripts/expresswayScopeProbe.ts`（計画を読むだけ）・`scripts/expresswayDistrictSizes.ts`・`scripts/expresswayOutsideGround.ts` と、`.cache/expressway-area/r1-*`・`.qa/expressway/r1-*`・`scope-probe-*`・`border-ramps-cut.json`（ローカル、git 管理外）。
+
+## 移動で床版へ（feat/warp-expressway、2026-11-28）
+
+移動（ワープ）の候補に都市高速の入口・出口・路線を足し、選ぶと本線の床版の左車線に車線の向きで止めて置く（`src/game/expresswayWarp.ts`、`?expressway` のときだけ）。
+
+### 候補の数と名前の出どころ（公開範囲 public/data/expressway、11 タイル、meta v6）
+
+- **7 件**: 入口 2（汐留入口・芝公園入口）、出口 2（汐留出口・芝公園出口）、路線 3（都心環状線・1号羽田線・11号台場線）。
+- 名前の出どころ: 入口はタイルの `entrances[].name` に「入口」を付けたもの、出口はランプのチャンクの `name`（OSM）、路線は本線のチャンクの `name`。どれも名称層 `routeName`（roadNames.ts）を通す。汐留入口はチャンク名と entrances の両方にあり 1 件にまとめた。
+- `name` が null の entrance が 1 件（run 4848755、11号線）あり、候補にしない（名前は作らない）。JCT・PA の名前はデータに **0 件**（`meta.ranges` の名前からも作らない）。
+- **置き場所**: ランプの鎖を seam と「ランプから分かれるランプ」で辿り、本線との合流（入口: end の junction）・分流（出口: start の junction）を見つける。入口は合流の `MERGE_TRAIL_M` 50 m 下流、出口は分流の `EXIT_LEAD_M` 200 m 上流の本線の測点に置く（出口へ車線を変えて出られるように）。実データでは 汐留入口 → 45021976@186.25 の下流（s 237.9）、芝公園入口 → 24402611@3413.9 の下流（s 3453.9）、芝公園出口 → 24402611@2702.44 の上流（s 2509.1）、汐留出口 → 24402611@4857.15 の上流（s 4660.2）。鎖が本線に届かないときだけ、本線側の端から 100 m（`OPEN_END_REACH_M`）以内のいちばん近い本線、それも無ければランプの真ん中。
+- **訂正（2026-11-29、PR #145 のレビュー）**: 最初の版はここに「汐留入口・芝公園出口・芝公園入口のランプは公開範囲の端で分合流の前に切れている（本線側の端が `open`）」と書き、端から最寄りの本線（11〜57 m）に置いていた。**誤り**: open の端は seam で次の run へ続いている（汐留入口 23705286 → 45068172、芝公園入口 861095931 → 207111988、芝公園出口 203873821 ← 4853799。継ぎ目の距離 0.00 m）。続く run に junction がある。その置き方では芝公園出口が分流の約 214 m 先になり、出口へ出られなかった。`anchorOf` が seam の続きを辿るように直し、置き場所をテストで固定した（`tests/expresswayWarp.test.ts`「where a ramp's spot is put」）。
+
+### 30 秒の待ちの根拠
+
+- 床版のワープは、町・地形・`isSettledAt` の待ち（12 s）に加えて、道路網にそのチャンクが入り当たり判定ができる（`isCarSurface`）まで待つ。上限は `WARP_DECK_WAIT_MS` = 30 s（`src/game/deckHold.ts deckWarpStep`）、過ぎたら街路へ置いて `warp_deck_missed`（warn）。
+- 負荷平均 60 のとき（他の担当の計測と並行）、床版の入った道路網が着いたのは選んでから 25〜40 s 後で、12 s では間に合わず街路へ逃げた。負荷 8〜17 のときは 9〜21 s で着地した（`warp_landed.durationMs`）。
+- 30 s を過ぎた道は、11号台場線の高架（路面 57 m）の地点で、道路網に無い xid を渡して確かめた。30.0 s で `warp_deck_missed`、`findOpenGround` と placeOnStreet で近くの地上の街路に着地し、その後 20 s 落ちも置き直しも無かった（`.qa/warp-expressway/run10.json`・`fallback.png`、git 管理外）。
+
+### 別件（記録のみ、このブランチでは直していない）
+
+- **ハンドブレーキが坂で車を止められない**: 11号台場線の坂に止めて置いた車は、`handbrake: true` を毎フレーム入れても後ろへ転がり、6 s で時速 4 km になった（後退の違反が付いた）。床版に止めて置いた車（移動、R・respawn の置き直し）は、駐車中と同じ kinematic にしてアクセルで放すことにした（`deckHold.ts`。停止の免除は移動の車を止めている間だけ、R・respawn は免除しない）。`controls.autoHold` も同じ入力なので、同じ坂では止まらない可能性がある。
+- **ワープ直後の 1 回目の道路網に床版が無い**: 移動の直後に組まれる道路網は `expressway_graph_joined` の chunks が 0 で、床版の入った道路網は 2 回目にしか来ない。床版のワープの待ちが長いのはこのため。
+
+確かめ（trust signal）: `tests/expresswayWarp.test.ts`（実データで候補・名称層・置き場所・床版の上に置けること、18 件）と `tests/deckHold.test.ts`（止めておく・免除・30 s の待ち、11 件）。ヘッドレス Chrome（開発サーバー 5401、計測マシンの鍵つき）で汐留入口と 11号台場線に着地し 15 s 止まって違反・stall 無し、アクセルで放されること、止めた車から街路へのワープ、`?expressway` 無しでボタンが出ないこと（2026-11-28）。直した後（2026-11-29）、芝公園出口に着地して一定速で走らせると 24402611:18 → :19 → 出口ランプ 4853799:0 に入り、汐留入口に着地して 45021976:3 → :7 と本線を進んだ（違反・stall・respawn 0）（`.qa/warp-expressway/`、git 管理外）。
+
+### main への載せ直し（2026-12-07、0ae2f3e9 → bfedf8c0）
+
+PR #145 の差分を main 0ae2f3e9 の上に載せ直した。衝突は 3 か所（`src/main.ts` の import 行、`format.ts` の橋脚のコメント、この文書の `verified`）で、どれも両方を残した。その後 main に #181（HUD の緯度経度と `?start=` の追従）が入ったので、bfedf8c0 の上に置き直した（衝突なし。`finishWarp` の最後の `positionLink.landedFromWarp()` は床版と街路のどちらの着地でも呼ばれる）。ヘッドレス Chrome（vite :6341、`?expressway`、既定の出発地の東京駅）で確かめた。負荷平均（1 分）はほかの担当の検査と重なって 130〜200 だった。
+
+- 7 件の候補（入口 2・出口 2・路線 3）は、どれも `warp_landed` が `kind: "expressway"` で、`warp_deck_missed` は 0 件だった。`durationMs` は 4.5〜29.0 s（芝公園出口 13.0 s、汐留入口 14.8 s、汐留出口 23.1 s、芝公園入口 29.0 s。芝公園入口は負荷平均 198 のときで、30 s の上限まで 1 s しか余らなかった）。着地した chunk は、芝公園出口と都心環状線が 24402611:18、汐留入口が 45021976:3、芝公園入口が 24402611:22、汐留出口が 24402611:28、1号羽田線が 4848762:23、11号台場線が 45019020:14。芝公園出口・汐留入口（10 s）と路線 3 件（5 s）は、止めている間ずっと車体が kinematic（`bodyType` 2）のままで、動いた距離は 0 m。その間に付いた違反と stall は 0 件だった（芝公園入口と汐留出口は、着地の後すぐ次の確かめに移った）。ワンタップのボタンは、最寄りの候補（そのときは 11号台場線）に着地した。
+- 一定速（50 km/h）で走らせると、芝公園出口からは 24402611:18 → 4853799:0〜:2 → 203873821:0 と出口ランプへ入った（落下なし、|dy| 最大 0.105 m）。PR の記録にあった :19 は、走った chunk の一覧に出なかった（対照の走りでも同じ）。データでは分流（24402611@2702.44）は :18 の終わりと :19 の始まりの境目にある。一覧は `locate` が答えた chunk なので、分合流で答える床版を変えた #135 が効いた可能性があるが、原因は確かめていない。汐留入口からは 45021976:3 → :12 と本線を 1,222 m 進んだ（落下なし、|dy| 最大 0.075 m、違反・stall 0）。
+- 芝公園出口から走らせたときは、ランプの下（芝公園四丁目）で合図なしの車線変更が 2 件、赤羽橋の交差点で安全運転義務違反が 1 件付いた。対照として、移動を使わずに `debug.expressway.place` で同じ点（24402611:18 の share 0.17）に置き、同じように走らせた。すると、ランプの下（芝公園四丁目）で合図なしの車線変更 1 件と安全運転義務違反 2 件が付いた。どれも放した後のことで、一定速の走らせ方（合図を出さない、信号を見ない）から来ており、移動とは関係しない。PR の記録が「違反 0」だったのは、ランプの下まで走らせなかったためと読む。
+- 止めている間に降りても、kinematic のままで動かなかった。乗り直すと dynamic（`bodyType` 0）に戻り、0.11 m 沈んだ。乗り直した車は止めていないので、3 s 立つと `expressway_car_stalled` が出た（`stepDeckHold` は降車で止めるのをやめる。PR の設計どおり）。アクセル（W）で放すと dynamic に戻って走り出した。
+- 止めている車から街路（東京駅）へ移動すると、`kind: "street"` で着地した。待っている間の車の高さ（ローカルの y）は −1.73〜0.70 m で、床版の高さから落ちていく動きは無かった。着地後の 5 s で動いたのは 0.004 m だった。
+- `?expressway` を付けないと、ボタンは hidden のままで、`warp_expressway_spots` は出ず、一覧に都市高速の種類は出なかった。
+- ここまでは 0ae2f3e9 の上で確かめた。bfedf8c0 の上では汐留入口だけを試し直した（負荷平均 20〜34）。`warp_landed` は `kind: "expressway"`・45021976:3・16.0 s で、5 s 止めている間は kinematic のまま 0 m だった。アドレスバーの `?start=` と HUD の `#latlon` は、着地した床版の点（35.65971, 139.75988）になった。違反・stall・respawn・error の行は 0 件。
+- レビューで bfedf8c0 の上の全件を確かめ直した（vite :6342、`?expressway&seed=20261110`、負荷平均 60〜390、時間はゲームの時計）。7 件の候補とワンタップはすべて `kind: "expressway"`、`warp_deck_missed` 0。`durationMs` は汐留入口 29.7 s、汐留出口 16.7 s、芝公園出口 27.4 s、芝公園入口 21.3 s、都心環状線 17.9 s、1号羽田線 8.0 s、11号台場線 3.0 s、ワンタップ 4.7 s。芝公園出口に着地して 25.0 s 止めても 0 m・kinematic・違反 0・stall 0・respawn 0。道路網に無い xid を渡すと 30.0 s で `warp_deck_missed` が出て `kind: "street"` で着地した。負荷平均 282 のときの汐留入口は 40.7 s かかったが床版に着地した（`deckHold` は当たり判定があれば経過時間に関係なく床版を選ぶ。30 s を過ぎて chunk が無いときだけ街路）。一定速 50 km/h では、0.5〜1 s ごとの `nearestOnSurface` は 24402611:18 → :19 → 4853799:0〜:2 と :19 を見ていたが、`debug.expressway.stop()` の要約の chunks には :19 が無かった（#135 が原因かは確かめていない）。
+
+確かめ（trust signal）: `tests/expresswayWarp.test.ts`・`tests/deckHold.test.ts`・`tests/log.test.ts`・`tests/roadNames.test.ts` は 53 件とも通った。ブラウザのセッションは `.qa/logs/2026-12-07/394ac827-…jsonl`（git 管理外）。`just show-errors` で、この PR に関わる warn は、乗り直した後の stall 1 件だけだった。`just trace-span warp-212` では、`warp_start` → `warp_landed`（`kind:"expressway"`）とつながっていた。
 
 [^r1-1b]: 指示は scratchpad の p27/s7r/r1-1b-instructions.md と r1-1b-review0.md（追記を含む、設計 Fable）。計測は `just check-expressway-ends`・`just check-expressway-end-walls`、`.cache/expressway-area/r1b-*`・`.qa/expressway/end-walls-*.json`・`ends-*.json`・`.qa/r1b/`（ローカル、git 管理外）。
 
