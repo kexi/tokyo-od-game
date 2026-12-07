@@ -255,6 +255,12 @@ export const LOG_EVENTS = {
   road_worker_failed: failedWith(),
   dem_worker_failed: failedWith(),
   water_worker_failed: failedWith(),
+  /**
+   * DEM5A's text edition of a z15 tile (x/y) could not be read (not GSI's 404): that tile's blanks
+   * all take the surveyed edge's heights carried in (no land read from the survey), and the next
+   * tile or water job to need it asks again.
+   */
+  dem_text_failed: failedWith({ key: z.string() }),
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
@@ -275,6 +281,28 @@ export const LOG_EVENTS = {
     computeMs: z.number(),
     durationMs: z.number(),
     bytes: count,
+  }),
+  /**
+   * A z15 DEM tile whose PNG had blanks, filled (src/world/demData.ts fillBlanks): `key` x/y, the
+   * pixels by where they took their heights from (`blank` in all, then `surveyed` text edition,
+   * `bank` the banks' heights where the text edition reads the water's surface, `near` the same
+   * where it is blank, `coarse` DEM10B, `zero` sea level), whether the text edition was read (false:
+   * every blank took the surveyed edge's heights carried in), and how long after the PNG the text
+   * edition and DEM10B arrived (the chunk waits for the later).
+   */
+  dem_blanks_filled: info({
+    key: z.string(),
+    pixels: z.strictObject({
+      blank: count,
+      surveyed: count,
+      bank: count,
+      near: count,
+      coarse: count,
+      zero: count,
+    }),
+    hasText: z.boolean(),
+    textMs: z.number().nonnegative(),
+    coarseMs: z.number().nonnegative(),
   }),
   road_network_prepared: info({
     backend: z.enum(["worker", "inline"]),

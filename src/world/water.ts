@@ -83,8 +83,17 @@ const DECK_SIDEWALK = 2.5;
 const DECK_DEPTH = 1.3;
 const RAILING = 1.0;
 const DECK_STEP = 2;
+/** How near a node (m) a span's end counts as at it: the ends sit on the profile's DECK_STEP grid. */
+const END_SLACK = DECK_STEP / 2;
 /** How far beyond the water's edge a bridge looks for the top of its embankment (m). */
 const BANK_REACH = 12;
+/**
+ * A bridge lands where the ground first comes within this of its embankment's top (m), not further
+ * on where the street keeps rising a few centimetres: a deck run on to a node over a gentle rise
+ * spreads its half-width over the streets meeting there, and the riverside street by SPAWN's 一石橋
+ * stepped 0.4 m down off it 20 m from the node.
+ */
+const BANK_TOL = 0.1;
 /** Reflections are drawn only for water this close (m), and at this fraction of the frame size. */
 const REFLECT_RANGE = 1500;
 const REFLECT_SCALE = 0.5;
@@ -127,6 +136,8 @@ type Span = {
   /** Deck height (local y) every DECK_STEP from s0. */
   heights: number[];
   half: number;
+  /** Whether its end at s0 / s1 stops at a node no other span reaches (markOpenEnds): past it is street. */
+  open: [boolean, boolean];
 };
 
 /**
@@ -354,6 +365,7 @@ export class WaterLayer implements GroundWater {
       for (const span of this.spansOf(graph, seg)) this.addSpan(span, graph, spans, grid);
       yield;
     }
+    markOpenEnds(spans);
     // Keep the old deck and its collider during the scan; replace both before physics runs again.
     this.graph = graph;
     this.clearDecks();
@@ -378,9 +390,8 @@ export class WaterLayer implements GroundWater {
     let best: number | null = null;
     for (const id of ids) {
       const span = this.spans[id];
-      const hit = nearestOnSegment(span.seg, p);
-      const isOnDeck = hit.dist <= span.half && hit.s >= span.s0 && hit.s <= span.s1;
-      if (!isOnDeck) continue;
+      const hit = deckHit(span, p);
+      if (!hit) continue;
       const h = new Vector3(p.x, profileAt(span, hit.s), p.z).applyMatrix4(this.deckToCurrent).y;
       if (best === null || h > best) best = h;
     }
@@ -458,9 +469,10 @@ export class WaterLayer implements GroundWater {
   private spanFor(graph: RoadGraph, seg: Segment, sa: number, sb: number): Span | null {
     // Each bank is the highest ground within BANK_REACH of the water along the street: the ground
     // right at the water's edge is pulled down by the channel (両国橋: 1.3 m at the east edge, 4.1 m
-    // a few metres on), and the deck should land on the embankment, not dip to the edge. A bridge is
-    // often several segments (split at tile edges and junctions), so the search walks on along the
-    // straightest street; every piece then takes its share of one profile.
+    // a few metres on), and the deck should land on the embankment, not dip to the edge, though not
+    // past a node once on land (bankFrom). A bridge is often several segments (split at tile edges
+    // and junctions), so the search walks on over the water along the straightest street; every
+    // piece then takes its share of one profile.
     const before = this.bankFrom(graph, seg, sa, -1);
     const after = this.bankFrom(graph, seg, sb, 1);
     const mid = graph.sample(seg, (sa + sb) / 2).pos;
@@ -487,13 +499,15 @@ export class WaterLayer implements GroundWater {
       s1: startS + (from + part.length - 1) * DECK_STEP,
       heights: part,
       half: seg.line.width / 2 + DECK_SIDEWALK,
+      open: [false, false],
     };
   }
 
   /**
    * Walk the street from `s` on `seg` away from the water (way −1 toward seg.from, +1 toward seg.to,
-   * on through nodes along the straightest street) to the first land, then on BANK_REACH: the
-   * highest ground there and how far along it is; null if the street never reaches land.
+   * on through nodes along the straightest street while on the water) to the first land, then on
+   * BANK_REACH but not past a node: the first ground within BANK_TOL of the highest there and how far
+   * along it is; null if the street never reaches land.
    */
   private bankFrom(
     graph: RoadGraph,
@@ -505,13 +519,29 @@ export class WaterLayer implements GroundWater {
     let at = s;
     let dir = way;
     let walked = 0;
-    let best: { dist: number; height: number } | null = null;
+    const land: Array<{ dist: number; height: number }> = [];
     let dryAt = -1;
     const pos = new Vector3();
     for (let hops = 0; walked < 1500 && hops < 16;) {
       let next = at + dir * DECK_STEP;
       const isPastEnd = next < 0 || next > cur.length;
       if (isPastEnd) {
+        // On land before the node, the node is the farthest bank. The deck is drawn only on the
+        // pieces over the water (spansOf), so a bank past the node left the deck's end standing
+        // over the street there by as much as the ground climbs on to it: up to 2.1 m by 築地川
+        // (p0, 1.8 m before the DEM's blanks were filled from the survey), 1.2 m at 両国, 0.5 m at
+        // 日本橋川 (knowledge/terrain-and-geoid.md「DEM の空白を測量で埋める」). Why not draw the
+        // deck on across the node to that bank: the streets meeting at the node would step up to
+        // it instead (駒形 in PR 2's review).
+        const toNode = dir > 0 ? cur.length - at : at;
+        graph.sample(cur, dir > 0 ? cur.length : 0, pos);
+        const isLandAtNode = !this.isWaterLocal(pos.x, pos.z);
+        if (isLandAtNode) {
+          const isWithinReach = dryAt < 0 || walked + toNode <= dryAt + BANK_REACH;
+          const h = isWithinReach ? this.groundLocal(pos.x, pos.z) : null;
+          if (h !== null) land.push({ dist: walked + toNode, height: h });
+          break;
+        }
         const node = dir > 0 ? cur.to : cur.from;
         const over = dir > 0 ? next - cur.length : -next;
         const arriving = leavingDir(cur, node).negate();
@@ -540,9 +570,12 @@ export class WaterLayer implements GroundWater {
       if (dryAt >= 0 && (isWet || walked > dryAt + BANK_REACH)) break;
       if (dryAt < 0) dryAt = walked;
       const h = this.groundLocal(pos.x, pos.z);
-      if (h !== null && (best === null || h > best.height)) best = { dist: walked, height: h };
+      if (h !== null) land.push({ dist: walked, height: h });
     }
-    return best;
+    const isAshore = land.length > 0;
+    if (!isAshore) return null;
+    const top = Math.max(...land.map((p) => p.height));
+    return land.find((p) => p.height >= top - BANK_TOL) ?? null;
   }
 
   private addSpan(span: Span, graph: RoadGraph, spans: Span[], grid: Map<number, number[]>): void {
@@ -633,9 +666,7 @@ export class WaterLayer implements GroundWater {
   private otherDeckAt(p: Vector3, except: number): boolean {
     for (const id of this.spanGrid.get(gridKey(p.x, p.z)) ?? []) {
       if (id === except) continue;
-      const span = this.spans[id];
-      const hit = nearestOnSegment(span.seg, p);
-      if (hit.dist <= span.half && hit.s >= span.s0 && hit.s <= span.s1) return true;
+      if (deckHit(this.spans[id], p)) return true;
     }
     return false;
   }
@@ -1336,19 +1367,57 @@ function leavingDir(seg: Segment, node: number): Vector3 {
   return b.clone().sub(a).setY(0).normalize();
 }
 
-function nearestOnSegment(seg: Segment, p: Vector3): { s: number; dist: number } {
-  let best = { s: 0, dist: Infinity };
+/**
+ * The nearest point of a segment to p: its s, the distance, and how far p lies past the segment's
+ * start (negative) or end (positive) along the end piece, 0 when it projects inside.
+ */
+function nearestOnSegment(seg: Segment, p: Vector3): { s: number; dist: number; past: number } {
+  let best = { s: 0, dist: Infinity, past: 0 };
+  const last = seg.pts.length - 1;
   for (let i = 1; i < seg.pts.length; i++) {
     const a = seg.pts[i - 1];
     const ex = seg.pts[i].x - a.x;
     const ez = seg.pts[i].z - a.z;
     const len = Math.hypot(ex, ez);
     if (len < 1e-6) continue;
-    const t = Math.min(len, Math.max(0, ((p.x - a.x) * ex + (p.z - a.z) * ez) / len));
+    const along = ((p.x - a.x) * ex + (p.z - a.z) * ez) / len;
+    const t = Math.min(len, Math.max(0, along));
     const dist = Math.hypot(a.x + (ex / len) * t - p.x, a.z + (ez / len) * t - p.z);
-    if (dist < best.dist) best = { s: seg.cum[i - 1] + t, dist };
+    if (dist >= best.dist) continue;
+    const isBeforeStart = i === 1 && along < 0;
+    const isAfterEnd = i === last && along > len;
+    best = { s: seg.cum[i - 1] + t, dist, past: isBeforeStart ? along : isAfterEnd ? along - len : 0 };
   }
   return best;
+}
+
+/**
+ * Where p is on a span's deck (deckAt, the rails' otherDeckAt), or null off it: within `half` of the
+ * centre line between s0 and s1, and not past an end that stops at a node no other span reaches.
+ * Why not the clamp alone as before: at a node end every point within `half` past the node counted
+ * as deck, a disc no slab is drawn on, and with the ends landed at nodes (bankFrom) the streets
+ * meeting there read a deck under or over their asphalt (1.1–1.3 m by 日本橋川 on a sloping shore).
+ * Why keep it where another span reaches the node: it fills the wedge outside an angled joint over
+ * the water, which neither piece's slab covers.
+ */
+function deckHit(span: Span, p: Vector3): { s: number } | null {
+  const hit = nearestOnSegment(span.seg, p);
+  const isOnDeck = hit.dist <= span.half && hit.s >= span.s0 && hit.s <= span.s1;
+  if (!isOnDeck) return null;
+  const isPastOpenEnd = (span.open[0] && hit.past < 0) || (span.open[1] && hit.past > 0);
+  return isPastOpenEnd ? null : hit;
+}
+
+/** Marks each span's ends that stop at a node (within END_SLACK) no other span reaches there. */
+function markOpenEnds(spans: Span[]): void {
+  const reaches = (o: Span, node: number) =>
+    (o.seg.from === node && o.s0 <= END_SLACK) || (o.seg.to === node && o.s1 >= o.seg.length - END_SLACK);
+  for (const span of spans) {
+    const isAtStart = span.s0 <= END_SLACK;
+    const isAtEnd = span.s1 >= span.seg.length - END_SLACK;
+    const isJoined = (node: number) => spans.some((o) => o !== span && reaches(o, node));
+    span.open = [isAtStart && !isJoined(span.seg.from), isAtEnd && !isJoined(span.seg.to)];
+  }
 }
 
 function profileAt(span: Span, s: number): number {

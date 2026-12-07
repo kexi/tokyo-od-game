@@ -6,6 +6,10 @@
 //    SPAWN and round p0: |surfaceAt − groundY| ≤ 0.005 m at every sample, none over 0.3 m. The value
 //    the DEM's bilinear height gave (main's groundY before PR 1, worked out in the page from
 //    dem.heightAt, which PR 1 leaves as it was) is reported beside it on the same samples.
+//    The centre line's grade (|Δ groundY| between neighbouring samples of a street) too, for PR 3 (the
+//    DEM's blanks filled from the survey): the length over 10/15/20/30 %, and every pair over 15 %;
+//    with --before, the length over 15 % must be shorter than the base run's, and the pairs steep now
+//    that were not (none of the base's within 1.5 m) are listed.
 // 2. spots: p0 (a real cut, 27 %), p1 and p2 (where DEM10B filled the DEM's blanks by the moat), each
 //    on a page of its own started there. Read where things really are, not from groundY:
 //    - poles within 50 m: lamps (the foot of each drawn instance), signal poles and sign and guide
@@ -23,9 +27,14 @@
 //      along the mesh's creases now (meshCreases.ts), so its triangles cannot be put back on the DEM
 //      in the page to stand for it;
 //    - at p0 (and p1, for the shot), a car put with placeCar (its `placed` mark) and left to stop:
-//      its drawn origin over the asphalt against its model's on level ground, ±0.10 m.
+//      its drawn origin over the asphalt against its model's on level ground, ±0.10 m;
+//    - at p1 and p2 (PR 3), the sections across the street through the point and through the paving
+//      nearest it within 50 m: the paving's top over the asphalt (mesh + STREET_LIFT_M) 0.05 ± 0.10 m
+//      wherever there is paving (n/a with none).
 //    Shots in the compositions of the report's floating/*.png (their anchors pinned): <shots>/
-//    p0-control-car, p0-control-pavement, p1-float-car, p1-float-pavement.
+//    p0-control-car, p0-control-pavement, p1-float-car, p1-float-pavement, p1-float-high and
+//    p2-sunk-high (the revetment by the moat; floating/probe.mts's `high`: 12 m back along the street
+//    and 9 m aside, 7 m over the mesh at the point).
 // 3. perf: groundY over every road-graph point of 東京駅 and then 吾妻橋 (as perf-ground-queries.mjs
 //    on perf/ground-height-queries-r2), against the DEM's path in the same page, alternating 24
 //    times: groundY's median ≤ 1.1 × the old one in both.
@@ -35,16 +44,21 @@
 //      there against the drawn ground 2 m further along the street, as the asphalt on and off the deck
 //      stands (both + STREET_LIFT_M). Ends where the next 2 m is another span's deck (a bridge split
 //      into segments) or water are counted apart; an end at a node, whose own deck answers deckAt 2 m
-//      on, is measured. With --before (a base run's result.json): the largest |step| over both regions
-//      is no larger than the base's, and the keys of the ends that entered or left the count;
+//      on, is measured. Where a street's centre line passes on or off a deck (every 0.5 m, its nodes
+//      included), groundY off it − the deck on it. With --before (a base run's result.json), per
+//      region: the largest |step| at an end no larger than the base's, no more crossings over 0.3 m
+//      than the base's and the largest no larger, and the keys of the ends that entered or left the
+//      count;
 //    - the expressway decks' terrainAt (expresswayDeck.ts, what an embankment's walls meet) at their
 //      slab edges and a cut's wall reach: against base's formula worked out in the page (meshOf over
 //      dem.heightAt, copied below), within 0.002 m, samples with a tile not loaded apart; with
-//      --before, the same samples' values against the base's run, within 0.002 m. Reported beside:
+//      --before, the same samples' values against the base's run, within 0.002 m (with --ground-moves,
+//      for a change that moves the ground itself, only reported). Reported beside:
 //      how far a cut's wall top (the DEM, groundAt) is from the drawn ground's top over its reach.
-// 5. water: the levels at 駒形・両国・日本橋・御茶ノ水 (water.ts levelAt at the river nearest the point,
-//    and the drawn surface's nearest vertex), each on a page started there; with --before, equal to
-//    the base's. The bridge ends there are reported too (not part of the bar).
+// 5. water: the levels at 駒形・両国・日本橋・御茶ノ水 and the palace moat by p2 (water.ts levelAt at
+//    the water nearest the point, and the drawn surface's nearest vertex), each on a page started
+//    there; with --before, equal to the base's, and on each page the bridges' bar of 4 against the
+//    base's same page.
 // Every page: no uncaught_error, no log_schema_invalid. A class with nothing seen is "n/a", never a
 // pass, and at p0 (where every class has always been seen) a failure. Lamps, the paving's meshes,
 // people, the traffic's cars, the bridge spans, the water's levels and the expressway's terrainAt are
@@ -54,7 +68,8 @@
 //
 // Run: pnpm exec tsx scripts/qa/ground-consistency.ts [--phases scan,spots,perf,decks,water]
 //        [--spots p0-control,…] [--port 5901] [--base http://localhost:5900/tokyo-od-game/]
-//        [--out .qa/ground-consistency] [--shots DIR] [--before <base's result.json>] (just
+//        [--out .qa/ground-consistency] [--shots DIR] [--before <base's result.json>]
+//        [--ground-moves] (just
 //        check-ground; a dev server). Writes <out>/result.json; exit 1 on a failed check.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -73,9 +88,15 @@ const ROOT = join(import.meta.dirname, "..", "..");
 const out = flag("out") ?? join(ROOT, ".qa", "ground-consistency");
 const shots = flag("shots") ?? join(out, "shots");
 const port = flag("port") ? Number(flag("port")) : undefined;
+/**
+ * The change moves the ground itself (PR 3 fills the DEM's blanks differently): the expressway's
+ * terrainAt against the base run's is reported, not judged, as it moves with the ground by design.
+ */
+const groundMoves = process.argv.includes("--ground-moves");
 /** A base run's result.json (the decks' and the water's values before the change), or null. */
 const before = flag("before")
   ? (JSON.parse(readFileSync(flag("before")!, "utf8")) as {
+      scan?: Record<string, Scan>;
       decks?: Record<string, DecksRead>;
       water?: Record<string, WaterRead>;
     })
@@ -186,6 +207,18 @@ const CLEAN = `(() => {
   for (const m of [G.field?.beams, G.field?.gems]) if (m) m.visible = false; })()`;
 
 // ---------- 1. scan ----------
+/** A pair of neighbouring centre-line samples steeper than 15 %: its middle, grade and length. */
+type SteepPair = { lat: number; lon: number; grade: number; lenM: number };
+type Grade = {
+  /** Centre line between two samples both read (m). */
+  gradedM: number;
+  over10M: number;
+  over15M: number;
+  over20M: number;
+  over30M: number;
+  max: number;
+  steep: SteepPair[];
+};
 type Scan = {
   groundStreetM: number;
   samples: number;
@@ -194,7 +227,13 @@ type Scan = {
   before: { maxAbs: number; over03M: { floating: number; sunk: number } };
   worstAfter: unknown[];
   worstBefore: unknown[];
+  grade: Grade;
 };
+/** The centre line a list of steep pairs covers (m). */
+const lengthOf = (list: SteepPair[]) => Math.round(list.reduce((sum, p) => sum + p.lenM, 0));
+/** Metres between two latitude/longitude points a few metres apart (equirectangular). */
+const nearM = (a: SteepPair, b: SteepPair) =>
+  Math.hypot((a.lat - b.lat) * 111_000, (a.lon - b.lon) * 111_000 * Math.cos((a.lat * Math.PI) / 180));
 async function scan(region: string, at: string): Promise<void> {
   const b = await open(url({ start: at, time: "day", weather: "clear", seed: "20261110", expressway: "" }));
   try {
@@ -204,19 +243,31 @@ async function scan(region: string, at: string): Promise<void> {
       const STEP = 2; let total = 0, samples = 0; const skipped = { notGround: 0, deck: 0, cut: 0, noMesh: 0 };
       const after = { maxAbs: 0, overTolM: 0, over03M: 0 }; const before = { maxAbs: 0, over03M: { floating: 0, sunk: 0 } };
       const worstA = [], worstB = [];
+      // The centre line's grade between neighbouring samples of a street (groundY), a skipped
+      // sample breaking the run.
+      const grade = { gradedM: 0, over10M: 0, over15M: 0, over20M: 0, over30M: 0, max: 0, steep: [] };
       for (const seg of g.segments) {
         if (seg.line.xid !== undefined || seg.elev) continue;
         const onGround = rc.usesGroundSurface(seg.line);
+        let prev = null;
         for (let i = 0; i + 1 < seg.pts.length; i++) {
           const a = seg.pts[i], c = seg.pts[i + 1];
           const len = Math.hypot(c.x - a.x, c.z - a.z); const n = Math.max(1, Math.round(len / STEP)); const L = len / n;
           for (let k = 0; k < n; k++) {
             const t = (k + 0.5) / n; const x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t;
-            if (!onGround) { skipped.notGround += L; continue; }
-            if (G.water.deckAt(x, z) !== null) { skipped.deck += L; continue; }
-            if (cut && cut(x, z)) { skipped.cut += L; continue; }
+            if (!onGround) { skipped.notGround += L; prev = null; continue; }
+            if (G.water.deckAt(x, z) !== null) { skipped.deck += L; prev = null; continue; }
+            if (cut && cut(x, z)) { skipped.cut += L; prev = null; continue; }
             const m = mesh(x, z), y = ground(x, z), d = demGround(x, z);
-            if (m === null || y === null || d === null) { skipped.noMesh += L; continue; }
+            if (m === null || y === null || d === null) { skipped.noMesh += L; prev = null; continue; }
+            if (prev) {
+              const run = Math.hypot(x - prev.x, z - prev.z); const gr = run > 1e-6 ? Math.abs(y - prev.y) / run : 0;
+              grade.gradedM += run; if (gr > grade.max) grade.max = gr;
+              if (gr > 0.1) grade.over10M += run; if (gr > 0.15) grade.over15M += run;
+              if (gr > 0.2) grade.over20M += run; if (gr > 0.3) grade.over30M += run;
+              if (gr > 0.15) grade.steep.push({ ...geo((x + prev.x) / 2, (z + prev.z) / 2), grade: r3(gr), lenM: r3(run) });
+            }
+            prev = { x, z, y };
             total += L; samples++;
             const da = y - m, db = d - m;
             if (Math.abs(da) > after.maxAbs) after.maxAbs = Math.abs(da);
@@ -234,9 +285,12 @@ async function scan(region: string, at: string): Promise<void> {
       const R = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
       return { groundStreetM: Math.round(total), samples, skippedM: R(skipped),
         after: { maxAbs: +after.maxAbs.toFixed(4), overTolM: Math.round(after.overTolM), over03M: Math.round(after.over03M) },
-        before: { maxAbs: +before.maxAbs.toFixed(3), over03M: R(before.over03M) }, worstAfter: top(worstA), worstBefore: top(worstB) };
+        before: { maxAbs: +before.maxAbs.toFixed(3), over03M: R(before.over03M) }, worstAfter: top(worstA), worstBefore: top(worstB),
+        grade: { ...grade, gradedM: Math.round(grade.gradedM), over10M: Math.round(grade.over10M), over15M: Math.round(grade.over15M),
+          over20M: Math.round(grade.over20M), over30M: Math.round(grade.over30M), max: r3(grade.max) } };
     })()`);
     (result.scan as Record<string, unknown>)[region] = r;
+    checkGrade(region, r.grade);
     check(`scan ${region}: street samples seen`, r.samples > 1000, {
       samples: r.samples,
       groundStreetM: r.groundStreetM,
@@ -254,6 +308,41 @@ async function scan(region: string, at: string): Promise<void> {
   } finally {
     await b.close();
   }
+}
+
+/**
+ * PR 3's bar on a region's centre line: shorter over 15 % than the base run's (n/a without
+ * --before), with the pairs steep now that were not, as the fill can tilt a shore cell while the
+ * total shrinks.
+ */
+function checkGrade(region: string, now: Grade): void {
+  const was = before?.scan?.[region]?.grade;
+  const isComparable = was !== undefined;
+  const fresh = isComparable ? now.steep.filter((p) => !was.steep.some((q) => nearM(p, q) <= 1.5)) : [];
+  const gone = isComparable ? was.steep.filter((q) => !now.steep.some((p) => nearM(p, q) <= 1.5)) : [];
+  check(
+    `scan ${region}: centre line over 15 % ${isComparable ? "shorter than the base run's" : "read"}`,
+    isComparable ? now.over15M < was.over15M : null,
+    {
+      gradedM: now.gradedM,
+      over: { "10": now.over10M, "15": now.over15M, "20": now.over20M, "30": now.over30M },
+      max: now.max,
+      before: was
+        ? {
+            over: { "10": was.over10M, "15": was.over15M, "20": was.over20M, "30": was.over30M },
+            max: was.max,
+          }
+        : null,
+      newlySteep: isComparable
+        ? {
+            pairs: fresh.length,
+            lengthM: lengthOf(fresh),
+            worst: fresh.toSorted((p, q) => q.grade - p.grade).slice(0, 8),
+          }
+        : null,
+      noLongerSteep: isComparable ? { pairs: gone.length, lengthM: lengthOf(gone) } : null,
+    },
+  );
 }
 
 // ---------- 2. spots ----------
@@ -319,8 +408,20 @@ type Spot = {
     /** The paving's top − (groundY + KERB) on the grid: positive is a person sunk into it. */
     person: Stats & { over010: number };
   };
-  section: unknown[] | null;
+  /** Across the street through the point every 1 m: the paving's top over the asphalt where paved. */
+  section: SectionRow[] | null;
+  /** The same through the paving nearest the point within 50 m, across the street nearest it. */
+  pavedSection: { at: { lat: number; lon: number; dist: number }; segId: number; rows: SectionRow[] } | null;
 };
+type SectionRow = {
+  k: number;
+  pav: boolean;
+  asphalt: number | null;
+  pavTop: number | null;
+  stepOverAsphalt: number | null;
+};
+/** The kerb as drawn (pavements.ts, roadSurface.ts): paving KERB over the mesh, asphalt STREET_LIFT_M. */
+const PAVING_OVER_ASPHALT = 0.05;
 async function spot(tag: string, at: string): Promise<void> {
   const b = await open(spotUrl(at));
   try {
@@ -492,16 +593,27 @@ async function spot(tag: string, at: string): Promise<void> {
         after: stats(list), kerb: stats(kerbTop),
         person: { ...stats(person), over010: person.filter((s) => Math.abs(s) > ${STANDING_TOL}).length } };
       // ----- a section across the street through the point: the paving's top over the asphalt -----
-      const section = hit ? Array.from({ length: 33 }, (_, i) => i - 16).map((k) => {
-        const n = { x: -hit.dir.z, z: hit.dir.x }; const x = P.x + n.x * k, z = P.z + n.z * k; const m = mesh(x, z); const onPav = pav(x, z);
+      const across = (O, street) => Array.from({ length: 33 }, (_, i) => i - 16).map((k) => {
+        const n = { x: -street.dir.z, z: street.dir.x }; const x = O.x + n.x * k, z = O.z + n.z * k; const m = mesh(x, z); const onPav = pav(x, z);
         const h = onPav ? ray(x, z) : null; const gy = ground(x, z);
         return { k, pav: onPav, asphalt: r3(m === null ? null : m + 0.1), pavTop: h && gy !== null ? r3(gy + 6 - h.timeOfImpact) : null,
           stepOverAsphalt: h && gy !== null && m !== null ? r3(gy + 6 - h.timeOfImpact - m - 0.1) : null };
-      }) : null;
+      });
+      const section = hit ? across(P, hit) : null;
+      // And through the paving nearest the point within 50 m (p1's street has none within 16 m of
+      // the point; its paving is the report's pinned one, 25 m off), across the street nearest it.
+      let paved = null;
+      for (let dx = -50; dx <= 50; dx++) for (let dz = -50; dz <= 50; dz++) {
+        const d = Math.hypot(dx, dz); const x = P.x + dx, z = P.z + dz;
+        const isCloser = d <= 50 && (paved === null || d < paved.d); if (!isCloser || !pav(x, z) || G.water.deckAt(x, z) !== null) continue;
+        paved = { x, z, d };
+      }
+      const pavedHit = paved ? g.nearest({ x: paved.x, y: 0, z: paved.z }, 30, (s) => !s.line.xid && !s.elev) : null;
+      const pavedSection = paved && pavedHit ? { at: { ...geo(paved.x, paved.z), dist: Math.round(paved.d) }, segId: pavedHit.seg.id, rows: across(paved, pavedHit) } : null;
       return { P: { x: r3(P.x), z: r3(P.z) },
         street: hit ? { segId: hit.seg.id, s: hit.s, dx: hit.dir.x, dz: hit.dir.z, width: hit.seg.line.width, kind: hit.seg.line.kind } : null,
         groundY: r3(ground(P.x, P.z)), surfaceAt: r3(mesh(P.x, P.z)), demGround: r3(demGround(P.x, P.z)),
-        poles, polesExcluded: excluded, vertices, rays, section };
+        poles, polesExcluded: excluded, vertices, rays, section, pavedSection };
     })()`);
     r.people = people;
     const record: Record<string, unknown> = { ...r };
@@ -564,6 +676,9 @@ async function spot(tag: string, at: string): Promise<void> {
       );
       checkPaving(tag, r);
     }
+    const isMoat = tag === "p1-float" || tag === "p2-sunk";
+    if (isMoat) checkSection(tag, r);
+    if (isMoat) await shotHigh(b, tag, r);
     await shotPavement(b, tag, r);
     const car = await placedCar(b, tag, r);
     record.car = car;
@@ -630,6 +745,45 @@ function checkPaving(tag: string, r: Spot): void {
       },
     },
   );
+}
+
+/**
+ * PR 3's bar at p1 and p2: across the street through the point and through the paving nearest it
+ * within 50 m, the paving's top over the asphalt is the drawn kerb's 0.05 m ±0.10 m wherever there is
+ * paving. p2 had no paving within 50 m in PR 1's runs: none is n/a, not a pass.
+ */
+function checkSection(tag: string, r: Spot): void {
+  const rows = [...(r.section ?? []), ...(r.pavedSection?.rows ?? [])];
+  const steps = rows
+    .filter((s) => s.pav && s.stepOverAsphalt !== null)
+    .map((s) => s.stepOverAsphalt as number);
+  const hasPaving = steps.length > 0;
+  check(
+    `${tag}: the paving's top over the asphalt across the street ${hasPaving ? "" : "(no paving within 50 m) "}${PAVING_OVER_ASPHALT} ±${STANDING_TOL} m`,
+    hasPaving ? steps.every((s) => Math.abs(s - PAVING_OVER_ASPHALT) <= STANDING_TOL) : null,
+    {
+      n: steps.length,
+      min: hasPaving ? Math.min(...steps) : null,
+      max: hasPaving ? Math.max(...steps) : null,
+      street: r.street,
+      paved: r.pavedSection ? { at: r.pavedSection.at, segId: r.pavedSection.segId } : null,
+    },
+  );
+}
+
+/**
+ * floating/probe.mts's `high` shot (the report's p2-sunk-high.png: the revetment by the moat): 12 m
+ * back along the nearest street and 9 m aside, 7 m over the mesh at the point, looking at it.
+ */
+async function shotHigh(b: Browser, tag: string, r: Spot): Promise<void> {
+  const st = r.street;
+  if (!st) return;
+  await b.evaluate(`(() => { ${HELP} const P = { x: ${r.P.x}, z: ${r.P.z} }; const d = { x: ${st.dx}, z: ${st.dz} };
+    G.setDebugCamera((cam) => { const n = { x: -d.z, z: d.x }; const y0 = mesh(P.x, P.z);
+      cam.position.set(P.x - d.x * 12 + n.x * 9, y0 + 7, P.z - d.z * 12 + n.z * 9); cam.lookAt(P.x, y0, P.z); cam.fov = 60;
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }); })()`);
+  await b.sleep(2500);
+  await b.screenshot(join(shots, `${tag}-high.png`));
 }
 
 /** The report's pavement shot: from 8 m off the pinned point towards the street's point, 2.2 m up. */
@@ -806,7 +960,10 @@ type Bridges = {
   /** joint: another span's deck 2 m on; mirror: the page's copy of deckAt's test disagreed with it. */
   skipped: { joint: number; wet: number; noGround: number; mirror?: number };
   maxAbsStep: number | null;
-  /** PR 1's measure (reported, not the bar): street centre lines on and off a deck, groundY off − deck on. */
+  /**
+   * PR 1's measure: street centre lines on and off a deck (their nodes included), groundY off − deck
+   * on, |step| for max and p50; with --before, part of the bar per page (checkBridgesAgainstBase).
+   */
   pr1: {
     n: number;
     p50: number | null;
@@ -816,6 +973,8 @@ type Bridges = {
   };
 };
 type DecksRead = Bridges & {
+  /** With --ground-moves: the expressway's terrainAt against the base run's, measured only. */
+  xwVsBefore?: { common: number; maxAbs: number; maxLoose: number; nullFlips: number };
   xw: null | {
     chunks: number;
     samples: number;
@@ -839,19 +998,23 @@ const BRIDGES = `(() => {
   const W = G.water; const wg = W.graph; const toCur = W.deckToCurrent;
   const ends = []; const skipped = { joint: 0, wet: 0, noGround: 0, mirror: 0 };
   const ll = (v) => { const p = v.clone().applyMatrix4(toCur); const q = geo(p.x, p.z); return q.lat.toFixed(5) + ',' + q.lon.toFixed(5); };
-  // water.ts deckAt's test (nearestOnSegment, dist ≤ half, s in [s0, s1]) for one span, in the decks'
-  // frame. Why not deckAt: it answers a height, not whose; at a node a span's own end answers for the
-  // point 2 m past it (nearestOnSegment clamps to the node, 2 m ≤ half), and such an end is no joint.
+  // water.ts deckAt's test (deckHit: nearestOnSegment, dist ≤ half, s in [s0, s1], not past an end
+  // the span marks open) for one span, in the decks' frame. Why not deckAt: it answers a height, not
+  // whose; at a node a span's own end answers for the point 2 m past it where another span reaches
+  // the node (nearestOnSegment clamps to the node, 2 m ≤ half), and such an end is no joint. A build
+  // without span.open (before PR 3) clamps at every node, as its deckAt did.
   const covers = (span, p) => {
-    const pts = span.seg.pts; let best = { s: 0, dist: Infinity };
+    const pts = span.seg.pts; const last = pts.length - 1; let best = { s: 0, dist: Infinity, past: 0 };
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1]; const ex = pts[i].x - a.x, ez = pts[i].z - a.z; const len = Math.hypot(ex, ez);
       if (len < 1e-6) continue;
-      const t = Math.min(len, Math.max(0, ((p.x - a.x) * ex + (p.z - a.z) * ez) / len));
+      const along = ((p.x - a.x) * ex + (p.z - a.z) * ez) / len; const t = Math.min(len, Math.max(0, along));
       const dist = Math.hypot(a.x + (ex / len) * t - p.x, a.z + (ez / len) * t - p.z);
-      if (dist < best.dist) best = { s: span.seg.cum[i - 1] + t, dist };
+      if (dist < best.dist) best = { s: span.seg.cum[i - 1] + t, dist, past: i === 1 && along < 0 ? along : i === last && along > len ? along - len : 0 };
     }
-    return best.dist <= span.half && best.s >= span.s0 && best.s <= span.s1;
+    const open = span.open ?? [false, false];
+    const isPastOpenEnd = (open[0] && best.past < 0) || (open[1] && best.past > 0);
+    return best.dist <= span.half && best.s >= span.s0 && best.s <= span.s1 && !isPastOpenEnd;
   };
   if (wg) for (const span of W.spans) {
     const seg = span.seg; const name = ll(seg.pts[0]) + '>' + ll(seg.pts[seg.pts.length - 1]);
@@ -882,20 +1045,26 @@ const BRIDGES = `(() => {
   ends.sort((a, c) => Math.abs(c.step) - Math.abs(a.step));
   const maxAbsStep = ends.length === 0 ? null : Math.abs(ends[0].step);
   // PR 1's measure (knowledge/terrain-and-geoid.md, review-1306z probe4): every street centre line
-  // every 0.5 m, where it passes on or off a deck, groundY off it − the deck on it.
+  // every 0.5 m, where it passes on or off a deck, groundY off it − the deck on it. Each segment's two
+  // nodes are samples too: a deck that ends at a node (deckHit, PR 3) is left between the node and the
+  // next segment's first sample, which a segment's own samples alone never see.
   const crossings = [];
   for (const seg of G.getRoadGraph().segments) {
     if (seg.line.xid !== undefined || seg.elev) continue;
-    let prev = null;
+    const at = (x, z) => ({ x, z, deck: W.deckAt(x, z) });
+    const first = seg.pts[0], last = seg.pts[seg.pts.length - 1];
+    const samples = [at(first.x, first.z)];
     for (let i = 0; i + 1 < seg.pts.length; i++) {
       const a = seg.pts[i], c = seg.pts[i + 1]; const n = Math.max(1, Math.round(Math.hypot(c.x - a.x, c.z - a.z) / 0.5));
-      for (let k = 0; k < n; k++) {
-        const t = (k + 0.5) / n; const x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t; const cur = { x, z, deck: W.deckAt(x, z) };
-        const isEdge = prev !== null && (prev.deck === null) !== (cur.deck === null);
-        if (isEdge) { const on = cur.deck === null ? prev : cur, off = cur.deck === null ? cur : prev; const gy = ground(off.x, off.z);
-          if (gy !== null && mesh(off.x, off.z) !== null) crossings.push({ ...geo(off.x, off.z), step: r3(gy - on.deck) }); }
-        prev = cur;
-      }
+      for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; samples.push(at(a.x + (c.x - a.x) * t, a.z + (c.z - a.z) * t)); }
+    }
+    samples.push(at(last.x, last.z));
+    for (let k = 1; k < samples.length; k++) {
+      const prev = samples[k - 1], cur = samples[k];
+      const isEdge = (prev.deck === null) !== (cur.deck === null);
+      if (!isEdge) continue;
+      const on = cur.deck === null ? prev : cur, off = cur.deck === null ? cur : prev; const gy = ground(off.x, off.z);
+      if (gy !== null && mesh(off.x, off.z) !== null) crossings.push({ ...geo(off.x, off.z), step: r3(gy - on.deck) });
     }
   }
   const abs = crossings.map((e) => Math.abs(e.step)).sort((p, q) => p - q);
@@ -984,6 +1153,14 @@ async function decks(region: string, at: string): Promise<void> {
       pr1: { n: r.pr1.n, p50: r.pr1.p50, max: r.pr1.max, over03: r.pr1.over03 },
       moved: endsMoved(r, before?.decks?.[region]),
     });
+    if (before) checkBridgesAgainstBase(`decks ${region}`, r, before.decks?.[region]);
+    // An end the copy of deckAt's test (covers) and deckAt disagree on is left out of the bar: none
+    // may be, or a change to deckAt would drop ends from the count without a word.
+    check(`decks ${region}: deckAt and its copy agree at every end`, r.skipped.mirror === 0, {
+      mirror: r.skipped.mirror,
+      ends: r.ends.length,
+      endsBefore: before?.decks?.[region]?.ends.length ?? null,
+    });
     const isXwHere = xw !== null && xw.samples > 0;
     if (isXwHere)
       check(
@@ -1019,16 +1196,20 @@ async function decks(region: string, at: string): Promise<void> {
         if (isLoose || prior[1]) maxLoose = Math.max(maxLoose, d);
         else maxAbs = Math.max(maxAbs, d);
       }
-      check(
-        `decks ${region}: expressway terrainAt within ${XW_TOL} m of the base run's`,
-        common > 0 ? maxAbs <= XW_TOL : null,
-        {
-          common,
-          maxAbs: +maxAbs.toFixed(5),
-          maxLoose: +maxLoose.toFixed(5),
-          nullFlips,
-        },
-      );
+      const vsBase = { common, maxAbs: +maxAbs.toFixed(5), maxLoose: +maxLoose.toFixed(5), nullFlips };
+      // A change that moves the ground itself moves terrainAt with it: measured, not judged.
+      if (groundMoves) {
+        r.xwVsBefore = vsBase;
+        process.stdout.write(
+          `measure decks ${region}: expressway terrainAt − the base run's ${JSON.stringify(vsBase)}\n`,
+        );
+      } else {
+        check(
+          `decks ${region}: expressway terrainAt within ${XW_TOL} m of the base run's`,
+          common > 0 ? maxAbs <= XW_TOL : null,
+          vsBase,
+        );
+      }
     }
     await checkLogs(`decks ${region}`, b);
   } finally {
@@ -1036,37 +1217,43 @@ async function decks(region: string, at: string): Promise<void> {
   }
 }
 
-/** Over both regions: the largest |step| at a bridge's end no larger than the base run's (design §7 PR 2). */
-function checkBridgeBar(): void {
-  const now = result.decks as Record<string, DecksRead>;
-  const regions = Object.keys(now);
-  const worst = (read: Record<string, DecksRead | undefined>) =>
-    regions.reduce<number | null>((m, k) => {
-      const v = read[k]?.maxAbsStep ?? null;
-      if (v === null) return m;
-      return m === null ? v : Math.max(m, v);
-    }, null);
-  const after = worst(now);
-  const was = before?.decks ? worst(before.decks) : null;
-  const isComparable = after !== null && was !== null;
+/**
+ * A page's bridges against the base run's on the same page (design §7 PR 2, PR 3's review): the
+ * largest |step| at a bridge's end no larger, no more places where a street's centre line passes on
+ * or off a deck with a step over 0.3 m, and the largest such step no larger. n/a without that page in
+ * the base run.
+ * Why per page, not the largest over every page as before: one region's worst end hid another's
+ * getting worse (SPAWN's end 0.422 → 0.452 m and its crossing 0.294 → 0.86 m under p0's 1.837 m).
+ */
+function checkBridgesAgainstBase(name: string, now: Bridges, was: Bridges | null | undefined): void {
+  const isComparable = was !== undefined && was !== null;
+  const endAfter = now.maxAbsStep;
+  const endBefore = isComparable ? was.maxAbsStep : null;
+  const isEndComparable = endAfter !== null && endBefore !== null;
   check(
-    "decks: the largest step at a bridge's end no larger than the base run's",
-    isComparable ? after <= was + 0.0005 : null,
+    `${name}: the largest step at a bridge's end no larger than the base run's`,
+    isEndComparable ? endAfter <= endBefore + 0.0005 : null,
     {
-      after,
-      before: was,
-      byRegion: Object.fromEntries(
-        regions.map((k) => [
-          k,
-          {
-            after: now[k].maxAbsStep,
-            before: before?.decks?.[k]?.maxAbsStep ?? null,
-            pr1After: now[k].pr1?.max ?? null,
-            pr1Before: before?.decks?.[k]?.pr1?.max ?? null,
-          },
-        ]),
-      ),
+      after: endAfter,
+      before: endBefore,
+      ends: now.ends.length,
+      endsBefore: isComparable ? was.ends.length : null,
     },
+  );
+  const crossings = {
+    after: { n: now.pr1.n, over03: now.pr1.over03, max: now.pr1.max, worst: now.pr1.worst },
+    before: isComparable ? { n: was.pr1.n, over03: was.pr1.over03, max: was.pr1.max } : null,
+  };
+  check(
+    `${name}: no more street crossings onto a deck over 0.3 m than the base run's`,
+    isComparable ? now.pr1.over03 <= was.pr1.over03 : null,
+    crossings,
+  );
+  const isMaxComparable = isComparable && now.pr1.max !== null && was.pr1.max !== null;
+  check(
+    `${name}: the largest step where a street crosses onto a deck no larger than the base run's`,
+    isMaxComparable ? (now.pr1.max ?? 0) <= (was.pr1.max ?? 0) + 0.0005 : null,
+    crossings,
   );
 }
 
@@ -1077,6 +1264,8 @@ const WATER_PLACES = [
   { tag: "ryogoku", at: "35.69395,139.78970" },
   { tag: "nihonbashi", at: "35.68405,139.77445" },
   { tag: "ochanomizu", at: "35.69985,139.76400" },
+  // The palace moat by p2, whose PNG blanks PR 3 fills from the survey (its surface 6.96–7.00 m).
+  { tag: "palace-moat", at: "35.687611,139.758867" },
 ];
 type WaterRead = {
   at: { lat: number; lon: number };
@@ -1138,6 +1327,7 @@ async function water(tag: string, at: string): Promise<void> {
         bridgeEndsMoved: r ? endsMoved(r.bridges, was?.bridges) : null,
       },
     );
+    if (before && r !== null) checkBridgesAgainstBase(`water ${tag}`, r.bridges, was?.bridges);
     await checkLogs(`water ${tag}`, b);
   } finally {
     await b.close();
@@ -1167,7 +1357,6 @@ try {
     save();
     await decks("p0", SPOTS[0].at);
     save();
-    checkBridgeBar();
   }
   if (phases.includes("water")) {
     for (const p of WATER_PLACES) {

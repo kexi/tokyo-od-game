@@ -299,11 +299,20 @@ function waterWithSpan() {
   };
   const internal = water as unknown as {
     graph: unknown;
-    spans: Array<{ seg: unknown; s0: number; s1: number; heights: number[]; half: number }>;
+    spans: Array<{
+      seg: unknown;
+      s0: number;
+      s1: number;
+      heights: number[];
+      half: number;
+      open: [boolean, boolean];
+    }>;
     deckToCurrent: Matrix4;
   };
   internal.graph = graph;
-  internal.spans = [{ seg, s0: 0, s1: 20, heights: Array.from({ length: 11 }, () => 3), half: 5 }];
+  internal.spans = [
+    { seg, s0: 0, s1: 20, heights: Array.from({ length: 11 }, () => 3), half: 5, open: [false, false] },
+  ];
   return { water, world, internal };
 }
 const countDeckPoints = (water: WaterLayer, test: (x: number, z: number) => boolean) =>
