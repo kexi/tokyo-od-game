@@ -1,4 +1,5 @@
 import { bindText, setI18nText, t, type MessageKey } from "../i18n";
+import { formatLatLon } from "./positionLink";
 import { savedStart, saveStart } from "./titlePrefs";
 
 /**
@@ -6,10 +7,28 @@ import { savedStart, saveStart } from "./titlePrefs";
  * (`?start=lat,lon`), or the browser's position (`?start=here`). The position itself is kept in
  * sessionStorage, not the URL, so a shared or bookmarked link never carries it.
  *
+ * While playing, positionLink.ts keeps `?start=` at the player's current place (so a reload starts
+ * there). It keeps the promise above: a session started at `here` writes nothing until a warp has
+ * taken the car away, and no session writes a place within 1 km (positionLink.ts HERE_RADIUS_M) of
+ * the browser's position this tab holds (sessionHere below, whatever the page's own ?start=) or of a
+ * home chosen within 1 km of it (warp.ts Home.nearHere, kept across sessions: 自宅 is set where the
+ * first drive starts, so a warp home on another day would land on the player's own street). A home
+ * saved before that mark existed takes it once a tab holding the position near it loads the game,
+ * or on any load while `here` is the start chosen last (titlePrefs.ts tod.start; PositionLink.savedHome).
+ * The one gap left: a player who chose it near their position with an older version, then chose
+ * another start in the picker and has not loaded the game in a tab holding the position since.
+ *
  * `label` is a function so the name follows a language switch: our own names are i18n keys, a
  * station keeps its name as the data has it (Japanese; place names are phase 2 of the i18n).
  */
-export type StartPoint = { lat: number; lon: number; yaw: number; label: () => string };
+export type StartPoint = {
+  lat: number;
+  lon: number;
+  yaw: number;
+  label: () => string;
+  /** Set when lat/lon are the browser's own position (?start=here): never to be put in a URL. */
+  here?: true;
+};
 export type Station = { name: string; ward: string; lat: number; lon: number };
 
 /**
@@ -34,31 +53,80 @@ function askedStart(): string {
   return new URLSearchParams(location.search).get("start") ?? savedStart() ?? "";
 }
 
+/**
+ * The browser's own position this tab was given for `?start=here` (sessionStorage, in the 23 wards),
+ * whatever the page's ?start= is now; else null. The tab keeps it across reloads, so a page reloaded
+ * at a written `?start=lat,lon` still knows which place never to write (positionLink.ts).
+ */
+export function sessionHere(): { lat: number; lon: number } | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(HERE_KEY) ?? "null") as {
+      lat: number;
+      lon: number;
+    } | null;
+    const isUsable = saved !== null && inBounds(saved.lat, saved.lon);
+    return isUsable ? { lat: saved.lat, lon: saved.lon } : null;
+  } catch {
+    // storage blocked or corrupt: no position known
+    return null;
+  }
+}
+
+/** Within 1e-5° on both axes: the tolerance by which a ?start= is taken as a listed station. */
+const isSamePoint = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
+  Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
+
 export function readStart(fallback: StartPoint, stations: Station[]): StartPoint {
   const raw = askedStart();
   if (!raw) return fallback;
   if (raw === "here") {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(HERE_KEY) ?? "null") as {
-        lat: number;
-        lon: number;
-      } | null;
-      if (saved && inBounds(saved.lat, saved.lon))
-        return { ...saved, yaw: fallback.yaw, label: () => t("start.here") };
-    } catch {
-      // storage blocked or corrupt: fall through to the default
-    }
-    return fallback;
+    const saved = sessionHere();
+    if (!saved) return fallback;
+    return { ...saved, yaw: fallback.yaw, label: () => t("start.here"), here: true };
   }
   const [lat, lon] = raw.split(",").map(Number);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !inBounds(lat, lon)) return fallback;
-  const isAt = (s: Station) => Math.abs(s.lat - lat) < 1e-5 && Math.abs(s.lon - lon) < 1e-5;
+  const isAt = (s: Station) => isSamePoint(s, { lat, lon });
   const landmark = START_LANDMARKS.find(isAt);
   if (landmark) return { lat, lon, yaw: fallback.yaw, label: () => t(landmark.key) };
   const station = stations.find(isAt);
   // Station names in the data already end in 駅.
   const label = station ? () => station.name : () => t("start.picked");
   return { lat, lon, yaw: fallback.yaw, label };
+}
+
+/**
+ * The picker's entry for the asked start `param`: the entry of that value, else the station or
+ * landmark readStart takes it for (within 1e-5°, so a written 5-decimal place that rounds onto a
+ * station selects that station, as the note under the picker names it); else null.
+ */
+export function listedStart(param: string, listed: readonly string[]): string | null {
+  if (listed.includes(param)) return param;
+  const [lat, lon] = param.split(",").map(Number);
+  const isPoint = Number.isFinite(lat) && Number.isFinite(lon);
+  if (!isPoint) return null;
+  return (
+    listed.find((value) => {
+      const [vLat, vLon] = value.split(",").map(Number);
+      const isListedPoint = Number.isFinite(vLat) && Number.isFinite(vLon);
+      return isListedPoint && isSamePoint({ lat: vLat, lon: vLon }, { lat, lon });
+    }) ?? null
+  );
+}
+
+/**
+ * The asked start `param` when it is a lat,lon that readStart took (`current` is there) and no
+ * entry of the picker stands for it (`listed`, listedStart); else null.
+ */
+export function unlistedStart(
+  param: string,
+  current: { lat: number; lon: number },
+  listed: readonly string[],
+): { lat: number; lon: number } | null {
+  if (listedStart(param, listed) !== null) return null;
+  const [lat, lon] = param.split(",").map(Number);
+  const isTaken = lat === current.lat && lon === current.lon;
+  return isTaken ? { lat, lon } : null;
 }
 
 /** Reload the page starting at `value` ("" = default, "here", or "lat,lon"). */
@@ -97,7 +165,20 @@ export function initStartPicker(
     select.append(group);
   }
   const param = askedStart();
-  select.value = [...select.options].some((o) => o.value === param) ? param : "";
+  // A place of the address bar's own (positionLink.ts keeps ?start= at the car, so every reload has
+  // one) gets an entry: selecting the default instead would show the wrong start, and choosing the
+  // default, already selected, would fire no change.
+  const listed = [...select.options].map((o) => o.value);
+  const unlisted = unlistedStart(param, current, listed);
+  if (unlisted) {
+    const o = document.createElement("option");
+    o.value = param;
+    bindText(o, () => t("start.pickedOption", { place: formatLatLon(unlisted.lat, unlisted.lon) }));
+    select.options[0].after(o);
+  }
+  // Put back when finding the browser's position fails (the param itself may name no entry).
+  const initial = unlisted ? param : (listedStart(param, listed) ?? "");
+  select.value = initial;
   bindText(note, () => t("start.current", { place: current.label() }));
 
   select.addEventListener("change", () => {
@@ -114,7 +195,7 @@ export function initStartPicker(
       ({ coords }) => {
         if (!inBounds(coords.latitude, coords.longitude)) {
           bindText(note, () => t("start.outside"));
-          select.value = param;
+          select.value = initial;
           return;
         }
         try {
@@ -128,7 +209,7 @@ export function initStartPicker(
       (error) => {
         const isDenied = error.code === error.PERMISSION_DENIED;
         bindText(note, () => t(isDenied ? "start.denied" : "start.failed"));
-        select.value = param;
+        select.value = initial;
       },
       { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
     );

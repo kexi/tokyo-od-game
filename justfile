@@ -72,6 +72,10 @@ check-toei-bus-match flags="":
 check-bicycles base="http://localhost:5173/tokyo-od-game/" flags="":
     pnpm exec tsx scripts/qa/bicycles.ts --base {{ base }} {{ flags }}
 
+# HUD の緯度経度の行とアドレスバーの ?start= が自車（歩いていれば歩く人）に付いていくこと（タイトル中は書かない・20 m と 1 秒ごと・他のパラメータはそのまま・再読み込みも履歴も増やさない・HUD は秒に 4 回まで・クリックとタップでコピーと拒否の通知・移動の直後・書かれた URL の読み込み直しと開始画面の一覧・デスクトップとスマホと狭い窓の配置・幅 722〜1200 px の窓と 667×375〜932×430 のスマホと 960×600〜1180×820 のタブレットで数字が何にも覆われないこと（日本語・英語・中国語。日本語と中国語の窓は 1024 px 以上でバスの行を残す）・?start=here は移動で 1 km より離れるまで書かない・その回に決まった自宅へは読み込み直した後も翌日も書かない・印の無い旧い自宅は位置を持つタブで印が付き、開始画面で最後に「現在地」を選んだ人なら位置の無い日にも印が付いて自宅へ移動で書かない）をヘッドレスで確かめ、.qa/realism-design/hud-latlon/ に画像と report.json を書く（開発サーバーが必要。port は Chrome の DevTools。失敗は終了コード 1）
+check-hud-latlon base="http://localhost:5173/tokyo-od-game/" port="9373":
+    QA_URL={{ base }} QA_CDP_PORT={{ port }} node scripts/qa/hud-latlon.mjs
+
 # 銀座四丁目で都営バスを走らせ、出現・前扉と標柱の差 1.0 m 以内の停車・uncaught_error 0・見えている間の 1 フレーム 3 m 以下の跳び・1 つの便の出現 3 回以下・道路グラフの作り直し後も shape の上・時刻プリセットで上限以下・ODPT を塞ぐと時刻表へ戻ることをヘッドレスで確かめ、.qa/transit-buses/result.json に書く（開発サーバーが必要。失敗は終了コード 1。flags は位置引数で、例 just check-transit-buses "--phases preset --seconds 60"）
 check-transit-buses base="http://localhost:5173/tokyo-od-game/" flags="":
     pnpm exec tsx scripts/qa/transit-buses.ts --base {{ base }} {{ flags }}

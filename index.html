@@ -118,7 +118,18 @@
 
     <div id="hud" hidden>
       <div id="hud-location" class="panel">
-        <div id="ward">—</div>
+        <div class="place-head">
+          <div id="ward">—</div>
+          <button
+            id="latlon"
+            type="button"
+            class="sub"
+            title="現在地の緯度・経度（WGS84）。クリック・タップでコピー"
+            data-i18n-title="hud.latlonTitle"
+          >
+            —
+          </button>
+        </div>
         <div id="town" class="sub">—</div>
         <div id="clock" class="sub">—</div>
         <div id="weather" class="sub">—</div>

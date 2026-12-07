@@ -40,7 +40,19 @@ export function searchPlaces(places: readonly Place[], query: string, limit = 20
 
 const HOME_KEY = "tod.home";
 
-export type Home = { lat: number; lon: number; label?: string };
+export type Home = {
+  lat: number;
+  lon: number;
+  label?: string;
+  /**
+   * true: chosen within positionLink.ts HERE_RADIUS_M of the browser's own position (?start=here),
+   * so probably the player's own street: the address bar is never given a place near it, in any
+   * session. false: judged by this version and not near it. Missing: saved before the mark existed
+   * (PositionLink.savedHome marks it). Why not true or missing only: a home judged far would look
+   * like an old one, and marking old homes of a player who chose 現在地 would mark it every time.
+   */
+  nearHere?: boolean;
+};
 
 export function loadHome(): Home | null {
   try {
