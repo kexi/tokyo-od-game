@@ -123,21 +123,21 @@ describe("rideHit: the ride on the autopilot's route (review of 7c1, A)", () => 
   });
 });
 
-describe("locate: the deck a car stands on, where another deck passes within SURFACE_GATE (R1-4a-1)", () => {
-  // A main line (60 km/h) and a ramp (40 km/h) along one plan line, the ramp `dz` over (or under) the
-  // main line: the car's body centre is CAR_RIDE_HEIGHT over the road it is on (as vehicle.position()).
-  const pair = (dz: number) => {
-    const main = deck(-100, 100, "45068170:0", 60, ["m0", "m1"]);
-    const ramp: RoadLine = { ...deck(-50, 50, "24402125:2", 40, ["r0", "r1"]), cls: "ramp" };
-    const graph = new RoadGraph([main, ramp], frame);
-    const [m, r] = ["45068170:0", "24402125:2"].map((x) => graph.segments.find((s) => s.line.xid === x)!);
-    m.elev = [0, 0];
-    r.elev = [dz, dz];
-    return { graph, m, r };
-  };
-  const carOn = (seg: Segment, east = 0) =>
-    frame.toLocal(35.68, 139.76 + east / 90_400, frame.origin.h).setY(seg.elev![0] + CAR_RIDE_HEIGHT);
+// A main line (60 km/h) and a ramp (40 km/h) along one plan line, the ramp `dz` over (or under) the
+// main line: the car's body centre is CAR_RIDE_HEIGHT over the road it is on (as vehicle.position()).
+const pair = (dz: number) => {
+  const main = deck(-100, 100, "45068170:0", 60, ["m0", "m1"]);
+  const ramp: RoadLine = { ...deck(-50, 50, "24402125:2", 40, ["r0", "r1"]), cls: "ramp" };
+  const graph = new RoadGraph([main, ramp], frame);
+  const [m, r] = ["45068170:0", "24402125:2"].map((x) => graph.segments.find((s) => s.line.xid === x)!);
+  m.elev = [0, 0];
+  r.elev = [dz, dz];
+  return { graph, m, r };
+};
+const carOn = (seg: Segment, east = 0) =>
+  frame.toLocal(35.68, 139.76 + east / 90_400, frame.origin.h).setY(seg.elev![0] + CAR_RIDE_HEIGHT);
 
+describe("locate: the deck a car stands on, where another deck passes within SURFACE_GATE (R1-4a-1)", () => {
   it("answers the ramp for a car on it 1.6 m over the main line, and the main line for a car under it", () => {
     const { graph, m, r } = pair(1.6);
     expect(graph.locate(carOn(r), 30)?.seg).toBe(r);

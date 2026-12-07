@@ -152,8 +152,8 @@ const isInsideHit = (h: RoadHit) => h.s > 0.01 && h.s < h.seg.length - 0.01;
  * The surface the ride is measured against at p: the first of `prefer`'s runs (a cruise's own
  * decks, in order) the car is inside, else the nearest deck under the car among `onRoute` (the
  * autopilot's route now, as navGuide.ts locateCar picks the car's deck), else the graph's locate;
- * then insideHit. Why the route before locate (review of 7c1): locate ranks a main line over a
- * ramp (deckRank), and where the ramp 24402125:2 passes 1.6 m over the main line 45068170:0 the
+ * then insideHit. Why the route before locate (review of 7c1): before R1-4a-1, locate ranked a main
+ * line over a ramp (deckRank), and where the ramp 24402125:2 passes 1.6 m over the main line 45068170:0 the
  * main line was within SURFACE_GATE of the car: a "|dy| 1.6 m" the car on the ramp never felt.
  */
 export function rideHit(
@@ -338,8 +338,8 @@ export function createExpresswayHooks(deps: ExpresswayDriveDeps) {
       if (last && !isJump) distance += Math.hypot(p.x - last.x, p.z - last.z);
       last = p.clone();
       // The route's own deck first (in `prefer`'s order), then whatever the car is on: at a diverge
-      // the game's locate answers the main line over the ramp (deckRank), and following that the
-      // car would never leave it.
+      // the game's locate (before R1-4a-1) answered the main line over the ramp (deckRank), and
+      // following that the car would never leave it.
       // A hit clamped to its segment's end is the run the car has just left (or not reached yet):
       // where one run seams into the next (a viaduct into a tunnel, P9) the other run's hit inside
       // its segment is the surface under the car. Measured against the clamped one, a 6 % grade made
