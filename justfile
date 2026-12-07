@@ -534,6 +534,10 @@ measure-signal-network:
 measure-facade-shadows:
     pnpm exec tsx scripts/qa/facade-shadow-parity.mjs
 
+# 影の材質を元の材質ごとに持つ前後で、固定の場面の全画素を両 backend で比べる（QA_LIVE=1 で、夜雨の通常プレイの getMaterialCacheKey とフレームを同じページで交互に 4 往復測る。QA_ORDER=1 で旧と新の描く順を変えた走り、QA_COUNT=1 で 10 分の走りの写しの数と場面の材質の数。QA_URL で配る木、QA_PORT で Chrome の DevTools の番号を替える。開発サーバーが必要）
+measure-shadow-cache:
+    pnpm exec tsx scripts/qa/shadow-parity.mjs
+
 # 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
 measure-terrain-mask:
     node scripts/qa/terrain-mask-parity.mjs

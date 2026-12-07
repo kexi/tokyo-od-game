@@ -32,9 +32,10 @@ export const PIPELINE_KINDS = ["facade", "farFacade", "terrain", "road", "instan
  * What a render pipeline was built for, from three's render object: the near town's façade (a mesh
  * under the near tiles' group), the far skyline's façade, a terrain chunk, a road surface mesh, any
  * other InstancedMesh (street furniture, lamps, trees: #23's road instances), or other; "shadow:" in
- * front when it was built for the shadow pass. How the shadow pass is told: three draws it with one
- * override material that has isShadowPassMaterial, so `ro.material` is that and the object's own
- * material is not what the pipeline is for; the object (`ro.object`) is still the mesh. Why by the
+ * front when it was built for the shadow pass. How the shadow pass is told: the shadow pass draws
+ * with a shadow material (three's override, or StableShadowNode's copy per source material) that has
+ * isShadowPassMaterial, so `ro.material` is that and the object's own material is not what the
+ * pipeline is for; the object (`ro.object`) is still the mesh. Why by the
  * object and not by the material: the game's materials carry no mark of their own, and the façade's
  * are made per mesh (facadeMaterial()), so a material cannot be looked up; the groups can.
  * Exported as a function for the tests; COUNT_PIPELINES puts its source in the page.
