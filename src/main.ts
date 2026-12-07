@@ -67,6 +67,15 @@ import {
 } from "./game/signalOmission";
 import { FrameWork } from "./game/frameWork";
 import { SerialWork } from "./game/serialWork";
+import {
+  Arrival,
+  COVERED_SLICE_MS,
+  HELD_TOAST_GAP_MS,
+  PACE_AFTER_LIFT_MS,
+  type ArrivalGates,
+  type ArrivalKind,
+} from "./game/arrival";
+import { ArrivalScreen } from "./game/arrivalScreen";
 import { ConversationController } from "./game/conversation";
 import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
@@ -451,7 +460,24 @@ function setLoading(text: () => string, progress: number): void {
   $("#loading-bar").style.width = `${Math.round(progress * 100)}%`;
 }
 
+/**
+ * The toasts said while the loading screen after a 移動 or スタート is up (src/game/arrival.ts), shown
+ * in order when it lifts. Why here and not at each caller: the start's own toasts, their timers and
+ * whatever else speaks during the load would each need the check.
+ */
+let heldToasts: Array<[string, string]> | null = null;
+
+/**
+ * The pedals of the car held under the loading screen (the main loop's steps): none, no steering, the
+ * handbrake on, as the roadside stop holds it (pursuitDirector.holdCar).
+ */
+const HELD_UNDER_SCREEN: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: true };
+
 function toast(text: string, color = "#ffe14d"): void {
+  if (heldToasts !== null) {
+    heldToasts.push([text, color]);
+    return;
+  }
   const el = document.createElement("div");
   el.className = "toast";
   el.style.borderLeftColor = color;
@@ -841,6 +867,28 @@ async function main(): Promise<void> {
   let roadLoadSerial = 0;
   /** The load whose tiles roadLines and roadRegs hold: a build takes it with them, for its decks. */
   let roadDataLoad = 0;
+  /**
+   * The last load refreshRoads started, and the last whose paving was laid (none of it, its fetch
+   * failed: laid too), for the kerbs a car is put on (hasKerbs). Why not roadLoadSerial: a 移動 bumps
+   * it without starting a load, and within 300 m of the streets no load follows.
+   */
+  let pavingWanted = 0;
+  let pavingLaid = -1;
+  /** When pavingWanted's tiles were asked for (performance.now() ms). */
+  let pavingWantedAt = 0;
+  /**
+   * How long a load's paving is waited for: by the car to be put on its street by its kerbs, and by the
+   * loading screen (arrivalGates). Wards without PLATEAU paving never send theirs.
+   */
+  const KERB_WAIT_MS = 10_000;
+  /** This load's paving laid (none, or its fetch failed: laid too), or waited for since it was asked for. */
+  const isPavingIn = () => pavingLaid === pavingWanted || performance.now() - pavingWantedAt > KERB_WAIT_MS;
+  /**
+   * A 移動 dropped a load in flight (its streets or its paving): the place's own is read on the next
+   * frame wherever it lies. Why not the 300 m from roadCenter alone: that centre is the dropped load's,
+   * and a 移動 within 300 m of it read no streets (the screen waited out its 20 s, the car its kerbs' 10 s).
+   */
+  let needsRoadReload = false;
   const roadBuilder = new RoadNetworkBuilder();
   const roadUpdates = new SerialWork();
   /** How far from the streets' load centre a new hole is taken to lie in the area laid (3 × 3 z16 tiles). */
@@ -861,6 +909,8 @@ async function main(): Promise<void> {
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
     await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
     pedestrians.pavementsChanged();
+    // Never back to an older load: a cut-out's relay lays the last paving again.
+    pavingLaid = Math.max(pavingLaid, paving.load);
     log("pavements_built", {
       wards: paving.wards,
       polygons: paving.polys.length,
@@ -1146,6 +1196,7 @@ async function main(): Promise<void> {
   const refreshRoads = (lat: number, lon: number) => {
     if (roadsLoading) return;
     roadsLoading = true;
+    needsRoadReload = false;
     const load = ++roadLoadSerial;
     roadRevision++;
     roadBuilder.invalidate();
@@ -1182,6 +1233,8 @@ async function main(): Promise<void> {
     // Paving held for the decks leaves the queue at once (queuePaving brings it back): waiting in
     // the queue, the install that lays the decks would wait behind it.
     const wards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
+    pavingWanted = load;
+    pavingWantedAt = performance.now();
     void pavementTiles
       .around(lat, lon, wards)
       .then((polys) =>
@@ -1196,7 +1249,27 @@ async function main(): Promise<void> {
           await layPaving(paving, arrival);
         }),
       )
-      .catch((error: unknown) => warn("pavements_failed", { step: "arrival", error: String(error) }));
+      .catch((error: unknown) => {
+        // A car waiting for these kerbs does not wait out its 10 s for paving that will not come.
+        if (load === pavingWanted) pavingLaid = load;
+        warn("pavements_failed", { step: "arrival", error: String(error) });
+      });
+  };
+  /**
+   * The start's road, regulation and paving tiles fetched while the title waits, into the caches
+   * refreshRoads reads from: play asks for them only on its first frame, and the loading screen after
+   * スタート would wait for the download (about 3 s). Why not build the streets on the title too: their
+   * install takes the main thread from the town's loading there, and the screen covers it anyway.
+   */
+  let isStartPrefetched = false;
+  const prefetchStartRoads = () => {
+    if (isStartPrefetched) return;
+    isStartPrefetched = true;
+    const wards =
+      areas?.wardsIn(spawn.lon - 0.012, spawn.lat - 0.01, spawn.lon + 0.012, spawn.lat + 0.01) ?? [];
+    void roadTiles.around(spawn.lat, spawn.lon);
+    void regulationTiles.around(spawn.lat, spawn.lon).catch(() => undefined);
+    void pavementTiles.around(spawn.lat, spawn.lon, wards);
   };
   const brain = new NpcBrain();
   const voice = new Voice(() => audio.context);
@@ -1391,12 +1464,55 @@ async function main(): Promise<void> {
     return true;
   };
   let needsStreetSpawn = false;
+  // ---------- 到着（移動・スタートの読み込み画面: src/game/arrival.ts） ----------
+  /** The loading screen in progress (fading out once `lifted`): the car waits under it. */
+  let arriving: Arrival | null = null;
+  const isCovered = () => arriving !== null && arriving.lifted === null;
+  const arrivalScreen = new ArrivalScreen(
+    $<HTMLDialogElement>("#arrival"),
+    $("#arrival-title"),
+    $("#arrival-stage"),
+    $("#arrival-percent"),
+    $("#arrival-bar"),
+  );
+  // A hidden tab runs no frame: the time it was away is not the arrival's (Arrival.skipHidden).
+  let hiddenAt: number | null = null;
+  document.addEventListener("visibilitychange", () => {
+    const now = performance.now();
+    if (document.hidden) {
+      hiddenAt = now;
+      return;
+    }
+    if (hiddenAt !== null) arriving?.skipHidden(hiddenAt, now);
+    hiddenAt = null;
+  });
+  /** Up after a 移動 (`label`: the place) or スタート; under one already up, the same screen goes there. */
+  const beginArrival = (kind: ArrivalKind, label: string) => {
+    const now = performance.now();
+    if (arriving) arriving.retarget(kind, label, now);
+    else arriving = new Arrival(kind, label, now, newSpan("arrival"));
+    // The road work takes long slices while nobody sees the frames (src/game/frameWork.ts), and the
+    // town round the car loads before the rest of it (src/world/nearbyLoad.ts nearbyFirstOrder).
+    FrameWork.coveredBudgetMs = COVERED_SLICE_MS;
+    buildings.nearbyFirst = true;
+    heldToasts ??= [];
+    arrivalScreen.open(kind, label);
+    log("arrival_shown", { kind, to: label }, arriving.span);
+  };
+  /** The toasts held under the screen, one after another: all at once, a start's 4 covered a phone's view. */
+  const releaseToasts = () => {
+    const held = heldToasts ?? [];
+    heldToasts = null;
+    held.forEach(([text, color], i) => setTimeout(() => toast(text, color), i * HELD_TOAST_GAP_MS));
+  };
   const viewFrustum = new Frustum();
   const viewMatrix = new Matrix4();
   const viewSphere = new Sphere(new Vector3(), 3);
-  // Within 400 m: buildings hide farther things, and fog and distance do the rest.
+  // Within 400 m: buildings hide farther things, and fog and distance do the rest. Under the loading
+  // screen nothing is seen: traffic, people and buses fill the view itself (still never within
+  // their own distance of the car).
   const isSeen = (p: Vector3) =>
-    p.distanceTo(camera.position) < 400 && viewFrustum.intersectsSphere(viewSphere.set(p, 3));
+    !isCovered() && p.distanceTo(camera.position) < 400 && viewFrustum.intersectsSphere(viewSphere.set(p, 3));
   traffic.isSeen = isSeen;
   pedestrians.isSeen = isSeen;
   // Who can really see the car: a ray from the eye through the fixed colliders (terrain, buildings,
@@ -1573,12 +1689,22 @@ async function main(): Promise<void> {
     span: Span;
     /** An expressway spot: the chunk to put the car on and the spot's point (frame-free). */
     deck?: { xid: string; lat: number; lon: number };
+    /** Whether the street was tried before the town under the loading screen (finishWarp): once. */
+    triedStreet: boolean;
   } | null = null;
   /** How long a warp waits for the town and the decks (ms); a spot's chunk: deckHold.ts deckWarpStep. */
   const WARP_WAIT_MS = 12000;
   const warpTo = (place: WarpPlace) => {
     if (enforcing()) return toast(i18n.t("toast.warpBusy"), "#ff6b6b");
     if (mode === "taxi") return toast(i18n.t("toast.warpInTaxi"));
+    // In play only: the title's frame (X opens 移動 there too) never steps the screen, which would stay
+    // up for good, reopening itself.
+    const isPlaying = state === "playing";
+    if (isPlaying) beginArrival("warp", place.name);
+    // A 移動 chosen while paused (P) goes on loading: the paused frame would hold the world, and the
+    // screen with it, for its 20 s.
+    paused = false;
+    $("#paused").hidden = true;
     if (replay) stopReplay();
     if (autopilot) stopAutopilot(i18n.t("toast.autopilotOffForWarp"));
     if (mode === "foot") {
@@ -1592,18 +1718,26 @@ async function main(): Promise<void> {
     frozen = true;
     vehicle.setFrozen(true);
     const deck = place.xid ? { xid: place.xid, lat: place.lat, lon: place.lon } : undefined;
-    warping = { label: place.name, since: performance.now(), yaw, span: newSpan("warp"), deck };
+    warping = {
+      label: place.name,
+      since: performance.now(),
+      yaw,
+      span: newSpan("warp"),
+      deck,
+      triedStreet: false,
+    };
     deckHold = null;
     const kind = deck ? "expressway" : "street";
     log("warp_start", { to: place.name, lat: place.lat, lon: place.lon, kind, xid: deck?.xid }, warping.span);
     // The local frame follows the car there, so the far town is near the origin again.
     // A tile request from the previous destination must not overwrite this warp's streets.
+    const isLoadDropped = roadsLoading || pavingLaid !== pavingWanted;
+    if (isLoadDropped) needsRoadReload = true;
     roadLoadSerial++;
     // Paving held for the load in flight is stale now: drop it.
     pavingOrder.begin(roadLoadSerial);
     roadsLoading = false;
     recenter(true);
-    toast(i18n.t("toast.warping", { place: place.name }), "#4dd2ff");
   };
   const finishWarp = (now: number) => {
     if (!warping) return;
@@ -1622,14 +1756,24 @@ async function main(): Promise<void> {
     // the nearby tiles can be the last 5 % (川口駅 landed with 1 of 5), and the value held between
     // two waves (0.998) passed it.
     const isTownReady = buildings.nearbyLoadProgress() >= 0.999 || isWaitOver;
-    if (!isGroundReady || !isTownReady) return;
+    if (!isGroundReady) return;
+    // Under the loading screen, once the place's streets and kerbs are in, the car goes straight onto
+    // its street, and the screen waits for the town round it there (src/game/arrival.ts). Why not the
+    // town round the place first, as without the screen: the street can lie 150 m off, and the town
+    // round it was then loaded a second time (5 of 15 warps, 1.3–3.0 s). Not for an expressway spot:
+    // its car goes onto its deck, whose chunk is waited for below.
+    const isStreetFirst =
+      !isTownReady && !warping.deck && !warping.triedStreet && isCovered() && areStreetsIn();
+    if (!isTownReady && !isStreetFirst) return;
     const landing = warping.deck ? deckLandingNow(warping.deck) : null;
     // A spot's chunk waits for the graph that has it and for its collider (isSettledAt says only
     // that the last refresh was here). Not forever: deckWarpStep gives up for a street.
     const step = warping.deck ? deckWarpStep(now - warping.since, landing !== null) : "street";
     const isDeckPending = step === "wait";
     if (isDeckPending) return;
-    buildings.buildCollidersNear(new Vector3());
+    // Once: a place with no street to be put on would otherwise try again every frame.
+    if (isStreetFirst) warping.triedStreet = true;
+    if (!isStreetFirst) buildings.buildCollidersNear(new Vector3());
     const durationMs = Math.round(now - warping.since);
     const pose = landing && roadGraph ? putOnDeck(roadGraph, landing.seg, landing.s) : null;
     if (pose) {
@@ -1643,6 +1787,7 @@ async function main(): Promise<void> {
         {
           to: warping.label,
           durationMs,
+          streetFirst: false,
           kind: "expressway",
           xid: landing!.seg.line.xid,
           lat: Number(g2.lat.toFixed(6)),
@@ -1653,14 +1798,21 @@ async function main(): Promise<void> {
         warping.span,
       );
     } else {
+      const held = vehicle.position().clone();
       vehicle.teleport(findOpenGround(0, 0), warping.yaw);
+      // No street to be put on: back to the place, to land in its town as without the screen.
+      if (isStreetFirst && !placeOnStreet()) return vehicle.teleport(held, warping.yaw);
       chase.snap();
-      needsStreetSpawn = true;
+      needsStreetSpawn = !isStreetFirst;
       streetSpawnSince = now;
       const isDeckMissed = warping.deck !== undefined;
       if (isDeckMissed)
         warn("warp_deck_missed", { to: warping.label, xid: warping.deck!.xid, durationMs }, warping.span);
-      log("warp_landed", { to: warping.label, durationMs, kind: "street" }, warping.span);
+      log(
+        "warp_landed",
+        { to: warping.label, durationMs, streetFirst: isStreetFirst, kind: "street" },
+        warping.span,
+      );
     }
     toast(i18n.t("toast.warped", { place: warping.label }), "#7dff9a");
     warping = null;
@@ -1720,6 +1872,86 @@ async function main(): Promise<void> {
       // Found by 高速 / 都市高速 / expressway too, whatever the language in force.
       aka: "高速道路 都市高速 expressway",
     }));
+  /**
+   * The place's streets are laid and their kerbs too (hasKerbs's), with nothing left in the road work:
+   * a car can be put on them now.
+   */
+  const areStreetsIn = () => {
+    const centre = frame.toGeodetic(new Vector3());
+    const isPlaceRead =
+      haversineMeters(centre.lat, centre.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300;
+    const isIdle = !roadsLoading && !needsRoadReload && recentering === null && roadUpdates.pending === 0;
+    return roadGraph !== null && isPlaceRead && isIdle && pavingLaid === pavingWanted;
+  };
+  /** What the loading screen waits for, read from the world's own state (src/game/arrival.ts). */
+  const arrivalGates = (): ArrivalGates => {
+    const car = frame.toGeodetic(vehicle.position());
+    const target = traffic.targetCount();
+    return {
+      landed: warping === null,
+      // As refreshRoads is called (300 m from the streets' centre): the roads of where the car is.
+      roadData: haversineMeters(car.lat, car.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300,
+      town: buildings.nearbyLoadProgress(),
+      // This load's paving, as long as the car's kerbs wait for it. Why not every paving download in
+      // flight: one a 移動 had dropped held the screen to its 20 s, and so did a start's own that took
+      // 17.7 s after the car was put down without it (review r2). Laid later, it goes up in play's
+      // slices, as it did before the screen.
+      roadsIdle:
+        !roadsLoading &&
+        !needsRoadReload &&
+        recentering === null &&
+        roadUpdates.pending === 0 &&
+        isPavingIn(),
+      onStreet: warping === null && !needsStreetSpawn,
+      trafficShare: target > 0 ? traffic.counts().generic / target : 1,
+    };
+  };
+  /** The loading screen's frame: its line and bar, and its lifting (before the paused frame returns). */
+  const stepArrival = (wall: number) => {
+    const a = arriving;
+    const isUp = a !== null && a.lifted === null;
+    if (!isUp) return;
+    const gates = arrivalGates();
+    const wasFinishing = a.isFinishing;
+    const view = a.step(wall, gates);
+    arrivalScreen.show(view);
+    // The walls round the street the car stands on, all at once while nobody sees the frame: the car
+    // can land there before its town (finishWarp), and the per-tick colliders would follow it later.
+    const isFinishBeginning = a.isFinishing && !wasFinishing;
+    if (isFinishBeginning) buildings.buildCollidersNear(vehicle.position());
+    // Play's own slices from the finish on: it judges the frames as they will be seen. A gate lost in
+    // it (a load the car's placing started) brings the long slices back.
+    const isCoveredWork = !a.isFinishing && view.lift === null;
+    FrameWork.coveredBudgetMs = isCoveredWork ? COVERED_SLICE_MS : null;
+    // The town round the car before the rest of it (src/world/nearbyLoad.ts nearbyFirstOrder).
+    buildings.nearbyFirst = isCoveredWork;
+    // One tile parsed at a time from the finish until a moment after the lift (Buildings.paceUntil).
+    buildings.paceUntil = isCoveredWork ? 0 : wall + PACE_AFTER_LIFT_MS;
+    if (view.lift === null) return;
+    const durationMs = Math.round(a.clockMs);
+    const isTimedOut = view.lift === "timeout";
+    if (isTimedOut)
+      warn("arrival_timeout", { kind: a.kind, to: a.label, durationMs, missing: a.missing(gates) }, a.span);
+    // Lifted on its 20 s without a finish: its walls were never built at once, and the per-tick
+    // colliders would only follow the car.
+    const isLiftedUnfinished = isTimedOut && !a.isFinishing;
+    if (isLiftedUnfinished) buildings.buildCollidersNear(vehicle.position());
+    // Lifted on its 20 s with the car still held (not landed, or not yet on its street): say why it waits.
+    const isCarHeld = isTimedOut && !(gates.landed && gates.onStreet);
+    if (isCarHeld) heldToasts?.unshift([i18n.t("toast.arrivalStillLoading"), "#ffb347"]);
+    log(
+      "arrival_lifted",
+      { kind: a.kind, to: a.label, durationMs, reason: view.lift, gatesMs: { ...a.gatesMs } },
+      a.span,
+    );
+    arrivalScreen.lift(() => {
+      // Another 移動 under the fade took the screen back up: it is still arriving.
+      const isStillLifted = arriving === a && a.lifted !== null;
+      if (!isStillLifted) return;
+      arriving = null;
+      releaseToasts();
+    }, view.lift !== "timeout");
+  };
   /** Everything with a name and a place: landmarks, police, the licence centres, spots, wards. */
   const warpPlaces = (): WarpPlace[] => {
     const label = new Map(categories.map((c) => [c.id, categoryLabel(c.id, c.label)]));
@@ -2947,6 +3179,10 @@ async function main(): Promise<void> {
     setTime(time);
     // おまかせ: it starts fair or wet and turns now and then.
     setWeather(askedWeather ?? "auto");
+    // The streets are read only from the first frame of play: the screen covers them until the car
+    // stands on its street (src/game/arrival.ts). Up from the same paint as the title goes (none comes
+    // within this handler), and timed with drive_started.
+    beginArrival("start", spawn.label());
     log("drive_started", {
       time,
       weather: env.weather,
@@ -3101,6 +3337,8 @@ async function main(): Promise<void> {
       camera.position.applyAxisAngle(new Vector3(0, 1, 0), dt * 0.05);
       camera.lookAt(0, 30, 0);
       const groundReady = terrain.hasColliderAt(spawn.lat, spawn.lon);
+      // After the ground's own first loads: the tiles' decoding takes the main thread a moment.
+      if (groundReady) prefetchStartRoads();
       // 1 only once no tile within 300 m of the start has been queued, downloading or parsing for a
       // moment (Buildings, src/world/nearbyLoad.ts): the library's own value read 1 while bodies were
       // still downloading, and play began before the town. Why not all of the town (up to 4 km): the
@@ -3129,6 +3367,7 @@ async function main(): Promise<void> {
       drawPlain();
       return;
     }
+    stepArrival(wall);
 
     // What the sign faces send back of the player's lamps, and the driver's eye the game camera
     // sees them from (world/signFaces.ts). Before the replay's branch, which returns early.
@@ -3178,15 +3417,20 @@ async function main(): Promise<void> {
     const isInTaxi = mode === "taxi" && taxi !== null;
     // Once the streets are known, move the waiting car onto one — but never once the player has
     // started driving: stopped at a light later, the car would jump forward.
-    // The kerb comes from PLATEAU paving, so wait for it (wards without it: give up after 10 s).
-    const hasKerbs = pavements.count > 0 || wall - streetSpawnSince > 10000;
+    // The kerb comes from PLATEAU paving, so wait for that of the streets' load being read (none in
+    // wards without it; give up 10 s after it was asked for, or after landing). Why not any paving
+    // there is: after a 移動 it was the last place's, and the car was put by kerbs that were not there.
+    // Why not from the landing alone: a warp landing on its town's 12 s then held the car to 22 s, past
+    // the loading screen's 20 s (3 of 5 warps with the paving tiles at 20 s each, 2026-12-07).
+    const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
     // to cancel the move and leave it where the place itself was. After 15 s with no street it is
     // let go where it stands.
     if (needsStreetSpawn && roadGraph && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
     const isStreetSearchOver = wall - streetSpawnSince > 15000;
     if (needsStreetSpawn && isStreetSearchOver) needsStreetSpawn = false;
-    if (needsTrip && !needsStreetSpawn && !missions.current) {
+    // The opening drive once the loading screen is gone: its toast and clock are the player's.
+    if (needsTrip && !needsStreetSpawn && !missions.current && arriving === null) {
       needsTrip = false;
       const g = frame.toGeodetic(vehicle.position());
       if (!home) {
@@ -3255,9 +3499,17 @@ async function main(): Promise<void> {
     noteVelocitiesBeforeSteps();
     let steps = 0;
     while (accumulator >= world.timestep && steps < 4) {
-      // Held while it is being put on its street after a start or a 移動.
-      const isHeldForStreet = needsStreetSpawn || isDeckHoldParked;
-      if (!frozen && isInCar && !isHeldForStreet) vehicle.update(world.timestep, drive);
+      // Held while it is being put on its street after a start or a 移動, while it stands where a 移動
+      // put it on a deck, and under the loading screen.
+      const isHeldForStreet = needsStreetSpawn || isDeckHoldParked || arriving !== null;
+      const isCarSimulated = !frozen && isInCar;
+      // Under the loading screen the held car still rides its springs: without them its body fell onto
+      // the street and slept there, 0.38 m up instead of 0.78 m, and the first throttle threw it up
+      // 0.41–0.48 m (review r3). Why not wake it as the screen lifts: the rise would only move to the
+      // first frame the player sees. Not on a deck hold: that car is the parked car's kinematic body.
+      const isHeldOnSprings = isCarSimulated && arriving !== null && !isDeckHoldParked;
+      if (isCarSimulated && !isHeldForStreet) vehicle.update(world.timestep, drive);
+      else if (isHeldOnSprings) vehicle.update(world.timestep, HELD_UNDER_SCREEN);
       taxi?.step(world.timestep);
       for (const unit of patrols) unit.step(world.timestep);
       if (isOnFoot && !frozen) walker.update(world.timestep, walk, env.isRaining());
@@ -3494,8 +3746,8 @@ async function main(): Promise<void> {
     carForward.normalize();
     pedestrians.update(dt, focus, carPos, isInCar ? speed / 3.6 : 0, carForward);
     witnessPhones.update(dt, env.nightFactor);
-    if (haversineMeters(geo.lat, geo.lon, roadCenter.lat, roadCenter.lon) > 300)
-      refreshRoads(geo.lat, geo.lon);
+    const isOffRoads = haversineMeters(geo.lat, geo.lon, roadCenter.lat, roadCenter.lon) > 300;
+    if (isOffRoads || needsRoadReload) refreshRoads(geo.lat, geo.lon);
     expressway?.update(geo.lat, geo.lon);
     // The game's clock for the plans that change at night (夜間点滅, 夜間の押ボタン).
     control.setTimeOfDay(env.displayHour(geo.lat, geo.lon) * 60);
@@ -4009,7 +4261,10 @@ async function main(): Promise<void> {
       book(VIOLATIONS.phone, now, 30000);
     }
     // Tokyo's environmental ordinance: switch the engine off when stopped for a while.
-    const isStoppedInCar = isInCar && Math.abs(speed) < STANDING_KMH && drive.throttle === 0;
+    // Not under the loading screen, which holds the car: its 20 s ran out there and the engine went off
+    // as it lifted.
+    const isStoppedInCar =
+      isInCar && arriving === null && Math.abs(speed) < STANDING_KMH && drive.throttle === 0;
     stoppedSince = isStoppedInCar ? (stoppedSince ?? now) : null;
     const isEngineOff = !isInCar || (stoppedSince !== null && now - stoppedSince > 20000);
     if (isEngineOff && isInCar) announceIdlingStop();
@@ -4285,8 +4540,14 @@ async function main(): Promise<void> {
       Math.abs(speed) / 3.6,
       liveObjects(),
     );
+    // Under the loading screen the world is drawn only in its finish (or near its 20 s cap): the frames
+    // before are not seen, and a frame without the draw gives the road work and the town's tile queues
+    // (run once a frame) their turn sooner. The finish then draws the new town from where the camera
+    // stays, and waits for its frames to settle (src/game/arrival.ts). Why not every frame (as at
+    // first): the town within 300 m took 9.3–12.1 s to load instead of 9.0–10.0 s.
+    const isDrawn = !isCovered() || arriving?.isDrawing === true;
     // The water's reflection (only with water in view), then the frame.
-    water.renderReflection(renderer, scene, camera, wall);
+    if (isDrawn) water.renderReflection(renderer, scene, camera, wall);
     // ブラー: the car's speed (toward the vanishing point ahead) and the view's turn, smeared over the
     // street only — a street pass of the frame, before the wipers and the interior are drawn.
     camera.getWorldDirection(viewDir);
@@ -4315,12 +4576,14 @@ async function main(): Promise<void> {
       size.x,
       size.y,
     );
-    placeFlare();
-    // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
-    cockpit.render(composer, renderer, scene, camera);
-    composer.present();
-    // Same task as the present: the canvas still holds the frame for the grabs below.
-    takeShots();
+    if (isDrawn) {
+      placeFlare();
+      // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
+      cockpit.render(composer, renderer, scene, camera);
+      composer.present();
+      // Same task as the present: the canvas still holds the frame for the grabs below.
+      takeShots();
+    }
     // After the frame: a bystander's post that is due, and one off-screen render of the shots.
     afterViolations(now);
     if (pendingScreenshot) {
@@ -6973,6 +7236,19 @@ async function main(): Promise<void> {
             recenter: () => recenter(true),
             warp: warpTo,
           },
+          // The loading screen in progress and what it waits for (scripts/qa/measure-arrival.mjs).
+          arrival: () =>
+            arriving && {
+              kind: arriving.kind,
+              to: arriving.label,
+              lifted: arriving.lifted,
+              clockMs: arriving.clockMs,
+              gatesMs: { ...arriving.gatesMs },
+              gates: arrivalGates(),
+              pavingWanted,
+              pavingLaid,
+              pavingWaitedMs: Math.round(performance.now() - pavingWantedAt),
+            },
           openTicket,
           endDay,
           flashScreen,

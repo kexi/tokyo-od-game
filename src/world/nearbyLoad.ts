@@ -83,6 +83,32 @@ export function countLeft<T>(before: ReadonlySet<T>, now: ReadonlySet<T>): numbe
   return left;
 }
 
+/** A queue's order of two tiles: positive runs `a` first (3d-tiles-renderer's PriorityQueue pops from the sorted end). */
+export type QueueOrder = (a: object, b: object) => number;
+
+/**
+ * `base` with the nearby tiles first while `isOn()`, and among the nearby and among the rest as
+ * `base` has them. Why: the library's queues take the tiles in the camera's view first, then by
+ * distance (its unifiedPriorityCallback), so a nearby tile behind the camera waited for the whole
+ * town ahead (up to 4 km), and the loading screen (src/game/arrival.ts), which waits for every nearby
+ * tile, sat on the last one or two until its 12 s (4 of 5 warps in one round on a busy machine).
+ * Why a switch: in play the view ahead is what is seen first.
+ */
+export function nearbyFirstOrder(
+  base: QueueOrder | null,
+  isNearby: (tile: object) => boolean,
+  isOn: () => boolean,
+): QueueOrder {
+  const byBase: QueueOrder = (a, b) => (base ? base(a, b) : 0);
+  return (a, b) => {
+    if (!isOn()) return byBase(a, b);
+    const isANearby = isNearby(a);
+    const isSameKind = isANearby === isNearby(b);
+    if (isSameKind) return byBase(a, b);
+    return isANearby ? 1 : -1;
+  };
+}
+
 /** This frame's nearby counts: what still loads nearby, what has left that since the start, whether the root is in. */
 export type NearbyCounts = { remaining: number; finished: number; isRootLoaded: boolean };
 

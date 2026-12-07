@@ -519,6 +519,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   warp_landed: {
     to: "汐留出口",
     durationMs: 4200,
+    streetFirst: false,
     kind: "expressway",
     xid: "24402611:28",
     lat: 35.66015,
@@ -529,6 +530,15 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   warp_expressway_spots: { tiles: 11, spots: 7 },
   warp_expressway_spots_failed: { error: "TypeError: Failed to fetch" },
   warp_deck_missed: { to: "汐留出口", xid: "24402611:28", durationMs: 30016 },
+  arrival_shown: { kind: "warp", to: "渋谷駅" },
+  arrival_lifted: {
+    kind: "warp",
+    to: "渋谷駅",
+    durationMs: 6100,
+    reason: "ready",
+    gatesMs: { roadData: 2400, landed: 3900, town: 3900, roadsIdle: 5200, onStreet: 4000, finish: 6100 },
+  },
+  arrival_timeout: { kind: "start", to: "東京駅", durationMs: 20016, missing: ["roadData", "roadsIdle"] },
   day_end: { distanceM: 12000, violations: 3, caught: 1, notices: 1, points: 2, sanction: "none" },
   sanction: { kind: "suspension", suspendedDays: 30, course: true, prior: 1 },
   violation_booked: {

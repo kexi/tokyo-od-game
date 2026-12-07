@@ -592,6 +592,20 @@
       </div>
     </dialog>
 
+    <!-- The loading screen after 移動 or スタート (src/game/arrivalScreen.ts): opaque, over everything. -->
+    <dialog id="arrival" aria-labelledby="arrival-title" aria-describedby="arrival-stage">
+      <div class="arrival-card">
+        <div class="arrival-spinner" aria-hidden="true"></div>
+        <h2 id="arrival-title" data-i18n="arrival.start">出発の準備中</h2>
+        <!-- Only the stage is read out as it changes: the town's % beside it changes every frame or two. -->
+        <p class="sub arrival-stage-line">
+          <span id="arrival-stage" aria-live="polite"></span>
+          <span id="arrival-percent" aria-hidden="true"></span>
+        </p>
+        <div class="bar"><div id="arrival-bar"></div></div>
+      </div>
+    </dialog>
+
     <dialog id="warp" aria-labelledby="warp-title">
       <h2 id="warp-title" data-i18n="toolbar.warp">移動</h2>
       <p class="sub" data-i18n="warp.intro">
