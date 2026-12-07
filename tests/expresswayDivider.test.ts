@@ -1015,11 +1015,15 @@ describe("the generated data's 分離壁 (A1)", () => {
     }
   }, 60_000);
 
-  it("puts the lower deck's two rings at one place even where its let-go point lies on the master's edge vertex (45554540:34 s 7985.98)", () => {
+  // Found at 45554540:34 s 7985.98, where the let-go point fell on one of the master's edge vertices
+  // (expresswayDeck.ts refineRings, isByDivider). PR 3 built the data on a new ground: the run has
+  // one chunk fewer at its start and the let-go point moved to s 7984.2 (ledger let_go:45554540:33|
+  // 24402611|0); the two rings of the 分離壁's start stand there now.
+  it("puts the lower deck's two rings at one place at its let-go point by the master (45554540:33 s 7984.19)", () => {
     const index = new DeckIndex(new Map(g.runs.map((r) => [r.id, r])));
     for (const c of g.chunks) index.add(c);
-    const c = g.chunks.find((x) => x.id === "45554540:34")!;
-    const fr = frameAt(c.st, 7986);
+    const c = g.chunks.find((x) => x.id === "45554540:33")!;
+    const fr = frameAt(c.st, 7984);
     const b = buildIn(
       c,
       { frame: new LocalFrame(fr.lat, fr.lon, 40), ellipsoidal: (_a, _b, h) => h + N },
@@ -1030,7 +1034,7 @@ describe("the generated data's 分離壁 (A1)", () => {
         ? [r.frame.s]
         : [],
     );
-    expect(pairs.some((s) => Math.abs(s - 7985.98) < 0.05)).toBe(true);
+    expect(pairs.some((s) => Math.abs(s - 7984.19) < 0.05)).toBe(true);
   }, 60_000);
 });
 

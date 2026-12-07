@@ -16,7 +16,7 @@
   "cases": {
    "central": {
     "nose": {
-     "accepted": 7
+     "accepted": 8
     },
     "changeover": {
      "accepted": 7
@@ -37,7 +37,7 @@
      "accepted": 1
     },
     "seam_step": {
-     "accepted": 2
+     "accepted": 3
     },
     "merge_skipped": {
      "accepted": 43,
@@ -50,7 +50,7 @@
      "accepted": 12
     },
     "thin-girder": {
-     "accepted": 13
+     "accepted": 14
     },
     "low-viaduct": {
      "accepted": 5
@@ -81,7 +81,7 @@
   },
   "open": 0,
   "withoutQa": 6,
-  "seamProbes": 3683,
+  "seamProbes": 3691,
   "rules": {
    "vertical_fallback": 8,
    "below_open_ground_floor": 0,
@@ -90,26 +90,26 @@
   },
   "heightKm": {
    "central": {
-    "over15Km": 13.004,
-    "over20Km": 9.344
+    "over15Km": 12.657,
+    "over20Km": 9.124
    }
   }
  },
  "budget": {
   "cases": {
    "central": {
-    "nose": 7,
+    "nose": 8,
     "changeover": 7,
     "parallel-ramp": 1,
     "touchdown": 6,
     "other": 3,
     "portal-open-cut": 1,
     "ramp-radius": 1,
-    "seam_step": 2,
+    "seam_step": 3,
     "merge_skipped": 46,
     "let_go": 9,
     "embankment-stretch": 12,
-    "thin-girder": 13,
+    "thin-girder": 14,
     "low-viaduct": 5,
     "ground-stretch": 9,
     "low-clearance": 8,
@@ -122,7 +122,7 @@
   },
   "open": 0,
   "withoutQa": 6,
-  "seamProbes": 3683,
+  "seamProbes": 3691,
   "rules": {
    "vertical_fallback": 8,
    "below_open_ground_floor": 0,
@@ -131,7 +131,7 @@
   },
   "heightKm": {
    "central": {
-    "over15Km": 13.5,
+    "over15Km": 13,
     "over20Km": 9.5
    }
   }
@@ -145,11 +145,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 2,
-    "minDzM": 1.95,
-    "maxDzM": 2.02
+    "minDzM": 1.88,
+    "maxDzM": 1.94
    },
    "cap": {
     "stations": 2,
@@ -169,7 +169,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 18,
     "minDzM": 0.05,
@@ -193,7 +193,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 12,
     "minDzM": 0.07,
@@ -217,7 +217,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 9,
     "minDzM": 0.52,
@@ -241,11 +241,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "stations": 16,
+    "stations": 15,
     "minDzM": 0.1,
-    "maxDzM": 6.64
+    "maxDzM": 6.11
    },
    "cap": {
     "stations": 20,
@@ -265,11 +265,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 15,
     "minDzM": 0.11,
-    "maxDzM": 5.89
+    "maxDzM": 5.9
    },
    "cap": {
     "stations": 16,
@@ -289,11 +289,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 4,
-    "minDzM": 4.06,
-    "maxDzM": 6.43
+    "minDzM": 3.99,
+    "maxDzM": 6.42
    },
    "cap": {
     "stations": 4,
@@ -313,12 +313,12 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 186.3,
     "jogM": 0.5,
     "lowerJogM": 1.375,
-    "dzM": 5.448
+    "dzM": 5.449
    },
    "cap": {
     "jogM": 0.5,
@@ -339,12 +339,12 @@
    "chunk": "45019020:40",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 4044.2,
     "jogM": 0.75,
     "lowerJogM": 1.25,
-    "dzM": 3.522
+    "dzM": 3.518
    },
    "cap": {
     "jogM": 0.75,
@@ -365,12 +365,12 @@
    "chunk": "4848762:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 482.4,
     "jogM": 0.75,
     "lowerJogM": 1.183,
-    "dzM": 2.252
+    "dzM": 2.256
    },
    "cap": {
     "jogM": 0.75,
@@ -391,11 +391,11 @@
    "chunk": "207111988:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
-    "s1": 71.5,
-    "lengthM": 71.5,
+    "s1": 73.5,
+    "lengthM": 73.5,
     "depthM": 0
    },
    "cap": null,
@@ -413,7 +413,7 @@
    "chunk": "24402611:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
     "s1": 59.57,
@@ -435,11 +435,11 @@
    "chunk": "24402611:33",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s0": 4926.5,
+    "s0": 4925.5,
     "s1": 5043.1,
-    "lengthM": 116.6,
+    "lengthM": 117.6,
     "depthM": 0
    },
    "cap": null,
@@ -457,11 +457,11 @@
    "chunk": "45021972:32",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s0": 8077.5,
+    "s0": 8035.5,
     "s1": 8139.04,
-    "lengthM": 61.54,
+    "lengthM": 103.54,
     "depthM": 0
    },
    "cap": null,
@@ -479,7 +479,7 @@
    "chunk": "45021976:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
     "s1": 117.5,
@@ -501,7 +501,7 @@
    "chunk": "45021976:23",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 3414,
     "s1": 3531.97,
@@ -523,11 +523,11 @@
    "chunk": "45554540:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
-    "s1": 64.5,
-    "lengthM": 64.5,
+    "s1": 104.5,
+    "lengthM": 104.5,
     "depthM": 0
    },
    "cap": null,
@@ -545,7 +545,7 @@
    "chunk": "4848755:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
     "s1": 119.5,
@@ -567,11 +567,11 @@
    "chunk": "4853798:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s0": 212.5,
+    "s0": 220.5,
     "s1": 279.84,
-    "lengthM": 67.34,
+    "lengthM": 59.34,
     "depthM": 0
    },
    "cap": null,
@@ -586,14 +586,14 @@
    "kind": "embankment-stretch",
    "run": "4853799",
    "with": null,
-   "chunk": "4853799:1",
+   "chunk": "4853799:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s0": 129.5,
+    "s0": 157.79,
     "s1": 236.69,
-    "lengthM": 107.19,
+    "lengthM": 78.9,
     "depthM": 0
    },
    "cap": null,
@@ -611,7 +611,7 @@
    "chunk": "895902565:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
     "s1": 57.6,
@@ -633,7 +633,7 @@
    "chunk": "895902565:7",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 876.27,
     "s1": 943.2,
@@ -655,10 +655,10 @@
    "chunk": "203873821:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 31.05,
-    "approachMaxM": 1.06
+    "approachMaxM": 1.37
    },
    "cap": null,
    "status": "accepted",
@@ -675,7 +675,7 @@
    "chunk": "23705286:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 42.53,
     "approachMaxM": 1.5
@@ -695,7 +695,7 @@
    "chunk": "24039751:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 117.7,
     "approachMaxM": 1.51
@@ -715,7 +715,7 @@
    "chunk": "24402609:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 113.41,
     "approachMaxM": 4.17
@@ -737,7 +737,7 @@
    "chunk": "45068169:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 181.37,
     "approachMaxM": 1.68
@@ -757,7 +757,7 @@
    "chunk": "45068170:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 181.41,
     "approachMaxM": 1.74
@@ -777,7 +777,7 @@
    "chunk": "45554541:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 1386.93,
     "innerP95M": 0.17,
@@ -799,7 +799,7 @@
    "chunk": "5213324:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 1389.69,
     "innerP95M": 0.17,
@@ -821,10 +821,10 @@
    "chunk": "861095931:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 15.25,
-    "approachMaxM": 0.87
+    "approachMaxM": 0.76
    },
    "cap": null,
    "status": "accepted",
@@ -841,7 +841,7 @@
    "chunk": "24402611:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 28.2,
     "s1": 29,
@@ -875,7 +875,7 @@
    "chunk": "24402611:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 31.9,
     "s1": 58.1,
@@ -909,7 +909,7 @@
    "chunk": "45021976:23",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 3507.7,
     "s1": 3508.3,
@@ -943,7 +943,7 @@
    "chunk": "45021976:23",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 3414.7,
     "s1": 3531.4,
@@ -977,7 +977,7 @@
    "chunk": "4848755:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 1.2,
     "s1": 61,
@@ -1013,7 +1013,7 @@
    "chunk": "895902565:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 1.2,
     "s1": 32.9,
@@ -1047,7 +1047,7 @@
    "chunk": "895902565:7",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 876.8,
     "s1": 882.8,
@@ -1081,7 +1081,7 @@
    "chunk": "895902565:7",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 884,
     "s1": 909.9,
@@ -1107,10 +1107,10 @@
    "chunk": "207111988:3",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 154,
-    "alongStepM": 0.0001
+    "alongStepM": 0
    },
    "cap": null,
    "status": "accepted",
@@ -1127,7 +1127,7 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 93.8,
     "alongStepM": 0.0001
@@ -1147,7 +1147,7 @@
    "chunk": "45019020:40",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 4082.8,
     "alongStepM": 0.0001
@@ -1167,9 +1167,9 @@
    "chunk": "45021972:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s": 170.7,
+    "s": 167.7,
     "alongStepM": 0
    },
    "cap": null,
@@ -1187,10 +1187,10 @@
    "chunk": "45068172:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s": 284.5,
-    "alongStepM": 0.0001
+    "s": 284.2,
+    "alongStepM": 0
    },
    "cap": null,
    "status": "accepted",
@@ -1200,16 +1200,16 @@
    "previous": null
   },
   {
-   "key": "let_go:45554540:34|24402611|0",
+   "key": "let_go:45554540:33|24402611|0",
    "kind": "let_go",
    "run": "45554540",
    "with": "24402611",
-   "chunk": "45554540:34",
+   "chunk": "45554540:33",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s": 7986,
+    "s": 7984.2,
     "alongStepM": 0
    },
    "cap": null,
@@ -1220,17 +1220,17 @@
    "previous": null
   },
   {
-   "key": "let_go:4848755:4|45019020|0",
+   "key": "let_go:4848755:3|45019020|0",
    "kind": "let_go",
    "run": "4848755",
    "with": "45019020",
-   "chunk": "4848755:4",
+   "chunk": "4848755:3",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s": 867.5,
-    "alongStepM": 0
+    "s": 861.5,
+    "alongStepM": 0.0001
    },
    "cap": null,
    "status": "accepted",
@@ -1247,7 +1247,7 @@
    "chunk": "4848889:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 158.9,
     "alongStepM": 0
@@ -1267,10 +1267,10 @@
    "chunk": "4853798:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s": 206.4,
-    "alongStepM": 0
+    "s": 199.4,
+    "alongStepM": 0.0001
    },
    "cap": null,
    "status": "accepted",
@@ -1287,7 +1287,7 @@
    "chunk": "24402611:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 90.23,
     "soffitM": 3.65,
@@ -1310,7 +1310,7 @@
    "chunk": "24402611:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 83.88,
     "soffitM": 2.61,
@@ -1333,7 +1333,7 @@
    "chunk": "24402611:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 74.74,
     "soffitM": 2.75,
@@ -1356,7 +1356,7 @@
    "chunk": "45177678:13",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 3215.13,
     "soffitM": 2.95,
@@ -1379,7 +1379,7 @@
    "chunk": "45177681:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 99.21,
     "soffitM": 2.98,
@@ -1402,7 +1402,7 @@
    "chunk": "895902565:6",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 849.64,
     "soffitM": 3.81,
@@ -1425,7 +1425,7 @@
    "chunk": "895902565:6",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 856.46,
     "soffitM": 2.91,
@@ -1448,7 +1448,7 @@
    "chunk": "895902565:6",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s": 865.13,
     "soffitM": 2.83,
@@ -1471,7 +1471,7 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 75.63,
     "s1": 100.84,
@@ -1497,7 +1497,7 @@
    "chunk": "24402611:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 59.57,
     "s1": 97.3,
@@ -1523,12 +1523,12 @@
    "chunk": "45068172:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 265.76,
     "s1": 303.73,
     "lengthM": 37.97,
-    "heightM": 6.01
+    "heightM": 6
    },
    "cap": {
     "s0": 265.76,
@@ -1549,7 +1549,7 @@
    "chunk": "895902565:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 57.6,
     "s1": 91.34,
@@ -1575,7 +1575,7 @@
    "chunk": "895902565:6",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 851.84,
     "s1": 876.27,
@@ -1601,7 +1601,7 @@
    "chunk": "24039751:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 1.818,
     "s0": 56.1,
@@ -1626,7 +1626,7 @@
    "chunk": "24039751:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 1.922,
     "s0": 105.6,
@@ -1651,9 +1651,9 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 5.711,
+    "maxDzM": 5.712,
     "s0": 94.1,
     "s1": 192.6
    },
@@ -1686,7 +1686,7 @@
    "chunk": "24402609:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 2.074,
     "s0": 7.7,
@@ -1711,22 +1711,32 @@
    "chunk": "24402611:17",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.546,
+    "maxDzM": 3.722,
     "s0": 2237.4,
-    "s1": 2284.4
+    "s1": 2284.9
    },
    "cap": {
-    "maxDzM": 3.64,
+    "maxDzM": 3.722,
     "s0": 2237.4,
-    "s1": 2309.4
+    "s1": 2284.9
    },
    "status": "accepted",
    "by": "review",
-   "reason": "C1 の内回り・外回りが二層から並列へ移る区間（allowlist.ts C1_CHANGEOVER_REASON、deck_overlap で許可）",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。同じ組・同じ区間（s 2237.4–2284.9）で |Δz| が前の cap 3.64 m から 3.722 m に（+0.082 m）。前の判断: C1 の内回り・外回りが二層から並列へ移る区間（allowlist.ts C1_CHANGEOVER_REASON、deck_overlap で許可） 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
    "qa": null,
-   "previous": null
+   "previous": {
+    "status": "accepted",
+    "by": "review",
+    "cap": {
+     "maxDzM": 3.64,
+     "s0": 2237.4,
+     "s1": 2309.4
+    },
+    "reason": "C1 の内回り・外回りが二層から並列へ移る区間（allowlist.ts C1_CHANGEOVER_REASON、deck_overlap で許可）",
+    "qa": null
+   }
   },
   {
    "key": "merge_skipped:24402611:23|45021976",
@@ -1736,10 +1746,10 @@
    "chunk": "24402611:23",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.854,
-    "s0": 3736.6,
+    "maxDzM": 3.779,
+    "s0": 3740.1,
     "s1": 3816.1
    },
    "cap": null,
@@ -1757,9 +1767,9 @@
    "chunk": "24402611:23",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.549,
+    "maxDzM": 0.522,
     "s0": 3806.8,
     "s1": 3814.8
    },
@@ -1782,9 +1792,9 @@
    "chunk": "24402611:23",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 2.765,
+    "maxDzM": 2.681,
     "s0": 3791.8,
     "s1": 3806.3
    },
@@ -1807,11 +1817,11 @@
    "chunk": "24402611:25",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.211,
+    "maxDzM": 0.163,
     "s0": 4100.1,
-    "s1": 4102.1
+    "s1": 4100.6
    },
    "cap": {
     "maxDzM": 0.174,
@@ -1832,7 +1842,7 @@
    "chunk": "24402611:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 3.459,
     "s0": 354.8,
@@ -1853,9 +1863,9 @@
    "chunk": "24402611:33",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 5.417,
+    "maxDzM": 5.418,
     "s0": 4951.1,
     "s1": 5042.6
    },
@@ -1888,7 +1898,7 @@
    "chunk": "45019020:36",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.212,
     "s0": 3534.2,
@@ -1913,9 +1923,9 @@
    "chunk": "45019020:40",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.5,
+    "maxDzM": 3.496,
     "s0": 4044.4,
     "s1": 4082.4
    },
@@ -1938,11 +1948,11 @@
    "chunk": "45019020:4",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.497,
+    "maxDzM": 3.489,
     "s0": 842.1,
-    "s1": 893.6
+    "s1": 893.1
    },
    "cap": {
     "maxDzM": 3.47,
@@ -1956,31 +1966,6 @@
    "previous": null
   },
   {
-   "key": "merge_skipped:45019020:8|4848755",
-   "kind": "merge_skipped",
-   "run": "45019020",
-   "with": "4848755",
-   "chunk": "45019020:8",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "maxDzM": 0.27,
-    "s0": 1817.4,
-    "s1": 1822.4
-   },
-   "cap": {
-    "maxDzM": 0.33,
-    "s0": 1817.4,
-    "s1": 1823.4
-   },
-   "status": "accepted",
-   "by": "review",
-   "reason": "分合流のノーズで同一面を 0.7 m 未満外れる所（allowlist.ts NOSE_REASON の類型）",
-   "qa": null,
-   "previous": null
-  },
-  {
    "key": "merge_skipped:45019020:9|4848755",
    "kind": "merge_skipped",
    "run": "45019020",
@@ -1988,9 +1973,9 @@
    "chunk": "45019020:9",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.354,
+    "maxDzM": 0.355,
     "s0": 1992.8,
     "s1": 1996.8
    },
@@ -2013,31 +1998,31 @@
    "chunk": "45021972:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.504,
+    "maxDzM": 3.77,
     "s0": 332.5,
     "s1": 333.5
    },
    "cap": {
-    "maxDzM": 3.504,
+    "maxDzM": 3.77,
     "s0": 332.5,
     "s1": 333.5
    },
    "status": "accepted",
    "by": "review",
-   "reason": "芝浦 JCT で 1 号羽田線の上下線が二層から並列へ移る区間の端（changeover:45021972|45554540 と同じ組、その重なりの区間の外の 1 m）。companions on で並走の高さを寄せ、同一面を 3.5 m 外れて描き分ける所が重なりの区間の手前に出た",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。同じ組・同じ区間（s 332.5–333.5）で |Δz| が前の cap 3.504 m から 3.77 m に（+0.266 m）。前の判断: 芝浦 JCT で 1 号羽田線の上下線が二層から並列へ移る区間の端（changeover:45021972|45554540 と同じ組、その重なりの区間の外の 1 m）。companions on で並走の高さを寄せ、同一面を 3.5 m 外れて描き分ける所が重なりの区間の手前に出た 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
    "qa": "expressway/changeover-11-45554540",
    "previous": {
     "status": "accepted",
     "by": "review",
     "cap": {
-     "maxDzM": 3.28,
+     "maxDzM": 3.504,
      "s0": 332.5,
      "s1": 333.5
     },
-    "reason": "1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部。P7 の rainbow 範囲で初めてファイルに出た run）",
-    "qa": null
+    "reason": "芝浦 JCT で 1 号羽田線の上下線が二層から並列へ移る区間の端（changeover:45021972|45554540 と同じ組、その重なりの区間の外の 1 m）。companions on で並走の高さを寄せ、同一面を 3.5 m 外れて描き分ける所が重なりの区間の手前に出た",
+    "qa": "expressway/changeover-11-45554540"
    }
   },
   {
@@ -2048,11 +2033,11 @@
    "chunk": "45021972:24",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.109,
+    "maxDzM": 1.119,
     "s0": 6101.9,
-    "s1": 6125.9
+    "s1": 6126.4
    },
    "cap": {
     "maxDzM": 1.94,
@@ -2073,31 +2058,31 @@
    "chunk": "45021972:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.328,
+    "maxDzM": 3.609,
     "s0": 334,
     "s1": 357
    },
    "cap": {
-    "maxDzM": 3.328,
+    "maxDzM": 3.609,
     "s0": 334,
     "s1": 357
    },
    "status": "accepted",
    "by": "review",
-   "reason": "同上（45021972:2 の s 334〜357、最大 3.33 m）。changeover:45021972|45554540 の移り変わりの端",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。同じ組・同じ区間（s 334–357）で |Δz| が前の cap 3.328 m から 3.609 m に（+0.281 m）。前の判断: 同上（45021972:2 の s 334〜357、最大 3.33 m）。changeover:45021972|45554540 の移り変わりの端 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
    "qa": "expressway/changeover-11-45554540",
    "previous": {
     "status": "accepted",
     "by": "review",
     "cap": {
-     "maxDzM": 3.07,
+     "maxDzM": 3.328,
      "s0": 334,
      "s1": 357
     },
-    "reason": "1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部。P7 の rainbow 範囲で初めてファイルに出た run）",
-    "qa": null
+    "reason": "同上（45021972:2 の s 334〜357、最大 3.33 m）。changeover:45021972|45554540 の移り変わりの端",
+    "qa": "expressway/changeover-11-45554540"
    }
   },
   {
@@ -2108,9 +2093,9 @@
    "chunk": "45021972:3",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.948,
+    "maxDzM": 1.951,
     "s0": 587.5,
     "s1": 650
    },
@@ -2143,9 +2128,9 @@
    "chunk": "45021976:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.114,
+    "maxDzM": 1.11,
     "s0": 72.7,
     "s1": 90.7
    },
@@ -2168,9 +2153,9 @@
    "chunk": "45021976:11",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 4.259,
+    "maxDzM": 4.19,
     "s0": 1241.8,
     "s1": 1263.8
    },
@@ -2203,11 +2188,11 @@
    "chunk": "45021976:12",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 2.008,
+    "maxDzM": 1.933,
     "s0": 1264.3,
-    "s1": 1325.3
+    "s1": 1321.8
    },
    "cap": null,
    "status": "accepted",
@@ -2224,9 +2209,9 @@
    "chunk": "45021976:12",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.334,
+    "maxDzM": 0.356,
     "s0": 1267.3,
     "s1": 1271.3
    },
@@ -2242,6 +2227,31 @@
    "previous": null
   },
   {
+   "key": "merge_skipped:45021976:15|4853798",
+   "kind": "merge_skipped",
+   "run": "45021976",
+   "with": "4853798",
+   "chunk": "45021976:15",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "maxDzM": 0.209,
+    "s0": 2133,
+    "s1": 2136
+   },
+   "cap": {
+    "maxDzM": 0.209,
+    "s0": 2133,
+    "s1": 2136
+   },
+   "status": "accepted",
+   "by": "review",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。新たに出た組（s 2133–2136、|Δz| 0.209 m）。連結路 4853798（芝公園出口）が 45021976 から分かれる所で、2 枚の床版が |Δz| MERGE_MAX_DZ を越えて手放す点（let_go:4853798:1|45021976|0、s 199.4、進行方向の段 0.0001 m で規則のとおり受けている）のすぐ先の 2.5〜3 m。分合流のノーズで同一面を 0.7 m 未満外れる所（allowlist.ts NOSE_REASON の類型。規則で受けている nose:45019020|4848740 の 0.21 m と同じ大きさ）。数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
+   "qa": null,
+   "previous": null
+  },
+  {
    "key": "merge_skipped:45021976:17|24402611",
    "kind": "merge_skipped",
    "run": "45021976",
@@ -2249,10 +2259,10 @@
    "chunk": "45021976:17",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.17,
-    "s0": 2779,
+    "maxDzM": 1.263,
+    "s0": 2778.5,
     "s1": 2799.5
    },
    "cap": {
@@ -2284,9 +2294,9 @@
    "chunk": "45021976:18",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.392,
+    "maxDzM": 3.566,
     "s0": 2799.9,
     "s1": 2824.9
    },
@@ -2305,7 +2315,7 @@
    "chunk": "45021976:7",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.2,
     "s0": 767.3,
@@ -2330,7 +2340,7 @@
    "chunk": "45068169:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.219,
     "s0": 0.1,
@@ -2351,7 +2361,7 @@
    "chunk": "45068170:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.218,
     "s0": 174.1,
@@ -2372,9 +2382,9 @@
    "chunk": "45068172:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.024,
+    "maxDzM": 1.021,
     "s0": 267.4,
     "s1": 283.9
    },
@@ -2397,7 +2407,7 @@
    "chunk": "45177681:14",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.263,
     "s0": 3300.5,
@@ -2415,144 +2425,124 @@
    "previous": null
   },
   {
-   "key": "merge_skipped:45554540:10|45021972",
+   "key": "merge_skipped:45554540:29|45019020",
+   "kind": "merge_skipped",
+   "run": "45554540",
+   "with": "45019020",
+   "chunk": "45554540:29",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "maxDzM": 2.951,
+    "s0": 7252.6,
+    "s1": 7286.1
+   },
+   "cap": {
+    "maxDzM": 2.951,
+    "s0": 7252.6,
+    "s1": 7286.1
+   },
+   "status": "accepted",
+   "by": "review",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。前の merge_skipped:45554540:30|45019020（cap |Δz| 3.09 m、s 7252.6–7282.6）と同じ組・同じ区間で、run のチャンクが 1 つ減って番号が 1 つずれた。|Δz| 2.951 m は前の cap の内。前の判断: 1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部。P7 の rainbow 範囲で初めてファイルに出た run） 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
+   "qa": null,
+   "previous": null
+  },
+  {
+   "key": "merge_skipped:45554540:31|813455519",
+   "kind": "merge_skipped",
+   "run": "45554540",
+   "with": "813455519",
+   "chunk": "45554540:31",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "maxDzM": 0.364,
+    "s0": 7717.9,
+    "s1": 7724.4
+   },
+   "cap": {
+    "maxDzM": 0.364,
+    "s0": 7717.9,
+    "s1": 7724.4
+   },
+   "status": "accepted",
+   "by": "review",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。前の merge_skipped:45554540:32|813455519（cap |Δz| 0.65 m、s 7717.9–7726.9）と同じ組・同じ区間で、run のチャンクが 1 つ減って番号が 1 つずれた。|Δz| 0.364 m は前の cap の内。前の判断: 分合流のノーズで同一面を 0.7 m 未満外れる所（allowlist.ts NOSE_REASON の類型） 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
+   "qa": "expressway/merge-45554540-32",
+   "previous": null
+  },
+  {
+   "key": "merge_skipped:45554540:32|45021972",
    "kind": "merge_skipped",
    "run": "45554540",
    "with": "45021972",
-   "chunk": "45554540:10",
+   "chunk": "45554540:32",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.183,
-    "s0": 2056.3,
-    "s1": 2057.3
+    "maxDzM": 3.768,
+    "s0": 7792.9,
+    "s1": 7817.4
+   },
+   "cap": {
+    "maxDzM": 3.768,
+    "s0": 7792.9,
+    "s1": 7817.4
+   },
+   "status": "accepted",
+   "by": "review",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。前の merge_skipped:45554540:33|45021972 と同じ組・同じ区間（s 7792.9–7817.4）で |Δz| が前の cap 3.501 m から 3.768 m に（+0.267 m）。前の判断: 1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部）。S6 PR 7c: companions on で最大 3.28 → 3.50 m（+0.22 m、離れる向き）、区間は同じ s 7792.9〜7817.4。撮影ラウンド 2 の haneda-ground-4.day--merge-45554540-33-45021972.jpg（原寸）で 2 枚の床版が別の高さに描き分けられているのを見た。geometry.day--merge-45554540-33.jpg はラウンド 1 と 2 を原寸で見比べて差が見えない。下の床版の頭上の高さは測っていない（前の判断 3.28 m のときから同じ形） 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
+   "qa": "expressway/merge-45554540-33-45021972",
+   "previous": null
+  },
+  {
+   "key": "merge_skipped:45554540:33|24402611",
+   "kind": "merge_skipped",
+   "run": "45554540",
+   "with": "24402611",
+   "chunk": "45554540:33",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "maxDzM": 0.187,
+    "s0": 7982.6,
+    "s1": 7984.1
+   },
+   "cap": {
+    "maxDzM": 0.187,
+    "s0": 7982.6,
+    "s1": 7984.1
+   },
+   "status": "accepted",
+   "by": "review",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。前の merge_skipped:45554540:34|24402611（cap |Δz| 0.206 m、s 7982.6–7984.6）と同じ組・同じ区間で、run のチャンクが 1 つ減って番号が 1 つずれた。|Δz| 0.187 m は前の cap の内。前の判断: v1 に無い新しい組（|Δz| 0.206 m、7982.6–7984.6 m、長さ 2.0 m）。MERGE_MAX_DZ を僅かに超えて描き分けた分合流のノーズの端。視点で段・穴・壁の切れ端が車線に無いことを確かめる 数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
+   "qa": "expressway/merge-45554540-33",
+   "previous": null
+  },
+  {
+   "key": "merge_skipped:45554540:8|45021972",
+   "kind": "merge_skipped",
+   "run": "45554540",
+   "with": "45021972",
+   "chunk": "45554540:8",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "maxDzM": 1.101,
+    "s0": 2031.8,
+    "s1": 2055.8
    },
    "cap": null,
    "status": "accepted",
    "by": "changeover:45021972|45554540",
    "reason": "組の事例 changeover:45021972|45554540 に従う（同じ 2 本の重なりの区間の内、S6 PR 3）",
    "qa": null,
-   "previous": null
-  },
-  {
-   "key": "merge_skipped:45554540:30|45019020",
-   "kind": "merge_skipped",
-   "run": "45554540",
-   "with": "45019020",
-   "chunk": "45554540:30",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "maxDzM": 2.955,
-    "s0": 7252.6,
-    "s1": 7286.1
-   },
-   "cap": {
-    "maxDzM": 3.09,
-    "s0": 7252.6,
-    "s1": 7282.6
-   },
-   "status": "accepted",
-   "by": "review",
-   "reason": "1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部。P7 の rainbow 範囲で初めてファイルに出た run）",
-   "qa": null,
-   "previous": null
-  },
-  {
-   "key": "merge_skipped:45554540:32|813455519",
-   "kind": "merge_skipped",
-   "run": "45554540",
-   "with": "813455519",
-   "chunk": "45554540:32",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "maxDzM": 0.42,
-    "s0": 7717.9,
-    "s1": 7725.4
-   },
-   "cap": {
-    "maxDzM": 0.65,
-    "s0": 7717.9,
-    "s1": 7726.9
-   },
-   "status": "accepted",
-   "by": "review",
-   "reason": "分合流のノーズで同一面を 0.7 m 未満外れる所（allowlist.ts NOSE_REASON の類型）",
-   "qa": "expressway/merge-45554540-32",
-   "previous": {
-    "status": "accepted",
-    "by": "review",
-    "cap": {
-     "maxDzM": 0.161,
-     "s0": 7772.4,
-     "s1": 7772.4
-    },
-    "reason": "1 号羽田線 45554540 から 813455519 への分流の終わりで 2 枚が離れる 1 点（s 7772.4、中心間 9.1 m、|Δz| 0.161 m）。v1 の 45554540:31|813455519 は s 7717.9–7726.9 に残る別の事例（P2.7-5 round-01 のレビュー）",
-    "qa": "expressway/merge-45554540-32"
-   }
-  },
-  {
-   "key": "merge_skipped:45554540:33|45021972",
-   "kind": "merge_skipped",
-   "run": "45554540",
-   "with": "45021972",
-   "chunk": "45554540:33",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "maxDzM": 3.501,
-    "s0": 7792.9,
-    "s1": 7817.4
-   },
-   "cap": {
-    "maxDzM": 3.501,
-    "s0": 7792.9,
-    "s1": 7817.4
-   },
-   "status": "accepted",
-   "by": "review",
-   "reason": "1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部）。S6 PR 7c: companions on で最大 3.28 → 3.50 m（+0.22 m、離れる向き）、区間は同じ s 7792.9〜7817.4。撮影ラウンド 2 の haneda-ground-4.day--merge-45554540-33-45021972.jpg（原寸）で 2 枚の床版が別の高さに描き分けられているのを見た。geometry.day--merge-45554540-33.jpg はラウンド 1 と 2 を原寸で見比べて差が見えない。下の床版の頭上の高さは測っていない（前の判断 3.28 m のときから同じ形）",
-   "qa": "expressway/merge-45554540-33-45021972",
-   "previous": {
-    "status": "accepted",
-    "by": "review",
-    "cap": {
-     "maxDzM": 3.501,
-     "s0": 7792.9,
-     "s1": 7817.4
-    },
-    "reason": "1 号羽田線・11 号台場線の上下線が二層から並列へ移る区間（芝浦 JCT・浜崎橋とその南の 1 号の二層部。P7 の rainbow 範囲で初めてファイルに出た run）。S6 PR 7c: companions on で最大 3.28 → 3.50 m（区間は同じ）。cap を今の値に合わせた",
-    "qa": null
-   }
-  },
-  {
-   "key": "merge_skipped:45554540:34|24402611",
-   "kind": "merge_skipped",
-   "run": "45554540",
-   "with": "24402611",
-   "chunk": "45554540:34",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "maxDzM": 0.242,
-    "s0": 7982.6,
-    "s1": 7985.6
-   },
-   "cap": {
-    "maxDzM": 0.206,
-    "s0": 7982.6,
-    "s1": 7984.6
-   },
-   "status": "accepted",
-   "by": "review",
-   "reason": "v1 に無い新しい組（|Δz| 0.206 m、7982.6–7984.6 m、長さ 2.0 m）。MERGE_MAX_DZ を僅かに超えて描き分けた分合流のノーズの端。視点で段・穴・壁の切れ端が車線に無いことを確かめる",
-   "qa": "expressway/merge-45554540-33",
    "previous": null
   },
   {
@@ -2563,11 +2553,11 @@
    "chunk": "45554540:9",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 1.092,
-    "s0": 2032.3,
-    "s1": 2055.8
+    "maxDzM": 1.193,
+    "s0": 2056.3,
+    "s1": 2057.3
    },
    "cap": {
     "maxDzM": 1.91,
@@ -2591,31 +2581,6 @@
    }
   },
   {
-   "key": "merge_skipped:4848755:4|45019020",
-   "kind": "merge_skipped",
-   "run": "4848755",
-   "with": "45019020",
-   "chunk": "4848755:4",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "maxDzM": 0.244,
-    "s0": 862.8,
-    "s1": 867.3
-   },
-   "cap": {
-    "maxDzM": 0.29,
-    "s0": 862.8,
-    "s1": 867.8
-   },
-   "status": "accepted",
-   "by": "review",
-   "reason": "分合流のノーズで同一面を 0.7 m 未満外れる所（allowlist.ts NOSE_REASON の類型）",
-   "qa": null,
-   "previous": null
-  },
-  {
    "key": "merge_skipped:4848762:1|45021972",
    "kind": "merge_skipped",
    "run": "4848762",
@@ -2623,9 +2588,9 @@
    "chunk": "4848762:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 2.242,
+    "maxDzM": 2.245,
     "s0": 482.5,
     "s1": 483.5
    },
@@ -2658,9 +2623,9 @@
    "chunk": "4848762:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 2.125,
+    "maxDzM": 2.128,
     "s0": 484,
     "s1": 549
    },
@@ -2693,7 +2658,7 @@
    "chunk": "4848762:33",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.417,
     "s0": 2823,
@@ -2718,7 +2683,7 @@
    "chunk": "4848762:34",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.291,
     "s0": 2993.5,
@@ -2743,9 +2708,9 @@
    "chunk": "4848762:38",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.384,
+    "maxDzM": 3.377,
     "s0": 3931.4,
     "s1": 3982.4
    },
@@ -2768,10 +2733,10 @@
    "chunk": "4848889:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.231,
-    "s0": 159,
+    "maxDzM": 0.23,
+    "s0": 159.5,
     "s1": 162
    },
    "cap": {
@@ -2786,6 +2751,31 @@
    "previous": null
   },
   {
+   "key": "merge_skipped:4853798:1|45021976",
+   "kind": "merge_skipped",
+   "run": "4853798",
+   "with": "45021976",
+   "chunk": "4853798:1",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "maxDzM": 0.196,
+    "s0": 199.5,
+    "s1": 202
+   },
+   "cap": {
+    "maxDzM": 0.196,
+    "s0": 199.5,
+    "s1": 202
+   },
+   "status": "accepted",
+   "by": "review",
+   "reason": "PR 3（DEM5A の PNG 版の空白を埋め直した。水面と読む所には水際の奥の岸の高さ、src/world/demData.ts fillBlanks）で地面が替わり、縦断が動いた。新たに出た組（s 199.5–202、|Δz| 0.196 m）。連結路 4853798（芝公園出口）が 45021976 から分かれる所で、2 枚の床版が |Δz| MERGE_MAX_DZ を越えて手放す点（let_go:4853798:1|45021976|0、s 199.4、進行方向の段 0.0001 m で規則のとおり受けている）のすぐ先の 2.5〜3 m。分合流のノーズで同一面を 0.7 m 未満外れる所（allowlist.ts NOSE_REASON の類型。規則で受けている nose:45019020|4848740 の 0.21 m と同じ大きさ）。数値で判断し、qa の視点は撮り直していない。壁の無い落差（just count-bare-drops）は 0、足の違反 0、掘割の敷地の車線 22 本・盛土の敷地の車線 8 か所は台帳の上限の内、地形の探りの外れ 0。",
+   "qa": null,
+   "previous": null
+  },
+  {
    "key": "merge_skipped:813455519:1|24402611",
    "kind": "merge_skipped",
    "run": "813455519",
@@ -2793,9 +2783,9 @@
    "chunk": "813455519:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.005,
+    "maxDzM": 2.925,
     "s0": 306.7,
     "s1": 316.7
    },
@@ -2818,7 +2808,7 @@
    "chunk": "895902565:5",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 3.685,
     "s0": 502.1,
@@ -2853,9 +2843,9 @@
    "chunk": "45019020:40",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.223,
+    "maxDzM": 0.222,
     "s0": 4080.8,
     "s1": 4082.8,
     "lengthM": 2,
@@ -2879,13 +2869,13 @@
    "chunk": "45021972:3",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.16,
-    "s0": 642.3,
+    "s0": 642.2,
     "s1": 650.3,
-    "lengthM": 8,
-    "minGapM": 0.029
+    "lengthM": 8.2,
+    "minGapM": 0.028
    },
    "cap": {
     "maxDzM": 0.16,
@@ -2905,11 +2895,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 1,
-    "minDzM": 0.11,
-    "maxDzM": 0.11
+    "minDzM": 0.08,
+    "maxDzM": 0.08
    },
    "cap": null,
    "status": "accepted",
@@ -2926,7 +2916,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 5,
     "minDzM": 0.06,
@@ -2947,7 +2937,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 1,
     "minDzM": 0.21,
@@ -2968,11 +2958,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 1,
-    "minDzM": 0.06,
-    "maxDzM": 0.06
+    "minDzM": 0.05,
+    "maxDzM": 0.05
    },
    "cap": null,
    "status": "accepted",
@@ -2989,10 +2979,10 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "stations": 1,
-    "minDzM": 0.09,
+    "stations": 2,
+    "minDzM": 0.05,
     "maxDzM": 0.09
    },
    "cap": null,
@@ -3010,11 +3000,32 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 4,
     "minDzM": 0.05,
     "maxDzM": 0.3
+   },
+   "cap": null,
+   "status": "accepted",
+   "by": "rule",
+   "reason": "分合流でつながる 2 本のノーズで、同一面（5 cm 以内）の帯を最大 |Δz| 0.5 m（NOSE_MAX_DZ_M）以内で外れる所（P2.5 の全域の重なりの内訳で 0.5 m 未満の 114 組と同じ類型）。測点の数は縛らない（ship v1 で規則が通す 56 組のうち 14 組が 3〜7 測点）",
+   "qa": null,
+   "previous": null
+  },
+  {
+   "key": "nose:45021976|813455519",
+   "kind": "nose",
+   "run": "45021976",
+   "with": "813455519",
+   "chunk": null,
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "stations": 1,
+    "minDzM": 0.05,
+    "maxDzM": 0.05
    },
    "cap": null,
    "status": "accepted",
@@ -3031,11 +3042,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 3,
     "minDzM": 0.05,
-    "maxDzM": 0.16
+    "maxDzM": 0.13
    },
    "cap": null,
    "status": "accepted",
@@ -3052,7 +3063,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 12,
     "minDzM": 0.07,
@@ -3076,7 +3087,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 4,
     "minDzM": 0.06,
@@ -3100,7 +3111,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 3,
     "minDzM": 0.05,
@@ -3124,7 +3135,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 13,
     "minDzM": 0.06,
@@ -3157,7 +3168,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 23,
     "s0": 490,
@@ -3179,7 +3190,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "minRadiusM": 13
    },
@@ -3200,15 +3211,15 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "probes": 1,
-    "minDzM": 0.1441,
-    "maxDzM": 0.1441,
+    "minDzM": 0.144,
+    "maxDzM": 0.144,
     "s0": 93.6,
     "s1": 93.6,
-    "stepM": 0.1538,
-    "insideM": 0.0069
+    "stepM": 0.1537,
+    "insideM": 0.0073
    },
    "cap": null,
    "status": "accepted",
@@ -3236,15 +3247,40 @@
    "chunk": "45019020:40",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "probes": 1,
-    "minDzM": 0.1467,
-    "maxDzM": 0.1467,
+    "minDzM": 0.146,
+    "maxDzM": 0.146,
     "s0": 4082.9,
     "s1": 4082.9,
-    "stepM": 0.157,
+    "stepM": 0.1561,
     "insideM": 0.0054
+   },
+   "cap": null,
+   "status": "accepted",
+   "by": "rule",
+   "reason": "一体化を手放す点の滑る帯（データの |Δz| が MERGE_FULL_DZ 0.05 m 超 MERGE_MAX_DZ 0.15 m 以下）の 1〜2 測点（0.5 m 以内）で、段が MERGE_MAX_DZ + 床版の弦の許容 × 2（0.17 m）以下、内側の面が弦の許容（0.01 m）以下。帯の段は設計どおりで、弦（Hermite から最大 1 cm）の分だけ測点によって出る（PR 5 の (A)、S6 PR 7c でユーザーの承認のもと規則に）",
+   "qa": null,
+   "previous": null
+  },
+  {
+   "key": "seam_step:45068172:1|45021976|0",
+   "kind": "seam_step",
+   "run": "45068172",
+   "with": "45021976",
+   "chunk": "45068172:1",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "probes": 1,
+    "minDzM": 0.1495,
+    "maxDzM": 0.1495,
+    "s0": 284.4,
+    "s1": 284.4,
+    "stepM": 0.1588,
+    "insideM": 0.0018
    },
    "cap": null,
    "status": "accepted",
@@ -3261,7 +3297,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "lengthM": 68,
     "streetM": 40
@@ -3283,13 +3319,13 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "maxDzM": 0.218,
     "s0": 93.8,
     "s1": 95.6,
     "lengthM": 1.8,
-    "minWidthM": 0.268
+    "minWidthM": 0.265
    },
    "cap": {
     "maxDzM": 0.218,
@@ -3310,9 +3346,9 @@
    "chunk": "45019020:40",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 3.522,
+    "maxDzM": 3.518,
     "s0": 4044.3,
     "s1": 4080.8,
     "lengthM": 36.5,
@@ -3337,9 +3373,9 @@
    "chunk": "4848762:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "maxDzM": 0.851,
+    "maxDzM": 0.853,
     "s0": 504.2,
     "s1": 522.4,
     "lengthM": 18.3,
@@ -3364,7 +3400,7 @@
    "chunk": "24402125:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
     "s1": 197.16,
@@ -3385,7 +3421,7 @@
    "chunk": "24402125:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 197.16,
     "s1": 350.16,
@@ -3406,7 +3442,7 @@
    "chunk": "24402611:1",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 59.57,
     "s1": 249.18,
@@ -3427,11 +3463,11 @@
    "chunk": "24402611:16",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 2185.85,
     "s1": 2235.76,
-    "girderM": 1.76
+    "girderM": 1.81
    },
    "cap": null,
    "status": "accepted",
@@ -3448,7 +3484,7 @@
    "chunk": "24402611:3",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 438.8,
     "s1": 488.77,
@@ -3469,10 +3505,31 @@
    "chunk": "24402611:7",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 867.08,
     "s1": 1098.73,
+    "girderM": 1.72
+   },
+   "cap": null,
+   "status": "accepted",
+   "by": "rule",
+   "reason": "交差・床版の重なりで、離隔が建築限界 + 桁高（2.2 m）に 0.5 m 以内で足りない区間を、桁を薄くして受けた（GIRDER_MIN 1.7 m 以上）。桁高はどちらも仮定（assumptions.ts）",
+   "qa": null,
+   "previous": null
+  },
+  {
+   "key": "thin-girder:45021972:1",
+   "kind": "thin-girder",
+   "run": "45021972",
+   "with": null,
+   "chunk": "45021972:1",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "s0": 166.96,
+    "s1": 333.91,
     "girderM": 1.72
    },
    "cap": null,
@@ -3490,7 +3547,7 @@
    "chunk": "45021972:25",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 6316.42,
     "s1": 6588.3,
@@ -3511,10 +3568,10 @@
    "chunk": "45021972:30",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "s0": 7490.34,
-    "s1": 7783.92,
+    "s0": 7476.34,
+    "s1": 7755.92,
     "girderM": 1.7
    },
    "cap": null,
@@ -3532,11 +3589,11 @@
    "chunk": "45068172:0",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 0,
     "s1": 134.72,
-    "girderM": 1.73
+    "girderM": 1.74
    },
    "cap": null,
    "status": "accepted",
@@ -3546,14 +3603,35 @@
    "previous": null
   },
   {
-   "key": "thin-girder:45554540:25",
+   "key": "thin-girder:45554540:2",
    "kind": "thin-girder",
    "run": "45554540",
    "with": null,
-   "chunk": "45554540:25",
+   "chunk": "45554540:2",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
+   "measured": {
+    "s0": 402.86,
+    "s1": 701.23,
+    "girderM": 2.01
+   },
+   "cap": null,
+   "status": "accepted",
+   "by": "rule",
+   "reason": "交差・床版の重なりで、離隔が建築限界 + 桁高（2.2 m）に 0.5 m 以内で足りない区間を、桁を薄くして受けた（GIRDER_MIN 1.7 m 以上）。桁高はどちらも仮定（assumptions.ts）",
+   "qa": null,
+   "previous": null
+  },
+  {
+   "key": "thin-girder:45554540:24",
+   "kind": "thin-girder",
+   "run": "45554540",
+   "with": null,
+   "chunk": "45554540:24",
+   "district": "central",
+   "block": "1022519232",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 5995.67,
     "s1": 6247.15,
@@ -3567,35 +3645,14 @@
    "previous": null
   },
   {
-   "key": "thin-girder:45554540:3",
+   "key": "thin-girder:45554540:6",
    "kind": "thin-girder",
    "run": "45554540",
    "with": null,
-   "chunk": "45554540:3",
+   "chunk": "45554540:6",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
-   "measured": {
-    "s0": 488.99,
-    "s1": 701.23,
-    "girderM": 2.01
-   },
-   "cap": null,
-   "status": "accepted",
-   "by": "rule",
-   "reason": "交差・床版の重なりで、離隔が建築限界 + 桁高（2.2 m）に 0.5 m 以内で足りない区間を、桁を薄くして受けた（GIRDER_MIN 1.7 m 以上）。桁高はどちらも仮定（assumptions.ts）",
-   "qa": null,
-   "previous": null
-  },
-  {
-   "key": "thin-girder:45554540:7",
-   "kind": "thin-girder",
-   "run": "45554540",
-   "with": null,
-   "chunk": "45554540:7",
-   "district": "central",
-   "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 1303.13,
     "s1": 1554.14,
@@ -3616,7 +3673,7 @@
    "chunk": "895902565:6",
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "s0": 652.39,
     "s1": 876.27,
@@ -3637,7 +3694,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 2,
     "minDzM": 0.07,
@@ -3661,7 +3718,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 17,
     "minDzM": 0.29,
@@ -3685,7 +3742,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 2,
     "minDzM": 0.07,
@@ -3709,11 +3766,11 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
-    "stations": 28,
+    "stations": 27,
     "minDzM": 0.06,
-    "maxDzM": 6.19
+    "maxDzM": 6.25
    },
    "cap": {
     "stations": 29,
@@ -3733,7 +3790,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 2,
     "minDzM": 0.06,
@@ -3757,7 +3814,7 @@
    "chunk": null,
    "district": "central",
    "block": "1022519232",
-   "blockHash": "bc02bc536c16252055561b9ee717d611d9ba3df06239d195f7a65c6820601e91",
+   "blockHash": "5f49bd322f6ed4b103b27856240c99d63684e340b5a1cbc6aef998e3c2a47268",
    "measured": {
     "stations": 15,
     "minDzM": 2.06,

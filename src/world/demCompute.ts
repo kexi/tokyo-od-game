@@ -1,18 +1,28 @@
 import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
 import { newSpan, warn, type Span } from "../log";
-import { parseDemTextSteps, smoothGroundSteps } from "./demData";
+import {
+  fillBlanksSteps,
+  parseDemTextSteps,
+  smoothGroundSteps,
+  type BlankCounts,
+  type BlankSources,
+  type FilledTile,
+} from "./demData";
 
 export type DemRequest = { id: number } & (
   | { kind: "smooth"; data: Float32Array }
   | { kind: "parse"; text: string }
+  | { kind: "fill"; data: Float32Array; sources: BlankSources }
 );
-export type DemReply = { id: number; data: Float32Array } | { id: number; error: string };
+/** A job's result: the tile, and for a fill where its blanks' heights came from. */
+export type DemDone = { data: Float32Array; counts: BlankCounts | null };
+export type DemReply = ({ id: number } & DemDone) | { id: number; error: string };
 type Job = {
   request: DemRequest;
   span: Span;
   timer: ReturnType<typeof setTimeout>;
-  resolve(data: Float32Array): void;
+  resolve(done: DemDone): void;
   reject(error: unknown): void;
 };
 
@@ -30,14 +40,27 @@ export class DemCompute {
   ) {}
 
   smooth(data: Float32Array): Promise<Float32Array> {
-    return this.run({ id: ++this.serial, kind: "smooth", data });
+    return this.run({ id: ++this.serial, kind: "smooth", data }).then((done) => done.data);
   }
 
   parse(text: string): Promise<Float32Array> {
-    return this.run({ id: ++this.serial, kind: "parse", text });
+    return this.run({ id: ++this.serial, kind: "parse", text }).then((done) => done.data);
   }
 
-  private run(request: DemRequest): Promise<Float32Array> {
+  /**
+   * A tile's blanks filled (demData.ts fillBlanks), without the bed under its water (only the build's
+   * piers read it). The sources are copied to the Worker, never transferred: the text edition is the
+   * same array DemStore.surveyedAt reads the water's levels from.
+   */
+  fill(data: Float32Array, sources: BlankSources): Promise<Omit<FilledTile, "bed">> {
+    return this.run({ id: ++this.serial, kind: "fill", data, sources }).then(({ data: filled, counts }) => {
+      const isUncounted = counts === null;
+      if (isUncounted) throw new Error("DEM fill came back without its counts");
+      return { data: filled, counts };
+    });
+  }
+
+  private run(request: DemRequest): Promise<DemDone> {
     return new Promise((resolve, reject) => {
       const job: Job = {
         request,
@@ -77,7 +100,7 @@ export class DemCompute {
       }
       clearTimeout(job.timer);
       this.jobs.delete(event.data.id);
-      job.resolve(event.data.data);
+      job.resolve({ data: event.data.data, counts: event.data.counts });
     });
     worker.addEventListener("error", (event) => {
       event.preventDefault();
@@ -101,14 +124,19 @@ export class DemCompute {
     this.jobs.delete(job.request.id);
     void this.fallback.run(async () => {
       try {
-        const request = job.request;
-        const isSmooth = request.kind === "smooth";
-        const steps = isSmooth ? smoothGroundSteps(request.data) : parseDemTextSteps(request.text);
-        const data = await new FrameWork().run(steps);
-        job.resolve(data);
+        job.resolve(await new FrameWork().run(stepsOf(job.request)));
       } catch (error) {
         job.reject(error);
       }
     });
   }
+}
+
+/** The same filters the Worker runs (dem.worker.ts), a step at a time for the page. */
+function* stepsOf(request: DemRequest): Generator<void, DemDone> {
+  const isFill = request.kind === "fill";
+  if (isFill) return yield* fillBlanksSteps(request.data, request.sources);
+  const isSmooth = request.kind === "smooth";
+  const data = isSmooth ? yield* smoothGroundSteps(request.data) : yield* parseDemTextSteps(request.text);
+  return { data, counts: null };
 }

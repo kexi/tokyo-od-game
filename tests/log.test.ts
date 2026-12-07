@@ -124,6 +124,14 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     durationMs: 23,
     bytes: 524288,
   },
+  dem_text_failed: { key: "29105/12902", error: "Error: HTTP 503" },
+  dem_blanks_filled: {
+    key: "29105/12902",
+    pixels: { blank: 6293, surveyed: 1529, bank: 4764, near: 0, coarse: 0, zero: 0 },
+    hasText: true,
+    textMs: 180,
+    coarseMs: 95,
+  },
   road_network_failed: { error: "x" },
   road_network_prepared: {
     backend: "worker",

@@ -7,6 +7,8 @@ status: draft
 stale_after: 2027-05-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-11-11T10:00:00+09:00 }
 verified:
+  - { by: process:vitest-dem-fill-regen-r2, at: 2026-12-07T00:36:00Z }
+  - { by: process:vitest-dem-fill-regen-r1, at: 2026-12-06T18:40:00Z }
   - { by: process:make-district-routes-r1-5b, at: 2026-11-28T13:30:00Z }
   - { by: process:step0-r1-5b, at: 2026-11-23T18:52:00Z }
   - { by: process:vitest-r1-5-pr133, at: 2026-11-24T04:00:00Z }
@@ -314,6 +316,14 @@ sources:
   - id: perf
     resource: ../.qa/perf/*-streaming/report.json（2026-11-10、芝公園で ?expressway の有無を交互に各 2 回、ローカル保存）
     title: perf-road-streaming の A/B（P1）
+  - id: dem-fill-regen-r2
+    resource: 枝 fix/terrain-fill-dem-blanks（origin/main 2399c01 + PR 3 の差分、レビュー 2 回目の後）で既定範囲を作り直した記録、2026-12-06 23:42〜2026-12-07 00:09Z。その後 origin/main 6394f56 へ載せ替えた（間の差分でビルドの読む 76 個のモジュールに入るのは src/logEvents.ts のログの型だけで、載せ替えた後の 3 つの探りと台帳の数え直しは前と同じ、台帳は替わらなかった）。作業木の .qa/dem-fill-r2/（regen.log、xw-before と比べた xw-pier-diff.mts、piers.mts・piers-tide.mts と piers*.log、pier-neighbours.mts、台帳の探りの cases-*.json と ledger.log、採らなかった形の作り直し xw-a・xw-c と regen-a・regen-c.log）。本体の .qa/realism-design/dem-fill-r2/ に写してある。.qa は git の外
+    title: 橋脚の足を測量まで下ろした既定範囲の作り直し
+    author: claude-opus-5-5
+  - id: dem-fill-regen-r1
+    resource: 枝 fix/terrain-fill-dem-blanks（origin/main df49ac2 + DEM の空白の埋め方、PR 3 のレビュー 1 回目の後）で既定範囲を作り直した記録、2026-12-06 18:11〜18:40Z。origin/main の写し（.qa/dem-fill/base/public/data/expressway）と出荷のデータの比べ（compare-expressway-chunks・compare-expressway-heights、測点ごとの Δz の xw-dz.ts）、base の build の地面の読み 1,412,574 点の新旧（xw-compare.ts・xw-compare.json）、台帳の更新（ledger-base.json、judge-ledger.mjs、cases-*.json、ledger*.log）、探り（feet・holes・lanes・bare・xwterrain の .log）、麻布台の穴の比べ（holes-compare.ts）、分離壁の輪の探し（divider-search.ts）、高架の下の頭上（xwprobe.mts、xw-head-*.json）、床版の走行（deck-drive/、deck-drive-*.log）、テキスト版の無いタイルの埋め方を改めた後の作り直しとの比べ（xw-regen-final.log）。作業木の .qa/dem-fill2/ にあり、本体の .qa/realism-design/dem-fill-r1/ に写してある。最初の版の作り直しの記録は .qa/realism-design/dem-fill/。.qa は git の外
+    title: DEM の空白の埋め方を改めた既定範囲の作り直し
+    author: claude-opus-5-5
 ---
 
 # 構成
@@ -5086,6 +5096,30 @@ PR #135 の差分（main e361dd24 から分かれた 5 コミット）を、111 
 
 **trust signal**: 生成 12 本（ship の基準 2 本、既定範囲 6 本、central 4 本）は、1 本ずつ鍵を取って作った（2026-11-23 13:50〜19:00 UTC、M2 Max、devshell）。ログの build は 45d84d5（ship/pruned）、3aa72e8（ship/all。生成の途中で d985ae9 を commit したが、build の印は生成の始めに読むので全行 3aa72e8）、d985ae9（残り 10 本）で、どれも `+`（汚れた木）なし。3 つの commit の `src/`・`scripts/` は同じで、間の commit は `.qa/` と基準 fixture だけ。この 3 つは WIP の枝 `feat/expressway-decisions-flag`（記録の置き場、消さない）の commit で、main の履歴には無い。PR #136 の 5e85fe0（フラグ）・2797d57（`ground.deferred` の直しと fixture）は、同じ差分（52f418c・45d84d5・d985ae9 の `src`・`scripts`・`tests`・`justfile`）を 9a69baf の上に載せ直した物（レビューで差分の一致を確かめた）。フラグなしの作り直しは 45d84d5。`r1-cs-48dc699`（S7 の形の central、R1-4・R1-5 と共通）は 48dc699。探り（車線・穴・足・地形・同じ道・街路の帯）はゲームと同じ網で、タイルの飛ばし 0。比べの道具と控えは枝 `feat/expressway-decisions-flag` の `.qa/r13/`（`classify.mjs`・`struct.mts`・`records.mts`、`cls-*.json`・`struct-*.json`・`p-*-*.json`・`p-*-*.log`・`cmp-*.log`・`gen-*.log`・`records*.jsonl`）と `.qa/expressway/r13-*.report.json`（e7aece2 で入れた。道具は worktree の絶対パスを決め打ちしている）。テスト: `tests/expresswayGuards.test.ts`（番人と値の表）、`tests/expresswayHeightStructures.test.ts`（T13 が渡した表を読む）、`tests/expresswayFeet.test.ts`（選んだ範囲で外した足が鎖で範囲の内）。
 
+# DEM の空白の埋め方を替えて既定範囲を作り直した（2026-12-06、2026-12-07 に作り直し、同日に橋脚の足だけ作り直した）
+
+ビルドの地面（scripts/demTiles.ts `BuildDem`）は、ゲームと同じく DEM5A の PNG 版の空白を src/world/demData.ts `fillBlanks` で埋める（[地形](terrain-and-geoid.md)「DEM の空白を測量で埋める」）。2026-12-06 の最初の版（テキスト版の値を水の上にも入れた）で作ったデータは、水の上の地面が測量時の水面へ沈み、高架の縦断も沈んでいた（PR 3 のレビュー 1 回目: 浜崎橋 24402611 s 3696 の路面 16.20 → 12.48 m、盛土 4853799:2 が −2.11 m、高架の下の街路の頭上の最小 5.88 → 4.91 m）。埋め方を改め（テキスト版が水面と読む所とテキスト版も空白の所に、水際の 2 画素の奥から運んだ岸の高さ）、2026-12-07 に既定範囲をもう一度作り直した。[^dem-fill-regen-r1]
+
+- **作り直した後**（`just make-expressway-data`、934 秒、出力 454,033 → 455,109 B）: チャンク 314 → 312（違う 259・同じ 53・base だけ 2。45554540 の始まりの盛土が 65 → 105 m に伸び、0〜701 m が 4 → 3 チャンクになって以降の番号が 1 つずれた）、測点 4,529 → 4,516。範囲の診断は deck_overlap 24 → 25（増えたのは 45021976 と 813455519 のノーズ 1 測点 0.05 m、規則で許可）・vertical_fallback 400 → 399、23 区内の許可されない診断は前後とも 0。未収束 14・閉鎖 0 は前と同じ。build の `log_schema_invalid` 880 件（`expressway_diagnostic` の `outside`）は base の build でも 881 件出る。
+- **路面の高さ**（`compare-expressway-heights`、同じ 4,232 測点）: 中央値 0.038 m・p90 1.342 m・p99 4.604 m・最大 4.806 m（最初の版は 0.014・2.298・3.419・3.718 m）。構造ごとの Δz（頭 − base）は、高架 3,608 測点で最小 −2.24・p5 −1.07・中央値 0・p95 +1.84・最大 +4.81 m、盛土 173 測点で −0.20〜+1.04 m、掘割・トンネルは ±0.01 m。
+  - 下がった所（最初の版で沈んだ所）: 浜崎橋 24402611 s 3696 は 16.20 → 14.62 m（−1.57 m。地面は 4.79 → 2.23 m、DEM10B は古川の土手 2.6〜3.0 m より 1.5 m 高かった）、45021976 s 1362 は −1.58 m。古川の 207111988 s 278 は −0.74 m。4853799 は高架 :0・:1 が +0.8〜+1.1 m、盛土 :2 が +1.04 m（最初の版は −2.11 m）。
+  - 上がった所: レインボーブリッジの台場の取付け 4848762:38（s 3918〜3983）と 45019020:4（s 751〜902）が +4.8 m（35.6350,139.7802 付近。路面 11.14 → 15.94 m）。下の地面が 0.0〜0.4 → 4.4〜5.6 m に替わった所で、台場の岸壁（PNG 版 5〜6 m、水際の 1.3〜1.4 m を外した奥）の高さが、テキスト版も空白の海へ 18 画素（約 70 m）運ばれた。前の DEM10B はここで値が無く 0、最初の版は水際の 1.4 m を運んで +1.5 m だった。床版の走行（`just check-deck-drive`、経路表 scripts/qa/deckRoutes.ts に足した daiba-upper-east（4848762 s 3600〜4200）・daiba-upper-west（45019020 s 550〜1150。2026-12-07 に「芝浦」から改名した。.qa の deck-drive の記録では shibaura-upper-east・-west の名）と、rainbow-upper-east・-west）は 4 経路とも失敗 0（|dy| 最大 0.074 m、目標速度からの落ち込み最大 3.9 km/h、落下・建物との交差・停止 0）。
+  - 古川のように PNG 版そのものが水路の中に水面の値（−0.6 m）を持つ所は、地面がなお前より低い（埋めるのは空白だけ）。base の build が地面を読んだ 1,412,574 点を今の `BuildDem` で読むと、1 m 超違う点が 65,882（最初の版 76,134）、最大 8.64 m（飯田橋 35.707668,139.743306 の神田川: DEM10B 9.60 m → 0.96 m。PNG 版がこの水路の半分ほどに水面の 0 m 前後を持ち、DEM10B は両岸の 4〜5 m よりも 5 m 高かった）。
+- **高架の下の街路の頭上**（レビューの道具 rv/xwprobe.mts を 35.653075,139.74968 と 35.653086,139.754157 の開始で）: 最小 6.35 m（base 5.88 m、最初の版 4.91 m）、4.5 m 未満 0（base は 1・4 か所、床版の下を通る川の橋）。
+- **台帳**（`just update-expressway-ledger` に 3 つの探りの一覧を渡して）: `new` 9 件を受けた（`by: review`、数値だけで判断し qa の視点は撮り直していない。理由に前の cap と今の値と前の判断を書いた、.qa の judge-ledger.mjs）。
+  - 前の cap を出た 4 件（|Δz| の前の cap → 今、どれも 1.3〜4.3 m 離れた 2 枚の床版）: merge_skipped:24402611:17|45021976（3.64 → 3.722 m、区間は s 2237.4〜2284.9 に縮んだ）、45021972:1|45554540（3.504 → 3.770 m）、45021972:2|45554540（3.328 → 3.609 m）、45554540:32|45021972（前の :33、3.501 → 3.768 m）。
+  - 番号がずれただけで前の cap の内の 3 件: 45554540:29|45019020（前の :30、2.951 m ≤ 3.09）、45554540:31|813455519（前の :32、0.364 ≤ 0.65 m）、45554540:33|24402611（前の :34、0.187 ≤ 0.206 m）。
+  - 新しい組 2 件: merge_skipped:4853798:1|45021976（s 199.5〜202、0.196 m）と 45021976:15|4853798（s 2133〜2136、0.209 m）。芝公園出口 4853798 が 45021976 から分かれる手放す点（let_go:4853798:1|45021976|0、s 199.4、規則で受けている）のすぐ先で、分合流のノーズの類型（allowlist.ts NOSE_REASON。規則で受けている nose:45019020|4848740 の 0.21 m と同じ大きさ）。車線の縁に段が出うるのはこの 2 件（0.2 m）。
+  - 規則で受けた事例が 3 件増えた（nose:45021976|813455519 の 0.05 m、seam_step:45068172:1|45021976|0 の段 0.159 m、thin-girder:45021972:1 の 1.72 m の桁 s 167〜334）。無くなった 12 件（番号がずれた 7 件と、let_go:45554540:34|24402611|0・let_go:4848755:4|45019020|0・merge_skipped:45019020:8|4848755・merge_skipped:4848755:4|45019020・merge_skipped:45554540:10|45021972 の手放す点・重なりの移り）は `--prune` で消した。budget を書き直した（nose 7 → 8、seam_step 2 → 3、thin-girder 13 → 14、seamProbes 3,683 → 3,691。heightKm の over15Km 12.657・over20Km 9.124 は上限 13.5・9.5 の内）。
+- **探り**: 足（check-expressway-feet）違反 0、掘割の敷地の車線（check-hole-lanes）22 本・最長 68 m（台帳の cap と同じ）、盛土の敷地の車線（check-expressway-lanes）8 か所（上限 8）、地形の探り（check-expressway-terrain）terrainOut・drawnOut・colliderOut・streetOut 0（endTerrainOut 67。base 68〜71）、壁の無い落差（count-bare-drops）0。
+- **釘を作り直した**: tests/expresswayGradeStructures.test.ts の麻布台の穴は [88, 215627151, 812888198] → [88, 399689541, 352219551]（737538573:2 の穴の縁の頂点が最大 0.037 m 動き、1,502.6 → 1,503.1 m²、頂点の数は 16 のまま。:0 は同じ）。tests/expresswayDivider.test.ts の 分離壁の始まりの 2 つの輪は、45554540:34 s 7985.98 から 45554540:33 s 7984.19 に移した（手放す点が s 7986 → 7984.2 に動き、同じ形の 2 つの輪がそこに立つ）。このテストは、輪を取り除く順を直す前の形（expresswayDeck.ts の `isByDivider` を外して先着だけにする）に戻しても、base のデータでも今のデータでも落ちない（手放す点が親の縁の頂点に重なる所が、どちらのデータにも無い）。前から。
+- **橋脚の足**（2026-12-07、PR 3 のレビュー 2 回目の後にもう一度作り直した）: 埋めが水の上に運ぶ岸の高さに橋脚の足が立ち、ゲームの水域の中の橋脚の底が水面より 1 m 超上のものが 101 → 208 本に増えていた（台場の取付け 4848762:37 s 3850 で 4.97 m、高浜運河 45021972:10 で 4.34 m）。足だけを測量の値まで下ろすようにした: `BuildDem.footAt`（demData.ts `fillBlanks` の `bed`・`footGround`・`cornerFoot`）を `SolveOptions.pierFoot` で `chunkRun` に渡し、書く足は `min(地面, pierFoot)`。橋脚が立つかは今までどおり地面で決める。仕組みと採らなかった形は [地形](terrain-and-geoid.md)「橋脚の足を測量まで下ろす」。[^dem-fill-regen-r2]
+  - 作り直し（`just make-expressway-data`、1,606 秒、負荷平均 40〜70、出力 455,109 → 454,904 B）の前後で、違うのは橋脚 952 本のうち 338 本の足の値だけ（下がった 338・上がった 0、最大 6.21 m）。チャンク・測点・橋脚の位置と数・ほかの値はすべて同じ。report.json は block の `dataHash` 1 つ、meta.json は `bytes` だけが違う。路面の高さ・診断・探りの結果は前の作り直しのまま。
+  - 台帳は 3 つの探り（足の違反 0、掘割の敷地の車線 22 本・最長 68 m、盛土の敷地の車線 8 か所）の一覧を渡して `just update-expressway-ledger` を掛け、150 件の `blockHash` だけが替わった（状態・cap・budget は同じ、`new` 0）。
+  - 水域の中の橋脚 349 本で、底が水面より 1 m 超上は base 101 → 0（レビューの道具。平均潮位 +0.059 m で数えても 102 → 0、最大 0.43 m）。
+  - 台場の取付けの路面が 4.8 m 上がったことは残した（上の「上がった所」）。戻すには、テキスト版も空白の所へ岸を運ぶのをやめることになる。
+- **確かめていないこと**: 受けた 9 件の qa の視点は撮り直していない（expressway/changeover-11-45554540、merge-45554540-32、merge-45554540-33-45021972 など）。レインボーブリッジの台場の取付けが 4.8 m 上がった形の見た目（撮影）、ほかの経路の床版の走行、街路の走行（check-street-drive）。出荷範囲のスコアカードの基準（tests/fixtures/expresswayScorecard.ship.json）は作り直していない。
+
 # 未対応・既知の欠落
 
 - S7-3c（S7-3 の判定 0 から）: 格子の測点の間で地表が半ステップの内に大きく下がると、T12 が出る。コンパイラは 5 m の格子の測点でだけ、3 点の最低の地表で天井を守り、検査はファイルの測点ごとに、その測点の地表で見るため。
@@ -5201,3 +5235,7 @@ PR #135 の差分（main e361dd24 から分かれた 5 コミット）を、111 
 [^r1-5a]: 指示は scratchpad の p27/s7r/r1-5-instructions.md（設計 Fable、2026-11-23）とコーディネーターの返事（配り方・事故の扱い・測った数 0・場所の表の型）。控えは `.qa/street-drive.mts`（7c、SHA-256 feae73bc…、git 管理外）。走行の記録は `.qa/street-drive-a1-new/`・`.qa/r15-runs/`（ローカル、git 管理外）。計測のフォルダは R1-1b の `.cache/expressway-area/r1b-g3` と R1-3 の `r1-cs-48dc699`（読むだけ）。
 
 [^r1-5b]: 指示は plan-backup の p27/s7r/r1-5-instructions.md（設計 Fable、2026-11-23）と追記 1・2（ユーザーの決定、2026-11-24、コーディネーター経由）。表と試し走りの記録は `.qa/district-routes/`・`.qa/drive-deck-b5-*`・`.qa/r15-runs/b5-*`（ローカル、git 管理外）。計測のフォルダは R1-3 の `r1-cs-48dc699`（読むだけ）。
+
+[^dem-fill-regen-r1]: DEM の空白の埋め方を改めた既定範囲の作り直し
+
+[^dem-fill-regen-r2]: 橋脚の足を測量まで下ろした既定範囲の作り直し

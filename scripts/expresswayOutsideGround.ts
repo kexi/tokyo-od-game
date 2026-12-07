@@ -1,6 +1,7 @@
 // What lies under the expressway outside the 23 wards (R1-1a 7, plan 10.3): per written station of a
-// data folder outside the wards, whether GSI's DEM5A has the pixel there (else the ground falls to
-// DEM10B, scripts/demTiles.ts and src/world/dem.ts alike) and whether a gated PLATEAU prefecture's
+// data folder outside the wards, whether GSI's DEM5A (its PNG edition) has the pixel there (else the
+// ground is filled: DEM5A's text edition or its surveyed neighbours, then DEM10B, src/world/demData.ts
+// fillBlanks for scripts/demTiles.ts and src/world/dem.ts alike) and whether a gated PLATEAU prefecture's
 // municipality regions hold it (public/data/plateau/tileset.json: else no buildings stand there).
 // Reads the DEM tiles from .cache/gsi-dem only (the build of that folder cached every tile under
 // its stations). One JSON file and one log line.

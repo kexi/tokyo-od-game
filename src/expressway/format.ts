@@ -51,7 +51,10 @@ export type XwFeature = (typeof XW_FEATURES)[number];
  * XW_FEATURES: a feature the writer adds before the reader draws it is refused until then (S7-3).
  */
 export const XW_READER_FEATURES: readonly XwFeature[] = ["below", "height-structures", "below-junctions"];
-/** Values per pier in `XwChunk.piers`: s, ground (T.P. m). */
+/**
+ * Values per pier in `XwChunk.piers`: s, and the ground its foot stands on (T.P. m): by and over the
+ * water the survey under it, below the ground drawn there (scripts/demTiles.ts BuildDem.footAt).
+ */
 export const PIER_STRIDE = 2;
 /**
  * Values per crossing in `XwChunk.cross`: s, the top of what is crossed (T.P. m), the clearance

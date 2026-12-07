@@ -4995,6 +4995,11 @@ export type SolveOptions = {
   objective?: Objective;
   /** Where a viaduct-tagged run's structure comes from (Plan.structures); the plan's when absent. */
   structures?: "tags" | "height";
+  /**
+   * Where a pier's foot stands (T.P. m), never above `ground`: the survey under the water and the
+   * water's edge the ground was drawn over (scripts/demTiles.ts BuildDem.footAt). `ground` when absent.
+   */
+  pierFoot?: GroundSampler;
 };
 
 /** A block's first QP over BLOCK_MAX_VARIABLES (I7): the build stops, naming the block and its runs. */
@@ -5594,7 +5599,15 @@ export function solvePlan(
     }
     if (!s) continue;
     features[id] = runFeatures(s.rp);
-    const runChunks = chunkRun(plan, s, ground, objectPolys, blockHeightAt, structureOfSolved(solved));
+    const runChunks = chunkRun(
+      plan,
+      s,
+      ground,
+      options.pierFoot ?? ground,
+      objectPolys,
+      blockHeightAt,
+      structureOfSolved(solved),
+    );
     const structure = over ? structureCheck(over, runChunks) : null;
     chunks.push(...runChunks);
     runs.push({
@@ -7191,6 +7204,7 @@ function chunkRun(
   plan: Plan,
   s: Solved,
   ground: GroundSampler,
+  pierFoot: GroundSampler,
   objects: ObjectPoly[],
   heightAt: HeightAt,
   /** The solved runs' structures (S7-2 3.6: the openings and portals beside a lowered approach). */
@@ -7329,7 +7343,12 @@ function chunkRun(
     const g = ground(p.lon, p.lat);
     const z = evalRun(s, at).z;
     const isTallEnough = z - GIRDER - g > 1.5;
-    if (isTallEnough) piers.push(at, g);
+    // Whether a pier stands is judged on the ground drawn there; its foot reaches down to the survey
+    // under it (pierFoot): over the water the ground is the banks' heights carried in, and a foot on
+    // it hung up to 5 m over the water (台場, 4848762 s 3850). Why not judge on the foot too: that
+    // would add piers where the deck stands low over the drawn ground, a question of its own, not of
+    // how far a standing pier reaches down.
+    if (isTallEnough) piers.push(at, Math.min(g, pierFoot(p.lon, p.lat)));
   }
   const wayAtSample = (sampleIdx: number) => plan.net.ways.get(rp.wayAt[sampleIdx - rp.i0])!;
   const sec = (sampleIdx: number) => {

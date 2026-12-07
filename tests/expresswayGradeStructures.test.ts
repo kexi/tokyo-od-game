@@ -609,8 +609,11 @@ describe("掘割と土被りのあるトンネルの継ぎ目、既定データ�
     // there, so no polygon either way (knowledge「P2.7-6 PR 7c」). S7-4b put the hole's edge between
     // stations: :2's opens at s 490.84 (share 0.909 of 472.67–492.67, ground − road 7.197 → 6.650 m)
     // instead of s 492.67, one vertex more each side (14 → 16, 1,473 → 1,499 m²); the cut :0 is a
-    // hole all along and does not change (knowledge「S7-4b 穴の縁の補間」).
-    expect([n, h, m]).toEqual([88, 215627151, 812888198]);
+    // hole all along and does not change (knowledge「S7-4b 穴の縁の補間」). PR 3 filled the DEM's
+    // blanks from the survey (the banks' heights where it reads water) and the data was built on
+    // that ground again: :2's hole edge moved by up to 0.037 m (1,502.6 → 1,503.1 m², 16 vertices
+    // as before); :0 does not change (knowledge/expressway-generation.md「DEM の空白の埋め方を替えて」).
+    expect([n, h, m]).toEqual([88, 399689541, 352219551]);
   });
 
   it("the shipped 麻布台 holes cover exactly the stations isHoleAt opens, each stretch out to its crossings between stations", () => {

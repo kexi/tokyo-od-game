@@ -560,8 +560,9 @@ log("expressway_objective_chosen", {
   targetScale: objective.kind === "v2" ? objective.targetScale : null,
 });
 const heightAt = (lon: number, lat: number) => dem.heightAt(lon, lat);
+const pierFoot = (lon: number, lat: number) => dem.footAt(lon, lat);
 let result: CompileResult;
-if (rampShiftM === null) result = solvePlan(plan, heightAt, objects, { objective });
+if (rampShiftM === null) result = solvePlan(plan, heightAt, objects, { objective, pierFoot });
 else {
   // 案 A end to end (compile.ts solveWithRampShift): solved on the whole components, the ramps moved, solved
   // again, the moves that made a ramp worse dropped, and the range solved from the last plan.
@@ -575,7 +576,7 @@ else {
     heightAt,
     objects,
     rampShiftM,
-    { objective },
+    { objective, pierFoot },
     async (p) => {
       await dem.prefetch(groundPoints(p));
     },

@@ -102,7 +102,10 @@ export function quantile(values: readonly number[], p: number): number {
 export type LevelSamples = {
   /** DEM5A as surveyed, at water pixels (empty where DEM5A has no value on the water). */
   surveyed: readonly number[];
-  /** The game's filled DEM at water pixels (DEM10B or 0 where DEM5A has none: the open sea). */
+  /**
+   * The game's filled DEM at water pixels (demData.ts fillBlanks: the banks' heights within
+   * BLANK_REACH of them, beyond that the surveyed surface, DEM10B, or 0 on the open sea).
+   */
   filled: readonly number[];
   /** DEM5A on the land just around the water. */
   land: readonly number[];
@@ -116,10 +119,11 @@ export type LevelSamples = {
  * - A surveyed surface inside the tidal band is tidal water: it gets the mean tide level instead of
  *   the moment of the survey (the shader adds the predicted tide). Outside the band the surveyed
  *   surface is held by a lock or weir, or is a pond or an upper river, and is kept.
- * - DEM5A is often blank on wide water (隅田川 at 駒形, the sea), and DEM10B fills it with values
- *   near the banks', so blank water is judged by its shores: the sea when no land is near, tidal
- *   between lowland banks, and otherwise 1.5 m below the lowest bank nearby (旧中川 in the 江東
- *   zero-metre zone, beside banks sloping down to −1.5 m, is held near A.P. −1 m by locks).
+ * - DEM5A is often blank on wide water (隅田川 at 駒形, the sea) in both editions, and the fill gives
+ *   it values near the banks' (theirs carried in, then DEM10B's), so blank water is judged by its
+ *   shores: the sea when no land is near, tidal between lowland banks, and otherwise 1.5 m below the
+ *   lowest bank nearby (旧中川 in the 江東 zero-metre zone, beside banks sloping down to −1.5 m, is
+ *   held near A.P. −1 m by locks).
  */
 const inBand = (h: number) => h >= TIDE.bandLow && h <= TIDE.bandHigh;
 
@@ -134,7 +138,7 @@ export function chooseLevel(samples: LevelSamples, meanTide: number): LevelChoic
   const hasLand = samples.land.length > 0;
   if (!hasLand) {
     // Open water out of sight of land: the sea when the filled DEM is at sea level; mid-river
-    // (DEM10B's fill there is the banks') it takes after the shore (see fillUnknown).
+    // (the fill there is the banks') it takes after the shore (see fillUnknown).
     const isSea = !Number.isFinite(filled) || inBand(filled);
     if (isSea) return { level: meanTide, tide: 1, source: "tide", surveyed: null };
     return { level: Number.NaN, tide: Number.NaN, source: "unknown", surveyed: null };
