@@ -622,6 +622,89 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.55);
 }
 
+/* 到着: the loading screen after 移動 or スタート (src/game/arrivalScreen.ts). The whole viewport and
+   opaque, the title's gradient over a solid ground: the town behind it is still being built. The base
+   dialog rule's size caps, border and rounding are all undone here. */
+#arrival {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  color: var(--fg);
+  background-color: #070c16;
+  background-image: radial-gradient(circle at 30% 20%, rgba(29, 59, 102, 0.55), rgba(7, 12, 22, 0.85) 70%);
+}
+#arrival[open] {
+  display: grid;
+  place-items: center;
+}
+/* Nothing behind the screen but the world it fades to. */
+#arrival::backdrop {
+  background: transparent;
+}
+#arrival.lifting {
+  opacity: 0;
+  transition: opacity 0.25s ease-out;
+}
+.arrival-card {
+  width: min(480px, 100%);
+  text-align: center;
+}
+/* A long place breaks before 「へ移動中」, not inside a word (Shibuya-Dogenzaka へ移／動中): CJK breaks
+   only at spaces, a word wider than the card still breaks rather than spill over it. */
+#arrival-title {
+  font-size: clamp(22px, 4vw, 32px);
+  letter-spacing: 0.04em;
+  margin: 18px 0 8px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.arrival-stage-line {
+  min-height: 1.5em;
+  font-size: 14px;
+  margin: 0;
+}
+#arrival-percent {
+  font-variant-numeric: tabular-nums;
+}
+#arrival-bar {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: width 0.3s;
+}
+/* A transform animation runs on the compositor: it keeps turning while the page's thread is busy
+   with the road work's 32 ms slices. */
+.arrival-spinner {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.15);
+  border-top-color: var(--accent);
+  animation: arrival-spin 0.9s linear infinite;
+  will-change: transform;
+}
+@keyframes arrival-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrival-spinner {
+    animation: none;
+  }
+  #arrival.lifting {
+    transition: none;
+  }
+}
+
 dialog dl {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -530,6 +530,18 @@ measure-road-streaming:
 measure-road-nearest:
     node scripts/qa/perf-road-nearest.mjs
 
+# 移動とスタートから運転できるまでの時間と、その時点の街・道路作業・交通・その後のフレームを .qa/arrival/<label>.json に書く（開発サーバーが必要。比べる版は別の開発サーバーで配って base を替える。args に --rounds・--starts・--tail・--cdp・--out）
+measure-arrival label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    node scripts/qa/measure-arrival.mjs --label {{ label }} --base {{ base }} {{ args }}
+
+# measure-arrival の 2 つの結果（変更前・変更後）を受け入れ条件の項目で比べる
+compare-arrival before after:
+    node scripts/qa/measure-arrival.mjs --compare {{ before }} {{ after }}
+
+# 移動・スタートの読み込み画面の振る舞い（すぐ出る・不透明・キーとパッドで閉じない・一時停止中の移動・連続の移動・道路の読み込み中の近くへの移動・同じ場所への連続の移動・捨てた舗装の取得に待たされない・断られた移動・道路タイルが止まったときの 20 秒と「読み込みが続いています」・スタートと移動の後に放した車がばねの上に立ち（地面から 0.7 m 以上）、最初のアクセルで 0.1 m より跳ね上がらない）を確かめ、.qa/arrival/check.json と撮影を書く（開発サーバーが必要）
+check-arrival base="http://localhost:5173/tokyo-od-game/" *args:
+    node scripts/qa/check-arrival.mjs --base {{ base }} {{ args }}
+
 # 信号の交差点照合を、枝の元（main）の TrafficControl と実地域（東京駅・吾妻橋）の道路網で交互に 30 回ずつ測り、出力の一致を確かめる（開発サーバーが必要）
 measure-signal-network:
     node scripts/qa/perf-signal-network.mjs

@@ -36,7 +36,14 @@ import {
 } from "./facade";
 import { sharedDraco } from "../render/draco";
 import { startLoad, stepLoad, type LoadCounts, type LoadState } from "./loadProgress";
-import { countLeft, nearbyLoading, NearbyMarks, stepNearby } from "./nearbyLoad";
+import {
+  countLeft,
+  nearbyLoading,
+  NearbyMarks,
+  stepNearby,
+  nearbyFirstOrder,
+  type QueueOrder,
+} from "./nearbyLoad";
 import { log } from "../log";
 import { retireObject } from "../render/retire";
 import { featureCeilings, indexCutPoints, type LocalCutPoint } from "./buildingCut";
@@ -343,6 +350,22 @@ export class Buildings {
   private readonly detailRegion = new SphereRegion({ mask: false });
   /** Marks the near town's tiles that reach NEARBY_RADIUS_M round the load's centre (src/world/nearbyLoad.ts). */
   private readonly nearbyMarks = new NearbyMarks();
+  /**
+   * While set (under the loading screen after a 移動 or スタート: src/game/arrival.ts), the tiles
+   * marked nearby are downloaded and parsed before any other (nearbyFirstOrder).
+   */
+  nearbyFirst = false;
+  /**
+   * Until when (ms, update's clock) the tiles are parsed one at a time: from the loading screen's
+   * finish until a moment after it lifts (src/game/arrival.ts). Each parsed tile lands on the main
+   * thread (its façade, its cuts) and is drawn for the first time in the next frame, and the library
+   * runs 5 parses at once; the town beyond 300 m (all of it after a town_timeout) went on landing
+   * in front of a player just let go. Why not wait for it under the screen instead: a town_timeout
+   * lift is one whose town stalls, and the wait would only run to the caps.
+   */
+  paceUntil = 0;
+  /** The library's own number of parses at once, given back once the pace is over. */
+  private parseJobs = 0;
   loadedCount = 0;
   /** Footprints (local XZ rings) of buildings drawn by hero models instead (landmarks). */
   private hidden: Vector3[][] = [];
@@ -708,6 +731,9 @@ export class Buildings {
     this.detailRegion.sphere.set(centerEcef, DETAIL_RADIUS);
     this.farRegion.sphere.set(centerEcef, QUALITY.farBuildingRadius);
     this.nearbyMarks.sphere.center.copy(centerEcef);
+    // The queue is the library's module-wide one: the far skyline is paced with the town.
+    const isPaced = now < this.paceUntil;
+    this.tiles.parseQueue.maxJobs = isPaced ? 1 : this.parseJobs;
     this.tiles.update();
     this.nearLoad = stepLoad(this.nearLoad, loadCounts(this.tiles, this.nearFinished), now);
     this.stepNearby(now);
@@ -797,6 +823,18 @@ export class Buildings {
     regions.addRegion(this.detailRegion);
     regions.addRegion(this.nearbyMarks);
     tiles.registerPlugin(regions);
+    // The library's module-wide queues, shared with the far skyline (its tiles are never marked
+    // nearby, so they only go behind): createTiles runs once, so they are wrapped once.
+    const queues = [tiles.downloadQueue, tiles.parseQueue] as unknown as Array<{
+      priorityCallback: QueueOrder | null;
+    }>;
+    for (const queue of queues)
+      queue.priorityCallback = nearbyFirstOrder(
+        queue.priorityCallback,
+        (tile) => this.nearbyMarks.distanceOf(tile) !== undefined,
+        () => this.nearbyFirst,
+      );
+    this.parseJobs = tiles.parseQueue.maxJobs;
     tiles.errorTarget = QUALITY.isMobile ? 26 : 16;
     this.detailRegion.errorTarget = tiles.errorTarget;
     // The item limits stay the library's (6,000 / 8,000): the bytes bound the town.

@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { Sphere, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { LOAD_HOLD_MS, startLoad, stepLoad, type LoadState } from "../src/world/loadProgress";
-import { countLeft, nearbyLoading, NearbyMarks, NEARBY_RADIUS_M, stepNearby } from "../src/world/nearbyLoad";
+import {
+  countLeft,
+  nearbyFirstOrder,
+  nearbyLoading,
+  NearbyMarks,
+  NEARBY_RADIUS_M,
+  stepNearby,
+} from "../src/world/nearbyLoad";
 
 /** Bounds of a tile: a sphere at `x` m east of the origin (the load's centre) with `radius`. */
 const bounds = (x: number, radius = 10) => {
@@ -155,7 +162,7 @@ describe("which progress each part of the game reads", () => {
   it("the loading screen and the warp's landing wait for the nearby town", () => {
     const screen = block(main, "const tilesProgress =", "const isReady");
     expect(screen).toMatch(/buildings\.nearbyLoadProgress\(\)/);
-    const warp = block(main, "const finishWarp =", "if (!isGroundReady || !isTownReady)");
+    const warp = block(main, "const finishWarp =", "if (!isTownReady && !isStreetFirst)");
     expect(warp).toMatch(/isTownReady = buildings\.nearbyLoadProgress\(\) >= 0\.999/);
     expect(warp).not.toMatch(/buildings\.loadProgress\(\)/);
   });
@@ -165,5 +172,57 @@ describe("which progress each part of the game reads", () => {
     expect(main).toMatch(/farProgress: buildings\.farLoadProgress\(\)/);
     const buildings = read("src/world/buildings.ts");
     expect(buildings).toMatch(/isTownLoaded = this\.loadedCount > 0 && this\.loadProgress\(\) >= 0\.999/);
+  });
+});
+
+describe("the near town's tiles first in the queues under the loading screen (nearbyFirstOrder)", () => {
+  /** Tiles as the library's queues order them: in the camera's view first, then nearer first. */
+  type Tile = { id: string; inView: boolean; distance: number; nearby: boolean };
+  const base = (a: object, b: object) => {
+    const [x, y] = [a as Tile, b as Tile];
+    if (x.inView !== y.inView) return x.inView ? 1 : -1;
+    return y.distance - x.distance;
+  };
+  /** The order the queue runs them in: it sorts, then pops from the end. */
+  const runOrder = (tiles: Tile[], order: (a: object, b: object) => number) =>
+    tiles
+      .toSorted(order)
+      .toReversed()
+      .map((t) => t.id);
+  const tiles: Tile[] = [
+    { id: "ahead-far", inView: true, distance: 2_000, nearby: false },
+    { id: "ahead-near", inView: true, distance: 120, nearby: true },
+    { id: "behind-near", inView: false, distance: 80, nearby: true },
+    { id: "ahead-mid", inView: true, distance: 600, nearby: false },
+    { id: "behind-far", inView: false, distance: 900, nearby: false },
+  ];
+  const isNearby = (t: object) => (t as Tile).nearby;
+
+  it("runs every nearby tile before the rest while on, even one behind the camera", () => {
+    const order = nearbyFirstOrder(base, isNearby, () => true);
+    expect(runOrder(tiles, order)).toEqual([
+      "ahead-near",
+      "behind-near",
+      "ahead-mid",
+      "ahead-far",
+      "behind-far",
+    ]);
+  });
+
+  it("keeps the library's own order while off (in play)", () => {
+    const order = nearbyFirstOrder(base, isNearby, () => false);
+    expect(runOrder(tiles, order)).toEqual(runOrder(tiles, base));
+    expect(runOrder(tiles, base)).toEqual([
+      "ahead-near",
+      "ahead-mid",
+      "ahead-far",
+      "behind-near",
+      "behind-far",
+    ]);
+  });
+
+  it("takes no order as all equal when the queue had none", () => {
+    const order = nearbyFirstOrder(null, isNearby, () => false);
+    expect(order(tiles[0], tiles[1])).toBe(0);
   });
 });

@@ -1335,6 +1335,11 @@ export const LOG_EVENTS = {
   warp_landed: info({
     to: z.string(),
     durationMs: z.number(),
+    /**
+     * Under the loading screen the car went straight onto its street once the place's streets were
+     * in, before the town round the place (src/game/arrival.ts waits for the town there).
+     */
+    streetFirst: z.boolean(),
     kind: z.enum(["street", "expressway"]).optional(),
     xid: z.string().optional(),
     lat: z.number().optional(),
@@ -1351,6 +1356,30 @@ export const LOG_EVENTS = {
   warp_expressway_spots: info({ tiles: count, spots: count }),
   /** Reading or naming the expressway's spots threw (expresswayWarp.ts): no spots, 移動 retries when opened again. */
   warp_expressway_spots_failed: failure({ error }),
+  /**
+   * Span `arrival-<n>`: the loading screen after a 移動 (`to`: the place, the last one chosen) or
+   * スタート (`to`: the start's name) until the drive (src/game/arrival.ts). Shown again on the same
+   * span when another 移動 is chosen under it.
+   */
+  arrival_shown: info({ kind: z.enum(["start", "warp"]), to: z.string() }),
+  /**
+   * The screen lifts: `durationMs` since it was shown (or sent elsewhere), `gatesMs` since when each
+   * gate met at the lift had been met (landed, roadData, town, roadsIdle, onStreet, finish).
+   */
+  arrival_lifted: info({
+    kind: z.enum(["start", "warp"]),
+    to: z.string(),
+    durationMs: z.number(),
+    reason: z.enum(["ready", "town_timeout", "timeout"]),
+    gatesMs: z.record(z.string(), z.number()),
+  }),
+  /** The screen lifted at its 20 s with `missing` still not met. */
+  arrival_timeout: warning({
+    kind: z.enum(["start", "warp"]),
+    to: z.string(),
+    durationMs: z.number(),
+    missing: z.array(z.string()),
+  }),
   day_end: info({
     distanceM: z.number(),
     violations: count,
