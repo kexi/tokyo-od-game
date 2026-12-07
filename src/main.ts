@@ -38,7 +38,7 @@ import {
 import { startPhoneTownHud } from "./debug/phoneTownHud";
 import { armWatch, pageStorage } from "./phoneTownWatch";
 import { buildGraphicsPanel, buildTitlePreset } from "./game/graphicsPanel";
-import { savedVoice, saveVoice } from "./game/titlePrefs";
+import { savedStart, savedVoice, saveVoice } from "./game/titlePrefs";
 import type { GraphicsSettings } from "./graphics";
 import { expandPois, GeoidGridSchema, PoiFileSchema, type Category, type Poi } from "./data/schema";
 import { haversineMeters } from "./geo/ellipsoid";
@@ -100,7 +100,8 @@ import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicyc
 import { SidewalkNetwork } from "./world/sidewalks";
 import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
-import { initStartPicker, readStart } from "./game/startPoint";
+import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
+import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
@@ -501,6 +502,16 @@ async function main(): Promise<void> {
     .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
   const spawn = readStart(SPAWN_DEFAULT, stations);
   initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn);
+  // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
+  const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
+  // Where the day starts and ends (the street the game put the car on). Read and marked before the
+  // first await: the start picker above is live, and a change there reloads with another start
+  // chosen, so marking later left an old home near 現在地 unmarked (game/positionLink.ts).
+  const savedHome = loadHome();
+  // Marked near the browser's position, and an old unmarked one after 現在地 was chosen (game/positionLink.ts).
+  let home: Home | null = positionLink.savedHome(savedHome, savedStart());
+  const isNewlyMarked = home?.nearHere !== savedHome?.nearHere;
+  if (home && isNewlyMarked) saveHome(home);
   log("data_loaded", { pois: pois.length, geoid: geoidGrid !== null });
 
   setLoading(() => i18n.t("loading.renderer"), 0.14);
@@ -1370,8 +1381,6 @@ async function main(): Promise<void> {
   pedestrians.lineOfSight = lineOfSight;
   // The opening drive is set once the car stands on its street.
   let needsTrip = false;
-  // Where the day starts and ends (the street the game put the car on).
-  let home: Home | null = loadHome();
   // 目的地 and 移動 also search every station and the notable places (destinations.json, OSM).
   let destinations: Destination[] = [];
   void loadDestinations().then((d) => {
@@ -1577,6 +1586,7 @@ async function main(): Promise<void> {
     toast(i18n.t("toast.warped", { place: warping.label }), "#7dff9a");
     log("warp_landed", { to: warping.label, durationMs: Math.round(now - warping.since) }, warping.span);
     warping = null;
+    positionLink.landedFromWarp();
   };
   /** Everything with a name and a place: landmarks, police, the licence centres, spots, wards. */
   const warpPlaces = (): WarpPlace[] => {
@@ -1641,7 +1651,9 @@ async function main(): Promise<void> {
   });
   $("#warp-set-home").addEventListener("click", () => {
     const g = frame.toGeodetic(focusPos());
-    home = { lat: g.lat, lon: g.lon, label: [wardName, townName].filter(Boolean).join(" ") || undefined };
+    const label = [wardName, townName].filter(Boolean).join(" ") || undefined;
+    // Marked when near the browser's own position: no URL is written near it (game/positionLink.ts).
+    home = positionLink.homeToKeep({ lat: g.lat, lon: g.lon, label }, home);
     saveHome(home);
     showWarpResults();
     toast(i18n.t("toast.homeSet"), "#7dff9a");
@@ -3016,7 +3028,7 @@ async function main(): Promise<void> {
       needsTrip = false;
       const g = frame.toGeodetic(vehicle.position());
       if (!home) {
-        home = { lat: g.lat, lon: g.lon };
+        home = positionLink.homeToKeep({ lat: g.lat, lon: g.lon }, null);
         saveHome(home);
       }
       const trip = missions.startTrip(g.lat, g.lon, now);
@@ -4068,6 +4080,8 @@ async function main(): Promise<void> {
           ? taxi.model.root.rotation.y
           : carYaw(carRot);
       updateHud(geo.lat, geo.lon, yaw, now);
+      // Written once the car is down on its street (after the start or a warp), not while it waits.
+      positionLink.update(geo.lat, geo.lon, wall, !warping && !needsStreetSpawn, home);
       conversation.refreshStatus();
       phone.refresh();
       if (brain.status !== lastBrainStatus) {

@@ -167,6 +167,118 @@ button:disabled {
   font-weight: 700;
 }
 
+/* The ward and the place's latitude and longitude share a line where the time bar (#hud-time, drawn
+   over the panel) leaves room for it: windows over 1199 px (Japanese and Chinese: over 1023 px),
+   windows of 720 px and under (the bar moves to the bottom there; the two wrap only under about
+   530 px, where the panel's max-width cannot hold them), phones held sideways over 771 px (English:
+   over 899 px) and taller touch screens over 1023 px (English: over 1167 px). Between, it takes a
+   line of its own: under the town in windows, under the ward on touch screens. Why not a line of
+   its own everywhere: the panel grew onto the box below it (#nav 18 px under it on a desktop, 0
+   with the AI chip's line; the licence panel on a phone, where the toolbar already covers the clock
+   line). The ward is in kanji whatever the language, 4 characters at most. */
+.place-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+/* A button (a click copies it), drawn as the panel's other sub lines. Its line box is kept under
+   the ward's (the row is no taller than the ward alone); the padding, taken back by the margin,
+   makes the target 24 px tall for a finger without moving anything. */
+#latlon {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 0;
+  margin: -6px 0;
+  border: none;
+  background: none;
+  color: var(--sub);
+  font-family: inherit;
+  line-height: 1.2;
+  /* Same-width digits: the line does not shiver as the last decimals change. */
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: copy;
+}
+
+#latlon:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+/* Why not :hover alone: after a tap a touch screen keeps it on the line until the next tap elsewhere. */
+@media (hover: hover) {
+  #latlon:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+}
+
+/* Windows 721–1199 px wide: the time bar is centred, and the digits on the ward's line end 249 px in.
+   In Japanese and Chinese the bar wraps within half the width (its left edge at a quarter of it, so
+   under 1000 px it reaches them); in English it is one row 666 px wide, 46 px tall (reaching them
+   under 1168 px, and the line under the ward too, whose top half it covered). So the line goes under
+   the town, the panel's third line, clear of the English bar's bottom and left of the wrapped one's
+   edge; the bus line gives its place up, as on a phone: under 1024 px in every language, up to
+   1199 px in English only (the Japanese and Chinese ward's line holds the digits from 1024 px, where
+   the bar's left edge is 256 px in, and the bus line stays; up to 1047 px the bar is drawn over the
+   panel's right padding, which ends 262 px in in Japanese, not over the digits). The ward's row is dissolved (contents)
+   to order the panel's lines: why not a wrapped flex row, its width would still count both and the
+   panel would stay 70 px wider. Why not keep the bus line and grow the panel: it then reaches #nav
+   (18 px under it, 0 with the AI chip's line). Under 761 px the wrapped bar's left edge comes to
+   156 px (its groups go no narrower than 411 px): 11px there. Touch screens set their own below. */
+@media (pointer: fine) and (min-width: 721px) and (max-width: 1023px) {
+  #hud-location {
+    display: flex;
+    flex-direction: column;
+  }
+  .place-head {
+    display: contents;
+  }
+  #latlon {
+    order: 1;
+  }
+  #clock,
+  #weather,
+  #transit,
+  #ai-chip {
+    order: 2;
+  }
+  #transit {
+    display: none;
+  }
+}
+@media (pointer: fine) and (min-width: 1024px) and (max-width: 1199px) {
+  html:lang(en) #hud-location {
+    display: flex;
+    flex-direction: column;
+  }
+  html:lang(en) .place-head {
+    display: contents;
+  }
+  html:lang(en) #latlon {
+    order: 1;
+  }
+  html:lang(en) #clock,
+  html:lang(en) #weather,
+  html:lang(en) #transit,
+  html:lang(en) #ai-chip {
+    order: 2;
+  }
+  html:lang(en) #transit {
+    display: none;
+  }
+}
+@media (pointer: fine) and (min-width: 721px) and (max-width: 760px) {
+  #latlon {
+    font-size: 11px;
+  }
+}
+
 #hud-time {
   top: 12px;
   left: 50%;
@@ -1147,6 +1259,17 @@ pre.notice {
   #transit {
     display: none;
   }
+  /* Smaller, as the ward is here: the ward's line still holds both in the 30vw. The time bar is
+     over the panel's top right from 819 px down (its left edge at a quarter of the width, the
+     digits end 202 px in at 11px), so 10px there, and under 772 px the line drops under the ward,
+     shorter than a line of text (the licence panel is 13 px under the panel). The English bar is
+     one row 490 px wide: the line drops under 900 px. */
+  .place-head {
+    column-gap: 8px;
+  }
+  #latlon {
+    font-size: 11px;
+  }
   #hud-time {
     top: 6px;
     padding: 2px;
@@ -1230,6 +1353,70 @@ pre.notice {
   .keys,
   #opt-ai-note {
     display: none;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 520px) and (max-width: 819px) {
+  #latlon {
+    font-size: 10px;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 520px) and (max-width: 771px) {
+  .place-head {
+    display: block;
+  }
+  #latlon {
+    line-height: 1;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 520px) and (max-width: 899px) {
+  html:lang(en) .place-head {
+    display: block;
+  }
+  html:lang(en) #latlon {
+    font-size: 10px;
+    line-height: 1;
+  }
+}
+
+/* Touch screens taller than a phone (tablets held sideways): the time bar is drawn as in a window,
+   over the digits on the ward's line (they end 249 px in) under 1024 px in Japanese and Chinese and
+   under 1168 px in English, and the toolbar's two rows come down to 58 px from a little way in (74 px
+   at 1024). So the line goes under the ward, whose line box is tightened so that the digits end
+   above the toolbar. Why not under the town as in a window: the toolbar's buttons are over it. The
+   English bar's left edge, (width − 666) / 2, comes into the 12px digits under 984 px (their right
+   edge 159 px in, in Chrome's fonts on macOS): 10px under 1000 px, which leaves 8 px for wider
+   fonts on Android or an iPad (clear down to 940 px; under that nothing on the panel's top lines is
+   out of its way). */
+@media (pointer: coarse) and (min-height: 521px) and (min-width: 721px) and (max-width: 1023px) {
+  .place-head {
+    display: block;
+  }
+  #ward {
+    line-height: 1.2;
+  }
+  #latlon {
+    line-height: 1;
+  }
+}
+
+@media (pointer: coarse) and (min-height: 521px) and (min-width: 721px) and (max-width: 1167px) {
+  html:lang(en) .place-head {
+    display: block;
+  }
+  html:lang(en) #ward {
+    line-height: 1.2;
+  }
+  html:lang(en) #latlon {
+    line-height: 1;
+  }
+}
+
+@media (pointer: coarse) and (min-height: 521px) and (min-width: 721px) and (max-width: 999px) {
+  html:lang(en) #latlon {
+    font-size: 10px;
   }
 }
 
