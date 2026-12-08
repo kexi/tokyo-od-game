@@ -212,6 +212,20 @@ const tangent = (graph: RoadGraph, st: Step, atEnd: boolean) => {
 /** Cost per metre of the expressway against a street's 1 (planRoute). */
 const XW_COST = 0.6;
 
+/** A street this much farther from the target than the closest one is a goal too (planRoute, m). */
+const GOAL_BAND_M = 30;
+/**
+ * The widest reach planRoute asks the road cells for; past it, every street is projected (m). Why
+ * not let the cells answer up to the index's own limit (nearestCandidates gives up only once the
+ * cells to visit outnumber those it holds): a target kilometres off the loaded roads walked 25 +
+ * 81 + 289 + 1,089 mostly empty cells by 512 m, against ~2,000 in the index, then projected every
+ * street at 1,024 m all the same, and those plans came out 2–6 % slower than projecting everything
+ * at once (review of the port of PR #12, a target 3.6 km off at 東京駅 and 吾妻橋). A target that
+ * cannot have a street within this less GOAL_BAND_M (graph.distanceOutsideGround) skips the cells
+ * too: with this cap alone, the 25 + 81 + 289 empty cells still left AutoDriver plans to such a
+ * target at 吾妻橋 2.5–5.6 % slower than main's in three runs of three calls each (2026-12-07).
+ */
+const CELL_REACH_MAX_M = 256;
 /** A route whose goal road passes this close to the target reaches it (Route.reachesTarget, m). */
 const REACHED_TARGET_M = 40;
 /** Times a car route is planned again round turns its lanes cannot reach (drivePath's `blocked`). */
@@ -235,14 +249,55 @@ export function planRoute(
 ): Route | null {
   const isWalk = mode === "walk";
   const usable = isWalk ? isWalkable : (seg: Segment) => isDrivable(seg) && !seg.closed;
-  // Where the target meets each street; the goal is the closest street (and any within 30 m of it).
+  // Where the target meets the streets near it; the goal is the closest street (and any within
+  // GOAL_BAND_M of it). The candidates (graph.projectionCandidates: every street within the reach)
+  // come in reaches doubling from 64 m (every street past CELL_REACH_MAX_M) until the goals fit
+  // inside one: then no street beyond it can be the closest or a goal, and proj holds all that
+  // isGoal asks. Why not every street, as before: each plan projected all ~1,200–2,400 of them to
+  // keep a handful of goals. Why not a ring for the closest and a pass for the band after it (the
+  // October PR #12): the ring's cell margin (32 m) already held the band, so the streets the pass
+  // added lay past it and were never goals.
   const proj = new Map<number, { s: number; dist: number }>();
   let nearest = Infinity;
-  for (const seg of graph.segments) {
-    if (!usable(seg)) continue;
-    const p = graph.nearestOn(seg, target);
-    proj.set(seg.id, { s: p.s, dist: p.dist });
-    nearest = Math.min(nearest, p.dist);
+  let isEveryStreetProjected = false;
+  // Segments already offered to project, by id (ids are indices in graph.segments). Why not
+  // proj.has: the unusable ones never enter proj, and a pass over every street looked each of the
+  // ~2,000 up in the Map again.
+  const offered = new Uint8Array(graph.segments.length);
+  const project = (candidates: Iterable<Segment>) => {
+    for (const seg of candidates) {
+      const isOffered = offered[seg.id] === 1;
+      if (isOffered) continue;
+      offered[seg.id] = 1;
+      if (!usable(seg)) continue;
+      const p = graph.nearestOn(seg, target);
+      proj.set(seg.id, { s: p.s, dist: p.dist });
+      nearest = Math.min(nearest, p.dist);
+    }
+  };
+  // Far off the streets (none can be within CELL_REACH_MAX_M − GOAL_BAND_M: the box round the ground
+  // segments, the ones with cells), the reaches would walk empty cells and end in every street all
+  // the same. The decks and tunnels are projected first: when the closest of them and its band lie
+  // nearer than any street can be, no street is the closest or a goal, and the streets are skipped
+  // (a target past the ground's edge beside a deck that runs on). Otherwise every segment.
+  const groundOff = graph.distanceOutsideGround(target);
+  const isOffStreets = groundOff + GOAL_BAND_M > CELL_REACH_MAX_M;
+  if (isOffStreets) {
+    project(graph.offGroundSegments());
+    const isDeckBandClear = nearest + GOAL_BAND_M < groundOff;
+    if (!isDeckBandClear) {
+      project(graph.segments);
+      isEveryStreetProjected = true;
+    }
+  } else {
+    for (let reach = 64; ; reach *= 2) {
+      const isPastCells = reach > CELL_REACH_MAX_M;
+      const candidates = isPastCells ? graph.segments : graph.projectionCandidates(target, reach);
+      project(candidates);
+      isEveryStreetProjected = candidates === graph.segments;
+      const hasGoals = nearest + GOAL_BAND_M <= reach || isEveryStreetProjected;
+      if (hasGoals) break;
+    }
   }
   if (!Number.isFinite(nearest)) return null;
   // When no route reaches that goal, the closest street the start can reach instead (and any within
@@ -256,8 +311,12 @@ export function planRoute(
   // stop short of it: that route would not reach the target, and a driver waits at its end for a
   // road map that has it already (AutoDriver never finishes, robotaxi.board() needs a route that
   // reaches); null there, as before 7c1 (review of 7c1).
+  // The reachable streets are projected here, wherever they lie: the closest of them can be far past
+  // the reach projected above. Only they can end a route, so the goals among them are all the
+  // search can meet.
   const aimAtReachable = () => {
     const reached = reachableSegments(graph, start, usable, isWalk);
+    if (!isEveryStreetProjected) project([...reached].map((id) => graph.segments[id]));
     let best = Infinity;
     for (const id of reached) best = Math.min(best, proj.get(id)?.dist ?? Infinity);
     const isOnMap = nearest < REACHED_TARGET_M;
@@ -266,7 +325,7 @@ export function planRoute(
     if (isOther) nearest = best;
     return isOther;
   };
-  const isGoal = (seg: Segment) => (proj.get(seg.id)?.dist ?? Infinity) <= nearest + 30;
+  const isGoal = (seg: Segment) => (proj.get(seg.id)?.dist ?? Infinity) <= nearest + GOAL_BAND_M;
   // Driving past the goal point costs nothing extra, but a street far from the target is worse.
   const goalCost = (st: Step, entered: number) => {
     const p = proj.get(st.seg.id);
@@ -315,8 +374,11 @@ export function planRoute(
 
   /** The cheapest legal step list to the goal (Dijkstra over street directions), or null. */
   function search(banned: ReadonlySet<string>): Step[] | null {
-    const best = new Map<number, number>(); // step key → cost at its exit node
-    const prev = new Map<number, Step>();
+    // Step key → cost at its exit node, and the step before, in arrays indexed by the key: segment
+    // ids are their indices in graph.segments, so the keys are dense. Why not Maps (as before):
+    // they hash every key on each look-up for the same answer.
+    const best = new Float64Array(graph.segments.length * 2).fill(Infinity);
+    const prev: Array<Step | undefined> = [];
     // Goal entries carry the step they were reached from: the same street can be both a goal
     // (stop part-way along it) and a through street with a different best predecessor.
     type Entry = { cost: number; step: Step; goal: boolean; from: Step | null };
@@ -329,7 +391,7 @@ export function planRoute(
       }
     };
     const remaining = start.dir === 1 ? start.seg.length - start.s : start.s;
-    best.set(key(startStep), remaining);
+    best[key(startStep)] = remaining;
     push(remaining, startStep, false);
     if (isGoal(start.seg)) {
       const c = goalCost(startStep, start.s);
@@ -344,7 +406,7 @@ export function planRoute(
         goal = entry;
         break;
       }
-      if (cost > (best.get(key(step)) ?? Infinity)) continue;
+      if (cost > best[key(step)]) continue;
       const node = exitNode(step);
       const ids = graph.nodes.get(node) ?? [];
       const tIn = tangent(graph, step, true);
@@ -369,9 +431,9 @@ export function planRoute(
         const slow = isXw ? XW_COST : !isWalk && seg.line.width < 5.5 ? 1.4 : 1;
         const base = cost + (isWalk ? (turn === "straight" ? 0 : 3) : TURN_COST[turn]);
         const through = base + seg.length * slow;
-        if (through < (best.get(key(next)) ?? Infinity)) {
-          best.set(key(next), through);
-          prev.set(key(next), step);
+        if (through < best[key(next)]) {
+          best[key(next)] = through;
+          prev[key(next)] = step;
           push(through, next, false);
         }
         if (isGoal(seg)) {
@@ -387,7 +449,7 @@ export function planRoute(
     for (let guard = 0; cur && guard < graph.segments.length * 2; guard++) {
       steps.unshift(cur);
       if (key(cur) === key(startStep)) break;
-      cur = prev.get(key(cur)) ?? null;
+      cur = prev[key(cur)] ?? null;
     }
     return steps;
   }

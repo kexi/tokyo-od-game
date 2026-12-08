@@ -99,9 +99,12 @@ try {
     const { GRAPHICS } = await import(new URL('src/device.ts', location.href).href);
     return { render:__game.renderInfo, graphics:GRAPHICS.settings, userAgent:navigator.userAgent,
       input:__game.debug.roads.input().lines.length, initial:__game.debug.logs.query({event:'road_network_built'}).at(-1),
-      session:__game.debug.logs.query({event:'session_start'}).at(-1)?.traceId };
+      session:__game.debug.logs.query({limit:1}).at(-1)?.traceId };
   })()`);
-  await browser.evaluate(`window.__qaMeshes = () => {
+  // The session is the page's trace on the newest entry and the game object itself: session_start
+  // can leave the 2,000-entry log ring before the last mode, and a run was stopped as if HMR had
+  // reloaded the page.
+  await browser.evaluate(`window.__qaGame = __game; window.__qaMeshes = () => {
     const G = __game;
     return [...G.debug.roads.surface.meshes.values(), ...G.control.meshes, ...G.control.plates,
       ...G.guideSigns.meshes, G.streetLights.metal, G.streetLights.lens,
@@ -209,7 +212,8 @@ try {
         afterGeo:G.getFrame().toGeodetic(G.vehicle.position()),
         recentered:G.debug.logs.query({event:'frame_recentered'}).at(-1),
         installed:G.debug.logs.query({event:'road_network_built'}).at(-1),
-        session:G.debug.logs.query({event:'session_start'}).at(-1)?.traceId,
+        sameGame:G===window.__qaGame,
+        session:G.debug.logs.query({limit:1}).at(-1)?.traceId,
         water:G.debug.logs.query({event:'water_masks_prepared'}).filter(e=>e.ts>=sceneStartTs),
         routes:G.debug.logs.query({event:/route_plan_prepared|route_plan_applied|route_plan_discarded/}).filter(e=>e.ts>=sceneStartTs),
         errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|route_worker_failed|water_worker_failed|water_tile_failed|log_schema_invalid/})};
@@ -220,7 +224,8 @@ try {
     }
     report.samples.push(sample);
     save();
-    if (sample.session !== report.context.session) throw new Error("HMR changed the measured session");
+    const isSameSession = sample.sameGame && sample.session === report.context.session;
+    if (!isSameSession) throw new Error("HMR changed the measured session");
     if (sample.errors.length) throw new Error(`${mode} logged a runtime failure; see ${out}/report.json`);
     process.stdout.write(
       JSON.stringify({
