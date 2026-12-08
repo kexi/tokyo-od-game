@@ -1,4 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
+import type { Tile } from "3d-tiles-renderer/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BufferAttribute,
@@ -15,6 +16,7 @@ import { XW_VERSION, type XwChunk, type XwMeta, type XwTile } from "../src/expre
 import { planeAt, tileKey } from "../src/expressway/geo";
 import { LocalFrame } from "../src/geo/frame";
 import { Buildings } from "../src/world/buildings";
+import type { BuildingFacadePlugin } from "../src/world/buildingFacadePlugin";
 import { CLEARANCE_M } from "../src/world/buildingCut";
 import type { DeckCutGeodetic } from "../src/world/deckCuts";
 import { ExpresswayDecks } from "../src/world/expresswayDeck";
@@ -219,37 +221,41 @@ describe("the buildings cut what stands into a deck (Buildings.cutAboveDecks)", 
       { getSize: (v: Vector2) => v.set(1280, 720) },
       frame,
     );
-    const load = (scene: Group) =>
+    const preparation = buildings.tiles.getPluginByName("BUILDING_FACADE_PLUGIN") as BuildingFacadePlugin;
+    // As the renderer does: the façade preparation is awaited before load-model is dispatched.
+    const load = async (scene: Group) => {
+      await preparation.processTileModel(scene, {} as Tile);
       buildings.tiles.dispatchEvent({ type: "load-model", scene, tile: {}, url: "" } as never);
+    };
     const models = (buildings as unknown as { models: Map<Group, { collider: RAPIER.Collider | null }> })
       .models;
     return { world, buildings, load, models };
   };
 
-  it("cuts a tile held but hidden (outside the tiles' group, its world matrix the ECEF one)", () => {
+  it("cuts a tile held but hidden (outside the tiles' group, its world matrix the ECEF one)", async () => {
     const { buildings, load } = make();
     const tile = ecefBox(-6, -20, 6, 20, 30);
-    load(tile);
+    await load(tile);
     expect(tile.parent).toBeNull();
     buildings.cutAboveDecks(points);
     expect(topOf(tile)).toBeCloseTo(10 - CLEARANCE_M, 2);
   });
 
-  it("cuts a tile loaded after the decks became known, and leaves one beside the deck", () => {
+  it("cuts a tile loaded after the decks became known, and leaves one beside the deck", async () => {
     const { buildings, load } = make();
     buildings.cutAboveDecks(points);
     const across = ecefBox(-6, -20, 6, 20, 30);
     const beside = ecefBox(-6, 8, 6, 30, 30);
-    load(across);
-    load(beside);
+    await load(across);
+    await load(beside);
     expect(topOf(across)).toBeCloseTo(10 - CLEARANCE_M, 2);
     expect(topOf(beside)).toBeCloseTo(30, 2);
   });
 
-  it("gives a cut tile that had walls new ones at once, shown or not", () => {
+  it("gives a cut tile that had walls new ones at once, shown or not", async () => {
     const { buildings, load, models } = make();
     const tile = ecefBox(-6, -20, 6, 20, 30);
-    load(tile);
+    await load(tile);
     const model = models.get(tile)!;
     (buildings as unknown as { createCollider(m: unknown): void }).createCollider(model);
     const before = model.collider;

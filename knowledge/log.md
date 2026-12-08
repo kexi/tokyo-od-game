@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-09
+
+- **Creation**: [建物の座標変換と外壁属性をWorkerで準備する](building-facade-worker-performance.md) を追加した。draft PR #16 の作り直しで、main 56e58ea6 の上。近景の load-model の ECEF 変換と外壁属性の計算を processTileModel で Worker へ移し、属性の取り付けは LRU のバイトを main と同じにするため load-model に残した。準備のログは 1 メッシュ 1 行から読み込みごとの 1 行にした（1 行ずつだと 2,000 行の環から session_start が消え、measure-arrival が止まった）。記録したもの: 実建物 32 メッシュの全値の一致、128 依頼のメイン CPU、#182 の移動の画面の前後 6 組（運転できるまでの中央値は 6.14 → 5.51 s、最大は 13.6 → 20.6 s、スタートは 1.05 倍。街が揃う時刻の中央値は 3.48 → 4.14 s。浅草で延びた分のうち Worker の待ちの上限は約 0.9〜2 s）、ゲーム全体の計測と新地域のプロファイル、近景の全メッシュの数え合わせと LRU、外壁の影の全画素比較。#15 が入った d8c87b7d へ載せ直した後に取り直したのは、全検査・measure-building-gpu・近景の数え合わせ・check-arrival だけ。その後の #12 の 92421063 の上では、レビューで移動の画面の交互 6 組・部品の計測・ゲーム全体 3 回ずつを取り直し、56e58ea6 で見えた街が揃う時刻の延び（浅草 3.48 → 6.06 s）は再現しなかった（中央値 4.31 → 4.48 s、浅草 5.39 → 5.34 s）。
+
 ## 2026-12-08
 
 - **Creation**: [建物のGPU解放で外壁のシェーダーを捨てない](building-gpu-cache-performance.md) を追加（性能 PR #15 の作り直し。計測は main bfedf8c0 の上、枝は 56e58ea6 へ載せ替えてそこで部品・近景・保持・フレーム時間を取り直した）。近景の `UnloadTilesPlugin` を、geometry だけを dispose する `BuildingGpuUnloadPlugin`（src/world/buildingGpuUnload.ts）に替え、外壁の材質は dispose-model まで持つ。#147 の `StableShadowNode` で影の写しも元の材質の dispose で捨てられるので、部品の場面（`just measure-building-gpu`）もゲームと同じ `useStableShadows` で測った: 再表示の組み立て 27 → 0 回（外壁の色 1 + 影の写し 8 を 3 回）、36,044,800 画素値の一致。実ゲームの夜雨ワープを main と交互に 3 往復して近景の組み立ての数と保持の数（nodeBuilderCache・影の写し・強制 GC 後のヒープ）と、aedf3ed9 の上で吾妻橋⇄東京駅 3 往復の保持の数（写しは 728〜729 で止まる、LRU の追い出しは見ていない）、プロファイラなしの perf-road-streaming を交互に 7 往復（連続ワープの最長は 5 往復とも枝が main 以下、原点変更・新地域は向きがそろわず、負荷のため改善とは言わない）。main で見え直した外壁が夜の窓の切り替えを受け取らない不具合が直ること、GPU バイトと長い走り、ゲームの中の LRU の追い出しは未計測であること。#14 が入ったので、旧 PR の perf-road-streaming.mjs のソースの一覧への 3 行も入れた。10 月の旧 PR の数値は引き継がない。
