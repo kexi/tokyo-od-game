@@ -103,7 +103,15 @@ export const CANDIDATES: Candidate[] = [
   },
   { id: "signalMatch", prs: "#13", match: fn(/^buildSignals$/, /trafficControl\.ts/) },
   { id: "buildingLoadModel", prs: "#16", match: fn(/^__qaLoadModel$/) },
-  { id: "terrainChunk", prs: "#17", match: fn(/^buildChunk$/, /terrain\.ts/) },
+  // #17 moved the mesh's heights, vertices and normals to terrainData.ts (terrainSteps, normalsSteps),
+  // which the worker and the frame-sliced fallback run, and left the page buildChunk (attaching the
+  // reply) and terrainCompute.ts (the DEM copy, the reply, the fallback's steps): buildChunk alone
+  // would read 0 after it even when the fallback runs on the page.
+  {
+    id: "terrainChunk",
+    prs: "#17",
+    match: (f) => fn(/^buildChunk$/, /terrain\.ts/)(f) || fn(/^/, /terrain(Data|Compute)\.ts/)(f),
+  },
   {
     id: "roadReply",
     prs: "#18",

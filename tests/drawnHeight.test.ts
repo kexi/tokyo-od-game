@@ -111,7 +111,8 @@ describe("the drawn ground (drawnHeightAt)", () => {
     const dem = storeWith(chunkTiles(MOAT.x, MOAT.y));
     for (let j = 0; j <= S; j++) {
       for (let i = 0; i <= S; i++) {
-        // terrain.ts buildChunk's read for vertex (i, j).
+        // The read for vertex (i, j): terrainData.ts terrainSteps samples the tiles as sampleGlobal does
+        // (tests/terrainWorker.test.ts holds the two to the same values).
         const built = dem.sampleGlobal((MOAT.x + i / S) * 256, (MOAT.y + j / S) * 256);
         expect(dem.vertex(MOAT.x * S + i, MOAT.y * S + j)).toBe(built);
       }

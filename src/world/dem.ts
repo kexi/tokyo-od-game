@@ -4,6 +4,7 @@ import { decodeGsiDem, latToTileY, lonToTileX } from "../geo/tiles";
 import { log, warn } from "../log";
 
 import { DemCompute } from "./demCompute";
+import type { TerrainInput } from "./terrainData";
 export { parseDemText, smoothGround } from "./demData";
 
 const SIZE = 256;
@@ -66,6 +67,22 @@ export class DemStore {
     return this.loaded.has(`${x}/${y}`);
   }
 
+  /**
+   * What a chunk's mesh is made from (terrainData.ts): its own tile and the east, south and
+   * south-east ones (the vertices at i, j = S read their pixel 0), the store's own arrays, and a copy
+   * of the geoid grid. Why the tiles and not this store: the mesh is made in a Worker, which has no
+   * store; terrainCompute.ts copies the tiles for it, so these stay for driving's height reads.
+   */
+  async loadTerrainInput(x: number, y: number): Promise<TerrainInput> {
+    const tiles = await Promise.all([
+      this.load(x, y),
+      this.load(x + 1, y),
+      this.load(x, y + 1),
+      this.load(x + 1, y + 1),
+    ]);
+    return { x, y, zoom: TERRAIN_ZOOM, segments: TERRAIN_SEGMENTS, tiles, geoid: this.geoid.snapshot() };
+  }
+
   /** Bilinear orthometric height at global z15 pixel coordinates (pixel-corner convention). */
   sampleGlobal(gx: number, gy: number): number {
     const x0 = Math.floor(gx);
@@ -81,10 +98,10 @@ export class DemStore {
 
   /**
    * The drawn terrain's vertex (i, j) (terrainSurface.ts GridDem): the one smoothed pixel the chunk
-   * puts there (terrain.ts buildChunk reads sampleGlobal at whole pixels, every 256 / S-th), T.P. m,
-   * or null when its tile is not loaded. How: one tile lookup by the integer indices. Why not
-   * sampleGlobal: it reads 4 pixels for the 1 it keeps, and gives 0 for a tile not loaded where the
-   * drawn ground must say "unknown".
+   * puts there (terrainData.ts terrainSteps samples loadTerrainInput's tiles as sampleGlobal does, at
+   * whole pixels, every 256 / S-th), T.P. m, or null when its tile is not loaded. How: one tile
+   * lookup by the integer indices. Why not sampleGlobal: it reads 4 pixels for the 1 it keeps, and
+   * gives 0 for a tile not loaded where the drawn ground must say "unknown".
    */
   vertex(i: number, j: number): number | null {
     const tx = Math.floor(i / TERRAIN_SEGMENTS);

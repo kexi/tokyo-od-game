@@ -25,6 +25,12 @@ for (const file of [
   "src/world/buildings.ts",
   "src/world/facade.ts",
   "src/world/buildingGpuUnload.ts",
+  "src/world/terrain.ts",
+  "src/world/terrainData.ts",
+  "src/world/terrainCompute.ts",
+  "src/world/terrain.worker.ts",
+  "src/world/dem.ts",
+  "src/geo/geoid.ts",
 ]) {
   const source = readFileSync(file, "utf8");
   currentSources[file] = createHash("sha256").update(source).digest("hex");
@@ -216,7 +222,8 @@ try {
         session:G.debug.logs.query({limit:1}).at(-1)?.traceId,
         water:G.debug.logs.query({event:'water_masks_prepared'}).filter(e=>e.ts>=sceneStartTs),
         routes:G.debug.logs.query({event:/route_plan_prepared|route_plan_applied|route_plan_discarded/}).filter(e=>e.ts>=sceneStartTs),
-        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|route_worker_failed|water_worker_failed|water_tile_failed|log_schema_invalid/})};
+        terrainPreparation:G.debug.logs.query({event:'terrain_chunk_prepared'}).filter(e=>e.ts>=sceneStartTs),
+        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|route_worker_failed|water_worker_failed|water_tile_failed|terrain_worker_failed|terrain_build_failed|log_schema_invalid/})};
     })()`);
     if (process.env.QA_PROFILE) {
       const profile = await browser.send("Profiler.stop");
