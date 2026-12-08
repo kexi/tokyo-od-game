@@ -3,12 +3,7 @@ import { BUILDING_GROUPS } from "../physics/groups";
 import { reanchorCollider } from "../physics/reanchor";
 import { DEFAULT_LRU_CACHE, LRUCache, TilesRenderer } from "3d-tiles-renderer";
 import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "3d-tiles-renderer/three";
-import {
-  GLTFExtensionsPlugin,
-  LoadRegionPlugin,
-  SphereRegion,
-  UnloadTilesPlugin,
-} from "3d-tiles-renderer/plugins";
+import { GLTFExtensionsPlugin, LoadRegionPlugin, SphereRegion } from "3d-tiles-renderer/plugins";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -46,6 +41,7 @@ import {
 } from "./nearbyLoad";
 import { log } from "../log";
 import { retireObject } from "../render/retire";
+import { BuildingGpuUnloadPlugin } from "./buildingGpuUnload";
 import { featureCeilings, indexCutPoints, type LocalCutPoint } from "./buildingCut";
 import type { DeckCutGeodetic } from "./deckCuts";
 
@@ -308,8 +304,9 @@ export function giveOwnLru(tiles: TilesRenderer): LRUCache {
 
 /**
  * The far skyline's tiles renderer: the PLATEAU tileset kept to its coarse levels within `region`.
- * Why no UnloadTilesPlugin (the near town has one): it disposes the *current* material of a tile
- * that leaves the view, here the one material every far tile shares, so each turn of the camera
+ * Why no UnloadTilesPlugin (the near town has BuildingGpuUnloadPlugin, a subclass that keeps the
+ * materials): the library's own disposes the *current* material of a tile that leaves the view,
+ * here the one material every far tile shares, so each turn of the camera
  * dropped the skyline's pipeline and every far mesh rebuilt its node material (the title screen's
  * slow pan at 大泉学園 grew the heap by ~1.2 GB in 50 s and once hung the loading). Far tiles are
  * small and stay on the GPU until the LRU (FAR_CACHE) evicts them.
@@ -817,7 +814,7 @@ export class Buildings {
     countFinished(tiles, this.nearFinished);
     const lru = giveOwnLru(tiles);
     tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));
-    tiles.registerPlugin(new UnloadTilesPlugin());
+    tiles.registerPlugin(new BuildingGpuUnloadPlugin());
     const regions = new LoadRegionPlugin();
     regions.addRegion(this.maskRegion);
     regions.addRegion(this.detailRegion);
@@ -887,7 +884,8 @@ export class Buildings {
       // The façade materials replaced the tile's own after the renderer listed what to dispose.
       // Each mesh has a façade material of its own (facadeMaterial() makes one a call), so disposing
       // it is safe and lets go of its render objects already; retireObject tells the rest of the
-      // tile's objects too, as every other place that drops objects does (M1).
+      // tile's objects too, as every other place that drops objects does (M1). This is the only place
+      // they go: BuildingGpuUnloadPlugin keeps them while the tile is hidden but still cached.
       scene.traverse((o) => {
         if (o instanceof Mesh) (o.material as Material).dispose();
       });

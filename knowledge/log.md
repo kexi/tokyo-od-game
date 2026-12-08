@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-08
+
+- **Creation**: [建物のGPU解放で外壁のシェーダーを捨てない](building-gpu-cache-performance.md) を追加（性能 PR #15 の作り直し。計測は main bfedf8c0 の上、枝は aedf3ed9 へ載せ替え）。近景の `UnloadTilesPlugin` を、geometry だけを dispose する `BuildingGpuUnloadPlugin`（src/world/buildingGpuUnload.ts）に替え、外壁の材質は dispose-model まで持つ。#147 の `StableShadowNode` で影の写しも元の材質の dispose で捨てられるので、部品の場面（`just measure-building-gpu`）もゲームと同じ `useStableShadows` で測った: 再表示の組み立て 27 → 0 回（外壁の色 1 + 影の写し 8 を 3 回）、36,044,800 画素値の一致。実ゲームの夜雨ワープを main と交互に 3 往復して近景の組み立ての数と保持の数（nodeBuilderCache・影の写し・強制 GC 後のヒープ）と、aedf3ed9 の上で吾妻橋⇄東京駅 3 往復の保持の数（写しは 728〜729 で止まる、LRU の追い出しは見ていない）、プロファイラなしの perf-road-streaming を交互に 7 往復（連続ワープの最長は 5 往復とも枝が main 以下、原点変更・新地域は向きがそろわず、負荷のため改善とは言わない）。main で見え直した外壁が夜の窓の切り替えを受け取らない不具合が直ること、GPU バイトと長い走り、ゲームの中の LRU の追い出しは未計測であること。#14 が入ったので、旧 PR の perf-road-streaming.mjs のソースの一覧への 3 行も入れた。10 月の旧 PR の数値は引き継がない。
+
 ## 2026-12-07
 
 - **Update**: [高速道路の生成](expressway-generation.md) に「移動で床版へ」（feat/warp-expressway、PR #145）と、その main への載せ直しの確かめを追加。移動の候補に都市高速の入口・出口・路線 7 件を足し、選ぶと本線の床版の左車線に止めて置く（`src/game/expresswayWarp.ts`・`src/game/deckHold.ts`）。載せ直した後のヘッドレス Chrome では 7 件とも床版に着地し、止めている間は 0 m・違反 0 だった。芝公園出口からの一定速の走りで付いた違反は、移動を使わない対照でも同じ所で付いた。
