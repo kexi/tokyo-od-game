@@ -554,6 +554,10 @@ measure-facade-shadows:
 measure-shadow-cache:
     pnpm exec tsx scripts/qa/shadow-parity.mjs
 
+# 建物のGPU解放・再表示を旧処理と両backend・全窓設定で全画素比較し、シェーダー再生成を測る（開発サーバーが必要）
+measure-building-gpu:
+    pnpm exec tsx scripts/qa/perf-building-gpu.mjs
+
 # 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
 measure-terrain-mask:
     node scripts/qa/terrain-mask-parity.mjs

@@ -259,7 +259,8 @@ describe("the far skyline's memory", () => {
     // Both unload in the library's own order.
     expect(near.lruCache.unloadPriorityCallback).toBe(DEFAULT_LRU_CACHE.unloadPriorityCallback);
     expect(far.lruCache.unloadPriorityCallback).toBe(DEFAULT_LRU_CACHE.unloadPriorityCallback);
-    // The near town is left undisposed: its UnloadTilesPlugin needs requestAnimationFrame to.
+    // The near town is left undisposed: its BuildingGpuUnloadPlugin (an UnloadTilesPlugin) needs
+    // requestAnimationFrame to.
     far.dispose();
   });
 
