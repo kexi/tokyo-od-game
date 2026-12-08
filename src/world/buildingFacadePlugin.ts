@@ -2,7 +2,6 @@ import { BufferAttribute, Mesh, type Object3D } from "three";
 import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics } from "./buildingFacadeCompute";
-import type { BuildingFacadeData } from "./buildingFacadeData";
 
 /**
  * How long preparations are summed while the town keeps loading before their line is written
@@ -57,47 +56,85 @@ export class BuildingFacadeTally {
   }
 }
 
-/** The standard parser awaits this hook before marking the tile loaded or displaying it. */
+/** A mesh's façade attribute and its vertices in the tileset's ECEF frame (the landmark cut reads them). */
+type Prepared = { facade: BufferAttribute; ecef: Float32Array };
+
+/** Readies a near tile's scene (material, shaders) before it is shown; `signal` aborts when the tile is dropped. */
+export type PrepareScene = (scene: Object3D, tile: Tile, signal: AbortSignal) => Promise<void>;
+
+/**
+ * The near town's tiles: the standard parser awaits processTileModel before it counts the tile's
+ * bytes, records its scene and dispatches load-model, so the façade attribute and the shaders built
+ * for it are ready before the frame that first draws the tile.
+ */
 export class BuildingFacadePlugin {
   readonly name = "BUILDING_FACADE_PLUGIN";
-  private readonly prepared = new WeakMap<Mesh, BuildingFacadeData>();
+  private readonly prepared = new WeakMap<Mesh, Prepared>();
+  private readonly pending = new Map<Tile, AbortController>();
   private readonly tally = new BuildingFacadeTally();
+  private disposed = false;
 
-  constructor(private readonly compute = new BuildingFacadeCompute()) {
+  constructor(
+    private readonly compute = new BuildingFacadeCompute(),
+    private readonly prepareScene?: PrepareScene,
+  ) {
     compute.onPrepared = (metrics) => this.tally.add(metrics);
   }
 
   async processTileModel(scene: Object3D, tile: Tile): Promise<void> {
-    // These matrices are still in ECEF, independent of a floating-origin change during the wait.
-    scene.updateMatrixWorld(true);
+    const controller = new AbortController();
+    this.pending.set(tile, controller);
     const meshes: Mesh[] = [];
     scene.traverse((object) => {
       const isMesh = object instanceof Mesh;
       if (isMesh) meshes.push(object);
     });
-    for (const mesh of meshes) {
-      const data = await this.compute.prepare(
-        mesh.geometry,
-        mesh.matrixWorld,
-        tile.content?.uri ?? "building",
-      );
-      this.prepared.set(mesh, data);
+    let startedScenePreparation = false;
+    try {
+      // These matrices are still in ECEF, independent of a floating-origin change during the wait.
+      scene.updateMatrixWorld(true);
+      for (const mesh of meshes) {
+        const data = await this.compute.prepare(
+          mesh.geometry,
+          mesh.matrixWorld,
+          tile.content?.uri ?? "building",
+        );
+        const facade = new BufferAttribute(data.facade, 2);
+        this.prepared.set(mesh, { facade, ecef: data.ecef });
+        this.throwIfCancelled(controller);
+      }
+      const hasScenePreparation = this.prepareScene !== undefined;
+      if (!hasScenePreparation) return;
+      // The attribute goes on the geometry for the preparation: the shaders are built for what is drawn.
+      for (const mesh of meshes) mesh.geometry.setAttribute("facade", this.prepared.get(mesh)!.facade);
+      startedScenePreparation = true;
+      await this.prepareScene!(scene, tile, controller.signal);
+      this.throwIfCancelled(controller);
+    } finally {
+      const isCancelled = this.disposed || controller.signal.aborted;
+      const releasePreparedGpu = startedScenePreparation && isCancelled;
+      // The tile loader has not recorded this scene yet, so its abort path cannot release our GPU work.
+      if (releasePreparedGpu) release(scene);
+      // Why not leave the attribute on until load-model: the parser counts the tile's bytes for its
+      // LRU right after this hook, and the near town's budgets (plateau-buildings.md) were set with
+      // the façade attribute uncounted. Counted, it added ~27 % and the LRU trimmed the cached town
+      // to its minimum after a warp, so a warp back reloaded it. attach() puts the same attribute
+      // back on load-model; the GPU buffer the compile made for it stays the renderer's, which lets
+      // go of it with the geometry (three's Geometries reads the render object's attribute list
+      // too, not only the geometry's).
+      else for (const mesh of meshes) mesh.geometry.deleteAttribute("facade");
+      const isCurrent = this.pending.get(tile) === controller;
+      if (isCurrent) this.pending.delete(tile);
     }
   }
 
-  /**
-   * Attaches the prepared façade attribute and hands over the vertices' ECEF copy, once (on
-   * load-model). Why not attach in processTileModel, as the October PR did: the renderer counts a
-   * tile's bytes for its LRU between the two, and the near town's budgets (plateau-buildings.md)
-   * were set with the façade attribute uncounted. Counted, it added ~27 % and the LRU trimmed the
-   * cached town to its minimum after a warp, so a warp back reloaded it.
-   */
+  /** Puts the prepared façade attribute back on (load-model) and hands over the vertices' ECEF copy, once. */
   attach(mesh: Mesh): Float32Array {
     const data = this.prepared.get(mesh);
     this.prepared.delete(mesh);
     const isUnprepared = !data;
     if (isUnprepared) throw new Error("Building tile loaded before façade preparation finished");
-    mesh.geometry.setAttribute("facade", new BufferAttribute(data.facade, 2));
+    mesh.geometry.setAttribute("facade", data.facade);
     return data.ecef;
   }
 
@@ -106,7 +143,33 @@ export class BuildingFacadePlugin {
     this.tally.flush(isIdle, now);
   }
 
+  /** The tile loader drops a tile (evicted, or still loading when it left the region). */
+  disposeTile(tile: Tile): void {
+    this.pending.get(tile)?.abort();
+  }
+
   dispose(): void {
+    this.disposed = true;
+    for (const controller of this.pending.values()) controller.abort();
     this.compute.dispose();
   }
+
+  private throwIfCancelled(controller: AbortController): void {
+    const isCancelled = this.disposed || controller.signal.aborted;
+    if (isCancelled) throw new DOMException("building preparation disposed", "AbortError");
+  }
+}
+
+/**
+ * Lets go of what the compile put on the GPU for a tile the loader dropped while it was prepared:
+ * the vertex buffers (the façade's among them) and the façade materials' render objects.
+ */
+function release(scene: Object3D): void {
+  scene.traverse((item) => {
+    const isMesh = item instanceof Mesh;
+    if (!isMesh) return;
+    item.geometry.dispose();
+    const materials = Array.isArray(item.material) ? item.material : [item.material];
+    for (const material of materials) material.dispose();
+  });
 }

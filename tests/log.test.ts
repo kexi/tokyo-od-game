@@ -298,6 +298,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     stillMs: 3100,
   },
   buildings_cut_above_deck: { reason: "decks", features: 3, meshes: 2, points: 4200 },
+  building_shader_prepared: { key: "building", meshes: 2, durationMs: 20 },
+  building_shader_failed: { key: "building", error: "x" },
   expressway_chunk_failed: { chunk: "24402611:3", error: "TypeError: x" },
   expressway_hold_expired: { chunks: ["24402611:3"], heldMs: 5000 },
   xw_data_served: { dir: "/tmp/xw/r1-cs-48dc699", metaSha256: "ab12" },

@@ -39,12 +39,15 @@ import {
   nearbyFirstOrder,
   type QueueOrder,
 } from "./nearbyLoad";
-import { log } from "../log";
+import { log, warn } from "../log";
 import { retireObject } from "../render/retire";
 import { BuildingGpuUnloadPlugin } from "./buildingGpuUnload";
 import { featureCeilings, indexCutPoints, type LocalCutPoint } from "./buildingCut";
 import type { DeckCutGeodetic } from "./deckCuts";
+import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadePlugin } from "./buildingFacadePlugin";
+import { prepareBuildingShaders } from "./buildingShaders";
+import { SerialWork } from "../game/serialWork";
 
 type Model = {
   scene: Object3D;
@@ -62,6 +65,21 @@ const DETAIL_RADIUS = 250;
 /** Colliders go only this far beyond their radius, so one is not rebuilt at the edge every tick. */
 const COLLIDER_HYSTERESIS = 60;
 const COLLIDER_BUDGET_MS = 4;
+/**
+ * A prepared near tile not shown this long after it loaded lets go of its GPU data (releaseUnshown).
+ * A district's tiles land within a few seconds of each other, so a tile waiting for its siblings is
+ * usually shown by then; one still hidden lies out of view and waits for the driver to turn.
+ */
+const UNSHOWN_GPU_MS = 3000;
+
+/**
+ * A near tile's shader preparation is logged only when it took at least this long (ms), so a
+ * line marks a tile whose shaders were really built. Why not a line per tile: a tile whose shaders
+ * the renderer already held is ready in under ~3 ms, and a line for each (a cold warp wrote
+ * 610–859 lines against main's 240) pushed other lines out of the 2,000-line log ring, as the
+ * per-mesh façade lines once pushed session_start out and stopped just measure-arrival.
+ */
+export const SHADER_LOG_MIN_MS = 8;
 /**
  * The far skyline's first PLATEAU level per municipality must be at least this coarse (m): Taito's
  * tileset is a quadtree whose first content is already the full detail (errors 32–64 m, ~0.8 MB a
@@ -401,6 +419,14 @@ export class Buildings {
   private readonly farScenes = new Set<Object3D>();
   /** False until the far façade's pipeline is built (asynchronously, before any far tile shows). */
   private isFarCompiled = false;
+  /**
+   * The near tiles' shader preparations, one at a time. Why not side by side: the tiles share their
+   * pipelines (facadeMaterial), so a tile prepared after another finds them built, while tiles
+   * started together would each miss the cache and build them again, their slices in the same frames.
+   */
+  private readonly shaderWork = new SerialWork();
+  /** Near tiles loaded (so on the GPU since their preparation) and not shown yet, with when they loaded. */
+  private readonly unshown = new Map<Object3D, { tile: Tile; at: number }>();
 
   constructor(
     private readonly scene: Scene,
@@ -748,6 +774,7 @@ export class Buildings {
     this.far?.update();
     if (this.far) this.farLoad = stepLoad(this.farLoad, loadCounts(this.far, this.farFinished), now);
     this.prepareFarTiles();
+    this.releaseUnshown(now);
     const isColliderTick = now - this.lastColliderTick > 100;
     if (!isColliderTick) return;
     this.lastColliderTick = now;
@@ -817,9 +844,16 @@ export class Buildings {
     const tiles = new TilesRenderer(PLATEAU_TILESET);
     countFinished(tiles, this.nearFinished);
     const lru = giveOwnLru(tiles);
-    // Why not prepare in load-model as before: the renderer dispatches it synchronously, so every
-    // vertex's ECEF transform and the façade attribute of a new district ran on the render thread.
-    const preparation = new BuildingFacadePlugin();
+    // Why not the façade and the material in load-model as before: the renderer dispatches it
+    // synchronously right before the tile can be shown, so every vertex's ECEF transform and the
+    // façade attribute of a new district ran on the render thread (now in a worker), and a tile whose
+    // façade shaders no other tile held built them in its first frame (11–27 ms for the 8 buildings
+    // of scripts/qa/building-shader-parity.html). In play that was not seen (0 in the night-rain warps
+    // before this change too): BuildingGpuUnloadPlugin keeps hidden tiles' façades, and the loading
+    // screen's precompile likely builds the first ones.
+    const preparation = new BuildingFacadePlugin(undefined, (model, tile, signal) =>
+      this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
+    );
     this.preparation = preparation;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));
     tiles.registerPlugin(preparation);
@@ -850,12 +884,17 @@ export class Buildings {
     this.setResolution(tiles);
 
     tiles.addEventListener("load-model", ({ scene, tile }) => {
+      // Here, not in the preparation: the loader records `engineData.metadata` after it.
       dropLoadRecords(scene, tile);
       this.loadedCount++;
-      // Not yet attached to the group: world matrices are in the tileset's ECEF frame here (the
-      // deck cut below reads them). The vertices' ECEF copy and the façade attribute were computed
-      // before the tile finished loading, off this thread (BuildingFacadePlugin.processTileModel);
-      // attach() puts the attribute on here, after the renderer counted the tile's bytes.
+      // Not yet attached to the group: world matrices are in the tileset's ECEF frame here (the deck
+      // cut reads them). The vertices' ECEF copy and the façade attribute were computed off this
+      // thread, and the shadows and the material set, before the tile finished loading
+      // (BuildingFacadePlugin.processTileModel, prepareTile); attach() puts the façade back on here,
+      // after the renderer counted the tile's bytes.
+      // Why not cut there too: cutAboveDecks and addHiddenRings reach the tiles in `models` only, so
+      // a tile cut there and still compiling would miss the decks or rings that came meanwhile. The
+      // cuts move vertices; they do not change the layout the shaders were built for.
       scene.updateMatrixWorld(true);
       scene.traverse((o) => {
         if (!(o instanceof Mesh)) return;
@@ -873,22 +912,21 @@ export class Buildings {
               points: this.deckCuts.length,
             });
         }
-        // Building shadows double the draw calls; phones skip them (the car still casts one).
-        o.castShadow = !QUALITY.isMobile;
-        o.receiveShadow = true;
-        o.material = this.adaptMaterial(o.material as Material);
       });
       this.models.set(scene, { scene, visible: false, sphere: null, collider: null });
+      this.unshown.set(scene, { tile, at: performance.now() });
     });
     tiles.addEventListener("dispose-model", ({ scene }) => {
       const model = this.models.get(scene);
       if (model) this.removeCollider(model);
       this.models.delete(scene);
-      // The façade materials replaced the tile's own after the renderer listed what to dispose.
+      this.unshown.delete(scene);
       // Each mesh has a façade material of its own (facadeMaterial() makes one a call), so disposing
       // it is safe and lets go of its render objects already; retireObject tells the rest of the
       // tile's objects too, as every other place that drops objects does (M1). This is the only place
-      // they go: BuildingGpuUnloadPlugin keeps them while the tile is hidden but still cached.
+      // they go: BuildingGpuUnloadPlugin keeps them while the tile is hidden but still cached. The
+      // renderer disposes them once more right after (they replaced the tile's own in prepareTile,
+      // before it listed what to dispose): a second dispose finds no render object left and does nothing.
       scene.traverse((o) => {
         if (o instanceof Mesh) (o.material as Material).dispose();
       });
@@ -897,6 +935,8 @@ export class Buildings {
     tiles.addEventListener("tile-visibility-change", ({ scene, visible }) => {
       const model = this.models.get(scene);
       if (model) model.visible = visible;
+      // Shown once: from here the unload plugin follows it (it takes it off the GPU when hidden).
+      if (visible) this.unshown.delete(scene);
     });
 
     this.tiles = tiles;
@@ -1000,6 +1040,62 @@ export class Buildings {
   /** Far tiles waiting to be prepared (for tests and the console). */
   get farPendingCount(): number {
     return this.farPending.length;
+  }
+
+  /**
+   * A near tile before the loader shows it (BuildingFacadePlugin, its façade attribute already on):
+   * shadows and the façade material, then their shaders built off the frame, in the real scene with
+   * the real camera. A failed build leaves the tile to its first draw, as before.
+   */
+  private async prepareTile(model: Object3D, tile: Tile, signal: AbortSignal): Promise<void> {
+    const isDropped = signal.aborted;
+    if (isDropped) return;
+    let meshes = 0;
+    model.traverse((o) => {
+      const isMesh = o instanceof Mesh;
+      if (!isMesh) return;
+      meshes++;
+      // Building shadows double the draw calls; phones skip them (the car still casts one).
+      o.castShadow = !QUALITY.isMobile;
+      o.receiveShadow = true;
+      o.material = this.adaptMaterial(o.material as Material);
+    });
+    const key = tile.content?.uri ?? "building";
+    const start = performance.now();
+    try {
+      await prepareBuildingShaders(model, this.camera, this.scene, this.renderer);
+      const durationMs = performance.now() - start;
+      const isBuilt = durationMs >= SHADER_LOG_MIN_MS;
+      if (isBuilt) log("building_shader_prepared", { key, meshes, durationMs });
+    } catch (error) {
+      warn("building_shader_failed", { key, error: String(error) });
+    }
+  }
+
+  /**
+   * Takes a prepared near tile not shown UNSHOWN_GPU_MS after it loaded off the GPU, as the unload
+   * plugin takes off a tile shown and hidden again (its own unloadTileFromGPU: BuildingGpuUnloadPlugin
+   * lets go of the vertex buffers and keeps the façade materials, so the shaders built in the
+   * preparation stay). Why not leave it to the unload plugin: that follows only the tiles once shown,
+   * and the preparation's compile puts every loaded tile's vertices on the GPU, so the town loaded out
+   * of view stayed there (芝公園, 60 s: 97 tiles never shown, 79.9 → 146.9 MB of vertex data). Shown
+   * later, such a tile's vertices are uploaded at its first draw, as a tile never drawn always was.
+   * `now` is update's clock (the frame's stamp).
+   */
+  private releaseUnshown(now: number): void {
+    for (const [scene, { tile, at }] of this.unshown) {
+      const isRecent = now - at < UNSHOWN_GPU_MS;
+      if (isRecent) continue;
+      this.unshown.delete(scene);
+      const isVisible = this.tiles.visibleTiles.has(tile);
+      if (isVisible) continue;
+      const tiles = this.tiles as unknown as {
+        invokeOnePlugin(
+          call: (plugin: { unloadTileFromGPU?(s: Object3D, t: Tile): unknown }) => unknown,
+        ): unknown;
+      };
+      tiles.invokeOnePlugin((plugin) => plugin.unloadTileFromGPU?.(scene, tile));
+    }
   }
 
   private adaptMaterial(material: Material): Material {

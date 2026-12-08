@@ -212,24 +212,27 @@ describe("the buildings cut what stands into a deck (Buildings.cutAboveDecks)", 
         top: frame.toGeodetic(new Vector3(x, 12, z)).h,
       });
     }
-  const make = () => {
+  const make = (compileAsync?: () => Promise<unknown>) => {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     const buildings = new Buildings(
       new Scene(),
       world,
       new PerspectiveCamera(60, 1, 0.5, 40000),
-      { getSize: (v: Vector2) => v.set(1280, 720) },
+      { getSize: (v: Vector2) => v.set(1280, 720), compileAsync },
       frame,
     );
     const preparation = buildings.tiles.getPluginByName("BUILDING_FACADE_PLUGIN") as BuildingFacadePlugin;
-    // As the renderer does: the façade preparation is awaited before load-model is dispatched.
-    const load = async (scene: Group) => {
-      await preparation.processTileModel(scene, {} as Tile);
+    // As the renderer does: the tile's preparation is awaited before load-model is dispatched.
+    const prepare = (scene: Group) => preparation.processTileModel(scene, {} as Tile);
+    const publish = (scene: Group) =>
       buildings.tiles.dispatchEvent({ type: "load-model", scene, tile: {}, url: "" } as never);
+    const load = async (scene: Group) => {
+      await prepare(scene);
+      publish(scene);
     };
     const models = (buildings as unknown as { models: Map<Group, { collider: RAPIER.Collider | null }> })
       .models;
-    return { world, buildings, load, models };
+    return { world, buildings, prepare, publish, load, models };
   };
 
   it("cuts a tile held but hidden (outside the tiles' group, its world matrix the ECEF one)", async () => {
@@ -250,6 +253,25 @@ describe("the buildings cut what stands into a deck (Buildings.cutAboveDecks)", 
     await load(beside);
     expect(topOf(across)).toBeCloseTo(10 - CLEARANCE_M, 2);
     expect(topOf(beside)).toBeCloseTo(30, 2);
+  });
+
+  it("cuts a tile whose shaders were still being prepared when the decks became known", async () => {
+    let compiled!: () => void;
+    const compileAsync = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          compiled = resolve;
+        }),
+    );
+    const { buildings, prepare, publish } = make(compileAsync);
+    const tile = ecefBox(-6, -20, 6, 20, 30);
+    const prepared = prepare(tile);
+    await vi.waitFor(() => expect(compileAsync).toHaveBeenCalledOnce());
+    buildings.cutAboveDecks(points);
+    compiled();
+    await prepared;
+    publish(tile);
+    expect(topOf(tile)).toBeCloseTo(10 - CLEARANCE_M, 2);
   });
 
   it("gives a cut tile that had walls new ones at once, shown or not", async () => {

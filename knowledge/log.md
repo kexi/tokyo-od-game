@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+- **Creation**: [近景の建物のシェーダーを表示前に準備する](building-shader-performance.md) を追加（性能 PR #19 の作り直し。計測は main d8c87b7d の上）。近景のタイルの外壁の属性・材質の差し替えと compileAsync を `BuildingFacadePlugin.processTileModel`（新しい src/world/buildingFacadePlugin.ts・buildingShaders.ts）へ移した。部品の比較では表示時の外壁の同期生成 32 → 0 回だが、#15 の後の実ゲームでは移植の前から 0 回。新地域への着地の遅れは、順を入れ替えた 10 往復では測れない（上限は着地前の準備の合計 15〜69 ms）。
+
 - **Creation**: [建物の座標変換と外壁属性をWorkerで準備する](building-facade-worker-performance.md) を追加した。draft PR #16 の作り直しで、main 56e58ea6 の上。近景の load-model の ECEF 変換と外壁属性の計算を processTileModel で Worker へ移し、属性の取り付けは LRU のバイトを main と同じにするため load-model に残した。準備のログは 1 メッシュ 1 行から読み込みごとの 1 行にした（1 行ずつだと 2,000 行の環から session_start が消え、measure-arrival が止まった）。記録したもの: 実建物 32 メッシュの全値の一致、128 依頼のメイン CPU、#182 の移動の画面の前後 6 組（運転できるまでの中央値は 6.14 → 5.51 s、最大は 13.6 → 20.6 s、スタートは 1.05 倍。街が揃う時刻の中央値は 3.48 → 4.14 s。浅草で延びた分のうち Worker の待ちの上限は約 0.9〜2 s）、ゲーム全体の計測と新地域のプロファイル、近景の全メッシュの数え合わせと LRU、外壁の影の全画素比較。#15 が入った d8c87b7d へ載せ直した後に取り直したのは、全検査・measure-building-gpu・近景の数え合わせ・check-arrival だけ。その後の #12 の 92421063 の上では、レビューで移動の画面の交互 6 組・部品の計測・ゲーム全体 3 回ずつを取り直し、56e58ea6 で見えた街が揃う時刻の延び（浅草 3.48 → 6.06 s）は再現しなかった（中央値 4.31 → 4.48 s、浅草 5.39 → 5.34 s）。
 
 ## 2026-12-08

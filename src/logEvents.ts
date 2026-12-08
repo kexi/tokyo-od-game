@@ -633,6 +633,15 @@ export const LOG_EVENTS = {
     points: count,
   }),
   /**
+   * A near PLATEAU tile's shaders were built before it was shown (buildings.ts, buildingShaders.ts):
+   * `key` the tile's content URI, `meshes` its meshes. `durationMs` is the wait, yields and GPU
+   * included (not CPU time), queued behind the tiles prepared before it not included. Written only
+   * when it took SHADER_LOG_MIN_MS or more (shaders really built), not for tiles that found them held.
+   */
+  building_shader_prepared: info({ key: z.string(), meshes: count, durationMs: z.number() }),
+  /** The same build failed: the tile is shown anyway and its first draw builds them, as before. */
+  building_shader_failed: failedWith({ key: z.string() }),
+  /**
    * A chunk's deck could not be built (expresswayDeck.ts refresh): it is skipped from then on and
    * no longer holds a car near it.
    */
