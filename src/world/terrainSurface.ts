@@ -42,7 +42,7 @@ export function drawnHeightAt(dem: GridDem, lat: number, lon: number): number | 
   const j0 = Math.floor(gj);
   const u = gi - i0;
   const v = gj - j0;
-  // Each cell is split along its b–c diagonal (see terrain.ts buildChunk): corner a = (i, j) on one side.
+  // Each cell is split along its b–c diagonal (see terrainData.ts terrainSteps): corner a = (i, j) on one side.
   const isNearA = u + v <= 1;
   if (isNearA) {
     const a = dem.vertex(i0, j0);

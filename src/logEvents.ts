@@ -262,6 +262,10 @@ export const LOG_EVENTS = {
    * tile or water job to need it asks again.
    */
   dem_text_failed: failedWith({ key: z.string() }),
+  /** The terrain Worker failed or timed out: every chunk from then on is prepared on the page, in 4 ms slices. */
+  terrain_worker_failed: failedWith(),
+  /** A terrain chunk (z15 x/y) could not be built: that chunk stays missing until it is wanted again. */
+  terrain_build_failed: failedWith({ key: z.string() }),
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
@@ -274,6 +278,24 @@ export const LOG_EVENTS = {
   expressway_tile_run_mismatch: warning({ key: z.string(), run: z.string() }),
 
   // ---------- the world as built ----------
+  /**
+   * A terrain chunk's mesh (z15 x/y) was prepared off the page's frame (terrainCompute.ts): by the
+   * Worker, or after its failure in slices (`inline`). mainMs is the page's own CPU for it: the DEM
+   * copy and the send, plus the slices' CPU when inline; durationMs the wait from the request to the
+   * reply.
+   */
+  terrain_chunk_prepared: info({
+    key: z.string(),
+    backend: z.enum(["worker", "inline"]),
+    vertices: count,
+    computeMs: z.number(),
+    prepareMs: z.number(),
+    sendMs: z.number(),
+    mainMs: z.number(),
+    durationMs: z.number(),
+    maxSliceMs: z.number(),
+    yields: count,
+  }),
   water_masks_prepared: info({
     backend: z.enum(["worker", "inline"]),
     x: z.number().int(),

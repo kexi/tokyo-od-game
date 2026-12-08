@@ -23,15 +23,16 @@ function groundYBody(): string | null {
 
 /**
  * Every call of the DEM's own readers on a receiver named `dem` (`dem.heightAt(…)`,
- * `this.dem.sampleGlobal(…)`) in src, as "<path>: <call>" with the call's whitespace squeezed, the
- * arguments up to the parenthesis that closes them. Why the receiver `dem` only: other functions
- * share the names (pavements.ts liftedHeights's `heightAt`, src/expressway's `heightAt` and
- * `surfaceAt`) and are not the DEM.
+ * `this.dem.sampleGlobal(…)`, and `loadTerrainInput(…)`, which hands the raw tiles on to
+ * terrainData.ts) in src, as "<path>: <call>" with the call's whitespace squeezed, the arguments up
+ * to the parenthesis that closes them. Why the receiver `dem` only: other functions share the names
+ * (pavements.ts liftedHeights's `heightAt`, src/expressway's `heightAt` and `surfaceAt`) and are not
+ * the DEM.
  */
 function demCalls(): string[] {
   const calls: string[] = [];
   for (const file of sourceFiles("src")) {
-    const pattern = /\bdem\.(heightAt|sampleGlobal)\(/g;
+    const pattern = /\bdem\.(heightAt|sampleGlobal|loadTerrainInput)\(/g;
     for (let m = pattern.exec(file.code); m !== null; m = pattern.exec(file.code)) {
       const open = m.index + m[0].length - 1;
       let depth = 0;
@@ -53,8 +54,8 @@ function demCalls(): string[] {
  * groundY), and why. One entry per call, so a second call of the same text in the same file fails.
  */
 const DEM_ALLOWED: Record<string, string> = {
-  "src/world/terrain.ts: this.dem.sampleGlobal((x + i / S) * 256, (y + j / S) * 256)":
-    "makes the drawn mesh: its vertices are these pixels",
+  "src/world/terrain.ts: this.dem.loadTerrainInput(x, y)":
+    "makes the drawn mesh (terrainData.ts terrainSteps, in the Worker or in slices): its vertices are these tiles' pixels",
   "src/world/terrainSurface.ts: dem.sampleGlobal((i / S) * 256, (j / S) * 256)":
     "meshHeightAt, the drawn ground for a sampler with no tiles (the shore walls, scripts/expresswayTerrainProbe.ts): the same pixels as DemStore.vertex",
   "src/world/water.ts: this.dem.sampleGlobal(px * k, py * k)":
@@ -74,9 +75,9 @@ describe("the one ground: who may read the DEM rather than the drawn ground", ()
 
   it("finds the calls on `dem` and `this.dem`, nested parentheses and all, and not another receiver's", () => {
     const calls = demCalls();
-    expect(calls).toContain(
-      "src/world/terrain.ts: this.dem.sampleGlobal((x + i / S) * 256, (y + j / S) * 256)",
-    );
+    expect(calls).toContain("src/world/water.ts: this.dem.sampleGlobal(px * k, py * k)");
+    expect(calls).toContain("src/world/terrainSurface.ts: dem.sampleGlobal((i / S) * 256, (j / S) * 256)");
+    expect(calls).toContain("src/world/terrain.ts: this.dem.loadTerrainInput(x, y)");
     expect(calls).toContain("src/main.ts: dem.heightAt(spawn.lat, spawn.lon)");
     expect(calls.some((c) => c.startsWith("src/world/pavements.ts"))).toBe(false);
   });

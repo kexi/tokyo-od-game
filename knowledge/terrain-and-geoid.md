@@ -205,13 +205,13 @@ PLATEAU の 3D Tiles は WGS84 の楕円体高、地理院の DEM は標高（�
 - **描かれた地形のメッシュ**: 自車の当たり判定（terrain.ts のトライメッシュ）、アスファルト（roadSurface.ts、メッシュ + 0.10 m）、高速道路の床版の地形、護岸。
 - **DEM の双線形**（`DemStore.heightAt`）: main.ts の `groundY`。歩道・交通の車・歩行者・信号・標識・街灯など約 30 の利用先が注入で受ける。
 
-メッシュの頂点はタイル 1 枚を 64 × 64 に切った格子（約 15.5 m）で、**4 画素おきの画素 1 つの値そのもの**（terrain.ts buildChunk が `sampleGlobal` を整数の画素で読む）。各マスは b–c の対角で 2 枚の三角形。DEM が 15.5 m の中で折れていると、双線形とメッシュは折れの大きさだけずれる。報告の 3 点で −1.557 m（p0、築地虎ノ門トンネルの取付部の本物の掘割）、−3.851 m（p1）、+4.405 m（p2。p1・p2 は皇居の濠の周りで、DEM5A の PNG 版の空白を DEM10B で埋めた値が周りより 7 m 高い）。|差| > 0.3 m の街路は SPAWN の地域で 883 m、p0 の地域で 2,301 m。[^ground-unify]
+メッシュの頂点はタイル 1 枚を 64 × 64 に切った格子（約 15.5 m）で、**4 画素おきの画素 1 つの値そのもの**（terrainData.ts の `terrainSteps` が、`DemStore.loadTerrainInput` の 4 タイルを `sampleGlobal` と同じ式・演算順で整数の画素で読む。Worker に移す前は terrain.ts buildChunk が `sampleGlobal` を直接読んでいた。terrain-worker-performance.md）。各マスは b–c の対角で 2 枚の三角形。DEM が 15.5 m の中で折れていると、双線形とメッシュは折れの大きさだけずれる。報告の 3 点で −1.557 m（p0、築地虎ノ門トンネルの取付部の本物の掘割）、−3.851 m（p1）、+4.405 m（p2。p1・p2 は皇居の濠の周りで、DEM5A の PNG 版の空白を DEM10B で埋めた値が周りより 7 m 高い）。|差| > 0.3 m の街路は SPAWN の地域で 883 m、p0 の地域で 2,301 m。[^ground-unify]
 
 ## 何を変えたか（PR 1、枝 fix/ground-drawn-height）
 
 - `groundY` の地形の枝だけを、描かれた面を読む `drawnGroundY`（src/world/terrainSurface.ts）に替えた。橋の床版（`water.deckAt`）が先、`nearY` の高架・掘割の枝もそのまま。利用先のファイルは触らない。
 - `drawnHeightAt(dem: GridDem, lat, lon)` は純関数で、メッシュと同じ三角形の高さ（T.P.）を返す。頂点は `DemStore.vertex(i, j)` で、タイル `⌊i/64⌋` の画素 `4·(i mod 64)` を 1 回のタイルの引きで読む。
-- null の約束: **三角形の 3 頂点のどれかのタイルが無ければ null**（0 を混ぜない）。タイルの東端・南端の 1 マスは隣のタイルも要る。buildChunk は東・南・南東を一緒に読み込むので、描かれているチャンクの中では null は増えない。
+- null の約束: **三角形の 3 頂点のどれかのタイルが無ければ null**（0 を混ぜない）。タイルの東端・南端の 1 マスは隣のタイルも要る。buildChunk（`DemStore.loadTerrainInput`）は東・南・南東を一緒に読み込むので、描かれているチャンクの中では null は増えない。
 - `drawnGroundY` はジオイドを照会点で 1 回だけ足す（メッシュは頂点ごと。15.5 m の中のジオイドは線形とみなせ、差は 1 mm よりずっと小さい）。
 - `meshHeightAt`（`sampleGlobal` の読み手から、water.ts の護岸と scripts/expresswayTerrainProbe.ts が呼ぶ）は `drawnHeightAt` の薄い包みにして、式を 1 つにした。値は前とビットまで同じ（テストで確認）。
 - 柵: tests/groundSource.test.ts が、main.ts の `groundY` の本体が `drawnGroundY(dem, frame, x, z)` をこの引数の並びで呼び、`.heightAt(`・`.sampleGlobal(` を呼ばないことを見る。**`groundY` の本体だけ**で、main.ts のほかの所（`LocalFrame` の原点、debug の `groundEllipsoidal`）は PR 2 まで DEM を読む。src 全体の柵（許可リストつき）は設計どおり PR 2 で広げる。

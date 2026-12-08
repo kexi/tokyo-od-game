@@ -169,6 +169,11 @@ describe("measure-frame-attribution's analysis (scripts/qa/frame-attribution.ts)
     expect(hit(frame("coverage", `${base}/src/world/waterGeometry.ts`, 70))).toContain("waterMasks");
     expect(hit(frame("dilateSteps", `${base}/src/world/waterMasks.ts?t=1795`, 160))).toContain("waterMasks");
     expect(hit(frame("rasterizeSteps", `${base}/src/world/waterMasks.ts`, 30))).toContain("waterMasks");
+    // The terrain's mesh before #17 (buildChunk) and after it (the fallback's generators, the DEM copy).
+    expect(hit(frame("buildChunk", `${base}/src/world/terrain.ts?t=1795`, 296))).toContain("terrainChunk");
+    expect(hit(frame("normalsSteps", `${base}/src/world/terrainData.ts`, 60))).toContain("terrainChunk");
+    expect(hit(frame("prepare", `${base}/src/world/terrainCompute.ts?t=1795`, 40))).toContain("terrainChunk");
+    expect(hit(frame("buildChunk", `${base}/src/world/terrainCut.ts`, 1))).not.toContain("terrainChunk");
     expect(hit(frame("readFields", `${base}/node_modules/.vite/deps/pbf.js?v=1`, 10))).toContain(
       "vectorTiles",
     );

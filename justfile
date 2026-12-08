@@ -570,6 +570,10 @@ measure-terrain-mask:
 measure-scene-matrices:
     node scripts/qa/perf-scene-matrices.mjs
 
+# 実地形の標高・頂点・法線・境界を、固定した旧同期処理とWorker・分割版・本番で全値比較し、メインCPUを測る（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号、QA_REFERENCE で比較元のコミットを替える）
+measure-terrain-worker:
+    pnpm exec tsx scripts/qa/perf-terrain-worker.mjs
+
 # 実水域の水域マスクを、Worker・フレーム分割のフォールバックと旧処理（main の同期処理）で同じページで比べ、全画素の一致と停止時間を測る（開発サーバーが必要。QA_URL で配る木を替える）
 measure-water-masks:
     pnpm exec tsx scripts/qa/perf-water-masks.mjs
