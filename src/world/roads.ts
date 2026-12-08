@@ -210,6 +210,10 @@ export class RoadGraph {
    * the candidates of nearest, and of carriagewaysAt, which keeps the streets among them.
    */
   private pieces: Map<string, Array<[number, number]>> | null = null;
+  /** The segments off the ground (no cells), for offGroundSegments; listed on its first call. */
+  private offGround: Segment[] | null = null;
+  /** The box (x, z) round the ground segments' points, for distanceOutsideGround; measured on its first call. */
+  private groundExtent: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
 
   snapshot(): RoadGraphSnapshot {
     return {
@@ -580,6 +584,63 @@ export class RoadGraph {
     // Why whole segments and not only their pieces in the cells: the loop then projects segment by
     // segment, piece by piece, as it always did, with nothing to argue about the pieces left out.
     return [...ids].toSorted((a, b) => a - b).map((id) => this.segments[id]);
+  }
+
+  /**
+   * The segments planRoute projects its target onto: every segment, on any level, with a piece
+   * within `radius` of p, and some farther; `this.segments` itself where the cells cannot bound the
+   * search. The ground's from the cells (nearestCandidates). The decks and tunnels (no cells:
+   * nearest never answers with them, but a car route may end on one) come along whole. Why not
+   * cells for them: tens to a hundred or so segments where the expressway is loaded, against a
+   * second index to build on the page beside the one the road worker ships. The route worker's
+   * graph comes without cells (drivingRouteInput) and builds them here when nothing asked nearest
+   * first (a car up on a deck). Why not every segment until then: those plans from a deck to a
+   * street stayed as slow (+1.7 % against +1.4 % with the build, 150 each, 2026-12-08, Node), and
+   * the ones to a deck or past the streets gave up part of their −8 % / −11 %.
+   */
+  projectionCandidates(p: Vector3, radius: number): Segment[] {
+    const ground = this.nearestCandidates(p, radius);
+    const isEverySegment = ground === this.segments;
+    if (isEverySegment) return ground;
+    return [...ground, ...this.offGroundSegments()];
+  }
+
+  /** The segments off the ground (decks, tunnels: !isOnGround, the ones without cells), in id order. */
+  offGroundSegments(): Segment[] {
+    this.offGround ??= this.segments.filter((seg) => !isOnGround(seg.line));
+    return this.offGround;
+  }
+
+  /**
+   * How far p lies outside the box round the ground segments' points (isOnGround, the ones with
+   * cells; 0 inside it, Infinity with none): no ground segment passes nearer to p than this, as
+   * nearestOn measures to a polyline and its points' box holds it. planRoute skips the cells for a
+   * target this far off the streets. Why not the box round every level: the decks reach past the
+   * streets, and at 芝公園 400 of 1,795 points in that box lay over 226 m from any road, each walking
+   * empty cells before every street was projected (review of the port of PR #12). Why not the cells
+   * for that answer: they tell "no road here" one empty cell at a time.
+   */
+  distanceOutsideGround(p: Vector3): number {
+    this.groundExtent ??= this.measureGroundExtent();
+    const { minX, maxX, minZ, maxZ } = this.groundExtent;
+    const dx = Math.max(minX - p.x, 0, p.x - maxX);
+    const dz = Math.max(minZ - p.z, 0, p.z - maxZ);
+    return Math.hypot(dx, dz);
+  }
+
+  private measureGroundExtent(): { minX: number; maxX: number; minZ: number; maxZ: number } {
+    const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const seg of this.segments) {
+      const isOffGround = !isOnGround(seg.line);
+      if (isOffGround) continue;
+      for (const pt of seg.pts) {
+        box.minX = Math.min(box.minX, pt.x);
+        box.maxX = Math.max(box.maxX, pt.x);
+        box.minZ = Math.min(box.minZ, pt.z);
+        box.maxZ = Math.max(box.maxZ, pt.z);
+      }
+    }
+    return box;
   }
 
   /** Apply one-way rules and closures for a moment (time of day, day of week, 祝日). */

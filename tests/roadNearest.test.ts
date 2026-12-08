@@ -80,24 +80,29 @@ function exhaustive(graph: RoadGraph, p: Vector3, maxDist: number, accept = (_se
   return best;
 }
 
+// 300 bent lines on a 64 m grid round the origin (negative cells too): decks, tunnels and ground
+// ramps among the streets.
+const mixedLevels = () =>
+  graphFrom(
+    Array.from({ length: 300 }, (_, i): Path => {
+      const x = (i % 20) * 64 - 640;
+      const z = Math.floor(i / 20) * 64 - 480;
+      const shape = i % 11 === 0 ? viaduct : i % 13 === 0 ? groundRamp : i % 17 === 0 ? tunnel : {};
+      return {
+        points: [
+          [x - 33, z - 15],
+          [x, z],
+          [x + 25, z - 32],
+        ],
+        kind: i % 7 === 0 ? "highway" : "local",
+        shape,
+      };
+    }),
+  );
+
 describe("nearest road spatial queries", () => {
   it("answers as the exhaustive search for negative cells, curves, radii, decks and source filters", () => {
-    const graph = graphFrom(
-      Array.from({ length: 300 }, (_, i): Path => {
-        const x = (i % 20) * 64 - 640;
-        const z = Math.floor(i / 20) * 64 - 480;
-        const shape = i % 11 === 0 ? viaduct : i % 13 === 0 ? groundRamp : i % 17 === 0 ? tunnel : {};
-        return {
-          points: [
-            [x - 33, z - 15],
-            [x, z],
-            [x + 25, z - 32],
-          ],
-          kind: i % 7 === 0 ? "highway" : "local",
-          shape,
-        };
-      }),
-    );
+    const graph = mixedLevels();
     const filters = [(_seg: Segment) => true, surface, (seg: Segment) => seg.id % 3 === 0];
     for (let i = 0; i < 180; i++) {
       const p = new Vector3(((i * 977) % 1600) - 800, i, ((i * 619) % 1200) - 600);
@@ -106,6 +111,68 @@ describe("nearest road spatial queries", () => {
           expect(graph.nearest(p, radius, accept)).toEqual(exhaustive(graph, p, radius, accept));
       }
     }
+  });
+
+  it("offers every segment within the radius, on any level, as a route projection candidate", () => {
+    const graph = mixedLevels();
+    for (let i = 0; i < 180; i++) {
+      const p = new Vector3(((i * 977) % 1600) - 800, i, ((i * 619) % 1200) - 600);
+      for (const radius of [0, 3, 15, 40, 200]) {
+        const offered = new Set(graph.projectionCandidates(p, radius).map((seg) => seg.id));
+        const within = graph.segments.filter((seg) => graph.nearestOn(seg, p).dist <= radius);
+        expect(within.filter((seg) => !offered.has(seg.id)).map((seg) => seg.id)).toEqual([]);
+      }
+    }
+    const decks = graph.segments.filter((seg) => !isOnGround(seg.line));
+    expect(decks.length).toBeGreaterThan(0);
+    expect(graph.projectionCandidates(new Vector3(0, 0, 0), Infinity)).toBe(graph.segments);
+    expect(graph.projectionCandidates(new Vector3(0, 0, 0), 1e6)).toBe(graph.segments);
+  });
+
+  it("never puts p farther outside the streets than its nearest ground segment (planRoute's skip of the cells)", () => {
+    const graph = mixedLevels();
+    const ground = graph.segments.filter((seg) => isOnGround(seg.line));
+    for (let i = 0; i < 240; i++) {
+      // Inside the box, at its edges and up to 5 km past them.
+      const p = new Vector3(((i * 977) % 12000) - 6000, i, ((i * 619) % 11000) - 5500);
+      const nearest = Math.min(...ground.map((seg) => graph.nearestOn(seg, p).dist));
+      expect(graph.distanceOutsideGround(p)).toBeLessThanOrEqual(nearest);
+    }
+    expect(graph.distanceOutsideGround(new Vector3(0, 0, 0))).toBe(0);
+    expect(graph.distanceOutsideGround(new Vector3(2000, 0, 0))).toBeGreaterThan(1000);
+    expect(graphFrom([]).distanceOutsideGround(new Vector3(0, 0, 0))).toBe(Infinity);
+  });
+
+  it("leaves a deck that runs past the streets out of their box, and lists exactly the segments off the ground", () => {
+    // A street from (0, 0) to (100, 0) and a deck beside it on to (1,000, 10): (900, 0) lies 800 m
+    // outside the streets, though 10 m from the deck.
+    const graph = graphFrom([
+      {
+        points: [
+          [0, 0],
+          [100, 0],
+        ],
+      },
+      {
+        points: [
+          [0, 10],
+          [1000, 10],
+        ],
+        kind: "highway",
+        shape: viaduct,
+      },
+      {
+        points: [
+          [0, -10],
+          [50, -10],
+        ],
+        shape: tunnel,
+      },
+    ]);
+    expect(graph.distanceOutsideGround(new Vector3(900, 0, 0))).toBe(800);
+    expect(graph.offGroundSegments().map((seg) => seg.id)).toEqual([1, 2]);
+    const offGround = graph.segments.filter((seg) => !isOnGround(seg.line));
+    expect(graph.offGroundSegments()).toEqual(offGround);
   });
 
   it("keeps the strict radius and the first segment of equal distances", () => {

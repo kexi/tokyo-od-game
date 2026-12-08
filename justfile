@@ -542,6 +542,10 @@ compare-arrival before after:
 check-arrival base="http://localhost:5173/tokyo-od-game/" *args:
     node scripts/qa/check-arrival.mjs --base {{ base }} {{ args }}
 
+# 実道路2地域で枝の元（main）の経路探索・自動運転計画と全出力を比べ、交互にCPUを測る（開発サーバーが必要。QA_URL・QA_CDP_PORT・QA_PARAMS・QA_REFERENCE）
+measure-route-search:
+    pnpm exec tsx scripts/qa/perf-route-search.mjs
+
 # 信号の交差点照合を、枝の元（main）の TrafficControl と実地域（東京駅・吾妻橋）の道路網で交互に 30 回ずつ測り、出力の一致を確かめる（開発サーバーが必要）
 measure-signal-network:
     node scripts/qa/perf-signal-network.mjs
