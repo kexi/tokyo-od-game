@@ -11,6 +11,7 @@ verified:
   - { by: process:headless-chrome, at: 2026-12-08T21:40:21Z }
   - { by: process:headless-chrome, at: 2026-12-08T22:14:28Z }
   - { by: claude-opus-5-5, at: 2026-12-09T00:00:00Z }
+  - { by: process:headless-chrome, at: 2026-12-08T23:30:44Z }
 sources:
   - id: code
     resource: ../src/world/buildingFacadePlugin.ts、../src/world/buildingShaders.ts、../src/world/buildings.ts（createTiles・prepareTile・load-model・releaseUnshown）
@@ -67,7 +68,7 @@ main の近景のタイルは、load-model（ローダーがタイルを出せ�
 
 ## 10 月の PR から変えたところ
 
-- **#16 の Worker の上に載せ直した。** 旧 PR は Worker で外壁の属性を作る #16 の上に積んでいた。最初の移植（d8c87b7d・92421063 の上）は、#16 がまだ main に無かったので main の同期の計算を processTileModel で行う形にし、計測はすべてその形で取った。その後 #16（4d6aa55e）が先に入ったので、載せ替えで #16 の `BuildingFacadePlugin`（Worker の計算・`building_facade_prepared` のまとめ・`attach`）を残し、その後ろに準備（`prepareScene`）と中断の追跡・解放を足した。Worker の計算の待ちの間に捨てられたタイルは、準備を始めずに AbortError で終わる。外壁の値は #16 の検証（Worker と同期の全値の一致）に任せ、載せ替え後の実ゲームの計測は取っていない。[^previous]
+- **#16 の Worker の上に載せ直した。** 旧 PR は Worker で外壁の属性を作る #16 の上に積んでいた。最初の移植（d8c87b7d・92421063 の上）は、#16 がまだ main に無かったので main の同期の計算を processTileModel で行う形にし、計測はすべてその形で取った。その後 #16（4d6aa55e）が先に入ったので、載せ替えで #16 の `BuildingFacadePlugin`（Worker の計算・`building_facade_prepared` のまとめ・`attach`）を残し、その後ろに準備（`prepareScene`）と中断の追跡・解放を足した。Worker の計算の待ちの間に捨てられたタイルは、準備を始めずに AbortError で終わる。外壁の値は #16 の検証（Worker と同期の全値の一致）に任せた。載せ替え後（4d6aa55e の上、ロード 20〜32）に部品の比較を 1 本取り直し、16 条件すべて valid（画素一致）、表示時の外壁の同期生成 32 回・310.5 ms → 0 回、中断 4 条件で頂点バッファと nodeBuilderCache が 0 に戻った。準備の経過時間は Worker の計算を含むようになり、WebGPU 69.9〜103.2 ms、WebGL2 100.1〜158.4 ms、WebGL2・夜・rooms 1,717.3 ms（.qa/perf/2026-12-08T23-30-44-795Z-building-shaders/report.json、git 管理外）。載せ替え後の実ゲームの計測は取っていない。[^previous]
 - **外壁の属性はバイトを数える前に外す。** ローダーは processTileModel の直後にタイルのバイトを数える（タイルごとに 1 回）。近景の LRU の上限（plateau-buildings.md）は外壁の属性を数えない形で決めたので、付けたままだと 1 頂点 8 バイト多く数え、持てる街が小さくなる。コンパイルの間だけ付け、外し、load-model の `attach` で同じ属性を戻す。コンパイルで作った GPU のバッファはレンダラーが属性ごとに持ち続け、ジオメトリの dispose で、外していても render object の一覧から解放される。[^installed] [^tests]
 - **切り抜きと桁下のカットは load-model に残す。** `cutAboveDecks`・`addHiddenRings` は `models`（load-model で入る）しか見ないので、準備で切ってコンパイルを待っている間に来た床版・輪は、そのタイルに当たらない。カットは頂点の値を動かすだけで、シェーダーの前提（属性の並び）は変えない。テストで、準備中に来た床版で load-model のタイルが切られることを確かめた。芝公園（`expressway=1`）の実ゲームでは、`buildings_cut_above_deck` は前が床版の到着で 8 棟・load-model で 2 棟、後が 9 棟・2 棟（床版のチャンクの着く順が違い、その時に読み込み済みのタイルが違う）。ランドマークの切り抜きは呼び出しを変えておらず、渡す ECEF の頂点が旧 load-model の計算と同じことを単体テストで確かめただけで、ゲームの中では数えていない（ログが無い）。[^tests] [^deck]
 - `dropLoadRecords` も load-model のまま（`engineData.metadata` はローダーが processTileModel の後で入れる）。外壁の材質がローダーの一覧に入るようになったので、dispose-model の材質の dispose の後にローダーがもう一度 dispose する。2 回目は render object の listener が外れていて何もしない。[^installed]

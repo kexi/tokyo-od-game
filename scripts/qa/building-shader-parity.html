@@ -142,7 +142,8 @@
         try {
           if (cancelTile) {
             const tile = {};
-            const plugin = new BuildingFacadePlugin((object) =>
+            // undefined: the plugin's own façade computation (#16's worker), as in the game.
+            const plugin = new BuildingFacadePlugin(undefined, (object) =>
               prepareBuildingShaders(object, camera, scene, renderer),
             );
             cancelPreparation = () => plugin.disposeTile(tile);
@@ -170,6 +171,7 @@
           model.position.copy(up).multiplyScalar(6378137);
           model.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), up);
           const plugin = new BuildingFacadePlugin(
+            undefined,
             prepare ? (object) => prepareBuildingShaders(object, camera, scene, renderer) : undefined,
           );
           await frame();
