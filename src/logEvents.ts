@@ -266,6 +266,7 @@ export const LOG_EVENTS = {
   terrain_worker_failed: failedWith(),
   /** A terrain chunk (z15 x/y) could not be built: that chunk stays missing until it is wanted again. */
   terrain_build_failed: failedWith({ key: z.string() }),
+  building_worker_failed: failedWith(),
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
@@ -294,6 +295,27 @@ export const LOG_EVENTS = {
     mainMs: z.number(),
     durationMs: z.number(),
     maxSliceMs: z.number(),
+    yields: count,
+  }),
+  /**
+   * The near town's façade preparations (src/world/buildingFacadePlugin.ts) since the last line: one
+   * line when its load goes idle (`idle`), or every 10 s while it streams on (`streaming`). `inline`
+   * of the `meshes` ran in the yielding fallback, the rest in the worker. Sums and maxima (ms):
+   * `computeMs` the computation wherever it ran, `mainMs` this thread's share, `waitMs` each mesh's
+   * wait from the request to its answer (the tile holds a parse slot through it).
+   */
+  building_facade_prepared: info({
+    reason: z.enum(["idle", "streaming"]),
+    meshes: count,
+    inline: count,
+    vertices: count,
+    computeMs: milliseconds,
+    mainMs: milliseconds,
+    maxMainMs: milliseconds,
+    waitMs: milliseconds,
+    p95WaitMs: milliseconds,
+    maxWaitMs: milliseconds,
+    maxSliceMs: milliseconds,
     yields: count,
   }),
   water_masks_prepared: info({

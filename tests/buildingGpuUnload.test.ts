@@ -14,6 +14,7 @@ import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";
 import { BuildingGpuUnloadPlugin } from "../src/world/buildingGpuUnload";
 import { Buildings } from "../src/world/buildings";
+import type { BuildingFacadePlugin } from "../src/world/buildingFacadePlugin";
 
 /**
  * A near building tile that leaves the view gives back its vertex buffers but keeps its façade
@@ -64,6 +65,9 @@ describe("cached building GPU resources", () => {
     const tile = { engineData: { scene: model } } as unknown as Tile;
     const originalDisposal = vi.spyOn(original, "dispose");
     try {
+      // As the renderer does: the façade preparation is awaited before load-model is dispatched.
+      const preparation = buildings.tiles.getPluginByName("BUILDING_FACADE_PLUGIN") as BuildingFacadePlugin;
+      await preparation.processTileModel(model, tile);
       // The real load-model handler swaps the tile's own material for a façade.
       buildings.tiles.dispatchEvent({ type: "load-model", scene: model, tile, url: "test.b3dm" });
       expect(originalDisposal).toHaveBeenCalledOnce();

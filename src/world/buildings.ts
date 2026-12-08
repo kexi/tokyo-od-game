@@ -44,6 +44,7 @@ import { retireObject } from "../render/retire";
 import { BuildingGpuUnloadPlugin } from "./buildingGpuUnload";
 import { featureCeilings, indexCutPoints, type LocalCutPoint } from "./buildingCut";
 import type { DeckCutGeodetic } from "./deckCuts";
+import { BuildingFacadePlugin } from "./buildingFacadePlugin";
 
 type Model = {
   scene: Object3D;
@@ -385,6 +386,8 @@ export class Buildings {
   private nearLoad: LoadState = startLoad(performance.now());
   private farLoad: LoadState = startLoad(performance.now());
   private nearFinished = { finished: 0 };
+  /** The near town's façade preparation (made with the renderer in createTiles). */
+  private preparation: BuildingFacadePlugin | null = null;
   /** The nearby part of the near town's load: what was loading nearby last frame, and how many left it. */
   private nearbyLoad: LoadState = startLoad(performance.now());
   private nearbyLoadingTiles = new Set<object>();
@@ -733,6 +736,7 @@ export class Buildings {
     this.tiles.parseQueue.maxJobs = isPaced ? 1 : this.parseJobs;
     this.tiles.update();
     this.nearLoad = stepLoad(this.nearLoad, loadCounts(this.tiles, this.nearFinished), now);
+    this.preparation?.flush(this.nearLoad.progress === 1, now);
     this.stepNearby(now);
     // After the town (they share the network): the skyline is for the distance.
     const isTownLoaded = this.loadedCount > 0 && this.loadProgress() >= 0.999;
@@ -813,7 +817,12 @@ export class Buildings {
     const tiles = new TilesRenderer(PLATEAU_TILESET);
     countFinished(tiles, this.nearFinished);
     const lru = giveOwnLru(tiles);
+    // Why not prepare in load-model as before: the renderer dispatches it synchronously, so every
+    // vertex's ECEF transform and the façade attribute of a new district ran on the render thread.
+    const preparation = new BuildingFacadePlugin();
+    this.preparation = preparation;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));
+    tiles.registerPlugin(preparation);
     tiles.registerPlugin(new BuildingGpuUnloadPlugin());
     const regions = new LoadRegionPlugin();
     regions.addRegion(this.maskRegion);
@@ -843,21 +852,15 @@ export class Buildings {
     tiles.addEventListener("load-model", ({ scene, tile }) => {
       dropLoadRecords(scene, tile);
       this.loadedCount++;
-      // Not yet attached to the group: world matrices are in the tileset's ECEF frame here.
+      // Not yet attached to the group: world matrices are in the tileset's ECEF frame here (the
+      // deck cut below reads them). The vertices' ECEF copy and the façade attribute were computed
+      // before the tile finished loading, off this thread (BuildingFacadePlugin.processTileModel);
+      // attach() puts the attribute on here, after the renderer counted the tile's bytes.
       scene.updateMatrixWorld(true);
-      const v = new Vector3();
       scene.traverse((o) => {
         if (!(o instanceof Mesh)) return;
         const geometry = o.geometry as BufferGeometry;
-        const pos = geometry.getAttribute("position");
-        const ecef = new Float32Array(pos.count * 3);
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
-          ecef.set([v.x, v.y, v.z], i * 3);
-        }
-        // getX, not .array: the id attribute may be interleaved with the vertex data.
-        const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
-        addFacadeAttribute(geometry, ecef, ids ? (i) => ids.getX(i) : null);
+        const ecef = preparation.attach(o);
         if (this.hidden.length) this.cutFootprints(geometry, ecef);
         if (this.deckCuts.length) {
           const toLocal = this.frame.ecefToLocal.clone().multiply(o.matrixWorld);

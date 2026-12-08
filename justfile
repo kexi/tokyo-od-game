@@ -562,6 +562,10 @@ measure-shadow-cache:
 measure-building-gpu:
     pnpm exec tsx scripts/qa/perf-building-gpu.mjs
 
+# 実建物の座標・外壁属性を固定した旧処理とWorker・分割フォールバックで全値比較し、CPUを測る（開発サーバーが必要。QA_URL・QA_PORT）
+measure-building-worker:
+    pnpm exec tsx scripts/qa/perf-building-worker.mjs
+
 # 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
 measure-terrain-mask:
     node scripts/qa/terrain-mask-parity.mjs
