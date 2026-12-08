@@ -1,7 +1,7 @@
 ---
 type: Metric
 title: "建物のGPU解放で外壁のシェーダーを捨てない（性能 PR #15 の作り直し）"
-description: "近景の建物タイルが視野から外れると、UnloadTilesPlugin は外壁の材質まで dispose していた。そのため CPU のキャッシュに残る建物が見え直すたびに、外壁の色のシェーダーと太陽の影の写し（stableShadow.ts）を組み立て直し、隠れた後の外壁は夜の窓の切り替えも受け取らなくなっていた。BuildingGpuUnloadPlugin は頂点バッファだけを解放し、外壁の材質は CPU のタイルの破棄（dispose-model）まで持つ。main bfedf8c0 の上で（枝はその後 aedf3ed9 へ載せ替え、建物・外壁・描画のファイルは同じ）、8 棟を 3 回再表示する部品の計測は組み立て 27 → 0 回（12 条件の合計 324 → 0 回、401.9 → 0 ms）、WebGPU と WebGL2 の 36,044,800 画素値が旧処理と一致。実ゲームの夜雨ワープを main と交互に 3 往復: 外壁の色のパスの組み立ては 1 ワープ 1 回（20〜39 ms を 1 フレームの中で）→ 0 回、影の組み立ては新地域 233〜235 → 142〜161 回、東京駅へ戻る連続ワープ 199 → 6〜30 回。持つ分だけ nodeBuilderCache は約 350 → 700〜790、影の写しは約 250〜400 → 610〜730 に増える。上限は近景の LRU にあるモデルの数で作りの上は決まるが、ゲームでは LRU からの追い出しまで見ていない（吾妻橋⇄東京駅 3 往復で、読み込み済みの近景が 722 メッシュで止まると写しも 728〜729 で止まった）。強制 GC 後のヒープは main と同じ。プロファイラなしの最長フレームは、連続ワープで 5 往復とも枝が main 以下だったが、原点変更・新地域は向きがそろわず、負荷（ロードアベレージ 8〜66）のため改善とは言えない。10 月の旧 PR #15 の数値は引き継がない。"
+description: "近景の建物タイルが視野から外れると、UnloadTilesPlugin は外壁の材質まで dispose していた。そのため CPU のキャッシュに残る建物が見え直すたびに、外壁の色のシェーダーと太陽の影の写し（stableShadow.ts）を組み立て直し、隠れた後の外壁は夜の窓の切り替えも受け取らなくなっていた。BuildingGpuUnloadPlugin は頂点バッファだけを解放し、外壁の材質は CPU のタイルの破棄（dispose-model）まで持つ。main bfedf8c0 の上で（枝はその後 56e58ea6 へ載せ替え、そこで部品・近景の組み立て・繰り返しの訪問・フレーム時間を取り直して同じ向き）、8 棟を 3 回再表示する部品の計測は組み立て 27 → 0 回（12 条件の合計 324 → 0 回、401.9 → 0 ms）、WebGPU と WebGL2 の 36,044,800 画素値が旧処理と一致。実ゲームの夜雨ワープを main と交互に 3 往復: 外壁の色のパスの組み立ては 1 ワープ 1 回（20〜39 ms を 1 フレームの中で）→ 0 回、影の組み立ては新地域 233〜235 → 142〜161 回、東京駅へ戻る連続ワープ 199 → 6〜30 回。持つ分だけ nodeBuilderCache は約 350 → 700〜790、影の写しは約 250〜400 → 610〜730 に増える。上限は近景の LRU にあるモデルの数で作りの上は決まるが、ゲームでは LRU からの追い出しまで見ていない（吾妻橋⇄東京駅 3 往復で、読み込み済みの近景が 722 メッシュで止まると写しも 728〜729 で止まった）。強制 GC 後のヒープは main と同じ。プロファイラなしの最長フレームは、連続ワープで 5 往復とも枝が main 以下だったが、原点変更・新地域は向きがそろわず、負荷（ロードアベレージ 8〜66）のため改善とは言えない（56e58ea6 で取り直した交互 7 往復も同じ）。10 月の旧 PR #15 の数値は引き継がない。"
 tags: [rendering, plateau, testing]
 status: draft
 stale_after: 2027-06-08T00:00:00Z
@@ -19,7 +19,7 @@ sources:
     title: 材質と geometry の dispose で three が捨てる物
     author: claude-opus-5-5
   - id: tests
-    resource: tests/buildingGpuUnload.test.ts（頂点・索引の全値が変わらず geometry だけが dispose されること。本物の Buildings の load-model・実プラグインの表示イベントと GPU の LRU で隠したとき外壁が dispose されず、隠れている間の夜の窓の切り替えが届き、dispose-model で初めて dispose されて通知から外れること）。buildings.ts だけを origin/main bfedf8c0 の物に戻すと 2 件目が「dispose が 1 回呼ばれた」で落ちることを確かめた。同じ場面を main の buildings.ts で一回きり走らせ（テストには入れていない）、隠したとき外壁の dispose が 1 回呼ばれ、隠れている間に夜の窓を rooms へ変えても外壁は flat のままであることも確かめた
+    resource: tests/buildingGpuUnload.test.ts（頂点・索引の全値が変わらず geometry だけが dispose されること。本物の Buildings の load-model・実プラグインの表示イベントと GPU の LRU で隠したとき外壁が dispose されず、隠れている間の夜の窓の切り替えが届き、dispose-model で初めて dispose されて通知から外れること）。buildings.ts だけを origin/main bfedf8c0 の物に戻すと 2 件目が「dispose が 1 回呼ばれた」で落ちることを確かめた。同じ場面を main の buildings.ts で一回きり走らせ（テストには入れていない）、隠したとき外壁の dispose が 1 回呼ばれ、隠れている間に夜の窓を rooms へ変えても外壁は flat のままであることも確かめた。56e58ea6 の main の buildings.ts でも、隠す → 見せ直す → 夜の窓を rooms に変える、を一回きり走らせ、customProgramCacheKey が変わらない（隠した時点で外壁の dispose が 1 回）こと、この変更では変わることを確かめた（同じワークフローのレビュー）
     title: 外壁の材質を隠しても捨てないことのテスト
     author: claude-opus-5-5
   - id: parity
@@ -38,6 +38,10 @@ sources:
     resource: 一回きりの計測（スクリプト retention.mjs・retention-driver.sh と結果は作業木の .qa/p15-r2/ にローカル保存、リポジトリには入れていない）。aedf3ed9 + この変更の開発サーバー（vite 6460）で buildings.ts だけを差し替え、枝 → main を 1 本ずつ（2026-12-07 17:21〜17:27Z、served は枝 aedf3ed9+619d47・main aedf3ed9+cf6566 で各本の始めと終わりで同じ）。夜雨・seed 20261006・traffic=full の東京駅で 30 秒の後、吾妻橋 ⇄ 東京駅 を 3 往復。各ワープの後に強制 GC 2 回、Runtime.getHeapUsage、nodeBuilderCache、copyCount、近景の読み込み済みメッシュ、近景の LRU の件数とバイト
     title: 繰り返しの訪問での保持の数
     author: claude-opus-5-5
+  - id: rebase
+    resource: 一回きりの計測（同じワークフローのレビュー、2026-12-08、スクリプトと結果はリポジトリに入れていない）。56e58ea6（#182 の後）+ この変更の木で、buildings.ts だけを origin/main の物と差し替えた。just check-all（260 ファイル、4154 passed・4 skipped）、just measure-building-gpu 相当 1 本（ロード 19 → 18）、近景の組み立て main・枝 各 2 本（ロード 18〜123）、吾妻橋 ⇄ 東京駅 3 往復 枝・main 各 1 本（ロード 10〜29）、プロファイラなしの perf-road-streaming を交互 7 往復と通常走行だけ 4 往復（ロード 7〜123）。vite 6460、DevTools 6461・6462・6464
+    title: 56e58ea6 の上での取り直し
+    author: claude-opus-5-5
 ---
 
 # 何を変えたか
@@ -46,7 +50,7 @@ sources:
 
 `src/world/buildingGpuUnload.ts` の `BuildingGpuUnloadPlugin` は `UnloadTilesPlugin` を継承し、`unloadTileFromGPU` で geometry だけを dispose する。表示イベント・遅延・GPU の LRU は親のまま。外壁の材質は、すでにある dispose-model の処理（CPU のタイルの破棄）で dispose する。元の glTF の材質は外壁に替えたとき（`adaptMaterial`）に捨てる。遠景（`createFarTiles`）は前から `UnloadTilesPlugin` を使わず、変えていない。[^code]
 
-**main の不具合も 1 つ直る**: 外壁の材質は dispose されると夜の窓の通知（`facadeMaterial` の `materials`）から外れ、three は dispose 済みの材質でもそのまま描き直す。main では、一度隠れた外壁は、CPU から破棄されるまで夜の窓の設定の切り替えを受け取らなかった（隠れている間に変えても元の設定のままなのは確かめた。見え直した後も通知に戻らないのはコードから）。枝では隠れている間も通知に残り、再表示で今の設定で描く。[^code] [^tests]
+**main の不具合も 1 つ直る**: 外壁の材質は dispose されると夜の窓の通知（`facadeMaterial` の `materials`）から外れ、three は dispose 済みの材質でもそのまま描き直す。main では、一度隠れた外壁は、CPU から破棄されるまで夜の窓の設定の切り替えを受け取らなかった（隠れている間も、見せ直した後も、元の設定のままなのを確かめた）。枝では隠れている間も通知に残り、再表示で今の設定で描く。[^code] [^tests]
 
 採らなかった方法:
 
@@ -57,7 +61,7 @@ sources:
 
 # 計測
 
-すべて M2 Max（12 コア）、HeadlessChrome、実 WebGPU（部品は WebGL2 も）、main bfedf8c0 の上（「繰り返しの訪問」だけ aedf3ed9）。**ほかの担当の計測と同じ機械で、ロードアベレージ（1 分）は 7.5〜66**。回数・画素・資源の数は負荷に依らないが、ms は負荷で動く。
+すべて M2 Max（12 コア）、HeadlessChrome、実 WebGPU（部品は WebGL2 も）、main bfedf8c0 の上（「繰り返しの訪問」だけ aedf3ed9、最後の節は 56e58ea6）。**ほかの担当の計測と同じ機械で、ロードアベレージ（1 分）は 7.5〜66**。回数・画素・資源の数は負荷に依らないが、ms は負荷で動く。
 
 ## 8 棟の再表示（just measure-building-gpu）
 
@@ -150,12 +154,31 @@ perf-road-streaming.mjs と同じ夜雨の場面。buildings.ts だけを origin
 - **最長フレームの改善とは言わない**。この機械では負荷（ロード 8〜66）の揺れがフレームの差より大きい。
 - 端末のログ（近景の組み立て 6 本とこの節の 14 本、計 20 本のセッション）は error 0。warn は guide_board_invalid（案内標識 108-A・108の2-A、新地域の後、main と枝の両方）、tide_table_failed・amedas_fetch_failed（外部の取得の失敗）だけで、この変更とは関係ない。ページ内の uncaught_error・log_schema_invalid と、各場面の runtime の失敗の配列も全部 0。
 
+## 56e58ea6 の上での取り直し（#182 の後）
+
+枝を 56e58ea6 へ載せ替えた後、同じ木の buildings.ts だけを main 版と差し替えて取り直した。[^rebase]
+
+- 部品（just measure-building-gpu 相当）: 16 行とも valid。各条件 27 → 0 回、12 条件で 324 → 0 回・340 → 0 ms。36,044,800 画素値の差 0。隠れている間の窓の変更は 11,447〜16,532 値を変えた。geometry 9 → 1 → 9、シェーダーの状態は 10 のまま、CPU 破棄後 1・影の写し 0。
+- 実ゲームの近景の組み立て（各 2 本）: 外壁の色は新地域 1 回（34〜40 ms）→ 0 回、連続ワープ 1 回（28〜35 ms）→ 0 回。影は新地域 171〜173 → 129 回、連続ワープ 99 → 0 回。nodeBuilderCache 345〜435 → 638〜672、影の写し 249〜321 → 558〜579。performance.memory は 881〜882 対 883〜884 MB。
+- 繰り返しの訪問: 近景が 724〜727 メッシュで止まった後、枝の影の写しは 635 → 642 → 667 → 664、nodeBuilderCache は 696〜726 で止まった。強制 GC 後のヒープは枝 137 MB、main 135 MB。LRU は 365 / 608 MB で追い出しは起きていない。
+- プロファイラなしの最長フレーム（交互 7 往復、ms）。新地域は #182 の後の main では両側とも 517〜750 ms で、上の bfedf8c0 の表（150〜517 ms）とは比べられない:
+
+| 場面                | 枝（1〜7）                               | main（1〜7）                            |
+| ------------------- | ---------------------------------------- | --------------------------------------- |
+| 連続ワープ 東京駅へ | 233 / 233 / 150 / 150 / 150 / 183 / 150  | 183 / 217 / 200 / 200 / 183 / 200 / 200 |
+| 新地域 吾妻橋       | 600 / 1717 / 600 / 550 / 517 / 700 / 550 | 750 / 667 / 700 / 550 / 533 / 550 / 567 |
+| 原点変更            | 67 / 100 / 50 / 50 / 50 / 83 / 50        | 50 / 50 / 83 / 50 / 50 / 50 / 67        |
+
+- 枝に不利な回もある（通常走行の 50 ms 超が枝 17・7・2・4・2・1・2 対 main 1・3・2・0・0・0・0、新地域 1717 ms はロード 75〜85）。その多くはこの変更が触れない物理の平均も同じ向きに重く（0.66 対 0.48 ms など）、ロードが最も低い 2 往復（7〜14）は通常走行が両側 33.4 ms・50 ms 超 0 で同じ。通常走行だけを 4 往復足すと 1 回は逆に main が悪く、main 側にも 1333 ms の外れ値が出た。向きは負荷に付いて動くので、差があるともないとも言えない。隠れたタイルの render object を毎フレーム走査する処理は three 0.186 にも src にも無い。
+- 停止の内訳を CPU サンプルで見るには `QA_PROFILE=1 QA_MODES=recenter,coldWarp,latestWarp just measure-road-streaming`。
+- 全セッションで error 0、各場面の runtime の失敗の配列も 0。
+
 # 確かめていないこと
 
 - GPU のバイト数と長い走り（memory-growth.md の道具）のヒープ。保持の数と、この長さの走りのヒープは上で測った。
 - ゲームの中で近景の LRU が上限に達し、追い出しで外壁と影の写しが減ること（上の「繰り返しの訪問」は LRU 365 / 608 MB までで、追い出しは起きていない）。
 - 負荷の低い機械での最長フレーム。
-- aedf3ed9 の上での部品の計測・近景の組み立て・プロファイラなしのフレーム時間。この 3 つは bfedf8c0 の上の物で、aedf3ed9 で取り直したのは「繰り返しの訪問」だけ（間に入った #14・#145 は建物・外壁・描画のファイルを変えていない）。
+- 近景の組み立ての交互 3 往復は bfedf8c0 の上だけ。56e58ea6 では main・枝 2 本ずつ（最後の節）。
 - 本物のスマホ（建物の影が無いので、影のパスの分は効かない）。スマホで外壁を持つ分のメモリ（LRU は小さい）も測っていない。
 - 10 月の旧 PR #15 の実ゲームの数値（新地域 66.7 ms など）は旧い積み重ねの上の物で、今の perf-road-streaming.mjs とは条件（traffic=full など）も違うので比べていない。
 
@@ -172,3 +195,5 @@ perf-road-streaming.mjs と同じ夜雨の場面。buildings.ts だけを origin
 [^streaming]: プロファイラなしのフレーム時間。
 
 [^retention]: 繰り返しの訪問での保持の数とヒープ。
+
+[^rebase]: 56e58ea6 の上での取り直し。
