@@ -5,10 +5,10 @@ description: PLATEAU LOD1 の建物ごとの用途（bldg:usage）・地上階�
 tags: [plateau, rendering, mobile]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
-generated: { by: claude-opus-5-5/1m, at: 2026-12-10T03:30:00Z }
+generated: { by: claude-opus-5-5/1m, at: 2026-12-09T18:40:00Z }
 verified:
-  - { by: process:vitest, at: 2026-12-10T03:20:00Z }
-  - { by: process:headless-chrome, at: 2026-12-10T03:25:00Z }
+  - { by: process:vitest, at: 2026-12-09T18:36:00Z }
+  - { by: process:headless-chrome, at: 2026-12-09T18:33:00Z }
 sources:
   - id: tile-survey
     resource: 2026-12-10 02:27 JST に 13-bldg-lod1-latest を丸の内（35.6812, 139.7671）・新宿（35.6905, 139.7003）・高円寺（35.7055, 139.6497）で葉まで下り、b3dm 30 枚の batch table と台東区の 3D Tiles 1.1 の glb 1 枚の EXT_structural_metadata を Node で読んだ（scratchpad の probe.mjs・parse.mjs・bin.mjs・taito.mjs）
@@ -26,7 +26,7 @@ sources:
     resource: tests/districtRules.test.ts・tests/buildingRecords.test.ts・tests/facadeData.test.ts
     title: ルール表・抜き出し・属性の詰め方のテスト
   - id: shots
-    resource: scripts/qa/views/citylook.json を変更前後に撮った .qa/citylook/before・.qa/citylook/after-*（ヘッドレス Chrome、WebGPU、1280×720）
+    resource: scripts/qa/views/citylook.json を変更前後に撮った .qa/citylook/before・.qa/citylook/after（0f4860e9、9 枚・失敗 0、WebGPU）と .qa/citylook/webgl-flat（WebGL 2・夜の窓 単色）、遠景の facade の値を数えた .qa/citylook/far-check.ts（ヘッドレス Chrome、1280×720、2026-12-10 03:2x JST）
     title: 丸の内・新宿・高円寺の昼・夜・深夜の地上の画
     author: claude-opus-5-5/1m
 ---
@@ -70,6 +70,10 @@ sources:
 丸の内に着いたときの近景 282 メッシュ: b3dm 264・glb 18・表なし 0、80,665 棟のうち用途あり（不明・その他・空を除く）71,601（89 %）、地上階数あり 72,112（89 %）。[^coverage-log] glb の 18 メッシュは台東区で、1.1 の経路も実タイルで通った。
 
 `building_facade_prepared` の行に `recordsB3dm`・`recordsGlb`・`recordsNone`・`buildings`・`withUsage`・`unknownUsage`・`withStoreys`・`readMs`・`maxReadMs` を足した。抜き出しが黙って空振りすると、全部の建物が高さの選び方に落ち、画面では違いが分かりにくいため。
+
+遠景にも記録が届いていることは、新宿で 60 秒後の遠景の外壁の `facade` を 285 点数えて確かめた: 使い方が型の使い方と違う（記録からしか出ない組）6 点、店舗 9 点。[^shots]
+
+変更前の夜・深夜の画（.qa/citylook/before）は、外壁の時計が空の時刻ではなくゲームの時計（time=night の既定の時刻）で描かれていた。上の階の窓の点き方の前後の違いには、時計の直しとルールの変更の両方が混ざっている。
 
 # ルール表（仮定）
 
