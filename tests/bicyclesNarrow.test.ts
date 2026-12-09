@@ -2727,8 +2727,12 @@ function leftOut(o: {
   player?: boolean;
   /** Lanes each way of the road it turns onto, given as its section (3.25 m lanes); absent: none given. */
   mainLanes?: number;
+  /** The road west of the junction drawn as a first piece this long, then the rest; absent: one piece. */
+  firstPiece?: number;
 }) {
-  const lines = [road(-300, 0, 0, 0, o.mainW), road(0, 0, 300, 0, o.mainW), road(0, 0, 0, -300, o.sideW)];
+  const first = o.firstPiece ?? 300;
+  const lines = [road(-first, 0, 0, 0, o.mainW), road(0, 0, 300, 0, o.mainW), road(0, 0, 0, -300, o.sideW)];
+  if (o.firstPiece !== undefined) lines.push(road(-300, 0, -first, 0, o.mainW));
   const lanes = o.mainLanes;
   if (lanes !== undefined) {
     const section = {
@@ -2794,6 +2798,9 @@ function leftOut(o: {
     let carLowest = Infinity;
     let stood = 0;
     let turned = false;
+    let through: number | null = null;
+    let path = 0;
+    const last = rider.object.position.clone();
     for (let f = 0; f < 60 * 40; f++) {
       bikes.update(DT, FOCUS, []);
       if (o.player) {
@@ -2803,6 +2810,10 @@ function leftOut(o: {
       if (!rider.alive) break;
       const p = rider.object.position;
       if (rider.speed < 0.3) stood += DT;
+      if (f > 3 && through === null) path += Math.hypot(p.x - last.x, p.z - last.z);
+      last.copy(p);
+      const isThrough = rider.seg !== side && (p.x - nodeAt.x) * west0.x + (p.z - nodeAt.z) * west0.z >= 15;
+      if (through === null && isThrough) through = f * DT;
       const onSide = graph.nearestOn(side, p);
       const beyondSide = (sideDir === 1 ? onSide.lateral : -onSide.lateral) - carriagewayWidth(side) / 2;
       const onWest = graph.nearestOn(west, p);
@@ -2821,7 +2832,7 @@ function leftOut(o: {
       const isNear = carAt !== null && Math.hypot(carAt.x - nodeAt.x, carAt.z - nodeAt.z) < 40;
       if (isNear && f > 60) carLowest = Math.min(carLowest, carKmh);
     }
-    return { least, swing, cut, carLowest, stood, turned };
+    return { least, swing, cut, carLowest, stood, turned, through, path };
   } finally {
     world.free();
   }
@@ -2850,6 +2861,20 @@ describe("a rider turning left out of a side street onto a wider road (the round
         expect(run.swing, label).toBeLessThan(0.6);
         expect(run.cut, label).toBeLessThan(0.5);
       }
+    }
+  });
+
+  it("onto a road whose first piece past the junction is short, so no kerbside arc is laid (#183: Ginza seg 122 onto 108, 9 m onto 25 m with a 2.3 m first piece, rode 99 m round the junction in 24 s; here 69 m in 18 s): it rides round the corner and 15 m on along the road within 14 s, its path there under 50 m", () => {
+    for (const [sideW, mainW, firstPiece] of [
+      [4.3, 4.3, 1.5],
+      [9, 25, 2.3],
+    ]) {
+      const run = leftOut({ sideW, mainW, kmh: 30, carFrom: null, firstPiece });
+      const label = `${sideW} m street onto a ${mainW} m road, first piece ${firstPiece} m`;
+      expect(run.turned, label).toBe(true);
+      expect(run.through, label).not.toBeNull();
+      expect(run.through!, label).toBeLessThan(14);
+      expect(run.path, label).toBeLessThan(50);
     }
   });
 
