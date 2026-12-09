@@ -42,6 +42,7 @@ const APPROACH_M = 40;
  */
 export class LaneDirectionRule implements Rule {
   readonly id = "laneDirection";
+  readonly kinds = ["laneDirection"] as const;
   private atJunction: { use: LaneUse; lane: number; tIn: Vector3; node: Vector3 } | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

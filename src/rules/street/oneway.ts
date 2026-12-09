@@ -9,6 +9,7 @@ import { violation, type Rule, type RuleContext, type RuleEvent } from "../types
  */
 export class OnewayRule implements Rule {
   readonly id = "oneway";
+  readonly kinds = ["noEntry"] as const;
   private wrongWaySince: number | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

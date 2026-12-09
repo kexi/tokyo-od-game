@@ -52,7 +52,8 @@ import type { Surroundings } from "./ai/dialogue";
 import { GameAudio } from "./game/audio";
 import { clockStep, gameStep } from "./game/frameClock";
 import { RuleEngine, streetRules } from "./rules/engine";
-import type { RuleEvent } from "./rules/types";
+import type { RuleEvent, RuleVehicle } from "./rules/types";
+import type { HornRule } from "./rules/street/horn";
 import { stopAheadWithin, type StopAheadWorld } from "./game/stopAhead";
 import {
   type IndicatorMemory,
@@ -3040,6 +3041,8 @@ async function main(): Promise<void> {
   let turnAt: TurnWatch | null = null;
   let laneHeld: { seg: Segment; lane: number } | null = null;
   let hornFor = 0;
+  /** When the horn last sounded (game ms): 警笛鳴らせ asks for it (src/rules/street/horn.ts). */
+  let lastHornAt = -Infinity;
   let pendingScreenshot = false;
   /** The orbis flash: a red-white burst over the screen. */
   const flashScreen = () => {
@@ -3824,14 +3827,23 @@ async function main(): Promise<void> {
       // 道路交通法 第4章の2 on the expressway (expresswayLaw.ts): 転回・後退, 逆走, 駐停車, 通行帯,
       // and at a merge or an exit 第75条の6・第75条の7.
       const others: OtherVehicle[] = [];
-      traffic.forEachCar((object, mps, kind) =>
+      const ruleVehicles: RuleVehicle[] = [];
+      traffic.forEachCar((object, mps, kind) => {
         others.push({
           position: object.position,
           heading: object.rotation.y,
           speed: mps,
           half: halfLengthOf(kind),
-        }),
-      );
+        });
+        const yaw = object.rotation.y;
+        ruleVehicles.push({
+          key: object,
+          position: object.position,
+          forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
+          speed: mps,
+          kind,
+        });
+      });
       // 法令の規定・警察官の命令 (第75条の8第1項): a signal or a stop line just ahead (a ramp's
       // ground end at a street), a patrol's roadside stop, the ticket being written.
       const travelDir: 1 | -1 = onRoad && carForward.dot(onRoad.dir) < 0 ? -1 : 1;
@@ -3960,6 +3972,8 @@ async function main(): Promise<void> {
           isTurning,
           route: nav.route,
           routeAt: nav.lastAt,
+          others: ruleVehicles,
+          hornAt: lastHornAt,
         }),
         now,
       );
@@ -4019,7 +4033,10 @@ async function main(): Promise<void> {
             const d = q.object.position.clone().sub(carPos);
             return d.length() < 20 && d.dot(fwd) > 0;
           }) || traffic.positions().some((q) => q.distanceTo(carPos) < 12);
-        if (!isDanger) book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
+        // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (src/rules/street/horn.ts) it is the law's.
+        const isRequired = rules.rule<HornRule>("horn")?.isRequired(now) ?? false;
+        if (!isDanger && !isRequired)
+          book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
       }
 
       // Waiting while someone walks across in front: they may thank the driver (once each).
@@ -4224,6 +4241,7 @@ async function main(): Promise<void> {
     const isHorn = isInCar && input.horn();
     audio.horn(isHorn);
     hornFor = isHorn ? hornFor + dt : 0;
+    if (isHorn) lastHornAt = now;
     const isCockpitView = isInCar && chase.mode === "cockpit";
     // In the driver's seat the car's own gauges read the speed: no second speedometer over the view.
     $("#hud").classList.toggle("in-cockpit", isCockpitView);

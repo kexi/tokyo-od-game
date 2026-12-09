@@ -10,6 +10,7 @@ import { violation, type Rule, type RuleContext, type RuleEvent } from "../types
  */
 export class SpeedRule implements Rule {
   readonly id = "speed";
+  readonly kinds = ["speed"] as const;
   private overSince: number | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

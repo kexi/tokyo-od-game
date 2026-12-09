@@ -12,6 +12,7 @@ export const TURN_BIT = { left: 1, straight: 2, right: 4 } as const;
  */
 export class TurnBanRule implements Rule {
   readonly id = "turnBan";
+  readonly kinds = ["turnBan"] as const;
   private lastStreet: { seg: Segment; dir: 1 | -1 } | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

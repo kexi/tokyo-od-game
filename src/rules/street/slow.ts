@@ -6,6 +6,7 @@ import { JARTIC, ruleInForce } from "../sections";
 /** 徐行 (JARTIC 61, 第42条): faster than a speed at which the car can stop at once (about 10 km/h). */
 export class SlowRule implements Rule {
   readonly id = "slow";
+  readonly kinds = ["slow"] as const;
   private slowSince: number | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

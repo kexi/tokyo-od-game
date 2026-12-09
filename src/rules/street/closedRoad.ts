@@ -11,6 +11,7 @@ import { violation, type Rule, type RuleContext, type RuleEvent } from "../types
  */
 export class ClosedRoadRule implements Rule {
   readonly id = "closedRoad";
+  readonly kinds = ["closedRoad"] as const;
   private closedSince: number | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

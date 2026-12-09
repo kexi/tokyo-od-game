@@ -1,6 +1,6 @@
 import type { Vector3 } from "three";
 import type { Route } from "../game/navigation";
-import type { Violation } from "../game/traffic";
+import type { Violation, ViolationKind } from "../game/traffic";
 import type { AppliedRegulations } from "../world/regulations";
 import type { RoadGraph, RoadHit } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
@@ -41,6 +41,23 @@ export type RuleContext = {
   /** The navigation's route and how far along it the car is (m), for 右折の準備 (第20条第3項). */
   route: Route | null;
   routeAt: number;
+  /** The other vehicles the traffic drives (adopted buses and bicycles included). */
+  others: readonly RuleVehicle[];
+  /** When the horn last sounded (game ms; −Infinity: not yet). */
+  hornAt: number;
+};
+
+/** Another vehicle as the rules see it. */
+export type RuleVehicle = {
+  /** Stable while the vehicle lives (its Object3D): what a rule remembers it by. */
+  key: object;
+  position: Vector3;
+  /** Its nose, level, unit length. */
+  forward: Vector3;
+  /** m/s. */
+  speed: number;
+  /** vehicleModels.ts kind (null: an ordinary car): "bus", "bicycle", … */
+  kind: string | null;
 };
 
 /** What a rule found at a step. */
@@ -63,6 +80,8 @@ export type RuleEvent =
 export interface Rule {
   /** Stable name, used by the coverage table (coverage.ts) and the tests. */
   readonly id: RuleId;
+  /** The violations it may book (src/world/coverage.ts names them per JARTIC code). */
+  readonly kinds: readonly ViolationKind[];
   step(ctx: RuleContext, out: RuleEvent[]): void;
   /** The car jumped (ctx.jumped): memory that spans steps would mislead at the new place. */
   jump?(now: number, out: RuleEvent[]): void;
@@ -82,6 +101,11 @@ export const RULE_IDS = [
   "laneUse",
   "laneChange",
   "stopLine",
+  "overtake",
+  "busLane",
+  "busPriority",
+  "horn",
+  "noCrossing",
 ] as const;
 export type RuleId = (typeof RULE_IDS)[number];
 

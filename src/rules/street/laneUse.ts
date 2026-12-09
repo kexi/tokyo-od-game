@@ -12,6 +12,7 @@ const RIGHT_TURN_PREP_M = 150;
  */
 export class LaneUseRule implements Rule {
   readonly id = "laneUse";
+  readonly kinds = ["laneUse"] as const;
   private rightLaneSince: number | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

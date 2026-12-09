@@ -113,8 +113,8 @@ export type Segment = {
   /**
    * JARTIC sections on this segment: 115 駐車禁止, 65 駐停車禁止, 51 転回禁止, 61 徐行, 81 普通自転車歩道通行可.
    * `side`: the one side it covers (+1 left of from → to, as sidewalks.ts Walk.side); absent, both.
-   * Only 81 gets one (regulations.ts pavementCyclingMatcher): the other codes' readers take the
-   * whole street.
+   * Only 81 (regulations.ts pavementCyclingMatcher) and the bus lanes 24・1112 (laneSectionMatcher)
+   * get one: the other codes' readers take the whole street.
    */
   rules: Array<{ code: number; time: RuleTime; side?: 1 | -1 }>;
   /** JARTIC 通行禁止 (車両通行止め, 歩行者用道路 …) on this segment, and whether one applies now. */

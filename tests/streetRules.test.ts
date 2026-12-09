@@ -2,9 +2,10 @@ import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { RuleEngine, streetRules } from "../src/rules/engine";
+import type { HornRule } from "../src/rules/street/horn";
 import { LaneChangeRule } from "../src/rules/street/laneChange";
 import { TURN_BIT } from "../src/rules/street/turnBan";
-import type { Rule, RuleContext, RuleEvent } from "../src/rules/types";
+import type { Rule, RuleContext, RuleEvent, RuleVehicle } from "../src/rules/types";
 import { CLOSURE } from "../src/world/closures";
 import type { AppliedRegulations, LaneUse, TurnRule } from "../src/world/regulations";
 import { RoadGraph, speedLimit, type RoadLine, type Segment } from "../src/world/roads";
@@ -77,7 +78,17 @@ function town() {
   return { graph, on, south, northDir, junction };
 }
 
-type Step = { x: number; y: number; kmh: number; forward?: Vector3; isTurning?: boolean };
+type Step = {
+  x: number;
+  y: number;
+  kmh: number;
+  forward?: Vector3;
+  isTurning?: boolean;
+  /** The other vehicles at this step. */
+  others?: RuleVehicle[];
+  /** Whether the horn sounds at this step. */
+  horn?: boolean;
+};
 
 /**
  * Drive the engine as main.ts does: a step every 200 ms of game time, the road under the car within
@@ -92,7 +103,9 @@ function drive(
   const events: RuleEvent[] = [];
   let prev: Vector3 | null = null;
   let now = opts.start ?? 10_000;
+  let hornAt = -Infinity;
   for (const s of steps) {
+    if (s.horn) hornAt = now;
     const car = at(s.x, s.y);
     const forward = (s.forward ?? NORTH).clone();
     const hit = graph.nearest(car, 30);
@@ -115,6 +128,8 @@ function drive(
       isTurning: s.isTurning ?? false,
       route: null,
       routeAt: 0,
+      others: s.others ?? [],
+      hornAt,
     };
     events.push(...engine.step(ctx));
     prev = car;
@@ -154,6 +169,7 @@ describe("RuleEngine", () => {
     const calls: string[] = [];
     const probe: Rule = {
       id: "speed",
+      kinds: [],
       step: () => calls.push("step"),
       jump: () => calls.push("jump"),
       stop: (_now, out) => out.push({ type: "praise", what: "fullStop" }),
@@ -375,5 +391,178 @@ describe("指定場所一時不停止等 (第43条)", () => {
     const { graph } = town();
     const steps = [...north(-3.5, -40, -12, 20), { x: -3.5, y: -11.5, kmh: 0 }, ...north(-3.5, -11, -5, 10)];
     expect(kinds(drive(graph, engine(stopAt()), steps))).toEqual(["praise:fullStop"]);
+  });
+});
+
+/**
+ * The car (50 km/h) comes up behind a car (`otherKmh`) in the left lane at x = -3.5, pulls out to
+ * `outX` once 10 m behind it, goes 10 m past it and back.
+ */
+function overtaking(
+  opts: { outX?: number; otherKmh?: number; kind?: string | null; key?: object } = {},
+): Step[] {
+  const { outX = 1, otherKmh = 30, kind = null } = opts;
+  const key = opts.key ?? {};
+  const steps: Step[] = [];
+  let carY = -260;
+  let otherY = -230;
+  let phase: "behind" | "out" | "back" = "behind";
+  for (let i = 0; i < 200 && carY < -20; i++) {
+    const gap = otherY - carY;
+    if (phase === "behind" && gap < 10) phase = "out";
+    if (phase === "out" && gap < -10) phase = "back";
+    const other: RuleVehicle = {
+      key,
+      position: at(-3.5, otherY),
+      forward: NORTH.clone(),
+      speed: otherKmh / 3.6,
+      kind,
+    };
+    steps.push({ x: phase === "out" ? outX : -3.5, y: carY, kmh: 50, others: [other] });
+    carY += (50 / 3.6) * 0.2;
+    otherY += (otherKmh / 3.6) * 0.2;
+  }
+  return steps;
+}
+
+describe("追越し違反 (JARTIC 53, 第30条)", () => {
+  it("is booked for overtaking a moving car where 追越し禁止 is in force, on either half", () => {
+    const t = town();
+    t.south.rules = [{ code: 53, time: ALWAYS }];
+    expect(kinds(drive(t.graph, engine(), overtaking({ outX: -1.75 })))).toEqual(["overtake"]);
+    // Over the centre line for long: 右側通行 too (keepLeft.ts), as before the rule.
+    expect(kinds(drive(t.graph, engine(), overtaking({ outX: 1 })))).toEqual(["overtake", "keepLeft"]);
+  });
+
+  it("is not booked for a 軽車両, a standing car, or with no rule", () => {
+    const t = town();
+    t.south.rules = [{ code: 53, time: ALWAYS }];
+    expect(drive(t.graph, engine(), overtaking({ outX: 0, kind: "bicycle" }))).toEqual([]);
+    expect(drive(t.graph, engine(), overtaking({ outX: 0, otherKmh: 0 }))).toEqual([]);
+    t.south.rules = [];
+    expect(drive(t.graph, engine(), overtaking({ outX: 0 }))).toEqual([]);
+  });
+
+  it("is not booked for drawing level with a car the player never followed (another lane all along)", () => {
+    const t = town();
+    t.south.rules = [{ code: 53, time: ALWAYS }];
+    const steps = overtaking().map((s) => ({ ...s, x: -1.75 }));
+    expect(drive(t.graph, engine(), steps)).toEqual([]);
+  });
+});
+
+describe("通行区分違反 (はみ出し禁止, JARTIC 17)", () => {
+  it("is booked for overtaking with part of the body over the yellow centre line", () => {
+    const t = town();
+    t.south.noOvertake = true;
+    expect(kinds(drive(t.graph, engine(), overtaking({ outX: 0 })))).toEqual(["centreLine"]);
+  });
+
+  it("leaves a pass well over the line for long to 右側通行 (one 第17条第4項 record)", () => {
+    const t = town();
+    t.south.noOvertake = true;
+    expect(kinds(drive(t.graph, engine(), overtaking({ outX: 1 })))).toEqual(["keepLeft"]);
+  });
+
+  it("is not booked for overtaking inside the left half, or without the yellow line", () => {
+    const t = town();
+    t.south.noOvertake = true;
+    expect(drive(t.graph, engine(), overtaking({ outX: -1.75 }))).toEqual([]);
+    t.south.noOvertake = false;
+    expect(drive(t.graph, engine(), overtaking({ outX: 0 }))).toEqual([]);
+  });
+});
+
+describe("通行帯違反 (路線バス等専用通行帯, JARTIC 1112)", () => {
+  it("is booked after 3 s in the leftmost lane of the bus lane's side, and not on the other side", () => {
+    const t = town();
+    t.south.lanes = 2;
+    t.south.rules = [{ code: 1112, time: ALWAYS, side: t.northDir }];
+    expect(kinds(drive(t.graph, engine(), north(-5.25, -280, -100, 40)))).toEqual(["busLane"]);
+    t.south.rules = [{ code: 1112, time: ALWAYS, side: -t.northDir as 1 | -1 }];
+    expect(drive(t.graph, engine(), north(-5.25, -280, -100, 40))).toEqual([]);
+  });
+
+  it("is not booked in the second lane, or getting ready to turn left near the junction", () => {
+    const t = town();
+    t.south.lanes = 2;
+    t.south.rules = [{ code: 1112, time: ALWAYS }];
+    expect(drive(t.graph, engine(), north(-1.75, -280, -100, 40))).toEqual([]);
+    expect(drive(t.graph, engine(), north(-5.25, -28, -2, 20))).toEqual([]);
+  });
+});
+
+describe("路線バス等優先通行帯違反 (JARTIC 24)", () => {
+  const withBus = (busX: number) => {
+    const bus = {};
+    return north(-5.25, -280, -100, 30).map((s) => ({
+      ...s,
+      others: [
+        { key: bus, position: at(busX, s.y - 15), forward: NORTH.clone(), speed: 30 / 3.6, kind: "bus" },
+      ],
+    }));
+  };
+
+  it("is booked for staying ahead of a bus in the priority lane for 5 s", () => {
+    const t = town();
+    t.south.lanes = 2;
+    t.south.rules = [{ code: 24, time: ALWAYS }];
+    expect(kinds(drive(t.graph, engine(), withBus(-5.25)))).toEqual(["busPriority"]);
+  });
+
+  it("is not booked with the bus in the other lane, or with no bus", () => {
+    const t = town();
+    t.south.lanes = 2;
+    t.south.rules = [{ code: 24, time: ALWAYS }];
+    expect(drive(t.graph, engine(), withBus(-1.75))).toEqual([]);
+    expect(drive(t.graph, engine(), north(-5.25, -280, -100, 30))).toEqual([]);
+  });
+});
+
+describe("警音器吹鳴義務違反 (JARTIC 77, 第54条第1項)", () => {
+  it("is booked for going 30 m into a 警笛鳴らせ segment without the horn, and not with it", () => {
+    const t = town();
+    t.south.rules = [{ code: 77, time: ALWAYS }];
+    expect(kinds(drive(t.graph, engine(), north(-3.5, -280, -200, 30)))).toEqual(["hornRequired"]);
+    const honked = north(-3.5, -280, -200, 30).map((s, i) => ({ ...s, horn: i === 0 }));
+    expect(drive(t.graph, engine(), honked)).toEqual([]);
+  });
+
+  it("says the horn is required there, for 第54条第2項 (警音器使用制限違反 is not booked)", () => {
+    const t = town();
+    t.south.rules = [{ code: 77, time: ALWAYS }];
+    const e = engine();
+    const steps = north(-3.5, -280, -260, 30);
+    drive(t.graph, e, steps);
+    const horn = e.rule<HornRule>("horn");
+    const last = 10_000 + (steps.length - 1) * 200;
+    expect(horn?.isRequired(last)).toBe(true);
+    expect(horn?.isRequired(last + 5000)).toBe(false);
+  });
+});
+
+describe("指定横断等禁止違反 (車両横断禁止, JARTIC 50)", () => {
+  const crossRight = (y: number): Step[] => [
+    ...north(-3.5, y - 20, y, 20),
+    { x: -1, y: y + 2, kmh: 10, forward: EAST },
+    { x: 3, y: y + 3, kmh: 10, forward: EAST },
+    { x: 6.5, y: y + 3, kmh: 10, forward: EAST },
+    { x: 9, y: y + 3, kmh: 10, forward: EAST },
+  ];
+
+  it("is booked for cutting across to the right and off the road", () => {
+    const t = town();
+    t.south.rules = [{ code: 50, time: ALWAYS }];
+    expect(kinds(drive(t.graph, engine(), crossRight(-180)))).toEqual(["noCrossing"]);
+  });
+
+  it("is not booked at a junction, without the rule, or crossing back onto the left", () => {
+    const t = town();
+    t.south.rules = [{ code: 50, time: ALWAYS }];
+    expect(drive(t.graph, engine(), crossRight(-12))).toEqual([]);
+    const left = crossRight(-180).map((s) => ({ ...s, x: s.x > -3.5 ? -3.5 - (s.x + 3.5) : s.x }));
+    expect(drive(t.graph, engine(), left)).toEqual([]);
+    t.south.rules = [];
+    expect(drive(t.graph, engine(), crossRight(-180))).toEqual([]);
   });
 });

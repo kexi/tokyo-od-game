@@ -9,6 +9,7 @@ import { violation, type Rule, type RuleContext, type RuleEvent } from "../types
  */
 export class LaneChangeRule implements Rule {
   readonly id = "laneChange";
+  readonly kinds = ["laneChange"] as const;
   private track: { seg: Segment; lane: number } | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

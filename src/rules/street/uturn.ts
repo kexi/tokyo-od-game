@@ -10,6 +10,7 @@ import { violation, type Rule, type RuleContext, type RuleEvent } from "../types
  */
 export class UturnRule implements Rule {
   readonly id = "uturn";
+  readonly kinds = ["uturn"] as const;
   private lastHeading: { seg: Segment; sgn: number; at: number } | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {

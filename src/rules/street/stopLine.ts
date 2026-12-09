@@ -18,6 +18,7 @@ const STOOD_M = 12;
  */
 export class StopLineRule implements Rule {
   readonly id = "stopLine";
+  readonly kinds = ["signal", "signalFlashing", "stopSign"] as const;
   private lastStop: { pos: Vector3; at: number } | null = null;
   private readonly check: SignalViolationCheck;
   /** Where the signal check's bookings go during a call (it books through a callback). */
