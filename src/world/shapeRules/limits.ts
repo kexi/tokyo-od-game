@@ -13,7 +13,13 @@ export const SHAPE_LIMITS = {
   /** Turn per piece of a smoothed span (centreline.ts). */
   smoothTurnStepDeg: 4,
   /** Shortest piece a smoothed span is cut into (m), so short spans are not over-sampled. */
-  smoothMinPieceM: 1.5,
+  smoothMinPieceM: 0.25,
+  /**
+   * Furthest a smoothed span may bow off the chord between two GSI points (m). A digitised curve
+   * (17 m chords turning 20°) bows 0.74 m, as the circle through its points does; a long straight
+   * between two slight bends would otherwise bow by metres, off the road.
+   */
+  smoothMaxBulgeM: 1,
   /** S1: largest turn at a point of a drawn centreline that is not a real corner. */
   maxSoftTurnDeg: 12,
   /** S3: largest change of the asphalt width (m) where one street continues as another. */

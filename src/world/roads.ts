@@ -783,10 +783,6 @@ function smoothedPieces(lines: RoadLine[], frame: LocalFrame): Array<{ line: Roa
   });
   const isSmoothable = (line: RoadLine) =>
     !line.heights && !line.nodeIds && sourceOf(line) === "gsi" && levelOf(line) === 0;
-  const unit = (a: Vector3, b: Vector3) => new Vector3().subVectors(b, a).setY(0).normalize();
-  // Direction along the piece at its start (leaving) and at its end (arriving).
-  const leaving = (pts: Vector3[]) => unit(pts[0], pts[1]);
-  const arriving = (pts: Vector3[]) => unit(pts[pts.length - 2], pts[pts.length - 1]);
   const ends = new Map<string, Array<{ k: number; atStart: boolean }>>();
   pieces.forEach(({ line, pts }, k) => {
     if (pts.length < 2) return;
@@ -819,6 +815,15 @@ function smoothedPieces(lines: RoadLine[], frame: LocalFrame): Array<{ line: Roa
       pts: smoothCentreline(pts, blend(out, beforeStart), blend(into, afterEnd)),
     };
   });
+}
+
+/** Direction along a piece at its start (leaving it) and at its end (arriving there). */
+const leaving = (pts: Vector3[]) => unit(pts[0], pts[1]);
+const arriving = (pts: Vector3[]) => unit(pts[pts.length - 2], pts[pts.length - 1]);
+
+/** Unit direction a → b in the ground plane. */
+function unit(a: Vector3, b: Vector3): Vector3 {
+  return new Vector3().subVectors(b, a).setY(0).normalize();
 }
 
 /** Tangent through a node: the bisector of the two directions, unless the node is a real corner. */

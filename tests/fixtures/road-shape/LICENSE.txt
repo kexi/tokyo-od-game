@@ -1,0 +1,15 @@
+Frozen PLATEAU 歩道部 polygons for tests/roadShape.test.ts: the 2 × 2 z16 tiles 58210–58211 ×
+25806–25807 (丸の内〜有楽町) of the 千代田区・中央区・港区 road MVTs (2025, LOD2), downloaded on
+2026-12-09, clipped to each tile and rounded to 1e-7° by scripts/makeRoadShapeFixture.ts. Do not
+refresh them with the data; the test pins the game's street shapes, not PLATEAU's.
+
+sidewalks.json: 出典：国土交通省 PLATEAU ウェブサイト（https://www.mlit.go.jp/plateau/）
+「3D都市モデル（Project PLATEAU）東京都」（道路 LOD2 の歩道部）を加工して作成。
+Licensed under PDL1.0 (公共データ利用規約 第1.0版, compatible with CC BY 4.0).
+
+budget.json: the most violations per street shape rule the test allows (written for this
+repository).
+
+The streets themselves are not here: the test builds them from the regulation lines of
+tests/fixtures/sign-placement (see its LICENSE.txt). GSI vector tiles are served for real-time use
+and are not committed.

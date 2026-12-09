@@ -13,8 +13,10 @@ import { SHAPE_LIMITS } from "./shapeRules/limits";
  * A turn sharper than `SHAPE_LIMITS.hardCornerDeg` is a real corner (an L-shaped street, a crank),
  * not a digitised curve: it stays sharp, and the spans either side end along their own chord.
  *
- * Spans are cut into pieces of at most `SHAPE_LIMITS.smoothTurnStepDeg` of turn each, and no
- * shorter than `SHAPE_LIMITS.smoothMinPieceM`, so a straight span stays one piece.
+ * Spans are cut into pieces of about `SHAPE_LIMITS.smoothTurnStepDeg` of turn each (more where a
+ * span turns unevenly, until no piece turns more than 1.5 steps), and no shorter than
+ * `SHAPE_LIMITS.smoothMinPieceM`, so a straight span stays one piece and a tight one is not drawn in
+ * a few long kinked pieces (S1, shapeRules/rules.ts).
  */
 export function smoothCentreline(
   pts: readonly Vector3[],
@@ -34,8 +36,8 @@ export function smoothCentreline(
     dir.push(c.lengthSq() > 1e-12 ? c.normalize() : new Vector3());
   }
   // Tangents on both sides of each point: equal at a soft point, the chords' own at a hard one.
-  const before: Vector3[] = new Array(n);
-  const after: Vector3[] = new Array(n);
+  const before = Array.from({ length: n }, () => new Vector3());
+  const after = Array.from({ length: n }, () => new Vector3());
   before[0] = after[0] = (startTangent ?? dir[0]).clone();
   before[n - 1] = after[n - 1] = (endTangent ?? dir[n - 2]).clone();
   for (let i = 1; i < n - 1; i++) {
@@ -53,12 +55,6 @@ export function smoothCentreline(
   // A free end (a junction, a dead end) runs on as the curve does: the next point's tangent
   // mirrored in the chord, so a curve meeting a junction reaches it along the curve and not along
   // the chord (which would bend the span the other way first: an S).
-  const mirrored = (t: Vector3, d: Vector3) =>
-    d
-      .clone()
-      .multiplyScalar(2 * t.dot(d))
-      .sub(t)
-      .normalize();
   const isSoft = (i: number) => before[i].equals(after[i]);
   if (!startTangent && n > 2 && isSoft(1)) before[0] = after[0] = mirrored(after[1], dir[0]);
   if (!endTangent && n > 2 && isSoft(n - 2))
@@ -71,26 +67,71 @@ export function smoothCentreline(
     const ta = after[i];
     const tb = before[i + 1];
     const turn = turnDeg(ta, dir[i]) + turnDeg(dir[i], tb);
-    const byTurn = Math.ceil(turn / SHAPE_LIMITS.smoothTurnStepDeg);
-    const byLength = Math.floor(d / SHAPE_LIMITS.smoothMinPieceM);
-    const pieces = Math.max(1, Math.min(byTurn, byLength));
-    for (let k = 1; k < pieces; k++) {
-      const t = k / pieces;
-      const h00 = 2 * t ** 3 - 3 * t ** 2 + 1;
-      const h10 = t ** 3 - 2 * t ** 2 + t;
-      const h01 = -2 * t ** 3 + 3 * t ** 2;
-      const h11 = t ** 3 - t ** 2;
-      out.push(
-        new Vector3(
-          h00 * a.x + h10 * d * ta.x + h01 * b.x + h11 * d * tb.x,
-          0,
-          h00 * a.z + h10 * d * ta.z + h01 * b.z + h11 * d * tb.z,
-        ),
-      );
+    const byLength = Math.max(1, Math.floor(d / SHAPE_LIMITS.smoothMinPieceM));
+    let pieces = Math.max(1, Math.min(Math.ceil(turn / SHAPE_LIMITS.smoothTurnStepDeg), byLength));
+    // The span leaves its chord by at most (|sin α| + |sin β|) · 4/27 of the tangents' length (α, β
+    // the ends' angles off the chord): a long span between two slight bends would bow metres off
+    // the road, so its tangents are shortened to keep that within smoothMaxBulgeM. The curve still
+    // leaves each point along the tangent, and turns closer to the points.
+    const bulge = ((sinOff(ta, dir[i]) + sinOff(dir[i], tb)) * d * 4) / 27;
+    const reach = bulge > SHAPE_LIMITS.smoothMaxBulgeM ? (d * SHAPE_LIMITS.smoothMaxBulgeM) / bulge : d;
+    let span = hermiteSpan(a, b, reach, ta, tb, pieces);
+    // A Hermite span does not turn evenly (an S, a tight end), so the count from the total turn can
+    // leave one piece turning far more than the step: add pieces until none does, as far as the
+    // shortest piece allows.
+    while (pieces < byLength && worstTurn(a, span, b, ta, tb) > 1.5 * SHAPE_LIMITS.smoothTurnStepDeg) {
+      pieces = Math.min(byLength, Math.ceil(pieces * 1.5));
+      span = hermiteSpan(a, b, reach, ta, tb, pieces);
     }
-    out.push(b.clone());
+    out.push(...span, b.clone());
   }
   return out;
+}
+
+/** Tangent t mirrored in the unit chord direction d. */
+function mirrored(t: Vector3, d: Vector3): Vector3 {
+  return d
+    .clone()
+    .multiplyScalar(2 * t.dot(d))
+    .sub(t)
+    .normalize();
+}
+
+/** |sin| of the angle between two unit directions in the XZ plane. */
+function sinOff(a: Vector3, b: Vector3): number {
+  return Math.abs(a.x * b.z - a.z * b.x);
+}
+
+/** The inner points of a cubic Hermite span a → b (tangents of length d along unit ta, tb) in `pieces`. */
+function hermiteSpan(a: Vector3, b: Vector3, d: number, ta: Vector3, tb: Vector3, pieces: number): Vector3[] {
+  const out: Vector3[] = [];
+  for (let k = 1; k < pieces; k++) {
+    const t = k / pieces;
+    const h00 = 2 * t ** 3 - 3 * t ** 2 + 1;
+    const h10 = t ** 3 - 2 * t ** 2 + t;
+    const h01 = -2 * t ** 3 + 3 * t ** 2;
+    const h11 = t ** 3 - t ** 2;
+    out.push(
+      new Vector3(
+        h00 * a.x + h10 * d * ta.x + h01 * b.x + h11 * d * tb.x,
+        0,
+        h00 * a.z + h10 * d * ta.z + h01 * b.z + h11 * d * tb.z,
+      ),
+    );
+  }
+  return out;
+}
+
+/**
+ * The largest turn along a sampled span: between its pieces, and twice the turn of an end piece
+ * off the end's tangent (the point there turns by about that much, half from each side).
+ */
+function worstTurn(a: Vector3, inner: readonly Vector3[], b: Vector3, ta: Vector3, tb: Vector3): number {
+  const pts = [a, ...inner, b];
+  const dirs = pts.slice(1).map((q, k) => new Vector3().subVectors(q, pts[k]).setY(0).normalize());
+  let worst = 2 * Math.max(turnDeg(ta, dirs[0]), turnDeg(dirs[dirs.length - 1], tb));
+  for (let k = 1; k < dirs.length; k++) worst = Math.max(worst, turnDeg(dirs[k - 1], dirs[k]));
+  return worst;
 }
 
 /** Unsigned angle between two unit directions in the XZ plane, degrees. */

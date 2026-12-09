@@ -47,21 +47,19 @@ import { laneCentreOffset, laneLeftEdge, laneWidth as laneWidthOf, sectionOf } f
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import { MARKING, planCrosswalk, planMarkings, planStopLine, type MarkingBar } from "./roadMarkings";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { lateralAt, ribbonRows } from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
 import { STREET_LIFT_M } from "./terrainSurface";
 import { retireObject } from "../render/retire";
 
-const STEP = 2.5; // metres between cross-sections; dense enough to hug the terrain mesh
 // Wide carriageways are also split across their width: a single quad spanning 30 m sits
 // tens of centimetres off the terrain in the middle, burying markings and letting the ground
 // photo show through.
 const ACROSS = 2.5;
 const LIFT = STREET_LIFT_M;
 const PAINT = 0.025; // markings above the asphalt
-// A mitre at most twice the width: a sharper corner (> 120°) is cut off rather than spiked.
-const MITER_COS_MIN = 0.5;
 
 /**
  * `st`: per vertex the street cross-section for the wet shading (streetLights.ts): lateral offset
@@ -291,58 +289,6 @@ function arrowMaterial(set: readonly LaneDirection[]): StreetMaterial {
 }
 
 /**
- * Cross-sections of a strip from s0 to s1: at most STEP apart, and one at every point of the
- * centreline between, set along the bisector of the two pieces and widened by 1 / cos(half the
- * turn) (a mitre), so both edges turn the corner without a notch on the outside or a fold on the
- * inside (S2, shapeRules). Between points a section is square to its piece.
- */
-export function ribbonRows(
-  graph: RoadGraph,
-  seg: Segment,
-  s0: number,
-  s1: number,
-): Array<{ s: number; pos: Vector3; dir: Vector3; miter: number }> {
-  const breaks = [s0];
-  for (let i = 1; i < seg.cum.length - 1; i++)
-    if (seg.cum[i] > s0 + 1e-6 && seg.cum[i] < s1 - 1e-6) breaks.push(seg.cum[i]);
-  breaks.push(s1);
-  const rows: Array<{ s: number; pos: Vector3; dir: Vector3; miter: number }> = [];
-  const push = (s: number) => {
-    const { pos, dir } = graph.sample(seg, s);
-    const i = seg.cum.indexOf(s);
-    const isPoint = i > 0 && i < seg.cum.length - 1;
-    if (!isPoint) {
-      rows.push({ s, pos: pos.clone(), dir: dir.clone(), miter: 1 });
-      return;
-    }
-    const a = new Vector3()
-      .subVectors(seg.pts[i], seg.pts[i - 1])
-      .setY(0)
-      .normalize();
-    const c = new Vector3()
-      .subVectors(seg.pts[i + 1], seg.pts[i])
-      .setY(0)
-      .normalize();
-    const mid = new Vector3().addVectors(a, c);
-    const isReversal = mid.lengthSq() < 1e-6;
-    if (isReversal) {
-      rows.push({ s, pos: pos.clone(), dir: a, miter: 1 });
-      return;
-    }
-    mid.normalize();
-    rows.push({ s, pos: seg.pts[i].clone(), dir: mid, miter: 1 / Math.max(MITER_COS_MIN, mid.dot(a)) });
-  };
-  push(s0);
-  for (let k = 1; k < breaks.length; k++) {
-    const a = breaks[k - 1];
-    const z = breaks[k];
-    const n = Math.max(1, Math.ceil((z - a) / STEP));
-    for (let j = 1; j <= n; j++) push(j === n ? z : a + ((z - a) * j) / n);
-  }
-  return rows;
-}
-
-/**
  * Streets from GSI road centrelines, draped on the terrain, with the markings MarkingPlan
  * (roadMarkings.ts) decides: 車道外側線, 中央線, 車線境界線, 横断歩道 and 停止線 (at JARTIC positions,
  * or synthesised at junction ends where the area has no JARTIC data). Drawn here as well: ◇ ahead
@@ -558,7 +504,10 @@ export class RoadSurface {
   ): Generator<void> {
     // 0.1, not more: 停止線 are 0.45 m deep and must not be dropped as degenerate.
     if (s1 - s0 < 0.1) return;
-    const rows = ribbonRows(graph, seg, s0, s1);
+    const rows = ribbonRows(graph, seg, s0, s1, {
+      left: Math.max(0, offset + width / 2),
+      right: Math.max(0, width / 2 - offset),
+    });
     const n = rows.length - 1;
     const cols = Math.max(1, Math.ceil(width / ACROSS));
     const base = b.pos.length / 3;
@@ -566,11 +515,12 @@ export class RoadSurface {
     for (let i = 0; i <= n; i++) {
       const checkpoint = i % 32 === 0;
       if (checkpoint) yield;
-      const { pos, dir, miter, s } = rows[i];
+      const row = rows[i];
+      const { pos, dir, s } = row;
       for (let k = 0; k <= cols; k++) {
         // From the left edge (offset + width/2) to the right edge.
         const edge = offset + width / 2 - (width * k) / cols;
-        leftOf(dir, edge * miter, left);
+        leftOf(dir, lateralAt(row, edge), left);
         const x = pos.x + left.x;
         const z = pos.z + left.z;
         const y = this.surfaceAt(x, z);
