@@ -962,9 +962,9 @@ describe("someone walking across its way", () => {
 });
 
 describe("someone walking onto its line on a slant from beyond the road's edge (#184)", () => {
-  it("on a 4.3 m street at 17.7 km/h, someone 1.9 m left of its line (beyond the edge) walking toward it at 1.34 m/s 40° off the road's way, setting off as its front comes 12–26 m short of them, and standing once on its line, a saloon following it (高円寺南 seed 43: rider 173 on seg 2413 took person 907 on 5.9 m off and touched them, −0.29 m): it never touches them", () => {
+  it("on a 4.3 m street at 17.7 km/h, someone 1.9 m left of its line (beyond the edge) walking toward it at 1.34 m/s 40° off the road's way, setting off as its front comes 9–26 m short of them, and standing once on its line, a saloon following it (高円寺南 seed 43: rider 173 on seg 2413 took person 907 on 5.9 m off and touched them, −0.29 m): it never touches them", () => {
     const failed: string[] = [];
-    for (const startM of [12, 13, 14, 16, 20, 26]) {
+    for (const startM of [9, 10, 12, 13, 14, 16, 20, 26]) {
       const { world, graph, ai } = trafficOn(street(4.3));
       try {
         const seg = graph.segments[0];

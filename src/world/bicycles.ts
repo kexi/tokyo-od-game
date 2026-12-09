@@ -1129,8 +1129,11 @@ export class Bicycles {
       }
       for (const { step, before } of roads) {
         const on = graph.nearestOn(step.seg, p);
-        const isOnRoad = on.dist < step.seg.line.width / 2 + 1 && on.s > 0 && on.s < step.seg.length;
+        // Up to 2 m off the road's edge for someone heading onto its line (isOnLineThen below), 1 m
+        // for anyone else.
+        const isOnRoad = on.dist < step.seg.line.width / 2 + 2 && on.s > 0 && on.s < step.seg.length;
         if (!isOnRoad) continue;
+        const isByRoad = on.dist < step.seg.line.width / 2 + 1;
         const left = step.dir === 1 ? on.lateral : -on.lateral;
         const line = riderLeft(step.seg);
         const byRoute = before + travelS(step.seg, step.dir, on.s) - car.s;
@@ -1158,9 +1161,10 @@ export class Bicycles {
         const isOnLineThen =
           isTowardLine && (Math.abs(leftThen - line) < sideM || (line - leftThen) * (line - left) < 0);
         const isNearLine =
-          Math.abs(left - line) < sideM ||
-          Math.abs(left - line - r.pilot.extraLeft) < sideM ||
-          isComingToLine ||
+          (isByRoad &&
+            (Math.abs(left - line) < sideM ||
+              Math.abs(left - line - r.pilot.extraLeft) < sideM ||
+              isComingToLine)) ||
           isOnLineThen;
         const isInBox =
           ahead - car.half <= this.engageAhead(car.speed, Math.max(0, -along) * w.speed, isKept) &&
