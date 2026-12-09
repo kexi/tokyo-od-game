@@ -20,6 +20,8 @@ import {
   FACADE_SUMMARY_MAX_MS,
 } from "../src/world/buildingFacadePlugin";
 import { recentLogs } from "../src/log";
+import { usageCode } from "../src/world/districtRules";
+import { unpackFacade } from "../src/world/facadeData";
 
 class WorkerStub extends EventTarget {
   requests: BuildingFacadeRequest[] = [];
@@ -66,6 +68,64 @@ const frames = () =>
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+/** Three shop-houses (店舗等併用住宅), 9 m tall in `tall()`: the district rules give each a shop front. */
+const shopHouses = () => ({
+  records: {
+    usage: Uint8Array.from([0, 1, 2].map(() => usageCode("店舗等併用住宅"))),
+    zone: new Uint8Array(3),
+    storeys: Uint8Array.from([3, 3, 3]),
+    seed: Uint32Array.from([11, 22, 33]),
+  },
+  source: "b3dm" as const,
+  counts: { buildings: 3, usage: 3, unknownUsage: 0, storeys: 3 },
+  readMs: 0,
+});
+/** 12 vertices of 3 buildings (batch id i % 3) rising 1 m a vertex up the radial axis of matrix(). */
+function tall(): BufferGeometry {
+  const value = geometry();
+  const position = value.getAttribute("position") as BufferAttribute;
+  for (let i = 0; i < 12; i++) position.setY(i, i);
+  return value;
+}
+const isShopFront = (facade: Float32Array) =>
+  Array.from({ length: facade.length / 2 }, (_, i) => unpackFacade(facade[i * 2]).shopFront);
+
+describe("building records through the worker", () => {
+  it("sends the records to the worker as copies and its façade follows the district rules", async () => {
+    const worker = new WorkerStub();
+    const compute = new BuildingFacadeCompute(() => worker as unknown as Worker);
+    const read = shopHouses();
+    const pending = compute.prepare(tall(), matrix(), "shops", read);
+    expect(worker.requests[0].input.records?.usage).toEqual(read.records.usage);
+    expect(read.records.usage).toHaveLength(3); // the originals stay attached
+    worker.reply(0);
+    expect(isShopFront((await pending).facade).every(Boolean)).toBe(true);
+    compute.dispose();
+  });
+
+  it("keeps the records for the inline fallback when the worker fails after the send", async () => {
+    frames();
+    const worker = new WorkerStub();
+    const compute = new BuildingFacadeCompute(() => worker as unknown as Worker);
+    const pending = compute.prepare(tall(), matrix(), "shops", shopHouses());
+    worker.dispatchEvent(Object.assign(new Event("error", { cancelable: true }), { message: "crashed" }));
+    expect(isShopFront((await pending).facade).every(Boolean)).toBe(true);
+    compute.dispose();
+  });
+
+  it("without records, the same buildings get no shop-house rule (the height rule)", async () => {
+    const worker = new WorkerStub();
+    const compute = new BuildingFacadeCompute(() => worker as unknown as Worker);
+    const pending = compute.prepare(tall(), matrix(), "none");
+    expect(worker.requests[0].input.records).toBeNull();
+    worker.reply(0);
+    const facade = (await pending).facade;
+    for (let i = 0; i < facade.length / 2; i++)
+      expect(unpackFacade(facade[i * 2]).use).toBeGreaterThanOrEqual(0);
+    compute.dispose();
+  });
 });
 
 describe("building worker data ownership", () => {

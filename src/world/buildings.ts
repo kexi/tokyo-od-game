@@ -1012,8 +1012,9 @@ export class Buildings {
     tiles.setCamera(this.camera);
     this.setResolution(tiles);
     tiles.addEventListener("load-model", ({ scene, tile }) => {
-      // The district rules' records first, then the tables they are read from go: before the
-      // preparation waits for a frame, the load records are dropped at once.
+      // The district rules' records first, then the b3dm tables they are read from go: before the
+      // preparation waits for a frame, the load records are dropped at once (a 3D Tiles 1.1 mesh's
+      // property table stays on its userData, as it did before the records were read).
       scene.traverse((o) => {
         const isMesh = o instanceof Mesh;
         if (!isMesh) return;

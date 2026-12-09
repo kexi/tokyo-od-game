@@ -109,6 +109,13 @@ const QUIET_ZONES = new Set<number>(
 );
 const COMMERCIAL_ZONES = new Set<number>([ZONE_CODE.get("近隣商業地域")!, ZONE_CODE.get("商業地域")!]);
 
+/**
+ * A building without a usable record that the height rule draws as an office or 雑居ビル: its chance
+ * of a shop front in a commercial zone (or with no zone known) and elsewhere, as 業務施設's.
+ */
+const UNKNOWN_SHOP_COMMERCIAL = 0.6;
+const UNKNOWN_SHOP_ELSEWHERE = 0.25;
+
 /** The storey the façade texture is drawn for (m): four 3.5 m storeys a 14 m tile. */
 export const TEXTURE_STOREY_M = 3.5;
 /**
@@ -384,12 +391,16 @@ export function facadeRule(facts: BuildingFacts, rStyle: number, rShop: number):
   const isQuietZone = QUIET_ZONES.has(facts.zone);
   const rule = RULES[USAGES[facts.usage] ?? ""];
   if (!rule) {
-    // No usable record: the height rule, and the street-level shops the shader used to put under
-    // offices and 雑居ビル and under 4 in 10 blocks of balconied flats (下駄履き).
+    // No usable record: the height rule. Shops where the shader used to light a street-level shop
+    // (offices, 雑居ビル, 4 in 10 balconied blocks = 下駄履き), at an office's chance: the shop band
+    // replaces the whole first storey, where the old rule only lit its windows, so "every office
+    // and 雑居 style" would have made unknown buildings shop rows more often than known offices.
     const style = pickStyle(BY_HEIGHT, facts.tallM, rStyle);
     const isShopStyle = style <= S.office_tile || style === S.mixed_use;
-    const isGeta = style === S.apartment_balcony && rShop < 0.4;
-    const shopFront = isTallEnough && !isQuietZone && (isShopStyle || isGeta);
+    const styleChance = isShopStyle ? 1 : style === S.apartment_balcony ? 0.4 : 0;
+    const zoneChance =
+      COMMERCIAL_ZONES.has(facts.zone) || facts.zone === 0 ? UNKNOWN_SHOP_COMMERCIAL : UNKNOWN_SHOP_ELSEWHERE;
+    const shopFront = isTallEnough && !isQuietZone && rShop < styleChance * zoneChance;
     return { style, use: USES.indexOf(USE_OF_STYLE[style]), shopFront, storeyM };
   }
   const style = pickStyle(rule.styles, facts.tallM, rStyle);
@@ -429,6 +440,18 @@ export function shopKindOf(r: number): number {
     left -= kind.share;
   }
   return SHOP_KINDS.length - 1;
+}
+
+/**
+ * Share of shop units open at `hour` (JST), over the kinds' shares and their ±30 min (eleven steps):
+ * the far skyline's first storeys light by it, so they match the near shop fronts.
+ */
+export function shopOpenShare(hour: number, isDayOff: boolean): number {
+  const shifts = Array.from({ length: 11 }, (_, i) => -0.5 + i / 10);
+  let open = 0;
+  for (const [kind, k] of SHOP_KINDS.entries())
+    for (const shift of shifts) if (isShopOpen(kind, hour, isDayOff, shift)) open += k.share / shifts.length;
+  return open;
 }
 
 /**

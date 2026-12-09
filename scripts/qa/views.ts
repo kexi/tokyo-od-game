@@ -6,6 +6,7 @@
 //
 //   just shoot-views signals                       (the next round; the dev server: just serve-dev)
 //   pnpm exec tsx scripts/qa/views.ts <name|path.json> [--round N] [--out DIR] [--only ids] [--base URL] [--port N]
+//     [--graphics JSON]  (画質の設定を上書きして撮る、例 '{"backend":"webgl","windows":"flat"}'; --out と)
 //
 // Output: .qa/views/<name>/round-NN/<shot>.jpg + .json, run.json, contact-sheet.jpg,
 // review-template.json. The round number is the one after the last complete round; an incomplete
@@ -60,7 +61,7 @@ const picks: Array<[number, number]> = (flag("pick") ?? "")
 const tableArg = argv.find((a, i) => !a.startsWith("--") && !argv[i - 1]?.startsWith("--"));
 if (!tableArg)
   throw new Error(
-    "usage: views.ts <name|path.json> [--round N] [--out DIR] [--only ids] [--base URL] [--port N]",
+    "usage: views.ts <name|path.json> [--round N] [--out DIR] [--only ids] [--base URL] [--port N] [--graphics JSON]",
   );
 const tableFile = tableArg.endsWith(".json")
   ? tableArg
@@ -69,6 +70,15 @@ const table = parseViewTable(JSON.parse(readFileSync(tableFile, "utf8")));
 const expected = shotKeys(table);
 const base = flag("base") || process.env.QA_URL || "http://localhost:5173/tokyo-od-game/";
 const fixedPort = flag("port") ? Number(flag("port")) : null;
+/**
+ * --graphics JSON: graphics settings (src/graphics.ts GraphicsSettings, any subset) stored before the
+ * page loads, e.g. the WebGL 2 backend or the phones' 夜の窓 単色. Not meant for a review round (the
+ * table's frames are judged at the defaults): use it with --out.
+ */
+const graphics = flag("graphics") ? (JSON.parse(flag("graphics")!) as Record<string, string>) : null;
+const graphicsPreload = graphics
+  ? `localStorage.setItem("tod.graphics", ${JSON.stringify(JSON.stringify(graphics))});`
+  : null;
 const only = flag("only")?.split(",").filter(Boolean) ?? null;
 
 // Before any directory is made: a dead server must not leave an empty round behind.
@@ -213,6 +223,7 @@ for (const load of loadsOf(table)) {
     port: fixedPort ?? (await freePort()),
     width: table.defaults.width,
     height: table.defaults.height,
+    preload: graphicsPreload,
   });
   const failAll = (error: string) => {
     for (const v of views) failed.push({ shot: shotKey(load, v), error });

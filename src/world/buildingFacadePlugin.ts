@@ -106,8 +106,8 @@ export class BuildingFacadePlugin {
       // These matrices are still in ECEF, independent of a floating-origin change during the wait.
       scene.updateMatrixWorld(true);
       for (const mesh of meshes) {
-        // The tile's batch table (b3dm) or the mesh's property table (3D Tiles 1.1) is still on the
-        // scene here: load-model drops it (buildings.ts dropLoadRecords).
+        // The tile's batch table (b3dm) is still on the scene here: load-model drops it (buildings.ts
+        // dropLoadRecords). A 3D Tiles 1.1 mesh's property table stays on its userData as before.
         const readStart = performance.now();
         const { records, source } = readBuildingRecords(scene, mesh);
         const counts = countRecords(records);

@@ -1,5 +1,12 @@
 import type { BuildingRecords } from "./buildingRecords";
-import { SHOP_KINDS, SHUTTER_SHARE, USES, USE_OF_STYLE, type WindowUse } from "./districtRules";
+import {
+  SHOP_KINDS,
+  SHUTTER_SHARE,
+  USES,
+  shopOpenShare,
+  USE_OF_STYLE,
+  type WindowUse,
+} from "./districtRules";
 import { FACADE_SHOP_BIT, FACADE_USE_BITS, S, STYLES, facadeAttributeSteps } from "./facadeData";
 import {
   BufferAttribute,
@@ -229,6 +236,8 @@ export function updateFacadeClock(date: Date, wetness: number, seconds: number):
   const hour = jstHour(date);
   const shares = facadeUniforms.uLitShare.value;
   for (const [i, use] of USES.entries()) shares[i] = litShare(use, hour, isDayOff);
+  // Shops by their opening hours (the near shop fronts' own), for the far skyline's first storeys.
+  shares[USES.indexOf("shop")] = shopOpenShare(hour, isDayOff);
   facadeUniforms.uHour.value = hour;
   facadeUniforms.uDayOff.value = isDayOff ? 1 : 0;
   // 画質 › 雨の路面 なし: dry walls too.
@@ -419,6 +428,8 @@ const SIGN_COLOURS: ReadonlyArray<readonly [number, number, number]> = [
  * storeys): a plinth, the show window to 70 % (2.4 m), a fascia with the sign panel, wall above.
  */
 const SHOP_ROWS = { plinth: 0.04, glassTop: 0.7, fascia: [0.72, 0.94], panel: [0.75, 0.91] } as const;
+/** The sign panel's share of the storey (its rows × its 84 % of the unit's width). */
+const PANEL_SHARE = (SHOP_ROWS.panel[1] - SHOP_ROWS.panel[0]) * 0.84;
 
 /**
  * The first storey of a building with a shop front (its `facade` code's shop bit): a row of shop
@@ -427,8 +438,9 @@ const SHOP_ROWS = { plinth: 0.04, glassTop: 0.7, fascia: [0.72, 0.94], panel: [0
  * fragment is clear shop glass. Opening hours are SHOP_KINDS' (districtRules.ts isShopOpen, the same
  * arithmetic), by the unit's kind and its own ±30 min.
  * How: straight-line code on every wall fragment (no texture read, a few hashes); `fw` is the cell
- * derivative taken in uniform control flow, used to drop the thin pillars, mullions and shutter ribs
- * once they are under a pixel (no sparkle down the street).
+ * derivative taken in uniform control flow, used to drop the thin pillars, mullions, plinth and
+ * shutter ribs as each falls under a pixel and to average the rows once the storey is a few pixels
+ * tall (no sparkle down the street).
  */
 function shopFront(
   isBand: Node<"bool">,
@@ -440,7 +452,6 @@ function shopFront(
   wall: Node<"vec3">,
 ): { colour: Node<"vec3">; glass: Node<"float"> } {
   fShop.assign(select(isBand, float(1), float(0)));
-  const fade = smoothstep(0.25, 0.8, max(fw.x, fw.y)).oneMinus().toVar();
   const unitF = cellF.x.div(SHOP_BAYS);
   const ux = fract(unitF).toVar();
   const fy = cellF.y;
@@ -472,12 +483,17 @@ function shopFront(
     .mul(step(fract(r.mul(7.31)), SHUTTER_SHARE))
     .toVar();
 
-  const pillar = float(0.05).mul(fade);
+  // Each detail goes as its own width falls under a pixel (fw: cells, 3.2 m across and 3.5 m up, a
+  // pixel): the 7.7 cm mullion first, then the 32 cm pillars and the 14 cm plinth.
+  const pillar = float(0.05).mul(smoothstep(0.05, 0.15, fw.x).oneMinus());
   const isPillar = max(step(ux, pillar), step(pillar.oneMinus(), ux));
   const isGlassRow = step(SHOP_ROWS.plinth, fy).mul(step(fy, SHOP_ROWS.glassTop));
   const isGlass = isGlassRow.mul(isPillar.oneMinus()).toVar();
-  const isPlinth = step(fy, SHOP_ROWS.plinth).mul(isPillar.oneMinus());
-  const isMullion = isGlass.mul(step(abs(ux.sub(0.5)), float(0.006).mul(fade)));
+  const isPlinth = step(fy, SHOP_ROWS.plinth)
+    .mul(isPillar.oneMinus())
+    .mul(smoothstep(0.02, 0.06, fw.y).oneMinus());
+  const mullion = float(0.006).mul(smoothstep(0.012, 0.03, fw.x).oneMinus());
+  const isMullion = isGlass.mul(step(abs(ux.sub(0.5)), mullion));
   const isFascia = step(SHOP_ROWS.fascia[0], fy).mul(step(fy, SHOP_ROWS.fascia[1]));
   const isPanel = isFascia
     .mul(step(0.08, ux))
@@ -494,19 +510,28 @@ function shopFront(
   const sign = vec3(bySign(0), bySign(1), bySign(2)).toVar();
   // Shutter slats 10 cm apart (35 a storey), evened out once under a pixel.
   const ribs = mix(step(0.5, fract(cellF.y.mul(35))), 0.5, smoothstep(0.2, 0.6, fw.y.mul(35)));
-  const shutter = vec3(0.5, 0.51, 0.52).mul(ribs.mul(0.18).add(0.82));
-  let colour: Node<"vec3"> = select(
-    isGlass.greaterThan(0.5),
-    select(isShutter.greaterThan(0.5), shutter, vec3(0.2, 0.21, 0.22)),
-    wall,
-  );
+  const shutter = vec3(0.4, 0.41, 0.42).mul(ribs.mul(0.2).add(0.8));
+  const front = select(isShutter.greaterThan(0.5), shutter, vec3(0.2, 0.21, 0.22)).toVar();
+  let colour: Node<"vec3"> = select(isGlass.greaterThan(0.5), front, wall);
   colour = select(isMullion.add(isPlinth).greaterThan(0.5), vec3(0.1, 0.1, 0.11), colour);
   colour = select(isFascia.greaterThan(0.5), wall.mul(0.55), colour);
   colour = select(isPanel.greaterThan(0.5), sign, colour);
   // Backlit signs while the shop is open, brighter than its windows' flat glow.
-  fSign.assign(select(isBand, sign.mul(isPanel).mul(open).mul(1.6), vec3(0, 0, 0)));
+  const signGlow = sign.mul(open).mul(1.6);
   const glass = isGlass.mul(isShutter.oneMinus()).mul(isMullion.oneMinus());
-  return { colour: select(isBand, colour, wall), glass: select(isBand, glass, float(0)) };
+  // Once the storey is a few pixels tall its rows are under a pixel: each takes its share of the
+  // storey instead (window 66 %, fascia 22 %, panel 13 %), so the band does not shimmer down the street.
+  const far = smoothstep(0.08, 0.25, fw.y).toVar();
+  const average = front
+    .mul(0.66)
+    .add(wall.mul(0.55 * 0.22))
+    .add(sign.mul(PANEL_SHARE));
+  fSign.assign(select(isBand, mix(signGlow.mul(isPanel), signGlow.mul(PANEL_SHARE), far), vec3(0, 0, 0)));
+  const glassShare = mix(glass, isShutter.oneMinus().mul(0.66), far);
+  return {
+    colour: select(isBand, mix(colour, average, far), wall),
+    glass: select(isBand, glassShare, float(0)),
+  };
 }
 
 /**
@@ -825,7 +850,7 @@ const facadeNormal = Fn(() => {
 })();
 
 /** Share of an open shop's night glow that shows through its window by day. */
-const SHOP_DAY_SHOWN = 0.3;
+const SHOP_DAY_SHOWN = 0.12;
 
 /**
  * Lit windows: the room behind near the camera, the flat glow further away, less what the glass
@@ -992,7 +1017,10 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   );
   // A shop front's first storey: the shops' share of the hour, through glass on most of it (the
   // near façade's show windows are 2.4 m of a 3.5 m storey).
-  const isShopStorey = step(FACADE_SHOP_BIT - 0.5, code).mul(step(storey, 1));
+  // Not once storeys are under a pixel (the row would shimmer): the windows' average then.
+  const isShopStorey = step(FACADE_SHOP_BIT - 0.5, code)
+    .mul(step(storey, 1))
+    .mul(isFar.oneMinus());
   const shops = lampColour(float(0.7))
     .mul(3.6)
     .mul(litShareNode.element(int(SHOP)))

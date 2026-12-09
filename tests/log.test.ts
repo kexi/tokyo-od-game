@@ -130,6 +130,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     yields: 0,
   },
   building_worker_failed: { error: "x" },
+  building_records_failed: { source: "b3dm", error: "x" },
   building_facade_prepared: {
     reason: "idle",
     meshes: 134,

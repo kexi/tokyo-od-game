@@ -11,6 +11,7 @@ import {
   facadeRule,
   isShopOpen,
   shopKindOf,
+  shopOpenShare,
   storeyHeight,
   usageCode,
   zoneCode,
@@ -126,6 +127,26 @@ describe("facadeRule", () => {
     expect(shopShare("運輸倉庫施設", "商業地域")).toBe(0);
   });
 
+  it("without a record, gives the height rule's offices and 雑居 shops at an office's chance, not always", () => {
+    const shareOf = (zone: string, tallM: number, isStyle: (style: number) => boolean) => {
+      const rules = grid.flatMap((rStyle) =>
+        grid.map((rShop) =>
+          facadeRule(facts({ usage: usageCode("不明"), zone: zoneCode(zone), tallM }), rStyle, rShop),
+        ),
+      );
+      const picked = rules.filter((rule) => isStyle(rule.style));
+      return picked.filter((rule) => rule.shopFront).length / picked.length;
+    };
+    const isOfficeOrMixed = (style: number) => style <= S.office_tile || style === S.mixed_use;
+    expect(shareOf("商業地域", 45, isOfficeOrMixed)).toBeCloseTo(0.6, 2);
+    expect(shareOf("", 45, isOfficeOrMixed)).toBeCloseTo(0.6, 2);
+    expect(shareOf("第1種住居地域", 45, isOfficeOrMixed)).toBeCloseTo(0.25, 2);
+    expect(shareOf("商業地域", 25, (s) => s === S.apartment_balcony)).toBeCloseTo(0.24, 2);
+    expect(shareOf("商業地域", 25, (s) => s === S.apartment_small)).toBe(0);
+    expect(shareOf("第1種低層住居専用地域", 45, isOfficeOrMixed)).toBe(0);
+    expect(shareOf("商業地域", 4, () => true)).toBe(0);
+  });
+
   it("is deterministic: the same facts and random numbers give the same façade", () => {
     const f = facts({ usage: usageCode("商業施設"), storeys: 5, tallM: 18 });
     expect(facadeRule(f, 0.37, 0.61)).toEqual(facadeRule(f, 0.37, 0.61));
@@ -147,6 +168,12 @@ describe("shop hours", () => {
     expect(late).toBeGreaterThanOrEqual(convenience - 0.01);
     expect(late).toBeLessThan(convenience + SHOP_KINDS[2].share);
     expect(openShare(4)).toBeCloseTo(convenience, 1);
+  });
+
+  it("gives the far skyline the same open share as the shop units' hours", () => {
+    expect(shopOpenShare(4, false)).toBeCloseTo(SHOP_KINDS[0].share, 6);
+    expect(shopOpenShare(13, false)).toBeCloseTo(openShare(13), 1);
+    expect(shopOpenShare(13, true)).toBeLessThan(shopOpenShare(13, false));
   });
 
   it("opens bars after midnight and closes them by morning", () => {

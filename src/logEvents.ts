@@ -267,6 +267,11 @@ export const LOG_EVENTS = {
   /** A terrain chunk (z15 x/y) could not be built: that chunk stays missing until it is wanted again. */
   terrain_build_failed: failedWith({ key: z.string() }),
   building_worker_failed: failedWith(),
+  /**
+   * A tile's building records could not be read (buildingRecords.ts): its buildings fall back to
+   * the height rule. `source`: the table that failed, b3dm or glb.
+   */
+  building_records_failed: failedWith({ source: z.enum(["b3dm", "glb"]) }),
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),

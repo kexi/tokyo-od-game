@@ -1,4 +1,5 @@
 import type { Mesh, Object3D } from "three";
+import { warn } from "../log";
 import { USAGES, usageCode, zoneCode } from "./districtRules";
 
 /**
@@ -105,20 +106,45 @@ function fromPropertyTable(table: PropertyTableLike): BuildingRecords {
 
 /**
  * A mesh's records: the scene's b3dm batch table, else the mesh's EXT_structural_metadata table
- * (the one its feature ids point at), else none (the height rule then decides).
+ * (the one its feature ids point at), else none (the height rule then decides). A table the
+ * library cannot read (a column of a type it does not know) is none too, with a warning: the tile
+ * must still load (load-model's handlers and the façade preparation run after this).
  */
 export function readBuildingRecords(
   scene: Object3D,
   mesh: Mesh,
 ): { records: BuildingRecords | null; source: RecordSource } {
   const batchTable = (scene as { batchTable?: unknown }).batchTable;
-  if (isBatchTable(batchTable)) return { records: fromBatchTable(batchTable), source: "b3dm" };
+  if (isBatchTable(batchTable)) return guarded("b3dm", () => fromBatchTable(batchTable));
   const metadata = mesh.userData.structuralMetadata as StructuralMetadataLike | undefined;
   const features = mesh.userData.meshFeatures as MeshFeaturesLike | undefined;
-  const tableIndex = features?.getFeatureInfo?.()[0]?.propertyTable ?? 0;
-  const table = metadata?.tableAccessors?.[tableIndex];
+  const table = guardedTable(metadata, features);
   if (!table) return { records: null, source: "none" };
-  return { records: fromPropertyTable(table), source: "glb" };
+  return guarded("glb", () => fromPropertyTable(table));
+}
+
+function guardedTable(
+  metadata: StructuralMetadataLike | undefined,
+  features: MeshFeaturesLike | undefined,
+): PropertyTableLike | undefined {
+  try {
+    const tableIndex = features?.getFeatureInfo?.()[0]?.propertyTable ?? 0;
+    return metadata?.tableAccessors?.[tableIndex];
+  } catch {
+    return undefined;
+  }
+}
+
+function guarded(
+  source: "b3dm" | "glb",
+  read: () => BuildingRecords,
+): { records: BuildingRecords | null; source: RecordSource } {
+  try {
+    return { records: read(), source };
+  } catch (error) {
+    warn("building_records_failed", { source, error: String(error) });
+    return { records: null, source: "none" };
+  }
 }
 
 /** Usage labels that say nothing (the height rule decides, as for none). */
