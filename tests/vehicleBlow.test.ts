@@ -21,9 +21,10 @@ describe("a blow between the player's car and a vehicle (vehicleBlow.ts)", () =>
     expect(judgeVehicleBlow("vehicle", 11, ownKmhIntoBlow(null, 0)).isAccident).toBe(false);
   });
 
-  it("T-c4: books a car stopped dead by a post or a wall by its speed going in (電柱, 51 km/h → 0)", () => {
+  it("T-c4: books a car stopped dead by a post by its speed going in (電柱, 51 km/h → 0)", () => {
     expect(judgeVehicleBlow("pole", 0, 51)).toMatchObject({ isAccident: true, blowKmh: 51 });
-    expect(judgeVehicleBlow("building", 0.4, 30).isAccident).toBe(true);
+    // A wall stays judged by the speed after (the autopilot brushing one at 12 km/h stays no accident).
+    expect(judgeVehicleBlow("building", 0.4, 12).isAccident).toBe(false);
     // A touch at walking pace stays a touch.
     expect(judgeVehicleBlow("pole", 0, 4).isAccident).toBe(false);
   });

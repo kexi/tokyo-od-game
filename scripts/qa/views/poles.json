@@ -92,6 +92,37 @@
             "night": "夜は電線と柱が暗く見える"
           },
           "hide": ["traffic", "pedestrians", "utilityPoles"]
+        },
+        {
+          "id": "koenji-junction",
+          "camera": "pedestrian",
+          "fov": 75,
+          "at": {
+            "lat": 35.707699,
+            "lon": 139.64571,
+            "headingDeg": 8,
+            "lookAheadM": 40
+          },
+          "expect": {
+            "poles": "交差点の隅のすぐ外に端の柱が立ち、電線が交差点の上を渡る（角の建物を斜めに貫かない）",
+            "wires": "道をまたぐ電線の最下点が車より十分高い"
+          }
+        },
+        {
+          "id": "koenji-junction-before",
+          "camera": "pedestrian",
+          "fov": 75,
+          "at": {
+            "lat": 35.707699,
+            "lon": 139.64571,
+            "headingDeg": 8,
+            "lookAheadM": 40
+          },
+          "expect": {
+            "poles": "交差点の隅のすぐ外に端の柱が立ち、電線が交差点の上を渡る（角の建物を斜めに貫かない）",
+            "wires": "道をまたぐ電線の最下点が車より十分高い"
+          },
+          "hide": ["traffic", "pedestrians", "utilityPoles"]
         }
       ]
     },

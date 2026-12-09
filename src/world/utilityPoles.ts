@@ -55,6 +55,7 @@ import {
   POLE_SETBACK,
   POLE_SPACING,
   SAG_RATIO,
+  SPAN_ROADSIDE,
   TRANSFORMER_SHARE,
   type PoleFreeDistrict,
 } from "./polesAssumptions";
@@ -247,22 +248,28 @@ const FOOT = POLE_SPEC.radiusGround + 0.1;
 
 /**
  * Stations along a street `length` long for spacing `spacing`, kept `fromReach` / `toReach` clear of
- * its ends. A junction end (reach > 0) gets a pole right at the edge of its corner, so the wires of
- * the streets meeting there can go round it over the junction; a free end or a join (reach 0) gets
- * half a spacing, so the poles of two segments that continue each other stand about one spacing apart.
+ * its ends (a junction's corner; 0 at a free end or a join). As many as the lamps' stations() would
+ * put there (round(length / spacing), at least one), but a junction end gets its pole right at the
+ * edge of the corner, so the wires of the streets meeting there go round it over the junction; a free
+ * end keeps half a spacing, so the poles of two segments that continue each other stand about one
+ * spacing apart. Why not add a corner pole on top of the stations: it put a third more poles up.
  */
 export function poleStations(length: number, spacing: number, fromReach: number, toReach: number): number[] {
   const a = fromReach;
   const b = length - toReach;
   const room = b - a;
   if (room < 0) return [];
-  const freeEnds = (fromReach > 0 ? 0 : 0.5) + (toReach > 0 ? 0 : 0.5);
-  const gaps = Math.max(0, Math.round(room / spacing - freeEnds));
-  const isSingle = gaps + freeEnds === 0;
-  if (isSingle) return room < spacing * 0.35 ? [] : [a + room / 2];
-  const gap = room / (gaps + freeEnds);
-  const first = a + (fromReach > 0 ? 0 : gap / 2);
-  return Array.from({ length: gaps + 1 }, (_, k) => first + k * gap).filter((x) => x <= b + 1e-6);
+  const isFromJunction = fromReach > 0;
+  const isToJunction = toReach > 0;
+  const plain = stations(length, spacing);
+  const count = plain.length;
+  if (count === 0) return isFromJunction || isToJunction ? [isFromJunction ? a : b] : [];
+  if (!isFromJunction && !isToJunction) return plain;
+  if (count === 1) return [isFromJunction ? a : b];
+  const freeEnds = (isFromJunction ? 0 : 0.5) + (isToJunction ? 0 : 0.5);
+  const gap = room / (count - 1 + freeEnds);
+  const first = a + (isFromJunction ? 0 : gap / 2);
+  return Array.from({ length: count }, (_, k) => first + k * gap);
 }
 
 export function planPoles(graph: PlaceGraph, input: PlanInput = {}): PolePlan {
@@ -407,7 +414,7 @@ function* spanSteps(
   /**
    * The span between two poles, or null where none may hang: longer than MAX_SPAN, over an
    * arterial, or (between two streets) cutting across a corner plot instead of following the
-   * streets: every point of it must lie over a carriageway or its roadside band.
+   * streets: every point of it must lie over a carriageway or within SPAN_ROADSIDE beside it.
    */
   const spanOf = (a: number, b: number): PoleSpan | null => {
     const pa = poles[a];
@@ -417,7 +424,7 @@ function* spanSteps(
     pointA.set(pa.x, 0, pa.z);
     pointB.set(pb.x, 0, pb.z);
     const isOwnStreet = pa.seg === pb.seg;
-    const band = POLE_SETBACK.value + 1.5;
+    const band = POLE_SETBACK.value + SPAN_ROADSIDE.value;
     let crossing = false;
     const pieces = Math.max(4, Math.ceil(length / 2));
     const overhead: number[] = [];
@@ -686,6 +693,8 @@ const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 export class UtilityPoles {
   /** Debug switch (window.__game.utilityPoles.enabled) for A/B checks: off hides poles and wires. */
   enabled = true;
+  /** Hidden (not taken down) until this time (performance.now ms): the views' hide (suppress). */
+  private hiddenUntil = -Infinity;
   private kit: Kit | null = null;
   private hasFailed = false;
   private plan: PolePlan | null = null;
@@ -785,10 +794,16 @@ export class UtilityPoles {
     }));
   }
 
-  /** What a view may hide (src/debug/viewHooks.ts). */
-  objects(): Object3D[] {
-    const wires = this.tiles.map((t) => t.mesh).filter((m): m is Mesh => m !== null);
-    return [...this.nearMeshes.map((n) => n.mesh), ...this.farMeshes, ...wires];
+  /**
+   * Hide poles and wires for the next `ms` (the review views' hide, called every frame while a view
+   * is placed). Why not set the meshes' visible from outside: update() sets it every frame.
+   */
+  suppress(ms = 250): void {
+    this.hiddenUntil = performance.now() + ms;
+  }
+
+  private get isShown(): boolean {
+    return this.enabled && !this.hasFailed && performance.now() > this.hiddenUntil;
   }
 
   /** Draw calls and triangles of what is shown now (for the performance notes). */
@@ -821,7 +836,7 @@ export class UtilityPoles {
     }
   }
 
-  rebuildAsync(graph: RoadGraph, input: PlanInput, work: FrameWork): Promise<void> {
+  rebuildAsync(graph: RoadGraph | null, input: PlanInput, work: FrameWork): Promise<void> {
     return work.run(this.rebuildSteps(graph, input));
   }
 
@@ -1011,7 +1026,7 @@ export class UtilityPoles {
       this.refreshInstances(eye);
     }
     this.refreshWires(eye);
-    const isShown = this.enabled && !this.hasFailed;
+    const isShown = this.isShown;
     for (const { mesh } of this.nearMeshes) mesh.visible = isShown && mesh.count > 0;
     for (const mesh of this.farMeshes) mesh.visible = isShown && mesh.count > 0;
   }
@@ -1046,7 +1061,7 @@ export class UtilityPoles {
       const isStandIn = n === 0 && this.isPrewarming;
       if (isStandIn) mesh.setMatrixAt(0, UNDERGROUND);
       mesh.count = isStandIn ? 1 : n;
-      mesh.visible = this.enabled && mesh.count > 0;
+      mesh.visible = this.isShown && mesh.count > 0;
       mesh.instanceMatrix.clearUpdateRanges();
       mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
       mesh.instanceMatrix.needsUpdate = true;
@@ -1070,7 +1085,7 @@ export class UtilityPoles {
       }
       const isFarGone = tile.mesh !== null && d > lod.wires + TILE * 2;
       if (isFarGone) this.dropTileMesh(tile);
-      if (tile.mesh) tile.mesh.visible = this.enabled && !this.hasFailed && isInReach;
+      if (tile.mesh) tile.mesh.visible = this.isShown && isInReach;
     }
     this.sample.visible = this.builtTiles === 0 || this.isPrewarming;
   }

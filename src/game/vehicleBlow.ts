@@ -26,7 +26,7 @@ export function ownKmhIntoBlow(record: Pick<Impact, "carSpeed"> | null, kmhBefor
 /**
  * Whether a blow between the player's car and something (`what`: hitKind's "ground", "vehicle", a
  * wall, a post…) is the driver's accident: as before, not the ground and above ACCIDENT_KMH by the
- * speed after the steps (`kmhAfter`; against a post or a wall, the speed going in when higher); and now also the car moving by its own speed going into the
+ * speed after the steps (`kmhAfter`; against a post, the speed going in when higher); and now also the car moving by its own speed going into the
  * blow (`ownKmhBefore` above STANDING_KMH, motion.ts), from wherever it was hit.
  *
  * Why the car's own speed: a car standing at a red light, run into from behind and pushed to
@@ -36,9 +36,11 @@ export function ownKmhIntoBlow(record: Pick<Impact, "carSpeed"> | null, kmhBefor
  * a moving car's bumps below it stay bumps, as they were.
  */
 export function judgeVehicleBlow(what: string, kmhAfter: number, ownKmhBefore: number): VehicleBlowJudgement {
-  // Against something fixed (a post, a wall) the car's own speed going in is the blow: a car stopped
-  // dead by a 電柱 from 51 km/h was left at 0 km/h after the steps, and no accident was booked.
-  const isFixed = what === "pole" || what === "building";
+  // Against a post the car's own speed going in is the blow: a car stopped dead by a 電柱 from
+  // 51 km/h was left at 0 km/h after the steps, and no accident was booked. Why not walls too: the
+  // autopilot brushing a building on a narrow street at 12 km/h then booked an accident (4 in 3
+  // minutes in 高円寺, none with the old rule), and a wall stopping the car dead is left as it was.
+  const isFixed = what === "pole";
   const blowKmh = isFixed ? Math.max(kmhAfter, ownKmhBefore) : kmhAfter;
   const isHard = what !== "ground" && blowKmh > ACCIDENT_KMH;
   const isOwnMotion = ownKmhBefore > STANDING_KMH;

@@ -1041,6 +1041,8 @@ async function main(): Promise<void> {
     player: vehicle,
   });
   // 電柱 and 電線 on the residential streets (rebuilt with the graph, after the lamps they keep clear of).
+  // ?poles=off leaves them out, colliders and all: the A/B of the drives with and without them.
+  const isPolesOff = new URLSearchParams(location.search).get("poles") === "off";
   const drawingSize = new Vector2();
   const utilityPoles = new UtilityPoles(scene, world, {
     groundAt: footY,
@@ -1172,7 +1174,7 @@ async function main(): Promise<void> {
       "utilityPoles",
       () =>
         utilityPoles.rebuildAsync(
-          graph,
+          isPolesOff ? null : graph,
           {
             furniture: [
               ...signs.postPositions(),
@@ -7169,7 +7171,11 @@ async function main(): Promise<void> {
       hideables: {
         traffic: () => traffic.objects(),
         pedestrians: () => pedestrians.list.map((p) => p.object),
-        utilityPoles: () => utilityPoles.objects(),
+        // Hidden through the poles' own switch: their update() sets the meshes' visible every frame.
+        utilityPoles: () => {
+          utilityPoles.suppress();
+          return [];
+        },
       },
       loadState: () => ({
         isRoadsLoading: roadsLoading,

@@ -59,6 +59,14 @@ export const CORNER_CLEARANCE: Assumption<number> = {
     "未確認。交差点の隅（隅切り）には見通しのため柱を立てないという慣行による。交差する道の半幅から 3 m は空ける",
 };
 
+/** How far beside a carriageway (past the pole's setback) a span between two streets may pass. */
+export const SPAN_ROADSIDE: Assumption<number> = {
+  value: 4,
+  verified: false,
+  reason:
+    "未確認。交差点で別の道の端の柱どうしを結ぶ径間が、角の敷地を斜めに大きく横切らないための幅。路端の帯 1.5 m では高円寺で径間が 305 本減り、電線の無い柱が 68 → 176 本（5.6 %）に増えた。4 m では減るのは長い対角の 34 本だけ（電線の無い柱 76 本）。角の建物の隅をかすめる線は残りうる",
+};
+
 /** Share of poles that carry a 柱上変圧器. */
 export const TRANSFORMER_SHARE: Assumption<number> = {
   value: 0.3,
@@ -178,6 +186,7 @@ export const POLES_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = 
   FURNITURE_CLEARANCE,
   CROSSWALK_CLEARANCE,
   CORNER_CLEARANCE,
+  SPAN_ROADSIDE,
   TRANSFORMER_SHARE,
   CLOSURE_SHARE,
   DROP_SHARE,

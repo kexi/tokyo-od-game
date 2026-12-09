@@ -9,6 +9,7 @@ import {
   CROSSWALK_CLEARANCE,
   DROP_LINE,
   ROAD_OCCUPANCY,
+  SPAN_ROADSIDE,
   WIRE_SEPARATION,
   CROSSING_HEIGHT,
   FURNITURE_CLEARANCE,
@@ -283,11 +284,13 @@ describe("junction corners", () => {
     }
   });
 
-  it("puts the end poles at the corners' edge, so a street's poles start right after the junction", () => {
+  it("puts the end poles at the corners' edge, without more poles than every ~30 m", () => {
     expect(poleStations(100, 30, 6, 0)[0]).toBeCloseTo(6);
     const both = poleStations(100, 30, 6, 6);
     expect(both[0]).toBeCloseTo(6);
     expect(both[both.length - 1]).toBeCloseTo(94);
+    for (const length of [20, 40, 60, 100, 150])
+      expect(poleStations(length, 30, 6, 6).length).toBe(Math.max(1, Math.round(length / 30)));
     // Free ends keep half a spacing (stations() of the lamps): segments that continue each other.
     expect(poleStations(120, 30, 0, 0)[0]).toBeCloseTo(15);
   });
@@ -302,7 +305,7 @@ describe("junction corners", () => {
       for (let k = 1; k < 10; k++) {
         const t = k / 10;
         const p = new Vector3(a.x + (b.x - a.x) * t, 0, a.z + (b.z - a.z) * t);
-        expect(graph.carriagewaysAt(p, POLE_SETBACK.value + 1.5).length).toBeGreaterThan(0);
+        expect(graph.carriagewaysAt(p, POLE_SETBACK.value + SPAN_ROADSIDE.value).length).toBeGreaterThan(0);
       }
     }
   });
