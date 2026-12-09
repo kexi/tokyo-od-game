@@ -217,6 +217,9 @@ import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
   deckPose,
+  entranceLanding,
+  type EntranceEnd,
+  type EntranceLanding,
   expresswaySpots,
   fetchExpresswayTiles,
   type XwWarpSpot,
@@ -426,6 +429,18 @@ function renderClock(el: HTMLElement, clock: GameClock, date: { m: number; d: nu
 
 /** To 0.001 (the front pick's slants per metre). */
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * Streets on the ground only: a ramp's ground connector is no place to put a car by placeOnStreet
+ * (spawn is open to the expressway for the decks, there).
+ */
+const isGroundRoad = (seg: Segment) =>
+  isDrivable(seg.line, "spawn") && !isExpressway(seg.line) && !seg.closed;
+/** A ground street wide enough for a car's lane (an entrance's approach takes any length). */
+const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4;
+/** A street a car is put on by placeOnStreet; a narrower lane (isSpawnLane) only if none is near. */
+const isSpawnStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
+const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;
 
 /** A speed in m/s as km/h to 0.1 (the accident line's Δv). */
 const kmh1 = (ms: number) => Math.round(ms * 36) / 10;
@@ -1422,12 +1437,6 @@ async function main(): Promise<void> {
     // Put elsewhere: only the deck branch below puts the car on a deck standing again.
     deckHold = null;
     const car = vehicle.position();
-    // Streets on the ground only: a ramp's ground connector is no place to put a car (spawn is open
-    // to the expressway for the decks, below).
-    const isGroundRoad = (seg: Segment) =>
-      isDrivable(seg.line, "spawn") && !isExpressway(seg.line) && !seg.closed;
-    const isStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
-    const isLane = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4 && seg.length > 20;
     // A car up on an expressway deck (with its collider) goes back into the deck's left lane, the
     // way it runs: the street under it is another level (RoadGraph.locate).
     const isDeck = (seg: Segment) =>
@@ -1447,25 +1456,34 @@ async function main(): Promise<void> {
     // street is near at all.
     const hit =
       [150, 400, 1000]
-        .map((r) => graph.nearest(car, r, isStreet) ?? graph.nearest(car, r, isLane))
+        .map((r) => graph.nearest(car, r, isSpawnStreet) ?? graph.nearest(car, r, isSpawnLane))
         .find(Boolean) ?? null;
     if (!hit) return false;
     const seg = hit.seg;
     const s = Math.min(seg.length - 12, Math.max(12, hit.s));
-    const { pos, dir } = graph.sample(seg, s);
     const faced = hit.dir.dot(
       new Vector3(Math.sin(carYaw(vehicle.quaternion())), 0, Math.cos(carYaw(vehicle.quaternion()))),
     );
     const sign = seg.oneway !== 0 ? seg.oneway : faced >= 0 ? 1 : -1;
+    return putInLane(graph, seg, s, sign) !== null;
+  };
+  /**
+   * The car on ground segment `seg` at s, facing `sign` along it (1: the way its points run), kept
+   * left of the kerbs (keepLeftOffset), 0.9 m up: its point and yaw, or null where the ground's
+   * height is unknown.
+   */
+  const putInLane = (graph: RoadGraph, seg: Segment, s: number, sign: 1 | -1) => {
+    const { pos, dir } = graph.sample(seg, s);
     const travel = dir.multiplyScalar(sign);
     const offset = keepLeftOffset(seg, 0, pos, travel, (x, z) => pavements.contains(x, z));
     const at = pos.add(leftOf(travel, offset));
     const g = groundY(at.x, at.z);
-    if (g === null) return false;
+    if (g === null) return null;
     at.y = g + 0.9;
-    vehicle.teleport(at, Math.atan2(travel.x, travel.z));
+    const yaw = Math.atan2(travel.x, travel.z);
+    vehicle.teleport(at, yaw);
     chase.snap();
-    return true;
+    return { at, yaw };
   };
   let needsStreetSpawn = false;
   // ---------- 到着（移動・スタートの読み込み画面: src/game/arrival.ts） ----------
@@ -1693,6 +1711,8 @@ async function main(): Promise<void> {
     span: Span;
     /** An expressway spot: the chunk to put the car on and the spot's point (frame-free). */
     deck?: { xid: string; lat: number; lon: number };
+    /** An entrance chosen from the list: its ramp's foot, the street before it put first (entranceLanding). */
+    entrance?: EntranceEnd;
     /** Whether the street was tried before the town under the loading screen (finishWarp): once. */
     triedStreet: boolean;
   } | null = null;
@@ -1717,7 +1737,10 @@ async function main(): Promise<void> {
       mode = "car";
     }
     const yaw = carYaw(vehicle.quaternion());
-    const at = frame.toLocal(place.lat, place.lon, frame.origin.h);
+    // An entrance's town is round its ramp's foot, where the car goes: the deck point can lie some
+    // hundreds of metres on, out of the 300 m the streets, kerbs and town are loaded within.
+    const target = place.approach ?? place;
+    const at = frame.toLocal(target.lat, target.lon, frame.origin.h);
     vehicle.teleport(at, yaw);
     frozen = true;
     vehicle.setFrozen(true);
@@ -1728,11 +1751,23 @@ async function main(): Promise<void> {
       yaw,
       span: newSpan("warp"),
       deck,
+      ...(place.approach ? { entrance: place.approach } : {}),
       triedStreet: false,
     };
     deckHold = null;
     const kind = deck ? "expressway" : "street";
-    log("warp_start", { to: place.name, lat: place.lat, lon: place.lon, kind, xid: deck?.xid }, warping.span);
+    log(
+      "warp_start",
+      {
+        to: place.name,
+        lat: target.lat,
+        lon: target.lon,
+        kind,
+        xid: deck?.xid,
+        ...(place.approach ? { entranceRun: place.approach.run } : {}),
+      },
+      warping.span,
+    );
     // The local frame follows the car there, so the far town is near the origin again.
     // A tile request from the previous destination must not overwrite this warp's streets.
     const isLoadDropped = roadsLoading || pavingLaid !== pavingWanted;
@@ -1769,12 +1804,26 @@ async function main(): Promise<void> {
     const isStreetFirst =
       !isTownReady && !warping.deck && !warping.triedStreet && isCovered() && areStreetsIn();
     if (!isTownReady && !isStreetFirst) return;
+    const entrance = warping.entrance ? entranceLandingNow(warping.entrance) : null;
+    // An entrance waits for its ramp's foot in the graph as a spot for its chunk, the deck below
+    // being the fallback once the wait is over (warp_approach_missed).
+    const entranceStep = warping.entrance ? deckWarpStep(now - warping.since, entrance !== null) : null;
+    if (entranceStep === "wait") return;
+    const isEntrancePut = entrance !== null && roadGraph !== null && putAtEntrance(roadGraph, entrance, now);
+    if (isEntrancePut) return;
     const landing = warping.deck ? deckLandingNow(warping.deck) : null;
     // A spot's chunk waits for the graph that has it and for its collider (isSettledAt says only
     // that the last refresh was here). Not forever: deckWarpStep gives up for a street.
     const step = warping.deck ? deckWarpStep(now - warping.since, landing !== null) : "street";
     const isDeckPending = step === "wait";
     if (isDeckPending) return;
+    const isApproachMissed = warping.entrance !== undefined;
+    if (isApproachMissed)
+      warn(
+        "warp_approach_missed",
+        { to: warping.label, run: warping.entrance!.run, durationMs: Math.round(now - warping.since) },
+        warping.span,
+      );
     // Once: a place with no street to be put on would otherwise try again every frame.
     if (isStreetFirst) warping.triedStreet = true;
     if (!isStreetFirst) buildings.buildCollidersNear(new Vector3());
@@ -1793,6 +1842,7 @@ async function main(): Promise<void> {
           durationMs,
           streetFirst: false,
           kind: "expressway",
+          ...(warping.entrance ? { landing: "main" as const } : {}),
           xid: landing!.seg.line.xid,
           lat: Number(g2.lat.toFixed(6)),
           lon: Number(g2.lon.toFixed(6)),
@@ -1821,6 +1871,55 @@ async function main(): Promise<void> {
     toast(i18n.t("toast.warped", { place: warping.label }), "#7dff9a");
     warping = null;
     positionLink.landedFromWarp();
+  };
+  /**
+   * Where an entrance's car goes now (expresswayWarp.ts entranceLanding), once the place's streets
+   * and their kerbs are in (the lane is kept left of the kerbs), or null while they or the ramp's
+   * deck are not.
+   */
+  const entranceLandingNow = (end: EntranceEnd) => {
+    const graph = roadGraph;
+    const isStreetReady = graph !== null && areStreetsIn() && isPavingIn();
+    if (!isStreetReady) return null;
+    const p = frame.toLocal(end.lat, end.lon, frame.origin.h);
+    return entranceLanding(graph, end.run, p, isLaneWide, (seg) => isCarSurface(seg) && !seg.closed);
+  };
+  /**
+   * The car put where `at` says (on the street or the connector in its lane, on the ramp's deck
+   * standing as a spot's), the warp ended: false where the ground or the deck's surface is unknown
+   * there (the caller goes on to the main line's deck).
+   */
+  const putAtEntrance = (graph: RoadGraph, at: EntranceLanding, now: number): boolean => {
+    if (!warping) return false;
+    const isOnDeck = at.kind === "ramp";
+    const pose = isOnDeck ? putOnDeck(graph, at.seg, at.s) : putInLane(graph, at.seg, at.s, at.sign);
+    if (!pose) return false;
+    buildings.buildCollidersNear(new Vector3());
+    // On the ground the car drives off as from any street; on the ramp it is held as on a spot's deck.
+    deckHold = isOnDeck ? { reason: "warp" } : null;
+    // A street spawn left over from the start or an earlier warp would move it off its place.
+    needsStreetSpawn = false;
+    expresswayWatch.reset();
+    const g = frame.toGeodetic(pose.at);
+    log(
+      "warp_landed",
+      {
+        to: warping.label,
+        durationMs: Math.round(now - warping.since),
+        streetFirst: false,
+        kind: isOnDeck ? "expressway" : "street",
+        landing: at.kind,
+        ...(at.seg.line.xid ? { xid: at.seg.line.xid } : {}),
+        lat: Number(g.lat.toFixed(6)),
+        lon: Number(g.lon.toFixed(6)),
+        yaw: Number(pose.yaw.toFixed(3)),
+      },
+      warping.span,
+    );
+    toast(i18n.t("toast.warped", { place: warping.label }), "#7dff9a");
+    warping = null;
+    positionLink.landedFromWarp();
+    return true;
   };
   /**
    * Where a spot's car goes now: its chunk in the road graph, with its collider (isCarSurface), or
@@ -1873,6 +1972,7 @@ async function main(): Promise<void> {
       lat: spot.lat,
       lon: spot.lon,
       xid: spot.xid,
+      ...(spot.approach ? { approach: spot.approach } : {}),
       // Found by 高速 / 都市高速 / expressway too, whatever the language in force.
       aka: "高速道路 都市高速 expressway",
     }));
@@ -2044,7 +2144,9 @@ async function main(): Promise<void> {
     const spot = nearestExpresswayPlace();
     if (!spot) return;
     $<HTMLDialogElement>("#warp").close();
-    warpTo(spot);
+    // Onto the deck itself, an entrance's too: the one tap is for getting on the expressway now.
+    const { approach: _foot, ...deck } = spot;
+    warpTo(deck);
   });
   $("#warp-set-home").addEventListener("click", () => {
     const g = frame.toGeodetic(focusPos());

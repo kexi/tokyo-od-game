@@ -562,6 +562,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   warp_expressway_spots: { tiles: 11, spots: 7 },
   warp_expressway_spots_failed: { error: "TypeError: Failed to fetch" },
   warp_deck_missed: { to: "汐留出口", xid: "24402611:28", durationMs: 30016 },
+  warp_approach_missed: { to: "汐留入口", run: "23705286", durationMs: 30016 },
   arrival_shown: { kind: "warp", to: "渋谷駅" },
   arrival_lifted: {
     kind: "warp",
