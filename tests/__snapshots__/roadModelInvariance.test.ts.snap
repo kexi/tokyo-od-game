@@ -3,16 +3,16 @@
 exports[`the road model at three places is pinned (unchanged by P2, changed on purpose by P8) > gives the same graph, regulations, lines, routes, autopilot and traffic lanes at 丸の内 (float digests, darwin) 1`] = `
 {
   "autopilot": [
-    "0 1200 09112677868c6b85",
-    "1 1200 af50ef52c4ea5dc2",
+    "0 1200 c504cb9fa4a74923",
+    "1 1200 f726c0a3186b76e1",
     "2 286 89d20aceb3fcc6cd",
-    "3 1200 f803f32c3dcf1421",
+    "3 1200 f43ba78e8fc204ed",
     "4 564 651a54ce2260dd5b",
     "5 1200 deebc34d43594f7e",
     "skipped 0",
   ],
   "digest": {
-    "autopilot": "7 0e5f9c4c04a460d2",
+    "autopilot": "7 b1df467e09399c97",
     "lanes": "333 dd989e3e2972f44b",
     "routes": "24 412548573543756d",
     "search": "961 5d11cb52c205cac4",
@@ -65,15 +65,15 @@ exports[`the road model at three places is pinned (unchanged by P2, changed on p
 {
   "autopilot": [
     "0 1118 60ce0abca44a1551",
-    "1 781 99a11f233a515495",
+    "1 866 d7003e1e9f083883",
     "2 506 4852c7296cc37614",
     "3 353 fe51f122029783a7",
-    "4 493 2aaf6f75a736f550",
+    "4 493 7fe161546e736e85",
     "5 619 343272175a6d27b8",
     "skipped 0",
   ],
   "digest": {
-    "autopilot": "7 609ebbefa3559aff",
+    "autopilot": "7 f24857351a9a97f0",
     "lanes": "410 b5d6c0b1e21431dc",
     "routes": "24 d00fabe7eaa6fb78",
     "search": "961 a2e4d5a60c11872b",

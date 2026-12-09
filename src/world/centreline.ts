@@ -14,9 +14,9 @@ import { SHAPE_LIMITS } from "./shapeRules/limits";
  * not a digitised curve: it stays sharp, and the spans either side end along their own chord.
  *
  * Spans are cut into pieces of about `SHAPE_LIMITS.smoothTurnStepDeg` of turn each (more where a
- * span turns unevenly, until no piece turns more than 1.5 steps), and no shorter than
- * `SHAPE_LIMITS.smoothMinPieceM`, so a straight span stays one piece and a tight one is not drawn in
- * a few long kinked pieces (S1, shapeRules/rules.ts).
+ * span turns unevenly, until no piece turns more than 1.5 steps), and into no more than the chord
+ * over `SHAPE_LIMITS.smoothMinPieceM`, so a straight span stays one piece and a tight one is not
+ * drawn in a few long kinked pieces (S1, shapeRules/rules.ts).
  */
 export function smoothCentreline(
   pts: readonly Vector3[],

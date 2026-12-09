@@ -178,23 +178,34 @@ const BEND_WINDOW = 15;
  * √(a·R) there, braking in time. Why not drivePath's corners: a chunk bends in many kinks of a
  * degree or two, below what drivePath rounds, so the car would take a 20 km/h ramp at the limit.
  */
-export function bendSpeedAhead(route: Route, at: number): number {
+export function bendSpeedAhead(
+  route: Route,
+  at: number,
+  /** Also the windows starting this far behind `at` (m), so the curve the car is in counts. */
+  behind = 0,
+  /** Stretches of route distance to leave out (drivePath's corners, which set their own speed). */
+  skip: ReadonlyArray<{ from: number; to: number }> = [],
+): number {
   let v = Infinity;
   const end = Math.min(route.length - BEND_WINDOW, at + 150);
+  const from = Math.max(0, at - behind);
   const cursor = { i: 1 };
-  while (cursor.i < route.cum.length - 1 && route.cum[cursor.i] < at) cursor.i++;
-  for (let d = at; d <= end; d += 5) {
+  while (cursor.i < route.cum.length - 1 && route.cum[cursor.i] < from) cursor.i++;
+  for (let d = from; d <= end; d += 5) {
     const a = pointAt(route, d, { ...cursor });
     const b = pointAt(route, d + BEND_WINDOW / 2, { ...cursor });
     const c = pointAt(route, d + BEND_WINDOW, { ...cursor });
     while (cursor.i < route.cum.length - 1 && route.cum[cursor.i] < d + 5) cursor.i++;
+    const isSkipped = skip.some((c) => c.from <= d + BEND_WINDOW && d <= c.to);
+    if (isSkipped) continue;
     const h1 = Math.atan2(b.x - a.x, b.z - a.z);
     const h2 = Math.atan2(c.x - b.x, c.z - b.z);
     const turn = Math.abs(Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1)));
     const span = a.distanceTo(c);
     const isStraight = turn < 1e-3 || span < 1;
     if (isStraight) continue;
-    const radius = span / turn;
+    // The two chords' headings are those of their middles, half the window apart along the path.
+    const radius = span / 2 / turn;
     const vBend = Math.sqrt(BEND_LATERAL * radius);
     const ahead = Math.max(0, d - at);
     v = Math.min(v, Math.sqrt(vBend * vBend + 2 * BEND_BRAKE * ahead));

@@ -179,6 +179,9 @@ const FOLD_TOLERANCE_M = 0.01;
  * S2: an edge of a street's asphalt (the ribbon the surface lays, GSI 幅員 wide, on ribbon.ts's
  * sections) runs backwards between two sections, so the strip folds over itself on the inside of a
  * turn. One violation per run of folding sections; the value is how far back it runs (m).
+ * It reads the very rows the surface draws, after ribbon.ts has drawn the inner side in, so what it
+ * guards is that drawing-in (a change that drops or breaks it shows here), not the centreline's
+ * shape: S1 judges that. Only the full-width asphalt; the markings' strips are not measured.
  */
 function edgeFolds({ graph, frame }: ShapeInput): ShapeViolation[] {
   const out: ShapeViolation[] = [];

@@ -12,7 +12,11 @@ export const SHAPE_LIMITS = {
   hardCornerDeg: 60,
   /** Turn per piece of a smoothed span (centreline.ts). */
   smoothTurnStepDeg: 4,
-  /** Shortest piece a smoothed span is cut into (m), so short spans are not over-sampled. */
+  /**
+   * A smoothed span is cut into at most its chord over this many pieces (m), so short spans are not
+   * over-sampled. The pieces are equal steps of the curve's parameter, so on a span whose tangents
+   * were shortened (smoothMaxBulgeM) the pieces near its ends can be shorter.
+   */
   smoothMinPieceM: 0.25,
   /**
    * Furthest a smoothed span may bow off the chord between two GSI points (m). A digitised curve

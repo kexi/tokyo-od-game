@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { gameStreetGraph } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { smoothCentreline, turnDeg } from "../src/world/centreline";
-import type { RoadLine } from "../src/world/roads";
+import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
+import { leftOf, type RoadLine } from "../src/world/roads";
 import {
   checkShape,
   SHAPE_RULES,
@@ -45,7 +46,11 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
       ShapeRuleId,
       number
     >;
+    // The place is really there: a budget passes trivially on an empty graph or no sidewalks.
+    expect(graph.segments.length).toBeGreaterThan(300);
+    expect(sidewalks.length).toBeGreaterThan(500);
     const { counts } = checkShape({ graph, frame, sidewalks });
+    expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
   });
@@ -96,8 +101,34 @@ describe("each rule finds what it is for", () => {
     ).toBe(0);
   });
 
-  it("S2: a 22 m street round a tight curve keeps its inner edge from folding back", () => {
+  it("S2: a 22 m street round a 10 m curve would fold its inner edge; the ribbon draws that side in", () => {
     const tight = curve.map(([e, n]) => [e / 4, n / 4] as [number, number]); // 10 m radius
+    const { graph } = gameStreetGraph([lineOf(tight, { width: 22 })], noXw, frame, null);
+    const seg = graph.segments[0];
+    // How far an edge runs back between sections, as S2 measures it (the curve turns left: the
+    // inner edge is the left one, 11 m out).
+    const worstBack = (reach: { left: number; right: number }) => {
+      const rows = ribbonRows(graph, seg, 0, seg.length, reach);
+      let worst = 0;
+      for (const side of [11, -11]) {
+        const edge = (r: (typeof rows)[number]) => r.pos.clone().add(leftOf(r.dir, lateralAt(r, side)));
+        for (let i = 0; i + 1 < rows.length; i++) {
+          const d = stepAlong(rows[i], rows[i + 1]);
+          if (d)
+            worst = Math.max(
+              worst,
+              -edge(rows[i + 1])
+                .sub(edge(rows[i]))
+                .setY(0)
+                .dot(d),
+            );
+        }
+      }
+      return worst;
+    };
+    // S2 reads the rows the surface draws; with no reach given they are not drawn in, and fold.
+    expect(worstBack({ left: 0, right: 0 })).toBeGreaterThan(0.05);
+    expect(worstBack({ left: 11, right: 11 })).toBeLessThan(0.01);
     expect(countsOf([lineOf(tight, { width: 22 })]).S2).toBe(0);
   });
 
@@ -132,6 +163,18 @@ describe("each rule finds what it is for", () => {
     ]);
     expect(countsOf([street], [square(-5, -1, 5, 1)]).S4).toBe(1);
     expect(countsOf([street], [square(-5, 6, 5, 8)]).S4).toBe(0);
+  });
+
+  it("S4: a sidewalk with a hole over the lanes (a square round an island of road) does not count the hole", () => {
+    const street = lineOf([
+      [-50, 0],
+      [50, 0],
+    ]);
+    const ringed: SidewalkPolygon = {
+      rings: [square(-20, -20, 20, 20).rings[0], square(-30, -6, 30, 6).rings[0]],
+    };
+    expect(countsOf([street], [ringed]).S4).toBe(0);
+    expect(countsOf([street], [square(-20, -20, 20, 20)]).S4).toBe(1);
   });
 });
 

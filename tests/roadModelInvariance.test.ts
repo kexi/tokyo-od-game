@@ -63,8 +63,10 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * soft corners), at 芝公園 one segment took OSM's 2 lanes; the applied crossings, signs and stop
  * lines moved along their segments; 1, 6 and 7 of 961 nearest-segment cells changed hands; no
  * route changed its steps or turns (6, 16 and 3 of 23 changed length, by at most 0.3 %); the same
- * 6 autopilot starts drive (4, 3 and 3 traces changed); and every surface mesh and fingerprint
- * moved with the curve. The darwin baseline (fingerprints.json, discrete.json) was retaken.
+ * 6 autopilot starts drive (4, 3 and 3 traces changed, also because the autopilot now slows for
+ * a street's curves by their radius, bendSpeedAhead, as drivePath no longer finds them as bends);
+ * and every surface mesh and fingerprint moved with the curve. The darwin baseline
+ * (fingerprints.json, discrete.json) was retaken.
  *
  * Inputs are the frozen regulation, turn-lane and street-lane tiles of
  * tests/fixtures/sign-placement (sources in its LICENSE.txt; read by tests/roadFixtures.ts): GSI tiles are served for real-time use, so the roads are the regulation
