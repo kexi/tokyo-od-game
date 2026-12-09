@@ -574,6 +574,10 @@ measure-building-worker:
 measure-terrain-mask:
     node scripts/qa/terrain-mask-parity.mjs
 
+# 地形の初期の灰色・写真の到着・解像度/スタイルの変更・水域・原点・タイル交換を、旧処理（写真が来たら needsUpdate）と両backend・昼夜で全画素比較し、写真の到着以後の地形のシェーダー生成が 0 回であることを確かめる（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号を替える。QA_LIVE=1 で夜雨のゲームの新地域・連続ワープの地形の生成とフレームを数える）
+measure-terrain-imagery:
+    pnpm exec tsx scripts/qa/perf-terrain-imagery.mjs
+
 # 車内の行列更新を旧処理と交互比較し、昼晴れ・夜雨の画素と行列の一致を確認する
 measure-scene-matrices:
     node scripts/qa/perf-scene-matrices.mjs

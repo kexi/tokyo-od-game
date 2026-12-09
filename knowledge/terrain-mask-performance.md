@@ -24,7 +24,7 @@ sources:
 
 `src/world/terrain.ts` は、写真が載ったチャンクの `maskNode` に、そのチャンクの水域マスク（`chunk.water`、チャンクごとの TextureNode）を読む式を入れていた。three はノードの組み立てでプログラムのキーを作るので、式が同じでも TextureNode が違えばキーが違い、チャンクの数だけシェーダーを同期で作っていた。
 
-`src/world/terrainMaterial.ts` の `bindTerrainMask` は、全チャンクで同じ式（`materialReference("terrainWaterMap", "texture")` を `context` の `getUV` で南北を返して読む）を `maskNode` に入れ、チャンクのテクスチャを材質のプロパティ `terrainWaterMap` に置く。マスクを差し替えたとき（`applyWater`）も、写真が載った後なら（`hasMaskShader`）置き直す。[^tests]
+`src/world/terrainMaterial.ts` の `bindTerrainMask` は、全チャンクで同じ式（`materialReference("terrainWaterMap", "texture")` を `context` の `getUV` で南北を返して読む）を `maskNode` に入れ、チャンクのテクスチャを材質のプロパティ `terrainWaterMap` に置く。マスクを差し替えたとき（`applyWater`）も、写真が載った後なら（当時は `hasMaskShader`。今は `chunk.imageryZoom > 0` で、[地形の写真が届いてもシェーダーを作り直さない](terrain-imagery-performance.md) を参照）置き直す。[^tests]
 
 採らなかった方法: チャンクごとの TextureNode のまま `value` だけ替える形。最初の組み立てでキーが分かれるので、チャンクの数だけ作る。CPU 側のマスク（`waterMask`、掘割・トンネルの穴やコライダーが読む）はこの変更と無関係で、変えていない。
 
