@@ -679,7 +679,16 @@ type Kit = {
  * A group of spans drawn as one mesh. Its centre moves with the frame (reanchor), so which spans it
  * holds never changes after a rebuild. `withDrops`: the mesh holds the 引込線 (built near enough).
  */
-type Tile = { spans: number[]; mesh: Mesh | null; dirty: boolean; x: number; z: number; withDrops: boolean };
+type Tile = {
+  spans: number[];
+  mesh: Mesh | null;
+  dirty: boolean;
+  /** Built since it was last dropped (a tile with no span to hang has no mesh, and is still built). */
+  built: boolean;
+  x: number;
+  z: number;
+  withDrops: boolean;
+};
 
 /** Wire tiles (m). */
 const TILE = 150;
@@ -853,7 +862,14 @@ export class UtilityPoles {
     this.isPrewarming = on;
     this.lodDirty = true;
     this.lastLod = -Infinity;
-    if (on) this.refreshInstances(this.lodAt);
+    if (!on) return;
+    // precompile runs before the road network's poles are placed: the parts' meshes are made now
+    // (a pool of one), and the plan's own makeMeshes grows them later.
+    const hasMeshes = this.nearMeshes.length > 0;
+    if (!hasMeshes) this.makeMeshes();
+    this.refreshInstances(this.lodAt);
+    for (const { mesh } of this.nearMeshes) mesh.visible = this.isShown && mesh.count > 0;
+    for (const mesh of this.farMeshes) mesh.visible = this.isShown && mesh.count > 0;
   }
 
   /**
@@ -932,6 +948,7 @@ export class UtilityPoles {
           spans: [],
           mesh: null,
           dirty: true,
+          built: false,
           x: (cx + 0.5) * TILE,
           z: (cz + 0.5) * TILE,
           withDrops: false,
@@ -948,6 +965,7 @@ export class UtilityPoles {
   }
 
   private dropTileMesh(tile: Tile): void {
+    tile.built = false;
     if (!tile.mesh) return;
     tile.mesh.geometry.dispose();
     retireObject(tile.mesh);
@@ -1078,7 +1096,9 @@ export class UtilityPoles {
       const d = Math.max(0, Math.hypot(tile.x - eye.x, tile.z - eye.z) - TILE * 0.71);
       const isInReach = d < lod.wires;
       const wantsDrops = d < lod.drops && !tile.withDrops;
-      const needsBuild = isInReach && (tile.dirty || !tile.mesh || wantsDrops) && budget > 0;
+      // Why `built` and not a mesh: a tile whose poles are all hidden or not grounded yet has none,
+      // and was built again every frame, taking the budget from the tiles after it.
+      const needsBuild = isInReach && (tile.dirty || !tile.built || wantsDrops) && budget > 0;
       if (needsBuild) {
         budget--;
         this.buildTile(tile, d < lod.drops);
@@ -1097,6 +1117,8 @@ export class UtilityPoles {
   private buildTile(tile: Tile, withDrops: boolean): void {
     tile.dirty = false;
     tile.withDrops = withDrops;
+    this.dropTileMesh(tile);
+    tile.built = true;
     const plan = this.plan;
     if (!plan || this.hasFailed) return;
     const w = new WireBuilder();
@@ -1141,7 +1163,6 @@ export class UtilityPoles {
       }
     }
     if (withDrops && this.quality === "full") this.addDrops(tile, w);
-    this.dropTileMesh(tile);
     if (w.vertexCount === 0) return;
     const mesh = new Mesh(w.geometry(), this.material);
     mesh.castShadow = false;
