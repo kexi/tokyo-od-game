@@ -594,6 +594,10 @@ measure-terrain-worker:
 measure-water-masks:
     pnpm exec tsx scripts/qa/perf-water-masks.mjs
 
+# 実川岸2地域で水位・潮位・標高サンプルを旧処理（main の変更前）と同じページで照合し、川岸生成CPUを交互に計測する（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号、QA_REFERENCE で比較元のコミットを替える）
+measure-water-samples:
+    pnpm exec tsx scripts/qa/perf-water-samples.mjs
+
 # 実Workerと移植前の main の同期版（QA_REFERENCE で替える）の運転経路を全比較し、メインCPUと返答待ち時間を別々に測る（開発サーバーが必要。QA_URL で配る木、QA_REGIONS・QA_PARAMS で地域と高架を替える）
 measure-driver-worker:
     QA_WORKER=1 pnpm exec tsx scripts/qa/perf-driver-worker.mjs
