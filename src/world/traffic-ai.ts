@@ -2203,6 +2203,12 @@ export class TrafficAI {
    * Why (PR B3, the round-5 review): a rider out of a 4.3 m street at 高円寺南 seg 2037 rode into the
    * 25 m road's lane as a saloon came along it at 27–38 km/h, and the saloon went by it 0.3 m off;
    * with a kerbside path (CarPilot.turnLine) it still turned out 0.04 m from such a car in Node.
+   * Going straight on across a road neither clearly wider nor clearly narrower, it waits the same way
+   * for whoever comes along it from its left (第36条第1項第1号「車両である場合にあつては、その通行
+   * している道路と交差する道路を左方から進行してくる車両の進行妨害をしてはならない」). Why (#185): at
+   * 高円寺南 a saloon came from the left of a rider on a 4.3 m one-way street (seg 1639 into 1637 at
+   * 26 km/h), the rider took it in only once it was in front, and the two stood overlapped −0.59 m for
+   * 30 s; the look measures a car on another road only by its body across the rider's own line.
    * Why not the vehicles outside the AI (extraObstacles): no speed is known for them here.
    * Why not for the traffic's own cars: they keep no 第36条 yet, and that is not B3's to change.
    */
@@ -2228,20 +2234,27 @@ export class TrafficAI {
     const endNode = c.dir === 1 ? c.seg.to : c.seg.from;
     const { widerBy, paceMps, marginS, reachM } = ROADWAY_ENTRY_YIELD.value;
     const ownWidth = c.seg.line.width;
-    // The wider roads it would cross into, and the stop line: its front at the farthest of their
-    // carriageway edges from the node, along its own way.
+    // The roads it would cross into and yields to, and the stop line: its front at the farthest of
+    // their carriageway edges from the node, along its own way. Clearly wider ones (第36条第2項); going
+    // straight on, also those neither clearly wider nor clearly narrower, for whoever comes along them
+    // from its left (第36条第1項第1号, `fromLeft`).
     const crossing: Segment[] = [];
+    const fromLeft: Segment[] = [];
     let edgeM = 0;
     for (const id of graph.nodes.get(endNode) ?? []) {
       const x = graph.segments[id];
       const isOther = x !== undefined && x !== c.seg && x !== next.seg;
-      if (!isOther || x.line.width < ownWidth * widerBy - 1e-9) continue;
-      crossing.push(x);
+      if (!isOther) continue;
+      const isWider = x.line.width >= ownWidth * widerBy - 1e-9;
+      const isNarrower = ownWidth >= x.line.width * widerBy - 1e-9;
+      const isPeer = movement === "through" && !isWider && !isNarrower;
+      if (!isWider && !isPeer) continue;
+      (isWider ? crossing : fromLeft).push(x);
       const xDir = this.lanePoint(graph, x, x.to === endNode ? 1 : -1, x.length).dir;
       const sin = Math.abs(tIn.x * xDir.z - tIn.z * xDir.x);
       edgeM = Math.max(edgeM, carriagewayWidth(x) / 2 / Math.max(0.5, sin));
     }
-    if (crossing.length === 0) return Infinity;
+    if (crossing.length === 0 && fromLeft.length === 0) return Infinity;
     const toNode = c.seg.length - c.s;
     const toFront = toNode - edgeM;
     const isCommitted = toFront <= 0.5;
@@ -2255,8 +2268,12 @@ export class TrafficAI {
         : Math.abs(heading.x * tIn.x + heading.z * tIn.z) < 0.7;
     const isComing = (toNodeM: number, speed: number) =>
       speed > 1 && toNodeM < reachM && toNodeM / speed < clearS;
+    // Headed across from its left to its right (leftOf(tIn) is (tIn.z, −tIn.x)).
+    const isLeftToRight = (heading: Vector3) => heading.x * tIn.z - heading.z * tIn.x < -0.5;
     for (const o of this.cars) {
-      const isOnCrossing = o.alive && o !== c && o.kerbRider === null && crossing.includes(o.seg);
+      const isOnFromLeft = fromLeft.includes(o.seg);
+      const isOnCrossing =
+        o.alive && o !== c && o.kerbRider === null && (crossing.includes(o.seg) || isOnFromLeft);
       if (!isOnCrossing) continue;
       // Not one turning into the rider's own road (by the road it has chosen): it crosses no way of
       // the rider's, and the rider standing in the mouth for it was swept by its body (0.01 m into
@@ -2265,16 +2282,19 @@ export class TrafficAI {
       const isIntoRidersRoad = o.route[0]?.seg === c.seg;
       if (!isTowardNode || isIntoRidersRoad) continue;
       const oIn = this.lanePoint(graph, o.seg, o.dir, o.seg.length).dir;
-      if (isInWay(oIn) && isComing(o.seg.length - o.s, o.speed)) return toFront + STOP_LINE_GAP;
+      const isYieldedTo = !isOnFromLeft || isLeftToRight(oIn);
+      if (isYieldedTo && isInWay(oIn) && isComing(o.seg.length - o.s, o.speed))
+        return toFront + STOP_LINE_GAP;
     }
     // The player's car: on one of those roads (within its carriageway), heading for the node.
     const node = graph.sample(c.seg, c.dir === 1 ? c.seg.length : 0).pos;
     const toPlayer = Math.hypot(node.x - player.x, node.z - player.z);
     const isPlayerToward = (node.x - player.x) * pf.x + (node.z - player.z) * pf.z > 0;
     const isPlayerNear = toPlayer < reachM && isPlayerToward && isInWay(pf) && isComing(toPlayer, ps);
+    const isOnRoad = (x: Segment) =>
+      Math.abs(graph.nearestOn(x, player).lateral) < carriagewayWidth(x) / 2 + 1;
     const isPlayerOnCrossing =
-      isPlayerNear &&
-      crossing.some((x) => Math.abs(graph.nearestOn(x, player).lateral) < carriagewayWidth(x) / 2 + 1);
+      isPlayerNear && (crossing.some(isOnRoad) || (isLeftToRight(pf) && fromLeft.some(isOnRoad)));
     return isPlayerOnCrossing ? toFront + STOP_LINE_GAP : Infinity;
   }
 
