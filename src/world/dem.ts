@@ -46,6 +46,13 @@ export class DemStore {
   /** DEM5A's text edition (NaN where it has no value), for reading surveyed water surfaces. */
   private readonly surveyed = new Map<string, Promise<Float32Array | null>>();
   private readonly surveyedReady = new Map<string, Float32Array | null>();
+  /**
+   * The surveyed tile surveyedAt read last: a shore point's level reads ~113 samples, nearly all in
+   * one tile. Why not a key string and a Map lookup per sample: with isWater's they were a large
+   * share of the shore's CPU (knowledge/water-sample-performance.md). Forgotten whenever a tile
+   * arrives (loadSurveyed), so it never outlives what surveyedReady holds.
+   */
+  private surveyedTile: { x: number; y: number; data: Float32Array } | null = null;
   private readonly coarse = new Map<string, Promise<Float32Array | null>>();
 
   constructor(private readonly geoid: Geoid) {}
@@ -141,6 +148,7 @@ export class DemStore {
       .then(
         (tile) => {
           this.surveyedReady.set(key, tile);
+          this.surveyedTile = null;
           return tile;
         },
         (error: unknown) => {
@@ -164,8 +172,16 @@ export class DemStore {
   surveyedAt(gx: number, gy: number): number {
     const x = Math.floor(gx);
     const y = Math.floor(gy);
-    const tile = this.surveyedReady.get(`${Math.floor(x / SIZE)}/${Math.floor(y / SIZE)}`);
-    if (!tile) return Number.NaN;
+    const tx = Math.floor(x / SIZE);
+    const ty = Math.floor(y / SIZE);
+    const last = this.surveyedTile;
+    const isLastTile = last != null && last.x === tx && last.y === ty;
+    const tile = isLastTile ? last.data : this.surveyedReady.get(`${tx}/${ty}`);
+    // A tile not loaded (or 404) is not remembered: its arrival must be seen on the next read.
+    const isMissing = !tile;
+    if (isMissing) return Number.NaN;
+    const isNewTile = !isLastTile;
+    if (isNewTile) this.surveyedTile = { x: tx, y: ty, data: tile };
     return tile[(((y % SIZE) + SIZE) % SIZE) * SIZE + (((x % SIZE) + SIZE) % SIZE)];
   }
 
