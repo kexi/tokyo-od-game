@@ -69,30 +69,44 @@ export type PavementKind = "sidewalk" | "island";
 export type PavementPolygon = { kind: PavementKind; rings: number[][] };
 
 export class PavementTiles {
-  private readonly cache = new Map<string, Promise<PavementPolygon[]>>();
+  private readonly cache = new Map<string, Promise<TranTile | null>>();
 
   /** The 3×3 z16 tiles around a point, from each ward in `wards` that has LOD2 roads. */
   async around(lat: number, lon: number, wards: string[]): Promise<PavementPolygon[]> {
+    return (await this.tilesAround(lat, lon, wards)).flatMap((t) => t?.paving ?? []);
+  }
+
+  /**
+   * The road areas (車道部・車道交差部・島) of the same tiles, for the street network's build; null
+   * when a tile failed to come, so a build never takes "failed" for "PLATEAU has no road here".
+   */
+  async roadAreasAround(lat: number, lon: number, wards: string[]): Promise<RoadAreaPolygon[] | null> {
+    const tiles = await this.tilesAround(lat, lon, wards);
+    const hasFailed = tiles.some((t) => t === null);
+    return hasFailed ? null : tiles.flatMap((t) => t?.roads ?? []);
+  }
+
+  private tilesAround(lat: number, lon: number, wards: string[]): Promise<Array<TranTile | null>> {
     const cx = Math.floor(lonToTileX(lon, ZOOM));
     const cy = Math.floor(latToTileY(lat, ZOOM));
-    const jobs: Promise<PavementPolygon[]>[] = [];
+    const jobs: Promise<TranTile | null>[] = [];
     for (const ward of wards) {
       const base = WARD_TILES[ward];
       if (!base) continue;
       for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) jobs.push(this.tile(base, cx + dx, cy + dy));
     }
-    return (await Promise.all(jobs)).flat();
+    return Promise.all(jobs);
   }
 
-  private tile(base: string, x: number, y: number): Promise<PavementPolygon[]> {
+  private tile(base: string, x: number, y: number): Promise<TranTile | null> {
     const key = `${base}/${x}/${y}`;
     let p = this.cache.get(key);
     if (!p) {
       p = fetchTile(base, x, y).catch((error: unknown) => {
         warn("pavement_tile_failed", { key, error: String(error) });
         this.cache.delete(key);
-        return [];
+        return null;
       });
       this.cache.set(key, p);
     }
@@ -100,30 +114,51 @@ export class PavementTiles {
   }
 }
 
-async function fetchTile(base: string, x: number, y: number): Promise<PavementPolygon[]> {
+async function fetchTile(base: string, x: number, y: number): Promise<TranTile> {
   const res = await fetch(`${ASSETS}/${base}/${ZOOM}/${x}/${y}.mvt`);
   // Tiles outside a ward's data are missing (403 from the bucket, or 404).
-  if (res.status === 403 || res.status === 404) return [];
+  if (res.status === 403 || res.status === 404) return { paving: [], roads: [] };
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const tile = new VectorTile(new Pbf(new Uint8Array(await res.arrayBuffer())));
-  const out: PavementPolygon[] = [];
-  for (const [layerName, wanted, kind] of [
-    ["TrafficArea", "歩道部", "sidewalk"],
-    ["AuxiliaryTrafficArea", "島", "island"],
-  ] as const) {
+  return decodeTranTile(new VectorTile(new Pbf(new Uint8Array(await res.arrayBuffer()))), x, y);
+}
+
+/** PLATEAU's road surfaces other than the paving: the carriageway, the junction boxes, the 島. */
+export type RoadAreaKind = "carriageway" | "junction" | "island";
+/** One road surface polygon in lon/lat: outer ring first, then holes; each ring [lon, lat, …]. */
+export type RoadAreaPolygon = { kind: RoadAreaKind; rings: number[][] };
+/** One tran tile, decoded once: what is paved (pavements) and what the streets are laid on. */
+export type TranTile = { paving: PavementPolygon[]; roads: RoadAreaPolygon[] };
+
+/**
+ * Every polygon of a decoded PLATEAU tran MVT tile (z16 x, y) the game reads, each clipped to the
+ * tile: 歩道部 and 島 as paving (drawn with kerbs here), and 車道部, 車道交差部 and 島 as road areas
+ * (the asphalt and the lanes fitted to it: plateauRoads.ts). One decoder for the game and the Node
+ * tools (the shape check, the fixture).
+ */
+export function decodeTranTile(tile: VectorTile, x: number, y: number, zoom = ZOOM): TranTile {
+  const out: TranTile = { paving: [], roads: [] };
+  const wanted: Record<string, Record<string, { paving?: PavementKind; road?: RoadAreaKind }>> = {
+    TrafficArea: {
+      歩道部: { paving: "sidewalk" },
+      車道部: { road: "carriageway" },
+      車道交差部: { road: "junction" },
+    },
+    AuxiliaryTrafficArea: { 島: { paving: "island", road: "island" } },
+  };
+  for (const [layerName, byFunction] of Object.entries(wanted)) {
     const layer = tile.layers[layerName];
     if (!layer) continue;
     const extent = layer.extent;
     for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i);
-      if (f.type !== 3 || f.properties.tran_function !== wanted) continue;
+      const as = byFunction[String(f.properties.tran_function)];
+      if (f.type !== 3 || !as) continue;
       for (const rings of polygonsOf(f.loadGeometry(), extent)) {
-        out.push({
-          kind,
-          rings: rings.map((ring) =>
-            ring.flatMap((pt) => [tileXToLon(x + pt.x / extent, ZOOM), tileYToLat(y + pt.y / extent, ZOOM)]),
-          ),
-        });
+        const lonLat = rings.map((ring) =>
+          ring.flatMap((pt) => [tileXToLon(x + pt.x / extent, zoom), tileYToLat(y + pt.y / extent, zoom)]),
+        );
+        if (as.paving) out.paving.push({ kind: as.paving, rings: lonLat });
+        if (as.road) out.roads.push({ kind: as.road, rings: lonLat });
       }
     }
   }
@@ -478,7 +513,8 @@ export class Pavements {
 const CELL = 32;
 const cellKey = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 
-function toLocalRing(ring: number[], frame: LocalFrame): Vector2[] {
+/** A lon / lat ring in the frame, as (x, z) in a Vector2. */
+export function toLocalRing(ring: number[], frame: LocalFrame): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i + 1 < ring.length; i += 2) {
     const v = frame.toLocal(ring[i + 1], ring[i], frame.origin.h);
@@ -526,7 +562,7 @@ export function liftedHeights(
 }
 
 /** Extra vertices along long edges so the paving follows the ground. */
-function densify(ring: Vector2[]): Vector2[] {
+export function densify(ring: Vector2[]): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];

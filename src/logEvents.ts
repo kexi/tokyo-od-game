@@ -391,6 +391,9 @@ export const LOG_EVENTS = {
   pavements_built: info({
     wards: z.array(z.string()),
     polygons: count,
+    /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
+    roadAreas: count,
+    roadAreaTriangles: count,
     order: z.enum(["afterDecks", "beforeDecks", "onDecks"]),
     deckSpans: count,
     sinceArrivalMs: z.number(),
@@ -1826,7 +1829,7 @@ export const LOG_EVENTS = {
    */
   road_shape_rule: info({
     label: z.string(),
-    rule: z.enum(["S1", "S2", "S3", "S4"]),
+    rule: z.enum(["S1", "S2", "S3", "S4", "S5"]),
     title: z.string(),
     count,
     limit: z.number(),
@@ -1843,6 +1846,7 @@ export const LOG_EVENTS = {
     gsiTiles: count,
     plateauWards: ids,
     sidewalkPolygons: count,
+    roadAreaPolygons: count,
     segments: count,
     regulations: z.boolean(),
     counts,

@@ -17,7 +17,8 @@ import { LocalFrame } from "../src/geo/frame.ts";
 import { tileXToLon, tileYToLat } from "../src/geo/tiles.ts";
 import type { RegulationData } from "../src/world/regulations.ts";
 import type { RoadLine } from "../src/world/roads.ts";
-import { sidewalksOfTile } from "../src/world/shapeRules/plateau.ts";
+import { shapeInputOfTile } from "../src/world/shapeRules/plateau.ts";
+import type { RoadAreaPolygon } from "../src/world/pavements.ts";
 import { checkShape, SHAPE_RULES, type SidewalkPolygon } from "../src/world/shapeRules/rules.ts";
 import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
@@ -74,19 +75,22 @@ for (const t of gsiTiles) {
 }
 
 const sidewalks: SidewalkPolygon[] = [];
+const roadAreas: RoadAreaPolygon[] = [];
 const wards: string[] = [];
 for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-")).toSorted()) {
   wards.push(dir);
   for (const t of await tilesIn(join(tilesDir, dir))) {
     const bytes = await readFile(t.file);
     if (bytes.length === 0) continue;
-    sidewalks.push(...sidewalksOfTile(new VectorTile(new Pbf(new Uint8Array(bytes))), t.x, t.y));
+    const decoded = shapeInputOfTile(new VectorTile(new Pbf(new Uint8Array(bytes))), t.x, t.y);
+    sidewalks.push(...decoded.sidewalks);
+    roadAreas.push(...decoded.roadAreas);
   }
 }
 
 const started = performance.now();
 const { graph } = gameStreetGraph(lines, { lines: [], ends: [] }, frame, regs);
-const { counts, violations } = checkShape({ graph, frame, sidewalks });
+const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas });
 const checkMs = Math.round(performance.now() - started);
 
 for (const rule of SHAPE_RULES)
@@ -125,6 +129,7 @@ log("road_shape_checked", {
   gsiTiles: gsiTiles.length,
   plateauWards: wards,
   sidewalkPolygons: sidewalks.length,
+  roadAreaPolygons: roadAreas.length,
   segments: graph.segments.length,
   regulations: regs !== null,
   counts,

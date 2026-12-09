@@ -108,7 +108,13 @@ import { loadSignalModels } from "./world/signalModels";
 import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
-import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
+import {
+  KERB,
+  type PavementPolygon,
+  Pavements,
+  PavementTiles,
+  type RoadAreaPolygon,
+} from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
 import { PositionLink } from "./game/positionLink";
@@ -152,7 +158,7 @@ import { leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from 
 import { laneChangeSide, laneCountedIn } from "./world/laneLinks";
 import { RoadNetworkBuilder } from "./world/roadNetworkBuilder";
 import type { RoadNetwork } from "./world/roadNetworkData";
-import { RoadSurface } from "./world/roadSurface";
+import { RoadAreaSurface, RoadSurface } from "./world/roadSurface";
 import { RoadTiles } from "./world/roadTiles";
 import { TrafficControl, type Approach, type LightState } from "./world/trafficControl";
 import { letsDriverGo } from "./signals/plan";
@@ -848,16 +854,18 @@ async function main(): Promise<void> {
   let pendingParking: Violation | null = null;
   const law = new TrafficLaw();
   // Match the rendered triangles without a physics query for every road/paint vertex.
-  const roadSurface = new RoadSurface(
-    scene,
-    (x, z) => water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z),
-  );
+  const streetSurfaceAt = (x: number, z: number) =>
+    water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z);
+  const roadSurface = new RoadSurface(scene, streetSurfaceAt);
   // Streets are not drawn over the ground taken away for the expressway's cuts (P9).
   roadSurface.cutAt = (x, z) => {
     if (groundCuts.isEmpty()) return false;
     const g = frame.toGeodetic(new Vector3(x, 0, z));
     return groundCuts.containsLonLat(g.lon, g.lat);
   };
+  // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
+  const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
+  roadAreaSurface.cutAt = roadSurface.cutAt;
   let roadLines: RoadLine[] = [];
   let roadRegs: RegulationData | null = null;
   /** The expressway chunks of the same area as graph lines (?expressway only), frame-free. */
@@ -898,7 +906,14 @@ async function main(): Promise<void> {
   /** How far from the streets' load centre a new hole is taken to lie in the area laid (3 × 3 z16 tiles). */
   const RELAY_REACH_M = 1500;
   /** A load's PLATEAU paving: its polygons, the wards they came from, and when they arrived. */
-  type PavingLoad = { load: number; polys: PavementPolygon[]; wards: string[]; arrivedAt: number };
+  type PavingLoad = {
+    load: number;
+    polys: PavementPolygon[];
+    /** PLATEAU's carriageway, junction boxes and 島 of the same tiles (none where a tile failed). */
+    roads: RoadAreaPolygon[];
+    wards: string[];
+    arrivedAt: number;
+  };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
   // The paving goes up after its load's bridge decks (src/world/pavingOrder.ts).
@@ -913,11 +928,14 @@ async function main(): Promise<void> {
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
     await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
     pedestrians.pavementsChanged();
+    await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
     // Never back to an older load: a cut-out's relay lays the last paving again.
     pavingLaid = Math.max(pavingLaid, paving.load);
     log("pavements_built", {
       wards: paving.wards,
       polygons: paving.polys.length,
+      roadAreas: paving.roads.length,
+      roadAreaTriangles: roadAreaSurface.triangles,
       order,
       deckSpans: water.deckSpans,
       sinceArrivalMs: started - paving.arrivedAt,
@@ -990,8 +1008,10 @@ async function main(): Promise<void> {
       .run(async () => {
         const paving = lastPaving;
         if (paving) {
-          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, new FrameWork());
+          const work = new FrameWork();
+          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
           pedestrians.pavementsChanged();
+          await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
         const graph = roadGraph;
         if (graph) {
@@ -1239,15 +1259,14 @@ async function main(): Promise<void> {
     const wards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
     pavingWanted = load;
     pavingWantedAt = performance.now();
-    void pavementTiles
-      .around(lat, lon, wards)
-      .then((polys) =>
+    void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
+      .then(([polys, roads]) =>
         roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
           const isCarWaiting = needsStreetSpawn || warping !== null;
-          const paving = { load, polys, wards, arrivedAt: performance.now() };
+          const paving = { load, polys, roads: roads ?? [], wards, arrivedAt: performance.now() };
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);
@@ -1627,6 +1646,7 @@ async function main(): Promise<void> {
           anchorStage("water", () => water.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
+          roadAreaSurface.reanchor(m);
           signs.reanchor(m, q);
           deckPlates?.reanchor(m, q);
           expresswaySigns?.reanchor();

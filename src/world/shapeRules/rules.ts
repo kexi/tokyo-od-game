@@ -2,6 +2,9 @@ import { Vector3 } from "three";
 import type { LocalFrame } from "../../geo/frame";
 import { turnDeg } from "../centreline";
 import { carriagewayWidth } from "../laneChange";
+import type { RoadAreaPolygon } from "../pavements";
+import { fitSegment, isOnPlateauRoad, roadAreaIndex } from "../plateauRoads";
+import { PolygonIndex } from "../polygonIndex";
 import { lateralAt, ribbonRows, stepAlong } from "../ribbon";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
@@ -17,7 +20,7 @@ import { SHAPE_LIMITS } from "./limits";
  * one violation per place, with where it is (lat / lon) and how far over the limit it goes.
  */
 
-export type ShapeRuleId = "S1" | "S2" | "S3" | "S4";
+export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5";
 
 export type ShapeViolation = {
   rule: ShapeRuleId;
@@ -37,6 +40,8 @@ export type ShapeInput = {
   frame: LocalFrame;
   /** PLATEAU 歩道部 round the graph; empty where PLATEAU has no LOD2 roads (S4 then finds nothing). */
   sidewalks: readonly SidewalkPolygon[];
+  /** PLATEAU 車道部・車道交差部・島 round the graph; empty where there are none (S5 then finds nothing). */
+  roadAreas?: readonly RoadAreaPolygon[];
 };
 
 export type ShapeRule = {
@@ -77,6 +82,13 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
     limit: SHAPE_LIMITS.sidewalkOnLanesM2,
     measure: sidewalkOnLanes,
   },
+  {
+    id: "S5",
+    title: "車線が PLATEAU の車道の外に出ない",
+    unit: "m2",
+    limit: SHAPE_LIMITS.lanesOffCarriagewayM2,
+    measure: lanesOffCarriageway,
+  },
 ];
 
 /** Every rule's violations, and their count per rule. */
@@ -84,7 +96,7 @@ export function checkShape(input: ShapeInput): {
   counts: Record<ShapeRuleId, number>;
   violations: ShapeViolation[];
 } {
-  const counts = { S1: 0, S2: 0, S3: 0, S4: 0 } satisfies Record<ShapeRuleId, number>;
+  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0 } satisfies Record<ShapeRuleId, number>;
   const violations: ShapeViolation[] = [];
   for (const rule of SHAPE_RULES) {
     const found = rule.measure(input);
@@ -236,73 +248,6 @@ function widthSteps({ graph, frame }: ShapeInput): ShapeViolation[] {
 /** Sample spacing of S4 along the street and across its lanes (m). */
 const S4_ALONG = 1;
 const S4_ACROSS = 0.5;
-/** Cell size of the sidewalk index (m). */
-const CELL = 32;
-
-type LocalPolygon = {
-  rings: Array<Array<{ x: number; z: number }>>;
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-};
-
-function insideRing(x: number, z: number, ring: ReadonlyArray<{ x: number; z: number }>): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i];
-    const b = ring[j];
-    const crosses = a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x;
-    if (crosses) inside = !inside;
-  }
-  return inside;
-}
-
-/** Whether (x, z) is on a sidewalk: inside a polygon's outer ring and none of its holes. */
-function sidewalkIndex(sidewalks: readonly SidewalkPolygon[], frame: LocalFrame) {
-  const polys: LocalPolygon[] = [];
-  const cells = new Map<string, number[]>();
-  const v = new Vector3();
-  for (const poly of sidewalks) {
-    const rings = poly.rings.map((ring) => {
-      const pts: Array<{ x: number; z: number }> = [];
-      for (let i = 0; i + 1 < ring.length; i += 2) {
-        frame.toLocal(ring[i + 1], ring[i], frame.origin.h, v);
-        pts.push({ x: v.x, z: v.z });
-      }
-      return pts;
-    });
-    if (rings.length === 0 || rings[0].length < 3) continue;
-    const xs = rings[0].map((p) => p.x);
-    const zs = rings[0].map((p) => p.z);
-    const p: LocalPolygon = {
-      rings,
-      minX: Math.min(...xs),
-      maxX: Math.max(...xs),
-      minZ: Math.min(...zs),
-      maxZ: Math.max(...zs),
-    };
-    const k = polys.push(p) - 1;
-    for (let cx = Math.floor(p.minX / CELL); cx <= Math.floor(p.maxX / CELL); cx++)
-      for (let cz = Math.floor(p.minZ / CELL); cz <= Math.floor(p.maxZ / CELL); cz++) {
-        const key = `${cx},${cz}`;
-        const list = cells.get(key) ?? [];
-        list.push(k);
-        cells.set(key, list);
-      }
-  }
-  return (x: number, z: number): boolean => {
-    for (const k of cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? []) {
-      const p = polys[k];
-      const isOutside = x < p.minX || x > p.maxX || z < p.minZ || z > p.maxZ;
-      if (isOutside || !insideRing(x, z, p.rings[0])) continue;
-      const isInHole = p.rings.slice(1).some((hole) => insideRing(x, z, hole));
-      if (!isInHole) return true;
-    }
-    return false;
-  };
-}
-
 /**
  * S4: PLATEAU 歩道部 over a street's lanes (the carriageway the lanes are split from,
  * carriagewayWidth, centred on the centreline), more than sidewalkOnLanesM2 on one segment. The
@@ -311,7 +256,11 @@ function sidewalkIndex(sidewalks: readonly SidewalkPolygon[], frame: LocalFrame)
  */
 function sidewalkOnLanes({ graph, frame, sidewalks }: ShapeInput): ShapeViolation[] {
   if (sidewalks.length === 0) return [];
-  const onSidewalk = sidewalkIndex(sidewalks, frame);
+  const index = new PolygonIndex(
+    sidewalks.map((p) => ({ kind: "sidewalk" as const, rings: p.rings })),
+    frame,
+  );
+  const onSidewalk = (x: number, z: number) => index.has(x, z);
   const out: ShapeViolation[] = [];
   const left = new Vector3();
   const p = new Vector3();
@@ -338,6 +287,51 @@ function sidewalkOnLanes({ graph, frame, sidewalks }: ShapeInput): ShapeViolatio
     if (round2(area) <= SHAPE_LIMITS.sidewalkOnLanesM2) continue;
     centre.divideScalar(area / cell);
     out.push(violationAt("S4", seg, frame, centre, area));
+  }
+  return out;
+}
+
+/**
+ * The share of a segment's fit samples that must find PLATEAU's carriageway for S5 to judge it: a
+ * street PLATEAU mostly covers, so the lanes off it are the lanes' fault, not PLATEAU's gap.
+ */
+const S5_COVERED = 0.6;
+
+/**
+ * S5: where PLATEAU's carriageway covers a street (fitSegment finds it at S5_COVERED of the samples),
+ * the lanes (carriagewayWidth, centred on the centreline) off PLATEAU's road (車道部, 車道交差部 or
+ * 島) by more than lanesOffCarriagewayM2 on the segment: over a sidewalk, a building, a gap. Sampled
+ * as S4 is; the value is the area (m²), at the middle of the samples off the road.
+ */
+function lanesOffCarriageway({ graph, frame, roadAreas = [] }: ShapeInput): ShapeViolation[] {
+  if (roadAreas.length === 0) return [];
+  const index = roadAreaIndex(roadAreas, frame);
+  const out: ShapeViolation[] = [];
+  const left = new Vector3();
+  const p = new Vector3();
+  for (const seg of graph.segments) {
+    const fit = fitSegment(graph, seg, index);
+    const isCovered = fit !== null && fit.samples > 0 && fit.covered / fit.samples >= S5_COVERED;
+    if (!isCovered) continue;
+    const half = carriagewayWidth(seg) / 2;
+    const across = Math.max(1, Math.round((2 * half) / S4_ACROSS));
+    const along = Math.max(1, Math.round(seg.length / S4_ALONG));
+    const cell = (seg.length / along) * ((2 * half) / across);
+    let area = 0;
+    const centre = new Vector3();
+    for (let i = 0; i < along; i++) {
+      const { pos, dir } = graph.sample(seg, ((i + 0.5) * seg.length) / along);
+      for (let k = 0; k < across; k++) {
+        const off = -half + ((k + 0.5) * 2 * half) / across;
+        p.copy(pos).add(leftOf(dir, off, left));
+        if (isOnPlateauRoad(index, p.x, p.z)) continue;
+        area += cell;
+        centre.add(p);
+      }
+    }
+    if (round2(area) <= SHAPE_LIMITS.lanesOffCarriagewayM2) continue;
+    centre.divideScalar(area / cell);
+    out.push(violationAt("S5", seg, frame, centre, area));
   }
   return out;
 }

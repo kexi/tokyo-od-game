@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { gameStreetGraph } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { smoothCentreline, turnDeg } from "../src/world/centreline";
+import type { RoadAreaPolygon } from "../src/world/pavements";
+import { carriagewayWidth } from "../src/world/laneChange";
 import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
 import { leftOf, type RoadLine } from "../src/world/roads";
 import {
@@ -32,6 +34,8 @@ const noXw = { lines: [], ends: [] };
  *   own lines (丸の内〜銀座, 25 tiles) the same rule went 808 → 3.
  * - S3 0: none of the fixture's lines goes on as another of a much different width.
  * - S4 53: the lanes are not fitted to PLATEAU's carriageway yet (that is the next change).
+ * - S5 53: the same, seen from PLATEAU's road (tests/fixtures/road-shape/roads.json): the lanes of
+ *   streets PLATEAU covers reach off its carriageway.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -49,7 +53,11 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     // The place is really there: a budget passes trivially on an empty graph or no sidewalks.
     expect(graph.segments.length).toBeGreaterThan(300);
     expect(sidewalks.length).toBeGreaterThan(500);
-    const { counts } = checkShape({ graph, frame, sidewalks });
+    const { roads } = JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as {
+      roads: RoadAreaPolygon[];
+    };
+    expect(roads.length).toBeGreaterThan(300);
+    const { counts } = checkShape({ graph, frame, sidewalks, roadAreas: roads });
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
@@ -78,6 +86,17 @@ const countsOf = (lines: RoadLine[], sidewalks: SidewalkPolygon[] = []) =>
 const curve: Array<[number, number]> = Array.from({ length: 8 }, (_, i) => {
   const a = (i * 20 * Math.PI) / 180;
   return [40 * Math.sin(a), 40 - 40 * Math.cos(a)];
+});
+
+const roadArea = (
+  kind: RoadAreaPolygon["kind"],
+  e0: number,
+  n0: number,
+  e1: number,
+  n1: number,
+): RoadAreaPolygon => ({
+  kind,
+  rings: square(e0, n0, e1, n1).rings,
 });
 
 describe("each rule finds what it is for", () => {
@@ -163,6 +182,23 @@ describe("each rule finds what it is for", () => {
     ]);
     expect(countsOf([street], [square(-5, -1, 5, 1)]).S4).toBe(1);
     expect(countsOf([street], [square(-5, 6, 5, 8)]).S4).toBe(0);
+  });
+
+  it("S5: lanes reaching off the PLATEAU carriageway that covers the street count; lanes on it do not", () => {
+    const street = lineOf([
+      [-50, 0],
+      [50, 0],
+    ]);
+    const graph = gameStreetGraph([street], noXw, frame, null).graph;
+    const countsWith = (areas: RoadAreaPolygon[]) =>
+      checkShape({ graph, frame, sidewalks: [], roadAreas: areas }).counts;
+    // The lanes are carriagewayWidth wide, centred on the centreline.
+    const half = carriagewayWidth(graph.segments[0]) / 2;
+    expect(countsWith([roadArea("carriageway", -60, -half - 0.5, 60, half + 0.5)]).S5).toBe(0);
+    // PLATEAU's carriageway 2 m north of the centreline: its south lane is off it.
+    expect(countsWith([roadArea("carriageway", -60, -half + 2, 60, half + 2)]).S5).toBe(1);
+    // No PLATEAU here: nothing to judge.
+    expect(countsWith([]).S5).toBe(0);
   });
 
   it("S4: a sidewalk with a hole over the lanes (a square round an island of road) does not count the hole", () => {
