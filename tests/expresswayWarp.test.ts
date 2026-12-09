@@ -310,6 +310,18 @@ describe("entranceLanding: an entrance's car on the street before the ramp, faci
     expect(Math.abs(pos.z - at(0, -before).z)).toBeLessThan(1);
   });
 
+  it("asks for the right lane where the way onto the connector is a right turn, the left otherwise", () => {
+    // Only a street from the west: arriving eastbound, the connector goes north (a left turn).
+    const fromWest = land([street([-100, 0], [0, 0], 0, ["", J]), connector, deck])!;
+    expect(fromWest.kind).toBe("approach");
+    expect(fromWest.lane).toBe("left");
+    // Only a street from the east: arriving westbound, north is a right turn.
+    const fromEast = land([street([100, 0], [0, 0], 0, ["", J]), connector, deck])!;
+    expect(fromEast.lane).toBe("right");
+    // From the south, straight on: the left lane.
+    expect(land([street([0, -100], [0, 0], 0, ["", J]), connector, deck])!.lane).toBe("left");
+  });
+
   it("never takes a street the wrong way down its one-way, and counts a street drawn away from J the other way", () => {
     // South street one-way away from J (traffic J → south); the west street drawn J → west, one-way
     // against its points (traffic west → J): that is the way in.
@@ -343,11 +355,37 @@ describe("entranceLanding: an entrance's car on the street before the ramp, faci
     expect(poseOf(long, b).pos.distanceTo(at(0, 0))).toBeCloseTo(MIN_APPROACH_M, 0);
   });
 
-  it("cuts the approach at a short street's far end", () => {
-    const lines = [street([0, -25], [0, 0], 0, ["", J]), connector, deck];
+  it("goes back past a crossing to the street straight on behind a short piece, not round a corner", () => {
+    // J's piece is 10 m (a wide street cut at a crossing at (0, -10)); behind it the street goes on
+    // south, and a side street comes in from the west at the crossing.
+    const lines = [
+      street([0, -10], [0, 0], 0, ["x", J]),
+      street([0, -100], [0, -10], 0, ["", "x"]),
+      street([-100, -10], [0, -10], 0, ["", "x"]),
+      connector,
+      deck,
+    ];
     const graph = new RoadGraph(lines, frame, () => {});
     const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
     expect(l.kind).toBe("approach");
+    const { pos, dir } = poseOf(graph, l);
+    const before = APPROACH_REACH_M - 20;
+    expect(Math.abs(pos.x - at(0, -before).x)).toBeLessThan(1);
+    expect(Math.abs(pos.z - at(0, -before).z)).toBeLessThan(1);
+    expect(dir.dot(at(0, 0).sub(pos).normalize())).toBeGreaterThan(0.999);
+  });
+
+  it("with only a corner behind a short piece, stays on that piece off its far end", () => {
+    const lines = [
+      street([0, -25], [0, 0], 0, ["x", J]),
+      street([-100, -25], [0, -25], 0, ["", "x"]),
+      connector,
+      deck,
+    ];
+    const graph = new RoadGraph(lines, frame, () => {});
+    const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
+    expect(l.kind).toBe("approach");
+    expect(l.seg.length).toBeCloseTo(25, 0);
     expect(l.s).toBeCloseTo(2, 1);
   });
 

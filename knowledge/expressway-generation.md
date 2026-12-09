@@ -5279,13 +5279,37 @@ PR #145 の差分を main 0ae2f3e9 の上に載せ直した。衝突は 3 か所
 
 ユーザーの決定（2026-12-09、決定カード「移動で入口の手前に出る」）で、移動の一覧から入口（汐留入口・芝公園入口）を選ぶと、本線ではなくランプの手前の一般道に車を置き、そこからランプを登って本線に合流できるようにした。ツールバーの「都市高速へ」（最寄りの地点へ 1 タップ）・出口・路線は今までどおり床版に置く。
 
-- **地点**: 入口の `XwWarpSpot` に `approach`（タイルの `entrances` の run・地表端の lon/lat・heading）を持たせる。名前で引く（汐留入口は 45068172 のチャンク名にもあり、地点を作った run が地表の run とは限らないため）。`approach.run` の start はどれも `ground`（テストで固定）。本線の `xid`・lat/lon・`runS` は変えず、最後の後退先に残す。移動はこの地表端へ飛ぶ（町・街路・縁石の読み込みは原点から 300 m で、本線の点は数百 m 先になりうる）。
-- **置き場所**（`expresswayWarp.ts entranceLanding`、純関数）: ページのグラフは文字列の節点 ID（`xw:<run>:start`）を持たないので、run の床版の区間の端のうち地表端から 5 m 以内の節点から歩く。接続線（`xid` なし・OSM・高速の分類・`structure: ground`）は向きと逆に街路側へ、run 自身の床版は足の 60 m まで上へ（街路が足の中で交わる規則 (c)）、近い順に最初に街路が来る節点を J とする。J に入ってくる街路（一方通行に合う向き、`isGroundRoad` と幅 4 m 以上）のうち、接続線へ曲がる角が最も小さいものの左車線に、J の手前 `APPROACH_M` 40 m（区間の長さで切る）で J へ向けて置く。ただし地表端までの道のり（手前の距離 + J から足まで）が `APPROACH_REACH_M` 55 m を超えないよう手前を詰め、`MIN_APPROACH_M` 15 m より短くはしない。
-- **後退**: J に入れる街路が無ければ接続線の街路側の端（ランプ向き）、接続線が無ければ（`ramp_unattached`）当たり判定のあるランプの床版の地表端から 2 m（止めて置く）。run の床版がグラフに無い間（移動の直後の 1 回目の道路網には床版が無い）は null で待ち、`WARP_DECK_WAIT_MS` を過ぎたら本線の床版へ置いて `warp_approach_missed`（warn）、それも無ければ街路（`warp_deck_missed`）。街路と縁石（`areStreetsIn`・`isPavingIn`）が入るまでは評価しない（左車線を縁石から決めるため）。
-- **ログ**: `warp_landed` に `landing`（`approach`・`connector`・`ramp`・`main`）。approach・connector は `kind: "street"`。`warp_start` に `entranceRun`。
-- **訂正（同日、ヘッドレスの確認）**: 最初は J の手前を常に 40 m にしていた。汐留入口では接続線が約 32 m あり、地表端から 71.7 m に置かれた（目安の 60 m を超える）。道のりの上限 55 m で詰めるようにし、54.7 m になった。
+- **地点**: 入口の `XwWarpSpot` に `approach`（タイルの `entrances` の run・地表端の lon/lat・heading）を持たせる。名前で引く（汐留入口は 45068172 のチャンク名にもあり、地点を作った run が地表の run とは限らないため）。`approach.run` の start はどれも `ground`（テストで固定）。本線の `xid`・lat/lon・`runS` は変えない。移動はこの地表端へ飛ぶ（町・街路・縁石の読み込みは原点から 300 m で、本線の点は数百 m 先になりうる）。
+- **置き場所**（`expresswayWarp.ts entranceLanding`、純関数）: ページのグラフは文字列の節点 ID（`xw:<run>:start`）を持たないので、run の床版の区間の端のうち地表端から 5 m 以内の節点から歩く。接続線（`xid` なし・OSM・高速の分類・`structure: ground`）は向きと逆に街路側へ、run 自身の床版は足の 60 m まで上へ（街路が足の中で交わる規則 (c)）、近い順に最初に街路が来る節点を J とする。J に入ってくる街路（一方通行に合う向き、`isGroundRoad` と幅 4 m 以上）のうち、接続線へ曲がる角が最も小さいものに、J の手前 `APPROACH_M` 40 m で J へ向けて置く。
+  - 地表端までの道のり（手前の距離 + J から足まで）が `APPROACH_REACH_M` 55 m を超えないよう手前を詰め、`MIN_APPROACH_M` 15 m より短くはしない。
+  - J の手前の区間が短ければ、その先の交差点を越えて、まっすぐ（30° 以内）続く区間へさかのぼる（`backFrom`）。グラフは広い街路を交差点ごとに切る。
+  - J で接続線へ右折する（30° を超えて右）ときは、いちばん右（中央寄り）の車線に置く（道路交通法 第34条第2項）。それ以外は左車線。
+- **後退**: J に入れる街路が無ければ接続線の街路側の端（ランプ向き）、接続線が無ければ（`ramp_unattached`）当たり判定のあるランプの床版の地表端から 2 m（止めて置く）。run の床版がグラフに無い間（移動の直後の 1 回目の道路網には床版が無い）は null で待つ。`WARP_DECK_WAIT_MS`（30 s）を過ぎたら `warp_approach_missed`（warn）を出し、本線の床版の点へ移動し直す（1 タップと同じ移動。新しい `warp_start`）。ここから床版へ置かないのは、車が地表端で待っているため。汐留入口の本線の点は約 470 m 先で、床版のコライダーは 400 m 以内にしか作られない。街路と縁石（`areStreetsIn`・`isPavingIn`）が入るまでは評価しない（車線を縁石から決めるため）。
+- **ログ**: `warp_landed` に `landing`（`approach`・`connector`・`ramp`・`main`）と `lane`。approach・connector は `kind: "street"`。`warp_start` に `entranceRun`。
+- **訂正（同日、ヘッドレスの確認）**: 最初の版の誤りを 3 つ直した。どれも実データで測って見つけた。
+  1. J の手前を常に 40 m にしていた。汐留入口では接続線が約 32 m あり、地表端から 71.7 m に置かれた（目安は 60 m）。
+  2. J の手前の区間の長さで切っていた。芝公園入口では J の手前の区間が 11.5 m（幅 25 m の街路が交差点で切られている）しかなく、J の 11 m 手前、上流の交差点の端に置かれた。
+  3. 常に左車線に置いていた。芝公園入口は 3 車線の街路からの右折なので、左車線から自動運転を走らせると、5 m 走った所で `autopilot_lost_lane`（`why: pavement`）を出し、16 m で `stuck` になってランプへ入れなかった（2 回とも同じ）。
 
-確かめ（trust signal）: `tests/expresswayWarp.test.ts` の 29 件（合成のグラフで J の手前・J 向き、一方通行の逆を選ばない、点の向きが J から離れる街路の扱い、接続線の長さでの詰め、短い区間、接続線の街路側への後退、何本にも分かれた接続線、足の中の交差、接続線が無いときのランプへの後退と当たり判定待ち、床版がグラフに無い間の null。実データの汐留入口に足の先 15 m を横切る街路を joinExpressway で結んだ網で地表端から 60 m 以内・J 向き）と `tests/log.test.ts`。ヘッドレス Chrome（vite :5471、`?expressway&seed=20261110&time=day&weather=clear`、東京駅から X キーで移動を開き、一覧の名前をクリック）で 2026-12-10 に確かめた: 汐留入口は `landing: "approach"`・5.5 s、地表端から 54.7 m、地表端の方を向く度合い（向きと地表端への向きの内積）0.971。自動運転（`debug.expressway.route`、芝公園の先の街路へ）で 23705286 → 45068172 → 本線 45021976 → 芝公園出口 4853798 と走り、到着・落下なし・違反 0・|dy| 最大 0.107 m。芝公園入口は `landing: "approach"`・6.3 s、地表端から 22.2 m（J の手前で街路が曲がっているため内積は 0.456、ナビは「10m C1 入口を右方向」）。自動運転（汐留の先へ）で 861095931 → 207111988 → 本線 24402611:22・:23 と合流し、落下なし・違反 0・|dy| 最大 0.089 m。その先の 24402611:23 で自動運転が `blocked` で止まった。対照として、移動を使わない既存の経路 `just check-deck-drive warp-entrance-control auto-shibakoen-shiodome`（同じサーバー、接続線の足に直接置く）も同じ 24402611:23 で `did not arrive (blocked)`（626 m、違反 0）だったので、着地とは別の既存の止まり方と読む（原因は調べていない）。画像・JSON は `.qa/warp-entrance/`（git 管理外）。
+確かめ（trust signal）:
+
+- `tests/expresswayWarp.test.ts` の 31 件（すべて合成のグラフ。最後の 1 件だけ実データの網）と `tests/log.test.ts`。全体の `pnpm exec vitest run` も通った（274 ファイル）。
+  - 置き方: J の手前・J 向き、一方通行の逆を選ばない、点の並びが J から離れていく街路の扱い、右折で右車線、接続線の長さでの詰め、交差点を越えてまっすぐ続く区間へさかのぼる（角は曲がらない）。
+  - 後退と待ち: 接続線の街路側への後退、何本にも分かれた接続線、足の中の交差、接続線が無いときのランプへの後退と当たり判定待ち、床版がグラフに無い間の null。
+  - 実データ: 汐留入口に、足の先 15 m を横切る街路を joinExpressway で結んだ網。地表端から 60 m 以内で J を向くこと。
+- ヘッドレス Chrome で 2026-12-10 に確かめた。条件は vite :5471、`?expressway&seed=20261110&time=day&weather=clear`。東京駅から X キーで移動を開き、一覧の名前をクリックした。
+  - 汐留入口: `landing: "approach"`・車線 0・5.5〜6.8 s。地表端から 54.7 m、地表端の方を向く度合い（向きと地表端への向きの内積）0.971。
+    - 自動運転（`debug.expressway.route`、芝公園の先の街路へ）で 23705286 → 45068172 → 本線 45021976 → 芝公園出口 4853798 と走り、到着した。落下なし・違反 0・|dy| 最大 0.107 m。
+  - 芝公園入口: `landing: "approach"`・車線 2（右折）・6.5 s。J の 40.5 m 手前、J を向く度合い 0.987、地表端から 43.6 m。
+    - 自動運転（汐留の先へ）で 861095931 → 207111988 → 本線 24402611 と合流した。落下なし・|dy| 最大 0.089 m。
+    - 違反が 1 件付いた: 安全運転義務違反（35.65311, 139.74964）。同じ点で `autopilot_lost_lane`（`why: pavement`）も出ていた。
+    - その先の 24402611:23 で `blocked` になり止まった。
+  - 対照 1: 同じ点に、街路の走行の置き方（`debug.expressway.placeOnStreet`）で置いて走らせた。同じ点で `pavement` の lost_lane が出て、24402611:23 で `blocked` になった。
+  - 対照 2: 移動を使わない既存の経路 `just check-deck-drive warp-entrance-control auto-shibakoen-shiodome`（接続線の足に直接置く）も、24402611:23 で `did not arrive (blocked)` になった（626 m、違反 0）。
+  - 読み: 芝園橋の上の歩道の判定と、合流の先の止まりは、着地とは別の既存の問題と読む。原因は調べていない。
+  - 1 タップ: 芝公園入口に着地した後に「都市高速へ」（最寄りは芝公園入口）を押すと、`kind: "expressway"`・24402611:22 に着地した。`landing` は付かなかった。
+  - 本線への後退: 実在しない run（`no-such`）の `approach` と汐留入口の本線の点を渡した。30.0 s で `warp_approach_missed` を出して移動し直し、0.9 s で `landing: "main"`・45021976:3 に着地した。`warp_deck_missed` 0、着地後 5 s の移動 0 m、respawn 0。
+  - 画像・JSON は `.qa/warp-entrance/`（git 管理外）。
 
 [^r1-1b]: 指示は scratchpad の p27/s7r/r1-1b-instructions.md と r1-1b-review0.md（追記を含む、設計 Fable）。計測は `just check-expressway-ends`・`just check-expressway-end-walls`、`.cache/expressway-area/r1b-*`・`.qa/expressway/end-walls-*.json`・`ends-*.json`・`.qa/r1b/`（ローカル、git 管理外）。
 

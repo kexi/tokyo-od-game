@@ -1438,11 +1438,14 @@ export const LOG_EVENTS = {
      * deck by its foot; main, on the main line's deck as before (warp_approach_missed).
      */
     landing: z.enum(["approach", "connector", "ramp", "main"]).optional(),
+    /** That landing's lane (0: by the left kerb): the rightmost where the way onto the ramp is a right turn. */
+    lane: z.number().int().nonnegative().optional(),
   }),
   /**
    * A warp to an entrance whose ramp's foot (`run`) was not in the graph, with neither a street, a
-   * connector nor a deck to put the car on, within deckHold.ts WARP_DECK_WAIT_MS: put on the main
-   * line's deck instead (or a street, warp_deck_missed).
+   * connector nor a deck to put the car on, within deckHold.ts WARP_DECK_WAIT_MS: warped again to the
+   * main line's deck point (a warp_start of its own; warp_landed `landing: "main"`, or a street and
+   * warp_deck_missed).
    */
   warp_approach_missed: warning({ to: z.string(), run: z.string(), durationMs: z.number() }),
   /**

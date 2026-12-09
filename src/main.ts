@@ -1468,14 +1468,14 @@ async function main(): Promise<void> {
     return putInLane(graph, seg, s, sign) !== null;
   };
   /**
-   * The car on ground segment `seg` at s, facing `sign` along it (1: the way its points run), kept
-   * left of the kerbs (keepLeftOffset), 0.9 m up: its point and yaw, or null where the ground's
-   * height is unknown.
+   * The car on ground segment `seg` at s, facing `sign` along it (1: the way its points run), in lane
+   * `lane` (0: by the left kerb) kept left of the kerbs (keepLeftOffset), 0.9 m up: its point and yaw,
+   * or null where the ground's height is unknown.
    */
-  const putInLane = (graph: RoadGraph, seg: Segment, s: number, sign: 1 | -1) => {
+  const putInLane = (graph: RoadGraph, seg: Segment, s: number, sign: 1 | -1, lane = 0) => {
     const { pos, dir } = graph.sample(seg, s);
     const travel = dir.multiplyScalar(sign);
-    const offset = keepLeftOffset(seg, 0, pos, travel, (x, z) => pavements.contains(x, z));
+    const offset = keepLeftOffset(seg, lane, pos, travel, (x, z) => pavements.contains(x, z));
     const at = pos.add(leftOf(travel, offset));
     const g = groundY(at.x, at.z);
     if (g === null) return null;
@@ -1713,6 +1713,8 @@ async function main(): Promise<void> {
     deck?: { xid: string; lat: number; lon: number };
     /** An entrance chosen from the list: its ramp's foot, the street before it put first (entranceLanding). */
     entrance?: EntranceEnd;
+    /** The warp to an entrance's deck point made when its foot gave the car no place (warp_approach_missed). */
+    missedApproach?: boolean;
     /** Whether the street was tried before the town under the loading screen (finishWarp): once. */
     triedStreet: boolean;
   } | null = null;
@@ -1811,19 +1813,31 @@ async function main(): Promise<void> {
     if (entranceStep === "wait") return;
     const isEntrancePut = entrance !== null && roadGraph !== null && putAtEntrance(roadGraph, entrance, now);
     if (isEntrancePut) return;
+    // Found but not put (the ground's height there not known yet): again next frame, within the wait.
+    const isPutRetried = entrance !== null && deckWarpStep(now - warping.since, false) === "wait";
+    if (isPutRetried) return;
+    if (warping.entrance && warping.deck) {
+      warn(
+        "warp_approach_missed",
+        { to: warping.label, run: warping.entrance.run, durationMs: Math.round(now - warping.since) },
+        warping.span,
+      );
+      // A warp of its own to the deck point, as the one tap's. Why not land on it from here: the car
+      // waits at the ramp's foot, and the main line's point can be some 470 m on (汐留入口), beyond
+      // the 400 m the decks' colliders are made within, so the deck would never be found.
+      const { label, deck } = warping;
+      // Not again if warpTo refuses (a pursuit): this warp goes on to its deck or street below.
+      warping.entrance = undefined;
+      warpTo({ name: label, kind: expresswayKind("entrance"), lat: deck.lat, lon: deck.lon, xid: deck.xid });
+      if (warping) warping.missedApproach = true;
+      return;
+    }
     const landing = warping.deck ? deckLandingNow(warping.deck) : null;
     // A spot's chunk waits for the graph that has it and for its collider (isSettledAt says only
     // that the last refresh was here). Not forever: deckWarpStep gives up for a street.
     const step = warping.deck ? deckWarpStep(now - warping.since, landing !== null) : "street";
     const isDeckPending = step === "wait";
     if (isDeckPending) return;
-    const isApproachMissed = warping.entrance !== undefined;
-    if (isApproachMissed)
-      warn(
-        "warp_approach_missed",
-        { to: warping.label, run: warping.entrance!.run, durationMs: Math.round(now - warping.since) },
-        warping.span,
-      );
     // Once: a place with no street to be put on would otherwise try again every frame.
     if (isStreetFirst) warping.triedStreet = true;
     if (!isStreetFirst) buildings.buildCollidersNear(new Vector3());
@@ -1842,7 +1856,7 @@ async function main(): Promise<void> {
           durationMs,
           streetFirst: false,
           kind: "expressway",
-          ...(warping.entrance ? { landing: "main" as const } : {}),
+          ...(warping.missedApproach ? { landing: "main" as const } : {}),
           xid: landing!.seg.line.xid,
           lat: Number(g2.lat.toFixed(6)),
           lon: Number(g2.lon.toFixed(6)),
@@ -1892,7 +1906,8 @@ async function main(): Promise<void> {
   const putAtEntrance = (graph: RoadGraph, at: EntranceLanding, now: number): boolean => {
     if (!warping) return false;
     const isOnDeck = at.kind === "ramp";
-    const pose = isOnDeck ? putOnDeck(graph, at.seg, at.s) : putInLane(graph, at.seg, at.s, at.sign);
+    const lane = at.lane === "right" ? Math.max(0, at.seg.lanes - 1) : 0;
+    const pose = isOnDeck ? putOnDeck(graph, at.seg, at.s) : putInLane(graph, at.seg, at.s, at.sign, lane);
     if (!pose) return false;
     buildings.buildCollidersNear(new Vector3());
     // On the ground the car drives off as from any street; on the ramp it is held as on a spot's deck.
@@ -1909,6 +1924,7 @@ async function main(): Promise<void> {
         streetFirst: false,
         kind: isOnDeck ? "expressway" : "street",
         landing: at.kind,
+        lane,
         ...(at.seg.line.xid ? { xid: at.seg.line.xid } : {}),
         lat: Number(g.lat.toFixed(6)),
         lon: Number(g.lon.toFixed(6)),
