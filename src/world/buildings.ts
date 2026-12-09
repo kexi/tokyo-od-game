@@ -46,6 +46,7 @@ import { featureCeilings, indexCutPoints, type LocalCutPoint } from "./buildingC
 import type { DeckCutGeodetic } from "./deckCuts";
 import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadePlugin } from "./buildingFacadePlugin";
+import { BuildingFootprints } from "./buildingFootprints";
 import { prepareBuildingShaders } from "./buildingShaders";
 import { SerialWork } from "../game/serialWork";
 
@@ -386,6 +387,8 @@ export class Buildings {
   /** Footprints (local XZ rings) of buildings drawn by hero models instead (landmarks). */
   private hidden: Vector3[][] = [];
   private hiddenRings: Array<Array<[number, number]>> = [];
+  /** `hidden` with each ring's box, for the tiles loaded from now on (set again whenever `hidden` is). */
+  private readonly footprints = new BuildingFootprints();
   /** The lon/lat rings that get collision walls (kept, with hiddenRings, to rebuild on a new frame). */
   private walledRings: Array<Array<[number, number]>> = [];
   /**
@@ -457,6 +460,7 @@ export class Buildings {
     const toLocal = (r: Array<[number, number]>) =>
       r.map(([lon, lat]) => this.frame.toLocal(lat, lon, this.frame.origin.h));
     this.hidden = cut.map(toLocal);
+    this.footprints.setRings(this.hidden);
     if (this.footprintCollider) this.world.removeCollider(this.footprintCollider, false);
     this.footprintCollider = null;
     const vertices: number[] = [];
@@ -593,21 +597,14 @@ export class Buildings {
 
   /**
    * Collapse the triangles whose centre lies inside a hidden footprint (degenerate triangles draw
-   * nothing), so the landmark model does not fight the PLATEAU copy of the same building.
+   * nothing), so the landmark model does not fight the PLATEAU copy of the same building
+   * (BuildingFootprints: a tile away from every footprint is left before its triangles are read).
+   * Why not call `footprints.cut` at the two call sites instead: the QA tools time and attribute the
+   * cut by this method's name (frame-attribution.ts's landmarkCut, memory-tiles.ts --time-parse,
+   * perf-road-streaming.mjs).
    */
   private cutFootprints(geometry: BufferGeometry, ecef: Float32Array): void {
-    const m = this.frame.ecefToLocal.elements;
-    const n = ecef.length / 3;
-    const lx = new Float32Array(n);
-    const lz = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const x = ecef[i * 3];
-      const y = ecef[i * 3 + 1];
-      const z = ecef[i * 3 + 2];
-      lx[i] = m[0] * x + m[4] * y + m[8] * z + m[12];
-      lz[i] = m[2] * x + m[6] * y + m[10] * z + m[14];
-    }
-    this.collapseInside(geometry, lx, lz, this.hidden);
+    this.footprints.cut(geometry, ecef, this.frame.ecefToLocal);
   }
 
   /**
@@ -621,6 +618,9 @@ export class Buildings {
     const local = rings.map((r) => r.map(([lon, lat]) => this.frame.toLocal(lat, lon, this.frame.origin.h)));
     this.hiddenRings = [...this.hiddenRings, ...rings];
     this.hidden = [...this.hidden, ...local];
+    // The tiles loaded from now on are cut by `footprints`: without the new rings in it, a cut or a
+    // portal would hide only what was loaded before it arrived.
+    this.footprints.setRings(this.hidden);
     const v = new Vector3();
     for (const { scene } of this.models.values()) {
       scene.updateMatrixWorld(true);
@@ -641,7 +641,11 @@ export class Buildings {
     }
   }
 
-  /** Collapse the triangles whose centre (lx, lz per vertex) lies inside one of `rings`. */
+  /**
+   * Collapse the triangles whose centre (lx, lz per vertex) lies inside one of `rings`. Why not
+   * BuildingFootprints here too: this runs once per batch of new rings over the models already
+   * loaded, from their positions and world matrices (no ECEF copy is kept), not once per tile.
+   */
   private collapseInside(
     geometry: BufferGeometry,
     lx: Float32Array,

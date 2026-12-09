@@ -222,7 +222,7 @@ export async function launch(
       await sleep(200);
     }
     const page = targets.find((t) => t.type === "page");
-    if (page) return { chrome, profile, page };
+    if (page) return { chrome, profile, page, exited };
     if (!hasEnded()) {
       chrome.kill("SIGKILL");
       await exited;
@@ -236,16 +236,31 @@ export async function launch(
   // Once more after a Chrome that did not start in time (a machine busy with other runs).
   const started = (await start()) ?? (await start());
   if (!started) throw new Error("Chrome did not start (set CHROME to its path)");
-  const { chrome, profile, page } = started;
+  const { chrome, profile, page, exited } = started;
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener("open", r));
   let id = 0;
+  /** The calls waiting for their answer, by id: { resolve, reject }. */
   const pending = new Map();
   const logs = [];
+  /**
+   * Fails every call still waiting once the DevTools connection is gone: no answer will come. Why not
+   * leave them to the call timeout: a run then sat CALL_TIMEOUT_MS on each call after its Chrome
+   * had dropped the socket (October's #27 lost it to one oversized reply and hung).
+   */
+  const failPending = (error) => {
+    for (const call of pending.values()) call.reject(error);
+    pending.clear();
+  };
+  ws.addEventListener("close", (event) => {
+    const reason = event.reason ? `: ${event.reason}` : "";
+    failPending(new Error(`DevTools connection closed (${event.code}${reason})`));
+  });
+  ws.addEventListener("error", () => failPending(new Error("DevTools connection failed")));
   ws.addEventListener("message", (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id && pending.has(msg.id)) {
-      pending.get(msg.id)(msg);
+      pending.get(msg.id).resolve(msg);
       pending.delete(msg.id);
     } else if (msg.method === "Runtime.consoleAPICalled") {
       logs.push(`[${msg.params.type}] ${msg.params.args.map((a) => a.value ?? a.description).join(" ")}`);
@@ -256,17 +271,33 @@ export async function launch(
     }
   });
   const send = (method, params = {}) =>
-    new Promise((r, reject) => {
+    new Promise((resolve, reject) => {
+      const isOpen = ws.readyState === WebSocket.OPEN;
+      if (!isOpen) {
+        reject(new Error(`DevTools ${method}: the connection is not open`));
+        return;
+      }
       const mid = ++id;
       const timer = setTimeout(() => {
         pending.delete(mid);
         reject(new Error(`DevTools ${method} took over ${callTimeoutMs} ms (the page never answered)`));
       }, callTimeoutMs);
-      pending.set(mid, (msg) => {
-        clearTimeout(timer);
-        r(msg);
+      pending.set(mid, {
+        resolve: (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
       });
-      ws.send(JSON.stringify({ id: mid, method, params }));
+      try {
+        ws.send(JSON.stringify({ id: mid, method, params }));
+      } catch (error) {
+        pending.get(mid)?.reject(error);
+        pending.delete(mid);
+      }
     });
   await send("Runtime.enable");
   await send("Page.enable");
@@ -292,7 +323,10 @@ export async function launch(
   const close = async () => {
     ws.close();
     chrome.kill();
-    await new Promise((r) => chrome.once("exit", r));
+    // The exit seen since the start, not a new "exit" listener: a Chrome that ended already (it
+    // crashed, or a script sent Browser.close) fires none, and close() waited for good with its
+    // profile left behind.
+    await exited;
     rmSync(profile, { recursive: true, force: true });
   };
   return { evaluate, screenshot, sleep, logs, close, send };

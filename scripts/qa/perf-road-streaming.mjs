@@ -23,6 +23,7 @@ for (const file of [
   "src/game/drivingRoutePlanner.ts",
   "src/game/drivingRoute.worker.ts",
   "src/world/buildings.ts",
+  "src/world/buildingFootprints.ts",
   "src/world/facade.ts",
   "src/world/buildingGpuUnload.ts",
   "src/world/terrain.ts",
@@ -136,6 +137,8 @@ try {
   __qaWrap(__game.renderer,'render','render');
   __qaWrap(__game.terrain,'update','terrain');
   __qaWrap(__game.buildings,'update','buildings');
+  // The far tiles' cuts run inside 'buildings' (prepareFarTiles), the near ones' in load-model: not a part to add to it.
+  __qaWrap(__game.buildings,'cutFootprints','buildingCutFootprints');
   __qaWrap(__game.streetLights,'update','lights');
   __qaWrap(__game.nav,'update','nav');
   for (const [object,method,phase] of [
