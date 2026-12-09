@@ -539,6 +539,22 @@ describe("警音器吹鳴義務違反 (JARTIC 77, 第54条第1項)", () => {
     expect(horn?.isRequired(last)).toBe(true);
     expect(horn?.isRequired(last + 5000)).toBe(false);
   });
+
+  it("says the horn is required on the way into a 警笛鳴らせ segment, where a sound already counts", () => {
+    // Coming along the street west of the junction towards the 警笛鳴らせ street north of it.
+    const t = town();
+    t.on(0, 100).rules = [{ code: 77, time: ALWAYS }];
+    const along = (x: number): Step[] => [
+      { x, y: -3.5, kmh: 20, forward: EAST },
+      { x: x + 1, y: -3.5, kmh: 20, forward: EAST },
+    ];
+    const far = engine();
+    drive(t.graph, far, along(-60));
+    expect(far.rule<HornRule>("horn")?.isRequired(10_200)).toBe(false);
+    const near = engine();
+    expect(drive(t.graph, near, along(-20))).toEqual([]);
+    expect(near.rule<HornRule>("horn")?.isRequired(10_200)).toBe(true);
+  });
 });
 
 describe("指定横断等禁止違反 (車両横断禁止, JARTIC 50)", () => {
