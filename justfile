@@ -478,6 +478,10 @@ measure-tile-memory label="run" base="http://localhost:4174/tokyo-od-game/" *arg
 measure-frame-attribution label="run" base="http://localhost:5173/tokyo-od-game/" *args:
     pnpm exec tsx scripts/qa/frame-attribution.ts --label {{ label }} --base {{ base }} {{ args }}
 
+# 夜雨の東京駅の読み込み・走り出し・ワープで、近景の外壁のシェーダーの生成（同期・非同期、主・影、タイル・代役）と、代役の鍵がタイルの鍵を覆い three のキャッシュに残っているかを .qa/facade-layouts/<label>.json に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp,purge（purge は近景の全タイルを CPU のキャッシュから落として読み直す）・--webgl・--cdp）
+measure-facade-layouts label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/facade-layouts.ts --label {{ label }} --base {{ base }} {{ args }}
+
 # 時刻の preset で開いて交通の台数・目標・車種を 3 秒ごとに読み、jump を渡すとその時刻と 17 時に跳ばして続けて読む（.qa/traffic-hour/ に書く。開発サーバーが必要。例: just measure-traffic-hour day 45 3）
 measure-traffic-hour time="day" seconds="45" jump="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/traffic-hour.ts --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
@@ -573,6 +577,10 @@ measure-building-worker:
 # 実建物のランドマークの切り抜きを固定した旧処理（全三角形の走査）と全値比較し、交互に CPU を測る（開発サーバーが必要。QA_URL・QA_PORT）
 measure-building-footprints:
     pnpm exec tsx scripts/qa/perf-building-footprints.mjs
+
+# 近景の外壁の代役（facadeShaderLayouts.ts）を部品の場面で確かめる: 調査した 3 構成の 8 棟をタイルとして準備して描き、破棄して新しいタイルで描き直し、代役なし（main）・ありを両backend・昼夜・全窓設定と途中の設定変更で全画素比較し、タイルの準備の中とフレームの中の外壁の組み立て・準備の時間・代役の鍵を数える（開発サーバーが必要）
+measure-facade-layouts-parity:
+    pnpm exec tsx scripts/qa/perf-facade-layouts.mjs
 
 # 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
 measure-terrain-mask:

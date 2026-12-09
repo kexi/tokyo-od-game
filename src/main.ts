@@ -3271,6 +3271,10 @@ async function main(): Promise<void> {
       renderer.setRenderTarget(composer.target);
       pending.push(renderer.compileAsync(scene, eye));
     }
+    // The near façade for the tiles' vertex layouts, kept built while no tile of a layout is cached
+    // (world/facadeShaderLayouts.ts), built again for the scene as it is now, after the tile
+    // preparations already queued.
+    pending.push(buildings.precompile());
     // compileAsync has collected what to build: the gallery leaves at once (the loading view
     // orbits over the start, and would show it).
     scene.remove(gallery);

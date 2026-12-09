@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Near façade stand-ins across tile eviction</title>
+  <body>
+    <script type="module">
+      // 8 buildings in the three surveyed PLATEAU layouts (no UV, the feature id interleaved), drawn
+      // as a tile, the tile evicted (geometry and material disposed, as dispose-model does), and a
+      // fresh tile of the same buildings drawn: without stand-ins (as main) and with them
+      // (src/world/facadeShaderLayouts.ts, built before the first tile). Each tile is prepared as
+      // buildings.ts prepareTile does before it is shown: the stand-ins asked first (with them), then
+      // prepareBuildingShaders on the tile, timed. Each run records every node build (phase, sync or
+      // async, pass, mesh, three's key), the pixels of both tiles, the tiles' and the stand-ins' live
+      // main-pass keys, and the node-builder states left after all is gone.
+      import * as T from "three/webgpu";
+      import * as facade from "../../src/world/facade";
+      import {
+        FacadeShaderLayouts,
+        SURVEYED_LAYOUTS,
+        STAND_IN_NAME,
+      } from "../../src/world/facadeShaderLayouts";
+      import { prepareBuildingShaders } from "../../src/world/buildingShaders";
+      import { GRAPHICS } from "../../src/device";
+      import { useStableShadows } from "../../src/render/stableShadow";
+
+      const size = 320;
+      const frame = () => new Promise(requestAnimationFrame);
+      const difference = (a, b) => {
+        let changed = 0,
+          max = 0;
+        for (let i = 0; i < a.length; i++) {
+          const delta = Math.abs(a[i] - b[i]);
+          const hasDifference = delta !== 0;
+          if (hasDifference) changed++;
+          max = Math.max(max, delta);
+        }
+        return { changed, max, values: a.length };
+      };
+      const isFacade = (m) =>
+        typeof m?.customProgramCacheKey === "function" &&
+        String(m.customProgramCacheKey()).includes("plateau-facade");
+      await facade.loadFacadeTextures();
+
+      /** A tile: 8 boxes, each in one of the surveyed layouts, as load-model leaves a PLATEAU mesh. */
+      function tile(night) {
+        const group = new T.Group();
+        for (let i = 0; i < 8; i++) {
+          const height = 8 + i * 2;
+          const geometry = new T.BoxGeometry(5, height, 5);
+          geometry.deleteAttribute("uv");
+          const position = geometry.getAttribute("position");
+          const values = new Float32Array(position.count * 2);
+          for (let v = 0; v < position.count; v++) {
+            values[v * 2] = i + 0.1 + i * 0.09;
+            values[v * 2 + 1] = position.getY(v) + height / 2;
+          }
+          geometry.setAttribute("facade", new T.BufferAttribute(values, 2));
+          const layout = SURVEYED_LAYOUTS[i % SURVEYED_LAYOUTS.length];
+          const ids = new T.InterleavedBuffer(
+            new layout.array(position.count * layout.stride).fill(i),
+            layout.stride,
+          );
+          geometry.setAttribute(layout.id, new T.InterleavedBufferAttribute(ids, 1, 0));
+          const mesh = new T.Mesh(geometry, facade.facadeMaterial());
+          mesh.position.set(((i % 4) - 1.5) * 10, height / 2, (Math.floor(i / 4) - 0.5) * 12);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          group.add(mesh);
+        }
+        return group;
+      }
+
+      function dispose(group) {
+        for (const mesh of group.children) {
+          mesh.geometry.dispose();
+          mesh.material.dispose();
+        }
+      }
+
+      async function capture(retain, forceWebGL, mode, night) {
+        const isSettingsChange = mode === "settings-change";
+        GRAPHICS.set({ ...GRAPHICS.settings, windows: isSettingsChange ? "flat" : mode });
+        facade.updateFacadeClock(
+          new Date(night ? "2026-10-05T12:00:00Z" : "2026-10-05T03:00:00Z"),
+          night ? 0.8 : 0,
+          18,
+        );
+        facade.facadeUniforms.uNight.value = night ? 1 : 0;
+        const renderer = new T.WebGPURenderer({ forceWebGL, antialias: false });
+        await renderer.init();
+        const isWrongBackend = forceWebGL
+          ? !renderer.backend.isWebGLBackend
+          : !renderer.backend.isWebGPUBackend;
+        if (isWrongBackend) throw new Error("unexpected backend");
+        renderer.setSize(size, size);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = T.PCFShadowMap;
+        const scene = new T.Scene();
+        scene.background = new T.Color(night ? 0x152033 : 0x9ebbd1);
+        const camera = new T.PerspectiveCamera(45, 1, 0.1, 200);
+        camera.position.set(35, 35, 40);
+        camera.lookAt(0, 5, 0);
+        const sun = new T.DirectionalLight(0xffffff, night ? 0.7 : 3);
+        sun.position.set(-20, 45, 20);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(512, 512);
+        Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 0.1, far: 100 });
+        sun.shadow.camera.updateProjectionMatrix();
+        useStableShadows(sun);
+        scene.add(sun, sun.target, new T.AmbientLight(0xffffff, night ? 0.1 : 0.4));
+        const floor = new T.Mesh(
+          new T.PlaneGeometry(80, 80),
+          new T.MeshStandardNodeMaterial({ color: 0xbbbbbb }),
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+        let phase = "prepare";
+        const builds = [];
+        renderer.debug.onNodeBuilderCreated = (builder, renderObject) => {
+          const record = (sync, start) =>
+            builds.push({
+              phase,
+              sync,
+              ms: performance.now() - start,
+              facade: isFacade(renderObject.object.material),
+              shadow: renderObject.material.isShadowPassMaterial === true,
+              standIn: renderObject.object.name === STAND_IN_NAME,
+              cacheKey: renderObject.initialCacheKey,
+              geometryKey: renderObject.getGeometryCacheKey(),
+              context: renderObject.context.id,
+            });
+          const build = builder.build,
+            buildAsync = builder.buildAsync;
+          builder.build = function (...args) {
+            const start = performance.now();
+            try {
+              return build.apply(this, args);
+            } finally {
+              record(true, start);
+            }
+          };
+          if (buildAsync)
+            builder.buildAsync = async function (...args) {
+              const start = performance.now();
+              try {
+                return await buildAsync.apply(this, args);
+              } finally {
+                record(false, start);
+              }
+            };
+        };
+        // The live façade render objects' main-pass keys, the tile's and the stand-ins' apart, and
+        // whether each stand-in's build is the one three's cache holds under its key.
+        const keys = () => {
+          const out = { tile: [], standIn: [], standInCached: [] };
+          for (const ro of renderer._objects._renderObjects) {
+            const isMain = isFacade(ro.object.material) && ro.material.isShadowPassMaterial !== true;
+            if (!isMain) continue;
+            const isStandIn = ro.object.name === STAND_IN_NAME;
+            const into = isStandIn ? out.standIn : out.tile;
+            if (!into.includes(ro.initialCacheKey)) into.push(ro.initialCacheKey);
+            if (isStandIn)
+              out.standInCached.push(
+                renderer._nodes.nodeBuilderCache.get(ro.initialCacheKey) ===
+                  renderer._nodes.get(ro).nodeBuilderState,
+              );
+          }
+          return out;
+        };
+        const target = new T.RenderTarget(size, size, { type: T.UnsignedByteType });
+        renderer.setRenderTarget(target);
+        const layouts = retain ? new FacadeShaderLayouts(camera, scene, renderer) : null;
+        const read = async () => {
+          await frame();
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+          return new Uint8Array(await renderer.readRenderTargetPixelsAsync(target, 0, 0, size, size));
+        };
+        let first = null,
+          second = null;
+        // As prepareTile: the stand-ins (built already unless a setting changed), then the tile.
+        const prepare = async (group) => {
+          await layouts?.prepare();
+          const start = performance.now();
+          await prepareBuildingShaders(group, camera, scene, renderer);
+          return performance.now() - start;
+        };
+        try {
+          await read();
+          await layouts?.prepare();
+          phase = "first";
+          first = tile(night);
+          const firstPreparationMs = await prepare(first);
+          scene.add(first);
+          const firstPixels = await read();
+          const firstKeys = keys();
+          phase = "eviction";
+          scene.remove(first);
+          dispose(first);
+          first = null;
+          await read();
+          if (isSettingsChange) {
+            // The next tile's preparation builds the stand-ins again first (prepare above).
+            GRAPHICS.set({ ...GRAPHICS.settings, windows: "rooms" });
+          }
+          phase = "reload";
+          second = tile(night);
+          const reloadPreparationMs = await prepare(second);
+          scene.add(second);
+          const reloadPixels = await read();
+          const reloadKeys = keys();
+          phase = "cleanup";
+          scene.remove(second);
+          dispose(second);
+          second = null;
+          layouts?.dispose();
+          await read();
+          return {
+            firstPixels,
+            reloadPixels,
+            firstKeys,
+            reloadKeys,
+            firstPreparationMs,
+            reloadPreparationMs,
+            builds,
+            statesAfterCleanup: renderer._nodes.nodeBuilderCache.size,
+          };
+        } finally {
+          if (first) dispose(first);
+          if (second) dispose(second);
+          layouts?.dispose();
+          floor.geometry.dispose();
+          floor.material.dispose();
+          sun.dispose();
+          target.dispose();
+          renderer.dispose();
+        }
+      }
+
+      const tally = (builds) => ({
+        n: builds.length,
+        ms: Math.round(builds.reduce((a, b) => a + b.ms, 0) * 10) / 10,
+      });
+      const summary = (run) => {
+        const tileMain = (phase, sync) =>
+          tally(
+            run.builds.filter(
+              (b) => b.phase === phase && b.facade && !b.shadow && !b.standIn && b.sync === sync,
+            ),
+          );
+        return {
+          firstSyncMain: tileMain("first", true),
+          reloadSyncMain: tileMain("reload", true),
+          firstAsyncMain: tileMain("first", false),
+          reloadAsyncMain: tileMain("reload", false),
+          standInAsync: tally(run.builds.filter((b) => b.standIn && !b.sync)),
+          standInSync: tally(run.builds.filter((b) => b.standIn && b.sync)),
+          shadow: tally(run.builds.filter((b) => b.facade && b.shadow)),
+          firstPreparationMs: Math.round(run.firstPreparationMs * 10) / 10,
+          reloadPreparationMs: Math.round(run.reloadPreparationMs * 10) / 10,
+          firstKeys: run.firstKeys,
+          reloadKeys: run.reloadKeys,
+          statesAfterCleanup: run.statesAfterCleanup,
+        };
+      };
+
+      window.__facadeLayoutsParity = (async () => {
+        const rows = [];
+        for (const forceWebGL of [false, true])
+          for (const night of [false, true])
+            for (const mode of ["flat", "lit", "rooms", "settings-change"]) {
+              // Alternate the order so the second run does not always receive warmed browser state.
+              const order = rows.length % 2 === 0 ? [false, true] : [true, false];
+              const runs = {};
+              for (const retain of order) runs[retain] = await capture(retain, forceWebGL, mode, night);
+              const before = summary(runs.false),
+                after = summary(runs.true);
+              const differences = {
+                first: difference(runs.false.firstPixels, runs.true.firstPixels),
+                reload: difference(runs.false.reloadPixels, runs.true.reloadPixels),
+              };
+              const isPixelSame = differences.first.changed === 0 && differences.reload.changed === 0;
+              // The stand-ins hold every key the tiles drew with, and each is still the cache's own.
+              const isCovered = [after.firstKeys, after.reloadKeys].every(
+                (k) => k.tile.length > 0 && k.tile.every((key) => k.standIn.includes(key)),
+              );
+              const isCached = [after.firstKeys, after.reloadKeys].every((k) =>
+                k.standInCached.every(Boolean),
+              );
+              // Without stand-ins the reload's preparation builds the façade again (as main does
+              // after the LRU drops a layout's last tile); with them it builds nothing, and no
+              // façade is built inside a frame on either side.
+              const isExercised = before.reloadAsyncMain.n > 0;
+              const tileBuilds = (run) =>
+                run.firstSyncMain.n + run.reloadSyncMain.n + run.firstAsyncMain.n + run.reloadAsyncMain.n;
+              const isPrepared = before.firstSyncMain.n === 0 && before.reloadSyncMain.n === 0;
+              const isKept = tileBuilds(after) === 0 && after.standInSync.n === 0;
+              const isFreed = after.statesAfterCleanup === before.statesAfterCleanup;
+              rows.push({
+                backend: forceWebGL ? "webgl2" : "webgpu",
+                night,
+                mode,
+                differences,
+                isCovered,
+                isCached,
+                isExercised,
+                isPrepared,
+                isKept,
+                isFreed,
+                valid: isPixelSame && isCovered && isCached && isExercised && isPrepared && isKept && isFreed,
+                before,
+                after,
+              });
+            }
+        return rows;
+      })();
+    </script>
+  </body>
+</html>

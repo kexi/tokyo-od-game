@@ -49,6 +49,7 @@ import { BuildingFacadePlugin } from "./buildingFacadePlugin";
 import { BuildingFootprints } from "./buildingFootprints";
 import { prepareBuildingShaders } from "./buildingShaders";
 import { SerialWork } from "../game/serialWork";
+import { FacadeShaderLayouts } from "./facadeShaderLayouts";
 
 type Model = {
   scene: Object3D;
@@ -430,6 +431,8 @@ export class Buildings {
   private readonly shaderWork = new SerialWork();
   /** Near tiles loaded (so on the GPU since their preparation) and not shown yet, with when they loaded. */
   private readonly unshown = new Map<Object3D, { tile: Tile; at: number }>();
+  /** The near façade's shaders kept built for the tiles' vertex layouts (facadeShaderLayouts.ts). */
+  private readonly facadeShaders: FacadeShaderLayouts;
 
   constructor(
     private readonly scene: Scene,
@@ -443,8 +446,31 @@ export class Buildings {
     frame: LocalFrame,
   ) {
     this.frame = frame;
+    this.facadeShaders = new FacadeShaderLayouts(camera, scene, renderer);
     setFacadeOrigin(frame);
     this.createTiles();
+  }
+
+  /**
+   * Build the near façade's stand-ins again for the scene as play starts (the loading screen's
+   * precompile waits for it): its lights, fog and environment are in three's key, and the first
+   * build ran when the tileset arrived. Never rejects, as prepareFacades.
+   */
+  precompile(): Promise<void> {
+    return this.shaderWork.run(() => this.prepareFacades(true));
+  }
+
+  /**
+   * Build the near façade's stand-ins (facadeShaderLayouts.ts) unless they are built for the
+   * materials as they are (`again`: whatever they are). Every caller runs it on shaderWork, as the
+   * tiles' preparations: a tile compiled at the same time would build a stand-in's key itself, and
+   * three would drop the key from its cache when that tile goes (FacadeShaderLayouts). Never rejects:
+   * a failure is logged, and the next tile's preparation tries again.
+   */
+  private prepareFacades(again = false): Promise<void> {
+    return this.facadeShaders
+      .prepare(again)
+      .catch((error: unknown) => warn("facade_layouts_failed", { error: String(error) }));
   }
 
   /**
@@ -887,6 +913,12 @@ export class Buildings {
     tiles.setCamera(this.camera);
     this.setResolution(tiles);
 
+    // The stand-ins first when the tileset arrives, ahead of every tile's preparation on shaderWork:
+    // its tiles' models are still to download, parse and get their façade in the worker, so the first
+    // tile finds its layout built and waits for none of it. Why not at construction: the scene's
+    // environment (in three's key) is set by the first frames, so the build would hold a key no tile
+    // uses. Also not only in precompile: a load with シェーダーの事前作成 off never runs that.
+    tiles.addEventListener("load-tileset", () => void this.shaderWork.run(() => this.prepareFacades()));
     tiles.addEventListener("load-model", ({ scene, tile }) => {
       // Here, not in the preparation: the loader records `engineData.metadata` after it.
       dropLoadRecords(scene, tile);
@@ -1064,6 +1096,12 @@ export class Buildings {
       o.receiveShadow = true;
       o.material = this.adaptMaterial(o.material as Material);
     });
+    // The stand-ins first (already built unless 夜の窓 changed or a build failed): a tile of a
+    // surveyed layout then finds its façade held, even when no other tile of it is cached any more.
+    await this.prepareFacades();
+    // Rebuilding the stand-ins can take frames; a tile dropped meanwhile needs no compile of its own.
+    const isDroppedWhileWaiting = signal.aborted;
+    if (isDroppedWhileWaiting) return;
     const key = tile.content?.uri ?? "building";
     const start = performance.now();
     try {
