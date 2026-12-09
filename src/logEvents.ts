@@ -642,6 +642,11 @@ export const LOG_EVENTS = {
   /** The same build failed: the tile is shown anyway and its first draw builds them, as before. */
   building_shader_failed: failedWith({ key: z.string() }),
   /**
+   * The near façade's stand-ins (facadeShaderLayouts.ts) could not be built: each tile's own
+   * preparation builds its façade, as without them, and the next tile's preparation tries again.
+   */
+  facade_layouts_failed: failedWith(),
+  /**
    * A chunk's deck could not be built (expresswayDeck.ts refresh): it is skipped from then on and
    * no longer holds a car near it.
    */

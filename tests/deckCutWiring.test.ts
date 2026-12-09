@@ -11,6 +11,7 @@ import {
   Scene,
   Vector2,
   Vector3,
+  type Object3D,
 } from "three";
 import { XW_VERSION, type XwChunk, type XwMeta, type XwTile } from "../src/expressway/format";
 import { planeAt, tileKey } from "../src/expressway/geo";
@@ -212,7 +213,7 @@ describe("the buildings cut what stands into a deck (Buildings.cutAboveDecks)", 
         top: frame.toGeodetic(new Vector3(x, 12, z)).h,
       });
     }
-  const make = (compileAsync?: () => Promise<unknown>) => {
+  const make = (compileAsync?: (object: Object3D) => Promise<unknown>) => {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     const buildings = new Buildings(
       new Scene(),
@@ -257,16 +258,18 @@ describe("the buildings cut what stands into a deck (Buildings.cutAboveDecks)", 
 
   it("cuts a tile whose shaders were still being prepared when the decks became known", async () => {
     let compiled!: () => void;
-    const compileAsync = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          compiled = resolve;
-        }),
+    const tile = ecefBox(-6, -20, 6, 20, 30);
+    // Only the tile's compile is held: the façade stand-ins' (facadeShaderLayouts.ts) go first.
+    const compileAsync = vi.fn((object: Object3D) =>
+      object === tile
+        ? new Promise<void>((resolve) => {
+            compiled = resolve;
+          })
+        : Promise.resolve(),
     );
     const { buildings, prepare, publish } = make(compileAsync);
-    const tile = ecefBox(-6, -20, 6, 20, 30);
     const prepared = prepare(tile);
-    await vi.waitFor(() => expect(compileAsync).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(compileAsync.mock.calls.some(([object]) => object === tile)).toBe(true));
     buildings.cutAboveDecks(points);
     compiled();
     await prepared;
