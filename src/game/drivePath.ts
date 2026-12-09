@@ -381,13 +381,17 @@ function findGroups(route: Route, graph: RoadGraph, turns: readonly number[]): G
     if (Math.abs(total) < TURN_MIN) continue;
     // Kinks of either way within a few metres of the turn are part of the junction's geometry: the
     // streets' directions are taken beyond them.
+    // Measured from the turn's own ends, not chained: a smoothed curve has a point every metre or
+    // two, and chaining would swallow the whole curve into the junction.
+    const turnLo = vertices[lo];
+    const turnHi = vertices[hi];
     const isKinkBy = (j: number | undefined, from: number) =>
       j !== undefined &&
       !used.has(j) &&
       Math.abs(cum[j] - cum[from]) <= ABSORB &&
       Math.abs(turns[j]) < 45 * DEG;
-    while (isKinkBy(vertices[lo - 1], vertices[lo])) lo--;
-    while (isKinkBy(vertices[hi + 1], vertices[hi])) hi++;
+    while (isKinkBy(vertices[lo - 1], turnLo)) lo--;
+    while (isKinkBy(vertices[hi + 1], turnHi)) hi++;
     const before = vertices[lo - 1];
     const after = vertices[hi + 1];
     const isCurving =
