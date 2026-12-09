@@ -5,12 +5,14 @@ import { describe, expect, it } from "vitest";
 import { ST, STATION_STRIDE, type XwMeta, type XwTile } from "../src/expressway/format";
 import {
   APPROACH_M,
+  APPROACH_REACH_M,
   deckLanding,
   deckPose,
   entranceLanding,
   EXIT_LEAD_M,
   expresswaySpots,
   MERGE_TRAIL_M,
+  MIN_APPROACH_M,
   OPEN_END_REACH_M,
 } from "../src/game/expresswayWarp";
 import { hasOperatorWord, OPERATOR_WORDS } from "../src/game/roadNames";
@@ -285,7 +287,7 @@ describe("entranceLanding: an entrance's car on the street before the ramp, faci
   const land = (lines: RoadLine[], isDeck: (seg: Segment) => boolean = () => true) =>
     entranceLanding(new RoadGraph(lines, frame, () => {}), "R", foot, isStreet, isDeck);
 
-  it("puts the car APPROACH_M before J on the street turning least onto the connector, facing J", () => {
+  it("puts the car before J on the street turning least onto the connector, facing J", () => {
     // From the south (straight on into the connector), the west and the east (both 90°).
     const lines = [
       street([0, -100], [0, 0], 0, ["", J]),
@@ -299,11 +301,13 @@ describe("entranceLanding: an entrance's car on the street before the ramp, faci
     expect(l.kind).toBe("approach");
     const { pos, dir } = poseOf(graph, l);
     const toJ = at(0, 0).sub(pos);
-    expect(toJ.length()).toBeCloseTo(APPROACH_M, 0);
+    // The connector is 20 m: the way to the foot is kept within APPROACH_REACH_M.
+    const before = APPROACH_REACH_M - 20;
+    expect(toJ.length()).toBeCloseTo(before, 0);
     expect(dir.dot(toJ.normalize())).toBeGreaterThan(0.999);
     // The street from the south: the car is south of J.
-    expect(Math.abs(pos.x - at(0, -40).x)).toBeLessThan(1);
-    expect(Math.abs(pos.z - at(0, -40).z)).toBeLessThan(1);
+    expect(Math.abs(pos.x - at(0, -before).x)).toBeLessThan(1);
+    expect(Math.abs(pos.z - at(0, -before).z)).toBeLessThan(1);
   });
 
   it("never takes a street the wrong way down its one-way, and counts a street drawn away from J the other way", () => {
@@ -321,8 +325,22 @@ describe("entranceLanding: an entrance's car on the street before the ramp, faci
     expect(l.kind).toBe("approach");
     expect(l.sign).toBe(-1);
     const { pos, dir } = poseOf(graph, l);
-    expect(Math.abs(pos.x - at(-40, 0).x)).toBeLessThan(1);
+    expect(Math.abs(pos.x - at(-(APPROACH_REACH_M - 20), 0).x)).toBeLessThan(1);
     expect(dir.dot(at(0, 0).sub(pos).normalize())).toBeGreaterThan(0.999);
+  });
+
+  it("puts it APPROACH_M before J at most (a short connector), MIN_APPROACH_M at least (a long one)", () => {
+    const near: RoadLine = { ...connector, coords: [...ll(0, 0), ...ll(0, 5)] };
+    const nearDeck: RoadLine = { ...deck, coords: [...ll(0, 5), ...ll(0, 120)] };
+    const southStreet = street([0, -100], [0, 0], 0, ["", J]);
+    const short = new RoadGraph([southStreet, near, nearDeck], frame, () => {});
+    const a = entranceLanding(short, "R", at(0, 5), isStreet, () => true)!;
+    expect(poseOf(short, a).pos.distanceTo(at(0, 0))).toBeCloseTo(APPROACH_M, 0);
+    const far: RoadLine = { ...connector, coords: [...ll(0, 0), ...ll(0, 60)] };
+    const farDeck: RoadLine = { ...deck, coords: [...ll(0, 60), ...ll(0, 160)] };
+    const long = new RoadGraph([southStreet, far, farDeck], frame, () => {});
+    const b = entranceLanding(long, "R", at(0, 60), isStreet, () => true)!;
+    expect(poseOf(long, b).pos.distanceTo(at(0, 0))).toBeCloseTo(MIN_APPROACH_M, 0);
   });
 
   it("cuts the approach at a short street's far end", () => {

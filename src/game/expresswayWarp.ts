@@ -298,11 +298,19 @@ export function deckPose(
 }
 
 /**
- * How far before the street's junction with an entrance's connector an entrance's car is put (m):
- * time to see the ramp ahead and turn in, and still close enough to the ramp's foot that the place
- * chosen is the one in view.
+ * How far before the street's junction J with an entrance's connector an entrance's car is put (m):
+ * time to see the ramp ahead and turn in. Less where the connector is long, so that the way from the
+ * car to the ramp's foot stays within APPROACH_REACH_M, but never under MIN_APPROACH_M.
  */
 export const APPROACH_M = 40;
+/**
+ * The most way from the car to the ramp's foot (along the street to J, then the connector, m). Why:
+ * the place chosen should be the one in view; 汐留入口's connector is about 32 m long, and 40 m before
+ * its J put the car 72 m from the foot (headless check, 2026-12-10).
+ */
+export const APPROACH_REACH_M = 55;
+/** The least way before J an entrance's car is put (m): room to turn in from the lane. */
+export const MIN_APPROACH_M = 15;
 /** A ramp's deck end is taken as its ground end within this of the entrance's point (m). */
 const GROUND_END_REACH_M = 5;
 /**
@@ -356,7 +364,8 @@ function keptOffEnds(seg: Segment, s: number): number {
  * node; from it the ramp path (connectors against their way, and the run's own deck segments up
  * the ramp: a street crossing inside the foot joins there, joinExpressway's rule (c)) is walked
  * nearest first to the first node a street `isStreet` takes meets: J. Of J's streets, the one a car
- * may drive into J by (its one-way) turning least onto the path there. Null while the run's deck is
+ * may drive into J by (its one-way) turning least onto the path there, APPROACH_M before J (less on
+ * a long connector: APPROACH_REACH_M). Null while the run's deck is
  * not in the graph, or with neither connector nor a deck `isDeck` takes (no collider yet).
  */
 export function entranceLanding(
@@ -414,7 +423,8 @@ export function entranceLanding(
       const turn = Math.acos(Math.max(-1, Math.min(1, arriving.dot(at.onward))));
       const isBetter = best === null || turn < best.turn;
       if (!isBetter) continue;
-      const s = sign === 1 ? seg.length - APPROACH_M : APPROACH_M;
+      const before = Math.max(MIN_APPROACH_M, Math.min(APPROACH_M, APPROACH_REACH_M - at.dist));
+      const s = sign === 1 ? seg.length - before : before;
       best = { seg, s: keptOffEnds(seg, s), sign, turn };
     }
     if (best) return { kind: "approach", seg: best.seg, s: best.s, sign: best.sign };
