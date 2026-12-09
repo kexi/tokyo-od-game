@@ -220,6 +220,8 @@ export type PlateauFitSummary = {
   chains: number;
   /** Junctions and dead ends moved with their streets. */
   movedNodes: number;
+  /** Each moved segment's GSI points, for matching the regulations on them (applyRegulations). */
+  originals: Map<Segment, Vector3[]>;
 };
 
 /**
@@ -250,6 +252,7 @@ export function fitGraphToPlateau(
     capped: 0,
     chains: 0,
     movedNodes: 0,
+    originals: new Map(),
   };
   if (areas.length === 0) return summary;
   const index = roadAreaIndex(areas, frame);
@@ -272,7 +275,7 @@ export function fitGraphToPlateau(
   summary.movedNodes = nodeMoves.size;
   for (const chain of chains) {
     summary.chains++;
-    const moved = moveChain(graph, chain, fits, nodeMoves);
+    const moved = moveChain(graph, chain, fits, nodeMoves, summary.originals);
     summary.moved += moved.segments;
     summary.maxShift = Math.max(summary.maxShift, moved.max);
   }
@@ -327,6 +330,7 @@ function moveChain(
   chain: ChainLink[],
   fits: ReadonlyMap<Segment, CarriagewayFit>,
   nodeMoves: ReadonlyMap<number, Vector3>,
+  originals: Map<Segment, Vector3[]>,
 ): { segments: number; max: number } {
   // The chain's points in its own direction, each segment's first point shared with the last's end.
   const pts: Vector3[] = [];
@@ -487,6 +491,7 @@ function moveChain(
       own.push(moved[i]);
       if (i < last) own.push(...between(i));
     }
+    originals.set(seg, seg.pts);
     graph.reshape(seg, forward ? own : own.toReversed());
     if (seg.plateau) seg.plateau.shift = forward ? biggest : -biggest;
   });

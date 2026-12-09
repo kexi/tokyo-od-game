@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { gameStreetGraph, emptyRegulations } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { carriagewayWidth } from "../src/world/laneChange";
 import type { RoadAreaPolygon } from "../src/world/pavements";
-import type { RoadLine } from "../src/world/roads";
+import type { RoadLine, Segment } from "../src/world/roads";
+import { placeFrame, roadsOf, tileData } from "./roadFixtures";
 
 // A frame at 丸の内 and lines given in metres east / north of it.
 const frame = new LocalFrame(35.68, 139.765, 40);
@@ -147,6 +150,31 @@ describe("fitting the streets to PLATEAU's carriageway (plateauRoads.ts)", () =>
       });
       for (const p of ends) for (const q of ends) expect(p.distanceTo(q)).toBeLessThan(0.02);
     }
+  });
+
+  it("matches the regulations on the streets' GSI points: every segment's rules are as without the fit", () => {
+    // The 丸の内 fixture (tests/roadShape.test.ts): its streets, regulations and PLATEAU road areas.
+    const tile = "14552-6451";
+    const place = placeFrame(tile);
+    const { roads } = JSON.parse(
+      readFileSync(join(import.meta.dirname, "fixtures", "road-shape", "roads.json"), "utf8"),
+    ) as { roads: RoadAreaPolygon[] };
+    const plain = gameStreetGraph(roadsOf(tileData(tile)), noXw, place, tileData(tile)).graph;
+    const fitted = gameStreetGraph(roadsOf(tileData(tile)), noXw, place, tileData(tile), roads).graph;
+    const rulesOf = (seg: Segment) =>
+      JSON.stringify([
+        seg.onewayRule,
+        seg.limit,
+        seg.limitKind,
+        seg.rules,
+        seg.closures,
+        seg.lanes,
+        seg.noOvertake,
+      ]);
+    expect(fitted.segments.filter((seg) => Math.abs(seg.plateau?.shift ?? 0) > 0.3).length).toBeGreaterThan(
+      5,
+    );
+    expect(fitted.segments.map(rulesOf)).toEqual(plain.segments.map(rulesOf));
   });
 
   it("leaves the streets as they were without PLATEAU's road areas", () => {

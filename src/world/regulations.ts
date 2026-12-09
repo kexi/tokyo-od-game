@@ -468,7 +468,19 @@ export function applyRegulations(
   data: RegulationData,
   frame: LocalFrame,
   report: ReportDiagnostic = reportDiagnostic,
+  /**
+   * Streets moved onto PLATEAU's carriageway (plateauRoads.ts), with the GSI points they had: the
+   * rules are matched on those (one-way, limits, sections, closures, lanes stay what GSI's line
+   * matched: JARTIC traces its lines along GSI's, and matching on the moved line lost one-ways),
+   * and the stop lines, crosswalks and posts are placed on the moved streets.
+   */
+  matchOn: ReadonlyMap<Segment, Vector3[]> | null = null,
 ): AppliedRegulations {
+  const moved = new Map<Segment, Vector3[]>();
+  for (const [seg, pts] of matchOn ?? []) {
+    moved.set(seg, seg.pts);
+    graph.reshape(seg, pts);
+  }
   const oneways = new LineGrid<RuleTime>();
   for (const r of data.oneway) {
     const { time, next } = readTime(r, 0);
@@ -511,7 +523,7 @@ export function applyRegulations(
   const laneLines = new LineGrid<number>();
   for (const r of data.lanes) laneLines.add(r[0], toLocal(frame, r, 1));
   // Street index, shared by the OSM lane matcher (mutual nearest) and the point features below.
-  const segs = new LineGrid<Segment>();
+  let segs = new LineGrid<Segment>();
   for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
   const osmLanes = osmLaneMatcher(graph, data, frame, segs);
   // One matcher a code, in the order the data first lists the codes: seg.rules keeps that order.
@@ -640,6 +652,12 @@ export function applyRegulations(
     }
   }
   warnIfDistrictClosed(graph, report);
+  // Matched: the moved streets back, and the point features placed on them.
+  if (moved.size > 0) {
+    for (const [seg, pts] of moved) graph.reshape(seg, pts);
+    segs = new LineGrid<Segment>();
+    for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
+  }
 
   // Segment index for the point features.
   const resolveStopLine = (p: Vector3): StopLine | null => {

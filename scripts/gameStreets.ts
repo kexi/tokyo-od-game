@@ -154,8 +154,9 @@ export function gameStreetGraph(
 ): { graph: RoadGraph; applied: AppliedRegulations | null } {
   const joined = joinExpressway(streets, xw, () => {});
   const graph = new RoadGraph(joined, frame, () => {});
-  fitGraphToPlateau(graph, roadAreas, frame);
-  const applied = regs === null ? null : applyRegulations(graph, regs, frame, () => {});
+  const { originals } = fitGraphToPlateau(graph, roadAreas, frame);
+  // Matched on the streets' GSI points, placed on the moved ones, as the worker does.
+  const applied = regs === null ? null : applyRegulations(graph, regs, frame, () => {}, originals);
   // One-way as the section was resolved (regulations.ts streetSectionOf takes the rule's direction
   // whenever one is matched): the probes count at one moment only, so they take the one when the rule
   // is in force. Why not RoadGraph.setClock at some hour: outside a timed rule's hours the game does

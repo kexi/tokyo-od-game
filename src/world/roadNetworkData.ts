@@ -59,7 +59,7 @@ export type RoadNetworkData = {
   diagnostics: Array<RegulationDiagnostic | RoadDiagnostic>;
   computeMs: number;
   /** What fitting to PLATEAU did, where road areas were given (absent otherwise, as before). */
-  plateau?: PlateauFitSummary;
+  plateau?: Omit<PlateauFitSummary, "originals">;
 };
 export type RoadNetwork = {
   graph: RoadGraph;
@@ -81,8 +81,10 @@ export function computeRoadNetwork(input: RoadNetworkInput): RoadNetworkData {
   const lines = input.expressway ? joinExpressway(input.lines, input.expressway, report) : input.lines;
   const graph = new RoadGraph(lines, frame, report);
   // Before the regulations, so their stop lines, crosswalks and posts stand on the moved streets.
-  const plateau = fitGraphToPlateau(graph, input.roadAreas ?? [], frame);
-  const applied = input.regs ? applyRegulations(graph, input.regs, frame, (d) => diagnostics.push(d)) : null;
+  const { originals, ...plateau } = fitGraphToPlateau(graph, input.roadAreas ?? [], frame);
+  const applied = input.regs
+    ? applyRegulations(graph, input.regs, frame, (d) => diagnostics.push(d), originals)
+    : null;
   // Read here from the same records applyRegulations placed, so they stay index for index with
   // applied.signals. Why not in applyRegulations: AppliedRegulations.signals is positions only and
   // its other readers (and src/world/regulations.ts) need nothing more.
