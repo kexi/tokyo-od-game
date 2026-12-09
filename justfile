@@ -68,7 +68,7 @@ make-toei-bus-data:
 check-toei-bus-match flags="":
     pnpm exec tsx scripts/qa/toei-bus-match.ts {{ flags }}
 
-# 道路の形のルール（src/world/shapeRules/rules.ts の S1 中心線が急に折れない・S2 舗装の縁が折り返さない・S3 幅が急に跳ばない・S4 歩道が車線にかからない）を、tiles のフォルダ（gsi/16-x-y.pbf と plateau-<区>/16-x-y.mvt、既定 .qa/road-smooth/tiles）からゲームと同じに作った街路網で数え、ルールごとの件数を 1 行の JSON ログに、違反の一覧（緯度経度つき）を .qa/road-shape/<label>.json に書く
+# 道路の形のルール（src/world/shapeRules/rules.ts の S1 中心線が急に折れない・S2 舗装の縁が折り返さない・S3 幅が急に跳ばない・S4 歩道が車線にかからない・S5 車線が PLATEAU の車道の外に出ない）を、tiles のフォルダ（gsi/16-x-y.pbf と plateau-<区>/16-x-y.mvt、既定 .qa/road-smooth/tiles）からゲームと同じに作った街路網（PLATEAU の車道に合わせる。flags に --no-fit で合わせない）で数え、ルールごとの件数を 1 行の JSON ログに、違反の一覧（緯度経度つき）を .qa/road-shape/<label>.json に書く
 check-road-shape label tiles="" flags="":
     pnpm exec tsx scripts/checkRoadShape.ts {{ label }} {{ tiles }} {{ flags }}
 

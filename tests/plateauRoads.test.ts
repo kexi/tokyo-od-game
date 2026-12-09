@@ -106,6 +106,49 @@ describe("fitting the streets to PLATEAU's carriageway (plateauRoads.ts)", () =>
     expect(carriagewayWidth(fitted)).toBeGreaterThanOrEqual(12 - 0.5);
   });
 
+  it("keeps every street meeting at a junction meeting there when the junction moves", () => {
+    // A crossroads at the origin; PLATEAU's carriageway puts the east–west street 2 m north and the
+    // north–south one where it is, so the junction moves north: along the north–south street only,
+    // whose ends must go with it all the same (review: they stayed behind, 4 m off at worst).
+    const ew = [
+      street([
+        [-120, 0],
+        [0, 0],
+      ]),
+      street([
+        [0, 0],
+        [120, 0],
+      ]),
+    ];
+    const ns = [
+      street([
+        [0, -120],
+        [0, 0],
+      ]),
+      street([
+        [0, 0],
+        [0, 120],
+      ]),
+    ];
+    const { graph } = gameStreetGraph([...ew, ...ns], noXw, frame, null, [
+      area("carriageway", -130, -4, -8, 8),
+      area("carriageway", 8, -4, 130, 8),
+      area("carriageway", -6, -130, 6, -8),
+      area("carriageway", -6, 8, 6, 130),
+      area("junction", -8, -8, 8, 8),
+    ]);
+    expect(graph.segments.some((seg) => Math.abs(seg.plateau?.shift ?? 0) > 1)).toBe(true);
+    for (const [node, ids] of graph.nodes) {
+      const ends = [...new Set(ids)].flatMap((id) => {
+        const seg = graph.segments[id];
+        return [seg.from === node ? seg.pts[0] : null, seg.to === node ? seg.pts.at(-1)! : null].filter(
+          (p): p is NonNullable<typeof p> => p !== null,
+        );
+      });
+      for (const p of ends) for (const q of ends) expect(p.distanceTo(q)).toBeLessThan(0.02);
+    }
+  });
+
   it("leaves the streets as they were without PLATEAU's road areas", () => {
     const line = street([
       [-100, 0],

@@ -109,7 +109,8 @@ export function fitSegment(
       let lastCarriageway = start;
       let island = 0;
       let islandSinceCarriageway = 0;
-      while (Math.abs(at + sign * FIT_ACROSS) <= limit && isIn(at + sign * FIT_ACROSS, ROADWAY)) {
+      // `limit` bounds how far out on this side (sign · lateral), wherever the walk started.
+      while (sign * (at + sign * FIT_ACROSS) <= limit && isIn(at + sign * FIT_ACROSS, ROADWAY)) {
         at += sign * FIT_ACROSS;
         const isIsland = isIn(at, ISLAND) && !isIn(at, CARRIAGEWAY);
         if (isIsland) islandSinceCarriageway += FIT_ACROSS;
@@ -395,6 +396,11 @@ function moveChain(
   }
   profile[0] = startOffset;
   profile[n] = endOffset;
+  // Ends too far apart for the slope (a node shrink that did not settle): the straight line between
+  // them, the gentlest there is, rather than a step at one end.
+  const isUnreachable = Math.abs(endOffset - startOffset) > most * n + 1e-9;
+  if (isUnreachable)
+    for (let i = 0; i <= n; i++) profile[i] = startOffset + ((endOffset - startOffset) * i) / n;
   const offsetAt = (s: number) => {
     const x = Math.min(n, Math.max(0, s / step));
     const i = Math.min(n - 1, Math.floor(x));
@@ -428,7 +434,10 @@ function moveChain(
     if (dir.lengthSq() < 1e-9) dir.copy(next);
     dir.normalize();
     const mitre = 1 / Math.max(0.5, dir.dot(next));
-    const offset = i === 0 ? startOffset : i === pts.length - 1 ? endOffset : offsetAt(cum[i]);
+    // The ends go exactly where their node goes, so every street meeting there still meets.
+    if (i === 0) return p.clone().add(startMove);
+    if (i === pts.length - 1) return p.clone().add(endMove);
+    const offset = offsetAt(cum[i]);
     const slide = alongAt(cum[i]);
     if (Math.abs(offset) < 1e-6 && Math.abs(slide) < 1e-6) return p.clone();
     return p
@@ -460,13 +469,17 @@ function moveChain(
   chain.forEach(({ seg, forward }, k) => {
     const first = firstOf[k];
     const last = first + seg.pts.length - 1;
+    // Whether it moves at all: any point displaced (its ends by a node's move along it count too,
+    // review: a street a node moved only along was left behind, 4 m from the others' ends).
+    let displaced = 0;
+    for (let i = first; i <= last; i++) displaced = Math.max(displaced, moved[i].distanceTo(pts[i]));
     let biggest = 0;
-    for (let i = first; i < last; i++)
-      for (const s of [cum[i], (cum[i] + cum[i + 1]) / 2]) {
+    for (let i = first; i <= last; i++)
+      for (const s of i < last ? [cum[i], (cum[i] + cum[i + 1]) / 2] : [cum[i]]) {
         const shift = offsetAt(s);
         if (Math.abs(shift) > Math.abs(biggest)) biggest = shift;
       }
-    if (Math.abs(biggest) <= 0.05) return;
+    if (displaced <= 0.01) return;
     segments++;
     max = Math.max(max, Math.abs(biggest));
     const own: Vector3[] = [];
@@ -480,8 +493,12 @@ function moveChain(
   return { segments, max };
 }
 
-/** Two nodes' moves across the chain between them differ by no more than this per metre of it (4.5°). */
-const NODE_MOVE_SLOPE = Math.tan((4.5 * Math.PI) / 180);
+/**
+ * Two nodes' moves across the chain between them differ by no more than this per metre of it: the
+ * profile's own slope, or its ends could not both be met (review: at 4.5° the profile kept a step
+ * by its start).
+ */
+const NODE_MOVE_SLOPE = SHIFT_SLOPE;
 /** A junction whose streets disagree by more than this (m) about where it should go stays put. */
 const NODE_MOVE_DISAGREEMENT = 1;
 
@@ -572,7 +589,7 @@ function junctionMoves(
   }
   // No chain between two nodes steeper than NODE_MOVE_SLOPE across: the larger move shrinks.
   const across = (move: Vector3 | undefined, d: Vector3) => (move ? move.x * d.z - move.z * d.x : 0);
-  for (let round = 0; round < 16; round++) {
+  for (let round = 0; round < 64; round++) {
     let isSettled = true;
     for (const chain of chains) {
       const { a, b, da, db, length } = endsOf(chain);

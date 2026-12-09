@@ -60,6 +60,8 @@ export const WARD_TILES: Record<string, string> = {
   江戸川区: "66/a420a9-0992-4546-a076-2b243c1a94f6/13123_edogawa-ku_pref_2025_citygml_1_op_tran_mvt_lod2",
 };
 const ZOOM = 16;
+/** How long one PLATEAU tile may take before it counts as failed (ms). */
+const TILE_TIMEOUT_MS = 15_000;
 /** Kerb height. PLATEAU LOD2 has no heights across the road; 15 cm is the usual 歩道 kerb. */
 export const KERB = 0.15;
 const EDGE_STEP = 4; // m between vertices along a ring, so the paving follows the terrain
@@ -115,7 +117,10 @@ export class PavementTiles {
 }
 
 async function fetchTile(base: string, x: number, y: number): Promise<TranTile> {
-  const res = await fetch(`${ASSETS}/${base}/${ZOOM}/${x}/${y}.mvt`);
+  // A tile that hangs would hold up the streets, which now wait for these: give up (a failed tile).
+  const res = await fetch(`${ASSETS}/${base}/${ZOOM}/${x}/${y}.mvt`, {
+    signal: AbortSignal.timeout(TILE_TIMEOUT_MS),
+  });
   // Tiles outside a ward's data are missing (403 from the bucket, or 404).
   if (res.status === 403 || res.status === 404) return { paving: [], roads: [] };
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
