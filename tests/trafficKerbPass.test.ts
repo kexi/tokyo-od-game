@@ -85,7 +85,7 @@ type Car = {
   seg: Segment;
   vehicle: VehicleInstance | null;
   kerb: KerbMemory;
-  kerbLog: { pass: string | null };
+  kerbLog: { pass: string | null; follow: { riderId: number; since: number } | null };
 };
 type Inside = { serial: number; cars: Car[] };
 
@@ -380,6 +380,22 @@ describe("a two-way 4.3 m street (no room on its own side, design §1.4 D)", () 
         expect(measure(graph, car, rider).ahead).toBeLessThan(-(car.half + rider.half));
       }
       expect(car.kerbLog.pass).toContain("/follow/noOvertake/");
+    } finally {
+      world.free();
+    }
+  });
+
+  it("ends a follow once no rider is about it any longer (traffic_kerb_follow counts a later one from its start)", () => {
+    const { world, seg, ai, inside } = traffic(street(4.3, 0), true);
+    try {
+      const p = farPlayer();
+      const car = placeSedan(ai, inside, seg, 30, p);
+      const rider = adoptRider(ai, seg, car.dir, car.s + 40);
+      for (let i = 0; i < 60 * 12; i++) step(ai, p);
+      expect(car.kerbLog.follow?.riderId).toBe(rider.id);
+      ai.release(rider);
+      for (let i = 0; i < 60 * 5; i++) step(ai, p);
+      expect(car.kerbLog.follow).toBeNull();
     } finally {
       world.free();
     }
@@ -783,7 +799,8 @@ describe("a pass not yet out for when the nose comes to the tail (Fable's review
   });
 });
 
-describe("a standing rider the car's nose has got past (Fable's review of T1)", () => {
+// 33 starts of 60 s each: 7.3–7.5 s with four test files at once under load (PR B3's look weighs more).
+describe("a standing rider the car's nose has got past (Fable's review of T1)", { timeout: 30_000 }, () => {
   // As the crosswalk overshoot above, from starts 0.25 m apart: the rider halts 3 m before a crosswalk
   // as the car comes up, too late for some starts to stop behind it. Before the fix the rider was no
   // car in front for one frame only, and from the next the look took its centre in again: 5 sedans

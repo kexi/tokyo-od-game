@@ -28,7 +28,7 @@ import { leftOf } from "./roads";
  */
 
 /** Turns smaller than this keep the lane line (pure pursuit rounds them within the lane). */
-const TURN_MIN = (45 * Math.PI) / 180;
+export const TURN_MIN = (45 * Math.PI) / 180;
 /** Larger ones are U-turns, which the traffic does not make at a junction. */
 const TURN_MAX = (150 * Math.PI) / 180;
 /**
@@ -72,6 +72,18 @@ export type TurnVehicle = {
   lock: number;
   /** A bus or a lorry (LARGE_RIGHT_MIN_CARRIAGEWAY). */
   isLarge: boolean;
+  /**
+   * A bicycle at the left edge (PR B3, 第34条第1項「できる限り道路の左側端に沿つて」): its left turn's
+   * arc as tight as it turns (under the car's MIN_RADIUS) between its lines, which it does not move
+   * off to keep its inner side off the kerb corner. Why not the car's 6 m: laid between lines 0.35 m
+   * in from the kerbs, a 6 m arc would cut 2 m into the corner the game draws square (by its geometry);
+   * its own 2.6 m cut 0.4 m (Node).
+   * Why not moved off its line as a bus is: on a 9 m road the move put the rider's centre 0.5 m into
+   * the traffic's lane past the corner; moved out only to keep its body on the carriageway (no margin
+   * past that), the cars coming along the road it turned onto slowed to a walk for it in 3 of 32
+   * runs and a 9 m street onto a 9 m road overlapped in 3 of 64 (Node, the review's T junction).
+   */
+  hugsKerb?: boolean;
 };
 
 export type TurnRoad = {
@@ -177,7 +189,7 @@ export function turnPath(
   for (let pass = 0; pass < 2; pass++) {
     const isLeft = kind === "left";
     if (isLeft) {
-      const need = innerClear(v, radius, theta);
+      const need = v.hugsKerb ? 0 : innerClear(v, radius, theta);
       inLine = Math.max(rightmost(into, v, radius), Math.min(into.offset, into.half - need));
       outLine = Math.max(rightmost(out, v, radius), Math.min(out.offset, out.half - need));
     } else {
@@ -201,6 +213,7 @@ export function turnPath(
       maxBack: Math.max(0, into.room - taperIn),
       maxAhead: Math.max(0, out.room - taperOut),
       minRadius,
+      radiusFloor: v.hugsKerb ? 0 : undefined,
     });
     if (!path) return null;
     radius = path.radius;

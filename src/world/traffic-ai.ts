@@ -15,6 +15,7 @@ import { laden, VEHICLE_SPECS, yawInertia, type MassClass } from "../physics/mas
 import { log } from "../log";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import type { Approach, TrafficControl } from "./trafficControl";
+import type { Assumption } from "../expressway/assumptions";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
 import { classOf, isDrivable } from "./roadClass";
@@ -49,11 +50,11 @@ import {
   type RiderSight,
 } from "./trafficKerb";
 import { branchLink, intoTrunkLane, reachesStreets, runOf, type LaneLink } from "./laneLinks";
-import { ROADWAY_REAR_CHECK_M } from "./streetLifeAssumptions";
+import { ROADWAY_ENTRY_YIELD, ROADWAY_REAR_CHECK_M } from "./streetLifeAssumptions";
 import { CAR_HALF } from "../physics/carBody";
 import { mainCarsAt, mergeSpeedCap, taperOf } from "../game/merging";
 import { placeOnRoute } from "../game/autoTraffic";
-import { alongTurn, pointOnTurn, turnPath, type TurnPath, type TurnRoad } from "./trafficTurn";
+import { alongTurn, pointOnTurn, TURN_MIN, turnPath, type TurnPath, type TurnRoad } from "./trafficTurn";
 import {
   isHeavyKind,
   kindRoll,
@@ -166,14 +167,24 @@ type AiCar = {
   shiftLag: number;
 };
 
-/** A turn between two roads, for one car (trafficTurn.ts); `path` null: no arc there (too slight, no room). */
-type CarTurn = { from: Segment; fromDir: 1 | -1; to: Segment; toDir: 1 | -1; path: TurnPath | null };
+/**
+ * A turn between two roads, for one car (trafficTurn.ts); `path` null: no arc there (too slight, no
+ * room); `onLine`: the path is laid along its pilot's lines (CarPilot.turnLine), not the lanes.
+ */
+type CarTurn = {
+  from: Segment;
+  fromDir: 1 | -1;
+  to: Segment;
+  toDir: 1 | -1;
+  path: TurnPath | null;
+  onLine: boolean;
+};
 
 /**
  * A car on or coming up to a turn's path (turnFrame): how far along the path it is (m; − short of its
- * start) and its route distance to the junction's node (m; − past it).
+ * start), its route distance to the junction's node (m; − past it), and CarTurn's `onLine`.
  */
-type TurnFrame = { path: TurnPath; at: number; toNode: number };
+type TurnFrame = { path: TurnPath; at: number; toNode: number; onLine: boolean };
 
 /** A rider at the left edge (AdoptSpec.kerbRider). */
 export type KerbRider = {
@@ -315,6 +326,73 @@ export type CarPilot = {
    * would be passed by the cars behind as it pulls out of its stop (第31条の2).
    */
   standingRider?(car: AdoptedCar): KerbRider | null;
+  /**
+   * While true (absent: never), a two-wheeler standing (under WALK_ACROSS_BELOW) walks its body
+   * across to its line at WALK_ACROSS_MPS, feet down, its heading kept. Set by the owner each frame.
+   * Why (PR B3): a car steers only moving on (pure pursuit), so a rider that had stopped short of
+   * someone standing on its line with its line out and its body not yet could neither move across
+   * nor on, and stood as long as they did (100 s and more). Why not a sharper lock at a walk: it
+   * still needs room ahead, and a rider that stopped as someone stepped on 4 m ahead had 0.2 m.
+   */
+  walksAcross?: boolean;
+  /**
+   * A rider at the left edge's (absent: the traffic's own turns): the line it keeps on `seg` (m left
+   * of the centreline), along which its left turns' paths are laid (planTurn), and how far left of
+   * that line it drives now (m; − right of it), which is all its shift on such a path.
+   * Why (PR B3): with no path, its line ran to the node and jumped there to the next road's line, so a
+   * rider turning out of a side street rode on past where its new line was and swung up to 3.1 m right
+   * of it into the traffic's lane (Node, a 4.3 m street onto 9–25 m roads); the cars behind then took
+   * it for a car on their lane or not at all, and went by it into its body (the round-5 review).
+   */
+  turnLine?(seg: Segment): number;
+  lineExtra?(car: AdoptedCar): number;
+};
+
+/**
+ * How far apart (m) the bodies of a roadway rider and a car coming the other way must pass for the
+ * look to let the other be (PR B3): the gap a rider going out round someone on foot keeps off an
+ * oncoming body (ROADWAY_WALKER's oncomingGapM, 0.3 m) less a margin for the two lines' sway.
+ */
+const ONCOMING_RIDER_KEEP = 0.2;
+/** Half the player's car's width (m; carBody.ts CAR_HALF.x), and the robotaxi's (the same body). */
+const PLAYER_HALF_WIDTH = 0.92;
+
+/**
+ * A car turning right yields to what comes the other way into the junction (第37条, rightTurnWait):
+ * the metres past its arc's start the turn takes to clear, the margin (s), how far up the other road
+ * it looks (m), and whether cars are yielded to as well as riders.
+ */
+export const RIGHT_TURN_YIELD: Assumption<{
+  clearM: number;
+  marginS: number;
+  reachM: number;
+  cars: boolean;
+}> = {
+  value: { clearM: 12, marginS: 1.5, reachM: 60, cars: true },
+  verified: false,
+  reason:
+    "仮定（PR B3）。第37条は「進行妨害をしてはならない」とだけ書く。右折の弧の始まりから 12 m で抜けきるとみなし、その時間に 1.5 s を足した間に交差点へ着く対向の直進・左折車（60 m まで）を待つ",
+};
+
+/**
+ * A car whose turn takes its body over the centre line of the road it turns into waits short of its
+ * arc for a rider coming along that road toward the junction (turnInWait): the margin (s) and how far
+ * up the road it looks (m).
+ */
+export const TURN_IN_YIELD: Assumption<{ marginS: number; reachM: number }> = {
+  value: { marginS: 1.5, reachM: 60 },
+  verified: false,
+  reason:
+    "仮定（PR B3）。曲がった先の道の中央線を車体が越える曲がり方（幅 4.3 m の道へ入るセダンなど）では、その道を交差点へ向かってくる自転車の側を塞ぐので、曲がり終えて自分の車線に戻るまでの時間に 1.5 s を足した間に、その区間へ着く自転車（60 m まで）を弧の手前で待つ（第70条の安全運転の義務からの推定。条文に定めは無い）",
+};
+
+/**
+ * Where a look measures from (TrafficAI.look): the band from `origin` along `dir` (null: none), and the
+ * line on ahead with where the car itself is on it (null: none).
+ */
+type LookWay = {
+  band: { origin: Vector3; dir: Vector3 } | null;
+  line: { points: Vector3[]; cum: number[]; selfAt: number } | null;
 };
 
 /** A car to put on the road under a pilot (adopt()). */
@@ -407,6 +485,11 @@ const SPAWN_RADIUS = 350;
  * player's car (drive(): the `player` update() is given) (m).
  */
 const NEAR_PLAYER_M = 60;
+/**
+ * No car of the traffic's own appears nearer than this to a roadway rider (m, spawn(); PR B3): the
+ * same 10 m a rider keeps from the cars where it appears (bicycles.ts SPAWN_CLEAR_M).
+ */
+const SPAWN_RIDER_CLEAR_M = 10;
 const DESPAWN_RADIUS = 450;
 // Beyond this, cars may come and go even in view (fog and buildings hide it).
 const FAR = 600;
@@ -416,10 +499,25 @@ const GRAVITY = 9.81;
 const MAX_STEER = 0.6;
 const MAX_STEER_BIKE = 0.45;
 const MAX_LEAN = 0.6; // rad, a bike leaned well over in a tight turn
+/**
+ * A rider walking its bike across to its line (CarPilot.walksAcross): below this it counts as
+ * standing (m/s), and how fast it walks the bike sideways (m/s; a slow step, 0.85 m in about 2 s).
+ */
+const WALK_ACROSS_BELOW = 0.3;
+const WALK_ACROSS_MPS = 0.4;
 const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
 const STOP_LINE_GAP = 4.5;
+/** A rider looks for the wider road's traffic (TrafficAI.entryWait) from this far short of its road's end (m). */
+const ENTRY_LOOK_M = 40;
+/**
+ * The most roads routeAhead lays on past the car's own. Why not lanePath's 8: a rider looks 43 m on for
+ * people on foot, and eight pieces of 1.2–2.5 m (高円寺南 has 153 under 5 m on the riders' streets)
+ * reach 10–20 m of it; 64 reach 43 m unless they average under 0.7 m, and a ring of pieces of next to
+ * no length still ends.
+ */
+const ROUTE_AHEAD_ROADS = 64;
 const COMFORT_DECEL = 5; // m/s², for deciding whether a yellow/red can still be stopped for
 
 /**
@@ -456,6 +554,13 @@ const turnKeepSpeed = (radius: number) => Math.min(15 / 3.6, Math.sqrt(2.5 * rad
  * between 7.5 m streets crossed into the oncoming lane before the junction); 4, 6 and 8 m were tried.
  */
 const TURN_PURSUIT = 4;
+/**
+ * …and on a rider's kerbside arc (CarPilot.turnLine) no farther than this share of its radius: an arc
+ * of 2.7 m (trafficTurn.ts hugsKerb) aimed 4 m along was cut into the corner the game draws square.
+ * Why not on every arc: one the room squeezes under 6 m (a bus between road pieces of 10–30 m) would
+ * be aimed shorter too, a change to the traffic's own turns that was not measured.
+ */
+const TURN_PURSUIT_PER_RADIUS = 0.75;
 
 export class TrafficAI {
   /** Whether a point is in the camera's view (set by the game each frame). */
@@ -487,6 +592,11 @@ export class TrafficAI {
   private cars: AiCar[] = [];
   /** Other vehicles the AI must not drive into (the robotaxi), set every frame. */
   extraObstacles: Vector3[] = [];
+  /**
+   * The heading of each of extraObstacles, by index (null or absent: unknown). A rider at the left edge
+   * takes one coming the other way in by the two bodies' widths (look, PR B3).
+   */
+  extraObstacleForwards: Array<Vector3 | null> = [];
   private parked: ParkedCar[] = [];
   private graph: RoadGraph | null = null;
   /**
@@ -680,9 +790,15 @@ export class TrafficAI {
     return this.parked.map((p) => ({ position: p.object.position, yaw: p.object.rotation.y, key: p.object }));
   }
 
-  /** Visit each car for the traffic hum: its object (identity and pose), speed (m/s), model kind. */
-  forEachCar(visit: (object: Object3D, speed: number, kind: VehicleKind | null) => void): void {
-    for (const c of this.cars) visit(c.object, c.speed, c.vehicle?.kind ?? null);
+  /**
+   * Visit each car for the traffic hum: its object (identity and pose), speed (m/s), model kind, and
+   * half its body's width (m; a roadway rider weighs whether the car behind it gets by, PR B3).
+   */
+  forEachCar(
+    visit: (object: Object3D, speed: number, kind: VehicleKind | null, halfWidth: number) => void,
+  ): void {
+    for (const c of this.cars)
+      visit(c.object, c.speed, c.vehicle?.kind ?? null, c.vehicle ? c.vehicle.width / 2 : 0.92);
   }
 
   /** Every car the traffic drives, adopted ones included. */
@@ -789,7 +905,7 @@ export class TrafficAI {
       const c = this.cars[i];
       if (c.kerbRider) this.tickFollowed(c, dt);
       const { pos, dir } = this.pose(graph, c);
-      if (c.pilot) c.shiftLag = this.lagOf(c, pos, dir);
+      if (c.pilot) c.shiftLag = this.isOnOwnArc(c) ? Infinity : this.lagOf(c, pos, dir);
       // Never vanish in front of the camera: only out of view, or very far (or stuck at a dead end).
       // An adopted car leaves only when its owner releases it.
       const away = pos.distanceTo(focus);
@@ -854,6 +970,11 @@ export class TrafficAI {
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
     if (kerb) this.noteKerb(c, kerb);
+    // With no rider about any longer, the follow it was on has ended. Why (PR B3, the round-8 review's
+    // nit made check-bicycles read it every frame): kept, a car that stayed behind a rider for its own
+    // left turn and came up behind the same rider again 44 s later was logged as following it 44.5 s,
+    // with no line at 10 s (check-bicycles' day phase at Ginza, round 10).
+    else c.kerbLog.follow = null;
     // The pilot's own stop (a bus stop) is a stop line: its front halts just short of the point.
     const halt = c.pilot ? c.pilot.haltAhead(c, dt) + STOP_LINE_GAP : Infinity;
     const isCarBeside = this.isHeldBeside(c, dt);
@@ -925,13 +1046,29 @@ export class TrafficAI {
     const nextS = next.dir === 1 ? onNext : next.seg.length - onNext;
     const isPastStart = nextS > 0.05;
     if (!isPastStart) return false;
-    const nextLane = this.lanePoint(graph, next.seg, next.dir, nextS).pos;
+    const nextLane = this.ownLinePoint(graph, c, next.seg, next.dir, nextS);
     const onHere = graph.nearestOn(c.seg, centre).s;
     const hereS = Math.max(c.s, c.dir === 1 ? onHere : c.seg.length - onHere);
-    const hereLane = this.lanePoint(graph, c.seg, c.dir, Math.min(hereS, c.seg.length)).pos;
+    const hereLane = this.ownLinePoint(graph, c, c.seg, c.dir, Math.min(hereS, c.seg.length));
     const toNext = Math.hypot(centre.x - nextLane.x, centre.z - nextLane.z);
     const toHere = Math.hypot(centre.x - hereLane.x, centre.z - hereLane.z);
     return toNext < toHere;
+  }
+
+  /**
+   * Its lane's point `s` m along `seg` driven `dir`, or, for a rider at the left edge with lines of its
+   * own (CarPilot.turnLine), its line's point there: what isRoundCorner measures it from.
+   * Why (PR B3, round 10): a rider turning left out of a 4.3 m street onto a 40 m road of 4 lanes each
+   * way at Ginza rode its kerbside arc onto its new line by that road's kerb, 15 m short of the node,
+   * and from there the traffic's lane of the 40 m road lay farther off than the street's lane beside
+   * it, so it was never moved on: aimed back along the street, it rode round in circles at the mouth
+   * (put back unseen every 4.5 s, and into a car that had stopped behind it once).
+   */
+  private ownLinePoint(graph: RoadGraph, c: AiCar, seg: Segment, dir: 1 | -1, s: number): Vector3 {
+    const at = this.lanePoint(graph, seg, dir, s);
+    const line = c.kerbRider !== null ? c.pilot?.turnLine?.(seg) : undefined;
+    if (line === undefined) return at.pos;
+    return at.pos.add(leftOf(at.dir, line - laneCentreOffset(seg, 0, 1), this.tmpShift));
   }
 
   /**
@@ -997,7 +1134,7 @@ export class TrafficAI {
     const centre = this.tmpPose.copy(c.rear).addScaledVector(this.forwardOf(c.yaw), c.wheelbase / 2);
     const turn = this.turnFrame(c, centre);
     const isOnPath = turn !== null && turn.at >= 0 && turn.at <= turn.path.total;
-    if (isOnPath) return this.shifted(c, 0, pointOnTurn(turn.path, turn.at));
+    if (isOnPath) return this.shifted(c, 0, pointOnTurn(turn.path, turn.at), turn.onLine);
     return this.shifted(c, 0, this.lanePoint(graph, c.seg, c.dir, c.s, c.xwLane));
   }
 
@@ -1009,17 +1146,21 @@ export class TrafficAI {
    * Not in lanePath: the look follows the lane the traffic behind drives. The others' looks take a
    * shifted car in where its lane is (laneSpot), so the car behind waits on the same line however
    * far it pulled in (a bus at its stop, design §3.5, 第31条の2), unless kerbPass lets it by.
+   * `onLine`: `at` is on a turn's path laid along its pilot's lines (CarPilot.turnLine), which holds
+   * its line already, and only what it drives off that line (lineExtra) is added.
    */
   private shifted(
     c: AiCar,
     ahead: number,
     at: { pos: Vector3; dir: Vector3; right?: number },
+    onLine = false,
   ): { pos: Vector3; dir: Vector3 } {
     // On a turn's path already moved right of its lane (`right`, trafficTurn.ts), it moves right for a
     // rider only by what is left of kerb.shift: kerbRoom weighed the shift from the lane, and the two
     // added took a car moved over for a right turn past a rider over the centre line unchecked.
     const kerbShift = Math.max(0, c.kerb.shift - (at.right ?? 0));
-    const shift = (c.pilot?.shiftAt(c, ahead) ?? 0) - kerbShift;
+    const own = onLine ? (c.pilot?.lineExtra?.(c) ?? 0) : (c.pilot?.shiftAt(c, ahead) ?? 0);
+    const shift = own - kerbShift;
     if (shift !== 0) at.pos.add(leftOf(at.dir, shift, this.tmpShift));
     return at;
   }
@@ -1040,7 +1181,10 @@ export class TrafficAI {
    * line and does not swerve, so "room" would again be a threshold on the shift.
    * Why not the whole shift: a bus pulling in over a short way stood with its body 0.21 m off its
    * lane while its pilot said 2.64 m; moved back by all of it, it was 2.43 m right of its lane, out
-   * of the look's 2.2 m, and the car behind drove through it (one-way, three lanes).
+   * of the look's 2.2 m, and the car behind drove through it (one-way, three lanes). A rider at the
+   * left edge is moved back the same way (PR B3): moved back by its whole shift (3.3 m on a 25 m
+   * road), one swung right of its line after a left turn left the look's 2.2 m and was gone by
+   * unweighed (the round-5 review); on its kerbside arc it is taken where it is (isOnOwnArc).
    * A shifted car's spot is one shared vector (tmpSpot), overwritten by the next call: use it at once.
    */
   private laneSpot(o: AiCar): Vector3 {
@@ -1057,6 +1201,7 @@ export class TrafficAI {
   }
 
   private readonly tmpSpot = new Vector3();
+  private readonly tmpBack = new Vector3();
 
   /** For a bus at its stop: how long (s) the cars beside it on their latch have been at rest (isHeldBeside). */
   private readonly besideAtRest = new WeakMap<AiCar, number>();
@@ -1154,6 +1299,67 @@ export class TrafficAI {
     const at = c.object.position;
     const left = (at.x - pos.x) * dir.z - (at.z - pos.z) * dir.x;
     return Math.max(0, -left);
+  }
+
+  /**
+   * Whether `c` is on a turn's path laid along its pilot's own lines (CarPilot.turnLine: a rider's
+   * kerbside left turn), where laneSpot takes it where its body is (shiftLag Infinity).
+   * Why: its pilot's shift there is its line's on the road it leaves, and moved back by it right of a
+   * heading turned across the road, a rider standing at a 7.5 m road's edge for a saloon came 0.9 m
+   * nearer the saloon's lane, into its look's 2.2 m: the saloon slowed from 30 to 2.6 km/h for it
+   * (a 9 m street onto that road, Node), the very car it stood for.
+   */
+  private isOnOwnArc(c: AiCar): boolean {
+    if (c.kerbRider === null || !c.pilot?.turnLine) return false;
+    const centre = this.tmpArc.copy(c.rear).addScaledVector(this.forwardOf(c.yaw), c.wheelbase / 2);
+    const turn = this.turnFrame(c, centre);
+    return turn !== null && turn.onLine && turn.at >= 0 && turn.at <= turn.path.total;
+  }
+
+  private readonly tmpArc = new Vector3();
+
+  /**
+   * The kerbside left turn (CarPilot.turnLine, PR B3) an adopted rider is on or coming up to: its path,
+   * how far along it the rider's centre is (m; − short of its start), the route distance from the
+   * centre to the junction's node (m; − past it) and the line's extra its pilot drives off the path
+   * (CarPilot.lineExtra); null: none (not on a path of its own lines, or past its end).
+   * Why for the owner: on the arc its body cuts the corner, and measured by the route through the node
+   * it met someone standing at the corner 4 m before it thought (the round-6 review, 高円寺南 seg 1545).
+   */
+  kerbTurnOf(car: AdoptedCar): { path: TurnPath; at: number; toNode: number; extra: number } | null {
+    const c = this.cars.find((x) => x === car);
+    const isOnOwnLines = c !== undefined && c.kerbRider !== null && c.pilot?.turnLine !== undefined;
+    if (!isOnOwnLines || !c) return null;
+    const centre = this.tmpArc.copy(c.rear).addScaledVector(this.forwardOf(c.yaw), c.wheelbase / 2);
+    const turn = this.turnFrame(c, centre);
+    const isOnOrComing = turn !== null && turn.onLine && turn.at <= turn.path.total;
+    if (!isOnOrComing || !turn) return null;
+    return { path: turn.path, at: turn.at, toNode: turn.toNode, extra: c.pilot?.lineExtra?.(c) ?? 0 };
+  }
+
+  /**
+   * The roads an adopted car takes after the one it is on, until they reach `metres` on from where it
+   * is: its route, chosen ahead as the traffic chooses it (upcoming(): its pilot asked with the
+   * traffic's own exits, and kept until reached); fewer where its way ends, at most ROUTE_AHEAD_ROADS.
+   * Why for the owner (PR B3, the round-8 review): a rider looking for people on foot on its road and
+   * the next only saw no one past a short piece (高円寺南 seg 1581, 2.5 m; seg 2414, 1.2 m), took
+   * someone on 5.6–9 m ahead at 19 km/h and touched them (−0.14 and −0.36 m, Node).
+   * Why not the pilot's own answers: they reach only as far as the traffic has looked (lanePath: 8
+   * roads, about 24 m), and an answer asked with exits other than the traffic's would be kept for it too.
+   */
+  routeAhead(car: AdoptedCar, metres: number): PilotStep[] {
+    const c = this.cars.find((x) => x === car);
+    const graph = this.graph;
+    if (!c || !graph) return [];
+    const roads: PilotStep[] = [];
+    let toEnd = c.seg.length - c.s;
+    for (let k = 0; k < ROUTE_AHEAD_ROADS && toEnd < metres; k++) {
+      const next = this.upcoming(graph, c, k);
+      if (!next) break;
+      roads.push(next);
+      toEnd += next.seg.length;
+    }
+    return roads;
   }
 
   /** The rider at the left edge a car is to the others now: its own for good, or its pilot's for now. */
@@ -1306,6 +1512,17 @@ export class TrafficAI {
     }
     // Two wheels: the bike's lock and lean (a street bicycle's lean goes on its owner's inner group).
     const isBike = c.vehicle?.kind === "motorbike" || c.vehicle?.kind === "bicycle";
+    // Standing with its owner's line out where riding on cannot bring its body over: it walks the
+    // bike sideways onto the line (CarPilot.walksAcross), as far as WALK_ACROSS_MPS allows a frame.
+    const isWalkingAcross = isBike && c.speed < WALK_ACROSS_BELOW && c.pilot?.walksAcross === true;
+    if (isWalkingAcross) {
+      const want = this.aheadPose(graph, c, 0).pos;
+      const left = new Vector3(fwd.z, 0, -fwd.x);
+      const off = (want.x - centre.x) * left.x + (want.z - centre.z) * left.z;
+      const step = Math.max(-WALK_ACROSS_MPS * dt, Math.min(WALK_ACROSS_MPS * dt, off));
+      c.rear.addScaledVector(left, step);
+      centre.addScaledVector(left, step);
+    }
     const lock = isBike ? MAX_STEER_BIKE : MAX_STEER;
     // The tightest circle the car can drive: a target inside it can never be reached, and pure
     // pursuit then circles it at full lock for ever (seen at junctions of short road pieces and on
@@ -1315,8 +1532,15 @@ export class TrafficAI {
     const base = Math.max(3.5, Math.min(12, 3 + c.speed * 0.55));
     let curvatureWanted = 0;
     const turn = this.turnFrame(c, centre);
-    const isOnTurn = turn !== null && turn.at >= 0;
-    const look = isOnTurn ? TURN_PURSUIT - c.wheelbase / 2 : c.wheelbase / 2 + base;
+    const turnAim = turn?.onLine
+      ? Math.min(TURN_PURSUIT, TURN_PURSUIT_PER_RADIUS * turn.path.radius)
+      : TURN_PURSUIT;
+    const laneLook = c.wheelbase / 2 + base;
+    // A rider's kerbside arc (onLine) is aimed along from as near short of it as the lane's aim
+    // reaches. Why: aimed from the lane's 3.5–12 m before it, the rider turned off its line 3 m short
+    // of the arc and ran 0.9 m inside it, over the corner the game draws square.
+    const isOnTurn = turn !== null && (turn.at >= 0 || (turn.onLine && turn.at >= -laneLook));
+    const look = isOnTurn ? turnAim - c.wheelbase / 2 : laneLook;
     for (let extra = 0; ; extra += 4) {
       const target = this.ahead(graph, c, look + extra, turn);
       const dx = target.x - c.rear.x;
@@ -1410,7 +1634,7 @@ export class TrafficAI {
     const isShortOfPath = l < 0;
     if (isShortOfPath) return this.aheadPose(graph, c, metres).pos;
     const isOnPath = l <= turn.path.total;
-    if (isOnPath) return this.shifted(c, metres, pointOnTurn(turn.path, l)).pos;
+    if (isOnPath) return this.shifted(c, metres, pointOnTurn(turn.path, l), turn.onLine).pos;
     // Past the path's end: on along the lane of the road it rejoins, by the route.
     return this.aheadPose(graph, c, turn.toNode + turn.path.end + (l - turn.path.total)).pos;
   }
@@ -1426,7 +1650,7 @@ export class TrafficAI {
     const behind = c.turned;
     const isLeaving = behind?.path && behind.to === c.seg && behind.toDir === c.dir && c.s <= behind.path.end;
     if (isLeaving && behind?.path) {
-      return { path: behind.path, at: alongTurn(behind.path, centre), toNode: -c.s };
+      return { path: behind.path, at: alongTurn(behind.path, centre), toNode: -c.s, onLine: behind.onLine };
     }
     const ahead = c.turn;
     const isComing = ahead?.path && ahead.from === c.seg && ahead.fromDir === c.dir;
@@ -1434,7 +1658,7 @@ export class TrafficAI {
     const toNode = c.seg.length - c.s;
     const isShort = -toNode < ahead.path.start;
     const at = isShort ? -toNode - ahead.path.start : alongTurn(ahead.path, centre);
-    return { path: ahead.path, at, toNode };
+    return { path: ahead.path, at, toNode, onLine: ahead.onLine };
   }
 
   /** Lane point and direction `metres` ahead along the route, through as many roads as it takes. */
@@ -1470,10 +1694,12 @@ export class TrafficAI {
     const next = c.route[0];
     const isNear = c.seg.length - c.s <= TURN_LOOK;
     const isStreet = runOf(c.seg) === null && next !== undefined && runOf(next.seg) === null;
-    // Not a rider at the left edge (a bicycle, PR B1): a right turn's path would pull it out to the
-    // centre line, and a bicycle turns right in two stages (第34条第3項), which is its owner's to drive.
+    // A rider at the left edge (a bicycle, PR B1) only with lines of its own to lay a left turn along
+    // (CarPilot.turnLine, PR B3), and only its left turns (below).
     const isKerbRider = c.kerbRider !== null;
-    if (!isNear || !isStreet || !next || isKerbRider) {
+    const line = isKerbRider ? (c.pilot?.turnLine?.bind(c.pilot) ?? null) : null;
+    const isRiderWithoutLine = isKerbRider && line === null;
+    if (!isNear || !isStreet || !next || isRiderWithoutLine) {
       c.turn = null;
       return;
     }
@@ -1485,8 +1711,8 @@ export class TrafficAI {
       .sample(c.seg, c.dir === 1 ? c.seg.length : 0)
       .pos.clone()
       .setY(0);
-    const into = this.turnRoad(graph, c.seg, c.dir, true);
-    const out = this.turnRoad(graph, next.seg, next.dir, false);
+    const into = this.turnRoad(graph, c.seg, c.dir, true, line);
+    const out = this.turnRoad(graph, next.seg, next.dir, false, line);
     const kind = c.vehicle?.kind;
     const isBike = kind === "motorbike" || kind === "bicycle";
     const vehicle = {
@@ -1495,20 +1721,48 @@ export class TrafficAI {
       half: c.half,
       lock: isBike ? MAX_STEER_BIKE : MAX_STEER,
       isLarge: isHeavyKind(kind),
+      hugsKerb: line !== null,
     };
     const outDir = this.lanePoint(graph, next.seg, next.dir, 0).dir;
     const path = turnPath(node, end.dir, outDir, into, out, vehicle);
-    c.turn = { from: c.seg, fromDir: c.dir, to: next.seg, toDir: next.dir, path };
+    // A rider turning right keeps no path, as before: one would pull it out to the centre line, and a
+    // bicycle turns right in two stages (第34条第3項), which is its owner's to drive.
+    const isRiderRight = line !== null && path?.kind !== "left";
+    const kept = isRiderRight ? null : path;
+    c.turn = {
+      from: c.seg,
+      fromDir: c.dir,
+      to: next.seg,
+      toDir: next.dir,
+      path: kept,
+      onLine: line !== null,
+    };
   }
 
-  /** A road as a turn reads it: its lane, its half carriageway, and its lane points from the node. */
-  private turnRoad(graph: RoadGraph, seg: Segment, dir: 1 | -1, isApproach: boolean): TurnRoad {
+  /**
+   * A road as a turn reads it: its lane, its half carriageway, and its lane points from the node; with
+   * `line` (CarPilot.turnLine), its lane is that line instead, and its points are moved onto it.
+   */
+  private turnRoad(
+    graph: RoadGraph,
+    seg: Segment,
+    dir: 1 | -1,
+    isApproach: boolean,
+    line: ((seg: Segment) => number) | null = null,
+  ): TurnRoad {
+    const lane = laneCentreOffset(seg, 0, 1);
+    const offset = line ? line(seg) : lane;
+    const off = offset - lane;
     return {
-      offset: laneCentreOffset(seg, 0, 1),
+      offset,
       half: carriagewayWidth(seg) / 2,
       oneway: seg.oneway !== 0,
       room: seg.length,
-      lane: (m) => this.lanePoint(graph, seg, dir, isApproach ? seg.length - m : m),
+      lane: (m) => {
+        const at = this.lanePoint(graph, seg, dir, isApproach ? seg.length - m : m);
+        if (off !== 0) at.pos.add(leftOf(at.dir, off, this.tmpShift));
+        return at;
+      },
     };
   }
 
@@ -1756,7 +2010,6 @@ export class TrafficAI {
     // A car just spawned has no centre yet (its object stands at the origin until drive() places it).
     const isPlaced = Number.isFinite(c.rear.x);
     const selfAt = isPlaced ? Math.max(0, placeOnRoute(path, c.object.position, 0, reach)?.at ?? 0) : 0;
-    const lineEnd = path.cum.at(-1) ?? 0;
     // A street car out for a rider at the left edge, its body not back yet (outForRider): the band
     // reaches right as far as its body is right of its pose, except for one facing it (heading more
     // than 120° off its way). kerb.shift comes back at SHIFT_RATE, the body only as the car goes on,
@@ -1780,6 +2033,13 @@ export class TrafficAI {
     // Returns how far ahead the point is when it is taken in (null: not), for the player's case.
     // `rearBeyond`: how much farther its rear lies behind its centre than a sedan's (its half − 2.25 m),
     // taken off the distance read, since the standstill (4.75 m + own half) was set for a sedan ahead.
+    // `way`: the band (from where, along which way; null: none) and the line on ahead with where the
+    // car itself is on it (null: none). By default the band along the lane's tangent at the car's place
+    // and the lane on ahead (lanePath).
+    const lane: LookWay = {
+      band: { origin: pos, dir },
+      line: { points: path.points, cum: path.cum, selfAt },
+    };
     // `isAgainst`: it faces this car (heading more than 120° off its way), and the band does not reach
     // `beyond` farther for it.
     const consider = (
@@ -1787,20 +2047,29 @@ export class TrafficAI {
       width = 2.2,
       fleeing?: (along: Vector3) => boolean,
       rearBeyond = 0,
+      way: LookWay = lane,
       isAgainst = false,
     ): number | null => {
+      const { band, line } = way;
       const dx = p.x - pos.x;
       const dz = p.z - pos.z;
-      const ahead = dx * dir.x + dz * dir.z;
-      const across = dx * dir.z - dz * dir.x;
-      const lateral = Math.abs(across);
-      // Not a car on the street under a viaduct, nor one on the deck over the street.
-      const isSameLevel = Math.abs(p.y - y) < 3.5 + 0.15 * Math.abs(ahead);
-      const reachRight = across < 0 && !isAgainst ? beyond : 0;
-      const isInBand = ahead > 0 && lateral < width + reachRight && isSameLevel && !fleeing?.(dir);
-      let taken = isInBand ? ahead : null;
+      let taken: number | null = null;
+      if (band) {
+        const bx = p.x - band.origin.x;
+        const bz = p.z - band.origin.z;
+        const ahead = bx * band.dir.x + bz * band.dir.z;
+        const across = bx * band.dir.z - bz * band.dir.x;
+        const lateral = Math.abs(across);
+        // Not a car on the street under a viaduct, nor one on the deck over the street.
+        const isSameLevel = Math.abs(p.y - y) < 3.5 + 0.15 * Math.abs(ahead);
+        const reachRight = across < 0 && !isAgainst ? beyond : 0;
+        const isInBand = ahead > 0 && lateral < width + reachRight && isSameLevel && !fleeing?.(band.dir);
+        taken = isInBand ? ahead : null;
+      }
       const isNear = Math.hypot(dx, dz) < reach + 10;
-      const on = isNear ? placeOnRoute(path, p, 0, reach) : null;
+      const on = isNear && line ? placeOnRoute(line, p, 0, reach) : null;
+      const lineEnd = line?.cum.at(-1) ?? 0;
+      const selfAt = line?.selfAt ?? 0;
       // Off either end of the line (nearest at its first or last point, and further off than beside
       // it) is not beside it. At a bend point inside the line the nearest is the point itself for
       // all the wedge outside the bend, so there the distance, not the offset, is what must fit the
@@ -1825,8 +2094,59 @@ export class TrafficAI {
     // rear need not be the nearest by its centre. Why not also where the band and the line take it
     // in: they still look for its centre (a long vehicle just past a bend is taken in up to its half
     // late), as before.
+    const ownHalfWidth = c.vehicle ? c.vehicle.width / 2 : 0.92;
+    const againstWay = this.tmpBack.copy(dir).negate();
+    const isRider = c.kerbRider !== null;
+    // Whether a car with heading `forward` comes the other way (more than 120° off this car's way).
+    const isComingAt = (forward: Vector3) => forward.x * againstWay.x + forward.z * againstWay.z > 0.5;
+    // The band along this car's own line (pose: a rider's shifted line) and no lane on ahead: a rider
+    // at the left edge measuring what it goes round or comes by (PR B3).
+    const ownLine: LookWay = { band: { origin: pos, dir }, line: null };
+    // From where this car's body is along the path it drives on (drivePath), no band: worked out once
+    // and only for a rider and a car meeting near.
+    let fromBody: LookWay | null = null;
     for (const o of this.cars) {
       if (o === c) continue;
+      // A rider and a car coming the other way (PR B3): in the way only if their bodies would meet
+      // going by (the two half widths and ONCOMING_RIDER_KEEP across), measured from where this one's
+      // body is along the path it drives (fromBody: its turn's arc, its owner's line).
+      // Why not the band's 2.2 m: on a 4.3 m two-way street a car stopped face to face 5.7 m short of a
+      // rider gone out round someone on foot, and the rider stopped for the car, both for good (the
+      // band takes in anything ahead in it, whichever way it goes, and is a car's width either side).
+      // Why not the band at the pose and the lane's line: a saloon's arc into a 4.3 m street swept the
+      // street's mouth 2.7–3 m off its lanes' line, and a rider coming out of the street from the
+      // piece beyond (turnInWait does not see one there) was let be until they overlapped (Node: 3 runs
+      // of 38 in 20 m pieces; the 8 t truck at 高円寺南, −0.8 to −1.3 m); the lane's line is also the
+      // traffic's lane centre, 0.8 m right of a rider's line on a 4.3 m street.
+      // Why not each body by its heading as well: a saloon just round into a 4.3 m street is still
+      // 0.3 rad off its way, and it and the rider coming took each other in and stood face to face
+      // 1–4 m apart for good.
+      const isRiderMeeting = (isRider || o.kerbRider !== null) && this.isHeadedAlong(o, againstWay);
+      if (isRiderMeeting) {
+        const isNear = o.object.position.distanceTo(c.object.position) < reach + 10;
+        if (!isNear) continue;
+        const otherHalfWidth = o.vehicle ? o.vehicle.width / 2 : 0.92;
+        const width = ownHalfWidth + otherHalfWidth + ONCOMING_RIDER_KEEP;
+        fromBody ??= isPlaced ? { band: null, line: this.drivePath(graph, c, reach) } : lane;
+        consider(o.object.position, width, undefined, 0, fromBody);
+        continue;
+      }
+      // A car on a road the rider is not on nor taking (PR B3) is in its way only if its body, as it
+      // lies across the rider's heading, would meet the rider's on its own line. Why not the band's
+      // 2.2 m and the lane's line: a one-way stub of 12 m leaving the rider's node next to its 4.3 m
+      // road (銀座, seg 947 by 1557) held a traffic car for good at its dead end 1.7 m right of the
+      // rider's line, and the rider stood 5.7 m short of it to the end of the run (111 s at seg 1017).
+      const isOffRiderWay =
+        isRider && o.kerbRider === null && o.seg !== c.seg && !c.route.some((r) => r.seg === o.seg);
+      if (isOffRiderWay) {
+        const oYaw = o.object.rotation.y;
+        const sinOff = Math.abs(Math.sin(oYaw) * dir.z - Math.cos(oYaw) * dir.x);
+        const cosOff = Math.abs(Math.sin(oYaw) * dir.x + Math.cos(oYaw) * dir.z);
+        const otherHalfWidth = o.vehicle ? o.vehicle.width / 2 : 0.92;
+        const acrossHalf = sinOff * o.half + cosOff * otherHalfWidth;
+        consider(o.object.position, ownHalfWidth + acrossHalf + ONCOMING_RIDER_KEEP, undefined, 0, ownLine);
+        continue;
+      }
       // A rider at the left edge it lets be or passes (kerbLook, by where the rider really is) is no
       // car in front. One it stays behind is taken in on its lane (laneSpot) however far left it
       // rides, as a bus pulled in at its stop is (PR F): the car waits behind it on the same line.
@@ -1838,20 +2158,259 @@ export class TrafficAI {
       // Why not a closure made at each look for the heading's test: the grid of streets
       // (tests/bicycles.test.ts) ran 1.35–1.38 s with it, 1.33–1.37 s with it written out (5 runs each).
       const isAgainst = beyond > 0 && Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
-      consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, isAgainst);
+      consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, lane, isAgainst);
     }
     // A rider a too-late follow drops back from is the car in front with its centre behind this car's
     // too (the band and the line only take in what is ahead of the centre).
     const back = kerb?.dropBack;
     if (back) gap = Math.min(gap, back.ahead - (back.half - 2.25));
-    // Kerbside parked cars only block when they actually sit in this lane.
-    for (const p of this.parked) consider(p.object.position, 0.9);
-    for (const p of this.extraObstacles) consider(p);
+    // Kerbside parked cars only block when they actually sit in this lane. A rider at the left edge
+    // measures them along its own line only (PR B3): its owner moves it out round one, and the lane's
+    // line took in a car parked 1.1 m in from the edge of a street of 7 m or less however far out the
+    // rider went (it stood 5.7 m short of it, 83 s).
+    for (const p of this.parked) consider(p.object.position, 0.9, undefined, 0, isRider ? ownLine : lane);
+    this.extraObstacles.forEach((p, i) => {
+      const forward = this.extraObstacleForwards[i] ?? null;
+      const isMeeting = isRider && forward !== null && isComingAt(forward);
+      if (isMeeting)
+        consider(p, ownHalfWidth + PLAYER_HALF_WIDTH + ONCOMING_RIDER_KEEP, undefined, 0, ownLine);
+      else consider(p);
+    });
     // Yield to the player unless they are clearly driving away ahead of us (along the band, or
-    // along the lane where the player is on it).
+    // along the lane where the player is on it). A rider meets the player's car coming the other way
+    // as it meets a traffic car (above): a car keeping to the middle of a 4.3 m street and a rider
+    // stood face to face 0.5 m apart for good (104 s) when the band took it in.
     const isPlayerFleeing = (along: Vector3) => ps > c.speed + 2 && pf.dot(along) > 0.8;
-    const playerAhead = consider(player, 2.2, isPlayerFleeing, 0, beyond > 0 && pf.dot(dir) < -0.5);
+    const isPlayerMeeting = isRider && isComingAt(pf);
+    const playerAhead = isPlayerMeeting
+      ? consider(player, ownHalfWidth + PLAYER_HALF_WIDTH + ONCOMING_RIDER_KEEP, isPlayerFleeing, 0, ownLine)
+      : consider(player, 2.2, isPlayerFleeing, 0, lane, beyond > 0 && pf.dot(dir) < -0.5);
+    gap = Math.min(gap, this.rightTurnWait(graph, c), this.turnInWait(graph, c));
+    if (isRider) gap = Math.min(gap, this.entryWait(graph, c, player, pf, ps));
     return { gap, playerAhead };
+  }
+
+  /**
+   * Where a rider at the left edge coming out of its road onto a clearly wider one waits (route
+   * distance from its centre, as a stop line: Infinity when it need not), 第36条第2項「交通整理の行なわれ
+   * ていない交差点においては、…その通行している道路の幅員よりも交差道路の幅員が明らかに広いものであるとき
+   * は、当該交差道路を通行する車両等の進行妨害をしてはならない」: its front at the wider road's
+   * carriageway edge, while a vehicle on it coming toward the junction (a traffic car or the player's
+   * car, moving) would get there within the time the rider takes from where it is to clear it
+   * (ROADWAY_ENTRY_YIELD). Turning left, it waits for those coming its new way only (from its right);
+   * going straight on, for both ways. Not at a junction with signals for it, not once its front is
+   * past the edge (it is committed), and not for a rider turning right (two roads only, no crossing).
+   * Why (PR B3, the round-5 review): a rider out of a 4.3 m street at 高円寺南 seg 2037 rode into the
+   * 25 m road's lane as a saloon came along it at 27–38 km/h, and the saloon went by it 0.3 m off;
+   * with a kerbside path (CarPilot.turnLine) it still turned out 0.04 m from such a car in Node.
+   * Why not the vehicles outside the AI (extraObstacles): no speed is known for them here.
+   * Why not for the traffic's own cars: they keep no 第36条 yet, and that is not B3's to change.
+   */
+  private entryWait(graph: RoadGraph, c: AiCar, player: Vector3, pf: Vector3, ps: number): number {
+    // Far from the end of its road the stop line would not slow it yet (followTarget reads a gap
+    // from standstill + 18 m on): nothing is worked out there.
+    const isFar = c.seg.length - c.s > ENTRY_LOOK_M;
+    const next = c.route[0];
+    const isStreet = runOf(c.seg) === null && next !== undefined && runOf(next.seg) === null;
+    if (isFar || !isStreet || !next) return Infinity;
+    // From the road's start (0): one past its signal's stop line is at that signal still.
+    const signal = this.control?.nextStop(
+      c.seg,
+      c.dir,
+      0,
+      (ap) => ap.kind === "signal" && ap.site === "junction",
+    );
+    if (signal) return Infinity;
+    const tIn = this.lanePoint(graph, c.seg, c.dir, c.seg.length).dir;
+    const tOut = this.lanePoint(graph, next.seg, next.dir, 0).dir;
+    const movement = movementOf(tIn, tOut);
+    if (movement === "right") return Infinity;
+    const endNode = c.dir === 1 ? c.seg.to : c.seg.from;
+    const { widerBy, paceMps, marginS, reachM } = ROADWAY_ENTRY_YIELD.value;
+    const ownWidth = c.seg.line.width;
+    // The wider roads it would cross into, and the stop line: its front at the farthest of their
+    // carriageway edges from the node, along its own way.
+    const crossing: Segment[] = [];
+    let edgeM = 0;
+    for (const id of graph.nodes.get(endNode) ?? []) {
+      const x = graph.segments[id];
+      const isOther = x !== undefined && x !== c.seg && x !== next.seg;
+      if (!isOther || x.line.width < ownWidth * widerBy - 1e-9) continue;
+      crossing.push(x);
+      const xDir = this.lanePoint(graph, x, x.to === endNode ? 1 : -1, x.length).dir;
+      const sin = Math.abs(tIn.x * xDir.z - tIn.z * xDir.x);
+      edgeM = Math.max(edgeM, carriagewayWidth(x) / 2 / Math.max(0.5, sin));
+    }
+    if (crossing.length === 0) return Infinity;
+    const toNode = c.seg.length - c.s;
+    const toFront = toNode - edgeM;
+    const isCommitted = toFront <= 0.5;
+    if (isCommitted) return Infinity;
+    const clearM = movement === "left" ? edgeM : 2 * edgeM;
+    const clearS = (toFront + clearM + 2 * c.half) / Math.max(c.speed, paceMps) + marginS;
+    // Coming its new way (turning left) or across its way (straight on), toward the node.
+    const isInWay = (heading: Vector3) =>
+      movement === "left"
+        ? heading.x * tOut.x + heading.z * tOut.z > 0.5
+        : Math.abs(heading.x * tIn.x + heading.z * tIn.z) < 0.7;
+    const isComing = (toNodeM: number, speed: number) =>
+      speed > 1 && toNodeM < reachM && toNodeM / speed < clearS;
+    for (const o of this.cars) {
+      const isOnCrossing = o.alive && o !== c && o.kerbRider === null && crossing.includes(o.seg);
+      if (!isOnCrossing) continue;
+      // Not one turning into the rider's own road (by the road it has chosen): it crosses no way of
+      // the rider's, and the rider standing in the mouth for it was swept by its body (0.01 m into
+      // it, a saloon into a 4.3 m street); it waits for a rider coming out instead (turnInWait).
+      const isTowardNode = (o.dir === 1 ? o.seg.to : o.seg.from) === endNode;
+      const isIntoRidersRoad = o.route[0]?.seg === c.seg;
+      if (!isTowardNode || isIntoRidersRoad) continue;
+      const oIn = this.lanePoint(graph, o.seg, o.dir, o.seg.length).dir;
+      if (isInWay(oIn) && isComing(o.seg.length - o.s, o.speed)) return toFront + STOP_LINE_GAP;
+    }
+    // The player's car: on one of those roads (within its carriageway), heading for the node.
+    const node = graph.sample(c.seg, c.dir === 1 ? c.seg.length : 0).pos;
+    const toPlayer = Math.hypot(node.x - player.x, node.z - player.z);
+    const isPlayerToward = (node.x - player.x) * pf.x + (node.z - player.z) * pf.z > 0;
+    const isPlayerNear = toPlayer < reachM && isPlayerToward && isInWay(pf) && isComing(toPlayer, ps);
+    const isPlayerOnCrossing =
+      isPlayerNear &&
+      crossing.some((x) => Math.abs(graph.nearestOn(x, player).lateral) < carriagewayWidth(x) / 2 + 1);
+    return isPlayerOnCrossing ? toFront + STOP_LINE_GAP : Infinity;
+  }
+
+  /**
+   * Where a car turning into a two-way road waits (route distance from its centre, as a stop line:
+   * Infinity when it need not): before its turn's arc, while its turn takes its body over the centre
+   * line of the road it turns into (the path's points on that road nearer the centre line than half
+   * its width) and a rider on that road coming toward the junction would reach the stretch the turn
+   * sweeps (up to where the path rejoins the lane) before the car is out of it, with TURN_IN_YIELD's
+   * margin, or is in that stretch already; only a rider moving. Only on the streets, only before the
+   * arc (inside it, it is committed and the look measures the rider by the bodies).
+   * Why (PR B3): a saloon turning into a 4.3 m street swings its body 0.6 m over the street's centre
+   * line on its arc and more as it catches up with it, and a rider coming out met its corner (−0.2 to
+   * −0.5 m in Node). Why not stop on the arc instead: measuring its own body by its heading there, the
+   * saloon and the rider took each other in and stood face to face 1–4 m apart for good.
+   * Why not wait for every rider on that road: on a road wide enough to turn into on its own side the
+   * rider coming out keeps to the other side, and the car would stand for nothing.
+   */
+  private turnInWait(graph: RoadGraph, c: AiCar): number {
+    const turn = c.turn;
+    const path = turn?.path ?? null;
+    const isTurning = c.kerbRider === null && runOf(c.seg) === null && turn?.from === c.seg;
+    const isIntoOneWay = turn?.to.oneway !== 0;
+    if (!isTurning || !turn || isIntoOneWay) return Infinity;
+    // With no path (none fits: a lorry turning right into a narrow street), it drives its lane to the
+    // node and turns there, its body over the centre line, out of it a body's length on.
+    const toNode = c.seg.length - c.s;
+    const toArc = path ? toNode + path.arcStart : toNode - c.half;
+    const sweptM = path ? path.end : 2 * c.half;
+    const isCommitted = toArc <= 0.5;
+    if (isCommitted) return Infinity;
+    const into = turn.to;
+    // The riders first: the path's points are each found on the road below (nearestOn), and that ran
+    // every frame for every car short of a junction while most roads have no rider on them.
+    const { marginS, reachM } = TURN_IN_YIELD.value;
+    const clearS = (toNode + sweptM) / Math.max(c.speed, 2) + marginS;
+    // The bicycles only (kerbRider): kerbRiders holds a 都営バス at its stop or pulling out of it as
+    // well (ridersNow), and a car turning into its road waited for none before (#174 measured the
+    // buses' stops without it).
+    const isRiderComing = this.kerbRiders.some((o) => {
+      const isComingOut = o.alive && o.kerbRider !== null && o.seg === into && o.dir !== turn.toDir;
+      if (!isComingOut) return false;
+      const riderToNode = o.seg.length - o.s;
+      // Only a rider moving (one standing waits for this one, as rightTurnWait): a rider standing in
+      // that stretch held a saloon short of its arc for good (Node, 3–11 m up a 4.3 m street).
+      const isMoving = o.speed > 0.5;
+      const toSwept = riderToNode - sweptM;
+      const isInSwept = toSwept <= 0;
+      const isComing = riderToNode < reachM && (isInSwept || toSwept / o.speed < clearS);
+      return isMoving && isComing;
+    });
+    if (!isRiderComing) return Infinity;
+    return this.isTurnOverCentre(graph, c, turn) ? toArc + STOP_LINE_GAP : Infinity;
+  }
+
+  /**
+   * Whether the turn `c` is about to make takes its body over the centre line of the road it turns
+   * into past the junction's mouth (turnInWait): along its path, a point on that road nearer the
+   * centre line than half its width; with no path, a turn of TURN_MIN or more (turnPath's own bound)
+   * onto a lane whose centre is nearer the centre line than half its width.
+   * Why not every pathless one: under TURN_MIN there is no turn to make (straight on, or a kink the
+   * lane rounds), and a car going straight on along a two-way road slowed to a walk short of the node
+   * whenever a rider coming the other way on the next piece would pass it near the node (Fable's
+   * round 4 review: 6 of 21 placements on 6, 9 and 16 m roads, 3–5 an hour at Ginza and 高円寺南).
+   */
+  private isTurnOverCentre(graph: RoadGraph, c: AiCar, turn: CarTurn): boolean {
+    const path = turn.path;
+    const into = turn.to;
+    const halfWidth = c.vehicle ? c.vehicle.width / 2 : 0.92;
+    if (!path) {
+      // On to the lane of the road it enters at the node: over the centre line only where that lane's
+      // centre is nearer it than half the car. Why: turning without an arc into roads of 9 m and more
+      // (their lane 1.6 m off the centre line or more), a 10 t truck (1.25 m half) slowed from 37 to
+      // 20 km/h and a bus from 26 to 17 km/h for a rider coming along them (Node at 高円寺南, the
+      // round-5 review), its body nowhere near the rider's side.
+      const tIn = this.lanePoint(graph, c.seg, c.dir, c.seg.length).dir;
+      const tOut = this.lanePoint(graph, into, turn.toDir, 0).dir;
+      const isTurn = tIn.x * tOut.x + tIn.z * tOut.z < Math.cos(TURN_MIN);
+      return isTurn && laneCentreOffset(into, 0, 1) < halfWidth;
+    }
+    // Past the junction's mouth (half the road it leaves across): a right turn cuts the centre line
+    // there on any road. Why not from the node: the car turning right into a 9 m road would wait for a
+    // rider coming out 3 m clear of its body.
+    const mouthM = carriagewayWidth(c.seg) / 2;
+    return path.points.some((p) => {
+      const on = graph.nearestOn(into, p);
+      const fromNode = turn.toDir === 1 ? on.s : into.length - on.s;
+      const isInInto = fromNode > mouthM && fromNode < into.length - 0.5;
+      return isInInto && on.lateral * turn.toDir < halfWidth;
+    });
+  }
+
+  /**
+   * Where a car turning right at the end of its road waits (route distance from its centre, as a stop
+   * line: Infinity when it need not), 第37条「車両等は、交差点で右折する場合において、当該交差点に
+   * おいて直進し、又は左折しようとする車両等があるときは、当該車両等の進行妨害をしてはならない」:
+   * before its turn's arc, while a vehicle coming the other way into the same junction (not turning
+   * right itself, by the road it has chosen) would reach it within the time the turn takes to clear
+   * (RIGHT_TURN_YIELD). Only on the streets, only before the arc (inside it, it is committed), and only
+   * for a vehicle moving (one standing waits for this one). Riders at the left edge are yielded to;
+   * cars too where RIGHT_TURN_YIELD.cars is true.
+   * Why (PR B3): on a 4.3 m crossroads a car turning right that had pulled out to the middle and a
+   * rider coming straight on took each other in as the car in front and stood for good (4 runs in 36).
+   */
+  private rightTurnWait(graph: RoadGraph, c: AiCar): number {
+    const turn = c.turn;
+    const path = turn?.path ?? null;
+    const isTurning = c.kerbRider === null && runOf(c.seg) === null && turn?.from === c.seg;
+    if (!isTurning || !turn || !path) return Infinity;
+    const toArc = c.seg.length - c.s + path.arcStart;
+    if (toArc <= 0.5) return Infinity;
+    const tIn = this.lanePoint(graph, c.seg, c.dir, c.seg.length).dir;
+    const tOut = this.lanePoint(graph, turn.to, turn.toDir, 0).dir;
+    if (movementOf(tIn, tOut) !== "right") return Infinity;
+    const node = c.dir === 1 ? c.seg.to : c.seg.from;
+    const { clearM, marginS, reachM, cars } = RIGHT_TURN_YIELD.value;
+    const clearS = (toArc + clearM) / Math.max(c.speed, 2) + marginS;
+    for (const o of this.cars) {
+      const isConsidered = o !== c && o.alive && (cars || o.kerbRider !== null);
+      if (!isConsidered || o.seg === c.seg) continue;
+      const isIntoNode = (o.dir === 1 ? o.seg.to : o.seg.from) === node;
+      if (!isIntoNode) continue;
+      const oIn = this.lanePoint(graph, o.seg, o.dir, o.seg.length).dir;
+      const isOpposite = oIn.x * tIn.x + oIn.z * tIn.z < -0.7;
+      if (!isOpposite) continue;
+      // Turning right too (by the road it has chosen, no draw made here): no right of way over this one.
+      const oNext = o.route[0];
+      const isAlsoRight =
+        oNext !== undefined &&
+        movementOf(oIn, this.lanePoint(graph, oNext.seg, oNext.dir, 0).dir) === "right";
+      if (isAlsoRight) continue;
+      const toNode = o.seg.length - o.s;
+      const isComing = o.speed > 0.5 && toNode < reachM && toNode / o.speed < clearS;
+      if (isComing) return toArc + STOP_LINE_GAP;
+    }
+    return Infinity;
   }
 
   /**
@@ -1903,6 +2462,35 @@ export class TrafficAI {
       from = 0;
     }
     return { points, cum };
+  }
+
+  /**
+   * Where the car goes on from where its body is (look's LookWay line): from its centre on through the
+   * points it steers for (ahead(): its turn's path where it is on
+   * or coming up to one, else its lane on along its route, its pilot's and the kerb's shifts in), a
+   * point a metre, `reach` metres of them; the car is at the line's start.
+   * Why not lanePath for every look: the look takes the other cars in by the lane's line and the
+   * 2.2 m band, whose slack covers a turn; only a rider and a car meeting are measured by the bodies
+   * (PR B3).
+   */
+  private drivePath(
+    graph: RoadGraph,
+    c: AiCar,
+    reach: number,
+  ): { points: Vector3[]; cum: number[]; selfAt: number } {
+    const centre = c.rear.clone().addScaledVector(this.forwardOf(c.yaw), c.wheelbase / 2);
+    const turn = this.turnFrame(c, centre);
+    const points: Vector3[] = [centre];
+    const cum: number[] = [0];
+    let done = 0;
+    for (let m = 1; m <= reach; m++) {
+      const p = this.ahead(graph, c, m, turn).clone();
+      const last = points[points.length - 1];
+      done += Math.hypot(p.x - last.x, p.z - last.z);
+      points.push(p);
+      cum.push(done);
+    }
+    return { points, cum, selfAt: 0 };
   }
 
   /**
@@ -2102,6 +2690,16 @@ export class TrafficAI {
     // rider let be up to 0.48 m into it (Fable's review); the stop comes after the rider anyway.
     const pullIn = Math.max(c.pilot?.shiftAt(c, 0) ?? 0, c.pilot?.shiftAt(c, Math.max(0, at.ahead)) ?? 0);
     if (pullIn > 0) return { action: "follow", reason: "noRoom" };
+    // A car parked in its lane just past the rider (PR B3): it would stand for that car beside the
+    // rider, which, held at the same car while a car behind moves out, stood with it for good (Node:
+    // a 4.3 m street, the car 2.7 m behind and 2.3 m right of the rider, both 110 s). Staying behind,
+    // it stands, and the rider goes out round the parked car. Why "noRoom": the parked car takes the
+    // room the pass needs; no new reason for the logs. The bicycles only (kerbRider): a 都営バス at its
+    // stop is weighed here too since #174, whose going by it was measured without this rule, and the
+    // bus does not go out round the parked car as a rider does.
+    const isBicycle = o.kerbRider !== null;
+    const isParkedPast = isBicycle && this.isParkedInLane(graph, c, at.ahead, at.ahead + c.half * 2 + 4.75);
+    if (isParkedPast) return { action: "follow", reason: "noRoom" };
     const seg = o.seg;
     const width = carriagewayWidth(seg);
     const isTwoWay = seg.oneway === 0;
@@ -2293,6 +2891,21 @@ export class TrafficAI {
     }
     if (isInWay(at.player, at.pf, Math.abs(at.ps), CAR_HALF.z, CAR_HALF.x)) return false;
     return !this.extraObstacles.some((p) => isInWay(p, null, null, CAR_HALF.z, CAR_HALF.x));
+  }
+
+  /**
+   * Whether a car parked in `c`'s lane (as the look takes one: within 0.9 m of the lane's line) lies
+   * between `from` and `to` metres ahead of `c` along its lane.
+   */
+  private isParkedInLane(graph: RoadGraph, c: AiCar, from: number, to: number): boolean {
+    const path = this.lanePath(graph, c, Math.max(0, to) + c.half);
+    const selfAt = Math.max(0, placeOnRoute(path, c.object.position, 0, to + c.half)?.at ?? 0);
+    return this.parked.some((p) => {
+      const isNear = p.object.position.distanceTo(c.object.position) < to + 10;
+      const on = isNear ? placeOnRoute(path, p.object.position, 0, to + c.half) : null;
+      const ahead = on ? on.at - selfAt : -Infinity;
+      return on !== null && on.dist < 0.9 && ahead > from && ahead < to;
+    });
   }
 
   /**
@@ -2666,6 +3279,17 @@ export class TrafficAI {
       // Appear only where the camera is not looking (open-world spawning), so cars never pop in.
       const isHidden = d <= SPAWN_RADIUS && d >= NEAR_PLAYER_M && !this.isSeen(pos);
       if (!placed && !isHidden) continue;
+      // Nor beside a roadway rider (PR B3): on a street under 5.5 m its line is 0.8 m from the lane,
+      // and a car put there stood in its body out of view (高円寺南 in Node: 0.16 m off it, then
+      // −0.96 m, 2 in 9 rider-hours). Why not keep clear of every car: the draw never looked at the
+      // others, and where it puts cars among them is not B3's to change. this.cars, not kerbRiders:
+      // that is taken after spawn() runs.
+      const isByRider = this.cars.some(
+        (o) =>
+          o.kerbRider !== null &&
+          Math.hypot(o.object.position.x - pos.x, o.object.position.z - pos.z) < SPAWN_RIDER_CLEAR_M,
+      );
+      if (!placed && isByRider) continue;
       const dir: 1 | -1 = seg.oneway === -1 ? -1 : seg.oneway === 1 ? 1 : this.serial % 2 ? 1 : -1;
       // Tokyo's mix: route buses and trucks on the wider roads (their share by the hour, no route
       // bus before 6:00: trafficVolume.ts), motorbikes anywhere.

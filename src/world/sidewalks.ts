@@ -36,7 +36,14 @@ type Leg = {
 type Arm = { seg: Segment; leaves: boolean; dir: Vector3 };
 type MouthCrossing = { points: Vector3[]; seg: Segment | null; diagonal?: boolean };
 
-export type Step = { target: Vector3; waiting: boolean; face: Vector3 | null; crossing: boolean };
+/** `byLight`: waiting for a walk light that is red (not for a car or a rider coming, PR B3). */
+export type Step = {
+  target: Vector3;
+  waiting: boolean;
+  face: Vector3 | null;
+  crossing: boolean;
+  byLight?: boolean;
+};
 
 /** Signal lookup: null where no signal governs the spot (see TrafficControl.mayCross). */
 export type CrossingSignal = (seg: Segment, near: Vector3) => boolean | null;
@@ -77,6 +84,13 @@ export class SidewalkNetwork {
     private readonly buttons: CrossingButton = NO_BUTTONS,
     private readonly diagonal: DiagonalSignal = NO_DIAGONAL,
   ) {}
+
+  /**
+   * The roadway riders coming along the streets (Pedestrians sets them each update from the riders'
+   * bodies, PR B3): an unsignalled crossing is not stepped onto in front of one, as for the player's
+   * car (isCarClear). Empty: none (the tests of the crowd alone, ?riders=off).
+   */
+  riders: readonly Car[] = [];
 
   forgetLaterals(): void {
     this.lateralCache.clear();
@@ -375,7 +389,8 @@ export class SidewalkNetwork {
     const diagonalM = leg.crossTo > 0 ? leg.points[leg.crossTo - 1].distanceTo(leg.points[leg.crossTo]) : 0;
     const needS = diagonalM / Math.max(0.3, this.speedMps);
     if (isAtDiagonalKerb && !this.mayGoDiagonal(crossMid(), car, needS)) {
-      return { target, waiting: true, face: leg.points[leg.crossTo], crossing: false };
+      const byLight = this.diagonal(crossMid(), needS) === false;
+      return { target, waiting: true, face: leg.points[leg.crossTo], crossing: false, byLight };
     }
     if (isThere && leg.i + 1 === leg.crossTo && leg.crossSeg) {
       const far = leg.points[leg.crossTo];
@@ -386,7 +401,8 @@ export class SidewalkNetwork {
         // the other side of the pole, a leg begun before the network was rebuilt) would otherwise
         // wait at 赤 for good. A press at a crossing that is not push-button does nothing.
         this.buttons.press(leg.crossSeg, mid);
-        return { target, waiting: true, face: far, crossing: false };
+        const byLight = this.mayCross(leg.crossSeg, mid) === false;
+        return { target, waiting: true, face: far, crossing: false, byLight };
       }
     }
     if (isThere) {
@@ -415,17 +431,45 @@ export class SidewalkNetwork {
   /** Green for walkers at a signal; elsewhere, only when the player's car is not bearing down. */
   private mayGo(seg: Segment, mid: Vector3, car: Car): boolean {
     const signal = this.mayCross(seg, mid);
-    if (signal !== null) return signal;
-    return this.isCarClear(mid, car);
+    const isUnsignalled = signal === null;
+    if (isUnsignalled) return this.isCarClear(mid, car);
+    // On a walk light too, no one steps out in front of a rider coming (one turning left over the
+    // crossing goes on its own 青). Why not leave it to the rider: it takes them on only once they
+    // are on the road, and someone stepping out 2–8 m ahead was inside its stopping room and met.
+    return signal && this.riders.every((r) => !isRiderComing(mid, r));
   }
 
-  /** Whether the player's car is not bearing down on `mid`. */
+  /** Whether the player's car is not bearing down on `mid`, nor a roadway rider. */
   private isCarClear(mid: Vector3, car: Car): boolean {
     const to = mid.clone().sub(car.pos).setY(0);
     const isComing =
       car.speed > 2 && to.length() < 12 + car.speed * 2.5 && to.normalize().dot(car.forward) > 0.5;
-    return !isComing;
+    return !isComing && this.riders.every((r) => !isRiderComing(mid, r));
   }
 }
 
 const isWalkable = (seg: Segment) => allowsPedestrians(seg.line);
+
+/**
+ * Whether a roadway rider is coming at `mid` near enough that someone stepping out there would be
+ * in its way before it could stop at ease (RIDER_STEP_OUT_S of its speed and 6 m), and headed
+ * there (within 60°). Also where no one appears in front of a rider, nor a rider behind someone
+ * (Pedestrians.fill, Bicycles.spawn). Why (PR B3): someone stepping out across a 4.3 m street 6–13 m in front of a
+ * rider (more at 21 km/h) was met: the rider took them on only once they were 0.9 m from its line.
+ * Why not the car's 12 m + 2.5 s: a rider at 15 km/h stops in about 4 m, and someone kept waiting
+ * at every kerb for one 25 m off would hold the crossing far longer than a real walker does.
+ */
+export function isRiderComing(mid: Vector3, r: Car): boolean {
+  const dx = mid.x - r.pos.x;
+  const dz = mid.z - r.pos.z;
+  const d = Math.hypot(dx, dz);
+  const isNear = r.speed > 0.5 && d < riderComingReach(r.speed);
+  const isHeadedThere = d < 1e-6 || (dx * r.forward.x + dz * r.forward.z) / d > 0.5;
+  return isNear && isHeadedThere;
+}
+
+/** How far (m) from a rider at `speed` (m/s, over 0.5) isRiderComing takes it as coming: 6 m and RIDER_STEP_OUT_S of it. */
+export const riderComingReach = (speed: number) => 6 + speed * RIDER_STEP_OUT_S;
+
+/** Seconds of a roadway rider's speed (plus 6 m) within which no one steps out in front of it. */
+const RIDER_STEP_OUT_S = 3;

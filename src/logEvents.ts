@@ -950,6 +950,32 @@ export const LOG_EVENTS = {
     phase: z.enum(["held", "out"]),
   }),
   /**
+   * A roadway rider took on someone on foot in its way, or got by them another way (PR B3, 第18条第2項,
+   * bicycles.ts): out round them (right, at 8 km/h), held short of them (a car behind, too little room
+   * by the centre line or an oncoming body), or waiting while they walk across; how far ahead they
+   * were (m, centre to centre) and the gap between the bodies it gets by with (m; null: across).
+   */
+  bicycle_walker: info({
+    riderId: count,
+    segId: z.number().int(),
+    phase: z.enum(["out", "held", "across"]),
+    aheadM: z.number(),
+    gapM: z.number().nullable(),
+  }),
+  /**
+   * A roadway rider that has stood 30 s but is kept (in view, or within 60 m of the focus) stopped
+   * filling the hour's target (PR B3, bicycles.ts noteSlot): how long it had stood (s), whether in
+   * view, how far from the focus (m) and whether at its dead-end halt.
+   */
+  bicycle_slot_freed: info({
+    riderId: count,
+    segId: z.number().int(),
+    standS: count,
+    seen: z.boolean(),
+    distM: count,
+    atDeadEnd: z.boolean(),
+  }),
+  /**
    * The autopilot's decision on a rider at the left edge changed (main.ts from AutoDriver.riderPass,
    * kerbPass.ts; the robotaxi's driver is its own and not logged): free / pass / follow (none: no
    * rider weighed any more) and a follow's reason, the gap the car expects (m), its

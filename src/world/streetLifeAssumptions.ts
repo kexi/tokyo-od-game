@@ -368,12 +368,35 @@ export const ROADWAY_RIDER_LINE: Assumption<{ carriagewayM: number; roadEdgeM: n
     "仮定（設計 §3.1・§4）。第18条第1項は「道路の左側端に寄つて」とだけ書く。路肩 0.5 m の中で、対面 9 m の道でセダンが自分の側の中で 1 m 空けられる値（余り 0.11 m）。0.45 m では余りが 1 cm になった（設計の助言）",
 };
 
-/** Roads a roadway rider rides in PR B1: this wide (m) and this much beside the carriageway on each side (m). */
-export const ROADWAY_RIDER_ROAD: Assumption<{ minWidthM: number; sideRoomM: number }> = {
-  value: { minWidthM: 5.5, sideRoomM: 0.55 },
+/**
+ * A roadway rider getting by someone on foot in its way (PR B3, design §3.4, 第18条第2項): looked for
+ * aheadM ahead of its front and sideM either side of its line; their body's half width, the gap it
+ * goes out right to, the least gap it goes by with at all, how far off an oncoming body it keeps,
+ * its speed while passing, and how far short of them its front stops while it cannot get out yet.
+ */
+export const ROADWAY_WALKER: Assumption<{
+  aheadM: number;
+  sideM: number;
+  walkerHalfM: number;
+  clearM: number;
+  minGapM: number;
+  oncomingGapM: number;
+  passKmh: number;
+  stopShortM: number;
+}> = {
+  value: {
+    aheadM: 12,
+    sideM: 0.9,
+    walkerHalfM: 0.25,
+    clearM: 0.8,
+    minGapM: 0.3,
+    oncomingGapM: 0.3,
+    passKmh: 8,
+    stopShortM: 1,
+  },
   verified: false,
   reason:
-    "仮定（設計 §3.3 の段階）。幅 5.5 m 未満の道（道の 73 %）は歩行者が同じ端（道路の端 − 0.2 m、sidewalks.ts）を対面で歩くので、歩行者をよける仕事と一緒に PR B3 で開ける。車道の外の余り 0.55 m は、歩道の無い区間で道路の端を歩く人と自転車の線を 0.9 m 離すため",
+    "仮定（設計 §3.4）。第18条第2項は「安全な間隔を保ち、又は徐行」とだけ書き、数値を持たない。前方 12 m・横 0.9 m に歩行者がいれば、右へ歩行者の位置 + 0.25（体の半幅）+ 0.3（自転車の半幅）+ 0.8 m まで出て、すれ違う間は 8 km/h（徐行の目安 7.5 km/h の近く。原本は未確認）。中央線・対向の車の 0.3 m 手前で止めて 0.3 m 未満しか空かなければ抜かず、歩行者の 1 m 手前で待つ（0.3 m・0.3 m・1 m は見た目と当たらない余りの仮定）",
 };
 
 /** A ママチャリ's cruise (km/h): mean and standard deviation, cut to ± 1σ. */
@@ -471,18 +494,52 @@ export const ROADWAY_SIDE_RATE: Assumption<number> = {
   reason: "仮定。1 m を 2 s で寄る見た目の値。測っていない",
 };
 
-/** A rider standing this long out of view is taken off (s): a dead end, a crosswalk, a queue. */
+/**
+ * A rider standing this long out of view is taken off (s): a dead end, a crosswalk, a queue. From the
+ * same time on, one still in view or near (not taken off) no longer fills the hour's target (PR B3).
+ */
 export const ROADWAY_STAND_RELEASE_S: Assumption<number> = {
   value: 30,
   verified: false,
   reason:
-    "仮定（設計 §3.3 の 30 s）。行き止まり・横断歩道の手前で立ち続ける自転車の後ろで、自動運転と交通の車は諦めない（A1・T1 の申し送り）。見えていなければ外す。行き止まりは 3 s（TrafficAI の値）",
+    "仮定（設計 §3.3 の 30 s）。行き止まり・横断歩道の手前で立ち続ける自転車の後ろで、自動運転と交通の車は諦めない（A1・T1 の申し送り）。見えていなければ外す。行き止まりは 3 s（TrafficAI の値）。B3 から、見えている・近いので外さない自転車も 30 s 立てば目標の枠に数えない（自車が道に止めた後ろで立ち続けた自転車が枠を埋めていた）",
+};
+
+/**
+ * Someone following a rider this close (m, its front to the rider's rear) counts as following it for
+ * the yield, as TrafficAI's followedS counts for its own cars: the player's car and the self-driving
+ * one, which the traffic does not count (PR B3).
+ */
+export const ROADWAY_TRAIL_M: Assumption<number> = {
+  value: 12,
+  verified: false,
+  reason:
+    "仮定。交通の車が自転車の後ろに付く間隔（停止の 4.75 m + 半長から 30 km/h の車間まで）の中ほど。自車・自動運転は交通の followedS に数えられないので、細い道で付いていても自転車が譲らなかった（B3）",
+};
+
+/**
+ * A rider coming out of its road onto a clearly wider one at a junction without signals waits for that
+ * road's traffic (第36条第2項, TrafficAI's entryWait): the crossing road counts as clearly wider from
+ * its own 幅員 times `widerBy`; it waits, its front at the wider road's carriageway edge, while a
+ * vehicle coming along it toward the junction would get there within the time the rider takes from
+ * where it is to clear it at `paceMps` or faster, and `marginS` more; up to `reachM` up that road.
+ */
+export const ROADWAY_ENTRY_YIELD: Assumption<{
+  widerBy: number;
+  paceMps: number;
+  marginS: number;
+  reachM: number;
+}> = {
+  value: { widerBy: 1.5, paceMps: 2, marginS: 3, reachM: 100 },
+  verified: false,
+  reason:
+    "仮定（PR B3 第 6 回）。第36条第2項は「その通行している道路の幅員よりも交差道路の幅員が明らかに広いものであるとき」とだけ書き、数値は無い。1.5 倍以上を明らかに広いとみなす（出典なし）。止まった所から 2 m/s で、左折は交差道路の中央線まで、直進は向こうの端まで抜けきる時間に 3 s を足した間に交差点へ着く車（100 m まで）を待つ。第3項の徐行は、左折では路端に沿う弧の速さ（約 9 km/h）を充てる",
 };
 
 /** The roadway riders' behaviour (PR B1, design §3.4; tests/bicycles.test.ts checks). */
 export const ROADWAY_BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   ROADWAY_RIDER_LINE,
-  ROADWAY_RIDER_ROAD,
+  ROADWAY_WALKER,
   CITY_CRUISE_KMH,
   SPORT_CRUISE_KMH,
   ROADWAY_SPORT_SHARE,
@@ -493,6 +550,8 @@ export const ROADWAY_BICYCLE_ASSUMPTIONS: Readonly<Record<string, Assumption<unk
   ROADWAY_STEP_OUT,
   ROADWAY_SIDE_RATE,
   ROADWAY_STAND_RELEASE_S,
+  ROADWAY_TRAIL_M,
+  ROADWAY_ENTRY_YIELD,
 };
 
 /**
