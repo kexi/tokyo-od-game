@@ -1036,6 +1036,12 @@ export class TrafficAI {
    * was put back 8 m (25 m in view) later (138 of 186 put-backs in five drives, D3). Why not on the
    * decks: no sharp corners there, and at merges and diverges a ramp's lane lies over the main
    * line's. A car standing on its lane before the corner is on this lane, so it is not moved on.
+   * A rider on or coming up to a kerbside arc laid along its own lines measures from those lines
+   * (ownLinePoint); everyone else, a rider with no such arc too, from the traffic's lanes. Why not its
+   * own lines with no arc (#183): where the road it turns onto starts with a short piece (Ginza seg 108,
+   * 2.3 m of a 25 m road) no arc is laid, the next road's own line lies farther off than its point on
+   * that piece, and the rider kept to this road to the node and rode round the junction (99 m in 24 s
+   * against 38 m in 9 s by the lanes).
    */
   private isRoundCorner(graph: RoadGraph, c: AiCar, centre: Vector3): boolean {
     const isStreet = runOf(c.seg) === null;
@@ -1046,10 +1052,15 @@ export class TrafficAI {
     const nextS = next.dir === 1 ? onNext : next.seg.length - onNext;
     const isPastStart = nextS > 0.05;
     if (!isPastStart) return false;
-    const nextLane = this.ownLinePoint(graph, c, next.seg, next.dir, nextS);
+    const isOnOrComingToOwnArc = this.turnFrame(c, centre)?.onLine === true;
+    const pointOf = (seg: Segment, dir: 1 | -1, s: number) =>
+      isOnOrComingToOwnArc
+        ? this.ownLinePoint(graph, c, seg, dir, s)
+        : this.lanePoint(graph, seg, dir, s).pos;
+    const nextLane = pointOf(next.seg, next.dir, nextS);
     const onHere = graph.nearestOn(c.seg, centre).s;
     const hereS = Math.max(c.s, c.dir === 1 ? onHere : c.seg.length - onHere);
-    const hereLane = this.ownLinePoint(graph, c, c.seg, c.dir, Math.min(hereS, c.seg.length));
+    const hereLane = pointOf(c.seg, c.dir, Math.min(hereS, c.seg.length));
     const toNext = Math.hypot(centre.x - nextLane.x, centre.z - nextLane.z);
     const toHere = Math.hypot(centre.x - hereLane.x, centre.z - hereLane.z);
     return toNext < toHere;
