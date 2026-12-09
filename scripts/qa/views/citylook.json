@@ -1,0 +1,66 @@
+{
+  "name": "citylook",
+  "description": "街並みの地区ルール（src/world/districtRules.ts）と外壁の 1 階の店舗帯（facade.ts）。PLATEAU の用途・階数で外壁の型と窓の使い方が決まること、店舗のある建物の 1 階にショーウィンドウ・看板帯・シャッターが出ること、住宅地に店が並ばないこと。丸の内（業務）・新宿（商業）・高円寺（店舗併用住宅と住宅）の地上を、昼・夜・深夜で撮る。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261209,
+    "moment": "2026-12-09T11:00:00+09:00",
+    "looks": [
+      { "id": "day", "time": "day", "moment": "2026-12-09T11:00:00+09:00" },
+      { "id": "night", "time": "night", "moment": "2026-12-09T19:30:00+09:00" },
+      { "id": "late", "time": "night", "moment": "2026-12-10T01:30:00+09:00" }
+    ],
+    "hide": ["traffic", "pedestrians"],
+    "quietS": 5
+  },
+  "sessions": [
+    {
+      "id": "marunouchi",
+      "start": [35.6775, 139.7633],
+      "views": [
+        {
+          "id": "marunouchi-nakadori",
+          "camera": "pedestrian",
+          "at": { "lat": 35.6772, "lon": 139.7632, "headingDeg": 12, "lookAheadM": 70 },
+          "note": "仲通り、丸の内三丁目の交差点（139.763055, 35.676876）の北",
+          "expect": {
+            "facade": "業務施設はガラスかコンクリートのオフィス、窓の点き方はオフィス",
+            "shops": "業務施設の一部の 1 階にショーウィンドウと看板帯、夜は店の灯り"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shinjuku",
+      "start": [35.6917, 139.703],
+      "views": [
+        {
+          "id": "shinjuku-shinjuku-dori",
+          "camera": "pedestrian",
+          "at": { "lat": 35.6918, "lon": 139.7028, "headingDeg": 115, "lookAheadM": 70 },
+          "note": "新宿通り、新宿駅東口（139.701771, 35.692251）と新宿三丁目（139.704836, 35.690884）の間",
+          "expect": {
+            "facade": "商業施設は雑居ビル・タイル張りが多い",
+            "shops": "ほとんどの建物の 1 階に店、深夜はシャッターが下りるか 24 時間の店だけ点く"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji",
+      "start": [35.7045, 139.6497],
+      "views": [
+        {
+          "id": "koenji-south",
+          "camera": "pedestrian",
+          "at": { "lat": 35.704, "lon": 139.6496, "headingDeg": 180, "lookAheadM": 50 },
+          "expect": {
+            "facade": "店舗等併用住宅・共同住宅・住宅は低層のアパートと雑居ビル",
+            "shops": "店舗等併用住宅の 1 階は店、住宅・共同住宅の 1 階は店にならない"
+          }
+        }
+      ]
+    }
+  ]
+}

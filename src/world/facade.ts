@@ -1,4 +1,6 @@
-import { S, STYLES, facadeAttributeSteps } from "./facadeData";
+import type { BuildingRecords } from "./buildingRecords";
+import { SHOP_KINDS, SHUTTER_SHARE, USES, USE_OF_STYLE, type WindowUse } from "./districtRules";
+import { FACADE_SHOP_BIT, FACADE_USE_BITS, S, STYLES, facadeAttributeSteps } from "./facadeData";
 import {
   BufferAttribute,
   DataArrayTexture,
@@ -70,8 +72,9 @@ import { gameClock, tokyoDate } from "./ruleTime";
  * Textured façades for untextured PLATEAU LOD1 buildings. Eight wall styles drawn by
  * scripts/textures/building_textures.py (each tile = 12.8 m × 14 m: four 3.2 m bays × four
  * 3.5 m storeys) are packed into one texture array, colour in RGB and the window mask in A.
- * Each building gets a style chosen from its height and floors counted from its own base
- * (vertex attribute `facade`, computed when a tile loads).
+ * Each building gets a style, the use behind its windows and whether its first storey is a row of
+ * shops from its PLATEAU record and height (districtRules.ts), and storeys counted from its own base
+ * (vertex attribute `facade`, computed when a tile loads; facadeData.ts packs it).
  *
  * All in the one façade material (a MeshStandardNodeMaterial built in TSL; no extra draw calls or
  * geometry): windows lit by the hour and the building's use, each with its own lamp colour, blind
@@ -89,12 +92,7 @@ const TILE_H = 14.0;
 /** Bays (one window each) in PERIOD: window ids wrap with it so re-anchoring keeps the lights. */
 const BAYS_PER_PERIOD = (PERIOD / TILE_W) * 4;
 
-/** What goes on behind a window, which decides when it is lit and how. */
-export type WindowUse = "office" | "home" | "mixed" | "shop" | "works";
-/** Index order of the uses in the shader. */
-const USES: WindowUse[] = ["office", "home", "mixed", "shop", "works"];
-/** Use behind each style's windows, in STYLES order (brick: low-rise flats). */
-const USE_OF_STYLE: WindowUse[] = ["office", "office", "office", "home", "home", "mixed", "works", "home"];
+export type { WindowUse } from "./districtRules";
 
 /**
  * Share of a use's windows lit at each JST hour (index 0–23) on a working day; linear in between.
@@ -201,11 +199,15 @@ export const facadeUniforms = {
   uNight: uniform(0).setGroup(renderGroup),
   uOrigin: uniform(new Vector3()).setGroup(renderGroup),
   uFacadeTex: { value: null as DataArrayTexture | null },
-  /** Lit share per style (STYLES order), then for street-level shops. */
-  uLitShare: { value: Array.from({ length: STYLES.length + 1 }, () => 0) },
+  /** Lit share per window use (USES order). */
+  uLitShare: { value: Array.from({ length: USES.length }, () => 0) },
   uWet: uniform(0).setGroup(renderGroup),
   /** Seconds, for the television flicker. */
   uTime: uniform(0).setGroup(renderGroup),
+  /** JST hour (0–24), for the shops' opening hours. */
+  uHour: uniform(0).setGroup(renderGroup),
+  /** 1 on Saturdays, Sundays and 祝日 (some shops close). */
+  uDayOff: uniform(0).setGroup(renderGroup),
 };
 
 const JST_MS = 9 * 3600_000;
@@ -226,8 +228,9 @@ export function updateFacadeClock(date: Date, wetness: number, seconds: number):
   }
   const hour = jstHour(date);
   const shares = facadeUniforms.uLitShare.value;
-  for (const [i, use] of USE_OF_STYLE.entries()) shares[i] = litShare(use, hour, isDayOff);
-  shares[STYLES.length] = litShare("shop", hour, isDayOff);
+  for (const [i, use] of USES.entries()) shares[i] = litShare(use, hour, isDayOff);
+  facadeUniforms.uHour.value = hour;
+  facadeUniforms.uDayOff.value = isDayOff ? 1 : 0;
   // 画質 › 雨の路面 なし: dry walls too.
   const isWetShown = GRAPHICS.settings.wetRoads !== "off";
   facadeUniforms.uWet.value = isWetShown ? wetness : 0;
@@ -288,13 +291,14 @@ export async function loadFacadeTextures(): Promise<void> {
   if (facadeTexNode) facadeTexNode.value = tex;
 }
 
-/** Per-vertex style/tint and height for the synchronous far-skyline path. */
+/** Per-vertex style/use/shop and height for the synchronous far-skyline path. */
 export function addFacadeAttribute(
   geometry: BufferGeometry,
   ecef: Float32Array,
   idAt: ((vertex: number) => number) | null,
+  records: BuildingRecords | null = null,
 ): void {
-  const steps = facadeAttributeSteps(geometry.getAttribute("position").count, ecef, idAt);
+  const steps = facadeAttributeSteps(geometry.getAttribute("position").count, ecef, idAt, records);
   for (;;) {
     const result = steps.next();
     if (result.done) {
@@ -327,6 +331,20 @@ type WindowsMode = GraphicsSettings["windows"];
 const aFacade = attribute<"vec2">("facade", "vec2");
 const litShareNode = uniformArray<"float">(facadeUniforms.uLitShare.value, "float").setGroup(renderGroup);
 let facadeTexNode: TextureNode | null = null;
+
+/**
+ * The hour's lit share for a window use (USES index held in a float), as a chain of selects over
+ * the uniform's elements.
+ * Why not litShareNode.element(int(use)): with `use` decoded from the attribute (a select of
+ * floats) three 0.186 emitted the index as an f32, which WGSL rejects ("index must be of type
+ * 'i32' or 'u32'"), and the far skyline's pipeline failed to build.
+ */
+function litShareOf(use: Node<"float">): Node<"float"> {
+  let out: Node<"float"> = litShareNode.element(int(USES.length - 1));
+  for (let i = USES.length - 2; i >= 0; i--)
+    out = select(use.lessThan(i + 0.5), litShareNode.element(int(i)), out);
+  return out;
+}
 
 /** The texture array node, made on first use (after loadFacadeTextures, which main.ts awaits). */
 function facadeTexture(): TextureNode {
@@ -366,11 +384,130 @@ const fLamp = property("vec3", "facadeLamp");
 const fBlindGlow = property("vec3", "facadeBlindGlow");
 const fGlow = property("vec3", "facadeGlow");
 const fRoomSeed = property("vec4", "facadeRoomSeed");
+const fShop = property("float", "facadeShop"); // 1 on a shop front's first storey
+const fShopOpen = property("float", "facadeShopOpen"); // that shop unit is open now
+const fShopK = property("float", "facadeShopK"); // its lamps' colour temperature (lampColour's k)
+const fSign = property("vec3", "facadeSign"); // its sign panel's backlight (night)
 
 // Use behind each style (office 0, home 1, mixed 2, shop 3, works 4) and how much its windows go by floor.
 const USE_INDEX = USE_OF_STYLE.map((u) => USES.indexOf(u));
 const CORRELATION = USES.map((u) => FLOOR_CORRELATION[u]);
 const SHOP = USES.indexOf("shop");
+
+/** Bays (3.2 m) a shop unit spans: 6.4 m frontages, a pillar between neighbours. */
+const SHOP_BAYS = 2;
+/** SHOP_KINDS' shares summed, the thresholds a unit's random number is counted against. */
+const SHOP_THRESHOLDS = SHOP_KINDS.slice(0, -1).map((_, i) =>
+  SHOP_KINDS.slice(0, i + 1).reduce((n, kind) => n + kind.share, 0),
+);
+/**
+ * Sign panels: plain colour bands, no lettering (no real or made-up shop names). Linear albedo:
+ * white, cream, red, navy, green, orange, black, yellow.
+ */
+const SIGN_COLOURS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.85, 0.85, 0.83],
+  [0.88, 0.82, 0.66],
+  [0.62, 0.1, 0.08],
+  [0.08, 0.14, 0.32],
+  [0.1, 0.36, 0.2],
+  [0.82, 0.42, 0.08],
+  [0.07, 0.07, 0.08],
+  [0.82, 0.68, 0.12],
+];
+/**
+ * A shop front's first storey, from its foot (fractions of the storey, 3.5 m in the texture's
+ * storeys): a plinth, the show window to 70 % (2.4 m), a fascia with the sign panel, wall above.
+ */
+const SHOP_ROWS = { plinth: 0.04, glassTop: 0.7, fascia: [0.72, 0.94], panel: [0.75, 0.91] } as const;
+
+/**
+ * The first storey of a building with a shop front (its `facade` code's shop bit): a row of shop
+ * units with a show window, a sign band and, out of hours, a shutter. Sets fShop, fShopOpen, fShopK
+ * and fSign, and returns the colour there (`wall` elsewhere and on the pillars) and whether the
+ * fragment is clear shop glass. Opening hours are SHOP_KINDS' (districtRules.ts isShopOpen, the same
+ * arithmetic), by the unit's kind and its own ±30 min.
+ * How: straight-line code on every wall fragment (no texture read, a few hashes); `fw` is the cell
+ * derivative taken in uniform control flow, used to drop the thin pillars, mullions and shutter ribs
+ * once they are under a pixel (no sparkle down the street).
+ */
+function shopFront(
+  isBand: Node<"bool">,
+  cellF: Node<"vec2">,
+  fw: Node<"vec2">,
+  face: Node<"float">,
+  tint: Node<"float">,
+  layer: Node<"float">,
+  wall: Node<"vec3">,
+): { colour: Node<"vec3">; glass: Node<"float"> } {
+  fShop.assign(select(isBand, float(1), float(0)));
+  const fade = smoothstep(0.25, 0.8, max(fw.x, fw.y)).oneMinus().toVar();
+  const unitF = cellF.x.div(SHOP_BAYS);
+  const ux = fract(unitF).toVar();
+  const fy = cellF.y;
+  // Unit ids wrap with PERIOD as the window ids do (re-anchoring keeps a shop's hours and sign).
+  const sid = vec2(
+    mod(floor(unitF), BAYS_PER_PERIOD / SHOP_BAYS).add(face.mul(211)),
+    tint.mul(577).add(layer.mul(13)),
+  );
+  const r = hash12(sid.add(vec2(3.1, 7.7))).toVar();
+  const shift = hash12(sid.add(vec2(11.3, 1.9))).sub(0.5);
+  let counted: Node<"float"> = float(0);
+  for (const threshold of SHOP_THRESHOLDS) counted = counted.add(step(threshold, r));
+  const kind = counted.toVar();
+  const byKind = (values: number[]) => byIndex(kind, values);
+  const opens = byKind(SHOP_KINDS.map((k) => k.opens)).add(shift);
+  const closes = byKind(SHOP_KINDS.map((k) => k.closes)).add(shift);
+  const isAlwaysOpen = byKind(SHOP_KINDS.map((k) => (k.closes - k.opens >= 24 ? 1 : 0)));
+  const isClosedToday = byKind(SHOP_KINDS.map((k) => (k.closedOnDaysOff ? 1 : 0))).mul(
+    facadeUniforms.uDayOff,
+  );
+  const hour = facadeUniforms.uHour;
+  const h = select(hour.lessThan(opens), hour.add(24), hour);
+  const inHours = step(opens, h).mul(step(closes, h).oneMinus());
+  const open = max(isAlwaysOpen, inHours.mul(isClosedToday.oneMinus())).toVar();
+  fShopOpen.assign(open);
+  fShopK.assign(byKind(SHOP_KINDS.map((k) => k.kelvin)));
+  const isShutter = open
+    .oneMinus()
+    .mul(step(fract(r.mul(7.31)), SHUTTER_SHARE))
+    .toVar();
+
+  const pillar = float(0.05).mul(fade);
+  const isPillar = max(step(ux, pillar), step(pillar.oneMinus(), ux));
+  const isGlassRow = step(SHOP_ROWS.plinth, fy).mul(step(fy, SHOP_ROWS.glassTop));
+  const isGlass = isGlassRow.mul(isPillar.oneMinus()).toVar();
+  const isPlinth = step(fy, SHOP_ROWS.plinth).mul(isPillar.oneMinus());
+  const isMullion = isGlass.mul(step(abs(ux.sub(0.5)), float(0.006).mul(fade)));
+  const isFascia = step(SHOP_ROWS.fascia[0], fy).mul(step(fy, SHOP_ROWS.fascia[1]));
+  const isPanel = isFascia
+    .mul(step(0.08, ux))
+    .mul(step(ux, 0.92))
+    .mul(step(SHOP_ROWS.panel[0], fy))
+    .mul(step(fy, SHOP_ROWS.panel[1]))
+    .toVar();
+  const signIndex = floor(fract(r.mul(13.7)).mul(SIGN_COLOURS.length));
+  const bySign = (channel: number) =>
+    byIndex(
+      signIndex,
+      SIGN_COLOURS.map((c) => c[channel]),
+    );
+  const sign = vec3(bySign(0), bySign(1), bySign(2)).toVar();
+  // Shutter slats 10 cm apart (35 a storey), evened out once under a pixel.
+  const ribs = mix(step(0.5, fract(cellF.y.mul(35))), 0.5, smoothstep(0.2, 0.6, fw.y.mul(35)));
+  const shutter = vec3(0.5, 0.51, 0.52).mul(ribs.mul(0.18).add(0.82));
+  let colour: Node<"vec3"> = select(
+    isGlass.greaterThan(0.5),
+    select(isShutter.greaterThan(0.5), shutter, vec3(0.2, 0.21, 0.22)),
+    wall,
+  );
+  colour = select(isMullion.add(isPlinth).greaterThan(0.5), vec3(0.1, 0.1, 0.11), colour);
+  colour = select(isFascia.greaterThan(0.5), wall.mul(0.55), colour);
+  colour = select(isPanel.greaterThan(0.5), sign, colour);
+  // Backlit signs while the shop is open, brighter than its windows' flat glow.
+  fSign.assign(select(isBand, sign.mul(isPanel).mul(open).mul(1.6), vec3(0, 0, 0)));
+  const glass = isGlass.mul(isShutter.oneMinus()).mul(isMullion.oneMinus());
+  return { colour: select(isBand, colour, wall), glass: select(isBand, glass, float(0)) };
+}
 
 /**
  * Lamp colour by colour temperature, k: 0 = 2700 K, .25 = 3500 K, .5 = 4000 K, .75 = 5000 K,
@@ -472,7 +609,12 @@ function surface(isLit: boolean): Node<"vec4"> {
     const fp = positionWorld.add(facadeUniforms.uOrigin).toVar();
     const fn = normalWorldGeometry;
     fWall.assign(step(0.6, abs(fn.y)).oneMinus());
-    const layer = floor(aFacade.x).toVar();
+    // The building's code (facadeData.ts packFacade): style, use + 1 (0: the style's), shop front.
+    const code = floor(aFacade.x).toVar();
+    const layer = mod(code, FACADE_USE_BITS).toVar();
+    const useCode = mod(floor(code.div(FACADE_USE_BITS)), FACADE_USE_BITS);
+    const use = select(useCode.lessThan(0.5), byIndex(layer, USE_INDEX), useCode.sub(1)).toVar();
+    const hasShopFront = code.greaterThan(FACADE_SHOP_BIT - 0.5);
     const tint = fract(aFacade.x).toVar();
     const isAlongZ = abs(fn.x).greaterThan(abs(fn.z));
     // Along the wall: world x or z (whichever the wall runs along); up: height above the base.
@@ -480,8 +622,6 @@ function surface(isLit: boolean): Node<"vec4"> {
     fTangent.assign(select(isAlongZ, vec3(0, 0, 1), vec3(1, 0, 0)));
     const uv = vec2(along.div(TILE_W), aFacade.y.div(TILE_H));
     const tex = facadeTexture().sample(uv).depth(layer).toVar();
-    fWindow.assign(fWall.mul(smoothstep(0.4, 0.6, tex.a)));
-    fCurtain.assign(select(layer.lessThan(0.5), float(1), float(0)));
     // One window per bay and storey: 4 × 4 per tile. Ids wrap with PERIOD (see the top of the file).
     const cellF = uv.mul(4).toVar();
     const cell = floor(cellF).toVar();
@@ -492,36 +632,37 @@ function surface(isLit: boolean): Node<"vec4"> {
       select(fn.x.greaterThan(0), float(1), float(2)),
       select(fn.z.greaterThan(0), float(3), float(4)),
     ).toVar();
+    // Where a window or a shop's detail is under a pixel, its average instead (no sparkle).
+    // How: the derivative is taken here, in uniform control flow (WGSL requires it).
+    const fw = fwidth(cellF).toVar();
+    // The first storey of a shop front: show windows, sign band, shutters (every 夜の窓 setting).
+    const isBand = hasShopFront.and(cell.y.lessThan(0.5)).and(fWall.greaterThan(0.5));
+    const shop = shopFront(isBand, cellF, fw, face, tint, layer, tex.rgb);
+    const wallRgb = shop.colour.toVar();
+    fWindow.assign(select(isBand, shop.glass, fWall.mul(smoothstep(0.4, 0.6, tex.a))));
+    // Curtain walls (office_glass) are mirror glass; a shop window is not.
+    fCurtain.assign(select(layer.lessThan(0.5).and(isBand.not()), float(1), float(0)));
     // Blinds and curtains drawn in the texture (light-coloured; not on curtain walls, whose light
-    // panes are reflections): glass by day, a flat glow at night.
-    const luma = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722)).toVar();
-    const baked = select(fCurtain.greaterThan(0.5), float(0), smoothstep(0.16, 0.34, luma)).toVar();
+    // panes are reflections, nor in a show window): glass by day, a flat glow at night.
+    const luma = dot(wallRgb, vec3(0.2126, 0.7152, 0.0722)).toVar();
+    const isUnblinded = fCurtain.greaterThan(0.5).or(isBand);
+    const baked = select(isUnblinded, float(0), smoothstep(0.16, 0.34, luma)).toVar();
     fClear.assign(baked.oneMinus());
     if (isLit) {
-      // Where a window is under a pixel, its average instead (no sparkling of distant towers).
-      // How: the derivative is taken here, in uniform control flow (WGSL requires it).
-      const fw = fwidth(cellF).toVar();
       const wid = vec2(
         mod(cell.x, BAYS_PER_PERIOD).add(face.mul(211)),
         cell.y.add(tint.mul(977)).add(layer.mul(17)),
       );
       const building = hash12(vec2(tint.mul(531), layer.add(7))).toVar();
-      // Street-level shops under offices and 雑居ビル, and under some blocks of flats (下駄履き).
-      const isShop = cell.y.lessThan(0.5).and(
-        layer
-          .lessThan(2.5)
-          .or(layer.equal(S.mixed_use))
-          .or(layer.equal(S.apartment_balcony).and(building.lessThan(0.4))),
-      );
-      const kind = select(isShop, float(SHOP), byIndex(layer, USE_INDEX)).toVar();
-      const isKind = (use: WindowUse) => kind.equal(USES.indexOf(use));
+      const kind = select(isBand, float(SHOP), use).toVar();
+      const isKind = (name: WindowUse) => kind.equal(USES.indexOf(name));
       // Busier and quieter buildings around the hour's share; a tenant lights a whole floor at once.
-      const shareIndex = select(isShop, float(STYLES.length), layer);
-      const share = clamp(litShareNode.element(int(shareIndex)).mul(building.add(0.45)), 0, 0.97);
+      const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
       const isFloorWide = hash12(wid.add(vec2(41.7, 5.3))).lessThan(byIndex(kind, CORRELATION));
       const pick = select(isFloorWide, hash12(vec2(cell.y.add(0.5), tint.mul(313).add(face))), hash12(wid));
       fFar.assign(smoothstep(0.25, 0.8, max(fw.x, fw.y)));
-      fLit.assign(mix(step(pick, share), share, fFar));
+      // A shop is lit while it is open (its unit spans two bays: no sparkle to average away).
+      fLit.assign(select(isBand, fShopOpen, mix(step(pick, share), share, fFar)));
 
       // The room behind: open-plan offices span the tile, shops two bays, homes one.
       fRoomKind.assign(byIndex(kind, [1, 0, 0, 1, 0]));
@@ -562,7 +703,7 @@ function surface(isLit: boolean): Node<"vec4"> {
           homeK,
           select(
             isKind("shop"),
-            hk.mul(0.35).add(0.65),
+            fShopK.add(hk.sub(0.5).mul(0.12)),
             select(isKind("works"), hk.mul(0.2).add(0.8), hk.mul(0.8).add(0.15)),
           ),
         ),
@@ -613,12 +754,15 @@ function surface(isLit: boolean): Node<"vec4"> {
       );
       fGlow.assign(mix(fBlindGlow, fLamp.mul(0.4), fClear));
     } else {
-      fLit.assign(step(0.6, hash12(cell.add(vec2(layer.mul(17), tint.mul(97))))));
+      const flatLit = step(0.6, hash12(cell.add(vec2(layer.mul(17), tint.mul(97)))));
+      fLit.assign(select(isBand, fShopOpen, flatLit));
     }
 
     const roof = mix(vec3(0.46, 0.47, 0.48), vec3(0.58, 0.57, 0.55), tint);
     const isWall = fWall.greaterThan(0.5);
-    const colour = select(isWall, tex.rgb.mul(tint.mul(0.24).add(0.88)), roof).toVar();
+    // The building's brightness tint on its walls (not on its shops' glass, shutters and signs).
+    const tinted = select(isBand, float(1), tint.mul(0.24).add(0.88));
+    const colour = select(isWall, wallRgb.mul(tinted), roof).toVar();
     // Clear glass is dark by day (the room behind); its brightness comes from the reflection.
     colour.mulAssign(fWindow.mul(fClear).mul(0.45).oneMinus());
 
@@ -626,7 +770,9 @@ function surface(isLit: boolean): Node<"vec4"> {
     // canyon, plus splash grime. Why not SSAO: it needs a depth pre-pass over the whole scene.
     const h = aFacade.y;
     const contact = mix(0.35, 1, smoothstep(0, 2.6, h)).mul(mix(0.8, 1, smoothstep(0, 30, h)));
-    fAO.assign(select(isWall, contact, float(1)));
+    // Less on a shop front: its glass and shutters face the lit street (the full 65 % made them mud).
+    const shopContact = select(isBand, max(contact, 0.75), contact);
+    fAO.assign(select(isWall, shopContact, float(1)));
     colour.mulAssign(select(isWall, mix(0.82, 1, smoothstep(0, 1, h)), float(1)));
 
     // Rain streaks: water runs off each sill in 25 cm columns for 0.5–2 m; faint stains when dry.
@@ -678,13 +824,17 @@ const facadeNormal = Fn(() => {
   return select(isPane, tilted, normalView);
 })();
 
+/** Share of an open shop's night glow that shows through its window by day. */
+const SHOP_DAY_SHOWN = 0.3;
+
 /**
  * Lit windows: the room behind near the camera, the flat glow further away, less what the glass
  * reflects (Fresnel). Lights are on by day too, but only nearby rooms show against daylight.
  */
 function emission(mode: WindowsMode): Node<"vec3"> {
   const night = facadeUniforms.uNight;
-  if (mode === "flat") return vec3(1.0, 0.78, 0.45).mul(fWindow).mul(fLit).mul(night).mul(1.2);
+  const signs = fSign.mul(night);
+  if (mode === "flat") return vec3(1.0, 0.78, 0.45).mul(fWindow).mul(fLit).mul(night).mul(1.2).add(signs);
   return Fn(() => {
     const nv = clamp(dot(normalView, positionViewDirection), 0, 1);
     const f0 = select(fCurtain.greaterThan(0.5), float(0.2), float(0.04));
@@ -714,8 +864,10 @@ function emission(mode: WindowsMode): Node<"vec3"> {
         glow.assign(mix(glow, mix(fBlindGlow, room, fClear), nearby));
       });
     }
-    const shown = night.add(night.oneMinus().mul(0.08).mul(near));
-    return glow.mul(fWindow).mul(fLit).mul(shown).mul(fresnel.oneMinus());
+    // By day an open shop's lit inside still shows through its window (offices' only near by).
+    const dayShown = max(near.mul(0.08), fShop.mul(SHOP_DAY_SHOWN));
+    const shown = night.add(night.oneMinus().mul(dayShown));
+    return glow.mul(fWindow).mul(fLit).mul(shown).mul(fresnel.oneMinus()).add(signs);
   })();
 }
 
@@ -818,7 +970,10 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   if (farMaterial) return farMaterial;
   const m = new MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0.05 });
   m.name = "far-facade";
-  const layer = floor(aFacade.x);
+  const code = floor(aFacade.x);
+  const layer = mod(code, FACADE_USE_BITS);
+  const useCode = mod(floor(code.div(FACADE_USE_BITS)), FACADE_USE_BITS);
+  const kind = select(useCode.lessThan(0.5), byIndex(layer, USE_INDEX), useCode.sub(1));
   const tint = fract(aFacade.x);
   const isWall = step(0.6, abs(normalWorldGeometry.y)).oneMinus();
   // How: the smallest mip of the style's tile is its average (colour, and the window mask in A).
@@ -827,17 +982,24 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   m.colorNode = mix(roof, mean.rgb.mul(tint.mul(0.24).add(0.88)), isWall);
   const storey = aFacade.y.div(FAR_STOREY);
   const building = hash12(vec2(tint.mul(531), layer.add(7)));
-  const share = clamp(litShareNode.element(int(layer)).mul(building.add(0.45)), 0, 0.97);
+  const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
   const pick = hash12(vec2(floor(storey).add(0.5), tint.mul(313)));
   // Storeys under a pixel: the share itself (no sparkle on towers 10 km off).
   const isFar = smoothstep(0.3, 0.8, fwidth(storey));
   const lit = mix(step(pick, share), share, isFar);
-  const kind = byIndex(layer, USE_INDEX);
   const lamp = lampColour(byIndex(kind, [0.81, 0.45, 0.55, 0.82, 0.9])).mul(
     byIndex(kind, [2.4, 1.7, 2.0, 3.6, 2.0]),
   );
+  // A shop front's first storey: the shops' share of the hour, through glass on most of it (the
+  // near façade's show windows are 2.4 m of a 3.5 m storey).
+  const isShopStorey = step(FACADE_SHOP_BIT - 0.5, code).mul(step(storey, 1));
+  const shops = lampColour(float(0.7))
+    .mul(3.6)
+    .mul(litShareNode.element(int(SHOP)))
+    .mul(0.6);
   // As the near façade's far glow: 0.4 of the lamp through clear glass, on the window share.
-  m.emissiveNode = lamp.mul(0.4).mul(mean.a).mul(lit).mul(isWall).mul(facadeUniforms.uNight);
+  const windows = mix(lamp.mul(mean.a).mul(lit), shops, isShopStorey);
+  m.emissiveNode = windows.mul(0.4).mul(isWall).mul(facadeUniforms.uNight);
   m.vertexNode = cameraProjectionMatrix.mul(
     vec4(modelViewMatrix.mul(vec4(positionLocal, 1)).xyz.mul(FAR_DEPTH_PUSH), 1),
   );

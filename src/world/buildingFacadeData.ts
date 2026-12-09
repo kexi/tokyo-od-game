@@ -7,6 +7,7 @@ import {
   Vector3,
   type TypedArray,
 } from "three";
+import type { BuildingRecords } from "./buildingRecords";
 import { facadeAttributeSteps } from "./facadeData";
 
 export type BuildingAttribute = {
@@ -23,6 +24,8 @@ export type BuildingFacadeInput = {
   position: BuildingAttribute;
   ids: BuildingAttribute | null;
   matrix: number[];
+  /** The tile's building records by feature id (the district rules read them), or none. */
+  records: BuildingRecords | null;
 };
 export type BuildingFacadeData = { ecef: Float32Array; facade: Float32Array };
 
@@ -47,7 +50,12 @@ export function* buildingFacadeSteps(input: BuildingFacadeInput): Generator<void
     vertex.fromBufferAttribute(position, i).applyMatrix4(matrix);
     ecef.set([vertex.x, vertex.y, vertex.z], i * 3);
   }
-  const facade = yield* facadeAttributeSteps(position.count, ecef, ids ? (i) => ids.getX(i) : null);
+  const facade = yield* facadeAttributeSteps(
+    position.count,
+    ecef,
+    ids ? (i) => ids.getX(i) : null,
+    input.records,
+  );
   return { ecef, facade };
 }
 

@@ -290,11 +290,23 @@ describe("building façade preparation log", () => {
       durationMs: 9,
       maxSliceMs: 4.2,
       yields: 2,
+      source: "b3dm" as const,
+      records: { buildings: 20, usage: 15, unknownUsage: 5, storeys: 18 },
+      readMs: 0.4,
     };
     tally.flush(false, 500);
     tally.add(metrics);
     tally.flush(false, 1000);
-    tally.add({ ...metrics, backend: "worker", mainMs: 0.2, maxSliceMs: 0, yields: 0 });
+    tally.add({
+      ...metrics,
+      backend: "worker",
+      mainMs: 0.2,
+      maxSliceMs: 0,
+      yields: 0,
+      source: "none",
+      records: { buildings: 0, usage: 0, unknownUsage: 0, storeys: 0 },
+      readMs: 0,
+    });
     tally.flush(false, 1000 + FACADE_SUMMARY_MAX_MS - 1);
     expect(prepared()).toHaveLength(0);
     tally.flush(false, 1000 + FACADE_SUMMARY_MAX_MS);
@@ -307,6 +319,13 @@ describe("building façade preparation log", () => {
       maxMainMs: 3.1,
       maxSliceMs: 4.2,
       yields: 2,
+      recordsB3dm: 1,
+      recordsGlb: 0,
+      recordsNone: 1,
+      buildings: 20,
+      withUsage: 15,
+      unknownUsage: 5,
+      withStoreys: 18,
     });
     expect(line.mainMs as number).toBeCloseTo(3.3, 9);
     tally.flush(true, 1000 + 2 * FACADE_SUMMARY_MAX_MS);

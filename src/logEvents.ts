@@ -317,6 +317,18 @@ export const LOG_EVENTS = {
     maxWaitMs: milliseconds,
     maxSliceMs: milliseconds,
     yields: count,
+    /** Meshes whose building records came from a b3dm batch table, a 3D Tiles 1.1 property table, or none. */
+    recordsB3dm: count,
+    recordsGlb: count,
+    recordsNone: count,
+    /** Buildings in those records; with a telling usage, with 不明/その他/none, with a storey count. */
+    buildings: count,
+    withUsage: count,
+    unknownUsage: count,
+    withStoreys: count,
+    /** Reading the records on the main thread (in mainMs too): the sum and the longest mesh. */
+    readMs: milliseconds,
+    maxReadMs: milliseconds,
   }),
   water_masks_prepared: info({
     backend: z.enum(["worker", "inline"]),

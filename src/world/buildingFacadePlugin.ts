@@ -2,6 +2,7 @@ import { BufferAttribute, Mesh, type Object3D } from "three";
 import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics } from "./buildingFacadeCompute";
+import { countRecords, readBuildingRecords } from "./buildingRecords";
 
 /**
  * How long preparations are summed while the town keeps loading before their line is written
@@ -50,6 +51,17 @@ export class BuildingFacadeTally {
       maxWaitMs: waits[waits.length - 1],
       maxSliceMs: max((row) => row.maxSliceMs),
       yields: sum((row) => row.yields),
+      // The district rules' coverage: a reader that silently found nothing would leave every
+      // building on the height rule, which still looks plausible on screen.
+      recordsB3dm: rows.filter((row) => row.source === "b3dm").length,
+      recordsGlb: rows.filter((row) => row.source === "glb").length,
+      recordsNone: rows.filter((row) => row.source === "none").length,
+      buildings: sum((row) => row.records.buildings),
+      withUsage: sum((row) => row.records.usage),
+      unknownUsage: sum((row) => row.records.unknownUsage),
+      withStoreys: sum((row) => row.records.storeys),
+      readMs: sum((row) => row.readMs),
+      maxReadMs: max((row) => row.readMs),
     });
     this.rows = [];
     this.since = null;
@@ -94,10 +106,22 @@ export class BuildingFacadePlugin {
       // These matrices are still in ECEF, independent of a floating-origin change during the wait.
       scene.updateMatrixWorld(true);
       for (const mesh of meshes) {
+        // The tile's batch table (b3dm) or the mesh's property table (3D Tiles 1.1) is still on the
+        // scene here: load-model drops it (buildings.ts dropLoadRecords).
+        const readStart = performance.now();
+        const { records, source } = readBuildingRecords(scene, mesh);
+        const counts = countRecords(records);
+        const readMs = performance.now() - readStart;
         const data = await this.compute.prepare(
           mesh.geometry,
           mesh.matrixWorld,
           tile.content?.uri ?? "building",
+          {
+            records,
+            source,
+            counts,
+            readMs,
+          },
         );
         const facade = new BufferAttribute(data.facade, 2);
         this.prepared.set(mesh, { facade, ecef: data.ecef });

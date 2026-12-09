@@ -50,7 +50,7 @@ const flag = (name: string) => {
 /**
  * --pick x,y[;x,y…]: what each shot shows at those pixels of its 1280×720 frame (a ray from the
  * camera: the meshes hit nearest first, their names and parents, the face's vertex colour, an
- * instance's index), written into the shot's JSON as scene.picks (P2.7-5: to tell what a shape in
+ * instance's index, a PLATEAU wall's `facade` attribute and feature id), written into the shot's JSON as scene.picks (P2.7-5: to tell what a shape in
  * a frame is before mending it). Not meant for a review round: use it with --only and --out.
  */
 const picks: Array<[number, number]> = (flag("pick") ?? "")
@@ -669,7 +669,12 @@ async function pickAt(b: Awaited<ReturnType<typeof launch>>, at: Array<[number, 
         for (let o = hit.object; o && names.length < 5; o = o.parent) names.push((o.name || o.type) + (o.visible ? "" : "(hidden)"));
         const col = hit.object.geometry?.attributes?.color;
         const colour = col && hit.face ? [col.getX(hit.face.a), col.getY(hit.face.a), col.getZ(hit.face.a)].map((v) => Math.round(v * 100) / 100) : null;
-        return { distance: Math.round(hit.distance * 100) / 100, names: names.join("<"), colour, instance: hit.instanceId ?? null, material: hit.object.material?.type ?? null };
+        // A PLATEAU wall's façade code and storey height (facadeData.ts packFacade) and its feature id.
+        const fa = hit.object.geometry?.attributes?.facade;
+        const facade = fa && hit.face ? [fa.getX(hit.face.a), Math.round(fa.getY(hit.face.a) * 100) / 100] : null;
+        const fid = hit.object.geometry?.attributes?._batchid ?? hit.object.geometry?.attributes?._feature_id_0;
+        const featureId = fid && hit.face ? fid.getX(hit.face.a) : null;
+        return { distance: Math.round(hit.distance * 100) / 100, names: names.join("<"), colour, instance: hit.instanceId ?? null, material: hit.object.material?.type ?? null, facade, featureId };
       });
       return { x, y, hits };
     });

@@ -30,6 +30,7 @@ import {
   updateFacadeClock,
 } from "./facade";
 import { sharedDraco } from "../render/draco";
+import { readBuildingRecords, type BuildingRecords } from "./buildingRecords";
 import { startLoad, stepLoad, type LoadCounts, type LoadState } from "./loadProgress";
 import {
   countLeft,
@@ -248,6 +249,8 @@ export type FarTileHost = {
    * the world matrix (a detached tile, as in the tests).
    */
   toEcef?(o: Object3D, into: Matrix4): Matrix4;
+  /** The mesh's building records, read before its tile's tables were dropped (none: the height rule). */
+  records?(o: Mesh): BuildingRecords | null;
   /** Cut what stands into an elevated deck (P2.7-5). */
   cutDecks?(geometry: BufferGeometry, o: Object3D): void;
 };
@@ -295,7 +298,7 @@ export function prepareFarTile(scene: Object3D, host: FarTileHost): void {
       ecef.set([v.x, v.y, v.z], i * 3);
     }
     const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
-    addFacadeAttribute(geometry, ecef, ids ? (i) => ids.getX(i) : null);
+    addFacadeAttribute(geometry, ecef, ids ? (i) => ids.getX(i) : null, host.records?.(o) ?? null);
     host.cut(geometry, ecef);
     host.cutDecks?.(geometry, o);
     o.castShadow = false;
@@ -421,6 +424,11 @@ export class Buildings {
   private readonly farPending: Object3D[] = [];
   /** Every far tile loaded and not yet disposed (prepared or pending): new decks cut them too. */
   private readonly farScenes = new Set<Object3D>();
+  /**
+   * Far meshes' building records from load-model until prepareFarTile takes them (the tables they
+   * are read from are dropped at once, the preparation waits for a frame budget).
+   */
+  private readonly farRecords = new WeakMap<Mesh, BuildingRecords>();
   /** False until the far façade's pipeline is built (asynchronously, before any far tile shows). */
   private isFarCompiled = false;
   /**
@@ -1004,7 +1012,14 @@ export class Buildings {
     tiles.setCamera(this.camera);
     this.setResolution(tiles);
     tiles.addEventListener("load-model", ({ scene, tile }) => {
-      // First, before the preparation waits for a frame: the records are dropped at once.
+      // The district rules' records first, then the tables they are read from go: before the
+      // preparation waits for a frame, the load records are dropped at once.
+      scene.traverse((o) => {
+        const isMesh = o instanceof Mesh;
+        if (!isMesh) return;
+        const { records } = readBuildingRecords(scene, o);
+        if (records) this.farRecords.set(o, records);
+      });
       dropLoadRecords(scene, tile);
       this.farLoadedCount++;
       // Prepared later, within a frame budget: several tiles can land in one frame.
@@ -1059,6 +1074,11 @@ export class Buildings {
       // town's edge): its roof over a deck must come down as the near copy's does (P2.7-5: a roof
       // over 24402611:26 at 6.8 m above the road, which the gantry 110-B stood through).
       toEcef: (o, into) => into.multiplyMatrices(this.frame.localToEcef, this.localMatrix(o, new Matrix4())),
+      records: (o) => {
+        const records = this.farRecords.get(o) ?? null;
+        this.farRecords.delete(o);
+        return records;
+      },
       cutDecks: (geometry, o) => {
         const hasNoDecks = this.deckCuts.length === 0;
         if (hasNoDecks) return;
