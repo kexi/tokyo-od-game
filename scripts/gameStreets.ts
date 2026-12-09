@@ -13,6 +13,8 @@ import { latToTileY, lonToTileX } from "../src/geo/tiles.ts";
 import type { LocalFrame } from "../src/geo/frame.ts";
 import { joinExpressway, type XwRoadInput } from "../src/world/expresswayRoads.ts";
 import { applyRegulations, type AppliedRegulations, type RegulationData } from "../src/world/regulations.ts";
+import type { RoadAreaPolygon } from "../src/world/pavements.ts";
+import { fitGraphToPlateau } from "../src/world/plateauRoads.ts";
 import { RoadGraph, type RoadLine } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, roadLinesOfTile } from "../src/world/roadTiles.ts";
 
@@ -147,9 +149,12 @@ export function gameStreetGraph(
   xw: XwRoadInput,
   frame: LocalFrame,
   regs: RegulationData | null,
+  /** PLATEAU's road areas round the streets, fitted to as the worker does (plateauRoads.ts). */
+  roadAreas: readonly RoadAreaPolygon[] = [],
 ): { graph: RoadGraph; applied: AppliedRegulations | null } {
   const joined = joinExpressway(streets, xw, () => {});
   const graph = new RoadGraph(joined, frame, () => {});
+  fitGraphToPlateau(graph, roadAreas, frame);
   const applied = regs === null ? null : applyRegulations(graph, regs, frame, () => {});
   // One-way as the section was resolved (regulations.ts streetSectionOf takes the rule's direction
   // whenever one is matched): the probes count at one moment only, so they take the one when the rule

@@ -870,6 +870,12 @@ async function main(): Promise<void> {
   let roadRegs: RegulationData | null = null;
   /** The expressway chunks of the same area as graph lines (?expressway only), frame-free. */
   let roadExpressway: XwRoadInput | null = null;
+  /**
+   * PLATEAU's road areas of the load's tiles, which the streets are fitted to (plateauRoads.ts):
+   * awaited with the other tiles, so the lanes at a place never depend on which came first. Null
+   * where a PLATEAU tile failed (the streets are then built on GSI alone, and the log says so).
+   */
+  let roadAreas: RoadAreaPolygon[] | null = null;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
   let roadCenter = { lat: 0, lon: 0 };
@@ -1181,6 +1187,8 @@ async function main(): Promise<void> {
       yields: work.yields,
       stagesMs,
       segments: graph.segments.length,
+      plateau: roadAreas === null ? "failed" : roadAreas.length === 0 ? "none" : "fitted",
+      plateauFitted: graph.segments.filter((s) => s.plateau).length,
       oneway: graph.segments.filter((s) => s.onewayRule).length,
       posted: graph.segments.filter((s) => s.limitKind !== "statutory").length,
       signals: control.signalCount(),
@@ -1201,7 +1209,7 @@ async function main(): Promise<void> {
     const load = roadDataLoad;
     pavingOrder.buildStarted();
     try {
-      const network = await roadBuilder.build(roadLines, roadRegs, requestedFrame, roadExpressway);
+      const network = await roadBuilder.build(roadLines, roadRegs, requestedFrame, roadExpressway, roadAreas);
       return await roadUpdates.run(async () => {
         // Worker restoration and the logical swap otherwise share one frame with the game's render.
         await new FrameWork().yield();
@@ -1226,19 +1234,23 @@ async function main(): Promise<void> {
     roadBuilder.invalidate();
     roadCenter = { lat, lon };
     pavingOrder.begin(load);
-    // The water of the same tiles too: the decks of the bridges are built with the streets.
+    // The water of the same tiles too: the decks of the bridges are built with the streets. And
+    // PLATEAU's road areas, which the streets are fitted to (resolving at once outside the LOD2 wards).
+    const areaWards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
     void Promise.all([
       roadTiles.around(lat, lon),
       regulationTiles.around(lat, lon),
       expressway ? expressway.roadInput(lat, lon) : Promise.resolve(null),
+      pavementTiles.roadAreasAround(lat, lon, areaWards),
       water.around(lat, lon),
     ])
-      .then(([lines, regs, xw]) => {
+      .then(([lines, regs, xw, plateauRoads]) => {
         const isStale = load !== roadLoadSerial;
         if (isStale) return;
         roadLines = lines;
         roadRegs = regs;
         roadExpressway = xw;
+        roadAreas = plateauRoads;
         roadDataCenter = { lat, lon };
         roadDataLoad = load;
         return buildRoadNetwork();
@@ -1619,7 +1631,7 @@ async function main(): Promise<void> {
     const load = roadDataLoad;
     pavingOrder.buildStarted();
     return roadBuilder
-      .build(roadLines, roadRegs, next, roadExpressway)
+      .build(roadLines, roadRegs, next, roadExpressway, roadAreas)
       .then((network) =>
         roadUpdates.run(async () => {
           await new FrameWork().yield();

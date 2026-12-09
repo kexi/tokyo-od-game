@@ -33,19 +33,25 @@ const noXw = { lines: [], ends: [] };
  *   by that step where they bend; a curve drawn through every point cannot be smooth there. On GSI's
  *   own lines (丸の内〜銀座, 25 tiles) the same rule went 808 → 3.
  * - S3 0: none of the fixture's lines goes on as another of a much different width.
- * - S4 53: the lanes are not fitted to PLATEAU's carriageway yet (that is the next change).
- * - S5 53: the same, seen from PLATEAU's road (tests/fixtures/road-shape/roads.json): the lanes of
- *   streets PLATEAU covers reach off its carriageway.
+ * - S4 56, S5 44: the streets are fitted to PLATEAU's carriageway (plateauRoads.ts) as in the game.
+ *   Before the fit 53 and 42; the overlap's area fell (S4 11,627 → 10,613 m², S5 10,649 → 10,189),
+ *   but three segments' lanes moved onto a sidewalk edge by more than 1 m²: the fixture's widths are
+ *   assigned by index (roadFixtures.ts), so its sections do not match PLATEAU's carriageway. On the
+ *   real 25 tiles the fit took S4 993 → 930 (area −31 %) and S5 1,009 → 906.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
   it("stays within each rule's budget", () => {
     const tile = "14552-6451";
     const frame = placeFrame(tile);
-    const { graph } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile));
     const { sidewalks } = JSON.parse(readFileSync(join(FIXTURES, "sidewalks.json"), "utf8")) as {
       sidewalks: SidewalkPolygon[];
     };
+    const { roads } = JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as {
+      roads: RoadAreaPolygon[];
+    };
+    // Fitted to PLATEAU's carriageway as the game fits them (plateauRoads.ts).
+    const { graph } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile), roads);
     const budget = JSON.parse(readFileSync(join(FIXTURES, "budget.json"), "utf8")) as Record<
       ShapeRuleId,
       number
@@ -53,10 +59,8 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     // The place is really there: a budget passes trivially on an empty graph or no sidewalks.
     expect(graph.segments.length).toBeGreaterThan(300);
     expect(sidewalks.length).toBeGreaterThan(500);
-    const { roads } = JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as {
-      roads: RoadAreaPolygon[];
-    };
     expect(roads.length).toBeGreaterThan(300);
+    expect(graph.segments.filter((seg) => seg.plateau).length).toBeGreaterThan(10);
     const { counts } = checkShape({ graph, frame, sidewalks, roadAreas: roads });
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)

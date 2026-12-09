@@ -914,6 +914,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     plateauWards: ["plateau-chiyoda"],
     sidewalkPolygons: 9733,
     roadAreaPolygons: 10312,
+    fitted: 2700,
     segments: 5235,
     regulations: true,
     counts: { S1: 3, S2: 0, S3: 19, S4: 993, S5: 900 },

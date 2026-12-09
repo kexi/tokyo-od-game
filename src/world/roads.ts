@@ -108,6 +108,12 @@ export type Segment = {
   /** Lanes per direction (the street's section: JARTIC, OSM or the width; laneChange.ts). */
   lanes: number;
   /**
+   * PLATEAU's carriageway fitted to this street (plateauRoads.ts): its width and 中央帯, the section's
+   * evidence (resolveSection), and how far the centreline was moved onto its middle (m, left +, the
+   * largest along the segment). Absent where PLATEAU has no LOD2 roads or does not cover the street.
+   */
+  plateau?: { width: number; median: number; shift: number };
+  /**
    * A street's cross-section both ways and its 車道 width (resolveSection), from the width when the
    * graph is built and from JARTIC and OSM once the regulations apply. Absent on a line with its own
    * section (the expressway) and on segments written by hand (streetSection derives one).
@@ -228,6 +234,20 @@ export class RoadGraph {
       pieces: this.pieceIndex(),
       ...(this.laneLinks.length > 0 ? { laneLinks: this.laneLinks } : {}),
     };
+  }
+
+  /**
+   * Give a segment new points (the centreline moved onto PLATEAU's carriageway, plateauRoads.ts):
+   * its lengths along, and the spatial index built again on the next query. Before the regulations
+   * are applied, so everything placed along the segment is placed on the new line.
+   */
+  reshape(seg: Segment, pts: Vector3[]): void {
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    seg.pts = pts;
+    seg.cum = cum;
+    seg.length = cum[cum.length - 1];
+    this.pieces = null;
   }
 
   /** Structured clone drops Vector3 and RoadGraph methods; keep the computed spatial index. */
@@ -549,6 +569,11 @@ export class RoadGraph {
       }
     }
     return best;
+  }
+
+  /** The ground roads with a piece within about maxDist of p (and some farther): nearestCandidates. */
+  groundSegmentsNear(p: Vector3, maxDist: number): Segment[] {
+    return this.nearestCandidates(p, maxDist);
   }
 
   /**

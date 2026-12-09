@@ -855,7 +855,8 @@ function resolveLaneUse(
  * of day.
  */
 function streetSectionOf(seg: Segment, evidence: LaneEvidence) {
-  return resolveSection(seg.line.width, seg.onewayRule?.dir ?? seg.line.oneway, evidence);
+  const plateau = seg.plateau ? { width: seg.plateau.width, median: seg.plateau.median } : null;
+  return resolveSection(seg.line.width, seg.onewayRule?.dir ?? seg.line.oneway, { ...evidence, plateau });
 }
 
 /** One more vote for `value` (a count of 0 is no vote). */

@@ -364,6 +364,12 @@ export const LOG_EVENTS = {
     yields: count.optional(),
     stagesMs: z.record(z.string(), z.number()).optional(),
     segments: count,
+    /**
+     * PLATEAU's road areas for the load: fitted to (`fitted`), none in these wards (`none`), or a tile
+     * that failed, so the streets were built on GSI alone (`failed`); and the segments fitted.
+     */
+    plateau: z.enum(["fitted", "none", "failed"]).optional(),
+    plateauFitted: count.optional(),
     oneway: count,
     posted: count,
     signals: count,
@@ -1847,6 +1853,8 @@ export const LOG_EVENTS = {
     plateauWards: ids,
     sidewalkPolygons: count,
     roadAreaPolygons: count,
+    /** Street segments fitted to PLATEAU's carriageway (0 with --no-fit). */
+    fitted: count,
     segments: count,
     regulations: z.boolean(),
     counts,

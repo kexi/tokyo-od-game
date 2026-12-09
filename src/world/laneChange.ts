@@ -87,6 +87,12 @@ export type LaneEvidence = {
   lanes?: number;
   /** A 中央帯 already resolved (a recorded section whose lane count was set afterwards). */
   median?: number;
+  /**
+   * PLATEAU's carriageway across the segment (plateauRoads.ts fitSegment): its width (m, 島 of a
+   * median included) and the 島 in it (the 中央帯). The carriageway then takes that width, never more
+   * than the GSI 幅員, the lanes at their usual width and the rest as 路肩.
+   */
+  plateau?: { width: number; median: number } | null;
 };
 
 /**
@@ -144,6 +150,9 @@ export function resolveSection(
   const dir = travelOf(travel);
   const isOneWay = dir !== 0;
   const dirs = isOneWay ? 1 : 2;
+  const plateau = evidence.plateau ?? null;
+  if (plateau)
+    return fittedToPlateau(resolveSection(width, travel, { ...evidence, plateau: null }), width, plateau);
   const { room, fitting } = streetRoom(width, dir, evidence.osmWidth ?? null);
   const roomForLanes = isOneWay ? room - 2 * STREET.shoulder : room / 2 - STREET.shoulder;
   const build = (forward: number, backward: number, basis: SectionBasis, space = room): StreetSection => {
@@ -158,16 +167,15 @@ export function resolveSection(
     );
     const median = isOneWay ? 0 : Math.max(0, Math.min(evidence.median ?? impliedMedian, space - roadway));
     const carriageway = Math.min(space, roadway + median);
+    const shoulder = STREET.shoulder;
     // A direction's lanes sit between its shoulder and the centre line or the median (two-way), or
     // between the two shoulders (one-way), as sectionOf splits them.
-    const lanesSpan = isOneWay
-      ? carriageway - 2 * STREET.shoulder
-      : carriageway / 2 - STREET.shoulder - median / 2;
+    const lanesSpan = isOneWay ? carriageway - 2 * shoulder : carriageway / 2 - shoulder - median / 2;
     return {
       lanes,
       laneWidth: lanesSpan / lanes,
-      shoulderL: STREET.shoulder,
-      shoulderR: STREET.shoulder,
+      shoulderL: shoulder,
+      shoulderR: shoulder,
       median,
       basis,
       forward,
@@ -212,6 +220,40 @@ export function resolveSection(
 }
 
 /**
+ * A section fitted to PLATEAU's measured carriageway (LaneEvidence.plateau), never past the GSI
+ * 幅員. The lanes keep their count (a count from JARTIC or OSM is not taken away because PLATEAU
+ * measured narrower: often a stretch of parking bays, or one carriageway of a road drawn as two;
+ * the design review's call). Wider than without PLATEAU: the same lanes at the same width,
+ * PLATEAU's 島 as the 中央帯 where it is wider, and the rest as 路肩, so the edge lines stay by the
+ * lanes and the carriageway reaches the kerbs. Narrower: the lanes narrow down to the narrowest
+ * lane (NARROWEST_LANE) and no further, the 路肩 and 中央帯 kept.
+ */
+function fittedToPlateau(
+  base: StreetSection,
+  width: number,
+  plateau: { width: number; median: number },
+): StreetSection {
+  const target = Math.min(width, plateau.width);
+  const isOneWay = base.forward === 0 || base.backward === 0;
+  const dirs = isOneWay ? 1 : 2;
+  const isWider = target > base.carriageway + 1e-9;
+  if (isWider) {
+    const lanesWidth = dirs * base.lanes * base.laneWidth;
+    const median = isOneWay
+      ? 0
+      : Math.max(base.median, Math.min(plateau.median, target - lanesWidth - 2 * base.shoulderL));
+    const shoulder = (target - median - lanesWidth) / 2;
+    return { ...base, carriageway: target, median, shoulderL: shoulder, shoulderR: shoulder };
+  }
+  const narrowest = dirs * base.lanes * NARROWEST_LANE.value + base.median + base.shoulderL + base.shoulderR;
+  const carriageway = Math.max(target, Math.min(base.carriageway, narrowest));
+  const isSame = carriageway >= base.carriageway - 1e-9;
+  if (isSame) return base;
+  const laneWidth = (carriageway - base.median - base.shoulderL - base.shoulderR) / (dirs * base.lanes);
+  return { ...base, carriageway, laneWidth };
+}
+
+/**
  * The section of a segment: the one recorded when the graph was built or the regulations applied
  * (Segment.section); where its lane count was set afterwards (tests, a hand-written segment), the
  * same street with that count, keeping the recorded 中央帯 and OSM width.
@@ -220,7 +262,8 @@ export function streetSection(seg: Segment): StreetSection {
   const recorded = seg.section;
   const isRecorded = recorded !== undefined && recorded.lanes === seg.lanes;
   if (isRecorded) return recorded;
-  return resolveSection(seg.line.width, seg.oneway, { lanes: seg.lanes, median: recorded?.median });
+  const plateau = seg.plateau ? { width: seg.plateau.width, median: seg.plateau.median } : null;
+  return resolveSection(seg.line.width, seg.oneway, { lanes: seg.lanes, median: recorded?.median, plateau });
 }
 
 /**
