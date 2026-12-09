@@ -1043,6 +1043,11 @@ export class StreetLights {
     return hidden;
   }
 
+  /** The lamps' pole feet, for the street furniture that must keep clear of them (utilityPoles.ts). */
+  feet(): Array<{ x: number; z: number }> {
+    return this.lamps.map((l) => ({ x: l.x, z: l.z }));
+  }
+
   /** Lamps hidden (inside a building or a cut's hole), for tests and the console. */
   get hiddenCount(): number {
     return this.lamps.filter((l) => l.hidden).length;

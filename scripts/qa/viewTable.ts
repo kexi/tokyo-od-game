@@ -154,7 +154,7 @@ export const StateSchema = z.strictObject({
 export type ViewState = z.infer<typeof StateSchema>;
 
 /** Things moved out of the frame while it is shot (the moving traffic, the people on foot). */
-export const HideSchema = z.array(z.enum(["traffic", "pedestrians"]));
+export const HideSchema = z.array(z.enum(["traffic", "pedestrians", "utilityPoles"]));
 
 /** A place and heading to stand at when a view has no target. */
 const StandSchema = z.strictObject({

@@ -164,6 +164,8 @@ export const LOG_EVENTS = {
   pipelines_skipped: info({ setting: z.literal("off") }),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
+  /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
+  utility_poles_model_failed: failedWith(),
   controls_changed: info({
     layout: z.string(),
     assist: z.string(),
@@ -491,6 +493,21 @@ export const LOG_EVENTS = {
     underDeck: count,
     byClass: counts,
     signals: count,
+    durationMs: z.number(),
+  }),
+  /**
+   * src/world/utilityPoles.ts placed the 電柱 of the road network: `poles` placed (before any is
+   * found under a viaduct or inside a building), `spans` between them (of which `crossings` cross a
+   * street), and the stations left out, by rule (`skipped`: arterial, district, bridge, carriageway,
+   * corner, clearance, crosswalk).
+   */
+  utility_poles_placed: info({
+    poles: count,
+    transformers: count,
+    closures: count,
+    spans: count,
+    crossings: count,
+    skipped: counts,
     durationMs: z.number(),
   }),
   orbis_placed: info({
@@ -1707,6 +1724,8 @@ export const LOG_EVENTS = {
   sign_mounts_written: info({ file: z.string(), plates: count }),
   /** scripts/signals.ts wrote the signal-head registry signals.py models from. */
   signal_heads_written: info({ file: z.string(), heads: count }),
+  /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */
+  utility_pole_spec_written: info({ file: z.string() }),
   /**
    * src/world/signs.ts: a 進行方向別通行区分 whose lane pattern was not drawn ahead of time (more than
    * the 6 lanes assumedLanes covers, or a turn:lanes value newer than the registry), so no plate is

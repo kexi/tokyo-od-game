@@ -515,7 +515,8 @@ describe("the accident line of a contact that left no mass record", () => {
     const start = main.indexOf("collisionStarts.drain((h1, h2) => {");
     const loop = main.slice(start, main.indexOf("\n    });", start));
     expect(start).toBeGreaterThan(0);
-    expect(loop).toMatch(/onAccident\(what, kmh, "", record, accidentOther\(other, what, record\)\)/);
+    // The speed is the one the blow was judged by (vehicleBlow.ts blowKmh: against a post, going in).
+    expect(loop).toMatch(/onAccident\(what, blowKmh, "", record, accidentOther\(other, what, record\)\)/);
     expect(loop).toMatch(/const padImpact = record \?\? impactAgainstMass\(other, kmh\);/);
     expect(main.match(/impactAgainstMass\(/g)).toHaveLength(1);
   });

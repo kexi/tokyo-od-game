@@ -495,6 +495,34 @@ assets:
     docs: [knowledge/orbis.md]
     notes: 梁（GantryBeam）は長さ 1 で、ゲームが車道の幅に伸ばす。配置の元データは public/data/police.json の orbis（OSM、ODbL）。
 
+  - id: utility-pole
+    name: 電柱（配電柱）
+    purpose: >-
+      住宅街の道の片側に立つコンクリートの配電柱。テーパーの柱・黄黒の巻き・腕金と高圧ピンがいし・低圧のラック・通信線の金具・足場ボルト、
+      一部の柱にだけ付く柱上変圧器と通信線の接続箱、遠景の単純な柱。ゲームが部品ごとにインスタンス描画し、柱の間に電線を張る。
+    kind: model
+    files: [public/models/utility_pole.glb]
+    generator: { script: scripts/blender/utility_pole.py, recipe: make-utility-pole-model }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は JIS A 5373 の 14 m 柱の末口・テーパーと、総務省の資料の共用柱の図の装柱の高さ。外部の 3D 素材・写真は使わず、電力会社・通信会社の名前・ロゴ・柱番号札の文字は入れていない）
+    license: repo
+    used_by: [src/world/utilityPoles.ts]
+    inputs: [utility-pole-spec]
+    docs: [knowledge/utility-poles.md]
+    notes: 寸法は assets/poles/pole.json（src/world/utilityPoleSpec.ts から生成）から読み、glb の extras の specSha256 にその SHA-256 を書く。置き場所は src/world/utilityPoles.ts が道路網から決める。
+
+  - id: utility-pole-spec
+    name: 電柱の寸法と電線の取付位置
+    purpose: src/world/utilityPoleSpec.ts から書き出した電柱の高さ・半径・腕金・がいし・低圧・通信線・変圧器の位置。Blender の電柱スクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/poles/pole.json]
+    generator: { script: scripts/utilityPoleSpec.ts, recipe: make-utility-pole-model }
+    made_by: procedural
+    source: 自作（src/world/utilityPoleSpec.ts から生成。出典と仮定は knowledge/utility-poles.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/utility-poles.md]
+
   - id: portable-orbis
     name: 可搬式オービス（可搬式速度違反自動取締装置）
     purpose: 生活道路の路端に日ごとに置く三脚の速度取締装置。測定部（カメラの窓・日よけ・レーダーの面）、上に載るストロボ、地面のバッテリーケースとケーブル。撮影するとストロボ（PortableLens）が光る。

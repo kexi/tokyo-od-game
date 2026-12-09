@@ -1,0 +1,186 @@
+{
+  "name": "poles",
+  "description": "住宅街の電柱・電線（高円寺・浅草）と、面的に無電柱化された丸の内に電柱が無いこと。-before は電柱と電線を隠した同じ構図（変更前の見た目）。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261210,
+    "moment": "2026-12-10T12:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-10T12:00:00+09:00"
+      },
+      {
+        "id": "evening",
+        "time": "evening",
+        "moment": "2026-12-10T15:55:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-12-10T20:00:00+09:00"
+      }
+    ],
+    "hide": ["traffic", "pedestrians"],
+    "quietS": 5
+  },
+  "sessions": [
+    {
+      "id": "koenji",
+      "start": [35.7068, 139.647],
+      "views": [
+        {
+          "id": "koenji-lane",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.70603,
+            "lon": 139.647452,
+            "headingDeg": 339,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          }
+        },
+        {
+          "id": "koenji-street",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.70792,
+            "lon": 139.648018,
+            "headingDeg": 6,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          }
+        },
+        {
+          "id": "koenji-lane-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.70603,
+            "lon": 139.647452,
+            "headingDeg": 339,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          },
+          "hide": ["traffic", "pedestrians", "utilityPoles"]
+        },
+        {
+          "id": "koenji-street-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.70792,
+            "lon": 139.648018,
+            "headingDeg": 6,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          },
+          "hide": ["traffic", "pedestrians", "utilityPoles"]
+        }
+      ]
+    },
+    {
+      "id": "asakusa",
+      "start": [35.7172, 139.7918],
+      "views": [
+        {
+          "id": "asakusa-lane",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.717082,
+            "lon": 139.791887,
+            "headingDeg": 288,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          }
+        },
+        {
+          "id": "asakusa-street",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.716484,
+            "lon": 139.790941,
+            "headingDeg": 5,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          }
+        },
+        {
+          "id": "asakusa-lane-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.717082,
+            "lon": 139.791887,
+            "headingDeg": 288,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          },
+          "hide": ["traffic", "pedestrians", "utilityPoles"]
+        },
+        {
+          "id": "asakusa-street-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.716484,
+            "lon": 139.790941,
+            "headingDeg": 5,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "poles": "道の片側に約 30 m おきにコンクリートの電柱が並ぶ（車道に出ていない）",
+            "wires": "柱の間に高圧 3 本・低圧・通信線がたるんで張られ、空に対して黒く細く見える。遠くの線がちらつかずに薄れる",
+            "night": "夜は電線と柱が暗く見える"
+          },
+          "hide": ["traffic", "pedestrians", "utilityPoles"]
+        }
+      ]
+    },
+    {
+      "id": "marunouchi",
+      "start": [35.68, 139.764],
+      "views": [
+        {
+          "id": "marunouchi-naka",
+          "camera": "driver",
+          "at": {
+            "lat": 35.679,
+            "lon": 139.7637,
+            "headingDeg": 0,
+            "lookAheadM": 60
+          },
+          "expect": {
+            "poles": "電柱・電線が無い（面的な無電柱化の地区）"
+          }
+        }
+      ]
+    }
+  ]
+}

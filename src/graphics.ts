@@ -29,6 +29,11 @@ export type GraphicsSettings = {
   wetRoads: "off" | "simple" | "full";
   /** Pools of light from the nearest street lights. */
   streetLights: "0" | "8" | "16" | "32";
+  /**
+   * 電柱と電線: full = every wire and the house 引込線, drawn far; simple = fewer wires, nearer
+   * (the poles themselves and their colliders stay: what the car can hit does not change).
+   */
+  utilityPoles: "full" | "simple";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
   /** How far the ground, imagery and buildings are loaded. */
@@ -161,6 +166,14 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "utilityPoles",
+    label: "graphics.utilityPoles",
+    options: [
+      { value: "full", label: "graphics.utilityPolesFull" },
+      { value: "simple", label: "graphics.utilityPolesSimple" },
+    ],
+  },
+  {
     key: "rainGlass",
     label: "graphics.rainGlass",
     options: [
@@ -244,6 +257,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "rooms",
     wetRoads: "full",
     streetLights: "32",
+    utilityPoles: "full",
     rainGlass: "on",
     viewDistance: "far",
     traffic: "many",
@@ -259,6 +273,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "rooms",
     wetRoads: "full",
     streetLights: "16",
+    utilityPoles: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
@@ -274,6 +289,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "lit",
     wetRoads: "simple",
     streetLights: "8",
+    utilityPoles: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
@@ -289,6 +305,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "flat",
     wetRoads: "simple",
     streetLights: "0",
+    utilityPoles: "simple",
     rainGlass: "off",
     viewDistance: "near",
     traffic: "few",
