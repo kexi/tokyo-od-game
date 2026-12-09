@@ -5,7 +5,8 @@
 // in its lane within 25 m; it holds for time when early (60 s at most); it stays pulled in through a
 // new graph; the car behind waits behind its rear on the same line; it waits for the player's car
 // coming up on its right (第31条の2); at its first stop it waits with its doors open at the kerb, at
-// its terminus it stands 20 s before its trip is done and the bus behind it calls where it stands.
+// its terminus it stands 20 s before its trip is done and the bus behind it calls where it stands;
+// the bicycles' rule against a car parked just past a rider (PR B3) holds no car behind a bus.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Group, MeshStandardMaterial, Object3D, Scene, Vector3 } from "three";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -494,6 +495,44 @@ describe("the car behind a bus at its stop", () => {
       expect(leastComingIn).toBeGreaterThanOrEqual(1);
       expect(byWhileStanding).toBe(true);
       expect(leastBody).toBeGreaterThanOrEqual(0.5);
+    } finally {
+      t.world.free();
+    }
+  });
+});
+
+describe("B3's rule for the bicycles against a car parked just past them (weighRider's isParkedInLane)", () => {
+  it("does not hold a car behind a bus at its stop: it still goes by it while it stands (one-way, 3 lanes, pulled in 3 m; the rule's look stubbed to find a parked car)", () => {
+    const t = traffic(street(24, 600, 1), 3);
+    try {
+      const seg = t.graph.segments[0];
+      const p = pattern([5, 200, 560], carriagewayWidth(seg) / 2);
+      const pilot = new BusPilot(
+        pilotWorld(p, () => t.graph),
+        trip(p, calledTrip(1)),
+        40,
+      );
+      const car = adoptBus(t.ai, seg, 40, pilot);
+      // As if a car stood parked in the lane just past the bus, whatever the traffic parked there.
+      (t.ai as unknown as { isParkedInLane: () => boolean }).isParkedInLane = () => true;
+      t.ai.placeCar(seg, 12, 8);
+      step(t.ai);
+      type Car = { object: Object3D; half: number; speed: number; dir: number; s: number; vehicle: null };
+      const inside = t.ai as unknown as { cars: Car[] };
+      const sedan = inside.cars.find((c) => c.object !== car.object)!;
+      const north = Math.sign(t.graph.sample(seg, seg.length).pos.z - t.graph.sample(seg, 0).pos.z);
+      let byWhileStanding = false;
+      let hasStood = false;
+      for (let i = 0; i < 60 * 90; i++) {
+        step(t.ai);
+        const stage = pilot.stopState.stage;
+        const ahead = north * (sedan.object.position.z - car.object.position.z);
+        if (stage === "standing") hasStood = true;
+        if (stage === "standing" && ahead > car.half + sedan.half) byWhileStanding = true;
+        if (hasStood && stage === null) break;
+      }
+      expect(hasStood).toBe(true);
+      expect(byWhileStanding).toBe(true);
     } finally {
       t.world.free();
     }

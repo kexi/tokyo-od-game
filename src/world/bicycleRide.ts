@@ -1,5 +1,5 @@
 import type { Vector3 } from "three";
-import { kerbPass, sideGap } from "../game/kerbPass";
+import { kerbPass, RIDER_HALF_WIDTH, sideGap } from "../game/kerbPass";
 import { movementOf } from "../signals/movement";
 import type { Movement } from "../signals/plan";
 import { carriagewayWidth, laneCentreOffset } from "./laneChange";
@@ -8,13 +8,13 @@ import type { RoadGraph, Segment } from "./roads";
 import {
   CITY_CRUISE_KMH,
   ROADWAY_RIDER_LINE,
-  ROADWAY_RIDER_ROAD,
   ROADWAY_STRAIGHT_SHARE,
+  ROADWAY_WALKER,
   ROADWAY_YIELD,
   SPORT_CRUISE_KMH,
 } from "./streetLifeAssumptions";
 import type { PilotStep } from "./traffic-ai";
-import { kerbRoom, TRAFFIC_GAP_MARGIN } from "./trafficKerb";
+import { KERB_ROOM_KEEP, kerbRoom, TRAFFIC_GAP_MARGIN } from "./trafficKerb";
 
 /**
  * The roadway riders' rules as pure functions (PR B1, design .qa/realism-design/bicycles-strollers.md
@@ -26,7 +26,8 @@ import { kerbRoom, TRAFFIC_GAP_MARGIN } from "./trafficKerb";
 
 /**
  * Half the widest traffic vehicle's width (m): bus.glb's 2.49 m (knowledge/large-vehicles-blender.md;
- * the trucks are no wider). A rider yields only where even it gets by (isYieldPassable).
+ * the trucks are no wider). The car behind is weighed as it when its own width is not known, or no
+ * car behind is seen (isYieldPassable; PR B3 weighs the car behind by its own width and line).
  */
 export const WIDEST_HALF_WIDTH = 1.245;
 
@@ -74,33 +75,45 @@ function isSaloonPassable(seg: Segment): boolean {
 }
 
 /**
- * Whether a roadway rider rides this road in PR B1: a street on the ground the traffic drives, at
- * least ROADWAY_RIDER_ROAD's width with its side room outside the carriageway on each side, open,
- * and passable by a saloon. Narrower streets come with PR B3 (the pedestrians at the same edge).
+ * Whether a roadway rider rides this road: a street on the ground the traffic drives, open, and
+ * passable by a saloon (the design's class E is never ridden). PR B3 opened the streets under
+ * 5.5 m (73 % of the streets) and those with no room beside the carriageway: the people walking at
+ * the same edge there are passed by walkerStep, no longer kept off by the road's width.
+ * Why no width floor at all: below about 3.3 m a saloon cannot get by even across the centre
+ * (isSaloonPassable), and GSI's narrowest class (2.5 m) is out by that alone.
  */
 export function ridesOn(seg: Segment): boolean {
   const line = seg.line;
   if (!allowsBicycles(line) || !isDrivable(line, "traffic") || seg.closed) return false;
-  const { minWidthM, sideRoomM } = ROADWAY_RIDER_ROAD.value;
-  if (line.width < minWidthM) return false;
-  const isRoomBeside = (line.width - carriagewayWidth(seg)) / 2 >= sideRoomM - 1e-9;
-  return isRoomBeside && isSaloonPassable(seg);
+  return isSaloonPassable(seg);
 }
 
 /**
- * Whether stopping at the yield line lets a vehicle `halfWidth` wide by within its own side: kerbPass
- * at that line with the rider yielding (rule 6 or better), the gap less the traffic's own margin, as
- * the traffic weighs it (traffic-ai.ts weighRider). Where it does not, a rider stopping would only
- * hold the car behind for good (T1's hand-over), so it rides on instead.
+ * Whether stopping at the yield line lets a vehicle `halfWidth` wide by: kerbPass at that line with
+ * the rider yielding (rule 6 or better), the gap less the traffic's own margin, from where the car
+ * drives now and with no room to move across. Where it does not, a rider stopping would only hold
+ * the car behind for good (T1's hand-over), so it rides on instead. `followerLeft`: where the car
+ * behind drives, m left of the centreline (the traffic's lane centre unless given: the self-driving
+ * car and the player keep to the middle of a street with no centre line). `standLeft`: where the
+ * rider will stand, m left of the centreline (its yield line unless given: Bicycles gives where its
+ * body still is out round someone on foot).
+ * Why no room across (PR B3): the car behind has come to stand behind the rider by the time the
+ * rider stands (the traffic's rule 6 waits for under 1 m/s), and a car only moves across moving on;
+ * T1 lets it creep by a standing rider only with YIELD_PASS's 0.2 m there as it stands. On a 6 m
+ * two-way street with はみ出し禁止 a saloon was told "pass, 0.23 m right" and stood behind the
+ * standing rider until it rode off again, twice (B1 weighed it with the room and never met it: no
+ * street under 9 m was ridden).
  */
-export function isYieldPassable(seg: Segment, halfWidth = WIDEST_HALF_WIDTH): boolean {
-  const width = carriagewayWidth(seg);
-  const lane = laneCentreOffset(seg, 0, 1);
-  const room = kerbRoom(width, lane, halfWidth, seg.oneway === 0);
+export function isYieldPassable(
+  seg: Segment,
+  halfWidth = WIDEST_HALF_WIDTH,
+  followerLeft = laneCentreOffset(seg, 0, 1),
+  standLeft = yieldLeft(seg),
+): boolean {
   const decision = kerbPass({
-    gapNow: sideGap(yieldLeft(seg) - lane, halfWidth) - TRAFFIC_GAP_MARGIN.value,
-    roomOwn: room.roomOwn,
-    roomAcross: room.roomAcross,
+    gapNow: sideGap(standLeft - followerLeft, halfWidth) - TRAFFIC_GAP_MARGIN.value,
+    roomOwn: 0,
+    roomAcross: 0,
     mayCross: false,
     isRiderYielding: true,
     isTurningLeftSoon: false,
@@ -178,10 +191,60 @@ export function pickChoice(
 }
 
 /**
- * A road user a rider looks back for: where, its heading (null: unknown), half its length (m) and its
- * speed (m/s; null: unknown).
+ * A road user a rider looks back for: where, its heading (null: unknown), half its length (m), its
+ * speed (m/s; null: unknown) and half its width (m; absent: unknown, taken as the widest).
  */
-export type RoadUser = { position: Vector3; forward: Vector3 | null; half: number; speed: number | null };
+export type RoadUser = {
+  position: Vector3;
+  forward: Vector3 | null;
+  half: number;
+  speed: number | null;
+  halfWidth?: number;
+};
+
+/** Someone on foot a rider looks out for (Pedestrians.list): where, their heading (rad) and speed (m/s). */
+export type Walker = { position: Vector3; heading: number; speed: number };
+
+/**
+ * How a rider gets by a walker in its way (第18条第2項「歩行者等の側方を通過するときは、これとの間に
+ * 安全な間隔を保ち、又は徐行しなければならない」, design §3.4): out right to ROADWAY_WALKER's clearM
+ * between the two bodies, but no further right than `floorLeft`; passable when that leaves at least
+ * its minGapM (it goes by at passKmh either way). `walkerLeft`, `riderLine` and `floorLeft` are m
+ * left of the centreline; `extraLeft` is the line's extra from `riderLine` (≤ 0: right), `gap` the
+ * gap between the bodies then (m).
+ * Why always out to the right, a walker right of the line too: the left is the road's edge, and a
+ * rider squeezing by between a person and a wall is what 第18条第2項 asks it not to do.
+ */
+export function walkerPass(
+  walkerLeft: number,
+  riderLine: number,
+  floorLeft: number,
+): { extraLeft: number; gap: number; passable: boolean } {
+  const { walkerHalfM, clearM, minGapM } = ROADWAY_WALKER.value;
+  const aim = walkerLeft - walkerHalfM - RIDER_HALF_WIDTH - clearM;
+  const out = Math.min(riderLine, Math.max(floorLeft, aim));
+  const gap = walkerLeft - out - walkerHalfM - RIDER_HALF_WIDTH;
+  return { extraLeft: out - riderLine, gap, passable: gap >= minGapM - 1e-9 };
+}
+
+/**
+ * The furthest right (m left of the centreline) a rider's centre may go round a walker: on a
+ * two-way street its body no further than the centre line, on a one-way one KERB_ROOM_KEEP's edgeM
+ * short of the right edge; and ROADWAY_WALKER's oncomingGapM off each oncoming road user's body
+ * (`oncoming`: m left of the centreline of its centre, and its half width).
+ * Why not across the centre: it would need the oncoming look the traffic makes over 220 m (T1), and
+ * on the 4.3 m streets the walkers keep to (max(0.4, half − 0.5), sidewalks.ts) the centre line
+ * already leaves the 0.8 m.
+ */
+export function walkerFloor(seg: Segment, oncoming: readonly { left: number; halfWidth: number }[]): number {
+  const { oncomingGapM } = ROADWAY_WALKER.value;
+  const isTwoWay = seg.oneway === 0;
+  let floor = isTwoWay
+    ? RIDER_HALF_WIDTH
+    : -carriagewayWidth(seg) / 2 + KERB_ROOM_KEEP.value.edgeM + RIDER_HALF_WIDTH;
+  for (const o of oncoming) floor = Math.max(floor, o.left + o.halfWidth + oncomingGapM + RIDER_HALF_WIDTH);
+  return floor;
+}
 
 /** Below this (m/s) a road user behind the rider stands: it is not 後方から進行してくる. */
 const STANDING_BEHIND_MPS = 1;
@@ -264,7 +327,22 @@ export function nearestBehind(
   users: readonly RoadUser[],
   metres: number,
 ): { gapM: number; speed: number | null } | null {
-  let best: { gapM: number; speed: number | null } | null = null;
+  const nearest = nearestUserBehind(position, forward, riderHalf, users, metres);
+  return nearest && { gapM: nearest.gapM, speed: nearest.user.speed };
+}
+
+/**
+ * nearestBehind's road user itself (with its gap, m): the car a rider yields to is weighed by its own
+ * width and line (isYieldPassable), not the widest vehicle's (PR B3).
+ */
+export function nearestUserBehind(
+  position: Vector3,
+  forward: Vector3,
+  riderHalf: number,
+  users: readonly RoadUser[],
+  metres: number,
+): { gapM: number; user: RoadUser } | null {
+  let best: { gapM: number; user: RoadUser } | null = null;
   for (const u of users) {
     const dx = u.position.x - position.x;
     const dz = u.position.z - position.z;
@@ -276,7 +354,7 @@ export function nearestBehind(
     const isSameLevel = Math.abs(u.position.y - position.y) < 3;
     const isSameWay = u.forward === null || u.forward.x * forward.x + u.forward.z * forward.z > 0.5;
     const isNearest = best === null || gapM < best.gapM;
-    if (isNear && isOnItsSide && isSameLevel && isSameWay && isNearest) best = { gapM, speed: u.speed };
+    if (isNear && isOnItsSide && isSameLevel && isSameWay && isNearest) best = { gapM, user: u };
   }
   return best;
 }

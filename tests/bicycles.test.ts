@@ -3,13 +3,13 @@
 // the traffic's own driving matters (the roads they ride, the signals, the cars and the autopilot going
 // by), and with a stand-in traffic where the owner's rules alone are checked frame by frame (yielding,
 // the step out round a parked car and the look behind before it, the disposal). Guaranteed: riders
-// ride only roads 5.5 m wide and more with room beside the carriageway; as many as the hour and the
+// ride only roads a saloon gets by them on; as many as the hour and the
 // rain give, none under ?traffic=full; never move right with a car within 25 m behind or alongside;
 // yield only where stopping lets the car by, and ride off again when passed or not; stop at a red as
 // a traffic car does; get out round a parked car, or wait behind it; are taken off in order
 // (person, bike, object, then the traffic's car), never inside the traffic's update; appear from their
 // own random state without moving the traffic's; and the traffic and the autopilot go by them
-// without touching. PR B2 (design §3.5): the player's car hitting a rider hard enough (the car moving
+// without touching. (PR B3's narrow streets and the people on foot: tests/bicyclesNarrow.test.ts.) PR B2 (design §3.5): the player's car hitting a rider hard enough (the car moving
 // over 1 km/h, the rider's Δv over 3 km/h) hurts its person, who lies beside the bike left lying, as
 // the crowd's casualty; the rider is then neither counted nor drawn; a nudge or a standing car hurts
 // nobody; and the rider's last move right is recorded with who was behind then.
@@ -277,7 +277,7 @@ const adoptedOf = (ai: TrafficAI, object: Object3D) =>
   (ai as unknown as { cars: AdoptedCar[] }).cars.find((c) => c.object === object)!;
 
 describe("the roads a roadway rider rides (ridesOn, design §3.3)", () => {
-  it("rides a two-way 9 m street and a one-way one, not a 4.3 m street, nor the expressway, nor a viaduct", () => {
+  it("rides a two-way 9 m street, a one-way one and a 4.3 m street (PR B3), not the expressway, nor a viaduct", () => {
     const graph = new RoadGraph(
       [
         road(0, 0, 0, 200, 9),
@@ -291,14 +291,14 @@ describe("the roads a roadway rider rides (ridesOn, design §3.3)", () => {
     const [twoWay, oneWay, narrow, expressway, viaduct] = graph.segments;
     expect(ridesOn(twoWay)).toBe(true);
     expect(ridesOn(oneWay)).toBe(true);
-    expect(ridesOn(narrow)).toBe(false);
+    expect(ridesOn(narrow)).toBe(true);
     expect(ridesOn(expressway)).toBe(false);
     expect(ridesOn(viaduct)).toBe(false);
   });
 
-  it("needs the width (5.5 m) and the room beside the carriageway (0.55 m each side) both", () => {
-    // Sections of their own: a 5.4 m road with 0.85 m beside its carriageway (a saloon would get by a
-    // rider there across the centre), a 9 m one with 0.3 m.
+  it("no longer needs the width (5.5 m) nor the room beside the carriageway (0.55 m each side): PR B3 rides both", () => {
+    // Sections of their own: a 5.4 m road with 0.85 m beside its carriageway (a saloon gets by a rider
+    // there across the centre), a 9 m one with 0.3 m. B1 rode neither.
     const narrowRoomy = {
       ...road(0, 0, 0, 200, 5.4),
       section: { lanes: 1, laneWidth: 1.6, shoulderL: 0.25, shoulderR: 0.25, median: 0 },
@@ -310,9 +310,9 @@ describe("the roads a roadway rider rides (ridesOn, design §3.3)", () => {
     const graph = new RoadGraph([narrowRoomy, wideTight] as RoadLine[], frame);
     const [a, b] = graph.segments;
     expect((5.4 - carriagewayWidth(a)) / 2).toBeGreaterThan(0.55);
-    expect(ridesOn(a)).toBe(false);
+    expect(ridesOn(a)).toBe(true);
     expect((9 - carriagewayWidth(b)) / 2).toBeLessThan(0.55);
-    expect(ridesOn(b)).toBe(false);
+    expect(ridesOn(b)).toBe(true);
   });
 
   it("rides 0.35 m in from the carriageway's edge, and stops to yield 0.2 m outside it, within 0.9 m of the road's edge", () => {
@@ -332,14 +332,15 @@ describe("the roads a roadway rider rides (ridesOn, design §3.3)", () => {
     }
   });
 
-  it("riders spawned on a grid of 9 m and 4.3 m streets only ever ride the 9 m ones, through every junction", () => {
-    // A 9 m street north–south, crossed every 100 m by 4.3 m and 9 m streets in turn.
+  it("riders spawned on a grid of 9 m and 2.5 m streets only ever ride the 9 m ones, through every junction", () => {
+    // A 9 m street north–south, crossed every 100 m by 2.5 m and 9 m streets in turn (no saloon gets
+    // by a rider on GSI's narrowest class, 2.5 m: never ridden; B3 rides the 4.3 m ones).
     // Each piece ends at the junctions (the graph joins lines at shared end points), and the ends of
     // the 9 m cross streets are joined by a 9 m street each side, so every road has a way on.
     const lines: RoadLine[] = [];
     for (let k = -4; k < 4; k++) lines.push(road(0, k * 100, 0, (k + 1) * 100, 9));
     for (let k = -4; k <= 4; k++) {
-      const width = k % 2 === 0 ? 9 : 4.3;
+      const width = k % 2 === 0 ? 9 : 2.5;
       lines.push(road(-300, k * 100, 0, k * 100, width), road(0, k * 100, 300, k * 100, width));
     }
     for (const x of [-300, 300])
@@ -362,10 +363,10 @@ describe("the roads a roadway rider rides (ridesOn, design §3.3)", () => {
     } finally {
       world.free();
     }
-    // 1.4 s alone, but past vitest's 5 s default on the 2-core CI runner with every file in
-    // parallel (it failed the deploy of #175). Why not a smaller grid or a shorter run: the riders
-    // must pass every junction shape in the 3 simulated minutes to show they never turn into a
-    // 4.3 m street.
+    // 1.4 s alone on main, about 3 s with the riders weighing the cars (B3), but past vitest's 5 s
+    // default on the 2-core CI runner with every file in parallel (it failed the deploy of #175).
+    // Why not a smaller grid or a shorter run: the riders must pass every junction shape in the 3
+    // simulated minutes to show they never turn into a 2.5 m street.
   }, 30_000);
 });
 
@@ -443,7 +444,8 @@ describe("how many riders (bicycleVolume.ts, 利用者の決定: the statistics 
         world.free();
       }
     }
-  });
+    // Three rings of 1,200 frames with the traffic's 34 cars: 5.6 s with four test files at once under load.
+  }, 30_000);
 
   it("none under ?traffic=full (main.ts makes no Bicycles there; the target is 0)", () => {
     const full = streetBicycles({

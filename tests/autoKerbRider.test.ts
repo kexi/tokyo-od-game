@@ -395,7 +395,8 @@ describe("a decision that turns to follow just before the car comes alongside (a
         bad.push(`start ${y}: ${seq.join(" → ")}, ${inTurnBeside.length} turning frames beside`);
     }
     expect(bad).toEqual([]);
-  });
+    // 16 starts of a car round a corner: about 1.4 s alone, past 5 s with the other files at once.
+  }, 30_000);
 
   it("never moves back left toward a rider alongside, nor passes it under 1 m above 30 km/h", () => {
     const worst: string[] = [];
@@ -567,7 +568,8 @@ describe("overshooting a rider that stops: it is behind, no car in front", () =>
     }
     expect(overshoots).toBeGreaterThan(0);
     expect(stuck).toEqual([]);
-  });
+    // 25 runs up to a crosswalk: about 1 s alone, past 5 s with the other files at once.
+  }, 30_000);
 });
 
 describe("a rider it stays behind is the car in front for the junction and crosswalk rules", () => {

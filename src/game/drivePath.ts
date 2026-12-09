@@ -88,6 +88,11 @@ export type CornerSpec = {
    * Absent: the car's MIN_RADIUS, as the autopilot and the navigation have it.
    */
   minRadius?: number;
+  /**
+   * The least radius whatever `minRadius` says (m); absent: MIN_RADIUS. A bicycle at the left edge
+   * passes its own tightest arc as `minRadius` and 0 here (trafficTurn.ts TurnVehicle.hugsKerb, PR B3).
+   */
+  radiusFloor?: number;
 };
 
 export type CornerPath = {
@@ -172,7 +177,7 @@ export function cornerPath(c: CornerSpec): CornerPath | null {
   const rRoom = tRoom > 0 ? tRoom / tanHalf : 0;
   let radius: number;
   const isRight = theta < 0 && c.kind === "right";
-  const minRadius = Math.max(MIN_RADIUS, c.minRadius ?? 0);
+  const minRadius = Math.max(c.radiusFloor ?? MIN_RADIUS, c.minRadius ?? 0);
   if (c.kind === "left" && theta > 0) {
     // Hugging the kerb: the kerb corner's radius plus the lane's distance from the kerb.
     const gap = Math.max(0.5, (c.inHalf - la + (c.outHalf - lb)) / 2);

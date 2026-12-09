@@ -261,7 +261,7 @@ import { JUMP_METRES, STANDING_KMH } from "./game/motion";
 import { judgeVehicleBlow, ownKmhIntoBlow } from "./game/vehicleBlow";
 import { Phone } from "./game/phone";
 import { Transit } from "./world/transit";
-import { Bicycles } from "./world/bicycles";
+import { Bicycles, riderBoxesOf, walkersOf } from "./world/bicycles";
 import type { RoadUser } from "./world/bicycleRide";
 import { fetchTokyoObservation } from "./world/weather";
 import { classOf, isDrivable, isExpressway, sourceOf, usesGroundSurface } from "./world/roadClass";
@@ -785,8 +785,9 @@ async function main(): Promise<void> {
   // cars and crowd as they are: a run to compare a riders' change against (design §3.12).
   const isRidersOff = new URLSearchParams(location.search).get("riders") === "off";
   const isStreetLifeOff = isFullTraffic || isRidersOff;
-  // The roadway riders (PR B1, src/world/bicycles.ts): TrafficAI's adopted cars on roads 5.5 m wide and
-  // more, as many as the statistics give for the hour and the rain. None under `?traffic=full` (the
+  // The roadway riders (PR B1, src/world/bicycles.ts): TrafficAI's adopted cars on any street a saloon
+  // gets by them on (the streets under 5.5 m since PR B3), as many as the statistics give for the hour
+  // and the rain, getting by the people on foot at the same edge. None under `?traffic=full` (the
   // perf and memory baselines) nor `?riders=off`.
   const bicycles = isStreetLifeOff
     ? null
@@ -797,9 +798,12 @@ async function main(): Promise<void> {
           clock: () => env.nowMs(),
           raining: () => env.isRaining(),
           maxCars: QUALITY.maxAiCars,
+          people: () => walkersOf(pedestrians.list),
         },
         loadSeed(),
       );
+  // People walking the street keep clear of the riders' bodies (PR B3): one standing cannot move aside.
+  if (bicycles) pedestrians.roadwayRiders = () => riderBoxesOf(bicycles.list());
   const regulationTiles = new RegulationTiles();
   const signs = new TrafficSigns(
     scene,
@@ -3814,6 +3818,10 @@ async function main(): Promise<void> {
     const busPlayer = { position: carPos, forward: carForward, speed: isInCar ? speed / 3.6 : 0 };
     transit.update({ wall, now, lat: geo.lat, lon: geo.lon, focus, player: busPlayer });
     traffic.extraObstacles = taxi ? [taxi.position] : [];
+    // Its heading too: a rider meets it coming the other way by the two bodies' widths (PR B3).
+    traffic.extraObstacleForwards = taxi
+      ? [new Vector3(Math.sin(taxi.car.yaw()), 0, Math.cos(taxi.car.yaw()))]
+      : [];
     // The roadway riders before the traffic drives them: their line and halt, who leaves (release()
     // outside the traffic's update), who appears. Their lamps at the street lights' dusk (法第52条).
     if (bicycles) {
@@ -5720,15 +5728,40 @@ async function main(): Promise<void> {
   /**
    * The road users outside the traffic a roadway rider looks back for before moving right (第26条の2
    * 第2項, bicycles.ts): the player's car while driven (`forward`; null: out of it), the robotaxi and
-   * the patrols (their heading and speed unknown here: each counts whichever way it goes, as moving).
+   * the patrols, each with its heading and speed (driveVehicles reads the same). Half their width too:
+   * a rider yields only where stopping lets the car behind by (PR B3), and the player's car following
+   * it is weighed by its own body (CAR_HALF), the others by their models'.
+   * Why the heading and speed of the robotaxi and the patrols (null before PR B3): unknown counted as
+   * coming on whether standing or not, and a rider with a robotaxi standing 10 m behind it never went
+   * out round anyone on foot on a narrow street (it followed them at walking pace).
    */
   const riderLookBack = (carPos: Vector3, forward: Vector3 | null): RoadUser[] => {
     const users: RoadUser[] = [];
     if (forward)
-      users.push({ position: carPos, forward, half: 2.25, speed: Math.abs(vehicle.forwardSpeed()) });
-    if (taxi) users.push({ position: taxi.position, forward: null, half: 2.25, speed: null });
+      users.push({
+        position: carPos,
+        forward,
+        half: 2.25,
+        speed: Math.abs(vehicle.forwardSpeed()),
+        halfWidth: CAR_HALF.x,
+      });
+    const forwardOf = (yaw: number) => new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    if (taxi)
+      users.push({
+        position: taxi.position,
+        forward: forwardOf(taxi.car.yaw()),
+        half: 2.25,
+        speed: Math.abs(taxi.speed),
+        halfWidth: CAR_HALF.x,
+      });
     for (const u of patrols)
-      users.push({ position: u.car.position(), forward: null, half: 2.47, speed: null });
+      users.push({
+        position: u.car.position(),
+        forward: forwardOf(u.car.yaw()),
+        half: 2.47,
+        speed: Math.abs(u.car.forwardSpeed()),
+        halfWidth: 0.97,
+      });
     return users;
   };
   // 歩行者等側方安全通過義務違反 (第18条第3項, PR L1): the player's car past a roadway rider, weighed by

@@ -678,6 +678,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   bicycle_released: { riderId: 1, segId: 1203, reason: "unseen", distM: 462 },
   bicycle_yield: { riderId: 1, segId: 1203, followedS: 8.1, phase: "end", reason: "passed" },
   bicycle_step_out: { riderId: 1, segId: 1203, phase: "held" },
+  bicycle_walker: { riderId: 1, segId: 1203, phase: "out", aheadM: 11.6, gapM: 0.8 },
+  bicycle_slot_freed: { riderId: 5, segId: 1341, standS: 31, seen: false, distM: 6, atDeadEnd: false },
   autopilot_rider_pass: {
     action: "pass",
     reason: null,
