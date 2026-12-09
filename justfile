@@ -570,6 +570,10 @@ measure-building-gpu:
 measure-building-worker:
     pnpm exec tsx scripts/qa/perf-building-worker.mjs
 
+# 実建物のランドマークの切り抜きを固定した旧処理（全三角形の走査）と全値比較し、交互に CPU を測る（開発サーバーが必要。QA_URL・QA_PORT）
+measure-building-footprints:
+    pnpm exec tsx scripts/qa/perf-building-footprints.mjs
+
 # 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
 measure-terrain-mask:
     node scripts/qa/terrain-mask-parity.mjs

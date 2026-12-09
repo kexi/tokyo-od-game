@@ -2,6 +2,8 @@
 
 ## 2026-12-09
 
+- **Creation**: [ランドマークから離れた建物の三角形走査を省く](building-footprint-performance.md) を追加（性能 PR #27 の作り直し。計測は main 4d6aa55e の上、枝は 665dad58 へ載せ直して全検査を取り直した）。新しい src/world/buildingFootprints.ts が輪郭ごとの箱を hideFootprints・addHiddenRings・原点変更の時だけ作り、メッシュの Float32 の範囲と重なる輪郭だけを調べる。addHiddenRings でも作り直すこと（main だけの落とし穴）と、その配線テスト。実建物 64 メッシュの全値が旧処理と一致、部品の CPU 約 77〜80 % 減、東京駅 far の切り抜きの合計と新地域ワープの 50 ms 超のフレームの中の切り抜きが減ったこと、最長フレームは改善と言わないこと。QA の browser.mjs の切断時の扱いと close の直し
+
 - **Creation**: [地形の写真が届いてもシェーダーを作り直さない](terrain-imagery-performance.md) を追加した。draft PR #20 の作り直しで、計測は main 7c8acaa8（#17 の地形 Worker の後）の上、載せ直した #16 の後の 4d6aa55e と #19 の後の 665dad58（どちらも地形のファイルは変わっていない）では、固定の場面を 1 本ずつ、4d6aa55e で夜雨のワープ main 1 本・枝 2 本、665dad58 で perf-road-streaming の main・枝 1 本ずつ（#19 から場面ごとにシェーダーの作成を数える。地形の同期の作成は coldWarp で main 1 回 → 枝 0 回、ほかの 7 場面は両方 0 回。レビューの取り直しでは 8 場面とも両方 0 回で、main の coldWarp は 0〜1 回揺れる）を取り直した。レビューで 665dad58 の上の夜雨のワープを main と交互に 10 組取り直し、地形の同期の作成は main 10 本中 9 本で 1〜2 回、枝 0 回だった。地形の材質に初めから共有の白い 1 画素の map と乾いた水域マスクを持たせ、写真・水域は値だけ替える。水域を灰色に切り抜かない条件を imageryZoom > 0 にした。記録したもの: 固定の場面の両 backend 昼夜 14,745,600 値の一致と地形のシェーダーの作成 3 → 1 回、同じ開発サーバーで main と交互 3 組の夜雨のワープ（運転中の灰色の作り直し 9.2〜9.3 ms が 0 回、最長のフレームは変わらない）、写真を止めた実ゲームの材質の状態、枝の夜雨 8 場面の失敗 0 件。10 月の旧 PR の数値は引き継がない。
 
 - **Creation**: [近景の建物のシェーダーを表示前に準備する](building-shader-performance.md) を追加（性能 PR #19 の作り直し。計測は main d8c87b7d の上）。近景のタイルの外壁の属性・材質の差し替えと compileAsync を `BuildingFacadePlugin.processTileModel`（新しい src/world/buildingFacadePlugin.ts・buildingShaders.ts）へ移した。部品の比較では表示時の外壁の同期生成 32 → 0 回だが、#15 の後の実ゲームでは移植の前から 0 回。新地域への着地の遅れは、順を入れ替えた 10 往復では測れない（上限は着地前の準備の合計 15〜69 ms）。
