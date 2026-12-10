@@ -269,6 +269,11 @@ export const LOG_EVENTS = {
   /** A terrain chunk (z15 x/y) could not be built: that chunk stays missing until it is wanted again. */
   terrain_build_failed: failedWith({ key: z.string() }),
   building_worker_failed: failedWith(),
+  /**
+   * A tile's building records could not be read (buildingRecords.ts): its buildings fall back to
+   * the height rule. `source`: the table that failed, b3dm or glb.
+   */
+  building_records_failed: failedWith({ source: z.enum(["b3dm", "glb"]) }),
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
@@ -319,6 +324,18 @@ export const LOG_EVENTS = {
     maxWaitMs: milliseconds,
     maxSliceMs: milliseconds,
     yields: count,
+    /** Meshes whose building records came from a b3dm batch table, a 3D Tiles 1.1 property table, or none. */
+    recordsB3dm: count,
+    recordsGlb: count,
+    recordsNone: count,
+    /** Buildings in those records; with a telling usage, with 不明/その他/none, with a storey count. */
+    buildings: count,
+    withUsage: count,
+    unknownUsage: count,
+    withStoreys: count,
+    /** Reading the records on the main thread (in mainMs too): the sum and the longest mesh. */
+    readMs: milliseconds,
+    maxReadMs: milliseconds,
   }),
   water_masks_prepared: info({
     backend: z.enum(["worker", "inline"]),
@@ -366,6 +383,16 @@ export const LOG_EVENTS = {
     yields: count.optional(),
     stagesMs: z.record(z.string(), z.number()).optional(),
     segments: count,
+    /**
+     * PLATEAU's road areas for the load: fitted to (`fitted`), none in these wards (`none`), a LOD2 tile
+     * that failed, so the streets were built on GSI alone (`failed`), or a LOD1 tile that failed, so
+     * LOD2 alone was fitted to (`lod1Failed`); and the segments fitted.
+     */
+    plateau: z.enum(["fitted", "none", "failed", "lod1Failed"]).optional(),
+    plateauFitted: count.optional(),
+    /** Segments placed by LOD1's whole road (no LOD2 carriageway there), and those given PLATEAU's route. */
+    plateauLod1: count.optional(),
+    plateauNamed: count.optional(),
     oneway: count,
     posted: count,
     signals: count,
@@ -393,6 +420,9 @@ export const LOG_EVENTS = {
   pavements_built: info({
     wards: z.array(z.string()),
     polygons: count,
+    /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
+    roadAreas: count,
+    roadAreaTriangles: count,
     order: z.enum(["afterDecks", "beforeDecks", "onDecks"]),
     deckSpans: count,
     sinceArrivalMs: z.number(),
@@ -1427,6 +1457,8 @@ export const LOG_EVENTS = {
     /** street: the nearest street's left lane; expressway: a deck chunk (`xid`, expresswayWarp.ts). */
     kind: z.enum(["street", "expressway"]).optional(),
     xid: z.string().optional(),
+    /** An entrance chosen from the list: its ramp's run, whose foot the car is warped to (expresswayWarp.ts). */
+    entranceRun: z.string().optional(),
   }),
   /**
    * Landed: on the street (placeOnStreet follows), or on deck chunk `xid` at (lat, lon) in its left
@@ -1447,7 +1479,22 @@ export const LOG_EVENTS = {
     lon: z.number().optional(),
     surfaceY: z.number().optional(),
     yaw: z.number().optional(),
+    /**
+     * An entrance chosen from the list (expresswayWarp.ts entranceLanding): approach, on the street
+     * before its connector, facing it; connector, on the connector's street end; ramp, on the ramp's
+     * deck by its foot; main, on the main line's deck as before (warp_approach_missed).
+     */
+    landing: z.enum(["approach", "connector", "ramp", "main"]).optional(),
+    /** That landing's lane (0: by the left kerb): the rightmost where the way onto the ramp is a right turn. */
+    lane: z.number().int().nonnegative().optional(),
   }),
+  /**
+   * A warp to an entrance whose ramp's foot (`run`) was not in the graph, with neither a street, a
+   * connector nor a deck to put the car on, within deckHold.ts WARP_DECK_WAIT_MS: warped again to the
+   * main line's deck point (a warp_start of its own; warp_landed `landing: "main"`, or a street and
+   * warp_deck_missed).
+   */
+  warp_approach_missed: warning({ to: z.string(), run: z.string(), durationMs: z.number() }),
   /**
    * A warp to an expressway spot whose chunk (`xid`) had no collider in the graph within
    * deckHold.ts WARP_DECK_WAIT_MS: put on a street instead.
@@ -1838,6 +1885,46 @@ export const LOG_EVENTS = {
     bicycleTracks: count,
     bicycleTrack12h: count,
   }),
+  /**
+   * scripts/checkRoadShape.ts counted one street shape rule (src/world/shapeRules/rules.ts) on the
+   * streets built from a folder of tiles: the rule, its Japanese title, the violations and the limit
+   * in the rule's unit.
+   */
+  road_shape_rule: info({
+    label: z.string(),
+    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6"]),
+    title: z.string(),
+    count,
+    limit: z.number(),
+    unit: z.enum(["deg", "m", "m2"]),
+  }),
+  /**
+   * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and
+   * their 歩道部 polygons), the graph's segments, whether regulations were applied, the count per
+   * rule, how long the rules took and the JSON file with every violation.
+   */
+  road_shape_checked: info({
+    label: z.string(),
+    tilesDir: z.string(),
+    gsiTiles: count,
+    plateauWards: ids,
+    sidewalkPolygons: count,
+    roadAreaPolygons: count,
+    /** Street segments fitted to PLATEAU's carriageway (0 with --no-fit). */
+    fitted: count,
+    /** Street segments placed by LOD1's whole road where LOD2 has no carriageway, and those given a route. */
+    placedByLod1: count.optional(),
+    named: count.optional(),
+    /** GSI's 橋・トンネル flags against PLATEAU's section on the same streets (plateauRoads.ts). */
+    sections: counts.optional(),
+    segments: count,
+    regulations: z.boolean(),
+    counts,
+    checkMs: milliseconds,
+    file: z.string(),
+  }),
+  /** scripts/makeRoadShapeFixture.ts wrote the PLATEAU 歩道部 fixture of tests/roadShape.test.ts. */
+  road_shape_fixture_written: info({ file: z.string(), sources: ids, polygons: count }),
   /**
    * scripts/bus-hours.ts counted the 都営バス weekday trips of a GTFS feed: its version and SHA-256,
    * the weekday services and trips, the earliest first stop time and latest last one (GTFS HH:MM, past

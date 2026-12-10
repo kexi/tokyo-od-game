@@ -59,7 +59,41 @@ export const WARD_TILES: Record<string, string> = {
   葛飾区: "0b/0e9894-84a5-44c6-9fa7-71aef41d8aaf/13122_katsushika-ku_pref_2025_citygml_1_op_tran_mvt_lod2",
   江戸川区: "66/a420a9-0992-4546-a076-2b243c1a94f6/13123_edogawa-ku_pref_2025_citygml_1_op_tran_mvt_lod2",
 };
+/**
+ * PLATEAU 道路 LOD1 (MVT, z16, every one of the 23 wards; data catalog 2026-12-10): each road's whole
+ * area, pavements included, with its kind (一般国道・都道府県道・都市高速道路・不明), route (gml_name,
+ * 「都道407号」) and section (土工区間・交差部・橋梁・高架橋・トンネル…). Read where LOD2 has no
+ * carriageway (plateauRoads.ts), and for the route numbers and sections everywhere.
+ */
+export const WARD_TILES_LOD1: Record<string, string> = {
+  千代田区: "4e/ad220e-a70d-45f8-992d-08db81b30feb/13101_chiyoda-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  中央区: "5d/45b7d9-6c1b-48e4-ae23-2773856bc72e/13102_chuo-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  港区: "28/378227-e3b8-4675-919a-45fd0ae14d83/13103_minato-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  新宿区: "08/751798-019e-4e74-b127-fc6d9c7c6aa9/13104_shinjuku-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  文京区: "f9/3ae3c6-ecc9-4c4d-bd5c-e75037b3f794/13105_bunkyo-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  台東区: "94/31fdf5-35b4-492e-9eaa-20ba31b72b35/13106_taito-ku_city_2025_citygml_1_op_tran_mvt_lod1",
+  墨田区: "4e/6da0e3-f608-45a3-8ce6-38a44a8301ff/13107_sumida-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  江東区: "5c/8eccf9-dd31-4c23-a81f-0c6f4c16c3b2/13108_koto-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  品川区: "59/ae373b-1639-4d45-b236-387445423032/13109_shinagawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  目黒区: "d0/aec455-116e-4dec-be17-de510a406e53/13110_meguro-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  大田区: "75/42d6a4-b5cb-4cec-9fc2-a13d66608bd3/13111_ota-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  世田谷区: "b0/a0080a-ff1f-4900-99ba-891711574fdf/13112_setagaya-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  渋谷区: "a9/127c8d-6901-4ddb-9ee0-29866ac80669/13113_shibuya-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  中野区: "2b/60f4fb-ef8a-4431-a023-c3152da2348c/13114_nakano-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  杉並区: "cf/45fb5b-580f-41af-84bf-527b39d2c8e5/13115_suginami-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  豊島区: "b8/0a885e-ba5c-4201-9b31-0983869268e1/13116_toshima-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  北区: "32/252853-2c3d-4cac-99e2-19a6c49fb17f/13117_kita-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  荒川区: "fb/eceb54-ac93-45b4-bf5d-3bf6bc3ed58e/13118_arakawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  板橋区: "c2/a6adc3-08bd-4dc8-bb74-20d92155aa8b/13119_itabashi-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  練馬区: "e8/d1c608-12ad-4f94-ab8f-7534cdc7b0b0/13120_nerima-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  足立区: "85/2ba103-1eb7-42b1-9556-06802cc0e170/13121_adachi-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  葛飾区: "cc/92b4a9-4ac7-49e5-8e9c-c47aa13048b5/13122_katsushika-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  江戸川区: "ac/c3df1e-b5a3-4523-8a13-e9170cb578cb/13123_edogawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+};
+
 const ZOOM = 16;
+/** How long one PLATEAU tile may take before it counts as failed (ms). */
+const TILE_TIMEOUT_MS = 15_000;
 /** Kerb height. PLATEAU LOD2 has no heights across the road; 15 cm is the usual 歩道 kerb. */
 export const KERB = 0.15;
 const EDGE_STEP = 4; // m between vertices along a ring, so the paving follows the terrain
@@ -69,30 +103,62 @@ export type PavementKind = "sidewalk" | "island";
 export type PavementPolygon = { kind: PavementKind; rings: number[][] };
 
 export class PavementTiles {
-  private readonly cache = new Map<string, Promise<PavementPolygon[]>>();
+  private readonly cache = new Map<string, Promise<TranTile | null>>();
 
   /** The 3×3 z16 tiles around a point, from each ward in `wards` that has LOD2 roads. */
   async around(lat: number, lon: number, wards: string[]): Promise<PavementPolygon[]> {
-    const cx = Math.floor(lonToTileX(lon, ZOOM));
-    const cy = Math.floor(latToTileY(lat, ZOOM));
-    const jobs: Promise<PavementPolygon[]>[] = [];
-    for (const ward of wards) {
-      const base = WARD_TILES[ward];
-      if (!base) continue;
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) jobs.push(this.tile(base, cx + dx, cy + dy));
-    }
-    return (await Promise.all(jobs)).flat();
+    return (await this.tilesAround(lat, lon, wards)).flatMap((t) => t?.paving ?? []);
   }
 
-  private tile(base: string, x: number, y: number): Promise<PavementPolygon[]> {
+  /**
+   * The road areas of the same tiles: LOD2's 車道部・車道交差部・島, and with `withLod1` LOD1's roads too
+   * (the street network's build; the asphalt needs LOD2's only, and the paving does not wait for LOD1).
+   * Null when a LOD2 tile failed to come, so a build never takes "failed" for "PLATEAU has no road
+   * here". A LOD1 tile that failed drops LOD1 alone (`lod1Failed`): the LOD2 fit still stands.
+   */
+  async roadAreasAround(
+    lat: number,
+    lon: number,
+    wards: string[],
+    withLod1 = false,
+  ): Promise<{ areas: RoadAreaPolygon[]; lod1Failed: boolean } | null> {
+    const lod2 = await this.tilesAround(lat, lon, wards);
+    const hasLod2Failed = lod2.some((t) => t === null);
+    if (hasLod2Failed) return null;
+    const areas = lod2.flatMap((t) => t?.roads ?? []);
+    if (!withLod1) return { areas, lod1Failed: false };
+    const lod1 = await this.tilesAround(lat, lon, wards, "lod1");
+    const lod1Failed = lod1.some((t) => t === null);
+    return { areas: lod1Failed ? areas : [...areas, ...lod1.flatMap((t) => t?.roads ?? [])], lod1Failed };
+  }
+
+  private tilesAround(
+    lat: number,
+    lon: number,
+    wards: string[],
+    which: "lod2" | "lod1" = "lod2",
+  ): Promise<Array<TranTile | null>> {
+    const cx = Math.floor(lonToTileX(lon, ZOOM));
+    const cy = Math.floor(latToTileY(lat, ZOOM));
+    const jobs: Promise<TranTile | null>[] = [];
+    for (const ward of wards) {
+      const lod = which === "lod1" ? 1 : 2;
+      const base = lod === 1 ? WARD_TILES_LOD1[ward] : WARD_TILES[ward];
+      if (!base) continue;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) jobs.push(this.tile(base, cx + dx, cy + dy, lod));
+    }
+    return Promise.all(jobs);
+  }
+
+  private tile(base: string, x: number, y: number, lod: 1 | 2): Promise<TranTile | null> {
     const key = `${base}/${x}/${y}`;
     let p = this.cache.get(key);
     if (!p) {
-      p = fetchTile(base, x, y).catch((error: unknown) => {
+      p = fetchTile(base, x, y, lod).catch((error: unknown) => {
         warn("pavement_tile_failed", { key, error: String(error) });
         this.cache.delete(key);
-        return [];
+        return null;
       });
       this.cache.set(key, p);
     }
@@ -100,32 +166,100 @@ export class PavementTiles {
   }
 }
 
-async function fetchTile(base: string, x: number, y: number): Promise<PavementPolygon[]> {
-  const res = await fetch(`${ASSETS}/${base}/${ZOOM}/${x}/${y}.mvt`);
+async function fetchTile(base: string, x: number, y: number, lod: 1 | 2): Promise<TranTile> {
+  // A tile that hangs would hold up the streets, which now wait for these: give up (a failed tile).
+  const res = await fetch(`${ASSETS}/${base}/${ZOOM}/${x}/${y}.mvt`, {
+    signal: AbortSignal.timeout(TILE_TIMEOUT_MS),
+  });
   // Tiles outside a ward's data are missing (403 from the bucket, or 404).
-  if (res.status === 403 || res.status === 404) return [];
+  if (res.status === 403 || res.status === 404) return { paving: [], roads: [] };
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const tile = new VectorTile(new Pbf(new Uint8Array(await res.arrayBuffer())));
-  const out: PavementPolygon[] = [];
-  for (const [layerName, wanted, kind] of [
-    ["TrafficArea", "歩道部", "sidewalk"],
-    ["AuxiliaryTrafficArea", "島", "island"],
-  ] as const) {
+  return lod === 1 ? { paving: [], roads: decodeLod1Tile(tile, x, y) } : decodeTranTile(tile, x, y);
+}
+
+/** PLATEAU's road surfaces other than the paving: the carriageway, the junction boxes, the 島. */
+export type RoadAreaKind = "carriageway" | "junction" | "island" | "road" | "roadJunction";
+/**
+ * One road surface polygon in lon/lat: outer ring first, then holes; each ring [lon, lat, …].
+ * `road` / `roadJunction` are LOD1's whole road (pavements included) away from and in a junction.
+ * `route`: PLATEAU's gml_name (「国道1号」「都道407号」), `section` its 区分 (土工区間, 交差部, 橋梁,
+ * 高架橋, トンネル …), where given.
+ */
+export type RoadAreaPolygon = { kind: RoadAreaKind; rings: number[][]; route?: string; section?: string };
+/** One tran tile, decoded once: what is paved (pavements) and what the streets are laid on. */
+export type TranTile = { paving: PavementPolygon[]; roads: RoadAreaPolygon[] };
+
+/**
+ * Every polygon of a decoded PLATEAU tran MVT tile (z16 x, y) the game reads, each clipped to the
+ * tile: 歩道部 and 島 as paving (drawn with kerbs here), and 車道部, 車道交差部 and 島 as road areas
+ * (the asphalt and the lanes fitted to it: plateauRoads.ts). One decoder for the game and the Node
+ * tools (the shape check, the fixture).
+ */
+export function decodeTranTile(tile: VectorTile, x: number, y: number, zoom = ZOOM): TranTile {
+  const out: TranTile = { paving: [], roads: [] };
+  const wanted: Record<string, Record<string, { paving?: PavementKind; road?: RoadAreaKind }>> = {
+    TrafficArea: {
+      歩道部: { paving: "sidewalk" },
+      車道部: { road: "carriageway" },
+      車道交差部: { road: "junction" },
+    },
+    AuxiliaryTrafficArea: { 島: { paving: "island", road: "island" } },
+  };
+  for (const [layerName, byFunction] of Object.entries(wanted)) {
     const layer = tile.layers[layerName];
     if (!layer) continue;
     const extent = layer.extent;
     for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i);
-      if (f.type !== 3 || f.properties.tran_function !== wanted) continue;
+      const as = byFunction[String(f.properties.tran_function)];
+      if (f.type !== 3 || !as) continue;
       for (const rings of polygonsOf(f.loadGeometry(), extent)) {
-        out.push({
-          kind,
-          rings: rings.map((ring) =>
-            ring.flatMap((pt) => [tileXToLon(x + pt.x / extent, ZOOM), tileYToLat(y + pt.y / extent, ZOOM)]),
-          ),
-        });
+        const lonLat = rings.map((ring) =>
+          ring.flatMap((pt) => [tileXToLon(x + pt.x / extent, zoom), tileYToLat(y + pt.y / extent, zoom)]),
+        );
+        if (as.paving) out.paving.push({ kind: as.paving, rings: lonLat });
+        if (as.road) out.roads.push({ kind: as.road, rings: lonLat, ...namesOf(f.properties) });
       }
     }
+  }
+  return out;
+}
+
+/** The route and section a PLATEAU tran feature carries, where it has them. */
+function namesOf(p: Record<string, unknown>): { route?: string; section?: string } {
+  const route = typeof p.gml_name === "string" && p.gml_name !== "" ? p.gml_name : undefined;
+  const raw = p.uro_RoadStructureAttribute_uro_sectionType;
+  const section = typeof raw === "string" && raw !== "" ? raw : undefined;
+  return { ...(route ? { route } : {}), ...(section ? { section } : {}) };
+}
+
+/**
+ * LOD1's roads of a decoded tran MVT tile (layer Road), each clipped to the tile: the whole road,
+ * pavements included, as `road` (`roadJunction` where its section is 交差部). The 都市高速道路 are left
+ * out: the streets are not fitted to them.
+ */
+export function decodeLod1Tile(tile: VectorTile, x: number, y: number, zoom = ZOOM): RoadAreaPolygon[] {
+  const layer = tile.layers.Road;
+  if (!layer) return [];
+  const out: RoadAreaPolygon[] = [];
+  for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i);
+    const isExpressway = f.properties.tran_function === "都市高速道路";
+    if (f.type !== 3 || isExpressway) continue;
+    const names = namesOf(f.properties);
+    const kind: RoadAreaKind = names.section === "交差部" ? "roadJunction" : "road";
+    for (const rings of polygonsOf(f.loadGeometry(), layer.extent))
+      out.push({
+        kind,
+        rings: rings.map((ring) =>
+          ring.flatMap((pt) => [
+            tileXToLon(x + pt.x / layer.extent, zoom),
+            tileYToLat(y + pt.y / layer.extent, zoom),
+          ]),
+        ),
+        ...names,
+      });
   }
   return out;
 }
@@ -478,7 +612,8 @@ export class Pavements {
 const CELL = 32;
 const cellKey = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 
-function toLocalRing(ring: number[], frame: LocalFrame): Vector2[] {
+/** A lon / lat ring in the frame, as (x, z) in a Vector2. */
+export function toLocalRing(ring: number[], frame: LocalFrame): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i + 1 < ring.length; i += 2) {
     const v = frame.toLocal(ring[i + 1], ring[i], frame.origin.h);
@@ -526,7 +661,7 @@ export function liftedHeights(
 }
 
 /** Extra vertices along long edges so the paving follows the ground. */
-function densify(ring: Vector2[]): Vector2[] {
+export function densify(ring: Vector2[]): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];

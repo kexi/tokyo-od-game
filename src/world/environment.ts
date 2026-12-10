@@ -205,6 +205,14 @@ export class Environment {
     return new Date(this.gameMs);
   }
 
+  /**
+   * The time the world is shown at: a shown moment's (a replay's, or a QA shot's) while one is set,
+   * else the game time. What follows the sky follows it too (the façades' lit windows and open shops).
+   */
+  shownNow(): Date {
+    return this.moment ? new Date(this.moment.ms) : this.now();
+  }
+
   /** Game time now (ms since the epoch), for readers every frame that need no Date (traffic-ai.ts). */
   nowMs(): number {
     return this.gameMs;

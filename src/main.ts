@@ -51,7 +51,9 @@ import { Voice } from "./ai/tts";
 import type { Surroundings } from "./ai/dialogue";
 import { GameAudio } from "./game/audio";
 import { clockStep, gameStep } from "./game/frameClock";
-import { hasHeldOver, heldSince } from "./game/lawTimers";
+import { RuleEngine, streetRules } from "./rules/engine";
+import type { RuleEvent, RuleVehicle } from "./rules/types";
+import type { HornRule } from "./rules/street/horn";
 import { stopAheadWithin, type StopAheadWorld } from "./game/stopAhead";
 import {
   type IndicatorMemory,
@@ -88,14 +90,13 @@ import { centralImpact, massContactsFor, restitution, type Impact } from "./phys
 import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
-import { CLOSURE_WORDS } from "./world/closures";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { StreetLights } from "./world/streetLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
-import { gameClock, inForce as isInForceTime, timeNote, tokyoDate, type GameClock } from "./world/ruleTime";
-import { classifyTurn, laneAllows, laneIndex, planRoute, type Turn } from "./game/navigation";
+import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
+import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
 import { RoboTaxi, type TaxiWorld } from "./game/robotaxi";
 import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game/autoDriver";
@@ -109,7 +110,13 @@ import { loadSignalModels } from "./world/signalModels";
 import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
-import { KERB, type PavementPolygon, Pavements, PavementTiles } from "./world/pavements";
+import {
+  KERB,
+  type PavementPolygon,
+  Pavements,
+  PavementTiles,
+  type RoadAreaPolygon,
+} from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
 import { PositionLink } from "./game/positionLink";
@@ -144,20 +151,18 @@ import {
   RegulationTiles,
   isInForce,
   type AppliedRegulations,
-  type LaneUse,
   type RegulationData,
 } from "./world/regulations";
-import { carriagewayWidth, isLaneChangeBanned, laneOfOffset } from "./world/laneChange";
+import { carriagewayWidth, laneOfOffset } from "./world/laneChange";
 import { lanesUnderPavement, sectionSummary } from "./world/roadMarkings";
 import { leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from "./world/roads";
 import { laneChangeSide, laneCountedIn } from "./world/laneLinks";
 import { RoadNetworkBuilder } from "./world/roadNetworkBuilder";
 import type { RoadNetwork } from "./world/roadNetworkData";
-import { RoadSurface } from "./world/roadSurface";
+import { RoadAreaSurface, RoadSurface } from "./world/roadSurface";
 import { RoadTiles } from "./world/roadTiles";
-import { TrafficControl, type Approach, type LightState } from "./world/trafficControl";
+import { TrafficControl, type LightState } from "./world/trafficControl";
 import { letsDriverGo } from "./signals/plan";
-import { SignalViolationCheck } from "./game/signalViolations";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
 import { TrafficSigns, loadSignModels, pumpSignFaces } from "./world/signs";
 import { pumpBoardFaces } from "./world/boardFacePool";
@@ -218,6 +223,9 @@ import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
   deckPose,
+  entranceLanding,
+  type EntranceEnd,
+  type EntranceLanding,
   expresswaySpots,
   fetchExpresswayTiles,
   type XwWarpSpot,
@@ -372,25 +380,6 @@ const categoryLabel = (id: string, fallback: string): string => {
   const key = CATEGORY_KEY[id];
   return key ? i18n.t(key) : fallback;
 };
-/** The turn as the records write it (the words TURN_WORDS had), translated back on screen. */
-const TURN_RECORD: Record<Turn, i18n.MessageKey> = {
-  straight: "violationWord.straight",
-  slightLeft: "violationWord.turnSlightLeft",
-  left: "violationWord.turnLeft",
-  slightRight: "violationWord.turnSlightRight",
-  right: "violationWord.turnRight",
-  uturn: "violationWord.turnUturn",
-};
-/** A lane's painted arrows as the records write them. */
-const LANE_RECORD: Partial<Record<string, i18n.MessageKey>> = {
-  left: "violationWord.left",
-  slight_left: "violationWord.slightLeft",
-  through: "violationWord.straight",
-  slight_right: "violationWord.slightRight",
-  right: "violationWord.right",
-  reverse: "violationWord.reverse",
-};
-
 /** "3 日" / "3 days" / "1 day": a count of days with its unit, for the slots that take one. */
 const daysText = (n: number) => i18n.t(n === 1 ? "hud.dayOne" : "hud.days", { n: formatNumber(n) });
 /** "2 点" / "2 points" / "1 point". */
@@ -427,6 +416,18 @@ function renderClock(el: HTMLElement, clock: GameClock, date: { m: number; d: nu
 
 /** To 0.001 (the front pick's slants per metre). */
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * Streets on the ground only: a ramp's ground connector is no place to put a car by placeOnStreet
+ * (spawn is open to the expressway for the decks, there).
+ */
+const isGroundRoad = (seg: Segment) =>
+  isDrivable(seg.line, "spawn") && !isExpressway(seg.line) && !seg.closed;
+/** A ground street wide enough for a car's lane (an entrance's approach takes any length). */
+const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4;
+/** A street a car is put on by placeOnStreet; a narrower lane (isSpawnLane) only if none is near. */
+const isSpawnStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
+const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;
 
 /** A speed in m/s as km/h to 0.1 (the accident line's Δv). */
 const kmh1 = (ms: number) => Math.round(ms * 36) / 10;
@@ -849,20 +850,30 @@ async function main(): Promise<void> {
   let pendingParking: Violation | null = null;
   const law = new TrafficLaw();
   // Match the rendered triangles without a physics query for every road/paint vertex.
-  const roadSurface = new RoadSurface(
-    scene,
-    (x, z) => water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z),
-  );
+  const streetSurfaceAt = (x: number, z: number) =>
+    water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z);
+  const roadSurface = new RoadSurface(scene, streetSurfaceAt);
   // Streets are not drawn over the ground taken away for the expressway's cuts (P9).
   roadSurface.cutAt = (x, z) => {
     if (groundCuts.isEmpty()) return false;
     const g = frame.toGeodetic(new Vector3(x, 0, z));
     return groundCuts.containsLonLat(g.lon, g.lat);
   };
+  // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
+  const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
+  roadAreaSurface.cutAt = roadSurface.cutAt;
   let roadLines: RoadLine[] = [];
   let roadRegs: RegulationData | null = null;
   /** The expressway chunks of the same area as graph lines (?expressway only), frame-free. */
   let roadExpressway: XwRoadInput | null = null;
+  /**
+   * PLATEAU's road areas of the load's tiles, which the streets are fitted to (plateauRoads.ts):
+   * awaited with the other tiles, so the lanes at a place never depend on which came first. Null
+   * where a PLATEAU tile failed (the streets are then built on GSI alone, and the log says so).
+   */
+  let roadAreas: RoadAreaPolygon[] | null = null;
+  /** Whether a LOD1 tile of the load failed (the streets fitted to LOD2 only, logged). */
+  let roadAreasLod1Failed = false;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
   let roadCenter = { lat: 0, lon: 0 };
@@ -899,7 +910,14 @@ async function main(): Promise<void> {
   /** How far from the streets' load centre a new hole is taken to lie in the area laid (3 × 3 z16 tiles). */
   const RELAY_REACH_M = 1500;
   /** A load's PLATEAU paving: its polygons, the wards they came from, and when they arrived. */
-  type PavingLoad = { load: number; polys: PavementPolygon[]; wards: string[]; arrivedAt: number };
+  type PavingLoad = {
+    load: number;
+    polys: PavementPolygon[];
+    /** PLATEAU's carriageway, junction boxes and 島 of the same tiles (none where a tile failed). */
+    roads: RoadAreaPolygon[];
+    wards: string[];
+    arrivedAt: number;
+  };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
   // The paving goes up after its load's bridge decks (src/world/pavingOrder.ts).
@@ -914,11 +932,14 @@ async function main(): Promise<void> {
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
     await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
     pedestrians.pavementsChanged();
+    await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
     // Never back to an older load: a cut-out's relay lays the last paving again.
     pavingLaid = Math.max(pavingLaid, paving.load);
     log("pavements_built", {
       wards: paving.wards,
       polygons: paving.polys.length,
+      roadAreas: paving.roads.length,
+      roadAreaTriangles: roadAreaSurface.triangles,
       order,
       deckSpans: water.deckSpans,
       sinceArrivalMs: started - paving.arrivedAt,
@@ -991,8 +1012,10 @@ async function main(): Promise<void> {
       .run(async () => {
         const paving = lastPaving;
         if (paving) {
-          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, new FrameWork());
+          const work = new FrameWork();
+          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
           pedestrians.pavementsChanged();
+          await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
         const graph = roadGraph;
         if (graph) {
@@ -1195,6 +1218,17 @@ async function main(): Promise<void> {
       yields: work.yields,
       stagesMs,
       segments: graph.segments.length,
+      plateau:
+        roadAreas === null
+          ? "failed"
+          : roadAreas.length === 0
+            ? "none"
+            : roadAreasLod1Failed
+              ? "lod1Failed"
+              : "fitted",
+      plateauFitted: graph.segments.filter((s) => s.plateau && s.plateau.source !== "lod1").length,
+      plateauLod1: graph.segments.filter((s) => s.plateau?.source === "lod1").length,
+      plateauNamed: graph.segments.filter((s) => s.plateauRoute).length,
       oneway: graph.segments.filter((s) => s.onewayRule).length,
       posted: graph.segments.filter((s) => s.limitKind !== "statutory").length,
       signals: control.signalCount(),
@@ -1215,7 +1249,7 @@ async function main(): Promise<void> {
     const load = roadDataLoad;
     pavingOrder.buildStarted();
     try {
-      const network = await roadBuilder.build(roadLines, roadRegs, requestedFrame, roadExpressway);
+      const network = await roadBuilder.build(roadLines, roadRegs, requestedFrame, roadExpressway, roadAreas);
       return await roadUpdates.run(async () => {
         // Worker restoration and the logical swap otherwise share one frame with the game's render.
         await new FrameWork().yield();
@@ -1240,19 +1274,25 @@ async function main(): Promise<void> {
     roadBuilder.invalidate();
     roadCenter = { lat, lon };
     pavingOrder.begin(load);
-    // The water of the same tiles too: the decks of the bridges are built with the streets.
+    // The water of the same tiles too: the decks of the bridges are built with the streets. And
+    // PLATEAU's road areas, which the streets are fitted to: LOD2's carriageway, and LOD1's roads
+    // (every ward) where LOD2 has none.
+    const areaWards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
     void Promise.all([
       roadTiles.around(lat, lon),
       regulationTiles.around(lat, lon),
       expressway ? expressway.roadInput(lat, lon) : Promise.resolve(null),
+      pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
     ])
-      .then(([lines, regs, xw]) => {
+      .then(([lines, regs, xw, plateauRoads]) => {
         const isStale = load !== roadLoadSerial;
         if (isStale) return;
         roadLines = lines;
         roadRegs = regs;
         roadExpressway = xw;
+        roadAreas = plateauRoads?.areas ?? null;
+        roadAreasLod1Failed = plateauRoads?.lod1Failed ?? false;
         roadDataCenter = { lat, lon };
         roadDataLoad = load;
         return buildRoadNetwork();
@@ -1273,15 +1313,14 @@ async function main(): Promise<void> {
     const wards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
     pavingWanted = load;
     pavingWantedAt = performance.now();
-    void pavementTiles
-      .around(lat, lon, wards)
-      .then((polys) =>
+    void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
+      .then(([polys, roads]) =>
         roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
           const isCarWaiting = needsStreetSpawn || warping !== null;
-          const paving = { load, polys, wards, arrivedAt: performance.now() };
+          const paving = { load, polys, roads: roads?.areas ?? [], wards, arrivedAt: performance.now() };
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);
@@ -1456,12 +1495,6 @@ async function main(): Promise<void> {
     // Put elsewhere: only the deck branch below puts the car on a deck standing again.
     deckHold = null;
     const car = vehicle.position();
-    // Streets on the ground only: a ramp's ground connector is no place to put a car (spawn is open
-    // to the expressway for the decks, below).
-    const isGroundRoad = (seg: Segment) =>
-      isDrivable(seg.line, "spawn") && !isExpressway(seg.line) && !seg.closed;
-    const isStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
-    const isLane = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4 && seg.length > 20;
     // A car up on an expressway deck (with its collider) goes back into the deck's left lane, the
     // way it runs: the street under it is another level (RoadGraph.locate).
     const isDeck = (seg: Segment) =>
@@ -1481,25 +1514,34 @@ async function main(): Promise<void> {
     // street is near at all.
     const hit =
       [150, 400, 1000]
-        .map((r) => graph.nearest(car, r, isStreet) ?? graph.nearest(car, r, isLane))
+        .map((r) => graph.nearest(car, r, isSpawnStreet) ?? graph.nearest(car, r, isSpawnLane))
         .find(Boolean) ?? null;
     if (!hit) return false;
     const seg = hit.seg;
     const s = Math.min(seg.length - 12, Math.max(12, hit.s));
-    const { pos, dir } = graph.sample(seg, s);
     const faced = hit.dir.dot(
       new Vector3(Math.sin(carYaw(vehicle.quaternion())), 0, Math.cos(carYaw(vehicle.quaternion()))),
     );
     const sign = seg.oneway !== 0 ? seg.oneway : faced >= 0 ? 1 : -1;
+    return putInLane(graph, seg, s, sign) !== null;
+  };
+  /**
+   * The car on ground segment `seg` at s, facing `sign` along it (1: the way its points run), in lane
+   * `lane` (0: by the left kerb) kept left of the kerbs (keepLeftOffset), 0.9 m up: its point and yaw,
+   * or null where the ground's height is unknown.
+   */
+  const putInLane = (graph: RoadGraph, seg: Segment, s: number, sign: 1 | -1, lane = 0) => {
+    const { pos, dir } = graph.sample(seg, s);
     const travel = dir.multiplyScalar(sign);
-    const offset = keepLeftOffset(seg, 0, pos, travel, (x, z) => pavements.contains(x, z));
+    const offset = keepLeftOffset(seg, lane, pos, travel, (x, z) => pavements.contains(x, z));
     const at = pos.add(leftOf(travel, offset));
     const g = groundY(at.x, at.z);
-    if (g === null) return false;
+    if (g === null) return null;
     at.y = g + 0.9;
-    vehicle.teleport(at, Math.atan2(travel.x, travel.z));
+    const yaw = Math.atan2(travel.x, travel.z);
+    vehicle.teleport(at, yaw);
     chase.snap();
-    return true;
+    return { at, yaw };
   };
   let needsStreetSpawn = false;
   // ---------- 到着（移動・スタートの読み込み画面: src/game/arrival.ts） ----------
@@ -1634,7 +1676,7 @@ async function main(): Promise<void> {
     const load = roadDataLoad;
     pavingOrder.buildStarted();
     return roadBuilder
-      .build(roadLines, roadRegs, next, roadExpressway)
+      .build(roadLines, roadRegs, next, roadExpressway, roadAreas)
       .then((network) =>
         roadUpdates.run(async () => {
           await new FrameWork().yield();
@@ -1661,6 +1703,7 @@ async function main(): Promise<void> {
           anchorStage("water", () => water.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
+          roadAreaSurface.reanchor(m);
           signs.reanchor(m, q);
           deckPlates?.reanchor(m, q);
           expresswaySigns?.reanchor();
@@ -1728,6 +1771,10 @@ async function main(): Promise<void> {
     span: Span;
     /** An expressway spot: the chunk to put the car on and the spot's point (frame-free). */
     deck?: { xid: string; lat: number; lon: number };
+    /** An entrance chosen from the list: its ramp's foot, the street before it put first (entranceLanding). */
+    entrance?: EntranceEnd;
+    /** The warp to an entrance's deck point made when its foot gave the car no place (warp_approach_missed). */
+    missedApproach?: boolean;
     /** Whether the street was tried before the town under the loading screen (finishWarp): once. */
     triedStreet: boolean;
   } | null = null;
@@ -1752,7 +1799,10 @@ async function main(): Promise<void> {
       mode = "car";
     }
     const yaw = carYaw(vehicle.quaternion());
-    const at = frame.toLocal(place.lat, place.lon, frame.origin.h);
+    // An entrance's town is round its ramp's foot, where the car goes: the deck point can lie some
+    // hundreds of metres on, out of the 300 m the streets, kerbs and town are loaded within.
+    const target = place.approach ?? place;
+    const at = frame.toLocal(target.lat, target.lon, frame.origin.h);
     vehicle.teleport(at, yaw);
     frozen = true;
     vehicle.setFrozen(true);
@@ -1763,11 +1813,23 @@ async function main(): Promise<void> {
       yaw,
       span: newSpan("warp"),
       deck,
+      ...(place.approach ? { entrance: place.approach } : {}),
       triedStreet: false,
     };
     deckHold = null;
     const kind = deck ? "expressway" : "street";
-    log("warp_start", { to: place.name, lat: place.lat, lon: place.lon, kind, xid: deck?.xid }, warping.span);
+    log(
+      "warp_start",
+      {
+        to: place.name,
+        lat: target.lat,
+        lon: target.lon,
+        kind,
+        xid: deck?.xid,
+        ...(place.approach ? { entranceRun: place.approach.run } : {}),
+      },
+      warping.span,
+    );
     // The local frame follows the car there, so the far town is near the origin again.
     // A tile request from the previous destination must not overwrite this warp's streets.
     const isLoadDropped = roadsLoading || pavingLaid !== pavingWanted;
@@ -1804,6 +1866,32 @@ async function main(): Promise<void> {
     const isStreetFirst =
       !isTownReady && !warping.deck && !warping.triedStreet && isCovered() && areStreetsIn();
     if (!isTownReady && !isStreetFirst) return;
+    const entrance = warping.entrance ? entranceLandingNow(warping.entrance) : null;
+    // An entrance waits for its ramp's foot in the graph as a spot for its chunk, the deck below
+    // being the fallback once the wait is over (warp_approach_missed).
+    const entranceStep = warping.entrance ? deckWarpStep(now - warping.since, entrance !== null) : null;
+    if (entranceStep === "wait") return;
+    const isEntrancePut = entrance !== null && roadGraph !== null && putAtEntrance(roadGraph, entrance, now);
+    if (isEntrancePut) return;
+    // Found but not put (the ground's height there not known yet): again next frame, within the wait.
+    const isPutRetried = entrance !== null && deckWarpStep(now - warping.since, false) === "wait";
+    if (isPutRetried) return;
+    if (warping.entrance && warping.deck) {
+      warn(
+        "warp_approach_missed",
+        { to: warping.label, run: warping.entrance.run, durationMs: Math.round(now - warping.since) },
+        warping.span,
+      );
+      // A warp of its own to the deck point, as the one tap's. Why not land on it from here: the car
+      // waits at the ramp's foot, and the main line's point can be some 470 m on (汐留入口), beyond
+      // the 400 m the decks' colliders are made within, so the deck would never be found.
+      const { label, deck } = warping;
+      // Not again if warpTo refuses (a pursuit): this warp goes on to its deck or street below.
+      warping.entrance = undefined;
+      warpTo({ name: label, kind: expresswayKind("entrance"), lat: deck.lat, lon: deck.lon, xid: deck.xid });
+      if (warping) warping.missedApproach = true;
+      return;
+    }
     const landing = warping.deck ? deckLandingNow(warping.deck) : null;
     // A spot's chunk waits for the graph that has it and for its collider (isSettledAt says only
     // that the last refresh was here). Not forever: deckWarpStep gives up for a street.
@@ -1828,6 +1916,7 @@ async function main(): Promise<void> {
           durationMs,
           streetFirst: false,
           kind: "expressway",
+          ...(warping.missedApproach ? { landing: "main" as const } : {}),
           xid: landing!.seg.line.xid,
           lat: Number(g2.lat.toFixed(6)),
           lon: Number(g2.lon.toFixed(6)),
@@ -1856,6 +1945,57 @@ async function main(): Promise<void> {
     toast(i18n.t("toast.warped", { place: warping.label }), "#7dff9a");
     warping = null;
     positionLink.landedFromWarp();
+  };
+  /**
+   * Where an entrance's car goes now (expresswayWarp.ts entranceLanding), once the place's streets
+   * and their kerbs are in (the lane is kept left of the kerbs), or null while they or the ramp's
+   * deck are not.
+   */
+  const entranceLandingNow = (end: EntranceEnd) => {
+    const graph = roadGraph;
+    const isStreetReady = graph !== null && areStreetsIn() && isPavingIn();
+    if (!isStreetReady) return null;
+    const p = frame.toLocal(end.lat, end.lon, frame.origin.h);
+    return entranceLanding(graph, end.run, p, isLaneWide, (seg) => isCarSurface(seg) && !seg.closed);
+  };
+  /**
+   * The car put where `at` says (on the street or the connector in its lane, on the ramp's deck
+   * standing as a spot's), the warp ended: false where the ground or the deck's surface is unknown
+   * there (the caller goes on to the main line's deck).
+   */
+  const putAtEntrance = (graph: RoadGraph, at: EntranceLanding, now: number): boolean => {
+    if (!warping) return false;
+    const isOnDeck = at.kind === "ramp";
+    const lane = at.lane === "right" ? Math.max(0, at.seg.lanes - 1) : 0;
+    const pose = isOnDeck ? putOnDeck(graph, at.seg, at.s) : putInLane(graph, at.seg, at.s, at.sign, lane);
+    if (!pose) return false;
+    buildings.buildCollidersNear(new Vector3());
+    // On the ground the car drives off as from any street; on the ramp it is held as on a spot's deck.
+    deckHold = isOnDeck ? { reason: "warp" } : null;
+    // A street spawn left over from the start or an earlier warp would move it off its place.
+    needsStreetSpawn = false;
+    expresswayWatch.reset();
+    const g = frame.toGeodetic(pose.at);
+    log(
+      "warp_landed",
+      {
+        to: warping.label,
+        durationMs: Math.round(now - warping.since),
+        streetFirst: false,
+        kind: isOnDeck ? "expressway" : "street",
+        landing: at.kind,
+        lane,
+        ...(at.seg.line.xid ? { xid: at.seg.line.xid } : {}),
+        lat: Number(g.lat.toFixed(6)),
+        lon: Number(g.lon.toFixed(6)),
+        yaw: Number(pose.yaw.toFixed(3)),
+      },
+      warping.span,
+    );
+    toast(i18n.t("toast.warped", { place: warping.label }), "#7dff9a");
+    warping = null;
+    positionLink.landedFromWarp();
+    return true;
   };
   /**
    * Where a spot's car goes now: its chunk in the road graph, with its collider (isCarSurface), or
@@ -1908,6 +2048,7 @@ async function main(): Promise<void> {
       lat: spot.lat,
       lon: spot.lon,
       xid: spot.xid,
+      ...(spot.approach ? { approach: spot.approach } : {}),
       // Found by 高速 / 都市高速 / expressway too, whatever the language in force.
       aka: "高速道路 都市高速 expressway",
     }));
@@ -2079,7 +2220,9 @@ async function main(): Promise<void> {
     const spot = nearestExpresswayPlace();
     if (!spot) return;
     $<HTMLDialogElement>("#warp").close();
-    warpTo(spot);
+    // Onto the deck itself, an entrance's too: the one tap is for getting on the expressway now.
+    const { approach: _foot, ...deck } = spot;
+    warpTo(deck);
   });
   $("#warp-set-home").addEventListener("click", () => {
     const g = frame.toGeodetic(focusPos());
@@ -3091,18 +3234,13 @@ async function main(): Promise<void> {
   const expresswayWatch = new ExpresswayWatch();
   /** When the player's car last crashed (game ms): a stop just after is 危険防止. */
   let lastCrashAt = -Infinity;
-  let overSince: number | null = null;
-  let rightSince: number | null = null;
-  let wrongWaySince: number | null = null;
-  let slowSince: number | null = null;
-  let closedSince: number | null = null;
-  let rightLaneSince: number | null = null;
-  let laneAtJunction: { use: LaneUse; lane: number; tIn: Vector3; node: Vector3 } | null = null;
   // 合図: when each indicator last blinked, the junction being turned at, the lane last held.
   const indicatorSeen: IndicatorMemory = { left: -Infinity, right: -Infinity };
   let turnAt: TurnWatch | null = null;
   let laneHeld: { seg: Segment; lane: number } | null = null;
   let hornFor = 0;
+  /** When the horn last sounded (game ms): 警笛鳴らせ asks for it (src/rules/street/horn.ts). */
+  let lastHornAt = -Infinity;
   let pendingScreenshot = false;
   /** The orbis flash: a red-white burst over the screen. */
   const flashScreen = () => {
@@ -3111,17 +3249,12 @@ async function main(): Promise<void> {
     document.body.append(el);
     setTimeout(() => el.remove(), 400);
   };
-  let lastHeading: { seg: Segment; sgn: number; at: number } | null = null;
-  let laneTrack: { seg: Segment; lane: number } | null = null;
-  let lastStreet: { seg: Segment; dir: 1 | -1 } | null = null;
   let lawPrevPos: Vector3 | null = null;
   // A move this far in a frame is a jump (a warp, a respawn, a re-placing, the origin moved), not
   // driving: the checks that span frames start again.
   const LAW_JUMP_M = 30;
-  // Where and when the car last stood still, for 一時停止 (stop before the line, then go).
-  let lastStop: { pos: Vector3; at: number } | null = null;
-  // 信号無視 with arrows: a crossing under an arrow waits for the arm the car leaves by.
-  const signalCheck = new SignalViolationCheck(control, (now, kind) => book(VIOLATIONS[kind], now, 10000));
+  // The street rules (src/rules/engine.ts): each keeps its own memory between law-check steps.
+  const rules = new RuleEngine(streetRules(control));
   let lastClockSync = 0;
   let currentLimit: number | null = null;
   let currentLimitKind: "sign" | "zone" | "statutory" | null = null;
@@ -3892,50 +4025,28 @@ async function main(): Promise<void> {
       currentLimit = onRoad ? speedLimit(onRoad.seg) : null;
       currentLimitKind = onRoad ? onRoad.seg.limitKind : null;
       currentOneway = onRoad !== null && onRoad.seg.oneway !== 0;
-      const isOver = currentLimit !== null && speed > currentLimit + 1;
-      overSince = heldSince(isOver, overSince, now);
-      if (hasHeldOver(overSince, now, 3000) && currentLimit !== null) {
-        // On the expressway (高速自動車国道等) 30–40 km/h over is still a 反則行為 (traffic.ts).
-        const isOnExpressway = onRoad !== null && isExpressway(onRoad.seg.line);
-        const v = speedViolation(speed - currentLimit, isOnExpressway);
-        // Recorded in Japanese (stored, read by Y and the AI); violationDetail() shows it translated.
-        const key =
-          currentLimitKind === "sign" ? "violationDetail.speedSign" : "violationDetail.speedStatutory";
-        const over = Math.round(speed - currentLimit);
-        const detail = inJapanese(key, { limit: currentLimit, kmh: Math.round(speed), over });
-        if (v) book(v, now, 20000, detail);
-      }
-      const isTwoWay = onRoad !== null && onRoad.seg.oneway === 0 && onRoad.seg.line.width >= 5.5;
       const align = onRoad ? carForward.dot(onRoad.dir) : 0;
-      // Positive lateral = left of the travel direction; well right of the centre line is 右側通行.
-      const isRightSide =
-        isTwoWay && speed > 10 && Math.abs(align) > 0.8 && onRoad.lateral * Math.sign(align) < -0.8;
-      rightSince = heldSince(isRightSide, rightSince, now);
-      if (hasHeldOver(rightSince, now, 2000)) book(VIOLATIONS.keepLeft, now, 15000);
-
-      // 一方通行 (JARTIC): driving against the permitted direction is 通行禁止違反. Not the OSM
-      // expressway: its 逆走 is 通行区分違反 (expresswayWatch below).
-      const isOsmXw = onRoad !== null && isExpressway(onRoad.seg.line) && sourceOf(onRoad.seg.line) === "osm";
-      const isWrongWay =
-        onRoad !== null &&
-        !isOsmXw &&
-        onRoad.seg.oneway !== 0 &&
-        speed > 5 &&
-        align * onRoad.seg.oneway < -0.7;
-      wrongWaySince = heldSince(isWrongWay, wrongWaySince, now);
-      if (hasHeldOver(wrongWaySince, now, 1500)) book(VIOLATIONS.noEntry, now, 20000);
 
       // 道路交通法 第4章の2 on the expressway (expresswayLaw.ts): 転回・後退, 逆走, 駐停車, 通行帯,
       // and at a merge or an exit 第75条の6・第75条の7.
       const others: OtherVehicle[] = [];
-      traffic.forEachCar((object, mps, kind) =>
+      const ruleVehicles: RuleVehicle[] = [];
+      traffic.forEachCar((object, mps, kind) => {
         others.push({
           position: object.position,
           heading: object.rotation.y,
           speed: mps,
           half: halfLengthOf(kind),
-        }),
-      );
+        });
+        const yaw = object.rotation.y;
+        ruleVehicles.push({
+          key: object,
+          position: object.position,
+          forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
+          speed: mps,
+          kind,
+        });
+      });
       // 法令の規定・警察官の命令 (第75条の8第1項): a signal or a stop line just ahead (a ramp's
       // ground end at a street), a patrol's roadside stop, the ticket being written.
       const travelDir: 1 | -1 = onRoad && carForward.dot(onRoad.dir) < 0 ? -1 : 1;
@@ -3980,32 +4091,10 @@ async function main(): Promise<void> {
           inJapanese("violationDetail.unlicensed", { days: suspendedDays }),
         );
 
-      // Game time for the rules below. Read before the 通行禁止 check, which also needs it: declared
-      // after it, that check hit the const in its temporal dead zone and threw on a closed road.
+      // Game time for the rules below (the street rules' 規制時間 among them). Read before anything
+      // uses it: declared after the 通行禁止 check once, that check hit the const in its temporal dead
+      // zone and threw on a closed road.
       const clock = gameClockNow();
-      // 通行禁止 (車両通行止め, 歩行者用道路) in force: entering the street at all is the offence.
-      const isOnClosed = onRoad?.seg.closed === true && speed > 5;
-      closedSince = heldSince(isOnClosed, closedSince, now);
-      if (hasHeldOver(closedSince, now, 1500) && onRoad) {
-        const active = onRoad.seg.closures.find((c) => isInForceTime(c.time, clock));
-        const what = active ? CLOSURE_WORDS[active.kind] : null;
-        const note = active ? timeNote(active.time) : null;
-        const detail =
-          what === null
-            ? inJapanese("violationDetail.closedRoadAny")
-            : note
-              ? inJapanese("violationDetail.closedRoadTimed", { what, note })
-              : inJapanese("violationDetail.closedRoad", { what });
-        book(VIOLATIONS.closedRoad, now, 20000, detail);
-      }
-
-      // JARTIC section rules in force now (時間帯指定を含む).
-      const inForce = (code: number) =>
-        onRoad !== null && onRoad.seg.rules.some((r) => r.code === code && isInForce(r, clock));
-      // 徐行: a speed at which the car can stop at once (about 10 km/h).
-      const isFastWhereSlow = inForce(61) && speed > 10;
-      slowSince = heldSince(isFastWhereSlow, slowSince, now);
-      if (hasHeldOver(slowSince, now, 1500)) book(VIOLATIONS.slow, now, 20000);
       // A jump (LAW_JUMP_M): the junctions the car was going through and the lane it held are
       // somewhere else. Why not keep them: 25 m from the old junction at once, the new heading was
       // judged a turn with no 合図 (signs' marunouchi-note, booked 0.2 s after each re-placing of
@@ -4013,57 +4102,7 @@ async function main(): Promise<void> {
       const hasJumped = lawPrevPos === null || lawPrevPos.distanceTo(carPos) >= LAW_JUMP_M;
       if (hasJumped) {
         turnAt = null;
-        laneAtJunction = null;
         laneHeld = null;
-        laneTrack = null;
-      }
-      // A U-turn is a flip of heading without leaving the street: going round the block and back
-      // along it the other way is not one, so the record resets on any other street.
-      if (lastHeading && onRoad && onRoad.seg !== lastHeading.seg) lastHeading = null;
-      if (onRoad && Math.abs(align) > 0.7 && speed > 4) {
-        // 転回禁止: the heading along the same street flips.
-        const sgn = Math.sign(align);
-        const isUturn =
-          lastHeading !== null &&
-          lastHeading.seg === onRoad.seg &&
-          lastHeading.sgn !== sgn &&
-          now - lastHeading.at < 20000;
-        if (isUturn && inForce(51)) book(VIOLATIONS.uturn, now, 20000);
-        lastHeading = { seg: onRoad.seg, sgn, at: now };
-        // 指定方向外進行禁止: judged when the car leaves the approach for the next street.
-        const dir: 1 | -1 = align > 0 ? 1 : -1;
-        const prev = lastStreet;
-        if (prev && prev.seg !== onRoad.seg) {
-          const node = prev.dir === 1 ? prev.seg.to : prev.seg.from;
-          const isNext = onRoad.seg.from === node || onRoad.seg.to === node;
-          const rule = isNext
-            ? roadApplied?.turnRules.find(
-                (r) =>
-                  r.node === node && r.approach === prev.seg && r.dir === prev.dir && isInForce(r, clock),
-              )
-            : undefined;
-          if (rule) {
-            const leaving = onRoad.seg.from === node ? 1 : -1;
-            const tIn = roadGraph
-              .sample(prev.seg, prev.dir === 1 ? prev.seg.length - 1 : 1)
-              .dir.multiplyScalar(prev.dir);
-            const tOut = roadGraph
-              .sample(onRoad.seg, leaving === 1 ? 1 : onRoad.seg.length - 1)
-              .dir.multiplyScalar(leaving);
-            const side = leftOf(tIn, 1).dot(tOut);
-            const turn = side > 0.57 ? 1 : side < -0.57 ? 4 : 2; // left / straight / right
-            if (!(rule.mask & turn)) book(VIOLATIONS.turnBan, now, 15000);
-          }
-        }
-        lastStreet = { seg: onRoad.seg, dir };
-        // 指定通行区分 (第35条第1項): the lane held over the last 40 m of a designated approach…
-        const use = roadApplied?.laneUse.find((u) => u.seg === onRoad.seg && u.dir === dir);
-        const toNode = dir === 1 ? onRoad.seg.length - onRoad.s : onRoad.s;
-        if (use && toNode < 40 && roadGraph) {
-          const lane = laneIndex(roadGraph, use.seg, use.dir, use.lanes.length, carPos);
-          const node = roadGraph.sample(use.seg, dir === 1 ? use.seg.length : 0).pos;
-          laneAtJunction = { use, lane, tIn: onRoad.dir.clone().multiplyScalar(dir), node };
-        }
       }
       // 合図 (第53条): a turn at a junction, judged 25 m past it, needs the indicator for that
       // side to have been on in the last seconds (it cancels itself as the wheel comes back).
@@ -4115,6 +4154,32 @@ async function main(): Promise<void> {
           signalRecord(indicatorSeen, now),
         );
       laneHeld = counted;
+      // 道路交通法 from the road and its signs (src/rules): 速度, 通行区分, 一方通行, 通行禁止, 徐行,
+      // 転回禁止, 指定方向外進行禁止, 指定通行区分, 通行帯, 進路変更禁止, 信号と一時停止.
+      bookRuleEvents(
+        rules.step({
+          now,
+          clock,
+          kmh: speed,
+          car: carPos,
+          forward: carForward,
+          prev: lawPrevPos,
+          jumped: hasJumped,
+          onDeck: carOnDeck,
+          graph: roadGraph,
+          applied: roadApplied,
+          road: onRoad,
+          align,
+          limit: currentLimit,
+          limitKind: currentLimitKind,
+          isTurning,
+          route: nav.route,
+          routeAt: nav.lastAt,
+          others: ruleVehicles,
+          hornAt: lastHornAt,
+        }),
+        now,
+      );
       // オービス (速度違反自動取締装置): crossing a device's line in the direction and lanes it
       // covers, 30 km/h or more over the limit (40 on an expressway: the 赤切符 range they are set
       // for), fires the camera and its strobe; the notice comes by post after the day ends.
@@ -4171,92 +4236,12 @@ async function main(): Promise<void> {
             const d = q.object.position.clone().sub(carPos);
             return d.length() < 20 && d.dot(fwd) > 0;
           }) || traffic.positions().some((q) => q.distanceTo(carPos) < 12);
-        if (!isDanger) book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
+        // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (src/rules/street/horn.ts) it is the law's.
+        const isRequired = rules.rule<HornRule>("horn")?.isRequired(now) ?? false;
+        if (!isDanger && !isRequired)
+          book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
       }
 
-      // …against the way the car leaves, judged 25 m past the junction (clear of its box).
-      if (laneAtJunction && onRoad && laneAtJunction.use.seg !== onRoad.seg) {
-        const j = laneAtJunction;
-        if (Math.hypot(carPos.x - j.node.x, carPos.z - j.node.z) > TURN_JUDGED_M) {
-          laneAtJunction = null;
-          const tOut = carForward.clone().setY(0).normalize();
-          const turn = classifyTurn(j.tIn, tOut);
-          if (!laneAllows(j.use.lanes[j.lane], turn)) {
-            log("lane_turn_disallowed", {
-              lanes: j.use.lanes.map((l) => l.join("+")),
-              lane: j.lane,
-              turn,
-              source: j.use.source,
-            });
-            // In Japanese, as recorded: 「直進・左折の車線（左から 1 番目）から右方向」.
-            const words = (d: string) => {
-              const key = LANE_RECORD[d];
-              return key ? inJapanese(key) : d;
-            };
-            const allowed = j.use.lanes[j.lane].map(words).join("・");
-            const detail = inJapanese("violationDetail.laneDirection", {
-              allowed,
-              n: j.lane + 1,
-              turn: inJapanese(TURN_RECORD[turn]),
-            });
-            book(VIOLATIONS.laneDirection, now, 15000, detail);
-          }
-        }
-      }
-      // 通行帯違反 (第20条第1項): the rightmost lane of a multi-lane road is for overtaking and
-      // getting ready to turn right, not for driving along.
-      if (onRoad && onRoad.seg.lanes >= 2 && onRoad.seg.oneway === 0 && speed > 10 && Math.abs(align) > 0.8) {
-        const s = onRoad.seg;
-        const lane = laneOfOffset(s, onRoad.lateral * Math.sign(align));
-        const turnAhead = nav.route?.maneuvers.find((m) => m.at > nav.lastAt);
-        const isPreparingRight =
-          turnAhead !== undefined && turnAhead.at - nav.lastAt < 150 && /right|uturn/i.test(turnAhead.turn);
-        // 第20条第3項: staying in the lane a yellow lane line keeps it in (第26条の2第3項) is no 通行帯違反.
-        const isRightLane = lane === s.lanes - 1 && !isPreparingRight && !isLaneChangeBanned(s);
-        rightLaneSince = heldSince(isRightLane, rightLaneSince, now);
-        if (hasHeldOver(rightLaneSince, now, 20000)) book(VIOLATIONS.laneUse, now, 60000);
-      } else rightLaneSince = null;
-
-      // 進路変更禁止: crossing a yellow lane line (lanes counted from the left kerb).
-      const seg = onRoad?.seg;
-      if (onRoad && seg && isLaneChangeBanned(seg) && speed > 5 && Math.abs(align) > 0.8 && !isTurning) {
-        // The same lanes and the same "where" as the route's lane plan (src/world/laneChange.ts).
-        const lane = laneOfOffset(seg, onRoad.lateral * Math.sign(align));
-        // From lane to lane only: coming in over the edge or the centre line (a turn's curve, a
-        // street that widens) crosses no yellow lane line.
-        const isLaneChange =
-          laneTrack !== null &&
-          laneTrack.seg === seg &&
-          laneTrack.lane !== lane &&
-          laneTrack.lane >= 0 &&
-          laneTrack.lane < seg.lanes &&
-          lane >= 0 &&
-          lane < seg.lanes;
-        if (isLaneChange) book(VIOLATIONS.laneChange, now, 15000);
-        laneTrack = { seg, lane };
-      } else laneTrack = null;
-
-      // Signals and 一時停止: judged when the car crosses a stop line heading into the junction. A
-      // signal showing an arrow over red holds the crossing until the car leaves by an arm
-      // (game/signalViolations.ts): only then is it known whether the arrow allowed that movement.
-      if (Math.abs(speed) < 3) lastStop = { pos: carPos.clone(), at: now };
-      // Up on a deck the stop lines under the viaduct are another level's (control.crossed is in
-      // plan): crossing over one is no 信号無視 (P6 review W5: booked on C1 over the 汐留 streets).
-      const isContinuous = lawPrevPos !== null && lawPrevPos.distanceTo(carPos) < LAW_JUMP_M && !carOnDeck;
-      // The 一時停止 a 止まれ sign and 赤色の灯火の点滅 both ask: stood still near the line just before.
-      const hasStoppedAt = (ap: Approach) => {
-        const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5);
-        return lastStop !== null && now - lastStop.at < 15000 && lastStop.pos.distanceTo(mid) < 12;
-      };
-      if (lawPrevPos && isContinuous) {
-        const crossed = control.crossed(lawPrevPos, carPos);
-        signalCheck.step(crossed, lawPrevPos, carPos, carForward, now, hasStoppedAt);
-        for (const ap of crossed) {
-          const hasStopped = hasStoppedAt(ap);
-          if (ap.kind === "stop" && !hasStopped) book(VIOLATIONS.stopSign, now, 10000);
-          if (ap.kind === "stop" && hasStopped) praise("fullStop");
-        }
-      } else signalCheck.reset(now); // jumped (warp, respawn)
       // Waiting while someone walks across in front: they may thank the driver (once each).
       if (Math.abs(speed) < 2) {
         const crossing = pedestrians.crossingAhead(carPos, carForward, 14).filter((q) => !letAcross.has(q));
@@ -4269,7 +4254,7 @@ async function main(): Promise<void> {
       currentLimitKind = null;
       currentOneway = false;
       lawPrevPos = null;
-      signalCheck.reset(now);
+      bookRuleEvents(rules.stop(now), now);
     }
 
     // 放置駐車 and the 駐車監視員 patrol. 警視庁: regardless of how long it has stood, a car left on
@@ -4446,7 +4431,8 @@ async function main(): Promise<void> {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
     }
-    buildings.setFacadeClock(env.now(), env.wetness);
+    // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
+    buildings.setFacadeClock(env.shownNow(), env.wetness);
     const isDark = env.nightFactor > 0.25 || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
@@ -4460,6 +4446,7 @@ async function main(): Promise<void> {
     const isHorn = isInCar && input.horn();
     audio.horn(isHorn);
     hornFor = isHorn ? hornFor + dt : 0;
+    if (isHorn) lastHornAt = now;
     const isCockpitView = isInCar && chase.mode === "cockpit";
     // In the driver's seat the car's own gauges read the speed: no second speedometer over the view.
     $("#hud").classList.toggle("in-cockpit", isCockpitView);
@@ -4740,6 +4727,13 @@ async function main(): Promise<void> {
     notify("social", () => i18n.t("notify.praised", { app: SOCIAL_APP_NAME }));
     socialUnread++;
     log("social_praise", { kind });
+  };
+  /** What the street rules found at a law-check step (src/rules), booked or praised in their order. */
+  const bookRuleEvents = (events: readonly RuleEvent[], now: number) => {
+    for (const e of events) {
+      if (e.type === "praise") praise(e.what);
+      else book(e.violation, now, e.cooldownMs, e.detail);
+    }
   };
   // People already counted as let across (one chance of a thank-you each).
   const letAcross = new WeakSet<object>();

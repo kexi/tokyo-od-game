@@ -26,6 +26,12 @@ export type ViolationKind =
   | "hornMisuse" // 警音器使用制限違反
   | "seatBelt" // 座席ベルト装着義務違反
   | "keepLeft" // 通行区分違反（右側通行）
+  | "centreLine" // 通行区分違反（はみ出し禁止）
+  | "overtake" // 追越し違反（追越し禁止）
+  | "busLane" // 通行帯違反（路線バス等専用通行帯）
+  | "busPriority" // 路線バス等優先通行帯違反
+  | "hornRequired" // 警音器吹鳴義務違反（警笛鳴らせ）
+  | "noCrossing" // 指定横断等禁止違反（車両横断禁止）
   | "speed" // 速度超過
   | "xwCrossing" // 本線車道横断等禁止違反（転回・後退）
   | "xwWrongWay" // 通行区分違反（高速道路の逆走）
@@ -242,6 +248,58 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     article: "道路交通法 第17条",
     points: 2,
     fine: 9000,
+  },
+  // 点数と反則金（普通車）は警視庁の点数一覧・反則金一覧（どちらも 2026-04-01 更新、2026-12-09 に取得）。
+  // 違反名と条文の対応は src/rules の各ルールと knowledge/rule-engine.md「標識で足したルール」。
+  // 黄色の中央線（はみ出し禁止、JARTIC 17）を越えて、走っている車を追い越した。第17条第5項第4号の
+  // 「はみ出して通行することが禁止されている場合を除く」により第17条第4項（左側部分の通行）の違反。
+  centreLine: {
+    kind: "centreLine",
+    label: "通行区分違反（はみ出し禁止）",
+    article: "道路交通法 第17条第4項",
+    points: 2,
+    fine: 9000,
+  },
+  // 追越し禁止（JARTIC 53）の区間で、走っている車（軽車両を除く）を追い越した。
+  overtake: {
+    kind: "overtake",
+    label: "追越し違反",
+    article: "道路交通法 第30条",
+    points: 2,
+    fine: 9000,
+  },
+  // 路線バス等専用通行帯（JARTIC 1112）を、左折の準備でもなく通行した。施行令 別表第二 備考の
+  // 「通行帯違反」（第20条第1項・第2項と第20条の2第1項）の読み、1 点・普通車 6,000 円。
+  busLane: {
+    kind: "busLane",
+    label: "通行帯違反（路線バス等専用通行帯）",
+    article: "道路交通法 第20条の2第1項",
+    points: 1,
+    fine: 6000,
+  },
+  // 路線バス等優先通行帯（JARTIC 24）で、後ろから来た路線バス等に道を空けなかった。
+  busPriority: {
+    kind: "busPriority",
+    label: "路線バス等優先通行帯違反",
+    article: "道路交通法 第20条の2第2項",
+    points: 1,
+    fine: 6000,
+  },
+  // 警笛鳴らせ（JARTIC 77）の区間を、警音器を鳴らさずに通った。
+  hornRequired: {
+    kind: "hornRequired",
+    label: "警音器吹鳴義務違反",
+    article: "道路交通法 第54条第1項",
+    points: 1,
+    fine: 6000,
+  },
+  // 車両横断禁止（JARTIC 50）の区間で、道路の右側へ横切って道路外へ出た。
+  noCrossing: {
+    kind: "noCrossing",
+    label: "指定横断等禁止違反（横断禁止）",
+    article: "道路交通法 第25条の2第2項",
+    points: 1,
+    fine: 6000,
   },
   // 都市高速などの本線車道（ランプを除く）で U ターンした、またはバックした（第75条の5）。施行令 別表第二
   // 「本線車道横断等禁止違反」2 点、別表第六 普通車 9,000 円。

@@ -62,7 +62,7 @@ webgpu ブランチの 3 つのグラフは、three の WGSLNodeBuilder で WGSL
 
 # 点灯割合（仮定）
 
-用途はスタイルから決める: office_glass・office_concrete・office_tile = オフィス、apartment_balcony・apartment_small・brick = 住宅、mixed_use = 雑居ビル、metal_panel = 倉庫・工場。1 階は路面店（オフィス・雑居ビルと、apartment_balcony の 4 割＝下駄履き）。
+用途（窓の使い方）と 1 階が路面店かは、2026-12 から PLATEAU の建物の記録を読む地区ルール表で決める（[地区ルール表と 1 階の店舗帯](district-rules.md)）。記録の無い建物の窓の使い方は前のまま、スタイルから決める: office_glass・office_concrete・office_tile = オフィス、apartment_balcony・apartment_small・brick = 住宅、mixed_use = 雑居ビル、metal_panel = 倉庫・工場。1 階の路面店は、前はオフィス・雑居ビルと apartment_balcony の 4 割（下駄履き）の窓の点き方だけだった。いまは 1 階全体を店舗帯に置き換えるので、記録の無い建物ではそこに業務施設と同じ確率を掛ける。点灯割合の uniform はスタイルごとから使い方ごと（5 つ）にした。
 
 | 時刻  | オフィス | 住宅 | 雑居 | 路面店 | 倉庫 |
 | ----- | -------- | ---- | ---- | ------ | ---- |

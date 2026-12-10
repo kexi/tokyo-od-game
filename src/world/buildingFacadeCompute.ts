@@ -2,6 +2,7 @@ import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute, Matri
 import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
 import { newSpan, warn, type Span } from "../log";
+import type { BuildingRecords, RecordCounts, RecordSource } from "./buildingRecords";
 import {
   buildingFacadeSteps,
   type BuildingAttribute,
@@ -22,6 +23,24 @@ export type BuildingFacadeMetrics = {
   durationMs: number;
   maxSliceMs: number;
   yields: number;
+  /** Where the mesh's building records came from, and how many said what (buildingRecords.ts). */
+  source: RecordSource;
+  records: RecordCounts;
+  /** Reading them on this thread (ms), before the preparation was asked for. */
+  readMs: number;
+};
+/** A mesh's building records as BuildingFacadePlugin read them, and what the log says of them. */
+export type RecordRead = {
+  records: BuildingRecords | null;
+  source: RecordSource;
+  counts: RecordCounts;
+  readMs: number;
+};
+const NO_RECORDS: RecordRead = {
+  records: null,
+  source: "none",
+  counts: { buildings: 0, usage: 0, unknownUsage: 0, storeys: 0 },
+  readMs: 0,
 };
 export type BuildingFacadeReply =
   | { id: number; data: BuildingFacadeData; computeMs: number }
@@ -30,6 +49,7 @@ type Job = {
   request: BuildingFacadeRequest;
   span: Span;
   key: string;
+  read: RecordRead;
   started: number;
   prepareMs: number;
   sendMs: number;
@@ -64,7 +84,23 @@ function transferableInput(input: BuildingFacadeInput): BuildingFacadeInput {
     }
     return { ...value, array: array! };
   };
-  return { ...input, position: copy(input.position), ids: input.ids ? copy(input.ids) : null };
+  // Copied too (a few bytes a building): a worker that fails after the send leaves the fallback
+  // the originals, where transferring them would have left it detached arrays (the height rule).
+  const records = input.records && {
+    usage: input.records.usage.slice(),
+    zone: input.records.zone.slice(),
+    storeys: input.records.storeys.slice(),
+    seed: input.records.seed.slice(),
+  };
+  return { ...input, position: copy(input.position), ids: input.ids ? copy(input.ids) : null, records };
+}
+
+/** The records' arrays, to transfer with the request. */
+function recordBuffers(records: BuildingRecords | null): ArrayBuffer[] {
+  if (!records) return [];
+  return [records.usage, records.zone, records.storeys, records.seed]
+    .map((array) => array.buffer)
+    .filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer);
 }
 
 export class BuildingFacadeCompute {
@@ -88,17 +124,32 @@ export class BuildingFacadeCompute {
       new Worker(new URL("./buildingFacade.worker.ts", import.meta.url), { type: "module" }),
   ) {}
 
-  prepare(geometry: BufferGeometry, matrix: Matrix4, key: string): Promise<BuildingFacadeData> {
+  /**
+   * `read`: the mesh's building records (read on this thread while its tile still holds its
+   * tables), handed over to the worker; the rest of it only goes to the log line.
+   */
+  prepare(
+    geometry: BufferGeometry,
+    matrix: Matrix4,
+    key: string,
+    read: RecordRead = NO_RECORDS,
+  ): Promise<BuildingFacadeData> {
     if (this.disposed) return Promise.reject(new Error("Building façade preparation disposed"));
     const started = performance.now();
     const position = snapshot(geometry.getAttribute("position"));
     const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
-    const input = { position, ids: ids ? snapshot(ids) : null, matrix: matrix.elements.slice() };
+    const input = {
+      position,
+      ids: ids ? snapshot(ids) : null,
+      matrix: matrix.elements.slice(),
+      records: read.records,
+    };
     return new Promise((resolve, reject) => {
       const job: Job = {
         request: { id: ++this.serial, input },
         span: newSpan("building"),
         key,
+        read,
         started,
         prepareMs: performance.now() - started,
         sendMs: 0,
@@ -120,9 +171,11 @@ export class BuildingFacadeCompute {
         const transfer = transferableInput(input);
         const buffers = [
           ...new Set(
-            [transfer.position.array.buffer, transfer.ids?.array.buffer].filter(
-              (b): b is ArrayBuffer => b instanceof ArrayBuffer,
-            ),
+            [
+              transfer.position.array.buffer,
+              transfer.ids?.array.buffer,
+              ...recordBuffers(transfer.records),
+            ].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer),
           ),
         ];
         // Original vertex arrays remain owned by rendering/physics and the exact failure fallback.
@@ -181,10 +234,13 @@ export class BuildingFacadeCompute {
       computeMs,
       prepareMs: job.prepareMs,
       sendMs: job.sendMs,
-      mainMs: job.prepareMs + job.sendMs + (backend === "inline" ? computeMs : 0),
+      mainMs: job.read.readMs + job.prepareMs + job.sendMs + (backend === "inline" ? computeMs : 0),
       durationMs: performance.now() - job.started,
       maxSliceMs,
       yields,
+      source: job.read.source,
+      records: job.read.counts,
+      readMs: job.read.readMs,
     });
     job.resolve(data);
   }

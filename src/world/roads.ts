@@ -17,6 +17,7 @@ import {
   isLevelInconsistent,
   isOnGround,
   levelOf,
+  sourceOf,
   structureOf,
   usesGroundSurface,
   type RoadClass,
@@ -25,6 +26,8 @@ import {
   type RoadStructure,
 } from "./roadClass";
 import { buildLaneLinks, type LaneLink } from "./laneLinks";
+import { smoothCentreline, turnDeg } from "./centreline";
+import { SHAPE_LIMITS } from "./shapeRules/limits";
 import { inForce, type GameClock, type RuleTime } from "./ruleTime";
 import type { LogFields } from "../logEvents";
 
@@ -105,6 +108,18 @@ export type Segment = {
   /** Lanes per direction (the street's section: JARTIC, OSM or the width; laneChange.ts). */
   lanes: number;
   /**
+   * PLATEAU's carriageway fitted to this street (plateauRoads.ts): its width and 中央帯, the section's
+   * evidence (resolveSection), and how far the centreline was moved onto its middle (m, left +, the
+   * largest along the segment). Absent where PLATEAU has no LOD2 roads or does not cover the street.
+   * `source: "lod1"`: placed by LOD1's whole road (pavements included), no evidence of the carriageway.
+   */
+  plateau?: { width: number; median: number; shift: number; source?: "lod1" };
+  /**
+   * PLATEAU's route on this street (gml_name: 「国道1号」「都道407号」), where its road areas are loaded
+   * (plateauRoads.ts nameStreets). The navi reads it where no OSM route is matched.
+   */
+  plateauRoute?: string;
+  /**
    * A street's cross-section both ways and its 車道 width (resolveSection), from the width when the
    * graph is built and from JARTIC and OSM once the regulations apply. Absent on a line with its own
    * section (the expressway) and on segments written by hand (streetSection derives one).
@@ -113,8 +128,8 @@ export type Segment = {
   /**
    * JARTIC sections on this segment: 115 駐車禁止, 65 駐停車禁止, 51 転回禁止, 61 徐行, 81 普通自転車歩道通行可.
    * `side`: the one side it covers (+1 left of from → to, as sidewalks.ts Walk.side); absent, both.
-   * Only 81 gets one (regulations.ts pavementCyclingMatcher): the other codes' readers take the
-   * whole street.
+   * Only 81 (regulations.ts pavementCyclingMatcher) and the bus lanes 24・1112 (laneSectionMatcher)
+   * get one: the other codes' readers take the whole street.
    */
   rules: Array<{ code: number; time: RuleTime; side?: 1 | -1 }>;
   /** JARTIC 通行禁止 (車両通行止め, 歩行者用道路 …) on this segment, and whether one applies now. */
@@ -227,6 +242,20 @@ export class RoadGraph {
     };
   }
 
+  /**
+   * Give a segment new points (the centreline moved onto PLATEAU's carriageway, plateauRoads.ts):
+   * its lengths along, and the spatial index built again on the next query. Before the regulations
+   * are applied, so everything placed along the segment is placed on the new line.
+   */
+  reshape(seg: Segment, pts: Vector3[]): void {
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    seg.pts = pts;
+    seg.cum = cum;
+    seg.length = cum[cum.length - 1];
+    this.pieces = null;
+  }
+
   /** Structured clone drops Vector3 and RoadGraph methods; keep the computed spatial index. */
   static restore(data: RoadGraphSnapshot, frame: LocalFrame): RoadGraph {
     const graph = new RoadGraph([], frame);
@@ -252,13 +281,7 @@ export class RoadGraph {
         .map((l) => ({ level: levelOf(l), structure: structureOf(l), xid: l.xid ?? null }));
       report({ event: "road_level_mismatch", fields: { count: inconsistent.length, examples } });
     }
-    for (const line of splitAtJunctions(lines)) {
-      const pts: Vector3[] = [];
-      for (let i = 0; i < line.coords.length; i += 2) {
-        const v = frame.toLocal(line.coords[i + 1], line.coords[i], frame.origin.h);
-        v.y = 0;
-        pts.push(v);
-      }
+    for (const { line, pts } of smoothedPieces(splitAtJunctions(lines), frame)) {
       if (pts.length < 2) continue;
       const cum = [0];
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
@@ -554,6 +577,11 @@ export class RoadGraph {
     return best;
   }
 
+  /** The ground roads with a piece within about maxDist of p (and some farther): nearestCandidates. */
+  groundSegmentsNear(p: Vector3, maxDist: number): Segment[] {
+    return this.nearestCandidates(p, maxDist);
+  }
+
   /**
    * The ground segments with a piece in the cells within maxDist of p: a piece nearer than maxDist
    * has its nearest point in one of them. In id order, so of equal distances the first segment
@@ -766,6 +794,72 @@ function pointKey(line: RoadLine, i: number): string {
   const key = vertexKey(line.coords[i * 2], line.coords[i * 2 + 1]);
   const level = levelOf(line);
   return level === 0 ? key : `${key}@${level}`;
+}
+
+/**
+ * GSI's centrelines (no ids, no heights, on the ground) in the local frame, drawn smooth through
+ * their points (centreline.ts). Where exactly two such pieces meet end to end, both ends take the
+ * same tangent, so the street runs on without a kink where GSI cut it; at a junction, a dead end or
+ * a real corner the end keeps its own chord. Other lines (the expressway's chunks) are as given.
+ */
+function smoothedPieces(lines: RoadLine[], frame: LocalFrame): Array<{ line: RoadLine; pts: Vector3[] }> {
+  const pieces = lines.map((line) => {
+    const pts: Vector3[] = [];
+    for (let i = 0; i < line.coords.length; i += 2) {
+      const v = frame.toLocal(line.coords[i + 1], line.coords[i], frame.origin.h);
+      v.y = 0;
+      pts.push(v);
+    }
+    return { line, pts };
+  });
+  const isSmoothable = (line: RoadLine) =>
+    !line.heights && !line.nodeIds && sourceOf(line) === "gsi" && levelOf(line) === 0;
+  const ends = new Map<string, Array<{ k: number; atStart: boolean }>>();
+  pieces.forEach(({ line, pts }, k) => {
+    if (pts.length < 2) return;
+    for (const atStart of [true, false]) {
+      const key = pointKey(line, atStart ? 0 : pts.length - 1);
+      const list = ends.get(key) ?? [];
+      list.push({ k, atStart });
+      ends.set(key, list);
+    }
+  });
+  /** The other piece's direction through a node shared by exactly two smoothable ends, into it. */
+  const through = (key: string, k: number): Vector3 | null => {
+    const list = ends.get(key) ?? [];
+    const other = list.length === 2 ? list.find((e) => e.k !== k) : undefined;
+    if (!other || !isSmoothable(pieces[other.k].line)) return null;
+    const pts = pieces[other.k].pts;
+    // Into the node along the other piece: its arriving direction, or its leaving one reversed.
+    return other.atStart ? leaving(pts).negate() : arriving(pts);
+  };
+  return pieces.map(({ line, pts }, k) => {
+    if (pts.length < 2 || !isSmoothable(line)) return { line, pts };
+    const startKey = pointKey(line, 0);
+    const endKey = pointKey(line, pts.length - 1);
+    const out = leaving(pts);
+    const into = arriving(pts);
+    const beforeStart = through(startKey, k); // into the start node along the other piece
+    const afterEnd = through(endKey, k)?.negate() ?? null; // out of the end node along the other
+    return {
+      line,
+      pts: smoothCentreline(pts, blend(out, beforeStart), blend(into, afterEnd)),
+    };
+  });
+}
+
+/** Direction along a piece at its start (leaving it) and at its end (arriving there). */
+const leaving = (pts: Vector3[]) => unit(pts[0], pts[1]);
+const arriving = (pts: Vector3[]) => unit(pts[pts.length - 2], pts[pts.length - 1]);
+
+/** Unit direction a → b in the ground plane. */
+function unit(a: Vector3, b: Vector3): Vector3 {
+  return new Vector3().subVectors(b, a).setY(0).normalize();
+}
+
+/** Tangent through a node: the bisector of the two directions, unless the node is a real corner. */
+function blend(a: Vector3, b: Vector3 | null): Vector3 | null {
+  return b && turnDeg(a, b) <= SHAPE_LIMITS.hardCornerDeg ? new Vector3().addVectors(a, b).normalize() : null;
 }
 
 /**

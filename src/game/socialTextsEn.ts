@@ -375,6 +375,85 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   合流と出口は余裕をもって: "Give yourself room at merges and exits.",
   高速道路は特に気をつけよう: "Take extra care on the expressway.",
   高速の逆走は正面衝突のもと: "Wrong-way driving on the expressway means head-on crashes.",
+  // ---------- openers: centreLine ----------
+  "黄色のセンターラインをはみ出して追い越していった車。{place}":
+    "A car crossed the yellow center line to overtake. {place}",
+  "{place}、はみ出し禁止なのに対向車線に出て追い越し":
+    "{place}: pulled into the oncoming lane to overtake where crossing the line is banned.",
+  "黄色い線は越えちゃダメなやつ。{place}で{color}{car}が追い越していった":
+    "You can't cross a yellow line. A {color} {car} overtook across it at {place}.",
+  "{time}、{place}。前の車を無理に追い越して対向車がパッシングしてた":
+    "{time}, {place}. Someone forced past the car ahead and the oncoming car flashed its lights.",
+  "{place}、見通しの悪いところで黄色い線を越えて追い越し。怖すぎ":
+    "{place}: overtook across the yellow line where you can't see what's coming. Way too scary.",
+  "前の車をはみ出して抜いていった{color}{car}。{place}は黄色線なのに":
+    "A {color} {car} swung out to pass the car ahead. It's a yellow line at {place}.",
+
+  // ---------- openers: overtake ----------
+  "追越し禁止の道で前の車を抜いていった車。{place}":
+    "A car overtook the one ahead on a no-overtaking road. {place}",
+  "{place}、追越し禁止の標識の先でいきなり追い越し": "{place}: overtook right past the no-overtaking sign.",
+  "標識に「追越し禁止」って書いてあるのにな。{place}の{color}{car}":
+    "The sign literally says no overtaking. The {color} {car} at {place}.",
+  "{place}で前の車を抜かしていった車。ここ追越し禁止なんだけど":
+    "A car passed the one ahead at {place}. Overtaking is banned here, though.",
+  "{time}、{place}。追越し禁止なのに前の車をぐいっと抜いていった":
+    "{time}, {place}. Shoved past the car ahead even though overtaking is banned.",
+  "{place}のカーブ手前で追い越し。ここ禁止区間なのに":
+    "Overtook right before the curve at {place}. This is a no-overtaking stretch.",
+
+  // ---------- openers: busLane ----------
+  "バス専用レーンを普通に走ってる車。{place}": "A car just driving along in the bus-only lane. {place}",
+  "{place}、朝のバス専用の時間なのに乗用車が走ってた":
+    "{place}: a car in the bus lane during the morning bus-only hours.",
+  "路面に「バス専用」って書いてあるのに…{place}": "It says BUS ONLY right there on the road… {place}",
+  "{place}のバスレーン、{color}{car}が居座っててバスが困ってた":
+    "At {place}, a {color} {car} sat in the bus lane and the bus was stuck behind it.",
+  "{time}、{place}。バスレーンをすいすい走っていく車がいた":
+    "{time}, {place}. A car breezing along in the bus lane.",
+  "バス専用の時間帯って知らないのかな。{place}": "Do they not know about the bus-only hours? {place}",
+
+  // ---------- openers: busPriority ----------
+  "後ろからバスが来てるのに優先レーンをどかない車。{place}":
+    "A car that wouldn't leave the bus priority lane with a bus right behind. {place}",
+  "{place}、バス優先レーンでバスの前を走り続ける車":
+    "{place}: a car kept driving in front of a bus in the bus priority lane.",
+  "バスが来たらよけるのが優先レーンのルール。{place}":
+    "When a bus comes, you move over. That's the rule for priority lanes. {place}",
+  "{place}の{color}{car}、バスにずっと詰められてたのに車線変えなかった":
+    "The {color} {car} at {place} had a bus on its tail the whole way and never changed lanes.",
+  "{time}、{place}。後ろのバスがずっと詰まってた":
+    "{time}, {place}. The bus behind was stuck the whole time.",
+  "優先レーンは走ってもいいけど、バスが来たらどかないと。{place}":
+    "You can drive in a priority lane, but you have to move over when a bus comes. {place}",
+
+  // ---------- openers: hornRequired ----------
+  "「警笛鳴らせ」の標識があるのに鳴らさずに入っていった車。{place}":
+    "A car went in without honking where the sign says to sound your horn. {place}",
+  "{place}の見通しの悪い所、クラクション鳴らさず突っ込んでいった":
+    "{place}: charged into the blind spot without a toot of the horn.",
+  "ここは鳴らさなきゃいけない場所なんですよ。{place}":
+    "This is one of the places where you have to sound your horn. {place}",
+  "{place}の警笛区間、{color}{car}は無音で通過":
+    "On the horn stretch at {place}, the {color} {car} went through in silence.",
+  "{time}、{place}。警笛鳴らせの標識の前を黙って通過":
+    "{time}, {place}. Went past the sound-your-horn sign without a peep.",
+  "{place}の見通しの悪いカーブ、鳴らしてくれないと向こうから来る人が気づけない":
+    "On the blind curve at {place}, nobody coming the other way knows you're there unless you honk.",
+
+  // ---------- openers: noCrossing ----------
+  "横断禁止の道で右に横切って入っていった車。{place}":
+    "A car cut across to the right where crossing is banned. {place}",
+  "{place}、対向車線を横切ってお店に入る車。ここ横断禁止です":
+    "{place}: a car crossed the oncoming lane into a shop. Crossing is banned here.",
+  "車両横断禁止の標識、見えてなかったのかな。{place}": "Did they not see the no-crossing sign? {place}",
+  "{place}で{color}{car}が道を横切って右の駐車場へ。対向車が急ブレーキ":
+    "At {place} a {color} {car} cut across the road into a parking lot on the right. The oncoming car slammed on its brakes.",
+  "{time}、{place}。横断禁止なのに右に横切って店に入っていった":
+    "{time}, {place}. Cut across to the right into a shop even though crossing is banned.",
+  "{place}、横切る車のせいで後ろが詰まってた。ここ横断禁止":
+    "{place}: traffic backed up because of a car cutting across. Crossing is banned here.",
+
   // ---------- openers: keepLeft ----------
   "対向車線にはみ出して走ってきた車、ぶつかるかと思った。{place}":
     "A car drifted into my lane coming the other way. Thought we were going to collide. {place}",
@@ -531,7 +610,38 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "写真はないけど、{place}の一時停止で止まらない車がいた。自転車の人がびっくりしてた":
     "No photo, but a car didn't stop at the stop sign at {place}. A cyclist got a real fright.",
 
+  // ---------- replies: the rules added for the signs (src/rules) ----------
+  "追い越すなら、追い越していい所まで待てばいいのに":
+    "If you want to overtake, just wait until you're somewhere you're allowed to.",
+  見通しの悪い道で追い越しは本当に危ない:
+    "Overtaking on a road where you can't see ahead is really dangerous.",
+  "黄色い線、ただの色だと思ってる人いるよね": "Some people seem to think a yellow line is just a color.",
+  "横切るなら、信号のある交差点まで行けばいいのに":
+    "If you need to get across, just go to the next junction with lights.",
+  "対向車線を横切る車、こっちからは本当に読めない":
+    "You really can't tell when a car is about to cut across the oncoming lane.",
+  お店に入りたい気持ちはわかるけど: "I get that they wanted to get into the shop, but still.",
+  "バスレーン、朝はバスのための車線なんだよね": "In the morning, the bus lane is for the buses.",
+  "路面のバス専用の文字、けっこう大きいのに": "The BUS ONLY lettering on the road is pretty big, too.",
+  バスが遅れるとみんな困るんだよな: "When the buses run late, everyone suffers.",
+  "優先レーンは走ってもいいけど、バスが来たら譲るのがルール":
+    "You can drive in a priority lane, but the rule is to give way when a bus comes.",
+  後ろのバスに気づいてなかったのかな: "Maybe they didn't notice the bus behind them.",
+  "警笛鳴らせの標識、初めて見たって人も多そう":
+    "I bet lots of people have never even seen a sound-your-horn sign.",
+  鳴らさなきゃいけない場所もあるんだよね: "There are places where you actually have to honk.",
+  "見通しの悪い角は、鳴らしてくれると助かる": "At a blind corner, a honk really helps.",
+
   // ---------- hashtags ----------
+  "#はみ出し禁止": "#NoCrossingTheLine",
+  "#追い越し": "#Overtaking",
+  "#追越し禁止": "#NoOvertaking",
+  "#バス専用レーン": "#BusOnlyLane",
+  "#バス優先レーン": "#BusPriorityLane",
+  "#路線バス": "#CityBus",
+  "#警笛鳴らせ": "#SoundYourHorn",
+  "#見通し悪い": "#BlindSpot",
+  "#横断禁止": "#NoCrossing",
   "#信号無視": "#RedLightRunning",
   "#危険運転": "#DangerousDriving",
   "#赤信号": "#RedLight",

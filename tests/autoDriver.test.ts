@@ -148,6 +148,48 @@ describe("self-driving by wheel and pedals", () => {
     expect(worstOffset).toBeLessThan(4.5);
   });
 
+  it("slows for a street's curve drawn smooth (no corner of drivePath's): no faster than √(2.5 m/s² · R)", () => {
+    // 200 m north, a 90° right-hand curve of 15 m radius digitised every 30°, then 150 m east: GSI
+    // draws such a curve as a few points, which the graph draws smooth (centreline.ts).
+    const arc = Array.from({ length: 4 }, (_, i) => {
+      const a = (i * 30 * Math.PI) / 180;
+      return [15 - 15 * Math.cos(a), 200 + 15 * Math.sin(a)];
+    });
+    const pts = [[0, 0], ...arc, [15 + 150, 215]];
+    const curvy: RoadLine = {
+      coords: pts.flatMap(([x, y]) => [139.76 + x * LON, 35.68 + y * LAT]),
+      width: 8,
+      oneway: 0,
+      kind: "local",
+    };
+    const graph = new RoadGraph([curvy], frame);
+    const driver = new AutoDriver();
+    const start = at(1.5, 5);
+    driver.place(start, Math.PI);
+    expect(driver.plan(worldOf(graph), at(140, 215))).toBe(true);
+    const pos = start.clone();
+    let yaw = Math.PI;
+    let v = 0;
+    let steer = 0;
+    let fastestInCurve = 0;
+    const dt = 1 / 30;
+    for (let t = 0; t < 90; t += dt) {
+      const out = driver.update(dt, worldOf(graph), { position: pos, yaw, speed: v });
+      if (out.done) break;
+      steer += (out.input.steer * steerLimit(v) - steer) * Math.min(1, dt * 8);
+      v = Math.max(0, v + (out.input.throttle * 4.16 - 0.12 * v - out.input.brake * 7) * dt);
+      yaw += ((v * Math.tan(steer)) / WHEELBASE) * dt;
+      pos.x += Math.sin(yaw) * v * dt;
+      pos.z += Math.cos(yaw) * v * dt;
+      // On the quarter circle itself: north of its start, west of its end, near its radius.
+      const centre = at(15, 200);
+      const isOnArc = pos.z <= centre.z && pos.x <= centre.x && Math.abs(pos.distanceTo(centre) - 15) < 4;
+      if (isOnArc) fastestInCurve = Math.max(fastestInCurve, v);
+    }
+    expect(fastestInCurve).toBeGreaterThan(0);
+    expect(fastestInCurve).toBeLessThan(Math.sqrt(2.5 * 15) * 1.15);
+  });
+
   it("drives at or under the statutory limit and holds the brake once stopped", () => {
     const graph = new RoadGraph(lShape(), frame);
     const driver = new AutoDriver();

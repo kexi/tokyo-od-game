@@ -961,6 +961,47 @@ describe("someone walking across its way", () => {
   });
 });
 
+describe("someone walking onto its line on a slant from beyond the road's edge (#184)", () => {
+  it("on a 4.3 m street at 17.7 km/h, someone 1.9 m left of its line (beyond the edge) walking toward it at 1.34 m/s 40° off the road's way, setting off as its front comes 9–26 m short of them, and standing once on its line, a saloon following it (高円寺南 seed 43: rider 173 on seg 2413 took person 907 on 5.9 m off and touched them, −0.29 m): it never touches them", () => {
+    const failed: string[] = [];
+    for (const startM of [9, 10, 12, 13, 14, 16, 20, 26]) {
+      const { world, graph, ai } = trafficOn(street(4.3));
+      try {
+        const seg = graph.segments[0];
+        const slant = (40 * Math.PI) / 180;
+        // Toward the rider (south, +z) and its line (east, +x).
+        const way = { x: Math.sin(slant), z: Math.cos(slant) };
+        const person = { position: at(-3.55, -240), heading: Math.atan2(way.x, way.z), speed: 0 };
+        const bikes = ownerOf(ai, graph, 2, () => [person]);
+        bikes.place(seg, 1, 300);
+        const rider = adoptedOf(ai, bikes.list()[0].object);
+        const pilot = (rider as unknown as { pilot: BicyclePilot }).pilot;
+        (pilot as unknown as { cruiseMps: number }).cruiseMps = 17.7 / 3.6;
+        // A saloon following it, so it cannot get out round them (the look behind) and must stand short.
+        adoptCar(ai, seg, 1, 300 - 12, 17.7);
+        const lineX = at(-riderLeft(seg), 0).x;
+        let isOff = false;
+        let least = Infinity;
+        for (let i = 0; i < 60 * 30; i++) {
+          const toThem = rider.object.position.z - rider.half - person.position.z;
+          if (toThem < startM) isOff = true;
+          const isOnLine = person.position.x >= lineX;
+          person.speed = isOff && !isOnLine ? 1.34 : 0;
+          person.position.x += way.x * person.speed * DT;
+          person.position.z += way.z * person.speed * DT;
+          bikes.update(DT, FOCUS, []);
+          ai.update(DT, FOCUS, FAR_PLAYER, NORTH, 0);
+          least = Math.min(least, bodyGap(rider, person.position));
+        }
+        if (least <= 0) failed.push(`set off ${startM} m: ${least.toFixed(2)} m`);
+      } finally {
+        world.free();
+      }
+    }
+    expect(failed).toEqual([]);
+  });
+});
+
 describe("a bend of two road pieces is no junction for the yield", () => {
   it("on a 9 m street in 30 m pieces (bends of two) with はみ出し禁止, a bus behind: the rider yields on a piece and stands, the bus goes by", () => {
     const lines: RoadLine[] = [];
@@ -1786,6 +1827,62 @@ describe("a car turning right yields to a rider coming straight on (第37条, th
           world.free();
         }
       }
+    expect(runs).toBe(24);
+  }, 120_000);
+});
+
+describe("a car coming from the rider's left at a junction without signals (第36条第1項第1号, #185)", () => {
+  it("a T of 4.3 m streets, the rider going straight on along a one-way street 12–24 m from it at 12.5 km/h, a saloon from its left 25–40 m out at 26 km/h turning left into its way (高円寺南 seed 43, seg 1640 and 1639 into 1637: they stood overlapped −0.59 m for 30 s): the rider waits for it, never touching, neither standing 5 s together, and both go on", () => {
+    let runs = 0;
+    for (const seed of [1, 2])
+      for (const riderFrom of [12, 16, 20, 24])
+        for (const carFrom of [25, 31, 40]) {
+          const lines = [road(0, -300, 0, 0, 4.3, 1), road(0, 0, 0, 300, 4.3, 1), road(-300, 0, 0, 0, 4.3)];
+          const { world, graph, ai } = trafficOn(lines);
+          try {
+            const [south, north, west] = graph.segments;
+            const bikes = ownerOf(ai, graph, seed);
+            bikes.place(south, 1, south.length - riderFrom);
+            const rider = adoptedOf(ai, bikes.list()[0].object);
+            const inner = (
+              bikes as unknown as {
+                riders: Array<{ pilot: { graph: RoadGraph | null; answers: Map<string, PilotStep> } }>;
+              }
+            ).riders[0];
+            inner.pilot.graph = graph;
+            inner.pilot.answers.set(`${south.id}/1`, { seg: north, dir: 1 });
+            const adopted = adoptCar(ai, west, 1, west.length - carFrom, 26);
+            const car = (ai as unknown as Inside).cars.find((c) => c.object === adopted.object)!;
+            const pilot: CarPilot = {
+              next: (_g, last) => (last.seg === west ? { seg: north, dir: 1 } : null),
+              cruise: () => 26 / 3.6,
+              haltAhead: () => Infinity,
+              shiftAt: () => 0,
+            };
+            (ai as unknown as { cars: Array<{ object: Object3D; pilot: CarPilot }> }).cars.find(
+              (c) => c.object === adopted.object,
+            )!.pilot = pilot;
+            const label = `seed ${seed}, rider ${riderFrom} m, car ${carFrom} m`;
+            let both = 0;
+            let longest = 0;
+            let least = Infinity;
+            for (let i = 0; i < 60 * 30; i++) {
+              bikes.update(DT, FOCUS, []);
+              ai.update(DT, FOCUS, FAR_PLAYER, NORTH, 0);
+              if (i < 3) continue;
+              least = Math.min(least, boxGap(boxOf(car, 0.92), boxOf(rider, RIDER_HALF_WIDTH)));
+              both = car.speed < 0.3 && rider.speed < 0.3 ? both + DT : 0;
+              longest = Math.max(longest, both);
+            }
+            expect(least, label).toBeGreaterThan(0);
+            expect(longest, label).toBeLessThan(5);
+            expect(car.seg, label).toBe(north);
+            expect(rider.seg, label).toBe(north);
+            runs++;
+          } finally {
+            world.free();
+          }
+        }
     expect(runs).toBe(24);
   }, 120_000);
 });
@@ -2727,8 +2824,12 @@ function leftOut(o: {
   player?: boolean;
   /** Lanes each way of the road it turns onto, given as its section (3.25 m lanes); absent: none given. */
   mainLanes?: number;
+  /** The road west of the junction drawn as a first piece this long, then the rest; absent: one piece. */
+  firstPiece?: number;
 }) {
-  const lines = [road(-300, 0, 0, 0, o.mainW), road(0, 0, 300, 0, o.mainW), road(0, 0, 0, -300, o.sideW)];
+  const first = o.firstPiece ?? 300;
+  const lines = [road(-first, 0, 0, 0, o.mainW), road(0, 0, 300, 0, o.mainW), road(0, 0, 0, -300, o.sideW)];
+  if (o.firstPiece !== undefined) lines.push(road(-300, 0, -first, 0, o.mainW));
   const lanes = o.mainLanes;
   if (lanes !== undefined) {
     const section = {
@@ -2794,6 +2895,9 @@ function leftOut(o: {
     let carLowest = Infinity;
     let stood = 0;
     let turned = false;
+    let through: number | null = null;
+    let path = 0;
+    const last = rider.object.position.clone();
     for (let f = 0; f < 60 * 40; f++) {
       bikes.update(DT, FOCUS, []);
       if (o.player) {
@@ -2803,6 +2907,10 @@ function leftOut(o: {
       if (!rider.alive) break;
       const p = rider.object.position;
       if (rider.speed < 0.3) stood += DT;
+      if (f > 3 && through === null) path += Math.hypot(p.x - last.x, p.z - last.z);
+      last.copy(p);
+      const isThrough = rider.seg !== side && (p.x - nodeAt.x) * west0.x + (p.z - nodeAt.z) * west0.z >= 15;
+      if (through === null && isThrough) through = f * DT;
       const onSide = graph.nearestOn(side, p);
       const beyondSide = (sideDir === 1 ? onSide.lateral : -onSide.lateral) - carriagewayWidth(side) / 2;
       const onWest = graph.nearestOn(west, p);
@@ -2821,7 +2929,7 @@ function leftOut(o: {
       const isNear = carAt !== null && Math.hypot(carAt.x - nodeAt.x, carAt.z - nodeAt.z) < 40;
       if (isNear && f > 60) carLowest = Math.min(carLowest, carKmh);
     }
-    return { least, swing, cut, carLowest, stood, turned };
+    return { least, swing, cut, carLowest, stood, turned, through, path };
   } finally {
     world.free();
   }
@@ -2850,6 +2958,20 @@ describe("a rider turning left out of a side street onto a wider road (the round
         expect(run.swing, label).toBeLessThan(0.6);
         expect(run.cut, label).toBeLessThan(0.5);
       }
+    }
+  });
+
+  it("onto a road whose first piece past the junction is short, so no kerbside arc is laid (#183: Ginza seg 122 onto 108, 9 m onto 25 m with a 2.3 m first piece, rode 99 m round the junction in 24 s; here 69 m in 18 s): it rides round the corner and 15 m on along the road within 14 s, its path there under 50 m", () => {
+    for (const [sideW, mainW, firstPiece] of [
+      [4.3, 4.3, 1.5],
+      [9, 25, 2.3],
+    ]) {
+      const run = leftOut({ sideW, mainW, kmh: 30, carFrom: null, firstPiece });
+      const label = `${sideW} m street onto a ${mainW} m road, first piece ${firstPiece} m`;
+      expect(run.turned, label).toBe(true);
+      expect(run.through, label).not.toBeNull();
+      expect(run.through!, label).toBeLessThan(14);
+      expect(run.path, label).toBeLessThan(50);
     }
   });
 

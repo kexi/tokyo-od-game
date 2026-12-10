@@ -2,13 +2,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import type { XwMeta, XwTile } from "../src/expressway/format";
+import { ST, STATION_STRIDE, type XwMeta, type XwTile } from "../src/expressway/format";
 import {
+  APPROACH_M,
+  APPROACH_REACH_M,
   deckLanding,
   deckPose,
+  entranceLanding,
   EXIT_LEAD_M,
   expresswaySpots,
   MERGE_TRAIL_M,
+  MIN_APPROACH_M,
   OPEN_END_REACH_M,
 } from "../src/game/expresswayWarp";
 import { hasOperatorWord, OPERATOR_WORDS } from "../src/game/roadNames";
@@ -16,7 +20,7 @@ import { LocalFrame } from "../src/geo/frame";
 import { expresswayRoadInput, joinExpressway } from "../src/world/expresswayRoads";
 import { laneOfOffset } from "../src/world/laneChange";
 import { classOf } from "../src/world/roadClass";
-import { RoadGraph } from "../src/world/roads";
+import { RoadGraph, type RoadLine, type Segment } from "../src/world/roads";
 
 // The published decks (public/data/expressway): the spots 移動 offers with ?expressway.
 const DIR = join(__dirname, "../public/data/expressway");
@@ -194,5 +198,277 @@ describe("deckLanding + deckPose: a spot's car is put on the deck, in its left l
     const p = frame.toLocal(spot.lat, spot.lon, 0);
     expect(deckLanding(graph, spot.xid, p, () => false)).toBeNull();
     expect(deckLanding(graph, "no-such:0", p, () => true)).toBeNull();
+  });
+});
+
+describe("expresswaySpots: an entrance's ramp foot, for the street before it", () => {
+  const spots = expresswaySpots(tiles);
+
+  it("gives each named entrance its tile record's ground end, and no exit or route one", () => {
+    for (const s of spots) {
+      if (s.role !== "entrance") {
+        expect(s.approach, s.name).toBeUndefined();
+        continue;
+      }
+      const record = tiles
+        .flatMap((t) => t.entrances ?? [])
+        .find((e) => e.name !== null && `${e.name}入口` === s.name);
+      expect(s.approach, s.name).toEqual({
+        run: record!.run,
+        lon: record!.lon,
+        lat: record!.lat,
+        heading: record!.heading,
+      });
+      // The run named is the one whose start is on the ground (not a seam's next run up the chain).
+      expect(runs.find((r) => r.id === s.approach!.run)!.start.kind, s.name).toBe("ground");
+    }
+  });
+});
+
+/** A synthetic street: no chunk and not a ramp's connector. */
+const isStreet = (seg: Segment) => seg.line.xid === undefined && seg.line.cls !== "ramp";
+/** The GSI street of a joined network (the connector and the decks come from OSM). */
+const isGsiStreet = (seg: Segment) => seg.line.source === undefined;
+/** The car's point and the way it faces. */
+const poseOf = (graph: RoadGraph, l: NonNullable<ReturnType<typeof entranceLanding>>) => {
+  const { pos, dir } = graph.sample(l.seg, l.s);
+  return { pos, dir: dir.multiplyScalar(l.sign) };
+};
+
+describe("entranceLanding: an entrance's car on the street before the ramp, facing it", () => {
+  // A synthetic town at 汐留: metres east and north of the origin as lon/lat.
+  const O = { lat: 35.66, lon: 139.76 };
+  const frame = new LocalFrame(O.lat, O.lon, 0);
+  const M_LAT = 111_000;
+  const M_LON = 111_000 * Math.cos((O.lat * Math.PI) / 180);
+  const ll = (e: number, n: number) => [O.lon + e / M_LON, O.lat + n / M_LAT];
+  const at = (e: number, n: number) => frame.toLocal(O.lat + n / M_LAT, O.lon + e / M_LON, 0);
+  const J = "xwg:R:start";
+  const G = "xw:R:start";
+  /** A two-way (or one-way) street from a to b, its ends' ids given where it meets the connector. */
+  const street = (
+    a: [number, number],
+    b: [number, number],
+    oneway: 0 | 1 | -1,
+    ids = ["", ""],
+  ): RoadLine => ({
+    coords: [...ll(...a), ...ll(...b)],
+    width: 8,
+    oneway,
+    kind: "local",
+    nodeIds: ids,
+  });
+  // The connector from the street at (0, 0) north to the ramp's ground end at (0, 20), as joinExpressway draws an on-ramp's.
+  const connector: RoadLine = {
+    coords: [...ll(0, 0), ...ll(0, 20)],
+    width: 6,
+    oneway: 1,
+    kind: "highway",
+    source: "osm",
+    cls: "ramp",
+    structure: "ground",
+    level: 0,
+    nodeIds: [J, G],
+  };
+  const deck: RoadLine = {
+    coords: [...ll(0, 20), ...ll(0, 120)],
+    width: 6,
+    oneway: 1,
+    kind: "highway",
+    source: "osm",
+    cls: "ramp",
+    structure: "viaduct",
+    level: 1,
+    nodeIds: [G, ""],
+    heights: [40, 45],
+    xid: "R:0",
+  };
+  const foot = at(0, 20);
+  const land = (lines: RoadLine[], isDeck: (seg: Segment) => boolean = () => true) =>
+    entranceLanding(new RoadGraph(lines, frame, () => {}), "R", foot, isStreet, isDeck);
+
+  it("puts the car before J on the street turning least onto the connector, facing J", () => {
+    // From the south (straight on into the connector), the west and the east (both 90°).
+    const lines = [
+      street([0, -100], [0, 0], 0, ["", J]),
+      street([-100, 0], [0, 0], 0, ["", J]),
+      street([0, 0], [100, 0], 0, [J, ""]),
+      connector,
+      deck,
+    ];
+    const graph = new RoadGraph(lines, frame, () => {});
+    const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
+    expect(l.kind).toBe("approach");
+    const { pos, dir } = poseOf(graph, l);
+    const toJ = at(0, 0).sub(pos);
+    // The connector is 20 m: the way to the foot is kept within APPROACH_REACH_M.
+    const before = APPROACH_REACH_M - 20;
+    expect(toJ.length()).toBeCloseTo(before, 0);
+    expect(dir.dot(toJ.normalize())).toBeGreaterThan(0.999);
+    // The street from the south: the car is south of J.
+    expect(Math.abs(pos.x - at(0, -before).x)).toBeLessThan(1);
+    expect(Math.abs(pos.z - at(0, -before).z)).toBeLessThan(1);
+  });
+
+  it("asks for the right lane where the way onto the connector is a right turn, the left otherwise", () => {
+    // Only a street from the west: arriving eastbound, the connector goes north (a left turn).
+    const fromWest = land([street([-100, 0], [0, 0], 0, ["", J]), connector, deck])!;
+    expect(fromWest.kind).toBe("approach");
+    expect(fromWest.lane).toBe("left");
+    // Only a street from the east: arriving westbound, north is a right turn.
+    const fromEast = land([street([100, 0], [0, 0], 0, ["", J]), connector, deck])!;
+    expect(fromEast.lane).toBe("right");
+    // From the south, straight on: the left lane.
+    expect(land([street([0, -100], [0, 0], 0, ["", J]), connector, deck])!.lane).toBe("left");
+  });
+
+  it("never takes a street the wrong way down its one-way, and counts a street drawn away from J the other way", () => {
+    // South street one-way away from J (traffic J → south); the west street drawn J → west, one-way
+    // against its points (traffic west → J): that is the way in.
+    const lines = [
+      street([0, 0], [0, -100], 1, [J, ""]),
+      street([0, 0], [-100, 0], -1, [J, ""]),
+      street([0, 0], [100, 0], 1, [J, ""]),
+      connector,
+      deck,
+    ];
+    const graph = new RoadGraph(lines, frame, () => {});
+    const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
+    expect(l.kind).toBe("approach");
+    expect(l.sign).toBe(-1);
+    const { pos, dir } = poseOf(graph, l);
+    expect(Math.abs(pos.x - at(-(APPROACH_REACH_M - 20), 0).x)).toBeLessThan(1);
+    expect(dir.dot(at(0, 0).sub(pos).normalize())).toBeGreaterThan(0.999);
+  });
+
+  it("puts it APPROACH_M before J at most (a short connector), MIN_APPROACH_M at least (a long one)", () => {
+    const near: RoadLine = { ...connector, coords: [...ll(0, 0), ...ll(0, 5)] };
+    const nearDeck: RoadLine = { ...deck, coords: [...ll(0, 5), ...ll(0, 120)] };
+    const southStreet = street([0, -100], [0, 0], 0, ["", J]);
+    const short = new RoadGraph([southStreet, near, nearDeck], frame, () => {});
+    const a = entranceLanding(short, "R", at(0, 5), isStreet, () => true)!;
+    expect(poseOf(short, a).pos.distanceTo(at(0, 0))).toBeCloseTo(APPROACH_M, 0);
+    const far: RoadLine = { ...connector, coords: [...ll(0, 0), ...ll(0, 60)] };
+    const farDeck: RoadLine = { ...deck, coords: [...ll(0, 60), ...ll(0, 160)] };
+    const long = new RoadGraph([southStreet, far, farDeck], frame, () => {});
+    const b = entranceLanding(long, "R", at(0, 60), isStreet, () => true)!;
+    expect(poseOf(long, b).pos.distanceTo(at(0, 0))).toBeCloseTo(MIN_APPROACH_M, 0);
+  });
+
+  it("goes back past a crossing to the street straight on behind a short piece, not round a corner", () => {
+    // J's piece is 10 m (a wide street cut at a crossing at (0, -10)); behind it the street goes on
+    // south, and a side street comes in from the west at the crossing.
+    const lines = [
+      street([0, -10], [0, 0], 0, ["x", J]),
+      street([0, -100], [0, -10], 0, ["", "x"]),
+      street([-100, -10], [0, -10], 0, ["", "x"]),
+      connector,
+      deck,
+    ];
+    const graph = new RoadGraph(lines, frame, () => {});
+    const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
+    expect(l.kind).toBe("approach");
+    const { pos, dir } = poseOf(graph, l);
+    const before = APPROACH_REACH_M - 20;
+    expect(Math.abs(pos.x - at(0, -before).x)).toBeLessThan(1);
+    expect(Math.abs(pos.z - at(0, -before).z)).toBeLessThan(1);
+    expect(dir.dot(at(0, 0).sub(pos).normalize())).toBeGreaterThan(0.999);
+  });
+
+  it("with only a corner behind a short piece, stays on that piece off its far end", () => {
+    const lines = [
+      street([0, -25], [0, 0], 0, ["x", J]),
+      street([-100, -25], [0, -25], 0, ["", "x"]),
+      connector,
+      deck,
+    ];
+    const graph = new RoadGraph(lines, frame, () => {});
+    const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
+    expect(l.kind).toBe("approach");
+    expect(l.seg.length).toBeCloseTo(25, 0);
+    expect(l.s).toBeCloseTo(2, 1);
+  });
+
+  it("with no street a car may come into J by, puts it on the connector's street end facing the ramp", () => {
+    const lines = [street([0, 0], [0, -100], 1, [J, ""]), connector, deck];
+    const graph = new RoadGraph(lines, frame, () => {});
+    const l = entranceLanding(graph, "R", foot, isStreet, () => true)!;
+    expect(l.kind).toBe("connector");
+    expect(l.seg.line.cls).toBe("ramp");
+    expect(l.seg.line.xid).toBeUndefined();
+    const { pos, dir } = poseOf(graph, l);
+    expect(pos.distanceTo(at(0, 0))).toBeLessThan(3);
+    expect(dir.dot(foot.clone().sub(pos).normalize())).toBeGreaterThan(0.999);
+  });
+
+  it("follows a connector of several pieces back to the street (joinExpressway's at-grade rule (a))", () => {
+    const bent: RoadLine[] = [
+      { ...connector, coords: [...ll(0, 0), ...ll(5, 10)], nodeIds: [J, "mid"] },
+      { ...connector, coords: [...ll(5, 10), ...ll(0, 20)], nodeIds: ["mid", G] },
+    ];
+    const l = land([street([0, -100], [0, 0], 0, ["", J]), ...bent, deck]);
+    expect(l?.kind).toBe("approach");
+  });
+
+  it("takes a street joined inside the foot itself (no connector, rule (c))", () => {
+    const footDeck: RoadLine[] = [
+      { ...deck, coords: [...ll(0, 20), ...ll(0, 30)], nodeIds: [G, "cross"], heights: [4, 4.5] },
+      { ...deck, coords: [...ll(0, 30), ...ll(0, 120)], nodeIds: ["cross", ""], heights: [4.5, 9] },
+    ];
+    const l = land([street([-100, 30], [0, 30], 0, ["", "cross"]), ...footDeck]);
+    expect(l?.kind).toBe("approach");
+    expect(l?.seg.line.xid).toBeUndefined();
+  });
+
+  it("without a connector, falls back to the ramp's deck by its foot, once it has a collider", () => {
+    // A street nearby but not joined (joinExpressway's ramp_unattached).
+    const lines = [street([30, -100], [30, 0], 0), deck];
+    const l = land(lines);
+    expect(l?.kind).toBe("ramp");
+    expect(l?.seg.line.xid).toBe("R:0");
+    expect(l?.s).toBeCloseTo(2, 1);
+    expect(land(lines, () => false)).toBeNull();
+  });
+
+  it("is null while the ramp's deck is not in the graph (the first graph after a warp has no decks)", () => {
+    expect(land([street([0, -100], [0, 0], 0)])).toBeNull();
+    // Another run's deck at the same place is not this entrance's.
+    expect(land([{ ...deck, xid: "Q:0" }, connector])).toBeNull();
+  });
+
+  it("on the published 汐留入口 joined to a street ahead of its foot: within 60 m of the foot, facing the ramp's way in", () => {
+    const spot = expresswaySpots(tiles).find((s) => s.name === "汐留入口")!;
+    const end = spot.approach!;
+    const local = new LocalFrame(end.lat, end.lon, 0);
+    const first = chunkById.get(`${end.run}:0`)!;
+    // Out of the deck at its ground end: from its second station back to its first.
+    const [lon0, lat0] = [first.st[ST.lon], first.st[ST.lat]];
+    const [lon1, lat1] = [first.st[STATION_STRIDE + ST.lon], first.st[STATION_STRIDE + ST.lat]];
+    const out = local
+      .toLocal(lat0, lon0, 0)
+      .sub(local.toLocal(lat1, lon1, 0))
+      .normalize();
+    const side = new Vector3(-out.z, 0, out.x);
+    const centre = local.toLocal(end.lat, end.lon, 0).add(out.clone().multiplyScalar(15));
+    const pt = (k: number) => {
+      const g = local.toGeodetic(centre.clone().add(side.clone().multiplyScalar(k)));
+      return [g.lon, g.lat];
+    };
+    const across: RoadLine = {
+      coords: [...pt(-150), ...pt(0), ...pt(150)],
+      width: 10,
+      oneway: 0,
+      kind: "local",
+    };
+    const lines = joinExpressway([across], expresswayRoadInput(chunks, runs, ellipsoidal), () => {});
+    const graph = new RoadGraph(lines, local, () => {});
+    const p = local.toLocal(end.lat, end.lon, 0);
+    const l = entranceLanding(graph, end.run, p, isGsiStreet, () => true)!;
+    expect(l.kind).toBe("approach");
+    const { pos, dir } = poseOf(graph, l);
+    expect(Math.hypot(pos.x - p.x, pos.z - p.z)).toBeLessThan(60);
+    // Facing along the street towards the connector's street end, not away from it.
+    const toFoot = p.clone().sub(pos).setY(0).normalize();
+    expect(dir.dot(toFoot)).toBeGreaterThan(0);
   });
 });

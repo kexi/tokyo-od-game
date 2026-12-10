@@ -323,6 +323,8 @@ const PARALLEL = Math.cos((25 * Math.PI) / 180);
 const AREA_EDGE = 8;
 /** JARTIC 81 普通自転車歩道通行可: read by pedestrians.ts (ridesOn), side and all. */
 const BIKE_ON_PAVEMENT = 81;
+/** 24 路線バス等優先通行帯 and 1112 路線バス等専用通行帯: lanes of one side (laneSectionMatcher). */
+const LANE_SECTIONS: ReadonlySet<number> = new Set([24, 1112]);
 /** Streets narrower than this have no pavement (sidewalks.ts NARROW: people walk the edge). */
 const PAVED_FROM_WIDTH = 5.5;
 
@@ -378,6 +380,19 @@ function sectionMatcher(frame: LocalFrame): SectionMatcher {
  * Why not a one-sided row that far: it is drawn over its own carriageway, not over the middle.
  */
 function pavementCyclingMatcher(frame: LocalFrame): SectionMatcher {
+  return sidedMatcher(frame, true);
+}
+
+/**
+ * A lane's rows (24 路線バス等優先通行帯, 1112 路線バス等専用通行帯), by side as 81's: a bus lane is the
+ * leftmost lane of the traffic one way, so the rules need to know which way it covers (src/rules
+ * busLane.ts). Why not the whole-road reach: a lane row is drawn over its own carriageway.
+ */
+function laneSectionMatcher(frame: LocalFrame): SectionMatcher {
+  return sidedMatcher(frame, false);
+}
+
+function sidedMatcher(frame: LocalFrame, reachesWholeRoad: boolean): SectionMatcher {
   const bothWays = new LineGrid<RuleTime>();
   const oneSided = new LineGrid<{ time: RuleTime; side: 1 | -1 }>();
   return {
@@ -397,7 +412,7 @@ function pavementCyclingMatcher(frame: LocalFrame): SectionMatcher {
       const along = oneSided.nearest(x, z, wide, isAlong);
       const against = oneSided.nearest(x, z, wide, isAgainst);
       const isUnmatched = near === null && along === null && against === null;
-      const takesWholeRoad = isUnmatched && isPavedGround;
+      const takesWholeRoad = reachesWholeRoad && isUnmatched && isPavedGround;
       const reach = Math.max(wide, WHOLE_ROAD_81_REACH.value);
       const whole = takesWholeRoad ? bothWays.nearest(x, z, reach, isParallel) : near;
       const time = whole?.owner ?? along?.owner.time ?? against?.owner.time;
@@ -468,7 +483,19 @@ export function applyRegulations(
   data: RegulationData,
   frame: LocalFrame,
   report: ReportDiagnostic = reportDiagnostic,
+  /**
+   * Streets moved onto PLATEAU's carriageway (plateauRoads.ts), with the GSI points they had: the
+   * rules are matched on those (one-way, limits, sections, closures, lanes stay what GSI's line
+   * matched: JARTIC traces its lines along GSI's, and matching on the moved line lost one-ways),
+   * and the stop lines, crosswalks and posts are placed on the moved streets.
+   */
+  matchOn: ReadonlyMap<Segment, Vector3[]> | null = null,
 ): AppliedRegulations {
+  const moved = new Map<Segment, Vector3[]>();
+  for (const [seg, pts] of matchOn ?? []) {
+    moved.set(seg, seg.pts);
+    graph.reshape(seg, pts);
+  }
   const oneways = new LineGrid<RuleTime>();
   for (const r of data.oneway) {
     const { time, next } = readTime(r, 0);
@@ -511,15 +538,21 @@ export function applyRegulations(
   const laneLines = new LineGrid<number>();
   for (const r of data.lanes) laneLines.add(r[0], toLocal(frame, r, 1));
   // Street index, shared by the OSM lane matcher (mutual nearest) and the point features below.
-  const segs = new LineGrid<Segment>();
+  let segs = new LineGrid<Segment>();
   for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
   const osmLanes = osmLaneMatcher(graph, data, frame, segs);
   // One matcher a code, in the order the data first lists the codes: seg.rules keeps that order.
   const sectionMatchers = new Map<number, SectionMatcher>();
   for (const r of data.sections) {
     const isBikeOnPavement = r[0] === BIKE_ON_PAVEMENT;
+    const isLaneRow = LANE_SECTIONS.has(r[0]);
     const matcher =
-      sectionMatchers.get(r[0]) ?? (isBikeOnPavement ? pavementCyclingMatcher(frame) : sectionMatcher(frame));
+      sectionMatchers.get(r[0]) ??
+      (isBikeOnPavement
+        ? pavementCyclingMatcher(frame)
+        : isLaneRow
+          ? laneSectionMatcher(frame)
+          : sectionMatcher(frame));
     matcher.add(r);
     sectionMatchers.set(r[0], matcher);
   }
@@ -640,6 +673,12 @@ export function applyRegulations(
     }
   }
   warnIfDistrictClosed(graph, report);
+  // Matched: the moved streets back, and the point features placed on them.
+  if (moved.size > 0) {
+    for (const [seg, pts] of moved) graph.reshape(seg, pts);
+    segs = new LineGrid<Segment>();
+    for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
+  }
 
   // Segment index for the point features.
   const resolveStopLine = (p: Vector3): StopLine | null => {
@@ -855,7 +894,10 @@ function resolveLaneUse(
  * of day.
  */
 function streetSectionOf(seg: Segment, evidence: LaneEvidence) {
-  return resolveSection(seg.line.width, seg.onewayRule?.dir ?? seg.line.oneway, evidence);
+  // LOD1 places a street but says nothing of its carriageway (its width takes the pavements in).
+  const isCarriagewayFit = seg.plateau !== undefined && seg.plateau.source !== "lod1";
+  const plateau = isCarriagewayFit ? { width: seg.plateau!.width, median: seg.plateau!.median } : null;
+  return resolveSection(seg.line.width, seg.onewayRule?.dir ?? seg.line.oneway, { ...evidence, plateau });
 }
 
 /** One more vote for `value` (a count of 0 is no vote). */

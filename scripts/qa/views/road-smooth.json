@@ -1,0 +1,77 @@
+{
+  "name": "road-smooth",
+  "description": "道路の形のルール（knowledge/road-shape-rules.md）の前後比較。地理院の中心線を点を通る曲線で描き、舗装の角を留め継ぎにした後で、カーブの舗装と区画線が折れ線に見えないこと、内側の縁が折り返さないこと、広い交差点の舗装に欠け・重なりが無いこと。上空から真下と斜めに見る。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261210,
+    "moment": "2026-11-10T11:00:00+09:00",
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "hibiya-curve",
+      "start": [35.675, 139.758],
+      "views": [
+        {
+          "id": "hibiya-curve-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.675, "lon": 139.758, "h": 0, "ref": "ground" } },
+          "altitudeM": 110,
+          "pitchDeg": 90,
+          "expect": { "geometry": "内堀通りのカーブの舗装と区画線がなめらか、折れ目が無い" }
+        },
+        {
+          "id": "hibiya-curve-oblique",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.675, "lon": 139.758, "h": 0, "ref": "ground" } },
+          "altitudeM": 60,
+          "pitchDeg": 45,
+          "expect": { "geometry": "斜めから: 縁と中央線のカーブ" }
+        }
+      ]
+    },
+    {
+      "id": "otemachi-curve",
+      "start": [35.687, 139.758],
+      "views": [
+        {
+          "id": "otemachi-curve-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.687, "lon": 139.758, "h": 0, "ref": "ground" } },
+          "altitudeM": 110,
+          "pitchDeg": 90,
+          "expect": { "geometry": "大手町のカーブの舗装と区画線がなめらか" }
+        }
+      ]
+    },
+    {
+      "id": "ginza-4chome",
+      "start": [35.6717, 139.765],
+      "views": [
+        {
+          "id": "ginza-junction-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6717, "lon": 139.765, "h": 0, "ref": "ground" } },
+          "altitudeM": 120,
+          "pitchDeg": 90,
+          "expect": { "geometry": "銀座四丁目の広い交差点: 舗装の欠け・重なり・角の切り欠きが無い" }
+        }
+      ]
+    },
+    {
+      "id": "marunouchi-junction",
+      "start": [35.68043, 139.76424],
+      "views": [
+        {
+          "id": "marunouchi-junction-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6805, "lon": 139.7638, "h": 0, "ref": "ground" } },
+          "altitudeM": 120,
+          "pitchDeg": 90,
+          "expect": { "geometry": "丸の内の広い交差点: 舗装の欠け・重なりが無い" }
+        }
+      ]
+    }
+  ]
+}

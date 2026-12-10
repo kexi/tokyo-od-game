@@ -291,25 +291,21 @@ describe("lanes where changing them is prohibited (進路変更禁止, 第26条�
   });
 
   it("is booked by the violation check with the same definition the route plans with", () => {
-    // main.ts must not count lanes or decide "banned" on its own: a second copy of the arithmetic
-    // is how the arrows came to ask for what the check books.
-    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    const check = main.slice(main.indexOf("// 進路変更禁止: crossing a yellow lane line"));
-    const body = check.slice(0, check.indexOf("laneTrack = { seg, lane }"));
+    // The rule (src/rules/street/laneChange.ts) must not count lanes or decide "banned" on its own: a
+    // second copy of the arithmetic is how the arrows came to ask for what the check books.
+    const body = readFileSync(new URL("../src/rules/street/laneChange.ts", import.meta.url), "utf8");
     expect(body).toContain("isLaneChangeBanned(seg)");
     expect(body).toContain("laneOfOffset(seg,");
     expect(body).not.toContain("noLaneChange");
     // A lane change is from one lane to another: coming in over the edge or the centre line (the
     // curve of a turn) crosses no yellow lane line.
-    expect(body).toContain("laneTrack.lane >= 0");
+    expect(body).toContain("t.lane >= 0");
   });
 
   it("does not book 通行帯違反 for keeping the right lane behind a yellow line (第20条第3項)", () => {
     // The route may hold the rightmost lane through a long stretch before a right turn; 第20条第3項
     // lets a car stay in the lane 第26条の2第3項 keeps it in.
-    const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    const check = main.slice(main.indexOf("// 通行帯違反 (第20条第1項)"));
-    const body = check.slice(0, check.indexOf("book(VIOLATIONS.laneUse"));
+    const body = readFileSync(new URL("../src/rules/street/laneUse.ts", import.meta.url), "utf8");
     expect(body).toContain("!isLaneChangeBanned(s)");
   });
 });

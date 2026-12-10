@@ -1,0 +1,69 @@
+{
+  "name": "road-plateau",
+  "description": "PLATEAU 道路 LOD2 の車道部・車道交差部を舗装として描いた前後比較（knowledge/road-shape-rules.md）。交差点の舗装が PLATEAU の実形になること、地理院の帯との重なりでちらつき（z ファイティング）が出ないこと、タイルの継ぎ目にすき間が無いこと、区画線が舗装の上に見えること、歩道が車線にかかる所（PR 2b で直す）。上空から真下と運転席から。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261210,
+    "moment": "2026-11-10T11:00:00+09:00",
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "ginza-4chome",
+      "start": [35.6717, 139.765],
+      "views": [
+        {
+          "id": "ginza-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6717, "lon": 139.765, "h": 0, "ref": "ground" } },
+          "altitudeM": 120,
+          "pitchDeg": 90,
+          "expect": { "geometry": "交差点の舗装が PLATEAU の形、角の隅切り" }
+        },
+        {
+          "id": "ginza-oblique",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6717, "lon": 139.765, "h": 0, "ref": "ground" } },
+          "altitudeM": 45,
+          "pitchDeg": 35,
+          "expect": { "geometry": "斜めから: ちらつき・すき間が無い、区画線が見える" }
+        }
+      ]
+    },
+    {
+      "id": "marunouchi",
+      "start": [35.68043, 139.76424],
+      "views": [
+        {
+          "id": "marunouchi-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6805, "lon": 139.7638, "h": 0, "ref": "ground" } },
+          "altitudeM": 120,
+          "pitchDeg": 90,
+          "expect": { "geometry": "丸の内の交差点の舗装" }
+        },
+        {
+          "id": "marunouchi-driver",
+          "camera": "driver",
+          "at": { "lat": 35.68043, "lon": 139.76424, "headingDeg": 284, "lookAheadM": 40 },
+          "expect": { "geometry": "運転席から: 舗装のちらつきが無い" }
+        }
+      ]
+    },
+    {
+      "id": "yurakucho",
+      "start": [35.6745, 139.7625],
+      "views": [
+        {
+          "id": "yurakucho-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6745, "lon": 139.7625, "h": 0, "ref": "ground" } },
+          "altitudeM": 100,
+          "pitchDeg": 90,
+          "expect": { "geometry": "有楽町の街路" }
+        }
+      ]
+    }
+  ]
+}
