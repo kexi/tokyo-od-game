@@ -13,6 +13,7 @@ import {
   checkShape,
   SHAPE_RULES,
   type ShapeRuleId,
+  streetProfile,
   type SidewalkPolygon,
 } from "../src/world/shapeRules/rules";
 import { placeFrame, roadsOf, tileData } from "./roadFixtures";
@@ -103,6 +104,9 @@ const roadArea = (
   kind,
   rings: square(e0, n0, e1, n1).rings,
 });
+
+/** A 0.3 m dip 10 m long, centred on x = 0. */
+const junctionDip = (x: number) => (Math.abs(x) < 5 ? -0.3 : 0);
 
 describe("each rule finds what it is for", () => {
   it("S1: a 20° kink at every point of a curve drawn as given (not GSI's), none once smoothed", () => {
@@ -218,6 +222,65 @@ describe("each rule finds what it is for", () => {
     expect(run((x) => (Math.abs(x) < 6 ? -0.5 : 0))).toBe(1);
     // No ground given: nothing to judge.
     expect(checkShape({ graph, frame, sidewalks: [] }).counts.S6).toBe(0);
+  });
+
+  it("S6: a sag of R 500 (allowed at 40 km/h, 道路構造令 22 条) is no wave; the same bend on R 100 is", () => {
+    // A 9 m street with no posted limit is judged at 40 km/h: vertical curves of R 450 or more.
+    const graph = gameStreetGraph(
+      [
+        lineOf([
+          [-100, 0],
+          [100, 0],
+        ]),
+      ],
+      noXw,
+      frame,
+      null,
+    ).graph;
+    const run = (heightAt: (x: number, z: number) => number) =>
+      checkShape({ graph, frame, sidewalks: [], heightAt }).counts.S6;
+    // Off a straight line over 28 m by about 13 cm, which the straight-line S6 (before 2026-12-10) counted.
+    expect(run((x) => (x * x) / (2 * 500))).toBe(0);
+    expect(run((x) => (Math.abs(x) < 20 ? (x * x) / (2 * 100) : (20 * Math.abs(x) - 200) / 100))).toBe(1);
+  });
+
+  it("S6: a dip at a junction is seen whole from both streets, as on one street", () => {
+    const whole = gameStreetGraph(
+      [
+        lineOf([
+          [-100, 0],
+          [100, 0],
+        ]),
+      ],
+      noXw,
+      frame,
+      null,
+    ).graph;
+    const split = gameStreetGraph(
+      [
+        lineOf([
+          [-100, 0],
+          [0, 0],
+        ]),
+        lineOf([
+          [0, 0],
+          [100, 0],
+        ]),
+        lineOf([
+          [0, 0],
+          [0, 100],
+        ]),
+      ],
+      noXw,
+      frame,
+      null,
+    ).graph;
+    const worstOf = (graph: typeof whole, ids: number[]) =>
+      Math.max(...ids.map((id) => streetProfile(graph, graph.segments[id], junctionDip)?.worst ?? 0));
+    const along = (graph: typeof whole) =>
+      graph.segments.filter((seg) => Math.abs(seg.pts[0].z - seg.pts.at(-1)!.z) < 1).map((seg) => seg.id);
+    expect(along(split).length).toBe(2);
+    expect(worstOf(split, along(split))).toBeCloseTo(worstOf(whole, along(whole)), 2);
   });
 
   it("S4: a sidewalk with a hole over the lanes (a square round an island of road) does not count the hole", () => {
