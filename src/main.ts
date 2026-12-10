@@ -51,7 +51,9 @@ import { Voice } from "./ai/tts";
 import type { Surroundings } from "./ai/dialogue";
 import { GameAudio } from "./game/audio";
 import { clockStep, gameStep } from "./game/frameClock";
-import { hasHeldOver, heldSince } from "./game/lawTimers";
+import { RuleEngine, streetRules } from "./rules/engine";
+import type { RuleEvent, RuleVehicle } from "./rules/types";
+import type { HornRule } from "./rules/street/horn";
 import { stopAheadWithin, type StopAheadWorld } from "./game/stopAhead";
 import {
   type IndicatorMemory,
@@ -88,13 +90,12 @@ import { centralImpact, massContactsFor, restitution, type Impact } from "./phys
 import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
-import { CLOSURE_WORDS } from "./world/closures";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { StreetLights } from "./world/streetLights";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
-import { gameClock, inForce as isInForceTime, timeNote, tokyoDate, type GameClock } from "./world/ruleTime";
-import { classifyTurn, laneAllows, laneIndex, planRoute, type Turn } from "./game/navigation";
+import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
+import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
 import { RoboTaxi, type TaxiWorld } from "./game/robotaxi";
 import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game/autoDriver";
@@ -143,10 +144,9 @@ import {
   RegulationTiles,
   isInForce,
   type AppliedRegulations,
-  type LaneUse,
   type RegulationData,
 } from "./world/regulations";
-import { carriagewayWidth, isLaneChangeBanned, laneOfOffset } from "./world/laneChange";
+import { carriagewayWidth, laneOfOffset } from "./world/laneChange";
 import { lanesUnderPavement, sectionSummary } from "./world/roadMarkings";
 import { leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from "./world/roads";
 import { laneChangeSide, laneCountedIn } from "./world/laneLinks";
@@ -154,9 +154,8 @@ import { RoadNetworkBuilder } from "./world/roadNetworkBuilder";
 import type { RoadNetwork } from "./world/roadNetworkData";
 import { RoadSurface } from "./world/roadSurface";
 import { RoadTiles } from "./world/roadTiles";
-import { TrafficControl, type Approach, type LightState } from "./world/trafficControl";
+import { TrafficControl, type LightState } from "./world/trafficControl";
 import { letsDriverGo } from "./signals/plan";
-import { SignalViolationCheck } from "./game/signalViolations";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
 import { TrafficSigns, loadSignModels, pumpSignFaces } from "./world/signs";
 import { pumpBoardFaces } from "./world/boardFacePool";
@@ -371,25 +370,6 @@ const categoryLabel = (id: string, fallback: string): string => {
   const key = CATEGORY_KEY[id];
   return key ? i18n.t(key) : fallback;
 };
-/** The turn as the records write it (the words TURN_WORDS had), translated back on screen. */
-const TURN_RECORD: Record<Turn, i18n.MessageKey> = {
-  straight: "violationWord.straight",
-  slightLeft: "violationWord.turnSlightLeft",
-  left: "violationWord.turnLeft",
-  slightRight: "violationWord.turnSlightRight",
-  right: "violationWord.turnRight",
-  uturn: "violationWord.turnUturn",
-};
-/** A lane's painted arrows as the records write them. */
-const LANE_RECORD: Partial<Record<string, i18n.MessageKey>> = {
-  left: "violationWord.left",
-  slight_left: "violationWord.slightLeft",
-  through: "violationWord.straight",
-  slight_right: "violationWord.slightRight",
-  right: "violationWord.right",
-  reverse: "violationWord.reverse",
-};
-
 /** "3 日" / "3 days" / "1 day": a count of days with its unit, for the slots that take one. */
 const daysText = (n: number) => i18n.t(n === 1 ? "hud.dayOne" : "hud.days", { n: formatNumber(n) });
 /** "2 点" / "2 points" / "1 point". */
@@ -3056,18 +3036,13 @@ async function main(): Promise<void> {
   const expresswayWatch = new ExpresswayWatch();
   /** When the player's car last crashed (game ms): a stop just after is 危険防止. */
   let lastCrashAt = -Infinity;
-  let overSince: number | null = null;
-  let rightSince: number | null = null;
-  let wrongWaySince: number | null = null;
-  let slowSince: number | null = null;
-  let closedSince: number | null = null;
-  let rightLaneSince: number | null = null;
-  let laneAtJunction: { use: LaneUse; lane: number; tIn: Vector3; node: Vector3 } | null = null;
   // 合図: when each indicator last blinked, the junction being turned at, the lane last held.
   const indicatorSeen: IndicatorMemory = { left: -Infinity, right: -Infinity };
   let turnAt: TurnWatch | null = null;
   let laneHeld: { seg: Segment; lane: number } | null = null;
   let hornFor = 0;
+  /** When the horn last sounded (game ms): 警笛鳴らせ asks for it (src/rules/street/horn.ts). */
+  let lastHornAt = -Infinity;
   let pendingScreenshot = false;
   /** The orbis flash: a red-white burst over the screen. */
   const flashScreen = () => {
@@ -3076,17 +3051,12 @@ async function main(): Promise<void> {
     document.body.append(el);
     setTimeout(() => el.remove(), 400);
   };
-  let lastHeading: { seg: Segment; sgn: number; at: number } | null = null;
-  let laneTrack: { seg: Segment; lane: number } | null = null;
-  let lastStreet: { seg: Segment; dir: 1 | -1 } | null = null;
   let lawPrevPos: Vector3 | null = null;
   // A move this far in a frame is a jump (a warp, a respawn, a re-placing, the origin moved), not
   // driving: the checks that span frames start again.
   const LAW_JUMP_M = 30;
-  // Where and when the car last stood still, for 一時停止 (stop before the line, then go).
-  let lastStop: { pos: Vector3; at: number } | null = null;
-  // 信号無視 with arrows: a crossing under an arrow waits for the arm the car leaves by.
-  const signalCheck = new SignalViolationCheck(control, (now, kind) => book(VIOLATIONS[kind], now, 10000));
+  // The street rules (src/rules/engine.ts): each keeps its own memory between law-check steps.
+  const rules = new RuleEngine(streetRules(control));
   let lastClockSync = 0;
   let currentLimit: number | null = null;
   let currentLimitKind: "sign" | "zone" | "statutory" | null = null;
@@ -3852,50 +3822,28 @@ async function main(): Promise<void> {
       currentLimit = onRoad ? speedLimit(onRoad.seg) : null;
       currentLimitKind = onRoad ? onRoad.seg.limitKind : null;
       currentOneway = onRoad !== null && onRoad.seg.oneway !== 0;
-      const isOver = currentLimit !== null && speed > currentLimit + 1;
-      overSince = heldSince(isOver, overSince, now);
-      if (hasHeldOver(overSince, now, 3000) && currentLimit !== null) {
-        // On the expressway (高速自動車国道等) 30–40 km/h over is still a 反則行為 (traffic.ts).
-        const isOnExpressway = onRoad !== null && isExpressway(onRoad.seg.line);
-        const v = speedViolation(speed - currentLimit, isOnExpressway);
-        // Recorded in Japanese (stored, read by Y and the AI); violationDetail() shows it translated.
-        const key =
-          currentLimitKind === "sign" ? "violationDetail.speedSign" : "violationDetail.speedStatutory";
-        const over = Math.round(speed - currentLimit);
-        const detail = inJapanese(key, { limit: currentLimit, kmh: Math.round(speed), over });
-        if (v) book(v, now, 20000, detail);
-      }
-      const isTwoWay = onRoad !== null && onRoad.seg.oneway === 0 && onRoad.seg.line.width >= 5.5;
       const align = onRoad ? carForward.dot(onRoad.dir) : 0;
-      // Positive lateral = left of the travel direction; well right of the centre line is 右側通行.
-      const isRightSide =
-        isTwoWay && speed > 10 && Math.abs(align) > 0.8 && onRoad.lateral * Math.sign(align) < -0.8;
-      rightSince = heldSince(isRightSide, rightSince, now);
-      if (hasHeldOver(rightSince, now, 2000)) book(VIOLATIONS.keepLeft, now, 15000);
-
-      // 一方通行 (JARTIC): driving against the permitted direction is 通行禁止違反. Not the OSM
-      // expressway: its 逆走 is 通行区分違反 (expresswayWatch below).
-      const isOsmXw = onRoad !== null && isExpressway(onRoad.seg.line) && sourceOf(onRoad.seg.line) === "osm";
-      const isWrongWay =
-        onRoad !== null &&
-        !isOsmXw &&
-        onRoad.seg.oneway !== 0 &&
-        speed > 5 &&
-        align * onRoad.seg.oneway < -0.7;
-      wrongWaySince = heldSince(isWrongWay, wrongWaySince, now);
-      if (hasHeldOver(wrongWaySince, now, 1500)) book(VIOLATIONS.noEntry, now, 20000);
 
       // 道路交通法 第4章の2 on the expressway (expresswayLaw.ts): 転回・後退, 逆走, 駐停車, 通行帯,
       // and at a merge or an exit 第75条の6・第75条の7.
       const others: OtherVehicle[] = [];
-      traffic.forEachCar((object, mps, kind) =>
+      const ruleVehicles: RuleVehicle[] = [];
+      traffic.forEachCar((object, mps, kind) => {
         others.push({
           position: object.position,
           heading: object.rotation.y,
           speed: mps,
           half: halfLengthOf(kind),
-        }),
-      );
+        });
+        const yaw = object.rotation.y;
+        ruleVehicles.push({
+          key: object,
+          position: object.position,
+          forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
+          speed: mps,
+          kind,
+        });
+      });
       // 法令の規定・警察官の命令 (第75条の8第1項): a signal or a stop line just ahead (a ramp's
       // ground end at a street), a patrol's roadside stop, the ticket being written.
       const travelDir: 1 | -1 = onRoad && carForward.dot(onRoad.dir) < 0 ? -1 : 1;
@@ -3940,32 +3888,10 @@ async function main(): Promise<void> {
           inJapanese("violationDetail.unlicensed", { days: suspendedDays }),
         );
 
-      // Game time for the rules below. Read before the 通行禁止 check, which also needs it: declared
-      // after it, that check hit the const in its temporal dead zone and threw on a closed road.
+      // Game time for the rules below (the street rules' 規制時間 among them). Read before anything
+      // uses it: declared after the 通行禁止 check once, that check hit the const in its temporal dead
+      // zone and threw on a closed road.
       const clock = gameClockNow();
-      // 通行禁止 (車両通行止め, 歩行者用道路) in force: entering the street at all is the offence.
-      const isOnClosed = onRoad?.seg.closed === true && speed > 5;
-      closedSince = heldSince(isOnClosed, closedSince, now);
-      if (hasHeldOver(closedSince, now, 1500) && onRoad) {
-        const active = onRoad.seg.closures.find((c) => isInForceTime(c.time, clock));
-        const what = active ? CLOSURE_WORDS[active.kind] : null;
-        const note = active ? timeNote(active.time) : null;
-        const detail =
-          what === null
-            ? inJapanese("violationDetail.closedRoadAny")
-            : note
-              ? inJapanese("violationDetail.closedRoadTimed", { what, note })
-              : inJapanese("violationDetail.closedRoad", { what });
-        book(VIOLATIONS.closedRoad, now, 20000, detail);
-      }
-
-      // JARTIC section rules in force now (時間帯指定を含む).
-      const inForce = (code: number) =>
-        onRoad !== null && onRoad.seg.rules.some((r) => r.code === code && isInForce(r, clock));
-      // 徐行: a speed at which the car can stop at once (about 10 km/h).
-      const isFastWhereSlow = inForce(61) && speed > 10;
-      slowSince = heldSince(isFastWhereSlow, slowSince, now);
-      if (hasHeldOver(slowSince, now, 1500)) book(VIOLATIONS.slow, now, 20000);
       // A jump (LAW_JUMP_M): the junctions the car was going through and the lane it held are
       // somewhere else. Why not keep them: 25 m from the old junction at once, the new heading was
       // judged a turn with no 合図 (signs' marunouchi-note, booked 0.2 s after each re-placing of
@@ -3973,57 +3899,7 @@ async function main(): Promise<void> {
       const hasJumped = lawPrevPos === null || lawPrevPos.distanceTo(carPos) >= LAW_JUMP_M;
       if (hasJumped) {
         turnAt = null;
-        laneAtJunction = null;
         laneHeld = null;
-        laneTrack = null;
-      }
-      // A U-turn is a flip of heading without leaving the street: going round the block and back
-      // along it the other way is not one, so the record resets on any other street.
-      if (lastHeading && onRoad && onRoad.seg !== lastHeading.seg) lastHeading = null;
-      if (onRoad && Math.abs(align) > 0.7 && speed > 4) {
-        // 転回禁止: the heading along the same street flips.
-        const sgn = Math.sign(align);
-        const isUturn =
-          lastHeading !== null &&
-          lastHeading.seg === onRoad.seg &&
-          lastHeading.sgn !== sgn &&
-          now - lastHeading.at < 20000;
-        if (isUturn && inForce(51)) book(VIOLATIONS.uturn, now, 20000);
-        lastHeading = { seg: onRoad.seg, sgn, at: now };
-        // 指定方向外進行禁止: judged when the car leaves the approach for the next street.
-        const dir: 1 | -1 = align > 0 ? 1 : -1;
-        const prev = lastStreet;
-        if (prev && prev.seg !== onRoad.seg) {
-          const node = prev.dir === 1 ? prev.seg.to : prev.seg.from;
-          const isNext = onRoad.seg.from === node || onRoad.seg.to === node;
-          const rule = isNext
-            ? roadApplied?.turnRules.find(
-                (r) =>
-                  r.node === node && r.approach === prev.seg && r.dir === prev.dir && isInForce(r, clock),
-              )
-            : undefined;
-          if (rule) {
-            const leaving = onRoad.seg.from === node ? 1 : -1;
-            const tIn = roadGraph
-              .sample(prev.seg, prev.dir === 1 ? prev.seg.length - 1 : 1)
-              .dir.multiplyScalar(prev.dir);
-            const tOut = roadGraph
-              .sample(onRoad.seg, leaving === 1 ? 1 : onRoad.seg.length - 1)
-              .dir.multiplyScalar(leaving);
-            const side = leftOf(tIn, 1).dot(tOut);
-            const turn = side > 0.57 ? 1 : side < -0.57 ? 4 : 2; // left / straight / right
-            if (!(rule.mask & turn)) book(VIOLATIONS.turnBan, now, 15000);
-          }
-        }
-        lastStreet = { seg: onRoad.seg, dir };
-        // 指定通行区分 (第35条第1項): the lane held over the last 40 m of a designated approach…
-        const use = roadApplied?.laneUse.find((u) => u.seg === onRoad.seg && u.dir === dir);
-        const toNode = dir === 1 ? onRoad.seg.length - onRoad.s : onRoad.s;
-        if (use && toNode < 40 && roadGraph) {
-          const lane = laneIndex(roadGraph, use.seg, use.dir, use.lanes.length, carPos);
-          const node = roadGraph.sample(use.seg, dir === 1 ? use.seg.length : 0).pos;
-          laneAtJunction = { use, lane, tIn: onRoad.dir.clone().multiplyScalar(dir), node };
-        }
       }
       // 合図 (第53条): a turn at a junction, judged 25 m past it, needs the indicator for that
       // side to have been on in the last seconds (it cancels itself as the wheel comes back).
@@ -4075,6 +3951,32 @@ async function main(): Promise<void> {
           signalRecord(indicatorSeen, now),
         );
       laneHeld = counted;
+      // 道路交通法 from the road and its signs (src/rules): 速度, 通行区分, 一方通行, 通行禁止, 徐行,
+      // 転回禁止, 指定方向外進行禁止, 指定通行区分, 通行帯, 進路変更禁止, 信号と一時停止.
+      bookRuleEvents(
+        rules.step({
+          now,
+          clock,
+          kmh: speed,
+          car: carPos,
+          forward: carForward,
+          prev: lawPrevPos,
+          jumped: hasJumped,
+          onDeck: carOnDeck,
+          graph: roadGraph,
+          applied: roadApplied,
+          road: onRoad,
+          align,
+          limit: currentLimit,
+          limitKind: currentLimitKind,
+          isTurning,
+          route: nav.route,
+          routeAt: nav.lastAt,
+          others: ruleVehicles,
+          hornAt: lastHornAt,
+        }),
+        now,
+      );
       // オービス (速度違反自動取締装置): crossing a device's line in the direction and lanes it
       // covers, 30 km/h or more over the limit (40 on an expressway: the 赤切符 range they are set
       // for), fires the camera and its strobe; the notice comes by post after the day ends.
@@ -4131,92 +4033,12 @@ async function main(): Promise<void> {
             const d = q.object.position.clone().sub(carPos);
             return d.length() < 20 && d.dot(fwd) > 0;
           }) || traffic.positions().some((q) => q.distanceTo(carPos) < 12);
-        if (!isDanger) book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
+        // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (src/rules/street/horn.ts) it is the law's.
+        const isRequired = rules.rule<HornRule>("horn")?.isRequired(now) ?? false;
+        if (!isDanger && !isRequired)
+          book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
       }
 
-      // …against the way the car leaves, judged 25 m past the junction (clear of its box).
-      if (laneAtJunction && onRoad && laneAtJunction.use.seg !== onRoad.seg) {
-        const j = laneAtJunction;
-        if (Math.hypot(carPos.x - j.node.x, carPos.z - j.node.z) > TURN_JUDGED_M) {
-          laneAtJunction = null;
-          const tOut = carForward.clone().setY(0).normalize();
-          const turn = classifyTurn(j.tIn, tOut);
-          if (!laneAllows(j.use.lanes[j.lane], turn)) {
-            log("lane_turn_disallowed", {
-              lanes: j.use.lanes.map((l) => l.join("+")),
-              lane: j.lane,
-              turn,
-              source: j.use.source,
-            });
-            // In Japanese, as recorded: 「直進・左折の車線（左から 1 番目）から右方向」.
-            const words = (d: string) => {
-              const key = LANE_RECORD[d];
-              return key ? inJapanese(key) : d;
-            };
-            const allowed = j.use.lanes[j.lane].map(words).join("・");
-            const detail = inJapanese("violationDetail.laneDirection", {
-              allowed,
-              n: j.lane + 1,
-              turn: inJapanese(TURN_RECORD[turn]),
-            });
-            book(VIOLATIONS.laneDirection, now, 15000, detail);
-          }
-        }
-      }
-      // 通行帯違反 (第20条第1項): the rightmost lane of a multi-lane road is for overtaking and
-      // getting ready to turn right, not for driving along.
-      if (onRoad && onRoad.seg.lanes >= 2 && onRoad.seg.oneway === 0 && speed > 10 && Math.abs(align) > 0.8) {
-        const s = onRoad.seg;
-        const lane = laneOfOffset(s, onRoad.lateral * Math.sign(align));
-        const turnAhead = nav.route?.maneuvers.find((m) => m.at > nav.lastAt);
-        const isPreparingRight =
-          turnAhead !== undefined && turnAhead.at - nav.lastAt < 150 && /right|uturn/i.test(turnAhead.turn);
-        // 第20条第3項: staying in the lane a yellow lane line keeps it in (第26条の2第3項) is no 通行帯違反.
-        const isRightLane = lane === s.lanes - 1 && !isPreparingRight && !isLaneChangeBanned(s);
-        rightLaneSince = heldSince(isRightLane, rightLaneSince, now);
-        if (hasHeldOver(rightLaneSince, now, 20000)) book(VIOLATIONS.laneUse, now, 60000);
-      } else rightLaneSince = null;
-
-      // 進路変更禁止: crossing a yellow lane line (lanes counted from the left kerb).
-      const seg = onRoad?.seg;
-      if (onRoad && seg && isLaneChangeBanned(seg) && speed > 5 && Math.abs(align) > 0.8 && !isTurning) {
-        // The same lanes and the same "where" as the route's lane plan (src/world/laneChange.ts).
-        const lane = laneOfOffset(seg, onRoad.lateral * Math.sign(align));
-        // From lane to lane only: coming in over the edge or the centre line (a turn's curve, a
-        // street that widens) crosses no yellow lane line.
-        const isLaneChange =
-          laneTrack !== null &&
-          laneTrack.seg === seg &&
-          laneTrack.lane !== lane &&
-          laneTrack.lane >= 0 &&
-          laneTrack.lane < seg.lanes &&
-          lane >= 0 &&
-          lane < seg.lanes;
-        if (isLaneChange) book(VIOLATIONS.laneChange, now, 15000);
-        laneTrack = { seg, lane };
-      } else laneTrack = null;
-
-      // Signals and 一時停止: judged when the car crosses a stop line heading into the junction. A
-      // signal showing an arrow over red holds the crossing until the car leaves by an arm
-      // (game/signalViolations.ts): only then is it known whether the arrow allowed that movement.
-      if (Math.abs(speed) < 3) lastStop = { pos: carPos.clone(), at: now };
-      // Up on a deck the stop lines under the viaduct are another level's (control.crossed is in
-      // plan): crossing over one is no 信号無視 (P6 review W5: booked on C1 over the 汐留 streets).
-      const isContinuous = lawPrevPos !== null && lawPrevPos.distanceTo(carPos) < LAW_JUMP_M && !carOnDeck;
-      // The 一時停止 a 止まれ sign and 赤色の灯火の点滅 both ask: stood still near the line just before.
-      const hasStoppedAt = (ap: Approach) => {
-        const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5);
-        return lastStop !== null && now - lastStop.at < 15000 && lastStop.pos.distanceTo(mid) < 12;
-      };
-      if (lawPrevPos && isContinuous) {
-        const crossed = control.crossed(lawPrevPos, carPos);
-        signalCheck.step(crossed, lawPrevPos, carPos, carForward, now, hasStoppedAt);
-        for (const ap of crossed) {
-          const hasStopped = hasStoppedAt(ap);
-          if (ap.kind === "stop" && !hasStopped) book(VIOLATIONS.stopSign, now, 10000);
-          if (ap.kind === "stop" && hasStopped) praise("fullStop");
-        }
-      } else signalCheck.reset(now); // jumped (warp, respawn)
       // Waiting while someone walks across in front: they may thank the driver (once each).
       if (Math.abs(speed) < 2) {
         const crossing = pedestrians.crossingAhead(carPos, carForward, 14).filter((q) => !letAcross.has(q));
@@ -4229,7 +4051,7 @@ async function main(): Promise<void> {
       currentLimitKind = null;
       currentOneway = false;
       lawPrevPos = null;
-      signalCheck.reset(now);
+      bookRuleEvents(rules.stop(now), now);
     }
 
     // 放置駐車 and the 駐車監視員 patrol. 警視庁: regardless of how long it has stood, a car left on
@@ -4419,6 +4241,7 @@ async function main(): Promise<void> {
     const isHorn = isInCar && input.horn();
     audio.horn(isHorn);
     hornFor = isHorn ? hornFor + dt : 0;
+    if (isHorn) lastHornAt = now;
     const isCockpitView = isInCar && chase.mode === "cockpit";
     // In the driver's seat the car's own gauges read the speed: no second speedometer over the view.
     $("#hud").classList.toggle("in-cockpit", isCockpitView);
@@ -4699,6 +4522,13 @@ async function main(): Promise<void> {
     notify("social", () => i18n.t("notify.praised", { app: SOCIAL_APP_NAME }));
     socialUnread++;
     log("social_praise", { kind });
+  };
+  /** What the street rules found at a law-check step (src/rules), booked or praised in their order. */
+  const bookRuleEvents = (events: readonly RuleEvent[], now: number) => {
+    for (const e of events) {
+      if (e.type === "praise") praise(e.what);
+      else book(e.violation, now, e.cooldownMs, e.detail);
+    }
   };
   // People already counted as let across (one chance of a thank-you each).
   const letAcross = new WeakSet<object>();

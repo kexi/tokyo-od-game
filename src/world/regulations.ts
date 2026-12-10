@@ -323,6 +323,8 @@ const PARALLEL = Math.cos((25 * Math.PI) / 180);
 const AREA_EDGE = 8;
 /** JARTIC 81 普通自転車歩道通行可: read by pedestrians.ts (ridesOn), side and all. */
 const BIKE_ON_PAVEMENT = 81;
+/** 24 路線バス等優先通行帯 and 1112 路線バス等専用通行帯: lanes of one side (laneSectionMatcher). */
+const LANE_SECTIONS: ReadonlySet<number> = new Set([24, 1112]);
 /** Streets narrower than this have no pavement (sidewalks.ts NARROW: people walk the edge). */
 const PAVED_FROM_WIDTH = 5.5;
 
@@ -378,6 +380,19 @@ function sectionMatcher(frame: LocalFrame): SectionMatcher {
  * Why not a one-sided row that far: it is drawn over its own carriageway, not over the middle.
  */
 function pavementCyclingMatcher(frame: LocalFrame): SectionMatcher {
+  return sidedMatcher(frame, true);
+}
+
+/**
+ * A lane's rows (24 路線バス等優先通行帯, 1112 路線バス等専用通行帯), by side as 81's: a bus lane is the
+ * leftmost lane of the traffic one way, so the rules need to know which way it covers (src/rules
+ * busLane.ts). Why not the whole-road reach: a lane row is drawn over its own carriageway.
+ */
+function laneSectionMatcher(frame: LocalFrame): SectionMatcher {
+  return sidedMatcher(frame, false);
+}
+
+function sidedMatcher(frame: LocalFrame, reachesWholeRoad: boolean): SectionMatcher {
   const bothWays = new LineGrid<RuleTime>();
   const oneSided = new LineGrid<{ time: RuleTime; side: 1 | -1 }>();
   return {
@@ -397,7 +412,7 @@ function pavementCyclingMatcher(frame: LocalFrame): SectionMatcher {
       const along = oneSided.nearest(x, z, wide, isAlong);
       const against = oneSided.nearest(x, z, wide, isAgainst);
       const isUnmatched = near === null && along === null && against === null;
-      const takesWholeRoad = isUnmatched && isPavedGround;
+      const takesWholeRoad = reachesWholeRoad && isUnmatched && isPavedGround;
       const reach = Math.max(wide, WHOLE_ROAD_81_REACH.value);
       const whole = takesWholeRoad ? bothWays.nearest(x, z, reach, isParallel) : near;
       const time = whole?.owner ?? along?.owner.time ?? against?.owner.time;
@@ -518,8 +533,14 @@ export function applyRegulations(
   const sectionMatchers = new Map<number, SectionMatcher>();
   for (const r of data.sections) {
     const isBikeOnPavement = r[0] === BIKE_ON_PAVEMENT;
+    const isLaneRow = LANE_SECTIONS.has(r[0]);
     const matcher =
-      sectionMatchers.get(r[0]) ?? (isBikeOnPavement ? pavementCyclingMatcher(frame) : sectionMatcher(frame));
+      sectionMatchers.get(r[0]) ??
+      (isBikeOnPavement
+        ? pavementCyclingMatcher(frame)
+        : isLaneRow
+          ? laneSectionMatcher(frame)
+          : sectionMatcher(frame));
     matcher.add(r);
     sectionMatchers.set(r[0], matcher);
   }
