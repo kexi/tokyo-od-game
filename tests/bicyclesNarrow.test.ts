@@ -961,6 +961,47 @@ describe("someone walking across its way", () => {
   });
 });
 
+describe("someone walking onto its line on a slant from beyond the road's edge (#184)", () => {
+  it("on a 4.3 m street at 17.7 km/h, someone 1.9 m left of its line (beyond the edge) walking toward it at 1.34 m/s 40° off the road's way, setting off as its front comes 9–26 m short of them, and standing once on its line, a saloon following it (高円寺南 seed 43: rider 173 on seg 2413 took person 907 on 5.9 m off and touched them, −0.29 m): it never touches them", () => {
+    const failed: string[] = [];
+    for (const startM of [9, 10, 12, 13, 14, 16, 20, 26]) {
+      const { world, graph, ai } = trafficOn(street(4.3));
+      try {
+        const seg = graph.segments[0];
+        const slant = (40 * Math.PI) / 180;
+        // Toward the rider (south, +z) and its line (east, +x).
+        const way = { x: Math.sin(slant), z: Math.cos(slant) };
+        const person = { position: at(-3.55, -240), heading: Math.atan2(way.x, way.z), speed: 0 };
+        const bikes = ownerOf(ai, graph, 2, () => [person]);
+        bikes.place(seg, 1, 300);
+        const rider = adoptedOf(ai, bikes.list()[0].object);
+        const pilot = (rider as unknown as { pilot: BicyclePilot }).pilot;
+        (pilot as unknown as { cruiseMps: number }).cruiseMps = 17.7 / 3.6;
+        // A saloon following it, so it cannot get out round them (the look behind) and must stand short.
+        adoptCar(ai, seg, 1, 300 - 12, 17.7);
+        const lineX = at(-riderLeft(seg), 0).x;
+        let isOff = false;
+        let least = Infinity;
+        for (let i = 0; i < 60 * 30; i++) {
+          const toThem = rider.object.position.z - rider.half - person.position.z;
+          if (toThem < startM) isOff = true;
+          const isOnLine = person.position.x >= lineX;
+          person.speed = isOff && !isOnLine ? 1.34 : 0;
+          person.position.x += way.x * person.speed * DT;
+          person.position.z += way.z * person.speed * DT;
+          bikes.update(DT, FOCUS, []);
+          ai.update(DT, FOCUS, FAR_PLAYER, NORTH, 0);
+          least = Math.min(least, bodyGap(rider, person.position));
+        }
+        if (least <= 0) failed.push(`set off ${startM} m: ${least.toFixed(2)} m`);
+      } finally {
+        world.free();
+      }
+    }
+    expect(failed).toEqual([]);
+  });
+});
+
 describe("a bend of two road pieces is no junction for the yield", () => {
   it("on a 9 m street in 30 m pieces (bends of two) with はみ出し禁止, a bus behind: the rider yields on a piece and stands, the bus goes by", () => {
     const lines: RoadLine[] = [];

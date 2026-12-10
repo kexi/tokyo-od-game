@@ -1129,8 +1129,11 @@ export class Bicycles {
       }
       for (const { step, before } of roads) {
         const on = graph.nearestOn(step.seg, p);
-        const isOnRoad = on.dist < step.seg.line.width / 2 + 1 && on.s > 0 && on.s < step.seg.length;
+        // Up to 2 m off the road's edge for someone heading onto its line (isOnLineThen below), 1 m
+        // for anyone else.
+        const isOnRoad = on.dist < step.seg.line.width / 2 + 2 && on.s > 0 && on.s < step.seg.length;
         if (!isOnRoad) continue;
+        const isByRoad = on.dist < step.seg.line.width / 2 + 1;
         const left = step.dir === 1 ? on.lateral : -on.lateral;
         const line = riderLeft(step.seg);
         const byRoute = before + travelS(step.seg, step.dir, on.s) - car.s;
@@ -1145,10 +1148,24 @@ export class Bicycles {
         const isWalkingAcross = w.speed > STANDING_MPS && Math.abs(along) < WALKING_ALONG;
         const isComingToLine =
           isWalkingAcross && (line - left) * toLeft > 0 && Math.abs(left) < step.seg.line.width / 2 + 0.5;
+        // Someone walking toward its line on a slant (more along the road than across, so not
+        // "across"): taken on where they will be on its line by the time its front reaches them at the
+        // pace the two close. Why (#184): at 高円寺南 someone walked a corner's leg onto a rider's line
+        // 40° off the road's way; they came within sideM of the line only 5.9 m ahead of it at 17.7 km/h,
+        // too near to stop, and it touched them (−0.29 m). Why not WALKING_ALONG wider (0.7 to 0.9):
+        // they still met (−0.30 m), and anyone walking along at that slant would be waited for.
+        const isTowardLine = w.speed > STANDING_MPS && (line - left) * toLeft > 0;
+        const closing = Math.max(0.5, car.speed + Math.max(0, -along) * w.speed);
+        const meetS = Math.max(0, ahead - car.half) / closing;
+        const leftThen = left + toLeft * w.speed * meetS;
+        const isOnLineThen =
+          isTowardLine && (Math.abs(leftThen - line) < sideM || (line - leftThen) * (line - left) < 0);
         const isNearLine =
-          Math.abs(left - line) < sideM ||
-          Math.abs(left - line - r.pilot.extraLeft) < sideM ||
-          isComingToLine;
+          (isByRoad &&
+            (Math.abs(left - line) < sideM ||
+              Math.abs(left - line - r.pilot.extraLeft) < sideM ||
+              isComingToLine)) ||
+          isOnLineThen;
         const isInBox =
           ahead - car.half <= this.engageAhead(car.speed, Math.max(0, -along) * w.speed, isKept) &&
           ahead > -(car.half + walkerHalfM + 0.5);
