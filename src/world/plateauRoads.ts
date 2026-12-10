@@ -3,7 +3,8 @@ import type { LocalFrame } from "../geo/frame";
 import { resolveSection } from "./laneChange";
 import type { RoadAreaKind, RoadAreaPolygon } from "./pavements";
 import { PolygonIndex } from "./polygonIndex";
-import { usesGroundSurface } from "./roadClass";
+import { isExpressway, usesGroundSurface } from "./roadClass";
+import { isExpresswayName } from "../game/roadNames";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 
 /** Samples along a segment (m apart), and none this close to either end (the junction's box). */
@@ -33,23 +34,46 @@ const ALONG_FADE = 15;
 /** Where the move bends a piece, a point at least every this many metres along it. */
 const SHIFT_SPACING = 4;
 
-const ROADWAY: ReadonlySet<RoadAreaKind> = new Set(["carriageway", "island"]);
-const CARRIAGEWAY: ReadonlySet<RoadAreaKind> = new Set(["carriageway"]);
-const ISLAND: ReadonlySet<RoadAreaKind> = new Set(["island"]);
-const JUNCTION: ReadonlySet<RoadAreaKind> = new Set(["junction"]);
+/** Which road areas a fit walks: where it starts, what it crosses, what is a 島, what is a junction box. */
+type FitKinds = {
+  carriageway: ReadonlySet<RoadAreaKind>;
+  roadway: ReadonlySet<RoadAreaKind>;
+  island: ReadonlySet<RoadAreaKind>;
+  junction: ReadonlySet<RoadAreaKind>;
+};
+/** LOD2: the 車道部, through its 島, away from the 車道交差部. */
+const LOD2_KINDS: FitKinds = {
+  carriageway: new Set(["carriageway"]),
+  roadway: new Set(["carriageway", "island"]),
+  island: new Set(["island"]),
+  junction: new Set(["junction"]),
+};
+/** LOD1: the whole road (pavements included), away from its 交差部. */
+const LOD1_KINDS: FitKinds = {
+  carriageway: new Set(["road"]),
+  roadway: new Set(["road"]),
+  island: new Set(),
+  junction: new Set(["roadJunction"]),
+};
+/** Areas that carry a route and a section (gml_name, sectionType), LOD2's first. */
+const NAMED_LOD2: ReadonlySet<RoadAreaKind> = new Set(["carriageway", "junction"]);
+const NAMED_LOD1: ReadonlySet<RoadAreaKind> = new Set(["road", "roadJunction"]);
 const ANY_ROAD: ReadonlySet<RoadAreaKind> = new Set(["carriageway", "junction", "island"]);
 
 /** PLATEAU's road areas in the frame, asked which kind a ground point is on. */
 export function roadAreaIndex(
   areas: readonly RoadAreaPolygon[],
   frame: LocalFrame,
-): PolygonIndex<RoadAreaKind> {
-  return new PolygonIndex(areas, frame);
+): PolygonIndex<RoadAreaKind, RoadAreaPolygon> {
+  return new PolygonIndex<RoadAreaKind, RoadAreaPolygon>(areas, frame);
 }
 
 /** Whether (x, z) is on PLATEAU's road (carriageway, junction box or 島). */
-export const isOnPlateauRoad = (index: PolygonIndex<RoadAreaKind>, x: number, z: number): boolean =>
-  index.has(x, z, ANY_ROAD);
+export const isOnPlateauRoad = (
+  index: PolygonIndex<RoadAreaKind, RoadAreaPolygon>,
+  x: number,
+  z: number,
+): boolean => index.has(x, z, ANY_ROAD);
 
 /**
  * What PLATEAU's carriageway is across one segment: at each sample (every FIT_STEP m, not in a
@@ -73,8 +97,10 @@ export type CarriagewayFit = {
 export function fitSegment(
   graph: RoadGraph,
   seg: Segment,
-  index: PolygonIndex<RoadAreaKind>,
+  index: PolygonIndex<RoadAreaKind, RoadAreaPolygon>,
+  kinds: FitKinds = LOD2_KINDS,
 ): CarriagewayFit | null {
+  const { carriageway: CARRIAGEWAY, roadway: ROADWAY, island: ISLAND, junction: JUNCTION } = kinds;
   if (!usesGroundSurface(seg.line)) return null;
   const usable = seg.length - 2 * FIT_END_SKIP;
   const empty = { samples: 0, covered: 0, offset: 0, width: 0, median: 0, spread: 0 };
@@ -220,6 +246,22 @@ export type PlateauFitSummary = {
   chains: number;
   /** Junctions and dead ends moved with their streets. */
   movedNodes: number;
+  /** Streets placed by LOD1's whole road where LOD2 has no carriageway (no width evidence). */
+  fromLod1: number;
+  /** Streets given PLATEAU's route (Segment.plateauRoute). */
+  named: number;
+  /**
+   * GSI's 橋 and トンネル flags against PLATEAU's section on the same streets (a check, nothing is
+   * changed): on both, on GSI's only, on PLATEAU's only.
+   */
+  sections: {
+    bridgeBoth: number;
+    bridgeGsiOnly: number;
+    bridgePlateauOnly: number;
+    tunnelBoth: number;
+    tunnelGsiOnly: number;
+    tunnelPlateauOnly: number;
+  };
   /** Each moved segment's GSI points, for matching the regulations on them (applyRegulations). */
   originals: Map<Segment, Vector3[]>;
 };
@@ -252,17 +294,49 @@ export function fitGraphToPlateau(
     capped: 0,
     chains: 0,
     movedNodes: 0,
+    fromLod1: 0,
+    named: 0,
+    sections: {
+      bridgeBoth: 0,
+      bridgeGsiOnly: 0,
+      bridgePlateauOnly: 0,
+      tunnelBoth: 0,
+      tunnelGsiOnly: 0,
+      tunnelPlateauOnly: 0,
+    },
     originals: new Map(),
   };
   if (areas.length === 0) return summary;
   const index = roadAreaIndex(areas, frame);
   const fits = new Map<Segment, CarriagewayFit>();
+  // LOD2's carriageway where it fits; else LOD1's whole road, for where the street lies only (its
+  // width takes the pavements in, so it is no evidence of the carriageway's).
+  const fromLod1 = new Set<Segment>();
   for (const seg of graph.segments) {
     const fit = fitSegment(graph, seg, index);
-    if (fit) fits.set(seg, fit);
+    if (!fit) continue;
+    const isLod2Usable = isUsableFit(seg, fit);
+    // LOD1 only where LOD2 found no carriageway at all (below).
+    const hasLod2 = fit.covered > 0;
+    if (isLod2Usable || hasLod2) {
+      fits.set(seg, fit);
+      continue;
+    }
+    // Where LOD2 is there but does not fit (spread, coverage), LOD1's whole road, pavements and all,
+    // moved lanes onto LOD2's sidewalks (S4 949 → 960): so LOD1 only where LOD2 found nothing.
+    const lod1 = fitSegment(graph, seg, index, LOD1_KINDS);
+    // A LOD1 road narrower than half the 幅員 is a walk the street alongside cut short, not this road.
+    const isLod1Usable = isUsableFit(seg, lod1) && lod1 !== null && lod1.width >= seg.line.width / 2;
+    if (isLod1Usable) fromLod1.add(seg);
+    fits.set(seg, isLod1Usable ? lod1 : fit);
   }
   for (const [seg, fit] of fits) {
     if (!isUsableFit(seg, fit)) continue;
+    if (fromLod1.has(seg)) {
+      summary.fromLod1++;
+      seg.plateau = { width: fit.width, median: 0, shift: 0, source: "lod1" };
+      continue;
+    }
     summary.fitted++;
     if (fit.width > seg.line.width) summary.capped++;
     seg.plateau = { width: fit.width, median: fit.median, shift: 0 };
@@ -270,8 +344,12 @@ export function fitGraphToPlateau(
     seg.section = section;
     seg.lanes = section.lanes;
   }
+  nameStreets(graph, index, summary);
   const chains = chainsOf(graph);
-  const nodeMoves = junctionMoves(graph, chains, fits);
+  // Junctions move by LOD2's carriageway only: LOD1's whole roads moved them in grids of narrow
+  // streets and kinked the short chains between (世田谷 3 × 3 tiles: S1 3 → 30).
+  const carriagewayFits = new Map([...fits].filter(([seg]) => !fromLod1.has(seg)));
+  const nodeMoves = junctionMoves(graph, chains, carriagewayFits);
   summary.movedNodes = nodeMoves.size;
   for (const chain of chains) {
     summary.chains++;
@@ -623,4 +701,56 @@ function chainPoint(chain: ChainLink[], i: number): Vector3 {
   const link = i >= 0 ? chain[0] : chain[chain.length - 1];
   const own = link.forward ? link.seg.pts : link.seg.pts.toReversed();
   return i >= 0 ? own[Math.min(i, own.length - 1)] : own[Math.max(0, own.length + i)];
+}
+
+/**
+ * Each laid street's PLATEAU route and section: the most common among the road areas under five
+ * points of its centreline (LOD2's carriageway and junctions first, else LOD1's road), a route on
+ * Segment.plateauRoute, and the section counted against GSI's 橋 and トンネル flags (summary.sections).
+ */
+function nameStreets(
+  graph: RoadGraph,
+  index: PolygonIndex<RoadAreaKind, RoadAreaPolygon>,
+  summary: PlateauFitSummary,
+): void {
+  for (const seg of graph.segments) {
+    // The laid streets, and the streets on GSI's 橋 decks: not the expressway (a viaduct took the
+    // route of the street under it).
+    const isStreetOnDeck = seg.line.bridge === true && !isExpressway(seg.line);
+    if (!usesGroundSurface(seg.line) && !isStreetOnDeck) continue;
+    const routes = new Map<string, number>();
+    const sections = new Map<string, number>();
+    for (const f of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      const { pos } = graph.sample(seg, seg.length * f);
+      // LOD2's where it says, else LOD1's (LOD2's carriageway often carries no route or section).
+      const lod2 = index.first(pos.x, pos.z, NAMED_LOD2);
+      const lod1 = index.first(pos.x, pos.z, NAMED_LOD1);
+      // LOD2's carriageway includes the urban expressway's own (named as the name layer reads it,
+      // isExpresswayName): under a viaduct the street takes LOD1's route.
+      const lod2Route = lod2?.route && !isExpresswayName(lod2.route) ? lod2.route : undefined;
+      const route = lod2Route ?? lod1?.route;
+      const section = lod2?.section ?? lod1?.section;
+      if (route) routes.set(route, (routes.get(route) ?? 0) + 1);
+      if (section) sections.set(section, (sections.get(section) ?? 0) + 1);
+    }
+    const most = (votes: Map<string, number>) =>
+      [...votes].filter(([, n]) => n >= 3).toSorted((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    const route = most(routes);
+    if (route) {
+      seg.plateauRoute = route;
+      summary.named++;
+    }
+    const section = most(sections);
+    const isPlateauBridge = section !== null && section.includes("橋");
+    const isPlateauTunnel = section !== null && section.includes("トンネル");
+    const isGsiBridge = seg.line.bridge === true;
+    const isGsiTunnel = seg.line.tunnel === true;
+    const s = summary.sections;
+    if (isGsiBridge && isPlateauBridge) s.bridgeBoth++;
+    else if (isGsiBridge && section !== null) s.bridgeGsiOnly++;
+    else if (isPlateauBridge) s.bridgePlateauOnly++;
+    if (isGsiTunnel && isPlateauTunnel) s.tunnelBoth++;
+    else if (isGsiTunnel && section !== null) s.tunnelGsiOnly++;
+    else if (isPlateauTunnel) s.tunnelPlateauOnly++;
+  }
 }

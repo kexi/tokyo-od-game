@@ -746,7 +746,9 @@ export class RoadAreaSurface {
     const b: Builder = { pos: [], idx: [], st: [] };
     const gridOf = drawnGridOf(frame);
     for (const area of areas) {
-      if (area.kind === "island") continue;
+      // The carriageway and the junction boxes: not the 島 (raised paving) nor LOD1's whole roads.
+      const isAsphalt = area.kind === "carriageway" || area.kind === "junction";
+      if (!isAsphalt) continue;
       yield;
       const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;

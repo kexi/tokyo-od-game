@@ -177,6 +177,109 @@ describe("fitting the streets to PLATEAU's carriageway (plateauRoads.ts)", () =>
     expect(fitted.segments.map(rulesOf)).toEqual(plain.segments.map(rulesOf));
   });
 
+  it("places a street by LOD1's whole road where LOD2 has none: moved, but no width taken from it", () => {
+    // LOD1's road, pavements included, 16 m wide with its middle 1.5 m north.
+    const line = street([
+      [-100, 0],
+      [100, 0],
+    ]);
+    const plain = gameStreetGraph([line], noXw, frame, null).graph.segments[0];
+    const { graph } = gameStreetGraph([line], noXw, frame, null, [
+      { ...area("road", -110, -6.5, 110, 9.5), route: "都道407号", section: "土工区間" },
+    ]);
+    const [seg] = graph.segments;
+    expect(seg.plateau?.source).toBe("lod1");
+    expect(Math.abs((seg.plateau?.shift ?? 0) - 1.5)).toBeLessThan(0.15);
+    expect(carriagewayWidth(seg)).toBeCloseTo(carriagewayWidth(plain), 6);
+    expect(seg.plateauRoute).toBe("都道407号");
+  });
+
+  it("prefers LOD2's carriageway where both are there", () => {
+    const line = street([
+      [-100, 0],
+      [100, 0],
+    ]);
+    const { graph } = gameStreetGraph([line], noXw, frame, null, [
+      area("carriageway", -110, -4, 110, 8),
+      { ...area("road", -110, -12, 110, 12), route: "国道1号" },
+    ]);
+    const [seg] = graph.segments;
+    expect(seg.plateau?.source).toBeUndefined();
+    expect(seg.plateau?.width).toBeCloseTo(12, 0);
+    expect(seg.plateauRoute).toBe("国道1号");
+  });
+
+  it("takes no section from LOD1, with the regulations applied as the game does", () => {
+    // A 22 m street with JARTIC's 2 lanes; LOD1's road 30 m wide (pavements in) around it.
+    const line = street(
+      [
+        [-100, 0],
+        [100, 0],
+      ],
+      22,
+    );
+    const regs = emptyRegulations();
+    regs.lanes.push([2, ...line.coords]);
+    const plain = gameStreetGraph([line], noXw, frame, regs).graph.segments[0];
+    const placed = gameStreetGraph([line], noXw, frame, regs, [area("road", -110, -14, 110, 16)]).graph
+      .segments[0];
+    expect(placed.plateau?.source).toBe("lod1");
+    expect(placed.section).toEqual(plain.section);
+    expect(placed.lanes).toBe(plain.lanes);
+  });
+
+  it("uses no LOD1 where LOD2's carriageway is there but does not fit (it would put lanes on LOD2's pavements)", () => {
+    // LOD2's carriageway on only a third of the street (coverage under 60 %), LOD1 over all of it.
+    const line = street([
+      [-100, 0],
+      [100, 0],
+    ]);
+    const { graph } = gameStreetGraph([line], noXw, frame, null, [
+      area("carriageway", -100, -4, -40, 8),
+      area("road", -110, -6, 110, 12),
+    ]);
+    const [seg] = graph.segments;
+    expect(seg.plateau).toBeUndefined();
+  });
+
+  it("does not move a junction by LOD1: every street ends where GSI put the junction", () => {
+    const streets = [
+      street([
+        [-120, 0],
+        [0, 0],
+      ]),
+      street([
+        [0, 0],
+        [120, 0],
+      ]),
+      street([
+        [0, -120],
+        [0, 0],
+      ]),
+      street([
+        [0, 0],
+        [0, 120],
+      ]),
+    ];
+    const plain = gameStreetGraph(streets, noXw, frame, null).graph;
+    const { graph } = gameStreetGraph(streets, noXw, frame, null, [
+      area("road", -130, -6, -8, 10),
+      area("road", 8, -6, 130, 10),
+      area("road", -6, -130, 10, -8),
+      area("road", -6, 8, 10, 130),
+      area("roadJunction", -8, -8, 8, 8),
+    ]);
+    expect(graph.segments.some((seg) => seg.plateau?.source === "lod1")).toBe(true);
+    for (const [node] of graph.nodes) {
+      const at = (g: typeof graph) => {
+        const seg = g.segments.find((s) => s.from === node || s.to === node)!;
+        return seg.from === node ? seg.pts[0] : seg.pts.at(-1)!;
+      };
+      const isEnd = (graph.nodes.get(node)?.length ?? 0) >= 3;
+      if (isEnd) expect(at(graph).distanceTo(at(plain))).toBeLessThan(1e-6);
+    }
+  });
+
   it("leaves the streets as they were without PLATEAU's road areas", () => {
     const line = street([
       [-100, 0],

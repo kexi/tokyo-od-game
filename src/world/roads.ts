@@ -111,8 +111,14 @@ export type Segment = {
    * PLATEAU's carriageway fitted to this street (plateauRoads.ts): its width and 中央帯, the section's
    * evidence (resolveSection), and how far the centreline was moved onto its middle (m, left +, the
    * largest along the segment). Absent where PLATEAU has no LOD2 roads or does not cover the street.
+   * `source: "lod1"`: placed by LOD1's whole road (pavements included), no evidence of the carriageway.
    */
-  plateau?: { width: number; median: number; shift: number };
+  plateau?: { width: number; median: number; shift: number; source?: "lod1" };
+  /**
+   * PLATEAU's route on this street (gml_name: 「国道1号」「都道407号」), where its road areas are loaded
+   * (plateauRoads.ts nameStreets). The navi reads it where no OSM route is matched.
+   */
+  plateauRoute?: string;
   /**
    * A street's cross-section both ways and its 車道 width (resolveSection), from the width when the
    * graph is built and from JARTIC and OSM once the regulations apply. Absent on a line with its own

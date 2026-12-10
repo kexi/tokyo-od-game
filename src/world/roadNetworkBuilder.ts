@@ -47,7 +47,7 @@ export class RoadNetworkBuilder {
     regs: RegulationData | null,
     frame: LocalFrame,
     expressway: XwRoadInput | null = null,
-    /** PLATEAU's road areas of the same tiles (plateauRoads.ts); null or empty outside the LOD2 wards. */
+    /** PLATEAU's road areas of the same tiles (plateauRoads.ts); null or empty where none were loaded. */
     roadAreas: RoadAreaPolygon[] | null = null,
   ): Promise<RoadNetwork | null> {
     if (this.disposed) return Promise.reject(new Error("road builder disposed"));

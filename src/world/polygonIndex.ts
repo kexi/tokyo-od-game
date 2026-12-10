@@ -4,8 +4,9 @@ import type { LocalFrame } from "../geo/frame";
 /** Cell size of the index (m). */
 const CELL = 32;
 
-type LocalPolygon<K> = {
+type LocalPolygon<K, P> = {
   kind: K;
+  source: P;
   rings: Array<Array<{ x: number; z: number }>>;
   minX: number;
   maxX: number;
@@ -29,11 +30,14 @@ function insideRing(x: number, z: number, ring: ReadonlyArray<{ x: number; z: nu
  * ask which kind a ground point is on. The shape rules (S4's sidewalks) and the street network's
  * fit to PLATEAU's carriageway (plateauRoads.ts) read the same one.
  */
-export class PolygonIndex<K extends string> {
-  private readonly polys: Array<LocalPolygon<K>> = [];
+export class PolygonIndex<
+  K extends string,
+  P extends { kind: K; rings: readonly number[][] } = { kind: K; rings: readonly number[][] },
+> {
+  private readonly polys: Array<LocalPolygon<K, P>> = [];
   private readonly cells = new Map<string, number[]>();
 
-  constructor(polygons: ReadonlyArray<{ kind: K; rings: readonly number[][] }>, frame: LocalFrame) {
+  constructor(polygons: ReadonlyArray<P>, frame: LocalFrame) {
     const v = new Vector3();
     for (const poly of polygons) {
       const rings = poly.rings.map((ring) => {
@@ -47,8 +51,9 @@ export class PolygonIndex<K extends string> {
       if (rings.length === 0 || rings[0].length < 3) continue;
       const xs = rings[0].map((p) => p.x);
       const zs = rings[0].map((p) => p.z);
-      const p: LocalPolygon<K> = {
+      const p: LocalPolygon<K, P> = {
         kind: poly.kind,
+        source: poly,
         rings,
         minX: Math.min(...xs),
         maxX: Math.max(...xs),
@@ -72,14 +77,19 @@ export class PolygonIndex<K extends string> {
 
   /** Whether (x, z) is inside a polygon of one of `kinds` (inside its outer ring and none of its holes). */
   has(x: number, z: number, kinds: ReadonlySet<K> | null = null): boolean {
+    return this.first(x, z, kinds) !== null;
+  }
+
+  /** The first polygon of one of `kinds` that (x, z) is inside, as it was given, or null. */
+  first(x: number, z: number, kinds: ReadonlySet<K> | null = null): P | null {
     for (const k of this.cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? []) {
       const p = this.polys[k];
       if (kinds && !kinds.has(p.kind)) continue;
       const isOutside = x < p.minX || x > p.maxX || z < p.minZ || z > p.maxZ;
       if (isOutside || !insideRing(x, z, p.rings[0])) continue;
       const isInHole = p.rings.slice(1).some((hole) => insideRing(x, z, hole));
-      if (!isInHole) return true;
+      if (!isInHole) return p.source;
     }
-    return false;
+    return null;
   }
 }

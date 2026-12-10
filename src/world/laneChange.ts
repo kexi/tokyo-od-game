@@ -262,7 +262,9 @@ export function streetSection(seg: Segment): StreetSection {
   const recorded = seg.section;
   const isRecorded = recorded !== undefined && recorded.lanes === seg.lanes;
   if (isRecorded) return recorded;
-  const plateau = seg.plateau ? { width: seg.plateau.width, median: seg.plateau.median } : null;
+  // LOD1 places a street but says nothing of its carriageway (its width takes the pavements in).
+  const isCarriagewayFit = seg.plateau !== undefined && seg.plateau.source !== "lod1";
+  const plateau = isCarriagewayFit ? { width: seg.plateau!.width, median: seg.plateau!.median } : null;
   return resolveSection(seg.line.width, seg.oneway, { lanes: seg.lanes, median: recorded?.median, plateau });
 }
 

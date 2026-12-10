@@ -1,0 +1,35 @@
+{
+  "name": "road-lod1",
+  "description": "PLATEAU 道路 LOD1 で街路の位置を合わせた前後（LOD2 の無い世田谷・三軒茶屋、knowledge/road-shape-rules.md）。中心線が道路の範囲の中ほどに寄ること、交差点で街路がつながったままであること、区画線が建物にかからないこと。真上から。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261210,
+    "moment": "2026-11-10T11:00:00+09:00",
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "sangenjaya",
+      "start": [35.6436, 139.671],
+      "views": [
+        {
+          "id": "sangenjaya-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6436, "lon": 139.671, "h": 0, "ref": "ground" } },
+          "altitudeM": 110,
+          "pitchDeg": 90,
+          "expect": { "geometry": "街路の中心と道路の範囲" }
+        },
+        {
+          "id": "sangenjaya-narrow",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6448, "lon": 139.6735, "h": 0, "ref": "ground" } },
+          "altitudeM": 80,
+          "pitchDeg": 90,
+          "expect": { "geometry": "細い道" }
+        }
+      ]
+    }
+  ]
+}

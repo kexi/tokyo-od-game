@@ -1,6 +1,6 @@
 // 道路の形のルール (src/world/shapeRules/rules.ts) on the streets the game builds from a folder of
 // tiles: GSI z16 road tiles under <tiles>/gsi/16-x-y.pbf and PLATEAU LOD2 road tiles under
-// <tiles>/plateau-<ward>/16-x-y.mvt (any number of wards). The graph is built as the worker builds
+// <tiles>/plateau-<ward>/16-x-y.mvt (LOD2, any number of wards) and <tiles>/plateau-lod1-<ward>/ (LOD1). The graph is built as the worker builds
 // it (scripts/gameStreets.ts: the regulations of public/data applied, so the lanes S4 measures are
 // the ones the game draws; no expressway joined, which none of the rules looks at).
 //
@@ -18,7 +18,7 @@ import { tileXToLon, tileYToLat } from "../src/geo/tiles.ts";
 import type { RegulationData } from "../src/world/regulations.ts";
 import type { RoadLine } from "../src/world/roads.ts";
 import { shapeInputOfTile } from "../src/world/shapeRules/plateau.ts";
-import type { RoadAreaPolygon } from "../src/world/pavements.ts";
+import { decodeLod1Tile, type RoadAreaPolygon } from "../src/world/pavements.ts";
 import { checkShape, SHAPE_RULES, type SidewalkPolygon } from "../src/world/shapeRules/rules.ts";
 import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
@@ -90,7 +90,14 @@ for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-
   for (const t of await tilesIn(join(tilesDir, dir))) {
     const bytes = await readFile(t.file);
     if (bytes.length === 0) continue;
-    const decoded = shapeInputOfTile(new VectorTile(new Pbf(new Uint8Array(bytes))), t.x, t.y);
+    const tile = new VectorTile(new Pbf(new Uint8Array(bytes)));
+    // plateau-lod1-<ward>: LOD1's whole roads (where the streets lie where LOD2 has no carriageway).
+    const isLod1 = dir.startsWith("plateau-lod1-");
+    if (isLod1) {
+      roadAreas.push(...decodeLod1Tile(tile, t.x, t.y));
+      continue;
+    }
+    const decoded = shapeInputOfTile(tile, t.x, t.y);
     sidewalks.push(...decoded.sidewalks);
     roadAreas.push(...decoded.roadAreas);
   }
@@ -117,8 +124,16 @@ if (!isHeightsOff) {
   };
 }
 const started = performance.now();
-const { graph } = gameStreetGraph(lines, { lines: [], ends: [] }, frame, regs, isFitOff ? [] : roadAreas);
-const fitted = graph.segments.filter((seg) => seg.plateau).length;
+const { graph, plateau } = gameStreetGraph(
+  lines,
+  { lines: [], ends: [] },
+  frame,
+  regs,
+  isFitOff ? [] : roadAreas,
+);
+const fitted = graph.segments.filter((seg) => seg.plateau && seg.plateau.source !== "lod1").length;
+const placedByLod1 = graph.segments.filter((seg) => seg.plateau?.source === "lod1").length;
+const named = graph.segments.filter((seg) => seg.plateauRoute).length;
 const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas, heightAt });
 const checkMs = Math.round(performance.now() - started);
 
@@ -160,6 +175,9 @@ log("road_shape_checked", {
   sidewalkPolygons: sidewalks.length,
   roadAreaPolygons: roadAreas.length,
   fitted,
+  placedByLod1,
+  named,
+  sections: plateau.sections,
   segments: graph.segments.length,
   regulations: regs !== null,
   counts,
