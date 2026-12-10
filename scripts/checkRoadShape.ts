@@ -7,7 +7,8 @@
 // Logs one line per rule (road_shape_rule: count, limit) and one when done (road_shape_checked), and
 // writes every violation with its lat / lon to .qa/road-shape/<label>.json.
 //
-// Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir] [--no-fit]
+// Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir] [--no-fit] [--no-heights]
+//   [--fit-max=<m>] [--fit-mu=<w>] [--fit-rounds=<n>]
 //   tiles-dir defaults to .qa/road-smooth/tiles.
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -24,7 +25,17 @@ import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
 import { Vector3 } from "three";
 import { TERRAIN_ZOOM } from "../src/config.ts";
-import { meshHeightAt } from "../src/world/terrainSurface.ts";
+import { drawnGridOf, drawnHeightAt, type GridDem } from "../src/world/terrainSurface.ts";
+import { TERRAIN_SEGMENTS } from "../src/config.ts";
+import {
+  fitGround,
+  fitStreets,
+  GROUND_FIT_DEFAULTS,
+  GROUND_FIT_ROUNDS,
+  streetSamples,
+  withOffsets,
+} from "../src/world/groundFit.ts";
+import { streetProfile } from "../src/world/shapeRules/rules.ts";
 import { BuildDem } from "./demTiles.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
@@ -33,7 +44,19 @@ const ROOT = join(import.meta.dirname, "..");
 const isFitOff = process.argv.includes("--no-fit");
 // --no-heights skips S6 (no DEM read: the drawn ground needs GSI's elevation tiles, cached in .cache/gsi-dem).
 const isHeightsOff = process.argv.includes("--no-heights");
-const [label, tilesArg] = process.argv.slice(2).filter((a) => a !== "--no-fit" && a !== "--no-heights");
+// --fit-max=<m> / --fit-mu=<w> / --fit-rounds=<n> change the ground-fit estimate's limit, smoothness
+// and rounds (groundFit.ts GROUND_FIT_DEFAULTS, GROUND_FIT_ROUNDS) to compare them.
+const flag = (name: string) => {
+  const arg = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return arg === undefined ? undefined : Number(arg.slice(name.length + 3));
+};
+const fitOptions = {
+  ...GROUND_FIT_DEFAULTS,
+  maxM: flag("fit-max") ?? GROUND_FIT_DEFAULTS.maxM,
+  mu: flag("fit-mu") ?? GROUND_FIT_DEFAULTS.mu,
+};
+const fitRounds = flag("fit-rounds") ?? GROUND_FIT_ROUNDS;
+const [label, tilesArg] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const hasLabel = label !== undefined && !label.startsWith("-");
 if (!hasLabel) throw new Error("usage: checkRoadShape.ts <label> [tiles-dir]");
 const tilesDir = resolve(tilesArg ?? join(ROOT, ".qa", "road-smooth", "tiles"));
@@ -106,6 +129,11 @@ for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-
 // The drawn ground, as scripts/expresswayTerrainProbe.ts reads it: the build's DEM through the
 // terrain mesh's own triangles (meshHeightAt), the one ground the asphalt is laid on.
 let heightAt: ((x: number, z: number) => number | null) | undefined;
+let grid: GridDem | undefined;
+const heightOn = (dem: GridDem) => (x: number, z: number) => {
+  const g = frame.toGeodetic(new Vector3(x, 0, z));
+  return drawnHeightAt(dem, g.lat, g.lon);
+};
 if (!isHeightsOff) {
   const dem = new BuildDem();
   const corners: Array<[number, number]> = [];
@@ -118,10 +146,10 @@ if (!isHeightsOff) {
     sampleGlobal: (gx: number, gy: number) =>
       dem.heightAt(tileXToLon(gx / 256, TERRAIN_ZOOM), tileYToLat(gy / 256, TERRAIN_ZOOM)),
   };
-  heightAt = (x, z) => {
-    const g = frame.toGeodetic(new Vector3(x, 0, z));
-    return meshHeightAt(sampler, g.lat, g.lon);
-  };
+  // meshHeightAt's grid: the vertices are the sampler's whole pixels.
+  const S = TERRAIN_SEGMENTS;
+  grid = { vertex: (i, j) => sampler.sampleGlobal((i / S) * 256, (j / S) * 256) };
+  heightAt = heightOn(grid);
 }
 const started = performance.now();
 const { graph, plateau } = gameStreetGraph(
@@ -147,6 +175,69 @@ for (const rule of SHAPE_RULES)
     unit: rule.unit,
   });
 
+// What fitting the ground to the streets would do (groundFit.ts, not in the game yet): the offsets
+// over the whole area, S6 counted again on the fitted ground, and the solve timed per z15 chunk as
+// the game would run it.
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+let groundFit: Record<string, unknown> | null = null;
+if (grid && heightAt) {
+  const gridOf = drawnGridOf(frame);
+  const t0 = performance.now();
+  const fit = fitStreets(graph, gridOf, grid, heightOn, fitOptions, fitRounds);
+  const solveMs = Math.round(performance.now() - t0);
+  // Timed per z15 chunk as the game would solve it: one round's samples, split by chunk.
+  const samples = streetSamples(graph, gridOf, heightAt);
+  const byChunk = new Map<string, typeof samples>();
+  for (const sample of samples) {
+    const key = `${Math.floor(sample.i / TERRAIN_SEGMENTS)}/${Math.floor(sample.j / TERRAIN_SEGMENTS)}`;
+    const list = byChunk.get(key) ?? [];
+    list.push(sample);
+    byChunk.set(key, list);
+  }
+  const chunkMs = [...byChunk.values()]
+    .map((list) => {
+      const c0 = performance.now();
+      for (let round = 0; round < fitRounds; round++) fitGround(list, fitOptions);
+      return performance.now() - c0;
+    })
+    .toSorted((a, b) => a - b);
+  const onFitted = heightOn(withOffsets(grid, fit.offsets));
+  const over = (at: (x: number, z: number) => number | null) =>
+    graph.segments.flatMap((seg) => {
+      const p = streetProfile(graph, seg, at);
+      return p && Math.round(p.worst * 100) / 100 > SHAPE_LIMITS.surfaceWaveM
+        ? [{ seg: seg.id, worstM: Math.round(p.worst * 1000) / 1000, at: frame.toGeodetic(p.at) }]
+        : [];
+    });
+  const after = over(onFitted);
+  const sizes = [...fit.offsets.values()].map(Math.abs).toSorted((a, b) => a - b);
+  const pct = (q: number) =>
+    sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(q * sizes.length))] : 0;
+  const estimate = {
+    label,
+    samples: fit.samples,
+    vertices: fit.offsets.size,
+    clamped: fit.clamped,
+    maxM: fitOptions.maxM,
+    offsetP50: round3(pct(0.5)),
+    offsetP90: round3(pct(0.9)),
+    offsetMax: round3(sizes.at(-1) ?? 0),
+    s6Before: counts.S6,
+    s6After: after.length,
+    chunks: byChunk.size,
+    solveMs,
+    chunkMsP50: Math.round(chunkMs[Math.floor(chunkMs.length / 2)] ?? 0),
+    chunkMsMax: Math.round(chunkMs.at(-1) ?? 0),
+  };
+  log("ground_fit_estimated", estimate);
+  groundFit = {
+    ...estimate,
+    options: fitOptions,
+    rounds: fitRounds,
+    s6AfterViolations: after.map((v) => ({ ...v, at: { lat: v.at.lat, lon: v.at.lon } })),
+  };
+}
+
 const outDir = join(ROOT, ".qa", "road-shape");
 await mkdir(outDir, { recursive: true });
 const outFile = join(outDir, `${label}.json`);
@@ -162,6 +253,7 @@ await writeFile(
       rules: SHAPE_RULES.map((r) => ({ id: r.id, title: r.title, unit: r.unit, limit: r.limit })),
       counts,
       violations,
+      groundFit,
     },
     null,
     1,

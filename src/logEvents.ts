@@ -1923,6 +1923,27 @@ export const LOG_EVENTS = {
     checkMs: milliseconds,
     file: z.string(),
   }),
+  /**
+   * scripts/checkRoadShape.ts estimated what fitting the ground to the streets would do (groundFit.ts,
+   * not in the game yet): street samples, vertices moved, how far (m), how many held at the limit,
+   * S6 before and after on the fitted ground, and the solve's time (whole area, and per z15 chunk).
+   */
+  ground_fit_estimated: info({
+    label: z.string(),
+    samples: count,
+    vertices: count,
+    clamped: count,
+    maxM: z.number().nonnegative(),
+    offsetP50: z.number().nonnegative(),
+    offsetP90: z.number().nonnegative(),
+    offsetMax: z.number().nonnegative(),
+    s6Before: count,
+    s6After: count,
+    chunks: count,
+    solveMs: milliseconds,
+    chunkMsP50: milliseconds,
+    chunkMsMax: milliseconds,
+  }),
   /** scripts/makeRoadShapeFixture.ts wrote the PLATEAU 歩道部 fixture of tests/roadShape.test.ts. */
   road_shape_fixture_written: info({ file: z.string(), sources: ids, polygons: count }),
   /**

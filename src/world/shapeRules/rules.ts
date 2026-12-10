@@ -8,7 +8,7 @@ import { PolygonIndex } from "../polygonIndex";
 import { lateralAt, ribbonRows, stepAlong } from "../ribbon";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
-import { SHAPE_LIMITS } from "./limits";
+import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
 
 /**
  * 道路の形のルール: what a street drawn in the game must look like, as one table that the check tool
@@ -348,23 +348,120 @@ function lanesOffCarriageway({ graph, frame, roadAreas = [] }: ShapeInput): Shap
   return out;
 }
 
-/** S6 samples the street's surface this far apart (m), against the straight line through this window (m). */
+/** S6 samples the street's surface this far apart (m). */
 const S6_STEP = 2;
-const S6_WINDOW = 28;
+/** A street goes on through a junction into the segment that turns least, if that turn is at most this. */
+const S6_THROUGH_DEG = 30;
+
+/** A street's surface along its centreline, every S6_STEP m, and the smooth profile fitted to it. */
+export type StreetProfile = {
+  /** The segment's own samples, from `from` to `to`. */
+  pos: Vector3[];
+  /** The drawn ground at each sample (T.P. or local m, whatever heightAt gives). */
+  h: number[];
+  /** The smooth profile at each sample: the clamped quadratic fitted round it (fitProfileAt). */
+  fit: number[];
+  /** Largest |h − fit| and where. */
+  worst: number;
+  at: Vector3;
+};
+
+const isProfiled = (seg: Segment) =>
+  usesGroundSurface(seg.line) && seg.line.bridge !== true && seg.elev === undefined;
 
 /**
- * The surface along a street's centreline, sampled every S6_STEP m: how far it leaves the straight
- * line fitted to it over S6_WINDOW m (the window clipped at the segment's ends; a steady grade is no
- * wave). Null where a sample has no ground or the street is on a deck.
+ * The samples a street's window reads past its end at `node`: along the segment there that goes on
+ * most nearly straight (turning at most S6_THROUGH_DEG), up to `reach` m, nearest first; empty at a
+ * dead end, a corner, or where the ground is not loaded. How the street leaves the node: `dir`.
  */
-export function surfaceProfile(
+function samplesBeyond(
+  graph: RoadGraph,
+  seg: Segment,
+  node: number,
+  dir: Vector3,
+  reach: number,
+  heightAt: (x: number, z: number) => number | null,
+): Array<{ s: number; h: number }> {
+  let best: { seg: Segment; forward: boolean; turn: number } | null = null;
+  const away = new Vector3();
+  for (const id of graph.nodes.get(node) ?? []) {
+    const other = graph.segments[id];
+    if (other === seg || !isProfiled(other) || other.length < S6_STEP) continue;
+    const forward = other.from === node;
+    graph.sample(other, forward ? 0.5 : other.length - 0.5, undefined, away);
+    if (!forward) away.negate();
+    const turn = (Math.acos(Math.max(-1, Math.min(1, away.x * dir.x + away.z * dir.z))) * 180) / Math.PI;
+    if (turn <= S6_THROUGH_DEG && (best === null || turn < best.turn)) best = { seg: other, forward, turn };
+  }
+  if (best === null) return [];
+  const out: Array<{ s: number; h: number }> = [];
+  const p = new Vector3();
+  for (let s = S6_STEP; s <= Math.min(reach, best.seg.length); s += S6_STEP) {
+    graph.sample(best.seg, best.forward ? s : best.seg.length - s, p);
+    const y = heightAt(p.x, p.z);
+    if (y === null) break;
+    out.push({ s, h: y });
+  }
+  return out;
+}
+
+/**
+ * The smooth profile's height at distance 0 from samples (s, h) round it: least squares
+ * h ≈ c + b·s + a·s², with the bend a kept within what the road's vertical curves allow
+ * (a = 1 / 2R: no tighter than `crest` over a hump, `sag` in a dip). Fewer than 3 samples: their mean.
+ */
+export function fitProfileAt(s: number[], h: number[], crest: number, sag: number): number {
+  const n = s.length;
+  if (n < 3) return h.reduce((t, v) => t + v, 0) / Math.max(1, n);
+  let s1 = 0,
+    s2 = 0,
+    s3 = 0,
+    s4 = 0,
+    h0 = 0,
+    h1 = 0,
+    h2 = 0;
+  for (let k = 0; k < n; k++) {
+    const t = s[k];
+    const t2 = t * t;
+    s1 += t;
+    s2 += t2;
+    s3 += t2 * t;
+    s4 += t2 * t2;
+    h0 += h[k];
+    h1 += t * h[k];
+    h2 += t2 * h[k];
+  }
+  // The 3 × 3 normal equations [n s1 s2; s1 s2 s3; s2 s3 s4]·[c b a] = [h0 h1 h2], by Cramer's rule.
+  const det = n * (s2 * s4 - s3 * s3) - s1 * (s1 * s4 - s3 * s2) + s2 * (s1 * s3 - s2 * s2);
+  let a =
+    Math.abs(det) > 1e-9
+      ? (n * (s2 * h2 - s3 * h1) - s1 * (s1 * h2 - s3 * h0) + s2 * (s1 * h1 - s2 * h0)) / det
+      : 0;
+  a = Math.max(-1 / (2 * crest), Math.min(1 / (2 * sag), a));
+  // The line through h − a·s² (least squares), at s = 0.
+  const g0 = h0 - a * s2;
+  const g1 = h1 - a * s3;
+  const d2 = n * s2 - s1 * s1;
+  const b = d2 > 1e-9 ? (n * g1 - s1 * g0) / d2 : 0;
+  return (g0 - b * s1) / n;
+}
+
+/**
+ * The surface along a street's centreline, sampled every S6_STEP m, and the smoothest profile its
+ * design speed allows round each sample over SHAPE_LIMITS.surfaceWindowM: a straight line bent no
+ * tighter than 道路構造令's vertical curves (limits.ts verticalCurveMinR), so a steady grade, a change
+ * of grade and a vertical curve the law allows are no wave. The window goes on through a junction
+ * into the street that continues most nearly straight, so a hump there is seen whole. Null where a
+ * sample of its own has no ground, or the street is on a deck.
+ */
+export function streetProfile(
   graph: RoadGraph,
   seg: Segment,
   heightAt: (x: number, z: number) => number | null,
-): { worst: number; at: Vector3 } | null {
-  const isOnDeck = seg.line.bridge === true || seg.elev !== undefined;
-  if (isOnDeck || seg.length < S6_STEP * 2) return null;
+): StreetProfile | null {
+  if (!isProfiled(seg) || seg.length < S6_STEP * 2) return null;
   const n = Math.max(2, Math.round(seg.length / S6_STEP));
+  const step = seg.length / n;
   const pos: Vector3[] = [];
   const h: number[] = [];
   for (let i = 0; i <= n; i++) {
@@ -374,53 +471,73 @@ export function surfaceProfile(
     pos.push(p);
     h.push(y);
   }
-  const step = seg.length / n;
-  const half = Math.max(1, Math.round(S6_WINDOW / 2 / step));
+  const half = SHAPE_LIMITS.surfaceWindowM / 2;
+  const dirFrom = graph
+    .sample(seg, Math.min(0.5, seg.length / 2))
+    .dir.clone()
+    .negate();
+  const dirTo = graph.sample(seg, Math.max(seg.length - 0.5, seg.length / 2)).dir.clone();
+  const before = samplesBeyond(graph, seg, seg.from, dirFrom, half, heightAt);
+  const after = samplesBeyond(graph, seg, seg.to, dirTo, half, heightAt);
+  // One line of distances along the street: before the start negative, past the end beyond its length.
+  const along: number[] = [];
+  const height: number[] = [];
+  for (let k = before.length - 1; k >= 0; k--) {
+    along.push(-before[k].s);
+    height.push(before[k].h);
+  }
+  const first = along.length;
+  for (let i = 0; i <= n; i++) {
+    along.push(i * step);
+    height.push(h[i]);
+  }
+  for (const b of after) {
+    along.push(seg.length + b.s);
+    height.push(b.h);
+  }
+  const { crest, sag } = verticalCurveMinR(designSpeed(seg.limit, seg.line.width));
+  const fit: number[] = [];
   let worst = 0;
   let at = pos[0];
+  let lo = 0;
+  let hi = 0;
+  const ws: number[] = [];
+  const wh: number[] = [];
   for (let i = 0; i <= n; i++) {
-    const lo = Math.max(0, i - half);
-    const hi = Math.min(n, i + half);
-    // The straight line through the window (least squares), so a steady grade is no wave, even
-    // where the window is cut short at the segment's end.
-    let sk = 0;
-    let sh = 0;
-    let skk = 0;
-    let skh = 0;
-    const m = hi - lo + 1;
+    const s0 = along[first + i];
+    while (along[lo] < s0 - half - 1e-9) lo++;
+    while (hi + 1 < along.length && along[hi + 1] <= s0 + half + 1e-9) hi++;
+    ws.length = 0;
+    wh.length = 0;
     for (let k = lo; k <= hi; k++) {
-      sk += k;
-      sh += h[k];
-      skk += k * k;
-      skh += k * h[k];
+      ws.push(along[k] - s0);
+      wh.push(height[k]);
     }
-    const denom = m * skk - sk * sk;
-    const slope = denom > 0 ? (m * skh - sk * sh) / denom : 0;
-    const line = (sh - slope * sk) / m + slope * i;
-    const dev = Math.abs(h[i] - line);
+    const f = fitProfileAt(ws, wh, crest, sag);
+    fit.push(f);
+    const dev = Math.abs(h[i] - f);
     if (dev > worst) {
       worst = dev;
       at = pos[i];
     }
   }
-  return { worst, at };
+  return { pos, h, fit, worst, at };
 }
 
 /**
- * S6: a street's surface (the drawn ground under its asphalt) leaves the straight line through it
- * over 28 m by more than surfaceWaveM somewhere along the segment: a dip or hump a driver feels. The
- * value is the largest departure (m), where it is. What it counts besides waves: a change of grade
- * (3 % to level gives 9.8 cm, 5 % gives 16.4 cm) and a vertical curve tighter than about R 300 m
- * (R 330: 11.4 cm, R 200: 18.8 cm); and, read on the terrain, a street the game lays on a deck over
- * water (water.deckAt) or over the expressway's cut is measured on the ground under it. The window
- * stays inside one segment, so a hump at a junction is half seen from each side.
+ * S6: a street's surface (the drawn ground under its asphalt) leaves the smoothest profile its
+ * design speed allows (streetProfile: over 28 m, a line bent no tighter than 道路構造令's vertical
+ * curves) by more than surfaceWaveM somewhere along the segment: a dip or hump a driver feels. The
+ * value is the largest departure (m), where it is. Read on the terrain, a street the game lays on a
+ * deck over water (water.deckAt) or over the expressway's cut is measured on the ground under it.
+ * Before 2026-12-10 the profile was a straight line inside the segment, which also counted changes of
+ * grade (3 % to level: 9.8 cm) and vertical curves (R 330: 11.4 cm) and saw half a hump at a junction.
  */
 function surfaceWaves({ graph, frame, heightAt }: ShapeInput): ShapeViolation[] {
   if (!heightAt) return [];
   const out: ShapeViolation[] = [];
   for (const seg of graph.segments) {
-    if (!usesGroundSurface(seg.line)) continue;
-    const profile = surfaceProfile(graph, seg, heightAt);
+    const profile = streetProfile(graph, seg, heightAt);
     if (!profile || round2(profile.worst) <= SHAPE_LIMITS.surfaceWaveM) continue;
     out.push(violationAt("S6", seg, frame, profile.at, profile.worst));
   }

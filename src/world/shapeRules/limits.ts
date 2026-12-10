@@ -32,6 +32,43 @@ export const SHAPE_LIMITS = {
   sidewalkOnLanesM2: 1,
   /** S5: lane area (m²) off PLATEAU's road on a street it covers before it counts as a violation. */
   lanesOffCarriagewayM2: 1,
-  /** S6: largest departure (m) of a street's surface from the straight line through it over 28 m. */
+  /**
+   * S6: largest departure (m) of a street's surface from the smoothest profile a road of its design
+   * speed may have over 28 m: a straight line, bent no tighter than verticalCurveMinR allows.
+   */
   surfaceWaveM: 0.1,
+  /** S6: the window (m) the profile is fitted over, centred on each sample. */
+  surfaceWindowM: 28,
 } as const;
+
+/**
+ * 道路構造令 第 22 条 (縦断曲線の半径): the smallest radius (m) of a vertical curve at each design
+ * speed (km/h), crest (凸) and sag (凹). S6 lets a street's profile bend this much in its window, so
+ * a change of grade drawn as the law allows is not a wave. Speeds between rows take the slower row.
+ */
+export const VERTICAL_CURVE_MIN_R: ReadonlyArray<{ speed: number; crest: number; sag: number }> = [
+  { speed: 20, crest: 100, sag: 100 },
+  { speed: 30, crest: 250, sag: 250 },
+  { speed: 40, crest: 450, sag: 450 },
+  { speed: 50, crest: 800, sag: 700 },
+  { speed: 60, crest: 1400, sag: 1000 },
+];
+
+/**
+ * The design speed (km/h) S6 judges a street by: its posted limit (JARTIC), else by its width as the
+ * statutory 60 km/h does not fit Tokyo's back streets: a GSI 幅員 of 13 m or more 50, 5.5 m or more
+ * 40, narrower 30.
+ */
+export function designSpeed(limit: number | null, width: number): number {
+  if (limit !== null) return limit;
+  if (width >= 13) return 50;
+  if (width >= 5.5) return 40;
+  return 30;
+}
+
+/** The vertical curve radii (m) for a design speed: the row at or below it (the slowest row below 20). */
+export function verticalCurveMinR(speed: number): { crest: number; sag: number } {
+  let row = VERTICAL_CURVE_MIN_R[0];
+  for (const r of VERTICAL_CURVE_MIN_R) if (r.speed <= speed) row = r;
+  return { crest: row.crest, sag: row.sag };
+}
