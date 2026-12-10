@@ -1,3 +1,5 @@
+import type { EntranceEnd } from "./expresswayWarp";
+
 /**
  * 移動（どこへでも）: the places the car can be sent to — home, the game's spots (stations and the
  * open-data POIs), landmarks, police stations, the licence centres (for 出頭) and the expressway's
@@ -17,6 +19,11 @@ export type Place = {
    * left lane facing the way it runs, instead of the nearest street.
    */
   xid?: string;
+  /**
+   * An expressway entrance's ramp foot (expresswayWarp.ts XwWarpSpot.approach): the car is put on the
+   * street before it, facing it, and the deck chunk `xid` is only the fallback.
+   */
+  approach?: EntranceEnd;
 };
 
 /** Fold widths and case (ＪＲ → jr) so typing on a phone keyboard or a PC finds the same names. */

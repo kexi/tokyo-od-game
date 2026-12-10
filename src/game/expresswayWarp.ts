@@ -1,5 +1,6 @@
 import type { Vector3 } from "three";
 import {
+  type XwEntrance,
   isSupportedMeta,
   ST,
   STATION_STRIDE,
@@ -11,6 +12,7 @@ import {
 import { haversine } from "../expressway/geo";
 import { routeName } from "./roadNames";
 import { laneCentreOffset } from "../world/laneChange";
+import { isExpressway, sourceOf, structureOf } from "../world/roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../world/roads";
 
 /**
@@ -35,7 +37,16 @@ export type XwWarpSpot = {
   runS: number;
   /** The 分合流 the spot was placed from (the main line's run and its distance there), or null. */
   junction: { run: string; s: number } | null;
+  /**
+   * An entrance's ramp where it leaves the street (the tile's `entrances` record of that name): 移動
+   * from the list puts the car on the street before it (entranceLanding), the deck point above
+   * staying the fallback. Absent on exits, routes and an entrance with no record.
+   */
+  approach?: EntranceEnd;
 };
+
+/** An entrance ramp's ground end: its run, the point, and the heading up the ramp (rad, as h0). */
+export type EntranceEnd = Pick<XwEntrance, "run" | "lon" | "lat" | "heading">;
 
 /**
  * How many runs a ramp's chain is followed through to its main line: seams (a ramp cut into runs
@@ -84,6 +95,7 @@ export function expresswaySpots(tiles: readonly XwTile[]): XwWarpSpot[] {
   const chunksByRun = new Map<string, XwChunk[]>();
   const runs = new Map<string, XwTileRun>();
   const entranceNames = new Map<string, string>();
+  const entranceEnds = new Map<string, EntranceEnd>();
   for (const tile of tiles) {
     for (const r of tile.runs) if (!runs.has(r.id)) runs.set(r.id, r);
     for (const c of tile.chunks) {
@@ -94,7 +106,12 @@ export function expresswaySpots(tiles: readonly XwTile[]): XwWarpSpot[] {
     }
     for (const e of tile.entrances ?? []) {
       const name = e.name ? routeName(`${e.name}入口`) : null;
-      if (name) entranceNames.set(e.run, name);
+      if (!name) continue;
+      entranceNames.set(e.run, name);
+      // Why by the name and not the spot's run: the spot is made from whichever run of the chain
+      // comes first with the name (汐留入口 is also 45068172's chunk name), not the one on the ground.
+      if (!entranceEnds.has(name))
+        entranceEnds.set(name, { run: e.run, lon: e.lon, lat: e.lat, heading: e.heading });
     }
   }
   for (const list of chunksByRun.values()) list.sort((a, b) => a.k - b.k);
@@ -173,7 +190,17 @@ export function expresswaySpots(tiles: readonly XwTile[]): XwWarpSpot[] {
     if (isTaken) return;
     seen.add(name);
     const { at, junction } = anchor;
-    spots.push({ name, role, xid: at.chunk.id, lat: at.lat, lon: at.lon, runS: at.s, junction });
+    const approach = role === "entrance" ? entranceEnds.get(name) : undefined;
+    spots.push({
+      name,
+      role,
+      xid: at.chunk.id,
+      lat: at.lat,
+      lon: at.lon,
+      runS: at.s,
+      junction,
+      ...(approach ? { approach } : {}),
+    });
   };
   for (const [runId, list] of chunksByRun) {
     const run = runs.get(runId);
@@ -268,4 +295,224 @@ export function deckPose(
   if (y === null) return null;
   const at = pos.add(leftOf(dir, laneCentreOffset(seg, lane))).setY(y);
   return { at, yaw: Math.atan2(dir.x, dir.z), surfaceY: y };
+}
+
+/**
+ * How far before the street's junction J with an entrance's connector an entrance's car is put (m):
+ * time to see the ramp ahead and turn in. Less where the connector is long, so that the way from the
+ * car to the ramp's foot stays within APPROACH_REACH_M, but never under MIN_APPROACH_M.
+ */
+export const APPROACH_M = 40;
+/**
+ * The most way from the car to the ramp's foot (along the street to J, then the connector, m). Why:
+ * the place chosen should be the one in view; 汐留入口's connector is about 32 m long, and 40 m before
+ * its J put the car 72 m from the foot (headless check, 2026-12-10).
+ */
+export const APPROACH_REACH_M = 55;
+/** The least way before J an entrance's car is put (m): room to turn in from the lane. */
+export const MIN_APPROACH_M = 15;
+/** A ramp's deck end is taken as its ground end within this of the entrance's point (m). */
+const GROUND_END_REACH_M = 5;
+/**
+ * How far from the ground end the street is looked for along the connectors and the ramp's own
+ * foot (m): joinExpressway's connector can follow GSI's at-grade line (rule (a)) for some way.
+ */
+const CONNECTOR_REACH_M = 300;
+/**
+ * How far up its own deck from the ground end a ramp is walked for a street (m): a street crossing
+ * the foot is joined to it there (joinExpressway's rule (c)); one under the deck further up is not.
+ */
+const FOOT_REACH_M = 60;
+/** How many street pieces back from J the approach point is looked for. */
+const MAX_BACK_HOPS = 8;
+/** A street piece is followed back from J only as straight on as this (deg): not round a corner. */
+const STRAIGHT_ON_DEG = 30;
+/** A car is kept this far off a segment's ends (m), as deckLanding. */
+const END_CLEARANCE_M = 2;
+
+/**
+ * Where an entrance's car is put, best first: `approach` on the street that comes into the
+ * connector's street end J, APPROACH_M before J and facing it; `connector` on the connector's
+ * street end facing the ramp (no street at J that a car may come in by); `ramp` on the ramp's deck
+ * near its ground end (no connector: joinExpressway's ramp_unattached). `sign` is the way the car
+ * faces along the segment (1: along its points).
+ */
+export type EntranceLanding = {
+  kind: "approach" | "connector" | "ramp";
+  seg: Segment;
+  s: number;
+  sign: 1 | -1;
+  /**
+   * The lane to put the car in: the left one, or the right one (by the centre line) where the way
+   * onto the connector at J is a right turn (第34条第2項: a right turn is made from the centre side).
+   * Why not always the left: 芝公園入口 is a right turn off a three-lane street, and a car put in the
+   * left lane 40 m before had to cross two lanes to make it (the autopilot gave up there).
+   */
+  lane: "left" | "right";
+};
+/** Past this the way onto the connector at J is a turn (deg), not straight on. */
+const TURN_DEG = 30;
+
+/**
+ * A ramp's at-grade connector (joinExpressway): a line of the expressway's class (ramp) from OSM
+ * with no chunk, on the ground. Why not by its node ids: the page's graph keeps only numbers.
+ */
+function isConnector(seg: Segment): boolean {
+  const line = seg.line;
+  return (
+    line.xid === undefined && isExpressway(line) && sourceOf(line) === "osm" && structureOf(line) === "ground"
+  );
+}
+
+/** s clamped END_CLEARANCE_M off a segment's ends (its middle if it is shorter than twice that). */
+function keptOffEnds(seg: Segment, s: number): number {
+  const isShort = seg.length < END_CLEARANCE_M * 2;
+  if (isShort) return seg.length / 2;
+  return Math.min(seg.length - END_CLEARANCE_M, Math.max(END_CLEARANCE_M, s));
+}
+
+/**
+ * Where an entrance's car goes (EntranceLanding), from ramp `run`'s ground end at local point `p`:
+ * the deck segment of the run with an end within GROUND_END_REACH_M of p gives the ground end's
+ * node; from it the ramp path (connectors against their way, and the run's own deck segments up
+ * the ramp: a street crossing inside the foot joins there, joinExpressway's rule (c)) is walked
+ * nearest first to the first node a street `isStreet` takes meets: J. Of J's streets, the one a car
+ * may drive into J by (its one-way) turning least onto the path there, APPROACH_M before J (less on
+ * a long connector: APPROACH_REACH_M). Null while the run's deck is
+ * not in the graph, or with neither connector nor a deck `isDeck` takes (no collider yet).
+ */
+export function entranceLanding(
+  graph: Pick<RoadGraph, "segments" | "nodes" | "sample">,
+  run: string,
+  p: Vector3,
+  isStreet: (seg: Segment) => boolean,
+  isDeck: (seg: Segment) => boolean,
+): EntranceLanding | null {
+  const byId = new Map(graph.segments.map((seg) => [seg.id, seg]));
+  const isOwnDeck = (seg: Segment) => seg.line.xid?.split(":")[0] === run;
+  const flat = (v: Vector3) => Math.hypot(v.x - p.x, v.z - p.z);
+  let groundEnd: { node: number; seg: Segment } | null = null;
+  let bestD = GROUND_END_REACH_M;
+  for (const seg of graph.segments) {
+    if (!isOwnDeck(seg)) continue;
+    for (const [node, pt] of [
+      [seg.from, seg.pts[0]],
+      [seg.to, seg.pts[seg.pts.length - 1]],
+    ] as const) {
+      const d = flat(pt);
+      const isNearer = d < bestD;
+      if (!isNearer) continue;
+      bestD = d;
+      groundEnd = { node, seg };
+    }
+  }
+  if (!groundEnd) return null;
+
+  /** The way along `seg` from node `node` (unit, at that end). */
+  const leaving = (seg: Segment, node: number) => {
+    const isFrom = seg.from === node;
+    const { dir } = graph.sample(seg, isFrom ? 0 : seg.length);
+    return isFrom ? dir : dir.multiplyScalar(-1);
+  };
+  const isPathSeg = (seg: Segment) => isConnector(seg) || isOwnDeck(seg);
+  /**
+   * The point `before` metres back from the end of `seg` that a car driving `sign` along it comes to:
+   * on it, or on the street it comes from (the straightest one a car may drive in by, within
+   * STRAIGHT_ON_DEG). Why not cut at the segment's start: the graph cuts a wide street at every
+   * crossing (芝公園入口's J has an 11.5 m piece before it), and a car put 2 m off its start stood in
+   * the crossing behind.
+   */
+  const backFrom = (seg: Segment, sign: 1 | -1, before: number) => {
+    let cur = { seg, sign };
+    let left = before;
+    for (let hop = 0; hop < MAX_BACK_HOPS; hop++) {
+      const fits = left <= cur.seg.length - END_CLEARANCE_M;
+      if (fits) break;
+      const node = cur.sign === 1 ? cur.seg.from : cur.seg.to;
+      // The way the car goes on from that node, along cur.
+      const onward = leaving(cur.seg, node);
+      let next: { seg: Segment; sign: 1 | -1; turn: number } | null = null;
+      for (const id of graph.nodes.get(node) ?? []) {
+        const cand = byId.get(id);
+        const isCandidate =
+          cand !== undefined &&
+          cand !== cur.seg &&
+          cand.from !== cand.to &&
+          !isPathSeg(cand) &&
+          isStreet(cand);
+        if (!isCandidate) continue;
+        const candSign: 1 | -1 = cand.to === node ? 1 : -1;
+        const isAllowed = candSign === 1 ? cand.oneway !== -1 : cand.oneway !== 1;
+        if (!isAllowed) continue;
+        const arriving = leaving(cand, node).multiplyScalar(-1);
+        const turn = Math.acos(Math.max(-1, Math.min(1, arriving.dot(onward))));
+        const isStraight = turn <= (STRAIGHT_ON_DEG * Math.PI) / 180;
+        const isBetter = isStraight && (next === null || turn < next.turn);
+        if (isBetter) next = { seg: cand, sign: candSign, turn };
+      }
+      if (!next) break;
+      left -= cur.seg.length;
+      cur = { seg: next.seg, sign: next.sign };
+    }
+    const s = cur.sign === 1 ? cur.seg.length - left : left;
+    return { seg: cur.seg, s: keptOffEnds(cur.seg, s), sign: cur.sign };
+  };
+  // Nearest first over the ramp path: each node with the way a car goes on from it up the ramp.
+  type Visit = { node: number; dist: number; onward: Vector3 };
+  const seen = new Set<number>([groundEnd.node]);
+  const queue: Visit[] = [{ node: groundEnd.node, dist: 0, onward: leaving(groundEnd.seg, groundEnd.node) }];
+  let streetEnd: { seg: Segment; node: number; dist: number } | null = null;
+  while (queue.length > 0) {
+    queue.sort((a, b) => a.dist - b.dist);
+    const at = queue.shift()!;
+    const here = (graph.nodes.get(at.node) ?? []).map((id) => byId.get(id)).filter((x) => x !== undefined);
+    let best: { seg: Segment; sign: 1 | -1; turn: number; isRight: boolean } | null = null;
+    for (const seg of here) {
+      const isCandidate = !isPathSeg(seg) && isStreet(seg) && seg.from !== seg.to;
+      if (!isCandidate) continue;
+      // Coming into J along the street: its end at J, driven that way by its one-way.
+      const sign: 1 | -1 = seg.to === at.node ? 1 : -1;
+      const isAllowed = sign === 1 ? seg.oneway !== -1 : seg.oneway !== 1;
+      if (!isAllowed) continue;
+      const arriving = leaving(seg, at.node).multiplyScalar(-1);
+      const turn = Math.acos(Math.max(-1, Math.min(1, arriving.dot(at.onward))));
+      const isBetter = best === null || turn < best.turn;
+      if (!isBetter) continue;
+      // Seen from above (x east, z south), positive is a turn to the right.
+      const isRight = arriving.x * at.onward.z - arriving.z * at.onward.x > 0;
+      best = { seg, sign, turn, isRight };
+    }
+    if (best) {
+      const before = Math.max(MIN_APPROACH_M, Math.min(APPROACH_M, APPROACH_REACH_M - at.dist));
+      const isRightTurn = best.isRight && best.turn > (TURN_DEG * Math.PI) / 180;
+      const lane = isRightTurn ? ("right" as const) : ("left" as const);
+      return { kind: "approach", ...backFrom(best.seg, best.sign, before), lane };
+    }
+    for (const seg of here) {
+      const other = seg.from === at.node ? seg.to : seg.from;
+      const dist = at.dist + seg.length;
+      const isConn = isConnector(seg);
+      // Connectors are walked back from the ramp to the street (a car goes up them the other way);
+      // the run's deck only up from its ground end, within its foot, never on to the main line.
+      const isUpOwnDeck = isOwnDeck(seg) && seg.from === at.node && dist <= FOOT_REACH_M;
+      const isWalked = (isConn || isUpOwnDeck) && !seen.has(other) && dist <= CONNECTOR_REACH_M;
+      if (!isWalked) continue;
+      seen.add(other);
+      const onward = isConn ? leaving(seg, other) : graph.sample(seg, seg.length).dir;
+      queue.push({ node: other, dist, onward });
+      const isFarther = isConn && (streetEnd === null || dist > streetEnd.dist);
+      if (isFarther) streetEnd = { seg, node: other, dist };
+    }
+  }
+  if (streetEnd) {
+    // The connector's street end, facing up it towards the ramp.
+    const { seg, node } = streetEnd;
+    const sign: 1 | -1 = seg.from === node ? 1 : -1;
+    const s = sign === 1 ? END_CLEARANCE_M : seg.length - END_CLEARANCE_M;
+    return { kind: "connector", seg, s: keptOffEnds(seg, s), sign, lane: "left" };
+  }
+  const deck = groundEnd.seg;
+  const isUp = deck.from === groundEnd.node;
+  if (!isDeck(deck) || !isUp) return null;
+  return { kind: "ramp", seg: deck, s: keptOffEnds(deck, END_CLEARANCE_M), sign: 1, lane: "left" };
 }

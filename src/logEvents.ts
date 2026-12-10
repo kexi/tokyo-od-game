@@ -1410,6 +1410,8 @@ export const LOG_EVENTS = {
     /** street: the nearest street's left lane; expressway: a deck chunk (`xid`, expresswayWarp.ts). */
     kind: z.enum(["street", "expressway"]).optional(),
     xid: z.string().optional(),
+    /** An entrance chosen from the list: its ramp's run, whose foot the car is warped to (expresswayWarp.ts). */
+    entranceRun: z.string().optional(),
   }),
   /**
    * Landed: on the street (placeOnStreet follows), or on deck chunk `xid` at (lat, lon) in its left
@@ -1430,7 +1432,22 @@ export const LOG_EVENTS = {
     lon: z.number().optional(),
     surfaceY: z.number().optional(),
     yaw: z.number().optional(),
+    /**
+     * An entrance chosen from the list (expresswayWarp.ts entranceLanding): approach, on the street
+     * before its connector, facing it; connector, on the connector's street end; ramp, on the ramp's
+     * deck by its foot; main, on the main line's deck as before (warp_approach_missed).
+     */
+    landing: z.enum(["approach", "connector", "ramp", "main"]).optional(),
+    /** That landing's lane (0: by the left kerb): the rightmost where the way onto the ramp is a right turn. */
+    lane: z.number().int().nonnegative().optional(),
   }),
+  /**
+   * A warp to an entrance whose ramp's foot (`run`) was not in the graph, with neither a street, a
+   * connector nor a deck to put the car on, within deckHold.ts WARP_DECK_WAIT_MS: warped again to the
+   * main line's deck point (a warp_start of its own; warp_landed `landing: "main"`, or a street and
+   * warp_deck_missed).
+   */
+  warp_approach_missed: warning({ to: z.string(), run: z.string(), durationMs: z.number() }),
   /**
    * A warp to an expressway spot whose chunk (`xid`) had no collider in the graph within
    * deckHold.ts WARP_DECK_WAIT_MS: put on a street instead.
