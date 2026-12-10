@@ -11,6 +11,7 @@ import {
   routeName,
   routeSymbol,
   routeSymbolOf,
+  plateauRouteInfo,
 } from "../src/game/roadNames";
 import { ja } from "../src/i18n/ja";
 import { en } from "../src/i18n/en";
@@ -139,5 +140,18 @@ describe("名称層（src/game/roadNames.ts、knowledge/road-redesign-plan.md 4.
     const agents = readFileSync(join(ROOT, "AGENTS.md"), "utf8");
     expect(agents).toContain("都市高速");
     expect(agents).toContain("src/game/roadNames.ts");
+  });
+});
+
+describe("PLATEAU's route numbers in the navi's terms (plateauRouteInfo)", () => {
+  it("reads 国道 as class 0 and a 都道府県道 as class 2, with the number", () => {
+    expect(plateauRouteInfo("国道1号")).toEqual({ cls: 0, refs: ["1"], name: "" });
+    expect(plateauRouteInfo("都道407号")).toEqual({ cls: 2, refs: ["407"], name: "" });
+    expect(plateauRouteInfo("県道1号")).toEqual({ cls: 2, refs: ["1"], name: "" });
+  });
+  it("gives nothing for a name without a number, or none", () => {
+    expect(plateauRouteInfo("晴海通り")).toBeNull();
+    expect(plateauRouteInfo(undefined)).toBeNull();
+    expect(plateauRouteInfo("")).toBeNull();
   });
 });

@@ -876,6 +876,8 @@ async function main(): Promise<void> {
    * where a PLATEAU tile failed (the streets are then built on GSI alone, and the log says so).
    */
   let roadAreas: RoadAreaPolygon[] | null = null;
+  /** Whether a LOD1 tile of the load failed (the streets fitted to LOD2 only, logged). */
+  let roadAreasLod1Failed = false;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
   let roadCenter = { lat: 0, lon: 0 };
@@ -1187,8 +1189,17 @@ async function main(): Promise<void> {
       yields: work.yields,
       stagesMs,
       segments: graph.segments.length,
-      plateau: roadAreas === null ? "failed" : roadAreas.length === 0 ? "none" : "fitted",
-      plateauFitted: graph.segments.filter((s) => s.plateau).length,
+      plateau:
+        roadAreas === null
+          ? "failed"
+          : roadAreas.length === 0
+            ? "none"
+            : roadAreasLod1Failed
+              ? "lod1Failed"
+              : "fitted",
+      plateauFitted: graph.segments.filter((s) => s.plateau && s.plateau.source !== "lod1").length,
+      plateauLod1: graph.segments.filter((s) => s.plateau?.source === "lod1").length,
+      plateauNamed: graph.segments.filter((s) => s.plateauRoute).length,
       oneway: graph.segments.filter((s) => s.onewayRule).length,
       posted: graph.segments.filter((s) => s.limitKind !== "statutory").length,
       signals: control.signalCount(),
@@ -1235,13 +1246,14 @@ async function main(): Promise<void> {
     roadCenter = { lat, lon };
     pavingOrder.begin(load);
     // The water of the same tiles too: the decks of the bridges are built with the streets. And
-    // PLATEAU's road areas, which the streets are fitted to (resolving at once outside the LOD2 wards).
+    // PLATEAU's road areas, which the streets are fitted to: LOD2's carriageway, and LOD1's roads
+    // (every ward) where LOD2 has none.
     const areaWards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
     void Promise.all([
       roadTiles.around(lat, lon),
       regulationTiles.around(lat, lon),
       expressway ? expressway.roadInput(lat, lon) : Promise.resolve(null),
-      pavementTiles.roadAreasAround(lat, lon, areaWards),
+      pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
     ])
       .then(([lines, regs, xw, plateauRoads]) => {
@@ -1250,7 +1262,8 @@ async function main(): Promise<void> {
         roadLines = lines;
         roadRegs = regs;
         roadExpressway = xw;
-        roadAreas = plateauRoads;
+        roadAreas = plateauRoads?.areas ?? null;
+        roadAreasLod1Failed = plateauRoads?.lod1Failed ?? false;
         roadDataCenter = { lat, lon };
         roadDataLoad = load;
         return buildRoadNetwork();
@@ -1278,7 +1291,7 @@ async function main(): Promise<void> {
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
           const isCarWaiting = needsStreetSpawn || warping !== null;
-          const paving = { load, polys, roads: roads ?? [], wards, arrivedAt: performance.now() };
+          const paving = { load, polys, roads: roads?.areas ?? [], wards, arrivedAt: performance.now() };
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);

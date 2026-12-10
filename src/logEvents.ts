@@ -365,11 +365,15 @@ export const LOG_EVENTS = {
     stagesMs: z.record(z.string(), z.number()).optional(),
     segments: count,
     /**
-     * PLATEAU's road areas for the load: fitted to (`fitted`), none in these wards (`none`), or a tile
-     * that failed, so the streets were built on GSI alone (`failed`); and the segments fitted.
+     * PLATEAU's road areas for the load: fitted to (`fitted`), none in these wards (`none`), a LOD2 tile
+     * that failed, so the streets were built on GSI alone (`failed`), or a LOD1 tile that failed, so
+     * LOD2 alone was fitted to (`lod1Failed`); and the segments fitted.
      */
-    plateau: z.enum(["fitted", "none", "failed"]).optional(),
+    plateau: z.enum(["fitted", "none", "failed", "lod1Failed"]).optional(),
     plateauFitted: count.optional(),
+    /** Segments placed by LOD1's whole road (no LOD2 carriageway there), and those given PLATEAU's route. */
+    plateauLod1: count.optional(),
+    plateauNamed: count.optional(),
     oneway: count,
     posted: count,
     signals: count,
@@ -1855,6 +1859,11 @@ export const LOG_EVENTS = {
     roadAreaPolygons: count,
     /** Street segments fitted to PLATEAU's carriageway (0 with --no-fit). */
     fitted: count,
+    /** Street segments placed by LOD1's whole road where LOD2 has no carriageway, and those given a route. */
+    placedByLod1: count.optional(),
+    named: count.optional(),
+    /** GSI's 橋・トンネル flags against PLATEAU's section on the same streets (plateauRoads.ts). */
+    sections: counts.optional(),
     segments: count,
     regulations: z.boolean(),
     counts,

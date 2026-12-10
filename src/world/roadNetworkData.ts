@@ -46,8 +46,9 @@ export type RoadNetworkInput = {
   origin: Geodetic;
   expressway?: XwRoadInput;
   /**
-   * PLATEAU's road areas (車道部・車道交差部・島) of the same tiles: the streets they cover are moved
-   * onto their carriageway and take its width (plateauRoads.ts). Absent outside the LOD2 wards.
+   * PLATEAU's road areas of the same tiles (LOD2's 車道部・車道交差部・島, LOD1's roads): the streets they
+   * cover are moved onto their carriageway and take its width, or (LOD1 only) moved onto the road's
+   * middle (plateauRoads.ts). Absent where none were loaded.
    */
   roadAreas?: RoadAreaPolygon[];
 };

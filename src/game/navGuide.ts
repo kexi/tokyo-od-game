@@ -1,3 +1,4 @@
+import { plateauRouteInfo } from "./roadNames";
 import { log } from "../log";
 import type { Voice } from "../ai/tts";
 import type { Vector3 } from "three";
@@ -437,7 +438,9 @@ export class NavGuide {
    */
   private roadName(seg: Segment | null, now: number): string | null {
     if (!seg) return null;
-    const label = roadLabel(this.routes.get(seg.id), seg.line.kind, this.place.town !== "");
+    // OSM's route where one is matched, else PLATEAU's route number on the street (LOD1/LOD2).
+    const info = this.routes.get(seg.id) ?? plateauRouteInfo(seg.plateauRoute) ?? undefined;
+    const label = roadLabel(info, seg.line.kind, this.place.town !== "");
     if (label) {
       this.lastRoad = { label, at: now };
       return label;

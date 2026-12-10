@@ -14,7 +14,7 @@ import type { LocalFrame } from "../src/geo/frame.ts";
 import { joinExpressway, type XwRoadInput } from "../src/world/expresswayRoads.ts";
 import { applyRegulations, type AppliedRegulations, type RegulationData } from "../src/world/regulations.ts";
 import type { RoadAreaPolygon } from "../src/world/pavements.ts";
-import { fitGraphToPlateau } from "../src/world/plateauRoads.ts";
+import { fitGraphToPlateau, type PlateauFitSummary } from "../src/world/plateauRoads.ts";
 import { RoadGraph, type RoadLine } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, roadLinesOfTile } from "../src/world/roadTiles.ts";
 
@@ -151,10 +151,10 @@ export function gameStreetGraph(
   regs: RegulationData | null,
   /** PLATEAU's road areas round the streets, fitted to as the worker does (plateauRoads.ts). */
   roadAreas: readonly RoadAreaPolygon[] = [],
-): { graph: RoadGraph; applied: AppliedRegulations | null } {
+): { graph: RoadGraph; applied: AppliedRegulations | null; plateau: Omit<PlateauFitSummary, "originals"> } {
   const joined = joinExpressway(streets, xw, () => {});
   const graph = new RoadGraph(joined, frame, () => {});
-  const { originals } = fitGraphToPlateau(graph, roadAreas, frame);
+  const { originals, ...plateau } = fitGraphToPlateau(graph, roadAreas, frame);
   // Matched on the streets' GSI points, placed on the moved ones, as the worker does.
   const applied = regs === null ? null : applyRegulations(graph, regs, frame, () => {}, originals);
   // One-way as the section was resolved (regulations.ts streetSectionOf takes the rule's direction
@@ -163,5 +163,5 @@ export function gameStreetGraph(
   // turn the street back to two-way (main.ts setClock → roads.ts) and splits the same carriageway
   // into lanes both ways; which hour to pick would then decide what the probes count.
   for (const seg of graph.segments) seg.oneway = seg.onewayRule?.dir ?? seg.line.oneway;
-  return { graph, applied };
+  return { graph, applied, plateau };
 }

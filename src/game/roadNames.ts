@@ -150,3 +150,19 @@ export function isExpresswayName(text: string): boolean {
     text,
   );
 }
+
+/**
+ * A route as PLATEAU names it (gml_name: 「国道1号」「都道407号」), in the navi's terms (RouteInfo's
+ * class and numbers): 国道 class 0, a 都道府県道 class 2, nothing else (a name without a number).
+ * For the streets no OSM route is matched to (navGuide.ts).
+ */
+export function plateauRouteInfo(
+  route: string | null | undefined,
+): { cls: 0 | 2; refs: string[]; name: string } | null {
+  const text = route?.trim() ?? "";
+  const national = /^国道(\d+)号$/.exec(text);
+  if (national) return { cls: 0, refs: [national[1]], name: "" };
+  const prefectural = /^(?:都|道|府|県)道(\d+)号$/.exec(text);
+  if (prefectural) return { cls: 2, refs: [prefectural[1]], name: "" };
+  return null;
+}
