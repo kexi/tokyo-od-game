@@ -92,6 +92,7 @@ import { Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { StreetLights } from "./world/streetLights";
+import { UtilityPoles } from "./world/utilityPoles";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
@@ -1062,6 +1063,21 @@ async function main(): Promise<void> {
     traffic,
     player: vehicle,
   });
+  // 電柱 and 電線 on the residential streets (rebuilt with the graph, after the lamps they keep clear of).
+  // ?poles=off leaves them out, colliders and all: the A/B of the drives with and without them.
+  const isPolesOff = new URLSearchParams(location.search).get("poles") === "off";
+  const drawingSize = new Vector2();
+  const utilityPoles = new UtilityPoles(scene, world, {
+    groundAt: footY,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isCut: (x, z) => {
+      const isNone = groundCuts.isEmpty();
+      if (isNone) return false;
+      const g = frame.toGeodetic(new Vector3(x, 0, z));
+      return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    viewHeight: () => renderer.getDrawingBufferSize(drawingSize).y,
+  });
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
   const orbis = new OrbisDevices(
@@ -1177,6 +1193,24 @@ async function main(): Promise<void> {
     );
     await measure("orbis", () => orbis.rebuild(graph, frame));
     await measure("streetLights", () => streetLights.rebuildAsync(graph, work), true);
+    await measure(
+      "utilityPoles",
+      () =>
+        utilityPoles.rebuildAsync(
+          isPolesOff ? null : graph,
+          {
+            furniture: [
+              ...signs.postPositions(),
+              ...control.signalPoles.map((p) => p.pos),
+              ...streetLights.feet(),
+              ...furniture.hydrants,
+            ],
+            crosswalks: (applied?.crossings ?? []).map((c) => c.pos),
+          },
+          work,
+        ),
+      true,
+    );
     log("road_network_built", {
       durationMs: performance.now() - started,
       cpuMs: work.cpuMs,
@@ -1675,6 +1709,7 @@ async function main(): Promise<void> {
           expresswaySigns?.reanchor();
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
+          utilityPoles.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
@@ -3443,7 +3478,11 @@ async function main(): Promise<void> {
       return;
     }
     setLoading(() => i18n.t("loading.shaders"), 0.95);
+    // The poles' parts and wires: built here even with no pole in reach of the start.
+    await utilityPoles.ready();
+    utilityPoles.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
+    utilityPoles.setPrewarm(false);
   };
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
@@ -3776,7 +3815,7 @@ async function main(): Promise<void> {
       // Kerbs and the ground are bumps, not accidents; nor is a blow the car took standing
       // (vehicleBlow.ts: its own speed going in, from the mass contact's record or before the steps).
       const own = ownKmhIntoBlow(record, ownKmhBeforeSteps);
-      const { isAccident, isStandingBump } = judgeVehicleBlow(what, kmh, own);
+      const { isAccident, isStandingBump, blowKmh } = judgeVehicleBlow(what, kmh, own);
       if (isStandingBump)
         log("vehicle_bump", {
           ownKmh: r1(own),
@@ -3789,8 +3828,9 @@ async function main(): Promise<void> {
       // judgeVehicleBlow never calls the ground an accident; the check keeps the type narrow.
       // Why not padImpact here too: written as deltaVFrom "mass", its stand-in read as a real blow
       // (a bicycle only touched at 13 km/h got 16.4 km/h); without a record, the velocities.
+      // Reported at the speed the blow was judged by: against a post the car is at 0 km/h after it.
       if (isAccident && what !== "ground")
-        onAccident(what, kmh, "", record, accidentOther(other, what, record));
+        onAccident(what, blowKmh, "", record, accidentOther(other, what, record));
     });
 
     // The camera's view for open-world spawning (traffic and people appear and leave out of it).
@@ -4386,6 +4426,7 @@ async function main(): Promise<void> {
     env.update(dt, focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
     streetLights.update(dt, camera, env, wall);
+    utilityPoles.update(camera, wall);
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
@@ -7124,6 +7165,11 @@ async function main(): Promise<void> {
       hideables: {
         traffic: () => traffic.objects(),
         pedestrians: () => pedestrians.list.map((p) => p.object),
+        // Hidden through the poles' own switch: their update() sets the meshes' visible every frame.
+        utilityPoles: () => {
+          utilityPoles.suppress();
+          return [];
+        },
       },
       loadState: () => ({
         isRoadsLoading: roadsLoading,
@@ -7248,6 +7294,7 @@ async function main(): Promise<void> {
         getMission: () => missions.current,
         furniture,
         streetLights,
+        utilityPoles,
         orbis,
         guideSigns,
         groundY,

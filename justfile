@@ -316,6 +316,12 @@ make-orbis-model:
     uv run scripts/textures/orbis_textures.py
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/orbis.py -- public/models/orbis.glb
 
+# 電柱（配電柱・腕金・がいし・柱上変圧器・通信の接続箱・遠景の柱）を Blender CLI でモデリングし public/models/utility_pole.glb を書き出す（寸法 assets/poles/pole.json を src/world/utilityPoleSpec.ts から作り直してから）
+make-utility-pole-model:
+    pnpm exec tsx scripts/utilityPoleSpec.ts
+    pnpm exec oxfmt assets/poles/pole.json
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/utility_pole.py -- public/models/utility_pole.glb
+
 # 可搬式オービス（三脚の測定部・ストロボ・地面のケース）を Blender CLI でモデリングし public/models/portable_orbis.glb を書き出す
 make-portable-orbis-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/portable_orbis.py -- public/models/portable_orbis.glb
