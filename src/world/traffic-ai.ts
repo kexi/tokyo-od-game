@@ -519,6 +519,8 @@ const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
 const STOP_LINE_GAP = 4.5;
+/** Speed (m/s) a car with no way on keeps on to the end of its road (junctionSpeed). */
+const DEAD_END_CREEP = 1;
 /** A rider looks for the wider road's traffic (TrafficAI.entryWait) from this far short of its road's end (m). */
 const ENTRY_LOOK_M = 40;
 /**
@@ -1613,7 +1615,13 @@ export class TrafficAI {
   /** cornerSpeed's look at the junction ahead from its angle (as before the turning arcs). */
   private junctionSpeed(graph: RoadGraph, c: AiCar, left: number): number {
     const next = this.peekNext(graph, c);
-    if (!next) return Math.sqrt(2 * 2.5 * Math.max(0, left - 2));
+    // No way on: a traffic car goes on to the end at walking pace, where advance() stands it, turns it
+    // round after 25 s or lets it leave out of view. Why not 2 m short (as before, #186): advance()
+    // never ran there, and the car and the queue behind it stood for good (46 % of the long stands at
+    // 高円寺南, 66 % at 銀座). Why not an adopted car (a rider, a bus): its pilot decides at the end,
+    // and it never leaves by itself; it stands 2 m short as before.
+    if (!next && c.pilot) return Math.sqrt(2 * 2.5 * Math.max(0, left - 2));
+    if (!next) return Math.max(DEAD_END_CREEP, Math.sqrt(2 * 2.5 * Math.max(0, left)));
     // The whole turn: the way in, and the way out 12 m past the junction (short pieces included).
     const end = this.lanePoint(graph, c.seg, c.dir, c.seg.length).dir;
     const out = this.aheadPose(graph, c, left + 12).dir;
