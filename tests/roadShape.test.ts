@@ -66,7 +66,8 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
-  });
+    // Builds and checks the whole 丸の内 tile: 3–6 s alone, past the 5 s default with other files.
+  }, 30_000);
 });
 
 // A frame at 丸の内 and lines given in metres east / north of it.
