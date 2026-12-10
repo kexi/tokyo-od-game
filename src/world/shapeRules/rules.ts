@@ -20,7 +20,7 @@ import { SHAPE_LIMITS } from "./limits";
  * one violation per place, with where it is (lat / lon) and how far over the limit it goes.
  */
 
-export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5";
+export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6";
 
 export type ShapeViolation = {
   rule: ShapeRuleId;
@@ -42,6 +42,11 @@ export type ShapeInput = {
   sidewalks: readonly SidewalkPolygon[];
   /** PLATEAU 車道部・車道交差部・島 round the graph; empty where there are none (S5 then finds nothing). */
   roadAreas?: readonly RoadAreaPolygon[];
+  /**
+   * The drawn ground's height (m) at a local (x, z), the one ground the asphalt, kerbs, people, cars
+   * and colliders stand on (terrainSurface.ts); null where not loaded. Absent: S6 finds nothing.
+   */
+  heightAt?: (x: number, z: number) => number | null;
 };
 
 export type ShapeRule = {
@@ -89,6 +94,13 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
     limit: SHAPE_LIMITS.lanesOffCarriagewayM2,
     measure: lanesOffCarriageway,
   },
+  {
+    id: "S6",
+    title: "路面が縦に波打たない",
+    unit: "m",
+    limit: SHAPE_LIMITS.surfaceWaveM,
+    measure: surfaceWaves,
+  },
 ];
 
 /** Every rule's violations, and their count per rule. */
@@ -96,7 +108,7 @@ export function checkShape(input: ShapeInput): {
   counts: Record<ShapeRuleId, number>;
   violations: ShapeViolation[];
 } {
-  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0 } satisfies Record<ShapeRuleId, number>;
+  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, S6: 0 } satisfies Record<ShapeRuleId, number>;
   const violations: ShapeViolation[] = [];
   for (const rule of SHAPE_RULES) {
     const found = rule.measure(input);
@@ -332,6 +344,85 @@ function lanesOffCarriageway({ graph, frame, roadAreas = [] }: ShapeInput): Shap
     if (round2(area) <= SHAPE_LIMITS.lanesOffCarriagewayM2) continue;
     centre.divideScalar(area / cell);
     out.push(violationAt("S5", seg, frame, centre, area));
+  }
+  return out;
+}
+
+/** S6 samples the street's surface this far apart (m), against the straight line through this window (m). */
+const S6_STEP = 2;
+const S6_WINDOW = 28;
+
+/**
+ * The surface along a street's centreline, sampled every S6_STEP m: how far it leaves the straight
+ * line fitted to it over S6_WINDOW m (the window clipped at the segment's ends; a steady grade is no
+ * wave). Null where a sample has no ground or the street is on a deck.
+ */
+export function surfaceProfile(
+  graph: RoadGraph,
+  seg: Segment,
+  heightAt: (x: number, z: number) => number | null,
+): { worst: number; at: Vector3 } | null {
+  const isOnDeck = seg.line.bridge === true || seg.elev !== undefined;
+  if (isOnDeck || seg.length < S6_STEP * 2) return null;
+  const n = Math.max(2, Math.round(seg.length / S6_STEP));
+  const pos: Vector3[] = [];
+  const h: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const p = graph.sample(seg, (seg.length * i) / n).pos.clone();
+    const y = heightAt(p.x, p.z);
+    if (y === null) return null;
+    pos.push(p);
+    h.push(y);
+  }
+  const step = seg.length / n;
+  const half = Math.max(1, Math.round(S6_WINDOW / 2 / step));
+  let worst = 0;
+  let at = pos[0];
+  for (let i = 0; i <= n; i++) {
+    const lo = Math.max(0, i - half);
+    const hi = Math.min(n, i + half);
+    // The straight line through the window (least squares), so a steady grade is no wave, even
+    // where the window is cut short at the segment's end.
+    let sk = 0;
+    let sh = 0;
+    let skk = 0;
+    let skh = 0;
+    const m = hi - lo + 1;
+    for (let k = lo; k <= hi; k++) {
+      sk += k;
+      sh += h[k];
+      skk += k * k;
+      skh += k * h[k];
+    }
+    const denom = m * skk - sk * sk;
+    const slope = denom > 0 ? (m * skh - sk * sh) / denom : 0;
+    const line = (sh - slope * sk) / m + slope * i;
+    const dev = Math.abs(h[i] - line);
+    if (dev > worst) {
+      worst = dev;
+      at = pos[i];
+    }
+  }
+  return { worst, at };
+}
+
+/**
+ * S6: a street's surface (the drawn ground under its asphalt) leaves the straight line through it
+ * over 28 m by more than surfaceWaveM somewhere along the segment: a dip or hump a driver feels. The
+ * value is the largest departure (m), where it is. What it counts besides waves: a change of grade
+ * (3 % to level gives 9.8 cm, 5 % gives 16.4 cm) and a vertical curve tighter than about R 300 m
+ * (R 330: 11.4 cm, R 200: 18.8 cm); and, read on the terrain, a street the game lays on a deck over
+ * water (water.deckAt) or over the expressway's cut is measured on the ground under it. The window
+ * stays inside one segment, so a hump at a junction is half seen from each side.
+ */
+function surfaceWaves({ graph, frame, heightAt }: ShapeInput): ShapeViolation[] {
+  if (!heightAt) return [];
+  const out: ShapeViolation[] = [];
+  for (const seg of graph.segments) {
+    if (!usesGroundSurface(seg.line)) continue;
+    const profile = surfaceProfile(graph, seg, heightAt);
+    if (!profile || round2(profile.worst) <= SHAPE_LIMITS.surfaceWaveM) continue;
+    out.push(violationAt("S6", seg, frame, profile.at, profile.worst));
   }
   return out;
 }

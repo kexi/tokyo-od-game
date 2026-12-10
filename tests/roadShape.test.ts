@@ -205,6 +205,20 @@ describe("each rule finds what it is for", () => {
     expect(countsWith([]).S5).toBe(0);
   });
 
+  it("S6: a 0.5 m dip along a street counts, a steady 3 % slope does not", () => {
+    const street = lineOf([
+      [-100, 0],
+      [100, 0],
+    ]);
+    const graph = gameStreetGraph([street], noXw, frame, null).graph;
+    const run = (heightAt: (x: number, z: number) => number) =>
+      checkShape({ graph, frame, sidewalks: [], heightAt }).counts.S6;
+    expect(run((x) => 0.03 * x)).toBe(0);
+    expect(run((x) => (Math.abs(x) < 6 ? -0.5 : 0))).toBe(1);
+    // No ground given: nothing to judge.
+    expect(checkShape({ graph, frame, sidewalks: [] }).counts.S6).toBe(0);
+  });
+
   it("S4: a sidewalk with a hole over the lanes (a square round an island of road) does not count the hole", () => {
     const street = lineOf([
       [-50, 0],

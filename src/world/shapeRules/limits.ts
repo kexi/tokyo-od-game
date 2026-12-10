@@ -32,4 +32,6 @@ export const SHAPE_LIMITS = {
   sidewalkOnLanesM2: 1,
   /** S5: lane area (m²) off PLATEAU's road on a street it covers before it counts as a violation. */
   lanesOffCarriagewayM2: 1,
+  /** S6: largest departure (m) of a street's surface from the straight line through it over 28 m. */
+  surfaceWaveM: 0.1,
 } as const;

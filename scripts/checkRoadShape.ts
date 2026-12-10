@@ -22,12 +22,18 @@ import type { RoadAreaPolygon } from "../src/world/pavements.ts";
 import { checkShape, SHAPE_RULES, type SidewalkPolygon } from "../src/world/shapeRules/rules.ts";
 import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
+import { Vector3 } from "three";
+import { TERRAIN_ZOOM } from "../src/config.ts";
+import { meshHeightAt } from "../src/world/terrainSurface.ts";
+import { BuildDem } from "./demTiles.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 // --no-fit builds the streets without fitting them to PLATEAU's carriageway (the "before" of the fit).
 const isFitOff = process.argv.includes("--no-fit");
-const [label, tilesArg] = process.argv.slice(2).filter((a) => a !== "--no-fit");
+// --no-heights skips S6 (no DEM read: the drawn ground needs GSI's elevation tiles, cached in .cache/gsi-dem).
+const isHeightsOff = process.argv.includes("--no-heights");
+const [label, tilesArg] = process.argv.slice(2).filter((a) => a !== "--no-fit" && a !== "--no-heights");
 const hasLabel = label !== undefined && !label.startsWith("-");
 if (!hasLabel) throw new Error("usage: checkRoadShape.ts <label> [tiles-dir]");
 const tilesDir = resolve(tilesArg ?? join(ROOT, ".qa", "road-smooth", "tiles"));
@@ -90,10 +96,30 @@ for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-
   }
 }
 
+// The drawn ground, as scripts/expresswayTerrainProbe.ts reads it: the build's DEM through the
+// terrain mesh's own triangles (meshHeightAt), the one ground the asphalt is laid on.
+let heightAt: ((x: number, z: number) => number | null) | undefined;
+if (!isHeightsOff) {
+  const dem = new BuildDem();
+  const corners: Array<[number, number]> = [];
+  const [lon0, lon1] = [tileXToLon(Math.min(...xs), 16), tileXToLon(Math.max(...xs) + 1, 16)];
+  const [lat1, lat0] = [tileYToLat(Math.min(...ys), 16), tileYToLat(Math.max(...ys) + 1, 16)];
+  for (let lon = lon0; lon <= lon1 + 0.005; lon += 0.004)
+    for (let lat = lat0; lat <= lat1 + 0.004; lat += 0.003) corners.push([lon, lat]);
+  await dem.prefetch(corners);
+  const sampler = {
+    sampleGlobal: (gx: number, gy: number) =>
+      dem.heightAt(tileXToLon(gx / 256, TERRAIN_ZOOM), tileYToLat(gy / 256, TERRAIN_ZOOM)),
+  };
+  heightAt = (x, z) => {
+    const g = frame.toGeodetic(new Vector3(x, 0, z));
+    return meshHeightAt(sampler, g.lat, g.lon);
+  };
+}
 const started = performance.now();
 const { graph } = gameStreetGraph(lines, { lines: [], ends: [] }, frame, regs, isFitOff ? [] : roadAreas);
 const fitted = graph.segments.filter((seg) => seg.plateau).length;
-const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas });
+const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas, heightAt });
 const checkMs = Math.round(performance.now() - started);
 
 for (const rule of SHAPE_RULES)

@@ -1,0 +1,91 @@
+{
+  "name": "road-heights",
+  "description": "路面の縦断の波（形のルール S6）。晴海通りの谷（35.6732, 139.7621）と、S6 の大きい所（日本橋兜町 35.6828, 139.7748、皇居外苑 35.6801, 139.7536、竹橋 35.6872, 139.7537）を低い斜めの視点と真上から見て、谷やこぶが本物（地下道の出入口・橋の取付け・濠沿い）か地形データの誤りかを確かめる。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261210,
+    "moment": "2026-11-10T11:00:00+09:00",
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "harumi-dip",
+      "start": [35.6732, 139.7621],
+      "views": [
+        {
+          "id": "harumi-dip-low",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6732, "lon": 139.7621, "h": 0, "ref": "ground" } },
+          "altitudeM": 8,
+          "pitchDeg": 12,
+          "angleDeg": 120,
+          "expect": { "geometry": "谷の形（低い斜め）" }
+        },
+        {
+          "id": "harumi-dip-side",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6732, "lon": 139.7621, "h": 0, "ref": "ground" } },
+          "altitudeM": 10,
+          "pitchDeg": 10,
+          "angleDeg": 30,
+          "expect": { "geometry": "谷を横から" }
+        },
+        {
+          "id": "harumi-dip-top",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6732, "lon": 139.7621, "h": 0, "ref": "ground" } },
+          "altitudeM": 90,
+          "pitchDeg": 90,
+          "expect": { "geometry": "真上: 地下道の出入口・高架" }
+        }
+      ]
+    },
+    {
+      "id": "kabutocho",
+      "start": [35.68281, 139.77477],
+      "views": [
+        {
+          "id": "kabutocho-low",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68281, "lon": 139.77477, "h": 0, "ref": "ground" } },
+          "altitudeM": 8,
+          "pitchDeg": 12,
+          "angleDeg": 45,
+          "expect": { "geometry": "こぶ・谷" }
+        },
+        {
+          "id": "kabutocho-top",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68281, "lon": 139.77477, "h": 0, "ref": "ground" } },
+          "altitudeM": 90,
+          "pitchDeg": 90,
+          "expect": { "geometry": "真上" }
+        }
+      ]
+    },
+    {
+      "id": "gaien",
+      "start": [35.68006, 139.75356],
+      "views": [
+        {
+          "id": "gaien-low",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68006, "lon": 139.75356, "h": 0, "ref": "ground" } },
+          "altitudeM": 8,
+          "pitchDeg": 12,
+          "angleDeg": 0,
+          "expect": { "geometry": "こぶ・谷" }
+        },
+        {
+          "id": "gaien-top",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68006, "lon": 139.75356, "h": 0, "ref": "ground" } },
+          "altitudeM": 90,
+          "pitchDeg": 90,
+          "expect": { "geometry": "真上" }
+        }
+      ]
+    }
+  ]
+}
