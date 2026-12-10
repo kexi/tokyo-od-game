@@ -1,0 +1,218 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Vector3 } from "three";
+import { describe, expect, it } from "vitest";
+import { gameStreetGraph } from "../scripts/gameStreets";
+import { LocalFrame } from "../src/geo/frame";
+import { smoothCentreline, turnDeg } from "../src/world/centreline";
+import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
+import { leftOf, type RoadLine } from "../src/world/roads";
+import {
+  checkShape,
+  SHAPE_RULES,
+  type ShapeRuleId,
+  type SidewalkPolygon,
+} from "../src/world/shapeRules/rules";
+import { placeFrame, roadsOf, tileData } from "./roadFixtures";
+
+const FIXTURES = join(import.meta.dirname, "fixtures", "road-shape");
+const noXw = { lines: [], ends: [] };
+
+/**
+ * The street shape rules (src/world/shapeRules/rules.ts, knowledge/road-shape-rules.md) on a frozen
+ * place: the streets made from the 丸の内 regulation tile's own lines as tests/roadFixtures.ts makes
+ * them (GSI tiles are served for real-time use and not committed), with that tile's regulations,
+ * and PLATEAU's 歩道部 of the 2 × 2 z16 tiles 58210–58211 × 25806–25807 inside it
+ * (tests/fixtures/road-shape/sidewalks.json, scripts/makeRoadShapeFixture.ts). budget.json holds the
+ * most violations each rule may have there, as measured when the rules came in (2026-12-10; on
+ * origin/main before the smoothing: S1 241, S2 62, S3 0, S4 53):
+ * - S2 0: the asphalt's inner edge is kept from folding (ribbon.ts).
+ * - S1 17, not 0: these lines are JARTIC's, whose points are rounded to 1e-5° (about 1 m) and zigzag
+ *   by that step where they bend; a curve drawn through every point cannot be smooth there. On GSI's
+ *   own lines (丸の内〜銀座, 25 tiles) the same rule went 808 → 3.
+ * - S3 0: none of the fixture's lines goes on as another of a much different width.
+ * - S4 53: the lanes are not fitted to PLATEAU's carriageway yet (that is the next change).
+ * Lower a budget when a change brings a count down; never raise one to pass.
+ */
+describe("street shape rules on 丸の内 (frozen fixture)", () => {
+  it("stays within each rule's budget", () => {
+    const tile = "14552-6451";
+    const frame = placeFrame(tile);
+    const { graph } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile));
+    const { sidewalks } = JSON.parse(readFileSync(join(FIXTURES, "sidewalks.json"), "utf8")) as {
+      sidewalks: SidewalkPolygon[];
+    };
+    const budget = JSON.parse(readFileSync(join(FIXTURES, "budget.json"), "utf8")) as Record<
+      ShapeRuleId,
+      number
+    >;
+    // The place is really there: a budget passes trivially on an empty graph or no sidewalks.
+    expect(graph.segments.length).toBeGreaterThan(300);
+    expect(sidewalks.length).toBeGreaterThan(500);
+    const { counts } = checkShape({ graph, frame, sidewalks });
+    expect(counts.S4).toBeGreaterThan(0);
+    for (const rule of SHAPE_RULES)
+      expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
+  });
+});
+
+// A frame at 丸の内 and lines given in metres east / north of it.
+const frame = new LocalFrame(35.68, 139.765, 40);
+const M_PER_LAT = 110_950;
+const M_PER_LON = 111_320 * Math.cos((35.68 * Math.PI) / 180);
+const lonLat = (east: number, north: number) => [139.765 + east / M_PER_LON, 35.68 + north / M_PER_LAT];
+const lineOf = (pts: Array<[number, number]>, extra: Partial<RoadLine> = {}): RoadLine => ({
+  coords: pts.flatMap(([e, n]) => lonLat(e, n)),
+  width: 9,
+  oneway: 0,
+  kind: "local",
+  ...extra,
+});
+const square = (e0: number, n0: number, e1: number, n1: number): SidewalkPolygon => ({
+  rings: [[...lonLat(e0, n0), ...lonLat(e1, n0), ...lonLat(e1, n1), ...lonLat(e0, n1)]],
+});
+const countsOf = (lines: RoadLine[], sidewalks: SidewalkPolygon[] = []) =>
+  checkShape({ graph: gameStreetGraph(lines, noXw, frame, null).graph, frame, sidewalks }).counts;
+
+/** A digitised curve: 8 points on a 40 m radius, 20° apart. */
+const curve: Array<[number, number]> = Array.from({ length: 8 }, (_, i) => {
+  const a = (i * 20 * Math.PI) / 180;
+  return [40 * Math.sin(a), 40 - 40 * Math.cos(a)];
+});
+
+describe("each rule finds what it is for", () => {
+  it("S1: a 20° kink at every point of a curve drawn as given (not GSI's), none once smoothed", () => {
+    expect(countsOf([lineOf(curve, { source: "osm" })]).S1).toBe(6);
+    expect(countsOf([lineOf(curve)]).S1).toBe(0);
+  });
+
+  it("S1: a real corner (90°) is not a kink", () => {
+    expect(
+      countsOf([
+        lineOf(
+          [
+            [0, 0],
+            [40, 0],
+            [40, 40],
+          ],
+          { source: "osm" },
+        ),
+      ]).S1,
+    ).toBe(0);
+  });
+
+  it("S2: a 22 m street round a 10 m curve would fold its inner edge; the ribbon draws that side in", () => {
+    const tight = curve.map(([e, n]) => [e / 4, n / 4] as [number, number]); // 10 m radius
+    const { graph } = gameStreetGraph([lineOf(tight, { width: 22 })], noXw, frame, null);
+    const seg = graph.segments[0];
+    // How far an edge runs back between sections, as S2 measures it (the curve turns left: the
+    // inner edge is the left one, 11 m out).
+    const worstBack = (reach: { left: number; right: number }) => {
+      const rows = ribbonRows(graph, seg, 0, seg.length, reach);
+      let worst = 0;
+      for (const side of [11, -11]) {
+        const edge = (r: (typeof rows)[number]) => r.pos.clone().add(leftOf(r.dir, lateralAt(r, side)));
+        for (let i = 0; i + 1 < rows.length; i++) {
+          const d = stepAlong(rows[i], rows[i + 1]);
+          if (d)
+            worst = Math.max(
+              worst,
+              -edge(rows[i + 1])
+                .sub(edge(rows[i]))
+                .setY(0)
+                .dot(d),
+            );
+        }
+      }
+      return worst;
+    };
+    // S2 reads the rows the surface draws; with no reach given they are not drawn in, and fold.
+    expect(worstBack({ left: 0, right: 0 })).toBeGreaterThan(0.05);
+    expect(worstBack({ left: 11, right: 11 })).toBeLessThan(0.01);
+    expect(countsOf([lineOf(tight, { width: 22 })]).S2).toBe(0);
+  });
+
+  it("S3: a street that goes on 4.3 m wide from 16 m is a width step; 9 m to 9 m is not", () => {
+    const west = lineOf(
+      [
+        [-60, 0],
+        [0, 0],
+      ],
+      { width: 16 },
+    );
+    const east = (width: number) =>
+      lineOf(
+        [
+          [0, 0],
+          [60, 0],
+        ],
+        { width },
+      );
+    expect(countsOf([west, east(4.3)]).S3).toBe(1);
+    const west9 = lineOf([
+      [-60, 0],
+      [0, 0],
+    ]);
+    expect(countsOf([west9, east(9)]).S3).toBe(0);
+  });
+
+  it("S4: a sidewalk over the lanes counts, one beside them does not", () => {
+    const street = lineOf([
+      [-50, 0],
+      [50, 0],
+    ]);
+    expect(countsOf([street], [square(-5, -1, 5, 1)]).S4).toBe(1);
+    expect(countsOf([street], [square(-5, 6, 5, 8)]).S4).toBe(0);
+  });
+
+  it("S4: a sidewalk with a hole over the lanes (a square round an island of road) does not count the hole", () => {
+    const street = lineOf([
+      [-50, 0],
+      [50, 0],
+    ]);
+    const ringed: SidewalkPolygon = {
+      rings: [square(-20, -20, 20, 20).rings[0], square(-30, -6, 30, 6).rings[0]],
+    };
+    expect(countsOf([street], [ringed]).S4).toBe(0);
+    expect(countsOf([street], [square(-20, -20, 20, 20)]).S4).toBe(1);
+  });
+});
+
+/** The turn at each inner point of a polyline (degrees). */
+const turnsOf = (pts: Vector3[]) =>
+  pts.slice(1, -1).map((p, i) => {
+    const a = new Vector3().subVectors(p, pts[i]).normalize();
+    const c = new Vector3().subVectors(pts[i + 2], p).normalize();
+    return turnDeg(a, c);
+  });
+
+/** A point given east / north in metres, in the frame's axes (north is −z). */
+const v = ([e, n]: [number, number]) => new Vector3(e, 0, -n);
+
+describe("smoothCentreline", () => {
+  it("passes through every given point and keeps both ends", () => {
+    const given = curve.map(v);
+    const out = smoothCentreline(given);
+    for (const p of given) expect(out.some((q) => q.distanceTo(p) < 1e-9)).toBe(true);
+    expect(out[0].equals(given[0])).toBe(true);
+    expect(out.at(-1)!.equals(given.at(-1)!)).toBe(true);
+  });
+
+  it("turns a curve of 20° points into pieces of a few degrees", () => {
+    expect(Math.max(...turnsOf(curve.map(v)))).toBeCloseTo(20, 5);
+    expect(Math.max(...turnsOf(smoothCentreline(curve.map(v))))).toBeLessThan(8);
+  });
+
+  it("keeps a real corner sharp", () => {
+    const out = smoothCentreline(
+      (
+        [
+          [0, 0],
+          [40, 0],
+          [40, 40],
+        ] as Array<[number, number]>
+      ).map(v),
+    );
+    expect(out).toHaveLength(3);
+  });
+});

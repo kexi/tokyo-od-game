@@ -47,13 +47,13 @@ import { laneCentreOffset, laneLeftEdge, laneWidth as laneWidthOf, sectionOf } f
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import { MARKING, planCrosswalk, planMarkings, planStopLine, type MarkingBar } from "./roadMarkings";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { lateralAt, ribbonRows } from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
 import { STREET_LIFT_M } from "./terrainSurface";
 import { retireObject } from "../render/retire";
 
-const STEP = 2.5; // metres between cross-sections; dense enough to hug the terrain mesh
 // Wide carriageways are also split across their width: a single quad spanning 30 m sits
 // tens of centimetres off the terrain in the middle, burying markings and letting the ground
 // photo show through.
@@ -504,24 +504,29 @@ export class RoadSurface {
   ): Generator<void> {
     // 0.1, not more: 停止線 are 0.45 m deep and must not be dropped as degenerate.
     if (s1 - s0 < 0.1) return;
-    const n = Math.max(1, Math.ceil((s1 - s0) / STEP));
+    const rows = ribbonRows(graph, seg, s0, s1, {
+      left: Math.max(0, offset + width / 2),
+      right: Math.max(0, width / 2 - offset),
+    });
+    const n = rows.length - 1;
     const cols = Math.max(1, Math.ceil(width / ACROSS));
     const base = b.pos.length / 3;
     const left = new Vector3();
     for (let i = 0; i <= n; i++) {
       const checkpoint = i % 32 === 0;
       if (checkpoint) yield;
-      const { pos, dir } = graph.sample(seg, s0 + ((s1 - s0) * i) / n);
+      const row = rows[i];
+      const { pos, dir, s } = row;
       for (let k = 0; k <= cols; k++) {
         // From the left edge (offset + width/2) to the right edge.
         const edge = offset + width / 2 - (width * k) / cols;
-        leftOf(dir, edge, left);
+        leftOf(dir, lateralAt(row, edge), left);
         const x = pos.x + left.x;
         const z = pos.z + left.z;
         const y = this.surfaceAt(x, z);
         b.pos.push(x, (y ?? 0) + LIFT + extraLift, z);
         if (uv && b.uv) {
-          const along = i / n;
+          const along = (s - s0) / (s1 - s0);
           b.uv.push(uv.u[0] + ((uv.u[1] - uv.u[0]) * k) / cols, uv.flip ? 1 - along : along);
         }
       }

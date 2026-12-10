@@ -1854,6 +1854,38 @@ export const LOG_EVENTS = {
     bicycleTrack12h: count,
   }),
   /**
+   * scripts/checkRoadShape.ts counted one street shape rule (src/world/shapeRules/rules.ts) on the
+   * streets built from a folder of tiles: the rule, its Japanese title, the violations and the limit
+   * in the rule's unit.
+   */
+  road_shape_rule: info({
+    label: z.string(),
+    rule: z.enum(["S1", "S2", "S3", "S4"]),
+    title: z.string(),
+    count,
+    limit: z.number(),
+    unit: z.enum(["deg", "m", "m2"]),
+  }),
+  /**
+   * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and
+   * their 歩道部 polygons), the graph's segments, whether regulations were applied, the count per
+   * rule, how long the rules took and the JSON file with every violation.
+   */
+  road_shape_checked: info({
+    label: z.string(),
+    tilesDir: z.string(),
+    gsiTiles: count,
+    plateauWards: ids,
+    sidewalkPolygons: count,
+    segments: count,
+    regulations: z.boolean(),
+    counts,
+    checkMs: milliseconds,
+    file: z.string(),
+  }),
+  /** scripts/makeRoadShapeFixture.ts wrote the PLATEAU 歩道部 fixture of tests/roadShape.test.ts. */
+  road_shape_fixture_written: info({ file: z.string(), sources: ids, polygons: count }),
+  /**
    * scripts/bus-hours.ts counted the 都営バス weekday trips of a GTFS feed: its version and SHA-256,
    * the weekday services and trips, the earliest first stop time and latest last one (GTFS HH:MM, past
    * 24:00 the next morning), and per clock hour the trips starting and the trips on the road.

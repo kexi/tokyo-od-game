@@ -52,6 +52,22 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * 1,905 entries), with every street's entries in every cell as they were; no other row of any
  * aspect, nor fingerprints.json or discrete.json, changed.
  *
+ * Updated again on purpose by the smooth centrelines (道路の形のルール, 2026-12-10,
+ * knowledge/road-shape-rules.md): GSI's lines (and so these fixture lines) are drawn as a curve
+ * through their points (centreline.ts: pieces of about 4°, bowing at most 1 m off a chord, real
+ * corners over 60° kept), and the asphalt is mitred at every point with its inner edge kept from
+ * folding (ribbon.ts). Against the rows before (origin/main c6f3b483): the graph's point counts
+ * changed on 103, 203 and 95 segments and nothing else in the graph at 丸の内; at 渋谷 three segments
+ * lost or gained JARTIC matches (a 通行止め, 65, and 115/70/72/116 on one segment each: the curve now
+ * leaves its own JARTIC line's chords by up to half a point's turn, past the matcher's 25° near
+ * soft corners), at 芝公園 one segment took OSM's 2 lanes; the applied crossings, signs and stop
+ * lines moved along their segments; 1, 6 and 7 of 961 nearest-segment cells changed hands; no
+ * route changed its steps or turns (6, 16 and 3 of 23 changed length, by at most 0.3 %); the same
+ * 6 autopilot starts drive (4, 3 and 3 traces changed, also because the autopilot now slows for
+ * a street's curves by their radius, bendSpeedAhead, as drivePath no longer finds them as bends);
+ * and every surface mesh and fingerprint moved with the curve. The darwin baseline
+ * (fingerprints.json, discrete.json) was retaken.
+ *
  * Inputs are the frozen regulation, turn-lane and street-lane tiles of
  * tests/fixtures/sign-placement (sources in its LICENSE.txt; read by tests/roadFixtures.ts): GSI tiles are served for real-time use, so the roads are the regulation
  * tile's own lines, as in tests/signPlacement.test.ts. Unlike there, each line gets a kind, a

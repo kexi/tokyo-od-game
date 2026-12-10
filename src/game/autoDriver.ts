@@ -165,6 +165,8 @@ export type DriveWorld = {
 const ACCEL = 1.8; // m/s², gentle for passengers
 const BRAKE = 4.5;
 const TURN_SPEED = 4.2; // m/s (15 km/h) through left/right turns
+/** On a street, the curvature windows bendSpeedAhead reads start this far behind the car (m). */
+const STREET_BEND_BEHIND = 15;
 const STOP_GAP = 3.2; // front bumper this far before a stop line / obstacle
 const OFF_ROUTE = 14; // m from the route (bumped, spun): plan again from where the car is
 // Throttle that balances the chassis' linear damping at a speed (0.12·m·v / engine force).
@@ -935,10 +937,19 @@ export class AutoDriver {
       const vCorner = isTurn ? TURN_SPEED : Math.max(TURN_SPEED, Math.sqrt(LATERAL_ACCEL * c.radius));
       v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * 2.5 * Math.max(0, c.from - this.at)));
     }
-    // The expressway's curves (its chunks bend in many small kinks, no corner of drivePath's): no
-    // faster than its radius allows, slowing in time.
+    // Curves of the driven path, the expressway's and the streets' (both bend in many small kinks,
+    // no corner of drivePath's: the chunks, and GSI's centrelines since they are drawn as a curve,
+    // centreline.ts): no faster than their radius allows, slowing in time. On a street the corners
+    // above are left out: a turn and a bend set their own speed, and a turn's rounded path is
+    // tighter than the car is held to through it.
+    // On a street the windows start one window behind the car, so the one it is in counts too:
+    // a street's curve is short, and looking only ahead let the car speed up halfway round it as
+    // the window ahead reached the straight.
     const isOnExpressway = runOf(seg) !== null;
-    if (isOnExpressway) v = Math.min(v, bendSpeedAhead(route, this.at));
+    const vBend = isOnExpressway
+      ? bendSpeedAhead(route, this.at)
+      : bendSpeedAhead(route, this.at, STREET_BEND_BEHIND, route.corners);
+    v = Math.min(v, vBend);
     // Turns without a curve of their own (a corner too cramped to round). Not the expressway's
     // merges and exits: they are slight, and their curve is the ramp's (bendSpeedAhead).
     const next = route.maneuvers.find((m) => m.at > this.at - 2 && !m.xw);

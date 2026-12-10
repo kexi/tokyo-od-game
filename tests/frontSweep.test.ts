@@ -370,7 +370,11 @@ describe("the car in front where the autopilot follows its path round turns and 
           });
         }
         const r = drive([line(pts, 12, 1)], [0, 60], north, [R + 120, 150 + R], cars);
-        expectOnTime(r.arrived, MAIN.bend[R][i]);
+        // Against the same drive with no car standing (MAIN.bend was main's, when the car took these
+        // 5°-a-point arcs at the limit; it now slows to √(2.5 m/s² · R), bendSpeedAhead on streets).
+        const free = drive([line(pts, 12, 1)], [0, 60], north, [R + 120, 150 + R], []);
+        expect(free.arrived).toBeGreaterThanOrEqual(MAIN.bend[R][i]);
+        expectOnTime(r.arrived, free.arrived);
       });
     }
   });

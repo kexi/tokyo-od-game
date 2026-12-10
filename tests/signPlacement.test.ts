@@ -32,6 +32,13 @@ import { design, gatherPosts, mountPost } from "../src/world/signs";
  * 2.5 m 交通規制基準 asks over a pavement and never go under 1.8 m (201 posts did), and 42 posts
  * stand on two (three plates, or a 327の7 board wider than 1.2 m). The rows above it are unchanged.
  *
+ * Rewritten on purpose by the smooth centrelines (2026-12-10, knowledge/road-shape-rules.md): the
+ * streets here are the regulation lines themselves, now drawn as a curve through their points (up
+ * to 1 m off the chords), so the plates placed from the same JARTIC anchors onto them land in
+ * slightly different places, and a few come and go. Against the rows before (c6f3b483):
+ * placeSigns gives 955 → 958, 1,425 → 1,423 and 1,025 → 1,029 signs (no kind gained or lost more
+ * than 10), and 720 of 1,063, 725 of 1,514 and 818 of 1,212 post rows are unchanged.
+ *
  * The inputs are frozen copies of three regs / turnlanes tiles (tests/fixtures/sign-placement, with
  * their sources), so `just fetch-regs` does not rewrite the snapshot.
  *
