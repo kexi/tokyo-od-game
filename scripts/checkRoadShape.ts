@@ -23,6 +23,8 @@ import { decodeLod1Tile, type RoadAreaPolygon } from "../src/world/pavements.ts"
 import { checkShape, SHAPE_RULES, type SidewalkPolygon } from "../src/world/shapeRules/rules.ts";
 import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
+import { PolygonIndex } from "../src/world/polygonIndex.ts";
+import { WATER_ZOOM, waterPolygons } from "../src/world/waterGeometry.ts";
 import { Vector3 } from "three";
 import { TERRAIN_ZOOM } from "../src/config.ts";
 import { drawnGridOf, drawnHeightAt, type GridDem } from "../src/world/terrainSurface.ts";
@@ -105,6 +107,29 @@ for (const t of gsiTiles) {
   }
 }
 
+// GSI's water (waterarea) in the same tiles: where a street crosses it the game lays a deck, which S6
+// judges by its banks rather than the ground under it (rules.ts isOverWater).
+const water: Array<{ kind: "water"; rings: number[][] }> = [];
+for (const t of gsiTiles) {
+  const bytes = await readFile(t.file);
+  if (bytes.length === 0) continue;
+  const layer = new VectorTile(new Pbf(new Uint8Array(bytes))).layers.waterarea;
+  if (!layer) continue;
+  for (let i = 0; i < layer.length; i++)
+    for (const poly of waterPolygons(layer.feature(i).loadGeometry(), t.x, t.y, layer.extent))
+      water.push({
+        kind: "water",
+        rings: poly.map((ring) => {
+          const lonLat: number[] = [];
+          for (let k = 0; k + 1 < ring.length; k += 2)
+            lonLat.push(tileXToLon(ring[k], WATER_ZOOM), tileYToLat(ring[k + 1], WATER_ZOOM));
+          return lonLat;
+        }),
+      });
+}
+const waterIndex = new PolygonIndex(water, frame);
+const isOverWater = (x: number, z: number) => waterIndex.has(x, z);
+
 const sidewalks: SidewalkPolygon[] = [];
 const roadAreas: RoadAreaPolygon[] = [];
 const wards: string[] = [];
@@ -162,7 +187,7 @@ const { graph, plateau } = gameStreetGraph(
 const fitted = graph.segments.filter((seg) => seg.plateau && seg.plateau.source !== "lod1").length;
 const placedByLod1 = graph.segments.filter((seg) => seg.plateau?.source === "lod1").length;
 const named = graph.segments.filter((seg) => seg.plateauRoute).length;
-const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas, heightAt });
+const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas, heightAt, isOverWater });
 const checkMs = Math.round(performance.now() - started);
 
 for (const rule of SHAPE_RULES)
@@ -183,10 +208,10 @@ let groundFit: Record<string, unknown> | null = null;
 if (grid && heightAt) {
   const gridOf = drawnGridOf(frame);
   const t0 = performance.now();
-  const fit = fitStreets(graph, gridOf, grid, heightOn, fitOptions, fitRounds);
+  const fit = fitStreets(graph, gridOf, grid, heightOn, fitOptions, fitRounds, isOverWater);
   const solveMs = Math.round(performance.now() - t0);
   // Timed per z15 chunk as the game would solve it: one round's samples, split by chunk.
-  const samples = streetSamples(graph, gridOf, heightAt);
+  const samples = streetSamples(graph, gridOf, heightAt, isOverWater);
   const byChunk = new Map<string, typeof samples>();
   for (const sample of samples) {
     const key = `${Math.floor(sample.i / TERRAIN_SEGMENTS)}/${Math.floor(sample.j / TERRAIN_SEGMENTS)}`;
@@ -204,7 +229,7 @@ if (grid && heightAt) {
   const onFitted = heightOn(withOffsets(grid, fit.offsets));
   const over = (at: (x: number, z: number) => number | null) =>
     graph.segments.flatMap((seg) => {
-      const p = streetProfile(graph, seg, at);
+      const p = streetProfile(graph, seg, at, isOverWater);
       return p && Math.round(p.worst * 100) / 100 > SHAPE_LIMITS.surfaceWaveM
         ? [{ seg: seg.id, worstM: Math.round(p.worst * 1000) / 1000, at: frame.toGeodetic(p.at) }]
         : [];

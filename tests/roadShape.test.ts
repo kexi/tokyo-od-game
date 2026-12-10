@@ -105,6 +105,9 @@ const roadArea = (
   rings: square(e0, n0, e1, n1).rings,
 });
 
+/** A moat 30 m wide across x = 0, and a 6 m wet strip at x 40…46 (S6's decks). */
+const moat = (x: number) => Math.abs(x) < 15;
+const strip = (x: number) => x > 40 && x < 46;
 /** A 0.3 m dip 10 m long, centred on x = 0. */
 const junctionDip = (x: number) => (Math.abs(x) < 5 ? -0.3 : 0);
 
@@ -242,6 +245,28 @@ describe("each rule finds what it is for", () => {
     // Off a straight line over 28 m by about 13 cm, which the straight-line S6 (before 2026-12-10) counted.
     expect(run((x) => (x * x) / (2 * 500))).toBe(0);
     expect(run((x) => (Math.abs(x) < 20 ? (x * x) / (2 * 100) : (20 * Math.abs(x) - 200) / 100))).toBe(1);
+  });
+
+  it("S6: the ground under a deck over water is not judged; a bank road brushing the water is", () => {
+    const graph = gameStreetGraph(
+      [
+        lineOf([
+          [-100, 0],
+          [100, 0],
+        ]),
+      ],
+      noXw,
+      frame,
+      null,
+    ).graph;
+    const run = (ground: (x: number) => number, isOverWater?: (x: number) => boolean) =>
+      checkShape({ graph, frame, sidewalks: [], heightAt: (x) => ground(x), isOverWater }).counts.S6;
+    // A moat 30 m wide (x −15…15) whose ground is 3 m down: a crossing (≥ 15 m), decked from bank to bank.
+    const underMoat = (x: number) => (moat(x) ? -3 : 0);
+    expect(run(underMoat)).toBe(1);
+    expect(run(underMoat, moat)).toBe(0);
+    // A 6 m wet strip inside the segment (x 40…46) 0.5 m down: a bank road brushing the polygon, on the ground.
+    expect(run((x) => (strip(x) ? -0.5 : 0), strip)).toBe(1);
   });
 
   it("S6: a dip at a junction is seen whole from both streets, as on one street", () => {

@@ -754,6 +754,14 @@ describe("GSI のトンネルの道（roadTiles.ts roadLinesOfTile、PR 7b の 3
       [false, true],
     ]);
   });
+
+  it("drops GSI's 庭園路 (ftCode 2711, 2713): park paths are not streets", () => {
+    const features = [feature(2711), feature(2701), feature(2713)];
+    const tile = {
+      layers: { road: { length: features.length, extent: 4096, feature: (i: number) => features[i] } },
+    } as unknown as VectorTile;
+    expect(roadLinesOfTile(tile, 58208, 25813)).toHaveLength(1);
+  });
 });
 
 describe("低い径間の両側の盛土（P2.7-6 PR 7a2、実行時は変えない）", () => {

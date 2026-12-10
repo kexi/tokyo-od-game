@@ -12,6 +12,7 @@ import { GSI, TERRAIN_ZOOM } from "../src/config.ts";
 import { decodeGsiDem, latToTileY, lonToTileX } from "../src/geo/tiles.ts";
 import { cornerFoot, fillBlanks, footGround, parseDemText, smoothGround } from "../src/world/demData.ts";
 import { log } from "../src/log.ts";
+import { overrideGround } from "../src/world/groundOverrides.ts";
 import { decodePng } from "./png.ts";
 
 const SIZE = 256;
@@ -84,7 +85,8 @@ export class BuildDem {
       if (this.tiles.has(key)) continue;
       const [x, y] = key.split("/").map(Number);
       const { data, bed } = await this.raw(x, y);
-      const ground = smoothGround(data);
+      // As DemStore: the places surveyed mid-dig set to their level (groundOverrides.ts), then smoothed.
+      const ground = smoothGround(overrideGround(data, x, y));
       this.tiles.set(key, ground);
       const hasBed = bed !== null && bed.some((v) => !Number.isNaN(v));
       if (hasBed) this.feet.set(key, footGround(ground, bed));
