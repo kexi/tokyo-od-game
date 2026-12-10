@@ -483,7 +483,8 @@ function moveChain(
         const shift = offsetAt(s);
         if (Math.abs(shift) > Math.abs(biggest)) biggest = shift;
       }
-    if (displaced <= 0.01) return;
+    // Inserted points (a straight piece bent across) count too: `biggest` is the profile along it.
+    if (Math.max(displaced, Math.abs(biggest)) <= 0.01) return;
     segments++;
     max = Math.max(max, Math.abs(biggest));
     const own: Vector3[] = [];
