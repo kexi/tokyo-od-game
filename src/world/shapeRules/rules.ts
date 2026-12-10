@@ -348,20 +348,20 @@ function lanesOffCarriageway({ graph, frame, roadAreas = [] }: ShapeInput): Shap
   return out;
 }
 
-/** S6 samples the street's surface this far apart (m), against its mean over this window (m). */
+/** S6 samples the street's surface this far apart (m), against the straight line through this window (m). */
 const S6_STEP = 2;
 const S6_WINDOW = 28;
 
 /**
  * The surface along a street's centreline, sampled every S6_STEP m: how far it leaves the straight
  * line fitted to it over S6_WINDOW m (the window clipped at the segment's ends; a steady grade is no
- * wave), and how much its slope changes from one 10 m chord to the next. Null where a sample has no ground or the street is on a deck.
+ * wave). Null where a sample has no ground or the street is on a deck.
  */
 export function surfaceProfile(
   graph: RoadGraph,
   seg: Segment,
   heightAt: (x: number, z: number) => number | null,
-): { worst: number; at: Vector3; slopeChange: number } | null {
+): { worst: number; at: Vector3 } | null {
   const isOnDeck = seg.line.bridge === true || seg.elev !== undefined;
   if (isOnDeck || seg.length < S6_STEP * 2) return null;
   const n = Math.max(2, Math.round(seg.length / S6_STEP));
@@ -403,20 +403,17 @@ export function surfaceProfile(
       at = pos[i];
     }
   }
-  const chord = Math.max(1, Math.round(10 / step));
-  let slopeChange = 0;
-  for (let i = chord; i + chord <= n; i++) {
-    const before = (h[i] - h[i - chord]) / (chord * step);
-    const after = (h[i + chord] - h[i]) / (chord * step);
-    slopeChange = Math.max(slopeChange, Math.abs(after - before));
-  }
-  return { worst, at, slopeChange };
+  return { worst, at };
 }
 
 /**
  * S6: a street's surface (the drawn ground under its asphalt) leaves the straight line through it
- * over 28 m by more than surfaceWaveM somewhere along the segment: a dip or hump a driver feels. The value is the largest
- * departure (m), where it is.
+ * over 28 m by more than surfaceWaveM somewhere along the segment: a dip or hump a driver feels. The
+ * value is the largest departure (m), where it is. What it counts besides waves: a change of grade
+ * (3 % to level gives 9.8 cm, 5 % gives 16.4 cm) and a vertical curve tighter than about R 300 m
+ * (R 330: 11.4 cm, R 200: 18.8 cm); and, read on the terrain, a street the game lays on a deck over
+ * water (water.deckAt) or over the expressway's cut is measured on the ground under it. The window
+ * stays inside one segment, so a hump at a junction is half seen from each side.
  */
 function surfaceWaves({ graph, frame, heightAt }: ShapeInput): ShapeViolation[] {
   if (!heightAt) return [];
