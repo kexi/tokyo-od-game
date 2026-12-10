@@ -381,6 +381,7 @@ describe("点滅 at a junction OSM tags blinker (T4)", () => {
         speed: 0,
         route: [],
         served: -1,
+        half: 2.25,
         waited: 0,
         serial: 1,
       };
@@ -412,6 +413,7 @@ describe("点滅 at a junction OSM tags blinker (T4)", () => {
         speed: 10,
         route: [],
         served: -1,
+        half: 2.25,
         waited: 0,
         serial: 1,
       };
