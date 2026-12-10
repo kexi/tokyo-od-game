@@ -523,6 +523,8 @@ export const ROADWAY_TRAIL_M: Assumption<number> = {
  * its own 幅員 times `widerBy`; it waits, its front at the wider road's carriageway edge, while a
  * vehicle coming along it toward the junction would get there within the time the rider takes from
  * where it is to clear it at `paceMps` or faster, and `marginS` more; up to `reachM` up that road.
+ * Going straight on across a road neither clearly wider nor clearly narrower, it waits the same way
+ * for a vehicle coming along it from its left (第36条第1項第1号, #185).
  */
 export const ROADWAY_ENTRY_YIELD: Assumption<{
   widerBy: number;
