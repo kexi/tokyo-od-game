@@ -112,6 +112,10 @@ type AiCar = {
   route: Array<{ seg: Segment; dir: 1 | -1 }>;
   /** Seconds standing at a dead end (no way on): it leaves once out of view. */
   deadEnd: number;
+  /** Seconds standing face to face with a standing car coming the other way (look()'s `facing`). */
+  facing: number;
+  /** Given up on a face-to-face standoff (FACING_GIVE_UP_S): it leaves once out of view. */
+  stuck: boolean;
   /** Its class, mass with driver, people and load, and motion for the collisions (massContacts). */
   massClass: MassClass;
   mass: MassiveBody;
@@ -505,6 +509,12 @@ const MAX_LEAN = 0.6; // rad, a bike leaned well over in a tight turn
  */
 const WALK_ACROSS_BELOW = 0.3;
 const WALK_ACROSS_MPS = 0.4;
+/**
+ * Seconds two cars stand face to face on a street too narrow to pass before the younger one gives up
+ * and leaves once out of view (#186: no car backs up or makes way, and on 2.5–4.3 m two-way streets
+ * the pair stood until the run ended).
+ */
+const FACING_GIVE_UP_S = 20;
 const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
@@ -909,7 +919,7 @@ export class TrafficAI {
       // Never vanish in front of the camera: only out of view, or very far (or stuck at a dead end).
       // An adopted car leaves only when its owner releases it.
       const away = pos.distanceTo(focus);
-      const isGoneUnseen = (away > DESPAWN_RADIUS || c.deadEnd > 0) && !this.isSeen(pos);
+      const isGoneUnseen = (away > DESPAWN_RADIUS || c.deadEnd > 0 || c.stuck) && !this.isSeen(pos);
       const isLeaving = !c.pilot && (away > FAR || isGoneUnseen);
       if (isLeaving) {
         this.remove(c);
@@ -969,6 +979,7 @@ export class TrafficAI {
     this.noteOutForRider(c, pos, dir);
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
+    this.noteFacing(c, look.facing, dt);
     if (kerb) this.noteKerb(c, kerb);
     // With no rider about any longer, the follow it was on has ended. Why (PR B3, the round-8 review's
     // nit made check-bicycles read it every frame): kept, a car that stayed behind a rider for its own
@@ -2007,7 +2018,7 @@ export class TrafficAI {
     ps: number,
     /** What kerbLook decided on the riders at the left edge this frame (null: none about). */
     kerb: KerbStep | null = null,
-  ): { gap: number; playerAhead: number | null } {
+  ): { gap: number; playerAhead: number | null; facing: AiCar | null } {
     let gap = Infinity;
     const y = c.ground + 0.86;
     const standstill = 4.75 + c.half;
@@ -2116,6 +2127,8 @@ export class TrafficAI {
     // From where this car's body is along the path it drives on (drivePath), no band: worked out once
     // and only for a rider and a car meeting near.
     let fromBody: LookWay | null = null;
+    let nearestAgainst: AiCar | null = null;
+    let nearestAgainstGap = Infinity;
     for (const o of this.cars) {
       if (o === c) continue;
       // A rider and a car coming the other way (PR B3): in the way only if their bodies would meet
@@ -2168,8 +2181,15 @@ export class TrafficAI {
       const fleeing = isPasser ? (along: Vector3) => this.isHeadedAlong(o, along) : undefined;
       // Why not a closure made at each look for the heading's test: the grid of streets
       // (tests/bicycles.test.ts) ran 1.35–1.38 s with it, 1.33–1.37 s with it written out (5 runs each).
-      const isAgainst = beyond > 0 && Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
-      consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, lane, isAgainst);
+      const isFacing = Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
+      const isAgainst = beyond > 0 && isFacing;
+      const taken = consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, lane, isAgainst);
+      const isStandingAgainst =
+        taken !== null && isFacing && !isRider && o.kerbRider === null && o.speed < 0.2;
+      if (isStandingAgainst && taken - (o.half - 2.25) < nearestAgainstGap) {
+        nearestAgainst = o;
+        nearestAgainstGap = taken - (o.half - 2.25);
+      }
     }
     // A rider a too-late follow drops back from is the car in front with its centre behind this car's
     // too (the band and the line only take in what is ahead of the centre).
@@ -2198,7 +2218,9 @@ export class TrafficAI {
       : consider(player, 2.2, isPlayerFleeing, 0, lane, beyond > 0 && pf.dot(dir) < -0.5);
     gap = Math.min(gap, this.rightTurnWait(graph, c), this.turnInWait(graph, c));
     if (isRider) gap = Math.min(gap, this.entryWait(graph, c, player, pf, ps));
-    return { gap, playerAhead };
+    // The car coming the other way that stands nearest in its way, when it is what holds it (#186).
+    const facing = nearestAgainst !== null && nearestAgainstGap <= gap + 1e-6 ? nearestAgainst : null;
+    return { gap, playerAhead, facing };
   }
 
   /**
@@ -2543,6 +2565,19 @@ export class TrafficAI {
   /** Whether car `o` heads along `along` (within 60°). */
   private isHeadedAlong(o: AiCar, along: Vector3): boolean {
     return Math.sin(o.yaw) * along.x + Math.cos(o.yaw) * along.z > 0.5;
+  }
+
+  /**
+   * Count the seconds it stands face to face with `facing` (look()), and give up after
+   * FACING_GIVE_UP_S: the younger of the two (the higher id), or this one when the other is not
+   * counting, leaves once out of view (#186). Why not back up or pull aside: neither is modelled.
+   */
+  private noteFacing(c: AiCar, facing: AiCar | null, dt: number): void {
+    const isStandoff = facing !== null && c.speed < 0.2 && !c.pilot;
+    c.facing = isStandoff ? c.facing + dt : 0;
+    if (!isStandoff || c.facing < FACING_GIVE_UP_S) return;
+    const isTheOneToGo = c.id > facing.id || facing.facing === 0 || facing.pilot !== null;
+    if (isTheOneToGo) c.stuck = true;
   }
 
   /**
@@ -3143,6 +3178,8 @@ export class TrafficAI {
       front: vehicle.wheels.filter((w) => FRONT_WHEEL.test(w.name)),
       route: [],
       deadEnd: 0,
+      facing: 0,
+      stuck: false,
       xwLane: 0,
       lookGap: null,
       firstSeen: null,
@@ -3363,6 +3400,8 @@ export class TrafficAI {
         front: (vehicle?.wheels ?? []).filter((w) => FRONT_WHEEL.test(w.name)),
         route: [],
         deadEnd: 0,
+        facing: 0,
+        stuck: false,
         xwLane: 0,
         lookGap: null,
         firstSeen: null,
