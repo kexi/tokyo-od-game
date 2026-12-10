@@ -1906,7 +1906,10 @@ export class TrafficAI {
       if (action === "stop") return dist + STOP_LINE_GAP;
     }
     if (c.served === approach.id) return Infinity;
-    const isStanding = dist < 3 && c.speed < 0.2;
+    // Standing at the line: its front halts 0.25 m + its half short of the line's "car" (STOP_LINE_GAP),
+    // so a long body stands farther back (a bus 5.75 m). Why not 3 m for all (#186): a bus or lorry
+    // never got within it and stood at the sign for good (12 % of the long stands at 銀座).
+    const isStanding = dist < c.half + 0.75 && c.speed < 0.2;
     c.waited = isStanding ? c.waited + dt : 0;
     // After the stop, on only when no crossing traffic is coming into the junction — at 赤の点滅 the
     // crossing road usually flashes 黄 (it goes on with care and does not stop), as the autopilot's
