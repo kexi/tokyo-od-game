@@ -4345,7 +4345,8 @@ async function main(): Promise<void> {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
     }
-    buildings.setFacadeClock(env.now(), env.wetness);
+    // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
+    buildings.setFacadeClock(env.shownNow(), env.wetness);
     const isDark = env.nightFactor > 0.25 || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });

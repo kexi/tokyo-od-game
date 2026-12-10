@@ -39,15 +39,22 @@ describe("a b3dm tile's load records", () => {
     expect(scene).toMatchObject({ batchTable: null, featureTable: null });
   });
 
-  it("nothing in src/ reads them: dropLoadRecords is the one place that touches them", () => {
+  it("nothing in src/ keeps them: only dropLoadRecords and readBuildingRecords touch them", () => {
+    // readBuildingRecords copies a few bytes a building out of the batch table into new typed
+    // arrays before load-model drops it, and returns only those (buildingRecords.ts).
     const touching = sources(join(ROOT, "src")).flatMap((path) => {
       const lines = readFileSync(path, "utf8").split("\n");
-      // The body of dropLoadRecords: from its line to the first line that closes it.
-      const first = lines.findIndex((l) => l.startsWith("export function dropLoadRecords"));
-      const last = first >= 0 ? lines.findIndex((l, i) => i > first && l === "}") : -1;
+      // A function's body: from its line to the first line that closes it.
+      const bodyOf = (start: string) => {
+        const first = lines.findIndex((l) => l.startsWith(start));
+        const last = first >= 0 ? lines.findIndex((l, i) => i > first && l === "}") : -1;
+        return (i: number) => first >= 0 && i >= first && i <= last;
+      };
+      const isInDrop = bodyOf("export function dropLoadRecords");
+      const isInRead = bodyOf("export function readBuildingRecords");
       return lines.flatMap((line, i) => {
-        const isInDrop = first >= 0 && i >= first && i <= last;
-        const isTouch = LOAD_RECORDS.test(line) && !isComment(line) && !isInDrop;
+        const isAllowed = isInDrop(i) || isInRead(i);
+        const isTouch = LOAD_RECORDS.test(line) && !isComment(line) && !isAllowed;
         return isTouch ? [`${relative(ROOT, path)}:${i + 1}: ${line.trim()}`] : [];
       });
     });

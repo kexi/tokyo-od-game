@@ -130,6 +130,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     yields: 0,
   },
   building_worker_failed: { error: "x" },
+  building_records_failed: { source: "b3dm", error: "x" },
   building_facade_prepared: {
     reason: "idle",
     meshes: 134,
@@ -143,6 +144,15 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     maxWaitMs: 210,
     maxSliceMs: 0,
     yields: 0,
+    recordsB3dm: 130,
+    recordsGlb: 4,
+    recordsNone: 0,
+    buildings: 6100,
+    withUsage: 4200,
+    unknownUsage: 1900,
+    withStoreys: 4500,
+    readMs: 12,
+    maxReadMs: 0.6,
   },
   water_masks_prepared: {
     backend: "worker",
