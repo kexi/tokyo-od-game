@@ -51,7 +51,10 @@ import { lateralAt, ribbonRows } from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
-import { STREET_LIFT_M } from "./terrainSurface";
+import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
+import { pavingOnCreases } from "./meshCreases";
+import { densify, liftedHeights, toLocalRing, type RoadAreaPolygon } from "./pavements";
+import type { LocalFrame } from "../geo/frame";
 import { retireObject } from "../render/retire";
 
 // Wide carriageways are also split across their width: a single quad spanning 30 m sits
@@ -687,5 +690,106 @@ export class RoadSurface {
     }
     b.idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
     yield;
+  }
+}
+
+/**
+ * How far PLATEAU's asphalt lies above the streets' ribbons (m): on top of them, where both are
+ * drawn, and under the markings (PAINT above the ribbons).
+ */
+export const ROAD_AREA_RAISE = 0.012;
+
+/**
+ * PLATEAU 道路 LOD2's carriageway and junction boxes (車道部・車道交差部) drawn as asphalt, in the
+ * wards that have them: the street's real outline, the junction's real shape. The GSI ribbons stay
+ * under it (ROAD_AREA_RAISE lower), so where PLATEAU has a gap or a street it does not cover, the
+ * asphalt is still there; where the ribbon reaches past PLATEAU's carriageway, PLATEAU's raised
+ * sidewalks lie over it as before. Cut along the drawn ground's creases like the pavements
+ * (meshCreases.ts), so it lies on the terrain. Laid with the paving, when PLATEAU's tiles come:
+ * the street network does not wait for them.
+ */
+export class RoadAreaSurface {
+  private mesh: Mesh | null = null;
+  /** As RoadSurface.cutAt: a triangle whose middle is cut away for the expressway is left out. */
+  cutAt: ((x: number, z: number) => boolean) | null = null;
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly surfaceAt: (x: number, z: number) => number | null,
+  ) {}
+
+  /** Triangles of asphalt laid by the last rebuild. */
+  triangles = 0;
+
+  rebuildAsync(areas: readonly RoadAreaPolygon[], frame: LocalFrame, work: FrameWork): Promise<void> {
+    return work.run(this.rebuildSteps(areas, frame));
+  }
+
+  rebuild(areas: readonly RoadAreaPolygon[], frame: LocalFrame): void {
+    for (const _ of this.rebuildSteps(areas, frame)) {
+      /* synchronous path for tests */
+    }
+  }
+
+  reanchor(matrix: Matrix4): void {
+    this.mesh?.applyMatrix4(matrix);
+  }
+
+  clear(): void {
+    if (!this.mesh) return;
+    retireObject(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh = null;
+  }
+
+  private *rebuildSteps(areas: readonly RoadAreaPolygon[], frame: LocalFrame): Generator<void> {
+    const b: Builder = { pos: [], idx: [], st: [] };
+    const gridOf = drawnGridOf(frame);
+    for (const area of areas) {
+      if (area.kind === "island") continue;
+      yield;
+      const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
+      if (outline[0].length < 3) continue;
+      const { pts: flat, tris } = pavingOnCreases(outline, gridOf);
+      yield;
+      const heights = liftedHeights(
+        flat,
+        tris,
+        (x, z) => (this.surfaceAt(x, z) ?? 0) + LIFT + ROAD_AREA_RAISE,
+      );
+      const base = b.pos.length / 3;
+      flat.forEach((p, i) => {
+        b.pos.push(p.x, heights[i], p.y);
+        // No street cross-section here (no ruts, no kerb band): the wet shading's neutral value.
+        b.st.push(0, 0, 0, 0);
+      });
+      for (const [i, j, k] of tris) {
+        const [pa, pb, pc] = [flat[i], flat[j], flat[k]];
+        const isUp = (pb.y - pa.y) * (pc.x - pa.x) - (pb.x - pa.x) * (pc.y - pa.y) > 0;
+        const [u, v] = isUp ? [j, k] : [k, j];
+        b.idx.push(base + i, base + u, base + v);
+      }
+    }
+    if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+    this.triangles = b.idx.length / 3;
+    if (b.idx.length === 0) {
+      this.clear();
+      return;
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(b.pos), 3));
+    g.setAttribute("aStreet", new BufferAttribute(new Float32Array(b.st), 4));
+    g.setIndex(b.idx);
+    yield* roadGeometrySteps(g);
+    const mesh = this.mesh ?? new Mesh(new BufferGeometry(), asphalt);
+    mesh.name = "road-areas";
+    mesh.geometry = updateRoadGeometry(mesh.geometry, g);
+    mesh.position.set(0, 0, 0);
+    mesh.quaternion.identity();
+    mesh.scale.set(1, 1, 1);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+    this.mesh = mesh;
   }
 }

@@ -1,3 +1,4 @@
+import type { RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
 import { log, newSpan, warn, type Span } from "../log";
 import type { RegulationData } from "./regulations";
@@ -46,6 +47,8 @@ export class RoadNetworkBuilder {
     regs: RegulationData | null,
     frame: LocalFrame,
     expressway: XwRoadInput | null = null,
+    /** PLATEAU's road areas of the same tiles (plateauRoads.ts); null or empty outside the LOD2 wards. */
+    roadAreas: RoadAreaPolygon[] | null = null,
   ): Promise<RoadNetwork | null> {
     if (this.disposed) return Promise.reject(new Error("road builder disposed"));
     this.invalidate();
@@ -53,9 +56,14 @@ export class RoadNetworkBuilder {
       this.queued = {
         id: ++this.serial,
         // Without ?expressway the key is absent, so the message is as before P3.
-        input: expressway
-          ? { lines, regs, origin: frame.origin, expressway }
-          : { lines, regs, origin: frame.origin },
+        // Without PLATEAU's road areas the key is absent too: the message is as before.
+        input: {
+          lines,
+          regs,
+          origin: frame.origin,
+          ...(expressway ? { expressway } : {}),
+          ...(roadAreas && roadAreas.length > 0 ? { roadAreas } : {}),
+        },
         frame,
         span: newSpan("roads"),
         start: performance.now(),

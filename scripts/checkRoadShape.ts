@@ -7,7 +7,7 @@
 // Logs one line per rule (road_shape_rule: count, limit) and one when done (road_shape_checked), and
 // writes every violation with its lat / lon to .qa/road-shape/<label>.json.
 //
-// Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir]
+// Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir] [--no-fit]
 //   tiles-dir defaults to .qa/road-smooth/tiles.
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -17,14 +17,17 @@ import { LocalFrame } from "../src/geo/frame.ts";
 import { tileXToLon, tileYToLat } from "../src/geo/tiles.ts";
 import type { RegulationData } from "../src/world/regulations.ts";
 import type { RoadLine } from "../src/world/roads.ts";
-import { sidewalksOfTile } from "../src/world/shapeRules/plateau.ts";
+import { shapeInputOfTile } from "../src/world/shapeRules/plateau.ts";
+import type { RoadAreaPolygon } from "../src/world/pavements.ts";
 import { checkShape, SHAPE_RULES, type SidewalkPolygon } from "../src/world/shapeRules/rules.ts";
 import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const [label, tilesArg] = process.argv.slice(2);
+// --no-fit builds the streets without fitting them to PLATEAU's carriageway (the "before" of the fit).
+const isFitOff = process.argv.includes("--no-fit");
+const [label, tilesArg] = process.argv.slice(2).filter((a) => a !== "--no-fit");
 const hasLabel = label !== undefined && !label.startsWith("-");
 if (!hasLabel) throw new Error("usage: checkRoadShape.ts <label> [tiles-dir]");
 const tilesDir = resolve(tilesArg ?? join(ROOT, ".qa", "road-smooth", "tiles"));
@@ -74,19 +77,23 @@ for (const t of gsiTiles) {
 }
 
 const sidewalks: SidewalkPolygon[] = [];
+const roadAreas: RoadAreaPolygon[] = [];
 const wards: string[] = [];
 for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-")).toSorted()) {
   wards.push(dir);
   for (const t of await tilesIn(join(tilesDir, dir))) {
     const bytes = await readFile(t.file);
     if (bytes.length === 0) continue;
-    sidewalks.push(...sidewalksOfTile(new VectorTile(new Pbf(new Uint8Array(bytes))), t.x, t.y));
+    const decoded = shapeInputOfTile(new VectorTile(new Pbf(new Uint8Array(bytes))), t.x, t.y);
+    sidewalks.push(...decoded.sidewalks);
+    roadAreas.push(...decoded.roadAreas);
   }
 }
 
 const started = performance.now();
-const { graph } = gameStreetGraph(lines, { lines: [], ends: [] }, frame, regs);
-const { counts, violations } = checkShape({ graph, frame, sidewalks });
+const { graph } = gameStreetGraph(lines, { lines: [], ends: [] }, frame, regs, isFitOff ? [] : roadAreas);
+const fitted = graph.segments.filter((seg) => seg.plateau).length;
+const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas });
 const checkMs = Math.round(performance.now() - started);
 
 for (const rule of SHAPE_RULES)
@@ -125,6 +132,8 @@ log("road_shape_checked", {
   gsiTiles: gsiTiles.length,
   plateauWards: wards,
   sidewalkPolygons: sidewalks.length,
+  roadAreaPolygons: roadAreas.length,
+  fitted,
   segments: graph.segments.length,
   regulations: regs !== null,
   counts,
