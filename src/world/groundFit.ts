@@ -215,21 +215,24 @@ const SIDE_AT = 0.8;
  * What each street asks of the ground: at each sample of its profile (rules.ts streetProfile, every
  * 2 m) the drawn ground should move by fit − h, at the centreline and at both sides of the
  * carriageway alike (the street's cross-fall is kept, only its length is smoothed). Streets with no
- * profile (decks, not loaded) ask nothing.
+ * profile (decks, not loaded) and samples on a deck over water ask nothing.
  */
 export function streetSamples(
   graph: RoadGraph,
   gridOf: GridOf,
   heightAt: (x: number, z: number) => number | null,
+  isOverWater?: (x: number, z: number) => boolean,
 ): GroundFitSample[] {
   const out: GroundFitSample[] = [];
   const side = new Vector3();
   for (const seg of graph.segments) {
-    const profile = streetProfile(graph, seg, heightAt);
+    const profile = streetProfile(graph, seg, heightAt, isOverWater);
     if (!profile) continue;
     const half = (carriagewayWidth(seg) / 2) * SIDE_AT;
     const { pos, h, fit } = profile;
     for (let k = 0; k < pos.length; k++) {
+      // The ground under a deck is not what the street drives on.
+      if (profile.deck[k]) continue;
       const delta = fit[k] - h[k];
       const centre = gridOf(pos[k].x, pos[k].z);
       out.push({ i: centre.i, j: centre.j, delta, weight: 1 });
@@ -260,12 +263,13 @@ export function fitStreets(
   heightOn: (ground: GridDem) => (x: number, z: number) => number | null,
   options: GroundFitOptions = GROUND_FIT_DEFAULTS,
   rounds = GROUND_FIT_ROUNDS,
+  isOverWater?: (x: number, z: number) => boolean,
 ): GroundFit & { samples: number } {
   const total = new Map<number, number>();
   let iterations = 0;
   let samples = 0;
   for (let round = 0; round < rounds; round++) {
-    const asked = streetSamples(graph, gridOf, heightOn(withOffsets(dem, total)));
+    const asked = streetSamples(graph, gridOf, heightOn(withOffsets(dem, total)), isOverWater);
     samples = asked.length;
     const fit = fitGround(asked, options);
     iterations += fit.iterations;

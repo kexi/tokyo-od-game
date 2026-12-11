@@ -47,6 +47,12 @@ export type ShapeInput = {
    * and colliders stand on (terrainSurface.ts); null where not loaded. Absent: S6 finds nothing.
    */
   heightAt?: (x: number, z: number) => number | null;
+  /**
+   * Whether a local (x, z) is on water (GSI waterarea). Where a street crosses water the game lays a
+   * deck (water.ts spansOf: a GSI bridge, a wet run of 15 m or more, or one reaching the segment's
+   * end), so S6 does not judge the ground under it. Absent: no water.
+   */
+  isOverWater?: (x: number, z: number) => boolean;
 };
 
 export type ShapeRule = {
@@ -352,6 +358,8 @@ function lanesOffCarriageway({ graph, frame, roadAreas = [] }: ShapeInput): Shap
 const S6_STEP = 2;
 /** A street goes on through a junction into the segment that turns least, if that turn is at most this. */
 const S6_THROUGH_DEG = 30;
+/** A wet run at least this long (m) is a crossing the game decks over (water.ts spansOf). */
+const DECK_MIN_RUN_M = 15;
 
 /** A street's surface along its centreline, every S6_STEP m, and the smooth profile fitted to it. */
 export type StreetProfile = {
@@ -361,7 +369,9 @@ export type StreetProfile = {
   h: number[];
   /** The smooth profile at each sample: the clamped quadratic fitted round it (fitProfileAt). */
   fit: number[];
-  /** Largest |h − fit| and where. */
+  /** Samples on a deck over water (isOverWater): their h is the straight line between the banks. */
+  deck: boolean[];
+  /** Largest |h − fit| off the decks, and where. */
   worst: number;
   at: Vector3;
 };
@@ -381,6 +391,7 @@ function samplesBeyond(
   dir: Vector3,
   reach: number,
   heightAt: (x: number, z: number) => number | null,
+  isOverWater?: (x: number, z: number) => boolean,
 ): Array<{ s: number; h: number }> {
   let best: { seg: Segment; forward: boolean; turn: number } | null = null;
   const away = new Vector3();
@@ -398,6 +409,7 @@ function samplesBeyond(
   const p = new Vector3();
   for (let s = S6_STEP; s <= Math.min(reach, best.seg.length); s += S6_STEP) {
     graph.sample(best.seg, best.forward ? s : best.seg.length - s, p);
+    if (isOverWater?.(p.x, p.z)) break;
     const y = heightAt(p.x, p.z);
     if (y === null) break;
     out.push({ s, h: y });
@@ -458,6 +470,7 @@ export function streetProfile(
   graph: RoadGraph,
   seg: Segment,
   heightAt: (x: number, z: number) => number | null,
+  isOverWater?: (x: number, z: number) => boolean,
 ): StreetProfile | null {
   if (!isProfiled(seg) || seg.length < S6_STEP * 2) return null;
   const n = Math.max(2, Math.round(seg.length / S6_STEP));
@@ -471,14 +484,17 @@ export function streetProfile(
     pos.push(p);
     h.push(y);
   }
+  const deck = decksOf(seg, pos, step, isOverWater);
+  if (deck.every(Boolean)) return null;
+  bridgeDecks(h, deck);
   const half = SHAPE_LIMITS.surfaceWindowM / 2;
   const dirFrom = graph
     .sample(seg, Math.min(0.5, seg.length / 2))
     .dir.clone()
     .negate();
   const dirTo = graph.sample(seg, Math.max(seg.length - 0.5, seg.length / 2)).dir.clone();
-  const before = samplesBeyond(graph, seg, seg.from, dirFrom, half, heightAt);
-  const after = samplesBeyond(graph, seg, seg.to, dirTo, half, heightAt);
+  const before = samplesBeyond(graph, seg, seg.from, dirFrom, half, heightAt, isOverWater);
+  const after = samplesBeyond(graph, seg, seg.to, dirTo, half, heightAt, isOverWater);
   // One line of distances along the street: before the start negative, past the end beyond its length.
   const along: number[] = [];
   const height: number[] = [];
@@ -515,13 +531,69 @@ export function streetProfile(
     }
     const f = fitProfileAt(ws, wh, crest, sag);
     fit.push(f);
+    if (deck[i]) continue;
     const dev = Math.abs(h[i] - f);
     if (dev > worst) {
       worst = dev;
       at = pos[i];
     }
   }
-  return { pos, h, fit, worst, at };
+  return { pos, h, fit, deck, worst, at };
+}
+
+/**
+ * Which of a segment's samples the game decks over: runs on water that are a crossing as water.ts
+ * spansOf judges one (the line is a GSI bridge, the run is DECK_MIN_RUN_M or longer, or it reaches
+ * the segment's end). A shorter run inside the segment is a bank road brushing the water's polygon,
+ * left on the ground.
+ */
+function decksOf(
+  seg: Segment,
+  pos: Vector3[],
+  step: number,
+  isOverWater?: (x: number, z: number) => boolean,
+): boolean[] {
+  const wet = pos.map((p) => isOverWater?.(p.x, p.z) ?? false);
+  const deck = wet.map(() => false);
+  const n = pos.length - 1;
+  let k = 0;
+  while (k <= n) {
+    if (!wet[k]) {
+      k++;
+      continue;
+    }
+    const first = k;
+    while (k <= n && wet[k]) k++;
+    const last = k - 1;
+    const isCrossing =
+      seg.line.bridge === true || (last - first) * step >= DECK_MIN_RUN_M || first === 0 || last === n;
+    if (isCrossing) for (let m = first; m <= last; m++) deck[m] = true;
+  }
+  return deck;
+}
+
+/**
+ * Heights on a deck as the straight line between the dry samples on either side (or the nearer one
+ * at the segment's end): the deck's own profile is smooth, so only its ends are judged, against the
+ * ground they land on.
+ */
+function bridgeDecks(h: number[], deck: boolean[]): void {
+  let k = 0;
+  while (k < h.length) {
+    if (!deck[k]) {
+      k++;
+      continue;
+    }
+    const first = k;
+    while (k < h.length && deck[k]) k++;
+    const a = first - 1;
+    const b = k;
+    for (let m = first; m < b; m++) {
+      const hasA = a >= 0;
+      const hasB = b < h.length;
+      h[m] = hasA && hasB ? h[a] + ((h[b] - h[a]) * (m - a)) / (b - a) : hasA ? h[a] : h[b];
+    }
+  }
 }
 
 /**
@@ -533,11 +605,11 @@ export function streetProfile(
  * Before 2026-12-10 the profile was a straight line inside the segment, which also counted changes of
  * grade (3 % to level: 9.8 cm) and vertical curves (R 330: 11.4 cm) and saw half a hump at a junction.
  */
-function surfaceWaves({ graph, frame, heightAt }: ShapeInput): ShapeViolation[] {
+function surfaceWaves({ graph, frame, heightAt, isOverWater }: ShapeInput): ShapeViolation[] {
   if (!heightAt) return [];
   const out: ShapeViolation[] = [];
   for (const seg of graph.segments) {
-    const profile = streetProfile(graph, seg, heightAt);
+    const profile = streetProfile(graph, seg, heightAt, isOverWater);
     if (!profile || round2(profile.worst) <= SHAPE_LIMITS.surfaceWaveM) continue;
     out.push(violationAt("S6", seg, frame, profile.at, profile.worst));
   }

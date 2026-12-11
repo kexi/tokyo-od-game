@@ -4,6 +4,7 @@ import { decodeGsiDem, latToTileY, lonToTileX } from "../geo/tiles";
 import { log, warn } from "../log";
 
 import { DemCompute } from "./demCompute";
+import { overrideGround } from "./groundOverrides";
 import type { TerrainInput } from "./terrainData";
 export { parseDemText, smoothGround } from "./demData";
 
@@ -198,7 +199,8 @@ export class DemStore {
   }
 
   private async fetchTile(x: number, y: number): Promise<Float32Array> {
-    return this.compute.smooth(await this.fetchRaw(x, y));
+    // Places the DEM surveyed mid-dig (groundOverrides.ts) set to their level before smoothing, as BuildDem does.
+    return this.compute.smooth(overrideGround(await this.fetchRaw(x, y), x, y));
   }
 
   private async fetchRaw(x: number, y: number): Promise<Float32Array> {

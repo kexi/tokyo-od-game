@@ -12,6 +12,22 @@ import type { RoadLine } from "./roads";
  * The tiles come through the shared cache, which the water layer reads too.
  */
 export const ROAD_TILE_ZOOM = 16;
+
+/**
+ * GSI's 庭園路 (ftCode 2711, 2713): paths inside parks and gardens (皇居外苑・東御苑, 隅田川の
+ * 堤防の園路), not public roads. The game built them as two-lane streets over moat banks and
+ * stone walls; 23 of the 77 sections of 丸の内〜銀座 whose surface still waved by 0.3 m or more
+ * after the ground fit were these (2026-12-10). Not read as streets, unless a 国道 or 都道府県道
+ * (isParkPath).
+ */
+export const GARDEN_PATH_CODES: ReadonlySet<number> = new Set([2711, 2713]);
+
+/**
+ * A 庭園路 that is not a 国道 or 都道府県道 (rdCtg 0, 1): those are public roads through a park (the
+ * 都道 across 皇居外苑, 70 m wide, 2026-12-10) and stay streets.
+ */
+export const isParkPath = (ftCode: number, rdCtg: number): boolean =>
+  GARDEN_PATH_CODES.has(ftCode) && rdCtg !== 0 && rdCtg !== 1;
 const ZOOM = ROAD_TILE_ZOOM;
 
 /**
@@ -85,6 +101,7 @@ export function roadLinesOfTile(tile: VectorTile, x: number, y: number): RoadLin
     // Elevated roads (the 都市高速 etc.) have no drivable surface in the game yet.
     const isGround = (p.lvOrder ?? 0) === 0;
     if (!isCentreline || !isGround || f.type !== 2) continue;
+    if (isParkPath(p.ftCode, p.rdCtg)) continue;
     const width = p.Width && p.Width > 0 ? p.Width : (WIDTH_BY_RANK[p.rnkWidth] ?? 4.3);
     for (const ring of f.loadGeometry()) {
       const coords: number[] = [];
