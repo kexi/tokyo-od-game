@@ -299,6 +299,44 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     expect(nearEnd(planMarkings(graph, seg, surveyed))).toBeCloseTo(4.3 / 2 + 1.5 + 1, 6);
   });
 
+  it("lets a surveyed 停止線 past the middle of a short link cut its lines, not the middle", () => {
+    // A 30 m link between two 12 m cross streets.
+    const cross = (y: number) =>
+      line(
+        [
+          [-200, y],
+          [0, y],
+          [200, y],
+        ],
+        12,
+      );
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, -200],
+            [0, 0],
+            [0, 30],
+            [0, 230],
+          ],
+          12,
+        ),
+        cross(0),
+        cross(30),
+      ],
+      frame,
+    );
+    const seg = graph.segments.find((s) => s.line.width === 12 && Math.abs(s.length - 30) < 0.5)!;
+    expect(planMarkings(graph, seg, surveyed).lines.length).toBeGreaterThan(0);
+    // Traffic into seg.to stops 20 m back, past the middle: nothing is left between the stop lines.
+    const stop = {
+      hasMarkings: true,
+      crossings: [],
+      stopLines: [{ seg, dir: 1, at: seg.length - 20, pos: seg.pts.at(-1)! }],
+    } as unknown as AppliedRegulations;
+    expect(planMarkings(graph, seg, stop).lines).toEqual([]);
+  });
+
   it("stops the lines at a surveyed 停止線, nearer or farther, else at a surveyed 横断歩道's near edge", () => {
     const graph = new RoadGraph(
       [
@@ -341,8 +379,6 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     expect(backOf(planMarkings(graph, seg, surveyed))).toBeCloseTo(12 / 2 + 1.5 + 1, 6);
     expect(backOf(planMarkings(graph, seg, stopAt(5)))).toBeCloseTo(5, 6);
     expect(backOf(planMarkings(graph, seg, stopAt(15)))).toBeCloseTo(15, 6);
-    // Past the middle too: the line ends there, not at the middle beyond the stop line.
-    expect(backOf(planMarkings(graph, seg, stopAt(seg.length * 0.7)))).toBeCloseTo(seg.length * 0.7, 6);
     // A crosswalk centred 10 m back, 4 m deep: the lines stop at its near edge, 12 m back.
     expect(backOf(planMarkings(graph, seg, crosswalkAt(10)))).toBeCloseTo(10 + MARKING.crosswalkDepth / 2, 6);
   });
