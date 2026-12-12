@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 import { GIRDER_DEPTH } from "../expressway/assumptions";
 import type { LocalFrame } from "../geo/frame";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
+import { ARM_MOUNT } from "../signals/mounts";
 import { carriagewayWidth, laneCentreOffset, streetRoom, streetSection } from "./laneChange";
 import { hasRoadside } from "./roadClass";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
@@ -13,6 +14,7 @@ import {
   ADDED_SHARE,
   ADDED_SPACING,
   ADDED_SPECIES,
+  BARK_FROM_KERB,
   CORNER_FREE,
   CORNER_SWEEP,
   CROWN_CLEAR,
@@ -236,7 +238,7 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
   };
   const isClearOfCars = (x: number, z: number, radius: number): boolean => {
     if (isDriven(x, z)) return false;
-    const r = Math.max(TRUNK_FROM_KERB.value, radius + BARK_FROM_KERB);
+    const r = Math.max(TRUNK_FROM_KERB.value, radius + BARK_FROM_KERB.value);
     for (let k = 0; k < 8; k++) {
       const a = (k * Math.PI) / 4;
       if (isDriven(x + Math.cos(a) * r, z + Math.sin(a) * r)) return false;
@@ -282,10 +284,14 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
   const kerbOf = (x: number, z: number, seg: Segment | null, side: 1 | -1): TreeSite["kerb"] => {
     if (!seg) return null;
     const { dir } = graph.sample(seg, graph.nearestOn(seg, p.set(x, 0, z)).s);
-    const out = leftOf(dir, -side);
     const STEP = 0.2;
+    // A tree of a 中央帯 has lanes on both its sides: the nearer ones are kept clear.
+    const ways = streetSection(seg).median > 1 ? [-side, side] : [-side];
     for (let d = STEP; d < 8; d += STEP)
-      if (isDriven(x + out.x * d, z + out.z * d)) return { x: out.x, z: out.z, d: d - STEP };
+      for (const way of ways) {
+        const out = leftOf(dir, way);
+        if (isDriven(x + out.x * d, z + out.z * d)) return { x: out.x, z: out.z, d: d - STEP };
+      }
     return null;
   };
   type Planted = Omit<TreeSite, "overhead" | "isOnStreet" | "kerb" | "lift" | "yaw">;
@@ -354,13 +360,14 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
       seed: seedAt(t.lon, t.lat),
       isSurveyed: true,
       seg: hit?.seg ?? null,
-      side: (hit?.lateral ?? 1) >= 0 ? 1 : -1,
+      // Of where it stands: one of a 中央帯 may have been moved over the middle.
+      side: hit && graph.nearestOn(hit.seg, p.set(spot.x, 0, spot.z)).lateral < 0 ? -1 : 1,
     });
   }
 
   for (const seg of graph.segments) {
     yield;
-    const row = addedRow(seg);
+    const row = addedRow(seg, survey.covers);
     if (!row) continue;
     const corner = (node: number) => {
       const others = (graph.nodes.get(node) ?? []).filter((id) => id !== seg.id);
@@ -372,8 +379,9 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
     const { species } = row;
     const { kind } = treeKindOf(species.species);
     if (!kind) continue;
+    const street = seg.line.coords.map((v) => v.toFixed(6)).join(",");
     for (const side of [1, -1] as const)
-      for (const s of stations(seg.length, ADDED_SPACING.value)) {
+      for (const [k, s] of stations(seg.length, ADDED_SPACING.value).entries()) {
         if (s < from || s > to) continue;
         const { pos, dir } = graph.sample(seg, s);
         const lateral = addedLateral(graph, seg, s, side, isDriven);
@@ -386,8 +394,8 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
           skipped.near++;
           continue;
         }
-        const g = frame.toGeodetic(p.set(x, 0, z));
-        const seed = seedAt(g.lon, g.lat);
+        // By its street and its number along it: its place, rounded, could fall either way as the origin moves.
+        const seed = textSeed(`${street}/${k}/${side}`);
         const size = 0.85 + 0.3 * seed;
         const height = species.height * size;
         const spread = species.spread * size;
@@ -412,8 +420,8 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
   return plan;
 }
 
-/** Room between a trunk's bark and the carriageway (m): 構造令 第12条 keeps 0.25 m beside it free. */
-const BARK_FROM_KERB = 0.25;
+/** How far past the kerb the crown has been folded up to CROWN_CLEAR's road (m; the shader's slope). */
+const KERB_SLOPE = 1;
 
 /**
  * Takes the lower branches off the trees in a line of sight, up over it (`lift`); those that would keep too
@@ -445,16 +453,20 @@ function* prunedForSight(
     for (const tree of near) {
       if (lost.has(tree)) continue;
       const half = (tree.spread / 2) * 1.1;
+      /** The highest the line passes through the crown, its part over the treetop aside. */
       let top = 0;
       for (let along = 0; along <= length; along += STEP) {
         const t = along / length;
         const dx = from.x + (to.x - from.x) * t - tree.x;
         const dz = from.z + (to.z - from.z) * t - tree.z;
         if (Math.hypot(dx, dz) > half) continue;
-        const isOverLanes = tree.kerb !== null && dx * tree.kerb.x + dz * tree.kerb.z > tree.kerb.d;
-        if (!isOverLanes) top = Math.max(top, eye + (toY - eye) * t);
+        // The shader has the crown up only a metre past the kerb.
+        const isOverLanes =
+          tree.kerb !== null && dx * tree.kerb.x + dz * tree.kerb.z > tree.kerb.d + KERB_SLOPE;
+        const y = eye + (toY - eye) * t;
+        if (!isOverLanes && y <= tree.height) top = Math.max(top, y);
       }
-      const isClear = top === 0 || top + room <= tree.lift || top > tree.height;
+      const isClear = top === 0 || top + room <= tree.lift;
       if (isClear) continue;
       const lift = top + room;
       if (lift > tree.height * most) {
@@ -513,8 +525,8 @@ export function sightLines(
   return lines;
 }
 
-/** The middle of a vehicle signal's head over the road (m; src/signals/mounts.ts). */
-const HEAD_HEIGHT = 5.2;
+/** The middle of a vehicle signal's head over the road (m). */
+const HEAD_HEIGHT = ARM_MOUNT.centreHeightM;
 
 /**
  * The nearest place beside the street under `at` where a trunk is clear of the cars, within
@@ -550,17 +562,20 @@ function movedOut(
 type Added = (typeof ADDED_SPECIES.value)[number];
 
 /** The species a street the survey does not cover is planted with, or null where it has no trees. */
-export function addedRow(seg: Segment): { species: Added } | null {
+export function addedRow(
+  seg: Segment,
+  isSurveyed: (lat: number, lon: number) => boolean,
+): { species: Added } | null {
   const { line } = seg;
   if (!hasRoadside(line) || line.bridge === true || line.tunnel === true) return null;
   const isNational = line.kind === "national";
-  // The survey is the 都道's: what it leaves out there has no trees.
-  if (line.kind === "prefectural") return null;
   if (!isNational && line.width < ADDED_FROM_WIDTH.value) return null;
   // One answer a street: by its route where PLATEAU names it, else by the neighbourhood, for its
   // pieces are cut at every junction.
   const n = line.coords.length;
   const [lon, lat] = [(line.coords[0] + line.coords[n - 2]) / 2, (line.coords[1] + line.coords[n - 1]) / 2];
+  // The survey is the 都道's of the 23 wards: what it leaves out there has no trees.
+  if (line.kind === "prefectural" && isSurveyed(lat, lon)) return null;
   const street = seg.plateauRoute ?? `${line.kind}:${Math.round(lon / 0.008)},${Math.round(lat / 0.0065)}`;
   const has = textSeed(`${street}:has`) < ADDED_SHARE.value[isNational ? "national" : "other"];
   if (!has) return null;
@@ -614,6 +629,15 @@ export function heightUnderDecks(site: Pick<TreeSite, "height" | "overhead">, gr
   if (room >= site.height) return site.height;
   return room >= site.height * least && room > 2.5 ? room : null;
 }
+
+/**
+ * Where SidewalkNetwork.besideCarriageway may have the people walk where no pavement is mapped (m from the
+ * centreline): just inside the 幅員's edge at the least, and beyond it at the most, each with their spread.
+ */
+export const walkersWithoutPavement = (seg: Segment): { inside: number; beyond: number } => ({
+  inside: seg.line.width / 2 - 0.2,
+  beyond: seg.line.width / 2 + 1.6 + 0.3,
+});
 
 /**
  * The walkers' line along a side of a street (m from the centreline), as SidewalkNetwork.lateralFor

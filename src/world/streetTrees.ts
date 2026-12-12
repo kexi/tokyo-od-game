@@ -69,12 +69,13 @@ import {
   planStreetTreeSteps,
   treeScale,
   walkersLine,
+  walkersWithoutPavement,
   type TreeInput,
   type TreePlan,
   type TreeSite,
 } from "./streetTreePlan";
 import { leavesOn, type Leaves } from "./streetTreeSeason";
-import { PIT_NODE, TREE_PIT, TREE_SPEC, treeNode } from "./streetTreeSpec";
+import { PIT_NODE, TREE_MARKS, TREE_PIT, TREE_SPEC, treeNode } from "./streetTreeSpec";
 
 /**
  * 街路樹 along the streets: the survey's own trees on the 都道 and added rows on the 国道 and the wide
@@ -86,8 +87,9 @@ import { PIT_NODE, TREE_PIT, TREE_SPEC, treeNode } from "./streetTreeSpec";
  * leaves' colour and share and its bark's as instance attributes; the model's second UV says what a vertex is
  * (wood, fine twigs, the planting pit, or a leaf card and its turn to fall), and the vertex shader folds a fallen
  * card into one point, so that a bare tree costs its wood alone. The cards are cut out by alpha test: they
- * write depth and are never blended or sorted. The same shader prunes each tree to its place: what would
- * hang over the lanes lower than CROWN_CLEAR is drawn in to the kerb, and nothing hangs below `lift`.
+ * write depth and are never blended or sorted. The same shader prunes each tree to its place: no leaf hangs
+ * below `lift`, and over the lanes a tall tree's branches are folded up over CROWN_CLEAR's road, a low
+ * one's drawn in to the kerb.
  */
 
 export type StreetTreeQuality = GraphicsSettings["streetTrees"];
@@ -97,7 +99,8 @@ export const TREE_LOD: Record<
   Exclude<StreetTreeQuality, "off">,
   { near: number; middle: number; far: number; pits: number; hasShadows: boolean }
 > = {
-  // Shadows of the near and the middle ones: the shadow map covers ±140 m round the car.
+  // Shadows of the near and the middle ones. The shadow map covers ±140 m round the car: the middle ones past
+  // it cost the shadow pass their vertices (some 80 trees of 146 triangles) and nothing more.
   full: { near: 55, middle: 230, far: 900, pits: 120, hasShadows: true },
   simple: { near: 0, middle: 70, far: 260, pits: 40, hasShadows: false },
 };
@@ -153,6 +156,14 @@ type Tree = TreeSite & {
 
 /** Per instance: the leaves' colour and share; the bark's colour, with `lift` and the sway's phase; the kerb. */
 const PER_TREE = ["treeLeaves", "treeWood", "treeKerb"] as const;
+type Network = {
+  graph: RoadGraph;
+  /** The plan's answer to where a trunk may stand. */
+  isFree: TreePlan["isFree"];
+  /** walkersLine by street and side, until the pavements change. */
+  walks: Map<string, number | null>;
+};
+
 type Level = { mesh: InstancedMesh; own: Record<(typeof PER_TREE)[number], InstancedBufferAttribute> };
 type Levels = [Level, Level, Level];
 
@@ -192,11 +203,11 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   const leaves = attribute<"vec4">("treeLeaves", "vec4");
   const wood = attribute<"vec4">("treeWood", "vec4");
   const kerb = attribute<"vec4">("treeKerb", "vec4");
-  const isLeaf = step(0.02, order);
-  const isPit = step(order, -0.5);
+  const isLeaf = step(TREE_MARKS.leafFrom / 2, order);
+  const isPit = step(order, (TREE_MARKS.pit + TREE_MARKS.twig) / 2);
 
   // positionLocal has the instance's matrix in it by now: the world's frame, for the meshes stand at its origin.
-  const isCrown = isLeaf.add(step(order, -0.2).sub(isPit));
+  const isCrown = isLeaf.add(step(order, TREE_MARKS.twig / 2).sub(isPit));
   const over = positionLocal.y.sub(kerb.w);
   // Packed (packTree): whole, `lift` in tenths of a metre and TALL; after the point, the sway's phase.
   const whole = floor(wood.w);
@@ -206,8 +217,9 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   // How far past the kerb, over the lanes.
   const past = max(positionLocal.x.mul(kerb.x).add(positionLocal.z.mul(kerb.y)).sub(kerb.z), 0);
   const { road } = CROWN_CLEAR.value;
-  // Cut level at `least`, a little of the shape left so that the cards do not all lie in one plane.
-  const cutAt = (least: Node<"float">) => max(over, least.add(over.sub(least).mul(0.12))).sub(over);
+  // Nothing under `least`: what hung lower is folded up over it by an eighth, so that the cards do not all
+  // lie in one plane.
+  const cutAt = (least: Node<"float">) => max(over, least.add(least.sub(over).mul(0.12))).sub(over);
   // A tall tree is pruned up over the lanes, branches and all. The leaves alone keep to `lift` beside them:
   // bare twigs hide nothing, and their card's foot drawn up hung as a spike.
   const overLanes = smoothstep(0, 1, past).mul(isTall).mul(isPit.oneMinus());
@@ -227,7 +239,7 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   const swayed = pruned.add(vec3(wind.way.x, 0, wind.way.y).mul(push));
   const isFallen = isLeaf.mul(step(leaves.w, order));
   // The fine twigs are for the bare crown: among the leaves they would only stick out of it.
-  const isTwig = step(order, -0.2).sub(isPit);
+  const isTwig = step(order, TREE_MARKS.twig / 2).sub(isPit);
   const isCovered = isTwig.mul(step(TWIGS_UNDER, leaves.w));
   const isFolded = isFallen.add(isCovered).greaterThan(0.5);
   m.positionNode = select(isFolded, FOLDED, swayed);
@@ -286,12 +298,10 @@ export class StreetTrees {
   private levels: Record<TreeForm, Levels> | null = null;
   private pits: Level | null = null;
   private pitShape: BufferGeometry | null = null;
-  /** The last plan's answer to where a trunk may stand, in its frame. */
-  private isFree: TreePlan["isFree"] = () => true;
-  private graph: RoadGraph | null = null;
+  /** The network the trees were planned on, in its frame; null from a move of the origin to the next plan. */
+  private network: Network | null = null;
   private trees: Tree[] = [];
   private readonly body: RAPIER.RigidBody;
-  private readonly walks = new Map<string, number | null>();
   private pavingSeen = -1;
   private queue: Tree[] = [];
   private lastSettle = performance.now() - SETTLE_MS * 0.75;
@@ -447,10 +457,19 @@ export class StreetTrees {
         collider: null,
       });
     }
+    // Those by the camera as they will stand before they are shown: else each new network put them back for a
+    // moment into the walkers' way and the buildings.
+    const network: Network = { graph, isFree: plan.isFree, walks: new Map() };
+    for (const tree of trees) {
+      const isFar = Math.hypot(tree.x - this.filledAt.x, tree.z - this.filledAt.z) > SETTLE_RADIUS;
+      if (isFar) continue;
+      yield;
+      if (!isCurrent()) return;
+      this.settle(network, tree);
+    }
     if (!isCurrent()) return;
     this.clear();
-    this.graph = graph;
-    this.isFree = plan.isFree;
+    this.network = network;
     this.trees = trees;
     this.ensureRoom();
     for (const tree of trees) this.placeCollider(tree);
@@ -470,8 +489,7 @@ export class StreetTrees {
     for (const tree of this.trees) this.dropCollider(tree);
     this.trees = [];
     this.queue = [];
-    this.walks.clear();
-    this.graph = null;
+    this.network = null;
     this.isDirty = true;
     this.lastFill = -Infinity;
   }
@@ -550,40 +568,50 @@ export class StreetTrees {
     const paving = this.deps.pavingCount();
     if (paving !== this.pavingSeen) {
       this.pavingSeen = paving;
-      this.walks.clear();
+      this.network?.walks.clear();
     }
     this.queue = this.trees.filter((tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS);
   }
 
-  /** On the ground as it has come in, clear of the walkers, out of the buildings. */
   private settleSome(): void {
-    const { graph, deps } = this;
-    if (!graph) return;
+    const { network } = this;
+    if (!network) return;
     const t0 = performance.now();
     for (let n = 0; this.queue.length > 0; n++) {
       if (n >= SETTLE_LEAST && performance.now() - t0 > SETTLE_SLICE_MS) return;
       const tree = this.queue.pop()!;
-      const spot = this.besideWalkers(graph, tree);
-      const { x, z } = spot ?? { x: tree.planned.x, z: tree.planned.y };
-      const ground = this.footAt(tree, x, z);
-      if (ground === null) continue;
-      const isHidden =
-        spot === null ||
-        deps.isCut(x, z) ||
-        deps.isByBusStop(x, z, TREE_CLEARANCE.value.busStop) ||
-        !deps.isOpen(x, z, ground);
-      const hasMoved = Math.hypot(x - tree.x, z - tree.z) > 0.02;
-      const hasRisen = tree.ground === null || Math.abs(ground - tree.ground) > 0.03;
-      const isSame = !hasMoved && !hasRisen && isHidden === tree.isHidden;
-      if (isSame) continue;
-      tree.x = x;
-      tree.z = z;
-      tree.ground = ground;
-      tree.isHidden = isHidden;
-      tree.stands = heightUnderDecks(tree, ground);
+      if (!this.settle(network, tree)) continue;
       this.placeCollider(tree);
       this.isDirty = true;
     }
+  }
+
+  /**
+   * A tree on the ground as it has come in, clear of the walkers, out of the buildings. Whether anything
+   * about it changed; its collider is the caller's.
+   */
+  private settle(network: Network, tree: Tree): boolean {
+    const { deps } = this;
+    const spot = this.besideWalkers(network, tree);
+    const { x, z } = spot ?? { x: tree.planned.x, z: tree.planned.y };
+    const hasMoved = Math.hypot(x - tree.x, z - tree.z) > 0.02;
+    if (hasMoved) tree.isOnStreet = network.graph.carriagewaysAt(new Vector3(x, 0, z), 0).length > 0;
+    const ground = this.footAt(tree, x, z);
+    if (ground === null) return false;
+    const isHidden =
+      spot === null ||
+      deps.isCut(x, z) ||
+      deps.isByBusStop(x, z, TREE_CLEARANCE.value.busStop) ||
+      !deps.isOpen(x, z, ground);
+    const hasRisen = tree.ground === null || Math.abs(ground - tree.ground) > 0.03;
+    const isSame = !hasMoved && !hasRisen && isHidden === tree.isHidden;
+    if (isSame) return false;
+    tree.x = x;
+    tree.z = z;
+    tree.ground = ground;
+    tree.isHidden = isHidden;
+    tree.stands = heightUnderDecks(tree, ground);
+    return true;
   }
 
   /**
@@ -591,7 +619,8 @@ export class StreetTrees {
    * it; null where there is room for neither. Where PLATEAU maps no pavement they walk beyond the 幅員 or
    * just inside its edge (SidewalkNetwork.besideCarriageway), and the tree keeps to the lanes' side of that.
    */
-  private besideWalkers(graph: RoadGraph, tree: Tree): { x: number; z: number } | null {
+  private besideWalkers(network: Network, tree: Tree): { x: number; z: number } | null {
+    const { graph, isFree } = network;
     const planned = { x: tree.planned.x, z: tree.planned.y };
     const { seg, side, radius } = tree;
     if (!seg) return planned;
@@ -604,16 +633,14 @@ export class StreetTrees {
     });
     const lateral = on.lateral * side;
     const walkers = WALKERS_CLEAR.value + radius;
-    const isOnPaving = isPaving(planned.x, planned.z);
-    const line = isOnPaving ? this.walkersOf(graph, seg, side) : null;
+    const line = this.walkersOf(network, seg, side);
     if (line === null) {
-      const edge = seg.line.width / 2 - 0.2;
-      const isClear =
-        isOnPaving || lateral <= edge - walkers || lateral >= seg.line.width / 2 + 1.9 + walkers;
+      const { inside: edge, beyond } = walkersWithoutPavement(seg);
+      const isClear = lateral <= edge - walkers || lateral >= beyond + walkers;
       if (isClear) return planned;
       const inside = at(edge - walkers);
       // No room inside: they are as likely to walk beyond it.
-      return this.isFree(inside.x, inside.z, radius) ? inside : planned;
+      return isFree(inside.x, inside.z, radius) ? inside : planned;
     }
     const hasCyclists = seg.rules.some(
       (rule) => rule.code === PAVEMENT_CYCLING && (rule.side === undefined || rule.side === side),
@@ -627,17 +654,17 @@ export class StreetTrees {
         const p = at(to + d);
         return isPaving(p.x, p.z);
       });
-      if (isPaved && this.isFree(spot.x, spot.z, radius)) return spot;
+      if (isPaved && isFree(spot.x, spot.z, radius)) return spot;
     }
     return null;
   }
 
-  private walkersOf(graph: RoadGraph, seg: Segment, side: 1 | -1): number | null {
+  private walkersOf({ graph, walks }: Network, seg: Segment, side: 1 | -1): number | null {
     const key = `${seg.id}:${side}`;
-    let line = this.walks.get(key);
+    let line = walks.get(key);
     if (line === undefined) {
       line = walkersLine(graph, this.deps.isPaving, seg, side);
-      this.walks.set(key, line);
+      walks.set(key, line);
     }
     return line;
   }
@@ -686,9 +713,11 @@ export class StreetTrees {
       bark.setHex(BARK.value[BARK_OF[tree.kind.leaf] ?? "plain"]);
       level.own.treeWood.setXYZW(i, bark.r * own, bark.g * own, bark.b * own, packTree(tree));
       const { kerb } = tree;
-      if (kerb)
-        level.own.treeKerb.setXYZW(i, kerb.x, kerb.z, tree.x * kerb.x + tree.z * kerb.z + kerb.d, ground);
-      else level.own.treeKerb.setXYZW(i, 0, 0, 1, ground);
+      if (kerb) {
+        // From where it was planned: the kerb stays where it is when the tree is set aside of the walkers.
+        const edge = tree.planned.x * kerb.x + tree.planned.y * kerb.z + kerb.d;
+        level.own.treeKerb.setXYZW(i, kerb.x, kerb.z, edge, ground);
+      } else level.own.treeKerb.setXYZW(i, 0, 0, 1, ground);
       const n = d < lod.pits ? take(pits) : null;
       if (n === null) continue;
       // Wider round a trunk that fills it.
@@ -769,9 +798,8 @@ export class StreetTrees {
       if (tree.collider) reanchorCollider(tree.collider, matrix, rotation);
     }
     // The graph and the walkers' lines are of the old frame until the new network comes.
-    this.graph = null;
+    this.network = null;
     this.queue = [];
-    this.walks.clear();
     this.isDirty = true;
     this.lastFill = -Infinity;
   }

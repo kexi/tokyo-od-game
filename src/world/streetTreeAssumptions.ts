@@ -15,6 +15,14 @@ export const TRUNK_FROM_KERB: Assumption<number> = {
     "仮定。植樹桝（1.1〜1.5 m 角）の中央に幹が立ち、桝が縁石に接する置き方の近似。道路構造令 第12条の側方の余裕（路肩の外 0.25 m に施設が出ない）より広い",
 };
 
+/** Room between a trunk's bark and the carriageway (m). */
+export const BARK_FROM_KERB: Assumption<number> = {
+  value: 0.25,
+  verified: false,
+  reason:
+    "仮定。道路構造令 第12条の建築限界が車道の脇に取る 0.25 m の目安。条文の図はこの作業では読み直していない",
+};
+
 /**
  * How far a surveyed tree on the game's carriageway is moved out to its edge at most (m): where the
  * carriageway is PLATEAU's, and where it is the game's own guess from the 幅員 and the lanes; and the share
@@ -220,6 +228,7 @@ export const SPECIES_TABLE: Assumption<string> = {
 /** All of them, for the test and the knowledge. */
 export const STREET_TREE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   TRUNK_FROM_KERB,
+  BARK_FROM_KERB,
   MOVE_OUT_MOST,
   SLIDES,
   TREE_CLEARANCE,

@@ -46,7 +46,9 @@ UP = Vector((0, 1, 0))
 BROAD, FINE, GINKGO, STRANDS = [(0, 0), (1, 0)], [(2, 0), (3, 0)], [(0, 1), (1, 1)], [(2, 1), (3, 1)]
 TWIGS, BARK, SOIL = [(0, 2), (1, 2)], (2, 2), (3, 2)
 FAR_LEAF, FAR_BARE = [(0, 3), (1, 3)], [(2, 3), (3, 3)]
-WOOD, TWIG, PIT_ORDER = 0.0, -0.4, -1.0
+MARKS = SPEC["marks"]
+WOOD, TWIG, PIT_ORDER = 0.0, MARKS["twig"], MARKS["pit"]
+LEAF_FROM = MARKS["leafFrom"]
 
 
 def in_tile(tile, u, v, inset=0.012):
@@ -255,7 +257,7 @@ def build(form, lod, parent):
             up = across.cross(facing).normalized()
             turn = Matrix.Rotation(rng.uniform(0, TAU), 3, facing)
             half = side * rng.uniform(0.82, 1.15) / 2
-            order = 0.04 + 0.96 * ((k * 0.618034) % 1)
+            order = LEAF_FROM + (1 - LEAF_FROM) * ((k * 0.618034) % 1)
             shade = min(1.0, 0.35 + 0.65 * share / rim * (0.75 + 0.35 * t))
             tree.card(p, turn @ across * half, turn @ up * half, LEAF[form][k % 2], (order, shade), body)
         if form == "weeping":
@@ -267,7 +269,7 @@ def build(form, lod, parent):
                 top = crown_point(form, s, 0.72 + rng.uniform(-0.12, 0.08), a, share)
                 length = (top.y - s["crownBase"] * 0.8) * rng.uniform(0.75, 1.0)
                 across = Vector((-math.sin(a), 0, math.cos(a))) * (0.55, 1.1)[lod]
-                order = 0.04 + 0.96 * ((k * 0.381966) % 1)
+                order = LEAF_FROM + (1 - LEAF_FROM) * ((k * 0.381966) % 1)
                 down = top - UP * length / 2 + Vector((math.cos(a), 0, math.sin(a))) * 0.1
                 tree.card(down, across, UP * length / 2, STRANDS[k % 2], (order, 0.6 + 0.4 * share), body)
     else:

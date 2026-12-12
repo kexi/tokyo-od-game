@@ -9,7 +9,7 @@ import type { LeafKind } from "./streetTreeKinds";
  * (https://www.data.jma.go.jp/sakura/data/phn_012.html … phn_015.html, read 2026-12-13); 桜 is printed
  * as such (https://www.data.jma.go.jp/tokyo/shosai/kanyoho/sakura/sakura.html). 黄葉日・紅葉日 is when
  * most of the leaves have turned, 落葉日 when about 80 % have fallen.
- * The other species' dates, and every colour, are assumptions (streetTreeAssumptions.ts SEASONS).
+ * The other species' dates, and every colour, are assumptions (streetTreeAssumptions.ts SPECIES_TABLE).
  */
 export const TOKYO_PHENOLOGY = {
   cherryOpens: [3, 24],

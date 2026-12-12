@@ -97,7 +97,15 @@ export function treeTilesAround(lat: number, lon: number): string[] {
 }
 
 /** The survey round a place: its trees, and the names their `species` index. */
-export type TreeSurvey = { trees: SurveyedTree[]; species: readonly string[] };
+export type TreeSurvey = {
+  trees: SurveyedTree[];
+  species: readonly string[];
+  /**
+   * Whether the survey reached a place: its z14 tile has a surveyed tree. Outside the 23 wards there are 都道 and
+   * 県道 too, which nobody surveyed here.
+   */
+  covers: (lat: number, lon: number) => boolean;
+};
 
 export class StreetTreeTiles {
   private readonly base = `${import.meta.env.BASE_URL}data/trees/`;
@@ -111,7 +119,11 @@ export class StreetTreeTiles {
       const listed = new Set(meta.tiles);
       const keys = treeTilesAround(lat, lon).filter((key) => listed.has(key));
       const tiles = await Promise.all(keys.map((key) => this.tile(key)));
-      return { trees: tiles.flat(), species: meta.species };
+      return {
+        trees: tiles.flat(),
+        species: meta.species,
+        covers: (atLat, atLon) => listed.has(treeTileKey(atLat, atLon)),
+      };
     } catch (error) {
       warn("street_tree_tiles_failed", { error: String(error) });
       return null;

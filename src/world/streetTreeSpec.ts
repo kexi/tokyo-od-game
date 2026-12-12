@@ -34,6 +34,12 @@ export const TREE_SPEC: Record<TreeForm, FormSpec> = {
  */
 export const TREE_PIT = { side: 1.2, kerb: 0.1, rise: 0.05 } as const;
 
+/**
+ * The first number of the model's second UV: wood is 0, the fine twigs and the pit have these, a leaf card its turn
+ * to fall, from `leafFrom` to 1. The shader tells them apart half-way (Draco rounds them by 1e-4).
+ */
+export const TREE_MARKS = { twig: -0.4, pit: -1, leafFrom: 0.04 } as const;
+
 /** Node name of a form's mesh at a level of detail: `Cone0` near, `Cone1` middle, `Cone2` far. */
 export const treeNode = (form: TreeForm, lod: 0 | 1 | 2): string =>
   `${form[0].toUpperCase()}${form.slice(1)}${lod}`;

@@ -41,5 +41,10 @@
     "side": 1.2,
     "kerb": 0.1,
     "rise": 0.05
+  },
+  "marks": {
+    "twig": -0.4,
+    "pit": -1,
+    "leafFrom": 0.04
   }
 }

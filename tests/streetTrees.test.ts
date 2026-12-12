@@ -44,10 +44,18 @@ import {
   sightLines,
   treeScale,
   walkersLine,
+  walkersWithoutPavement,
   type TreeInput,
 } from "../src/world/streetTreePlan";
 import { dayOfYear, leavesOn, OWN_DAYS, TOKYO_PHENOLOGY } from "../src/world/streetTreeSeason";
-import { PIT_NODE, TREE_SPEC, TREE_SPEC_PATH, TREE_PIT, treeNode } from "../src/world/streetTreeSpec";
+import {
+  PIT_NODE,
+  TREE_MARKS,
+  TREE_SPEC,
+  TREE_SPEC_PATH,
+  TREE_PIT,
+  treeNode,
+} from "../src/world/streetTreeSpec";
 import { packTree, StreetTrees, TREE_LOD, type StreetTreeDeps } from "../src/world/streetTrees";
 import { STREET_LIFT_M } from "../src/world/terrainSurface";
 
@@ -85,7 +93,11 @@ const tree = (east: number, north: number, more: Partial<SurveyedTree> = {}): Su
   girth: 1,
   ...more,
 });
-const surveyOf = (...trees: SurveyedTree[]): TreeSurvey => ({ trees, species: SPECIES });
+const surveyOf = (...trees: SurveyedTree[]): TreeSurvey => ({
+  trees,
+  species: SPECIES,
+  covers: () => true,
+});
 const input = (survey: TreeSurvey | null, more: Partial<TreeInput> = {}): TreeInput => ({
   frame,
   survey,
@@ -317,6 +329,18 @@ describe("the rows added where the survey has none", () => {
     expect(rows({ kind: "national", tunnel: true }).added).toBe(0);
   });
 
+  it("are added on a 県道 outside the wards, where nobody surveyed", () => {
+    const graph = new RoadGraph([along(22, { kind: "prefectural", width: 22 })], frame);
+    const beyond = { ...surveyOf(), covers: () => false };
+    // Some have trees and some not, street by street (ADDED_SHARE): by enough streets, some do.
+    const some = Array.from({ length: 12 }, (_, i) => {
+      const line = street([[i * 900, 0], [i * 900 + 100, 0]], 22); // prettier-ignore
+      return planStreetTrees(new RoadGraph([line], frame), input(beyond)).added;
+    });
+    expect(some.some((n) => n > 0)).toBe(true);
+    expect(planStreetTrees(graph, input(surveyOf())).added).toBe(0);
+  });
+
   it("stop short of a surveyed tree and of the corners of a junction", () => {
     const lines = [
       street(
@@ -358,7 +382,8 @@ describe("the same trees everywhere the game's origin goes", () => {
     a.trees.forEach((t, i) => {
       const u = b.trees[i];
       expect(u.kind).toEqual(t.kind);
-      if (t.isSurveyed) expect(u.seed).toBe(t.seed);
+      expect(u.seed).toBe(t.seed);
+      expect(u.height).toBe(t.height);
       const p = frame.toGeodetic(new Vector3(t.x, 0, t.z));
       const q = other.toGeodetic(new Vector3(u.x, 0, u.z));
       expect(Math.hypot((p.lon - q.lon) / M_LON, (p.lat - q.lat) / M_LAT)).toBeLessThan(0.3);
@@ -483,6 +508,26 @@ describe("the species", () => {
     expect(of("シラカシ")?.leaf).toBe("evergreen");
     expect(of("シュロ")).toBeNull();
     expect(treeKindOf("見たことのない木")).toMatchObject({ known: false });
+  });
+});
+
+describe("the walkers without a pavement", () => {
+  it("walk within the band the trees leave them, whatever room there is beside the 幅員", () => {
+    const graph = new RoadGraph([along(16)], frame);
+    const { inside, beyond } = walkersWithoutPavement(graph.segments[0]);
+    for (const open of [10, 9.2, 8.7, 8]) {
+      const net = new SidewalkNetwork(
+        graph,
+        [],
+        () => null,
+        (_x, z) => Math.abs(z) < open,
+      );
+      for (let id = 0; id < 20; id++) {
+        const { lateral } = net.attach(new Vector3(200, 0, -9), id)!;
+        expect(lateral).toBeGreaterThanOrEqual(inside - 1e-9);
+        expect(lateral).toBeLessThanOrEqual(beyond + 1e-9);
+      }
+    }
   });
 });
 
@@ -703,7 +748,7 @@ describe("the trees in the world", () => {
     const edge = 8;
     let count = 0;
     const isPaving = (_x: number, z: number) => count > 0 && Math.abs(z) >= edge && Math.abs(z) <= edge + 4;
-    const { trees, graph, step } = await world(
+    const { trees, graph, step, drawn } = await world(
       { isPaving, pavingCount: () => count },
       surveyOf(tree(100, edge + 1.2)),
     );
@@ -716,6 +761,24 @@ describe("the trees in the world", () => {
     );
     expect(isPaving(site.x, site.z)).toBe(true);
     expect(trees.count).toBe(1);
+    // The kerb its crown is pruned by stays where it was: the lanes did not move.
+    expect(Math.hypot(site.x - site.planned.x, site.z - site.planned.y)).toBeGreaterThan(0.1);
+    const kerb = drawn()
+      .find((m) => m.castShadow)!
+      .geometry.getAttribute("treeKerb");
+    const lanes = carriagewayWidth(graph.segments[0]) / 2;
+    const middle = 200 * kerb.getX(0) - kerb.getZ(0);
+    expect(Math.abs(Math.abs(middle) - lanes)).toBeLessThan(0.3);
+  });
+
+  it("stands a new network's trees by the camera as they belong before it shows them", async () => {
+    set("full");
+    const { trees, graph, step, physics } = await world({ isOpen: (x) => x < 104 });
+    step(10_000);
+    expect(trees.count).toBe(1);
+    await trees.rebuildAsync(graph, input(surveyOf(tree(100, 12), tree(108, 12))), new FrameWork());
+    expect(trees.count).toBe(1);
+    expect(physics.colliders.len()).toBe(1);
   });
 
   it("moves trees and trunks with the origin", async () => {
@@ -737,6 +800,9 @@ describe("the trees in the world", () => {
       expect(Math.min(...feet.map((f) => f.distanceTo(to)))).toBeLessThan(2e-2);
       const way = new Vector3(site.kerb!.x, 0, site.kerb!.z);
       expect(way.distanceTo(kerbs[i].applyQuaternion(turn))).toBeLessThan(1e-6);
+      // Where it was planned goes along: the next settle puts it back there.
+      const planned = new Vector3(site.planned.x, site.ground!, site.planned.y);
+      expect(planned.distanceTo(to)).toBeLessThan(1e-3);
     });
   });
 
@@ -781,7 +847,7 @@ describe("the model", () => {
   const meshOf = (name: string) => gltf.meshes[gltf.nodes.find((n) => n.name === name)!.mesh!].primitives;
 
   it("was built from the sizes the game scales by", () => {
-    expect(JSON.parse(spec.toString())).toEqual({ forms: TREE_SPEC, pit: TREE_PIT });
+    expect(JSON.parse(spec.toString())).toEqual({ forms: TREE_SPEC, pit: TREE_PIT, marks: TREE_MARKS });
     const root = gltf.nodes.find((n) => n.name === "StreetTrees");
     expect(root?.extras?.specSha256).toBe(createHash("sha256").update(spec).digest("hex"));
   });

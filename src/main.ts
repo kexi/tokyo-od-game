@@ -1096,7 +1096,8 @@ async function main(): Promise<void> {
     if (isKnown) return stopsNear!.near;
     const near = (poles ?? [])
       .map(([, lat, lon]) => frame.toLocal(lat, lon, frame.origin.h))
-      .filter((p) => Math.hypot(p.x, p.z) < 1500);
+      // As far from the origin as the car goes before it is moved, and the trees by the camera beyond.
+      .filter((p) => Math.hypot(p.x, p.z) < RECENTER_DISTANCE + 300);
     stopsNear = { frame, poles, near };
     return near;
   };
@@ -1124,16 +1125,20 @@ async function main(): Promise<void> {
    * the trees are planned in it once it is here, if the network still stands. Without it (a failed fetch) the
    * last ones stay.
    */
-  const plantTrees = async (graph: RoadGraph, applied: AppliedRegulations | null) => {
+  const plantTrees = async (
+    graph: RoadGraph,
+    applied: AppliedRegulations | null,
+    source: { centre: { lat: number; lon: number }; areas: RoadAreaPolygon[] | null },
+  ) => {
     if (isTreesOff) return;
-    const survey = await treeTiles.around(roadDataCenter.lat, roadDataCenter.lon);
+    const survey = await treeTiles.around(source.centre.lat, source.centre.lon);
     if (!survey) return;
     const planted = frame;
     const isCurrent = () => roadGraph === graph && frame === planted;
     await roadUpdates.run(async () => {
       if (!isCurrent()) return;
       const work = new FrameWork();
-      const driven = (roadAreas ?? []).filter(({ kind }) => kind === "carriageway" || kind === "junction");
+      const driven = (source.areas ?? []).filter(({ kind }) => kind === "carriageway" || kind === "junction");
       const carriageways = work.measure(() => new PolygonIndex(driven, planted));
       await work.yield();
       const plates = signs.debugPlates().flatMap(({ pos, travel, plateHeights }) => {
@@ -1188,6 +1193,8 @@ async function main(): Promise<void> {
     .catch(() => undefined);
   /** `load`: the road load whose tiles the graph was built from, taken when its build started. */
   const installRoadNetwork = async ({ graph, applied, signalRecords }: RoadNetwork, load: number) => {
+    // Taken now: the next load's may come before the trees are planned.
+    const treeSource = { centre: roadDataCenter, areas: roadAreas };
     const started = performance.now();
     const work = new FrameWork();
     const stagesMs: Record<string, number> = {};
@@ -1330,7 +1337,7 @@ async function main(): Promise<void> {
     });
     log("road_sections", sectionSummary(graph));
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
-    void plantTrees(graph, applied).catch((error: unknown) =>
+    void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
       warn("street_trees_failed", { error: String(error) }),
     );
   };
