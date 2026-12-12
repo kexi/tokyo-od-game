@@ -1,4 +1,9 @@
-import { CENTRE_LINE_DIMENSIONS, MARKING_DIMENSIONS, MARKING_SYMBOL_DIMENSIONS } from "../law/roadStandards";
+import {
+  CENTRE_LINE_DIMENSIONS,
+  MARKING_DIMENSIONS,
+  MARKING_SYMBOL_DIMENSIONS,
+  SHOULDER,
+} from "../law/roadStandards";
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
@@ -39,6 +44,14 @@ export const MARKING = {
   crosswalkEdge: 0.6,
   /** 車道中央線 only on carriageways of 5.5 m or more (命令 別表第三). */
   centreMinWidth: 5.5,
+  /**
+   * A street narrower than centreMinWidth gets 車道外側線 at its carriageway's edges where PLATEAU's
+   * carriageway runs at least this far past them on each side (the 第4種 路肩, 構造令 第8条): the
+   * paved band outside is the 路側帯 / 路肩 the line parts off. Aerial photos (seamlessphoto z18, 11
+   * one-lane streets round 丸の内・銀座・日本橋) show white lines 4.0–5.5 m apart, near the GSI 4.3 m,
+   * with PLATEAU's 5.75–8 m reaching over the band outside them (knowledge/road-shape-rules.md).
+   */
+  roadsideBandMin: SHOULDER.value.type4Left,
   /** Solid white centre line from this half width (片側 6 m 以上). */
   solidCentreHalf: 6,
   /** ◇ (210): 1.5 m across (別表第六); one outline, its line and length assumed (streetAssumptions). */
@@ -170,7 +183,8 @@ export function planStopLine(seg: Segment, s: number, travel: 1 | -1): MarkingBa
 
 /**
  * Lines along one street, and (where the area has no surveyed markings) a synthesised 横断歩道 and
- * 停止線 at each junction end: 車道外側線 both sides; 中央線 on two-way carriageways ≥ 5.5 m (yellow
+ * 停止線 at each junction end: 車道外側線 both sides (on a carriageway under 5.5 m only these, at its
+ * edges, and only where a paved band lies outside: hasRoadsideBands); 中央線 on two-way carriageways ≥ 5.5 m (yellow
  * where はみ出し禁止, else white, solid for 2+ lanes or ≥ 6 m a direction); 車線境界線 between the
  * lanes of each direction (yellow where 進路変更禁止). Markings stop short of each junction at its
  * 停止線 (junctionCut).
@@ -183,14 +197,22 @@ export function planMarkings(
   const w = carriagewayWidth(seg);
   const startCut = isJunction(graph, seg.from) ? junctionCut(graph, seg, "from", applied) : 0;
   const endCut = isJunction(graph, seg.to) ? junctionCut(graph, seg, "to", applied) : 0;
-  const isMarked = w >= MARKING.centreMinWidth && seg.length - startCut - endCut > 4;
-  if (!isMarked) return EMPTY;
+  const isLong = seg.length - startCut - endCut > 4;
+  if (!isLong) return EMPTY;
   const from = startCut;
   const to = seg.length - endCut;
   const dashed = { length: MARKING.dash, gap: MARKING.gap };
   const lines: MarkingLine[] = [];
   const add = (kind: MarkingKind, offset: number, colour: MarkingColour, isDashed: boolean) =>
     lines.push({ kind, offset, from, to, colour, width: MARKING.lineWidth, dash: isDashed ? dashed : null });
+  if (w < MARKING.centreMinWidth) {
+    // A narrow street: only the 車道外側線 parting the carriageway from a paved band outside it.
+    if (!hasRoadsideBands(seg)) return EMPTY;
+    const at = w / 2 - MARKING.lineWidth / 2;
+    add("edge", -at, "white", false);
+    add("edge", at, "white", false);
+    return { lines, bars: [] };
+  }
 
   const isTwoWay = seg.oneway === 0;
   const lanes = seg.lanes;
@@ -239,6 +261,18 @@ export function planMarkings(
     bars.push(planStopLine(seg, at + side * (MARKING.crosswalkDepth / 2 + 2), side === 1 ? -1 : 1));
   }
   return { lines, bars };
+}
+
+/**
+ * Whether PLATEAU's measured carriageway (LOD2 車道部, not the LOD1 road area that takes in the
+ * pavements) runs MARKING.roadsideBandMin or more past the game's carriageway on each side. The fit
+ * puts the centreline on PLATEAU's middle, so the band is the same both sides.
+ */
+export function hasRoadsideBands(seg: Segment): boolean {
+  const fit = seg.plateau;
+  if (fit === undefined || fit.source === "lod1") return false;
+  const band = (fit.width - carriagewayWidth(seg)) / 2;
+  return band >= MARKING.roadsideBandMin - 1e-9;
 }
 
 /** Half the stretch (m) a longitudinal line leaves open round a 横断歩道 the regulations place. */

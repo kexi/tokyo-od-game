@@ -224,7 +224,7 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     expect(MARKING.crosswalkDepth).toBe(CROSSWALK_DEPTH.value);
   });
 
-  it("paints nothing on carriageways under 5.5 m, and no 中央線 on a one-way street", () => {
+  it("paints nothing on carriageways under 5.5 m without PLATEAU's band outside, and no 中央線 on a one-way street", () => {
     const narrow = street(5);
     expect(planMarkings(narrow.graph, narrow.seg, surveyed)).toEqual({ lines: [], bars: [] });
     const oneway = street(9, {}, 1);

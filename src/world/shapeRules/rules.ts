@@ -6,7 +6,7 @@ import type { RoadAreaPolygon } from "../pavements";
 import { fitSegment, isOnPlateauRoad, roadAreaIndex } from "../plateauRoads";
 import { PolygonIndex } from "../polygonIndex";
 import type { AppliedRegulations } from "../regulations";
-import { gapsOf, MARKING, markedLength, planMarkings } from "../roadMarkings";
+import { gapsOf, hasRoadsideBands, MARKING, markedLength, planMarkings } from "../roadMarkings";
 import { lateralAt, ribbonRows, stepAlong } from "../ribbon";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
@@ -138,10 +138,10 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
   },
   {
     id: "L4",
-    title: "PLATEAU で線を引く幅の道が線の無い細い道にならない",
-    unit: "m",
-    limit: MARKING.centreMinWidth,
-    measure: narrowedUnmarked,
+    title: "路側帯のある細い道に外側線が引かれている",
+    unit: "share",
+    limit: SHAPE_LIMITS.markedShareMin,
+    measure: narrowUnmarked,
   },
 ];
 
@@ -717,43 +717,43 @@ function lanesShort({ graph, frame }: ShapeInput): ShapeViolation[] {
 }
 
 /**
- * L3: a street whose carriageway takes lines (MARKING.centreMinWidth or more) and at least
- * markedMinLengthM long carries a longitudinal line over less than markedShareMin of its length: the
- * plan's lines (planMarkings, cut short of each junction) less where they stop (crossingGaps), as
- * the surface draws them. The value is the share drawn, at the segment's middle.
+ * The streets judged by `id` at least markedMinLengthM long whose longitudinal lines cover less than
+ * markedShareMin of their length: the plan's lines (planMarkings, cut short of each junction) less
+ * where they stop (crossingGaps), as the surface draws them. The value is the share drawn, at the
+ * segment's middle.
  */
-function unmarkedStreets({ graph, frame, applied }: ShapeInput): ShapeViolation[] {
+function shortOfLines(
+  { graph, frame, applied }: ShapeInput,
+  id: "L3" | "L4",
+  isJudged: (seg: Segment) => boolean,
+): ShapeViolation[] {
   const out: ShapeViolation[] = [];
   const crosswalks = applied?.crossings ?? [];
   for (const seg of graph.segments) {
     if (!usesGroundSurface(seg.line)) continue;
-    const isJudged =
-      seg.length >= SHAPE_LIMITS.markedMinLengthM && carriagewayWidth(seg) >= MARKING.centreMinWidth;
-    if (!isJudged) continue;
+    if (seg.length < SHAPE_LIMITS.markedMinLengthM || !isJudged(seg)) continue;
     const plan = planMarkings(graph, seg, applied ?? null);
     const share = markedLength(plan, gapsOf(graph, seg, crosswalks)) / seg.length;
     if (round2(share) >= SHAPE_LIMITS.markedShareMin) continue;
-    out.push(violationAt("L3", seg, frame, graph.sample(seg, seg.length / 2).pos, share));
+    out.push(violationAt(id, seg, frame, graph.sample(seg, seg.length / 2).pos, share));
   }
   return out;
 }
 
+/** L3: a street whose carriageway takes lines (MARKING.centreMinWidth or more) lacks them. */
+function unmarkedStreets(input: ShapeInput): ShapeViolation[] {
+  return shortOfLines(input, "L3", (seg) => carriagewayWidth(seg) >= MARKING.centreMinWidth);
+}
+
 /**
- * L4: PLATEAU measures a street's carriageway at MARKING.centreMinWidth (5.5 m) or more, but the game
- * draws it narrower (the GSI 幅員 caps it: fittedToPlateau never goes past it), so it gets no line at
- * all (planMarkings). L3 does not see these: it judges only the streets the game draws wide enough.
- * The value is PLATEAU's width (m), at the segment's middle.
+ * L4: a street narrower than MARKING.centreMinWidth with a paved band outside its carriageway
+ * (PLATEAU's 車道部 runs MARKING.roadsideBandMin or more past it each side, hasRoadsideBands) lacks
+ * its 車道外側線. Before the remodel's PR 3 these streets drew no line at all; L3 does not see them.
  */
-function narrowedUnmarked({ graph, frame }: ShapeInput): ShapeViolation[] {
-  const out: ShapeViolation[] = [];
-  for (const seg of graph.segments) {
-    if (!usesGroundSurface(seg.line)) continue;
-    const measured = measuredCarriageway(seg);
-    if (!measured) continue;
-    const isNarrowed =
-      measured.width >= MARKING.centreMinWidth && carriagewayWidth(seg) < MARKING.centreMinWidth;
-    if (!isNarrowed) continue;
-    out.push(violationAt("L4", seg, frame, graph.sample(seg, seg.length / 2).pos, measured.width));
-  }
-  return out;
+function narrowUnmarked(input: ShapeInput): ShapeViolation[] {
+  return shortOfLines(
+    input,
+    "L4",
+    (seg) => carriagewayWidth(seg) < MARKING.centreMinWidth && hasRoadsideBands(seg),
+  );
 }
