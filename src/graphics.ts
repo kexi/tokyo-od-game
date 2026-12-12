@@ -25,6 +25,8 @@ export type GraphicsSettings = {
   reflections: "off" | "low" | "high";
   /** Night windows: one flat colour, lit with variety, or rooms behind them (interior mapping). */
   windows: "flat" | "lit" | "rooms";
+  /** 遠くの車の光 at night (farLights.ts): out to 8 km, to 3.5 km, or none. */
+  farLights: "full" | "simple" | "off";
   /** Wet roads in rain: off, darker and glossy, or with puddles and ripples. */
   wetRoads: "off" | "simple" | "full";
   /** Pools of light from the nearest street lights. */
@@ -147,6 +149,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "farLights",
+    label: "graphics.farLights",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "wetRoads",
     label: "graphics.wetRoads",
     options: [
@@ -255,6 +266,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "on",
     reflections: "high",
     windows: "rooms",
+    farLights: "full",
     wetRoads: "full",
     streetLights: "32",
     utilityPoles: "full",
@@ -271,6 +283,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "on",
     reflections: "high",
     windows: "rooms",
+    farLights: "full",
     wetRoads: "full",
     streetLights: "16",
     utilityPoles: "full",
@@ -287,6 +300,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "off",
     reflections: "low",
     windows: "lit",
+    farLights: "full",
     wetRoads: "simple",
     streetLights: "8",
     utilityPoles: "full",
@@ -303,6 +317,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "off",
     reflections: "off",
     windows: "flat",
+    farLights: "simple",
     wetRoads: "simple",
     streetLights: "0",
     utilityPoles: "simple",
@@ -373,7 +388,11 @@ function matchingPreset(s: GraphicsSettings): GraphicsPreset | "custom" {
 export function parseGraphics(raw: unknown, isMobile: boolean): GraphicsSettings {
   const base = defaultGraphics(isMobile);
   if (typeof raw !== "object" || raw === null) return base;
-  let s = base;
+  // An item added since these were stored takes the stored preset's value: from the default, a computer
+  // on 低 would get a new item at 最高's, and its preset would read カスタム.
+  const preset = (raw as Record<string, unknown>).preset;
+  const isPreset = typeof preset === "string" && Object.hasOwn(PRESETS, preset);
+  let s = isPreset ? withPreset(preset as GraphicsPreset, base) : base;
   for (const item of GRAPHICS_ITEMS) {
     const value = (raw as Record<string, unknown>)[item.key];
     if (typeof value === "string") s = withItem(s, item.key, value);

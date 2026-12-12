@@ -66,7 +66,7 @@ import { retireObject } from "../render/retire";
 /** Metres the low city adds to the land seen from afar. */
 export const CARPET = 12;
 /** Metres over which the carpet rises, outwards from the building load radius. */
-const CARPET_RAMP = 700;
+export const CARPET_RAMP = 700;
 /** The far sea's height (T.P. m): below the near water layer's levels, which are near T.P. 0. */
 export const SEA_LEVEL = -1.5;
 /** Linear radiance of built-up land at night (the near city's lit windows, lamps and signs, averaged). */
@@ -217,6 +217,8 @@ type FarTile = {
   mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial> | null;
   centre: Vector3 | null;
   photo: Texture | null;
+  /** Its vertices' heights (T.P. m, the carpet not added), row by row from the north-west; null until built. */
+  heights: Float32Array | null;
 };
 
 /** Where the far ground's tiles come from (GSI's; tests pass their own). */
@@ -354,7 +356,7 @@ export class FarGround {
       const key = `${w.x}/${w.y}`;
       const isKnown = this.tiles.has(key);
       if (isKnown || this.loading >= MAX_CONCURRENT_LOADS) continue;
-      const tile: FarTile = { key, x: w.x, y: w.y, mesh: null, centre: null, photo: null };
+      const tile: FarTile = { key, x: w.x, y: w.y, mesh: null, centre: null, photo: null, heights: null };
       this.tiles.set(key, tile);
       this.loading++;
       void this.build(tile).finally(() => this.loading--);
@@ -365,6 +367,29 @@ export class FarGround {
     for (const t of this.tiles.values()) this.disposeTile(t);
     this.tiles.clear();
     this.dem.clear();
+  }
+
+  /**
+   * The drawn far ground's height at a place (T.P. m, without the carpet: CARPET and its ramp are the
+   * shader's), or null where no tile is built: its own triangles', so what is put there stands on it.
+   */
+  heightAt(lat: number, lon: number): number | null {
+    const x = lonToTileX(lon, this.zoom);
+    const y = latToTileY(lat, this.zoom);
+    const heights = this.tiles.get(`${Math.floor(x)}/${Math.floor(y)}`)?.heights;
+    if (!heights) return null;
+    const s = this.segments;
+    const gx = (x - Math.floor(x)) * s;
+    const gy = (y - Math.floor(y)) * s;
+    const i = Math.min(s - 1, Math.floor(gx));
+    const j = Math.min(s - 1, Math.floor(gy));
+    const u = gx - i;
+    const v = gy - j;
+    const at = (di: number, dj: number) => heights[(j + dj) * (s + 1) + i + di];
+    // The two triangles of farTileGeometry's cell: (a, c, b) and (b, c, d), cut from b to c.
+    const isNorthWest = u + v <= 1;
+    if (isNorthWest) return at(0, 0) + u * (at(1, 0) - at(0, 0)) + v * (at(0, 1) - at(0, 0));
+    return at(1, 1) + (1 - u) * (at(0, 1) - at(1, 1)) + (1 - v) * (at(1, 0) - at(1, 1));
   }
 
   get stats(): FarGroundStats {
@@ -428,12 +453,18 @@ export class FarGround {
       photo?.dispose();
       return;
     }
+    const heights = new Float32Array((this.segments + 1) ** 2);
+    let read = 0;
     const { geometry, centre, up } = farTileGeometry(
       x,
       y,
       this.zoom,
       this.segments,
-      (px, py) => sampleDem(dem, px, py, east, south, southEast),
+      (px, py) => {
+        const sample = sampleDem(dem, px, py, east, south, southEast);
+        heights[read++] = sample.height;
+        return sample;
+      },
       this.ellipsoidal,
       this.ref,
     );
@@ -446,6 +477,7 @@ export class FarGround {
     tile.mesh = mesh;
     tile.centre = centre;
     tile.photo = photo;
+    tile.heights = heights;
     this.built++;
     this.place(tile);
     // The first tile's pipeline is built asynchronously before any tile shows (the node material
