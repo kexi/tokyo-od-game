@@ -164,6 +164,12 @@ export const LOG_EVENTS = {
   pipelines_skipped: info({ setting: z.literal("off") }),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
+  /** src/world/streetTrees.ts could not load public/models/street_trees.glb: no trees are drawn. */
+  street_trees_model_failed: failedWith(),
+  /** The 街路樹 of a road network could not be planned (main.ts plantTrees): the last ones stand. */
+  street_trees_failed: failedWith(),
+  /** src/world/streetTreeData.ts could not read public/data/trees: the network goes without trees. */
+  street_tree_tiles_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
   controls_changed: info({
@@ -523,6 +529,22 @@ export const LOG_EVENTS = {
     underDeck: count,
     byClass: counts,
     signals: count,
+    durationMs: z.number(),
+  }),
+  /**
+   * src/world/streetTrees.ts placed the 街路樹 of the road network: `surveyed` of the 都道's survey (of
+   * them `moved` out of the carriageway or along from a post) and `added` on the streets it does not
+   * cover, `pruned` of both from below for a signal or a sign, those left out by reason (`skipped`:
+   * noModel, carriageway, corner, post, signal, parked, crosswalk, near, sight), and `underDeck` left
+   * out for a viaduct.
+   */
+  street_trees_placed: info({
+    surveyed: count,
+    added: count,
+    moved: count,
+    pruned: count,
+    skipped: counts,
+    underDeck: count,
     durationMs: z.number(),
   }),
   /**
@@ -1771,6 +1793,24 @@ export const LOG_EVENTS = {
   sign_mounts_written: info({ file: z.string(), plates: count }),
   /** scripts/signals.ts wrote the signal-head registry signals.py models from. */
   signal_heads_written: info({ file: z.string(), heads: count }),
+  /**
+   * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`
+   * (中木), `low` (under 2 m), `outside` (the 23 wards) and `doubled` (within 0.8 m of a taller one) left
+   * out; `trees` written over `tiles` files, `bytes` in all, of `species` names.
+   */
+  street_tree_data_written: info({
+    rows: count,
+    medium: count,
+    low: count,
+    outside: count,
+    doubled: count,
+    trees: count,
+    tiles: count,
+    bytes: count,
+    species: count,
+  }),
+  /** scripts/streetTreeSpec.ts wrote the sizes street_trees.py models from. */
+  street_tree_spec_written: info({ file: z.string() }),
   /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */
   utility_pole_spec_written: info({ file: z.string() }),
   /**

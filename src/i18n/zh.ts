@@ -191,6 +191,7 @@ export const zh: Messages = {
   "graphics.utilityPolesFull": "全部",
   "graphics.utilityPolesSimple": "减少",
   "graphics.rainGlass": "挡风玻璃雨滴",
+  "graphics.streetTrees": "行道树",
   "graphics.viewDistance": "可视距离",
   "graphics.traffic": "车辆与行人数量",
   "graphics.antialias": "抗锯齿",
@@ -1278,6 +1279,11 @@ export const zh: Messages = {
     "来源：警视厅“交通量统计表”令和6年（2024 年）调查（偶数年调查）主要交叉口（区部）、主要断面（{url}），警视厅，{license}，经加工制作。本游戏对该作品进行了改编（汇总为自行车与四轮车的数量比及各时段的分布形状）后使用。",
   "credits.mpdVolume.use":
     "依据 23 区 91 处主要交叉口 7〜19 时的数值汇总的车行道与人行道自行车分时段数量表（用于按时刻决定自行车数量）。数值为本游戏自行汇总，并非警视厅制作。",
+  "credits.h.streetTrees": "行道树的位置与树种",
+  "credits.streetTrees.source":
+    "来源：东京都建设局“都道的行道树”行道树（都道：23 区）（{url}），东京都・建设局，{license}，经加工制作。本游戏对该作品进行了改编（仅提取高大乔木，并将位置、树种、树高、冠幅、干周转换为游戏用格式）后使用。",
+  "credits.streetTrees.use":
+    "用于 23 区都道行道树的位置、树种与大小。为配合游戏中的道路，部分树木移动了数米或未放置。国道与区道的行道树、叶色和落叶时期均为本游戏的假设，并非东京都制作。",
   "credits.h.geoid": "大地水准面高",
   "credits.geoid":
     "EGM2008（U.S. National Geospatial-Intelligence Agency，公有领域）。从 {proj} 的 us_nga_egm08_25.tif 中提取东京周边，用于将海拔转换为椭球高。",

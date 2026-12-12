@@ -36,6 +36,8 @@ export type GraphicsSettings = {
   utilityPoles: "full" | "simple";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
+  /** 街路樹 (streetTrees.ts): drawn far with shadows, only near by, or none (their trunks are not solid then). */
+  streetTrees: "full" | "simple" | "off";
   /** How far the ground, imagery and buildings are loaded. */
   viewDistance: "near" | "medium" | "far";
   /** Cars on the roads and people on the pavements. */
@@ -182,6 +184,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "streetTrees",
+    label: "graphics.streetTrees",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "viewDistance",
     label: "graphics.viewDistance",
     onReload: true,
@@ -259,6 +270,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     streetLights: "32",
     utilityPoles: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "far",
     traffic: "many",
     antialias: "on",
@@ -275,6 +287,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     streetLights: "16",
     utilityPoles: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "medium",
     traffic: "normal",
     antialias: "on",
@@ -291,6 +304,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     streetLights: "8",
     utilityPoles: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "medium",
     traffic: "normal",
     antialias: "on",
@@ -307,6 +321,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     streetLights: "0",
     utilityPoles: "simple",
     rainGlass: "off",
+    streetTrees: "simple",
     viewDistance: "near",
     traffic: "few",
     antialias: "off",
