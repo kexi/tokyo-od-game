@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 import type { LocalFrame } from "../../geo/frame";
 import { turnDeg } from "../centreline";
-import { carriagewayWidth, sectionOf } from "../laneChange";
+import { carriagewayWidth, lanesInCarriageway, sectionOf } from "../laneChange";
 import type { RoadAreaPolygon } from "../pavements";
 import { fitSegment, isOnPlateauRoad, roadAreaIndex } from "../plateauRoads";
 import { PolygonIndex } from "../polygonIndex";
@@ -10,7 +10,6 @@ import { gapsOf, MARKING, markedLength, planMarkings } from "../roadMarkings";
 import { lateralAt, ribbonRows, stepAlong } from "../ribbon";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
-import { SHOULDER } from "../../law/roadStandards";
 import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
 
 /**
@@ -689,10 +688,11 @@ function unmarkedBands({ graph, frame }: ShapeInput): ShapeViolation[] {
 }
 
 /**
- * L2: on a street fitted to PLATEAU's carriageway, fewer lanes a direction than its width holds at
- * countedLaneM a lane, with the 路肩 (構造令 第8条 第四種, 0.5 m) each side and PLATEAU's 島 taken off.
- * The value is the lanes a direction short. The game draws more than one lane only where JARTIC or
- * OSM says so (laneChange.ts resolveSection), so a wide street with neither shows here.
+ * L2: on a street fitted to PLATEAU's carriageway, fewer lanes a direction than its measured width
+ * holds (laneChange.ts lanesInCarriageway: 3 m a lane once the 島, a 路肩 each side and a 停車帯 a
+ * direction are taken off; the estimate the section itself uses where JARTIC and OSM give no count).
+ * The value is the lanes a direction short. What is left after the estimate: streets whose JARTIC or
+ * OSM count is lower than the width holds, and those the GSI 幅員 caps narrower than PLATEAU.
  */
 function lanesShort({ graph, frame }: ShapeInput): ShapeViolation[] {
   const out: ShapeViolation[] = [];
@@ -701,9 +701,8 @@ function lanesShort({ graph, frame }: ShapeInput): ShapeViolation[] {
     const measured = measuredCarriageway(seg);
     if (!measured) continue;
     const dirs = seg.oneway === 0 ? 2 : 1;
-    const room = (measured.width - measured.median - 2 * SHOULDER.value.type4Left) / dirs;
-    const holds = Math.max(1, Math.floor(room / SHAPE_LIMITS.countedLaneM + 1e-9));
-    const short = holds - Math.max(1, seg.lanes);
+    const short =
+      lanesInCarriageway(measured.width, dirs === 2 ? measured.median : 0, dirs) - Math.max(1, seg.lanes);
     if (short <= 0) continue;
     out.push(violationAt("L2", seg, frame, graph.sample(seg, seg.length / 2).pos, short));
   }

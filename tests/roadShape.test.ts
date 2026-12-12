@@ -6,7 +6,7 @@ import { gameStreetGraph } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { smoothCentreline, turnDeg } from "../src/world/centreline";
 import type { RoadAreaPolygon } from "../src/world/pavements";
-import { carriagewayWidth } from "../src/world/laneChange";
+import { carriagewayWidth, lanesInCarriageway } from "../src/world/laneChange";
 import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
 import { markedLength } from "../src/world/roadMarkings";
 import { leftOf, type RoadLine } from "../src/world/roads";
@@ -40,10 +40,10 @@ const noXw = { lines: [], ends: [] };
  *   but three segments' lanes moved onto a sidewalk edge by more than 1 m²: the fixture's widths are
  *   assigned by index (roadFixtures.ts), so its sections do not match PLATEAU's carriageway. On the
  *   real 25 tiles the fit took S4 993 → 930 (area −31 %) and S5 1,009 → 906.
- * - L1 2, L2 4, L3 0 (2026-12-12, before the lanes are remodelled): two streets fitted to PLATEAU keep
- *   3.25 / 4.5 m of asphalt outside their lines on a side, four are a lane a way short of what
- *   PLATEAU's carriageway holds. The fixture's widths are assigned by index, so these say little of
- *   the city: on the real 25 tiles see knowledge/road-shape-rules.md.
+ * - L1 2, L2 0, L3 0 (2026-12-12): two streets fitted to PLATEAU keep 3.25 / 4.5 m of asphalt outside
+ *   their lines on a side. L2 was 4 before the lanes were counted in PLATEAU's carriageway with a
+ *   停車帯 a direction (laneChange.ts lanesInCarriageway). The fixture's widths are assigned by index,
+ *   so these say little of the city: on the real 25 tiles see knowledge/road-shape-rules.md.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -147,6 +147,20 @@ const l3Between = (gap: number) => {
   ]);
   const { graph } = gameStreetGraph([street, crossRoad(0), crossRoad(gap)], noXw, frame, null);
   return checkShape({ graph, frame, sidewalks: [] }).counts.L3;
+};
+
+/** A 22 m GSI street 100 m long over a PLATEAU carriageway `across` m wide, fitted to it. */
+const graphOn = (across: number) => {
+  const street = lineOf(
+    [
+      [-50, 0],
+      [50, 0],
+    ],
+    { width: 22 },
+  );
+  const areas = [roadArea("carriageway", -60, -across / 2, 60, across / 2)];
+  const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
+  return { graph, areas };
 };
 
 describe("each rule finds what it is for", () => {
@@ -346,24 +360,33 @@ describe("each rule finds what it is for", () => {
     expect(worstOf(split, along(split))).toBeCloseTo(worstOf(whole, along(whole)), 2);
   });
 
-  it("L1/L2: a street PLATEAU measures 16 m across drawn as one lane a way leaves 4.75 m bare a side and is a lane short; 9 m is neither", () => {
-    const street = lineOf(
-      [
-        [-50, 0],
-        [50, 0],
-      ],
-      { width: 22 },
-    );
-    const countsOn = (across: number) => {
-      const areas = [roadArea("carriageway", -60, -across / 2, 60, across / 2)];
-      const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
-      expect(graph.segments[0].plateau?.width).toBeCloseTo(across, 0);
-      return checkShape({ graph, frame, sidewalks: [], roadAreas: areas }).counts;
-    };
-    // No JARTIC or OSM: one 3.25 m lane a way, 6.5 m lined; (16 − 6.5) / 2 = 4.75 m > 3 m bare.
-    // (16 − 2 × 0.5) / 2 = 7.5 m a way holds two 3 m lanes: one short.
-    expect(countsOn(16)).toMatchObject({ L1: 1, L2: 1 });
-    expect(countsOn(9)).toMatchObject({ L1: 0, L2: 0 });
+  it("L1/L2: PLATEAU's 16 m two-way carriageway holds one lane a way and a 停車帯, 4.75 m bare a side; 22 m is drawn with two lanes a way", () => {
+    const countsOn = ({ graph, areas }: ReturnType<typeof graphOn>) =>
+      checkShape({ graph, frame, sidewalks: [], roadAreas: areas }).counts;
+    // (16 − 2 × 0.5) / 2 = 7.5 m a way, less a 2.5 m 停車帯: one 3 m lane. One 3.25 m lane a way
+    // lines 6.5 m: (16 − 6.5) / 2 = 4.75 m > 3 m bare.
+    const narrow = graphOn(16);
+    expect(narrow.graph.segments[0].plateau?.width).toBeCloseTo(16, 0);
+    expect(narrow.graph.segments[0].lanes).toBe(1);
+    expect(countsOn(narrow)).toMatchObject({ L1: 1, L2: 0 });
+    // 22 m: (10.5 − 2.5) / 3 = 2 lanes a way, counted from PLATEAU (no JARTIC or OSM here).
+    const wide = graphOn(22);
+    expect(wide.graph.segments[0].plateau?.width).toBeCloseTo(22, 0);
+    expect(wide.graph.segments[0].lanes).toBe(2);
+    expect(wide.graph.segments[0].section?.basis).toBe("plateau");
+    expect(countsOn(wide).L2).toBe(0);
+    // A count lower than the width holds (as JARTIC or OSM may give) is a lane short.
+    wide.graph.segments[0].lanes = 1;
+    expect(countsOn(wide).L2).toBe(1);
+  });
+
+  it("lanesInCarriageway leaves a 停車帯 a direction: one-way 7 m holds 1 lane, 9.5 m 2; two-way 16 m 1, 22 m 2", () => {
+    expect(lanesInCarriageway(7, 0, 1)).toBe(1);
+    expect(lanesInCarriageway(9, 0, 1)).toBe(1);
+    expect(lanesInCarriageway(9.5, 0, 1)).toBe(2);
+    expect(lanesInCarriageway(16, 0, 2)).toBe(1);
+    expect(lanesInCarriageway(22, 0, 2)).toBe(2);
+    expect(lanesInCarriageway(4, 0, 2)).toBe(1);
   });
 
   it("L3: a 9 m street between two 22 m roads 40 m apart carries no line; 100 m apart it does", () => {

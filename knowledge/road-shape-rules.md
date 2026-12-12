@@ -176,6 +176,16 @@ Mac で 1 区間ずつ高さの縦断・水域・高速道路のデータ・PLAT
   - 画面: `just shoot-views lanes` の 5 コマ（作業木 tokyo-od-game-lanes の `.qa/views/lanes/round-01/`）。
 - 確かめ方: `just check-road-shape <label> <tiles>` が L1〜L3 も数える。視点表 `scripts/qa/views/lanes.json`（丸の内二丁目・丸の内一丁目・銀座四丁目）を `just shoot-views lanes` で撮る。
 
+# 車線数を PLATEAU の車道幅から推定する（作り直し PR 2、2026-12-12）
+
+JARTIC・OSM に車線数が無い区間（断面の根拠 `width`）で PLATEAU LOD2 の車道に合わせたものは、測った車道幅（地理院の幅員を上限）から車線数を数える（`laneChange.ts` の `lanesInCarriageway`・`countedInPlateau`、根拠 `plateau`）。
+
+- 数え方: 車道幅から島と路肩 0.5 m × 2 を引き、方向の数で割り、**停車帯 2.5 m を方向ごとに 1 本見込んで**（構造令 第9条、けいさんの決定 `PARKING_BAND_RESERVED`）、3 m（第四種第二級、`COUNTED_LANE`）の車線が何本入るか。少なくとも 1。一方通行は 9.5 m から 2 車線、両方向は 22 m から片側 2 車線。
+- 描く車線は 3.25 m（入らなければ詰める）、残りは路肩（外側線は車線のすぐ外）。今までより車線を減らすことはない。JARTIC・OSM の数はそのまま。
+- L2 も同じ `lanesInCarriageway` で数える（地理院の幅員の上限は掛けない）。残る L2 は、JARTIC・OSM の数が幅より少ない区間と、地理院の幅員で車道が PLATEAU より狭く切られた区間。
+- 25 タイルの OSM との照合（PR 1 の後、Mac）: PLATEAU 7〜9 m の一方通行 598 区間のうち OSM に車線数があるのは 52 区間で、1 車線 44・2 車線以上 8。9.5 m を境にすると L2 は 703 → 71 と見込んだ。
+- 固定データ: L2 4 → 0（S1〜S5・L1・L3 は同じ）。
+
 # 生成のしかた（centreline.ts・ribbon.ts）
 
 - 地理院の線（ID も高さも無い地上の線）だけを、点を通る 3 次エルミート曲線で描く。点の接線は前後の弦の二等分方向。60° を超える曲がりは本物の角（L 字・クランク）として尖ったまま残す。2 本の線が端どうしでだけつながる所は両方の端に同じ接線を与え、つなぎ目で折れないようにする。
