@@ -3,6 +3,7 @@ import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics } from "./buildingFacadeCompute";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
+import type { SignWalls } from "./signWalls";
 
 /**
  * How long preparations are summed while the town keeps loading before their line is written
@@ -68,8 +69,11 @@ export class BuildingFacadeTally {
   }
 }
 
-/** A mesh's façade attribute and its vertices in the tileset's ECEF frame (the landmark cut reads them). */
-type Prepared = { facade: BufferAttribute; ecef: Float32Array };
+/**
+ * A mesh's façade attribute, its vertices in the tileset's ECEF frame (the landmark cut reads them) and
+ * the walls its 袖看板 hang on (signWalls.ts).
+ */
+type Prepared = { facade: BufferAttribute; ecef: Float32Array; signs: SignWalls | null };
 
 /** Readies a near tile's scene (material, shaders) before it is shown; `signal` aborts when the tile is dropped. */
 export type PrepareScene = (scene: Object3D, tile: Tile, signal: AbortSignal) => Promise<void>;
@@ -124,7 +128,7 @@ export class BuildingFacadePlugin {
           },
         );
         const facade = new BufferAttribute(data.facade, 2);
-        this.prepared.set(mesh, { facade, ecef: data.ecef });
+        this.prepared.set(mesh, { facade, ecef: data.ecef, signs: data.signs });
         this.throwIfCancelled(controller);
       }
       const hasScenePreparation = this.prepareScene !== undefined;
@@ -150,6 +154,11 @@ export class BuildingFacadePlugin {
       const isCurrent = this.pending.get(tile) === controller;
       if (isCurrent) this.pending.delete(tile);
     }
+  }
+
+  /** The walls the mesh's 袖看板 hang on (null: none), to be read before attach() hands the rest over. */
+  signWalls(mesh: Mesh): SignWalls | null {
+    return this.prepared.get(mesh)?.signs ?? null;
   }
 
   /** Puts the prepared façade attribute back on (load-model) and hands over the vertices' ECEF copy, once. */

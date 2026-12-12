@@ -166,6 +166,8 @@ export const LOG_EVENTS = {
   prewarm_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
+  /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
+  signboard_texture_failed: failedWith(),
   controls_changed: info({
     layout: z.string(),
     assist: z.string(),
@@ -537,6 +539,21 @@ export const LOG_EVENTS = {
     closures: count,
     spans: count,
     crossings: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
+  /**
+   * src/world/signboards.ts hung the 袖看板 of the buildings in reach, once a road network: `buildings`
+   * the district rules give signs to in the tiles loaded, `placed` those judged so far, the `columns`
+   * and `panels` (signs) hung on them, and the buildings with fewer columns than asked for, by the last
+   * reason (`skipped`: no-street, narrow, carriageway, furniture, wires, deck). `durationMs`: main
+   * thread, summed over the frames.
+   */
+  signboards_placed: info({
+    buildings: count,
+    placed: count,
+    columns: count,
+    panels: count,
     skipped: counts,
     durationMs: z.number(),
   }),
@@ -1773,6 +1790,8 @@ export const LOG_EVENTS = {
   signal_heads_written: info({ file: z.string(), heads: count }),
   /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */
   utility_pole_spec_written: info({ file: z.string() }),
+  /** scripts/signboardShops.ts wrote the invented shops signboard_textures.py draws. */
+  signboard_shops_written: info({ file: z.string(), shops: count }),
   /**
    * src/world/signs.ts: a 進行方向別通行区分 whose lane pattern was not drawn ahead of time (more than
    * the 6 lanes assumedLanes covers, or a turn:lanes value newer than the registry), so no plate is

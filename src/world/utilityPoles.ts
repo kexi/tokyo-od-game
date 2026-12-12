@@ -803,6 +803,15 @@ export class UtilityPoles {
     }));
   }
 
+  /** The wires' runs as lines between their poles' feet, for what hangs over the street (signboards.ts). */
+  wireLines(): Array<{ ax: number; az: number; bx: number; bz: number }> {
+    return (this.plan?.spans ?? []).map(({ a, b }) => {
+      const from = this.poles[a];
+      const to = this.poles[b];
+      return { ax: from.x, az: from.z, bx: to.x, bz: to.z };
+    });
+  }
+
   /**
    * Hide poles and wires for the next `ms` (the review views' hide, called every frame while a view
    * is placed). Why not set the meshes' visible from outside: update() sets it every frame.

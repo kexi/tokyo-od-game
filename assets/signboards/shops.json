@@ -1,0 +1,441 @@
+{
+  "sheet": {
+    "columns": 8,
+    "rows": 6,
+    "face": [128, 384]
+  },
+  "shops": [
+    {
+      "trade": "居酒屋",
+      "name": "ほろ月夜",
+      "kind": "food",
+      "ground": "#b3201c",
+      "ink": "#fff6e6",
+      "accent": "#f3c344",
+      "layout": "column"
+    },
+    {
+      "trade": "焼鳥",
+      "name": "鶏ごよみ",
+      "kind": "food",
+      "ground": "#17161a",
+      "ink": "#f4e7cd",
+      "accent": "#c03a2b",
+      "layout": "badge"
+    },
+    {
+      "trade": "らーめん",
+      "name": "麺屋ひなた星",
+      "kind": "food",
+      "ground": "#f2bf1d",
+      "ink": "#1e1a17",
+      "accent": "#b3201c",
+      "layout": "column"
+    },
+    {
+      "trade": "焼肉",
+      "name": "炙り玄牛",
+      "kind": "food",
+      "ground": "#5e1413",
+      "ink": "#ffe9c4",
+      "accent": "#d9a441",
+      "layout": "band"
+    },
+    {
+      "trade": "寿司",
+      "name": "汐まり",
+      "kind": "food",
+      "ground": "#1c2f5c",
+      "ink": "#fbf7ea",
+      "accent": "#d8b25a",
+      "layout": "badge"
+    },
+    {
+      "trade": "手打そば",
+      "name": "霧ヶ根庵",
+      "kind": "food",
+      "ground": "#f6ead0",
+      "ink": "#3a2416",
+      "accent": "#a8321e",
+      "layout": "column"
+    },
+    {
+      "trade": "天ぷら",
+      "name": "ころも月",
+      "kind": "food",
+      "ground": "#f8f6f1",
+      "ink": "#232021",
+      "accent": "#8a6d3b",
+      "layout": "band"
+    },
+    {
+      "trade": "中華料理",
+      "name": "福鈴楼",
+      "kind": "food",
+      "ground": "#b3201c",
+      "ink": "#fff6e6",
+      "accent": "#f3c344",
+      "layout": "band"
+    },
+    {
+      "trade": "餃子",
+      "name": "つつみ八福",
+      "kind": "food",
+      "ground": "#e2701a",
+      "ink": "#fffaf0",
+      "accent": "#3c2212",
+      "layout": "badge"
+    },
+    {
+      "trade": "カレー",
+      "name": "スパイス青鳩",
+      "kind": "food",
+      "ground": "#f2bf1d",
+      "ink": "#1e1a17",
+      "accent": "#b3201c",
+      "layout": "band"
+    },
+    {
+      "trade": "とんかつ",
+      "name": "かつ楽日",
+      "kind": "food",
+      "ground": "#f6ead0",
+      "ink": "#3a2416",
+      "accent": "#a8321e",
+      "layout": "badge"
+    },
+    {
+      "trade": "お好み焼",
+      "name": "てこまる堂",
+      "kind": "food",
+      "ground": "#e2701a",
+      "ink": "#fffaf0",
+      "accent": "#3c2212",
+      "layout": "column"
+    },
+    {
+      "trade": "もつ鍋",
+      "name": "湯けむり蔵六",
+      "kind": "food",
+      "ground": "#5e1413",
+      "ink": "#ffe9c4",
+      "accent": "#d9a441",
+      "layout": "column"
+    },
+    {
+      "trade": "洋食",
+      "name": "キッチンまめつぐみ",
+      "kind": "food",
+      "ground": "#1d5a3a",
+      "ink": "#fdfaf0",
+      "accent": "#d9c25a",
+      "layout": "band"
+    },
+    {
+      "trade": "串揚げ",
+      "name": "くしひかり",
+      "kind": "food",
+      "ground": "#b3201c",
+      "ink": "#fff6e6",
+      "accent": "#f3c344",
+      "layout": "badge"
+    },
+    {
+      "trade": "うどん",
+      "name": "白糸こむぎ",
+      "kind": "food",
+      "ground": "#1c2f5c",
+      "ink": "#fbf7ea",
+      "accent": "#d8b25a",
+      "layout": "band"
+    },
+    {
+      "trade": "韓国料理",
+      "name": "ソルバラム亭",
+      "kind": "food",
+      "ground": "#0f6f78",
+      "ink": "#f4fbfa",
+      "accent": "#f2c572",
+      "layout": "column"
+    },
+    {
+      "trade": "海鮮料理",
+      "name": "いさな丸",
+      "kind": "food",
+      "ground": "#11203a",
+      "ink": "#dfeaf7",
+      "accent": "#6db7e0",
+      "layout": "column"
+    },
+    {
+      "trade": "バー",
+      "name": "ネムノキ通信",
+      "kind": "bar",
+      "ground": "#17161a",
+      "ink": "#f4e7cd",
+      "accent": "#c03a2b",
+      "layout": "band"
+    },
+    {
+      "trade": "スナック",
+      "name": "さざなみ草",
+      "kind": "bar",
+      "ground": "#54204e",
+      "ink": "#fbe9f4",
+      "accent": "#e59ac0",
+      "layout": "column"
+    },
+    {
+      "trade": "ワイン酒場",
+      "name": "ルナホロウ",
+      "kind": "bar",
+      "ground": "#5e1413",
+      "ink": "#ffe9c4",
+      "accent": "#d9a441",
+      "layout": "band"
+    },
+    {
+      "trade": "カラオケ",
+      "name": "うたかた座",
+      "kind": "bar",
+      "ground": "#54204e",
+      "ink": "#fbe9f4",
+      "accent": "#e59ac0",
+      "layout": "badge"
+    },
+    {
+      "trade": "ダーツ",
+      "name": "青い矢羽根",
+      "kind": "bar",
+      "ground": "#11203a",
+      "ink": "#dfeaf7",
+      "accent": "#6db7e0",
+      "layout": "badge"
+    },
+    {
+      "trade": "喫茶",
+      "name": "珈琲琥珀鳥",
+      "kind": "cafe",
+      "ground": "#4a2f1f",
+      "ink": "#f5e6cb",
+      "accent": "#c98f4e",
+      "layout": "band"
+    },
+    {
+      "trade": "カフェ",
+      "name": "もみじば時間",
+      "kind": "cafe",
+      "ground": "#f6ead0",
+      "ink": "#3a2416",
+      "accent": "#a8321e",
+      "layout": "band"
+    },
+    {
+      "trade": "甘味処",
+      "name": "みつ豆ことり",
+      "kind": "cafe",
+      "ground": "#f4d7df",
+      "ink": "#6b2038",
+      "accent": "#b8456a",
+      "layout": "column"
+    },
+    {
+      "trade": "紅茶専門",
+      "name": "茶葉りんどう",
+      "kind": "cafe",
+      "ground": "#1d5a3a",
+      "ink": "#fdfaf0",
+      "accent": "#d9c25a",
+      "layout": "column"
+    },
+    {
+      "trade": "古着",
+      "name": "ミドリノハコ",
+      "kind": "retail",
+      "ground": "#1d5a3a",
+      "ink": "#fdfaf0",
+      "accent": "#d9c25a",
+      "layout": "badge"
+    },
+    {
+      "trade": "靴修理",
+      "name": "あしおと工房",
+      "kind": "retail",
+      "ground": "#4a2f1f",
+      "ink": "#f5e6cb",
+      "accent": "#c98f4e",
+      "layout": "column"
+    },
+    {
+      "trade": "メガネ",
+      "name": "ひとみの灯",
+      "kind": "retail",
+      "ground": "#f7fafb",
+      "ink": "#1b5aa6",
+      "accent": "#1b5aa6",
+      "layout": "badge"
+    },
+    {
+      "trade": "楽器",
+      "name": "音羽根楽器",
+      "kind": "retail",
+      "ground": "#11203a",
+      "ink": "#dfeaf7",
+      "accent": "#6db7e0",
+      "layout": "column"
+    },
+    {
+      "trade": "古書",
+      "name": "栞ヶ丘書房",
+      "kind": "retail",
+      "ground": "#f6ead0",
+      "ink": "#3a2416",
+      "accent": "#a8321e",
+      "layout": "column"
+    },
+    {
+      "trade": "画材",
+      "name": "いろは雲画材",
+      "kind": "retail",
+      "ground": "#faf8f3",
+      "ink": "#b3201c",
+      "accent": "#b3201c",
+      "layout": "band"
+    },
+    {
+      "trade": "時計",
+      "name": "トキノワ",
+      "kind": "retail",
+      "ground": "#f8f6f1",
+      "ink": "#232021",
+      "accent": "#8a6d3b",
+      "layout": "badge"
+    },
+    {
+      "trade": "くすり",
+      "name": "ひなげし野薬局",
+      "kind": "retail",
+      "ground": "#f6faf4",
+      "ink": "#1f7a4c",
+      "accent": "#1f7a4c",
+      "layout": "column"
+    },
+    {
+      "trade": "歯科",
+      "name": "しろくじら歯科",
+      "kind": "service",
+      "ground": "#f7fafb",
+      "ink": "#1b5aa6",
+      "accent": "#1b5aa6",
+      "layout": "column"
+    },
+    {
+      "trade": "整体",
+      "name": "雲の手ほぐし処",
+      "kind": "service",
+      "ground": "#f6faf4",
+      "ink": "#1f7a4c",
+      "accent": "#1f7a4c",
+      "layout": "band"
+    },
+    {
+      "trade": "学習塾",
+      "name": "ふくろう星学舎",
+      "kind": "service",
+      "ground": "#f2bf1d",
+      "ink": "#1e1a17",
+      "accent": "#b3201c",
+      "layout": "badge"
+    },
+    {
+      "trade": "英会話",
+      "name": "リンガハーバー",
+      "kind": "service",
+      "ground": "#1f86c4",
+      "ink": "#ffffff",
+      "accent": "#f7e27a",
+      "layout": "column"
+    },
+    {
+      "trade": "美容室",
+      "name": "髪いろことり",
+      "kind": "service",
+      "ground": "#f4d7df",
+      "ink": "#6b2038",
+      "accent": "#b8456a",
+      "layout": "band"
+    },
+    {
+      "trade": "ネイル",
+      "name": "つめいろ工房",
+      "kind": "service",
+      "ground": "#f4d7df",
+      "ink": "#6b2038",
+      "accent": "#b8456a",
+      "layout": "badge"
+    },
+    {
+      "trade": "不動産",
+      "name": "風見灯不動産",
+      "kind": "service",
+      "ground": "#f6faf4",
+      "ink": "#1f7a4c",
+      "accent": "#1f7a4c",
+      "layout": "badge"
+    },
+    {
+      "trade": "眼科",
+      "name": "とうめい雲眼科",
+      "kind": "service",
+      "ground": "#1f86c4",
+      "ink": "#ffffff",
+      "accent": "#f7e27a",
+      "layout": "band"
+    },
+    {
+      "trade": "内科",
+      "name": "ゆきうさぎ内科",
+      "kind": "service",
+      "ground": "#faf8f3",
+      "ink": "#b3201c",
+      "accent": "#b3201c",
+      "layout": "column"
+    },
+    {
+      "trade": "はり灸",
+      "name": "月の輪堂",
+      "kind": "service",
+      "ground": "#f8f6f1",
+      "ink": "#232021",
+      "accent": "#8a6d3b",
+      "layout": "column"
+    },
+    {
+      "trade": "占い",
+      "name": "星読みアルミラ",
+      "kind": "service",
+      "ground": "#54204e",
+      "ink": "#fbe9f4",
+      "accent": "#e59ac0",
+      "layout": "band"
+    },
+    {
+      "trade": "ヨガ",
+      "name": "かすみ舟ヨガ",
+      "kind": "service",
+      "ground": "#0f6f78",
+      "ink": "#f4fbfa",
+      "accent": "#f2c572",
+      "layout": "band"
+    },
+    {
+      "trade": "写真館",
+      "name": "光画舎こだま",
+      "kind": "service",
+      "ground": "#17161a",
+      "ink": "#f4e7cd",
+      "accent": "#c03a2b",
+      "layout": "column"
+    }
+  ]
+}

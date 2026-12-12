@@ -216,6 +216,7 @@ make-textures:
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
     just make-expressway-textures
+    just make-signboard-textures
 
 # 首都高の床版の排水性舗装と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリートのテクスチャを手続き生成し直す（sheet に PNG のパスを渡すと 2×2 の継ぎ目の確認用シートも書く）
 make-expressway-textures sheet="":
@@ -321,6 +322,12 @@ make-utility-pole-model:
     pnpm exec tsx scripts/utilityPoleSpec.ts
     pnpm exec oxfmt assets/poles/pole.json
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/utility_pole.py -- public/models/utility_pole.glb
+
+# 袖看板の図柄（架空の店 48 軒、縦書き）を描き assets/signboards/textures/signboards.png を書き出す（店の一覧 assets/signboards/shops.json を src/world/signboardShops.ts から作り直してから）
+make-signboard-textures:
+    pnpm exec tsx scripts/signboardShops.ts
+    pnpm exec oxfmt assets/signboards/shops.json
+    uv run scripts/textures/signboard_textures.py
 
 # 可搬式オービス（三脚の測定部・ストロボ・地面のケース）を Blender CLI でモデリングし public/models/portable_orbis.glb を書き出す
 make-portable-orbis-model:

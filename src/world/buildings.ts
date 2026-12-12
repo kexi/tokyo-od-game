@@ -49,6 +49,7 @@ import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadePlugin } from "./buildingFacadePlugin";
 import { BuildingFootprints } from "./buildingFootprints";
 import { prepareBuildingShaders } from "./buildingShaders";
+import type { SignWalls } from "./signWalls";
 import { SerialWork } from "../game/serialWork";
 import { FacadeShaderLayouts } from "./facadeShaderLayouts";
 
@@ -388,6 +389,12 @@ export class Buildings {
   /** The library's own number of parses at once, given back once the pace is over. */
   private parseJobs = 0;
   loadedCount = 0;
+  /**
+   * The walls the 袖看板 hang on, by near tile loaded (signboards.ts reads them; pulled, so the signs may
+   * be made after the first tiles). `signTilesVersion` counts the changes.
+   */
+  readonly signTiles = new Map<Object3D, SignWalls[]>();
+  signTilesVersion = 0;
   /** Footprints (local XZ rings) of buildings drawn by hero models instead (landmarks). */
   private hidden: Vector3[][] = [];
   private hiddenRings: Array<Array<[number, number]>> = [];
@@ -517,6 +524,11 @@ export class Buildings {
   }
 
   private footprintCollider: RAPIER.Collider | null = null;
+
+  /** Whether the PLATEAU building at (x, z) is left out (a landmark or a cut stands there). */
+  isHiddenAt(x: number, z: number): boolean {
+    return this.footprints.contains(x, z);
+  }
 
   /** The decks' cut points (deckCuts.ts), geodetic with ellipsoidal heights, for every tile. */
   private deckCuts: DeckCutGeodetic[] = [];
@@ -940,9 +952,12 @@ export class Buildings {
       // a tile cut there and still compiling would miss the decks or rings that came meanwhile. The
       // cuts move vertices; they do not change the layout the shaders were built for.
       scene.updateMatrixWorld(true);
+      const signs: SignWalls[] = [];
       scene.traverse((o) => {
         if (!(o instanceof Mesh)) return;
         const geometry = o.geometry as BufferGeometry;
+        const walls = preparation.signWalls(o);
+        if (walls) signs.push(walls);
         const ecef = preparation.attach(o);
         if (this.hidden.length) this.cutFootprints(geometry, ecef);
         if (this.deckCuts.length) {
@@ -958,12 +973,17 @@ export class Buildings {
         }
       });
       this.models.set(scene, { scene, visible: false, sphere: null, collider: null });
+      if (signs.length > 0) {
+        this.signTiles.set(scene, signs);
+        this.signTilesVersion++;
+      }
       this.unshown.set(scene, { tile, at: performance.now() });
     });
     tiles.addEventListener("dispose-model", ({ scene }) => {
       const model = this.models.get(scene);
       if (model) this.removeCollider(model);
       this.models.delete(scene);
+      if (this.signTiles.delete(scene)) this.signTilesVersion++;
       this.unshown.delete(scene);
       // Each mesh has a façade material of its own (facadeMaterial() makes one a call), so disposing
       // it is safe and lets go of its render objects already; retireObject tells the rest of the

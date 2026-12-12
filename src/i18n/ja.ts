@@ -209,6 +209,7 @@ export const ja = {
   "graphics.utilityPoles": "電柱の電線",
   "graphics.utilityPolesFull": "すべて",
   "graphics.utilityPolesSimple": "減らす",
+  "graphics.signboards": "袖看板",
   "graphics.rainGlass": "フロントガラスの雨粒",
   "graphics.viewDistance": "描画距離",
   "graphics.traffic": "車と歩行者の数",

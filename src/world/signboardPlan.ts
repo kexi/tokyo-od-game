@@ -1,0 +1,363 @@
+import { Vector3 } from "three";
+import {
+  HIGHEST_EDGE,
+  LOWEST_EDGE,
+  PROJECTION_FROM_BUILDING,
+  PROJECTION_OVER_ROAD,
+} from "../law/signboardStandards";
+import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
+import { SHOP_KINDS, ZONES } from "./districtRules";
+import { hash } from "./facadeData";
+import { hasRoadside } from "./roadClass";
+import { DECK_REACH, type RoadGraph, type Segment } from "./roads";
+import {
+  EMPTY_PANEL_SHARE,
+  SIGNBOARD_CLEARANCE,
+  SIGNBOARD_SIZE,
+  SIGNBOARD_WALL,
+} from "./signboardAssumptions";
+import type { SignboardShop } from "./signboardShops";
+
+/**
+ * Where a building's 袖看板 hang: on a wall that faces a street, near its corner, standing out over the
+ * road by no more than the 条例 allows (src/law/signboardStandards.ts), clear of poles, wires, signals
+ * and decks; one sign a storey from the second, never lower than 4.5 m over the road. Pure (the road
+ * graph is only read): tests/signboards.test.ts. The same building gets the same signs on every load,
+ * from its seed (the hash of its gml:id).
+ */
+
+/** A wall's bottom edge in the local frame (x, z), ordered so that (b − a) × up points out of the building. */
+export type Wall = { ax: number; az: number; bx: number; bz: number };
+
+/** A building that carries signs, in the local frame. */
+export type SignBuilding = {
+  seed: number;
+  columns: number;
+  /** ZONES index. */
+  zone: number;
+  walls: readonly Wall[];
+};
+
+/** A column of signs on a wall: where its frame meets the wall, which way it stands out and how far. */
+export type SignColumn = {
+  /** On the wall, at the column's middle. */
+  x: number;
+  z: number;
+  /** Unit vector out of the wall, over the street. */
+  ox: number;
+  oz: number;
+  /** Width of the signs (m), from `wallGap` off the wall. */
+  width: number;
+};
+
+/** Why a building got fewer columns than its rule asked for (the last reason met). */
+export type SignSkip = "no-street" | "narrow" | "carriageway" | "furniture" | "wires" | "deck";
+export const SIGN_SKIPS: readonly SignSkip[] = [
+  "no-street",
+  "narrow",
+  "carriageway",
+  "furniture",
+  "wires",
+  "deck",
+];
+
+export type SignStreet = Pick<RoadGraph, "segments" | "carriagewaysAt" | "nearestOn" | "sample" | "surfaceY">;
+
+/** Something that stands on the street: kept `clear` m away. */
+export type SignObstacle = { x: number; z: number; clear: number };
+/** A run of wires between two poles (its ends' x, z). */
+export type WireLine = { ax: number; az: number; bx: number; bz: number };
+
+function put<T>(map: Map<string, T[]>, key: string, value: T): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+/** The streets and what stands and hangs over them, indexed for many buildings. */
+export class SignSurroundings {
+  private static readonly CELL = 16;
+  private readonly points = new Map<string, SignObstacle[]>();
+  private readonly wires = new Map<string, WireLine[]>();
+  readonly decks: DeckOverhead;
+
+  constructor(
+    readonly graph: SignStreet,
+    obstacles: readonly SignObstacle[] = [],
+    wires: readonly WireLine[] = [],
+  ) {
+    this.decks = new DeckOverhead(graph);
+    const cell = (v: number) => Math.floor(v / SignSurroundings.CELL);
+    for (const o of obstacles) put(this.points, `${cell(o.x)},${cell(o.z)}`, o);
+    for (const w of wires)
+      for (let i = cell(Math.min(w.ax, w.bx)); i <= cell(Math.max(w.ax, w.bx)); i++)
+        for (let j = cell(Math.min(w.az, w.bz)); j <= cell(Math.max(w.az, w.bz)); j++)
+          put(this.wires, `${i},${j}`, w);
+  }
+
+  private *near<T>(map: Map<string, T[]>, x: number, z: number): Generator<T> {
+    const i = Math.floor(x / SignSurroundings.CELL);
+    const j = Math.floor(z / SignSurroundings.CELL);
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++) yield* map.get(`${i + di},${j + dj}`) ?? [];
+  }
+
+  /** Whether a post stands too near the sign reaching from (ax, az) to (bx, bz). */
+  isCrowded(ax: number, az: number, bx: number, bz: number): boolean {
+    for (const o of this.near(this.points, ax, az))
+      if (distanceToSegment(o.x, o.z, ax, az, bx, bz) < o.clear) return true;
+    return false;
+  }
+
+  /** Whether wires pass over or within SIGNBOARD_CLEARANCE.wire beside the sign. */
+  isWired(ax: number, az: number, bx: number, bz: number): boolean {
+    for (const w of this.near(this.wires, ax, az)) {
+      const apart = segmentsApart(ax, az, bx, bz, w.ax, w.az, w.bx, w.bz);
+      if (apart < SIGNBOARD_CLEARANCE.value.wire) return true;
+    }
+    return false;
+  }
+}
+
+/** Distance from (px, pz) to the segment a–b. */
+export function distanceToSegment(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 < 1e-9 ? 0 : Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / len2));
+  return Math.hypot(ax + dx * t - px, az + dz * t - pz);
+}
+
+/** Which side of the line p–q the point r lies on (−1, 0, 1). */
+const side = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number) =>
+  Math.sign((qx - px) * (rz - pz) - (qz - pz) * (rx - px));
+
+/** Least distance between the segments a–b and c–d in the plane (0 where they cross). */
+export function segmentsApart(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+): number {
+  const isCrossing =
+    side(ax, az, bx, bz, cx, cz) !== side(ax, az, bx, bz, dx, dz) &&
+    side(cx, cz, dx, dz, ax, az) !== side(cx, cz, dx, dz, bx, bz);
+  if (isCrossing) return 0;
+  return Math.min(
+    distanceToSegment(ax, az, cx, cz, dx, dz),
+    distanceToSegment(bx, bz, cx, cz, dx, dz),
+    distanceToSegment(cx, cz, ax, az, bx, bz),
+    distanceToSegment(dx, dz, ax, az, bx, bz),
+  );
+}
+
+/** Streets a building's signs may face: on the ground, with a roadside, not over water or under ground. */
+function isSignStreet(seg: Segment): boolean {
+  const { line } = seg;
+  return hasRoadside(line) && line.bridge !== true && line.tunnel !== true;
+}
+
+/** A wall that faces a street: how far it stands back from the road's edge, and how wide the road is. */
+type StreetWall = { wall: Wall; length: number; ox: number; oz: number; setback: number; road: number };
+
+/** The wall faces a street it looks at within this angle (cosine: 37°). */
+const FACING = 0.8;
+
+const probe = new Vector3();
+const onRoad = new Vector3();
+
+/**
+ * The walls that face a street within SIGNBOARD_WALL.maxSetback of its edge, the widest road first,
+ * then the longest wall.
+ */
+export function streetWalls(walls: readonly Wall[], graph: SignStreet): StreetWall[] {
+  const { minLength, maxSetback } = SIGNBOARD_WALL.value;
+  const found: StreetWall[] = [];
+  for (const wall of walls) {
+    const dx = wall.bx - wall.ax;
+    const dz = wall.bz - wall.az;
+    const length = Math.hypot(dx, dz);
+    if (length < minLength) continue;
+    // (b − a) × up in this frame (x east, y up, z south).
+    const ox = -dz / length;
+    const oz = dx / length;
+    probe.set((wall.ax + wall.bx) / 2, 0, (wall.az + wall.bz) / 2);
+    let best: StreetWall | null = null;
+    for (const { seg } of graph.carriagewaysAt(probe, maxSetback)) {
+      if (!isSignStreet(seg)) continue;
+      const on = graph.nearestOn(seg, probe);
+      graph.sample(seg, on.s, onRoad);
+      const toRoad = Math.max(on.dist, 1e-6);
+      const facing = ((onRoad.x - probe.x) * ox + (onRoad.z - probe.z) * oz) / toRoad;
+      if (facing < FACING) continue;
+      const road = seg.line.width;
+      const isWider = best === null || road > best.road;
+      if (isWider) best = { wall, length, ox, oz, setback: on.dist - road / 2, road };
+    }
+    if (best) found.push(best);
+  }
+  return found.toSorted((a, b) => b.road - a.road || b.length - a.length);
+}
+
+/** Columns on one building keep this far apart (m). */
+const COLUMNS_APART = 4;
+
+/** The building's columns of signs, and why it got fewer than its rule asked for. */
+export function planColumns(
+  building: SignBuilding,
+  around: SignSurroundings,
+): { columns: SignColumn[]; skip: SignSkip | null } {
+  const { graph, decks } = around;
+  const size = SIGNBOARD_SIZE.value;
+  const { cornerInset } = SIGNBOARD_WALL.value;
+  // Under a deck a building is drawn cut down to its soffit (buildingCut.ts): its walls are no longer
+  // as tall as its record, so it carries none.
+  const isCutDown =
+    !decks.isEmpty && building.walls.some((w) => decks.surfacesOver(w.ax, w.az, MAX_MARGIN).length > 0);
+  if (isCutDown) return { columns: [], skip: "deck" };
+  const walls = streetWalls(building.walls, graph);
+  const columns: SignColumn[] = [];
+  let skip: SignSkip | null = walls.length === 0 ? "no-street" : null;
+  const wanted = size.width * (0.85 + 0.3 * hash(building.seed, 0x71d7));
+  const startsAtB = hash(building.seed, 0xe4d) < 0.5;
+  for (const { wall, length, ox, oz, setback } of walls) {
+    // Out of the wall by 1.5 m at most, over the road's edge by 1 m at most.
+    const reach = Math.min(PROJECTION_FROM_BUILDING.value, setback + PROJECTION_OVER_ROAD.value);
+    const width = Math.min(wanted, reach - size.wallGap);
+    if (width < size.minWidth) {
+      skip = "narrow";
+      continue;
+    }
+    const along = cornerInset / length;
+    const ends = startsAtB ? [1 - along, along] : [along, 1 - along];
+    for (const t of ends) {
+      const isDone = columns.length >= building.columns;
+      if (isDone) return { columns, skip: null };
+      const x = wall.ax + (wall.bx - wall.ax) * t;
+      const z = wall.az + (wall.bz - wall.az) * t;
+      const isBesideAnother = columns.some((c) => Math.hypot(c.x - x, c.z - z) < COLUMNS_APART);
+      if (isBesideAnother) continue;
+      const tipX = x + ox * (size.wallGap + width);
+      const tipZ = z + oz * (size.wallGap + width);
+      const why = whyNot(around, x, z, tipX, tipZ);
+      if (why) {
+        skip = why;
+        continue;
+      }
+      columns.push({ x, z, ox, oz, width });
+    }
+  }
+  const isShort = columns.length < building.columns;
+  return { columns, skip: isShort ? skip : null };
+
+  function whyNot(s: SignSurroundings, x: number, z: number, tipX: number, tipZ: number): SignSkip | null {
+    // Any street's edge, not only the one the wall faces (a corner, a side street meeting it).
+    probe.set(tipX, 0, tipZ);
+    const isTooFarOut = graph
+      .carriagewaysAt(probe, 0)
+      .some(
+        ({ seg }) =>
+          seg.line.width / 2 - graph.nearestOn(seg, probe).dist > PROJECTION_OVER_ROAD.value + 1e-3,
+      );
+    if (isTooFarOut) return "carriageway";
+    if (s.isCrowded(x, z, tipX, tipZ)) return "furniture";
+    if (s.isWired(x, z, tipX, tipZ)) return "wires";
+    const isUnderDeck = !decks.isEmpty && decks.surfacesOver(tipX, tipZ, DECK_REACH).length > 0;
+    return isUnderDeck ? "deck" : null;
+  }
+}
+
+/** One sign: its storey (1: the second floor) and its lower and upper edges (y, the local frame). */
+export type SignPanel = { storey: number; bottom: number; top: number };
+
+const RESIDENTIAL_ZONES = new Set(
+  ["第1種住居地域", "第2種住居地域", "準住居地域"].map((name) =>
+    ZONES.indexOf(name as (typeof ZONES)[number]),
+  ),
+);
+
+/**
+ * The signs of a column, one a storey from the second: between `base` (the building's foot) and its
+ * top, none lower than 4.5 m over the street under it (`street`), none reaching over the wall or the
+ * 条例's height. A storey with less than minHeight left, or left empty, has none.
+ */
+export function panelsOf(
+  building: { seed: number; panels: number; storeyM: number; tallM: number; zone: number },
+  column: number,
+  base: number,
+  street: number,
+): SignPanel[] {
+  const { between, minHeight } = SIGNBOARD_SIZE.value;
+  const lowest = street + LOWEST_EDGE.value.shared;
+  const { residential, other } = HIGHEST_EDGE.value;
+  const limit = RESIDENTIAL_ZONES.has(building.zone) ? residential : other;
+  const highest = Math.min(base + building.tallM, street + limit);
+  const out: SignPanel[] = [];
+  const storeys = Math.floor(building.tallM / building.storeyM + 0.25);
+  // A storey too low over the street does not use up a sign: a shop-house's one sign goes up to the
+  // first storey with room for it.
+  let left = building.panels;
+  for (let storey = 1; storey < storeys && left > 0; storey++) {
+    const foot = base + storey * building.storeyM;
+    const bottom = Math.max(foot + between / 2, lowest);
+    const top = Math.min(foot + building.storeyM - between / 2, highest);
+    const isTooLow = top - bottom < minHeight;
+    if (isTooLow) continue;
+    left--;
+    const isEmpty =
+      building.panels > 1 && hash(building.seed ^ 0x3e17, storey + column * 64) < EMPTY_PANEL_SHARE.value;
+    if (isEmpty) continue;
+    out.push({ storey, bottom, top });
+  }
+  return out;
+}
+
+/** 商業地域 and 近隣商業地域: where the bars' signs are used. */
+const NIGHT_ZONES = new Set(
+  ["近隣商業地域", "商業地域"].map((name) => ZONES.indexOf(name as (typeof ZONES)[number])),
+);
+
+/**
+ * The face (index into `shops`) of each storey's sign, none twice in a building: from the seed, and
+ * no bar outside the commercial zones. Deterministic, so a building keeps its tenants.
+ */
+export function faceOf(
+  building: { seed: number; zone: number },
+  column: number,
+  storey: number,
+  shops: readonly SignboardShop[],
+): number {
+  const hasBars = NIGHT_ZONES.has(building.zone) || building.zone === 0;
+  // A walk through the faces by a step coprime with their count visits each once before repeating.
+  const n = shops.length;
+  const steps = [5, 7, 11, 13, 17, 19, 23].filter((s) => n % s !== 0);
+  const step = steps[Math.floor(hash(building.seed, 0xfa7) * steps.length)];
+  const first = Math.floor(hash(building.seed, 0xface) * n);
+  let at = first + (storey + column * 8) * step;
+  for (let tries = 0; tries < n; tries++, at++) {
+    const isBar = shops[at % n].kind === "bar";
+    if (!isBar || hasBars) return at % n;
+  }
+  return first;
+}
+
+/** The shop's own ±30 min on its kind's hours (districtRules.ts isShopOpen's `shift`). */
+export function hoursShift(seed: number, column: number, storey: number): number {
+  return hash(seed ^ 0x40c5, storey + column * 64) - 0.5;
+}
+
+/** SHOP_KINDS index of each face's kind. */
+export function kindsOf(shops: readonly SignboardShop[]): number[] {
+  return shops.map((s) => SHOP_KINDS.findIndex((k) => k.name === s.kind));
+}
