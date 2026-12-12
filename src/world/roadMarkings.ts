@@ -192,6 +192,81 @@ export function planMarkings(
   return { lines, bars };
 }
 
+/** Half the stretch (m) a longitudinal line leaves open round a 横断歩道 the regulations place. */
+const CROSSWALK_GAP_HALF = 2.6;
+/** Spacing (m) along a street at which crossingGaps looks for another road's carriageway. */
+const CROSSING_STEP = 1.5;
+/**
+ * Where a street's longitudinal lines stop, as ranges along it (m): round each 横断歩道 of the street
+ * (CROSSWALK_GAP_HALF either side) and where it runs through another road's carriageway at more than
+ * about 32° (big junctions are several GSI nodes joined by short links, so planMarkings' cuts at the
+ * nodes miss most of the box). Yields every 48 m so the surface can spread it over frames; the rules
+ * (shapeRules/rules.ts L3) run it through with gapsOf. One function, so the lines the rule measures
+ * are the lines the surface draws.
+ */
+export function* crossingGaps(
+  graph: RoadGraph,
+  seg: Segment,
+  crosswalks: readonly { seg: Segment; s: number }[],
+): Generator<void, Array<[number, number]>> {
+  const list: Array<[number, number]> = [];
+  for (const c of crosswalks)
+    if (c.seg === seg) list.push([c.s - CROSSWALK_GAP_HALF, c.s + CROSSWALK_GAP_HALF]);
+  let start: number | null = null;
+  for (let s = 0; s <= seg.length + CROSSING_STEP; s += CROSSING_STEP) {
+    const checkpoint = s % 48 === 0;
+    if (checkpoint) yield;
+    const at = Math.min(s, seg.length);
+    const { pos, dir } = graph.sample(seg, at);
+    const isCrossing =
+      s <= seg.length && graph.carriagewaysAt(pos, 0.5, seg).some((o) => Math.abs(o.dir.dot(dir)) < 0.85);
+    if (isCrossing && start === null) start = at;
+    if (!isCrossing && start !== null) {
+      list.push([start - CROSSING_STEP, at + 1]);
+      start = null;
+    }
+  }
+  return list;
+}
+
+/** crossingGaps run through at once (Node tools, the rules). */
+export function gapsOf(
+  graph: RoadGraph,
+  seg: Segment,
+  crosswalks: readonly { seg: Segment; s: number }[],
+): Array<[number, number]> {
+  const steps = crossingGaps(graph, seg, crosswalks);
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+/** The union of ranges [from, to] as disjoint ranges in order; empty ranges dropped. */
+function unionOf(ranges: ReadonlyArray<[number, number]>): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of ranges.filter(([lo, hi]) => hi > lo).toSorted((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * How much of a street's length (m) has a longitudinal line drawn on it: the union of the plan's
+ * lines from / to, less the gaps (crossingGaps). The surface interrupts each line at the gaps the
+ * same way (roadSurface.ts longitudinal).
+ */
+export function markedLength(plan: MarkingPlan, gaps: ReadonlyArray<[number, number]>): number {
+  const lined = unionOf(plan.lines.map((l): [number, number] => [l.from, l.to]));
+  let length = 0;
+  for (const [a, b] of lined) {
+    const cuts = unionOf(gaps.map(([g0, g1]): [number, number] => [Math.max(a, g0), Math.min(b, g1)]));
+    length += b - a - cuts.reduce((sum, [c0, c1]) => sum + (c1 - c0), 0);
+  }
+  return length;
+}
+
 /**
  * The ranges of 標識令 別表第四・第六 the plan's marks must sit inside (for the tests): lines by kind
  * and colour, and the bars and symbols by what they are.
