@@ -45,7 +45,14 @@ import { roadGeometrySteps } from "./roadGeometrySteps";
 import { updateRoadGeometry } from "./roadGeometry";
 import { laneCentreOffset, laneLeftEdge, laneWidth as laneWidthOf, sectionOf } from "./laneChange";
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
-import { MARKING, planCrosswalk, planMarkings, planStopLine, type MarkingBar } from "./roadMarkings";
+import {
+  crossingGaps,
+  MARKING,
+  planCrosswalk,
+  planMarkings,
+  planStopLine,
+  type MarkingBar,
+} from "./roadMarkings";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { lateralAt, ribbonRows } from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
@@ -351,32 +358,13 @@ export class RoadSurface {
     const yellows: Builder = { pos: [], idx: [], st: [] };
     const digits = new Map<number, Builder>();
     const arrows = new Map<string, { set: LaneDirection[]; b: Builder }>();
-    // Longitudinal lines stop at crosswalks.
+    // Longitudinal lines stop at crosswalks and where the street runs through another road's
+    // carriageway (roadMarkings.ts crossingGaps, which the shape rule L3 measures too).
     const gaps = new Map<Segment, Array<[number, number]>>();
-    for (const c of regs?.crossings ?? []) {
-      const list = gaps.get(c.seg) ?? [];
-      list.push([c.s - 2.6, c.s + 2.6]);
-      gaps.set(c.seg, list);
-    }
-    // …and where the street runs through another road's carriageway: big junctions are several
-    // GSI nodes joined by short links, so the node-based cuts above miss most of the box.
+    const crosswalks = regs?.crossings ?? [];
     for (const seg of graph.segments) {
       if (!usesGroundSurface(seg.line)) continue;
-      const list = gaps.get(seg) ?? [];
-      let start: number | null = null;
-      for (let s = 0; s <= seg.length + 1.5; s += 1.5) {
-        const checkpoint = s % 48 === 0;
-        if (checkpoint) yield;
-        const at = Math.min(s, seg.length);
-        const { pos, dir } = graph.sample(seg, at);
-        const isCrossing =
-          s <= seg.length && graph.carriagewaysAt(pos, 0.5, seg).some((o) => Math.abs(o.dir.dot(dir)) < 0.85);
-        if (isCrossing && start === null) start = at;
-        if (!isCrossing && start !== null) {
-          list.push([start - 1.5, at + 1]);
-          start = null;
-        }
-      }
+      const list = yield* crossingGaps(graph, seg, crosswalks);
       if (list.length) gaps.set(seg, list);
       yield;
     }
