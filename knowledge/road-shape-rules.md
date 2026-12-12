@@ -20,6 +20,9 @@ sources:
     resource: クラウドのセッションでの計測（2026-12-09、丸の内〜銀座の 9 タイル）。このドキュメントの作成時には再計測していない
     title: PLATEAU と地理院・ゲームの車線のずれ
     author: claude-opus-5-5/1m
+  - id: check-lanes
+    resource: just check-road-shape lanes <tiles> --no-heights（claude/lane-rules 09b0eee5、作業木 tokyo-od-game-lanes の .qa/road-shape/lanes.json）
+    title: 丸の内〜銀座 25 タイルの車線のルールの実測
   - id: shots
     resource: just shoot-views road-smooth（scripts/qa/views/road-smooth.json）を変更前（c6f3b483）と変更後で撮影、.qa/road-smooth/shots/
     title: 前後の画面
@@ -165,7 +168,12 @@ Mac で 1 区間ずつ高さの縦断・水域・高速道路のデータ・PLAT
 
 - 公開版（main ea2af23）で丸の内〜大名小路を走ると、線そのものは描かれていた。目立ったのは (1) PLATEAU の車道が広いのに片側 1 車線のままで、外側線の外に数 m の線の無いアスファルトが残る所（丸の内二丁目 35.6806, 139.7634、丸の内一丁目の交差点の北 35.6821, 139.7646）、(2) 車道 5.5 m 未満の道に線が 1 本も無いこと（`planMarkings` の仕様）。
 - 原因: 車線数は JARTIC → OSM → 片側 1 の順で決まり（`resolveSection`）、幅からは推定しない。丸の内の起動時の道路網で 900 区間中 427 区間が幅からの既定値（`road_sections` の `byBasis.width`）。PLATEAU の車道で広くなった分は路肩になる（`fittedToPlateau`）。
-- 固定データ（丸の内タイル、幅は番号で割り当てたもの）: L1 2、L2 4、L3 0。25 タイルの実測は下に足す。
+- 固定データ（丸の内タイル、幅は番号で割り当てたもの）: L1 2、L2 4、L3 0。
+- **丸の内〜銀座 25 タイル**（Mac、2026-12-12、claude/lane-rules 09b0eee5、`--no-heights`、区間 4,148、PLATEAU の車道に合わせた区間 2,255。S1〜S5 は前回と同じ 2・0・12・873・917）: [^check-lanes]
+  - **L1 55**（判定 753 区間）: 3〜4 m 27、4〜6 m 26、6 m ちょうど 2。55 件中 51 件は L2 にも出る。
+  - **L2 703**（判定 2,255 区間）: 1 本足りない 691、2 本 10、3 本 2。**661 件が一方通行で、うち 598 件は PLATEAU の幅 7〜9 m**（3 m × 2 + 路肩 1 m = 7 m のすぐ上）。そのまま車線を足すと細い一方通行の多くが 2 車線になる。停車帯の分を見込むかは作り直しの設計で決める。L2 には幅の下限が無く、ゲームの車道 4.3 m・PLATEAU 10 m の道も入る。
+  - **L3 373**（判定 799 区間）: 線 0 が 98、0〜0.25 が 89、0.25〜0.5 が 186。373 件中 331 件が 60 m 未満、0 の 98 件はすべて 60 m 未満（長いものは片側 3 車線以上の大通りの 48〜53 m の区間）。交差点の手前で切る長さ（最も広い道の半幅 + 7.5 m）が短い区間を使い切っているとみているが、1 件ずつは確かめていない。
+  - 画面: `just shoot-views lanes` の 5 コマ（作業木 tokyo-od-game-lanes の `.qa/views/lanes/round-01/`）。
 - 確かめ方: `just check-road-shape <label> <tiles>` が L1〜L3 も数える。視点表 `scripts/qa/views/lanes.json`（丸の内二丁目・丸の内一丁目・銀座四丁目）を `just shoot-views lanes` で撮る。
 
 # 生成のしかた（centreline.ts・ribbon.ts）
@@ -231,3 +239,5 @@ drivePath は 8° 以上曲がる頂点を種にカーブ（bend）を見つけ�
 [^plateau-gap]: PLATEAU と地理院・ゲームの車線のずれ
 
 [^shots]: 前後の画面
+
+[^check-lanes]: 丸の内〜銀座 25 タイルの車線のルールの実測
