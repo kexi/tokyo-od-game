@@ -5,7 +5,7 @@ description: 地区ルール表で 1 階が店の建物を選び、外壁の Wor
 tags: [plateau, rendering, assets, roads]
 status: draft
 stale_after: 2027-06-12T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-12T15:00:00Z }
+generated: { by: claude-code, at: 2026-12-12T15:00:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-12T14:30:00Z }
   - { by: process:headless-chrome, at: 2026-12-12T14:50:00Z }
@@ -14,21 +14,21 @@ sources:
     resource: "https://www.toshiseibi.metro.tokyo.lg.jp/documents/d/toshiseibi/kou-siori2026-p61-95_booklet （東京都都市整備局『屋外広告物のしおり』2026 年版 p.61-95、東京都屋外広告物条例施行規則〔昭和32年規則第123号、最終改正 令和7年3月25日 規則第11号〕別表第三「三 建築物から突出する形式の広告物等」）。2026-12-12 に PDF の本文を pdftotext で読んだ。令和3年規則第50号までの本文（同局の条例の PDF）とも同じ値"
     title: 袖看板の出幅と高さの規格
   - id: tile-probe
-    resource: "just serve-dev（port 5311）の新宿 35.6917, 139.703 で、読み込んだ近景タイルの三角形をゲームの座標に直し、300 m 以内の建物ごとに下辺の輪・法線の向きを数えた（2026-12-12、scratchpad の probe2.mts）"
+    resource: "just serve-dev（port 5311）の新宿 35.6917, 139.703 で、読み込んだ近景タイルの三角形をゲームの座標に直し、300 m 以内の建物ごとに下辺の輪・法線の向きを数えた（2026-12-12、.qa/signboards/scripts/probe2.mts。.qa はコミットしない作業用）"
     title: 実タイルの壁の形
-    author: claude-opus-5-5
+    author: claude-code
   - id: code
     resource: "src/world/signWalls.ts・signboardPlan.ts・signboards.ts・signboardAssumptions.ts・signboardShops.ts、src/law/signboardStandards.ts、scripts/textures/signboard_textures.py、tests/signboards.test.ts"
     title: 実装とテスト
-    author: claude-opus-5-5
+    author: claude-code
   - id: counts
-    resource: "ヘッドレス Chrome（M2 Max、WebGPU、1280×720、開発サーバー、夜 21 時台）で signboards.stats() と list() を読んだ（2026-12-12、scratchpad の count.mts・perf.mts）"
+    resource: "ヘッドレス Chrome（M2 Max、WebGPU、1280×720、開発サーバー、夜 21 時台）で signboards.stats() と list() を読んだ（2026-12-12〜13、.qa/signboards/scripts/ の count.mts・perf.mts・bench.mts・low-phone.mts）"
     title: 置いた数と負荷
-    author: claude-opus-5-5
+    author: claude-code
   - id: shots
     resource: "scripts/qa/views/signboards.json を撮った .qa/signboards/after（36 枚。-before は看板を隠した同じ構図）と .qa/signboards/webgl（WebGL 2、6 枚）"
     title: 新宿・高円寺・丸の内の昼・夜・深夜の画
-    author: claude-opus-5-5
+    author: claude-code
 ---
 
 # 何をしたか
@@ -92,7 +92,7 @@ PLATEAU LOD1 には道路側の壁の印が無いので、道路網から選ぶ�
 | 近い                 | 低（スマホの既定） | 140 m | 768 枚   |
 | なし                 | —                  | —     | 0        |
 
-`?signboards=off` で全部切れる（図柄も読まない）。スマホは図柄を半分の解像度（2.4 MB、ほかは 9.4 MB）にし、影も落とさない。
+`?signboards=off` と「なし」では、描画・配置・図柄の読み込みをしない（Worker の壁の取り出しは残る）。スマホは図柄を半分の解像度（2.4 MB、ほかは 9.4 MB）にし、影も落とさない。
 
 # 測った数
 
@@ -108,14 +108,16 @@ PLATEAU LOD1 には道路側の壁の印が無いので、道路網から選ぶ�
 
 負荷（新宿 35.6937, 139.7027、夜、交通なし、各 10 秒。ロードアベレージ 5〜11）:[^counts]
 
-| 設定              | 描いた枚数 | フレームの間隔（中央値・p95）           | 更新（1 フレームの平均・最大） | 詰め直し（平均） | 掛ける計算の合計 |
-| ----------------- | ---------- | --------------------------------------- | ------------------------------ | ---------------- | ---------------- |
-| WebGPU・遠い      | 1,019      | 16.7・33.4 ms                           | 0.03・1.9 ms                   | 0.2 ms           | 39〜40 ms        |
-| `?signboards=off` | 0          | 16.7・33.4 ms                           | 0.00・0.1 ms                   | —                | 0                |
-| WebGL 2・遠い     | 1,019      | 33.3・50.0 ms（看板なしは測っていない） | 0.03・1.8 ms                   | 0.2 ms           | 39 ms            |
-| WebGPU・低・近い  | 268        | 16.7・16.7 ms                           | 0.02・1.4 ms                   | 0.2 ms           | 28 ms            |
+| 設定                                                   | 描いた枚数 | フレームの間隔（中央値・p95）           | 更新（1 フレームの平均・最大） | 詰め直し（平均） | 掛ける計算の合計 |
+| ------------------------------------------------------ | ---------- | --------------------------------------- | ------------------------------ | ---------------- | ---------------- |
+| WebGPU・遠い                                           | 1,019      | 16.7・33.4 ms                           | 0.03・1.9 ms                   | 0.2 ms           | 39〜40 ms        |
+| `?signboards=off`                                      | 0          | 16.7・33.4 ms                           | 0.00・0.1 ms                   | —                | 0                |
+| WebGL 2・遠い                                          | 1,019      | 33.3・50.0 ms（看板なしは測っていない） | 0.03・1.8 ms                   | 0.2 ms           | 39 ms            |
+| WebGPU・最高で看板を近い・影と光のにじみなし・窓を単色 | 268        | 16.7・16.7 ms                           | 0.02・1.4 ms                   | 0.2 ms           | 28 ms            |
 
 WebGPU の有無は 2 回ずつ交互に測り、どちらも同じ間隔だった（60 fps で頭打ち。GPU の時間は測っていない）。場面全体の描画呼び出しは同じ設定どうしでも 1,780〜2,307 回と揺れるので、看板の分の差は読めない。「掛ける計算の合計」は道路網が入った後、1 フレーム 1 ms ずつに分けて走る。
+
+画質「低」（PC）とスマホ（Android の UA、412×915）でも、同じ場所で 268 枚が出た。スマホは図柄が 64×192 px になり、影を落とさない。読み込み画面の事前作成の間は、看板を 1 枚だけ地下に置いている（作られたパイプラインの数は数えていない）。
 
 Worker の増分: 合成した 300 棟・18,000 頂点のタイル（新宿の密なタイル並み、203 棟が看板つき）で 1 枚 1.7 → 2.9 ms（Node、60 回の中央値）、返す壁のデータは 62 KB。
 
@@ -138,7 +140,7 @@ Worker の増分: 合成した 300 棟・18,000 頂点のタイル（新宿の�
 
 # 残る課題
 
-- 店の名前が実在の個人店と一致しないかは確かめていない。OSM の店名との照合は、Overpass API の公開サーバーに断られて結果が得られなかった（2026-12-12）。手元の OSM の抽出で照合するのがよい。
+- 店の名前が実在の個人店と一致しないかは確かめていない。OSM の店名との照合は、Overpass API の公開サーバーが「permanently banned」と返して結果が得られなかった（2026-12-12。この照会のせいか前からかは分からない）。手元の OSM の抽出で照合するのがよい。
 - 道路境界線を地理院の幅員で代用しているので、実際の敷地境界より張り出す・引っ込む所がある。広い前庭のある建物（縁から 3 m より奥）には付かない。
 - 1 階の店舗帯は、今も路地側の壁にも出る（[地区ルール表](district-rules.md)の残った課題。看板は道路側だけにした）。
 - 引込線とは離隔を見ていない。信号は柱から 3 m だけで、灯器の腕は見ていない。
