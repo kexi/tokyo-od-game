@@ -1,0 +1,754 @@
+import RAPIER from "@dimforge/rapier3d-compat";
+import {
+  BufferGeometry,
+  type Camera,
+  Color,
+  DoubleSide,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  type MeshStandardMaterial,
+  type Object3D,
+  type Quaternion,
+  type Scene,
+  type Texture,
+  Vector2,
+  Vector3,
+} from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import {
+  attribute,
+  clamp,
+  float,
+  floor,
+  fract,
+  length as lengthOf,
+  max,
+  mix,
+  normalViewGeometry,
+  positionGeometry,
+  positionLocal,
+  select,
+  sin,
+  smoothstep,
+  specularColor,
+  specularColorBlended,
+  specularF90,
+  step,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from "three/tsl";
+import { MeshStandardNodeMaterial } from "three/webgpu";
+import { GRAPHICS } from "../device";
+import type { FrameWork } from "../game/frameWork";
+import type { GraphicsSettings } from "../graphics";
+import { log, warn } from "../log";
+import { PROP_GROUPS } from "../physics/groups";
+import { reanchorCollider } from "../physics/reanchor";
+import { sharedDraco } from "../render/draco";
+import { retireObject } from "../render/retire";
+import type { RoadGraph, Segment } from "./roads";
+import { STREET_LIFT_M } from "./terrainSurface";
+import {
+  BARK,
+  CROWN_CLEAR,
+  CYCLISTS_CLEAR,
+  NIGHT_GLOW,
+  SWAY,
+  TREE_CLEARANCE,
+  WALKERS_CLEAR,
+} from "./streetTreeAssumptions";
+import { TREE_FORMS, type LeafKind, type TreeForm } from "./streetTreeKinds";
+import {
+  heightUnderDecks,
+  planStreetTreeSteps,
+  treeScale,
+  walkersLine,
+  type TreeInput,
+  type TreePlan,
+  type TreeSite,
+} from "./streetTreePlan";
+import { leavesOn, type Leaves } from "./streetTreeSeason";
+import { PIT_NODE, TREE_PIT, TREE_SPEC, treeNode } from "./streetTreeSpec";
+
+/**
+ * 街路樹 along the streets: the survey's own trees on the 都道 and added rows on the 国道 and the wide
+ * 区道 (streetTreePlan.ts), six crown shapes at three levels of detail (public/models/street_trees.glb),
+ * in the leaves of the day's season (streetTreeSeason.ts). knowledge/street-trees.md has the sources,
+ * the assumptions and the measurements.
+ *
+ * How it is drawn: one InstancedMesh a form and level, all of one material. Each tree carries its
+ * leaves' colour and share and its bark's as instance attributes; the model's second UV says what a vertex is
+ * (wood, fine twigs, the planting pit, or a leaf card and its turn to fall), and the vertex shader folds a fallen
+ * card into one point, so that a bare tree costs its wood alone. The cards are cut out by alpha test: they
+ * write depth and are never blended or sorted. The same shader prunes each tree to its place: what would
+ * hang over the lanes lower than CROWN_CLEAR is drawn in to the kerb, and nothing hangs below `lift`.
+ */
+
+export type StreetTreeQuality = GraphicsSettings["streetTrees"];
+
+/** Per quality: how far each level of detail reaches and the shadows (m from the camera). */
+export const TREE_LOD: Record<
+  Exclude<StreetTreeQuality, "off">,
+  { near: number; middle: number; far: number; pits: number; hasShadows: boolean }
+> = {
+  // Shadows of the near and the middle ones: the shadow map covers ±140 m round the car.
+  full: { near: 55, middle: 230, far: 900, pits: 120, hasShadows: true },
+  simple: { near: 0, middle: 70, far: 260, pits: 40, hasShadows: false },
+};
+/** Trees within this of the camera are stood on the ground and asked whether a building is there (m). */
+const SETTLE_RADIUS = 260;
+const SETTLE_MS = 2000;
+/** JARTIC's code of 普通自転車歩道通行可 (roads.ts Segment.rules). */
+const PAVEMENT_CYCLING = 81;
+/** Height of the trunk's collider (m): over the roof of every car. */
+const TRUNK_SOLID = 3;
+/**
+ * Room for instances of a form at each level, and for the pits. Enough for every place measured
+ * (knowledge/street-trees.md), for a mesh made anew builds its pipelines anew: it grows only as a
+ * network is planted (`ensureRoom`), never while driving.
+ */
+const CAPACITY: readonly [number, number, number] = [96, 512, 2048];
+const PIT_CAPACITY = 1024;
+const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
+/** The fine twigs are drawn while a tree has less than this share of its leaves. */
+const TWIGS_UNDER = 0.72;
+/** Where the cards of fallen leaves are folded to: one point, nothing to fill. */
+const FOLDED = vec3(0, -60, 0);
+
+export type StreetTreeDeps = {
+  /** Where something stands at (x, z): the ground, a kerb up on a pavement. */
+  groundAt: (x: number, z: number) => number | null;
+  /** Open ground at (x, z) on `g`, not inside a building. */
+  isOpen: (x: number, z: number, g: number) => boolean;
+  isCut: (x: number, z: number) => boolean;
+  isPaving: (x: number, z: number) => boolean;
+  /** How many pavement pieces are laid: the trees are set by the walkers' lines again when it changes. */
+  pavingCount: () => number;
+  /** Whether a bus stop's post stands within `reach` of (x, z); none until the bus network has loaded. */
+  isByBusStop: (x: number, z: number, reach: number) => boolean;
+  /** The day of the year shown (dayOfYear) with its part of the day. */
+  day: () => number;
+  /** The model's scene (the tests' stand-in; the game loads the glb). */
+  model?: () => Promise<Object3D>;
+};
+
+type Tree = TreeSite & {
+  /** Where the plan put it; x, z is where it stands, set aside from the walkers' line. */
+  planned: Vector2;
+  ground: number | null;
+  isHidden: boolean;
+  /** Its height by the decks round it, null where it cannot stand. */
+  stands: number | null;
+  collider: RAPIER.Collider | null;
+};
+
+/** Per instance: the leaves' colour and share; the bark's colour, with `lift` and the sway's phase; the kerb. */
+const PER_TREE = ["treeLeaves", "treeWood", "treeKerb"] as const;
+type Level = { mesh: InstancedMesh; own: Record<(typeof PER_TREE)[number], InstancedBufferAttribute> };
+type Levels = [Level, Level, Level];
+
+/** Seconds, the wind, and the crown's and the leaves' sway (m), shared by every tree. */
+const wind = { time: uniform(0), way: uniform(new Vector2(0.8, 0.6)), top: uniform(0), leaf: uniform(0) };
+/**
+ * The game's own camera. Why not TSL's cameraPosition: in the shadow pass that is the sun's, 600 m off, and
+ * every leaf's shadow was drawn as fat as a far leaf.
+ */
+const eye = uniform(new Vector3());
+/** The street's light on the crowns: 0 by day … NIGHT_GLOW. */
+const glow = uniform(0);
+
+/**
+ * Lit diffusely only. Why: a crown's normals are those of one round body, not the cards' own, so many a
+ * card faces away from the eye by its normal, where the Fresnel term is at its full: the sky's reflection
+ * whitened the crowns' tops.
+ */
+class LeafMaterial extends MeshStandardNodeMaterial {
+  override setupSpecular(): void {
+    specularColor.assign(vec3(0, 0, 0));
+    specularColorBlended.assign(vec3(0, 0, 0));
+    specularF90.assign(0);
+  }
+
+  override customProgramCacheKey(): string {
+    return `${super.customProgramCacheKey()}:leaf`;
+  }
+}
+
+/** The one material of every tree. */
+function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
+  const m = new LeafMaterial({ roughness: 0.88, metalness: 0, side: DoubleSide, alphaTest: 0.5 });
+  const marks = uv(1);
+  const order = marks.x;
+  const shade = marks.y;
+  const leaves = attribute<"vec4">("treeLeaves", "vec4");
+  const wood = attribute<"vec4">("treeWood", "vec4");
+  const kerb = attribute<"vec4">("treeKerb", "vec4");
+  const isLeaf = step(0.02, order);
+  const isPit = step(order, -0.5);
+
+  // positionLocal has the instance's matrix in it by now: the world's frame, for the meshes stand at its origin.
+  const isCrown = isLeaf.add(step(order, -0.2).sub(isPit));
+  const over = positionLocal.y.sub(kerb.w);
+  // `lift` in tenths of a metre, whole, and the sway's phase after the point (packed: fill).
+  const lift = floor(wood.w).mul(0.1);
+  const phase = fract(wood.w).mul(6.283);
+  // Cut level at `lift`, a little of the shape left so that the cards do not all lie in one plane.
+  // The leaves alone: bare twigs hide nothing, and their card's foot drawn up hung as a spike.
+  const raised = max(over, lift.add(over.sub(lift).mul(0.12)))
+    .sub(over)
+    .mul(isLeaf);
+  // Over the lanes and low: in to the kerb.
+  const past = max(positionLocal.x.mul(kerb.x).add(positionLocal.z.mul(kerb.y)).sub(kerb.z), 0);
+  const low = smoothstep(CROWN_CLEAR.value.road, CROWN_CLEAR.value.road + 1.2, over).oneMinus();
+  const drawnIn = past.mul(low).mul(isPit.oneMinus());
+  const pruned = positionLocal.add(vec3(kerb.x.mul(drawnIn).negate(), raised, kerb.y.mul(drawnIn).negate()));
+
+  const up = positionGeometry.y.mul(0.1);
+  const bend = up.mul(up).mul(sin(wind.time.mul(1.1).add(phase)).mul(0.6).add(0.5));
+  const flutter = sin(
+    wind.time.mul(4.3).add(positionLocal.x.mul(2.1)).add(positionLocal.z.mul(1.7)).add(phase),
+  );
+  const push = bend.mul(wind.top).add(flutter.mul(wind.leaf).mul(isLeaf));
+  const swayed = pruned.add(vec3(wind.way.x, 0, wind.way.y).mul(push));
+  const isFallen = isLeaf.mul(step(leaves.w, order));
+  // The fine twigs are for the bare crown: among the leaves they would only stick out of it.
+  const isTwig = step(order, -0.2).sub(isPit);
+  const isCovered = isTwig.mul(step(TWIGS_UNDER, leaves.w));
+  const isFolded = isFallen.add(isCovered).greaterThan(0.5);
+  m.positionNode = select(isFolded, FOLDED, swayed);
+  // The shadows stand still: the map's texels are wider than the sway, and their edges only crawled.
+  m.castShadowPositionNode = select(isFolded, FOLDED, pruned);
+
+  const texel = texture(atlas, uv());
+  // The cut-outs thin out in the mipmaps, where a leaf is averaged with the gap beside it: the farther, the
+  // lower the cut. Why not in the texture: three builds the mipmaps of a glTF's image itself.
+  const distance = varying(lengthOf(eye.sub(pruned)));
+  const cover = texel.a.mul(clamp(distance.sub(12).div(90), 0, 1).mul(0.9).add(1));
+  const tint = varying(mix(wood.rgb.mul(1.15), leaves.rgb.mul(shade.mul(0.8).add(0.2)).mul(1.3), isLeaf));
+  const colour = texel.rgb.mul(select(isPit.greaterThan(0.5), vec3(1, 1, 1), tint));
+  // The alpha in the colour: the shadow pass reads it from there (Renderer._getShadowNodes).
+  // Trunks and pits are whole: near the tile's edge their mipmaps mix in the next tile's gaps.
+  const isSolid = isCrown.add(isPit).lessThan(0.5).or(isPit.greaterThan(0.5));
+  m.colorNode = vec4(colour, select(isSolid, float(1), cover));
+  // Both sides of a card are lit as the crown's outside (the model's normals), not by their own facing.
+  m.normalNode = normalViewGeometry;
+  // The street lights light the road alone (streetLights.ts): what of it reaches a crown, from below.
+  m.emissiveNode = colour.mul(glow).mul(varying(clamp(float(1.15).sub(up.mul(0.9)), 0.12, 1)));
+  return m;
+}
+
+const BARK_OF: Partial<Record<LeafKind, keyof Omit<typeof BARK.value, "spread">>> = {
+  plane: "plane",
+  cherry: "cherry",
+  magnolia: "pale",
+  crape: "pale",
+};
+
+export class StreetTrees {
+  /** Debug switch (window.__game.streetTrees.enabled): off hides the trees, the colliders stay. */
+  enabled = true;
+  private hiddenUntil = -Infinity;
+  private hasFailed = false;
+  private readonly loading: Promise<void>;
+  private geometries: Record<TreeForm, [BufferGeometry, BufferGeometry, BufferGeometry]> | null = null;
+  private material: MeshStandardNodeMaterial | null = null;
+  private levels: Record<TreeForm, Levels> | null = null;
+  private pits: Level | null = null;
+  private pitShape: BufferGeometry | null = null;
+  /** The last plan's answer to where a trunk may stand, in its frame. */
+  private isFree: TreePlan["isFree"] = () => true;
+  private graph: RoadGraph | null = null;
+  private trees: Tree[] = [];
+  private readonly body: RAPIER.RigidBody;
+  private readonly walks = new Map<string, number | null>();
+  private pavingSeen = -1;
+  private lastSettle = performance.now() - SETTLE_MS * 0.75;
+  private isDirty = true;
+  private isPrewarming = false;
+  private lastFill = -Infinity;
+  private filledDay = -Infinity;
+  private readonly filledAt = new Vector3(Infinity, 0, Infinity);
+  private quality: StreetTreeQuality = GRAPHICS.settings.streetTrees;
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly world: RAPIER.World,
+    private readonly deps: StreetTreeDeps,
+  ) {
+    // At the origin for good: each collider is moved on its own (as the utility poles').
+    this.body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.loading = this.load().catch((error: unknown) => {
+      this.hasFailed = true;
+      this.clear();
+      warn("street_trees_model_failed", { error: String(error) });
+    });
+  }
+
+  private async load(): Promise<void> {
+    const root = await (this.deps.model ?? loadModel)();
+    const meshOf = (name: string): Mesh => {
+      const o = root.getObjectByName(name);
+      if (!(o instanceof Mesh)) throw new Error(`street_trees.glb has no mesh ${name}`);
+      return o;
+    };
+    const geometry = (form: TreeForm, lod: 0 | 1 | 2) =>
+      meshOf(treeNode(form, lod)).geometry as BufferGeometry;
+    this.geometries = Object.fromEntries(
+      TREE_FORMS.map((form) => [form, [geometry(form, 0), geometry(form, 1), geometry(form, 2)]]),
+    ) as Record<TreeForm, [BufferGeometry, BufferGeometry, BufferGeometry]>;
+    const atlas = (meshOf(treeNode("cone", 0)).material as MeshStandardMaterial).map;
+    if (!atlas) throw new Error("street_trees.glb has no texture");
+    atlas.anisotropy = 4;
+    this.material = treeMaterial(atlas);
+    const geometries = this.geometries;
+    this.levels = Object.fromEntries(
+      TREE_FORMS.map((form) => [
+        form,
+        ([0, 1, 2] as const).map((lod) => this.level(geometries[form][lod], CAPACITY[lod])),
+      ]),
+    ) as Record<TreeForm, Levels>;
+    this.pitShape = meshOf(PIT_NODE).geometry as BufferGeometry;
+    this.pits = this.level(this.pitShape, PIT_CAPACITY);
+    this.ensureRoom();
+    for (const tree of this.trees) this.placeCollider(tree);
+    this.isDirty = true;
+  }
+
+  private level(shape: BufferGeometry, capacity: number): Level {
+    // The shape's own buffers, with this mesh's instance attributes beside them.
+    const geometry = new BufferGeometry();
+    for (const name of ["position", "normal", "uv", "uv1"])
+      geometry.setAttribute(name, shape.getAttribute(name));
+    geometry.setIndex(shape.index);
+    // Before anything draws it: a pipeline built without an attribute keeps zeros for it.
+    const own = Object.fromEntries(
+      PER_TREE.map((name) => [name, new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)]),
+    ) as Level["own"];
+    for (const name of PER_TREE) geometry.setAttribute(name, own[name]);
+    const mesh = new InstancedMesh(geometry, this.material!, capacity);
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false; // instances stand all round the camera
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    return { mesh, own };
+  }
+
+  /** Larger meshes for the forms the network has more trees of than there is room for (none yet seen). */
+  private ensureRoom(): void {
+    const { levels, geometries } = this;
+    if (!levels || !geometries) return;
+    for (const form of TREE_FORMS) {
+      const count = this.trees.filter((t) => t.kind.form === form).length;
+      const far = levels[form][2];
+      if (count <= far.mesh.instanceMatrix.count) continue;
+      levels[form][2] = this.level(geometries[form][2], 2 ** Math.ceil(Math.log2(count)));
+      retireObject(far.mesh);
+    }
+  }
+
+  ready(): Promise<void> {
+    return this.loading;
+  }
+
+  /** Trees standing (not hidden), for the tests and the console. */
+  get count(): number {
+    return this.trees.filter((t) => this.isStanding(t)).length;
+  }
+
+  /** The trunks' feet, for what must not stand on them. */
+  feet(): Array<{ x: number; z: number }> {
+    return this.trees.filter((t) => this.isStanding(t)).map(({ x, z }) => ({ x, z }));
+  }
+
+  /** Everything planned, read-only, for the checks. */
+  sites(): ReadonlyArray<Readonly<Tree>> {
+    return this.trees;
+  }
+
+  /** Hide the trees for the next `ms` (the review views' hide, called every frame while a view is placed). */
+  suppress(ms = 250): void {
+    this.hiddenUntil = performance.now() + ms;
+  }
+
+  private get isShown(): boolean {
+    const isOn = this.quality !== "off" || this.isPrewarming;
+    return this.enabled && isOn && performance.now() > this.hiddenUntil;
+  }
+
+  private isStanding(tree: Tree): boolean {
+    return !tree.isHidden && tree.ground !== null && tree.stands !== null;
+  }
+
+  /** `isCurrent`: asked once the plan is made; false (the origin moved, another network came) drops it. */
+  rebuildAsync(
+    graph: RoadGraph | null,
+    input: TreeInput,
+    work: FrameWork,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    return work.run(this.rebuildSteps(graph, input, isCurrent));
+  }
+
+  /** The new plan is made while the trees of the last one stand; then they are swapped. */
+  private *rebuildSteps(
+    graph: RoadGraph | null,
+    input: TreeInput,
+    isCurrent: () => boolean,
+  ): Generator<void> {
+    if (!graph) {
+      this.clear();
+      return;
+    }
+    const t0 = performance.now();
+    const plan = yield* planStreetTreeSteps(graph, input);
+    const trees: Tree[] = [];
+    for (const [i, site] of plan.trees.entries()) {
+      if (i % 64 === 0) yield;
+      const ground = this.footAt(site, site.x, site.z);
+      trees.push({
+        ...site,
+        planned: new Vector2(site.x, site.z),
+        ground,
+        isHidden: this.deps.isCut(site.x, site.z),
+        stands: ground === null ? site.height : heightUnderDecks(site, ground),
+        collider: null,
+      });
+    }
+    if (!isCurrent()) return;
+    this.clear();
+    this.graph = graph;
+    this.isFree = plan.isFree;
+    this.trees = trees;
+    this.ensureRoom();
+    for (const tree of trees) this.placeCollider(tree);
+    this.pavingSeen = -1;
+    log("street_trees_placed", {
+      surveyed: plan.surveyed,
+      added: plan.added,
+      moved: plan.moved,
+      pruned: plan.pruned,
+      skipped: plan.skipped,
+      underDeck: trees.filter((t) => t.stands === null).length,
+      durationMs: Math.round(performance.now() - t0),
+    });
+  }
+
+  private clear(): void {
+    for (const tree of this.trees) this.dropCollider(tree);
+    this.trees = [];
+    this.walks.clear();
+    this.graph = null;
+    this.isDirty = true;
+    this.lastFill = -Infinity;
+  }
+
+  private dropCollider(tree: Tree): void {
+    if (tree.collider) this.world.removeCollider(tree.collider, false);
+    tree.collider = null;
+  }
+
+  /** The trunk alone is solid, a cylinder, which the accident judge reads as a post (main.ts hitKind). */
+  private placeCollider(tree: Tree): void {
+    this.dropCollider(tree);
+    // Nothing solid may stand unseen.
+    const isSeen = this.levels !== null && this.quality !== "off" && this.isStanding(tree);
+    if (!isSeen || tree.ground === null) return;
+    const height = Math.min(TRUNK_SOLID, tree.stands ?? 0);
+    tree.collider = this.world.createCollider(
+      RAPIER.ColliderDesc.cylinder(height / 2, tree.radius)
+        .setTranslation(tree.x, tree.ground + height / 2, tree.z)
+        .setCollisionGroups(PROP_GROUPS),
+      this.body,
+    );
+  }
+
+  update(camera: Camera, now: number, windMps: number, night: number): void {
+    eye.value.copy(camera.position);
+    const quality = GRAPHICS.settings.streetTrees;
+    if (quality !== this.quality) {
+      const isTurned = (quality === "off") !== (this.quality === "off");
+      this.quality = quality;
+      this.isDirty = true;
+      this.lastFill = -Infinity;
+      if (isTurned) for (const tree of this.trees) this.placeCollider(tree);
+    }
+    if (this.hasFailed || !this.levels) return;
+    const gust = Math.min(3, windMps / 5);
+    wind.time.value = now / 1000;
+    glow.value = NIGHT_GLOW.value * night;
+    wind.top.value = SWAY.value.top * gust;
+    wind.leaf.value = SWAY.value.leaf * Math.max(0.4, gust);
+    const at = camera.position;
+    const isSettleDue = quality !== "off" && now - this.lastSettle > SETTLE_MS;
+    if (isSettleDue) {
+      this.lastSettle = now;
+      this.settle(at);
+    }
+    const day = this.deps.day();
+    const hasTurned = Math.abs(day - this.filledDay) > 0.25;
+    const hasMoved = Math.hypot(at.x - this.filledAt.x, at.z - this.filledAt.z) > 5;
+    const isFillDue = now - this.lastFill > 300 && (hasMoved || this.isDirty || hasTurned);
+    if (isFillDue) {
+      this.lastFill = now;
+      this.fill(at, day);
+    }
+    const isShown = this.isShown;
+    for (const { mesh } of this.every()) mesh.visible = isShown && mesh.count > 0;
+  }
+
+  private every(): Level[] {
+    const { levels, pits } = this;
+    if (!levels || !pits) return [];
+    return [...TREE_FORMS.flatMap((form) => levels[form]), pits];
+  }
+
+  /** The height a trunk stands at: the pavement's, or the asphalt's where the street has no pavement mapped. */
+  private footAt(site: TreeSite, x: number, z: number): number | null {
+    const ground = this.deps.groundAt(x, z);
+    if (ground === null) return null;
+    const isOnAsphalt = site.isOnStreet && !this.deps.isPaving(x, z);
+    return isOnAsphalt ? ground + STREET_LIFT_M : ground;
+  }
+
+  /** Near the camera: on the ground as it has come in, clear of the walkers, out of the buildings. */
+  private settle(eye: Vector3): void {
+    const graph = this.graph;
+    if (!graph) return;
+    const { deps } = this;
+    const paving = deps.pavingCount();
+    if (paving !== this.pavingSeen) {
+      this.pavingSeen = paving;
+      this.walks.clear();
+    }
+    for (const tree of this.trees) {
+      const isFar = Math.hypot(tree.x - eye.x, tree.z - eye.z) > SETTLE_RADIUS;
+      if (isFar) continue;
+      const spot = this.besideWalkers(graph, tree);
+      const { x, z } = spot ?? { x: tree.planned.x, z: tree.planned.y };
+      const ground = this.footAt(tree, x, z);
+      if (ground === null) continue;
+      const isHidden =
+        spot === null ||
+        deps.isCut(x, z) ||
+        deps.isByBusStop(x, z, TREE_CLEARANCE.value.busStop) ||
+        !deps.isOpen(x, z, ground);
+      const hasMoved = Math.hypot(x - tree.x, z - tree.z) > 0.02;
+      const hasRisen = tree.ground === null || Math.abs(ground - tree.ground) > 0.03;
+      const isSame = !hasMoved && !hasRisen && isHidden === tree.isHidden;
+      if (isSame) continue;
+      tree.x = x;
+      tree.z = z;
+      tree.ground = ground;
+      tree.isHidden = isHidden;
+      tree.stands = heightUnderDecks(tree, ground);
+      this.placeCollider(tree);
+      this.isDirty = true;
+    }
+  }
+
+  /**
+   * Where a tree stands so that the people on the pavement pass it: to the kerb's side of their line, else beyond
+   * it; null where there is room for neither. Where PLATEAU maps no pavement they walk beyond the 幅員 or
+   * just inside its edge (SidewalkNetwork.besideCarriageway), and the tree keeps to the lanes' side of that.
+   */
+  private besideWalkers(graph: RoadGraph, tree: Tree): { x: number; z: number } | null {
+    const planned = { x: tree.planned.x, z: tree.planned.y };
+    const { seg, side, radius } = tree;
+    if (!seg) return planned;
+    const { isPaving } = this.deps;
+    const on = graph.nearestOn(seg, new Vector3(planned.x, 0, planned.z));
+    const { pos, dir } = graph.sample(seg, on.s);
+    const at = (lateral: number) => ({
+      x: pos.x + dir.z * side * lateral,
+      z: pos.z - dir.x * side * lateral,
+    });
+    const lateral = on.lateral * side;
+    const walkers = WALKERS_CLEAR.value + radius;
+    const isOnPaving = isPaving(planned.x, planned.z);
+    const line = isOnPaving ? this.walkersOf(graph, seg, side) : null;
+    if (line === null) {
+      const edge = seg.line.width / 2 - 0.2;
+      const isClear =
+        isOnPaving || lateral <= edge - walkers || lateral >= seg.line.width / 2 + 1.9 + walkers;
+      if (isClear) return planned;
+      const inside = at(edge - walkers);
+      // No room inside: they are as likely to walk beyond it.
+      return this.isFree(inside.x, inside.z, radius) ? inside : planned;
+    }
+    const hasCyclists = seg.rules.some(
+      (rule) => rule.code === PAVEMENT_CYCLING && (rule.side === undefined || rule.side === side),
+    );
+    const kerbward = walkers + (hasCyclists ? CYCLISTS_CLEAR.value : 0);
+    const isClear = lateral <= line - kerbward || lateral >= line + walkers;
+    if (isClear) return planned;
+    for (const to of [line - kerbward, line + walkers]) {
+      const spot = at(to);
+      const isPaved = [-0.2, 0.2].every((d) => {
+        const p = at(to + d);
+        return isPaving(p.x, p.z);
+      });
+      if (isPaved && this.isFree(spot.x, spot.z, radius)) return spot;
+    }
+    return null;
+  }
+
+  private walkersOf(graph: RoadGraph, seg: Segment, side: 1 | -1): number | null {
+    const key = `${seg.id}:${side}`;
+    let line = this.walks.get(key);
+    if (line === undefined) {
+      line = walkersLine(graph, this.deps.isPaving, seg, side);
+      this.walks.set(key, line);
+    }
+    return line;
+  }
+
+  /** Sort the trees near the camera into the levels of detail, in the leaves of `day`. */
+  private fill(at: Vector3, day: number): void {
+    const { levels, pits } = this;
+    if (!levels || !pits) return;
+    this.isDirty = false;
+    this.filledAt.copy(at);
+    this.filledDay = day;
+    const lod = this.quality === "off" ? null : TREE_LOD[this.quality];
+    const counts = new Map<Level, number>(this.every().map((level) => [level, 0]));
+    const take = (level: Level): number | null => {
+      const n = counts.get(level)!;
+      if (n >= level.mesh.instanceMatrix.count) return null;
+      counts.set(level, n + 1);
+      return n;
+    };
+    const matrix = new Matrix4();
+    const size = new Vector3();
+    const leaves: Leaves = { share: 0, colour: new Color() };
+    const bark = new Color();
+    for (const tree of lod ? this.trees : []) {
+      if (!lod || !this.isStanding(tree)) continue;
+      const ground = tree.ground ?? 0;
+      const d = Math.hypot(tree.x - at.x, tree.z - at.z);
+      if (d > lod.far) continue;
+      const wanted = d < lod.near ? 0 : d < lod.middle ? 1 : 2;
+      // A level with no room left hands on to the coarser one.
+      let level = levels[tree.kind.form][wanted];
+      let i = take(level);
+      for (let k = wanted + 1; i === null && k < 3; k++) {
+        level = levels[tree.kind.form][k as 1 | 2];
+        i = take(level);
+      }
+      if (i === null) continue;
+      const scale = treeScale(tree.kind, tree.stands ?? tree.height, tree.spread);
+      matrix.makeRotationY(tree.seed * Math.PI * 2).scale(size.set(scale.across, scale.up, scale.across));
+      matrix.setPosition(tree.x, ground, tree.z);
+      level.mesh.setMatrixAt(i, matrix);
+      leavesOn(tree.kind.leaf, day, tree.seed, leaves);
+      const own = 1 + (((tree.seed * 13.7) % 1) - 0.5) * 2 * BARK.value.spread;
+      const { r, g, b } = leaves.colour;
+      level.own.treeLeaves.setXYZW(i, r * own, g * own, b * own, leaves.share);
+      bark.setHex(BARK.value[BARK_OF[tree.kind.leaf] ?? "plain"]);
+      const packed = Math.round(tree.lift * 10) + tree.seed * 0.99;
+      level.own.treeWood.setXYZW(i, bark.r * own, bark.g * own, bark.b * own, packed);
+      const { kerb } = tree;
+      if (kerb)
+        level.own.treeKerb.setXYZW(i, kerb.x, kerb.z, tree.x * kerb.x + tree.z * kerb.z + kerb.d, ground);
+      else level.own.treeKerb.setXYZW(i, 0, 0, 1, ground);
+      const n = d < lod.pits ? take(pits) : null;
+      if (n === null) continue;
+      // Wider round a trunk that fills it.
+      const wide = Math.max(1, (tree.radius * 2 + 0.5) / TREE_PIT.side);
+      pits.mesh.setMatrixAt(
+        n,
+        matrix
+          .makeRotationY(tree.yaw)
+          .scale(size.set(wide, 1, wide))
+          .setPosition(tree.x, ground, tree.z),
+      );
+      pits.own.treeKerb.setXYZW(n, 0, 0, 1, ground);
+    }
+    for (const form of TREE_FORMS)
+      levels[form].forEach(({ mesh }, k) => {
+        mesh.castShadow = k < 2 && (lod?.hasShadows ?? this.isPrewarming);
+      });
+    for (const [level, count] of counts) this.finish(level, count);
+  }
+
+  private finish({ mesh, own }: Level, count: number): void {
+    const isStandIn = count === 0 && this.isPrewarming;
+    if (isStandIn) mesh.setMatrixAt(0, UNDERGROUND);
+    mesh.count = isStandIn ? 1 : count;
+    mesh.visible = this.isShown && mesh.count > 0;
+    for (const a of [mesh.instanceMatrix, ...PER_TREE.map((name) => own[name])]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, mesh.count * a.itemSize);
+      a.needsUpdate = true;
+    }
+  }
+
+  /** Around precompile (main.ts): while on, every level keeps a tree underground, so that its pipelines are built. */
+  setPrewarm(on: boolean): void {
+    this.isPrewarming = on;
+    this.isDirty = true;
+    this.lastFill = -Infinity;
+    if (on) this.fill(this.filledAt, this.deps.day());
+  }
+
+  /** What is drawn now, for the performance notes. */
+  stats(): { drawCalls: number; triangles: number; instances: [number, number, number]; pits: number } {
+    const instances: [number, number, number] = [0, 0, 0];
+    const shown = this.every().filter(({ mesh }) => mesh.visible && mesh.count > 0);
+    const triangles = shown.reduce(
+      (sum, { mesh }) => sum + ((mesh.geometry.index?.count ?? 0) / 3) * mesh.count,
+      0,
+    );
+    for (const form of TREE_FORMS)
+      this.levels?.[form].forEach(({ mesh }, k) => {
+        if (mesh.visible) instances[k as 0 | 1 | 2] += mesh.count;
+      });
+    const pits = this.pits?.mesh.visible ? this.pits.mesh.count : 0;
+    return { drawCalls: shown.length, triangles, instances, pits };
+  }
+
+  reanchor(matrix: Matrix4, rotation: Quaternion): void {
+    const p = new Vector3();
+    const way = new Vector3(0, 0, 1).applyQuaternion(rotation);
+    const yaw = Math.atan2(way.x, way.z);
+    for (const tree of this.trees) {
+      p.set(tree.planned.x, 0, tree.planned.y).applyMatrix4(matrix);
+      tree.planned.set(p.x, p.z);
+      p.set(tree.x, tree.ground ?? 0, tree.z).applyMatrix4(matrix);
+      const lifted = p.y - (tree.ground ?? 0);
+      tree.x = p.x;
+      tree.z = p.z;
+      if (tree.ground !== null) tree.ground = p.y;
+      tree.overhead = {
+        foot: tree.overhead.foot.map((y) => y + lifted),
+        crown: tree.overhead.crown.map((y) => y + lifted),
+      };
+      if (tree.kerb) {
+        way.set(tree.kerb.x, 0, tree.kerb.z).applyQuaternion(rotation);
+        tree.kerb = { x: way.x, z: way.z, d: tree.kerb.d };
+      }
+      tree.yaw += yaw;
+      if (tree.collider) reanchorCollider(tree.collider, matrix, rotation);
+    }
+    // The graph and the walkers' lines are of the old frame until the new network comes.
+    this.graph = null;
+    this.walks.clear();
+    this.isDirty = true;
+    this.lastFill = -Infinity;
+  }
+}
+
+async function loadModel(): Promise<Object3D> {
+  const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
+  const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/street_trees.glb`);
+  return gltf.scene;
+}
+
+/** The sizes the trees are scaled from, for the tests. */
+export { TREE_SPEC };
