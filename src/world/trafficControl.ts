@@ -77,7 +77,7 @@ import {
   type Step,
 } from "../signals/plan";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
-import { junctionClearance } from "./roadMarkings";
+import { crosswalkBack, gapsOf, junctionClearance, MARKING } from "./roadMarkings";
 import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 
@@ -990,9 +990,19 @@ export class TrafficControl {
       this.controllers.push(c);
       entries.forEach((e, i) => {
         const fromNode = junctionClearance(graph, e.node, e.seg) + 5;
-        const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, fromNode + 15);
-        const back = jartic ?? fromNode;
+        const reach = fromNode + 15;
+        const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, reach);
+        // Unsurveyed: 2 m before the junction's surveyed 横断歩道, never on it.
+        const crosswalk = crosswalkBack(e.seg, e.dir, regs, reach);
+        const beforeCrosswalk = crosswalk === null ? 0 : crosswalk + MARKING.crosswalkDepth / 2 + 2;
+        const back = jartic ?? Math.max(fromNode, beforeCrosswalk);
         if (e.seg.length - back < 1) return;
+        // A guessed stop line inside another road's carriageway (the short links of a big
+        // junction) is no approach of this junction.
+        const stopS = e.dir === 1 ? e.seg.length - back : back;
+        const isInRoad =
+          jartic === null && gapsOf(graph, e.seg, []).some(([a, b]) => stopS >= a && stopS <= b);
+        if (isInRoad) return;
         const ap = this.approach(
           graph,
           e.seg,

@@ -132,23 +132,71 @@ export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment)
   return widest / 2 + 1.5;
 }
 
+/** How far past a junction's clearance (m) a 停止線 or 横断歩道 still belongs to that junction. */
+export const JUNCTION_REACH = 20;
+
 /**
- * How far short of a junction end the street's lines stop: at the synthesised 停止線 (the kerb line
- * of the widest other road + 6 m: a 2 m margin, the 4 m crosswalk), or nearer the junction at a
- * surveyed 停止線 for the traffic heading into that end (JARTIC; 2 m from the node at least), so the
- * lines reach the stop line drawn there.
+ * The surveyed (JARTIC) 停止線 for traffic on `seg` travelling `dir` that lies nearest the node it
+ * heads into, 2 m to `reach` back from it: its distance back from the node (m), or null.
+ */
+export function surveyedStopBack(
+  seg: Segment,
+  dir: 1 | -1,
+  applied: AppliedRegulations | null,
+  reach: number,
+): number | null {
+  let best: number | null = null;
+  for (const l of applied?.stopLines ?? []) {
+    if (l.seg !== seg || l.dir !== dir) continue;
+    // `at` runs along the travel, so the node traffic heads into is at seg.length.
+    const back = seg.length - l.at;
+    if (back < 2 || back > reach) continue;
+    if (best === null || back < best) best = back;
+  }
+  return best;
+}
+
+/**
+ * The surveyed 横断歩道 on `seg` nearest the node traffic travelling `dir` heads into, within
+ * `reach` of it: its centre's distance back from the node (m), or null.
+ */
+export function crosswalkBack(
+  seg: Segment,
+  dir: 1 | -1,
+  applied: AppliedRegulations | null,
+  reach: number,
+): number | null {
+  let best: number | null = null;
+  for (const c of applied?.crossings ?? []) {
+    if (c.seg !== seg) continue;
+    const back = dir === 1 ? seg.length - c.s : c.s;
+    if (back > reach) continue;
+    if (best === null || back < best) best = back;
+  }
+  return best;
+}
+
+/**
+ * How far (m) before the junction at `end` a street's longitudinal lines stop: at the surveyed 停止線
+ * for traffic into that end where there is one (nearer or farther than the clearance), else at the
+ * near edge of a surveyed 横断歩道 there, else, where the area's markings are surveyed, just past
+ * the other roads' carriageway (junctionClearance + 1 m: the end has neither), else at the 停止線
+ * planMarkings synthesises (2 m before the 横断歩道 it centres 2 m past the kerb line). Never past
+ * the middle.
  */
 function junctionCut(graph: RoadGraph, seg: Segment, end: "from" | "to", applied: AppliedRegulations | null) {
   const node = end === "from" ? seg.from : seg.to;
-  const synthesised = junctionClearance(graph, node, seg) + 6;
+  const clear = junctionClearance(graph, node, seg);
   // Traffic into `to` travels along the coordinates (dir 1), into `from` against them.
   const into = end === "to" ? 1 : -1;
-  let cut = synthesised;
-  for (const l of applied?.stopLines ?? []) {
-    if (l.seg !== seg || l.dir !== into) continue;
-    const back = seg.length - l.at;
-    if (back >= 2 && back < cut) cut = back;
-  }
+  const reach = clear + JUNCTION_REACH;
+  const stop = surveyedStopBack(seg, into, applied, reach);
+  const crosswalk = crosswalkBack(seg, into, applied, reach);
+  let cut: number;
+  if (stop !== null) cut = stop;
+  else if (crosswalk !== null) cut = crosswalk + MARKING.crosswalkDepth / 2;
+  else if (applied?.hasMarkings) cut = clear + 1;
+  else cut = clear + 2 + MARKING.crosswalkDepth / 2 + 2;
   return Math.min(seg.length / 2, cut);
 }
 
