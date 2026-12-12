@@ -202,8 +202,8 @@ export function poleSide(line: RoadLine, dir: Vector3): 1 | -1 {
   return -lit as 1 | -1;
 }
 
-/** Points kept in 16 m cells, for "is anything within r of here". */
-class PointGrid {
+/** Points kept in 16 m cells, for "is anything within r of here" (the kerbside plan uses it too). */
+export class PointGrid {
   private readonly cells = new Map<string, Obstacle[]>();
   private static readonly CELL = 16;
 

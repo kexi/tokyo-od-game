@@ -582,6 +582,47 @@ assets:
     docs: [assets/car/textures/README.md, knowledge/car-model-blender.md]
     notes: agy への委譲ジョブ agy-7b811c で作り、システムフォントの使用とフォールバックを Claude Code が直した。grille.png は cockpit とパトカーも使う。
 
+  - id: kerbside-parts
+    name: 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン）
+    purpose: >-
+      道の脇に並ぶ飲み物の自動販売機（光る窓 2 種）、空き容器の回収箱、スタンドを立てたママチャリ、家の前や路肩に停めた軽ワゴン。
+      ゲームが部品ごとにインスタンス描画し、色を 1 台ずつ変える。
+    kind: model
+    files: [public/models/kerbside.glb]
+    generator: { script: scripts/blender/kerbside_parts.py, recipe: make-kerbside-models }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機の一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカーの名前・ロゴ・車種の形は入れていない。ナンバープレートは無地）
+    license: repo
+    used_by: [src/world/kerbside.ts]
+    inputs: [kerbside-parts-spec, vending-display]
+    docs: [knowledge/kerbside.md]
+    notes: 寸法は assets/kerbside/parts.json（src/world/kerbsideSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。普通車は car.glb の CarLow を使う。
+
+  - id: kerbside-parts-spec
+    name: 路肩の小物の寸法
+    purpose: src/world/kerbsideSpec.ts から書き出した自販機・回収箱・自転車・軽自動車・普通車の大きさ。Blender のスクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/kerbside/parts.json]
+    generator: { script: scripts/kerbsideSpec.ts, recipe: make-kerbside-models }
+    made_by: procedural
+    source: 自作（src/world/kerbsideSpec.ts から生成。出典と仮定は knowledge/kerbside.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/kerbside.md]
+
+  - id: vending-display
+    name: 自販機の光る窓の図柄
+    purpose: 自販機の前面の窓 2 種（3 段の飲み物・値札・つめたい／あたたかいの帯）。kerbside-parts に埋め込み、夜はこの絵のまま光る。
+    kind: texture
+    files: [assets/kerbside/textures/vending_display.png]
+    generator: { script: scripts/textures/vending_textures.py, recipe: make-kerbside-models }
+    made_by: procedural
+    source: 自作（Pillow で無地の缶・ボトルを描画。文字は一般名詞の「ドリンク」「つめたい」「あたたかい」と値段だけで、飲料メーカー・商品の名前・ロゴ・配色の写しは無い。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/kerbside.md]
+
   - id: sign-textures
     name: 道路標識の図柄
     purpose: >-

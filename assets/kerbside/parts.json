@@ -1,0 +1,32 @@
+{
+  "vending": {
+    "width": 1,
+    "depth": 0.72,
+    "height": 1.83,
+    "display": {
+      "width": 0.88,
+      "height": 0.98,
+      "y": 1.24
+    }
+  },
+  "bin": {
+    "width": 0.4,
+    "depth": 0.45,
+    "height": 1
+  },
+  "bicycle": {
+    "width": 0.56,
+    "length": 1.84,
+    "height": 1.05
+  },
+  "kei": {
+    "width": 1.475,
+    "length": 3.395,
+    "height": 1.75
+  },
+  "sedan": {
+    "width": 1.84,
+    "length": 4.3,
+    "height": 1.46
+  }
+}

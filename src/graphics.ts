@@ -29,6 +29,8 @@ export type GraphicsSettings = {
   wetRoads: "off" | "simple" | "full";
   /** Pools of light from the nearest street lights. */
   streetLights: "0" | "8" | "16" | "32";
+  /** 路肩の自販機・止めた自転車・駐車車両 (kerbside.ts): drawn far, only near by, or none. */
+  kerbside: "full" | "simple" | "off";
   /**
    * 電柱と電線: full = every wire and the house 引込線, drawn far; simple = fewer wires, nearer
    * (the poles themselves and their colliders stay: what the car can hit does not change).
@@ -166,6 +168,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "kerbside",
+    label: "graphics.kerbside",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "utilityPoles",
     label: "graphics.utilityPoles",
     options: [
@@ -256,6 +267,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     reflections: "high",
     windows: "rooms",
     wetRoads: "full",
+    kerbside: "full",
     streetLights: "32",
     utilityPoles: "full",
     rainGlass: "on",
@@ -272,6 +284,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     reflections: "high",
     windows: "rooms",
     wetRoads: "full",
+    kerbside: "full",
     streetLights: "16",
     utilityPoles: "full",
     rainGlass: "on",
@@ -288,6 +301,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     reflections: "low",
     windows: "lit",
     wetRoads: "simple",
+    kerbside: "full",
     streetLights: "8",
     utilityPoles: "full",
     rainGlass: "on",
@@ -304,6 +318,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     reflections: "off",
     windows: "flat",
     wetRoads: "simple",
+    kerbside: "simple",
     streetLights: "0",
     utilityPoles: "simple",
     rainGlass: "off",

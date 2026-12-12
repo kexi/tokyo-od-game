@@ -743,6 +743,11 @@ export class Transit {
     return cover;
   }
 
+  /** The bus stops' posts (標柱: id, lat, lon), null before the bus network has loaded. */
+  stopPoles(): ToeiBusNetwork["poles"] | null {
+    return this.index?.network.poles ?? null;
+  }
+
   /** The pattern's shape and poles in `graph`'s frame (built once a graph). */
   private routeOf(graph: RoadGraph, pattern: number): PilotRoute {
     let byPattern = this.routes.get(graph);

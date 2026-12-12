@@ -10,6 +10,7 @@ import {
   Box3,
   Matrix4,
   Mesh,
+  Quaternion,
   Sphere,
   Vector2,
   Vector3,
@@ -51,6 +52,7 @@ import { BuildingFootprints } from "./buildingFootprints";
 import { prepareBuildingShaders } from "./buildingShaders";
 import { SerialWork } from "../game/serialWork";
 import { FacadeShaderLayouts } from "./facadeShaderLayouts";
+import { WallFacades } from "./wallFacades";
 
 type Model = {
   scene: Object3D;
@@ -1228,6 +1230,8 @@ export class Buildings {
     ).setFriction(0.6);
     // Members of BUILDINGS: Vehicle.overlapsBuilding asks for them alone.
     model.collider = this.world.createCollider(desc.setCollisionGroups(BUILDING_GROUPS));
+    model.sphere ??= this.computeSphere(model.scene);
+    this.onWalls(model.sphere.center, model.sphere.radius);
   }
 
   private removeCollider(model: Model): void {
@@ -1235,4 +1239,50 @@ export class Buildings {
     this.world.removeCollider(model.collider, false);
     model.collider = null;
   }
+
+  private readonly wallFacades = new WeakMap<RAPIER.Collider, WallFacades>();
+
+  /**
+   * The façade of the building whose wall stands at (x, z): the `facade` attribute's x (facadeData.ts
+   * unpackFacade), among the walls of collider `handle`. Null for a landmark's walls or a collider
+   * dropped meanwhile; "reading" while the tile's walls are being read (asked again, it goes on `ms`).
+   */
+  facadeAt(handle: number, x: number, z: number, ms = 0.5): number | null | "reading" {
+    for (const model of this.models.values()) {
+      const { collider } = model;
+      if (collider?.handle !== handle) continue;
+      let walls = this.wallFacades.get(collider);
+      if (!walls) {
+        walls = this.readWallFacades(model.scene, collider);
+        this.wallFacades.set(collider, walls);
+      }
+      if (!walls.readOn(ms)) return "reading";
+      // The collider keeps the points it was built with and moves as a whole (reanchorCollider).
+      const { x: px, y: py, z: pz } = collider.translation();
+      const { x: qx, y: qy, z: qz, w: qw } = collider.rotation();
+      const p = new Vector3(x - px, -py, z - pz).applyQuaternion(new Quaternion(qx, qy, qz, qw).conjugate());
+      return walls.at(p.x, p.z);
+    }
+    return null;
+  }
+
+  /** The collider's triangles with the façades of the meshes it was built from, in createCollider's order. */
+  private readWallFacades(scene: Object3D, collider: RAPIER.Collider): WallFacades {
+    const facades: number[] = [];
+    scene.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      const geometry = o.geometry as BufferGeometry;
+      const position = geometry.getAttribute("position");
+      if (!position) return;
+      const facade = geometry.getAttribute("facade");
+      for (let i = 0; i < position.count; i++) facades.push(facade ? facade.getX(i) : Number.NaN);
+    });
+    return new WallFacades(collider.vertices(), collider.indices() ?? [], (vertex) => {
+      const value = facades[vertex];
+      return Number.isNaN(value) || value === undefined ? null : value;
+    });
+  }
+
+  /** Called when a tile's walls can be hit from now on: its bounds in plan (kerbside.ts judges its places there again). */
+  onWalls: (centre: Vector3, radius: number) => void = () => undefined;
 }

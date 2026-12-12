@@ -196,6 +196,7 @@ export const en: Messages = {
   "graphics.wetRoads": "Wet roads",
   "graphics.wetRoadsFull": "Puddles and ripples",
   "graphics.wetRoadsSimple": "Wet color and sheen",
+  "graphics.kerbside": "Vending machines, parked bikes and cars",
   "graphics.streetLights": "Street lighting",
   "graphics.utilityPoles": "Overhead wires",
   "graphics.utilityPolesFull": "All",

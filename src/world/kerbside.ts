@@ -1,0 +1,923 @@
+import RAPIER from "@dimforge/rapier3d-compat";
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  type Camera,
+  Color,
+  DataTexture,
+  InstancedMesh,
+  type Material,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  type Object3D,
+  PlaneGeometry,
+  Quaternion,
+  type Scene,
+  SRGBColorSpace,
+  Vector3,
+} from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { GRAPHICS } from "../device";
+import { lowCarTemplate } from "../game/carModel";
+import type { FrameWork } from "../game/frameWork";
+import type { GraphicsSettings } from "../graphics";
+import { log, warn } from "../log";
+import { BUILDING_GROUPS, PROP_GROUPS } from "../physics/groups";
+import { reanchorCollider } from "../physics/reanchor";
+import { sharedDraco } from "../render/draco";
+import { retireObject } from "../render/retire";
+import { USES } from "./districtRules";
+import { unpackFacade } from "./facadeData";
+import { FLATS_FROM, FRONTAGE_REACH, PARKED_APART } from "./kerbsideAssumptions";
+import {
+  fitFrontage,
+  fitKerb,
+  overlap,
+  pavementWalk,
+  planKerbsideSteps,
+  sizeOf,
+  type Fit,
+  type FrontageSlot,
+  type KerbItem,
+  type KerbKind,
+  type KerbSlot,
+  type KerbWorld,
+  type KerbsideInput,
+  type KerbsidePlan,
+  type Wall,
+} from "./kerbsidePlan";
+import { KERBSIDE_SPEC } from "./kerbsideSpec";
+import type { RoadGraph } from "./roads";
+
+/**
+ * The kerbside's everyday things: vending machines (their windows lit at night), rows of bicycles on
+ * their stands, and parked cars beside the 16 with a body of traffic-ai.ts. kerbsidePlan.ts decides where;
+ * here the places near the camera are judged a few a frame as the buildings and the pavements come in,
+ * and what stands there is drawn as a handful of InstancedMeshes (knowledge/kerbside.md).
+ *
+ * Why judged near the camera and not with the plan: what stands at a place depends on the wall behind
+ * it, and the walls are known only where the buildings have colliders, ~260 m round the car.
+ */
+
+export type KerbsideQuality = GraphicsSettings["kerbside"];
+
+/** Places are judged within this of the camera (m): inside the buildings' colliders (config.ts, 260 m). */
+const JUDGE_RADIUS = 230;
+/** Main-thread time a frame for judging (ms). */
+const JUDGE_MS = 1.2;
+/** A place whose ground or walls are not read yet, or where a car stands, is asked again after this (ms). */
+const RETRY_MS = 3000;
+/** Things nearer than this cast shadows (m): the shadow map covers ±140 m round the car. */
+const SHADOW_WITHIN = 60;
+/** How far each kind is drawn (m). A bicycle's tubes are under a pixel past ~110 m. */
+export const KERBSIDE_LOD: Record<Exclude<KerbsideQuality, "off">, Record<KerbKind, number>> = {
+  full: { vending: 260, bin: 120, bike: 110, kei: 240, sedan: 240 },
+  simple: { vending: 110, bin: 60, bike: 50, kei: 90, sedan: 90 },
+};
+/** Places further apart than this (m) have no things that meet: each reaches FRONTAGE_REACH back and half a row aside. */
+const ROWS_MEET_WITHIN = 2 * (FRONTAGE_REACH.value + 3);
+/** A car this near something's place (m) keeps it from appearing there (it would appear round the car). */
+const OCCUPIED_WITHIN = 5;
+
+/** Body colours by kind: sober ones more often. No maker's livery: the machines are plain. */
+const TINTS: Record<KerbKind, readonly number[]> = {
+  vending: [0xe9edef, 0xe9edef, 0x1f5fa8, 0xb5342c, 0x2c3136, 0xd9dcd2, 0x2f7a58],
+  bin: [0xffffff],
+  bike: [0xb9bec2, 0x2a3f66, 0x1c1d1f, 0x6d1f28, 0xd9d2bf, 0x7fae9b, 0x2f5f8f, 0xe6e6e2],
+  kei: [0xf0f0ee, 0xf0f0ee, 0xb7bcc0, 0x22262b, 0xd9c8a8, 0x86a7b8, 0x8a5a4c, 0xc9d0bb],
+  sedan: [0xf2f2f2, 0xf2f2f2, 0x15171a, 0x8c939b, 0xb9bec4, 0x23345c, 0x7a2327, 0x3a3f4a],
+};
+
+export type KerbsideDeps = {
+  /** Where something stands at (x, z): the ground, a kerb up on a pavement. */
+  groundAt: (x: number, z: number) => number | null;
+  /** frontOf: "reading" while the tile's walls are being read. */
+  wall: (x: number, y: number, z: number, dx: number, dz: number, reach: number) => Wall | null | "reading";
+  /** The bus stops' posts near the road network, the same array until they change; empty until they load. */
+  busStops: () => ReadonlyArray<{ x: number; z: number }>;
+  isPaving: (x: number, z: number) => boolean;
+  /** KerbWorld.isRoad; changes only with the road network (rebuildAsync). */
+  isRoad: (x: number, z: number) => boolean;
+  /** How many pavement pieces are laid: places are judged again when it changes. */
+  pavingCount: () => number;
+  isOpen: (x: number, z: number, g: number) => boolean;
+  isCut: (x: number, z: number) => boolean;
+  /** The 路上駐車 with a body, and the vehicles that may stand anywhere (the player's, the taxi). */
+  parked: () => ReadonlyArray<{ x: number; z: number }>;
+  vehicles: () => ReadonlyArray<{ x: number; z: number }>;
+  /** 0 day … 1 night. */
+  night: () => number;
+  /** The models' scenes (the tests' stand-ins; the game loads the glb). */
+  models?: () => Promise<{ kerbside: Object3D; lowCar: Object3D | null }>;
+};
+
+type Thing = KerbItem & { y: number; matrix: Matrix4; collider: RAPIER.Collider | null };
+type Place = {
+  key: string;
+  frontage: FrontageSlot | null;
+  kerb: KerbSlot | null;
+  x: number;
+  z: number;
+  /** Not asked again before this (performance.now ms). */
+  waitUntil: number;
+  none: string | null;
+  things: Thing[];
+};
+
+type Part = { geometry: BufferGeometry; material: Material; tinted: boolean };
+type Kit = Record<KerbKind, Part[]> & { displays: [Part, Part]; glow: Part };
+type Slotted = { mesh: InstancedMesh; tinted: boolean };
+/** The instanced parts of one distance group. */
+type Group = Record<KerbKind, Slotted[]> & { displays: [Slotted, Slotted] };
+const KINDS: readonly KerbKind[] = ["vending", "bin", "bike", "kei", "sedan"];
+/** Room for instances to begin with (roomFor grows it). */
+const CAPACITY = 128;
+const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
+
+/** Every mesh under `root` in root's frame, sorted into the tinted ones and the rest with their colours on the vertices. */
+export function mergedParts(
+  root: Object3D,
+  isTint: (material: string) => boolean,
+  lift = 0,
+): { tinted: BufferGeometry | null; rest: BufferGeometry | null } {
+  root.updateWorldMatrix(true, true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const tinted: BufferGeometry[] = [];
+  const rest: BufferGeometry[] = [];
+  const m = new Matrix4();
+  root.traverse((o) => {
+    if (!(o instanceof Mesh)) return;
+    const material = o.material as MeshStandardMaterial;
+    const from = o.geometry as BufferGeometry;
+    const geometry = new BufferGeometry();
+    // Plain floats: Draco leaves some parts quantized, and mergeGeometries wants one kind.
+    for (const name of ["position", "normal"] as const) {
+      const a = from.getAttribute(name);
+      const out = new Float32Array(a.count * 3);
+      for (let i = 0; i < a.count; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
+      geometry.setAttribute(name, new BufferAttribute(out, 3));
+    }
+    const count = from.getAttribute("position").count;
+    geometry.setIndex(from.index ? Array.from(from.index.array) : Array.from({ length: count }, (_, i) => i));
+    geometry.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld)).translate(0, lift, 0);
+    if (isTint(material.name)) {
+      tinted.push(geometry);
+      return;
+    }
+    const colours = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) material.color.toArray(colours, i * 3);
+    geometry.setAttribute("color", new BufferAttribute(colours, 3));
+    rest.push(geometry);
+  });
+  return {
+    tinted: tinted.length > 0 ? mergeGeometries(tinted) : null,
+    rest: rest.length > 0 ? mergeGeometries(rest) : null,
+  };
+}
+
+/** A soft round spot, white in the middle: the light a machine's window throws on the ground. */
+function spotTexture(): DataTexture {
+  const n = 64;
+  const data = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const r = Math.hypot((i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5) * 2;
+      const v = Math.round(255 * Math.max(0, 1 - r) ** 2);
+      data.set([v, v, v, 255], (j * n + i) * 4);
+    }
+  const t = new DataTexture(data, n, n);
+  t.colorSpace = SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+async function loadModels(): Promise<{ kerbside: Object3D; lowCar: Object3D | null }> {
+  const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
+  const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/kerbside.glb`);
+  return { kerbside: gltf.scene, lowCar: lowCarTemplate() };
+}
+
+export class Kerbside {
+  /** Debug switch (window.__game.kerbside.enabled): off hides everything, colliders stay. */
+  enabled = true;
+  private kit: Kit | null = null;
+  private hasFailed = false;
+  private readonly loading: Promise<void>;
+  private graph: RoadGraph | null = null;
+  private plan: KerbsidePlan | null = null;
+  private places = new Map<string, Place>();
+  /** The places to judge, and those something stands at: most of the thousands are neither. */
+  private readonly due = new Set<Place>();
+  private readonly standing = new Set<Place>();
+  /** The places left empty for a lower seed's things (judge): asked again when some near them go. */
+  private readonly crowded = new Set<Place>();
+  /** KerbWorld.pavementWalk by street and side, until the pavements or the network change. */
+  private readonly walks = new Map<string, number | null>();
+  private busStopsSeen: ReadonlyArray<{ x: number; z: number }> | null = null;
+  private queue: Place[] = [];
+  private lastQueue = -Infinity;
+  private pavingSeen = -1;
+  /** Between a move of the origin and the new network: the plan is in the old frame. */
+  private isPaused = false;
+  private tally = { judged: 0, cpuMs: 0, maxSliceMs: 0, isLogged: true };
+  private near: Group | null = null;
+  private far: Group | null = null;
+  private glow: InstancedMesh | null = null;
+  private readonly body: RAPIER.RigidBody;
+  private isPrewarming = false;
+  private isDirty = true;
+  private lastFill = -Infinity;
+  private readonly filledAt = new Vector3(Infinity, 0, Infinity);
+  private quality: KerbsideQuality = GRAPHICS.settings.kerbside;
+  private cars: Array<{ position: Vector3; yaw: number; key: object }> = [];
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly world: RAPIER.World,
+    private readonly deps: KerbsideDeps,
+  ) {
+    // At the origin for good: each collider is moved on its own (as the utility poles').
+    this.body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.loading = this.load().catch((error: unknown) => {
+      this.hasFailed = true;
+      this.clear();
+      warn("kerbside_model_failed", { error: String(error) });
+    });
+  }
+
+  private async load(): Promise<void> {
+    const models = await (this.deps.models ?? loadModels)();
+    const find = (name: string): Object3D => {
+      const o = models.kerbside.getObjectByName(name);
+      if (!o) throw new Error(`kerbside.glb has no ${name}`);
+      return o;
+    };
+    const paint = new MeshStandardMaterial({ roughness: 0.4 });
+    const carPaint = new MeshStandardMaterial({ roughness: 0.3, metalness: 0.1 });
+    const rest = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    const carRest = new MeshStandardMaterial({ vertexColors: true, roughness: 0.25 });
+    const parts = (o: Object3D, tint: string, body: Material, other: Material, lift = 0): Part[] => {
+      const { tinted, rest: plain } = mergedParts(o, (name) => name === tint, lift);
+      return [
+        ...(tinted ? [{ geometry: tinted, material: body, tinted: true }] : []),
+        ...(plain ? [{ geometry: plain, material: other, tinted: false }] : []),
+      ];
+    };
+    const display = (name: string): Part => {
+      const mesh = find(name) as Mesh;
+      return {
+        geometry: mesh.geometry as BufferGeometry,
+        material: mesh.material as Material,
+        tinted: false,
+      };
+    };
+    const low = models.lowCar;
+    if (!low) throw new Error("car.glb's BodyLow is not loaded");
+    const glow = new PlaneGeometry(2.6, 2.2).rotateX(-Math.PI / 2);
+    this.kit = {
+      vending: parts(find("Vending"), "TintVending", paint, rest),
+      bin: parts(find("RecycleBin"), "", paint, rest),
+      bike: parts(find("ParkedBike"), "TintBike", paint, rest),
+      kei: parts(find("KeiWagon"), "TintCar", carPaint, carRest),
+      // CarLow's origin is its body's, 0.86 m over the road (traffic-ai.ts).
+      sedan: parts(low, "Paint", carPaint, carRest, 0.86),
+      displays: [display("VendingDisplayA"), display("VendingDisplayB")],
+      glow: {
+        geometry: glow,
+        material: new MeshBasicMaterial({
+          map: spotTexture(),
+          color: 0xdfeaf2,
+          transparent: true,
+          blending: AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+          opacity: 0,
+        }),
+        tinted: false,
+      },
+    };
+    // Both windows share one material of the glb: its light follows the night.
+    const [a, b] = this.kit.displays;
+    b.material = a.material;
+    this.makeMeshes();
+  }
+
+  ready(): Promise<void> {
+    return this.loading;
+  }
+
+  private makeMeshes(): void {
+    const kit = this.kit;
+    if (!kit) return;
+    const take = (part: Part, shadow: boolean): Slotted => {
+      const mesh = instanced(part.geometry, part.material, CAPACITY, part.tinted);
+      mesh.castShadow = shadow;
+      this.scene.add(mesh);
+      return { mesh, tinted: part.tinted };
+    };
+    const group = (shadow: boolean): Group => {
+      const of = (kind: KerbKind) => kit[kind].map((part) => take(part, shadow));
+      return {
+        vending: of("vending"),
+        bin: of("bin"),
+        bike: of("bike"),
+        kei: of("kei"),
+        sedan: of("sedan"),
+        displays: [take(kit.displays[0], false), take(kit.displays[1], false)],
+      };
+    };
+    this.near = group(true);
+    this.far = group(false);
+    this.glow = take(kit.glow, false).mesh;
+    this.glow.receiveShadow = false;
+    this.glow.renderOrder = 1;
+    this.isDirty = true;
+  }
+
+  /**
+   * Before precompile (main.ts): one instance of every part underground, so the pipelines are built on
+   * the loading screen. The first frame of play (update) takes them away.
+   */
+  async prewarm(): Promise<void> {
+    await this.ready();
+    this.setPrewarm(true);
+  }
+
+  private setPrewarm(on: boolean): void {
+    this.isPrewarming = on;
+    this.isDirty = true;
+    this.lastFill = -Infinity;
+    if (on) this.fill(this.filledAt);
+  }
+
+  rebuildAsync(graph: RoadGraph | null, input: KerbsideInput, work: FrameWork): Promise<void> {
+    return work.run(this.rebuildSteps(graph, input));
+  }
+
+  /** The new plan is made while the things of the last one stand; a place in both keeps its things until judged again. */
+  private *rebuildSteps(graph: RoadGraph | null, input: KerbsideInput): Generator<void> {
+    if (!graph) {
+      this.clear();
+      this.places.clear();
+      this.plan = null;
+      this.graph = null;
+      this.isDirty = true;
+      return;
+    }
+    const t0 = performance.now();
+    const plan = yield* planKerbsideSteps(graph, input);
+    const old = this.places;
+    const places = new Map<string, Place>();
+    const add = (key: string, frontage: FrontageSlot | null, kerb: KerbSlot | null, x: number, z: number) => {
+      const things = old.get(key)?.things ?? [];
+      const place: Place = { key, frontage, kerb, x, z, waitUntil: 0, none: null, things };
+      places.set(key, place);
+    };
+    for (const slot of plan.frontage) add(slot.key, slot, null, slot.x, slot.z);
+    for (const slot of plan.kerb) {
+      const { pos } = graph.sample(slot.seg, slot.s);
+      add(slot.key, null, slot, pos.x, pos.z);
+    }
+    for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
+    this.places = places;
+    this.walks.clear();
+    this.due.clear();
+    this.standing.clear();
+    this.crowded.clear();
+    for (const place of places.values()) {
+      this.due.add(place);
+      if (place.things.length > 0) this.standing.add(place);
+    }
+    this.plan = plan;
+    this.graph = graph;
+    this.queue = [];
+    this.lastQueue = -Infinity;
+    this.isPaused = false;
+    this.isDirty = true;
+    this.tally = { judged: 0, cpuMs: 0, maxSliceMs: 0, isLogged: false };
+    log("kerbside_planned", {
+      frontage: plan.frontage.length,
+      kerb: plan.kerb.length,
+      busStops: this.deps.busStops().length,
+      skipped: plan.skipped,
+      durationMs: Math.round(performance.now() - t0),
+    });
+  }
+
+  private empty(place: Place): void {
+    for (const thing of place.things) if (thing.collider) this.world.removeCollider(thing.collider, false);
+    const isEmptied = place.things.length > 0;
+    place.things = [];
+    this.standing.delete(place);
+    if (!isEmptied) return;
+    this.isDirty = true;
+    // Without this what stands would depend on the order the places were judged in: of three in a row,
+    // each meeting the next, the middle one gone lets the last stand again.
+    for (const other of this.crowded) {
+      const isNear = Math.hypot(other.x - place.x, other.z - place.z) < ROWS_MEET_WITHIN;
+      if (isNear) this.due.add(other);
+    }
+  }
+
+  private clear(): void {
+    this.crowded.clear();
+    for (const place of this.standing) this.empty(place);
+    this.due.clear();
+    this.queue = [];
+  }
+
+  /** Walls within `radius` of `centre` came (Buildings.onWalls): the places by them are judged again. */
+  wallsCame(centre: Vector3, radius: number): void {
+    const reach = radius + FRONTAGE_REACH.value;
+    for (const place of this.places.values())
+      if (Math.hypot(place.x - centre.x, place.z - centre.z) < reach) this.due.add(place);
+  }
+
+  update(camera: Camera, now: number): void {
+    if (this.isPrewarming) this.setPrewarm(false);
+    const quality = GRAPHICS.settings.kerbside;
+    if (quality !== this.quality) {
+      const wasOff = this.quality === "off";
+      this.quality = quality;
+      this.isDirty = true;
+      this.lastFill = -Infinity;
+      // Nothing solid may stand unseen: off takes everything down, and on again judges it all anew.
+      if (quality === "off") this.clear();
+      else if (wasOff) for (const place of this.places.values()) this.due.add(place);
+    }
+    if (this.hasFailed) return;
+    const eye = camera.position;
+    if (quality !== "off") this.judgeSome(eye, now);
+    const hasMoved = Math.hypot(eye.x - this.filledAt.x, eye.z - this.filledAt.z) > 6;
+    const isFillDue = now - this.lastFill > 400 && (hasMoved || this.isDirty);
+    if (isFillDue) {
+      this.lastFill = now;
+      this.fill(eye);
+    }
+    this.light();
+  }
+
+  /** The windows' and the spots' light by the hour of the sky. */
+  private light(): void {
+    const kit = this.kit;
+    if (!kit) return;
+    const night = this.deps.night();
+    const window = kit.displays[0].material as MeshStandardMaterial;
+    window.emissiveIntensity = 0.3 + 1.2 * night;
+    const glow = kit.glow.material as MeshBasicMaterial;
+    glow.opacity = 0.6 * night;
+    if (this.glow)
+      this.glow.visible = this.isShown && this.glow.count > 0 && (night > 0.02 || this.isPrewarming);
+  }
+
+  private get isShown(): boolean {
+    return this.enabled && (this.quality !== "off" || this.isPrewarming);
+  }
+
+  private judgeSome(eye: Vector3, now: number): void {
+    // Not before the models: nothing solid may stand unseen.
+    const isWaiting = !this.plan || !this.kit || this.isPaused;
+    if (isWaiting) return;
+    const paving = this.deps.pavingCount();
+    if (paving !== this.pavingSeen) {
+      this.pavingSeen = paving;
+      this.walks.clear();
+      for (const place of this.places.values()) this.due.add(place);
+      this.lastQueue = -Infinity;
+    }
+    const busStops = this.deps.busStops();
+    if (busStops !== this.busStopsSeen) {
+      this.busStopsSeen = busStops;
+      for (const place of this.places.values()) if (place.kerb) this.due.add(place);
+    }
+    const isQueueDue = this.queue.length === 0 && now - this.lastQueue > 500;
+    if (isQueueDue) {
+      this.lastQueue = now;
+      const near: Array<{ place: Place; d: number }> = [];
+      for (const place of this.due) {
+        if (now < place.waitUntil) continue;
+        const d = Math.hypot(place.x - eye.x, place.z - eye.z);
+        if (d < JUDGE_RADIUS) near.push({ place, d });
+      }
+      // The farthest first: taken from the end.
+      this.queue = near.toSorted((a, b) => b.d - a.d).map(({ place }) => place);
+    }
+    if (this.queue.length === 0) return;
+    const t0 = performance.now();
+    while (this.queue.length > 0 && performance.now() - t0 < JUDGE_MS) this.judge(this.queue.pop()!, now);
+    const took = performance.now() - t0;
+    this.tally.cpuMs += took;
+    this.tally.maxSliceMs = Math.max(this.tally.maxSliceMs, took);
+    if (this.queue.length === 0 && !this.tally.isLogged) this.report();
+  }
+
+  private report(): void {
+    this.tally.isLogged = true;
+    const things: Record<string, number> = {};
+    const empty: Record<string, number> = {};
+    let roadCars = 0;
+    for (const place of this.places.values()) {
+      for (const t of place.things) things[t.kind] = (things[t.kind] ?? 0) + 1;
+      if (place.kerb) roadCars += place.things.length;
+      if (place.none) empty[place.none] = (empty[place.none] ?? 0) + 1;
+    }
+    const { judged, cpuMs, maxSliceMs } = this.tally;
+    log("kerbside_settled", { judged, things, roadCars, empty, cpuMs, maxSliceMs });
+  }
+
+  private judge(place: Place, now: number): void {
+    const graph = this.graph;
+    const plan = this.plan;
+    if (!graph || !plan) return;
+    this.tally.judged++;
+    this.crowded.delete(place);
+    const { deps } = this;
+    const y = deps.groundAt(place.x, place.z);
+    let isReading = false;
+    const wait = () => {
+      place.waitUntil = isReading ? 0 : now + RETRY_MS;
+    };
+    if (y === null) return wait();
+    const world: KerbWorld = {
+      wall: (x, z, dx, dz, reach) => {
+        if (isReading) return null;
+        const wall = deps.wall(x, deps.groundAt(x, z) ?? y, z, dx, dz, reach);
+        isReading = wall === "reading";
+        return wall === "reading" ? null : wall;
+      },
+      isPaving: deps.isPaving,
+      isRoad: deps.isRoad,
+      isOpen: (x, z) => {
+        const g = deps.groundAt(x, z);
+        return g !== null && !deps.isCut(x, z) && deps.isOpen(x, z, g);
+      },
+      pavementWalk: (seg, side) => {
+        const key = `${seg.id}:${side}`;
+        let line = this.walks.get(key);
+        if (line === undefined) {
+          line = pavementWalk(graph, deps.isPaving, seg, side);
+          this.walks.set(key, line);
+        }
+        return line;
+      },
+      isByBusStop: (x, z, reach) => deps.busStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
+    };
+    const fit: Fit = place.frontage
+      ? fitFrontage(place.frontage, world, graph, plan.furniture)
+      : fitKerb(place.kerb!, world, graph, plan.furniture);
+    if (isReading) return wait();
+    if ("none" in fit) {
+      place.none = fit.none;
+      this.due.delete(place);
+      // No wall: there is none, or it has not come yet (wallsCame asks again), or its tile lost its
+      // collider as the player drove off. What stood there stays.
+      if (fit.none !== "noWall") this.empty(place);
+      return;
+    }
+    const parked = deps.parked();
+    const isByParked = fit.items.some(
+      (item) =>
+        isCar(item.kind) && parked.some((p) => Math.hypot(p.x - item.x, p.z - item.z) < PARKED_APART.value),
+    );
+    if (isByParked) {
+      place.none = "parked";
+      this.due.delete(place);
+      this.empty(place);
+      return;
+    }
+    // Two streets' places behind one corner reach into the same plot: the lower seed keeps it.
+    const met: Place[] = [];
+    for (const other of this.standing) {
+      const dx = other.x - place.x;
+      const dz = other.z - place.z;
+      const isFar = dx * dx + dz * dz > ROWS_MEET_WITHIN ** 2;
+      if (isFar || other === place) continue;
+      const isMet = other.things.some((t) => fit.items.some((item) => overlap(t, item)));
+      if (isMet) met.push(other);
+    }
+    const isOutranked = met.some((other) => seedOfPlace(other) < seedOfPlace(place));
+    if (isOutranked) {
+      place.none = "crowded";
+      this.due.delete(place);
+      this.empty(place);
+      this.crowded.add(place);
+      return;
+    }
+    const isSame =
+      place.things.length === fit.items.length &&
+      fit.items.every((item, i) => {
+        const t = place.things[i];
+        return t.kind === item.kind && Math.hypot(t.x - item.x, t.z - item.z) < 0.05;
+      });
+    const isOnSameGround = place.things.every((t) => Math.abs((deps.groundAt(t.x, t.z) ?? t.y) - t.y) < 0.12);
+    place.none = null;
+    if (isSame && isOnSameGround) {
+      // Kept as it stands: its collider, and the key the riders and the self-driving cars know a car by.
+      this.due.delete(place);
+      return;
+    }
+    const vehicles = deps.vehicles();
+    const isTaken = fit.items.some((item) =>
+      vehicles.some((v) => Math.hypot(v.x - item.x, v.z - item.z) < OCCUPIED_WITHIN),
+    );
+    if (isTaken && !isSame) return wait();
+    const things = fit.items.map((item) => this.stand(item));
+    if (things.some((t) => t === null)) return wait();
+    for (const other of met) {
+      this.empty(other);
+      other.none = "crowded";
+      this.crowded.add(other);
+    }
+    this.empty(place);
+    place.things = things as Thing[];
+    for (const thing of place.things) thing.collider = this.solid(thing);
+    this.standing.add(place);
+    this.due.delete(place);
+    this.isDirty = true;
+  }
+
+  /** An item on the ground under it, leaning with it where it has wheels. */
+  private stand(item: KerbItem): Thing | null {
+    const { groundAt } = this.deps;
+    const { width, length } = sizeOf(item.kind);
+    const sin = Math.sin(item.yaw);
+    const cos = Math.cos(item.yaw);
+    const at = (u: number, v: number) => groundAt(item.x + cos * u + sin * v, item.z - sin * u + cos * v);
+    const reachU = width * 0.4;
+    const reachV = length * 0.33;
+    const front = at(0, reachV);
+    const back = at(0, -reachV);
+    const left = at(reachU, 0);
+    const right = at(-reachU, 0);
+    const isUnknown = front === null || back === null || left === null || right === null;
+    if (isUnknown) return null;
+    const isLevel = item.kind === "vending" || item.kind === "bin";
+    const z = new Vector3(sin, 0, cos);
+    const x = new Vector3(cos, 0, -sin);
+    // A machine stands level, its foot on the lowest of the ground under it.
+    const y = isLevel ? Math.min(front, back, left, right) : (front + back + left + right) / 4;
+    if (!isLevel) {
+      z.y = (front - back) / (2 * reachV);
+      x.y = (left - right) / (2 * reachU);
+      z.normalize();
+    }
+    const up = new Vector3().crossVectors(z, x).normalize();
+    x.crossVectors(up, z);
+    const matrix = new Matrix4().makeBasis(x, up, z).setPosition(item.x, y, item.z);
+    return { ...item, y, matrix, collider: null };
+  }
+
+  private solid(thing: Thing): RAPIER.Collider {
+    const { width, length } = sizeOf(thing.kind);
+    const spec = KERBSIDE_SPEC[thing.kind === "bike" ? "bicycle" : thing.kind];
+    const half = spec.height / 2;
+    const q = new Quaternion().setFromRotationMatrix(thing.matrix);
+    return this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(width / 2, half, length / 2)
+        .setTranslation(thing.x, thing.y + half, thing.z)
+        .setRotation(q)
+        .setCollisionGroups(PROP_GROUPS),
+      this.body,
+    );
+  }
+
+  /** Sort what stands near the camera into the near and the far parts. */
+  private fill(eye: Vector3): void {
+    const { near, far, glow } = this;
+    if (!near || !far || !glow) return;
+    this.isDirty = false;
+    this.filledAt.copy(eye);
+    const lod = this.quality === "off" ? null : KERBSIDE_LOD[this.quality];
+    const hasShadows = this.quality === "full";
+    const picked: Record<"near" | "far", Map<KerbKind, Thing[]>> = { near: new Map(), far: new Map() };
+    const lit: Thing[] = [];
+    this.cars = [];
+    if (lod)
+      for (const place of this.standing)
+        for (const thing of place.things) {
+          const d = Math.hypot(thing.x - eye.x, thing.z - eye.z);
+          const isCarOnRoad = place.kerb !== null && d < JUDGE_RADIUS;
+          if (isCarOnRoad)
+            this.cars.push({
+              position: new Vector3(thing.x, thing.y + 0.86, thing.z),
+              yaw: thing.yaw,
+              key: thing,
+            });
+          if (d > lod[thing.kind]) continue;
+          const group = picked[hasShadows && d < SHADOW_WITHIN ? "near" : "far"];
+          const list = group.get(thing.kind);
+          if (list) list.push(thing);
+          else group.set(thing.kind, [thing]);
+          if (thing.kind === "vending" && d < 120) lit.push(thing);
+        }
+    const tint = new Color();
+    const write = (slot: Slotted, things: readonly Thing[]) => {
+      const mesh = this.roomFor(slot, things.length);
+      things.forEach((thing, i) => {
+        mesh.setMatrixAt(i, thing.matrix);
+        if (!slot.tinted) return;
+        const palette = TINTS[thing.kind];
+        mesh.setColorAt(i, tint.setHex(palette[Math.floor(thing.look * palette.length)]));
+      });
+      this.finish(mesh, things.length);
+    };
+    for (const [group, lists] of [
+      [near, picked.near],
+      [far, picked.far],
+    ] as const) {
+      for (const kind of KINDS) for (const slot of group[kind]) write(slot, lists.get(kind) ?? []);
+      const machines = lists.get("vending") ?? [];
+      group.displays.forEach((slot, k) =>
+        write(
+          slot,
+          machines.filter((m) => windowOf(m) === k),
+        ),
+      );
+    }
+    const spot = { mesh: glow, tinted: false };
+    const mesh = this.roomFor(spot, lit.length);
+    this.glow = mesh;
+    const lift = new Matrix4();
+    lit.forEach((thing, i) => {
+      // Before the machine, a hair over the ground it stands on.
+      lift.makeTranslation(0, 0.03, KERBSIDE_SPEC.vending.depth / 2 + 0.9);
+      mesh.setMatrixAt(i, lift.premultiply(thing.matrix));
+    });
+    this.finish(mesh, lit.length);
+  }
+
+  /** The slot's mesh with room for `count`: a larger one takes its place when it has not. */
+  private roomFor(slot: Slotted, count: number): InstancedMesh {
+    const has = slot.mesh.instanceMatrix.count;
+    if (count <= has) return slot.mesh;
+    const old = slot.mesh;
+    const mesh = instanced(
+      old.geometry,
+      old.material as Material,
+      2 ** Math.ceil(Math.log2(count)),
+      slot.tinted,
+    );
+    mesh.castShadow = old.castShadow;
+    mesh.receiveShadow = old.receiveShadow;
+    mesh.renderOrder = old.renderOrder;
+    retireObject(old);
+    this.scene.add(mesh);
+    slot.mesh = mesh;
+    return mesh;
+  }
+
+  private finish(mesh: InstancedMesh, count: number): void {
+    const isStandIn = count === 0 && this.isPrewarming;
+    if (isStandIn) mesh.setMatrixAt(0, UNDERGROUND);
+    mesh.count = isStandIn ? 1 : count;
+    mesh.visible = this.isShown && mesh.count > 0;
+    mesh.instanceMatrix.clearUpdateRanges();
+    mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
+    mesh.instanceMatrix.needsUpdate = true;
+    const colours = mesh.instanceColor;
+    if (!colours) return;
+    colours.clearUpdateRanges();
+    colours.addUpdateRange(0, mesh.count * 3);
+    colours.needsUpdate = true;
+  }
+
+  /** The cars standing on the carriageway near the camera, for those who drive round them (TrafficAI.parkedPoses). */
+  roadCars(): ReadonlyArray<{ position: Vector3; yaw: number; key: object }> {
+    return this.cars;
+  }
+
+  /** Everything standing now, read-only, for the checks. */
+  things(): Array<KerbItem & { y: number; onRoad: boolean }> {
+    return [...this.standing].flatMap((place) =>
+      place.things.map(({ kind, x, y, z, yaw, look }) => ({
+        kind,
+        x,
+        y,
+        z,
+        yaw,
+        look,
+        onRoad: place.kerb !== null,
+      })),
+    );
+  }
+
+  /** What is drawn now, for the performance notes. */
+  stats(): { drawCalls: number; triangles: number; instances: Record<string, number> } {
+    let drawCalls = 0;
+    let triangles = 0;
+    const instances: Record<string, number> = {};
+    const count = (mesh: InstancedMesh) => {
+      if (!mesh.visible || mesh.count === 0) return;
+      const { index } = mesh.geometry;
+      drawCalls++;
+      triangles += ((index ? index.count : mesh.geometry.getAttribute("position").count) / 3) * mesh.count;
+    };
+    for (const group of [this.near, this.far]) {
+      if (!group) continue;
+      for (const kind of KINDS) {
+        group[kind].forEach(({ mesh }) => count(mesh));
+        const shown = group[kind][0].mesh;
+        instances[kind] = (instances[kind] ?? 0) + (shown.visible ? shown.count : 0);
+      }
+      group.displays.forEach(({ mesh }) => count(mesh));
+    }
+    if (this.glow) count(this.glow);
+    return { drawCalls, triangles, instances };
+  }
+
+  reanchor(matrix: Matrix4, rotation: Quaternion): void {
+    this.isPaused = true;
+    const turn = new Vector3(0, 0, 1).applyQuaternion(rotation);
+    const yaw = Math.atan2(turn.x, turn.z);
+    const point = new Vector3();
+    for (const place of this.places.values()) {
+      point.set(place.x, 0, place.z).applyMatrix4(matrix);
+      place.x = point.x;
+      place.z = point.z;
+      for (const thing of place.things) {
+        thing.matrix.premultiply(matrix);
+        point.setFromMatrixPosition(thing.matrix);
+        thing.x = point.x;
+        thing.y = point.y;
+        thing.z = point.z;
+        thing.yaw += yaw;
+        if (thing.collider) reanchorCollider(thing.collider, matrix, rotation);
+      }
+    }
+    for (const car of this.cars) {
+      car.position.applyMatrix4(matrix);
+      car.yaw += yaw;
+    }
+    this.isDirty = true;
+    this.lastFill = -Infinity;
+  }
+}
+
+/**
+ * The building standing (dx, dz) from (x, z) over the ground at `y`, and what its first storey is, from the
+ * façade the district rules gave it (`walls`: Buildings). The ray goes out 1.2 m up, about
+ * where a machine's or a car's back meets the wall; a second one, FLATS_FROM up, tells flats from houses.
+ */
+export function frontOf(
+  world: RAPIER.World,
+  walls: {
+    isCollider(handle: number): boolean;
+    facadeAt(handle: number, x: number, z: number): number | null | "reading";
+  },
+  x: number,
+  y: number,
+  z: number,
+  dx: number,
+  dz: number,
+  reach: number,
+): Wall | null | "reading" {
+  const ray = (up: number, far: number) =>
+    world.castRay(
+      new RAPIER.Ray({ x, y: y + up, z }, { x: dx, y: 0, z: dz }),
+      far,
+      true,
+      RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC | RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC,
+      undefined,
+      undefined,
+      undefined,
+      // By what it is, not by groups: the terrain and everything else of the default groups is a member
+      // of BUILDINGS too.
+      (collider) => collider.collisionGroups() === BUILDING_GROUPS || walls.isCollider(collider.handle),
+    );
+  const hit = ray(1.2, reach);
+  if (!hit) return null;
+  const d = hit.timeOfImpact;
+  const packed = walls.facadeAt(hit.collider.handle, x + dx * d, z + dz * d);
+  if (packed === "reading") return "reading";
+  if (packed === null) return { d, front: null };
+  const { use, shopFront } = unpackFacade(packed);
+  if (shopFront) return { d, front: "shop" };
+  const name = USES[use];
+  if (name === "works") return { d, front: "works" };
+  if (name !== "home") return { d, front: "office" };
+  return { d, front: ray(FLATS_FROM.value, d + 1) ? "flats" : "house" };
+}
+
+const seedOfPlace = (place: Place) => (place.frontage ?? place.kerb!).seed;
+const isCar = (kind: KerbKind) => kind === "kei" || kind === "sedan";
+/** Which of the two lit windows a machine has. */
+const windowOf = (thing: Thing) => Math.floor(thing.look * 1000) % 2;
+
+function instanced(
+  geometry: BufferGeometry,
+  material: Material,
+  capacity: number,
+  tinted: boolean,
+): InstancedMesh {
+  const mesh = new InstancedMesh(geometry, material, capacity);
+  mesh.count = 0;
+  mesh.frustumCulled = false; // instances stand all round the camera
+  mesh.receiveShadow = true;
+  // Made with the mesh: the pipeline is keyed by whether instances carry a colour.
+  if (tinted) mesh.setColorAt(0, new Color(0xffffff));
+  return mesh;
+}
