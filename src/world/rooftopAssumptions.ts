@@ -47,6 +47,35 @@ export type RooftopShare = {
   billboard: number;
 };
 
+/** 用途 not told (空・不明・その他・防衛施設): lower than this (m) it is taken as a 店舗併用住宅, else as an office. */
+export const UNKNOWN_LOW: Assumption<number> = {
+  value: 20,
+  verified: false,
+  reason:
+    "未確認。用途の分からない建物を高さだけで分ける目安（5〜6 階で、小さい雑居ビル・住宅とオフィスを分けた）",
+};
+
+/** A roof from this size (m²) has two lift machine rooms. */
+export const TWO_ROOMS_FROM: Assumption<number> = {
+  value: 1200,
+  verified: false,
+  reason: "未確認。大きな建物には階段とエレベーターの塊が複数あるという見た目の目安",
+};
+
+/** 塔屋: how far the model is shrunk and stretched on the plan, and in height; below `least` there is none. */
+export const ROOM_SCALE: Assumption<{ least: number; most: number; low: number; high: number }> = {
+  value: { least: 0.82, most: 1.3, low: 0.95, high: 1.15 },
+  verified: false,
+  reason: "未確認。扉やルーバーの大きさがおかしく見えない範囲で、建物ごとの違いを出すための幅",
+};
+
+/** Share of the 高置水槽 that stand on the 塔屋 instead of beside it. */
+export const TANK_ON_ROOM: Assumption<number> = {
+  value: 0.5,
+  verified: false,
+  reason: "未確認。水圧のために塔屋の上へ載せた例が多いが、割合の統計は見つけていない",
+};
+
 /** Least storeys for a 塔屋 and a 高置水槽; least floor area (m²) for a キュービクル. */
 export const ROOFTOP_NEEDS: Assumption<{ room: number; tank: number; cubicle: number }> = {
   value: { room: 3, tank: 4, cubicle: 800 },
@@ -77,6 +106,20 @@ export const AC_MOST: Assumption<{ large: number; small: number; largeFrom: numb
   verified: false,
   reason:
     "未確認。描く数の上限（大きな屋根が室外機だけで埋まらないように）と、ビル用マルチに切り替わる規模の目安",
+};
+
+/** The share of its 室外機 a building keeps when a 冷却塔 cools the rest. */
+export const AC_BESIDE_COOLING: Assumption<number> = {
+  value: 0.35,
+  verified: false,
+  reason: "未確認。中央熱源の建物でも、電算室や店舗の分の室外機は残るという目安",
+};
+
+/** Between the machines of one row, and between two rows (m). */
+export const ROW_ROOM: Assumption<{ gap: number; aisle: number }> = {
+  value: { gap: 0.12, aisle: 1.1 },
+  verified: false,
+  reason: "未確認。列の中は据付の隙間だけ、列の間は点検で人が通り、風が抜ける幅の目安",
 };
 
 /** A 冷却塔 stands only over this height (m) and floor area (m²); most on a roof. */

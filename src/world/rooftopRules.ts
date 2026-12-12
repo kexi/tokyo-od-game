@@ -1,6 +1,7 @@
 import { PENTHOUSE_SHARE, ROOF_SIGN_RATIO, ROOF_SIGN_TOP } from "../law/rooftopStandards";
 import { STOREY_BELIEVED_M, TEXTURE_STOREY_M, USAGES, ZONES, type BuildingFacts } from "./districtRules";
 import {
+  AC_BESIDE_COOLING,
   AC_FLOOR_M2,
   AC_MOST,
   BILLBOARD_ON,
@@ -10,6 +11,8 @@ import {
   ROOFTOP_MIN,
   ROOFTOP_NEEDS,
   ROOFTOP_SHARE,
+  TWO_ROOMS_FROM,
+  UNKNOWN_LOW,
 } from "./rooftopAssumptions";
 import { ROOFTOP_PARTS } from "./rooftopSpec";
 
@@ -66,14 +69,14 @@ const KINDS: Partial<Record<(typeof USAGES)[number], RooftopKind | "house">> = {
   供給処理施設: "works",
 };
 
-/** 用途 not told (空・不明・その他・防衛施設): by height, as the façade's height rule (a 丸の内 tile has 53 % of them). */
-const UNKNOWN_LOW_M = 20;
-
-/** The kind of roof a usage has. A 住宅 (戸建て) is "house": nothing stands on it. */
+/**
+ * The kind of roof a usage has. A 住宅 (戸建て) is "house": nothing stands on it. A usage not told goes by
+ * the height, as the façade's height rule (a 丸の内 tile has 53 % of them).
+ */
 export function rooftopKind(usage: number, tallM: number): RooftopKind | "house" {
   const known = KINDS[USAGES[usage] ?? ""];
   if (known) return known;
-  const isLow = tallM < UNKNOWN_LOW_M;
+  const isLow = tallM < UNKNOWN_LOW.value;
   return isLow ? "shopHouse" : "office";
 }
 
@@ -132,7 +135,7 @@ export function rooftopRule(
   const isLargeAc = isAcOnRoof && floorM2 >= AC_MOST.value.largeFrom && kind !== "shopHouse";
   const banks = (per: number, most: number) => Math.min(most, Math.max(1, Math.round(floorM2 / per)));
   // A central plant (冷却塔) leaves the 室外機 only some of the floors.
-  const left = cooling > 0 ? 0.35 : 1;
+  const left = cooling > 0 ? AC_BESIDE_COOLING.value : 1;
   const acLarge = isLargeAc ? Math.ceil(banks(AC_FLOOR_M2.value.large, AC_MOST.value.large) * left) : 0;
   const acSmall = isAcOnRoof && !isLargeAc ? banks(AC_FLOOR_M2.value.small, AC_MOST.value.small) : 0;
 
@@ -144,7 +147,7 @@ export function rooftopRule(
 
   return {
     room: hasRoom ? (isMachine ? "machine" : "stair") : "none",
-    rooms: hasRoom ? (isMachine && roofM2 > 1200 ? 2 : 1) : 0,
+    rooms: hasRoom ? (isMachine && roofM2 >= TWO_ROOMS_FROM.value ? 2 : 1) : 0,
     tank: storeys >= ROOFTOP_NEEDS.value.tank && random(4) < share.tank,
     cubicle: floorM2 >= ROOFTOP_NEEDS.value.cubicle && random(5) < share.cubicle,
     cooling,

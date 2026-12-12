@@ -9,7 +9,7 @@ import type { Statute } from "./roadStandards";
  */
 
 const ORDER = "建築基準法施行令";
-const SIGNS = "東京都屋外広告物条例施行規則 別表第三 二 (二)";
+const SIGNS = "東京都屋外広告物条例施行規則 別表第三 一 (二)";
 
 /**
  * 塔屋 (階段室・昇降機塔 …) whose 水平投影面積 sums to no more than this share of the 建築面積 counts

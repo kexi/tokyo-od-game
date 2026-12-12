@@ -1,6 +1,13 @@
 import { PENTHOUSE_SHARE } from "../law/rooftopStandards";
 import type { BuildingFacts } from "./districtRules";
-import { BILLBOARD_ON, ROOFTOP_GAP, ROOFTOP_INSET } from "./rooftopAssumptions";
+import {
+  BILLBOARD_ON,
+  ROOFTOP_GAP,
+  ROOFTOP_INSET,
+  ROOM_SCALE,
+  ROW_ROOM,
+  TANK_ON_ROOM,
+} from "./rooftopAssumptions";
 import { rooftopRule, type RooftopRule } from "./rooftopRules";
 import { ROOFTOP_PARTS, type RooftopPart } from "./rooftopSpec";
 
@@ -334,9 +341,7 @@ const TRY_STEP = 0.6;
 const triesAcross = (half: number) => Math.min(TRIES, Math.max(1, Math.floor((half * 2) / TRY_STEP)));
 /** Places of a row of machines tried, at most (a vast, ragged roof). */
 const ROW_TRIES = 900;
-/** Between the machines of one row (m), and between two rows: a walk for the service. */
-const ROW_GAP = 0.12;
-const AISLE = 1.1;
+const { gap: ROW_GAP, aisle: AISLE } = ROW_ROOM.value;
 
 const ruleOf = (shape: RoofShape, facts: BuildingFacts, seed: number) =>
   rooftopRule(facts, shape.area, (k) => roofRandom(seed, k));
@@ -524,10 +529,10 @@ class RoofPlanner {
     for (const kind of kinds) {
       const [w, , d] = ROOFTOP_PARTS[kind].size;
       const most = Math.sqrt((shape.area * PENTHOUSE_SHARE.value) / rule.rooms / (w * d));
-      const scale = Math.min(1.3, most) * (0.88 + 0.12 * random(12));
-      const isTooSmall = scale < 0.82;
+      const scale = Math.min(ROOM_SCALE.value.most, most) * (0.88 + 0.12 * random(12));
+      const isTooSmall = scale < ROOM_SCALE.value.least;
       if (isTooSmall) continue;
-      const height = Math.min(1.15, Math.max(0.95, scale));
+      const height = Math.min(ROOM_SCALE.value.high, Math.max(ROOM_SCALE.value.low, scale));
       for (let k = 0; k < rule.rooms; k++) {
         const side = k === 0 ? 1 : -1;
         const room = this.seat(kind, su * side, sv * side, gap, [scale, height, scale]);
@@ -538,9 +543,9 @@ class RoofPlanner {
     return found;
   }
 
-  /** 高置水槽: on top of the 塔屋 (half of them, for the head) or beside it. */
+  /** 高置水槽: on top of the 塔屋 (for the head) or beside it. */
   private addTank(room: RoofItem | null, su: number, sv: number): void {
-    const isOnTop = room !== null && this.random(13) < 0.5;
+    const isOnTop = room !== null && this.random(13) < TANK_ON_ROOM.value;
     if (!isOnTop) {
       const near = room ? { x: room.x, z: room.z } : undefined;
       this.seat("tank", su, -sv, ROOFTOP_GAP.value.tank, undefined, near);
