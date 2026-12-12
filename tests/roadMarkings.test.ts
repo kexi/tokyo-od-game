@@ -341,6 +341,8 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     expect(backOf(planMarkings(graph, seg, surveyed))).toBeCloseTo(12 / 2 + 1.5 + 1, 6);
     expect(backOf(planMarkings(graph, seg, stopAt(5)))).toBeCloseTo(5, 6);
     expect(backOf(planMarkings(graph, seg, stopAt(15)))).toBeCloseTo(15, 6);
+    // Past the middle too: the line ends there, not at the middle beyond the stop line.
+    expect(backOf(planMarkings(graph, seg, stopAt(seg.length * 0.7)))).toBeCloseTo(seg.length * 0.7, 6);
     // A crosswalk centred 10 m back, 4 m deep: the lines stop at its near edge, 12 m back.
     expect(backOf(planMarkings(graph, seg, crosswalkAt(10)))).toBeCloseTo(10 + MARKING.crosswalkDepth / 2, 6);
   });

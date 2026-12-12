@@ -995,14 +995,8 @@ export class TrafficControl {
         // Unsurveyed: 2 m before the junction's surveyed 横断歩道, never on it.
         const crosswalk = crosswalkBack(e.seg, e.dir, regs, reach);
         const beforeCrosswalk = crosswalk === null ? 0 : crosswalk + MARKING.crosswalkDepth / 2 + 2;
-        const back = jartic ?? Math.max(fromNode, beforeCrosswalk);
-        if (e.seg.length - back < 1) return;
-        // A guessed stop line inside another road's carriageway (the short links of a big
-        // junction) is no approach of this junction.
-        const stopS = e.dir === 1 ? e.seg.length - back : back;
-        const isInRoad =
-          jartic === null && gapsOf(graph, e.seg, []).some(([a, b]) => stopS >= a && stopS <= b);
-        if (isInRoad) return;
+        const back = jartic ?? outsideOtherRoads(graph, e.seg, e.dir, Math.max(fromNode, beforeCrosswalk));
+        if (back === null || e.seg.length - back < 1) return;
         const ap = this.approach(
           graph,
           e.seg,
@@ -1779,4 +1773,23 @@ function namePlate(name: string, en: string): Mesh {
   ]);
   mesh.castShadow = true;
   return mesh;
+}
+
+/**
+ * A guessed stop line `back` m before the node traffic on `seg` travelling `dir` heads into, moved
+ * back out of any other road's carriageway it lies in (crossingGaps: the short links of a big
+ * junction, or a main road whose guess reaches over a side road's) to 1 m before that carriageway.
+ * Null where that leaves no room on the segment: that link is no approach of the junction.
+ */
+function outsideOtherRoads(graph: RoadGraph, seg: Segment, dir: 1 | -1, back: number): number | null {
+  const gaps = gapsOf(graph, seg, []);
+  let moved = back;
+  for (;;) {
+    const s = dir === 1 ? seg.length - moved : moved;
+    const gap = gaps.find(([a, b]) => s >= a && s <= b);
+    if (!gap) return moved;
+    // Away from the node: towards s = 0 for traffic along the coordinates, else towards the end.
+    moved = dir === 1 ? seg.length - (gap[0] - 1) : gap[1] + 1;
+    if (moved > seg.length - 1) return null;
+  }
 }
