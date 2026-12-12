@@ -265,4 +265,76 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     }
     expect(planMarkings(graph, seg, surveyed).bars).toEqual([]);
   });
+
+  it("stops the lines at the 停止線 of the widest other road, not of the street's own width", () => {
+    // A 22 m street through a junction with a 4.3 m lane.
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, -200],
+            [0, 0],
+            [0, 200],
+          ],
+          22,
+        ),
+        line(
+          [
+            [-100, 0],
+            [0, 0],
+          ],
+          4.3,
+        ),
+      ],
+      frame,
+    );
+    const seg = graph.segments.find((s) => s.line.width === 22 && s.length > 150)!;
+    const nearEnd = (plan: MarkingPlan) => {
+      const atJunction = seg.to === graph.segments.find((s) => s.line.width === 4.3)!.to ? "to" : "from";
+      return atJunction === "to" ? seg.length - plan.lines[0].to : plan.lines[0].from;
+    };
+    // 4.3 / 2 + 1.5 + 6 m, where the street's own 22 m gave 22 / 2 + 1.5 + 6 = 18.5 m.
+    expect(nearEnd(planMarkings(graph, seg, surveyed))).toBeCloseTo(4.3 / 2 + 1.5 + 6, 6);
+  });
+
+  it("runs the lines on to a surveyed 停止線 nearer the junction than the synthesised one", () => {
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, -200],
+            [0, 0],
+            [0, 200],
+          ],
+          12,
+        ),
+        line(
+          [
+            [-200, 0],
+            [0, 0],
+            [200, 0],
+          ],
+          12,
+        ),
+      ],
+      frame,
+    );
+    const seg = graph.segments[0];
+    const into = seg.to === seg.from ? 1 : 1;
+    // Traffic into seg.to travels along the coordinates (dir 1); its stop line 5 m before the node.
+    const withStop = {
+      hasMarkings: true,
+      stopLines: [{ seg, dir: into, at: seg.length - 5, pos: seg.pts.at(-1)! }],
+    } as unknown as AppliedRegulations;
+    const plain = planMarkings(graph, seg, surveyed).lines[0];
+    const stopped = planMarkings(graph, seg, withStop).lines[0];
+    const nodeEndIsTo = graph.nodes.get(seg.to)!.length >= 3;
+    if (nodeEndIsTo) {
+      expect(seg.length - plain.to).toBeCloseTo(12 / 2 + 1.5 + 6, 6);
+      expect(seg.length - stopped.to).toBeCloseTo(5, 6);
+    } else {
+      // The junction is at seg.from: a stop line for traffic into `to` changes nothing there.
+      expect(stopped.from).toBeCloseTo(plain.from, 6);
+    }
+  });
 });

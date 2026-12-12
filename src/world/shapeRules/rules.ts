@@ -23,7 +23,7 @@ import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
  * one violation per place, with where it is (lat / lon) and how far over the limit it goes.
  */
 
-export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "L1" | "L2" | "L3";
+export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "L1" | "L2" | "L3" | "L4";
 
 export type ShapeViolation = {
   rule: ShapeRuleId;
@@ -136,6 +136,13 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
     limit: SHAPE_LIMITS.markedShareMin,
     measure: unmarkedStreets,
   },
+  {
+    id: "L4",
+    title: "PLATEAU で線を引く幅の道が線の無い細い道にならない",
+    unit: "m",
+    limit: MARKING.centreMinWidth,
+    measure: narrowedUnmarked,
+  },
 ];
 
 /** Every rule's violations, and their count per rule. */
@@ -143,7 +150,7 @@ export function checkShape(input: ShapeInput): {
   counts: Record<ShapeRuleId, number>;
   violations: ShapeViolation[];
 } {
-  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, S6: 0, L1: 0, L2: 0, L3: 0 } satisfies Record<
+  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, S6: 0, L1: 0, L2: 0, L3: 0, L4: 0 } satisfies Record<
     ShapeRuleId,
     number
   >;
@@ -727,6 +734,26 @@ function unmarkedStreets({ graph, frame, applied }: ShapeInput): ShapeViolation[
     const share = markedLength(plan, gapsOf(graph, seg, crosswalks)) / seg.length;
     if (round2(share) >= SHAPE_LIMITS.markedShareMin) continue;
     out.push(violationAt("L3", seg, frame, graph.sample(seg, seg.length / 2).pos, share));
+  }
+  return out;
+}
+
+/**
+ * L4: PLATEAU measures a street's carriageway at MARKING.centreMinWidth (5.5 m) or more, but the game
+ * draws it narrower (the GSI 幅員 caps it: fittedToPlateau never goes past it), so it gets no line at
+ * all (planMarkings). L3 does not see these: it judges only the streets the game draws wide enough.
+ * The value is PLATEAU's width (m), at the segment's middle.
+ */
+function narrowedUnmarked({ graph, frame }: ShapeInput): ShapeViolation[] {
+  const out: ShapeViolation[] = [];
+  for (const seg of graph.segments) {
+    if (!usesGroundSurface(seg.line)) continue;
+    const measured = measuredCarriageway(seg);
+    if (!measured) continue;
+    const isNarrowed =
+      measured.width >= MARKING.centreMinWidth && carriagewayWidth(seg) < MARKING.centreMinWidth;
+    if (!isNarrowed) continue;
+    out.push(violationAt("L4", seg, frame, graph.sample(seg, seg.length / 2).pos, measured.width));
   }
   return out;
 }

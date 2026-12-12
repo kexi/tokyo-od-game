@@ -2,6 +2,7 @@ import { CENTRE_LINE_DIMENSIONS, MARKING_DIMENSIONS, MARKING_SYMBOL_DIMENSIONS }
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
+import { Vector3 } from "three";
 import type { RoadGraph, Segment } from "./roads";
 
 /**
@@ -77,14 +78,65 @@ const EMPTY: MarkingPlan = { lines: [], bars: [] };
 /** Whether a node is a junction (3 or more segments meet). */
 const isJunction = (graph: RoadGraph, node: number) => (graph.nodes.get(node)?.length ?? 0) >= 3;
 
+/** Cosine of the largest turn (30°) at which another segment at a node goes on as the same street. */
+const THROUGH_COS = Math.cos((30 * Math.PI) / 180);
+
+/** Unit direction (XZ) of a segment at its end on `node`: into the node, or out of it. */
+function endDirection(seg: Segment, node: number, isInto: boolean): Vector3 {
+  const atTo = seg.to === node;
+  const n = seg.pts.length;
+  const [a, b] = atTo ? [seg.pts[n - 2], seg.pts[n - 1]] : [seg.pts[1], seg.pts[0]];
+  const into = new Vector3(b.x - a.x, 0, b.z - a.z).normalize();
+  return isInto ? into : into.negate();
+}
+
 /**
- * Distance from a junction node to the kerb line of the widest crossing road. The GSI 幅員, not
- * the carriageway: the junction box is the asphalt the signals' stop lines measure too
- * (trafficControl.ts), and where the 幅員 includes the pavement the crosswalk belongs past it.
+ * Distance from a junction node to the kerb line of the widest road crossing there (the GSI 幅員,
+ * not the carriageway: the junction box is the asphalt, and where the 幅員 includes the pavement the
+ * crosswalk belongs past it). The street itself does not count, nor the segment that goes on from it
+ * within 30° (the same street cut at the node): a wide street meeting a lane keeps its lines and its
+ * stop line up to the lane's kerb. With no crossing road, the street's own width. The 停止線 the
+ * surface paints (planMarkings) and the one the signals hold traffic at (trafficControl.ts) both
+ * measure from it. Without `seg`, the widest road at the node.
  */
-export function junctionClearance(graph: RoadGraph, node: number): number {
-  const widths = (graph.nodes.get(node) ?? []).map((id) => graph.segments[id].line.width);
-  return Math.max(...widths) / 2 + 1.5;
+export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment): number {
+  const ids = [...new Set(graph.nodes.get(node) ?? [])];
+  if (!seg) return Math.max(...ids.map((id) => graph.segments[id].line.width)) / 2 + 1.5;
+  const into = endDirection(seg, node, true);
+  let through: Segment | null = null;
+  let best = THROUGH_COS;
+  for (const id of ids) {
+    const other = graph.segments[id];
+    if (other === seg || other.pts.length < 2) continue;
+    const straightness = endDirection(other, node, false).dot(into);
+    if (straightness > best) {
+      best = straightness;
+      through = other;
+    }
+  }
+  const crossing = ids.map((id) => graph.segments[id]).filter((o) => o !== seg && o !== through);
+  const widest = crossing.length ? Math.max(...crossing.map((o) => o.line.width)) : seg.line.width;
+  return widest / 2 + 1.5;
+}
+
+/**
+ * How far short of a junction end the street's lines stop: at the synthesised 停止線 (the kerb line
+ * of the widest other road + 6 m: a 2 m margin, the 4 m crosswalk), or nearer the junction at a
+ * surveyed 停止線 for the traffic heading into that end (JARTIC; 2 m from the node at least), so the
+ * lines reach the stop line drawn there.
+ */
+function junctionCut(graph: RoadGraph, seg: Segment, end: "from" | "to", applied: AppliedRegulations | null) {
+  const node = end === "from" ? seg.from : seg.to;
+  const synthesised = junctionClearance(graph, node, seg) + 6;
+  // Traffic into `to` travels along the coordinates (dir 1), into `from` against them.
+  const into = end === "to" ? 1 : -1;
+  let cut = synthesised;
+  for (const l of applied?.stopLines ?? []) {
+    if (l.seg !== seg || l.dir !== into) continue;
+    const back = seg.length - l.at;
+    if (back >= 2 && back < cut) cut = back;
+  }
+  return Math.min(seg.length / 2, cut);
 }
 
 /** The bars of a 横断歩道 centred `s` along the segment, across the whole carriageway. */
@@ -120,7 +172,8 @@ export function planStopLine(seg: Segment, s: number, travel: 1 | -1): MarkingBa
  * Lines along one street, and (where the area has no surveyed markings) a synthesised 横断歩道 and
  * 停止線 at each junction end: 車道外側線 both sides; 中央線 on two-way carriageways ≥ 5.5 m (yellow
  * where はみ出し禁止, else white, solid for 2+ lanes or ≥ 6 m a direction); 車線境界線 between the
- * lanes of each direction (yellow where 進路変更禁止). Markings stop short of each junction.
+ * lanes of each direction (yellow where 進路変更禁止). Markings stop short of each junction at its
+ * 停止線 (junctionCut).
  */
 export function planMarkings(
   graph: RoadGraph,
@@ -128,12 +181,8 @@ export function planMarkings(
   applied: AppliedRegulations | null,
 ): MarkingPlan {
   const w = carriagewayWidth(seg);
-  const startCut = isJunction(graph, seg.from)
-    ? Math.min(seg.length / 2, junctionClearance(graph, seg.from) + 6)
-    : 0;
-  const endCut = isJunction(graph, seg.to)
-    ? Math.min(seg.length / 2, junctionClearance(graph, seg.to) + 6)
-    : 0;
+  const startCut = isJunction(graph, seg.from) ? junctionCut(graph, seg, "from", applied) : 0;
+  const endCut = isJunction(graph, seg.to) ? junctionCut(graph, seg, "to", applied) : 0;
   const isMarked = w >= MARKING.centreMinWidth && seg.length - startCut - endCut > 4;
   if (!isMarked) return EMPTY;
   const from = startCut;
@@ -179,8 +228,8 @@ export function planMarkings(
   const bars: MarkingBar[] = [];
   // 横断歩道 2 m beyond the kerb line, and the 停止線 2 m before it on the approaching half.
   const ends: Array<[boolean, number, 1 | -1]> = [
-    [isJunction(graph, seg.from), junctionClearance(graph, seg.from) + 2, 1],
-    [isJunction(graph, seg.to), seg.length - junctionClearance(graph, seg.to) - 2, -1],
+    [isJunction(graph, seg.from), junctionClearance(graph, seg.from, seg) + 2, 1],
+    [isJunction(graph, seg.to), seg.length - junctionClearance(graph, seg.to, seg) - 2, -1],
   ];
   for (const [isEnd, at, side] of ends) {
     const isRoom = isEnd && at >= 4 && at <= seg.length - 4;

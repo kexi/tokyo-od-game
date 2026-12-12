@@ -396,6 +396,23 @@ describe("each rule finds what it is for", () => {
     expect(l3Between(100)).toBe(0);
   });
 
+  it("L4: PLATEAU's 7 m carriageway on a street the GSI 幅員 (4.3 m) caps narrower draws no line; a 9 m 幅員 does", () => {
+    const countsOn = (gsi: number) => {
+      const street = lineOf(
+        [
+          [-50, 0],
+          [50, 0],
+        ],
+        { width: gsi, oneway: 1 },
+      );
+      const areas = [roadArea("carriageway", -60, -3.5, 60, 3.5)];
+      const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
+      return checkShape({ graph, frame, sidewalks: [], roadAreas: areas }).counts.L4;
+    };
+    expect(countsOn(4.3)).toBe(1);
+    expect(countsOn(9)).toBe(0);
+  });
+
   it("L3 measures the lines once where they overlap, less every gap once", () => {
     const plan = { lines: [laneLine(10, 90), laneLine(10, 90), laneLine(50, 95)], bars: [] };
     expect(

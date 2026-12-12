@@ -77,6 +77,7 @@ import {
   type Step,
 } from "../signals/plan";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { junctionClearance } from "./roadMarkings";
 import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 
@@ -988,7 +989,7 @@ export class TrafficControl {
       this.refresh(c, this.time);
       this.controllers.push(c);
       entries.forEach((e, i) => {
-        const fromNode = this.clearance(graph, e.node, e.seg) + 5;
+        const fromNode = junctionClearance(graph, e.node, e.seg) + 5;
         const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, fromNode + 15);
         const back = jartic ?? fromNode;
         if (e.seg.length - back < 1) return;
@@ -1009,7 +1010,7 @@ export class TrafficControl {
         const nodePos = this.nodePos(graph, e.node) ?? ap.a;
         this.setHead(
           ap,
-          nodePos.clone().addScaledVector(ap.travel, this.clearance(graph, e.node, e.seg) + 1),
+          nodePos.clone().addScaledVector(ap.travel, junctionClearance(graph, e.node, e.seg) + 1),
         );
         this.approaches.push(ap);
         taken.add(`${e.seg.id}/${e.dir}`);
@@ -1270,14 +1271,6 @@ export class TrafficControl {
   private setHead(ap: Approach, base: Vector3): void {
     ap.headBase = base;
     ap.head = base.clone().add(leftOf(ap.travel, (ap.seg.line.width / 2) * 0.35));
-  }
-
-  /** Distance from a junction node to the kerb line of the widest other road there. */
-  private clearance(graph: RoadGraph, node: number, except: Segment): number {
-    const widths = (graph.nodes.get(node) ?? [])
-      .filter((id) => id !== except.id)
-      .map((id) => graph.segments[id].line.width);
-    return (widths.length ? Math.max(...widths) : except.line.width) / 2 + 1.5;
   }
 
   // ---------- models ----------
