@@ -213,6 +213,8 @@ export class Kerbside {
   /** The places to judge, and those something stands at: most of the thousands are neither. */
   private readonly due = new Set<Place>();
   private readonly standing = new Set<Place>();
+  /** The places left empty for a lower seed's things (judge): asked again when some near them go. */
+  private readonly crowded = new Set<Place>();
   /** KerbWorld.pavementWalk by street and side, until the pavements or the network change. */
   private readonly walks = new Map<string, number | null>();
   private busStopsSeen: ReadonlyArray<{ x: number; z: number }> | null = null;
@@ -385,6 +387,7 @@ export class Kerbside {
     this.walks.clear();
     this.due.clear();
     this.standing.clear();
+    this.crowded.clear();
     for (const place of places.values()) {
       this.due.add(place);
       if (place.things.length > 0) this.standing.add(place);
@@ -407,12 +410,21 @@ export class Kerbside {
 
   private empty(place: Place): void {
     for (const thing of place.things) if (thing.collider) this.world.removeCollider(thing.collider, false);
-    if (place.things.length > 0) this.isDirty = true;
+    const isEmptied = place.things.length > 0;
     place.things = [];
     this.standing.delete(place);
+    if (!isEmptied) return;
+    this.isDirty = true;
+    // Without this what stands would depend on the order the places were judged in: of three in a row,
+    // each meeting the next, the middle one gone lets the last stand again.
+    for (const other of this.crowded) {
+      const isNear = Math.hypot(other.x - place.x, other.z - place.z) < ROWS_MEET_WITHIN;
+      if (isNear) this.due.add(other);
+    }
   }
 
   private clear(): void {
+    this.crowded.clear();
     for (const place of this.standing) this.empty(place);
     this.due.clear();
     this.queue = [];
@@ -522,6 +534,7 @@ export class Kerbside {
     const plan = this.plan;
     if (!graph || !plan) return;
     this.tally.judged++;
+    this.crowded.delete(place);
     const { deps } = this;
     const y = deps.groundAt(place.x, place.z);
     let isReading = false;
@@ -591,6 +604,7 @@ export class Kerbside {
       place.none = "crowded";
       this.due.delete(place);
       this.empty(place);
+      this.crowded.add(place);
       return;
     }
     const isSame =
@@ -616,6 +630,7 @@ export class Kerbside {
     for (const other of met) {
       this.empty(other);
       other.none = "crowded";
+      this.crowded.add(other);
     }
     this.empty(place);
     place.things = things as Thing[];

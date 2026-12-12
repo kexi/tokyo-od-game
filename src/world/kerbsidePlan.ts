@@ -233,19 +233,29 @@ function isJunctionWithin(graph: PlaceGraph, seg: Segment, s: number, keep: numb
   });
 }
 
-/** Whether the road turns more than `angle` (rad) from its way at (seg, s) within `reach` m, either way. */
+/**
+ * Whether the road turns more than `angle` (rad) from its way at (seg, s) within `reach` m, either way: each
+ * piece of it is looked at, however short. Why not its way every few metres: a jog of the centreline
+ * (aside and straight on again within 2 m) fell between two looks, and a car stood across it.
+ */
 function isTurningWithin(graph: PlaceGraph, seg: Segment, s: number, reach: number, angle: number): boolean {
   const here = graph.sample(seg, s).dir.clone();
   const least = Math.cos(angle);
   return ([1, -1] as const).some((way) => {
     const { stretches } = roadOn(graph, seg, s, way, reach);
-    return stretches.some(({ seg: on, start, s0, way: w }, i) => {
-      const end = Math.min(reach, stretches[i + 1]?.start ?? reach);
-      for (let d = start; d <= end; d += 2) {
-        const along = here.dot(graph.sample(on, s0 + (d - start) * w).dir) * w * way;
-        if (along < least) return true;
-      }
-      return false;
+    return stretches.some(({ seg: on, start, s0, way: w }) => {
+      const s1 = s0 + (reach - start) * w;
+      const [low, high] = [Math.min(s0, s1), Math.max(s0, s1)];
+      return on.pts.some((p, i) => {
+        const isOutside = i === 0 || on.cum[i] <= low || on.cum[i - 1] >= high;
+        if (isOutside) return false;
+        const from = on.pts[i - 1];
+        const length = Math.hypot(p.x - from.x, p.z - from.z);
+        const isPoint = length < 0.01;
+        if (isPoint) return false;
+        const along = ((p.x - from.x) * here.x + (p.z - from.z) * here.z) / length;
+        return along * w * way < least;
+      });
     });
   });
 }
@@ -806,6 +816,9 @@ function layAlong(
     const isMeasured = fitted.width <= width + 1e-6;
     if (isMeasured) {
       const wallOut = (u: number) => {
+        // A thing square to a slanted wall reaches aside of its row: what stands there is asked for.
+        const isBeyond = Math.abs(u) > width / 2 + 0.01;
+        if (isBeyond) return at(u)?.d ?? Infinity;
         const i = Math.min(count - 1, Math.max(0, Math.floor((u / width + 0.5) * count)));
         const isOpening = !Number.isFinite(outs[i] + outs[i + 1]);
         if (isOpening) return Math.min(outs[i], outs[i + 1]);

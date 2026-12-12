@@ -1289,7 +1289,8 @@ async function main(): Promise<void> {
       signs: applied?.signs.length ?? 0,
     });
     log("road_sections", sectionSummary(graph));
-    if (!isKerbsideOff) kerbRoads = new PolygonIndex(roadAreas ?? [], frame);
+    if (!isKerbsideOff) kerbRoads = work.measure(() => new PolygonIndex(roadAreas ?? [], frame));
+    await work.yield();
     // Last, after everything it keeps clear of; its time is on its own line (kerbside_planned).
     await kerbside.rebuildAsync(
       isKerbsideOff ? null : graph,

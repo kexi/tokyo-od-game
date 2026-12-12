@@ -25,7 +25,8 @@ export const NO_STOPPING_BUS_STOP: Statute<number> = {
 /** 第45条第1項第4号: no parking within this of a 消火栓 or a 指定消防水利's sign. */
 export const NO_PARKING_HYDRANT: Statute<number> = {
   value: 5,
-  source: "道路交通法 第45条第1項第4号",
+  // The handout lists the places without their numbers: the 4th of its list.
+  source: "道路交通法 第45条第1項（消火栓・指定消防水利。号は資料の並びから第4号）",
 };
 
 /** 第45条第2項: no parking where less than this would be left of the road on the vehicle's right. */

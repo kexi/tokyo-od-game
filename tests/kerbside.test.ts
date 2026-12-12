@@ -171,8 +171,14 @@ describe("beside the road (自販機・自転車・家の前の車)", () => {
       const off = Math.min(...slots.map((sx) => Math.abs(sx - x)));
       return off <= 1 ? 2.2 : off <= 2.5 ? 2 : 1;
     };
+    // A slanted wall with the neighbour's standing out beside each place: a car square to the slant
+    // reaches over there with its street end.
+    const beside = (x: number) => {
+      const off = slots.map((sx) => x - sx).toSorted((p, q) => Math.abs(p) - Math.abs(q))[0];
+      return off > 1.2 ? 1.3 : 5.6 + 0.29 * off;
+    };
     const turned: Record<string, number> = {};
-    for (const [name, wallAt] of Object.entries({ teeth, slant, steps })) {
+    for (const [name, wallAt] of Object.entries({ teeth, slant, steps, beside })) {
       let seen = 0;
       for (const front of FRONTS) {
         const world: KerbWorld = { ...town(), wall: (x) => ({ d: wallAt(x), front }) };
@@ -490,6 +496,21 @@ describe("on the carriageway (路肩の車)", () => {
     );
     for (const item of kerbItems(elbow, planKerbside(elbow), town()))
       expect(Math.hypot(item.x, item.z)).toBeGreaterThan(8);
+    // A jog of the centreline, 0.8 m aside within 1 m and straight on again: no car across it, wherever
+    // along the street it falls.
+    let byJog = 0;
+    for (let k = 0; k < 24; k++) {
+      const at = k * 0.35;
+      const jogged = new RoadGraph(
+        [street([[-100, 0], [at, 0], [at + 1, 0.8], [110, 0.8]], 9)], // prettier-ignore
+        frame,
+      );
+      for (const item of kerbItems(jogged, planKerbside(jogged), town())) {
+        byJog++;
+        expect(Math.abs(item.x - at), `jog at ${at}`).toBeGreaterThan(8);
+      }
+    }
+    expect(byJog).toBeGreaterThan(30);
     // A right angle between two streets is a まがりかど though no third street meets there.
     const bent = new RoadGraph(
       [street([[-100, 0], [0, 0]], 9), street([[0, 0], [0, 100]], 9)], // prettier-ignore
@@ -604,7 +625,11 @@ describe("in the world (Kerbside)", () => {
     }
     return Promise.resolve({ kerbside, lowCar: part("BodyLow", ["Paint", "Glass"]) });
   };
-  const setUp = async (lines: RoadLine | RoadLine[], over: Partial<KerbsideDeps> = {}) => {
+  const setUp = async (
+    lines: RoadLine | RoadLine[],
+    over: Partial<KerbsideDeps> = {},
+    eye = new Vector3(100, 12, 0),
+  ) => {
     const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
     const scene = new Scene();
     const stops: Array<{ x: number; z: number }> = [];
@@ -628,7 +653,7 @@ describe("in the world (Kerbside)", () => {
     const rebuild = () => kerbside.rebuildAsync(graph, {}, new FrameWork());
     await rebuild();
     const camera = new PerspectiveCamera();
-    camera.position.set(100, 12, 0);
+    camera.position.copy(eye);
     let now = 10_000;
     /** Frames until every place in reach is judged. */
     const run = (frames = 60) => {
@@ -720,20 +745,32 @@ describe("in the world (Kerbside)", () => {
   it(
     "puts no two rows into each other behind a corner: the lower seed keeps the plot",
     as("full", async () => {
-      const lines = [
-        street([[-80, 0], [0, 0]], 4.3),
-        street([[0, 0], [80, 0]], 4.3),
-        street([[0, -80], [0, 0]], 4.3),
-        street([[0, 0], [50, 70]], 4.3),
-        street([[0, 0], [70, 40]], 4.3),
-      ]; // prettier-ignore
-      for (const front of FRONTS) {
-        const { kerbside } = await setUp(lines, { wall: () => ({ d: 6, front }) });
-        const items = kerbside.things();
-        for (const [i, a] of items.entries())
-          for (const b of items.slice(i + 1))
-            expect(overlap(a, b), `${front}: ${a.kind} ${b.kind}`).toBe(false);
-      }
+      // Two streets back to back: each one's walls stand beyond the middle of the plots between.
+      const lines = [street([[0, 0], [300, 0]], 4.3), street([[0, 15], [300, 15]], 4.3)]; // prettier-ignore
+      // The first street's side of the plots (z falls to the north), then its walls up to the road.
+      let near = 6.9;
+      const wall: KerbsideDeps["wall"] = (_x, _y, z) => ({ d: Math.abs(z) < 5 ? near : 6.9, front: "house" });
+      const keys = (kerbside: Kerbside) =>
+        kerbside
+          .things()
+          .map((t) => `${t.kind}${t.x.toFixed(2)},${t.z.toFixed(2)}`)
+          .toSorted();
+      const { kerbside, run } = await setUp(lines, { wall });
+      const items = kerbside.things();
+      for (const [i, a] of items.entries())
+        for (const b of items.slice(i + 1)) expect(overlap(a, b), `${a.kind} ${b.kind}`).toBe(false);
+      // The same whichever was judged first.
+      const other = await setUp(lines, { wall }, new Vector3(90, 12, -40));
+      expect(keys(other.kerbside)).toEqual(keys(kerbside));
+      // The first street's things gone, the ones that had given way stand.
+      near = 0.3;
+      const before = new Set(keys(kerbside));
+      // Walls that came by the first street's places alone (within FRONTAGE_REACH + 2 m of these points).
+      for (let x = 0; x <= 300; x += 5) kerbside.wallsCame(new Vector3(x, 10, 5), 2);
+      run();
+      expect(keys(kerbside).some((key) => !before.has(key))).toBe(true);
+      const anew = await setUp(lines, { wall });
+      expect(keys(kerbside)).toEqual(keys(anew.kerbside));
     }),
   );
 
