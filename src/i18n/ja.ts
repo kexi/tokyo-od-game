@@ -212,6 +212,7 @@ export const ja = {
   "graphics.rainGlass": "フロントガラスの雨粒",
   "graphics.viewDistance": "描画距離",
   "graphics.traffic": "車と歩行者の数",
+  "graphics.rooftops": "屋上の設備",
   "graphics.antialias": "アンチエイリアス",
   "graphics.backend": "描画方式",
   "graphics.backendAuto": "自動（WebGPU 優先）",
