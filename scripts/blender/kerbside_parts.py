@@ -1,0 +1,375 @@
+# What stands along Tokyo's kerbsides for TOKYO OPEN DRIVE: a vending machine with one of two lit
+# windows, its recycling bin, a ママチャリ on its stand and a 軽ワゴン.
+#
+#   nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 \
+#     --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb [preview-dir]
+#
+# Sizes come from assets/kerbside/parts.json (written from src/world/kerbsideSpec.ts, which the game
+# places them by); a part that leaves its box stops the script. No maker's name, logo, or lettering
+# but the common words on the machines' windows (scripts/textures/vending_textures.py); the car's
+# plates are blank.
+#
+# Game coordinates: +Y up, the ground at y = 0, the box's middle at x = z = 0; +Z is the machine's
+# front (its back to the wall) and the vehicles' nose. Exported with export_yup=False. Materials named
+# `Tint*` take the instance's colour; the game merges the others of a part into one mesh with their
+# colours on the vertices (kerbside.ts), so a part is two draw calls however many materials it has.
+# - Vending, VendingDisplayA / B (the lit window alone), RecycleBin, ParkedBike, KeiWagon.
+#
+# Why a bicycle of its own and not bicycle.glb's: that one is 5,200 triangles in 22 primitives with
+# its moving parts apart, for a few riders; this stands still, in rows.
+import hashlib
+import json
+import math
+import os
+import sys
+
+from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import police_common as pc  # noqa: E402
+from police_common import Mesh, empty, log, material  # noqa: E402
+
+ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+OUT = os.path.abspath(ARGS[0]) if ARGS else os.path.join(pc.ROOT, "public", "models", "kerbside.glb")
+PREVIEW = os.path.abspath(ARGS[1]) if len(ARGS) > 1 else None
+
+with open(os.path.join(pc.ROOT, "assets", "kerbside", "parts.json"), "rb") as f:
+    SPEC_BYTES = f.read()
+S = json.loads(SPEC_BYTES)
+
+pc.reset()
+material("TintVending", 0xFFFFFF, roughness=0.45)
+material("VendingDark", 0x24282C, roughness=0.6)
+material("VendingSteel", 0xA9AEB2, metallic=0.4, roughness=0.4)
+material("VendingPad", 0xD8DADA, roughness=0.5)
+TEX = os.path.join(pc.ROOT, "assets", "kerbside", "textures")
+material("VendingDisplay", 0xFFFFFF, roughness=0.15, tex="vending_display.png", tex_dir=TEX, emissive=True)
+material("BinBody", 0x6E7A80, roughness=0.7)
+material("BinLid", 0x2F6B8E, roughness=0.6)
+material("BinHole", 0x15181A, roughness=0.8)
+material("TintBike", 0xFFFFFF, roughness=0.35)
+material("BikeRubber", 0x1A1B1C, roughness=0.85)
+material("BikeMetal", 0xB4B8BB, metallic=0.5, roughness=0.35)
+material("BikeBasket", 0x55595C, roughness=0.5)
+material("BikeSaddle", 0x26211E, roughness=0.7)
+material("BikeReflector", 0xB3261E, roughness=0.3)
+material("TintCar", 0xFFFFFF, roughness=0.3)
+material("CarGlass", 0x10161B, roughness=0.08)
+material("CarTrim", 0x17191B, roughness=0.7)
+material("CarRubber", 0x141516, roughness=0.9)
+material("CarWheel", 0x9EA3A7, metallic=0.5, roughness=0.4)
+material("CarLamp", 0xD9E0E2, roughness=0.15)
+material("CarTail", 0x8E1712, roughness=0.25)
+material("CarPlate", 0xE3B81C, roughness=0.5)
+root = empty("Kerbside")
+
+
+# ---------------------------------------------------------------------------- vending machine
+v = S["vending"]
+W, D, H = v["width"], v["depth"], v["height"]
+win = v["display"]
+FRONT = D / 2 - 0.03  # the door's face; the trim stands out from it to the box's own depth
+LEGS = 0.08
+vm = Mesh(["TintVending", "VendingDark", "VendingSteel", "VendingPad"])
+vm.box((0, LEGS + (H - LEGS) / 2, -0.015), (W, H - LEGS, D - 0.03), "TintVending")
+vm.box((0, LEGS / 2, -0.03), (W - 0.08, LEGS, D - 0.12), "VendingDark")
+# The window's frame: four bars round it, standing out, so the glass lies back in the door.
+y0, y1 = win["y"] - win["height"] / 2, win["y"] + win["height"] / 2
+bar = (W - win["width"]) / 2 - 0.005
+for sx in (-1, 1):
+    vm.box(
+        (sx * (win["width"] / 2 + bar / 2), win["y"], FRONT + 0.014), (bar, win["height"] + 0.06, 0.028), "VendingDark"
+    )
+for y in (y0 - 0.015, y1 + 0.015):
+    vm.box((0, y, FRONT + 0.014), (win["width"], 0.03, 0.028), "VendingDark")
+# Below it: the coin and note panel on the right, the chute's flap along the bottom.
+PANEL_Y = y0 - 0.16
+vm.box((W / 2 - 0.17, PANEL_Y, FRONT + 0.006), (0.2, 0.2, 0.012), "VendingSteel")
+vm.box((W / 2 - 0.2, PANEL_Y + 0.05, FRONT + 0.014), (0.1, 0.02, 0.006), "VendingDark")
+vm.box((W / 2 - 0.11, PANEL_Y + 0.02, FRONT + 0.014), (0.02, 0.05, 0.006), "VendingDark")
+vm.box((W / 2 - 0.17, PANEL_Y - 0.055, FRONT + 0.014), (0.08, 0.05, 0.006), "VendingDark")
+vm.box((-0.12, PANEL_Y, FRONT + 0.004), (0.5, 0.16, 0.008), "VendingPad")
+vm.box((-0.02, LEGS + 0.2, FRONT + 0.006), (0.74, 0.2, 0.012), "VendingSteel")
+vm.box((-0.02, LEGS + 0.2, FRONT + 0.014), (0.66, 0.14, 0.006), "VendingDark")
+vm.obj("Vending", parent=root)
+for k, name in enumerate(("VendingDisplayA", "VendingDisplayB")):
+    glass = Mesh(["VendingDisplay"])
+    u0, u1 = k / 2, (k + 1) / 2
+    hw = win["width"] / 2
+    z = FRONT + 0.006
+    # Seen from +Z, +X is on the right hand.
+    glass.face(
+        [(-hw, y0, z), (hw, y0, z), (hw, y1, z), (-hw, y1, z)],
+        "VendingDisplay",
+        uvs=[(u0, 0), (u1, 0), (u1, 1), (u0, 1)],
+        facing=(0, 0, 1),
+    )
+    glass.obj(name, parent=root)
+
+# ---------------------------------------------------------------------------- recycling bin
+b = S["bin"]
+bn = Mesh(["BinBody", "BinLid", "BinHole"])
+bn.box((0, (b["height"] - 0.22) / 2, 0), (b["width"] - 0.02, b["height"] - 0.22, b["depth"] - 0.02), "BinBody")
+bn.box((0, b["height"] - 0.11, 0), (b["width"], 0.22, b["depth"]), "BinLid")
+for sx in (-1, 1):
+    bn.tube(
+        (sx * 0.09, b["height"] - 0.11, b["depth"] / 2 - 0.02),
+        (sx * 0.09, b["height"] - 0.11, b["depth"] / 2 - 0.0005),
+        0.055,
+        0.055,
+        "BinHole",
+        segs=10,
+    )
+# The holes' discs lie a hair proud of the lid: pulled inside the box by the check below.
+for vert in bn.bm.verts:
+    vert.co.z = min(vert.co.z, b["depth"] / 2)
+bn.obj("RecycleBin", parent=root)
+
+
+# ---------------------------------------------------------------------------- bicycle on its stand
+def ring(mesh, centre, radius, half_width, thick, mat, segs=16, start=0.0, sweep=2 * math.pi):
+    """A band in the plane x = const round `centre` (y, z): outer face, inner face and both sides."""
+    cy, cz = centre
+    is_closed = sweep >= 2 * math.pi - 1e-6
+    n = segs if is_closed else segs + 1
+    loops = []
+    for k in range(n):
+        a = start + sweep * k / segs
+        c, s = math.cos(a), math.sin(a)
+        loops.append(
+            [
+                mesh.bm.verts.new((x, cy + r * s, cz + r * c))
+                for x, r in (
+                    (-half_width, radius - thick),
+                    (half_width, radius - thick),
+                    (half_width, radius),
+                    (-half_width, radius),
+                )
+            ]
+        )
+    for k in range(segs):
+        p, q = loops[k], loops[(k + 1) % n]
+        a = start + sweep * (k + 0.5) / segs
+        out = (0, math.sin(a), math.cos(a))
+        for i, facing in ((2, out), (0, tuple(-o for o in out)), (1, (1, 0, 0)), (3, (-1, 0, 0))):
+            j = (i + 1) % 4
+            mesh.face([p[i], p[j], q[j], q[i]], mat, facing=facing)
+
+
+bike = S["bicycle"]
+R = 0.33
+HALF = bike["length"] / 2
+# The mudguards reach 2.5 cm beyond the tyres.
+ZF, ZR = HALF - R - 0.026, -(HALF - R - 0.026)
+bk = Mesh(["TintBike", "BikeRubber", "BikeMetal", "BikeBasket", "BikeSaddle", "BikeReflector"])
+for z in (ZF, ZR):
+    ring(bk, (R, z), R, 0.019, 0.034, "BikeRubber", segs=18)
+    ring(bk, (R, z), R - 0.034, 0.013, 0.016, "BikeMetal", segs=18)
+    bk.tube((-0.05, R, z), (0.05, R, z), 0.02, 0.02, "BikeMetal", segs=6)
+    # Spokes: crossed flat strips, enough to read as a wheel and not a hoop.
+    for k in range(6):
+        a = math.pi * k / 6
+        dy, dz = math.sin(a) * (R - 0.045), math.cos(a) * (R - 0.045)
+        bk.beam((0.008 * (-1) ** k, R - dy, z - dz), (0.008 * (-1) ** k, R + dy, z + dz), 0.005, "BikeMetal")
+    # Mudguards.
+    ring(bk, (R, z), R + 0.025, 0.026, 0.004, "BikeMetal", segs=9, start=math.radians(12), sweep=math.radians(165))
+head_top, head_bot = Vector((0, 0.82, ZF - 0.2)), Vector((0, 0.6, ZF - 0.13))
+bb = Vector((0, 0.28, -0.06))
+seat_top = Vector((0, 0.74, -0.26))
+# The low frame of a ママチャリ, its front fork, and the rear triangle.
+for p0, p1, t in (
+    (head_bot, bb + Vector((0, 0.03, 0)), 0.034),
+    (head_bot + Vector((0, 0.1, -0.03)), bb + Vector((0, 0.16, -0.05)), 0.026),
+    (bb, seat_top, 0.03),
+    (head_bot, head_top, 0.036),
+):
+    bk.beam(p0, p1, t, "TintBike")
+for sx in (-1, 1):
+    x = Vector((sx * 0.05, 0, 0))
+    bk.beam(bb + x * 0.6, Vector((0, R, ZR)) + x, 0.017, "TintBike")
+    bk.beam(seat_top + Vector((sx * 0.015, -0.1, 0)), Vector((0, R, ZR)) + x, 0.014, "TintBike")
+    bk.beam(head_bot + Vector((sx * 0.03, 0, 0)), Vector((0, R, ZF)) + x, 0.018, "TintBike")
+# Saddle, handlebar with its grips, basket, carrier, chain case, cranks and pedals.
+bk.beam(seat_top, seat_top + Vector((0, 0.09, -0.02)), 0.025, "BikeMetal")
+bk.box((0, 0.86, -0.3), (0.2, 0.06, 0.24), "BikeSaddle")
+bk.beam(head_top, head_top + Vector((0, 0.14, -0.04)), 0.024, "BikeMetal")
+bar_y, bar_z = 0.98, ZF - 0.25
+bk.beam((-0.16, bar_y, bar_z), (0.16, bar_y, bar_z), 0.02, "BikeMetal")
+for sx in (-1, 1):
+    bk.beam((sx * 0.16, bar_y, bar_z), (sx * (bike["width"] / 2 - 0.015), bar_y, bar_z - 0.2), 0.02, "BikeMetal")
+    bk.beam(
+        (sx * (bike["width"] / 2 - 0.03), bar_y, bar_z - 0.14),
+        (sx * (bike["width"] / 2 - 0.018), bar_y, bar_z - 0.25),
+        0.032,
+        "BikeSaddle",
+    )
+bz0, bz1, by0, by1 = ZF - 0.1, ZF + 0.17, 0.72, 0.96
+bk.box((0, by0, (bz0 + bz1) / 2), (0.28, 0.012, bz1 - bz0), "BikeBasket")
+for sx in (-1, 1):
+    bk.box((sx * 0.15, (by0 + by1) / 2, (bz0 + bz1) / 2), (0.01, by1 - by0, bz1 - bz0), "BikeBasket")
+for z in (bz0, bz1):
+    bk.box((0, (by0 + by1) / 2, z), (0.3, by1 - by0, 0.01), "BikeBasket")
+bk.box((0, R + 0.4, ZR + 0.02), (0.13, 0.014, 0.34), "BikeMetal")
+for sx in (-1, 1):
+    bk.beam((sx * 0.06, R + 0.4, ZR), (sx * 0.06, R, ZR), 0.01, "BikeMetal")
+bk.box((0.06, (bb.y + R) / 2, (bb.z + ZR) / 2), (0.02, 0.11, abs(ZR - bb.z) + 0.1), "BikeMetal")
+bk.beam((0.085, bb.y, bb.z), (0.085, bb.y - 0.02, bb.z + 0.16), 0.02, "BikeMetal")
+bk.beam((-0.085, bb.y, bb.z), (-0.085, bb.y + 0.02, bb.z - 0.16), 0.02, "BikeMetal")
+bk.box((0.13, bb.y - 0.02, bb.z + 0.16), (0.08, 0.025, 0.07), "BikeRubber")
+bk.box((-0.13, bb.y + 0.02, bb.z - 0.16), (0.08, 0.025, 0.07), "BikeRubber")
+# The two-legged stand, down, under the rear hub; the reflector.
+for sx in (-1, 1):
+    bk.beam((sx * 0.05, R, ZR), (sx * 0.13, 0.012, ZR - 0.06), 0.016, "BikeMetal")
+bk.beam((-0.13, 0.012, ZR - 0.06), (0.13, 0.012, ZR - 0.06), 0.018, "BikeMetal")
+bk.box((0, R + 0.3, ZR - 0.3), (0.06, 0.04, 0.015), "BikeReflector")
+bk.obj("ParkedBike", parent=root)
+
+# ---------------------------------------------------------------------------- 軽ワゴン
+k = S["kei"]
+KW, KL, KH = k["width"] / 2, k["length"] / 2, k["height"]
+WR = 0.28
+SILL, BELT = 0.2, 0.95
+SIDE = KW - 0.024  # the doors' skin; the arch, the tyre and the wheel stand out from it in steps
+car = Mesh(["TintCar", "CarGlass", "CarTrim", "CarRubber", "CarWheel", "CarLamp", "CarTail", "CarPlate"])
+
+
+def prism(mesh, outline, half, mat, top_half=None, y_from=0.0, y_to=1.0):
+    """The side outline [(z, y)] (seen from +X, anticlockwise from the rear sill) drawn out across the
+    car; above y_from the half width eases to top_half at y_to (tumblehome)."""
+
+    def half_at(y):
+        if top_half is None or y <= y_from:
+            return half
+        return half + (top_half - half) * min(1.0, (y - y_from) / (y_to - y_from))
+
+    left = [mesh.bm.verts.new((half_at(y), y, z)) for z, y in outline]
+    right = [mesh.bm.verts.new((-half_at(y), y, z)) for z, y in outline]
+    mesh.face(left, mat, facing=(1, 0, 0))
+    mesh.face(right, mat, facing=(-1, 0, 0))
+    cz = sum(z for z, _ in outline) / len(outline)
+    cy = sum(y for _, y in outline) / len(outline)
+    for i in range(len(outline)):
+        j = (i + 1) % len(outline)
+        mid = ((outline[i][0] + outline[j][0]) / 2 - cz, (outline[i][1] + outline[j][1]) / 2 - cy)
+        mesh.face([left[i], left[j], right[j], right[i]], mat, facing=(0, mid[1], mid[0]))
+
+
+# The lower body to the beltline with its short bonnet, then the glasshouse and the roof.
+prism(
+    car,
+    [
+        (-KL + 0.02, SILL),
+        (KL - 0.04, SILL),
+        (KL - 0.02, 0.55),
+        (KL - 0.07, 0.86),
+        (KL - 0.16, 0.95),
+        (KL - 0.5, 1.02),
+        (-KL + 0.03, BELT + 0.05),
+        (-KL + 0.02, 0.5),
+    ],
+    SIDE,
+    "TintCar",
+    top_half=SIDE - 0.02,
+    y_from=0.6,
+    y_to=1.0,
+)
+ROOF = KH - 0.09
+ws0, ws1 = KL - 0.52, KL - 0.98  # the windscreen's foot and head (z)
+prism(
+    car,
+    [(-KL + 0.05, BELT), (ws0, BELT + 0.05), (ws1, ROOF), (-KL + 0.14, ROOF)],
+    KW - 0.035,
+    "CarGlass",
+    top_half=KW - 0.12,
+    y_from=BELT,
+    y_to=ROOF,
+)
+prism(
+    car,
+    [(-KL + 0.12, ROOF), (ws1 + 0.03, ROOF), (ws1 - 0.06, KH - 0.015), (-0.3, KH), (-KL + 0.26, KH - 0.02)],
+    KW - 0.11,
+    "TintCar",
+    top_half=KW - 0.19,
+    y_from=ROOF,
+    y_to=KH,
+)
+# Pillars over the glass: painted bars from the beltline to the roof, leaning in with it.
+for sx in (-1, 1):
+    lo, hi = sx * (KW - 0.052), sx * (KW - 0.125)
+    for z0, z1, t in (
+        (ws0 - 0.03, ws1 - 0.02, 0.05),
+        (0.12, 0.1, 0.06),
+        (-0.62, -0.62, 0.06),
+        (-KL + 0.09, -KL + 0.17, 0.09),
+    ):
+        car.beam((lo, BELT, z0), (hi, ROOF, z1), t, "TintCar")
+for sx in (-1, 1):
+    for z in (KL - 0.62, -KL + 0.55):
+        # The arch: a dark disc a hair proud of the side; the wheel in it.
+        car.tube((sx * (KW - 0.16), WR, z), (sx * (KW - 0.017), WR, z), WR + 0.05, WR + 0.05, "CarTrim", segs=14)
+        car.tube((sx * (KW - 0.16), WR, z), (sx * (KW - 0.009), WR, z), WR, WR, "CarRubber", segs=14)
+        car.tube((sx * (KW - 0.02), WR, z), (sx * KW, WR, z), WR * 0.66, WR * 0.62, "CarWheel", segs=10)
+    # Head and tail lamps, the door mirrors, the door handles.
+    car.box((sx * (KW - 0.17), 0.72, KL - 0.045), (0.24, 0.15, 0.07), "CarLamp")
+    car.box((sx * (KW - 0.085), 0.98, -KL + 0.035), (0.11, 0.34, 0.05), "CarTail")
+    car.box((sx * (SIDE - 0.004), 0.87, 0.2), (0.02, 0.025, 0.14), "CarTrim")
+    car.box((sx * (SIDE - 0.004), 0.87, -0.5), (0.02, 0.025, 0.14), "CarTrim")
+    car.box((sx * (KW - 0.0555), 1.04, ws0 - 0.16), (0.11, 0.13, 0.06), "TintCar")
+car.box((0, 0.38, KL - 0.04), (KW * 1.5, 0.16, 0.06), "CarTrim")
+car.box((0, 0.3, -KL + 0.03), (KW * 1.7, 0.13, 0.06), "CarTrim")
+# Blank yellow plates (軽自動車の自家用は黄地), 330 × 165 mm.
+car.box((0, 0.4, KL - 0.006), (0.33, 0.165, 0.012), "CarPlate")
+car.box((0, 0.58, -KL + 0.012), (0.33, 0.165, 0.016), "CarPlate")
+car.box((0, 0.14, 0), (KW * 1.7, 0.12, KL * 1.7), "CarTrim")
+# The arches' discs reach under the road: flattened just above it, where the tyre hides them.
+for vert in car.bm.verts:
+    vert.co.y = max(vert.co.y, 0.0)
+car.obj("KeiWagon", parent=root)
+
+
+# ---------------------------------------------------------------------------- checks, extras & export
+def check(name, size):
+    """A part must lie in the box the game keeps clear for it."""
+    ob = next(o for o in pc.scene().objects if o.name == name)
+    tol = 1e-3
+    for vert in ob.data.vertices:
+        x, y, z = ob.matrix_world @ vert.co
+        is_in = abs(x) <= size["width"] / 2 + tol and -tol <= y <= size["height"] + tol
+        is_in = is_in and abs(z) <= size.get("depth", size.get("length")) / 2 + tol
+        if not is_in:
+            raise SystemExit(f"{name} leaves its box at {(x, y, z)}: {size}")
+
+
+for part, key in (
+    ("Vending", "vending"),
+    ("VendingDisplayA", "vending"),
+    ("VendingDisplayB", "vending"),
+    ("RecycleBin", "bin"),
+    ("ParkedBike", "bicycle"),
+    ("KeiWagon", "kei"),
+):
+    check(part, S[key])
+root["specSha256"] = hashlib.sha256(SPEC_BYTES).hexdigest()
+tris = {o.name: pc.tris(o) for o in pc.scene().objects if o.type == "MESH"}
+pc.export_glb(OUT)
+log("exported", file=OUT, bytes=os.path.getsize(OUT), tris=tris, total=sum(tris.values()))
+
+if PREVIEW:
+    os.makedirs(PREVIEW, exist_ok=True)
+    # The tints as the game would give them.
+    for name, colour in (("TintVending", 0xC8D4DA), ("TintBike", 0x37597A), ("TintCar", 0xCFC6B4)):
+        pc.MAT[name].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = pc.lin(colour)
+    cam = pc.preview_setup(lens=40, ground=12.0)
+    objs = {o.name: o for o in pc.scene().objects}
+    for name in ("VendingDisplayB",):
+        objs[name].location.x = 1.1
+    objs["RecycleBin"].location.x = 0.8
+    objs["ParkedBike"].location.x = -2.2
+    objs["KeiWagon"].location.x = -4.6
+    for view, (eye, target) in {
+        "vending": ((0.9, 1.5, 3.4), (0.3, 0.95, 0.0)),
+        "bike": ((-0.6, 1.3, 2.2), (-2.2, 0.55, 0.0)),
+        "kei-front": ((-1.2, 1.7, 5.0), (-4.6, 0.8, 0.0)),
+        "kei-rear": ((-8.2, 1.9, -4.4), (-4.6, 0.8, 0.0)),
+    }.items():
+        pc.render(cam, os.path.join(PREVIEW, f"kerbside-{view}.png"), eye, target)

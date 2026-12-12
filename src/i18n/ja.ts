@@ -205,6 +205,7 @@ export const ja = {
   "graphics.wetRoads": "雨の路面",
   "graphics.wetRoadsFull": "水たまりと波紋",
   "graphics.wetRoadsSimple": "濡れた色と艶",
+  "graphics.kerbside": "路肩の自販機・自転車・駐車車両",
   "graphics.streetLights": "街灯の光",
   "graphics.utilityPoles": "電柱の電線",
   "graphics.utilityPolesFull": "すべて",

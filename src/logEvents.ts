@@ -162,6 +162,8 @@ export const LOG_EVENTS = {
    * each pipeline is built in the frame its material is first drawn (in place of pipelines_compiled).
    */
   pipelines_skipped: info({ setting: z.literal("off") }),
+  /** src/world/kerbside.ts could not load public/models/kerbside.glb: the kerbsides stay empty. */
+  kerbside_model_failed: failedWith(),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
@@ -524,6 +526,33 @@ export const LOG_EVENTS = {
     byClass: counts,
     signals: count,
     durationMs: z.number(),
+  }),
+  /**
+   * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
+   * streets, `kerb` places for a car on the carriageway, and why the carriageway's others take none
+   * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
+   * `busStops`: the stops known by then (0: the bus network had not loaded).
+   */
+  kerbside_planned: info({
+    frontage: count,
+    kerb: count,
+    busStops: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
+  /**
+   * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
+   * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
+   * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * noRoom, blocked, parked, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
+   */
+  kerbside_settled: info({
+    judged: count,
+    things: counts,
+    roadCars: count,
+    empty: counts,
+    cpuMs: z.number(),
+    maxSliceMs: z.number(),
   }),
   /**
    * src/world/utilityPoles.ts placed the 電柱 of the road network: `poles` placed (before any is
@@ -1769,6 +1798,8 @@ export const LOG_EVENTS = {
   sign_registry_written: info({ files: z.array(z.string()), signs: count, drawn: count, lanes: count }),
   /** scripts/qa/signMounts.ts: each plate's mounting for the sign review (.qa/signs/mounts.json). */
   sign_mounts_written: info({ file: z.string(), plates: count }),
+  /** scripts/kerbsideSpec.ts wrote the sizes kerbside_parts.py models from. */
+  kerbside_spec_written: info({ file: z.string() }),
   /** scripts/signals.ts wrote the signal-head registry signals.py models from. */
   signal_heads_written: info({ file: z.string(), heads: count }),
   /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */

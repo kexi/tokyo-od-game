@@ -311,6 +311,13 @@ make-landmark-models:
 make-all-landmark-models:
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- --all
 
+# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓の図柄 assets/kerbside/textures を描き直してから）
+make-kerbside-models:
+    pnpm exec tsx scripts/kerbsideSpec.ts
+    pnpm exec oxfmt assets/kerbside/parts.json
+    uv run scripts/textures/vending_textures.py
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
+
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）
 make-orbis-model:
     uv run scripts/textures/orbis_textures.py

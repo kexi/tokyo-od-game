@@ -1,0 +1,282 @@
+{
+  "name": "kerbside",
+  "description": "路肩の生活感（自販機・止めた自転車の列・家の前と路肩の車、src/world/kerbside.ts）。高円寺・新宿・世田谷の路地の昼と夜。-before は ?kerbside=off の同じ構図。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261213,
+    "moment": "2026-12-13T12:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-13T12:00:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-12-13T20:00:00+09:00"
+      }
+    ],
+    "hide": ["traffic", "pedestrians"],
+    "quietS": 5
+  },
+  "sessions": [
+    {
+      "id": "koenji",
+      "start": [35.7045, 139.6497],
+      "views": [
+        {
+          "id": "koenji-lane",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.703781,
+            "lon": 139.64817,
+            "headingDeg": 111,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "高円寺の路地。自販機の列と自転車の列が壁際に立ち、車道に出ていない",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        },
+        {
+          "id": "koenji-bikes",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.704471,
+            "lon": 139.649269,
+            "headingDeg": 15,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "高円寺の路地に止めた自転車の列。前かごとスタンドが見え、地面から浮いていない",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji-before",
+      "start": [35.7045, 139.6497],
+      "params": {
+        "kerbside": "off"
+      },
+      "views": [
+        {
+          "id": "koenji-lane-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.703781,
+            "lon": 139.64817,
+            "headingDeg": 111,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        },
+        {
+          "id": "koenji-bikes-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.704471,
+            "lon": 139.649269,
+            "headingDeg": 15,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji-south",
+      "start": [35.6996, 139.6494],
+      "views": [
+        {
+          "id": "koenji-road",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69966,
+            "lon": 139.64931,
+            "headingDeg": 176,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "幅 9 m の対面の道の両側の路肩に停めた軽自動車。左側通行の向きで、走行車線の外にある",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji-south-before",
+      "start": [35.6996, 139.6494],
+      "params": {
+        "kerbside": "off"
+      },
+      "views": [
+        {
+          "id": "koenji-road-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69966,
+            "lon": 139.64931,
+            "headingDeg": 176,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shinjuku",
+      "start": [35.6917, 139.703],
+      "views": [
+        {
+          "id": "shinjuku-alley",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.690168,
+            "lon": 139.701213,
+            "headingDeg": 348,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "新宿駅の南の細い道。自販機の列と自転車の列",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        },
+        {
+          "id": "shinjuku-mix",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.690027,
+            "lon": 139.701251,
+            "headingDeg": 348,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "新宿駅の南の細い道。自販機・自転車・敷地に停めた車",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shinjuku-before",
+      "start": [35.6917, 139.703],
+      "params": {
+        "kerbside": "off"
+      },
+      "views": [
+        {
+          "id": "shinjuku-alley-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.690168,
+            "lon": 139.701213,
+            "headingDeg": 348,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        },
+        {
+          "id": "shinjuku-mix-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.690027,
+            "lon": 139.701251,
+            "headingDeg": 348,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "setagaya",
+      "start": [35.6436, 139.669],
+      "views": [
+        {
+          "id": "setagaya-corner",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.64443,
+            "lon": 139.669869,
+            "headingDeg": 1,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "世田谷の住宅街の角の自販機と、家の前の車",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        },
+        {
+          "id": "setagaya-machines",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.644695,
+            "lon": 139.66974,
+            "headingDeg": 143,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "世田谷の住宅街の角の自販機の列を、道の反対の向きから",
+            "night": "夜は自販機の前面が光り、足元の地面が明るい。店名・メーカー名は読めない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "setagaya-before",
+      "start": [35.6436, 139.669],
+      "params": {
+        "kerbside": "off"
+      },
+      "views": [
+        {
+          "id": "setagaya-corner-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.64443,
+            "lon": 139.669869,
+            "headingDeg": 1,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        },
+        {
+          "id": "setagaya-machines-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.644695,
+            "lon": 139.66974,
+            "headingDeg": 143,
+            "lookAheadM": 18
+          },
+          "expect": {
+            "things": "何も置いていない同じ構図",
+            "night": "変更前と同じ"
+          }
+        }
+      ]
+    }
+  ]
+}

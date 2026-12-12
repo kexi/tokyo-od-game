@@ -186,6 +186,7 @@ export const zh: Messages = {
   "graphics.wetRoads": "雨天路面",
   "graphics.wetRoadsFull": "积水与涟漪",
   "graphics.wetRoadsSimple": "湿润色泽",
+  "graphics.kerbside": "路边的自动售货机、自行车与停放车辆",
   "graphics.streetLights": "路灯照明",
   "graphics.utilityPoles": "电线杆电线",
   "graphics.utilityPolesFull": "全部",
