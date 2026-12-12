@@ -48,7 +48,7 @@ import {
 } from "../src/world/streetTreePlan";
 import { dayOfYear, leavesOn, OWN_DAYS, TOKYO_PHENOLOGY } from "../src/world/streetTreeSeason";
 import { PIT_NODE, TREE_SPEC, TREE_SPEC_PATH, TREE_PIT, treeNode } from "../src/world/streetTreeSpec";
-import { StreetTrees, TREE_LOD, type StreetTreeDeps } from "../src/world/streetTrees";
+import { packTree, StreetTrees, TREE_LOD, type StreetTreeDeps } from "../src/world/streetTrees";
 import { STREET_LIFT_M } from "../src/world/terrainSurface";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -632,7 +632,9 @@ describe("the trees in the world", () => {
     const [site] = trees.sites();
     const mesh = drawn().find((m) => m.castShadow)!;
     const packed = mesh.geometry.getAttribute("treeWood").getW(0);
-    expect(Math.floor(packed) / 10).toBeCloseTo(site.lift, 1);
+    // Ten metres tall: pruned up over the lanes, which the thousand says.
+    expect((Math.floor(packed) - 1000) / 10).toBeCloseTo(site.lift, 1);
+    expect(Math.floor(packTree({ ...site, stands: 5 })) / 10).toBeCloseTo(site.lift, 1);
     expect(packed % 1).toBeCloseTo(site.seed * 0.99, 4);
     const kerb = mesh.geometry.getAttribute("treeKerb");
     // Where the lanes begin, as the shader measures it: at `d` from the trunk towards them.

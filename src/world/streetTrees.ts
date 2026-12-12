@@ -43,7 +43,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
 import { GRAPHICS } from "../device";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
@@ -104,6 +104,9 @@ export const TREE_LOD: Record<
 /** Trees within this of the camera are stood on the ground and asked whether a building is there (m). */
 const SETTLE_RADIUS = 260;
 const SETTLE_MS = 2000;
+/** Main-thread time a frame for that (ms), and the trees it always gets through: 170 at once took 9 ms. */
+const SETTLE_SLICE_MS = 0.8;
+const SETTLE_LEAST = 4;
 /** JARTIC's code of 普通自転車歩道通行可 (roads.ts Segment.rules). */
 const PAVEMENT_CYCLING = 81;
 /** Height of the trunk's collider (m): over the roof of every car. */
@@ -195,18 +198,24 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   // positionLocal has the instance's matrix in it by now: the world's frame, for the meshes stand at its origin.
   const isCrown = isLeaf.add(step(order, -0.2).sub(isPit));
   const over = positionLocal.y.sub(kerb.w);
-  // `lift` in tenths of a metre, whole, and the sway's phase after the point (packed: fill).
-  const lift = floor(wood.w).mul(0.1);
+  // Packed (packTree): whole, `lift` in tenths of a metre and TALL; after the point, the sway's phase.
+  const whole = floor(wood.w);
+  const isTall = step(TALL, whole);
+  const lift = whole.sub(isTall.mul(TALL)).mul(0.1);
   const phase = fract(wood.w).mul(6.283);
-  // Cut level at `lift`, a little of the shape left so that the cards do not all lie in one plane.
-  // The leaves alone: bare twigs hide nothing, and their card's foot drawn up hung as a spike.
-  const raised = max(over, lift.add(over.sub(lift).mul(0.12)))
-    .sub(over)
-    .mul(isLeaf);
-  // Over the lanes and low: in to the kerb.
+  // How far past the kerb, over the lanes.
   const past = max(positionLocal.x.mul(kerb.x).add(positionLocal.z.mul(kerb.y)).sub(kerb.z), 0);
-  const low = smoothstep(CROWN_CLEAR.value.road, CROWN_CLEAR.value.road + 1.2, over).oneMinus();
-  const drawnIn = past.mul(low).mul(isPit.oneMinus());
+  const { road } = CROWN_CLEAR.value;
+  // Cut level at `least`, a little of the shape left so that the cards do not all lie in one plane.
+  const cutAt = (least: Node<"float">) => max(over, least.add(over.sub(least).mul(0.12))).sub(over);
+  // A tall tree is pruned up over the lanes, branches and all. The leaves alone keep to `lift` beside them:
+  // bare twigs hide nothing, and their card's foot drawn up hung as a spike.
+  const overLanes = smoothstep(0, 1, past).mul(isTall).mul(isPit.oneMinus());
+  const raised = mix(cutAt(lift).mul(isLeaf), cutAt(float(road)), overLanes);
+  // A low one, with nothing above to prune up to, is drawn in to the kerb. Why not the tall one too: a card
+  // half under the cut and half over it was drawn out right across the street, 13 m of it on a ケヤキ 24 m wide.
+  const low = smoothstep(road, road + 1.2, over).oneMinus();
+  const drawnIn = past.mul(low).mul(isTall.oneMinus()).mul(isPit.oneMinus());
   const pruned = positionLocal.add(vec3(kerb.x.mul(drawnIn).negate(), raised, kerb.y.mul(drawnIn).negate()));
 
   const up = positionGeometry.y.mul(0.1);
@@ -243,6 +252,22 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   return m;
 }
 
+/** Added to the packed lift of a tree tall enough to be pruned up over the lanes. */
+const TALL = 1000;
+/** The height from which it is (m): over CROWN_CLEAR's road there is a crown left. */
+const TALL_FROM = 8;
+
+/** A tree's prune and sway in one number, as treeMaterial unpacks them. */
+export function packTree(tree: {
+  lift: number;
+  seed: number;
+  height: number;
+  stands: number | null;
+}): number {
+  const isTall = (tree.stands ?? tree.height) >= TALL_FROM;
+  return (isTall ? TALL : 0) + Math.round(tree.lift * 10) + tree.seed * 0.99;
+}
+
 const BARK_OF: Partial<Record<LeafKind, keyof Omit<typeof BARK.value, "spread">>> = {
   plane: "plane",
   cherry: "cherry",
@@ -268,6 +293,7 @@ export class StreetTrees {
   private readonly body: RAPIER.RigidBody;
   private readonly walks = new Map<string, number | null>();
   private pavingSeen = -1;
+  private queue: Tree[] = [];
   private lastSettle = performance.now() - SETTLE_MS * 0.75;
   private isDirty = true;
   private isPrewarming = false;
@@ -443,6 +469,7 @@ export class StreetTrees {
   private clear(): void {
     for (const tree of this.trees) this.dropCollider(tree);
     this.trees = [];
+    this.queue = [];
     this.walks.clear();
     this.graph = null;
     this.isDirty = true;
@@ -489,8 +516,9 @@ export class StreetTrees {
     const isSettleDue = quality !== "off" && now - this.lastSettle > SETTLE_MS;
     if (isSettleDue) {
       this.lastSettle = now;
-      this.settle(at);
+      this.queueNear(at);
     }
+    this.settleSome();
     const day = this.deps.day();
     const hasTurned = Math.abs(day - this.filledDay) > 0.25;
     const hasMoved = Math.hypot(at.x - this.filledAt.x, at.z - this.filledAt.z) > 5;
@@ -517,19 +545,24 @@ export class StreetTrees {
     return isOnAsphalt ? ground + STREET_LIFT_M : ground;
   }
 
-  /** Near the camera: on the ground as it has come in, clear of the walkers, out of the buildings. */
-  private settle(eye: Vector3): void {
-    const graph = this.graph;
-    if (!graph) return;
-    const { deps } = this;
-    const paving = deps.pavingCount();
+  /** The trees near the camera, to be stood anew over the next frames. */
+  private queueNear(at: Vector3): void {
+    const paving = this.deps.pavingCount();
     if (paving !== this.pavingSeen) {
       this.pavingSeen = paving;
       this.walks.clear();
     }
-    for (const tree of this.trees) {
-      const isFar = Math.hypot(tree.x - eye.x, tree.z - eye.z) > SETTLE_RADIUS;
-      if (isFar) continue;
+    this.queue = this.trees.filter((tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS);
+  }
+
+  /** On the ground as it has come in, clear of the walkers, out of the buildings. */
+  private settleSome(): void {
+    const { graph, deps } = this;
+    if (!graph) return;
+    const t0 = performance.now();
+    for (let n = 0; this.queue.length > 0; n++) {
+      if (n >= SETTLE_LEAST && performance.now() - t0 > SETTLE_SLICE_MS) return;
+      const tree = this.queue.pop()!;
       const spot = this.besideWalkers(graph, tree);
       const { x, z } = spot ?? { x: tree.planned.x, z: tree.planned.y };
       const ground = this.footAt(tree, x, z);
@@ -651,8 +684,7 @@ export class StreetTrees {
       const { r, g, b } = leaves.colour;
       level.own.treeLeaves.setXYZW(i, r * own, g * own, b * own, leaves.share);
       bark.setHex(BARK.value[BARK_OF[tree.kind.leaf] ?? "plain"]);
-      const packed = Math.round(tree.lift * 10) + tree.seed * 0.99;
-      level.own.treeWood.setXYZW(i, bark.r * own, bark.g * own, bark.b * own, packed);
+      level.own.treeWood.setXYZW(i, bark.r * own, bark.g * own, bark.b * own, packTree(tree));
       const { kerb } = tree;
       if (kerb)
         level.own.treeKerb.setXYZW(i, kerb.x, kerb.z, tree.x * kerb.x + tree.z * kerb.z + kerb.d, ground);
@@ -738,6 +770,7 @@ export class StreetTrees {
     }
     // The graph and the walkers' lines are of the old frame until the new network comes.
     this.graph = null;
+    this.queue = [];
     this.walks.clear();
     this.isDirty = true;
     this.lastFill = -Infinity;
