@@ -79,7 +79,7 @@ import { darkness } from "./streetLights";
 
 /**
  * The far traffic at night: streams of white headlamps and red tail lamps on the 幹線 and the 都市高速
- * from where the traffic AI's cars end (some 500 m) out to 8 km. Only lights: no cars, no bodies,
+ * from where the traffic AI's cars end (600 m) out to 8 km. Only lights: no cars, no bodies,
  * nothing the traffic, the rules or the collisions know of (knowledge/far-lights.md).
  *
  * One draw call: a quad per slot (farLightsPlan.ts), InstancedBufferGeometry. The vertex shader finds
