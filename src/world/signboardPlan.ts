@@ -177,6 +177,49 @@ const FACING = 0.8;
 const probe = new Vector3();
 const onRoad = new Vector3();
 
+/** Walls turning less than this from the one before go on as one front (cosine: 5°). */
+const STRAIGHT = Math.cos((5 * Math.PI) / 180);
+
+/**
+ * The walls with the pieces of one straight front joined: LOD1 cuts a front where a neighbour or a survey
+ * point meets it, and a sign belongs at the building's corner, not at such a cut.
+ */
+export function wholeWalls(walls: readonly Wall[]): Wall[] {
+  const key = (x: number, z: number) => `${Math.round(x * 20)},${Math.round(z * 20)}`;
+  const from = new Map(walls.map((w) => [key(w.ax, w.az), w]));
+  const isStraightOn = (w: Wall, next: Wall): boolean => {
+    const [ux, uz, vx, vz] = [w.bx - w.ax, w.bz - w.az, next.bx - next.ax, next.bz - next.az];
+    return (ux * vx + uz * vz) / (Math.hypot(ux, uz) * Math.hypot(vx, vz) || 1) > STRAIGHT;
+  };
+  // Walks start at the corners, so that no front is cut where a walk happens to begin; a ring without
+  // one (a round tower) starts anywhere.
+  const midway = new Set<Wall>();
+  for (const w of walls) {
+    const next = from.get(key(w.bx, w.bz));
+    if (next && isStraightOn(w, next)) midway.add(next);
+  }
+  const starts = [...walls.filter((w) => !midway.has(w)), ...midway];
+  const taken = new Set<Wall>();
+  const fronts: Wall[] = [];
+  for (const start of starts) {
+    let at: Wall | undefined = start;
+    let front: Wall | null = null;
+    while (at && !taken.has(at)) {
+      taken.add(at);
+      // Against the whole front so far, so a round tower does not become one wall.
+      if (front && isStraightOn(front, at)) {
+        front.bx = at.bx;
+        front.bz = at.bz;
+      } else {
+        front = { ...at };
+        fronts.push(front);
+      }
+      at = from.get(key(at.bx, at.bz));
+    }
+  }
+  return fronts;
+}
+
 /**
  * The walls that face a street within SIGNBOARD_WALL.maxSetback of its edge, the widest road first,
  * then the longest wall.
@@ -226,7 +269,7 @@ export function planColumns(
   const isCutDown =
     !decks.isEmpty && building.walls.some((w) => decks.surfacesOver(w.ax, w.az, MAX_MARGIN).length > 0);
   if (isCutDown) return { columns: [], skip: "deck" };
-  const walls = streetWalls(building.walls, graph);
+  const walls = streetWalls(wholeWalls(building.walls), graph);
   const columns: SignColumn[] = [];
   let skip: SignSkip | null = walls.length === 0 ? "no-street" : null;
   const wanted = size.width * (0.85 + 0.3 * hash(building.seed, 0x71d7));
@@ -323,14 +366,17 @@ export function panelsOf(
   return out;
 }
 
+/** More storeys than any building with signs has (SIGNBOARD_MAX_HEIGHT over the least drawn storey). */
+const SIGNBOARD_MAX_STOREYS = 18;
+
 /** 商業地域 and 近隣商業地域: where the bars' signs are used. */
 const NIGHT_ZONES = new Set(
   ["近隣商業地域", "商業地域"].map((name) => ZONES.indexOf(name as (typeof ZONES)[number])),
 );
 
 /**
- * The face (index into `shops`) of each storey's sign, none twice in a building: from the seed, and
- * no bar outside the commercial zones. Deterministic, so a building keeps its tenants.
+ * The face (index into `shops`) of each storey's sign, none twice on a building: from the seed, and no
+ * bar outside the commercial zones. Deterministic, so a building keeps its tenants.
  */
 export function faceOf(
   building: { seed: number; zone: number },
@@ -339,17 +385,14 @@ export function faceOf(
   shops: readonly SignboardShop[],
 ): number {
   const hasBars = NIGHT_ZONES.has(building.zone) || building.zone === 0;
-  // A walk through the faces by a step coprime with their count visits each once before repeating.
-  const n = shops.length;
+  const allowed = [...shops.keys()].filter((i) => hasBars || shops[i].kind !== "bar");
+  // A walk through them by a step that shares no factor with their count meets each once before any
+  // twice.
+  const n = allowed.length;
   const steps = [5, 7, 11, 13, 17, 19, 23].filter((s) => n % s !== 0);
   const step = steps[Math.floor(hash(building.seed, 0xfa7) * steps.length)];
   const first = Math.floor(hash(building.seed, 0xface) * n);
-  let at = first + (storey + column * 8) * step;
-  for (let tries = 0; tries < n; tries++, at++) {
-    const isBar = shops[at % n].kind === "bar";
-    if (!isBar || hasBars) return at % n;
-  }
-  return first;
+  return allowed[(first + (storey + column * SIGNBOARD_MAX_STOREYS) * step) % n];
 }
 
 /** The shop's own ±30 min on its kind's hours (districtRules.ts isShopOpen's `shift`). */

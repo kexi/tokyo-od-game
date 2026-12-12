@@ -33,7 +33,6 @@ export type SignCandidate = {
   seed: number;
   zone: number;
   storeyM: number;
-  tallM: number;
   rule: SignboardRule;
 };
 
@@ -41,8 +40,6 @@ export type SignCandidate = {
 const MAX_LEAN = 0.3;
 /** Height (m) over the building's lowest vertex within which a vertex is on its base. */
 const BASE_BAND = 0.3;
-/** Ends closer than this (m) are one corner. */
-const CORNER_M = 0.02;
 
 /** The buffers to transfer with a worker's reply. */
 export function signWallBuffers(walls: SignWalls): ArrayBuffer[] {
@@ -64,7 +61,9 @@ export function* signWallSteps(
 ): Generator<void, SignWalls | null> {
   const isEmpty = candidates.length === 0 || count === 0;
   if (isEmpty) return null;
-  const byId = new Map(candidates.map((c) => [c.id, { c, low: Infinity, edges: [] as number[] }]));
+  const byId = new Map(
+    candidates.map((c) => [c.id, { c, low: Infinity, high: -Infinity, edges: [] as number[] }]),
+  );
   const points = new Float64Array(count * 3);
   const heights = new Float64Array(count);
   const p = new Float64Array(3);
@@ -72,7 +71,9 @@ export function* signWallSteps(
   // its centre (a tile is a few hundred metres across: 0.01°).
   ecefAt(0, p);
   const length = Math.hypot(p[0], p[1], p[2]) || 1;
-  const up = [p[0] / length, p[1] / length, p[2] / length];
+  const ux = p[0] / length;
+  const uy = p[1] / length;
+  const uz = p[2] / length;
   for (let i = 0; i < count; i++) {
     const isChunkStart = i % 4096 === 0;
     if (isChunkStart) yield;
@@ -80,42 +81,57 @@ export function* signWallSteps(
     if (!building) continue;
     ecefAt(i, p);
     points.set(p, i * 3);
-    heights[i] = p[0] * up[0] + p[1] * up[1] + p[2] * up[2];
+    heights[i] = p[0] * ux + p[1] * uy + p[2] * uz;
     building.low = Math.min(building.low, heights[i]);
+    building.high = Math.max(building.high, heights[i]);
   }
   const triangles = Math.floor((index ? index.length : count) / 3);
+  // No arrays per triangle: a dense tile has tens of thousands, most of them of no candidate.
   for (let t = 0; t < triangles; t++) {
     const isChunkStart = t % 4096 === 0;
     if (isChunkStart) yield;
-    const corners = [0, 1, 2].map((k) => (index ? index[t * 3 + k] : t * 3 + k));
-    const building = byId.get(idAt(corners[0]));
+    const v0 = index ? index[t * 3] : t * 3;
+    const building = byId.get(idAt(v0));
     if (!building) continue;
-    const onBase = corners.filter((v) => heights[v] - building.low < BASE_BAND);
-    const isBaseEdge = onBase.length === 2;
+    const v1 = index ? index[t * 3 + 1] : t * 3 + 1;
+    const v2 = index ? index[t * 3 + 2] : t * 3 + 2;
+    const base = building.low + BASE_BAND;
+    const is0 = heights[v0] < base;
+    const is1 = heights[v1] < base;
+    const is2 = heights[v2] < base;
+    const isBaseEdge = Number(is0) + Number(is1) + Number(is2) === 2;
     if (!isBaseEdge) continue;
-    const [a, b, c] = corners.map((v) => v * 3);
-    const ux = points[b] - points[a];
-    const uy = points[b + 1] - points[a + 1];
-    const uz = points[b + 2] - points[a + 2];
-    const vx = points[c] - points[a];
-    const vy = points[c + 1] - points[a + 1];
-    const vz = points[c + 2] - points[a + 2];
-    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    const size = Math.hypot(n[0], n[1], n[2]);
+    const a = v0 * 3;
+    const b = v1 * 3;
+    const c = v2 * 3;
+    const px = points[b] - points[a];
+    const py = points[b + 1] - points[a + 1];
+    const pz = points[b + 2] - points[a + 2];
+    const qx = points[c] - points[a];
+    const qy = points[c + 1] - points[a + 1];
+    const qz = points[c + 2] - points[a + 2];
+    const nx = py * qz - pz * qy;
+    const ny = pz * qx - px * qz;
+    const nz = px * qy - py * qx;
+    const size = Math.hypot(nx, ny, nz);
     const isFlat = size < 1e-6;
     if (isFlat) continue;
-    const isWall = Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) / size < MAX_LEAN;
+    const isWall = Math.abs(nx * ux + ny * uy + nz * uz) / size < MAX_LEAN;
     if (!isWall) continue;
-    const [e, f] = onBase.map((v) => v * 3);
+    const e = is0 ? a : b;
+    const f = is2 ? c : b;
     const ex = points[f] - points[e];
     const ey = points[f + 1] - points[e + 1];
     const ez = points[f + 2] - points[e + 2];
     // (b − a) × up along the triangle's outward normal, else the edge the other way round.
-    const out =
-      (ey * up[2] - ez * up[1]) * n[0] + (ez * up[0] - ex * up[2]) * n[1] + (ex * up[1] - ey * up[0]) * n[2];
-    const [from, to] = out > 0 ? [e, f] : [f, e];
-    for (const at of [from, to]) building.edges.push(points[at], points[at + 1], points[at + 2]);
+    const out = (ey * uz - ez * uy) * nx + (ez * ux - ex * uz) * ny + (ex * uy - ey * ux) * nz;
+    const isForward = out > 0;
+    const from = isForward ? e : f;
+    const to = isForward ? f : e;
+    building.edges.push(points[from], points[from + 1], points[from + 2]);
+    building.edges.push(points[to], points[to + 1], points[to + 2]);
   }
+  yield;
   const whole = [...byId.values()].filter((b) => isClosed(b.edges));
   if (whole.length === 0) return null;
   const start = new Uint32Array(whole.length + 1);
@@ -128,23 +144,25 @@ export function* signWallSteps(
     panels: Uint8Array.from(whole, (b) => b.c.rule.panels),
     zone: Uint8Array.from(whole, (b) => b.c.zone),
     storeyM: Float32Array.from(whole, (b) => b.c.storeyM),
-    tallM: Float32Array.from(whole, (b) => b.c.tallM),
+    // Measured here in doubles: the façade's own height is up to 0.3 m off (Float32 ECEF), and the top
+    // sign would stand over the roof by it.
+    tallM: Float32Array.from(whole, (b) => b.high - b.low),
     start,
     edges,
   };
 }
 
-/** Whether the edges go round in rings: as many leave every corner as arrive at it. */
+/**
+ * Whether the edges go round in rings: as many leave every corner as arrive at it. The corners of one
+ * building are copies of the same vertices, so equal to the centimetre.
+ */
 function isClosed(edges: readonly number[]): boolean {
   const isTooFew = edges.length < 3 * 6;
   if (isTooFew) return false;
-  const corners: Array<{ x: number; y: number; z: number; balance: number }> = [];
+  const balance = new Map<string, number>();
   for (let i = 0; i < edges.length; i += 3) {
-    const [x, y, z] = [edges[i], edges[i + 1], edges[i + 2]];
-    const step = i % 6 === 0 ? 1 : -1;
-    const known = corners.find((c) => Math.hypot(c.x - x, c.y - y, c.z - z) < CORNER_M);
-    if (known) known.balance += step;
-    else corners.push({ x, y, z, balance: step });
+    const corner = `${Math.round(edges[i] * 100)},${Math.round(edges[i + 1] * 100)},${Math.round(edges[i + 2] * 100)}`;
+    balance.set(corner, (balance.get(corner) ?? 0) + (i % 6 === 0 ? 1 : -1));
   }
-  return corners.every((c) => c.balance === 0);
+  return [...balance.values()].every((n) => n === 0);
 }

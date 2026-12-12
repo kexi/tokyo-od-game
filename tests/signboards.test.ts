@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { Object3D, PerspectiveCamera, Scene, Vector3 } from "three";
+import { afterEach, describe, expect, it } from "vitest";
+import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";
 import {
   HIGHEST_EDGE,
@@ -13,12 +15,13 @@ import type { BuildingRecords } from "../src/world/buildingRecords";
 import { computeBuildingFacade } from "../src/world/buildingFacadeData";
 import {
   facadeRule,
+  isShopOpen,
   signboardRule,
   usageCode,
-  ZONES,
   zoneCode,
   type BuildingFacts,
 } from "../src/world/districtRules";
+import { facadeUniforms } from "../src/world/facade";
 import { unpackFacade } from "../src/world/facadeData";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import {
@@ -31,9 +34,11 @@ import {
 import {
   distanceToSegment,
   faceOf,
+  kindsOf,
   panelsOf,
   planColumns,
   segmentsApart,
+  wholeWalls,
   SignSurroundings,
   type SignBuilding,
   type SignObstacle,
@@ -46,6 +51,8 @@ import {
   SIGNBOARD_SHOPS,
   SIGNBOARD_SHOPS_PATH,
 } from "../src/world/signboardShops";
+import { SIGNBOARD_LOD, Signboards } from "../src/world/signboards";
+import type { SignWalls } from "../src/world/signWalls";
 
 const ROOT = join(import.meta.dirname, "..");
 const LAT0 = 35.694;
@@ -263,6 +270,21 @@ describe("the walls taken from a tile (signWalls.ts, in the façade worker)", ()
     }
   });
 
+  it("looks outwards whichever corner a wall's triangles start from, and measures heights in doubles", () => {
+    const plain = tile(many);
+    const a = compute(plain, records(seeds)).signs;
+    for (const on of [1, 2]) {
+      // Every triangle starts `on` vertices on: the base edge comes in the other orders.
+      const turned = { positions: plain.positions.slice(), ids: plain.ids };
+      for (let v = 0; v < turned.ids.length; v++) {
+        const to = v - (v % 3) + ((v + on) % 3);
+        turned.positions.set(plain.positions.subarray(v * 3, v * 3 + 3), to * 3);
+      }
+      expect(compute(turned, records(seeds)).signs?.edges).toEqual(a?.edges);
+    }
+    for (const tall of a?.tallM ?? []) expect(Math.abs(tall - 20)).toBeLessThan(0.05);
+  });
+
   it("reads the same walls through an index, and the same on every load", () => {
     const plain = compute(tile(many), records(seeds));
     expect(compute(tile(many), records(seeds), true).signs).toEqual(plain.signs);
@@ -297,9 +319,89 @@ describe("which wall they hang on", () => {
     expect(Math.min(c.x, 10 - c.x)).toBeLessThan(1);
   });
 
-  it("puts none on a building away from every street, nor on one whose wall only looks at another", () => {
+  it("puts none on a building away from every street", () => {
     const graph = around(graphOf(ew(6)));
     expect(planColumns(shopSouth(6, 8), graph)).toEqual({ columns: [], skip: "no-street" });
+  });
+
+  it("puts none on the side and back walls beside a street, only on the wall that faces it", () => {
+    const graph = around(graphOf(ew(6)));
+    const [north, east, south, west] = box(0, 10, 3.5, 5);
+    // All of them lie within 3 m of the road's edge; without the north wall none looks at the street.
+    expect(planColumns(shopSouth(6, 0.5, { walls: [east, south, west] }), graph).columns).toHaveLength(0);
+    const walls = [east, south, west, north];
+    const { columns } = planColumns(shopSouth(6, 0.5, { columns: 2, walls }), graph);
+    expect(columns.length).toBeGreaterThan(0);
+    for (const c of columns) expect(c.oz).toBeCloseTo(-1, 3);
+  });
+
+  it("hangs at the building's corner where its front is cut into pieces, and no round tower is one wall", () => {
+    const [front] = box(0, 16, 3.5, 12);
+    const at = (t: number) => ({
+      x: front.ax + (front.bx - front.ax) * t,
+      z: front.az + (front.bz - front.az) * t,
+    });
+    const piece = (t0: number, t1: number): Wall => ({
+      ax: at(t0).x,
+      az: at(t0).z,
+      bx: at(t1).x,
+      bz: at(t1).z,
+    });
+    const cut = [piece(0, 0.25), piece(0.25, 0.75), piece(0.75, 1)];
+    for (const walls of [cut, cut.toReversed(), [cut[1], cut[0], cut[2]]]) {
+      expect(wholeWalls(walls)).toHaveLength(1);
+      for (const seed of [1, 2, 3, 4]) {
+        const [c] = planColumns(shopSouth(6, 0.5, { seed, walls }), around(graphOf(ew(6)))).columns;
+        expect(Math.min(c.x, 16 - c.x)).toBeLessThan(1);
+      }
+    }
+    const round = (k: number) => [10 * Math.cos((k * Math.PI) / 60), 10 * Math.sin((k * Math.PI) / 60)];
+    const tower = Array.from({ length: 120 }, (_, i) => {
+      const [ax, az] = round(i);
+      const [bx, bz] = round((i + 1) % 120);
+      return { ax, az, bx, bz };
+    });
+    const fronts = wholeWalls(tower);
+    expect(fronts.length).toBeGreaterThan(20);
+    for (const f of fronts) expect(Math.hypot(f.bx - f.ax, f.bz - f.az)).toBeLessThan(4);
+  });
+
+  it("keeps its signs' ends out of a side street's carriageway at the corner", () => {
+    // A side street mapped over the building's west end: x −6 … 2, from the front street southwards.
+    const graph = graphOf(
+      ew(6),
+      street(
+        [
+          [-2, 0],
+          [-2, -60],
+        ],
+        8,
+      ),
+    );
+    const found = Array.from({ length: 40 }, (_, i) =>
+      planColumns(shopSouth(6, 0.5, { seed: 1 + i * 31, columns: 2 }), around(graph)),
+    );
+    expect(found.some((f) => f.skip === "carriageway")).toBe(true);
+    for (const c of found.flatMap((f) => f.columns)) expect(tipOf(c).x).toBeGreaterThanOrEqual(1 - 1e-2);
+  });
+
+  it("hangs none on a building under a viaduct (drawn cut down to its soffit)", () => {
+    const deck = ew(12, {
+      source: "osm",
+      cls: "expressway",
+      structure: "viaduct",
+      level: 1,
+      xid: "test:0",
+      heights: [52, 52],
+    });
+    expect(planColumns(shopSouth(6, 0.5), around(graphOf(ew(6), deck)))).toEqual({
+      columns: [],
+      skip: "deck",
+    });
+    expect(planColumns(shopSouth(6, 0.5), around(graphOf(ew(6)))).columns).toHaveLength(1);
+    // A deck over the back of the building only: it is cut down whole, its front wall too.
+    const behind = { ...deck, coords: deck.coords.map((c, k) => (k % 2 === 1 ? c - 20 * M_LAT : c)) };
+    expect(planColumns(shopSouth(6, 0.5), around(graphOf(ew(6), behind))).skip).toBe("deck");
   });
 
   it("puts none along a bridge, a tunnel or a road off the ground", () => {
@@ -362,10 +464,12 @@ describe("which wall they hang on", () => {
     expect(planColumns(building, around(graph, posts))).toEqual({ columns: [], skip: "furniture" });
   });
 
-  it("gives a wide building its second column on another corner", () => {
+  it("gives a wide building its second column on another corner, and a narrow one only the first", () => {
     const { columns } = planColumns(shopSouth(6, 0.5, { columns: 2 }), around(graphOf(ew(6))));
     expect(columns).toHaveLength(2);
     expect(Math.hypot(columns[0].x - columns[1].x, columns[0].z - columns[1].z)).toBeGreaterThan(4);
+    const narrow = shopSouth(6, 0.5, { columns: 2, walls: box(0, 4, 3.5, 12) });
+    expect(planColumns(narrow, around(graphOf(ew(6)))).columns).toHaveLength(1);
   });
 
   it("is the same for the same building, wherever the frame's origin is", () => {
@@ -426,18 +530,17 @@ describe("how high they hang", () => {
 });
 
 describe("what they say", () => {
-  it("shows a building no shop twice in a column, and no bar outside the commercial zones", () => {
-    const quiet = ZONES.indexOf("第2種住居地域");
-    for (let seed = 1; seed < 200; seed++) {
-      const faces = [1, 2, 3, 4, 5, 6, 7].map((s) =>
-        faceOf({ seed, zone: zoneCode("商業地域") }, 0, s, SIGNBOARD_SHOPS),
-      );
-      expect(new Set(faces).size).toBe(faces.length);
-      for (const storey of [1, 2, 3, 4])
-        expect(SIGNBOARD_SHOPS[faceOf({ seed, zone: quiet }, 0, storey, SIGNBOARD_SHOPS)].kind).not.toBe(
-          "bar",
+  it("shows a building no shop twice, over both its columns, and no bar outside the commercial zones", () => {
+    for (const label of ["商業地域", "第2種住居地域", "準工業地域"])
+      for (let seed = 1; seed < 400; seed++) {
+        const building = { seed: seed * 7919, zone: zoneCode(label) };
+        const faces = [0, 1].flatMap((column) =>
+          Array.from({ length: 15 }, (_, i) => faceOf(building, column, i + 1, SIGNBOARD_SHOPS)),
         );
-    }
+        expect(new Set(faces).size, label).toBe(faces.length);
+        const hasBar = faces.some((f) => SIGNBOARD_SHOPS[f].kind === "bar");
+        if (label !== "商業地域") expect(hasBar).toBe(false);
+      }
   });
 
   it("names only invented shops: none matches or contains a real chain's name, and none is used twice", () => {
@@ -491,68 +594,120 @@ it("measures the distance between two segments (wires beside a sign)", () => {
 
 /** The class itself, with a stand-in for the near town and the ground. */
 describe("the signs in the world (Signboards)", () => {
-  const setUp = async () => {
-    const { Signboards } = await import("../src/world/signboards");
-    const { Scene, PerspectiveCamera, Object3D } = await import("three");
-    const m = frame.localToEcef.elements;
-    const ecef = (x: number, z: number) => [
-      m[0] * x + m[8] * z + m[12],
-      m[1] * x + m[9] * z + m[13],
-      m[2] * x + m[10] * z + m[14],
-    ];
-    const walls = box(0, 10, 3.5, 15);
-    const signs = {
-      seed: Uint32Array.of(4242),
-      columns: Uint8Array.of(1),
-      panels: Uint8Array.of(4),
-      zone: Uint8Array.of(zoneCode("商業地域")),
-      storeyM: Float32Array.of(3.5),
-      tallM: Float32Array.of(17.5),
-      start: Uint32Array.of(0, 4),
-      edges: Float64Array.from(walls.flatMap((w) => [...ecef(w.ax, w.az), ...ecef(w.bx, w.bz)])),
-    };
-    const state = { frame, ground: 0 as number | null, isHidden: false };
-    const source = { signTiles: new Map([[new Object3D(), [signs]]]), signTilesVersion: 1 };
+  type Copy = { x1?: number; tall?: number; seed?: number; walls?: Wall[] };
+  const m = frame.localToEcef.elements;
+  const ecef = (x: number, z: number) => [
+    m[0] * x + m[8] * z + m[12],
+    m[1] * x + m[9] * z + m[13],
+    m[2] * x + m[10] * z + m[14],
+  ];
+  /** A building's walls as a tile holds them. */
+  const wallsOf = ({ x1 = 10, tall = 17.5, seed = 4242, walls = box(0, x1, 3.5, 15) }: Copy): SignWalls => ({
+    seed: Uint32Array.of(seed),
+    columns: Uint8Array.of(1),
+    panels: Uint8Array.of(4),
+    zone: Uint8Array.of(zoneCode("商業地域")),
+    storeyM: Float32Array.of(3.5),
+    tallM: Float32Array.of(tall),
+    start: Uint32Array.of(0, walls.length),
+    edges: Float64Array.from(walls.flatMap((w) => [...ecef(w.ax, w.az), ...ecef(w.bx, w.bz)])),
+  });
+  const setUp = (over: { isOff?: boolean } = {}) => {
+    const state = { frame, ground: 0 as number | null, isHidden: false, isOpen: true, hour: 19, asked: 0 };
+    const source = { signTiles: new Map<Object3D, SignWalls[]>(), signTilesVersion: 0 };
     const signboards = new Signboards(new Scene(), {
       source,
-      groundAt: () => state.ground,
-      isOpen: () => true,
+      groundAt: () => {
+        state.asked++;
+        return state.ground;
+      },
+      isOpen: () => state.isOpen,
       isHidden: () => state.isHidden,
       frame: () => state.frame,
+      ...over,
     });
+    const load = (copy: Copy = {}) => {
+      const tile = new Object3D();
+      source.signTiles.set(tile, [wallsOf(copy)]);
+      source.signTilesVersion++;
+      return tile;
+    };
+    const drop = (tile: Object3D) => {
+      source.signTiles.delete(tile);
+      source.signTilesVersion++;
+    };
     const camera = new PerspectiveCamera();
     let now = performance.now();
-    /** A few seconds of frames. */
-    const run = () => {
-      for (let i = 0; i < 10; i++) signboards.update(camera, (now += 500));
+    /** `frames` frames, `ms` apart. */
+    const run = (frames = 10, ms = 500) => {
+      facadeUniforms.uHour.value = state.hour;
+      for (let i = 0; i < frames; i++) signboards.update(camera, (now += ms));
       return signboards.stats();
     };
-    return { signboards, source, state, signs, run };
+    return { signboards, state, load, drop, run, camera };
   };
+  afterEach(() => {
+    GRAPHICS.settings.signboards = "full";
+  });
 
-  it("hangs a building's signs once the streets are known, and lets go of them with its last tile", async () => {
-    const { signboards, source, signs, run } = await setUp();
+  it("hangs a building's signs once the streets are known, and lets go of them with its last tile", () => {
+    const { signboards, load, drop, run } = setUp();
+    const first = load();
     expect(run().panels).toBe(0);
     signboards.setStreets(graphOf(ew(6)));
     const { panels, drawn } = run();
     expect(panels).toBeGreaterThan(0);
     expect(drawn).toBe(panels);
     // The same building in a second tile is still one building.
-    const { Object3D } = await import("three");
-    const [first] = source.signTiles.keys();
-    source.signTiles.set(new Object3D(), [signs]);
-    source.signTilesVersion++;
+    const second = load();
     expect(run().drawn).toBe(panels);
-    source.signTiles.delete(first);
-    source.signTilesVersion++;
+    drop(first);
     expect(run().drawn).toBe(panels);
-    source.signTiles.clear();
-    source.signTilesVersion++;
+    drop(second);
     expect(run()).toMatchObject({ buildings: 0, drawn: 0 });
   });
 
-  it("draws none where its building is left out for a landmark, and follows the ground", async () => {
-    const { signboards, state, run } = await setUp();
+  it("hangs by the same copy of a building whichever of its tiles came first", () => {
+    // A coarse tile's copy (four walls, lower) and its own (more walls, taller).
+    const coarse: Copy = { x1: 10 };
+    const fine: Copy = {
+      tall: 28,
+      walls: box(0, 16, 3.5, 15).flatMap((w) => {
+        const mx = (w.ax + w.bx) / 2;
+        const mz = (w.az + w.bz) / 2;
+        return [
+          { ...w, bx: mx, bz: mz },
+          { ...w, ax: mx, az: mz },
+        ];
+      }),
+    };
+    const listFor = (copies: Copy[]) => {
+      const { signboards, load, run } = setUp();
+      signboards.setStreets(graphOf(ew(6)));
+      for (const copy of copies) {
+        load(copy);
+        run();
+      }
+      return signboards.list();
+    };
+    const want = listFor([fine]);
+    expect(listFor([coarse])).not.toEqual(want);
+    expect(listFor([coarse, fine])).toEqual(want);
+    expect(listFor([fine, coarse])).toEqual(want);
+    // And it goes over to the copy left when its tile goes.
+    const { signboards, load, drop, run } = setUp();
+    signboards.setStreets(graphOf(ew(6)));
+    load(coarse);
+    const own = load(fine);
+    run();
+    drop(own);
+    run();
+    expect(signboards.list()).toEqual(listFor([coarse]));
+  });
+
+  it("draws none where its building is left out for a landmark, and follows the ground", () => {
+    const { signboards, state, load, run } = setUp();
+    load();
     signboards.setStreets(graphOf(ew(6)));
     state.ground = null;
     expect(run().drawn).toBe(0);
@@ -564,26 +719,133 @@ describe("the signs in the world (Signboards)", () => {
     expect(run().drawn).toBe(0);
   });
 
-  it("stays on its wall through a move of the origin, and places nothing by the old streets", async () => {
-    const { signboards, source, signs, state, run } = await setUp();
+  it("draws none inside a neighbour's walls, not even for a moment when the streets are laid again", () => {
+    const { signboards, state, load, run, camera } = setUp();
+    load();
+    state.isOpen = false;
     signboards.setStreets(graphOf(ew(6)));
-    const before = run();
+    expect(run().drawn).toBe(0);
+    signboards.setStreets(graphOf(ew(6)));
+    for (let i = 0; i < 30; i++) expect(run(1, 100).drawn).toBe(0);
+    // Nor from farther off than the colliders reach, where nothing new is known of the room.
+    camera.position.set(-300, 2, 0);
+    signboards.setStreets(graphOf(ew(6)));
+    expect(run().drawn).toBe(0);
+    camera.position.set(0, 2, 0);
+    state.isOpen = true;
+    expect(run().drawn).toBeGreaterThan(0);
+  });
+
+  it("lights the signs of the shops that are open at the hour shown, and no other", () => {
+    const { signboards, state, load, run } = setUp();
+    for (let i = 0; i < 12; i++) load({ seed: 1000 + i * 7919 });
+    signboards.setStreets(graphOf(ew(6)));
+    const kinds = kindsOf(SIGNBOARD_SHOPS);
+    const litShare = (hour: number) => {
+      state.hour = hour;
+      const { lit, drawn } = run();
+      const panels = signboards.list().flatMap((c) => c.panels);
+      const open = panels.filter((p) => isShopOpen(kinds[p.face], hour, false, p.shift));
+      expect(lit).toBe(open.length);
+      return lit / drawn;
+    };
+    const evening = litShare(19);
+    expect(evening).toBeGreaterThan(0.3);
+    expect(evening).toBeLessThan(1);
+    expect(litShare(4)).toBe(0);
+  });
+
+  it("draws to the quality's reach and no more than its most", () => {
+    const { signboards, load, run, camera } = setUp();
+    for (let i = 0; i < 400; i++) load({ seed: 1000 + i * 7919 });
+    signboards.setStreets(graphOf(ew(6)));
+    const all = run(200);
+    expect(all.pending).toBe(0);
+    expect(all.drawn).toBe(all.panels);
+    expect(all.panels).toBeGreaterThan(SIGNBOARD_LOD.simple.most);
+    GRAPHICS.settings.signboards = "simple";
+    expect(run().drawn).toBe(SIGNBOARD_LOD.simple.most);
+    camera.position.set(-SIGNBOARD_LOD.simple.reach - 20, 2, 0);
+    expect(run().drawn).toBe(0);
+    GRAPHICS.settings.signboards = "full";
+    expect(run().drawn).toBe(all.panels);
+    camera.position.set(-SIGNBOARD_LOD.full.reach - 20, 2, 0);
+    expect(run().drawn).toBe(0);
+  });
+
+  it("looks for nothing with ?signboards=off or 画質 なし", () => {
+    const off = setUp({ isOff: true });
+    off.load();
+    off.signboards.setStreets(graphOf(ew(6)));
+    expect(off.run()).toMatchObject({ buildings: 0, drawn: 0 });
+    expect(off.state.asked).toBe(0);
+    const none = setUp();
+    none.load();
+    none.signboards.setStreets(graphOf(ew(6)));
+    GRAPHICS.settings.signboards = "off";
+    none.run();
+    expect(none.state.asked).toBe(0);
+    GRAPHICS.settings.signboards = "full";
+    expect(none.run().drawn).toBeGreaterThan(0);
+  });
+
+  it("stays on its wall through a move of the origin, and places nothing by the old streets", () => {
+    const { signboards, state, load, run } = setUp();
+    load();
+    signboards.setStreets(graphOf(ew(6)));
+    expect(run().placed).toBe(1);
     const [old] = signboards.list();
-    const next = new LocalFrame(LAT0 + 0.001, LON0 - 0.001, 40);
+    const oldBottoms = old.panels.map((p) => p.bottom);
+    const next = new LocalFrame(LAT0 + 0.001, LON0 - 0.001, 45);
     const move = next.transformFrom(frame);
     state.frame = next;
+    const shifted = new Vector3(old.x, old.base, old.z).applyMatrix4(move);
+    expect(Math.abs(shifted.y - old.base)).toBeGreaterThan(4);
+    state.ground = shifted.y - old.base;
     signboards.reanchor(move, next.rotationFrom(frame));
-    // A building arriving before the new frame's streets waits for them.
-    const { Object3D } = await import("three");
-    source.signTiles.set(new Object3D(), [{ ...signs, seed: Uint32Array.of(777) }]);
-    source.signTilesVersion++;
-    expect(run().panels).toBe(before.panels);
     const [moved] = signboards.list();
+    expect(Math.hypot(moved.x - shifted.x, moved.z - shifted.z)).toBeLessThan(1e-6);
+    for (const [i, p] of moved.panels.entries())
+      expect(p.bottom - oldBottoms[i]).toBeCloseTo(shifted.y - old.base, 6);
+    // A building arriving before the new frame's streets waits for them.
+    load({ seed: 777 });
+    expect(run().placed).toBe(1);
+    expect(signboards.list().some((c) => c.seed === 777)).toBe(false);
+    expect(signboards.list().some((c) => c.seed === old.seed)).toBe(true);
     signboards.setStreets(new RoadGraph([ew(6)], next));
     run();
-    const again = signboards.list().find((c) => c.seed === old.seed)!;
-    expect(Math.hypot(again.x - moved.x, again.z - moved.z)).toBeLessThan(0.05);
-    expect(again.panels.map((p) => p.face)).toEqual(old.panels.map((p) => p.face));
+    const again = signboards.list().find((c) => c.seed === old.seed);
+    expect(Math.hypot((again?.x ?? 0) - moved.x, (again?.z ?? 0) - moved.z)).toBeLessThan(0.05);
+    expect(again?.panels.map((p) => p.face)).toEqual(old.panels.map((p) => p.face));
     expect(signboards.list().some((c) => c.seed === 777)).toBe(true);
+  });
+});
+
+describe("the wiring in main.ts", () => {
+  const main = readFileSync(join(ROOT, "src/main.ts"), "utf8");
+
+  it("hands over what stands and hangs over the streets, after the poles are placed", () => {
+    const at = main.indexOf('measure("signboards"');
+    const call = main.slice(at, main.indexOf('log("road_network_built"', at));
+    for (const source of [
+      "signs.postPositions()",
+      "streetLights.feet()",
+      "utilityPoles.sites()",
+      "utilityPoles.wireLines()",
+      "guides.feet",
+      "guides.spans",
+      "orbis.feet",
+      "control.signalPoles",
+    ])
+      expect(call, source).toContain(source);
+    expect(at).toBeGreaterThan(main.indexOf("utilityPoles.rebuildAsync("));
+  });
+
+  it("moves them with the origin and lights them after the façade clock is set", () => {
+    expect(main).toContain("signboards.reanchor(m, q)");
+    expect(main.indexOf("signboards.update(camera")).toBeGreaterThan(
+      main.indexOf("buildings.setFacadeClock("),
+    );
+    expect(main).toContain('.get("signboards") === "off"');
   });
 });

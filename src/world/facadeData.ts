@@ -109,7 +109,7 @@ export function* facadeAttributeSteps(
     const carried = signboardRule(facts, rule, hash(buildingSeed, 0x516e), hash(buildingSeed, 0x2c01));
     const isBare = carried.columns === 0;
     if (isBare) continue;
-    signs.push({ id, seed: buildingSeed, zone: facts.zone, storeyM: rule.storeyM, tallM, rule: carried });
+    signs.push({ id, seed: buildingSeed, zone: facts.zone, storeyM: rule.storeyM, rule: carried });
   }
   const attr = new Float32Array(count * 2);
   // A building whose id the records do not know (and the far skyline's stand-in): style 0's own use.

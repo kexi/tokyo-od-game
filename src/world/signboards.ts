@@ -15,7 +15,7 @@ import {
   Vector3,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { attribute, mix, select, texture, uv, vec3 } from "three/tsl";
+import { attribute, mix, step, texture, uv, vec3 } from "three/tsl";
 import { MeshStandardNodeMaterial } from "three/webgpu";
 import sheetUrl from "../../assets/signboards/textures/signboards.png?url";
 import { GRAPHICS, QUALITY } from "../device";
@@ -96,15 +96,16 @@ export type SignboardDeps = {
   /** The PLATEAU building at (x, z) is not drawn (a landmark or a cut stands there). */
   isHidden: (x: number, z: number) => boolean;
   frame: () => LocalFrame;
+  /** ?signboards=off: nothing is loaded or placed. */
+  isOff?: boolean;
 };
 
 type Site = {
   seed: number;
-  /** The tiles holding the building (a building on a border can be in two). */
-  tiles: Set<Object3D>;
-  walls: SignWalls;
-  /** Its index in `walls`. */
-  at: number;
+  /** The tiles holding the building (a coarse parent and its own, or two on a border), with its walls in each. */
+  copies: Map<Object3D, Copy>;
+  /** The copy its signs hang by: bestCopy(). */
+  copy: Copy;
   /** A corner of it in the local frame (m). */
   x: number;
   y: number;
@@ -114,6 +115,8 @@ type Site = {
   columns: Column[];
   skip: SignSkip | null;
 };
+/** A building's walls as one tile holds them: the arrays and its index in them. */
+type Copy = { walls: SignWalls; at: number };
 type Column = SignColumn & {
   index: number;
   /** The building's foot (y) at the wall. */
@@ -140,7 +143,9 @@ export class Signboards {
   private generation = 0;
   private isPrewarming = false;
   private lastFill = -Infinity;
-  private lastSettle = performance.now() - 1000;
+  // Between the street lights' (from -Infinity) and the poles' (half a period later): the three look at
+  // the ground and the colliders in different frames.
+  private lastSettle = performance.now() - 500;
   private readonly filledAt = new Vector3(Infinity, 0, Infinity);
   private filledHour = -1;
   private filledDayOff = -1;
@@ -151,7 +156,9 @@ export class Signboards {
   private readonly placedAt = new Vector3(Infinity, 0, Infinity);
   private hasLoggedPlan = true;
   private placeMs = 0;
-  private readonly loading: Promise<void>;
+  private readonly loadArt: () => Promise<void>;
+  private loading: Promise<void> | null = null;
+  private hasArt = false;
 
   constructor(
     scene: Scene,
@@ -171,16 +178,26 @@ export class Signboards {
     this.mesh.castShadow = !QUALITY.isMobile;
     this.mesh.receiveShadow = true;
     scene.add(this.mesh);
-    this.loading = art.load().catch((error: unknown) => {
-      // Plain white boxes would be worse than no signs.
-      this.enabled = false;
-      warn("signboard_texture_failed", { error: String(error) });
-    });
+    this.loadArt = art.load;
+    this.startLoading();
+  }
+
+  /** Fetch the artwork once it is wanted (画質 なし and ?signboards=off never ask for it). */
+  private startLoading(): void {
+    const isUnwanted = this.deps.isOff === true || this.quality === "off" || this.loading !== null;
+    if (isUnwanted) return;
+    this.loading = this.loadArt().then(
+      () => {
+        this.hasArt = true;
+      },
+      // Plain white boxes would be worse than no signs: hasArt stays false.
+      (error: unknown) => warn("signboard_texture_failed", { error: String(error) }),
+    );
   }
 
   /** Resolves once the artwork has loaded (or failed to). */
   ready(): Promise<void> {
-    return this.loading;
+    return this.loading ?? Promise.resolve();
   }
 
   /** The streets to hang over and what to keep clear of; every sign is placed again (null: none). */
@@ -217,7 +234,7 @@ export class Signboards {
   }
 
   private get isShown(): boolean {
-    return this.enabled && this.quality !== "off" && performance.now() > this.hiddenUntil;
+    return this.enabled && this.hasArt && this.quality !== "off" && performance.now() > this.hiddenUntil;
   }
 
   update(camera: Camera, now: number): void {
@@ -226,6 +243,12 @@ export class Signboards {
       this.quality = quality;
       this.placedAt.setX(Infinity);
       this.isDirty = true;
+      this.startLoading();
+    }
+    const isIdle = this.deps.isOff === true || quality === "off";
+    if (isIdle) {
+      this.mesh.visible = false;
+      return;
     }
     this.syncTiles();
     const eye = camera.position;
@@ -262,9 +285,12 @@ export class Signboards {
       for (const seed of seeds) {
         const site = this.sites.get(seed);
         if (!site) continue;
-        site.tiles.delete(tile);
-        const isStillHeld = site.tiles.size > 0;
-        if (isStillHeld) continue;
+        site.copies.delete(tile);
+        const isStillHeld = site.copies.size > 0;
+        if (isStillHeld) {
+          this.chooseCopy(site);
+          continue;
+        }
         this.sites.delete(seed);
         this.isDirty ||= site.columns.length > 0;
       }
@@ -277,19 +303,31 @@ export class Signboards {
           const seed = walls.seed[at];
           seeds.push(seed);
           const known = this.sites.get(seed);
-          if (known) known.tiles.add(tile);
-          else this.sites.set(seed, this.siteOf(tile, walls, at));
+          if (known) {
+            known.copies.set(tile, { walls, at });
+            this.chooseCopy(known);
+          } else this.sites.set(seed, this.siteOf(tile, { walls, at }));
         }
       this.byTile.set(tile, seeds);
     }
   }
 
-  private siteOf(tile: Object3D, walls: SignWalls, at: number): Site {
+  /** Hang by the best copy there is now; a change of copy places the building again. */
+  private chooseCopy(site: Site): void {
+    const best = bestCopy([...site.copies.values()]);
+    const isSame = isSameCopy(best, site.copy);
+    site.copy = best;
+    if (isSame) return;
+    site.placedBy = 0;
+    this.placedAt.setX(Infinity);
+  }
+
+  private siteOf(tile: Object3D, copy: Copy): Site {
+    const { walls, at } = copy;
     const site: Site = {
       seed: walls.seed[at],
-      tiles: new Set([tile]),
-      walls,
-      at,
+      copies: new Map([[tile, copy]]),
+      copy,
       x: 0,
       y: 0,
       z: 0,
@@ -323,7 +361,7 @@ export class Signboards {
       if (isOutOfReach) continue;
       left++;
       if (isOverBudget) continue;
-      this.placeSite(site, around);
+      this.placeSite(site, around, eye);
       left--;
       isOverBudget = performance.now() - start > PLACE_BUDGET_MS;
     }
@@ -336,8 +374,10 @@ export class Signboards {
     this.logPlan();
   }
 
-  private placeSite(site: Site, around: SignSurroundings): void {
-    const { walls: w, at } = site;
+  private placeSite(site: Site, around: SignSurroundings, eye: Vector3): void {
+    const { walls: w, at } = site.copy;
+    const isOpenKnown = Math.hypot(site.x - eye.x, site.z - eye.z) < OPEN_CHECK_M;
+    const before = site.columns;
     const m = this.deps.frame().ecefToLocal;
     const walls: Wall[] = [];
     const a = new Vector3();
@@ -356,17 +396,23 @@ export class Signboards {
       ...column,
       index,
       base,
-      hidden: false,
+      // What blocked the same spot still does: not shown until settle finds out again.
+      hidden: before.some((c) => c.hidden && Math.hypot(c.x - column.x, c.z - column.z) < 0.5),
       panels: [],
       street: null,
     }));
-    for (const column of site.columns) this.seat(site, column);
+    for (const column of site.columns) {
+      const isKeptHidden = column.hidden && !isOpenKnown;
+      this.seat(site, column, isOpenKnown);
+      column.hidden ||= isKeptHidden;
+    }
     this.isDirty = true;
   }
 
   /** Cut a column's signs for the ground under it, and hide it where its building or its room is gone. */
   private seat(site: Site, column: Column, isOpenKnown = false): void {
-    const { walls: w, at, seed } = site;
+    const { seed } = site;
+    const { walls: w, at } = site.copy;
     // A little inside the wall: whether the building itself is left out.
     const isGone = this.deps.isHidden(column.x - column.ox * 0.5, column.z - column.oz * 0.5);
     const out = SIGNBOARD_SIZE.value.wallGap + column.width;
@@ -571,16 +617,43 @@ function withPart(geometry: BufferGeometry, of: (vertex: number) => number): Buf
   return geometry.setAttribute(PART, new BufferAttribute(values, 1));
 }
 
+const wallCount = ({ walls, at }: Copy) => walls.start[at + 1] - walls.start[at];
+
+/**
+ * The copy of a building to hang its signs by: the one with the most walls, then the tallest. A coarse
+ * parent tile comes first and may hold a simplified copy whose walls close; by its content and not by its
+ * order, the signs are the same however the tiles arrive.
+ */
+function bestCopy(copies: readonly Copy[]): Copy {
+  return copies.reduce((best, c) => {
+    const more = wallCount(c) - wallCount(best);
+    const isBetter = more > 0 || (more === 0 && c.walls.tallM[c.at] > best.walls.tallM[best.at]);
+    return isBetter ? c : best;
+  });
+}
+
+/** Whether two copies hold the same walls (to a centimetre), so a change of tile moves nothing. */
+function isSameCopy(a: Copy, b: Copy): boolean {
+  if (a === b) return true;
+  const n = wallCount(a) * 6;
+  if (n !== wallCount(b) * 6 || Math.abs(a.walls.tallM[a.at] - b.walls.tallM[b.at]) > 0.01) return false;
+  const [from, to] = [a.walls.start[a.at] * 6, b.walls.start[b.at] * 6];
+  for (let i = 0; i < n; i++)
+    if (Math.abs(a.walls.edges[from + i] - b.walls.edges[to + i]) > 0.01) return false;
+  return true;
+}
+
 /**
  * The sign in unit coordinates: x 0…1 out from the wall's gap (scaled by the width), y 0…1 up (by the
  * height), z its thickness in metres, with two arms back to the wall.
  */
 function signGeometry(): BufferGeometry {
-  const { thickness, wallGap, width } = SIGNBOARD_SIZE.value;
+  const { thickness, wallGap, minWidth } = SIGNBOARD_SIZE.value;
   const box = new BoxGeometry(1, 1, thickness).translate(0.5, 0.5, 0);
   const normals = box.getAttribute("normal");
   const sign = withPart(box, (i) => (Math.abs(normals.getZ(i)) > 0.5 ? 0 : 1));
-  const arm = wallGap / width + 0.04;
+  // Long enough for the narrowest sign; a wider one's arms go on into the wall, out of sight.
+  const arm = wallGap / minWidth + 0.04;
   const arms = [0.12, 0.88].map((y) =>
     withPart(new BoxGeometry(arm, 0.03, 0.08).translate(0.02 - arm / 2, y, 0), () => 2),
   );
@@ -592,12 +665,14 @@ function signMaterial(art: DataArrayTexture): MeshStandardNodeMaterial {
   const m = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0 });
   const part = attribute<"float">(PART, "float");
   const face = attribute<"vec2">(FACE, "vec2");
-  const isFace = part.lessThan(0.5);
+  // Kept by a factor, not picked by select(): select builds its arms as branches, and the face's implicit
+  // LOD must be sampled in uniform control flow (knowledge/webgpu-migration.md 落とし穴).
+  const isFace = step(part, 0.5);
   const shown = texture(art, uv()).depth(face.x.add(0.5).toInt()).rgb;
   const frame = mix(vec3(0.32, 0.32, 0.33), vec3(0.08, 0.08, 0.085), part.sub(1).clamp(0, 1));
-  m.colorNode = select(isFace, shown, frame);
+  m.colorNode = mix(frame, shown, isFace);
   const night = facadeUniforms.uNight;
-  m.emissiveNode = select(isFace, shown.mul(face.y).mul(night).mul(GLOW), vec3(0, 0, 0));
+  m.emissiveNode = shown.mul(isFace).mul(face.y).mul(night).mul(GLOW);
   return m;
 }
 

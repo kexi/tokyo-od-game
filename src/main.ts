@@ -1089,6 +1089,7 @@ async function main(): Promise<void> {
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isHidden: (x, z) => buildings.isHiddenAt(x, z),
     frame: () => frame,
+    isOff: isSignboardsOff,
   });
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
@@ -1227,18 +1228,21 @@ async function main(): Promise<void> {
       const { furniture: post, signal } = SIGNBOARD_CLEARANCE.value;
       const keep = (points: ReadonlyArray<{ x: number; z: number }>, clear: number) =>
         points.map(({ x, z }) => ({ x, z, clear }));
+      const guides = guideSigns.inPlan();
       signboards.setStreets(
         isSignboardsOff ? null : graph,
         [
           ...keep(signs.postPositions(), post),
           ...keep(streetLights.feet(), post),
           ...keep(utilityPoles.sites(), post),
+          ...keep(guides.feet, post),
+          ...keep(orbis.feet, post),
           ...keep(
             control.signalPoles.map((p) => p.pos),
             signal,
           ),
         ],
-        utilityPoles.wireLines(),
+        [...utilityPoles.wireLines(), ...guides.spans],
       );
     });
     log("road_network_built", {
