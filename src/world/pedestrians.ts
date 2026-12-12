@@ -98,7 +98,11 @@ export type Pedestrian = {
    * none. While they have it, `object` is a group of its own holding the person and the bike.
    */
   bike?: PavementBike;
-  /** Seconds stood on end for a roadway rider's body just ahead (PR B3; absent: never). */
+  /**
+   * Seconds stood on end for a body just ahead: a roadway rider's (PR B3) or, by the same rule, a
+   * car's (Pedestrians.carBodies; the name kept for the traces and the riders that read it). Absent:
+   * never.
+   */
   riderWaitS?: number;
   /**
    * Standing at a kerb for a red walk light this frame (their walk said wait, `byLight`), though their
@@ -118,23 +122,27 @@ export type Pedestrian = {
   stillS?: number;
 };
 
-/** A roadway rider's body as people on foot keep clear of it (PR B3): centre, heading (rad), half length and width (m). */
+/**
+ * A body people on foot keep clear of: a roadway rider's (PR B3) or a car's (Pedestrians.carBodies).
+ * Centre, heading (rad), half length and width (m), speed (m/s).
+ */
 export type RiderBox = { x: number; z: number; yaw: number; half: number; halfWidth: number; speed: number };
 
 /**
- * How near (m) the edge of someone's body may come to a roadway rider's body along their next steps
- * before they stand, and how far ahead along their way they look (m).
+ * How near (m) the edge of someone's body may come to a roadway rider's or a car's body along their
+ * next steps before they stand, and how far ahead along their way they look (m).
  */
 const RIDER_KEEP_M = 0.25;
 const RIDER_LOOK_M = 1.2;
 /**
- * After standing this long (s) for a rider that does not move off (a red light, its dead-end halt),
- * they turn back along their street, as someone who finds the way blocked does.
+ * After standing this long (s) for a rider or a car that does not move off (a red light, its dead-end
+ * halt, a car left standing on the crossing), they turn back along their street, as someone who finds
+ * the way blocked does.
  */
 const RIDER_WAIT_TURN_S = 8;
 /** No one appears within this (m) of a roadway rider's body (fill()). */
 const RIDER_SPAWN_KEEP_M = 6;
-/** The least gap (m) someone walking leaves between their body and a roadway rider's box (keptOffRiders). */
+/** The least gap (m) someone walking leaves between their body and a rider's or a car's box (keptOffBodies). */
 const RIDER_TOUCH_KEEP_M = 0.02;
 /** Moving less than this (m) over one update counts as not moving (Pedestrian.stillS). */
 const STILL_MOVE_M = 0.002;
@@ -520,6 +528,19 @@ export class Pedestrians {
    */
   roadwayRiders: (() => readonly RiderBox[]) | null = null;
   private riderBoxes: readonly RiderBox[] = [];
+  /**
+   * The car bodies people on foot keep clear of (main.ts): the player's car (driven or left standing),
+   * the robotaxi, the patrols and the traffic standing still. Null: none (the tests, the tools). Read
+   * once each update.
+   * Why: only the player's car coming fast was looked at (the dodge, and a crossing's isCarClear above
+   * 2 m/s), so someone walked on into a car standing on their crossing or their street's edge, or a
+   * creeping one, and through it: the player's car was shoved by the person (massContacts) and a
+   * pedestrian_bump was logged, the traffic's cars were walked through (the user: "歩行者が車に
+   * ぶつかってくる").
+   */
+  carBodies: (() => readonly RiderBox[]) | null = null;
+  /** The riders' bodies and the cars' together: everything someone walking stands for and steps round. */
+  private bodyBoxes: readonly RiderBox[] = [];
   /** Seconds the crowd has been over its target on end, and since the last one was taken off. */
   private overS = 0;
   private sinceTrimS = 0;
@@ -596,6 +617,8 @@ export class Pedestrians {
     this.car.speed = carSpeed;
     this.car.forward.copy(carForward);
     this.riderBoxes = this.roadwayRiders?.() ?? [];
+    const carBoxes = this.carBodies?.() ?? [];
+    this.bodyBoxes = carBoxes.length > 0 ? [...this.riderBoxes, ...carBoxes] : this.riderBoxes;
     // The crossings' look for riders coming (sidewalks.ts isCarClear).
     if (this.network)
       this.network.riders = this.riderBoxes.map((b) => ({
@@ -1020,15 +1043,15 @@ export class Pedestrians {
   }
 
   /**
-   * Whether a roadway rider's body (riderBoxes) is in someone's way at `pos` heading `heading`: one of
-   * their next RIDER_LOOK_M of steps would bring their body (the capsule's 0.28 m) within
-   * RIDER_KEEP_M of the rider's box. A box behind them does not hold them (they walk away from it).
+   * Whether a roadway rider's or a car's body (bodyBoxes) is in someone's way at `pos` heading
+   * `heading`: one of their next RIDER_LOOK_M of steps would bring their body (the capsule's 0.28 m)
+   * within RIDER_KEEP_M of the box. A box behind them does not hold them (they walk away from it).
    */
-  private isRiderAhead(pos: Vector3, heading: number): boolean {
+  private isBodyAhead(pos: Vector3, heading: number): boolean {
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
     const reach = 0.28 + RIDER_KEEP_M;
-    for (const b of this.riderBoxes) {
+    for (const b of this.bodyBoxes) {
       const toBox = (b.x - pos.x) * fx + (b.z - pos.z) * fz;
       const isNear = Math.hypot(b.x - pos.x, b.z - pos.z) < b.half + reach + RIDER_LOOK_M;
       if (!isNear || toBox <= 0) continue;
@@ -1054,17 +1077,17 @@ export class Pedestrians {
   }
 
   /**
-   * Where someone stepping to (x, z) stands kept off the roadway riders' bodies: their body (the
-   * capsule's 0.28 m) no nearer than RIDER_TOUCH_KEEP_M to a rider's box, put straight out from the
-   * box's nearest side. Why (round 8): turning back after standing 8 s for a rider, someone walked
+   * Where someone stepping to (x, z) stands kept off the roadway riders' and the cars' bodies
+   * (bodyBoxes): their body (the capsule's 0.28 m) no nearer than RIDER_TOUCH_KEEP_M to a box, put
+   * straight out from the box's nearest side. Why (round 8): turning back after standing 8 s for a rider, someone walked
    * their line past the front corner of one turned 0.43 rad into its left turn and through it
-   * (−0.02 m, Node's grid of 4.3 m streets with 60 people); isRiderAhead holds them only for a box
+   * (−0.02 m, Node's grid of 4.3 m streets with 60 people); isBodyAhead holds them only for a box
    * ahead of them. Why not hold them for the corner too: the rider was waiting for them, and holding
    * them both ways would hold both for good.
    */
-  private keptOffRiders(x: number, z: number): { x: number; z: number } {
+  private keptOffBodies(x: number, z: number): { x: number; z: number } {
     const reach = 0.28 + RIDER_TOUCH_KEEP_M;
-    for (const b of this.riderBoxes) {
+    for (const b of this.bodyBoxes) {
       const isFar = Math.hypot(b.x - x, b.z - z) > b.half + b.halfWidth + reach;
       if (isFar) continue;
       const fx = Math.sin(b.yaw);
@@ -1098,7 +1121,7 @@ export class Pedestrians {
    * its box sweeps: its half width, their body and RIDER_KEEP_M) into it ahead of it, the rider coming
    * there too near to stop at ease for them (isRiderComing). Why (round 8, Node at 高円寺南): walking
    * a corner leg onto a 4.3 m street's line, someone stepped onto it 4.9 m ahead of a rider at 15 km/h
-   * and was ridden into (−0.20 m); isRiderAhead looks only at where its box is now, and only a crossing
+   * and was ridden into (−0.20 m); isBodyAhead looks only at where its box is now, and only a crossing
    * looked for riders coming. Why not someone already in its way: on a street under 5.5 m everyone
    * walks the riders' line, and the rider goes round them (bicycles.ts).
    */
@@ -1224,14 +1247,16 @@ export class Pedestrians {
     const isCrossing = leg !== undefined && leg !== null && leg.i === leg.crossTo;
     const isIntoRider =
       !isCrossing && p.isWaitingToCross !== true && this.isIntoComingRider(front, p.heading);
-    const isHeldByRider =
+    // A car's body just ahead holds them the same way (carBodies): standing on their crossing or the
+    // edge of their street, they wait for it, and go back after RIDER_WAIT_TURN_S as for a rider.
+    const isHeldByBody =
       p.state === "walk" &&
       p.walk !== null &&
       !isRiding &&
-      (this.isRiderAhead(front, p.heading) || isIntoRider);
-    p.riderWaitS = isHeldByRider ? (p.riderWaitS ?? 0) + dt : 0;
-    if (isHeldByRider) speed = 0;
-    const isWaitedLong = isHeldByRider && p.walk !== null && p.riderWaitS > RIDER_WAIT_TURN_S;
+      (this.isBodyAhead(front, p.heading) || isIntoRider);
+    p.riderWaitS = isHeldByBody ? (p.riderWaitS ?? 0) + dt : 0;
+    if (isHeldByBody) speed = 0;
+    const isWaitedLong = isHeldByBody && p.walk !== null && p.riderWaitS > RIDER_WAIT_TURN_S;
     if (isWaitedLong && p.walk) {
       // On a corner or a crossing leg they give the leg up: the walk still holds the street they came
       // by (leg.next is taken only at the leg's end), so they go back along it. Why not only off a
@@ -1256,7 +1281,7 @@ export class Pedestrians {
     }
     p.isWaitingForLight = false;
     p.isWaitingToCross = false;
-    if (p.state === "walk" && network && p.walk && !isHeldByRider) {
+    if (p.state === "walk" && network && p.walk && !isHeldByBody) {
       const w = p.walk;
       const step = network.advance(w, speed * dt, p.profile.id, this.car, pos, speed);
       p.isWaitingForLight = step.waiting && step.byLight === true;
@@ -1274,11 +1299,11 @@ export class Pedestrians {
       const move = Math.min(gap, pace * dt);
       const stepX = pos.x + (gap > 0.02 ? (dx / gap) * move : 0);
       const stepZ = pos.z + (gap > 0.02 ? (dz / gap) * move : 0);
-      const to = this.keptOffRiders(stepX, stepZ);
+      const to = this.keptOffBodies(stepX, stepZ);
       const nx = to.x;
       const nz = to.z;
       // Put round a rider's box, they face the way they go round it. Why not their line still: it lies
-      // a step off, and facing it they face the box and stand for it (isRiderAhead).
+      // a step off, and facing it they face the box and stand for it (isBodyAhead).
       const isPutRound = nx !== stepX || nz !== stepZ;
       const facing = isPutRound ? Math.atan2(nx - pos.x, nz - pos.z) : Math.atan2(dx, dz);
       // Only a crossing leg may step onto the carriageway; anyone else stops at the kerb (and, if
@@ -1316,7 +1341,7 @@ export class Pedestrians {
       if (isBlocked) {
         turn(Math.PI * (0.5 + ((p.profile.id * 7 + Math.floor(p.stateTime * 10)) % 10) / 10));
       } else {
-        const to = this.keptOffRiders(pos.x + dx, pos.z + dz);
+        const to = this.keptOffBodies(pos.x + dx, pos.z + dz);
         pos.x = to.x;
         pos.z = to.z;
       }

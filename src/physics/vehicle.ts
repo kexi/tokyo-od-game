@@ -105,8 +105,9 @@ export class Vehicle {
   /** Curb weight plus everyone aboard (kg), as given to the chassis collider. */
   private kg: number;
   private yawI: number;
-  private readonly halfWidth: number;
-  private readonly halfLength: number;
+  /** Half the chassis collider's width and length (m): its body, as people on foot keep clear of it. */
+  readonly halfWidth: number;
+  readonly halfLength: number;
 
   constructor(
     private readonly world: RAPIER.World,

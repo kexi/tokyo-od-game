@@ -146,7 +146,7 @@ import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
 import { CutRelay, GroundCuts } from "./world/groundCuts";
 import type { XwRoadInput } from "./world/expresswayRoads";
-import { Pedestrians, type Pedestrian } from "./world/pedestrians";
+import { Pedestrians, type Pedestrian, type RiderBox } from "./world/pedestrians";
 import {
   RegulationTiles,
   isInForce,
@@ -5889,6 +5889,34 @@ async function main(): Promise<void> {
     for (const u of patrols) moving("patrol", u, u.position, u.car.forwardSpeed(), u.car.yaw());
     return list;
   };
+  /**
+   * The car bodies people on foot stand for and step round (Pedestrians.carBodies): the player's car
+   * (driven or left standing while they are out of it), the robotaxi and the patrols by their chassis
+   * colliders, and the traffic's cars standing still by their models. Why the traffic only standing:
+   * it does not yet yield to people on foot, so a moving one would sweep them out of its way; one
+   * stopped on a crossing at a red light is walked round instead of through.
+   */
+  const TRAFFIC_STANDING_MPS = 0.5;
+  const walkerCarBodies = (): RiderBox[] => {
+    const boxes: RiderBox[] = [];
+    const ofVehicle = (v: Vehicle) => {
+      const p = v.position();
+      const speed = Math.abs(v.forwardSpeed());
+      boxes.push({ x: p.x, z: p.z, yaw: v.yaw(), half: v.halfLength, halfWidth: v.halfWidth, speed });
+    };
+    ofVehicle(vehicle);
+    if (taxi) ofVehicle(taxi.car);
+    for (const u of patrols) ofVehicle(u.car);
+    traffic.forEachCar((o, speed, kind, halfWidth) => {
+      // A roadway rider is in roadwayRiders already.
+      const isStandingCar = kind !== "bicycle" && Math.abs(speed) < TRAFFIC_STANDING_MPS;
+      if (!isStandingCar) return;
+      const half = halfLengthOf(kind);
+      boxes.push({ x: o.position.x, z: o.position.z, yaw: o.rotation.y, half, halfWidth, speed: 0 });
+    });
+    return boxes;
+  };
+  pedestrians.carBodies = walkerCarBodies;
   // Buildings, poles and gantries round a pose, for the manoeuvres back onto the road.
   const driveClearance = rapierClearance(world, (x, z) => groundY(x, z));
   const taxiWorld = (): TaxiWorld | null =>
