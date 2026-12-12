@@ -29,28 +29,72 @@ export const CLEARANCE_M = 0.3;
 const ROOF_MIN_NY = 0.7;
 const CELL_M = 4;
 
-type Points = { cells: Map<string, LocalCutPoint[]>; minX: number; maxX: number; minZ: number; maxZ: number };
+/** The second grid's cells: for asking what lies round a whole roof (cutPointsWithin). */
+const BLOCK_M = 32;
+
+type Points = {
+  cells: Map<string, LocalCutPoint[]>;
+  blocks: Map<string, LocalCutPoint[]>;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+};
 
 const cellKey = (x: number, z: number) => `${Math.floor(x / CELL_M)},${Math.floor(z / CELL_M)}`;
 
 /** The cut points in a 4 m grid (found by a triangle's bounding box). */
 export function indexCutPoints(points: readonly LocalCutPoint[]): Points {
-  const cells = new Map<string, LocalCutPoint[]>();
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
+  const index: Points = {
+    cells: new Map(),
+    blocks: new Map(),
+    minX: Infinity,
+    maxX: -Infinity,
+    minZ: Infinity,
+    maxZ: -Infinity,
+  };
+  addCutPoints(index, points);
+  return index;
+}
+
+/**
+ * Puts more points into an index. Why not index them all again: the C1's tiles bring 100,000 points a
+ * batch at a time, and each batch then cost a frame 15–30 ms.
+ */
+export function addCutPoints(index: Points, points: readonly LocalCutPoint[]): void {
   for (const p of points) {
-    const key = cellKey(p.x, p.z);
-    const list = cells.get(key);
-    if (list) list.push(p);
-    else cells.set(key, [p]);
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z);
-    maxZ = Math.max(maxZ, p.z);
+    put(index.cells, cellKey(p.x, p.z), p);
+    put(index.blocks, `${Math.floor(p.x / BLOCK_M)},${Math.floor(p.z / BLOCK_M)}`, p);
+    index.minX = Math.min(index.minX, p.x);
+    index.maxX = Math.max(index.maxX, p.x);
+    index.minZ = Math.min(index.minZ, p.z);
+    index.maxZ = Math.max(index.maxZ, p.z);
   }
-  return { cells, minX, maxX, minZ, maxZ };
+}
+
+function put(grid: Map<string, LocalCutPoint[]>, key: string, p: LocalCutPoint): void {
+  const list = grid.get(key);
+  if (list) list.push(p);
+  else grid.set(key, [p]);
+}
+
+/**
+ * The points within `reach` of (x, z) on the plan. By the coarse blocks: round a mall or a station the
+ * 4 m cells are thousands of lookups (1,900 roofs at 一ノ橋: 9.3 ms by the cells, 0.6 ms by the blocks).
+ */
+export function cutPointsWithin(points: Points, x: number, z: number, reach: number): LocalCutPoint[] {
+  const x0 = Math.floor(Math.max(x - reach, points.minX) / BLOCK_M);
+  const x1 = Math.floor(Math.min(x + reach, points.maxX) / BLOCK_M);
+  const z0 = Math.floor(Math.max(z - reach, points.minZ) / BLOCK_M);
+  const z1 = Math.floor(Math.min(z + reach, points.maxZ) / BLOCK_M);
+  const found: LocalCutPoint[] = [];
+  for (let bx = x0; bx <= x1; bx++)
+    for (let bz = z0; bz <= z1; bz++)
+      for (const p of points.blocks.get(`${bx},${bz}`) ?? []) {
+        const isNear = Math.hypot(p.x - x, p.z - z) <= reach;
+        if (isNear) found.push(p);
+      }
+  return found;
 }
 
 /** Whether (x, z) lies inside triangle a–b–c seen from above (either winding). */

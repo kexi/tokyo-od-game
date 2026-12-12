@@ -91,6 +91,7 @@ import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
+import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { OrbisDevices } from "./world/orbis";
@@ -647,6 +648,12 @@ async function main(): Promise<void> {
   // PLATEAU buildings that stand into a deck are cut down below its soffit as its tile is read.
   // Set here, before the first expressway.update() in the frame loop: no tile is read before it.
   if (expressway) expressway.onCutPoints = (points) => buildings.cutAboveDecks(points);
+  // 屋上の設備 on the near town's roofs. ?rooftops=off leaves them out: the A/B of the pictures and the frames.
+  const rooftops = new Rooftops(scene, {
+    source: buildings,
+    frame: () => frame,
+    isOff: new URLSearchParams(location.search).get("rooftops") === "off",
+  });
   // The landmarks (public/data/landmarks.json) replace their PLATEAU copies: tell the buildings
   // before the first tiles arrive.
   const landmarkEntries = await fetchLandmarks();
@@ -3478,10 +3485,14 @@ async function main(): Promise<void> {
       return;
     }
     setLoading(() => i18n.t("loading.shaders"), 0.95);
+    // The roofs' things, as the poles below: built here even with no roof read yet.
+    await rooftops.ready();
+    rooftops.setPrewarm(true);
     // The poles' parts and wires: built here even with no pole in reach of the start.
     await utilityPoles.ready();
     utilityPoles.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
+    rooftops.setPrewarm(false);
     utilityPoles.setPrewarm(false);
   };
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
@@ -4425,6 +4436,7 @@ async function main(): Promise<void> {
     env.setShelter(shelter);
     env.update(dt, focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
+    rooftops.update(camera, wall);
     streetLights.update(dt, camera, env, wall);
     utilityPoles.update(camera, wall);
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
@@ -7293,6 +7305,7 @@ async function main(): Promise<void> {
         getPatrols: () => patrols,
         getMission: () => missions.current,
         furniture,
+        rooftops,
         streetLights,
         utilityPoles,
         orbis,

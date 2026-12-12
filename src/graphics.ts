@@ -38,6 +38,8 @@ export type GraphicsSettings = {
   rainGlass: "off" | "on";
   /** How far the ground, imagery and buildings are loaded. */
   viewDistance: "near" | "medium" | "far";
+  /** 屋上の設備 (塔屋, 室外機, 給水タンク …): drawn far, only near by and without 手すり, or none. */
+  rooftops: "full" | "simple" | "off";
   /** Cars on the roads and people on the pavements. */
   traffic: "few" | "normal" | "many";
   antialias: "off" | "on";
@@ -192,6 +194,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "rooftops",
+    label: "graphics.rooftops",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "traffic",
     label: "graphics.traffic",
     onReload: true,
@@ -261,6 +272,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     rainGlass: "on",
     viewDistance: "far",
     traffic: "many",
+    rooftops: "full",
     antialias: "on",
   },
   high: {
@@ -277,6 +289,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
+    rooftops: "full",
     antialias: "on",
   },
   medium: {
@@ -293,6 +306,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
+    rooftops: "full",
     antialias: "on",
   },
   low: {
@@ -309,6 +323,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     rainGlass: "off",
     viewDistance: "near",
     traffic: "few",
+    rooftops: "simple",
     antialias: "off",
   },
 };
@@ -373,7 +388,11 @@ function matchingPreset(s: GraphicsSettings): GraphicsPreset | "custom" {
 export function parseGraphics(raw: unknown, isMobile: boolean): GraphicsSettings {
   const base = defaultGraphics(isMobile);
   if (typeof raw !== "object" || raw === null) return base;
-  let s = base;
+  // An item added since these were stored takes the stored preset's value: from the default, a computer
+  // on 低 would get a new item at 最高's, and its preset would read カスタム.
+  const preset = (raw as Record<string, unknown>).preset;
+  const isPreset = typeof preset === "string" && Object.hasOwn(PRESETS, preset);
+  let s = isPreset ? withPreset(preset as GraphicsPreset, base) : base;
   for (const item of GRAPHICS_ITEMS) {
     const value = (raw as Record<string, unknown>)[item.key];
     if (typeof value === "string") s = withItem(s, item.key, value);

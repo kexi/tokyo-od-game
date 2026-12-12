@@ -43,6 +43,16 @@ describe("画質", () => {
     expect(parseGraphics(null, true)).toEqual(defaultGraphics(true));
   });
 
+  it("gives an item added since the settings were stored the stored preset's value", () => {
+    for (const isMobile of [false, true])
+      for (const preset of ["ultra", "high", "medium", "low"] as const) {
+        const { rooftops: _, ...stored } = withPreset(preset);
+        const parsed = parseGraphics(stored, isMobile);
+        expect(parsed.preset).toBe(preset);
+        expect(parsed.rooftops).toBe(PRESETS[preset].rooftops);
+      }
+  });
+
   describe("レンズフレア", () => {
     it("is a row of its own, on or off, right after the bloom", () => {
       const keys = GRAPHICS_ITEMS.map((i) => i.key);

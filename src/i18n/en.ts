@@ -203,6 +203,7 @@ export const en: Messages = {
   "graphics.rainGlass": "Raindrops on the windshield",
   "graphics.viewDistance": "View distance",
   "graphics.traffic": "Cars and pedestrians",
+  "graphics.rooftops": "Rooftop equipment",
   "graphics.antialias": "Anti-aliasing",
   "graphics.backend": "Renderer",
   "graphics.backendAuto": "Auto (WebGPU first)",

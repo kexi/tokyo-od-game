@@ -495,6 +495,34 @@ assets:
     docs: [knowledge/orbis.md]
     notes: 梁（GantryBeam）は長さ 1 で、ゲームが車道の幅に伸ばす。配置の元データは public/data/police.json の orbis（OSM、ODbL）。
 
+  - id: rooftop-parts
+    name: 屋上の設備
+    purpose: >-
+      中高層のビルの平らな天面に載る、階段室・昇降機の機械室・高置水槽（FRP パネル）・キュービクル・室外機（ビル用マルチと小型）・冷却塔・
+      屋上広告の骨組み・手すり・パラペット。ゲームが部品ごとにインスタンス描画する。
+    kind: model
+    files: [public/models/rooftop_parts.glb]
+    generator: { script: scripts/blender/rooftop_parts.py, recipe: make-rooftop-models }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は一般的な大きさの仮定。外部の 3D 素材・写真は使わず、メーカー名・ロゴ・文字は入れていない。屋上広告は骨組みだけで面が無い）
+    license: repo
+    used_by: [src/world/rooftops.ts]
+    inputs: [rooftop-parts-spec]
+    docs: [knowledge/rooftops.md]
+    notes: 寸法は assets/rooftops/parts.json（src/world/rooftopSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。どの建物に何を置くかは src/world/rooftopRules.ts、置き場所は rooftopPlan.ts が決める。
+
+  - id: rooftop-parts-spec
+    name: 屋上の設備の寸法
+    purpose: src/world/rooftopSpec.ts から書き出した部品の幅・高さ・奥行。Blender のスクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/rooftops/parts.json]
+    generator: { script: scripts/rooftopSpec.ts, recipe: make-rooftop-models }
+    made_by: procedural
+    source: 自作（src/world/rooftopSpec.ts から生成。仮定は knowledge/rooftops.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/rooftops.md]
+
   - id: utility-pole
     name: 電柱（配電柱）
     purpose: >-
