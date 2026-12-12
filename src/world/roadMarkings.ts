@@ -158,19 +158,28 @@ export function surveyedStopBack(
 
 /**
  * The surveyed 横断歩道 on `seg` nearest the node traffic travelling `dir` heads into, within
- * `reach` of it: its centre's distance back from the node (m), or null.
+ * `reach` of it and nearer that junction's carriageway edge than the edge of the junction the
+ * segment starts from (a crosswalk just out of the last junction is that junction's): its centre's
+ * distance back from the node (m), or null.
  */
 export function crosswalkBack(
+  graph: RoadGraph,
   seg: Segment,
   dir: 1 | -1,
   applied: AppliedRegulations | null,
   reach: number,
 ): number | null {
+  const ahead = dir === 1 ? seg.to : seg.from;
+  const behind = dir === 1 ? seg.from : seg.to;
+  const clearAhead = junctionClearance(graph, ahead, seg);
+  const clearBehind = isJunction(graph, behind) ? junctionClearance(graph, behind, seg) : null;
   let best: number | null = null;
   for (const c of applied?.crossings ?? []) {
     if (c.seg !== seg) continue;
     const back = dir === 1 ? seg.length - c.s : c.s;
     if (back > reach) continue;
+    const isBehind = clearBehind !== null && seg.length - back - clearBehind < back - clearAhead;
+    if (isBehind) continue;
     if (best === null || back < best) best = back;
   }
   return best;
@@ -191,7 +200,7 @@ function junctionCut(graph: RoadGraph, seg: Segment, end: "from" | "to", applied
   const into = end === "to" ? 1 : -1;
   const reach = clear + JUNCTION_REACH;
   const stop = surveyedStopBack(seg, into, applied, reach);
-  const crosswalk = crosswalkBack(seg, into, applied, reach);
+  const crosswalk = crosswalkBack(graph, seg, into, applied, reach);
   // A surveyed stop line holds wherever it is: past the middle, the street keeps no line there.
   if (stop !== null) return stop;
   let cut: number;

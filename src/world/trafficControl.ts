@@ -993,7 +993,7 @@ export class TrafficControl {
         const reach = fromNode + 15;
         const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, reach);
         // Unsurveyed: 2 m before the junction's surveyed 横断歩道, never on it.
-        const crosswalk = crosswalkBack(e.seg, e.dir, regs, reach);
+        const crosswalk = crosswalkBack(graph, e.seg, e.dir, regs, reach);
         const beforeCrosswalk = crosswalk === null ? 0 : crosswalk + MARKING.crosswalkDepth / 2 + 2;
         const back = jartic ?? outsideOtherRoads(graph, e.seg, e.dir, Math.max(fromNode, beforeCrosswalk));
         if (back === null || e.seg.length - back < 1) return;

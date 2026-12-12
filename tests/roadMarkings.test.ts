@@ -335,6 +335,15 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
       stopLines: [{ seg, dir: 1, at: seg.length - 20, pos: seg.pts.at(-1)! }],
     } as unknown as AppliedRegulations;
     expect(planMarkings(graph, seg, stop).lines).toEqual([]);
+    // A crosswalk 6 m out of the junction at seg.from belongs to it, not to the one at seg.to.
+    const crosswalk = {
+      hasMarkings: true,
+      stopLines: [],
+      crossings: [{ seg, s: 6, pos: seg.pts[0] }],
+    } as unknown as AppliedRegulations;
+    const [first] = planMarkings(graph, seg, crosswalk).lines;
+    expect(first.from).toBeCloseTo(6 + MARKING.crosswalkDepth / 2, 6);
+    expect(seg.length - first.to).toBeCloseTo(12 / 2 + 1.5 + 1, 6);
   });
 
   it("stops the lines at a surveyed 停止線, nearer or farther, else at a surveyed 横断歩道's near edge", () => {
