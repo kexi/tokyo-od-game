@@ -34,6 +34,8 @@ export type GraphicsSettings = {
    * (the poles themselves and their colliders stay: what the car can hit does not change).
    */
   utilityPoles: "full" | "simple";
+  /** 袖看板 (the lit signs standing out from shops' walls): drawn far, only near by, or none. */
+  signboards: "full" | "simple" | "off";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
   /** How far the ground, imagery and buildings are loaded. */
@@ -174,6 +176,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "signboards",
+    label: "graphics.signboards",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "rainGlass",
     label: "graphics.rainGlass",
     options: [
@@ -258,6 +269,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     wetRoads: "full",
     streetLights: "32",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "far",
     traffic: "many",
@@ -274,6 +286,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     wetRoads: "full",
     streetLights: "16",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
@@ -290,6 +303,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     wetRoads: "simple",
     streetLights: "8",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
@@ -306,6 +320,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     wetRoads: "simple",
     streetLights: "0",
     utilityPoles: "simple",
+    signboards: "simple",
     rainGlass: "off",
     viewDistance: "near",
     traffic: "few",

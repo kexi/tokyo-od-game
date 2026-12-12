@@ -523,6 +523,31 @@ assets:
     used_by: []
     docs: [knowledge/utility-poles.md]
 
+  - id: signboard-textures
+    name: 袖看板の図柄
+    purpose: 雑居ビル・商店の道路側の壁から突き出す袖看板の面。架空の店 48 軒を 128×384 px ずつ 8×6 に並べた 1 枚で、ゲームがテクスチャ配列に切り分けて貼り、夜は営業中の店だけ内照で光らせる。
+    kind: texture
+    files: [assets/signboards/textures/signboards.png]
+    generator: { script: scripts/textures/signboard_textures.py, recipe: make-signboard-textures }
+    made_by: procedural
+    source: 自作（Pillow で縦書きを描画。店名はこのゲームのために作った架空の名前で、業種は一般名詞。実在の店・企業の名称・ロゴは使わず、チェーン名との照合は tests/signboards.test.ts。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: [src/world/signboards.ts]
+    inputs: [signboard-shops, noto-sans-jp]
+    docs: [knowledge/signboards.md]
+
+  - id: signboard-shops
+    name: 袖看板の架空の店の一覧
+    purpose: src/world/signboardShops.ts から書き出した、袖看板の業種・店名・色・割り付け。図柄のスクリプトが読む（ゲームは同じ一覧を TS から読む）。
+    kind: data
+    files: [assets/signboards/shops.json]
+    generator: { script: scripts/signboardShops.ts, recipe: make-signboard-textures }
+    made_by: procedural
+    source: 自作（src/world/signboardShops.ts から生成。店名はすべて架空）
+    license: repo
+    used_by: []
+    docs: [knowledge/signboards.md]
+
   - id: portable-orbis
     name: 可搬式オービス（可搬式速度違反自動取締装置）
     purpose: 生活道路の路端に日ごとに置く三脚の速度取締装置。測定部（カメラの窓・日よけ・レーダーの面）、上に載るストロボ、地面のバッテリーケースとケーブル。撮影するとストロボ（PortableLens）が光る。

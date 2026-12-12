@@ -200,6 +200,7 @@ export const en: Messages = {
   "graphics.utilityPoles": "Overhead wires",
   "graphics.utilityPolesFull": "All",
   "graphics.utilityPolesSimple": "Fewer",
+  "graphics.signboards": "Shop blade signs",
   "graphics.rainGlass": "Raindrops on the windshield",
   "graphics.viewDistance": "View distance",
   "graphics.traffic": "Cars and pedestrians",

@@ -2,6 +2,21 @@ import type { BufferGeometry, Matrix4, Vector3 } from "three";
 
 type Footprint = { ring: readonly Vector3[]; x0: number; x1: number; z0: number; z1: number };
 
+/** Whether (x, z) lies in a footprint: its box, then the even-odd rule over its ring. */
+function isInside(f: Footprint, x: number, z: number): boolean {
+  const isOutside = x < f.x0 || x > f.x1 || z < f.z0 || z > f.z1;
+  if (isOutside) return false;
+  let isIn = false;
+  const ring = f.ring;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i],
+      b = ring[j];
+    const crosses = a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x;
+    if (crosses) isIn = !isIn;
+  }
+  return isIn;
+}
+
 /**
  * The landmarks' cut-outs of the PLATEAU tiles (Buildings.cutFootprints): a triangle whose centre
  * lies inside a footprint ring (local XZ) is collapsed onto its first vertex, by its index or, for
@@ -30,6 +45,11 @@ export class BuildingFootprints {
       }
       return { ring, x0, x1, z0, z1 };
     });
+  }
+
+  /** Whether (x, z) lies in one of the rings: what stands there is left out (the 袖看板 with it). */
+  contains(x: number, z: number): boolean {
+    return this.footprints.some((f) => isInside(f, x, z));
   }
 
   /** Collapse the triangles of `geometry` inside a ring; `ecef` (3 per vertex) goes through `matrix`. Returns how many. */
@@ -71,20 +91,7 @@ export class BuildingFootprints {
     });
     const isUnrelated = candidates.length === 0;
     if (isUnrelated) return 0;
-    const inside = (x: number, z: number) =>
-      candidates.some((f) => {
-        const isOutside = x < f.x0 || x > f.x1 || z < f.z0 || z > f.z1;
-        if (isOutside) return false;
-        let isIn = false;
-        const ring = f.ring;
-        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-          const a = ring[i],
-            b = ring[j];
-          const crosses = a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x;
-          if (crosses) isIn = !isIn;
-        }
-        return isIn;
-      });
+    const inside = (x: number, z: number) => candidates.some((f) => isInside(f, x, z));
     const index = geometry.getIndex(),
       position = geometry.getAttribute("position"),
       tris = index ? index.count / 3 : n / 3;
@@ -93,8 +100,8 @@ export class BuildingFootprints {
       const a = index ? index.getX(t * 3) : t * 3,
         b = index ? index.getX(t * 3 + 1) : t * 3 + 1,
         c = index ? index.getX(t * 3 + 2) : t * 3 + 2;
-      const isInside = inside((lx[a] + lx[b] + lx[c]) / 3, (lz[a] + lz[b] + lz[c]) / 3);
-      if (!isInside) continue;
+      const isCut = inside((lx[a] + lx[b] + lx[c]) / 3, (lz[a] + lz[b] + lz[c]) / 3);
+      if (!isCut) continue;
       cut++;
       const isIndexed = index !== null;
       if (isIndexed) {

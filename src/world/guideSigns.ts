@@ -334,6 +334,29 @@ export class GuideSigns {
   }
 
   /**
+   * In plan, for what hangs over the street (signboards.ts): the posts' feet, and a line from each
+   * sign's first post to the far edge of its board.
+   */
+  inPlan(): {
+    feet: Array<{ x: number; z: number }>;
+    spans: Array<{ ax: number; az: number; bx: number; bz: number }>;
+  } {
+    const feet = this.signs.flatMap((s) => s.feet.map(({ x, z }) => ({ x, z })));
+    const spans = this.signs.flatMap((s) => {
+      const [foot] = s.feet;
+      if (!foot) return [];
+      // The board's matrix: its x axis is as long as the board is wide, its position the middle.
+      const e = s.board.elements;
+      const edge = (side: 1 | -1) => ({ x: e[12] + (e[0] / 2) * side, z: e[14] + (e[2] / 2) * side });
+      const far = [edge(1), edge(-1)].toSorted(
+        (p, q) => Math.hypot(q.x - foot.x, q.z - foot.z) - Math.hypot(p.x - foot.x, p.z - foot.z),
+      )[0];
+      return [{ ax: foot.x, az: foot.z, bx: far.x, bz: far.z }];
+    });
+    return { feet, spans };
+  }
+
+  /**
    * Dev (scripts/qa/guideBoards.ts, the review): each plan's face drawn now at the layer's width,
    * and the pool's budget and use.
    */

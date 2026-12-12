@@ -93,6 +93,8 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { StreetLights } from "./world/streetLights";
 import { UtilityPoles } from "./world/utilityPoles";
+import { Signboards } from "./world/signboards";
+import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
@@ -1078,6 +1080,17 @@ async function main(): Promise<void> {
     },
     viewHeight: () => renderer.getDrawingBufferSize(drawingSize).y,
   });
+  // 袖看板 on the walls over the streets (hung with the graph, after the poles and wires they keep clear
+  // of). ?signboards=off leaves them out: the A/B of the pictures and the frames.
+  const isSignboardsOff = new URLSearchParams(location.search).get("signboards") === "off";
+  const signboards = new Signboards(scene, {
+    source: buildings,
+    groundAt: footY,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isHidden: (x, z) => buildings.isHiddenAt(x, z),
+    frame: () => frame,
+    isOff: isSignboardsOff,
+  });
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
   const orbis = new OrbisDevices(
@@ -1211,6 +1224,27 @@ async function main(): Promise<void> {
         ),
       true,
     );
+    await measure("signboards", () => {
+      const { furniture: post, signal } = SIGNBOARD_CLEARANCE.value;
+      const keep = (points: ReadonlyArray<{ x: number; z: number }>, clear: number) =>
+        points.map(({ x, z }) => ({ x, z, clear }));
+      const guides = guideSigns.inPlan();
+      signboards.setStreets(
+        isSignboardsOff ? null : graph,
+        [
+          ...keep(signs.postPositions(), post),
+          ...keep(streetLights.feet(), post),
+          ...keep(utilityPoles.sites(), post),
+          ...keep(guides.feet, post),
+          ...keep(orbis.feet, post),
+          ...keep(
+            control.signalPoles.map((p) => p.pos),
+            signal,
+          ),
+        ],
+        [...utilityPoles.wireLines(), ...guides.spans],
+      );
+    });
     log("road_network_built", {
       durationMs: performance.now() - started,
       cpuMs: work.cpuMs,
@@ -1710,6 +1744,7 @@ async function main(): Promise<void> {
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
+          signboards.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
@@ -3481,8 +3516,11 @@ async function main(): Promise<void> {
     // The poles' parts and wires: built here even with no pole in reach of the start.
     await utilityPoles.ready();
     utilityPoles.setPrewarm(true);
+    await signboards.ready();
+    signboards.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
     utilityPoles.setPrewarm(false);
+    signboards.setPrewarm(false);
   };
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
@@ -4433,6 +4471,8 @@ async function main(): Promise<void> {
     }
     // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
     buildings.setFacadeClock(env.shownNow(), env.wetness);
+    // After the clock: the signs are lit by the hour it set.
+    signboards.update(camera, wall);
     const isDark = env.nightFactor > 0.25 || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
@@ -7170,6 +7210,10 @@ async function main(): Promise<void> {
           utilityPoles.suppress();
           return [];
         },
+        signboards: () => {
+          signboards.suppress();
+          return [];
+        },
       },
       loadState: () => ({
         isRoadsLoading: roadsLoading,
@@ -7295,6 +7339,7 @@ async function main(): Promise<void> {
         furniture,
         streetLights,
         utilityPoles,
+        signboards,
         orbis,
         guideSigns,
         groundY,

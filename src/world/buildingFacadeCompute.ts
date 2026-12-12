@@ -92,7 +92,14 @@ function transferableInput(input: BuildingFacadeInput): BuildingFacadeInput {
     storeys: input.records.storeys.slice(),
     seed: input.records.seed.slice(),
   };
-  return { ...input, position: copy(input.position), ids: input.ids ? copy(input.ids) : null, records };
+  const index = input.index ? input.index.slice() : null;
+  return {
+    ...input,
+    position: copy(input.position),
+    ids: input.ids ? copy(input.ids) : null,
+    records,
+    index,
+  };
 }
 
 /** The records' arrays, to transfer with the request. */
@@ -143,6 +150,7 @@ export class BuildingFacadeCompute {
       ids: ids ? snapshot(ids) : null,
       matrix: matrix.elements.slice(),
       records: read.records,
+      index: (geometry.getIndex()?.array ?? null) as Uint16Array | Uint32Array | null,
     };
     return new Promise((resolve, reject) => {
       const job: Job = {
@@ -174,6 +182,7 @@ export class BuildingFacadeCompute {
             [
               transfer.position.array.buffer,
               transfer.ids?.array.buffer,
+              transfer.index?.buffer,
               ...recordBuffers(transfer.records),
             ].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer),
           ),
