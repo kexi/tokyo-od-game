@@ -525,16 +525,16 @@ export const REGULATORY = group("規制", [
     art: {
       by: "texture",
       file: "one_way_right.png",
-      paint: { fn: "sign_textures.draw_one_way_wide", args: { pointing_right: true } },
+      paint: { fn: "regulatory.one_way_wide", args: { pointing_right: true } },
       variants: [
         {
           key: "left",
           file: "one_way_left.png",
-          paint: { fn: "sign_textures.draw_one_way_wide", args: { pointing_right: false } },
+          paint: { fn: "regulatory.one_way_wide", args: { pointing_right: false } },
         },
       ],
     },
-    note: "図 155 は矢印のみ。既存テクスチャは矢印の軸に「一方通行」を青字で入れた実務上の表示（図示は例示）",
+    note: "図 155 は矢印のみ（文字なし）。実物によくある矢印の軸の「一方通行」は様式に無いので描かない",
     game: { kind: "oneway", mount: "parallel", back: "left" },
   },
   {

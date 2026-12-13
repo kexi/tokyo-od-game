@@ -3,6 +3,7 @@ import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
+import { liftOpenStructures } from "./openStructures";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -118,8 +119,10 @@ export class BuildingFacadePlugin {
         // The tile's batch table (b3dm) is still on the scene here: load-model drops it (buildings.ts
         // dropLoadRecords). A 3D Tiles 1.1 mesh's property table stays on its userData as before.
         const readStart = performance.now();
-        const { records, source } = readBuildingRecords(scene, mesh);
+        const { records, source, open } = readBuildingRecords(scene, mesh);
         if (records) this.records.set(mesh, records);
+        // 無壁舎 (decks, platform roofs) become slabs over open ground before anything reads the walls.
+        if (open) liftOpenStructures(mesh.geometry, mesh.matrixWorld, open);
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
         const data = await this.compute.prepare(
