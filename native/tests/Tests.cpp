@@ -1,3 +1,4 @@
+#include "BuildingRecords.hpp"
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Expressway.hpp"
@@ -218,6 +219,69 @@ void checkBlankTerrain() {
             "filling stops short of carrying a shore across open water");
     require(dem.samples[0] == 0 && dem.samples[1] == -1.5f && dem.samples[255] == 0,
             "surveyed zero and negative elevations survive without wrapping across tile edges");
+}
+
+void checkPropertyTables() {
+    namespace d = district;
+    const auto primitive = Json::parse(R"({"attributes":{"_FEATURE_ID_0":3},
+        "extensions":{"EXT_mesh_features":{"featureIds":[{"attribute":1,"propertyTable":0},
+                                                        {"attribute":0,"propertyTable":1}]}}})");
+    const string text = "住宅工場";
+    const string missing = "工場";
+    Json doc = Json::parse(R"({
+        "extensions":{"EXT_structural_metadata":{
+            "schema":{"classes":{"tower":{"properties": {
+                "bldg:usage":{"type":"STRING","noData":"工場"},
+                "bldg:storeysAboveGround":{"type":"SCALAR","componentType":"INT8","noData":-128}
+            }}}},
+            "propertyTables":[{},{"class":"tower","count":2,"properties":{
+                "bldg:usage":{"values":0,"stringOffsets":1},
+                "bldg:storeysAboveGround":{"values":2}
+            }}]}},
+        "bufferViews":[{"byteLength":12},{"byteOffset":12,"byteLength":12},
+                       {"byteOffset":24,"byteLength":2}]
+    })");
+    string source = doc.dump();
+    while (source.size() % 4)
+        source += ' ';
+    Bytes bytes;
+    auto word = [&](uint32_t n) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            bytes.push_back(uint8_t(n >> shift));
+    };
+    word(0x46546c67);
+    word(2);
+    word(uint32_t(28 + source.size() + 28));
+    word(uint32_t(source.size()));
+    word(0x4e4f534a);
+    bytes.insert(bytes.end(), source.begin(), source.end());
+    word(28);
+    word(0x004e4942);
+    bytes.insert(bytes.end(), text.begin(), text.end());
+    word(0);
+    word(uint32_t(text.size() - missing.size()));
+    word(uint32_t(text.size()));
+    bytes.insert(bytes.end(), {8, 128, 0, 0});
+    Glb model(bytes);
+    const auto table = d::buildingColumns(model, primitive);
+    Building b;
+    d::readRecord(b, table, 0);
+    require(b.record.storeys == 8 && b.record.usage && d::select(b.record, 24, 0, 0).use == d::Use::home,
+            "the feature id selects its own table and UTF-8 byte offsets");
+    d::readRecord(b, table, 1);
+    require(!b.record.storeys && !b.record.usage && table.at(d::usageKey)[1].is_null(),
+            "GLB numeric and string noData markers are missing values");
+    auto noIds = primitive;
+    noIds["attributes"].clear();
+    require(d::buildingColumns(model, noIds).is_null(),
+            "a mesh without attribute zero never assumes the first record");
+    bytes[bytes.size() - 8] = 127;
+    auto partial = d::buildingColumns(model, primitive);
+    require(!partial.contains(d::usageKey) && partial.at(d::storeysKey)[0] == 8,
+            "a bad string range cannot read another property or discard an intact floor count");
+    model.doc["bufferViews"][2]["byteOffset"] = 500;
+    require(!d::buildingColumns(model, primitive).contains(d::storeysKey),
+            "bad optional buffer ranges are ignored");
 }
 void checkDistrictRules() {
     namespace d = district;
@@ -1415,6 +1479,7 @@ int main(int argc, char** argv) try {
     checkStreetFit();
     checkLaneCounts();
     checkOpenStructures();
+    checkPropertyTables();
     checkDistrictRules();
     checkShortFacades();
     checkBlankTerrain();

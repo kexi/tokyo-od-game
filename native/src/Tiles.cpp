@@ -1,4 +1,5 @@
 #include "Tiles.hpp"
+#include "BuildingRecords.hpp"
 #include "Models.hpp"
 #include "StreetRules.hpp"
 #include <atomic>
@@ -425,6 +426,8 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
             return;
         for (const auto& prim : doc.at("meshes").at(node.at("mesh").get<int>()).at("primitives")) {
             const auto src = model.decode(prim);
+            const auto properties = records.is_null() ? district::buildingColumns(model, prim) : Json{};
+            const auto& columns = records.is_null() ? properties : records;
             std::unordered_map<unsigned, size_t> groups;
             vector<std::pair<Point, float>> geo;
             geo.reserve(src.vertices.size());
@@ -443,7 +446,7 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
                     auto& bldg = out.emplace_back();
                     bldg.bottom = 1e7f;
                     bldg.top = -1e7f;
-                    district::readRecord(bldg, records, id);
+                    district::readRecord(bldg, columns, id);
                 }
                 auto& bldg = out[it->second];
                 Triangle tri;
