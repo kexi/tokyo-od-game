@@ -91,7 +91,7 @@ export type SidewalkPlanInput = {
 export type SidewalkPlan = { sides: PlannedSide[]; polygons: PavementPolygon[] };
 
 /** The route classes the plan gives a 3.5 m 歩道: 国道 and 都道 (PLATEAU's name, else GSI's class). */
-const isMainRoad = (seg: Segment) =>
+export const isMainRoad = (seg: Pick<Segment, "line" | "plateauRoute">) =>
   /^(国道|都道)/.test(seg.plateauRoute ?? "") ||
   seg.line.kind === "national" ||
   seg.line.kind === "prefectural";
