@@ -219,29 +219,41 @@ function leaving(graph: RoadGraph, seg: Segment, node: number): Vector3 {
     .negate();
 }
 
-const continuationCache = new WeakMap<RoadGraph, Map<number, Set<number>>>();
+/**
+ * How near (m) the node where it meets this street a continuation is the same street: its rounded
+ * end and the bend lie here; farther on it may run alongside (two streets 12 m apart joined at an
+ * end, 35.66636,139.76509), and there it is another street.
+ */
+const CONTINUE_NEAR = 20;
+
+const continuationCache = new WeakMap<RoadGraph, Map<number, Map<number, Vector3>>>();
+
+/** A node's point: the end of a segment there. */
+const nodePoint = (seg: Segment, node: number) =>
+  seg.from === node ? seg.pts[0] : (seg.pts.at(-1) as Vector3);
 
 /**
  * The segments that continue `seg` as one street: met at either end with a turn under about 45°
  * (CONTINUE_COS), and on through links shorter than SHORT_LINK (a street cut twice at close
- * nodes). Their rounded ends bulge beside this one; counted as another street, they made 1 km of
- * 中央帯 sides 6 km on 丸の内〜銀座, and dropped street ends as facing.
+ * nodes), each with the point of the node where it meets the street. Their rounded ends bulge beside
+ * this one; counted as another street, they made 1 km of 中央帯 sides 6 km on 丸の内〜銀座, and
+ * dropped street ends as facing.
  */
-function continuationsOf(graph: RoadGraph, seg: Segment): Set<number> {
+function continuationsOf(graph: RoadGraph, seg: Segment): Map<number, Vector3> {
   let byGraph = continuationCache.get(graph);
   if (!byGraph) continuationCache.set(graph, (byGraph = new Map()));
   const known = byGraph.get(seg.id);
   if (known) return known;
-  const out = new Set<number>([seg.id]);
+  const out = new Map<number, Vector3>();
   const walk = (from: Segment, node: number, run: number) => {
     const out1 = leaving(graph, from, node);
     for (const id of graph.nodes.get(node) ?? []) {
-      if (out.has(id)) continue;
+      if (id === seg.id || out.has(id)) continue;
       const next = graph.segments[id];
       if (next.from === next.to) continue;
       const isOn = out1.dot(leaving(graph, next, node)) < -CONTINUE_COS;
       if (!isOn) continue;
-      out.add(id);
+      out.set(id, nodePoint(next, node));
       const far = next.from === node ? next.to : next.from;
       if (next.length < SHORT_LINK && run + next.length < SHORT_LINK * 2) walk(next, far, run + next.length);
     }
@@ -255,7 +267,8 @@ function continuationsOf(graph: RoadGraph, seg: Segment): Set<number> {
 }
 
 /**
- * Another street's carriageway at (x, z), not one continuing this street (continuationsOf):
+ * Another street's carriageway at (x, z), not one continuing this street within CONTINUE_NEAR of
+ * where it meets it (continuationsOf):
  * `alongside` when one runs within about 30° of `dir` (PARALLEL_COS), else `across` (a street
  * crossing at a junction), else null. Not a street whose carriageway covers this one's centreline
  * there (`under`, streetsUnder): GSI draws some streets twice over one another, and the twin is the
@@ -271,7 +284,9 @@ function otherStreetAt(
   const same = continuationsOf(graph, seg);
   let found: "alongside" | "across" | null = null;
   for (const o of graph.carriagewaysAt(p, 0, seg)) {
-    if (same.has(o.seg.id) || under.has(o.seg.id)) continue;
+    const meets = same.get(o.seg.id);
+    const isSame = meets !== undefined && Math.hypot(p.x - meets.x, p.z - meets.z) < CONTINUE_NEAR;
+    if (isSame || under.has(o.seg.id)) continue;
     if (Math.abs(o.dir.dot(dir)) > PARALLEL_COS) return "alongside";
     found = "across";
   }

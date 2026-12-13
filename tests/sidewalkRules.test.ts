@@ -144,6 +144,28 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     expect(checkShape({ graph: fork, frame, sidewalks: outer }).counts.W3).toBe(0);
   });
 
+  it("W3: does not judge the side facing the street's own continuation where it hooks back alongside", () => {
+    // Going on straight past the node, the next street turns back and runs west 12 m north (4.5 m
+    // between carriageways): near the node it is the same street, along the rest it lies alongside.
+    const first: RoadLine = { ...street, coords: [...lonLat(0, 0), ...lonLat(100, 0)] };
+    const hook: RoadLine = {
+      ...street,
+      coords: [
+        ...lonLat(100, 0),
+        ...lonLat(115, 0),
+        ...lonLat(118, 6),
+        ...lonLat(115, 12),
+        ...lonLat(10, 12),
+      ],
+    };
+    const pair = gameStreetGraph([first, hook], noXw, frame, null).graph;
+    const sides = sidesOf({ graph: pair, frame, sidewalks: [] });
+    const north = sides.find((s) => s.seg.line === pair.segments[0].line && s.side === 1);
+    expect(pair.segments).toHaveLength(2);
+    const judgedM = (north?.samples ?? []).filter((x) => x !== null).length * (north?.step ?? 0);
+    expect(judgedM).toBeLessThan(40);
+  });
+
   it("judges a street GSI draws twice over itself as one street, not two facing each other", () => {
     // The twin 1 m north of the street, PLATEAU's 車道部 over both, the 歩道 beyond each edge.
     const twin: RoadLine = { ...street, coords: [...lonLat(-100, 1), ...lonLat(0, 1), ...lonLat(100, 1)] };
