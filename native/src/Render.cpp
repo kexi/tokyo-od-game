@@ -563,16 +563,18 @@ struct Renderer::Impl : gpu::Resources {
             vector<Object> instances(1);
             const Point eye = {frame.camera.eye.x, frame.camera.eye.z};
             const auto center = Point{args.shadowCenter.x, args.shadowCenter.z};
-            auto visible = [&](Point p, float radius) {
-                const auto a = p - eye;
-                const float depth = dot(a, {args.forward.x, args.forward.z});
-                const float side = dot(a, {args.right.x, args.right.z});
+            const auto rearCamera = gpu::mirror(args);
+            auto visible = [](const Uniforms& view, Point p, float radius) {
+                const auto a = p - Point{view.eye.x, view.eye.z};
+                const float depth = dot(a, {view.forward.x, view.forward.z});
+                const float side = dot(a, {view.right.x, view.right.z});
                 return depth >= -radius &&
-                       std::abs(side) < std::max(0.f, depth) / args.right.w + radius * 1.8f;
+                       std::abs(side) < std::max(0.f, depth) / view.right.w + radius * 1.8f;
             };
             for (size_t i = 0; i < chunks.size(); ++i) {
                 const auto& c = scene.chunks[i];
-                const bool show = distance(eye, c.center) < c.range + c.radius && visible(c.center, c.radius);
+                const bool show =
+                    distance(eye, c.center) < c.range + c.radius && visible(args, c.center, c.radius);
                 const bool cast = distance(center, c.center) < shadowRange * 1.42f + c.radius;
                 const bool mirror = frame.cockpit &&
                                     distance(eye, c.center) < std::min(230.f, c.range) + c.radius &&
@@ -591,7 +593,10 @@ struct Renderer::Impl : gpu::Resources {
                 for (const auto& obj : group) {
                     const auto p = obj.transform.columns[3];
                     const Point q = {p.x, p.z};
-                    if (!main && !far && !visible(q, 13) && distance(center, q) > 185)
+                    // Direct draws share one instance list. Front visibility alone
+                    // loses distant props in the mirror beyond the shadow radius.
+                    const bool reflected = frame.cockpit && visible(rearCamera, q, 13);
+                    if (!main && !far && !reflected && !visible(args, q, 13) && distance(center, q) > 185)
                         continue;
                     instances.push_back(obj);
                 }

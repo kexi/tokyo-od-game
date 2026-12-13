@@ -286,7 +286,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                               gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
                               gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible &&
                               gpu.bindings < cpu.bindings && gpu.triangles > 0;
-        const bool visibleChange = error.mean > .2 || error.significant > .003;
+        // Lost traffic in a side mirror affects only a small part of a 1080p
+        // frame. Keep the 8-level channel tolerance for subpixel edges.
+        const bool visibleChange = error.mean > .2 || error.significant > .0001;
         Json entry = {{"view", shot.name},
                       {"width", width},
                       {"height", height},

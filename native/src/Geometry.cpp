@@ -1025,6 +1025,14 @@ class Builder {
             prop(l.model, pose(p, h, l.yaw), p, l.height + 180, std::max(2450.f, l.height * 55));
         }
         std::erase_if(scene.chunks, [](const auto& chunk) { return chunk.mesh.empty(); });
+        // A shoreline or rail deck can span several grid cells even though
+        // its centroid belongs to just one. Never clip it to a nominal cell.
+        for (auto& chunk : scene.chunks) {
+            float reach = chunk.radius * chunk.radius;
+            for (const auto& v : chunk.mesh.vertices)
+                reach = std::max(reach, squared(Point{v.p.x, v.p.z} - chunk.center));
+            chunk.radius = std::sqrt(reach);
+        }
     }
 };
 } // namespace
