@@ -1,5 +1,7 @@
+import { Vector3 } from "three";
 import type { XwChunk } from "../expressway/format";
 import { TERRAIN_ZOOM } from "../config";
+import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { boreHoles } from "./expresswayBore";
 import type { GroundWater } from "./terrain";
@@ -86,6 +88,11 @@ export class GroundCuts implements GroundWater {
   /** Whether any hole has been cut (the road surfaces and pavements skip their test without one). */
   isEmpty(): boolean {
     return this.holes.size === 0;
+  }
+
+  /** How many holes have come so far (it only grows): a cache of something made from them keys on it. */
+  get count(): number {
+    return this.arrivals.length;
   }
 
   /** Whether a point (lon/lat) lies in a hole: the ground there is taken away for a cut or portal. */
@@ -245,6 +252,57 @@ export function dropCut(
     if (!isCut) kept.push(idx[t], idx[t + 1], idx[t + 2]);
   }
   return kept;
+}
+
+/** How far past a hole's corners its box in a local frame reaches (m): the frame is flat, the earth not. */
+const LOCAL_BOX_MARGIN_M = 2;
+
+/**
+ * Whether a local point (x east, z south, `frameOf()`'s) lies in a hole, for the many points of a
+ * street build (RoadSurface.cutAt, RoadAreaSurface.cutAt: every corner of every triangle). A point
+ * outside every hole's box in the frame is answered at once; only the rest go to geodetic and the
+ * exact test. The boxes are made again when the frame or the holes change. Why: toGeodetic is
+ * ~0.4 µs and dropCut asks it four times a triangle in one step, and most triangles lie far from any
+ * hole (the warp's long frames, knowledge/perf-baseline.md: roadSurface dropCut → cutAt →
+ * toGeodetic).
+ */
+export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: number, z: number) => boolean {
+  let boxes: number[] = [];
+  let boxFrame: LocalFrame | null = null;
+  let boxCount = -1;
+  const corner = new Vector3();
+  const point = new Vector3();
+  return (x, z) => {
+    if (cuts.isEmpty()) return false;
+    const frame = frameOf();
+    const isStale = frame !== boxFrame || cuts.count !== boxCount;
+    if (isStale) {
+      boxes = [];
+      for (const ring of cuts.ringsLonLat()) {
+        let x0 = Infinity;
+        let z0 = Infinity;
+        let x1 = -Infinity;
+        let z1 = -Infinity;
+        for (const [lon, lat] of ring) {
+          frame.toLocal(lat, lon, 0, corner);
+          x0 = Math.min(x0, corner.x);
+          x1 = Math.max(x1, corner.x);
+          z0 = Math.min(z0, corner.z);
+          z1 = Math.max(z1, corner.z);
+        }
+        const m = LOCAL_BOX_MARGIN_M;
+        boxes.push(x0 - m, z0 - m, x1 + m, z1 + m);
+      }
+      boxFrame = frame;
+      boxCount = cuts.count;
+    }
+    let isNear = false;
+    for (let i = 0; i < boxes.length && !isNear; i += 4)
+      isNear = x >= boxes[i] && x <= boxes[i + 2] && z >= boxes[i + 1] && z <= boxes[i + 3];
+    if (!isNear) return false;
+    const g = frame.toGeodetic(point.set(x, 0, z));
+    return cuts.containsLonLat(g.lon, g.lat);
+  };
 }
 
 type Ring = Array<[number, number]>;
