@@ -1657,10 +1657,10 @@ async function main(): Promise<void> {
     pavingWantedAt = performance.now();
     void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
       .then(async ([polys, roads]) => {
-        // Not into the road queue ahead of a recentre in flight: after a 移動, the place's paving
+        // Not into the road queue before a 移動's frame has moved to the place: the place's paving
         // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
         // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
-        await recenterSettled();
+        await warpFrameSettled();
         return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
@@ -2044,11 +2044,20 @@ async function main(): Promise<void> {
   };
 
   let recentering: object | null = null;
-  /** The last recentre's work, to its end (recentering cleared). */
-  let recenterWork: Promise<void> = Promise.resolve();
-  /** Resolves once no recentre is in flight (a forced one can follow another). */
-  const recenterSettled = async () => {
-    while (recentering !== null) await recenterWork;
+  /**
+   * A 移動's frame is still to move to the car (finishWarp's test). Why not recentering alone: a
+   * build of the old frame's streets invalidates the recentre in flight, which then ends with the
+   * frame unmoved, and the next one starts a frame later.
+   */
+  const isWarpFrameMoving = () => {
+    if (!warping) return false;
+    const pos = vehicle.position();
+    return recentering !== null || Math.hypot(pos.x, pos.z) > 1;
+  };
+  /** Resolves once a 移動's frame has moved to the place (at once when no 移動 is on). */
+  const warpFrameSettled = async () => {
+    const work = new FrameWork();
+    while (isWarpFrameMoving()) await work.yield();
   };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
@@ -2063,7 +2072,7 @@ async function main(): Promise<void> {
     // Its install lays the decks of the load in flight when it makes that load's build stale.
     const load = roadDataLoad;
     pavingOrder.buildStarted();
-    const work = roadBuilder
+    return roadBuilder
       .build(roadLines, roadRegs, next, roadExpressway, roadAreas)
       .then((network) =>
         roadUpdates.run(async () => {
@@ -2141,8 +2150,6 @@ async function main(): Promise<void> {
         if (isCurrent) recentering = null;
         queuePaving(pavingOrder.buildEnded(), "beforeDecks");
       });
-    recenterWork = work;
-    return work;
   };
 
   // ---------- 通知（左の欄） ----------
