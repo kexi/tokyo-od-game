@@ -270,6 +270,20 @@ Assets::Assets(const Catalog& catalog) {
         if (part == &kerbside::standBoard)
             street.part(key, "StandBoardFace");
     }
+    textures.areaBoard = models.at(kerbside::mapBoard.model);
+    // The printed face and the dark frame share a material and an atlas.
+    // Keep the frame UVs and isolate the four corners using the Blender spec.
+    for (auto& v : textures.areaBoard.vertices) {
+        const float u = .5f + v.p.x / kerbside::map_width;
+        const float q = 1.f - (v.p.y - kerbside::map_bottom) / kerbside::map_height;
+        const auto corner = [](float t) { return std::min(std::abs(t), std::abs(1 - t)) < .001f; };
+        const bool front = v.normal.z > .99f && corner(u) && corner(q);
+        if (!front)
+            continue;
+        v.kind = Sign;
+        v.uv = F2{saturate(u), saturate(q)};
+        v.color = rgb(0xffffff);
+    }
     for (const string face : {"VendingDisplayA", "VendingDisplayB"})
         street.part(face, face);
     textures.firstGuide = uint32_t(images.size());

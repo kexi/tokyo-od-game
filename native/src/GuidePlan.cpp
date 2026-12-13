@@ -30,8 +30,7 @@ string item(const string& list, size_t index) {
 }
 RouteLabel label(const GuideRoad& route) {
     const auto& ja = route.name.ja;
-    const bool street = route.rank > 0 && (ja.ends_with("通り") || ja.ends_with("街道") ||
-                                           ja.ends_with("大通") || ja.ends_with("新道"));
+    const bool street = route.hasStreetName();
     const auto prefix = route.rank == 0 ? "N" : "P";
     const auto id = item(route.refs, 0);
     const bool numbered =

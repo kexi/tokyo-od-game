@@ -1064,6 +1064,15 @@ void checkGuides(City& city, const Catalog& catalog) {
         pages.size() == 1 && pages.front().size() == 512 * 512 * 4 &&
             std::equal(pages[0].begin(), pages[0].begin() + 512 * 256 * 4, pages[0].begin() + 512 * 256 * 4),
         "an unpaired board has an opaque duplicate across the last mip seam");
+    const auto map = paintAreaMap(city, catalog, origin);
+    const auto nextMap = paintAreaMap(city, catalog, p(80, 0));
+    const auto centerPixel = 4 * (274 * 512 + 256);
+    require(map.size() == 512 * 512 * 4 && map[centerPixel] > 190 && map[centerPixel + 1] < 80 &&
+                map[centerPixel + 2] < 80 && map[centerPixel + 3] == 255 && map != nextMap,
+            "area maps mark their own location and the street grid moves with the board");
+    require(sheetCount(0) == 0 && sheetCount(3) == 2 &&
+                sheetCount(guidePages * guidesPerPage) + 8 <= signPages,
+            "map sheets leave the last half-used road sign intact");
     const auto moved =
         planGuides(city, catalog, [&](Point point, float) { return distance(point, board.pole) > 5; });
     require(moved.size() == 1 && std::abs(moved[0].pole.z - origin.z - 55) < .03f,
@@ -1307,6 +1316,22 @@ int main(int argc, char** argv) try {
     checkRoadFragments();
     checkRoadPaint();
     checkModels(root);
+    {
+        Assets assets(catalog);
+        Mesh mounted;
+        mountAreaMap(mounted, assets.textures.areaBoard, matrix_identity_float4x4, 753);
+        int face = 0;
+        for (const auto& v : mounted.vertices) {
+            if (v.kind != Sign) {
+                require(v.texture != 753, "area map frame retains the shared Blender texture");
+                continue;
+            }
+            ++face;
+            require(v.texture == 753 && (v.uv.x > .5f) == (v.p.x > 0) && (v.uv.y < .5f) == (v.p.y > 1.35f),
+                    "map reads from left to right with north at the top");
+        }
+        require(face == 4, "the board has one mapped face");
+    }
     checkControls();
     checkThroughRoads();
     checkRoadHorizon();

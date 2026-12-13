@@ -79,6 +79,7 @@ class Canvas {
         if (ctx)
             CGContextRelease(ctx);
     }
+    void scale(float sx, float sy) { CGContextScaleCTM(ctx, sx, sy); }
     void save() { CGContextSaveGState(ctx); }
     void restore() { CGContextRestoreGState(ctx); }
     void clip(Rect r, float radius = 0) {

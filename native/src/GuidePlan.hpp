@@ -20,6 +20,10 @@ struct GuideRoad {
     int rank;
     string refs;
     Ring path;
+    bool hasStreetName() const {
+        return rank > 0 && (name.ja.ends_with("通り") || name.ja.ends_with("街道") ||
+                            name.ja.ends_with("大通") || name.ja.ends_with("新道"));
+    }
 };
 struct GuideDestination {
     Point p, dir;
@@ -46,7 +50,11 @@ struct GuideBoard {
     vector<GuideExit> exits;
     Point center() const { return pole - left(travel) * offset; }
 };
-constexpr size_t guidePages = 24, guidesPerPage = 2;
+constexpr size_t guidePages = 24, guidesPerPage = 2, extraMapPages = 8;
+constexpr size_t signPages = guidePages + extraMapPages;
+constexpr size_t sheetCount(size_t guides) {
+    return (guides + guidesPerPage - 1) / guidesPerPage;
+}
 using PoleCheck = std::function<bool(Point, float)>;
 vector<GuideBoard> planGuides(const City& city, const Catalog& catalog, const PoleCheck& clear);
 } // namespace tokyo

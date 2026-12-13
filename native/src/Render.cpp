@@ -255,7 +255,7 @@ struct Renderer::Impl : gpu::Resources {
                 models.try_emplace(key, device.get(), mesh);
         auto tex = take(TextureDescriptor::alloc()->init(), "image array");
         tex->setTextureType(TextureType2DArray);
-        tex->setArrayLength(data.images.size() + guidePages);
+        tex->setArrayLength(data.images.size() + signPages);
         tex->setPixelFormat(PixelFormatRGBA8Unorm);
         tex->setStorageMode(StorageModeShared);
         tex->setWidth(512);
@@ -418,7 +418,7 @@ struct Renderer::Impl : gpu::Resources {
             coverage = texture(PixelFormatR8Unorm, side, side, 1, true, true, false);
         coverage->replaceRegion(MTL::Region(0, 0, side, side), 0, scene.coverage.data(), side);
         const auto count = scene.guideImages.size();
-        if (count > guidePages)
+        if (count > signPages)
             throw std::runtime_error("Too many guide sign sheets");
         guideLayers.reset();
         pendingGuides = count && !driven;

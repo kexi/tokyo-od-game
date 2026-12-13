@@ -137,7 +137,7 @@ void paint(Canvas& c, const GuideBoard& board) {
 vector<Bytes> paintGuides(std::span<const GuideBoard> boards) {
     static_assert(guidesPerPage == 2);
     vector<Bytes> pages;
-    pages.reserve((boards.size() + 1) / guidesPerPage);
+    pages.reserve(sheetCount(boards.size()));
     for (size_t i = 0; i < boards.size(); ++i) {
         const size_t row = i % guidesPerPage;
         if (!row)

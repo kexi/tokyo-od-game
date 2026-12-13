@@ -770,7 +770,12 @@ class Builder {
         }
     }
     void kerbItems() {
+        vector<const kerbside::Item*> maps;
         for (const auto& item : city.furniture) {
+            if (item.part == &kerbside::mapBoard) {
+                maps.push_back(&item);
+                continue;
+            }
             const auto& part = *item.part;
             const float lift = item.part == &kerbside::sedan ? .86f : 0.f;
             auto model = pose(item.p, item.y + lift, yawOf(item.front));
@@ -785,6 +790,22 @@ class Builder {
             prop(alternate ? "VendingDisplayA" : "VendingDisplayB", model, item.p, radius, part.range);
             const auto light = item.p + item.front * (part.depth * .5f + .24f);
             scene.lamps.push_back(extend(xyz(light, item.y + 1.24f), .13f));
+        }
+        std::stable_sort(maps.begin(), maps.end(), [&](const auto* a, const auto* b) {
+            return squared(a->p - city.center) < squared(b->p - city.center);
+        });
+        const auto reserved = sheetCount(city.street.guides.size());
+        for (const auto* item : maps) {
+            const auto model = pose(item->p, item->y, yawOf(item->front));
+            const auto index = reserved + scene.mapSites.size();
+            const auto& part = *item->part;
+            if (index >= signPages || tex.areaBoard.empty()) {
+                prop(part.model, model, item->p, part.height, part.range);
+                continue;
+            }
+            scene.mapSites.push_back(item->p);
+            mountAreaMap(cell(item->p, int(part.range)), tex.areaBoard, model,
+                         tex.firstGuide + uint32_t(index));
         }
     }
     void trees() {
@@ -897,6 +918,8 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     skyCenter =
         Point{std::round(city.center.x / sky::cell), std::round(city.center.z / sky::cell)} * sky::cell;
     guideImages = paintGuides(city.street.guides);
+    for (const auto site : mapSites)
+        guideImages.push_back(paintAreaMap(city, catalog, site));
     coverage = sky::coverage(city, catalog, skyCenter);
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
