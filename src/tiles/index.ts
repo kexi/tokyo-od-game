@@ -4,3 +4,4 @@ export { DEFAULT_LRU_CACHE, LRUCache } from "3d-tiles-renderer/core";
 export * from "./math";
 export * from "./renderer";
 export * from "./plugins";
+export * from "./metadata";
