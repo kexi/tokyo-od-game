@@ -150,7 +150,7 @@ struct Siting {
             const auto dir = r.direction(-step.sign);
             const float width = r.laneWidth(-step.sign) * r.lanes(-step.sign);
             const auto p = r.start(step.sign) - dir * local + left(dir) * ((r.laneSpan() - width) * .5f);
-            insert({p, dir, width, node.signal, mandatory, node.p, clearance + 1.f});
+            insert({p, dir, width, node.signal, mandatory, node.p, clearance + 1.f, {step.edge, -step.sign}});
             return;
         }
     }
@@ -182,7 +182,7 @@ struct Siting {
             const auto d = r.direction(side);
             const float w = r.laneWidth(side) * r.lanes(side);
             const auto p = m.p - d * rules::CROSSING_STOP_BACK_M + left(d) * ((r.laneSpan() - w) * .5f);
-            insert({p, d, w, c.signal, false, m.p, 3.5f});
+            insert({p, d, w, c.signal, false, m.p, 3.5f, {}});
         }
     }
 };

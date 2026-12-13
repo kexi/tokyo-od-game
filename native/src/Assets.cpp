@@ -37,7 +37,10 @@ class Import {
         }
         const string name = source.value("name", "");
         const bool vehicle = file == "models/car.glb" || file == "models/truck10t.glb";
-        if (name == "Paint" && vehicle)
+        if (name == "GuideFace") {
+            m.kind = Sign;
+            m.color = rgb(0xffffff);
+        } else if (name == "Paint" && vehicle)
             m.kind = BodyPaint;
         else if (name == "HeadLamp" || name == "LampLowFront")
             m.kind = HeadLight;
@@ -278,6 +281,11 @@ Assets::Assets(const Catalog& catalog) {
     for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
+    Import guide(*this, root, "models/guide_signs.glb");
+    for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuideBoard"})
+        guide.part(member, member);
+    textures.panel = std::move(models.extract("GuideBoard").mapped());
+    textures.firstGuide = uint32_t(images.size());
     auto& shadow = models["shadow"];
     shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
     auto& arrow = models["arrow"];

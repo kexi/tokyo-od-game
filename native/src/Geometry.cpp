@@ -1,5 +1,6 @@
 #include "Geometry.hpp"
 #include "ExpresswayMesh.hpp"
+#include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
@@ -887,6 +888,17 @@ class Builder {
                 walkingHeads(crossing, int(i));
         }
     }
+    void guidance() {
+        auto clear = [&](Point p, float h) {
+            return freePost(p, 5) && clearCurb(p, rules::POST_FOOT_M, h + rules::KERB);
+        };
+        scene.guides = planGuides(city, catalog, clear);
+        for (size_t i = 0; i < scene.guides.size(); ++i) {
+            const auto& board = scene.guides[i];
+            reservePost(board.pole, -board.travel, board.base + board.poleHeight, "guide");
+            mountGuide(cell(board.center(), 510), scene, tex, i);
+        }
+    }
     void trees() {
         Grid seen(10);
         Ring planted;
@@ -907,17 +919,29 @@ class Builder {
             if (overhead || road.layer() != 0 || match.gap < road.width * .5f + .13f ||
                 city.blocked(p, city.surfaceHeight(p), .25f) || !freePost(p, 1.85f))
                 return;
+            const bool small = height < 5;
+            const bool vase = height >= 9;
+            const float spread = small ? 2.6f : vase ? 7.f : 3.8f;
+            const float s = clamp(crown / spread, .6f, 1.85f);
+            // A crown can cover the outer edge even if the trunk leaves the
+            // centre clear. The visible width narrows towards the driver.
+            for (const auto& board : scene.guides) {
+                const auto target = board.center();
+                const auto eye = target - board.travel * 36;
+                const auto closest = nearest(p, target, eye);
+                const float cone = mix(board.width * .5f, .75f, fraction(p, target, eye));
+                const bool hides = distance(p, closest) < spread * s * .6f + cone;
+                if (hides)
+                    return;
+            }
             bool busy = false;
             seen.visit(p, 3, [&](int i) { busy |= distance(planted[i], p) < 3; });
             if (busy)
                 return;
             seen.add(int(planted.size()), p, p);
             planted.push_back(p);
-            const bool small = height < 5;
-            const bool vase = height >= 9;
             const string kind = small ? "Small" : (vase ? "Vase" : "Round");
             const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
-            const float s = clamp(crown / (small ? 2.6f : vase ? 7.f : 3.8f), .6f, 1.85f);
             auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
             prop(kind + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
                  rgb(key % 2 ? 0x628938 : 0x869b40));
@@ -958,6 +982,7 @@ class Builder {
         for (const auto& r : city.graph.roads)
             roadway(r);
         junctions();
+        guidance();
         trees();
         for (const auto& l : catalog.landmarks) {
             const auto p = l.location.p;
@@ -976,6 +1001,7 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     // Align samples to the same world grid after every streamed region swap.
     skyCenter =
         Point{std::round(city.center.x / sky::cell), std::round(city.center.z / sky::cell)} * sky::cell;
+    guideImages = paintGuides(guides);
     coverage = sky::coverage(city, catalog, skyCenter);
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
@@ -985,6 +1011,9 @@ Scene::Scene(const City& city, const Catalog& catalog, const Materials& material
     size_t triangles = 0;
     for (const auto& c : chunks)
         triangles += c.mesh.indices.size() / 3;
-    log("scene_ready", {{"chunks", chunks.size()}, {"triangles", triangles}, {"props", props.size()}});
+    log("scene_ready", {{"chunks", chunks.size()},
+                        {"triangles", triangles},
+                        {"props", props.size()},
+                        {"guideBoards", guides.size()}});
 }
 } // namespace tokyo

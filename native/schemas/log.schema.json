@@ -690,6 +690,10 @@
     "maxErrorM": {
       "type": "number",
       "minimum": 0
+    },
+    "guideBoards": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false,

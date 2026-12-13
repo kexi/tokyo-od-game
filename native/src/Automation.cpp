@@ -128,6 +128,49 @@ Json auditPaving(const Scene& scene, const City& city, Point center, float radiu
             {"overlaps", overlapping},
             {"tiles", std::move(tiles)}};
 }
+Json auditGuides(const Scene& scene, Point origin, Point center, float radius, size_t limit) {
+    vector<std::pair<float, size_t>> nearest;
+    for (size_t i = 0; i < scene.guides.size(); ++i) {
+        const auto gap = distance(scene.guides[i].pole, center);
+        if (gap <= radius)
+            nearest.emplace_back(gap, i);
+    }
+    std::sort(nearest.begin(), nearest.end());
+    auto list = Json::array();
+    for (const auto& [gap, i] : nearest) {
+        if (list.size() == limit)
+            break;
+        const auto& guide = scene.guides[i];
+        const auto face = xyz(guide.center() - guide.travel * (rules::guideRailOffset - .02f),
+                              guide.base + rules::OVERHEAD_BOTTOM + guide.height * .5f);
+        auto exits = Json::array();
+        for (const auto& exit : guide.exits)
+            exits.push_back({{"angleLeftDeg", rounded(exit.angle)},
+                             {"ja", exit.name.ja},
+                             {"en", exit.name.en},
+                             {"secondJa", exit.second.ja},
+                             {"secondEn", exit.second.en},
+                             {"street", exit.street.ja},
+                             {"route", exit.shield}});
+        const auto bearing = std::fmod(540. - yawOf(guide.travel) / rad, 360.);
+        auto& row = list.emplace_back(Json{{"guideId", i},
+                                           {"pole", geodetic(xyz(guide.pole, guide.base))},
+                                           {"face", geodetic(face)},
+                                           {"distanceM", rounded(gap)},
+                                           {"approachBearing", rounded(bearing)},
+                                           {"beforeM", rounded(guide.before)},
+                                           {"setbackM", rounded(guide.setback)},
+                                           {"measuredKerb", guide.kerb},
+                                           {"exits", std::move(exits)}});
+        const auto eye = guide.center() - guide.travel * 10;
+        if (distance(eye, origin) < 449)
+            row["view"] = {{"eye", geodetic(xyz(eye, face.y - .7f))},
+                           {"lookAt", row.at("face")},
+                           {"fov", 23},
+                           {"showCar", false}};
+    }
+    return list;
+}
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
@@ -206,6 +249,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"paving", auditPaving(scene, city, center, radius, limit)},
             {"inBuilding", indoors},
             {"closePairs", close},
+            {"guides", auditGuides(scene, city.center, center, radius, limit)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {

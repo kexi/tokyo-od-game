@@ -35,7 +35,7 @@ struct Resources {
     Ref<MTL::Library> library;
     Ref<MTL::RenderPipelineState> sky, world, depth, post, probe, probeSky;
     Ref<MTL::DepthStencilState> nearDepth, sunDepth;
-    Ref<MTL::Texture> atlas, shadow, color, msaa, z, output;
+    Ref<MTL::Texture> atlas, guideLayers, shadow, color, msaa, z, output;
     Ref<MTL::Texture> environment, probeDepth, rear, rearDepth, coverage;
     int samples = 1;
     Materials materials;

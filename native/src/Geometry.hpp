@@ -96,6 +96,8 @@ struct SignalModel {
 };
 struct Materials {
     SignalModel vehicle, walking;
+    Mesh panel;
+    uint32_t firstGuide = 0;
     vector<Joint> joints;
     std::map<string, int> ids;
     int find(const string& file) const {
@@ -134,6 +136,8 @@ struct StreetPost {
 };
 struct Scene {
     vector<StreetPost> posts;
+    vector<GuideBoard> guides;
+    vector<Bytes> guideImages;
     vector<TactileBlock> tactile;
     vector<MountedHead> signals;
     // Adding a road sign can allocate a new chunk while its street is still being built.

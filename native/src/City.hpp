@@ -1,5 +1,6 @@
 #pragma once
 #include "Core.hpp"
+#include "GuidePlan.hpp"
 #include "Kerbs.hpp"
 #include "StreetRules.hpp"
 #include <functional>
@@ -30,6 +31,7 @@ struct Catalog {
     vector<int> search(Point p, const string& query, bool stations = false) const;
     fs::path root;
     vector<Place> places;
+    vector<GuidePlace> guidePlaces;
     vector<Town> towns;
     vector<Landmark> landmarks;
     vector<Place> starts;
@@ -98,7 +100,7 @@ struct Road {
     bool tunnel = false, underpass = false;
     float girder = 0, station = 0;
     bool embankment = false;
-    int elevation = 0;
+    int elevation = 0, guideClass = 3;
     bool landA = false, landB = false;
     float rim0 = 0, rim1 = 0;
     int layer() const { return underpass ? -1 : deck ? 1 : 0; }
@@ -205,6 +207,7 @@ struct Stop {
     bool mandatory;
     Point junction{};
     float beyond = 0;
+    Step approach;
     bool covers(Point p) const {
         // Slightly overlapping approach surveys can assign two unrelated lights to the same
         // vehicle. Require its centre to lie inside the painted lane, including at a turn.
@@ -275,6 +278,7 @@ struct City {
     Point center;
     Survey survey;
     Graph graph;
+    GuideNetwork signage;
     vector<Polygon> polygons;
     vector<Tree> trees;
     vector<Crossing> crossings;

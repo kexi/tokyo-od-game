@@ -164,6 +164,7 @@ struct Renderer::Impl : gpu::Resources {
     size_t chunkCount = 0;
     F3 probePosition{};
     float probeHour = -1, probeRain = -1;
+    bool pendingGuides = false;
     std::array<Slot, framesInFlight> slots;
     size_t serial = 0;
     bool profiling = false, timestamps = false;
@@ -236,7 +237,7 @@ struct Renderer::Impl : gpu::Resources {
                 models.try_emplace(key, device.get(), mesh);
         auto tex = take(TextureDescriptor::alloc()->init(), "image array");
         tex->setTextureType(TextureType2DArray);
-        tex->setArrayLength(data.images.size());
+        tex->setArrayLength(data.images.size() + guidePages);
         tex->setPixelFormat(PixelFormatRGBA8Unorm);
         tex->setStorageMode(StorageModeShared);
         tex->setWidth(512);
@@ -398,6 +399,26 @@ struct Renderer::Impl : gpu::Resources {
         if (!coverage)
             coverage = texture(PixelFormatR8Unorm, side, side, 1, true, true, false);
         coverage->replaceRegion(MTL::Region(0, 0, side, side), 0, scene.coverage.data(), side);
+        const auto count = scene.guideImages.size();
+        if (count > guidePages)
+            throw std::runtime_error("Too many guide sign sheets");
+        guideLayers.reset();
+        pendingGuides = count && !driven;
+        if (count) {
+            // The parent atlas is already resident and bound on every path. Limit
+            // the upload and mip generation to the new region's occupied slices.
+            guideLayers = take(atlas->newTextureView(PixelFormatRGBA8Unorm, TextureType2DArray,
+                                                     NS::Range::Make(0, atlas->mipmapLevelCount()),
+                                                     NS::Range::Make(materials.firstGuide, count)),
+                               "guide sign texture view");
+            for (size_t i = 0; i < count; ++i) {
+                const auto& sheet = scene.guideImages[i];
+                if (sheet.size() != 512 * 512 * 4)
+                    throw std::runtime_error("Invalid guide sign sheet");
+                atlas->replaceRegion(MTL::Region(0, 0, 512, 512), 0, materials.firstGuide + i, sheet.data(),
+                                     512 * 4, sheet.size());
+            }
+        }
         chunkCount = scene.chunks.size();
         if (driven)
             driven->setScene(scene);
@@ -599,6 +620,12 @@ struct Renderer::Impl : gpu::Resources {
             const auto& contacts = lights.contacts;
             auto* command = queue->commandBuffer();
             command->setLabel(str("Tokyo Open Drive"));
+            if (pendingGuides) {
+                auto* blit = command->blitCommandEncoder();
+                blit->generateMipmaps(guideLayers.get());
+                blit->endEncoding();
+                pendingGuides = false;
+            }
             if (refresh)
                 reflectCity(command, scene, frame, args, slot.instances.get());
             if (frame.cockpit)

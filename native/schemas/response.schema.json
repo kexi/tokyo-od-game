@@ -685,6 +685,12 @@
         },
         "paving": {
           "$ref": "#/definitions/pavingAudit"
+        },
+        "guides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/guideBoard"
+          }
         }
       },
       "required": [
@@ -860,6 +866,114 @@
         }
       },
       "required": ["ends", "raisedEnds", "dots", "bars", "offPaving", "inBuilding", "overlaps", "tiles"],
+      "additionalProperties": false
+    },
+    "guideExit": {
+      "type": "object",
+      "properties": {
+        "angleLeftDeg": {
+          "type": "number",
+          "minimum": -150,
+          "maximum": 150
+        },
+        "ja": {
+          "type": "string"
+        },
+        "en": {
+          "type": "string"
+        },
+        "secondJa": {
+          "type": "string"
+        },
+        "secondEn": {
+          "type": "string"
+        },
+        "street": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^([NP][0-9]+)?$"
+        }
+      },
+      "required": ["angleLeftDeg", "ja", "en", "secondJa", "secondEn", "street", "route"],
+      "additionalProperties": false
+    },
+    "guideBoard": {
+      "type": "object",
+      "properties": {
+        "guideId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pole": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "face": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "approachBearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "beforeM": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150
+        },
+        "setbackM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "measuredKerb": {
+          "type": "boolean"
+        },
+        "exits": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/definitions/guideExit"
+          }
+        },
+        "view": {
+          "type": "object",
+          "properties": {
+            "eye": {
+              "$ref": "#/definitions/tpPoint"
+            },
+            "lookAt": {
+              "$ref": "#/definitions/tpPoint"
+            },
+            "fov": {
+              "type": "number",
+              "minimum": 5,
+              "maximum": 120
+            },
+            "showCar": {
+              "const": false
+            }
+          },
+          "required": ["eye", "lookAt", "fov", "showCar"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "guideId",
+        "pole",
+        "face",
+        "distanceM",
+        "approachBearing",
+        "beforeM",
+        "setbackM",
+        "measuredKerb",
+        "exits"
+      ],
       "additionalProperties": false
     }
   },

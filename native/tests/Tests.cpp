@@ -3,6 +3,7 @@
 #include "Expressway.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
+#include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "Models.hpp"
 #include "Projection.hpp"
@@ -893,6 +894,68 @@ void checkWalkways(City& city) {
     require(!r.empty() && city.crossingGap(r.path.back()) > 3 && r.length() >= 21 && r.length() < 32,
             "the approach stops short of the crossing within the arrival circle");
 }
+void checkGuides(City& city, const Catalog& catalog) {
+    const Point origin{17000, 5000};
+    const auto p = [&](float x, float z) { return origin + Point{x, z}; };
+    city.center = origin;
+    city.surfaces = Grid(24);
+    city.roadBeds = Grid(14);
+    city.streetDecks = Grid(20);
+    city.viaducts = Grid(32);
+    city.cuts = Grid(32);
+    city.crossings.clear();
+    city.signage = {};
+    const auto road = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 18;
+        r.limit = 40;
+        r.forward = r.backward = 2;
+        return r;
+    };
+    auto& graph = city.graph;
+    graph.build({road(p(0, 180), origin), road(origin, p(0, -180)), road(origin, p(-180, 0)),
+                 road(origin, p(180, 0))});
+    graph.signals.push_back({origin, {0, -1}, 0});
+    graph.nodes[graph.roads[0].to].signal = 0;
+    graph.stops.push_back({p(-3.5f, 10), {0, -1}, 7, 0, false, origin, 7, {0, 1}});
+    const Ring walk{p(-12, 14), p(-7.5f, 14), p(-7.5f, 170), p(-12, 170)};
+    city.surfaces.add(int(city.polygons.size()), walk[0], walk[2]);
+    city.polygons.push_back({Feature::Walk, {walk}});
+    city.signage.roads = {{{"", ""}, 0, "1", {p(0, 180), p(0, -180)}},
+                          {{"東西通り", "East-West"}, 1, "12", {p(-180, 0), p(180, 0)}}};
+    city.signage.mapped = {{origin, {0, -1}, {"上野;大手町", "Ueno;Otemachi"}, "1"},
+                           {origin, {-1, 0}, {"半蔵門", "Hanzomon"}, ""},
+                           {origin, {1, 0}, {"日本橋", "Nihonbashi"}, ""}};
+    const auto clear = [](Point, float) { return true; };
+    auto boards = planGuides(city, catalog, clear);
+    require(boards.size() == 1 && boards[0].exits.size() == 3,
+            "an arterial approach gets its three legal exits");
+    const auto& board = boards.front();
+    require(board.kerb && distance(board.pole, p(-8.4f, 65)) < .025f && std::abs(board.setback - .9f) < .025f,
+            "guide pole is setback from the surveyed kerb, even when the road width disagrees");
+    require(board.exits[0].name.ja == "上野" && board.exits[0].second.en == "Otemachi" &&
+                board.exits[0].shield == "N1",
+            "an explicit destination wins and the national route number stays on the arrow");
+    auto pages = paintGuides(boards);
+    require(
+        pages.size() == 1 && pages.front().size() == 512 * 512 * 4 &&
+            std::equal(pages[0].begin(), pages[0].begin() + 512 * 256 * 4, pages[0].begin() + 512 * 256 * 4),
+        "an unpaired board has an opaque duplicate across the last mip seam");
+    const auto moved =
+        planGuides(city, catalog, [&](Point point, float) { return distance(point, board.pole) > 5; });
+    require(moved.size() == 1 && std::abs(moved[0].pole.z - origin.z - 55) < .03f,
+            "an occupied site tries the next surveyed position");
+    graph.roads[2].forward = 0;
+    const auto oneWay = planGuides(city, catalog, clear);
+    require(oneWay.size() == 1 && oneWay[0].exits.size() == 2 &&
+                std::none_of(oneWay[0].exits.begin(), oneWay[0].exits.end(),
+                             [](const auto& e) { return e.angle > 30; }),
+            "a one-way inflow cannot be advertised as a left turn");
+    require(planGuides(city, catalog, [](Point, float) { return false; }).empty(),
+            "a board is omitted if all its pole sites are occupied");
+}
 void checkCity(const Catalog& catalog, Survey survey) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -925,6 +988,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     }
     checkWalkways(city);
     checkUnderpass(city);
+    checkGuides(city, catalog);
 }
 } // namespace
 int main(int argc, char** argv) try {

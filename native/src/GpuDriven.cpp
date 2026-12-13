@@ -329,7 +329,7 @@ struct FrameSlot {
 };
 struct ActiveViews {
     size_t chunks, batches;
-    bool rear, cube, shadow;
+    bool rear, cube, shadow, guides;
     size_t draws(size_t view) const { return chunks + (view < firstFace ? batches : 0); }
     size_t count() const { return 1 + size_t(shadow) + size_t(rear) + (cube ? 6 : 0); }
     size_t cameras() const { return rear ? 3 : shadow ? 2 : 1; }
@@ -346,7 +346,7 @@ struct GpuDriven::Impl {
     Ref<Buffer> chunks;
     std::map<string, MeshRange> meshTable;
     Worker auxiliary;
-    bool boundedRange = false;
+    bool boundedRange = false, pendingGuides = false;
 
     Impl(const Resources& resources, const Assets& assets) : r(resources) {
         queue = take(r.device->newMTL4CommandQueue(), "Metal 4 command queue");
@@ -390,6 +390,7 @@ struct GpuDriven::Impl {
         completed(future);
     }
     void setScene(const Scene& scene) {
+        pendingGuides = bool(r.guideLayers);
         size_t vertices = 0, indices = 0;
         for (const auto& chunk : scene.chunks) {
             vertices += chunk.mesh.vertices.size();
@@ -488,6 +489,8 @@ struct GpuDriven::Impl {
         slot.stamp(buffer, 0);
         auto* encoder = buffer->computeCommandEncoder();
         encoder->setLabel(str("GPU frusta and indirect indexed draws"));
+        if (active.guides)
+            encoder->generateMipmaps(r.guideLayers.get());
         if (boundedRange) {
             for (size_t i = 0; i < active.rows(); ++i) {
                 const auto count = active.draws(i);
@@ -548,6 +551,8 @@ struct GpuDriven::Impl {
         if (index == mainView)
             enc->barrierAfterQueueStages(StageFragment | StageBlit, StageFragment,
                                          MTL4::VisibilityOptionDevice);
+        else if (active.guides)
+            enc->barrierAfterQueueStages(StageBlit, StageFragment, MTL4::VisibilityOptionDevice);
         const View& view = slot.views[index];
         enc->setArgumentTable(view.arguments.get(), renderStages);
         if (index == shadowView) {
@@ -635,8 +640,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     auto& p = *impl;
     auto& slot = p.slots.at(index);
     const auto& objects = slot.prepare(p.r, scene, city, frame);
-    const ActiveViews active{scene.chunks.size(), objects.size(), frame.cockpit, refresh,
-                             globals.sun.w > .01f};
+    const ActiveViews active{scene.chunks.size(),  objects.size(), frame.cockpit, refresh,
+                             globals.sun.w > .01f, p.pendingGuides};
     size_t total = 1;
     for (const auto& [key, group] : objects)
         total += group.size();
@@ -684,6 +689,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     for (size_t i = 0; i < commands.size(); ++i)
         commands[i] = slot.recording[i].buffer.get();
     slot.completion = submit(p.queue.get(), commands, output.drawable);
+    p.pendingGuides = false;
     stats.workers = 2;
     stats.candidates = active.chunks + active.batches;
     stats.executions = active.count();

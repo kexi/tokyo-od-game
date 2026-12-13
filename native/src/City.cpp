@@ -307,8 +307,25 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     const auto routes = read("routes");
     for (const auto& a : arrayOf(routes, "roads")) {
         const auto name = catalog.display(present(a, 2));
-        if (!name.empty() && name.find("都市高速") == string::npos)
+        const bool motorway = name.find("都市高速") != string::npos;
+        if (motorway)
+            continue;
+        if (!name.empty())
             source.add(a, 4, Rule::Name, 0, 0, 0, name);
+        city.signage.roads.push_back({{name, catalog.display(present(a, 3))},
+                                      clamp(a.at(0).get<int>(), 0, 3),
+                                      present(a, 1),
+                                      pathOf(a, 4)});
+    }
+    for (const auto& a : arrayOf(routes, "dests")) {
+        const auto bearing = a.at(2).get<float>() * rad;
+        const GuideName names{catalog.display(present(a, 3)), catalog.display(present(a, 4))};
+        city.signage.mapped.push_back({pairAt(a), heading(pi - bearing), names, present(a, 5)});
+    }
+    for (const auto& a : arrayOf(routes, "names")) {
+        const GuideName names{catalog.display(present(a, 2)), catalog.display(present(a, 3))};
+        if (!names.en.empty())
+            city.signage.crossings.push_back({names, pairAt(a), 3, {}});
     }
     for (const auto& a : read("signals")) {
         const auto p = pairAt(a);
@@ -349,13 +366,15 @@ void streets(City& city, Sources& source) {
     Grid live(50);
     vector<Road> raw, raised;
     vector<RoadEdge> edges;
-    auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false, int elevation = 0) {
+    auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false, int elevation = 0,
+                      int kind = -1) {
         if (distance(a, b) < .6f)
             return;
         Road r;
         r.a = a;
         r.b = b;
         r.width = width;
+        r.guideClass = kind == 0 || kind == 1 ? kind : 3;
         r.bridge = bridge;
         r.tunnel = tunnel;
         r.forward = r.backward = width > 17 ? 3 : (width >= 12.8f ? 2 : 1);
@@ -384,7 +403,7 @@ void streets(City& city, Sources& source) {
             covered.insert(block->tile.key());
             for (const auto& line : f.rings)
                 for (size_t i = 1; i < line.size(); ++i)
-                    insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel, f.elevation);
+                    insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel, f.elevation, f.roadClass);
         }
     }
     for (auto& bridge : streetBridges(raised, raw, [&](Point p) { return city.ground(p); })) {
@@ -553,6 +572,10 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)) {
             operatorWords.push_back(word);
     if (operatorWords.empty())
         throw std::runtime_error("Missing road naming rules");
+    const auto guide = readJson(data / "guide-places.json");
+    for (const auto& a : guide.at("places"))
+        guidePlaces.push_back(
+            {{display(present(a, 0)), display(present(a, 1))}, pairAt(a, 3), a.at(2), present(a, 5)});
     const auto lanes = readJson(data / "roadlanes/meta.json");
     if (lanes.at("schema") != 2 || lanes.at("zoom") != 14 ||
         readJson(data / "expressway/meta.json").at("version") != 6)
