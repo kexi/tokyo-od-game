@@ -7,8 +7,9 @@ import { savedStart, saveStart } from "./titlePrefs";
  * (`?start=lat,lon`), or the browser's position (`?start=here`). The position itself is kept in
  * sessionStorage, not the URL, so a shared or bookmarked link never carries it.
  *
- * While playing, positionLink.ts keeps `?start=` at the player's current place (so a reload starts
- * there). It keeps the promise above: a session started at `here` writes nothing until a warp has
+ * While playing with 設定 › 緯度・経度 on (off by default), positionLink.ts keeps `?start=` at the
+ * player's current place (so a reload starts there); 移動 › この場所を共有 hands a `?start=` link on
+ * after a warning (placeShare.ts). It keeps the promise above: a session started at `here` writes nothing until a warp has
  * taken the car away, and no session writes a place within 1 km (positionLink.ts HERE_RADIUS_M) of
  * the browser's position this tab holds (sessionHere below, whatever the page's own ?start=) or of a
  * home chosen within 1 km of it (warp.ts Home.nearHere, kept across sessions: 自宅 is set where the

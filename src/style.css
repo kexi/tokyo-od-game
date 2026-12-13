@@ -206,6 +206,11 @@ button:disabled {
   cursor: copy;
 }
 
+/* 設定 › 緯度・経度 off (the default): the rule above would show it through the attribute. */
+#latlon[hidden] {
+  display: none;
+}
+
 #latlon:focus-visible {
   color: var(--accent);
   text-decoration: underline;
@@ -3379,6 +3384,14 @@ pre.notice {
   font-size: 13px;
   font-weight: normal;
   opacity: 0.75;
+}
+
+/* 移動 › この場所を共有: the warning near 自宅, and the link itself (long; it wraps anywhere) */
+.share-near {
+  color: #ff6b6b;
+}
+#share-url {
+  word-break: break-all;
 }
 
 /* A dialog's choices side by side (タイトルへ / 運転を続ける) */
