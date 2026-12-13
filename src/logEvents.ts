@@ -3129,7 +3129,11 @@ export const BASE_KEYS = Object.keys(LogBaseSchema.shape) as ReadonlyArray<
   keyof z.infer<typeof LogBaseSchema>
 >;
 
-/** A whole line of `event` (base keys and its fields): what tests and tools parse a line with. */
-export function entrySchema<E extends LogEventName>(event: E) {
+/**
+ * A whole line of `event` (base keys and its fields): what tests and tools parse a line with.
+ * Typed as a plain ZodObject: inferring it over every event makes tsc give up (TS2590) once the
+ * event list grows (seen with the signboard and rooftop events together).
+ */
+export function entrySchema<E extends LogEventName>(event: E): z.ZodObject {
   return LogBaseSchema.extend(LOG_EVENTS[event].fields.shape).extend({ event: z.literal(event) });
 }
