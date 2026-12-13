@@ -9,6 +9,9 @@ const CHUNK_ZOOM = 15;
 /** Pixels a side of a chunk's mask: about 3.9 m a pixel over a z15 tile at Tokyo's latitude. */
 export const LANDUSE_MASK_SIZE = 256;
 
+/** Main-thread time a mask may take before it lets a frame through. */
+const SLICE_MS = 3;
+
 /** A tile row: [class index, rings], each ring flat [lon, lat, …] (outer first, then holes). */
 export type LanduseRow = [number, number[][]];
 
@@ -30,9 +33,24 @@ export function landuseMask(
   y: number,
   size: number,
 ): Uint8Array | null {
+  const steps = landuseMaskSteps(rows, x, y, size);
+  for (;;) {
+    const result = steps.next();
+    if (result.done) return result.value;
+  }
+}
+
+/** landuseMask, yielding after each area, so the store can spread a dense chunk over frames. */
+export function* landuseMaskSteps(
+  rows: readonly LanduseRow[],
+  x: number,
+  y: number,
+  size: number,
+): Generator<void, Uint8Array | null> {
   const out = new Uint8Array(size * size * 4);
   let painted = 0;
   for (const [cls, rings] of rows) {
+    yield;
     const name = LANDUSE_CLASSES[cls];
     if (name === undefined) continue;
     const local = rings.map((ring) => {
@@ -56,16 +74,25 @@ export function landuseMask(
     if (isOff) continue;
     // Coverage (4×4 samples a pixel), not the pixel's centre: the shader steps the share at a half,
     // which then follows a slanted edge within a pixel instead of the raster's stairs.
-    const share = coverage([local], x, y, 1, size);
+    // Only the pixels under the area's box (a square window, as coverage takes): most areas are a
+    // few pixels across, and the whole chunk for each took ~0.6 ms an area.
+    const i0 = Math.max(0, Math.floor((minX - x) * size));
+    const j0 = Math.max(0, Math.floor((minY - y) * size));
+    const i1 = Math.min(size, Math.ceil((maxX - x) * size));
+    const j1 = Math.min(size, Math.ceil((maxY - y) * size));
+    const w = Math.max(i1 - i0, j1 - j0, 1);
+    const share = coverage([local], x + i0 / size, y + j0 / size, w / size, w);
     const channel = LANDUSE_CHANNEL[name];
-    for (let p = 0; p < share.length; p++) {
-      const c = share[p];
-      if (c === 0) continue;
-      const o = p * 4;
-      const keep = 1 - c / 255;
-      for (let k = 0; k < 4; k++) out[o + k] = Math.round(out[o + k] * keep);
-      out[o + channel] = Math.min(255, out[o + channel] + c);
-      painted++;
+    for (let j = 0; j < w && j0 + j < size; j++) {
+      for (let i = 0; i < w && i0 + i < size; i++) {
+        const c = share[j * w + i];
+        if (c === 0) continue;
+        const o = ((j0 + j) * size + i0 + i) * 4;
+        const keep = 1 - c / 255;
+        for (let k = 0; k < 4; k++) out[o + k] = Math.round(out[o + k] * keep);
+        out[o + channel] = Math.min(255, out[o + channel] + c);
+        painted++;
+      }
     }
   }
   return painted > 0 ? out : null;
@@ -73,8 +100,9 @@ export function landuseMask(
 
 /**
  * The land-use tiles, fetched once each, and the chunks' masks made from them.
- * Why on the main thread: a chunk's mask is a few areas of a few hundred points over 256 rows
- * (about a millisecond), made once when the chunk is built.
+ * Why on the main thread, in slices: each area is rasterised only over its own box, so a dense
+ * chunk's mask is about 15 ms in all (400 areas of 40 points in Node, knowledge/ground-materials.md),
+ * once when the chunk is built, and 3 ms slices keep it out of any one frame.
  */
 export class LanduseStore {
   private readonly base = `${import.meta.env.BASE_URL}data/landuse/`;
@@ -88,7 +116,16 @@ export class LanduseStore {
     const index = await this.tileIndex();
     if (!index.has(key)) return null;
     const rows = await this.tile(key);
-    return landuseMask(rows, x, y, LANDUSE_MASK_SIZE);
+    // A few milliseconds of areas at a time, then the frame goes on (a dense chunk is ~15 ms).
+    const steps = landuseMaskSteps(rows, x, y, LANDUSE_MASK_SIZE);
+    let started = performance.now();
+    for (;;) {
+      const result = steps.next();
+      if (result.done) return result.value;
+      if (performance.now() - started < SLICE_MS) continue;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      started = performance.now();
+    }
   }
 
   private tileIndex(): Promise<Set<string>> {
