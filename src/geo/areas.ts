@@ -74,6 +74,27 @@ export class AreaIndex {
     return [...hit];
   }
 
+  /**
+   * Every town with a point inside it to go to (the start map's search, game/startMap.ts): the
+   * middle of its bounding box when that is in the town, else the mean of its outer ring's corners.
+   */
+  townPoints(): Array<{ ward: string; town: string; lat: number; lon: number }> {
+    return this.towns.map((t) => {
+      const cx = Math.round((t.bbox[0] + t.bbox[2]) / 2);
+      const cy = Math.round((t.bbox[1] + t.bbox[3]) / 2);
+      if (insideRings(t.rings, cx, cy)) return { ward: t.ward, town: t.town, lat: cy / Q, lon: cx / Q };
+      const ring = t.rings[0];
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < ring.length; i += 2) {
+        sx += ring[i];
+        sy += ring[i + 1];
+      }
+      const n = ring.length / 2;
+      return { ward: t.ward, town: t.town, lat: sy / n / Q, lon: sx / n / Q };
+    });
+  }
+
   /** Every town's rings with its ward (x = lon, y = lat, in 1e-5°), to draw a map of the wards. */
   forEachRing(fn: (ward: string, ring: Int32Array) => void): void {
     for (const t of this.towns) for (const r of t.rings) fn(t.ward, r);

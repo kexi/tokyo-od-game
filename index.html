@@ -73,10 +73,12 @@
         <!-- After やめる on the data notice (src/dataNotice.ts): asks again. -->
         <button id="data-notice-reopen" type="button" hidden data-i18n="dataNotice.reopen">読み込む</button>
         <fieldset class="options">
-          <label class="opt opt-start">
-            <span data-i18n="title.startPlace">スタート地点</span>
+          <div class="opt opt-start">
+            <label for="opt-start" data-i18n="title.startPlace">スタート地点</label>
             <select id="opt-start" aria-describedby="opt-start-note"></select>
-          </label>
+            <!-- The map to pick it on (src/game/startMap.ts), once the game's data is in (main.ts). -->
+            <button type="button" id="opt-start-map" disabled data-i18n="startMap.open">🗺 地図で選ぶ</button>
+          </div>
           <p class="sub" id="opt-start-note"></p>
           <label class="opt opt-start">
             <span data-i18n="title.graphics">画質</span>
@@ -202,6 +204,16 @@
       </div>
 
       <canvas id="minimap" width="180" height="180"></canvas>
+      <!-- この場所を共有, in sight under the minimap: the same warning dialog as 移動's button (#share-dialog). -->
+      <button
+        type="button"
+        id="hud-share"
+        class="panel"
+        title="この場所のリンクを共有（緯度・経度入り）"
+        data-i18n-title="hud.shareTitle"
+      >
+        🔗<span data-i18n="hud.share">共有</span>
+      </button>
 
       <div
         id="hud-license"
@@ -664,6 +676,58 @@
           <span id="arrival-percent" aria-hidden="true"></span>
         </p>
         <div class="bar"><div id="arrival-bar"></div></div>
+      </div>
+    </dialog>
+
+    <!-- スタート地点を地図で選ぶ (src/game/startMap.ts): GSI's 標準地図, the 23 wards bright, a search. -->
+    <dialog id="start-map" aria-labelledby="start-map-title">
+      <div class="start-map-head">
+        <h2 id="start-map-title" data-i18n="startMap.title">スタート地点を地図で選ぶ</h2>
+        <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
+      </div>
+      <p class="sub start-map-intro" data-i18n="startMap.intro">
+        地図をタップして場所を選びます。オレンジの線の内側（東京 23
+        区）から始められます。着いたら近くの道路から走り出します。
+      </p>
+      <div class="start-map-search">
+        <input
+          id="start-map-query"
+          type="search"
+          placeholder="駅・町名・スポットの名前"
+          data-i18n-placeholder="startMap.placeholder"
+          autocomplete="off"
+          enterkeyhint="search"
+        />
+        <ul id="start-map-results" hidden></ul>
+      </div>
+      <div class="start-map-view">
+        <canvas
+          id="start-map-canvas"
+          tabindex="0"
+          data-i18n-aria-label="startMap.canvas"
+          aria-label="地図"
+        ></canvas>
+        <div class="start-map-zoom">
+          <button type="button" id="start-map-in" data-i18n-aria-label="startMap.zoomIn" aria-label="拡大">
+            ＋
+          </button>
+          <button type="button" id="start-map-out" data-i18n-aria-label="startMap.zoomOut" aria-label="縮小">
+            －
+          </button>
+        </div>
+        <p class="start-map-credit">
+          <a
+            href="https://maps.gsi.go.jp/development/ichiran.html"
+            target="_blank"
+            rel="noopener"
+            data-i18n="startMap.credit"
+            >地理院タイル（標準地図）に 23 区の範囲と駅などを追記</a
+          >
+        </p>
+      </div>
+      <div class="start-map-foot">
+        <p id="start-map-chosen" aria-live="polite"></p>
+        <button type="button" id="start-map-go" data-i18n="startMap.go">ここからスタート</button>
       </div>
     </dialog>
 
