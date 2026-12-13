@@ -108,6 +108,30 @@
     "cones": 6,
     "pitch": 1.45
   },
+  "bikeRack": {
+    "width": 7.4,
+    "depth": 1.475,
+    "height": 0.5,
+    "bikes": 6,
+    "pitch": 1.102,
+    "turn": 0.995
+  },
+  "taxiSign": {
+    "width": 0.46,
+    "depth": 0.3,
+    "height": 2.45,
+    "board": 0.46
+  },
+  "mapBoard": {
+    "width": 1.9,
+    "depth": 0.14,
+    "height": 2.05,
+    "face": {
+      "width": 1.68,
+      "height": 1.13,
+      "bottom": 0.82
+    }
+  },
   "mirrorPole": {
     "width": 0.1,
     "depth": 0.1,

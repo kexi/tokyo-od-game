@@ -24,6 +24,9 @@ CELLS: dict[str, tuple[int, int, int, int]] = {
     # The roadworks' board (550 x 1,400 mm) and the bars between its cones.
     "worksSign": (1544, 372, 1720, 820),
     "bar": (1680, 292, 2040, 316),
+    # タクシー乗り場's board (a square) and the 周辺案内図's (1,680 x 1,130 mm).
+    "taxi": (1728, 324, 1984, 580),
+    "map": (1028, 608, 1536, 950),
 }
 
 # Plain colours in a grid of squares on the sheet's free corner: a part of several colours stays one
