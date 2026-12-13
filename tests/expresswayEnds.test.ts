@@ -208,14 +208,13 @@ describe("行き止まりの点と、車がそこへ向かっているか（dead
     expect(deadEndAhead(ends, past.lon, past.lat, d.outE, d.outN, 25)?.aheadM).toBe(0);
   });
 
-  it("the 301 before a dead end stands on its run's last chunk, 6 m before the end, on the left 壁高欄", () => {
+  it("the 301 before a dead end stands on its run's last chunk, 3 m before the end, on the left", () => {
     const last = (byRun.get("24039751") ?? []).find((c) => c.next === null)!;
     const sign = closureSign(last);
     const sEnd = last.st[last.st.length - STATION_STRIDE];
     expect(sign.plate).toEqual({ id: "301", value: null });
-    expect(sign.mount).toBe("barrier-mount");
     expect(sign.side).toBe("left");
     expect(sign.s).toBeGreaterThanOrEqual(last.st[0]);
-    expect(sign.s).toBeCloseTo(Math.max(last.st[0], sEnd - 6), 6);
+    expect(sign.s).toBeCloseTo(Math.max(last.st[0], sEnd - 3), 6);
   });
 });

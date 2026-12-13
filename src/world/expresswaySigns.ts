@@ -12,6 +12,7 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { XwChunk, XwSign } from "../expressway/format";
 import { frameAt } from "../expressway/profile";
+import { carriagewayWidth } from "../expressway/section";
 
 import { log, warn } from "../log";
 import { sharedDraco } from "../render/draco";
@@ -344,6 +345,7 @@ export class ExpresswaySigns {
     // Drawn larger on the deck than on the streets (expresswaySignAssumptions.ts DECK_PLATE_SCALE).
     const d = { ...found, scale: DECK_PLATE_SCALE.value };
     const size = 0.6 * d.scale;
+    if (plate.id === "301") return closurePost(chunk, at, d, size);
     const dm = deckMount(chunk, sign, [{ width: size, height: size }]);
     const mount = resolveMount(dm.placement);
     const origin = at.pos.clone().add(leftOf(at.travel, dm.u));
@@ -393,6 +395,37 @@ export class ExpresswaySigns {
 export type SignFrame = { pos: Vector3; travel: Vector3 };
 
 const leftOf = (travel: Vector3, u: number) => new Vector3(travel.z * u, 0, -travel.x * u);
+
+/** How far in from the carriageway's left edge the closure's post stands (m, on the 路肩; assumed). */
+const CLOSURE_POST_IN_M = 0.6;
+
+/**
+ * The 301 before an end wall (expresswayDeck.ts closureSign) on a post of its own standing on the
+ * left 路肩, not clamped on the 壁高欄: in a cut the retaining wall rises 3–4 m where the 壁高欄 would
+ * be, and a plate clamped there sat inside it (霞が関, 2026-12-13). Its foot is at the post (kerbM
+ * wide enough that resolvePosts does not move it back), on the deck's road surface at the sign.
+ */
+function closurePost(
+  chunk: Pick<XwChunk, "lanes" | "laneWidth" | "shoulderL" | "shoulderR">,
+  at: SignFrame,
+  d: NonNullable<ReturnType<typeof design>>,
+  size: number,
+): PostMount {
+  const hw = carriagewayWidth({ ...chunk, median: 0 }) / 2;
+  const mount = resolveMount({
+    kind: "single-post",
+    site: "roadside",
+    kerbM: 2 * size,
+    plates: [{ width: size, height: size }],
+  });
+  return {
+    pos: at.pos.clone().add(leftOf(at.travel, hw - CLOSURE_POST_IN_M)),
+    travel: at.travel.clone(),
+    mount,
+    designs: mount.faces.map(() => d),
+    deck: { baseY: at.pos.y, side: 1 },
+  };
+}
 
 /** The centre line at the sign's run distance, on the road surface, and the direction of travel. */
 export function signFrame(chunk: XwChunk, sign: Pick<XwSign, "s">, place: GeoToLocal): SignFrame {

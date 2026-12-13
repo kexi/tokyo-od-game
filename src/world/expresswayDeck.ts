@@ -2472,12 +2472,13 @@ function pierTriangles(
 }
 
 /** How far before an end wall its 301 通行止め stands (m along the run; assumed, not measured). */
-const CLOSURE_SIGN_BEFORE_M = 6;
+const CLOSURE_SIGN_BEFORE_M = 3;
 
 /**
- * The 301 通行止め on the left 壁高欄 CLOSURE_SIGN_BEFORE_M before a run's dead end (the end of its
- * last chunk `c`): the data stops there, and a sign says the road is closed (R1-1b's wall alone
- * read as a wall standing in the road, 霞が関 2026-12-13). Never before the chunk's first station.
+ * The 301 通行止め CLOSURE_SIGN_BEFORE_M before a run's dead end (the end of its last chunk `c`), on
+ * the left: the data stops there, and a sign says the road is closed (R1-1b's wall alone read as a
+ * wall standing in the road, 霞が関 2026-12-13). expresswaySigns.ts stands it on a post of its own on
+ * the 路肩 (closurePost), whatever `mount` says. Never before the chunk's first station.
  */
 export function closureSign(c: XwChunk): XwSign {
   const last = c.st.length - STATION_STRIDE;

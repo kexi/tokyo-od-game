@@ -452,8 +452,11 @@ const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;
 const DEAD_END_SPAWN_M = 120;
 /** How far before an end wall the car on a deck is told of it (m; about 12 s at 60 km/h, assumed). */
 const DEAD_END_WARN_M = 200;
-/** A car standing within this of an end wall (m, its centre to the face) is at the wall. */
-const DEAD_END_STOP_REACH_M = 15;
+/**
+ * A car standing within this of a dead end's last station (m along the run, the wall's face is
+ * there) is at the wall: 15 m left a car stopped one car length short of the face standing (霞が関).
+ */
+const DEAD_END_STOP_REACH_M = 30;
 /** How long the car stands at an end wall before it is put on a street (ms, assumed). */
 const DEAD_END_STOP_MS = 2500;
 
