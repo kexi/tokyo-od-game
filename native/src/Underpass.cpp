@@ -11,6 +11,7 @@ struct Station {
     Point p, dir;
     float width = 0;
     vector<Link> links;
+    vector<size_t> branches;
     bool tunnel = false;
     float approach = 1e6f, ground = 0, rim = 0, measured = 0, floor = 1e6f;
 };
@@ -63,7 +64,65 @@ class Profiles {
                 rightGap = std::min(rightGap, -d);
         });
         const bool pair = std::max(leftGap, rightGap) < 9.9f && std::abs(leftGap - rightGap) < 3.75f;
-        return pair ? clamp(leftGap + rightGap - .4f, 7.f, 14.f) : clamp(r.width, 7.f, 13.f);
+        return pair ? clamp(leftGap + rightGap - .4f, 7.f, 14.f) : 0.f;
+    }
+    // Edges above the roof describe the crossing, not the bore. Weight the
+    // paired observations along each unbranched approach by length, so a
+    // few short fragments cannot add or remove a whole traffic lane.
+    void continueWidths(vector<Road>& roads) {
+        vector<bool> seen(roads.size());
+        vector<size_t> chain;
+        vector<std::pair<float, float>> samples;
+        for (size_t root = 0; root < roads.size(); ++root) {
+            if (!roads[root].underpass || seen[root])
+                continue;
+            seen[root] = true;
+            chain.assign(1, root);
+            samples.clear();
+            float measured = 0;
+            for (size_t j = 0; j < chain.size(); ++j) {
+                const auto i = chain[j];
+                const auto& r = roads[i];
+                const float w = r.underground ? 0 : opening(r);
+                if (w > 0) {
+                    samples.emplace_back(w, r.length());
+                    measured += r.length();
+                }
+                for (int end : links[i]) {
+                    const auto& next = stations[end].branches;
+                    if (next.size() != 2)
+                        continue;
+                    for (size_t other : next) {
+                        if (seen[other])
+                            continue;
+                        seen[other] = true;
+                        chain.push_back(other);
+                    }
+                }
+            }
+            float width = clamp(roads[root].width, 7.f, 13.f);
+            const bool reliable = measured >= 8;
+            if (reliable) {
+                std::sort(samples.begin(), samples.end());
+                float total = 0;
+                for (const auto& [w, len] : samples) {
+                    total += len;
+                    if (2 * total >= measured) {
+                        width = w;
+                        break;
+                    }
+                }
+            }
+            for (size_t i : chain) {
+                auto& road = roads[i];
+                road.width = width;
+                if (road.forward && road.backward && width > 11.8f) {
+                    road.forward = road.backward = 2;
+                    road.median = .55f;
+                    road.paintWidth = 2.85f;
+                }
+            }
+        }
     }
     void profile(Station& s) const {
         const auto d = left(s.dir);
@@ -155,7 +214,6 @@ class Profiles {
         relax(queue, &Station::floor, underpassGrade, rampLength);
         for (size_t i = 0; i < edges.size(); ++i)
             boundary.add(int(i), edges[i].a, edges[i].b);
-        vector<float> widths(roads.size());
         for (size_t i = 0; i < roads.size(); ++i) {
             auto& r = roads[i];
             const auto [u, v] = links[i];
@@ -173,31 +231,10 @@ class Profiles {
             r.y0 = std::min(a.ground, a.floor);
             r.y1 = std::min(b.ground, b.floor);
             r.underground = r.tunnel && std::min(r.rim0 - r.y0, r.rim1 - r.y1) > 4.7f;
-            widths[i] = opening(r);
-            r.width = widths[i];
+            stations[u].branches.push_back(i);
+            stations[v].branches.push_back(i);
         }
-        // The roof hides the edging in precisely the sections where a step in
-        // width would be most visible. Carry measured widths through the bore.
-        for (size_t i = 0; i < roads.size(); ++i) {
-            auto& r = roads[i];
-            if (!r.underpass)
-                continue;
-            const auto [u, v] = links[i];
-            stations[u].width = std::max(stations[u].width, widths[i]);
-            stations[v].width = std::max(stations[v].width, widths[i]);
-        }
-        for (size_t i = 0; i < roads.size(); ++i) {
-            auto& r = roads[i];
-            if (!r.underpass)
-                continue;
-            const auto [u, v] = links[i];
-            r.width = std::min(14.f, (stations[u].width + stations[v].width) * .5f);
-            if (r.forward && r.backward && r.width > 11.8f) {
-                r.forward = r.backward = 2;
-                r.median = .55f;
-                r.paintWidth = 2.85f;
-            }
-        }
+        continueWidths(roads);
     }
 };
 } // namespace
@@ -277,7 +314,8 @@ std::array<Point, 4> City::cutOutline(const Road& r) const {
         const auto normal = left(r.direction());
         for (auto link : n.out) {
             const auto& other = graph.roads[link.edge];
-            if (!other.underpass || &other == &r)
+            const bool foot = n.out.size() == 2 && other.layer() == 0 && !other.bridge;
+            if (&other == &r || (!other.underpass && !foot))
                 continue;
             const auto u = other.direction(link.sign);
             const float alignment = dot(forward, u);
@@ -285,7 +323,8 @@ std::array<Point, 4> City::cutOutline(const Road& r) const {
                 continue;
             const auto bisector = unit(left(forward - u));
             const float cosine = dot(normal, bisector);
-            return bisector * ((r.width + other.width) * .25f / cosine);
+            const float span = foot ? other.width * .5f : (r.width + other.width) * .25f;
+            return bisector * (span / cosine);
         }
         return normal * (r.width * .5f);
     };

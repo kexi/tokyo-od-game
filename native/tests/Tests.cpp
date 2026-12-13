@@ -429,10 +429,15 @@ void checkUnderpass(City& city) {
     surface.b = origin + Point{60, 0};
     surface.width = surface.surveyWidth = 10;
     roads.push_back(surface);
-    const vector<RoadEdge> edges{{origin + Point{-6.5f, -100}, origin + Point{-6.5f, 100}},
-                                 {origin + Point{6.5f, -100}, origin + Point{6.5f, 100}}};
+    const vector<RoadEdge> edges{{origin + Point{-6.5f, -100}, origin + Point{-6.5f, -30}},
+                                 {origin + Point{6.5f, -100}, origin + Point{6.5f, -30}},
+                                 {origin + Point{-6.5f, 30}, origin + Point{-6.5f, 100}},
+                                 {origin + Point{6.5f, 30}, origin + Point{6.5f, 100}}};
     fitUnderpasses(roads, edges, bank);
     for (const auto& r : roads) {
+        if (r.underground)
+            require(std::abs(r.width - 12.6f) < .01f && r.forward == 2 && r.backward == 2,
+                    "the hidden section carries the four lanes measured at the portals");
         if (r.underpass)
             require(std::abs(r.y1 - r.y0) <= r.length() * underpassGrade + .002f,
                     "the approach does not climb the DEM roof");
@@ -452,6 +457,25 @@ void checkUnderpass(City& city) {
         if (edge.underpass)
             require(std::abs(edge.y1 - edge.y0) <= edge.length() * underpassGrade + .002f,
                     "snapping the approach to a street preserves the grade envelope");
+    int feet = 0;
+    for (const auto& r : city.graph.roads) {
+        if (!r.underpass)
+            continue;
+        const auto strip = city.cutOutline(r);
+        for (int dir : {-1, 1}) {
+            for (auto link : city.graph.nodes[r.endNode(dir)].out) {
+                const auto& approach = city.graph.roads[link.edge];
+                if (approach.layer() != 0)
+                    continue;
+                ++feet;
+                const auto left = dir > 0 ? strip[3] : strip[0];
+                const auto right = dir > 0 ? strip[2] : strip[1];
+                require(std::abs(distance(left, right) - approach.width) < .01f,
+                        "the kerbs of a bank end exactly on the approaching road");
+            }
+        }
+    }
+    require(feet == 2, "the two ends meet a street");
     const auto p = origin + Point{0, -45};
     require(city.nearCut(p) && !city.nearCut(origin) && city.surfaceHeight(p) > 3.9f,
             "a roof covers only the bore");
