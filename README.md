@@ -2,6 +2,8 @@
 
 **日本語** | [English](README.en.md) | [中文](README.zh.md)
 
+[Mac デスクトップ版](native/README.md) は `just run-mac` で起動できます。C++20 と Metal で描画し、CLI と JSON Lines API から走行・撮影を自動化できます。
+
 [![銀座四丁目から自動運転で昭和通りを走るプレイ動画](docs/media/play.webp)](docs/media/play.mp4)
 
 [▶ 26 秒の動画（mp4）](docs/media/play.mp4)
