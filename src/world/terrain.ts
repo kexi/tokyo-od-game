@@ -32,7 +32,7 @@ import type { DemStore } from "./dem";
 import type { CutTest } from "./groundCuts";
 import { FarGround, type TileRect } from "./farGround";
 import { TerrainHeight } from "./terrainHeight";
-import { colliderTriangles, type CutGridTest, type GridTest } from "./terrainCut";
+import { colliderTriangles, type ColliderMesh, type CutGridTest, type GridTest } from "./terrainCut";
 import { retireObject } from "../render/retire";
 import {
   bindTerrainLanduse,
@@ -54,7 +54,10 @@ type Chunk = {
   centerEcef: Vector3;
   height: TerrainHeight | null;
   heightBounds: Box3;
-  collider: RAPIER.Collider | null;
+  /** The collider the car drives on: all COLLIDER_BANDS trimeshes, or none yet. */
+  colliders: RAPIER.Collider[];
+  /** A collider being built a step a frame (stepCollider), swapped in for `colliders` when whole. */
+  colliderPlan: ColliderPlan | null;
   imageryZoom: number;
   imageryStyle: GroundStyle;
   imageryLoading: boolean;
@@ -92,6 +95,16 @@ NO_WATER.minFilter = LinearFilter;
 NO_WATER.needsUpdate = true;
 
 const S = TERRAIN_SEGMENTS;
+/** Trimeshes a chunk's collider is built in, one a frame (stepCollider). */
+const COLLIDER_BANDS = 4;
+/**
+ * A chunk's next collider: its triangles (null until planned, a frame of its own) and the bands
+ * built so far. Kept apart from the live collider so a water re-cut never leaves a hole to fall in.
+ */
+type ColliderPlan = { mesh: ColliderMesh | null; next: number; built: RAPIER.Collider[] };
+const newPlan = (): ColliderPlan => ({ mesh: null, next: 0, built: [] });
+/** Whether the chunk has a whole collider (a re-cut being built keeps the old one until then). */
+const hasWholeCollider = (chunk: Chunk) => chunk.colliders.length > 0;
 const MAX_CONCURRENT_BUILDS = 3;
 const RENDER_RADIUS = QUALITY.terrainRadius;
 /** Imagery zoom by ring: sharpest under the player, capped on phones (2048² canvases are heavy). */
@@ -142,8 +155,9 @@ export class Terrain {
     this.far.setFrame(frame);
     for (const chunk of this.chunks.values()) {
       this.placeMesh(chunk);
-      if (!chunk.collider) continue;
-      reanchorCollider(chunk.collider, matrix, rotation);
+      for (const collider of chunk.colliders) reanchorCollider(collider, matrix, rotation);
+      // A half-built collider's triangles are in the old frame: start it again (rebases are rare).
+      if (chunk.colliderPlan) this.restartPlan(chunk);
     }
   }
 
@@ -194,7 +208,8 @@ export class Terrain {
   hasColliderAt(lat: number, lon: number): boolean {
     const x = Math.floor(lonToTileX(lon, TERRAIN_ZOOM));
     const y = Math.floor(latToTileY(lat, TERRAIN_ZOOM));
-    return this.chunks.get(`${x}/${y}`)?.collider != null;
+    const chunk = this.chunks.get(`${x}/${y}`);
+    return chunk !== undefined && hasWholeCollider(chunk);
   }
 
   update(lat: number, lon: number): void {
@@ -224,7 +239,7 @@ export class Terrain {
         .finally(() => this.building.delete(key));
     }
 
-    let createdCollider = false;
+    let steppedCollider = false;
     let refreshedWater = false;
     for (const [key, chunk] of this.chunks) {
       const ring = Math.max(Math.abs(chunk.x - cx), Math.abs(chunk.y - cy));
@@ -240,12 +255,16 @@ export class Terrain {
         refreshedWater = true;
       }
       const wantsCollider = ring <= TERRAIN_COLLIDER_RADIUS;
-      // One trimesh per frame keeps collider creation from causing visible hitches.
-      if (wantsCollider && !chunk.collider && !createdCollider) {
-        this.createCollider(chunk);
-        createdCollider = true;
-      } else if (!wantsCollider && chunk.collider) {
+      if (!wantsCollider) {
         this.removeCollider(chunk);
+      } else {
+        if (chunk.colliders.length === 0 && !chunk.colliderPlan) chunk.colliderPlan = newPlan();
+        // One step (the plan, or one band) of one chunk per frame keeps collider creation from
+        // causing visible hitches.
+        if (chunk.colliderPlan && !steppedCollider) {
+          this.stepCollider(chunk);
+          steppedCollider = true;
+        }
       }
       // z18 (~0.5 m/px) under the car, z17 next ring, z16 at the fog edge.
       const zoom = imageryZoom(ring);
@@ -373,7 +392,8 @@ export class Terrain {
       centerEcef,
       height: null,
       heightBounds: new Box3(),
-      collider: null,
+      colliders: [],
+      colliderPlan: null,
       imageryZoom: 0,
       imageryStyle: this.style,
       imageryLoading: false,
@@ -407,7 +427,8 @@ export class Terrain {
     chunk.heightBounds.copy(chunk.mesh.geometry.boundingBox!).applyMatrix4(chunk.mesh.matrix);
   }
 
-  private createCollider(chunk: Chunk): void {
+  /** The chunk's collider triangles in the current frame, for its bands to be built from. */
+  private colliderMesh(chunk: Chunk): ColliderMesh {
     const src = chunk.mesh.geometry.getAttribute("position") as BufferAttribute;
     const verts = new Float32Array(src.count * 3);
     const v = new Vector3();
@@ -416,14 +437,49 @@ export class Terrain {
       verts.set([v.x, v.y, v.z], i * 3);
     }
     const index = chunk.mesh.geometry.getIndex();
-    if (!index) return;
-    const mesh = colliderTriangles(verts, index.array, S, this.wetTest(chunk), chunk.cutTest);
-    const desc = RAPIER.ColliderDesc.trimesh(
-      mesh.vertices,
-      mesh.indices,
-      RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
-    ).setFriction(1.0);
-    chunk.collider = this.world.createCollider(desc);
+    if (!index) return { vertices: verts, indices: new Uint32Array(0) };
+    return colliderTriangles(verts, index.array, S, this.wetTest(chunk), chunk.cutTest);
+  }
+
+  /**
+   * One frame's step of the chunk's next collider: its triangles (36–53 ms where expressway cuts
+   * clip the ground), then each of its COLLIDER_BANDS trimeshes (a 7.7 m grid's whole chunk took
+   * 20–40 ms in Rapier, more on a slow phone). The car's wheels are rays (physics/vehicle.ts), so the
+   * seams between the bands do not catch them. When the last band is built it replaces the old
+   * collider in the same frame.
+   */
+  private stepCollider(chunk: Chunk): void {
+    const plan = chunk.colliderPlan;
+    if (!plan) return;
+    if (!plan.mesh) {
+      plan.mesh = this.colliderMesh(chunk);
+      return;
+    }
+    const { vertices, indices } = plan.mesh;
+    const triangles = indices.length / 3;
+    const from = Math.floor((triangles * plan.next) / COLLIDER_BANDS) * 3;
+    const to = Math.floor((triangles * (plan.next + 1)) / COLLIDER_BANDS) * 3;
+    plan.next++;
+    // No triangles at all (a chunk all water): the one empty trimesh as before, so it counts as built.
+    if (triangles === 0) plan.next = COLLIDER_BANDS;
+    if (to > from || triangles === 0) {
+      const desc = RAPIER.ColliderDesc.trimesh(
+        vertices,
+        indices.slice(from, to),
+        RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+      ).setFriction(1.0);
+      plan.built.push(this.world.createCollider(desc));
+    }
+    if (plan.next < COLLIDER_BANDS) return;
+    for (const collider of chunk.colliders) this.world.removeCollider(collider, false);
+    chunk.colliders = plan.built;
+    chunk.colliderPlan = null;
+  }
+
+  /** Drop the half-built next collider and plan it afresh (the live one stays meanwhile). */
+  private restartPlan(chunk: Chunk): void {
+    for (const collider of chunk.colliderPlan?.built ?? []) this.world.removeCollider(collider, false);
+    chunk.colliderPlan = newPlan();
   }
 
   /**
@@ -467,15 +523,17 @@ export class Terrain {
     // Why not the material's maskNode as the sign, as before: every chunk now has the mask from the start.
     const hasImagery = chunk.imageryZoom > 0;
     if (hasImagery) bindTerrainMask(chunk.mesh.material, chunk.water.value);
-    if (!chunk.collider) return;
-    this.removeCollider(chunk);
-    this.createCollider(chunk);
+    // Re-cut the collider a step a frame like a new one; the old one carries the car meanwhile.
+    // Re-cuts in a row (water arrives in pieces) restart one plan rather than build each in full.
+    if (chunk.colliders.length === 0 && !chunk.colliderPlan) return;
+    this.restartPlan(chunk);
   }
 
   private removeCollider(chunk: Chunk): void {
-    if (!chunk.collider) return;
-    this.world.removeCollider(chunk.collider, false);
-    chunk.collider = null;
+    for (const collider of chunk.colliders) this.world.removeCollider(collider, false);
+    for (const collider of chunk.colliderPlan?.built ?? []) this.world.removeCollider(collider, false);
+    chunk.colliders = [];
+    chunk.colliderPlan = null;
   }
 
   private async loadImagery(chunk: Chunk, zoom: number): Promise<void> {
