@@ -1,0 +1,233 @@
+{
+  "name": "rooftops",
+  "description": "屋上の設備（src/world/rooftops.ts、knowledge/rooftops.md）。都心環状線・1 号羽田線の高架の上と、地上・斜め上から、塔屋・室外機・給水タンク・キュービクル・手すり・屋上看板の骨組みが、天面の縁の内側に重ならずに載り、高架の床版に刺さらないこと、低い戸建てに出ないことを、昼と夜で撮る。?rooftops=off を params に足した写しと比べる。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261213,
+    "params": {
+      "expressway": ""
+    },
+    "moment": "2026-12-13T11:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-13T11:00:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-12-13T19:30:00+09:00"
+      }
+    ],
+    "hide": ["traffic", "pedestrians"],
+    "quietS": 5
+  },
+  "sessions": [
+    {
+      "id": "c1-ichinohashi",
+      "start": [35.65694, 139.73698],
+      "views": [
+        {
+          "id": "ichinohashi-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:12",
+            "share": 0.5
+          },
+          "distanceM": 30,
+          "expect": {
+            "roofs": "壁高欄の向こうに見える中低層のビルの上に塔屋・室外機などがある"
+          }
+        },
+        {
+          "id": "ichinohashi-chase",
+          "camera": "chase",
+          "target": {
+            "expressway": "24402611:13",
+            "share": 0.5
+          },
+          "distanceM": 20,
+          "heightM": 4,
+          "expect": {
+            "roofs": "高架より低い屋根の天面に設備が載り、床版に刺さる物が無い"
+          }
+        },
+        {
+          "id": "ichinohashi-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.65694,
+            "lon": 139.73698,
+            "h": 27.7,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.65721,
+            "lon": 139.737554,
+            "h": 23.5,
+            "ref": "tp"
+          },
+          "note": "一の橋 JCT の高い床版（地上 18.7 m）の上、後方追従カメラの高さから北東",
+          "expect": {
+            "roofs": "目の高さの屋上に手すり・塔屋・室外機の列"
+          }
+        },
+        {
+          "id": "akabanebashi-low-roofs",
+          "camera": "free",
+          "eye": {
+            "lat": 35.65544,
+            "lon": 139.740283,
+            "h": 22.7,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.65571,
+            "lon": 139.739708,
+            "h": 18.5,
+            "ref": "tp"
+          },
+          "expect": {
+            "roofs": "高架より低い屋根が並ぶ。塔屋・手すり・室外機が天面の内側にある"
+          }
+        },
+        {
+          "id": "azabu-flat-roof",
+          "camera": "free",
+          "eye": {
+            "lat": 35.658236,
+            "lon": 139.736455,
+            "h": 31.9,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.658506,
+            "lon": 139.737029,
+            "h": 27.7,
+            "ref": "tp"
+          },
+          "expect": {
+            "parapet": "平らな天面の縁にパラペット、室外機の列が縁に沿う"
+          }
+        },
+        {
+          "id": "under-deck",
+          "camera": "free",
+          "eye": {
+            "lat": 35.655905,
+            "lon": 139.740491,
+            "h": 33.5,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.65544,
+            "lon": 139.740283,
+            "h": 16.5,
+            "ref": "tp"
+          },
+          "note": "高架の下・脇の建物（赤羽橋の西）を斜め上から",
+          "expect": {
+            "deck": "床版と桁に刺さる物が無い。高架の下へ切り下げた建物の屋根は空か、桁下に収まる物だけ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "c1-iikura",
+      "start": [35.66722, 139.73935],
+      "views": [
+        {
+          "id": "iikura-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:5",
+            "share": 0.5
+          },
+          "distanceM": 30
+        },
+        {
+          "id": "iikura-roofs",
+          "camera": "free",
+          "eye": {
+            "lat": 35.668333,
+            "lon": 139.740314,
+            "h": 29.5,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.668604,
+            "lon": 139.739739,
+            "h": 25.3,
+            "ref": "tp"
+          },
+          "expect": {
+            "variety": "用途と高さで載る物が違い、同じ並びが続かない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ginza",
+      "start": [35.6712, 139.764],
+      "views": [
+        {
+          "id": "ginza-over",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.6712,
+              "lon": 139.764,
+              "h": 30,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 30,
+          "bearingDeg": 200,
+          "expect": {
+            "office": "業務・商業の中高層に塔屋・室外機の列・キュービクル・屋上看板の骨組み"
+          }
+        },
+        {
+          "id": "ginza-ground",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6712,
+            "lon": 139.764,
+            "headingDeg": 35,
+            "lookAheadM": 70
+          },
+          "expect": {
+            "ground": "地上からは縁の手すり・屋上看板・塔屋の頭だけが見える"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji",
+      "start": [35.7045, 139.6497],
+      "views": [
+        {
+          "id": "koenji-over",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.7035,
+              "lon": 139.6497,
+              "h": 8,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 45,
+          "pitchDeg": 30,
+          "bearingDeg": 180,
+          "expect": {
+            "houses": "低い戸建て・木造の並びには出ず、3 階以上の共同住宅・店舗併用住宅だけに出る"
+          }
+        }
+      ]
+    }
+  ]
+}

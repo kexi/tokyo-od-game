@@ -326,6 +326,12 @@ make-utility-pole-model:
 make-portable-orbis-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/portable_orbis.py -- public/models/portable_orbis.glb
 
+# 屋上の設備（階段室・機械室・高置水槽・キュービクル・室外機・冷却塔・屋上広告の骨組み・手すり・パラペット）を Blender CLI でモデリングし public/models/rooftop_parts.glb を書き出す（寸法 assets/rooftops/parts.json を src/world/rooftopSpec.ts から作り直してから）
+make-rooftop-models:
+    pnpm exec tsx scripts/rooftopSpec.ts
+    pnpm exec oxfmt assets/rooftops/parts.json
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/rooftop_parts.py -- public/models/rooftop_parts.glb
+
 # ミラーの飾り（クマのぬいぐるみ・交通安全のお守り）を Blender CLI でモデリングし public/models/mirror_charms.glb を書き出す（錦と毛並みのテクスチャ assets/charms/textures も作り直す）
 make-charm-models:
     uv run scripts/textures/charm_textures.py

@@ -164,6 +164,10 @@ export const LOG_EVENTS = {
   pipelines_skipped: info({ setting: z.literal("off") }),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
+  /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
+  rooftop_model_failed: failedWith(),
+  /** src/world/rooftops.ts could not read a tile's roofs: they stay bare, the rest goes on. */
+  rooftop_read_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
   controls_changed: info({
@@ -553,6 +557,24 @@ export const LOG_EVENTS = {
         key: z.string().optional(),
       }),
     ),
+  }),
+  /**
+   * src/world/rooftops.ts read the roofs of the near tiles in reach, at most one line in 30 s: `tiles`
+   * held now, `tilesRead` since the last line, the `roofs` in them, how many the camera came near enough
+   * to for their things to be `planned`, those `items` by part and how many of them a deck hides. Main
+   * thread since the last line: `readMs` / `maxReadMs` reading and planning (summed over the frames, the
+   * longest frame's), `maxFillMs` the longest gathering of the instances.
+   */
+  rooftops_read: info({
+    tiles: count,
+    tilesRead: count,
+    roofs: count,
+    planned: count,
+    items: counts,
+    hidden: count,
+    readMs: z.number(),
+    maxReadMs: z.number(),
+    maxFillMs: z.number(),
   }),
   closure_area_implausible: warning({
     areaKm2: z.number(),
@@ -1771,6 +1793,8 @@ export const LOG_EVENTS = {
   sign_mounts_written: info({ file: z.string(), plates: count }),
   /** scripts/signals.ts wrote the signal-head registry signals.py models from. */
   signal_heads_written: info({ file: z.string(), heads: count }),
+  /** scripts/rooftopSpec.ts wrote the sizes rooftop_parts.py models from. */
+  rooftop_spec_written: info({ file: z.string() }),
   /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */
   utility_pole_spec_written: info({ file: z.string() }),
   /**

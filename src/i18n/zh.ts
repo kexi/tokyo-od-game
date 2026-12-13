@@ -193,6 +193,7 @@ export const zh: Messages = {
   "graphics.rainGlass": "挡风玻璃雨滴",
   "graphics.viewDistance": "可视距离",
   "graphics.traffic": "车辆与行人数量",
+  "graphics.rooftops": "屋顶设备",
   "graphics.antialias": "抗锯齿",
   "graphics.backend": "渲染方式",
   "graphics.backendAuto": "自动（优先 WebGPU）",

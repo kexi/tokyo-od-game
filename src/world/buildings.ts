@@ -43,11 +43,19 @@ import {
 import { log, warn } from "../log";
 import { retireObject } from "../render/retire";
 import { BuildingGpuUnloadPlugin } from "./buildingGpuUnload";
-import { featureCeilings, indexCutPoints, type LocalCutPoint } from "./buildingCut";
+import {
+  addCutPoints,
+  cutPointsWithin,
+  featureCeilings,
+  indexCutPoints,
+  type LocalCutPoint,
+} from "./buildingCut";
+import type { BuildingFacts } from "./districtRules";
 import type { DeckCutGeodetic } from "./deckCuts";
 import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadePlugin } from "./buildingFacadePlugin";
 import { BuildingFootprints } from "./buildingFootprints";
+import { roofShapeSteps, type RoofShape } from "./rooftopPlan";
 import { prepareBuildingShaders } from "./buildingShaders";
 import { SerialWork } from "../game/serialWork";
 import { FacadeShaderLayouts } from "./facadeShaderLayouts";
@@ -520,7 +528,7 @@ export class Buildings {
 
   /** The decks' cut points (deckCuts.ts), geodetic with ellipsoidal heights, for every tile. */
   private deckCuts: DeckCutGeodetic[] = [];
-  /** deckCuts in the current frame's grid (rebuilt on a new frame or new points). */
+  /** deckCuts in the current frame's grid (rebuilt on a new frame, added to with new points). */
   private deckIndex: ReturnType<typeof indexCutPoints> | null = null;
 
   private deckIndexNow(): ReturnType<typeof indexCutPoints> {
@@ -543,8 +551,9 @@ export class Buildings {
     if (points.length === 0) return;
     // A loop, not push(...points): a whole tile's points as arguments can exceed the stack.
     for (const p of points) this.deckCuts.push(p);
-    this.deckIndex = null;
-    const fresh = indexCutPoints(points.map((c) => this.localCut(c)));
+    const local = points.map((c) => this.localCut(c));
+    if (this.deckIndex) addCutPoints(this.deckIndex, local);
+    const fresh = indexCutPoints(local);
     let features = 0;
     let meshes = 0;
     const toLocal = new Matrix4();
@@ -562,6 +571,7 @@ export class Buildings {
         meshes++;
         isCut = true;
       });
+      if (isCut) this.noteReshaped(model.scene);
       // A tile that had walls gets them back from the cut triangles right here, hidden or not.
       // Why not drop them for the collider tick to rebuild: the tick builds only visible tiles, so a
       // hidden one (a parent while its children load, one out of the frustum) would stand wall-less
@@ -670,13 +680,15 @@ export class Buildings {
           lx[i] = v.x;
           lz[i] = v.z;
         }
-        this.collapseInside(geometry, lx, lz, local);
+        const cut = this.collapseInside(geometry, lx, lz, local);
+        if (cut > 0) this.noteReshaped(scene);
       });
     }
   }
 
   /**
-   * Collapse the triangles whose centre (lx, lz per vertex) lies inside one of `rings`. Why not
+   * Collapse the triangles whose centre (lx, lz per vertex) lies inside one of `rings`; returns how many.
+   * Why not
    * BuildingFootprints here too: this runs once per batch of new rings over the models already
    * loaded, from their positions and world matrices (no ECEF copy is kept), not once per tile.
    */
@@ -685,8 +697,8 @@ export class Buildings {
     lx: Float32Array,
     lz: Float32Array,
     rings: Vector3[][],
-  ): void {
-    if (rings.length === 0) return;
+  ): number {
+    if (rings.length === 0) return 0;
     const boxes = rings.map((ring) => {
       const xs = ring.map((p) => p.x);
       const zs = ring.map((p) => p.z);
@@ -724,6 +736,7 @@ export class Buildings {
     }
     if (cut && index) index.needsUpdate = true;
     else if (cut) geometry.getAttribute("position").needsUpdate = true;
+    return cut;
   }
 
   setFrame(frame: LocalFrame): void {
@@ -761,6 +774,94 @@ export class Buildings {
       count++;
     }
     return count;
+  }
+
+  /** How often a loaded tile's buildings changed shape since (a deck or a landmark's ring came later). */
+  private readonly reshaped = new WeakMap<Object3D, number>();
+
+  private noteReshaped(scene: Object3D): void {
+    this.reshaped.set(scene, (this.reshaped.get(scene) ?? 0) + 1);
+  }
+
+  /**
+   * The near tiles loaded whose bounds come within `reach` of `point`, shown or not (a turn of the head
+   * must not take the roofs' things away), the nearest first, each with a number that changes when the tile's buildings do.
+   */
+  roofTilesNear(point: Vector3, reach: number): Map<Object3D, number> {
+    const near: Array<{ scene: Object3D; d: number }> = [];
+    for (const model of this.models.values()) {
+      model.sphere ??= this.computeSphere(model.scene);
+      const d = model.sphere.center.distanceTo(point) - model.sphere.radius;
+      if (d <= reach) near.push({ scene: model.scene, d });
+    }
+    near.sort((a, b) => a.d - b.d);
+    return new Map(near.map(({ scene }) => [scene, this.reshaped.get(scene) ?? 0]));
+  }
+
+  /**
+   * The roofs of a near tile as they are drawn now, so after its buildings were cut under the decks and
+   * the landmarks, in the local frame, with each building's record. Read here and not in the façade
+   * worker: that sees the tile before the cuts, and would read the whole town's roofs (up to 4 km) for
+   * the few hundred metres they are drawn in. `isUsageWanted` (USAGES index) leaves out the houses, most of
+   * a suburb's tile, before their triangles are looked at. A generator: the caller spreads it over the frames.
+   */
+  *roofsOf(
+    scene: Object3D,
+    isUsageWanted: (usage: number) => boolean,
+  ): Generator<void, Array<{ shape: RoofShape; seed: number; facts: BuildingFacts }>> {
+    const found: Array<{ shape: RoofShape; seed: number; facts: BuildingFacts }> = [];
+    const meshes: Mesh[] = [];
+    scene.traverse((o) => {
+      if (o instanceof Mesh) meshes.push(o);
+    });
+    for (const mesh of meshes) {
+      const records = this.preparation?.recordsOf(mesh) ?? null;
+      const geometry = mesh.geometry as BufferGeometry;
+      const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
+      // Without a gml:id a building could not get the same things on every load: it gets none.
+      const isAnonymous = !records || !ids;
+      if (isAnonymous) continue;
+      const position = geometry.getAttribute("position");
+      scene.updateMatrixWorld(true);
+      // In doubles, vertex × matrix: the ECEF copies are Float32 (0.5 m steps at 6,370 km).
+      const m = this.localMatrix(mesh, new Matrix4()).elements;
+      const at = (i: number, into: Float64Array) => {
+        const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+        for (let k = 0; k < 3; k++) into[k] = m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
+      };
+      const idAt = (i: number) => Math.round(ids.getX(i));
+      const index = geometry.getIndex()?.array ?? null;
+      const shapes = yield* roofShapeSteps(
+        { count: position.count, at, idAt, index },
+        (id) => (records.seed[id] ?? 0) !== 0 && isUsageWanted(records.usage[id]),
+      );
+      for (const shape of shapes) {
+        const { id } = shape;
+        const tallM = shape.y - shape.base;
+        const facts = {
+          usage: records.usage[id],
+          zone: records.zone[id],
+          storeys: records.storeys[id],
+          tallM,
+        };
+        found.push({ shape, seed: records.seed[id], facts });
+      }
+    }
+    return found;
+  }
+
+  /** How many of the decks' cut points are known: what stands on the roofs is judged again when it grows. */
+  get deckCutCount(): number {
+    return this.deckCuts.length;
+  }
+
+  /**
+   * The decks over or beside (x, z): the soffit and the road's height of every cut point within `reach`
+   * (local y). The points lie 2 m apart along a deck and up to ~4 m across it (deckCuts.ts).
+   */
+  decksNear(x: number, z: number, reach: number): LocalCutPoint[] {
+    if (this.deckCuts.length === 0) return [];
+    return cutPointsWithin(this.deckIndexNow(), x, z, reach);
   }
 
   /** 0 = day, 1 = night: how much the lit windows show against the daylight. */
