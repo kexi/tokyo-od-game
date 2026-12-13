@@ -1,5 +1,6 @@
 #include "Automation.hpp"
 #include "Apple.hpp"
+#include "FrameView.hpp"
 #include "Kerbs.hpp"
 #include "Platform.hpp"
 #include <cctype>
@@ -304,13 +305,14 @@ Json surroundings(const Game& game, const Json& request) {
     const float radius = request.value("radius", 80.f);
     const size_t limit = request.value("limit", 30u);
     vector<Json> objects;
-    auto append = [&](const string& kind, Point p, float speed, int index) {
+    auto append = [&](const string& kind, Point p, float altitude, float speed, int index) {
         const auto delta = p - here;
         const float gap = length(delta);
         if (gap > radius)
             return;
         objects.push_back({{"kind", kind},
                            {"id", index},
+                           {"point", geodetic(xyz(p, altitude))},
                            {"distanceM", rounded(gap)},
                            {"forwardM", rounded(dot(delta, facing))},
                            {"leftM", rounded(dot(delta, left(facing)))},
@@ -318,7 +320,7 @@ Json surroundings(const Game& game, const Json& request) {
     };
     for (const auto& d : game.traffic.cars) {
         const auto n = objects.size();
-        append(d.pose.model, d.pose.p, d.speed, d.id);
+        append(d.pose.model, d.pose.p, d.pose.height, d.speed, d.id);
         if (objects.size() == n)
             continue;
         auto& car = objects.back();
@@ -334,10 +336,10 @@ Json surroundings(const Game& game, const Json& request) {
         car["bearing"] = rounded(std::fmod(540. - d.pose.yaw / rad, 360.));
     }
     for (const auto& w : game.traffic.people)
-        append("pedestrian", w.pose.p, w.speed, w.id);
+        append("pedestrian", w.pose.p, w.pose.height, w.speed, w.id);
     int i = 0;
     for (const auto& signal : game.city->graph.signals)
-        append("signal", signal.p, 0, i++);
+        append("signal", signal.p, game.city->surfaceHeight(signal.p), 0, i++);
     std::stable_sort(objects.begin(), objects.end(),
                      [](const Json& a, const Json& b) { return a.at("distanceM") < b.at("distanceM"); });
     if (objects.size() > limit)
@@ -363,6 +365,7 @@ Json surroundings(const Game& game, const Json& request) {
             stop.signal < 0 ? "stop" : phases[int(graph.signals[stop.signal].lamp(stop.dir, game.seconds))];
         lines.push_back({{"id", index},
                          {"signalId", stop.signal},
+                         {"point", geodetic(xyz(stop.line, game.city->surfaceHeight(stop.line)))},
                          {"distanceM", rounded(gap)},
                          {"forwardM", rounded(dot(delta, facing))},
                          {"leftM", rounded(dot(delta, left(facing)))},
@@ -668,15 +671,20 @@ void Automation::display() {
 }
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
+    const int w = request.value("width", fullHD.width), h = request.value("height", fullHD.height);
+    auto frame = game->frame();
+    Json view;
+    try {
+        view = frameView(frame, *city, w, h, request);
+    } catch (const std::invalid_argument& e) {
+        throw Failure("invalid_view", e.what());
+    }
     prepareRenderer();
-    width = request.value("width", fullHD.width);
-    height = request.value("height", fullHD.height);
-    const bool show = request.value("hud", true);
+    const bool show = request.value("hud", !request.contains("view"));
     Hud hud;
     if (show)
-        hud = renderer->hud(ui, *game, width, height);
-    const auto image =
-        renderer->draw(*scene, *city, game->frame(), width, height, show ? &hud : nullptr, true);
+        hud = renderer->hud(ui, *game, w, h);
+    const auto image = renderer->draw(*scene, *city, frame, w, h, show ? &hud : nullptr, true);
     if (!image)
         throw Failure("empty_capture", "No rendered Metal frame");
     const string base = std::to_string(++shots) + "-" + request.value("name", "frame");
@@ -684,18 +692,19 @@ Json Automation::capture(const Json& request) {
     writeImage(path, image);
     const auto& stats = renderer->captureStats();
     log("captured", {{"path", path.string()},
-                     {"width", width},
-                     {"height", height},
+                     {"width", w},
+                     {"height", h},
                      {"gameTime", game->seconds},
                      {"backend", renderer->backend()},
                      {"gpuMs", stats.gpuMs},
                      {"triangles", stats.triangles}});
     return {{"path", path.string()},
             {"metadata", metadata.string()},
-            {"width", width},
-            {"height", height},
+            {"width", w},
+            {"height", h},
             {"gpu", renderer->deviceName()},
             {"render", renderer->captureReport()},
+            {"view", std::move(view)},
             {"captureSpanId", Trace::current().spanId}};
 }
 Place Automation::place(const Json& request) const {
@@ -784,6 +793,8 @@ Json Automation::execute(const Json& request) {
     }
     if (op == "inspect") {
         auto result = surroundings(g, request);
+        auto frame = g.frame();
+        result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
         const bool audit = request.value("streetAudit", false);
         if (!audit)
             return result;
@@ -894,13 +905,14 @@ Json Automation::process(std::string_view line) {
         code = "request_too_large";
     } else
         try {
-            std::set<string> fields;
+            std::array<std::set<string>, 8> fields;
             request = Json::parse(line, [&](int depth, Json::parse_event_t event, Json& value) {
-                if (event == Json::parse_event_t::key && depth == 1 &&
-                    !fields.insert(value.get<string>()).second)
-                    throw Failure("invalid_request", "Duplicate request field");
-                if (depth > 6)
+                if (depth < 0 || depth > 6)
                     throw Failure("invalid_request", "Excess nesting");
+                if (event == Json::parse_event_t::object_start)
+                    fields[depth + 1].clear();
+                if (event == Json::parse_event_t::key && !fields[depth].insert(value.get<string>()).second)
+                    throw Failure("invalid_request", "Duplicate request field");
                 return true;
             });
         } catch (const Failure& e) {

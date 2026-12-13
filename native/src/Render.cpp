@@ -3,6 +3,7 @@
 #define CA_PRIVATE_IMPLEMENTATION
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
+#include "Projection.hpp"
 #include "SkyFilter.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -123,11 +124,7 @@ struct Slot {
 };
 Uniforms parameters(const Frame& frame, int width, int height) {
     const auto& camera = frame.camera;
-    const F3 forward = simd_normalize(camera.target - camera.eye);
-    const F3 right = simd_normalize(simd_cross(forward, F3{0, 1, 0}));
-    const auto top = simd_cross(right, forward);
-    const float aspect = float(width) / height;
-    const float projection = 1 / std::tan(camera.fov * float(rad) * .5f);
+    const Projection lens(camera, width, height);
     const float t = (frame.hour - 6.f) / 12.f * pi;
     const float elevation = std::sin(t);
     const float daylight = saturate((elevation + .13f) * 4.5f);
@@ -135,16 +132,16 @@ Uniforms parameters(const Frame& frame, int width, int height) {
     const F3 sun = simd_normalize(F3{std::cos(t), std::max(.16f, elevation * 1.42f), .5f + elevation * .26f});
     const F3 lightRight = simd_normalize(simd_cross(-sun, F3{0, 1, 0}));
     const F3 lightUp = simd_cross(lightRight, -sun);
-    F3 center = camera.eye + forward * 41.f;
+    F3 center = camera.eye + lens.forward * 41.f;
     const float units = shadowRange * 2 / shadowSize;
     for (auto axis : {lightRight, lightUp}) {
         const float delta = simd_dot(center, axis);
         center += axis * (std::round(delta / units) * units - delta);
     }
     return {extend(camera.eye, frame.clock),
-            extend(forward, projection),
-            extend(right, projection / aspect),
-            extend(top, frame.rain),
+            extend(lens.forward, lens.sy),
+            extend(lens.right, lens.sx),
+            extend(lens.top, frame.rain),
             extend(sun, daylight),
             F4{lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
             extend(lightRight, shadowRange),

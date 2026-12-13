@@ -1,8 +1,10 @@
 #include "City.hpp"
 #include "Closures.hpp"
+#include "FrameView.hpp"
 #include "Game.hpp"
 #include "Kerbs.hpp"
 #include "Models.hpp"
+#include "Projection.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Tiles.hpp"
@@ -53,6 +55,45 @@ void checkSizes() {
     require(fitWindow(1280, 720, resolutions.front()) == Resolution{1280, 720} &&
                 fitWindow(1280, 720, resolutions.back()) == Resolution{2880, 1620},
             "the quality setting can override the default pixel budget");
+}
+void checkProjection() {
+    const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
+    const auto center = view.image({0, 3, -1});
+    const auto right = view.image({1, 3, -1});
+    require(center.inFrame() && center.uv.x == .5f && center.uv.y == .5f && right.inFrame() &&
+                std::abs(right.uv.x - .78125f) < 1e-5f,
+            "vertical field of view preserves the aspect ratio");
+    require(!view.image({0, 3, .2f}).inFrame() && !view.image({0, 3, -.04f}).inFrame() &&
+                !view.image({2, 3, -1}).inFrame(),
+            "behind, near and off-screen probes are excluded");
+    const Projection plan(Camera{{0, 30, 0}, {0, 0, 0}, 60}, 800, 600);
+    const auto north = plan.image({0, 0, -1});
+    require(north.inFrame() && north.uv.x == .5f && north.uv.y < .5f && plan.image({1, 0, 0}).uv.x > .5f,
+            "north is up and east is right under a vertical camera");
+}
+void checkView(const City& city) {
+    Frame frame{};
+    frame.wipers = 1;
+    frame.cockpit = frame.headlights = true;
+    frame.destination = Point{7, 5};
+    frame.car.lights = {1, 1, 1, 1};
+    const Json eye = {{"lon", startLon}, {"lat", startLat}, {"h", 10}};
+    const Json target = {{"lon", startLon}, {"lat", startLat}};
+    const Json request = {
+        {"view", {{"eye", eye}, {"lookAt", target}}},
+        {"probes", Json::array({{{"id", "ground"}, {"point", target}}, {{"id", "eye"}, {"point", eye}}})}};
+    const auto result = frameView(frame, city, 1920, 1080, request);
+    require(!frame.cockpit && !frame.headlights && !frame.showCar && !frame.wipers && !frame.destination &&
+                simd_length_squared(frame.car.lights) == 0,
+            "a survey camera hides the driver and all attached lights");
+    require(result["eye"]["ref"] == "tp" && std::abs(frame.camera.eye.y - city.ground({}) - 10) < .001f &&
+                result["probes"][0]["pixel"] == Json::array({960, 540}) &&
+                result["probes"][1]["pixel"].is_null(),
+            "relative heights are resolved to absolute metres before a round-trip");
+    const auto again = frameView(
+        frame, city, 1920, 1080,
+        {{"view", {{"eye", result["eye"]}, {"lookAt", result["lookAt"]}}}, {"probes", request["probes"]}});
+    require(result == again, "reusing absolute camera coordinates reproduces the same projection");
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -619,6 +660,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     require(!city.collision(match.p, dir, road.height(match.p)), "spawn avoids walls");
     require(match.gap < 65, "spawn near Tokyo Station");
     require(!route.empty(), "connected lane at spawn");
+    checkView(city);
     checkPlay(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
@@ -645,6 +687,7 @@ int main(int argc, char** argv) try {
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkSizes();
+    checkProjection();
     checkClosures();
     checkRoadFragments();
     checkRoadPaint();

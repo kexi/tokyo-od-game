@@ -61,6 +61,10 @@ file(WRITE "${dir}/bad.jsonl" [=[{"op":"start"}
 {"op":"step","ticks":200,"throttle":2}
 {"op":"step","ticks":500,"ticks":300}
 {"op":"capture","name":"../../escape"}
+{"op":"capture","requestId":"degenerate","view":{"eye":{"lat":35.68075,"lon":139.76345},"lookAt":{"lat":35.68075,"lon":139.76345}}}
+{"op":"capture","view":{"eye":{"lat":35.68,"lat":35.68,"lon":139.76},"lookAt":{"lat":35.68075,"lon":139.76345}}}
+{"op":"capture","requestId":"far","view":{"eye":{"lat":33,"lon":135},"lookAt":{"lat":35.68075,"lon":139.76345}}}
+{"op":"capture","requestId":"repeated","probes":[{"id":"A","point":{"lat":35.68,"lon":139.76345}},{"id":"A","point":{"lat":35.68,"lon":139.76345}}]}
 {"op":"warp","start":0,"layer":"underpass","bearing":35}
 broken
 {"op":"expect","path":"/screen","eq":"title"}
@@ -75,18 +79,24 @@ endif()
 check(log "${dir}/errors.jsonl")
 check(response "${dir}/rejected.jsonl")
 file(STRINGS "${dir}/rejected.jsonl" answers ENCODING UTF-8)
-set(expected ON OFF OFF OFF OFF OFF OFF ON)
+set(expected ON OFF OFF OFF OFF OFF OFF OFF OFF OFF OFF ON)
 foreach(answer ok IN ZIP_LISTS answers expected)
     string(JSON actual GET "${answer}" ok)
     string(JSON operation GET "${answer}" op)
-    if(operation STREQUAL "warp")
+    string(JSON id GET "${answer}" requestId)
+    if(id MATCHES "^(degenerate|repeated|far)$" OR operation STREQUAL "warp")
         string(JSON reason GET "${answer}" error code)
         list(GET answers 0 first)
         string(JSON before GET "${first}" state)
         string(JSON after GET "${answer}" state)
         string(JSON same EQUAL "${before}" "${after}")
-        if(NOT same OR NOT reason STREQUAL "no_road")
-            message(FATAL_ERROR "Failed road selection changed the state")
+        if(operation STREQUAL "warp")
+            set(code "no_road")
+        else()
+            set(code "invalid_view")
+        endif()
+        if(NOT same OR NOT reason STREQUAL code)
+            message(FATAL_ERROR "Wrong error or changed state on a rejected command ${answer}")
         endif()
     endif()
     if(NOT actual STREQUAL ok)
