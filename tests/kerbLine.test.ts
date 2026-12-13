@@ -8,6 +8,7 @@ import { carriagewayWidth } from "../src/world/laneChange";
 import { SIGN, type AppliedRegulations } from "../src/world/regulations";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import { gatherPosts } from "../src/world/signs";
+import { guidePoleSpot, KERB_GAP } from "../src/world/guidePlan";
 import { clearSpot } from "../src/world/trafficControl";
 import { placeLamps } from "../src/world/streetLights";
 
@@ -192,6 +193,17 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     expect(posts.length).toBe(2);
     expect(posts[0].pos.distanceTo(posts[1].pos)).toBeGreaterThanOrEqual(0.6 - 1e-6);
     expect(posts[1].pos.z).toBeCloseTo(posts[0].pos.z, 3);
+  });
+
+  it("stand a guide sign's pole KERB_GAP behind the kerb drawn, not 2–3 m into the 歩道", () => {
+    const { graph, seg, lanes, kerbAt, kerb } = setUp((h) => h + 0.1);
+    const { pos, dir } = graph.sample(seg, 200);
+    const before = guidePoleSpot(graph, seg, 200, pos, dir);
+    expect(before!.z).toBeCloseTo(-(8 + KERB_GAP), 1);
+    const after = guidePoleSpot(graph, seg, 200, pos, dir, kerb);
+    expect(after).not.toBeNull();
+    expect(after!.z).toBeCloseTo(-(kerbAt + KERB_GAP), 1);
+    expect(Math.abs(after!.z)).toBeGreaterThan(lanes);
   });
 
   it("let a signal pole stand on the 歩道 drawn inside the 幅員 (clearSpot), never on the lanes", () => {

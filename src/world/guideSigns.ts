@@ -51,6 +51,7 @@ import { clashesOf, collidersKey, hidesInBuilding, partOf, tagClashRole } from "
 import { buildingProbe, deckSlabs } from "./signClash/probes";
 import { DeckOverhead } from "./deckOverhead";
 import type { ClashPart } from "./signClash/rules";
+import { KerbLine } from "./kerbLine";
 
 /**
  * 案内標識 on the streets around the player: the 108 series planned by guidePlan.ts and the 105・106
@@ -279,6 +280,7 @@ export class GuideSigns {
     avoid: Vector3[],
     work = new FrameWork(),
     signalArms: SignalArm[] = [],
+    kerb: KerbLine = KerbLine.none,
   ): Promise<void> {
     const generation = ++this.generation;
     this.clear(true);
@@ -318,6 +320,7 @@ export class GuideSigns {
         names,
         dests: localDests(data.dests, frame),
         avoid: [...avoid, ...crossings],
+        kerb,
       };
       const junctionBoards = await work.run(planGuideSteps(planInput));
       await work.yield();
