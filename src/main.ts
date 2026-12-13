@@ -1407,6 +1407,8 @@ async function main(): Promise<void> {
     stopsNear = { frame, poles, near };
     return near;
   };
+  /** A deck's surface this far under the ground still counts as on it (a ramp's mouth sits at grade, give or take). */
+  const TREE_DECK_GROUND_M = 1.5;
   const streetTrees = new StreetTrees(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
@@ -1415,6 +1417,11 @@ async function main(): Promise<void> {
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
       return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    isUnderDeck: (x, z, g) => {
+      const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
+      return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
