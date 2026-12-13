@@ -1,0 +1,111 @@
+{
+  "name": "expressway-entrances",
+  "description": "都市高速の入口の目印（knowledge/expressway-entrance-marks.md）: 芝公園入口と汐留入口のランプの口の立入防止カラー舗装・左の大型注意喚起看板・右の「はいっちゃだめ」看板と、口から 38 m の ETC ゲート（門型・紫の「ETC専用」板・開閉バー・路面の「ETC」）。昼と夜。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261213,
+    "params": {
+      "expressway": ""
+    },
+    "moment": "2026-12-13T11:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-13T11:00:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-12-13T20:00:00+09:00"
+      }
+    ],
+    "hide": ["traffic"]
+  },
+  "sessions": [
+    {
+      "id": "shibakoen",
+      "start": [35.6534, 139.7499],
+      "views": [
+        {
+          "id": "shibakoen-mouth-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0
+          },
+          "distanceM": 14,
+          "fov": 60,
+          "expect": {
+            "paving": "口から 12 m ほど、両端と口の両端に黄と白の市松（立入防止カラー舗装）。路面から浮かず、壁高欄に食い込まない",
+            "boards": "左の壁高欄の上に「都市高速入口 / 歩行者 自転車 原付 立入禁止!!」、右に「はいっちゃだめ」。文字が読める向き、325 自動車専用と重ならない"
+          }
+        },
+        {
+          "id": "shibakoen-gate-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0.63
+          },
+          "distanceM": 25,
+          "fov": 50,
+          "expect": {
+            "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）",
+            "text": "ゲートの手前の路面に白い「ETC」が縦長に読める"
+          }
+        },
+        {
+          "id": "shibakoen-mouth-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "861095931:1",
+            "share": 0.5
+          },
+          "altitudeM": 45,
+          "pitchDeg": 55,
+          "angleDeg": -160,
+          "fov": 50,
+          "expect": {
+            "paving": "ランプの口の市松の枠が床版の上にあり、街路にはみ出さない",
+            "gate": "奥に ETC ゲートの門型"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shiodome",
+      "start": [35.66325, 139.76276],
+      "views": [
+        {
+          "id": "shiodome-mouth-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "23705286:0",
+            "share": 0.85
+          },
+          "distanceM": 13,
+          "fov": 60,
+          "expect": {
+            "paving": "掘割の中の口に市松の立入防止カラー舗装",
+            "boards": "看板が掘割の擁壁に食い込まず、文字が読める"
+          }
+        },
+        {
+          "id": "shiodome-gate-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "23705286:1",
+            "share": 0.82
+          },
+          "distanceM": 25,
+          "fov": 50,
+          "expect": {
+            "gate": "門型・ETC専用板・開閉バー（閉）・路面の ETC"
+          }
+        }
+      ]
+    }
+  ]
+}
