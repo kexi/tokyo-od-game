@@ -123,6 +123,17 @@ describe("entrance marks (立入防止カラー舗装・看板・ETC ゲート)"
           expect(u, `${name} ${region}`).toBeGreaterThan(p.hw - shoulder);
           expect(u, `${name} ${region}`).toBeLessThan(p.hw + 0.01);
         }
+        // The posts behind it (thin, tall boxes near the board) stand 0.3 m or more off the 外側線
+        // (round 2 on the Mac: the far post of the banner stood right beside it at 汐留).
+        const posts = plan.boxes.filter(
+          (b) =>
+            b.half[0] < 0.05 && b.half[1] > 0.3 && b.centre.distanceTo(face.corners[0]) < spec.width + 0.5,
+        );
+        expect(posts.length, `${name} ${region}`).toBeGreaterThanOrEqual(2);
+        for (const b of posts) {
+          const u = b.centre.clone().sub(p.pos).dot(left) * side;
+          expect(u, `${name} ${region} post`).toBeGreaterThan(p.hw - shoulder + 0.3);
+        }
       }
     }
   });
