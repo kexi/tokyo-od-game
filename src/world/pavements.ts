@@ -28,6 +28,7 @@ import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
 import { CROSSWALK_STEP, KERB } from "./kerb";
 import { cutDownShape, KerbCutDowns } from "./kerbCutDowns";
 import { ROAD_AREA_RAISE } from "./ribbon";
+import { blockCorners, crossingBlocks, type TactileBlock } from "./tactilePaving";
 
 /**
  * 歩道 from PLATEAU 道路モデル LOD2 (2025, PDL1.0): TrafficArea polygons whose tran:function is
@@ -357,6 +358,118 @@ function clipToSquare(ring: Pt[], extent: number): Pt[] {
 const lerpAt = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 
 /** Procedural interlocking paving: 20×10 cm blocks in a running bond, 1 m per texture repeat. */
+/** How far a 誘導用ブロック's top stands over the paving (m): its raised dots and bars, as drawn. */
+const TACTILE_LIFT = 0.006;
+
+/**
+ * The 横断歩道's 誘導用ブロック (tactilePaving.ts) as quads: those whose four corners lie on the paving
+ * (`isPaving`, local x, z), each corner at the paving's height there (ground + the cut-down's kerb)
+ * plus TACTILE_LIFT. uv: the left half of tactileTexture for 点状, the right for 線状, v into the 歩道.
+ */
+export function tactileQuads(
+  cuts: KerbCutDowns,
+  isPaving: (x: number, z: number) => boolean,
+  groundAt: (x: number, z: number) => number | null,
+): { pos: number[]; uv: number[]; idx: number[]; blocks: TactileBlock[] } {
+  const out = { pos: [] as number[], uv: [] as number[], idx: [] as number[], blocks: [] as TactileBlock[] };
+  for (const c of cuts.cuts)
+    for (const b of crossingBlocks(c)) {
+      const corners = blockCorners(b);
+      if (!corners.every(([x, z]) => isPaving(x, z))) continue;
+      const heights = corners.map(([x, z]) => groundAt(x, z));
+      if (heights.some((h) => h === null)) continue;
+      const base = out.pos.length / 3;
+      const u0 = b.kind === "dots" ? 0 : 0.5;
+      corners.forEach(([x, z], i) => {
+        out.pos.push(x, heights[i]! + cuts.kerbAt(x, z) + TACTILE_LIFT, z);
+        out.uv.push(u0 + (i === 1 || i === 2 ? 0.5 : 0), i >= 2 ? 1 : 0);
+      });
+      // Wound to face up (+Y), as the paving's triangles.
+      for (const [i, j, k] of [
+        [0, 1, 2],
+        [0, 2, 3],
+      ]) {
+        const [pa, pb, pc] = [corners[i], corners[j], corners[k]];
+        const isUp = (pb[1] - pa[1]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[1] - pa[1]) > 0;
+        out.idx.push(base + i, base + (isUp ? j : k), base + (isUp ? k : j));
+      }
+      out.blocks.push(b);
+    }
+  return out;
+}
+
+/** Whether (x, z) lies on one of the outlines (local rings: outer first, then holes). */
+function onOutlines(outlines: readonly Vector2[][][]): (x: number, z: number) => boolean {
+  const grid = new Map<string, number[]>();
+  const boxes = outlines.map((rings, id) => {
+    let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of rings[0]) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
+    }
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const list = grid.get(`${cx},${cz}`) ?? [];
+        list.push(id);
+        grid.set(`${cx},${cz}`, list);
+      }
+    return { minX, minZ, maxX, maxZ };
+  });
+  return (x, z) =>
+    (grid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? []).some((id) => {
+      const b = boxes[id];
+      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return false;
+      const [outer, ...holes] = outlines[id];
+      return inRing(outer, x, z) && !holes.some((h) => inRing(h, x, z));
+    });
+}
+
+/**
+ * 視覚障害者誘導用ブロック's faces, yellow (道路移動等円滑化基準 第34条): the left half 点状 (5 × 5
+ * dots, JIS T 9251's least), the right 線状 (4 bars along v, the way to walk).
+ */
+function tactileTexture(): CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size * 2;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
+  ctx.fillStyle = "#8a7440";
+  ctx.fillRect(0, 0, size * 2, size);
+  // Each block inside its joint (rects only: the tests' canvas stand-in has nothing else).
+  ctx.fillStyle = "#d9a91a";
+  ctx.fillRect(2, 2, size - 4, size - 4);
+  ctx.fillRect(size + 2, 2, size - 4, size - 4);
+  /** A rounded blob: a cross of two rects and a square, its shade offset down-right. */
+  const blob = (cx: number, cy: number, r: number, colour: string) => {
+    ctx.fillStyle = colour;
+    ctx.fillRect(cx - r, cy - r * 0.55, 2 * r, 1.1 * r);
+    ctx.fillRect(cx - r * 0.55, cy - r, 1.1 * r, 2 * r);
+    ctx.fillRect(cx - r * 0.8, cy - r * 0.8, 1.6 * r, 1.6 * r);
+  };
+  const step = size / 5;
+  for (let i = 0; i < 5; i++)
+    for (let j = 0; j < 5; j++) {
+      const [cx, cy] = [(i + 0.5) * step, (j + 0.5) * step];
+      blob(cx + 1.5, cy + 1.5, step * 0.3, "#9c7a12");
+      blob(cx, cy, step * 0.28, "#f3c63a");
+    }
+  const bar = size / 4;
+  for (let i = 0; i < 4; i++) {
+    const x = size + (i + 0.5) * bar;
+    ctx.fillStyle = "#9c7a12";
+    ctx.fillRect(x - bar * 0.17 + 1.5, size * 0.08, bar * 0.34, size * 0.84);
+    ctx.fillStyle = "#f3c63a";
+    ctx.fillRect(x - bar * 0.17, size * 0.08, bar * 0.34, size * 0.84);
+  }
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function pavingTexture(): CanvasTexture {
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -399,6 +512,8 @@ export class Pavements {
   private cuts = new KerbCutDowns();
   private readonly materials: Record<PavementKind, StreetMaterial>;
   private readonly kerbMaterial = new StreetMaterial("concrete", { color: 0xb9b6ae, roughness: 0.85 });
+  /** 視覚障害者誘導用ブロック (tactilePaving.ts): yellow, dots and bars side by side in one texture. */
+  private readonly tactileMaterial = new StreetMaterial("paving", { map: tactileTexture(), roughness: 0.7 });
 
   constructor(
     private readonly scene: Scene,
@@ -515,11 +630,15 @@ export class Pavements {
       }
       indexedRings.push(outline);
     }
+    // The 横断歩道's 誘導用ブロック, those wholly on the paving, on its top.
+    yield;
+    const tactile = tactileQuads(cuts, onOutlines(indexedRings), (x, z) => this.groundAt(x, z));
     const parts: Array<{ geometry: BufferGeometry; material: StreetMaterial }> = [];
     for (const [builder, material] of [
       [byKind.sidewalk, this.materials.sidewalk],
       [byKind.island, this.materials.island],
       [kerb, this.kerbMaterial],
+      [tactile, this.tactileMaterial],
     ] as const) {
       const geometry = yield* this.prepareGeometry(builder);
       if (geometry) parts.push({ geometry, material });
