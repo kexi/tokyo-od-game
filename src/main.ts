@@ -1093,8 +1093,7 @@ async function main(): Promise<void> {
     const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
     const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
     if (!isPlannable || isPlanned) return;
-    // Buildings that came before this plan are in its look; those that come while it runs are not.
-    wallsWaiting.length = 0;
+    // Buildings waiting stay waiting: looked at against this plan after the next physics step.
     const started = performance.now();
     const steps = planSidewalkSteps({
       graph,
@@ -1118,7 +1117,6 @@ async function main(): Promise<void> {
       );
     });
     paving.plan = { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
-    checkWalls();
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
@@ -1253,15 +1251,28 @@ async function main(): Promise<void> {
    * new plan is waited for or made, and looked at against it once it is in.
    */
   const wallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
-  /** A tile's buildings can be hit from now on: look for them over the planned 歩道. */
+  /**
+   * A tile's buildings came: look for them over the planned 歩道 after the next physics step (a
+   * collider made now is hit by no ray before world.step: looked at at once, 3 of 5 loads of 中野
+   * kept 歩道 under buildings). While a new plan is waited for, the wait starts again.
+   */
   const planWallsCame = (centre: Vector3, radius: number) => {
     if (isSidewalkPlanOff) return;
     wallsWaiting.push({ centre: centre.clone(), radius });
-    checkWalls();
+    if (planWallsTimer !== null) waitForWalls();
+  };
+  /** Plan again once no more buildings have come for PLAN_WALLS_WAIT_MS. */
+  const waitForWalls = () => {
+    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
+    planWallsTimer = setTimeout(() => {
+      planWallsTimer = null;
+      planOnStreets();
+    }, PLAN_WALLS_WAIT_MS);
   };
   /**
    * If a building that came after the plan stands over a planned 歩道 (a point every 2 m along its
-   * middle), plan again once the buildings have stopped coming for a while.
+   * middle), plan again once the buildings have stopped coming for a while. Called after a physics
+   * step, with buildings waiting.
    */
   const checkWalls = () => {
     const plan = lastPaving?.plan;
@@ -1274,11 +1285,7 @@ async function main(): Promise<void> {
     wallsWaiting.length = 0;
     if (!isUnder) return;
     plan.isStale = true;
-    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
-    planWallsTimer = setTimeout(() => {
-      planWallsTimer = null;
-      planOnStreets();
-    }, PLAN_WALLS_WAIT_MS);
+    waitForWalls();
   };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
@@ -4394,6 +4401,8 @@ async function main(): Promise<void> {
       accumulator -= world.timestep;
       steps++;
     }
+    // Buildings that came over the sidewalk plan's 歩道 can be hit now that the world has stepped.
+    if (steps > 0 && wallsWaiting.length > 0) checkWalls();
     vehicle.syncVisuals();
     // The charms feel the chassis' motion over the steps just taken (none: they stay as they are).
     mirrorCharms.update(vehicle.body, steps * world.timestep, cockpit.active);
