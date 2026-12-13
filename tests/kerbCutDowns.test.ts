@@ -19,6 +19,7 @@ import type { Crossing } from "../src/world/regulations";
 import type { RoadLine } from "../src/world/roads";
 import { checkShape, type SidewalkPolygon } from "../src/world/shapeRules/rules";
 import { sidewalkEdge } from "../src/world/shapeRules/sidewalkRules";
+import { CUT_DOWN_FLAT } from "../src/world/streetAssumptions";
 
 /**
  * 横断歩道の切り下げ (src/world/kerbCutDowns.ts): the paving at a crossing comes down to a 2 cm step
@@ -123,6 +124,23 @@ describe("a crossing's cut-down on a street", () => {
     expect(checkShape({ ...base, cutDowns: cuts }).counts.K2).toBe(0);
     // K1 does not judge the kerb a cut-down lowers.
     expect(checkShape({ ...base, cutDowns: cuts }).counts.K1).toBe(0);
+  });
+
+  it("notes where the 歩道 begins, inside the street's 歩道 edge too, the flat no nearer than the edge", () => {
+    // The north 歩道 begins 1 m inside the edge (PLATEAU's kerb nearer the centre than GSI's width).
+    const paving = [rect(-110, half - 1, 110, half + 3)];
+    const index = new PolygonIndex(
+      paving.map((p) => ({ kind: "sidewalk" as const, rings: p.rings })),
+      frame,
+    );
+    const [cut] = crosswalkCutDowns(graph, [crossing], (x, z) => index.has(x, z));
+    // Which side is north depends on the street's way: the side whose 歩道 was found.
+    const found = cut.begins!.findIndex((b) => b < half);
+    expect(found).toBeGreaterThanOrEqual(0);
+    expect(cut.begins![found]).toBeCloseTo(half - 1, 0);
+    expect(cut.flat[found]).toBeCloseTo(half + CUT_DOWN_FLAT.value, 9);
+    // No paving the other side: its 歩道 edge.
+    expect(cut.begins![1 - found]).toBeCloseTo(half, 9);
   });
 });
 
