@@ -330,7 +330,7 @@ make-landmark-models:
 make-all-landmark-models:
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- --all
 
-# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・カーブミラー）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓とのぼり・立て看板の図柄 assets/kerbside/textures を描き直してから）
+# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・日よけ・シャッター・店先の商品・カーブミラー）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓と、のぼり・看板・日よけなどの図柄 assets/kerbside/textures を描き直してから）
 make-kerbside-models:
     pnpm exec tsx scripts/kerbsideSpec.ts
     pnpm exec oxfmt assets/kerbside/parts.json

@@ -20,6 +20,7 @@ import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
 import { PARKING_STANDARDS, ROOM_ON_THE_RIGHT } from "../src/law/parkingStandards";
+import { AWNING_LOWEST, AWNING_OVER_ROAD, ROAD_OCCUPANCY_STANDARDS } from "../src/law/roadOccupancyStandards";
 import { BUILDING_GROUPS } from "../src/physics/groups";
 import { ALWAYS } from "../src/time/ruleTime";
 import { packFacade } from "../src/world/facadeData";
@@ -28,6 +29,7 @@ import { Kerbside, SOLID, frontOf, spotTexture, type KerbsideDeps } from "../src
 import {
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
+  GOODS_SHARE,
   KERBSIDE_ASSUMPTIONS,
   MIRROR_AIM,
   MIRROR_RULE,
@@ -36,6 +38,8 @@ import {
   KERB_CAR_CORNER,
   LANE_CLEAR,
   PAVEMENT_CLEAR,
+  STORE_WIDTH,
+  STOREFRONT_SHARE,
   type Frontage,
 } from "../src/world/kerbsideAssumptions";
 import {
@@ -44,6 +48,8 @@ import {
   fitFrontage,
   fitKerb,
   fitMirror,
+  fitStore,
+  HUNG,
   kindAt,
   mirrorAim,
   MIRROR_MIDDLE,
@@ -53,6 +59,7 @@ import {
   planKerbside,
   roadsideEdge,
   sizeOf,
+  storefrontAt,
   type KerbItem,
   type KerbWorld,
   type KerbsidePlan,
@@ -87,10 +94,18 @@ const ew = (width: number, length = 600, more: Partial<RoadLine> = {}) =>
     more,
   );
 
-type WorldOptions = { d?: number; front?: Frontage | null; paving?: (x: number, z: number) => boolean };
+type WorldOptions = {
+  d?: number;
+  front?: Frontage | null;
+  paving?: (x: number, z: number) => boolean;
+  /** How high the walls stand (m). */
+  high?: number;
+};
 /** A town whose walls all stand `d` m behind the road's edge, along every street. */
-const town = ({ d = 3, front = "house", paving = () => false }: WorldOptions = {}): KerbWorld => ({
+const town = ({ d = 3, front = "house", paving = () => false, high = 12 }: WorldOptions = {}): KerbWorld => ({
   wall: (_x, _z, _dx, _dz, reach) => (d <= reach ? { d, front } : null),
+  wallUp: (_x, _z, _dx, _dz, reach, up) => (d <= reach && up <= high ? d : null),
+  isOtherFront: () => false,
   isPaving: paving,
   isRoad: () => false,
   isOpen: () => true,
@@ -128,6 +143,8 @@ describe("the values", () => {
     }
     for (const [name, s] of Object.entries(PARKING_STANDARDS))
       expect(s.source, name).toMatch(/^道路交通法 第4[45]条/);
+    for (const [name, s] of Object.entries(ROAD_OCCUPANCY_STANDARDS))
+      expect(s.source, name).toMatch(/^東京都 道路占用許可基準（昭和52年告示第751号）/);
   });
 
   it("gives each front at most one kind of thing, so the chances of one add up to no more than 1", () => {
@@ -433,6 +450,159 @@ describe("the small things before the buildings (鉢植え・室外機・ゴミ�
     }
     const ways = new Set(flags.map((f) => Math.sign(Math.sin(f.yaw) * -Math.sign(f.z))));
     expect(ways.size).toBe(2);
+  });
+});
+
+describe("the shops' fronts (日よけ・シャッター・商品)", () => {
+  /** What every StoreSlot of the plan gives, by its place. */
+  const fronts = (graph: RoadGraph, plan: KerbsidePlan, world: KerbWorld) =>
+    plan.stores.flatMap((store) => {
+      const fit = fitStore(store, world, graph, plan.furniture);
+      return "items" in fit ? fit.items.map((item) => ({ store, item })) : [];
+    });
+  const isAwning = (item: KerbItem) => item.kind.startsWith("awning");
+  const isGoods = (item: KerbItem) => item.kind.startsWith("goods");
+
+  it("hangs a shutter or an awning before a share of the shops, more awnings on a shop street", () => {
+    const shares = (width: number) => {
+      const [seg] = new RoadGraph([ew(width)], frame).segments;
+      const n = 20_000;
+      const kinds = Array.from({ length: n }, (_, i) =>
+        storefrontAt({ seed: (i * 7919) >>> 0, isTidy: false, seg }),
+      );
+      return {
+        shutter: kinds.filter((k) => k === "shutter").length / n,
+        awning: kinds.filter((k) => k === "awning").length / n,
+      };
+    };
+    const { shutter, awning, streetFactor } = STOREFRONT_SHARE.value;
+    const street = shares(4.3);
+    const wide = shares(16);
+    expect(street.shutter).toBeCloseTo(shutter, 1);
+    expect(wide.shutter).toBeCloseTo(shutter, 1);
+    expect(wide.awning).toBeGreaterThan(awning - 0.02);
+    expect(wide.awning).toBeLessThan(awning + 0.02);
+    expect(street.awning).toBeGreaterThan(awning * streetFactor - 0.02);
+    expect(street.awning).toBeLessThan(awning * streetFactor + 0.02);
+    // Before shops alone.
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const plan = planKerbside(graph);
+    expect(fronts(graph, plan, town({ front: "shop" })).length).toBeGreaterThan(30);
+    for (const front of FRONTS.filter((f) => f !== "shop"))
+      expect(fronts(graph, plan, town({ front }))).toHaveLength(0);
+  });
+
+  it("leaves the main places as they were, and only the のぼり and the boards of a closed shop away", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const plan = planKerbside(graph);
+    const main = plan.frontage.filter((slot) => !slot.minor);
+    for (const { at } of plan.stores) expect(main).toContain(at);
+    const seg = graph.segments[0];
+    let shut = 0;
+    for (const slot of plan.frontage.filter((f) => f.minor)) {
+      // The main place it follows along the street, on its side.
+      const before = main.find((m) => m.side === slot.side && Math.abs(slot.s - m.s - 4.5) < 0.01);
+      const isShut = before !== undefined && storefrontAt({ ...before, seg }) === "shutter";
+      if (before) expect(slot.shut ?? false, slot.key).toBe(isShut);
+      if (!slot.shut) continue;
+      shut++;
+      const open = kindAt({ ...slot, shut: false }, "shop");
+      const isOut = open === "nobori" || open === "board";
+      expect(kindAt(slot, "shop")).toBe(isOut ? null : open);
+      // A house there keeps all of its own.
+      expect(kindAt(slot, "house")).toBe(kindAt({ ...slot, shut: false }, "house"));
+    }
+    expect(shut).toBeGreaterThan(5);
+  });
+
+  it("stands out over the road no further than the 都's criteria let an awning, its hem high enough", () => {
+    const { bottom, depth } = KERBSIDE_SPEC.awning;
+    expect(bottom).toBeGreaterThanOrEqual(AWNING_LOWEST.value);
+    const { pavement, narrow, wideFrom } = AWNING_OVER_ROAD.value;
+    const isPaved = (from: number, to: number) => (_x: number, z: number) =>
+      Math.abs(z) >= from && Math.abs(z) < to;
+    const seen: Record<string, number> = {};
+    const cases: Array<[string, number, number, WorldOptions["paving"]]> = [
+      ["narrow", 4.3, narrow, undefined],
+      ["wide, no pavement", wideFrom + 1, pavement, undefined],
+      // 16 m with 3.5 m of pavement inside it.
+      ["pavement", 16, pavement, isPaved(4.5, 8)],
+    ];
+    for (const [name, width, most, paving] of cases) {
+      const graph = new RoadGraph([ew(width)], frame);
+      const plan = planKerbside(graph);
+      for (const d of [0.1, 0.35, 0.45, 1, 3]) {
+        const items = fronts(graph, plan, walkedTown(graph, { d, front: "shop", paving }))
+          .map(({ item }) => item)
+          .filter(isAwning);
+        // From the road's edge in, 2 cm for the frame's own skew.
+        for (const item of items)
+          for (const p of outline(item))
+            expect(width / 2 - Math.abs(p.z), `${name} at ${d}`).toBeLessThan(most + 0.02);
+        const hasRoom = depth - d <= most;
+        expect(items.length > 0, `${name} at ${d}`).toBe(hasRoom);
+        seen[name] = (seen[name] ?? 0) + items.length;
+      }
+    }
+    for (const [name] of cases) expect(seen[name], name).toBeGreaterThan(30);
+  });
+
+  it("hangs on a straight wall high enough for it, off posts and the chains' fronts, as wide as a shop", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const plan = planKerbside(graph);
+    const shops = town({ d: 1.5, front: "shop" });
+    const hung = fronts(graph, plan, shops)
+      .map(({ item }) => item)
+      .filter((item) => HUNG.has(item.kind));
+    const { least, most } = STORE_WIDTH.value;
+    for (const item of hung) {
+      expect(item.wide).toBeGreaterThanOrEqual(least);
+      expect(item.wide).toBeLessThanOrEqual(most);
+      // Its back on the wall, its face to the street.
+      const back = Math.max(...outline(item).map((p) => Math.abs(p.z)));
+      expect(back).toBeCloseTo(4.3 / 2 + 1.5, 1);
+      expect(Math.sign(Math.cos(item.yaw))).toBe(-Math.sign(item.z));
+    }
+    const count = (world: KerbWorld) =>
+      fronts(graph, plan, world).filter(({ item }) => HUNG.has(item.kind)).length;
+    expect(count(town({ d: 1.5, front: "shop", high: 2.5 }))).toBe(0);
+    expect(count({ ...shops, isOtherFront: () => true })).toBe(0);
+    // A wall with a 10 cm step every metre.
+    const stepped = (x: number) => 1.5 + (Math.abs(Math.floor(x)) % 2) * 0.1;
+    expect(count({ ...shops, wall: (x) => ({ d: stepped(x), front: "shop" }), wallUp: stepped })).toBe(0);
+    // A pole in an awning: that one is not hung; before a shutter it may stand.
+    const awning = hung.find(isAwning)!;
+    const shutter = hung.find((item) => item.kind === "shutter")!;
+    const at = (item: KerbItem) => ({ x: item.x, z: item.z - Math.sign(item.z) * 0.2 });
+    const posted = planKerbside(graph, { furniture: [at(awning), at(shutter)] });
+    const left = fronts(graph, posted, shops).map(({ item }) => item);
+    const hasOneAt = (item: KerbItem) => left.some((o) => Math.hypot(o.x - item.x, o.z - item.z) < 0.01);
+    expect(hasOneAt(awning)).toBe(false);
+    expect(hasOneAt(shutter)).toBe(true);
+  });
+
+  it("puts goods out under some of the awnings, off the road, beside what the main place has there", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const plan = planKerbside(graph);
+    const world = town({ d: 2.6, front: "shop" });
+    const all = fronts(graph, plan, world);
+    const goods = all.filter(({ item }) => isGoods(item));
+    const awnings = all.filter(({ item }) => isAwning(item));
+    expect(goods.length).toBeGreaterThan(5);
+    expect(goods.length).toBeLessThan(awnings.length * GOODS_SHARE.value * 1.8);
+    for (const { store, item } of goods) {
+      const over = awnings.find((a) => a.store.at === store.at)!.item;
+      for (const p of outline(item)) {
+        expect(distanceTo(over, p.x, p.z)).toBeLessThan(0.01);
+        expect(Math.abs(p.z)).toBeGreaterThan(4.3 / 2);
+      }
+      const main = fitFrontage(store.at, world, graph, plan.furniture);
+      for (const other of "items" in main ? main.items : []) expect(overlap(item, other)).toBe(false);
+    }
+    // No room before the wall: none, the awnings there still.
+    const tight = fronts(graph, plan, town({ d: 0.5, front: "shop" })).map(({ item }) => item);
+    expect(tight.filter(isGoods)).toHaveLength(0);
+    expect(tight.filter(isAwning).length).toBeGreaterThan(10);
   });
 });
 
@@ -909,6 +1079,12 @@ describe("in the world (Kerbside)", () => {
       "NoboriFlagA",
       "NoboriFlagB",
       "StandBoardFace",
+      "AwningRed",
+      "AwningGreen",
+      "AwningPlain",
+      "Shutter",
+      "GoodsFruit",
+      "GoodsWagon",
       "MirrorGlass",
     ]) {
       const mesh = new Mesh(new BoxGeometry(1, 1, 0.01), new MeshStandardMaterial());
@@ -930,6 +1106,7 @@ describe("in the world (Kerbside)", () => {
       wall: () => ({ d: 5, front: "shop" }),
       isPaving: () => false,
       isRoad: () => false,
+      isOtherFront: () => false,
       pavingCount: () => 0,
       isOpen: () => true,
       isCut: () => false,
@@ -1190,8 +1367,8 @@ describe("in the world (Kerbside)", () => {
         scene.children.filter((o) => (o as InstancedMesh).isInstancedMesh && o.visible) as InstancedMesh[];
       expect(shown()).toHaveLength(0);
       await kerbside.prewarm();
-      // Two groups (near with shadows, far) of 26 kinds' parts and 2 windows, and the light on the ground.
-      expect(shown()).toHaveLength(2 * 28 + 1);
+      // Two groups (near with shadows, far) of 32 kinds' parts and 2 windows, and the light on the ground.
+      expect(shown()).toHaveLength(2 * 34 + 1);
       const at = new Matrix4();
       for (const mesh of shown()) {
         mesh.getMatrixAt(0, at);
@@ -1220,7 +1397,8 @@ describe("in the world (Kerbside)", () => {
       d = 0.3;
       kerbside.wallsCame(new Vector3(100, 10, 0), 60);
       run();
-      expect(kerbside.things()).toHaveLength(0);
+      // (A shutter still lies flat on it.)
+      expect(kerbside.things().filter((t) => t.kind !== "shutter")).toHaveLength(0);
     }),
   );
 
@@ -1234,6 +1412,34 @@ describe("in the world (Kerbside)", () => {
       expect(things.some((t) => homes.includes(t.kind))).toBe(true);
       for (const [i, a] of things.entries())
         for (const b of things.slice(i + 1)) expect(overlap(a, b), `${a.kind} ${b.kind}`).toBe(false);
+    }),
+  );
+
+  it(
+    "hangs the awnings over what stands before a shop, its hem at its height over the highest ground under it",
+    as("full", async () => {
+      // The ground falls 5 cm a metre to the north: its height at the awning's back is not that at its front.
+      const groundAt = (_x: number, z: number) => 10 + z * 0.05;
+      const { world, scene, kerbside } = await setUp(ew(4.3), { groundAt });
+      const things = kerbside.things();
+      const hung = things.filter((t) => HUNG.has(t.kind));
+      const under = things.filter((t) => !HUNG.has(t.kind));
+      expect(hung.length).toBeGreaterThan(10);
+      expect(hung.some((a) => under.some((t) => overlap(a, t)))).toBe(true);
+      for (const t of hung) expect(t.y).toBeGreaterThanOrEqual(groundAt(t.x, t.z));
+      for (const [i, a] of under.entries())
+        for (const b of under.slice(i + 1)) expect(overlap(a, b), `${a.kind} ${b.kind}`).toBe(false);
+      let solid = 0;
+      world.forEachCollider(() => solid++);
+      expect(solid).toBe(things.filter((t) => SOLID.has(t.kind)).length);
+      expect(hung.some((t) => SOLID.has(t.kind))).toBe(false);
+      // One mesh holds all of a kind, however far they stand: one draw call.
+      const isFar = hung.map((t) => Math.hypot(t.x - 100, t.z) > 60);
+      expect(new Set(isFar).size).toBe(2);
+      const meshes = scene.children.filter((o) => (o as InstancedMesh).isInstancedMesh && o.visible);
+      const drawn = new Set(meshes.map((mesh) => (mesh as InstancedMesh).count));
+      const { instances } = kerbside.stats();
+      for (const kind of HUNG) if (instances[kind] > 0) expect(drawn).toContain(instances[kind]);
     }),
   );
 
@@ -1298,6 +1504,7 @@ describe("the models", () => {
     const printed = [...body.matchAll(/"([^"]*[぀-ヿ一-鿿][^"]*)"/g)].map((m) => m[1]);
     expect([...new Set(printed)].toSorted()).toEqual(
       [
+        "100円",
         "400円",
         "800円",
         "900円",
@@ -1307,9 +1514,11 @@ describe("the models", () => {
         "大売出し",
         "日替わり定食",
         "本日のおすすめ",
+        "定休日",
+        "特売",
       ].toSorted(),
     );
-    // Two images in the glb: the windows, and the のぼり and the board.
+    // Two images in the glb: the windows, and the one sheet of everything else printed.
     expect(json.images).toHaveLength(2);
   });
 });

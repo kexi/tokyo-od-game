@@ -8,12 +8,13 @@
 # [tool.uv]
 # exclude-newer = "2026-10-03T00:00:00Z"
 # ///
-"""The printed faces of the shop-front things (streetside_signs.png): two のぼり and a 立て看板.
+"""The printed faces of the kerbside's things (streetside_signs.png): two のぼり, a 立て看板, the 日よけ's
+cloths, a shop's shutter and the goods before a shop.
 
-One sheet, 1024 x 1024: the のぼり A (red, 営業中) on u 0-0.25, the のぼり B (yellow, 大売出し) on u
-0.25-0.5, each 450 x 1,800 mm over the full height; the 立て看板's chalkboard on u 0.5-1, v 0.3-1
-(scripts/blender/kerbside_parts.py maps the parts onto these). No shop, maker or brand: only common
-words, in Noto Sans JP (OFL 1.1, pinned and checked by car_textures.py).
+One sheet, 2048 x 1024, its cells in streetside_cells.py (scripts/blender/kerbside_parts.py maps the
+parts onto the same cells): the のぼり are 450 x 1,800 mm over the full height, and the free corner holds
+plain colours for the parts of one mesh. No shop, maker or brand: only common words, in Noto Sans JP
+(OFL 1.1, pinned and checked by car_textures.py).
 
 Usage: uv run scripts/textures/streetside_textures.py   (through `just make-kerbside-models`)
 Knowledge: knowledge/kerbside.md
@@ -25,9 +26,10 @@ from pathlib import Path
 
 from car_textures import get_noto_font
 from PIL import Image, ImageDraw
+from streetside_cells import CELLS, HEIGHT, SWATCHES, WIDTH, swatch_cell
 
 OUT = Path(__file__).resolve().parents[2] / "assets" / "kerbside" / "textures" / "streetside_signs.png"
-SIZE, SS = 1024, 2
+SIZE, SS = HEIGHT, 2
 
 
 def vertical(d: ImageDraw.ImageDraw, words: str, x: float, top: float, bottom: float, size: int, fill) -> None:
@@ -76,12 +78,111 @@ def board() -> Image.Image:
     return img.resize((512, 717), Image.Resampling.LANCZOS)
 
 
+def awning(stripe, ground) -> Image.Image:
+    """A 日よけ's cloth, 3 m across: stripes 25 cm wide (or one colour), the valance below a seam."""
+    left, top, right, bottom = CELLS["awningRed"]
+    w, h = (right - left) * SS, (bottom - top) * SS
+    img = Image.new("RGB", (w, h), ground)
+    d = ImageDraw.Draw(img)
+    count = 12
+    for i in range(0, count, 2):
+        d.rectangle((w * i / count, 0, w * (i + 1) / count - 1, h), fill=stripe)
+    seam = int(h * 0.82)
+    # The fold over the front bar, and the hem: darker, whatever the cloth.
+    shade = Image.new("L", (w, h), 0)
+    s = ImageDraw.Draw(shade)
+    s.rectangle((0, seam, w, h), fill=26)
+    s.rectangle((0, seam - SS * 2, w, seam + SS), fill=96)
+    s.rectangle((0, h - SS * 5, w, h - SS * 3), fill=70)
+    for i in range(1, 3):
+        x = w * i / 3
+        s.rectangle((x - SS, 0, x + SS, h), fill=40)
+    return Image.composite(Image.new("RGB", (w, h), (20, 20, 22)), img, shade).resize(
+        (right - left, bottom - top), Image.Resampling.LANCZOS
+    )
+
+
+def shutter() -> Image.Image:
+    """A shop's closed shutter, 3 m across and 2.45 m up: slats 8 cm high, the foot bar with its lock and a notice."""
+    left, top, right, bottom = CELLS["shutter"]
+    w, h = (right - left) * SS, (bottom - top) * SS
+    img = Image.new("RGB", (w, h), (214, 214, 210))
+    d = ImageDraw.Draw(img)
+    slats = 30
+    pitch = h / slats
+    for i in range(slats):
+        y = pitch * i
+        # Each slat bulges: lit on its upper half, dark in the joint under it.
+        for k, tone in enumerate((232, 226, 214, 198, 178, 150)):
+            d.rectangle((0, y + pitch * k / 6, w, y + pitch * (k + 1) / 6), fill=(tone, tone, tone - 3))
+        d.line((0, y + pitch - SS, w, y + pitch - SS), fill=(96, 97, 98), width=SS)
+    foot = h - int(pitch * 1.6)
+    d.rectangle((0, foot, w, h), fill=(168, 170, 170))
+    d.line((0, foot, w, foot), fill=(84, 85, 86), width=SS * 2)
+    d.rectangle((w * 0.47, foot + pitch * 0.5, w * 0.53, foot + pitch * 1.0), fill=(70, 72, 74))
+    nx, ny, nw, nh = w * 0.62, h * 0.4, w * 0.13, h * 0.1
+    d.rectangle((nx, ny, nx + nw, ny + nh), fill=(250, 250, 246))
+    d.text(
+        (nx + nw / 2, ny + nh / 2),
+        "定休日",
+        font=get_noto_font(int(nh * 0.55), bold=True),
+        fill=(170, 34, 36),
+        anchor="mm",
+    )
+    return img.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
+
+
+def card(name: str, words: str, paper, ink) -> Image.Image:
+    """A price card among the goods."""
+    left, top, right, bottom = CELLS[name]
+    w, h = (right - left) * SS, (bottom - top) * SS
+    img = Image.new("RGB", (w, h), paper)
+    d = ImageDraw.Draw(img)
+    d.rectangle((SS * 3, SS * 3, w - SS * 3, h - SS * 3), outline=ink, width=SS * 2)
+    d.text((w / 2, h / 2), words, font=get_noto_font(int(h * 0.5), bold=True), fill=ink, anchor="mm")
+    return img.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
+
+
+def crate() -> Image.Image:
+    """The side of a wooden crate: three boards and the posts behind them."""
+    left, top, right, bottom = CELLS["crate"]
+    w, h = (right - left) * SS, (bottom - top) * SS
+    img = Image.new("RGB", (w, h), (70, 50, 32))
+    d = ImageDraw.Draw(img)
+    for i, tone in enumerate(((186, 146, 98), (176, 134, 86), (182, 140, 92))):
+        d.rectangle((0, h * (i / 3 + 0.02), w, h * ((i + 1) / 3 - 0.03)), fill=tone)
+    for x in (0.03, 0.93):
+        d.rectangle((w * x, 0, w * (x + 0.04), h), fill=(150, 112, 70))
+    return img.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
+
+
+# Each cell's edge is drawn this far (px) beyond it, so the smaller mip levels mix it with itself.
+BLEED = 4
+
+
+def put(sheet: Image.Image, cell: tuple[int, int, int, int], art: Image.Image) -> None:
+    left, top, right, bottom = cell
+    w, h = right - left, bottom - top
+    sheet.paste(art.resize((w + 2 * BLEED, h + 2 * BLEED)), (left - BLEED, top - BLEED))
+    sheet.paste(art, (left, top))
+
+
 def main() -> None:
-    sheet = Image.new("RGB", (SIZE, SIZE), (200, 200, 200))
-    sheet.paste(nobori((196, 36, 40), (255, 255, 255), (250, 250, 248), "営業中"), (0, 0))
-    sheet.paste(nobori((242, 196, 48), (190, 30, 34), (196, 36, 40), "大売出し"), (256, 0))
-    # v 0.3-1 of the sheet is its top 717 rows (glTF's v runs up from the image's foot).
-    sheet.paste(board(), (512, 0))
+    sheet = Image.new("RGB", (WIDTH, HEIGHT), (200, 200, 200))
+    sheet.paste(nobori((196, 36, 40), (255, 255, 255), (250, 250, 248), "営業中"), CELLS["noboriA"][:2])
+    sheet.paste(nobori((242, 196, 48), (190, 30, 34), (196, 36, 40), "大売出し"), CELLS["noboriB"][:2])
+    sheet.paste(board(), CELLS["board"][:2])
+    for name, colour in SWATCHES.items():
+        ImageDraw.Draw(sheet).rectangle(swatch_cell(name), fill=colour)
+    white = (240, 238, 230)
+    put(sheet, CELLS["awningRed"], awning((186, 40, 40), white))
+    put(sheet, CELLS["awningGreen"], awning((34, 104, 70), white))
+    # Tinted by the game (TINTS): one cloth for every plain colour.
+    put(sheet, CELLS["awningPlain"], awning((236, 236, 234), (236, 236, 234)))
+    put(sheet, CELLS["shutter"], shutter())
+    put(sheet, CELLS["cardSale"], card("cardSale", "特売", (246, 220, 70), (190, 30, 34)))
+    put(sheet, CELLS["cardPrice"], card("cardPrice", "100円", (250, 250, 246), (30, 30, 32)))
+    put(sheet, CELLS["crate"], crate())
     OUT.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(OUT, optimize=True)
     print(f"wrote {OUT}")

@@ -1,7 +1,8 @@
 # What stands along Tokyo's kerbsides for TOKYO OPEN DRIVE: a vending machine with one of two lit
 # windows, its recycling bin, a ママチャリ on its stand and a 軽ワゴン; before the buildings a 鉢植え, a
 # プランター, an air-conditioner's 室外機, a ゴミ集積所's folded net and its box, two のぼり, an A型の立て看板
-# and a postbox; and a カーブミラー's pole and one mirror on its arm.
+# and a postbox; on and before the shops' walls three 日よけ, a shutter and two lots of goods; and a
+# カーブミラー's pole and one mirror on its arm.
 #
 #   nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 \
 #     --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb [preview-dir]
@@ -18,7 +19,11 @@
 # - Vending, VendingDisplayA / B (the lit window alone), RecycleBin, ParkedBike, KeiWagon.
 # - PotPlant, Planter (TintPot), AirCon (TintAircon), GarbageNet, GarbageBox (TintNet), NoboriPole with
 #   NoboriFlagA / B, StandBoard with StandBoardFace (the cloth and the board printed from
-#   assets/kerbside/textures/streetside_signs.png, drawn as they are), PostBox (no mark), MirrorPole with
+#   assets/kerbside/textures/streetside_signs.png, drawn as they are), PostBox (no mark).
+# - AwningRed / Green / Plain, Shutter (these two take the instance's colour as a whole), GoodsFruit,
+#   GoodsWagon: one mesh each with the printed sheet's material alone, their plain colours from its swatches,
+#   so each is one draw call.
+# - MirrorPole with
 #   its child MirrorBar across it (along X), and MirrorHead with MirrorGlass (a mirror of its own material).
 #   The mirror's frame has its clamp on the bar at x = z = 0 and looks along +Z; the game hangs one for each
 #   arm of the junction, side by side on the bar.
@@ -33,8 +38,11 @@ import sys
 
 from mathutils import Matrix, Vector
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "textures"))
 import police_common as pc  # noqa: E402
+import streetside_cells as sheet  # noqa: E402
 from police_common import Mesh, empty, log, material  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -491,7 +499,7 @@ nb.beam((POLE_X, TOP, 0), (POLE_X + fl["width"] + 0.02, TOP, 0), 0.012, "NoboriM
 nb.obj("NoboriPole", parent=root)
 for k, name in enumerate(("NoboriFlagA", "NoboriFlagB")):
     cloth = Mesh(["StreetsideSigns"])
-    u0, u1 = k * 0.25, (k + 1) * 0.25
+    u0, _, u1, _ = sheet.uv(sheet.CELLS[f"nobori{'AB'[k]}"])
     x0, x1 = POLE_X + 0.01, POLE_X + 0.01 + fl["width"]
     y0, y1 = fl["bottom"], TOP - 0.005
     cloth.face(
@@ -518,6 +526,7 @@ up = Vector((0, math.cos(LEAN), -math.sin(LEAN)))
 centre = Vector((0, CY, CZ)) + normal * (BOARD[2] / 2 + 0.002) + up * ((face["y"] - CY) / math.cos(LEAN))
 hw, hh = face["width"] / 2, face["height"] / 2
 side = Vector((1, 0, 0))
+bu0, bv0, bu1, bv1 = sheet.uv(sheet.CELLS["board"])
 board_face = Mesh(["StreetsideSigns"])
 board_face.face(
     [
@@ -527,7 +536,7 @@ board_face.face(
         centre - side * hw + up * hh,
     ],
     "StreetsideSigns",
-    uvs=[(0.5, 0.3), (1, 0.3), (1, 1), (0.5, 1)],
+    uvs=[(bu0, bv0), (bu1, bv0), (bu1, bv1), (bu0, bv1)],
     facing=tuple(normal),
 )
 board_face.obj("StandBoardFace", parent=root)
@@ -546,6 +555,168 @@ for vert in pb.bm.verts:
 pb.box((0, TOP_Y - 0.06, BR + 0.004), (0.26, 0.03, 0.008), "PostSlot")
 pb.box((0, TOP_Y - 0.26, BR + 0.004), (0.2, 0.14, 0.008), "PostPlate")
 pb.obj("PostBox", parent=root)
+
+
+# ---------------------------------------------------------------------------- on the printed sheet alone
+SHEET = "StreetsideSigns"
+
+
+class Printed(Mesh):
+    """A part of one mesh on the printed sheet: `cell` quads show a cell of it, the rest one of its plain colours."""
+
+    def __init__(self):
+        super().__init__([SHEET])
+
+    def quad(self, corners, cell, facing, part=(0.0, 0.0, 1.0, 1.0)):
+        """corners: foot left, foot right, top right, top left as seen from the front; `part` of the cell."""
+        u0, v0, u1, v1 = sheet.uv(sheet.CELLS[cell])
+        pu0, pv0, pu1, pv1 = part
+        a, b = u0 + (u1 - u0) * pu0, u0 + (u1 - u0) * pu1
+        c, d = v0 + (v1 - v0) * pv0, v0 + (v1 - v0) * pv1
+        self.face(corners, SHEET, uvs=[(a, c), (b, c), (b, d), (a, d)], facing=facing)
+
+    def plain(self, colour, draw):
+        """What `draw(mesh)` adds, in one of the sheet's plain colours."""
+        before = set(self.bm.faces)
+        draw(self)
+        u0, v0, u1, v1 = sheet.uv(sheet.swatch_cell(colour))
+        for f in self.bm.faces:
+            if f in before:
+                continue
+            for loop in f.loops:
+                loop[self.uv].uv = ((u0 + u1) / 2, (v0 + v1) / 2)
+
+
+# 日よけ: the roller's box on the wall, the cloth down to the front bar, the valance hanging from it, and
+# the two arms that hold the bar out. 3 m wide; the game stretches it to the shop's front.
+aw = S["awning"]
+AH = aw["width"] / 2
+BACK, FRONT_Z = -aw["depth"] / 2, aw["depth"] / 2 - 0.012
+ROLL_Y, BAR_Y = aw["height"] - 0.08, aw["bottom"] + 0.2
+# Where the cloth's cell folds over the bar (streetside_textures.py awning: its seam).
+SEAM = 0.18
+for name, cell in (("AwningRed", "awningRed"), ("AwningGreen", "awningGreen"), ("AwningPlain", "awningPlain")):
+    ob = Printed()
+    ob.plain("metal", lambda m: m.box((0, ROLL_Y, BACK + 0.07), (2 * AH, 0.15, 0.14), SHEET))
+    top = [(-AH, BAR_Y, FRONT_Z), (AH, BAR_Y, FRONT_Z), (AH, ROLL_Y, BACK + 0.14), (-AH, ROLL_Y, BACK + 0.14)]
+    ob.quad(top, cell, (0, 1, 0.5), (0, SEAM, 1, 1))
+    hem = [(-AH, aw["bottom"], FRONT_Z), (AH, aw["bottom"], FRONT_Z), (AH, BAR_Y, FRONT_Z), (-AH, BAR_Y, FRONT_Z)]
+    ob.quad(hem, cell, (0, 0, 1), (0, 0, 1, SEAM))
+    ob.plain("metal", lambda m: m.box((0, BAR_Y - 0.02, FRONT_Z - 0.03), (2 * AH - 0.04, 0.035, 0.035), SHEET))
+    for sx in (-1, 1):
+        # The folding arm, its elbow a little in from the cloth's side.
+        wall, elbow = (sx * (AH - 0.35), ROLL_Y - 0.12, BACK + 0.04), (sx * (AH - 0.12), ROLL_Y - 0.24, 0.0)
+        hand = (sx * (AH - 0.3), BAR_Y - 0.02, FRONT_Z - 0.03)
+        ob.plain("steel", lambda m, a=wall, b=elbow, c=hand: (m.beam(a, b, 0.028, SHEET), m.beam(b, c, 0.028, SHEET)))
+    ob.obj(name, parent=root)
+
+# シャッター: the curtain between its rails, the roller's box over it. Its back is the wall.
+sh = S["shutter"]
+SW, SB, CURTAIN = sh["width"] / 2, -sh["depth"] / 2, sh["curtain"]
+st = Printed()
+st.quad(
+    [
+        (-SW + 0.06, 0, SB + 0.05),
+        (SW - 0.06, 0, SB + 0.05),
+        (SW - 0.06, CURTAIN, SB + 0.05),
+        (-SW + 0.06, CURTAIN, SB + 0.05),
+    ],
+    "shutter",
+    (0, 0, 1),
+)
+for sx in (-1, 1):
+    st.plain("metal", lambda m, x=sx: m.box((x * (SW - 0.035), CURTAIN / 2, SB + 0.04), (0.07, CURTAIN, 0.08), SHEET))
+st.plain(
+    "metal",
+    lambda m: m.box((0, (CURTAIN + sh["height"]) / 2, 0), (2 * SW, sh["height"] - CURTAIN, sh["depth"] - 0.002), SHEET),
+)
+st.obj("Shutter", parent=root)
+
+# 店先の商品: a stand with two steps of fruit crates, and a wagon of small boxes, each with its price cards.
+go = S["goods"]
+GW2, GD2 = go["width"] / 2, go["depth"] / 2
+
+
+def price(mesh, cell, centre, w, h, lean=0.25):
+    """A card on a stick, leaning back, its face to the street."""
+    x, y, z = centre
+    dz = math.sin(lean) * h / 2
+    dy = math.cos(lean) * h / 2
+    mesh.quad(
+        [
+            (x - w / 2, y - dy, z + dz),
+            (x + w / 2, y - dy, z + dz),
+            (x + w / 2, y + dy, z - dz),
+            (x - w / 2, y + dy, z - dz),
+        ],
+        cell,
+        (0, 0, 1),
+    )
+
+
+fruit = Printed()
+# The stand under its green cloth, and the higher step behind.
+fruit.plain("greenCloth", lambda m: m.box((0, 0.2, 0), (go["width"] - 0.02, 0.4, go["depth"] - 0.02), SHEET))
+fruit.plain("greenCloth", lambda m: m.box((0, 0.465, -GD2 / 2), (go["width"] - 0.03, 0.13, GD2 - 0.03), SHEET))
+FRUITS = (("orange", "red", "paleGreen"), ("yellow", "leaf", "purple"))
+for row, (base_y, cz) in enumerate(((0.4, GD2 / 2), (0.53, -GD2 / 2))):
+    for col in range(3):
+        cx = (col - 1) * 0.295
+        half, deep, tall = 0.135, GD2 / 2 - 0.02, 0.12
+        for z, facing in ((cz + deep, (0, 0, 1)), (cz - deep, (0, 0, -1))):
+            fruit.quad(
+                [
+                    (cx - half, base_y, z),
+                    (cx + half, base_y, z),
+                    (cx + half, base_y + tall, z),
+                    (cx - half, base_y + tall, z),
+                ],
+                "crate",
+                facing,
+            )
+        for x, facing in ((cx - half, (-1, 0, 0)), (cx + half, (1, 0, 0))):
+            fruit.quad(
+                [
+                    (x, base_y, cz - deep),
+                    (x, base_y, cz + deep),
+                    (x, base_y + tall, cz + deep),
+                    (x, base_y + tall, cz - deep),
+                ],
+                "crate",
+                facing,
+            )
+        for i in range(3):
+            for j in range(3):
+                at = (cx + (i - 1) * 0.083, base_y + tall - 0.005, cz + (j - 1) * 0.078)
+                fruit.plain(
+                    FRUITS[row][col], lambda m, c=at: m.ellipsoid(c, (0.044, 0.04, 0.042), SHEET, segs=5, rows=3)
+                )
+price(fruit, "cardPrice", (-0.295, 0.64, GD2 - 0.12), 0.16, 0.1)
+price(fruit, "cardPrice", (0.295, 0.64, GD2 - 0.12), 0.16, 0.1)
+price(fruit, "cardSale", (0, 0.83, -GD2 / 2), 0.3, 0.19, 0.12)
+fruit.obj("GoodsFruit", parent=root)
+
+wagon = Printed()
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        foot = (sx * (GW2 - 0.04), 0.0, sz * (GD2 - 0.04))
+        wagon.plain("metal", lambda m, p=foot: m.beam((p[0], 0.06, p[2]), (p[0], 0.72, p[2]), 0.025, SHEET))
+        wagon.plain("dark", lambda m, p=foot: m.box((p[0], 0.03, p[2]), (0.03, 0.06, 0.05), SHEET))
+wagon.plain("white", lambda m: m.box((0, 0.6, 0), (go["width"] - 0.04, 0.22, go["depth"] - 0.04), SHEET))
+wagon.plain("metal", lambda m: m.box((0, 0.25, 0), (go["width"] - 0.08, 0.02, go["depth"] - 0.08), SHEET))
+GOODS = ("red", "blue", "yellow", "cardboard", "paleGreen", "orange", "purple", "white", "brown", "leaf")
+for k in range(10):
+    i, j = k % 5, k // 5
+    tall = 0.07 + 0.035 * ((k * 7) % 4)
+    at = ((i - 2) * 0.162, 0.71 + tall / 2, (j - 0.5) * 0.25)
+    turn = Matrix.Rotation(0.18 * ((k * 5) % 3 - 1), 3, "Y")
+    wagon.plain(GOODS[k], lambda m, c=at, h=tall, r=turn: m.box(c, (0.13, h, 0.19), SHEET, rot=r))
+for k in range(3):
+    at = ((k - 1) * 0.26, 0.36, 0)
+    wagon.plain("cardboard", lambda m, c=at: m.box(c, (0.23, 0.2, 0.34), SHEET))
+price(wagon, "cardSale", (0, 0.6, GD2 - 0.012), 0.34, 0.17, 0.0)
+price(wagon, "cardPrice", (-0.26, 0.86, 0.06), 0.15, 0.1)
+wagon.obj("GoodsWagon", parent=root)
 
 # ---------------------------------------------------------------------------- カーブミラー
 m = S["mirrorPole"]
@@ -641,6 +812,12 @@ for part, key in (
     ("StandBoard", "standBoard"),
     ("StandBoardFace", "standBoard"),
     ("PostBox", "postbox"),
+    ("AwningRed", "awning"),
+    ("AwningGreen", "awning"),
+    ("AwningPlain", "awning"),
+    ("Shutter", "shutter"),
+    ("GoodsFruit", "goods"),
+    ("GoodsWagon", "goods"),
     ("MirrorPole", "mirrorPole"),
     ("MirrorBar", "mirrorFace"),
     ("MirrorHead", "mirrorFace"),
@@ -689,8 +866,19 @@ if PREVIEW:
     ):
         objs[name].location = (x, 0, -3.0)
     objs["NoboriFlagB"].location = (5.8, 0, -3.0)
+    for name, (x, z) in {
+        "AwningRed": (-8.0, -6.0),
+        "AwningGreen": (-4.6, -6.0),
+        "AwningPlain": (-1.2, -6.0),
+        "Shutter": (2.4, -6.4),
+        "GoodsFruit": (-7.4, -5.9),
+        "GoodsWagon": (-4.6, -5.9),
+    }.items():
+        objs[name].location = (x, 0, z)
     for view, (eye, target) in {
         "streetside": ((3.4, 1.9, 6.4), (3.4, 1.0, -3.0)),
+        "shops": ((-2.4, 2.6, 1.0), (-3.0, 1.7, -6.0)),
+        "goods": ((-6.0, 1.5, -3.0), (-6.0, 0.6, -5.9)),
         "plants": ((0.3, 1.3, -0.6), (0.3, 0.35, -3.0)),
         "mirror": ((5.6, 1.7, 2.6), (8.2, 1.9, -3.0)),
         "vending": ((0.9, 1.5, 3.4), (0.3, 0.95, 0.0)),

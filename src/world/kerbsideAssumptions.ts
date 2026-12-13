@@ -79,6 +79,48 @@ export const NOBORI_ROW: Assumption<{ min: number; max: number; pitch: number; t
     "仮定。店先に 2〜4 本、竿の間 0.9 m ほどで立てる、という見た目から。布は道を行く人と車から読めるよう、道に向けて約 55° 振る",
 };
 
+// ---------- 店先（日よけ・シャッター・商品） ----------
+
+/**
+ * What a main place's wall carries where its first storey is a shop: a closed shop's `shutter`, or an `awning`
+ * let down. On a shop street (its 車道 at most `streetM` m wide) awnings are `streetFactor` times as likely.
+ * Drawn apart from FRONTAGE_SHARE: a vending machine may still stand by either.
+ */
+export const STOREFRONT_SHARE: Assumption<{
+  shutter: number;
+  awning: number;
+  streetM: number;
+  streetFactor: number;
+}> = {
+  value: { shutter: 0.15, awning: 0.35, streetM: 6, streetFactor: 1.5 },
+  verified: false,
+  reason:
+    "仮定。商店街では店の 3〜5 割に日よけが出ていて、1〜2 割はシャッターが下りている、という見た目から置いた。数えた調査は無い（空き店舗率の統計はあるが、店の前の道ごとの数は無い）。車道 6 m 以下の商店街は個人の店が多く、大通りのビルの 1 階より日よけが多い",
+};
+
+/** The chance that a shop with an awning has goods out under it. */
+export const GOODS_SHARE: Assumption<number> = {
+  value: 0.25,
+  verified: false,
+  reason:
+    "仮定。八百屋・果物屋・雑貨屋など、店先に商品を並べる店は日よけのある店の一部、という見た目から。道路の外にだけ置く（道路の上に商品を置くのは占用の許可の対象にもならない）",
+};
+
+/** An awning's or a shutter's width (m): one shop's front. */
+export const STORE_WIDTH: Assumption<{ least: number; most: number }> = {
+  value: { least: 2.7, most: 3.6 },
+  verified: false,
+  reason: "仮定。間口 1.5〜2 間（2.7〜3.6 m）の小さな店に合わせた",
+};
+
+/** How straight the wall behind an awning or a shutter must be (m off a line), and up to where it must stand (m). */
+export const STORE_WALL: Assumption<{ straight: number; up: number }> = {
+  value: { straight: 0.04, up: 3.3 },
+  verified: false,
+  reason:
+    "仮定。シャッターの板は壁から 5 cm 出るので、それより大きな段のある壁に付けると壁に隠れる。3.3 m は日よけの巻き取りの箱の上端（3.25 m）で、塀や低い物置の壁には付けない",
+};
+
 /** Before houses and flats the share of vending machines is multiplied by this beside a junction (the 角 of a housing street). */
 export const CORNER_VENDING: Assumption<{ withinM: number; factor: number }> = {
   value: { withinM: 14, factor: 3 },
@@ -268,6 +310,10 @@ export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>>
   SMALL_CORNER,
   PLANT_ROW,
   NOBORI_ROW,
+  STOREFRONT_SHARE,
+  GOODS_SHARE,
+  STORE_WIDTH,
+  STORE_WALL,
   MIRROR_RULE,
   MIRROR_SITE,
   MIRROR_AIM,

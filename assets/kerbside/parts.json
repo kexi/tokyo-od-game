@@ -79,6 +79,23 @@
     "depth": 0.38,
     "height": 1.28
   },
+  "awning": {
+    "width": 3,
+    "depth": 0.9,
+    "height": 3.25,
+    "bottom": 2.53
+  },
+  "shutter": {
+    "width": 3,
+    "depth": 0.17,
+    "height": 2.75,
+    "curtain": 2.45
+  },
+  "goods": {
+    "width": 0.9,
+    "depth": 0.6,
+    "height": 0.95
+  },
   "mirrorPole": {
     "width": 0.1,
     "depth": 0.1,
