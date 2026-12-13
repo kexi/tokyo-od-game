@@ -1,6 +1,6 @@
 ---
 type: Concept
-title: 標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）
+title: "標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）"
 description: ゲームが立てる標識（規制・指示・警戒の板と柱、案内標識、都市高速の床版の標識）の描いた部品を箱にし、高速の床版（道路網の高架の路面から桁の深さ）と建物（PLATEAU のタイルの Rapier の当たり）に入っていないかを 1 つの表のルールで数える。走るゲームのフック window.__game.debug.signClashes() と、8 地点を回る just check-sign-clashes で使う。数えるだけで、直す（隠す・ずらす）のは数を見てから。
 tags: [roads, plateau, physics, testing]
 status: draft
