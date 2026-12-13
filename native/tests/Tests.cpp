@@ -38,6 +38,14 @@ void checkClosures() {
 }
 void checkRoadFragments() {
     const Tile tile{58211, 25808, 16};
+    const auto west = tileWaterRing(tile, {{.8f, .25f}, {1.2f, .25f}, {1.2f, .75f}, {.8f, .75f}});
+    const auto east =
+        tileWaterRing(tile.offset(1, 0), {{-.2f, .25f}, {.2f, .25f}, {.2f, .75f}, {-.2f, .75f}});
+    require(west.size() == 4 && east.size() == 4 && distance(west[1], east[0]) < .001f &&
+                distance(west[2], east[3]) < .001f && distance(west[1], tile.point(1, .25)) < .001f,
+            "buffered water outlines join on the tile boundary without double coverage");
+    require(tileWaterRing(tile, {{1.1f, -.1f}, {1.2f, .5f}, {1.1f, 1.1f}}).empty(),
+            "neighbours own water entirely outside the current tile");
     const vector<Ring> buffered{{{.90f, .4f}, {1.10f, .6f}, {1.15f, .8f}, {.85f, .8f}},
                                 {{1.f, .1f}, {1.f, .2f}},
                                 {{.2f, -.1f}, {.3f, -.1f}}};
@@ -1146,6 +1154,105 @@ void checkKerbside(City& city, const Catalog& catalog) {
                     rules::POST_FOOT_M + .5f * std::hypot(item.width(), item.part->depth),
                 "decorations cannot displace a traffic control");
 }
+void checkWater(City& city) {
+    const Point center{23600, 3000};
+    city.center = center;
+    city.survey = {};
+    city.water = {};
+    city.cuts = Grid(32);
+    city.streetDecks = Grid(20);
+    city.roadBeds = Grid(14);
+    city.openCuts = 0;
+    const auto at = [&](float x, float z) { return center + Point{x, z}; };
+    const auto box = [&](float x, float z, float w, float d) {
+        return Ring{at(x, z), at(x + w, z), at(x + w, z + d), at(x, z + d)};
+    };
+    city.polygons = {{Feature::Water, {box(-10, -10, 20, 20), box(-7, -2, 4, 4)}},
+                     {Feature::Water, {box(10, -10, 20, 20)}}};
+    auto& water = city.water;
+    water.build(city);
+    require(!water.level(at(-5, 0)) && !water.level(at(32, 0)) && water.level(at(-8, 0)) == rules::TK_MEAN &&
+                water.level(at(-8, 0)) == water.level(at(22, 0)),
+            "water polygon holes and shared levels survive a tile seam");
+    float perimeter = 0;
+    for (const auto& edge : water.banks)
+        perimeter += distance(edge.a, edge.b);
+    require(std::abs(perimeter - 136) < .01f, "the island has banks and the shared tile boundary has none");
+    const auto landArea = [&](Waterways::Footprint triangle) {
+        vector<Ring> faces;
+        require(water.clip(triangle, faces), "terrain ends at the channel");
+        double area = 0;
+        for (const auto& face : faces)
+            for (size_t j = 2; j < face.size(); ++j)
+                area += .5 * std::abs(cross(face[j - 1] - face[0], face[j] - face[0]));
+        return area;
+    };
+    const auto frame = box(-15, -15, 50, 30);
+    const double area = landArea({frame[0], frame[1], frame[2]}) + landArea({frame[0], frame[2], frame[3]});
+    require(std::abs(area - (1500 - 800 + 16)) < .07,
+            "clipping conserves the exact area of the shore and island");
+    Road highway;
+    highway.a = at(-20, 5);
+    highway.b = at(40, 5);
+    highway.width = 8;
+    highway.y0 = highway.y1 = 12;
+    highway.deck = true;
+    Road crossing;
+    crossing.a = at(0, -20);
+    crossing.b = at(0, 20);
+    crossing.width = 12;
+    city.polygons.push_back({Feature::Island, {box(-8, 5, 35, .7f)}});
+    city.polygons.push_back({Feature::Island, {box(0, -9, .7f, 18)}});
+    city.polygons.push_back({Feature::Island, {box(-8, 20, 35, .7f)}});
+    city.polygons.push_back({Feature::Carriageway, {box(-8, 5, 35, 5.5f)}});
+    removeViaductPavement(city, std::array{highway, crossing});
+    require(city.polygons.size() == 4 && city.polygons[2].rings[0][0].z == at(0, -9).z,
+            "only the median and carriageway following the overhead motorway are suppressed");
+    city.polygons.push_back({Feature::Island, {box(-8, 5, 35, .7f)}});
+    auto parallel = highway;
+    parallel.deck = false;
+    parallel.y0 = parallel.y1 = 3;
+    removeViaductPavement(city, std::array{highway, parallel});
+    require(city.polygons.size() == 5, "a parallel street bridge retains its own median");
+    vector<Road> pieces;
+    for (int x = -50; x < 70; x += 10) {
+        auto& road = pieces.emplace_back();
+        road.a = at(x, 5);
+        road.b = at(x + 10, 5);
+        if (x == 40) {
+            road.elevation = 1;
+            road.bridge = road.landA = road.landB = true;
+        }
+        road.width = 7;
+        road.limit = 40;
+    }
+    city.graph.build(std::move(pieces));
+    fitRiverCrossings(city);
+    city.indexRoadSurfaces();
+    const auto& roads = city.graph.roads;
+    int decks = 0;
+    for (size_t i = 0; i < roads.size(); ++i) {
+        const auto& r = roads[i];
+        if (i > 0)
+            require(std::abs(r.y0 - roads[i - 1].y1) < 1e-4,
+                    "water crossings do not step at survey boundaries");
+        require(std::abs(r.y1 - r.y0) <= r.length() * rules::BANK_RAMP + .0001f,
+                "approach rises within ramp grade");
+        if (!r.waterDeck)
+            continue;
+        ++decks;
+        const auto mid = (r.a + r.b) * .5f;
+        const float level = r.height(mid);
+        require(level >= rules::TK_MEAN + rules::DECK_CLEARANCE - .001f && r.form() == RoadForm::Bridge,
+                "the street clears water even with no elevation tag");
+        require(std::abs(city.surfaceHeight(mid + Point{0, 4}) - level) < .001f,
+                "a bridge sidewalk shares the deck height");
+    }
+    require(decks >= 4 && !roads.front().waterDeck && !roads.back().waterDeck,
+            "the river crossing ends at the banks");
+    require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
+            "deck camber leaves both bank heights intact");
+}
 void checkCity(const Catalog& catalog, Survey survey) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -1181,6 +1288,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkGuides(city, catalog);
     checkBore(city);
     checkKerbside(city, catalog);
+    checkWater(city);
 }
 } // namespace
 int main(int argc, char** argv) try {

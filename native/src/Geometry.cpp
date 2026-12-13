@@ -39,11 +39,25 @@ auto flattened(const vector<Ring>& rings) {
     return mapbox::earcut<uint32_t>(data);
 }
 bool emitGroundCuts(Mesh& mesh, const City& city, Point a, Point b, Point c,
-                    const std::function<float(Point)>& y, F4 color, uint32_t kind, uint32_t texture) {
+                    const std::function<float(Point)>& y, F4 color, uint32_t kind, uint32_t texture,
+                    bool cutWater = false) {
     vector<Ring> visible;
-    if (!city.clipGround({a, b, c}, visible))
+    const bool cut = city.clipGround({a, b, c}, visible);
+    if (cut && visible.empty())
+        return true;
+    const bool wet = cutWater && city.water.clip({a, b, c}, visible);
+    if (!cut && !wet)
         return false;
-    auto pos = [&](Point p) { return xyz(p, y(p)); };
+    if (visible.empty())
+        return true;
+    const float base = y(a), deltaB = y(b) - base, deltaC = y(c) - base;
+    const float area = cross(b - a, c - a);
+    auto pos = [&](Point p) {
+        if (!wet || std::abs(area) < .00001f)
+            return xyz(p, y(p));
+        const float h = base + (deltaB * cross(p - a, c - a) + deltaC * cross(b - a, p - a)) / area;
+        return xyz(p, h);
+    };
     for (const auto& ring : visible)
         for (size_t i = 2; i < ring.size(); ++i)
             mesh.tri(pos(ring[0]), pos(ring[i - 1]), pos(ring[i]), color, kind, up, texture);
@@ -99,8 +113,8 @@ void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Po
             kind == Pavement && clip && cutPavement(mesh, *clip, point(a), point(b), point(c), tint, texture);
         if (cut)
             continue;
-        const bool clipped =
-            clip && emitGroundCuts(mesh, *clip, point(a), point(b), point(c), y, tint, kind, texture);
+        const bool clipped = clip && emitGroundCuts(mesh, *clip, point(a), point(b), point(c), y, tint, kind,
+                                                    texture, kind == Asphalt);
         if (!clipped)
             mesh.indices.insert(mesh.indices.end(), {a, b, c});
     }
@@ -259,6 +273,29 @@ class Builder {
                 scene.tactile.push_back(tile);
         }
     }
+    void waterways() {
+        for (const auto& patch : city.water.patches) {
+            const auto& [a, b, c] = patch.points;
+            const float y = city.water.levels[patch.basin];
+            cell(patch.box.center(), surveyRange)
+                .tri(xyz(a, y), xyz(b, y), xyz(c, y), rgb(0x487479), Water, up);
+        }
+        for (const auto& shore : city.water.banks) {
+            const float water = city.water.levels[shore.basin];
+            const auto a = shore.a, b = shore.b;
+            const auto base = water - rules::WALL_DEPTH;
+            auto& mesh = cell((a + b) * .5f, surveyRange);
+            const auto top = [&](Point p) {
+                return std::max(water + .08f, city.terrainHeight(p + shore.out * .7f) - .14f);
+            };
+            const auto u = xyz(a, top(a)), v = xyz(b, top(b));
+            const auto normal = -xyz(shore.out);
+            mesh.quad(xyz(a, base), xyz(b, base), v, u, rgb(0x777672), Concrete, normal);
+            const auto back = xyz(shore.out * .42f);
+            mesh.quad(u, v, v + back, u + back, rgb(0xaaa89f), Concrete, up);
+            mesh.quad(u + back, v + back, v + back - up, u + back - up, rgb(0x898983), Concrete, -normal);
+        }
+    }
     void terrain() {
         const Point center = city.center;
         const auto ground = [&](Point p) {
@@ -309,29 +346,29 @@ class Builder {
                         const auto p = origin + Point{step * i, step * j};
                         const uint32_t c = base + j * (cuts + 1) + i;
                         const uint32_t a = c - cuts - 2;
-                        const bool near = city.openCuts && city.nearCut(p, 1.5f * step);
+                        const bool near =
+                            !city.water.patches.empty() || (city.openCuts && city.nearCut(p, 1.5f * step));
                         if (!near) {
                             mesh.indices.insert(mesh.indices.end(), {a, a + 1, c, c, c - 1, a});
                             continue;
                         }
                         const auto corner = p - Point{step, step};
                         if (!emitGroundCuts(mesh, city, corner, p - Point{0, step}, p, ground, rgb(0xb6b2a7),
-                                            Pavement, paving))
+                                            Pavement, paving, true))
                             mesh.indices.insert(mesh.indices.end(), {a, a + 1, c});
                         if (!emitGroundCuts(mesh, city, p, p - Point{step, 0}, corner, ground, rgb(0xb6b2a7),
-                                            Pavement, paving))
+                                            Pavement, paving, true))
                             mesh.indices.insert(mesh.indices.end(), {c, c - 1, a});
                     }
             }
         for (const auto& poly : city.polygons) {
             if (poly.rings.empty() || poly.rings[0].size() < 2)
                 continue;
+            if (poly.kind == Feature::Water)
+                continue;
             const auto p = bounds(poly.rings[0]).center();
             auto& mesh = cell(p, surveyRange);
-            if (poly.kind == Feature::Water) {
-                auto sea = [&](Point a) { return std::min(1.f, city.ground(a)) - .045f; };
-                polygon(mesh, poly.rings, sea, rgb(0x487479), Water);
-            } else if (poly.kind == Feature::Carriageway || poly.kind == Feature::Junction) {
+            if (poly.kind == Feature::Carriageway || poly.kind == Feature::Junction) {
                 const auto surface = [&](Point a) { return city.terrainHeight(a) - .04f; };
                 polygon(mesh, poly.rings, surface, rgb(0x838688), Asphalt, asphalt, &city);
             } else if (poly.kind == Feature::Walk || poly.kind == Feature::Island) {
@@ -525,9 +562,9 @@ class Builder {
         }
     }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
-        const float half = std::max(r.envelope(), r.width) * .5f;
+        const float half = r.deckSpan() * .5f;
         const auto steel = rgb(0x667480), stone = rgb(0xa4a49e);
-        constexpr float depth = .89f;
+        const float depth = r.waterDeck ? rules::DECK_DEPTH : .89f;
         const auto leftEdge = xyz(l0 * half), rightEdge = xyz(l1 * half);
         const auto baseA = xyz(r.a, ya - depth), baseB = xyz(r.b, yb - depth);
         mesh.quad(baseA - leftEdge, baseA + leftEdge, baseB + rightEdge, baseB - rightEdge, stone, Concrete,
@@ -617,8 +654,8 @@ class Builder {
             if (r.deck && r.tunnel)
                 tunnelLighting(mesh, first, r);
         };
-        const bool elevatedStreet = r.elevation > 0;
-        strip(0, elevatedStreet ? std::max(r.envelope(), r.width) : r.width, 0, base, Asphalt, asphalt);
+        const bool elevatedStreet = r.raisedStreet();
+        strip(0, elevatedStreet ? r.deckSpan() : r.width, 0, base, Asphalt, asphalt);
         if (elevatedStreet) {
             streetDeck(mesh, r, l0, l1, ya, yb);
         } else if (r.deck || r.bridge) {
@@ -821,6 +858,7 @@ class Builder {
           paving(tex.find("paving")), kerbs(c.kerbs) {}
     void build() {
         terrain();
+        waterways();
         tactilePaving();
         railway();
         for (const auto& pier : city.deckPiers)

@@ -203,7 +203,7 @@ void Game::environmentUpdate() {
     form = road.form();
     deck = road.deck;
     underpass = road.underpass;
-    streetBridge = road.elevation > 0 && match.gap <= road.envelope() * .5f;
+    streetBridge = road.raisedStreet() && match.gap <= road.deckSpan() * .5f;
     street = road.name;
     limit = match.gap < road.width * .5f + 1 ? road.limit : 0;
     posted = road.posted;

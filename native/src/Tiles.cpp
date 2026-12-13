@@ -43,6 +43,35 @@ vector<Ring> roadFragments(Tile tile, std::span<const Ring> normalized) {
     }
     return output;
 }
+// Project only after clipping. Neighbouring vector tiles carry a buffer, and
+// a longitude on a shared side has a different local x at either end.
+Ring tileWaterRing(Tile tile, Ring normalized) {
+    auto clip = [&](auto gap) {
+        if (normalized.empty())
+            return;
+        Ring output;
+        Point start = normalized.back();
+        float a = gap(start);
+        for (auto end : normalized) {
+            const float b = gap(end);
+            const bool crossing = (a > 0 && b < 0) || (a < 0 && b > 0);
+            if (crossing)
+                output.push_back(mix(start, end, a / (a - b)));
+            if (b >= 0)
+                output.push_back(end);
+            start = end;
+            a = b;
+        }
+        normalized = std::move(output);
+    };
+    clip([](Point p) { return p.x; });
+    clip([](Point p) { return p.z; });
+    clip([](Point p) { return 1 - p.x; });
+    clip([](Point p) { return 1 - p.z; });
+    for (auto& p : normalized)
+        p = tile.point(saturate(p.x), saturate(p.z));
+    return normalized;
+}
 namespace {
 using Span = std::span<const uint8_t>;
 struct Wire {
@@ -126,7 +155,7 @@ struct Value {
     }
 };
 
-vector<Ring> geometry(Wire w, Tile tile, double extent, bool roads) {
+vector<Ring> geometry(Wire w, Tile tile, double extent, Feature::Kind kind) {
     vector<Ring> rings;
     int64_t x = 0, y = 0;
     const auto a = tile.point(), b = tile.point(1, 1);
@@ -148,13 +177,18 @@ vector<Ring> geometry(Wire w, Tile tile, double extent, bool roads) {
             y += dy;
             if (std::abs(x) > 4 * extent || std::abs(y) > 4 * extent)
                 throw std::runtime_error("Vector tile extent");
-            if (roads)
+            if (kind == Feature::Road || kind == Feature::Water)
                 rings.back().push_back({float(x / extent), float(y / extent)});
             else
                 rings.back().push_back({mix(a.x, b.x, x / extent), mix(a.z, b.z, y / extent)});
         }
     }
-    return roads ? roadFragments(tile, rings) : std::move(rings);
+    if (kind == Feature::Road)
+        return roadFragments(tile, rings);
+    if (kind == Feature::Water)
+        for (auto& ring : rings)
+            ring = tileWaterRing(tile, std::move(ring));
+    return rings;
 }
 void polygonParts(Block& tile, Feature feature) {
     // A single vector-tile feature may contain several exteriors. Earcut takes exactly one
@@ -299,7 +333,7 @@ void decodeLayer(Wire layer, Block& tile) {
             line.kind = Feature::Junction;
         else
             continue;
-        line.rings = geometry(path, tile.tile, extent, line.kind == Feature::Road);
+        line.rings = geometry(path, tile.tile, extent, line.kind);
         if (type == 3)
             polygonParts(tile, std::move(line));
         else if (!line.rings.empty())

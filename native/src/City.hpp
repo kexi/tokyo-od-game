@@ -4,6 +4,7 @@
 #include "Kerbside.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
+#include "Waterways.hpp"
 #include <functional>
 #include <memory>
 #include <set>
@@ -106,7 +107,11 @@ struct Road {
     float girder = 0, station = 0, stationSpan = 0;
     bool embankment = false;
     int elevation = 0, guideClass = 3;
-    bool landA = false, landB = false;
+    bool landA = false, landB = false, waterDeck = false;
+    bool raisedStreet() const { return waterDeck || elevation > 0; }
+    float deckSpan() const {
+        return std::max(envelope(), width + (waterDeck ? 2 * rules::DECK_SIDEWALK : 0.f));
+    }
     float rim0 = 0, rim1 = 0;
     int layer() const { return underpass ? -1 : deck ? 1 : 0; }
     bool cutsGround() const {
@@ -306,6 +311,7 @@ struct City {
     Graph graph;
     GuideNetwork signage;
     vector<Polygon> polygons;
+    Waterways water;
     vector<Tree> trees;
     vector<Crossing> crossings;
     vector<WalkLeg> walkLegs;

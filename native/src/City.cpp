@@ -689,6 +689,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         for (int i = -1; i <= 1; ++i)
             loadLocalTile(catalog, tile.offset(i, j), source, *this);
     streets(*this, source);
+    water.build(*this);
+    removeViaductPavement(*this, source.segments);
     graph.build(std::move(source.segments), polygons);
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
@@ -704,6 +706,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         const Point half{n.radius + 4, n.radius + 4};
         junctions.add(int(i), n.p - half, n.p + half);
     }
+    fitRiverCrossings(*this);
     indexRoadSurfaces();
     architecture(catalog, *this);
     buildRailway();

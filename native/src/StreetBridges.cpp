@@ -149,7 +149,7 @@ float City::surfaceHeight(Point p) const {
         const auto& r = graph.roads[i];
         const auto q = nearest(p, r.a, r.b);
         const float d = distance(p, q);
-        const bool over = d < nearestAxis && d < r.envelope() * .5f + 2.f;
+        const bool over = d < nearestAxis && d < r.deckSpan() * .5f + 2.f;
         if (!over)
             return;
         nearestAxis = d;

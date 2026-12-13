@@ -1,4 +1,5 @@
 #include "City.hpp"
+#include "Clip.hpp"
 #include "RoadPaint.hpp"
 #include <queue>
 
@@ -354,31 +355,6 @@ std::array<Point, 4> City::cutOutline(const Road& r) const {
     const auto a = side(graph.nodes[r.from], r.direction()), b = side(graph.nodes[r.to], -r.direction());
     return {r.a + a, r.a - a, r.b - b, r.b + b};
 }
-namespace {
-void subtract(Ring polygon, const std::array<Point, 4>& hole, vector<Ring>& pieces) {
-    for (size_t side = 0; side < 4 && polygon.size() >= 3; ++side) {
-        const auto a = hole[side], d = hole[(side + 1) % 4] - a;
-        Ring within, outside;
-        Point p = polygon.back();
-        float u = cross(d, p - a);
-        for (const auto& q : polygon) {
-            const float v = cross(d, q - a);
-            const bool crosses = (v > 0) != (u > 0);
-            if (crosses) {
-                const auto point = mix(p, q, u / (u - v));
-                within.push_back(point);
-                outside.push_back(point);
-            }
-            (v > 0 ? outside : within).push_back(q);
-            u = v;
-            p = q;
-        }
-        if (outside.size() >= 3)
-            pieces.push_back(std::move(outside));
-        polygon = std::move(within);
-    }
-}
-} // namespace
 bool City::clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const {
     if (!openCuts)
         return false;
@@ -398,20 +374,7 @@ bool City::clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) cons
     visible = {Ring(triangle.begin(), triangle.end())};
     for (int index : candidates) {
         const auto hole = cutOutline(graph.roads[index]);
-        vector<Ring> output;
-        for (auto& ring : visible) {
-            bool separate = false;
-            for (size_t k = 0; k < 4 && !separate; ++k) {
-                const auto start = hole[k], d = hole[(k + 1) % 4] - start;
-                separate =
-                    std::all_of(ring.begin(), ring.end(), [&](Point p) { return cross(d, p - start) >= 0; });
-            }
-            if (separate)
-                output.push_back(std::move(ring));
-            else
-                subtract(std::move(ring), hole, output);
-        }
-        visible = std::move(output);
+        cutOut(visible, hole);
         if (visible.empty())
             break;
     }
@@ -492,8 +455,8 @@ void City::indexRoadSurfaces() {
             viaducts.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                          {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
         }
-        if (r.elevation > 0) {
-            const float pad = r.envelope() * .5f + 2.f;
+        if (r.raisedStreet()) {
+            const float pad = r.deckSpan() * .5f + 2.f;
             streetDecks.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                             {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
         }

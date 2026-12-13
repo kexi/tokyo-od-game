@@ -48,7 +48,7 @@ check-mac-underpass tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/underpass.jsonl
     @out/drive --check-schema log .qa/mac/underpass/latest.jsonl
 
-# 銀座の一般道の橋を両方向に渡り、検査に使う公開地図を保存する
+# 銀座の橋を両方向に渡り、芝園橋も走って検査用の公開地図を保存する
 record-mac-bridges tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/bridges.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/bridges-live >.qa/mac/bridges-live.jsonl
