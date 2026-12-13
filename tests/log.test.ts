@@ -268,6 +268,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   pavements_built: {
     wards: ["千代田区"],
     polygons: 812,
+    reusedPolygons: 540,
     roadAreas: 1530,
     roadAreaTriangles: 48210,
     order: "afterDecks",
