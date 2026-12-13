@@ -3,6 +3,11 @@
 ## 2026-12-13
 
 - **Creation**: [起動時のデータ量のお知らせ](data-notice.md) を追加した。確認まで何も読み込まない作り、実測の方法と 5 地点の値（ほぼ PLATEAU の建物、遠景のタイルが大きい）、ダイアログの言い方、測り直し方、QA のブラウザでの扱い。
+- **Update**: [移動・スタートの読み込み画面（到着）](warp-arrival.md) に「街路探しの打ち切り」を追記した。スタート・移動の後の街路探しを 15 s で打ち切らず、場所の道路が入りきるまで（上限 60 s）続け、あきらめたら `street_spawn_gave_up` を書く。
+- **Update**: 光の柱（オープンデータのスポットの上の 60 m の柱と回る宝石）と、車で触れて「発見」する仕組み（得点・トースト・HUD の「発見 n / 総数」・localStorage の進捗・`poi_collected`）を外した。スポットのデータは目的地・ミッション・ミニマップの点に残す（`PoiField` は空間の索引だけ）。[ティザー動画](teaser-movie.md)・[空間音響](spatial-audio.md)・[多言語対応](i18n.md) の該当行を直した。
+- **Creation**: [歩道と縁石のルール](sidewalk-rules.md) を追加した。W2〜W5・K1・K2 の判定と走査のしかた、法令の値の出典、丸の内の固定データの数、縁石の部品表、この後の PR。[道路の形のルール](road-shape-rules.md) から参照を足した。
+- **Update**: [WebGPU への移行](webgpu-migration.md) の雨のガラスに、昼にワイパーの拭き跡が白く飛んでいた原因（膜の霞が太陽の光輪を圧縮せずに混ぜていた、乾いたガラスにも膜を作っていた）と直し方を追記した。
+- **Update**: [街灯と濡れた路面](street-lighting-and-wet-roads.md) に、首都高の床版の灯（壁高欄の柱、10 m・35 m、高架の下へ光を漏らさない `lightDepth`）を追記した。
 - **Update**: [WebGPU への移行](webgpu-migration.md) のキャンバスの画像の節に、スクリーンショットを描いたコマのタスクでだけ取ること、ボタンをどの画面幅でも出すこと、保存の光とトーストを追記した。
 - **Update**: [空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) に、太陽の中心の黒い四角の原因（出力パスの `renderOutput` が入力を乗算済みとして扱い、レンズフレアの探りが書いたアルファ 0 を色に掛けていた）と直し方・確かめ方を訂正として追記した。[WebGPU への移行](webgpu-migration.md) の落とし穴と [ティザー動画](teaser-movie.md) の未修正の行も直した。
 - **Creation**: [トーンマップと色調整](tone-mapping.md) を追加した。AgX と 3D LUT、露出を変えずに済んだ理由、AgX の逆と負のチャンネル、信号の灯の画素の前後、three の落とし穴 2 つ。[空・光・ブルーム](sky-light-and-bloom.md) と [WebGPU への移行](webgpu-migration.md) から参照を足した。

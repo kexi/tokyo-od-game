@@ -78,6 +78,7 @@ import {
   type ArrivalKind,
 } from "./game/arrival";
 import { ArrivalScreen } from "./game/arrivalScreen";
+import { streetSearchEnd } from "./game/streetSpawn";
 import { ConversationController } from "./game/conversation";
 import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
@@ -135,7 +136,7 @@ import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
 import { Missions } from "./game/missions";
-import { PoiField, storageKeyFor } from "./game/pois";
+import { PoiField } from "./game/pois";
 import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
 import { error as logError, log, newSpan, recentLogs, warn, type Span } from "./log";
 import type { LogFields } from "./logEvents";
@@ -741,14 +742,7 @@ async function main(): Promise<void> {
   scene.add(vehicle.object);
   vehicle.setFrozen(true);
   // The POIs and the buses' view test stand on groundY (declared below, read only once the game runs).
-  const field = new PoiField(
-    scene,
-    pois,
-    categories,
-    (x, z) => groundY(x, z),
-    frame,
-    storageKeyFor(poiFile?.generatedAt ?? "none"),
-  );
+  const field = new PoiField(pois, categories, (x, z) => groundY(x, z), frame);
   const missions = new Missions(field);
   // The floating yellow arrow over the car is not added: the route's green arrows and the navi lead
   // the way, and a pointer through the buildings only distracted.
@@ -1588,8 +1582,6 @@ async function main(): Promise<void> {
   const brain = new NpcBrain();
   const voice = new Voice(() => audio.context);
   nav.voice = voice;
-  const wardTotals = new Map<string, number>();
-  for (const p of pois) wardTotals.set(p.ward, (wardTotals.get(p.ward) ?? 0) + 1);
 
   // ---------- helpers bound to the current frame ----------
   /**
@@ -2295,14 +2287,15 @@ async function main(): Promise<void> {
     }));
   /**
    * The place's streets are laid and their kerbs too (hasKerbs's), with nothing left in the road work:
-   * a car can be put on them now.
+   * a car can be put on them now. `isPavingDone` the paving's part: this load's laid by default; the
+   * street search's end passes isPavingIn, so a paving download that never comes does not hold it.
    */
-  const areStreetsIn = () => {
+  const areStreetsIn = (isPavingDone = pavingLaid === pavingWanted) => {
     const centre = frame.toGeodetic(new Vector3());
     const isPlaceRead =
       haversineMeters(centre.lat, centre.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300;
     const isIdle = !roadsLoading && !needsRoadReload && recentering === null && roadUpdates.pending === 0;
-    return roadGraph !== null && isPlaceRead && isIdle && pavingLaid === pavingWanted;
+    return roadGraph !== null && isPlaceRead && isIdle && isPavingDone;
   };
   /** What the loading screen waits for, read from the world's own state (src/game/arrival.ts). */
   const arrivalGates = (): ArrivalGates => {
@@ -3906,11 +3899,25 @@ async function main(): Promise<void> {
     // the loading screen's 20 s (3 of 5 warps with the paving tiles at 20 s each, 2026-12-07).
     const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
-    // to cancel the move and leave it where the place itself was. After 15 s with no street it is
-    // let go where it stands.
+    // to cancel the move and leave it where the place itself was.
     if (needsStreetSpawn && roadGraph && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
-    const isStreetSearchOver = wall - streetSpawnSince > 15000;
-    if (needsStreetSpawn && isStreetSearchOver) needsStreetSpawn = false;
+    // With no street found it looks on while the place's streets are still coming (a slow load left
+    // the car on the station's plaza at the old 15 s), and lets the car go where it stands only once
+    // they are in, or at the cap (src/game/streetSpawn.ts).
+    const streetSearchOver = needsStreetSpawn
+      ? streetSearchEnd(wall - streetSpawnSince, areStreetsIn(isPavingIn()))
+      : null;
+    if (streetSearchOver) {
+      needsStreetSpawn = false;
+      const g = frame.toGeodetic(vehicle.position());
+      warn("street_spawn_gave_up", {
+        reason: streetSearchOver,
+        waitedMs: Math.round(wall - streetSpawnSince),
+        graph: roadGraph !== null,
+        lat: Number(g.lat.toFixed(6)),
+        lon: Number(g.lon.toFixed(6)),
+      });
+    }
     // The opening drive once the loading screen is gone: its toast and clock are the player's.
     if (needsTrip && !needsStreetSpawn && !missions.current && arriving === null) {
       needsTrip = false;
@@ -4657,15 +4664,6 @@ async function main(): Promise<void> {
       lastPoiRefresh = wall;
       field.refresh(geo.lat, geo.lon);
     }
-    for (const p of field.collect(focus)) {
-      const cat = field.category(p.category);
-      score += cat?.points ?? 10;
-      audio.chime();
-      const category = categoryLabel(p.category, cat?.label ?? p.category);
-      toast(i18n.t("toast.found", { name: p.name, category, points: cat?.points ?? 10 }), cat?.color);
-      log("poi_collected", { poiId: p.id, category: p.category, ward: p.ward });
-    }
-    field.update(dt, env.nightFactor);
 
     // A chosen place is reached at the end of the navi's route (the street nearest to it).
     const isRouteDone = nav.route !== null && nav.route.reachesTarget && nav.route.length - nav.lastAt < 25;
@@ -7259,17 +7257,6 @@ async function main(): Promise<void> {
       ahead?.approach.kind === "signal" ? control.state(ahead.approach) : (ahead?.approach.kind ?? "");
     $("#license-points").textContent = i18n.t("hud.licensePoints", { points: law.state.points });
     $("#license-fines").textContent = i18n.t("hud.licenseFines", { fines: formatNumber(law.state.fines) });
-    const inWard = pois.filter((p) => p.ward === wardName);
-    const wardDone = inWard.filter((p) => field.collected.has(p.id)).length;
-    const found = { found: formatNumber(field.collected.size), total: formatNumber(pois.length) };
-    $("#collected").textContent = inWard.length
-      ? i18n.t("hud.collectedWard", {
-          ...found,
-          ward: wardName,
-          wardDone,
-          wardTotal: wardTotals.get(wardName) ?? 0,
-        })
-      : i18n.t("hud.collected", found);
 
     const mission = missions.current;
     if (mission) {
