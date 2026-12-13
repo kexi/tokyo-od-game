@@ -128,6 +128,7 @@ import {
   PavementTiles,
   type RoadAreaPolygon,
 } from "./world/pavements";
+import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import {
   askedStart,
@@ -1010,6 +1011,12 @@ async function main(): Promise<void> {
   let roadAreasLod1Failed = false;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
+  /**
+   * The load roadGraph's tiles came from (refreshRoads's serial). A recentre in a 移動 can install the
+   * last place's streets in the new frame before the place's own: the car waiting for a street was put
+   * on one of them (389 m off at 銀座, 59 m at 千駄ヶ谷).
+   */
+  let roadGraphLoad = -1;
   let roadCenter = { lat: 0, lon: 0 };
   let roadDataCenter = roadCenter;
   let roadsLoading = false;
@@ -1032,6 +1039,8 @@ async function main(): Promise<void> {
    */
   const KERB_WAIT_MS = 10_000;
   /** This load's paving laid (none, or its fetch failed: laid too), or waited for since it was asked for. */
+  /** The installed streets are those of the last load refreshRoads started (pavingWanted's, see there). */
+  const isOwnGraph = () => roadGraph !== null && roadGraphLoad === pavingWanted;
   const isPavingIn = () => pavingLaid === pavingWanted || performance.now() - pavingWantedAt > KERB_WAIT_MS;
   /**
    * A 移動 dropped a load in flight (its streets or its paving): the place's own is read on the next
@@ -1051,6 +1060,62 @@ async function main(): Promise<void> {
     roads: RoadAreaPolygon[];
     wards: string[];
     arrivedAt: number;
+    /** The sidewalk plan's 歩道 for the streets it was made for (sidewalkPlan.ts), once they are in. */
+    plan?: {
+      graph: RoadGraph;
+      polys: PavementPolygon[];
+      /** Points along each planned piece's middle (local): where a building that came later is looked for. */
+      points: Vector3[];
+      summary: ReturnType<typeof planSummary> & { ms: number };
+      /** A building came over a planned piece after the plan: plan again. */
+      isStale?: boolean;
+    };
+  };
+  /** ?sidewalks=plateau draws PLATEAU's 歩道 alone, without the sidewalk plan's (for A/B). */
+  const isSidewalkPlanOff = new URLSearchParams(location.search).get("sidewalks") === "plateau";
+  /** The paving drawn for a load: PLATEAU's 歩道, and the plan's where PLATEAU draws none. */
+  const drawnPaving = (paving: PavingLoad) => [...paving.polys, ...(paving.plan?.polys ?? [])];
+  /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
+  const isUnbuilt = (x: number, z: number) => {
+    const g = groundY(x, z);
+    if (g === null) return true;
+    const hitY = rayDown(x, z, g + 60);
+    return hitY === null || Math.abs(hitY - g) < 1.2;
+  };
+  /**
+   * Plan the load's 歩道 where PLATEAU draws none (sidewalkPlan.ts), for the streets installed from
+   * the same load's data; kept on the load. Nothing before those streets are in.
+   */
+  const planPaving = async (paving: PavingLoad, work: FrameWork) => {
+    const graph = roadGraph;
+    const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
+    const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
+    if (!isPlannable || isPlanned) return;
+    // Buildings waiting stay waiting: looked at against this plan after the next physics step.
+    const started = performance.now();
+    const steps = planSidewalkSteps({
+      graph,
+      frame,
+      paving: paving.polys,
+      roadAreas: paving.roads,
+      isOpen: isUnbuilt,
+    });
+    isPlanningSidewalks = true;
+    const plan = await work.run(steps).finally(() => (isPlanningSidewalks = false));
+    const ms = Math.round(performance.now() - started);
+    // A piece's ring is its inner edge forward and its outer edge back, a point every 2 m.
+    const points = plan.polygons.flatMap(({ rings: [ring] }) => {
+      const pts: Vector3[] = [];
+      for (let i = 0; i + 1 < ring.length; i += 2) pts.push(frame.toLocal(ring[i + 1], ring[i], 0));
+      const half = pts.length / 2;
+      return pts.slice(0, half).map((p, k) =>
+        p
+          .clone()
+          .add(pts[pts.length - 1 - k])
+          .multiplyScalar(0.5),
+      );
+    });
+    paving.plan = { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
@@ -1065,15 +1130,19 @@ async function main(): Promise<void> {
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
     polys.filter((p) => !p.rings.some((ring) => groundCuts.touchesLonLat(ring)));
   /** Lay a load's paving (in the road queue), with how it stands to the load's decks. */
-  const layPaving = async (paving: PavingLoad, order: Exclude<PavingArrival, "held"> | "onDecks") => {
+  const layPaving = async (
+    paving: PavingLoad,
+    order: Exclude<PavingArrival, "held"> | "onDecks" | "plan",
+  ) => {
     lastPaving = paving;
     const work = new FrameWork();
     const started = performance.now();
     const warpsAtStart = warpCount;
     const isWarpedAway = () => warpCount !== warpsAtStart;
+    await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
     const isPavementLaid = await pavements.rebuildAsync(
-      pavementsOffCuts(paving.polys),
+      pavementsOffCuts(drawnPaving(paving)),
       frame,
       work,
       isWarpedAway,
@@ -1098,6 +1167,7 @@ async function main(): Promise<void> {
       roadAreas: paving.roads.length,
       roadAreaTriangles: roadAreaSurface.triangles,
       order,
+      sidewalkPlan: paving.plan?.summary,
       deckSpans: water.deckSpans,
       sinceArrivalMs: started - paving.arrivedAt,
       durationMs: performance.now() - started,
@@ -1150,6 +1220,75 @@ async function main(): Promise<void> {
       })
       .catch((error: unknown) => warn("pavements_failed", { step: "deckCheck", error: String(error) }));
   };
+  /**
+   * Streets were installed: the paving laid without their sidewalk plan (it came first, or the
+   * streets were rebuilt) is laid again with it, in the road queue after the paving that waited for
+   * them (which plans with them itself).
+   */
+  const planOnStreets = () => {
+    if (isSidewalkPlanOff) return;
+    void roadUpdates
+      .run(async () => {
+        const paving = lastPaving;
+        const graph = roadGraph;
+        const isDue =
+          paving !== null &&
+          paving.load === roadLoadSerial &&
+          graph !== null &&
+          roadDataLoad === paving.load &&
+          (paving.plan?.graph !== graph || paving.plan.isStale === true);
+        if (!isDue) return;
+        await layPaving(paving, "plan");
+      })
+      .catch((error: unknown) => warn("pavements_failed", { step: "plan", error: String(error) }));
+  };
+  /** The wait (ms) for more buildings before the sidewalk plan is made again for those that came. */
+  const PLAN_WALLS_WAIT_MS = 2000;
+  let planWallsTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Buildings that came (Buildings.onWalls) since the plan was made, not yet looked at: kept while a
+   * new plan is waited for or made, and looked at against it once it is in.
+   */
+  const wallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
+  /** Whether a sidewalk plan is being made (planPaving). */
+  let isPlanningSidewalks = false;
+  /**
+   * A tile's buildings came: look for them over the planned 歩道 after the next physics step (a
+   * collider made now is hit by no ray before world.step: looked at at once, 3 of 5 loads of 中野
+   * kept 歩道 under buildings). While a new plan is waited for, the wait starts again.
+   */
+  const planWallsCame = (centre: Vector3, radius: number) => {
+    if (isSidewalkPlanOff) return;
+    wallsWaiting.push({ centre: centre.clone(), radius });
+    if (planWallsTimer !== null) waitForWalls();
+  };
+  /** Plan again once no more buildings have come for PLAN_WALLS_WAIT_MS. */
+  const waitForWalls = () => {
+    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
+    planWallsTimer = setTimeout(() => {
+      planWallsTimer = null;
+      planOnStreets();
+    }, PLAN_WALLS_WAIT_MS);
+  };
+  /**
+   * If a building that came after the plan stands over a planned 歩道 (a point every 2 m along its
+   * middle), plan again once the buildings have stopped coming for a while. Called after a physics
+   * step, with buildings waiting.
+   */
+  const checkWalls = () => {
+    const plan = lastPaving?.plan;
+    // No plan and none being made: the next one looks for every building there is. While the first
+    // is made, the buildings wait for it (it may have looked past them already).
+    if (!plan && !isPlanningSidewalks) wallsWaiting.length = 0;
+    if (!plan || plan.isStale) return;
+    const isUnder = wallsWaiting.some(({ centre, radius }) =>
+      plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
+    );
+    wallsWaiting.length = 0;
+    if (!isUnder) return;
+    plan.isStale = true;
+    waitForWalls();
+  };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
   // a hole lies in the area laid. While the streets are loading, their own install cuts the holes.
@@ -1170,7 +1309,7 @@ async function main(): Promise<void> {
         const paving = lastPaving;
         if (paving) {
           const work = new FrameWork();
-          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
+          await pavements.rebuildAsync(pavementsOffCuts(drawnPaving(paving)), frame, work);
           pedestrians.pavementsChanged();
           await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
@@ -1395,7 +1534,10 @@ async function main(): Promise<void> {
     night: () => env.nightFactor,
   });
   traffic.kerbsideCars = () => kerbside.roadCars();
-  buildings.onWalls = (centre, radius) => kerbside.wallsCame(centre, radius);
+  buildings.onWalls = (centre, radius) => {
+    kerbside.wallsCame(centre, radius);
+    planWallsCame(centre, radius);
+  };
   let places: Places | null = null;
   void fetch(`${import.meta.env.BASE_URL}data/places.json`)
     .then((r) => (r.ok ? r.json() : null))
@@ -1448,6 +1590,7 @@ async function main(): Promise<void> {
     if (replaced && replaced.unknownGroundHits > 0)
       warn("road_surface_unknown", { hits: replaced.unknownGroundHits, segments: replaced.segments.length });
     roadGraph = graph;
+    roadGraphLoad = load;
     if (expressway) logExpresswayGraph(graph);
     const models = work.measure(() => {
       const steps = control.setNetwork(graph, applied, signalRecords);
@@ -1463,6 +1606,8 @@ async function main(): Promise<void> {
     await measure("water", () => water.setRoadsAsync(graph, work), true);
     // The paving of the load reads them too: what waited for them goes up after this install.
     pavingOnDecks(load);
+    // Paving laid before these streets: laid again with their sidewalk plan (after the above).
+    planOnStreets();
     await measure(
       "surface",
       async () => {
@@ -2476,7 +2621,7 @@ async function main(): Promise<void> {
     const isPlaceRead =
       haversineMeters(centre.lat, centre.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300;
     const isIdle = !roadsLoading && !needsRoadReload && recentering === null && roadUpdates.pending === 0;
-    return roadGraph !== null && isPlaceRead && isIdle && isPavingDone;
+    return isOwnGraph() && isPlaceRead && isIdle && isPavingDone;
   };
   /** What the loading screen waits for, read from the world's own state (src/game/arrival.ts). */
   const arrivalGates = (): ArrivalGates => {
@@ -4143,7 +4288,7 @@ async function main(): Promise<void> {
     const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
     // to cancel the move and leave it where the place itself was.
-    if (needsStreetSpawn && roadGraph && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
+    if (needsStreetSpawn && isOwnGraph() && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
     // With no street found it looks on while the place's streets are still coming (a slow load left
     // the car on the station's plaza at the old 15 s), and lets the car go where it stands only once
     // they are in, or at the cap (src/game/streetSpawn.ts).
@@ -4250,6 +4395,8 @@ async function main(): Promise<void> {
       accumulator -= world.timestep;
       steps++;
     }
+    // Buildings that came over the sidewalk plan's 歩道 can be hit now that the world has stepped.
+    if (steps > 0 && wallsWaiting.length > 0) checkWalls();
     vehicle.syncVisuals();
     // The charms feel the chassis' motion over the steps just taken (none: they stay as they are).
     mirrorCharms.update(vehicle.body, steps * world.timestep, cockpit.active);

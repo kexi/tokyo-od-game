@@ -398,6 +398,10 @@ make-landuse:
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
+# 料金所（OSM の barrier=toll_booth・highway=toll_gantry、23 区の高速道路の上）を public/data/tollbooths に再生成する（data/expressway と同じ固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf から。入口の ETC ゲートの位置に使う）
+make-toll-booths:
+    pnpm exec tsx scripts/expresswayTollBooths.ts
+
 # OSM の高速道路（motorway・motorway_link）と構造物上書きの一般道（レインボーブリッジの下層）を道路構造令の平面・縦断線形にコンパイルし public/data/expressway を書き出す（range は hamazakibashi,rainbow,azabudai,azabudai_exit,shiodome のようにカンマ区切りか all、橋の床の高さは landmarks.json の deckLevels、OSM は just fetch-regs のキャッシュから写した固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf、別の抽出で作るなら flags に --accept-extract、標高は .cache/gsi-dem）
 make-expressway-data range="hamazakibashi,rainbow,azabudai,azabudai_exit,shiodome" flags="":
     pnpm exec tsx scripts/expressway.ts --range {{ range }} {{ flags }}
@@ -494,6 +498,10 @@ make-guide-sign-model:
 make-og-image base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/og.mjs --base {{ base }} --out out/og
     uv run scripts/textures/og_image.py out/og/scene.png public/og.png
+
+# ブラウザのタブ・ホーム画面のアイコン（favicon.ico・icon-192.png・apple-touch-icon.png）を public に作り直す（赤い輪に青い「法」の丸い板）
+make-favicon:
+    uv run scripts/textures/favicon.py public
 
 # 東京駅・スカイツリー・東京タワーの写真 6 枚と、Y の炎上・違反切符・法令遵守の 3 枚を out/photos に撮り、カバーと同じ体裁で英語の作品名・見出しを入れる（最高画質・雨の夜・車内から・PNG。lang はゲームの言語、開発サーバーが必要）
 make-photos lang="en" base="http://localhost:5173/tokyo-od-game/":

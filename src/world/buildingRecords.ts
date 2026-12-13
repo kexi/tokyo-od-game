@@ -1,6 +1,7 @@
 import type { Mesh, Object3D } from "../gpu";
 import { warn } from "../log";
 import { USAGES, usageCode, zoneCode } from "./districtRules";
+import { openFeatures } from "./openStructures";
 
 /**
  * What the district rules read of each building in a tile mesh, indexed by the mesh's feature id
@@ -19,6 +20,15 @@ export type BuildingRecords = {
   seed: Uint32Array;
 };
 export type RecordSource = "b3dm" | "glb" | "none";
+/**
+ * readBuildingRecords' answer. `open`: 1 for each feature id whose bldg:class is a 無壁舎
+ * (openStructures.ts), null or left out when the tile has none or no table.
+ */
+export type RecordsRead = {
+  records: BuildingRecords | null;
+  source: RecordSource;
+  open?: Uint8Array | null;
+};
 
 /** PLATEAU's property names, the same in the b3dm batch tables and the 3D Tiles 1.1 property tables. */
 export const RECORD_KEYS = {
@@ -26,6 +36,7 @@ export const RECORD_KEYS = {
   storeys: "bldg:storeysAboveGround",
   zone: "uro:BuildingDetailAttribute_uro:districtsAndZonesType",
   id: "gml_id",
+  class: "bldg:class",
 } as const;
 
 /** FNV-1a over the UTF-16 units: 0 is kept for "no id". */
@@ -87,17 +98,24 @@ function isBatchTable(value: unknown): value is BatchTableLike {
   return typeof table?.getPropertyArray === "function" && typeof table.count === "number";
 }
 
-function fromBatchTable(table: BatchTableLike): BuildingRecords {
+/** What readBuildingRecords hands back from a table: the records and the 無壁舎 (openStructures.ts). */
+type TableRead = { records: BuildingRecords; open: Uint8Array | null };
+
+function fromTable(count: number, column: Column): TableRead {
+  return { records: fromColumns(count, column), open: openFeatures(column(RECORD_KEYS.class)) };
+}
+
+function fromBatchTable(table: BatchTableLike): TableRead {
   const keys = new Set(table.getKeys());
-  return fromColumns(table.count, (key) => (keys.has(key) ? table.getPropertyArray(key) : null));
+  return fromTable(table.count, (key) => (keys.has(key) ? table.getPropertyArray(key) : null));
 }
 
 /**
  * One property at a time through getPropertyValue. Why not getPropertyTableData: it decodes every
  * column of a row, the long `attributes` JSON string and the flood columns among them.
  */
-function fromPropertyTable(table: PropertyTableLike): BuildingRecords {
-  return fromColumns(table.count, (key) => {
+function fromPropertyTable(table: PropertyTableLike): TableRead {
+  return fromTable(table.count, (key) => {
     const hasKey = key in table.properties;
     if (!hasKey) return null;
     return Array.from({ length: table.count }, (_, id) => table.getPropertyValue(key, id));
@@ -110,10 +128,7 @@ function fromPropertyTable(table: PropertyTableLike): BuildingRecords {
  * library cannot read (a column of a type it does not know) is none too, with a warning: the tile
  * must still load (load-model's handlers and the façade preparation run after this).
  */
-export function readBuildingRecords(
-  scene: Object3D,
-  mesh: Mesh,
-): { records: BuildingRecords | null; source: RecordSource } {
+export function readBuildingRecords(scene: Object3D, mesh: Mesh): RecordsRead {
   const batchTable = (scene as { batchTable?: unknown }).batchTable;
   if (isBatchTable(batchTable)) return guarded("b3dm", () => fromBatchTable(batchTable));
   const metadata = mesh.userData.structuralMetadata as StructuralMetadataLike | undefined;
@@ -135,12 +150,9 @@ function guardedTable(
   }
 }
 
-function guarded(
-  source: "b3dm" | "glb",
-  read: () => BuildingRecords,
-): { records: BuildingRecords | null; source: RecordSource } {
+function guarded(source: "b3dm" | "glb", read: () => TableRead): RecordsRead {
   try {
-    return { records: read(), source };
+    return { ...read(), source };
   } catch (error) {
     warn("building_records_failed", { source, error: String(error) });
     return { records: null, source: "none" };

@@ -101,7 +101,7 @@ export function sidewalkEdge(seg: Segment): number {
 }
 
 /** A junction's clearance at a street's end (junctionClearance), or 0 where it is no junction. */
-function endClearance(graph: RoadGraph, seg: Segment, node: number): number {
+export function endClearance(graph: RoadGraph, seg: Segment, node: number): number {
   const isJunction = new Set(graph.nodes.get(node) ?? []).size >= 3;
   return isJunction ? junctionClearance(graph, node, seg) : 0;
 }

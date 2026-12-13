@@ -1360,6 +1360,8 @@ export const ja = {
   "guide.operator": "都市高速",
   "credits.expressway.extract":
     "Geofabrik の関東抽出（{geofabrik}）から自動車専用道路の中心線・車線数・路線記号・出入口名を取り出し、道路構造令の範囲で平面・縦断線形を設計し直して（data/expressway）描いています。線形・高さ・橋脚の位置はゲームの推定で、実際の構造とは異なります。",
+  "credits.expressway.tollBooths":
+    "入口の ETC ゲートは、同じ時点の OpenStreetMap の料金所の位置（data/tollbooths）に立てています。ETC 専用かどうかはデータに無いことが多く、どこも ETC 専用として描いています。",
   "credits.h.landuse": "道路以外の地面（公園・芝生・校庭・駐車場など）",
   "credits.landuse.extract":
     "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",
