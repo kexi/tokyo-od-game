@@ -463,6 +463,7 @@ describe("カーブミラー", () => {
   it("stands across the crossed street from a narrow street's mouth, a mirror to each arm, turned to the driver", () => {
     // Whether one stands is drawn: over many places on the earth, most T's with a 一時停止 have one.
     let seen = 0;
+    const faceCounts = new Set<number>();
     for (let k = 0; k < 40; k++) {
       const f = new LocalFrame(LAT0 + k * 0.01, LON0, 40);
       const lines = tee().map((l) => ({ ...l, coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.01 : c)) }));
@@ -476,13 +477,16 @@ describe("カーブミラー", () => {
       const node = stem.from === nodeOf(graph) ? stem.pts[0] : stem.pts[stem.pts.length - 1];
       // North of the crossed street (the stem comes from the south, z > 0), beyond its edge.
       expect(m.z - node.z).toBeCloseTo(-(4.3 / 2 + 0.35), 1);
-      expect(m.faces).toHaveLength(2);
-      // Each mirror faces back south, one turned east and one west.
+      // One mirror or two. Each faces back south; one alone is turned east, to the arm on the right of a
+      // driver coming north out of the stem; two are turned one east and one west.
+      faceCounts.add(m.faces.length);
       for (const yaw of m.faces) expect(Math.cos(yaw)).toBeGreaterThan(0.3);
-      expect(Math.sign(Math.sin(m.faces[0]))).toBe(-Math.sign(Math.sin(m.faces[1])));
+      if (m.faces.length === 1) expect(Math.sin(m.faces[0])).toBeGreaterThan(0);
+      else expect(Math.sign(Math.sin(m.faces[0]))).toBe(-Math.sign(Math.sin(m.faces[1])));
     }
     expect(seen).toBeGreaterThan(40 * MIRROR_RULE.value.stop - 12);
     expect(seen).toBeLessThan(40);
+    expect([...faceCounts].toSorted()).toEqual([1, 2]);
   });
 
   it("leans each mirror down so the driver in the mouth sees the cars coming along its arm, not the sky", () => {
@@ -1228,7 +1232,9 @@ describe("in the world (Kerbside)", () => {
         const faces = things.filter((t) => t.kind === "mirrorFace");
         found = poles.length;
         if (poles.length === 0) continue;
-        expect(faces.length).toBe(2 * poles.length);
+        // One or two mirrors to a pole.
+        expect(faces.length).toBeGreaterThanOrEqual(poles.length);
+        expect(faces.length).toBeLessThanOrEqual(2 * poles.length);
         let solid = 0;
         world.forEachCollider(() => solid++);
         expect(solid).toBe(things.filter((t) => SOLID.has(t.kind)).length);

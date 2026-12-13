@@ -19,6 +19,7 @@ import {
   KERB_STRAIGHT,
   LANE_CLEAR,
   MIRROR_AIM,
+  MIRROR_FACES,
   MIRROR_RULE,
   MIRROR_SITE,
   NOBORI_ROW,
@@ -679,9 +680,15 @@ export function* planMirrors(
         p.z += az * aside;
       }
       const driver = at.clone().addScaledVector(leg.out, crossWidth / 2 + DRIVER_BACK);
+      // One mirror or two (MIRROR_FACES): one alone shows the arm on the driver's right, whose cars come
+      // in the near lane (左側通行).
+      const ahead = back;
+      const right = new Vector3(-ahead.z, 0, ahead.x);
+      const byRight = cross.toSorted((a, b) => b.out.dot(right) - a.out.dot(right));
+      const shown = draw(seed, 4) < MIRROR_FACES.value.two ? byRight : byRight.slice(0, 1);
       const faces: number[] = [];
       const tilts: number[] = [];
-      for (const arm of cross) {
+      for (const arm of shown) {
         const { yaw, tilt } = mirrorAim(p, driver, at.clone().addScaledVector(arm.out, ARM_LOOK));
         const isApart = faces.every(
           (f) => Math.abs(Math.atan2(Math.sin(f - yaw), Math.cos(f - yaw))) > FACES_APART,
