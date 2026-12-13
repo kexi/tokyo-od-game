@@ -653,6 +653,9 @@ export class TrafficAI {
   private readonly branches = { merged: 0, diverged: 0 };
   /** The player's car as last given to update (for the lane changes' look). */
   private lastPlayer: Vector3 | null = null;
+  /** Its forward and speed (m/s) as last given, for the look at crossing traffic after a stop. */
+  private lastPlayerForward: Vector3 | null = null;
+  private lastPlayerSpeed = 0;
   private serial = 1;
   /** The next car's id, the seconds the traffic has run, and when the graph was last swapped. */
   private nextId = 1;
@@ -957,6 +960,8 @@ export class TrafficAI {
     const graph = this.graph;
     if (!graph || graph.segments.length === 0) return;
     this.lastPlayer = player;
+    this.lastPlayerForward = playerForward;
+    this.lastPlayerSpeed = playerSpeed;
     for (const p of this.parked) this.slideParked(p, dt);
     this.followClock();
     this.spawn(graph, focus);
@@ -1970,9 +1975,11 @@ export class TrafficAI {
     c.waited = isStanding ? c.waited + dt : 0;
     // After the stop, on only when no crossing traffic is coming into the junction — at 赤の点滅 the
     // crossing road usually flashes 黄 (it goes on with care and does not stop), as the autopilot's
-    // mustYield waits for it. A stop sign keeps its old rule (the stop, then on).
-    const isYielding =
-      approach.kind === "signal" && this.isCrossingTrafficComing(graph, c, approach.node, approach.travel);
+    // mustYield waits for it; at a 一時停止 sign the same (第43条「交差道路を通行する車両等の進行妨害を
+    // してはならない」). Why the sign too: at 三原橋 (2026-12) a car came out of a 4.3 m street's 一時停止
+    // across 晴海通り at 15 km/h in front of the autopilot, which it never looked at (the sign's rule
+    // was the stop, then on).
+    const isYielding = this.isCrossingTrafficComing(graph, c, approach.node, approach.travel);
     if (c.waited > 1.2 && !isYielding) {
       c.served = approach.id;
       c.waited = 0;
@@ -1982,21 +1989,29 @@ export class TrafficAI {
   }
 
   /**
-   * Whether another car is driving into the junction at `node` across `travel` (within 35 m of it,
-   * moving, heading toward it, more than 45° off this car's way): the traffic a car at 赤の点滅 lets by.
+   * Whether another car, or the player's car, is driving into the junction at `node` across `travel`
+   * (within 35 m of it, moving, heading toward it, more than 45° off this car's way): the traffic a
+   * car lets by after its stop at 赤の点滅 or a 一時停止 sign. Why the player's car too: the autopilot
+   * (and the player) drive it on the priority road like any car, and the traffic list leaves it out.
    */
   private isCrossingTrafficComing(graph: RoadGraph, c: AiCar, node: Vector3, travel: Vector3): boolean {
-    return this.cars.some((o) => {
-      if (o === c || o.speed < 1.5) return false;
-      const pos = o.object.position;
+    const isComingAcross = (pos: Vector3, dir: Vector3) => {
       const dx = node.x - pos.x;
       const dz = node.z - pos.z;
       const d = Math.hypot(dx, dz);
       if (d > 35 || d < 1) return false;
-      const dir = this.lanePoint(graph, o.seg, o.dir, o.s).dir;
       const isComing = (dx * dir.x + dz * dir.z) / d > 0.5;
       const isAcross = Math.abs(dir.x * travel.x + dir.z * travel.z) < Math.SQRT1_2;
       return isComing && isAcross;
+    };
+    const player = this.lastPlayer;
+    const forward = this.lastPlayerForward;
+    const isPlayerComing =
+      player !== null && forward !== null && this.lastPlayerSpeed >= 1.5 && isComingAcross(player, forward);
+    if (isPlayerComing) return true;
+    return this.cars.some((o) => {
+      if (o === c || o.speed < 1.5) return false;
+      return isComingAcross(o.object.position, this.lanePoint(graph, o.seg, o.dir, o.s).dir);
     });
   }
 
