@@ -404,6 +404,12 @@ export type PostPlan = {
 const POST_FOOT_M = 0.35;
 
 /**
+ * The nearest a sign post stands to the kerb drawn on a narrow 歩道 (m): the 60 cm plate's half
+ * width plus the 25 cm its face keeps from the carriageway's edge (SIGN_KERB's reason).
+ */
+const POST_KERB_LEAST = 0.55;
+
+/**
  * Gathers the plates of the placed signs into posts: 一時停止 first (the top plate where it shares
  * a post), then the regulation signs, then 横断歩道 at both kerb ends of crossings without signals.
  * Plates for the same traffic within 2 m share a post, three at most. One step per sign, so the
@@ -416,10 +422,13 @@ export function* gatherPostSteps(
   posts: PostPlan[],
   kerb: KerbLine = KerbLine.none,
 ): Generator<void> {
-  const mouths = crosswalkMouthsOf(graph, regs.crossings);
-  /** `at` placed SIGN_KERB behind the 幅員's edge of `seg` at `s`: SIGN_KERB behind the kerb drawn. */
+  const mouths = crosswalkMouthsOf(graph, regs.crossings, kerb);
+  /**
+   * `at` placed SIGN_KERB behind the 幅員's edge of `seg` at `s`: SIGN_KERB behind the kerb drawn, on
+   * a narrow 歩道 down to POST_KERB_LEAST.
+   */
   const atKerb = (at: Vector3, seg: Segment, s: number) => {
-    const moved = kerb.moveFoot(graph, seg, s, at, SIGN_KERB.value);
+    const moved = kerb.moveFoot(graph, seg, s, at, SIGN_KERB.value, POST_KERB_LEAST);
     return moved !== at && kerb.inRoad(graph, moved, 0.3) ? at : moved;
   };
   const add = (at: Vector3, travel: Vector3, d: Design | null, aux: AuxPlate[] = []) => {

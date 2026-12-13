@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Vector3 } from "../src/gpu";
 import { LocalFrame } from "../src/geo/frame";
 import { SIGN_KERB } from "../src/signs/mountAssumptions";
-import { CrosswalkMouths, mouthOf } from "../src/world/crosswalkMouths";
+import { CrosswalkMouths, crosswalkMouthsOf, mouthOf } from "../src/world/crosswalkMouths";
 import { KerbLine } from "../src/world/kerbLine";
 import { carriagewayWidth } from "../src/world/laneChange";
 import { SIGN, type AppliedRegulations } from "../src/world/regulations";
@@ -53,6 +53,28 @@ describe("the kerb drawn (KerbLine, W7)", () => {
     expect(far.across(seg, pos, dir, 1, 8.7, 0.7)).toBe(8.7);
     const narrow = setUp((h) => h + 0.1, 0.4);
     expect(narrow.kerb.across(narrow.seg, pos, dir, 1, 8.7, 0.7)).toBe(8.7);
+  });
+
+  it("stands a thing nearer the kerb, down to `least`, on a 歩道 too narrow to leave 1.5 m behind it", () => {
+    const { graph, seg, kerbAt, kerb } = setUp((h) => h + 0.1, 2);
+    const { pos, dir } = graph.sample(seg, 200);
+    const at = kerb.across(seg, pos, dir, 1, 8.6, 0.6, 0.25);
+    expect(at - kerbAt).toBeLessThan(0.6);
+    expect(at - kerbAt).toBeGreaterThanOrEqual(0.25 - 1e-9);
+    // Wide enough: kerbM as asked.
+    const wide = setUp((h) => h + 0.1, 3);
+    expect(wide.kerb.across(seg, pos, dir, 1, 8.6, 0.6, 0.25) - wide.kerbAt).toBeCloseTo(0.6, 1);
+  });
+
+  it("reaches a 横断歩道's mouth past the kerb drawn where it lies past the 幅員's edge", () => {
+    const { graph, seg, kerbAt } = setUp(() => 9.5, 4);
+    const far = new KerbLine((_x, z) => Math.abs(z) >= 10.5 && Math.abs(z) <= 14);
+    const crossing = { seg, s: 200, pos: graph.sample(seg, 200).pos.clone() };
+    const plain = crosswalkMouthsOf(graph, [crossing]);
+    const drawn = crosswalkMouthsOf(graph, [crossing], far);
+    expect(kerbAt).toBe(9.5);
+    expect(plain.list[0].halfAcross).toBeCloseTo(8 + 3, 6);
+    expect(drawn.list[0].halfAcross).toBeCloseTo(10.5 + 3, 1);
   });
 
   it("moves a thing standing on the asphalt drawn before a 歩道 out onto it", () => {
