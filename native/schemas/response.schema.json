@@ -1,0 +1,551 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Tokyo Open Drive / response v1",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean"
+    },
+    "op": {
+      "type": "string",
+      "maxLength": 100
+    },
+    "traceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f-]{36}$"
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+    },
+    "spanId": {
+      "type": "string"
+    },
+    "build": {
+      "type": "string"
+    },
+    "log": {
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/definitions/state"
+    },
+    "result": {
+      "type": "object"
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
+  "additionalProperties": false,
+  "definitions": {
+    "state": {
+      "type": "object",
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "screen": {
+          "enum": [
+            "title",
+            "road",
+            "paused",
+            "settings",
+            "map",
+            "locations",
+            "phone",
+            "help",
+            "credits",
+            "parking",
+            "report",
+            "record",
+            "replay"
+          ]
+        },
+        "speedKmh": {
+          "type": "number"
+        },
+        "distanceM": {
+          "type": "number"
+        },
+        "position": {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number"
+            },
+            "lon": {
+              "type": "number"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            },
+            "bearing": {
+              "type": "number"
+            },
+            "town": {
+              "type": "string"
+            }
+          },
+          "required": ["lat", "lon", "x", "y", "z", "bearing", "town"],
+          "additionalProperties": false
+        },
+        "road": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "limitKmh": {
+              "type": "integer"
+            },
+            "posted": {
+              "type": "boolean"
+            },
+            "deck": {
+              "type": "boolean"
+            }
+          },
+          "required": ["name", "limitKmh", "posted", "deck"],
+          "additionalProperties": false
+        },
+        "driver": {
+          "type": "object",
+          "properties": {
+            "engine": {
+              "type": "boolean"
+            },
+            "belt": {
+              "type": "boolean"
+            },
+            "walking": {
+              "type": "boolean"
+            },
+            "taxi": {
+              "type": "boolean"
+            },
+            "autopilot": {
+              "type": "boolean"
+            },
+            "camera": {
+              "type": "string"
+            },
+            "steer": {
+              "type": "number"
+            },
+            "lights": {
+              "type": "integer"
+            },
+            "highBeam": {
+              "type": "boolean"
+            },
+            "indicator": {
+              "type": "integer"
+            },
+            "hazards": {
+              "type": "boolean"
+            },
+            "wipers": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "engine",
+            "belt",
+            "walking",
+            "taxi",
+            "autopilot",
+            "camera",
+            "steer",
+            "lights",
+            "highBeam",
+            "indicator",
+            "hazards",
+            "wipers"
+          ],
+          "additionalProperties": false
+        },
+        "navigation": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "turn": {
+              "type": "string"
+            },
+            "turnM": {
+              "type": "number"
+            },
+            "remainingM": {
+              "type": "number"
+            },
+            "leftSeconds": {
+              "type": "number"
+            }
+          },
+          "required": ["target", "turn", "turnM", "remainingM", "leftSeconds"],
+          "additionalProperties": false
+        },
+        "signal": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "distanceM": {
+                  "type": "number"
+                },
+                "light": {
+                  "enum": ["red", "yellow", "green", "stop"]
+                }
+              },
+              "required": ["id", "distanceM", "light"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "traffic": {
+          "type": "object",
+          "properties": {
+            "cars": {
+              "type": "integer"
+            },
+            "pedestrians": {
+              "type": "integer"
+            }
+          },
+          "required": ["cars", "pedestrians"],
+          "additionalProperties": false
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "weather": {
+          "type": "string"
+        },
+        "hour": {
+          "type": "number"
+        },
+        "score": {
+          "type": "integer"
+        },
+        "points": {
+          "type": "integer"
+        },
+        "fines": {
+          "type": "integer"
+        },
+        "violations": {
+          "type": "integer"
+        },
+        "lastViolation": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "menu": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer"
+            },
+            "count": {
+              "type": "integer"
+            },
+            "query": {
+              "type": "string"
+            },
+            "selection": {
+              "type": "string"
+            }
+          },
+          "required": ["index", "count", "query", "selection"],
+          "additionalProperties": false
+        },
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "throttle": {
+              "type": "number"
+            },
+            "brake": {
+              "type": "number"
+            },
+            "steer": {
+              "type": "number"
+            },
+            "handbrake": {
+              "type": "boolean"
+            },
+            "rear": {
+              "type": "boolean"
+            },
+            "horn": {
+              "type": "boolean"
+            },
+            "run": {
+              "type": "boolean"
+            }
+          },
+          "required": ["throttle", "brake", "steer", "handbrake", "rear", "horn", "run"],
+          "additionalProperties": false
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "rules": {
+              "type": "boolean"
+            },
+            "traffic": {
+              "type": "boolean"
+            },
+            "hud": {
+              "type": "boolean"
+            },
+            "paint": {
+              "type": "integer"
+            }
+          },
+          "required": ["rules", "traffic", "hud", "paint"],
+          "additionalProperties": false
+        },
+        "accident": {
+          "type": "boolean"
+        },
+        "tripCount": {
+          "type": "integer"
+        },
+        "weekday": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6,
+          "description": "0 Sunday ... 6 Saturday, default Monday"
+        }
+      },
+      "required": [
+        "tick",
+        "seconds",
+        "screen",
+        "speedKmh",
+        "distanceM",
+        "position",
+        "road",
+        "driver",
+        "navigation",
+        "signal",
+        "traffic",
+        "online",
+        "weather",
+        "hour",
+        "score",
+        "points",
+        "fines",
+        "violations",
+        "lastViolation",
+        "notice",
+        "menu",
+        "inputs",
+        "options",
+        "accident",
+        "tripCount",
+        "weekday"
+      ],
+      "additionalProperties": false
+    },
+    "render": {
+      "type": "object",
+      "properties": {
+        "serial": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "backend": {
+          "enum": ["metal4", "direct"]
+        },
+        "msaa": {
+          "enum": [1, 4]
+        },
+        "unifiedMemory": {
+          "type": "boolean"
+        },
+        "cpuMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "gpuMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "waitMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "directIndexedDraws": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "icbExecutions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copiedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visible": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "triangles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "encoderThreads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexedDraws": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tableWrites": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instanceBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "serial",
+        "backend",
+        "msaa",
+        "unifiedMemory",
+        "cpuMs",
+        "gpuMs",
+        "waitMs",
+        "directIndexedDraws",
+        "icbExecutions",
+        "bindings",
+        "copiedBytes",
+        "candidates",
+        "visible",
+        "triangles",
+        "encoderThreads",
+        "indexedDraws",
+        "tableWrites",
+        "instanceBytes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      },
+      "required": ["result"],
+      "not": {
+        "required": ["error"]
+      }
+    },
+    {
+      "properties": {
+        "ok": {
+          "const": false
+        }
+      },
+      "required": ["error"],
+      "not": {
+        "required": ["result"]
+      }
+    }
+  ],
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "op": {
+        "const": "capture"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "metadata": {
+            "type": "string",
+            "minLength": 1
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gpu": {
+            "type": "string",
+            "minLength": 1
+          },
+          "captureSpanId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "render": {
+            "$ref": "#/definitions/render"
+          }
+        },
+        "required": ["path", "metadata", "width", "height", "gpu", "captureSpanId", "render"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

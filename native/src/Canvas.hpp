@@ -1,0 +1,192 @@
+#pragma once
+#include "Overlay.hpp"
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+
+namespace tokyo {
+constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x5bffe1, yellow = 0xffd051,
+                   red = 0xff6858;
+enum class Font { Normal, Strong, Number, Display, Mono };
+enum Align { Start, Middle, End };
+class Canvas {
+    CGContextRef ctx = nullptr;
+    CTFontRef face(Font style, float size) {
+        struct Fonts {
+            std::map<std::pair<Font, float>, CTFontRef> cache;
+            ~Fonts() {
+                for (const auto& pair : cache)
+                    CFRelease(pair.second);
+            }
+        };
+        static thread_local Fonts fonts;
+        const auto key = std::make_pair(style, size);
+        if (auto it = fonts.cache.find(key); it != fonts.cache.end())
+            return it->second;
+        CFStringRef family = CFSTR("HiraginoSans-W4");
+        switch (style) {
+        case Font::Strong:
+            family = CFSTR("HiraginoSans-W6");
+            break;
+        case Font::Number:
+            family = CFSTR("DINAlternate-Bold");
+            break;
+        case Font::Display:
+            family = CFSTR("AvenirNext-HeavyItalic");
+            break;
+        case Font::Mono:
+            family = CFSTR("Menlo-Bold");
+            break;
+        default:
+            break;
+        }
+        auto font = CTFontCreateWithName(family, size, nullptr);
+        fonts.cache.emplace(key, font);
+        return font;
+    }
+    static CGRect bounds(Rect r) { return CGRectMake(r.x, r.y, r.w, r.h); }
+    static CGPathRef path(Rect r, float radius) {
+        const float round = clamp(radius, 0.f, std::min(r.w, r.h) * .5f);
+        return CGPathCreateWithRoundedRect(bounds(r), round, round, nullptr);
+    }
+    void fill(unsigned c, float a) {
+        CGContextSetRGBFillColor(ctx, ((c >> 16) & 255) / 255., ((c >> 8) & 255) / 255., (c & 255) / 255., a);
+    }
+    void stroke(unsigned c, float a, float width) {
+        CGContextSetRGBStrokeColor(ctx, ((c >> 16) & 255) / 255., ((c >> 8) & 255) / 255., (c & 255) / 255.,
+                                   a);
+        CGContextSetLineWidth(ctx, width);
+    }
+
+  public:
+    Canvas(int width, int height, float factor, uint8_t* pixels, size_t pitch) {
+        auto rgb = CGColorSpaceCreateDeviceRGB();
+        constexpr auto info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+                              static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+        ctx = CGBitmapContextCreate(pixels, width, height, 8, pitch, rgb, info);
+        CGColorSpaceRelease(rgb);
+        if (!ctx)
+            throw std::runtime_error("HUD bitmap");
+        CGContextClearRect(ctx, CGRectMake(0, 0, width, height));
+        CGContextTranslateCTM(ctx, 0, height);
+        CGContextScaleCTM(ctx, factor, -factor);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    }
+    Canvas(const Canvas&) = delete;
+    Canvas& operator=(const Canvas&) = delete;
+    ~Canvas() {
+        if (ctx)
+            CGContextRelease(ctx);
+    }
+    void save() { CGContextSaveGState(ctx); }
+    void restore() { CGContextRestoreGState(ctx); }
+    void clip(Rect r, float radius = 0) {
+        auto shape = path(r, radius);
+        CGContextAddPath(ctx, shape);
+        CGContextClip(ctx);
+        CGPathRelease(shape);
+    }
+    void rect(Rect r, unsigned c, float opacity = 1, float radius = 0) {
+        if (r.w <= 0 || r.h <= 0)
+            return;
+        fill(c, opacity);
+        if (!radius) {
+            CGContextFillRect(ctx, bounds(r));
+            return;
+        }
+        auto shape = path(r, radius);
+        CGContextAddPath(ctx, shape);
+        CGContextFillPath(ctx);
+        CGPathRelease(shape);
+    }
+    void border(Rect r, unsigned c, float opacity = 1, float width = 1, float radius = 0) {
+        auto shape = path(r, radius);
+        CGContextAddPath(ctx, shape);
+        stroke(c, opacity, width);
+        CGContextStrokePath(ctx);
+        CGPathRelease(shape);
+    }
+    void circle(float x, float y, float r, unsigned c, float opacity = 1) {
+        fill(c, opacity);
+        CGContextFillEllipseInRect(ctx, CGRectMake(x - r, y - r, r * 2, r * 2));
+    }
+    void arc(float x, float y, float r, float start, float end, unsigned c, float width, float opacity = 1) {
+        if (end <= start)
+            return;
+        stroke(c, opacity, width);
+        CGContextBeginPath(ctx);
+        CGContextAddArc(ctx, x, y, r, start, end, false);
+        CGContextStrokePath(ctx);
+    }
+    void polygon(std::span<const Point> points, unsigned c, float opacity = 1) {
+        if (points.empty())
+            return;
+        fill(c, opacity);
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, points[0].x, points[0].z);
+        for (size_t i = 1; i < points.size(); i++)
+            CGContextAddLineToPoint(ctx, points[i].x, points[i].z);
+        CGContextClosePath(ctx);
+        CGContextFillPath(ctx);
+    }
+    void line(Point a, Point b, unsigned c, float width = 1, float opacity = 1) {
+        stroke(c, opacity, width);
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, a.x, a.z);
+        CGContextAddLineToPoint(ctx, b.x, b.z);
+        CGContextStrokePath(ctx);
+    }
+    void lines(const vector<std::pair<Point, Point>>& segments, unsigned c, float width, float opacity = 1) {
+        if (segments.empty())
+            return;
+        stroke(c, opacity, width);
+        CGContextBeginPath(ctx);
+        for (auto [a, b] : segments) {
+            CGContextMoveToPoint(ctx, a.x, a.z);
+            CGContextAddLineToPoint(ctx, b.x, b.z);
+        }
+        CGContextStrokePath(ctx);
+    }
+    void shade(Point from, Point to, unsigned c, float alpha, float end = 0) {
+        const CGFloat r = ((c >> 16) & 255) / 255., g = ((c >> 8) & 255) / 255., b = (c & 255) / 255.;
+        const CGFloat values[] = {r, g, b, alpha, r, g, b, end};
+        const CGFloat positions[] = {0, 1};
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient = CGGradientCreateWithColorComponents(space, values, positions, 2);
+        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(from.x, from.z), CGPointMake(to.x, to.z),
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
+    void text(const string& value, float x, float y, float size, unsigned c = white, Font font = Font::Normal,
+              Align align = Start, float maxWidth = 0, float opacity = 1) {
+        if (value.empty())
+            return;
+        const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
+                                                    value.size(), kCFStringEncodingUTF8, false);
+        if (!string)
+            return;
+        const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
+        const void* values[] = {face(font, size), kCFBooleanTrue};
+        auto style = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
+                                        &kCFTypeDictionaryValueCallBacks);
+        auto content = CFAttributedStringCreate(nullptr, string, style);
+        auto line = CTLineCreateWithAttributedString(content);
+        const auto width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
+        const float scale = (maxWidth > 0 && width > maxWidth) ? float(maxWidth / width) : 1.f;
+        const float dx = float(width * scale) * (align == Middle ? .5f : align == End ? 1.f : 0.f);
+        save();
+        fill(c, opacity);
+        CGContextTranslateCTM(ctx, x - dx, y);
+        CGContextScaleCTM(ctx, scale, -1);
+        CGContextSetTextPosition(ctx, 0, 0);
+        CTLineDraw(line, ctx);
+        restore();
+        CFRelease(line);
+        CFRelease(content);
+        CFRelease(style);
+        CFRelease(string);
+    }
+};
+} // namespace tokyo

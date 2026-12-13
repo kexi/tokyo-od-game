@@ -1,0 +1,246 @@
+#include "City.hpp"
+#include "Game.hpp"
+#include "Models.hpp"
+#include "Tiles.hpp"
+
+using namespace tokyo;
+namespace {
+void require(bool condition, const char* what) {
+    if (!condition)
+        throw std::runtime_error(what);
+}
+void checkModels(const fs::path& root) {
+    size_t total = 0;
+    for (const auto& entry : fs::directory_iterator(root / "models")) {
+        if (entry.path().extension() != ".glb")
+            continue;
+        const auto data = readBytes(entry.path());
+        Glb model(data);
+        for (const auto& mesh : model.doc.at("meshes"))
+            for (const auto& part : mesh.at("primitives")) {
+                const auto decoded = model.decode(part);
+                require(!decoded.vertices.empty() && !decoded.indices.empty(), "model geometry");
+                total += decoded.indices.size() / 3;
+            }
+    }
+    log("models_tested", {{"triangles", total}});
+}
+void checkControls() {
+    Driver driver;
+    for (int i = 0; i < 1200; ++i)
+        driver.advance({1}, 1.f / 120, 0);
+    require(driver.speed > 21 && driver.speed <= 110.f / 3.6f, "power-limited acceleration");
+    require(driver.car.p.z > 115 && driver.car.p.x == 0, "forward axis and acceleration");
+    for (int i = 0; i < 600; ++i)
+        driver.advance({0, 0, 0, true}, 1.f / 120, 0);
+    require(driver.speed == 0, "parking brake never reverses");
+    for (int i = 0; i < 120; ++i)
+        driver.advance({0, 1}, 1.f / 120, 0);
+    require(driver.speed < -1, "holding S engages reverse at rest");
+    require(speedTicket(0, false).points == 0 && speedTicket(29, false).points == 3 &&
+                speedTicket(30, false).points == 6 && speedTicket(30, true).points == 3,
+            "in-game speed bands");
+    const Stop approach{{0, 0}, {0, 1}, 7, 0, false};
+    require(approach.covers({1.75f, 0}) && approach.covers({-1.75f, 0}),
+            "both approach lanes obey one light");
+    require(!approach.covers({3.48f, 0}) && !approach.covers({-4, 0}),
+            "an adjacent road does not pick up the stop line");
+    Signal signal{{}, {0, 1}, 0};
+    require(signal.lamp({0, 1}, 15) == Lamp::Green && signal.lamp({1, 0}, 15) == Lamp::Red &&
+                signal.lamp({0, 1}, 21) == Lamp::Yellow && signal.lamp({0, 1}, 24) == Lamp::Red,
+            "crossing lights");
+    require(signal.walk({0, 1}, 10) == WalkLight::Go && signal.walk({0, 1}, 16) == WalkLight::Flash &&
+                signal.walkLeft({0, 1}, 16) == 0 && signal.walk({0, 1}, 21) == WalkLight::Stop,
+            "pedestrian clearance");
+    signal.scramble = true;
+    for (int i = 0; i < signal.cycle(); i++) {
+        const bool cross = signal.walk({1, 1}, i) != WalkLight::Stop;
+        if (cross)
+            require(signal.lamp({1, 0}, i) == Lamp::Red && signal.lamp({0, 1}, i) == Lamp::Red,
+                    "scramble keeps vehicle traffic at red through the entire walk");
+    }
+}
+void checkJunctions() {
+    auto avenue = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 8;
+        r.limit = 40;
+        return r;
+    };
+    Graph graph;
+    const vector<SignalSite> sites = {{{0, 0}, 0}, {{15, 0}, 0}};
+    vector<Crossing> walks = {{{-9, -4}, {-9, 4}}};
+    const Ring lines = {{-14, 1.75f}};
+    graph.build({avenue({-70, 0}, {-4, 0}), avenue({-4, 0}, {0, 0}), avenue({0, 0}, {15, 0}),
+                 avenue({15, 0}, {70, 0}), avenue({0, 0}, {0, -60}), avenue({15, 0}, {15, 60})},
+                sites, {}, walks, lines);
+    require(graph.signals.size() == 1 && walks[0].signal == 0,
+            "two junctions and a crossing share a controller");
+    require(graph.stops.size() == 4, "only the four external entries have lights");
+    for (const auto& stop : graph.stops) {
+        require(stop.signal == 0 && stop.width == 3.5f, "the line covers just the approaching lane");
+        if (stop.dir.x > .95f)
+            require(stop.line.x <= -13, "stop line is upstream of the crosswalk across fragments");
+    }
+    for (int i = 0; i < 90; i++) {
+        const auto& light = graph.signals.front();
+        require(light.lamp({0, 1}, i) != Lamp::Green || light.lamp({1, 0}, i) == Lamp::Red,
+                "crossing vehicles cannot have green together");
+    }
+}
+void checkThroughRoads() {
+    auto oneWay = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 4;
+        r.backward = 0;
+        r.limit = 30;
+        return r;
+    };
+    Graph g;
+    g.build({oneWay({-40, 0}, {0, 0}), oneWay({0, 0}, {20, 0}), oneWay({20, 0}, {50, 0}),
+             oneWay({0, 0}, {0, 40}), oneWay({0, 40}, {-40, 40}), oneWay({-40, 40}, {-40, 0})},
+            {}, {});
+    const auto ambient = g.follow({-30, 0}, {1, 0}, 350, 0, true);
+    require(ambient.length() > 275, "ambient traffic keeps circulating past a multi-edge cul-de-sac");
+    for (const auto& p : ambient.path)
+        require(p.x < 1, "through traffic turns before entering a dead end");
+    require(g.follow({10, 0}, {1, 0}, 50, 0, true).empty(), "no ambient spawn in a dead end");
+    require(g.follow({10, 0}, {1, 0}, 50).length() > 35, "a destination may still be on a dead end");
+}
+void checkPlay(const Catalog& catalog, City& city) {
+    Game game(catalog, city);
+    require(game.screen == Screen::Title, "title on launch");
+    require(!game.traffic.cars.empty() && !game.traffic.people.empty(), "populated city");
+    game.action(Action::Start);
+    game.action(Action::Nav);
+    game.setQuery("Tokyo");
+    require(game.rows() > 0, "destination search");
+    game.action(Action::Accept);
+    require(game.mission.has_value() && game.playing(), "destination selection");
+    game.action(Action::CancelRoute);
+    game.action(Action::Mission);
+    require(game.mission && game.leftTime() >= 90 && game.leftTime() <= 240, "timed local mission");
+    game.action(Action::CancelRoute);
+    game.action(Action::Door);
+    require(game.walking && !game.driver.engine, "leave car");
+    game.action(Action::Door);
+    require(!game.walking, "return to car");
+    game.action(Action::Engine);
+    game.action(Action::Traffic);
+    const Point start = game.position();
+    game.keys.throttle = 1;
+    for (int i = 0; i < 120; ++i)
+        game.update(1.f / 60);
+    require(game.driver.speed > 6 && distance(start, game.position()) > 5, "key-down moves the car");
+    game.action(Action::Pause);
+    const auto p = game.position();
+    game.update(.1f);
+    require(p == game.position() && !game.keys.manual(), "pause freezes and releases input");
+    game.action(Action::Resume);
+    game.action(Action::Replay);
+    require(game.screen == Screen::Replay && game.frame().clock < game.seconds,
+            "replay starts from earlier state");
+    game.action(Action::Back);
+    game.action(Action::Reset);
+    game.action(Action::Pilot);
+    require(game.automatic && !game.guide.route.empty(), "road-following mode");
+    for (int i = 0; i < 600; ++i)
+        game.update(1.f / 60);
+    log("pilot_tested", {{"at", game.seconds},
+                         {"travel", distance(p, game.position())},
+                         {"speed", game.driver.speed},
+                         {"pilot", game.automatic},
+                         {"tickets", game.tickets.size()}});
+    require(game.tickets.empty(), "no traffic violations on test drive");
+    game.keys.brake = 1;
+    game.update(.034f);
+    require(!game.automatic, "driver overrides automatic mode");
+}
+void checkCity(const Catalog& catalog, Survey survey) {
+    City city(catalog, {}, std::move(survey));
+    const auto match = city.spawn({});
+    require(bool(match), "car starts on a road");
+    const auto& road = city.graph.roads[match.step.edge];
+    const Point dir = road.direction(match.step.sign);
+    const auto route = city.graph.follow(match.p, dir, 455, road.height(match.p));
+    log("spawn_tested", {{"x", match.p.x},
+                         {"z", match.p.z},
+                         {"road", road.name},
+                         {"yaw", yawOf(dir)},
+                         {"width", road.width},
+                         {"distance", route.length()},
+                         {"y", road.height(match.p)},
+                         {"town", city.district}});
+    require(!city.collision(match.p, dir, road.height(match.p)), "spawn avoids walls");
+    require(match.gap < 65, "spawn near Tokyo Station");
+    require(!route.empty(), "connected lane at spawn");
+    checkPlay(catalog, city);
+    for (const auto& step : route.steps)
+        require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
+    for (int i = 1; i < 5; ++i) {
+        const auto route = city.graph.plan(match.p, dir, catalog.starts[i].p, road.height(match.p));
+        if (route.empty())
+            continue;
+        log("route_tested", {{"name", catalog.starts[i].name},
+                             {"length", route.length()},
+                             {"remaining", distance(route.path.back(), catalog.starts[i].p)}});
+    }
+}
+} // namespace
+int main(int argc, char** argv) try {
+    if (argc < 2)
+        return 1;
+    const fs::path root = argv[1];
+    const Catalog catalog(root);
+    require(catalog.town({}) != nullptr, "Tokyo Station has an address");
+    require(catalog.places.size() > 6000, "open data and destinations");
+    require(!catalog.search({}, "Tokyo", true).empty(), "search by English station name");
+    require(catalog.landmarks.size() >= 13, "all landmarks");
+    require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
+    checkModels(root);
+    checkControls();
+    checkThroughRoads();
+    checkJunctions();
+    checkCity(catalog, {});
+    if (argc >= 3) {
+        const fs::path path = argv[2];
+        auto block = decodeVectorTile(Tile::at({}), readBytes(path / "station.pbf"));
+        auto buildings = decodePlateau(readBytes(path / "station.b3dm"));
+        float lowest = 999, highest = -999;
+        Point nearest{90000, 90000};
+        for (const auto& b : buildings) {
+            lowest = std::min(lowest, b.bottom);
+            highest = std::max(highest, b.top);
+            if (length(b.box.center()) < length(nearest))
+                nearest = b.box.center();
+        }
+        log("decoded_station", {{"features", block.features.size()},
+                                {"buildings", buildings.size()},
+                                {"min", lowest},
+                                {"max", highest},
+                                {"nearest", length(nearest)}});
+        require(block.features.size() > 20 && buildings.size() > 150, "real GSI and PLATEAU content");
+        require(lowest > -20 && lowest < 15 && highest > 90 && length(nearest) < 150, "ECEF and geoid");
+        if (argc >= 4) {
+            Stream stream(catalog, path / "tiles");
+            auto world = stream.load({}, true);
+            require(world.buildingCount() > 100 && world.online() && !world.terrain.empty(), "live 3D data");
+            checkCity(catalog, std::move(world));
+            if (argc >= 5) {
+                Stream feeds(catalog);
+                const auto data = feeds.live();
+                require(data.weather.valid, "Tokyo AMeDAS observations");
+                log("live_update", {{"weather", data.weather.valid}, {"buses", data.buses.size()}});
+            }
+        }
+    }
+    log("native_tests_passed");
+    return 0;
+} catch (const std::exception& e) {
+    log("native_test_failed", {{"message", e.what()}});
+    return 1;
+}

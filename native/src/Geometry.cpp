@@ -1,0 +1,633 @@
+#include "Geometry.hpp"
+#include "Sky.hpp"
+#include <earcut.hpp>
+#include <unordered_set>
+
+namespace tokyo {
+namespace {
+constexpr F3 up{0, 1, 0};
+F3 normalOf(F3 a, F3 b, F3 c, F3 n) {
+    if (simd_length_squared(n) > 0)
+        return n;
+    const F3 cross = simd_cross(b - a, c - a);
+    return simd_length_squared(cross) < 1e-12f ? up : simd_normalize(cross);
+}
+F2 coords(F3 p, uint32_t kind, F3 n) {
+    if (kind == Wall) {
+        const Point u = unit({n.z, -n.x});
+        return {(p.x * u.x + p.z * u.z) / 12.8f, -p.y / 14.f};
+    }
+    const float spacing = kind == Asphalt ? 5.6f : (kind == Pavement ? 3.8f : 8.f);
+    return {p.x / spacing, p.z / spacing};
+}
+bool planar(uint32_t kind) {
+    return kind == Asphalt || kind == Pavement || kind == Grass || kind == Roof || kind == Water ||
+           kind == Wall;
+}
+auto flattened(const vector<Ring>& rings) {
+    vector<vector<std::array<float, 2>>> data;
+    for (const auto& ring : rings) {
+        auto& contour = data.emplace_back();
+        for (auto p : ring)
+            contour.push_back({p.x, p.z});
+    }
+    return mapbox::earcut<uint32_t>(data);
+}
+void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Point)>& y, F4 tint,
+             uint32_t kind, int texture = 0) {
+    if (rings.empty() || rings.front().size() < 3)
+        return;
+    const auto triangles = flattened(rings);
+    vector<F3> v;
+    for (const auto& ring : rings)
+        for (auto p : ring)
+            v.push_back(xyz(p, y(p)));
+    for (size_t k = 0; k < triangles.size(); k += 3)
+        mesh.tri(v[triangles[k]], v[triangles[k + 1]], v[triangles[k + 2]], tint, kind, up, texture);
+}
+void disc(Mesh& mesh, Point center, float y, float radius, int sides, F4 tint, uint32_t kind,
+          int texture = 0) {
+    const auto p = xyz(center, y);
+    for (int i = 0; i < sides; i++) {
+        const auto a = center + heading(2 * pi * i / sides) * radius;
+        const auto b = center + heading(2 * pi * (i + 1) / sides) * radius;
+        mesh.tri(p, xyz(a, y), xyz(b, y), tint, kind, up, texture);
+    }
+}
+} // namespace
+
+void Mesh::tri(F3 a, F3 b, F3 c, F4 tint, uint32_t kind, F3 normal, uint32_t texture) {
+    const uint32_t i = uint32_t(vertices.size());
+    normal = normalOf(a, b, c, normal);
+    for (auto p : {a, b, c})
+        vertices.push_back({p, normal, tint, coords(p, kind, normal), kind, texture});
+    indices.insert(indices.end(), {i, i + 1, i + 2});
+}
+void Mesh::quad(F3 a, F3 b, F3 c, F3 d, F4 tint, uint32_t kind, F3 normal, uint32_t texture, F2 uvScale) {
+    const uint32_t i = uint32_t(vertices.size());
+    normal = normalOf(a, b, c, normal);
+    const F2 coord[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    int j = 0;
+    for (auto p : {a, b, c, d}) {
+        const F2 uv = planar(kind) ? coords(p, kind, normal) : (coord[j] * uvScale);
+        vertices.push_back({p, normal, tint, uv, kind, texture});
+        ++j;
+    }
+    indices.insert(indices.end(), {i, i + 1, i + 2, i + 2, i + 3, i});
+}
+void Mesh::box(F3 base, Point forward, float w, float h, float len, F4 tint, uint32_t kind) {
+    const auto f = xyz(forward), l = xyz(left(forward)), dy = up * h;
+    const F3 a = base + f * (len * .5f) + l * (w * .5f), b = a - l * w, c = b - f * len, d = c + l * w;
+    quad(a, b, b + dy, a + dy, tint, kind, f);
+    quad(b, c, c + dy, b + dy, tint, kind, -l);
+    quad(c, d, d + dy, c + dy, tint, kind, -f);
+    quad(d, a, a + dy, d + dy, tint, kind, l);
+    quad(a + dy, b + dy, c + dy, d + dy, tint, kind, up);
+    quad(d, c, b, a, tint, kind, -up);
+}
+void Mesh::pole(F3 a, F3 b, float radius, F4 tint, uint32_t kind, int sides) {
+    const auto axis = simd_normalize(b - a);
+    const auto u = simd_normalize(simd_cross(axis, std::abs(axis.y) < .9f ? up : F3{1, 0, 0}));
+    const auto v = simd_cross(axis, u);
+    auto radial = [&](float n) {
+        return (u * std::cos(n * 2 * pi / sides) + v * std::sin(n * 2 * pi / sides)) * radius;
+    };
+    for (int i = 0; i < sides; ++i) {
+        auto x = radial(i), y = radial(i + 1);
+        quad(a + x, a + y, b + y, b + x, tint, kind, simd_normalize(x + y));
+    }
+}
+void Mesh::strip(Point a, Point b, float ya, float yb, float w, F4 tint, uint32_t type, uint32_t texture) {
+    const auto l = left(unit(b - a)) * (w * .5f);
+    quad(xyz(a + l, ya), xyz(a - l, ya), xyz(b - l, yb), xyz(b + l, yb), tint, type, up, texture);
+}
+
+namespace {
+class Builder {
+    Scene& scene;
+    const City& city;
+    const Catalog& catalog;
+    const Materials& tex;
+    std::map<std::tuple<int, int, int>, int> cells;
+    int asphalt, paving;
+    Grid crossingGrid{36};
+    std::set<uint64_t> signs;
+    Mesh& cell(Point p, int range = 800) {
+        const int x = int(std::floor(p.x / 144)), z = int(std::floor(p.z / 144));
+        auto [it, added] = cells.try_emplace({x, z, range}, int(scene.chunks.size()));
+        if (added)
+            scene.chunks.push_back({{}, Point{x * 144.f + 72, z * 144.f + 72}, 170.f, float(range)});
+        return scene.chunks[it->second].mesh;
+    }
+    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff)) {
+        scene.props.push_back({name, {m, tint}, p, radius, range});
+    }
+    void terrain() {
+        const Point center = city.center;
+        for (int z = -10; z <= 10; z++)
+            for (int x = -10; x <= 10; x++) {
+                const auto origin = center + Point{x * 144.f, z * 144.f};
+                const float gap = distance(origin, center);
+                if (gap > 1540)
+                    continue;
+                auto& mesh = cell(origin, 1700);
+                const int cuts = gap < 700 ? 24 : 8;
+                const float step = 144.f / cuts;
+                const auto base = uint32_t(mesh.vertices.size());
+                for (int j = 0; j <= cuts; j++)
+                    for (int i = 0; i <= cuts; i++) {
+                        const auto p = origin + Point{step * i, step * j};
+                        const auto v = xyz(p, city.ground(p) - (city.survey.terrain.empty() ? .036f : .27f));
+                        mesh.vertices.push_back(
+                            {v, up, rgb(0xb6b2a7), coords(v, Pavement, up), Pavement, uint32_t(paving)});
+                        if (i == 0 || j == 0)
+                            continue;
+                        const uint32_t c = base + j * (cuts + 1) + i;
+                        const uint32_t a = c - cuts - 2;
+                        mesh.indices.insert(mesh.indices.end(), {a, a + 1, c, c, c - 1, a});
+                    }
+            }
+        for (const auto& poly : city.polygons) {
+            if (poly.rings.empty() || poly.rings[0].size() < 2)
+                continue;
+            const auto p = bounds(poly.rings[0]).center();
+            auto& mesh = cell(p, 1350);
+            if (poly.kind == Feature::Water) {
+                auto sea = [&](Point a) { return std::min(1.f, city.ground(a)) - .045f; };
+                polygon(mesh, poly.rings, sea, rgb(0x487479), Water);
+            } else if (poly.kind == Feature::Walk || poly.kind == Feature::Island) {
+                auto elevation = [&](Point a) { return city.ground(a) + .115f; };
+                polygon(mesh, poly.rings, elevation, rgb(0xd2cdc4), Pavement, paving);
+                for (const auto& ring : poly.rings)
+                    for (size_t i = 0; i < ring.size(); i++) {
+                        auto a = ring[i], b = ring[(i + 1) % ring.size()];
+                        auto v = xyz(a, elevation(a)), w = xyz(b, elevation(b));
+                        mesh.quad(v, w, w - up * .38f, v - up * .38f, rgb(0xb5b2ac), Concrete);
+                        mesh.strip(a, b, v.y + .006f, w.y + .006f, .14f, rgb(0xdfdcd2), Concrete);
+                    }
+            } else if (poly.kind == Feature::Park) {
+                polygon(
+                    mesh, poly.rings, [&](Point a) { return city.ground(a) - .12f; }, rgb(0xb2cc88), Grass,
+                    tex.find("grass"));
+            }
+        }
+    }
+
+    void building(const Building& b) {
+        const Point p = b.box.center();
+        const float height = b.top - b.bottom;
+        const uint32_t seed = seedAt(p);
+        const int range = height > 48 ? 2250 : (height > 22 ? 1200 : 700);
+        if (distance(p, city.center) > range + 440)
+            return;
+        auto& mesh = cell(p, range);
+        constexpr const char* names[] = {
+            "office_glass",    "office_tile", "office_concrete", "apartment_balcony",
+            "apartment_small", "mixed_use",   "brick",           "metal_panel"};
+        const int style = height > 51   ? (seed % 4 == 0 ? 2 : 0)
+                          : height > 29 ? (seed % 3 == 0 ? 1 : (seed % 3 == 1 ? 0 : 3))
+                                        : (height < 10 ? int(4 + seed % 4) : int(1 + seed % 6));
+        const auto texture = tex.find(names[style]);
+        const float k = .80f + random01(seed) * .27f;
+        F4 tone = {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f),
+                   b.bottom};
+        const auto roofColor = rgb(0x969690);
+        if (!b.faces.empty()) {
+            for (const auto& tri : b.faces) {
+                const auto a = xyz(tri.p[0], tri.y[0]), c = xyz(tri.p[2], tri.y[2]),
+                           v = xyz(tri.p[1], tri.y[1]);
+                auto normal = normalOf(a, v, c, {});
+                const bool roof = std::abs(normal.y) > .55f;
+                if (!roof && simd_dot(normal, a - xyz(p, a.y)) < 0)
+                    normal = -normal;
+                if (roof && normal.y < 0)
+                    normal = -normal;
+                mesh.tri(a, v, c, roof ? roofColor : tone, roof ? Roof : Wall, normal, roof ? 0 : texture);
+            }
+        } else {
+            Ring ring;
+            for (const auto& [a, c] : b.walls) {
+                const Point n = left(unit(c - a));
+                const F3 normal = xyz(dot(a - p, n) > 0 ? n : -n);
+                mesh.quad(xyz(a, b.bottom), xyz(c, b.bottom), xyz(c, b.top), xyz(a, b.top), tone, Wall,
+                          normal, texture);
+                ring.push_back(a);
+            }
+            polygon(mesh, {ring}, [&](Point) { return b.top; }, roofColor, Roof);
+        }
+        if (distance(p, city.center) > 590 || height < 14 || b.canopy)
+            return;
+        const auto size = b.box.hi - b.box.lo;
+        if (size.x > 14 && size.z > 14 && size.x < 80 && size.z < 80) {
+            const Point d = {0, 1};
+            mesh.box(xyz(p, b.top - .08f), d, 4.6f, 1.85f, 3.2f, rgb(0x979fa1), Concrete);
+            mesh.box(xyz(p, b.top + 1.78f), d, 4.8f, .15f, 3.4f, rgb(0xc7c4bc), Roof);
+            if (height > 38)
+                mesh.pole(xyz(p, b.top + 1.9f), xyz(p, b.top + 5.5f), .08f, rgb(0xb8bdba));
+        }
+    }
+
+    Grid furnitureGrid{8};
+    Ring posts;
+    void reservePost(Point p) {
+        furnitureGrid.add(int(posts.size()), p, p);
+        posts.push_back(p);
+    }
+    bool freePost(Point p, float radius = .92f) const {
+        bool clear = true;
+        furnitureGrid.visit(p, radius, [&](int i) {
+            if (squared(p - posts[i]) < radius * radius)
+                clear = false;
+        });
+        return clear;
+    }
+    bool clearCurb(Point p) const {
+        if (!freePost(p))
+            return false;
+        bool onCrossing = false;
+        crossingGrid.visit(p, 2.15f, [&](int i) {
+            const auto& c = city.crossings[i];
+            if (distance(p, nearest(p, c.a, c.b)) < 2.15f)
+                onCrossing = true;
+        });
+        if (onCrossing || city.roadGap(p) < .32f)
+            return false;
+        if (!city.onSidewalk(p) && city.junctionGap(p) < .24f)
+            return false;
+        return !city.blocked(p, city.ground(p), .32f);
+    }
+    void column(Point p, float top, float range) {
+        const auto ground = city.ground(p);
+        prop("pole", resize(pose(p, ground - .25f, 0), 1, top - ground + .25f, 1), p, top - ground, range);
+        reservePost(p);
+    }
+    void head(Point base, Point center, Point d, float y, int controller, int source, bool ped) {
+        const auto& mount = ped ? tex.walking : tex.vehicle;
+        const auto scale = mount.scale;
+        const auto transform = resize(pose(center, y, yawOf(-d)), scale, scale, scale);
+        prop(ped ? "pedSignal" : "signal", transform, center, 1.5f, 420);
+        scene.signals.push_back({transform, base, d, controller, source, ped});
+    }
+    void vehicleHead(const Stop& stop, int index) {
+        const auto d = stop.dir, l = left(d);
+        const float laneEdge = stop.width * .5f;
+        const auto start = stop.line + d * (dot(stop.junction - stop.line, d) + stop.beyond);
+        const float distanceToLine = dot(start - stop.line, d);
+        float best = 1e5f;
+        Point base{};
+        float arm = 0;
+        // Start on the far side of the junction. A right-turn pocket or an angled street can
+        // occupy that kerb, in which case the near-side foot is a better support.
+        for (float along : {0.f, 1.5f, 3.f, -1.5f, 4.5f, 6.f, -3.f, 8.f, 10.f, 13.f, -distanceToLine + 2,
+                            -distanceToLine - 1}) {
+            for (float lateral : {.72f, 1.45f, 2.2f, 3.1f, 4.1f, 5.4f}) {
+                const float cost = std::abs(along) * .55f + std::abs(lateral - 1.4f);
+                if (cost >= best)
+                    continue;
+                const Point candidate = start + d * along + l * (laneEdge + lateral);
+                if (!clearCurb(candidate))
+                    continue;
+                const float rank = cost + (city.onSidewalk(candidate) ? 0.f : 1.7f);
+                if (rank >= best)
+                    continue;
+                best = rank;
+                base = candidate;
+                arm = clamp(lateral + std::min(1.75f, laneEdge), 2.4f, 6.4f);
+            }
+        }
+        if (arm <= 0)
+            return;
+        const Point center = base - l * arm - d * .07f;
+        const auto y = city.ground(center) + tex.vehicle.height;
+        const auto top = y + tex.vehicle.hang;
+        column(base, top + .25f, 420);
+        auto& mesh = cell(base, 420);
+        mesh.pole(xyz(base, top), xyz(base - l * arm, top), .068f, rgb(0x787f80));
+        mesh.pole(xyz(base, top - .64f), xyz(base - l * (arm * .65f), top - .08f), .036f, rgb(0x7c8385));
+        head(base, center, d, y, stop.signal, index, false);
+    }
+    void walkingHeads(const Crossing& c, int index) {
+        if (c.signal < 0)
+            return;
+        for (int side : {1, -1}) {
+            const auto d = c.direction() * side;
+            const Point end = side == 1 ? c.b : c.a;
+            Point base{};
+            float best = 1e5f;
+            for (float advance : {.55f, 1.2f, 2.25f, 3.25f, 4.5f}) {
+                for (float shift : {2.28f, -2.28f, 3.2f, -3.2f, 0.f}) {
+                    const Point candidate = end + d * advance + left(d) * shift;
+                    const float cost = advance + std::abs(shift) * .37f;
+                    if (cost >= best || !clearCurb(candidate))
+                        continue;
+                    const float rank = cost + (city.onSidewalk(candidate) ? 0.f : 1.25f);
+                    if (rank >= best)
+                        continue;
+                    base = candidate;
+                    best = rank;
+                }
+            }
+            if (best > 1e4f)
+                continue;
+            const float y = city.ground(base) + tex.walking.height;
+            const Point center = base - d * tex.walking.offset;
+            column(base, y + .55f, 420);
+            head(base, center, d, y, c.signal, index, true);
+        }
+    }
+
+    void sign(Point p, Point dir, float y, const string& face, float size = .68f) {
+        const int texture = tex.find(face);
+        if (!texture)
+            return;
+        Point foot = p;
+        bool found = false;
+        for (float move : {0.f, .8f, 1.7f, 2.8f, 4.f}) {
+            foot = p + left(dir) * move;
+            if (clearCurb(foot)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return;
+        p = foot;
+        y = city.ground(p);
+        const auto key = packedKey(int(std::round(p.x / 5)), int(std::round(p.z / 5)));
+        if (!signs.insert(key).second)
+            return;
+        reservePost(p);
+        auto& mesh = cell(p, 250);
+        const auto top = xyz(p, y + 2.72f);
+        mesh.pole(xyz(p, y - .2f), top, .041f, rgb(0xaeb5bb), Matte, 7);
+        const auto half = xyz(left(dir)) * (size * .5f);
+        const F3 vertical = up * (size * .5f);
+        const auto origin = top - xyz(dir) * .075f;
+        mesh.quad(origin + half + vertical, origin - half + vertical, origin - half - vertical,
+                  origin + half - vertical, rgb(0xffffff), Sign, -xyz(dir), texture);
+    }
+    void roadway(const Road& r) {
+        const Point p = (r.a + r.b) * .5f;
+        const float dist = distance(city.center, p);
+        if (dist > 1320)
+            return;
+        auto& mesh = cell(p, r.deck ? 1500 : 930);
+        const auto d = r.direction(), l = left(d);
+        const auto& graph = city.graph;
+        const auto& from = graph.nodes[r.from];
+        const auto& to = graph.nodes[r.to];
+        const float len = r.length(), half = r.width * .5f;
+        const auto base = rgb(0x838688);
+        const auto white = rgb(0xe7e5da), yellow = rgb(0xf6a01c);
+        const float lift = r.deck ? .055f : .025f;
+        const auto normal = simd_normalize(up - xyz(d) * ((r.y1 - r.y0) / len));
+        auto miter = [&](const Node& n, Point forward) {
+            if (n.out.size() != 2)
+                return l;
+            const auto& a = graph.roads[n.out[0].edge];
+            const auto& b = graph.roads[n.out[1].edge];
+            const auto u = a.direction(n.out[0].sign), v = b.direction(n.out[1].sign);
+            const auto other = dot(u, forward) > .99f ? v : u;
+            const auto bisector = unit(left(forward - other));
+            const auto cos = dot(bisector, l);
+            return std::abs(cos) < .72f ? l : bisector / cos;
+        };
+        const Point l0 = miter(from, d), l1 = miter(to, -d);
+        const float ya = r.y0 + lift, yb = r.y1 + lift;
+        auto strip = [&](float center, float w, float h, F4 tint, uint32_t kind, int texture = 0) {
+            mesh.quad(xyz(r.a + l0 * (center + w * .5f), ya + h), xyz(r.a + l0 * (center - w * .5f), ya + h),
+                      xyz(r.b + l1 * (center - w * .5f), yb + h), xyz(r.b + l1 * (center + w * .5f), yb + h),
+                      tint, kind, normal, texture);
+        };
+        strip(0, r.width, 0, base, Asphalt, asphalt);
+        if (r.deck || r.bridge) {
+            const float girder = r.deck ? 1.7f : .5f;
+            for (int side : {-1, 1}) {
+                auto a = xyz(r.a + l0 * (side * half), ya), b = xyz(r.b + l1 * (side * half), yb);
+                mesh.quad(a, b, b - up * girder, a - up * girder, rgb(0x969b9e), Concrete, xyz(l * side));
+                mesh.box(xyz(p + l * (side * (half - .15f)), (ya + yb) * .5f - .25f), d, .31f, 1.27f,
+                         len + .16f, rgb(0xb5b6af), Concrete);
+                if (r.underground) {
+                    const auto roof = up * 6.2f;
+                    mesh.quad(a, b, b + roof, a + roof, rgb(0x9d9283), Concrete, xyz(-l * side));
+                }
+            }
+            strip(0, r.width, -girder, rgb(0x686c70), Concrete);
+            if (r.underground)
+                strip(0, r.width, 6.2f, rgb(0x716859), Concrete);
+            const auto ground = city.ground(r.a);
+            if (ya - ground > 5 && seedAt(r.a) % 6 == 0) {
+                auto street = graph.locate(r.a, 22);
+                const bool clear = !street || street.gap > graph.roads[street.step.edge].width / 2 + 1.3f;
+                if (clear)
+                    mesh.pole(xyz(r.a, ground - .7f), xyz(r.a, ya - 1), 1.05f, rgb(0xb1ada5), Concrete, 12);
+            }
+        }
+        if (dist > 740)
+            return;
+        const float gapA = std::max(r.trimStart, from.junction() ? from.radius + .18f : 0.f);
+        const float gapB = std::max(r.trimEnd, to.junction() ? to.radius + .18f : 0.f);
+        auto line = [&](float x, float begin, float end, float w, F4 tint) {
+            if (!r.deck) {
+                while (end > begin && city.junctionGap(r.a + d * begin) < .12f)
+                    begin += .25f;
+                while (end > begin && city.junctionGap(r.a + d * end) < .12f)
+                    end -= .25f;
+            }
+            if (end <= begin + .05f)
+                return;
+            const auto a = mix(r.a + l0 * x, r.b + l1 * x, begin / len),
+                       b = mix(r.a + l0 * x, r.b + l1 * x, end / len);
+            mesh.strip(a, b, mix(ya, yb, begin / len) + .021f, mix(ya, yb, end / len) + .021f, w, tint,
+                       PaintLine);
+        };
+        if (r.width >= 4.6f)
+            for (int side : {-1, 1}) {
+                const float offset = side * (r.deck ? half - .62f : r.laneSpan() * .5f);
+                line(offset, gapA, len - gapB, .14f, white);
+                if (!r.deck && !from.junction() && !to.junction() && city.junctionGap(p) > 1)
+                    strip((half - .115f) * side, .22f, .004f, rgb(0x949692), Concrete);
+            }
+        const int lanes = r.forward + r.backward;
+        if (r.width >= 5.9f && lanes >= 2)
+            for (int i = 1; i < lanes; ++i) {
+                const float offset = (.5f - float(i) / lanes) * r.laneSpan();
+                const bool center = r.forward == i;
+                if (center || r.noChange)
+                    line(offset, gapA, len - gapB, .16f,
+                         (center ? r.noOvertake : r.noChange) ? yellow : white);
+                else {
+                    const float phase = std::fmod(dot(r.a, d), 10.f);
+                    for (int dash = -1; dash * 10.f - phase < len; ++dash) {
+                        const float s = dash * 10.f - phase;
+                        line(offset, std::max(gapA, s), std::min(len - gapB, s + 5), .14f, white);
+                    }
+                }
+            }
+        if (dist > 510 || r.deck || len < 6)
+            return;
+        for (int side : {-1, 1}) {
+            if (!r.lanes(side))
+                continue;
+            const Point dir = d * side, n = l * side;
+            const float h = (ya + yb) * .5f;
+            const uint32_t seed = seedAt(p + dir);
+            if (r.posted && seed % 12 == 0)
+                sign(p + n * (half + .5f), dir, h, "speed" + std::to_string(r.limit));
+            else if (r.parking && seed % 14 == 1)
+                sign(p + n * (half + .5f), dir, h, r.stopping ? "noStopping" : "noParking");
+            if (!r.lanes(-side) && graph.nodes[r.endNode(side)].junction())
+                sign(r.end(side) - dir * (half + .5f) - n * (half + .5f), -dir, h, "noEntry");
+            if (r.width < 7 || seed % 5 != 0 || gapA + gapB > len)
+                continue;
+            const auto foot = p + n * (half + .66f);
+            const auto top = xyz(foot, h + 8.3f);
+            const auto arm = top - xyz(n) * 2.15f + up * .58f;
+            if (!clearCurb(foot))
+                continue;
+            reservePost(foot);
+            mesh.pole(xyz(foot, h - .28f), top, .077f, rgb(0x747d83));
+            mesh.pole(top, arm, .055f, rgb(0x70787c));
+            mesh.box(arm - up * .14f, n, .42f, .14f, 1.05f, rgb(0x65696d), Matte);
+            mesh.box(arm - up * .17f, n, .34f, .037f, .85f, rgb(0xffefcd), RoadLight);
+            scene.lamps.push_back(extend(arm, 1));
+        }
+    }
+    void junctions() {
+        for (const auto& n : city.graph.nodes) {
+            if (n.out.empty() || distance(n.p, city.center) > 900)
+                continue;
+            const auto& r = city.graph.roads[n.out[0].edge];
+            if (r.deck)
+                continue;
+            if (n.junction() || n.out.size() == 1)
+                disc(cell(n.p, 930), n.p, r.height(n.p) + .035f, n.radius, 18, rgb(0x838688), Asphalt,
+                     asphalt);
+        }
+        for (const auto& crossing : city.crossings) {
+            const auto a = crossing.a, b = crossing.b;
+            const Point p = (a + b) * .5f;
+            if (distance(p, city.center) > 640)
+                continue;
+            auto& mesh = cell(p, 630);
+            const float len = distance(a, b);
+            const auto across = unit(b - a), dir = left(across);
+            const auto m = city.graph.locate(p, 14);
+            if (!m)
+                continue;
+            const auto& r = city.graph.roads[m.step.edge];
+            const float h = r.height(p) + .076f;
+            const int count = std::max(1, int(len / .9f));
+            for (int i = 0; i < count; i++) {
+                const auto mid = p + across * ((i - (count - 1) * .5f) * .9f);
+                mesh.strip(mid - dir * 1.85f, mid + dir * 1.85f, h, h, .45f, rgb(0xe8e6de), PaintLine);
+            }
+        }
+        for (size_t id = 0; id < city.graph.stops.size(); ++id) {
+            const auto& stop = city.graph.stops[id];
+            if (distance(stop.line, city.center) > 490)
+                continue;
+            const auto p = stop.line, d = stop.dir, l = left(d);
+            const auto m = city.graph.locate(p, 18, d);
+            if (!m)
+                continue;
+            auto& mesh = cell(p, 470);
+            const float h = city.graph.roads[m.step.edge].height(p) + .086f;
+            const auto extent = l * std::max(.75f, stop.width * .5f - .32f);
+            mesh.strip(p - extent, p + extent, h, h, .38f, rgb(0xe9e5dc), PaintLine);
+            if (stop.mandatory)
+                sign(p + l * (stop.width * .5f + .46f), d, h, "stop", .86f);
+            if (stop.signal >= 0)
+                vehicleHead(stop, int(id));
+        }
+        for (size_t i = 0; i < city.crossings.size(); ++i) {
+            const auto& crossing = city.crossings[i];
+            if (squared(crossing.center() - city.center) < 440 * 440)
+                walkingHeads(crossing, int(i));
+        }
+    }
+    void trees() {
+        Grid seen(10);
+        Ring planted;
+        auto place = [&](Point p, float height, float crown) {
+            const auto key = seedAt(p);
+            if (distance(p, city.center) > 710)
+                return;
+            auto match = city.graph.locate(p, 22);
+            if (!match)
+                return;
+            const auto& road = city.graph.roads[match.step.edge];
+            if (road.deck || match.gap < road.width * .5f + .13f || city.blocked(p, city.ground(p), .25f) ||
+                !freePost(p, 1.85f))
+                return;
+            bool busy = false;
+            seen.visit(p, 3, [&](int i) { busy |= distance(planted[i], p) < 3; });
+            if (busy)
+                return;
+            seen.add(int(planted.size()), p, p);
+            planted.push_back(p);
+            const bool small = height < 5;
+            const bool vase = height >= 9;
+            const string kind = small ? "Small" : (vase ? "Vase" : "Round");
+            const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
+            const float s = clamp(crown / (small ? 2.6f : vase ? 7.f : 3.8f), .6f, 1.85f);
+            auto m = resize(pose(p, city.ground(p) + .03f, random01(key) * 6.28f), s, h, s);
+            prop(kind + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
+                 rgb(key % 2 ? 0x628938 : 0x869b40));
+        };
+        for (const auto& tree : city.trees)
+            place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4);
+        for (const auto& road : city.graph.roads) {
+            if (road.deck || road.width < 6.0f || distance(road.a, city.center) > 590 || road.length() < 8)
+                continue;
+            if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
+                continue;
+            for (int side : {-1, 1}) {
+                const auto p =
+                    (road.a + road.b) * .5f + left(road.direction()) * (side * (road.width * .5f + 1.38f));
+                if (seedAt(p) % 3 == 0)
+                    continue;
+                place(p, 6 + random01(seedAt(p)) * 4, 3.7f);
+            }
+        }
+    }
+
+  public:
+    Builder(Scene& output, const City& c, const Catalog& locations, const Materials& materials)
+        : scene(output), city(c), catalog(locations), tex(materials), asphalt(tex.find("asphalt")),
+          paving(tex.find("paving")) {}
+    void build() {
+        for (size_t i = 0; i < city.crossings.size(); ++i) {
+            const auto& c = city.crossings[i];
+            crossingGrid.add(int(i), c.a, c.b);
+        }
+        terrain();
+        for (const auto& b : city.buildings)
+            building(b);
+        for (const auto& r : city.graph.roads)
+            roadway(r);
+        junctions();
+        trees();
+        for (const auto& l : catalog.landmarks) {
+            const auto p = l.location.p;
+            if (distance(p, city.center) > std::max(2450.f, l.height * 55))
+                continue;
+            const auto h = city.survey.terrain.empty() ? 0.f : l.base;
+            prop(l.model, pose(p, h, l.yaw), p, l.height + 180, std::max(2450.f, l.height * 55));
+        }
+        std::erase_if(scene.chunks, [](const auto& chunk) { return chunk.mesh.empty(); });
+    }
+};
+} // namespace
+Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials) {
+    Builder(*this, city, catalog, materials).build();
+    // Align samples to the same world grid after every streamed region swap.
+    skyCenter =
+        Point{std::round(city.center.x / sky::cell), std::round(city.center.z / sky::cell)} * sky::cell;
+    coverage = sky::coverage(city, catalog, skyCenter);
+    size_t triangles = 0;
+    for (const auto& c : chunks)
+        triangles += c.mesh.indices.size() / 3;
+    log("scene_ready", {{"chunks", chunks.size()}, {"triangles", triangles}, {"props", props.size()}});
+}
+} // namespace tokyo

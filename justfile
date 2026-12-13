@@ -2,6 +2,80 @@
 default:
     @just --list
 
+# macOS 版を Apple の SDK と C++20 で構成する（初回だけ固定したソースを取得）
+configure-mac:
+    env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S native -B .cache/mac/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+
+# Metal 版を out/Tokyo Open Drive.app にまとめ、ローカル署名する
+build-mac:
+    test -f .cache/mac/build/build.ninja || just configure-mac
+    env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target package-mac
+
+# デスクトップ版を起動する
+run-mac: build-mac
+    open "out/Tokyo Open Drive.app"
+
+# macOS 版の道路・モデル・走行ロジックを GPU なしで検証する
+test-mac: build-mac
+    env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target drive-tests
+    ctest --test-dir .cache/mac/build --output-on-failure
+
+# JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
+lint-schema: build-mac
+    ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
+
+# JSON または JSON Lines を検査する（kind は request・response・log・benchmark）
+check-schema kind file:
+    @just build-mac >&2
+    out/drive --check-schema {{ quote(kind) }} {{ quote(file) }}
+
+# 1 行 1 命令の JSON を標準入力から受け取る（標準出力は応答のみ）
+run-mac-api:
+    @just build-mac >&2
+    @out/drive --api
+
+# 同じユーザーから CLI で操作できるテスト用の別ウインドウを開く
+start-mac-session name="demo": build-mac
+    out/drive --serve {{ quote(name) }} --window
+
+# シナリオの操作とアサーションを順に実行する
+run-mac-scenario path="native/tests/drive.jsonl":
+    @just build-mac >&2
+    @out/drive --script {{ quote(path) }}
+
+# スナップショットと同じ操作を構造化ログから再生する
+replay-mac-log path=".qa/logs/latest.jsonl":
+    @just build-mac >&2
+    @out/drive --replay {{ quote(path) }}
+
+# Apple Clang の PCH は LLVM と互換性が無いため、解析専用のコンパイルデータベースを作る
+lint-mac:
+    env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S native -B .cache/mac/tidy -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DCMAKE_OSX_SYSROOT="$(env -u SDKROOT -u DEVELOPER_DIR /usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    printf '%s\0' native/src/*.cpp native/tests/*.cpp native/tools/*.cpp | xargs -0 -n 1 -P 3 env -u SDKROOT -u DEVELOPER_DIR "$(command -v clang-tidy-unwrapped || command -v clang-tidy)" -p .cache/mac/tidy --warnings-as-errors='*'
+
+# C++ とテストを clang-format で整える
+format-mac:
+    clang-format -i native/src/*.cpp native/src/*.hpp native/tests/*.cpp native/tools/*.cpp
+
+# Core ML の演算割り当て、天空遮蔽の CPU 版との誤差と速度を調べる
+check-ane: build-mac
+    out/drive --check-ane
+
+# Metal 4 と直接描画を同じ視点・天候で比較し、画素差と描画命令を検査する
+check-renderers: build-mac
+    env MTL_DEBUG_LAYER=1 out/drive --compare-renderers --out .qa/mac/compare
+    out/drive --check-schema log .qa/logs/latest.jsonl
+
+# 描画を測定する（backend は auto・direct・metal4、mode は throughput・latency・stages）
+measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
+    @just build-mac >&2
+    @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
+
+# C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
+check-mac: test-mac lint-mac
+    out/drive --check
+    out/drive --check-schema log .qa/logs/latest.jsonl
+
 # 依存パッケージをインストールする（pnpm-workspace.yaml の minimumReleaseAge が効く）
 install-deps:
     pnpm install --frozen-lockfile

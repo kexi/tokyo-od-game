@@ -1,0 +1,8 @@
+{"op":"start","requestId":"drive"}
+{"op":"configure","time":"night","weather":"clear"}
+{"op":"step","seconds":4.5}
+{"op":"capture","name":"marunouchi-night","requestId":"night"}
+{"op":"configure","time":"dusk","weather":"rain","camera":"cockpit"}
+{"op":"step","ticks":60}
+{"op":"capture","name":"marunouchi-rain","requestId":"rain"}
+{"op":"shutdown"}

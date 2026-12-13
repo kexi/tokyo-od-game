@@ -1,0 +1,703 @@
+#include "Canvas.hpp"
+#include <unordered_set>
+
+namespace tokyo {
+namespace {
+constexpr unsigned muted = 0x112338, blue = 0x279ef6;
+constexpr const char* times[] = {"朝", "昼", "夕方", "夜", "東京時刻"};
+constexpr const char* weather[] = {"晴れ", "小雨", "雨", "実況"};
+constexpr const char* quality[] = {"省電力", "標準", "高精細"};
+string num(int n) {
+    return std::to_string(n);
+}
+string on(bool enabled) {
+    return enabled ? "ON" : "OFF";
+}
+} // namespace
+struct Overlay::Painter {
+    Overlay& ui;
+    const Game& game;
+    Canvas& paint;
+    float w, h;
+    bool editing;
+    bool region(Rect r, Action action, int parameter = 0) {
+        ui.buttons.push_back({r, action, parameter});
+        return r.contains(ui.mouse.x * w, ui.mouse.z * h);
+    }
+    void plate(Rect b, float radius = 15, float alpha = .87f) {
+        paint.rect({b.x, b.y + 4, b.w, b.h}, 0x000715, .19f, radius);
+        paint.rect(b, ink, alpha, radius);
+        paint.border(b, white, .18f, 1, radius);
+    }
+    void button(Rect b, const string& text, Action action, const string& shortKey = "", bool focus = false,
+                int parameter = 0) {
+        const bool hot = region(b, action, parameter);
+        const auto fg = focus ? ink : hot ? accent : white;
+        const auto bg = focus ? accent : hot ? 0x265260 : muted;
+        paint.rect(b, bg, focus ? 1 : .93f, 9);
+        if (hot || !focus)
+            paint.border(b, hot ? accent : white, hot ? .68f : .12f, 1, 9);
+        const float size = b.h > 50 ? 18 : b.h < 36 ? 13 : 15;
+        if (shortKey.empty())
+            paint.text(text, b.midX(), b.midY() + size * .35f, size, fg, Font::Strong, Middle, b.w - 18);
+        else {
+            const float pad = b.h > 50 ? 22 : 15;
+            const float span = std::max(24.f, shortKey.size() * 8.f + 12);
+            paint.text(text, b.x + pad, b.midY() + size * .35f, size, fg, Font::Strong, Start,
+                       b.w - span - pad * 2 - 6);
+            Rect key = {b.x + b.w - span - pad, b.midY() - 11, span, 22};
+            paint.rect(key, fg, .1f, 4);
+            paint.border(key, fg, .28f, .8f, 4);
+            paint.text(shortKey, key.midX(), b.midY() + 4.2f, 12, fg, Font::Mono, Middle);
+        }
+    }
+    void routeIcon(Point p, int turn, unsigned color, float s) {
+        const Point tip = p + Point{turn * .55f, -.66f} * s;
+        const Point end = p + Point{0, .74f} * s;
+        if (turn) {
+            const Point corner = {p.x, tip.z};
+            paint.line(end, corner, color, s * .18f);
+            paint.line(corner, tip, color, s * .18f);
+            paint.line(tip, tip + Point{-turn * .29f, .3f} * s, color, s * .18f);
+            paint.line(tip, tip + Point{-turn * .29f, -.3f} * s, color, s * .18f);
+        } else {
+            paint.line(end, tip, color, s * .18f);
+            for (int sign : {-1, 1})
+                paint.line(tip, tip + Point{sign * .38f, .4f} * s, color, s * .18f);
+        }
+    }
+    void weatherIcon(float x, float y) {
+        const bool rain = game.prefs.rain(game.environment.weather) > 0;
+        if (rain) {
+            for (int i = -1; i <= 1; ++i) {
+                paint.circle(x + i * 5, y - 2 + std::abs(i) * 2, 5, dim);
+                paint.line({x + i * 5, y + 7}, {x + i * 5 - 2, y + 11}, blue, 1.75f);
+            }
+        } else if (game.prefs.hour() > 18 || game.prefs.hour() < 6) {
+            paint.circle(x, y, 8, white);
+            paint.circle(x + 4, y - 3, 7, 0x102031);
+        } else {
+            paint.circle(x, y, 5, yellow);
+            for (int i = 0; i < 8; ++i) {
+                const auto d = heading(i * pi / 4);
+                paint.line(Point{x, y} + d * 8, Point{x, y} + d * 10, yellow, 1.6f);
+            }
+        }
+    }
+    void title() {
+        const float x = w * .07f;
+        paint.shade({0, 0}, {w * .69f, 0}, 0x031222, .96f, 0);
+        paint.shade({0, h}, {0, h - 185}, 0x03111f, .75f, 0);
+        const float size = std::min(78.f, w * .052f);
+        const float y = h * .21f;
+        paint.rect({x, y - 17, 28, 3}, accent);
+        paint.text("法 令 厳 守", x + 40, y - 9, 15, accent, Font::Strong);
+        paint.text("TOKYO", x - 3, y + size, 1.04f * size, white, Font::Display);
+        paint.text("OPEN DRIVE", x - 3, y + size * 1.9f, size, white, Font::Display);
+        const float by = y + size * 1.9f + 60;
+        paint.text("出発地", x, by, 14, dim, Font::Strong);
+        const float span = std::min(338.f, w * .31f);
+        paint.text(game.home.name, x, by + 38, 24, white, Font::Strong, Start, span - 65);
+        if (region({x, by + 4, span, 48}, Action::Warp))
+            paint.rect({x, by + 45, span, 1.5f}, accent);
+        paint.text("変更  ›", x + span, by + 37, 15, accent, Font::Strong, End);
+        button({x, by + 68, span, 60}, "ドライブを始める", Action::Start, "ENTER", true);
+        button({x, by + 141, span * .5f - 6, 43}, "操作方法", Action::Help, "1");
+        button({x + span * .5f + 6, by + 141, span * .5f - 6, 43}, "設定", Action::Settings);
+        const string status = game.environment.loading     ? "周辺データを読み込み中"
+                              : game.city->survey.online() ? "地理院タイル  /  PLATEAU"
+                                                           : "オフライン道路";
+        paint.circle(x + 4, h - 47, 4, game.environment.loading ? yellow : accent);
+        paint.text(status, x + 19, h - 42, 13, dim, Font::Normal);
+        paint.text("TOKYO  /  23 WARDS", w - 42, h - 42, 13, white, Font::Mono, End);
+        if (region({w - 153, 30, 115, 42}, Action::Credits))
+            paint.rect({w - 153, 30, 115, 42}, ink, .9f, 10);
+        else
+            paint.rect({w - 153, 30, 115, 42}, ink, .65f, 10);
+        paint.text("出典・権利", w - 95, 57, 14, white, Font::Strong, Middle);
+    }
+    void map(Rect r, bool large) {
+        paint.save();
+        paint.clip(r, large ? 13 : 18);
+        paint.rect(r, 0x0a192b, .96f);
+        const auto center = game.position();
+        const float s = large ? game.mapScale * std::min(r.w, r.h) / 1120 : .72f;
+        const Point pos = {r.midX(), r.y + r.h * (large ? .5f : .6f)};
+        const auto d = large ? Point{0, -1} : game.direction();
+        auto project = [&](Point p) {
+            const auto delta = p - center;
+            return pos - Point{dot(delta, left(d)), dot(delta, d)} * s;
+        };
+        const float reach = std::min(1600.f, std::hypot(r.w, r.h) * .68f / s);
+        if (large) {
+            ui.map = r;
+            ui.scale = s;
+            ui.center = center;
+            region(r, Action::MapPoint);
+        }
+        for (const auto& poly : game.city->polygons) {
+            if (poly.rings.empty() || (poly.kind != Feature::Park && poly.kind != Feature::Water))
+                continue;
+            if (bounds(poly.rings.front()).gap(center) > reach)
+                continue;
+            Ring ring;
+            ring.reserve(poly.rings.front().size());
+            for (auto p : poly.rings.front())
+                ring.push_back(project(p));
+            paint.polygon(ring, poly.kind == Feature::Park ? 0x16453d : 0x125579);
+        }
+        const auto& graph = game.city->graph;
+        std::array<vector<std::pair<Point, Point>>, 4> streets;
+        std::unordered_set<int> visited;
+        graph.edges.visit(center, reach, [&](int i) {
+            if (!visited.insert(i).second)
+                return;
+            const auto& road = graph.roads[i];
+            const int level = road.deck ? 3 : road.width > 10 ? 2 : road.width > 6 ? 1 : 0;
+            streets[level].emplace_back(project(road.a), project(road.b));
+        });
+        constexpr unsigned tones[] = {0x30435a, 0x40546b, 0x566b80, 0x927848};
+        for (size_t i = 0; i < streets.size(); ++i)
+            paint.lines(streets[i], tones[i], std::max(1.f, (i * 2.2f + 2.f) * s));
+        const Route& path = game.guide.route;
+        vector<std::pair<Point, Point>> route;
+        for (size_t i = 1; i < path.path.size(); i++)
+            if (path.at[i] >= game.guide.along)
+                route.emplace_back(project(path.sample(std::max(path.at[i - 1], game.guide.along))),
+                                   project(path.path[i]));
+        paint.lines(route, 0x01294b, 8);
+        paint.lines(route, 0x42c9ff, 4.7f);
+        for (size_t i = 0; i < game.catalog.places.size(); ++i) {
+            const auto& a = game.catalog.places[i];
+            if (!a.reward || squared(a.p - center) > reach * reach)
+                continue;
+            auto p = project(a.p);
+            paint.circle(p.x, p.z, large ? 2.35f : 2.5f, game.record.visited.contains(int(i)) ? dim : yellow,
+                         .82f);
+        }
+        if (game.walking) {
+            const auto car = project(game.driver.car.p);
+            paint.circle(car.x, car.z, 7, blue);
+            paint.text("P", car.x, car.z + 4, 12, white, Font::Number, Middle);
+        }
+        if (large || game.mission) {
+            std::optional<Place> goal;
+            if (large && game.rows())
+                goal = game.item(game.selected);
+            else if (game.mission)
+                goal = game.mission->destination;
+            if (goal) {
+                const auto raw = project(goal->p);
+                const auto off = raw - pos;
+                const float f = std::max({1.f, std::abs(off.x) / (r.w * .5f - 16),
+                                          std::abs(off.z) / (r.h * (off.z < 0 ? .5f : .35f) - 12)});
+                auto p = pos + off / f;
+                paint.circle(p.x, p.z, 9, yellow);
+                paint.circle(p.x, p.z, 4, ink);
+                if (large) {
+                    const float centerX = clamp(p.x, r.x + 108, r.x + r.w - 108);
+                    const float y = p.z < r.y + 55 ? p.z + 24 : p.z - 28;
+                    paint.rect({centerX - 102, y - 18, 204, 27}, ink, .93f, 7);
+                    paint.text(goal->name, centerX, y + 1, 14, yellow, Font::Strong, Middle, 188);
+                }
+            }
+        }
+        const auto front = unit(project(center + game.direction() * 15) - pos);
+        const auto l = left(front);
+        paint.circle(pos.x, pos.z, 15, 0x091d2d, .92f);
+        const std::array arrow = {pos + front * 11, pos - front * 9 + l * 8, pos - front * 5,
+                                  pos - front * 9 - l * 8};
+        paint.polygon(arrow, accent);
+        const Point north = unit(project(center + Point{0, -30}) - pos);
+        const Point rose = {r.x + r.w - 23, r.y + 23};
+        paint.circle(rose.x, rose.z, 15, ink, .93f);
+        paint.text("N", rose.x, rose.z + 4, 11, white, Font::Mono, Middle);
+        paint.circle(rose.x + north.x * 12, rose.z + north.z * 12, 2.6f, red);
+        if (large) {
+            paint.line({r.x + 17, r.y + r.h - 22}, {r.x + 17 + s * 100, r.y + r.h - 22}, white, 2);
+            paint.text("100 m", r.x + 17, r.y + r.h - 31, 11, white, Font::Mono);
+        }
+        paint.restore();
+        paint.border(r, white, .26f, 1, large ? 13 : 18);
+    }
+    void gauge() {
+        const float x = w - 137, y = h - 143;
+        const auto speed = std::abs(game.driver.speed * 3.6f);
+        const int limit = game.limit;
+        const bool fast = limit && speed > limit;
+        paint.circle(x, y + 4, 108, 0x03070c, .22f);
+        paint.circle(x, y, 108, ink, .91f);
+        const float a = .76f * pi, range = 1.48f * pi;
+        paint.arc(x, y, 105, 0, 2 * pi, white, 1, .35f);
+        paint.arc(x, y, 94, a, a + range, 0x3c5164, 6);
+        if (limit)
+            paint.arc(x, y, 94, a + range * limit / 120.f, a + range, red, 6, .55f);
+        paint.arc(x, y, 94, a, a + range * saturate(speed / 120), fast ? red : accent, 7);
+        for (int i = 0; i <= 24; i++) {
+            const float angle = a + range * i / 24;
+            const Point d = {std::cos(angle), std::sin(angle)};
+            const auto p = Point{x, y} + d * 70;
+            const bool major = i % 4 == 0;
+            paint.line(Point{x, y} + d * (major ? 79 : 83), Point{x, y} + d * 87, major ? white : dim,
+                       major ? 2 : 1);
+            if (major)
+                paint.text(num(i * 5), p.x, p.z + 4, 12, white, Font::Number, Middle);
+        }
+        paint.text(num(int(std::round(speed))), x, y + 12, 62, fast ? red : white, Font::Number, Middle);
+        paint.text("km/h", x, y + 33, 13, dim, Font::Mono, Middle);
+        paint.text(game.driver.engine ? (game.driver.speed < -.05f ? "R"
+                                         : game.keys.handbrake     ? "P"
+                                                                   : "D")
+                                      : "OFF",
+                   x, y - 38, 16, accent, Font::Mono, Middle);
+        if (limit) {
+            paint.circle(x, y + 73, 23, 0xf3332c);
+            paint.circle(x, y + 73, 17, white);
+            paint.text(num(limit), x, y + 80, 21, 0x113a6b, Font::Number, Middle);
+        }
+        if (game.driver.blinking) {
+            for (int side : {-1, 1})
+                if (game.driver.hazards || game.driver.indicator == side) {
+                    const Point p = {x + side * 51, y + 47};
+                    const std::array tri = {p + Point{side * 9.f, 0}, p + Point{-side * 4.f, -7},
+                                            p + Point{-side * 4.f, 7}};
+                    paint.polygon(tri, accent);
+                }
+        }
+        region({x - 103, y - 107, 206, 215}, Action::Camera);
+    }
+
+    void driving() {
+        const bool pilot = game.automatic;
+        const bool seat = game.camera == 1 && !game.walking;
+        const float left = 28;
+        const float bottom = h - 28;
+        if (game.prefs.map) {
+            const float size = seat ? 168 : 211;
+            Rect r = {left, bottom - size, size, size};
+            map(r, false);
+            region(r, Action::Nav);
+        }
+        if (!game.walking)
+            gauge();
+        plate({left, 26, 299, 74});
+        paint.circle(left + 20, 49, 4, game.environment.loading ? yellow : accent);
+        paint.text(game.address, left + 34, 55, 18, white, Font::Strong, Start, 251);
+        string lower = game.street.empty() ? "一般道" : game.street;
+        if (game.showGround)
+            lower += "  ・  標高 " + num(int(std::round(game.driver.car.height))) + " m";
+        paint.text(lower, left + 18, 83, 13, dim, Font::Normal, Start, 268);
+        region({left, 26, 299, 74}, Action::Warp);
+        plate({w - 245, 26, 217, 46});
+        weatherIcon(w - 219, 48);
+        paint.text(weather[game.prefs.weather], w - 198, 54, 14, white, Font::Strong);
+        paint.text(timeLabel(game.prefs.hour()), w - 138, 56, 24, white, Font::Number, Middle, 56);
+        paint.line({w - 94, 38}, {w - 94, 60}, dim, .8f, .44f);
+        paint.rect({w - 69, 42, 4, 14}, white, 1, 1);
+        paint.rect({w - 60, 42, 4, 14}, white, 1, 1);
+        region({w - 245, 26, 72, 46}, Action::Weather);
+        region({w - 173, 26, 78, 46}, Action::Time);
+        region({w - 95, 26, 67, 46}, Action::Pause);
+        plate({w - 245, 82, 217, 36}, 10, .75f);
+        paint.text(num(game.record.score) + " pt", w - 229, 106, 14, yellow, Font::Mono);
+        paint.text("違反 " + num(game.record.points) + " 点", w - 43, 106, 13,
+                   game.record.points ? red : white, Font::Strong, End);
+        region({w - 245, 82, 217, 36}, Action::Stats);
+        const float navW = std::min(436.f, w - 620);
+        const auto center = w * .5f + 15;
+        if (game.mission) {
+            const auto& m = *game.mission;
+            const Rect r = {center - navW / 2, 26, navW, 85};
+            plate(r);
+            routeIcon({r.x + 39, 70}, game.nav.turn, accent, 24);
+            paint.text(m.destination.name, r.x + 79, 56, 17, white, Font::Strong, Start, navW - 98);
+            const auto guidance = metres(game.nav.distance) + "  " + game.nav.text;
+            paint.text(guidance, r.x + 79, 89, 15, accent, Font::Strong, Start, navW - 191);
+            const auto distance =
+                m.seconds ? duration(game.leftTime()) : "残り " + metres(game.nav.remaining);
+            paint.text(distance, r.x + r.w - 17, 89, 14, m.seconds ? yellow : dim, Font::Strong, End, 90);
+            region(r, Action::Nav);
+        }
+        if (game.noticeTime > 0) {
+            const float width = std::min(w - 430.f, clamp(64.f + game.notice.size() * 6.f, 244.f, 650.f));
+            const float y = game.mission ? 125 : game.address.empty() ? 28 : 115;
+            plate({w * .5f - width / 2, y, width, 43}, 11, .9f);
+            paint.text(game.notice, w * .5f, y + 28, 16, game.warn ? yellow : white, Font::Strong, Middle,
+                       width - 28);
+        }
+        const float centerX = w * .5f;
+        const float unit = std::min(121.f, (w - 550) / 4);
+        const float row = bottom - 38;
+        if (pilot || game.walking || !game.driver.engine || game.inTaxi() || !game.driver.belt) {
+            const string text = game.inTaxi()         ? "乗車中　" + num(game.fare()) + " 円"
+                                : game.walking        ? "徒歩"
+                                : pilot               ? "自動運転"
+                                : !game.driver.engine ? "エンジン停止"
+                                                      : "ベルト未着用";
+            plate({centerX - 91, row - 49, 182, 37}, 18);
+            paint.circle(centerX - 68, row - 31, 4.5f, game.driver.belt ? accent : yellow);
+            paint.text(text, centerX + 6, row - 25, 15, game.driver.belt ? accent : yellow, Font::Strong,
+                       Middle, 133);
+        }
+        if (!seat || game.walking) {
+            button({centerX - 2 * unit, row, unit - 6, 38}, "ナビ", Action::Nav, "M");
+            button({centerX - unit, row, unit - 6, 38}, game.walking ? "乗車" : "自動",
+                   game.walking ? Action::Door : Action::Pilot,
+                   game.walking     ? "Q"
+                   : game.prefs.ccd ? "A"
+                                    : "J",
+                   pilot);
+            button({centerX, row, unit - 6, 38}, "視点", Action::Camera, "C");
+            button({centerX + unit, row, unit - 6, 38}, "操作", Action::Help, "1");
+        }
+        if (game.record.points >= 6) {
+            plate({w - 245, 129, 217, 39}, 11);
+            paint.text(game.record.points >= 15 ? "免許取消の対象" : "免許停止の対象", w - 136, 155, 14, red,
+                       Font::Strong, Middle);
+        }
+        if (game.environment.loading) {
+            const float t = std::fmod(game.menuTime, 1.35f) / 1.35f;
+            paint.rect({left + 12, 96, 275, 2.5f}, accent, .18f, 1);
+            paint.rect({left + 12 + 215 * t, 96, 60, 2.5f}, accent, 1, 1);
+        }
+    }
+    void panel(Rect box, const string& title, const string& subtitle = "", bool back = true) {
+        paint.rect({0, 0, w, h}, 0x020a13, .52f);
+        plate(box, 22, .975f);
+        paint.rect({box.x + 32, box.y + 30, 4, 25}, accent, 1, 2);
+        paint.text(title, box.x + 50, box.y + 53, 25, white, Font::Strong);
+        if (back)
+            button({box.x + box.w - 115, box.y + 22, 89, 39}, "戻る", Action::Back, "ESC");
+        if (!subtitle.empty())
+            paint.text(subtitle, box.x + 33, box.y + 92, 14, dim, Font::Normal, Start, box.w - 66);
+    }
+    Rect box(float width, float height) const { return {(w - width) / 2, (h - height) / 2, width, height}; }
+    void navigation() {
+        const bool warp = game.screen == Screen::Locations;
+        Rect b = box(std::min(1140.f, w - 70), 731);
+        const float x = b.x + 31, y = b.y;
+        const float width = std::min(472.f, b.w * .5f);
+        panel(b, warp ? "出発地を選ぶ" : "目的地を検索");
+        const Rect input = {x, y + 84, width - 116, 48};
+        paint.rect(input, muted, 1, 10);
+        paint.border(input, accent, .7f, 1, 10);
+        ui.field = {input.x + 12, input.y + 8, input.w - 24, input.h - 16};
+        if (!editing)
+            paint.text(game.query.empty() ? "駅名・スポット名を入力" : game.query, input.x + 15, input.y + 30,
+                       15, game.query.empty() ? dim : white, Font::Normal, Start, input.w - 30);
+        button({x + width - 106, y + 84, 106, 48}, "駅のみ", Action::Stations, "", game.stations);
+        paint.text(num(game.rows()) + " 件　  現在地から近い順", x, y + 163, 13, dim, Font::Strong);
+        const auto first = game.selectionStart();
+        for (int row = first; row < first + 7 && row < game.rows(); ++row) {
+            const auto place = game.item(row);
+            const Rect r = {x, y + 179 + (row - first) * 61.f, width, 55};
+            const bool hover = region(r, Action::Click, row);
+            const bool active = row == game.selected;
+            paint.rect(r, active ? 0x19474f : hover ? 0x19354f : muted, 1, 9);
+            if (active)
+                paint.border(r, accent, .65f, 1, 9);
+            paint.text(place.name, r.x + 16, r.y + 34, 16, active ? accent : white, Font::Strong, Start,
+                       width - 117);
+            paint.text(metres(distance(game.position(), place.p)), r.x + width - 15, r.y + 34, 15, dim,
+                       Font::Number, End);
+        }
+        if (!game.rows())
+            paint.text("該当する場所がありません", x + 8, y + 226, 16, dim);
+        const float rx = x + width + 23, rw = b.x + b.w - rx - 30;
+        const Rect area = {rx, y + 84, rw, 514};
+        map(area, true);
+        paint.text(warp ? "地図をクリックして出発地点を指定" : "地図をクリックして任意の地点へ案内", rx,
+                   y + 625, 13, dim);
+        paint.text("↑  ↓  選択    /    ENTER  決定", x, y + 625, 13, dim, Font::Strong);
+        if (!warp && game.mission)
+            button({x, y + 648, width * .5f - 6, 51}, "案内を終了", Action::CancelRoute);
+        else
+            button({x, y + 648, width * .5f - 6, 51}, "戻る", Action::Back);
+        if (game.rows())
+            button({x + width * .5f + 6, y + 648, width * .5f - 6, 51}, warp ? "ここから出発" : "案内を開始",
+                   Action::Accept, "", true);
+        if (!warp)
+            button({rx, y + 648, rw, 51}, "ミッションを開始", Action::Mission, "N");
+    }
+    void pause() {
+        const auto r = box(482, 616);
+        panel(r, "一時停止");
+        const auto x = r.x + 32, y = r.y + 87;
+        button({x, y, 418, 54}, "運転に戻る", Action::Resume, "P", true);
+        button({x, y + 66, 202, 48}, "目的地", Action::Nav, "M");
+        button({x + 216, y + 66, 202, 48}, "出発地", Action::Warp, "X");
+        button({x, y + 126, 202, 48}, "設定", Action::Settings);
+        button({x + 216, y + 126, 202, 48}, "操作方法", Action::Help, "1");
+        button({x, y + 186, 202, 48}, "走行記録", Action::Stats);
+        button({x + 216, y + 186, 202, 48}, "リプレイ", Action::Replay, "5");
+        button({x, y + 246, 202, 48}, "帰宅", Action::Home, "9");
+        button({x + 216, y + 246, 202, 48}, "出典", Action::Credits, "I");
+        button({x, y + 306, 418, 48}, "タイトルへ戻る", Action::Title);
+        button({x, y + 366, 418, 48}, "ゲームを終了", Action::Quit, "⌘ Q");
+        paint.text(game.environment.hardware, x, y + 459, 14, dim, Font::Mono);
+        paint.text("走行距離   " + metres(game.dayDistance), x, y + 489, 14, white, Font::Normal);
+        paint.text(num(int(game.environment.fps)) + " FPS", x + 418, y + 489, 14, dim, Font::Mono, End);
+    }
+    void settings() {
+        auto r = box(723, 657);
+        panel(r, "ドライブ設定", "設定と発見したスポットは、この Mac に保存されます。");
+        int i = 0;
+        auto option = [&](const string& name, const string& value, Action action) {
+            const Rect b = {r.x + 32 + i % 2 * 337.f, r.y + 122 + i / 2 * 67.f, 321, 55};
+            ++i;
+            const bool hot = region(b, action);
+            paint.rect(b, hot ? 0x194250 : muted, 1, 10);
+            paint.text(name, b.x + 17, b.midY() + 6, 15, white, Font::Strong);
+            paint.text(value, b.x + b.w - 17, b.midY() + 6, 14, accent, Font::Strong, End, 136);
+        };
+        const auto& prefs = game.prefs;
+        option("画質", quality[prefs.quality], Action::Quality);
+        option("ボディカラー", "変更  ›", Action::Paint);
+        const auto color = prefs.color();
+        paint.circle(r.x + 580, r.y + 149, 11,
+                     (int(color.x * 255) << 16) | (int(color.y * 255) << 8) | int(color.z * 255));
+        option("時間帯", times[prefs.moment], Action::Time);
+        option("天気", weather[prefs.weather], Action::Weather);
+        option("周辺データの通信", on(game.streaming()), Action::Online);
+        option("車・歩行者", on(prefs.traffic), Action::Traffic);
+        option("交通違反の判定", on(prefs.rules), Action::Rules);
+        option("キー配置", prefs.ccd ? "矢印キー" : "WASD", Action::Layout);
+        option("サウンド", on(!prefs.muted), Action::Sound);
+        option("音量", num(prefs.volume * 10) + " %", Action::Volume);
+        option("ナビ音声", on(prefs.speech), Action::Speech);
+        option("ミニマップ", on(prefs.map), Action::MiniMap);
+        paint.text("通信中は、走行地点周辺の地形や建物、東京の気象・バス情報を取得します。", r.x + 32,
+                   r.y + 551, 13, dim);
+        button({r.x + 32, r.y + 580, r.w - 64, 48}, "完了", Action::Back, "", true);
+    }
+
+    void help() {
+        const auto r = box(898, 680);
+        panel(r, "操作方法", "マウスをドラッグして視点を回転。スクロールで拡大・縮小できます。");
+        using Row = std::pair<string, string>;
+        const vector<Row> fields = {
+            {game.prefs.ccd ? "↑ ↓ ← →" : "W A S D / 矢印", "アクセル・ブレーキ・操舵"},
+            {"S / ↓ 長押し", "停車後に後退"},
+            {"SPACE", "パーキングブレーキ"},
+            {"E", "エンジン・会話"},
+            {"B", "シートベルト"},
+            {",   .", "左・右ウインカー"},
+            {"G   H", "ハザード・ホーン"},
+            {"L   K", "ライト・ハイビーム"},
+            {"TAB", "ワイパー"},
+            {"C   V   Z", "カメラ切替・後方確認"},
+            {"Q   SHIFT", "乗降・徒歩で走る"},
+            {"M   O", "目的地検索・ミニマップ"},
+            {"N   9", "ミッション・帰宅"},
+            {game.prefs.ccd ? "A" : "J", "自動運転"},
+            {"F   U", "スマホ・タクシー"},
+            {"X   R", "出発地変更・道路に復帰"},
+            {"T   Y", "時間帯・天気"},
+            {"0   5", "スクリーンショット・リプレイ"},
+            {"8   2", "消音・標高表示"},
+            {"P   ESC", "一時停止・戻る"},
+            {"1   I", "操作方法・出典"},
+            {"⌃ ⌘ F", "フルスクリーン"}};
+        int i = 0;
+        for (const auto& [key, value] : fields) {
+            const float x = r.x + 31 + (i / 11) * 428.f;
+            const float y = r.y + 123 + (i % 11) * 47.f;
+            paint.rect({x, y, 134, 33}, muted, 1, 7);
+            paint.text(key, x + 67, y + 22, 14, accent, Font::Strong, Middle, 123);
+            paint.text(value, x + 150, y + 23, 15, white, Font::Normal, Start, 248);
+            ++i;
+        }
+    }
+    void phone() {
+        const auto r = box(388, 604);
+        panel(r, "スマートフォン", game.address);
+        const auto x = r.x + 29, y = r.y + 121;
+        button({x, y, 330, 52}, "目的地を検索", Action::Nav, "M", true);
+        button({x, y + 66, 330, 52}, "ミッションに挑戦", Action::Mission, "N");
+        button({x, y + 132, 330, 52}, "駅までドライブ", Action::Mission, "", false, 1);
+        button({x, y + 198, 330, 52}, game.inTaxi() ? "タクシーを降りる" : "タクシーを呼ぶ", Action::Taxi,
+               "U");
+        button({x, y + 264, 330, 52}, "自宅へ戻る", Action::Home, "9");
+        button({x, y + 330, 330, 52}, "走行記録", Action::Stats);
+        paint.text("発見したスポット", x, y + 430, 15, dim, Font::Normal);
+        paint.text(num(int(game.record.visited.size())) + " か所", x + 329, y + 430, 17, yellow, Font::Strong,
+                   End);
+    }
+    void record() {
+        const auto b = box(704, 668);
+        const auto x = b.x + 34, y = b.y;
+        panel(b, "走行記録",
+              "総走行距離  " + metres(float(game.record.distance)) + "　　 目的地に到着  " +
+                  num(game.record.trips) + " 回");
+        paint.rect({x, y + 120, b.w - 68, 84}, muted, 1, 12);
+        paint.text("スコア", x + 16, y + 148, 13, dim);
+        paint.text(num(game.record.score) + " pt", x + 16, y + 185, 24, yellow, Font::Mono);
+        paint.text("累積点数", x + 245, y + 148, 13, dim);
+        paint.text(num(game.record.points) + " 点", x + 245, y + 185, 24, game.record.points ? red : accent,
+                   Font::Strong);
+        paint.text("反則金など", x + 418, y + 148, 13, dim);
+        paint.text(num(game.record.fines) + " 円", x + 418, y + 185, 24, white, Font::Strong);
+        paint.text("今回の走行", x, y + 249, 15, dim, Font::Strong);
+        const int n = int(game.tickets.size());
+        if (!n)
+            paint.text("違反の記録はありません", x, y + 307, 16, white, Font::Normal);
+        for (int i = 0; i < 6 && i + game.selected < n; ++i) {
+            const auto& t = game.tickets[n - 1 - i - game.selected];
+            const float row = y + 288 + i * 38;
+            paint.text(duration(t.seconds), x, row, 14, dim, Font::Mono);
+            paint.text(t.name, x + 90, row, 15, white, Font::Strong);
+            paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
+            paint.text(num(t.fine) + " 円", x + 635, row, 15, white, Font::Strong, End);
+        }
+        const string note = game.record.points >= 15  ? "免許取消"
+                            : game.record.points >= 6 ? "免許停止"
+                                                      : "安全運転を続けましょう";
+        paint.text(note, x, y + 547, 18, game.record.points >= 6 ? red : accent, Font::Strong);
+        button({x, y + 577, 636, 57}, "今日の運転を終える", Action::NextDay);
+    }
+    void credits() {
+        auto b = box(std::min(w - 75, 1012.f), 725);
+        panel(b, "出典・ライセンス",
+              "↑ ↓ またはスクロールで移動できます。各データを加工してゲーム内で使用しています。");
+        const vector<string> sources = {
+            "TOKYO OPEN DRIVE   © Kei Nakayama   /   MIT License",
+            "国土地理院　地理院タイル（標高タイル・ベクトルタイル提供実験）　https://maps.gsi.go.jp/"
+            "development/ichiran.html",
+            "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
+            "LOD2　https://www.mlit.go.jp/plateau/",
+            "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
+            "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
+            "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+            "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
+            "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
+            "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
+            "に各ライセンスを収録",
+            "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
+        const int total = int(sources.size() + game.catalog.attribution.size());
+        const int first = std::min(game.selected, std::max(0, total - 12));
+        for (int i = first; i < std::min(first + 12, total); i++) {
+            const auto& value =
+                i < int(sources.size()) ? sources[i] : game.catalog.attribution[i - sources.size()];
+            const auto y = b.y + 137 + (i - first) * 45.f;
+            paint.text(value, b.x + 34, y, 14, white, Font::Normal, Start, b.w - 68);
+            paint.rect({b.x + 34, y + 16, b.w - 68, .6f}, white, .15f);
+        }
+        paint.text(num(first + 1) + " — " + num(std::min(first + 12, total)) + "  /  " + num(total), b.x + 34,
+                   b.y + 693, 13, dim, Font::Mono);
+    }
+    void ticket() {
+        const bool report = game.screen == Screen::Report;
+        const auto r = box(588, 340);
+        panel(r, report ? "事故対応" : "放置車両確認標章", game.address, false);
+        const auto x = r.x + 32, y = r.y;
+        if (report && game.accident) {
+            paint.text("車を停めました。ゲーム内で救急と警察に連絡してください。", x, y + 151, 15, white,
+                       Font::Normal);
+            paint.text("実際の電話は発信されません。", x, y + 189, 14, dim);
+            button({x, y + 237, 251, 60}, game.accident->medical ? "救急に連絡済み" : "救急に連絡",
+                   Action::Emergency, "", !game.accident->medical);
+            button({x + 272, y + 237, 251, 60}, game.accident->police ? "警察に連絡済み" : "警察に連絡",
+                   Action::Police, "", !game.accident->police);
+        } else {
+            paint.text(game.penalty == 3 ? "駐停車禁止の場所です。" : "駐車禁止の場所です。", x, y + 156, 19,
+                       white, Font::Strong);
+            paint.text("出頭すると、違反点数が " + num(game.penalty) + " 点加算されます。", x, y + 196, 15,
+                       dim);
+            button({x, y + 237, 251, 60}, "出頭する", Action::Appear);
+            button({x + 272, y + 237, 251, 60}, "放置違反金を納める", Action::Pay);
+        }
+    }
+    void render() {
+        switch (game.screen) {
+        case Screen::Title:
+            title();
+            break;
+        case Screen::Road:
+            if (game.prefs.hud)
+                driving();
+            break;
+        case Screen::Map:
+        case Screen::Locations:
+            navigation();
+            break;
+        case Screen::Help:
+            help();
+            break;
+        case Screen::Paused:
+            pause();
+            break;
+        case Screen::Settings:
+            settings();
+            break;
+        case Screen::Phone:
+            phone();
+            break;
+        case Screen::Record:
+            record();
+            break;
+        case Screen::Credits:
+            credits();
+            break;
+        case Screen::Report:
+        case Screen::Parking:
+            ticket();
+            break;
+        case Screen::Replay:
+            plate({w * .5f - 242, h - 105, 484, 75}, 13);
+            paint.text("REPLAY", w * .5f - 217, h - 70, 16, accent, Font::Mono);
+            paint.text("←  →  移動    /    ESC  終了", w * .5f + 217, h - 70, 14, white, Font::Strong, End);
+            paint.rect({w * .5f - 217, h - 52, 434, 4}, white, .25f, 2);
+            paint.rect({w * .5f - 217, h - 52, 434 * game.replayProgress(), 4}, accent, 1, 2);
+            region({w * .5f - 242, h - 105, 484, 75}, Action::Back);
+            break;
+        }
+    }
+};
+void Overlay::draw(const Game& game, int width, int height, bool editing, uint8_t* pixels, size_t pitch) {
+    buttons.clear();
+    field = {};
+    map = {};
+    const float ratio = std::min(width / 1100.f, height / 860.f);
+    w = width / ratio;
+    h = height / ratio;
+    Canvas paint(width, height, ratio, pixels, pitch);
+    Painter context{*this, game, paint, w, h, editing};
+    context.render();
+}
+bool Overlay::activate(Game& game, float u, float v) const {
+    const auto button = hit(u, v);
+    if (button.action == Action::None)
+        return false;
+    if (button.action != Action::MapPoint) {
+        game.action(button.action, button.option);
+        return true;
+    }
+    const auto point = mapTarget(u, v);
+    const auto town = game.catalog.town(point);
+    Place place{point, town ? town->name : "地図上の地点", "point", ""};
+    if (game.screen == Screen::Locations) {
+        game.home = place;
+        game.relocation = place;
+        game.stopGuide();
+        game.didMove = false;
+        game.driver.speed = 0;
+        game.setScreen(game.previous == Screen::Title ? Screen::Title : Screen::Road);
+    } else {
+        game.guideTo(place);
+        game.setScreen(Screen::Road);
+    }
+    return true;
+}
+Button Overlay::hit(float u, float v) const {
+    for (auto it = buttons.rbegin(); it != buttons.rend(); ++it)
+        if (it->bounds.contains(u * w, v * h))
+            return *it;
+    return {};
+}
+Rect Overlay::textField() const {
+    return {field.x / w, field.y / h, field.w / w, field.h / h};
+}
+Point Overlay::mapTarget(float u, float v) const {
+    return center + Point{u * w - map.midX(), v * h - map.midY()} / scale;
+}
+} // namespace tokyo

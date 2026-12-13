@@ -1,0 +1,425 @@
+#include "Geometry.hpp"
+#include <functional>
+
+namespace tokyo {
+namespace {
+struct Material {
+    F4 color{1, 1, 1, 1};
+    Surface kind = Matte;
+    int tex = 0;
+};
+class Import {
+    Assets& assets;
+    string file;
+    Bytes data;
+    Glb model;
+    std::map<int, Material> materials;
+    Material material(int index) {
+        if (index < 0)
+            return {};
+        if (materials.contains(index))
+            return materials[index];
+        const auto& doc = model.doc;
+        const auto& source = doc.at("materials").at(index);
+        const auto& pbr = source.value("pbrMetallicRoughness", Json::object());
+        const auto& values = arrayOf(pbr, "baseColorFactor");
+        Material m;
+        if (values.size() >= 3)
+            for (int i = 0; i < 3; ++i)
+                m.color[i] = std::pow(values[i].get<float>(), 1 / 2.2f);
+        if (pbr.contains("baseColorTexture")) {
+            const int slot = pbr.at("baseColorTexture").at("index");
+            const int image = doc.at("textures").at(slot).at("source");
+            const auto& info = doc.at("images").at(image);
+            if (info.contains("bufferView"))
+                m.tex =
+                    assets.addImage(file + "#" + std::to_string(image), model.buffer(info.at("bufferView")));
+        }
+        const string name = source.value("name", "");
+        const bool vehicle = file == "models/car.glb" || file == "models/truck10t.glb";
+        if (name == "Paint" && vehicle)
+            m.kind = BodyPaint;
+        else if (name == "HeadLamp" || name == "LampLowFront")
+            m.kind = HeadLight;
+        else if (name == "TailLamp" || name == "LampLowRear")
+            m.kind = TailLight;
+        else if (name == "IndicatorL")
+            m.kind = BlinkerL;
+        else if (name == "IndicatorR")
+            m.kind = BlinkerR;
+        else if (name == "Reverse")
+            m.kind = ReverseLight;
+        else if (name == "StreetTree")
+            m.kind = Foliage;
+        else if (name == "Shirt")
+            m.kind = Clothing;
+        else if (name == "Pants")
+            m.color = rgb(0x33374a);
+        else if (name == "Hair")
+            m.color = rgb(0x281f1c);
+        else if (name == "Shoes")
+            m.color = rgb(0x302722);
+        else if (name == "Skin")
+            m.color = rgb(0xd59e80);
+        else if (name == "TaxiSign" || name == "Vacancy" || name == "Dest")
+            m.kind = RoadLight;
+        else if (name == "Lens" || name == "PedLens")
+            m.color = rgb(0x132224);
+        else if (name.find("Glass") != string::npos || name == "Mirror")
+            m.kind = Glass;
+        else if (name.find("Brick") != string::npos || name.find("Granite") != string::npos)
+            m.kind = Brick;
+        if (name == "Glass" || name == "GlassLow")
+            m.color = rgb(0x213547);
+        if (name == "Trim" && vehicle)
+            m.color = rgb(0x34383c);
+        if (name == "Chrome")
+            m.kind = Glass;
+        if (file == "models/cockpit.glb") {
+            m.kind = Cabin;
+            if (name.starts_with("Gauge_") || name == "Needle")
+                m.kind = Instrument;
+            else if (name.starts_with("MirrorSurface_"))
+                m.kind = InteriorMirror;
+            else if (name == "Lamp_HighBeam")
+                m.kind = BeamLamp;
+            else if (name == "Lamp_Parking")
+                m.kind = ParkLamp;
+            else if (name == "Lamp_TurnL")
+                m.kind = TurnLeft;
+            else if (name == "Lamp_TurnR")
+                m.kind = TurnRight;
+            if (name.starts_with("Lamp_") && source.contains("emissiveTexture")) {
+                const int slot = source.at("emissiveTexture").at("index");
+                const int image = doc.at("textures").at(slot).at("source");
+                const auto& info = doc.at("images").at(image);
+                m.tex =
+                    assets.addImage(file + "#" + std::to_string(image), model.buffer(info.at("bufferView")));
+                m.color = rgb(0xffffff);
+            }
+        }
+        materials[index] = m;
+        return m;
+    }
+    void add(Mesh& parentMesh, int index, Mat parent, bool taxi, int level) {
+        if (level > 32)
+            throw std::runtime_error("Recursive model");
+        const auto& node = model.doc.at("nodes").at(index);
+        const string name = node.value("name", "");
+        if ((!taxi && (name == "Taxi" || name == "TaxiLow")) || (taxi && name == "Private"))
+            return;
+        Mat matrix = simd_mul(parent, model.matrix(node));
+        const bool joint =
+            file == "models/cockpit.glb" && (name == "SteeringWheel" || name.starts_with("WiperArm_") ||
+                                             name.starts_with("Needle_") || name.starts_with("Stalk_"));
+        Mesh& mesh = joint ? assets.models[name] : parentMesh;
+        if (joint) {
+            const auto& info = node.at("extras");
+            float gain = 1;
+            if (name == "SteeringWheel")
+                gain = info.at("rotation_z_per_steer_rad");
+            else if (name.starts_with("WiperArm_"))
+                gain = info.at("sweep_deg").get<float>() * float(rad);
+            else if (name.starts_with("Needle_"))
+                gain = info.at("rad_per_unit");
+            else
+                gain = name == "Stalk_Wiper" ? -.15f : .2f;
+            assets.textures.joints.push_back({name, matrix, gain});
+            matrix = matrix_identity_float4x4;
+        }
+        for (int child : arrayOf(node, "children"))
+            add(mesh, child, matrix, taxi, level + 1);
+        if (!node.contains("mesh"))
+            return;
+        const auto& primitives = model.doc.at("meshes").at(node.at("mesh").get<int>()).at("primitives");
+        for (const auto& prim : primitives) {
+            const auto source = model.decode(prim);
+            const auto m = material(source.material);
+            if (name == "Windshield")
+                continue;
+            const auto base = uint32_t(mesh.vertices.size());
+            for (const auto& vertex : source.vertices) {
+                const F3 p = transform(matrix, vertex.pos);
+                F3 n = xyz(simd_mul(matrix, extend(vertex.normal, 0)));
+                if (simd_length_squared(n) < 1e-6f)
+                    n = F3{0, 1, 0};
+                F4 color = m.color;
+                if (m.kind == Foliage) {
+                    const auto [order, shade] = std::pair{vertex.marks.x, vertex.marks.y};
+                    color = order < .02f
+                                ? rgb(0x675244, -1.f)
+                                : F4{shade * .7f + .27f, shade * .75f + .32f, shade * .61f + .21f, order};
+                }
+                mesh.vertices.push_back({p, simd_normalize(n), color, vertex.uv, m.kind, uint32_t(m.tex)});
+            }
+            for (auto i : source.indices)
+                mesh.indices.push_back(base + i);
+        }
+    }
+
+  public:
+    Import(Assets& store, const fs::path& root, string path)
+        : assets(store), file(std::move(path)), data(readBytes(root / file)), model(data) {}
+    void part(const string& out, const string& name, bool taxi = false) {
+        auto& mesh = assets.models[out];
+        add(mesh, model.find(name), matrix_identity_float4x4, taxi, 0);
+        if (mesh.empty())
+            throw std::runtime_error("Model has no triangles " + name);
+    }
+    void whole(const string& out) {
+        int index = model.doc.value("scene", 0);
+        for (int node : model.doc.at("scenes").at(index).at("nodes"))
+            add(assets.models[out], node, matrix_identity_float4x4, false, 0);
+    }
+};
+SignalModel readHead(const Json& data, const string& node) {
+    const auto& heads = data.at("heads");
+    const auto it =
+        std::find_if(heads.begin(), heads.end(), [&](const auto& h) { return h.at("node") == node; });
+    if (it == heads.end())
+        throw std::runtime_error("Missing signal head layout " + node);
+    const auto& head = *it;
+    const auto& fitting = data.at("mounts").at(head.at("mount").get<string>());
+    const auto& colors = data.at("lampColours").at(head.at("use").get<string>());
+    SignalModel model;
+    model.scale = fitting.at("drawScale");
+    model.height = fitting.at("centreHeightM");
+    model.offset = fitting.at("offsetM");
+    model.hang = head.at("hangM").get<float>() * model.scale;
+    for (const auto& p : head.at("layout")) {
+        const string name = p.at("lamp");
+        const auto light = name == "green" ? Lamp::Green : name == "red" ? Lamp::Red : Lamp::Yellow;
+        const F3 origin = {p.at("x"), p.at("y"), data.at("lensZM")};
+        model.lenses[int(light)] = {origin, rgb(colors.at(name))};
+    }
+    return model;
+}
+} // namespace
+
+int Assets::addImage(const string& name, std::span<const uint8_t> data) {
+    if (textures.ids.contains(name))
+        return textures.ids.at(name);
+    const int index = int(images.size());
+    images.push_back(decodeImage(data, 512));
+    textures.ids[name] = index;
+    return index;
+}
+Assets::Assets(const Catalog& catalog) {
+    const auto& root = catalog.root;
+    images.push_back({512, 512, Bytes(512 * 512 * 4, 255)});
+    auto load = [&](const string& name, const string& path) {
+        addImage(name, readBytes(root / "assets" / path));
+    };
+    load("asphalt", "road/textures/asphalt_albedo.jpg");
+    load("grass", "ground/textures/ground_grass.jpg");
+    load("paving", "ground/textures/ground_paving.jpg");
+    load("wear", "road/textures/marking_wear.png");
+    for (const string name : {"office_glass", "office_tile", "office_concrete", "apartment_balcony",
+                              "apartment_small", "mixed_use", "brick", "metal_panel"}) {
+        const string prefix = "buildings/textures/facade_" + name;
+        load(name, prefix + ".png");
+        load(name + "_mask", prefix + "_mask.png");
+    }
+    const auto registry = readJson(root / "assets/signs/game.json");
+    for (const string kind : {"speed", "stop", "noEntry", "noParking", "noStopping", "crosswalk", "slow"}) {
+        const auto& faces = registry.at("kinds").at(kind).at("faces");
+        for (const auto& f : faces) {
+            const auto key = kind == "speed" ? kind + std::to_string(f.at("value").get<int>()) : kind;
+            load(key, "signs/textures/" + f.at("file").get<string>() + ".png");
+            if (kind != "speed")
+                break;
+        }
+    }
+    Import car(*this, root, "models/car.glb");
+    car.part("car", "CarHi");
+    car.part("taxiHi", "CarHi", true);
+    car.part("traffic", "CarLow");
+    car.part("taxi", "CarLow", true);
+    car.part("wheel", "Wheel");
+    car.part("caliper", "Caliper");
+    for (const auto& l : catalog.landmarks)
+        Import(*this, root, l.model).part(l.model, l.node);
+    Import trees(*this, root, "models/street_trees.glb");
+    for (const string tree : {"Round0", "Vase0", "Umbrella0", "Cone0", "Small0", "Round2", "Vase2", "Small2"})
+        trees.part(tree, tree);
+    Import signals(*this, root, "models/signals.glb");
+    signals.part("signal", "SignalHead");
+    signals.part("lamp", "SignalLamp");
+    signals.part("pole", "SignalPole");
+    signals.part("pedSignal", "PedHead");
+    signals.part("pedStop", "PedLamp");
+    signals.part("pedGo", "PedLamp");
+    auto lens = [&](const string& mesh, const string& image) {
+        load(image, "signals/textures/" + image + ".png");
+        for (auto& v : models.at(mesh).vertices) {
+            v.kind = Light;
+            v.texture = textures.find(image);
+        }
+    };
+    lens("lamp", "lens_led");
+    lens("pedStop", "ped_stop");
+    lens("pedGo", "ped_go");
+    const auto heads = readJson(root / "assets/signals/heads.json");
+    textures.vehicle = readHead(heads, "SignalHead");
+    textures.walking = readHead(heads, "PedHead");
+    Import human(*this, root, "models/human.glb");
+    for (const string name : {"Head", "Torso", "HairShort"})
+        human.part("human", name);
+    for (const string side : {"L", "R"}) {
+        for (const string name : {"UpperArm", "Forearm"})
+            human.part("arm" + side, name + side);
+        for (const string name : {"Thigh", "Shin"})
+            human.part("leg" + side, name + side);
+    }
+    for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "cockpit", "motorbike"})
+        Import(*this, root, "models/" + model + ".glb").whole(model);
+    Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
+    auto& shadow = models["shadow"];
+    shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
+    auto& arrow = models["arrow"];
+    for (int side : {-1, 1}) {
+        const auto color = rgb(0x56ffe3);
+        const float x = .76f * side;
+        arrow.quad(F3{0, 0, 0}, F3{x, 0, -.55f}, F3{x, 0, -.20f}, F3{0, 0, .35f}, color, Guide);
+    }
+    log("models_ready", {{"textures", images.size()}, {"models", models.size()}});
+}
+
+namespace {
+float reading(const string& name, const Frame& f) {
+    if (name == "SteeringWheel")
+        return f.car.steer;
+    if (name == "Stalk_Indicator")
+        return float(f.indicator);
+    if (name == "Stalk_Wiper")
+        return float(f.wipers);
+    if (name == "Needle_Speed")
+        return std::abs(f.speed) * 3.6f;
+    if (name == "Needle_Tacho")
+        return f.rpm;
+    if (name == "Needle_Fuel")
+        return f.fuel;
+    if (name == "Needle_Temp")
+        return f.temperature;
+    if (name.starts_with("WiperArm_"))
+        return f.sweep;
+    throw std::logic_error("Unknown cockpit control " + name);
+}
+void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
+            std::span<const Joint> joints = {}) {
+    auto transform = pose(car.p, car.height + .86f, car.yaw);
+    const auto tilt = simd_mul(rotate(car.pitch, F3{1, 0, 0}), rotate(car.roll, F3{0, 0, 1}));
+    auto body = simd_mul(transform, tilt);
+    const bool bus = car.model == "bus" || car.model == "truck10t" || car.model == "ambulance" ||
+                     car.model == "police_patrol" || car.model == "motorbike";
+    if (bus)
+        body = pose(car.p, car.height, car.yaw);
+    if (interior) {
+        F4 lamps = car.lights;
+        lamps.w = interior->handbrake ? 1 : 0;
+        list["cockpit"].push_back({body, car.tint, lamps});
+        for (const auto& joint : joints) {
+            const float angle = reading(joint.name, *interior) * joint.gain;
+            const auto local = simd_mul(joint.origin, rotate(angle, F3{0, 0, 1}));
+            list[joint.name].push_back({simd_mul(body, local), car.tint, lamps});
+        }
+        return;
+    }
+    list[car.model].push_back({body, car.tint, car.lights});
+    if (car.model != "car" && car.model != "taxiHi")
+        return;
+    for (float x : {-.82f, .82f})
+        for (float z : {-1.35f, 1.35f}) {
+            Mat hub = simd_mul(body, translate(F3{x, -.5f, z}));
+            if (z > 0)
+                hub = simd_mul(hub, yaw(car.steer));
+            if (x < 0)
+                hub = resize(hub, -1, 1, 1);
+            list["caliper"].push_back({hub});
+            list["wheel"].push_back({simd_mul(hub, rotate(car.spin, F3{1, 0, 0}))});
+        }
+}
+} // namespace
+
+void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
+                const Materials& materials) {
+    objects.clear();
+    const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
+    for (const auto& prop : scene.props) {
+        if (squared(eye - prop.p) > prop.range * prop.range)
+            continue;
+        const bool tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
+                          prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");
+        if (tree && frame.showCar && !frame.cockpit &&
+            frame.camera.eye.y < prop.object.transform.columns[3].y + prop.radius + 3) {
+            const auto line = nearest(prop.p, eye, frame.car.p);
+            if (distance(prop.p, line) < clamp(prop.radius * .29f, 1.35f, 4.f))
+                continue;
+        }
+        objects[prop.model].push_back(prop.object);
+    }
+    if (frame.showCar)
+        addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);
+    for (const auto& car : frame.traffic) {
+        const float range = distance(car.p, eye);
+        if (range >= 490)
+            continue;
+        const bool close = range < 37 && (car.model == "traffic" || car.model == "taxi");
+        if (!close) {
+            addCar(objects, car);
+            continue;
+        }
+        auto detailed = car;
+        detailed.model = car.model == "traffic" ? "car" : "taxiHi";
+        addCar(objects, detailed);
+    }
+    for (const auto& person : frame.walkers) {
+        if (distance(eye, person.p) > 175)
+            continue;
+        const float s = person.scale;
+        auto m = resize(pose(person.p, person.height, person.yaw), s, s, s);
+        const bool riding = person.model == "bicycle";
+        if (riding)
+            objects["bicycle"].push_back({m});
+        if (riding)
+            m = simd_mul(m, translate(F3{0, .22, 0}));
+        objects["human"].push_back({m, person.tint});
+        for (const string side : {"R", "L"}) {
+            const float swing = person.stride * (side == "L" ? 1 : -1);
+            auto limb = [&](const string& name, float y, float angle) {
+                auto matrix = simd_mul(translate(F3{0, y, 0}),
+                                       simd_mul(rotate(angle, F3{1, 0, 0}), translate(F3{0, -y, 0})));
+                objects[name + side].push_back({simd_mul(m, matrix), person.tint});
+            };
+            limb("arm", 1.4f, riding ? -.95f : -swing * .75f);
+            limb("leg", .86f, riding ? swing * .45f - .3f : swing);
+        }
+    }
+    const auto& graph = city.graph;
+    for (const auto& head : scene.signals) {
+        if (squared(eye - head.base) > 420 * 420)
+            continue;
+        const auto& signal = graph.signals[head.controller];
+        const auto& spec = head.pedestrian ? materials.walking : materials.vehicle;
+        const char* model = "lamp";
+        Lamp active = signal.lamp(head.dir, frame.clock);
+        if (head.pedestrian) {
+            const auto walk = signal.walk(head.dir, frame.clock);
+            if (walk == WalkLight::Flash && std::fmod(frame.clock, .62f) > .31f)
+                continue;
+            active = walk == WalkLight::Stop ? Lamp::Red : Lamp::Green;
+            model = active == Lamp::Red ? "pedStop" : "pedGo";
+        }
+        const auto& lens = spec.lenses[int(active)];
+        objects[model].push_back({simd_mul(head.transform, translate(lens.offset)), lens.color});
+    }
+    for (auto point : frame.arrows) {
+        const auto match = graph.locate(point, 9);
+        if (!match)
+            continue;
+        const auto& road = graph.roads[match.step.edge];
+        const auto d = road.direction(dot(road.direction(), point - frame.car.p) > 0 ? 1 : -1);
+        objects["arrow"].push_back({pose(point, road.height(point) + .12f, yawOf(d))});
+    }
+}
+} // namespace tokyo

@@ -1,0 +1,317 @@
+#include "Overlay.hpp"
+#include "Render.hpp"
+#include "Schemas.hpp"
+#include "Tiles.hpp"
+#include <charconv>
+#include <chrono>
+#include <functional>
+
+namespace tokyo {
+namespace {
+struct Options {
+    int frames = 180, width = 1440, height = 900, start = 0;
+    fs::path tiles, output;
+    string preset = "drive", modeName = "throughput";
+    RenderMode mode = RenderMode::Auto;
+};
+int number(std::string_view text, int lower, int upper) {
+    int result = 0;
+    const auto end = text.data() + text.size();
+    const auto [last, ec] = std::from_chars(text.data(), end, result);
+    const bool valid = ec == std::errc() && last == end && result >= lower && result <= upper;
+    if (!valid)
+        throw std::invalid_argument("Invalid benchmark value: " + string(text));
+    return result;
+}
+Options options(std::span<char*> args, int locations) {
+    Options opt;
+    while (!args.empty()) {
+        if (args.size() < 2)
+            throw std::invalid_argument("Missing value for " + string(args.front()));
+        const string key = args[0], value = args[1];
+        args = args.subspan(2);
+        if (key == "--frames")
+            opt.frames = number(value, 3, 1000000);
+        else if (key == "--width")
+            opt.width = number(value, 320, 4096);
+        else if (key == "--height")
+            opt.height = number(value, 240, 3072);
+        else if (key == "--start")
+            opt.start = number(value, 0, locations - 1);
+        else if (key == "--renderer")
+            opt.mode = renderMode(value);
+        else if (key == "--mode" && (value == "latency" || value == "throughput" || value == "stages"))
+            opt.modeName = value;
+        else if (key == "--tiles")
+            opt.tiles = value;
+        else if (key == "--out")
+            opt.output = value;
+        else if (key == "--preset" && (value == "drive" || value == "parked" || value == "cabin"))
+            opt.preset = value;
+        else
+            throw std::invalid_argument("Unknown benchmark option " + key + " " + value);
+    }
+    return opt;
+}
+double rounded(double value) {
+    return std::round(value * 1000) / 1000;
+}
+template <class T> Json histogram(const vector<FrameStats>& data, T field) {
+    vector<double> list;
+    list.reserve(data.size());
+    double sum = 0;
+    for (const auto& sample : data) {
+        const double value = std::invoke(field, sample);
+        list.push_back(value);
+        sum += value;
+    }
+    std::sort(list.begin(), list.end());
+    auto percentile = [&](double ratio) { return rounded(list[size_t((list.size() - 1) * ratio)]); };
+    return {{"mean", rounded(sum / list.size())},
+            {"p50", percentile(.5)},
+            {"p95", percentile(.95)},
+            {"p99", percentile(.99)},
+            {"max", rounded(list.back())}};
+}
+} // namespace
+
+int benchmark(const Catalog& catalog, std::span<char*> args) {
+    using Clock = std::chrono::steady_clock;
+    const auto opt = options(args, int(catalog.starts.size()));
+    const Point center = catalog.starts.at(opt.start).p;
+    Survey survey;
+    if (!opt.tiles.empty()) {
+        Stream stream(catalog, opt.tiles, true);
+        survey = stream.load(center);
+    }
+    const City city(catalog, center, std::move(survey), 780, 1);
+    Renderer renderer(catalog, opt.mode);
+    const Scene scene(city, catalog, renderer.materials());
+    renderer.setScene(scene);
+    Game game(catalog, city);
+    game.action(Action::Start);
+    const bool cabin = opt.preset == "cabin", moving = opt.preset != "parked";
+    game.camera = cabin ? 1 : 0;
+    game.prefs.moment = cabin ? 3 : 1;
+    game.prefs.weather = cabin ? 2 : 0;
+    game.driver.wipers = cabin ? 1 : 0;
+    // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
+    // from rendering time without driving the camera through stationary vehicles.
+    if (moving) {
+        game.guideTo(catalog.starts.at(opt.start == 0 ? 1 : 0));
+        game.action(Action::Pilot);
+    }
+    for (int i = 0; i < 180; ++i)
+        game.update(1.f / 60);
+    Overlay ui;
+    auto hud = renderer.hud(ui, game, opt.width, opt.height);
+    vector<Frame> trip;
+    const int duration = std::min(600, std::max(20, opt.frames));
+    trip.reserve(duration);
+    for (int i = 0; i < duration; ++i) {
+        trip.push_back(game.frame());
+        game.update(1.f / 60);
+    }
+    const bool timing = opt.modeName == "stages";
+    const bool serial = opt.modeName != "throughput";
+    if (timing && renderer.backend() != "metal4")
+        throw std::invalid_argument("Stage timestamps need Metal 4");
+    auto draw = [&](int frame, bool readback) {
+        auto image =
+            renderer.draw(scene, city, trip[frame % trip.size()], opt.width, opt.height, &hud, readback);
+        if (serial)
+            renderer.wait();
+        return image;
+    };
+    for (int i = 0; i < 20; ++i)
+        draw(i, false);
+    renderer.startProfile(timing);
+    const auto startTime = Clock::now();
+    for (int i = 0; i < opt.frames; ++i)
+        draw(i, false);
+    const auto results = renderer.finishProfile();
+    const double seconds = std::chrono::duration<double>(Clock::now() - startTime).count();
+    if (results.size() != size_t(opt.frames))
+        throw std::runtime_error("Missing GPU samples");
+    const auto stats = Json{{"cpuMs", histogram(results, &FrameStats::cpuMs)},
+                            {"gpuMs", histogram(results, &FrameStats::gpuMs)},
+                            {"waitMs", histogram(results, &FrameStats::waitMs)},
+                            {"directIndexedDraws", histogram(results, &FrameStats::draws)},
+                            {"icbExecutions", histogram(results, &FrameStats::executions)},
+                            {"bindings", histogram(results, &FrameStats::bindings)},
+                            {"copiedBytes", histogram(results, &FrameStats::copiedBytes)},
+                            {"candidates", histogram(results, &FrameStats::candidates)},
+                            {"visible", histogram(results, &FrameStats::visible)},
+                            {"triangles", histogram(results, &FrameStats::triangles)},
+                            {"encoderThreads", histogram(results, &FrameStats::workers)},
+                            {"indexedDraws", histogram(results, &FrameStats::indexedDraws)},
+                            {"tableWrites", histogram(results, &FrameStats::tableWrites)},
+                            {"instanceBytes", histogram(results, &FrameStats::instanceBytes)}};
+    Json result = {{"traceId", Trace::id()},
+                   {"build", Trace::build()},
+                   {"preset", opt.preset},
+                   {"backend", renderer.backend()},
+                   {"device", renderer.deviceName()},
+                   {"unifiedMemory", renderer.unifiedMemory()},
+                   {"metalCpp", TOKYO_METAL_CPP_REVISION},
+                   {"mode", opt.modeName},
+                   {"frames", opt.frames},
+                   {"width", opt.width},
+                   {"height", opt.height},
+                   {"msaa", renderer.sampleCount()},
+                   {"online", city.survey.online()},
+                   {"start", opt.start},
+                   {"seconds", rounded(seconds)},
+                   {"fps", rounded(opt.frames / seconds)},
+                   {"metrics", stats},
+                   {"displacementM", rounded(distance(trip.front().car.p, trip.back().car.p))}};
+    if (timing) {
+        for (size_t i = 0; i < gpuPasses.size(); ++i)
+            result["passIntervalsMs"][gpuPasses[i]] =
+                histogram(results, [i](const FrameStats& f) { return f.passes[i]; });
+    }
+    const Schemas schemas(catalog.root / "schemas");
+    const auto invalid = schemas.error("benchmark", result);
+    if (!invalid.empty())
+        throw std::runtime_error("Invalid benchmark report " + invalid);
+    log("benchmark", {{"report", result}});
+    if (!opt.output.empty()) {
+        fs::create_directories(opt.output);
+        for (int i : {0, opt.frames / 2, opt.frames - 1})
+            writeImage(opt.output / (std::to_string(i) + ".png"), draw(i, true));
+        std::ofstream report(opt.output / "benchmark.json");
+        report << result.dump(2) << '\n';
+        if (!report.flush())
+            throw std::runtime_error("Cannot write benchmark result");
+    }
+    std::cout << result.dump() << '\n';
+    return 0;
+}
+
+namespace {
+struct PixelError {
+    double mean, significant;
+    unsigned peak;
+};
+PixelError compare(const Picture& reference, const Picture& actual) {
+    const bool mismatch = !reference || reference.width != actual.width ||
+                          reference.height != actual.height || reference.rgba.size() != actual.rgba.size();
+    if (mismatch)
+        throw std::runtime_error("Invalid image dimensions in renderer comparison");
+    uint64_t sum = 0, changed = 0;
+    unsigned peak = 0;
+    for (size_t i = 0; i < reference.rgba.size(); i += 4) {
+        unsigned difference = 0;
+        for (size_t channel = 0; channel < 3; ++channel) {
+            const unsigned delta = std::abs(int(reference.rgba[i + channel]) - int(actual.rgba[i + channel]));
+            difference = std::max(difference, delta);
+            sum += delta;
+        }
+        peak = std::max(peak, difference);
+        if (difference > 8)
+            ++changed;
+        const bool opaque = reference.rgba[i + 3] == 255 && actual.rgba[i + 3] == 255;
+        if (!opaque)
+            throw std::runtime_error("Unresolved output pixel");
+    }
+    const double pixels = double(actual.width) * actual.height;
+    return {sum / (3 * pixels), double(changed) / pixels, peak};
+}
+} // namespace
+
+int compareRenderers(const Catalog& catalog, std::span<char*> args) {
+    const auto opt = options(args, int(catalog.starts.size()));
+    const Point center = catalog.starts.at(opt.start).p;
+    Survey survey;
+    if (!opt.tiles.empty()) {
+        Stream stream(catalog, opt.tiles, true);
+        survey = stream.load(center);
+    }
+    const City city(catalog, center, std::move(survey), 780, 1);
+    Renderer direct(catalog, RenderMode::Direct), metal(catalog, RenderMode::Metal4);
+    Scene scene(city, catalog, metal.materials());
+    Game game(catalog, city);
+    game.action(Action::Start);
+    game.guideTo(catalog.starts.at(opt.start == 0 ? 1 : 0));
+    game.action(Action::Pilot);
+    Overlay ui;
+    direct.setScene(scene);
+    metal.setScene(scene);
+    if (!opt.output.empty())
+        fs::create_directories(opt.output);
+    bool failed = false;
+    struct Shot {
+        string name;
+        int camera, hour, weather;
+        bool hud;
+    };
+    const Shot cases[] = {
+        {"day", 0, 1, 0, true},        {"night", 0, 3, 0, false},   {"cabin", 1, 3, 2, true},
+        {"cabin-day", 1, 1, 0, false}, {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
+        {"far", 4, 0, 1, true},        {"back", 0, 3, 2, true},     {"restore", 0, 1, 0, true}};
+    size_t index = 0;
+    for (const auto& shot : cases) {
+        const TraceSpan scope("compare");
+        game.camera = shot.camera;
+        game.prefs.moment = shot.hour;
+        game.prefs.weather = shot.weather;
+        game.driver.wipers = shot.weather > 0 ? 1 : 0;
+        game.keys.reverseView = shot.name == "back";
+        for (int i = 0; i < 35; ++i)
+            game.update(1.f / 60);
+        const Frame frame = game.frame();
+        const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
+        // Alternate odd HUD strides and readback with in-flight images. Force
+        // a scene swap as well, to cover caches that could outlive a scene.
+        if (index == 4) {
+            metal.setScene(scene);
+            direct.setScene(scene);
+        }
+        auto render = [&](Renderer& renderer) {
+            for (int i = 0; i < 4; ++i) {
+                auto pending = renderer.hud(ui, game, width, height);
+                renderer.draw(scene, city, frame, width, height, &pending);
+            }
+            Hud overlay;
+            if (shot.hud)
+                overlay = renderer.hud(ui, game, width, height);
+            return renderer.draw(scene, city, frame, width, height, shot.hud ? &overlay : nullptr, true);
+        };
+        const auto reference = render(direct);
+        const auto image = render(metal);
+        const auto error = compare(reference, image);
+        const auto& cpu = direct.captureStats();
+        const auto& gpu = metal.captureStats();
+        const bool pipeline = cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
+                              gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
+                              gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible &&
+                              gpu.bindings < cpu.bindings && gpu.triangles > 0;
+        const bool visibleChange = error.mean > .2 || error.significant > .003;
+        Json entry = {{"view", shot.name},
+                      {"width", width},
+                      {"height", height},
+                      {"meanRgbError", error.mean},
+                      {"maxRgbError", error.peak},
+                      {"changedFraction", error.significant},
+                      {"icbExecutions", gpu.executions},
+                      {"indexedDraws", gpu.indexedDraws},
+                      {"directIndexedDraws", cpu.draws}};
+        log("renderer_comparison", entry);
+        entry["traceId"] = Trace::id();
+        entry["ok"] = pipeline && !visibleChange;
+        entry["direct"] = direct.captureReport();
+        entry["metal4"] = metal.captureReport();
+        std::cout << entry.dump() << '\n';
+        failed |= !pipeline || visibleChange;
+        if (!opt.output.empty()) {
+            writeImage(opt.output / (shot.name + "-direct.png"), reference);
+            writeImage(opt.output / (shot.name + "-metal4.png"), image);
+        }
+        ++index;
+    }
+    if (failed)
+        throw std::runtime_error("Renderer comparison failed, see renderer_comparison events");
+    return 0;
+}
+
+} // namespace tokyo

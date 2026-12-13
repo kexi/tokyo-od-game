@@ -1,0 +1,234 @@
+#pragma once
+#include "Traffic.hpp"
+#include <deque>
+#include <map>
+
+namespace tokyo {
+enum class Action {
+    None,
+    Accept,
+    Back,
+    Up,
+    Down,
+    Left,
+    Right,
+    Click,
+    Title,
+    Resume,
+    Pause,
+    Help,
+    Credits,
+    Settings,
+    Start,
+    Nav,
+    Stations,
+    Mission,
+    CancelRoute,
+    Home,
+    Warp,
+    Reset,
+    Door,
+    Phone,
+    Taxi,
+    Talk,
+    Engine,
+    Pilot,
+    IndicatorsL,
+    IndicatorsR,
+    Hazard,
+    Belt,
+    Lights,
+    Beam,
+    Wipers,
+    Weather,
+    Time,
+    Camera,
+    PreviousCamera,
+    MiniMap,
+    Ground,
+    Sound,
+    Capture,
+    Replay,
+    Hud,
+    ResetView,
+    Paint,
+    Online,
+    Quality,
+    Volume,
+    Rules,
+    Speech,
+    Emergency,
+    Police,
+    Appear,
+    Pay,
+    Quit,
+    NextDay,
+    MapPoint,
+    Stats,
+    Traffic,
+    Layout
+};
+extern const std::map<string, Action> actions;
+enum class Screen {
+    Title,
+    Road,
+    Paused,
+    Settings,
+    Map,
+    Locations,
+    Phone,
+    Help,
+    Credits,
+    Parking,
+    Report,
+    Record,
+    Replay
+};
+struct Controls {
+    float throttle = 0, brake = 0, turn = 0;
+    bool handbrake = false, reverseView = false, horn = false, run = false;
+    bool manual() const { return throttle > 0 || brake > 0 || handbrake || std::abs(turn) > .06f; }
+};
+struct Preferences {
+    bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
+         ccd = false;
+    int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
+    float hour() const;
+    float rain(const Weather& live) const;
+    F4 color() const;
+};
+struct Record {
+    double distance = 0;
+    int points = 0, fines = 0, score = 0, trips = 0;
+    std::set<int> visited;
+};
+struct Ticket {
+    string name;
+    int points = 0, fine = 0;
+    float seconds = 0;
+};
+struct Driver {
+    Pose car;
+    float speed = 0, acceleration = 0, steering = 0, stopped = 0, brakeHeld = 0;
+    bool engine = true, belt = true, high = false, hazards = false, blinking = false;
+    int lights = 0, wipers = 0, indicator = 0;
+    float indicatorTurn = 0, wiperPhase = 0;
+    float rpm() const;
+    void advance(const Controls& input, float dt, float rain);
+    void updateBody(const City& city, float dt);
+    void updateLights(float seconds, float hour, float rain, bool onBrake);
+};
+struct Mission {
+    Place destination;
+    float started = 0, distance = 0, seconds = 0;
+    bool home = false;
+};
+struct Navigation {
+    string text;
+    int turn = 0;
+    float distance = 0, remaining = 0;
+};
+struct Call {
+    bool medical = false, police = false;
+    float wait = 0;
+    Point location{};
+};
+struct Environment {
+    Weather weather;
+    vector<BusLocation> buses;
+    bool loading = false;
+    string hardware;
+    float fps = 0;
+};
+struct Game {
+    explicit Game(const Catalog& source, const City& initial);
+    const Catalog& catalog;
+    const City* city;
+    Environment environment;
+    Preferences prefs;
+    std::optional<bool> streamingOverride;
+    bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
+    Record record;
+    Driver driver;
+    Traffic traffic;
+    Guidance guide;
+    std::optional<Mission> mission;
+    std::optional<Call> accident;
+    std::optional<Pose> parked;
+    std::optional<Place> relocation;
+    Place home;
+    Navigation nav;
+    Screen screen = Screen::Title, previous = Screen::Road;
+    Controls keys;
+    vector<int> choices;
+    vector<Ticket> tickets;
+    string address, street, notice, query, spoken, subtitle;
+    uint64_t ticks = 0;
+    static constexpr int frequency = 120;
+    float noticeTime = 0, seconds = 0, menuTime = 0, dayDistance = 0, zoom = 1, orbit = 0, tilt = 0,
+          walkYaw = 0, walkPhase = 0;
+    float mapScale = 1, parkingTime = 0, taxiDistance = 0, stuck = 0;
+    int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    bool posted = false, deck = false, automatic = false, walking = false, stations = false,
+         showGround = false;
+    bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
+    Point foot{};
+    bool playing() const { return screen == Screen::Road; }
+    bool inTaxi() const { return parked.has_value(); }
+    bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
+    Point position() const { return walking ? foot : driver.car.p; }
+    Point direction() const { return heading(walking ? walkYaw : driver.car.yaw); }
+    float leftTime() const;
+    int fare() const;
+    int rows() const;
+    Place item(int row) const;
+    int selectionStart() const;
+    void setQuery(const string& search);
+    void action(Action action, int parameter = 0);
+    void setScreen(Screen next);
+    void changeCity(const City& next, bool relocate = false);
+    void reset(Point p, Point dir = {1, 0});
+    void update(float elapsed);
+    void guideTo(const Place& place, bool timed = false, bool returning = false);
+    void stopGuide();
+    void say(string text, bool alert = false, float duration = 3.3f);
+    void setLive(Live live);
+    void orbitBy(float dx, float dy);
+    void zoomBy(float delta);
+    void save(const fs::path& path) const;
+    void restore(const fs::path& path);
+    Frame frame() const;
+    float replayProgress() const;
+
+  private:
+    float viewYaw = 0, turnReset = 0, stepTime = 0, flowTime = 0, statusTime = 0, routeTime = 0,
+          historyTime = 0;
+    float lastImpact = -10, forget = 0, lastSpoken = 0, stationary = 0;
+    float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    Point lastSample{};
+    std::map<int, float> stops;
+    std::map<string, float> violations;
+    std::deque<Frame> replay;
+    uint32_t serial = 0;
+    void tick(float dt);
+    void navigate();
+    void replan();
+    void pilot(float dt);
+    void movement(float dt);
+    void checkRules(Point before, float dt);
+    void book(const string& name, int points, int fine, float cooldown = 15);
+    void startMission(bool trip);
+    void door();
+    void taxi();
+    void visit();
+    void arrive();
+    void environmentUpdate();
+    void nextDay();
+    void talk();
+    void pauseAt(Screen next);
+};
+Ticket speedTicket(int excess, bool deck);
+string duration(float seconds);
+string metres(float length);
+string timeLabel(float hour);
+} // namespace tokyo

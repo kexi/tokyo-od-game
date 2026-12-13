@@ -1,0 +1,533 @@
+#include <metal_stdlib>
+using namespace metal;
+
+enum Surface : uint {
+    Matte, Asphalt, PaintLine, Concrete, Wall, Glass, BodyPaint, HeadLight, TailLight, Water,
+    Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
+    Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide, Cabin, Instrument, TurnLeft, TurnRight,
+    BeamLamp, ParkLamp, InteriorMirror
+};
+struct Globals {
+    float4 eye, forward, right, up, sun, sky, lightRight, lightUp, shadowCenter, display, car, travel, controls, cityGrid;
+};
+struct Vertex {
+    float3 point, normal;
+    float4 color;
+    float2 uv;
+    uint kind, tex;
+};
+struct Instance {
+    float4x4 transform;
+    float4 tint, lights;
+};
+struct Varying {
+    float4 position [[position]];
+    float3 point, normal;
+    float4 color;
+    float2 uv;
+    uint kind [[flat]], tex [[flat]];
+    float4 lights [[flat]];
+};
+struct Screen {
+    float4 position [[position]];
+    float2 uv;
+};
+constexpr sampler tileSampler(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+constexpr sampler screenSampler(coord::normalized,address::clamp_to_edge,filter::linear);
+constexpr sampler glossSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+constexpr sampler compareSampler(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+
+float hash(float2 p) {
+    float3 q=fract(p.xyx*float3(.1031,.103,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+float noise(float2 p) {
+    float2 i=floor(p),u=fract(p);
+    u=u*u*(3-2*u);
+    return mix(mix(hash(i),hash(i+float2(1,0)),u.x),mix(hash(i+float2(0,1)),hash(i+1),u.x),u.y);
+}
+float clouds(float2 uv) {
+    return .52*noise(uv)+.28*noise(uv*2.05)+.13*noise(uv*4.17)+.07*noise(uv*8.3);
+}
+float3 skyColor(float3 ray,constant Globals& g) {
+    float day=g.sun.w, dusk=g.sky.x, rain=g.up.w;
+    float h=pow(saturate(ray.y),.6);
+    float mu=saturate(dot(g.sun.xyz,ray));
+    float3 horizon=mix(float3(.036,.048,.083),float3(.78,.9,1.08),day);
+    horizon=mix(horizon,float3(1.7,.66,.24),dusk*(.4+.6*mu));
+    const float3 zenith=mix(float3(.002,.006,.024),float3(.075,.275,.63),day);
+    float3 col=mix(horizon,zenith,saturate(h*1.27));
+    col+=float3(1,.76,.52)*(.15*pow(mu,6.)+1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu))*day;
+    return mix(col,mix(float3(.019,.027,.05),float3(.50,.58,.69),day)*(.95-.45*h),rain*.83);
+}
+vertex Screen fullscreen(uint id [[vertex_id]]) {
+    float2 uv=float2((id<<1)&2,id&2);
+    return {float4(uv*float2(2,-2)+float2(-1,1),0,1),uv};
+}
+fragment float4 atmosphere(Screen v [[stage_in]],constant Globals& g [[buffer(1)]]) {
+    const float2 xy=v.uv*float2(2,-2)+float2(-1,1);
+    float3 r=normalize(g.forward.xyz+g.right.xyz*(xy.x/g.right.w)+g.up.xyz*(xy.y/g.forward.w));
+    float3 col=skyColor(r,g);
+    float2 uv=r.xz/max(.03,r.y+.045)*.76+g.eye.w*float2(.003,.0008);
+    const float n=clouds(uv);
+    float cover=smoothstep(.54-g.up.w*.24,.82-g.up.w*.21,n)*smoothstep(-.015,.24,r.y);
+    float3 cloud=mix(float3(.023,.033,.057),float3(1.13,1.13,1.09),g.sun.w)*(1.25-.3*n-.6*g.up.w);
+    col=mix(col,cloud,cover);
+    float stars=step(.9992,hash(floor(r.xy*1300.)))*(1-g.sun.w)*(1-g.up.w)*saturate(r.y);
+    return float4(col+stars,1);
+}
+float4 lightPosition(float3 p,constant Globals& g) {
+    float3 q=p-g.shadowCenter.xyz;
+    return float4(dot(q,g.lightRight.xyz)/g.lightRight.w,dot(q,g.lightUp.xyz)/g.lightRight.w,
+                  .56-dot(q,g.sun.xyz)/620.,1);
+}
+Varying prepare(Vertex a,Instance model) {
+    Varying v;
+    v.point=(model.transform*float4(a.point,1)).xyz;
+    v.normal=normalize((model.transform*float4(a.normal,0)).xyz);
+    v.color=a.color;
+    if(a.kind==BodyPaint||a.kind==Light||a.kind==Clothing)v.color=model.tint;
+    if(a.kind==Foliage&&a.color.w>0)v.color.rgb*=model.tint.rgb;
+    v.uv=a.uv;v.kind=a.kind;v.tex=a.tex;v.lights=model.lights;
+    return v;
+}
+#if GPU_DRIVEN
+// Static city vertices are already in world space. A zero instance ID is the
+// reserved marker for this stream, including in shadow and reflection passes.
+Varying cityVertex(Vertex a) {
+    Varying v;
+    v.point=a.point;v.normal=a.normal;v.color=a.color;
+    if(a.kind==BodyPaint||a.kind==Light||a.kind==Clothing)v.color=float4(1);
+    v.uv=a.uv;v.kind=a.kind;v.tex=a.tex;v.lights=0;
+    return v;
+}
+#endif
+vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
+                        const device Vertex* mesh [[buffer(0)]],constant Globals& g [[buffer(1)]],
+                        const device Instance* objects [[buffer(2)]]
+#if GPU_DRIVEN
+                    ,const device Vertex* models [[buffer(5)]]
+#endif
+                    ) {
+#if GPU_DRIVEN
+    Varying v=instance==0 ? cityVertex(mesh[id]) : prepare(models[id],objects[instance]);
+#else
+    Varying v=prepare(mesh[id],objects[instance]);
+#endif
+    float3 q=v.point-g.eye.xyz;
+    v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
+    return v;
+}
+struct ShadowVertex {
+    float4 position [[position]];
+    float2 uv;
+    uint kind [[flat]], tex [[flat]];
+};
+vertex ShadowVertex cast(uint id [[vertex_id]],uint instance [[instance_id]],
+                    const device Vertex* mesh [[buffer(0)]],constant Globals& g [[buffer(1)]],
+                    const device Instance* objects [[buffer(2)]]
+#if GPU_DRIVEN
+                    ,const device Vertex* models [[buffer(5)]]
+#endif
+                    ) {
+#if GPU_DRIVEN
+    const Vertex a=instance==0 ? mesh[id] : models[id];
+    const float3 p=instance==0 ? a.point : (objects[instance].transform*float4(a.point,1)).xyz;
+#else
+    const Vertex a=mesh[id];
+    const float3 p=(objects[instance].transform*float4(a.point,1)).xyz;
+#endif
+    return {lightPosition(p,g),a.uv,a.kind,a.tex};
+}
+#if GPU_DRIVEN
+// The ICB inherits buffer arguments. All texture handles travel together in a
+// tier 2 argument buffer referenced by its parent Metal 4 argument table.
+struct CityTextures {
+    texture2d_array<float> images;
+    depth2d<float> shadowMap;
+    texturecube<float> city;
+    texture2d<float> rear,coverage;
+};
+fragment void mask(ShadowVertex v [[stage_in]],constant CityTextures& tex [[buffer(6)]]) {
+    auto images=tex.images;
+#else
+fragment void mask(ShadowVertex v [[stage_in]],texture2d_array<float> images [[texture(0)]]) {
+#endif
+    if((v.kind==Foliage||v.kind==Sign)&&images.sample(tileSampler,v.uv,v.tex).a<.46)discard_fragment();
+}
+float shadowAt(float3 p,float3 n,constant Globals& g,depth2d<float> map){
+    float3 q=lightPosition(p+n*.04,g).xyz;
+    float2 uv=float2(.5,-.5)*q.xy+.5;
+    float edge=max(abs(q.x),abs(q.y));
+    if(edge>=1)return 1;
+    float d=q.z-.00014;
+    float s=0;
+    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)
+        s+=map.sample_compare(compareSampler,uv+float2(i,j)*g.lightUp.w*.92,d);
+    return mix(s/9.,1.,smoothstep(.86,1.,edge));
+}
+float3 reflection(float3 r,float3 p,constant Globals& g) {
+    float3 sky=skyColor(r,g);
+    float az=atan2(r.x,r.z);
+    float block=hash(float2(floor(az*7.5),floor(p.y*.025)));
+    float edge=.08+.53*block;
+    float3 building=mix(float3(.018,.025,.039),float3(.095,.13,.17),g.sun.w)*(.6+block*.88);
+    return mix(building,sky,smoothstep(edge-.018,edge+.014,r.y));
+}
+float3 officeLight(float2 uv,float seed,float mask,float day,float dusk) {
+    const float2 cell=floor(uv*4.);
+    const float chance=hash(cell+floor(seed*100));
+    const float variation=hash(cell.yx+6.27);
+    const float on=step(.61,chance)*smoothstep(.42,.87,mask);
+    const float3 temperature=mix(float3(1,.52,.23),float3(.78,.91,1),variation);
+    const float blind=mix(1.,.4,smoothstep(0.,.014,variation*.66-fract(uv.y*4.)));
+    return temperature*on*blind*(1.-day+dusk*.32)*(.12+variation*.61);
+}
+fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
+#if GPU_DRIVEN
+                              constant CityTextures& tex [[buffer(6)]]) {
+    auto images=tex.images;
+#else
+                              texture2d_array<float> images [[texture(0)]]) {
+#endif
+    float3 albedo=v.color.rgb;
+    if(v.tex>0){
+        float4 sample=images.sample(tileSampler,v.uv,v.tex);
+        if(sample.a<.46)discard_fragment();
+        albedo*=sample.rgb;
+    }
+    float3 light=float3(.036,.053,.09)+float3(.57,.64,.73)*g.sun.w;
+    float3 col=pow(max(albedo,.001),2.2)*light;
+    if(v.kind==Wall) {
+        const float mask=images.sample(tileSampler,v.uv,v.tex+1).r;
+        col+=officeLight(v.uv,v.color.r,mask,g.sun.w,g.sky.x);
+        col+=float3(.04,.046,.06)*mask;
+    }
+    if(v.kind==Light)col+=albedo*3.;
+    if(v.kind==HeadLight)col+=float3(1.,.96,.79)*(.07+v.lights.x*5.);
+    if(v.kind==TailLight)col+=float3(1.,.014,.004)*(.3+v.lights.y*3.8);
+    if(v.kind==RoadLight)col+=float3(1.5,1.2,.9)*(1.-g.sun.w);
+    return float4(col,1);
+}
+#if GPU_DRIVEN
+// A world-space grid avoids a depth prepass and also works on slopes and in a
+// rear-facing camera. Every bit is a conservative candidate, not a light sample.
+constant uint lightGridSide=32;
+constant float lightCell=8.f;
+struct Neighborhood {uint3 lamps,actors;};
+uint lightCellAt(float2 p,float2 eye) {
+    const int2 c=int2(floor((p-eye)/lightCell))+int(lightGridSide/2);
+    const uint2 clamped=uint2(clamp(c,0,int(lightGridSide)-1));
+    return clamped.y*lightGridSide+clamped.x;
+}
+bool nextBit(thread uint3& bits,thread uint& result){
+    if(!any(bits!=0u))return false;
+    const uint word=bits.x!=0u?0u:(bits.y!=0u?1u:2u);
+    const uint present=bits[word];
+    result=(word<<5u)+ctz(present);
+    bits[word]=present&(present-1u);
+    return true;
+}
+#endif
+fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
+#if GPU_DRIVEN
+                    constant CityTextures& tex [[buffer(6)]],
+                    const device Neighborhood* cells [[buffer(7)]],
+#else
+                    texture2d_array<float> images [[texture(0)]],depth2d<float> shadowMap [[texture(1)]],
+                    texturecube<float> city [[texture(2)]],texture2d<float> rear [[texture(3)]],texture2d<float> coverage [[texture(4)]],
+#endif
+                    constant float4* lamps [[buffer(3)]],
+                    constant float4* contacts [[buffer(4)]]) {
+#if GPU_DRIVEN
+    auto images=tex.images;
+    auto shadowMap=tex.shadowMap;
+    auto city=tex.city;
+    auto rear=tex.rear;
+    auto coverage=tex.coverage;
+#endif
+    const float3 p=v.point;
+    const float3 delta=g.eye.xyz-p;
+    const float dist=max(length(delta),.001);
+    const float3 view=delta/dist;
+    float3 n=normalize(v.normal);
+    if(dot(n,view)<0)n=-n;
+    float3 albedo=v.color.rgb;
+    float day=g.sun.w,dusk=g.sky.x,night=1-day,rain=g.up.w;
+    float3 emission=0;
+    float gloss=.04;
+    float3 env=0;
+    float ao=1;
+    float3 r=reflect(-view,n);
+    float facing=saturate(dot(n,view));
+    const float f2=(1.-facing)*(1.-facing);
+    float grazing=f2*f2;
+    const uint k=v.kind;
+    const bool pavement=k==Asphalt||k==PaintLine||k==Pavement;
+    if(v.tex!=0) {
+        float4 paint=images.sample(tileSampler,v.uv,v.tex);
+        if(paint.a<.46)discard_fragment();
+        albedo*=paint.rgb;
+    }
+    // The resolved HDR alpha is a coverage mask. Rain and windshield refraction stay outside the cabin.
+    if(k>=Cabin){
+        if(k==InteriorMirror){
+            float3 back=-g.travel.xyz;
+            float3 side=cross(back,float3(0.,1.,0.));
+            float2 projected=float2(dot(side,r),-r.y*2.46)/max(.1,dot(back,r));
+            return float4(rear.sample(screenSampler,projected*.5+.5).rgb*float3(.78,.86,.91),0.);
+        }
+        float3 base=pow(max(albedo,.001),2.2);
+        if(k==Instrument)return float4(base*(.76+.08*night),0.);
+        if(k!=Cabin){
+            const bool active=k==TurnLeft?(v.lights.z<-.5||v.lights.z>1.5):
+                    k==TurnRight?v.lights.z>.5:k==BeamLamp?v.lights.x>1.5:v.lights.w>.5;
+            return float4(base*(active?1.36:.012),0.);
+        }
+        const float3 fill=mix(float3(.054,.086,.14),float3(.44,.50,.59),day);
+        const float rim=(.015+.022*grazing)*(.26+.74*day)*(.4+.6*abs(n.y));
+        return float4(base*fill*(.45+.55*saturate(n.y+.4))+rim*float3(.62,.71,.91),0.);
+    }
+    if(k==Wall) {
+        const float height=max(0.,p.y-v.color.w);
+        float mask=images.sample(tileSampler,v.uv,v.tex+1).r;
+        float2 cell=floor(v.uv*4.);
+        float chance=hash(cell+floor(v.color.r*100));
+        float variation=hash(cell.yx+6.27);
+        float open=smoothstep(.45,.85,mask);
+        float reflectionRate=(.07+.75*grazing)*mask+.095*open;
+        r.y+=.024*(chance-.5);
+        const float3 skyline=reflection(r,p,g);
+        env=skyline*reflectionRate;
+        albedo*=1.-.22*open;
+        emission+=officeLight(v.uv,v.color.r,mask,day,dusk);
+        ao=.58+.42*smoothstep(0.,8.,height);
+        if(height<4.1){
+            float frame=step(.033,fract(v.uv.x*7.))*step(.29,height)*step(height,3.42);
+            float mullion=step(.955,fract(v.uv.x*1.25));
+            float under=step(3.42,height);
+            albedo=mix(float3(.22,.23,.22),albedo,under);
+            albedo*=1.-.47*frame;
+            env+=skyline*frame*.28;
+            emission=emission*under+float3(.85,.67,.45)*night*frame*(.04+.17*variation)*(1.-mullion);
+        }
+    }
+    if(k==Asphalt){
+        float patch=noise(p.xz*.09)*.19+noise(p.xz*.39)*.10;
+        float grain=hash(floor(p.xz*76));
+        albedo=albedo*1.36+float3(.058,.061,.065)+patch*.22;
+        albedo*=mix(.9+grain*.17,1.,smoothstep(4.,24.,dist));
+        albedo*=1.-rain*.31;
+        gloss=.04+rain*.51;
+    }
+    if(k==PaintLine) {
+        float wear=noise(p.xz*9);
+        albedo*=.9+wear*.13;
+        gloss=.11+rain*.56;
+    }
+    if(k==Concrete||k==Pavement||k==Roof){
+        albedo*=.86+.18*noise(p.xz*.37+p.y*.3);
+        if(k==Pavement)albedo*=1.18;
+    }
+    if(k==Foliage) {
+        albedo*=v.color.a<0?1.1:1.56;
+        ao=.62+.37*saturate(n.y+.45);
+    }
+    if(k==Water){
+        float t=g.eye.w;
+        n=normalize(float3(.023*sin(p.x*5.+t)+.019*sin(p.z*6.+t),1,.08*noise(p.xz*9.+t)-.04));
+        r=reflect(-view,n);
+        env=reflection(r,p,g)*(.32+.54*grazing);
+        albedo*=.47;gloss=.68;
+    }
+    if(k==BodyPaint||k==Glass){
+        bool glass=k==Glass;
+        gloss=glass?.68:.48;
+        // Filter footprint and clear-coat roughness both widen the specular lobe.
+        const float footprint=max(length(dfdx(r)),length(dfdy(r)))*float(city.get_width());
+        const float roughness=glass?1.64:2.53;
+        const float lod=clamp(max(roughness,log2(max(footprint,1.))+.42),1.,5.65);
+        const float3 reflected=city.sample(glossSampler,r,level(lod)).rgb;
+        const float fresnel=glass?.18+.27*grazing:.059+.32*grazing;
+        env=reflected*fresnel;
+        albedo*=glass?.48:.93;
+        ao=.58+.42*smoothstep(.08,1.35,p.y-g.car.y+.98);
+    }
+    if(k==HeadLight)emission=float3(1.,.96,.79)*(.07+v.lights.x*5.);
+    if(k==TailLight)emission=float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8);
+    if(k==ReverseLight&&v.lights.w>1.5)emission=float3(1.4);
+    if((k==BlinkerL&&(v.lights.z<-.5||v.lights.z>1.5))||(k==BlinkerR&&v.lights.z>.5))emission=float3(5.,1.25,.02);
+    if(k==Light)emission=albedo*albedo*4.;
+    if(k==RoadLight)emission=albedo*(night*5.+dusk);
+    if(k==Guide)emission=albedo*1.4;
+    float3 base=pow(max(albedo,float3(.001)),float3(2.2));
+    const float3 sun=g.sun.xyz;
+    float direct=saturate(dot(n,sun));
+    float sh=day>.01?shadowAt(p,n,g,shadowMap):1.;
+    if(k==Foliage)direct=.48+direct*.52;
+    float3 directColor=mix(float3(1.18,1.10,.96),float3(1.45,.64,.29),dusk);
+    float3 ambient=mix(float3(.095,.14,.24),float3(.46,.56,.71),day)*(.7+.3*saturate(n.y+.1));
+    ambient=mix(ambient,float3(.44,.51,.58)*(.3+.7*day),rain*.6);
+    if(pavement||k==Concrete||k==Foliage||k==Grass){
+        const float2 cell=(p.xz-g.cityGrid.xy)*g.cityGrid.z;
+        float blocked=coverage.sample(screenSampler,cell+.5).r;
+        blocked*=1.-smoothstep(.43,.496,max(abs(cell.x),abs(cell.y)));
+        ambient*=1.-float3(.72,.66,.54)*blocked;
+    }
+    float highlight=pow(saturate(dot(r,sun)),k==Asphalt?42.:174.);
+    float3 sunlight=directColor*day*sh*(1.-rain*.94);
+    float3 col=base*(ambient*ao+sunlight*direct)+env+emission+gloss*highlight*sunlight*2.2;
+    if(k==Sign)col+=base*(.18+night*.48);
+    if(pavement){
+        float2 fromCar=p.xz-g.car.xz;
+        float2 lateral=float2(g.travel.z,-g.travel.x);
+        float2 carSpace=float2(dot(fromCar,lateral),dot(fromCar,g.travel.xz));
+        float shadow=smoothstep(.7,1.55,length(carSpace/float2(1.04,2.22)));
+        col*=.28+.72*shadow;
+        if(dist<80){
+#if GPU_DRIVEN
+            uint3 bits=cells[lightCellAt(p.xz,g.eye.xz)].actors;
+            uint actorIndex;
+            while(nextBit(bits,actorIndex)){
+                const uint i=actorIndex*2u;
+#else
+            for(uint i=0;i<uint(g.controls.z);i+=2){
+#endif
+                const float4 actor=contacts[i],facing=contacts[i+1];
+                const float3 delta=p-actor.xyz;
+                if(abs(delta.y)>.58||dot(delta.xz,delta.xz)>72.)continue;
+                const float lateralDistance=dot(delta.xz,float2(facing.y,-facing.x));
+                const float longitudinal=dot(delta.xz,facing.xy);
+                float2 point=float2(lateralDistance,longitudinal);
+                const float edge=length(max(abs(point)-float2(actor.w,facing.z)*.72,0.));
+                const float occlusion=1.-smoothstep(.02,actor.w*.85,edge);
+                col*=1.-occlusion*(actor.w<.6?.56:.84);
+                if(actor.w>.6&&longitudinal<0){
+                    float2 halo=float2(abs(lateralDistance)-.69,(longitudinal+facing.z)*.6);
+                    col+=float3(.13,.002,.001)*exp(-dot(halo,halo)*1.6)*(night*.4+facing.w)*(.09*night+rain);
+                }
+            }
+        }
+        if(rain>.0){
+            float ripples=noise(p.xz*float2(3,5))*noise(p.xz*.84);
+            r.y+=.18*ripples;
+            col+=reflection(r,p,g)*rain*(.07+.24*grazing)*(.55+ripples);
+        }
+    }
+    if(dist<100&&(night+.65*dusk+rain*.5)>.01){
+        float3 localLight=0;
+#if GPU_DRIVEN
+        uint3 lampsHere=cells[lightCellAt(p.xz,g.eye.xz)].lamps;
+        uint i;
+        while(nextBit(lampsHere,i)){
+#else
+        for(uint i=0;i<uint(g.controls.y);i++){
+#endif
+            float3 toLight=lamps[i].xyz-p;
+            const float d2=dot(toLight,toLight);
+            if(d2>550.||toLight.y<0.)continue;
+            const float edge=saturate(1.-d2/550.);
+            float fall=edge*edge*54./(d2+20.);
+            float3 l=normalize(toLight);
+            float3 tint=float3(1.,.82,.57);
+            float cone=smoothstep(.21,.72,l.y);
+            localLight+=tint*fall*cone*(base*(.24+.76*saturate(dot(n,l)))+.1*gloss*pow(saturate(dot(l,r)),13.));
+            if(pavement)localLight+=tint*rain*.86*fall*pow(saturate(dot(l,r)),12.);
+        }
+        col+=localLight*(night+.53*dusk+rain*.27)*(1-smoothstep(72.,100.,dist));
+    }
+    float3 fromCar=p-g.car.xyz;
+    float forward=dot(fromCar,g.travel.xyz);
+    if(g.car.w>0&&forward>1.8&&forward<75.){
+        float side=dot(fromCar.xz,float2(g.travel.z,-g.travel.x));
+        float blend=smoothstep(2.,5.,forward)*(1.-smoothstep(15.,g.travel.w>1.?75.:49.,forward));
+        float cone=1.-smoothstep(.06,.33,(abs(side)-.68)/(forward+2.));
+        cone*=1.-smoothstep(-.055,g.travel.w>1.?.11:.015,fromCar.y/forward);
+        col+=base*float3(1.,.95,.89)*.88*cone*blend;
+    }
+    float fog=1.-exp(-dist*(.00060+rain*.0019+night*.00031)*exp(-max(0.,p.y)*.0035));
+    float3 haze=skyColor(normalize(float3(-view.x,.065,-view.z)),g);
+    col=mix(col,haze,fog);
+    return float4(max(col,float3(0)),1);
+}
+
+float3 film(float3 x) {
+    return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));
+}
+float bladeSweep(float2 glass,float2 pivot,float2 radii,float park,float sweep) {
+    float2 d=glass-pivot;
+    float a=atan2(d.y,-d.x);
+    float r=length(d);
+    float arc=smoothstep(park-.02,park+.01,a)*(1.-smoothstep(park+sweep-.02,park+sweep+.03,a));
+    return smoothstep(radii.x-.012,radii.x,r)*(1.-smoothstep(radii.y,radii.y+.012,r))*arc;
+}
+float2 glassDrops(float2 uv,constant Globals& g) {
+    // Intersect the view ray with the model's sloped windshield in car space (metres).
+    float2 xy=uv*float2(2.,-2.)+float2(-1.,1.);
+    float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
+    float3 f=g.travel.xyz,left=cross(float3(0.,1.,0.),f);
+    float3 d=float3(dot(ray,left),ray.y,dot(ray,f));
+    float3 eye=float3(-.37,.35125,-.07305);
+    float3 origin=float3(.7359,.1618,.9465);
+    float3 n=float3(0.,.8917,.4525);
+    float denominator=dot(n,d);
+    if(denominator<=.04)return float2(0.);
+    float3 offset=eye-origin+d*(dot(n,origin-eye)/denominator);
+    float2 glass=float2(-offset.x,dot(offset.yz,float2(.4525,-.8917)));
+    if(any(glass<0.)||any(glass>float2(1.4719,.837)))return float2(0.);
+    float2 smear=0.;
+    for(int i=0;i<2;i++){
+        float2 q=glass*(i==0?42.:87.);
+        q.y+=.23*g.eye.w;
+        float2 cell=floor(q);
+        float2 relative=fract(q)-float2(.32+.36*hash(cell+4.),.35+.3*hash(cell.yx));
+        float seed=hash(cell);
+        float lens=(1.-smoothstep(.055,.22,length(relative*float2(1.2,1.))))*smoothstep(.68,.86,seed);
+        smear+=lens*relative*float2(.018,-.024);
+    }
+    const float phase=g.controls.w;
+    float clean=bladeSweep(glass,float2(1.401,-.0281),float2(.145,.795),.0616,phase*1.4312);
+    clean=max(clean,bladeSweep(glass,float2(.746,-.024),float2(.19,.59),.0709,phase*1.4661));
+    return smear*(1.-.97*clean);
+}
+fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
+                        texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
+    const float2 uv=v.uv;
+    const float2 px=g.display.zw;
+    float2 coord=uv;
+    float t=g.eye.w,rain=g.up.w;
+    float4 primary=hdr.sample(screenSampler,coord);
+    float outside=g.sky.w>.5?primary.a:1.;
+    if(rain>0.&&g.sky.w>.5&&outside>.99){
+        const float2 distorted=uv+glassDrops(uv,g)*rain;
+        float4 throughGlass=hdr.sample(screenSampler,distorted);
+        if(throughGlass.a>=.99){coord=distorted;primary=throughGlass;}
+    }
+    float3 col=primary.rgb;
+    float3 glow=0;
+    #pragma clang loop unroll(full)
+    for(int i=0;i<12;++i){
+        float a=i*2.399963;
+        float2 samplePos=coord+float2(cos(a),sin(a))*px*(1.6+float(i)*.72);
+        float3 s=hdr.sample(screenSampler,samplePos).rgb;
+        glow+=max(s-.96,0.)*.012;
+    }
+    col+=glow;
+    if(rain>0.){
+        float drops=0;
+        for(int layer=0;layer<2;++layer){
+            float2 q=(uv+float2(uv.y*.082,-t*(1.35+.55*layer)))*float2(330-135*layer,23-9*layer);
+            float seed=hash(floor(q));
+            float2 f=fract(q);
+            drops+=step(.93,seed)*(1.-smoothstep(.02,.12,abs(f.x-.5)))*smoothstep(0.,.75,f.y);
+        }
+        col+=drops*rain*.12*outside;
+    }
+    const float2 c=uv-.5;
+    col*=g.sky.y*(.91+.68*(1.-g.sun.w))*(1.-dot(c,c)*.32);
+    float3 rgb=pow(film(col),float3(1./2.2));
+    rgb+=float3(.003,.006,.012)+.003*(hash(uv*g.display.xy)-.5);
+    const float4 ink=hud.sample(screenSampler,uv);
+    return float4(ink.rgb+(1.-ink.a)*rgb,1);
+}

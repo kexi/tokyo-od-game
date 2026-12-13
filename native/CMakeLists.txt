@@ -1,0 +1,127 @@
+cmake_minimum_required(VERSION 3.24)
+project(TokyoOpenDrive VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT APPLE)
+    message(FATAL_ERROR "Tokyo Open Drive requires macOS and a Metal GPU")
+endif()
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+set(CACHE_DIR "${CMAKE_BINARY_DIR}/.." CACHE PATH "Verified source downloads")
+include(Dependencies.cmake)
+include(EventList.cmake)
+include(StreetRules.cmake)
+
+add_library(drive STATIC
+    src/Benchmark.cpp src/City.cpp src/Game.cpp src/Driving.cpp src/Geometry.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
+    src/Navigation.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp)
+target_compile_features(drive PUBLIC cxx_std_20)
+target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
+target_include_directories(drive PUBLIC src)
+target_include_directories(drive SYSTEM PUBLIC "${CACHE_DIR}" "${draco_src}/src" "${CMAKE_BINARY_DIR}")
+target_link_libraries(drive PUBLIC Apple::MetalCpp draco::draco nlohmann_json_schema_validator "-framework AppKit"
+    "-framework CoreGraphics" "-framework CoreText" "-framework ImageIO"
+    "-framework CoreML" "-framework AudioToolbox" "-framework AVFAudio" "-framework GameController" "-framework CoreFoundation" objc curl z)
+target_precompile_headers(drive PRIVATE <nlohmann/json.hpp>)
+
+set_source_files_properties(src/Sky.cpp src/GpuDriven.cpp PROPERTIES COMPILE_OPTIONS "-fblocks")
+add_executable(sky-model EXCLUDE_FROM_ALL tools/SkyModel.cpp)
+target_include_directories(sky-model PRIVATE src)
+target_compile_features(sky-model PRIVATE cxx_std_20)
+execute_process(COMMAND /usr/bin/xcrun --find coremlcompiler
+    RESULT_VARIABLE coreml_status OUTPUT_VARIABLE coremlcompiler OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(coreml_status EQUAL 0)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Sky.mlmodelc/coremldata.bin"
+        COMMAND sky-model "${CMAKE_BINARY_DIR}/Sky.mlmodel"
+        COMMAND "${coremlcompiler}" compile "${CMAKE_BINARY_DIR}/Sky.mlmodel" "${CMAKE_BINARY_DIR}"
+        DEPENDS sky-model VERBATIM)
+    add_custom_target(build-sky DEPENDS "${CMAKE_BINARY_DIR}/Sky.mlmodelc/coremldata.bin")
+else()
+    message(STATUS "coremlcompiler unavailable. Using CPU sky visibility.")
+endif()
+
+set(APP "Tokyo Open Drive")
+add_executable(TokyoOpenDrive MACOSX_BUNDLE src/Main.cpp)
+target_link_libraries(TokyoOpenDrive PRIVATE drive)
+set_target_properties(TokyoOpenDrive PROPERTIES
+    OUTPUT_NAME "${APP}"
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
+    RUNTIME_OUTPUT_DIRECTORY "${ROOT}/out")
+
+# Always refresh the app's resources, even when only a data tile or the Metal source changed.
+set(bundle "$<TARGET_BUNDLE_DIR:TokyoOpenDrive>")
+set(resources "${bundle}/Contents/Resources")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${ROOT}/src/world/pavements.ts" "${ROOT}/src/game/roadNames.ts")
+# Keep endpoint IDs and the operator vocabulary in the same source of truth as the Web edition.
+file(STRINGS "${ROOT}/src/world/pavements.ts" pavement_lines REGEX "_tran_mvt_lod2\"")
+list(LENGTH pavement_lines ward_count)
+if(NOT ward_count EQUAL 23)
+    message(FATAL_ERROR "Expected 23 pavement sources")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/pavements.txt" "")
+foreach(line IN LISTS pavement_lines)
+    string(REGEX MATCH "[a-zA-Z0-9_/-]+_tran_mvt_lod2" slug "${line}")
+    file(APPEND "${CMAKE_BINARY_DIR}/pavements.txt" "${slug}\n")
+endforeach()
+file(READ "${ROOT}/src/game/roadNames.ts" road_names)
+string(REGEX MATCH "OPERATOR_WORDS = \\[[^]]+\\]" words "${road_names}")
+string(REGEX MATCHALL "\"[^\"]+\"" quoted "${words}")
+if(NOT quoted)
+    message(FATAL_ERROR "Missing operator vocabulary")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/names.txt" "")
+foreach(name IN LISTS quoted)
+    string(REPLACE "\"" "" name "${name}")
+    file(APPEND "${CMAKE_BINARY_DIR}/names.txt" "${name}\n")
+endforeach()
+if(TARGET build-sky)
+    add_custom_target(install-sky
+        COMMAND /usr/bin/rsync -a --delete "${CMAKE_BINARY_DIR}/Sky.mlmodelc/" "${resources}/Sky.mlmodelc/"
+        DEPENDS build-sky TokyoOpenDrive VERBATIM)
+endif()
+set(icon "${CMAKE_BINARY_DIR}/Drive.icns")
+add_custom_command(OUTPUT "${icon}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ROOT}/public/icon-192.png" -P "${CMAKE_CURRENT_SOURCE_DIR}/Icon.cmake"
+    DEPENDS "${ROOT}/public/icon-192.png" "${CMAKE_CURRENT_SOURCE_DIR}/Icon.cmake" VERBATIM)
+add_custom_target(package-mac ALL
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${resources}/licenses"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${ROOT}/LICENSE" "${icon}" "${ROOT}/public/icon-192.png" "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal" "${CMAKE_CURRENT_SOURCE_DIR}/src/Cull.metal"
+        "${CMAKE_BINARY_DIR}/pavements.txt" "${CMAKE_BINARY_DIR}/names.txt"
+        "${resources}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${metal_src}/LICENSE.txt" "${resources}/licenses/Metal-cpp.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${draco_src}/LICENSE" "${resources}/licenses/Draco.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${schema_src}/LICENSE" "${resources}/licenses/JSON-Schema.txt"
+    COMMAND /usr/bin/rsync -a --delete "${CMAKE_CURRENT_SOURCE_DIR}/schemas/" "${resources}/schemas/"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_BINARY_DIR}/benchmark.schema.json" "${resources}/schemas/"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CACHE_DIR}/JSON-LICENSE.txt"
+        "${CACHE_DIR}/EARCUT-LICENSE.txt" "${resources}/licenses"
+    COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/data/" "${resources}/data/"
+    COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/models/" "${resources}/models/"
+    COMMAND /usr/bin/rsync -a --delete "${ROOT}/assets/" "${resources}/assets/"
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${ROOT}/out/drive"
+    COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${bundle}"
+    DEPENDS TokyoOpenDrive "${icon}" VERBATIM)
+
+if(TARGET install-sky)
+    add_dependencies(package-mac install-sky)
+endif()
+
+enable_testing()
+add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp)
+target_link_libraries(drive-tests PRIVATE drive)
+add_test(NAME drive-tests COMMAND drive-tests "${resources}")
+
+add_test(NAME schema-lint COMMAND TokyoOpenDrive --check-schema)
+
+add_test(NAME schema-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckApi.cmake")
+
+add_test(NAME pilot-ginza COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ginza.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-logs")
+add_test(NAME pilot-trace COMMAND TokyoOpenDrive --check-schema log "${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl")
+set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)

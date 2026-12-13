@@ -1,0 +1,652 @@
+#include "Automation.hpp"
+#include "Apple.hpp"
+#include "Platform.hpp"
+#include <cctype>
+#include <chrono>
+
+namespace tokyo {
+namespace {
+using Clock = std::chrono::steady_clock;
+struct Failure : std::runtime_error {
+    string code;
+    Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
+};
+constexpr const char* screens[] = {"title", "road",    "paused",  "settings", "map",    "locations", "phone",
+                                   "help",  "credits", "parking", "report",   "record", "replay"};
+constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
+constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
+constexpr const char* times[] = {"morning", "day", "dusk", "night"};
+int indexOf(std::span<const char* const> list, const string& name) {
+    const auto item = std::find(list.begin(), list.end(), name);
+    if (item == list.end())
+        throw Failure("invalid_value", "Unsupported value " + name);
+    return int(item - list.begin());
+}
+double rounded(double value, double scale = 1000) {
+    return std::round(value * scale) / scale;
+}
+Json describePlace(const Place& item, int id, Point p) {
+    const auto geo = unproject(item.p);
+    return {{"id", id},
+            {"name", item.name},
+            {"category", item.category},
+            {"distanceM", rounded(distance(p, item.p))},
+            {"lat", geo.lat},
+            {"lon", geo.lon}};
+}
+Json nextLight(const Game& game) {
+    const auto& graph = game.city->graph;
+    const auto facing = game.direction(), front = game.position() + facing * (game.walking ? 0 : 2.16f);
+    float nearest = 125;
+    Json result = nullptr;
+    graph.stopGrid.visit(front, nearest, [&](int index) {
+        const auto& stop = graph.stops[index];
+        const auto diff = stop.line - front;
+        const auto alignment = dot(facing, stop.dir);
+        if (alignment < .64f)
+            return;
+        const auto gap = dot(diff, stop.dir) / alignment;
+        const bool ahead = gap >= -.05f && gap < nearest && stop.covers(front + facing * gap);
+        if (!ahead)
+            return;
+        constexpr const char* phases[] = {"green", "yellow", "red"};
+        const auto* light =
+            stop.signal < 0 ? "stop" : phases[int(graph.signals[stop.signal].lamp(stop.dir, game.seconds))];
+        nearest = gap;
+        result = {{"id", index}, {"distanceM", rounded(std::max(0.f, gap))}, {"light", light}};
+    });
+    return result;
+}
+Json surroundings(const Game& game, const Json& request) {
+    const auto here = game.position(), facing = game.direction();
+    const float radius = request.value("radius", 80.f);
+    const size_t limit = request.value("limit", 30u);
+    vector<Json> objects;
+    auto append = [&](const string& kind, Point p, float speed, int index) {
+        const auto delta = p - here;
+        const float gap = length(delta);
+        if (gap > radius)
+            return;
+        objects.push_back({{"kind", kind},
+                           {"id", index},
+                           {"distanceM", rounded(gap)},
+                           {"forwardM", rounded(dot(delta, facing))},
+                           {"leftM", rounded(dot(delta, left(facing)))},
+                           {"speedKmh", rounded(speed * 3.6)}});
+    };
+    for (const auto& d : game.traffic.cars) {
+        const auto n = objects.size();
+        append(d.pose.model, d.pose.p, d.speed, d.id);
+        if (objects.size() == n)
+            continue;
+        auto& car = objects.back();
+        car["waitSeconds"] = rounded(d.wait);
+        car["constraint"] = d.constraint;
+        if (d.guide.stoppingFor >= 0) {
+            const auto& stop = game.city->graph.stops[d.guide.stoppingFor];
+            car["stopId"] = d.guide.stoppingFor;
+            car["signalId"] = stop.signal;
+            car["mandatory"] = stop.mandatory;
+        }
+        car["remainingM"] = rounded(d.guide.remaining());
+        car["bearing"] = rounded(std::fmod(540. - d.pose.yaw / rad, 360.));
+    }
+    for (const auto& w : game.traffic.people)
+        append("pedestrian", w.pose.p, w.speed, w.id);
+    int i = 0;
+    for (const auto& signal : game.city->graph.signals)
+        append("signal", signal.p, 0, i++);
+    std::stable_sort(objects.begin(), objects.end(),
+                     [](const Json& a, const Json& b) { return a.at("distanceM") < b.at("distanceM"); });
+    if (objects.size() > limit)
+        objects.resize(limit);
+    Json result = {{"objects", std::move(objects)}};
+    const auto& graph = game.city->graph;
+    vector<Json> lines;
+    graph.stopGrid.visit(here, radius, [&](int index) {
+        const auto& stop = graph.stops[index];
+        const auto delta = stop.line - here;
+        const auto gap = length(delta);
+        if (gap > radius)
+            return;
+        constexpr const char* phases[] = {"green", "yellow", "red"};
+        const auto* light =
+            stop.signal < 0 ? "stop" : phases[int(graph.signals[stop.signal].lamp(stop.dir, game.seconds))];
+        lines.push_back({{"id", index},
+                         {"signalId", stop.signal},
+                         {"distanceM", rounded(gap)},
+                         {"forwardM", rounded(dot(delta, facing))},
+                         {"leftM", rounded(dot(delta, left(facing)))},
+                         {"bearing", rounded(std::fmod(540. - yawOf(stop.dir) / rad, 360.))},
+                         {"light", light},
+                         {"widthM", rounded(stop.width)},
+                         {"mandatory", stop.mandatory}});
+    });
+    std::stable_sort(lines.begin(), lines.end(),
+                     [](const Json& a, const Json& b) { return a.at("distanceM") < b.at("distanceM"); });
+    if (lines.size() > limit)
+        lines.resize(limit);
+    result["stops"] = std::move(lines);
+    const auto match = graph.locate(here, 24, facing, game.driver.car.height, false);
+    if (match) {
+        const auto& road = graph.roads[match.step.edge];
+        result["lane"] = {{"roadId", match.step.edge},
+                          {"widthM", road.width},
+                          {"forward", road.lanes(match.step.sign)},
+                          {"opposing", road.lanes(-match.step.sign)},
+                          {"leftOfCenterM", match.side},
+                          {"laneCenterM", road.laneOffset(match.step.sign)},
+                          {"noUturn", road.noUturn},
+                          {"closed", road.closed},
+                          {"roadEndM", road.length() - match.along}};
+    }
+    auto path = Json::array();
+    const auto& guide = game.guide;
+    for (size_t j = 0; j < guide.route.path.size() && path.size() < limit; ++j) {
+        const float ahead = guide.route.at[j] - guide.along;
+        if (ahead < -2 || ahead > radius)
+            continue;
+        const auto p = guide.route.path[j];
+        path.push_back({{"aheadM", rounded(ahead)}, {"x", rounded(p.x)}, {"z", rounded(p.z)}});
+    }
+    if (request.contains("sectionM")) {
+        const auto p = here + facing * request.at("sectionM").get<float>();
+        auto samples = Json::array();
+        for (int offset = -30; offset <= 30; offset++) {
+            const auto q = p + left(facing) * offset;
+            const auto surface = game.city->surfaceAt(q);
+            const auto* name = surface == Feature::Walk          ? "sidewalk"
+                               : surface == Feature::Island      ? "island"
+                               : surface == Feature::Carriageway ? "road"
+                               : surface == Feature::Junction    ? "junction"
+                               : surface == Feature::Water       ? "water"
+                                                                 : "unknown";
+            const auto ground = game.city->ground(q);
+            const auto nearest = graph.locate(q, 32, facing);
+            Json row = {{"leftM", offset},
+                        {"groundM", rounded(ground)},
+                        {"sourceM", rounded(game.city->survey.height(q))},
+                        {"roadM", rounded(game.city->roadHeight(q, ground))},
+                        {"surface", name}};
+            if (nearest) {
+                row["roadId"] = nearest.step.edge;
+                row["sideM"] = rounded(nearest.side);
+                row["widthM"] = rounded(graph.roads[nearest.step.edge].width);
+            }
+            samples.push_back(std::move(row));
+        }
+        result["section"] = std::move(samples);
+    }
+    result["path"] = std::move(path);
+    return result;
+}
+void input(Controls& keys, const Json& request) {
+    keys.throttle = request.value("throttle", keys.throttle);
+    keys.brake = request.value("brake", keys.brake);
+    keys.turn = request.value("steer", keys.turn);
+    keys.handbrake = request.value("handbrake", keys.handbrake);
+    keys.horn = request.value("horn", keys.horn);
+    keys.run = request.value("run", keys.run);
+    keys.reverseView = request.value("rear", keys.reverseView);
+}
+Json expect(const Json& state, const Json& request) {
+    const string path = request.at("path");
+    Json value;
+    try {
+        value = state.at(Json::json_pointer(path));
+    } catch (const Json::exception&) {
+        throw Failure("unknown_path", "No such state field " + path);
+    }
+    const bool same = !request.contains("eq") || value == request.at("eq");
+    const bool above = !request.contains("gte") || (value.is_number() && value >= request.at("gte"));
+    const bool below = !request.contains("lte") || (value.is_number() && value <= request.at("lte"));
+    if (!(same && above && below))
+        throw Failure("assertion_failed", path + " was " + value.dump());
+    return {{"path", path}, {"actual", std::move(value)}};
+}
+string token(const Json& row, const char* key, const string& fallback) {
+    if (!row.contains(key) || !row.at(key).is_string())
+        return fallback;
+    const auto value = row.at(key).get<string>();
+    const bool valid =
+        value.size() <= 80 && !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) {
+            return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+        });
+    return valid ? value : fallback;
+}
+} // namespace
+Json Automation::state() const {
+    const auto& g = *game;
+    const auto& d = g.driver;
+    const auto& keys = g.keys;
+    const auto pos = g.position();
+    const Geo geo = unproject(pos);
+    const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
+    const auto choice = g.typing() && g.rows()      ? g.item(g.selected).name
+                        : g.screen == Screen::Title ? catalog.starts.at(g.start).name
+                                                    : "";
+    return {{"tick", g.ticks},
+            {"seconds", double(g.ticks) / Game::frequency},
+            {"screen", screens[int(g.screen)]},
+            {"speedKmh", rounded(d.speed * 3.6)},
+            {"distanceM", rounded(g.dayDistance)},
+            {"position",
+             {{"lat", geo.lat},
+              {"lon", geo.lon},
+              {"x", rounded(pos.x)},
+              {"z", rounded(pos.z)},
+              {"y", rounded(g.walking ? city->ground(pos) : d.car.height)},
+              {"bearing", rounded(bearing)},
+              {"town", g.address}}},
+            {"road", {{"name", g.street}, {"limitKmh", g.limit}, {"deck", g.deck}, {"posted", g.posted}}},
+            {"driver",
+             {{"engine", d.engine},
+              {"belt", d.belt},
+              {"walking", g.walking},
+              {"taxi", g.inTaxi()},
+              {"autopilot", g.automatic},
+              {"camera", cameras[g.camera]},
+              {"steer", rounded(d.steering)},
+              {"lights", d.lights},
+              {"highBeam", d.high},
+              {"indicator", d.indicator},
+              {"hazards", d.hazards},
+              {"wipers", d.wipers}}},
+            {"navigation",
+             {{"target", g.mission ? g.mission->destination.name : ""},
+              {"turn", g.nav.text},
+              {"turnM", rounded(g.nav.distance)},
+              {"remainingM", rounded(g.nav.remaining)},
+              {"leftSeconds", rounded(g.leftTime())}}},
+            {"signal", nextLight(g)},
+            {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
+            {"weekday", weekday},
+            {"online", city->survey.online()},
+            {"weather", skies[g.prefs.weather]},
+            {"hour", rounded(g.prefs.hour())},
+            {"menu",
+             {{"index", g.screen == Screen::Title ? g.start : g.selected},
+              {"count", g.rows()},
+              {"query", g.typing() ? g.query : ""},
+              {"selection", choice}}},
+            {"options",
+             {{"rules", g.prefs.rules},
+              {"traffic", g.prefs.traffic},
+              {"hud", g.prefs.hud},
+              {"paint", g.prefs.paint}}},
+            {"inputs",
+             {{"throttle", keys.throttle},
+              {"brake", keys.brake},
+              {"steer", keys.turn},
+              {"rear", keys.reverseView},
+              {"handbrake", keys.handbrake},
+              {"horn", keys.horn},
+              {"run", keys.run}}},
+            {"accident", bool(g.accident)},
+            {"tripCount", g.record.trips},
+            {"score", g.record.score},
+            {"points", g.record.points},
+            {"fines", g.record.fines},
+            {"violations", g.tickets.size()},
+            {"lastViolation", g.tickets.empty() ? "" : g.tickets.back().name},
+            {"notice", g.noticeTime > 0 ? g.notice : ""}};
+}
+
+Automation::Automation(const Catalog& source, TestOptions settings)
+    : catalog(source), options(std::move(settings)), schemas(catalog.root / "schemas") {
+    options.output = fs::absolute(options.output).lexically_normal() / Trace::id();
+    if (options.online || !options.tiles.empty())
+        stream = std::make_unique<Stream>(catalog, options.tiles, !options.online);
+    reset();
+    if (options.window) {
+        prepareRenderer();
+        window = std::make_unique<TestWindow>(*renderer);
+        display();
+    }
+}
+Automation::~Automation() = default;
+std::unique_ptr<City> Automation::load(Point p, int minutes) {
+    const TraceSpan region("region");
+    Survey data;
+    if (stream)
+        data = stream->load(p);
+    auto next = std::make_unique<City>(catalog, p, std::move(data), minutes, weekday);
+    if (!next->spawn(p))
+        throw Failure("no_road", "No driveable road at that location");
+    return next;
+}
+void Automation::reset() {
+    weekday = 1;
+    auto next = load({}, 780);
+    auto initial = std::make_unique<Game>(catalog, *next);
+    initial->streamingOverride = bool(stream);
+    initial->prefs.muted = true;
+    initial->prefs.speech = false;
+    scene.reset();
+    game = std::move(initial);
+    city = std::move(next);
+}
+void Automation::sync() {
+    auto& g = *game;
+    // Interactive time and online toggles must not introduce wall time or downloads into a recording.
+    if (g.prefs.moment == 4)
+        g.prefs.moment = 0;
+    if (g.prefs.weather == 3)
+        g.prefs.weather = 0;
+    const bool moving = distance(g.position(), city->center) > 300;
+    if (!g.relocation && !g.refresh && !moving)
+        return;
+    const bool relocate = g.relocation.has_value();
+    // Lighting and weekday changes reuse the same survey. Recentring on the parked car can
+    // otherwise change the set of PLATEAU tiles required to replay an identical camera.
+    const auto p = relocate ? g.relocation->p : moving ? g.position() : city->center;
+    try {
+        auto next = load(p, int(g.prefs.hour() * 60));
+        g.changeCity(*next, relocate);
+        city = std::move(next);
+        scene.reset();
+        g.refresh = false;
+    } catch (...) {
+        g.relocation.reset();
+        throw;
+    }
+}
+void Automation::prepareRenderer() {
+    if (!renderer)
+        renderer = std::make_unique<Renderer>(catalog);
+    if (!scene) {
+        scene = std::make_unique<Scene>(*city, catalog, renderer->materials());
+        renderer->setScene(*scene);
+    }
+    game->environment.hardware =
+        renderer->deviceName() + "  /  " + (renderer->backend() == "metal4" ? "Metal 4" : "Metal");
+}
+void Automation::display() {
+    if (!window || done)
+        return;
+    if (!window->poll()) {
+        done = true;
+        return;
+    }
+    const auto [w, h] = window->size();
+    if (!dirty && w == width && h == height)
+        return;
+    width = w;
+    height = h;
+    prepareRenderer();
+    const auto hud = renderer->hud(ui, *game, w, h);
+    renderer->draw(*scene, *city, game->frame(), w, h, &hud);
+    dirty = false;
+}
+Json Automation::capture(const Json& request) {
+    const TraceSpan span("capture");
+    prepareRenderer();
+    width = request.value("width", 1440);
+    height = request.value("height", 900);
+    const bool show = request.value("hud", true);
+    Hud hud;
+    if (show)
+        hud = renderer->hud(ui, *game, width, height);
+    const auto image =
+        renderer->draw(*scene, *city, game->frame(), width, height, show ? &hud : nullptr, true);
+    if (!image)
+        throw Failure("empty_capture", "No rendered Metal frame");
+    const string base = std::to_string(++shots) + "-" + request.value("name", "frame");
+    const auto path = options.output / (base + ".png"), metadata = options.output / (base + ".json");
+    writeImage(path, image);
+    const auto& stats = renderer->captureStats();
+    log("captured", {{"path", path.string()},
+                     {"width", width},
+                     {"height", height},
+                     {"gameTime", game->seconds},
+                     {"backend", renderer->backend()},
+                     {"gpuMs", stats.gpuMs},
+                     {"triangles", stats.triangles}});
+    return {{"path", path.string()},
+            {"metadata", metadata.string()},
+            {"width", width},
+            {"height", height},
+            {"gpu", renderer->deviceName()},
+            {"render", renderer->captureReport()},
+            {"captureSpanId", Trace::current().spanId}};
+}
+Place Automation::place(const Json& request) const {
+    if (request.contains("query")) {
+        const auto hits = catalog.search(game->position(), request.at("query").get<string>());
+        if (hits.empty())
+            throw Failure("no_match", "No matching location");
+        return catalog.places.at(hits.front());
+    }
+    if (request.contains("lat")) {
+        auto p = project(request.at("lon").get<double>(), request.at("lat").get<double>());
+        const auto* town = catalog.town(p);
+        return {p, town ? town->name : "地図上の地点", "point", ""};
+    }
+    const bool start = request.contains("start");
+    const auto& list = start ? catalog.starts : catalog.places;
+    const size_t i = request.at(start ? "start" : "placeId").get<size_t>();
+    if (i >= list.size())
+        throw Failure("no_match", "Unknown place index");
+    return list[i];
+}
+void Automation::configure(const Json& request) {
+    auto& g = *game;
+    auto& prefs = g.prefs;
+    const int moment =
+        request.contains("time") ? indexOf(times, request.at("time").get<string>()) : prefs.moment;
+    const int day = request.value("weekday", weekday);
+    if (moment != prefs.moment || day != weekday) {
+        const int previous = prefs.moment, oldDay = weekday;
+        prefs.moment = moment;
+        weekday = day;
+        g.refresh = true;
+        try {
+            sync();
+        } catch (...) {
+            prefs.moment = previous;
+            weekday = oldDay;
+            g.refresh = false;
+            throw;
+        }
+    }
+    if (request.contains("weather")) {
+        prefs.weather = indexOf(skies, request.at("weather").get<string>());
+        g.driver.wipers = prefs.weather ? 1 : 0;
+    }
+    if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
+        g.action(Action::Traffic);
+    prefs.hud = request.value("hud", prefs.hud);
+    prefs.rules = request.value("rules", prefs.rules);
+    prefs.paint = request.value("paint", prefs.paint);
+    g.driver.car.tint = prefs.color();
+    if (request.contains("camera"))
+        g.camera = indexOf(cameras, request.at("camera").get<string>());
+    if (request.contains("yaw"))
+        g.orbit = float(request.at("yaw").get<double>() * rad);
+    if (request.contains("tilt"))
+        g.tilt = float(request.at("tilt").get<double>() * rad);
+    g.zoom = request.value("zoom", g.zoom);
+}
+
+Json Automation::execute(const Json& request) {
+    const string op = request.at("op");
+    auto& g = *game;
+    if (op == "help") {
+        Json starts = Json::array();
+        int i = 0;
+        for (const auto& start : catalog.starts)
+            starts.push_back(describePlace(start, i++, g.position()));
+        Json operations = Json::array();
+        const auto definition = readJson(catalog.root / "schemas/request.schema.json");
+        for (const auto& variant : definition.at("oneOf"))
+            for (const auto& name : variant.at("properties").at("op").at("enum"))
+                operations.push_back(name);
+        return {{"operations", operations},
+                {"starts", starts},
+                {"tickHz", Game::frequency},
+                {"schemaVersion", 1}};
+    }
+    if (op == "schema")
+        return readJson(catalog.root / "schemas" / (request.at("kind").get<string>() + ".schema.json"));
+    if (op == "state")
+        return Json::object();
+    if (op == "shutdown") {
+        done = true;
+        return Json::object();
+    }
+    if (op == "inspect")
+        return surroundings(g, request);
+    if (op == "expect")
+        return expect(state(), request);
+    if (op == "capture")
+        return capture(request);
+    if (op == "search") {
+        const auto list =
+            catalog.search(g.position(), request.at("query").get<string>(), request.value("stations", false));
+        const auto limit = std::min(list.size(), request.value("limit", size_t(10)));
+        Json hits = Json::array();
+        for (size_t i = 0; i < limit; ++i)
+            hits.push_back(describePlace(catalog.places.at(list[i]), list[i], g.position()));
+        return {{"places", std::move(hits)}, {"total", list.size()}};
+    }
+    if (op == "reset") {
+        reset();
+        return Json::object();
+    }
+    if (op == "route") {
+        g.guideTo(place(request));
+        g.setScreen(Screen::Road);
+    } else if (op == "warp") {
+        const auto destination = place(request);
+        auto next = load(destination.p, int(g.prefs.hour() * 60));
+        g.home = destination;
+        g.start = request.value("start", 0);
+        g.stopGuide();
+        g.relocation = destination;
+        g.didMove = false;
+        g.keys = {};
+        g.accident.reset();
+        g.changeCity(*next, true);
+        city = std::move(next);
+        scene.reset();
+        g.setScreen(Screen::Road);
+        g.noticeTime = 0;
+    } else if (op == "start")
+        g.action(Action::Start);
+    else if (op == "configure")
+        configure(request);
+    else if (op == "action") {
+        const auto name = request.at("name").get<string>();
+        const int index = request.value("index", 0);
+        if (name == "select" && (!g.typing() || index >= g.rows()))
+            throw Failure("unknown_row", "No such menu item");
+        g.action(actions.at(name), index);
+    } else if (op == "query") {
+        if (!g.typing())
+            throw Failure("wrong_screen", "Open the map or location picker first");
+        g.setQuery(request.at("text").get<string>());
+    } else if (op == "click") {
+        ui.draw(g, width, height);
+        if (!ui.activate(g, request.at("x").get<float>(), request.at("y").get<float>()))
+            throw Failure("no_control", "No button at these normalized coordinates");
+    } else if (op == "input" || op == "step") {
+        input(g.keys, request);
+        if (op == "step") {
+            const auto count = request.contains("seconds")
+                                   ? int(std::lround(request.at("seconds").get<double>() * Game::frequency))
+                                   : request.value("ticks", 1);
+            for (int i = 0; i < count; ++i) {
+                g.update(1.f / Game::frequency);
+                sync();
+            }
+        }
+    } else
+        throw Failure("unsupported_operation", "No implementation for " + op);
+    if (g.quit)
+        done = true;
+    if (g.photo) {
+        g.photo = false;
+        return capture(request);
+    }
+    sync();
+    return Json::object();
+}
+Json Automation::process(std::string_view line) {
+    const auto pool = autoreleasePool();
+    const auto began = Clock::now();
+    const auto elapsed = [&] {
+        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count();
+    };
+    Json request;
+    string reason, code;
+    if (line.size() > requestLimit) {
+        reason = "Request exceeds 65536 bytes";
+        code = "request_too_large";
+    } else
+        try {
+            std::set<string> fields;
+            request = Json::parse(line, [&](int depth, Json::parse_event_t event, Json& value) {
+                if (event == Json::parse_event_t::key && depth == 1 &&
+                    !fields.insert(value.get<string>()).second)
+                    throw Failure("invalid_request", "Duplicate request field");
+                if (depth > 6)
+                    throw Failure("invalid_request", "Excess nesting");
+                return true;
+            });
+        } catch (const Failure& e) {
+            code = e.code;
+            reason = e.what();
+        } catch (const Json::exception&) {
+            code = "invalid_json";
+            reason = "Expected one complete UTF-8 JSON object per line";
+        }
+    const auto op = token(request, "op", "invalid");
+    const auto id = token(request, "requestId", "auto-" + std::to_string(++requests));
+    const TraceSpan span("api", id);
+    Json response = {{"op", op},
+                     {"traceId", Trace::id()},
+                     {"requestId", id},
+                     {"spanId", Trace::current().spanId},
+                     {"build", Trace::build()},
+                     {"log", Trace::file().string()}};
+    try {
+        if (!reason.empty())
+            throw Failure(code, reason);
+        const auto issue = schemas.error("request", request);
+        if (!issue.empty())
+            throw Failure("invalid_request", issue);
+        log("api_request", {{"op", op}, {"command", request}});
+        dirty = true;
+        const auto result = execute(request);
+        response["ok"] = true;
+        response["result"] = result;
+        response["state"] = state();
+        if (result.contains("metadata")) {
+            std::ofstream file(result.at("metadata").get<string>());
+            file << response.dump(2) << '\n';
+            if (!file.flush())
+                throw Failure("write_failed", "Cannot write capture metadata");
+        }
+    } catch (const Failure& e) {
+        code = e.code;
+        reason = e.what();
+    } catch (const std::exception& e) {
+        code = "operation_failed";
+        reason = e.what();
+    }
+    if (!code.empty()) {
+        response.erase("result");
+        response["ok"] = false;
+        response["state"] = state();
+        response["error"] = {{"code", code}, {"message", reason}};
+    }
+    const auto invalid = schemas.error("response", response);
+    if (!invalid.empty())
+        throw std::logic_error("Internal response schema error " + invalid);
+    if (code.empty())
+        log("api_response", {{"op", op}, {"tick", game->ticks}, {"durationUs", elapsed()}});
+    else
+        log("api_error", {{"op", op}, {"reason", reason}, {"durationUs", elapsed()}});
+    return response;
+}
+} // namespace tokyo

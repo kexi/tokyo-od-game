@@ -1,0 +1,791 @@
+#define NS_PRIVATE_IMPLEMENTATION
+#define MTL_PRIVATE_IMPLEMENTATION
+#define CA_PRIVATE_IMPLEMENTATION
+#include "MetalRenderer.hpp"
+#include "Overlay.hpp"
+#include "SkyFilter.hpp"
+#include <chrono>
+#include <cstdlib>
+
+namespace tokyo {
+using namespace gpu;
+struct HudStorage {
+    size_t pitch = 0;
+    Ref<MTL::Buffer> buffer;
+    Ref<MTL::Texture> texture;
+    Bytes fallback;
+    uint8_t* data() { return buffer ? static_cast<uint8_t*>(buffer->contents()) : fallback.data(); }
+};
+RenderMode renderMode(std::string_view value) {
+    if (value == "auto")
+        return RenderMode::Auto;
+    if (value == "direct")
+        return RenderMode::Direct;
+    if (value == "metal4")
+        return RenderMode::Metal4;
+    throw std::invalid_argument("Expected renderer auto, direct or metal4");
+}
+void gpu::gatherLights(Lighting& lights, Uniforms& args, const Scene& scene, const Frame& frame) {
+    const Point eye = {args.eye.x, args.eye.z};
+    auto& nearby = lights.lamps;
+    size_t count = 0;
+    for (const auto& lamp : scene.lamps) {
+        const float d = distance(eye, {lamp.x, lamp.z});
+        if (d < 145 && count < nearby.size())
+            nearby[count++] = lamp;
+    }
+    args.controls.y = float(count);
+    auto& contacts = lights.contacts;
+    size_t used = 0;
+    auto contact = [&](Point p, float y, float angle, float radius, float length, float brake) {
+        if (used + 1 >= contacts.size() || distance(eye, p) > 80)
+            return;
+        contacts[used++] = extend(xyz(p, y), radius);
+        const auto dir = heading(angle);
+        contacts[used++] = F4{dir.x, dir.z, length, brake};
+    };
+    for (const auto& car : frame.traffic) {
+        const bool large = car.model == "truck10t" || car.model == "bus";
+        contact(car.p, car.height, car.yaw, large ? 1.23f : .98f, large ? 5.35f : 2.16f, car.lights.y);
+    }
+    for (const auto& person : frame.walkers)
+        contact(person.p, person.height, person.yaw, .41f, .45f, 0);
+    args.controls.z = float(used);
+}
+Uniforms gpu::mirror(Uniforms args) {
+    const F3 direction = -args.travel.xyz;
+    const F3 up = {0, 1, 0};
+    const F3 right = simd_cross(direction, up);
+    args.eye.xyz = args.car.xyz + up * .23f + direction * 1.5f;
+    args.forward = extend(direction, 2.46f);
+    args.up = extend(up, args.up.w);
+    args.right = extend(right, 1);
+    return args;
+}
+Uniforms gpu::reflection(Uniforms args, F3 center, int face) {
+    // Metal cube faces use the opposite horizontal convention from our camera.
+    constexpr F3 axes[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const F3 forward = axes[face];
+    const F3 up = face == 2 ? axes[5] : face == 3 ? axes[4] : axes[2];
+    args.eye.xyz = center;
+    args.forward = extend(forward, 1);
+    args.up = extend(up, args.up.w);
+    args.right = extend(simd_cross(up, forward), 1);
+    return args;
+}
+namespace {
+using namespace MTL;
+using Clock = std::chrono::steady_clock;
+double millis(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+void finish(CommandBuffer* buffer) {
+    if (!buffer)
+        return;
+    buffer->waitUntilCompleted();
+    if (buffer->status() == CommandBufferStatusError)
+        check(buffer->error());
+}
+constexpr auto colorFormat = PixelFormatRGBA16Float, depthFormat = PixelFormatDepth32Float,
+               outputFormat = PixelFormatBGRA8Unorm;
+constexpr int shadowSize = 2048;
+constexpr int probeSize = 192;
+constexpr float shadowRange = 118.f;
+struct ModelBuffer {
+    Ref<Buffer> vertices, indices;
+    size_t count = 0;
+    ModelBuffer(Device* device, const tokyo::Mesh& mesh) {
+        if (mesh.empty())
+            return;
+        vertices = take(device->newBuffer(mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex),
+                                          ResourceStorageModeShared),
+                        "vertex buffer");
+        indices = take(device->newBuffer(mesh.indices.data(), mesh.indices.size() * sizeof(uint32_t),
+                                         ResourceStorageModeShared),
+                       "index buffer");
+        count = mesh.indices.size();
+    }
+};
+struct Draw {
+    const ModelBuffer* model;
+    size_t start, count;
+    bool shadow;
+    bool visible;
+    bool mirror;
+};
+struct Slot {
+    FrameStats counters;
+    bool busy = false;
+    std::shared_ptr<HudStorage> hud;
+    Ref<CommandBuffer> work;
+    Ref<Buffer> instances;
+    Ref<Texture> overlay;
+};
+Uniforms parameters(const Frame& frame, int width, int height) {
+    const auto& camera = frame.camera;
+    const F3 forward = simd_normalize(camera.target - camera.eye);
+    const F3 right = simd_normalize(simd_cross(forward, F3{0, 1, 0}));
+    const auto top = simd_cross(right, forward);
+    const float aspect = float(width) / height;
+    const float projection = 1 / std::tan(camera.fov * float(rad) * .5f);
+    const float t = (frame.hour - 6.f) / 12.f * pi;
+    const float elevation = std::sin(t);
+    const float daylight = saturate((elevation + .13f) * 4.5f);
+    const float lowSun = saturate(1 - std::abs(elevation) * 2.55f) * daylight;
+    const F3 sun = simd_normalize(F3{std::cos(t), std::max(.16f, elevation * 1.42f), .5f + elevation * .26f});
+    const F3 lightRight = simd_normalize(simd_cross(-sun, F3{0, 1, 0}));
+    const F3 lightUp = simd_cross(lightRight, -sun);
+    F3 center = camera.eye + forward * 41.f;
+    const float units = shadowRange * 2 / shadowSize;
+    for (auto axis : {lightRight, lightUp}) {
+        const float delta = simd_dot(center, axis);
+        center += axis * (std::round(delta / units) * units - delta);
+    }
+    return {extend(camera.eye, frame.clock),
+            extend(forward, projection),
+            extend(right, projection / aspect),
+            extend(top, frame.rain),
+            extend(sun, daylight),
+            F4{lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
+            extend(lightRight, shadowRange),
+            extend(lightUp, 1.f / shadowSize),
+            extend(center, 0),
+            F4{float(width), float(height), 1.f / width, 1.f / height},
+            extend(xyz(frame.car.p, frame.car.height + 1.f), frame.headlights ? 1.f : 0.f),
+            extend(xyz(heading(frame.car.yaw)), frame.car.lights.x),
+            F4{float(frame.wipers), 0, 0, frame.sweep},
+            {}};
+}
+} // namespace
+
+struct Renderer::Impl : gpu::Resources {
+    Ref<MTL::CommandQueue> queue;
+    std::unique_ptr<GpuDriven> driven;
+    bool metal4 = false;
+    vector<Hud> hudPool;
+    Ref<MTL::Texture> clearHud;
+    size_t chunkCount = 0;
+    F3 probePosition{};
+    float probeHour = -1, probeRain = -1;
+    std::array<Slot, framesInFlight> slots;
+    size_t serial = 0;
+    bool profiling = false, timestamps = false;
+    vector<FrameStats> history;
+    FrameStats counters;
+    std::optional<FrameStats> captureMetrics;
+    std::map<string, ModelBuffer> models;
+    vector<ModelBuffer> chunks;
+    int w = 0, h = 0;
+    explicit Impl(const Catalog& catalog, RenderMode requested) {
+        if (requested == RenderMode::Auto) {
+            if (const char* value = std::getenv("TOKYO_RENDERER"))
+                requested = renderMode(value);
+        }
+        bool supported = false;
+        if (__builtin_available(macOS 26.0, *)) {
+            supported = device->supportsFamily(GPUFamilyMetal4) &&
+                        device->argumentBuffersSupport() == ArgumentBuffersTier2;
+        }
+        if (requested == RenderMode::Metal4 && !supported)
+            throw std::runtime_error("Metal 4 and tier 2 argument buffers required");
+        metal4 = requested != RenderMode::Direct && supported;
+        auto code = readBytes(catalog.root / "Drive.metal");
+        auto options = take(CompileOptions::alloc()->init(), "shader options");
+        if (metal4) {
+            const string prefix = "#define GPU_DRIVEN 1\n";
+            code.insert(code.begin(), prefix.begin(), prefix.end());
+            auto compute = readBytes(catalog.root / "Cull.metal");
+            code.push_back('\n');
+            code.insert(code.end(), compute.begin(), compute.end());
+            options->setLanguageVersion(LanguageVersion4_0);
+        }
+        code.push_back(0);
+        NS::Error* error = nullptr;
+        library.reset(device->newLibrary(str(reinterpret_cast<char*>(code.data())), options.get(), &error));
+        if (!library) {
+            check(error);
+            throw std::runtime_error("Metal library");
+        }
+        samples = device->supportsTextureSampleCount(4) ? 4 : 1;
+        sky = pipeline("fullscreen", "atmosphere", colorFormat, true, samples);
+        world = pipeline("geometry", "lit", colorFormat, true, samples);
+        probe = pipeline("geometry", "surroundings", colorFormat, true, 1);
+        probeSky = pipeline("fullscreen", "atmosphere", colorFormat, true, 1);
+        depth = pipeline("cast", "mask", PixelFormatInvalid, true, 1);
+        post = pipeline("fullscreen", "resolve", outputFormat, false, 1);
+        auto desc = take(DepthStencilDescriptor::alloc()->init(), "depth state");
+        desc->setDepthWriteEnabled(true);
+        desc->setDepthCompareFunction(CompareFunctionGreaterEqual);
+        nearDepth = take(device->newDepthStencilState(desc.get()), "reversed depth");
+        desc->setDepthCompareFunction(CompareFunctionLessEqual);
+        sunDepth = take(device->newDepthStencilState(desc.get()), "shadow depth");
+        shadow = texture(depthFormat, shadowSize, shadowSize, 1, false, true);
+        probeDepth = texture(depthFormat, probeSize, probeSize, 1, false, false);
+        auto cube = take(TextureDescriptor::alloc()->init(), "environment map");
+        cube->setTextureType(TextureTypeCube);
+        cube->setWidth(probeSize);
+        cube->setHeight(probeSize);
+        cube->setPixelFormat(colorFormat);
+        cube->setStorageMode(StorageModePrivate);
+        cube->setMipmapLevelCount(7);
+        cube->setUsage(TextureUsage(TextureUsageShaderRead | TextureUsageRenderTarget));
+        environment = take(device->newTexture(cube.get()), "reflection cube");
+        rear = texture(colorFormat, 640, 260, 1, false, true);
+        rearDepth = texture(depthFormat, 640, 260, 1, false, false);
+        Assets data(catalog);
+        materials = std::move(data.textures);
+        if (!metal4)
+            for (const auto& [key, mesh] : data.models)
+                models.try_emplace(key, device.get(), mesh);
+        auto tex = take(TextureDescriptor::alloc()->init(), "image array");
+        tex->setTextureType(TextureType2DArray);
+        tex->setArrayLength(data.images.size());
+        tex->setPixelFormat(PixelFormatRGBA8Unorm);
+        tex->setStorageMode(StorageModeShared);
+        tex->setWidth(512);
+        tex->setHeight(512);
+        tex->setMipmapLevelCount(10);
+        tex->setUsage(TextureUsageShaderRead);
+        atlas = take(device->newTexture(tex.get()), "materials");
+        for (size_t i = 0; i < data.images.size(); ++i)
+            atlas->replaceRegion(MTL::Region(0, 0, 512, 512), 0, i, data.images[i].rgba.data(), 512 * 4,
+                                 512 * 512 * 4);
+        clearHud = texture(PixelFormatRGBA8Unorm, 1, 1, 1, true, true, false);
+        constexpr uint32_t transparent = 0;
+        clearHud->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &transparent, 4);
+        if (metal4)
+            driven = std::make_unique<GpuDriven>(*this, data);
+        else {
+            queue = take(device->newCommandQueue(), "command queue");
+            auto* command = queue->commandBuffer();
+            auto* blit = command->blitCommandEncoder();
+            blit->generateMipmaps(atlas.get());
+            blit->endEncoding();
+            command->commit();
+            finish(command);
+        }
+        log("metal_ready", {{"device", device->name()->utf8String()},
+                            {"samples", samples},
+                            {"metalCpp", TOKYO_METAL_CPP_REVISION},
+                            {"metal4", device->supportsFamily(GPUFamilyMetal4)},
+                            {"unifiedMemory", device->hasUnifiedMemory()},
+                            {"backend", metal4 ? "metal4" : "direct"}});
+    }
+    Ref<RenderPipelineState> pipeline(const char* vertex, const char* fragment, PixelFormat format,
+                                      bool withDepth, int count) {
+        auto d = take(RenderPipelineDescriptor::alloc()->init(), "pipeline descriptor");
+        auto vs = take(library->newFunction(str(vertex)), vertex),
+             fs = take(library->newFunction(str(fragment)), fragment);
+        d->setLabel(str(fragment));
+        d->setSupportIndirectCommandBuffers(metal4 && std::string_view(vertex) != "fullscreen");
+        d->setVertexFunction(vs.get());
+        d->setFragmentFunction(fs.get());
+        if (format != PixelFormatInvalid)
+            d->colorAttachments()->object(0)->setPixelFormat(format);
+        if (withDepth)
+            d->setDepthAttachmentPixelFormat(depthFormat);
+        d->setRasterSampleCount(count);
+        NS::Error* error = nullptr;
+        Ref<RenderPipelineState> state(device->newRenderPipelineState(d.get(), &error));
+        if (!state)
+            check(error);
+        return state;
+    }
+    Ref<Texture> texture(PixelFormat fmt, int width, int height, int count, bool shared, bool sampled,
+                         bool target = true) {
+        auto d = take(TextureDescriptor::alloc()->init(), "texture descriptor");
+        d->setPixelFormat(fmt);
+        d->setWidth(width);
+        d->setHeight(height);
+        d->setTextureType(count > 1 ? TextureType2DMultisample : TextureType2D);
+        d->setSampleCount(count);
+        const bool transient =
+            metal4 && !sampled && target && !shared && device->supportsFamily(GPUFamilyApple1);
+        d->setStorageMode(shared      ? StorageModeShared
+                          : transient ? StorageModeMemoryless
+                                      : StorageModePrivate);
+        d->setUsage(TextureUsage((target ? int(TextureUsageRenderTarget) : 0) |
+                                 (sampled ? int(TextureUsageShaderRead) : 0)));
+        return take(device->newTexture(d.get()), "render texture");
+    }
+    ~Impl() {
+        for (size_t i = 0; i < slots.size(); ++i) {
+            try {
+                collect(i);
+            } catch (const std::exception& e) {
+                log("app_failed", {{"reason", e.what()}});
+            }
+        }
+    }
+    Hud hud(Overlay& ui, const Game& game, int width, int height, bool editing) {
+        const bool valid = width > 0 && height > 0 && width <= 8192 && height <= 8192;
+        if (!valid)
+            throw std::invalid_argument("Invalid HUD size");
+        // The UI refreshes independently of the world. A frame may still reference
+        // the previous bitmap even when this frame's allocator is already free.
+        std::erase_if(hudPool, [&](const Hud& old) { return old.width != width || old.height != height; });
+        auto free = std::find_if(hudPool.begin(), hudPool.end(),
+                                 [](const Hud& old) { return old.storage.use_count() == 1; });
+        if (free == hudPool.end()) {
+            auto storage = std::make_shared<HudStorage>();
+            storage->pitch = size_t(width) * 4;
+            if (metal4) {
+                const auto fmt = PixelFormatRGBA8Unorm;
+                const auto alignment = device->minimumLinearTextureAlignmentForPixelFormat(fmt);
+                storage->pitch = ((storage->pitch + alignment - 1) / alignment) * alignment;
+                storage->buffer =
+                    take(device->newBuffer(storage->pitch * height, ResourceStorageModeShared), "HUD buffer");
+                auto d = take(TextureDescriptor::alloc()->init(), "HUD descriptor");
+                d->setWidth(width);
+                d->setHeight(height);
+                d->setStorageMode(StorageModeShared);
+                d->setPixelFormat(fmt);
+                d->setUsage(TextureUsageShaderRead);
+                storage->texture =
+                    take(storage->buffer->newTexture(d.get(), 0, storage->pitch), "HUD texture");
+            } else
+                storage->fallback.resize(storage->pitch * height);
+            hudPool.push_back({width, height, std::move(storage)});
+            free = hudPool.end() - 1;
+        }
+        ui.draw(game, width, height, editing, free->storage->data(), free->storage->pitch);
+        return *free;
+    }
+    void collect(size_t index) {
+        auto& slot = slots[index];
+        if (!slot.busy)
+            return;
+        slot.busy = false;
+        if (driven)
+            driven->finish(index, slot.counters);
+        else {
+            auto* work = slot.work.get();
+            finish(work);
+            slot.counters.gpuMs = 1000. * (work->GPUEndTime() - work->GPUStartTime());
+            slot.work.reset();
+        }
+        slot.hud.reset();
+        if (profiling)
+            history.push_back(slot.counters);
+    }
+    void wait() {
+        for (size_t i = 0; i < slots.size(); ++i)
+            collect(i);
+    }
+    void resize(int width, int height) {
+        if (width == w && height == h)
+            return;
+        wait();
+        w = width;
+        h = height;
+        if (layer)
+            layer->setDrawableSize(CGSizeMake(width, height));
+        color = texture(colorFormat, w, h, 1, false, true);
+        if (samples > 1)
+            msaa = texture(colorFormat, w, h, samples, false, false);
+        z = texture(depthFormat, w, h, samples, false, false);
+        output = texture(outputFormat, w, h, 1, true, false);
+    }
+    void setScene(const Scene& scene) {
+        wait();
+        probeHour = -1;
+        chunks.clear();
+        constexpr int side = tokyo::sky::side;
+        if (scene.coverage.size() != side * side)
+            throw std::runtime_error("Missing sky coverage");
+        if (!coverage)
+            coverage = texture(PixelFormatR8Unorm, side, side, 1, true, true, false);
+        coverage->replaceRegion(MTL::Region(0, 0, side, side), 0, scene.coverage.data(), side);
+        chunkCount = scene.chunks.size();
+        if (driven)
+            driven->setScene(scene);
+        else
+            for (const auto& chunk : scene.chunks)
+                chunks.emplace_back(device.get(), chunk.mesh);
+    }
+    bool updateProbe(const Frame& frame) {
+        const F3 p = xyz(frame.car.p, frame.car.height + 1.38f);
+        const bool reusable = simd_distance(p, probePosition) < 1.65f &&
+                              std::abs(frame.hour - probeHour) < .025f && frame.rain == probeRain;
+        if (reusable)
+            return false;
+        probePosition = p;
+        probeHour = frame.hour;
+        probeRain = frame.rain;
+        return true;
+    }
+    void reflectCity(CommandBuffer* command, const Scene& scene, const Frame& frame, const Uniforms& main,
+                     Buffer* instances) {
+        for (int face = 0; face < 6; face++) {
+            const auto args = reflection(main, probePosition, face);
+            const F3 forward = args.forward.xyz, right = args.right.xyz;
+            counters.bindings += 4;
+            counters.copiedBytes += sizeof(Uniforms) * 2;
+            auto* pass = RenderPassDescriptor::renderPassDescriptor();
+            auto* color = pass->colorAttachments()->object(0);
+            color->setTexture(environment.get());
+            color->setSlice(face);
+            color->setLoadAction(LoadActionDontCare);
+            color->setStoreAction(StoreActionStore);
+            auto* d = pass->depthAttachment();
+            d->setTexture(probeDepth.get());
+            d->setClearDepth(0);
+            d->setLoadAction(LoadActionClear);
+            d->setStoreAction(StoreActionDontCare);
+            auto* enc = command->renderCommandEncoder(pass);
+            enc->setLabel(str("Bodywork reflections"));
+            enc->setRenderPipelineState(probeSky.get());
+            enc->setFragmentBytes(&args, sizeof(args), 1);
+            enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+            enc->setRenderPipelineState(probe.get());
+            enc->setDepthStencilState(nearDepth.get());
+            enc->setVertexBytes(&args, sizeof(args), 1);
+            enc->setVertexBuffer(instances, 0, 2);
+            enc->setFragmentTexture(atlas.get(), 0);
+            for (size_t i = 0; i < chunks.size(); i++) {
+                const auto& cell = scene.chunks[i];
+                const Point q = cell.center - frame.car.p;
+                const float depth = q.x * forward.x + q.z * forward.z;
+                const float side = q.x * right.x + q.z * right.z;
+                const bool beyond = length(q) > 220 + cell.radius;
+                const bool outside =
+                    forward.y == 0 && (depth < -cell.radius || std::abs(side) > depth + cell.radius * 1.5f);
+                if (beyond || outside)
+                    continue;
+                const auto& mesh = chunks[i];
+                enc->setVertexBuffer(mesh.vertices.get(), 0, 0);
+                counters.draws++;
+                counters.bindings++;
+                counters.triangles += mesh.count / 3;
+                enc->drawIndexedPrimitives(PrimitiveTypeTriangle, mesh.count, IndexTypeUInt32,
+                                           mesh.indices.get(), 0);
+            }
+            enc->endEncoding();
+        }
+        auto* blit = command->blitCommandEncoder();
+        blit->generateMipmaps(environment.get());
+        blit->endEncoding();
+    }
+    void rearView(CommandBuffer* command, Uniforms args, Buffer* instances, const vector<Draw>& draws) {
+        // A single wide rear view feeds all three mirrors, including moving traffic and pedestrians.
+        args = mirror(args);
+        counters.bindings += 4;
+        counters.copiedBytes += sizeof(Uniforms) * 2;
+        auto* pass = RenderPassDescriptor::renderPassDescriptor();
+        auto* c = pass->colorAttachments()->object(0);
+        c->setTexture(rear.get());
+        c->setLoadAction(LoadActionDontCare);
+        c->setStoreAction(StoreActionStore);
+        auto* depth = pass->depthAttachment();
+        depth->setTexture(rearDepth.get());
+        depth->setClearDepth(0);
+        depth->setLoadAction(LoadActionClear);
+        depth->setStoreAction(StoreActionDontCare);
+        auto* enc = command->renderCommandEncoder(pass);
+        enc->setLabel(str("Rear traffic"));
+        enc->setRenderPipelineState(probeSky.get());
+        enc->setFragmentBytes(&args, sizeof(args), 1);
+        enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+        enc->setDepthStencilState(nearDepth.get());
+        enc->setRenderPipelineState(probe.get());
+        enc->setVertexBytes(&args, sizeof(args), 1);
+        enc->setVertexBuffer(instances, 0, 2);
+        enc->setFragmentTexture(atlas.get(), 0);
+        for (const auto& draw : draws) {
+            if (!draw.mirror)
+                continue;
+            const auto& mesh = *draw.model;
+            enc->setVertexBuffer(mesh.vertices.get(), 0, 0);
+            enc->setVertexBufferOffset(draw.start * sizeof(Object), 2);
+            counters.draws++;
+            counters.bindings += 2;
+            counters.triangles += mesh.count / 3 * draw.count;
+            enc->drawIndexedPrimitives(PrimitiveTypeTriangle, mesh.count, IndexTypeUInt32, mesh.indices.get(),
+                                       0, draw.count);
+        }
+        enc->endEncoding();
+    }
+    Picture draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
+                 const Hud* overlay, bool readback) {
+        if (width < 1 || height < 1 || width > 8192 || height > 8192)
+            return {};
+        resize(width, height);
+        if (chunkCount != scene.chunks.size())
+            throw std::runtime_error("Stale scene");
+        const auto index = serial++ % slots.size();
+        auto& slot = slots[index];
+        const auto waiting = Clock::now();
+        collect(index);
+        auto* drawable = layer && !readback ? layer->nextDrawable() : nullptr;
+        if (layer && !readback && !drawable)
+            return {};
+        const auto start = Clock::now();
+        counters = {};
+        counters.frame = serial;
+        counters.timestamps = profiling && timestamps;
+        counters.waitMs = millis(waiting);
+        counters.workers = 1;
+        auto* target = drawable ? drawable->texture() : output.get();
+        auto args = parameters(frame, w, h);
+        args.cityGrid =
+            F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell), 0};
+        const bool refresh = updateProbe(frame);
+        if (driven) {
+            slot.hud = overlay ? overlay->storage : nullptr;
+            const Destination destination{target, slot.hud ? slot.hud->texture.get() : clearHud.get(),
+                                          drawable};
+            driven->encode(index, scene, city, frame, args, destination, refresh, probePosition, counters);
+        } else {
+            vector<Draw> draws;
+            vector<Object> instances(1);
+            const Point eye = {frame.camera.eye.x, frame.camera.eye.z};
+            const auto center = Point{args.shadowCenter.x, args.shadowCenter.z};
+            auto visible = [&](Point p, float radius) {
+                const auto a = p - eye;
+                const float depth = dot(a, {args.forward.x, args.forward.z});
+                const float side = dot(a, {args.right.x, args.right.z});
+                return depth >= -radius &&
+                       std::abs(side) < std::max(0.f, depth) / args.right.w + radius * 1.8f;
+            };
+            for (size_t i = 0; i < chunks.size(); ++i) {
+                const auto& c = scene.chunks[i];
+                const bool show = distance(eye, c.center) < c.range + c.radius && visible(c.center, c.radius);
+                const bool cast = distance(center, c.center) < shadowRange * 1.42f + c.radius;
+                const bool mirror = frame.cockpit &&
+                                    distance(eye, c.center) < std::min(230.f, c.range) + c.radius &&
+                                    dot(c.center - eye, heading(frame.car.yaw)) < c.radius;
+                if (show || cast || mirror)
+                    draws.push_back({&chunks[i], 0, 1, cast, show, mirror});
+            }
+            Instances objects;
+            objectsFor(objects, scene, city, frame, materials);
+            for (const auto& [key, group] : objects) {
+                const auto& model = models.at(key);
+                const auto start = instances.size();
+                const bool main = key == "car" || key == "wheel" || key == "caliper";
+                const bool landmark = key.starts_with("models/");
+                const bool far = landmark || key == "bus" || key == "truck10t";
+                for (const auto& obj : group) {
+                    const auto p = obj.transform.columns[3];
+                    const Point q = {p.x, p.z};
+                    if (!main && !far && !visible(q, 13) && distance(center, q) > 185)
+                        continue;
+                    instances.push_back(obj);
+                }
+                const auto count = instances.size() - start;
+                const bool cabin =
+                    key == "cockpit" || std::any_of(materials.joints.begin(), materials.joints.end(),
+                                                    [&](const Joint& part) { return key == part.name; });
+                const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
+                if (count)
+                    draws.push_back({&model, start, count, !cabin && !lens && key != "arrow", true,
+                                     !cabin && key != "arrow"});
+            }
+            const size_t bytes = instances.size() * sizeof(Object);
+            if (!slot.instances || slot.instances->length() < bytes)
+                slot.instances =
+                    take(device->newBuffer(std::max<size_t>(bytes * 2, 16384), ResourceStorageModeShared),
+                         "instances");
+            std::memcpy(slot.instances->contents(), instances.data(), bytes);
+            counters.instanceBytes = bytes;
+            counters.copiedBytes += bytes;
+
+            Lighting lights{};
+            gatherLights(lights, args, scene, frame);
+            const size_t count = size_t(args.controls.y), used = size_t(args.controls.z);
+            const auto& nearby = lights.lamps;
+            const auto& contacts = lights.contacts;
+            auto* command = queue->commandBuffer();
+            command->setLabel(str("Tokyo Open Drive"));
+            if (refresh)
+                reflectCity(command, scene, frame, args, slot.instances.get());
+            if (frame.cockpit)
+                rearView(command, args, slot.instances.get(), draws);
+            counters.bindings += 8 + 7 + 3;
+            counters.copiedBytes +=
+                6 * sizeof(Uniforms) + (std::max<size_t>(1, count) + std::max<size_t>(1, used)) * sizeof(F4);
+            auto drawList = [&](RenderCommandEncoder* enc, bool casting) {
+                enc->setVertexBytes(&args, sizeof(args), 1);
+                enc->setFragmentBytes(&args, sizeof(args), 1);
+                enc->setFragmentTexture(atlas.get(), 0);
+                enc->setVertexBuffer(slot.instances.get(), 0, 2);
+                for (const auto& draw : draws) {
+                    if (casting ? !draw.shadow : !draw.visible)
+                        continue;
+                    const auto& m = *draw.model;
+                    enc->setVertexBuffer(m.vertices.get(), 0, 0);
+                    enc->setVertexBufferOffset(draw.start * sizeof(Object), 2);
+                    counters.draws++;
+                    counters.bindings += 2;
+                    counters.triangles += m.count / 3 * draw.count;
+                    enc->drawIndexedPrimitives(PrimitiveTypeTriangle, m.count, IndexTypeUInt32,
+                                               m.indices.get(), 0, draw.count);
+                }
+                enc->endEncoding();
+            };
+            {
+                auto* pass = RenderPassDescriptor::renderPassDescriptor();
+                auto* d = pass->depthAttachment();
+                d->setTexture(shadow.get());
+                d->setClearDepth(1);
+                d->setLoadAction(LoadActionClear);
+                d->setStoreAction(StoreActionStore);
+                auto* enc = command->renderCommandEncoder(pass);
+                enc->setLabel(str("Sun shadow"));
+                enc->setDepthStencilState(sunDepth.get());
+                enc->setRenderPipelineState(depth.get());
+                enc->setDepthBias(1.5, 1.5, .0006);
+                drawList(enc, true);
+            }
+            {
+                auto* pass = RenderPassDescriptor::renderPassDescriptor();
+                auto* c = pass->colorAttachments()->object(0);
+                c->setTexture(samples > 1 ? msaa.get() : color.get());
+                if (samples > 1)
+                    c->setResolveTexture(color.get());
+                c->setLoadAction(LoadActionDontCare);
+                c->setStoreAction(samples > 1 ? StoreActionMultisampleResolve : StoreActionStore);
+                auto* d = pass->depthAttachment();
+                d->setTexture(z.get());
+                d->setClearDepth(0);
+                d->setLoadAction(LoadActionClear);
+                d->setStoreAction(StoreActionDontCare);
+                auto* enc = command->renderCommandEncoder(pass);
+                enc->setLabel(str("Atmosphere and city"));
+                enc->setRenderPipelineState(sky.get());
+                enc->setFragmentBytes(&args, sizeof(args), 1);
+                enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+                enc->setDepthStencilState(nearDepth.get());
+                enc->setRenderPipelineState(world.get());
+                enc->setFragmentTexture(shadow.get(), 1);
+                enc->setFragmentTexture(environment.get(), 2);
+                enc->setFragmentTexture(rear.get(), 3);
+                enc->setFragmentTexture(coverage.get(), 4);
+                enc->setFragmentBytes(nearby.data(), std::max<size_t>(1, count) * sizeof(F4), 3);
+                enc->setFragmentBytes(contacts.data(), std::max<size_t>(1, used) * sizeof(F4), 4);
+                drawList(enc, false);
+            }
+            {
+                auto* pass = RenderPassDescriptor::renderPassDescriptor();
+                auto* c = pass->colorAttachments()->object(0);
+                c->setTexture(target);
+                c->setLoadAction(LoadActionDontCare);
+                c->setStoreAction(StoreActionStore);
+                auto* enc = command->renderCommandEncoder(pass);
+                enc->setLabel(str("Optics and instruments"));
+                enc->setRenderPipelineState(post.get());
+                enc->setFragmentTexture(color.get(), 0);
+                const int ow = overlay ? overlay->width : 1, oh = overlay ? overlay->height : 1;
+                if (!slot.overlay || slot.overlay->width() != size_t(ow) ||
+                    slot.overlay->height() != size_t(oh))
+                    slot.overlay = texture(PixelFormatRGBA8Unorm, ow, oh, 1, true, true, false);
+                uint32_t clear = 0;
+                const void* pixels = overlay ? static_cast<const void*>(overlay->storage->data()) : &clear;
+                counters.copiedBytes += size_t(ow) * oh * 4;
+                slot.overlay->replaceRegion(MTL::Region(0, 0, ow, oh), 0, pixels, ow * 4);
+                enc->setFragmentTexture(slot.overlay.get(), 1);
+                enc->setFragmentBytes(&args, sizeof(args), 1);
+                enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+                enc->endEncoding();
+            }
+            if (drawable)
+                command->presentDrawable(drawable);
+            command->commit();
+            counters.candidates = scene.chunks.size() + objects.size();
+            counters.visible =
+                std::count_if(draws.begin(), draws.end(), [](const auto& draw) { return draw.visible; });
+            counters.indexedDraws = counters.draws;
+            slot.work.reset(command->retain());
+        }
+        counters.cpuMs = millis(start);
+        slot.counters = counters;
+        slot.busy = true;
+        if (!readback)
+            return {};
+        collect(index);
+        captureMetrics = slot.counters;
+        Picture capture{w, h, Bytes(size_t(w) * h * 4)};
+        target->getBytes(capture.rgba.data(), w * 4, MTL::Region(0, 0, w, h), 0);
+        for (size_t i = 0; i < capture.rgba.size(); i += 4)
+            std::swap(capture.rgba[i], capture.rgba[i + 2]);
+        return capture;
+    }
+};
+
+Renderer::Renderer(const Catalog& catalog, RenderMode mode) : impl(std::make_unique<Impl>(catalog, mode)) {
+}
+Renderer::~Renderer() = default;
+void Renderer::attach(CA::MetalLayer* layer) {
+    impl->layer.reset(layer->retain());
+    layer->setDevice(impl->device.get());
+    layer->setPixelFormat(outputFormat);
+    layer->setFramebufferOnly(true);
+    layer->setDisplaySyncEnabled(true);
+}
+const Materials& Renderer::materials() const {
+    return impl->materials;
+}
+void Renderer::setScene(const Scene& scene) {
+    impl->setScene(scene);
+}
+Hud Renderer::hud(Overlay& ui, const Game& game, int width, int height, bool editing) {
+    return impl->hud(ui, game, width, height, editing);
+}
+Picture Renderer::draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
+                       const Hud* overlay, bool readback) {
+    const auto pool = autoreleasePool();
+    return impl->draw(scene, city, frame, width, height, overlay, readback);
+}
+string Renderer::deviceName() const {
+    return impl->device->name()->utf8String();
+}
+int Renderer::sampleCount() const {
+    return impl->samples;
+}
+void Renderer::wait() {
+    impl->wait();
+}
+void Renderer::startProfile(bool timestamps) {
+    wait();
+    impl->history.clear();
+    impl->profiling = true;
+    impl->timestamps = timestamps;
+}
+vector<FrameStats> Renderer::finishProfile() {
+    wait();
+    impl->profiling = false;
+    std::sort(impl->history.begin(), impl->history.end(),
+              [](const auto& a, const auto& b) { return a.frame < b.frame; });
+    return std::move(impl->history);
+}
+string Renderer::backend() const {
+    return impl->metal4 ? "metal4" : "direct";
+}
+const FrameStats& Renderer::captureStats() const {
+    return impl->captureMetrics.value();
+}
+Json Renderer::captureReport() const {
+    const auto& stats = captureStats();
+    return {{"serial", stats.frame},
+            {"backend", backend()},
+            {"msaa", sampleCount()},
+            {"unifiedMemory", unifiedMemory()},
+            {"cpuMs", stats.cpuMs},
+            {"gpuMs", stats.gpuMs},
+            {"waitMs", stats.waitMs},
+            {"encoderThreads", stats.workers},
+            {"indexedDraws", stats.indexedDraws},
+            {"directIndexedDraws", stats.draws},
+            {"icbExecutions", stats.executions},
+            {"bindings", stats.bindings},
+            {"tableWrites", stats.tableWrites},
+            {"copiedBytes", stats.copiedBytes},
+            {"instanceBytes", stats.instanceBytes},
+            {"candidates", stats.candidates},
+            {"visible", stats.visible},
+            {"triangles", stats.triangles}};
+}
+bool Renderer::unifiedMemory() const {
+    return impl->device->hasUnifiedMemory();
+}
+} // namespace tokyo

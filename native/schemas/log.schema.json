@@ -1,0 +1,1128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Tokyo Open Drive / log v1",
+  "type": "object",
+  "required": ["ts", "seq", "elapsedUs", "event", "level", "build", "traceId", "spanId"],
+  "properties": {
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "elapsedUs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "level": {
+      "enum": ["info", "warn", "error"]
+    },
+    "build": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "traceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f-]{36}$"
+    },
+    "spanId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "parentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "mode": {
+      "type": "string"
+    },
+    "engine": {
+      "type": "string"
+    },
+    "log": {
+      "type": "string"
+    },
+    "status": {
+      "type": "integer"
+    },
+    "key": {
+      "type": "integer"
+    },
+    "down": {
+      "type": "boolean"
+    },
+    "gameTime": {
+      "type": "number"
+    },
+    "from": {
+      "type": "number"
+    },
+    "to": {
+      "type": "number"
+    },
+    "tick": {
+      "type": "integer"
+    },
+    "speed": {
+      "type": "number"
+    },
+    "distance": {
+      "type": "number"
+    },
+    "length": {
+      "type": "number"
+    },
+    "steps": {
+      "type": "integer"
+    },
+    "pilot": {
+      "type": "boolean"
+    },
+    "stops": {
+      "type": "integer"
+    },
+    "hour": {
+      "type": "number"
+    },
+    "weather": {
+      "type": ["integer", "boolean"]
+    },
+    "traffic": {
+      "type": "boolean"
+    },
+    "target": {
+      "type": "string"
+    },
+    "limit": {
+      "type": "number"
+    },
+    "name": {
+      "type": "string"
+    },
+    "bonus": {
+      "type": "number"
+    },
+    "streaming": {
+      "type": "boolean"
+    },
+    "warp": {
+      "type": "boolean"
+    },
+    "minutes": {
+      "type": "number"
+    },
+    "path": {
+      "type": "string"
+    },
+    "width": {
+      "type": "number"
+    },
+    "height": {
+      "type": "number"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "at": {
+      "type": "number"
+    },
+    "points": {
+      "type": "integer"
+    },
+    "fine": {
+      "type": "integer"
+    },
+    "town": {
+      "type": "string"
+    },
+    "kmh": {
+      "type": "number"
+    },
+    "person": {
+      "type": "boolean"
+    },
+    "vehicle": {
+      "type": "boolean"
+    },
+    "textures": {
+      "type": "integer"
+    },
+    "models": {
+      "type": "integer"
+    },
+    "chunks": {
+      "type": "integer"
+    },
+    "triangles": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "props": {
+      "type": "integer"
+    },
+    "roads": {
+      "type": "integer"
+    },
+    "signals": {
+      "type": "integer"
+    },
+    "buildings": {
+      "type": "integer"
+    },
+    "trees": {
+      "type": "integer"
+    },
+    "online": {
+      "type": "boolean"
+    },
+    "vectors": {
+      "type": "integer"
+    },
+    "dem": {
+      "type": "integer"
+    },
+    "device": {
+      "type": "string"
+    },
+    "samples": {
+      "type": "integer"
+    },
+    "noon": {
+      "type": "number"
+    },
+    "night": {
+      "type": "number"
+    },
+    "msaa": {
+      "type": "integer"
+    },
+    "buses": {
+      "type": "integer"
+    },
+    "cars": {
+      "type": "integer"
+    },
+    "pedestrians": {
+      "type": "integer"
+    },
+    "frames": {
+      "type": "integer"
+    },
+    "travel": {
+      "type": "number"
+    },
+    "destination": {
+      "type": "string"
+    },
+    "fps": {
+      "type": "number"
+    },
+    "x": {
+      "type": "number"
+    },
+    "z": {
+      "type": "number"
+    },
+    "road": {
+      "type": "string"
+    },
+    "yaw": {
+      "type": "number"
+    },
+    "y": {
+      "type": "number"
+    },
+    "tickets": {
+      "type": "integer"
+    },
+    "remaining": {
+      "type": "number"
+    },
+    "features": {
+      "type": "integer"
+    },
+    "min": {
+      "type": "number"
+    },
+    "max": {
+      "type": "number"
+    },
+    "nearest": {
+      "type": "number"
+    },
+    "transport": {
+      "type": "string"
+    },
+    "output": {
+      "type": "string"
+    },
+    "op": {
+      "type": "string"
+    },
+    "command": {
+      "type": "object"
+    },
+    "durationUs": {
+      "type": "integer"
+    },
+    "layers": {
+      "type": "integer"
+    },
+    "neuralLayers": {
+      "type": "integer"
+    },
+    "backend": {
+      "type": "string"
+    },
+    "maxError": {
+      "type": "number"
+    },
+    "cpuMs": {
+      "type": "number"
+    },
+    "modelMs": {
+      "type": "number"
+    },
+    "skyNoon": {
+      "type": "number"
+    },
+    "skyNight": {
+      "type": "number"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "metalCpp": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "metal4": {
+      "type": "boolean"
+    },
+    "unifiedMemory": {
+      "type": "boolean"
+    },
+    "report": {
+      "type": "object",
+      "properties": {
+        "traceId": {
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}$"
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preset": {
+          "enum": ["drive", "cabin", "parked"]
+        },
+        "backend": {
+          "enum": ["direct", "metal4"]
+        },
+        "mode": {
+          "enum": ["throughput", "latency", "stages"]
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unifiedMemory": {
+          "type": "boolean"
+        },
+        "metalCpp": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 1000000
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 320,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 3072
+        },
+        "msaa": {
+          "enum": [1, 4]
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "displacementM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "cpuMs": {
+              "$ref": "#/definitions/distribution"
+            },
+            "gpuMs": {
+              "$ref": "#/definitions/distribution"
+            },
+            "waitMs": {
+              "$ref": "#/definitions/distribution"
+            },
+            "directIndexedDraws": {
+              "$ref": "#/definitions/distribution"
+            },
+            "icbExecutions": {
+              "$ref": "#/definitions/distribution"
+            },
+            "bindings": {
+              "$ref": "#/definitions/distribution"
+            },
+            "copiedBytes": {
+              "$ref": "#/definitions/distribution"
+            },
+            "candidates": {
+              "$ref": "#/definitions/distribution"
+            },
+            "visible": {
+              "$ref": "#/definitions/distribution"
+            },
+            "triangles": {
+              "$ref": "#/definitions/distribution"
+            },
+            "encoderThreads": {
+              "$ref": "#/definitions/distribution"
+            },
+            "indexedDraws": {
+              "$ref": "#/definitions/distribution"
+            },
+            "tableWrites": {
+              "$ref": "#/definitions/distribution"
+            },
+            "instanceBytes": {
+              "$ref": "#/definitions/distribution"
+            }
+          },
+          "required": [
+            "cpuMs",
+            "gpuMs",
+            "waitMs",
+            "directIndexedDraws",
+            "icbExecutions",
+            "bindings",
+            "copiedBytes",
+            "candidates",
+            "visible",
+            "triangles",
+            "encoderThreads",
+            "indexedDraws",
+            "tableWrites",
+            "instanceBytes"
+          ],
+          "additionalProperties": false
+        },
+        "passIntervalsMs": {
+          "type": "object",
+          "properties": {
+            "cull": {
+              "$ref": "#/definitions/distribution"
+            },
+            "reflection": {
+              "$ref": "#/definitions/distribution"
+            },
+            "mirrors": {
+              "$ref": "#/definitions/distribution"
+            },
+            "shadow": {
+              "$ref": "#/definitions/distribution"
+            },
+            "world": {
+              "$ref": "#/definitions/distribution"
+            },
+            "post": {
+              "$ref": "#/definitions/distribution"
+            }
+          },
+          "required": ["cull", "reflection", "mirrors", "shadow", "world", "post"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "traceId",
+        "build",
+        "preset",
+        "backend",
+        "mode",
+        "device",
+        "unifiedMemory",
+        "metalCpp",
+        "frames",
+        "width",
+        "height",
+        "msaa",
+        "online",
+        "start",
+        "seconds",
+        "fps",
+        "displacementM",
+        "metrics"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "stages"
+          }
+        }
+      },
+      "then": {
+        "required": ["passIntervalsMs"],
+        "properties": {
+          "backend": {
+            "const": "metal4"
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["passIntervalsMs"]
+        }
+      }
+    },
+    "gpuMs": {
+      "type": "number",
+      "minimum": 0
+    },
+    "meanRgbError": {
+      "type": "number",
+      "minimum": 0
+    },
+    "maxRgbError": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "changedFraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "view": {
+      "type": "string",
+      "minLength": 1
+    },
+    "icbExecutions": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "indexedDraws": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "directIndexedDraws": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "event": {
+          "enum": ["session_start"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["mode", "engine", "log"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["session_end"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["status"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["input"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["key", "down", "gameTime"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["screen"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["from", "to", "gameTime"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["simulation"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tick", "speed", "distance"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["route_planned"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["length", "steps", "pilot", "stops"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["drive_started"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["hour", "weather", "traffic"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["mission"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["target", "distance", "limit"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["arrival"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["name", "bonus", "gameTime"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["region_requested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["streaming", "warp", "minutes"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["captured"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["path", "width", "height", "gameTime"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["violation"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["kind", "at", "points", "fine", "town", "kmh", "limit", "pilot"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["contact"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["speed", "person", "vehicle", "gameTime"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["models_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["textures", "models"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["scene_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["chunks", "triangles", "props"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["city_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["roads", "signals", "buildings", "trees", "online"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["survey_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["vectors", "dem", "models", "buildings"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["metal_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["device", "samples"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["metal_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["noon", "night", "msaa", "device"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["live_update"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["buses", "weather"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["traffic_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["cars", "pedestrians"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["desktop_test_passed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["frames", "travel", "destination", "width", "fps"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["models_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["triangles"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["spawn_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["x", "z", "road", "yaw", "width", "distance", "y", "town"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pilot_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["at", "travel", "speed", "pilot", "tickets"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["route_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["name", "length", "remaining"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["decoded_station"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["features", "buildings", "min", "max", "nearest"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["native_tests_passed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      }
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["api_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["transport", "output"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["api_request"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["requestId", "op", "command"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["api_response"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["requestId", "op", "tick", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["compute_plan"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["layers", "neuralLayers"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["occlusion"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["backend", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["occlusion_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["maxError", "cpuMs", "modelMs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["view_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["name", "width", "height"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["frame_metrics"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["noon", "night", "skyNoon", "skyNight"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signals_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["stops"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["trip_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["length", "remaining"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["drive_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["distance"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": [
+            "tile_skipped",
+            "ward_failed",
+            "plateau_failed",
+            "amedas_failed",
+            "odpt_failed",
+            "live_skipped",
+            "region_skipped",
+            "save_unreadable",
+            "cpu_fallback",
+            "api_disconnected",
+            "log_disabled",
+            "trace_limit"
+          ]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["sound_disabled"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["status"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["app_failed", "save_failed", "photo_failed"]
+        },
+        "level": {
+          "const": "error"
+        }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["api_error"]
+        },
+        "level": {
+          "const": "error"
+        }
+      },
+      "required": ["requestId", "op", "reason", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["native_test_failed"]
+        },
+        "level": {
+          "const": "error"
+        }
+      },
+      "required": ["message"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["action"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["name", "gameTime", "tick"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["benchmark"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["report"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["renderer_comparison"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "view",
+        "width",
+        "height",
+        "meanRgbError",
+        "maxRgbError",
+        "changedFraction",
+        "icbExecutions",
+        "indexedDraws",
+        "directIndexedDraws"
+      ]
+    }
+  ],
+  "definitions": {
+    "distribution": {
+      "type": "object",
+      "properties": {
+        "mean": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p50": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p95": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p99": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["mean", "p50", "p95", "p99", "max"],
+      "additionalProperties": false
+    }
+  }
+}
