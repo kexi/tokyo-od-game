@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Matrix4, Quaternion, Raycaster, Scene, Vector3 } from "three";
+import { Matrix4, Quaternion, Raycaster, Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";

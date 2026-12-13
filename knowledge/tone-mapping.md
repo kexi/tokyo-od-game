@@ -82,7 +82,7 @@ AgX は、線形 sRGB → Rec.2020 → inset 行列 → log2 → 6 次の多項�
 
 - three の `NodeMaterial` は光の計算の後に負を 0 に切るので、その後の `setupOutput` で符号つきの値に差し替える。[^three-tonemapping] フレームは半精度の浮動小数なので、負も持てる。
 - ブルームは負を 0 として読む。車内ミラーの面も符号つきで写す（`SignedBasicMaterial`。普通の材質だと、ミラーの中の赤信号が薄くなる）。
-- tests/signedRadiance.test.ts が、GPU なしで生成した WGSL と GLSL を見て、負が切られていないことを確かめる。three の更新で順序が変われば落ちる。
+- （three 時代）tests/signedRadiance.test.ts が、GPU なしで生成した WGSL と GLSL を見て、負が切られていないことを確かめていた。ネイティブ WebGPU（src/gpu）は出力を 0 で切らないので、移行で外した。
 - 半精度に丸めても、灯の色のずれは 0.4 段以内。
 - ACES も同じ方法なら青がそのまま出るが、前の見た目を変えないために触っていない。
 

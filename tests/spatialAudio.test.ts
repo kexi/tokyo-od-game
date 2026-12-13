@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from "three";
+import { Quaternion, Vector3 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import {
   birdCall,

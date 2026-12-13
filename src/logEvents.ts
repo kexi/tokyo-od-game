@@ -14,7 +14,7 @@ import { z } from "zod";
  * - the line's own keys (ts, level, event, traceId, spanId, parentId) are never event fields.
  *
  * Why not z.enum for kinds (violation kind, unit kind…): the schemas would have to import the game
- * modules that define them (three.js and the world among them) into the logger, which boot.ts and
+ * modules that define them (the renderer and the world among them) into the logger, which boot.ts and
  * the Node scripts load first; a string keeps the logger a leaf module. Strict objects still catch
  * a renamed or misspelt field, which is what goes wrong at call sites.
  */
@@ -166,6 +166,7 @@ export const LOG_EVENTS = {
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count, toneMap: z.string() }),
+  gpu_error: warning({ error }),
   /** src/render/grade.ts could not load the colour table: the picture is not graded. */
   grade_lut_failed: failedWith(),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),

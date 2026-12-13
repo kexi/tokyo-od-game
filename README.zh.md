@@ -6,9 +6,11 @@
 
 [▶ 26 秒视频（mp4）](docs/media/play.mp4)
 
-用东京都开放数据 × PLATEAU 3D 城市模型，驾车在东京 23 区四处探索的 three.js 3D 驾驶游戏。（中文名为“严守法令 TOKYO OPEN DRIVE”。）
+用东京都开放数据 × PLATEAU 3D 城市模型，驾车在东京 23 区四处探索的 3D 驾驶游戏。（中文名为“严守法令 TOKYO OPEN DRIVE”。）
 
 **游玩：** https://kexi.github.io/tokyo-od-game/
+
+游戏和资产管理页面的 3D 预览直接使用 WebGPU 渲染。请使用支持 WebGPU 的设备和浏览器，通过 HTTPS 或 `localhost` 打开页面。
 
 |                                          |                                                |
 | ---------------------------------------- | ---------------------------------------------- |
@@ -93,6 +95,8 @@ push 到 `main` 后，GitHub Actions 会部署到 GitHub Pages。
 
 | 路径                                         | 作用                                                                                                          |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `src/gpu/`                                   | WebGPU 渲染引擎、WGSL 着色器生成、场景图和 glTF 模型加载                                                      |
+| `src/tiles/`                                 | 3D Tiles：3d-tiles-renderer 的 core，加上移植到 src/gpu 的 three 层（渲染、加载区域、GPU 释放）               |
 | `src/geo/`                                   | WGS84、ECEF、ENU 之间的转换，浮动原点（LocalFrame），瓦片坐标，太阳位置                                       |
 | `src/world/`                                 | 地形（DEM→网格＋trimesh 碰撞体）、PLATEAU 建筑（3d-tiles-renderer＋碰撞体＋窗户着色器）、天空与天气、都营巴士 |
 | `src/physics/`                               | Rapier 的射线检测车辆                                                                                         |

@@ -1,4 +1,4 @@
-import { Color } from "three";
+import { Color } from "../gpu";
 import type { LeafKind } from "./streetTreeKinds";
 
 /**

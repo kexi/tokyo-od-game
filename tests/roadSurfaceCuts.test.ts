@@ -1,4 +1,4 @@
-import { type BufferGeometry, type Object3D, Scene, Vector3 } from "three";
+import { type BufferGeometry, type Object3D, Scene, Vector3 } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { readExpresswayFiles } from "../scripts/expresswayFiles";
 import { FrameWork } from "../src/game/frameWork";
@@ -17,7 +17,7 @@ import { RoadGraph, type RoadLine } from "../src/world/roads";
 // roadSurface.ts loads its asphalt maps at import; Node has no image to decode (as
 // tests/roadModelInvariance.test.ts stubs them), and the triangles do not depend on them.
 vi.mock("three", async (importOriginal) => {
-  const three = await importOriginal<typeof import("three")>();
+  const three = await importOriginal<typeof import("../src/gpu")>();
   class StubLoader {
     load() {
       return new three.Texture();

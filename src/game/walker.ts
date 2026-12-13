@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { MathUtils, Vector3, type PerspectiveCamera, type Scene } from "three";
+import { MathUtils, Vector3, type PerspectiveCamera, type Scene } from "../gpu";
 import { ADULT_KG } from "../physics/masses";
 import { animateHuman, createHuman, type HumanModel } from "../world/human";
 

@@ -9,7 +9,7 @@ import {
   type Material,
   type Object3D,
   type Scene,
-} from "three";
+} from "../gpu";
 import { facadeMaterial } from "./facade";
 
 type Compiler = {

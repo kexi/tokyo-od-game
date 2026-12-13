@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry } from "three";
+import { BufferAttribute, BufferGeometry } from "../gpu";
 
 /** Keep GPU buffers and geometry identity while the new road fits their reserved capacity. */
 export function updateRoadGeometry(current: BufferGeometry, source: BufferGeometry): BufferGeometry {

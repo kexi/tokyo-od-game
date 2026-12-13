@@ -10,7 +10,7 @@ How to set up the development environment for 法令厳守 TOKYO OPEN DRIVE, and
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | [Nix](https://nixos.org/download/) (with flakes enabled) | Provides all the tools used for development. You don't need to install any other tool separately   |
 | [direnv](https://direnv.net/) (optional)                 | Enters the development shell automatically when you enter the repository (`.envrc` is `use flake`) |
-| Google Chrome (or another Chromium-based browser)        | Playing and checking. Draws faster with WebGPU (WebGL 2 if WebGPU is not available)                |
+| Google Chrome (or another Chromium-based browser)        | Playing the game and previewing models require a device and browser with WebGPU support            |
 | macOS (Apple Silicon) or Linux                           | The Blender shell (`.#blender`) is not available on x86_64 macOS                                   |
 
 ## Setup
@@ -30,6 +30,7 @@ just serve-dev
 ```
 
 Open <http://localhost:5173/tokyo-od-game/> in the browser to see the title screen.
+The renderer uses WebGPU directly. Serve the site over HTTPS when testing outside `localhost`.
 
 - **The development shell** (`nix develop`) provides: Node.js 24, pnpm, just, lefthook, uv, yq, ffmpeg, gitleaks, pinact, actionlint, shellcheck, ruff.
 - **Git hooks** are installed automatically with `lefthook install` when you enter the development shell.
@@ -42,6 +43,7 @@ Open <http://localhost:5173/tokyo-od-game/> in the browser to see the title scre
 
 ```sh
 just serve-dev     # Development server
+just check-webgpu  # Test WebGPU in Chrome on your machine while just serve-dev runs in another terminal
 just check-all     # Check types, lint, formatting, tests, the justfile, Actions and knowledge (same as CI)
 just run-tests     # Unit tests (vitest) only
 just format-code   # Format (oxfmt)

@@ -1,10 +1,17 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "three";
+import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
 import { DeckOverhead } from "../src/world/deckOverhead";
 import type { RoadGraph, Segment } from "../src/world/roads";
-import { clashesOf, collidersKey, partOf, tagClashRole } from "../src/world/signClash/gather";
+import {
+  clashesOf,
+  collidersKey,
+  HIDE_PANEL_SHARE,
+  hidesInBuilding,
+  partOf,
+  tagClashRole,
+} from "../src/world/signClash/gather";
 import { buildingProbe, deckSlabs } from "../src/world/signClash/probes";
 import {
   checkSignClashes,
@@ -265,6 +272,24 @@ describe("clashesOf", () => {
     const b = boxTrimesh(world, [2, 0, 0], [3, 1, 1]);
     expect(collidersKey([a, b])).toBe(collidersKey([b, a]));
     expect(collidersKey([a])).not.toBe(collidersKey([a, b]));
+  });
+});
+
+describe("hidesInBuilding", () => {
+  it("hides a post in a building and a plate mostly in a wall, keeps a plate whose edge alone is", () => {
+    const at = { x: 0, y: 0, z: 0 };
+    const v = (rule: "X3" | "X4", value: number) => ({
+      rule,
+      family: "plate" as const,
+      sign: "",
+      role: "plate",
+      at,
+      value,
+    });
+    expect(hidesInBuilding([v("X3", 0.05)])).toBe(true);
+    expect(hidesInBuilding([v("X4", HIDE_PANEL_SHARE)])).toBe(true);
+    expect(hidesInBuilding([v("X4", 0.4)])).toBe(false);
+    expect(hidesInBuilding([])).toBe(false);
   });
 });
 

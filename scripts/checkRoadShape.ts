@@ -31,7 +31,7 @@ import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
 import { PolygonIndex } from "../src/world/polygonIndex.ts";
 import { WATER_ZOOM, waterPolygons } from "../src/world/waterGeometry.ts";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { TERRAIN_ZOOM } from "../src/config.ts";
 import { drawnGridOf, drawnHeightAt, type GridDem } from "../src/world/terrainSurface.ts";
 import { TERRAIN_SEGMENTS } from "../src/config.ts";

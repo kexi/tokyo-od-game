@@ -20,7 +20,7 @@ sources:
     title: ワープの帰属（交互 4 往復）
     author: claude-opus-5-5/1m
   - id: tests
-    resource: tests/facadeShadow.test.ts（three の影の材質が isShadowPassMaterial を持つこと、外壁の影の alpha が colorNode だけから来ること、外壁の色の関数が three の影の材質には定数を、自分の材質には色の段を返すこと。facade.ts だけを main に戻すと 3 件目が落ちることを確かめた）
+    resource: git:ab4c0666 の facadeShadow のテスト（ネイティブ WebGPU への移行で削除。three の影の材質が isShadowPassMaterial を持つこと、外壁の影の alpha が colorNode だけから来ること、外壁の色の関数が three の影の材質には定数を、自分の材質には色の段を返すこと。facade.ts だけを main に戻すと 3 件目が落ちることを確かめた）
     title: 近道が黙って外れないためのテスト
     author: claude-opus-5-5/1m
 ---
@@ -28,6 +28,8 @@ sources:
 # 何を変えたか
 
 three r186 は影のパスで、外壁の材質の `colorNode` の alpha を影の材質に写す（`Renderer._getShadowNodes` の `hasColorNode`）。外壁の `colorNode` は `surface()` の `Fn` で、窓の点灯・部屋の奥行き・雨・テクスチャ・微分を組み立てるので、alpha を読むだけのために影のシェーダーにそれが全部入っていた。perf-baseline.md の帰属（p0-attr-1、main 48dc699）で、最長の 533〜567 ms のフレームの約 400 ms がこの影のパスの組み立てで、中に外壁の TSL（`lampColour`・`hash12`）が出ていた。
+
+2026-12-13 の時点では履歴: ネイティブ WebGPU への移行（[ネイティブ WebGPU](native-webgpu.md)）で、src/gpu の影パスはアルファテストもマスクも無い材質の色の式を組まなくなり、この近道とテストは外した。以下は three 時代の記録。
 
 `src/world/facade.ts` の `surface()` は、組み立てている材質が three の影の材質（`isShadowPassMaterial`）なら、すぐ `vec4(0, 0, 0, 1)` を返す。外壁の alpha は常に 1 なので、影は同じになる。[^tests]
 

@@ -1,4 +1,4 @@
-import { Quaternion, Vector3, type Object3D } from "three";
+import { Quaternion, Vector3, type Object3D } from "../gpu";
 import * as i18n from "../i18n";
 import { formatDistance } from "../i18n/format";
 import { lawRef, violationName } from "../i18n/law";

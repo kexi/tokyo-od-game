@@ -9,8 +9,8 @@ import {
   type Scene,
   Vector2,
   Vector4,
-} from "three";
-import { MeshBasicNodeMaterial, type Node } from "three/webgpu";
+} from "../gpu";
+import { MeshBasicNodeMaterial, type Node } from "../gpu";
 import {
   attribute,
   cameraPosition,
@@ -38,7 +38,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import { GRAPHICS, QUALITY } from "../device";
 import type { XwTile } from "../expressway/format";
 import { FrameWork } from "../game/frameWork";

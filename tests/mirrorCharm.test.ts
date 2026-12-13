@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Quaternion, Vector3 } from "three";
+import { Quaternion, Vector3 } from "../src/gpu/math";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { charmOf, DEFAULT_PREFS, loadPrefs, SEAT_RANGE } from "../src/game/controlsHelp";
 import {

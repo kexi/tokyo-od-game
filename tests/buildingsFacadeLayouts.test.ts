@@ -9,7 +9,7 @@ import {
   Scene,
   type Object3D,
   type Vector2,
-} from "three";
+} from "../src/gpu";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";

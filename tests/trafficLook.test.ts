@@ -1,7 +1,7 @@
 // D3 (b)(e): a traffic car's look ahead along its lane, and the speed it can stop from in what it
 // sees. The player's car stands still in each case (the look takes it in as any obstacle).
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { MassClass } from "../src/physics/masses";

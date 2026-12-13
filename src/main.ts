@@ -5,7 +5,6 @@ import {
   Group,
   Matrix4,
   MathUtils,
-  type Material,
   type Object3D,
   Mesh,
   MeshBasicMaterial,
@@ -16,7 +15,7 @@ import {
   Sphere,
   Vector2,
   Vector3,
-} from "three";
+} from "./gpu";
 import type { z } from "zod";
 import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
@@ -655,11 +654,10 @@ async function main(): Promise<void> {
   log("data_loaded", { pois: pois.length, geoid: geoidGrid !== null });
 
   setLoading(() => i18n.t("loading.renderer"), 0.14);
-  // WebGPU where the browser has it, WebGL 2 otherwise or when 画質 描画方式 asks (render/renderer.ts).
   const { renderer, info: renderInfo } = await createRenderer(
     $<HTMLCanvasElement>("#scene"),
-    GRAPHICS.settings,
     QUALITY,
+    i18n.t("graphics.gpuRequired"),
   );
   // The sign faces' array textures are written on the GPU directly (world/signFaces.ts).
   bindSignFaceRenderer(renderer);
@@ -1093,8 +1091,7 @@ async function main(): Promise<void> {
     const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
     const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
     if (!isPlannable || isPlanned) return;
-    // Buildings that came before this plan are in its look; those that come while it runs are not.
-    wallsWaiting.length = 0;
+    // Buildings waiting stay waiting: looked at against this plan after the next physics step.
     const started = performance.now();
     const steps = planSidewalkSteps({
       graph,
@@ -1103,7 +1100,8 @@ async function main(): Promise<void> {
       roadAreas: paving.roads,
       isOpen: isUnbuilt,
     });
-    const plan = await work.run(steps);
+    isPlanningSidewalks = true;
+    const plan = await work.run(steps).finally(() => (isPlanningSidewalks = false));
     const ms = Math.round(performance.now() - started);
     // A piece's ring is its inner edge forward and its outer edge back, a point every 2 m.
     const points = plan.polygons.flatMap(({ rings: [ring] }) => {
@@ -1118,7 +1116,6 @@ async function main(): Promise<void> {
       );
     });
     paving.plan = { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
-    checkWalls();
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
@@ -1253,20 +1250,36 @@ async function main(): Promise<void> {
    * new plan is waited for or made, and looked at against it once it is in.
    */
   const wallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
-  /** A tile's buildings can be hit from now on: look for them over the planned 歩道. */
+  /** Whether a sidewalk plan is being made (planPaving). */
+  let isPlanningSidewalks = false;
+  /**
+   * A tile's buildings came: look for them over the planned 歩道 after the next physics step (a
+   * collider made now is hit by no ray before world.step: looked at at once, 3 of 5 loads of 中野
+   * kept 歩道 under buildings). While a new plan is waited for, the wait starts again.
+   */
   const planWallsCame = (centre: Vector3, radius: number) => {
     if (isSidewalkPlanOff) return;
     wallsWaiting.push({ centre: centre.clone(), radius });
-    checkWalls();
+    if (planWallsTimer !== null) waitForWalls();
+  };
+  /** Plan again once no more buildings have come for PLAN_WALLS_WAIT_MS. */
+  const waitForWalls = () => {
+    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
+    planWallsTimer = setTimeout(() => {
+      planWallsTimer = null;
+      planOnStreets();
+    }, PLAN_WALLS_WAIT_MS);
   };
   /**
    * If a building that came after the plan stands over a planned 歩道 (a point every 2 m along its
-   * middle), plan again once the buildings have stopped coming for a while.
+   * middle), plan again once the buildings have stopped coming for a while. Called after a physics
+   * step, with buildings waiting.
    */
   const checkWalls = () => {
     const plan = lastPaving?.plan;
-    // No plan: the next one looks for every building there is.
-    if (!plan) wallsWaiting.length = 0;
+    // No plan and none being made: the next one looks for every building there is. While the first
+    // is made, the buildings wait for it (it may have looked past them already).
+    if (!plan && !isPlanningSidewalks) wallsWaiting.length = 0;
     if (!plan || plan.isStale) return;
     const isUnder = wallsWaiting.some(({ centre, radius }) =>
       plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
@@ -1274,11 +1287,7 @@ async function main(): Promise<void> {
     wallsWaiting.length = 0;
     if (!isUnder) return;
     plan.isStale = true;
-    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
-    planWallsTimer = setTimeout(() => {
-      planWallsTimer = null;
-      planOnStreets();
-    }, PLAN_WALLS_WAIT_MS);
+    waitForWalls();
   };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
@@ -2926,16 +2935,8 @@ async function main(): Promise<void> {
     const size = hasShadows ? Number(g.shadows) : env.sun.shadow.mapSize.x;
     const isShadowChanged = hasShadows !== renderer.shadowMap.enabled || env.sun.shadow.mapSize.x !== size;
     if (!isShadowChanged) return;
-    // The shadow node resizes its map to mapSize itself.
     env.sun.shadow.mapSize.set(size, size);
-    const isToggled = hasShadows !== renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = hasShadows;
-    if (!isToggled) return;
-    // Materials build the shadow lookups in or out: have them rebuilt.
-    scene.traverse((o) => {
-      const m = (o as Mesh).material as Material | Material[] | undefined;
-      for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true;
-    });
   };
   applyGraphics(GRAPHICS.settings);
   GRAPHICS.onChange(applyGraphics);
@@ -4396,6 +4397,8 @@ async function main(): Promise<void> {
       accumulator -= world.timestep;
       steps++;
     }
+    // Buildings that came over the sidewalk plan's 歩道 can be hit now that the world has stepped.
+    if (steps > 0 && wallsWaiting.length > 0) checkWalls();
     vehicle.syncVisuals();
     // The charms feel the chassis' motion over the steps just taken (none: they stay as they are).
     mirrorCharms.update(vehicle.body, steps * world.timestep, cockpit.active);
@@ -4534,7 +4537,7 @@ async function main(): Promise<void> {
 
     // The camera's view for open-world spawning (traffic and people appear and leave out of it).
     viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    viewFrustum.setFromProjectionMatrix(viewMatrix, camera.coordinateSystem, camera.reversedDepth);
+    viewFrustum.setFromProjectionMatrix(viewMatrix);
     const carPos = vehicle.position();
     const carRot = vehicle.quaternion();
     // Today's distance at the wheel (re-anchoring and respawns jump; ignore those).

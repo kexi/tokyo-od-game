@@ -1,5 +1,5 @@
 import { BatchTable } from "3d-tiles-renderer/core";
-import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { RECORD_KEYS, readBuildingRecords } from "../src/world/buildingRecords";
 import { OPEN_SLAB, isOpenClass, liftOpenStructures, openFeatures } from "../src/world/openStructures";

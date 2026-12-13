@@ -10,7 +10,7 @@ import {
   Vector2,
   type Material,
   type Object3D,
-} from "three";
+} from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { BuildingFacadePlugin } from "../src/world/buildingFacadePlugin";

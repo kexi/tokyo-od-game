@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { BackSide } from "three";
+import { BackSide } from "../src/gpu";
 import { bloomSettings, bloomShare, CAP, KNEE } from "../src/world/bloom";
 import { isEnvStale } from "../src/world/skyEnvMap";
 import { TokyoSky } from "../src/world/skyShader";
 
-describe("Tokyo's sky (TSL)", () => {
+describe("Tokyo's sky (WebGPU)", () => {
   it("drives like three's SkyMesh: the same uniforms, which the environment map's sky copies", () => {
     const sky = new TokyoSky();
     for (const name of ["turbidity", "rayleigh", "mieCoefficient", "cloudCoverage", "sunPosition"] as const)

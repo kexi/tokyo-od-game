@@ -6,10 +6,9 @@ import {
   Mesh,
   MeshStandardMaterial,
   Quaternion,
-  Shape,
   Vector3,
   type Scene,
-} from "three";
+} from "../gpu";
 import { pointAt } from "./junctionView";
 import type { Route, Turn } from "./navigation";
 
@@ -28,25 +27,9 @@ const SIGN_HEIGHT = 4.2; // turn arrow centre above the junction
 const COUNT = Math.ceil((AHEAD - FIRST) / SPACING) + 1;
 const UP = new Vector3(0, 1, 0);
 
-function extrude(points: Array<[number, number]>, depth: number): ExtrudeGeometry {
-  const shape = new Shape();
-  shape.moveTo(points[0][0], points[0][1]);
-  for (const [x, y] of points.slice(1)) shape.lineTo(x, y);
-  shape.closePath();
-  const g = new ExtrudeGeometry(shape, {
-    depth,
-    bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.04,
-    bevelSegments: 1,
-  });
-  g.translate(0, 0, -depth / 2);
-  return g;
-}
-
 /** A chevron pointing +Z, lying flat (shape in XZ, thickness along Y). */
 function chevronGeometry(): ExtrudeGeometry {
-  const g = extrude(
+  const g = new ExtrudeGeometry(
     [
       [0, 0.55],
       [0.85, -0.3],
@@ -56,6 +39,7 @@ function chevronGeometry(): ExtrudeGeometry {
       [-0.85, -0.3],
     ],
     0.16,
+    0.04,
   );
   g.rotateX(Math.PI / 2); // shape +Y → +Z (forward)
   return g;
@@ -84,22 +68,26 @@ function turnGeometry(turn: Turn): ExtrudeGeometry {
     [-0.32, 0.4],
   ];
   const slight = (side: 1 | -1) => {
-    const g = extrude(straight, 0.28);
+    const g = new ExtrudeGeometry(straight, 0.28, 0.04);
     g.rotateZ(-side * (Math.PI / 4));
     return g;
   };
   switch (turn) {
     case "right":
     case "uturn":
-      return extrude(right, 0.28);
+      return new ExtrudeGeometry(right, 0.28, 0.04);
     case "left":
-      return extrude(right.map(([x, y]) => [-x, y] as [number, number]).reverse(), 0.28);
+      return new ExtrudeGeometry(
+        right.map(([x, y]) => [-x, y] as [number, number]),
+        0.28,
+        0.04,
+      );
     case "slightRight":
       return slight(1);
     case "slightLeft":
       return slight(-1);
     default:
-      return extrude(straight, 0.28);
+      return new ExtrudeGeometry(straight, 0.28, 0.04);
   }
 }
 

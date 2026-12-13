@@ -10,7 +10,7 @@
 // Why not wait for the colliders: they are made from tiles shown, so "no building here yet" and
 // "no building here" look the same.
 
-import { SphereRegion } from "3d-tiles-renderer/plugins";
+import { SphereRegion } from "../tiles";
 import { LOAD_HOLD_MS, stepLoad, type LoadState } from "./loadProgress";
 
 /**

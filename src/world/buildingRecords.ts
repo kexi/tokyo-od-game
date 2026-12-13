@@ -1,4 +1,4 @@
-import type { Mesh, Object3D } from "three";
+import type { Mesh, Object3D } from "../gpu";
 import { warn } from "../log";
 import { USAGES, usageCode, zoneCode } from "./districtRules";
 import { openFeatures } from "./openStructures";

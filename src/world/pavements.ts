@@ -17,7 +17,7 @@ import {
   Matrix4,
   type Quaternion,
   type Scene,
-} from "three";
+} from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { warn } from "../log";

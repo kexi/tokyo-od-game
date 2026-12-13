@@ -9,11 +9,11 @@ import {
   type BufferGeometry,
   type Material,
   type Scene,
-} from "three";
+} from "../gpu";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import { PROP_GROUPS } from "../physics/groups";
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import gameTable from "../../assets/signs/game.json";
@@ -39,7 +39,7 @@ import { sharedDraco } from "../render/draco";
 import { FaceLayerPool } from "./signFaces";
 import { attachFaceLayers, SignFaceMaterial } from "./signFaceMaterial";
 import { BASE_GLOW } from "../signs/retroAssumptions";
-import { clashesOf, collidersKey, partOf, tagClashRole } from "./signClash/gather";
+import { clashesOf, collidersKey, hidesInBuilding, partOf, tagClashRole } from "./signClash/gather";
 import { buildingProbe, deckSlabs } from "./signClash/probes";
 import { DeckOverhead } from "./deckOverhead";
 import type { ClashPart, SignFamily } from "./signClash/rules";
@@ -707,7 +707,7 @@ export class TrafficSigns {
         if (isToJudge) {
           probe ??= buildingProbe(this.world, colliders);
           const clashes = clashesOf(column.refs, this.family, { isInBuilding: probe }, post.deck?.baseY);
-          isClashing = clashes.length > 0;
+          isClashing = hidesInBuilding(clashes);
           column.buildingKey = key;
         }
         if (!isFootInside && !isClashing) continue;

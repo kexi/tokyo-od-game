@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import {
   NO_PARKING_CODES,
   NO_PARKING_HYDRANT,

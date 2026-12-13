@@ -10,7 +10,7 @@ import {
   type Quaternion,
   type Scene,
   Vector3,
-} from "three";
+} from "../gpu";
 import { CUT_WALL, PARAPET_HEIGHT, PARAPET_WIDTH, TUNNEL_WALKWAY, ZEBRA } from "../expressway/assumptions";
 import { cutWallHeight, TUNNEL_INNER_HEIGHT_M } from "../expressway/below";
 import {

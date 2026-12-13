@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Scene, Vector3, type BufferGeometry, type Object3D } from "three";
+import { Scene, Vector3, type BufferGeometry, type Object3D } from "../src/gpu";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AutoDriver, type DriveWorld } from "../src/game/autoDriver";
 import { laneCentre } from "../src/game/drivePath";
@@ -132,7 +132,7 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
 // roadSurface.ts loads its asphalt maps at import; in Node there is no image to decode, and the
 // geometry this test reads does not depend on them.
 vi.mock("three", async (importOriginal) => {
-  const three = await importOriginal<typeof import("three")>();
+  const three = await importOriginal<typeof import("../src/gpu")>();
   class StubLoader {
     load() {
       return new three.Texture();

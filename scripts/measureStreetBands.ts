@@ -26,7 +26,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { VectorTile } from "@mapbox/vector-tile";
 import Pbf from "pbf";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { PARAPET_WIDTH } from "../src/expressway/assumptions.ts";
 import { PIER_STRIDE, ST, STATION_STRIDE, type XwChunk, type XwTileRun } from "../src/expressway/format.ts";
 import { haversine } from "../src/expressway/geo.ts";

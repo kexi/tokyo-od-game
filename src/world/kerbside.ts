@@ -19,9 +19,9 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
+import { mergeGeometries } from "../gpu";
 import { GRAPHICS } from "../device";
 import { lowCarTemplate } from "../game/carModel";
 import type { FrameWork } from "../game/frameWork";

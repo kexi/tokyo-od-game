@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import { CYCLE_PAVEMENT_WIDTH, PAVEMENT_WIDTH, PAVEMENT_WIDTH_LEAST } from "../law/roadStandards";
 import { carriagewayWidth } from "./laneChange";

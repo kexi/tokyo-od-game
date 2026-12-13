@@ -1,5 +1,5 @@
-import type { DataArrayTexture } from "three";
-import type { WebGPURenderer } from "three/webgpu";
+import type { DataArrayTexture } from "../gpu";
+import type { WebGPURenderer } from "../gpu";
 import { LayerMipmapper } from "./layerMips";
 
 /**

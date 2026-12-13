@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { POI_VISIBLE_RADIUS } from "../config";
 import type { Category, Poi } from "../data/schema";
 import { haversineMeters } from "../geo/ellipsoid";

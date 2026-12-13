@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PARAPET_WIDTH, TUNNEL_ROOF, TUNNEL_WALKWAY } from "../src/expressway/assumptions";
 import { TUNNEL_INNER_HEIGHT_M } from "../src/expressway/below";

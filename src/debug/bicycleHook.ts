@@ -1,4 +1,4 @@
-import type { Object3D, Vector3 } from "three";
+import type { Object3D, Vector3 } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import { log } from "../log";
 import { retireObject } from "../render/retire";

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Sphere, Vector3 } from "three";
+import { Sphere, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LOAD_HOLD_MS, startLoad, stepLoad, type LoadState } from "../src/world/loadProgress";
 import {

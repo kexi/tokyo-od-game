@@ -10,6 +10,9 @@ install-deps:
 serve-dev:
     pnpm exec vite
 
+# 開発サーバーと Chrome で WebGPU のシェーダー・画素・モデル表示を検証する
+check-webgpu:
+    node scripts/qa/webgpu.mjs
 # 開発サーバを、data/expressway を計測のフォルダ dir（.cache/expressway-area/<label> など）から配って起動する（XW_DATA_DIR。道具も同じ変数で同じフォルダを読む。本番のビルドと serve-qa-bundle は public/data/expressway のまま）
 serve-expressway-data dir port="5173":
     XW_DATA_DIR={{ dir }} pnpm exec vite --port {{ port }} --strictPort

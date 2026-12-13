@@ -10,7 +10,7 @@
 // lane, and the car behind a bus standing half way round stops short of it. No arc is drawn where the
 // road bends where its path would lie, and a kerb pass on an arc adds no shift beyond the arc's own.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

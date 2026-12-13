@@ -6,7 +6,7 @@
 // stubbed fetch; the camera is a 35° half cone out to 400 m, as main.ts's isSeen without occlusion.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { readFileSync } from "node:fs";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

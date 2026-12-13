@@ -12,7 +12,7 @@ import {
   Scene,
   Vector2,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import { LocalFrame } from "../src/geo/frame";
 import { Buildings } from "../src/world/buildings";
 import type { BuildingFacadePlugin } from "../src/world/buildingFacadePlugin";

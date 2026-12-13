@@ -1,4 +1,4 @@
-import { BoxGeometry, Color, Matrix4, MeshBasicMaterial, Scene, Vector3 } from "three";
+import { BoxGeometry, Color, Matrix4, MeshBasicMaterial, Scene, Vector3 } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { RoadInstances } from "../src/world/roadInstances";
 

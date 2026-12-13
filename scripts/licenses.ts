@@ -6,7 +6,7 @@ import { join } from "node:path";
 type Entry = { name: string; license: string; text: string };
 
 const BUNDLED = [
-  "three",
+  "earcut",
   "3d-tiles-renderer",
   "@dimforge/rapier3d-compat",
   "zod",
@@ -48,7 +48,13 @@ export function collectLicenses(root: string): string {
       text: readLicense(dir),
     });
   }
-  // The Draco decoder is copied from three's examples folder, which carries no licence file.
+  // Keep attribution for the sky equations ported before the renderer was replaced.
+  entries.push({
+    name: "Sky and tone mapping adapted from three.js r186",
+    license: "MIT",
+    text: readFileSync(join(root, "scripts/notices/sky-mit.txt"), "utf8").trim(),
+  });
+  // The Draco decoder is distributed by draco3dgltf, which carries no licence file.
   const tiles = packageDir(root, "3d-tiles-renderer");
   const apache = tiles ? readLicense(tiles).replace(/^[\s\S]*?(Apache License)/, "$1") : "";
   entries.push({

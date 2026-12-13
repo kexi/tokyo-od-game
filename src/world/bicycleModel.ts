@@ -7,8 +7,8 @@ import {
   Vector3,
   type Material,
   type Object3D,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { z } from "zod";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";

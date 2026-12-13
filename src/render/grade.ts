@@ -2,15 +2,12 @@ import {
   ClampToEdgeWrapping,
   Data3DTexture,
   DataUtils,
-  FloatType,
   HalfFloatType,
   LinearFilter,
   RGBAFormat,
-} from "three";
-import { LUTCubeLoader } from "three/addons/loaders/LUTCubeLoader.js";
-import { lut3D } from "three/addons/tsl/display/Lut3DNode.js";
-import type { Node } from "three/webgpu";
-import { Fn, If, texture3D, uniform, vec4 } from "three/tsl";
+} from "../gpu";
+import type { Node } from "../gpu";
+import { mix, texture3D, uniform, vec4 } from "../gpu/shader";
 import lutUrl from "../../assets/grade/street.cube?url";
 import { warn } from "../log";
 import { TONE_MAP, TONE_MAPS } from "./toneMap";
@@ -41,8 +38,7 @@ table.minFilter = LinearFilter;
 table.wrapS = ClampToEdgeWrapping;
 table.wrapT = ClampToEdgeWrapping;
 table.wrapR = ClampToEdgeWrapping;
-// Uploaded empty from the start: for a texture that has never been marked, three binds a 2D stand-in,
-// which the 3D binding refuses, and the whole output pass draws black (seen with the table not loaded).
+// Uploaded empty from the start, so the output pass always has a 3D texture to bind.
 table.needsUpdate = true;
 const strength = uniform(0);
 const full = askedStrength() ?? TONE_MAPS[TONE_MAP].grade;
@@ -52,10 +48,14 @@ export async function loadGrade(): Promise<void> {
   const hasGrade = full > 0;
   if (!hasGrade) return;
   try {
-    const cube = await new LUTCubeLoader().setType(FloatType).loadAsync(lutUrl);
-    if (cube.size !== SIZE) throw new Error(`the table is ${cube.size} a side, not ${SIZE}`);
-    const from = cube.texture3D.image.data as Float32Array;
-    (table.image.data as Uint16Array).set(Array.from(from, (x) => DataUtils.toHalfFloat(x)));
+    const response = await fetch(lutUrl);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const rgb = parseCube(await response.text());
+    const data = table.image.data as Uint16Array;
+    for (let i = 0; i < SIZE ** 3; i++) {
+      for (let c = 0; c < 3; c++) data[i * 4 + c] = DataUtils.toHalfFloat(rgb[i * 3 + c]!);
+      data[i * 4 + 3] = DataUtils.toHalfFloat(1);
+    }
     table.needsUpdate = true;
     strength.value = full;
   } catch (error) {
@@ -63,13 +63,33 @@ export async function loadGrade(): Promise<void> {
   }
 }
 
+/**
+ * The rows of an Adobe .cube table (red fastest, then green, then blue: the texture's x, y and z), checked to be
+ * SIZE a side. Exported for the tests.
+ */
+export function parseCube(text: string): Float32Array {
+  let size = 0;
+  const rows: number[] = [];
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const words = trimmed.split(/\s+/);
+    if (words[0] === "LUT_3D_SIZE") size = Number(words[1]);
+    else if (/^[-\d.]/.test(words[0]!)) rows.push(Number(words[0]), Number(words[1]), Number(words[2]));
+  }
+  if (size !== SIZE) throw new Error(`the table is ${size} a side, not ${SIZE}`);
+  if (rows.length !== SIZE ** 3 * 3)
+    throw new Error(`the table has ${rows.length / 3} rows, not ${SIZE ** 3}`);
+  return Float32Array.from(rows);
+}
+
 /** The graded colour of a finished display colour (sRGB-encoded), opaque. */
 export function graded(shown: Node<"vec4">): Node<"vec4"> {
-  return Fn(() => {
-    const colour = vec4(shown.rgb, 1).toVar();
-    If(strength.greaterThan(0), () => {
-      colour.assign(lut3D(colour, texture3D(table), SIZE, strength));
-    });
-    return colour;
-  })() as Node<"vec4">;
+  // Texel centres: 0 sits on the first texel's middle and 1 on the last one's.
+  const at = shown.rgb
+    .saturate()
+    .mul((SIZE - 1) / SIZE)
+    .add(0.5 / SIZE);
+  const looked = texture3D(table, at).rgb;
+  return vec4(mix(shown.rgb, looked, strength), 1) as Node<"vec4">;
 }

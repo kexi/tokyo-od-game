@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { GIRDER_DEPTH } from "../expressway/assumptions";
 import type { LocalFrame } from "../geo/frame";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
