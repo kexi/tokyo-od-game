@@ -2,6 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "pillow>=10.0.0",
+#     "numpy>=1.26.0",
 #     "requests>=2.31.0",
 # ]
 # [tool.uv]

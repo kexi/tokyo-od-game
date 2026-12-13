@@ -17,7 +17,9 @@ export const FRONTAGE_SPACING: Assumption<number> = {
 
 /** What stands in front of a building, by what it is (地区ルール表's 窓の使い方 and 店舗帯). */
 export type Frontage = "shop" | "flats" | "house" | "office" | "works";
-export type FrontageKind = "vending" | "bikes" | "car" | SmallKind;
+/** What stands at a main place (FRONTAGE_SHARE). */
+export type MainKind = "vending" | "bikes" | "car";
+export type FrontageKind = MainKind | SmallKind;
 /**
  * The small things of a place between two of the places above (`minor`), by what the building is: the
  * 鉢植え and 室外機 of a home, its ゴミ集積所, a shop's のぼり and 立て看板, a postbox.
@@ -25,7 +27,7 @@ export type FrontageKind = "vending" | "bikes" | "car" | SmallKind;
 export type SmallKind = "plants" | "aircon" | "garbage" | "nobori" | "board" | "postbox";
 
 /** Chance at each place that each kind is tried there. The rest stays empty. */
-export const FRONTAGE_SHARE: Assumption<Record<Frontage, Record<FrontageKind, number>>> = {
+export const FRONTAGE_SHARE: Assumption<Record<Frontage, Record<MainKind, number>>> = {
   value: {
     shop: { vending: 0.16, bikes: 0.34, car: 0 },
     flats: { vending: 0.08, bikes: 0.36, car: 0.2 },

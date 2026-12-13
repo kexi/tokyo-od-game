@@ -393,6 +393,11 @@ describe("the small things before the buildings (鉢植え・室外機・ゴミ�
   it("stands wholly between the road's edge and the wall, the homes' things against the wall", () => {
     const graph = new RoadGraph([ew(4.3)], frame);
     const plan = planKerbside(graph);
+    // The street runs 2 cm off z = 0 by its far end (a parallel is no straight line on the plane).
+    const [from, to] = [graph.segments[0].pts[0], graph.segments[0].pts.at(-1)!];
+    const fromMiddle = ({ x, z }: KerbItem) =>
+      Math.abs((to.x - from.x) * (z - from.z) - (to.z - from.z) * (x - from.x)) /
+      Math.hypot(to.x - from.x, to.z - from.z);
     for (const front of FRONTS)
       for (const d of [0.3, 0.6, 1, 2, 4]) {
         const items = smallStanding(graph, plan, town({ d, front })).flat();
@@ -403,7 +408,7 @@ describe("the small things before the buildings (鉢植え・室外機・ゴミ�
           }
           const isOnWall = homes.includes(item.kind);
           // Its back 0.1 m off the wall (FRONTAGE_GAP).
-          const back = Math.abs(item.z) + sizeOf(item.kind).length / 2;
+          const back = fromMiddle(item) + sizeOf(item.kind).length / 2;
           if (isOnWall) expect(back, `${item.kind} at ${d}`).toBeCloseTo(4.3 / 2 + d - 0.1, 3);
         }
         for (const [i, a] of items.entries())
@@ -426,7 +431,6 @@ describe("the small things before the buildings (鉢植え・室外機・ゴミ�
     const ways = new Set(flags.map((f) => Math.sign(Math.sin(f.yaw) * -Math.sign(f.z))));
     expect(ways.size).toBe(2);
   });
-
 });
 
 describe("カーブミラー", () => {
@@ -436,7 +440,8 @@ describe("カーブミラー", () => {
     street([[100, 0], [200, 0]], crossWidth),
     street([[100, 0], [100, -120]], stemWidth),
   ]; // prettier-ignore
-  const stemOf = (graph: RoadGraph) => graph.segments.find((seg) => seg.line.coords[0] === seg.line.coords[2])!;
+  const stemOf = (graph: RoadGraph) =>
+    graph.segments.find((seg) => seg.line.coords[0] === seg.line.coords[2])!;
   const nodeOf = (graph: RoadGraph) => {
     const stem = stemOf(graph);
     return (graph.nodes.get(stem.from)?.length ?? 0) >= 3 ? stem.from : stem.to;
@@ -481,7 +486,10 @@ describe("カーブミラー", () => {
     const count = (lines: RoadLine[], junctions: "none" | "signal" | "stop") => {
       let n = 0;
       for (let k = 0; k < 30; k++) {
-        const moved = lines.map((l) => ({ ...l, coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.01 : c)) }));
+        const moved = lines.map((l) => ({
+          ...l,
+          coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.01 : c)),
+        }));
         n += mirrorsOf(moved, junctions, new LocalFrame(LAT0 + k * 0.01, LON0, 40)).plan.mirrors.length;
       }
       return n;
@@ -527,12 +535,27 @@ describe("カーブミラー", () => {
         expect(pole.kind).toBe("mirrorPole");
         expect(faces.map((f) => f.kind)).toEqual(slot.faces.map(() => "mirrorFace"));
         expect([pole.x, pole.z]).toEqual([slot.x, slot.z]);
+        // Side by side on the pole's bar, each turned outwards: the two discs do not meet.
+        const { diameter, out } = KERBSIDE_SPEC.mirrorFace.mirror;
+        const rim = diameter / 2 + 0.03;
+        const along = (v: { x: number; z: number }) => v.x * Math.cos(pole.yaw) - v.z * Math.sin(pole.yaw);
+        for (const face of faces) {
+          const turned = Math.sin(face.yaw - pole.yaw);
+          const centre = along(face.hang!) + turned * out;
+          expect(Math.sign(centre)).toBe(Math.sign(turned));
+          expect(Math.abs(centre)).toBeGreaterThan(rim * Math.cos(face.yaw - pole.yaw));
+        }
         // A building on the first site: the pole moves along the edge.
-        const built = { ...town(), isOpen: (x: number, z: number) => Math.hypot(x - slot.x, z - slot.z) > 0.3 };
+        const built = {
+          ...town(),
+          isOpen: (x: number, z: number) => Math.hypot(x - slot.x, z - slot.z) > 0.3,
+        };
         const moved = fitMirror(slot, built, graph, plan.furniture);
         if (!("items" in moved)) throw new Error("no mirror beside the building");
         expect(Math.hypot(moved.items[0].x - slot.x, moved.items[0].z - slot.z)).toBeGreaterThan(0.3);
-        expect(graph.carriagewaysAt(new Vector3(moved.items[0].x, 0, moved.items[0].z), 0.05)).toHaveLength(0);
+        expect(graph.carriagewaysAt(new Vector3(moved.items[0].x, 0, moved.items[0].z), 0.05)).toHaveLength(
+          0,
+        );
         expect(fitMirror(slot, { ...town(), isOpen: () => false }, graph, plan.furniture)).toEqual({
           none: "blocked",
         });
@@ -1165,7 +1188,10 @@ describe("in the world (Kerbside)", () => {
       const lines = [street([[0, 0], [100, 0]], 4.3), street([[100, 0], [200, 0]], 4.3), street([[100, 0], [100, -120]], 4.3)]; // prettier-ignore
       let found = 0;
       for (let k = 0; k < 12 && found === 0; k++) {
-        const moved = lines.map((l) => ({ ...l, coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.0003 : c)) }));
+        const moved = lines.map((l) => ({
+          ...l,
+          coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.0003 : c)),
+        }));
         const { world, kerbside } = await setUp(moved, {}, new Vector3(100, 12, -k * 33));
         const things = kerbside.things();
         const poles = things.filter((t) => t.kind === "mirrorPole");
@@ -1211,10 +1237,20 @@ describe("the models", () => {
     const words = [...code.matchAll(/"([^"]*[぀-ヿ一-鿿][^"]*)"/g)].map((m) => m[1]);
     expect([...new Set(words)].toSorted()).toEqual(["あたたかい", "つめたい", "ドリンク"]);
     const signs = readFileSync(join(ROOT, "scripts/textures/streetside_textures.py"), "utf8");
-    const body = signs.slice(signs.indexOf('"""', signs.indexOf('"""') + 3) + 3).replace(/^\s*#.*$/gm, "");
+    const body = signs.replace(/"""[\s\S]*?"""/g, "").replace(/^\s*#.*$/gm, "");
     const printed = [...body.matchAll(/"([^"]*[぀-ヿ一-鿿][^"]*)"/g)].map((m) => m[1]);
     expect([...new Set(printed)].toSorted()).toEqual(
-      ["コーヒー", "ランチ", "営業中", "大売出し", "日替わり定食", "本日のおすすめ"].toSorted(),
+      [
+        "400円",
+        "800円",
+        "900円",
+        "コーヒー",
+        "ランチ",
+        "営業中",
+        "大売出し",
+        "日替わり定食",
+        "本日のおすすめ",
+      ].toSorted(),
     );
     // Two images in the glb: the windows, and the のぼり and the board.
     expect(json.images).toHaveLength(2);

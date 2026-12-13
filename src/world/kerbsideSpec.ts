@@ -45,10 +45,16 @@ export const KERBSIDE_SPEC = {
   /** カーブミラーの支柱: φ76.3 mm (名古屋市の道路反射鏡の調書の支柱径). `height`: to its cap. */
   mirrorPole: { width: 0.1, depth: 0.1, height: 3.4 },
   /**
-   * One mirror on its arm, the pole's axis at x = z = 0 and its face looking along +Z: φ800 mm (調書の鏡面の
-   * 種別 φ600・φ800・φ1000), its lower edge 2.55 m up (2.5 m 以上 above a pavement or the shoulder).
+   * One mirror, its clamp on the pole's bar at x = z = 0 and its face looking along +Z: φ800 mm (調書の鏡面の
+   * 種別 φ600・φ800・φ1000), its lower edge 2.55 m up (2.5 m 以上 above a pavement or the shoulder). Two hang
+   * side by side, `aside` m either way of the pole: on the pole's own axis they would cut through each other.
    */
-  mirrorFace: { width: 0.9, depth: 0.5, height: 3.45, mirror: { diameter: 0.8, bottom: 2.55, out: 0.22 } },
+  mirrorFace: {
+    width: 0.9,
+    depth: 0.5,
+    height: 3.45,
+    mirror: { diameter: 0.8, bottom: 2.55, out: 0.14, aside: 0.4 },
+  },
 } as const;
 
 /** Repository path of the JSON copy the Blender script models from. */

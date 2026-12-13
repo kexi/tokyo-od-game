@@ -81,6 +81,8 @@ export type KerbItem = {
   yaw: number;
   /** In [0, 1), for its colour and its lit window. */
   look: number;
+  /** A mirror's: where it hangs from (x, z), its pole, whose ground it stands by (m in the plane). */
+  hang?: { x: number; z: number };
 };
 
 /** A place beside a street, `s` along it on side `side` (+1 left of the points' order). */
@@ -665,7 +667,9 @@ export function* planMirrors(
       const faces: number[] = [];
       for (const arm of cross) {
         const yaw = mirrorHeading(p, driver, at.clone().addScaledVector(arm.out, ARM_LOOK));
-        const isApart = faces.every((f) => Math.abs(Math.atan2(Math.sin(f - yaw), Math.cos(f - yaw))) > FACES_APART);
+        const isApart = faces.every(
+          (f) => Math.abs(Math.atan2(Math.sin(f - yaw), Math.cos(f - yaw))) > FACES_APART,
+        );
         if (isApart) faces.push(yaw);
       }
       mirrors.push({ key, seed, x: p.x, z: p.z, ax, az, bx: back.x, bz: back.z, faces, why });
@@ -675,12 +679,31 @@ export function* planMirrors(
   return mirrors;
 }
 
+/**
+ * The mirrors of a pole side by side on its bar, and the bar's heading (it runs along (cos, −sin)): square
+ * to the way between the faces, each mirror on the side it is turned to. One alone hangs before the pole.
+ */
+export function mirrorsOnBar(faces: readonly number[]): {
+  yaw: number;
+  hung: Array<{ face: number; hang: { x: number; z: number } }>;
+} {
+  const sum = (f: (a: number) => number) => faces.reduce((total, face) => total + f(face), 0);
+  const yaw = Math.atan2(sum(Math.sin), sum(Math.cos));
+  const { aside } = KERBSIDE_SPEC.mirrorFace.mirror;
+  const hung = faces.map((face) => {
+    const d = faces.length > 1 ? Math.sign(Math.sin(face - yaw)) * aside : 0;
+    return { face, hang: { x: Math.cos(yaw) * d, z: -Math.sin(yaw) * d } };
+  });
+  return { yaw, hung };
+}
+
 /** The pole of a mirror place, slid along the crossed street's edge until it stands on open ground clear of every road and post. */
 export function fitMirror(slot: MirrorSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
   const point = new Vector3();
   const pole = KERBSIDE_SPEC.mirrorPole.width / 2;
   const { edges, slide } = MIRROR_SITE.value;
   const sites = edges.flatMap((edge) => slide.map((d) => ({ out: edge - edges[0], d })));
+  const { yaw, hung } = mirrorsOnBar(slot.faces);
   for (const { out, d } of sites) {
     const x = slot.x + slot.ax * d + slot.bx * out;
     const z = slot.z + slot.az * d + slot.bz * out;
@@ -688,10 +711,12 @@ export function fitMirror(slot: MirrorSlot, world: KerbWorld, graph: PlaceGraph,
     if (isOnRoad || !world.isOpen(x, z)) continue;
     const isOnPost = furniture.within(x, z, 2).some((post) => Math.hypot(post.x - x, post.z - z) < 0.45);
     if (isOnPost) continue;
-    const yaw = slot.faces[0] ?? 0;
+    // Built up to where a mirror hangs: the next site.
+    const isWalled = hung.some(({ hang }) => !world.isOpen(x + hang.x, z + hang.z));
+    if (isWalled) continue;
     const items: KerbItem[] = [
       { kind: "mirrorPole", x, z, yaw, look: draw(slot.seed, 3) },
-      ...slot.faces.map((face) => ({ kind: "mirrorFace" as const, x, z, yaw: face, look: 0 })),
+      ...hung.map(({ face, hang }) => ({ kind: "mirrorFace" as const, x, z, yaw: face, look: 0, hang })),
     ];
     return { items };
   }
@@ -742,7 +767,9 @@ export function specOf(kind: KerbKind): keyof typeof KERBSIDE_SPEC {
 export function sizeOf(kind: KerbKind): Size {
   if (kind === "mirrorFace") return sizeOf("mirrorPole");
   const spec = KERBSIDE_SPEC[specOf(kind)];
-  return "length" in spec ? { width: spec.width, length: spec.length } : { width: spec.width, length: spec.depth };
+  return "length" in spec
+    ? { width: spec.width, length: spec.length }
+    : { width: spec.width, length: spec.depth };
 }
 /** How tall an item stands (m). */
 export function heightOf(kind: KerbKind): number {
@@ -870,7 +897,10 @@ export function kindAt(
   return null;
 }
 
-function smallKindAt(slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy">, front: Frontage): SmallKind | null {
+function smallKindAt(
+  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy">,
+  front: Frontage,
+): SmallKind | null {
   const share = SMALL_SHARE.value[front];
   const tidy = slot.isTidy ? TIDY_DISTRICT_FACTOR.value : 1;
   const corner = slot.isByCorner ? SMALL_CORNER.value : 1;
@@ -1010,7 +1040,9 @@ function laySmall(
   if (kind === "plants") {
     const { min, max, planter } = PLANT_ROW.value;
     const count = min + Math.floor(r(0) * (max - min + 1));
-    const kinds = Array.from({ length: count }, (_, i): KerbKind => (r(40 + i) < planter ? "planter" : "pot"));
+    const kinds = Array.from({ length: count }, (_, i): KerbKind =>
+      r(40 + i) < planter ? "planter" : "pot",
+    );
     // Where a round pot has no room, the long planters alone.
     const fits = free >= deepest(kinds) + gap;
     if (fits) return row(kinds, 0.05);
@@ -1037,7 +1069,8 @@ function laySmall(
     return { along: width * c + length * s, out: width * s + length * c };
   };
   /** How far out from the wall a free one stands: towards the street by up to `most` of the room left. */
-  const outFrom = (out: number, most: number) => gap + out / 2 + Math.max(0, Math.min(most, free - out - gap)) * r(5);
+  const outFrom = (out: number, most: number) =>
+    gap + out / 2 + Math.max(0, Math.min(most, free - out - gap)) * r(5);
   if (kind === "nobori") {
     const { min, max, pitch, turn: angle } = NOBORI_ROW.value;
     const turn = r(2) < 0.5 ? angle : -angle;
@@ -1064,7 +1097,10 @@ function laySmall(
   }
   const { length } = sizeOf("postbox");
   if (free < length + gap) return null;
-  return { width: sizeOf("postbox").width, laid: [{ kind: "postbox", u: 0, v: outFrom(length, 0.4), turn: 0, look: r(3) }] };
+  return {
+    width: sizeOf("postbox").width,
+    laid: [{ kind: "postbox", u: 0, v: outFrom(length, 0.4), turn: 0, look: r(3) }],
+  };
 }
 
 /** Least distance from an item's box to a post's middle (a pole's radius, 0.17 m, and a little). */

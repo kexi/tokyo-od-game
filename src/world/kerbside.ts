@@ -190,7 +190,7 @@ export type KerbsideDeps = {
   models?: () => Promise<{ kerbside: Object3D; lowCar: Object3D | null }>;
 };
 
-type Thing = KerbItem & { y: number; matrix: Matrix4; collider: RAPIER.Collider | null };
+type Thing = Omit<KerbItem, "hang"> & { y: number; matrix: Matrix4; collider: RAPIER.Collider | null };
 type Place = {
   key: string;
   frontage: FrontageSlot | null;
@@ -479,22 +479,19 @@ export class Kerbside {
     const plan = yield* planKerbsideSteps(graph, input);
     const old = this.places;
     const places = new Map<string, Place>();
-    const add = (
-      key: string,
-      slots: Pick<Place, "frontage" | "kerb" | "mirror">,
-      x: number,
-      z: number,
-    ) => {
+    const add = (key: string, slots: Pick<Place, "frontage" | "kerb" | "mirror">, x: number, z: number) => {
       const things = old.get(key)?.things ?? [];
       const place: Place = { key, ...slots, x, z, waitUntil: 0, none: null, things };
       places.set(key, place);
     };
-    for (const slot of plan.frontage) add(slot.key, { frontage: slot, kerb: null, mirror: null }, slot.x, slot.z);
+    for (const slot of plan.frontage)
+      add(slot.key, { frontage: slot, kerb: null, mirror: null }, slot.x, slot.z);
     for (const slot of plan.kerb) {
       const { pos } = graph.sample(slot.seg, slot.s);
       add(slot.key, { frontage: null, kerb: slot, mirror: null }, pos.x, pos.z);
     }
-    for (const slot of plan.mirrors) add(slot.key, { frontage: null, kerb: null, mirror: slot }, slot.x, slot.z);
+    for (const slot of plan.mirrors)
+      add(slot.key, { frontage: null, kerb: null, mirror: slot }, slot.x, slot.z);
     for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
     this.places = places;
     this.walks.clear();
@@ -800,8 +797,9 @@ export class Kerbside {
     }
     const up = new Vector3().crossVectors(z, x).normalize();
     x.crossVectors(up, z);
-    const matrix = new Matrix4().makeBasis(x, up, z).setPosition(item.x, y, item.z);
-    return { ...item, y, matrix, collider: null };
+    const { hang = { x: 0, z: 0 }, ...thing } = item;
+    const matrix = new Matrix4().makeBasis(x, up, z).setPosition(item.x + hang.x, y, item.z + hang.z);
+    return { ...thing, y, matrix, collider: null };
   }
 
   private solid(thing: Thing): RAPIER.Collider {
@@ -972,7 +970,8 @@ export class Kerbside {
       place.z = point.z;
       for (const thing of place.things) {
         thing.matrix.premultiply(matrix);
-        point.setFromMatrixPosition(thing.matrix);
+        // Not the matrix's own position: a mirror hangs beside its (x, z).
+        point.set(thing.x, thing.y, thing.z).applyMatrix4(matrix);
         thing.x = point.x;
         thing.y = point.y;
         thing.z = point.z;
