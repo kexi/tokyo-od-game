@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BufferAttribute, BufferGeometry, Matrix4, Scene, Vector3, type Mesh, type Texture } from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import type { MeshStandardNodeMaterial, WebGPURenderer } from "three/webgpu";
+import { TERRAIN_SEGMENTS } from "../src/config";
 import { Geoid } from "../src/geo/geoid";
 import { LocalFrame } from "../src/geo/frame";
 import { geodeticToEcef } from "../src/geo/ellipsoid";
@@ -34,7 +35,7 @@ class WorkerStub extends EventTarget {
   }
 }
 
-function input(segments = 64, x = 29106, y = 12903): TerrainInput {
+function input(segments = TERRAIN_SEGMENTS, x = 29106, y = 12903): TerrainInput {
   return {
     x,
     y,
@@ -131,10 +132,13 @@ afterEach(() => {
 });
 
 describe("terrain geometry parity", () => {
-  it.each([64, 63, 8])("keeps elevations, winding, normals and bounds exact with %i segments", (segments) => {
-    const source = input(segments);
-    exact(computeTerrain(source), original(source));
-  });
+  it.each([TERRAIN_SEGMENTS, 64, 63, 8])(
+    "keeps elevations, winding, normals and bounds exact with %i segments",
+    (segments) => {
+      const source = input(segments);
+      exact(computeTerrain(source), original(source));
+    },
+  );
   it("keeps geoid fallback, clamped geoid edges and negative global pixel coordinates", () => {
     const source = input(8, -3, -2);
     exact(computeTerrain(source), original(source));

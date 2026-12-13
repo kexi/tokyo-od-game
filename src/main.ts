@@ -184,6 +184,7 @@ import { RoadTiles } from "./world/roadTiles";
 import { TrafficControl, type LightState } from "./world/trafficControl";
 import { letsDriverGo } from "./signals/plan";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
+import { GodMode } from "./game/godMode";
 import { TrafficSigns, loadSignModels, pumpSignFaces } from "./world/signs";
 import { pumpBoardFaces } from "./world/boardFacePool";
 import {
@@ -3086,6 +3087,13 @@ async function main(): Promise<void> {
   // 設定: WASD and 簡単操作 unless this browser chose otherwise; the seat, the screen, the sound.
   let navHidden = false;
   let prefsNow = loadPrefs();
+  /** ゴッドモード (設定 › 遊び方, game/godMode.ts): violations waived, not booked. */
+  const godMode = new GodMode();
+  /**
+   * Whether the police are dealing with the player (`enforcing`, set once the police are set up
+   * below): ゴッドモード is not turned on in the middle of a chase, a stop or an arrest.
+   */
+  let isEnforcingNow: () => boolean = () => false;
   /**
    * HUD text that names a key, from the layout in force (index.html's own copy names P, O and F
    * from older layouts): bound, so a language switch redraws it; applyPrefs redraws it for a new
@@ -3111,6 +3119,9 @@ async function main(): Promise<void> {
     $<HTMLInputElement>("#opt-nav").checked = prefs.nav;
     positionLink.setShown(prefs.latlon);
     $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
+    godMode.on = prefs.godMode;
+    $<HTMLInputElement>("#opt-god").checked = prefs.godMode;
+    $("#god-status").hidden = !prefs.godMode;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
     mirrorCharms.setChoice(prefs.charm);
@@ -3153,11 +3164,15 @@ async function main(): Promise<void> {
     "#opt-nav",
     "#opt-latlon",
     "#opt-charm",
+    "#opt-god",
   ];
   // "input" too: the seat and the volume follow the slider while it is dragged.
   for (const id of SETTING_INPUTS)
     for (const type of ["input", "change"])
       $(id).addEventListener(type, () => {
+        const wasGod = prefsNow.godMode;
+        const wantsGod = $<HTMLInputElement>("#opt-god").checked;
+        const isGodRefused = wantsGod && !wasGod && isEnforcingNow();
         const prefs: ControlPrefs = {
           layout: $<HTMLSelectElement>("#opt-layout").value === "ccd" ? "ccd" : "wasd",
           assist: $<HTMLSelectElement>("#opt-assist").value === "real" ? "real" : "easy",
@@ -3173,8 +3188,12 @@ async function main(): Promise<void> {
           nav: $<HTMLInputElement>("#opt-nav").checked,
           latlon: $<HTMLInputElement>("#opt-latlon").checked,
           charm: charmOf($<HTMLSelectElement>("#opt-charm").value),
+          godMode: wantsGod && !isGodRefused,
         };
         savePrefsAndApply(prefs);
+        if (isGodRefused) toast(i18n.t("toast.godModeBusy"), "#ff6b6b");
+        else if (prefs.godMode !== wasGod)
+          toast(i18n.t(prefs.godMode ? "toast.godModeOn" : "toast.godModeOff"), "#ffd400");
         if (type === "change")
           log("controls_changed", {
             layout: prefs.layout,
@@ -3187,6 +3206,7 @@ async function main(): Promise<void> {
             nav: prefs.nav,
             latlon: prefs.latlon,
             charm: prefs.charm,
+            godMode: prefs.godMode,
           });
       });
   let paused = false;
@@ -4119,7 +4139,8 @@ async function main(): Promise<void> {
       const kmh = Math.abs(vehicle.speedKmh());
       // A police unit: was it hit on purpose? (pursuitLaw.ts decides, conservatively.)
       const unit = patrols.find((u) => u.car.chassis.handle === other);
-      if (unit) {
+      // ゴッドモード: bumping a patrol car is not an offence the police take up.
+      if (unit && !godMode.on) {
         const fwd = headingVector(vehicle.quaternion());
         const to = unit.position.clone().sub(vehicle.position()).setY(0).normalize();
         const unitFwd = new Vector3(Math.sin(unit.car.yaw()), 0, Math.cos(unit.car.yaw()));
@@ -4517,7 +4538,9 @@ async function main(): Promise<void> {
       // for), fires the camera and its strobe; the notice comes by post after the day ends.
       // 可搬式 units take 15 km/h or more: below 30 it is a 反則行為, settled with a 青切符 when the
       // driver answers the notice (第126条), as speedViolation's 反則金 says.
-      for (const hit of orbis.check(lawPrevPos, carPos, speed, now)) {
+      // ゴッドモード: the cameras do not fire (no photo, no notice by post).
+      const orbisHits = godMode.on ? [] : orbis.check(lawPrevPos, carPos, speed, now);
+      for (const hit of orbisHits) {
         const photo = speedViolation(hit.excess) ?? VIOLATIONS.signal;
         const isPortable = hit.site.kind === "portable";
         const context = violationContext(
@@ -4599,8 +4622,14 @@ async function main(): Promise<void> {
     const isOnCarriageway = carHit !== null && Math.abs(carHit.lateral) < carHit.seg.line.width / 2;
     const place = isOnCarriageway && carHit ? parkingPlace(carHit) : null;
     // Riding a taxi away from the car leaves it just as abandoned as walking off.
+    // ゴッドモード: the 監視員 passes the car by.
     const isAbandoned =
-      !isInCar && place !== null && focus.distanceTo(carPos) > 5 && !emergency.active && !ticket.visible;
+      !isInCar &&
+      place !== null &&
+      focus.distanceTo(carPos) > 5 &&
+      !emergency.active &&
+      !ticket.visible &&
+      !godMode.on;
     let kerb: Vector3 | null = null;
     let along: Vector3 | null = null;
     if (carHit && roadGraph) {
@@ -4642,7 +4671,12 @@ async function main(): Promise<void> {
     const incidentEvent = emergency.update(dt, now, focus, Math.abs(speed) / 3.6, (p) =>
       pedestrians.rescue(p),
     );
-    if (incidentEvent?.type === "hitAndRun") {
+    if (incidentEvent?.type === "hitAndRun" && godMode.on) {
+      // ゴッドモード: no patrol car follows; the ambulance still comes for the victim.
+      emergency.dropPursuit();
+      toast(i18n.t("toast.hitAndRunGod"), "#ffb347");
+      log("violation_waived", { kind: "hitAndRun" });
+    } else if (incidentEvent?.type === "hitAndRun") {
       toast(i18n.t("toast.hitAndRun"), "#ff6b6b");
     } else if (incidentEvent?.type === "arrested") {
       const hit = law.book(VIOLATIONS.hitAndRun, now, 0);
@@ -5083,6 +5117,15 @@ async function main(): Promise<void> {
     /** A missed 合図: the indicators' record at the moment (violation_booked). */
     signal?: SignalRecord,
   ): ViolationRecord | null => {
+    // ゴッドモード: waived, not booked (no record, points, stamp, police or post); the notice log
+    // still names it once per offence.
+    if (godMode.on) {
+      if (godMode.waive(v.kind, now, cooldownMs)) {
+        notify("violation", () => i18n.t("notify.waived", { label: violationName(v.label) }));
+        log("violation_waived", { kind: v.kind });
+      }
+      return null;
+    }
     const started = performance.now();
     const booked = perf.time("violation.commit", () =>
       law.commit(v, now, cooldownMs, violationContext(detail)),
@@ -5339,7 +5382,8 @@ async function main(): Promise<void> {
     social.timeScale = env.timeMode === "real" ? 1 : GAME_TIME_SCALE;
     const noticed = perf.time("social.update", () => social.update(env.now().getTime()));
     for (const p of noticed) {
-      if (p.record.status !== "uncaught") continue;
+      // ゴッドモード: a clip that spreads does not bring the police.
+      if (p.record.status !== "uncaught" || godMode.on) continue;
       law.notice(p.record, "sns");
       notify("police", () => i18n.t("notify.traced"));
       log("social_reported", { postId: p.id, kind: p.record.kind, reposts: p.reposts }, postSpan(p));
@@ -5729,6 +5773,7 @@ async function main(): Promise<void> {
       arrestShown: !$("#suspended").hidden,
       hitAndRunChase: emergency.chasing,
     });
+  isEnforcingNow = enforcing;
   /**
    * Where the car stands, for parking: 駐停車禁止 (道路交通法 第44条: within 5 m of a junction's
    * side edge or of a crosswalk, or a JARTIC 駐停車禁止 section), 駐車禁止 (JARTIC section in force),

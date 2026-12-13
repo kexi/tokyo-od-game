@@ -100,7 +100,7 @@ async function terrainWith(dem: DemStore, frame: LocalFrame, chunks: Array<{ x: 
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** The point (i, j) grid steps into the moat tile (i, j = 64 on its east and south edges). */
+/** The point (i, j) grid steps into the moat tile (i, j = S on its east and south edges). */
 const moatAt = (i: number, j: number) => ({
   lat: tileYToLat(MOAT.y + j / S, TERRAIN_ZOOM),
   lon: tileXToLon(MOAT.x + i / S, TERRAIN_ZOOM),
@@ -124,9 +124,9 @@ describe("the drawn ground (drawnHeightAt)", () => {
     for (const [i, j] of [
       [0, 0],
       [17, 3],
-      [63, 63],
-      [64, 12],
-      [5, 64],
+      [S - 1, S - 1],
+      [S, 12],
+      [5, S],
     ]) {
       const lat = tileYToLat(MOAT.y + j / S, TERRAIN_ZOOM);
       const lon = tileXToLon(MOAT.x + i / S, TERRAIN_ZOOM);
@@ -152,11 +152,11 @@ describe("the drawn ground (drawnHeightAt)", () => {
   });
 
   describe("is null when a tile of any of the triangle's three vertices is missing, never a 0 mixed in", () => {
-    // The tile's south-east cell (63, 63): its corners a = (63, 63), b = (64, 63), c = (63, 64) and
-    // d = (64, 64) are pixels of four tiles (own, east, south, south-east). The corner-a triangle
+    // The tile's south-east cell (S − 1, S − 1): its corners a = (S − 1, S − 1), b = (S, S − 1),
+    // c = (S − 1, S) and d = (S, S) are pixels of four tiles (own, east, south, south-east). The corner-a triangle
     // reads a, b, c; the corner-d triangle reads d, c, b. One tile missing at a time.
-    const sideA = moatAt(63.2, 63.3);
-    const sideD = moatAt(63.8, 63.7);
+    const sideA = moatAt(S - 0.8, S - 0.7);
+    const sideD = moatAt(S - 0.2, S - 0.3);
     const tiles = {
       own: MOAT,
       east: { x: MOAT.x + 1, y: MOAT.y },
@@ -190,8 +190,8 @@ describe("the drawn ground (drawnHeightAt)", () => {
     });
 
     it("leaves the sampler's wrap (meshHeightAt) pulled towards the 0 a missing tile reads as", () => {
-      const p = moatAt(63.3, 20.2);
-      // The east column's corner-a triangle: vertex i = 64 is pixel 0 of the east tile.
+      const p = moatAt(S - 0.7, 20.2);
+      // The east column's corner-a triangle: vertex i = S is pixel 0 of the east tile.
       expect(drawnHeightAt(storeWith([MOAT]), p.lat, p.lon)).toBeNull();
       expect(meshHeightAt(storeWith([MOAT]), p.lat, p.lon)).not.toBeCloseTo(
         drawnHeightAt(storeWith(chunkTiles(MOAT.x, MOAT.y)), p.lat, p.lon)!,
@@ -210,7 +210,7 @@ describe("the drawn ground's ellipsoidal height (drawnEllipsoidalAt), what the e
       dem.ellipsoidal(inside.lat, inside.lon, orthometric),
     );
     // The east column reads the east tile, which is not loaded.
-    const edge = moatAt(63.3, 20.2);
+    const edge = moatAt(S - 0.7, 20.2);
     expect(drawnEllipsoidalAt(dem, edge.lat, edge.lon)).toBeNull();
   });
 
@@ -233,7 +233,7 @@ describe("the drawn ground's ellipsoidal height (drawnEllipsoidalAt), what the e
 });
 
 describe("the ground everything stands on (drawnGroundY)", () => {
-  it("is the height of the chunks' triangles as the terrain builds and reads them, within 5 mm", async () => {
+  it("is the height of the chunks' triangles as the terrain builds and reads them, within 1 cm", async () => {
     const frame = new LocalFrame(SPAWN.lat, SPAWN.lon, 40);
     for (const chunk of [MOAT, FAR]) {
       const chunks = [chunk, { x: chunk.x + 1, y: chunk.y }];
@@ -264,7 +264,10 @@ describe("the ground everything stands on (drawnGroundY)", () => {
       }
       expect(compared).toBeGreaterThan(1000);
       expect(cracks).toBeLessThan(points.length * 0.01);
-      expect(worst).toBeLessThan(0.005);
+      // 5 mm held on the 15.5 m grid (worst 0.7 mm); the 7.7 m grid's steeper facets turn the same
+      // sub-centimetre slip between the two reads' placing of a point into more height (MOAT
+      // 1.7 mm, FAR, kilometres from the frame's origin, 5.0 mm), so 1 cm.
+      expect(worst).toBeLessThan(0.01);
     }
   });
 

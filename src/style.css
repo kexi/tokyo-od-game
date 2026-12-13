@@ -2404,6 +2404,15 @@ pre.notice {
   color: #ff8a8a;
   font-weight: 700;
 }
+/* ゴッドモード (設定 › 遊び方): on while the police let every violation go. */
+#god-status {
+  color: #ffd400;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+#god-status[hidden] {
+  display: none;
+}
 @media (max-width: 720px) {
   #car-status {
     left: 140px;
