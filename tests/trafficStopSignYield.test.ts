@@ -102,13 +102,17 @@ describe("a traffic car after its stop at a 一時停止 sign (第43条)", () =>
 
 /**
  * As at 三原橋: a 4.3 m street north crossing a 32.5 m road (east–west) at (0, 100), no signals. A
- * traffic car 20 m short of the road on the street from the south, going `way` there.
+ * traffic car 20 m short of the road on the street from the south, going `way` there. With `piece`,
+ * the street's last `piece` m before the road is a road of its own (a 3 m alley off to the west
+ * where it starts).
  */
-function wideRoad(way: "through" | "left" | "right") {
+function wideRoad(way: "through" | "left" | "right", piece = 0) {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+  const cut = 100 - piece;
+  const pieces = [road(0, -200, 0, cut, 4.3), road(0, cut, 0, 100, 4.3), road(-100, cut, 0, cut, 3)];
   const graph = new RoadGraph(
     [
-      road(0, -200, 0, 100, 4.3),
+      ...(piece > 0 ? pieces : [road(0, -200, 0, 100, 4.3)]),
       road(0, 100, 0, 300, 4.3),
       road(-300, 100, 0, 100, 32.5),
       road(0, 100, 300, 100, 32.5),
@@ -124,18 +128,21 @@ function wideRoad(way: "through" | "left" | "right") {
     left: graph.segments.find((g) => touches(g, -300, 100))!,
     right: graph.segments.find((g) => touches(g, 300, 100))!,
   }[way];
-  const southDir: 1 | -1 = south.pts[0].distanceTo(node) > 1 ? 1 : -1;
+  const southDir: 1 | -1 = south.pts[0].distanceTo(at(0, cut)) > 1 ? 1 : -1;
   const nextDir: 1 | -1 = next.pts[0].distanceTo(node) < 1 ? 1 : -1;
+  const short = graph.segments.find((g) => touches(g, 0, cut) && touches(g, 0, 100));
+  const shortDir: 1 | -1 = short && short.pts[0].distanceTo(node) > 1 ? 1 : -1;
+  const via = piece > 0 && short ? [{ seg: short, dir: shortDir }] : [];
   const ai = new TrafficAI(new Scene(), world, () => 0, null) as unknown as Inside;
   const car = {
     seg: south,
     dir: southDir,
-    s: south.length - 20,
+    s: south.length - (20 - piece),
     speed: 8,
     half: 2.25,
     accel: 2,
     kerbRider: null,
-    route: [{ seg: next, dir: nextDir }],
+    route: [...via, { seg: next, dir: nextDir }],
   };
   /** A traffic car on the wide road `from` m east of the junction (west when negative), toward it. */
   const comer = (from: number) => {
@@ -181,6 +188,20 @@ describe("a traffic car coming out of a narrow street onto a clearly wider road 
           world.free();
         }
       }
+  });
+
+  it("finds the road's edge past a last piece of its street shorter than the way to the edge", () => {
+    // 三原橋: seg 1406, 10.2 m to a carriageway edge 11.31 m from the node; here 3 m to 3.75 m.
+    for (const way of ["through", "right"] as const) {
+      const { world, graph, ai, car } = wideRoad(way, 3);
+      try {
+        expect(car.route).toHaveLength(2);
+        const gap = ai.entryWait(graph, car, playerAt(40), toward(40), 40 / 3.6);
+        expect(gap, way).toBeCloseTo(20.75, 1);
+      } finally {
+        world.free();
+      }
+    }
   });
 
   it("turning left, only for the player's car coming its new way (from its right)", () => {
