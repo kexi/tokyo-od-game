@@ -11,9 +11,9 @@ import {
   Object3D,
   SRGBColorSpace,
   type Scene,
-} from "three";
-import { attribute, max, mix, step, texture, uv, vec3, vec4 } from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu";
+import { attribute, max, mix, step, texture, uv, vec3, vec4 } from "../gpu/shader";
+import { MeshStandardNodeMaterial } from "../gpu";
 import sheetUrl from "../../assets/poles/textures/posters.png?url";
 import { QUALITY } from "../device";
 import { warn } from "../log";

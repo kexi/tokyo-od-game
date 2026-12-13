@@ -13,10 +13,10 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
-} from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { attribute, mix, step, texture, uv, vec3 } from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu";
+import { mergeGeometries } from "../gpu";
+import { attribute, mix, step, texture, uv, vec3 } from "../gpu/shader";
+import { MeshStandardNodeMaterial } from "../gpu";
 import sheetUrl from "../../assets/signboards/textures/signboards.png?url";
 import { GRAPHICS, QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";

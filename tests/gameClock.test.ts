@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene } from "three";
+import { Group, Scene } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The police unit's physics car without its glTF body (loaded by the browser), as

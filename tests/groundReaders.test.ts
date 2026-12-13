@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Poi } from "../src/data/schema";
 import { LocalFrame } from "../src/geo/frame";

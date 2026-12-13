@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import { LocalFrame } from "../geo/frame";
 import type { Geodetic } from "../geo/ellipsoid";
 import { joinExpressway, type XwRoadInput } from "./expresswayRoads";

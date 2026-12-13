@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Matrix4, Object3D, PerspectiveCamera, Quaternion, Scene } from "three";
+import { Matrix4, Object3D, PerspectiveCamera, Quaternion, Scene } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
 import { LocalFrame } from "../src/geo/frame";

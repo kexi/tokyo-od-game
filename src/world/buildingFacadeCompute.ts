@@ -1,4 +1,10 @@
-import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute, Matrix4, TypedArray } from "three";
+import type {
+  BufferAttribute,
+  BufferGeometry,
+  InterleavedBufferAttribute,
+  Matrix4,
+  TypedArray,
+} from "../gpu";
 import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
 import { newSpan, type Span } from "../log";

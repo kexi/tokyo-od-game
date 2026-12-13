@@ -1,7 +1,7 @@
 // D3 (d)(a): a traffic car's place along its lane follows it round a corner onto the next road, and
 // a car off its lane is not put back on it within 60 m of the player's car.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { onLogLine, type LogEntry } from "../src/log";

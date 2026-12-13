@@ -1,4 +1,4 @@
-import { Box3, Matrix4, Mesh, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "three";
+import { Box3, Matrix4, Mesh, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "../gpu";
 import type { DeckSignView } from "../world/expresswaySigns";
 import { BICYCLE_BOX } from "../world/bicycleModel";
 import { createBicycleHook, type BicyclePlacement } from "./bicycleHook";

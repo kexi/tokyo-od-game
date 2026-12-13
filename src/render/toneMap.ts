@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type ToneMapping } from "three";
+import { ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type ToneMapping } from "../gpu";
 import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 

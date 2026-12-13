@@ -9,11 +9,11 @@ import {
   type BufferGeometry,
   type Material,
   type Scene,
-} from "three";
+} from "../gpu";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import { PROP_GROUPS } from "../physics/groups";
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import gameTable from "../../assets/signs/game.json";

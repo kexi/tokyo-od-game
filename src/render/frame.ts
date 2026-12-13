@@ -1,24 +1,24 @@
 import {
   type Camera,
-  ColorManagement,
-  DepthTexture,
-  FloatType,
   FramebufferTexture,
   HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
   NoBlending,
   NoColorSpace,
-  NoToneMapping,
   type Object3D,
   RenderTarget,
   type Texture,
-  type ToneMapping,
   UnsignedByteType,
   Vector2,
-} from "three";
-import { type Node, NodeMaterial, QuadMesh, type TextureNode, type WebGPURenderer } from "three/webgpu";
-import { renderOutput, screenUV, texture, vec4 } from "three/tsl";
+  type Node,
+  NodeMaterial,
+  QuadMesh,
+  type TextureNode,
+  type ToneMapping,
+  type WebGPURenderer,
+} from "../gpu";
+import { renderOutput, screenUV, texture, vec4 } from "../gpu/shader";
 import { graded, loadGrade } from "./grade";
 
 /**
@@ -48,22 +48,13 @@ export type FrameReader = {
   read(frame: Texture): void;
 };
 
-/**
- * A linear HDR scene target: half-float colour, the renderer's MSAA, and float depth (reversed
- * depth needs depth32float; three's automatic depth buffer for a target is 24-bit). Every target
- * the scene is drawn into is made this way, so the materials share one set of pipelines (a
- * pipeline is built per colour format, depth format and sample count).
- */
+/** One format for all scene cameras keeps the HDR and reversed depth pipelines reusable. */
 export function sceneTarget(renderer: WebGPURenderer, width: number, height: number): RenderTarget {
-  const target = new RenderTarget(width, height, {
+  return new RenderTarget(width, height, {
     type: HalfFloatType,
     samples: renderer.samples,
     depthBuffer: true,
-    resolveDepthBuffer: false,
-    resolveStencilBuffer: false,
   });
-  target.depthTexture = new DepthTexture(width, height, FloatType);
-  return target;
 }
 
 /** Lights whose shadow maps are drawn for the main view only (see holdShadows). */
@@ -102,12 +93,6 @@ export function holdShadows<T>(fn: () => T): T {
  *   → present: tone mapping (render/toneMap.ts, the exposure the environment sets), sRGB and the
  *     grade (render/grade.ts), to the canvas.
  *
- * Why one target and one output pass, not renderer.render() to the canvas for each step: with
- * tone mapping on, WebGPURenderer draws every render() and every clear to the canvas into an
- * internal target and runs its output pass after each (five or six full-screen passes a frame
- * here). Why not RenderPipeline with pass() nodes: each pass() owns a full-size colour and depth
- * target and draws into it from scratch, while these steps draw over one another in the same
- * target (the interior over the street, with the glass testing against the interior's depth).
  * The copies read linear HDR values: lights stay above 1 in what the motion blur smears and the
  * drops refract, as they are in the scene.
  */
@@ -135,8 +120,8 @@ export class FrameComposer {
   constructor(private readonly renderer: WebGPURenderer) {
     this.target = sceneTarget(renderer, 1, 1);
     void loadGrade();
-    this.output = this.outputQuad(renderer.toneMapping, renderer.outputColorSpace);
-    this.develop = this.outputQuad(renderer.toneMapping, renderer.outputColorSpace);
+    this.output = this.outputQuad(renderer.toneMapping);
+    this.develop = this.outputQuad(renderer.toneMapping);
   }
 
   /** The scene target sized to the canvas (in device pixels) and bound for drawing. */
@@ -144,7 +129,6 @@ export class FrameComposer {
     const { width, height } = this.renderer.getDrawingBufferSize(this.size);
     const isResized = this.target.width !== width || this.target.height !== height;
     if (isResized) {
-      // The depth texture follows (three resizes a depth texture its target owns).
       this.target.setSize(width, height);
       for (const t of this.between) t.setSize(width, height);
     }
@@ -169,27 +153,24 @@ export class FrameComposer {
   drawOver(scene: Object3D, camera: Camera, keepDepth = false): void {
     const r = this.renderer;
     r.setRenderTarget(this.target);
-    const { autoClear, autoClearColor, autoClearDepth, autoClearStencil } = r;
+    const { autoClear, autoClearColor, autoClearDepth } = r;
     // How: one render pass that clears its depth as it begins (renderer.clearDepth() would be a
     // pass of its own).
     r.autoClear = !keepDepth;
     r.autoClearColor = false;
     r.autoClearDepth = true;
-    r.autoClearStencil = false;
     holdShadows(() => r.render(scene, camera));
-    Object.assign(r, { autoClear, autoClearColor, autoClearDepth, autoClearStencil });
+    Object.assign(r, { autoClear, autoClearColor, autoClearDepth });
   }
 
-  /**
-   * The street passes: the street is copied once, each active pass draws the next stage, the last
-   * one back into the frame. Nothing runs (no copy either) when none is active.
-   */
+  /** Only a single active effect needs a separate copy to avoid feedback. */
   street(): void {
     const active = this.streetPasses.filter((p) => p.isActive());
     if (active.length === 0) return;
     const r = this.renderer;
-    this.streetCopy = this.copyInto(this.streetCopy, false);
-    let source: Texture = this.streetCopy;
+    const single = active.length === 1;
+    if (single) this.streetCopy = this.copyInto(this.streetCopy, false);
+    let source: Texture = single ? this.streetCopy : this.target.texture;
     const autoClear = r.autoClear;
     r.autoClear = false;
     active.forEach((pass, i) => {
@@ -218,7 +199,7 @@ export class FrameComposer {
     for (const reader of this.frameReaders) if (reader.isActive()) reader.read(this.target.texture);
     r.setRenderTarget(null);
     this.output.input.value = this.target.texture;
-    this.drawOutput(this.output.quad);
+    this.output.quad.render(r);
   }
 
   /**
@@ -237,7 +218,7 @@ export class FrameComposer {
     }
     this.develop.input.value = source;
     r.setRenderTarget(t);
-    this.drawOutput(this.develop.quad);
+    this.develop.quad.render(r);
     return t;
   }
 
@@ -253,26 +234,14 @@ export class FrameComposer {
     await Promise.all(pending);
   }
 
-  private drawOutput(quad: QuadMesh): void {
-    const r = this.renderer;
-    // The node does the tone mapping and the colour space; the renderer must not do them again.
-    const toneMapping = r.toneMapping;
-    const colorSpace = r.outputColorSpace;
-    r.toneMapping = NoToneMapping;
-    r.outputColorSpace = ColorManagement.workingColorSpace;
-    quad.render(r);
-    r.toneMapping = toneMapping;
-    r.outputColorSpace = colorSpace;
-  }
-
-  private outputQuad(toneMapping: ToneMapping, colorSpace: string): { quad: QuadMesh; input: TextureNode } {
+  private outputQuad(toneMapping: ToneMapping): { quad: QuadMesh; input: TextureNode } {
     const input = texture(this.target.texture, screenUV);
     const material = new NodeMaterial();
     // Opaque: the canvas is, and so is a photo. The frame's alpha is not coverage: the lens flare's
     // sun probe writes 0 there to mark the sun (lensFlare.ts). renderOutput treats its input as
     // premultiplied (unpremultiply, tone-map, premultiply again), so the frame's own alpha would
     // multiply the colour by it, and the probe showed as a black square on the sun. Read as opaque.
-    material.fragmentNode = graded(renderOutput(vec4(input.rgb, 1), toneMapping, colorSpace) as Node<"vec4">);
+    material.fragmentNode = graded(renderOutput(vec4(input.rgb, 1), toneMapping) as Node<"vec4">);
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;

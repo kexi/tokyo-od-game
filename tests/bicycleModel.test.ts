@@ -9,7 +9,7 @@ import {
   type Object3D,
   Scene,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { ADULT_KG, laden, VEHICLE_SPECS } from "../src/physics/masses";
 import type { HumanColors, HumanModel } from "../src/world/human";

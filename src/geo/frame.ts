@@ -1,11 +1,11 @@
-import { Matrix4, Quaternion, Vector3 } from "three";
+import { Matrix4, Quaternion, Vector3 } from "../gpu/math";
 import { ecefToGeodetic, geodeticToEcef, type Geodetic } from "./ellipsoid";
 
 const DEG = Math.PI / 180;
 
 /**
  * Local game frame anchored at a geodetic origin.
- * three.js axes: +X = East, +Y = Up, -Z = North (right-handed, Y-up).
+ * World axes: +X = East, +Y = Up, -Z = North (right-handed, Y-up).
  *
  * The whole of the 23 wards spans ~30 km, where Earth's curvature drops ~18 m at the edge,
  * so a single tangent plane cannot host the map. Instead the game re-anchors this frame

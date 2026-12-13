@@ -5,7 +5,7 @@
 // network served through a stubbed fetch, over a straight road due north, out of the camera's view.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { readFileSync } from "node:fs";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

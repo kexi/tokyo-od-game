@@ -9,7 +9,7 @@ import {
   Quaternion,
   Scene,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { AppliedRegulations } from "../src/world/regulations";

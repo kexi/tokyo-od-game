@@ -15,7 +15,7 @@ import {
   Scene,
   Texture,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";

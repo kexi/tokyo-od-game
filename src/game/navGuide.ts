@@ -1,7 +1,7 @@
 import { plateauRouteInfo } from "./roadNames";
 import { log } from "../log";
 import type { Voice } from "../ai/tts";
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu/math";
 import { getLocale, t } from "../i18n";
 import { localUtterance } from "../i18n/speech";
 import { drawJunction } from "./junctionView";

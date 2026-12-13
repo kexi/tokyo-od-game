@@ -1,6 +1,6 @@
-import { Matrix3 } from "three";
-import { MeshBasicNodeMaterial, type Node, type NodeBuilder } from "three/webgpu";
-import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3, vec4 } from "three/tsl";
+import { Matrix3 } from "../gpu";
+import { MeshBasicNodeMaterial, type Node, type NodeBuilder } from "../gpu";
+import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3 } from "../gpu/shader";
 import { agxInverse, agxInverseNode } from "./agxInverse";
 import { neutralInverse, neutralInverseNode } from "./neutralInverse";
 import { TONE_MAP, type ToneMapId } from "./toneMap";
@@ -173,10 +173,10 @@ export function untonemapped(
 }
 
 /**
- * A MeshBasicMaterial that writes its colour signed. Why: NodeMaterial clamps the lighting's result to
- * ≥ 0 before its output ("force unsigned floats"), while the frame is a signed half float, and AgX's
- * lamps need their negative channel there (agxInverse.ts). Also for a surface that shows a picture of
- * the scene drawn earlier (the mirrors): clamped, a red lamp in it would turn pale.
+ * A MeshBasicMaterial that writes its colour signed: the frame is a signed half float, and AgX's lamps
+ * need their negative channel there (agxInverse.ts). Also for a surface that shows a picture of the
+ * scene drawn earlier (the mirrors): clamped, a red lamp in it would turn pale. The renderer's
+ * fragment output is never clamped (src/gpu/program.ts), so the radiance only replaces the lighting.
  */
 export class SignedBasicMaterial extends MeshBasicNodeMaterial {
   private radiance: Node<"vec3"> | null = null;
@@ -191,14 +191,8 @@ export class SignedBasicMaterial extends MeshBasicNodeMaterial {
     return this.radiance;
   }
 
-  override setupOutput(builder: NodeBuilder, outputNode: Node<"vec4">): Node<"vec4"> {
-    // Called with the clamped result, before the fog: the signed one takes its place.
-    const signed = this.radiance ? (vec4(this.radiance, outputNode.a) as Node<"vec4">) : outputNode;
-    return super.setupOutput(builder, signed) as Node<"vec4">;
-  }
-
   override customProgramCacheKey(): string {
-    // The overrides are not node properties, so three's key would not tell this material apart.
+    // Distinguish the signed and lamp shaders in GPU diagnostics.
     return `${super.customProgramCacheKey()}:signed`;
   }
 }

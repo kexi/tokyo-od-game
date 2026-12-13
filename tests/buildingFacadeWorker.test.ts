@@ -10,7 +10,7 @@ import {
   Mesh,
   MeshStandardMaterial,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadeCompute, type BuildingFacadeRequest } from "../src/world/buildingFacadeCompute";
 import { computeBuildingFacade } from "../src/world/buildingFacadeData";

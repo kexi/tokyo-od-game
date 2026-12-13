@@ -7,7 +7,7 @@ roads: 道路ネットワーク・道路描画・交通シミュレーション
 traffic-law: 道路交通法・条例・違反点数と反則金
 licensing: データ・ソフトウェアの利用規約、出典表記、法令上の制約
 ai: 端末内 AI（LLM・音声合成）
-rendering: three.js の描画・性能・メモリ
+rendering: WebGPU を含む 3D 描画・性能・メモリ
 testing: 検証方法（ヘッドレスブラウザ、エミュレーション）
 mobile: スマホ（Android）対応
 assets: ゲームのアセット（3D モデル・テクスチャ・画像・フォント・音声）の台帳・生成方法・出典の管理

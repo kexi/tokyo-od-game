@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { log, warn } from "../log";
 import { carriagewayWidth } from "../world/laneChange";
 import type { RoadGraph, Segment } from "../world/roads";

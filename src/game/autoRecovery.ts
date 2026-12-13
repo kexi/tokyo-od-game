@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import { steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 
 /**

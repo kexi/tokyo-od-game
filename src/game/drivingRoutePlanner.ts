@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu";
 import { log, newSpan, warn, type Span } from "../log";
 import type { RoadGraph } from "../world/roads";
 import type { Route } from "./navigation";

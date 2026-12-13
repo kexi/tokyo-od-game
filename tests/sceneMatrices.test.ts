@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { Group, Matrix4, Object3D, Scene, Vector3 } from "three";
+import { Group, Matrix4, Object3D, Scene, Vector3 } from "../src/gpu";
 import { withSceneMatrices } from "../src/render/sceneMatrices";
 
 /** The renderer's scene update, before drawing a camera's view. */

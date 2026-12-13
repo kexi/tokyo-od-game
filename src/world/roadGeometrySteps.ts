@@ -1,6 +1,6 @@
-import { Box3, BufferAttribute, Sphere, Vector3, type BufferGeometry } from "three";
+import { Box3, BufferAttribute, Sphere, Vector3, type BufferGeometry } from "../gpu";
 
-/** Same area-weighted normals and bounds as Three.js, with checkpoints in the large loops. */
+/** Area-weighted normals and bounds, with checkpoints in the large loops. */
 export function* roadGeometrySteps(g: BufferGeometry): Generator<void> {
   const p = g.getAttribute("position").array,
     index = g.getIndex()!.array;

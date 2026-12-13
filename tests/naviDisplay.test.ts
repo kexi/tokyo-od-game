@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { CarNavi, type CarNaviState } from "../src/game/carNavi";
 import { NaviTv } from "../src/game/naviTv";
 

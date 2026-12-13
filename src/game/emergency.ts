@@ -9,8 +9,8 @@ import {
   SRGBColorSpace,
   Vector3,
   type Scene,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import type { Pedestrian } from "../world/pedestrians";
 import type { SpatialAudio } from "./spatialAudio";
 import { leftOf, type RoadGraph, type Segment } from "../world/roads";

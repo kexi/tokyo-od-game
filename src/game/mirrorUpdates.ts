@@ -1,4 +1,4 @@
-import { Frustum, Matrix4, type Camera, type Mesh } from "three";
+import { Frustum, Matrix4, type Camera, type Mesh } from "../gpu";
 
 /** Keeps each mirror's original update slot; newly visible mirrors get the next free turn. */
 export class MirrorUpdates {
@@ -19,7 +19,7 @@ export class MirrorUpdates {
     const isEmpty = count === 0;
     if (isEmpty) return null;
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth);
+    this.frustum.setFromProjectionMatrix(this.projection);
     for (let i = 0; i < count; i++) {
       const surface = surfaces[i];
       surface.updateWorldMatrix(true, false);

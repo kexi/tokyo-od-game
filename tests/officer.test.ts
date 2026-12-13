@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BufferGeometry, Group, Mesh, MeshStandardMaterial, type Object3D } from "three";
+import { BufferGeometry, Group, Mesh, MeshStandardMaterial, type Object3D } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { createOfficer, registerOfficer, type OfficerDress, type OfficerKind } from "../src/world/officer";
 

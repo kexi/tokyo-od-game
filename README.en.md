@@ -6,9 +6,11 @@
 
 [▶ 26-second video (mp4)](docs/media/play.mp4)
 
-A 3D driving and exploration game built with three.js, in which you drive around Tokyo's 23 wards in a world made from Tokyo Metropolitan Government open data × PLATEAU 3D city models. (In English the game is "Law-Abiding TOKYO OPEN DRIVE".)
+A 3D driving and exploration game in which you drive around Tokyo's 23 wards in a world made from Tokyo Metropolitan Government open data × PLATEAU 3D city models. (In English the game is "Law-Abiding TOKYO OPEN DRIVE".)
 
 **Play:** https://kexi.github.io/tokyo-od-game/
+
+The game and the asset viewer render 3D scenes directly with WebGPU. Use a device and browser that support WebGPU and open the site over HTTPS or on `localhost`.
 
 |                                                         |                                                                          |
 | ------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -93,6 +95,8 @@ Mark each asset OK or 要修正 (needs fixing), write instructions, place pins (
 
 | Path                                         | Role                                                                                                                                                         |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/gpu/`                                   | WebGPU renderer, WGSL shader generation, scene graph and glTF model loading                                                                                  |
+| `src/tiles/`                                 | 3D Tiles: 3d-tiles-renderer's core with its three.js layer (renderer, load regions, GPU unload) ported onto src/gpu                                          |
 | `src/geo/`                                   | Conversions between WGS84, ECEF and ENU, the floating origin (LocalFrame), tile coordinates, the sun position                                                |
 | `src/world/`                                 | Terrain (DEM → mesh + trimesh collider), PLATEAU buildings (3d-tiles-renderer + colliders + window shader), sky and weather, Toei buses                      |
 | `src/physics/`                               | Rapier raycast vehicle                                                                                                                                       |

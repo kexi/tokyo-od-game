@@ -1,4 +1,4 @@
-import type { Mesh } from "three";
+import type { Mesh } from "../gpu";
 import { retireObject } from "../render/retire";
 
 /** Text plates retain their meshes and materials while their content remains in the road window. */

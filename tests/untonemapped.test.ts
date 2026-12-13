@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Color, DataUtils } from "three";
+import { Color, DataUtils } from "../src/gpu";
 import { acesInverse, displayToRadiance, NEAR_BLACK, RADIANCE_MAX } from "../src/render/untonemapped";
 import { agxContrastInverse, agxInverse, AGX_WHITE } from "../src/render/agxInverse";
 import { readToneMap, toneMapFor, TONE_MAPS, type ToneMapId } from "../src/render/toneMap";

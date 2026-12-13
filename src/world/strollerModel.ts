@@ -1,5 +1,5 @@
-import { Mesh, type Object3D } from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { Mesh, type Object3D } from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
 

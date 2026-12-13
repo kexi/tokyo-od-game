@@ -16,7 +16,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BufferGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Scene, Vector3 } from "three";
+import { BufferGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/game/carModel", () => ({
@@ -36,7 +36,7 @@ vi.mock("../src/game/vehicleModels", async (original) => ({
 // its own (as the umbrella is) so disposeHuman has something to free; disposeHuman is the real one.
 vi.mock("../src/world/human", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/world/human")>();
-  const three = await import("three");
+  const three = await import("../src/gpu");
   const fs = await import("node:fs");
   const path = await import("node:path");
   const bytes = fs.readFileSync(path.join(import.meta.dirname, "..", "public/models/human.glb"));

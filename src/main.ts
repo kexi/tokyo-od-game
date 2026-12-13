@@ -5,7 +5,6 @@ import {
   Group,
   Matrix4,
   MathUtils,
-  type Material,
   type Object3D,
   Mesh,
   MeshBasicMaterial,
@@ -16,7 +15,7 @@ import {
   Sphere,
   Vector2,
   Vector3,
-} from "three";
+} from "./gpu";
 import type { z } from "zod";
 import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
@@ -655,11 +654,10 @@ async function main(): Promise<void> {
   log("data_loaded", { pois: pois.length, geoid: geoidGrid !== null });
 
   setLoading(() => i18n.t("loading.renderer"), 0.14);
-  // WebGPU where the browser has it, WebGL 2 otherwise or when 画質 描画方式 asks (render/renderer.ts).
   const { renderer, info: renderInfo } = await createRenderer(
     $<HTMLCanvasElement>("#scene"),
-    GRAPHICS.settings,
     QUALITY,
+    i18n.t("graphics.gpuRequired"),
   );
   // The sign faces' array textures are written on the GPU directly (world/signFaces.ts).
   bindSignFaceRenderer(renderer);
@@ -2935,16 +2933,8 @@ async function main(): Promise<void> {
     const size = hasShadows ? Number(g.shadows) : env.sun.shadow.mapSize.x;
     const isShadowChanged = hasShadows !== renderer.shadowMap.enabled || env.sun.shadow.mapSize.x !== size;
     if (!isShadowChanged) return;
-    // The shadow node resizes its map to mapSize itself.
     env.sun.shadow.mapSize.set(size, size);
-    const isToggled = hasShadows !== renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = hasShadows;
-    if (!isToggled) return;
-    // Materials build the shadow lookups in or out: have them rebuilt.
-    scene.traverse((o) => {
-      const m = (o as Mesh).material as Material | Material[] | undefined;
-      for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true;
-    });
   };
   applyGraphics(GRAPHICS.settings);
   GRAPHICS.onChange(applyGraphics);
@@ -4545,7 +4535,7 @@ async function main(): Promise<void> {
 
     // The camera's view for open-world spawning (traffic and people appear and leave out of it).
     viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    viewFrustum.setFromProjectionMatrix(viewMatrix, camera.coordinateSystem, camera.reversedDepth);
+    viewFrustum.setFromProjectionMatrix(viewMatrix);
     const carPos = vehicle.position();
     const carRot = vehicle.quaternion();
     // Today's distance at the wheel (re-anchoring and respawns jump; ignore those).

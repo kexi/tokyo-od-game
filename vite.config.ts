@@ -10,14 +10,20 @@ import { logSink } from "./scripts/logSink.ts";
 import { xwDataServe } from "./scripts/xwDataServe.ts";
 
 const require = createRequire(import.meta.url);
-// three does not export ./package.json, so walk up from its CJS entry (build/three.cjs).
-const dracoDir = join(dirname(require.resolve("three")), "..", "examples/jsm/libs/draco/gltf");
-const DRACO_FILES = ["draco_decoder.wasm", "draco_wasm_wrapper.js"];
+const dracoDir = dirname(require.resolve("draco3dgltf"));
+const DRACO_FILES = ["draco_decoder_gltf.wasm", "draco_decoder_gltf_nodejs.js"];
+
+function decoderFile(name: string) {
+  const file = join(dracoDir, name);
+  // The decoder's UMD wrapper doesn't declare an ES module export for module workers.
+  return name.endsWith(".wasm")
+    ? readFileSync(file)
+    : readFileSync(file, "utf8") + "\nexport default DracoDecoderModule;\n";
+}
 
 /**
- * DRACOLoader fetches its decoder by fixed file names from a folder, which hashed asset imports
- * cannot satisfy. Serve/emit the copies bundled with three so the decoder version always matches
- * the installed three.js (no CDN dependency, no vendored binaries in git).
+ * The Draco wrapper locates its WASM by file name. Keep both files from the same npm release
+ * together in dev and production, without a CDN dependency or a vendored binary.
  */
 function dracoDecoder(): Plugin {
   return {
@@ -27,7 +33,7 @@ function dracoDecoder(): Plugin {
         const name = req.url?.split("?")[0].split("/draco/")[1];
         if (!name || !DRACO_FILES.includes(name)) return next();
         res.setHeader("Content-Type", name.endsWith(".wasm") ? "application/wasm" : "text/javascript");
-        res.end(readFileSync(join(dracoDir, name)));
+        res.end(decoderFile(name));
       });
     },
     generateBundle() {
@@ -40,7 +46,7 @@ function dracoDecoder(): Plugin {
         this.emitFile({
           type: "asset",
           fileName: `draco/${name}`,
-          source: readFileSync(join(dracoDir, name)),
+          source: decoderFile(name),
         });
       }
     },

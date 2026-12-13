@@ -12,7 +12,7 @@ import {
   Vector2,
   Vector3,
   type Object3D,
-} from "three";
+} from "../src/gpu";
 import { XW_VERSION, type XwChunk, type XwMeta, type XwTile } from "../src/expressway/format";
 import { planeAt, tileKey } from "../src/expressway/geo";
 import { LocalFrame } from "../src/geo/frame";

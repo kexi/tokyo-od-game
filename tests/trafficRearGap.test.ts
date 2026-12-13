@@ -3,7 +3,7 @@
 // half), so behind a bus or a truck it stopped into the rear. The look takes the one ahead's half
 // over a sedan's off the distance it reads.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

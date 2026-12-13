@@ -30,7 +30,7 @@ sources:
     title: メモリ
     author: claude-opus-5-5/1m
   - id: tests
-    resource: tests/stableShadow.test.ts（元の材質ごとの上書きの version、元の材質の破棄で上書きも捨てること、コールバック、資源の破棄）
+    resource: git:ab4c0666 の stableShadow のテスト（ネイティブ WebGPU への移行で src/render/stableShadow.ts ごと削除。元の材質ごとの上書きの version、元の材質の破棄で上書きも捨てること、コールバック、資源の破棄）
     title: 単体テスト
     author: claude-opus-5-5/1m
   - id: redo
@@ -42,6 +42,8 @@ sources:
 # 何を変えたか
 
 three r186 の影のパスは、影を落とす物を、ライトごとに 1 つの上書きの材質（isShadowPassMaterial）で描く。描く前に、元の材質の alphaTest・side・positionNode などを上書きに写すので、切り抜きの物と不透明の物が交互に描かれると上書きの version が毎回変わり、影の描画物ごとに getMaterialCacheKey を計算し直していた。
+
+2026-12-13 の時点では履歴: ネイティブ WebGPU への移行（[ネイティブ WebGPU](native-webgpu.md)）で three の影の材質が無くなり、`src/render/stableShadow.ts` は削除した。以下は three 時代の記録。
 
 `src/render/stableShadow.ts` の StableShadowNode は ShadowNode を継ぎ、影の描画の関数を包んで、元の材質ごとに three の影の材質の写し（isShadowPassMaterial を持つ）を渡す。`src/world/environment.ts` が太陽に付ける。[^tests]
 

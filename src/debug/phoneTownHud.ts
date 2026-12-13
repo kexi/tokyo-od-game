@@ -1,4 +1,4 @@
-import type { TilesRenderer } from "3d-tiles-renderer";
+import type { TilesRenderer } from "../tiles";
 import { pageStorage, type PhoneTown } from "../phoneTownWatch";
 
 /**

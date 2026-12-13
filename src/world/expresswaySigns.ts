@@ -10,8 +10,8 @@ import {
   Quaternion,
   type Scene,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import type { XwChunk, XwSign } from "../expressway/format";
 import { frameAt } from "../expressway/profile";
 import { carriagewayWidth } from "../expressway/section";

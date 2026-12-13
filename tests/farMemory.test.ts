@@ -10,9 +10,9 @@ import {
   Sphere,
   Vector2,
   Vector3,
-} from "three";
-import { DEFAULT_LRU_CACHE } from "3d-tiles-renderer";
-import { SphereRegion } from "3d-tiles-renderer/plugins";
+} from "../src/gpu";
+import { DEFAULT_LRU_CACHE } from "../src/tiles";
+import { SphereRegion } from "../src/tiles";
 import { detectQuality, QUALITY, VIEW } from "../src/device";
 import { defaultGraphics } from "../src/graphics";
 import { Buildings, createFarTiles, FAR_CACHE, prepareFarTile } from "../src/world/buildings";

@@ -5,7 +5,7 @@
 // player's car coming fast was looked at, so someone walked on into a car standing in their way and
 // through it, shoving the player's car (massContacts) and logging a pedestrian_bump.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 // The real physics car, without its glTF body (loaded by the browser): wheels and lamps only.
@@ -19,7 +19,7 @@ vi.mock("../src/game/carModel", () => ({
 // People built in code (no glb loader in Node), as tests/strollers.test.ts.
 vi.mock("../src/world/human", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/world/human")>();
-  const { Group: G } = await import("three");
+  const { Group: G } = await import("../src/gpu");
   return {
     ...actual,
     createHuman: (_colors: unknown, height = 1) => {

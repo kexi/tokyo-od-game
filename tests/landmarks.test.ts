@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Group, Mesh } from "three";
+import { Group, Mesh } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import {
   LandmarkFileSchema,

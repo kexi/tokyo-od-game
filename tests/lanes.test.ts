@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { laneAllows, laneHints, planRoute } from "../src/game/navigation";

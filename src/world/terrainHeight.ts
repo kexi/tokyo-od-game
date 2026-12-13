@@ -1,4 +1,4 @@
-import { Vector3, type BufferAttribute, type Matrix4 } from "three";
+import { Vector3, type BufferAttribute, type Matrix4 } from "../gpu";
 
 const CELL = 32;
 

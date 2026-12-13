@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- **Update**: [ネイティブ WebGPU の描画と実機検証](native-webgpu.md) に、main へ取り込んだときの判断（three の内部回避を外した所、足した three 互換、3D Tiles の three 層を `src/tiles/` へ移植、トーンマップと LUT）を追記した。
+- [ネイティブ WebGPU の描画と実機検証](native-webgpu.md) を追加。旧 WebGPU 移行記録を履歴扱いにし、[PLATEAU 建物](plateau-buildings.md) に実データの座標変換とモデルの展開結果を追記。
 - **Update**: [標識の貫通のルール](sign-clash-rules.md) に、板の端だけ壁に入る標識（板の半分未満）は隠さずに残すようにしたこと（一時停止・横断歩道まで消えていた）と、#263 の測り直し（貫通 0、信号柱は main と同じ）を追記した。
 - **Update**: [都市高速の入口の目印](expressway-entrance-marks.md) に、ETC ゲートを OSM の料金所の点に立てるようにしたこと（data/tollbooths、Overpass で抽出と同じ時点、汐留 201 m・台場 187 m・芝公園 39 m）と、PLATEAU の道路には料金所の区分が無いことを追記した。
 - **Creation**: [無壁舎（デッキ・駅の上屋）を宙に浮いた板として描く](open-structures.md) を追加した。秋葉原駅前でデッキが道路をふさいでいた原因（LOD1 の押し出し）、屋根から 1 m の板にする直し、変えないもの、確かめていないこと。
