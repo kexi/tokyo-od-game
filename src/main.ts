@@ -1145,6 +1145,7 @@ async function main(): Promise<void> {
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
     isByBusStop: (x, z, reach) => treeStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
+    onChange: (centre, radius) => kerbside.wallsCame(centre, radius),
     // The shown moment's date (a replay, a QA shot), as the sky's.
     day: () => {
       const { m, d } = tokyoDate(env.shownNow());
@@ -1251,6 +1252,7 @@ async function main(): Promise<void> {
       return near;
     },
     parked: () => traffic.bodiedCars(),
+    trees: (x, z, reach) => streetTrees.trunksNear(x, z, reach),
     vehicles: () => [
       vehicle.position(),
       ...(taxi ? [taxi.position] : []),

@@ -140,6 +140,8 @@ export type StreetTreeDeps = {
   isByBusStop: (x: number, z: number, reach: number) => boolean;
   /** The day of the year shown (dayOfYear) with its part of the day. */
   day: () => number;
+  /** Trees within `radius` of `centre` were planted, moved or hidden (the kerbside's things make way for them). */
+  onChange?: (centre: Vector3, radius: number) => void;
   /** The model's scene (the tests' stand-in; the game loads the glb). */
   model?: () => Promise<Object3D>;
 };
@@ -304,6 +306,8 @@ export class StreetTrees {
   private readonly body: RAPIER.RigidBody;
   private pavingSeen = -1;
   private queue: Tree[] = [];
+  /** Something changed among the trees of the queue: told when it has run out (onChange). */
+  private hasChanged = false;
   private lastSettle = performance.now() - SETTLE_MS * 0.75;
   private isDirty = true;
   private isPrewarming = false;
@@ -403,6 +407,13 @@ export class StreetTrees {
     return this.trees.filter((t) => this.isStanding(t)).map(({ x, z }) => ({ x, z }));
   }
 
+  /** The trunks within `reach` of (x, z); none while the trees are off. */
+  trunksNear(x: number, z: number, reach: number): Array<{ x: number; z: number; radius: number }> {
+    const isOff = this.quality === "off" || this.levels === null;
+    if (isOff) return [];
+    return this.trees.filter((t) => Math.hypot(t.x - x, t.z - z) < reach && this.isStanding(t));
+  }
+
   /** Everything planned, read-only, for the checks. */
   sites(): ReadonlyArray<Readonly<Tree>> {
     return this.trees;
@@ -473,6 +484,7 @@ export class StreetTrees {
     this.trees = trees;
     this.ensureRoom();
     for (const tree of trees) this.placeCollider(tree);
+    this.hasChanged = true;
     this.pavingSeen = -1;
     log("street_trees_placed", {
       surveyed: plan.surveyed,
@@ -523,6 +535,7 @@ export class StreetTrees {
       this.isDirty = true;
       this.lastFill = -Infinity;
       if (isTurned) for (const tree of this.trees) this.placeCollider(tree);
+      this.hasChanged = true;
     }
     if (this.hasFailed || !this.levels) return;
     const gust = Math.min(3, windMps / 5);
@@ -536,7 +549,7 @@ export class StreetTrees {
       this.lastSettle = now;
       this.queueNear(at);
     }
-    this.settleSome();
+    this.settleSome(at);
     const day = this.deps.day();
     const hasTurned = Math.abs(day - this.filledDay) > 0.25;
     const hasMoved = Math.hypot(at.x - this.filledAt.x, at.z - this.filledAt.z) > 5;
@@ -573,8 +586,8 @@ export class StreetTrees {
     this.queue = this.trees.filter((tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS);
   }
 
-  private settleSome(): void {
-    const { network } = this;
+  private settleSome(at: Vector3): void {
+    const { network, deps } = this;
     if (!network) return;
     const t0 = performance.now();
     for (let n = 0; this.queue.length > 0; n++) {
@@ -583,7 +596,11 @@ export class StreetTrees {
       if (!this.settle(network, tree)) continue;
       this.placeCollider(tree);
       this.isDirty = true;
+      this.hasChanged = true;
     }
+    if (!this.hasChanged) return;
+    this.hasChanged = false;
+    deps.onChange?.(at, SETTLE_RADIUS);
   }
 
   /**

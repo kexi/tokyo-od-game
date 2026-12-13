@@ -556,7 +556,7 @@ export const LOG_EVENTS = {
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
    * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
-   * noRoom, blocked, parked, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
+   * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({
     judged: count,

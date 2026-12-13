@@ -700,6 +700,33 @@ describe("the trees in the world", () => {
     expect(trees.count).toBe(1);
   });
 
+  it("tells the kerbside where its trunks are, as they are planted, hidden and turned off", async () => {
+    set("full");
+    let isOpen = true;
+    const told: Array<{ centre: Vector3; trunks: number }> = [];
+    const { trees, step } = await world({
+      isOpen: () => isOpen,
+      onChange: (centre, radius) => {
+        // Round the camera, and by then the trunks are there to ask for.
+        expect(radius).toBeGreaterThan(200);
+        told.push({ centre: centre.clone(), trunks: trees.trunksNear(104, -12, 10).length });
+      },
+    });
+    step(10_000);
+    expect(told.map((t) => t.trunks)).toEqual([2]);
+    expect(told[0].centre.x).toBe(100);
+    step(10_100);
+    expect(told).toHaveLength(1);
+    isOpen = false;
+    step(20_000);
+    expect(told.map((t) => t.trunks)).toEqual([2, 0]);
+    isOpen = true;
+    step(30_000);
+    set("off");
+    step(31_000);
+    expect(told.map((t) => t.trunks)).toEqual([2, 0, 2, 0]);
+  });
+
   it("drops a plan whose network has gone, and keeps the trees that stand", async () => {
     set("full");
     const { trees, graph } = await world();
