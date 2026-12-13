@@ -93,6 +93,28 @@ fn environment(d:vec3f,roughness:f32)->vec3f{
  let p=vec2f(atan2(d.z,d.x)/6.2831853+.5,acos(clamp(d.y,-1.,1.))/3.14159265);
  return textureSampleLevel(skyMap,skySampler,p,roughness*f32(textureNumLevels(skyMap)-1u)).rgb*frame.screen.w;
 }
+// The sky's light on a surface facing n, as three's PMREM gives it at roughness 1 (a lobe about n):
+// the 16 × 8 mip at n and at six points 45° from it (the cosine lobe's mean angle), cosine-weighted.
+// Why not one sample: a lone tap is one value for every facing at the last mip, and at a finer mip
+// an upward face reads the equirect's pole, whose texel depends on the azimuth (the sun's side).
+fn irradiance(n:vec3f)->vec3f{
+ if(frame.screen.w<0){
+   return environment(n,1.);
+ }
+ let level=max(f32(textureNumLevels(skyMap))-5.,0.);
+ let t=normalize(select(vec3f(0,1,0),vec3f(1,0,0),abs(n.y)>.9)-n*select(n.y,n.x,abs(n.y)>.9));
+ let b=cross(n,t);
+ var sum=sampleSky(n,level);
+ for(var k=0;k<6;k++){
+   let a=f32(k)*1.0471976;
+   sum+=sampleSky(normalize(n+(t*cos(a)+b*sin(a))),level)*.70710678;
+ }
+ return sum/(1.+6.*.70710678);
+}
+fn sampleSky(d:vec3f,level:f32)->vec3f{
+ let p=vec2f(atan2(d.z,d.x)/6.2831853+.5,acos(clamp(d.y,-1.,1.))/3.14159265);
+ return textureSampleLevel(skyMap,skySampler,p,level).rgb*frame.screen.w;
+}
 fn ggx(n:vec3f,v:vec3f,l:vec3f,rough:f32,f0:vec3f)->vec3f{
  let h=normalize(v+l);
  let a2=rough*rough*rough*rough;
@@ -112,7 +134,7 @@ const lighting = (marked: boolean) => `
  let sky=mix(frame.ground.rgb,frame.sky.rgb,N.y*.5+.5);
  let R=reflect(-V,N);
  let fresnel=f0+(max(vec3f(1.-rough),f0)-f0)*pow(1.-saturate(dot(V,N)),5.);
- var indirectDiffuse=diffuse*(sky/3.14159265+environment(N,1.)*.32);
+ var indirectDiffuse=diffuse*(sky/3.14159265+irradiance(N));
  var indirectSpecular=environment(R,rough)*fresnel*(1.-.5*rough);
  let L=frame.sun.xyz;
  let direct=frame.sunlight.rgb*saturate(dot(N,L))*visibility(io.world,geomNormal);
@@ -324,8 +346,11 @@ export function program(
     varyings.push(`@location(${varyings.length - 1}) ${name}:${wgslType(expr)}`);
     v.line("io." + name + "=" + v.emit(expr) + ";");
   }
+  // An attribute the material reads that is already bound (vertex colours read by a node too, as the
+  // expressway entrance gates do) is the same input: a second binding redefines it in the WGSL.
   for (const [name, k] of inputs.attributes)
-    bind(name, k === "float" ? 1 : Number(k.slice(-1)), a[name]?.isInstancedBufferAttribute);
+    if (!names.includes(name))
+      bind(name, k === "float" ? 1 : Number(k.slice(-1)), a[name]?.isInstancedBufferAttribute);
   const properties = Array.from(
     inputs.properties,
     ([name, k]) => "var " + name + ":" + wgslType(raw(k, "")) + ";",

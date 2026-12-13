@@ -27,6 +27,7 @@ async function waitForViewer() {
 
 async function checkRendering() {
   const gpu = await import("./src/gpu/index.ts");
+  const shader = await import("./src/gpu/shader.ts");
   const { readPixels } = await import("./src/render/renderer.ts");
   const { sceneTarget, FrameComposer } = await import("./src/render/frame.ts");
   const { StreetMaterial } = await import("./src/world/streetLights.ts");
@@ -75,6 +76,15 @@ async function checkRendering() {
   // The road's asphalt and paint carry their own base graphs (src/world/roadSurface.ts).
   mats.push(...ROAD_MATERIALS);
   for (const m of mats) scene.add(new gpu.Mesh(geometry, m));
+  // Vertex colours that a node reads as well (the expressway entrance gates, src/world/entranceMarks.ts).
+  const coloured = geometry.clone();
+  coloured.setAttribute(
+    "color",
+    new gpu.BufferAttribute(new Float32Array(coloured.attributes.position.count * 3), 3),
+  );
+  const gate = new StreetMaterial("concrete", { vertexColors: true });
+  gate.emissiveNode = shader.attribute("color", "vec3").mul(0.5);
+  scene.add(new gpu.Mesh(coloured, gate));
   for (const setting of ["off", "simple", "full"]) {
     for (const m of ROAD_MATERIALS) m.setWetRoads(setting);
     for (const samples of [1, 4]) {

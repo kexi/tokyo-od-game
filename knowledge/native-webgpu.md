@@ -46,6 +46,8 @@ PR #254 を main（841 コミット先）へ載せたときの判断。
 - three 互換を src/gpu に足した: インスタンス行列を `positionNode` の前に掛ける、`castShadowPositionNode`、アルファで抜く影、ヘッドランプを拡散だけにする印（標識の面）、葉の鏡面なし、半精度・インターリーブ頂点、配列テクスチャの層ごとの更新、`materialReference`。
 - ソフトウェア WebGPU（lavapipe）のヘッドレス Chrome で `check-webgpu` が合格し、昼晴れ・夜雨でゲーム開始後の GPU 検証エラー 0 を確かめた。コンテナからは GSI・PLATEAU に届かず、道路・建物の見た目は Mac の実機で確かめる。
 - Mac の実機（東京駅・昼）では PR 版だけに 27 件のエラーが出て、原因は 2 つだった。街路樹の glb の 2 つ目の UV（`TEXCOORD_1`）を `uv1` と呼ばず「Missing vertex attribute uv1」（23 件）。路面アスファルトの色が `vec4(materialColor, 1)` で、src/gpu の `materialColor` は vec4 なので WGSL が拒否（4 件）。前者は `tests/gpuModels.test.ts` が glTF の UV 名を、後者は `check-webgpu` が路面の材質（`ROAD_MATERIALS`）を 3 つの濡れ設定でコンパイルして確かめる。
+- 同じ Mac の見比べで、さらに 3 点を直した。(1) 空からの環境光は空の画像の最後の mip（1 × 1）に `.32` を掛けていて、日陰が main の 0.4〜0.6 倍だった。`.32` を外すだけでは日陰の壁が 1.28 倍、向きを残す mip を 1 点読むだけでは上向きの面が正距円筒の極を読んで方位で 0.60〜1.16 倍に揺れた。そこで 16 × 8 の mip を法線と、そこから 45°（コサインの山の平均の角度）の 6 点で読み、コサインで重み付けして平均する（`irradiance`）。(2) 頂点色を使い、ノードからも `attribute("color")` を読む材質（首都高入口のゲート）で `color` を 2 回束ね、WGSL が「redefinition of 'color'」で拒否した。束ね済みの属性は飛ばす。(3) `normalViewGeometry`・`normalWorldGeometry` が両面材質の裏で反転し、街路樹の板が黒くなっていた。three と同じく反転しない。`check-webgpu` はゲートと同じ形の材質もコンパイルする。
+- 開発サーバで src を書き換えたあとに `check-webgpu` を回すと、モジュールが `?t=` 付きで二重に読まれ、共有の uniform が倍になって「Too many shared WebGPU parameters」で落ちることがある。サーバを立ち上げ直してから測る。
 
 ## 動作確認
 

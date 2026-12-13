@@ -681,10 +681,12 @@ export const cameraPosition = raw("vec3", "frame.eye.xyz"),
   modelWorldMatrix = raw("mat4", "model"),
   modelViewMatrix = raw("mat4", "(frame.view * model)"),
   modelViewProjection = raw("vec4", "io.clip");
+// The geometry normals as three has them: the model's, not turned to face a double-sided face's
+// viewer (the street trees light both sides of a card as the crown's outside).
 export const normalWorld = raw("vec3", "N"),
-  normalWorldGeometry = raw("vec3", "geomNormal"),
+  normalWorldGeometry = raw("vec3", "normalize(io.normal)"),
   normalView = raw("vec3", "viewN"),
-  normalViewGeometry = raw("vec3", "(view * geomNormal)"),
+  normalViewGeometry = raw("vec3", "(view * normalize(io.normal))"),
   positionView = raw("vec3", "(frame.view * vec4f(io.world, 1)).xyz"),
   positionWorld = raw("vec3", "io.world"),
   positionGeometry = raw("vec3", "input.position"),
