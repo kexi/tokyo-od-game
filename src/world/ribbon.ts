@@ -241,14 +241,43 @@ export function streetChord(
   hi = Math.max(1, hi);
   const a = street[hi - 1];
   const b = street[hi];
-  const pa = pointOn(a, lateral, scratch);
-  const ha = heightAt(pa.x, pa.z);
-  const pb = pointOn(b, lateral, scratch);
-  const hb = heightAt(pb.x, pb.z);
+  const heights = rowHeights(street, lateral, heightAt);
+  const ha = heights[hi - 1];
+  const hb = heights[hi];
   if (ha === null || hb === null) return null;
   const t = b.s > a.s ? Math.min(1, Math.max(0, (s - a.s) / (b.s - a.s))) : 0;
   return ha + t * (hb - ha);
 }
+
+/**
+ * The ground under each of a street's rows `lateral` m left of its centreline, read once per row
+ * and lateral: a line asks for them at every vertex (lineBase), and its two edges and every piece
+ * of a dashed line share them.
+ */
+function rowHeights(
+  street: readonly RibbonRow[],
+  lateral: number,
+  heightAt: (x: number, z: number) => number | null,
+): Array<number | null> {
+  let cached = rowHeightCache.get(street);
+  if (!cached || cached.heightAt !== heightAt) {
+    cached = { heightAt, byLateral: new Map() };
+    rowHeightCache.set(street, cached);
+  }
+  let heights = cached.byLateral.get(lateral);
+  if (!heights) {
+    heights = street.map((r) => {
+      const p = pointOn(r, lateral, scratch);
+      return heightAt(p.x, p.z);
+    });
+    cached.byLateral.set(lateral, heights);
+  }
+  return heights;
+}
+const rowHeightCache = new WeakMap<
+  readonly RibbonRow[],
+  { heightAt: (x: number, z: number) => number | null; byLateral: Map<number, Array<number | null>> }
+>();
 
 /**
  * The height a painted strip's point `lateral` m left of the centreline on `row` sits PAINT_LIFT
