@@ -33,6 +33,7 @@ import {
   poleUnderDeck,
   streetWithoutPoles,
   wireHolds,
+  wireRuns,
   WireBuilder,
 } from "../src/world/utilityPoles";
 
@@ -230,6 +231,16 @@ describe("where a pole may stand", () => {
     expect(b.map((p) => [p.transformer, p.closure])).toEqual(a.map((p) => [p.transformer, p.closure]));
     expect(a.some((p) => p.transformer)).toBe(true);
     expect(a.some((p) => !p.transformer)).toBe(true);
+  });
+
+  it("gives each wire its own run in plan, from 0.7 m behind the poles to 0.8 m over the road", () => {
+    const { poles, spans } = planPoles(new RoadGraph([ew(6)], frame));
+    const runs = wireRuns(poles, spans);
+    // How far nearer the road than the poles' axes each run is held.
+    const held = new Set(runs.map((r) => Math.round((Math.abs(poles[0].z) - Math.abs(r.az)) * 10) / 10));
+    expect(Math.min(...held)).toBeCloseTo(Math.min(...POLE_SPEC.high.z), 1);
+    expect(Math.max(...held)).toBeCloseTo(0.8, 1);
+    expect(runs.length).toBe(spans.length * held.size);
   });
 
   it("stands no pole under a viaduct", () => {

@@ -91,10 +91,16 @@ import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
+import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
+import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
+import { Signboards } from "./world/signboards";
+import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
+import { Kerbside, frontOf } from "./world/kerbside";
+import { PolygonIndex } from "./world/polygonIndex";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
@@ -146,7 +152,7 @@ import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
 import { CutRelay, GroundCuts } from "./world/groundCuts";
 import type { XwRoadInput } from "./world/expresswayRoads";
-import { Pedestrians, type Pedestrian } from "./world/pedestrians";
+import { Pedestrians, type Pedestrian, type RiderBox } from "./world/pedestrians";
 import {
   RegulationTiles,
   isInForce,
@@ -644,9 +650,25 @@ async function main(): Promise<void> {
   // A phone opened with `?phoneTown=…` reads its own run off the screen (no logs reach a published
   // build). Why not on every phone: the readout is for a trial, not for play.
   if (PHONE_TOWN_PARAM) startPhoneTownHud(PHONE_TOWN_PARAM, () => buildings.tiles);
+  // The far traffic's lights at night. ?farlights=off leaves them out: the A/B of the pictures and the frames.
+  const farLights = new FarLights(scene, {
+    frame,
+    ground: (lat, lon) => terrain.shownGround(lat, lon),
+    groundStamp: () => terrain.shownGroundStamp(),
+    ellipsoidal: (lat, lon, h) => dem.ellipsoidal(lat, lon, h),
+    base: import.meta.env.BASE_URL,
+    decks: expressway ? () => fetchExpresswayTiles(import.meta.env.BASE_URL) : null,
+    isOff: new URLSearchParams(location.search).get("farlights") === "off",
+  });
   // PLATEAU buildings that stand into a deck are cut down below its soffit as its tile is read.
   // Set here, before the first expressway.update() in the frame loop: no tile is read before it.
   if (expressway) expressway.onCutPoints = (points) => buildings.cutAboveDecks(points);
+  // 屋上の設備 on the near town's roofs. ?rooftops=off leaves them out: the A/B of the pictures and the frames.
+  const rooftops = new Rooftops(scene, {
+    source: buildings,
+    frame: () => frame,
+    isOff: new URLSearchParams(location.search).get("rooftops") === "off",
+  });
   // The landmarks (public/data/landmarks.json) replace their PLATEAU copies: tell the buildings
   // before the first tiles arrive.
   const landmarkEntries = await fetchLandmarks();
@@ -1088,6 +1110,17 @@ async function main(): Promise<void> {
     },
     viewHeight: () => renderer.getDrawingBufferSize(drawingSize).y,
   });
+  // 袖看板 on the walls over the streets (hung with the graph, after the poles and wires they keep clear
+  // of). ?signboards=off leaves them out: the A/B of the pictures and the frames.
+  const isSignboardsOff = new URLSearchParams(location.search).get("signboards") === "off";
+  const signboards = new Signboards(scene, {
+    source: buildings,
+    groundAt: footY,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isHidden: (x, z) => buildings.isHiddenAt(x, z),
+    frame: () => frame,
+    isOff: isSignboardsOff,
+  });
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
   const orbis = new OrbisDevices(
@@ -1100,6 +1133,52 @@ async function main(): Promise<void> {
       kerbAt,
     }),
   );
+  // Vending machines, parked bicycles and still cars along the streets (laid out with the graph, judged
+  // near the camera). ?kerbside=off leaves them out: the A/B of the pictures, the frames and the drives.
+  const isKerbsideOff = new URLSearchParams(location.search).get("kerbside") === "off";
+  let kerbStops: { frame: LocalFrame | null; poles: ReturnType<typeof transit.stopPoles>; near: Vector3[] } =
+    {
+      frame: null,
+      poles: null,
+      near: [],
+    };
+  /** PLATEAU's road areas of the network installed, in its frame. */
+  let kerbRoads: PolygonIndex<RoadAreaPolygon["kind"], RoadAreaPolygon> | null = null;
+  const kerbside = new Kerbside(scene, world, {
+    groundAt: footY,
+    wall: (x, y, z, dx, dz, reach) => frontOf(world, buildings, x, y, z, dx, dz, reach),
+    isPaving: (x, z) => pavements.contains(x, z),
+    isRoad: (x, z) => kerbRoads?.has(x, z) ?? false,
+    pavingCount: () => pavements.count,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isCut: (x, z) => {
+      const isNone = groundCuts.isEmpty();
+      if (isNone) return false;
+      const g = frame.toGeodetic(new Vector3(x, 0, z));
+      return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    busStops: () => {
+      const poles = transit.stopPoles();
+      const isKnown = kerbStops.frame === frame && kerbStops.poles === poles;
+      if (isKnown) return kerbStops.near;
+      // The road network reaches 1.3 km from the origin.
+      const near = (poles ?? [])
+        .map(([, lat, lon]) => frame.toLocal(lat, lon, frame.origin.h))
+        .filter((p) => Math.hypot(p.x, p.z) < 1500);
+      kerbStops = { frame, poles, near };
+      return near;
+    },
+    parked: () => traffic.bodiedCars(),
+    vehicles: () => [
+      vehicle.position(),
+      ...(taxi ? [taxi.position] : []),
+      ...patrols.map((unit) => unit.position),
+      ...(walker.active ? [walker.position(new Vector3())] : []),
+    ],
+    night: () => env.nightFactor,
+  });
+  traffic.kerbsideCars = () => kerbside.roadCars();
+  buildings.onWalls = (centre, radius) => kerbside.wallsCame(centre, radius);
   let places: Places | null = null;
   void fetch(`${import.meta.env.BASE_URL}data/places.json`)
     .then((r) => (r.ok ? r.json() : null))
@@ -1221,6 +1300,27 @@ async function main(): Promise<void> {
         ),
       true,
     );
+    await measure("signboards", () => {
+      const { furniture: post, signal } = SIGNBOARD_CLEARANCE.value;
+      const keep = (points: ReadonlyArray<{ x: number; z: number }>, clear: number) =>
+        points.map(({ x, z }) => ({ x, z, clear }));
+      const guides = guideSigns.inPlan();
+      signboards.setStreets(
+        isSignboardsOff ? null : graph,
+        [
+          ...keep(signs.postPositions(), post),
+          ...keep(streetLights.feet(), post),
+          ...keep(utilityPoles.sites(), post),
+          ...keep(guides.feet, post),
+          ...keep(orbis.feet, post),
+          ...keep(
+            control.signalPoles.map((p) => p.pos),
+            signal,
+          ),
+        ],
+        [...utilityPoles.wireLines(), ...guides.spans],
+      );
+    });
     log("road_network_built", {
       durationMs: performance.now() - started,
       cpuMs: work.cpuMs,
@@ -1251,6 +1351,24 @@ async function main(): Promise<void> {
       signs: applied?.signs.length ?? 0,
     });
     log("road_sections", sectionSummary(graph));
+    if (!isKerbsideOff) kerbRoads = work.measure(() => new PolygonIndex(roadAreas ?? [], frame));
+    await work.yield();
+    // Last, after everything it keeps clear of; its time is on its own line (kerbside_planned).
+    await kerbside.rebuildAsync(
+      isKerbsideOff ? null : graph,
+      {
+        furniture: [
+          ...signs.postPositions(),
+          ...control.signalPoles.map((p) => p.pos),
+          ...streetLights.feet(),
+          ...utilityPoles.sites().filter((p) => !p.hidden),
+          ...furniture.hydrants,
+        ],
+        hydrants: furniture.hydrants,
+        crosswalks: applied?.crossings ?? [],
+      },
+      work,
+    );
   };
   const buildRoadNetwork = async () => {
     const revision = ++roadRevision;
@@ -1710,6 +1828,7 @@ async function main(): Promise<void> {
           camera.position.applyMatrix4(m);
           frame = next;
           anchorStage("terrain", () => terrain.setFrame(next));
+          farLights.setFrame(next);
           anchorStage("water", () => water.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
@@ -1720,8 +1839,10 @@ async function main(): Promise<void> {
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
+          signboards.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
+          kerbside.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
           anchorStage("landmarks", () => landmarks.setFrame(next));
           anchorStage("field", () => field.setFrame(next));
@@ -3416,6 +3537,7 @@ async function main(): Promise<void> {
    */
   const precompile = async (): Promise<void> => {
     const started = performance.now();
+    farLights.setPrewarm(true);
     const ground = groundY(0, 0) ?? 0;
     const eye = new PerspectiveCamera(100, camera.aspect, camera.near, camera.far);
     eye.position.set(0, ground + 1.6, 0);
@@ -3468,6 +3590,7 @@ async function main(): Promise<void> {
       await Promise.all(pending);
     } finally {
       disposeHuman(person);
+      farLights.setPrewarm(false);
       for (const v of vehicles) for (const m of [...v.lamps.values(), ...v.beacons.flat()]) m.dispose();
     }
     log("pipelines_compiled", { durationMs: Math.round(performance.now() - started) });
@@ -3487,12 +3610,20 @@ async function main(): Promise<void> {
       log("pipelines_skipped", { setting: "off" });
       return;
     }
+    await kerbside.prewarm();
     setLoading(() => i18n.t("loading.shaders"), 0.95);
+    // The roofs' things, as the poles below: built here even with no roof read yet.
+    await rooftops.ready();
+    rooftops.setPrewarm(true);
     // The poles' parts and wires: built here even with no pole in reach of the start.
     await utilityPoles.ready();
     utilityPoles.setPrewarm(true);
+    await signboards.ready();
+    signboards.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
+    rooftops.setPrewarm(false);
     utilityPoles.setPrewarm(false);
+    signboards.setPrewarm(false);
   };
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
@@ -4435,14 +4566,19 @@ async function main(): Promise<void> {
     env.setShelter(shelter);
     env.update(dt, focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
+    rooftops.update(camera, wall);
     streetLights.update(dt, camera, env, wall);
+    farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
     }
+    kerbside.update(camera, wall);
     // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
     buildings.setFacadeClock(env.shownNow(), env.wetness);
+    // After the clock: the signs are lit by the hour it set.
+    signboards.update(camera, wall);
     const isDark = env.nightFactor > 0.25 || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
@@ -5899,6 +6035,34 @@ async function main(): Promise<void> {
     for (const u of patrols) moving("patrol", u, u.position, u.car.forwardSpeed(), u.car.yaw());
     return list;
   };
+  /**
+   * The car bodies people on foot stand for and step round (Pedestrians.carBodies): the player's car
+   * (driven or left standing while they are out of it), the robotaxi and the patrols by their chassis
+   * colliders, and the traffic's cars standing still by their models. Why the traffic only standing:
+   * it does not yet yield to people on foot, so a moving one would sweep them out of its way; one
+   * stopped on a crossing at a red light is walked round instead of through.
+   */
+  const TRAFFIC_STANDING_MPS = 0.5;
+  const walkerCarBodies = (): RiderBox[] => {
+    const boxes: RiderBox[] = [];
+    const ofVehicle = (v: Vehicle) => {
+      const p = v.position();
+      const speed = Math.abs(v.forwardSpeed());
+      boxes.push({ x: p.x, z: p.z, yaw: v.yaw(), half: v.halfLength, halfWidth: v.halfWidth, speed });
+    };
+    ofVehicle(vehicle);
+    if (taxi) ofVehicle(taxi.car);
+    for (const u of patrols) ofVehicle(u.car);
+    traffic.forEachCar((o, speed, kind, halfWidth) => {
+      // A roadway rider is in roadwayRiders already.
+      const isStandingCar = kind !== "bicycle" && Math.abs(speed) < TRAFFIC_STANDING_MPS;
+      if (!isStandingCar) return;
+      const half = halfLengthOf(kind);
+      boxes.push({ x: o.position.x, z: o.position.z, yaw: o.rotation.y, half, halfWidth, speed: 0 });
+    });
+    return boxes;
+  };
+  pedestrians.carBodies = walkerCarBodies;
   // Buildings, poles and gantries round a pose, for the manoeuvres back onto the road.
   const driveClearance = rapierClearance(world, (x, z) => groundY(x, z));
   const taxiWorld = (): TaxiWorld | null =>
@@ -7180,6 +7344,10 @@ async function main(): Promise<void> {
           utilityPoles.suppress();
           return [];
         },
+        signboards: () => {
+          signboards.suppress();
+          return [];
+        },
       },
       loadState: () => ({
         isRoadsLoading: roadsLoading,
@@ -7271,6 +7439,7 @@ async function main(): Promise<void> {
         dem,
         field,
         env,
+        farLights,
         missions,
         transit,
         // The roadway riders (null under ?traffic=full or ?riders=off; scripts/qa/bicycles.ts).
@@ -7302,9 +7471,12 @@ async function main(): Promise<void> {
         getPolice: () => police,
         getPatrols: () => patrols,
         getMission: () => missions.current,
+        kerbside,
         furniture,
+        rooftops,
         streetLights,
         utilityPoles,
+        signboards,
         orbis,
         guideSigns,
         groundY,

@@ -41,6 +41,7 @@ import {
   setTerrainImagery,
 } from "./terrainMaterial";
 import { TerrainCompute } from "./terrainCompute";
+import { drawnEllipsoidalAt } from "./terrainSurface";
 import { warn } from "../log";
 
 type Chunk = {
@@ -274,6 +275,31 @@ export class Terrain {
   /** The square of z15 chunks drawn around the player (the far ground leaves it out), or null. */
   coverage(): TileRect | null {
     return this.square;
+  }
+
+  /**
+   * The ground drawn at a place, near or far, as a WGS84 height: the chunks' inside their square, the
+   * far ground's outside it (`isFar`: its shader raises the land there, farGround.ts CARPET). Null
+   * where neither is loaded.
+   */
+  shownGround(lat: number, lon: number): { height: number; isFar: boolean } | null {
+    const q = this.square;
+    const x = lonToTileX(lon, TERRAIN_ZOOM);
+    const y = latToTileY(lat, TERRAIN_ZOOM);
+    const isNear = q !== null && x >= q.x0 && x < q.x1 && y >= q.y0 && y < q.y1;
+    if (isNear) {
+      const height = drawnEllipsoidalAt(this.dem, lat, lon);
+      return height === null ? null : { height, isFar: false };
+    }
+    const far = this.far.heightAt(lat, lon);
+    return far === null ? null : { height: this.dem.ellipsoidal(lat, lon, far), isFar: true };
+  }
+
+  /** What shownGround stands on now: another value once the chunks' square or the far tiles change. */
+  shownGroundStamp(): string {
+    const q = this.square;
+    const square = q ? `${q.x0},${q.y0},${q.x1},${q.y1}` : "none";
+    return `${square}:${this.far.stats.built}`;
   }
 
   /** Chunks inside the square are drawn; the rest (kept for a while past the radius) are not. */

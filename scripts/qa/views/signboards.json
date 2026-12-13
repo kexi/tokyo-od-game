@@ -1,0 +1,229 @@
+{
+  "name": "signboards",
+  "description": "袖看板（src/world/signboards.ts）。雑居ビル・商店の道路側の壁から突き出す縦長の看板が、商業地（新宿・高円寺）に出て、丸の内では出すぎないこと。-before は看板を隠した同じ構図（変更前の見た目）。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261212,
+    "moment": "2026-12-11T11:30:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-11T11:30:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-12-11T19:30:00+09:00"
+      },
+      {
+        "id": "late",
+        "time": "night",
+        "moment": "2026-12-12T01:30:00+09:00"
+      }
+    ],
+    "hide": ["traffic", "pedestrians"],
+    "quietS": 5
+  },
+  "sessions": [
+    {
+      "id": "shinjuku",
+      "start": [35.6925, 139.7028],
+      "views": [
+        {
+          "id": "shinjuku-lane",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69422,
+            "lon": 139.702664,
+            "headingDeg": 201,
+            "lookAheadM": 40
+          },
+          "note": "歌舞伎町一丁目の幅 4.3 m の道（看板の見える数で選んだ地点）",
+          "expect": {
+            "signs": "道路側の壁の角から直角に突き出し、階ごとに縦に重なる。路面から 4.5 m より上",
+            "night": "夜は営業中の店だけ内照で光り、深夜は多くが消える。光がにじんで字が読めなくなっていない"
+          }
+        },
+        {
+          "id": "shinjuku-lane-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69422,
+            "lon": 139.702664,
+            "headingDeg": 201,
+            "lookAheadM": 40
+          },
+          "note": "歌舞伎町一丁目の幅 4.3 m の道（看板の見える数で選んだ地点）",
+          "hide": ["traffic", "pedestrians", "signboards"],
+          "expect": {
+            "signs": "同じ構図で袖看板を隠した画（変更前の見た目）"
+          }
+        },
+        {
+          "id": "shinjuku-avenue",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.693229,
+            "lon": 139.702929,
+            "headingDeg": 109,
+            "lookAheadM": 60
+          },
+          "note": "靖国通り（幅 40 m）",
+          "expect": {
+            "signs": "広い道の両側のビルに見える。道路の上に 1 m より張り出さない",
+            "night": "夜は営業中の店だけ内照で光り、深夜は多くが消える。光がにじんで字が読めなくなっていない"
+          }
+        },
+        {
+          "id": "shinjuku-avenue-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.693229,
+            "lon": 139.702929,
+            "headingDeg": 109,
+            "lookAheadM": 60
+          },
+          "note": "靖国通り（幅 40 m）",
+          "hide": ["traffic", "pedestrians", "signboards"],
+          "expect": {
+            "signs": "同じ構図で袖看板を隠した画（変更前の見た目）"
+          }
+        },
+        {
+          "id": "shinjuku-dori",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6918,
+            "lon": 139.7028,
+            "headingDeg": 115,
+            "lookAheadM": 70
+          },
+          "note": "citylook の shinjuku-shinjuku-dori と同じ構図",
+          "expect": {
+            "signs": "店舗帯と重ならず、その上に付く",
+            "night": "夜は営業中の店だけ内照で光り、深夜は多くが消える。光がにじんで字が読めなくなっていない"
+          }
+        },
+        {
+          "id": "shinjuku-dori-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6918,
+            "lon": 139.7028,
+            "headingDeg": 115,
+            "lookAheadM": 70
+          },
+          "note": "citylook の shinjuku-shinjuku-dori と同じ構図",
+          "hide": ["traffic", "pedestrians", "signboards"],
+          "expect": {
+            "signs": "同じ構図で袖看板を隠した画（変更前の見た目）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji",
+      "start": [35.7045, 139.6497],
+      "views": [
+        {
+          "id": "koenji-station",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.705097,
+            "lon": 139.650067,
+            "headingDeg": 78,
+            "lookAheadM": 50
+          },
+          "note": "高円寺駅の南の道（幅 9 m）",
+          "expect": {
+            "signs": "雑居ビルの看板",
+            "night": "夜は営業中の店だけ内照で光り、深夜は多くが消える。光がにじんで字が読めなくなっていない"
+          }
+        },
+        {
+          "id": "koenji-station-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.705097,
+            "lon": 139.650067,
+            "headingDeg": 78,
+            "lookAheadM": 50
+          },
+          "note": "高円寺駅の南の道（幅 9 m）",
+          "hide": ["traffic", "pedestrians", "signboards"],
+          "expect": {
+            "signs": "同じ構図で袖看板を隠した画（変更前の見た目）"
+          }
+        },
+        {
+          "id": "koenji-lane",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.70424,
+            "lon": 139.649194,
+            "headingDeg": 15,
+            "lookAheadM": 40
+          },
+          "note": "高円寺南の幅 4.3 m の道",
+          "expect": {
+            "signs": "店舗併用住宅は 1 枚だけ。電柱・電線と重ならない",
+            "night": "夜は営業中の店だけ内照で光り、深夜は多くが消える。光がにじんで字が読めなくなっていない"
+          }
+        },
+        {
+          "id": "koenji-lane-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.70424,
+            "lon": 139.649194,
+            "headingDeg": 15,
+            "lookAheadM": 40
+          },
+          "note": "高円寺南の幅 4.3 m の道",
+          "hide": ["traffic", "pedestrians", "signboards"],
+          "expect": {
+            "signs": "同じ構図で袖看板を隠した画（変更前の見た目）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "marunouchi",
+      "start": [35.6775, 139.7633],
+      "views": [
+        {
+          "id": "marunouchi-3chome",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6772,
+            "lon": 139.7632,
+            "headingDeg": 12,
+            "lookAheadM": 70
+          },
+          "note": "citylook の marunouchi-3chome と同じ構図",
+          "expect": {
+            "signs": "高いオフィスビルには看板が出ない",
+            "night": "変更前と同じ"
+          }
+        },
+        {
+          "id": "marunouchi-3chome-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6772,
+            "lon": 139.7632,
+            "headingDeg": 12,
+            "lookAheadM": 70
+          },
+          "note": "citylook の marunouchi-3chome と同じ構図",
+          "hide": ["traffic", "pedestrians", "signboards"],
+          "expect": {
+            "signs": "同じ構図で袖看板を隠した画（変更前の見た目）"
+          }
+        }
+      ]
+    }
+  ]
+}
