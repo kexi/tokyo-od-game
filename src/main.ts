@@ -180,10 +180,20 @@ import { carriagewayWidth, laneOfOffset } from "./world/laneChange";
 import { lanesUnderPavement, sectionSummary } from "./world/roadMarkings";
 import { leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from "./world/roads";
 import { laneChangeSide, laneCountedIn } from "./world/laneLinks";
+import {
+  GroundVelocity,
+  needsRoadLoad,
+  ROAD_LEAD_MAX_M,
+  ROAD_LEAD_S,
+  ROAD_PREFETCH_MAX_M,
+  ROAD_PREFETCH_S,
+  TOWN_LEAD_MAX_M,
+  TOWN_LEAD_S,
+} from "./world/lookahead";
 import { RoadNetworkBuilder } from "./world/roadNetworkBuilder";
 import type { RoadNetwork } from "./world/roadNetworkData";
 import { RoadAreaSurface, RoadSurface } from "./world/roadSurface";
-import { RoadTiles } from "./world/roadTiles";
+import { ROAD_TILE_ZOOM, RoadTiles } from "./world/roadTiles";
 import { TrafficControl, type LightState } from "./world/trafficControl";
 import { letsDriverGo } from "./signals/plan";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
@@ -1882,6 +1892,31 @@ async function main(): Promise<void> {
     void regulationTiles.around(spawn.lat, spawn.lon).catch(() => undefined);
     void pavementTiles.around(spawn.lat, spawn.lon, wards);
   };
+  /**
+   * The z16 tile whose 3×3 was last fetched ahead of the car (prefetchRoadsAhead), so the caches are
+   * asked again only when the point ahead moves to another tile.
+   */
+  let prefetchedTile = "";
+  /**
+   * The tiles of the next streets' load fetched before it is asked for (knowledge/lookahead-loading.md):
+   * the 3×3 z16 tiles round `at` (the car ROAD_PREFETCH_S ahead), into the same caches refreshRoads
+   * reads from, so a load asked for on the move waits only for its build. Water and the decks are
+   * not fetched here: their `around` also drops what is far from the point, and the car is not there yet.
+   */
+  const prefetchRoadsAhead = (at: { lat: number; lon: number }) => {
+    const tileX = Math.floor(lonToTileX(at.lon, ROAD_TILE_ZOOM));
+    const tile = `${tileX}/${Math.floor(latToTileY(at.lat, ROAD_TILE_ZOOM))}`;
+    if (tile === prefetchedTile) return;
+    prefetchedTile = tile;
+    const wards = areas?.wardsIn(at.lon - 0.012, at.lat - 0.01, at.lon + 0.012, at.lat + 0.01) ?? [];
+    void roadTiles.around(at.lat, at.lon);
+    void regulationTiles.around(at.lat, at.lon).catch(() => undefined);
+    void pavementTiles.around(at.lat, at.lon, wards);
+    void pavementTiles.roadAreasAround(at.lat, at.lon, wards, true);
+    if (!isTreesOff) void treeTiles.around(at.lat, at.lon);
+  };
+  /** Where the focus (car, taxi, walker) is heading: the streets' and the town's loads lead it. */
+  const groundVelocity = new GroundVelocity();
   const brain = new NpcBrain();
   const voice = new Voice(() => audio.context);
   nav.voice = voice;
@@ -4678,8 +4713,14 @@ async function main(): Promise<void> {
     const needsRecenter = Math.hypot(focus.x, focus.z) > (warping ? 1 : RECENTER_DISTANCE);
     if (needsRecenter) recenter();
 
+    // Where the focus is heading (knowledge/lookahead-loading.md). Nothing is led while a 移動 or a
+    // start holds the car for its street: those loads are of the place itself (arrivalGates).
+    const isHeld = warping !== null || needsStreetSpawn || arriving !== null;
+    if (isHeld) groundVelocity.reset();
+    else groundVelocity.update(geo, dt);
+    const townLead = groundVelocity.ahead(geo, TOWN_LEAD_S, TOWN_LEAD_MAX_M);
     terrain.update(geo.lat, geo.lon);
-    buildings.update(focus, wall);
+    buildings.update(focus, wall, isHeld ? null : frame.toLocal(townLead.lat, townLead.lon, geo.h));
     finishWarp(wall);
     lastGeo = { lat: geo.lat, lon: geo.lon };
     pedestrians.raining = env.isRaining();
@@ -4688,8 +4729,11 @@ async function main(): Promise<void> {
     carForward.normalize();
     pedestrians.update(dt, focus, carPos, isInCar ? speed / 3.6 : 0, carForward);
     witnessPhones.update(dt, env.nightFactor);
-    const isOffRoads = haversineMeters(geo.lat, geo.lon, roadCenter.lat, roadCenter.lon) > 300;
-    if (isOffRoads || needsRoadReload) refreshRoads(geo.lat, geo.lon);
+    // The streets' load is judged and centred ROAD_LEAD_S ahead (the car itself at rest), and the
+    // next one's tiles are fetched further ahead while this one stands.
+    const roadLead = groundVelocity.ahead(geo, ROAD_LEAD_S, ROAD_LEAD_MAX_M);
+    if (needsRoadLoad(roadLead, roadCenter) || needsRoadReload) refreshRoads(roadLead.lat, roadLead.lon);
+    if (!isHeld) prefetchRoadsAhead(groundVelocity.ahead(geo, ROAD_PREFETCH_S, ROAD_PREFETCH_MAX_M));
     expressway?.update(geo.lat, geo.lon);
     // The game's clock for the plans that change at night (夜間点滅, 夜間の押ボタン).
     control.setTimeOfDay(env.displayHour(geo.lat, geo.lon) * 60);
