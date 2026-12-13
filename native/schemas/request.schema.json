@@ -251,7 +251,74 @@
       "type": "object",
       "properties": {
         "op": {
-          "enum": ["warp", "route"]
+          "enum": ["warp"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "placeId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "lat": {
+          "type": "number",
+          "minimum": 35.43,
+          "maximum": 35.95
+        },
+        "lon": {
+          "type": "number",
+          "minimum": 139.45,
+          "maximum": 140.05
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 360,
+          "description": "Clockwise degrees from north. Select a nearby legal lane within 60 degrees."
+        },
+        "layer": {
+          "enum": ["ground", "underpass", "expressway"],
+          "default": "ground",
+          "description": "Select the ground road, a lower road or an expressway when several roads overlap."
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["placeId"]
+        },
+        {
+          "required": ["start"]
+        },
+        {
+          "required": ["query"]
+        },
+        {
+          "required": ["lat", "lon"]
+        }
+      ],
+      "dependencies": {
+        "lat": ["lon"],
+        "lon": ["lat"]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["route"]
         },
         "requestId": {
           "$ref": "#/definitions/id"

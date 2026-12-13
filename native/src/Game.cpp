@@ -192,12 +192,15 @@ void Game::setLive(Live live) {
     if (prefs.traffic)
         traffic.addBuses(*city, position(), environment.buses);
 }
-void Game::changeCity(const City& next, bool relocate) {
+void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     stops.clear();
     replay.clear();
     if (relocate) {
-        reset(relocation ? relocation->p : next.center);
+        if (arrival)
+            resetOnRoad(arrival);
+        else
+            reset(relocation ? relocation->p : next.center);
         relocation.reset();
         return;
     }
@@ -222,6 +225,9 @@ void Game::reset(Point p, Point dir) {
         say("近くに走行できる道路がありません。X で出発地を選択", true);
         return;
     }
+    resetOnRoad(spawn);
+}
+void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
     driver = Driver{};
     auto& car = driver.car;

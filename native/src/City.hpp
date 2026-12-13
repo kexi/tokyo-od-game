@@ -297,6 +297,6 @@ struct City {
     bool blocked(Point p, float height, float r) const;
     bool collision(Point p, Point dir, float height, float halfWidth = 0.92f, float halfLength = 2.15f) const;
     void addWall(Point a, Point b, float bottom, float top);
-    Match spawn(Point p, Point dir = {1, 0}) const;
+    Match spawn(Point p, Point dir = {1, 0}, int layer = 0, bool align = false) const;
 };
 } // namespace tokyo

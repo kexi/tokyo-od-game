@@ -186,7 +186,7 @@ struct Game {
     void setQuery(const string& search);
     void action(Action action, int parameter = 0);
     void setScreen(Screen next);
-    void changeCity(const City& next, bool relocate = false);
+    void changeCity(const City& next, bool relocate = false, Match arrival = {});
     void reset(Point p, Point dir = {1, 0});
     void update(float elapsed);
     void guideTo(const Place& place, bool timed = false, bool returning = false);
@@ -201,6 +201,7 @@ struct Game {
     float replayProgress() const;
 
   private:
+    void resetOnRoad(const Match& spawn);
     float viewYaw = 0, turnReset = 0, stepTime = 0, flowTime = 0, statusTime = 0, routeTime = 0,
           historyTime = 0;
     float lastImpact = -10, forget = 0, lastSpoken = 0, stationary = 0;

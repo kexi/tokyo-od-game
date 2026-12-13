@@ -30,7 +30,7 @@ class Automation {
     void sync();
     void reset();
     void configure(const Json& request);
-    std::unique_ptr<City> load(Point p, int minutes);
+    std::unique_ptr<City> load(Point p, int minutes, bool requireGround = true);
     Place place(const Json& request) const;
 
   public:

@@ -777,7 +777,7 @@ float City::roadHeight(Point p, float last) const {
         return surfaceHeight(p);
     return r.height(p);
 }
-Match City::spawn(Point p, Point dir) const {
+Match City::spawn(Point p, Point dir, int layer, bool align) const {
     Match result;
     float score = 1e7f;
     const auto fits = [&](Point q, Point d) {
@@ -792,12 +792,15 @@ Match City::spawn(Point p, Point dir) const {
     auto search = [&](float range) {
         graph.edges.visit(p, range, [&](int id) {
             const auto& road = graph.roads[id];
-            if (road.layer() != 0 || road.closed || road.width < 3 || road.length() < 3.6f)
+            if (road.layer() != layer || road.closed || road.width < 3 || road.length() < 3.6f)
                 return;
             for (int sign : {1, -1}) {
                 if (!road.lanes(sign))
                     continue;
                 const auto d = road.direction(sign);
+                const bool wrongDirection = align && dot(d, dir) < .5f;
+                if (wrongDirection)
+                    continue;
                 const auto margin = sign > 0 ? road.trimEnd : road.trimStart;
                 const auto entry = sign > 0 ? road.trimStart : road.trimEnd;
                 const auto first = std::max(1.7f, entry + 1.f),
@@ -806,14 +809,16 @@ Match City::spawn(Point p, Point dir) const {
                 const auto along = blockedByJunction ? road.length() * .5f
                                                      : clamp(dot(p - road.start(sign), d), first, last);
                 const auto q = road.lanePoint(sign, along);
-                const float cost = distance(q, p) + 6 * (1 - dot(dir, d)) + (road.width < 5 ? 6.f : 0.f) +
-                                   (junctionGap(q) < 2.5f || blockedByJunction ? 48.f : 0.f);
+                const bool intersection = layer == 0 && (junctionGap(q) < 2.5f || blockedByJunction);
+                const float cost = distance(q, p) + (align ? 30.f : 6.f) * (1 - dot(dir, d)) +
+                                   (road.width < 5 ? 6.f : 0.f) + (intersection ? 48.f : 0.f);
                 if (cost >= score || cost > range || collision(q, d, road.height(q)))
                     continue;
-                if (!fits(q, d))
+                if (layer == 0 && (!fits(q, d) || nearCut(q, .92f)))
                     continue;
                 const auto closest = graph.locate(q, 14, d, road.height(q), false);
-                if (closest && closest.step.edge != id && closest.side < -.6f)
+                if (!closest || graph.roads[closest.step.edge].layer() != layer ||
+                    (closest.step.edge != id && closest.side < -.6f))
                     continue;
                 const auto route = graph.follow(q, d, 95, road.height(q));
                 const bool connected =
@@ -828,6 +833,8 @@ Match City::spawn(Point p, Point dir) const {
         });
     };
     search(65);
+    if (align || layer != 0)
+        return result;
     if (!result || score > 65)
         search(320);
     if (!result)

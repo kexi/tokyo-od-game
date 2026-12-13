@@ -205,6 +205,9 @@ void Schemas::test() const {
     check("request", {{"op", "capture"}, {"width", fullHD.width}, {"height", fullHD.height}}, true);
     check("request", {{"op", "capture"}, {"width", 1024}, {"height", 768}}, true);
     check("request", {{"op", "warp"}, {"start", 0}}, true);
+    check("request", {{"op", "warp"}, {"start", 1}, {"bearing", 35}, {"layer", "underpass"}}, true);
+    check("request", {{"op", "warp"}, {"start", 1}, {"bearing", 360}}, false);
+    check("request", {{"op", "route"}, {"start", 0}, {"layer", "underpass"}}, false);
     check("response", {{"ok", true}, {"state", Json::object()}}, false);
     std::cout << Json{{"schemas", impl->validators.size()}, {"draft", 7}, {"selfTest", "passed"}}.dump()
               << '\n';

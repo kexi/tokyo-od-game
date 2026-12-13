@@ -34,6 +34,20 @@ check-mac-route tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/survey-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-replay/latest.jsonl -P native/tests/CheckRoute.cmake
 
+# 芝公園の地下道の地形を記録して両方向に走る（保存後は live を付けずに再生できる）
+record-mac-underpass tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/underpass.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/underpass-live >.qa/mac/underpass-live.jsonl
+    @out/drive --check-schema response .qa/mac/underpass-live.jsonl
+    @out/drive --check-schema log .qa/mac/underpass-live/latest.jsonl
+
+# 保存した地図だけで、地下道の進行方向・通り抜け・地上への復帰を両方向で検証する
+check-mac-underpass tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/underpass.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/underpass >.qa/mac/underpass.jsonl
+    @out/drive --check-schema response .qa/mac/underpass.jsonl
+    @out/drive --check-schema log .qa/mac/underpass/latest.jsonl
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'

@@ -431,6 +431,15 @@ void checkUnderpass(City& city) {
             "a roof covers only the bore");
     require(!city.nearCut(origin + Point{0, -29}) && city.nearCut(origin + Point{0, -31}),
             "a road opening ends at the portal, without a round cap on the roof");
+    for (int side : {-1, 1}) {
+        const Point travel{0, float(side)};
+        const auto start = city.spawn(p, travel, -1, true);
+        require(start && city.graph.roads[start.step.edge].underpass &&
+                    dot(city.graph.roads[start.step.edge].direction(start.step.sign), travel) > .99f,
+                "a requested bearing places the player on the correct lower carriageway");
+    }
+    require(!city.spawn(p, {0, 1}, 1, true),
+            "an absent expressway does not silently switch to a surface street");
     const auto floor = city.graph.locate(p, 10, {0, 1}, -2, false);
     const auto& road = city.graph.roads[floor.step.edge];
     require(road.underpass && road.width > 12 && road.width < 13, "two road edges determine the opening");

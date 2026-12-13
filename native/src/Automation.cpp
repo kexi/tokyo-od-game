@@ -69,9 +69,9 @@ const char* surfaceName(std::optional<Feature::Kind> surface) {
                                              : "unknown";
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
-    int covered = 0, exposed = 0, steep = 0, isolated = 0;
+    int covered = 0, exposed = 0, steep = 0, isolated = 0, blocked = 0;
     float grade = 0, clearance = 1e6f;
-    auto examples = Json::array();
+    auto examples = Json::array(), spans = Json::array();
     for (size_t i = 0; i < graph.roads.size(); ++i) {
         const auto& r = graph.roads[i];
         const bool nearby = r.underpass && distance(nearest(center, r.a, r.b), center) <= radius;
@@ -87,10 +87,32 @@ Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t lim
             ++exposed;
         }
         const bool unlinked = graph.nodes[r.from].out.size() == 1 || graph.nodes[r.to].out.size() == 1;
+        if (spans.size() < limit)
+            spans.push_back({{"roadId", i},
+                             {"a", {r.a.x, r.a.z, r.y0}},
+                             {"b", {r.b.x, r.b.z, r.y1}},
+                             {"nodes", {r.from, r.to}},
+                             {"widthM", r.width},
+                             {"forward", r.forward},
+                             {"backward", r.backward},
+                             {"closed", r.closed},
+                             {"covered", r.underground}});
+        bool blockedExit = false;
+        for (int sign : {-1, 1}) {
+            if (r.closed || !r.lanes(sign))
+                continue;
+            const auto& exits = graph.nodes[r.endNode(sign)].out;
+            const auto canContinue = [&](Step step) {
+                const auto& next = graph.roads[step.edge];
+                return size_t(step.edge) != i && next.lanes(step.sign) > 0 && !next.closed;
+            };
+            blockedExit |= std::none_of(exits.begin(), exits.end(), canContinue);
+        }
+        blocked += int(blockedExit);
         const bool sharp = slope > underpassGrade + .0001f;
         isolated += int(unlinked);
         steep += int(sharp);
-        const bool report = (sharp || unlinked) && examples.size() < limit;
+        const bool report = (sharp || unlinked || blockedExit) && examples.size() < limit;
         if (report)
             examples.push_back({{"roadId", i},
                                 {"grade", slope},
@@ -104,6 +126,8 @@ Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t lim
     return {{"open", exposed},
             {"covered", covered},
             {"unlinked", isolated},
+            {"blockedExits", blocked},
+            {"spans", std::move(spans)},
             {"steep", steep},
             {"maxGrade", grade},
             {"minDepthM", covered ? Json(rounded(clearance)) : Json(nullptr)},
@@ -484,13 +508,13 @@ Automation::Automation(const Catalog& source, TestOptions settings)
     }
 }
 Automation::~Automation() = default;
-std::unique_ptr<City> Automation::load(Point p, int minutes) {
+std::unique_ptr<City> Automation::load(Point p, int minutes, bool requireGround) {
     const TraceSpan region("region");
     Survey data;
     if (stream)
         data = stream->load(p);
     auto next = std::make_unique<City>(catalog, p, std::move(data), minutes, weekday);
-    if (!next->spawn(p))
+    if (requireGround && !next->spawn(p))
         throw Failure("no_road", "No driveable road at that location");
     return next;
 }
@@ -697,7 +721,15 @@ Json Automation::execute(const Json& request) {
         g.setScreen(Screen::Road);
     } else if (op == "warp") {
         const auto destination = place(request);
-        auto next = load(destination.p, int(g.prefs.hour() * 60));
+        const auto layer = request.value("layer", "ground");
+        const int level = layer == "underpass" ? -1 : (layer == "expressway" ? 1 : 0);
+        const bool align = request.contains("bearing");
+        const auto direction =
+            align ? heading(float((180. - request.at("bearing").get<double>()) * rad)) : Point{1, 0};
+        auto next = load(destination.p, int(g.prefs.hour() * 60), false);
+        const auto choice = next->spawn(destination.p, direction, level, align);
+        if (!choice)
+            throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");
         g.home = destination;
         g.start = request.value("start", 0);
         g.stopGuide();
@@ -705,7 +737,7 @@ Json Automation::execute(const Json& request) {
         g.didMove = false;
         g.keys = {};
         g.accident.reset();
-        g.changeCity(*next, true);
+        g.changeCity(*next, true, choice);
         city = std::move(next);
         scene.reset();
         g.setScreen(Screen::Road);
