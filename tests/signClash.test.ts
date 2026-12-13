@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
 import { DeckOverhead } from "../src/world/deckOverhead";
 import type { RoadGraph, Segment } from "../src/world/roads";
-import { partOf, tagClashRole } from "../src/world/signClash/gather";
+import { clashesOf, collidersKey, partOf, tagClashRole } from "../src/world/signClash/gather";
 import { buildingProbe, deckSlabs } from "../src/world/signClash/probes";
 import {
   checkSignClashes,
@@ -39,6 +39,8 @@ const box = (
 
 /** A deck over x ∈ [−5, 5] (all z): road surface at 8 m, girder 2 m deep. */
 const slabsAt = (x: number) => (Math.abs(x) <= 5 ? [{ top: 8, bottom: 6 }] : []);
+/** slabsAt's deck over a lower one (surface at 3 m, girder 2 m). */
+const twoDecksAt = (x: number) => [...slabsAt(x), { top: 3, bottom: 1 }];
 /** A building filling x ∈ [10, 20], z ∈ [−10, 10], up to 30 m. */
 const isInBuilding = (x: number, y: number, z: number) =>
   x > 10 && x < 20 && Math.abs(z) < 10 && y > 0 && y < 30;
@@ -91,6 +93,15 @@ describe("X1・X2: the decks", () => {
     });
     expect(found.map((v) => v.rule)).toEqual(["X1", "X2"]);
     expect(found[0].value).toBeGreaterThan(1.7);
+  });
+
+  it("judges a deck's plate whose deck is known against the other decks alone", () => {
+    // A plate on a lower deck (surface at 3 m) whose top reaches the slab of slabsAt (6–8 m).
+    const plate = { ...box("post", [0, 3, 0], [0.06, 7, 0.06], "deck", "under-ramp"), standsOn: 3 };
+    const [v] = checkSignClashes({ parts: [plate], world: { slabsAt: twoDecksAt } });
+    expect(v.rule).toBe("X1");
+    const low = { ...box("post", [0, 3, 0], [0.06, 5, 0.06], "deck", "clear"), standsOn: 3 };
+    expect(checkSignClashes({ parts: [low], world: { slabsAt: twoDecksAt } })).toEqual([]);
   });
 
   it("leaves a post under the deck, one beside it and the deck's own signs alone", () => {
@@ -229,6 +240,33 @@ const deckSeg = (structure: "viaduct" | "tunnel", y: number) =>
     pts: [new Vector3(-50, y, 0), new Vector3(50, y, 0)],
     elev: [y, y],
   }) as unknown as Segment;
+
+describe("clashesOf", () => {
+  it("judges the parts a column's instances draw, and nothing once they are hidden", () => {
+    const post = tagClashRole(
+      new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial(), 1),
+      "post",
+    );
+    // A 7 m post from the ground at x = 0, up into the deck of slabsAt (6–8 m).
+    post.setMatrixAt(
+      0,
+      new Matrix4().compose(new Vector3(0, 3.5, 0), new Quaternion(), new Vector3(0.06, 7, 0.06)),
+    );
+    const refs = [[post, 0]] as const;
+    expect(clashesOf(refs, "plate", { slabsAt }).map((v) => v.rule)).toEqual(["X1"]);
+    expect(clashesOf(refs, "deck", { slabsAt })).toEqual([]);
+    post.setMatrixAt(0, new Matrix4().makeScale(0, 0, 0));
+    expect(clashesOf(refs, "plate", { slabsAt })).toEqual([]);
+  });
+
+  it("keys the building colliders by which stand", () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const a = boxTrimesh(world, [0, 0, 0], [1, 1, 1]);
+    const b = boxTrimesh(world, [2, 0, 0], [3, 1, 1]);
+    expect(collidersKey([a, b])).toBe(collidersKey([b, a]));
+    expect(collidersKey([a])).not.toBe(collidersKey([a, b]));
+  });
+});
 
 describe("deckSlabs", () => {
   it("hangs a viaduct's slab GIRDER_DEPTH under its surface, and leaves a tunnel out", () => {
