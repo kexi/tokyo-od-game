@@ -366,6 +366,9 @@ const city = {
       "データ: 3D 都市モデル（Project PLATEAU）・東京都オープンデータ・© OpenStreetMap contributors・地理院タイル・交通規制情報（JARTIC）",
     captionBand: true,
   },
+  // Over every frame, laid on in the edit: left of the HUD's small map, clear of the captions, the
+  // ticket's figures and the speed camera's gantry (px from the frame's top left).
+  qr: { url: "https://kexi.github.io/tokyo-od-game/", label: "ブラウザで遊ぶ", x: 1490, y: 20 },
   // 画質 最高 as the preset has it now: the items added since the other cuts were filmed.
   graphics: {
     grading: "on",

@@ -1305,6 +1305,8 @@ await run("c-ginza", { start: "35.6712,139.7640", time: "day", weather: "clear" 
   await s.until(lightIs("green"), 1500, 1);
   await staged(s, HARUMI);
   await staged(s, "autoTo(35.6672, 139.7707)");
+  // People had walked out round the car as it stood here waiting for the light.
+  await s.ev("window.__tz.clearLens(35)");
   await s.ev("window.__tz.follow({ back: 7.5, up: 0.7, side: -1.8, ahead: 16, lookUp: 2.2, fov: 55 })");
   await take(s, "c-rain", 4.5);
 });
@@ -1338,6 +1340,26 @@ execFileSync("uv", ["run", join(import.meta.dirname, "music.py"), music, String(
   stdio: "inherit",
 });
 mkdirSync(resolve(OUT, ".."), { recursive: true });
+// The JPEG frames are full range: limited-range yuv420p plays the same everywhere.
+const toVideo = "scale=in_range=pc:out_range=tv,format=yuv420p";
+// The cut's QR code (qr.py) over every frame, put on here so that it can change with no new filming.
+const qr = join(WORK, "qr.png");
+if (CUT.qr)
+  execFileSync("uv", ["run", join(import.meta.dirname, "qr.py"), qr, CUT.qr.url, CUT.qr.label], {
+    stdio: "inherit",
+  });
+const picture = CUT.qr
+  ? [
+      "-i",
+      qr,
+      "-filter_complex",
+      `[0:v][2:v]overlay=${CUT.qr.x}:${CUT.qr.y}:format=rgb,${toVideo}[v]`,
+      "-map",
+      "[v]",
+      "-map",
+      "1:a",
+    ]
+  : ["-vf", toVideo];
 execFileSync(
   "ffmpeg",
   [
@@ -1348,9 +1370,7 @@ execFileSync(
     join(edit, "f%05d.jpg"),
     "-i",
     music,
-    // The JPEG frames are full range: limited-range yuv420p plays the same everywhere.
-    "-vf",
-    "scale=in_range=pc:out_range=tv,format=yuv420p",
+    ...picture,
     "-c:v",
     "libx264",
     "-pix_fmt",
