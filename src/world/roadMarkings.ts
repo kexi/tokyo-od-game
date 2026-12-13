@@ -9,7 +9,7 @@ import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptio
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
 import { Vector3 } from "../gpu";
-import type { RoadGraph, Segment } from "./roads";
+import { leftOf, type RoadGraph, type Segment } from "./roads";
 
 /**
  * Which lines are painted on a street, where, and how: a pure plan (MarkingPlan) from the segment,
@@ -60,6 +60,12 @@ export const MARKING = {
    * taken as 路側帯, which the narrow street's 車道外側線 parts off.
    */
   lod1RoadsideBandMin: 0.75,
+  /**
+   * …and only on carriageways this wide or more. Aerial photos of LOD1-only narrow streets
+   * (2026-12-13, 17 streets) showed real 外側線 on about half of those the band rule picked, 2.8–3.8 m
+   * apart; GSI's narrowest class (2.5 m, 103 km of them) leaves no room for a car between two lines.
+   */
+  lod1EdgeLineMinCarriageway: 3,
   /** Solid white centre line from this half width (片側 6 m 以上). */
   solidCentreHalf: 6,
   /** ◇ (210): 1.5 m across (別表第六); one outline, its line and length assumed (streetAssumptions). */
@@ -138,6 +144,35 @@ export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment)
   const crossing = ids.map((id) => graph.segments[id]).filter((o) => o !== seg && o !== through);
   const widest = crossing.length ? Math.max(...crossing.map((o) => o.line.width)) : seg.line.width;
   return widest / 2 + 1.5;
+}
+
+/** Bends sharper than this (the angle between the two streets at the node, rad) trim their lines. */
+const BEND_TRIM_ANGLE = (150 * Math.PI) / 180;
+
+/**
+ * How far short of `node` (m) a line `offset` left of `seg`'s centreline stops where the street bends
+ * there (two segments and no junction): on the inside of the bend it meets the next segment's line
+ * |offset| / tan(α / 2) before the node (α the angle between the two), and ran on to cross it (a
+ * narrow street's 車道外側線 crossed about 1 m at a right-angled corner in 中野, 2026-12-13). The
+ * outside's lines end at the node, leaving that much open outside the corner.
+ */
+export function bendTrim(graph: RoadGraph, seg: Segment, node: number, offset: number): number {
+  if (offset === 0) return 0;
+  const ids = [...new Set(graph.nodes.get(node) ?? [])];
+  if (ids.length !== 2) return 0;
+  const other = ids.map((id) => graph.segments[id]).find((o) => o !== seg);
+  if (!other || other.pts.length < 2 || seg.pts.length < 2) return 0;
+  // Rays out of the node: back along this segment, and on along the other.
+  const back = endDirection(seg, node, true).negate();
+  const on = endDirection(other, node, false);
+  const alpha = Math.acos(Math.max(-1, Math.min(1, back.dot(on))));
+  if (alpha >= BEND_TRIM_ANGLE) return 0;
+  // The line's side: left of the segment's own direction (from → to).
+  const along = seg.to === node ? back.clone().negate() : back;
+  const left = leftOf(along, 1);
+  const isInside = Math.sign(left.dot(on)) === Math.sign(offset);
+  if (!isInside) return 0;
+  return Math.min(Math.abs(offset) / Math.tan(alpha / 2), seg.length / 2);
 }
 
 /** How far past a junction's clearance (m) a 停止線 or 横断歩道 still belongs to that junction. */
@@ -269,8 +304,21 @@ export function planMarkings(
   const to = seg.length - endCut;
   const dashed = { length: MARKING.dash, gap: MARKING.gap };
   const lines: MarkingLine[] = [];
-  const add = (kind: MarkingKind, offset: number, colour: MarkingColour, isDashed: boolean) =>
-    lines.push({ kind, offset, from, to, colour, width: MARKING.lineWidth, dash: isDashed ? dashed : null });
+  const add = (kind: MarkingKind, offset: number, colour: MarkingColour, isDashed: boolean) => {
+    // At a bend (no junction) the inside line stops where it meets the next segment's (bendTrim).
+    const a = startCut > 0 ? from : from + bendTrim(graph, seg, seg.from, offset);
+    const z = endCut > 0 ? to : to - bendTrim(graph, seg, seg.to, offset);
+    if (z - a <= 0) return;
+    lines.push({
+      kind,
+      offset,
+      from: a,
+      to: z,
+      colour,
+      width: MARKING.lineWidth,
+      dash: isDashed ? dashed : null,
+    });
+  };
   if (w < MARKING.centreMinWidth) {
     // A narrow street: only the 車道外側線 parting the carriageway from a paved band outside it.
     if (!hasRoadsideBands(seg)) return EMPTY;
@@ -340,7 +388,8 @@ export function hasRoadsideBands(seg: Segment): boolean {
   if (fit === undefined) return false;
   const band = (fit.width - carriagewayWidth(seg)) / 2;
   if (fit.source !== "lod1") return band >= MARKING.roadsideBandMin - 1e-9;
-  return band >= MARKING.lod1RoadsideBandMin - 1e-9 && band < PAVEMENT_WIDTH_LEAST.value;
+  const isWideEnough = carriagewayWidth(seg) >= MARKING.lod1EdgeLineMinCarriageway - 1e-9;
+  return isWideEnough && band >= MARKING.lod1RoadsideBandMin - 1e-9 && band < PAVEMENT_WIDTH_LEAST.value;
 }
 
 /** Half the stretch (m) a longitudinal line leaves open round a 横断歩道 the regulations place. */

@@ -68,6 +68,56 @@ const centre = (width: number, opts: Partial<Pick<Segment, "lanes" | "noOvertake
 };
 
 describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
+  it("stops the inside line of a right-angled bend where it meets the next segment's, not past it", () => {
+    // North 100 m, then east 100 m: a bend to the right, the inside to the east (negative offsets).
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, 0],
+            [0, 100],
+          ],
+          4.3,
+          1,
+        ),
+        line(
+          [
+            [0, 100],
+            [100, 100],
+          ],
+          4.3,
+          1,
+        ),
+      ],
+      frame,
+    );
+    expect(graph.segments).toHaveLength(2);
+    for (const seg of graph.segments) seg.plateau = { width: 7, median: 0, shift: 0 };
+    const [north, east] = graph.segments;
+    const edges = (seg: Segment) => planMarkings(graph, seg, null).lines.filter((l) => l.kind === "edge");
+    const at = carriagewayWidth(north) / 2 - MARKING.lineWidth / 2;
+    const inside = edges(north).find((l) => l.offset < 0)!;
+    const outside = edges(north).find((l) => l.offset > 0)!;
+    expect(inside.to).toBeCloseTo(north.length - at, 1);
+    expect(outside.to).toBeCloseTo(north.length, 6);
+    // The east segment's inside line (its right: offset < 0) starts as far past the node.
+    const eastInside = edges(east).find((l) => l.offset < 0)!;
+    expect(eastInside.from).toBeCloseTo(at, 1);
+    expect(edges(east).find((l) => l.offset > 0)!.from).toBeCloseTo(0, 6);
+  });
+
+  it("keeps the 車道外側線 off LOD1-only streets under 3 m of carriageway", () => {
+    for (const [width, lines] of [
+      [2.5, 0],
+      [4.3, 2],
+    ] as const) {
+      const { graph, seg } = street(width, {}, 1);
+      // A 路側帯's band of 1 m each side of LOD1's whole road.
+      seg.plateau = { width: carriagewayWidth(seg) + 2, median: 0, shift: 0, source: "lod1" };
+      expect(planMarkings(graph, seg, null).lines.filter((l) => l.kind === "edge")).toHaveLength(lines);
+    }
+  });
+
   it("paints 車線境界線 (102) and 車道外側線 (103) inside 標識令 別表第四's dimensions", () => {
     const { laneLine, edgeLine } = MARKING_DIMENSIONS.value;
     const { graph, seg } = street(20, { lanes: 3 });
