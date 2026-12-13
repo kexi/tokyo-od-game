@@ -4,7 +4,7 @@ import { LocalFrame } from "../src/geo/frame";
 import type { AppliedRegulations } from "../src/world/regulations";
 import type { RoadLine } from "../src/world/roads";
 import { checkShape, type ShapeInput, type SidewalkPolygon } from "../src/world/shapeRules/rules";
-import { sidewalkCoverage, sidewalkEdge } from "../src/world/shapeRules/sidewalkRules";
+import { sidesOf, sidewalkCoverage, sidewalkEdge } from "../src/world/shapeRules/sidewalkRules";
 
 /**
  * 歩道と縁石のルール (src/world/shapeRules/sidewalkRules.ts, knowledge/sidewalk-rules.md) on one
@@ -111,6 +111,68 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     expect(countsOf(beyond, { roadAreas: wide }).W3).toBe(0);
   });
 
+  it("W3: judges a street's sides up to a bend, not taking the street past it as another", () => {
+    // Bent 35° at a node of two segments (not a junction): the inner side's look past the edge
+    // meets the street past the bend, which is the same street.
+    const before: RoadLine = { ...street, coords: [...lonLat(-100, 0), ...lonLat(0, 0)] };
+    const after: RoadLine = {
+      ...street,
+      coords: [...lonLat(0, 0), ...lonLat(100 * Math.cos(0.61), 100 * Math.sin(0.61))],
+    };
+    const two = gameStreetGraph([before, after], noXw, frame, null).graph;
+    const { judgedKm } = sidewalkCoverage({ graph: two, frame, sidewalks: [] });
+    expect(two.segments).toHaveLength(2);
+    expect(judgedKm).toBeCloseTo(0.4, 1);
+  });
+
+  it("W3: does not judge the side facing a road that branches off alongside from the same node", () => {
+    // Two branches leave one node and run east 16 m apart (7 m between carriageways): their inner
+    // sides face each other with no 歩道 between; the trunk west of the node goes on into both.
+    const branch = (north: number): RoadLine => ({
+      ...street,
+      coords: [...lonLat(0, 0), ...lonLat(20, north), ...lonLat(120, north)],
+    });
+    const trunk: RoadLine = { ...street, coords: [...lonLat(-100, 0), ...lonLat(0, 0)] };
+    const fork = gameStreetGraph([trunk, branch(8), branch(-8)], noXw, frame, null).graph;
+    const outer = [
+      walk(1, -110, 0),
+      walk(-1, -110, 0),
+      rect(20, 8 + half, 130, 11 + half),
+      rect(20, -11 - half, 130, -8 - half),
+    ];
+    expect(fork.segments).toHaveLength(3);
+    expect(checkShape({ graph: fork, frame, sidewalks: outer }).counts.W3).toBe(0);
+  });
+
+  it("W2: judges a 歩道 that starts at the edge whatever the carriageway's width", () => {
+    // A surveyed section 7.2 m wide: the edge (3.6 m) falls between the scan's quarter metres from
+    // the centreline.
+    const section = {
+      lanes: 1,
+      laneWidth: 3.1,
+      shoulderL: 0.5,
+      shoulderR: 0.5,
+      median: 0,
+      basis: "jartic" as const,
+    };
+    const odd = gameStreetGraph([{ ...street, section }], noXw, frame, null).graph;
+    const oddHalf = sidewalkEdge(odd.segments[0]);
+    expect(oddHalf).toBeCloseTo(3.6, 5);
+    const narrow = [rect(-110, oddHalf, 110, oddHalf + 1), rect(-110, -oddHalf - 3, 110, -oddHalf)];
+    const violations = checkShape({ graph: odd, frame, sidewalks: narrow }).violations;
+    expect(violations.filter((v) => v.rule === "W2").map((v) => v.value)).toEqual([1]);
+  });
+
+  it("measures a 歩道 wider than 12 m (a plaza) from where it starts", () => {
+    // Paving from 5 m inside the edge (past the centreline) to 20 m past it: one 歩道 starting at
+    // the edge, cut at 12 m from where the scan met it; what lies beyond is not another.
+    const plaza = [rect(-110, half - 5, 110, half + 20), walk(-1)];
+    const north = sidesOf({ graph, frame, sidewalks: plaza }).find((s) => s.side === 1);
+    const inners = (north?.samples ?? []).flatMap((s) => (s ? [s.inner] : []));
+    expect(inners.length).toBeGreaterThan(50);
+    expect(Math.max(...inners)).toBeCloseTo(half, 1);
+  });
+
   it("W2: finds a stretch narrower than 1.5 m, not a short one", () => {
     const narrow = [walk(1, -110, -20), walk(1, -20, 0, 1), walk(1, 0, 110), walk(-1)];
     expect(valuesOf(narrow, "W2")).toEqual([1]);
@@ -147,5 +209,25 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     // Cut down to 2 cm within 3 m of the crossing.
     const kerbAt = (x: number, z: number) => (Math.hypot(x - at.x, z - at.z) < half + 3 ? 0.02 : 0.15);
     expect(valuesOf(both, "K2", { applied, kerbAt })).toEqual([]);
+  });
+
+  it("K2: judges a 横断歩道 end beside a street crossing at a junction", () => {
+    // A north–south street crosses at e 0, PLATEAU drawing the junction's box as one 車道交差部; the
+    // crosswalk on the east arm lies on the crossing street's carriageway's edge. Following the
+    // edge stops there: the end is judged, not taken as facing another road.
+    const cross: RoadLine = { ...street, coords: [...lonLat(0, -100), ...lonLat(0, 0), ...lonLat(0, 100)] };
+    const junction = gameStreetGraph([street, cross], noXw, frame, null).graph;
+    // The street's east arm runs from the junction (x 0) to x 100; the crosswalk 3 m along it, inside
+    // the crossing street's half width (3.75 m).
+    const east = junction.segments.find((g) => g.pts[0].x > -0.1 && g.pts.at(-1)!.x > 50);
+    expect(east).toBeDefined();
+    const s = 3;
+    const pos = junction.sample(east!, s).pos;
+    const applied = { crossings: [{ seg: east, s, pos }] } as unknown as AppliedRegulations;
+    const box = [{ kind: "junction" as const, ...rect(-12, -12, 12, 12) }];
+    // PLATEAU's 車道交差部 runs 2 m past the drawn edge at the corners, the 歩道 beyond it.
+    const corners = [rect(2, half + 2, 110, half + 5), rect(2, -half - 5, 110, -half - 2)];
+    const k2 = checkShape({ graph: junction, frame, sidewalks: corners, applied, roadAreas: box }).violations;
+    expect(k2.filter((v) => v.rule === "K2")).toHaveLength(2);
   });
 });
