@@ -88,7 +88,11 @@ function onSidewalkOf(input: ShapeInput): (x: number, z: number) => boolean {
 }
 
 /** The kerb's height over the carriageway at a 歩道's edge: the input's, else the drawn KERB. */
-const kerbOf = (input: ShapeInput) => input.kerbAt ?? (() => KERB);
+const kerbOf = (input: ShapeInput): ((x: number, z: number) => number) => {
+  const { kerbAt, cutDowns } = input;
+  if (kerbAt) return kerbAt;
+  return cutDowns ? (x, z) => cutDowns.kerbAt(x, z) : () => KERB;
+};
 
 /**
  * Half the carriageway (m) the 歩道 lies beside: the lanes' (carriagewayWidth), or PLATEAU's 車道部
@@ -563,17 +567,21 @@ export function steepSidewalks(input: ShapeInput): ShapeViolation[] {
 /**
  * K1: a 歩道's kerb stands lower than kerbLeastM (移動等円滑化基準 第7条, 15 cm) or higher than
  * kerbMostM (25 cm, on a bridge or in a tunnel) over the carriageway, read at the 歩道's edge (the
- * input's kerbAt, else the drawn KERB). Crossings are not judged here (K2). One violation a side;
- * the value is the height furthest out of the range (m).
+ * input's kerbAt, else the drawn KERB). Crossings are not judged here (K2), nor where their
+ * cut-downs lower the kerb (the input's cutDowns, kerbCutDowns.ts). One violation a side; the value
+ * is the height furthest out of the range (m).
  */
 export function kerbHeights(input: ShapeInput): ShapeViolation[] {
   const kerbAt = kerbOf(input);
+  const { cutDowns } = input;
   const out: ShapeViolation[] = [];
   for (const { seg, side, samples } of sidesOf(input)) {
     let worst: { off: number; kerb: number; at: Vector3 } | null = null;
     for (const s of samples) {
       if (s === null || s.width === 0) continue;
       const at = outward(s, side, s.inner + ACROSS / 2);
+      const isCutDown = cutDowns !== undefined && cutDowns.kerbAt(at.x, at.z) < KERB;
+      if (isCutDown) continue;
       const kerb = kerbAt(at.x, at.z);
       const off = Math.max(SHAPE_LIMITS.kerbLeastM - kerb, kerb - SHAPE_LIMITS.kerbMostM);
       if (round2(kerb) >= SHAPE_LIMITS.kerbLeastM && round2(kerb) <= SHAPE_LIMITS.kerbMostM) continue;
