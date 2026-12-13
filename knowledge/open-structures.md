@@ -12,7 +12,7 @@ sources:
     title: 秋葉原駅前の建物と道路
     author: claude-opus-5-5
   - id: tests
-    resource: tests/openStructures.test.ts（無壁舎の見分け、デッキを板にする・建物と低い無壁舎は変えない、feature id の無いメッシュ、bldg:class の列の読み方）
+    resource: tests/openStructures.test.ts（無壁舎の見分け、デッキを板にする・建物と低い無壁舎は変えない、feature id の無いメッシュ、bldg:class を readBuildingRecords で読むこと）
     title: テスト
     author: claude-opus-5-5
 ---
@@ -31,7 +31,7 @@ sources:
 
 - LOD1 の壁は地面から屋根までの 1 枚の四角なので、持ち上げても壁・屋根・底の閉じた箱のまま、薄くなるだけ。外壁の計算・ランドマークの切り抜きが読む ECEF の写し・三角形から作るコライダーは、どれも持ち上げた後の形を見る（車は下をくぐれる）。
 - 板の下が 4.5 m（`CLEARANCE_HEIGHT`、構造令 第12条の建築限界）に満たない低い無壁舎（カーポート、ガソリンスタンドの上屋の一部）は変えない。下を車が通らず、膝の高さの板は当たるだけのため。
-- 列は `readBuildingColumn`（`buildingRecords.ts`）で、b3dm の batch table と 3D Tiles 1.1 の property table のどちらからも読む。
+- 列は `readBuildingRecords`（`buildingRecords.ts`）が用途・階数と同じ表（b3dm の batch table か 3D Tiles 1.1 の property table）から読み、`open` として返す。batch table に触ってよいのはこの関数と `dropLoadRecords` だけ（`tests/loadRecords.test.ts`）。
 
 # 残り・確かめていないこと
 

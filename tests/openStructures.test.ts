@@ -1,7 +1,7 @@
 import { BatchTable } from "3d-tiles-renderer/core";
 import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { RECORD_KEYS, readBuildingColumn } from "../src/world/buildingRecords";
+import { RECORD_KEYS, readBuildingRecords } from "../src/world/buildingRecords";
 import { OPEN_SLAB, isOpenClass, liftOpenStructures, openFeatures } from "../src/world/openStructures";
 
 // 秋葉原駅前 (35.69954, 139.77263) on the WGS84 ellipsoid, and its up.
@@ -96,18 +96,19 @@ describe("無壁舎 drawn as a slab over open ground", () => {
   });
 });
 
-describe("readBuildingColumn", () => {
-  it("reads bldg:class from a b3dm batch table and null where there is none", () => {
-    const json = { [RECORD_KEYS.class]: ["堅ろう建物", "普通無壁舎"] };
-    const header = new TextEncoder().encode(JSON.stringify(json));
-    const length = Math.ceil(header.length / 8) * 8;
-    const buffer = new Uint8Array(length).fill(0x20);
-    buffer.set(header, 0);
-    const table = new BatchTable(buffer.buffer, 2, 0, length, 0);
-    const scene = Object.assign(new Group(), { batchTable: table });
-    const classes = readBuildingColumn(scene, new Mesh(), RECORD_KEYS.class);
-    expect(Array.from(classes!)).toEqual(["堅ろう建物", "普通無壁舎"]);
-    expect(readBuildingColumn(scene, new Mesh(), "bldg:nothing")).toBeNull();
-    expect(readBuildingColumn(new Group(), new Mesh(), RECORD_KEYS.class)).toBeNull();
+describe("the 無壁舎 read with the building records", () => {
+  it("reads bldg:class from a b3dm batch table, null where none is open or there is no table", () => {
+    const tableOf = (classes: unknown[]) => {
+      const header = new TextEncoder().encode(JSON.stringify({ [RECORD_KEYS.class]: classes }));
+      const length = Math.ceil(header.length / 8) * 8;
+      const buffer = new Uint8Array(length).fill(0x20);
+      buffer.set(header, 0);
+      const table = new BatchTable(buffer.buffer, classes.length, 0, length, 0);
+      return Object.assign(new Group(), { batchTable: table });
+    };
+    const { open } = readBuildingRecords(tableOf(["堅ろう建物", "普通無壁舎"]), new Mesh());
+    expect(open).toEqual(new Uint8Array([0, 1]));
+    expect(readBuildingRecords(tableOf(["堅ろう建物", "普通建物"]), new Mesh()).open).toBeNull();
+    expect(readBuildingRecords(new Group(), new Mesh()).open).toBeUndefined();
   });
 });
