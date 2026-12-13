@@ -1817,6 +1817,7 @@ async function main(): Promise<void> {
         // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
         // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
         await warpFrameSettled();
+        await streetsBeforePaving(load);
         return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
@@ -2214,6 +2215,22 @@ async function main(): Promise<void> {
   const warpFrameSettled = async () => {
     const work = new FrameWork();
     while (isWarpFrameMoving()) await work.yield();
+  };
+  /**
+   * While a car waits for its street, `load`'s paving goes into the road queue only after `load`'s
+   * streets are in (or their load ended without them, or was replaced). A 移動 from 丸の内 to 銀座 on a
+   * 4x slower CPU laid the place's paving first (243–267 s), and the car's 60 s street search gave up
+   * with no streets, 12 m off its place facing a shop wall. The car is put by its kerbs only 10 s
+   * after it began to wait (hasKerbs), so the paving's part waits less than the streets' did.
+   */
+  const streetsBeforePaving = async (load: number) => {
+    const work = new FrameWork();
+    const isWaiting = () =>
+      (needsStreetSpawn || warping !== null) &&
+      roadsLoading &&
+      load === roadLoadSerial &&
+      roadGraphLoad !== load;
+    while (isWaiting()) await work.yield();
   };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
@@ -4231,6 +4248,12 @@ async function main(): Promise<void> {
       return;
     }
     stepArrival(wall);
+    // With no screen up, a car held for its street still gets the screen's longer slices: on a 4x
+    // slower CPU the place's install took 70.9 s at play's 4 ms, of which 2.6 s was work and the rest
+    // 505 frames handed back. The car is held there, so the frames it lets go are not driven in.
+    const isScreenUp = arriving !== null && arriving.lifted === null;
+    if (!isScreenUp)
+      FrameWork.coveredBudgetMs = needsStreetSpawn || warping !== null ? COVERED_SLICE_MS : null;
 
     // What the sign faces send back of the player's lamps, and the driver's eye the game camera
     // sees them from (world/signFaces.ts). Before the replay's branch, which returns early.
