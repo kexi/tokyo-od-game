@@ -749,16 +749,16 @@ export class Pavements {
     const gridOf = drawnGridOf(frame);
     // Every polygon's outline first: where two meet edge to edge, neither draws a kerb (ringEdges).
     const outlines: Vector2[][][] = [];
-    for (const [k, poly] of polys.entries()) {
-      if (k % 200 === 0) yield;
+    for (const [n, poly] of polys.entries()) {
+      if (n % 200 === 0) yield;
       outlines.push(poly.rings.map((r) => densify(toLocalRing(r, frame), cuts)));
     }
     if (isStale()) return false;
     const isPavingAt = onOutlines(outlines.filter((o) => o[0].length >= 3));
-    for (const [k, poly] of polys.entries()) {
+    for (const [n, poly] of polys.entries()) {
       yield;
       if (isStale()) return false;
-      const outline = outlines[k];
+      const outline = outlines[n];
       if (outline[0].length < 3) continue;
       // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
       const { rings, pts: flat, tris: onCreases } = pavingOnCreases(outline, gridOf);
