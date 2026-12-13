@@ -35,13 +35,16 @@ import { TerrainHeight } from "./terrainHeight";
 import { colliderTriangles, type CutGridTest, type GridTest } from "./terrainCut";
 import { retireObject } from "../render/retire";
 import {
+  bindTerrainLanduse,
   bindTerrainMask,
+  landuseTexture,
   createTerrainMaterial,
   disposeTerrainImagery,
   setTerrainImagery,
 } from "./terrainMaterial";
 import { TerrainCompute } from "./terrainCompute";
 import { drawnEllipsoidalAt } from "./terrainSurface";
+import { LANDUSE_MASK_SIZE, type LanduseStore } from "./landuseData";
 import { warn } from "../log";
 
 type Chunk = {
@@ -113,6 +116,8 @@ export class Terrain {
   private style: GroundStyle = "photo";
   private readonly tmpMatrix = new Matrix4();
   private water: GroundWater | null = null;
+  /** The OSM land-use areas that choose the ground's materials (groundMaterials.ts), or none. */
+  private landuse: LanduseStore | null = null;
   /** The ground beyond these chunks, to the horizon (farGround.ts). */
   private readonly far: FarGround;
   /** The square of chunks drawn (all built), which the far ground leaves out; null before any. */
@@ -171,6 +176,10 @@ export class Terrain {
 
   setWater(water: GroundWater): void {
     this.water = water;
+  }
+
+  setLanduse(landuse: LanduseStore): void {
+    this.landuse = landuse;
   }
 
   setStyle(style: GroundStyle): void {
@@ -378,6 +387,15 @@ export class Terrain {
     this.scene.add(mesh);
     this.chunks.set(`${x}/${y}`, chunk);
     void this.loadImagery(chunk, imageryZoom(ring));
+    void this.loadLanduse(chunk);
+  }
+
+  /** The chunk's land-use mask, once (the areas do not change while playing). */
+  private async loadLanduse(chunk: Chunk): Promise<void> {
+    const mask = (await this.landuse?.maskAt(chunk.x, chunk.y)) ?? null;
+    const isDisposed = this.chunks.get(`${chunk.x}/${chunk.y}`) !== chunk;
+    if (isDisposed || !mask) return;
+    bindTerrainLanduse(chunk.mesh.material, landuseTexture(mask, LANDUSE_MASK_SIZE));
   }
 
   private placeMesh(chunk: Chunk): void {
@@ -510,6 +528,7 @@ export class Terrain {
     retireObject(chunk.mesh);
     chunk.mesh.geometry.dispose();
     disposeTerrainImagery(chunk.mesh.material);
+    bindTerrainLanduse(chunk.mesh.material, null);
     chunk.mesh.material.dispose();
   }
 }
