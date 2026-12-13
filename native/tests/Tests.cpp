@@ -1572,6 +1572,93 @@ void checkLaneClearance(City& city) {
     require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
     require(clearDeparture(city, departure, playerBody), "an overhead passage does not block a departure");
 }
+void checkEntryYield(City& city) {
+    const Point origin{23100, 4190};
+    const auto road = [&](Point a, Point b, float survey) {
+        Road r;
+        r.a = origin + a;
+        r.b = origin + b;
+        r.width = std::min(survey, 7.5f);
+        r.surveyWidth = survey;
+        r.limit = 40;
+        return r;
+    };
+    auto& graph = city.graph;
+    graph.build({road({0, 100}, {0, 3}, 4.3f), road({0, 3}, {}, 4.3f), road({}, {0, -120}, 4.3f),
+                 road({}, {120, 0}, 32.5f), road({}, {-120, 0}, 32.5f)});
+    const auto crossCar = [&](float from) {
+        Pose car;
+        car.p = origin + Point{from, from > 0 ? -1.8f : 1.8f};
+        car.yaw = from > 0 ? -pi * .5f : pi * .5f;
+        return car;
+    };
+    Traffic traffic;
+    traffic.cars.resize(2);
+    auto& driver = traffic.cars.front();
+    auto& other = traffic.cars.back();
+    const auto install = [&](int exit) {
+        driver.guide.install(city, graph.trace({{0, 1}, {1, 1}, {exit, 1}}, 80, 90));
+        driver.pose.p = driver.guide.route.path.front();
+        driver.pose.yaw = pi;
+    };
+    const auto limit = [&](const Pose& car, float speed = 40 / 3.6f) {
+        return traffic.junctionSpeed(graph, driver, car, speed);
+    };
+    driver.speed = 8;
+    for (const int exit : {2, 3, 4}) {
+        install(exit);
+        const auto& entries = driver.guide.entries;
+        require(entries.size() == 1 && std::abs(entries.front().edge - 3.75f) < .01f &&
+                    entries.front().waitAt < 17,
+                "priority uses the survey width, but the wait point is before the final three-metre piece");
+        for (const float from : {-40.f, 40.f}) {
+            const auto player = crossCar(from);
+            const bool expected = exit != 4 || from > 0;
+            require((limit(player) < 100) == expected,
+                    "a left turn only yields to the new direction, through and right yield to both");
+            other.pose = player;
+            other.speed = 40 / 3.6f;
+            require((limit(player, 0) < 100) == expected,
+                    "traffic vehicles on the crossing road get the same priority as the player");
+            other.speed = 0;
+        }
+    }
+    install(2);
+    auto away = crossCar(40);
+    away.yaw += pi;
+    auto raised = crossCar(-40);
+    raised.height += 6;
+    require(limit(away) == 100 && limit(raised) == 100 && limit(crossCar(150)) == 100 &&
+                limit(crossCar(40), 0) == 100 && limit(crossCar(40), 2) == 100,
+            "departing, separated, distant, stopped or late arrivals do not hold an entry");
+    driver.guide.along = driver.guide.entries.front().waitAt;
+    require(limit(crossCar(10)) == 100, "a vehicle already entering must clear the junction");
+    graph.nodes[graph.roads[1].to].signal = 0;
+    install(2);
+    require(driver.guide.entries.empty(), "a signal controls its own junction");
+
+    graph.nodes[graph.roads[1].to].signal = -1;
+    graph.roads[3].surveyWidth = graph.roads[4].surveyWidth = 4.3f;
+    graph.roads[3].width = graph.roads[4].width = 4.3f;
+    install(2);
+    require(driver.guide.entries.empty(), "an equal-width crossing has no wide-road priority");
+    graph.stops.push_back({driver.pose.p + Point{0, -3}, {0, -1}, 4.3f, -1, true, origin});
+    driver.guide.lines = {{3, 0}};
+    driver.speed = 0;
+    traffic.replenish = 10;
+    const auto incoming = crossCar(20);
+    for (int i = 0; i < 75; ++i)
+        traffic.tick(city, incoming, 40 / 3.6f, i / 30.f, 1 / 30.f);
+    require(driver.guide.along == 0 && driver.speed == 0,
+            "the elapsed stop interval cannot release a car into crossing traffic");
+    auto behind = incoming;
+    behind.p = driver.pose.p + Point{0, 10};
+    behind.yaw = driver.pose.yaw;
+    require(limit(behind) == 100 && limit(incoming, 0) == 100,
+            "a follower and a standing player do not extend the stop");
+    traffic.tick(city, away, 40 / 3.6f, 2.5f, 1 / 30.f);
+    require(driver.speed > 0, "the traffic car departs once the player has passed");
+}
 void checkRightTurn(City& city) {
     Route arc;
     for (Point p : Ring{{-2.25f, 4},
@@ -1843,6 +1930,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkWater(city);
     checkLaneClearance(city);
     checkRightTurn(city);
+    checkEntryYield(city);
     checkRainCover(city);
 }
 } // namespace

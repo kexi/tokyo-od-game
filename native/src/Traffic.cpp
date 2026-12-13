@@ -8,12 +8,46 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
                              0x351d28, 0xb9bcc6, 0x981c26, 0xfaf6ea, 0x27323a};
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
+constexpr float trafficAcceleration = 2.55f;
 float stoppingSpeed(float room, float deceleration = 3.7f) {
     return std::sqrt(2 * deceleration * std::max(0.f, room));
 }
 Point tangent(const Route& route, float at) {
     at = clamp(at, 0.f, route.length());
     return unit(route.sample(at + 1.65f) - route.sample(at - 1.65f));
+}
+void addRoadEntry(Guidance& guide, const Graph& graph, size_t index) {
+    const auto& path = guide.route;
+    const auto before = path.source[index - 1], after = path.source[index];
+    const auto& in = graph.roads[before.edge];
+    const auto& out = graph.roads[after.edge];
+    const int id = in.endNode(before.sign);
+    const auto& node = graph.nodes[id];
+    const bool uncontrolled =
+        in.layer() == 0 && node.signal < 0 && node.junction() && out.endNode(-after.sign) == id;
+    if (!uncontrolled)
+        return;
+    const auto approach = in.direction(before.sign), exit = out.direction(after.sign);
+    const float turn = cross(approach, exit);
+    RoadEntry entry{node.p, approach, exit, 0, 0, turn < -.32f, {}};
+    for (const auto leg : node.out) {
+        const auto& road = graph.roads[leg.edge];
+        const bool wider = road.layer() == 0 && road.envelope() >= in.envelope() * body::widerBy;
+        // A right turn crosses the near lanes of the very road we enter.
+        const bool crossing = leg.edge != before.edge && (leg.edge != after.edge || turn > .32f);
+        if (!wider || !crossing)
+            continue;
+        const float sine = std::max(.5f, std::abs(cross(approach, road.direction())));
+        entry.edge = std::max(entry.edge, road.width * .5f / sine);
+        entry.crossing.push_back(leg.edge);
+    }
+    if (entry.crossing.empty())
+        return;
+    // The mouth may be farther from the node than the entire last segment.
+    // Locate it along the itinerary so we can brake on the preceding segment.
+    entry.waitAt =
+        path.project(node.p - approach * entry.edge, path.at[index - 1] - body::ENTRY_LOOK_M, path.at[index]);
+    guide.entries.push_back(std::move(entry));
 }
 float speedBehind(const Pose& car, float speed, float nose, Point p, float y, float ahead, float radius,
                   float width) {
@@ -283,6 +317,7 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
             continue;
         const auto previous = route.source[j - 1];
         if (previous && step && previous != step) {
+            addRoadEntry(*this, g, j);
             const auto& in = g.roads[previous.edge];
             const auto& out = g.roads[step.edge];
             const auto node = in.endNode(previous.sign);
@@ -321,7 +356,8 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
 Point Guidance::direction(float offset) const {
     return tangent(route, along + offset);
 }
-float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt) {
+float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt,
+                         float minimumStop) {
     stoppingFor = -1;
     if (route.empty())
         return 0;
@@ -359,7 +395,7 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
             continue;
         if (gap < 1.9f && speed < .16f && stop.mandatory && !brake) {
             held += dt;
-            if (held >= 1) {
+            if (held >= minimumStop) {
                 clearedAt = entry.at;
                 held = 0;
                 continue;
@@ -549,6 +585,68 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
     }
     return limit;
 }
+float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pose& player,
+                             float speed) const {
+    const auto& guide = driver.guide;
+    const float nose = driver.dimensions().halfLength;
+    const auto approaching = [&](Point node, const auto& conflicts) {
+        const auto check = [&](const Pose& pose, float velocity) {
+            const bool sameLevel = std::abs(pose.height - driver.pose.height) <= 2.25f;
+            if (!sameLevel || velocity <= 1)
+                return false;
+            const auto delta = node - pose.p;
+            const auto dir = heading(pose.yaw);
+            const float toward = dot(delta, dir);
+            return toward > 0 && conflicts(delta, dir, toward, velocity);
+        };
+        if (check(player, speed))
+            return true;
+        return std::any_of(cars.begin(), cars.end(), [&](const auto& other) {
+            return &other != &driver && !other.parked && check(other.pose, other.speed);
+        });
+    };
+    for (const auto line : guide.lines) {
+        const float gap = line.at - guide.along - nose;
+        if (gap > 1.9f)
+            break;
+        const auto& stop = graph.stops[line.stop];
+        const bool atSign = stop.mandatory && gap >= -.16f && driver.speed < .16f;
+        if (!atSign)
+            continue;
+        const bool occupied = approaching(stop.junction, [&](Point delta, Point dir, float toward, float v) {
+            const float d = length(delta);
+            return v >= 1.5f && d >= 1 && d <= 35 && toward > .5f * d &&
+                   std::abs(dot(stop.dir, dir)) < std::numbers::sqrt2_v<float> * .5f;
+        });
+        if (occupied)
+            return 0;
+    }
+    float limit = 100;
+    for (const auto& entry : guide.entries) {
+        const float front = entry.waitAt - guide.along;
+        const bool relevant = front > .5f && front + entry.edge <= body::ENTRY_LOOK_M;
+        if (!relevant)
+            continue;
+        const float run = front + (entry.leftTurn ? 1 : 2) * entry.edge + 2 * nose;
+        const float v = driver.speed;
+        const float clear =
+            (std::sqrt(v * v + 2 * trafficAcceleration * run) - v) / trafficAcceleration + body::entryMargin;
+        const bool occupied = approaching(entry.node, [&](Point delta, Point dir, float, float velocity) {
+            const bool crosses =
+                entry.leftTurn ? dot(dir, entry.exit) > .5f : std::abs(dot(dir, entry.approach)) < .7f;
+            const float reach = std::min(body::entryReach, velocity * clear);
+            if (!crosses || squared(delta) >= reach * reach)
+                return false;
+            return std::any_of(entry.crossing.begin(), entry.crossing.end(), [&](int edge) {
+                const auto& road = graph.roads[edge];
+                return std::abs(cross(delta, road.direction())) < road.width * .5f + 1;
+            });
+        });
+        if (occupied)
+            limit = std::min(limit, stoppingSpeed(front - nose - .25f, 3.25f));
+    }
+    return limit;
+}
 void Traffic::tick(const City& city, const Pose& car, float speed, float seconds, float dt,
                    const Guidance* pilot) {
     for (auto& agent : cars) {
@@ -557,15 +655,16 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
         if (agent.parked)
             continue;
         const float cruising =
-            guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt) * agent.limit;
+            guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f) * agent.limit;
         const float previous = agent.speed;
         const auto player = yieldToPlayer(agent, car, speed, pilot);
         const float ahead = safeSpeed(pose, agent.speed, agent.dimensions().halfLength, &agent);
-        const float target = std::min({cruising, player, ahead});
+        const float junction = junctionSpeed(city.graph, agent, car, speed);
+        const float target = std::min({cruising, player, ahead, junction});
         agent.constraint = target == cruising ? (guide.stoppingFor >= 0 ? "stop" : "route")
                            : target == player ? "player"
                                               : "traffic";
-        agent.speed = clamp(target, std::max(0.f, previous - 6.8f * dt), previous + 2.55f * dt);
+        agent.speed = clamp(target, std::max(0.f, previous - 6.8f * dt), previous + trafficAcceleration * dt);
         agent.wait = agent.speed < .12f ? agent.wait + dt : 0;
         guide.along += agent.speed * dt;
         const auto p = guide.route.sample(guide.along);

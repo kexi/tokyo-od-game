@@ -22,18 +22,25 @@ struct RightTurn {
     Point node, approach;
     float at, waitAt, halfWidth;
 };
+struct RoadEntry {
+    Point node, approach, exit;
+    float waitAt, edge;
+    bool leftTurn;
+    vector<int> crossing;
+};
 bool crossesTurn(const Route& route, float begin, float end, Point p, Point direction, float speed);
 struct Guidance {
     Route route;
     vector<Approach> lines;
     vector<RightTurn> turns;
+    vector<RoadEntry> entries;
     float along = 0, held = 0;
     float clearedAt = -1;
     int stoppingFor = -1;
     void install(const City& city, Route path, VehicleBody body = playerBody);
     Point direction(float offset = 0) const;
     float remaining() const { return std::max(0.f, route.length() - along); }
-    float speedFor(const City& city, float seconds, float speed, float nose, float dt);
+    float speedFor(const City& city, float seconds, float speed, float nose, float dt, float minimumStop = 1);
 };
 struct Traffic {
     struct Driver {
@@ -72,6 +79,7 @@ struct Traffic {
     void render(Frame& frame) const;
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr) const;
+    float junctionSpeed(const Graph& graph, const Driver& driver, const Pose& player, float speed) const;
     struct Contact {
         int id;
         bool person;

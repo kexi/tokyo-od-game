@@ -11,6 +11,7 @@ verified:
   - { by: "process:ctest-macos", at: 2026-12-13T21:05:12Z }
   - { by: "process:city-routes-replay", at: 2026-12-13T21:13:35Z }
   - { by: "process:departures", at: 2026-12-13T21:12:16Z }
+  - { by: "process:checkEntryYield-ctest", at: 2026-12-13T22:21:00Z }
   - { by: "process:vitest", at: 2026-12-13T21:02:23Z }
 sources:
   - { resource: native/README.md }
@@ -27,6 +28,8 @@ sources:
   - { resource: native/src/LaneClearance.cpp }
   - { resource: scripts/qa/views/metal.json }
   - { resource: tests/rightTurnAcross.test.ts }
+  - { resource: tests/trafficStopSignYield.test.ts }
+  - { resource: src/world/streetLifeAssumptions.ts }
   - { resource: tests/reviewLoop.test.ts }
 ---
 
@@ -61,6 +64,7 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - 1920 × 1080、4 倍 MSAA、Metal 4。40 視点の数値では投影誤差の最大は 0.000184 px 未満（上限 0.5 px）。複数のパスを含め ICB の実行は 7〜8 回。対象の範囲や画角は [視点表](../scripts/qa/views/metal.json) を参照。
 - `just check-mac-routes` は 8 行程、計約 22.34 km。記録した地図で全行程が接触・違反なく停止して到着し、横断歩道との最小の離れは 11.415 m。`just check-mac-route` は別に丸の内と銀座の往復を検査する。`just check-mac-streets` の 5 地点、橋、地下道と、麻布台を通る `just check-mac-expressway` も個別に確認する。
 - 三原橋のバスと右折に関する #328・#329 は、相手の幅と向き、対向車以外の横切りを C++ 側でも判定する。右折の予測範囲は 4.5 秒。相手の初期距離を 14、16、18 m に変えた検証で、3 件とも右折前に止まり、相手が通った後に発進。これは同じ条件の再現試験で、現実の運転判断に使うものではない。
+- #330 の一時停止後と広い道路への進入待ちを交通車に反映。幅の比較には歩道を含む幅員、待つ位置には車道幅を使う。1.5 倍、余裕 3 秒、範囲 100 m は Web 版の `ROADWAY_ENTRY_YIELD` から読み取るゲームの仮定。C++ の `checkEntryYield` では幅員 32.5 m・車道幅 7.5 m に接続する最後の区間を 3 m とした。交差点中心の 3.75 m 手前が前の区間にあっても待ち、左折では合流先と同じ向きに来る車を待つことを確認。一時停止の試験は交差車がいる間の 2.5 秒は停止し、通過後に再発進する。信号のある交差点や別の高さの車は除く。
 - 押上で目的地を設定しないと、発進位置から 10.846 m、2.342 秒で壁に接触して自動運転が切れた。開始位置の車体が収まっても直後の道を通れるとは限らない。方角を指定しない街路では車線内の補正を掛けて先の 35 m の障害物を調べ、通れる候補を優先する。方角指定の定点と別の階層は対象外。`just check-mac-departures` で夕方の 9 地点を 12 秒ずつ走らせ、押上は 113.264 m、他の 8 地点は修正前と同じ距離。いずれも接触・違反なし。
 
 ## ログの調べ方
