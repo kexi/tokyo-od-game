@@ -90,7 +90,7 @@ material("PostPlate", 0xF2F2F2, roughness=0.5)
 material("PostFoot", 0x55595C, roughness=0.6)
 material("MirrorOrange", 0xE36A1C, roughness=0.45)
 material("MirrorDark", 0x303336, roughness=0.6)
-material("MirrorGlass", 0xDDE3E8, metallic=1.0, roughness=0.06)
+material("MirrorGlass", 0xD2D8DE, metallic=1.0, roughness=0.05)
 root = empty("Kerbside")
 
 
@@ -571,22 +571,43 @@ mh.tube((0, MY - 0.05, 0), (0, MY + 0.05, 0), 0.035, 0.035, "MirrorDark", segs=8
 mh.beam((0, MY, 0), (0, MY, OUT_Z - 0.08), 0.05, "MirrorOrange")
 mh.tube((0, MY, OUT_Z - 0.1), (0, MY, OUT_Z), RIM - 0.12, RIM, "MirrorOrange", segs=24)
 mh.obj("MirrorHead", parent=root)
-# The glass is convex, as a real one's (φ800 mm: R 3,000 mm, so a 27 mm dome; here 24 mm, inside its box):
-# a flat disc would show one colour of the sky all over.
+# The glass is a convex mirror (道路反射鏡 are 凸面鏡): a dome DOME deep over its φ800 mm, and on it the
+# normals of a sphere whose edge leans NORMAL_EDGE from the axis. Why the normals lean more than the dome:
+# the game reflects only the sky's environment, not the street, so the real curve (R 3 m or so, under 8° at
+# the edge) would show a flat, even patch of sky; leaning 30° the reflection takes in the sky, the horizon
+# and the ground as a bent band, the wide-angle look of a curve mirror, and its edge darkens with it.
 glass = Mesh(["MirrorGlass"])
-DOME, SEGS = 0.024, 24
+DOME, SEGS, RINGS = 0.05, 32, 8
+NORMAL_EDGE = math.radians(30)
+GLASS_R = mi["diameter"] / 2
+SPHERE = GLASS_R / math.sin(NORMAL_EDGE)
 rings = []
-for t in (1.0, 0.75, 0.5, 0.25):
-    r = t * mi["diameter"] / 2
+normals = {}
+for i in range(RINGS):
+    t = 1 - i / RINGS
+    r = t * GLASS_R
     z = OUT_Z + 0.004 + DOME * (1 - t * t)
     turns = [2 * math.pi * k / SEGS for k in range(SEGS)]
-    rings.append([glass.bm.verts.new((math.cos(a) * r, MY + math.sin(a) * r, z)) for a in turns])
+    ring = []
+    for a in turns:
+        x, y = math.cos(a) * r, math.sin(a) * r
+        v = glass.bm.verts.new((x, MY + y, z))
+        normals[v] = (x / SPHERE, y / SPHERE, math.sqrt(1 - (r / SPHERE) ** 2))
+        ring.append(v)
+    rings.append(ring)
+apex = glass.bm.verts.new((0, MY, OUT_Z + 0.004 + DOME))
+normals[apex] = (0.0, 0.0, 1.0)
 for outer, inner in zip(rings, rings[1:], strict=False):
     for k in range(SEGS):
         n = (k + 1) % SEGS
         glass.face([outer[k], outer[n], inner[n], inner[k]], "MirrorGlass", facing=(0, 0, 1))
-glass.face(rings[-1], "MirrorGlass", facing=(0, 0, 1))
-glass.obj("MirrorGlass", parent=root, smooth=True)
+for k in range(SEGS):
+    glass.face([rings[-1][k], rings[-1][(k + 1) % SEGS], apex], "MirrorGlass", facing=(0, 0, 1))
+glass.bm.verts.index_update()
+order = sorted(normals, key=lambda v: v.index)
+sphere_normals = [normals[v] for v in order]
+glass_ob = glass.obj("MirrorGlass", parent=root, smooth=True)
+glass_ob.data.normals_split_custom_set_from_vertices(sphere_normals)
 
 
 # ---------------------------------------------------------------------------- checks, extras & export
