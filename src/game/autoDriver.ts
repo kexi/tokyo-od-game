@@ -372,6 +372,24 @@ const MERGE_SIGNAL_M = 70;
 const LATERAL_ACCEL = 2.5; // m/s² round the bends of a street
 
 const KERB_CLEARANCE = 1.4; // car centre from the kerb: half the width plus a margin
+/**
+ * The kerb is looked for on ahead of the car as far as the look-ahead and this much more (m), every
+ * KERB_STEP_M, and the line kept clear of the nearest. Why (三原橋, 2026-12): along 晴海通り the
+ * paving's edge comes in from 1.5 m to 0.46 m off the lane's line over 24 m; read only beside the car,
+ * the line moved right after the car's body was over the kerb at 55 km/h, and it rode up onto the
+ * pavement (3 of 3 runs on that way swung toward it, 1 left its lane).
+ */
+const KERB_AHEAD_M = 6;
+const KERB_STEP_M = 2;
+/**
+ * A turn's curve this tight (radius, m) is driven slower and steered with a shorter look-ahead. Why
+ * (三原橋, 2026-12): through a 3.6 m left turn out of a 4.3 m street at 17–20 km/h the look-ahead
+ * (7.5 m) lay well round the curve before the car was at it, the car turned in 3.7 m early and its
+ * front clipped the pole at the corner, 1.30 m from the path (0.21 m to spare).
+ */
+const TIGHT_TURN_RADIUS = 5;
+/** The shortest look-ahead (m) through a tight turn. */
+const TIGHT_LOOK_MIN = 2.5;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
@@ -940,7 +958,11 @@ export class AutoDriver {
       if (c.to <= this.at) continue;
       if (c.from - this.at > 150) break;
       const isTurn = c.kind === "left" || c.kind === "right" || c.kind === "uturn";
-      const vCorner = isTurn ? TURN_SPEED : Math.max(TURN_SPEED, Math.sqrt(LATERAL_ACCEL * c.radius));
+      // A tight turn's curve no faster than its radius allows (3.6 m: 11 km/h), others at TURN_SPEED.
+      const vRadius = Math.sqrt(LATERAL_ACCEL * c.radius);
+      const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS;
+      const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
+      const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
       v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * 2.5 * Math.max(0, c.from - this.at)));
     }
     // Curves of the driven path, the expressway's and the streets' (both bend in many small kinks,
@@ -2015,9 +2037,25 @@ export class AutoDriver {
     while (lane < lanes - 1 && onPavement(lane)) lane++;
     this.lane = lane;
     const wanted = lane === plan.lane ? plan.offset : laneCentre(seg, lane, lanes);
-    const line =
-      (plan.corner ? plan.offset : keepLeftOffset(seg, lane, centre, dir, isPavement, lanes, wanted)) +
-      this.passShift;
+    // Pure pursuit's look-ahead (below), shorter coming up to and through a tight turn's curve: no
+    // farther round it than 0.8 of its radius.
+    const nearest = this.pass?.phase === "out" ? 3.5 : 5;
+    let lookahead = Math.min(18, Math.max(nearest, 4.5 + 0.55 * Math.abs(this.speed)));
+    const tight = route.corners.find(
+      (c) =>
+        (c.kind === "left" || c.kind === "right") &&
+        c.radius < TIGHT_TURN_RADIUS &&
+        c.to > this.at &&
+        c.from - this.at < lookahead,
+    );
+    if (tight) {
+      const round = Math.max(0, tight.from - this.at) + 0.8 * tight.radius;
+      lookahead = Math.min(lookahead, Math.max(TIGHT_LOOK_MIN, round));
+    }
+    const kept = plan.corner
+      ? plan.offset
+      : this.keptLeft(route, seg, lane, isPavement, lanes, wanted, lookahead + KERB_AHEAD_M);
+    const line = kept + this.passShift;
     this.lineFromPath = line - plan.offset;
     // In the lane past a rider at the edge: no 合図 (no 進路変更), and eased (SHIFT_RATE) so the
     // gap to the target stays under laneSignal's 0.3 m.
@@ -2058,8 +2096,6 @@ export class AutoDriver {
     }
     // Pure pursuit: curvature 2·y / d² to the look-ahead point (y = its offset to the left).
     // Pulling out round a blockage: a shorter look-ahead turns the wheel out sooner.
-    const nearest = this.pass?.phase === "out" ? 3.5 : 5;
-    const lookahead = Math.min(18, Math.max(nearest, 4.5 + 0.55 * Math.abs(this.speed)));
     const along = Math.min(route.length, this.at + lookahead);
     const aim = this.pathAt(route, along);
     const aimDir = this.pathAt(route, Math.min(route.length, along + 2))
@@ -2074,6 +2110,34 @@ export class AutoDriver {
     const curvature = (2 * left) / Math.max(1, dx * dx + dz * dz);
     const angle = Math.atan(curvature * WHEELBASE);
     return Math.max(-1, Math.min(1, angle / steerLimit(this.speed)));
+  }
+
+  /**
+   * The line kept clear of the kerb (keepLeftOffset) beside the car and on ahead `reach` m along the
+   * same street, every KERB_STEP_M up to the next corner: the least of them (KERB_AHEAD_M).
+   */
+  private keptLeft(
+    route: Route,
+    seg: Segment,
+    lane: number,
+    isPavement: ((x: number, z: number) => boolean) | undefined,
+    lanes: number,
+    wanted: number,
+    reach: number,
+  ): number {
+    const here = axisAt(route, this.at);
+    if (here.dir.lengthSq() < 1e-6) here.dir.copy(this.heading());
+    let line = keepLeftOffset(seg, lane, here.pos, here.dir, isPavement, lanes, wanted);
+    if (!isPavement) return line;
+    const corner = route.corners.find((c) => c.to > this.at && c.from > this.at)?.from ?? Infinity;
+    const end = Math.min(route.length, this.at + reach, corner);
+    for (let d = this.at + KERB_STEP_M; d <= end; d += KERB_STEP_M) {
+      if (route.steps[this.stepAt(route, d)].seg !== seg) break;
+      const { pos, dir } = axisAt(route, d);
+      if (dir.lengthSq() < 1e-6) continue;
+      line = Math.min(line, keepLeftOffset(seg, lane, pos, dir, isPavement, lanes, wanted));
+    }
+    return line;
   }
 
   /** Point on the route's driven path at route distance `d`. */
