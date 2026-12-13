@@ -7914,6 +7914,7 @@ async function main(): Promise<void> {
         getPatrols: () => patrols,
         getMission: () => missions.current,
         kerbside,
+        chainSpots,
         furniture,
         rooftops,
         streetLights,
