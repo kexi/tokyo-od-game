@@ -82,14 +82,14 @@ it("takes every polygon from the last build when nothing changed, and lays the s
   const pavements = new Pavements(scene, world, ground);
   try {
     pavements.rebuild(polys, frame);
-    expect(pavements.lastBuild).toEqual({ reused: 0, built: polys.length });
+    expect(pavements.lastBuild).toEqual({ reused: 0, built: polys.length, inWorker: 0 });
     pavements.rebuild(polys, frame);
-    expect(pavements.lastBuild).toEqual({ reused: polys.length, built: 0 });
+    expect(pavements.lastBuild).toEqual({ reused: polys.length, built: 0, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh(polys, new KerbCutDowns()));
     // A load 300 m on: the polygons it still has are taken, the new one built.
     const next = [...polys.slice(2), { kind: "sidewalk" as const, rings: [ring(frame, 400, 0, 60, 4)] }];
     pavements.rebuild(next, frame);
-    expect(pavements.lastBuild).toEqual({ reused: next.length - 1, built: 1 });
+    expect(pavements.lastBuild).toEqual({ reused: next.length - 1, built: 1, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh(next, new KerbCutDowns()));
   } finally {
     pavements.clear();
@@ -108,15 +108,15 @@ it("builds again only the polygons a changed cut-down reaches", () => {
     pavements.rebuild(polys, frame);
     const cuts = new KerbCutDowns([cutAt(80)], DRAWN_CUT_DOWN);
     pavements.rebuild(polys, frame, cuts);
-    expect(pavements.lastBuild).toEqual({ reused: polys.length - 1, built: 1 });
+    expect(pavements.lastBuild).toEqual({ reused: polys.length - 1, built: 1, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh(polys, cuts));
     // The same cut-downs again (a new KerbCutDowns, as each lay makes): all taken.
     pavements.rebuild(polys, frame, new KerbCutDowns([cutAt(80)], DRAWN_CUT_DOWN));
-    expect(pavements.lastBuild).toEqual({ reused: polys.length, built: 0 });
+    expect(pavements.lastBuild).toEqual({ reused: polys.length, built: 0, inWorker: 0 });
     // Moved 0.5 m: strip 1 again.
     const moved = new KerbCutDowns([{ ...cutAt(80), x: 110.5 }], DRAWN_CUT_DOWN);
     pavements.rebuild(polys, frame, moved);
-    expect(pavements.lastBuild).toEqual({ reused: polys.length - 1, built: 1 });
+    expect(pavements.lastBuild).toEqual({ reused: polys.length - 1, built: 1, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh(polys, moved));
   } finally {
     pavements.clear();
@@ -136,10 +136,10 @@ it("builds a polygon again when paving comes or goes beside it (no kerb on a sha
     pavements.rebuild([a, far], frame);
     // b's piece of 歩道 comes on a's east edge: a loses that kerb, far stays as it was.
     pavements.rebuild([a, far, b], frame);
-    expect(pavements.lastBuild).toEqual({ reused: 1, built: 2 });
+    expect(pavements.lastBuild).toEqual({ reused: 1, built: 2, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh([a, far, b], new KerbCutDowns()));
     pavements.rebuild([a, far], frame);
-    expect(pavements.lastBuild).toEqual({ reused: 1, built: 1 });
+    expect(pavements.lastBuild).toEqual({ reused: 1, built: 1, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh([a, far], new KerbCutDowns()));
   } finally {
     pavements.clear();
@@ -155,7 +155,7 @@ it("builds everything again in a new frame (after a recentre)", () => {
   try {
     pavements.rebuild(polys, frame);
     pavements.rebuild(polys, new LocalFrame(35.681, 139.761, 40));
-    expect(pavements.lastBuild).toEqual({ reused: 0, built: polys.length });
+    expect(pavements.lastBuild).toEqual({ reused: 0, built: polys.length, inWorker: 0 });
   } finally {
     pavements.clear();
     world.free();
@@ -176,7 +176,7 @@ it("keeps no polygon built on ground not loaded yet, nor where the ground may ch
     pavements.rebuild(polys, frame);
     pavements.rebuild(polys, frame);
     // Built again: strip 0 and the island (by the deck), strips 2–4 (reaching past x = 200).
-    expect(pavements.lastBuild).toEqual({ reused: 1, built: 5 });
+    expect(pavements.lastBuild).toEqual({ reused: 1, built: 5, inWorker: 0 });
     expect(laid(scene, world)).toEqual(fresh(polys, new KerbCutDowns(), partly));
   } finally {
     pavements.clear();
@@ -196,7 +196,7 @@ it("keeps the last laid build when a rebuild is dropped", async () => {
     const work = new FrameWork(0, async () => {});
     expect(await pavements.rebuildAsync(other, frame, work, () => true)).toBe(false);
     pavements.rebuild(polys, frame);
-    expect(pavements.lastBuild).toEqual({ reused: polys.length, built: 0 });
+    expect(pavements.lastBuild).toEqual({ reused: polys.length, built: 0, inWorker: 0 });
   } finally {
     pavements.clear();
     world.free();

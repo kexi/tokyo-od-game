@@ -304,6 +304,8 @@ export const LOG_EVENTS = {
   dem_text_failed: failedWith({ key: z.string() }),
   /** The terrain Worker failed or timed out: every chunk from then on is prepared on the page, in 4 ms slices. */
   terrain_worker_failed: failedWith(),
+  /** The paving Worker (pavingCompute.ts) gave up: the page builds the paving's polygons itself from now on. */
+  paving_worker_failed: failedWith(),
   /** A terrain chunk (z15 x/y) could not be built: that chunk stays missing until it is wanted again. */
   terrain_build_failed: failedWith({ key: z.string() }),
   building_worker_failed: failedWith(),
@@ -463,6 +465,8 @@ export const LOG_EVENTS = {
      * the last lay built them (Pavements.reusable) rather than built again.
      */
     reusedPolygons: count.optional(),
+    /** Of those built, how many the paving Worker built (pavingCompute.ts); the rest the page did. */
+    workerPolygons: count.optional(),
     /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
     roadAreas: count,
     roadAreaTriangles: count,

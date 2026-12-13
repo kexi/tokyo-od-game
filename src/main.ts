@@ -132,6 +132,7 @@ import {
   PavementTiles,
   type RoadAreaPolygon,
 } from "./world/pavements";
+import { PavingCompute } from "./world/pavingCompute";
 import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
 import { crosswalkCutDowns, KerbCutDowns } from "./world/kerbCutDowns";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
@@ -882,6 +883,8 @@ async function main(): Promise<void> {
     (x, z) => groundY(x, z),
     (minX, minZ, maxX, maxZ) => !water.hasDeckIn(minX, minZ, maxX, maxZ),
   );
+  // Its polygons built in a Worker while the frames go on (pavingCompute.ts).
+  pavements.compute = new PavingCompute(dem);
   /**
    * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), lower in a
    * 横断歩道's cut-down (kerbCutDowns.ts, down to 2 cm over the drawn asphalt: DRAWN_CUT_DOWN), else 0.
@@ -1246,6 +1249,7 @@ async function main(): Promise<void> {
       wards: paving.wards,
       polygons: paving.polys.length,
       reusedPolygons: pavements.lastBuild.reused,
+      workerPolygons: pavements.lastBuild.inWorker,
       roadAreas: paving.roads.length,
       roadAreaTriangles: roadAreaSurface.triangles,
       order,

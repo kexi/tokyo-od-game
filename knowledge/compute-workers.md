@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: 計算 Worker の共通部分（起動・返信の型・失敗時の切り替え・転送、#190）
-description: 地形（#17）・水域マスク（#8）・建物の外壁属性（#16）・DEM の 4 つの計算 Worker で別々に書いていた、ページ側の起動・id ごとの仕事・30 s の時間切れ・最初の失敗で Worker を手放して残りの仕事を分割の代わりへ回すこと（WorkerJobs、src/workers/workerJobs.ts）と、Worker 側の返信の形（id と結果、転送するバッファ、または error の文字列）（serveJobs、src/workers/serveJobs.ts）を 1 か所にまとめた。各計算の持ち主は、仕事の中身・写すか転送するか・代わりの走らせ方・終わった時のログだけを持つ。動きは変えていない。
+description: 地形（#17）・水域マスク（#8）・建物の外壁属性（#16）・DEM の 4 つの計算 Worker（のちに舗装も）で別々に書いていた、ページ側の起動・id ごとの仕事・30 s の時間切れ・最初の失敗で Worker を手放して残りの仕事を分割の代わりへ回すこと（WorkerJobs、src/workers/workerJobs.ts）と、Worker 側の返信の形（id と結果、転送するバッファ、または error の文字列）（serveJobs、src/workers/serveJobs.ts）を 1 か所にまとめた。各計算の持ち主は、仕事の中身・写すか転送するか・代わりの走らせ方・終わった時のログだけを持つ。動きは変えていない。
 tags: [rendering, testing]
 status: draft
 stale_after: 2027-06-13T00:00:00Z
@@ -38,6 +38,7 @@ sources:
 - 依頼の中身と、写すか転送するか: 地形は DEM のタイルを写して転送、建物は頂点の配列を写して転送（元は描画・物理・代わりの計算が持つ）、水域と DEM は写すだけ（代わりの計算で元が要る）。
 - 代わりの走らせ方: 水域は 1 つの FrameWork を使い回す（タイルごとの予算は小さな返信を 1 つの長いマイクロタスクの鎖にする）、地形は仕事の後に 1 回 yield、DEM は仕事を先に手持ちから外す。
 - 終わった時のログ: 地形 `terrain_chunk_prepared`、水域 `water_masks_prepared`、建物は `onPrepared` で 1 回の読み込みにまとめる、DEM は無し。
+- 舗装（src/world/pavingCompute.ts、`paving.worker.ts`、2026-12）: 1 回の敷き直しで作る歩道（作り置きを使えないもの、床版の無い所）をまとめて 1 つの仕事にし、その下の DEM のタイル（z15、周り 1 枚まで）を写して転送する。Worker は `pavingJob.ts` の `buildPaving` で、ページと同じ `pieceSteps` を `tileDem.ts` の `TileDem`（DemStore と同じ頂点の読み方）の地面で走らせ、結果の配列を転送で返す。代わりの走らせ方は呼び手（pavements.ts）が持つ: 返事が null（Worker が無い・失敗）ならページで分割して作る。ログは `pavements_built` の `workerPolygons`。16 枚未満はページで作る（`WORKER_LEAST`）。
 
 ## 変えたこと（動き）
 
