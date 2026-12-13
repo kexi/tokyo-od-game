@@ -1,6 +1,7 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "../../gpu";
 import type { LocalFrame } from "../../geo/frame";
+import type { CrosswalkMouths } from "../crosswalkMouths";
 import type { DeckOverhead } from "../deckOverhead";
 import { buildingProbe, deckSlabs } from "./probes";
 import {
@@ -113,6 +114,8 @@ export type SignClashOptions = {
   parts: readonly ClashPart[];
   /** The decks over the streets (from the road graph), null without one. */
   decks: DeckOverhead | null;
+  /** The crosswalks' mouths (TrafficControl.crosswalkMouths), null without them: X5 finds nothing. */
+  mouths: CrosswalkMouths | null;
   world: RAPIER.World;
   /** The building tiles' colliders standing now (Buildings.tileColliders). */
   colliders: readonly RAPIER.Collider[];
@@ -125,7 +128,7 @@ export type SignClashOptions = {
 
 export type SignClashReport = {
   rules: Array<{ id: ClashRuleId; title: string; unit: string; limit: number; count: number }>;
-  /** Parts and signs looked at: all of them for X1・X2, those within `radius` for X3・X4. */
+  /** Parts and signs looked at: all of them for X1・X2・X5, those within `radius` for X3・X4. */
   checked: {
     parts: number;
     signs: Record<SignFamily, number>;
@@ -138,12 +141,20 @@ export type SignClashReport = {
 };
 
 const signsOf = (parts: readonly ClashPart[]): Record<SignFamily, number> => {
-  const seen: Record<SignFamily, Set<string>> = { plate: new Set(), guide: new Set(), deck: new Set() };
+  const seen: Record<SignFamily, Set<string>> = {
+    plate: new Set(),
+    guide: new Set(),
+    deck: new Set(),
+    signal: new Set(),
+  };
   for (const p of parts) seen[p.family].add(p.sign);
-  return { plate: seen.plate.size, guide: seen.guide.size, deck: seen.deck.size };
+  return { plate: seen.plate.size, guide: seen.guide.size, deck: seen.deck.size, signal: seen.signal.size };
 };
 
-/** The rules over the signs standing now: the decks everywhere, the buildings near the player. */
+/**
+ * The rules over the signs standing now: the decks and the crosswalks' mouths everywhere, the
+ * buildings near the player.
+ */
 export function signClashReport(o: SignClashOptions): SignClashReport {
   const near = o.parts.filter((p) => Math.hypot(p.centre.x - o.focus.x, p.centre.z - o.focus.z) <= o.radius);
   const onDecks =
@@ -154,7 +165,11 @@ export function signClashReport(o: SignClashOptions): SignClashReport {
     parts: near,
     world: { isInBuilding: buildingProbe(o.world, o.colliders) },
   });
-  const violations = [...onDecks, ...inBuildings];
+  const mouths = o.mouths;
+  const inMouths = mouths
+    ? checkSignClashes({ parts: o.parts, world: { mouthDepth: (x, z) => mouths.into(x, z).depth } })
+    : [];
+  const violations = [...onDecks, ...inBuildings, ...inMouths];
   const counts = countByRule(violations);
   return {
     rules: SIGN_CLASH_RULES.map((r) => ({
