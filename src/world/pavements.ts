@@ -6,6 +6,7 @@ import { reanchorBody } from "../physics/reanchor";
 import { VectorTile } from "@mapbox/vector-tile";
 import Pbf from "pbf";
 import {
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   Float32BufferAttribute,
@@ -24,9 +25,10 @@ import { warn } from "../log";
 import { StreetMaterial } from "./streetLights";
 import { retireObject } from "../render/retire";
 import { pavingOnCreases } from "./meshCreases";
-import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
+import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { CROSSWALK_STEP, KERB } from "./kerb";
 import { cutDownShape, KerbCutDowns } from "./kerbCutDowns";
+import type { PavingCompute } from "./pavingCompute";
 import { ROAD_AREA_RAISE } from "./ribbon";
 import { blockCorners, crossingBlocks, TACTILE_BLOCK, type TactileBlock } from "./tactilePaving";
 
@@ -373,7 +375,12 @@ const KERB_TOP_V = 0.92;
 const MITRE_MOST = 2;
 
 /** A ring's edges: each one's normal into the paving (unit x, z), and whether no paving lies past it. */
-export type RingEdges = { normals: Array<{ x: number; z: number }>; open: boolean[] };
+export type RingEdges = {
+  normals: Array<{ x: number; z: number }>;
+  open: boolean[];
+  /** Where each edge looked for paving past it. */
+  probes: Array<{ x: number; z: number }>;
+};
 
 /** How far past an edge's middle (m) ringEdges looks for paving beyond it. */
 const EDGE_PROBE = 0.05;
@@ -399,15 +406,18 @@ export function ringEdges(
   const side = (area > 0 ? 1 : -1) * (isHole ? -1 : 1);
   const normals: RingEdges["normals"] = [];
   const open: boolean[] = [];
+  const probes: RingEdges["probes"] = [];
   for (let i = 0; i < n; i++) {
     const [a, c] = [flat[offset + i], flat[offset + ((i + 1) % n)]];
     const len = a.distanceTo(c) || 1;
     const nx = (-side * (c.y - a.y)) / len;
     const nz = (side * (c.x - a.x)) / len;
     normals.push({ x: nx, z: nz });
-    open.push(!isPavingAt((a.x + c.x) / 2 - nx * EDGE_PROBE, (a.y + c.y) / 2 - nz * EDGE_PROBE));
+    const probe = { x: (a.x + c.x) / 2 - nx * EDGE_PROBE, z: (a.y + c.y) / 2 - nz * EDGE_PROBE };
+    probes.push(probe);
+    open.push(!isPavingAt(probe.x, probe.z));
   }
-  return { normals, open };
+  return { normals, open, probes };
 }
 
 /**
@@ -521,6 +531,12 @@ const TACTILE_LIFT = 0.006;
  * (`isPaving`, local x, z), each corner at the paving's height there (ground + the cut-down's kerb)
  * plus TACTILE_LIFT. uv: the left half of tactileTexture for 点状, the right for 線状, v into the 歩道.
  */
+/**
+ * The fewest of a crossing end's 誘導用ブロック laid (of 14 点状 + 4 線状): fewer fit on the 歩道 only
+ * at its edge, where 1–4 lay alone (25 tiles: 54 ends).
+ */
+const TACTILE_END_LEAST = 5;
+
 export function tactileQuads(
   cuts: KerbCutDowns,
   isPaving: (x: number, z: number) => boolean,
@@ -538,11 +554,31 @@ export function tactileQuads(
           if (o.crossing !== crossing && Math.hypot(o.b.x - b.x, o.b.z - b.z) < apart) return true;
     return false;
   };
-  for (const [crossing, c] of cuts.cuts.entries())
+  // Each end of a crossing (its blocks share a way) as the blocks wholly on paving there, the
+  // fullest first: where two ends meet at a corner, the fuller is laid whole and the other left
+  // out whole (laid round the first, a few stray blocks were left of it: the Mac's 銀座 corner).
+  type End = { crossing: number; blocks: Array<{ b: TactileBlock; corners: Array<[number, number]> }> };
+  const ends: End[] = [];
+  for (const [crossing, c] of cuts.cuts.entries()) {
+    let end: End = { crossing, blocks: [] };
+    let way = "";
     for (const b of crossingBlocks(c)) {
+      const blockWay = `${b.ax},${b.az}`;
+      if (blockWay !== way) {
+        end = { crossing, blocks: [] };
+        ends.push(end);
+        way = blockWay;
+      }
       const corners = blockCorners(b);
-      if (!corners.every(([x, z]) => isPaving(x, z))) continue;
-      if (isOverLaid(b, crossing)) continue;
+      if (corners.every(([x, z]) => isPaving(x, z))) end.blocks.push({ b, corners });
+    }
+  }
+  const fullestFirst = ends.toSorted((a, b) => b.blocks.length - a.blocks.length);
+  for (const { crossing, blocks } of fullestFirst) {
+    // A few blocks left at the 歩道's edge read as strays, not as a crossing's end (Mac: 54 of 843).
+    if (blocks.length < TACTILE_END_LEAST) continue;
+    if (blocks.some(({ b }) => isOverLaid(b, crossing))) continue;
+    for (const { b, corners } of blocks) {
       const heights = corners.map(([x, z]) => groundAt(x, z));
       if (heights.some((h) => h === null)) continue;
       const base = out.pos.length / 3;
@@ -564,11 +600,12 @@ export function tactileQuads(
       const key = `${Math.floor(b.x)},${Math.floor(b.z)}`;
       laid.set(key, [...(laid.get(key) ?? []), { b, crossing }]);
     }
+  }
   return out;
 }
 
 /** Whether (x, z) lies on one of the outlines (local rings: outer first, then holes). */
-function onOutlines(outlines: readonly Vector2[][][]): (x: number, z: number) => boolean {
+export function onOutlines(outlines: readonly Vector2[][][]): (x: number, z: number) => boolean {
   const grid = new Map<string, number[]>();
   const boxes = outlines.map((rings, id) => {
     let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -686,10 +723,35 @@ export class Pavements {
   /** 視覚障害者誘導用ブロック (tactilePaving.ts): yellow, dots and bars side by side in one texture. */
   private readonly tactileMaterial = new StreetMaterial("paving", { map: tactileTexture(), roughness: 0.7 });
 
+  /**
+   * What each polygon built (pieceSteps), kept for the next rebuild in the same frame: the paving is
+   * laid 2 to 4 times a load (before its streets, with their plan and cut-downs, on decks, after a
+   * cut) and again each 300 m with 2/3 of the same tiles. Only the last committed rebuild's.
+   */
+  private pieces = new Map<PavementPolygon, PolygonPieces>();
+  /**
+   * How many polygons the last rebuild took from `pieces`, how many it built, and how many of those
+   * the paving Worker built.
+   */
+  lastBuild = { reused: 0, built: 0, inWorker: 0 };
+  /** The paving Worker (pavingCompute.ts): absent, every polygon is built on the page. */
+  compute: PavingCompute | null = null;
+
   constructor(
     private readonly scene: Scene,
     private readonly world: RAPIER.World,
     private readonly groundAt: (x: number, z: number) => number | null,
+    /**
+     * Whether the ground in the box (minX, minZ)–(maxX, maxZ) stays as it reads now (main.ts: no
+     * bridge deck there, which comes and goes with the streets). Paving built where it does not is
+     * built again each time. Absent: always.
+     */
+    private readonly isGroundSteady: (
+      minX: number,
+      minZ: number,
+      maxX: number,
+      maxZ: number,
+    ) => boolean = () => true,
   ) {
     // Wet like the road but less: Tokyo's interlocking paving is mostly permeable (透水性舗装).
     this.materials = {
@@ -738,87 +800,71 @@ export class Pavements {
     cuts: KerbCutDowns,
   ): Generator<void | boolean, boolean> {
     const indexedRings: Vector2[][][] = [];
-    const byKind: Record<PavementKind, { pos: number[]; uv: number[]; idx: number[] }> = {
-      sidewalk: { pos: [], uv: [], idx: [] },
-      island: { pos: [], uv: [], idx: [] },
-    };
-    const kerb = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
-    const kerbTop = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
-    const colliderPos: number[] = [];
-    const colliderIdx: number[] = [];
     const gridOf = drawnGridOf(frame);
     // Every polygon's outline first: where two meet edge to edge, neither draws a kerb (ringEdges).
+    // A polygon that may be taken as built last time (reusable) has its outline from then.
     const outlines: Vector2[][][] = [];
+    const earlier: Array<PolygonPieces | null> = [];
     for (const [n, poly] of polys.entries()) {
       if (n % 200 === 0) yield;
-      outlines.push(poly.rings.map((r) => densify(toLocalRing(r, frame), cuts)));
+      const pieces = this.reusable(poly, frame, cuts);
+      earlier.push(pieces);
+      outlines.push(pieces?.outline ?? poly.rings.map((r) => densify(toLocalRing(r, frame), cuts)));
     }
     if (isStale()) return false;
-    const isPavingAt = onOutlines(outlines.filter((o) => o[0].length >= 3));
+    const drawn = outlines.filter((o) => o[0].length >= 3);
+    const isPavingAt = onOutlines(drawn);
+    // Taken only with the same edges shared with the paving beside it (no kerb on those).
+    const isTaken = (pieces: PolygonPieces | null): pieces is PolygonPieces =>
+      pieces !== null &&
+      pieces.open.every((o, i) => !isPavingAt(pieces.probes[2 * i], pieces.probes[2 * i + 1]) === (o === 1));
+    const due = [...polys.keys()].filter((n) => outlines[n][0].length >= 3 && !isTaken(earlier[n]));
+    // Those on ground that stays (no deck) built in the paving Worker meanwhile, when there is one.
+    const built = new Map<number, PieceData>();
+    const compute = this.compute;
+    const offPage = due.filter((n) => this.isSteadyOutline(outlines[n]));
+    if (compute && offPage.length >= WORKER_LEAST) {
+      // Filled when the Worker answers (null: build them here); the frames go on meanwhile.
+      const reply: { pieces?: PieceData[] | null } = {};
+      const outlinesOff = offPage.map((n) => outlines[n]);
+      void compute.build(frame, outlinesOff, drawn, cuts).then(
+        (pieces) => (reply.pieces = pieces),
+        () => (reply.pieces = null),
+      );
+      while (reply.pieces === undefined) {
+        yield;
+        if (isStale()) return false;
+      }
+      const pieces = reply.pieces;
+      if (pieces) for (const [k, n] of offPage.entries()) built.set(n, pieces[k]);
+    }
+    const kept = new Map<PavementPolygon, PolygonPieces>();
+    const laid: PolygonPieces[] = [];
+    const counts = { reused: 0, built: 0, inWorker: built.size };
     for (const [n, poly] of polys.entries()) {
       yield;
       if (isStale()) return false;
       const outline = outlines[n];
       if (outline[0].length < 3) continue;
-      // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
-      const { rings, pts: flat, tris: onCreases } = pavingOnCreases(outline, gridOf);
-      // Finer where a 横断歩道's cut-down bends the paving (its flat meets its ramps).
-      const tris = cuts.refine(flat, onCreases);
-      // A wide polygon cut to the mesh is thousands of triangles: let the frame end between the two.
-      yield;
-      const kerbs = flat.map((p) => cuts.kerbAt(p.x, p.y));
-      const paved = (x: number, z: number) => (this.groundAt(x, z) ?? 0) + cuts.kerbAt(x, z);
-      const heights = liftedHeights(flat, tris, paved);
-      // Top surface.
-      const b = byKind[poly.kind];
-      const base = b.pos.length / 3;
-      const cBase = colliderPos.length / 3;
-      flat.forEach((p, i) => {
-        b.pos.push(p.x, heights[i], p.y);
-        b.uv.push(p.x, p.y);
-        colliderPos.push(p.x, heights[i], p.y);
-      });
-      for (const [i, j, k] of tris) {
-        // Wind each triangle to face up (+Y) whatever order the triangulator returned.
-        const [pa, pb, pc] = [flat[i], flat[j], flat[k]];
-        const isUp = (pb.y - pa.y) * (pc.x - pa.x) - (pb.x - pa.x) * (pc.y - pa.y) > 0;
-        const [u, v] = isUp ? [j, k] : [k, j];
-        b.idx.push(base + i, base + u, base + v);
-        colliderIdx.push(cBase + i, cBase + u, cBase + v);
+      let pieces = earlier[n];
+      if (isTaken(pieces)) counts.reused++;
+      else {
+        const data =
+          built.get(n) ??
+          (yield* pieceSteps(outline, gridOf, cuts, isPavingAt, (x, z) => this.groundAt(x, z)));
+        pieces = this.piecesOf(poly, outline, frame, cuts, data);
+        counts.built++;
       }
-      // Kerb faces round every ring, from below the road surface up to the paving, in 600 mm blocks
-      // (kerbTexture), and the blocks' tops a strip on the paving's edge (kerbTops).
-      let offset = 0;
-      for (const [r, ring] of rings.entries()) {
-        const edges = ringEdges(flat, offset, ring.length, r > 0, isPavingAt);
-        kerbTops(ring, offset, flat, heights, edges, kerbTop, (x, z) => paved(x, z));
-        let along = 0;
-        for (let i = 0; i < ring.length; i++) {
-          const ia = offset + i;
-          const ic = offset + ((i + 1) % ring.length);
-          const a = flat[ia];
-          const c = flat[ic];
-          const ya = heights[ia];
-          const yc = heights[ic];
-          const len = a.distanceTo(c);
-          const [u0, u1] = [along / KERB_BLOCK.length, (along + len) / KERB_BLOCK.length];
-          along += len;
-          // No kerb where the next piece of 歩道 goes on beyond the edge.
-          if (!edges.open[i]) continue;
-          // Down to the street's surface under it (a cut-down's kerb is 2 cm), and 5 cm into it.
-          const [ka, kc] = [kerbs[ia], kerbs[ic]];
-          const k0 = kerb.pos.length / 3;
-          kerb.pos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc - 0.05, c.y, a.x, ya - ka - 0.05, a.y);
-          kerb.uv.push(u0, KERB_TOP_V, u1, KERB_TOP_V, u1, KERB_FACE_V, u0, KERB_FACE_V);
-          kerb.idx.push(k0, k0 + 1, k0 + 2, k0, k0 + 2, k0 + 3, k0, k0 + 2, k0 + 1, k0, k0 + 3, k0 + 2);
-          const q = colliderPos.length / 3;
-          colliderPos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc, c.y, a.x, ya - ka, a.y);
-          colliderIdx.push(q, q + 1, q + 2, q, q + 2, q + 3, q, q + 2, q + 1, q, q + 3, q + 2);
-        }
-        offset += ring.length;
-      }
+      if (pieces.isKept) kept.set(poly, pieces);
+      laid.push(pieces);
       indexedRings.push(outline);
     }
+    yield;
+    const ofKind = (kind: PavementKind) => laid.filter((p) => p.kind === kind).map((p) => p.top);
+    const byKind = { sidewalk: joined(ofKind("sidewalk")), island: joined(ofKind("island")) };
+    const kerb = joined(laid.map((p) => p.kerb));
+    const kerbTop = joined(laid.map((p) => p.kerbTop));
+    const collider = joined(laid.map((p) => ({ ...p.collider, uv: NO_UV })));
     // The 横断歩道's 誘導用ブロック, those wholly on the paving, on its top.
     yield;
     const tactile = tactileQuads(cuts, isPavingAt, (x, z) => this.groundAt(x, z));
@@ -836,9 +882,9 @@ export class Pavements {
     let nextBody: RAPIER.RigidBody | null = null;
     let committed = false;
     try {
-      if (colliderIdx.length) {
+      if (collider.idx.length) {
         nextBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setEnabled(false));
-        yield* this.colliderSteps(colliderPos, colliderIdx, nextBody);
+        yield* this.colliderSteps(collider.pos, collider.idx, nextBody);
       }
       // Dropped before the swap: the finally removes the new body, the old paving stays whole.
       if (isStale()) return false;
@@ -852,6 +898,8 @@ export class Pavements {
       this.polygons = [];
       this.grid.clear();
       this.cuts = cuts;
+      this.pieces = kept;
+      this.lastBuild = counts;
       for (const rings of indexedRings) this.index(rings);
       const oldMeshes = this.meshes;
       this.meshes = [];
@@ -881,7 +929,11 @@ export class Pavements {
     return true;
   }
 
-  private *colliderSteps(pos: number[], index: number[], body: RAPIER.RigidBody): Generator<void> {
+  private *colliderSteps(
+    pos: ArrayLike<number>,
+    index: ArrayLike<number>,
+    body: RAPIER.RigidBody,
+  ): Generator<void> {
     let vertices: number[] = [];
     let indices: number[] = [];
     const ids = new Map<number, number>();
@@ -895,7 +947,8 @@ export class Pavements {
       ids.clear();
     };
     for (let i = 0; i < index.length; i += 3) {
-      for (const original of index.slice(i, i + 3)) {
+      for (let k = i; k < i + 3; k++) {
+        const original = index[k];
         let local = ids.get(original);
         if (local === undefined) {
           local = vertices.length / 3;
@@ -951,6 +1004,61 @@ export class Pavements {
     this.polygons = [];
     this.grid.clear();
     this.cuts = new KerbCutDowns();
+    this.pieces.clear();
+  }
+
+  /**
+   * What `poly` built last time, if it would build the same now: in this frame, with the same
+   * cut-downs reaching it, on ground that read whole then and stays (isGroundSteady).
+   */
+  private reusable(poly: PavementPolygon, frame: LocalFrame, cuts: KerbCutDowns): PolygonPieces | null {
+    const p = this.pieces.get(poly);
+    if (!p || p.frame !== frame) return null;
+    const [minX, minZ, maxX, maxZ] = p.box;
+    if (cuts.keyIn(minX - BOX_MARGIN, minZ - BOX_MARGIN, maxX + BOX_MARGIN, maxZ + BOX_MARGIN) !== p.cutKey)
+      return null;
+    if (!this.isGroundSteady(minX - BOX_MARGIN, minZ - BOX_MARGIN, maxX + BOX_MARGIN, maxZ + BOX_MARGIN))
+      return null;
+    return p;
+  }
+
+  /** Whether the ground round an outline stays (isGroundSteady): no deck there, so the Worker may build it. */
+  private isSteadyOutline(outline: Vector2[][]): boolean {
+    let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of outline[0]) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
+    }
+    return this.isGroundSteady(minX - BOX_MARGIN, minZ - BOX_MARGIN, maxX + BOX_MARGIN, maxZ + BOX_MARGIN);
+  }
+
+  /** `poly`'s pieces (pieceSteps), with what tells whether they may be taken next time (reusable). */
+  private piecesOf(
+    poly: PavementPolygon,
+    outline: Vector2[][],
+    frame: LocalFrame,
+    cuts: KerbCutDowns,
+    data: PieceData,
+  ): PolygonPieces {
+    let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of outline[0]) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
+    }
+    const [x0, z0, x1, z1] = [minX - BOX_MARGIN, minZ - BOX_MARGIN, maxX + BOX_MARGIN, maxZ + BOX_MARGIN];
+    return {
+      ...data,
+      frame,
+      box: [minX, minZ, maxX, maxZ],
+      cutKey: cuts.keyIn(x0, z0, x1, z1),
+      isKept: data.isGroundWhole && this.isGroundSteady(x0, z0, x1, z1),
+      kind: poly.kind,
+      outline,
+    };
   }
 
   private index(rings: Vector2[][]): void {
@@ -976,19 +1084,169 @@ export class Pavements {
     }
   }
 
-  private *prepareGeometry(b: {
-    pos: number[];
-    uv: number[];
-    idx: number[];
-  }): Generator<void, BufferGeometry | null> {
+  private *prepareGeometry(b: Builder | Packed): Generator<void, BufferGeometry | null> {
     if (b.idx.length === 0) return null;
     const g = new BufferGeometry();
     g.setAttribute("position", new Float32BufferAttribute(b.pos, 3));
     g.setAttribute("uv", new Float32BufferAttribute(b.uv, 2));
-    g.setIndex(b.idx);
+    g.setIndex(Array.isArray(b.idx) ? b.idx : new BufferAttribute(b.idx, 1));
     yield* roadGeometrySteps(g);
     return g;
   }
+}
+
+/**
+ * One polygon's paving top, kerb faces, kerb tops and collider (indices from 0), in the frame of its
+ * `outline` (its rings densified with `cuts`), on `groundAt` (a kerb over it). The same on the page and
+ * in the paving Worker (pavingCompute.ts).
+ */
+export function* pieceSteps(
+  outline: Vector2[][],
+  gridOf: GridOf,
+  cuts: KerbCutDowns,
+  /** Whether paving lies at (x, z): past an edge, that edge has no kerb (ringEdges). */
+  isPavingAt: (x: number, z: number) => boolean,
+  groundAt: (x: number, z: number) => number | null,
+): Generator<void, PieceData> {
+  let isGroundWhole = true;
+  const ground = (x: number, z: number) => {
+    const g = groundAt(x, z);
+    if (g === null) isGroundWhole = false;
+    return g ?? 0;
+  };
+  // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
+  const { rings, pts: flat, tris: onCreases } = pavingOnCreases(outline, gridOf);
+  // Finer where a 横断歩道's cut-down bends the paving (its flat meets its ramps).
+  const tris = cuts.refine(flat, onCreases);
+  // A wide polygon cut to the mesh is thousands of triangles: let the frame end between the two.
+  yield;
+  const kerbs = flat.map((p) => cuts.kerbAt(p.x, p.y));
+  const paved = (x: number, z: number) => ground(x, z) + cuts.kerbAt(x, z);
+  const heights = liftedHeights(flat, tris, paved);
+  // Top surface.
+  const top: Builder = { pos: [], uv: [], idx: [] };
+  const kerb: Builder = { pos: [], uv: [], idx: [] };
+  const kerbTop: Builder = { pos: [], uv: [], idx: [] };
+  const colliderPos: number[] = [];
+  const colliderIdx: number[] = [];
+  flat.forEach((p, i) => {
+    top.pos.push(p.x, heights[i], p.y);
+    top.uv.push(p.x, p.y);
+    colliderPos.push(p.x, heights[i], p.y);
+  });
+  for (const [i, j, k] of tris) {
+    // Wind each triangle to face up (+Y) whatever order the triangulator returned.
+    const [pa, pb, pc] = [flat[i], flat[j], flat[k]];
+    const isUp = (pb.y - pa.y) * (pc.x - pa.x) - (pb.x - pa.x) * (pc.y - pa.y) > 0;
+    const [u, v] = isUp ? [j, k] : [k, j];
+    top.idx.push(i, u, v);
+    colliderIdx.push(i, u, v);
+  }
+  // Kerb faces round every ring, from below the road surface up to the paving, in 600 mm blocks
+  // (kerbTexture), and the blocks' tops a strip on the paving's edge (kerbTops).
+  const probes: number[] = [];
+  const open: boolean[] = [];
+  let offset = 0;
+  for (const [r, ring] of rings.entries()) {
+    const edges = ringEdges(flat, offset, ring.length, r > 0, isPavingAt);
+    for (const p of edges.probes) probes.push(p.x, p.z);
+    open.push(...edges.open);
+    kerbTops(ring, offset, flat, heights, edges, kerbTop, (x, z) => paved(x, z));
+    let along = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const ia = offset + i;
+      const ic = offset + ((i + 1) % ring.length);
+      const a = flat[ia];
+      const c = flat[ic];
+      const ya = heights[ia];
+      const yc = heights[ic];
+      const len = a.distanceTo(c);
+      const [u0, u1] = [along / KERB_BLOCK.length, (along + len) / KERB_BLOCK.length];
+      along += len;
+      // No kerb where the next piece of 歩道 goes on beyond the edge.
+      if (!edges.open[i]) continue;
+      // Down to the street's surface under it (a cut-down's kerb is 2 cm), and 5 cm into it.
+      const [ka, kc] = [kerbs[ia], kerbs[ic]];
+      const k0 = kerb.pos.length / 3;
+      kerb.pos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc - 0.05, c.y, a.x, ya - ka - 0.05, a.y);
+      kerb.uv.push(u0, KERB_TOP_V, u1, KERB_TOP_V, u1, KERB_FACE_V, u0, KERB_FACE_V);
+      kerb.idx.push(k0, k0 + 1, k0 + 2, k0, k0 + 2, k0 + 3, k0, k0 + 2, k0 + 1, k0, k0 + 3, k0 + 2);
+      const q = colliderPos.length / 3;
+      colliderPos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc, c.y, a.x, ya - ka, a.y);
+      colliderIdx.push(q, q + 1, q + 2, q, q + 2, q + 3, q, q + 2, q + 1, q, q + 3, q + 2);
+    }
+    offset += ring.length;
+  }
+  return {
+    top: packed(top),
+    kerb: packed(kerb),
+    kerbTop: packed(kerbTop),
+    collider: { pos: new Float32Array(colliderPos), idx: new Uint32Array(colliderIdx) },
+    probes: new Float64Array(probes),
+    open: Uint8Array.from(open, (o) => (o ? 1 : 0)),
+    isGroundWhole,
+  };
+}
+
+type Builder = { pos: number[]; uv: number[]; idx: number[] };
+export type Packed = { pos: Float32Array; uv: Float32Array; idx: Uint32Array };
+/** What one polygon builds (pieceSteps), float32 as the GPU and Rapier take it anyway. */
+export type PieceData = {
+  top: Packed;
+  kerb: Packed;
+  kerbTop: Packed;
+  collider: { pos: Float32Array; idx: Uint32Array };
+  /** Where it looked past each edge for paving beside it (ringEdges: x, z pairs), and 1 if none was there. */
+  probes: Float64Array;
+  open: Uint8Array;
+  /** Every ground height it read was there (none null). */
+  isGroundWhole: boolean;
+};
+/** A polygon's build, kept for the next lay (Pavements.reusable). */
+type PolygonPieces = PieceData & {
+  frame: LocalFrame;
+  /** Its outer ring's box (local x, z). */
+  box: [number, number, number, number];
+  /** The cut-downs reaching it (KerbCutDowns.keyIn). */
+  cutKey: string;
+  isKept: boolean;
+  kind: PavementKind;
+  /** Its rings in the frame, densified. */
+  outline: Vector2[][];
+};
+/**
+ * How far round a polygon's box its cut-downs and decks are looked for (m): the kerb tops' inner
+ * corners lie inside it, a cut-down's bend on its edge.
+ */
+const BOX_MARGIN = 1;
+/**
+ * The fewest polygons to build that go to the paving Worker: a few are built on the page faster than
+ * their outlines and ground tiles are copied over.
+ */
+const WORKER_LEAST = 16;
+
+const packed = (b: Builder): Packed => ({
+  pos: new Float32Array(b.pos),
+  uv: new Float32Array(b.uv),
+  idx: new Uint32Array(b.idx),
+});
+
+const NO_UV = new Float32Array(0);
+
+/** The polygons' pieces end to end in one, each one's indices moved past those before it. */
+function joined(pieces: readonly Packed[]): Packed {
+  let [nPos, nUv, nIdx] = [0, 0, 0];
+  for (const p of pieces) [nPos, nUv, nIdx] = [nPos + p.pos.length, nUv + p.uv.length, nIdx + p.idx.length];
+  const out: Packed = { pos: new Float32Array(nPos), uv: new Float32Array(nUv), idx: new Uint32Array(nIdx) };
+  [nPos, nUv, nIdx] = [0, 0, 0];
+  for (const p of pieces) {
+    out.pos.set(p.pos, nPos);
+    out.uv.set(p.uv, nUv);
+    const base = nPos / 3;
+    for (let i = 0; i < p.idx.length; i++) out.idx[nIdx + i] = base + p.idx[i];
+    [nPos, nUv, nIdx] = [nPos + p.pos.length, nUv + p.uv.length, nIdx + p.idx.length];
+  }
+  return out;
 }
 
 const CELL = 32;

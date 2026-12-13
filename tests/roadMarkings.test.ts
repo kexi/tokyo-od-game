@@ -106,6 +106,37 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     expect(edges(east).find((l) => l.offset > 0)!.from).toBeCloseTo(0, 6);
   });
 
+  it("leaves the lines whole where the road splits in two from a point (under 60°), not a corner", () => {
+    // North 100 m, then back south-east at 20° to it: two carriageways meeting, nearly parallel.
+    const a = (20 * Math.PI) / 180;
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, 0],
+            [0, 100],
+          ],
+          4.3,
+          1,
+        ),
+        line(
+          [
+            [0, 100],
+            [100 * Math.sin(a), 100 - 100 * Math.cos(a)],
+          ],
+          4.3,
+          1,
+        ),
+      ],
+      frame,
+    );
+    for (const seg of graph.segments) seg.plateau = { width: 7, median: 0, shift: 0 };
+    const [north] = graph.segments;
+    const edges = planMarkings(graph, north, null).lines.filter((l) => l.kind === "edge");
+    expect(edges).toHaveLength(2);
+    for (const l of edges) expect(l.to).toBeCloseTo(north.length, 6);
+  });
+
   it("keeps the 車道外側線 off LOD1-only streets under 3 m of carriageway", () => {
     for (const [width, lines] of [
       [2.5, 0],

@@ -100,6 +100,18 @@ describe("the 誘導用ブロック laid on the paving", () => {
         if (isOther)
           expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(TACTILE_BLOCK * Math.SQRT2 - 1e-9);
       }
+    // Each end laid whole or not at all: no stray blocks of the end that gave way.
+    const perEnd = rows * 7 + guide;
+    const byWay = new Map<string, number>();
+    for (const b of quads.blocks) byWay.set(`${b.ax},${b.az}`, (byWay.get(`${b.ax},${b.az}`) ?? 0) + 1);
+    for (const count of byWay.values()) expect(count).toBe(perEnd);
+    expect(byWay.size).toBe(3);
+  });
+
+  it("leave out an end of which only a few would fit on the 歩道", () => {
+    // Paving only round the middle of the −z side's first row: 3 点状 fit, no more.
+    const few = (x: number, z: number) => z < -4.9 && z > -5.65 && Math.abs(x) < 0.46;
+    expect(tactileQuads(cuts, few, ground).blocks).toHaveLength(0);
   });
 
   it("are none away from a cut-down or off the ground", () => {

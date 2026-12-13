@@ -23,6 +23,8 @@ import {
   type NodeBuilder,
 } from "../gpu";
 import { mergeGeometries } from "../gpu/geometry";
+import { CrosswalkMouths } from "./crosswalkMouths";
+import { KerbLine } from "./kerbLine";
 import {
   abs,
   attribute,
@@ -79,7 +81,6 @@ import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from 
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
-import { CrosswalkMouths } from "./crosswalkMouths";
 import type { ClashPart } from "./signClash/rules";
 import { GIRDER_DEPTH, PARAPET_WIDTH } from "../expressway/assumptions";
 
@@ -206,11 +207,16 @@ export function isUnderDeck(overhead: Overhead, ground: number, height: number):
   return overhead.head.some((y) => y > ground - 0.5 && y < top);
 }
 
-/** A lamp pole's radius (its collider and the pole drawn): kept out of the crosswalks' mouths, m. */
+/** A lamp pole's radius (its collider and the pole drawn): its box for the sign clash rules, m. */
 const LAMP_FOOT_M = 0.11;
 
 /** Pole foot behind the carriageway edge (on the pavement, clear of the kerb). */
 const SETBACK = 0.6;
+/**
+ * …and on a 歩道 too narrow to leave 1.5 m behind it (kerbLine.ts WALK_CLEAR): just behind the
+ * 150 mm kerb block, in the 0.5 m 路上施設帯 (構造令 第11条第3項).
+ */
+const SETBACK_LEAST = 0.25;
 // A fixed bearing (not along the usual N–S / E–W grid) that picks the lit side of one-sided
 // streets: the same physical side whichever way a segment's points run.
 const SIDE_PICK = new Vector3(0.6, 0, -0.8);
@@ -271,17 +277,25 @@ type PlaceGraph = Pick<RoadGraph, "segments" | "sample" | "carriagewaysAt" | "ne
  * the kerb, skipped where it would stand in another carriageway (junction boxes, narrow crossings)
  * or within 0.4 S of a lamp already placed (segment joins, the corner of a crossing street).
  */
-export function placeLamps(graph: PlaceGraph, mouths: CrosswalkMouths = CrosswalkMouths.none): LampSite[] {
-  const steps = placeLampSteps(graph, mouths);
+export function placeLamps(graph: PlaceGraph, at: LampKerb = {}): LampSite[] {
+  const steps = placeLampSteps(graph, at);
   let result = steps.next();
   while (!result.done) result = steps.next();
   return result.value;
 }
 
-export function* placeLampSteps(
-  graph: PlaceGraph,
-  mouths: CrosswalkMouths = CrosswalkMouths.none,
-): Generator<void, LampSite[]> {
+/**
+ * What the street lamps stand against: the kerb drawn (KerbLine: the pole SETBACK behind it, not
+ * behind the 幅員's edge) and the 横断歩道's mouths, where walkers step off (no pole there).
+ */
+export type LampKerb = { kerb?: KerbLine; mouths?: CrosswalkMouths };
+
+/** Half the pole's foot (m): the 横断歩道's mouth is kept clear of it. */
+const POLE_FOOT = 0.15;
+
+export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator<void, LampSite[]> {
+  const kerb = at.kerb ?? KerbLine.none;
+  const mouths = at.mouths ?? CrosswalkMouths.none;
   const sites: LampSite[] = [];
   const grid = new Map<string, number[]>();
   const CELL = 16;
@@ -312,17 +326,34 @@ export function* placeLampSteps(
       for (const s of stations(seg.length, spec.spacing, offset)) {
         const { pos, dir } = graph.sample(seg, s);
         leftOf(dir, side * (half + SETBACK), out);
-        // Not at a crosswalk's end (横断歩道の渡り口, crosswalkMouths.ts): along the street to just
-        // past it. The sign clash rule X5 counts lamps that still stand there.
-        const spot = mouths.stepOut(pos.x + out.x, pos.z + out.z, LAMP_FOOT_M, dir);
-        if (!spot) continue;
-        const { x, z } = spot;
-        probe.set(x, 0, z);
+        probe.set(pos.x + out.x, 0, pos.z + out.z);
         if (graph.carriagewaysAt(probe, 0.3).length > 0) continue;
+        // SETBACK behind the kerb drawn: inside the 幅員's edge where it takes the 歩道 in, there
+        // only when clear of every street's lanes (else at the 幅員's edge, as before).
+        const across = kerb.across(seg, pos, dir, side, half + SETBACK, SETBACK, SETBACK_LEAST);
+        if (across !== half + SETBACK) {
+          leftOf(dir, side * across, out);
+          probe.set(pos.x + out.x, 0, pos.z + out.z);
+          if (kerb.inRoad(graph, probe, 0.3)) {
+            leftOf(dir, side * (half + SETBACK), out);
+            probe.set(pos.x + out.x, 0, pos.z + out.z);
+          }
+        }
+        // Not at a crosswalk's end (横断歩道の渡り口, crosswalkMouths.ts): along the street to just
+        // past it, and still off every street's lanes there. The sign clash rule X5 counts lamps
+        // that still stand in one.
+        const spot = mouths.stepOut(probe.x, probe.z, POLE_FOOT, dir);
+        if (!spot) continue;
+        const isMoved = spot.x !== probe.x || spot.z !== probe.z;
+        probe.set(spot.x, 0, spot.z);
+        if (isMoved && kerb.inRoad(graph, probe, 0.3)) continue;
+        const x = probe.x;
+        const z = probe.z;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
         const id = sites.length;
-        const ax = -out.x / (half + SETBACK);
-        const az = -out.z / (half + SETBACK);
+        const outLen = Math.hypot(out.x, out.z) || 1;
+        const ax = -out.x / outLen;
+        const az = -out.z / outLen;
         // The pole and the luminaire at the end of its arm (over the street under the deck).
         const overhead = decks.isEmpty
           ? NO_DECK
@@ -1244,7 +1275,7 @@ export type StreetLightDeps = {
    * tunnel (P2.7-5: one stood in 麻布台's box at night). Absent: none.
    */
   isCut?: (x: number, z: number) => boolean;
-  control: { approaches: Approach[]; state(ap: Approach): LightState; crosswalkMouths?: CrosswalkMouths };
+  control: { approaches: Approach[]; state(ap: Approach): LightState };
   traffic: { forEachCar(visit: (object: Object3D, speed: number, kind: string | null) => void): void };
   /** The player's car: its tail lamps glint behind it while its lights are on. */
   player: { object: Object3D; headlights: Array<{ intensity: number }> };
@@ -1473,14 +1504,15 @@ export class StreetLights {
     this.lastSettle = performance.now();
   }
 
-  rebuild(graph: RoadGraph | null): void {
-    for (const _ of this.rebuildSteps(graph)) {
+  rebuild(graph: RoadGraph | null, at: LampKerb = {}): void {
+    for (const _ of this.rebuildSteps(graph, at)) {
       /* synchronous compatibility path */
     }
   }
 
-  rebuildAsync(graph: RoadGraph, work: FrameWork): Promise<void> {
-    return work.run(this.rebuildSteps(graph));
+  /** `at`: the kerb drawn and the 横断歩道's mouths the street lamps stand against (LampKerb). */
+  rebuildAsync(graph: RoadGraph, work: FrameWork, at: LampKerb = {}): Promise<void> {
+    return work.run(this.rebuildSteps(graph, at));
   }
 
   /**
@@ -1490,7 +1522,7 @@ export class StreetLights {
    * shone, stood or glinted: at night the whole street went black for 2–4 frames each time
    * (knowledge/street-lighting-and-wet-roads.md).
    */
-  private *rebuildSteps(graph: RoadGraph | null): Generator<void | boolean> {
+  private *rebuildSteps(graph: RoadGraph | null, at: LampKerb = {}): Generator<void | boolean> {
     // Left by a rebuild that threw before its lamps were in.
     if (this.stagedBody) this.world.removeRigidBody(this.stagedBody);
     this.stagedBody = null;
@@ -1500,7 +1532,7 @@ export class StreetLights {
       return;
     }
     const t0 = performance.now();
-    const streetSites = yield* placeLampSteps(graph, this.deps.control.crosswalkMouths);
+    const streetSites = yield* placeLampSteps(graph, at);
     const sites = [...streetSites, ...(yield* placeDeckLampSteps(graph))];
     // A lamp in a cut's hole is hidden from the start, wherever the camera is (settle only looks
     // within 220 m every 2 s: a view shot far off showed one standing in 麻布台's box, P2.7-5).

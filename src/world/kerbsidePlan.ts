@@ -5,11 +5,14 @@ import {
   NO_STOPPING_NEAR,
   ROOM_ON_THE_RIGHT,
 } from "../law/parkingStandards";
-import { AWNING_OVER_ROAD } from "../law/roadOccupancyStandards";
+import { PAVEMENT_LEFT } from "../law/bicycleParkingStandards";
+import { AWNING_OVER_ROAD, OCCUPANCY_APART } from "../law/roadOccupancyStandards";
 import { isAllDay } from "../time/ruleTime";
 import {
+  BIKE_RACK,
   BIKE_ROW,
   CORNER_VENDING,
+  FENCE,
   FRONTAGE_GAP,
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
@@ -20,6 +23,7 @@ import {
   KERB_CAR_CORNER,
   KERB_STRAIGHT,
   LANE_CLEAR,
+  MAP_BOARDS,
   MIRROR_AIM,
   MIRROR_FACES,
   MIRROR_RULE,
@@ -28,14 +32,20 @@ import {
   PARKING_ALLOWED_CODES,
   PAVEMENT_CLEAR,
   PLANT_ROW,
+  ROADWORKS_CORNER,
+  ROADWORKS_EVERY,
   SMALL_CORNER,
   SMALL_SHARE,
+  STATION_NEAR,
+  STATION_TRIES,
   STORE_WALL,
   STORE_WIDTH,
   STOREFRONT_SHARE,
+  TAXI_STAND,
   TIDY_DISTRICT_FACTOR,
   VENDING_ROW,
   WALKING_BAND,
+  WIDE_ROAD,
   type Frontage,
   type FrontageKind,
   type SmallKind,
@@ -44,17 +54,20 @@ import { KERBSIDE_SPEC } from "./kerbsideSpec";
 import { carriagewayWidth, laneCentreOffset, streetRoom } from "./laneChange";
 import { hasRoadside } from "./roadClass";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { isMainRoad } from "./sidewalkPlan";
 import { PointGrid, inPoleFreeDistrict, isArterial, lineMiddle, type Obstacle } from "./utilityPoles";
 
 /**
  * Where the vending machines, the rows of parked bicycles and the parked cars of the kerbside stand; the
  * small things before the buildings (pots, 室外機, ゴミ集積所, のぼり, 立て看板, postboxes); the 日よけ, the
- * shutters and the goods of shops; and the カーブミラー of narrow junctions. Pure (tests/kerbside.test.ts); kerbside.ts draws them. Two steps:
+ * shutters and the goods of shops; the fences and the roadworks of wide roads; the bicycle racks, the タクシーのりば
+ * and the 周辺案内図 round the stations; and the カーブミラー of narrow junctions. Pure (tests/kerbside.test.ts); kerbside.ts draws them. Two steps:
  *
  * 1. planKerbsideSteps, once a road network: the places along the streets (`FrontageSlot`s beside the
  *    road, main and `minor` between them, `StoreSlot`s on the walls of the main ones, `KerbSlot`s on the
- *    carriageway, `MirrorSlot`s across a narrow street's mouth), from the graph, the regulations, the junctions' control and the street furniture.
- * 2. fitFrontage / fitStore / fitKerb / fitMirror, once a place is near the camera: what stands there, from the wall behind
+ *    carriageway, `FenceSlot`s along a wide road's kerb, `RackSlot`s and `StationSlot`s on the pavements round a
+ *    station, `MirrorSlot`s across a narrow street's mouth), from the graph, the regulations, the junctions' control and the street furniture.
+ * 2. fitFrontage / fitStore / fitKerb / fitFence / fitRack / fitStation / fitMirror, once a place is near the camera: what stands there, from the wall behind
  *    it and the pavement, which stream in after the graph. Pure in what it asks of `KerbWorld`, so
  *    fitting a place again gives the same things.
  *
@@ -84,6 +97,11 @@ export type KerbKind =
   | "shutter"
   | "goodsFruit"
   | "goodsWagon"
+  | "fence"
+  | "roadworks"
+  | "bikeRack"
+  | "taxiSign"
+  | "mapBoard"
   | "mirrorPole"
   | "mirrorFace";
 export type KerbItem = {
@@ -122,6 +140,8 @@ export type FrontageSlot = {
   minor: boolean;
   /** A minor one's: the main place before it draws a closed shutter, and the two are one shop: no のぼり, no 立て看板. */
   shut?: boolean;
+  /** Within STATION_NEAR of a station. */
+  isByStation?: boolean;
 };
 
 /**
@@ -158,7 +178,36 @@ export type MirrorSlot = {
   why: "stop" | "tee" | "other";
 };
 
-/** A place for a car on the carriageway at its left edge, facing (hx, hz) with the traffic. */
+/** Some panels in a row of a 歩行者用の柵 (FENCE) along one side of a wide road: each stands or not on its own. */
+export type FenceSlot = {
+  key: string;
+  seed: number;
+  seg: Segment;
+  side: 1 | -1;
+  /** Where along the street each panel's middle is (m). */
+  panels: number[];
+};
+
+/** A place on the pavement beside a street, (seg, s) across from it. */
+export type PavementSpot = { seg: Segment; s: number; side: 1 | -1 };
+
+/** A rack of bicycles on a pavement near a station (BIKE_RACK). */
+export type RackSlot = PavementSpot & { key: string; seed: number };
+
+/**
+ * A station's タクシーのりば or one of its 周辺案内図: `spots` are the pavements it may stand on, the nearest to the
+ * station's point first (STATION_TRIES). It stands at the first that has the room.
+ */
+export type StationSlot = {
+  key: string;
+  seed: number;
+  kind: "taxiSign" | "mapBoard";
+  x: number;
+  z: number;
+  spots: PavementSpot[];
+};
+
+/** A place on the carriageway at its left edge, for a car or a roadworks, facing (hx, hz) with the traffic. */
 export type KerbSlot = {
   key: string;
   seed: number;
@@ -167,7 +216,7 @@ export type KerbSlot = {
   side: 1 | -1;
   hx: number;
   hz: number;
-  kind: "kei" | "sedan";
+  kind: "kei" | "sedan" | "roadworks";
   /** How near the centreline the car's right side may come (m): the driving lane lies inside it. */
   inner: number;
 };
@@ -187,10 +236,16 @@ export type KerbsidePlan = {
   frontage: FrontageSlot[];
   stores: StoreSlot[];
   kerb: KerbSlot[];
+  /** Roadworks (ROADWORKS_EVERY), where a car could stand but for the signs' bans. */
+  works: KerbSlot[];
+  fences: FenceSlot[];
+  racks: RackSlot[];
+  stations: StationSlot[];
   mirrors: MirrorSlot[];
   /** Places along the carriageway no car may take, by the first reason. */
   skipped: Record<KerbSkip, number>;
   furniture: PointGrid;
+  hydrants: PointGrid;
 };
 
 export type KerbsideInput = {
@@ -200,7 +255,12 @@ export type KerbsideInput = {
   crosswalks?: ReadonlyArray<{ seg: Segment; s: number }>;
   /** The junctions' approaches (TrafficControl): a signal's junction has no mirror; a 一時停止 makes one likelier. */
   junctions?: ReadonlyArray<{ seg: Segment; dir: 1 | -1; kind: "signal" | "stop" }>;
+  /** The railway stations' points, with their places on the earth (destinations.json). */
+  stations?: ReadonlyArray<StationPoint>;
 };
+
+/** `name`: its coordinates on the earth, the same whatever the local frame. */
+export type StationPoint = Obstacle & { name: string };
 
 type PlaceGraph = Pick<RoadGraph, "segments" | "nodes" | "sample" | "carriagewaysAt" | "nearestOn">;
 
@@ -310,10 +370,16 @@ function isCrosswalkWithin(
   );
 }
 
-/** Whether a junction's side edge lies within `keep` m of (seg, s) along the road, either way. */
-function isJunctionWithin(graph: PlaceGraph, seg: Segment, s: number, keep: number): boolean {
+/** Whether a junction's side edge lies within `keep` m of (seg, s) along the road, either way (or `ways` alone). */
+function isJunctionWithin(
+  graph: PlaceGraph,
+  seg: Segment,
+  s: number,
+  keep: number,
+  ways: ReadonlyArray<1 | -1> = [1, -1],
+): boolean {
   const widest = 20; // half a 40 m road: how far a side edge lies from its junction's node at most
-  return ([1, -1] as const).some((way) => {
+  return ways.some((way) => {
     const { junction } = roadOn(graph, seg, s, way, keep + widest);
     return junction !== null && junction.at < sideEdge(graph, junction.node, junction.seg) + keep;
   });
@@ -376,6 +442,11 @@ export function* planKerbsideSteps(
   const found: FrontageSlot[] = [];
   const small: FrontageSlot[] = [];
   const kerb: KerbSlot[] = [];
+  const works: KerbSlot[] = [];
+  const fences: FenceSlot[] = [];
+  const signalled = signalledNodes(input.junctions ?? []);
+  const stations = input.stations ?? [];
+  const racks: RackSlot[] = [];
   for (const seg of graph.segments) {
     yield;
     if (!hasRoadside(seg.line)) continue;
@@ -386,13 +457,39 @@ export function* planKerbsideSteps(
     }
     addFrontage(graph, seg, crosswalks, found, small);
     addKerb(graph, seg, crosswalks, { hydrants }, kerb, skipped);
+    addWorks(graph, seg, crosswalks, { hydrants }, works);
+    addFences(graph, seg, crosswalks, signalled, fences);
+    if (stations.length > 0) addRacks(graph, seg, crosswalks, stations, racks);
   }
   yield;
   const mirrors = yield* planMirrors(graph, input.junctions ?? []);
   // Each set on its own: the main places stand as they did before the small things came.
   const main = thinned(found);
   const stores = main.flatMap(storesOf);
-  return { frontage: [...main, ...thinned(small)], stores, kerb, mirrors, skipped, furniture };
+  const frontage = [...main, ...thinned(small)];
+  for (const slot of stations.length > 0 ? frontage : [])
+    slot.isByStation = stations.some(
+      (p) => Math.hypot(p.x - slot.x, p.z - slot.z) < STATION_NEAR.value.within,
+    );
+  yield;
+  const atStations: StationSlot[] = [];
+  for (const station of stations) {
+    atStations.push(...stationSlots(graph, crosswalks, station));
+    yield;
+  }
+  return {
+    frontage,
+    stores,
+    kerb,
+    works,
+    fences,
+    racks,
+    stations: atStations,
+    mirrors,
+    skipped,
+    furniture,
+    hydrants,
+  };
 }
 
 /**
@@ -515,6 +612,11 @@ export function roadsideEdge(seg: Segment): number {
   return Math.min(seg.line.width, Math.max(room, carriagewayWidth(seg))) / 2;
 }
 
+/** Whether a road is wide for its fences and roadworks (WIDE_ROAD). */
+export function isWideRoad(seg: Segment): boolean {
+  return carriagewayWidth(seg) >= WIDE_ROAD.value - 1e-6 || isMainRoad(seg);
+}
+
 /** The larger car that fits between the lane's traffic and `edge` (m left of the centreline), if any. */
 export function kerbCarFor(seg: Segment, edge: number, wantsSedan: boolean): "kei" | "sedan" | null {
   const inner = laneClearOf(seg);
@@ -576,20 +678,8 @@ function addKerb(
       const { pos, dir } = graph.sample(seg, s);
       const reach = KERBSIDE_SPEC[kind].length / 2;
       at.copy(pos).add(leftOf(dir, side * (edge - KERBSIDE_SPEC[kind].width / 2), left));
-      const reason = ((): KerbSkip | null => {
-        if (isJunctionWithin(graph, seg, s, KERB_CAR_CORNER.value + reach)) return "corner";
-        // A まがりかど (第44条第1項第2号, 5 m) is within this reach too, and turns far more.
-        if (isTurningWithin(graph, seg, s, 8 + reach, KERB_STRAIGHT.value)) return "bend";
-        // A crosswalk is 4 m wide: its sides are 2 m either way of its middle.
-        const keep = 2 + NO_STOPPING_NEAR.value.crosswalk + reach;
-        if (isCrosswalkWithin(graph, crosswalks, seg, s, keep)) return "crosswalk";
-        if (grids.hydrants.near(at.x, at.z, NO_PARKING_HYDRANT.value + reach)) return "hydrant";
-        const isOnOther = [-reach, 0, reach].some(
-          (d) =>
-            graph.carriagewaysAt(new Vector3(at.x + dir.x * d, 0, at.z + dir.z * d), 0.3, seg).length > 0,
-        );
-        return isOnOther ? "corner" : null;
-      })();
+      const isByJunction = isJunctionWithin(graph, seg, s, KERB_CAR_CORNER.value + reach);
+      const reason = isByJunction ? "corner" : whyNotAtKerb(graph, seg, s, at, dir, reach, crosswalks, grids);
       if (reason) {
         skipped[reason]++;
         continue;
@@ -607,6 +697,484 @@ function addKerb(
       });
     }
   }
+}
+
+/** Why nothing may stand at the kerb at `at`, (seg, s) across from it, `reach` m either way, junctions aside; null where it may. */
+function whyNotAtKerb(
+  graph: PlaceGraph,
+  seg: Segment,
+  s: number,
+  at: Vector3,
+  dir: Vector3,
+  reach: number,
+  crosswalks: Crosswalks,
+  grids: Grids,
+): KerbSkip | null {
+  // A まがりかど (第44条第1項第2号, 5 m) is within this reach too, and turns far more.
+  if (isTurningWithin(graph, seg, s, 8 + reach, KERB_STRAIGHT.value)) return "bend";
+  // A crosswalk is 4 m wide: its sides are 2 m either way of its middle.
+  const keep = 2 + NO_STOPPING_NEAR.value.crosswalk + reach;
+  if (isCrosswalkWithin(graph, crosswalks, seg, s, keep)) return "crosswalk";
+  if (grids.hydrants.near(at.x, at.z, NO_PARKING_HYDRANT.value + reach)) return "hydrant";
+  const isOnOther = [-reach, 0, reach].some(
+    (d) => graph.carriagewaysAt(new Vector3(at.x + dir.x * d, 0, at.z + dir.z * d), 0.3, seg).length > 0,
+  );
+  return isOnOther ? "corner" : null;
+}
+
+// ---------- 幹線道路 ----------
+
+/**
+ * Roadworks on a wide road, rare (ROADWORKS_EVERY), at the left edge where a car could stand. Not the
+ * carriageway's car places themselves: those are left out under a parking ban, as most wide roads have, and the
+ * bans are on parking, not on the road's own works.
+ */
+function addWorks(
+  graph: PlaceGraph,
+  seg: Segment,
+  crosswalks: Crosswalks,
+  grids: Grids,
+  into: KerbSlot[],
+): void {
+  const isOut = !isWideRoad(seg) || seg.closures.length > 0;
+  if (isOut) return;
+  const { width, length } = sizeOf("roadworks");
+  const edge = roadsideEdge(seg);
+  const inner = laneClearOf(seg);
+  const hasRoom = edge - KERB_CAR.value.edge - width >= inner - 1e-9;
+  if (!hasRoom) return;
+  const { spacing } = KERB_CAR.value;
+  const count = Math.floor(lengthOnEarth(seg) / spacing);
+  const start = (seg.length - (count - 1) * spacing) / 2;
+  const street = streetKey(seg);
+  const sides = seg.oneway === 0 ? ([1, -1] as const) : ([seg.oneway] as const);
+  const left = new Vector3();
+  for (let k = 0; k < count; k++)
+    for (const side of sides) {
+      const key = `${street}:works${k}:${side}`;
+      const seed = seedOf(key);
+      const isWanted = draw(seed, 1) < spacing / 1000 / ROADWORKS_EVERY.value;
+      if (!isWanted) continue;
+      const s = start + k * spacing;
+      const { pos, dir } = graph.sample(seg, s);
+      const at = pos.clone().add(leftOf(dir, side * (edge - width / 2), left));
+      const { ahead, behind } = ROADWORKS_CORNER.value;
+      const isByJunction =
+        isJunctionWithin(graph, seg, s, ahead + length / 2, [side]) ||
+        isJunctionWithin(graph, seg, s, behind + length / 2, [side === 1 ? -1 : 1]);
+      if (isByJunction || whyNotAtKerb(graph, seg, s, at, dir, length / 2, crosswalks, grids)) continue;
+      into.push({ key, seed, seg, s, side, hx: dir.x * side, hz: dir.z * side, kind: "roadworks", inner });
+    }
+}
+
+/** Panels to a FenceSlot: 10 m, so that what is near one is near its place (kerbside.ts judges by places). */
+const FENCE_GROUP = 5;
+
+const signalledNodes = (junctions: NonNullable<KerbsideInput["junctions"]>): Set<number> =>
+  new Set(junctions.filter((j) => j.kind === "signal").map((j) => (j.dir === 1 ? j.seg.to : j.seg.from)));
+
+/**
+ * The fences of a wide road's two ends (FENCE), on both sides: where a junction has a signal or its approach a
+ * crosswalk, for a fence keeps people to the crosswalk there. Where the approaches of a short street meet, the
+ * one from its first end goes on and the other stops short of it.
+ */
+function addFences(
+  graph: PlaceGraph,
+  seg: Segment,
+  crosswalks: Crosswalks,
+  signalled: ReadonlySet<number>,
+  into: FenceSlot[],
+): void {
+  if (!isWideRoad(seg) || seg.closed) return;
+  const { pitch, mouth, reach, crosswalk } = FENCE.value;
+  const from = sideEdge(graph, seg.from, seg);
+  const to = sideEdge(graph, seg.to, seg);
+  // Where there is no crosswalk, people cross a street's mouth 1.2 m past the side edge (sidewalks.ts endInsetAt).
+  const past = 1.2 + mouth + pitch / 2;
+  const street = streetKey(seg);
+  const ends = [
+    { node: seg.from, edge: from, at: (d: number) => d, name: "a" },
+    { node: seg.to, edge: to, at: (d: number) => seg.length - d, name: "b" },
+  ];
+  let taken = -Infinity;
+  for (const { node, edge, at, name } of ends) {
+    const isJunction = edge > 0;
+    if (!isJunction) continue;
+    const isCrossed = (crosswalks.get(seg) ?? []).some((c) => Math.abs(c - at(0)) < edge + CROSSED_WITHIN);
+    if (!isCrossed && !signalled.has(node)) continue;
+    const all: number[] = [];
+    for (let d = edge + past; d + pitch / 2 <= edge + reach + 1e-6; d += pitch) all.push(at(d));
+    const panels = all.filter(
+      (s) =>
+        (name === "a" || s - taken > pitch) &&
+        s > (from > 0 ? from + past : pitch / 2) - 1e-6 &&
+        s < seg.length - (to > 0 ? to + past : pitch / 2) + 1e-6 &&
+        !isCrosswalkWithin(graph, crosswalks, seg, s, crosswalk + pitch / 2),
+    );
+    if (name === "a") taken = Math.max(-Infinity, ...panels);
+    for (const side of [1, -1] as const)
+      for (let g = 0; g * FENCE_GROUP < all.length; g++) {
+        const inGroup = new Set(all.slice(g * FENCE_GROUP, (g + 1) * FENCE_GROUP));
+        const own = panels.filter((s) => inGroup.has(s));
+        if (own.length === 0) continue;
+        const key = `${street}:fence${name}${g}:${side}`;
+        into.push({ key, seed: seedOf(key), seg, side, panels: own });
+      }
+  }
+}
+
+// ---------- 駅前 ----------
+
+/** Whether what is put on a pavement at (seg, s), `reach` m either way, keeps off the corners and the crosswalks (OCCUPANCY_APART). */
+function isOffCorners(
+  graph: PlaceGraph,
+  crosswalks: Crosswalks,
+  seg: Segment,
+  s: number,
+  reach: number,
+): boolean {
+  const { corner } = OCCUPANCY_APART.value;
+  // A crosswalk is 4 m wide: its sides are 2 m either way of its middle.
+  return (
+    !isJunctionWithin(graph, seg, s, corner + reach) &&
+    !isCrosswalkWithin(graph, crosswalks, seg, s, 2 + corner + reach)
+  );
+}
+
+/** The racks' places along both sides of a street round the stations (BIKE_RACK). */
+function addRacks(
+  graph: PlaceGraph,
+  seg: Segment,
+  crosswalks: Crosswalks,
+  stations: ReadonlyArray<StationPoint>,
+  into: RackSlot[],
+): void {
+  const { from, to, spacing, share } = BIKE_RACK.value;
+  const count = Math.floor(lengthOnEarth(seg) / spacing);
+  if (count < 1) return;
+  const start = (seg.length - (count - 1) * spacing) / 2;
+  const street = streetKey(seg);
+  for (let k = 0; k < count; k++) {
+    const s = start + k * spacing;
+    const { pos } = graph.sample(seg, s);
+    const nearest = Math.min(...stations.map((p) => Math.hypot(p.x - pos.x, p.z - pos.z)));
+    const isInReach = nearest >= from && nearest <= to;
+    if (!isInReach || !isOffCorners(graph, crosswalks, seg, s, KERBSIDE_SPEC.bikeRack.width / 2)) continue;
+    for (const side of [1, -1] as const) {
+      const key = `${street}:rack${k}:${side}`;
+      const seed = seedOf(key);
+      if (draw(seed, 1) < share) into.push({ key, seed, seg, s, side });
+    }
+  }
+}
+
+/** The タクシーのりば and the 周辺案内図 of one station, each with the spots it may stand on. */
+function stationSlots(graph: PlaceGraph, crosswalks: Crosswalks, station: StationPoint): StationSlot[] {
+  const { step, most } = STATION_TRIES.value;
+  const { x, z, name } = station;
+  /** The spots along the streets within `reach` m of the station's point that `isOn` takes, the nearest first. */
+  const spotsWithin = (reach: number, isOn: (seg: Segment) => boolean, half: number): PavementSpot[] => {
+    const found: Array<{ spot: PavementSpot; d: number; key: string }> = [];
+    const out = new Vector3();
+    for (const seg of graph.segments) {
+      const isOut = !hasRoadside(seg.line) || seg.line.bridge || seg.line.tunnel || seg.closed || !isOn(seg);
+      if (isOut || graph.nearestOn(seg, out.set(x, 0, z)).dist > reach + seg.line.width / 2) continue;
+      const count = Math.floor(lengthOnEarth(seg) / step);
+      const start = (seg.length - (count - 1) * step) / 2;
+      for (let k = 0; k < count; k++) {
+        const s = start + k * step;
+        const { pos, dir } = graph.sample(seg, s);
+        for (const side of [1, -1] as const) {
+          leftOf(dir, (side * seg.line.width) / 2, out);
+          const d = Math.hypot(pos.x + out.x - x, pos.z + out.z - z);
+          if (d > reach) continue;
+          found.push({
+            spot: { seg, s, side },
+            d: Math.round(d * 10),
+            key: `${streetKey(seg)}:${k}:${side}`,
+          });
+        }
+      }
+    }
+    return found
+      .toSorted((a, b) => a.d - b.d || (a.key < b.key ? -1 : 1))
+      .filter(({ spot }) => isOffCorners(graph, crosswalks, spot.seg, spot.s, half))
+      .slice(0, most)
+      .map(({ spot }) => spot);
+  };
+  const slots: StationSlot[] = [];
+  const add = (kind: StationSlot["kind"], n: number, spots: PavementSpot[]) => {
+    const key = `station:${name}:${kind}${n}`;
+    if (spots.length > 0) slots.push({ key, seed: seedOf(key), kind, x, z, spots });
+  };
+  add("taxiSign", 0, spotsWithin(TAXI_STAND.value.within, isWideRoad, 0));
+  const { within, second, apart } = MAP_BOARDS.value;
+  const boards = spotsWithin(within, () => true, KERBSIDE_SPEC.mapBoard.width / 2);
+  add("mapBoard", 0, boards);
+  const hasSecond = draw(seedOf(`station:${name}`), 1) < second;
+  if (hasSecond && boards.length > 0) {
+    // On the far side of the first choice, so that the two do not stand together wherever the first one ends up.
+    const at = ({ seg, s }: PavementSpot) => graph.sample(seg, s).pos.clone();
+    const first = at(boards[0]);
+    const far = boards.filter((spot) => at(spot).distanceTo(first) > apart);
+    add("mapBoard", 1, far);
+  }
+  return slots;
+}
+
+/** A crosswalk this near a junction's side edge (m) is its approach's. */
+const CROSSED_WITHIN = 15;
+
+/**
+ * Where the kerb line of one side runs at `s` (m from the centreline): the first pavement out from the
+ * carriageway's edge, to a centimetre. Null where none is mapped.
+ */
+function kerbLineAt(
+  graph: Pick<RoadGraph, "sample">,
+  isPaving: (x: number, z: number) => boolean,
+  seg: Segment,
+  s: number,
+  side: 1 | -1,
+): { at: number; pos: Vector3; out: Vector3 } | null {
+  const { pos, dir } = graph.sample(seg, s);
+  const out = leftOf(dir, side, new Vector3());
+  const middle = pos.clone();
+  const isPavedAt = (l: number) => isPaving(middle.x + out.x * l, middle.z + out.z * l);
+  // From near the carriageway's edge, as beginsAt: an island in the middle of the road is paving too.
+  const from = Math.max(1, carriagewayWidth(seg) / 2 - 1.5);
+  const most = seg.line.width / 2 + 3;
+  let l = from;
+  while (l <= most && !isPavedAt(l)) l += 0.1;
+  if (l > most) return null;
+  // Paved from the first look on: the kerb is nearer the middle than it can be.
+  if (l === from) return null;
+  let [low, high] = [l - 0.1, l];
+  while (high - low > 0.01) {
+    const mid = (low + high) / 2;
+    if (isPavedAt(mid)) high = mid;
+    else low = mid;
+  }
+  return { at: high, pos: middle, out };
+}
+
+/** The panels of a FenceSlot that stand: along the kerb line, on a pavement wide enough to walk on past them, off posts and stops. */
+export function fitFence(slot: FenceSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
+  const { seg, side } = slot;
+  const { pitch, inset, busStop, pavement } = FENCE.value;
+  // Where no pavement is mapped along most of the street, its walkers keep by the 幅員's edge: 0.2 m inside it at
+  // the nearest (SidewalkNetwork.besideCarriageway). What paving there is may still have its fence.
+  const walk = world.pavementWalk(seg, side) ?? seg.line.width / 2 - 0.2;
+  const items: KerbItem[] = [];
+  const point = new Vector3();
+  for (const s of slot.panels) {
+    const [a, b] = [-pitch / 2, pitch / 2].map((d) =>
+      kerbLineAt(graph, world.isPaving, seg, Math.min(seg.length, Math.max(0, s + d)), side),
+    );
+    // A kerb that jogs within a panel (a lay-by, an entrance) has none.
+    const isAlong = a && b && Math.abs(a.at - b.at) < 0.3;
+    if (!isAlong) continue;
+    const l = (a.at + b.at) / 2;
+    const isOffWalk = walk - (l + inset) >= WALKING_BAND.value.half;
+    const onLine = ({ at, pos, out }: typeof a, off: number) => ({
+      x: pos.x + out.x * (at + off),
+      z: pos.z + out.z * (at + off),
+    });
+    const isPaved = [0.1, pavement / 2, pavement].every((off) =>
+      [a, b].every((end) => {
+        const p = onLine(end, off);
+        return world.isPaving(p.x, p.z);
+      }),
+    );
+    // Another carriageway just past it: an island between two, not a pavement.
+    const isIsland = [1.5, 3].some((off) => {
+      const p = onLine(a, off);
+      return graph.carriagewaysAt(point.set(p.x, 0, p.z), 0, seg).length > 0;
+    });
+    if (!isOffWalk || !isPaved || isIsland) continue;
+    const p = onLine(a, inset);
+    const q = onLine(b, inset);
+    // Square to the line through its ends, its face to the road.
+    const [nx, nz] = [q.z - p.z, p.x - q.x];
+    const toRoad = nx * a.out.x + nz * a.out.z < 0 ? 1 : -1;
+    const item: KerbItem = {
+      kind: "fence",
+      x: (p.x + q.x) / 2,
+      z: (p.z + q.z) / 2,
+      yaw: Math.atan2(nx * toRoad, nz * toRoad),
+      look: 0,
+    };
+    const isClear =
+      !world.isByBusStop(item.x, item.z, busStop) &&
+      world.isOpen(item.x, item.z) &&
+      isOffPosts(item, furniture) &&
+      outline(item).every((c) => graph.carriagewaysAt(point.set(c.x, 0, c.z), 0, seg).length === 0);
+    if (isClear) items.push(item);
+  }
+  return items.length >= FENCE.value.least ? { items } : { none: "blocked" };
+}
+
+/** The pavement beside a street at `s`: from its kerb line to where it ends, `most` m in at most. */
+function pavementAt(
+  graph: Pick<RoadGraph, "sample">,
+  isPaving: (x: number, z: number) => boolean,
+  { seg, side }: Pick<PavementSpot, "seg" | "side">,
+  s: number,
+  most: number,
+): { kerb: number; end: number; pos: Vector3; out: Vector3 } | null {
+  const line = kerbLineAt(graph, isPaving, seg, s, side);
+  if (!line) return null;
+  const { at: kerb, pos, out } = line;
+  let end = kerb;
+  // Out in steps of 10 cm, then of 1 cm: a rack's room is told to the centimetre (BIKE_RACK.pavement).
+  for (const step of [0.1, 0.01])
+    while (end < kerb + most && isPaving(pos.x + out.x * (end + step), pos.z + out.z * (end + step)))
+      end += step;
+  return { kerb, end, pos, out };
+}
+
+/**
+ * A straight stretch of pavement `length` m long about a spot: what its kerb line and its back leave between them
+ * all along it, and the way from its own frame to the ground (`u` along the kerb, `v` m from the kerb line in).
+ * Null where there is none, or the kerb jogs.
+ */
+function stretchAt(
+  graph: Pick<RoadGraph, "sample">,
+  world: KerbWorld,
+  spot: PavementSpot,
+  length: number,
+  most: number,
+): { width: number; at: (u: number, v: number) => { x: number; z: number }; facing: number } | null {
+  const { seg, s } = spot;
+  const isInside = s - length / 2 >= 0 && s + length / 2 <= seg.length;
+  if (!isInside) return null;
+  const count = Math.max(2, Math.ceil(length / 1.5));
+  const marks = Array.from({ length: count + 1 }, (_, i) =>
+    pavementAt(graph, world.isPaving, spot, s + length * (i / count - 0.5), most),
+  );
+  const [a, b] = [marks[0], marks[count]];
+  if (!a || !b) return null;
+  const onKerb = (m: typeof a) => ({ x: m.pos.x + m.out.x * m.kerb, z: m.pos.z + m.out.z * m.kerb });
+  const [p, q] = [onKerb(a), onKerb(b)];
+  const run = Math.hypot(q.x - p.x, q.z - p.z);
+  const [tx, tz] = [(q.x - p.x) / run, (q.z - p.z) / run];
+  // Into the pavement, square to the line between the ends' kerbs.
+  const way = tz * a.out.x - tx * a.out.z > 0 ? 1 : -1;
+  const [nx, nz] = [tz * way, -tx * way];
+  let width = Infinity;
+  for (const m of marks) {
+    if (!m) return null;
+    const k = onKerb(m);
+    const bulge = (k.x - p.x) * nx + (k.z - p.z) * nz;
+    if (Math.abs(bulge) > KERB_JOG) return null;
+    width = Math.min(width, m.end - m.kerb - Math.abs(bulge));
+  }
+  const middle = { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 };
+  const at = (u: number, v: number) => ({ x: middle.x + tx * u + nx * v, z: middle.z + tz * u + nz * v });
+  return { width, at, facing: Math.atan2(-nx, -nz) };
+}
+
+/** A kerb line this far (m) off straight along what stands by it is a lay-by's or an entrance's. */
+const KERB_JOG = 0.3;
+
+/**
+ * On paving all round, on open ground, off every post and every other street: what stands by itself on the pavement
+ * of `seg`. Its own street is not asked: the 幅員 takes the pavement in on many a wide road.
+ */
+function isOnPavement(
+  item: KerbItem,
+  seg: Segment,
+  world: KerbWorld,
+  graph: PlaceGraph,
+  { furniture, hydrants }: Posts,
+): boolean {
+  const point = new Vector3();
+  const { corner } = OCCUPANCY_APART.value;
+  const reach = Math.hypot(boxOf(item).width, boxOf(item).length) / 2;
+  const isByHydrant = hydrants
+    .within(item.x, item.z, corner + reach)
+    .some((p) => distanceTo(item, p.x, p.z) < corner);
+  return (
+    !isByHydrant &&
+    world.isOpen(item.x, item.z) &&
+    isOffPosts(item, furniture) &&
+    outline(item).every(
+      (p) => world.isPaving(p.x, p.z) && graph.carriagewaysAt(point.set(p.x, 0, p.z), 0, seg).length === 0,
+    )
+  );
+}
+
+/**
+ * How far in from the kerb line (m) the near side of what stands at a pavement's back may come: off the walkers'
+ * line, with PAVEMENT_LEFT to walk on. Null where the street's walkers have no line on its pavement (none is mapped
+ * along most of it): they keep by the 幅員's edge, which may be anywhere on the paving there is.
+ */
+function leftToWalk(spot: PavementSpot, kerb: number, world: KerbWorld): number | null {
+  const walk = world.pavementWalk(spot.seg, spot.side);
+  if (walk === null) return null;
+  return Math.max(PAVEMENT_LEFT.value.other, walk - kerb + WALKING_BAND.value.half);
+}
+
+/** What already stands on the pavements: a plan's posts of every kind, and its hydrants. */
+type Posts = Pick<KerbsidePlan, "furniture" | "hydrants">;
+
+/** A rack at the back of a pavement near a station, with a bicycle in most of its places. */
+export function fitRack(slot: RackSlot, world: KerbWorld, graph: PlaceGraph, posts: Posts): Fit {
+  const { width, depth, bikes, pitch, turn } = KERBSIDE_SPEC.bikeRack;
+  const { pavement, back, filled } = BIKE_RACK.value;
+  const stretch = stretchAt(graph, world, slot, width, back);
+  const isWide = stretch !== null && stretch.width >= pavement - 0.03;
+  if (!isWide) return { none: "noRoom" };
+  const line = kerbLineAt(graph, world.isPaving, slot.seg, slot.s, slot.side);
+  const v = stretch.width - 0.02 - depth / 2;
+  const clear = line && leftToWalk(slot, line.at, world);
+  const hasRoom = clear !== null && v - depth / 2 >= clear;
+  if (!hasRoom) return { none: "noRoom" };
+  const middle = stretch.at(0, v);
+  const keep = OCCUPANCY_APART.value.busStop + width / 2;
+  if (world.isByBusStop(middle.x, middle.z, keep)) return { none: "busStop" };
+  const rack: KerbItem = { kind: "bikeRack", ...middle, yaw: stretch.facing, look: 0 };
+  const items: KerbItem[] = [rack];
+  // Along the rack's own +X: (cos, −sin) of its heading.
+  const [cos, sin] = [Math.cos(stretch.facing), Math.sin(stretch.facing)];
+  for (let i = 0; i < bikes; i++) {
+    const isEmpty = draw(slot.seed, 10 + i) >= filled;
+    if (isEmpty) continue;
+    const u = (i - (bikes - 1) / 2) * pitch;
+    // Its nose to the back, turned `turn` off square to the kerb, as the model's hoops are.
+    const yaw = stretch.facing + Math.PI - turn;
+    items.push({
+      kind: "bike",
+      x: middle.x + cos * u,
+      z: middle.z - sin * u,
+      yaw,
+      look: draw(slot.seed, 30 + i),
+    });
+  }
+  const isClear = items.every((item) => isOnPavement(item, slot.seg, world, graph, posts));
+  return isClear ? { items } : { none: "blocked" };
+}
+
+/** A station's sign or board at the first of its spots with the room: the sign at the kerb, its faces along the road; the board at the pavement's back, facing the walk. */
+export function fitStation(slot: StationSlot, world: KerbWorld, graph: PlaceGraph, posts: Posts): Fit {
+  const isSign = slot.kind === "taxiSign";
+  const { width, length: depth } = sizeOf(slot.kind);
+  for (const spot of slot.spots) {
+    const stretch = stretchAt(graph, world, spot, isSign ? 1.5 : width, BIKE_RACK.value.back);
+    const line = stretch && kerbLineAt(graph, world.isPaving, spot.seg, spot.s, spot.side);
+    if (!stretch || !line) continue;
+    const clear = leftToWalk(spot, line.at, world);
+    if (clear === null) continue;
+    const v = isSign ? TAXI_STAND.value.inset : stretch.width - 0.1 - depth / 2;
+    // The sign stands between the kerb and the walkers, the board behind them.
+    const isOffWalk = isSign ? stretch.width >= PAVEMENT_LEFT.value.other : v - depth / 2 >= clear;
+    if (!isOffWalk) continue;
+    const at = stretch.at(0, v);
+    if (world.isByBusStop(at.x, at.z, OCCUPANCY_APART.value.busStop)) continue;
+    const yaw = stretch.facing + (isSign ? Math.PI / 2 : 0);
+    const item: KerbItem = { kind: slot.kind, ...at, yaw, look: 0 };
+    if (isOnPavement(item, spot.seg, world, graph, posts)) return { items: [item] };
+  }
+  return { none: "noRoom" };
 }
 
 // ---------- カーブミラー ----------
@@ -687,13 +1255,12 @@ export function* planMirrors(
   junctions: NonNullable<KerbsideInput["junctions"]>,
 ): Generator<void, MirrorSlot[]> {
   const { stemMax, crossMax, stop, tee, other, perJunction } = MIRROR_RULE.value;
-  const signalled = new Set<number>();
-  const stopped = new Set<string>();
-  for (const j of junctions) {
-    const node = j.dir === 1 ? j.seg.to : j.seg.from;
-    if (j.kind === "signal") signalled.add(node);
-    else stopped.add(`${j.seg.id}:${node}`);
-  }
+  const signalled = signalledNodes(junctions);
+  const stopped = new Set(
+    junctions
+      .filter((j) => j.kind === "stop")
+      .map((j) => `${j.seg.id}:${j.dir === 1 ? j.seg.to : j.seg.from}`),
+  );
   const mirrors: MirrorSlot[] = [];
   let n = 0;
   for (const [node, ids] of graph.nodes) {
@@ -998,7 +1565,7 @@ export function beginsAt(slot: FrontageSlot, world: KerbWorld, maySitOnPaving: b
 
 /** Which kind is tried at a place before `front`: at most one. A minor place tries only the small things (SMALL_SHARE). */
 export function kindAt(
-  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy" | "shut"> & { minor?: boolean },
+  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy" | "shut" | "isByStation"> & { minor?: boolean },
   front: Frontage,
 ): FrontageKind | null {
   if (slot.minor) return smallKindAt(slot, front);
@@ -1020,17 +1587,19 @@ export function kindAt(
 }
 
 function smallKindAt(
-  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy" | "shut">,
+  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy" | "shut" | "isByStation">,
   front: Frontage,
 ): SmallKind | null {
   const share = SMALL_SHARE.value[front];
   const tidy = slot.isTidy ? TIDY_DISTRICT_FACTOR.value : 1;
   const corner = slot.isByCorner ? SMALL_CORNER.value : 1;
+  const station = slot.isByStation ? STATION_NEAR.value.postbox : 1;
+  // The postbox is the last: a likelier one takes from the empty places alone.
   const kinds: readonly SmallKind[] = ["plants", "aircon", "garbage", "nobori", "board", "postbox"];
   let left = draw(slot.seed, 3);
   for (const kind of kinds) {
     // A postbox is the post's, not the shop's: a tidy district has its postboxes too.
-    const chance = (share[kind] ?? 0) * (kind === "postbox" ? corner : tidy);
+    const chance = (share[kind] ?? 0) * (kind === "postbox" ? corner * station : tidy);
     // A closed shop puts no flag and no board out: its place stays empty, the others as they were.
     const isOfClosedShop = slot.shut === true && front === "shop" && (kind === "nobori" || kind === "board");
     if (left < chance) return isOfClosedShop ? null : kind;
@@ -1496,7 +2065,7 @@ function walksOnRoad(slot: KerbSlot, world: KerbWorld, graph: PlaceGraph): boole
   });
 }
 
-/** The car of a kerb place, against the pavement's kerb where one is mapped, else the road's edge (roadsideEdge). */
+/** The car, or the roadworks, of a kerb place, against the pavement's kerb where one is mapped, else the road's edge (roadsideEdge). */
 export function fitKerb(slot: KerbSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
   const { width, length } = KERBSIDE_SPEC[slot.kind];
   const half = slot.seg.line.width / 2;

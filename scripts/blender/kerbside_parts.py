@@ -1,8 +1,9 @@
 # What stands along Tokyo's kerbsides for TOKYO OPEN DRIVE: a vending machine with one of two lit
 # windows, its recycling bin, a ママチャリ on its stand and a 軽ワゴン; before the buildings a 鉢植え, a
 # プランター, an air-conditioner's 室外機, a ゴミ集積所's folded net and its box, two のぼり, an A型の立て看板
-# and a postbox; on and before the shops' walls three 日よけ, a shutter and two lots of goods; and a
-# カーブミラー's pole and one mirror on its arm.
+# and a postbox; on and before the shops' walls three 日よけ, a shutter and two lots of goods; by wide roads a
+# panel of the 歩行者用の柵 and a roadworks; round a station a rack for bicycles, a タクシーのりば and a 周辺案内図;
+# and a カーブミラー's pole and one mirror on its arm.
 #
 #   nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 \
 #     --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb [preview-dir]
@@ -21,8 +22,9 @@
 #   NoboriFlagA / B, StandBoard with StandBoardFace (the cloth and the board printed from
 #   assets/kerbside/textures/streetside_signs.png, drawn as they are), PostBox (no mark).
 # - AwningRed / Green / Plain, Shutter (these two take the instance's colour as a whole), GoodsFruit,
-#   GoodsWagon: one mesh each with the printed sheet's material alone, their plain colours from its swatches,
-#   so each is one draw call.
+#   GoodsWagon, Fence, Roadworks (the cones, their bars and the board as one), BikeRack, TaxiSign, MapBoard:
+#   one mesh each with the printed sheet's material alone, their plain colours from its swatches, so each is
+#   one draw call.
 # - MirrorPole with
 #   its child MirrorBar across it (along X), and MirrorHead with MirrorGlass (a mirror of its own material).
 #   The mirror's frame has its clamp on the bar at x = z = 0 and looks along +Z; the game hangs one for each
@@ -718,6 +720,144 @@ price(wagon, "cardSale", (0, 0.6, GD2 - 0.012), 0.34, 0.17, 0.0)
 price(wagon, "cardPrice", (-0.26, 0.86, 0.06), 0.15, 0.1)
 wagon.obj("GoodsWagon", parent=root)
 
+# 歩行者用の柵: one panel of white pipes, three rails between two posts, the ends bent round to the ground rail.
+fe = S["fence"]
+FW, FT = fe["width"] / 2 - 0.022, fe["height"] - 0.022
+fence = Printed()
+for y, r in ((FT, 0.0215), (0.5, 0.014), (0.22, 0.014)):
+    fence.plain("white", lambda m, y=y, r=r: m.tube((-FW, y, 0), (FW, y, 0), r, r, SHEET, segs=6, caps=False))
+for x, y0, r in ((-FW, 0.2, 0.0215), (FW, 0.2, 0.0215), (-FW * 0.72, 0.0, 0.03), (FW * 0.72, 0.0, 0.03)):
+    fence.plain("white", lambda m, x=x, y=y0, r=r: m.tube((x, y, 0), (x, FT, 0), r, r, SHEET, segs=6, caps=False))
+fence.obj("Fence", parent=root)
+
+# 工事: a line of cones joined by bars on the lane's side, and the 工事中 board facing the traffic that comes to it
+# (−Z), a sandbag on its foot.
+rw = S["roadworks"]
+RL, CONE_H = rw["length"] / 2, 0.7
+works = Printed()
+FIRST = RL - 0.2 - (rw["cones"] - 1) * rw["pitch"]
+for k in range(rw["cones"]):
+    cz = FIRST + k * rw["pitch"]
+    works.plain("dark", lambda m, z=cz: m.box((0, 0.02, z), (0.38, 0.04, 0.38), SHEET))
+    # Red with two white bands: five rings up the cone.
+    for (y0, r0), (y1, r1), colour in (
+        ((0.04, 0.145), (0.2, 0.115), "coneRed"),
+        ((0.2, 0.115), (0.32, 0.092), "white"),
+        ((0.32, 0.092), (0.42, 0.073), "coneRed"),
+        ((0.42, 0.073), (0.54, 0.05), "white"),
+        ((0.54, 0.05), (CONE_H, 0.024), "coneRed"),
+    ):
+        works.plain(
+            colour,
+            lambda m, z=cz, a=y0, b=y1, p=r0, q=r1: m.tube((0, a, z), (0, b, z), p, q, SHEET, segs=10, caps=False),
+        )
+    works.plain("coneRed", lambda m, z=cz: m.tube((0, CONE_H - 0.002, z), (0, CONE_H, z), 0.024, 0.02, SHEET, segs=10))
+    is_last = k == rw["cones"] - 1
+    if is_last:
+        continue
+    # The bar's rings sit on the cones' necks; its four sides carry the stripes.
+    y, z0, z1, t = 0.6, cz, cz + rw["pitch"], 0.018
+    works.quad([(t, y - t, z1), (t, y - t, z0), (t, y + t, z0), (t, y + t, z1)], "bar", (1, 0, 0))
+    works.quad([(-t, y - t, z0), (-t, y - t, z1), (-t, y + t, z1), (-t, y + t, z0)], "bar", (-1, 0, 0))
+    works.quad([(-t, y + t, z0), (-t, y + t, z1), (t, y + t, z1), (t, y + t, z0)], "bar", (0, 1, 0))
+    works.quad([(-t, y - t, z0), (-t, y - t, z1), (t, y - t, z1), (t, y - t, z0)], "bar", (0, -1, 0))
+# The board stands in a low frame, leaning back 5°, 1,400 x 550 mm.
+SIGN_Z, SIGN_W, SIGN_H, SIGN_LEAN = -RL + 0.06, 0.55 / 2, 1.38, math.radians(5)
+foot_y = 0.03
+head_y, head_z = foot_y + SIGN_H * math.cos(SIGN_LEAN), SIGN_Z + SIGN_H * math.sin(SIGN_LEAN)
+works.quad(
+    [(SIGN_W, foot_y, SIGN_Z), (-SIGN_W, foot_y, SIGN_Z), (-SIGN_W, head_y, head_z), (SIGN_W, head_y, head_z)],
+    "worksSign",
+    (0, 0.1, -1),
+)
+works.plain(
+    "steel",
+    lambda m: m.face(
+        [
+            (-SIGN_W, foot_y, SIGN_Z + 0.012),
+            (SIGN_W, foot_y, SIGN_Z + 0.012),
+            (SIGN_W, head_y, head_z + 0.012),
+            (-SIGN_W, head_y, head_z + 0.012),
+        ],
+        SHEET,
+        facing=(0, -0.1, 1),
+    ),
+)
+for sx in (-1, 1):
+    x = sx * (SIGN_W - 0.02)
+    works.plain(
+        "steel", lambda m, x=x: m.beam((x, head_y * 0.7, head_z - 0.02), (x, 0.015, SIGN_Z + 0.5), 0.025, SHEET)
+    )
+    works.plain("steel", lambda m, x=x: m.beam((x, 0.015, SIGN_Z), (x, 0.015, SIGN_Z + 0.52), 0.028, SHEET))
+works.plain("sand", lambda m: m.ellipsoid((0, 0.07, SIGN_Z + 0.36), (0.25, 0.07, 0.13), SHEET, segs=8, rows=4))
+works.obj("Roadworks", parent=root)
+
+# 駐輪ラック: two rails on the ground along the row and, for each place, a channel and two hoops for the wheel that
+# goes in, along the bicycle as the game stands it there (kerbsidePlan.ts fitRack: its nose to the back, −Z).
+br = S["bikeRack"]
+rack = Printed()
+for z in (-0.5, 0.1):
+    rack.plain("steel", lambda m, z=z: m.box((0, 0.015, z), (br["width"] - 0.6, 0.03, 0.05), SHEET))
+heading = math.pi - br["turn"]
+ahead = Vector((math.sin(heading), 0, math.cos(heading)))
+aside = Vector((math.cos(heading), 0, -math.sin(heading)))
+# The front wheel's middle, from the bicycle's (above: ZF).
+WHEEL = bike["length"] / 2 - 0.33 - 0.026
+for k in range(br["bikes"]):
+    place = Vector(((k - (br["bikes"] - 1) / 2) * br["pitch"], 0, 0))
+    hub = place + ahead * WHEEL + Vector((0, 0.012, 0))
+    for sx in (-1, 1):
+        # Either side of a wheel 4 cm wide: a low hoop, up, over and down again.
+        a0, a1 = hub - ahead * 0.24 + aside * sx * 0.035, hub + ahead * 0.24 + aside * sx * 0.035
+        t0, t1 = a0 + ahead * 0.06 + Vector((0, 0.42, 0)), a1 - ahead * 0.06 + Vector((0, 0.42, 0))
+        for p, q in ((a0, t0), (t0, t1), (t1, a1)):
+            rack.plain("metal", lambda m, p=p, q=q: m.tube(p, q, 0.011, 0.011, SHEET, segs=5, caps=False))
+    for sx in (-1, 1):
+        p = hub - ahead * 0.32 + aside * sx * 0.03 + Vector((0, 0.03, 0))
+        q = hub + ahead * 0.28 + aside * sx * 0.03 + Vector((0, 0.03, 0))
+        rack.plain("steel", lambda m, p=p, q=q: m.beam(p, q, 0.014, SHEET))
+rack.obj("BikeRack", parent=root)
+
+# タクシーのりば: the pole in its round foot, the board on it printed on both faces (±Z).
+tx = S["taxiSign"]
+BOARD, TOP_OF = tx["board"] / 2, tx["height"] - 0.03
+taxi = Printed()
+taxi.plain("dark", lambda m: m.tube((0, 0, 0), (0, 0.05, 0), 0.145, 0.135, SHEET, segs=14))
+taxi.plain("metal", lambda m: m.tube((0, 0.05, 0), (0, tx["height"], 0), 0.03, 0.03, SHEET, segs=10))
+taxi.plain("white", lambda m: m.box((0, TOP_OF - BOARD, 0), (2 * BOARD, 2 * BOARD, 0.07), SHEET))
+for z, s in ((0.037, 1), (-0.037, -1)):
+    foot, head_of = TOP_OF - 2 * BOARD, TOP_OF
+    taxi.quad(
+        [(-s * BOARD, foot, z), (s * BOARD, foot, z), (s * BOARD, head_of, z), (-s * BOARD, head_of, z)],
+        "taxi",
+        (0, 0, s),
+    )
+taxi.obj("TaxiSign", parent=root)
+
+# 周辺案内図: the board in its frame between two posts, the map on its front.
+mb = S["mapBoard"]
+mf = mb["face"]
+MW, MF, MC = mb["width"] / 2, mf["width"] / 2, mf["bottom"] + mf["height"] / 2
+board_map = Printed()
+for sx in (-1, 1):
+    board_map.plain(
+        "dark", lambda m, x=sx * (MW - 0.04): m.box((x, mb["height"] / 2, 0), (0.08, mb["height"], 0.08), SHEET)
+    )
+board_map.plain("dark", lambda m: m.box((0, MC, 0), (2 * MW - 0.16, mf["height"] + 0.08, 0.06), SHEET))
+board_map.plain("steel", lambda m: m.box((0, mb["height"] - 0.015, 0.01), (2 * MW, 0.03, mb["depth"] - 0.03), SHEET))
+Z_MAP = 0.033
+board_map.quad(
+    [
+        (-MF, mf["bottom"], Z_MAP),
+        (MF, mf["bottom"], Z_MAP),
+        (MF, mf["bottom"] + mf["height"], Z_MAP),
+        (-MF, mf["bottom"] + mf["height"], Z_MAP),
+    ],
+    "map",
+    (0, 0, 1),
+)
+board_map.obj("MapBoard", parent=root)
+
 # ---------------------------------------------------------------------------- カーブミラー
 m = S["mirrorPole"]
 mp = Mesh(["MirrorOrange", "MirrorDark"])
@@ -818,6 +958,11 @@ for part, key in (
     ("Shutter", "shutter"),
     ("GoodsFruit", "goods"),
     ("GoodsWagon", "goods"),
+    ("Fence", "fence"),
+    ("Roadworks", "roadworks"),
+    ("BikeRack", "bikeRack"),
+    ("TaxiSign", "taxiSign"),
+    ("MapBoard", "mapBoard"),
     ("MirrorPole", "mirrorPole"),
     ("MirrorBar", "mirrorFace"),
     ("MirrorHead", "mirrorFace"),
@@ -873,12 +1018,19 @@ if PREVIEW:
         "Shutter": (2.4, -6.4),
         "GoodsFruit": (-7.4, -5.9),
         "GoodsWagon": (-4.6, -5.9),
+        "Fence": (5.0, 4.0),
+        "Roadworks": (7.4, 3.0),
+        "BikeRack": (14.0, 0.0),
+        "TaxiSign": (18.6, 0.4),
+        "MapBoard": (20.4, 0.0),
     }.items():
         objs[name].location = (x, 0, z)
     for view, (eye, target) in {
         "streetside": ((3.4, 1.9, 6.4), (3.4, 1.0, -3.0)),
         "shops": ((-2.4, 2.6, 1.0), (-3.0, 1.7, -6.0)),
         "goods": ((-6.0, 1.5, -3.0), (-6.0, 0.6, -5.9)),
+        "station": ((17.6, 1.7, 5.4), (17.0, 1.0, 0.0)),
+        "works": ((4.2, 1.6, -1.6), (6.4, 0.6, 2.4)),
         "plants": ((0.3, 1.3, -0.6), (0.3, 0.35, -3.0)),
         "mirror": ((5.6, 1.7, 2.6), (8.2, 1.9, -3.0)),
         "vending": ((0.9, 1.5, 3.4), (0.3, 0.95, 0.0)),
