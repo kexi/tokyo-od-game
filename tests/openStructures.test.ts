@@ -112,7 +112,9 @@ function street(north: number, west: number, east: number, kind: RoadLine["kind"
 }
 
 /** Only streets (no elevated railway). */
-const onlyStreets = (...streets: RoadLine[]): WaysOf => async () => ({ streets, viaducts: [] });
+function onlyStreets(...streets: RoadLine[]): WaysOf {
+  return async () => ({ streets, viaducts: [] });
+}
 
 describe("only a 無壁舎 a street runs under is raised", () => {
   // 0: the deck across the street at 秋葉原駅前, 1: a 料金所 roof by a ramp with no street under it.
@@ -147,7 +149,7 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     expect(passing).toBeNull();
   });
 
-  it("leaves a platform roof up on a viaduct solid, though a street runs under it (南千住駅)", async () => {
+  it("keeps a roof on a viaduct solid, though a street runs under it (南千住駅)", async () => {
     const { geometry, matrix } = tile(boxes);
     // The elevated railway along the deck's length, as GSI's 鉄道中心線 橋・高架 would run.
     const railway = { coords: street(0, -13, -13).coords };
