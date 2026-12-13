@@ -1495,3 +1495,16 @@ assets:
     notes: >-
       配置・点灯予定・デッキの高さ（deckLevels）は landmark-placements（public/data/landmarks.json）の rainbow_bridge。
       y = T.P. の標高（baseHeight 0）。_far.glb は遠景だけの別ファイル。
+
+  # ---------------------------------------------------------------- 色調整
+  - id: street-grade-lut
+    name: 街の色調整の表（3D LUT）
+    purpose: トーンマップ（AgX）の後に掛け、明暗の差・彩度・影の青みと明部の暖かみを軽く足す。信号の灯色はそのまま通す。
+    kind: data
+    files: [assets/grade/street.cube]
+    generator: { script: [scripts/gradeLut.ts, src/render/gradeLook.ts], recipe: make-grade-lut }
+    made_by: procedural
+    source: 自作（式は src/render/gradeLook.ts。外部の LUT や写真は使っていない）
+    license: repo
+    used_by: [src/render/grade.ts]
+    docs: [knowledge/tone-mapping.md]

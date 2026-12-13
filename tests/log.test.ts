@@ -69,7 +69,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   place_link_shared: { via: "clipboard", nearPrivate: false },
   data_loaded: { pois: 2310, geoid: true },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
-  renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4 },
+  renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4, toneMap: "agx" },
+  grade_lut_failed: { error: "Error: x" },
   gpu_device_lost: { reason: null, error: "device lost" },
   pipelines_compiled: { durationMs: 1840 },
   pipelines_skipped: { setting: "off" },
@@ -943,6 +944,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   kerbside_spec_written: { file: "assets/kerbside/parts.json" },
   signal_heads_written: { file: "assets/signals/heads.json", heads: 5 },
   rooftop_spec_written: { file: "assets/rooftops/parts.json" },
+  grade_lut_written: { file: "assets/grade/street.cube", size: 17 },
   street_tree_data_written: {
     rows: 144183,
     medium: 60016,

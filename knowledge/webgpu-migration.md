@@ -182,7 +182,7 @@ WebGPU に同期の読み戻しは無い。2026-10-05 からは、違反の次�
 
 ## キャンバスの画像（F12/0 のスクリーンショット、違反の記録の画面）
 
-present と同じタスクで `canvas.toBlob`（スクリーンショット）/ `createImageBitmap`（違反の記録の画面。2026-10-05 までは `drawImage` + `toDataURL`。JPEG にするのは暗室ワーカー: [違反の瞬間のカクつき](violation-hitch.md)）。WebGPU のキャンバスでも、提示前の現在のテクスチャが読める前提（実機で確認する項目）。
+present と同じタスクで `canvas.toBlob`（スクリーンショット）/ `createImageBitmap`（違反の記録の画面。2026-10-05 までは `drawImage` + `toDataURL`。JPEG にするのは暗室ワーカー: [違反の瞬間のカクつき](violation-hitch.md)）。WebGPU のキャンバスでも、提示前の現在のテクスチャが読める前提（実機で確認する項目）。スクリーンショットは描いたコマのタスクでだけ取る（2026-12、`src/game/screenshot.ts`。ダイアログで画面が覆われて描かないコマでは待つ。提示のあとの WebGPU のキャンバスは空で読める）。ボタンはどの画面幅でもツールバーに出し、保存したらシャッターの白い光とトーストを出す。
 
 ## socialAvatars.ts と assetsPage.ts の WebGLRenderer は残した
 
@@ -280,6 +280,8 @@ present と同じタスクで `canvas.toBlob`（スクリーンショット）/ 
 WebGL 版は信号のレンズ（signalModels.ts）とオービスのレンズ・光（orbis.ts）を `toneMapped: false` で描き、画面には材質の色がそのまま（sRGB で）出ていた。WebGPURenderer は `material.toneMapped` を読まない（three の renderers/common・nodes・materials/nodes に参照が無い）。1 枚の HDR フレームを最後に 1 回 ACES + sRGB するので、レンズは暗く、薄くなっていた。[^three-tonemapping]
 
 ## 方法: ACES を逆にたどる（render/untonemapped.ts）
+
+**2026-12-13**: 逆はトーンマップごとに持つようになった。既定の AgX では負のチャンネルを使うので、下の「ACES が出せない色」の緑もそのまま出る（[トーンマップと色調整](tone-mapping.md)）。この節は ACES（画質「色調整」が切のとき）の逆の説明。
 
 見せたい色 d（線形 sRGB、0〜1 に切る。8 bit のキャンバスと同じ）から、three r186 の TSL の `acesFilmicToneMapping`（露出 / 0.6 → ACESInputMat → RRTAndODTFit → ACESOutputMat → 0〜1 に切る）を逆にたどり、出力パスの ACES がちょうど d に戻す放射輝度を描く。
 
@@ -402,6 +404,7 @@ main の 7 コミット（案内標識・車と運転席の寸法・空と光と
 - **WGSL の一様性**: 分岐（If・select の片側ではなく実際の if）の中で微分や暗黙ミップのサンプルを使うと検証エラー。
 - **NodeMaterial.fragmentNode も setupOutput を通る**: `fog` と `premultipliedAlpha` が効く。自前のマテリアルは `fog = false`。
 - **WebGPU のキャンバスへの出力**: `alpha: false`（WebGPURenderer の既定は true で、透明なマテリアルがキャンバスの透け穴になる）、出力ノードもアルファ 1。
+- **`renderOutput` は入力のアルファを色に掛ける**（2026-12-13）: r186 の RenderOutputNode は入力を乗算済みとして扱い、アルファで割る → トーンマップ → 色空間 → アルファを掛ける。結果の `.rgb` を取ってアルファを 1 にしても、色はもうフレームのアルファ倍になっている。フレームのアルファはレンズフレアの探りが 0 を書く所があるので、太陽の中心が黒い四角になった。出力パスは `renderOutput(vec4(input.rgb, 1), …)` と、アルファを 1 にしてから渡す（[空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) の訂正）。
 - **読み戻し**: `readRenderTargetPixels` は無く `readRenderTargetPixelsAsync` だけ。WebGPU は行が上から・256 バイト揃え、WebGL 2 バックエンドは下から・詰め。
 - **ノードフレーム**: FRAME 単位のノード（影の重複判定、BloomNode）はレンダラーのループで進む。`__game.advance()` は step() を直接呼ぶので、その間はフレームが進まない（影がそのフレームの主カメラ分しか描かれない）。
 - **ライトの数が変わると全マテリアルが組み直し**: WebGL と同じ（救急車・駐車監視の PointLight が出入りする）。WebGPU のシェーダー作成は WebGL より重い可能性があり、段階 B・C で計る。

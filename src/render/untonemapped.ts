@@ -1,17 +1,21 @@
 import { Matrix3 } from "three";
 import { MeshBasicNodeMaterial, type Node, type NodeBuilder } from "three/webgpu";
-import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3 } from "three/tsl";
+import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3, vec4 } from "three/tsl";
+import { agxInverse, agxInverseNode } from "./agxInverse";
+import { neutralInverse, neutralInverseNode } from "./neutralInverse";
+import { TONE_MAP, type ToneMapId } from "./toneMap";
 
 /**
  * Colours that must show on screen as they are, not tone-mapped: the lit lamps of the signals and
  * the オービス strobe, which the WebGL version drew with `toneMapped: false` (the display showed the
  * material's colour, sRGB-encoded, and nothing else).
  *
- * Here every material is drawn into one linear HDR frame and ACES + sRGB is applied once at the end
+ * Here every material is drawn into one linear HDR frame, tone-mapped and encoded once at the end
  * (render/frame.ts), so a material cannot opt out of the tone mapping: WebGPURenderer ignores
- * `toneMapped` altogether. Instead such a material outputs the radiance that the frame's ACES maps
- * back to the colour it wants shown. How, for a wanted display colour d (linear sRGB, 0…1), undoing
- * three r186's ACESFilmicToneMapping (nodes/display/ToneMappingFunctions.js) step by step:
+ * `toneMapped` altogether. Instead such a material outputs the radiance that the frame's tone map
+ * (render/toneMap.ts) takes back to the colour it wants shown. AgX's inverse is in agxInverse.ts,
+ * Neutral's in neutralInverse.ts. ACES's, here, for a wanted display colour d (linear sRGB, 0…1),
+ * undoing three r186's ACESFilmicToneMapping (nodes/display/ToneMappingFunctions.js) step by step:
  *   ACES(c) = clamp(OUT · fit(IN · c · exposure / 0.6)),
  *   fit(v)  = (v² + 0.0245786·v − 0.000090537) / (v·((v + 0.432951)·0.983729) + 0.238081)
  * 1. z = OUT⁻¹ · d: what fit() must return (0 ≤ z ≤ 1 for any d in 0…1: OUT⁻¹ has positive entries
@@ -19,8 +23,9 @@ import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3 } from "three
  * 2. Per channel, fit(v) = z is the quadratic (1 − b₂z)v² + (a₁ − b₁z)v − (a₀ + b₀z) = 0; its root
  *    ≥ 0 is v = 2(a₀ + b₀z) / (√disc + a₁ − b₁z) (the conjugate form of the quadratic formula: no
  *    division by 1 − b₂z, which nears 0 for white, and no cancellation for small z).
- * 3. c·exposure = 0.6 · IN⁻¹ · v, then divided by the exposure of the moment (it follows the time
- *    of day: the renderer's toneMappingExposure, the same node the output pass reads).
+ * 3. c·exposure = 0.6 · IN⁻¹ · v.
+ * Whatever the tone map, the radiance is then divided by the exposure of the moment (it follows the
+ * time of day: the renderer's toneMappingExposure, the same node the output pass reads).
  * Out of gamut: ACES desaturates bright colours, and some it cannot reach from any non-negative
  * radiance (the green lamp 0x19e6b4 above 57 % of its brightness, the amber 0xffc21a above 59 %:
  * IN⁻¹ · v has a negative channel). Those channels are clamped to 0, which keeps the lightness
@@ -110,12 +115,41 @@ export function acesInverse(display: Rgb): [number, number, number] {
   return apply(FROM_IN, v).map((x) => x * 0.6) as [number, number, number];
 }
 
-/** What `untonemapped()` computes in the shader, for the tests: the radiance to draw. */
-export function displayToRadiance(display: Rgb, exposure: number): [number, number, number] {
-  const brightest = Math.max(...display.map((x) => Math.min(Math.max(x, 0), 1)));
-  const fade = Math.min(brightest / NEAR_BLACK, 1);
+/** acesInverse() in the shader, its unreachable channels clamped to 0. */
+function acesInverseNode(shown: Node<"vec3">): Node<"vec3"> {
+  const z = mat3(FROM_OUT).mul(shown);
+  const b = vec3(A1).sub(z.mul(B1));
+  const c = z.mul(B0).add(A0);
+  const disc = max(b.mul(b).add(vec3(1).sub(z.mul(B2)).mul(c).mul(4)), vec3(0));
+  const v = c.mul(2).div(max(sqrt(disc).add(b), vec3(1e-6)));
+  return max(mat3(FROM_IN).mul(v), vec3(0)).mul(0.6);
+}
+
+/** The exposed radiance each tone map shows as a display colour: on the CPU and in the shader. */
+const INVERSES: Readonly<
+  Record<ToneMapId, { cpu: (d: Rgb) => [number, number, number]; gpu: (d: Node<"vec3">) => Node<"vec3"> }>
+> = {
+  aces: {
+    cpu: (d) => acesInverse(d).map((x) => Math.max(x, 0)) as [number, number, number],
+    gpu: acesInverseNode,
+  },
+  agx: { cpu: agxInverse, gpu: agxInverseNode },
+  neutral: { cpu: neutralInverse, gpu: neutralInverseNode },
+};
+
+/**
+ * What `untonemapped()` computes in the shader, for the tests: the radiance to draw. Under AgX a
+ * saturated colour's has a negative channel (agxInverse.ts).
+ */
+export function displayToRadiance(
+  display: Rgb,
+  exposure: number,
+  toneMap: ToneMapId = TONE_MAP,
+): [number, number, number] {
+  const shown = display.map((x) => Math.min(Math.max(x, 0), 1)) as unknown as Rgb;
+  const fade = Math.min(Math.max(...shown) / NEAR_BLACK, 1);
   const e = Math.max(exposure, MIN_EXPOSURE);
-  return acesInverse(display).map((x) => Math.min((Math.max(x, 0) * fade) / e, RADIANCE_MAX)) as [
+  return INVERSES[toneMap].cpu(shown).map((x) => Math.min((x * fade) / e, RADIANCE_MAX)) as [
     number,
     number,
     number,
@@ -123,24 +157,50 @@ export function displayToRadiance(display: Rgb, exposure: number): [number, numb
 }
 
 /**
- * The radiance to draw so that the frame's ACES + sRGB output shows `display` (the linear colour a
- * `toneMapped: false` material would have shown; above 1 shows as 1, as the 8-bit canvas did).
- * The same steps as acesInverse() and displayToRadiance(), which the tests check against a copy of
- * three's ACES.
+ * The radiance to draw so that the frame's tone map + sRGB output shows `display` (the linear colour
+ * a `toneMapped: false` material would have shown; above 1 shows as 1, as the 8-bit canvas did).
+ * The same steps as displayToRadiance(), which the tests check against copies of three's tone maps.
  */
 export function untonemapped(
   display: Node<"vec3">,
   exposure: Node<"float"> = toneMappingExposure as unknown as Node<"float">,
+  toneMap: ToneMapId = TONE_MAP,
 ): Node<"vec3"> {
-  const shown = saturate(display);
-  const z = mat3(FROM_OUT).mul(shown);
-  const b = vec3(A1).sub(z.mul(B1));
-  const c = z.mul(B0).add(A0);
-  const disc = max(b.mul(b).add(vec3(1).sub(z.mul(B2)).mul(c).mul(4)), vec3(0));
-  const v = c.mul(2).div(max(sqrt(disc).add(b), vec3(1e-6)));
-  const exposed = max(mat3(FROM_IN).mul(v), vec3(0)).mul(0.6);
+  const shown = saturate(display).toVar() as Node<"vec3">;
+  const exposed = INVERSES[toneMap].gpu(shown);
   const fade = min(max(shown.x, max(shown.y, shown.z)).div(NEAR_BLACK), 1);
   return min(exposed.mul(fade).div(max(exposure, MIN_EXPOSURE)), vec3(RADIANCE_MAX));
+}
+
+/**
+ * A MeshBasicMaterial that writes its colour signed. Why: NodeMaterial clamps the lighting's result to
+ * ≥ 0 before its output ("force unsigned floats"), while the frame is a signed half float, and AgX's
+ * lamps need their negative channel there (agxInverse.ts). Also for a surface that shows a picture of
+ * the scene drawn earlier (the mirrors): clamped, a red lamp in it would turn pale.
+ */
+export class SignedBasicMaterial extends MeshBasicNodeMaterial {
+  private radiance: Node<"vec3"> | null = null;
+
+  /** The radiance to draw, from the basic lighting's result (the diffuse colour). */
+  protected radianceOf(colour: Node<"vec3">): Node<"vec3"> {
+    return colour;
+  }
+
+  override setupLighting(builder: NodeBuilder): Node {
+    this.radiance = this.radianceOf(super.setupLighting(builder) as Node<"vec3">).toVar() as Node<"vec3">;
+    return this.radiance;
+  }
+
+  override setupOutput(builder: NodeBuilder, outputNode: Node<"vec4">): Node<"vec4"> {
+    // Called with the clamped result, before the fog: the signed one takes its place.
+    const signed = this.radiance ? (vec4(this.radiance, outputNode.a) as Node<"vec4">) : outputNode;
+    return super.setupOutput(builder, signed) as Node<"vec4">;
+  }
+
+  override customProgramCacheKey(): string {
+    // The overrides are not node properties, so three's key would not tell this material apart.
+    return `${super.customProgramCacheKey()}:signed`;
+  }
 }
 
 /**
@@ -148,15 +208,14 @@ export function untonemapped(
  * whatever the exposure: the WebGL `toneMapped: false`. Fog still mixes it toward the haze, in
  * radiance like everything else (WebGL mixed it with a tone-mapped fog colour to the same end).
  */
-export class UntonemappedBasicMaterial extends MeshBasicNodeMaterial {
-  override setupLighting(builder: NodeBuilder): Node {
-    // How: the basic lighting's result (the diffuse colour, all it has here) is the wanted display
-    // colour; the radiance replaces it before the fog and the output.
-    return untonemapped(super.setupLighting(builder) as Node<"vec3">);
+export class UntonemappedBasicMaterial extends SignedBasicMaterial {
+  protected override radianceOf(colour: Node<"vec3">): Node<"vec3"> {
+    // How: the basic lighting's result is the wanted display colour; the radiance replaces it before
+    // the fog and the output.
+    return untonemapped(colour);
   }
 
   override customProgramCacheKey(): string {
-    // setupLighting is not a node property, so three's key would not tell this material apart.
-    return `${super.customProgramCacheKey()}:untonemapped`;
+    return `${super.customProgramCacheKey()}:untonemapped-${TONE_MAP}`;
   }
 }

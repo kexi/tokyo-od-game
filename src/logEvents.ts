@@ -160,7 +160,9 @@ export const LOG_EVENTS = {
   place_link_shared: info({ via: z.string(), nearPrivate: z.boolean() }),
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
-  renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count }),
+  renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count, toneMap: z.string() }),
+  /** src/render/grade.ts could not load the colour table: the picture is not graded. */
+  grade_lut_failed: failedWith(),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),
   pipelines_compiled: info({ durationMs: z.number() }),
   /**
@@ -1903,6 +1905,7 @@ export const LOG_EVENTS = {
   signal_heads_written: info({ file: z.string(), heads: count }),
   /** scripts/rooftopSpec.ts wrote the sizes rooftop_parts.py models from. */
   rooftop_spec_written: info({ file: z.string() }),
+  grade_lut_written: info({ file: z.string(), size: count }),
   /**
    * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`
    * (中木), `low` (under 2 m), `outside` (the 23 wards) and `doubled` (within 0.8 m of a taller one) left

@@ -1,0 +1,228 @@
+{
+  "name": "tonemap",
+  "description": "トーンマップと色調整（src/render/toneMap.ts・grade.ts）の見比べ。業務街・商業街・袖看板の通り・レインボーブリッジの遠景を昼・夕方・夜・雨（夜の雨も）で、信号の灯を昼・夜で撮る。トーンマップは base の URL で選ぶ（例 http://localhost:5199/tokyo-od-game/?tonemap=aces、色調整なしは &grade=0）。周には数えず --out で別々のフォルダに撮る。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261213,
+    "moment": "2026-12-13T11:30:00+09:00",
+    "hide": ["pedestrians", "traffic"],
+    "quietS": 5,
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "weather": "clear",
+        "moment": "2026-12-13T11:30:00+09:00"
+      },
+      {
+        "id": "dusk",
+        "time": "evening",
+        "weather": "clear",
+        "moment": "2026-12-13T16:05:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "weather": "clear",
+        "moment": "2026-12-13T19:30:00+09:00"
+      },
+      {
+        "id": "rain",
+        "time": "day",
+        "weather": "rain",
+        "moment": "2026-12-13T14:00:00+09:00"
+      },
+      {
+        "id": "nightrain",
+        "time": "night",
+        "weather": "rain",
+        "moment": "2026-12-13T19:30:00+09:00"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "id": "marunouchi",
+      "start": [35.6775, 139.7633],
+      "views": [
+        {
+          "id": "marunouchi-3chome",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6772,
+            "lon": 139.7632,
+            "headingDeg": 12,
+            "lookAheadM": 70
+          },
+          "note": "丸の内三丁目の交差点（139.763055, 35.676876）の北の 6 車線の通り（仲通りではない）",
+          "expect": {
+            "facade": "業務施設はガラスかコンクリートのオフィス、窓の点き方はオフィス",
+            "shops": "業務施設の一部の 1 階にショーウィンドウと看板帯、夜は店の灯り"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shinjuku",
+      "start": [35.6925, 139.7028],
+      "views": [
+        {
+          "id": "shinjuku-lane",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69422,
+            "lon": 139.702664,
+            "headingDeg": 201,
+            "lookAheadM": 40
+          },
+          "note": "歌舞伎町一丁目の幅 4.3 m の道（看板の見える数で選んだ地点）",
+          "expect": {
+            "signs": "道路側の壁の角から直角に突き出し、階ごとに縦に重なる。路面から 4.5 m より上",
+            "night": "夜は営業中の店だけ内照で光り、深夜は多くが消える。光がにじんで字が読めなくなっていない"
+          }
+        },
+        {
+          "id": "shinjuku-shinjuku-dori",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6918,
+            "lon": 139.7028,
+            "headingDeg": 115,
+            "lookAheadM": 70
+          },
+          "note": "新宿通り、新宿駅東口（139.701771, 35.692251）と新宿三丁目（139.704836, 35.690884）の間",
+          "expect": {
+            "facade": "商業施設は雑居ビル・タイル張りが多い",
+            "shops": "ほとんどの建物の 1 階に店、深夜はシャッターが下りるか 24 時間の店だけ点く"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rainbow",
+      "start": [35.6361, 139.7642],
+      "params": {
+        "expressway": ""
+      },
+      "views": [
+        {
+          "id": "bridge-north",
+          "camera": "free",
+          "eye": {
+            "lat": 35.638,
+            "lon": 139.759,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.656,
+            "lon": 139.756,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "レインボーブリッジの上から北。浜崎橋へ向かう高速と海岸通りに、白（こちらへ来る）と赤（離れる）の帯が流れて見える",
+            "near": "橋の上の近くには点の光が浮いていない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "signal",
+      "start": [35.68043, 139.76424],
+      "views": [
+        {
+          "id": "arrow-driver-30",
+          "camera": "driver",
+          "target": {
+            "signal": {
+              "arrow": true
+            }
+          },
+          "distanceM": 30,
+          "lateralM": 1.5,
+          "expect": {
+            "head": "右折矢印付きの横型灯器",
+            "order": "左から青・黄・赤、矢印は赤の下"
+          },
+          "state": {
+            "signalStep": "arrow"
+          }
+        },
+        {
+          "id": "lamp-green",
+          "camera": "pedestrian",
+          "target": {
+            "signal": {
+              "arrow": true
+            }
+          },
+          "distanceM": 16,
+          "fov": 9,
+          "expect": {
+            "lamp": "灯の色が材質の色のまま見える（青 #19e6b4）"
+          },
+          "state": {
+            "signalStep": "green"
+          }
+        },
+        {
+          "id": "lamp-yellow",
+          "camera": "pedestrian",
+          "target": {
+            "signal": {
+              "arrow": true
+            }
+          },
+          "distanceM": 16,
+          "fov": 9,
+          "expect": {
+            "lamp": "灯の色が材質の色のまま見える（黄 #ffc21a）"
+          },
+          "state": {
+            "signalStep": "yellow"
+          }
+        },
+        {
+          "id": "lamp-red",
+          "camera": "pedestrian",
+          "target": {
+            "signal": {
+              "arrow": true
+            }
+          },
+          "distanceM": 16,
+          "fov": 9,
+          "expect": {
+            "lamp": "灯の色が材質の色のまま見える（赤 #ff2a1a）"
+          },
+          "state": {
+            "signalStep": "red"
+          }
+        }
+      ],
+      "looks": [
+        {
+          "id": "day",
+          "time": "day",
+          "weather": "clear",
+          "moment": "2026-12-13T11:30:00+09:00"
+        },
+        {
+          "id": "night",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "nightrain",
+          "time": "night",
+          "weather": "rain",
+          "moment": "2026-12-13T19:30:00+09:00"
+        }
+      ]
+    }
+  ]
+}
