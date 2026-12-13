@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   densify,
   kerbTops,
+  ringEdges,
   liftedHeights,
   polygonsOf,
   roadAreaLampWidth,
@@ -160,7 +161,7 @@ const TEN_M = [new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new V
 const topsOf = (ring: Vector2[], isHole: boolean) => {
   const b = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
   const level = ring.map(() => 1);
-  kerbTops(ring, 0, ring, level, isHole, b, () => 1);
+  kerbTops(ring, 0, ring, level, ringEdges(ring, 0, ring.length, isHole), b, () => 1);
   return b;
 };
 /** y of each triangle's normal. */
@@ -191,6 +192,19 @@ describe("kerbTops (the 歩車道境界ブロック's tops on the paving's edge)
     expect(upsOf(b).every((y) => y > 0)).toBe(true);
     const ys = b.pos.filter((_, i) => i % 3 === 1);
     expect(ys.every((y) => y > 1 && y < 1.01)).toBe(true);
+  });
+
+  it("leaves out an edge another piece of 歩道 goes on past, square at its neighbours", () => {
+    // Paving east of x 10: the edge from (10, 0) to (10, 10) is shared.
+    const edges = ringEdges(TEN_M, 0, 4, false, (x) => x > 10);
+    expect(edges.open).toEqual([true, false, true, true]);
+    const b = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
+    kerbTops(TEN_M, 0, TEN_M, [1, 1, 1, 1], edges, b, () => 1);
+    expect(b.idx).toHaveLength(3 * 6);
+    const xs = b.pos.filter((_, i) => i % 3 === 0);
+    // The strips meeting it end square at x 10, not mitred in to 9.85.
+    expect(Math.max(...xs)).toBeCloseTo(10, 9);
+    expect(xs.filter((x) => Math.abs(x - 9.85) < 1e-9)).toHaveLength(0);
   });
 
   it("lies outside a hole: the paving is round it", () => {
