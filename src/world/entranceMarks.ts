@@ -11,7 +11,7 @@ import {
   TextureLoader,
   Vector3,
 } from "three";
-import { attribute, texture, uv as uvNode } from "three/tsl";
+import { attribute, color, texture, uv as uvNode } from "three/tsl";
 import { MeshStandardNodeMaterial } from "three/webgpu";
 import sheetUrl from "../../assets/expressway/entrance/entrance.png?url";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
@@ -121,10 +121,10 @@ const PAVING_LIFT = 0.025;
  * The faces' glow at night, over their albedo. The ETC board is lit from inside (as the 案内標識 of an
  * entrance are); the boards at the mouth are lit by the lamps there, which the game does not place,
  * so they glow a little. Without it all three were dark and unreadable at 20:00 (round 1 on the Mac).
- * The steel only a trace, to read about as the 壁高欄 beside it (0.12 with the lamps' light was white,
- * round 3 on the Mac).
+ * The steel only a little, to read about as the 壁高欄 beside it (0.12 with the lamps' light was white,
+ * round 3 on the Mac; 0.015 left it under the wall and the posts near black, round 4).
  */
-const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.015 } as const;
+const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.05 } as const;
 const GLOW_ATTRIBUTE = "entranceGlow";
 /** The painted 「ETC」 is cut into strips this long along the lane, so it bends with the ramp. */
 const TEXT_STRIP_M = 0.5;
@@ -650,10 +650,9 @@ export class EntranceMarks {
 
   constructor(private readonly scene: Scene) {
     // The gate's own lights and the lamps at the mouth (which the game does not place) keep the
-    // steel and posts from going black where no street lamp reaches.
-    this.structure.emissiveNode = attribute<"vec3">("color", "vec3")
-      .mul(GLOW.structure)
-      .mul(facadeUniforms.uNight);
+    // steel and posts from going black: all of it glows as the steel does, so the darker posts
+    // (11 of 255 at night by their own colour, round 4) read as well as the beam.
+    this.structure.emissiveNode = color(new Color(STEEL)).mul(GLOW.structure).mul(facadeUniforms.uNight);
     new TextureLoader().loadAsync(sheetUrl).then(
       (t) => {
         t.colorSpace = SRGBColorSpace;

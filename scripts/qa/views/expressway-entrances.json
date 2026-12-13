@@ -140,10 +140,10 @@
           "id": "shiodome-gate-driver",
           "camera": "driver",
           "target": {
-            "expressway": "23705286:1",
-            "share": 0.82
+            "expressway": "45068172:1",
+            "share": 0.1176
           },
-          "distanceM": 25,
+          "distanceM": 36.35,
           "fov": 50,
           "expect": {
             "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）。夜も板の文字が読める",
@@ -154,10 +154,10 @@
           "id": "shiodome-gate-near",
           "camera": "driver",
           "target": {
-            "expressway": "23705286:1",
-            "share": 0.82
+            "expressway": "45068172:1",
+            "share": 0.1176
           },
-          "distanceM": 10,
+          "distanceM": 21.35,
           "fov": 60,
           "expect": {
             "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）。夜も板の文字が読める"
@@ -167,12 +167,12 @@
           "id": "shiodome-road-text-overhead",
           "camera": "overhead",
           "target": {
-            "expressway": "23705286:1",
-            "share": 0.24
+            "expressway": "45068172:1",
+            "share": 0.0588
           },
           "altitudeM": 9,
           "pitchDeg": 60,
-          "angleDeg": 0,
+          "angleDeg": 180,
           "fov": 50,
           "expect": {
             "strips": "路面の「ETC」が車線の曲がりに沿い、字が傾いたり途切れたりしない。字の奥や横に細い線（図柄シートのにじみ）が無い"
