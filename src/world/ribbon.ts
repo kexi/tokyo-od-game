@@ -11,6 +11,15 @@ const MITER_COS_MIN = 0.5;
  * mitre), and how much of that each side keeps (1, less on the inside of a turn tighter than the
  * strip is wide: `lateralAt`).
  */
+/** How far the markings lie above the street ribbons' asphalt (m). */
+export const PAINT_LIFT = 0.025;
+
+/**
+ * How far PLATEAU's asphalt lies above the streets' ribbons (m): on top of them, where both are
+ * drawn, and under the markings (PAINT_LIFT above the ribbons).
+ */
+export const ROAD_AREA_RAISE = 0.012;
+
 export type RibbonRow = {
   s: number;
   pos: Vector3;

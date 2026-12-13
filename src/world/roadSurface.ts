@@ -54,7 +54,7 @@ import {
   type MarkingBar,
 } from "./roadMarkings";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
-import { lateralAt, ribbonRows } from "./ribbon";
+import { lateralAt, PAINT_LIFT, ribbonRows, ROAD_AREA_RAISE } from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
@@ -69,7 +69,7 @@ import { retireObject } from "../render/retire";
 // photo show through.
 const ACROSS = 2.5;
 const LIFT = STREET_LIFT_M;
-const PAINT = 0.025; // markings above the asphalt
+const PAINT = PAINT_LIFT; // markings above the asphalt
 
 /**
  * `st`: per vertex the street cross-section for the wet shading (streetLights.ts): lateral offset
@@ -680,12 +680,6 @@ export class RoadSurface {
     yield;
   }
 }
-
-/**
- * How far PLATEAU's asphalt lies above the streets' ribbons (m): on top of them, where both are
- * drawn, and under the markings (PAINT above the ribbons).
- */
-export const ROAD_AREA_RAISE = 0.012;
 
 /**
  * PLATEAU 道路 LOD2's carriageway and junction boxes (車道部・車道交差部) drawn as asphalt, in the

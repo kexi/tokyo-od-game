@@ -49,6 +49,13 @@ export const SHAPE_LIMITS = {
   markedShareMin: 0.5,
   /** L3: streets shorter than this (m) are not judged (junction to junction, all of it is the box's edge). */
   markedMinLengthM: 30,
+  /**
+   * L5: a street's longitudinal lines may sink under the asphalt beside them for at most this long
+   * (m, summed over its lines). Half a metre: a dash is 5 m, so shorter runs are specks.
+   */
+  buriedLineM: 0.5,
+  /** L5: spacing (m) of the probes between two of a line's vertices. */
+  buriedProbeM: 0.5,
 } as const;
 
 /**
