@@ -197,6 +197,7 @@ export const ja = {
   "graphics.reflections": "空の映り込み",
   "graphics.bloom": "光のにじみ（ブルーム）",
   "graphics.lensFlare": "レンズフレア",
+  "graphics.grading": "色調整（カラーグレーディング）",
   "graphics.motionBlur": "ブラー（速度と旋回）",
   "graphics.windows": "夜の窓",
   "graphics.windowsRooms": "部屋の奥行き",

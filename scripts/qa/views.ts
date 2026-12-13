@@ -79,6 +79,8 @@ const graphics = flag("graphics") ? (JSON.parse(flag("graphics")!) as Record<str
 const graphicsPreload = graphics
   ? `localStorage.setItem("tod.graphics", ${JSON.stringify(JSON.stringify(graphics))});`
   : null;
+/** --png: lossless shots, for reading a small lamp's colour (a JPEG spreads its chroma). Use it with --out. */
+const extension = argv.includes("--png") ? "png" : "jpg";
 const only = flag("only")?.split(",").filter(Boolean) ?? null;
 
 // Before any directory is made: a dead server must not leave an empty round behind.
@@ -319,7 +321,7 @@ async function measureProbes(
     b,
     `(async () => {
     const picture = new Image();
-    picture.src = "data:image/jpeg;base64,${data}";
+    picture.src = "data:image/${extension === "png" ? "png" : "jpeg"};base64,${data}";
     await picture.decode();
     const c = document.createElement("canvas");
     c.width = picture.width;
@@ -420,7 +422,7 @@ async function plateLuminance(
     b,
     `(async () => {
       const img = new Image();
-      img.src = "data:image/jpeg;base64,${data}";
+      img.src = "data:image/${extension === "png" ? "png" : "jpeg"};base64,${data}";
       await img.decode();
       const c = new OffscreenCanvas(img.width, img.height);
       const g = c.getContext("2d");
@@ -524,7 +526,7 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
     throw new Error(`the world did not settle around the view: ${JSON.stringify(settled)}`);
   // Read the target again: lamps change, a plate may have been rebuilt meanwhile.
   const aim = spec ? await findTarget(b, spec, start) : null;
-  const image = `${key}.jpg`;
+  const image = `${key}.${extension}`;
   await b.screenshot(join(out, image), 85);
   const probes = view.probes?.length ? await measureProbes(b, join(out, image), view.probes) : null;
   if (probes) probeRecords.push({ shot: key, view: view.id, look: look.look, probes });

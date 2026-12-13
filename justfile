@@ -336,6 +336,10 @@ make-signboard-textures:
     pnpm exec oxfmt assets/signboards/shops.json
     uv run scripts/textures/signboard_textures.py
 
+# 街の色調整の表（トーンマップの後に掛ける 17³ の 3D LUT）assets/grade/street.cube を src/render/gradeLook.ts から書き出す
+make-grade-lut:
+    pnpm exec tsx scripts/gradeLut.ts
+
 # 可搬式オービス（三脚の測定部・ストロボ・地面のケース）を Blender CLI でモデリングし public/models/portable_orbis.glb を書き出す
 make-portable-orbis-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/portable_orbis.py -- public/models/portable_orbis.glb
