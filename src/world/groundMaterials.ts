@@ -37,11 +37,12 @@ export const GROUND_FAR_M = 520;
 export const groundDetail = uniform(1);
 
 /**
- * Why not load in Node: the tests build terrain materials without a DOM, and TextureLoader needs
- * one; an empty texture keeps the material's shape (and its program key) the same.
+ * Why not load in Node: the tests build terrain materials without a DOM (or with a stub of one),
+ * and TextureLoader needs one; an empty texture keeps the material's shape (and its program key) the same.
  */
 function tile(url: string): Texture {
-  const isBrowser = typeof document !== "undefined";
+  // Some tests stub a partial `document`; the loader needs createElementNS.
+  const isBrowser = typeof document !== "undefined" && typeof document.createElementNS === "function";
   const t = isBrowser ? new TextureLoader().load(url) : new Texture();
   t.wrapS = t.wrapT = RepeatWrapping;
   t.anisotropy = 8;
