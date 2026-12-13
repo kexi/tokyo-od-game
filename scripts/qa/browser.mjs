@@ -2,11 +2,55 @@
 // QA scripts. Each run uses a throwaway profile that is deleted afterwards: profiles cache
 // hundreds of MB of map tiles (90 left behind once filled the disk with 35 GB).
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+/** The app inside a Chrome for Testing build's folder (Puppeteer's and Playwright's both ship it). */
+const FOR_TESTING_APP = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+
+/**
+ * The Chrome for Testing builds on this machine, newest folder name first: /Applications, then
+ * Puppeteer's (~/.cache/puppeteer/chrome/<build>/chrome-mac-*) and Playwright's
+ * (~/Library/Caches/ms-playwright/chromium-<n>/chrome-mac*) caches.
+ */
+export function chromeForTestingPaths(home = homedir()) {
+  const found = [join("/Applications", FOR_TESTING_APP)];
+  const caches = [join(home, ".cache/puppeteer/chrome"), join(home, "Library/Caches/ms-playwright")];
+  for (const cache of caches) {
+    if (!existsSync(cache)) continue;
+    const builds = readdirSync(cache)
+      .filter((d) => !d.startsWith("."))
+      .toSorted((a, b) => b.localeCompare(a, "en", { numeric: true }));
+    for (const build of builds) {
+      const dir = join(cache, build);
+      const platforms = existsSync(dir) ? readdirSync(dir).filter((d) => d.startsWith("chrome-mac")) : [];
+      for (const platform of platforms) found.push(join(dir, platform, FOR_TESTING_APP));
+    }
+  }
+  return found.filter((path) => existsSync(path));
+}
+
+/**
+ * The Chrome the QA scripts drive: $CHROME, else a Chrome for Testing build, else the installed
+ * Google Chrome. Why not Google Chrome first, as before: macOS takes the headless one for the
+ * person's own Chrome already running, and their Chrome then opened no window while a run lasted
+ * (2026-12-13), whatever profile the run used. Chrome for Testing is an app of its own (and has the
+ * GPU: the game ran at 60 fps in it).
+ */
+function chromePath() {
+  if (process.env.CHROME) return process.env.CHROME;
+  const forTesting = chromeForTestingPaths()[0];
+  if (forTesting) return forTesting;
+  console.warn(
+    "[qa] Chrome for Testing not found: driving the installed Google Chrome, whose own windows will not open " +
+      "while this runs (npx @puppeteer/browsers install chrome@stable, or set CHROME)",
+  );
+  return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+}
+
+/** Resolved at the first launch, so that importing this module warns about nothing. */
+let chromeBinary = null;
 
 /**
  * Open `url` in a fresh headless Chrome. `preload` is page-side JS run in every document before the
@@ -187,7 +231,7 @@ export async function launch(
   const start = async () => {
     const profile = mkdtempSync(join(tmpdir(), "tokyo-qa-"));
     const chrome = spawn(
-      CHROME,
+      (chromeBinary ??= chromePath()),
       [
         // A window on a fresh profile first shows the first-run dialog instead of a page.
         ...(headed

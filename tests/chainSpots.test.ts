@@ -14,8 +14,11 @@ import {
 import {
   BAND,
   CANOPY,
+  artGlow,
+  CANOPY_UNDER_GLOW,
   canopyRect,
   planSpot,
+  stationStreets,
   type BoxPart,
   type ChainProbe,
   type StreetNear,
@@ -201,6 +204,7 @@ describe("the made-up chains", () => {
 function world(
   half: number,
   boxes: Array<{ x0: number; x1: number; z0: number; z1: number; top: number }>,
+  poles: Array<[number, number]> = [],
 ): ChainProbe {
   const inBox = (x: number, z: number) => boxes.find((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
   return {
@@ -211,6 +215,7 @@ function world(
     },
     isRoad: (_x, z) => Math.abs(z) < half,
     groundAt: () => 10,
+    isCrowded: (x, z) => poles.some(([px, pz]) => Math.hypot(px - x, pz - z) < 1.6),
     wall: (x, y, z, dx, dz, reach): WallHit | null => {
       // March the ray: the first box it enters below the box's top.
       for (let d = 0; d <= reach; d += 0.02) {
@@ -337,6 +342,90 @@ describe("what stands at a place", () => {
       [-4, 12],
     ];
     expect(canopyRect(0, 9, tiny, s)).toBeNull();
+  });
+
+  it("does not lay a canopy into a neighbour's roof that stands between its corners", () => {
+    // A 4 m wide two-storey house reaching into the middle of the canopy's back half, clear of every corner.
+    const probe = world(5, [{ x0: -2, x1: 2, z0: 14, z1: 40, top: 7 }]);
+    const outline: Array<[number, number]> = [
+      [-15, 12],
+      [15, 12],
+      [15, -12],
+      [-15, -12],
+    ];
+    const plan = partsOf(planSpot("fuel_red", 0, 17, outline, probe));
+    const roof = plan.find((p) => p.underGlow);
+    if (roof) expect(roof.z + roof.d / 2).toBeLessThan(14);
+  });
+
+  it("puts the price sign past the canopy's other end when the first end is taken", () => {
+    // A wall flush with the kerb past the canopy's +x end.
+    const probe = world(5, [{ x0: 10.5, x1: 30, z0: 5.2, z1: 30, top: 6 }]);
+    const outline: Array<[number, number]> = [
+      [-11, 12],
+      [11, 12],
+      [11, -12],
+      [-11, -12],
+    ];
+    const plan = partsOf(planSpot("fuel_blue", 0, 17, outline, probe));
+    const sign = plan.find((p) => p.front === "panel");
+    expect(sign).toBeDefined();
+    expect(sign?.x).toBeLessThan(0);
+  });
+
+  it("faces a station to the wide street at its side rather than the lane nearer it", () => {
+    // A 16 m street along x (z = 0) and a 3 m lane along z at x = 20; the station between them.
+    const lane = { x: 20, half: 1.5 };
+    const main = 8;
+    const probe: ChainProbe = {
+      street: (x, z, reach) => {
+        const dMain = Math.abs(z);
+        const dLane = Math.abs(x - lane.x);
+        if (Math.min(dMain, dLane) > reach) return null;
+        return dLane < dMain
+          ? { x: lane.x, z, tx: 0, tz: 1, nx: x >= lane.x ? 1 : -1, nz: 0, half: lane.half, dist: dLane }
+          : { x, z: 0, tx: 1, tz: 0, nx: 0, nz: z >= 0 ? 1 : -1, half: main, dist: dMain };
+      },
+      isRoad: (x, z) => Math.abs(z) < main || Math.abs(x - lane.x) < lane.half,
+      groundAt: () => 10,
+      isCrowded: () => false,
+      wall: () => null,
+      roofOver: () => false,
+    };
+    const near = probe.street(10, 18, 45);
+    expect(near?.half).toBe(lane.half);
+    const [best] = stationStreets(10, 18, null, near as StreetNear, probe);
+    expect(best.half).toBe(main);
+    expect(best.nz).toBeCloseTo(1);
+    const roof = partsOf(planSpot("fuel_red", 10, 18, null, probe)).find((p) => p.underGlow);
+    // Laid along the wide street (x), its face to it.
+    expect(roof?.fz).toBeCloseTo(-1);
+  });
+
+  it("moves a price sign off a street lamp standing at the kerb", () => {
+    const outline: Array<[number, number]> = [
+      [-11, 12],
+      [11, 12],
+      [11, -12],
+      [-11, -12],
+    ];
+    // A lamp where the sign would go past the canopy's +x end (x 11, 0.8 m in from the kerb).
+    const probe = world(5, [], [[11, 5.6]]);
+    const sign = partsOf(planSpot("fuel_red", 0, 17, outline, probe)).find((p) => p.front === "panel");
+    expect(sign).toBeDefined();
+    expect(Math.hypot((sign?.x ?? 0) - 11, (sign?.z ?? 0) - 5.6)).toBeGreaterThan(1.6);
+  });
+
+  it("slides a store's kerb pole sign along the street past a lamp", () => {
+    const probe = world(4, [], [[0, 4.8]]);
+    const pole = partsOf(planSpot("conv_blue", 0, 12, null, probe)).find((p) => p.front === "pole");
+    expect(pole).toBeDefined();
+    expect(Math.abs(pole?.x ?? 0)).toBeCloseTo(2.5);
+  });
+
+  it("dims white faces and the canopy's under side at night", () => {
+    expect(artGlow("conv_green")).toBeLessThan(artGlow("conv_blue"));
+    expect(CANOPY_UNDER_GLOW).toBeLessThan(0.5);
   });
 
   it("skips a place with no street near", () => {
