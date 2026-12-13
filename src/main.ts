@@ -1102,7 +1102,8 @@ async function main(): Promise<void> {
       roadAreas: paving.roads,
       isOpen: isUnbuilt,
     });
-    const plan = await work.run(steps);
+    isPlanningSidewalks = true;
+    const plan = await work.run(steps).finally(() => (isPlanningSidewalks = false));
     const ms = Math.round(performance.now() - started);
     // A piece's ring is its inner edge forward and its outer edge back, a point every 2 m.
     const points = plan.polygons.flatMap(({ rings: [ring] }) => {
@@ -1251,6 +1252,8 @@ async function main(): Promise<void> {
    * new plan is waited for or made, and looked at against it once it is in.
    */
   const wallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
+  /** Whether a sidewalk plan is being made (planPaving). */
+  let isPlanningSidewalks = false;
   /**
    * A tile's buildings came: look for them over the planned 歩道 after the next physics step (a
    * collider made now is hit by no ray before world.step: looked at at once, 3 of 5 loads of 中野
@@ -1276,8 +1279,9 @@ async function main(): Promise<void> {
    */
   const checkWalls = () => {
     const plan = lastPaving?.plan;
-    // No plan: the next one looks for every building there is.
-    if (!plan) wallsWaiting.length = 0;
+    // No plan and none being made: the next one looks for every building there is. While the first
+    // is made, the buildings wait for it (it may have looked past them already).
+    if (!plan && !isPlanningSidewalks) wallsWaiting.length = 0;
     if (!plan || plan.isStale) return;
     const isUnder = wallsWaiting.some(({ centre, radius }) =>
       plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
