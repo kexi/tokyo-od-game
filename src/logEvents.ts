@@ -176,6 +176,12 @@ export const LOG_EVENTS = {
   rooftop_model_failed: failedWith(),
   /** src/world/rooftops.ts could not read a tile's roofs: they stay bare, the rest goes on. */
   rooftop_read_failed: failedWith(),
+  /** src/world/streetTrees.ts could not load public/models/street_trees.glb: no trees are drawn. */
+  street_trees_model_failed: failedWith(),
+  /** The 街路樹 of a road network could not be planned (main.ts plantTrees): the last ones stand. */
+  street_trees_failed: failedWith(),
+  /** src/world/streetTreeData.ts could not read public/data/trees: the network goes without trees. */
+  street_tree_tiles_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
@@ -559,7 +565,7 @@ export const LOG_EVENTS = {
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
    * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
-   * noRoom, blocked, parked, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
+   * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({
     judged: count,
@@ -568,6 +574,22 @@ export const LOG_EVENTS = {
     empty: counts,
     cpuMs: z.number(),
     maxSliceMs: z.number(),
+  }),
+  /**
+   * src/world/streetTrees.ts placed the 街路樹 of the road network: `surveyed` of the 都道's survey (of
+   * them `moved` out of the carriageway or along from a post) and `added` on the streets it does not
+   * cover, `pruned` of both from below for a signal or a sign, those left out by reason (`skipped`:
+   * noModel, carriageway, corner, post, signal, parked, crosswalk, near, sight), and `underDeck` left
+   * out for a viaduct.
+   */
+  street_trees_placed: info({
+    surveyed: count,
+    added: count,
+    moved: count,
+    pruned: count,
+    skipped: counts,
+    underDeck: count,
+    durationMs: z.number(),
   }),
   /**
    * src/world/utilityPoles.ts placed the 電柱 of the road network: `poles` placed (before any is
@@ -1881,6 +1903,24 @@ export const LOG_EVENTS = {
   signal_heads_written: info({ file: z.string(), heads: count }),
   /** scripts/rooftopSpec.ts wrote the sizes rooftop_parts.py models from. */
   rooftop_spec_written: info({ file: z.string() }),
+  /**
+   * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`
+   * (中木), `low` (under 2 m), `outside` (the 23 wards) and `doubled` (within 0.8 m of a taller one) left
+   * out; `trees` written over `tiles` files, `bytes` in all, of `species` names.
+   */
+  street_tree_data_written: info({
+    rows: count,
+    medium: count,
+    low: count,
+    outside: count,
+    doubled: count,
+    trees: count,
+    tiles: count,
+    bytes: count,
+    species: count,
+  }),
+  /** scripts/streetTreeSpec.ts wrote the sizes street_trees.py models from. */
+  street_tree_spec_written: info({ file: z.string() }),
   /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */
   utility_pole_spec_written: info({ file: z.string() }),
   /** scripts/signboardShops.ts wrote the invented shops signboard_textures.py draws. */
