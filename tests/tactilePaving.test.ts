@@ -108,6 +108,12 @@ describe("the 誘導用ブロック laid on the paving", () => {
     expect(byWay.size).toBe(3);
   });
 
+  it("leave out an end of which only a few would fit on the 歩道", () => {
+    // Paving only round the middle of the −z side's first row: 3 点状 fit, no more.
+    const few = (x: number, z: number) => z < -4.9 && z > -5.65 && Math.abs(x) < 0.46;
+    expect(tactileQuads(cuts, few, ground).blocks).toHaveLength(0);
+  });
+
   it("are none away from a cut-down or off the ground", () => {
     expect(tactileQuads(new KerbCutDowns(), () => true, ground).blocks).toHaveLength(0);
     expect(

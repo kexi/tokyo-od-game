@@ -66,6 +66,13 @@ describe("the kerb drawn (KerbLine, W7)", () => {
     expect(wide.kerb.across(seg, pos, dir, 1, 8.6, 0.6, 0.25) - wide.kerbAt).toBeCloseTo(0.6, 1);
   });
 
+  it("reads a narrow 歩道's far edge to centimetres (a 2.1 m one is not taken for 2.25 m)", () => {
+    const { graph, seg, kerbAt, kerb } = setUp((h) => h + 0.1, 2.1);
+    const { pos, dir } = graph.sample(seg, 200);
+    const set = kerb.across(seg, pos, dir, 1, 8.6, 0.6, 0.25) - kerbAt;
+    expect(set).toBeCloseTo(2.1 - 1.5 - 0.12, 1);
+  });
+
   it("reaches a 横断歩道's mouth past the kerb drawn where it lies past the 幅員's edge", () => {
     const { graph, seg, kerbAt } = setUp(() => 9.5, 4);
     const far = new KerbLine((_x, z) => Math.abs(z) >= 10.5 && Math.abs(z) <= 14);

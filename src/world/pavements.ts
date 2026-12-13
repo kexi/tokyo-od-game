@@ -521,6 +521,12 @@ const TACTILE_LIFT = 0.006;
  * (`isPaving`, local x, z), each corner at the paving's height there (ground + the cut-down's kerb)
  * plus TACTILE_LIFT. uv: the left half of tactileTexture for 点状, the right for 線状, v into the 歩道.
  */
+/**
+ * The fewest of a crossing end's 誘導用ブロック laid (of 14 点状 + 4 線状): fewer fit on the 歩道 only
+ * at its edge, where 1–4 lay alone (25 tiles: 54 ends).
+ */
+const TACTILE_END_LEAST = 5;
+
 export function tactileQuads(
   cuts: KerbCutDowns,
   isPaving: (x: number, z: number) => boolean,
@@ -559,6 +565,8 @@ export function tactileQuads(
   }
   const fullestFirst = ends.toSorted((a, b) => b.blocks.length - a.blocks.length);
   for (const { crossing, blocks } of fullestFirst) {
+    // A few blocks left at the 歩道's edge read as strays, not as a crossing's end (Mac: 54 of 843).
+    if (blocks.length < TACTILE_END_LEAST) continue;
     if (blocks.some(({ b }) => isOverLaid(b, crossing))) continue;
     for (const { b, corners } of blocks) {
       const heights = corners.map(([x, z]) => groundAt(x, z));

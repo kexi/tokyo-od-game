@@ -435,11 +435,13 @@ export function* gatherPostSteps(
     if (!d) return;
     // Not in a crosswalk's mouth (横断歩道の渡り口, where walkers step off): along the street to
     // just past it, before the crosswalk for the traffic the plate faces when it is in the middle.
-    const out = mouths.stepOut(at.x, at.z, POST_FOOT_M, { x: -travel.x, z: -travel.z });
+    // Never in another road's carriageway (junctions, the far side of a narrow crossing): then the
+    // mouth's other side (7 of 15 posts moved off the 誘導用ブロック at 丸の内 were lost so, #316).
+    const prefer = { x: -travel.x, z: -travel.z };
+    const spots = [false, true].map((away) => mouths.stepOut(at.x, at.z, POST_FOOT_M, prefer, 0.05, away));
+    const out = spots.find((o) => o !== null && !kerb.inRoad(graph, at.clone().set(o.x, at.y, o.z), 0.3));
     if (!out) return;
     const pos = at.clone().set(out.x, at.y, out.z);
-    // Never in another road's carriageway (junctions, the far side of a narrow crossing).
-    if (kerb.inRoad(graph, pos, 0.3)) return;
     // Several plates for the same traffic at (nearly) the same spot share one post.
     const post = posts.find((p) => p.pos.distanceTo(pos) < 2 && p.travel.dot(travel) > 0.7);
     if (!post) {
