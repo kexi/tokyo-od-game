@@ -5,7 +5,7 @@ import { RECORD_KEYS, readBuildingRecords } from "../src/world/buildingRecords";
 import type { RoadLine } from "../src/world/roads";
 import {
   OPEN_SLAB,
-  type StreetsOf,
+  type WaysOf,
   isOpenClass,
   liftOpenStructures,
   openFeatures,
@@ -111,6 +111,11 @@ function street(north: number, west: number, east: number, kind: RoadLine["kind"
   return { coords: [lonOf(west), latOf(north), lonOf(east), latOf(north)], width: 25, oneway: 0, kind };
 }
 
+/** Only streets (no elevated railway). */
+function onlyStreets(...streets: RoadLine[]): WaysOf {
+  return async () => ({ streets, viaducts: [] });
+}
+
 describe("only a 無壁舎 a street runs under is raised", () => {
   // 0: the deck across the street at 秋葉原駅前, 1: a 料金所 roof by a ramp with no street under it.
   const boxes: Box[] = [
@@ -122,11 +127,11 @@ describe("only a 無壁舎 a street runs under is raised", () => {
   it("picks the deck the street crosses and leaves the roof with none under it", async () => {
     const { geometry, matrix } = tile(boxes);
     let asked: ReadonlyArray<[number, number]> = [];
-    const streets: StreetsOf = async (tiles) => {
+    const ways: WaysOf = async (tiles) => {
       asked = tiles;
-      return [street(3, -182, 29)];
+      return { streets: [street(3, -182, 29)], viaducts: [] };
     };
-    const lift = await openOverStreets(geometry, matrix, open, streets);
+    const lift = await openOverStreets(geometry, matrix, open, ways);
     expect(lift).toEqual(new Uint8Array([1, 0]));
     // The z16 tile of the spot (58212, 25802), as the road layer reads it.
     expect(asked).toContainEqual([58212, 25802]);
@@ -138,10 +143,20 @@ describe("only a 無壁舎 a street runs under is raised", () => {
 
   it("counts a street that ends under the deck, not one that passes by", async () => {
     const { geometry, matrix } = tile(boxes);
-    const ending = await openOverStreets(geometry, matrix, open, async () => [street(3, -100, -10)]);
+    const ending = await openOverStreets(geometry, matrix, open, onlyStreets(street(3, -100, -10)));
     expect(ending).toEqual(new Uint8Array([1, 0]));
-    const passing = await openOverStreets(geometry, matrix, open, async () => [street(-80, -100, 100)]);
+    const passing = await openOverStreets(geometry, matrix, open, onlyStreets(street(-80, -100, 100)));
     expect(passing).toBeNull();
+  });
+
+  it("keeps a roof on a viaduct solid, though a street runs under it (南千住駅)", async () => {
+    const { geometry, matrix } = tile(boxes);
+    // The elevated railway along the deck's length, as GSI's 鉄道中心線 橋・高架 would run.
+    const railway = { coords: street(0, -13, -13).coords };
+    railway.coords[1] = 35.69954 - 60 / 110950;
+    railway.coords[3] = 35.69954 + 20 / 110950;
+    const ways: WaysOf = async () => ({ streets: [street(3, -182, 29)], viaducts: [railway] });
+    expect(await openOverStreets(geometry, matrix, open, ways)).toBeNull();
   });
 });
 

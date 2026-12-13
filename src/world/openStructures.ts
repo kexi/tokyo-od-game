@@ -24,10 +24,11 @@
  * the ECEF copy the landmark cut reads, and the colliders built from the triangles all see the slab.
  */
 
+import type { VectorTile } from "@mapbox/vector-tile";
 import { type BufferGeometry, type Matrix4, Vector3 } from "../gpu";
 import type { Assumption } from "../expressway/assumptions";
 import { ecefToGeodetic } from "../geo/ellipsoid";
-import { latToTileY, lonToTileX } from "../geo/tiles";
+import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { CLEARANCE_HEIGHT } from "../law/roadStandards";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import { OSM_EXPRESSWAY_KIND } from "./roadClass";
@@ -183,8 +184,11 @@ function segmentsCross(a: LonLat, b: LonLat, c: LonLat, d: LonLat): boolean {
   return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 }
 
-/** Whether one of `lines`' centrelines runs under `hull`: a point of it inside, or a piece across an edge. */
-export function crossesStreet(hull: LonLat[], lines: readonly RoadLine[]): boolean {
+/** A line seen from above: [lon0, lat0, lon1, lat1, …], as RoadLine's coords. */
+export type Polyline = { coords: number[] };
+
+/** Whether one of `lines` runs under `hull`: a point of it inside, or a piece across an edge. */
+export function crossesLine(hull: LonLat[], lines: readonly Polyline[]): boolean {
   if (hull.length < 3) return false;
   const xs = hull.map((p) => p[0]);
   const ys = hull.map((p) => p[1]);
@@ -206,32 +210,69 @@ export function crossesStreet(hull: LonLat[], lines: readonly RoadLine[]): boole
   return false;
 }
 
-/** The streets of the z16 tiles (x, y) a slab may be raised over: GSI ground centrelines, no expressway, no tunnel. */
-export type StreetsOf = (tiles: ReadonlyArray<[number, number]>) => Promise<RoadLine[]>;
+/**
+ * What runs round the 無壁舎 of a tile: `streets`, the GSI ground centrelines a slab may be raised over
+ * (no expressway, no tunnel), and `viaducts`, the elevated railways (GSI 鉄道中心線 橋・高架).
+ */
+export type Ways = { streets: Polyline[]; viaducts: Polyline[] };
+export type WaysOf = (tiles: ReadonlyArray<[number, number]>) => Promise<Ways>;
+
+/** GSI 鉄道中心線 on a bridge or viaduct (railState 橋・高架), at 1:2,500. */
+const VIADUCT_CODE = 2803;
+
+/** The elevated railways of one decoded z16 tile (x, y). */
+export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
+  const layer = tile.layers.railway;
+  if (!layer) return [];
+  const lines: Polyline[] = [];
+  for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i);
+    const isViaduct = f.properties.ftCode === VIADUCT_CODE && f.type === 2;
+    if (!isViaduct) continue;
+    for (const ring of f.loadGeometry()) {
+      const coords: number[] = [];
+      for (const pt of ring) {
+        coords.push(
+          tileXToLon(x + pt.x / layer.extent, ROAD_TILE_ZOOM),
+          tileYToLat(y + pt.y / layer.extent, ROAD_TILE_ZOOM),
+        );
+      }
+      lines.push({ coords });
+    }
+  }
+  return lines;
+}
 
 /**
- * The GSI streets of the tiles, through the cache the road layer fills (the tiles round the car are
+ * The GSI ways of the tiles, through the cache the road layer fills (the tiles round the car are
  * there already). A tile that fails gives none: its 無壁舎 then stay solid, as before.
  */
-export const gsiStreets: StreetsOf = async (tiles) => {
-  const read = async ([x, y]: [number, number]): Promise<RoadLine[]> => {
+export const gsiWays: WaysOf = async (tiles) => {
+  const read = async ([x, y]: [number, number]): Promise<Ways> => {
     try {
       const tile = await gsiVectorTile(ROAD_TILE_ZOOM, x, y);
-      return tile ? roadLinesOfTile(tile, x, y) : [];
+      if (!tile) return { streets: [], viaducts: [] };
+      const isStreet = (line: RoadLine) => line.kind !== OSM_EXPRESSWAY_KIND && !line.tunnel;
+      return { streets: roadLinesOfTile(tile, x, y).filter(isStreet), viaducts: viaductsOfTile(tile, x, y) };
     } catch {
-      return [];
+      return { streets: [], viaducts: [] };
     }
   };
-  const lines = (await Promise.all(tiles.map(read))).flat();
-  return lines.filter((line) => line.kind !== OSM_EXPRESSWAY_KIND && !line.tunnel);
+  const all = await Promise.all(tiles.map(read));
+  return { streets: all.flatMap((w) => w.streets), viaducts: all.flatMap((w) => w.viaducts) };
 };
 
-/** 1 for each 無壁舎 a street runs under (the ones to raise: liftOpenStructures); null for none. */
+/**
+ * 1 for each 無壁舎 to raise (liftOpenStructures): a street runs under it and no elevated railway runs
+ * through it; null for none. Why not one on a viaduct: it is a station's platform roof (南千住駅,
+ * 総武線 秋葉原駅) up on the viaduct, and the game draws no viaducts, so its slab would float in the air
+ * (2026-12-13, after #277). It stays solid, as LOD1 draws it, standing in for the viaduct.
+ */
 export async function openOverStreets(
   geometry: BufferGeometry,
   matrixWorld: Matrix4,
   open: Uint8Array,
-  streets: StreetsOf = gsiStreets,
+  ways: WaysOf = gsiWays,
 ): Promise<Uint8Array | null> {
   const hulls = openHulls(geometry, matrixWorld, open);
   if (hulls.size === 0) return null;
@@ -242,11 +283,12 @@ export async function openOverStreets(
     for (let x = Math.min(...xs); x <= Math.max(...xs); x++)
       for (let y = Math.min(...ys); y <= Math.max(...ys); y++) tiles.set(`${x}/${y}`, [x, y]);
   }
-  const lines = await streets([...tiles.values()]);
+  const { streets, viaducts } = await ways([...tiles.values()]);
   const lift = new Uint8Array(open.length);
   let count = 0;
   for (const [id, hull] of hulls) {
-    if (!crossesStreet(hull, lines)) continue;
+    const isOverStreet = crossesLine(hull, streets) && !crossesLine(hull, viaducts);
+    if (!isOverStreet) continue;
     lift[id] = 1;
     count++;
   }
