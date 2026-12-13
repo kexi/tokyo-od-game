@@ -1051,6 +1051,12 @@ async function main(): Promise<void> {
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
+  /**
+   * 移動s so far. Paving being laid when one starts is dropped at its next slice: the car waited for the
+   * old town's (39万 triangles on a 7.7 m ground, minutes on a slow CPU) before the place's own.
+   * Why not every newer load: driving starts one each 300 m, and a slow CPU might then never lay one.
+   */
+  let warpCount = 0;
   // The paving goes up after its load's bridge decks (src/world/pavingOrder.ts).
   const pavingOrder = new PavingOrder<PavingLoad>();
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
@@ -1060,10 +1066,27 @@ async function main(): Promise<void> {
     lastPaving = paving;
     const work = new FrameWork();
     const started = performance.now();
+    const warpsAtStart = warpCount;
+    const isWarpedAway = () => warpCount !== warpsAtStart;
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
-    await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
-    pedestrians.pavementsChanged();
-    await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
+    const isPavementLaid = await pavements.rebuildAsync(
+      pavementsOffCuts(paving.polys),
+      frame,
+      work,
+      isWarpedAway,
+    );
+    if (isPavementLaid) pedestrians.pavementsChanged();
+    const isAsphaltLaid =
+      isPavementLaid && (await roadAreaSurface.rebuildAsync(paving.roads, frame, work, isWarpedAway));
+    if (!isAsphaltLaid) {
+      log("pavements_dropped", {
+        load: paving.load,
+        step: isPavementLaid ? "roadAreas" : "pavements",
+        durationMs: performance.now() - started,
+        cpuMs: work.cpuMs,
+      });
+      return;
+    }
     // Never back to an older load: a cut-out's relay lays the last paving again.
     pavingLaid = Math.max(pavingLaid, paving.load);
     log("pavements_built", {
@@ -2185,6 +2208,7 @@ async function main(): Promise<void> {
       triedStreet: false,
     };
     deckHold = null;
+    warpCount++;
     const kind = deck ? "expressway" : "street";
     log(
       "warp_start",
