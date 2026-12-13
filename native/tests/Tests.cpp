@@ -1,6 +1,7 @@
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Expressway.hpp"
+#include "ExpresswayMesh.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
 #include "GuideArt.hpp"
@@ -369,6 +370,10 @@ void checkExpressway(const fs::path& root) {
                     const auto& r = roads.at(next++);
                     require(r.deck && r.girder == chunk.at("girder").get<float>(),
                             "each station uses its own girder depth");
+                    require(r.stationSpan > 0 &&
+                                r.rim0 == mix(st.at(a + ST_ground).get<float>(),
+                                              st.at(i + ST_ground).get<float>(), float(j) / n),
+                            "the surveyed roof cover and lamp station survive each profile split");
                     for (int k = 0; k <= 16; ++k) {
                         const float t = k / 16.f;
                         const float dz = std::abs(profile.height((j + t) / n) - mix(r.y0, r.y1, t));
@@ -783,6 +788,66 @@ void checkUnderpass(City& city) {
     require(std::abs(area - 2 * 4 * (20 - 6.3f) * (20 - 6.3f) / 20) < .1f,
             "the clipped area agrees with the two triangular sides");
 }
+void checkBore(City& city) {
+    using namespace rules;
+    const Point origin{8100, 8800};
+    city.center = origin;
+    city.cuts = Grid(32);
+    city.roadBeds = Grid(14);
+    city.obstacles = Grid(30);
+    city.openCuts = city.coveredCuts = 0;
+    auto ground = std::make_shared<DEM>();
+    ground->tile = Tile::at(origin, 15);
+    ground->samples.assign(256 * 256, 3.f);
+    city.survey.terrain = {ground};
+    Road bore;
+    bore.a = origin;
+    bore.b = origin + Point{0, 20};
+    bore.width = 8;
+    bore.deck = bore.underground = bore.tunnel = true;
+    bore.rim0 = HOLE_COVER_M - 2;
+    bore.rim1 = HOLE_COVER_M + 2;
+    bore.station = 5;
+    bore.stationSpan = 20;
+    Road street;
+    street.a = origin + Point{-8, 15};
+    street.b = origin + Point{8, 15};
+    street.width = 6;
+    street.y0 = street.y1 = 3;
+    city.graph.build({bore, street});
+    city.indexRoadSurfaces();
+    const auto open = origin + Point{0, 9}, deep = origin + Point{0, 15};
+    require(city.tunnelRoof(deep, 1.5f) == TUNNEL_INNER_HEIGHT_M && !city.tunnelRoof(deep, HOLE_COVER_M) &&
+                !city.tunnelRoof(origin - Point{0, 2}, 1.5f),
+            "the camera is sheltered in the bore, not on its roof or before the portal");
+    require(city.nearCut(open) && !city.nearCut(origin + Point{0, 11}),
+            "the portal opening ends at the interpolated cover threshold, not at a station");
+    require(
+        city.terrainHeight(deep) >= HOLE_COVER_M && city.graph.roads.back().height(deep) >= HOLE_COVER_M,
+        "both the surveyed street and its terrain clear the tunnel roof when a DEM sees the street below");
+    vector<Ring> pieces;
+    require(city.clipGround({open, open + Point{1, -1}, open + Point{-1, -1}}, pieces) && pieces.empty(),
+            "no stroke of ground is left in the open half of the station");
+    require(city.clipGround({deep, deep + Point{1, 1}, deep + Point{-1, 1}}, pieces) && pieces.size() == 1,
+            "the same station preserves a whole triangle above the closed roof");
+    Mesh mesh;
+    const auto& r = city.graph.roads.front();
+    const auto side = left(r.direction());
+    drawDeck(mesh, city, r, side, side, 0, 0);
+    float lit = 0;
+    for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+        const auto& a = mesh.vertices[mesh.indices[i]];
+        if (a.kind != RoadLight)
+            continue;
+        const auto b = mesh.vertices[mesh.indices[i + 1]].p, c = mesh.vertices[mesh.indices[i + 2]].p;
+        require(a.p.y >= clearance && a.p.y < TUNNEL_INNER_HEIGHT_M && a.color.w < -1,
+                "daytime fixtures sit beneath the ceiling and above the clearance envelope");
+        lit += simd_length(simd_cross(b - a.p, c - a.p)) * .5f;
+    }
+    const float metres = 3 * TUNNEL_LAMP_LENGTH + 1;
+    require(std::abs(lit - 2 * .3f * metres) < .02f,
+            "each row includes the partial fixture that continues after the station boundary");
+}
 void checkPaving(const City& city, Point origin) {
     const auto& kerbs = city.kerbs;
     require(kerbs.crossings().size() == 1, "one cutting spans a crossing with a refuge");
@@ -1006,6 +1071,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkWalkways(city);
     checkUnderpass(city);
     checkGuides(city, catalog);
+    checkBore(city);
 }
 } // namespace
 int main(int argc, char** argv) try {

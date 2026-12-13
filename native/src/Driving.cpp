@@ -576,9 +576,14 @@ Frame Game::frame() const {
             eyePoint = mix(p, eyePoint, std::max(.24f, f - .09f));
             break;
         }
-        result.camera = {xyz(eyePoint, y + std::max(.92f, lift)), xyz(focus, y + (title ? 1.44f : 1.04f)),
+        float eyeY = y + std::max(.92f, lift);
+        if (const auto roof = city->tunnelRoof(eyePoint, y + 1))
+            eyeY = std::min(eyeY, *roof - .42f);
+        result.camera = {xyz(eyePoint, eyeY), xyz(focus, y + (title ? 1.44f : 1.04f)),
                          title ? 48.f : 52.f + std::abs(driver.speed) * .21f};
     }
+    const auto eye = result.camera.eye;
+    result.sheltered = city->tunnelRoof({eye.x, eye.z}, eye.y).has_value();
     if (prefs.traffic)
         traffic.render(result);
     if (parked)

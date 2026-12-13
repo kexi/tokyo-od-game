@@ -99,12 +99,18 @@ struct Road {
     string name;
     bool deck = false, bridge = false, underground = false, noOvertake = false, noChange = false;
     bool tunnel = false, underpass = false;
-    float girder = 0, station = 0;
+    float girder = 0, station = 0, stationSpan = 0;
     bool embankment = false;
     int elevation = 0, guideClass = 3;
     bool landA = false, landB = false;
     float rim0 = 0, rim1 = 0;
     int layer() const { return underpass ? -1 : deck ? 1 : 0; }
+    bool cutsGround() const {
+        if (!deck)
+            return underpass && !underground;
+        const bool shallow = std::min(rim0 - y0, rim1 - y1) < rules::HOLE_COVER_M;
+        return embankment || (underground && (!tunnel || shallow));
+    }
     RoadForm form() const {
         const bool covered = underpass ? underground : tunnel;
         if (covered)
@@ -319,6 +325,7 @@ struct City {
     int openCuts = 0, coveredCuts = 0;
     void indexRoadSurfaces();
     bool nearCut(Point p, float margin = 0) const;
+    std::optional<float> tunnelRoof(Point p, float height) const;
     std::array<Point, 4> cutOutline(const Road& r) const;
     bool clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const;
     float terrainHeight(Point p) const;

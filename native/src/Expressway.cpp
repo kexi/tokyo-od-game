@@ -6,10 +6,11 @@ using namespace rules;
 static_assert(ST_lat == ST_lon + 1 && PIER_STRIDE == 2);
 struct Station {
     Point p;
-    float s, height, grade;
+    float s, height, grade, ground;
 };
 Station readStation(const Json& data, size_t i) {
-    return {pairAt(data, i + ST_lon), data.at(i + ST_s), data.at(i + ST_z), data.at(i + ST_grade)};
+    return {pairAt(data, i + ST_lon), data.at(i + ST_s), data.at(i + ST_z), data.at(i + ST_grade),
+            data.at(i + ST_ground)};
 }
 Road section(const Json& chunk) {
     Road r;
@@ -101,7 +102,10 @@ void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckP
                 r.b = mix(a.p, b.p, u);
                 r.y0 = profile.height(t);
                 r.y1 = profile.height(u);
+                r.rim0 = mix(a.ground, b.ground, t);
+                r.rim1 = mix(a.ground, b.ground, u);
                 r.station = mix(a.s, b.s, t);
+                r.stationSpan = mix(a.s, b.s, u) - r.station;
             }
             for (size_t j = 0; j < supports.size(); j += PIER_STRIDE) {
                 const float s = supports.at(j);

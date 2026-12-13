@@ -146,7 +146,7 @@ Uniforms parameters(const Frame& frame, int width, int height) {
             F4{lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
             extend(lightRight, shadowRange),
             extend(lightUp, 1.f / shadowSize),
-            extend(center, 0),
+            extend(center, frame.sheltered ? 1.f : 0.f),
             F4{float(width), float(height), 1.f / width, 1.f / height},
             extend(xyz(frame.car.p, frame.car.height + 1.f), frame.headlights ? 1.f : 0.f),
             extend(xyz(heading(frame.car.yaw)), frame.car.lights.x),
@@ -550,8 +550,8 @@ struct Renderer::Impl : gpu::Resources {
         counters.workers = 1;
         auto* target = drawable ? drawable->texture() : output.get();
         auto args = parameters(frame, w, h);
-        args.cityGrid =
-            F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell), 0};
+        args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
+                           frame.showCar ? 1.f : 0.f};
         const bool refresh = updateProbe(frame);
         if (driven) {
             slot.hud = overlay ? overlay->storage : nullptr;

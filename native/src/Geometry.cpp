@@ -104,12 +104,15 @@ void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Po
             mesh.indices.insert(mesh.indices.end(), {a, b, c});
     }
 }
-void disc(Mesh& mesh, Point center, float y, float radius, int sides, F4 tint, uint32_t kind,
-          int texture = 0) {
+void disc(Mesh& mesh, const City& city, Point center, float y, float radius, int sides, F4 tint,
+          uint32_t kind, int texture) {
     const auto p = xyz(center, y);
+    const bool open = city.openCuts && city.nearCut(center, radius);
     for (int i = 0; i < sides; i++) {
         const auto a = center + heading(2 * pi * i / sides) * radius;
         const auto b = center + heading(2 * pi * (i + 1) / sides) * radius;
+        if (open && emitGroundCuts(mesh, city, center, a, b, [=](Point) { return y; }, tint, kind, texture))
+            continue;
         mesh.tri(p, xyz(a, y), xyz(b, y), tint, kind, up, texture);
     }
 }
@@ -728,10 +731,34 @@ class Builder {
         const auto start = streetCorner(graph, r, r.from), finish = streetCorner(graph, r, r.to);
         const Point l0 = start.across, l1 = finish.across;
         const float ya = r.y0 + lift, yb = r.y1 + lift;
+        const bool exposed =
+            r.layer() == 0 && !r.bridge && city.openCuts && city.nearCut(p, half + len * .5f + 1);
+        // The survey ribbon and the junction fan also cross the median.
+        // Clipping only the DEM and PLATEAU leaves an asphalt lid above the cut.
+        const auto cut = [&](Point a, Point b, Point c, Point e, float h, F4 tint, uint32_t kind,
+                             int texture) {
+            if (!exposed)
+                return false;
+            const auto height = [&](Point q) { return r.height(q) + lift + h; };
+            auto tri = [&](Point u, Point v, Point w) {
+                if (!emitGroundCuts(mesh, city, u, v, w, height, tint, kind, texture))
+                    mesh.tri(xyz(u, height(u)), xyz(v, height(v)), xyz(w, height(w)), tint, kind, normal,
+                             texture);
+            };
+            tri(a, b, c);
+            tri(c, e, a);
+            return true;
+        };
         auto strip = [&](float center, float w, float h, F4 tint, uint32_t kind, int texture = 0) {
+            if (cut(r.a + l0 * (center + w * .5f), r.a + l0 * (center - w * .5f),
+                    r.b + l1 * (center - w * .5f), r.b + l1 * (center + w * .5f), h, tint, kind, texture))
+                return;
+            const auto first = mesh.vertices.size();
             mesh.quad(xyz(r.a + l0 * (center + w * .5f), ya + h), xyz(r.a + l0 * (center - w * .5f), ya + h),
                       xyz(r.b + l1 * (center - w * .5f), yb + h), xyz(r.b + l1 * (center + w * .5f), yb + h),
                       tint, kind, normal, texture);
+            if (r.deck && r.tunnel)
+                tunnelLighting(mesh, first, r);
         };
         const bool elevatedStreet = r.elevation > 0;
         strip(0, elevatedStreet ? std::max(r.envelope(), r.width) : r.width, 0, base, Asphalt, asphalt);
@@ -759,8 +786,14 @@ class Builder {
                 return;
             const auto a = mix(r.a + l0 * x, r.b + l1 * x, begin / len),
                        b = mix(r.a + l0 * x, r.b + l1 * x, end / len);
+            const auto n = left(unit(b - a)) * (.5f * w);
+            if (cut(a + n, a - n, b - n, b + n, .021f, tint, PaintLine, 0))
+                return;
+            const auto first = mesh.vertices.size();
             mesh.strip(a, b, mix(ya, yb, begin / len) + .021f, mix(ya, yb, end / len) + .021f, w, tint,
                        PaintLine);
+            if (r.deck && r.tunnel)
+                tunnelLighting(mesh, first, r);
         };
         if (r.width >= 4.6f)
             for (int side : {-1, 1}) {
@@ -829,7 +862,7 @@ class Builder {
             if (r.layer() != 0)
                 continue;
             if (n.junction() || n.out.size() == 1)
-                disc(cell(n.p, 930), n.p, r.height(n.p) + Kerbs::roadLift, n.radius, 18, rgb(0x838688),
+                disc(cell(n.p, 930), city, n.p, r.height(n.p) + Kerbs::roadLift, n.radius, 18, rgb(0x838688),
                      Asphalt, asphalt);
         }
         RoadPaint paint;

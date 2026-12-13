@@ -1,4 +1,5 @@
 #include "City.hpp"
+#include "RoadPaint.hpp"
 #include <queue>
 
 namespace tokyo {
@@ -310,6 +311,28 @@ void Graph::joinUnderpasses() {
 }
 
 std::array<Point, 4> City::cutOutline(const Road& r) const {
+    if (r.deck) {
+        using namespace rules;
+        // A fixed gap around an embankment exposes the void beneath its slab.
+        const float wall = r.tunnel       ? TUNNEL_WALK + TUNNEL_WALL
+                           : r.embankment ? PARAPET_WIDTH
+                                          : CUT_THICKNESS;
+        const float half = r.width * .5f + wall;
+        const auto a = streetCorner(graph, r, r.from).across * half;
+        const auto b = streetCorner(graph, r, r.to).across * half;
+        float from = 0, to = 1;
+        const float first = r.rim0 - r.y0, last = r.rim1 - r.y1;
+        const bool changes = (first < HOLE_COVER_M) != (last < HOLE_COVER_M);
+        if (r.tunnel && changes) {
+            const float t = saturate((HOLE_COVER_M - first) / (last - first));
+            if (first < last)
+                to = t;
+            else
+                from = t;
+        }
+        return {mix(r.a + a, r.b + b, from), mix(r.a - a, r.b - b, from), mix(r.a - a, r.b - b, to),
+                mix(r.a + a, r.b + b, to)};
+    }
     auto side = [&](const Node& n, Point forward) {
         const auto normal = left(r.direction());
         for (auto link : n.out) {
@@ -366,7 +389,7 @@ bool City::clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) cons
     cuts.visit(p, radius, [&](int i) {
         const auto& r = graph.roads[i];
         const bool overlaps =
-            !r.underground && distance(p, nearest(p, r.a, r.b)) < radius + r.width * .5f + 3;
+            r.cutsGround() && distance(p, nearest(p, r.a, r.b)) < radius + r.width * .5f + 3;
         if (overlaps && std::find(candidates.begin(), candidates.end(), i) == candidates.end())
             candidates.push_back(i);
     });
@@ -396,8 +419,72 @@ bool City::clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) cons
 }
 namespace {
 constexpr float shoulderBlend = 7;
+// A fine DEM may sample the trench itself where the expressway compiler
+// measured its banks. A surface road there must clear the full roof slab.
+float cover(const Road& r, Point p, float margin = 0) {
+    using namespace rules;
+    const auto q = nearest(p, r.a, r.b);
+    const float half = r.width * .5f + TUNNEL_WALK + TUNNEL_WALL;
+    const float gap = distance(p, q) - half - margin;
+    const bool exposed = r.rim(q) - r.height(q) < HOLE_COVER_M;
+    if (gap > shoulderBlend || exposed)
+        return -1e6f;
+    return r.height(q) + HOLE_COVER_M - std::max(0.f, gap) * .8f;
 }
+void fitCover(City& city) {
+    auto& graph = city.graph;
+    vector<float> floor(graph.nodes.size(), -1e6f);
+    std::priority_queue<std::pair<float, int>> pending;
+    const auto raise = [&](int id, float value) {
+        if (floor[id] >= value)
+            return;
+        floor[id] = value;
+        pending.emplace(value, id);
+    };
+    const auto street = [](const Road& r) { return r.layer() == 0 && !r.bridge && !r.tunnel; };
+    for (const auto& road : graph.roads) {
+        if (!street(road))
+            continue;
+        const float half = road.width * .5f;
+        const auto center = (road.a + road.b) * .5f;
+        city.cuts.visit(center, half + road.length() * .5f, [&](int i) {
+            const auto& tunnel = graph.roads[i];
+            if (!tunnel.deck || !tunnel.tunnel)
+                return;
+            const auto onRoad = nearest((tunnel.a + tunnel.b) * .5f, road.a, road.b);
+            const float bottom = cover(tunnel, onRoad, half);
+            if (bottom <= std::min(road.y0, road.y1))
+                return;
+            raise(road.from, bottom);
+            raise(road.to, bottom);
+        });
+    }
+    // Propagate only the added height. An unrelated peak in the DEM must
+    // never create a new ramp or alter a neighbouring network.
+    while (!pending.empty()) {
+        const auto [y, id] = pending.top();
+        pending.pop();
+        if (y < floor[id])
+            continue;
+        for (const auto step : graph.nodes[id].out) {
+            const auto& road = graph.roads[step.edge];
+            if (!street(road))
+                continue;
+            const float limit = y - underpassGrade * road.length();
+            if (limit > road.height(road.end(step.sign)))
+                raise(road.endNode(step.sign), limit);
+        }
+    }
+    for (auto& road : graph.roads) {
+        if (!street(road))
+            continue;
+        road.y0 = std::max(road.y0, floor[road.from]);
+        road.y1 = std::max(road.y1, floor[road.to]);
+    }
+}
+} // namespace
 void City::indexRoadSurfaces() {
+    bool containsTunnel = false;
     for (size_t i = 0; i < graph.roads.size(); ++i) {
         const auto& r = graph.roads[i];
         if (r.deck && r.bridge) {
@@ -416,14 +503,28 @@ void City::indexRoadSurfaces() {
             roadBeds.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                          {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
         }
-        if (!r.underpass)
+        const bool lowered = r.underpass || (r.deck && (r.underground || r.embankment));
+        if (!lowered)
             continue;
-        cuts.add(int(i), {std::min(r.a.x, r.b.x) - 18, std::min(r.a.z, r.b.z) - 18},
-                 {std::max(r.a.x, r.b.x) + 18, std::max(r.a.z, r.b.z) + 18});
-        if (r.underground)
-            ++coveredCuts;
-        else
+        const float reach = std::max(18.f, r.width * .5f + 8);
+        cuts.add(int(i), {std::min(r.a.x, r.b.x) - reach, std::min(r.a.z, r.b.z) - reach},
+                 {std::max(r.a.x, r.b.x) + reach, std::max(r.a.z, r.b.z) + reach});
+        if (r.cutsGround())
             ++openCuts;
+        else
+            ++coveredCuts;
+        if (r.deck) {
+            if (r.embankment)
+                continue;
+            containsTunnel |= r.tunnel;
+            const auto a = streetCorner(graph, r, r.from).across, b = streetCorner(graph, r, r.to).across;
+            const float inside = r.width * .5f + (r.tunnel ? rules::TUNNEL_WALK : 0);
+            const float height = r.tunnel ? rules::TUNNEL_INNER_HEIGHT_M : rules::PARAPET_HEIGHT;
+            const float bottom = std::min(r.y0, r.y1), top = std::max(r.y0, r.y1) + height;
+            for (float side : {-inside, inside})
+                addWall(r.a + a * side, r.b + b * side, bottom, top);
+            continue;
+        }
         const auto corners = cutOutline(r);
         for (int side : {0, 1}) {
             const float bottom = std::min(r.y0, r.y1);
@@ -432,12 +533,33 @@ void City::indexRoadSurfaces() {
                 addWall(corners[side], corners[3 - side], bottom, top);
         }
     }
+    if (containsTunnel && !survey.terrain.empty())
+        fitCover(*this);
+}
+std::optional<float> City::tunnelRoof(Point p, float height) const {
+    std::optional<float> roof;
+    cuts.visit(p, 0, [&](int i) {
+        const auto& r = graph.roads[i];
+        const bool covered = r.underground && (r.underpass || r.tunnel);
+        if (!covered)
+            return;
+        const float width = r.width * .5f + (r.deck ? rules::TUNNEL_WALK : 0.f);
+        const auto q = nearest(p, r.a, r.b);
+        const bool within = distance(q, p) <= width && std::abs(dot(p - q, r.direction())) < .1f;
+        if (!within)
+            return;
+        const float floor = r.height(q);
+        const float y = r.deck ? floor + rules::TUNNEL_INNER_HEIGHT_M : r.rim(q) - .58f;
+        if (height >= floor - .15f && height < y)
+            roof = y;
+    });
+    return roof;
 }
 bool City::nearCut(Point p, float margin) const {
     bool hit = false;
     cuts.visit(p, 0, [&](int i) {
         const auto& r = graph.roads[i];
-        if (r.underground || hit)
+        if (hit || !r.cutsGround())
             return;
         const auto corners = cutOutline(r);
         for (size_t j = 0; j < corners.size(); ++j) {
@@ -453,8 +575,14 @@ float City::terrainHeight(Point p) const {
     const float source = ground(p);
     float base = source;
     float nearestBank = 1e6f;
+    float minimum = -1e6f;
     cuts.visit(p, 0, [&](int i) {
         const auto& r = graph.roads[i];
+        if (r.deck) {
+            if (r.tunnel && !survey.terrain.empty())
+                minimum = std::max(minimum, cover(r, p));
+            return;
+        }
         const auto q = nearest(p, r.a, r.b);
         const float gap = distance(p, q) - r.width * .5f;
         if (gap > 7 || gap >= nearestBank)
@@ -478,6 +606,6 @@ float City::terrainHeight(Point p) const {
         const float t = saturate((shoulderBlend - gap) / 4.f);
         pavement = mix(base, r.height(q), t * t * (3 - 2 * t));
     });
-    return pavement;
+    return std::max(pavement, minimum);
 }
 } // namespace tokyo

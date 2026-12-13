@@ -29,6 +29,7 @@ Json frameView(Frame& frame, const City& city, int width, int height, const Json
         if (degenerate)
             throw std::invalid_argument("eye and lookAt must be at least 0.1 m apart");
         frame.camera = {eye, target, view.value("fov", 50.f)};
+        frame.sheltered = city.tunnelRoof({eye.x, eye.z}, eye.y).has_value();
         frame.showCar = view.value("showCar", false);
         frame.cockpit = false;
         frame.headlights = frame.headlights && frame.showCar;
