@@ -646,6 +646,8 @@ export const en: Messages = {
   "arrival.stage.street": "Moving your car onto the street…",
   "toast.arrivalStillLoading": "Still loading — you can drive once it's done",
   "toast.warped": "Arrived at {place}",
+  "toast.deadEndAhead": "The expressway isn't open past here yet (dead end ahead)",
+  "toast.deadEndLeft": "The expressway isn't open past here yet, so your car was moved to a nearby street",
   "warp.kind.landmark": "Landmark",
   "warp.kind.ward": "Ward (center of its spots)",
   "warp.kind.licenseCenter": "Driver's license center",
