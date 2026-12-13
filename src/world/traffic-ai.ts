@@ -118,6 +118,11 @@ type AiCar = {
   /** Given up on a face-to-face standoff (FACING_GIVE_UP_S): it leaves once out of view. */
   stuck: boolean;
   /**
+   * The standing car (no rider) that its last look stopped it for, whichever way that one heads
+   * (look()'s `holder`); null: none. Two cars each holding the other stand in a knot (noteFacing).
+   */
+  heldBy: AiCar | null;
+  /**
    * The single-file runs ahead it has claimed, and which end of each it heads for (singleFileWait,
    * #194): no car enters one of them the other way until it is through. Empty: none.
    */
@@ -521,6 +526,13 @@ const WALK_ACROSS_MPS = 0.4;
  * the pair stood until the run ended).
  */
 const FACING_GIVE_UP_S = 20;
+
+/**
+ * How many roads past the look's reach a car's route is chosen ahead while it ends in a single-file
+ * street (TrafficAI.singleFileWait), so that a chain of runs joined end to end is claimed as one.
+ * Past this many it goes on as before: from inside a run, it claims what is free.
+ */
+const SINGLE_FILE_CHAIN_STEPS = 8;
 const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
@@ -1008,7 +1020,7 @@ export class TrafficAI {
     this.noteOutForRider(c, pos, dir);
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
-    this.noteFacing(c, look.facing, dt);
+    this.noteFacing(c, look.facing, look.holder, dt);
     if (kerb) this.noteKerb(c, kerb);
     // With no rider about any longer, the follow it was on has ended. Why (PR B3, the round-8 review's
     // nit made check-bicycles read it every frame): kept, a car that stayed behind a rider for its own
@@ -2056,7 +2068,7 @@ export class TrafficAI {
     ps: number,
     /** What kerbLook decided on the riders at the left edge this frame (null: none about). */
     kerb: KerbStep | null = null,
-  ): { gap: number; playerAhead: number | null; facing: AiCar | null } {
+  ): { gap: number; playerAhead: number | null; facing: AiCar | null; holder: AiCar | null } {
     let gap = Infinity;
     const y = c.ground + 0.86;
     const standstill = 4.75 + c.half;
@@ -2167,6 +2179,8 @@ export class TrafficAI {
     let fromBody: LookWay | null = null;
     let nearestAgainst: AiCar | null = null;
     let nearestAgainstGap = Infinity;
+    let nearestStanding: AiCar | null = null;
+    let nearestStandingGap = Infinity;
     for (const o of this.cars) {
       if (o === c) continue;
       // A rider and a car coming the other way (PR B3): in the way only if their bodies would meet
@@ -2222,11 +2236,15 @@ export class TrafficAI {
       const isFacing = Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
       const isAgainst = beyond > 0 && isFacing;
       const taken = consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, lane, isAgainst);
-      const isStandingAgainst =
-        taken !== null && isFacing && !isRider && o.kerbRider === null && o.speed < 0.2;
+      const isStanding = taken !== null && !isRider && o.kerbRider === null && o.speed < 0.2;
+      const isStandingAgainst = isStanding && isFacing;
       if (isStandingAgainst && taken - (o.half - 2.25) < nearestAgainstGap) {
         nearestAgainst = o;
         nearestAgainstGap = taken - (o.half - 2.25);
+      }
+      if (isStanding && taken - (o.half - 2.25) < nearestStandingGap) {
+        nearestStanding = o;
+        nearestStandingGap = taken - (o.half - 2.25);
       }
     }
     // A rider a too-late follow drops back from is the car in front with its centre behind this car's
@@ -2259,14 +2277,16 @@ export class TrafficAI {
     else gap = Math.min(gap, this.riderYieldWait(graph, c), this.singleFileWait(graph, c, reach));
     // The car coming the other way that stands nearest in its way, when it is what holds it (#186).
     const facing = nearestAgainst !== null && nearestAgainstGap <= gap + 1e-6 ? nearestAgainst : null;
-    return { gap, playerAhead, facing };
+    // The standing car that holds it, whichever way that one heads (a knot when it holds that one too).
+    const holder = nearestStanding !== null && nearestStandingGap <= gap + 1e-6 ? nearestStanding : null;
+    return { gap, playerAhead, facing, holder };
   }
 
   /**
    * Where a traffic car waits before driving into a single-file street (singleFile.ts, #194): route
    * distance from its centre to a stop line at the mouth of the run it would enter (Infinity: it need
    * not wait). Each run it enters along the roads it has chosen (`route`, laid as far as the look's
-   * `reach` by lanePath) is claimed for the way it goes once no car is in it, nor has claimed it,
+   * `reach` by lanePath, and on through the runs there up to SINGLE_FILE_CHAIN_STEPS) is claimed for the way it goes once no car is in it, nor has claimed it,
    * going the other way (isOpposed); until then the car stands at the mouth. Runs joined on to the
    * first one (through a junction with no other road between) are claimed with it, all or none, so
    * that a car is not let into one only to meet a car coming out of the next. Claims are kept while
@@ -2289,6 +2309,16 @@ export class TrafficAI {
       return Infinity;
     }
     const here = runs.get(c.seg) ?? null;
+    // The roads on through the runs it is coming to, chosen now (upcoming(): the same choices it would
+    // make on getting there), so that runs joined end to end are claimed together. Why: laid only as
+    // far as the look's reach, a car claimed the first run of a chain of 4.3 m streets and drove on into
+    // the next one unclaimed from inside it (138 of 166 meetings in a run at 高円寺南 and 銀座, Node, 12
+    // seeds), and two such cars met where the runs join and stood there for good.
+    for (let k = 0; k < SINGLE_FILE_CHAIN_STEPS; k++) {
+      const last = c.route.at(-1);
+      const isInRuns = last ? runs.has(last.seg) : here !== null;
+      if (!isInRuns || this.upcoming(graph, c, c.route.length) === null) break;
+    }
     // The runs entered along the chosen roads: where (route distance from its centre to the mouth),
     // which end it heads for, from which road, and in which group of runs joined end to end.
     type Entry = { run: SingleFileRun; heading: 0 | 1; at: number; step: number; group: number };
@@ -2823,15 +2853,21 @@ export class TrafficAI {
   }
 
   /**
-   * Count the seconds it stands face to face with `facing` (look()), and give up after
+   * Count the seconds it stands face to face with `facing` (look()), or in a knot with `holder` (the
+   * standing car it stops for stops for it too, whichever way each heads), and give up after
    * FACING_GIVE_UP_S: the younger of the two (the higher id), or this one when the other is not
    * counting, leaves once out of view (#186). Why not back up or pull aside: neither is modelled.
+   * Why the knot: two cars meeting at an angle where two 4.3 m streets join (heading less than 120°
+   * apart) each stopped for the other and were never face to face; 7 such pairs at 高円寺南 stood 100 s
+   * or more with queues behind them (Node, 12 seeds, after #194).
    */
-  private noteFacing(c: AiCar, facing: AiCar | null, dt: number): void {
-    const isStandoff = facing !== null && c.speed < 0.2 && !c.pilot;
+  private noteFacing(c: AiCar, facing: AiCar | null, holder: AiCar | null, dt: number): void {
+    c.heldBy = holder;
+    const other = facing ?? (holder !== null && holder.heldBy === c ? holder : null);
+    const isStandoff = other !== null && c.speed < 0.2 && !c.pilot;
     c.facing = isStandoff ? c.facing + dt : 0;
     if (!isStandoff || c.facing < FACING_GIVE_UP_S) return;
-    const isTheOneToGo = c.id > facing.id || facing.facing === 0 || facing.pilot !== null;
+    const isTheOneToGo = c.id > other.id || other.facing === 0 || other.pilot !== null;
     if (isTheOneToGo) c.stuck = true;
   }
 
@@ -3434,6 +3470,7 @@ export class TrafficAI {
       route: [],
       deadEnd: 0,
       facing: 0,
+      heldBy: null,
       stuck: false,
       claims: [],
       xwLane: 0,
@@ -3663,6 +3700,7 @@ export class TrafficAI {
         route: [],
         deadEnd: 0,
         facing: 0,
+        heldBy: null,
         stuck: false,
         claims: [],
         xwLane: 0,
