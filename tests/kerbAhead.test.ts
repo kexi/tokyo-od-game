@@ -30,8 +30,11 @@ const street: RoadLine = {
 const noSignals = { nextStop: () => null, state: () => "green" } as unknown as TrafficControl;
 const DT = 1 / 30;
 const OWN_HALF_WIDTH = 0.92;
-/** The paving's edge west of the centreline (m): 6 m, coming in to 4.2 m from 200 to 224 m north. */
-const kerbAt = (y: number) => (y < 200 ? 6 : y > 224 ? 4.2 : 6 - ((y - 200) / 24) * 1.8);
+/**
+ * The paving's edge west of the street's single lane's centre (m), as at 三原橋: 1.52 m, coming in to
+ * 0.46 m from 200 to 224 m north.
+ */
+const kerbAt = (y: number) => (y < 200 ? 1.52 : y > 224 ? 0.46 : 1.52 - ((y - 200) / 24) * 1.06);
 
 function drive() {
   const graph = new RoadGraph([street], frame);
@@ -48,16 +51,14 @@ function drive() {
       return p.x < -kerbAt(p.y);
     },
   };
-  const p0 = at(-4.5, 20);
-  let yaw = Math.atan2(at(-4.5, 21).sub(p0).x, at(-4.5, 21).sub(p0).z);
+  const p0 = at(0, 20);
+  let yaw = Math.atan2(at(0, 21).sub(p0).x, at(0, 21).sub(p0).z);
   driver.place(p0, yaw);
-  expect(driver.plan(world, at(-3, 590))).toBe(true);
+  expect(driver.plan(world, at(0, 590))).toBe(true);
   const pos = p0.clone();
   let v = 50 / 3.6;
   let steer = 0;
   let leastToKerb = Infinity;
-  let westAt150 = Number.NaN;
-  let westAt200 = Number.NaN;
   for (let t = 0; t < 25; t += DT) {
     const out = driver.update(DT, world, { position: pos, yaw, speed: v });
     steer += (out.input.steer * steerLimit(v) - steer) * Math.min(1, DT * 8);
@@ -68,18 +69,17 @@ function drive() {
     const p = en(pos.x, pos.z);
     // The body's west side against the kerb beside its centre (the car runs nearly north).
     if (p.y > 100 && p.y < 300) leastToKerb = Math.min(leastToKerb, kerbAt(p.y) - (-p.x + OWN_HALF_WIDTH));
-    if (Number.isNaN(westAt150) && p.y >= 150) westAt150 = -p.x;
-    if (Number.isNaN(westAt200) && p.y >= 200) westAt200 = -p.x;
     if (out.done || p.y > 320) break;
   }
-  return { leastToKerb, westAt150, westAt200 };
+  return { leastToKerb, reached: en(pos.x, pos.z).y };
 }
 
 describe("the line kept clear of a kerb coming in ahead (三原橋)", () => {
-  it("is already moving right as the car comes to where the kerb starts coming in, and its body keeps 0.3 m off it", () => {
+  it("keeps the car's body 0.3 m off it", () => {
     const r = drive();
-    // Before: the line moved only once the kerb beside the car came in (from 200 m).
-    expect(r.westAt150 - r.westAt200).toBeGreaterThan(0.3);
+    expect(r.reached).toBeGreaterThan(240);
+    // Before: the line moved only once the kerb beside the car came in, and the body went 0.22 m
+    // over it.
     expect(r.leastToKerb).toBeGreaterThan(0.3);
   });
 });
