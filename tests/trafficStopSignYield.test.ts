@@ -117,8 +117,7 @@ function wideRoad(way: "through" | "left" | "right") {
   );
   const node = at(0, 100);
   const ends = (seg: Segment) => [seg.pts[0], seg.pts[seg.pts.length - 1]];
-  const touches = (seg: Segment, x: number, y: number) =>
-    ends(seg).some((p) => p.distanceTo(at(x, y)) < 1);
+  const touches = (seg: Segment, x: number, y: number) => ends(seg).some((p) => p.distanceTo(at(x, y)) < 1);
   const south = graph.segments.find((g) => touches(g, 0, -200))!;
   const next = {
     through: graph.segments.find((g) => touches(g, 0, 300))!,
