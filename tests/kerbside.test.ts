@@ -15,7 +15,7 @@ import {
   Vector3,
   LinearFilter,
 } from "../src/gpu";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
@@ -1586,9 +1586,18 @@ describe("in the world (Kerbside)", () => {
     const camera = new PerspectiveCamera();
     camera.position.copy(eye);
     let now = 10_000;
-    /** Frames until every place in reach is judged. */
+    /**
+     * Frames until every place in reach is judged. Judging takes JUDGE_MS of real time a frame, so a slow
+     * runner (CI) judged fewer places in 60 frames and a later run() put up new things: the clock stands
+     * still here, and each frame judges every place due, on any machine.
+     */
     const run = (frames = 60) => {
-      for (let i = 0; i < frames; i++) kerbside.update(camera, (now += 600));
+      const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      try {
+        for (let i = 0; i < frames; i++) kerbside.update(camera, (now += 600));
+      } finally {
+        clock.mockRestore();
+      }
     };
     run();
     return { world, scene, kerbside, graph, rebuild, run };
