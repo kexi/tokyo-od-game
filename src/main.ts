@@ -78,6 +78,7 @@ import {
   type ArrivalKind,
 } from "./game/arrival";
 import { ArrivalScreen } from "./game/arrivalScreen";
+import { streetSearchEnd } from "./game/streetSpawn";
 import { ConversationController } from "./game/conversation";
 import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
@@ -2295,14 +2296,15 @@ async function main(): Promise<void> {
     }));
   /**
    * The place's streets are laid and their kerbs too (hasKerbs's), with nothing left in the road work:
-   * a car can be put on them now.
+   * a car can be put on them now. `isPavingDone` the paving's part: this load's laid by default; the
+   * street search's end passes isPavingIn, so a paving download that never comes does not hold it.
    */
-  const areStreetsIn = () => {
+  const areStreetsIn = (isPavingDone = pavingLaid === pavingWanted) => {
     const centre = frame.toGeodetic(new Vector3());
     const isPlaceRead =
       haversineMeters(centre.lat, centre.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300;
     const isIdle = !roadsLoading && !needsRoadReload && recentering === null && roadUpdates.pending === 0;
-    return roadGraph !== null && isPlaceRead && isIdle && pavingLaid === pavingWanted;
+    return roadGraph !== null && isPlaceRead && isIdle && isPavingDone;
   };
   /** What the loading screen waits for, read from the world's own state (src/game/arrival.ts). */
   const arrivalGates = (): ArrivalGates => {
@@ -3906,11 +3908,25 @@ async function main(): Promise<void> {
     // the loading screen's 20 s (3 of 5 warps with the paving tiles at 20 s each, 2026-12-07).
     const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
-    // to cancel the move and leave it where the place itself was. After 15 s with no street it is
-    // let go where it stands.
+    // to cancel the move and leave it where the place itself was.
     if (needsStreetSpawn && roadGraph && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
-    const isStreetSearchOver = wall - streetSpawnSince > 15000;
-    if (needsStreetSpawn && isStreetSearchOver) needsStreetSpawn = false;
+    // With no street found it looks on while the place's streets are still coming (a slow load left
+    // the car on the station's plaza at the old 15 s), and lets the car go where it stands only once
+    // they are in, or at the cap (src/game/streetSpawn.ts).
+    const streetSearchOver = needsStreetSpawn
+      ? streetSearchEnd(wall - streetSpawnSince, areStreetsIn(isPavingIn()))
+      : null;
+    if (streetSearchOver) {
+      needsStreetSpawn = false;
+      const g = frame.toGeodetic(vehicle.position());
+      warn("street_spawn_gave_up", {
+        reason: streetSearchOver,
+        waitedMs: Math.round(wall - streetSpawnSince),
+        graph: roadGraph !== null,
+        lat: Number(g.lat.toFixed(6)),
+        lon: Number(g.lon.toFixed(6)),
+      });
+    }
     // The opening drive once the loading screen is gone: its toast and clock are the player's.
     if (needsTrip && !needsStreetSpawn && !missions.current && arriving === null) {
       needsTrip = false;

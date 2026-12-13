@@ -369,6 +369,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   },
   car_respawned: { reason: "adrift", lat: 35.6555, lon: 139.7603, onDeck: false, kmh: 47.4 },
   car_put_back: { reason: "reset", lat: 35.6555, lon: 139.7603, onDeck: true, kmh: 0 },
+  street_spawn_gave_up: { reason: "no_street", waitedMs: 15016, graph: true, lat: 35.6812, lon: 139.7671 },
   expressway_car_stalled: {
     lat: 35.6536,
     lon: 139.7508,
