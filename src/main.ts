@@ -124,7 +124,7 @@ import {
   type RoadAreaPolygon,
 } from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
-import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
+import { initStartPicker, readStart, sessionHere, START_ENTRANCES } from "./game/startPoint";
 import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
 import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
@@ -546,8 +546,14 @@ async function main(): Promise<void> {
   const stations = pois
     .filter((p) => p.category === "station")
     .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
-  const spawn = readStart(SPAWN_DEFAULT, stations);
-  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn);
+  // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
+  // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
+  // superelevation. With them off nothing of it runs and the streets are as before, and the start
+  // screen offers none of its entrances.
+  const expresswayFlag = expresswayMode(location.search);
+  const startEntrances = expresswayFlag === null ? [] : START_ENTRANCES;
+  const spawn = readStart(SPAWN_DEFAULT, stations, startEntrances);
+  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn, startEntrances);
   // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
   const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
   // Where the day starts and ends (the street the game put the car on). Read and marked before the
@@ -610,10 +616,6 @@ async function main(): Promise<void> {
   const terrain = new Terrain(scene, world, dem, renderer, frame);
   // Rivers, canals and the bay: their surface replaces the ground there, bridges get decks.
   const water = new WaterLayer(scene, world, dem, new TokyoTide(), frame);
-  // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
-  // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
-  // superelevation. With them off nothing of it runs and the streets are as before.
-  const expresswayFlag = expresswayMode(location.search);
   const expressway =
     expresswayFlag === null
       ? null
@@ -3470,6 +3472,9 @@ async function main(): Promise<void> {
     if (cached) i18n.bindText(optAiNote, () => i18n.t("title.aiCached"));
   })();
 
+  // A start at an expressway entrance (START_ENTRANCES) begins with a 移動 to its spot: read the
+  // spots now, while the title is up.
+  if (spawn.entrance) loadExpresswaySpots();
   startButton.addEventListener("click", () => {
     if (state !== "ready") return;
     audio.start();
@@ -3496,9 +3501,17 @@ async function main(): Promise<void> {
     vehicle.setFrozen(false);
     frozen = false;
     chase.snap();
-    needsStreetSpawn = true;
+    // An entrance's spot, once its spots are read: the car goes on the street before its ramp, as
+    // from the 移動 list (finishWarp). Else (not read yet, or no such spot) the nearest street as
+    // any start: the ramp's foot is there.
+    const entranceSpot = spawn.entrance
+      ? expresswayPlaces().find((place) => place.name === spawn.entrance && place.approach)
+      : undefined;
+    needsStreetSpawn = entranceSpot === undefined;
     streetSpawnSince = performance.now();
     needsTrip = true;
+    // Before play: warpTo raises its own loading screen only in play, and the start's below covers it.
+    if (entranceSpot) warpTo(entranceSpot);
     state = "playing";
     // Each drive starts at a random time of day and weather (the buttons still change them).
     const roll = Math.random();

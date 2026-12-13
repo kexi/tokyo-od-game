@@ -58,6 +58,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.expresswayEntrances": "{operator} entrances",
 
   "settings.title": "Settings",
   "settings.paused": "Paused",

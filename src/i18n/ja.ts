@@ -63,6 +63,7 @@ export const ja = {
   "start.failed": "位置情報を取得できませんでした",
   "start.towerTokyo": "東京タワー",
   "start.towerSkytree": "東京スカイツリー",
+  "start.expresswayEntrances": "{operator}の入口",
 
   // 設定
   "settings.title": "設定",
