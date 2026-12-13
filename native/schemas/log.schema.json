@@ -564,6 +564,18 @@
     "maxShiftM": {
       "type": "number",
       "minimum": 0
+    },
+    "openStructures": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "railSpans": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "railPiers": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false,

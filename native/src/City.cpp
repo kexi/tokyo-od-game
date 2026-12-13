@@ -461,19 +461,16 @@ void architecture(const Catalog& catalog, City& city) {
         const auto p = b.box.center();
         if (special(catalog, p, 12))
             return;
-        if (b.canopy && b.top - city.ground(p) > 5.5f) {
-            const auto road = city.graph.locate(p, 12);
-            if (road && b.box.contains(road.p)) {
-                b.bottom = b.top - 1;
-                for (auto& face : b.faces)
-                    for (auto& y : face.y)
-                        y = std::max(y, b.bottom);
-                b.walls.clear();
-            }
+        const bool open = openOverStreet(b, city.graph);
+        const int id = int(city.buildings.size());
+        land.add(id, b.box.lo, b.box.hi);
+        if (open) {
+            ++city.openStructures;
+            city.roofs.add(id, b.box.lo, b.box.hi);
+        } else {
+            for (const auto& [a, c] : b.walls)
+                city.addWall(a, c, b.bottom - 1, b.top);
         }
-        land.add(int(city.buildings.size()), b.box.lo, b.box.hi);
-        for (const auto& [a, c] : b.walls)
-            city.addWall(a, c, b.bottom - 1, b.top);
         city.buildings.push_back(std::move(b));
     };
     for (const auto& tile : city.survey.models)
@@ -683,6 +680,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         junctions.add(int(i), n.p - half, n.p + half);
     }
     architecture(catalog, *this);
+    buildRailway();
     log("city_ready", {{"roads", graph.roads.size()},
                        {"signals", graph.signals.size()},
                        {"fittedRoads", graph.fit.matched},
@@ -690,6 +688,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"maxShiftM", graph.fit.maxShift},
                        {"buildings", buildings.size()},
                        {"trees", trees.size()},
+                       {"openStructures", openStructures},
+                       {"railSpans", rails.size()},
+                       {"railPiers", piers.size()},
                        {"online", survey.online()}});
 }
 std::optional<Feature::Kind> City::surfaceAt(Point p) const {

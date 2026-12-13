@@ -1,5 +1,6 @@
 #include "Tiles.hpp"
 #include "Models.hpp"
+#include "StreetRules.hpp"
 #include <atomic>
 #include <curl/curl.h>
 #include <map>
@@ -224,7 +225,7 @@ void decodeLayer(Wire layer, Block& tile) {
             line.width = width > 0 ? clamp(width, 2.f, 45.f) : widths[rank >= 0 && rank < 5 ? rank : 1];
             line.bridge = code == 2703;
             line.roadClass = kind;
-        } else if (name == "railway" && type == 2)
+        } else if (name == "railway" && type == 2 && code == rules::VIADUCT_CODE)
             line.kind = Feature::Track;
         else if (type == 3 && name == "building")
             line.kind = Feature::Footprint;

@@ -45,7 +45,8 @@ struct Building {
     float bottom = 0, top = 0;
     vector<Triangle> faces;
     vector<std::pair<Point, Point>> walls;
-    bool canopy = false;
+    bool canopy = false, open = false;
+    bool covers(Point point) const;
 };
 struct Feature {
     enum Kind { Road, Water, Footprint, Walk, Island, Park, Track, Carriageway, Junction };
@@ -222,6 +223,17 @@ struct Graph {
     Route trace(const vector<Step>& steps, float start, float end) const;
 };
 
+struct RailSpan {
+    static constexpr float halfWidth = 2.05f, depth = 1.16f;
+    Point a, b;
+    float y0, y1;
+    float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
+};
+struct RailPier {
+    Point p, dir;
+    float bottom, top;
+};
+bool openOverStreet(Building& building, const Graph& graph);
 struct Barrier {
     Point a, b;
     float bottom, top;
@@ -235,6 +247,12 @@ struct City {
     vector<Tree> trees;
     vector<Crossing> crossings;
     vector<Barrier> walls;
+    vector<RailSpan> rails;
+    vector<RailPier> piers;
+    Grid spans{24}, roofs{32};
+    int openStructures = 0;
+    void buildRailway();
+    float ceiling(Point p, float margin = 0) const;
     Grid obstacles{30}, surfaces{24}, junctions{40};
     vector<Building> buildings;
     string district;

@@ -173,6 +173,65 @@ class Builder {
         }
     }
 
+    void railway() {
+        const auto concrete = rgb(0x918e86), steel = rgb(0x516666), rim = rgb(0x879596);
+        for (const auto& span : city.rails) {
+            const Point middle = (span.a + span.b) * .5f;
+            const float gap = distance(middle, city.center);
+            auto& mesh = cell(middle, 1150);
+            const auto d = unit(span.b - span.a), l = left(d);
+            const auto a = span.a - d * .07f, b = span.b + d * .07f;
+            auto strip = [&](float side, float height, float width, F4 tint, uint32_t kind) {
+                mesh.strip(a + l * side, b + l * side, span.y0 + height, span.y1 + height, width, tint, kind);
+            };
+            auto face = [&](float side, float low, float high, F4 tint, uint32_t kind) {
+                const auto u = xyz(a + l * side, span.y0), v = xyz(b + l * side, span.y1);
+                mesh.quad(u + up * low, v + up * low, v + up * high, u + up * high, tint, kind,
+                          xyz(l * (side > 0 ? 1.f : -1.f)));
+            };
+            constexpr float edge = RailSpan::halfWidth, low = -RailSpan::depth;
+            strip(0, 0, 2 * edge, rgb(0x534f47), Concrete);
+            const auto x = xyz(a, span.y0 + low), y = xyz(b, span.y1 + low), n = xyz(l * edge);
+            mesh.quad(x - n, x + n, y + n, y - n, rgb(0x79786e), Concrete, -up);
+            for (int side : {-1, 1}) {
+                const float offset = side * edge;
+                face(offset, low, .17f, steel, Rail);
+                strip(offset, .17f, .2f, rim, Rail);
+                strip(offset, low, .2f, rim, Rail);
+                const bool simple = gap > 580;
+                if (simple)
+                    continue;
+                face(side * .76f, low - .28f, low, rgb(0x425050), Rail);
+                strip(side * .76f, low - .28f, .33f, steel, Rail);
+                strip(side * .62f, .13f, .11f, rim, Rail);
+                face(side * .62f, 0, .13f, steel, Rail);
+                const int count = std::max(1, int(std::ceil(distance(a, b) / 3)));
+                for (int i = 0; i < count; ++i) {
+                    const auto p = mix(a, b, (i + .5f) / count) + l * offset;
+                    const auto h = span.height(p);
+                    mesh.box(xyz(p, h + low + .015f), d, .11f, .17f - low, .105f, rim, Rail);
+                }
+            }
+            const bool close = gap < 235;
+            if (!close)
+                continue;
+            const int pieces = std::max(1, int(std::ceil(distance(a, b) / 1.05f)));
+            for (int i = 0; i < pieces; ++i) {
+                const auto p = mix(a, b, (i + .5f) / pieces);
+                const float y = span.height(p);
+                mesh.box(xyz(p, y - .01f), d, 2.5f, .10f, .21f, rgb(0x73695b), Concrete);
+                if (i % 3 == 0)
+                    mesh.box(xyz(p, y + low - .19f), d, 3.86f, .2f, .16f, steel, Rail);
+            }
+        }
+        for (const auto& pier : city.piers) {
+            auto& mesh = cell(pier.p, 1150);
+            mesh.box(xyz(pier.p, pier.bottom), pier.dir, 1.38f, pier.top - pier.bottom, 1.42f, concrete,
+                     Concrete);
+            mesh.box(xyz(pier.p, pier.top - .95f), pier.dir, 3.92f, .98f, 1.96f, rgb(0x848179), Concrete);
+            mesh.box(xyz(pier.p, pier.top - .99f), pier.dir, 3.95f, .12f, 2.01f, rgb(0x5e625f), Concrete);
+        }
+    }
     void building(const Building& b) {
         const Point p = b.box.center();
         const float height = b.top - b.bottom;
@@ -197,6 +256,12 @@ class Builder {
                 const auto a = xyz(tri.p[0], tri.y[0]), c = xyz(tri.p[2], tri.y[2]),
                            v = xyz(tri.p[1], tri.y[1]);
                 auto normal = normalOf(a, v, c, {});
+                if (b.open) {
+                    const bool bottom = std::max({a.y, v.y, c.y}) <= b.bottom + .01f;
+                    const auto outward = bottom ? -up : normal;
+                    mesh.tri(a, v, c, rgb(bottom ? 0x817e72 : 0xadb0ad), Concrete, outward);
+                    continue;
+                }
                 const bool roof = std::abs(normal.y) > .55f;
                 if (!roof && simd_dot(normal, a - xyz(p, a.y)) < 0)
                     normal = -normal;
@@ -488,7 +553,7 @@ class Builder {
             const auto foot = p + n * (half + .66f);
             const auto top = xyz(foot, h + 8.3f);
             const auto arm = top - xyz(n) * 2.15f + up * .58f;
-            if (!clearCurb(foot))
+            if (!clearCurb(foot) || city.ceiling(foot, 2.5f) < h + 8.7f)
                 continue;
             reservePost(foot);
             mesh.pole(xyz(foot, h - .28f), top, .077f, rgb(0x747d83));
@@ -562,8 +627,9 @@ class Builder {
             if (!match)
                 return;
             const auto& road = city.graph.roads[match.step.edge];
-            if (road.deck || match.gap < road.width * .5f + .13f || city.blocked(p, city.ground(p), .25f) ||
-                !freePost(p, 1.85f))
+            const bool overhead = city.ceiling(p, crown * .4f) < city.ground(p) + height;
+            if (overhead || road.deck || match.gap < road.width * .5f + .13f ||
+                city.blocked(p, city.ground(p), .25f) || !freePost(p, 1.85f))
                 return;
             bool busy = false;
             seen.visit(p, 3, [&](int i) { busy |= distance(planted[i], p) < 3; });
@@ -607,6 +673,7 @@ class Builder {
             crossingGrid.add(int(i), c.a, c.b);
         }
         terrain();
+        railway();
         for (const auto& b : city.buildings)
             building(b);
         for (const auto& r : city.graph.roads)

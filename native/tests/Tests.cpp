@@ -90,6 +90,38 @@ void checkJunctions() {
                 "crossing vehicles cannot have green together");
     }
 }
+void checkOpenStructures() {
+    Road street;
+    street.a = {43, -20};
+    street.b = {43, 20};
+    street.width = 8;
+    street.surveyWidth = 9;
+    street.y0 = street.y1 = 2;
+    Graph g;
+    g.build({street}, {}, {});
+    Building building;
+    building.box = {{-65, -4}, {55, 4}};
+    building.top = 12;
+    building.bottom = 2;
+    const Ring outline = {{-65, -4}, {55, -4}, {55, 4}, {-65, 4}};
+    for (size_t i = 0; i < outline.size(); ++i)
+        building.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
+    building.faces.push_back({{outline[0], outline[1], outline[0]}, {2, 2, 12}});
+    require(!openOverStreet(building, g), "a normal building keeps its walls");
+    building.canopy = true;
+    building.top = 7;
+    require(!openOverStreet(building, g), "a low canopy does not make a passage");
+    building.top = 12;
+    Graph other;
+    street.a.x = street.b.x = 68;
+    other.build({street}, {}, {});
+    require(!openOverStreet(building, other), "a street nearby alone cannot open a canopy");
+    require(openOverStreet(building, g), "a real street crossing near the far end opens the roof");
+    require(building.open && building.bottom == 11 && building.faces[0].y[0] == building.bottom &&
+                building.faces[0].y[2] == building.top,
+            "visual geometry follows the clear opening");
+    require(building.covers({43, 1}) && !building.covers({43, 5}), "clearance follows the actual footprint");
+}
 void checkLaneCounts() {
     Road road;
     resolveLanes(road, 25, {0, 5, 3, 2, 0, 12});
@@ -284,6 +316,7 @@ int main(int argc, char** argv) try {
     checkThroughRoads();
     checkStreetFit();
     checkLaneCounts();
+    checkOpenStructures();
     checkJunctions();
     checkCity(catalog, {});
     if (argc >= 3) {

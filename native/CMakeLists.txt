@@ -8,13 +8,14 @@ endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(CACHE_DIR "${CMAKE_BINARY_DIR}/.." CACHE PATH "Verified source downloads")
+set(DRIVE_OUTPUT_DIR "${ROOT}/out" CACHE PATH "Directory for the application and its CLI link")
 include(Dependencies.cmake)
 include(EventList.cmake)
 include(StreetRules.cmake)
 
 add_library(drive STATIC
     src/Benchmark.cpp src/City.cpp src/Game.cpp src/Driving.cpp src/Geometry.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
-    src/Navigation.cpp src/StreetFit.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Navigation.cpp src/StreetFit.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
@@ -47,7 +48,7 @@ target_link_libraries(TokyoOpenDrive PRIVATE drive)
 set_target_properties(TokyoOpenDrive PROPERTIES
     OUTPUT_NAME "${APP}"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
-    RUNTIME_OUTPUT_DIRECTORY "${ROOT}/out")
+    RUNTIME_OUTPUT_DIRECTORY "${DRIVE_OUTPUT_DIR}")
 
 # Always refresh the app's resources, even when only a data tile or the Metal source changed.
 set(bundle "$<TARGET_BUNDLE_DIR:TokyoOpenDrive>")
@@ -103,7 +104,7 @@ add_custom_target(package-mac ALL
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/data/" "${resources}/data/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/models/" "${resources}/models/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/assets/" "${resources}/assets/"
-    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${ROOT}/out/drive"
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${bundle}"
     DEPENDS TokyoOpenDrive "${icon}" VERBATIM)
 
