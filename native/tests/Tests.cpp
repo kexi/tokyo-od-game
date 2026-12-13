@@ -421,7 +421,42 @@ void checkThroughRoads() {
     require(g.follow({10, 0}, {1, 0}, 50, 0, true).empty(), "no ambient spawn in a dead end");
     require(g.follow({10, 0}, {1, 0}, 50).length() > 35, "a destination may still be on a dead end");
 }
+void checkOpposingTurns(const City& city) {
+    Traffic traffic;
+    traffic.replenish = 120;
+    Guidance guide;
+    guide.route.append({0, 0});
+    guide.route.append({45, 0});
+    Pose player;
+    player.yaw = yawOf({1, 0});
+    auto& car = traffic.cars.emplace_back();
+    car.id = 47;
+    car.pose.p = {14, 3};
+    car.pose.yaw = yawOf({-22, -14});
+    car.guide.route.append(car.pose.p);
+    car.guide.route.append({-8, -11});
+    const auto safe = [&](float speed = 7) {
+        return traffic.safeSpeed(player, speed, 2.16f, nullptr, &guide);
+    };
+    require(safe() < 7 && !traffic.collision(player),
+            "a stationary driver on the opposite arc is visible before we enter their path");
+    car.pose.height = 5;
+    require(safe() > 50, "separate bridges with intersecting paths do not force a stop");
+    car.pose.height = 0;
+    player.p = {3, 0};
+    guide.along = 3;
+    require(safe(0) < .1f && !traffic.collision(player),
+            "the player waits outside the arc even while both cars are stopped");
+    traffic.tick(city, player, 0, 0, 1.f / 30, &guide);
+    require(car.speed > 0, "the car with priority can leave the shared area");
+    car.pose.p = {5, .5f};
+    car.pose.height = 0;
+    const auto hit = traffic.collision(player);
+    require(hit && hit->id == car.id && !hit->person && hit->position == car.pose.p,
+            "the contact log identifies the same vehicle as inspection");
+}
 void checkPlay(const Catalog& catalog, City& city) {
+    checkOpposingTurns(city);
     Game game(catalog, city);
     require(game.screen == Screen::Title, "title on launch");
     require(!game.traffic.cars.empty() && !game.traffic.people.empty(), "populated city");

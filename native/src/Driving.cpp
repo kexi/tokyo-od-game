@@ -405,7 +405,7 @@ void Game::tick(float dt) {
     }
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
-        traffic.tick(*city, driver.car, driver.speed, seconds, flowTime);
+        traffic.tick(*city, driver.car, driver.speed, seconds, flowTime, automatic ? &guide : nullptr);
         flowTime = 0;
     }
     if (parked || walking) {

@@ -42,7 +42,8 @@ struct Traffic {
     float replenish = 0;
     void reset(const City& city, const Pose& car, std::span<const BusLocation> buses = {});
     void addBuses(const City& city, Point center, std::span<const BusLocation> buses);
-    void tick(const City& city, const Pose& car, float speed, float seconds, float dt);
+    void tick(const City& city, const Pose& car, float speed, float seconds, float dt,
+              const Guidance* pilot = nullptr);
     void render(Frame& frame) const;
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr) const;

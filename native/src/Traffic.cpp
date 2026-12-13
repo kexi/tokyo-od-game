@@ -56,7 +56,54 @@ std::optional<float> crossingSpeed(const Traffic::Driver& a, const Traffic::Driv
         return {};
     return stoppingSpeed(da - ra - .85f, 4.2f);
 }
-float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed) {
+struct TurnSpeeds {
+    float player = 100, other = 100;
+};
+// Two opposing turning arcs can overlap even though neither driver's current
+// heading points at the other car. Both controllers must agree which one
+// clears the shared area first, including when one has come to a full stop.
+std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, float speed, float nose,
+                                       const Traffic::Driver& other) {
+    const auto delta = other.pose.p - car.p;
+    const auto u = heading(car.yaw), v = heading(other.pose.yaw);
+    const bool separate = other.parked || other.guide.route.empty() || pilot.route.empty() ||
+                          squared(delta) > 42 * 42 || std::abs(other.pose.height - car.height) > 2.25f ||
+                          dot(u, v) > -.2f || dot(delta, u) < -nose || dot(delta, v) > other.halfLength;
+    if (separate)
+        return {};
+    constexpr int ahead = 28;
+    constexpr float clear = 2.32f;
+    std::array<Point, ahead + 1> opposing;
+    const auto& guide = other.guide;
+    const int last = std::min(int(guide.remaining()), ahead);
+    for (int j = 0; j <= last; ++j)
+        opposing[j] = guide.route.sample(guide.along + j);
+    int a = ahead + 1, b = ahead + 1;
+    const int end = std::min(int(pilot.remaining()), ahead);
+    for (int i = 0; i <= end; ++i) {
+        const auto p = pilot.route.sample(pilot.along + i);
+        for (int j = 0; j <= last && j < b; ++j) {
+            if (squared(p - opposing[j]) > clear * clear)
+                continue;
+            a = std::min(i, a);
+            b = j;
+            break;
+        }
+    }
+    if (a > ahead)
+        return {};
+    const float room = a - nose, otherRoom = b - other.halfLength;
+    const bool urgent = std::min(room, otherRoom) < 6 ||
+                        std::min(room / std::max(2.f, speed), otherRoom / std::max(2.f, other.speed)) < 3.5f;
+    if (!urgent)
+        return {};
+    // Leave the footprint free for the car closer to entering it. A fixed
+    // approach margin covers the metre sampling and the vehicle's overhang.
+    if (otherRoom < room)
+        return TurnSpeeds{stoppingSpeed(room - 1.55f, 3.25f), 100};
+    return TurnSpeeds{100, stoppingSpeed(otherRoom - 1.55f, 3.25f)};
+}
+float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed, const Guidance* pilot) {
     const Point diff = car.p - other.pose.p;
     const bool outside = squared(diff) > 55 * 55 || std::abs(car.height - other.pose.height) > 2.25f;
     if (outside)
@@ -66,6 +113,11 @@ float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed) 
     const float projected = std::max(0.f, speed * std::cos(angle));
     const float following = speedBehind(other.pose, other.speed, other.halfLength, car.p, car.height,
                                         projected, 2.3f, 1.96f + sin * 1.27f);
+    if (pilot) {
+        const auto turn = turnConflict(*pilot, car, speed, 2.16f, other);
+        if (turn)
+            return std::min(following, turn->other);
+    }
     const bool alreadyAhead =
         std::cos(angle) > .45f && dot(diff, heading(other.pose.yaw)) < -other.halfLength;
     if (alreadyAhead || sin < .28f || speed < .2f || other.speed < .2f)
@@ -334,8 +386,11 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
         if (&other == me || squared(other.pose.p - car.p) > 64 * 64)
             continue;
         if (pilot && std::abs(other.pose.height - car.height) < 2.25f) {
+            const auto turn = turnConflict(*pilot, car, speed, nose, other);
             const auto ahead = dot(other.pose.p - car.p, heading(car.yaw));
-            if (ahead > 0)
+            if (turn)
+                limit = std::min(limit, turn->player);
+            else if (ahead > 0)
                 limit = std::min(limit, mergingSpeed(*pilot, speed, nose, other));
         }
         if (me) {
@@ -365,7 +420,8 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
     }
     return limit;
 }
-void Traffic::tick(const City& city, const Pose& car, float speed, float seconds, float dt) {
+void Traffic::tick(const City& city, const Pose& car, float speed, float seconds, float dt,
+                   const Guidance* pilot) {
     for (auto& agent : cars) {
         auto& pose = agent.pose;
         auto& guide = agent.guide;
@@ -373,7 +429,7 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
             continue;
         const float cruising = guide.speedFor(city, seconds, agent.speed, agent.halfLength, dt) * agent.limit;
         const float previous = agent.speed;
-        const auto player = yieldToPlayer(agent, car, speed);
+        const auto player = yieldToPlayer(agent, car, speed, pilot);
         const float ahead = safeSpeed(pose, agent.speed, agent.halfLength, &agent);
         const float target = std::min({cruising, player, ahead});
         agent.constraint = target == cruising ? (guide.stoppingFor >= 0 ? "stop" : "route")
