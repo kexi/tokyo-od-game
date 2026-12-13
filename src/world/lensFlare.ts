@@ -67,10 +67,11 @@ import { retireObject } from "../render/retire";
  *
  * Why not a depth read: the frame's depth is multisampled (depth32float with MSAA), which a shader
  * can only read sample by sample and a copy cannot resolve; the alpha channel is free (the output
- * pass writes opaque) and resolves with the colour. Why not an occlusion query: three answers it
- * only during a render, per render context, and not for the interior drawn in another pass. Why not
- * the screen-space flare of three's LensflareNode for the sun: it mirrors whatever is bright, so the
- * sun's ghosts would be blurred copies of the sky round it, and it cannot tell the sun from glints;
+ * pass reads the frame as opaque and writes opaque: render/frame.ts) and resolves with the colour.
+ * Why not an occlusion query: three answers it only during a render, per render context, and not
+ * for the interior drawn in another pass. Why not the screen-space flare of three's LensflareNode
+ * for the sun: it mirrors whatever is bright, so the sun's ghosts would be blurred copies of the sky
+ * round it, and it cannot tell the sun from glints;
  * the lamps at night do get that kind of ghost (bloom.ts, `ghosts`), when the sun is down.
  */
 

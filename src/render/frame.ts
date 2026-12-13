@@ -265,8 +265,11 @@ export class FrameComposer {
   private outputQuad(toneMapping: ToneMapping, colorSpace: string): { quad: QuadMesh; input: TextureNode } {
     const input = texture(this.target.texture, screenUV);
     const material = new NodeMaterial();
-    // Opaque: the canvas is, and so is a photo.
-    material.fragmentNode = vec4(renderOutput(input, toneMapping, colorSpace).rgb, 1);
+    // Opaque: the canvas is, and so is a photo. The frame's alpha is not coverage: the lens flare's
+    // sun probe writes 0 there to mark the sun (lensFlare.ts). renderOutput treats its input as
+    // premultiplied (unpremultiply, tone-map, premultiply again), so the frame's own alpha would
+    // multiply the colour by it, and the probe showed as a black square on the sun. Read as opaque.
+    material.fragmentNode = vec4(renderOutput(vec4(input.rgb, 1), toneMapping, colorSpace).rgb, 1);
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;
