@@ -175,7 +175,7 @@ Json auditGuides(const StreetPlan& street, Point origin, Point center, float rad
 Json auditFurniture(const City& city, Point center, float radius, size_t limit, const string& filter) {
     vector<std::pair<float, size_t>> nearby;
     std::map<string, int> kinds;
-    int inLanes = 0, onRoad = 0, inBuilding = 0, inMouth = 0, byPost = 0;
+    int inLanes = 0, onRoad = 0, inBuilding = 0, inMouth = 0, byPost = 0, raised = 0;
     const auto& posts = city.street.feet;
     for (size_t i = 0; i < city.furniture.size(); ++i) {
         const auto& item = city.furniture[i];
@@ -193,16 +193,22 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit, 
             mouth |= !city.kerbs.clear(p, 0);
         };
         check(item.p);
-        for (auto corner : item.corners())
+        const auto corners = item.corners();
+        for (auto corner : corners)
             check(corner);
+        if (item.rise > 0) {
+            ++raised;
+            for (auto corner : {corners[0], corners[1]})
+                check(corner + item.front * item.apron);
+        }
         inLanes += int(lane);
         onRoad += int(road);
         inBuilding += int(indoors);
         inMouth += int(mouth);
         bool clash = false;
-        posts.visit(item.p, .5f * std::hypot(item.width(), item.part->depth) + .2f, [&](int j) {
-            const auto relative = city.street.posts[j].p - item.p;
-            clash |= std::abs(dot(relative, item.front)) < .5f * item.part->depth + .08f &&
+        posts.visit(item.baseCenter(), .5f * std::hypot(item.width(), item.baseDepth()) + .2f, [&](int j) {
+            const auto relative = city.street.posts[j].p - item.baseCenter();
+            clash |= std::abs(dot(relative, item.front)) < .5f * item.baseDepth() + .08f &&
                      std::abs(cross(relative, item.front)) < .5f * item.width() + .08f;
         });
         byPost += int(clash);
@@ -223,6 +229,8 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit, 
                                             {"widthM", rounded(item.width())},
                                             {"heightM", rounded(h)},
                                             {"depthM", rounded(item.part->depth)},
+                                            {"baseRiseM", rounded(item.rise)},
+                                            {"apronM", rounded(item.apron)},
                                             {"solid", item.solid()},
                                             {"bearing", std::fmod(540. - yawOf(item.front) / rad, 360.)}});
         // A parked bicycle can face the wall. Give a replay a clear sightline
@@ -264,7 +272,7 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit, 
     }
     return {{"total", nearby.size()}, {"kinds", kinds},           {"inLanes", inLanes},
             {"onRoad", onRoad},       {"inBuilding", inBuilding}, {"inMouth", inMouth},
-            {"postClashes", byPost},  {"items", std::move(items)}};
+            {"postClashes", byPost},  {"raised", raised},         {"items", std::move(items)}};
 }
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
                  const string& filter) {

@@ -777,6 +777,12 @@ class Builder {
                 continue;
             }
             const auto& part = *item.part;
+            if (item.rise > 0) {
+                auto& slab = cell(item.p, int(part.range));
+                const float depth = item.rise + .18f;
+                slab.box(xyz(item.baseCenter(), item.y - depth - .003f), item.front, item.width(), depth,
+                         item.baseDepth(), rgb(0xbcbab3), Concrete);
+            }
             const float lift = item.part == &kerbside::sedan ? .86f : 0.f;
             auto model = pose(item.p, item.y + lift, yawOf(item.front));
             if (item.stretch != 1)

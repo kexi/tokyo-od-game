@@ -317,6 +317,7 @@ struct City {
     vector<WalkLeg> walkLegs;
     StreetPlan street;
     vector<kerbside::Item> furniture;
+    Grid aprons{8};
     Kerbs kerbs;
     float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,
                      float least) const;

@@ -13,6 +13,11 @@ int facade(const Building& b) {
 bool Item::overhead() const {
     return part == &awningRed || part == &awningGreen || part == &awningPlain;
 }
+bool Item::onApron(Point point) const {
+    const auto offset = point - baseCenter();
+    return rise > 0 && std::abs(dot(front, offset)) <= baseDepth() * .5f &&
+           std::abs(cross(front, offset)) <= width() * .5f;
+}
 bool Item::solid() const {
     return !overhead() && part != &shutter && part != &garbageNet;
 }
@@ -355,17 +360,96 @@ void Layout::install(Item item) {
     city.furniture.push_back(item);
 }
 
+namespace {
+// The bare lot is lowered to hide the terrain through the carriageway.
+// Transfer the surveyed sidewalk level only across a short, clear entrance.
+void alignToWalk(City& city, Item& item, const Grid& occupied) {
+    const bool vehicle = item.part == &sedan || item.part == &bike || item.part == &kei;
+    if (vehicle || item.overhead() || item.part == &shutter || city.surfaceAt(item.p))
+        return;
+    const auto edge = item.p + item.front * (item.part->depth * .5f);
+    const auto side = left(item.front) * (item.width() * .5f);
+    constexpr int samples = 30;
+    for (int j = 1; j <= samples; ++j) {
+        const float reach = j * .05f;
+        const auto p = edge + item.front * reach;
+        const auto surface = city.surfaceAt(p);
+        if (surface && *surface != Feature::Walk)
+            return;
+        if (!surface)
+            continue;
+        const float y = city.walkingHeight(p, false);
+        const float rise = y - item.y;
+        if (rise < .08f || rise > .72f)
+            return;
+        auto entrance = item;
+        entrance.p = edge + item.front * (reach * .5f);
+        Part slab = *item.part;
+        slab.depth = reach;
+        entrance.part = &slab;
+        bool overlap = false;
+        const float diagonal = .5f * std::hypot(item.width(), reach);
+        if (!city.street.free(entrance.p, diagonal + .08f))
+            return;
+        occupied.visit(entrance.p, .5f * (item.width() + reach), [&](int id) {
+            const auto& neighbor = city.furniture[id];
+            if (&neighbor != &item && !neighbor.overhead())
+                overlap |= overlaps(entrance, neighbor);
+        });
+        if (overlap)
+            return;
+        for (int s : {-1, 0, 1}) {
+            for (int k = j; k >= 1; k -= 2) {
+                const auto q = edge + side * s + item.front * (k * .05f);
+                const auto kind = city.surfaceAt(q);
+                const bool forbidden = kind && *kind != Feature::Walk;
+                if (forbidden || city.roadGap(q) < FRONTAGE_GAP_road || city.nearCut(q) ||
+                    city.inBuilding(q, y) || !city.kerbs.clear(q, .05f))
+                    return;
+            }
+        }
+        item.rise = rise;
+        item.apron = reach;
+        item.y = y;
+        return;
+    }
+}
+} // namespace
+void alignFrontages(City& city) {
+    city.aprons = Grid(8);
+    Grid occupied(8);
+    for (size_t i = 0; i < city.furniture.size(); ++i) {
+        const auto& item = city.furniture[i];
+        const float radius = .5f * (item.width() + item.part->depth);
+        const Point pad{radius, radius};
+        occupied.add(int(i), item.p - pad, item.p + pad);
+    }
+    for (auto& item : city.furniture)
+        if (item.rise == 0)
+            alignToWalk(city, item, occupied);
+    for (size_t i = 0; i < city.furniture.size(); ++i) {
+        const auto& item = city.furniture[i];
+        if (item.rise <= 0)
+            continue;
+        const float radius = .5f * (item.baseDepth() + item.width());
+        const Point pad{radius, radius};
+        city.aprons.add(int(i), item.baseCenter() - pad, item.baseCenter() + pad);
+    }
+}
+
 void furnish(City& city, const Catalog& catalog) {
+    city.aprons = Grid(8);
     Layout layout(city, catalog);
     layout.stationFacilities();
     Frontages(layout).build();
     layout.guardRails();
+    alignFrontages(city);
     for (const auto& item : city.furniture) {
         if (!item.solid())
             continue;
         const auto c = item.corners();
         for (size_t i = 0; i < c.size(); ++i)
-            city.addWall(c[i], c[(i + 1) % 4], item.y - .15f, item.y + item.part->height);
+            city.addWall(c[i], c[(i + 1) % 4], item.y - item.rise - .15f, item.y + item.part->height);
     }
 }
 } // namespace tokyo::kerbside

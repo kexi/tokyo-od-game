@@ -1053,6 +1053,16 @@
         },
         "view": {
           "$ref": "#/definitions/targetView"
+        },
+        "baseRiseM": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.72
+        },
+        "apronM": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1.5
         }
       },
       "required": [
@@ -1104,6 +1114,10 @@
           "items": {
             "$ref": "#/definitions/streetItem"
           }
+        },
+        "raised": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": ["total", "kinds", "inLanes", "onRoad", "inMouth", "inBuilding", "postClashes", "items"],

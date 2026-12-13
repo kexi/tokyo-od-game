@@ -86,7 +86,13 @@ float City::walkingHeight(Point p, bool crossing) const {
     const bool road = crossing || kind == Feature::Carriageway || kind == Feature::Junction;
     if (road)
         return base + Kerbs::roadLift + rules::CROSSWALK_STEP;
-    return base - (survey.terrain.empty() ? .032f : .26f);
+    float h = base - (survey.terrain.empty() ? .032f : .26f);
+    aprons.visit(p, 0, [&](int id) {
+        const auto& item = furniture[id];
+        if (item.onApron(p))
+            h = std::max(h, item.y);
+    });
+    return h;
 }
 
 float City::crossingGap(Point p) const {

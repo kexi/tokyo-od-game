@@ -6,6 +6,7 @@
 #include "Game.hpp"
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
+#include "KerbsideRules.hpp"
 #include "Models.hpp"
 #include "Projection.hpp"
 #include "Resolution.hpp"
@@ -1162,6 +1163,22 @@ void checkKerbside(City& city, const Catalog& catalog) {
         require(distance(item.p, occupied) >=
                     rules::POST_FOOT_M + .5f * std::hypot(item.width(), item.part->depth),
                 "decorations cannot displace a traffic control");
+    const Ring walk{p(-18, 5), p(18, 5), p(18, 7), p(-18, 7)};
+    city.surfaces.add(int(city.polygons.size()), walk[0], walk[2]);
+    city.polygons.push_back({Feature::Walk, {walk}});
+    const auto unit = [&](Point q) {
+        return kerbside::Item{&kerbside::aircon, q, {0, -1}, city.walkingHeight(q, false), 0xffffff};
+    };
+    city.furniture = {unit(p(0, 7.85f)), unit(p(4, 8.4f)), unit(p(4, 7.5f)), unit(p(12, 12))};
+    kerbside::alignFrontages(city);
+    const auto& machine = city.furniture.front();
+    const auto level = city.walkingHeight(p(0, 6.9f), false);
+    require(machine.rise > .14f && std::abs(machine.y - level) < .002f &&
+                std::abs(city.walkingHeight(p(0, 7.25f), false) - level) < .002f,
+            "the shopfront plinth and the player share the sidewalk level across a bare gap");
+    require(city.furniture[1].rise == 0 && city.furniture[2].rise > 0 && city.furniture[3].rise == 0 &&
+                city.walkingHeight(p(2, 7.25f), false) < level - .14f,
+            "another object, an unrelated lot or a long setback cannot inherit the sidewalk level");
 }
 void checkWater(City& city) {
     const Point center{23600, 3000};
