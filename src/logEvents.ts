@@ -307,7 +307,7 @@ export const LOG_EVENTS = {
    * A tile's building records could not be read (buildingRecords.ts): its buildings fall back to
    * the height rule. `source`: the table that failed, b3dm or glb.
    */
-  building_records_failed: failedWith({ source: z.enum(["b3dm", "glb"]) }),
+  building_records_failed: failedWith({ source: z.enum(["b3dm", "glb", "column"]) }),
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),

@@ -26,6 +26,7 @@ export const RECORD_KEYS = {
   storeys: "bldg:storeysAboveGround",
   zone: "uro:BuildingDetailAttribute_uro:districtsAndZonesType",
   id: "gml_id",
+  class: "bldg:class",
 } as const;
 
 /** FNV-1a over the UTF-16 units: 0 is kept for "no id". */
@@ -121,6 +122,29 @@ export function readBuildingRecords(
   const table = guardedTable(metadata, features);
   if (!table) return { records: null, source: "none" };
   return guarded("glb", () => fromPropertyTable(table));
+}
+
+/**
+ * One more column of the same table readBuildingRecords reads (null: no table, no such column, or
+ * one the library cannot read), such as bldg:class for the 無壁舎 (openStructures.ts).
+ */
+export function readBuildingColumn(scene: Object3D, mesh: Mesh, key: string): ArrayLike<unknown> | null {
+  try {
+    const batchTable = (scene as { batchTable?: unknown }).batchTable;
+    if (isBatchTable(batchTable)) {
+      const hasKey = batchTable.getKeys().includes(key);
+      return hasKey ? batchTable.getPropertyArray(key) : null;
+    }
+    const metadata = mesh.userData.structuralMetadata as StructuralMetadataLike | undefined;
+    const features = mesh.userData.meshFeatures as MeshFeaturesLike | undefined;
+    const table = guardedTable(metadata, features);
+    const hasColumn = table !== undefined && key in table.properties;
+    if (!hasColumn) return null;
+    return Array.from({ length: table.count }, (_, id) => table.getPropertyValue(key, id));
+  } catch (error) {
+    warn("building_records_failed", { source: "column", error: String(error) });
+    return null;
+  }
 }
 
 function guardedTable(

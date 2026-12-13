@@ -1,0 +1,113 @@
+import { BatchTable } from "3d-tiles-renderer/core";
+import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Vector3 } from "three";
+import { describe, expect, it } from "vitest";
+import { RECORD_KEYS, readBuildingColumn } from "../src/world/buildingRecords";
+import { OPEN_SLAB, isOpenClass, liftOpenStructures, openFeatures } from "../src/world/openStructures";
+
+// 秋葉原駅前 (35.69954, 139.77263) on the WGS84 ellipsoid, and its up.
+const lat = (35.69954 * Math.PI) / 180;
+const lon = (139.77263 * Math.PI) / 180;
+const a = 6378137;
+const e2 = 6.69437999014e-3;
+const N = a / Math.sqrt(1 - e2 * Math.sin(lat) ** 2);
+const origin = new Vector3(
+  N * Math.cos(lat) * Math.cos(lon),
+  N * Math.cos(lat) * Math.sin(lon),
+  N * (1 - e2) * Math.sin(lat),
+);
+const up = new Vector3(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat));
+const east = new Vector3(-Math.sin(lon), Math.cos(lon), 0);
+const north = up.clone().cross(east);
+
+/** A box per feature: [id, x0, z0, x1, z1, base, top] in east/north/up metres from the origin. */
+type Box = [number, number, number, number, number, number, number];
+
+function tile(boxes: Box[]): { geometry: BufferGeometry; matrix: Matrix4 } {
+  // The mesh's own frame is east/north/up at the origin (as an RTC tile's is near enough), its
+  // matrixWorld taking it to ECEF.
+  const matrix = new Matrix4().makeBasis(east, up, north.clone().negate()).setPosition(origin);
+  const positions: number[] = [];
+  const ids: number[] = [];
+  for (const [id, x0, z0, x1, z1, base, top] of boxes)
+    for (const y of [base, top])
+      for (const [x, z] of [
+        [x0, z0],
+        [x1, z0],
+        [x1, z1],
+        [x0, z1],
+      ]) {
+        positions.push(x, y, -z);
+        ids.push(id);
+      }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute("_batchid", new BufferAttribute(new Float32Array(ids), 1));
+  return { geometry, matrix };
+}
+
+/** Each feature's lowest and highest vertex, back in metres over the origin. */
+function heights(geometry: BufferGeometry, matrix: Matrix4): Map<number, [number, number]> {
+  const pos = geometry.getAttribute("position");
+  const ids = geometry.getAttribute("_batchid");
+  const out = new Map<number, [number, number]>();
+  const v = new Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const h = v.fromBufferAttribute(pos, i).applyMatrix4(matrix).sub(origin).dot(up);
+    const [lo, hi] = out.get(ids.getX(i)) ?? [Infinity, -Infinity];
+    out.set(ids.getX(i), [Math.min(lo, h), Math.max(hi, h)]);
+  }
+  return out;
+}
+
+describe("無壁舎 drawn as a slab over open ground", () => {
+  it("tells the 無壁舎 classes apart", () => {
+    expect(isOpenClass("普通無壁舎")).toBe(true);
+    expect(isOpenClass("堅ろう無壁舎")).toBe(true);
+    expect(isOpenClass("堅ろう建物")).toBe(false);
+    expect(isOpenClass(null)).toBe(false);
+    expect(openFeatures(["堅ろう建物", "普通無壁舎", null])).toEqual(new Uint8Array([0, 1, 0]));
+    expect(openFeatures(["堅ろう建物", "普通建物"])).toBeNull();
+    expect(openFeatures(null)).toBeNull();
+  });
+
+  it("raises the deck across the street at 秋葉原駅前 to a slab and leaves the rest", () => {
+    const { geometry, matrix } = tile([
+      // 0: 秋葉原ダイビル (堅ろう建物), 1: the deck (普通無壁舎, 8.7 m), 2: a carport (普通無壁舎, 3 m).
+      [0, -70, -68, -18, -8, 2.7, 134.7],
+      [1, -24, -67, -3, 26, 3.3, 12],
+      [2, 40, 40, 45, 45, 3, 6],
+    ]);
+    const open = openFeatures(["堅ろう建物", "普通無壁舎", "普通無壁舎"])!;
+    expect(liftOpenStructures(geometry, matrix, open)).toBe(1);
+    const h = heights(geometry, matrix);
+    expect(h.get(0)![0]).toBeCloseTo(2.7, 2);
+    expect(h.get(0)![1]).toBeCloseTo(134.7, 2);
+    expect(h.get(1)![0]).toBeCloseTo(12 - OPEN_SLAB.value, 2);
+    expect(h.get(1)![1]).toBeCloseTo(12, 2);
+    // Too low to leave 4.5 m under a slab: left as it was.
+    expect(h.get(2)![0]).toBeCloseTo(3, 2);
+    expect(h.get(2)![1]).toBeCloseTo(6, 2);
+  });
+
+  it("does nothing to a mesh without feature ids", () => {
+    const { geometry, matrix } = tile([[0, 0, 0, 10, 10, 0, 10]]);
+    geometry.deleteAttribute("_batchid");
+    expect(liftOpenStructures(geometry, matrix, new Uint8Array([1]))).toBe(0);
+  });
+});
+
+describe("readBuildingColumn", () => {
+  it("reads bldg:class from a b3dm batch table and null where there is none", () => {
+    const json = { [RECORD_KEYS.class]: ["堅ろう建物", "普通無壁舎"] };
+    const header = new TextEncoder().encode(JSON.stringify(json));
+    const length = Math.ceil(header.length / 8) * 8;
+    const buffer = new Uint8Array(length).fill(0x20);
+    buffer.set(header, 0);
+    const table = new BatchTable(buffer.buffer, 2, 0, length, 0);
+    const scene = Object.assign(new Group(), { batchTable: table });
+    const classes = readBuildingColumn(scene, new Mesh(), RECORD_KEYS.class);
+    expect(Array.from(classes!)).toEqual(["堅ろう建物", "普通無壁舎"]);
+    expect(readBuildingColumn(scene, new Mesh(), "bldg:nothing")).toBeNull();
+    expect(readBuildingColumn(new Group(), new Mesh(), RECORD_KEYS.class)).toBeNull();
+  });
+});

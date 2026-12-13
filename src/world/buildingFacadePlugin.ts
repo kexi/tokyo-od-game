@@ -2,7 +2,8 @@ import { BufferAttribute, Mesh, type Object3D } from "three";
 import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";
-import { countRecords, readBuildingRecords } from "./buildingRecords";
+import { countRecords, RECORD_KEYS, readBuildingColumn, readBuildingRecords } from "./buildingRecords";
+import { liftOpenStructures, openFeatures } from "./openStructures";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -120,6 +121,9 @@ export class BuildingFacadePlugin {
         const readStart = performance.now();
         const { records, source } = readBuildingRecords(scene, mesh);
         if (records) this.records.set(mesh, records);
+        // 無壁舎 (decks, platform roofs) become slabs over open ground before anything reads the walls.
+        const open = openFeatures(readBuildingColumn(scene, mesh, RECORD_KEYS.class));
+        if (open) liftOpenStructures(mesh.geometry, mesh.matrixWorld, open);
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
         const data = await this.compute.prepare(
