@@ -10,6 +10,20 @@ void require(bool condition, const char* what) {
     if (!condition)
         throw std::runtime_error(what);
 }
+void checkRoadFragments() {
+    const Tile tile{58211, 25808, 16};
+    const vector<Ring> buffered{{{.90f, .4f}, {1.10f, .6f}, {1.15f, .8f}, {.85f, .8f}},
+                                {{1.f, .1f}, {1.f, .2f}},
+                                {{.2f, -.1f}, {.3f, -.1f}}};
+    const auto clipped = roadFragments(tile, buffered);
+    const vector<Ring> neighbour{{{-.10f, .4f}, {.10f, .6f}, {.15f, .8f}, {-.15f, .8f}}};
+    const auto other = roadFragments(tile.offset(1, 0), neighbour);
+    require(clipped.size() == 2 && other.size() == 1 && other.front().size() == 4,
+            "leaving and reentering a tile produces two fragments with no spurious edge");
+    require(distance(clipped.front().back(), other.front().front()) < .001f &&
+                distance(clipped.back().front(), other.front().back()) < .001f,
+            "buffered copies on adjacent tiles meet at the same projected points");
+}
 void checkSizes() {
     require(fitWindow(960, 540) == Resolution{1920, 1080} && fitWindow(1312, 738) == fullHD,
             "desktop and test windows start in full HD independently of their point size");
@@ -427,6 +441,7 @@ int main(int argc, char** argv) try {
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkSizes();
+    checkRoadFragments();
     checkModels(root);
     checkControls();
     checkThroughRoads();

@@ -7,6 +7,7 @@
 namespace tokyo {
 constexpr float roadHorizon = 1250;
 vector<Tile> outerRoadTiles(Point center);
+vector<Ring> roadFragments(Tile tile, std::span<const Ring> normalized);
 Block decodeVectorTile(Tile tile, std::span<const uint8_t> bytes);
 DEM decodeTerrain(Tile tile, std::span<const uint8_t> bytes);
 vector<Building> decodePlateau(std::span<const uint8_t> bytes);

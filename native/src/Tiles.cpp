@@ -8,6 +8,40 @@
 #include <unordered_set>
 
 namespace tokyo {
+// Buffered vector tiles contain short copies of neighbouring roads, often
+// simplified with different vertices. Matching endpoints only leaves dead ends.
+vector<Ring> roadFragments(Tile tile, std::span<const Ring> normalized) {
+    vector<Ring> output;
+    for (const auto& line : normalized) {
+        bool continuing = false;
+        for (size_t j = 1; j < line.size(); ++j) {
+            const auto a = line[j - 1], d = line[j] - a;
+            float begin = 0, end = 1;
+            auto axis = [&](float value, float step) {
+                if (step == 0)
+                    return value >= 0 && value < 1;
+                const auto u = -value / step, v = (1 - value) / step;
+                begin = std::max(begin, std::min(u, v));
+                end = std::min(end, std::max(u, v));
+                return begin < end;
+            };
+            const bool visible = axis(a.x, d.x) && axis(a.z, d.z);
+            if (!visible) {
+                continuing = false;
+                continue;
+            }
+            auto world = [&](float t) {
+                const auto p = a + d * t;
+                return tile.point(saturate(p.x), saturate(p.z));
+            };
+            if (!continuing || begin > 0)
+                output.push_back({world(begin)});
+            output.back().push_back(world(end));
+            continuing = end == 1;
+        }
+    }
+    return output;
+}
 namespace {
 using Span = std::span<const uint8_t>;
 struct Wire {
@@ -91,7 +125,7 @@ struct Value {
     }
 };
 
-vector<Ring> geometry(Wire w, Tile tile, double extent) {
+vector<Ring> geometry(Wire w, Tile tile, double extent, bool roads) {
     vector<Ring> rings;
     int64_t x = 0, y = 0;
     const auto a = tile.point(), b = tile.point(1, 1);
@@ -113,10 +147,13 @@ vector<Ring> geometry(Wire w, Tile tile, double extent) {
             y += dy;
             if (std::abs(x) > 4 * extent || std::abs(y) > 4 * extent)
                 throw std::runtime_error("Vector tile extent");
-            rings.back().push_back({mix(a.x, b.x, x / extent), mix(a.z, b.z, y / extent)});
+            if (roads)
+                rings.back().push_back({float(x / extent), float(y / extent)});
+            else
+                rings.back().push_back({mix(a.x, b.x, x / extent), mix(a.z, b.z, y / extent)});
         }
     }
-    return rings;
+    return roads ? roadFragments(tile, rings) : std::move(rings);
 }
 void polygonParts(Block& tile, Feature feature) {
     // A single vector-tile feature may contain several exteriors. Earcut takes exactly one
@@ -241,7 +278,7 @@ void decodeLayer(Wire layer, Block& tile) {
             line.kind = Feature::Junction;
         else
             continue;
-        line.rings = geometry(path, tile.tile, extent);
+        line.rings = geometry(path, tile.tile, extent, line.kind == Feature::Road);
         if (type == 3)
             polygonParts(tile, std::move(line));
         else if (!line.rings.empty())
