@@ -329,12 +329,19 @@ export class BufferGeometry extends EventTarget {
     this.dispatchEvent(new Event("dispose"));
   }
 
+  /** The box round the positions; left null while there are none yet (asked again next time). */
   computeBoundingBox(): void {
+    if (!this.attributes.position) return;
     this.boundingBox = new Box3().setFromBufferAttribute(this.attributes.position);
   }
 
+  /**
+   * The sphere round the positions; left null while there are none yet (a mesh whose geometry is still
+   * being prepared): frustum culling draws such a mesh, the water's reflection skips it.
+   */
   computeBoundingSphere(): void {
     const p = this.attributes.position;
+    if (!p) return;
     const centre = new Box3().setFromBufferAttribute(p).getCenter(new Vector3());
     let radiusSquared = 0;
     const v = new Vector3();

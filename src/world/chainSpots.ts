@@ -73,6 +73,8 @@ export class ChainSpots {
   private places: Place[] = [];
   private graph: RoadGraph | null = null;
   private frame: LocalFrame | null = null;
+  /** The poles at the kerb (street lamps, sign posts, signals, utility poles), by 4 m cell. */
+  private furniture = new Map<string, Array<[number, number]>>();
   private readonly body: RAPIER.RigidBody;
   private readonly mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>;
   private isDirty = false;
@@ -92,6 +94,7 @@ export class ChainSpots {
     this.mesh.receiveShadow = true;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.name = "chain-spots";
+    this.mesh.visible = false; // nothing to draw yet (an empty geometry lacks the glow attribute's data)
     scene.add(this.mesh);
   }
 
@@ -100,14 +103,30 @@ export class ChainSpots {
     if (this.deps.isOff) return;
     this.spots = spots ?? [];
     // The file came after the road network: lay them out in it now.
-    if (this.frame) this.rebuild(this.graph, this.frame);
+    if (this.frame)
+      this.rebuild(
+        this.graph,
+        this.frame,
+        this.furnitureList().map(([x, z]) => ({ x, z })),
+      );
   }
 
   /** A new road network (and frame): the places in its reach, to be judged again. */
-  rebuild(graph: RoadGraph | null, frame: LocalFrame): void {
+  rebuild(
+    graph: RoadGraph | null,
+    frame: LocalFrame,
+    furniture: ReadonlyArray<{ x: number; z: number }> = [],
+  ): void {
     this.clear();
     this.graph = graph;
     this.frame = frame;
+    this.furniture = new Map();
+    for (const { x, z } of furniture) {
+      const key = cellKey(x, z);
+      const list = this.furniture.get(key);
+      if (list) list.push([x, z]);
+      else this.furniture.set(key, [[x, z]]);
+    }
     if (!graph || this.deps.isOff) return;
     const p = new Vector3();
     for (const spot of this.spots) {
@@ -226,6 +245,14 @@ export class ChainSpots {
         return hit !== null && Math.abs(hit.lateral) < hit.seg.line.width / 2;
       },
       groundAt: (x, z) => this.deps.groundAt(x, z),
+      isCrowded: (x, z) => {
+        const [cx, cz] = [Math.floor(x / FURNITURE_CELL), Math.floor(z / FURNITURE_CELL)];
+        for (let i = -1; i <= 1; i++)
+          for (let j = -1; j <= 1; j++)
+            for (const [fx, fz] of this.furniture.get(`${cx + i},${cz + j}`) ?? [])
+              if (Math.hypot(fx - x, fz - z) < FURNITURE_CLEAR) return true;
+        return false;
+      },
       wall: (x, y, z, dx, dz, reach) => {
         const hit = this.world.castRayAndGetNormal(
           new RAPIER.Ray({ x, y, z }, { x: dx, y: 0, z: dz }),
@@ -269,6 +296,7 @@ export class ChainSpots {
       for (const part of place.parts) out.box(part, row);
     }
     const old = this.mesh.geometry;
+    this.mesh.visible = !out.isEmpty;
     this.mesh.geometry = out.geometry();
     old.dispose();
   }
@@ -333,7 +361,19 @@ export class ChainSpots {
       }
       for (const collider of place.colliders) reanchorCollider(collider, matrix, rotation);
     }
+    const furniture = this.furnitureList().map(([x, z]) => point.set(x, 0, z).applyMatrix4(matrix).clone());
+    this.furniture = new Map();
+    for (const f of furniture) {
+      const key = cellKey(f.x, f.z);
+      const list = this.furniture.get(key);
+      if (list) list.push([f.x, f.z]);
+      else this.furniture.set(key, [[f.x, f.z]]);
+    }
     this.isDirty = true;
+  }
+
+  private furnitureList(): Array<[number, number]> {
+    return [...this.furniture.values()].flat();
   }
 
   private clear(): void {
@@ -361,6 +401,10 @@ export class GeometryWriter {
   private readonly col: number[] = [];
   private readonly glow: number[] = [];
   private readonly idx: number[] = [];
+
+  get isEmpty(): boolean {
+    return this.idx.length === 0;
+  }
 
   /** One face: centre c, normal n, its right a (unit, square to n), half sizes along a and along b = n × a. */
   quad(
@@ -449,6 +493,11 @@ export class GeometryWriter {
 
 const neg = (v: readonly [number, number, number]) => [-v[0], -v[1], -v[2]] as const;
 const GLOW = "chainGlow";
+/** A pole sign keeps this far from a pole already at the kerb (m): past a lamp's or sign post's foot and a sign face's half width. */
+const FURNITURE_CLEAR = 1.6;
+const FURNITURE_CELL = 4;
+const cellKey = (x: number, z: number) =>
+  `${Math.floor(x / FURNITURE_CELL)},${Math.floor(z / FURNITURE_CELL)}`;
 /** The art's light at night: under the 1.5 of a lit shop band, so a white face keeps its lettering (signboards.ts). */
 const NIGHT_LIGHT = 1.1;
 

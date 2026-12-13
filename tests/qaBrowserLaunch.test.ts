@@ -22,7 +22,7 @@ type Launch = (
   options?: { port?: number; startMs?: number; callTimeoutMs?: number },
 ) => Promise<Browser>;
 
-/** browser.mjs reads CHROME as it loads: load it afresh with `chrome`. */
+/** browser.mjs reads CHROME at its first launch: load it afresh with `chrome`. */
 async function launchWith(chrome: string): Promise<Launch> {
   vi.stubEnv("CHROME", chrome);
   vi.resetModules();
