@@ -8,7 +8,7 @@ import { smoothCentreline, turnDeg } from "../src/world/centreline";
 import type { RoadAreaPolygon } from "../src/world/pavements";
 import { carriagewayWidth, lanesInCarriageway } from "../src/world/laneChange";
 import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
-import { markedLength } from "../src/world/roadMarkings";
+import { MARKING, markedLength, planMarkings } from "../src/world/roadMarkings";
 import { leftOf, type RoadLine } from "../src/world/roads";
 import {
   checkShape,
@@ -44,6 +44,8 @@ const noXw = { lines: [], ends: [] };
  *   their lines on a side. L2 was 4 before the lanes were counted in PLATEAU's carriageway with a
  *   停車帯 a direction (laneChange.ts lanesInCarriageway). The fixture's widths are assigned by index,
  *   so these say little of the city: on the real 25 tiles see knowledge/road-shape-rules.md.
+ * - L4 0 (2026-12-12): every narrow street with PLATEAU's band outside draws its 車道外側線
+ *   (roadMarkings.ts hasRoadsideBands); before, these streets drew no line.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -396,6 +398,16 @@ describe("each rule finds what it is for", () => {
     expect(l3Between(100)).toBe(0);
   });
 
+  it("L4: a 4.3 m street on PLATEAU's 7 m carriageway gets its 車道外側線 at the carriageway's edges", () => {
+    const banded = narrowStreetOn(4.3, 7);
+    expect(banded.l4).toBe(0);
+    expect(banded.edges).toHaveLength(2);
+    expect(banded.edges[1]).toBeCloseTo(4.3 / 2 - MARKING.lineWidth / 2, 6);
+    expect(banded.edges[0]).toBeCloseTo(-banded.edges[1], 6);
+    // PLATEAU's carriageway only 0.25 m past each edge: no band to part off, so no line.
+    expect(narrowStreetOn(4.3, 4.8).edges).toEqual([]);
+  });
+
   it("L3 measures the lines once where they overlap, less every gap once", () => {
     const plan = { lines: [laneLine(10, 90), laneLine(10, 90), laneLine(50, 95)], bars: [] };
     expect(
@@ -458,3 +470,19 @@ describe("smoothCentreline", () => {
     expect(out).toHaveLength(3);
   });
 });
+
+/** A 100 m one-way street of GSI 幅員 `gsi` on PLATEAU's `plateau` m carriageway: its L4 count and edge lines. */
+function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: number[] } {
+  const street = lineOf(
+    [
+      [-50, 0],
+      [50, 0],
+    ],
+    { width: gsi, oneway: 1 },
+  );
+  const areas = [roadArea("carriageway", -60, -plateau / 2, 60, plateau / 2)];
+  const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
+  const { counts } = checkShape({ graph, frame, sidewalks: [], roadAreas: areas });
+  const edges = planMarkings(graph, graph.segments[0], null).lines.filter((l) => l.kind === "edge");
+  return { l4: counts.L4, edges: edges.map((l) => l.offset).toSorted((a, b) => a - b) };
+}
