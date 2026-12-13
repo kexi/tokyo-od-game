@@ -761,6 +761,29 @@ export const LOG_EVENTS = {
     lon: z.number(),
   }),
   /**
+   * placeOnStreet (main.ts) left the car off the deck under it, because that deck runs into an end
+   * wall (the expressway's data stops there, R1-1b) `aheadM` on: dead end `run`:`end`. The car goes to
+   * the nearest street instead. Info: meant, a start or R before the wall had no way on.
+   */
+  car_kept_off_dead_end: info({
+    run: z.string(),
+    end: z.enum(["start", "end"]),
+    aheadM: count,
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  /**
+   * The car stood at an end wall (main.ts noteDeadEnd) and was put on the nearest street (`put`:
+   * whether one was found). Info: the way out of a dead end of the expressway's data.
+   */
+  car_left_dead_end: info({
+    run: z.string(),
+    end: z.enum(["start", "end"]),
+    put: z.boolean(),
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  /**
    * The car put back on request: the reset key or a retraining. Info, not a warning: nothing went
    * wrong (PR #71 review). Same fields as car_respawned.
    */

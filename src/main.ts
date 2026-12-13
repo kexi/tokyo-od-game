@@ -79,6 +79,7 @@ import {
 } from "./game/arrival";
 import { ArrivalScreen } from "./game/arrivalScreen";
 import { streetSearchEnd } from "./game/streetSpawn";
+import { deadEndAhead } from "./world/expresswayEnds";
 import { ConversationController } from "./game/conversation";
 import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
@@ -456,6 +457,20 @@ const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4;
 /** A street a car is put on by placeOnStreet; a narrower lane (isSpawnLane) only if none is near. */
 const isSpawnStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
 const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;
+/**
+ * A car is not put on a deck facing an end wall this near (m): a few car lengths to stop in at the
+ * deck's 50–60 km/h would leave nothing to drive (assumed, not a measured value).
+ */
+const DEAD_END_SPAWN_M = 120;
+/** How far before an end wall the car on a deck is told of it (m; about 12 s at 60 km/h, assumed). */
+const DEAD_END_WARN_M = 200;
+/**
+ * A car standing within this of a dead end's last station (m along the run, the wall's face is
+ * there) is at the wall: 15 m left a car stopped one car length short of the face standing (霞が関).
+ */
+const DEAD_END_STOP_REACH_M = 30;
+/** How long the car stands at an end wall before it is put on a street (ms, assumed). */
+const DEAD_END_STOP_MS = 2500;
 
 /** A speed in m/s as km/h to 0.1 (the accident line's Δv). */
 const kmh1 = (ms: number) => Math.round(ms * 36) / 10;
@@ -1777,6 +1792,22 @@ async function main(): Promise<void> {
     return pose;
   };
   /**
+   * The expressway's dead end (an end wall, R1-1b: the data stops there) that a car at `p` heading
+   * along `dir` drives into within `maxM`, or null (expresswayEnds.ts deadEndAhead). The heading is
+   * read in east / north through the frame, whatever its axes.
+   */
+  const deadEndBefore = (p: Vector3, dir: Vector3, maxM: number) => {
+    const ends = expressway?.deadEnds() ?? [];
+    if (ends.length === 0) return null;
+    const a = frame.toGeodetic(p);
+    const b = frame.toGeodetic(p.clone().addScaledVector(dir, 10));
+    const e = (b.lon - a.lon) * Math.cos((a.lat * Math.PI) / 180);
+    const n = b.lat - a.lat;
+    const len = Math.hypot(e, n);
+    if (len === 0) return null;
+    return deadEndAhead(ends, a.lon, a.lat, e / len, n / len, maxM);
+  };
+  /**
    * Put the car in the left lane of the nearest proper street, facing a legal way (one-way
    * streets their way, otherwise the way it already faced): spawn points are stations and
    * plazas, which are not roads.
@@ -1792,7 +1823,29 @@ async function main(): Promise<void> {
     const isDeck = (seg: Segment) =>
       seg.line.xid !== undefined && isCarSurface(seg) && isDrivable(seg.line, "spawn") && !seg.closed;
     const deckHit = graph.nearestOnSurface(car, 10, isDeck);
-    if (deckHit) {
+    // Not facing an end wall a few car lengths on (the expressway's data stops there): a start or an
+    // R there left the car standing before the wall with no way on (霞が関, 35.67195,139.74458). It
+    // goes to the nearest street instead.
+    const deckSpot =
+      deckHit && deckPose(graph, deckHit.seg, Math.min(deckHit.seg.length - 2, Math.max(2, deckHit.s)));
+    const wallAhead = deckSpot
+      ? deadEndBefore(
+          deckSpot.at,
+          new Vector3(Math.sin(deckSpot.yaw), 0, Math.cos(deckSpot.yaw)),
+          DEAD_END_SPAWN_M,
+        )
+      : null;
+    if (deckHit && wallAhead) {
+      const g = frame.toGeodetic(car);
+      log("car_kept_off_dead_end", {
+        run: wallAhead.end.run,
+        end: wallAhead.end.end,
+        aheadM: Math.round(wallAhead.aheadM),
+        lat: Number(g.lat.toFixed(6)),
+        lon: Number(g.lon.toFixed(6)),
+      });
+    }
+    if (deckHit && !wallAhead) {
       const seg = deckHit.seg;
       const s = Math.min(seg.length - 2, Math.max(2, deckHit.s));
       const isPut = putOnDeck(graph, seg, s) !== null;
@@ -3591,6 +3644,41 @@ async function main(): Promise<void> {
       stillMs: Math.round(now - deckStillSince),
     });
   };
+  /** Since when the car has stood at an end wall (game ms), and the dead end last warned of. */
+  let deadEndStillSince: number | null = null;
+  let deadEndWarned: string | null = null;
+  /**
+   * The car on a deck driving into an end wall (the expressway's data stops there, R1-1b): told once
+   * DEAD_END_WARN_M before it, and once it has stood DEAD_END_STOP_MS at the wall it goes to the
+   * nearest street (placeOnStreet keeps it off a deck facing the wall), as there is no way on and a
+   * one-way deck has no way back.
+   */
+  const noteDeadEnd = (p: Vector3, kmh: number, now: number) => {
+    const ahead = carOnDeck ? deadEndBefore(p, headingVector(vehicle.quaternion()), DEAD_END_WARN_M) : null;
+    const key = ahead ? `${ahead.end.run}:${ahead.end.end}` : null;
+    const isNewWall = key !== null && key !== deadEndWarned;
+    if (isNewWall) toast(i18n.t("toast.deadEndAhead"), "#ffb347");
+    if (key !== null) deadEndWarned = key;
+    const isAtWall = ahead !== null && ahead.aheadM <= DEAD_END_STOP_REACH_M && kmh < 3 && !frozen;
+    if (!isAtWall) {
+      deadEndStillSince = null;
+      return;
+    }
+    deadEndStillSince ??= now;
+    if (now - deadEndStillSince < DEAD_END_STOP_MS) return;
+    deadEndStillSince = null;
+    deadEndWarned = null;
+    const g = frame.toGeodetic(p);
+    const isPut = placeOnStreet();
+    log("car_left_dead_end", {
+      run: ahead.end.run,
+      end: ahead.end.end,
+      put: isPut,
+      lat: Number(g.lat.toFixed(6)),
+      lon: Number(g.lon.toFixed(6)),
+    });
+    if (isPut) toast(i18n.t("toast.deadEndLeft"), "#7dff9a");
+  };
   /** The player's car on the expressway (第4章の2, expresswayWatch.ts). */
   const expresswayWatch = new ExpresswayWatch();
   /** When the player's car last crashed (game ms): a stop just after is 危険防止. */
@@ -4283,6 +4371,7 @@ async function main(): Promise<void> {
       if (isThroughBuilding) noteBuildingCrossed(carPos);
       // A 移動's car held where it was put stands as meant, not stalled (deckHold.ts isStallMuted).
       if (!isStallMuted(deckHold)) noteDeckStall(carPos, speed, isDeckReady, now);
+      noteDeadEnd(carPos, speed, now);
     }
     const gy = groundY(carPos.x, carPos.z);
     // Fallen through the ground: put back. Not on a deck: in a tunnel or cut (P9) the road is more

@@ -614,6 +614,8 @@ export const zh: Messages = {
   "arrival.stage.street": "正在将车辆移到道路上…",
   "toast.arrivalStillLoading": "仍在加载，完成后即可驾驶",
   "toast.warped": "已到达{place}",
+  "toast.deadEndAhead": "前方城市高速尚未开通（死路）",
+  "toast.deadEndLeft": "前方城市高速尚未开通，已将车移到附近的普通道路",
   "warp.kind.landmark": "地标",
   "warp.kind.ward": "区（景点的中心）",
   "warp.kind.licenseCenter": "驾照考试场",

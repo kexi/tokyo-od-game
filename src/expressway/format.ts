@@ -213,7 +213,8 @@ export type XwSign = {
   side: "left" | "right" | "over";
   mount: XwSignMount;
   board?: unknown;
-  plate?: { id: "323" | "325"; value: number | null };
+  /** "301" (通行止め) is never in the tiles: the game stands it before an end wall (expresswayDeck.ts closureSign). */
+  plate?: { id: "323" | "325" | "301"; value: number | null };
   girder?: { bottomM: number; depthM: number };
   /** 111-B: the side of the exit's lane it hangs over. */
   lane?: "left" | "right";

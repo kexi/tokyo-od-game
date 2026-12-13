@@ -5316,6 +5316,19 @@ PR #145 の差分を main 0ae2f3e9 の上に載せ直した。衝突は 3 か所
   - 本線への後退: 実在しない run（`no-such`）の `approach` と汐留入口の本線の点を渡した。30.0 s で `warp_approach_missed` を出して移動し直し、0.9 s で `landing: "main"`・45021976:3 に着地した。`warp_deck_missed` 0、着地後 5 s の移動 0 m、respawn 0。
   - 画像・JSON は `.qa/warp-entrance/`（git 管理外）。
 
+## 行き止まりを通行止めに見せ、一般道へ戻す（2026-12-13）
+
+ユーザーの報告（「35.67195,139.74458 壁。。fix」）: 霞が関で、C1 外回り（24039751）が掘割の中で終わり、R1-1b の端の壁だけが道の中に立っていた。出荷している範囲は試験区間の継ぎ合わせなので、霞が関（24039751:end・24402609:start）、汐留（45068169:start・45068170:end）、1 号羽田線（4848762:end・45554541:start・5213324:end）の 7 か所が行き止まり。ユーザーの決定（決定カード「通行止めに見せて一般道へ戻す」）で、データを延ばさず端の扱いを直した。
+
+- **見た目**: 端の壁の道路側の面に黄黒の 45° の縞（`expresswayDeck.ts closureStripes`、路面から 0.15〜1.0 m、幅 0.3 m、塗りだけでコライダーなし、色は DECK_COLOURS の paintYellow と asphalt）。run の end の行き止まりには、壁の 3 m 手前の左の路肩に、柱 1 本で立つ 301 通行止め（`closureSign`、`signChunksNear` が終わりのチャンクの写しに足し、`expresswaySigns.ts closurePost` が立てる。タイルには入らない）。壁高欄に付けると、掘割では 3〜4 m の擁壁の中に埋まった（最初の版、Mac の開発サーバーで見つけた）。
+- **知らせ**: 床版の上で、行き止まりへ 200 m 以内に向かっていればトースト「都市高速はこの先まだ走れません（行き止まり）」を 1 度（`main.ts noteDeadEnd`）。
+- **戻し**: 終わりの測点（壁の面）から 30 m 以内で 3 km/h 未満のまま 2.5 s たつと、`placeOnStreet` で最寄りの一般道へ移し、`car_left_dead_end` とトースト。一方通行の床版には戻る道が無いため。
+- **置き場所**: `placeOnStreet` は、床版の左車線の向きで 120 m 以内に行き止まりがあれば床版に置かず一般道へ（`car_kept_off_dead_end`）。スタートの `?start=` が掘割の中だったとき、R を押したときに壁の前に置かれていた。
+- **どの端か**: `expresswayEnds.ts deadEndPoints`（endsAhead が先無しと答えた端の、終わりの測点と外向きの向き）と `deadEndAhead`（車の前 maxM・横 8 m 以内で、向きの cos ≥ 0.7）。戻しと置き場所は、壁を実際に組んだ端（`Built.walls`）だけを使う。タイルだけで決めると、先へ続く run のタイルが入る前に先無しと読むことがあるため。
+- 値（120・200・30 m、2.5 s、3 m、路肩の柱の位置、縞の寸法）はどれも仮定で、法令や実測の値ではない。
+
+確かめ（trust signal）: `tests/expresswayEnds.test.ts` に 4 件（霞が関の端の点と向き、endsAhead と同じ端の集合、向き・距離・横の判定、301 の位置）。`just check-expressway-end-walls`（壁 7、wallMisses 0）。Mac の開発サーバー（vite :5352、内蔵ブラウザ、95ca397）で `?start=35.67195,139.74458`: 床版に置かず六本木通りへ（`car_kept_off_dead_end`、aheadM 9）。`debug.expressway.place("24039751:0", …)` で壁の手前に置くと、知らせのトーストが出て、縞と 301 が見え、壁から 23 m で止めたまま 2.5 s で六本木通りへ移った（`car_left_dead_end`、put true）。最初の版は 301 が擁壁に埋まり、15 m の判定が 1 台分手前で止まった車に届かなかった（直した）。
+
 [^r1-1b]: 指示は scratchpad の p27/s7r/r1-1b-instructions.md と r1-1b-review0.md（追記を含む、設計 Fable）。計測は `just check-expressway-ends`・`just check-expressway-end-walls`、`.cache/expressway-area/r1b-*`・`.qa/expressway/end-walls-*.json`・`ends-*.json`・`.qa/r1b/`（ローカル、git 管理外）。
 
 [^r1-1a-review1]: レビューは scratchpad の p27/s7r/r1a-review1.md（Fable、2026-11-18）と s7-notes.md、ユーザーの決定 U3（2026-11-18）。計測は `.cache/expressway-area/r1-*`・`r1b-*`、`.qa/expressway/r1*`（ローカル、git 管理外）。生成は devshell の node（`just measure-expressway-area`）。
