@@ -226,6 +226,7 @@ import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
 import { loadHome, saveHome, searchPlaces, type Home, type Place as WarpPlace } from "./game/warp";
+import { expresswayMode } from "./game/expresswayFlag";
 import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
@@ -609,10 +610,10 @@ async function main(): Promise<void> {
   const terrain = new Terrain(scene, world, dem, renderer, frame);
   // Rivers, canals and the bay: their surface replaces the ground there, bridges get decks.
   const water = new WaterLayer(scene, world, dem, new TokyoTide(), frame);
-  // Expressway decks behind ?expressway (P3: drivable, with colliders near the car and their chunks
-  // in the road graph); ?expressway=bank also tilts them by the compiled superelevation. Without
-  // the flag nothing of it runs and the streets are as before.
-  const expresswayFlag = new URLSearchParams(location.search).get("expressway");
+  // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
+  // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
+  // superelevation. With them off nothing of it runs and the streets are as before.
+  const expresswayFlag = expresswayMode(location.search);
   const expressway =
     expresswayFlag === null
       ? null
