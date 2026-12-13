@@ -241,6 +241,26 @@ export const MIRROR_SITE: Assumption<{ edges: readonly number[]; slide: readonly
     "仮定。支柱（φ76.3 mm）は路端の外の路肩・民地境に立つ。幅員の端から 0.35 m は、地理院の幅員と描く路端の差と支柱の半径の余り。家の塀や電柱でふさがれたら路端に沿って最大 2 m ずらし、それでも立たなければ路端から 0.15 m（支柱の外側と路端の間 0.1 m）まで寄せる。T 字路の突き当たりは家の壁が路端まで迫ることが多いため",
 };
 
+/**
+ * Whom a mirror is aimed for: a driver's eye `eye` m up, waiting at the mouth, and what comes along the
+ * crossed street `target` m up. The mirror's face is square to the bisector of the two, so it leans down,
+ * `leanMost` degrees at most.
+ */
+export const MIRROR_AIM: Assumption<{ eye: number; target: number; leanMost: number }> = {
+  value: { eye: 1.2, target: 1.0, leanMost: 14 },
+  verified: false,
+  reason:
+    "仮定。乗用車の運転者の目の高さ 1.2 m 前後と、来る車の車体の中ほど 1.0 m。鏡は 3 m の高さにあるので、鉛直の軸だけで向けると空が映り、運転者には車が見えない。俯角の上限 14° は、1 枚だけの鏡の下端が支柱（半径 38 mm）に刺さらない限界（約 14.5°）から。腕が運転者のほぼ正面に開く交差点では、二等分の俯角が 50° 近くになる。設置の手引き（道路反射鏡設置指針）の俯角の数値は読んでいない",
+};
+
+/** The chance that a pole has two mirrors, one to each arm; else one, to the arm on the waiting driver's right. */
+export const MIRROR_FACES: Assumption<{ two: number }> = {
+  value: { two: 0.5 },
+  verified: false,
+  reason:
+    "仮定。東京の生活道路のミラーは 1 面鏡と 2 面鏡が混じる、という見た目から半々にした。1 面のときは、左側通行で口の近い側の車線を来る右からの車を映す向き（見通しの悪い方向の数で決めるのが本来だが、角の建物の形はまだ使っていない）",
+};
+
 export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   FRONTAGE_SPACING,
   FRONTAGE_SHARE,
@@ -250,6 +270,8 @@ export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>>
   NOBORI_ROW,
   MIRROR_RULE,
   MIRROR_SITE,
+  MIRROR_AIM,
+  MIRROR_FACES,
   CORNER_VENDING,
   TIDY_DISTRICT_FACTOR,
   FLATS_FROM,
