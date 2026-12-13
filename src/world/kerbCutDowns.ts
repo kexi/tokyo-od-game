@@ -72,6 +72,26 @@ export function crosswalkCutDowns(
   return out;
 }
 
+/**
+ * Which of a cut-down's linear pieces (x, z) lies on: 0 the flat, 1 / 2 the ramp along the street
+ * ahead / behind, 3 / 4 the ramp across it on the +(dz, −dx) side / the other, TOP outside. The kerb
+ * is linear on each, and each but TOP is convex: a triangle with its corners on one of them is flat
+ * to the kerb (it bends only where they meet).
+ */
+export function cutDownPiece(c: KerbCutDown, x: number, z: number): number {
+  const ox = x - c.x;
+  const oz = z - c.z;
+  const along = ox * c.dx + oz * c.dz;
+  const across = ox * c.dz - oz * c.dx;
+  const ea = Math.abs(along) - CUT_DOWN_HALF;
+  const eb = across >= 0 ? across - c.flat[0] : -across - c.flat[1];
+  const most = Math.max(ea, eb);
+  if (most <= 0) return 0;
+  if (most >= CUT_DOWN_RAMP) return TOP;
+  if (ea >= eb) return along >= 0 ? 1 : 2;
+  return across >= 0 ? 3 : 4;
+}
+
 /** The kerb (m over the carriageway) one cut-down leaves at (x, z): KERB outside it. */
 export function cutDownKerb(c: KerbCutDown, x: number, z: number): number {
   const ox = x - c.x;
@@ -83,24 +103,90 @@ export function cutDownKerb(c: KerbCutDown, x: number, z: number): number {
   return t >= 1 ? KERB : CROSSWALK_STEP + (KERB - CROSSWALK_STEP) * t;
 }
 
-const CELL = 32;
-const keyOf = (cx: number, cz: number) => `${cx},${cz}`;
-/** Densified ring edges near a cut-down: a vertex at least this often (m), so the kerb follows it. */
-export const CUT_DOWN_EDGE_STEP = 0.5;
-/** Interior edges near a cut-down longer than this (m) are halved. */
-const REFINE_LONGEST = 1;
-/** …and so are edges down to REFINE_SHORTEST whose middle stands off their chord by more than this (m). */
-const REFINE_OFF = 0.003;
-const REFINE_SHORTEST = 0.25;
-/** Halving rounds at most: 1 m edges from a 7.7 m triangle take 3–4. */
-const REFINE_ROUNDS = 6;
+/**
+ * Whether the convex hull of `pts` (2 or 3 points) reaches inside a cut-down's rectangle, ramps
+ * included (separating axes: the rectangle's two and the hull's edge normals).
+ */
+function reachesInto(c: KerbCutDown, pts: readonly Vector2[]): boolean {
+  const ext = CUT_DOWN_HALF + CUT_DOWN_RAMP - ON;
+  const [lo, hi] = [-(c.flat[1] + CUT_DOWN_RAMP) + ON, c.flat[0] + CUT_DOWN_RAMP - ON];
+  const local = pts.map((p) => {
+    const ox = p.x - c.x;
+    const oz = p.y - c.z;
+    return { a: ox * c.dx + oz * c.dz, b: ox * c.dz - oz * c.dx };
+  });
+  if (local.every((p) => p.a >= ext) || local.every((p) => p.a <= -ext)) return false;
+  if (local.every((p) => p.b >= hi) || local.every((p) => p.b <= lo)) return false;
+  const rect = [
+    { a: -ext, b: lo },
+    { a: ext, b: lo },
+    { a: ext, b: hi },
+    { a: -ext, b: hi },
+  ];
+  for (let k = 0; k < local.length; k++) {
+    const p = local[k];
+    const q = local[(k + 1) % local.length];
+    const [na, nb] = [q.b - p.b, p.a - q.a];
+    const proj = (v: { a: number; b: number }) => v.a * na + v.b * nb;
+    const own = local.map(proj);
+    const theirs = rect.map(proj);
+    const isApart = Math.max(...theirs) <= Math.min(...own) || Math.min(...theirs) >= Math.max(...own);
+    if (isApart) return false;
+  }
+  return true;
+}
 
-/** One key for the edge (i, j) either way round. */
-const edgeKey = (i: number, j: number) => (i < j ? i * 2 ** 26 + j : j * 2 ** 26 + i);
+const CELL = 32;
+/** The cell (m) new points are looked up by when refine finds those on other polygons' edges. */
+const FRESH_CELL = 4;
+/** One number for a grid cell (|cell| < 2^20, 33,000 km). */
+const keyOf = (cx: number, cz: number) => (cx + 2 ** 20) * 2 ** 21 + (cz + 2 ** 20);
+/** The top (KERB, outside the cut-down) in cutDownPiece. */
+const TOP = 5;
+/** A point this near a line (m) is on it: no sliver is cut off beside a vertex. */
+const ON = 1e-4;
+/** A triangle smaller than this (m²) is a collinear run: dropped, as the Rapier trimesh gets it. */
+const MIN_AREA = 1e-6;
+/** Where a point is, to the millimetre: two cuts of one edge from either side land on one key. */
+const pointKey = (x: number, z: number) => Math.round(x * 1e3) * 2 ** 26 + Math.round(z * 1e3);
+
+/** A line n · (x, z) = w, n a unit vector. */
+type Line = { nx: number; nz: number; w: number };
+
+/**
+ * The lines a cut-down's kerb bends along, where its pieces meet (cutDownPiece): the flat's edges
+ * and the ramps' tops, along and across the street, and the four diagonals where a ramp along meets
+ * one across at a corner. Each runs on past where it bends; cut along those parts the paving only
+ * gets an edge it did not need.
+ */
+export function bendLines(c: KerbCutDown): Line[] {
+  const [h, r] = [CUT_DOWN_HALF, CUT_DOWN_RAMP];
+  const [f0, f1] = c.flat;
+  const line = (ax: number, az: number, off: number): Line => {
+    const len = Math.hypot(ax, az);
+    return { nx: ax / len, nz: az / len, w: (ax * c.x + az * c.z + off) / len };
+  };
+  const [ux, uz, vx, vz] = [c.dx, c.dz, c.dz, -c.dx];
+  return [
+    line(ux, uz, h),
+    line(ux, uz, -h),
+    line(ux, uz, h + r),
+    line(ux, uz, -(h + r)),
+    line(vx, vz, f0),
+    line(vx, vz, f0 + r),
+    line(vx, vz, -f1),
+    line(vx, vz, -(f1 + r)),
+    // |along| − h = across − f0 on the + side, = −across − f1 on the other.
+    line(ux - vx, uz - vz, h - f0),
+    line(-ux - vx, -uz - vz, h - f0),
+    line(ux + vx, uz + vz, h - f1),
+    line(-ux + vx, -uz + vz, h - f1),
+  ];
+}
 
 /** A set of cut-downs, looked up through a 32 m grid. */
 export class KerbCutDowns {
-  private readonly grid = new Map<string, number[]>();
+  private readonly grid = new Map<number, number[]>();
   readonly boxes: Array<{ minX: number; minZ: number; maxX: number; maxZ: number }> = [];
 
   constructor(readonly cuts: readonly KerbCutDown[] = []) {
@@ -152,85 +238,207 @@ export class KerbCutDowns {
     return false;
   }
 
-  /** The ring edge step (m) from a to b: CUT_DOWN_EDGE_STEP near a cut-down, else `step`. */
-  edgeStep(a: Vector2, b: Vector2, step: number): number {
-    return this.cuts.length > 0 && this.touches(a.x, a.y, b.x, b.y) ? CUT_DOWN_EDGE_STEP : step;
+  /** The cut-downs whose boxes reach the box (minX, minZ)–(maxX, maxZ), by index. */
+  private near(minX: number, minZ: number, maxX: number, maxZ: number): number[] {
+    const out: number[] = [];
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++)
+        for (const i of this.grid.get(keyOf(cx, cz)) ?? []) {
+          const b = this.boxes[i];
+          const isIn = b.minX <= maxX && b.maxX >= minX && b.minZ <= maxZ && b.maxZ >= minZ;
+          if (isIn && !out.includes(i)) out.push(i);
+        }
+    return out;
   }
 
   /**
-   * A paving's triangles halved near the cut-downs until each edge there is REFINE_LONGEST or less, or
-   * bends with the kerb by under REFINE_OFF: the paving's heights are linear on a triangle, the cut-down
-   * is not (its flat meets its ramps). `pts` gets the new points; the returned triangles index it.
-   * How: an edge is halved for both triangles on it (one key a pair of points), so no crack opens; a
-   * triangle with 1, 2 or 3 halved edges splits into 2, 3 or 4. Edges on one triangle only (the rings',
-   * where the kerb faces stand) are never halved: their vertices come from the rings (edgeStep).
-   * Every new point lies inside its triangle, so a triangle inside one of the ground mesh's stays so
-   * (meshCreases.ts).
+   * The cut-downs bending the kerb over the convex hull of `corners` (an edge's two ends, a triangle's
+   * three): their corners lie on different pieces of one (cutDownPiece), or all outside it while the
+   * hull reaches into it (TOP is not convex: the hull can pass over a cut-down's corner).
+   */
+  private bendingOver(corners: readonly Vector2[]): KerbCutDown[] {
+    let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of corners) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
+    }
+    const out: KerbCutDown[] = [];
+    for (const i of this.near(minX, minZ, maxX, maxZ)) {
+      const c = this.cuts[i];
+      const piece = cutDownPiece(c, corners[0].x, corners[0].y);
+      const isBent =
+        corners.some((p) => cutDownPiece(c, p.x, p.y) !== piece) ||
+        (piece === TOP && reachesInto(c, corners));
+      if (isBent) out.push(c);
+    }
+    return out;
+  }
+
+  /** Whether the kerb bends between a and b (at a meeting of a cut-down's pieces). */
+  bends(a: Vector2, b: Vector2): boolean {
+    return this.bendingOver([a, b]).length > 0;
+  }
+
+  /**
+   * Where the kerb bends between a and b, as fractions of the way (0–1, ascending): the crossings of
+   * the bend lines of the cut-downs bending it. What a ring edge gets vertices at, so its kerb face
+   * follows the cut-down and meets the paving cut along the same lines (refine).
+   */
+  bendsAt(a: Vector2, b: Vector2): number[] {
+    const ts: number[] = [];
+    const len = a.distanceTo(b);
+    for (const c of this.bendingOver([a, b]))
+      for (const l of bendLines(c)) {
+        const sa = l.nx * a.x + l.nz * a.y - l.w;
+        const sb = l.nx * b.x + l.nz * b.y - l.w;
+        const isCrossing = (sa < -ON && sb > ON) || (sa > ON && sb < -ON);
+        if (!isCrossing) continue;
+        const t = sa / (sa - sb);
+        if (t * len > ON && (1 - t) * len > ON) ts.push(t);
+      }
+    // Two lines through one point (a diagonal meets the flat's end on the kerb): one vertex.
+    return ts.toSorted((p, q) => p - q).filter((t, i, all) => i === 0 || (t - all[i - 1]) * len > ON);
+  }
+
+  /**
+   * A paving's triangles cut along the bend lines of the cut-downs bending the kerb over them, so the
+   * paving, linear on each triangle, follows the kerb exactly: the flat, the ramps and the top each
+   * get triangles of their own. Triangles away from every bend stay as they were. `pts` gets the new
+   * points; the returned triangles index it.
+   * How: each bent triangle is split along each line through it into convex pieces (meshCreases.ts
+   * splits along the ground's creases the same way); a point is made once for its position to the
+   * millimetre, so two triangles cutting their shared edge share the point. A neighbour that does not
+   * bend there, or a piece cut by other lines, gets the point too where it lies on one of its edges
+   * (no T-junction to crack). Ring edges got their points beforehand (bendsAt), so the kerb faces
+   * meet the cut. Every new point lies in its triangle: a triangle inside one of the ground mesh's
+   * stays so (meshCreases.ts).
    */
   refine(pts: Vector2[], tris: number[][]): number[][] {
     if (this.cuts.length === 0) return tris;
-    let current = tris;
-    for (let round = 0; round < REFINE_ROUNDS; round++) {
-      const uses = new Map<number, number>();
-      for (const [a, b, c] of current)
-        for (const [i, j] of [
-          [a, b],
-          [b, c],
-          [c, a],
-        ])
-          uses.set(edgeKey(i, j), (uses.get(edgeKey(i, j)) ?? 0) + 1);
-      const mids = new Map<number, number>();
-      const midOf = (i: number, j: number): number | undefined => mids.get(edgeKey(i, j));
-      for (const [a, b, c] of current) {
-        for (const [i, j] of [
-          [a, b],
-          [b, c],
-          [c, a],
-        ]) {
-          const key = edgeKey(i, j);
-          if (mids.has(key) || uses.get(key) !== 2) continue;
-          const p = pts[i];
-          const q = pts[j];
-          const len = p.distanceTo(q);
-          if (len <= REFINE_SHORTEST || !this.touches(p.x, p.y, q.x, q.y)) continue;
-          const mx = (p.x + q.x) / 2;
-          const mz = (p.y + q.y) / 2;
-          const off = Math.abs(this.kerbAt(mx, mz) - (this.kerbAt(p.x, p.y) + this.kerbAt(q.x, q.y)) / 2);
-          if (len <= REFINE_LONGEST && off <= REFINE_OFF) continue;
-          mids.set(key, pts.length);
-          pts.push(new Vector2(mx, mz));
-        }
-      }
-      if (mids.size === 0) break;
-      const next: number[][] = [];
-      for (const t of current) {
-        const m = [midOf(t[0], t[1]), midOf(t[1], t[2]), midOf(t[2], t[0])];
-        const halved = m.filter((v) => v !== undefined).length;
-        if (halved === 0) {
-          next.push(t);
-          continue;
-        }
-        if (halved === 3) {
-          const [ab, bc, ca] = m as number[];
-          next.push([t[0], ab, ca], [ab, t[1], bc], [ca, bc, t[2]], [ab, bc, ca]);
-          continue;
-        }
-        // Turn the triangle so its first halved edge is (v0, v1): edges k = 0, 1, 2 run v_k → v_k+1.
-        const k = m.findIndex((v) => v !== undefined);
-        const v = [t[k], t[(k + 1) % 3], t[(k + 2) % 3]];
-        const mm = [m[k], m[(k + 1) % 3], m[(k + 2) % 3]];
-        if (halved === 1) {
-          next.push([v[0], mm[0]!, v[2]], [mm[0]!, v[1], v[2]]);
-        } else if (mm[1] !== undefined) {
-          // (v0, v1) and (v1, v2) halved.
-          next.push([mm[0]!, v[1], mm[1]], [v[0], mm[0]!, mm[1]], [v[0], mm[1], v[2]]);
-        } else {
-          // (v0, v1) and (v2, v0) halved.
-          next.push([v[0], mm[0]!, mm[2]!], [mm[0]!, v[1], v[2]], [mm[0]!, v[2], mm[2]!]);
-        }
-      }
-      current = next;
+    // Most polygons lie away from every cut-down: left as they are without a look at their triangles.
+    let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of pts) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
     }
-    return current;
+    if (!this.touches(minX, minZ, maxX, maxZ)) return tris;
+    // The points there are, so a cut through one of them (a ring's vertex at a bend) takes it.
+    const made = new Map<number, number>();
+    for (const [k, p] of pts.entries()) if (!made.has(pointKey(p.x, p.y))) made.set(pointKey(p.x, p.y), k);
+    const fresh: number[] = [];
+    const pointAt = (x: number, z: number): number => {
+      const key = pointKey(x, z);
+      const known = made.get(key);
+      if (known !== undefined) return known;
+      const k = pts.push(new Vector2(x, z)) - 1;
+      made.set(key, k);
+      fresh.push(k);
+      return k;
+    };
+    const splitBy = (poly: number[], l: Line): number[][] => {
+      const side = poly.map((k) => l.nx * pts[k].x + l.nz * pts[k].y - l.w);
+      if (side.every((v) => v >= -ON) || side.every((v) => v <= ON)) return [poly];
+      const below: number[] = [];
+      const above: number[] = [];
+      for (let k = 0; k < poly.length; k++) {
+        const [p, q] = [poly[k], poly[(k + 1) % poly.length]];
+        const [sp, sq] = [side[k], side[(k + 1) % poly.length]];
+        if (sp <= ON) below.push(p);
+        if (sp >= -ON) above.push(p);
+        const isCrossing = (sp < -ON && sq > ON) || (sp > ON && sq < -ON);
+        if (!isCrossing) continue;
+        const t = sp / (sp - sq);
+        const m = pointAt(pts[p].x + (pts[q].x - pts[p].x) * t, pts[p].y + (pts[q].y - pts[p].y) * t);
+        below.push(m);
+        above.push(m);
+      }
+      return [below, above].filter((piece) => piece.length >= 3);
+    };
+    const polys: number[][] = [];
+    for (const t of tris) {
+      const corners = t.map((k) => pts[k]);
+      const [pa, pb, pc] = corners;
+      const isNear = this.touches(
+        Math.min(pa.x, pb.x, pc.x),
+        Math.min(pa.y, pb.y, pc.y),
+        Math.max(pa.x, pb.x, pc.x),
+        Math.max(pa.y, pb.y, pc.y),
+      );
+      if (!isNear) {
+        polys.push(t);
+        continue;
+      }
+      let pieces = [t];
+      for (const c of this.bendingOver(corners))
+        for (const l of bendLines(c)) pieces = pieces.flatMap((poly) => splitBy(poly, l));
+      polys.push(...pieces);
+    }
+    if (fresh.length === 0) return tris;
+    // The new points by FRESH_CELL, to find those on another polygon's edges.
+    const cells = new Map<number, number[]>();
+    for (const k of fresh) {
+      const key = keyOf(Math.floor(pts[k].x / FRESH_CELL), Math.floor(pts[k].y / FRESH_CELL));
+      const list = cells.get(key) ?? [];
+      list.push(k);
+      cells.set(key, list);
+    }
+    const onEdge = (p: number, q: number): number[] => {
+      const [a, b] = [pts[p], pts[q]];
+      const len = a.distanceTo(b);
+      if (len < ON) return [];
+      const found: Array<[number, number]> = [];
+      const [x0, x1] = [
+        Math.floor(Math.min(a.x, b.x) / FRESH_CELL),
+        Math.floor(Math.max(a.x, b.x) / FRESH_CELL),
+      ];
+      const [z0, z1] = [
+        Math.floor(Math.min(a.y, b.y) / FRESH_CELL),
+        Math.floor(Math.max(a.y, b.y) / FRESH_CELL),
+      ];
+      for (let cx = x0; cx <= x1; cx++)
+        for (let cz = z0; cz <= z1; cz++)
+          for (const k of cells.get(keyOf(cx, cz)) ?? []) {
+            if (k === p || k === q) continue;
+            const m = pts[k];
+            const t = ((m.x - a.x) * (b.x - a.x) + (m.y - a.y) * (b.y - a.y)) / (len * len);
+            if (t * len <= ON || (1 - t) * len <= ON) continue;
+            const off = Math.abs((m.x - a.x) * (b.y - a.y) - (m.y - a.y) * (b.x - a.x)) / len;
+            if (off <= ON) found.push([t, k]);
+          }
+      return found.toSorted((x, y) => x[0] - y[0]).map(([, k]) => k);
+    };
+    const out: number[][] = [];
+    for (const poly of polys) {
+      const ring: number[] = [];
+      for (let k = 0; k < poly.length; k++) {
+        ring.push(poly[k]);
+        ring.push(...onEdge(poly[k], poly[(k + 1) % poly.length]));
+      }
+      if (ring.length === 3) {
+        out.push(ring);
+        continue;
+      }
+      // A convex polygon, maybe with points in line along its sides: fanned from a point inside it,
+      // so every point keeps its triangles (from a corner, those in line with it would drop out).
+      const cx = ring.reduce((sum, k) => sum + pts[k].x, 0) / ring.length;
+      const cz = ring.reduce((sum, k) => sum + pts[k].y, 0) / ring.length;
+      const hasInLine = ring.some((k, i) => {
+        const [a, b, c] = [pts[ring.at(i - 1)!], pts[k], pts[ring[(i + 1) % ring.length]]];
+        return Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2 < MIN_AREA;
+      });
+      const hub = hasInLine ? pointAt(cx, cz) : ring[0];
+      for (let i = 0; i < ring.length; i++) {
+        const [a, b] = [ring[i], ring[(i + 1) % ring.length]];
+        if (a === hub || b === hub) continue;
+        const [pa, pb, pc] = [pts[hub], pts[a], pts[b]];
+        const area = Math.abs((pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y)) / 2;
+        if (area >= MIN_AREA) out.push([hub, a, b]);
+      }
+    }
+    return out;
   }
 }

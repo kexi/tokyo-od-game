@@ -781,18 +781,22 @@ export function liftedHeights(
 }
 
 /**
- * Extra vertices along long edges so the paving follows the ground: every EDGE_STEP, and every
- * CUT_DOWN_EDGE_STEP near a 横断歩道's cut-down (`cuts`), so the kerb follows it down.
+ * Extra vertices along long edges so the paving follows the ground: every EDGE_STEP, and where a
+ * 横断歩道's cut-down bends the kerb (`cuts`, KerbCutDowns.bendsAt), so the kerb face follows it down.
  */
 export function densify(ring: Vector2[], cuts?: KerbCutDowns): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];
     const b = ring[(i + 1) % ring.length];
-    out.push(a);
-    const step = cuts ? cuts.edgeStep(a, b, EDGE_STEP) : EDGE_STEP;
-    const n = Math.floor(a.distanceTo(b) / step);
-    for (let k = 1; k < n; k++) out.push(a.clone().lerp(b, k / n));
+    const n = Math.max(1, Math.floor(a.distanceTo(b) / EDGE_STEP));
+    for (let k = 0; k < n; k++) {
+      const p = k === 0 ? a : a.clone().lerp(b, k / n);
+      out.push(p);
+      if (!cuts) continue;
+      const q = a.clone().lerp(b, (k + 1) / n);
+      for (const t of cuts.bendsAt(p, q)) out.push(p.clone().lerp(q, t));
+    }
   }
   return out;
 }
