@@ -61,22 +61,53 @@ std::optional<float> crossingSpeed(const Traffic::Driver& a, const Traffic::Driv
 struct TurnSpeeds {
     float player = 100, other = 100;
 };
+bool goesFirst(const Traffic::Driver& a, const Traffic::Driver& b, float room, float otherRoom) {
+    // When braking has become impossible, reserve the shared part of the
+    // paths for the car already entering it. Neither observer owns the tie.
+    const auto committed = [](const Traffic::Driver& driver, float gap) {
+        return gap < .3f + driver.speed * driver.speed / 13.6f;
+    };
+    const bool entered = committed(a, room), otherEntered = committed(b, otherRoom);
+    if (entered != otherEntered)
+        return entered;
+    if (!entered && body::yieldToCars) {
+        const auto waiting = [](const Traffic::Driver& driver) {
+            return driver.speed < .5f && driver.guide.stoppingFor >= 0;
+        };
+        if (waiting(a) != waiting(b))
+            return waiting(b);
+        const auto turnsRight = [](const Traffic::Driver& driver, float gap) {
+            return cross(heading(driver.pose.yaw), driver.guide.direction(gap + body::turnClear)) > .32f;
+        };
+        const bool right = turnsRight(a, room), otherRight = turnsRight(b, otherRoom);
+        const auto approaching = [](float distance, float speed, float gap, float turningSpeed) {
+            const float clear = (gap + body::turnClear) / std::max(2.f, turningSpeed) + body::turnMargin;
+            return speed > .5f && distance < body::turnReach && distance < speed * clear;
+        };
+        if (right && !otherRight && approaching(otherRoom, b.speed, room, a.speed))
+            return false;
+        if (otherRight && !right && approaching(room, a.speed, otherRoom, b.speed))
+            return true;
+    }
+    return room < otherRoom || (room == otherRoom && a.id < b.id);
+}
 // Two opposing turning arcs can overlap even though neither driver's current
 // heading points at the other car. Both controllers must agree which one
 // clears the shared area first, including when one has come to a full stop.
 std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, float speed, float nose,
-                                       const Traffic::Driver& other) {
+                                       const Traffic::Driver& other, const Traffic::Driver* me = nullptr) {
     const auto delta = other.pose.p - car.p;
     const auto u = heading(car.yaw), v = heading(other.pose.yaw);
     const bool separate = other.parked || other.guide.route.empty() || pilot.route.empty() ||
                           squared(delta) > 42 * 42 || std::abs(other.pose.height - car.height) > 2.25f ||
-                          dot(u, v) > -.2f || dot(delta, u) < -nose ||
+                          dot(u, v) > (me ? -.55f : -.2f) || dot(delta, u) < -nose ||
                           dot(delta, v) > other.dimensions().halfLength;
     if (separate)
         return {};
     constexpr int ahead = 28;
     const auto clearance = std::abs(cross(u, v)) < .08f ? .10f : .45f;
-    const float clear = playerBody.halfWidth + other.dimensions().halfWidth + clearance;
+    const float width = me ? me->dimensions().halfWidth : playerBody.halfWidth;
+    const float clear = width + other.dimensions().halfWidth + clearance;
     std::array<Point, ahead + 1> opposing;
     const auto& guide = other.guide;
     const int last = std::min(int(guide.remaining()), ahead);
@@ -103,7 +134,8 @@ std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, f
         return {};
     // Leave the footprint free for the car closer to entering it. A fixed
     // approach margin covers the metre sampling and the vehicle's overhang.
-    if (otherRoom < room)
+    const bool first = me ? goesFirst(*me, other, room, otherRoom) : room <= otherRoom;
+    if (!first)
         return TurnSpeeds{stoppingSpeed(room - 1.55f, 3.25f), 100};
     return TurnSpeeds{100, stoppingSpeed(otherRoom - 1.55f, 3.25f)};
 }
@@ -408,6 +440,11 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
                 limit = std::min(limit, mergingSpeed(*pilot, speed, nose, other));
         }
         if (me) {
+            const auto turn = turnConflict(me->guide, car, speed, nose, other, me);
+            if (turn) {
+                limit = std::min(limit, turn->player);
+                continue;
+            }
             const auto crossing = crossingSpeed(*me, other);
             if (crossing) {
                 limit = std::min(limit, *crossing);

@@ -763,6 +763,44 @@ void checkFrontWidth() {
     require(!queued.collision(car) && queued.safeSpeed(car, 5, 2.16f) > 50,
             "vehicles on separate decks do not impose a speed limit even when their footprints overlap");
 }
+void checkOpposingTraffic(const City& city) {
+    Traffic traffic;
+    traffic.replenish = 60;
+    traffic.cars.resize(2);
+    auto& turning = traffic.cars[0];
+    auto& through = traffic.cars[1];
+    const auto drive = [&](Traffic::Driver& driver, int id, float speed, const vector<Point>& path) {
+        driver.id = id;
+        driver.speed = speed;
+        for (auto p : path)
+            driver.guide.route.append(p);
+        driver.pose.p = path.front();
+        driver.pose.yaw = yawOf(driver.guide.direction());
+    };
+    drive(turning, 3, 6, {{3.4f, 0}, {3.4f, 6}, {2.7f, 10}, {1.5f, 14}, {-.6f, 17}, {-5, 20}, {-40, 20}});
+    drive(through, 8, 10, {{0, 32}, {0, -40}});
+    const auto safe = [&](const Traffic::Driver& driver) {
+        return traffic.safeSpeed(driver.pose, driver.speed, driver.dimensions().halfLength, &driver);
+    };
+    require(safe(turning) < 10 && safe(through) > 50,
+            "a right turn waits for oncoming traffic before the headings intersect");
+    through.pose.height = 5;
+    require(safe(turning) > 50, "a projected turn ignores vehicles above the intersection");
+    through.pose.height = 0;
+    Pose observer;
+    observer.p = {100, 80};
+    for (int tick = 0; tick < 120 * 9; ++tick) {
+        traffic.tick(city, observer, 0, tick / 120.f, 1.f / 120);
+        const auto a = heading(turning.pose.yaw), b = heading(through.pose.yaw);
+        const auto apart = [&](Point axis) {
+            const auto space = turning.dimensions().reach(a, axis) + through.dimensions().reach(b, axis);
+            return std::abs(dot(turning.pose.p - through.pose.p, axis)) >= space;
+        };
+        require(apart(a) || apart(b) || apart(left(a)) || apart(left(b)),
+                "neither body crosses the other's footprint during the turn");
+    }
+    require(turning.pose.p.x < -8 && through.pose.p.z < -8, "both vehicles clear the crossing");
+}
 void checkOpposingTurns(const City& city) {
     Traffic traffic;
     traffic.replenish = 120;
@@ -798,6 +836,7 @@ void checkOpposingTurns(const City& city) {
             "the contact log identifies the same vehicle as inspection");
 }
 void checkPlay(const Catalog& catalog, City& city) {
+    checkOpposingTraffic(city);
     checkOpposingTurns(city);
     Game game(catalog, city);
     require(game.screen == Screen::Title, "title on launch");
