@@ -8,7 +8,7 @@ import { carriagewayWidth } from "../src/world/laneChange";
 import { SIGN, type AppliedRegulations } from "../src/world/regulations";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import { gatherPosts } from "../src/world/signs";
-import { clearSpot } from "../src/world/trafficControl";
+import { clearSpot, pedPoleCandidates } from "../src/world/trafficControl";
 import { placeLamps } from "../src/world/streetLights";
 
 const frame = new LocalFrame(35.68, 139.76, 40);
@@ -114,6 +114,25 @@ describe("the kerb drawn (KerbLine, W7)", () => {
     expect(KerbLine.none.inRoad(graph, onPaving, 0.3)).toBe(true);
     expect(kerb.inRoad(graph, new Vector3(200, 0, lanes - 0.5), 0.3)).toBe(true);
   });
+
+  it("takes the asphalt drawn for road, where it is wider than the GSI lanes (no 歩道 over it)", () => {
+    const graph = new RoadGraph([street(0, 400, 16)], frame);
+    const lanes = carriagewayWidth(graph.segments[0]) / 2;
+    // PLATEAU 車道部 drawn 1.5 m past the lanes, its 歩道 beyond.
+    const asphaltTo = lanes + 1.5;
+    const kerb = new KerbLine(
+      (_x, z) => Math.abs(z) >= asphaltTo,
+      (_x, z) => Math.abs(z) < asphaltTo,
+    );
+    expect(kerb.inRoad(graph, new Vector3(200, 0, lanes + 1), 0.3)).toBe(true);
+    expect(kerb.inRoad(graph, new Vector3(200, 0, asphaltTo + 0.5), 0.3)).toBe(false);
+    // Paving drawn over asphalt (a 歩道 piece laid over the 車道部's edge) is 歩道.
+    const both = new KerbLine(
+      () => true,
+      () => true,
+    );
+    expect(both.inRoad(graph, new Vector3(200, 0, lanes + 1), 0.3)).toBe(false);
+  });
 });
 
 describe("street lamps and sign posts behind the kerb drawn", () => {
@@ -156,6 +175,58 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     const [after] = gatherPosts(graph, regs, [], kerb);
     expect(after.pos.z).toBeCloseTo(-(kerbAt + SIGN_KERB.value), 1);
     expect(after.pos.x).toBeCloseTo(before.pos.x, 2);
+  });
+
+  it("give a 歩行者用 pole spots further along before it falls back into a mouth (off the 点字ブロック)", () => {
+    const { graph, kerbAt, kerb } = setUp((h) => h + 0.1);
+    const dir = new Vector3(1, 0, 0);
+    const kerbSpot = new Vector3(200, 0, -(kerbAt + 0.9));
+    // A crossing street's crosswalk mouth (along this kerb) covers it up to 4 m either side.
+    const mouths = new CrosswalkMouths([mouthOf(200, kerbSpot.z, 0, 1, 2)]);
+    const spots = pedPoleCandidates(kerbSpot, dir, 1);
+    expect(spots.slice(0, 4).every((p) => !mouths.isClear(p.x, p.z, 0.15))).toBe(true);
+    const spot = clearSpot(graph, spots, mouths, kerb);
+    expect(spot).not.toBeNull();
+    expect(mouths.isClear(spot!.x, spot!.z, 0.15)).toBe(true);
+    expect(spot!.z).toBeCloseTo(kerbSpot.z, 5);
+    expect(Math.abs(spot!.x - 200)).toBeCloseTo(4.2, 5);
+    // Nearest first: the first four are the old ones, 3.2 m either side, then 1.5 m back.
+    expect(spots.slice(0, 2).map((p) => Math.abs(p.x - 200))).toEqual(
+      [3.2, 3.2].map((v) => expect.closeTo(v, 5)),
+    );
+  });
+
+  it("keep two sign posts for opposite traffic apart, not on the same spot", () => {
+    const { graph, seg, kerb } = setUp((h) => h + 0.1);
+    const { pos, dir } = graph.sample(seg, 200);
+    const foot = pos.clone().add(new Vector3(dir.z, 0, -dir.x).multiplyScalar(8 + SIGN_KERB.value));
+    const regs: AppliedRegulations = {
+      crossings: [],
+      signs: [
+        { type: SIGN.noParking, value: 0, pos: foot, travel: dir.clone(), seg, s: 200, dir: 1 },
+        {
+          type: SIGN.noParking,
+          value: 0,
+          pos: foot.clone(),
+          travel: dir.clone().negate(),
+          seg,
+          s: 200,
+          dir: -1,
+        },
+      ],
+      turnRules: [],
+      stopLines: [],
+      stopSigns: [],
+      signals: [],
+      junctionNames: [],
+      footbridges: [],
+      laneUse: [],
+      hasMarkings: false,
+    };
+    const posts = gatherPosts(graph, regs, [], kerb);
+    expect(posts.length).toBe(2);
+    expect(posts[0].pos.distanceTo(posts[1].pos)).toBeGreaterThanOrEqual(0.6 - 1e-6);
+    expect(posts[1].pos.z).toBeCloseTo(posts[0].pos.z, 3);
   });
 
   it("let a signal pole stand on the 歩道 drawn inside the 幅員 (clearSpot), never on the lanes", () => {

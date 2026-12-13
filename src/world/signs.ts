@@ -409,6 +409,9 @@ const POST_FOOT_M = 0.35;
  */
 const POST_KERB_LEAST = 0.55;
 
+/** The nearest two sign posts stand to each other (m): a 60 cm plate's width. */
+const POST_APART_M = 0.6;
+
 /**
  * Gathers the plates of the placed signs into posts: 一時停止 first (the top plate where it shares
  * a post), then the regulation signs, then 横断歩道 at both kerb ends of crossings without signals.
@@ -431,6 +434,23 @@ export function* gatherPostSteps(
     const moved = kerb.moveFoot(graph, seg, s, at, SIGN_KERB.value, POST_KERB_LEAST);
     return moved !== at && kerb.inRoad(graph, moved, 0.3) ? at : moved;
   };
+  const isCrowded = (p: Vector3) =>
+    posts.some((q) => Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < POST_APART_M);
+  /**
+   * A new post `pos` kept POST_APART_M from every other: plates facing the other way (the far
+   * side's traffic, a one-way exit) would otherwise stand on nearly the same spot once both were
+   * moved to the kerb drawn (#320: 11 such pairs, most within 5 cm). Stepped along the street, to
+   * a spot that is neither in a crosswalk's mouth nor in a carriageway; else left where it is.
+   */
+  const apart = (pos: Vector3, travel: Vector3): Vector3 => {
+    if (!isCrowded(pos)) return pos;
+    const along = travel.clone().setY(0).normalize();
+    const steps = [1, -1, 2, -2].map((k) => pos.clone().addScaledVector(along, k * POST_APART_M));
+    const free = steps.find(
+      (p) => !isCrowded(p) && mouths.isClear(p.x, p.z, POST_FOOT_M) && !kerb.inRoad(graph, p, 0.3),
+    );
+    return free ?? pos;
+  };
   const add = (at: Vector3, travel: Vector3, d: Design | null, aux: AuxPlate[] = []) => {
     if (!d) return;
     // Not in a crosswalk's mouth (横断歩道の渡り口, where walkers step off): along the street to
@@ -445,7 +465,7 @@ export function* gatherPostSteps(
     // Several plates for the same traffic at (nearly) the same spot share one post.
     const post = posts.find((p) => p.pos.distanceTo(pos) < 2 && p.travel.dot(travel) > 0.7);
     if (!post) {
-      posts.push({ pos, travel, plates: [d], auxOf: [aux] });
+      posts.push({ pos: apart(pos, travel), travel, plates: [d], auxOf: [aux] });
       return;
     }
     const isNewPlate = !post.plates.some((x) => x.file === d.file) && post.plates.length < 3;

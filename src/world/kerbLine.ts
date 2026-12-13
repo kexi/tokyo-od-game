@@ -20,8 +20,15 @@ export class KerbLine {
   /** No paving known: every spot is kept. */
   static readonly none = new KerbLine(() => false);
 
-  /** @param isPaving whether (x, z) (local) is on paving drawn. */
-  constructor(readonly isPaving: (x: number, z: number) => boolean) {}
+  /**
+   * @param isPaving whether (x, z) (local) is on paving drawn.
+   * @param isAsphalt whether (x, z) is on PLATEAU's carriageway drawn (車道部・車道交差部), which can
+   * reach past the street's 幅員: a pole there stood on the asphalt (Mac, #317: 46 signal poles).
+   */
+  constructor(
+    readonly isPaving: (x: number, z: number) => boolean,
+    readonly isAsphalt: (x: number, z: number) => boolean = () => false,
+  ) {}
 
   /**
    * How far across the street (m from the centreline at `pos`, on the `side` leftOf `dir` points to)
@@ -72,11 +79,14 @@ export class KerbLine {
   }
 
   /**
-   * Whether `p` stands in a street within `margin` (m): in its 幅員 (carriagewaysAt), but on paving
-   * drawn only in its lanes (carriagewayWidth): the 幅員 takes the 歩道 in where its edge lies past
-   * the kerb, and a thing moved to the kerb drawn stands inside it.
+   * Whether `p` stands in a street within `margin` (m): on PLATEAU's carriageway drawn (off paving),
+   * or in a street's 幅員 (carriagewaysAt), but on paving drawn only in its lanes (carriagewayWidth):
+   * the 幅員 takes the 歩道 in where its edge lies past the kerb, and a thing moved to the kerb drawn
+   * stands inside it.
    */
   inRoad(graph: Pick<RoadGraph, "carriagewaysAt" | "nearestOn">, p: Vector3, margin: number): boolean {
+    const isOnAsphalt = !this.isPaving(p.x, p.z) && this.isAsphalt(p.x, p.z);
+    if (isOnAsphalt) return true;
     const streets = graph.carriagewaysAt(p, margin);
     if (streets.length === 0 || !this.isPaving(p.x, p.z)) return streets.length > 0;
     return streets.some(({ seg }) => graph.nearestOn(seg, p).dist < carriagewayWidth(seg) / 2 + margin);

@@ -333,6 +333,34 @@ export function clearSpot(
 export type SignalPole = { pos: Vector3; travel: Vector3; armY: number; kerbM: number; minBottomM: number };
 /** From the far-left corner spot of a 車両用 pole to its approach's carriageway edge, m. */
 const POLE_KERB = SIGNAL_POLE_KERB.value;
+/** Along the street from a crosswalk's middle to a 歩行者用 pole beside it, nearest first, m. */
+const PED_POLE_ALONG = [3.2, 4.2, 5.2] as const;
+/** How far further back from the kerb a 歩行者用 pole may step when the kerb side is taken, m. */
+const PED_POLE_BACK = 1.5;
+
+/**
+ * Where a 歩行者用 pole may stand beside a crosswalk end, best first: just behind the kerb on
+ * either side of the crosswalk, then further back, then each step further along. clearSpot takes the first
+ * clear of the carriageways and of every crosswalk mouth (so off the 点字ブロック); only when none
+ * is does it fall back to one in a mouth.
+ */
+export function pedPoleCandidates(kerbSpot: Vector3, dir: Vector3, side: 1 | -1): Vector3[] {
+  const spots: Vector3[] = [];
+  for (const along of PED_POLE_ALONG) {
+    for (const back of [0, PED_POLE_BACK]) {
+      for (const sign of [1, -1]) {
+        spots.push(
+          kerbSpot
+            .clone()
+            .add(leftOf(dir, side * back))
+            .addScaledVector(dir, along * side * sign),
+        );
+      }
+    }
+  }
+  return spots;
+}
+
 /** From a 歩行者用 pole (at a crosswalk's end, beside it) to the carriageway edge, m. */
 const PED_POLE_KERB = 0.9;
 /**
@@ -1488,23 +1516,7 @@ export class TrafficControl {
           POLE_KERB_LEAST,
         );
         const kerbSpot = c.pos.clone().add(leftOf(dir, side * out));
-        const spot = clearSpot(
-          graph,
-          [
-            kerbSpot.clone().addScaledVector(dir, 3.2 * side),
-            kerbSpot.clone().addScaledVector(dir, -3.2 * side),
-            kerbSpot
-              .clone()
-              .add(leftOf(dir, side * 1.5))
-              .addScaledVector(dir, 3.2 * side),
-            kerbSpot
-              .clone()
-              .add(leftOf(dir, side * 1.5))
-              .addScaledVector(dir, -3.2 * side),
-          ],
-          mouths,
-          kerb,
-        );
+        const spot = clearSpot(graph, pedPoleCandidates(kerbSpot, dir, side), mouths, kerb);
         if (!spot) continue;
         // At a 単路 crossing the vehicle head's pole stands at this kerb too: the walk head and the
         // button go on it (共架), not on a second pole beside it.
