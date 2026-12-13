@@ -279,6 +279,7 @@ export const LOG_EVENTS = {
   screen_grab_failed: failedWith(),
   pavement_tile_failed: failedWith({ key: z.string() }),
   regulation_tile_failed: failedWith({ path: z.string() }),
+  landuse_tile_failed: failedWith({ path: z.string() }),
   road_tile_failed: failedWith({ key: z.string() }),
   road_worker_failed: failedWith(),
   dem_worker_failed: failedWith(),
@@ -1823,6 +1824,16 @@ export const LOG_EVENTS = {
   }),
   /** An OSM tile layer came out byte for byte as committed, so it was left alone (scripts/regulations.ts). */
   osm_layer_unchanged: info({ layer: z.string(), tiles: count }),
+  landuse_written: info({
+    tiles: count,
+    areas: count,
+    ways: count,
+    relations: count,
+    small: count,
+    outside: count,
+    broken: count,
+    byClass: z.record(z.string(), count),
+  }),
   osm_parsed: info({
     police: count,
     orbis: count,

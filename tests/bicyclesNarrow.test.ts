@@ -1887,6 +1887,119 @@ describe("a car coming from the rider's left at a junction without signals (第3
   }, 120_000);
 });
 
+describe("a car meeting a rider at a junction without signals (第36条, #185)", () => {
+  it("a crossroads of 4.3 m two-way streets, the rider going straight on 8–24 m from it at 12.5 km/h, a car from its right going straight on 20–45 m out at 30 km/h: the car waits for the rider, never touching, neither standing 5 s together, and both go on", () => {
+    let runs = 0;
+    for (const seed of [1, 2])
+      for (const riderFrom of [8, 12, 16, 20, 24])
+        for (const carFrom of [20, 25, 31, 38, 45]) {
+          const lines = [
+            road(0, -300, 0, 0, 4.3),
+            road(0, 0, 0, 300, 4.3),
+            road(-300, 0, 0, 0, 4.3),
+            road(0, 0, 300, 0, 4.3),
+          ];
+          const { world, graph, ai } = trafficOn(lines);
+          try {
+            const [south, north, west, east] = graph.segments;
+            const bikes = ownerOf(ai, graph, seed);
+            bikes.place(west, 1, west.length - riderFrom);
+            const rider = adoptedOf(ai, bikes.list()[0].object);
+            const inner = (
+              bikes as unknown as {
+                riders: Array<{ pilot: { graph: RoadGraph | null; answers: Map<string, PilotStep> } }>;
+              }
+            ).riders[0];
+            inner.pilot.graph = graph;
+            inner.pilot.answers.set(`${west.id}/1`, { seg: east, dir: 1 });
+            const adopted = adoptCar(ai, south, 1, south.length - carFrom, 30);
+            const pilot: CarPilot = {
+              next: (_g, last) => (last.seg === south ? { seg: north, dir: 1 } : null),
+              cruise: () => 30 / 3.6,
+              haltAhead: () => Infinity,
+              shiftAt: () => 0,
+            };
+            const car = (
+              ai as unknown as { cars: Array<Inside["cars"][number] & { pilot: CarPilot }> }
+            ).cars.find((c) => c.object === adopted.object)!;
+            car.pilot = pilot;
+            const label = `seed ${seed}, rider ${riderFrom} m, car ${carFrom} m`;
+            let both = 0;
+            let longest = 0;
+            let least = Infinity;
+            for (let i = 0; i < 60 * 30; i++) {
+              bikes.update(DT, FOCUS, []);
+              ai.update(DT, FOCUS, FAR_PLAYER, NORTH, 0);
+              if (i < 3) continue;
+              least = Math.min(least, boxGap(boxOf(car, 0.92), boxOf(rider, RIDER_HALF_WIDTH)));
+              both = car.speed < 0.3 && rider.speed < 0.3 ? both + DT : 0;
+              longest = Math.max(longest, both);
+            }
+            expect(least, label).toBeGreaterThan(0.3);
+            expect(longest, label).toBeLessThan(5);
+            expect(car.seg, label).toBe(north);
+            expect(rider.seg, label).toBe(east);
+            runs++;
+          } finally {
+            world.free();
+          }
+        }
+    expect(runs).toBe(50);
+  }, 240_000);
+
+  it("a 4.3 m street across a 9 m road (第36条第2項), the rider along the 9 m road from the car's right 8–20 m out at 12.5 km/h, the car 20–38 m short at 30 km/h going straight across: the car waits for it, never touching, and both go on", () => {
+    let runs = 0;
+    for (const riderFrom of [8, 12, 16, 20])
+      for (const carFrom of [20, 25, 31, 38]) {
+        const lines = [
+          road(0, -300, 0, 0, 4.3),
+          road(0, 0, 0, 300, 4.3),
+          road(-300, 0, 0, 0, 9),
+          road(0, 0, 300, 0, 9),
+        ];
+        const { world, graph, ai } = trafficOn(lines);
+        try {
+          const [south, north, west, east] = graph.segments;
+          const bikes = ownerOf(ai, graph, 1);
+          bikes.place(east, -1, east.length - riderFrom);
+          const rider = adoptedOf(ai, bikes.list()[0].object);
+          const inner = (
+            bikes as unknown as {
+              riders: Array<{ pilot: { graph: RoadGraph | null; answers: Map<string, PilotStep> } }>;
+            }
+          ).riders[0];
+          inner.pilot.graph = graph;
+          inner.pilot.answers.set(`${east.id}/-1`, { seg: west, dir: -1 });
+          const adopted = adoptCar(ai, south, 1, south.length - carFrom, 30);
+          const car = (
+            ai as unknown as { cars: Array<Inside["cars"][number] & { pilot: CarPilot }> }
+          ).cars.find((c) => c.object === adopted.object)!;
+          car.pilot = {
+            next: (_g, last) => (last.seg === south ? { seg: north, dir: 1 } : null),
+            cruise: () => 30 / 3.6,
+            haltAhead: () => Infinity,
+            shiftAt: () => 0,
+          };
+          const label = `rider ${riderFrom} m, car ${carFrom} m`;
+          let least = Infinity;
+          for (let i = 0; i < 60 * 30; i++) {
+            bikes.update(DT, FOCUS, []);
+            ai.update(DT, FOCUS, FAR_PLAYER, NORTH, 0);
+            if (i < 3) continue;
+            least = Math.min(least, boxGap(boxOf(car, 0.92), boxOf(rider, RIDER_HALF_WIDTH)));
+          }
+          expect(least, label).toBeGreaterThan(0.3);
+          expect(car.seg, label).toBe(north);
+          expect(rider.seg, label).toBe(west);
+          runs++;
+        } finally {
+          world.free();
+        }
+      }
+    expect(runs).toBe(16);
+  }, 120_000);
+});
+
 describe("someone waiting at the far kerb for a walk light (round 7)", () => {
   it("a 4.3 m and a 9 m street, their walk light red for good, facing across from the far kerb: they are standing, not walking across; the rider rides by without standing, never touching", () => {
     for (const width of [4.3, 9]) {
