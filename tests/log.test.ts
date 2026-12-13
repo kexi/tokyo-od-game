@@ -86,6 +86,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   utility_poles_model_failed: { error: "Error: x" },
   signboard_texture_failed: { error: "Error: x" },
   pole_posters_texture_failed: { error: "Error: x" },
+  entrance_marks_texture_failed: { error: "Error: x" },
   controls_changed: {
     layout: "wasd",
     assist: "easy",
@@ -270,6 +271,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   },
   pavements_deck_check: { deckSpans: 64, onPaving: 410, rebuilt: true, outcome: "rebuild" },
   pavements_failed: { step: "deckCheck", error: "Error: x" },
+  pavements_dropped: { load: 3, step: "pavements", durationMs: 812.4, cpuMs: 640.2 },
   ground_cuts_relaid: { holes: 2, pavements: 812 },
   ground_cuts_relay_failed: { error: "Error: x" },
   road_sections: { segments: 1189, byBasis: { jartic: 415, osm: 180, width: 594 }, asymmetric: 12 },
@@ -292,6 +294,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     byClass: { arterial: 100, main: 200, street: 150, residential: 100, lane: 50 },
     signals: 80,
     durationMs: 22,
+    swapMs: 1.4,
   },
   signboards_placed: {
     buildings: 7359,
@@ -1036,6 +1039,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     limit: 12,
     unit: "deg",
   },
+  sign_clashes_hidden: { family: "plate", deck: 3, building: 0 },
   sign_clash_rule: {
     label: "first",
     place: "shibakoen",

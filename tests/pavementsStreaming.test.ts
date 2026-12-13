@@ -75,6 +75,39 @@ it("keeps the old pavement solid while preparing disabled collider batches, then
   }
 });
 
+// A whole rebuild of these 100 pavements is 264 frames: 258 is among the new collider's batches, just
+// before the swap; 1,000 never comes.
+it.each([1, 3, 258, 1_000])(
+  "drops a rebuild that turns stale at frame %i, leaving the old pavement whole (a 移動 started)",
+  async (staleAt) => {
+    fakeCanvas();
+    const scene = new Scene();
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    const pavements = new Pavements(scene, world, () => 0);
+    try {
+      pavements.rebuild([polygon(0, 0, 20)], frame);
+      const colliders = world.colliders.len();
+      let frames = 0;
+      const work = new FrameWork(0, async () => {
+        frames++;
+      });
+      const polys = Array.from({ length: 100 }, (_, i) => polygon(100 + i * 30, 0, 20));
+      const laid = await pavements.rebuildAsync(polys, frame, work, () => frames >= staleAt);
+      const isDropped = staleAt < 1_000;
+      expect(laid).toBe(!isDropped);
+      if (!isDropped) return;
+      expect(pavements.count).toBe(1);
+      expect(world.colliders.len()).toBe(colliders);
+      expect(world.bodies.len()).toBe(1);
+      expect(hitY(world, 10, 10)).toBeCloseTo(KERB, 4);
+      expect(pavements.contains(110, 10)).toBe(false);
+    } finally {
+      pavements.clear();
+      world.free();
+    }
+  },
+);
+
 it("keeps pavement holes and physical height through origin changes without replacing collider handles", () => {
   fakeCanvas();
   const scene = new Scene();

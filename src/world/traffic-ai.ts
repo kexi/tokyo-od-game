@@ -118,10 +118,21 @@ type AiCar = {
   /** Given up on a face-to-face standoff (FACING_GIVE_UP_S): it leaves once out of view. */
   stuck: boolean;
   /**
+   * The standing car (no rider) that its last look stopped it for, whichever way that one heads
+   * (look()'s `holder`); null: none. Two cars each holding the other stand in a knot (noteFacing).
+   */
+  heldBy: AiCar | null;
+  /**
    * The single-file runs ahead it has claimed, and which end of each it heads for (singleFileWait,
    * #194): no car enters one of them the other way until it is through. Empty: none.
    */
   claims: Array<{ run: SingleFileRun; heading: 0 | 1 }>;
+  /**
+   * The runs it stands waiting at a mouth to enter (the first and those joined on to it), the way it
+   * would go, and since when (the traffic's clock): no car claims them the other way meanwhile unless
+   * it came to wait earlier (singleFileWait, isOpposed). Null: not waiting at a mouth.
+   */
+  mouthWait: { runs: Array<{ run: SingleFileRun; heading: 0 | 1 }>; since: number } | null;
   /** Its class, mass with driver, people and load, and motion for the collisions (massContacts). */
   massClass: MassClass;
   mass: MassiveBody;
@@ -521,6 +532,16 @@ const WALK_ACROSS_MPS = 0.4;
  * the pair stood until the run ended).
  */
 const FACING_GIVE_UP_S = 20;
+
+/**
+ * How far ahead (m of route from the car's centre) runs joined end to end are claimed as one, and the
+ * route chosen ahead through them (TrafficAI.singleFileWait). Past it a car goes on as before: from
+ * inside a run, it claims what is free. Why not further (#255 took up to 8 roads ahead): a claim made
+ * far ahead held the run's other mouth for a car not yet there, and at 高円寺南 (Node, seeds 37–38)
+ * cars waited at mouths 103 times against 8 (27 of them 40 s or more, the longest 421 s), 16 of the 21
+ * that headed such a queue held only by a claim of a car still on another road.
+ */
+const SINGLE_FILE_CHAIN_M = 120;
 const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
@@ -679,6 +700,7 @@ export class TrafficAI {
       c.s = c.dir === 1 ? hit.s : hit.seg.length - hit.s;
       c.route = [];
       c.claims = [];
+      c.mouthWait = null;
       kept.push(c);
     }
     this.cars = kept;
@@ -1008,7 +1030,7 @@ export class TrafficAI {
     this.noteOutForRider(c, pos, dir);
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
-    this.noteFacing(c, look.facing, dt);
+    this.noteFacing(c, look.facing, look.holder, dt);
     if (kerb) this.noteKerb(c, kerb);
     // With no rider about any longer, the follow it was on has ended. Why (PR B3, the round-8 review's
     // nit made check-bicycles read it every frame): kept, a car that stayed behind a rider for its own
@@ -2056,7 +2078,7 @@ export class TrafficAI {
     ps: number,
     /** What kerbLook decided on the riders at the left edge this frame (null: none about). */
     kerb: KerbStep | null = null,
-  ): { gap: number; playerAhead: number | null; facing: AiCar | null } {
+  ): { gap: number; playerAhead: number | null; facing: AiCar | null; holder: AiCar | null } {
     let gap = Infinity;
     const y = c.ground + 0.86;
     const standstill = 4.75 + c.half;
@@ -2167,6 +2189,8 @@ export class TrafficAI {
     let fromBody: LookWay | null = null;
     let nearestAgainst: AiCar | null = null;
     let nearestAgainstGap = Infinity;
+    let nearestStanding: AiCar | null = null;
+    let nearestStandingGap = Infinity;
     for (const o of this.cars) {
       if (o === c) continue;
       // A rider and a car coming the other way (PR B3): in the way only if their bodies would meet
@@ -2222,11 +2246,15 @@ export class TrafficAI {
       const isFacing = Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
       const isAgainst = beyond > 0 && isFacing;
       const taken = consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, lane, isAgainst);
-      const isStandingAgainst =
-        taken !== null && isFacing && !isRider && o.kerbRider === null && o.speed < 0.2;
+      const isStanding = taken !== null && !isRider && o.kerbRider === null && o.speed < 0.2;
+      const isStandingAgainst = isStanding && isFacing;
       if (isStandingAgainst && taken - (o.half - 2.25) < nearestAgainstGap) {
         nearestAgainst = o;
         nearestAgainstGap = taken - (o.half - 2.25);
+      }
+      if (isStanding && taken - (o.half - 2.25) < nearestStandingGap) {
+        nearestStanding = o;
+        nearestStandingGap = taken - (o.half - 2.25);
       }
     }
     // A rider a too-late follow drops back from is the car in front with its centre behind this car's
@@ -2259,15 +2287,18 @@ export class TrafficAI {
     else gap = Math.min(gap, this.riderYieldWait(graph, c), this.singleFileWait(graph, c, reach));
     // The car coming the other way that stands nearest in its way, when it is what holds it (#186).
     const facing = nearestAgainst !== null && nearestAgainstGap <= gap + 1e-6 ? nearestAgainst : null;
-    return { gap, playerAhead, facing };
+    // The standing car that holds it, whichever way that one heads (a knot when it holds that one too).
+    const holder = nearestStanding !== null && nearestStandingGap <= gap + 1e-6 ? nearestStanding : null;
+    return { gap, playerAhead, facing, holder };
   }
 
   /**
    * Where a traffic car waits before driving into a single-file street (singleFile.ts, #194): route
    * distance from its centre to a stop line at the mouth of the run it would enter (Infinity: it need
    * not wait). Each run it enters along the roads it has chosen (`route`, laid as far as the look's
-   * `reach` by lanePath) is claimed for the way it goes once no car is in it, nor has claimed it,
-   * going the other way (isOpposed); until then the car stands at the mouth. Runs joined on to the
+   * `reach` by lanePath, and on through the runs there as far as SINGLE_FILE_CHAIN_M) is claimed for
+   * the way it goes once no car is in it, nor has claimed it, going the other way, nor came earlier
+   * to wait at its other mouth (isOpposed); until then the car stands at the mouth (`mouthWait`). Runs joined on to the
    * first one (through a junction with no other road between) are claimed with it, all or none, so
    * that a car is not let into one only to meet a car coming out of the next. Claims are kept while
    * the run is still ahead on its route, and given up once inside it (being in it is the claim then)
@@ -2286,9 +2317,26 @@ export class TrafficAI {
     const runs = this.singleFile;
     if (c.pilot || runs.size === 0) {
       c.claims.length = 0;
+      c.mouthWait = null;
       return Infinity;
     }
     const here = runs.get(c.seg) ?? null;
+    const was = c.mouthWait;
+    c.mouthWait = null;
+    // The roads on through the runs it is coming to, chosen now (upcoming(): the same choices it would
+    // make on getting there), so that runs joined end to end are claimed together. Why: laid only as
+    // far as the look's reach, a car claimed the first run of a chain of 4.3 m streets and drove on into
+    // the next one unclaimed from inside it (138 of 166 meetings in a run at 高円寺南 and 銀座, Node, 12
+    // seeds), and two such cars met where the runs join and stood there for good.
+    let ahead = c.seg.length - c.s;
+    for (const step of c.route) ahead += step.seg.length;
+    while (ahead < SINGLE_FILE_CHAIN_M) {
+      const last = c.route.at(-1);
+      const isInRuns = last ? runs.has(last.seg) : here !== null;
+      const step = isInRuns ? this.upcoming(graph, c, c.route.length) : null;
+      if (step === null) break;
+      ahead += step.seg.length;
+    }
     // The runs entered along the chosen roads: where (route distance from its centre to the mouth),
     // which end it heads for, from which road, and in which group of runs joined end to end.
     type Entry = { run: SingleFileRun; heading: 0 | 1; at: number; step: number; group: number };
@@ -2315,13 +2363,16 @@ export class TrafficAI {
     const first = entries[0];
     const isNear = first !== undefined && first.at < reach;
     if (!isNear) return Infinity;
-    const joined = entries.filter((e) => e.group === first.group && !isClaimed(e));
+    const isInChain = (e: Entry) => e === first || e.at < SINGLE_FILE_CHAIN_M;
+    const joined = entries.filter((e) => e.group === first.group && isInChain(e) && !isClaimed(e));
     if (joined.length === 0) return Infinity;
-    const isOpposedAny = joined.some((e) => this.isOpposed(c, e.run, e.heading));
+    // Since when it waits (now: it does not), against cars come to wait at the other mouths before it.
+    const since = was?.since ?? this.time;
+    const isOpposedAny = joined.some((e) => this.isOpposed(c, e.run, e.heading, since));
     // In a run already: on, claiming what is free (above).
     const isInside = here !== null;
     if (!isOpposedAny || isInside) {
-      for (const e of joined) if (!this.isOpposed(c, e.run, e.heading)) c.claims.push(e);
+      for (const e of joined) if (!this.isOpposed(c, e.run, e.heading, since)) c.claims.push(e);
       return Infinity;
     }
     const mouth = joined[0];
@@ -2332,21 +2383,32 @@ export class TrafficAI {
       for (const e of joined) c.claims.push(e);
       return Infinity;
     }
+    const isSameWait = was !== null && was.runs[0].run === mouth.run && was.runs[0].heading === mouth.heading;
+    const waited = joined.map((e) => ({ run: e.run, heading: e.heading }));
+    c.mouthWait = { runs: waited, since: isSameWait ? was.since : this.time };
     return stopAt + STOP_LINE_GAP;
   }
 
   /**
    * Whether a car other than `c` (null: any) is in `run` heading for its other end, or has claimed it
-   * that way: no car goes in heading for `heading` then. Riders at the left edge are no such car (they
-   * go by one coming the other way).
+   * that way, or has stood waiting to go in that way since before `since` (when `c` came to wait; now
+   * for one not waiting): no car goes in heading for `heading` then. Riders at the left edge are no
+   * such car (they go by one coming the other way). A car given up on a standoff (`stuck`) holds no
+   * claim nor wait, only the run it is in.
+   * Why the earlier wait: as each car through a run was followed by the next one claiming it, a car
+   * at the other mouth was never let in (#255's measure at 高円寺南: a queue head waited 421 s).
    */
-  private isOpposed(c: AiCar | null, run: SingleFileRun, heading: 0 | 1): boolean {
+  private isOpposed(c: AiCar | null, run: SingleFileRun, heading: 0 | 1, since = this.time): boolean {
     for (const o of this.cars) {
       const isOther = o !== c && o.alive && o.kerbRider === null;
       if (!isOther) continue;
       const isInAgainst = this.singleFile.get(o.seg) === run && headingIn(run, o.seg, o.dir) !== heading;
       if (isInAgainst) return true;
+      if (o.stuck) continue;
       for (const k of o.claims) if (k.run === run && k.heading !== heading) return true;
+      const w = o.mouthWait;
+      const isEarlier = w !== null && w.since < since;
+      if (isEarlier && w.runs.some((k) => k.run === run && k.heading !== heading)) return true;
     }
     return false;
   }
@@ -2823,15 +2885,21 @@ export class TrafficAI {
   }
 
   /**
-   * Count the seconds it stands face to face with `facing` (look()), and give up after
+   * Count the seconds it stands face to face with `facing` (look()), or in a knot with `holder` (the
+   * standing car it stops for stops for it too, whichever way each heads), and give up after
    * FACING_GIVE_UP_S: the younger of the two (the higher id), or this one when the other is not
    * counting, leaves once out of view (#186). Why not back up or pull aside: neither is modelled.
+   * Why the knot: two cars meeting at an angle where two 4.3 m streets join (heading less than 120°
+   * apart) each stopped for the other and were never face to face; 7 such pairs at 高円寺南 stood 100 s
+   * or more with queues behind them (Node, 12 seeds, after #194).
    */
-  private noteFacing(c: AiCar, facing: AiCar | null, dt: number): void {
-    const isStandoff = facing !== null && c.speed < 0.2 && !c.pilot;
+  private noteFacing(c: AiCar, facing: AiCar | null, holder: AiCar | null, dt: number): void {
+    c.heldBy = holder;
+    const other = facing ?? (holder !== null && holder.heldBy === c ? holder : null);
+    const isStandoff = other !== null && c.speed < 0.2 && !c.pilot;
     c.facing = isStandoff ? c.facing + dt : 0;
     if (!isStandoff || c.facing < FACING_GIVE_UP_S) return;
-    const isTheOneToGo = c.id > facing.id || facing.facing === 0 || facing.pilot !== null;
+    const isTheOneToGo = c.id > other.id || other.facing === 0 || other.pilot !== null;
     if (isTheOneToGo) c.stuck = true;
   }
 
@@ -3434,8 +3502,10 @@ export class TrafficAI {
       route: [],
       deadEnd: 0,
       facing: 0,
+      heldBy: null,
       stuck: false,
       claims: [],
+      mouthWait: null,
       xwLane: 0,
       lookGap: null,
       firstSeen: null,
@@ -3663,8 +3733,10 @@ export class TrafficAI {
         route: [],
         deadEnd: 0,
         facing: 0,
+        heldBy: null,
         stuck: false,
         claims: [],
+        mouthWait: null,
         xwLane: 0,
         lookGap: null,
         firstSeen: null,

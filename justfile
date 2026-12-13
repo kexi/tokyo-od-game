@@ -225,8 +225,13 @@ make-textures:
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
     just make-expressway-textures
+    just make-entrance-textures
     just make-signboard-textures
     just make-pole-poster-textures
+
+# 都市高速の入口の図柄（大型注意喚起看板・はいっちゃだめ看板・ETC専用板・路面の ETC・開閉バーの縞）を描き assets/expressway/entrance/entrance.png を書き出す
+make-entrance-textures:
+    uv run scripts/textures/entrance_textures.py
 
 # 首都高の床版の排水性舗装と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリートのテクスチャを手続き生成し直す（sheet に PNG のパスを渡すと 2×2 の継ぎ目の確認用シートも書く）
 make-expressway-textures sheet="":
@@ -486,6 +491,10 @@ make-guide-sign-model:
 make-og-image base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/og.mjs --base {{ base }} --out out/og
     uv run scripts/textures/og_image.py out/og/scene.png public/og.png
+
+# ブラウザのタブ・ホーム画面のアイコン（favicon.ico・icon-192.png・apple-touch-icon.png）を public に作り直す（赤い輪に青い「法」の丸い板）
+make-favicon:
+    uv run scripts/textures/favicon.py public
 
 # 東京駅・スカイツリー・東京タワーの写真 6 枚と、Y の炎上・違反切符・法令遵守の 3 枚を out/photos に撮り、カバーと同じ体裁で英語の作品名・見出しを入れる（最高画質・雨の夜・車内から・PNG。lang はゲームの言語、開発サーバーが必要）
 make-photos lang="en" base="http://localhost:5173/tokyo-od-game/":

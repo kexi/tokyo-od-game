@@ -68,7 +68,7 @@ import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
 import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
-import { densify, liftedHeights, toLocalRing, type RoadAreaPolygon } from "./pavements";
+import { densify, liftedHeights, roadAreaLampWidth, toLocalRing, type RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
 import { retireObject } from "../render/retire";
 
@@ -103,7 +103,10 @@ const asphaltRough = asphaltMap(asphaltRoughnessUrl, false);
 // marking_wear.png: on the asphalt's grid and stones; R wear, G grime (B, the glass beads, unused).
 const markingWear = asphaltMap(markingWearUrl, false);
 const worldUv = positionWorld.xz.div(ASPHALT_TILE);
-/** `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. */
+/**
+ * `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. On
+ * PLATEAU's road areas (no cross-section) y is minus half their street's width (roadAreaLampWidth).
+ */
 const aStreet = attribute<"vec4">("aStreet", "vec4");
 
 /**
@@ -731,6 +734,11 @@ export class RoadAreaSurface {
   private mesh: Mesh | null = null;
   /** As RoadSurface.cutAt: a triangle whose middle is cut away for the expressway is left out. */
   cutAt: ((x: number, z: number) => boolean) | null = null;
+  /**
+   * The GSI width (m) of the street nearest (x, z), or null: what the street lamps' average light
+   * goes by on an area (roadAreaLampWidth). Absent: the area's own shape.
+   */
+  widthAt: ((x: number, z: number) => number | null) | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -740,12 +748,18 @@ export class RoadAreaSurface {
   /** Triangles of asphalt laid by the last rebuild. */
   triangles = 0;
 
-  rebuildAsync(areas: readonly RoadAreaPolygon[], frame: LocalFrame, work: FrameWork): Promise<void> {
-    return work.run(this.rebuildSteps(areas, frame));
+  /** Lay `areas` a slice a frame; false if `isStale` turned true before they went in (the old stay). */
+  rebuildAsync(
+    areas: readonly RoadAreaPolygon[],
+    frame: LocalFrame,
+    work: FrameWork,
+    isStale: () => boolean = () => false,
+  ): Promise<boolean> {
+    return work.run(this.rebuildSteps(areas, frame, isStale));
   }
 
   rebuild(areas: readonly RoadAreaPolygon[], frame: LocalFrame): void {
-    for (const _ of this.rebuildSteps(areas, frame)) {
+    for (const _ of this.rebuildSteps(areas, frame, () => false)) {
       /* synchronous path for tests */
     }
   }
@@ -761,7 +775,11 @@ export class RoadAreaSurface {
     this.mesh = null;
   }
 
-  private *rebuildSteps(areas: readonly RoadAreaPolygon[], frame: LocalFrame): Generator<void> {
+  private *rebuildSteps(
+    areas: readonly RoadAreaPolygon[],
+    frame: LocalFrame,
+    isStale: () => boolean,
+  ): Generator<void, boolean> {
     const b: Builder = { pos: [], idx: [], st: [] };
     const gridOf = drawnGridOf(frame);
     for (const area of areas) {
@@ -769,8 +787,12 @@ export class RoadAreaSurface {
       const isAsphalt = area.kind === "carriageway" || area.kind === "junction";
       if (!isAsphalt) continue;
       yield;
+      if (isStale()) return false;
       const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;
+      // No cross-section, only how wide its street is, as a negative half width: the ruts, the kerb
+      // band and the gutter read aStreet.y > 0.5 and stay off; the lamps' average light reads |y|.
+      const half = roadAreaLampWidth(outline, area.kind, this.widthAt) / 2;
       const { pts: flat, tris } = pavingOnCreases(outline, gridOf);
       yield;
       const heights = liftedHeights(
@@ -781,8 +803,7 @@ export class RoadAreaSurface {
       const base = b.pos.length / 3;
       flat.forEach((p, i) => {
         b.pos.push(p.x, heights[i], p.y);
-        // No street cross-section here (no ruts, no kerb band): the wet shading's neutral value.
-        b.st.push(0, 0, 0, 0);
+        b.st.push(0, -half, 0, 0);
       });
       for (const [i, j, k] of tris) {
         const [pa, pb, pc] = [flat[i], flat[j], flat[k]];
@@ -792,16 +813,18 @@ export class RoadAreaSurface {
       }
     }
     if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+    if (isStale()) return false;
     this.triangles = b.idx.length / 3;
     if (b.idx.length === 0) {
       this.clear();
-      return;
+      return true;
     }
     const g = new BufferGeometry();
     g.setAttribute("position", new BufferAttribute(new Float32Array(b.pos), 3));
     g.setAttribute("aStreet", new BufferAttribute(new Float32Array(b.st), 4));
     g.setIndex(b.idx);
     yield* roadGeometrySteps(g);
+    if (isStale()) return false;
     const mesh = this.mesh ?? new Mesh(new BufferGeometry(), asphalt);
     mesh.name = "road-areas";
     mesh.geometry = updateRoadGeometry(mesh.geometry, g);
@@ -812,5 +835,6 @@ export class RoadAreaSurface {
     mesh.renderOrder = 1;
     this.scene.add(mesh);
     this.mesh = mesh;
+    return true;
   }
 }

@@ -193,6 +193,8 @@ export const LOG_EVENTS = {
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
   pole_posters_texture_failed: failedWith(),
+  /** The 都市高速 entrance marks' sheet (assets/expressway/entrance/entrance.png) did not load: no paving, boards or ETC gates. */
+  entrance_marks_texture_failed: failedWith(),
   /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
   signboard_texture_failed: failedWith(),
   controls_changed: info({
@@ -488,7 +490,18 @@ export const LOG_EVENTS = {
    * fetch included), once PavingOrder let it go (`released`), or in the check after its decks
    * landed (`deckCheck`), or laid again with the sidewalk plan of streets installed after it (`plan`).
    */
+<<<<<<< HEAD
   pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck", "plan"]) }),
+=======
+  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
+  /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
+  pavements_dropped: info({
+    load: count,
+    step: z.enum(["pavements", "roadAreas"]),
+    durationMs: z.number(),
+    cpuMs: z.number(),
+  }),
+>>>>>>> origin/main
   /** P9: streets and pavements laid again round expressway holes (cuts, tunnel portals) read later. */
   ground_cuts_relaid: info({ holes: count, pavements: count }),
   ground_cuts_relay_failed: warning({ error: z.string() }),
@@ -564,6 +577,8 @@ export const LOG_EVENTS = {
     byClass: counts,
     signals: count,
     durationMs: z.number(),
+    /** Of which putting the new lamps in the old ones' place, in one frame (streetLights.ts swapIn). */
+    swapMs: z.number(),
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
@@ -2134,6 +2149,16 @@ export const LOG_EVENTS = {
     count,
     limit: z.number(),
     unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
+  }),
+  /**
+   * Signs hidden by the sign clash rules (src/world/signClash): `deck` columns or guide signs whose
+   * post or plates ran into an expressway deck (X1・X2, once they stand), `building` ones found in a
+   * building near the car (X3・X4, every 2 s).
+   */
+  sign_clashes_hidden: info({
+    family: z.enum(["plate", "guide", "deck"]),
+    deck: count,
+    building: count,
   }),
   /**
    * scripts/qa/signClashes.ts counted one sign clash rule (src/world/signClash/rules.ts) at one place

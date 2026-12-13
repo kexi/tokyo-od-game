@@ -204,6 +204,8 @@ import {
 } from "./world/signFaces";
 import { GuideSigns } from "./world/guideSigns";
 import { ExpresswaySigns } from "./world/expresswaySigns";
+import { EntranceMarks } from "./world/entranceMarks";
+import type { XwEntrance } from "./expressway/format";
 import { boardNames } from "./signs/board/content";
 import { createHuman, disposeHuman, loadHumanModels } from "./world/human";
 import { loadFacadeTextures } from "./world/facade";
@@ -917,11 +919,14 @@ async function main(): Promise<void> {
   // People walking the street keep clear of the riders' bodies (PR B3): one standing cannot move aside.
   if (bicycles) pedestrians.roadwayRiders = () => riderBoxesOf(bicycles.list());
   const regulationTiles = new RegulationTiles();
+  // Both hide what runs into a deck or a building (the sign clash rules, src/world/signClash).
   const signs = new TrafficSigns(
     scene,
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    "plate",
+    () => buildings.tileColliders(),
   );
   // 案内標識 (方面及び方向, 108 系) at the signalled junctions of numbered and named streets.
   const guideSigns = new GuideSigns(
@@ -929,6 +934,7 @@ async function main(): Promise<void> {
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    () => buildings.tileColliders(),
   );
   // The 都市高速's signs on the decks (G6, ?expressway only): guide boards on gantries, girders and
   // 壁高欄, and the 323・325 plates through a TrafficSigns of their own (its posts stand at the
@@ -939,11 +945,21 @@ async function main(): Promise<void> {
         (x, z) => groundY(x, z),
         world,
         () => true,
+        "deck",
+        () => [],
+        // Their own decks aside, they are judged against the others in the graph (a ramp over them).
+        () => roadGraph,
       )
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;
   // The entrances come with the tiles (format 6): the plan of the 103・104 is redone as they do.
-  expressway?.onEntrances((list) => guideSigns.setEntrances(list));
+  // The marks on the ramps (立入防止カラー舗装, the boards at the mouth, the ETC gate) stand from them too.
+  const entranceMarks = expressway ? new EntranceMarks(scene) : null;
+  let entranceList: XwEntrance[] = [];
+  expressway?.onEntrances((list) => {
+    guideSigns.setEntrances(list);
+    entranceList = list;
+  });
   const speedometer = new Speedometer($("#hud-speed"));
   const nav = new NavGuide($("#nav"), () => audio.muted);
   const ribbon = new RouteArrows(scene, (x, z) => groundY(x, z));
@@ -968,6 +984,11 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The street lamps' class on PLATEAU's road areas: the GSI street they belong to (its 幅員).
+  const widthProbe = new Vector3();
+  roadAreaSurface.widthAt = (x, z) =>
+    roadGraph?.nearest(widthProbe.set(x, 0, z), 25, (seg) => usesGroundSurface(seg.line))?.seg.line.width ??
+    null;
   // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
   let gridFrame = frame;
   let gridOfFrame = drawnGridOf(frame);
@@ -1093,6 +1114,12 @@ async function main(): Promise<void> {
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
+  /**
+   * 移動s so far. Paving being laid when one starts is dropped at its next slice: the car waited for the
+   * old town's (39万 triangles on a 7.7 m ground, minutes on a slow CPU) before the place's own.
+   * Why not every newer load: driving starts one each 300 m, and a slow CPU might then never lay one.
+   */
+  let warpCount = 0;
   // The paving goes up after its load's bridge decks (src/world/pavingOrder.ts).
   const pavingOrder = new PavingOrder<PavingLoad>();
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
@@ -1105,11 +1132,28 @@ async function main(): Promise<void> {
     lastPaving = paving;
     const work = new FrameWork();
     const started = performance.now();
+    const warpsAtStart = warpCount;
+    const isWarpedAway = () => warpCount !== warpsAtStart;
     await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
-    await pavements.rebuildAsync(pavementsOffCuts(drawnPaving(paving)), frame, work);
-    pedestrians.pavementsChanged();
-    await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
+    const isPavementLaid = await pavements.rebuildAsync(
+      pavementsOffCuts(drawnPaving(paving)),
+      frame,
+      work,
+      isWarpedAway,
+    );
+    if (isPavementLaid) pedestrians.pavementsChanged();
+    const isAsphaltLaid =
+      isPavementLaid && (await roadAreaSurface.rebuildAsync(paving.roads, frame, work, isWarpedAway));
+    if (!isAsphaltLaid) {
+      log("pavements_dropped", {
+        load: paving.load,
+        step: isPavementLaid ? "roadAreas" : "pavements",
+        durationMs: performance.now() - started,
+        cpuMs: work.cpuMs,
+      });
+      return;
+    }
     // Never back to an older load: a cut-out's relay lays the last paving again.
     pavingLaid = Math.max(pavingLaid, paving.load);
     log("pavements_built", {
@@ -1750,8 +1794,12 @@ async function main(): Promise<void> {
     pavingWanted = load;
     pavingWantedAt = performance.now();
     void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
-      .then(([polys, roads]) =>
-        roadUpdates.run(async () => {
+      .then(async ([polys, roads]) => {
+        // Not into the road queue before a 移動's frame has moved to the place: the place's paving
+        // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
+        // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
+        await warpFrameSettled();
+        return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
@@ -1760,8 +1808,8 @@ async function main(): Promise<void> {
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);
-        }),
-      )
+        });
+      })
       .catch((error: unknown) => {
         // A car waiting for these kerbs does not wait out its 10 s for paving that will not come.
         if (load === pavingWanted) pavingLaid = load;
@@ -2134,6 +2182,21 @@ async function main(): Promise<void> {
   };
 
   let recentering: object | null = null;
+  /**
+   * A 移動's frame is still to move to the car (finishWarp's test). Why not recentering alone: a
+   * build of the old frame's streets invalidates the recentre in flight, which then ends with the
+   * frame unmoved, and the next one starts a frame later.
+   */
+  const isWarpFrameMoving = () => {
+    if (!warping) return false;
+    const pos = vehicle.position();
+    return recentering !== null || Math.hypot(pos.x, pos.z) > 1;
+  };
+  /** Resolves once a 移動's frame has moved to the place (at once when no 移動 is on). */
+  const warpFrameSettled = async () => {
+    const work = new FrameWork();
+    while (isWarpFrameMoving()) await work.yield();
+  };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
     if (isPending) return;
@@ -2180,6 +2243,7 @@ async function main(): Promise<void> {
           signs.reanchor(m, q);
           deckPlates?.reanchor(m, q);
           expresswaySigns?.reanchor();
+          entranceMarks?.reanchor();
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
@@ -2293,6 +2357,7 @@ async function main(): Promise<void> {
       triedStreet: false,
     };
     deckHold = null;
+    warpCount++;
     const kind = deck ? "expressway" : "street";
     log(
       "warp_start",
@@ -4575,6 +4640,16 @@ async function main(): Promise<void> {
         eyeLevel,
       );
       deckPlates?.update(focus, wall);
+      // The ETC gates' bars lift for the player's car and the traffic at them.
+      entranceMarks?.update(
+        entranceList,
+        (run, maxM) => expressway.rampFrom(run, maxM),
+        expressway.place(),
+        expressway.tileVersion,
+        geo,
+        isInCar ? [carPos, ...traffic.positions()] : traffic.positions(),
+        dt,
+      );
     }
     orbis.update(now);
     // カーナビ to the mission target, along legal streets.

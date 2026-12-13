@@ -37,6 +37,12 @@ export type ClashPart = {
   cls: PartClass;
   centre: Vec3;
   half: readonly [Vec3, Vec3, Vec3];
+  /**
+   * A deck sign's own deck surface (local y) where it is known (the 323・325 on the 壁高欄): X1・X2
+   * then judge it against every other deck (a ramp over it), not its own. Absent on a deck sign:
+   * not judged by X1・X2.
+   */
+  standsOn?: number;
 };
 
 /** A deck's slab over a point: its road surface (top) and its underside (the girder's bottom). */
@@ -119,6 +125,8 @@ const MAX_POINTS = 600;
  * anything standing on the surface. And a point this close over the underside only touches it.
  */
 export const DECK_TOLERANCE_M = 0.05;
+/** A deck whose surface is this close to a deck sign's `standsOn` is the one it stands on (m). */
+export const OWN_DECK_M = 0.5;
 /** Points this close to a part's skin are not sampled (m): a plate flush on a wall is not in it. */
 const SKIN_M = 0.02;
 
@@ -172,10 +180,15 @@ const round = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * How far a part reaches up into a deck's slab (m, at most the slab's depth), and where: 0 when no
- * point is inside one. The deck's own signs (family "deck") are not judged: they stand on and hang
- * from their deck by design (expresswaySigns.ts), within its parapet's reach.
+ * point is inside one. A deck's own signs (family "deck") stand on and hang from their deck by
+ * design (expresswaySigns.ts): only one whose deck is known (`standsOn`) is judged, and then only
+ * against the other decks (a ramp over the 壁高欄 it stands on).
  */
-function intoDeck(points: readonly Vec3[], slabsAt: NonNullable<ClashWorld["slabsAt"]>) {
+function intoDeck(
+  points: readonly Vec3[],
+  slabsAt: NonNullable<ClashWorld["slabsAt"]>,
+  standsOn: number | undefined,
+) {
   let worst = 0;
   let at: Vec3 | null = null;
   // Many points share a column (a post's points stand one over another): ask once per column.
@@ -188,6 +201,8 @@ function intoDeck(points: readonly Vec3[], slabsAt: NonNullable<ClashWorld["slab
       columns.set(key, slabs);
     }
     for (const s of slabs) {
+      const isOwnDeck = standsOn !== undefined && Math.abs(s.top - standsOn) < OWN_DECK_M;
+      if (isOwnDeck) continue;
       const isInside = p.y > s.bottom + DECK_TOLERANCE_M && p.y < s.top - DECK_TOLERANCE_M;
       if (!isInside) continue;
       const depth = p.y - s.bottom;
@@ -225,8 +240,8 @@ export function checkSignClashes(input: ClashInput): ClashViolation[] {
       if (rule.cls !== part.cls) continue;
       const isDeckRule = rule.obstacle === "deck";
       const found = isDeckRule
-        ? slabsAt && part.family !== "deck"
-          ? intoDeck(points, slabsAt)
+        ? slabsAt && (part.family !== "deck" || part.standsOn !== undefined)
+          ? intoDeck(points, slabsAt, part.standsOn)
           : null
         : isInBuilding
           ? intoBuilding(points, isInBuilding)
