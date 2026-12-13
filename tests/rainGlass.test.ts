@@ -132,3 +132,36 @@ describe("rain on the windscreen: drop physics", () => {
     expect(Math.max(...ys)).toBeGreaterThan(GLASS_H * 0.9);
   });
 });
+
+/** The blades through whole strokes (up and back), LO speed, for this long. */
+const wipe = (sim: RainSim, seconds: number, rainMmH: number) => {
+  const period = 1.5;
+  for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
+    const swing = Math.sin(((t % period) / period) * Math.PI);
+    sim.step(1 / 60, { rainMmH, speed: 0, blades: WIPER_BLADES.map((b) => b.park + swing * b.sweep) });
+  }
+};
+const mostFilm = (sim: RainSim) => sim.film.reduce((m, f) => Math.max(m, f), 0);
+
+describe("rain on the windscreen: the wiper's film", () => {
+  it("leaves no film when the blades wipe dry glass (the white arcs by day)", () => {
+    const sim = new RainSim({ seed: 12 });
+    wipe(sim, 3, 0);
+    expect(mostFilm(sim)).toBe(0);
+    expect(sim.isDry()).toBe(true);
+  });
+
+  it("leaves a full film in the rain (once the glass has wetted, a few strokes)", () => {
+    const sim = new RainSim({ seed: 13 });
+    // Mid-stroke: the band the blade has just swept.
+    wipe(sim, 9.75, 4);
+    expect(mostFilm(sim)).toBeGreaterThan(0.9);
+  });
+
+  it("lets the streaks die out a few strokes after the rain stops", () => {
+    const sim = new RainSim({ seed: 14 });
+    wipe(sim, 6, 4);
+    wipe(sim, 30, 0);
+    expect(mostFilm(sim)).toBe(0);
+  });
+});
