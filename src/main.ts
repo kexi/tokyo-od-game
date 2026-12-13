@@ -158,7 +158,7 @@ import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSu
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
-import { CutRelay, GroundCuts } from "./world/groundCuts";
+import { CutRelay, GroundCuts, localCutTest } from "./world/groundCuts";
 import type { XwRoadInput } from "./world/expresswayRoads";
 import { Pedestrians, type Pedestrian, type RiderBox } from "./world/pedestrians";
 import {
@@ -887,11 +887,7 @@ async function main(): Promise<void> {
     water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z);
   const roadSurface = new RoadSurface(scene, streetSurfaceAt);
   // Streets are not drawn over the ground taken away for the expressway's cuts (P9).
-  roadSurface.cutAt = (x, z) => {
-    if (groundCuts.isEmpty()) return false;
-    const g = frame.toGeodetic(new Vector3(x, 0, z));
-    return groundCuts.containsLonLat(g.lon, g.lat);
-  };
+  roadSurface.cutAt = localCutTest(groundCuts, () => frame);
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
