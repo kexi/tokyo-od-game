@@ -1,12 +1,13 @@
 import { bindText, onLocaleChange, setI18nText, t, type MessageKey } from "../i18n";
 import { OPERATOR_KEY } from "./roadNames";
-import { formatLatLon } from "./positionLink";
+import { formatLatLon, withoutStart } from "./positionLink";
 import { savedStart, saveStart } from "./titlePrefs";
 
 /**
  * Where the game starts: the default (東京駅 丸の内), a station chosen on the start screen
  * (`?start=lat,lon`), or the browser's position (`?start=here`). The position itself is kept in
- * sessionStorage, not the URL, so a shared or bookmarked link never carries it.
+ * sessionStorage, not the URL, so a shared or bookmarked link never carries it. A `?start=lat,lon`
+ * the page is opened with is read and then taken out of the address bar (takeStartOutOfUrl).
  *
  * While playing with 設定 › 緯度・経度 on (off by default), positionLink.ts keeps `?start=` at the
  * player's current place (so a reload starts there); 移動 › この場所を共有 hands a `?start=` link on
@@ -67,9 +68,62 @@ const HERE_KEY = "tokyo-od-game:start-here";
 const inBounds = (lat: number, lon: number) =>
   lat >= BOUNDS.minLat && lat <= BOUNDS.maxLat && lon >= BOUNDS.minLon && lon <= BOUNDS.maxLon;
 
-/** The start asked for: the URL's ?start= (a link, a reproduction), else the one chosen last time. */
+/**
+ * The `?start=lat,lon` this tab was opened with (a shared link, a reproduction, a pick on the start
+ * screen), kept in sessionStorage once it is taken out of the address bar: a reload of the tab still
+ * starts there (linkStart). Only a reload: the address typed again or opened from a bookmark starts
+ * where the start screen was left, as any visit does.
+ */
+const LINK_KEY = "tokyo-od-game:start-link";
+
+const isLatLonValue = (value: string): boolean => {
+  const parts = value.split(",");
+  return parts.length === 2 && parts.every((p) => p.trim() !== "" && Number.isFinite(Number(p)));
+};
+
+function keepLinkStart(value: string): void {
+  try {
+    sessionStorage.setItem(LINK_KEY, value);
+  } catch {
+    // storage blocked: a reload falls back to the start chosen last
+  }
+}
+
+function linkStart(): string | null {
+  const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  if (nav?.type !== "reload") return null;
+  try {
+    return sessionStorage.getItem(LINK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Takes a `?start=lat,lon` out of the address bar once readStart and the start picker have read it
+ * (けいさん, 2026-12-13: no coordinates left in the URL), and keeps it for this tab instead
+ * (LINK_KEY), so a reload still starts there. Every other pair stays as it was, byte for byte
+ * (positionLink.ts withoutStart). `?start=here` holds no place and stays. 設定 › 緯度・経度 on still
+ * writes ?start= while driving (positionLink.ts), by the player's choice.
+ */
+export function takeStartOutOfUrl(): void {
+  const value = new URLSearchParams(location.search).get("start");
+  if (value === null || !isLatLonValue(value)) return;
+  keepLinkStart(value);
+  try {
+    const search = withoutStart(location.search);
+    history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`);
+  } catch {
+    // replaceState refused (Safari's rate limit): the URL keeps it, the start is the same
+  }
+}
+
+/**
+ * The start asked for: the URL's ?start= (a link, a reproduction), else on a reload the one this
+ * tab was opened with (taken out of the URL, takeStartOutOfUrl), else the one chosen last time.
+ */
 function askedStart(): string {
-  return new URLSearchParams(location.search).get("start") ?? savedStart() ?? "";
+  return new URLSearchParams(location.search).get("start") ?? linkStart() ?? savedStart() ?? "";
 }
 
 /**
@@ -160,6 +214,8 @@ const entrancesLabel = () => t("start.expresswayEntrances", { operator: t(OPERAT
 /** Reload the page starting at `value` ("" = default, "here", or "lat,lon"). */
 function go(value: string): void {
   saveStart(value);
+  // This tab's start from now on, for a reload too (linkStart): the link it was opened with is done.
+  keepLinkStart(value);
   const url = new URL(location.href);
   if (value) url.searchParams.set("start", value);
   else url.searchParams.delete("start");

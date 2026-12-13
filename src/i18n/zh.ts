@@ -904,6 +904,8 @@ export const zh: Messages = {
   "hud.paused": "已暂停（按 {key} 继续）",
   "hud.autopilotHow": "（按 {key} 或进行驾驶操作即可解除）",
   "hud.phoneButton": "手机（{key}）",
+  "hud.share": "分享",
+  "hud.shareTitle": "分享此地点的链接（含经纬度）",
   "incident.call119": "拨打 119",
   "incident.call110": "拨打 110",
   "incident.text":

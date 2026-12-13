@@ -951,6 +951,8 @@ export const en: Messages = {
   "hud.paused": "Paused (press {key} to resume)",
   "hud.autopilotHow": "({key} or take over to turn off)",
   "hud.phoneButton": "Phone ({key})",
+  "hud.share": "Share",
+  "hud.shareTitle": "Share a link to this place (with latitude and longitude)",
   "incident.call119": "Call 119",
   "incident.call110": "Call 110",
   "incident.text":

@@ -335,6 +335,28 @@ button:disabled {
   cursor: pointer;
 }
 
+/* この場所を共有, tucked under the minimap's lower left: where the round map leaves its square's
+   corner empty, so it moves with the map and stays clear of the licence panel under it. The rules
+   for smaller maps (phones, short touch screens) move it with them. */
+#hud-share {
+  top: 158px;
+  right: 168px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+#hud-share:hover {
+  border-color: var(--accent);
+}
+
 #hud-speed {
   position: fixed;
   bottom: 18px;
@@ -575,6 +597,12 @@ button:disabled {
     width: 120px;
     height: 120px;
   }
+  #hud-share {
+    top: 108px;
+    right: 114px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
   #hud-location {
     min-width: 0;
     max-width: 44vw;
@@ -804,6 +832,7 @@ body.chatting #talk-hint {
   }
   body.chatting #hud-location,
   body.chatting #minimap,
+  body.chatting #hud-share,
   body.chatting #hud-score,
   body.chatting #hud-license,
   body.chatting #hud-toolbar {
@@ -1360,6 +1389,9 @@ pre.notice {
   }
   #hud-time {
     top: 6px;
+    /* Not the max-width: 720px rule's bottom: 200px as well: the bar would stretch down to it,
+       buttons and all, over the share button under the minimap. */
+    bottom: auto;
     padding: 2px;
   }
   .segmented button {
@@ -1374,6 +1406,14 @@ pre.notice {
     right: 6px;
     width: 100px;
     height: 100px;
+  }
+  /* Over the toolbar, whose two rows come down from 58 px across nearly the whole width here. */
+  #hud-share {
+    top: 84px;
+    right: 90px;
+    padding: 3px 8px;
+    font-size: 11px;
+    z-index: 6;
   }
   #hud-license {
     top: 86px;
@@ -1441,6 +1481,15 @@ pre.notice {
   .keys,
   #opt-ai-note {
     display: none;
+  }
+}
+
+/* Phones held sideways, wide enough (the English time bar, 463 px, ends left of it from 840 px):
+   beside the minimap on the time bar's row, above the toolbar's rows. */
+@media (pointer: coarse) and (max-height: 520px) and (min-width: 840px) {
+  #hud-share {
+    top: 8px;
+    right: 114px;
   }
 }
 
