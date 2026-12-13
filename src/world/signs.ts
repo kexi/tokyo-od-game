@@ -39,7 +39,9 @@ import { sharedDraco } from "../render/draco";
 import { FaceLayerPool } from "./signFaces";
 import { attachFaceLayers, SignFaceMaterial } from "./signFaceMaterial";
 import { BASE_GLOW } from "../signs/retroAssumptions";
-import { partOf, tagClashRole } from "./signClash/gather";
+import { clashesOf, collidersKey, partOf, tagClashRole } from "./signClash/gather";
+import { buildingProbe, deckSlabs } from "./signClash/probes";
+import { DeckOverhead } from "./deckOverhead";
 import type { ClashPart, SignFamily } from "./signClash/rules";
 
 // Sign artwork drawn by scripts/textures/sign_textures.py (道路標識、区画線及び道路標示に関する命令
@@ -149,6 +151,8 @@ export async function loadSignModels(): Promise<void> {
  * patterns: 8 layers were short).
  * Why 256 and not the PNGs' 512: 128 layers of 512 would be 179 MB alone.
  */
+/** Time a building check (update) may spend on X3・X4 before leaving the rest to the next one (ms). */
+const BUILDING_BUDGET_MS = 3;
 const SMALL_LAYERS = 104;
 const LARGE_LAYERS = 17;
 /** A plate this wide or high (mm) takes a large layer: the 90 cm boards. */
@@ -217,6 +221,11 @@ type ColumnState = {
   colliders: RAPIER.Collider[];
   feet: Vector3[];
   hidden: boolean;
+  /**
+   * The building colliders (collidersKey) its parts were last found clear of: not looked at again
+   * until they change. Null: not looked at yet.
+   */
+  buildingKey: string | null;
 };
 type Post = PostMount & {
   /** The plates as gathered (for debugPlates), before the mount split them into faces. */
@@ -512,6 +521,10 @@ export class TrafficSigns {
     private readonly groundAt: (x: number, z: number) => number | null,
     private readonly world: RAPIER.World,
     private readonly isOpen: (x: number, z: number, groundY: number) => boolean,
+    /** Whose plates these are: the street's, or the decks' (standDeckPosts), which X1・X2 leave alone. */
+    private readonly family: SignFamily = "plate",
+    /** The building tiles' colliders standing now (Buildings.tileColliders), for X3・X4. */
+    private readonly buildingColliders: () => readonly RAPIER.Collider[] = () => [],
   ) {}
 
   /**
@@ -563,12 +576,14 @@ export class TrafficSigns {
         colliders: [],
         feet: [],
         hidden: false,
+        buildingKey: null,
       }));
       posts.push({ ...mounted, plates: plan.plates, auxOf: plan.auxOf, columns, hidden: false });
       const checkpoint = i % 64 === 0;
       if (checkpoint) yield;
     }
     yield* this.build(posts, kit);
+    yield* this.hideIntoDecks(graph);
     this.instances.end();
   }
 
@@ -653,29 +668,83 @@ export class TrafficSigns {
     this.lastCheck = now;
     this.lastFocus = focus.clone();
     this.wantFaces(focus);
-    const hide = new Matrix4().makeScale(0, 0, 0);
+    const colliders = this.buildingColliders();
+    const key = collidersKey(colliders);
+    let probe: ((x: number, y: number, z: number) => boolean) | null = null;
+    const started = performance.now();
     let changed = false;
+    let clashing = 0;
     for (const post of this.posts) {
       if (post.hidden || post.pos.distanceTo(focus) > 200) continue;
       for (const [k, column] of post.columns.entries()) {
-        const isInside = column.feet.some((p) => {
+        if (column.hidden) continue;
+        const isFootInside = column.feet.some((p) => {
           const ground = this.groundAt(p.x, p.z);
           return ground !== null && !this.isOpen(p.x, p.z, ground);
         });
-        if (column.hidden || !isInside) continue;
-        column.hidden = true;
-        changed = true;
-        for (const [mesh, i] of column.refs) {
-          mesh.setMatrixAt(i, hide);
-          mesh.instanceMatrix.needsUpdate = true;
+        // X3・X4 (src/world/signClash): a plate in a wall, a post in a tower taller than the foot
+        // test's ray, a plate on a signal pole (no feet of its own). A few ms each check at most;
+        // the columns left over are looked at in the next one.
+        const isToJudge =
+          !isFootInside &&
+          colliders.length > 0 &&
+          column.buildingKey !== key &&
+          performance.now() - started < BUILDING_BUDGET_MS;
+        let isClashing = false;
+        if (isToJudge) {
+          probe ??= buildingProbe(this.world, colliders);
+          isClashing = clashesOf(column.refs, this.family, { isInBuilding: probe }).length > 0;
+          column.buildingKey = key;
         }
-        for (const c of column.colliders) this.world.removeCollider(c, false);
-        column.colliders = [];
-        this.countHidden(post, k);
+        if (!isFootInside && !isClashing) continue;
+        this.hideColumn(post, k);
+        changed = true;
+        if (isClashing) clashing++;
+        else this.countHidden(post, k);
       }
-      post.hidden = post.columns.every((c) => c.hidden);
     }
+    if (clashing > 0) log("sign_clashes_hidden", { family: this.family, deck: 0, building: clashing });
     if (changed) log("sign_columns_hidden", { ...this.hiddenCounts, posts: this.posts.length });
+  }
+
+  /** Hides a column's instances and takes its colliders away; the post is hidden with its last column. */
+  private hideColumn(post: Post, k: number): void {
+    const column = post.columns[k];
+    column.hidden = true;
+    const hide = new Matrix4().makeScale(0, 0, 0);
+    for (const [mesh, i] of column.refs) {
+      mesh.setMatrixAt(i, hide);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    for (const c of column.colliders) this.world.removeCollider(c, false);
+    column.colliders = [];
+    post.hidden = post.columns.every((c) => c.hidden);
+  }
+
+  /**
+   * X1・X2 (src/world/signClash) once the posts stand: a column whose post or plates run into an
+   * expressway deck over it (a ramp coming down near the ground, a viaduct low over the pavement) is
+   * hidden. The graph has every deck at once, so this is done where they are built, for all of them.
+   * The decks' own plates are not judged (they stand on their deck).
+   */
+  private *hideIntoDecks(graph: RoadGraph): Generator<void> {
+    if (this.family === "deck") return;
+    const decks = new DeckOverhead(graph);
+    if (decks.isEmpty) return;
+    const world = { slabsAt: deckSlabs(decks) };
+    let hidden = 0;
+    for (const [n, post] of this.posts.entries()) {
+      for (const [k, column] of post.columns.entries()) {
+        if (column.hidden) continue;
+        const isIntoDeck = clashesOf(column.refs, this.family, world).length > 0;
+        if (!isIntoDeck) continue;
+        this.hideColumn(post, k);
+        hidden++;
+      }
+      const checkpoint = n % 32 === 0;
+      if (checkpoint) yield;
+    }
+    if (hidden > 0) log("sign_clashes_hidden", { family: this.family, deck: hidden, building: 0 });
   }
 
   /**
@@ -879,7 +948,7 @@ export class TrafficSigns {
       ...m,
       plates: m.designs,
       auxOf: m.designs.map(() => []),
-      columns: [{ refs: [], colliders: [], feet: [], hidden: false }],
+      columns: [{ refs: [], colliders: [], feet: [], hidden: false, buildingKey: null }],
       hidden: false,
     }));
     for (const _ of this.build(posts, kit)) {

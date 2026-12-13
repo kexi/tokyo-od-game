@@ -2130,6 +2130,16 @@ export const LOG_EVENTS = {
     unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
   }),
   /**
+   * Signs hidden by the sign clash rules (src/world/signClash): `deck` columns or guide signs whose
+   * post or plates ran into an expressway deck (X1・X2, once they stand), `building` ones found in a
+   * building near the car (X3・X4, every 2 s).
+   */
+  sign_clashes_hidden: info({
+    family: z.enum(["plate", "guide", "deck"]),
+    deck: count,
+    building: count,
+  }),
+  /**
    * scripts/qa/signClashes.ts counted one sign clash rule (src/world/signClash/rules.ts) at one place
    * of the running game: the rule, its Japanese title, the violations and the limit in its unit.
    */
