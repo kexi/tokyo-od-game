@@ -4,6 +4,15 @@
 
 namespace tokyo {
 namespace {
+// A narrow, undivided road has no painted centre line. Reserving the
+// nominal shoulders as well can put opposing paths inside each other.
+// Use the paved width for guidance only, leaving kerb and paint untouched.
+float drivingOffset(const Road& road, int sign) {
+    const auto lane = road.laneOffset(sign);
+    const bool shared = road.layer() == 0 && road.forward == 1 && road.backward == 1 && road.median == 0 &&
+                        road.width >= 4.1f && road.width < 5.5f;
+    return shared ? std::max(lane, std::min(1.065f, road.width * .25f)) : lane;
+}
 // A tile boundary can cut a line between two surveyed vertices. Split before snapping endpoints,
 // otherwise a side street (or a neighbouring tile) can be drawn connected but never routed into.
 vector<Road> split(const vector<Road>& raw) {
@@ -322,7 +331,9 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         Point dir;
         float offset;
         float finish() const { return at + to - from; }
-        Point sample(float s) const { return road->lanePoint(sign, from + clamp(s - at, 0.f, to - from)); }
+        Point sample(float s) const {
+            return road->start(sign) + dir * (from + clamp(s - at, 0.f, to - from)) + left(dir) * offset;
+        }
     };
     vector<Leg> legs;
     legs.reserve(steps.size());
@@ -333,7 +344,7 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         const float from = i ? 0 : start, to = i + 1 == steps.size() ? end : r.length();
         if (to <= from)
             continue;
-        legs.push_back({&r, id, s, total, from, to, r.direction(s), r.laneOffset(s)});
+        legs.push_back({&r, id, s, total, from, to, r.direction(s), drivingOffset(r, s)});
         total += to - from;
     }
     if (legs.empty())

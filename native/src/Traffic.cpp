@@ -75,7 +75,8 @@ std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, f
     if (separate)
         return {};
     constexpr int ahead = 28;
-    const float clear = 2.32f + std::max(0.f, other.dimensions().halfWidth - body::OTHER_WIDTH_HALF);
+    const auto clearance = std::abs(cross(u, v)) < .08f ? .10f : .45f;
+    const float clear = playerBody.halfWidth + other.dimensions().halfWidth + clearance;
     std::array<Point, ahead + 1> opposing;
     const auto& guide = other.guide;
     const int last = std::min(int(guide.remaining()), ahead);

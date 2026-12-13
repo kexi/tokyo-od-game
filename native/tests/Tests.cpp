@@ -1373,6 +1373,44 @@ void checkKerbside(City& city, const Catalog& catalog) {
                 city.walkingHeight(p(2, 7.25f), false) < level - .14f,
             "another object, an unrelated lot or a long setback cannot inherit the sidewalk level");
 }
+void checkPassingClearance() {
+    Graph graph;
+    auto& road = graph.roads.emplace_back();
+    road.a = {0, 0};
+    road.b = {0, 70};
+    road.width = road.surveyWidth = 4.3f;
+    const auto path = [&](int sign) { return graph.trace({Step{0, sign}}, 0, road.length()); };
+    const auto outward = path(1), inbound = path(-1);
+    const Point a = outward.sample(30), b = inbound.sample(40);
+    require(distance(a, b) >= 2.04f && std::abs(a.x) + .95f < road.width * .5f &&
+                std::abs(b.x) + .95f < road.width * .5f && road.laneOffset(1) < 1,
+            "opposing paths on a 4.3 m street clear both kerbs and each other without moving lane paint");
+    Traffic traffic;
+    auto& other = traffic.cars.emplace_back();
+    other.pose.p = inbound.sample(23);
+    other.pose.yaw = pi;
+    other.guide.route = inbound;
+    other.guide.along = 23;
+    other.speed = 4;
+    Pose car;
+    car.p = a;
+    Guidance pilot;
+    pilot.route = outward;
+    pilot.along = 30;
+    require(traffic.safeSpeed(car, 4, 2.16f, nullptr, &pilot) > 4,
+            "two passenger cars can pass on straight paved approaches");
+    other.pose.model = "bus";
+    require(traffic.safeSpeed(car, 7, 2.16f, nullptr, &pilot) < 7,
+            "a wide oncoming vehicle still occupies the narrow road");
+    road.backward = 0;
+    require(path(1).sample(30).x == 0, "a narrow one-way street keeps its single driving line");
+    road.backward = 1;
+    road.width = 3.65f;
+    require(path(1).sample(30) == road.lanePoint(1, 30), "a single-file road cannot acquire a passing bay");
+    road.width = 4.3f;
+    road.deck = true;
+    require(path(1).sample(30) == road.lanePoint(1, 30), "a deck does not inherit a surface shoulder");
+}
 void checkLaneClearance(City& city) {
     city.walls.clear();
     city.obstacles = Grid(30);
@@ -1611,6 +1649,7 @@ int main(int argc, char** argv) try {
     checkOpenStructures();
     checkPropertyTables();
     checkFrontWidth();
+    checkPassingClearance();
     checkDistrictRules();
     checkShortFacades();
     checkBlankTerrain();
