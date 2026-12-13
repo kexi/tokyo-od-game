@@ -193,7 +193,7 @@ describe("world work under the loading screen (FrameWork.coveredBudgetMs)", () =
       order.push("frame");
     });
     FrameWork.coveredBudgetMs = 32;
-    let answer = (_: string) => {};
+    let answer: (value: string) => void = () => {};
     const reply = new Promise<string>((r) => {
       answer = r;
     });
