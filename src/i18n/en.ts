@@ -84,6 +84,10 @@ export const en: Messages = {
   "settings.charmBoth": "Both",
   "settings.charmNote":
     "Keep charms small and below the mirror. Anything that blocks your view or the mirror can be a violation (Road Traffic Act Art. 55(2); Tokyo Metropolitan Road Traffic Rules Art. 8(8)).",
+  "settings.play": "Play",
+  "settings.godMode": "God mode (the police never catch you)",
+  "settings.godModeNote":
+    "Violations aren't recorded: no points, fines, police chases, speed cameras, parking wardens or social posts. The notices still say what you did. Can't be turned on while the police are dealing with you.",
   "settings.screen": "Display",
   "settings.minimap": "Minimap",
   "settings.minimapNorth": "Minimap orientation (or click the map)",
@@ -741,6 +745,11 @@ export const en: Messages = {
     "The car's owner is ordered to pay a ¥{fine} unattended-parking charge (no penalty points)",
   "toast.ownerOrderLimit":
     "Unattended-parking charge order no. {n}: the car may now be banned from use for up to {days} days (Art. 75-2(2))",
+  "toast.godModeOn": "God mode: the police won't catch you",
+  "toast.godModeOff": "God mode off: violations are enforced again",
+  "toast.godModeBusy": "God mode can't be turned on while the police are dealing with you",
+  "toast.hitAndRunGod":
+    "You left the injured person without helping (god mode: no chase; an ambulance is on its way)",
   "toast.hitAndRun":
     "You left the scene without helping the injured. Witnesses called 119 and 110, and a patrol car is after you",
   "toast.ambulanceArrived": "🚑 The ambulance has arrived",
@@ -784,6 +793,7 @@ export const en: Messages = {
   "notify.seenBy.patrol": "Seen by a patrol car: {label}",
   "notify.seenBy.unmarked": "Seen by an unmarked police car: {label}",
   "notify.seenBy.shirobai": "Seen by a police motorcycle: {label}",
+  "notify.waived": "{label} (waived: god mode)",
   "notify.uncaught": "{label} (not caught)",
   "notify.posted": "Someone posted your driving on “{app}” ({label})",
   "notify.traced": "The police traced your car from the viral video. A notice to appear will follow",
@@ -1030,6 +1040,8 @@ export const en: Messages = {
   "replay.camera": "Camera",
   "replay.exit": "Exit",
   "hud.carStatus": "Car status",
+  "hud.godMode": "GOD",
+  "hud.godModeTitle": "God mode: the police won't catch you (change it in Settings)",
   "hud.pursuit": "🚨 A patrol car is after you. Pull over to the left and stop",
   "hud.autopilotOn": "🚘 Autopilot",
   "hud.taxiYen": "yen",

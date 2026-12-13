@@ -78,6 +78,10 @@ export const zh: Messages = {
   "settings.charmBoth": "两样都挂",
   "settings.charmNote":
     "挂饰要小，挂在后视镜下方。妨碍视野或后视镜作用的物品可能构成违法（《道路交通法》第55条第2款、《东京都道路交通规则》第8条第8项）。",
+  "settings.play": "玩法",
+  "settings.godMode": "上帝模式（不会被警察抓）",
+  "settings.godModeNote":
+    "违章不会被记录：没有扣分、罚款、警车追赶、测速相机、停车监督员和社交媒体帖子。通知中仍会显示你的违章。警方正在处理时无法开启。",
   "settings.screen": "显示",
   "settings.minimap": "小地图",
   "settings.minimapNorth": "小地图朝向（也可点击地图切换）",
@@ -707,6 +711,10 @@ export const zh: Messages = {
   "toast.ownerOrder": "已向车辆使用者下达缴纳 {fine} 日元违停罚款的命令（不记分）",
   "toast.ownerOrderLimit":
     "第 {n} 次违停罚款缴纳命令：车辆可能被下达限制使用命令（最长 {days} 天，第75条之2第2款）",
+  "toast.godModeOn": "上帝模式：违章也不会被警察抓",
+  "toast.godModeOff": "已关闭上帝模式：违章将被查处",
+  "toast.godModeBusy": "警方正在处理时无法开启上帝模式",
+  "toast.hitAndRunGod": "你没有救护伤者就离开了现场（上帝模式：没有追赶，救护车正在赶来）",
   "toast.hitAndRun": "你没有救护伤者就离开了现场。目击者已拨打 119 和 110，警车正在追赶",
   "toast.ambulanceArrived": "🚑 救护车已到达",
   "toast.policeArrived": "🚓 警车已到达",
@@ -748,6 +756,7 @@ export const zh: Messages = {
   "notify.seenBy.patrol": "被警车看到了：{label}",
   "notify.seenBy.unmarked": "被便衣警车看到了：{label}",
   "notify.seenBy.shirobai": "被警用摩托看到了：{label}",
+  "notify.waived": "{label}（上帝模式：不予追究）",
   "notify.uncaught": "{label}（未被查处）",
   "notify.posted": "有人把你的驾驶发到了“{app}”上（{label}）",
   "notify.traced": "警方通过疯传的视频锁定了你的车。之后会收到到案通知",
@@ -979,6 +988,8 @@ export const zh: Messages = {
   "replay.camera": "视角",
   "replay.exit": "退出",
   "hud.carStatus": "车辆状态",
+  "hud.godMode": "GOD",
+  "hud.godModeTitle": "上帝模式：违章也不会被警察抓（可在设置中切换）",
   "hud.pursuit": "🚨 警车正在追你。请靠左停车",
   "hud.autopilotOn": "🚘 自动驾驶中",
   "hud.taxiYen": "日元",
