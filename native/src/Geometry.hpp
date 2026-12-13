@@ -70,6 +70,7 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    const string& modelAt(float hour) const;
 };
 struct Chunk {
     Mesh mesh;

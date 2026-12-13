@@ -22,7 +22,7 @@
 #   NoboriFlagA / B, StandBoard with StandBoardFace (the cloth and the board printed from
 #   assets/kerbside/textures/streetside_signs.png, drawn as they are), PostBox (no mark).
 # - AwningRed / Green / Plain, Shutter (these two take the instance's colour as a whole), GoodsFruit,
-#   GoodsWagon, Fence, Roadworks (the cones, their bars and the board as one), BikeRack, TaxiSign, MapBoard:
+#   GoodsWagon, GoodsCovered, Fence, Roadworks (cones, bars and board), BikeRack, TaxiSign, MapBoard:
 #   one mesh each with the printed sheet's material alone, their plain colours from its swatches, so each is
 #   one draw call.
 # - MirrorPole with
@@ -644,6 +644,11 @@ def price(mesh, cell, centre, w, h, lean=0.25):
     x, y, z = centre
     dz = math.sin(lean) * h / 2
     dy = math.cos(lean) * h / 2
+    # The flat sale board is already fixed to the wagon. Only leaning cards need a support.
+    if lean > 0:
+        foot = (x, y - dy - 0.165, z + dz - 0.008)
+        tip = (x, y - dy + 0.018, z + dz - 0.008)
+        mesh.plain("brown", lambda m: m.beam(foot, tip, 0.014, SHEET))
     mesh.quad(
         [
             (x - w / 2, y - dy, z + dz),
@@ -719,6 +724,49 @@ for k in range(3):
 price(wagon, "cardSale", (0, 0.6, GD2 - 0.012), 0.34, 0.17, 0.0)
 price(wagon, "cardPrice", (-0.26, 0.86, 0.06), 0.15, 0.1)
 wagon.obj("GoodsWagon", parent=root)
+
+# 店じまい: the display still occupies its place on the pavement after the stock is put away.
+cover = Printed()
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        foot = (sx * (GW2 - 0.055), 0.07, sz * (GD2 - 0.055))
+        cover.plain("dark", lambda m, p=foot: m.box(p, (0.045, 0.14, 0.05), SHEET))
+
+
+def drape(mesh):
+    """A slightly sagging canvas with a gathered hem and a pair of ties."""
+    rim = [(GW2, GD2), (-GW2, GD2), (-GW2, -GD2), (GW2, -GD2)]
+    levels = [(0.12, 0.0), (0.22, 0.023), (0.66, 0.012), (0.726, 0.04)]
+    for a, b in zip(rim, rim[1:] + rim[:1], strict=True):
+        normal = (a[0] + b[0], 0, a[1] + b[1])
+        previous = []
+        for i in range(13):
+            t = i / 12
+            fold = (1 - math.cos(t * math.tau * 6)) * 0.006
+            edge = []
+            for j, (y, inset) in enumerate(levels):
+                pad = inset + fold * (1 - j / 3)
+                x = (a[0] * (1 - t) + b[0] * t) * (1 - pad / GW2)
+                z = (a[1] * (1 - t) + b[1] * t) * (1 - pad / GD2)
+                edge.append((x, y - (fold if j == 0 else 0), z))
+            if previous:
+                for j in range(3):
+                    mesh.face([previous[j], edge[j], edge[j + 1], previous[j + 1]], SHEET, facing=normal)
+                mesh.face([previous[-1], edge[-1], (0, 0.716, 0)], SHEET, facing=(0, 1, 0))
+            previous = edge
+
+
+cover.plain("greenCloth", drape)
+for sign in (-1, 1):
+    x = sign * GW2 * 0.62
+    cover.plain("dark", lambda m, x=x: m.box((x, 0.725, 0), (0.028, 0.007, 2 * (GD2 - 0.037)), SHEET))
+    for side in (-1, 1):
+        strap = [
+            (x, y, side * (GD2 - inset)) for y, inset in ((0.13, 0.006), (0.22, 0.021), (0.66, 0.01), (0.725, 0.037))
+        ]
+        for a, b in zip(strap, strap[1:], strict=False):
+            cover.plain("dark", lambda m, a=a, b=b: m.beam(a, b, 0.012, SHEET))
+cover.obj("GoodsCovered", parent=root)
 
 # 歩行者用の柵: one panel of white pipes, three rails between two posts, the ends bent round to the ground rail.
 fe = S["fence"]
@@ -958,6 +1006,7 @@ for part, key in (
     ("Shutter", "shutter"),
     ("GoodsFruit", "goods"),
     ("GoodsWagon", "goods"),
+    ("GoodsCovered", "goods"),
     ("Fence", "fence"),
     ("Roadworks", "roadworks"),
     ("BikeRack", "bikeRack"),
@@ -1018,6 +1067,7 @@ if PREVIEW:
         "Shutter": (2.4, -6.4),
         "GoodsFruit": (-7.4, -5.9),
         "GoodsWagon": (-4.6, -5.9),
+        "GoodsCovered": (-2.4, -5.9),
         "Fence": (5.0, 4.0),
         "Roadworks": (7.4, 3.0),
         "BikeRack": (14.0, 0.0),

@@ -1813,6 +1813,16 @@ int main(int argc, char** argv) try {
     checkModels(root);
     {
         Assets assets(catalog);
+        Placement display{};
+        for (const string model : {"GoodsFruit", "GoodsWagon"}) {
+            display.model = model;
+            require(display.modelAt(9.99f) == "GoodsCovered" && display.modelAt(10) == model &&
+                        display.modelAt(19.99f) == model && display.modelAt(20) == "GoodsCovered" &&
+                        !assets.models.at(display.modelAt(21.25f)).vertices.empty(),
+                    "retail stands switch between stocked and covered at the shared opening hours");
+        }
+        display.model = "Vending";
+        require(display.modelAt(23) == "Vending", "the retail schedule never hides a vending machine");
         const auto facade = assets.textures.find("office_glass");
         const auto& paint = assets.images.at(facade).rgba;
         bool opaque = false, transparent = false;

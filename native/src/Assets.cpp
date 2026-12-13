@@ -267,6 +267,7 @@ Assets::Assets(const Catalog& catalog) {
         guide.part(member, member);
     textures.panel = std::move(models.extract("GuideBoard").mapped());
     Import street(*this, root, "models/kerbside.glb");
+    street.part("GoodsCovered", "GoodsCovered");
     for (const auto* part : kerbside::catalog) {
         if (part == &kerbside::sedan)
             continue;
@@ -361,6 +362,16 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
 }
 } // namespace
 
+const string& Placement::modelAt(float hour) const {
+    const bool trading = hour >= district::retailOpens && hour < district::retailCloses;
+    if (trading)
+        return model;
+    // Keeping the same footprint avoids an invisible collision after closing time.
+    const bool stand = model == kerbside::goodsFruit.model || model == kerbside::goodsWagon.model;
+    static const string covered = "GoodsCovered";
+    return stand ? covered : model;
+}
+
 void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
                 const Materials& materials) {
     objects.clear();
@@ -376,7 +387,7 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
             if (distance(prop.p, line) < clamp(prop.radius * .29f, 1.35f, 4.f))
                 continue;
         }
-        objects[prop.model].push_back(prop.object);
+        objects[prop.modelAt(frame.hour)].push_back(prop.object);
     }
     if (frame.showCar)
         addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);
