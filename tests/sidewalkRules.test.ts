@@ -144,6 +144,17 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     expect(checkShape({ graph: fork, frame, sidewalks: outer }).counts.W3).toBe(0);
   });
 
+  it("judges a street GSI draws twice over itself as one street, not two facing each other", () => {
+    // The twin 1 m north of the street, PLATEAU's 車道部 over both, the 歩道 beyond each edge.
+    const twin: RoadLine = { ...street, coords: [...lonLat(-100, 1), ...lonLat(0, 1), ...lonLat(100, 1)] };
+    const pair = gameStreetGraph([street, twin], noXw, frame, null).graph;
+    const area = [{ kind: "carriageway" as const, ...rect(-110, -half, 110, half + 1) }];
+    const sidewalks = [rect(-110, half + 1, 110, half + 4), walk(-1)];
+    expect(pair.segments).toHaveLength(2);
+    const { judgedKm } = sidewalkCoverage({ graph: pair, frame, sidewalks, roadAreas: area });
+    expect(judgedKm).toBeCloseTo(0.8, 1);
+  });
+
   it("W2: judges a 歩道 that starts at the edge whatever the carriageway's width", () => {
     // A surveyed section 7.2 m wide: the edge (3.6 m) falls between the scan's quarter metres from
     // the centreline.

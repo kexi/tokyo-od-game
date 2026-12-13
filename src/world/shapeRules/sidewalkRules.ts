@@ -204,6 +204,11 @@ const SHORT_LINK = 20;
 /** |cos| above which another carriageway runs alongside: the side faces it (about 30°). */
 const PARALLEL_COS = 0.85;
 
+/** The streets whose carriageway covers `seg`'s centreline point `pos` (its twins drawn over it). */
+function streetsUnder(graph: RoadGraph, seg: Segment, pos: Vector3): Set<number> {
+  return new Set(graph.carriagewaysAt(pos, 0, seg).map((o) => o.seg.id));
+}
+
 /** The direction (unit) in which `seg` leaves `node`. */
 function leaving(graph: RoadGraph, seg: Segment, node: number): Vector3 {
   const s = Math.min(3, seg.length / 2);
@@ -252,18 +257,21 @@ function continuationsOf(graph: RoadGraph, seg: Segment): Set<number> {
 /**
  * Another street's carriageway at (x, z), not one continuing this street (continuationsOf):
  * `alongside` when one runs within about 30° of `dir` (PARALLEL_COS), else `across` (a street
- * crossing at a junction), else null.
+ * crossing at a junction), else null. Not a street whose carriageway covers this one's centreline
+ * there (`under`, streetsUnder): GSI draws some streets twice over one another, and the twin is the
+ * same street (taken as one alongside, it dropped 1.07 km of sides on 丸の内〜銀座).
  */
 function otherStreetAt(
   graph: RoadGraph,
   seg: Segment,
   p: Vector3,
   dir: Vector3,
+  under: ReadonlySet<number>,
 ): "alongside" | "across" | null {
   const same = continuationsOf(graph, seg);
   let found: "alongside" | "across" | null = null;
   for (const o of graph.carriagewaysAt(p, 0, seg)) {
-    if (same.has(o.seg.id)) continue;
+    if (same.has(o.seg.id) || under.has(o.seg.id)) continue;
     if (Math.abs(o.dir.dot(dir)) > PARALLEL_COS) return "alongside";
     found = "across";
   }
@@ -289,6 +297,7 @@ function edgeAt(
   onCarriageway: ((x: number, z: number) => boolean) | null,
 ): { edge: number; facing: boolean } {
   if (!onCarriageway) return { edge: half, facing: false };
+  const under = streetsUnder(graph, seg, pos);
   const p = new Vector3();
   const left = new Vector3();
   let edge = half;
@@ -297,7 +306,7 @@ function edgeAt(
     if (onSidewalk(p.x, p.z) || !onCarriageway(p.x, p.z)) break;
     // Another street: the other half of a divided road alongside is faced; a street crossing at a
     // junction only ends the edge (its 横断歩道's ends are judged, K2).
-    const other = otherStreetAt(graph, seg, p, dir);
+    const other = otherStreetAt(graph, seg, p, dir, under);
     if (other === "alongside") return { edge, facing: true };
     if (other === "across") break;
     edge += ACROSS;
@@ -319,12 +328,13 @@ function facesCarriageway(
   edge: number,
   onSidewalk: (x: number, z: number) => boolean,
 ): boolean {
+  const under = streetsUnder(graph, seg, pos);
   const p = new Vector3();
   const left = new Vector3();
   for (let off = FACING_PROBE; off <= FACING_REACH; off += FACING_PROBE) {
     p.copy(pos).add(leftOf(dir, side * (edge + off), left));
     if (onSidewalk(p.x, p.z)) return false;
-    if (otherStreetAt(graph, seg, p, dir) === "alongside") return true;
+    if (otherStreetAt(graph, seg, p, dir, under) === "alongside") return true;
   }
   return false;
 }
