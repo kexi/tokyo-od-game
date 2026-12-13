@@ -1079,12 +1079,16 @@ async function main(): Promise<void> {
   const drawnPaving = (paving: PavingLoad) => [...paving.polys, ...(paving.plan?.polys ?? [])];
   /**
    * The 横断歩道's cut-downs (kerbCutDowns.ts) for a load's paving: the installed streets' when they are
-   * the load's, else none (laid again with them, planOnStreets).
+   * the load's, else none (laid again with them, planOnStreets). Each reaches 3 m past where the paving
+   * drawn begins on its line, found in that paving.
    */
-  const cutDownsFor = (paving: PavingLoad): KerbCutDowns => {
+  const cutDownsFor = (polys: PavementPolygon[], paving: PavingLoad): KerbCutDowns => {
     const graph = roadDataLoad === paving.load ? roadGraph : null;
     paving.cutFor = graph;
-    return new KerbCutDowns(graph ? crosswalkCutDowns(graph, roadApplied?.crossings ?? []) : []);
+    const crossings = roadApplied?.crossings ?? [];
+    if (!graph || crossings.length === 0) return new KerbCutDowns();
+    const drawn = new PolygonIndex(polys, frame);
+    return new KerbCutDowns(crosswalkCutDowns(graph, crossings, (x, z) => drawn.has(x, z)));
   };
   /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
   const isUnbuilt = (x: number, z: number) => {
@@ -1152,12 +1156,13 @@ async function main(): Promise<void> {
     const isWarpedAway = () => warpCount !== warpsAtStart;
     await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
+    const laid = pavementsOffCuts(drawnPaving(paving));
     const isPavementLaid = await pavements.rebuildAsync(
-      pavementsOffCuts(drawnPaving(paving)),
+      laid,
       frame,
       work,
       isWarpedAway,
-      cutDownsFor(paving),
+      cutDownsFor(laid, paving),
     );
     if (isPavementLaid) pedestrians.pavementsChanged();
     const isAsphaltLaid =
@@ -1321,13 +1326,8 @@ async function main(): Promise<void> {
         const paving = lastPaving;
         if (paving) {
           const work = new FrameWork();
-          await pavements.rebuildAsync(
-            pavementsOffCuts(drawnPaving(paving)),
-            frame,
-            work,
-            undefined,
-            cutDownsFor(paving),
-          );
+          const laid = pavementsOffCuts(drawnPaving(paving));
+          await pavements.rebuildAsync(laid, frame, work, undefined, cutDownsFor(laid, paving));
           pedestrians.pavementsChanged();
           await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
