@@ -10,7 +10,7 @@ pre-commit:
       run: clang-format --dry-run -Werror {staged_files}
     # public/data などの除外設定を .oxfmtrc.json と二重管理しない。
     - name: oxfmt
-      glob: "*.{ts,tsx,js,mjs,json,css,html,md,yml,yaml}"
+      glob: "*.{ts,tsx,js,mjs,json,css,html,md,yml,yaml,clang-format,clang-tidy}"
       run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern {staged_files}
     - name: ruff-format
       glob: "*.py"
