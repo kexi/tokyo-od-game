@@ -1201,8 +1201,13 @@ async function main(): Promise<void> {
     const drawn = new PolygonIndex([...polys, ...(plan?.polys ?? [])], frame);
     return new KerbLine((x, z) => drawn.has(x, z));
   };
-  /** How much of a long frame the paving may take (FrameWork's share): a quarter, up to 24 ms. */
-  const PAVING_FRAME_SHARE = { frameShare: 0.25, maxBudgetMs: 24 };
+  /**
+   * How much of a long frame the paving and the streets' install may take (FrameWork's share): a
+   * quarter, up to 24 ms. Why the install too: at 4 ms a frame it held the next streets back 11–12 s
+   * for 1.3 s of work on 昭和通り at 60 km/h (frames of ~35 ms), its paving waiting behind it, and
+   * a load is wanted every ~18 s there (knowledge/lookahead-loading.md).
+   */
+  const LOAD_FRAME_SHARE = { frameShare: 0.25, maxBudgetMs: 24 };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
   /**
@@ -1223,7 +1228,7 @@ async function main(): Promise<void> {
     lastPaving = paving;
     // A share of long frames too: 銀座's paving (5,965 polygons) was not laid 420 s after a 移動 on a
     // 4x slower CPU at 4 ms a frame.
-    const work = new FrameWork(4, undefined, PAVING_FRAME_SHARE);
+    const work = new FrameWork(4, undefined, LOAD_FRAME_SHARE);
     const started = performance.now();
     const warpsAtStart = warpCount;
     const isWarpedAway = () => warpCount !== warpsAtStart;
@@ -1670,7 +1675,7 @@ async function main(): Promise<void> {
     // Taken now: the next load's may come before the trees are planned.
     const treeSource = { centre: roadDataCenter, areas: roadAreas };
     const started = performance.now();
-    const work = new FrameWork();
+    const work = new FrameWork(4, undefined, LOAD_FRAME_SHARE);
     const stagesMs: Record<string, number> = {};
     const measure = async <T>(name: string, task: () => T | Promise<T>, cooperative = false): Promise<T> => {
       const start = work.cpuMs;
