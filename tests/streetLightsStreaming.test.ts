@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Object3D, PerspectiveCamera, Scene } from "three";
+import { type InstancedMesh, Object3D, PerspectiveCamera, Scene } from "three";
 import { beforeAll, expect, it } from "vitest";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
@@ -8,19 +8,31 @@ import { StreetLights } from "../src/world/streetLights";
 
 beforeAll(() => RAPIER.init());
 
-it("keeps drawing at night while the lamp list is being replaced between frames", async () => {
+/** What the game sees of the lamps: the light in the street's shading, the meshes drawn, the poles. */
+type Internals = {
+  fillLights: (...args: unknown[]) => [number, number];
+  lens: InstancedMesh | null;
+  metal: InstancedMesh | null;
+};
+
+it("keeps every lamp lit, drawn and solid at night until the next road network's are in (the street went black at speed)", async () => {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
-  const lights = new StreetLights(new Scene(), world, {
+  const scene = new Scene();
+  let holeEast = false;
+  const lights = new StreetLights(scene, world, {
     groundAt: () => 0,
     isOpen: () => true,
+    isCut: (x) => holeEast && x > 0,
     control: { approaches: [], state: () => "green" },
     traffic: { forEachCar: () => {} },
     player: { object: new Object3D(), headlights: [] },
   });
-  const graph = new RoadGraph(
-    [{ coords: [139.76, 35.68, 139.764, 35.68], width: 9, kind: "local", oneway: 0 }],
-    new LocalFrame(35.68, 139.76, 40),
-  );
+  const frame = new LocalFrame(35.68, 139.76, 40);
+  const street = (east: number) =>
+    new RoadGraph(
+      [{ coords: [139.759, 35.68, 139.76 + east, 35.68], width: 9, kind: "local", oneway: 0 }],
+      frame,
+    );
   const camera = new PerspectiveCamera();
   const env = {
     wetness: 1,
@@ -29,29 +41,64 @@ it("keeps drawing at night while the lamp list is being replaced between frames"
     isRaining: () => true,
     getObservation: () => null,
   };
-  let resume = () => {};
-  let frames = 0;
+  const internals = lights as unknown as Internals;
+  let lit = 0;
+  const fill = internals.fillLights.bind(lights);
+  internals.fillLights = (...args) => {
+    const filled = fill(...args);
+    lit = filled[0];
+    return filled;
+  };
+  const isDrawn = (m: InstancedMesh | null) => m !== null && m.parent === scene && m.visible;
+  /** One frame of the game: what it shows of the lamps. */
+  const draw = (now: number) => {
+    lit = 0;
+    lights.update(0.016, camera, env, now);
+    const colours = internals.lens?.instanceColor?.array ?? [];
+    return {
+      count: lights.count,
+      lit,
+      poles: world.colliders.len(),
+      isDrawn: isDrawn(internals.metal) && isDrawn(internals.lens) && internals.lens?.count === lights.count,
+      // A lit lens is far brighter than 1 (the bloom's); a grey one is a lamp seen switched off.
+      isLensLit: Math.max(...Array.from(colours).slice(0, lights.count * 3)) > 1,
+    };
+  };
   try {
-    lights.rebuild(graph);
-    expect(lights.count).toBeGreaterThan(0);
-    lights.update(0.016, camera, env, 100);
+    lights.rebuild(street(0.004));
+    const before = draw(100);
+    expect(before.lit).toBeGreaterThan(5);
+    expect(before).toMatchObject({ isDrawn: true, isLensLit: true, poles: before.count });
+    const during: Array<ReturnType<typeof draw>> = [];
+    const lens = internals.lens;
     const work = new FrameWork(0, () => {
-      frames++;
-      return frames === 1
-        ? new Promise<void>((r) => {
-            resume = r;
-          })
-        : Promise.resolve();
+      during.push(draw(101 + during.length));
+      // A cut's hole read while the next lamps are prepared.
+      if (during.length === 2) {
+        holeEast = true;
+        lights.hideInCuts();
+      }
+      return Promise.resolve();
     });
-    const pending = lights.rebuildAsync(graph, work);
-    expect(lights.count).toBe(0);
-    expect(() => lights.update(0.016, camera, env, 101)).not.toThrow();
-    resume();
-    await pending;
-    expect(lights.count).toBeGreaterThan(0);
-    expect(() => lights.update(0.016, camera, env, 102)).not.toThrow();
+    await lights.rebuildAsync(street(0.002), work);
+    const after = draw(1000);
+    expect(after.count).toBeLessThan(before.count);
+    expect(during.length).toBeGreaterThan(2);
+    for (const shown of during) {
+      const isOld = shown.count === before.count;
+      const isNew = shown.count === after.count;
+      expect(isOld || isNew).toBe(true);
+      expect(shown.lit).toBeGreaterThan(0);
+      expect(shown).toMatchObject({ isDrawn: true, isLensLit: true });
+    }
+    // The same mesh: a new one would have its pipelines built again.
+    expect(internals.lens).toBe(lens);
+    // The hole that came meanwhile is out of the new lamps too, and the old lamps' poles are gone.
+    expect(lights.hiddenCount).toBeGreaterThan(0);
+    expect(after.poles).toBe(after.count - lights.hiddenCount);
   } finally {
     lights.rebuild(null);
+    expect(world.bodies.len()).toBe(0);
     world.free();
   }
 });
