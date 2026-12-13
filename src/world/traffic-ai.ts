@@ -2485,13 +2485,16 @@ export class TrafficAI {
    * yields where the rider's road is clearly wider than its own (第36条第2項), and where neither is
    * clearly wider than the other, to a rider coming from its left (第36条第1項第1号「その通行している
    * 道路と交差する道路を左方から進行してくる車両の進行妨害をしてはならない」). Going straight on or turning
-   * right; not turning left (it keeps to the near corner, away from the rider's line beyond it). Not at
+   * right; turning left, only for a rider coming along the clearly wider road it turns into, from its
+   * right (it keeps to the near corner, away from any other rider's line). Not at
    * a junction with signals for it, and not once it could no longer stop short of the edge at its
    * everyday braking (it is committed).
    * Why (#185): the riders waited for a car from their left (entryWait) and for the wider road's
    * traffic, but a traffic car kept no 第36条: on a crossroads of 4.3 m streets a saloon at 30 km/h
    * coming from a rider's right drove on into it as it crossed (−1.4 m in Node), and the look took the
-   * rider in only once it was in the band in front. The mirror of entryWait: where the rider does not
+   * rider in only once it was in the band in front. Turning left out of a 2.5 m street into a 9 m road
+   * (高円寺南, real map in Node) it pulled out in front of a rider coming along the 9 m road from its
+   * right (−1.47 m, about 31 s). The mirror of entryWait: where the rider does not
    * wait for the car, the car waits for the rider, and never both.
    */
   private riderYieldWait(graph: RoadGraph, c: AiCar): number {
@@ -2500,9 +2503,10 @@ export class TrafficAI {
     const isStreet = runOf(c.seg) === null && next !== undefined && runOf(next.seg) === null;
     if (isFar || !isStreet || !next || this.kerbRiders.length === 0) return Infinity;
     const endNode = c.dir === 1 ? c.seg.to : c.seg.from;
-    // The riders first: most junctions have none about.
+    // The riders first: most junctions have none about. (One on the road it turns into is past the
+    // node: only a left turn's wait looks at it, below.)
     const riders = this.kerbRiders.filter(
-      (o) => o.alive && o.kerbRider !== null && o !== c && o.seg !== c.seg && o.seg !== next.seg,
+      (o) => o.alive && o.kerbRider !== null && o !== c && o.seg !== c.seg,
     );
     if (riders.length === 0) return Infinity;
     const signal = this.control?.nextStop(
@@ -2514,7 +2518,10 @@ export class TrafficAI {
     if (signal) return Infinity;
     const tIn = this.lanePoint(graph, c.seg, c.dir, c.seg.length).dir;
     const tOut = this.lanePoint(graph, next.seg, next.dir, 0).dir;
-    if (movementOf(tIn, tOut) === "left") return Infinity;
+    // Turning left it crosses no rider's way but that of one coming along the road it turns into, from
+    // its right: it yields to such a rider on a clearly wider road (第36条第2項); on a peer the rider
+    // yields to it (entryWait: the car comes from the rider's left).
+    const isLeft = movementOf(tIn, tOut) === "left";
     const { widerBy, marginS, reachM } = ROADWAY_ENTRY_YIELD.value;
     const ownWidth = c.seg.line.width;
     // The roads at the node it yields to a rider on, and how wide: clearly wider ones for any rider,
@@ -2528,7 +2535,7 @@ export class TrafficAI {
       if (!isOther) continue;
       const isWider = x.line.width >= ownWidth * widerBy - 1e-9;
       const isNarrower = ownWidth >= x.line.width * widerBy - 1e-9;
-      if (isNarrower) continue;
+      if (isNarrower || (isLeft && !isWider)) continue;
       (isWider ? wider : peers).add(x);
       const xDir = this.lanePoint(graph, x, x.to === endNode ? 1 : -1, x.length).dir;
       const sin = Math.abs(tIn.x * xDir.z - tIn.z * xDir.x);
@@ -2540,16 +2547,20 @@ export class TrafficAI {
     const brakingM = (c.speed * c.speed) / (2 * Math.max(0.5, c.decel));
     const isCommitted = toEdge - c.half - 0.25 < brakingM - 0.5;
     if (isCommitted) return Infinity;
-    const clearS = (toEdge + 2 * edgeM + 2 * c.half) / Math.max(c.speed, 2) + marginS;
+    const clearS = (toEdge + (isLeft ? 1 : 2) * edgeM + 2 * c.half) / Math.max(c.speed, 2) + marginS;
     // Headed across its way (more than about 45° off it), and from its left to its right.
     const isAcross = (h: Vector3) => Math.abs(h.x * tIn.x + h.z * tIn.z) < 0.7;
     const isLeftToRight = (h: Vector3) => h.x * tIn.z - h.z * tIn.x < -0.5;
+    // Along the way it turns left into (from its right).
+    const isAlongOut = (h: Vector3) => h.x * tOut.x + h.z * tOut.z > 0.5;
     const node = graph.sample(c.seg, c.dir === 1 ? c.seg.length : 0).pos;
     const boxM = Math.max(edgeM, carriagewayWidth(c.seg) / 2) + 1.5;
     for (const o of riders) {
       const heading = this.forwardOf(o.yaw);
       const isTowardNode = (o.dir === 1 ? o.seg.to : o.seg.from) === endNode;
-      const isOnYielded = wider.has(o.seg) || (peers.has(o.seg) && isLeftToRight(heading));
+      const isOnYielded = isLeft
+        ? wider.has(o.seg) && isAlongOut(heading)
+        : wider.has(o.seg) || (peers.has(o.seg) && isLeftToRight(heading));
       // Coming up to the node along a road it yields to, moving, and not turning into this car's own
       // road (it then crosses no way of this car's: entryWait's mirror).
       const isIntoCarsRoad = o.route[0]?.seg === c.seg;
@@ -2563,11 +2574,13 @@ export class TrafficAI {
         riderToNode / o.speed < clearS &&
         isAcross(heading);
       // Or past the node already, still crossing in front of it (from its left, or along a wider road).
-      const isInBox =
-        Math.hypot(o.object.position.x - node.x, o.object.position.z - node.z) < boxM &&
-        isAcross(heading) &&
-        (isLeftToRight(heading) || [...wider].some((x) => x === o.seg || o.turned?.from === x)) &&
-        o.speed > 0.5;
+      const isNearNode = Math.hypot(o.object.position.x - node.x, o.object.position.z - node.z) < boxM;
+      const isCrossingAhead = isLeft
+        ? isAlongOut(heading) && (o.seg === next.seg || wider.has(o.seg))
+        : o.seg !== next.seg &&
+          isAcross(heading) &&
+          (isLeftToRight(heading) || [...wider].some((x) => x === o.seg || o.turned?.from === x));
+      const isInBox = isNearNode && isCrossingAhead && o.speed > 0.5;
       if (isComing || isInBox) return toEdge + STOP_LINE_GAP;
     }
     return Infinity;
