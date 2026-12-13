@@ -63,6 +63,7 @@ export const ja = {
   "start.failed": "位置情報を取得できませんでした",
   "start.towerTokyo": "東京タワー",
   "start.towerSkytree": "東京スカイツリー",
+  "start.expresswayEntrances": "{operator}の入口",
 
   // 設定
   "settings.title": "設定",
@@ -95,6 +96,7 @@ export const ja = {
   "settings.minimapHeading": "進行方向が上",
   "settings.minimapNorthUp": "北が上",
   "settings.nav": "交差点の案内（ナビ）",
+  "settings.latlon": "緯度・経度（画面とアドレスバー）",
   "settings.graphics": "画質",
   "settings.sound": "音",
   "settings.volume": "音量",
@@ -644,6 +646,9 @@ export const ja = {
   "toast.homeSet": "いまの場所を自宅にしました",
   "toast.latlonCopied": "緯度・経度をコピーしました: {latlon}",
   "toast.latlonRefused": "コピーできませんでした（クリップボードが許可されていません）: {latlon}",
+  "toast.shareCopied": "この場所のリンクをコピーしました",
+  "toast.shareRefused":
+    "コピーできませんでした（クリップボードが許可されていません）。下のリンクを手で写してください",
   // 時間帯・天気・視点・地面・音
   "time.label.real": "リアル時刻",
   "time.label.morning": "朝",
@@ -1056,10 +1061,18 @@ export const ja = {
     "今日の運転はここで終わります。違反点数・反則金・行政処分の状態はリセットされます。違反の記録（リプレイ）、発見したスポット、自宅、操作の設定はこのブラウザに残ります。",
   "dialog.toTitle": "タイトルへ",
   "dialog.keepDriving": "運転を続ける",
+  "share.title": "この場所のリンクを共有しますか？",
+  "share.body":
+    "リンクには、いまいる場所の実際の緯度・経度（約 1 m の精度）が入ります。開いた人は地図でその場所がわかります。自宅・職場・学校など、知られたくない場所の近くでは共有しないでください。",
+  "share.near": "⚠ ここは自宅、またはこのブラウザの位置から 1 km 以内です。",
+  "share.confirm": "共有する",
+  "share.cancel": "やめる",
+  "share.shareTitle": "この場所から運転する",
   "warp.intro": "行きたい場所へ車ごと移動します。着いたら近くの道路の左側から走り出します。",
   "warp.toHome": "🏠 自宅へ",
   "warp.toExpressway": "🛣️ 都市高速へ（いちばん近い所）",
   "warp.setHome": "いまの場所を自宅にする",
+  "warp.share": "🔗 この場所を共有",
   "warp.placeholder": "駅・スポット・警察署・区の名前など",
   "dest.title": "目的地",
   "dest.intro": "行き先を選ぶと、ナビが法令どおりの道順で案内します。",

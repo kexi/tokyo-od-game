@@ -54,11 +54,19 @@ import {
   type MarkingBar,
 } from "./roadMarkings";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
-import { lateralAt, ribbonRows } from "./ribbon";
+import {
+  lateralAt,
+  PAINT_LIFT,
+  ribbonRows,
+  ROAD_AREA_RAISE,
+  rowsOnCreases,
+  lineBase,
+  type RibbonRow,
+} from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
-import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
+import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
 import { densify, liftedHeights, toLocalRing, type RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
@@ -69,7 +77,7 @@ import { retireObject } from "../render/retire";
 // photo show through.
 const ACROSS = 2.5;
 const LIFT = STREET_LIFT_M;
-const PAINT = 0.025; // markings above the asphalt
+const PAINT = PAINT_LIFT; // markings above the asphalt
 
 /**
  * `st`: per vertex the street cross-section for the wet shading (streetLights.ts): lateral offset
@@ -312,6 +320,12 @@ export class RoadSurface {
    * triangle whose middle is there is left out, so a street drawn over a cut does not lid it.
    */
   cutAt: ((x: number, z: number) => boolean) | null = null;
+  /**
+   * The drawn ground's grid at a local (x, z) (terrainSurface.ts drawnGridOf): the painted lines get
+   * a vertex on each of its creases (ribbon.ts rowsOnCreases), so they bend with the ground and do
+   * not sink under the asphalt over a ridge (shape rule L5). Null: on their rows only.
+   */
+  gridOf: GridOf | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -344,6 +358,7 @@ export class RoadSurface {
     surfaceAt = this.surfaceAt,
   ): Promise<SurfacePart[]> {
     const draft = new RoadSurface(this.scene, surfaceAt);
+    draft.gridOf = this.gridOf;
     return work.run(draft.prepareSteps(graph, regs, approaches));
   }
 
@@ -375,10 +390,13 @@ export class RoadSurface {
       // top (pavements.ts); the lanes and their lines take the carriageway inside it.
       yield* this.ribbon(road, graph, seg, 0, seg.length, 0, seg.line.width, 0);
       const plan = planMarkings(graph, seg, regs);
+      // The asphalt's rows just laid: the lines keep above it where it sags between them.
+      const half = seg.line.width / 2;
+      const street = ribbonRows(graph, seg, 0, seg.length, { left: half, right: half });
       const cut = gaps.get(seg) ?? [];
       for (const l of plan.lines) {
         const b = l.colour === "yellow" ? yellows : whites;
-        yield* this.longitudinal(b, graph, seg, l.from, l.to, l.offset, l.width, l.dash, cut);
+        yield* this.longitudinal(b, graph, seg, l.from, l.to, l.offset, l.width, l.dash, cut, street);
       }
       yield* this.bars(whites, graph, seg, plan.bars);
     }
@@ -456,6 +474,7 @@ export class RoadSurface {
     width: number,
     dash: { length: number; gap: number } | null,
     cut: Array<[number, number]>,
+    street: readonly RibbonRow[],
   ): Generator<void> {
     const pieces: Array<[number, number]> = [];
     if (dash)
@@ -467,12 +486,12 @@ export class RoadSurface {
         const isInside = a >= c0 && z <= c1;
         if (isInside) a = z;
         else if (a < c0 && z > c1) {
-          yield* this.ribbon(b, graph, seg, a, c0, offset, width, PAINT);
+          yield* this.ribbon(b, graph, seg, a, c0, offset, width, PAINT, undefined, street);
           a = c1;
         } else if (a < c1 && z > c1) a = c1;
         else if (a < c0 && z > c0) z = c0;
       }
-      yield* this.ribbon(b, graph, seg, a, z, offset, width, PAINT);
+      yield* this.ribbon(b, graph, seg, a, z, offset, width, PAINT, undefined, street);
     }
   }
 
@@ -492,13 +511,28 @@ export class RoadSurface {
     width: number,
     extraLift: number,
     uv?: { u: [number, number]; flip: boolean },
+    /** A longitudinal line's street asphalt rows: the line bends at the ground's creases over them. */
+    street?: readonly RibbonRow[],
   ): Generator<void> {
     // 0.1, not more: 停止線 are 0.45 m deep and must not be dropped as degenerate.
     if (s1 - s0 < 0.1) return;
-    const rows = ribbonRows(graph, seg, s0, s1, {
+    const onRows = ribbonRows(graph, seg, s0, s1, {
       left: Math.max(0, offset + width / 2),
       right: Math.max(0, width / 2 - offset),
     });
+    // A line bends at the ground's creases and the asphalt's rows, above both (lineBase).
+    const gridOf = street ? this.gridOf : null;
+    const rows =
+      gridOf && street
+        ? rowsOnCreases(
+            graph,
+            seg,
+            onRows,
+            offset,
+            gridOf,
+            street.map((r) => r.s),
+          )
+        : onRows;
     const n = rows.length - 1;
     const cols = Math.max(1, Math.ceil(width / ACROSS));
     const base = b.pos.length / 3;
@@ -514,7 +548,7 @@ export class RoadSurface {
         leftOf(dir, lateralAt(row, edge), left);
         const x = pos.x + left.x;
         const z = pos.z + left.z;
-        const y = this.surfaceAt(x, z);
+        const y = gridOf && street ? lineBase(row, edge, this.surfaceAt, street) : this.surfaceAt(x, z);
         b.pos.push(x, (y ?? 0) + LIFT + extraLift, z);
         if (uv && b.uv) {
           const along = (s - s0) / (s1 - s0);
@@ -680,12 +714,6 @@ export class RoadSurface {
     yield;
   }
 }
-
-/**
- * How far PLATEAU's asphalt lies above the streets' ribbons (m): on top of them, where both are
- * drawn, and under the markings (PAINT above the ribbons).
- */
-export const ROAD_AREA_RAISE = 0.012;
 
 /**
  * PLATEAU 道路 LOD2's carriageway and junction boxes (車道部・車道交差部) drawn as asphalt, in the

@@ -128,7 +128,8 @@ import {
   type RoadAreaPolygon,
 } from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
-import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
+import { initStartPicker, readStart, sessionHere, START_ENTRANCES } from "./game/startPoint";
+import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
 import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
@@ -150,7 +151,7 @@ import {
   type WeatherMode,
 } from "./world/environment";
 import { Terrain } from "./world/terrain";
-import { drawnEllipsoidalAt, drawnGroundY } from "./world/terrainSurface";
+import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSurface";
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
@@ -229,6 +230,7 @@ import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
 import { loadHome, saveHome, searchPlaces, type Home, type Place as WarpPlace } from "./game/warp";
+import { expresswayMode } from "./game/expresswayFlag";
 import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
@@ -548,8 +550,14 @@ async function main(): Promise<void> {
   const stations = pois
     .filter((p) => p.category === "station")
     .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
-  const spawn = readStart(SPAWN_DEFAULT, stations);
-  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn);
+  // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
+  // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
+  // superelevation. With them off nothing of it runs and the streets are as before, and the start
+  // screen offers none of its entrances.
+  const expresswayFlag = expresswayMode(location.search);
+  const startEntrances = expresswayFlag === null ? [] : START_ENTRANCES;
+  const spawn = readStart(SPAWN_DEFAULT, stations, startEntrances);
+  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn, startEntrances);
   // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
   const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
   // Where the day starts and ends (the street the game put the car on). Read and marked before the
@@ -612,10 +620,6 @@ async function main(): Promise<void> {
   const terrain = new Terrain(scene, world, dem, renderer, frame);
   // Rivers, canals and the bay: their surface replaces the ground there, bridges get decks.
   const water = new WaterLayer(scene, world, dem, new TokyoTide(), frame);
-  // Expressway decks behind ?expressway (P3: drivable, with colliders near the car and their chunks
-  // in the road graph); ?expressway=bank also tilts them by the compiled superelevation. Without
-  // the flag nothing of it runs and the streets are as before.
-  const expresswayFlag = new URLSearchParams(location.search).get("expressway");
   const expressway =
     expresswayFlag === null
       ? null
@@ -888,6 +892,16 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
+  let gridFrame = frame;
+  let gridOfFrame = drawnGridOf(frame);
+  roadSurface.gridOf = (x, z) => {
+    if (gridFrame !== frame) {
+      gridFrame = frame;
+      gridOfFrame = drawnGridOf(frame);
+    }
+    return gridOfFrame(x, z);
+  };
   let roadLines: RoadLine[] = [];
   let roadRegs: RegulationData | null = null;
   /** The expressway chunks of the same area as graph lines (?expressway only), frame-free. */
@@ -2457,6 +2471,38 @@ async function main(): Promise<void> {
     showWarpResults();
     toast(i18n.t("toast.homeSet"), "#7dff9a");
   });
+  // この場所を共有: the link carries the real place, so a dialog says so before it goes anywhere
+  // (game/placeShare.ts), and in red near 自宅 or the browser's own position.
+  const shareDialog = $<HTMLDialogElement>("#share-dialog");
+  let sharing: { url: string; nearPrivate: boolean } | null = null;
+  $("#warp-share").addEventListener("click", () => {
+    const g = frame.toGeodetic(focusPos());
+    const pos = { lat: g.lat, lon: g.lon };
+    sharing = {
+      url: shareUrl(location.origin, location.pathname, pos),
+      nearPrivate: isNearPrivate(pos, spawn, sessionHere(), home),
+    };
+    $("#share-url").textContent = sharing.url;
+    $("#share-near").hidden = !sharing.nearPrivate;
+    shareDialog.showModal();
+  });
+  $("#share-confirm").addEventListener("click", () => {
+    const now = sharing;
+    if (!now) return;
+    void handOn(now.url, i18n.t("share.shareTitle")).then((result) => {
+      // Closed by the player in the share sheet: the dialog stays, to share or cancel again.
+      if (result === "cancelled") return;
+      // Refused: the dialog stays with the link on it, to be copied by hand.
+      if (result === "refused") return toast(i18n.t("toast.shareRefused"), "#ff6b6b");
+      shareDialog.close();
+      sharing = null;
+      log("place_link_shared", {
+        via: result === "shared" ? "share-sheet" : "clipboard",
+        nearPrivate: now.nearPrivate,
+      });
+      if (result === "copied") toast(i18n.t("toast.shareCopied"), "#7dff9a");
+    });
+  });
 
   // ---------- UI wiring ----------
   const timeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-time]")];
@@ -3044,6 +3090,8 @@ async function main(): Promise<void> {
     $<HTMLSelectElement>("#opt-minimap-north").value = prefs.minimapNorthUp ? "north" : "heading";
     navHidden = !prefs.nav;
     $<HTMLInputElement>("#opt-nav").checked = prefs.nav;
+    positionLink.setShown(prefs.latlon);
+    $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
     mirrorCharms.setChoice(prefs.charm);
@@ -3084,6 +3132,7 @@ async function main(): Promise<void> {
     "#opt-minimap",
     "#opt-minimap-north",
     "#opt-nav",
+    "#opt-latlon",
     "#opt-charm",
   ];
   // "input" too: the seat and the volume follow the slider while it is dragged.
@@ -3103,6 +3152,7 @@ async function main(): Promise<void> {
           minimap: $<HTMLInputElement>("#opt-minimap").checked,
           minimapNorthUp: $<HTMLSelectElement>("#opt-minimap-north").value === "north",
           nav: $<HTMLInputElement>("#opt-nav").checked,
+          latlon: $<HTMLInputElement>("#opt-latlon").checked,
           charm: charmOf($<HTMLSelectElement>("#opt-charm").value),
         };
         savePrefsAndApply(prefs);
@@ -3116,6 +3166,7 @@ async function main(): Promise<void> {
             minimap: prefs.minimap,
             minimapNorthUp: prefs.minimapNorthUp,
             nav: prefs.nav,
+            latlon: prefs.latlon,
             charm: prefs.charm,
           });
       });
@@ -3534,6 +3585,9 @@ async function main(): Promise<void> {
     if (cached) i18n.bindText(optAiNote, () => i18n.t("title.aiCached"));
   })();
 
+  // A start at an expressway entrance (START_ENTRANCES) begins with a 移動 to its spot: read the
+  // spots now, while the title is up.
+  if (spawn.entrance) loadExpresswaySpots();
   startButton.addEventListener("click", () => {
     if (state !== "ready") return;
     audio.start();
@@ -3560,9 +3614,17 @@ async function main(): Promise<void> {
     vehicle.setFrozen(false);
     frozen = false;
     chase.snap();
-    needsStreetSpawn = true;
+    // An entrance's spot, once its spots are read: the car goes on the street before its ramp, as
+    // from the 移動 list (finishWarp). Else (not read yet, or no such spot) the nearest street as
+    // any start: the ramp's foot is there.
+    const entranceSpot = spawn.entrance
+      ? expresswayPlaces().find((place) => place.name === spawn.entrance && place.approach)
+      : undefined;
+    needsStreetSpawn = entranceSpot === undefined;
     streetSpawnSince = performance.now();
     needsTrip = true;
+    // Before play: warpTo raises its own loading screen only in play, and the start's below covers it.
+    if (entranceSpot) warpTo(entranceSpot);
     state = "playing";
     // Each drive starts at a random time of day and weather (the buttons still change them).
     const roll = Math.random();
