@@ -38,8 +38,15 @@ void persist(const Game& game, const fs::path& path) {
 struct Region {
     City city;
     Scene scene;
-    Region(const Catalog& catalog, const Materials& materials, Point center, Survey survey, int minutes)
-        : city(catalog, center, std::move(survey), minutes), scene(city, catalog, materials) {}
+    Renderer::Upload upload;
+    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, int minutes)
+        : city(catalog, center, std::move(survey), minutes), scene(city, catalog, renderer.materials()),
+          upload(renderer.prepareScene(scene)) {
+        // This desktop region will only be installed once. Retain the bounds,
+        // not a second CPU copy of all vertices, while the GPU uses the city.
+        for (auto& chunk : scene.chunks)
+            chunk.mesh = {};
+    }
 };
 struct Journey {
     const Catalog& catalog;
@@ -55,9 +62,9 @@ struct Journey {
     int minute = -1;
     Journey(const Catalog& catalog, Renderer& renderer)
         : catalog(catalog), renderer(renderer), stream(catalog),
-          region(std::make_unique<Region>(catalog, renderer.materials(), Point{}, Survey{}, 780)),
+          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, 780)),
           game(catalog, region->city) {
-        renderer.setScene(region->scene);
+        renderer.setScene(region->scene, std::move(region->upload));
     }
     ~Journey() {
         stream.cancel();
@@ -73,17 +80,16 @@ struct Journey {
         warping = bool(game.relocation);
         game.refresh = false;
         game.environment.loading = true;
-        const auto& materials = renderer.materials();
+        const TraceSpan loading("load");
         log("region_requested", {{"streaming", load}, {"warp", warping}, {"minutes", minute}});
-        pending = std::async(
-            std::launch::async, [this, p, load, &materials, time = minute, origin = Trace::current()] {
-                const auto pool = autoreleasePool();
-                const TraceSpan span("region", {}, origin);
-                Survey next;
-                if (load)
-                    next = stream.load(p);
-                return std::make_unique<Region>(catalog, materials, p, std::move(next), time);
-            });
+        pending = std::async(std::launch::async, [this, p, load, time = minute, origin = Trace::current()] {
+            const auto pool = autoreleasePool();
+            const TraceSpan span("region", {}, origin);
+            Survey next;
+            if (load)
+                next = stream.load(p);
+            return std::make_unique<Region>(catalog, renderer, p, std::move(next), time);
+        });
     }
     void update(float dt) {
         if (live.valid() && live.wait_for(0s) == std::future_status::ready) {
@@ -124,7 +130,7 @@ struct Journey {
                         return;
                     }
                     retry = online && !ready->city.survey.online() ? 60.f : 0.f;
-                    renderer.setScene(ready->scene);
+                    renderer.setScene(ready->scene, std::move(ready->upload));
                     game.changeCity(ready->city, warping);
                     region = std::move(ready);
                     game.relocation.reset();

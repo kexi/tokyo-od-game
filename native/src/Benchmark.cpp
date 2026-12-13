@@ -7,6 +7,7 @@
 #include <charconv>
 #include <chrono>
 #include <functional>
+#include <future>
 
 namespace tokyo {
 namespace {
@@ -288,8 +289,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         // Alternate odd HUD strides and readback with in-flight images. Force
         // a scene swap as well, to cover caches that could outlive a scene.
         if (index == 4) {
-            metal.setScene(scene);
-            direct.setScene(scene);
+            auto next = std::async(std::launch::async, [&] { return metal.prepareScene(scene); });
+            auto fallback = direct.prepareScene(scene);
+            metal.draw(scene, city, frame, width, height);
+            metal.setScene(scene, next.get());
+            direct.setScene(scene, std::move(fallback));
         }
         auto render = [&](Renderer& renderer) {
             for (int i = 0; i < 4; ++i) {

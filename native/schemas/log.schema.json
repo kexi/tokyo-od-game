@@ -280,6 +280,8 @@
     "durationUs": {
       "type": "integer"
     },
+    "geometryBytes": { "type": "integer", "minimum": 0 },
+    "prepareUs": { "type": "integer", "minimum": 0 },
     "layers": {
       "type": "integer"
     },
@@ -800,6 +802,15 @@
         }
       },
       "required": ["name", "bonus", "gameTime", "pilot", "speed", "crosswalkGapM", "distance"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["scene_installed"] },
+        "level": { "const": "info" },
+        "durationUs": { "minimum": 0 },
+        "backend": { "enum": ["metal4", "direct"] }
+      },
+      "required": ["backend", "chunks", "geometryBytes", "prepareUs", "durationUs"]
     },
     {
       "properties": {

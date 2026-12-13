@@ -48,6 +48,10 @@ struct Destination {
     MTL::Texture* hud;
     CA::MetalDrawable* drawable;
 };
+struct CityBuffers {
+    Ref<MTL::Buffer> vertices, indices, bounds;
+};
+CityBuffers prepareCity(MTL::Device* device, const Scene& scene);
 class GpuDriven {
   public:
     GpuDriven(const Resources& resources, const Assets& assets);
@@ -55,7 +59,7 @@ class GpuDriven {
     GpuDriven(const GpuDriven&) = delete;
     GpuDriven& operator=(const GpuDriven&) = delete;
     bool boundedRange() const;
-    void setScene(const Scene& scene);
+    void setScene(CityBuffers buffers);
     void encode(size_t slot, const Scene& scene, const City& city, const Frame& frame, Uniforms globals,
                 const Destination& output, bool refresh, F3 probeCenter, FrameStats& stats);
     void finish(size_t slot, FrameStats& stats);

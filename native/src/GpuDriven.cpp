@@ -337,13 +337,31 @@ struct ActiveViews {
 };
 } // namespace
 
+CityBuffers prepareCity(MTL::Device* device, const Scene& scene) {
+    MeshStream city;
+    size_t vertices = 0, indices = 0;
+    for (const auto& chunk : scene.chunks) {
+        vertices += chunk.mesh.vertices.size();
+        indices += chunk.mesh.indices.size();
+    }
+    city.reserve(device, vertices, indices);
+    auto chunks = shared(device, scene.chunks.size() * sizeof(MeshRange), "City bounds");
+    auto* ranges = mapped<MeshRange>(chunks.get());
+    for (const auto& c : scene.chunks) {
+        *ranges++ = city.append(c.mesh, cityPass | sunPass | rearPass | cubePass,
+                                F4{c.center.x, c.center.z, c.radius, c.range});
+    }
+
+    return {std::move(city.vertices), std::move(city.indices), std::move(chunks)};
+}
+
 struct GpuDriven::Impl {
     const Resources& r;
     Ref<MTL4::CommandQueue> queue;
     Ref<ComputePipelineState> cityCull, instanceCull, binLights, emitDraws;
     std::array<FrameSlot, framesInFlight> slots;
-    MeshStream city, models;
-    Ref<Buffer> chunks;
+    MeshStream models;
+    CityBuffers city;
     std::map<string, MeshRange> meshTable;
     Worker auxiliary;
     bool boundedRange = false, pendingGuides = false;
@@ -389,26 +407,15 @@ struct GpuDriven::Impl {
         auto future = submit(queue.get(), {&buffer, 1}, nullptr);
         completed(future);
     }
-    void setScene(const Scene& scene) {
+    void setScene(CityBuffers buffers) {
         pendingGuides = bool(r.guideLayers);
-        size_t vertices = 0, indices = 0;
-        for (const auto& chunk : scene.chunks) {
-            vertices += chunk.mesh.vertices.size();
-            indices += chunk.mesh.indices.size();
-        }
         for (auto& slot : slots) {
             slot.resident->removeAllAllocations();
             slot.resident->commit();
             slot.dirty = true;
             slot.hudResource = nullptr;
         }
-        city.reserve(r.device.get(), vertices, indices);
-        chunks = shared(r.device.get(), scene.chunks.size() * sizeof(MeshRange), "City bounds");
-        auto* ranges = mapped<MeshRange>(chunks.get());
-        for (const auto& c : scene.chunks) {
-            *ranges++ = city.append(c.mesh, cityPass | sunPass | rearPass | cubePass,
-                                    F4{c.center.x, c.center.z, c.radius, c.range});
-        }
+        city = std::move(buffers);
     }
     size_t bind(FrameSlot& slot, const Destination& output) {
         auto* set = slot.resident.get();
@@ -435,7 +442,7 @@ struct GpuDriven::Impl {
         slot.dirty = false;
         for (auto* buffer :
              {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
-              chunks.get(), slot.globals.get(), slot.lights.get(), slot.grid.get(), slot.stats.get(),
+              city.bounds.get(), slot.globals.get(), slot.lights.get(), slot.grid.get(), slot.stats.get(),
               slot.streams.get(), slot.batches.get(), slot.instances.get(), slot.visible.get(),
               slot.textures.get(), slot.counts.get()})
             set->addAllocation(buffer);
@@ -453,7 +460,7 @@ struct GpuDriven::Impl {
         auto* compute = slot.culling.get();
         compute->setAddress(slot.streams->gpuAddress(), 0);
         compute->setAddress(slot.globals->gpuAddress(), 1);
-        compute->setAddress(chunks->gpuAddress(), 2);
+        compute->setAddress(city.bounds->gpuAddress(), 2);
         compute->setAddress(city.indices->gpuAddress(), 3);
         compute->setAddress(slot.stats->gpuAddress(), 4);
         compute->setAddress(slot.batches->gpuAddress(), 5);
@@ -631,8 +638,8 @@ GpuDriven::~GpuDriven() = default;
 bool GpuDriven::boundedRange() const {
     return impl->boundedRange;
 }
-void GpuDriven::setScene(const Scene& scene) {
-    impl->setScene(scene);
+void GpuDriven::setScene(CityBuffers buffers) {
+    impl->setScene(std::move(buffers));
 }
 void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const Frame& frame,
                        Uniforms globals, const Destination& output, bool refresh, F3 probeCenter,

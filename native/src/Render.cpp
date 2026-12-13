@@ -175,6 +175,20 @@ Uniforms parameters(const Frame& frame, int width, int height) {
 }
 } // namespace
 
+struct Renderer::Upload::Data {
+    const Renderer* owner = nullptr;
+    const Scene* source = nullptr;
+    Trace origin = Trace::current();
+    size_t bytes = 0;
+    int64_t prepareUs = 0;
+    CityBuffers buffers;
+    vector<ModelBuffer> chunks;
+};
+Renderer::Upload::Upload() : data(std::make_unique<Data>()) {
+}
+Renderer::Upload::Upload(Upload&&) noexcept = default;
+Renderer::Upload::~Upload() = default;
+
 struct Renderer::Impl : gpu::Resources {
     Ref<MTL::CommandQueue> queue;
     std::unique_ptr<GpuDriven> driven;
@@ -410,7 +424,7 @@ struct Renderer::Impl : gpu::Resources {
         z = texture(depthFormat, w, h, samples, false, false);
         output = texture(outputFormat, w, h, 1, true, false);
     }
-    void setScene(const Scene& scene) {
+    void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
         probeHour = -1;
         chunks.clear();
@@ -442,10 +456,9 @@ struct Renderer::Impl : gpu::Resources {
         }
         chunkCount = scene.chunks.size();
         if (driven)
-            driven->setScene(scene);
+            driven->setScene(std::move(upload.buffers));
         else
-            for (const auto& chunk : scene.chunks)
-                chunks.emplace_back(device.get(), chunk.mesh);
+            chunks = std::move(upload.chunks);
     }
     bool updateProbe(const Frame& frame, bool capture) {
         // A free camera can inspect a storefront several blocks from the parked car.
@@ -784,8 +797,44 @@ void Renderer::attach(CA::MetalLayer* layer) {
 const Materials& Renderer::materials() const {
     return impl->materials;
 }
+Renderer::Upload Renderer::prepareScene(const Scene& scene) const {
+    const auto pool = autoreleasePool();
+    const auto begin = Clock::now();
+    Upload pending;
+    auto& next = *pending.data;
+    for (const auto& chunk : scene.chunks)
+        next.bytes +=
+            chunk.mesh.vertices.size() * sizeof(Vertex) + chunk.mesh.indices.size() * sizeof(uint32_t);
+    next.owner = this;
+    next.source = &scene;
+    auto* device = impl->device.get();
+    if (impl->driven) {
+        next.buffers = prepareCity(device, scene);
+    } else {
+        next.chunks.reserve(scene.chunks.size());
+        for (const auto& chunk : scene.chunks)
+            next.chunks.emplace_back(device, chunk.mesh);
+    }
+    next.prepareUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count();
+    return pending;
+}
+void Renderer::setScene(const Scene& scene, Upload&& upload) {
+    const auto next = std::move(upload.data);
+    const bool matches = next && next->owner == this && next->source == &scene;
+    if (!matches)
+        throw std::invalid_argument("Mismatched or consumed scene upload");
+    const TraceSpan install("install", {}, next->origin);
+    const auto begin = Clock::now();
+    impl->setScene(scene, *next);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count();
+    log("scene_installed", {{"backend", backend()},
+                            {"chunks", scene.chunks.size()},
+                            {"geometryBytes", next->bytes},
+                            {"prepareUs", next->prepareUs},
+                            {"durationUs", elapsed}});
+}
 void Renderer::setScene(const Scene& scene) {
-    impl->setScene(scene);
+    setScene(scene, prepareScene(scene));
 }
 Hud Renderer::hud(Overlay& ui, const Game& game, int width, int height, bool editing) {
     return impl->hud(ui, game, width, height, editing);

@@ -32,6 +32,20 @@ class Renderer {
     Renderer& operator=(const Renderer&) = delete;
     void attach(CA::MetalLayer* layer);
     const Materials& materials() const;
+    class Upload {
+        friend class Renderer;
+        struct Data;
+        std::unique_ptr<Data> data;
+        Upload();
+
+      public:
+        ~Upload();
+        Upload(Upload&&) noexcept;
+    };
+    // prepareScene only touches the immutable device and fresh allocations.
+    // setScene swaps them on the render thread once the old frames are done.
+    Upload prepareScene(const Scene& scene) const;
+    void setScene(const Scene& scene, Upload&& upload);
     void setScene(const Scene& scene);
     Hud hud(Overlay& ui, const Game& game, int width, int height, bool editing = false);
     Picture draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
