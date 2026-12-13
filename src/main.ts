@@ -1089,12 +1089,16 @@ async function main(): Promise<void> {
   const drawnPaving = (paving: PavingLoad) => [...paving.polys, ...(paving.plan?.polys ?? [])];
   /**
    * The 横断歩道's cut-downs (kerbCutDowns.ts) for a load's paving: the installed streets' when they are
-   * the load's, else none (laid again with them, planOnStreets).
+   * the load's, else none (laid again with them, planOnStreets). Each reaches 3 m past where the paving
+   * drawn begins on its line, found in that paving.
    */
-  const cutDownsFor = (paving: PavingLoad): KerbCutDowns => {
+  const cutDownsFor = (polys: PavementPolygon[], paving: PavingLoad): KerbCutDowns => {
     const graph = roadDataLoad === paving.load ? roadGraph : null;
     paving.cutFor = graph;
-    return new KerbCutDowns(graph ? crosswalkCutDowns(graph, roadApplied?.crossings ?? []) : []);
+    const crossings = roadApplied?.crossings ?? [];
+    if (!graph || crossings.length === 0) return new KerbCutDowns();
+    const drawn = new PolygonIndex(polys, frame);
+    return new KerbCutDowns(crosswalkCutDowns(graph, crossings, (x, z) => drawn.has(x, z)));
   };
   /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
   const isUnbuilt = (x: number, z: number) => {
@@ -1162,12 +1166,13 @@ async function main(): Promise<void> {
     const isWarpedAway = () => warpCount !== warpsAtStart;
     await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
+    const laid = pavementsOffCuts(drawnPaving(paving));
     const isPavementLaid = await pavements.rebuildAsync(
-      pavementsOffCuts(drawnPaving(paving)),
+      laid,
       frame,
       work,
       isWarpedAway,
-      cutDownsFor(paving),
+      cutDownsFor(laid, paving),
     );
     if (isPavementLaid) pedestrians.pavementsChanged();
     const isAsphaltLaid =
@@ -1331,13 +1336,8 @@ async function main(): Promise<void> {
         const paving = lastPaving;
         if (paving) {
           const work = new FrameWork();
-          await pavements.rebuildAsync(
-            pavementsOffCuts(drawnPaving(paving)),
-            frame,
-            work,
-            undefined,
-            cutDownsFor(paving),
-          );
+          const laid = pavementsOffCuts(drawnPaving(paving));
+          await pavements.rebuildAsync(laid, frame, work, undefined, cutDownsFor(laid, paving));
           pedestrians.pavementsChanged();
           await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
@@ -1433,6 +1433,8 @@ async function main(): Promise<void> {
     stopsNear = { frame, poles, near };
     return near;
   };
+  /** A deck's surface this far under the ground still counts as on it (a ramp's mouth sits at grade, give or take). */
+  const TREE_DECK_GROUND_M = 1.5;
   const streetTrees = new StreetTrees(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
@@ -1441,6 +1443,11 @@ async function main(): Promise<void> {
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
       return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    isUnderDeck: (x, z, g) => {
+      const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
+      return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
@@ -1773,7 +1780,13 @@ async function main(): Promise<void> {
       },
       work,
     );
-    chainSpots.rebuild(graph, frame);
+    // Their pole signs keep clear of the poles already standing at the kerb.
+    chainSpots.rebuild(graph, frame, [
+      ...signs.postPositions(),
+      ...control.signalPoles.map((p) => p.pos),
+      ...streetLights.feet(),
+      ...utilityPoles.sites().filter((p) => !p.hidden),
+    ]);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
       warn("street_trees_failed", { error: String(error) }),

@@ -100,21 +100,29 @@ describe("a crossing's cut-down on a street", () => {
   });
 });
 
+/** On the 24 × 6 m test ring's sides (z 6 and 12, x ±12). */
+const isOnRing = (p: Vector2) =>
+  Math.abs(p.y - 6) < 1e-9 || Math.abs(p.y - 12) < 1e-9 || Math.abs(Math.abs(p.x) - 12) < 1e-9;
+
 describe("paving near a cut-down", () => {
   const cuts = new KerbCutDowns([cut]);
 
-  it("gets a ring vertex every 0.5 m near it, every 4 m elsewhere", () => {
+  it("gets ring vertices where the kerb bends along it, every 4 m elsewhere", () => {
+    // Along the street at z 7, 1 m short of the + side's flat (−z is +): only the along-ramps bend it.
     const ring = [new Vector2(-40, 7), new Vector2(40, 7), new Vector2(40, 10), new Vector2(-40, 10)];
-    const near = densify(ring, cuts);
-    const far = densify(ring);
-    expect(near.length).toBeGreaterThan(far.length + 100);
-    expect(densify([new Vector2(100, 100), new Vector2(140, 100), new Vector2(140, 104)], cuts)).toHaveLength(
-      densify([new Vector2(100, 100), new Vector2(140, 100), new Vector2(140, 104)]).length,
-    );
+    const extra = densify(ring, cuts).filter((p) => !densify(ring).some((q) => q.distanceTo(p) < 1e-9));
+    const xs = extra.filter((p) => p.y === 7).map((p) => Math.round(Math.abs(p.x) * 100) / 100);
+    // Where the ramp along takes over from the one across (|x| 3), and where it tops out (|x| 4.6),
+    // each side; the line of the flat's end (|x| 2) runs through too, a vertex in line.
+    for (const kink of [CUT_DOWN_HALF + 1, CUT_DOWN_ALONG])
+      expect(xs.filter((x) => Math.abs(x - kink) < 0.01)).toHaveLength(2);
+    expect(xs.length).toBeLessThanOrEqual(6);
+    const far = [new Vector2(100, 100), new Vector2(140, 100), new Vector2(140, 104)];
+    expect(densify(far, cuts)).toHaveLength(densify(far).length);
   });
 
-  it("is halved where it bends, crack-free, its ring edges untouched, close to the kerb", () => {
-    // As pavements.ts lays it: the ring densified (0.5 m near the cut-down), then triangulated.
+  it("is cut where it bends, crack-free, its ring edges untouched, on the kerb exactly", () => {
+    // As pavements.ts lays it: the ring densified (a vertex where the kerb bends), then triangulated.
     const ring = densify(
       [new Vector2(-12, 6), new Vector2(12, 6), new Vector2(12, 12), new Vector2(-12, 12)],
       cuts,
@@ -122,7 +130,10 @@ describe("paving near a cut-down", () => {
     const pts = [...ring];
     const tris = cuts.refine(pts, ShapeUtils.triangulateShape(ring, []));
     expect(tris.length).toBeGreaterThan(ring.length);
-    // Every edge inside is shared by two triangles; an edge of one triangle joins two ring vertices.
+    expect(tris.length).toBeLessThan(200);
+    // Every edge inside is shared by two triangles; an edge of one triangle lies on the ring. A line
+    // running on past its bend may cut a ring edge where the kerb does not bend: a vertex in line,
+    // at the height the kerb face's chord has there.
     const uses = new Map<string, number>();
     for (const [a, b, c] of tris)
       for (const [i, j] of [
@@ -137,9 +148,11 @@ describe("paving near a cut-down", () => {
       if (n === 2) continue;
       expect(n).toBe(1);
       const [i, j] = key.split(",").map(Number);
-      expect(j < ring.length && (j - i === 1 || (i === 0 && j === ring.length - 1))).toBe(true);
+      expect(isOnRing(pts[i]) && isOnRing(pts[j])).toBe(true);
+      const isNewOnRing = i >= ring.length || j >= ring.length;
+      if (isNewOnRing) expect(cuts.bends(pts[i], pts[j])).toBe(false);
     }
-    // Linear on each triangle, the paving stays within 1.5 cm of the cut-down's kerb.
+    // Linear on each triangle, the paving lies on the cut-down's kerb.
     let worst = 0;
     for (const t of tris) {
       const [a, b, c] = t.map((k) => pts[k]);
@@ -155,7 +168,7 @@ describe("paving near a cut-down", () => {
         worst = Math.max(worst, Math.abs(drawn - cuts.kerbAt(x, z)));
       }
     }
-    expect(worst).toBeLessThan(0.015);
+    expect(worst).toBeLessThan(1e-6);
   });
 
   it("leaves paving away from every cut-down as it was", () => {
