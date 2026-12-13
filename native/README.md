@@ -89,7 +89,9 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 1 イベント 1 行です。`traceId` を起動単位、`requestId` を命令単位、`spanId` と `parentId` を処理の親子関係に使います。`seq` は同じトレース内の順序、`elapsedUs` は起動時からの経過、`build` はビルドの識別子です。命令の内容や検索語もログに残るので、外部に渡す前に確認してください。
 
-`--replay` は記録中の `api_request` を再実行します。再現性が必要なら時刻、曜日、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
+`--replay` は開始から終了までのログを検査し、通過した記録の `api_request` を順に実行します。途中で切れた記録、連番の欠落、応答の取り違えは最初の命令を実行する前に検出します。再生側の `replay_validated` に元の `sourceTraceId`、`sourceBuild`、`commandCount` が残ります。長いシナリオでは `2>full.jsonl` で標準エラーも保存してください。ファイルの上限 24 MiB を超えると、`trace_limit` 以降は標準エラーだけに出ます。
+
+再現性が必要なら時刻、曜日、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
 
 ## 検査
 

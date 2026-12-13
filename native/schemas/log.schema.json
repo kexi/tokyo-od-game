@@ -271,6 +271,16 @@
     "output": {
       "type": "string"
     },
+    "sourceTraceId": {
+      "$ref": "#/properties/traceId"
+    },
+    "sourceBuild": {
+      "$ref": "#/properties/build"
+    },
+    "commandCount": {
+      "type": "integer",
+      "minimum": 1
+    },
     "op": {
       "type": "string"
     },
@@ -1030,6 +1040,17 @@
         }
       },
       "required": ["transport", "output"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["replay_validated"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["sourceTraceId", "sourceBuild", "commandCount"]
     },
     {
       "properties": {

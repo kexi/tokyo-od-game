@@ -105,6 +105,75 @@ string Schemas::error(const string& kind, const Json& row) const {
     }
     return issue;
 }
+string TraceSequence::accept(const Json& row) {
+    const string event = row.at("event");
+    const string span = row.at("spanId");
+    if (ended)
+        return "Event after session_end";
+    const bool first = seq == 0;
+    if (first) {
+        traceId = row.at("traceId").get<string>();
+        build = row.at("build").get<string>();
+    }
+    const bool same = row.at("traceId") == traceId && row.at("build") == build;
+    if (!same)
+        return "Changed traceId or build";
+    const bool contiguous = row.at("seq") == seq + 1;
+    if (!contiguous)
+        return "Missing or repeated sequence";
+    const auto elapsed = row.at("elapsedUs").get<uint64_t>();
+    const bool backwards = elapsed < elapsedUs;
+    if (backwards)
+        return "Decreasing elapsedUs";
+    elapsedUs = elapsed;
+    ++seq;
+    const bool start = event == "session_start";
+    const bool logUnavailable = first && event == "log_disabled";
+    if (logUnavailable)
+        return {};
+    if (start) {
+        if (began)
+            return "Repeated session_start";
+        began = true;
+        return {};
+    }
+    if (!began)
+        return "Expected session_start";
+    const bool end = event == "session_end";
+    if (end) {
+        ended = true;
+        return finish();
+    }
+    const bool request = event == "api_request";
+    if (request) {
+        if (shutdown)
+            return "API command after shutdown";
+        const bool duplicate = pending.contains(span);
+        if (duplicate)
+            return "Duplicate pending request";
+        pending.emplace(span, Pending{row.at("requestId"), row.at("op")});
+        shutdown = row.at("op") == "shutdown";
+        return {};
+    }
+    const bool response = event == "api_response", rejected = event == "api_error";
+    if (!response && !rejected)
+        return {};
+    const auto it = pending.find(span);
+    // Syntax and schema errors are reported before a command is admitted.
+    const bool unmatched = it == pending.end();
+    if (unmatched)
+        return rejected ? "" : "Unmatched API response";
+    const bool matches = row.at("requestId") == it->second.requestId && row.at("op") == it->second.op;
+    pending.erase(it);
+    return matches ? "" : "Response requestId or op differs from command";
+}
+string TraceSequence::finish() const {
+    const bool unanswered = !pending.empty();
+    if (unanswered)
+        return "Missing API response";
+    return ended ? "" : "Missing session_end";
+}
+
 int Schemas::checkFile(const string& kind, const fs::path& path) const {
     if (kind == "benchmark") {
         const auto issue = error(kind, readJson(path));
@@ -119,45 +188,19 @@ int Schemas::checkFile(const string& kind, const fs::path& path) const {
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error("Cannot open " + path.string());
-    string line, trace;
+    string line;
     size_t number = 0;
-    uint64_t previous = 0;
     int invalid = 0;
-    std::map<string, string> pending;
-    uint64_t previousTime = 0;
+    TraceSequence sequence;
     while (std::getline(input, line)) {
         ++number;
         string reason;
         try {
             const auto row = Json::parse(line);
             reason = error(kind, row);
-            if (kind == "log" && reason.empty()) {
-                const auto id = row.at("traceId").get<string>();
-                const auto seq = row.at("seq").get<uint64_t>();
-                if ((!trace.empty() && id != trace) || seq != previous + 1)
-                    reason = "Changed traceId or missing sequence";
-                const auto elapsed = row.at("elapsedUs").get<uint64_t>();
-                if (elapsed < previousTime)
-                    reason = "Decreasing elapsedUs";
-                const string event = row.at("event");
-                const string span = row.at("spanId");
-                if (event == "api_request") {
-                    if (pending.contains(span))
-                        reason = "Duplicate pending request";
-                    pending[span] = row.at("requestId").get<string>();
-                }
-                if (event == "api_response" || event == "api_error") {
-                    if ((event == "api_response" && !pending.contains(span)) ||
-                        (pending.contains(span) && pending.at(span) != row.at("requestId").get<string>()))
-                        reason = "Unmatched API response";
-                    pending.erase(span);
-                }
-                if (event == "session_end" && !pending.empty())
-                    reason = "Missing API response";
-                trace = id;
-                previous = seq;
-                previousTime = elapsed;
-            }
+            const bool validLog = kind == "log" && reason.empty();
+            if (validLog)
+                reason = sequence.accept(row);
         } catch (const Json::exception& e) {
             reason = e.what();
         }
@@ -171,6 +214,19 @@ int Schemas::checkFile(const string& kind, const fs::path& path) const {
     }
     if (!input.eof() || !number)
         throw std::runtime_error("Unreadable or empty " + path.string());
+    const bool checkEnd = kind == "log" && !invalid;
+    if (checkEnd) {
+        const auto reason = sequence.finish();
+        if (!reason.empty()) {
+            ++invalid;
+            std::cout << Json{{"schema", kind},
+                              {"file", path.string()},
+                              {"line", number + 1},
+                              {"error", reason}}
+                             .dump()
+                      << '\n';
+        }
+    }
     std::cout
         << Json{{"schema", kind}, {"lines", number}, {"invalid", invalid}, {"file", path.string()}}.dump()
         << '\n';

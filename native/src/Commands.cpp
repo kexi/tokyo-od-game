@@ -7,7 +7,7 @@ constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
   --offline                                  同梱データで起動
   --api [options]                            JSON Lines を標準入出力で送受信
   --script FILE.jsonl [options]              シナリオを実行
-  --replay TRACE.jsonl [options]             記録から有効な操作を再実行
+  --replay TRACE.jsonl [options]             完全なトレースを検証してから操作を再実行
   --serve NAME [--window] [options]          ローカルのテストセッションを開始
   --cli [--session NAME] OP [key=value ...]  セッション指定がなければ単発実行
   --check-schema [request|response|log|benchmark FILE]  JSON と JSON Lines を検証
@@ -83,28 +83,46 @@ bool readLine(std::istream& in, string& line, size_t limit) {
         throw std::runtime_error("Cannot read commands");
     return !line.empty();
 }
-int batch(Automation& app, std::istream& in, const Schemas* replay) {
+vector<string> replayCommands(std::istream& in, const Schemas& schemas) {
+    // A later corrupt row must not leave a partly executed scenario. Snapshot
+    // only the commands, not all telemetry or an open-ended latest.jsonl link.
+    vector<string> commands;
+    TraceSequence sequence;
+    size_t number = 0;
+    string line;
+    constexpr size_t maxLogLine = 1024 * 1024;
+    while (readLine(in, line, maxLogLine)) {
+        ++number;
+        const auto row = Json::parse(line, nullptr, false);
+        const bool malformed = line.size() > maxLogLine || row.is_discarded();
+        auto reason = malformed ? string("Invalid JSON or oversized event") : schemas.error("log", row);
+        if (reason.empty())
+            reason = sequence.accept(row);
+        if (!reason.empty())
+            throw std::runtime_error("Replay line " + std::to_string(number) + ": " + reason);
+        const bool request = row.at("event") == "api_request";
+        if (!request)
+            continue;
+        auto command = row.at("command");
+        command["requestId"] = row.at("requestId");
+        commands.push_back(command.dump());
+    }
+    const auto reason = sequence.finish();
+    if (!reason.empty())
+        throw std::runtime_error("Incomplete replay: " + reason);
+    if (commands.empty())
+        throw std::runtime_error("No commands to execute");
+    log("replay_validated", {{"sourceTraceId", sequence.sourceId()},
+                             {"sourceBuild", sequence.sourceBuild()},
+                             {"commandCount", commands.size()}});
+    return commands;
+}
+
+int batch(Automation& app, std::istream& in) {
     string line;
     int status = 0;
     size_t commands = 0;
-    string trace;
-    uint64_t seq = 0;
-    while (!app.stopped() && readLine(in, line, replay ? 1024 * 1024 : requestLimit)) {
-        if (replay) {
-            const auto row = Json::parse(line);
-            const auto invalid = replay->error("log", row);
-            if (!invalid.empty())
-                throw std::runtime_error("Invalid replay entry " + invalid);
-            if (trace.empty())
-                trace = row.at("traceId").get<string>();
-            if (row.at("traceId") != trace || row.at("seq") != ++seq)
-                throw std::runtime_error("Discontinuous replay");
-            if (row.at("event") != "api_request")
-                continue;
-            auto command = row.at("command");
-            command["requestId"] = row.at("requestId");
-            line = command.dump();
-        }
+    while (!app.stopped() && readLine(in, line, requestLimit)) {
         ++commands;
         status |= respond(app.process(line));
     }
@@ -158,6 +176,9 @@ int runCommands(const fs::path& resources, std::span<char*> args) {
     if (logs.empty() || options.output.empty())
         throw std::invalid_argument("Expected a log and capture directory");
     Trace::begin(logs, resources, mode.substr(2));
+    vector<string> commands;
+    if (replay)
+        commands = replayCommands(file, Schemas(resources / "schemas"));
     const Catalog catalog(resources);
     Automation app(catalog, options);
     if (serving)
@@ -169,9 +190,11 @@ int runCommands(const fs::path& resources, std::span<char*> args) {
     if (single)
         return respond(app.process(command));
     if (replay) {
-        Schemas schemas(resources / "schemas");
-        return batch(app, file, &schemas);
+        int status = 0;
+        for (const auto& entry : commands)
+            status |= respond(app.process(entry));
+        return status;
     }
-    return batch(app, scripted ? file : std::cin, nullptr);
+    return batch(app, scripted ? file : std::cin);
 }
 } // namespace tokyo
