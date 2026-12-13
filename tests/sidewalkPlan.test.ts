@@ -88,6 +88,27 @@ describe("sidewalk plan (PR 2)", () => {
     expect(whole.sides[0]).toMatchObject({ source: "plateau", runs: [] });
   });
 
+  it("plans none for a street on LOD2's carriageway, nor beside a 中央帯", () => {
+    // Drawn narrower than LOD2's 車道部 (4 m past the edge each side): PLATEAU surveyed the road.
+    const graph = graphOf(street);
+    const half = sidewalkEdge(graph.segments[0]);
+    const wide = [{ kind: "carriageway", ...rect(-110, -half - 4, 110, half + 4) }];
+    const surveyed = planSidewalks({ graph, frame, paving: [], roadAreas: wide });
+    expect(surveyed.polygons).toHaveLength(0);
+    // LOD1's whole road is no survey of the carriageway.
+    const lod1 = planSidewalks({ graph, frame, paving: [], roadAreas: [{ ...wide[0], kind: "road" }] });
+    expect(lod1.polygons.length).toBeGreaterThan(0);
+    // The other carriageway of a divided road 4 m past the edge: room for the 2 m 歩道, but it
+    // would stand between two carriageways.
+    const gap = 2 * half + 4;
+    const other: RoadLine = { ...street, coords: [...lonLat(-100, gap), ...lonLat(100, gap)] };
+    const pair = graphOf(street, other);
+    const divided = planSidewalks({ graph: pair, frame, paving: [] });
+    const isFirst = (seg: (typeof pair.segments)[number]) => Math.abs(seg.pts[0].z) < 1;
+    const inner = divided.sides.filter((s) => (isFirst(s.seg) ? s.side === 1 : s.side === -1));
+    expect(inner.map((s) => s.runs.length)).toEqual([0, 0]);
+  });
+
   it("cuts the 歩道 off another street's carriageway and off what stands beside the street", () => {
     // Another street 1 m past the edge, alongside: no room for a 歩道 between.
     const graph0 = graphOf(street);

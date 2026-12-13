@@ -50,13 +50,13 @@ const noXw = { lines: [], ends: [] };
  * - L5 0: the fixture has no ground heights (no DEM in the repository), so L5 finds nothing here;
  *   its own test below and the 25 tiles judge it.
  * - W2–W5, K1, K2 (2026-12-13, sidewalkRules.ts), on the 歩道 the game draws: PLATEAU's and the
- *   sidewalk plan's where PLATEAU draws none (sidewalkPlan.ts, 96 km of 2–3.5 m 歩道 here). W2 0;
- *   W3 25 (139 on PLATEAU's alone: the plan gives every 5.5 m street its 歩道; the 25 are sides
- *   where another street, a fold of the street or PLATEAU's own lies in the way); W4 41 (11 on
- *   PLATEAU's alone: the plan's 歩道 stops where another street's carriageway is beside it); W5 0
- *   (no heights); K1 0 (every 歩道 is drawn KERB high); K2 196 (109 on PLATEAU's alone: every
- *   横断歩道 end on a 歩道 steps up 15 cm, no cut-downs yet, a later PR brings it to 0). S4 57 with
- *   the plan (56 without): one 5 m² piece at a bend of a 4.9 km fixture line.
+ *   sidewalk plan's where PLATEAU draws none (sidewalkPlan.ts, 90 km of 2–3.5 m 歩道 here). W2 0;
+ *   W3 34 (139 on PLATEAU's alone: the plan gives a 5.5 m street not on PLATEAU's carriageway its
+ *   歩道; the 34 are sides where another street, a fold of the street, LOD2's road areas or
+ *   PLATEAU's own lie in the way); W4 45 (11 on PLATEAU's alone: the plan's 歩道 stops where another
+ *   carriageway is beside it); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high); K2 175 (109
+ *   on PLATEAU's alone: every 横断歩道 end on a 歩道 steps up 15 cm, no cut-downs yet, a later PR
+ *   brings it to 0). S4 57 with the plan (56 without): one 5 m² piece at a bend of a 4.9 km line.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -81,7 +81,7 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     expect(roads.length).toBeGreaterThan(300);
     expect(graph.segments.filter((seg) => seg.plateau).length).toBeGreaterThan(10);
     // The 歩道 the game draws: PLATEAU's and the plan's where PLATEAU draws none (sidewalkPlan.ts).
-    const plan = planSidewalks({ graph, frame, paving: sidewalks });
+    const plan = planSidewalks({ graph, frame, paving: sidewalks, roadAreas: roads });
     const drawn = [...sidewalks, ...plan.polygons];
     const { counts } = checkShape({ graph, frame, sidewalks: drawn, roadAreas: roads, applied });
     expect(counts.S4).toBeGreaterThan(0);

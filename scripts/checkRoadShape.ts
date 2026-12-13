@@ -200,7 +200,7 @@ const placedByLod1 = graph.segments.filter((seg) => seg.plateau?.source === "lod
 const named = graph.segments.filter((seg) => seg.plateauRoute).length;
 // The 歩道 the game draws: PLATEAU's, and the plan's where PLATEAU draws none.
 const planStarted = performance.now();
-const plan = isPlanOff ? null : planSidewalks({ graph, frame, paving: sidewalks });
+const plan = isPlanOff ? null : planSidewalks({ graph, frame, paving: sidewalks, roadAreas });
 const planMs = Math.round(performance.now() - planStarted);
 const shapeInput: ShapeInput = {
   graph,

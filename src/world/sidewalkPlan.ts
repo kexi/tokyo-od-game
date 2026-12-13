@@ -14,8 +14,9 @@ import { endClearance, sidewalkEdge } from "./shapeRules/sidewalkRules";
  * where that comes from, and the paving to draw where PLATEAU LOD2 draws none. In order of the
  * evidence:
  *
- * 1. PLATEAU LOD2's 歩道部 (pavements.ts): drawn as it is. A street fitted to LOD2's 車道部 takes no
- *    other 歩道: LOD2 surveys the whole road, so a side with no 歩道部 has none.
+ * 1. PLATEAU LOD2's 歩道部 (pavements.ts): drawn as it is. A street fitted to LOD2's 車道部, or lying
+ *    on it (drawn narrower than it), takes no other 歩道: LOD2 surveys the whole road, so a side with
+ *    no 歩道部 has none.
  * 2. PLATEAU LOD1's whole road (every ward, pavements included): where the street is placed by it
  *    (Segment.plateau source "lod1"), what lies past the carriageway each side is the 歩道 when it is
  *    at least PAVEMENT_WIDTH_LEAST (1.5 m) wide, else a 路側帯 and no 歩道.
@@ -24,7 +25,8 @@ import { endClearance, sidewalkEdge } from "./shapeRules/sidewalkRules";
  *    CYCLE_PAVEMENT_WIDTH's 3 m where JARTIC 81 lets bicycles on it, else 2 m. Narrower streets have
  *    none (most of Tokyo's back streets: a 路側帯 at most).
  *
- * A planned 歩道 is cut where it would lie on another street's carriageway, within a junction's
+ * A planned 歩道 is cut where it would lie on another street's carriageway or LOD2's road areas, where
+ * another carriageway lies within FACING_GAP past it (a 中央帯), within a junction's
  * clearance, where something stands on it (`isOpen`: a building), or where PLATEAU's own 歩道 lies
  * within reach. The planned paving is drawn as PLATEAU's is (Pavements: raised a kerb, a collider).
  */
@@ -47,6 +49,13 @@ export const BUSY_CARRIAGEWAY_M = 13;
  * 歩道 with its 並木 (第11条第4項 1.5 m) less the kerb.
  */
 export const LOD1_WIDEST_M = 4.5;
+/**
+ * How far past a planned 歩道 (m) another carriageway makes the side a 中央帯's or a road's alongside:
+ * a 歩道 there would be an island between two carriageways.
+ */
+const FACING_GAP = 3;
+/** PLATEAU LOD2's road areas: a street on them is surveyed. */
+const LOD2_ROAD_KINDS: ReadonlySet<string> = new Set(["carriageway", "junction", "island"]);
 /** Longest piece (m) a planned 歩道 is drawn in. */
 const PIECE = 20;
 /** Shortest run (m) of a planned 歩道: shorter pieces are left out (a driveway's worth). */
@@ -70,6 +79,11 @@ export type SidewalkPlanInput = {
   frame: LocalFrame;
   /** PLATEAU LOD2's 歩道部 (and 島), lon/lat. */
   paving: ReadonlyArray<{ rings: number[][] }>;
+  /**
+   * PLATEAU LOD2's road areas (車道部・車道交差部・島; LOD1's whole roads are left out): a street lying
+   * on them is surveyed, and its 歩道 is PLATEAU's (none planned); nor is one planned onto them.
+   */
+  roadAreas?: ReadonlyArray<{ kind: string; rings: number[][] }>;
   /** Whether nothing stands at (x, z) (a building, water): absent, everywhere is open. */
   isOpen?: (x: number, z: number) => boolean;
 };
@@ -135,6 +149,12 @@ export function* planSidewalkSteps(input: SidewalkPlanInput): Generator<void, Si
     input.paving.map((p) => ({ kind: "sidewalk" as const, rings: p.rings })),
     frame,
   );
+  const lod2 = new PolygonIndex(
+    (input.roadAreas ?? [])
+      .filter((a) => LOD2_ROAD_KINDS.has(a.kind))
+      .map((a) => ({ kind: "road" as const, rings: a.rings })),
+    frame,
+  );
   const sides: PlannedSide[] = [];
   const polygons: PavementPolygon[] = [];
   const p = new Vector3();
@@ -182,9 +202,16 @@ export function* planSidewalkSteps(input: SidewalkPlanInput): Generator<void, Si
         const { pos, dir } = graph.sample(seg, s);
         for (let off = edge + ACROSS / 2; off < edge + planned.width; off += ACROSS) {
           const q = at(pos, dir, off);
-          const isClear = isOffOwn(q) && !isOnOtherLanes(graph, seg, q) && (isOpen?.(q.x, q.z) ?? true);
+          const isClear =
+            isOffOwn(q) &&
+            !lod2.has(q.x, q.z) &&
+            !isOnOtherLanes(graph, seg, q) &&
+            (isOpen?.(q.x, q.z) ?? true);
           if (!isClear) return false;
         }
+        // Another carriageway just past it: the side faces a 中央帯 or a road alongside, not 民地.
+        for (let off = edge + planned.width + 1; off <= edge + planned.width + FACING_GAP; off += 1)
+          if (isOnOtherLanes(graph, seg, at(pos, dir, off))) return false;
         return true;
       };
       // The piece between two samples' bounds is drawn whole: its bounds are checked too.
@@ -199,8 +226,9 @@ export function* planSidewalkSteps(input: SidewalkPlanInput): Generator<void, Si
           continue;
         }
         const { pos, dir } = graph.sample(seg, s);
-        // PLATEAU's own 歩道 within reach: the side is PLATEAU's here.
-        let isPlateau = false;
+        // On LOD2's carriageway, or PLATEAU's own 歩道 within reach: the side is PLATEAU's here
+        // (a street drawn narrower than LOD2's carriageway has its 歩道 past that, or none).
+        let isPlateau = lod2.has(pos.x, pos.z);
         for (let off = edge + ACROSS / 2; off < edge + PLATEAU_REACH && !isPlateau; off += ACROSS) {
           const q = at(pos, dir, off);
           isPlateau = plateau.has(q.x, q.z);

@@ -1037,7 +1037,11 @@ async function main(): Promise<void> {
     plan?: {
       graph: RoadGraph;
       polys: PavementPolygon[];
+      /** Each planned piece's middle (local): where a building that came later is looked for. */
+      centres: Vector3[];
       summary: ReturnType<typeof planSummary> & { ms: number };
+      /** A building came over a planned piece after the plan: plan again. */
+      isStale?: boolean;
     };
   };
   /** ?sidewalks=plateau draws PLATEAU's 歩道 alone, without the sidewalk plan's (for A/B). */
@@ -1058,11 +1062,24 @@ async function main(): Promise<void> {
   const planPaving = async (paving: PavingLoad, work: FrameWork) => {
     const graph = roadGraph;
     const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
-    if (!isPlannable || paving.plan?.graph === graph) return;
+    const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
+    if (!isPlannable || isPlanned) return;
     const started = performance.now();
-    const plan = await work.run(planSidewalkSteps({ graph, frame, paving: paving.polys, isOpen: isUnbuilt }));
+    const steps = planSidewalkSteps({
+      graph,
+      frame,
+      paving: paving.polys,
+      roadAreas: paving.roads,
+      isOpen: isUnbuilt,
+    });
+    const plan = await work.run(steps);
     const ms = Math.round(performance.now() - started);
-    paving.plan = { graph, polys: plan.polygons, summary: { ...planSummary(plan), ms } };
+    const centres = plan.polygons.map(({ rings: [ring] }) => {
+      const c = new Vector3();
+      for (let i = 0; i + 1 < ring.length; i += 2) c.add(frame.toLocal(ring[i + 1], ring[i], 0));
+      return c.divideScalar(ring.length / 2);
+    });
+    paving.plan = { graph, polys: plan.polygons, centres, summary: { ...planSummary(plan), ms } };
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
@@ -1160,11 +1177,32 @@ async function main(): Promise<void> {
           paving.load === roadLoadSerial &&
           graph !== null &&
           roadDataLoad === paving.load &&
-          paving.plan?.graph !== graph;
+          (paving.plan?.graph !== graph || paving.plan.isStale === true);
         if (!isDue) return;
         await layPaving(paving, "plan");
       })
       .catch((error: unknown) => warn("pavements_failed", { step: "plan", error: String(error) }));
+  };
+  /** The wait (ms) for more buildings before the sidewalk plan is made again for those that came. */
+  const PLAN_WALLS_WAIT_MS = 2000;
+  let planWallsTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * A tile's buildings can be hit from now on (Buildings.onWalls): if one stands over a planned
+   * 歩道 (planned before it came), plan again once the buildings have stopped coming for a while.
+   */
+  const planWallsCame = (centre: Vector3, radius: number) => {
+    const plan = lastPaving?.plan;
+    if (!plan || plan.isStale) return;
+    const isUnder = plan.centres.some(
+      (c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z),
+    );
+    if (!isUnder) return;
+    plan.isStale = true;
+    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
+    planWallsTimer = setTimeout(() => {
+      planWallsTimer = null;
+      planOnStreets();
+    }, PLAN_WALLS_WAIT_MS);
   };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
@@ -1411,7 +1449,10 @@ async function main(): Promise<void> {
     night: () => env.nightFactor,
   });
   traffic.kerbsideCars = () => kerbside.roadCars();
-  buildings.onWalls = (centre, radius) => kerbside.wallsCame(centre, radius);
+  buildings.onWalls = (centre, radius) => {
+    kerbside.wallsCame(centre, radius);
+    planWallsCame(centre, radius);
+  };
   let places: Places | null = null;
   void fetch(`${import.meta.env.BASE_URL}data/places.json`)
     .then((r) => (r.ok ? r.json() : null))
