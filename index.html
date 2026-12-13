@@ -100,6 +100,13 @@
             <input type="checkbox" id="opt-voice" checked />
             <span data-i18n="title.voiceOption">歩行者の声（日本語 sanoTTS-jp・約6MB）</span>
           </label>
+          <label class="opt">
+            <input type="checkbox" id="opt-god-title" aria-describedby="opt-god-title-note" />
+            <span data-i18n="settings.godMode">ゴッドモード（警察に捕まらない）</span>
+          </label>
+          <p class="sub" id="opt-god-title-note" data-i18n="title.godModeNote">
+            違反しても記録されず、パトカーに追われません。あとから設定 › 遊び方で切り替えられます。
+          </p>
         </fieldset>
         <button id="start" type="button" disabled data-i18n="title.start">スタート</button>
         <p class="title-links">
@@ -204,6 +211,16 @@
       </div>
 
       <canvas id="minimap" width="180" height="180"></canvas>
+      <!-- この場所を共有, in sight under the minimap: the same warning dialog as 移動's button (#share-dialog). -->
+      <button
+        type="button"
+        id="hud-share"
+        class="panel"
+        title="この場所のリンクを共有（緯度・経度入り）"
+        data-i18n-title="hud.shareTitle"
+      >
+        🔗<span data-i18n="hud.share">共有</span>
+      </button>
 
       <div
         id="hud-license"

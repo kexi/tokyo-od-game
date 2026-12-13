@@ -23,6 +23,8 @@ export const ja = {
     "ダウンロード済みのモデルを使います（再ダウンロード不要）。端末内で動き、会話は外部に送信されません。",
   "title.aiUnsupported": "この端末では会話 AI を使えません（{reason}）。定型応答で話せます。",
   "title.voiceOption": "歩行者の声（日本語 sanoTTS-jp・約6MB）",
+  "title.godModeNote":
+    "違反しても記録されず、パトカーに追われません。あとから設定 › 遊び方で切り替えられます。",
   "title.start": "スタート",
   "title.credits": "出典・ライセンス",
   "title.source": "ソースコード",
@@ -652,6 +654,8 @@ export const ja = {
   "arrival.stage.street": "車を道路へ出しています…",
   "toast.arrivalStillLoading": "読み込みが続いています。終わると運転できます",
   "toast.warped": "{place} に着きました",
+  "toast.deadEndAhead": "都市高速はこの先まだ走れません（行き止まり）",
+  "toast.deadEndLeft": "都市高速はこの先まだ走れないので、近くの一般道へ移しました",
   "warp.kind.landmark": "ランドマーク",
   "warp.kind.ward": "区（スポットの中心）",
   "warp.kind.licenseCenter": "運転免許試験場",
@@ -977,6 +981,8 @@ export const ja = {
   "hud.paused": "一時停止中（{key} で再開）",
   "hud.autopilotHow": "（{key}・運転操作で解除）",
   "hud.phoneButton": "スマホ ({key})",
+  "hud.share": "共有",
+  "hud.shareTitle": "この場所のリンクを共有（緯度・経度入り）",
   "incident.call119": "119 に通報",
   "incident.call110": "110 に通報",
   "incident.text":

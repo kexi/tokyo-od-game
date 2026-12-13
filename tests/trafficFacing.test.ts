@@ -35,7 +35,7 @@ const line = (pts: XY[], oneway: 0 | 1, width = 12): RoadLine => ({
 type Car = { id: number; seg: Segment; s: number; dir: 1 | -1; speed: number; deadEnd: number; half: number };
 type Inside = {
   cars: Car[];
-  noteFacing(c: unknown, facing: unknown, dt: number): void;
+  noteFacing(c: unknown, facing: unknown, holder: unknown, dt: number): void;
 };
 
 function traffic(lines: RoadLine[], control: TrafficControl | null = null) {
@@ -62,32 +62,54 @@ describe("traffic cars that stood for good (#186)", () => {
       ),
     ]);
     try {
-      const mk = (id: number) => ({ id, speed: 0, pilot: null, facing: 0, stuck: false });
+      const mk = (id: number) => ({
+        id,
+        speed: 0,
+        pilot: null,
+        facing: 0,
+        stuck: false,
+        heldBy: null as unknown,
+      });
       const older = mk(1);
       const younger = mk(2);
       for (let i = 0; i < 60 * 21; i++) {
-        inside.noteFacing(older, younger, 1 / 60);
-        inside.noteFacing(younger, older, 1 / 60);
+        inside.noteFacing(older, younger, null, 1 / 60);
+        inside.noteFacing(younger, older, null, 1 / 60);
       }
       expect(younger.stuck).toBe(true);
       expect(older.stuck).toBe(false);
       // Moving off again resets the count.
       const moving = { ...mk(3), speed: 2, facing: 15 };
-      inside.noteFacing(moving, older, 1 / 60);
+      inside.noteFacing(moving, older, null, 1 / 60);
       expect(moving.facing).toBe(0);
       // An older car whose partner is not counting (it is not held by this one) gives up itself.
       const lone = mk(4);
       const notCounting = mk(9);
-      for (let i = 0; i < 60 * 21; i++) inside.noteFacing(lone, notCounting, 1 / 60);
+      for (let i = 0; i < 60 * 21; i++) inside.noteFacing(lone, notCounting, null, 1 / 60);
       expect(lone.stuck).toBe(true);
       // Under 20 s nobody gives up.
       const a = mk(5);
       const b = mk(6);
       for (let i = 0; i < 60 * 19; i++) {
-        inside.noteFacing(a, b, 1 / 60);
-        inside.noteFacing(b, a, 1 / 60);
+        inside.noteFacing(a, b, null, 1 / 60);
+        inside.noteFacing(b, a, null, 1 / 60);
       }
       expect(a.stuck || b.stuck).toBe(false);
+      // Two cars at an angle that each stop for the other (never face to face) are a knot: the
+      // younger gives up after 20 s. One that stops for a car not stopping for it does not count.
+      const knotOld = mk(7);
+      const knotYoung = mk(8);
+      for (let i = 0; i < 60 * 21; i++) {
+        inside.noteFacing(knotOld, null, knotYoung, 1 / 60);
+        inside.noteFacing(knotYoung, null, knotOld, 1 / 60);
+      }
+      expect(knotYoung.stuck).toBe(true);
+      expect(knotOld.stuck).toBe(false);
+      const queued = mk(10);
+      const ahead = mk(11);
+      for (let i = 0; i < 60 * 21; i++) inside.noteFacing(queued, null, ahead, 1 / 60);
+      expect(queued.facing).toBe(0);
+      expect(queued.stuck).toBe(false);
     } finally {
       world.free();
     }

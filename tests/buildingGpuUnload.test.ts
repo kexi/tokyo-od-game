@@ -44,11 +44,17 @@ describe("cached building GPU resources", () => {
   });
 
   it("switches a hidden cached façade when 夜の窓 changes, and disposes it only when the tile leaves the CPU cache", async () => {
+    // A frame comes on the next task. Why not a frame that never comes: without a Worker the façade
+    // is prepared inline in 4 ms slices (FrameWork), and on a slow runner a slice runs over and waits
+    // for the next frame, so the preparation never finished and the test hung (main's Pages deploy).
     vi.stubGlobal(
       "requestAnimationFrame",
-      vi.fn(() => 0),
+      vi.fn((callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0)),
     );
-    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal(
+      "cancelAnimationFrame",
+      vi.fn((handle: number) => clearTimeout(handle)),
+    );
     const settings = GRAPHICS.settings;
     GRAPHICS.set({ ...settings, windows: "flat" });
     const buildings = new Buildings(
@@ -101,5 +107,5 @@ describe("cached building GPU resources", () => {
       buildings.tiles.dispose();
       vi.unstubAllGlobals();
     }
-  }, 30_000);
+  });
 });

@@ -154,3 +154,76 @@ export function endsAsBuilt(
   }
   return new Map([...out].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
+
+/**
+ * A dead end as a car meets it: the end station of the run's end chunk (lon, lat), and the unit
+ * vector out through the wall in metres east / north (from the station before it). The 3 m margin on
+ * a short end chunk is the stations' own spacing: the last two stations are never closer than that
+ * except on a chunk of one station, which gives no direction (left out).
+ */
+export type DeadEnd = { run: string; end: EndSide; lon: number; lat: number; outE: number; outN: number };
+
+/** Metres per degree of latitude near Tokyo (a few-metre answer is all deadEndAhead needs). */
+const M_PER_DEG_LAT = 110_950;
+
+/**
+ * Every loaded dead end (endsAhead: not ahead) with its point and its way out (DeadEnd), in id
+ * order. `chunksOf` gives a run's loaded chunks (the end chunk is the one with no prev / no next).
+ */
+export function deadEndPoints(
+  runs: ReadonlyMap<string, XwTileRun>,
+  chunksOf: (run: string) => readonly XwChunk[],
+): DeadEnd[] {
+  const out: DeadEnd[] = [];
+  const rangeOf = (run: string) => rangeOfChunks(chunksOf(run), STATION_STRIDE);
+  for (const [key, answer] of endsAhead(runs, rangeOf)) {
+    if (answer.ahead) continue;
+    const [run, side] = key.split(":") as [string, EndSide];
+    const list = chunksOf(run);
+    const chunk = side === "start" ? list.find((c) => c.prev === null) : list.find((c) => c.next === null);
+    if (!chunk) continue;
+    const n = chunk.st.length / STATION_STRIDE;
+    if (n < 2) continue;
+    const [i, j] = side === "start" ? [0, 1] : [n - 1, n - 2];
+    const at = (k: number) => [chunk.st[k * STATION_STRIDE + ST.lon], chunk.st[k * STATION_STRIDE + ST.lat]];
+    const [lon, lat] = at(i);
+    const [lon1, lat1] = at(j);
+    const e = (lon - lon1) * M_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
+    const nn = (lat - lat1) * M_PER_DEG_LAT;
+    const len = Math.hypot(e, nn);
+    if (len < 1e-6) continue;
+    out.push({ run, end: side, lon, lat, outE: e / len, outN: nn / len });
+  }
+  return out;
+}
+
+/**
+ * The nearest dead end a car at (lon, lat) heading (headE, headN) (a unit vector, east / north) is
+ * driving into: the end lies ahead of it by at most `maxM` along its way out, within `sideM` of the
+ * car's line across it, and the car faces out through it (cos ≥ 0.7, 45°). Null when none. The
+ * distance is along the way out, so a car past the face (pushed against the wall) still reads ≥ 0.
+ */
+export function deadEndAhead(
+  ends: readonly DeadEnd[],
+  lon: number,
+  lat: number,
+  headE: number,
+  headN: number,
+  maxM: number,
+  sideM = 8,
+): { end: DeadEnd; aheadM: number } | null {
+  let best: { end: DeadEnd; aheadM: number } | null = null;
+  for (const d of ends) {
+    const isFacing = headE * d.outE + headN * d.outN >= 0.7;
+    if (!isFacing) continue;
+    const e = (d.lon - lon) * M_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
+    const n = (d.lat - lat) * M_PER_DEG_LAT;
+    const along = e * d.outE + n * d.outN;
+    const across = Math.abs(-e * d.outN + n * d.outE);
+    const isNear = along >= -2 && along <= maxM && across <= sideM;
+    if (!isNear) continue;
+    const aheadM = Math.max(0, along);
+    if (!best || aheadM < best.aheadM) best = { end: d, aheadM };
+  }
+  return best;
+}

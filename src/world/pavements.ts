@@ -390,16 +390,29 @@ export class Pavements {
   }
 
   rebuild(polys: PavementPolygon[], frame: LocalFrame): void {
-    for (const _ of this.rebuildSteps(polys, frame)) {
+    for (const _ of this.rebuildSteps(polys, frame, () => false)) {
       /* synchronous compatibility path */
     }
   }
 
-  rebuildAsync(polys: PavementPolygon[], frame: LocalFrame, work: FrameWork): Promise<void> {
-    return work.run(this.rebuildSteps(polys, frame));
+  /**
+   * Lay `polys` a slice a frame; false if `isStale` turned true before they went in (nothing changed:
+   * the old paving and its collider stay).
+   */
+  rebuildAsync(
+    polys: PavementPolygon[],
+    frame: LocalFrame,
+    work: FrameWork,
+    isStale: () => boolean = () => false,
+  ): Promise<boolean> {
+    return work.run(this.rebuildSteps(polys, frame, isStale));
   }
 
-  private *rebuildSteps(polys: PavementPolygon[], frame: LocalFrame): Generator<void | boolean> {
+  private *rebuildSteps(
+    polys: PavementPolygon[],
+    frame: LocalFrame,
+    isStale: () => boolean,
+  ): Generator<void | boolean, boolean> {
     const indexedRings: Vector2[][][] = [];
     const byKind: Record<PavementKind, { pos: number[]; uv: number[]; idx: number[] }> = {
       sidewalk: { pos: [], uv: [], idx: [] },
@@ -411,6 +424,7 @@ export class Pavements {
     const gridOf = drawnGridOf(frame);
     for (const poly of polys) {
       yield;
+      if (isStale()) return false;
       const outline = poly.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;
       // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
@@ -474,6 +488,8 @@ export class Pavements {
         nextBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setEnabled(false));
         yield* this.colliderSteps(colliderPos, colliderIdx, nextBody);
       }
+      // Dropped before the swap: the finally removes the new body, the old paving stays whole.
+      if (isStale()) return false;
       // Keep the old ground solid during preparation; the new body is disabled until this swap.
       if (this.body) this.world.removeRigidBody(this.body);
       this.body = nextBody;
@@ -509,6 +525,7 @@ export class Pavements {
     } finally {
       if (!committed && nextBody) this.world.removeRigidBody(nextBody);
     }
+    return true;
   }
 
   private *colliderSteps(pos: number[], index: number[], body: RAPIER.RigidBody): Generator<void> {
