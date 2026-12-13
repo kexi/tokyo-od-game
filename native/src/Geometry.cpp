@@ -451,8 +451,13 @@ class Builder {
         const int lanes = r.forward + r.backward;
         if (r.width >= 5.9f && lanes >= 2)
             for (int i = 1; i < lanes; ++i) {
-                const float offset = (.5f - float(i) / lanes) * r.laneSpan();
+                const float offset = r.laneBoundary(i);
                 const bool center = r.forward == i;
+                if (center && r.median > 0) {
+                    for (float edge : {offset, offset - r.median})
+                        line(edge, gapA, len - gapB, .12f, white);
+                    continue;
+                }
                 if (center || r.noChange)
                     line(offset, gapA, len - gapB, .16f,
                          (center ? r.noOvertake : r.noChange) ? yellow : white);

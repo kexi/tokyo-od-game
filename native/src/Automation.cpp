@@ -57,6 +57,98 @@ Json nextLight(const Game& game) {
     });
     return result;
 }
+const char* surfaceName(std::optional<Feature::Kind> surface) {
+    return surface == Feature::Walk          ? "sidewalk"
+           : surface == Feature::Island      ? "island"
+           : surface == Feature::Carriageway ? "road"
+           : surface == Feature::Junction    ? "junction"
+           : surface == Feature::Water       ? "water"
+                                             : "unknown";
+}
+Json auditRoads(const City& city, Point center, float radius, size_t limit) {
+    const auto& graph = city.graph;
+    struct Totals {
+        int onFootway = 0, unknown = 0, overlap = 0;
+        bool sample(const City& city, Point p, Point lateral) {
+            const auto surface = city.surfaceAt(p);
+            const bool pedestrian = surface == Feature::Island || surface == Feature::Walk;
+            onFootway += int(pedestrian);
+            unknown += int(!surface);
+            const bool intersects =
+                pedestrian || city.onSidewalk(p - lateral) || city.onSidewalk(p + lateral);
+            overlap += int(intersects);
+            return intersects;
+        }
+        Json describe() const {
+            return {{"laneOnSidewalk", onFootway}, {"bodyOnSidewalk", overlap}, {"unknown", unknown}};
+        }
+    } before, after;
+    vector<Json> regressions;
+    int segments = 0, fitted = 0, samples = 0, entered = 0, leftWalk = 0;
+    for (const auto& road : graph.roads) {
+        const bool ground = !road.deck && !road.bridge && !road.underground;
+        if (!ground)
+            continue;
+        const auto a = road.a - graph.nodes[road.from].adjustment;
+        const auto b = road.b - graph.nodes[road.to].adjustment;
+        const bool nearby = distance(nearest(center, a, b), center) <= radius;
+        if (!nearby)
+            continue;
+        const int beforeCount = before.overlap, afterCount = after.overlap;
+        ++segments;
+        fitted += int(road.fitted);
+        Road original = road;
+        original.a = a;
+        original.b = b;
+        original.paintWidth = 0;
+        original.median = road.fitted ? road.originalMedian : road.median;
+        original.width = road.fitted ? road.originalWidth : road.width;
+        const int divisions = std::max(1, int(std::ceil(original.length() / 2)));
+        for (int i = 0; i < divisions; ++i) {
+            const float t = (i + .5f) / divisions;
+            const bool inside = distance(mix(a, b, t), center) <= radius;
+            if (!inside)
+                continue;
+            for (int sign : {-1, 1})
+                for (int lane = 0; lane < road.lanes(sign); ++lane) {
+                    const float u = sign > 0 ? t : 1 - t;
+                    const auto p = original.lanePoint(sign, u * original.length(), lane);
+                    const auto q = road.lanePoint(sign, u * road.length(), lane);
+                    const bool was = before.sample(city, p, left(original.direction()) * .92f);
+                    const bool now = after.sample(city, q, left(road.direction()) * .92f);
+                    entered += int(!was && now);
+                    leftWalk += int(was && !now);
+                    ++samples;
+                }
+        }
+        const int increase = after.overlap - afterCount - (before.overlap - beforeCount);
+        const bool worse = increase > 0;
+        if (worse)
+            regressions.push_back({{"roadId", &road - graph.roads.data()},
+                                   {"fitted", road.fitted},
+                                   {"added", increase},
+                                   {"name", road.name},
+                                   {"from", {rounded(road.a.x), rounded(road.a.z)}},
+                                   {"to", {rounded(road.b.x), rounded(road.b.z)}},
+                                   {"widthM", rounded(road.width)},
+                                   {"originalWidthM", rounded(original.width)},
+                                   {"shiftM", rounded(road.fitShift)},
+                                   {"medianM", rounded(road.median)},
+                                   {"lanes", road.forward + road.backward}});
+    }
+    std::stable_sort(regressions.begin(), regressions.end(),
+                     [](const Json& a, const Json& b) { return a.at("added") > b.at("added"); });
+    regressions.resize(std::min(limit, regressions.size()));
+    return {{"regressions", std::move(regressions)},
+            {"radiusM", radius},
+            {"segments", segments},
+            {"fitted", fitted},
+            {"samples", samples},
+            {"before", before.describe()},
+            {"after", after.describe()},
+            {"introduced", entered},
+            {"resolved", leftWalk}};
+}
 Json surroundings(const Game& game, const Json& request) {
     const auto here = game.position(), facing = game.direction();
     const float radius = request.value("radius", 80.f);
@@ -101,6 +193,9 @@ Json surroundings(const Game& game, const Json& request) {
     if (objects.size() > limit)
         objects.resize(limit);
     Json result = {{"objects", std::move(objects)}};
+    const bool requestedAudit = request.value("roadAudit", false);
+    if (requestedAudit)
+        result["roadAudit"] = auditRoads(*game.city, here, radius, limit);
     const auto& graph = game.city->graph;
     vector<Json> lines;
     graph.stopGrid.visit(here, radius, [&](int index) {
@@ -132,6 +227,9 @@ Json surroundings(const Game& game, const Json& request) {
         const auto& road = graph.roads[match.step.edge];
         result["lane"] = {{"roadId", match.step.edge},
                           {"widthM", road.width},
+                          {"fitted", road.fitted},
+                          {"shiftM", rounded(road.fitShift * match.step.sign)},
+                          {"medianM", rounded(road.median)},
                           {"forward", road.lanes(match.step.sign)},
                           {"opposing", road.lanes(-match.step.sign)},
                           {"leftOfCenterM", match.side},
@@ -155,12 +253,7 @@ Json surroundings(const Game& game, const Json& request) {
         for (int offset = -30; offset <= 30; offset++) {
             const auto q = p + left(facing) * offset;
             const auto surface = game.city->surfaceAt(q);
-            const auto* name = surface == Feature::Walk          ? "sidewalk"
-                               : surface == Feature::Island      ? "island"
-                               : surface == Feature::Carriageway ? "road"
-                               : surface == Feature::Junction    ? "junction"
-                               : surface == Feature::Water       ? "water"
-                                                                 : "unknown";
+            const auto* name = surfaceName(surface);
             const auto ground = game.city->ground(q);
             const auto nearest = graph.locate(q, 32, facing);
             Json row = {{"leftM", offset},
@@ -171,7 +264,12 @@ Json surroundings(const Game& game, const Json& request) {
             if (nearest) {
                 row["roadId"] = nearest.step.edge;
                 row["sideM"] = rounded(nearest.side);
-                row["widthM"] = rounded(graph.roads[nearest.step.edge].width);
+                const auto& road = graph.roads[nearest.step.edge];
+                row["widthM"] = rounded(road.width);
+                row["fitted"] = road.fitted;
+                row["forward"] = road.lanes(nearest.step.sign);
+                row["opposing"] = road.lanes(-nearest.step.sign);
+                row["shiftM"] = rounded(road.fitShift * nearest.step.sign);
             }
             samples.push_back(std::move(row));
         }

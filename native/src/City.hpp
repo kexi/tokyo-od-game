@@ -1,5 +1,6 @@
 #pragma once
 #include "Core.hpp"
+#include "StreetRules.hpp"
 #include <memory>
 #include <set>
 
@@ -86,6 +87,9 @@ struct Road {
     float width = 0, y0 = 0, y1 = 0;
     int forward = 1, backward = 1, limit = 0;
     float trimStart = 0, trimEnd = 0;
+    float median = 0, fitShift = 0, originalWidth = 0;
+    float surveyWidth = 0, originalMedian = 0, paintWidth = 0;
+    bool fitted = false, estimatedLanes = false;
     string name;
     bool deck = false, bridge = false, underground = false, noOvertake = false, noChange = false;
     bool stopForward = false, stopBack = false, posted = false;
@@ -97,19 +101,40 @@ struct Road {
     int endNode(int sign) const { return sign > 0 ? to : from; }
     int lanes(int sign) const { return sign > 0 ? forward : backward; }
     bool stop(int sign) const { return sign > 0 ? stopForward : stopBack; }
-    float laneSpan() const { return std::min(width - .55f, 3.5f * std::max(1, forward + backward)); }
+    float envelope() const { return surveyWidth > 0 ? surveyWidth : width; }
+    float shoulders() const { return surveyWidth > 0 ? 2 * rules::shoulder : .55f; }
+    float laneSpan() const {
+        const float nominal = paintWidth > 0 ? paintWidth : surveyWidth > 0 ? rules::laneWidth : 3.5f;
+        const int n = median > 0 ? 2 * std::max(forward, backward) : std::max(1, forward + backward);
+        return std::min(width - shoulders(), nominal * n + median);
+    }
+    float laneWidth(int sign = 1) const {
+        const bool divided = median > 0 && lanes(sign);
+        return divided ? (laneSpan() - median) * .5f / lanes(sign)
+                       : laneSpan() / std::max(1, forward + backward);
+    }
+    float laneBoundary(int index) const {
+        return index <= forward ? laneSpan() * .5f - laneWidth() * index
+                                : -laneSpan() * .5f + laneWidth(-1) * (forward + backward - index);
+    }
     float laneOffset(int sign, int lane = 0) const {
         const int n = std::max(1, forward + backward);
-        if (n == 1)
+        const bool single = n == 1;
+        if (single)
             return 0;
-        const float usable = laneSpan();
-        return (0.5f - (clamp(lane, 0, std::max(0, lanes(sign) - 1)) + 0.5f) / n) * usable;
+        const float slot = clamp(lane, 0, std::max(0, lanes(sign) - 1)) + .5f;
+        return median > 0 ? laneSpan() * .5f - slot * laneWidth(sign) : (.5f - slot / n) * laneSpan();
     }
     Point lanePoint(int sign, float along, int lane = 0) const {
         return start(sign) + direction(sign) * along + left(direction(sign)) * laneOffset(sign, lane);
     }
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
 };
+struct LaneEvidence {
+    int direction = 0, jartic = -1, forward = 0, backward = 0;
+    float width = 0, separation = 0;
+};
+void resolveLanes(Road& road, float surveyWidth, LaneEvidence evidence);
 struct Step {
     int edge = -1, sign = 1;
     bool operator==(const Step&) const = default;
@@ -120,6 +145,7 @@ struct Node {
     vector<Step> out;
     float radius = 0;
     int signal = -1;
+    Point adjustment{};
     bool junction() const { return out.size() >= 3; }
 };
 enum class Lamp { Green, Yellow, Red };
@@ -172,7 +198,12 @@ struct Route {
     void append(Point p);
     bool empty() const { return path.size() < 2; }
 };
+struct FitSummary {
+    int matched = 0, shifted = 0;
+    float maxShift = 0;
+};
 struct Graph {
+    FitSummary fit;
     vector<Node> nodes;
     vector<Road> roads;
     vector<Signal> signals;
@@ -180,7 +211,9 @@ struct Graph {
     vector<std::array<Step, 2>> through;
     Grid edges{48}, stopGrid{60};
     void build(vector<Road> segments, std::span<const SignalSite> lights, const Ring& stopSigns,
-               std::span<Crossing> crossings = {}, std::span<const Point> painted = {});
+               std::span<Crossing> crossings = {}, std::span<const Point> painted = {},
+               std::span<const Polygon> pavement = {});
+    void fitStreets(std::span<const Polygon> pavement);
     void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true) const;

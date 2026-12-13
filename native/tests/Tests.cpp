@@ -90,6 +90,84 @@ void checkJunctions() {
                 "crossing vehicles cannot have green together");
     }
 }
+void checkLaneCounts() {
+    Road road;
+    resolveLanes(road, 25, {0, 5, 3, 2, 0, 12});
+    require(road.forward == 3 && road.backward == 3, "a total JARTIC count does not mean five per direction");
+    resolveLanes(road, 34, {0, -1, 3, 3, 0, 13});
+    require(road.forward == 3 && road.backward == 3 && road.median == 2.75f,
+            "opposed one-way surveys share a divided carriageway");
+    require(road.laneOffset(1, 2) > road.median * .5f && road.laneOffset(-1, 2) > road.median * .5f,
+            "neither inside lane occupies the median");
+    resolveLanes(road, 9, {-1, 2, 1, 1, 0, 0});
+    require(road.forward == 0 && road.backward == 2 && road.median == 0,
+            "signed one-way overrides mapped traffic");
+    resolveLanes(road, 9, {0, -1, 4, 4, 0, 0});
+    require(road.forward == 1 && road.backward == 1,
+            "a nearby avenue cannot put eight lanes on a narrow street");
+    resolveLanes(road, 9, {-1, -1, 0, 0, 0, 0});
+    require(road.estimatedLanes && road.forward == 0 && road.backward == 1,
+            "a missing lane count is distinguishable");
+}
+void checkStreetFit() {
+    auto street = [](float x, float width = 9) {
+        Road r;
+        r.a = {x, 0};
+        r.b = {x, 32};
+        r.y0 = 3;
+        r.y1 = 4;
+        r.width = width;
+        return r;
+    };
+    auto area = [](Feature::Kind kind, float a, float b, float end = 34) {
+        return Polygon{kind, {{{a, -1}, {b, -1}, {b, end}, {a, end}}}};
+    };
+    auto fit = [](vector<Road> streets, vector<Polygon> areas) {
+        Graph graph;
+        graph.build(std::move(streets), {}, {}, {}, {}, areas);
+        return graph;
+    };
+    const auto offset = area(Feature::Carriageway, -1.5f, 5.5f);
+    auto graph = fit({street(0)}, {offset});
+    const auto& r = graph.roads.front();
+    require(graph.fit.matched == 1 && graph.fit.shifted == 1, "the surveyed street moves");
+    require(r.fitShift > 1.75f && r.fitShift < 2.1f && r.width == 7,
+            "a two metre bias and seven metre width");
+    require(r.a == graph.nodes[r.from].p && r.b == graph.nodes[r.to].p && r.y0 == 3 && r.y1 == 4,
+            "the graph stays connected and keeps its measured levels");
+    require(graph.locate({2, 16}, .4f).gap < .4f, "the spatial lookup moves with the carriageway");
+    auto bridge = street(0);
+    bridge.bridge = true;
+    require(fit({bridge}, {offset}).fit.matched == 0, "a surface survey cannot move a bridge");
+    require(fit({street(0)}, {offset, area(Feature::Junction, -9, 9)}).fit.matched == 0,
+            "junctions do not set widths");
+    require(fit({street(0)}, {area(Feature::Carriageway, 1, 6, 10)}).fit.matched == 0,
+            "insufficient coverage");
+    require(fit({street(0)}, {area(Feature::Carriageway, 4.6f, 7.5f)}).fit.matched == 0, "excessive shift");
+    auto split = area(Feature::Carriageway, -5, 5);
+    split.rings.push_back({{-.5f, -.5f}, {-.5f, 33}, {.5f, 33}, {.5f, -.5f}});
+    const auto divided =
+        fit({street(0, 10)}, {split, area(Feature::Island, -.5f, .5f), area(Feature::Island, 5, 6)});
+    const auto& lanes = divided.roads.front();
+    require(lanes.median == 1 && lanes.width == 10 && lanes.laneOffset(1) > 2,
+            "an inner hole is a median only when an island joins two carriageways");
+    const auto adjacent = fit({street(0, 12), street(9, 12)}, {area(Feature::Carriageway, -4.5f, 13.5f)});
+    for (const auto& piece : adjacent.roads)
+        require(piece.fitted && piece.width < 9.5f && piece.fitShift == 0,
+                "parallel streets divide the survey");
+    auto leg = street(0);
+    leg.a.z = -10;
+    leg.b.z = 0;
+    leg.y0 = leg.y1 = 3;
+    leg.bridge = true;
+    const auto anchored = fit({street(0), leg}, {offset});
+    const auto& moved = anchored.roads.front();
+    require(moved.a.x == 0 && moved.b.x > 1 && moved.b.x < 1.68f, "bridge anchor and three degree taper");
+    const auto narrow = fit({street(0)}, {area(Feature::Carriageway, -2, 2)});
+    require(narrow.roads[0].forward == 1 && narrow.roads[0].backward == 1 &&
+                narrow.roads[0].laneWidth() >= 2.75f,
+            "a narrow measurement keeps the recorded lanes");
+}
 void checkThroughRoads() {
     auto oneWay = [](Point a, Point b) {
         Road r;
@@ -204,6 +282,8 @@ int main(int argc, char** argv) try {
     checkModels(root);
     checkControls();
     checkThroughRoads();
+    checkStreetFit();
+    checkLaneCounts();
     checkJunctions();
     checkCity(catalog, {});
     if (argc >= 3) {

@@ -351,6 +351,9 @@
           "type": "number",
           "minimum": -60,
           "maximum": 160
+        },
+        "roadAudit": {
+          "type": "boolean"
         }
       },
       "required": ["op"],

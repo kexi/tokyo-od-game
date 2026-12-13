@@ -15,7 +15,7 @@ string present(const Json& row, size_t index) {
     return row.size() > index && row[index].is_string() ? row[index].get<string>() : "";
 }
 struct Rule {
-    enum Type { Lanes, Name, Speed, OneWay, Yellow, NoChange, Section, Closure, Count };
+    enum Type { Lanes, Name, Speed, OneWay, Yellow, NoChange, Section, Closure, LaneCount, Count };
     Point a, b;
     Type kind;
     int value = 0, back = 0;
@@ -79,6 +79,8 @@ struct Sources {
         }
     }
     void regs(const Json& tile, City& city) {
+        for (const auto& a : arrayOf(tile, "lanes"))
+            add(a, 1, Rule::LaneCount, a[0]);
         for (const auto& a : arrayOf(tile, "speed"))
             add(a, 1, Rule::Speed, a[0]);
         for (const auto& a : arrayOf(tile, "speedZone"))
@@ -142,6 +144,113 @@ struct Sources {
                 segments.push_back(std::move(r));
             }
         }
+    }
+    LaneEvidence laneEvidence(const Road& line, const Grid& live, std::span<const Road> streets) const {
+        using namespace rules;
+        const auto axis = line.direction();
+        const float parallel = std::cos(PARALLEL_DEGREES * rad);
+        const float reach = std::min(float(GRID_REACH), line.width * .5f + OSM_ONEWAY_REACH);
+        const float wide = std::max(float(MATCH_DIST), line.width * .5f + 2.f);
+        const int samples = line.length() < 20 ? 1 : 3;
+        const int majority = samples / 2 + 1;
+        const auto mutual = [&](Point p, Point dir, float gap) {
+            bool closer = false;
+            live.visit(p, gap, [&](int id) {
+                const bool within = size_t(id) < streets.size();
+                if (!within || closer)
+                    return;
+                const auto& other = streets[id];
+                const bool parallelStreet =
+                    &other != &line && std::abs(dot(dir, other.direction())) >= parallel;
+                if (parallelStreet && distance(p, nearest(p, other.a, other.b)) < gap - .02f)
+                    closer = true;
+            });
+            return !closer;
+        };
+        struct Vote {
+            std::array<int, 3> observations{};
+            int winner(int majority) const {
+                int count = 0, best = 0;
+                for (int n : observations) {
+                    const int votes = int(std::count(observations.begin(), observations.end(), n));
+                    const bool wins =
+                        n > 0 && votes >= majority && (votes > count || (votes == count && n > best));
+                    if (wins) {
+                        best = n;
+                        count = votes;
+                    }
+                }
+                return best;
+            }
+        } f, b, widths;
+        vector<float> separation;
+        int votes = 0, listed = 0, count = 0, osmDirection = 0;
+        for (int k = 0; k < samples; ++k) {
+            const auto p = mix(line.a, line.b, samples == 1 ? .5f : .2f + .3f * k);
+            struct Hit {
+                const Rule* rule = nullptr;
+                float gap = 1e6f;
+                Point point{};
+                int sign = 0;
+            } control, lanes, mapped[2];
+            grid.visit(p, std::max(reach, wide), [&](int i) {
+                const auto& rule = lines[i];
+                const bool relevant =
+                    rule.kind == Rule::OneWay || rule.kind == Rule::LaneCount || rule.kind == Rule::Lanes;
+                if (!relevant)
+                    return;
+                const auto dir = unit(rule.b - rule.a);
+                const float cosine = dot(dir, axis);
+                const bool aligned = std::abs(cosine) > parallel;
+                if (!aligned)
+                    return;
+                const int sign = cosine > 0 ? 1 : -1;
+                const auto q = nearest(p, rule.a, rule.b);
+                const float gap = distance(p, q);
+                const bool laneSurvey = rule.kind == Rule::Lanes;
+                const float limit = rule.kind == Rule::LaneCount ? wide
+                                    : laneSurvey && !rule.back   ? reach
+                                                                 : float(MATCH_DIST);
+                auto& hit = laneSurvey ? mapped[sign < 0] : rule.kind == Rule::OneWay ? control : lanes;
+                const bool candidate = gap <= limit && gap < hit.gap;
+                if (!candidate || (laneSurvey && !mutual(q, dir, gap)))
+                    return;
+                hit = {&rule, gap, q, sign};
+            });
+            votes += control.sign;
+            if (lanes.rule) {
+                ++listed;
+                count = std::max(count, lanes.rule->value);
+            }
+            const bool divided =
+                mapped[0].rule && mapped[1].rule && !mapped[0].rule->back && !mapped[1].rule->back;
+            if (divided)
+                separation.push_back(std::abs(dot(mapped[0].point - mapped[1].point, left(axis))));
+            for (auto hit : mapped) {
+                if (!hit.rule)
+                    continue;
+                const auto& row = *hit.rule;
+                const bool whole = row.back || (!divided && (control.sign || hit.gap < line.width * .3f));
+                if (whole)
+                    widths.observations[k] = int(std::round(row.width * 10));
+                const bool sole =
+                    !row.back && !divided && !mapped[hit.sign > 0].rule && hit.gap < line.width * .3f;
+                if (sole)
+                    osmDirection += hit.sign;
+                f.observations[k] = std::max(f.observations[k], hit.sign > 0 ? row.value : row.back);
+                b.observations[k] = std::max(b.observations[k], hit.sign < 0 ? row.value : row.back);
+            }
+        }
+        const int direction = std::abs(votes) >= majority ? votes : osmDirection;
+        const bool signedRoad = std::abs(direction) >= majority;
+        const bool divided = int(separation.size()) >= majority;
+        std::sort(separation.begin(), separation.end());
+        return {signedRoad ? (direction > 0 ? 1 : -1) : 0,
+                listed >= majority ? count : -1,
+                f.winner(majority),
+                b.winner(majority),
+                widths.winner(majority) * .1f,
+                divided ? separation[separation.size() / 2] : 0.f};
     }
     void match(Road& road) const {
         const auto p = (road.a + road.b) * .5f, dir = road.direction();
@@ -288,6 +397,7 @@ void streets(City& city, Sources& source) {
                     insert(line[i - 1], line[i], f.width, f.bridge);
         }
     }
+    const size_t surveyed = raw.size();
     // Keep the same graph and rules when outside the nine live vector tiles or when offline.
     for (auto kind : {Rule::Lanes, Rule::Name, Rule::OneWay, Rule::Speed, Rule::Section})
         for (const auto& row : source.lines) {
@@ -318,8 +428,13 @@ void streets(City& city, Sources& source) {
                 insert(a, b, clamp(width, 2.5f, 38.f), false);
             }
         }
-    for (auto& line : raw) {
+    const std::span<const Road> survey(raw.data(), surveyed);
+    for (size_t id = 0; id < raw.size(); ++id) {
+        auto line = raw[id];
         source.match(line);
+        const bool measured = id < surveyed;
+        if (measured)
+            resolveLanes(line, raw[id].width, source.laneEvidence(raw[id], live, survey));
         const int cuts = std::max(1, int(std::ceil(line.length() / 18.f)));
         for (int i = 0; i < cuts; ++i) {
             auto piece = line;
@@ -552,7 +667,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         for (int i = -1; i <= 1; ++i)
             loadLocalTile(catalog, tile.offset(i, j), source, *this);
     streets(*this, source);
-    graph.build(std::move(source.segments), source.lights, source.stops, crossings, source.painted);
+    graph.build(std::move(source.segments), source.lights, source.stops, crossings, source.painted, polygons);
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
         if (area.rings.empty() || area.kind == Feature::Track || area.kind == Feature::Park)
@@ -570,6 +685,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     architecture(catalog, *this);
     log("city_ready", {{"roads", graph.roads.size()},
                        {"signals", graph.signals.size()},
+                       {"fittedRoads", graph.fit.matched},
+                       {"shiftedRoads", graph.fit.shifted},
+                       {"maxShiftM", graph.fit.maxShift},
                        {"buildings", buildings.size()},
                        {"trees", trees.size()},
                        {"online", survey.online()}});
