@@ -96,6 +96,7 @@ just build-app             # dist/ に本番ビルド
 | パス                                         | 役割                                                                                                                        |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `src/gpu/`                                   | WebGPU 描画エンジン、WGSL シェーダーの生成、シーングラフ、glTF モデルの読み込み                                             |
+| `src/tiles/`                                 | 3D Tiles の描画（3d-tiles-renderer の core に、three 層の描画・範囲・GPU 解放を src/gpu で移植）                            |
 | `src/geo/`                                   | WGS84・ECEF・ENU の変換、浮動原点（LocalFrame）、タイル座標、太陽位置                                                       |
 | `src/world/`                                 | 地形（DEM→メッシュ＋trimesh コライダ）、PLATEAU 建物（3d-tiles-renderer＋コライダ＋窓のシェーダ）、空・天気、都営バス       |
 | `src/physics/`                               | Rapier のレイキャスト車両                                                                                                   |

@@ -14,7 +14,7 @@ import {
   Scene,
   Vector3,
   LinearFilter,
-} from "three";
+} from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";

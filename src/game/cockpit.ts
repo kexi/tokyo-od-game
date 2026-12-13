@@ -13,9 +13,9 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
-} from "three";
-import type { WebGPURenderer } from "three/webgpu";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+} from "../gpu";
+import type { WebGPURenderer } from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { GRAPHICS, QUALITY } from "../device";
 import { warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
@@ -382,7 +382,6 @@ export class Cockpit {
       near.quaternion.copy(camera.quaternion);
       near.fov = camera.fov;
       near.aspect = camera.aspect;
-      near.coordinateSystem = camera.coordinateSystem;
       near.updateProjectionMatrix();
       near.updateMatrixWorld();
       if (updateMirrors) this.updateMirror(renderer, scene, near);

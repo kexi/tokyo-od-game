@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Scene, Vector3 } from "three";
+import { Scene, Vector3 } from "../src/gpu";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PARAPET_WIDTH } from "../src/expressway/assumptions";
 import { XW_VERSION, type XwChunk, type XwMeta, type XwRunSummary } from "../src/expressway/format";

@@ -7,6 +7,7 @@ import {
   NON_PRESET,
   needsReload,
   parseGraphics,
+  PRESET_ITEMS,
   PRESETS,
   SHADER_PREBUILD_DEFAULT,
   withItem,
@@ -24,7 +25,7 @@ describe("画質", () => {
 
   it("gives every preset a valid option for every item it sets", () => {
     for (const preset of Object.values(PRESETS))
-      for (const item of GRAPHICS_ITEMS) expect(item.options.map((o) => o.value)).toContain(preset[item.key]);
+      for (const item of PRESET_ITEMS) expect(item.options.map((o) => o.value)).toContain(preset[item.key]);
   });
 
   it("turns カスタム when an item is changed by hand, and back when it matches a preset again", () => {
@@ -108,15 +109,13 @@ describe("画質", () => {
       expect(parseGraphics({ shaderPrebuild: "off" }, true).shaderPrebuild).toBe("off");
     });
 
-    it("is not a quality level: off keeps the preset, a preset keeps off, and 描画方式 stays too", () => {
+    it("is not a quality level: off keeps the preset, and a preset keeps off", () => {
       const off = withItem(withPreset("high"), "shaderPrebuild", "off");
       expect(off.shaderPrebuild).toBe("off");
       expect(off.preset).toBe("high");
-      const both = withItem(off, "backend", "webgl");
       for (const preset of ["ultra", "high", "medium", "low"] as const) {
-        const chosen = withPreset(preset, both);
+        const chosen = withPreset(preset, off);
         expect(chosen.shaderPrebuild).toBe("off");
-        expect(chosen.backend).toBe("webgl");
         expect(chosen.preset).toBe(preset);
       }
       expect(PRESET_ITEMS.map((i) => i.key)).not.toContain("shaderPrebuild");

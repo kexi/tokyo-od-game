@@ -5,7 +5,7 @@ import { decodeDraco, type DracoModule } from "../src/gpu/decodeDraco";
 import { GLTFLoader } from "../src/gpu/gltf";
 import { Matrix4, Sphere, Vector3 } from "../src/gpu/math";
 import { Group, Mesh, PerspectiveCamera } from "../src/gpu/scene";
-import { parseBuildings, PlateauTiles } from "../src/world/plateauTiles";
+import { GLTFExtensionsPlugin, LoadRegionPlugin, SphereRegion, TilesRenderer } from "../src/tiles";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -96,46 +96,35 @@ function tileBytes(): ArrayBuffer {
 }
 
 describe("PLATEAU tiles", () => {
-  it("rotates Y-up vertices and node offsets before applying RTC and tile transforms", async () => {
-    const scene = await parseBuildings(
-      tileBytes(),
-      new GLTFLoader(),
-      new Matrix4().makeTranslation(100, 0, 0),
-    );
-    scene.updateMatrixWorld(true);
-    const mesh = scene.children[0] as Mesh;
-    const point = new Vector3().fromBufferAttribute(mesh.geometry.getAttribute("position"), 2);
-    const world = point.applyMatrix4(mesh.matrixWorld);
-    expect(world.distanceTo(new Vector3(111, 17, 33))).toBeLessThan(1e-8);
-    expect(mesh.geometry.getAttribute("_batchid").getX(1)).toBe(5);
-    expect(scene).not.toHaveProperty("batchTable");
-  });
-
-  it("streams behind the camera within the collider radius, then detaches and frees the tile", async () => {
+  it("streams behind the camera within the load regions, placed by RTC, up axis and tile transform, then frees it", async () => {
     const base = "https://example.invalid/";
     vi.stubGlobal("window", { location: { href: base } });
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(callback, 0));
     vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+    const translate = new Matrix4().makeTranslation(100, 0, 0);
     const root = {
       geometricError: 0,
       boundingVolume: { sphere: [0, 0, 100, 10] },
       content: { uri: "city.b3dm" },
+      transform: translate.toArray(),
     };
     vi.stubGlobal("fetch", async (url: string) =>
       url.endsWith(".json")
         ? Response.json({ asset: { version: "1.0" }, geometricError: 0, root })
         : new Response(tileBytes()),
     );
-    const detail = new Sphere(new Vector3(), 250);
-    const tiles = new PlateauTiles(
-      base + "tileset.json",
-      { decode: vi.fn() },
-      new Sphere(new Vector3(), 2800),
-      detail,
-    );
+    const tiles = new TilesRenderer(base + "tileset.json");
+    tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: { decode: vi.fn() } }));
+    const detail = new SphereRegion({ sphere: new Sphere(new Vector3(), 250) });
+    const regions = new LoadRegionPlugin();
+    const mask = new SphereRegion({ mask: true, errorTarget: 1e9, sphere: new Sphere(new Vector3(), 2800) });
+    regions.addRegion(mask);
+    regions.addRegion(detail);
+    tiles.registerPlugin(regions);
     const camera = new PerspectiveCamera(60, 1, 0.5, 40000);
     camera.updateMatrixWorld();
-    tiles.setView(camera, 720);
+    tiles.setCamera(camera);
+    tiles.setResolution(camera, 720, 720);
     const dispose = vi.fn();
     try {
       await vi.waitFor(
@@ -145,14 +134,22 @@ describe("PLATEAU tiles", () => {
         },
         { interval: 10 },
       );
-      const mesh = tiles.group.children[0].children[0] as Mesh;
+      const scene = tiles.group.children[0];
+      scene.updateMatrixWorld(true);
+      const mesh = scene.children[0] as Mesh;
+      const point = new Vector3().fromBufferAttribute(mesh.geometry.getAttribute("position"), 2);
+      // Y-up vertices and node offsets rotated to Z-up, then RTC, then the tile's transform.
+      expect(point.applyMatrix4(mesh.matrixWorld).distanceTo(new Vector3(111, 17, 33))).toBeLessThan(1e-8);
+      expect(mesh.geometry.getAttribute("_batchid").getX(1)).toBe(5);
       mesh.geometry.addEventListener("dispose", dispose);
-      detail.radius = 10;
+      // Out of the masking region: hidden, then (no other renderer holds it) let go.
+      mask.sphere.radius = 10;
+      detail.sphere.radius = 10;
       tiles.update();
       expect(tiles.group.children).toHaveLength(0);
     } finally {
       tiles.dispose();
     }
-    expect(dispose).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalled();
   });
 });

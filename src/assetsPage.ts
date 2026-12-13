@@ -22,6 +22,7 @@ import { DRACOLoader, type GLTF, GLTFLoader } from "./gpu/gltf";
 import manifestJson from "../assets/manifest.yml";
 import type { AssetKind, Maker, ResolvedAssetEntry, ResolvedAssetManifest } from "./data/assetManifest";
 import { REPO_URL } from "./game/credits";
+import { retireObject } from "./render/retire";
 
 /**
  * アセット管理: every asset in the register (assets/manifest.yml), grouped by kind, with its name,
@@ -320,7 +321,7 @@ function refreshSummary(): void {
 // ---------------------------------------------------------------- 3D viewer
 
 function releaseModel({ scene, materials }: GLTF): void {
-  scene.removeFromParent();
+  retireObject(scene);
   const geometries = new Set<BufferGeometry>();
   // Some lighting variants have images but are never attached to a mesh in the default scene.
   const allMaterials = new Set<Material>(materials);
@@ -466,7 +467,7 @@ class ModelView {
 
   private clearMarkers(): void {
     for (const marker of this.markers) {
-      marker.removeFromParent();
+      retireObject(marker);
       marker.geometry.dispose();
       marker.material.dispose();
     }

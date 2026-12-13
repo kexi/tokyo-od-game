@@ -56,7 +56,9 @@ export class Box3 {
     return this;
   }
   setFromObject(root: Object3D) {
-    this.makeEmpty();
+    return this.makeEmpty().expandByObject(root);
+  }
+  expandByObject(root: Object3D) {
     const part = new Box3();
     root.updateWorldMatrix(true, true);
     root.traverse((node) => {
@@ -67,6 +69,21 @@ export class Box3 {
       if (geometry.boundingBox) this.union(part.copy(geometry.boundingBox).applyMatrix4(node.matrixWorld));
     });
     return this;
+  }
+  containsPoint({ x, y, z }: XYZ) {
+    const { min, max } = this;
+    return x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z;
+  }
+  intersectsBox(box: Box3) {
+    const { min, max } = this;
+    return !(
+      box.max.x < min.x ||
+      box.min.x > max.x ||
+      box.max.y < min.y ||
+      box.min.y > max.y ||
+      box.max.z < min.z ||
+      box.min.z > max.z
+    );
   }
   applyMatrix4(m: Matrix4) {
     const empty = this.isEmpty();
@@ -101,6 +118,13 @@ export class Sphere {
   }
   distanceToPoint(p: XYZ) {
     return this.center.distanceTo(p) - this.radius;
+  }
+  containsPoint(p: XYZ) {
+    return this.center.distanceToSquared(p) <= this.radius * this.radius;
+  }
+  intersectsSphere(other: Sphere) {
+    const r = this.radius + other.radius;
+    return this.center.distanceToSquared(other.center) <= r * r;
   }
   applyMatrix4(m: Matrix4) {
     this.center.applyMatrix4(m);
@@ -142,6 +166,21 @@ export class Plane {
   }
   distanceToPoint(p: XYZ) {
     return this.normal.dot(p) + this.constant;
+  }
+  setFromNormalAndCoplanarPoint(normal: XYZ, point: XYZ) {
+    this.normal.copy(normal);
+    this.constant = -this.normal.dot(point);
+    return this;
+  }
+  negate() {
+    this.constant *= -1;
+    this.normal.negate();
+    return this;
+  }
+  copy(plane: Plane) {
+    this.normal.copy(plane.normal);
+    this.constant = plane.constant;
+    return this;
   }
 }
 

@@ -5,7 +5,7 @@ import { classifyTurn, laneAllows, laneIndex, type Turn } from "../../game/navig
 import { TURN_JUDGED_M } from "../../game/signalOmission";
 import { VIOLATIONS } from "../../game/traffic";
 import type { LaneUse } from "../../world/regulations";
-import type { Vector3 } from "three";
+import type { Vector3 } from "../../gpu";
 import { violation, type Rule, type RuleContext, type RuleEvent } from "../types";
 
 /** The turn as the records write it (the words TURN_WORDS had), translated back on screen. */

@@ -2,7 +2,6 @@ import {
   AdditiveBlending,
   BackSide,
   CustomBlending,
-  DataArrayTexture,
   DoubleSide,
   NoBlending,
   type Material,
@@ -68,7 +67,9 @@ export class Pipelines {
     });
   }
   private layout(inputs: ShaderInputs) {
-    const key = inputs.textures.map((n) => (n.value instanceof DataArrayTexture ? "a" : "t")).join("");
+    const key = inputs.textures
+      .map((n) => (n.dimension === "2d-array" ? "a" : n.dimension === "3d" ? "3" : "t"))
+      .join("");
     const existing = this.layouts.get(key);
     if (existing) return existing;
     const entries: GPUBindGroupLayoutEntry[] = [];
@@ -77,7 +78,7 @@ export class Pipelines {
       entries.push({
         binding: entries.length,
         visibility,
-        texture: { viewDimension: t === "a" ? "2d-array" : "2d" },
+        texture: { viewDimension: t === "a" ? "2d-array" : t === "3" ? "3d" : "2d" },
       });
       entries.push({ binding: entries.length, visibility, sampler: {} });
     }
@@ -116,6 +117,7 @@ export class Pipelines {
     if (found && found.fog === s.fog) return found;
     const { code, names, buffers, inputs } = program(mesh, m, s.kind, s.fog, s.display, this.shared);
     const shadow = s.kind === "shadow";
+    const cutsShadow = shadow && (m.alphaTest > 0 || m.maskNode !== null);
     const blend = blendState(m);
     const slope = m.polygonOffset ? m.polygonOffsetFactor : 0;
     const bias = m.polygonOffset ? Math.round(m.polygonOffsetUnits) : 0;
@@ -133,12 +135,16 @@ export class Pipelines {
         label,
         layout: layout.pipeline,
         vertex: { module, buffers },
-        fragment: shadow
-          ? undefined
-          : {
-              module,
-              targets: [{ format: s.format, blend, writeMask: m.colorWrite ? GPUColorWrite.ALL : 0 }],
-            },
+        // A shadow caster cut out by its alpha keeps a fragment stage (it discards), with no colour.
+        fragment:
+          shadow && !cutsShadow
+            ? undefined
+            : {
+                module,
+                targets: shadow
+                  ? []
+                  : [{ format: s.format, blend, writeMask: m.colorWrite ? GPUColorWrite.ALL : 0 }],
+              },
         primitive: {
           topology: lines ? "line-list" : "triangle-list",
           frontFace: mirrored ? "cw" : "ccw",
@@ -168,12 +174,12 @@ export class Pipelines {
     states.set(key, result);
     return result;
   }
-  bind(state: DrawState, images: Images) {
+  bind(state: DrawState, images: Images, material: Material) {
     if (!state.layout) return;
     const textures = state.inputs.textures;
     let changed = !state.group;
     for (let i = 0; i < textures.length; i++) {
-      const view = images.get(textures[i].value).view;
+      const view = images.get(textures[i].valueFor(material)).view;
       if (state.views[i] !== view) {
         state.views[i] = view;
         changed = true;
@@ -182,7 +188,7 @@ export class Pipelines {
     if (changed) {
       const entries: GPUBindGroupEntry[] = [];
       for (const node of textures) {
-        const { view, sampler } = images.get(node.value);
+        const { view, sampler } = images.get(node.valueFor(material));
         entries.push(
           { binding: entries.length, resource: view },
           { binding: entries.length + 1, resource: sampler },

@@ -179,6 +179,19 @@ export class Vector3 {
   setFromMatrixPosition(m: Matrix4) {
     return this.fromArray(m.elements, 12);
   }
+  setFromMatrixColumn(m: Matrix4, index: number) {
+    return this.fromArray(m.elements, index * 4);
+  }
+  addScalar(s: number) {
+    return this.set(this.x + s, this.y + s, this.z + s);
+  }
+  clamp(min: XYZ, max: XYZ) {
+    return this.set(
+      Math.max(min.x, Math.min(max.x, this.x)),
+      Math.max(min.y, Math.min(max.y, this.y)),
+      Math.max(min.z, Math.min(max.z, this.z)),
+    );
+  }
   applyMatrix3(m: Matrix3) {
     const { x, y, z } = this,
       e = m.elements;
@@ -482,6 +495,9 @@ export class Quaternion {
   invert() {
     return this.set(-this.x, -this.y, -this.z, this.w);
   }
+  conjugate() {
+    return this.invert();
+  }
   dot(v: XYZW) {
     return this.x * v.x + this.y * v.y + this.z * v.z + this.w * v.w;
   }
@@ -558,6 +574,33 @@ export class Matrix3 {
       (b * g - a * h) / det,
       (a * e - b * d) / det,
     );
+  }
+  multiply(m: Matrix3) {
+    return this.multiplyMatrices(this, m);
+  }
+  premultiply(m: Matrix3) {
+    return this.multiplyMatrices(m, this);
+  }
+  multiplyMatrices(a: Matrix3, b: Matrix3) {
+    const x = a.elements.slice(),
+      y = b.elements.slice(),
+      m = this.elements;
+    for (let c = 0; c < 3; c++)
+      for (let r = 0; r < 3; r++)
+        m[c * 3 + r] = x[r] * y[c * 3] + x[3 + r] * y[c * 3 + 1] + x[6 + r] * y[c * 3 + 2];
+    return this;
+  }
+  transpose() {
+    const [a, d, g, b, e, h, c, f, i] = this.elements;
+    return this.set(a, d, g, b, e, h, c, f, i);
+  }
+  copy(m: Matrix3) {
+    this.elements.splice(0, 9, ...m.elements);
+    return this;
+  }
+  setFromMatrix4(m: Matrix4) {
+    const e = m.elements;
+    return this.set(e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]);
   }
   getNormalMatrix(m: Matrix4) {
     const e = m.elements;
@@ -730,6 +773,15 @@ export class Matrix4 {
   }
   makeTranslation(x: number | XYZ, y = 0, z = 0) {
     return this.identity().setPosition(x, y, z);
+  }
+  scale(v: XYZ) {
+    const e = this.elements;
+    for (let i = 0; i < 4; i++) {
+      e[i] *= v.x;
+      e[4 + i] *= v.y;
+      e[8 + i] *= v.z;
+    }
+    return this;
   }
   makeScale(x: number, y: number, z: number) {
     return this.set(x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1);

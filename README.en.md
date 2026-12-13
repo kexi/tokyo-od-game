@@ -96,6 +96,7 @@ Mark each asset OK or 要修正 (needs fixing), write instructions, place pins (
 | Path                                         | Role                                                                                                                                                         |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/gpu/`                                   | WebGPU renderer, WGSL shader generation, scene graph and glTF model loading                                                                                  |
+| `src/tiles/`                                 | 3D Tiles: 3d-tiles-renderer's core with its three.js layer (renderer, load regions, GPU unload) ported onto src/gpu                                          |
 | `src/geo/`                                   | Conversions between WGS84, ECEF and ENU, the floating origin (LocalFrame), tile coordinates, the sun position                                                |
 | `src/world/`                                 | Terrain (DEM → mesh + trimesh collider), PLATEAU buildings (3d-tiles-renderer + colliders + window shader), sky and weather, Toei buses                      |
 | `src/physics/`                               | Rapier raycast vehicle                                                                                                                                       |

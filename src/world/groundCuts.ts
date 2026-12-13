@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { XwChunk } from "../expressway/format";
 import { TERRAIN_ZOOM } from "../config";
 import type { LocalFrame } from "../geo/frame";

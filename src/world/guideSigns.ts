@@ -12,9 +12,9 @@ import {
   type BufferGeometry,
   type Material,
   type Scene,
-} from "three";
+} from "../gpu";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";
 import { log, warn } from "../log";

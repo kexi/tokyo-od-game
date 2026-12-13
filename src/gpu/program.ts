@@ -1,4 +1,4 @@
-import { MeshStandardMaterial, DataArrayTexture, type Material } from "./material";
+import { MeshStandardMaterial, type Material } from "./material";
 import { InstancedMesh, Sprite, type Mesh } from "./scene";
 import {
   PASS_SLOTS,
@@ -33,12 +33,46 @@ fn encode(v:vec3f)->vec3f {
 fn linearize(v:vec3f)->vec3f {
  return select(pow((v+0.055)/1.055,vec3f(2.4)),v/12.92,v<=vec3f(0.04045));
 }
-fn displayColor(c:vec4f)->vec4f{
+fn toneMapAces(color:vec3f)->vec3f{
  let a=mat3x3f(0.59719,0.076,0.0284, 0.35458,0.90834,0.13383, 0.04823,0.01566,0.83777);
  let b=mat3x3f(1.60475,-0.10208,-0.00327, -0.53108,1.10813,-0.07276, -0.07367,-0.00605,1.07602);
- let v=a*c.rgb*(frame.eye.w/0.6);
+ let v=a*color/0.6;
  let fit=(v*(v+0.0245786)-0.000090537)/(v*((v+0.432951)*0.983729)+0.238081);
- return vec4f(encode(saturate(b*fit)),c.a);
+ return saturate(b*fit);
+}
+fn toneMapAgx(color:vec3f)->vec3f{
+ let toRec2020=mat3x3f(0.6274,0.0691,0.0164, 0.3293,0.9195,0.088, 0.0433,0.0113,0.8956);
+ let inset=mat3x3f(0.856627153315983,0.137318972929847,0.11189821299995, 0.0951212405381588,0.761241990602591,0.0767994186031903, 0.0482516061458583,0.101439036467562,0.811302368396859);
+ let outset=mat3x3f(1.1271005818144368,-0.1413297634984383,-0.14132976349843826, -0.11060664309660323,1.157823702216272,-0.11060664309660294, -0.016493938717834573,-0.016493938717834257,1.2519364065950405);
+ let toSrgb=mat3x3f(1.6605,-0.1246,-0.0182, -0.5876,1.1329,-0.1006, -0.0728,-0.0083,1.1187);
+ var c=max(inset*(toRec2020*color),vec3f(1e-10));
+ c=clamp((log2(c)+12.47393)/(4.026069+12.47393),vec3f(0),vec3f(1));
+ let x2=c*c;
+ let x4=x2*x2;
+ c=15.5*x4*x2-40.14*x4*c+31.96*x4-6.868*x2*c+0.4298*x2+0.1191*c-0.00232;
+ c=pow(max(vec3f(0),outset*c),vec3f(2.2));
+ return clamp(toSrgb*c,vec3f(0),vec3f(1));
+}
+fn toneMapNeutral(color:vec3f)->vec3f{
+ let start=0.76;
+ let d=0.24;
+ let x=min(color.r,min(color.g,color.b));
+ let offset=select(0.04,x-6.25*x*x,x<0.08);
+ var c=color-offset;
+ let peak=max(c.r,max(c.g,c.b));
+ if(peak<start){return c;}
+ let shown=1.-d*d/(peak+d-start);
+ c*=shown/peak;
+ let g=1.-1./(0.15*(peak-shown)+1.);
+ return mix(c,vec3f(shown),g);
+}
+fn displayColor(c:vec4f)->vec4f{
+ return vec4f(encode(toneMapAces(c.rgb*frame.eye.w)),c.a);
+}
+fn pcgHash(seed:u32)->f32{
+ let state=seed*747796405u+2891336453u;
+ let word=((state>>((state>>28u)+4u))^state)*277803737u;
+ return f32((word>>22u)^word)*(1./4294967296.);
 }
 fn basis(m:mat4x4f)->mat3x3f{return mat3x3f(m[0].xyz,m[1].xyz,m[2].xyz);}
 fn normalBasis(m:mat4x4f)->mat3x3f{
@@ -71,7 +105,7 @@ fn ggx(n:vec3f,v:vec3f,l:vec3f,rough:f32,f0:vec3f)->vec3f{
  return f*(0.5*a2/(3.14159265*max(d*d,1e-9)*max(masking,1e-5)));
 }
 `;
-const lighting = `
+const lighting = (marked: boolean) => `
  let diffuse=albedo.rgb*(1.-metal);
  let f0=mix(vec3f(.04),albedo.rgb,metal);
  let V=normalize(frame.eye.xyz-io.world);
@@ -100,6 +134,7 @@ const lighting = `
    }
    let radiance=light.color.rgb*gain*saturate(dot(N,delta));
    directDiffuse+=radiance*diffuse/3.14159265;
+   ${marked ? "if(light.cone.y>0.){continue;}" : ""}
    directSpecular+=radiance*ggx(N,V,delta,rough,f0);
  }
 `;
@@ -138,9 +173,14 @@ export function program(
     buffers.push({ attributes, arrayStride: size * 4, stepMode: instance ? "instance" : "vertex" });
     names.push(name);
   }
+  // The shadow pass places a caster as three does (castShadowPositionNode, else positionNode) and
+  // cuts an alpha-tested or masked one out by its colour's alpha.
+  const placement = shadow ? (m.castShadowPositionNode ?? m.positionNode) : m.positionNode;
+  const cutsShadow = shadow && (m.alphaTest > 0 || m.maskNode !== null);
+  const shaded = !shadow || cutsShadow;
   if (!quad) {
     bind("position", 3);
-    if (!shadow) {
+    if (shaded) {
       if (a.normal) bind("normal", 3);
       if (a.uv) bind("uv", 2);
       if (m.vertexColors && a.color) bind("color", a.color.itemSize);
@@ -148,18 +188,21 @@ export function program(
     }
     if (instanced) bind("instanceMatrix", 16, true);
   }
-  const model =
-    "mat4x4f(params[0],params[1],params[2],params[3])" +
-    (instanced
-      ? "*mat4x4f(input.instanceMatrix0,input.instanceMatrix1,input.instanceMatrix2,input.instanceMatrix3)"
-      : "");
+  const model = "mat4x4f(params[0],params[1],params[2],params[3])";
+  // As in three, an instance's matrix is applied to positionLocal before the material's
+  // positionNode, and modelWorldMatrix is the mesh's own.
+  const instance = instanced
+    ? "mat4x4f(input.instanceMatrix0,input.instanceMatrix1,input.instanceMatrix2,input.instanceMatrix3)"
+    : null;
   if (quad) {
     v.line(
       "let p=vec2f(f32((idx<<1u)&2u),f32(idx&2u));io.uv=p;io.normal=vec3f(0,1,0);io.clip=vec4f(p*vec2f(2,-2)+vec2f(-1,1),0,1);",
     );
   } else {
-    v.line(`let model=${model};var local=input.position;`);
-    if (m.positionNode && !shadow) v.line("local=" + v.emit(m.positionNode) + ";");
+    v.line(`let model=${model};`);
+    if (instance) v.line(`let instance=${instance};var local=(instance*vec4f(input.position,1)).xyz;`);
+    else v.line("var local=input.position;");
+    if (placement) v.line("local=" + v.emit(placement) + ";");
     if (mesh instanceof Sprite) {
       // Cancelling the perspective divide keeps the taxi marker readable at every distance.
       const size = m.sizeAttenuation ? "" : "*(frame.proj*frame.view*model[3]).w";
@@ -167,9 +210,10 @@ export function program(
  io.world=model[3].xyz+transpose(basis(frame.view))*vec3f(shift,0);`);
     } else v.line("io.world=(model*vec4f(local,1)).xyz;");
     v.line("io.clip=frame.proj*(frame.view*vec4f(io.world,1));");
-    if (!shadow) {
-      if (m.vertexNode) v.line("io.clip=" + v.emit(m.vertexNode) + ";");
-      v.line("io.normal=" + (a.normal ? "normalBasis(model)*input.normal" : "vec3f(0,1,0)") + ";");
+    if (shaded) {
+      if (m.vertexNode && !shadow) v.line("io.clip=" + v.emit(m.vertexNode) + ";");
+      const normalModel = instance ? "normalBasis(model*instance)" : "normalBasis(model)";
+      v.line("io.normal=" + (a.normal ? normalModel + "*input.normal" : "vec3f(0,1,0)") + ";");
       if (a.uv) v.line("io.uv=input.uv;");
       const color =
         m.vertexColors && a.color
@@ -183,29 +227,37 @@ export function program(
   if (kind === "sky")
     f.line(`let theta=(io.uv.x-.5)*6.2831853;let phi=io.uv.y*3.14159265;
  io.world=vec3f(cos(theta)*sin(phi),cos(phi),sin(theta)*sin(phi));`);
+  f.line(`let model=${model};`);
   const reflectedLight = Object.fromEntries(
     ["directDiffuse", "directSpecular", "indirectDiffuse", "indirectSpecular"].map((key) => [
       key,
       raw("vec3", key),
     ]),
   );
-  const builder = { context: { reflectedLight } };
-  if (!shadow) {
-    if (m.fragmentNode) {
-      f.line("var result=" + f.emit(m.fragmentNode) + ";");
-    } else {
-      f.line(`let tint=params[4];let surface=params[6];
+  const builder = { context: { reflectedLight }, material: m };
+  v.builder = f.builder = builder;
+  /** The surface's colour up to the alpha cut: the colour pass and an alpha-cut shadow share it. */
+  const surface = () => {
+    f.line(`let tint=params[4];let surface=params[6];
  var base=${quad ? "tint" : "vec4f(tint.rgb,1)*io.tint"};
  let view=basis(frame.view);
  let geomNormal=normalize(io.normal)${m.side === 2 ? "*select(-1.,1.,front)" : ""};
  var N=geomNormal;
  var viewN=view*N;
  let viewDir=normalize(view*(frame.eye.xyz-io.world));`);
-      if (m.map) f.line("base*=" + f.emit(texture(m.map)) + ";");
-      if (m.maskNode) f.line("if(!" + f.emit(m.maskNode) + "){discard;}");
-      const color = m.colorNode ? f.emit(m.colorNode) : "base";
-      f.line("var albedo=" + (m.colorNode?.kind === "vec3" ? "vec4f(" + color + ",1)" : color) + ";");
-      f.line("albedo.a*=tint.a;if(albedo.a<surface.z){discard;}");
+    if (m.map) f.line("base*=" + f.emit(texture(m.map)) + ";");
+    if (m.maskNode) f.line("if(!" + f.emit(m.maskNode) + "){discard;}");
+    const color = m.colorNode ? f.emit(m.colorNode) : "base";
+    f.line("var albedo=" + (m.colorNode?.kind === "vec3" ? "vec4f(" + color + ",1)" : color) + ";");
+    if (m.opacityNode) f.line("albedo.a*=" + f.emit(m.opacityNode) + ";");
+    f.line("albedo.a*=tint.a;if(albedo.a<surface.z){discard;}");
+  };
+  if (cutsShadow) surface();
+  if (!shadow) {
+    if (m.fragmentNode) {
+      f.line("var result=" + f.emit(m.fragmentNode) + ";");
+    } else {
+      surface();
       if (m instanceof MeshStandardMaterial) {
         const rough = m.roughnessNode ? f.emit(m.roughnessNode) : "surface.x";
         const metal = m.metalnessNode ? f.emit(m.metalnessNode) : "surface.y";
@@ -225,8 +277,8 @@ export function program(
  let normalTex=vec3f(params[7].zw,1.)*(${bump}.xyz*2.-1.);
  N=normalize(mat3x3f(T*norm,B*norm,N)*normalTex);viewN=view*N;`);
         }
-        f.line(lighting);
         const lightingModel = m.setupLightingModel();
+        f.line(lighting(lightingModel.diffuseOnlyForMarkedLights));
         f.run(() => {
           lightingModel.start(builder);
           lightingModel.ambientOcclusion(builder);
@@ -248,6 +300,7 @@ export function program(
    directSpecular+=params[9].rgb*direct*distribution/max(.1,4.*(saturate(dot(N,V))+saturate(dot(N,L))-saturate(dot(N,V))*saturate(dot(N,L))));
  }
  `);
+        if (!m.specularLit) f.line("directSpecular=vec3f(0);indirectSpecular=vec3f(0);");
         const emission = m.emissiveNode
           ? f.emit(m.emissiveNode)
           : "params[5].rgb" + (m.emissiveMap ? "*" + f.emit(texture(m.emissiveMap)) + ".rgb" : "");
@@ -277,13 +330,11 @@ export function program(
     inputs.properties,
     ([name, k]) => "var " + name + ":" + wgslType(raw(k, "")) + ";",
   ).join("\n");
-  const bindings = inputs.textures.map(
-    (
-      { value },
-      i,
-    ) => `@group(1) @binding(${i * 2}) var tex${i}:texture_2d${value instanceof DataArrayTexture ? "_array" : ""}<f32>;
- @group(1) @binding(${i * 2 + 1}) var smp${i}:sampler;`,
-  );
+  const bindings = inputs.textures.map((node, i) => {
+    const dimension = node.dimension === "2d-array" ? "2d_array" : node.dimension;
+    return `@group(1) @binding(${i * 2}) var tex${i}:texture_${dimension}<f32>;
+ @group(1) @binding(${i * 2 + 1}) var smp${i}:sampler;`;
+  });
   const code = `${common}
  ${bindings.join("\n")}
  ${quad ? "" : "struct Vertex{" + fields.join(",") + "}"}
@@ -296,7 +347,7 @@ export function program(
  @fragment fn fs(interpolated:Varyings,@builtin(front_facing) front:bool)->@location(0) vec4f{
  var io=interpolated;
  ${properties}
- ${shadow ? "return vec4f(0);" : f.lines.join("\n")}
+ ${shadow ? f.lines.join("\n") + "\nreturn vec4f(0);" : f.lines.join("\n")}
  }`;
   return { code, inputs, names, buffers };
 }

@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Mesh, Scene, ShapeUtils, Vector2, Vector3 } from "three";
+import { Mesh, Scene, ShapeUtils, Vector2, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TERRAIN_ZOOM } from "../src/config";
 import { LocalFrame } from "../src/geo/frame";

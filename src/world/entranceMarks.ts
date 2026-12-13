@@ -10,8 +10,8 @@ import {
   type Scene,
   TextureLoader,
   Vector3,
-} from "three";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu";
+import { MeshStandardNodeMaterial } from "../gpu";
 import sheetUrl from "../../assets/expressway/entrance/entrance.png?url";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
 import { ST, type XwChunk, type XwEntrance } from "../expressway/format";

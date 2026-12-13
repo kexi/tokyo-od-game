@@ -7,8 +7,8 @@ import {
   MeshStandardMaterial,
   Vector3,
   type Object3D,
-} from "three";
-import { estimateBytesUsed } from "three/addons/utils/BufferGeometryUtils.js";
+} from "../src/gpu";
+import { estimateBytesUsed } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { BuildingFacadePlugin } from "../src/world/buildingFacadePlugin";
 import { addFacadeAttribute } from "../src/world/facade";

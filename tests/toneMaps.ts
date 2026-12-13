@@ -2,7 +2,7 @@
  * Copies of three r186's ACES, AgX and PBR Neutral tone maps (nodes/display/ToneMappingFunctions.js), as the
  * WebGPU renderer runs them: linear sRGB radiance and exposure in, linear display colour out.
  */
-import { Matrix3, Vector3 } from "three";
+import { Matrix3, Vector3 } from "../src/gpu";
 
 type Rgb = [number, number, number];
 

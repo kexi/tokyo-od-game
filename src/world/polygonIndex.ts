@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 
 /** Cell size of the index (m). */

@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { LocalFrame } from "../geo/frame";
 import { onLogLine, type LogFields } from "../log";
 import { RoadGraph, type RoadGraphSnapshot } from "../world/roads";

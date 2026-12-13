@@ -12,7 +12,7 @@
 // is skipped and counted; exit code 1 when any is).
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Vector3 } from "three";
+import type { Vector3 } from "../src/gpu";
 import { CUT_WALL } from "../src/expressway/assumptions.ts";
 import { ST, STATION_STRIDE, type XwTileRun } from "../src/expressway/format.ts";
 import { haversine } from "../src/expressway/geo.ts";

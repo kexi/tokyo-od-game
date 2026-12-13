@@ -34,8 +34,17 @@ sources:
 
 - `src/gpu/device.ts` がデバイス、描画パス、可視判定と描画順を管理する。`src/gpu/pipelines.ts` で WGSL、頂点入力、面の向き、合成、サンプル数などに応じてパイプラインを再利用する。遠景の地面の上方向はタイルごとに違うので、定数としてシェーダーに埋め込むと走行中にパイプラインが増え続ける。値は uniform に渡す。
 - `src/gpu/shader.ts` が街・空・水面などの式から WGSL を組み立て、`src/gpu/program.ts` で照明や霧を合成する。街灯 48 個分の位置と色、窓、霧の値は描画パスごとに共有する。物体ごとの変換や材質の値はストレージバッファに詰め、動的オフセットで選ぶ。
-- `src/render/frame.ts` では街からガラス、車内までを半精度 HDR で重ね、逆転深度の `depth32float` で手前を優先する。出力時に ACES と sRGB 変換を 1 回だけ適用する。空の反射には正距円筒図法の HDR 画像を再利用し、材質の粗さでミップレベルを選ぶ。旧 PMREM とは反射のぼけ方が異なる。アセット画面の環境光は上下の色から計算する。
+- `src/render/frame.ts` では街からガラス、車内までを半精度 HDR で重ね、逆転深度の `depth32float` で手前を優先する。出力時にトーンマップ（`render/toneMap.ts` の選択: AgX・ACES・Neutral。WGSL は `src/gpu/program.ts`）と sRGB 変換を 1 回だけ適用し、続けて色調の 3D LUT（`render/grade.ts`、`.cube` を自前で読んで半精度の 3D テクスチャにする）を 1 回引く。空の反射には正距円筒図法の HDR 画像を再利用し、材質の粗さでミップレベルを選ぶ。旧 PMREM とは反射のぼけ方が異なる。アセット画面の環境光は上下の色から計算する。
 - `3d-tiles-renderer/core` はタイルの選択と配信を担当する。パッケージの任意 peer にある three はインストール対象に含めない。座標変換、GLB、Draco 展開の検証は [PLATEAU 建物](plateau-buildings.md) を参照。
+- `src/tiles/` はライブラリの three 層（0.5.3 の `TilesRenderer`、`TileBoundingVolume`・`OBB`・`EllipsoidRegion`、`LoadRegionPlugin`・`SphereRegion`、`UnloadTilesPlugin`）を src/gpu の上へ移したもの。計算はライブラリのまま写したので、範囲・県境の門・近くの読み込み待ち（`nearbyLoad.ts`）・ファサードのプラグイン・GPU 解放は main の three 版と同じ判定で動く。three 層の import（`3d-tiles-renderer`、`/plugins`、`/three`）は three 本体を読むので使わない。
+
+## main への取り込み（2026-12-13）
+
+PR #254 を main（841 コミット先）へ載せたときの判断。
+
+- three の内部を回避していた部分は不要になったので外した: 影の安定化（`render/stableShadow.ts`）、three の NodeMaterial が出力を 0 で切るのを避ける確認（`tests/signedRadiance.test.ts`）、ファサードの影パスの近道とその確認（`tests/facadeShadow.test.ts`。src/gpu の影パスはアルファテストもマスクも無い材質で色の式を組まない）。
+- three 互換を src/gpu に足した: インスタンス行列を `positionNode` の前に掛ける、`castShadowPositionNode`、アルファで抜く影、ヘッドランプを拡散だけにする印（標識の面）、葉の鏡面なし、半精度・インターリーブ頂点、配列テクスチャの層ごとの更新、`materialReference`。
+- ソフトウェア WebGPU（lavapipe）のヘッドレス Chrome で `check-webgpu` が合格し、昼晴れ・夜雨でゲーム開始後の GPU 検証エラー 0 を確かめた。コンテナからは GSI・PLATEAU に届かず、道路・建物の見た目は Mac の実機で確かめる。
 
 ## 動作確認
 

@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../../gpu";
 import { PLANTING_STRIP } from "../../law/roadStandards";
 import { KERB } from "../kerb";
 import { carriagewayWidth } from "../laneChange";

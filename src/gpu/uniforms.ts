@@ -61,8 +61,19 @@ export function drawData(a: Float32Array, offset: number, mesh: Mesh, m: Materia
   a[offset + 39] = m.sheenRoughness;
   writeUniforms(a, offset, inputs);
 }
+/** The camera of the render pass being written (uniforms' onRenderUpdate read it). */
+let passCamera: Camera | null = null;
+export function setPassCamera(camera: Camera | null) {
+  passCamera = camera;
+}
+type Updated = { renderUpdate?: ((frame: { camera: Camera | null }) => unknown) | null; value: unknown };
 function writeUniforms(a: Float32Array, offset: number, inputs: UniformLayout) {
   for (const { slot, source } of inputs.uniforms) {
+    const update = (source as Updated).renderUpdate;
+    if (update) {
+      const next = update({ camera: passCamera });
+      if (next !== undefined) (source as Updated).value = next;
+    }
     const v = source.value;
     const start = offset + slot * 4;
     if (Array.isArray(v)) {
@@ -120,6 +131,7 @@ export function frameData(
     if (n === 16) continue;
     const o = 76 + n * 16;
     rgb(a, o + 4, l.color, l.intensity);
+    a[o + 13] = Number(l.diffuseOnly);
     if (l instanceof PointLight) {
       pos.setFromMatrixPosition(l.matrixWorld).toArray(a, o);
       a[o + 3] = l.distance || 10000;

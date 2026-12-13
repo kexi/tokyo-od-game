@@ -8,7 +8,7 @@ import {
   PerspectiveCamera,
   Scene,
   type Vector2,
-} from "three";
+} from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";

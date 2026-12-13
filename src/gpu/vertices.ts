@@ -13,18 +13,6 @@ const triangleIndex = Symbol("triangles");
 const wireIndex = Symbol("wire");
 type Slots = Map<string | symbol, Slot>;
 
-function vertices(attr: BufferAttribute): Float32Array {
-  const src = attr.array;
-  const ready = src instanceof Float32Array;
-  if (ready) return src;
-  if (!attr.normalized) return new Float32Array(src);
-
-  const signed = src instanceof Int8Array || src instanceof Int16Array || src instanceof Int32Array;
-  const bits = src.BYTES_PER_ELEMENT * 8 - Number(signed);
-  const max = 2 ** bits - 1;
-  return Float32Array.from(src, (v) => Math.max(-1, v / max));
-}
-
 function lines(source: BufferAttribute, indexed: boolean): Uint32Array {
   const count = Math.floor(source.count / 3);
   const data = new Uint32Array(count * 6);
@@ -94,7 +82,7 @@ export class Vertices {
         ? source.array instanceof Uint32Array
           ? source.array
           : new Uint32Array(source.array)
-        : vertices(source);
+        : source.toFloat32();
 
     const size = Math.max(4, values.byteLength);
     const reuse = old && old.buffer.size === size;

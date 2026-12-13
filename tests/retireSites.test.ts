@@ -78,7 +78,15 @@ const REMOVAL = /\.removeFromParent\(\)|\.remove\((?!["'`)])|\b(?:group|root|hol
 /** remove() calls that are not three's: the DOM's class list, the physics contacts. */
 const NOT_THREE = /classList\.remove|contacts\.remove/;
 
+/**
+ * Not scanned, as the libraries were not while they lived in node_modules: the engine's own scene
+ * graph (src/gpu: add() and remove() themselves) and the 3D Tiles renderer (src/tiles: a tile hidden
+ * may show again; a tile let go fires dispose-model, where src/world/buildings.ts lets go of it).
+ */
+const ENGINE = [join(SRC, "gpu"), join(SRC, "tiles")];
+
 function sources(dir: string): string[] {
+  if (ENGINE.includes(dir)) return [];
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return sources(path);

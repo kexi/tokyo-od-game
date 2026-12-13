@@ -1,5 +1,5 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Scene, Vector3 } from "three";
+import { Scene, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { AppliedRegulations } from "../src/world/regulations";

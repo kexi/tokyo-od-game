@@ -96,6 +96,7 @@ push 到 `main` 后，GitHub Actions 会部署到 GitHub Pages。
 | 路径                                         | 作用                                                                                                          |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `src/gpu/`                                   | WebGPU 渲染引擎、WGSL 着色器生成、场景图和 glTF 模型加载                                                      |
+| `src/tiles/`                                 | 3D Tiles：3d-tiles-renderer 的 core，加上移植到 src/gpu 的 three 层（渲染、加载区域、GPU 释放）               |
 | `src/geo/`                                   | WGS84、ECEF、ENU 之间的转换，浮动原点（LocalFrame），瓦片坐标，太阳位置                                       |
 | `src/world/`                                 | 地形（DEM→网格＋trimesh 碰撞体）、PLATEAU 建筑（3d-tiles-renderer＋碰撞体＋窗户着色器）、天空与天气、都营巴士 |
 | `src/physics/`                               | Rapier 的射线检测车辆                                                                                         |

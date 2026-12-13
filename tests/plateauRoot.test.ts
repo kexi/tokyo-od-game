@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "3d-tiles-renderer/three";
-import { SphereRegion } from "3d-tiles-renderer/plugins";
-import { Sphere, Vector3 } from "three";
+import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "../src/tiles";
+import { SphereRegion } from "../src/tiles";
+import { Sphere, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { PLATEAU_SOURCES } from "../src/config";
 import { detectQuality, GRAPHICS, VIEW } from "../src/device";

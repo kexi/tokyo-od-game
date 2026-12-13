@@ -1,12 +1,14 @@
 import { Color, Matrix4, Vector2, Vector3, Vector4, type Matrix3 } from "./math";
-import type { Texture } from "./material";
+import type { Camera } from "./scene";
+import type { Material, Texture } from "./material";
 
 // Game shaders are expressions. Emit a shared subexpression once in its lexical
 // block so a noise octave (or a sampled texel) doesn't expand at every use.
-type Kind = "float" | "int" | "bool" | "vec2" | "vec3" | "vec4" | "mat3" | "mat4";
+type Kind = "float" | "int" | "uint" | "bool" | "vec2" | "vec3" | "vec4" | "mat3" | "mat4";
 const spelling = {
   float: "f32",
   int: "i32",
+  uint: "u32",
   bool: "bool",
   vec2: "vec2f",
   vec3: "vec3f",
@@ -16,7 +18,11 @@ const spelling = {
 };
 export type Node<K extends string = string> = Expr & { readonly resultType?: K };
 type Arg = Expr | number;
-export type NodeBuilder = { context: { reflectedLight: Record<string, Expr> } };
+export type NodeBuilder = {
+  context: { reflectedLight: Record<string, Expr> };
+  /** The material whose program is being written. */
+  material: Material;
+};
 type Value = number | Vector2 | Vector3 | Vector4 | Color | Matrix4;
 type Input = { value: Value | Value[] };
 export type Binding = { source: Input; slot: number };
@@ -61,6 +67,7 @@ export class Writer {
   private next = 0;
   private cache = new Map<Expr, string>();
   lines: string[] = [];
+  builder: NodeBuilder | null = null;
   constructor(
     readonly inputs: ShaderInputs,
     readonly vertex = false,
@@ -129,6 +136,7 @@ function widest(args: Arg[]): Kind {
 }
 function widen(w: Writer, a: Arg, k: Kind) {
   if (k === "int" && typeof a === "number") return Math.trunc(a) + "i";
+  if (k === "uint" && typeof a === "number") return (Math.trunc(a) >>> 0) + "u";
   const value = w.emit(a);
   return k.startsWith("vec") && type(a) === "float" ? spelling[k] + "(" + value + ")" : value;
 }
@@ -239,7 +247,7 @@ export class Expr {
   pow(b: Arg) {
     return pow(this, b);
   }
-  clamp(lo: Arg, hi: Arg) {
+  clamp(lo: Arg = 0, hi: Arg = 1) {
     return clamp(this, lo, hi);
   }
   oneMinus() {
@@ -271,6 +279,63 @@ export class Expr {
   }
   not() {
     return new Expr("bool", (w) => "!" + w.emit(this));
+  }
+  toInt(): Expr {
+    return new Expr("int", (w) => "i32(" + w.emit(this) + ")");
+  }
+  toUint(): Expr {
+    return new Expr("uint", (w) => "u32(" + w.emit(this) + ")");
+  }
+  toFloat(): Expr {
+    return new Expr("float", (w) => "f32(" + w.emit(this) + ")");
+  }
+  max(b: Arg): Expr {
+    return max(this, b);
+  }
+  min(b: Arg): Expr {
+    return min(this, b);
+  }
+  dot(b: Arg): Expr {
+    return dot(this, b);
+  }
+  cross(b: Arg): Expr {
+    return cross(this, b);
+  }
+  abs(): Expr {
+    return abs(this);
+  }
+  sqrt(): Expr {
+    return sqrt(this);
+  }
+  length(): Expr {
+    return length(this);
+  }
+  normalize(): Expr {
+    return normalize(this);
+  }
+  saturate(): Expr {
+    return saturate(this);
+  }
+  floor(): Expr {
+    return floor(this);
+  }
+  fract(): Expr {
+    return fract(this);
+  }
+  mod(b: Arg): Expr {
+    return mod(this, b);
+  }
+  shiftRight(b: Arg): Expr {
+    return binary(this, b, ">>");
+  }
+  shiftLeft(b: Arg): Expr {
+    return binary(this, b, "<<");
+  }
+  bitXor(b: Arg): Expr {
+    return binary(this, b, "^");
+  }
+  bitAnd(b: Arg): Expr {
+    return binary(this, b, "&");
   }
   toVar(): Expr {
     const w = stack.at(-1);
@@ -306,9 +371,23 @@ export function property(k: Kind, name: string) {
     true,
   );
 }
-export function Fn(f: () => Expr) {
-  return () => new Expr("vec4", (w) => w.emit(f()), true);
+/**
+ * A shader function body, run where it is used (its If and assign write statements there). The
+ * builder gives the material being written. The result is a vec4 unless `kind` says otherwise.
+ */
+export function Fn(f: (builder: NodeBuilder) => Expr, kind: Kind = "vec4") {
+  return () =>
+    new Expr(
+      kind,
+      (w) => {
+        if (!w.builder) throw new Error("Fn outside a material program");
+        return w.emit(f(w.builder));
+      },
+      true,
+    );
 }
+/** three's nodeObject: every value here is already a node. */
+export const nodeObject = <T>(node: T): T => node;
 export function If(test: Expr, body: () => void) {
   const w = active();
   w.line("if (" + w.emit(test) + "){");
@@ -340,7 +419,13 @@ const call =
   };
 export const abs = call("abs"),
   acos = call("acos"),
-  atan = call("atan2"),
+  asin = call("asin"),
+  tan = call("tan"),
+  sign = call("sign"),
+  log = call("log"),
+  ceil = call("ceil"),
+  round = call("round"),
+  trunc = call("trunc"),
   cos = call("cos"),
   sin = call("sin"),
   exp = call("exp"),
@@ -355,6 +440,10 @@ export const abs = call("abs"),
   saturate = call("saturate"),
   dFdx = call("dpdx"),
   dFdy = call("dpdy");
+/** atan(y, x) is atan2, as in three's TSL; atan(x) the one-argument arc tangent. */
+export function atan(y: Arg, x?: Arg): Expr {
+  return x === undefined ? call("atan")(y) : call("atan2")(y, x);
+}
 export const length = call("length", "float"),
   dot = call("dot", "float"),
   cross = call("cross", "vec3"),
@@ -368,6 +457,14 @@ export const min = call("min", undefined, true),
   smoothstep = call("smoothstep", undefined, true),
   mix = call("mix", undefined, true),
   clamp = call("clamp", undefined, true);
+/** three's hash(): a PCG hash of the value's bits as uint, in [0, 1). */
+export function hash(seed: Arg): Expr {
+  return new Expr("float", (w) => {
+    const v = w.emit(seed);
+    const k = type(seed);
+    return "pcgHash(" + (k === "uint" ? v : "u32(" + v + ")") + ")";
+  });
+}
 export function pow(a: Arg, b: Arg): Expr {
   return b === 2 ? binary(a, a, "*") : call("pow", undefined, true)(a, b);
 }
@@ -384,9 +481,21 @@ export function select(c: Expr, a: Arg, b: Arg) {
     (w) => "select(" + widen(w, b, kind) + "," + widen(w, a, kind) + "," + w.emit(c) + ")",
   );
 }
+const width = (k: Kind) => (k.startsWith("vec") ? Number(k.slice(3)) : 1);
 function construct(k: Kind) {
   return (...args: Arg[]) => {
-    if (args.length === 1 && type(args[0]) === k && args[0] instanceof Expr) return args[0];
+    const one = args.length === 1 ? args[0] : null;
+    if (one instanceof Expr && type(one) === k) return one;
+    if (one instanceof Expr && k.startsWith("vec") && type(one).startsWith("vec")) {
+      const from = width(type(one)),
+        to = width(k);
+      // Narrowed by a swizzle; widened as three converts (zeros, and alpha 1 for a vec4).
+      if (from > to) return new Expr(k, (w) => w.emit(one) + "." + "xyzw".slice(0, to), true);
+      const pad = Array.from({ length: to - from }, (_, i) => (from + i === 3 ? "1" : "0"));
+      return new Expr(k, (w) => spelling[k] + "(" + [w.emit(one), ...pad].join(",") + ")");
+    }
+    if (one instanceof Expr && k.startsWith("vec") && (type(one) === "int" || type(one) === "uint"))
+      return new Expr(k, (w) => spelling[k] + "(f32(" + w.emit(one) + "))");
     return call(spelling[k], k)(...args);
   };
 }
@@ -394,7 +503,8 @@ export const vec2 = construct("vec2"),
   vec3 = construct("vec3"),
   vec4 = construct("vec4"),
   float = construct("float"),
-  int = construct("int");
+  int = construct("int"),
+  uint = construct("uint");
 export const bool = (v: boolean) => raw("bool", String(v));
 export const mat3 = (m: Matrix3) => raw("mat3", "mat3x3f(" + Array.from(m.elements, literal).join(",") + ")");
 export const varying = (n: Expr) => new Expr(n.kind, (w) => w.vary(n), true);
@@ -441,6 +551,12 @@ export class UniformNode<K extends string = string, T extends Value = Value> ext
     this.shared = group === renderGroup;
     return this;
   }
+  /** Called with the drawing camera before each render pass; a returned value replaces `value`. */
+  renderUpdate: ((frame: { camera: Camera | null }) => T | undefined) | null = null;
+  onRenderUpdate(update: (frame: { camera: Camera | null }) => T | undefined) {
+    this.renderUpdate = update;
+    return this;
+  }
 }
 export function uniform<T extends Value>(value: T) {
   return new UniformNode<never, T extends number ? number : T>(value as T extends number ? number : T);
@@ -466,13 +582,59 @@ export function reference<T, K extends keyof T>(key: K, _type: string, obj: T) {
 export class TextureNode extends Expr {
   constructor(
     public value: Texture,
-    at: Expr = uv(),
+    readonly uvNode: Expr = uv(),
   ) {
-    super("vec4", (w) => w.emit(this.sample(at)), true);
+    super("vec4", (w) => w.emit(this.sample(uvNode)), true);
   }
   sample(at: Expr) {
     return new Sample(this, at);
   }
+  /** The layer of an array texture (three's texture(…).depth(layer)). */
+  depth(layer: Expr) {
+    return this.sample(this.uvNode).depth(layer);
+  }
+  level(lod: Expr) {
+    return this.sample(this.uvNode).level(lod);
+  }
+  /** The texture bound for a draw of `material` (materialReference reads it from the material). */
+  valueFor(_material: Material): Texture {
+    return this.value;
+  }
+  /** "2d", "2d-array" or "3d": the binding's view dimension. */
+  get dimension(): GPUTextureViewDimension {
+    return (this.value as { isDataArrayTexture?: boolean }).isDataArrayTexture === true ? "2d-array" : "2d";
+  }
+}
+/** A texture read from a property of the material being drawn (three's materialReference). */
+class MaterialTextureNode extends TextureNode {
+  constructor(
+    readonly property: string,
+    at?: Expr,
+  ) {
+    super(placeholderTexture(), at);
+  }
+  override sample(at: Expr) {
+    return new Sample(this, at);
+  }
+  override valueFor(material: Material): Texture {
+    return ((material as unknown as Record<string, Texture | undefined>)[this.property] ??
+      this.value) as Texture;
+  }
+}
+class Texture3DNode extends TextureNode {
+  override get dimension(): GPUTextureViewDimension {
+    return "3d";
+  }
+}
+let placeholder: Texture | null = null;
+function placeholderTexture(): Texture {
+  placeholder ??= new textureClass!();
+  return placeholder;
+}
+let textureClass: (new () => Texture) | null = null;
+/** material.ts hands its Texture class over (shader.ts cannot import it: material.ts imports this). */
+export function setTextureClass(t: new () => Texture) {
+  textureClass = t;
 }
 class Sample extends Expr {
   private lod?: Expr;
@@ -498,8 +660,19 @@ class Sample extends Expr {
   }
 }
 export const texture = (t: Texture, at?: Expr) => new TextureNode(t, at);
-export const uv = () => raw("vec2", "io.uv");
+/** A 3D texture, sampled at a vec3 (texture3D(t).sample(coord)). */
+export const texture3D = (t: Texture, at?: Expr) => new Texture3DNode(t, at ?? raw("vec3", "vec3f(0)"));
+export function materialReference(property: string, _type: "texture") {
+  return new MaterialTextureNode(property);
+}
+/** three's context(): here only a texture's getUV, which samples it there. */
+export function context(node: Expr, options: { getUV?: () => Expr }) {
+  const isTexture = node instanceof TextureNode && options.getUV !== undefined;
+  return isTexture ? node.sample(options.getUV!()) : node;
+}
+export const uv = (index = 0): Expr => (index === 0 ? raw("vec2", "io.uv") : attribute("uv" + index, "vec2"));
 export const screenUV = raw("vec2", "(io.clip.xy * frame.screen.xy)"),
+  screenSize = raw("vec2", "(vec2f(1) / frame.screen.xy)"),
   time = raw("float", "frame.screen.z"),
   toneMappingExposure = raw("float", "frame.eye.w");
 export const cameraPosition = raw("vec3", "frame.eye.xyz"),
@@ -511,6 +684,8 @@ export const cameraPosition = raw("vec3", "frame.eye.xyz"),
 export const normalWorld = raw("vec3", "N"),
   normalWorldGeometry = raw("vec3", "geomNormal"),
   normalView = raw("vec3", "viewN"),
+  normalViewGeometry = raw("vec3", "(view * geomNormal)"),
+  positionView = raw("vec3", "(frame.view * vec4f(io.world, 1)).xyz"),
   positionWorld = raw("vec3", "io.world"),
   positionGeometry = raw("vec3", "input.position"),
   positionLocal = raw("vec3", "local"),
@@ -525,7 +700,26 @@ export const materialColor = raw("vec4", "base"),
 export const rangeFogFactor = (near: Expr, far: Expr) =>
   smoothstep(near, far, distance(positionWorld, cameraPosition));
 export const fog = (tint: Expr, amount: Expr) => vec4(mix(output.rgb, tint, amount), output.a);
-export const renderOutput = (input: Expr) => call("displayColor", "vec4")(input);
+/** three's tone mapping constants (the values its renderer takes), for renderOutput. */
+export const NoToneMapping = 0,
+  ACESFilmicToneMapping = 4,
+  AgXToneMapping = 6,
+  NeutralToneMapping = 7;
+export type ToneMapping = number;
+const toneMapFunctions: Record<number, string> = {
+  [ACESFilmicToneMapping]: "toneMapAces",
+  [AgXToneMapping]: "toneMapAgx",
+  [NeutralToneMapping]: "toneMapNeutral",
+};
+/** The exposed, tone-mapped and sRGB-encoded colour of a linear HDR colour (alpha passes). */
+export function renderOutput(input: Expr, toneMapping: ToneMapping = ACESFilmicToneMapping) {
+  const fn = toneMapFunctions[toneMapping];
+  return new Expr("vec4", (w) => {
+    const c = w.emit(input);
+    const exposed = c + ".rgb*frame.eye.w";
+    return "vec4f(encode(" + (fn ? fn + "(" + exposed + ")" : c + ".rgb") + ")," + c + ".a)";
+  });
+}
 export function wgslType(expr: Expr) {
   return spelling[expr.kind];
 }

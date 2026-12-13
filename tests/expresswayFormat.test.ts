@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { Scene } from "three";
+import { Scene } from "../src/gpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { packTiles, tileOfChunk, tileRunOf } from "../src/expressway/files";
 import {

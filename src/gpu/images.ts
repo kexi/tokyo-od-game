@@ -1,6 +1,8 @@
 import {
+  Data3DTexture,
   DataArrayTexture,
   DataTexture,
+  NearestFilter,
   FramebufferTexture,
   HalfFloatType,
   RepeatWrapping,
@@ -35,16 +37,21 @@ export class Images {
   private readonly samplers = new Map<string, GPUSampler>();
   constructor(private readonly device: GPUDevice) {}
   private sampler(t: Texture) {
-    const code = [t.wrapS, t.wrapT, t.anisotropy].join("/");
+    const wrapR = t instanceof Data3DTexture ? t.wrapR : 0;
+    const nearest = t.magFilter === NearestFilter;
+    const code = [t.wrapS, t.wrapT, wrapR, t.anisotropy, +nearest].join("/");
     let s = this.samplers.get(code);
     if (!s) {
+      const filter = nearest ? "nearest" : "linear";
       s = this.device.createSampler({
         addressModeU: t.wrapS === RepeatWrapping ? "repeat" : "clamp-to-edge",
         addressModeV: t.wrapT === RepeatWrapping ? "repeat" : "clamp-to-edge",
-        magFilter: "linear",
-        minFilter: "linear",
-        mipmapFilter: "linear",
-        maxAnisotropy: Math.min(16, Math.max(1, t.anisotropy)),
+        addressModeW: wrapR === RepeatWrapping ? "repeat" : "clamp-to-edge",
+        magFilter: filter,
+        minFilter: filter,
+        mipmapFilter: nearest ? "nearest" : "linear",
+        // Anisotropic filtering requires linear filters.
+        maxAnisotropy: nearest ? 1 : Math.min(16, Math.max(1, t.anisotropy)),
       });
       this.samplers.set(code, s);
     }
@@ -66,6 +73,7 @@ export class Images {
     const width = Math.max(1, image.width),
       height = Math.max(1, image.height);
     const layers = "depth" in image ? (image.depth ?? 1) : 1;
+    const is3d = t instanceof Data3DTexture;
     const format: GPUTextureFormat =
       t.type === HalfFloatType
         ? "rgba16float"
@@ -77,7 +85,7 @@ export class Images {
               ? "rgba8unorm-srgb"
               : "rgba8unorm";
     const size = [width, height, layers];
-    const mipLevelCount = t.generateMipmaps ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
+    const mipLevelCount = t.generateMipmaps && !is3d ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
     const resize =
       entry &&
       (entry.texture.width !== width ||
@@ -90,6 +98,7 @@ export class Images {
       const attachment = GPUTextureUsage.RENDER_ATTACHMENT;
       const texture = this.device.createTexture({
         size,
+        dimension: is3d ? "3d" : "2d",
         format,
         mipLevelCount,
         usage:
@@ -97,7 +106,9 @@ export class Images {
       });
       entry = {
         texture,
-        view: texture.createView({ dimension: t instanceof DataArrayTexture ? "2d-array" : "2d" }),
+        view: texture.createView({
+          dimension: is3d ? "3d" : t instanceof DataArrayTexture ? "2d-array" : "2d",
+        }),
         sampler: this.sampler(t),
         version: t.version,
       };
@@ -120,13 +131,16 @@ export class Images {
     entry.version = t.version;
     if (t instanceof FramebufferTexture) return entry;
     const dst = { texture: entry.texture };
-    if (t instanceof DataTexture && "data" in image && image.data) {
+    const data = "data" in image ? image.data : undefined;
+    if ((t instanceof DataTexture || is3d) && data && data.byteLength > 0) {
+      const texel = data.BYTES_PER_ELEMENT * (t.type === HalfFloatType ? 4 : t.format);
       this.device.queue.writeTexture(
         dst,
-        image.data as Uint8Array<ArrayBuffer>,
-        { bytesPerRow: width * t.format, rowsPerImage: height },
+        data as Uint8Array<ArrayBuffer>,
+        { bytesPerRow: width * texel, rowsPerImage: height },
         size,
       );
+      if (t instanceof DataArrayTexture) t.clearLayerUpdates();
     } else if (
       image instanceof HTMLCanvasElement ||
       image instanceof ImageBitmap ||

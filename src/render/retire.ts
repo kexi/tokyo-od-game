@@ -1,4 +1,4 @@
-import type { Object3D } from "three";
+import type { Object3D } from "../gpu";
 
 /**
  * Takes an object that will not be drawn again out of its parent and tells the renderer so: every

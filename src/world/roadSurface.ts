@@ -10,7 +10,7 @@ import {
   Vector3,
   type Matrix4,
   type Scene,
-} from "three";
+} from "../gpu";
 import { dropCut } from "./groundCuts";
 import {
   abs,
@@ -33,8 +33,8 @@ import {
   texture,
   vec3,
   vec4,
-} from "three/tsl";
-import type { Node } from "three/webgpu";
+} from "../gpu/shader";
+import type { Node } from "../gpu";
 import asphaltAlbedoUrl from "../../assets/road/textures/asphalt_albedo.jpg?url";
 import asphaltNormalUrl from "../../assets/road/textures/asphalt_normal.jpg?url";
 import asphaltRoughnessUrl from "../../assets/road/textures/asphalt_roughness.png?url";

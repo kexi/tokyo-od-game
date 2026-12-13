@@ -15,9 +15,9 @@ import {
 } from "./scene";
 import { Pipelines, type DrawState, type Surface } from "./pipelines";
 import type { PassKind } from "./program";
-import { DRAW_BYTES, drawData, FRAME_FLOATS, frameData } from "./uniforms";
+import { DRAW_BYTES, drawData, FRAME_FLOATS, frameData, setPassCamera } from "./uniforms";
 import { Vertices } from "./vertices";
-import type { Node } from "./shader";
+import { ACESFilmicToneMapping, type Node, type ToneMapping } from "./shader";
 
 export class QuadMesh extends Mesh<BufferGeometry, Material> {
   readonly camera = new Camera();
@@ -53,6 +53,9 @@ export class WebGPURenderer {
   autoClearColor = true;
   autoClearDepth = true;
   toneMappingExposure = 1;
+  /** What renderOutput passes are built with (the scene's own direct draws to the canvas use ACES). */
+  toneMapping: ToneMapping = ACESFilmicToneMapping;
+  outputColorSpace = "srgb";
   readonly info = { memory: { geometries: 0, textures: 0 }, render: { calls: 0, triangles: 0 } };
   device!: GPUDevice;
   private context!: GPUCanvasContext;
@@ -171,6 +174,18 @@ export class WebGPURenderer {
   }
   getMaxAnisotropy() {
     return 16;
+  }
+  /** Makes the GPU texture now (its upload included), as three's initTexture. */
+  initTexture(texture: Texture) {
+    this.images.get(texture);
+  }
+  /** What render/layerUpload.ts reads: the device and a texture's GPUTexture. */
+  get backend() {
+    return {
+      isWebGPUBackend: true,
+      device: this.device,
+      get: (texture: Texture) => ({ texture: this.images.get(texture).texture }),
+    };
   }
   setRenderTarget(t: RenderTarget | null) {
     this.target = t;
@@ -335,6 +350,7 @@ export class WebGPURenderer {
     if (offset) this.device.queue.writeBuffer(this.paramBuffer, 0, this.params.buffer, 0, offset);
   }
   private draw(root: Object3D, camera: Camera, kind: PassKind, sun?: DirectionalLight) {
+    setPassCamera(camera);
     const surface = this.surface(kind, root);
     this.collect(root, camera, surface);
     const shadow = kind === "shadow";
@@ -384,7 +400,7 @@ export class WebGPURenderer {
         previous = state.pipeline;
       }
       pass.setBindGroup(0, group, [offset]);
-      const bindings = this.pipelines.bind(state, this.images);
+      const bindings = this.pipelines.bind(state, this.images, material);
       if (bindings) pass.setBindGroup(1, bindings);
       if (root instanceof QuadMesh) {
         pass.draw(3);

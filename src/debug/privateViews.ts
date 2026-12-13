@@ -1,4 +1,4 @@
-import { InstancedMesh, Matrix4, Vector3, type Object3D } from "three";
+import { InstancedMesh, Matrix4, Vector3, type Object3D } from "../gpu";
 
 /**
  * How the review hooks (viewHooks.ts) read the sign posts (through TrafficSigns.debugPlates(), a

@@ -1,4 +1,4 @@
-import { RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "three";
+import { RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "../gpu";
 import {
   clamp,
   length,
@@ -9,8 +9,8 @@ import {
   smoothstep,
   texture,
   uniform,
-} from "three/tsl";
-import type { Node } from "three/webgpu";
+} from "../gpu/shader";
+import type { Node } from "../gpu";
 import pavingUrl from "../../assets/ground/textures/ground_paving.jpg?url";
 import grassUrl from "../../assets/ground/textures/ground_grass.jpg?url";
 import soilUrl from "../../assets/ground/textures/ground_soil.jpg?url";

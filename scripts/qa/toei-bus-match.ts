@@ -27,7 +27,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { VectorTile } from "@mapbox/vector-tile";
 import Pbf from "pbf";
-import { Vector3 } from "three";
+import { Vector3 } from "../../src/gpu";
 import { ST, STATION_STRIDE } from "../../src/expressway/format.ts";
 import { haversine } from "../../src/expressway/geo.ts";
 import { haversineMeters } from "../../src/geo/ellipsoid.ts";

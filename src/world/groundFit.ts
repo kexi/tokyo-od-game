@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { carriagewayWidth } from "./laneChange";
 import type { RoadGraph } from "./roads";
 import { streetProfile } from "./shapeRules/rules";

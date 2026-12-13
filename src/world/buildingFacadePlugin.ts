@@ -1,4 +1,4 @@
-import { BufferAttribute, Mesh, type Object3D } from "three";
+import { BufferAttribute, Mesh, type Object3D } from "../gpu";
 import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";

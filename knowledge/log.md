@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **Update**: [ネイティブ WebGPU の描画と実機検証](native-webgpu.md) に、main へ取り込んだときの判断（three の内部回避を外した所、足した three 互換、3D Tiles の three 層を `src/tiles/` へ移植、トーンマップと LUT）を追記した。
 - [ネイティブ WebGPU の描画と実機検証](native-webgpu.md) を追加。旧 WebGPU 移行記録を履歴扱いにし、[PLATEAU 建物](plateau-buildings.md) に実データの座標変換とモデルの展開結果を追記。
 - **Update**: [細い両方向の道を一車線として運用する](narrow-two-way-streets.md) に、実地図で 40 s 以上止まる車が増えた原因（続く run を予約せず中から入る、斜めの組に見切りが効かない）と直し（route を続く run の先まで選んで一組で予約、互いに止め合う 2 台を結び目として見切る）を追記した（#194）。
 - **Creation**: [都市高速の入口の目印](expressway-entrance-marks.md) を追加した。参考にした写真、立てた物と場所、ランプのたどり方と立てない所、確かめ方、残る課題。

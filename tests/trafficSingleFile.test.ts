@@ -2,7 +2,7 @@
 // 4.3 m two-way street at once: one goes through, the other waits at its mouth, and neither stands
 // face to face with the other (before, both drove in and stood for good, #186).
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { RoadGraph, type RoadLine, type Segment } from "../src/world/roads";

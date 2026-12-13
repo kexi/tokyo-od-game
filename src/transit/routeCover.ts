@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import { isExpressway } from "../world/roadClass";
 import type { Segment } from "../world/roads";

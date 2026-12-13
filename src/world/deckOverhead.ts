@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { isOnGround, structureOf } from "./roadClass";
 import { DECK_REACH, type RoadGraph, type Segment } from "./roads";
 

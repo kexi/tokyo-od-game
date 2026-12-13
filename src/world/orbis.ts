@@ -18,13 +18,13 @@ import {
   type Object3D,
   type Quaternion,
   type Scene,
-} from "three";
+} from "../gpu";
 import { RoadInstances } from "./roadInstances";
 import { laneLeftEdge, laneWidth as laneWidthOf } from "./laneChange";
-import { type Node, SpriteNodeMaterial } from "three/webgpu";
-import { materialColor, materialOpacity, sRGBTransferEOTF, sRGBTransferOETF, vec4 } from "three/tsl";
+import { type Node, SpriteNodeMaterial } from "../gpu";
+import { materialColor, materialOpacity, sRGBTransferEOTF, sRGBTransferOETF, vec4 } from "../gpu/shader";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";

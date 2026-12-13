@@ -36,7 +36,9 @@ const forward = new Vector3(0, 0, 1);
 export class Object3D extends EventTarget {
   readonly id = nextId++;
   name = "";
-  userData: Record<string, unknown> = {};
+  // Any, as three types it: callers keep their own shapes there.
+  // oxlint-disable-next-line no-explicit-any
+  userData: Record<string, any> = {};
   parent: Object3D | null = null;
   readonly children: Object3D[] = [];
   readonly layers = new Layers();
@@ -244,9 +246,19 @@ export class Object3D extends EventTarget {
     return this;
   }
 
+  translateY(distance: number): this {
+    this.position.addScaledVector(vertical.clone().applyQuaternion(this.quaternion), distance);
+    return this;
+  }
+
   translateZ(distance: number): this {
     this.position.addScaledVector(forward.clone().applyQuaternion(this.quaternion), distance);
     return this;
+  }
+
+  /** Tells whoever keeps GPU state for this object (none per object today) that it is gone. */
+  dispose(): void {
+    this.dispatchEvent(new Event("dispose"));
   }
 }
 
@@ -332,11 +344,11 @@ export class Mesh<
   onBeforeRender?: (renderer: unknown, scene: Object3D, camera: Camera) => void;
   material: M;
 
-  constructor(
-    public geometry: G,
-    material?: M,
-  ) {
+  geometry: G;
+
+  constructor(geometry?: G, material?: M) {
     super();
+    this.geometry = geometry ?? (new BufferGeometry() as G);
     this.material = material ?? (new MeshBasicMaterial() as M);
   }
 
@@ -382,6 +394,12 @@ export class InstancedMesh extends Mesh {
     this.instanceColor.setXYZ(index, color.r, color.g, color.b);
   }
 
+  getColorAt(index: number, out: Color): void {
+    const c = this.instanceColor;
+    if (!c) return;
+    out.setRGB(c.getX(index), c.getY(index), c.getZ(index));
+  }
+
   computeBoundingSphere(): void {
     const noSphere = this.geometry.boundingSphere === null;
     if (noSphere) this.geometry.computeBoundingSphere();
@@ -395,7 +413,7 @@ export class InstancedMesh extends Mesh {
     this.boundingSphere = combined;
   }
 
-  dispose(): void {
+  override dispose(): void {
     this.dispatchEvent(new Event("dispose"));
   }
 }
@@ -444,6 +462,8 @@ export class Fog {
 export class Light extends Object3D {
   readonly isLight = true;
   readonly color: Color;
+  /** Lights only diffusely the surfaces whose lighting model asks (diffuseOnlyForMarkedLights). */
+  diffuseOnly = false;
   constructor(
     color = 0xffffff,
     public intensity = 1,

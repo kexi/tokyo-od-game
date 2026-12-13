@@ -1,4 +1,4 @@
-import type { Object3D } from "three";
+import type { Object3D } from "../gpu";
 import { createBicycle, mountRider } from "../world/bicycleModel";
 import { createHuman } from "../world/human";
 import { createLowCar } from "./carModel";

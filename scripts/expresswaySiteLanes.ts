@@ -2,7 +2,7 @@
 // from the files and tiles it reads so that it can be tested: whether a lane's centre runs within an
 // embankment's slab, how the places a street's pieces make are merged, and how they are numbered for
 // the ledger's key. Plane positions are three's Vector3 in a LocalFrame (x east, z south; y unused).
-import type { Vector3 } from "three";
+import type { Vector3 } from "../src/gpu";
 
 /**
  * Shorter than MIN_LENGTH_M within the slab is a street's end at the site's edge, not a lane over it;

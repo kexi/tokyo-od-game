@@ -1,18 +1,28 @@
 import earcut from "earcut";
-import { Box3, Matrix3, Matrix4, Quaternion, Sphere, Vector2, Vector3 } from "./math";
+import { Box3, DataUtils, Matrix3, Matrix4, Quaternion, Sphere, Vector2, Vector3 } from "./math";
 
-type AttributeArray =
+export type TypedArray =
   | Float32Array
+  | Float64Array
   | Uint32Array
   | Int32Array
   | Uint16Array
   | Int16Array
   | Uint8Array
+  | Uint8ClampedArray
   | Int8Array;
+type AttributeArray = TypedArray;
+
+export const StaticDrawUsage = 35044,
+  DynamicDrawUsage = 35048;
 
 export class BufferAttribute {
+  readonly isBufferAttribute = true;
   readonly isInstancedBufferAttribute: boolean = false;
+  readonly isFloat16BufferAttribute: boolean = false;
+  name = "";
   version = 0;
+  usage = StaticDrawUsage;
   readonly updateRanges: Array<{ start: number; count: number }> = [];
 
   constructor(
@@ -29,6 +39,12 @@ export class BufferAttribute {
     if (dirty) this.version++;
   }
 
+  /** GPU buffers are always written whole or by update range; the hint is kept for callers. */
+  setUsage(usage: number): this {
+    this.usage = usage;
+    return this;
+  }
+
   addUpdateRange(start: number, count: number): void {
     this.updateRanges.push({ start, count });
   }
@@ -38,36 +54,196 @@ export class BufferAttribute {
   }
 
   clone(): BufferAttribute {
-    const Attribute = this.isInstancedBufferAttribute ? InstancedBufferAttribute : BufferAttribute;
+    const Attribute = this.constructor as new (
+      array: AttributeArray,
+      itemSize: number,
+      normalized: boolean,
+    ) => BufferAttribute;
     return new Attribute(this.array.slice(), this.itemSize, this.normalized);
   }
 
+  protected read(value: number): number {
+    return value;
+  }
+
+  protected write(value: number): number {
+    return value;
+  }
+
+  getComponent(index: number, component: number): number {
+    return this.read(this.array[index * this.itemSize + component]);
+  }
+
+  setComponent(index: number, component: number, value: number): this {
+    this.array[index * this.itemSize + component] = this.write(value);
+    return this;
+  }
+
   getX(index: number): number {
-    return this.array[index * this.itemSize];
+    return this.getComponent(index, 0);
   }
   getY(index: number): number {
-    return this.array[index * this.itemSize + 1];
+    return this.getComponent(index, 1);
   }
   getZ(index: number): number {
-    return this.array[index * this.itemSize + 2];
+    return this.getComponent(index, 2);
+  }
+  getW(index: number): number {
+    return this.getComponent(index, 3);
   }
 
   setX(index: number, value: number): this {
-    this.array[index * this.itemSize] = value;
-    return this;
+    return this.setComponent(index, 0, value);
+  }
+  setY(index: number, value: number): this {
+    return this.setComponent(index, 1, value);
+  }
+  setZ(index: number, value: number): this {
+    return this.setComponent(index, 2, value);
+  }
+  setW(index: number, value: number): this {
+    return this.setComponent(index, 3, value);
   }
 
-  setY(index: number, value: number): this {
-    this.array[index * this.itemSize + 1] = value;
-    return this;
+  setXY(index: number, x: number, y: number): this {
+    return this.setX(index, x).setY(index, y);
   }
 
   setXYZ(index: number, x: number, y: number, z: number): this {
-    const offset = index * this.itemSize;
-    this.array[offset] = x;
-    this.array[offset + 1] = y;
-    this.array[offset + 2] = z;
+    return this.setX(index, x).setY(index, y).setZ(index, z);
+  }
+
+  setXYZW(index: number, x: number, y: number, z: number, w: number): this {
+    return this.setX(index, x).setY(index, y).setZ(index, z).setW(index, w);
+  }
+
+  applyMatrix4(m: Matrix4): this {
+    const v = new Vector3();
+    for (let i = 0; i < this.count; i++) {
+      v.set(this.getX(i), this.getY(i), this.getZ(i)).applyMatrix4(m);
+      this.setXYZ(i, v.x, v.y, v.z);
+    }
     return this;
+  }
+
+  /** The attribute's values as 32-bit floats, normalised integers scaled to [-1, 1] or [0, 1]. */
+  toFloat32(): Float32Array {
+    const src = this.array;
+    if (src instanceof Float32Array) return src;
+    if (!this.normalized) return new Float32Array(src);
+    const signed = src instanceof Int8Array || src instanceof Int16Array || src instanceof Int32Array;
+    const bits = src.BYTES_PER_ELEMENT * 8 - Number(signed);
+    const max = 2 ** bits - 1;
+    return Float32Array.from(src, (v) => Math.max(-1, v / max));
+  }
+}
+
+/** Half floats on the CPU; widened to 32 bits on upload. */
+export class Float16BufferAttribute extends BufferAttribute {
+  override readonly isFloat16BufferAttribute = true;
+  constructor(data: ArrayLike<number> | Uint16Array, itemSize: number, normalized = false) {
+    super(data instanceof Uint16Array ? data : new Uint16Array(data), itemSize, normalized);
+  }
+  protected override read(value: number): number {
+    return DataUtils.fromHalfFloat(value);
+  }
+  protected override write(value: number): number {
+    return DataUtils.toHalfFloat(value);
+  }
+  override toFloat32(): Float32Array {
+    return Float32Array.from(this.array, (v) => DataUtils.fromHalfFloat(v));
+  }
+}
+
+/** Several attributes in one array, `stride` numbers a vertex. */
+export class InterleavedBuffer {
+  readonly isInterleavedBuffer = true;
+  readonly isInstancedInterleavedBuffer: boolean = false;
+  version = 0;
+  usage = StaticDrawUsage;
+  readonly updateRanges: Array<{ start: number; count: number }> = [];
+  constructor(
+    public array: AttributeArray,
+    readonly stride: number,
+  ) {}
+  get count(): number {
+    return this.array.length / this.stride;
+  }
+  set needsUpdate(dirty: boolean) {
+    if (dirty) this.version++;
+  }
+  setUsage(usage: number): this {
+    this.usage = usage;
+    return this;
+  }
+  addUpdateRange(start: number, count: number): void {
+    this.updateRanges.push({ start, count });
+  }
+  clearUpdateRanges(): void {
+    this.updateRanges.length = 0;
+  }
+}
+
+export class InstancedInterleavedBuffer extends InterleavedBuffer {
+  override readonly isInstancedInterleavedBuffer = true;
+  constructor(
+    array: AttributeArray,
+    stride: number,
+    readonly meshPerAttribute = 1,
+  ) {
+    super(array, stride);
+  }
+}
+
+/**
+ * One attribute of an interleaved buffer. The GPU gets it de-interleaved (the vertex layouts are
+ * one attribute a buffer), so it reads like a BufferAttribute whose array is the shared one.
+ */
+export class InterleavedBufferAttribute extends BufferAttribute {
+  readonly isInterleavedBufferAttribute = true;
+  constructor(
+    readonly data: InterleavedBuffer,
+    itemSize: number,
+    readonly offset: number,
+    normalized = false,
+  ) {
+    super(data.array, itemSize, normalized);
+    // The shared buffer's array, version and instancing, read through (not copied at construction).
+    Object.defineProperties(this, {
+      array: { get: () => data.array, set: () => {} },
+      version: { get: () => data.version, set: () => {} },
+      isInstancedBufferAttribute: { get: () => data.isInstancedInterleavedBuffer },
+    });
+  }
+  override get count(): number {
+    return this.data.count;
+  }
+  override set needsUpdate(dirty: boolean) {
+    this.data.needsUpdate = dirty;
+  }
+  override getComponent(index: number, component: number): number {
+    return this.read(this.data.array[index * this.data.stride + this.offset + component]);
+  }
+  override setComponent(index: number, component: number, value: number): this {
+    this.data.array[index * this.data.stride + this.offset + component] = this.write(value);
+    return this;
+  }
+  override clone(): BufferAttribute {
+    const values = new Float32Array(this.count * this.itemSize);
+    for (let i = 0; i < this.count; i++)
+      for (let c = 0; c < this.itemSize; c++) values[i * this.itemSize + c] = this.getComponent(i, c);
+    return new BufferAttribute(values, this.itemSize, false);
+  }
+  override toFloat32(): Float32Array {
+    const values = new Float32Array(this.count * this.itemSize);
+    const scale = this.normalized ? super.toFloat32 : null;
+    for (let i = 0; i < this.count; i++)
+      for (let c = 0; c < this.itemSize; c++) values[i * this.itemSize + c] = this.getComponent(i, c);
+    if (!scale) return values;
+    const src = this.data.array;
+    const signed = src instanceof Int8Array || src instanceof Int16Array || src instanceof Int32Array;
+    const max = 2 ** (src.BYTES_PER_ELEMENT * 8 - Number(signed)) - 1;
+    return values.map((v) => Math.max(-1, v / max));
   }
 }
 
@@ -84,6 +260,8 @@ export class InstancedBufferAttribute extends BufferAttribute {
 type GeometryGroup = { start: number; count: number; materialIndex: number };
 
 export class BufferGeometry extends EventTarget {
+  /** The class's name, as three's `type` (a box tells a stand-in person from a model). */
+  readonly type: string = "BufferGeometry";
   readonly attributes: Record<string, BufferAttribute> = {};
   index: BufferAttribute | null = null;
   readonly groups: GeometryGroup[] = [];
@@ -98,6 +276,23 @@ export class BufferGeometry extends EventTarget {
   setAttribute(name: string, data: BufferAttribute): this {
     this.attributes[name] = data;
     return this;
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes[name] !== undefined;
+  }
+
+  deleteAttribute(name: string): this {
+    delete this.attributes[name];
+    return this;
+  }
+
+  addGroup(start: number, count: number, materialIndex = 0): void {
+    this.groups.push({ start, count, materialIndex });
+  }
+
+  clearGroups(): void {
+    this.groups.length = 0;
   }
 
   getIndex(): BufferAttribute | null {
@@ -222,6 +417,7 @@ export class BufferGeometry extends EventTarget {
 }
 
 export class InstancedBufferGeometry extends BufferGeometry {
+  override readonly type: string = "InstancedBufferGeometry";
   instanceCount = Infinity;
 }
 
@@ -263,6 +459,7 @@ class Surface {
 }
 
 export class PlaneGeometry extends BufferGeometry {
+  override readonly type: string = "PlaneGeometry";
   constructor(width = 1, height = 1) {
     super();
     const face = new Surface();
@@ -272,6 +469,7 @@ export class PlaneGeometry extends BufferGeometry {
 }
 
 export class BoxGeometry extends BufferGeometry {
+  override readonly type: string = "BoxGeometry";
   readonly parameters: { width: number; height: number; depth: number };
   constructor(width = 1, height = 1, depth = 1, columns = 1, rows = 1, slices = 1) {
     super();
@@ -304,6 +502,7 @@ export class BoxGeometry extends BufferGeometry {
 }
 
 export class CylinderGeometry extends BufferGeometry {
+  override readonly type: string = "CylinderGeometry";
   constructor(
     top = 1,
     bottom = 1,
@@ -349,12 +548,14 @@ export class CylinderGeometry extends BufferGeometry {
 }
 
 export class ConeGeometry extends CylinderGeometry {
+  override readonly type: string = "ConeGeometry";
   constructor(radius = 1, height = 1, sides = 32, rows = 1, open = false) {
     super(0, radius, height, sides, rows, open);
   }
 }
 
 export class CircleGeometry extends BufferGeometry {
+  override readonly type: string = "CircleGeometry";
   constructor(radius = 1, sides = 32) {
     super();
     const face = new Surface();
@@ -372,6 +573,7 @@ export class CircleGeometry extends BufferGeometry {
 }
 
 export class SphereGeometry extends BufferGeometry {
+  override readonly type: string = "SphereGeometry";
   constructor(radius = 1, sides = 32, rows = 16) {
     super();
     const face = new Surface();
@@ -388,6 +590,7 @@ export class SphereGeometry extends BufferGeometry {
 }
 
 export class OctahedronGeometry extends BufferGeometry {
+  override readonly type: string = "OctahedronGeometry";
   constructor(radius = 1) {
     super();
     const face = new Surface();
@@ -451,6 +654,7 @@ export const ShapeUtils = {
 
 /** Closed, bevelled arrow profile centred on the XY plane. */
 export class ExtrudeGeometry extends BufferGeometry {
+  override readonly type: string = "ExtrudeGeometry";
   constructor(profile: [number, number][], depth: number, bevel: number) {
     super();
     const points = profile.map(([x, y]) => new Vector2(x, y));

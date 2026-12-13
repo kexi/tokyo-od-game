@@ -7,7 +7,7 @@ import {
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { RoadGraph, Segment } from "./roads";
 
 /**

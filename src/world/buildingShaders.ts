@@ -1,4 +1,4 @@
-import { Mesh, type Camera, type Object3D, type Scene } from "three";
+import { Mesh, type Camera, type Object3D, type Scene } from "../gpu";
 
 type Compiler = {
   compileAsync?(object: Object3D, camera: Camera, targetScene?: Scene | null): Promise<unknown>;

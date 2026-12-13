@@ -14,9 +14,9 @@ import {
   Sphere,
   Vector3,
   type Scene,
-} from "three";
-import { texture } from "three/tsl";
-import type { MeshStandardNodeMaterial, TextureNode, WebGPURenderer } from "three/webgpu";
+} from "../gpu";
+import { texture } from "../gpu/shader";
+import type { MeshStandardNodeMaterial, TextureNode, WebGPURenderer } from "../gpu";
 import {
   GSI,
   PLATEAU_ORTHO,
