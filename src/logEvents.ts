@@ -490,10 +490,7 @@ export const LOG_EVENTS = {
    * fetch included), once PavingOrder let it go (`released`), or in the check after its decks
    * landed (`deckCheck`), or laid again with the sidewalk plan of streets installed after it (`plan`).
    */
-<<<<<<< HEAD
   pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck", "plan"]) }),
-=======
-  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
   /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
   pavements_dropped: info({
     load: count,
@@ -501,7 +498,6 @@ export const LOG_EVENTS = {
     durationMs: z.number(),
     cpuMs: z.number(),
   }),
->>>>>>> origin/main
   /** P9: streets and pavements laid again round expressway holes (cuts, tunnel portals) read later. */
   ground_cuts_relaid: info({ holes: count, pavements: count }),
   ground_cuts_relay_failed: warning({ error: z.string() }),
