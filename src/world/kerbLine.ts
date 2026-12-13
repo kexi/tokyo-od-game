@@ -55,9 +55,11 @@ export class KerbLine {
         const begins = edgeBetween(on, d - SCAN_STEP, d);
         // A narrow 歩道: nearer the kerb, down to `least`, so walkers keep WALK_CLEAR behind it.
         let ends = begins + kerbM + WALK_CLEAR + FOOT;
-        for (let e = begins + SCAN_STEP; e < ends; e += SCAN_STEP)
+        const look = ends;
+        for (let e = begins + SCAN_STEP; e < look + SCAN_STEP; e += SCAN_STEP)
           if (!on(e)) {
-            ends = e;
+            // To a couple of centimetres too: a 2.1 m 歩道 read as 2.25 m kept the thing 0.65 m out.
+            ends = edgeBetween((d) => !on(d), e - SCAN_STEP, e);
             break;
           }
         const set = Math.min(kerbM, Math.max(least, ends - begins - WALK_CLEAR - FOOT));
@@ -123,8 +125,8 @@ const SCAN_STEP = 0.25;
  * this, the thing stands nearer the kerb, down to the placer's least (W7).
  */
 export const WALK_CLEAR = 1.5;
-/** Half a post's or pole's foot (m), from the walkway left beside it. */
-const FOOT = 0.1;
+/** Half a post's or pole's foot (m), from the walkway left beside it: a street lamp's pole, the widest. */
+const FOOT = 0.12;
 /** The least room (m) between the lanes' edge and a thing moved in. */
 const LANE_CLEAR = 0.3;
 
