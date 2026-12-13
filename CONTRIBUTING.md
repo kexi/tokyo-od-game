@@ -34,6 +34,7 @@ just serve-dev
 
 - **開発シェル**（`nix develop`）には次が揃います: Node.js 24、pnpm、just、lefthook、uv、yq、ffmpeg、gitleaks、pinact、actionlint、shellcheck、ruff。
 - **git hook** は、開発シェルに入ると `lefthook install` で自動的に設置されます。
+- Mac 版だけをビルドする場合は Xcode または Command Line Tools と `nix develop .#mac` を使えます。CI と同じ検査は `nix flake check`、`just test-mac`、`just lint-mac` です。
 - **パッケージは公開から 1 日以上たったものだけ**を入れます（`pnpm-workspace.yaml` の `minimumReleaseAge: 1440`）。サプライチェーン攻撃への備えなので、新しいパッケージを足すときも緩めないでください。インストール時のスクリプトも動かしません（`allowBuilds`）。
 - **地図・建物・データ**: `public/data/` のオープンデータはリポジトリに入っているので、取得し直さなくても動きます。PLATEAU の 3D 都市モデル・地理院タイルなどは、遊んでいる間にブラウザが配信元から読み込みます。
 
@@ -51,8 +52,8 @@ just build-app     # 本番ビルドを dist/ に
 just preview-app   # 本番ビルドをローカルで配信して確かめる
 ```
 
-- **コミットの前**には lefthook が、stage したファイルに gitleaks をかけます。
-- **push の前**には lefthook が、push する commit で変えたファイルに CI と同じ検査（tsc・oxlint・oxfmt・justfile・pinact・actionlint・ruff・ナレッジ）をかけます。
+- **コミットの前**に lefthook がステージした差分の秘密情報、整形、Actions の SHA 固定を検査します（gitleaks・oxfmt・clang-format・ruff format・pinact）。
+- **push の前**に対象の変更に応じて tsc、oxlint、justfile、actionlint、ruff check、ナレッジ、Nix を検査します。macOS では C++ のテストと clang-tidy も実行します。
 - **コミットメッセージ**は [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）で書き、本文には「なぜ変えたか」を書きます。
 - **デプロイ**: `main` に push すると GitHub Actions が CI のあと GitHub Pages に出します。
 - **スクリプト**: `scripts/*.ts` は tsx で動かします（`pnpm exec tsx scripts/<name>.ts` か、それを呼ぶレシピ）。`node scripts/<name>.ts` では動きません。

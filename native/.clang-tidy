@@ -1,0 +1,8 @@
+Checks: >
+  -*,clang-analyzer-*,bugprone-assert-side-effect,bugprone-branch-clone,
+  bugprone-dangling-handle,bugprone-infinite-loop,bugprone-use-after-move,
+  bugprone-sizeof-expression,bugprone-string-constructor,bugprone-suspicious-memset-usage,
+  performance-for-range-copy,performance-inefficient-vector-operation,
+  performance-unnecessary-copy-initialization,modernize-use-nullptr
+HeaderFilterRegex: "(^|/)native/(src|tests)/.*"
+FormatStyle: file

@@ -1,0 +1,46 @@
+#pragma once
+#include "GuidePlan.hpp"
+#include <map>
+
+namespace tokyo {
+struct SignalModel {
+    struct Lens {
+        float x, y, z;
+        unsigned color;
+    };
+    std::array<Lens, 3> lenses{};
+    float height = 0, scale = 1, offset = 0, hang = 0;
+};
+struct StreetAssets {
+    explicit StreetAssets(const fs::path& root);
+    SignalModel vehicle, walking;
+    std::map<string, string, std::less<>> faces;
+};
+struct StreetPost {
+    Point p, facing;
+    float foot, top;
+    string kind;
+};
+struct StreetSign {
+    Point p, dir;
+    float y, size;
+    string face;
+};
+struct SignalSitePlan {
+    Point base, center, dir;
+    float y;
+    int controller, source;
+    bool pedestrian;
+};
+struct StreetPlan {
+    static constexpr float islandRadius = .7f;
+    vector<Point> signalIslands;
+    vector<StreetPost> posts;
+    vector<StreetSign> signs;
+    vector<SignalSitePlan> heads;
+    vector<GuideBoard> guides;
+    Grid feet{8};
+    bool free(Point p, float radius) const;
+};
+StreetPlan planStreet(const City& city, const Catalog& catalog);
+} // namespace tokyo

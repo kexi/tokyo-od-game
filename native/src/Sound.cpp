@@ -1,0 +1,155 @@
+#include "Sound.hpp"
+#include "Runtime.hpp"
+#include <AudioToolbox/AudioToolbox.h>
+#include <atomic>
+
+namespace tokyo {
+namespace {
+using namespace cocoa;
+constexpr int samples = 768;
+constexpr float rate = 48000;
+constexpr float radian = 2 * pi / rate;
+struct Mix {
+    std::atomic<float> gain = 0, rpm = 0, speed = 0, rain = 0, horn = 0, skid = 0, traffic = 0, load = 0;
+    std::atomic<int> blink = 0;
+};
+} // namespace
+struct Sound::Impl {
+    Mix mix;
+    AudioQueueRef queue = nullptr;
+    Owned speaker;
+    float volume = 0, enginePhase = 0, hornPhase = 0, horn2 = 0, rpm = 0, tap = 0, trafficPhase = 0;
+    std::array<float, 2> low{}, mid{};
+    uint32_t rng = 8731;
+    int blink = 0;
+    bool speaking = false;
+    float noise() {
+        rng = rng * 1664525 + 1013904223;
+        return (float(rng >> 8) / 8388608.f) - 1;
+    }
+    void generate(float* buffer) {
+        const float gain = mix.gain, engine = mix.rpm, tire = mix.speed, rain = mix.rain, horn = mix.horn,
+                    skid = mix.skid;
+        const float traffic = mix.traffic, load = mix.load;
+        if (blink != mix.blink) {
+            blink = mix.blink;
+            tap = 1;
+        }
+        for (int i = 0; i < samples; ++i) {
+            volume += (gain - volume) * .003f;
+            rpm += (engine - rpm) * .00055f;
+            enginePhase += radian * rpm / 60;
+            if (enginePhase > 2 * pi)
+                enginePhase -= 2 * pi;
+            hornPhase += radian * 410;
+            horn2 += radian * 505;
+            trafficPhase += radian * 86;
+            if (hornPhase > 2 * pi)
+                hornPhase -= 2 * pi;
+            if (horn2 > 2 * pi)
+                horn2 -= 2 * pi;
+            if (trafficPhase > 2 * pi)
+                trafficPhase -= 2 * pi;
+            const float motor = (.45f * std::sin(enginePhase * 2) + .18f * std::sin(enginePhase * 4) +
+                                 .10f * std::sin(enginePhase * 6) + .055f * std::sin(enginePhase * 7)) *
+                                (.09f + load * .13f) * saturate(rpm / 700);
+            const float signal = horn * .095f * (std::sin(hornPhase) + std::sin(horn2));
+            const float tick = noise() * tap * .18f;
+            tap *= .994f;
+            for (int j = 0; j < 2; ++j) {
+                const float v = noise();
+                low[j] += .025f * (v - low[j]);
+                mid[j] += .38f * (v - mid[j]);
+                const float road = low[j] * (tire * .56f + traffic * .14f) +
+                                   mid[j] * (rain * .066f + skid * .11f) + v * rain * .012f;
+                const float pass = std::sin(trafficPhase + low[j]) * .035f * traffic;
+                buffer[2 * i + j] = clamp((motor + road + signal + tick + pass) * volume, -.78f, .78f);
+            }
+        }
+    }
+    static void output(void* data, AudioQueueRef queue, AudioQueueBufferRef buffer) {
+        auto& synth = *static_cast<Impl*>(data);
+        synth.generate(static_cast<float*>(buffer->mAudioData));
+        buffer->mAudioDataByteSize = buffer->mAudioDataBytesCapacity;
+        AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
+    }
+    Impl() {
+        AudioStreamBasicDescription format{};
+        format.mSampleRate = rate;
+        format.mFormatID = kAudioFormatLinearPCM;
+        format.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+        format.mBytesPerPacket = sizeof(float) * 2;
+        format.mFramesPerPacket = 1;
+        format.mBytesPerFrame = sizeof(float) * 2;
+        format.mChannelsPerFrame = 2;
+        format.mBitsPerChannel = 32;
+        OSStatus status = AudioQueueNewOutput(&format, output, this, nullptr, nullptr, 0, &queue);
+        for (int i = 0; !status && i < 3; i++) {
+            AudioQueueBufferRef ref = nullptr;
+            status = AudioQueueAllocateBuffer(queue, 2 * samples * sizeof(float), &ref);
+            if (!status)
+                output(this, queue, ref);
+        }
+        if (!status)
+            status = AudioQueueStart(queue, nullptr);
+        if (status)
+            log("sound_disabled", {{"status", int(status)}});
+    }
+    ~Impl() {
+        if (queue) {
+            AudioQueueStop(queue, true);
+            AudioQueueDispose(queue, true);
+        }
+        if (speaker)
+            send<BOOL>(speaker, "stopSpeakingAtBoundary:", long(0));
+    }
+    void update(Game& game, bool active) {
+        const auto& d = game.driver;
+        const bool listen = active && !game.prefs.muted && game.prefs.volume > 0;
+        const bool sound = game.playing() && listen;
+        const float speed = std::abs(d.speed);
+        mix.rpm = d.rpm();
+        mix.load = std::max(game.keys.throttle, saturate(d.acceleration / 4));
+        mix.speed = saturate(speed / 32);
+        mix.horn = game.keys.horn && !game.walking;
+        mix.blink = d.blinking;
+        mix.skid = game.keys.handbrake ? saturate(speed / 14) : 0;
+        mix.gain = sound ? game.prefs.volume * .095f : 0;
+        mix.rain = game.prefs.rain(game.environment.weather);
+        float local = 0;
+        for (const auto& car : game.traffic.cars) {
+            const float range = distance(game.position(), car.pose.p);
+            if (range < 32)
+                local += saturate(car.speed / 13) * saturate(1 - range / 32);
+        }
+        mix.traffic = saturate(local);
+        if (!listen || !game.prefs.speech) {
+            if (speaker && speaking)
+                send<BOOL>(speaker, "stopSpeakingAtBoundary:", long(0));
+            speaking = false;
+            game.spoken.clear();
+            return;
+        }
+        if (game.spoken.empty() || !game.playing())
+            return;
+        if (!speaker)
+            speaker.replace(send(type("AVSpeechSynthesizer"), "new"));
+        const auto voice = send(type("AVSpeechSynthesisVoice"), "voiceWithLanguage:", cocoa::string("ja-JP"));
+        const auto utterance =
+            send(type("AVSpeechUtterance"), "speechUtteranceWithString:", cocoa::string(game.spoken));
+        game.spoken.clear();
+        if (!speaker || !voice || !utterance)
+            return;
+        send<void>(utterance, "setVoice:", voice);
+        send<void>(utterance, "setVolume:", game.prefs.volume * .08f);
+        send<void>(speaker, "speakUtterance:", utterance);
+        speaking = true;
+    }
+};
+Sound::Sound() : impl(std::make_unique<Impl>()) {
+}
+Sound::~Sound() = default;
+void Sound::update(Game& game, bool active) {
+    impl->update(game, active);
+}
+} // namespace tokyo

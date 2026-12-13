@@ -735,7 +735,7 @@ assets:
     purpose: >-
       道の脇に並ぶ飲み物の自動販売機（光る窓 2 種）、空き容器の回収箱、スタンドを立てたママチャリ、家の前や路肩に停めた軽ワゴン。
       建物の前の鉢植え・プランター・エアコンの室外機・ゴミ集積所のネットと箱・のぼり 2 種・A 型の立て看板・郵便ポスト（印なし）、
-      店の壁の日よけ（赤と緑の縞・無地）とシャッター、店先の商品（果物の台・特売のワゴン）、
+      店の壁の日よけ（赤と緑の縞・無地）とシャッター、店先の商品（果物の台・特売のワゴン・閉店後のカバー）、
       幹線の歩行者用の柵 1 枚、工事用のコーンの列と「工事中」の標示板、
       駅前の駐輪ラック・タクシーのりばの標識・周辺案内図の板、
       狭い交差点のカーブミラー（支柱と鏡 1 枚）。ゲームが部品ごとにインスタンス描画し、色を 1 つずつ変える。
@@ -745,7 +745,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機・室外機・ゴミ集積ボックス・ポスト・カーブミラーの一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカー・家電メーカーの名前・ロゴ・車種の形、郵便の印は入れていない。ナンバープレートは無地）
     license: repo
-    used_by: [src/world/kerbside.ts]
+    used_by: [src/world/kerbside.ts, native/src/Assets.cpp]
     inputs: [kerbside-parts-spec, vending-display, streetside-signs]
     docs: [knowledge/kerbside.md]
     notes: 寸法は assets/kerbside/parts.json（src/world/kerbsideSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。普通車は car.glb の CarLow を使う。

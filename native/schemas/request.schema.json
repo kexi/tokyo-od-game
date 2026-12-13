@@ -1,0 +1,680 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Tokyo Open Drive / request v1",
+  "type": "object",
+  "definitions": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+    },
+    "geoPoint": {
+      "type": "object",
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "h": {
+          "type": "number",
+          "minimum": -200,
+          "maximum": 4000,
+          "default": 0
+        },
+        "ref": {
+          "enum": ["ground", "tp"],
+          "default": "ground",
+          "description": "ground is height above the terrain. tp is absolute height in metres."
+        }
+      },
+      "required": ["lat", "lon"],
+      "additionalProperties": false
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "eye": {
+          "$ref": "#/definitions/geoPoint"
+        },
+        "lookAt": {
+          "$ref": "#/definitions/geoPoint"
+        },
+        "fov": {
+          "type": "number",
+          "minimum": 5,
+          "maximum": 120,
+          "default": 50
+        },
+        "showCar": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": ["eye", "lookAt"],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["help", "state", "start", "reset", "shutdown"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["action"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "enum": [
+            "start",
+            "accept",
+            "back",
+            "up",
+            "down",
+            "left",
+            "right",
+            "pilot",
+            "pause",
+            "resume",
+            "map",
+            "mission",
+            "cancel",
+            "home",
+            "reset",
+            "camera",
+            "previousCamera",
+            "time",
+            "weather",
+            "door",
+            "engine",
+            "talk",
+            "taxi",
+            "phone",
+            "light",
+            "beam",
+            "wiper",
+            "leftIndicator",
+            "rightIndicator",
+            "hazard",
+            "belt",
+            "help",
+            "settings",
+            "credits",
+            "minimap",
+            "replay",
+            "stats",
+            "newDay",
+            "medical",
+            "police",
+            "appear",
+            "pay",
+            "title",
+            "warp",
+            "stations",
+            "select",
+            "hud",
+            "ground",
+            "resetView",
+            "paint",
+            "traffic",
+            "rules",
+            "layout"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": ["op", "name"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["input"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "throttle": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "brake": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "steer": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "handbrake": {
+          "type": "boolean"
+        },
+        "run": {
+          "type": "boolean"
+        },
+        "horn": {
+          "type": "boolean"
+        },
+        "rear": {
+          "type": "boolean"
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["step"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "ticks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0.008333333333333333,
+          "maximum": 60
+        },
+        "throttle": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "brake": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "steer": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "handbrake": {
+          "type": "boolean"
+        },
+        "run": {
+          "type": "boolean"
+        },
+        "horn": {
+          "type": "boolean"
+        },
+        "rear": {
+          "type": "boolean"
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "not": {
+        "required": ["ticks", "seconds"]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["configure"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "traffic": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "boolean"
+        },
+        "weather": {
+          "enum": ["clear", "drizzle", "rain"]
+        },
+        "time": {
+          "enum": ["morning", "day", "dusk", "night"]
+        },
+        "camera": {
+          "enum": ["chase", "cockpit", "hood", "overhead", "far"]
+        },
+        "hud": {
+          "type": "boolean"
+        },
+        "paint": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "yaw": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "tilt": {
+          "type": "number",
+          "minimum": -20,
+          "maximum": 56
+        },
+        "zoom": {
+          "type": "number",
+          "minimum": 0.54,
+          "maximum": 2.7
+        },
+        "weekday": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6,
+          "description": "0 Sunday ... 6 Saturday, default Monday"
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["warp"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "placeId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "lat": {
+          "type": "number",
+          "minimum": 35.43,
+          "maximum": 35.95
+        },
+        "lon": {
+          "type": "number",
+          "minimum": 139.45,
+          "maximum": 140.05
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 360,
+          "description": "Clockwise degrees from north. Select a nearby legal lane within 60 degrees."
+        },
+        "layer": {
+          "enum": ["ground", "underpass", "expressway"],
+          "default": "ground",
+          "description": "Select the ground road, a lower road or an expressway when several roads overlap."
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["placeId"]
+        },
+        {
+          "required": ["start"]
+        },
+        {
+          "required": ["query"]
+        },
+        {
+          "required": ["lat", "lon"]
+        }
+      ],
+      "dependencies": {
+        "lat": ["lon"],
+        "lon": ["lat"]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["route"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "placeId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "lat": {
+          "type": "number",
+          "minimum": 35.43,
+          "maximum": 35.95
+        },
+        "lon": {
+          "type": "number",
+          "minimum": 139.45,
+          "maximum": 140.05
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["placeId"]
+        },
+        {
+          "required": ["start"]
+        },
+        {
+          "required": ["query"]
+        },
+        {
+          "required": ["lat", "lon"]
+        }
+      ],
+      "dependencies": {
+        "lat": ["lon"],
+        "lon": ["lat"]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["search"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "stations": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": ["op", "query"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["inspect"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 150
+        },
+        "sectionM": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": 160
+        },
+        "roadAudit": {
+          "type": "boolean"
+        },
+        "itinerary": {
+          "type": "boolean"
+        },
+        "streetAudit": {
+          "type": "boolean",
+          "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
+        },
+        "furnitureKind": {
+          "enum": [
+            "vending",
+            "bin",
+            "bike",
+            "kei",
+            "sedan",
+            "pot",
+            "planter",
+            "aircon",
+            "garbageNet",
+            "garbageBox",
+            "noboriA",
+            "noboriB",
+            "standBoard",
+            "postbox",
+            "awningRed",
+            "awningGreen",
+            "awningPlain",
+            "shutter",
+            "goodsFruit",
+            "goodsWagon",
+            "fence",
+            "bikeRack",
+            "taxiSign",
+            "mapBoard"
+          ],
+          "description": "Select streetAudit.furniture.items before applying limit. Counts cover the entire radius. Enables streetAudit."
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "dependencies": {
+        "furnitureKind": {
+          "properties": {
+            "streetAudit": {
+              "enum": [true]
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["capture"]
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 320,
+          "maximum": 3840,
+          "default": 1920
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 2160,
+          "default": 1080
+        },
+        "hud": {
+          "type": "boolean"
+        },
+        "view": {
+          "$ref": "#/definitions/view"
+        },
+        "probes": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/id"
+              },
+              "point": {
+                "$ref": "#/definitions/geoPoint"
+              }
+            },
+            "required": ["id", "point"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": ["expect", "until"]
+        },
+        "maxTicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 108000,
+          "description": "Advance until the first matching state, including the current tick. Limit in 120 Hz simulation ticks."
+        },
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\r\\n]{1,150}$"
+        },
+        "eq": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "gte": {
+          "type": "number"
+        },
+        "lte": {
+          "type": "number"
+        }
+      },
+      "required": ["op", "path"],
+      "if": { "properties": { "op": { "const": "until" } } },
+      "then": { "required": ["maxTicks"] },
+      "else": { "not": { "required": ["maxTicks"] } },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": ["eq"]
+        },
+        {
+          "required": ["gte"]
+        },
+        {
+          "required": ["lte"]
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["query"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": ["op", "text"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["click"]
+        },
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": ["op", "x", "y"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["schema"]
+        },
+        "kind": {
+          "enum": ["request", "response", "log", "benchmark"]
+        }
+      },
+      "required": ["op", "kind"],
+      "additionalProperties": false
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+# TOKYO OPEN DRIVE for macOS
+
+リポジトリのルートから `just run-mac` を実行し、出発地を選んで **Enter** で走り始めます。起動時の描画、スクリーンショット、テスト撮影は 1920 × 1080 が基準です。ウインドウを変更すると表示領域に合わせて描画します。
+
+## ビルドと起動
+
+macOS、Metal 対応 GPU、Apple の C++ コンパイラと macOS SDK が必要です。Metal 4 の実機検証には M2 Max、macOS 27.2.1、SDK 27.2 を使いました。ビルドには CMake 3.24 以降、Ninja、just を使います。プロジェクトの開発ツールは `nix develop` にあります。
+
+```sh
+just build-mac
+just run-mac
+```
+
+- 初回は [Dependencies.cmake](Dependencies.cmake) が Apple 公式の [metal-cpp](https://developer.apple.com/metal/cpp/) などを取得し、SHA-256 を照合します。既存のゲームのデータ、モデル、テクスチャと出典をアプリに同梱します。
+- `out/Tokyo Open Drive.app` はローカル用のアドホック署名です。`out/drive` は同じ実行ファイルへのリンクです。Mac 版の実行に Node.js やブラウザは不要です。
+- 通常起動では周囲の地形、建物、街路などをネットワークから読み込みます。タイトル左下の表示で読み込み状態を確認できます。`out/drive --offline` は同梱した道路だけで開始するため、街の見た目や障害物が変わります。
+- セーブ先は `~/Library/Application Support/dev.kexi.tokyo-open-drive/drive.json` です。テストセッションは独立しており、操作を送ったときだけシミュレーションを進めます。
+
+| やりたいこと                 | 通常のキー配置                                       |
+| ---------------------------- | ---------------------------------------------------- |
+| 発進、ブレーキ、操舵         | W、S、A、D または矢印。停車後に S を長押しすると後退 |
+| 駐車、乗降、シートベルト     | Space、Q、B                                          |
+| ウインカー、ライト、ワイパー | コンマとピリオド、L、Tab                             |
+| 目的地を検索して自動運転     | M で検索、Enter で決定、J で切替                     |
+| 視点、時間帯、天気           | C または V、T、Y                                     |
+| 出発地を変える、道路に復帰   | X、R                                                 |
+| 撮影、操作一覧、出典         | 0、1、I                                              |
+| 一時停止、戻る               | P、Esc                                               |
+
+## AI からの操作
+
+### まず 1 回走らせる
+
+```sh
+out/drive --cli help
+out/drive --cli schema kind=request
+just run-mac-scenario native/tests/drive.jsonl
+just run-mac-scenario native/tests/night.jsonl
+```
+
+[drive.jsonl](tests/drive.jsonl) は加減速、検索、乗降などを検査します。[night.jsonl](tests/night.jsonl) は夜と雨の運転席を撮影します。撮影結果の `result.path` が PNG、`result.metadata` が状態と描画統計を含む JSON です。保存先は既定で `.qa/mac/api/<traceId>/` です。
+
+### 同じウインドウを操作する
+
+1 つ目の端末で `just start-mac-session demo` を起動します。2 つ目で次を実行します。
+
+```sh
+out/drive --cli --session demo start
+out/drive --cli --session demo configure traffic=false time=day
+out/drive --cli --session demo step ticks=120 throttle=0.8 requestId=accel
+out/drive --cli --session demo expect path=/speedKmh gte=10 lte=15
+out/drive --cli --session demo capture name=accel
+out/drive --cli --session demo shutdown
+```
+
+`--serve demo` は画面を開かずに待ち受けます。接続は同じユーザーのローカル Unix ソケットを使います。通常起動したゲームは操作を待ち受けません。`--cli` をセッション名なしで実行すると、命令ごとに新しい状態で始まります。
+
+### 標準入出力で制御する
+
+`out/drive --api` では、標準入力に 1 行 1 要求の JSON を送り、標準出力から 1 行 1 応答を読みます。診断ログは標準エラーとファイルに出ます。プロセスを終了するには `shutdown` または EOF を送ります。
+
+```jsonl
+{"op":"start","requestId":"begin"}
+{"op":"configure","traffic":false,"time":"day","weekday":1}
+{"op":"step","ticks":120,"throttle":0.8,"requestId":"accel"}
+{"op":"expect","path":"/speedKmh","gte":10,"lte":15}
+{"op":"inspect","streetAudit":true,"radius":200,"limit":20}
+{"op":"capture","name":"accel","requestId":"frame"}
+{"op":"shutdown"}
+```
+
+- 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[8 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
+- 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
+- `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
+
+## トレースと再現
+
+デスクトップは `~/Library/Logs/dev.kexi.tokyo-open-drive/`、テストは `.qa/logs/` に日付別の JSON Lines を保存します。`latest.jsonl` は新しく起動したプロセスで切り替わります。並列テストでは `--logs` を分けるか、応答の `log` にある実ファイルを開いてください。
+
+```sh
+mkdir -p .qa/mac
+out/drive --script native/tests/drive.jsonl --logs .qa/mac/test-a > .qa/mac/result.jsonl
+out/drive --check-schema request native/tests/drive.jsonl
+out/drive --check-schema response .qa/mac/result.jsonl
+out/drive --check-schema log .qa/mac/test-a/latest.jsonl
+jq -c 'select(.requestId == "accelerate") | {event,traceId,spanId,parentId,seq,durationUs}' .qa/mac/test-a/latest.jsonl
+out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
+```
+
+1 イベント 1 行です。`traceId` を起動単位、`requestId` を命令単位、`spanId` と `parentId` を処理の親子関係に使います。`seq` は同じトレース内の順序、`elapsedUs` は起動時からの経過、`build` には Git のコミットと、ソース・生成したルール・同梱した地図やモデルなどから計算したハッシュが入ります。外部の `--tiles` に保存した地図はこのハッシュに含みません。命令の内容や検索語もログに残るので、外部に渡す前に確認してください。
+
+`--replay` は開始から終了までのログを検査し、通過した記録の `api_request` を順に実行します。途中で切れた記録、連番の欠落、応答の取り違えは最初の命令を実行する前に検出します。再生側の `replay_validated` に元の `sourceTraceId`、`sourceBuild`、`commandCount` が残ります。標準エラーには macOS の診断が混ざることがあるため、機械処理には `--logs` の保存先を使います。ファイルの上限 24 MiB を超えると `trace_limit` 以降は標準エラーだけに出ます。長いシナリオでは `2>full.stderr` も保存し、`grep '^{' full.stderr > full.jsonl` で抽出した記録を `--check-schema log full.jsonl` で検証してください。
+
+再現性が必要なら時刻、曜日、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
+
+## 検査
+
+| コマンド               | 調べること                                                        |
+| ---------------------- | ----------------------------------------------------------------- |
+| `just test-mac`        | C++ の単体テスト、スキーマ、API の失敗と再生、銀座往復            |
+| `just lint-mac`        | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定         |
+| `just lint-schema`     | 要求・応答・ログの JSON Schema とシナリオ検査                     |
+| `just check-mac`       | 上記と実機での Metal 読み戻し                                     |
+| `just check-renderers` | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化 |
+| `just check-ane`       | Core ML の割り当て候補、CPU との最大誤差と所要時間                |
+| `out/drive --smoke`    | ウインドウを開いて入力、走行、リサイズを試し、自動で閉じる        |
+
+[ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
+
+### 実際の地図を使う回帰テスト
+
+通常の API テストはオフラインです。初回は `--live --tiles .qa/mac/tiles` で必要な公開データを記録し、以降は `--tiles .qa/mac/tiles` だけで同じデータを読みます。タイルを更新するときは保存先を分けます。再生でファイルが足りない場合は失敗します。
+
+```sh
+just record-mac-routes
+just check-mac-routes
+just record-mac-views
+just shoot-mac-views
+```
+
+`record-mac-views` と `shoot-mac-views` は [視点表](../scripts/qa/views/metal.json) と Web 版のレビュー手順を共有します。撮影にはアプリ、一覧作成には pnpm の開発依存と Chrome を使います。撮影後は `.qa/views/metal/round-NN/` の画像と JSON を照合し、[レビュー手順](../knowledge/review-loop.md) に沿って `just check-convergence metal` を実行します。視点を増やすと直前の周は新しい表の枚数に足りず、同じ番号で撮り直されます。
+
+個別に走行を調べるには `record-mac-route`、`record-mac-streets`、`record-mac-underpass`、`record-mac-bridges` と、対応する `check-mac-…` を使います。麻布台は `out/drive --script native/tests/expressway.jsonl --live --tiles .qa/mac/tiles` で収録し、`just check-mac-expressway` で走り直せます。
+
+出発地点の検査では、9 地点で目的地を指定せず、夕方の交通がある状態で自動運転を 12 秒ずつ試します。初回は `out/drive --script native/tests/departures.jsonl --live --tiles .qa/mac/tiles` で記録し、次回から `just check-mac-departures` を実行します。接触と違反に加え、発進後に自動運転が解除されていないことも調べます。
+
+### 描画性能を測る
+
+```sh
+out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --mode throughput --frames 2400
+out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
+```
+
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+
+## 実装の範囲
+
+アプリ本体とテストは C++20 です。[AppKit の呼び出し](src/Apple.hpp) には Objective-C ランタイムを使い、GPU 部分は [描画](src/Drive.metal) と [カリング](src/Cull.metal) の Metal Shading Language です。[Metal 4 経路](src/GpuDriven.cpp) ではフレームを多重化し、共有メモリにインスタンスを書き、Argument Table と GPU 生成の Indirect Command Buffer を使います。非対応環境では直接描画を選びます。
+
+地図を組み立てるとき、建物の高さから空の遮蔽を計算します。`coremlcompiler` があるときは C++ で生成したモデルを同梱し、Core ML に CPU と Neural Engine の利用を許可します。実行先は Core ML が決めます。モデルを使えない場合は同じ処理を CPU で行います。
+
+Web 版とデータやルールを共有していますが、ゲーム全機能の一致は未確認です。特に道路の全地点、小型の案内標識、店舗ごとの営業時間、交通参加者の全組み合わせは検証範囲に含みません。[検証記録](../knowledge/metal-desktop.md) に測定条件と制約を残しています。

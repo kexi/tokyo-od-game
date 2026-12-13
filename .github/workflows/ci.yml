@@ -40,6 +40,21 @@ jobs:
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color
 
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Check formatting with the pinned tools
+        run: nix flake check
+      - name: Build the app and check driving, JSON schemas and replay
+        run: nix develop .#mac --command just test-mac
+      - name: Analyze native code
+        run: nix develop .#mac --command just lint-mac
+      - name: Verify the packaged application
+        run: codesign --verify --strict "out/Tokyo Open Drive.app"
+
   gitleaks:
     runs-on: ubuntu-latest
     steps:

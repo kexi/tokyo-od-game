@@ -1,0 +1,377 @@
+#pragma once
+#include "Core.hpp"
+#include "Facade.hpp"
+#include "Kerbs.hpp"
+#include "Kerbside.hpp"
+#include "StreetPlan.hpp"
+#include "StreetRules.hpp"
+#include "Waterways.hpp"
+#include <functional>
+#include <memory>
+#include <set>
+
+namespace tokyo {
+struct Place {
+    Point p;
+    string name, category, alias;
+    int reward = 0;
+};
+struct Town {
+    Box box;
+    vector<Ring> rings;
+    string name, ward;
+    int density = 0;
+};
+struct Landmark {
+    Place location;
+    string model, node;
+    float yaw = 0, base = 0, height = 0;
+    Ring footprint;
+};
+struct Catalog {
+    explicit Catalog(fs::path root);
+    const Town* town(Point point) const;
+    vector<int> search(Point p, const string& query, bool stations = false) const;
+    fs::path root;
+    StreetAssets street;
+    vector<Place> places;
+    std::map<string, Point> busStops;
+    vector<GuidePlace> guidePlaces;
+    vector<Town> towns;
+    vector<Landmark> landmarks;
+    vector<Place> starts;
+    vector<string> attribution;
+    vector<string> operatorWords;
+    string display(string text) const;
+};
+
+struct Triangle {
+    std::array<Point, 3> p;
+    std::array<float, 3> y;
+};
+struct Building {
+    Box box;
+    float bottom = 0, top = 0;
+    vector<Triangle> faces;
+    vector<std::pair<Point, Point>> walls;
+    district::Record record;
+    bool canopy = false, open = false;
+    bool covers(Point point) const;
+};
+struct Feature {
+    enum Kind { Road, Water, Footprint, Walk, Island, Park, Track, Carriageway, Junction, RoadEdge };
+    Kind kind = Road;
+    vector<Ring> rings;
+    float width = 0;
+    bool bridge = false, tunnel = false;
+    int roadClass = 0, elevation = 0;
+};
+struct Block {
+    Tile tile;
+    vector<Feature> features;
+};
+struct DEM {
+    Tile tile;
+    vector<float> samples;
+    void fillBlanks();
+    float height(Point p) const;
+};
+struct Survey {
+    vector<std::shared_ptr<const Block>> blocks;
+    vector<std::shared_ptr<const DEM>> terrain;
+    vector<std::shared_ptr<const vector<Building>>> models;
+    float height(Point p) const;
+    int buildingCount() const;
+    bool online() const { return !blocks.empty(); }
+};
+struct Tree {
+    Point p;
+    float height, crown;
+    int species;
+};
+struct Polygon {
+    Feature::Kind kind;
+    vector<Ring> rings;
+};
+enum class RoadForm { Street, Bridge, Viaduct, Embankment, Cut, Tunnel };
+struct Road {
+    Point a, b;
+    int from = -1, to = -1;
+    float width = 0, y0 = 0, y1 = 0;
+    int forward = 1, backward = 1, limit = 0;
+    float trimStart = 0, trimEnd = 0;
+    float median = 0, fitShift = 0, originalWidth = 0;
+    float surveyWidth = 0, originalMedian = 0, paintWidth = 0;
+    bool fitted = false, estimatedLanes = false;
+    string name;
+    bool deck = false, bridge = false, underground = false, noOvertake = false, noChange = false;
+    bool tunnel = false, underpass = false;
+    float girder = 0, station = 0, stationSpan = 0;
+    bool embankment = false;
+    int elevation = 0, guideClass = 3;
+    bool landA = false, landB = false, waterDeck = false;
+    bool raisedStreet() const { return waterDeck || elevation > 0; }
+    float deckSpan() const {
+        return std::max(envelope(), width + (waterDeck ? 2 * rules::DECK_SIDEWALK : 0.f));
+    }
+    float rim0 = 0, rim1 = 0;
+    int layer() const { return underpass ? -1 : deck ? 1 : 0; }
+    bool cutsGround() const {
+        if (!deck)
+            return underpass && !underground;
+        const bool shallow = std::min(rim0 - y0, rim1 - y1) < rules::HOLE_COVER_M;
+        return embankment || (underground && (!tunnel || shallow));
+    }
+    RoadForm form() const {
+        const bool covered = underpass ? underground : tunnel;
+        if (covered)
+            return RoadForm::Tunnel;
+        if (underpass || underground)
+            return RoadForm::Cut;
+        if (embankment)
+            return RoadForm::Embankment;
+        if (bridge)
+            return deck ? RoadForm::Viaduct : RoadForm::Bridge;
+        return RoadForm::Street;
+    }
+    float rim(Point p) const { return mix(rim0, rim1, fraction(p, a, b)); }
+    bool stopForward = false, stopBack = false, posted = false;
+    bool parking = false, stopping = false, noUturn = false, slow = false;
+    int closure = 0;
+    bool closed() const { return closure != 0; }
+    float length() const { return distance(a, b); }
+    Point direction(int sign = 1) const { return unit(b - a) * sign; }
+    Point start(int sign) const { return sign > 0 ? a : b; }
+    Point end(int sign) const { return sign > 0 ? b : a; }
+    int endNode(int sign) const { return sign > 0 ? to : from; }
+    int lanes(int sign) const { return sign > 0 ? forward : backward; }
+    bool stop(int sign) const { return sign > 0 ? stopForward : stopBack; }
+    float envelope() const { return surveyWidth > 0 ? surveyWidth : width; }
+    float shoulders() const { return surveyWidth > 0 ? 2 * rules::shoulder : .55f; }
+    float laneSpan() const {
+        const float nominal = paintWidth > 0 ? paintWidth : surveyWidth > 0 ? rules::laneWidth : 3.5f;
+        const int n = median > 0 ? 2 * std::max(forward, backward) : std::max(1, forward + backward);
+        return std::min(width - shoulders(), nominal * n + median);
+    }
+    float laneWidth(int sign = 1) const {
+        const bool divided = median > 0 && lanes(sign);
+        return divided ? (laneSpan() - median) * .5f / lanes(sign)
+                       : laneSpan() / std::max(1, forward + backward);
+    }
+    float laneBoundary(int index) const {
+        return index <= forward ? laneSpan() * .5f - laneWidth() * index
+                                : -laneSpan() * .5f + laneWidth(-1) * (forward + backward - index);
+    }
+    float laneOffset(int sign, int lane = 0) const {
+        const int n = std::max(1, forward + backward);
+        const bool single = n == 1;
+        if (single)
+            return 0;
+        const float slot = clamp(lane, 0, std::max(0, lanes(sign) - 1)) + .5f;
+        return median > 0 ? laneSpan() * .5f - slot * laneWidth(sign) : (.5f - slot / n) * laneSpan();
+    }
+    Point lanePoint(int sign, float along, int lane = 0) const {
+        return start(sign) + direction(sign) * along + left(direction(sign)) * laneOffset(sign, lane);
+    }
+    float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
+};
+vector<Road> streetBridges(std::span<const Road> raised, std::span<const Road> atGrade,
+                           const std::function<float(Point)>& height);
+struct RoadEdge {
+    Point a, b;
+};
+constexpr float underpassGrade = .065f;
+void fitUnderpasses(vector<Road>& roads, std::span<const RoadEdge> edges,
+                    const std::function<float(Point)>& height);
+struct LaneEvidence {
+    int direction = 0, jartic = -1, forward = 0, backward = 0;
+    float width = 0, separation = 0;
+};
+void resolveLanes(Road& road, float surveyWidth, LaneEvidence evidence);
+struct Step {
+    int edge = -1, sign = 1;
+    bool operator==(const Step&) const = default;
+    explicit operator bool() const { return edge >= 0; }
+};
+struct Node {
+    Point p;
+    vector<Step> out;
+    float radius = 0;
+    int signal = -1;
+    Point adjustment{};
+    bool junction() const { return out.size() >= 3; }
+    float markingInset(float trim) const { return std::max(trim, junction() ? radius + .18f : 0.f); }
+};
+enum class Lamp { Green, Yellow, Red };
+enum class WalkLight { Go, Flash, Stop };
+struct SignalSite {
+    Point p;
+    int flags = 0;
+};
+struct Crossing {
+    static constexpr float halfBreadth = rules::CROSSWALK_DEPTH * .5f;
+    Point a, b;
+    int signal = -1, edge = -1;
+    Point center() const { return (a + b) * .5f; }
+    Point direction() const { return unit(b - a); }
+};
+struct Signal {
+    Point p, axis;
+    float offset;
+    bool scramble = false;
+    Lamp lamp(Point direction, double seconds) const;
+    WalkLight walk(Point direction, double seconds) const;
+    float walkLeft(Point direction, double seconds) const;
+    float walkDuration(Point direction) const;
+    float cycle() const;
+};
+struct Match {
+    Step step;
+    Point p;
+    float gap = 1e8f, along = 0, side = 0;
+    explicit operator bool() const { return bool(step); }
+};
+struct Stop {
+    Point line, dir;
+    float width;
+    int signal;
+    bool mandatory;
+    Point junction{};
+    float beyond = 0;
+    Step approach;
+    bool covers(Point p) const {
+        // Slightly overlapping approach surveys can assign two unrelated lights to the same
+        // vehicle. Require its centre to lie inside the painted lane, including at a turn.
+        return std::abs(dot(p - line, left(dir))) <= width * .5f - std::min(.52f, width * .15f);
+    }
+};
+struct Route {
+    vector<Step> steps, source;
+    Ring path;
+    vector<float> at;
+    float length() const { return at.empty() ? 0 : at.back(); }
+    Point sample(float s) const;
+    float project(Point p, float lower = 0, float upper = 1e9f) const;
+    void append(Point p, Step edge = {});
+    Step stepAt(float s) const;
+    bool empty() const { return path.size() < 2; }
+};
+struct FitSummary {
+    int matched = 0, shifted = 0;
+    float maxShift = 0;
+};
+struct Graph {
+    FitSummary fit;
+    vector<Node> nodes;
+    vector<Road> roads;
+    vector<Signal> signals;
+    vector<Stop> stops;
+    vector<std::array<Step, 2>> through;
+    Grid edges{48}, stopGrid{60};
+    void build(vector<Road> segments, std::span<const Polygon> pavement = {});
+    void fitStreets(std::span<const Polygon> pavement);
+    void joinUnderpasses();
+    vector<Crossing> matchCrossings(std::span<const Crossing> raw, const City* city = nullptr) const;
+    void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
+                  std::span<const Point> painted);
+    Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
+                 std::optional<int> layer = {}) const;
+    Route plan(Point p, Point dir, Point goal, float y = 0, std::optional<int> layer = {}) const;
+    Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
+                 std::optional<int> layer = {}) const;
+    Route trace(const vector<Step>& steps, float start, float end) const;
+};
+
+struct RailSpan {
+    static constexpr float halfWidth = 2.05f, depth = 1.16f;
+    Point a, b;
+    float y0, y1;
+    float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
+};
+struct DeckPier {
+    Point p, dir;
+    float bottom, top, across;
+};
+struct RailPier {
+    Point p, dir;
+    float bottom, top;
+};
+bool openOverStreet(Building& building, const Graph& graph);
+struct Barrier {
+    Point a, b;
+    float bottom, top;
+};
+struct RetainingWall {
+    struct End {
+        Point edge, face;
+        float upper, lower;
+    };
+    End a, b;
+};
+struct WalkLeg {
+    Point a, b;
+    int signal;
+    float minimumSpeed;
+};
+struct City {
+    bool dayOff = false;
+    static constexpr float radius = 1450;
+    Point center;
+    Survey survey;
+    Graph graph;
+    GuideNetwork signage;
+    vector<Polygon> polygons;
+    Waterways water;
+    vector<Tree> trees;
+    vector<Crossing> crossings;
+    vector<WalkLeg> walkLegs;
+    StreetPlan street;
+    vector<kerbside::Item> furniture;
+    Grid aprons{8};
+    Kerbs kerbs;
+    float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,
+                     float least) const;
+    float walkingHeight(Point p, bool crossing) const;
+    void buildWalkways();
+    float crossingGap(Point p) const;
+    void prepareArrival(Route& route, Point goal) const;
+    vector<Barrier> walls;
+    vector<RetainingWall> retaining;
+    Grid terraces{12};
+    void buildRetainingWalls();
+    std::optional<float> terraceHeight(Point p) const;
+    vector<RailSpan> rails;
+    vector<RailPier> piers;
+    vector<DeckPier> deckPiers;
+    void buildDeckPiers(std::span<const DeckPier> candidates);
+    Grid spans{24}, roofs{32}, buildingGrid{35}, viaducts{32};
+    bool inBuilding(Point p, float y) const;
+    int openStructures = 0;
+    void buildRailway();
+    float ceiling(Point p, float margin = 0) const;
+    float rainCover(Point p, float y) const;
+    Grid cuts{32}, roadBeds{14}, streetDecks{20};
+    int openCuts = 0, coveredCuts = 0;
+    void indexRoadSurfaces();
+    bool nearCut(Point p, float margin = 0) const;
+    std::optional<float> tunnelRoof(Point p, float height) const;
+    std::array<Point, 4> cutOutline(const Road& r) const;
+    bool clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const;
+    float terrainHeight(Point p) const;
+    float surfaceHeight(Point p) const;
+    Grid obstacles{30}, surfaces{24}, junctions{40};
+    vector<Building> buildings;
+    string district;
+    City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = -1);
+    float ground(Point p) const { return survey.height(p); }
+    float roadHeight(Point p, float last, std::optional<int> layer = {}) const;
+    bool onSidewalk(Point p) const;
+    std::optional<Feature::Kind> surfaceAt(Point p) const;
+    float junctionGap(Point p) const;
+    float roadGap(Point p) const;
+    bool blocked(Point p, float height, float r) const;
+    bool collision(Point p, Point dir, float height, float halfWidth = 0.92f, float halfLength = 2.15f) const;
+    void addWall(Point a, Point b, float bottom, float top);
+    Match spawn(Point p, Point dir = {1, 0}, int layer = 0, bool align = false) const;
+};
+} // namespace tokyo

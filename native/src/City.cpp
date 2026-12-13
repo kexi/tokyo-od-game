@@ -1,0 +1,924 @@
+#include "City.hpp"
+#include "Closures.hpp"
+#include "Data.hpp"
+#include "Expressway.hpp"
+#include "LaneClearance.hpp"
+#include "Traffic.hpp"
+#include <ctime>
+#include <unordered_set>
+
+namespace tokyo {
+namespace {
+string lower(string s) {
+    for (char& ch : s)
+        if (ch >= 'A' && ch <= 'Z')
+            ch = char(ch - 'A' + 'a');
+    return s;
+}
+string present(const Json& row, size_t index) {
+    return row.size() > index && row[index].is_string() ? row[index].get<string>() : "";
+}
+struct Rule {
+    enum Type { Lanes, Name, Speed, OneWay, Yellow, NoChange, Section, LaneCount, Count };
+    Point a, b;
+    Type kind;
+    int value = 0, back = 0;
+    float width = 0;
+    string name;
+};
+struct Sources {
+    vector<Rule> lines;
+    Closures closures;
+    vector<std::pair<int, Ring>> zones;
+    vector<SignalSite> lights;
+    Ring stops, painted;
+    vector<Road> segments;
+    vector<DeckPier> supports;
+    Grid grid{42};
+    std::unordered_set<uint64_t> unique;
+    Point center;
+    int minutes, weekday;
+    explicit Sources(Point c, int minute, int day) : center(c), minutes(minute), weekday(day) {
+        if (weekday >= 0)
+            return;
+        std::time_t now = std::time(nullptr) + 9 * 3600;
+        std::tm time{};
+        gmtime_r(&now, &time);
+        weekday = time.tm_wday;
+    }
+    bool inRange(Point p) const {
+        return std::abs(p.x - center.x) < City::radius + 240 && std::abs(p.z - center.z) < City::radius + 240;
+    }
+    bool active(const Json& row, size_t& at) const {
+        auto hit = [&](bool on) {
+            const int n = row.at(at++);
+            bool matches = n == 0 && on;
+            for (int i = 0; i < n; ++i) {
+                const int start = row.at(at++), end = row.at(at++), code = row.at(at++);
+                const bool overnight = start > end;
+                const bool inside =
+                    overnight ? (minutes >= start || minutes < end) : (minutes >= start && minutes < end);
+                const int day = (weekday + (overnight && minutes < end ? 6 : 0)) % 7;
+                const bool allowed = code == 0 || code == 99 ||
+                                     ((code == 1 || code == 2) && (day == 6 || day == 0)) ||
+                                     ((code == 3 || code == 5) && day == 0) || (code == 4 && day == 6);
+                matches |= inside && allowed;
+            }
+            return matches;
+        };
+        const bool on = hit(true), off = hit(false);
+        return on && !off;
+    }
+    void add(const Json& row, size_t index, Rule::Type type, int value = 0, int back = 0, float width = 0,
+             string name = "") {
+        const auto path = pathOf(row, index);
+        for (size_t j = 1; j < path.size(); j++) {
+            const auto a = path[j - 1], b = path[j];
+            if (distance(a, b) < .3f || !inRange(nearest(center, a, b)))
+                continue;
+            const auto key =
+                packedKey(int(seedAt(a)), int(seedAt(b))) ^ (uint64_t(type) << 12) ^ uint64_t(value * 31);
+            if (!unique.insert(key).second)
+                continue;
+            grid.add(int(lines.size()), a, b);
+            lines.push_back({a, b, type, value, back, width, name});
+        }
+    }
+    void regs(const Json& tile, City& city) {
+        for (const auto& a : arrayOf(tile, "lanes"))
+            add(a, 1, Rule::LaneCount, a[0]);
+        for (const auto& a : arrayOf(tile, "speed"))
+            add(a, 1, Rule::Speed, a[0]);
+        for (const auto& a : arrayOf(tile, "speedZone"))
+            zones.emplace_back(a[0].get<int>(), pathOf(a, 1));
+        for (const auto& a : arrayOf(tile, "noOvertake"))
+            add(a, 0, Rule::Yellow);
+        for (const auto& a : arrayOf(tile, "noLaneChange"))
+            add(a, 0, Rule::NoChange);
+        for (const auto& a : arrayOf(tile, "oneway")) {
+            size_t i = 0;
+            if (active(a, i))
+                add(a, i, Rule::OneWay);
+        }
+        for (const auto& a : arrayOf(tile, "sections")) {
+            size_t i = 2;
+            if (active(a, i))
+                add(a, i, Rule::Section, a[0]);
+        }
+        for (const auto& a : arrayOf(tile, "closures")) {
+            size_t i = 2;
+            if (active(a, i))
+                closures.add(a.at(1).get<int>(), a.at(0) == 3, pathOf(a, i));
+        }
+        for (const auto& a : arrayOf(tile, "stopLine"))
+            if (inRange(pairAt(a)))
+                painted.push_back(pairAt(a));
+        for (const auto& a : arrayOf(tile, "stopSign"))
+            if (inRange(pairAt(a)))
+                stops.push_back(pairAt(a));
+        for (const auto& a : arrayOf(tile, "crosswalk")) {
+            const auto p = pairAt(a), q = pairAt(a, 2);
+            const auto len = distance(p, q);
+            if (len > 2 && len < 65 && inRange(p))
+                city.crossings.emplace_back(p, q);
+        }
+    }
+    LaneEvidence laneEvidence(const Road& line, const Grid& live, std::span<const Road> streets) const {
+        using namespace rules;
+        const auto axis = line.direction();
+        const float parallel = std::cos(PARALLEL_DEGREES * rad);
+        const float reach = std::min(float(GRID_REACH), line.width * .5f + OSM_ONEWAY_REACH);
+        const float wide = std::max(float(MATCH_DIST), line.width * .5f + 2.f);
+        const int samples = line.length() < 20 ? 1 : 3;
+        const int majority = samples / 2 + 1;
+        const auto mutual = [&](Point p, Point dir, float gap) {
+            bool closer = false;
+            live.visit(p, gap, [&](int id) {
+                const bool within = size_t(id) < streets.size();
+                if (!within || closer)
+                    return;
+                const auto& other = streets[id];
+                const bool parallelStreet =
+                    &other != &line && std::abs(dot(dir, other.direction())) >= parallel;
+                if (parallelStreet && distance(p, nearest(p, other.a, other.b)) < gap - .02f)
+                    closer = true;
+            });
+            return !closer;
+        };
+        struct Vote {
+            std::array<int, 3> observations{};
+            int winner(int majority) const {
+                int count = 0, best = 0;
+                for (int n : observations) {
+                    const int votes = int(std::count(observations.begin(), observations.end(), n));
+                    const bool wins =
+                        n > 0 && votes >= majority && (votes > count || (votes == count && n > best));
+                    if (wins) {
+                        best = n;
+                        count = votes;
+                    }
+                }
+                return best;
+            }
+        } f, b, widths;
+        vector<float> separation;
+        int votes = 0, listed = 0, count = 0, osmDirection = 0;
+        for (int k = 0; k < samples; ++k) {
+            const auto p = mix(line.a, line.b, samples == 1 ? .5f : .2f + .3f * k);
+            struct Hit {
+                const Rule* rule = nullptr;
+                float gap = 1e6f;
+                Point point{};
+                int sign = 0;
+            } control, lanes, mapped[2];
+            grid.visit(p, std::max(reach, wide), [&](int i) {
+                const auto& rule = lines[i];
+                const bool relevant =
+                    rule.kind == Rule::OneWay || rule.kind == Rule::LaneCount || rule.kind == Rule::Lanes;
+                if (!relevant)
+                    return;
+                const auto dir = unit(rule.b - rule.a);
+                const float cosine = dot(dir, axis);
+                const bool aligned = std::abs(cosine) > parallel;
+                if (!aligned)
+                    return;
+                const int sign = cosine > 0 ? 1 : -1;
+                const auto q = nearest(p, rule.a, rule.b);
+                const float gap = distance(p, q);
+                const bool laneSurvey = rule.kind == Rule::Lanes;
+                const float limit = rule.kind == Rule::LaneCount ? wide
+                                    : laneSurvey && !rule.back   ? reach
+                                                                 : float(MATCH_DIST);
+                auto& hit = laneSurvey ? mapped[sign < 0] : rule.kind == Rule::OneWay ? control : lanes;
+                const bool candidate = gap <= limit && gap < hit.gap;
+                if (!candidate || (laneSurvey && !mutual(q, dir, gap)))
+                    return;
+                hit = {&rule, gap, q, sign};
+            });
+            votes += control.sign;
+            if (lanes.rule) {
+                ++listed;
+                count = std::max(count, lanes.rule->value);
+            }
+            const bool divided =
+                mapped[0].rule && mapped[1].rule && !mapped[0].rule->back && !mapped[1].rule->back;
+            if (divided)
+                separation.push_back(std::abs(dot(mapped[0].point - mapped[1].point, left(axis))));
+            for (auto hit : mapped) {
+                if (!hit.rule)
+                    continue;
+                const auto& row = *hit.rule;
+                const bool whole = row.back || (!divided && (control.sign || hit.gap < line.width * .3f));
+                if (whole)
+                    widths.observations[k] = int(std::round(row.width * 10));
+                const bool sole =
+                    !row.back && !divided && !mapped[hit.sign > 0].rule && hit.gap < line.width * .3f;
+                if (sole)
+                    osmDirection += hit.sign;
+                f.observations[k] = std::max(f.observations[k], hit.sign > 0 ? row.value : row.back);
+                b.observations[k] = std::max(b.observations[k], hit.sign < 0 ? row.value : row.back);
+            }
+        }
+        const int direction = std::abs(votes) >= majority ? votes : osmDirection;
+        const bool signedRoad = std::abs(direction) >= majority;
+        const bool divided = int(separation.size()) >= majority;
+        std::sort(separation.begin(), separation.end());
+        return {signedRoad ? (direction > 0 ? 1 : -1) : 0,
+                listed >= majority ? count : -1,
+                f.winner(majority),
+                b.winner(majority),
+                widths.winner(majority) * .1f,
+                divided ? separation[separation.size() / 2] : 0.f};
+    }
+    void match(Road& road) const {
+        const auto p = (road.a + road.b) * .5f, dir = road.direction();
+        std::array<float, Rule::Count> best;
+        best.fill(1e4f);
+        std::array<const Rule*, Rule::Count> evidence{};
+        grid.visit(p, 12, [&](int i) {
+            const Rule& row = lines[i];
+            const float cosine = std::abs(dot(unit(row.b - row.a), dir));
+            if (cosine < .86f)
+                return;
+            const float d = distance(p, nearest(p, row.a, row.b));
+            const float tolerance = row.kind == Rule::Lanes || row.kind == Rule::Name
+                                        ? std::min(10.f, 3 + road.width * .42f)
+                                        : 6.f;
+            const float score = d + 10 * (1 - cosine);
+            if (d > tolerance || score >= best[row.kind])
+                return;
+            best[row.kind] = score;
+            evidence[row.kind] = &row;
+            if (row.kind == Rule::Section) {
+                road.parking |= row.value == 115 || row.value == 65;
+                road.stopping |= row.value == 65;
+                road.noUturn |= row.value == 51;
+                road.slow |= row.value == 61;
+            }
+        });
+        if (auto hint = evidence[Rule::Name])
+            road.name = hint->name;
+        if (auto hint = evidence[Rule::Lanes]) {
+            if (hint->width > 2 && hint->width < 40)
+                road.width = hint->width;
+            road.forward = std::max(1, hint->value);
+            road.backward = hint->back;
+            if (dot(hint->b - hint->a, dir) < 0)
+                std::swap(road.forward, road.backward);
+        }
+        if (auto hint = evidence[Rule::OneWay]) {
+            const int n =
+                std::max({1, road.forward, road.backward, int(std::round((road.width - 1) / 3.5f))});
+            road.forward = dot(hint->b - hint->a, dir) >= 0 ? n : 0;
+            road.backward = road.forward ? 0 : n;
+        }
+        road.width = std::max(road.width, std::min(3.f * (road.forward + road.backward), road.width + 1.25f));
+        road.limit = road.width >= 6 ? 60 : 30;
+        if (auto hint = evidence[Rule::Speed]) {
+            road.limit = hint->value;
+            road.posted = true;
+        } else
+            for (const auto& [speed, ring] : zones) {
+                if (!inside(p, ring))
+                    continue;
+                road.limit = speed;
+                road.posted = true;
+                break;
+            }
+        road.limit = clamp(road.limit, 10, 100);
+        road.noOvertake = evidence[Rule::Yellow];
+        road.noChange = evidence[Rule::NoChange];
+        road.closure = closures.restriction(road.a, road.b);
+    }
+};
+
+void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& city) {
+    const auto data = catalog.root / "data";
+    auto read = [&](const string& dir) {
+        auto file = data / dir / (tile.key() + ".json");
+        return fs::exists(file) ? readJson(file) : Json();
+    };
+    const auto lanes = read("roadlanes");
+    for (const auto& a : lanes) {
+        if (a.at(4) != 0)
+            continue;
+        const int f = a[0], b = a[1];
+        const bool one = a[2].get<int>() == 1;
+        source.add(a, 5, Rule::Lanes, std::max(f, 1), one ? 0 : std::max(b, 1), a[3].get<float>() * .1f);
+    }
+    const auto routes = read("routes");
+    for (const auto& a : arrayOf(routes, "roads")) {
+        const auto name = catalog.display(present(a, 2));
+        const bool motorway = name.find("都市高速") != string::npos;
+        if (motorway)
+            continue;
+        if (!name.empty())
+            source.add(a, 4, Rule::Name, 0, 0, 0, name);
+        city.signage.roads.push_back({{name, catalog.display(present(a, 3))},
+                                      clamp(a.at(0).get<int>(), 0, 3),
+                                      present(a, 1),
+                                      pathOf(a, 4)});
+    }
+    for (const auto& a : arrayOf(routes, "dests")) {
+        const auto bearing = a.at(2).get<float>() * rad;
+        const GuideName names{catalog.display(present(a, 3)), catalog.display(present(a, 4))};
+        city.signage.mapped.push_back({pairAt(a), heading(pi - bearing), names, present(a, 5)});
+    }
+    for (const auto& a : arrayOf(routes, "names")) {
+        const GuideName names{catalog.display(present(a, 2)), catalog.display(present(a, 3))};
+        if (!names.en.empty())
+            city.signage.crossings.push_back({names, pairAt(a), 3, {}});
+    }
+    for (const auto& a : read("signals")) {
+        const auto p = pairAt(a);
+        if (source.inRange(p))
+            source.lights.push_back({p, a.size() > 2 && a[2].is_number_integer() ? a[2].get<int>() : 0});
+    }
+    source.regs(read("regs"), city);
+    const auto decks = read("expressway");
+    if (!decks.is_null())
+        loadDecks(decks, source.center, source.segments, source.supports);
+    const auto path = data / "trees" / (tile.key() + ".bin");
+    if (fs::exists(path)) {
+        auto bytes = readBytes(path);
+        if (bytes.size() % 9)
+            throw std::runtime_error("Invalid tree tile");
+        for (size_t i = 0; i < bytes.size(); i += 9) {
+            const auto p =
+                tile.point(readLE<uint16_t>(bytes, i) / 65536., readLE<uint16_t>(bytes, i + 2) / 65536.);
+            if (source.inRange(p))
+                city.trees.push_back(
+                    {p, bytes[i + 6] * .2f, bytes[i + 7] * .1f, readLE<uint16_t>(bytes, i + 4)});
+        }
+    }
+    const auto land = read("landuse");
+    for (const auto& item : land) {
+        if (item[0] != 1)
+            continue;
+        Polygon poly{Feature::Park, {}};
+        for (const auto& ring : item[1])
+            poly.rings.push_back(pathOf(ring));
+        if (!poly.rings.empty() && bounds(poly.rings.front()).gap(city.center) < City::radius)
+            city.polygons.push_back(std::move(poly));
+    }
+}
+
+void streets(City& city, Sources& source) {
+    std::set<string> covered;
+    Grid live(50);
+    vector<Road> raw, raised;
+    vector<RoadEdge> edges;
+    auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false, int elevation = 0,
+                      int kind = -1) {
+        if (distance(a, b) < .6f)
+            return;
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = width;
+        r.guideClass = kind == 0 || kind == 1 ? kind : 3;
+        r.bridge = bridge;
+        r.tunnel = tunnel;
+        r.forward = r.backward = width > 17 ? 3 : (width >= 12.8f ? 2 : 1);
+        if (elevation > 0) {
+            r.elevation = elevation;
+            raised.push_back(std::move(r));
+            return;
+        }
+        live.add(int(raw.size()), a, b);
+        raw.push_back(std::move(r));
+    };
+    for (const auto& block : city.survey.blocks) {
+        for (const auto& f : block->features) {
+            const bool edge = f.kind == Feature::RoadEdge;
+            if (edge) {
+                for (const auto& line : f.rings)
+                    for (size_t j = 1; j < line.size(); ++j)
+                        edges.push_back({line[j - 1], line[j]});
+                continue;
+            }
+            if (f.kind != Feature::Road) {
+                if (f.kind != Feature::Footprint)
+                    city.polygons.push_back({f.kind, f.rings});
+                continue;
+            }
+            covered.insert(block->tile.key());
+            for (const auto& line : f.rings)
+                for (size_t i = 1; i < line.size(); ++i)
+                    insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel, f.elevation, f.roadClass);
+        }
+    }
+    for (auto& bridge : streetBridges(raised, raw, [&](Point p) { return city.ground(p); })) {
+        live.add(int(raw.size()), bridge.a, bridge.b);
+        raw.push_back(std::move(bridge));
+    }
+    const size_t surveyed = raw.size();
+    // Keep the same graph and rules when outside the live vector tiles or when offline.
+    for (auto kind : {Rule::Lanes, Rule::Name, Rule::OneWay, Rule::Speed, Rule::Section})
+        for (const auto& row : source.lines) {
+            if (row.kind != kind)
+                continue;
+            const float len = distance(row.a, row.b);
+            const int count = std::max(1, int(std::ceil(len / 48.f)));
+            for (int part = 0; part < count; ++part) {
+                const auto a = mix(row.a, row.b, float(part) / count),
+                           b = mix(row.a, row.b, float(part + 1) / count);
+                const auto p = (a + b) * .5f;
+                if (covered.contains(Tile::at(p).key()) || !source.inRange(p))
+                    continue;
+                const float reach = kind == Rule::Lanes ? 1.7f : (kind == Rule::Section ? 10.f : 7.f);
+                bool duplicate = false;
+                const auto dir = unit(b - a);
+                live.visit(p, reach, [&](int i) {
+                    const auto& r = raw[i];
+                    if (std::abs(dot(r.direction(), dir)) > .83f && distance(p, nearest(p, r.a, r.b)) < reach)
+                        duplicate = true;
+                });
+                if (duplicate)
+                    continue;
+                const float width =
+                    kind == Rule::Lanes
+                        ? (row.width > 2 ? row.width : std::max(4.2f, (row.value + row.back) * 3.3f + .65f))
+                        : (kind == Rule::Name ? 10.5f : (kind == Rule::OneWay ? 5.2f : 6.1f));
+                insert(a, b, clamp(width, 2.5f, 38.f), false);
+            }
+        }
+    const std::span<const Road> survey(raw.data(), surveyed);
+    for (size_t id = 0; id < raw.size(); ++id) {
+        auto line = raw[id];
+        source.match(line);
+        const bool measured = id < surveyed;
+        if (measured)
+            resolveLanes(line, raw[id].width, source.laneEvidence(raw[id], live, survey));
+        const int cuts = std::max(1, int(std::ceil(line.length() / 18.f)));
+        for (int i = 0; i < cuts; ++i) {
+            auto piece = line;
+            piece.a = mix(line.a, line.b, float(i) / cuts);
+            piece.b = mix(line.a, line.b, float(i + 1) / cuts);
+            const bool raisedSpan = line.elevation > 0;
+            piece.y0 = raisedSpan ? line.height(piece.a) : city.ground(piece.a);
+            piece.y1 = raisedSpan ? line.height(piece.b) : city.ground(piece.b);
+            piece.landA = line.landA && i == 0;
+            piece.landB = line.landB && i + 1 == cuts;
+            source.segments.push_back(std::move(piece));
+        }
+    }
+    if (!city.survey.terrain.empty())
+        fitUnderpasses(source.segments, edges, [&](Point p) { return city.ground(p); });
+}
+bool special(const Catalog& catalog, Point p, float pad) {
+    for (const auto& l : catalog.landmarks) {
+        if (distance(p, l.location.p) > 315 || l.model.find("rainbow") != string::npos)
+            continue;
+        if (inside(p, l.footprint) || distance(p, l.location.p) < pad)
+            return true;
+    }
+    return false;
+}
+void architecture(const Catalog& catalog, City& city) {
+    auto& land = city.buildingGrid;
+    auto add = [&](Building b) {
+        const auto p = b.box.center();
+        if (special(catalog, p, 12))
+            return;
+        const bool open = openOverStreet(b, city.graph);
+        const int id = int(city.buildings.size());
+        land.add(id, b.box.lo, b.box.hi);
+        if (open) {
+            ++city.openStructures;
+            city.roofs.add(id, b.box.lo, b.box.hi);
+        } else {
+            for (const auto& [a, c] : b.walls)
+                city.addWall(a, c, b.bottom - 1, b.top);
+        }
+        city.buildings.push_back(std::move(b));
+    };
+    for (const auto& tile : city.survey.models)
+        for (const auto& b : *tile) {
+            if (b.box.gap(city.center) > 1800)
+                continue;
+            add(b);
+        }
+    for (const auto& l : catalog.landmarks) {
+        if (distance(l.location.p, city.center) > 2100 || l.model.find("rainbow") != string::npos)
+            continue;
+        for (size_t k = 0; k < l.footprint.size(); k++)
+            city.addWall(l.footprint[k], l.footprint[(k + 1) % l.footprint.size()], -10, l.height + l.base);
+    }
+    // The vector footprints fill gaps in streamed coverage. The last resort is a deterministic
+    // roadside block, and is used only when both sources are unavailable.
+    auto extrude = [&](const Ring& ring, float height) {
+        if (ring.size() < 3)
+            return;
+        const Box box = bounds(ring);
+        const Point p = box.center();
+        if (box.gap(city.center) > 1200 || length(box.hi - box.lo) > 180 || special(catalog, p, 18))
+            return;
+        bool taken = false;
+        land.visit(p, 1, [&](int i) {
+            if (city.buildings[i].box.contains(p, 1))
+                taken = true;
+        });
+        if (taken)
+            return;
+        const auto near = city.graph.locate(p, 36);
+        if (near && near.gap < city.graph.roads[near.step.edge].width * .5f + 2.5f)
+            return;
+        Building b;
+        b.box = box;
+        b.bottom = city.ground(p) - 1.3f;
+        b.top = b.bottom + height + 1.3f;
+        for (size_t j = 0; j < ring.size(); ++j)
+            b.walls.emplace_back(ring[j], ring[(j + 1) % ring.size()]);
+        add(std::move(b));
+    };
+    for (const auto& block : city.survey.blocks)
+        for (const auto& feature : block->features)
+            if (feature.kind == Feature::Footprint && !feature.rings.empty()) {
+                const auto& ring = feature.rings.front();
+                const auto box = bounds(ring);
+                const float size = length(box.hi - box.lo);
+                extrude(ring, clamp(size * (.32f + .53f * random01(seedAt(box.center()))), 6.f, 86.f));
+            }
+    if (!city.buildings.empty())
+        return;
+    for (const auto& r : city.graph.roads) {
+        if (r.layer() != 0 || r.length() < 6)
+            continue;
+        const auto d = r.direction(), l = left(d);
+        for (int side : {-1, 1}) {
+            const auto key = seedAt(r.a) ^ hash32(side);
+            const float w = 5 + random01(key) * 6, h = 6 + random01(key + 1) * 6;
+            const Point p = (r.a + r.b) * .5f + l * (side * (r.width * .5f + h + 4.8f));
+            if (distance(p, city.center) > 1100)
+                continue;
+            Ring ring = {p + d * w + l * h, p - d * w + l * h, p - d * w - l * h, p + d * w - l * h};
+            bool clear = true;
+            for (auto corner : ring) {
+                const auto road = city.graph.locate(corner, 14);
+                if (road && road.gap < city.graph.roads[road.step.edge].width * .5f + 1.4f)
+                    clear = false;
+            }
+            if (clear)
+                extrude(ring, 7 + random01(key + 5) * 37 + (random01(key + 11) > .96f ? 48 : 0));
+        }
+    }
+}
+} // namespace
+
+Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
+    const auto data = root / "data";
+    std::ifstream names(root / "names.txt");
+    for (string word; std::getline(names, word);)
+        if (!word.empty())
+            operatorWords.push_back(word);
+    if (operatorWords.empty())
+        throw std::runtime_error("Missing road naming rules");
+    const auto guide = readJson(data / "guide-places.json");
+    for (const auto& a : guide.at("places"))
+        guidePlaces.push_back(
+            {{display(present(a, 0)), display(present(a, 1))}, pairAt(a, 3), a.at(2), present(a, 5)});
+    const auto lanes = readJson(data / "roadlanes/meta.json");
+    if (lanes.at("schema") != 2 || lanes.at("zoom") != 14 ||
+        readJson(data / "expressway/meta.json").at("version") != 6)
+        throw std::runtime_error("Road data format changed");
+    const auto areas = readJson(data / "areas.json");
+    for (const auto& a : areas.at("towns")) {
+        Town t;
+        t.ward = areas.at("wards").at(a.at("w").get<int>());
+        t.name = t.ward + a.at("n").get<string>();
+        t.density = a.value("dd", 0);
+        for (const auto& ring : a.at("r")) {
+            auto& points = t.rings.emplace_back();
+            int x = 0, y = 0;
+            for (size_t i = 0; i + 1 < ring.size(); i += 2) {
+                x += ring[i].get<int>();
+                y += ring[i + 1].get<int>();
+                auto p = project(x * 1e-5, y * 1e-5);
+                points.push_back(p);
+                t.box.add(p);
+            }
+        }
+        towns.push_back(std::move(t));
+    }
+    const auto buses = readJson(data / "toei-bus/network.json");
+    for (const auto& pole : buses.at("poles"))
+        busStops[pole.at(0).get<string>()] = project(pole.at(2), pole.at(1));
+    const auto pois = readJson(data / "pois.json");
+    std::unordered_map<string, int> scores;
+    for (const auto& row : pois.at("categories"))
+        scores[row.at("id").get<string>()] = row.at("points");
+    for (const auto& source : pois.at("sources"))
+        attribution.push_back(source.at("publisher").get<string>() + "「" + source.at("title").get<string>() +
+                              "」 " + source.at("license").get<string>() + "  " +
+                              source.at("url").get<string>());
+    for (const auto& row : pois.at("items")) {
+        const auto id = present(row, 0);
+        places.push_back(
+            {project(row.at(2), row.at(1)), display(present(row, 3)), id, present(row, 4), scores[id]});
+    }
+    const auto targets = readJson(data / "destinations.json");
+    for (const auto& row : targets.at("items"))
+        places.push_back({project(row.at(2), row.at(1)), display(present(row, 3)), present(row, 0),
+                          display(present(row, 4))});
+    const auto monuments = readJson(data / "landmarks.json");
+    for (const auto& m : monuments) {
+        Landmark l;
+        l.location = {project(m.at("lon"), m.at("lat")), m.at("name"), "landmark", ""};
+        l.model = m.at("model");
+        l.node = m.at("nodes").at("near");
+        l.yaw = pi - m.at("heading").get<float>() * float(rad);
+        l.base = m.at("baseHeight");
+        l.height = m.at("height");
+        for (const auto& point : m.at("footprint"))
+            l.footprint.push_back(pairAt(point));
+        landmarks.push_back(std::move(l));
+    }
+    starts = {{{}, "東京駅・丸の内", "station", "Tokyo Station"},
+              {project(139.76759, 35.67039), "銀座四丁目", "landmark", "Ginza"},
+              landmarks.at(0).location,
+              landmarks.at(1).location,
+              {project(139.70045, 35.65949), "渋谷駅前", "station", "Shibuya"},
+              {project(139.6921, 35.6902), "西新宿・都庁前", "station", "Shinjuku"},
+              {project(139.7751, 35.6984), "秋葉原駅", "station", "Akihabara"},
+              {project(139.7711, 35.6298), "お台場", "landmark", "Odaiba"},
+              {project(139.7486, 35.6543), "芝公園", "landmark", "Shiba Park"}};
+}
+string Catalog::display(string text) const {
+    for (const auto& word : operatorWords) {
+        size_t i = 0;
+        while ((i = text.find(word, i)) != string::npos) {
+            text.replace(i, word.size(), "都市高速");
+            i += string("都市高速").size();
+        }
+    }
+    return text;
+}
+const Town* Catalog::town(Point p) const {
+    for (const auto& t : towns)
+        if (t.box.contains(p)) {
+            bool hit = false;
+            for (const auto& ring : t.rings)
+                hit ^= inside(p, ring);
+            if (hit)
+                return &t;
+        }
+    return nullptr;
+}
+vector<int> Catalog::search(Point p, const string& query, bool stations) const {
+    vector<int> result;
+    const auto key = lower(query);
+    for (size_t i = 0; i < places.size(); ++i) {
+        const auto& a = places[i];
+        if (stations && a.category != "station")
+            continue;
+        if (!key.empty() && lower(a.name + " " + a.alias).find(key) == string::npos)
+            continue;
+        result.push_back(int(i));
+    }
+    std::stable_sort(result.begin(), result.end(),
+                     [&](int a, int b) { return squared(places[a].p - p) < squared(places[b].p - p); });
+    return result;
+}
+
+City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday)
+    : center(c), survey(std::move(data)) {
+    if (const auto t = catalog.town(c))
+        district = t->name;
+    Sources source(c, minutes, weekday);
+    dayOff = source.weekday == 0 || source.weekday == 6;
+    const auto tile = Tile::at(c, 14);
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i)
+            loadLocalTile(catalog, tile.offset(i, j), source, *this);
+    streets(*this, source);
+    water.build(*this);
+    removeViaductPavement(*this, source.segments);
+    graph.build(std::move(source.segments), polygons);
+    for (size_t i = 0; i < polygons.size(); ++i) {
+        const auto& area = polygons[i];
+        if (area.rings.empty() || area.kind == Feature::Track || area.kind == Feature::Park)
+            continue;
+        const auto box = bounds(area.rings.front());
+        surfaces.add(int(i), box.lo, box.hi);
+    }
+    for (size_t i = 0; i < graph.nodes.size(); ++i) {
+        const auto& n = graph.nodes[i];
+        if (!n.junction() || graph.roads[n.out.front().edge].layer() != 0)
+            continue;
+        const Point half{n.radius + 4, n.radius + 4};
+        junctions.add(int(i), n.p - half, n.p + half);
+    }
+    fitRiverCrossings(*this);
+    indexRoadSurfaces();
+    architecture(catalog, *this);
+    buildRailway();
+    // Signals, painted crossings and waiting pedestrians must all see the
+    // same alignment after the pavement fit, before any stop lines are set.
+    const auto measured = crossings.size();
+    crossings = graph.matchCrossings(crossings, this);
+    graph.controls(source.lights, source.stops, crossings, source.painted);
+    buildDeckPiers(source.supports);
+    buildWalkways();
+    buildRetainingWalls();
+    // Traffic controls must keep their sites when optional shopfronts change.
+    street = planStreet(*this, catalog);
+    for (const auto p : street.signalIslands) {
+        Ring ring;
+        constexpr int sides = 16;
+        for (int i = 0; i < sides; ++i)
+            ring.push_back(p + heading(2 * pi * i / sides) * StreetPlan::islandRadius);
+        const auto box = bounds(ring);
+        surfaces.add(int(polygons.size()), box.lo, box.hi);
+        polygons.push_back({Feature::Island, {std::move(ring)}});
+    }
+    kerbside::furnish(*this, catalog);
+    int streets = 0, closed = 0, raised = 0;
+    for (const auto& road : graph.roads) {
+        if (road.deck)
+            continue;
+        ++streets;
+        raised += int(road.elevation > 0);
+        closed += int(road.closed());
+    }
+    const bool excessive = closed >= rules::CLOSED_MIN_WARN && closed > rules::CLOSED_SHARE_WARN * streets;
+    if (excessive)
+        log("closures_implausible_share", {{"streets", streets},
+                                           {"closedRoads", closed},
+                                           {"maxShare", rules::CLOSED_SHARE_WARN},
+                                           {"x", c.x},
+                                           {"z", c.z}});
+    log("city_ready", {{"roads", graph.roads.size()},
+                       {"streets", streets},
+                       {"closedRoads", closed},
+                       {"signals", graph.signals.size()},
+                       {"surveyedCrossings", measured},
+                       {"crossings", crossings.size()},
+                       {"walkLegs", walkLegs.size()},
+                       {"furniture", furniture.size()},
+                       {"bridgeSegments", raised},
+                       {"fittedRoads", graph.fit.matched},
+                       {"shiftedRoads", graph.fit.shifted},
+                       {"maxShiftM", graph.fit.maxShift},
+                       {"buildings", buildings.size()},
+                       {"trees", trees.size()},
+                       {"openStructures", openStructures},
+                       {"openCuts", openCuts},
+                       {"coveredCuts", coveredCuts},
+                       {"railSpans", rails.size()},
+                       {"railPiers", piers.size()},
+                       {"deckPiers", deckPiers.size()},
+                       {"pierSites", source.supports.size()},
+                       {"online", survey.online()}});
+}
+std::optional<Feature::Kind> City::surfaceAt(Point p) const {
+    std::optional<Feature::Kind> hit;
+    surfaces.visit(p, 0, [&](int i) {
+        if (hit == Feature::Walk || hit == Feature::Island)
+            return;
+        const auto& area = polygons[i];
+        if (hit && area.kind == Feature::Water)
+            return;
+        bool contained = false;
+        for (const auto& ring : area.rings)
+            contained ^= inside(p, ring);
+        if (contained)
+            hit = area.kind;
+    });
+    return hit;
+}
+bool City::onSidewalk(Point p) const {
+    const auto area = surfaceAt(p);
+    return area == Feature::Walk || area == Feature::Island;
+}
+float City::roadGap(Point p) const {
+    // A narrow service road can be closer to a point that is still inside a wider road.
+    float gap = 100;
+    graph.edges.visit(p, 21, [&](int id) {
+        const auto& road = graph.roads[id];
+        if (road.layer() != 0 || road.underground)
+            return;
+        gap = std::min(gap, distance(p, nearest(p, road.a, road.b)) - road.laneSpan() * .5f);
+    });
+    return gap;
+}
+float City::junctionGap(Point p) const {
+    float result = 100;
+    junctions.visit(p, 0, [&](int i) {
+        const auto& n = graph.nodes[i];
+        result = std::min(result, distance(n.p, p) - n.radius);
+    });
+    return result;
+}
+void City::addWall(Point a, Point b, float bottom, float top) {
+    obstacles.add(int(walls.size()), a, b);
+    walls.push_back({a, b, bottom, top});
+}
+bool City::inBuilding(Point p, float y) const {
+    bool hit = false;
+    buildingGrid.visit(p, 0, [&](int index) {
+        const auto& b = buildings[index];
+        const bool occupied = !b.open && b.bottom < y + 2 && b.top >= y;
+        if (!hit && occupied && b.covers(p))
+            hit = true;
+    });
+    return hit;
+}
+bool City::blocked(Point p, float height, float r) const {
+    bool hit = false;
+    obstacles.visit(p, r, [&](int index) {
+        const auto& wall = walls[index];
+        if (height + 1.5f < wall.bottom || height > wall.top)
+            return;
+        hit |= squared(p - nearest(p, wall.a, wall.b)) < r * r;
+    });
+    return hit;
+}
+bool City::collision(Point p, Point dir, float height, float halfWidth, float halfLength) const {
+    const float wheelbase = halfLength - halfWidth;
+    for (float offset : {-wheelbase, 0.f, wheelbase})
+        if (blocked(p + dir * offset, height, halfWidth))
+            return true;
+    return false;
+}
+float City::roadHeight(Point p, float last, std::optional<int> layer) const {
+    const auto match = graph.locate(p, 22, {}, last, false, layer);
+    if (!match)
+        return surfaceHeight(p);
+    const auto& r = graph.roads[match.step.edge];
+    if (match.gap > r.width * .5f + .4f)
+        return surfaceHeight(p);
+    return r.height(p);
+}
+Match City::spawn(Point p, Point dir, int layer, bool align) const {
+    Match result;
+    float score = 1e7f;
+    const auto fits = [&](Point q, Point d) {
+        for (float along : {-2.12f, 0.f, 2.12f})
+            for (float offset : {-.92f, 0.f, .92f}) {
+                const auto point = q + d * along + left(d) * offset;
+                if (onSidewalk(point))
+                    return false;
+            }
+        return true;
+    };
+    auto search = [&](float range) {
+        graph.edges.visit(p, range, [&](int id) {
+            const auto& road = graph.roads[id];
+            if (road.layer() != layer || road.closed() || road.width < 3 || road.length() < 3.6f)
+                return;
+            for (int sign : {1, -1}) {
+                if (!road.lanes(sign))
+                    continue;
+                const auto d = road.direction(sign);
+                const bool wrongDirection = align && dot(d, dir) < .5f;
+                if (wrongDirection)
+                    continue;
+                const auto margin = sign > 0 ? road.trimEnd : road.trimStart;
+                const auto entry = sign > 0 ? road.trimStart : road.trimEnd;
+                const auto first = std::max(1.7f, entry + 1.f),
+                           last = road.length() - std::max(1.7f, margin + 3.45f);
+                const bool blockedByJunction = last <= first;
+                const auto along = blockedByJunction ? road.length() * .5f
+                                                     : clamp(dot(p - road.start(sign), d), first, last);
+                const auto q = road.lanePoint(sign, along);
+                const bool intersection = layer == 0 && (junctionGap(q) < 2.5f || blockedByJunction);
+                const float cost = distance(q, p) + (align ? 30.f : 6.f) * (1 - dot(dir, d)) +
+                                   (road.width < 5 ? 6.f : 0.f) + (intersection ? 48.f : 0.f);
+                if (cost >= score || cost > range || collision(q, d, road.height(q)))
+                    continue;
+                if (layer == 0 && (!fits(q, d) || nearCut(q, .92f)))
+                    continue;
+                const auto closest = graph.locate(q, 14, d, road.height(q), false, layer);
+                if (!closest || graph.roads[closest.step.edge].layer() != layer ||
+                    (closest.step.edge != id && closest.side < -.6f))
+                    continue;
+                auto route = graph.follow(q, d, 95, road.height(q), false, layer);
+                const bool connected =
+                    closest && bool(graph.through[closest.step.edge][closest.step.sign > 0 ? 0 : 1]);
+                const float rank =
+                    cost + std::max(0.f, 58 - route.length()) * .52f + (connected ? 0.f : 62.f);
+                if (rank >= score)
+                    continue;
+                // Keep an explicitly requested bearing exact. For a named place, a
+                // blocked lane is a last resort if no other street is nearby.
+                const bool blockedAhead =
+                    !align && layer == 0 && !clearDeparture(*this, std::move(route), playerBody);
+                const float departureRank = rank + (blockedAhead ? 90.f : 0.f);
+                if (departureRank >= score)
+                    continue;
+                score = departureRank;
+                result = {{id, sign}, q, distance(p, q), along, road.laneOffset(sign)};
+            }
+        });
+    };
+    search(65);
+    if (align || layer != 0)
+        return result;
+    if (!result || score > 65)
+        search(320);
+    if (!result)
+        search(1000);
+    return result;
+}
+} // namespace tokyo

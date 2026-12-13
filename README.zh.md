@@ -2,6 +2,8 @@
 
 [日本語](README.md) | [English](README.en.md) | **中文**
 
+运行 `just run-mac` 启动 [macOS 桌面版](native/README.md)。该版本使用 C++20 和 Metal，支持通过命令行和 JSON Lines API 自动测试驾驶与截图。
+
 [![游戏画面：从银座四丁目以自动驾驶沿昭和通行驶](docs/media/play.webp)](docs/media/play.mp4)
 
 [▶ 26 秒视频（mp4）](docs/media/play.mp4)

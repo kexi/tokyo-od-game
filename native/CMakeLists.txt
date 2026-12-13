@@ -1,0 +1,184 @@
+cmake_minimum_required(VERSION 3.24)
+project(TokyoOpenDrive VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT APPLE)
+    message(FATAL_ERROR "Tokyo Open Drive requires macOS and a Metal GPU")
+endif()
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+set(CACHE_DIR "${CMAKE_BINARY_DIR}/.." CACHE PATH "Verified source downloads")
+set(DRIVE_OUTPUT_DIR "${ROOT}/out" CACHE PATH "Directory for the application and its CLI link")
+include(Dependencies.cmake)
+include(EventList.cmake)
+include(StreetRules.cmake)
+
+# Match the Web driver's length allowances (rounded for trucks) and actual model widths.
+read_rules(driving game/autoTraffic)
+read_rules(pilot game/autoDriver)
+read_rules(vehicles game/vehicleModels)
+read_rules(traffic world/traffic-ai)
+read_rules(streetLife world/streetLifeAssumptions)
+set(header "#pragma once\nnamespace tokyo::body {\n")
+foreach(key OWN_HALF OWN_WIDTH_HALF OTHER_WIDTH_HALF IN_LANE LINED_UP TURN_LINED_UP)
+    decimal(${key} driving "const ${key} = ([0-9]+[.][0-9]+);")
+endforeach()
+extract(TURN_CROSS_CLEAR driving "const TURN_CROSS_CLEAR = ([0-9]+);")
+extract(ENTRY_LOOK_M traffic "const ENTRY_LOOK_M = ([0-9]+);")
+string(REGEX MATCH "value: [{] widerBy: ([0-9.]+), paceMps: [0-9.]+, marginS: ([0-9.]+), reachM: ([0-9.]+) [}]" entry "${streetLife}")
+if(NOT entry)
+    message(FATAL_ERROR "Missing ROADWAY_ENTRY_YIELD in streetLifeAssumptions")
+endif()
+string(APPEND header "inline constexpr float widerBy = float(${CMAKE_MATCH_1}), entryMargin = float(${CMAKE_MATCH_2}), entryReach = float(${CMAKE_MATCH_3});\n")
+decimal(YIELD_TIME pilot "const YIELD_TIME = ([0-9]+[.][0-9]+);")
+foreach(key TURN_EXIT_M TURN_LOOK_M)
+    extract(${key} pilot "const ${key} = ([0-9]+);")
+endforeach()
+string(REGEX MATCH "value: [{] clearM: ([0-9]+), marginS: ([0-9.]+), reachM: ([0-9]+), cars: (true|false) [}]" turn "${traffic}")
+if(NOT turn)
+    message(FATAL_ERROR "Missing RIGHT_TURN_YIELD in traffic-ai")
+endif()
+string(APPEND header "inline constexpr float turnClear = float(${CMAKE_MATCH_1}), turnMargin = float(${CMAKE_MATCH_2});\n")
+string(APPEND header "inline constexpr int turnReach = ${CMAKE_MATCH_3};\ninline constexpr bool yieldToCars = ${CMAKE_MATCH_4};\n")
+foreach(model bus truck10t)
+    string(REGEX MATCH "${model}: ([0-9.]+)," length "${driving}")
+    if(NOT length)
+        message(FATAL_ERROR "Missing ${model} length in autoTraffic")
+    endif()
+    string(APPEND header "inline constexpr float ${model}HalfLength = float(${CMAKE_MATCH_1});\n")
+    decimal(${model}Width vehicles "${model}: [[][0-9.]+, ([0-9]+[.][0-9]+),")
+endforeach()
+string(APPEND header "}\n")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/VehicleRules.hpp" CONTENT "${header}" @ONLY)
+
+include(KerbsideRules.cmake)
+include(FacadeRules.cmake)
+
+# The shader may also be compiled from the app bundle at runtime. Generate the
+# CPU indices from that enum so adding a finish cannot shift instrument IDs.
+set(shader "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader}")
+file(READ "${shader}" msl)
+string(REGEX MATCH "enum Surface : uint[ \t\r\n]*[{]([^}]+)[}]" surface_enum "${msl}")
+if(NOT surface_enum)
+    message(FATAL_ERROR "Drive.metal must define the Surface material IDs")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
+    CONTENT "#pragma once\n#include <cstdint>\nnamespace tokyo { enum Surface : std::uint32_t { ${CMAKE_MATCH_1} }; }\n" @ONLY)
+
+add_library(drive STATIC
+    src/Benchmark.cpp src/BuildingRecords.cpp src/City.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Facade.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
+    src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/StreetPlan.cpp src/Waterways.cpp src/RiverCrossings.cpp)
+target_compile_features(drive PUBLIC cxx_std_20)
+target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
+target_include_directories(drive PUBLIC src)
+target_include_directories(drive SYSTEM PUBLIC "${CACHE_DIR}" "${draco_src}/src" "${CMAKE_BINARY_DIR}")
+target_link_libraries(drive PUBLIC Apple::MetalCpp draco::draco nlohmann_json_schema_validator "-framework AppKit"
+    "-framework CoreGraphics" "-framework CoreText" "-framework ImageIO"
+    "-framework CoreML" "-framework AudioToolbox" "-framework AVFAudio" "-framework GameController" "-framework CoreFoundation" objc curl z)
+target_precompile_headers(drive PRIVATE <nlohmann/json.hpp>)
+
+set_source_files_properties(src/Sky.cpp src/GpuDriven.cpp PROPERTIES COMPILE_OPTIONS "-fblocks")
+add_executable(sky-model EXCLUDE_FROM_ALL tools/SkyModel.cpp)
+target_include_directories(sky-model PRIVATE src)
+target_compile_features(sky-model PRIVATE cxx_std_20)
+execute_process(COMMAND /usr/bin/xcrun --find coremlcompiler
+    RESULT_VARIABLE coreml_status OUTPUT_VARIABLE coremlcompiler OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(coreml_status EQUAL 0)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Sky.mlmodelc/coremldata.bin"
+        COMMAND sky-model "${CMAKE_BINARY_DIR}/Sky.mlmodel"
+        COMMAND "${coremlcompiler}" compile "${CMAKE_BINARY_DIR}/Sky.mlmodel" "${CMAKE_BINARY_DIR}"
+        DEPENDS sky-model VERBATIM)
+    add_custom_target(build-sky DEPENDS "${CMAKE_BINARY_DIR}/Sky.mlmodelc/coremldata.bin")
+else()
+    message(STATUS "coremlcompiler unavailable. Using CPU sky visibility.")
+endif()
+
+set(APP "Tokyo Open Drive")
+add_executable(TokyoOpenDrive MACOSX_BUNDLE src/Main.cpp)
+target_link_libraries(TokyoOpenDrive PRIVATE drive)
+set_target_properties(TokyoOpenDrive PROPERTIES
+    OUTPUT_NAME "${APP}"
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
+    RUNTIME_OUTPUT_DIRECTORY "${DRIVE_OUTPUT_DIR}")
+
+# Always refresh the app's resources, even when only a data tile or the Metal source changed.
+set(bundle "$<TARGET_BUNDLE_DIR:TokyoOpenDrive>")
+set(resources "${bundle}/Contents/Resources")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${ROOT}/src/world/pavements.ts" "${ROOT}/src/game/roadNames.ts")
+# Keep endpoint IDs and the operator vocabulary in the same source of truth as the Web edition.
+file(STRINGS "${ROOT}/src/world/pavements.ts" pavement_lines REGEX "_tran_mvt_lod2\"")
+list(LENGTH pavement_lines ward_count)
+if(NOT ward_count EQUAL 23)
+    message(FATAL_ERROR "Expected 23 pavement sources")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/pavements.txt" "")
+foreach(line IN LISTS pavement_lines)
+    string(REGEX MATCH "[a-zA-Z0-9_/-]+_tran_mvt_lod2" slug "${line}")
+    file(APPEND "${CMAKE_BINARY_DIR}/pavements.txt" "${slug}\n")
+endforeach()
+file(READ "${ROOT}/src/game/roadNames.ts" road_names)
+string(REGEX MATCH "OPERATOR_WORDS = \\[[^]]+\\]" words "${road_names}")
+string(REGEX MATCHALL "\"[^\"]+\"" quoted "${words}")
+if(NOT quoted)
+    message(FATAL_ERROR "Missing operator vocabulary")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/names.txt" "")
+foreach(name IN LISTS quoted)
+    string(REPLACE "\"" "" name "${name}")
+    file(APPEND "${CMAKE_BINARY_DIR}/names.txt" "${name}\n")
+endforeach()
+if(TARGET build-sky)
+    add_custom_target(install-sky
+        COMMAND /usr/bin/rsync -a --delete "${CMAKE_BINARY_DIR}/Sky.mlmodelc/" "${resources}/Sky.mlmodelc/"
+        DEPENDS build-sky TokyoOpenDrive VERBATIM)
+endif()
+set(icon "${CMAKE_BINARY_DIR}/Drive.icns")
+add_custom_command(OUTPUT "${icon}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ROOT}/public/icon-192.png" -P "${CMAKE_CURRENT_SOURCE_DIR}/Icon.cmake"
+    DEPENDS "${ROOT}/public/icon-192.png" "${CMAKE_CURRENT_SOURCE_DIR}/Icon.cmake" VERBATIM)
+add_custom_target(package-mac ALL
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${resources}/licenses"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${ROOT}/LICENSE" "${icon}" "${ROOT}/public/icon-192.png" "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal" "${CMAKE_CURRENT_SOURCE_DIR}/src/Cull.metal"
+        "${CMAKE_BINARY_DIR}/pavements.txt" "${CMAKE_BINARY_DIR}/names.txt"
+        "${resources}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${metal_src}/LICENSE.txt" "${resources}/licenses/Metal-cpp.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${draco_src}/LICENSE" "${resources}/licenses/Draco.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${schema_src}/LICENSE" "${resources}/licenses/JSON-Schema.txt"
+    COMMAND /usr/bin/rsync -a --delete "${CMAKE_CURRENT_SOURCE_DIR}/schemas/" "${resources}/schemas/"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_BINARY_DIR}/benchmark.schema.json" "${resources}/schemas/"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CACHE_DIR}/JSON-LICENSE.txt"
+        "${CACHE_DIR}/EARCUT-LICENSE.txt" "${resources}/licenses"
+    COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/data/" "${resources}/data/"
+    COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/models/" "${resources}/models/"
+    COMMAND /usr/bin/rsync -a --delete "${ROOT}/assets/" "${resources}/assets/"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
+    COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${bundle}"
+    DEPENDS TokyoOpenDrive "${icon}" VERBATIM)
+
+if(TARGET install-sky)
+    add_dependencies(package-mac install-sky)
+endif()
+
+enable_testing()
+add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp)
+target_link_libraries(drive-tests PRIVATE drive)
+add_test(NAME drive-tests COMMAND drive-tests "${resources}")
+add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")
+
+add_test(NAME schema-lint COMMAND TokyoOpenDrive --check-schema)
+
+add_test(NAME schema-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckApi.cmake")
+
+add_test(NAME pilot-ginza COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ginza.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-logs")
+add_test(NAME pilot-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
+set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)

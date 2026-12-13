@@ -34,6 +34,7 @@ The renderer uses WebGPU directly. Serve the site over HTTPS when testing outsid
 
 - **The development shell** (`nix develop`) provides: Node.js 24, pnpm, just, lefthook, uv, yq, ffmpeg, gitleaks, pinact, actionlint, shellcheck, ruff.
 - **Git hooks** are installed automatically with `lefthook install` when you enter the development shell.
+- For Mac development, install Xcode or Command Line Tools and run `nix develop .#mac`. Run `nix flake check`, `just test-mac` and `just lint-mac` to reproduce the CI checks.
 - **Only packages published at least 1 day ago** are installed (`minimumReleaseAge: 1440` in `pnpm-workspace.yaml`). This guards against supply-chain attacks, so do not relax it when you add a new package. Install scripts are not run either (`allowBuilds`).
 - **Maps, buildings and data**: the open data in `public/data/` is in the repository, so the game works without fetching it again. PLATEAU's 3D city models, GSI Tiles and the like are loaded by the browser from their providers while you play.
 
@@ -51,8 +52,8 @@ just build-app     # Production build into dist/
 just preview-app   # Serve the production build locally to check it
 ```
 
-- **Before each commit**, lefthook runs gitleaks on the staged files.
-- **Before each push**, lefthook runs the same checks as CI on the files changed in the commits being pushed (tsc, oxlint, oxfmt, justfile, pinact, actionlint, ruff, knowledge).
+- **Before each commit**, lefthook checks staged files for secrets, formatting and pinned action revisions with gitleaks, oxfmt, clang-format, ruff format and pinact.
+- **Before each push**, the files being pushed determine which checks run. These cover tsc, oxlint, the justfile, actionlint, ruff check, knowledge and Nix. On macOS, relevant changes also run the C++ tests and clang-tidy.
 - **Commit messages** follow [Semantic Commit Messages](https://www.conventionalcommits.org/) (`feat(input): …`, `fix(accidents): …`), and the body says why the change was made.
 - **Deployment**: pushing to `main` makes GitHub Actions publish to GitHub Pages after CI.
 - **Scripts**: `scripts/*.ts` are run with tsx (`pnpm exec tsx scripts/<name>.ts`, or a recipe that calls it). They do not run with `node scripts/<name>.ts`.

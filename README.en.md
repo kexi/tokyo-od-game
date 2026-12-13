@@ -2,6 +2,8 @@
 
 [日本語](README.md) | **English** | [中文](README.zh.md)
 
+Run the [macOS desktop app](native/README.md) with `just run-mac`. The C++20 and Metal build includes a CLI and a JSON Lines API for driving tests and screenshots.
+
 [![Gameplay: autopilot driving from Ginza 4-chome along Showa-dori](docs/media/play.webp)](docs/media/play.mp4)
 
 [▶ 26-second video (mp4)](docs/media/play.mp4)

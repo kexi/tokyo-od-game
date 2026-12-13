@@ -1,0 +1,798 @@
+#include "Platform.hpp"
+#include "Overlay.hpp"
+#include "Render.hpp"
+#include "Runtime.hpp"
+#include "Sound.hpp"
+#include <QuartzCore/QuartzCore.hpp>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+
+namespace tokyo {
+namespace {
+using cocoa::Obj;
+using cocoa::Owned;
+using cocoa::selector;
+using cocoa::send;
+using cocoa::type;
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+const auto no = static_cast<BOOL>(0), yes = static_cast<BOOL>(1);
+constexpr unsigned long command = 1ul << 20, control = 1ul << 18, shift = 1ul << 17;
+
+fs::path homePath() {
+    const auto* path = std::getenv("HOME");
+    if (!path || !*path)
+        throw std::runtime_error("HOME unavailable");
+    return fs::path(path);
+}
+void persist(const Game& game, const fs::path& path) {
+    if (path.empty())
+        return;
+    try {
+        game.save(path);
+    } catch (const std::exception& e) {
+        log("save_failed", {{"reason", e.what()}});
+    }
+}
+struct Region {
+    City city;
+    Scene scene;
+    Renderer::Upload upload;
+    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, int minutes)
+        : city(catalog, center, std::move(survey), minutes), scene(city, catalog, renderer.materials()),
+          upload(renderer.prepareScene(scene)) {
+        // This desktop region will only be installed once. Retain the bounds,
+        // not a second CPU copy of all vertices, while the GPU uses the city.
+        for (auto& chunk : scene.chunks)
+            chunk.mesh = {};
+    }
+};
+struct Journey {
+    const Catalog& catalog;
+    Renderer& renderer;
+    Stream stream;
+    std::unique_ptr<Region> region;
+    Game game;
+    std::future<std::unique_ptr<Region>> pending;
+    std::future<Live> live;
+    Point request{};
+    float waitLive = 0, retry = 0;
+    bool online = false, warping = false;
+    int minute = -1;
+    Journey(const Catalog& catalog, Renderer& renderer)
+        : catalog(catalog), renderer(renderer), stream(catalog),
+          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, 780)),
+          game(catalog, region->city) {
+        renderer.setScene(region->scene, std::move(region->upload));
+    }
+    ~Journey() {
+        stream.cancel();
+        if (live.valid())
+            live.wait();
+        if (pending.valid())
+            pending.wait();
+    }
+    void start(Point p, bool load) {
+        request = p;
+        online = load;
+        minute = int(game.prefs.hour() * 60);
+        warping = bool(game.relocation);
+        game.refresh = false;
+        game.environment.loading = true;
+        const TraceSpan loading("load");
+        log("region_requested", {{"streaming", load}, {"warp", warping}, {"minutes", minute}});
+        pending = std::async(std::launch::async, [this, p, load, time = minute, origin = Trace::current()] {
+            const auto pool = autoreleasePool();
+            const TraceSpan span("region", {}, origin);
+            Survey next;
+            if (load)
+                next = stream.load(p);
+            return std::make_unique<Region>(catalog, renderer, p, std::move(next), time);
+        });
+    }
+    void update(float dt) {
+        if (live.valid() && live.wait_for(0s) == std::future_status::ready) {
+            try {
+                auto data = live.get();
+                if (game.streaming()) {
+                    log("live_update", {{"buses", data.buses.size()}, {"weather", data.weather.valid}});
+                    game.setLive(std::move(data));
+                }
+            } catch (const std::exception& e) {
+                log("live_skipped", {{"reason", e.what()}});
+            }
+        }
+        waitLive -= dt;
+        if (game.streaming() && !live.valid() && waitLive <= 0) {
+            live = std::async(std::launch::async, [this, origin = Trace::current()] {
+                const TraceSpan span("live", {}, origin);
+                return stream.live();
+            });
+            waitLive = 90;
+        }
+        retry -= dt;
+        if (pending.valid()) {
+            if (pending.wait_for(0s) != std::future_status::ready)
+                return;
+            game.environment.loading = false;
+            try {
+                auto ready = pending.get();
+                const bool cancelled = game.relocation && (!warping || game.relocation->p != request);
+                const bool outdated = online != game.streaming() || cancelled;
+                if (!outdated) {
+                    const bool missing =
+                        ready->city.graph.roads.empty() || (warping && !ready->city.spawn(request));
+                    if (missing) {
+                        game.say("この地点の周辺には走行できる道路がありません", true);
+                        game.relocation.reset();
+                        retry = 30;
+                        return;
+                    }
+                    retry = online && !ready->city.survey.online() ? 60.f : 0.f;
+                    renderer.setScene(ready->scene, std::move(ready->upload));
+                    game.changeCity(ready->city, warping);
+                    region = std::move(ready);
+                    game.relocation.reset();
+                    if (retry > 0)
+                        game.say("通信できないため同梱の道路データで続行します", false, 5);
+                }
+            } catch (const std::exception& e) {
+                log("region_skipped", {{"reason", e.what()}});
+                game.say("データの読み込みに失敗しました", true);
+                game.relocation.reset();
+                retry = 40;
+                return;
+            }
+        }
+        const auto loc = game.position();
+        const bool moving = distance(loc, game.city->center) > 238;
+        const bool changeTime = game.prefs.moment == 4 && int(game.prefs.hour() * 60) / 5 != minute / 5;
+        const bool needStream = game.streaming() && !game.city->survey.online() && retry <= 0;
+        if (game.relocation || game.refresh || moving || needStream || changeTime) {
+            const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, 84.f);
+            const auto p = game.relocation ? game.relocation->p : moving ? lookAhead : game.city->center;
+            start(p, game.streaming());
+        }
+    }
+};
+void menu(Obj app, Obj window) {
+    Owned bar(send(type("NSMenu"), "new"));
+    auto group = [&](const char* title) {
+        auto label = cocoa::string(title);
+        auto item = send(bar, "addItemWithTitle:action:keyEquivalent:", label, SEL{}, cocoa::string(""));
+        auto submenu = send(send(type("NSMenu"), "alloc"), "initWithTitle:", label);
+        send<void>(item, "setSubmenu:", submenu);
+        cocoa::release(submenu);
+        return submenu;
+    };
+    const auto entry = [](Obj submenu, const char* title, const char* action, const char* key,
+                          Obj target = nullptr) {
+        auto item = send(submenu, "addItemWithTitle:action:keyEquivalent:", cocoa::string(title),
+                         selector(action), cocoa::string(key));
+        if (target)
+            send<void>(item, "setTarget:", target);
+        return item;
+    };
+    auto appMenu = group("Tokyo Open Drive");
+    entry(appMenu, "Tokyo Open Drive について", "orderFrontStandardAboutPanel:", "", app);
+    entry(appMenu, "隠す", "hide:", "h", app);
+    entry(appMenu, "Tokyo Open Drive を終了", "performClose:", "q", window);
+    auto edit = group("編集");
+    entry(edit, "取り消す", "undo:", "z");
+    entry(edit, "カット", "cut:", "x");
+    entry(edit, "コピー", "copy:", "c");
+    entry(edit, "ペースト", "paste:", "v");
+    entry(edit, "すべてを選択", "selectAll:", "a");
+    auto view = group("ウインドウ");
+    entry(view, "最小化", "performMiniaturize:", "m", window);
+    entry(view, "閉じる", "performClose:", "w", window);
+    const auto toggle = entry(view, "フルスクリーンを切り替える", "toggleFullScreen:", "f", window);
+    send<void>(toggle, "setKeyEquivalentModifierMask:", command | control);
+    send<void>(app, "setMainMenu:", Obj(bar));
+}
+struct Desktop {
+    Obj app = send(type("NSApplication"), "sharedApplication");
+    Owned window, field;
+    Obj view = nullptr;
+    bool editing = false;
+    Desktop(Renderer& renderer, bool smoke) {
+        if (!app)
+            throw std::runtime_error("NSApplication");
+        send<BOOL>(app, "setActivationPolicy:", long(0));
+        const auto display = send(type("NSScreen"), "mainScreen");
+        const CGRect work = send<CGRect>(display, "visibleFrame");
+        const double unit =
+            std::floor(std::min({smoke ? 60. : 82., work.size.width * .9 / 16, work.size.height * .9 / 9}));
+        const double width = unit * 16, height = unit * 9;
+        window.replace(send(send(type("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:",
+                            CGRectMake(0, 0, width, height), 15ul, 2ul, no));
+        if (!window)
+            throw std::runtime_error("NSWindow");
+        send<void>(window, "setReleasedWhenClosed:", no);
+        send<void>(window, "setTitle:", cocoa::string("Tokyo Open Drive"));
+        send<void>(window, "setContentMinSize:", CGSizeMake(832, 468));
+        send<void>(window, "setAcceptsMouseMovedEvents:", yes);
+        send<void>(window, "setCollectionBehavior:", 1ul << 7);
+        view = send(window, "contentView");
+        auto layer = CA::MetalLayer::layer();
+        if (!layer)
+            throw std::runtime_error("CAMetalLayer");
+        renderer.attach(layer);
+        send<void>(view, "setLayer:", layer);
+        send<void>(view, "setWantsLayer:", yes);
+        field.replace(send(send(type("NSTextField"), "alloc"), "initWithFrame:", CGRectMake(0, 0, 330, 32)));
+        send<void>(field, "setBezeled:", no);
+        send<void>(field, "setBordered:", no);
+        send<void>(field, "setDrawsBackground:", no);
+        send<void>(field, "setTextColor:", send(type("NSColor"), "whiteColor"));
+        send<void>(field, "setFont:", send(type("NSFont"), "systemFontOfSize:", 15.));
+        send<void>(field, "setPlaceholderString:", cocoa::string("駅名・スポット名を入力"));
+        send<void>(field, "setFocusRingType:", 1ul);
+        send<void>(field, "setUsesSingleLineMode:", yes);
+        send<void>(field, "setHidden:", yes);
+        send<void>(view, "addSubview:", Obj(field));
+        menu(app, window);
+        send<void>(window, "center");
+        send<void>(app, "finishLaunching");
+        if (smoke)
+            send<void>(window, "orderBack:", Obj{});
+        else {
+            send<void>(window, "makeKeyAndOrderFront:", Obj{});
+            send<void>(app, "activateIgnoringOtherApps:", yes);
+        }
+        send<void>(window, "makeFirstResponder:", Obj(window));
+    }
+    CGRect bounds() const { return send<CGRect>(view, "bounds"); }
+    bool open() const {
+        return send<BOOL>(window, "isVisible") || send<BOOL>(window, "isMiniaturized") ||
+               send<BOOL>(app, "isHidden");
+    }
+    bool active() const {
+        return send<BOOL>(app, "isActive") && send<BOOL>(window, "isKeyWindow") &&
+               !send<BOOL>(window, "isMiniaturized");
+    }
+    string query() const {
+        auto editor = send(field, "currentEditor");
+        auto text = editor ? send(editor, "string") : send(field, "stringValue");
+        const auto* value = send<const char*>(text, "UTF8String");
+        return value ? value : "";
+    }
+    bool composing() const {
+        const auto editor = send(field, "currentEditor");
+        return editor && send<BOOL>(editor, "hasMarkedText");
+    }
+    void edit(const Game& game, const Overlay& ui) {
+        if (!game.typing()) {
+            if (!editing)
+                return;
+            send<BOOL>(window, "makeFirstResponder:", Obj(window));
+            send<void>(field, "setHidden:", yes);
+            editing = false;
+            return;
+        }
+        const auto r = ui.textField();
+        const auto dims = bounds().size;
+        send<void>(
+            field, "setFrame:",
+            CGRectMake(r.x * dims.width, (1 - r.y - r.h) * dims.height, r.w * dims.width, r.h * dims.height));
+        if (editing)
+            return;
+        send<void>(field, "setStringValue:", cocoa::string(game.query));
+        send<void>(field, "setHidden:", no);
+        send<BOOL>(window, "makeFirstResponder:", Obj(field));
+        editing = true;
+    }
+};
+
+Action keyAction(int key, bool ccd) {
+    using enum Action;
+    switch (key) {
+    case 36:
+    case 76:
+        return Accept;
+    case 53:
+        return Back;
+    case 123:
+        return Left;
+    case 124:
+        return Right;
+    case 125:
+        return Down;
+    case 126:
+        return Up;
+    case 0:
+        return ccd ? Pilot : None;
+    case 38:
+        return ccd ? None : Pilot;
+    case 15:
+        return Reset;
+    case 8:
+        return Camera;
+    case 9:
+        return PreviousCamera;
+    case 17:
+        return Time;
+    case 16:
+        return Weather;
+    case 45:
+        return Mission;
+    case 34:
+        return Credits;
+    case 14:
+        return Talk;
+    case 12:
+        return Door;
+    case 3:
+        return Phone;
+    case 43:
+        return IndicatorsL;
+    case 47:
+        return IndicatorsR;
+    case 5:
+        return Hazard;
+    case 37:
+        return Lights;
+    case 40:
+        return Beam;
+    case 48:
+        return Wipers;
+    case 11:
+        return Belt;
+    case 35:
+        return Pause;
+    case 46:
+        return Nav;
+    case 31:
+        return MiniMap;
+    case 7:
+        return Warp;
+    case 32:
+        return Taxi;
+    case 18:
+    case 122:
+        return Help;
+    case 19:
+    case 120:
+        return Ground;
+    case 23:
+    case 96:
+        return Replay;
+    case 28:
+    case 100:
+        return Sound;
+    case 25:
+    case 115:
+        return Home;
+    case 29:
+    case 111:
+        return Capture;
+    case 4:
+        return None;
+    case 50:
+        return Hud;
+    default:
+        return None;
+    }
+}
+struct Input {
+    std::array<bool, 256> keys{};
+    unsigned long modifiers = 0;
+    bool dragging = false;
+    Screen last = Screen::Title;
+    int padFlags = 0;
+    void clear() {
+        keys.fill(false);
+        modifiers = 0;
+        dragging = false;
+    }
+    void tap(Game& game, const Overlay& ui, float u, float v) {
+        if (!ui.activate(game, u, v))
+            dragging = true;
+    }
+    bool key(Game& game, const Desktop& desk, Obj event, bool down) {
+        const auto code = send<unsigned short>(event, "keyCode");
+        if (code >= keys.size())
+            return false;
+        modifiers = send<unsigned long>(event, "modifierFlags");
+        // Never record a text field's keystrokes, IME composition or system shortcuts.
+        const auto record = [&] {
+            log("input", {{"key", code}, {"down", down}, {"gameTime", game.seconds}, {"tick", game.ticks}});
+        };
+        if (!down) {
+            if (keys[code] && !game.typing())
+                record();
+            keys[code] = false;
+            return !game.typing();
+        }
+        if (modifiers & command) {
+            if (code == 12 || code == 13) {
+                game.quit = true;
+                return true;
+            }
+            return false;
+        }
+        const auto act = keyAction(code, game.prefs.ccd);
+        if (game.typing()) {
+            if (desk.composing())
+                return false;
+            const bool option =
+                act == Action::Accept || act == Action::Up || act == Action::Down || act == Action::Back;
+            if (!option)
+                return false;
+            if (desk.editing && game.query != desk.query())
+                game.setQuery(desk.query());
+        }
+        const bool repeat = send<BOOL>(event, "isARepeat");
+        const bool driving =
+            game.playing() && (code == 4 || code == 6 || code == 49 ||
+                               (!game.prefs.ccd && (code == 0 || code == 1 || code == 2 || code == 13)));
+        const bool binding = act != Action::None || driving;
+        const TraceSpan input("keyboard");
+        if (!repeat && binding && !game.typing()) {
+            keys[code] = true;
+            record();
+        }
+        const bool scroll = act == Action::Down || act == Action::Up;
+        if (repeat && !(scroll && game.typing()))
+            return true;
+        if (!game.playing() && act == Action::None)
+            return !game.typing();
+        const bool allowed = game.playing() || game.typing() || act == Action::Accept ||
+                             act == Action::Back || scroll || act == Action::Left || act == Action::Right ||
+                             act == Action::Help || act == Action::Sound || act == Action::Capture ||
+                             act == Action::Credits || act == Action::Pause || act == Action::Warp ||
+                             act == Action::Phone || act == Action::Nav || act == Action::Replay ||
+                             act == Action::Weather || act == Action::Time;
+        if (allowed)
+            game.action(act);
+        return true;
+    }
+    void gamepad(Game& game) {
+        auto pads = send(type("GCController"), "controllers");
+        auto pad = send(send(pads, "firstObject"), "extendedGamepad");
+        if (!pad) {
+            padFlags = 0;
+            return;
+        }
+        auto value = [&](const char* name) { return send<float>(send(pad, name), "value"); };
+        auto button = [&](const char* name) { return send<BOOL>(send(pad, name), "isPressed"); };
+        int buttons = 0;
+        auto edge = [&](const char* name, int mask, Action action) {
+            if (!button(name))
+                return;
+            if (!(padFlags & mask))
+                game.action(action);
+            buttons |= mask;
+        };
+        edge("buttonA", 1, game.playing() ? Action::Door : Action::Accept);
+        edge("buttonB", 2, game.playing() ? Action::Camera : Action::Back);
+        edge("buttonY", 4, Action::Pilot);
+        edge("buttonX", 8, Action::Nav);
+        edge("buttonMenu", 16, Action::Pause);
+        edge("leftShoulder", 32, Action::IndicatorsL);
+        edge("rightShoulder", 64, Action::IndicatorsR);
+        if (game.playing()) {
+            const auto left = send(pad, "leftThumbstick");
+            const auto right = send(pad, "rightThumbstick");
+            const float steer = send<float>(send(left, "xAxis"), "value");
+            const float look = send<float>(send(right, "xAxis"), "value");
+            if (std::abs(steer) > .075f)
+                game.keys.turn = -steer;
+            if (std::abs(look) > .1f)
+                game.orbitBy(look * 6, 0);
+            game.keys.throttle = std::max(game.keys.throttle, value("rightTrigger"));
+            game.keys.brake = std::max(game.keys.brake, value("leftTrigger"));
+        } else {
+            auto dpad = send(pad, "dpad");
+            const float x = send<float>(send(dpad, "xAxis"), "value"),
+                        y = send<float>(send(dpad, "yAxis"), "value");
+            if (std::abs(y) > .5f) {
+                buttons |= 128;
+                if (!(padFlags & 128))
+                    game.action(y > 0 ? Action::Up : Action::Down);
+            }
+            if (std::abs(x) > .5f) {
+                buttons |= 256;
+                if (!(padFlags & 256))
+                    game.action(x < 0 ? Action::Left : Action::Right);
+            }
+        }
+        padFlags = buttons;
+    }
+    void poll(Desktop& desk, Game& game, Overlay& ui, bool controllers) {
+        const auto mode = cocoa::string("kCFRunLoopDefaultMode");
+        auto past = send(type("NSDate"), "distantPast");
+        for (int i = 0; i < 512 && !game.quit; ++i) {
+            const auto event =
+                send(desk.app, "nextEventMatchingMask:untilDate:inMode:dequeue:", ~0ul, past, mode, yes);
+            if (!event)
+                break;
+            const auto kind = send<unsigned long>(event, "type");
+            bool used = false;
+            const bool own = send(event, "window") == Obj(desk.window);
+            if (own && (kind == 10 || kind == 11))
+                used = key(game, desk, event, kind == 10);
+            if (own && kind == 12)
+                modifiers = send<unsigned long>(event, "modifierFlags");
+            if (own && ((kind >= 1 && kind <= 7) || kind == 22)) {
+                const auto location = send<CGPoint>(event, "locationInWindow");
+                const auto size = desk.bounds().size;
+                const float u = location.x / std::max(1., size.width),
+                            v = 1 - location.y / std::max(1., size.height);
+                const bool inside = u >= 0 && v >= 0 && u < 1 && v < 1;
+                if (inside)
+                    ui.hover(u, v);
+                if (kind == 2 || kind == 4)
+                    dragging = false;
+                if (inside && kind == 1 && !ui.textField().contains(u, v)) {
+                    tap(game, ui, u, v);
+                    used = true;
+                } else if (inside && kind == 3) {
+                    dragging = true;
+                    used = true;
+                } else if ((kind == 6 || kind == 7) && dragging) {
+                    game.orbitBy(send<double>(event, "deltaX"), send<double>(event, "deltaY"));
+                    used = true;
+                } else if (inside && kind == 22) {
+                    const auto delta = send<double>(event, "scrollingDeltaY");
+                    if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
+                        game.screen == Screen::Record) {
+                        if (delta != 0)
+                            game.action(delta > 0 ? Action::Up : Action::Down);
+                    } else
+                        game.zoomBy(float(delta));
+                    used = true;
+                }
+            }
+            if (!used)
+                send<void>(desk.app, "sendEvent:", event);
+            if (game.screen != last) {
+                last = game.screen;
+                clear();
+            }
+        }
+        if (desk.editing && game.typing() && !desk.composing()) {
+            const auto current = desk.query();
+            if (game.query != current)
+                game.setQuery(current);
+        }
+        if (game.playing()) {
+            const bool wasd = !game.prefs.ccd;
+            auto& k = game.keys;
+            k.throttle = keys[126] || (wasd && keys[13]);
+            k.brake = keys[125] || (wasd && keys[1]);
+            k.turn = float(keys[123] || (wasd && keys[0])) - float(keys[124] || (wasd && keys[2]));
+            k.handbrake = keys[49];
+            k.reverseView = keys[6];
+            k.horn = keys[4];
+            k.run = modifiers & shift;
+        }
+        if (controllers)
+            gamepad(game);
+        send<void>(desk.app, "updateWindows");
+    }
+};
+
+void testEvent(Desktop& desktop, unsigned short code, const char* key, bool down = true) {
+    const auto label = cocoa::string(key);
+    const auto event = send(type("NSEvent"),
+                            "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:"
+                            "characters:charactersIgnoringModifiers:isARepeat:keyCode:",
+                            down ? 10ul : 11ul, CGPointZero, 0ul, 0.,
+                            send<long>(desktop.window, "windowNumber"), Obj{}, label, label, no, code);
+    if (!event)
+        throw std::runtime_error("Test key event");
+    send<void>(desktop.app, "postEvent:atStart:", event, no);
+}
+void exercise(Desktop& desk, Game& game, int frame) {
+    switch (frame) {
+    case 2:
+        testEvent(desk, 36, "\r");
+        break;
+    case 4:
+        testEvent(desk, 13, "w");
+        break;
+    case 42:
+        testEvent(desk, 13, "w", false);
+        break;
+    case 43:
+        testEvent(desk, 49, " ");
+        break;
+    case 52:
+        testEvent(desk, 49, " ", false);
+        break;
+    case 55:
+        testEvent(desk, 8, "c");
+        break;
+    case 62:
+        testEvent(desk, 46, "m");
+        break;
+    case 65:
+        if (!game.typing() || !desk.editing)
+            throw std::runtime_error("Search field not active");
+        send<void>(desk.field, "setStringValue:", cocoa::string("銀座"));
+        if (auto editor = send(desk.field, "currentEditor"))
+            send<void>(editor, "setString:", cocoa::string("銀座"));
+        break;
+    case 67:
+        if (!game.rows() || game.query != "銀座")
+            throw std::runtime_error("Japanese query failed");
+        testEvent(desk, 36, "\r");
+        break;
+    case 71:
+        send<void>(desk.window, "setContentSize:", CGSizeMake(897, 563));
+        break;
+    case 76:
+        testEvent(desk, 35, "p");
+        break;
+    case 79:
+        if (game.screen != Screen::Paused)
+            throw std::runtime_error("Pause key");
+        testEvent(desk, 53, "\x1b");
+        break;
+    case 84:
+        if (!game.playing() || game.camera != 1 || game.dayDistance < .35f || !game.mission)
+            throw std::runtime_error("Desktop driving smoke test failed");
+        log("desktop_test_passed", {{"frames", frame},
+                                    {"travel", game.dayDistance},
+                                    {"destination", game.mission->destination.name},
+                                    {"width", desk.bounds().size.width},
+                                    {"fps", game.environment.fps}});
+        game.quit = true;
+        break;
+    default:
+        break;
+    }
+}
+void screenshot(Renderer& renderer, const Frame& frame, const Journey& drive, int width, int height) {
+    const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+    const auto path = homePath() / "Pictures/Tokyo Open Drive" / (std::to_string(stamp) + ".png");
+    auto picture = renderer.draw(drive.region->scene, *drive.game.city, frame, width, height, nullptr, true);
+    if (!picture)
+        throw std::runtime_error("Metal screenshot");
+    writeImage(path, picture);
+    log("captured",
+        {{"path", path.string()}, {"width", width}, {"height", height}, {"gameTime", drive.game.seconds}});
+}
+} // namespace
+
+struct TestWindow::Impl : Desktop {
+    explicit Impl(Renderer& renderer) : Desktop(renderer, true) {
+        send<void>(window, "setTitle:", cocoa::string("Tokyo Open Drive  ·  API"));
+    }
+};
+TestWindow::TestWindow(Renderer& renderer) : impl(std::make_unique<Impl>(renderer)) {
+}
+TestWindow::~TestWindow() = default;
+bool TestWindow::poll() {
+    const auto mode = cocoa::string("kCFRunLoopDefaultMode");
+    auto past = send(type("NSDate"), "distantPast");
+    // A test window only presents steps issued over the API. AppKit still owns resize and close.
+    for (int i = 0; i < 512; ++i) {
+        const auto event =
+            send(impl->app, "nextEventMatchingMask:untilDate:inMode:dequeue:", ~0ul, past, mode, yes);
+        if (!event)
+            break;
+        send<void>(impl->app, "sendEvent:", event);
+    }
+    send<void>(impl->app, "updateWindows");
+    return impl->open();
+}
+std::pair<int, int> TestWindow::size() const {
+    const auto size = impl->bounds().size;
+    const auto [w, h] = fitWindow(size.width, size.height);
+    return {w, h};
+}
+
+int desktop(const Catalog& catalog, bool smoke, bool offline) {
+    Renderer renderer(catalog);
+    Desktop window(renderer, smoke);
+    Journey drive(catalog, renderer);
+    auto& game = drive.game;
+    const fs::path savePath =
+        smoke ? fs::path{} : homePath() / "Library/Application Support/dev.kexi.tokyo-open-drive/drive.json";
+    const string gpu = renderer.deviceName();
+    if (!smoke)
+        game.restore(savePath);
+    if (smoke || offline)
+        game.streamingOverride = false;
+    game.environment.hardware = gpu + "  /  " + (renderer.backend() == "metal4" ? "Metal 4" : "Metal");
+    Input input;
+    Overlay ui;
+    Hud hud;
+    std::unique_ptr<Sound> sound;
+    bool active = false;
+    int frame = 0, frames = 0;
+    float time = 0, redraw = 0, save = 0;
+    auto last = Clock::now();
+    auto screen = game.screen;
+    auto minute = int(game.prefs.hour() * 60);
+    while (!game.quit && window.open()) {
+        const auto pool = autoreleasePool();
+        const auto now = Clock::now();
+        const float dt = std::min(.1f, std::chrono::duration<float>(now - last).count());
+        last = now;
+        if (smoke)
+            exercise(window, game, frame);
+        input.poll(window, game, ui, !smoke);
+        if (game.quit || !window.open())
+            break;
+        const bool focused = window.active() || smoke;
+        if (!focused && active) {
+            input.clear();
+            game.keys = {};
+            if (game.playing())
+                game.action(Action::Pause);
+            persist(game, savePath);
+        }
+        active = focused;
+        if (!active) {
+            if (sound)
+                sound->update(game, false);
+            std::this_thread::sleep_for(40ms);
+            continue;
+        }
+        if (!smoke)
+            drive.update(dt);
+        game.update(smoke ? 1.f / 60 : dt);
+        if (!smoke && !sound && game.playing() && !game.prefs.muted)
+            sound = std::make_unique<Sound>();
+        if (sound)
+            sound->update(game, active);
+        const auto size = window.bounds().size;
+        if (size.width < 5 || size.height < 5)
+            continue;
+        const auto [width, height] = fitWindow(size.width, size.height, resolutions.at(game.prefs.quality));
+        const bool unexpected = smoke && frame == 0 && Resolution{width, height} != fullHD;
+        if (unexpected)
+            throw std::runtime_error("Initial desktop drawable must be 1920 x 1080");
+        const int clock = int(game.prefs.hour() * 60);
+        const int ow = std::min(width, fullHD.width), oh = int(std::round(float(height) * ow / width));
+        redraw -= dt;
+        const bool changed = game.screen != screen || hud.width != ow || hud.height != oh || minute != clock;
+        if (redraw <= 0 || changed || game.typing()) {
+            screen = game.screen;
+            minute = clock;
+            hud = renderer.hud(ui, game, ow, oh, true);
+            window.edit(game, ui);
+            redraw = 1.f / 30;
+        }
+        const auto view = game.frame();
+        if (game.photo) {
+            game.photo = false;
+            try {
+                screenshot(renderer, view, drive, fullHD.width, fullHD.height);
+                game.say("ピクチャの Tokyo Open Drive に保存しました");
+            } catch (const std::exception& e) {
+                game.say("画像を保存できませんでした", true);
+                log("photo_failed", {{"reason", e.what()}});
+            }
+        }
+        renderer.draw(drive.region->scene, *game.city, view, width, height, &hud);
+        ++frame;
+        ++frames;
+        time += dt;
+        save += dt;
+        if (time >= 1) {
+            game.environment.fps = frames / time;
+            time = 0;
+            frames = 0;
+        }
+        if (save > 20) {
+            persist(game, savePath);
+            save = 0;
+        }
+        if (!smoke) {
+            const auto cap = game.playing() ? 16666us : 33333us;
+            std::this_thread::sleep_until(now + cap);
+        }
+    }
+    renderer.wait();
+    persist(game, savePath);
+    send<void>(window.window, "orderOut:", Obj{});
+    return 0;
+}
+} // namespace tokyo

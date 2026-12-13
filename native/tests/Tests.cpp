@@ -1,0 +1,2078 @@
+#include "BuildingRecords.hpp"
+#include "City.hpp"
+#include "Closures.hpp"
+#include "Expressway.hpp"
+#include "ExpresswayMesh.hpp"
+#include "FacadeRules.hpp"
+#include "FrameView.hpp"
+#include "Game.hpp"
+#include "GuideArt.hpp"
+#include "Kerbs.hpp"
+#include "KerbsideRules.hpp"
+#include "LaneClearance.hpp"
+#include "Models.hpp"
+#include "Projection.hpp"
+#include "Resolution.hpp"
+#include "RoadPaint.hpp"
+#include "Tiles.hpp"
+
+using namespace tokyo;
+namespace {
+void require(bool condition, const char* what) {
+    if (!condition)
+        throw std::runtime_error(what);
+}
+void checkClosures() {
+    require(std::size(rules::restrictions) == 4, "each restriction has a sign from the registry");
+    Closures closures;
+    closures.add(2, false, {{0, 0}, {38, 0}, {102, 0}});
+    closures.add(4, false, {{0, 15}, {10, 15}});
+    require(closures.restriction({5, 5}, {105, 5}) == 2 && closures.restriction({55, -3}, {22, -3}) == 2,
+            "parallel line votes survive direction changes");
+    require(!closures.restriction({0, 7}, {50, 7}) && !closures.restriction({23, -7}, {23, 7}),
+            "parallel paths outside the matching radius and crossing roads stay open");
+    require(closures.restriction({0, 15}, {8, 15}) == 4 && !closures.restriction({0, 15}, {50, 15}),
+            "a short line cannot close an entire long road with a single vote");
+    Closures district;
+    district.add(1, true, {{10, 10}, {80, 10}, {80, 85}, {10, 85}});
+    district.add(3, true, {{0, 0}, {3000, 0}, {3000, 3000}, {0, 3000}});
+    require(district.restriction({20, 20}, {66, 20}) == 1, "area restrictions close interior streets");
+    require(!district.restriction({20, 18}, {66, 18}) && !district.restriction({110, 20}, {120, 20}),
+            "boundary roads and implausibly large polygons cannot close traffic");
+}
+void checkRoadFragments() {
+    const Tile tile{58211, 25808, 16};
+    const auto west = tileWaterRing(tile, {{.8f, .25f}, {1.2f, .25f}, {1.2f, .75f}, {.8f, .75f}});
+    const auto east =
+        tileWaterRing(tile.offset(1, 0), {{-.2f, .25f}, {.2f, .25f}, {.2f, .75f}, {-.2f, .75f}});
+    require(west.size() == 4 && east.size() == 4 && distance(west[1], east[0]) < .001f &&
+                distance(west[2], east[3]) < .001f && distance(west[1], tile.point(1, .25)) < .001f,
+            "buffered water outlines join on the tile boundary without double coverage");
+    require(tileWaterRing(tile, {{1.1f, -.1f}, {1.2f, .5f}, {1.1f, 1.1f}}).empty(),
+            "neighbours own water entirely outside the current tile");
+    const vector<Ring> buffered{{{.90f, .4f}, {1.10f, .6f}, {1.15f, .8f}, {.85f, .8f}},
+                                {{1.f, .1f}, {1.f, .2f}},
+                                {{.2f, -.1f}, {.3f, -.1f}}};
+    const auto clipped = roadFragments(tile, buffered);
+    const vector<Ring> neighbour{{{-.10f, .4f}, {.10f, .6f}, {.15f, .8f}, {-.15f, .8f}}};
+    const auto other = roadFragments(tile.offset(1, 0), neighbour);
+    require(clipped.size() == 2 && other.size() == 1 && other.front().size() == 4,
+            "leaving and reentering a tile produces two fragments with no spurious edge");
+    require(distance(clipped.front().back(), other.front().front()) < .001f &&
+                distance(clipped.back().front(), other.front().back()) < .001f,
+            "buffered copies on adjacent tiles meet at the same projected points");
+}
+void checkSizes() {
+    require(fitWindow(960, 540) == Resolution{1920, 1080} && fitWindow(1312, 738) == fullHD,
+            "desktop and test windows start in full HD independently of their point size");
+    require(fitWindow(1440, 900) == Resolution{1728, 1080} && fitWindow(1200, 500) == Resolution{1920, 800},
+            "full screen and window resizing preserve aspect ratio");
+    require(fitWindow(1280, 720, resolutions.front()) == Resolution{1280, 720} &&
+                fitWindow(1280, 720, resolutions.back()) == Resolution{2880, 1620},
+            "the quality setting can override the default pixel budget");
+}
+void checkProjection() {
+    const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
+    const auto center = view.image({0, 3, -1});
+    const auto right = view.image({1, 3, -1});
+    require(center.inFrame() && center.uv.x == .5f && center.uv.y == .5f && right.inFrame() &&
+                std::abs(right.uv.x - .78125f) < 1e-5f,
+            "vertical field of view preserves the aspect ratio");
+    require(!view.image({0, 3, .2f}).inFrame() && !view.image({0, 3, -.04f}).inFrame() &&
+                !view.image({2, 3, -1}).inFrame(),
+            "behind, near and off-screen probes are excluded");
+    const Projection plan(Camera{{0, 30, 0}, {0, 0, 0}, 60}, 800, 600);
+    const auto north = plan.image({0, 0, -1});
+    require(north.inFrame() && north.uv.x == .5f && north.uv.y < .5f && plan.image({1, 0, 0}).uv.x > .5f,
+            "north is up and east is right under a vertical camera");
+}
+void checkView(const City& city) {
+    Frame frame{};
+    frame.wipers = 1;
+    frame.cockpit = frame.headlights = true;
+    frame.destination = Point{7, 5};
+    frame.car.lights = {1, 1, 1, 1};
+    const Json eye = {{"lon", startLon}, {"lat", startLat}, {"h", 10}};
+    const Json target = {{"lon", startLon}, {"lat", startLat}};
+    const Json request = {
+        {"view", {{"eye", eye}, {"lookAt", target}}},
+        {"probes", Json::array({{{"id", "ground"}, {"point", target}}, {{"id", "eye"}, {"point", eye}}})}};
+    const auto result = frameView(frame, city, 1920, 1080, request);
+    require(!frame.cockpit && !frame.headlights && !frame.showCar && !frame.wipers && !frame.destination &&
+                simd_length_squared(frame.car.lights) == 0,
+            "a survey camera hides the driver and all attached lights");
+    require(result["eye"]["ref"] == "tp" && std::abs(frame.camera.eye.y - city.ground({}) - 10) < .001f &&
+                result["probes"][0]["pixel"] == Json::array({960, 540}) &&
+                result["probes"][1]["pixel"].is_null(),
+            "relative heights are resolved to absolute metres before a round-trip");
+    const auto again = frameView(
+        frame, city, 1920, 1080,
+        {{"view", {{"eye", result["eye"]}, {"lookAt", result["lookAt"]}}}, {"probes", request["probes"]}});
+    require(result == again, "reusing absolute camera coordinates reproduces the same projection");
+}
+void checkModels(const fs::path& root) {
+    size_t total = 0;
+    for (const auto& entry : fs::directory_iterator(root / "models")) {
+        if (entry.path().extension() != ".glb")
+            continue;
+        const auto data = readBytes(entry.path());
+        Glb model(data);
+        for (const auto& mesh : model.doc.at("meshes"))
+            for (const auto& part : mesh.at("primitives")) {
+                const auto decoded = model.decode(part);
+                require(!decoded.vertices.empty() && !decoded.indices.empty(), "model geometry");
+                total += decoded.indices.size() / 3;
+            }
+    }
+    log("models_tested", {{"triangles", total}});
+}
+void checkControls() {
+    Driver driver;
+    for (int i = 0; i < 1200; ++i)
+        driver.advance({1}, 1.f / 120, 0);
+    require(driver.speed > 21 && driver.speed <= 110.f / 3.6f, "power-limited acceleration");
+    require(driver.car.p.z > 115 && driver.car.p.x == 0, "forward axis and acceleration");
+    for (int i = 0; i < 600; ++i)
+        driver.advance({0, 0, 0, true}, 1.f / 120, 0);
+    require(driver.speed == 0, "parking brake never reverses");
+    for (int i = 0; i < 120; ++i)
+        driver.advance({0, 1}, 1.f / 120, 0);
+    require(driver.speed < -1, "holding S engages reverse at rest");
+    require(speedTicket(0, false).points == 0 && speedTicket(29, false).points == 3 &&
+                speedTicket(30, false).points == 6 && speedTicket(30, true).points == 3,
+            "in-game speed bands");
+    const Stop approach{{0, 0}, {0, 1}, 7, 0, false};
+    require(approach.covers({1.75f, 0}) && approach.covers({-1.75f, 0}),
+            "both approach lanes obey one light");
+    require(!approach.covers({3.48f, 0}) && !approach.covers({-4, 0}),
+            "an adjacent road does not pick up the stop line");
+    Signal signal{{}, {0, 1}, 0};
+    require(signal.lamp({0, 1}, 15) == Lamp::Green && signal.lamp({1, 0}, 15) == Lamp::Red &&
+                signal.lamp({0, 1}, 21) == Lamp::Yellow && signal.lamp({0, 1}, 24) == Lamp::Red,
+            "crossing lights");
+    require(signal.walk({0, 1}, 10) == WalkLight::Go && signal.walk({0, 1}, 16) == WalkLight::Flash &&
+                signal.walkLeft({0, 1}, 16) == 0 && signal.walk({0, 1}, 21) == WalkLight::Stop,
+            "pedestrian clearance");
+    signal.scramble = true;
+    for (int i = 0; i < signal.cycle(); i++) {
+        const bool cross = signal.walk({1, 1}, i) != WalkLight::Stop;
+        if (cross)
+            require(signal.lamp({1, 0}, i) == Lamp::Red && signal.lamp({0, 1}, i) == Lamp::Red,
+                    "scramble keeps vehicle traffic at red through the entire walk");
+    }
+}
+void checkJunctions() {
+    auto avenue = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 8;
+        r.limit = 40;
+        return r;
+    };
+    Graph graph;
+    graph.build({avenue({0, 100}, {0, 0}), avenue({0, 0}, {100, 0})});
+    const auto& in = graph.roads[0];
+    const auto& out = graph.roads[1];
+    auto a = streetCorner(graph, in, in.to), b = streetCorner(graph, out, out.from);
+    require(a.trim(-2) == 2 && b.trim(-2) == 2 && !a.trim(2) && !b.trim(2),
+            "only the inside paint of a right turn stops at the intersection of the two lines");
+    graph.build({avenue({0, 4}, {}), avenue({}, {12, 0})});
+    auto tiny = streetCorner(graph, graph.roads[0], graph.roads[0].to);
+    require(tiny.trim(-3.5f) == 2, "a single bend cannot erase more than half a short segment");
+    graph.build({avenue({0, 90}, {}), avenue({}, {20, 40})});
+    require(!streetCorner(graph, graph.roads[0], graph.roads[0].to).trim(-2),
+            "a sharp fork does not trigger bend trimming");
+    const vector<SignalSite> sites = {{{0, 0}, 0}, {{15, 0}, 0}};
+    vector<Crossing> walks = {{{-9, -4}, {-9, 4}}};
+    const Ring lines = {{-14, 1.75f}};
+    graph.build({avenue({-70, 0}, {-4, 0}), avenue({-4, 0}, {0, 0}), avenue({0, 0}, {15, 0}),
+                 avenue({15, 0}, {70, 0}), avenue({0, 0}, {0, -60}), avenue({15, 0}, {15, 60})});
+    walks = graph.matchCrossings(walks);
+    graph.controls(sites, {}, walks, lines);
+    require(graph.signals.size() == 1 && walks[0].signal == 0,
+            "two junctions and a crossing share a controller");
+    require(graph.stops.size() == 4, "only the four external entries have lights");
+    for (const auto& stop : graph.stops) {
+        require(stop.signal == 0 && stop.width == 3.5f, "the line covers just the approaching lane");
+        if (stop.dir.x > .95f)
+            require(stop.line.x <= -13, "stop line is upstream of the crosswalk across fragments");
+    }
+    for (int i = 0; i < 90; i++) {
+        const auto& light = graph.signals.front();
+        require(light.lamp({0, 1}, i) != Lamp::Green || light.lamp({1, 0}, i) == Lamp::Red,
+                "crossing vehicles cannot have green together");
+    }
+}
+void checkBlankTerrain() {
+    constexpr float blank = std::numeric_limits<float>::quiet_NaN();
+    DEM dem{Tile::at({}, 15), vector<float>(256 * 256, blank)};
+    const int origin = 128 * 256 + 80;
+    dem.samples[origin] = 3;
+    dem.samples[origin + 4] = 7;
+    dem.samples[0] = 0;
+    dem.samples[1] = -1.5f;
+    dem.fillBlanks();
+    require(dem.samples[origin + 2] == 5 && dem.samples[origin - 1] == 3 && dem.samples[origin + 5] == 7,
+            "blank DEM rings fill simultaneously from both banks");
+    require(dem.samples[origin + 4 + rules::BLANK_REACH] == 7 &&
+                dem.samples[origin + 5 + rules::BLANK_REACH] == 0,
+            "filling stops short of carrying a shore across open water");
+    require(dem.samples[0] == 0 && dem.samples[1] == -1.5f && dem.samples[255] == 0,
+            "surveyed zero and negative elevations survive without wrapping across tile edges");
+}
+
+void checkPropertyTables() {
+    namespace d = district;
+    const auto primitive = Json::parse(R"({"attributes":{"_FEATURE_ID_0":3},
+        "extensions":{"EXT_mesh_features":{"featureIds":[{"attribute":1,"propertyTable":0},
+                                                        {"attribute":0,"propertyTable":1}]}}})");
+    const string text = "住宅工場";
+    const string missing = "工場";
+    Json doc = Json::parse(R"({
+        "extensions":{"EXT_structural_metadata":{
+            "schema":{"classes":{"tower":{"properties": {
+                "bldg:usage":{"type":"STRING","noData":"工場"},
+                "bldg:storeysAboveGround":{"type":"SCALAR","componentType":"INT8","noData":-128}
+            }}}},
+            "propertyTables":[{},{"class":"tower","count":2,"properties":{
+                "bldg:usage":{"values":0,"stringOffsets":1},
+                "bldg:storeysAboveGround":{"values":2}
+            }}]}},
+        "bufferViews":[{"byteLength":12},{"byteOffset":12,"byteLength":12},
+                       {"byteOffset":24,"byteLength":2}]
+    })");
+    string source = doc.dump();
+    while (source.size() % 4)
+        source += ' ';
+    Bytes bytes;
+    auto word = [&](uint32_t n) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            bytes.push_back(uint8_t(n >> shift));
+    };
+    word(0x46546c67);
+    word(2);
+    word(uint32_t(28 + source.size() + 28));
+    word(uint32_t(source.size()));
+    word(0x4e4f534a);
+    bytes.insert(bytes.end(), source.begin(), source.end());
+    word(28);
+    word(0x004e4942);
+    bytes.insert(bytes.end(), text.begin(), text.end());
+    word(0);
+    word(uint32_t(text.size() - missing.size()));
+    word(uint32_t(text.size()));
+    bytes.insert(bytes.end(), {8, 128, 0, 0});
+    Glb model(bytes);
+    const auto table = d::buildingColumns(model, primitive);
+    Building b;
+    d::readRecord(b, table, 0);
+    require(b.record.storeys == 8 && b.record.usage && d::select(b.record, 24, 0, 0).use == d::Use::home,
+            "the feature id selects its own table and UTF-8 byte offsets");
+    d::readRecord(b, table, 1);
+    require(!b.record.storeys && !b.record.usage && table.at(d::usageKey)[1].is_null(),
+            "GLB numeric and string noData markers are missing values");
+    auto noIds = primitive;
+    noIds["attributes"].clear();
+    require(d::buildingColumns(model, noIds).is_null(),
+            "a mesh without attribute zero never assumes the first record");
+    bytes[bytes.size() - 8] = 127;
+    auto partial = d::buildingColumns(model, primitive);
+    require(!partial.contains(d::usageKey) && partial.at(d::storeysKey)[0] == 8,
+            "a bad string range cannot read another property or discard an intact floor count");
+    model.doc["bufferViews"][2]["byteOffset"] = 500;
+    require(!d::buildingColumns(model, primitive).contains(d::storeysKey),
+            "bad optional buffer ranges are ignored");
+}
+void checkDistrictRules() {
+    namespace d = district;
+    const Json batch = {
+        {d::usageKey, {" 業務施設 ", "店舗等併用共同住宅", "工場", "宿泊施設", "住宅", "不明", nullptr}},
+        {d::zoneKey, {"商業地域", "田園住居地域", "準工業地域", "第1種低層住居専用地域", "商業地域", "未知"}},
+        {d::storeysKey, {5, 8, 1, 1.5, -128, 301, nullptr}},
+        {d::idKey, {"bldg_8", "東京🗼", nullptr}},
+        {d::classKey, {"普通建物", "堅ろう建物", "無壁舎"}}};
+    Building b;
+    const auto view = [&](size_t id, float height, double style, double shop) {
+        d::readRecord(b, batch, id);
+        return d::select(b.record, height, style, shop);
+    };
+    const auto office = view(0, 20, 0, .59);
+    require(!b.canopy && b.record.seed == 1600009889u && office.use == d::Use::office &&
+                office.style == d::office_tile && office.storeyM == 4 && office.shopFront &&
+                !view(0, 20, 0, .6).shopFront,
+            "a commercial office uses the official tile and the commercial threshold");
+    const auto mixed = view(1, 20, .74, .999);
+    require(b.record.seed == 205848561u && mixed.use == d::Use::home && mixed.style == d::apartment_balcony &&
+                mixed.shopFront && mixed.storeyM == 2.8f && !view(1, 4, 0, .2).shopFront,
+            "shop-houses can carry flats above a shop in a quiet zone unless the building is a stand-in");
+    const auto factory = view(2, 5.8f, .8, 0);
+    require(b.canopy && !b.record.seed && factory.style == d::metal_panel && factory.use == d::Use::works &&
+                !factory.shopFront && factory.storeyM == 4.6f,
+            "a tall single floor is clamped and a factory stays industrial");
+    const auto hotel = view(3, 41, .99, 0);
+    require(!b.canopy && hotel.use == d::Use::home && !hotel.shopFront && b.record.storeys == 0 &&
+                hotel.storeyM == 3.5f,
+            "a hotel in a quiet zone keeps residential lighting and no shop");
+    require(!view(4, 10, 0, 0).shopFront && !b.record.storeys,
+            "a house keeps its entrance even in a commercial area");
+    require(view(5, 25, .1, .2399).shopFront && b.record.storeys == 255 && !view(5, 25, .1, .24).shopFront &&
+                view(6, 25, .1, .24).storeyM == 3.5f && view(220, 18, .91, 0).style == d::apartment_small,
+            "missing and unknown fields use the height table and a credible storey fallback");
+    require(view(0, 205, .7, .7).storeyM == 3.5f && view(0, 7, .7, .7).storeyM == 3.5f,
+            "an implausible height per storey never stretches the facade");
+    const auto week = d::lighting(21, false);
+    const auto rest = d::lighting(21, true);
+    require(week.windows[0].share == 77 && rest.windows[0].share == 23 && week.windows[1].share == 184 &&
+                rest.windows[1].share == 184 && week.windows[1].correlation == 0 &&
+                week.windows[0].correlation == 166 && rest.shops == week.shops &&
+                d::lighting(23.5f, false).shops == d::lighting(-.5f, false).shops &&
+                std::abs(d::lighting(23.5f, false).shops - .18f) < 1e-5f,
+            "office and residential lighting follow their respective hours, including across midnight");
+}
+void checkShortFacades() {
+    Building building;
+    const Ring outline{{0, 0}, {3, 0}, {3, .094f}, {4, .094f}, {4, 3}, {0, 3}};
+    for (size_t i = 0; i < outline.size(); ++i) {
+        const auto a = outline[i], b = outline[(i + 1) % outline.size()];
+        building.box.add(a);
+        addPlateauFace(building, {{a, b, b}, {0, 0, 7}});
+        addPlateauFace(building, {{b, a, a}, {7, 7, 0}});
+    }
+    require(building.walls.size() == outline.size(),
+            "the lower edges of a PLATEAU wall include its short returns");
+    require(building.covers({2, .047f}) && !building.covers({3.5f, .047f}) && building.covers({3.5f, .15f}),
+            "a narrow facade step keeps the interior and the kerb on opposite sides");
+}
+void checkOpenStructures() {
+    Road street;
+    street.a = {43, -20};
+    street.b = {43, 20};
+    street.width = 8;
+    street.surveyWidth = 9;
+    street.y0 = street.y1 = 2;
+    Graph g;
+    g.build({street});
+    Building building;
+    building.box = {{-65, -4}, {55, 4}};
+    building.top = 12;
+    building.bottom = 2;
+    const Ring outline = {{-65, -4}, {55, -4}, {55, 4}, {-65, 4}};
+    for (size_t i = 0; i < outline.size(); ++i)
+        building.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
+    building.faces.push_back({{outline[0], outline[1], outline[0]}, {2, 2, 12}});
+    require(!openOverStreet(building, g), "a normal building keeps its walls");
+    building.canopy = true;
+    building.top = 7;
+    require(!openOverStreet(building, g), "a low canopy does not make a passage");
+    building.top = 12;
+    Graph other;
+    street.a.x = street.b.x = 68;
+    other.build({street});
+    require(!openOverStreet(building, other), "a street nearby alone cannot open a canopy");
+    require(openOverStreet(building, g), "a real street crossing near the far end opens the roof");
+    require(building.open && building.bottom == 11 && building.faces[0].y[0] == building.bottom &&
+                building.faces[0].y[2] == building.top,
+            "visual geometry follows the clear opening");
+    require(building.covers({43, 1}) && !building.covers({43, 5}), "clearance follows the actual footprint");
+}
+void checkLaneCounts() {
+    Road road;
+    resolveLanes(road, 25, {0, 5, 3, 2, 0, 12});
+    require(road.forward == 3 && road.backward == 3, "a total JARTIC count does not mean five per direction");
+    resolveLanes(road, 34, {0, -1, 3, 3, 0, 13});
+    require(road.forward == 3 && road.backward == 3 && road.median == 2.75f,
+            "opposed one-way surveys share a divided carriageway");
+    require(road.laneOffset(1, 2) > road.median * .5f && road.laneOffset(-1, 2) > road.median * .5f,
+            "neither inside lane occupies the median");
+    resolveLanes(road, 9, {-1, 2, 1, 1, 0, 0});
+    require(road.forward == 0 && road.backward == 2 && road.median == 0,
+            "signed one-way overrides mapped traffic");
+    resolveLanes(road, 9, {0, -1, 4, 4, 0, 0});
+    require(road.forward == 1 && road.backward == 1,
+            "a nearby avenue cannot put eight lanes on a narrow street");
+    resolveLanes(road, 9, {-1, -1, 0, 0, 0, 0});
+    require(road.estimatedLanes && road.forward == 0 && road.backward == 1,
+            "a missing lane count is distinguishable");
+}
+void checkStreetFit() {
+    auto street = [](float x, float width = 9) {
+        Road r;
+        r.a = {x, 0};
+        r.b = {x, 32};
+        r.y0 = 3;
+        r.y1 = 4;
+        r.width = width;
+        return r;
+    };
+    auto area = [](Feature::Kind kind, float a, float b, float end = 34) {
+        return Polygon{kind, {{{a, -1}, {b, -1}, {b, end}, {a, end}}}};
+    };
+    auto fit = [](vector<Road> streets, vector<Polygon> areas) {
+        Graph graph;
+        graph.build(std::move(streets), areas);
+        return graph;
+    };
+    const auto offset = area(Feature::Carriageway, -1.5f, 5.5f);
+    auto graph = fit({street(0)}, {offset});
+    const auto& r = graph.roads.front();
+    require(graph.fit.matched == 1 && graph.fit.shifted == 1, "the surveyed street moves");
+    require(r.fitShift > 1.75f && r.fitShift < 2.1f && r.width == 7,
+            "a two metre bias and seven metre width");
+    require(r.a == graph.nodes[r.from].p && r.b == graph.nodes[r.to].p && r.y0 == 3 && r.y1 == 4,
+            "the graph stays connected and keeps its measured levels");
+    require(graph.locate({2, 16}, .4f).gap < .4f, "the spatial lookup moves with the carriageway");
+    auto bridge = street(0);
+    bridge.bridge = true;
+    require(fit({bridge}, {offset}).fit.matched == 0, "a surface survey cannot move a bridge");
+    require(fit({street(0)}, {offset, area(Feature::Junction, -9, 9)}).fit.matched == 0,
+            "junctions do not set widths");
+    require(fit({street(0)}, {area(Feature::Carriageway, 1, 6, 10)}).fit.matched == 0,
+            "insufficient coverage");
+    require(fit({street(0)}, {area(Feature::Carriageway, 4.6f, 7.5f)}).fit.matched == 0, "excessive shift");
+    auto split = area(Feature::Carriageway, -5, 5);
+    split.rings.push_back({{-.5f, -.5f}, {-.5f, 33}, {.5f, 33}, {.5f, -.5f}});
+    const auto divided =
+        fit({street(0, 10)}, {split, area(Feature::Island, -.5f, .5f), area(Feature::Island, 5, 6)});
+    const auto& lanes = divided.roads.front();
+    require(lanes.median == 1 && lanes.width == 10 && lanes.laneOffset(1) > 2,
+            "an inner hole is a median only when an island joins two carriageways");
+    const auto adjacent = fit({street(0, 12), street(9, 12)}, {area(Feature::Carriageway, -4.5f, 13.5f)});
+    for (const auto& piece : adjacent.roads)
+        require(piece.fitted && piece.width < 9.5f && piece.fitShift == 0,
+                "parallel streets divide the survey");
+    auto leg = street(0);
+    leg.a.z = -10;
+    leg.b.z = 0;
+    leg.y0 = leg.y1 = 3;
+    leg.bridge = true;
+    const auto anchored = fit({street(0), leg}, {offset});
+    const auto& moved = anchored.roads.front();
+    require(moved.a.x == 0 && moved.b.x > 1 && moved.b.x < 1.68f, "bridge anchor and three degree taper");
+    const auto narrow = fit({street(0)}, {area(Feature::Carriageway, -2, 2)});
+    require(narrow.roads[0].forward == 1 && narrow.roads[0].backward == 1 &&
+                narrow.roads[0].laneWidth() >= 2.75f,
+            "a narrow measurement keeps the recorded lanes");
+}
+void checkCrossingFit() {
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 8;
+        r.limit = 40;
+        return r;
+    };
+    Graph graph;
+    auto upper = street({-28, 3}, {28, 3});
+    upper.deck = true;
+    upper.y0 = upper.y1 = 8;
+    auto lower = street({-28, 25}, {28, 25});
+    lower.underpass = lower.tunnel = true;
+    lower.y0 = lower.y1 = -6;
+    vector<Crossing> marks = {
+        {{-2, -2}, {2, 9}}, {{1, 7}, {1, -1}}, {{6, 1}, {16, 1}}, {{7, 21}, {7, 29}}, {{29, -5}, {29, 5}}};
+    graph.build({street({-30, 0}, {0, 0}), street({0, 0}, {30, 0}), upper, lower});
+    marks = graph.matchCrossings(marks);
+    require(marks.size() == 1 && marks.front().edge >= 0,
+            "one crossing survives a split, duplication, deck, bore and a parallel measurement");
+    const auto& c = marks.front();
+    require(c.a == Point{0, -4} && c.b == Point{0, 4},
+            "the surveyed midpoint along a street determines a kerb-to-kerb normal");
+    graph.build({street({-6, -25}, {-6, 25}), street({6, -25}, {6, 25}), street({17, -25}, {17, 25})});
+    const vector<Crossing> source{{{-11, 0}, {10, 0}}};
+    const auto pair = graph.matchCrossings(source);
+    require(pair.size() == 1 && pair[0].a == Point{-10, 0} && pair[0].b == Point{10, 0},
+            "a crossing can serve two divided carriageways without spilling into a frontage lane");
+}
+void checkExpressway(const fs::path& root) {
+    using namespace rules;
+    const auto dir = root / "data" / "expressway";
+    const auto meta = readJson(dir / "meta.json");
+    size_t profiles = 0, pieces = 0, supported = 0;
+    float worst = 0;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        const auto& file = entry.path();
+        const auto stem = file.stem().string();
+        if (file.extension() != ".json" || stem.find('-') == string::npos)
+            continue;
+        const auto tile = readJson(file);
+        for (const auto& chunk : tile.at("chunks")) {
+            const auto& st = chunk.at("st");
+            vector<DeckPier> piers;
+            vector<Road> roads;
+            loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers);
+            require(piers.size() * PIER_STRIDE == chunk.at("piers").size(),
+                    "each compiled pier has one location on the deck");
+            supported += piers.size();
+            for (const auto& pier : piers)
+                require(pier.top > pier.bottom && pier.across > 0,
+                        "a pier joins the surveyed ground to the underside");
+            size_t next = 0;
+            for (size_t i = STATION_STRIDE; i < st.size(); i += STATION_STRIDE) {
+                const size_t a = i - STATION_STRIDE;
+                const float h = st[i].get<float>() - st[a].get<float>();
+                const DeckProfile profile{h, st.at(a + ST_z), st.at(i + ST_z), st.at(a + ST_grade),
+                                          st.at(i + ST_grade)};
+                const int n = profile.pieces();
+                require(profile.deviation(n) <= SURFACE_TOLERANCE_M,
+                        "every vertical curve stays within the surface budget");
+                ++profiles;
+                for (int j = 0; j < n; ++j) {
+                    const auto& r = roads.at(next++);
+                    require(r.deck && r.girder == chunk.at("girder").get<float>(),
+                            "each station uses its own girder depth");
+                    require(r.stationSpan > 0 &&
+                                r.rim0 == mix(st.at(a + ST_ground).get<float>(),
+                                              st.at(i + ST_ground).get<float>(), float(j) / n),
+                            "the surveyed roof cover and lamp station survive each profile split");
+                    for (int k = 0; k <= 16; ++k) {
+                        const float t = k / 16.f;
+                        const float dz = std::abs(profile.height((j + t) / n) - mix(r.y0, r.y1, t));
+                        worst = std::max(worst, dz);
+                    }
+                    ++pieces;
+                }
+            }
+            require(next == roads.size(), "driving and drawing use the same surface cuts");
+        }
+    }
+    require(profiles > 0 && supported == meta.at("counts").at("piers"),
+            "all shipped expressway tiles were read");
+    log("deck_profiles_tested",
+        {{"profiles", profiles}, {"pieces", pieces}, {"piers", supported}, {"maxErrorM", worst}});
+    require(worst <= SURFACE_TOLERANCE_M,
+            "a rendered chord follows the compiled vertical curve to one centimetre");
+}
+void checkStreetBridges() {
+    auto street = [](Point a, Point b, int level = 0) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 8;
+        r.limit = 40;
+        r.elevation = level;
+        r.bridge = level > 0;
+        r.y0 = r.y1 = a.x > 0 ? 5 : 4;
+        return r;
+    };
+    vector<Road> ground{street({-60, 0}, {-20, 0}), street({20, 0}, {60, 0}), street({0, -24}, {0, 0}),
+                        street({0, 0}, {0, 24})};
+    const vector<Road> pieces{street({-20, 0}, {0, 0}, 1), street({20, 0}, {0, 0}, 2),
+                              street({20, 0}, {0, 0}, 2), street({45, -8}, {45, 8}, 1)};
+    const auto height = [](Point p) { return p.x <= -20 ? 4.f : p.x >= 20 ? 5.f : -2.f; };
+    const auto connected = streetBridges(pieces, ground, height);
+    require(connected.size() == 2 && connected[0].landA && connected[1].landB &&
+                connected[0].b == connected[1].a && connected[0].elevation == connected[1].elevation,
+            "opposite tile directions form one span with two landings and no duplicate or unsupported decks");
+    require(connected[0].y0 == 4 && connected[0].y1 == 4.5f && connected[1].y0 == 4.5f &&
+                connected[1].y1 == 5,
+            "a bridge follows its banks rather than the DEM sample of the trench below");
+    const auto incomplete = streetBridges(pieces, std::span(ground).first(1), height);
+    require(incomplete.empty(), "one bank cannot establish the other end of a raised span");
+    auto fork = pieces;
+    fork.push_back(street({0, 0}, {0, 20}, 2));
+    auto banks = ground;
+    banks.push_back(street({0, 20}, {0, 35}));
+    const auto joined = streetBridges(fork, banks, [&](Point p) { return p.z > 10 ? 6.f : height(p); });
+    require(joined.size() == 3 && joined[0].y1 == 5.f && joined[1].y0 == 5.f && joined[2].y0 == 5.f,
+            "all three branches of a raised intersection meet above the trench");
+    ground.insert(ground.end(), connected.begin(), connected.end());
+    Graph graph;
+    graph.build(ground);
+    const auto m = graph.locate({-3, 0}, 5, {1, 0}, 4.5f, false);
+    require(m && graph.roads[m.step.edge].elevation > 0, "a bridge is part of the street graph");
+    const auto& deck = graph.roads[m.step.edge];
+    const auto& middle = graph.nodes[deck.endNode(m.step.sign)];
+    require(middle.out.size() == 2 && graph.roads[middle.out[0].edge].bridge &&
+                graph.roads[middle.out[1].edge].bridge,
+            "a plan crossing does not permit turning onto the street beneath the bridge");
+    const auto route = graph.plan({-50, 0}, {1, 0}, {50, 0}, 4);
+    require(!route.empty() && route.length() > 90 && route.length() < 110,
+            "routing crosses a raised street from bank to bank");
+}
+void checkRoadHorizon() {
+    const auto origin = Tile::at({});
+    for (Point p : {Point{}, origin.point(.001, .001), origin.point(.999, .999), origin.point(.5, .5)}) {
+        const auto ring = outerRoadTiles(p);
+        const auto middle = Tile::at(p);
+        std::set<string> tiles;
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                tiles.insert(middle.offset(x, y).key());
+        for (const auto& tile : ring)
+            require(tiles.insert(tile.key()).second, "no duplicate downloads in the outer ring");
+        for (int i = 0; i < 360; ++i) {
+            const auto edge = Tile::at(p + heading(i * rad) * roadHorizon);
+            require(tiles.contains(edge.key()), "the driving horizon is independent of tile boundaries");
+        }
+    }
+}
+void checkRouteChoice() {
+    auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 4;
+        r.backward = 0;
+        r.limit = 40;
+        return r;
+    };
+    auto avenue = street({0, 0}, {0, 200});
+    avenue.width = 34;
+    avenue.median = 5;
+    avenue.forward = avenue.backward = 3;
+    const auto car = avenue.lanePoint(1, 25);
+    const Point south{0, 1};
+    Graph g;
+    auto nearby = street({car.x + 2, 0}, {car.x + 2, 30});
+    auto upper = street({car.x, 0}, {car.x, 48});
+    upper.y0 = upper.y1 = 7;
+    upper.deck = true;
+    g.build({avenue, nearby, upper});
+    auto route = g.plan(car, south, avenue.lanePoint(1, 170));
+    require(route.length() > 140 && route.steps.front() == Step{0, 1} && route.path.front() == car,
+            "refreshing the graph finds the current lane under a flyover and beside a service road");
+    require(g.follow(car, south, 115).length() > 114, "lane following also stays on the avenue");
+    require(g.follow(car, south, 115, 7).length() < 25, "the flyover stays separate at its own height");
+
+    auto trench = street({0, 0}, {0, 60});
+    trench.deck = trench.underground = true;
+    trench.width = 9;
+    auto frontage = street({3, 0}, {3, 100});
+    frontage.y0 = frontage.y1 = .4f;
+    g.build({frontage, trench});
+    const Point beside{3, 15};
+    const auto supported = g.locate(beside, 8, south, 0, false, 1);
+    const auto onStreet = g.locate(beside, 8, south, .4f, false, 0);
+    const auto pastEnd = g.locate({3, 61}, 8, south, 0, false, 1);
+    require(supported && g.roads[supported.step.edge].deck && onStreet && !g.roads[onStreet.step.edge].deck,
+            "parallel streets cannot steal a car while both levels still support the wheels");
+    require(pastEnd && !g.roads[pastEnd.step.edge].deck, "the previous level no longer wins after its end");
+    const auto retained = g.follow(beside, south, 75, 0, false, 1);
+    require(!retained.empty() && g.roads[retained.steps.front().edge].deck && retained.length() < 50,
+            "replanning at an open cut starts on the same level as the car");
+
+    g.build({street({0, 0}, {0, 140}), street({0, 140}, {240, 140}), street({240, 140}, {240, 80}),
+             street({240, 80}, {8, 80})});
+    route = g.plan({0, 10}, south, {8, 80});
+    require(route.length() == 70 && route.steps.size() == 1, "an eight metre walk beats a 600 m detour");
+    route = g.plan({0, 10}, south, {40, 80});
+    require(route.length() > 500 && distance(route.path.back(), {40, 80}) < .1f,
+            "a distant parallel street still needs the detour");
+    require(g.plan({0, 10}, -south, {0, 90}).empty(), "a one-way route cannot start in reverse");
+}
+void checkThroughRoads() {
+    auto oneWay = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 4;
+        r.backward = 0;
+        r.limit = 30;
+        return r;
+    };
+    Graph g;
+    g.build({oneWay({-40, 0}, {0, 0}), oneWay({0, 0}, {20, 0}), oneWay({20, 0}, {50, 0}),
+             oneWay({0, 0}, {0, 40}), oneWay({0, 40}, {-40, 40}), oneWay({-40, 40}, {-40, 0})});
+    const auto ambient = g.follow({-30, 0}, {1, 0}, 350, 0, true);
+    require(ambient.length() > 275, "ambient traffic keeps circulating past a multi-edge cul-de-sac");
+    for (const auto& p : ambient.path)
+        require(p.x < 1, "through traffic turns before entering a dead end");
+    require(g.follow({10, 0}, {1, 0}, 50, 0, true).empty(), "no ambient spawn in a dead end");
+    require(g.follow({10, 0}, {1, 0}, 50).length() > 35, "a destination may still be on a dead end");
+}
+void checkFrontWidth() {
+    const Point forward{0, 1};
+    Traffic::Driver agent;
+    const auto sedan = agent.dimensions();
+    require(sedan.widthBeyond(forward, forward) == 0 && sedan.widthBeyond(-forward, forward) == 0 &&
+                std::abs(sedan.widthBeyond({1, 0}, forward) - (sedan.halfLength - .95f)) < 1e-5f,
+            "a parallel car adds no width in either direction and a crossing car shows its length");
+    agent.pose.model = "truck10t";
+    const auto truck = agent.dimensions();
+    require(truck.halfLength == 6 && truck.halfWidth == 1.245f,
+            "a large truck uses its full length allowance and its model width");
+    agent.pose.model = "bus";
+    const auto bus = agent.dimensions();
+    const float angle = 6 * rad;
+    require(std::abs(bus.widthBeyond(forward, forward) - .295f) < 1e-5f &&
+                std::abs(bus.widthBeyond(heading(angle), forward) -
+                         (5.25f * std::sin(angle) + 1.245f * std::cos(angle) - .95f)) < 1e-5f,
+            "the rear corner of a bus six degrees off the lane reaches into the path");
+    // Match the four departures in frontBodyWidth.test.ts, using the native
+    // longitudinal controller and the contact check at every physics tick.
+    const auto depart = [&](float across, float yaw, float kmh, bool lead) {
+        Traffic traffic;
+        auto& other = traffic.cars.emplace_back();
+        other.pose.model = "bus";
+        other.pose.p = {across, 12};
+        other.pose.yaw = yaw;
+        other.speed = kmh / 3.6f;
+        Driver self;
+        float peak = 0;
+        bool picked = false;
+        constexpr float dt = 1.f / 120;
+        for (int tick = 0; tick < 1800; ++tick) {
+            const float limit = traffic.safeSpeed(self.car, self.speed, 2.16f);
+            picked |= limit < 99;
+            self.follow(std::min(13.f, limit), 0, dt, 0);
+            peak = std::max(peak, self.speed);
+            other.pose.p += heading(yaw) * (dt * other.speed);
+            require(!traffic.collision(self.car), "a departure behind a bus never crosses its body");
+        }
+        require(picked == lead, "the moving bus constrains speed only as it enters our path");
+        require(lead ? self.car.p.z > 20 : peak * 3.6f > 40,
+                "following continues while a separated adjacent lane permits passing");
+    };
+    depart(1.95f, 0, 10.5f, true);
+    depart(2.1f, angle, 3, true);
+    depart(-2.1f, -angle, 3, true);
+    depart(3.25f, 0, 10.5f, false);
+
+    Traffic queued;
+    auto& other = queued.cars.emplace_back();
+    other.pose.model = "bus";
+    other.parked = true;
+    other.pose.p = {2.1f, 7.3f};
+    const Pose car;
+    require(queued.collision(car) && queued.safeSpeed(car, 0, 2.16f) == 0,
+            "the squared-off rear of a stopped bus cannot disappear between contact samples");
+    other.pose.p.x = 2.18f;
+    require(!queued.collision(car), "a narrow but positive side clearance stays clear");
+    // At a curved merge a car that has almost stopped stays off the current
+    // heading. Its observed pose still covers the driver's path beyond the bend.
+    other.pose.model = "traffic";
+    other.parked = false;
+    other.pose.p = {4, 10};
+    other.pose.yaw = -.65f;
+    other.guide.route.append({16, 10});
+    other.guide.route.append({24, 16});
+    Guidance bend;
+    bend.route.append({0, 0});
+    bend.route.append({0, 3});
+    bend.route.append({4, 12});
+    bend.route.append({5, 26});
+    for (const float speed : {0.f, .12f}) {
+        other.speed = speed;
+        require(queued.safeSpeed(car, 7, 2.16f) > 50 && queued.safeSpeed(car, 7, 2.16f, nullptr, &bend) < 7,
+                "observed stopped and creeping vehicles remain visible around the bend");
+    }
+    other.pose.p = {0, 7};
+    other.pose.height = 5;
+    require(!queued.collision(car) && queued.safeSpeed(car, 5, 2.16f) > 50,
+            "vehicles on separate decks do not impose a speed limit even when their footprints overlap");
+}
+void checkOpposingTraffic(const City& city) {
+    Traffic traffic;
+    traffic.replenish = 60;
+    traffic.cars.resize(2);
+    auto& turning = traffic.cars[0];
+    auto& through = traffic.cars[1];
+    const auto drive = [&](Traffic::Driver& driver, int id, float speed, const vector<Point>& path) {
+        driver.id = id;
+        driver.speed = speed;
+        for (auto p : path)
+            driver.guide.route.append(p);
+        driver.pose.p = path.front();
+        driver.pose.yaw = yawOf(driver.guide.direction());
+    };
+    drive(turning, 3, 6, {{3.4f, 0}, {3.4f, 6}, {2.7f, 10}, {1.5f, 14}, {-.6f, 17}, {-5, 20}, {-40, 20}});
+    drive(through, 8, 10, {{0, 32}, {0, -40}});
+    const auto safe = [&](const Traffic::Driver& driver) {
+        return traffic.safeSpeed(driver.pose, driver.speed, driver.dimensions().halfLength, &driver);
+    };
+    require(safe(turning) < 10 && safe(through) > 50,
+            "a right turn waits for oncoming traffic before the headings intersect");
+    through.pose.height = 5;
+    require(safe(turning) > 50, "a projected turn ignores vehicles above the intersection");
+    through.pose.height = 0;
+    Pose observer;
+    observer.p = {100, 80};
+    for (int tick = 0; tick < 120 * 9; ++tick) {
+        traffic.tick(city, observer, 0, tick / 120.f, 1.f / 120);
+        const auto a = heading(turning.pose.yaw), b = heading(through.pose.yaw);
+        const auto apart = [&](Point axis) {
+            const auto space = turning.dimensions().reach(a, axis) + through.dimensions().reach(b, axis);
+            return std::abs(dot(turning.pose.p - through.pose.p, axis)) >= space;
+        };
+        require(apart(a) || apart(b) || apart(left(a)) || apart(left(b)),
+                "neither body crosses the other's footprint during the turn");
+    }
+    require(turning.pose.p.x < -8 && through.pose.p.z < -8, "both vehicles clear the crossing");
+}
+void checkOpposingTurns(const City& city) {
+    Traffic traffic;
+    traffic.replenish = 120;
+    Guidance guide;
+    guide.route.append({0, 0});
+    guide.route.append({45, 0});
+    Pose player;
+    player.yaw = yawOf({1, 0});
+    auto& car = traffic.cars.emplace_back();
+    car.id = 47;
+    car.pose.p = {14, 3};
+    car.pose.yaw = yawOf({-22, -14});
+    car.guide.route.append(car.pose.p);
+    car.guide.route.append({-8, -11});
+    const auto safe = [&](float speed = 7) {
+        return traffic.safeSpeed(player, speed, 2.16f, nullptr, &guide);
+    };
+    require(safe() < 7 && !traffic.collision(player),
+            "a stationary driver on the opposite arc is visible before we enter their path");
+    car.pose.height = 5;
+    require(safe() > 50, "separate bridges with intersecting paths do not force a stop");
+    car.pose.height = 0;
+    player.p = {3, 0};
+    guide.along = 3;
+    require(safe(0) < .1f && !traffic.collision(player),
+            "the player waits outside the arc even while both cars are stopped");
+    traffic.tick(city, player, 0, 0, 1.f / 30, &guide);
+    require(car.speed > 0, "the car with priority can leave the shared area");
+    car.pose.p = {5, .5f};
+    car.pose.height = 0;
+    const auto hit = traffic.collision(player);
+    require(hit && hit->id == car.id && !hit->person && hit->position == car.pose.p,
+            "the contact log identifies the same vehicle as inspection");
+}
+void checkPlay(const Catalog& catalog, City& city) {
+    checkOpposingTraffic(city);
+    checkOpposingTurns(city);
+    Game game(catalog, city);
+    require(game.screen == Screen::Title, "title on launch");
+    require(!game.traffic.cars.empty() && !game.traffic.people.empty(), "populated city");
+    game.action(Action::Start);
+    game.action(Action::Nav);
+    game.setQuery("Tokyo");
+    require(game.rows() > 0, "destination search");
+    game.action(Action::Accept);
+    require(game.mission.has_value() && game.playing(), "destination selection");
+    game.action(Action::CancelRoute);
+    game.action(Action::Mission);
+    require(game.mission && game.leftTime() >= 90 && game.leftTime() <= 240, "timed local mission");
+    game.action(Action::CancelRoute);
+    game.action(Action::Door);
+    require(game.walking && !game.driver.engine, "leave car");
+    game.action(Action::Door);
+    require(!game.walking, "return to car");
+    game.action(Action::Engine);
+    game.action(Action::Traffic);
+    const Point start = game.position();
+    game.keys.throttle = 1;
+    for (int i = 0; i < 120; ++i)
+        game.update(1.f / 60);
+    require(game.driver.speed > 6 && distance(start, game.position()) > 5, "key-down moves the car");
+    game.action(Action::Pause);
+    const auto p = game.position();
+    game.update(.1f);
+    require(p == game.position() && !game.keys.manual(), "pause freezes and releases input");
+    game.action(Action::Resume);
+    game.action(Action::Replay);
+    require(game.screen == Screen::Replay && game.frame().clock < game.seconds,
+            "replay starts from earlier state");
+    game.action(Action::Back);
+    game.action(Action::Reset);
+    game.action(Action::Pilot);
+    require(game.automatic && !game.guide.route.empty(), "road-following mode");
+    for (int i = 0; i < 600; ++i)
+        game.update(1.f / 60);
+    log("pilot_tested", {{"at", game.seconds},
+                         {"travel", distance(p, game.position())},
+                         {"speed", game.driver.speed},
+                         {"pilot", game.automatic},
+                         {"tickets", game.tickets.size()}});
+    require(game.tickets.empty(), "no traffic violations on test drive");
+    game.keys.brake = 1;
+    game.update(.034f);
+    require(!game.automatic, "driver overrides automatic mode");
+}
+void checkRoadPaint() {
+    // Crossing next to a grid boundary with another road directly below.
+    Mesh road, markings;
+    const auto point = [](float x, float z, float offset) {
+        return F3{x, 2.f + x * .03f + z * .02f + offset, z};
+    };
+    for (float level : {-6.f, 0.f, 8.f})
+        road.quad(point(6, 7, level), point(15, 7, level), point(15, 17, level), point(6, 17, level),
+                  rgb(0x808080), Asphalt, {0, 1, 0});
+    RoadPaint paint;
+    paint.add(road);
+    paint.stripe(markings, {10, 12}, {18, 12}, .45f, rgb(0xffffff), 2.6f);
+    float area = 0;
+    for (const auto& v : markings.vertices) {
+        const auto p = v.p;
+        require(p.x >= 9.999f && p.x <= 15.001f && std::abs(p.z - 12) <= .2251f,
+                "road paint ends exactly at the asphalt boundary");
+        require(std::abs(p.y - point(p.x, p.z, .019f).y) < .0001f,
+                "a zebra stripe follows the road slope on the correct layer");
+    }
+    for (size_t i = 0; i < markings.indices.size(); i += 3) {
+        const auto a = markings.vertices[markings.indices[i]].p;
+        const auto b = markings.vertices[markings.indices[i + 1]].p;
+        const auto c = markings.vertices[markings.indices[i + 2]].p;
+        area += std::abs(simd_cross(b - a, c - a).y) * .5f;
+    }
+    require(std::abs(area - 5 * .45f) < .001f, "no duplication or gaps between projected fragments");
+
+    Mesh terrain, border, reversed;
+    const F3 a{-5, 2.85f, -7}, b{38, 2.85f, -7}, c{8, 2.85f, 48};
+    terrain.tri(a, b, c, rgb(0x808080), Pavement);
+    reversed.tri(c, b, a, rgb(0x808080), Pavement);
+    border.tri(a, F3{-20, 2.85f, -6}, F3{-12, 2.85f, 5}, rgb(0x808080), Pavement);
+    std::array<Mesh*, 2> cells{&terrain, &border};
+    paint.clearTerrain(cells);
+    const auto expected = point(6, 7, -.045f).y;
+    for (const auto& vertex : terrain.vertices)
+        require(std::abs(vertex.p.y - expected) < .001f,
+                "an interior road cuts under the terrain even with all three grid corners outside");
+    require(border.vertices[0].p.y == terrain.vertices[0].p.y && border.vertices[1].p.y == 2.85f,
+            "a duplicated border vertex stays joined without moving unrelated ground");
+    cells = {&reversed, &terrain};
+    paint.clearTerrain(std::span(cells).first(1));
+    require(std::abs(reversed.vertices[0].p.y - expected) < .001f,
+            "reversing terrain winding preserves its road clearance");
+}
+void checkUnderpass(City& city) {
+    constexpr Point origin{9200, 8200};
+    city.center = origin;
+    city.cuts = Grid(32);
+    city.roadBeds = Grid(14);
+    city.obstacles = Grid(30);
+    city.openCuts = city.coveredCuts = 0;
+    const auto bank = [=](Point p) {
+        const auto q = p - origin;
+        const bool deep = std::abs(q.x) < 6 && std::abs(q.z) >= 30 && std::abs(q.z) <= 60;
+        return deep ? -2.f : 4.f;
+    };
+    vector<Road> roads;
+    for (int i = -16; i < 16; ++i) {
+        auto& r = roads.emplace_back();
+        r.a = origin + Point{0, i * 10.f};
+        r.b = r.a + Point{0, 10};
+        r.y0 = bank(r.a);
+        r.y1 = bank(r.b);
+        r.tunnel = i >= -3 && i < 3;
+        r.limit = 40;
+        r.width = r.surveyWidth = 4.3f;
+    }
+    auto flat = roads;
+    fitUnderpasses(flat, {}, [](Point) { return 3.f; });
+    require(std::none_of(flat.begin(), flat.end(), [](const Road& r) { return r.underpass; }),
+            "a tunnel tag without a measured depression does not invent a cut");
+    auto surface = roads.front();
+    surface.a = origin + Point{-60, 0};
+    surface.b = origin + Point{60, 0};
+    surface.width = surface.surveyWidth = 10;
+    roads.push_back(surface);
+    const vector<RoadEdge> edges{{origin + Point{-6.5f, -100}, origin + Point{-6.5f, -30}},
+                                 {origin + Point{6.5f, -100}, origin + Point{6.5f, -30}},
+                                 {origin + Point{-6.5f, 30}, origin + Point{-6.5f, 100}},
+                                 {origin + Point{6.5f, 30}, origin + Point{6.5f, 100}}};
+    fitUnderpasses(roads, edges, bank);
+    for (const auto& r : roads) {
+        if (r.underground)
+            require(std::abs(r.width - 12.6f) < .01f && r.forward == 2 && r.backward == 2,
+                    "the hidden section carries the four lanes measured at the portals");
+        if (r.underpass)
+            require(std::abs(r.y1 - r.y0) <= r.length() * underpassGrade + .002f,
+                    "the approach does not climb the DEM roof");
+    }
+    city.graph.build(std::move(roads));
+    city.indexRoadSurfaces();
+    const auto edge = origin + Point{27, 4.8f};
+    require(std::abs(city.surfaceHeight(edge) - 4.f) < .001f,
+            "the ground at a carriageway edge follows the transverse profile of the street");
+    const auto bankPoint = origin + Point{27, 14};
+    require(std::abs(city.surfaceHeight(bankPoint) - city.ground(bankPoint)) < .001f,
+            "terrain beyond a shoulder keeps its original DEM elevation");
+    require(city.openCuts >= 6 && city.coveredCuts == 6, "the same road can be open, covered and open again");
+    require(city.roadHeight(origin, 4) > 3.9f && city.roadHeight(origin, -2) < -1.9f,
+            "two independent road levels share the same map coordinates");
+    for (const auto& edge : city.graph.roads)
+        if (edge.underpass)
+            require(std::abs(edge.y1 - edge.y0) <= edge.length() * underpassGrade + .002f,
+                    "snapping the approach to a street preserves the grade envelope");
+    int feet = 0;
+    for (const auto& r : city.graph.roads) {
+        if (!r.underpass)
+            continue;
+        const auto strip = city.cutOutline(r);
+        for (int dir : {-1, 1}) {
+            for (auto link : city.graph.nodes[r.endNode(dir)].out) {
+                const auto& approach = city.graph.roads[link.edge];
+                if (approach.layer() != 0)
+                    continue;
+                ++feet;
+                const auto left = dir > 0 ? strip[3] : strip[0];
+                const auto right = dir > 0 ? strip[2] : strip[1];
+                require(std::abs(distance(left, right) - approach.width) < .01f,
+                        "the kerbs of a bank end exactly on the approaching road");
+            }
+        }
+    }
+    require(feet == 2, "the two ends meet a street");
+    const auto p = origin + Point{0, -45};
+    require(city.nearCut(p) && !city.nearCut(origin) && city.surfaceHeight(p) > 3.9f,
+            "a roof covers only the bore");
+    require(!city.nearCut(origin + Point{0, -29}) && city.nearCut(origin + Point{0, -31}),
+            "a road opening ends at the portal, without a round cap on the roof");
+    for (int side : {-1, 1}) {
+        const Point travel{0, float(side)};
+        const auto start = city.spawn(p, travel, -1, true);
+        require(start && city.graph.roads[start.step.edge].underpass &&
+                    dot(city.graph.roads[start.step.edge].direction(start.step.sign), travel) > .99f,
+                "a requested bearing places the player on the correct lower carriageway");
+    }
+    require(!city.spawn(p, {0, 1}, 1, true),
+            "an absent expressway does not silently switch to a surface street");
+    const auto floor = city.graph.locate(p, 10, {0, 1}, -2, false);
+    const auto& road = city.graph.roads[floor.step.edge];
+    require(road.underpass && road.width > 12 && road.width < 13, "two road edges determine the opening");
+    require(!city.collision(p, {0, 1}, -2) && city.blocked(p + Point{6.3f, 0}, -2, .3f),
+            "only the bank stops a vehicle in the cutting");
+    auto lowerRoute = city.graph.follow(road.lanePoint(1, 5), {0, 1}, 96, -2);
+    const auto crossingStep = lowerRoute.stepAt(45);
+    require(lowerRoute.length() > 80 && crossingStep && city.graph.roads[crossingStep.edge].underground,
+            "route samples retain the actual road through a grade-separated crossing");
+    const auto above = lowerRoute.sample(45);
+    const auto id = int(city.graph.stops.size());
+    city.graph.stops.push_back({above, {0, 1}, 5, -1, true});
+    city.graph.stopGrid.add(id, above, above);
+    Guidance guidance;
+    guidance.install(city, std::move(lowerRoute));
+    require(guidance.lines.empty(), "a stop on the lid is ignored in the bore");
+    Route groundRoute;
+    groundRoute.append(above - Point{0, 12});
+    groundRoute.append(above + Point{0, 12});
+    guidance.install(city, std::move(groundRoute));
+    require(guidance.lines.size() == 1, "surface guidance still sees the same stop");
+    vector<Ring> spans;
+    require(city.clipGround({p, p + Point{1, 1}, p + Point{-1, 1}}, spans) && spans.empty(),
+            "no terrain triangle roofs over the cutting");
+    require(city.clipGround({p + Point{-20, -4}, p + Point{20, -4}, p + Point{0, 4}}, spans) &&
+                !spans.empty(),
+            "a triangle crossing a bank keeps the terrain beside it");
+    float area = 0;
+    for (const auto& poly : spans) {
+        for (size_t i = 2; i < poly.size(); ++i)
+            area += std::abs(cross(poly[i] - poly[0], poly[i - 1] - poly[0])) * .5f;
+    }
+    require(std::abs(area - 2 * 4 * (20 - 6.3f) * (20 - 6.3f) / 20) < .1f,
+            "the clipped area agrees with the two triangular sides");
+}
+void checkBore(City& city) {
+    using namespace rules;
+    const Point origin{8100, 8800};
+    city.center = origin;
+    city.cuts = Grid(32);
+    city.roadBeds = Grid(14);
+    city.obstacles = Grid(30);
+    city.openCuts = city.coveredCuts = 0;
+    auto ground = std::make_shared<DEM>();
+    ground->tile = Tile::at(origin, 15);
+    ground->samples.assign(256 * 256, 3.f);
+    city.survey.terrain = {ground};
+    Road bore;
+    bore.a = origin;
+    bore.b = origin + Point{0, 20};
+    bore.width = 8;
+    bore.deck = bore.underground = bore.tunnel = true;
+    bore.rim0 = HOLE_COVER_M - 2;
+    bore.rim1 = HOLE_COVER_M + 2;
+    bore.station = 5;
+    bore.stationSpan = 20;
+    Road street;
+    street.a = origin + Point{-8, 15};
+    street.b = origin + Point{8, 15};
+    street.width = 6;
+    street.y0 = street.y1 = 3;
+    city.graph.build({bore, street});
+    city.indexRoadSurfaces();
+    const auto open = origin + Point{0, 9}, deep = origin + Point{0, 15};
+    require(city.tunnelRoof(deep, 1.5f) == TUNNEL_INNER_HEIGHT_M && !city.tunnelRoof(deep, HOLE_COVER_M) &&
+                !city.tunnelRoof(origin - Point{0, 2}, 1.5f),
+            "the camera is sheltered in the bore, not on its roof or before the portal");
+    require(city.nearCut(open) && !city.nearCut(origin + Point{0, 11}),
+            "the portal opening ends at the interpolated cover threshold, not at a station");
+    require(
+        city.terrainHeight(deep) >= HOLE_COVER_M && city.graph.roads.back().height(deep) >= HOLE_COVER_M,
+        "both the surveyed street and its terrain clear the tunnel roof when a DEM sees the street below");
+    vector<Ring> pieces;
+    require(city.clipGround({open, open + Point{1, -1}, open + Point{-1, -1}}, pieces) && pieces.empty(),
+            "no stroke of ground is left in the open half of the station");
+    require(city.clipGround({deep, deep + Point{1, 1}, deep + Point{-1, 1}}, pieces) && pieces.size() == 1,
+            "the same station preserves a whole triangle above the closed roof");
+    Mesh mesh;
+    const auto& r = city.graph.roads.front();
+    const auto side = left(r.direction());
+    drawDeck(mesh, city, r, side, side, 0, 0);
+    float lit = 0;
+    for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+        const auto& a = mesh.vertices[mesh.indices[i]];
+        if (a.kind != RoadLight)
+            continue;
+        const auto b = mesh.vertices[mesh.indices[i + 1]].p, c = mesh.vertices[mesh.indices[i + 2]].p;
+        require(a.p.y >= clearance && a.p.y < TUNNEL_INNER_HEIGHT_M && a.color.w < -1,
+                "daytime fixtures sit beneath the ceiling and above the clearance envelope");
+        lit += simd_length(simd_cross(b - a.p, c - a.p)) * .5f;
+    }
+    const float metres = 3 * TUNNEL_LAMP_LENGTH + 1;
+    require(std::abs(lit - 2 * .3f * metres) < .02f,
+            "each row includes the partial fixture that continues after the station boundary");
+}
+void checkRainCover(City& city) {
+    const Point p{22100, 15700};
+    city.viaducts = Grid(32);
+    city.streetDecks = Grid(20);
+    city.spans = Grid(32);
+    city.cuts = Grid(32);
+    city.roofs = Grid(40);
+    Road deck;
+    deck.a = p - Point{0, 18};
+    deck.b = p + Point{0, 18};
+    deck.deck = deck.bridge = true;
+    deck.girder = 2;
+    deck.width = 12;
+    deck.y0 = deck.y1 = 12;
+    Road street = deck;
+    street.deck = false;
+    street.waterDeck = true;
+    street.y0 = street.y1 = 5;
+    city.graph.build({deck, street});
+    city.indexRoadSurfaces();
+    const Point edge = p + Point{6 + rules::PARAPET_WIDTH, 0};
+    require(city.rainCover(p, 6) == 1 && !city.tunnelRoof(p, 6) && city.rainCover(p, 13) == 0,
+            "the upper deck shelters a camera on the lower bridge without triggering tunnel lighting");
+    require(city.rainCover(edge - Point{1, 0}, 6) == 1 && city.rainCover(edge + Point{1, 0}, 6) == 0 &&
+                std::abs(city.rainCover(edge, 6) - .5f) < .002f,
+            "rain resumes progressively past the edge");
+    city.viaducts = Grid(32);
+    require(city.rainCover(p, 1) == 1 && city.rainCover(p, 6) == 0,
+            "a raised street only shelters the space below");
+    city.spans.add(int(city.rails.size()), deck.a, deck.b);
+    city.rails.push_back({deck.a, deck.b, 12, 12});
+    require(city.rainCover(p, 6) == 1 && city.rainCover(p + Point{4, 0}, 6) == 0,
+            "a narrow railway shelters the camera only under its span");
+}
+void checkPaving(const City& city, Point origin) {
+    const auto& kerbs = city.kerbs;
+    require(kerbs.crossings().size() == 1, "one cutting spans a crossing with a refuge");
+    const auto& mouth = kerbs.crossings().front();
+    const float east = mouth.center.x - origin.x + mouth.begins[0];
+    const float west = mouth.center.x - origin.x - mouth.begins[1];
+    require(std::abs(east - 15) < .02f && std::abs(west + 15) < .02f,
+            "the two cut-downs follow the surveyed kerbs");
+    const auto at = [&](float along) { return kerbs.height(origin + Point{15.5f, along}); };
+    require(at(0) == .02f && at(2) == .02f && std::abs(at(3) - .07f) < 1e-5f && at(4.7f) == .15f &&
+                kerbs.height(origin) == .02f,
+            "the waiting strip and island are lowered and meet a five percent slope");
+    const auto blocks = kerbs.blocks(city);
+    const auto bars =
+        std::count_if(blocks.begin(), blocks.end(), [](const auto& block) { return block.bars; });
+    require(blocks.size() == 36 && bars == 8, "each end has two rows of seven studs and a four-block guide");
+    for (const auto& block : blocks) {
+        for (const auto p : block.corners())
+            require(city.onSidewalk(p), "all corners of every tactile block are on paving");
+        const float y = city.walkingHeight(block.center, false) - city.surfaceHeight(block.center);
+        require(std::abs(y - Kerbs::roadLift - rules::CROSSWALK_STEP - rules::TACTILE_LIFT) < .001f,
+                "walker feet meet the lowered walkway and warning blocks");
+    }
+    const auto line = kerbs.split({origin + Point{15, -9}, origin + Point{15, 9}});
+    float len = 0;
+    for (const auto& segment : line) {
+        require(segment.size() == 2, "splitting the kerb must leave line segments");
+        len += distance(segment.front(), segment.back());
+        const auto a = segment.front(), b = segment.back();
+        require(std::abs(kerbs.height((a + b) * .5f) - (kerbs.height(a) + kerbs.height(b)) * .5f) < .0002f,
+                "a piece of kerbstone never bridges over the waiting strip");
+    }
+    require(std::abs(len - 18) < .002f && line.size() == 5,
+            "a flat, two ramps and two full-height kerbs cover the edge");
+}
+void checkRampPieces(const Kerbs& kerbs, Point origin) {
+    // The crossing runs through this triangle. Sampling only its corners would miss both ramps.
+    const Ring triangle{origin + Point{-26, -15}, origin + Point{28, -15}, origin + Point{0, 22}};
+    const auto pieces = kerbs.split(triangle);
+    float area = 0;
+    for (const auto& polygon : pieces) {
+        require(polygon.size() >= 3, "all ramp pieces have area");
+        for (size_t j = 2; j < polygon.size(); ++j) {
+            const auto a = polygon[0], b = polygon[j - 1], c = polygon[j];
+            const float expected = (kerbs.height(a) + kerbs.height(b) + kerbs.height(c)) / 3;
+            const auto p = a + ((b - a) + (c - a)) / 3.f;
+            require(std::abs(kerbs.height(p) - expected) < .00025f,
+                    "interpolating a ramp respects the lower envelope");
+            area += std::abs(cross(b - a, c - a)) * .5f;
+        }
+    }
+    require(std::abs(area - 54 * 37 * .5f) < .1f, "pavement partition has no missing or duplicated area");
+}
+void checkWalkways(City& city) {
+    // The crosswalk survey stops short of the kerbs and spans two carriageways.
+    const Point origin{9500, 5000};
+    city.center = origin;
+    city.junctions = Grid(40);
+    city.obstacles = Grid(30);
+    city.surfaces = Grid(24);
+    auto road = [&](float x) {
+        Road r;
+        r.a = origin + Point{x, -40};
+        r.b = origin + Point{x, 40};
+        r.width = 10;
+        r.limit = 30;
+        return r;
+    };
+    auto add = [&](float from, float to, Feature::Kind kind) {
+        Ring ring{origin + Point{from, -10}, origin + Point{to, -10}, origin + Point{to, 10},
+                  origin + Point{from, 10}};
+        city.surfaces.add(int(city.polygons.size()), ring.front(), ring[2]);
+        city.polygons.push_back({kind, {std::move(ring)}});
+    };
+    city.graph.build({road(-9), road(9)});
+    city.graph.signals.push_back({origin, {0, 1}, 0});
+    add(-19, -15, Feature::Walk);
+    add(15, 19, Feature::Walk);
+    add(-15, 15, Feature::Carriageway);
+    const vector<Crossing> measured{{origin + Point{-11, 0}, origin + Point{11, 0}}};
+    city.crossings = city.graph.matchCrossings(measured, &city);
+    require(city.crossings.size() == 1 &&
+                std::abs(distance(city.crossings.front().a, city.crossings.front().b) - 30) < .3f,
+            "a continuous surveyed carriageway reaches the kerbs even when paint endpoints are inset");
+    city.crossings.front().signal = 0;
+    city.buildWalkways();
+    require(city.walkLegs.empty(),
+            "an overlong crossing has no walkers stuck waiting for an impossible phase");
+    add(-2, 2, Feature::Island);
+    const Point out{1, 0};
+    const Kerbs kerbs(city);
+    checkPaving(city, origin);
+    checkRampPieces(kerbs, origin);
+    city.crossings.push_back(city.crossings.front());
+    require(Kerbs(city).blocks(city).size() == 36, "coincident crossing data cannot double up tiles");
+    city.crossings.back() = {origin + Point{-1, -12}, origin + Point{4, 15}, 0};
+    checkRampPieces(Kerbs(city), origin);
+    city.crossings.pop_back();
+    const float sign = city.kerbAcross(origin, out, 13, 12, rules::SIGN_KERB, rules::POST_KERB_LEAST);
+    require(std::abs(sign - 15.7f) < .025f,
+            "a post sits behind the actual kerb even when the mapped width misses it by two metres");
+    const float noWalk = city.kerbAcross(origin, out, 7, 6, rules::SETBACK, rules::SETBACK_LEAST);
+    require(std::abs(noWalk - 7.6f) < .01f, "a distant pavement cannot steal a lamp from another road");
+    add(23, 25.1f, Feature::Walk);
+    const auto narrow =
+        city.kerbAcross(origin + Point{20, 0}, out, 3.4f, 2.6f, rules::SETBACK, rules::SETBACK_LEAST);
+    require(std::abs(narrow - 3.48f) < .03f, "a narrow pavement keeps 1.5 m behind the lamp foot");
+    const bool blocked = !kerbs.clear(origin + Point{13.5f, 1}, .11f);
+    require(blocked && kerbs.clear(origin + Point{13.5f, 3}, .11f),
+            "the waiting strip beyond the painted crossing stays clear on both sides");
+    city.buildWalkways();
+    require(city.walkLegs.size() == 2 && city.walkLegs[0].b == city.walkLegs[1].a,
+            "a refuge splits the crossing into two usable legs");
+    for (const auto& leg : city.walkLegs) {
+        require(city.onSidewalk(leg.a) && city.onSidewalk(leg.b) && city.roadGap(leg.a) > .5f &&
+                    city.roadGap(leg.b) > .5f,
+                "waiting pedestrians clear both directions of traffic");
+        require(distance(leg.a, leg.b) / leg.minimumSpeed <
+                    city.graph.signals[0].walkDuration(unit(leg.a - leg.b)),
+                "the slowest walker has a phase long enough to finish");
+    }
+    Route r;
+    r.append(origin + Point{10, -32});
+    r.append(origin + Point{10, 0});
+    city.prepareArrival(r, origin + Point{10, 0});
+    require(!r.empty() && city.crossingGap(r.path.back()) > 3 && r.length() >= 21 && r.length() < 32,
+            "the approach stops short of the crossing within the arrival circle");
+}
+void checkGuides(City& city, const Catalog& catalog) {
+    const Point origin{17000, 5000};
+    const auto p = [&](float x, float z) { return origin + Point{x, z}; };
+    city.center = origin;
+    city.surfaces = Grid(24);
+    city.roadBeds = Grid(14);
+    city.streetDecks = Grid(20);
+    city.viaducts = Grid(32);
+    city.cuts = Grid(32);
+    city.crossings.clear();
+    city.signage = {};
+    const auto road = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 18;
+        r.limit = 40;
+        r.forward = r.backward = 2;
+        return r;
+    };
+    auto& graph = city.graph;
+    graph.build({road(p(0, 180), origin), road(origin, p(0, -180)), road(origin, p(-180, 0)),
+                 road(origin, p(180, 0))});
+    graph.signals.push_back({origin, {0, -1}, 0});
+    graph.nodes[graph.roads[0].to].signal = 0;
+    graph.stops.push_back({p(-3.5f, 10), {0, -1}, 7, 0, false, origin, 7, {0, 1}});
+    const Ring walk{p(-12, 14), p(-7.5f, 14), p(-7.5f, 170), p(-12, 170)};
+    city.surfaces.add(int(city.polygons.size()), walk[0], walk[2]);
+    city.polygons.push_back({Feature::Walk, {walk}});
+    city.signage.roads = {{{"", ""}, 0, "1", {p(0, 180), p(0, -180)}},
+                          {{"東西通り", "East-West"}, 1, "12", {p(-180, 0), p(180, 0)}}};
+    city.signage.mapped = {{origin, {0, -1}, {"上野;大手町", "Ueno;Otemachi"}, "1"},
+                           {origin, {-1, 0}, {"半蔵門", "Hanzomon"}, ""},
+                           {origin, {1, 0}, {"日本橋", "Nihonbashi"}, ""}};
+    const auto clear = [](Point, float) { return true; };
+    auto boards = planGuides(city, catalog, clear);
+    require(boards.size() == 1 && boards[0].exits.size() == 3,
+            "an arterial approach gets its three legal exits");
+    const auto& board = boards.front();
+    require(board.kerb && distance(board.pole, p(-8.4f, 65)) < .025f && std::abs(board.setback - .9f) < .025f,
+            "guide pole is setback from the surveyed kerb, even when the road width disagrees");
+    require(board.exits[0].name.ja == "上野" && board.exits[0].second.en == "Otemachi" &&
+                board.exits[0].shield == "N1",
+            "an explicit destination wins and the national route number stays on the arrow");
+    auto pages = paintGuides(boards);
+    require(
+        pages.size() == 1 && pages.front().size() == 512 * 512 * 4 &&
+            std::equal(pages[0].begin(), pages[0].begin() + 512 * 256 * 4, pages[0].begin() + 512 * 256 * 4),
+        "an unpaired board has an opaque duplicate across the last mip seam");
+    const auto map = paintAreaMap(city, catalog, origin);
+    const auto nextMap = paintAreaMap(city, catalog, p(80, 0));
+    const auto centerPixel = 4 * (274 * 512 + 256);
+    require(map.size() == 512 * 512 * 4 && map[centerPixel] > 190 && map[centerPixel + 1] < 80 &&
+                map[centerPixel + 2] < 80 && map[centerPixel + 3] == 255 && map != nextMap,
+            "area maps mark their own location and the street grid moves with the board");
+    require(sheetCount(0) == 0 && sheetCount(3) == 2 &&
+                sheetCount(guidePages * guidesPerPage) + 8 <= signPages,
+            "map sheets leave the last half-used road sign intact");
+    const auto moved =
+        planGuides(city, catalog, [&](Point point, float) { return distance(point, board.pole) > 5; });
+    require(moved.size() == 1 && std::abs(moved[0].pole.z - origin.z - 55) < .03f,
+            "an occupied site tries the next surveyed position");
+    graph.roads[2].forward = 0;
+    const auto oneWay = planGuides(city, catalog, clear);
+    require(oneWay.size() == 1 && oneWay[0].exits.size() == 2 &&
+                std::none_of(oneWay[0].exits.begin(), oneWay[0].exits.end(),
+                             [](const auto& e) { return e.angle > 30; }),
+            "a one-way inflow cannot be advertised as a left turn");
+    require(planGuides(city, catalog, [](Point, float) { return false; }).empty(),
+            "a board is omitted if all its pole sites are occupied");
+}
+void checkSignalBases(City& city, const Catalog& catalog) {
+    const Point origin{17800, 5000};
+    const auto p = [&](float x, float z) { return origin + Point{x, z}; };
+    city.center = origin;
+    city.surfaces = Grid(24);
+    city.junctions = Grid(40);
+    city.crossings.clear();
+    city.kerbs = {};
+    city.signage = {};
+    Road road;
+    road.a = p(0, -80);
+    road.b = p(0, 80);
+    road.width = 7;
+    road.forward = road.backward = 1;
+    city.graph.build({road});
+    city.graph.signals.push_back({origin, {0, 1}, 0});
+    city.graph.stops.push_back({p(0, -8), {0, 1}, 3.25f, 0, false, origin, 8, {0, 1}});
+    const auto addSurface = [&](Feature::Kind kind, const Ring& points) {
+        city.surfaces.add(int(city.polygons.size()), points[0], points[2]);
+        city.polygons.push_back({kind, {points}});
+    };
+    addSurface(Feature::Junction, {p(-50, -50), p(50, -50), p(50, 50), p(-50, 50)});
+    const auto square = planStreet(city, catalog);
+    require(square.signalIslands.size() == 1 && square.heads.size() == 1 &&
+                distance(square.signalIslands[0], square.heads[0].base) < .01f &&
+                city.roadGap(square.heads[0].base) >= StreetPlan::islandRadius + .6f,
+            "a broad paved square gets a raised signal base clear of the full lane width");
+    addSurface(Feature::Walk, {p(5, -25), p(8, -25), p(8, 30), p(5, 30)});
+    const auto curb = planStreet(city, catalog);
+    require(curb.signalIslands.empty() && curb.heads.size() == 1 && city.onSidewalk(curb.heads[0].base),
+            "an available pavement on either side takes priority over building a signal island");
+}
+void checkKerbside(City& city, const Catalog& catalog) {
+    const Point origin{22000, 4000};
+    const auto p = [&](float x, float z) { return origin + Point{x, z}; };
+    city.center = origin;
+    city.survey = {};
+    city.signage = {};
+    city.graph = {};
+    city.junctions = Grid(40);
+    city.cuts = Grid(32);
+    city.streetDecks = Grid(20);
+    city.roadBeds = Grid(14);
+    city.buildingGrid = Grid(35);
+    city.surfaces = Grid(24);
+    city.buildings.clear();
+    city.trees.clear();
+    city.crossings.clear();
+    city.buildWalkways();
+    Road main;
+    main.a = p(-245, 0);
+    main.b = p(245, 0);
+    main.width = 8;
+    main.limit = 30;
+    main.name = "商店街";
+    city.graph.build({main});
+    for (int side : {-1, 1}) {
+        const Ring outline{p(-225, 9 * side), p(225, 9 * side), p(225, 19 * side), p(-225, 19 * side)};
+        auto& b = city.buildings.emplace_back();
+        b.top = 11;
+        for (size_t i = 0; i < outline.size(); ++i) {
+            b.box.add(outline[i]);
+            b.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
+        }
+        city.buildingGrid.add(int(city.buildings.size()) - 1, b.box.lo, b.box.hi);
+    }
+    const auto furnish = [&] {
+        city.furniture.clear();
+        city.obstacles = Grid(30);
+        city.walls.clear();
+        for (const auto& b : city.buildings)
+            for (const auto& [a, c] : b.walls)
+                city.addWall(a, c, -1, b.top);
+        kerbside::furnish(city, catalog);
+    };
+    city.street = {};
+    furnish();
+    const auto expected = city.furniture;
+    require(!expected.empty(), "a street with room between the walls and the road receives shopfronts");
+    for (const auto& item : expected) {
+        for (const auto c : item.corners())
+            require(!city.inBuilding(c, item.y) && city.roadGap(c) > 0,
+                    "the whole footprint fits off the road and outside the building");
+        const auto edge = item.corners().front();
+        if (item.solid())
+            require(city.blocked(edge, item.y, .05f),
+                    "a solid object's footprint participates in collision tests");
+    }
+    std::reverse(city.buildings.begin(), city.buildings.end());
+    city.buildingGrid = Grid(35);
+    for (size_t i = 0; i < city.buildings.size(); ++i) {
+        const auto& box = city.buildings[i].box;
+        city.buildingGrid.add(int(i), box.lo, box.hi);
+    }
+    furnish();
+    require(std::equal(expected.begin(), expected.end(), city.furniture.begin(), city.furniture.end(),
+                       [](const auto& a, const auto& b) {
+                           return a.p == b.p && a.front == b.front && a.part == b.part && a.tint == b.tint;
+                       }),
+            "survey arrival order does not change the shopfronts or their colours");
+    const auto occupied = expected.front().p;
+    city.street.posts.push_back({occupied, {0, 1}, 0, 3, "noEntry"});
+    city.street.feet.add(0, occupied, occupied);
+    furnish();
+    for (const auto& item : city.furniture)
+        require(distance(item.p, occupied) >=
+                    rules::POST_FOOT_M + .5f * std::hypot(item.width(), item.part->depth),
+                "decorations cannot displace a traffic control");
+    const Ring walk{p(-18, 5), p(18, 5), p(18, 7), p(-18, 7)};
+    city.surfaces.add(int(city.polygons.size()), walk[0], walk[2]);
+    city.polygons.push_back({Feature::Walk, {walk}});
+    const auto unit = [&](Point q) {
+        return kerbside::Item{&kerbside::aircon, q, {0, -1}, city.walkingHeight(q, false), 0xffffff};
+    };
+    city.furniture = {unit(p(0, 7.85f)), unit(p(4, 8.4f)), unit(p(4, 7.5f)), unit(p(12, 12))};
+    kerbside::alignFrontages(city);
+    const auto& machine = city.furniture.front();
+    const auto level = city.walkingHeight(p(0, 6.9f), false);
+    require(machine.rise > .14f && std::abs(machine.y - level) < .002f &&
+                std::abs(city.walkingHeight(p(0, 7.25f), false) - level) < .002f,
+            "the shopfront plinth and the player share the sidewalk level across a bare gap");
+    require(city.furniture[1].rise == 0 && city.furniture[2].rise > 0 && city.furniture[3].rise == 0 &&
+                city.walkingHeight(p(2, 7.25f), false) < level - .14f,
+            "another object, an unrelated lot or a long setback cannot inherit the sidewalk level");
+}
+void checkPassingClearance() {
+    Graph graph;
+    auto& road = graph.roads.emplace_back();
+    road.a = {0, 0};
+    road.b = {0, 70};
+    road.width = road.surveyWidth = 4.3f;
+    const auto path = [&](int sign) { return graph.trace({Step{0, sign}}, 0, road.length()); };
+    const auto outward = path(1), inbound = path(-1);
+    const Point a = outward.sample(30), b = inbound.sample(40);
+    require(distance(a, b) >= 2.04f && std::abs(a.x) + .95f < road.width * .5f &&
+                std::abs(b.x) + .95f < road.width * .5f && road.laneOffset(1) < 1,
+            "opposing paths on a 4.3 m street clear both kerbs and each other without moving lane paint");
+    Traffic traffic;
+    auto& other = traffic.cars.emplace_back();
+    other.pose.p = inbound.sample(23);
+    other.pose.yaw = pi;
+    other.guide.route = inbound;
+    other.guide.along = 23;
+    other.speed = 4;
+    Pose car;
+    car.p = a;
+    Guidance pilot;
+    pilot.route = outward;
+    pilot.along = 30;
+    require(traffic.safeSpeed(car, 4, 2.16f, nullptr, &pilot) > 4,
+            "two passenger cars can pass on straight paved approaches");
+    other.pose.model = "bus";
+    require(traffic.safeSpeed(car, 7, 2.16f, nullptr, &pilot) < 7,
+            "a wide oncoming vehicle still occupies the narrow road");
+    road.backward = 0;
+    require(path(1).sample(30).x == 0, "a narrow one-way street keeps its single driving line");
+    road.backward = 1;
+    road.width = 3.65f;
+    require(path(1).sample(30) == road.lanePoint(1, 30), "a single-file road cannot acquire a passing bay");
+    road.width = 4.3f;
+    road.deck = true;
+    require(path(1).sample(30) == road.lanePoint(1, 30), "a deck does not inherit a surface shoulder");
+}
+void checkLaneClearance(City& city) {
+    city.walls.clear();
+    city.obstacles = Grid(30);
+    Road road;
+    road.a = {0, 0};
+    road.b = {0, 110};
+    road.width = 7.5f;
+    city.graph.roads = {road};
+    const auto point = [&](float z) { return road.lanePoint(1, z); };
+    const auto step = Step{0, 1};
+    Route original;
+    original.steps.push_back(step);
+    original.append(point(0), step);
+    original.append(point(110), step);
+    city.addWall(point(50) + Point{.82f, 0}, point(58) + Point{.82f, 0}, -1, 9);
+    auto route = original;
+    fitLaneClearance(city, route, playerBody);
+    require(route.steps == original.steps && route.path.front() == original.path.front() &&
+                route.path.back() == original.path.back() && route.length() < 110.1f,
+            "a curbside adjustment keeps the itinerary, endpoints and a bounded extra distance");
+    require(city.collision(point(54), {0, 1}, 0) && route.sample(54).x < point(54).x - .3f,
+            "a wall clipping the nominal lane produces a lateral correction on the path");
+    Route departure;
+    departure.steps.push_back(step);
+    departure.append(point(35), step);
+    departure.append(point(100), step);
+    require(clearDeparture(city, departure, playerBody),
+            "a departure that fits after the pilot's lateral adjustment remains available");
+    for (int tick = 0; tick * .2f < route.length(); ++tick) {
+        const float s = tick * .2f;
+        const auto p = route.sample(s);
+        const auto dir = unit(route.sample(s + 1) - route.sample(s - 1));
+        require(route.stepAt(s) == step && p.x >= playerBody.halfWidth && p.x <= point(0).x + .001f &&
+                    std::abs(dir.x) < .075f && !city.collision(p, dir, 0),
+                "the approach and departure clear the wall smoothly inside the same lane");
+    }
+    city.graph.roads[0].deck = true;
+    auto deck = original;
+    fitLaneClearance(city, deck, playerBody);
+    require(deck.path == original.path, "a street obstacle cannot deflect a flyover");
+    city.graph.roads[0].deck = false;
+    city.addWall(point(50) - Point{.84f, 0}, point(58) - Point{.84f, 0}, -1, 9);
+    auto narrow = original;
+    fitLaneClearance(city, narrow, playerBody);
+    require(narrow.path == original.path,
+            "a passage narrower than the car cannot cause an adjacent lane excursion");
+    require(!clearDeparture(city, departure, playerBody),
+            "a clear starting point cannot hide a lane blocked fifteen metres ahead");
+    city.obstacles = Grid(30);
+    city.walls.clear();
+    city.addWall(point(45), point(65), 5, 20);
+    auto clear = original;
+    fitLaneClearance(city, clear, playerBody);
+    require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
+    require(clearDeparture(city, departure, playerBody), "an overhead passage does not block a departure");
+}
+void checkKerbAhead(City& city) {
+    // The kerb from tests/kerbAhead.test.ts closes in by 1.06 m over 24 m.
+    Road road;
+    road.a = {0, 0};
+    road.b = {0, -600};
+    road.limit = 60;
+    resolveLanes(road, 12, {.direction = 1});
+    auto& graph = city.graph;
+    graph.build({road});
+    city.surfaces = Grid(24);
+    city.surfaces.add(int(city.polygons.size()), {-6, -600}, {0, 0});
+    city.polygons.push_back(
+        {Feature::Walk, {{{-6, 0}, {-1.52f, 0}, {-1.52f, -200}, {-.46f, -224}, {-.46f, -600}, {-6, -600}}}});
+    Guidance guide;
+    guide.install(city, graph.trace({{0, 1}}, 20, 590));
+    Driver driver;
+    driver.car.p = guide.route.path.front();
+    driver.car.yaw = pi;
+    driver.speed = 50 / 3.6f;
+    float least = 100;
+    for (int step = 0; step < 25 * 120 && -driver.car.p.z < 320; ++step) {
+        guide.along = guide.route.project(driver.car.p, guide.along - 3, guide.along + 12);
+        driver.follow(50 / 3.6f, driver.steerTowards(guide), 1.f / 120, 0);
+        const float kerb = mix(1.52f, .46f, saturate((-driver.car.p.z - 200) / 24));
+        least = std::min(least, kerb + driver.car.p.x - playerBody.halfWidth);
+    }
+    require(-driver.car.p.z > 300 && least > .3f, "the body clears a narrowing kerb by 30 cm at 50 km/h");
+    city.surfaces = Grid(24);
+    city.polygons.pop_back();
+}
+void checkEntryYield(City& city) {
+    const Point origin{23100, 4190};
+    const auto road = [&](Point a, Point b, float survey) {
+        Road r;
+        r.a = origin + a;
+        r.b = origin + b;
+        r.width = std::min(survey, 7.5f);
+        r.surveyWidth = survey;
+        r.limit = 40;
+        return r;
+    };
+    auto& graph = city.graph;
+    graph.build({road({0, 100}, {0, 3}, 4.3f), road({0, 3}, {}, 4.3f), road({}, {0, -120}, 4.3f),
+                 road({}, {120, 0}, 32.5f), road({}, {-120, 0}, 32.5f)});
+    const auto crossCar = [&](float from) {
+        Pose car;
+        car.p = origin + Point{from, from > 0 ? -1.8f : 1.8f};
+        car.yaw = from > 0 ? -pi * .5f : pi * .5f;
+        return car;
+    };
+    Traffic traffic;
+    traffic.cars.resize(2);
+    auto& driver = traffic.cars.front();
+    auto& other = traffic.cars.back();
+    const auto install = [&](int exit) {
+        driver.guide.install(city, graph.trace({{0, 1}, {1, 1}, {exit, 1}}, 80, 90));
+        driver.pose.p = driver.guide.route.path.front();
+        driver.pose.yaw = pi;
+    };
+    const auto limit = [&](const Pose& car, float speed = 40 / 3.6f) {
+        return traffic.junctionSpeed(graph, driver, car, speed);
+    };
+    driver.speed = 8;
+    for (const int exit : {2, 3, 4}) {
+        install(exit);
+        const auto& entries = driver.guide.entries;
+        require(entries.size() == 1 && std::abs(entries.front().edge - 3.75f) < .01f &&
+                    entries.front().waitAt < 17,
+                "priority uses the survey width, but the wait point is before the final three-metre piece");
+        for (const float from : {-40.f, 40.f}) {
+            const auto player = crossCar(from);
+            const bool expected = exit != 4 || from > 0;
+            require((limit(player) < 100) == expected,
+                    "a left turn only yields to the new direction, through and right yield to both");
+            other.pose = player;
+            other.speed = 40 / 3.6f;
+            require((limit(player, 0) < 100) == expected,
+                    "traffic vehicles on the crossing road get the same priority as the player");
+            other.speed = 0;
+        }
+    }
+    install(2);
+    auto away = crossCar(40);
+    away.yaw += pi;
+    auto raised = crossCar(-40);
+    raised.height += 6;
+    require(limit(away) == 100 && limit(raised) == 100 && limit(crossCar(150)) == 100 &&
+                limit(crossCar(40), 0) == 100 && limit(crossCar(40), 2) == 100,
+            "departing, separated, distant, stopped or late arrivals do not hold an entry");
+    driver.guide.along = driver.guide.entries.front().waitAt;
+    require(limit(crossCar(10)) == 100, "a vehicle already entering must clear the junction");
+    graph.nodes[graph.roads[1].to].signal = 0;
+    install(2);
+    require(driver.guide.entries.empty(), "a signal controls its own junction");
+
+    graph.nodes[graph.roads[1].to].signal = -1;
+    graph.roads[3].surveyWidth = graph.roads[4].surveyWidth = 4.3f;
+    graph.roads[3].width = graph.roads[4].width = 4.3f;
+    install(2);
+    require(driver.guide.entries.empty(), "an equal-width crossing has no wide-road priority");
+    graph.stops.push_back({driver.pose.p + Point{0, -3}, {0, -1}, 4.3f, -1, true, origin});
+    driver.guide.lines = {{3, 0}};
+    driver.speed = 0;
+    traffic.replenish = 10;
+    const auto incoming = crossCar(20);
+    for (int i = 0; i < 75; ++i)
+        traffic.tick(city, incoming, 40 / 3.6f, i / 30.f, 1 / 30.f);
+    require(driver.guide.along == 0 && driver.speed == 0,
+            "the elapsed stop interval cannot release a car into crossing traffic");
+    auto behind = incoming;
+    behind.p = driver.pose.p + Point{0, 10};
+    behind.yaw = driver.pose.yaw;
+    require(limit(behind) == 100 && limit(incoming, 0) == 100,
+            "a follower and a standing player do not extend the stop");
+    traffic.tick(city, away, 40 / 3.6f, 2.5f, 1 / 30.f);
+    require(driver.speed > 0, "the traffic car departs once the player has passed");
+}
+void checkRightTurn(City& city) {
+    Route arc;
+    for (Point p : Ring{{-2.25f, 4},
+                        {-2, 2},
+                        {-1, 0},
+                        {.5f, -1.5f},
+                        {2.5f, -2.25f},
+                        {6, -2.25f},
+                        {10, -2.25f},
+                        {14, -2.25f}})
+        arc.append(p);
+    const auto crosses = [&](Point p, Point direction, float speed = 4.f) {
+        return crossesTurn(arc, 0, arc.length(), p, direction, speed);
+    };
+    const float h = std::sqrt(.5f);
+    require(crosses({-10, -2.25f}, {1, 0}) && crosses({6.75f - 4.5f * h, -6.75f + 4.5f * h}, {h, h}),
+            "a side street or an opposing left turn can cross our exit");
+    require(!crosses({9, -2.25f}, {1, 0}) && !crosses({4, -6}, {h, h}, 0) && !crosses({2.25f, 8}, {0, 1}),
+            "an aligned leader, a stopped vehicle or one moving away cannot lock a turn");
+    require(crosses({10, -15}, {0, 1}) && !crosses({10, -40}, {0, 1}),
+            "only a vehicle within the forecast horizon can hold a turn");
+
+    const Point origin{23100, 4190};
+    const auto at = [&](float east, float north) { return origin + Point{east, -north}; };
+    const auto road = [&](float x1, float z1, float x2, float z2, float width) {
+        Road r;
+        r.a = at(x1, z1);
+        r.b = at(x2, z2);
+        r.width = width;
+        r.limit = 40;
+        return r;
+    };
+    city.center = origin;
+    city.survey = {};
+    city.roadBeds = Grid(14);
+    city.streetDecks = Grid(20);
+    city.cuts = Grid(32);
+    city.junctions = Grid(40);
+    city.graph.build(
+        {road(0, -160, 0, 0, 20), road(0, 0, 0, 200, 20), road(-120, 0, 0, 0, 5), road(0, 0, 120, 0, 5)});
+    // Same three gaps as rightTurnAcross.test.ts, with no access to the other drivers' plans.
+    for (const int lead : {14, 16, 18}) {
+        Traffic traffic;
+        traffic.cars.resize(2);
+        auto& through = traffic.cars[0];
+        auto& side = traffic.cars[1];
+        through.pose.yaw = 0;
+        through.speed = 8;
+        side.pose.yaw = pi * .5f;
+        side.speed = 15 / 3.6f;
+        Guidance guide;
+        guide.install(city, city.graph.trace({{0, 1}, {3, 1}}, 145, 90));
+        require(guide.turns.size() == 1, "the crossing is a single right turn");
+        Driver self;
+        self.car.p = guide.route.path.front();
+        self.car.yaw = pi;
+        bool stood = false;
+        std::optional<float> departure;
+        float nearestCar = 1e5f;
+        constexpr float dt = 1.f / 120;
+        for (int tick = 0; tick < 120 * 40 && guide.remaining() >= .7f; ++tick) {
+            const float t = tick * dt;
+            through.pose.p = at(2.5f, 48 - 8 * t);
+            side.pose.p = at(-lead + (t - 6) * side.speed, 1.25f);
+            guide.along = guide.route.project(self.car.p, guide.along - 3, guide.along + 12);
+            const auto turn = self.steerTowards(guide);
+            const float safe = traffic.safeSpeed(self.car, self.speed, 2.16f, nullptr, &guide);
+            self.follow(std::min(guide.speedFor(city, t, self.speed, 2.16f, dt), safe), turn, dt, 0);
+            const bool waiting = distance(self.car.p, origin) < 12 && self.speed < .1f;
+            stood |= waiting;
+            const bool movedOff = stood && !departure && self.speed > 1;
+            if (movedOff)
+                departure = side.pose.p.x - origin.x;
+            nearestCar = std::min(nearestCar, distance(self.car.p, side.pose.p));
+            require(!traffic.collision(self.car), "a right turn must clear both crossing vehicles");
+        }
+        require(departure && *departure > 0 && nearestCar > 6 && guide.remaining() < 1,
+                "at Miharabashi the car waits for both directions, then completes the turn");
+    }
+}
+void checkTerraces(City& city) {
+    const Point origin{19800, 8200};
+    city.center = origin;
+    city.cuts = Grid(32);
+    city.roadBeds = Grid(14);
+    city.terraces = Grid(12);
+    city.retaining.clear();
+    city.crossings.clear();
+    city.kerbs = {};
+    city.survey = {};
+    city.water = {};
+    const auto street = [&](float x, float height) {
+        Road road;
+        road.a = origin + Point{x, -18};
+        road.b = origin + Point{x, 18};
+        road.y0 = road.y1 = height;
+        road.width = 6;
+        return road;
+    };
+    city.graph.build({street(-5, 2), street(5, 6), street(15, 6)});
+    city.indexRoadSurfaces();
+    const auto west = city.terrainHeight(origin - Point{.01f, 0});
+    const auto east = city.terrainHeight(origin + Point{.01f, 0});
+    require(std::abs(east - west) < .1f && west > 2 && east < 6,
+            "opposite shoulders have no height jump at the nearest-road boundary");
+    city.buildRetainingWalls();
+    require(!city.retaining.empty(), "two parallel streets at different levels need a retaining face");
+    for (const auto& [a, b] : city.retaining) {
+        const auto mid = (a.face + b.face) * .5f;
+        const auto walk = (a.edge + b.edge + b.face) / 3.f;
+        const auto height = (a.upper + b.upper * 2) / 3.f;
+        require(mid.x < origin.x + 2 && city.roadGap(mid) >= .4f && city.blocked(mid, 2, .15f),
+                "only the steep side has a collision barrier and it leaves the lanes clear");
+        require(std::abs(city.walkingHeight(walk, false) - height) < .01f,
+                "the upper walkway follows the same triangle as its visible cap");
+    }
+}
+void checkWater(City& city) {
+    const Point center{23600, 3000};
+    city.center = center;
+    city.survey = {};
+    city.water = {};
+    city.cuts = Grid(32);
+    city.streetDecks = Grid(20);
+    city.roadBeds = Grid(14);
+    city.openCuts = 0;
+    const auto at = [&](float x, float z) { return center + Point{x, z}; };
+    const auto box = [&](float x, float z, float w, float d) {
+        return Ring{at(x, z), at(x + w, z), at(x + w, z + d), at(x, z + d)};
+    };
+    city.polygons = {{Feature::Water, {box(-10, -10, 20, 20), box(-7, -2, 4, 4)}},
+                     {Feature::Water, {box(10, -10, 20, 20)}}};
+    auto& water = city.water;
+    water.build(city);
+    require(!water.level(at(-5, 0)) && !water.level(at(32, 0)) && water.level(at(-8, 0)) == rules::TK_MEAN &&
+                water.level(at(-8, 0)) == water.level(at(22, 0)),
+            "water polygon holes and shared levels survive a tile seam");
+    float perimeter = 0;
+    for (const auto& edge : water.banks)
+        perimeter += distance(edge.a, edge.b);
+    require(std::abs(perimeter - 136) < .01f, "the island has banks and the shared tile boundary has none");
+    const auto lowBank = water.bankHeight(at(-11, 0), -1);
+    require(lowBank > rules::TK_MEAN && water.bankHeight(at(-11, 0), 8) == 8 &&
+                water.bankHeight(at(-30, 0), -1) == -1,
+            "a channel-bed pixel on land is raised without lowering a high bank or modifying inland terrain");
+    for (const auto& a : water.banks) {
+        const auto width = Waterways::Shore::capWidth;
+        require(std::abs(dot(a.backA - a.a, a.out) - width) < .002f &&
+                    std::abs(dot(a.backB - a.b, a.out) - width) < .002f &&
+                    dot(a.backB - a.backA, a.b - a.a) > 0,
+                "the coping retains its width round the island and on both sides of the tile join");
+        for (const auto& b : water.banks)
+            if (distance(a.b, b.a) < .001f)
+                require(a.topB == b.topA && a.backB == b.backA,
+                        "a joint shares the entire landward edge including the top of the embankment");
+    }
+    const auto landArea = [&](Waterways::Footprint triangle) {
+        vector<Ring> faces;
+        require(water.clip(triangle, faces), "terrain ends at the channel");
+        double area = 0;
+        for (const auto& face : faces)
+            for (size_t j = 2; j < face.size(); ++j)
+                area += .5 * std::abs(cross(face[j - 1] - face[0], face[j] - face[0]));
+        return area;
+    };
+    const auto frame = box(-15, -15, 50, 30);
+    const double area = landArea({frame[0], frame[1], frame[2]}) + landArea({frame[0], frame[2], frame[3]});
+    require(std::abs(area - (1500 - 800 + 16)) < .07,
+            "clipping conserves the exact area of the shore and island");
+    Road highway;
+    highway.a = at(-20, 5);
+    highway.b = at(40, 5);
+    highway.width = 8;
+    highway.y0 = highway.y1 = 12;
+    highway.deck = true;
+    Road crossing;
+    crossing.a = at(0, -20);
+    crossing.b = at(0, 20);
+    crossing.width = 12;
+    city.polygons.push_back({Feature::Island, {box(-8, 5, 35, .7f)}});
+    city.polygons.push_back({Feature::Island, {box(0, -9, .7f, 18)}});
+    city.polygons.push_back({Feature::Island, {box(-8, 20, 35, .7f)}});
+    city.polygons.push_back({Feature::Carriageway, {box(-8, 5, 35, 5.5f)}});
+    removeViaductPavement(city, std::array{highway, crossing});
+    require(city.polygons.size() == 4 && city.polygons[2].rings[0][0].z == at(0, -9).z,
+            "only the median and carriageway following the overhead motorway are suppressed");
+    city.polygons.push_back({Feature::Island, {box(-8, 5, 35, .7f)}});
+    auto parallel = highway;
+    parallel.deck = false;
+    parallel.y0 = parallel.y1 = 3;
+    removeViaductPavement(city, std::array{highway, parallel});
+    require(city.polygons.size() == 5, "a parallel street bridge retains its own median");
+    vector<Road> pieces;
+    for (int x = -50; x < 70; x += 10) {
+        auto& road = pieces.emplace_back();
+        road.a = at(x, 5);
+        road.b = at(x + 10, 5);
+        if (x == 40) {
+            road.elevation = 1;
+            road.bridge = road.landA = road.landB = true;
+        }
+        road.width = 7;
+        road.limit = 40;
+    }
+    city.graph.build(std::move(pieces));
+    fitRiverCrossings(city);
+    city.indexRoadSurfaces();
+    const auto& roads = city.graph.roads;
+    int decks = 0;
+    for (size_t i = 0; i < roads.size(); ++i) {
+        const auto& r = roads[i];
+        if (i > 0)
+            require(std::abs(r.y0 - roads[i - 1].y1) < 1e-4,
+                    "water crossings do not step at survey boundaries");
+        require(std::abs(r.y1 - r.y0) <= r.length() * rules::BANK_RAMP + .0001f,
+                "approach rises within ramp grade");
+        if (!r.waterDeck)
+            continue;
+        ++decks;
+        const auto mid = (r.a + r.b) * .5f;
+        const float level = r.height(mid);
+        require(level >= rules::TK_MEAN + rules::DECK_CLEARANCE - .001f && r.form() == RoadForm::Bridge,
+                "the street clears water even with no elevation tag");
+        require(std::abs(city.surfaceHeight(mid + Point{0, 4}) - level) < .001f,
+                "a bridge sidewalk shares the deck height");
+    }
+    require(decks >= 4 && !roads.front().waterDeck && !roads.back().waterDeck,
+            "the river crossing ends at the banks");
+    require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
+            "deck camber leaves both bank heights intact");
+}
+void checkCity(const Catalog& catalog, Survey survey) {
+    City city(catalog, {}, std::move(survey));
+    const auto match = city.spawn({});
+    require(bool(match), "car starts on a road");
+    const auto& road = city.graph.roads[match.step.edge];
+    const Point dir = road.direction(match.step.sign);
+    const auto route = city.graph.follow(match.p, dir, 455, road.height(match.p));
+    log("spawn_tested", {{"x", match.p.x},
+                         {"z", match.p.z},
+                         {"road", road.name},
+                         {"yaw", yawOf(dir)},
+                         {"width", road.width},
+                         {"distance", route.length()},
+                         {"y", road.height(match.p)},
+                         {"town", city.district}});
+    require(!city.collision(match.p, dir, road.height(match.p)), "spawn avoids walls");
+    require(match.gap < 65, "spawn near Tokyo Station");
+    require(!route.empty(), "connected lane at spawn");
+    checkView(city);
+    checkPlay(catalog, city);
+    for (const auto& step : route.steps)
+        require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
+    for (int i = 1; i < 5; ++i) {
+        const auto route = city.graph.plan(match.p, dir, catalog.starts[i].p, road.height(match.p));
+        if (route.empty())
+            continue;
+        log("route_tested", {{"name", catalog.starts[i].name},
+                             {"length", route.length()},
+                             {"remaining", distance(route.path.back(), catalog.starts[i].p)}});
+    }
+    checkWalkways(city);
+    checkUnderpass(city);
+    checkGuides(city, catalog);
+    checkSignalBases(city, catalog);
+    checkBore(city);
+    checkKerbside(city, catalog);
+    checkTerraces(city);
+    checkWater(city);
+    checkLaneClearance(city);
+    checkKerbAhead(city);
+    checkRightTurn(city);
+    checkEntryYield(city);
+    checkRainCover(city);
+}
+} // namespace
+int main(int argc, char** argv) try {
+    if (argc < 2)
+        return 1;
+    const fs::path root = argv[1];
+    const Catalog catalog(root);
+    require(catalog.town({}) != nullptr, "Tokyo Station has an address");
+    require(catalog.places.size() > 6000, "open data and destinations");
+    require(!catalog.search({}, "Tokyo", true).empty(), "search by English station name");
+    require(catalog.landmarks.size() >= 13, "all landmarks");
+    require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
+    checkSizes();
+    checkProjection();
+    checkClosures();
+    checkRoadFragments();
+    checkRoadPaint();
+    checkModels(root);
+    {
+        Assets assets(catalog);
+        Placement display{};
+        for (const string model : {"GoodsFruit", "GoodsWagon"}) {
+            display.model = model;
+            require(display.modelAt(9.99f) == "GoodsCovered" && display.modelAt(10) == model &&
+                        display.modelAt(19.99f) == model && display.modelAt(20) == "GoodsCovered" &&
+                        !assets.models.at(display.modelAt(21.25f)).vertices.empty(),
+                    "retail stands switch between stocked and covered at the shared opening hours");
+        }
+        display.model = "Vending";
+        require(display.modelAt(23) == "Vending", "the retail schedule never hides a vending machine");
+        const auto facade = assets.textures.find("office_glass");
+        const auto& paint = assets.images.at(facade).rgba;
+        bool opaque = false, transparent = false;
+        for (size_t i = 3; i < paint.size(); i += 4) {
+            opaque |= paint[i] > 215;
+            transparent |= paint[i] < 96;
+        }
+        require(facade && opaque && transparent && !assets.textures.find("office_glass_mask"),
+                "an opaque wall carries the window mask in the facade texture itself");
+        Mesh mounted;
+        mountAreaMap(mounted, assets.textures.areaBoard, matrix_identity_float4x4, 753);
+        int face = 0;
+        for (const auto& v : mounted.vertices) {
+            if (v.kind != Sign) {
+                require(v.texture != 753, "area map frame retains the shared Blender texture");
+                continue;
+            }
+            ++face;
+            require(v.texture == 753 && (v.uv.x > .5f) == (v.p.x > 0) && (v.uv.y < .5f) == (v.p.y > 1.35f),
+                    "map reads from left to right with north at the top");
+        }
+        require(face == 4, "the board has one mapped face");
+    }
+    checkControls();
+    checkThroughRoads();
+    checkRoadHorizon();
+    checkStreetBridges();
+    checkExpressway(root);
+    checkCrossingFit();
+    checkRouteChoice();
+    checkStreetFit();
+    checkLaneCounts();
+    checkOpenStructures();
+    checkPropertyTables();
+    checkFrontWidth();
+    checkPassingClearance();
+    checkDistrictRules();
+    checkShortFacades();
+    checkBlankTerrain();
+    checkJunctions();
+    checkCity(catalog, {});
+    if (argc >= 3) {
+        const fs::path path = argv[2];
+        auto block = decodeVectorTile(Tile::at({}), readBytes(path / "station.pbf"));
+        auto buildings = decodePlateau(readBytes(path / "station.b3dm"));
+        float lowest = 999, highest = -999;
+        Point nearest{90000, 90000};
+        for (const auto& b : buildings) {
+            lowest = std::min(lowest, b.bottom);
+            highest = std::max(highest, b.top);
+            if (length(b.box.center()) < length(nearest))
+                nearest = b.box.center();
+        }
+        log("decoded_station", {{"features", block.features.size()},
+                                {"buildings", buildings.size()},
+                                {"min", lowest},
+                                {"max", highest},
+                                {"nearest", length(nearest)}});
+        require(block.features.size() > 20 && buildings.size() > 150, "real GSI and PLATEAU content");
+        require(std::count_if(
+                    buildings.begin(), buildings.end(),
+                    [](const auto& b) { return b.record.seed && b.record.usage && b.record.storeys; }) > 45,
+                "the station batch table resolves usage, id and storeys by feature");
+        require(lowest > -20 && lowest < 15 && highest > 90 && length(nearest) < 150, "ECEF and geoid");
+        if (argc >= 4) {
+            Stream stream(catalog, path / "tiles");
+            auto world = stream.load({}, true);
+            require(world.buildingCount() > 100 && world.online() && !world.terrain.empty(), "live 3D data");
+            checkCity(catalog, std::move(world));
+            if (argc >= 5) {
+                Stream feeds(catalog);
+                const auto data = feeds.live();
+                require(data.weather.valid, "Tokyo AMeDAS observations");
+                log("live_update", {{"weather", data.weather.valid}, {"buses", data.buses.size()}});
+            }
+        }
+    }
+    log("native_tests_passed");
+    return 0;
+} catch (const std::exception& e) {
+    log("native_test_failed", {{"message", e.what()}});
+    return 1;
+}

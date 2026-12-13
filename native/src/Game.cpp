@@ -1,0 +1,875 @@
+#include "Game.hpp"
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+
+namespace tokyo {
+const std::map<string, Action> actions = {{"start", Action::Start},
+                                          {"accept", Action::Accept},
+                                          {"back", Action::Back},
+                                          {"up", Action::Up},
+                                          {"down", Action::Down},
+                                          {"left", Action::Left},
+                                          {"right", Action::Right},
+                                          {"pilot", Action::Pilot},
+                                          {"pause", Action::Pause},
+                                          {"resume", Action::Resume},
+                                          {"map", Action::Nav},
+                                          {"mission", Action::Mission},
+                                          {"cancel", Action::CancelRoute},
+                                          {"home", Action::Home},
+                                          {"reset", Action::Reset},
+                                          {"camera", Action::Camera},
+                                          {"previousCamera", Action::PreviousCamera},
+                                          {"time", Action::Time},
+                                          {"weather", Action::Weather},
+                                          {"door", Action::Door},
+                                          {"engine", Action::Engine},
+                                          {"talk", Action::Talk},
+                                          {"taxi", Action::Taxi},
+                                          {"phone", Action::Phone},
+                                          {"light", Action::Lights},
+                                          {"beam", Action::Beam},
+                                          {"wiper", Action::Wipers},
+                                          {"leftIndicator", Action::IndicatorsL},
+                                          {"rightIndicator", Action::IndicatorsR},
+                                          {"hazard", Action::Hazard},
+                                          {"belt", Action::Belt},
+                                          {"help", Action::Help},
+                                          {"settings", Action::Settings},
+                                          {"credits", Action::Credits},
+                                          {"minimap", Action::MiniMap},
+                                          {"replay", Action::Replay},
+                                          {"stats", Action::Stats},
+                                          {"newDay", Action::NextDay},
+                                          {"medical", Action::Emergency},
+                                          {"police", Action::Police},
+                                          {"appear", Action::Appear},
+                                          {"pay", Action::Pay},
+                                          {"title", Action::Title},
+                                          {"warp", Action::Warp},
+                                          {"stations", Action::Stations},
+                                          {"select", Action::Click},
+                                          {"hud", Action::Hud},
+                                          {"ground", Action::Ground},
+                                          {"resetView", Action::ResetView},
+                                          {"paint", Action::Paint},
+                                          {"traffic", Action::Traffic},
+                                          {"rules", Action::Rules},
+                                          {"layout", Action::Layout}};
+
+namespace {
+string describeAction(Action action) {
+    for (const auto& [name, value] : actions)
+        if (value == action)
+            return name;
+    switch (action) {
+    case Action::Online:
+        return "online";
+    case Action::Sound:
+        return "sound";
+    case Action::Quality:
+        return "quality";
+    case Action::Volume:
+        return "volume";
+    case Action::Speech:
+        return "speech";
+    case Action::Capture:
+        return "photo";
+    case Action::MapPoint:
+        return "mapPoint";
+    case Action::Quit:
+        return "quit";
+    default:
+        return "none";
+    }
+}
+string padded(int n) {
+    return (n < 10 ? "0" : "") + std::to_string(n);
+}
+constexpr unsigned paints[] = {0x124dba, 0xe6e2d9, 0xa31d35, 0x28313d, 0x0d5a54, 0xf4a12e};
+constexpr const char* moments[] = {"朝", "昼", "夕方", "夜", "東京の現在時刻"};
+constexpr const char* skies[] = {"晴れ", "小雨", "雨", "アメダス"};
+constexpr const char* angles[] = {"追従", "運転席", "ボンネット", "俯瞰", "遠景"};
+} // namespace
+string duration(float seconds) {
+    const int n = std::max(0, int(std::ceil(seconds)));
+    return std::to_string(n / 60) + ":" + padded(n % 60);
+}
+string timeLabel(float hour) {
+    const int n = int(std::round(hour * 60)) % 1440;
+    return padded(n / 60) + ":" + padded(n % 60);
+}
+string metres(float d) {
+    if (d < 1000)
+        return std::to_string(int(std::round(d))) + " m";
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << d * .001f << " km";
+    return out.str();
+}
+float Preferences::hour() const {
+    constexpr float times[] = {7.f, 13.f, 17.45f, 21.25f};
+    if (moment < 4)
+        return times[moment];
+    return float((std::time(nullptr) + 9 * 3600) % 86400) / 3600;
+}
+float Preferences::rain(const Weather& live) const {
+    if (weather == 3)
+        return live.valid ? saturate(live.rain * .65f) : 0;
+    return weather == 2 ? 1.f : weather == 1 ? .36f : 0;
+}
+F4 Preferences::color() const {
+    return rgb(paints[paint]);
+}
+
+Game::Game(const Catalog& source, const City& initial)
+    : catalog(source), city(&initial), home(catalog.starts.front()) {
+    reset(initial.center);
+}
+float Game::leftTime() const {
+    if (!mission || mission->seconds == 0)
+        return 0;
+    return std::max(0.f, mission->seconds - (seconds - mission->started));
+}
+int Game::fare() const {
+    return 500 + 100 * int(std::ceil(std::max(0.f, taxiDistance - 1000) / 232.f));
+}
+int Game::rows() const {
+    if (typing())
+        return int(choices.size());
+    if (screen == Screen::Credits)
+        return int(catalog.attribution.size()) + 10;
+    if (screen == Screen::Record)
+        return int(tickets.size());
+    return int(catalog.starts.size());
+}
+Place Game::item(int row) const {
+    if (row < 0 || row >= rows())
+        return {};
+    const int id = choices.at(row);
+    return id < 0 ? catalog.starts.at(-1 - id) : catalog.places.at(id);
+}
+int Game::selectionStart() const {
+    return clamp(selected - 3, 0, std::max(0, rows() - 7));
+}
+void Game::setQuery(const string& search) {
+    query = search;
+    selected = 0;
+    choices = catalog.search(position(), query, stations);
+    if (screen == Screen::Locations && query.empty() && !stations)
+        for (int i = int(catalog.starts.size()); i > 0; --i)
+            choices.insert(choices.begin(), -i);
+}
+void Game::say(string text, bool alert, float duration) {
+    notice = std::move(text);
+    noticeTime = duration;
+    warn = alert;
+}
+void Game::setScreen(Screen next) {
+    if (next != screen) {
+        keys = {};
+        log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
+    }
+    screen = next;
+    selected = 0;
+    if (typing()) {
+        stations = false;
+        setQuery("");
+    }
+}
+void Game::pauseAt(Screen next) {
+    if (screen == next) {
+        setScreen(previous);
+        return;
+    }
+    if (screen == Screen::Road || screen == Screen::Paused || screen == Screen::Title)
+        previous = screen;
+    setScreen(next);
+}
+void Game::setLive(Live live) {
+    environment.weather = live.weather;
+    environment.buses = std::move(live.buses);
+    if (prefs.traffic)
+        traffic.addBuses(*city, position(), environment.buses);
+}
+void Game::changeCity(const City& next, bool relocate, Match arrival) {
+    city = &next;
+    stops.clear();
+    replay.clear();
+    if (relocate) {
+        if (arrival)
+            resetOnRoad(arrival);
+        else
+            reset(relocation ? relocation->p : next.center);
+        relocation.reset();
+        return;
+    }
+    const bool lockToStreet =
+        !didMove && !walking && !parked && !mission && !automatic && screen == Screen::Title;
+    if (lockToStreet) {
+        reset(home.p);
+        return;
+    }
+    auto& car = driver.car;
+    const float previousHeight = car.height;
+    car.height = city->roadHeight(car.p, (deck || underpass) ? previousHeight : city->surfaceHeight(car.p),
+                                  driver.layer) +
+                 .058f;
+    if (prefs.traffic)
+        traffic.reset(*city, car, environment.buses);
+    replan();
+    environmentUpdate();
+}
+void Game::reset(Point p, Point dir) {
+    const Match spawn = city->spawn(p, dir);
+    if (!spawn) {
+        say("近くに走行できる道路がありません。X で出発地を選択", true);
+        return;
+    }
+    resetOnRoad(spawn);
+}
+void Game::resetOnRoad(const Match& spawn) {
+    const auto& road = city->graph.roads[spawn.step.edge];
+    driver = Driver{};
+    auto& car = driver.car;
+    driver.layer = road.layer();
+    car.p = spawn.p;
+    car.yaw = yawOf(road.direction(spawn.step.sign));
+    car.height = road.height(car.p) + .058f;
+    car.tint = prefs.color();
+    viewYaw = car.yaw;
+    orbit = tilt = 0;
+    automatic = walking = false;
+    parked.reset();
+    if (prefs.traffic)
+        traffic.reset(*city, car, environment.buses);
+    stops.clear();
+    guide = Guidance{};
+    overspeed = wrongWay = illegalLane = reverseTurn = stuck = 0;
+    if (mission)
+        replan();
+    environmentUpdate();
+}
+void Game::nextDay() {
+    stopGuide();
+    tickets.clear();
+    violations.clear();
+    record.points = record.fines = penalty = 0;
+    dayDistance = parkingTime = 0;
+    accident.reset();
+    setScreen(Screen::Title);
+    didMove = false;
+    relocation = home;
+}
+void Game::action(Action a, int n) {
+    using enum Action;
+    if (a == None)
+        return;
+    const TraceSpan scope("action");
+    log("action", {{"name", describeAction(a)}, {"gameTime", seconds}, {"tick", ticks}});
+    if (a == Quit) {
+        quit = true;
+        return;
+    }
+    if (a == Capture) {
+        photo = true;
+        return;
+    }
+    if (a == Sound) {
+        prefs.muted = !prefs.muted;
+        say(prefs.muted ? "消音" : "サウンド ON");
+        return;
+    }
+    if (a == Hud) {
+        prefs.hud = !prefs.hud;
+        return;
+    }
+    if (a == Accept) {
+        switch (screen) {
+        case Screen::Locations:
+        case Screen::Map:
+            action(Click, selected);
+            return;
+        case Screen::Title:
+            action(Start);
+            return;
+        case Screen::Paused:
+        case Screen::Help:
+        case Screen::Settings:
+        case Screen::Credits:
+        case Screen::Record:
+        case Screen::Replay:
+            action(Back);
+            return;
+        case Screen::Phone:
+            action(Nav);
+            return;
+        case Screen::Parking:
+            action(Appear);
+            return;
+        case Screen::Report:
+            action(accident && !accident->medical ? Emergency : Police);
+            return;
+        case Screen::Road:
+            if (walking)
+                talk();
+            return;
+        }
+    }
+    if (screen == Screen::Report && a != Emergency && a != Police)
+        return;
+    if (screen == Screen::Parking && a != Pay && a != Appear)
+        return;
+    if (a == Back || a == Pause) {
+        if (playing()) {
+            previous = Screen::Road;
+            setScreen(Screen::Paused);
+        } else if (screen == Screen::Paused || screen == Screen::Replay)
+            setScreen(Screen::Road);
+        else if (screen != Screen::Title)
+            setScreen(previous);
+        return;
+    }
+    const bool selection = a == Left || a == Right || a == Up || a == Down;
+    if (selection) {
+        const int delta = (a == Left || a == Up) ? -1 : 1;
+        if (screen == Screen::Title) {
+            const int count = int(catalog.starts.size());
+            start = (start + delta + count) % count;
+            home = catalog.starts[start];
+            didMove = false;
+            relocation = home;
+        } else if (screen == Screen::Replay)
+            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
+        else if (typing() || screen == Screen::Credits || screen == Screen::Record)
+            selected = clamp(selected + delta, 0, std::max(0, rows() - 1));
+        return;
+    }
+    switch (a) {
+    case Start:
+        setScreen(Screen::Road);
+        log("drive_started",
+            {{"hour", prefs.hour()}, {"weather", prefs.weather}, {"traffic", prefs.traffic}});
+        say("W で発進　　M で行き先　　1 で操作方法", false, 5);
+        break;
+    case Resume:
+        setScreen(Screen::Road);
+        break;
+    case Title:
+        setScreen(Screen::Title);
+        break;
+    case Help:
+        pauseAt(Screen::Help);
+        break;
+    case Stats:
+        pauseAt(Screen::Record);
+        break;
+    case Credits:
+        pauseAt(Screen::Credits);
+        break;
+    case Settings:
+        pauseAt(Screen::Settings);
+        break;
+    case NextDay:
+        nextDay();
+        break;
+    case Nav:
+        pauseAt(Screen::Map);
+        break;
+    case Warp:
+        pauseAt(Screen::Locations);
+        break;
+    case Stations:
+        stations = !stations;
+        setQuery(query);
+        break;
+    case Click:
+        if (!typing() || n < 0 || n >= rows())
+            break;
+        if (screen == Screen::Locations) {
+            const Place place = item(n);
+            home = place;
+            start = choices[n] < 0 ? -1 - choices[n] : 0;
+            stopGuide();
+            didMove = false;
+            parked.reset();
+            walking = false;
+            driver.speed = 0;
+            relocation = place;
+            setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
+            say(place.name + " から出発します");
+        } else {
+            guideTo(item(n));
+            setScreen(Screen::Road);
+        }
+        break;
+    case CancelRoute:
+        stopGuide();
+        setScreen(Screen::Road);
+        say("案内を終了しました");
+        break;
+    case Mission:
+        setScreen(Screen::Road);
+        startMission(n != 0);
+        break;
+    case Home:
+        guideTo(home, false, true);
+        setScreen(Screen::Road);
+        break;
+    case Reset:
+        if (!playing() || inTaxi())
+            break;
+        reset(position(), direction());
+        didMove = true;
+        say("道路に戻りました");
+        break;
+    case Door:
+        if (playing())
+            door();
+        break;
+    case Phone:
+        if (playing() && prefs.rules && !automatic && std::abs(driver.speed) > 1)
+            book("携帯電話使用", 3, 18000);
+        pauseAt(Screen::Phone);
+        break;
+    case Taxi:
+        setScreen(Screen::Road);
+        taxi();
+        break;
+    case Talk:
+    case Engine:
+        if (walking) {
+            talk();
+            break;
+        }
+        if (inTaxi())
+            break;
+        driver.engine = !driver.engine;
+        if (!driver.engine)
+            automatic = false;
+        say(driver.engine ? "エンジン始動" : "エンジン停止");
+        break;
+    case Pilot:
+        if (walking || inTaxi() || !playing())
+            break;
+        automatic = !automatic;
+        if (automatic) {
+            driver.engine = true;
+            driver.belt = true;
+            replan();
+        }
+        say(automatic ? "自動運転中　手動操作で解除" : "手動運転");
+        break;
+    case IndicatorsL:
+    case IndicatorsR: {
+        const int sign = a == IndicatorsL ? -1 : 1;
+        driver.indicator = driver.indicator == sign ? 0 : sign;
+        driver.hazards = false;
+        driver.indicatorTurn = 0;
+        break;
+    }
+    case Hazard:
+        driver.hazards = !driver.hazards;
+        driver.indicator = 0;
+        break;
+    case Belt:
+        driver.belt = !driver.belt;
+        say(driver.belt ? "シートベルト着用" : "シートベルト解除", !driver.belt);
+        break;
+    case Lights:
+        driver.lights = (driver.lights + 1) % 3;
+        driver.high = false;
+        say(driver.lights == 1   ? "ヘッドライト ON"
+            : driver.lights == 2 ? "ヘッドライト OFF"
+                                 : "オートライト");
+        break;
+    case Beam:
+        driver.high = !driver.high;
+        if (driver.high)
+            driver.lights = 1;
+        say(driver.high ? "ハイビーム" : "ロービーム");
+        break;
+    case Wipers:
+        driver.wipers = (driver.wipers + 1) % 3;
+        say(driver.wipers == 2 ? "ワイパー 高速" : driver.wipers == 1 ? "ワイパー 低速" : "ワイパー OFF");
+        break;
+    case Weather:
+        prefs.weather = (prefs.weather + 1) % 4;
+        driver.wipers = prefs.rain(environment.weather) > 0 ? 1 : 0;
+        say(prefs.weather == 3 && !environment.weather.valid ? "アメダス未取得　晴れで走行"
+                                                             : skies[prefs.weather]);
+        break;
+    case Time:
+        prefs.moment = (prefs.moment + 1) % 5;
+        say(moments[prefs.moment] + string("　") + timeLabel(prefs.hour()));
+        refresh = true;
+        break;
+    case Camera:
+    case PreviousCamera:
+        camera = (camera + (a == Camera ? 1 : 4)) % 5;
+        orbit = tilt = 0;
+        zoom = 1;
+        say(angles[camera]);
+        break;
+    case MiniMap:
+        prefs.map = !prefs.map;
+        break;
+    case Ground:
+        showGround = !showGround;
+        say(showGround ? "標高を表示" : "標高を非表示");
+        break;
+    case Replay:
+        if (screen == Screen::Replay) {
+            setScreen(Screen::Road);
+            break;
+        }
+        if (replay.size() < 3) {
+            say("走行するとリプレイを見られます");
+            break;
+        }
+        replayTime = 0;
+        previous = Screen::Road;
+        setScreen(Screen::Replay);
+        break;
+    case ResetView:
+        orbit = tilt = 0;
+        zoom = 1;
+        break;
+    case Paint:
+        prefs.paint = (prefs.paint + 1) % int(std::size(paints));
+        driver.car.tint = prefs.color();
+        break;
+    case Online:
+        if (streamingOverride) {
+            say("このセッションでは通信設定が固定されています");
+            return;
+        }
+        prefs.streaming = !prefs.streaming;
+        refresh = true;
+        break;
+    case Quality:
+        prefs.quality = (prefs.quality + 1) % 3;
+        break;
+    case Volume:
+        prefs.volume = (prefs.volume + 1) % 11;
+        prefs.muted = prefs.volume == 0;
+        break;
+    case Rules:
+        prefs.rules = !prefs.rules;
+        break;
+    case Speech:
+        prefs.speech = !prefs.speech;
+        break;
+    case Traffic:
+        prefs.traffic = !prefs.traffic;
+        if (prefs.traffic)
+            traffic.reset(*city, driver.car, environment.buses);
+        else
+            traffic = tokyo::Traffic{};
+        break;
+    case Layout:
+        prefs.ccd = !prefs.ccd;
+        break;
+    case Emergency:
+    case Police:
+        if (!accident)
+            break;
+        if (a == Emergency)
+            accident->medical = true;
+        else
+            accident->police = true;
+        if (accident->medical && accident->police) {
+            accident->wait = 12;
+            setScreen(Screen::Road);
+            say("通報を受理しました。救急車とパトカーが到着するまで停車します", true, 10);
+        }
+        break;
+    case Pay:
+    case Appear: {
+        const int price = penalty == 3 ? 18000 : 15000;
+        book("放置駐車", a == Appear ? penalty : 0, price, 0);
+        penalty = 0;
+        parkingTime = 0;
+        walking = false;
+        setScreen(Screen::Road);
+        break;
+    }
+    default:
+        break;
+    }
+}
+void Game::door() {
+    if (inTaxi()) {
+        taxi();
+        return;
+    }
+    if (std::abs(driver.speed) > .32f) {
+        say("停車してから乗り降りしてください", true);
+        return;
+    }
+    if (walking) {
+        if (distance(foot, driver.car.p) > 4.6f) {
+            say("車のそばまで戻ってください");
+            return;
+        }
+        if (penalty) {
+            setScreen(Screen::Parking);
+            return;
+        }
+        walking = false;
+        viewYaw = driver.car.yaw;
+        orbit = 0;
+        parkingTime = 0;
+        replan();
+        say("乗車しました　E でエンジン始動");
+        return;
+    }
+    for (float offset : {-1.65f, 1.65f, -2.3f, 2.3f}) {
+        const Point p = position() + left(direction()) * offset;
+        if (city->blocked(p, driver.car.height, .35f))
+            continue;
+        foot = p;
+        walkYaw = driver.car.yaw;
+        orbit = 0;
+        walking = true;
+        driver.engine = false;
+        automatic = false;
+        driver.speed = 0;
+        didMove = true;
+        say("徒歩　WASD で移動　E で話す　Q で乗車");
+        return;
+    }
+    say("ドアを開けられる場所へ移動してください", true);
+}
+void Game::taxi() {
+    if (parked) {
+        if (driver.speed > .5f) {
+            say("降車できるように停車します");
+            automatic = false;
+            return;
+        }
+        const auto charge = fare();
+        foot = driver.car.p + left(direction()) * 1.8f;
+        walkYaw = driver.car.yaw;
+        driver.car = *parked;
+        driver.engine = false;
+        driver.speed = 0;
+        parked.reset();
+        walking = true;
+        automatic = false;
+        stopGuide();
+        say("ご乗車ありがとうございました　運賃 " + std::to_string(charge) + " 円");
+        return;
+    }
+    if (!walking) {
+        say("停車して Q で降車してから呼べます");
+        return;
+    }
+    if (!mission) {
+        action(Action::Nav);
+        return;
+    }
+    const auto m = city->spawn(foot + direction() * 8, direction());
+    if (!m) {
+        say("配車できる道路がありません", true);
+        return;
+    }
+    parked = driver.car;
+    driver = Driver{};
+    driver.car.model = "taxi";
+    driver.car.tint = rgb(0x12151e);
+    driver.car.p = m.p;
+    driver.car.height = city->roadHeight(m.p, city->surfaceHeight(m.p)) + .06f;
+    driver.car.yaw = yawOf(city->graph.roads[m.step.edge].direction(m.step.sign));
+    automatic = true;
+    walking = false;
+    taxiDistance = 0;
+    replan();
+    say("自動運転タクシー　" + mission->destination.name + " へ向かいます");
+}
+void Game::talk() {
+    const bool nearby = std::any_of(traffic.people.begin(), traffic.people.end(),
+                                    [&](const auto& who) { return distance(who.pose.p, foot) < 5.5f; });
+    if (!nearby) {
+        say("近くの歩行者に E で話しかけられます");
+        return;
+    }
+    auto spots = catalog.search(foot, "");
+    if (spots.empty())
+        return;
+    const auto& place = catalog.places[spots[serial++ % std::min<size_t>(5, spots.size())]];
+    const auto delta = place.p - foot;
+    constexpr const char* bearings[] = {"北", "北東", "東", "南東", "南", "南西", "西", "北西"};
+    const auto index = (int(std::round(std::atan2(delta.x, -delta.z) * 4 / pi)) + 8) % 8;
+    spoken =
+        place.name + "なら、この先の" + bearings[index] + "へ " + metres(length(delta)) + " ほどですよ。";
+    say(spoken, false, 6);
+}
+void Game::guideTo(const Place& place, bool timed, bool returning) {
+    const auto d = distance(position(), place.p);
+    mission = Mission{place, seconds, d, timed ? std::round(d / 9 + 40) : 0.f, returning};
+    log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
+    replan();
+    say(place.name + " へ案内します");
+    spoken = place.name + "へ向かいます。";
+    lastSpoken = seconds;
+}
+void Game::stopGuide() {
+    mission.reset();
+    guide = {};
+    automatic = false;
+    nav = {};
+    spoken.clear();
+}
+void Game::startMission(bool trip) {
+    vector<int> list;
+    for (size_t i = 0; i < catalog.places.size(); i++) {
+        const auto& place = catalog.places[i];
+        const float d = distance(position(), place.p);
+        if (trip ? place.category == "station" && d >= 4000 && d <= 6000
+                 : place.reward > 0 && d >= 450 && d <= 1800)
+            list.push_back(int(i));
+    }
+    if (list.empty()) {
+        say("周辺に目的地が見つかりません", true);
+        return;
+    }
+    serial = serial * 1103515245u + 12345u + uint32_t(seconds);
+    guideTo(catalog.places[list[serial % list.size()]], !trip);
+}
+void Game::arrive() {
+    if (!mission)
+        return;
+    const bool returning = mission->home;
+    const auto name = mission->destination.name;
+    const int bonus =
+        mission->seconds > 0 ? int(std::round(200 + mission->distance / 5 + leftTime() * 8)) : 0;
+    record.score += bonus;
+    record.trips++;
+    log("arrival", {{"name", name},
+                    {"bonus", bonus},
+                    {"gameTime", seconds},
+                    {"pilot", automatic},
+                    {"speed", driver.speed},
+                    {"crosswalkGapM", city->crossingGap(position())},
+                    {"distance", distance(position(), mission->destination.p)}});
+    if (automatic)
+        driver.speed = 0;
+    stopGuide();
+    if (parked)
+        taxi();
+    if (returning) {
+        previous = Screen::Road;
+        setScreen(Screen::Record);
+    }
+    say(name + " に到着しました" + (bonus > 0 ? "　+" + std::to_string(bonus) + " pt" : ""), false, 6);
+    spoken = "目的地に到着しました。";
+}
+void Game::visit() {
+    for (size_t i = 0; i < catalog.places.size(); ++i) {
+        const auto& place = catalog.places[i];
+        if (place.reward <= 0 || squared(place.p - position()) > 22 * 22 ||
+            !record.visited.insert(int(i)).second)
+            continue;
+        record.score += place.reward;
+        if (noticeTime <= 0)
+            say(place.name + "　+" + std::to_string(place.reward) + " pt");
+    }
+}
+void Game::orbitBy(float dx, float dy) {
+    if (!playing() && screen != Screen::Title)
+        return;
+    if (walking)
+        walkYaw -= dx * .005f;
+    else
+        orbit = std::remainder(orbit - dx * .005f, 2 * pi);
+    tilt = clamp(tilt + dy * .004f, -.35f, 1.f);
+    turnReset = 2.4f;
+}
+void Game::zoomBy(float delta) {
+    if (typing()) {
+        mapScale = clamp(mapScale * std::exp(delta * .041f), .25f, 3.f);
+        return;
+    }
+    if (!playing() && screen != Screen::Title)
+        return;
+    zoom = clamp(zoom * std::exp(-delta * .022f), .54f, 2.7f);
+}
+void Game::save(const fs::path& path) const {
+    Json dict = {{"version", 1},
+                 {"volume", prefs.volume},
+                 {"muted", prefs.muted},
+                 {"quality", prefs.quality},
+                 {"speech", prefs.speech},
+                 {"map", prefs.map},
+                 {"rules", prefs.rules},
+                 {"traffic", prefs.traffic},
+                 {"streaming", prefs.streaming},
+                 {"paint", prefs.paint},
+                 {"ccd", prefs.ccd},
+                 {"weather", prefs.weather},
+                 {"moment", prefs.moment},
+                 {"start", start},
+                 {"distance", record.distance},
+                 {"score", record.score},
+                 {"points", record.points},
+                 {"fines", record.fines},
+                 {"trips", record.trips},
+                 {"visited", record.visited}};
+    fs::create_directories(path.parent_path());
+    fs::path tmp = path;
+    tmp += ".tmp";
+    std::ofstream out(tmp);
+    out << dict.dump(2) << '\n';
+    out.close();
+    if (!out)
+        throw std::runtime_error("Could not save game");
+    fs::rename(tmp, path);
+}
+void Game::restore(const fs::path& path) {
+    if (!fs::exists(path))
+        return;
+    try {
+        const auto dict = readJson(path);
+        if (dict.value("version", 0) != 1)
+            return;
+        auto number = [&](const char* key, int max, int fallback = 0) {
+            return clamp(dict.value(key, fallback), 0, max);
+        };
+        Preferences p;
+        p.muted = dict.value("muted", false);
+        p.volume = number("volume", 10, 6);
+        p.quality = number("quality", 2, 1);
+        p.speech = dict.value("speech", true);
+        p.map = dict.value("map", true);
+        p.rules = dict.value("rules", true);
+        p.traffic = dict.value("traffic", true);
+        p.streaming = dict.value("streaming", true);
+        p.ccd = dict.value("ccd", false);
+        p.paint = number("paint", int(std::size(paints)) - 1);
+        p.weather = number("weather", 3);
+        p.moment = number("moment", 4, 1);
+        Record stats;
+        stats.distance = std::max(0., dict.value("distance", 0.));
+        stats.score = number("score", 1000000000);
+        stats.points = number("points", 100000);
+        stats.fines = number("fines", 1000000000);
+        stats.trips = number("trips", 10000000);
+        for (int i : arrayOf(dict, "visited"))
+            if (i >= 0 && size_t(i) < catalog.places.size())
+                stats.visited.insert(i);
+        start = number("start", int(catalog.starts.size() - 1));
+        prefs = p;
+        record = std::move(stats);
+        home = catalog.starts[start];
+        driver.car.tint = prefs.color();
+        if (start)
+            relocation = home;
+        if (!prefs.traffic)
+            traffic = tokyo::Traffic{};
+    } catch (const std::exception& e) {
+        log("save_unreadable", {{"reason", e.what()}});
+        say("記録を読み込めませんでした", true);
+    }
+}
+} // namespace tokyo

@@ -1,14 +1,25 @@
 # git hook（設置は `lefthook install`。nix develop 入室時に自動実行）。
-# CI（.github/workflows/ci.yml）と同じ検査を push 前に走らせる。
-# Why pre-push: tsc は変更に関係なくリポジトリ全体を型検査するため、commit ごとに待たされる。
-# 手元の commit は push までに直せるので、検査は push する commit のファイル（{push_files}）にまとめてかける。
-# gitleaks だけは commit 前に残す: 秘密情報は一度 commit すると履歴に残り、push 前に気づいても書き換えが要る。
+# 秘密情報は一度 commit すると履歴に残るため、整形と SHA の固定と一緒に先に検査する。
 pre-commit:
+  parallel: true
   jobs:
     - name: gitleaks
       run: gitleaks git --pre-commit --staged --no-banner --redact
+    - name: clang-format
+      glob: "native/**/*.{cpp,hpp}"
+      run: clang-format --dry-run -Werror {staged_files}
+    # public/data などの除外設定を .oxfmtrc.json と二重管理しない。
+    - name: oxfmt
+      glob: "*.{ts,tsx,js,mjs,json,css,html,md,yml,yaml,clang-format,clang-tidy}"
+      run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern {staged_files}
+    - name: ruff-format
+      glob: "*.py"
+      run: ruff format --check {staged_files}
+    - name: pinact
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: pinact run --check
 
-# glob だけで {push_files} を使わない job も、push する commit のファイルに glob が当たらなければ飛ばされる。
+# 型検査や C++ のビルドは複数の commit にまたがるため、push する差分で一度だけ実行する。
 pre-push:
   parallel: true
   jobs:
@@ -18,24 +29,23 @@ pre-push:
     - name: oxlint
       glob: "*.{ts,tsx,js,mjs}"
       run: pnpm exec oxlint {push_files}
-    # 対象外（.oxfmtrc.json の ignorePatterns、public/data/** など）のファイルだけを push する時に
-    # oxfmt が「対象のファイルが無い」と失敗しないよう --no-error-on-unmatched-pattern を付ける。
-    # Why not lefthook の exclude に同じ除外を書く: .oxfmtrc.json と 2 か所になり、片方だけ直されてずれる。
-    - name: oxfmt
-      glob: "*.{ts,tsx,js,mjs,json,css,html,md,yml,yaml}"
-      run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern {push_files}
     - name: justfile
       glob: "justfile"
       run: bash bin/lint-justfile.sh
-    - name: pinact
-      glob: ".github/workflows/*.{yml,yaml}"
-      run: pinact run --check
     - name: actionlint
       glob: ".github/workflows/*.{yml,yaml}"
       run: actionlint
     - name: ruff
       glob: "*.py"
-      run: ruff format --check {push_files} && ruff check {push_files}
+      run: ruff check {push_files}
     - name: knowledge
       glob: "knowledge/**"
       run: bash bin/lint-knowledge.sh
+    - name: nix
+      glob: "{flake.nix,flake.lock}"
+      run: nix flake check
+    - name: mac
+      glob: "{native/**,justfile,lefthook.yml}"
+      only:
+        - run: test "$(uname -s)" = Darwin
+      run: just test-mac && just lint-mac

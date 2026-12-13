@@ -1,0 +1,448 @@
+#include "City.hpp"
+#include "StreetRules.hpp"
+
+namespace tokyo {
+namespace {
+using namespace rules;
+bool groundRoad(const Road& road) {
+    return road.layer() == 0 && !road.bridge && !road.underground;
+}
+struct Measurement {
+    float offset = 0, width = 0, median = 0;
+    vector<float> conflicts{};
+};
+float middle(vector<float>& data) {
+    std::sort(data.begin(), data.end());
+    return .5f * (data[(data.size() - 1) / 2] + data[data.size() / 2]);
+}
+
+enum Mask : uint8_t { Paved = 1, Island = 2, Junction = 4, Walk = 8 };
+
+// Project each boundary onto a cross-section once. Testing every ring at every 25 cm
+// would repeatedly walk the same long PLATEAU outlines, including their inner holes.
+class Sections {
+    std::span<const Polygon> areas;
+    Grid grid{24};
+    vector<Box> boxes;
+    vector<unsigned> visited;
+    unsigned stamp = 0;
+    vector<float> cuts;
+    vector<uint8_t> cells;
+    int center = 0;
+    bool haveRoad = false;
+    void mark(int id, Point p, Point dir, float reach) {
+        const bool duplicate = visited[id] == stamp;
+        if (duplicate)
+            return;
+        visited[id] = stamp;
+        const bool outside = !boxes[id].contains(p, reach);
+        if (outside)
+            return;
+        const auto& area = areas[id];
+        cuts.clear();
+        for (const auto& ring : area.rings) {
+            const bool degenerate = ring.size() < 3;
+            if (degenerate)
+                continue;
+            Point a = ring.back() - p;
+            float da = dot(a, dir);
+            for (const auto& point : ring) {
+                const Point b = point - p;
+                const float db = dot(b, dir);
+                const bool crosses = (da > 0) != (db > 0);
+                if (crosses)
+                    cuts.push_back(dot(mix(a, b, da / (da - db)), left(dir)));
+                a = b;
+                da = db;
+            }
+        }
+        std::sort(cuts.begin(), cuts.end());
+        const uint8_t mask = area.kind == Feature::Carriageway ? Paved
+                             : area.kind == Feature::Island    ? Island
+                             : area.kind == Feature::Walk      ? Walk
+                                                               : Junction;
+        auto index = [&](float lateral) {
+            return clamp(center + int(std::ceil(lateral / FIT_ACROSS)), 0, int(cells.size()));
+        };
+        for (size_t i = 1; i < cuts.size(); i += 2) {
+            const int begin = index(cuts[i - 1]), end = index(cuts[i]);
+            for (int j = begin; j < end; ++j)
+                cells[j] |= mask;
+        }
+    }
+    static std::array<int, 2> limits(const Graph& graph, const Road& road, Point p, float reach) {
+        const auto dir = road.direction();
+        const auto parallel = std::cos(PARALLEL_DEGREES * rad);
+        std::array<float, 2> limit{reach, reach};
+        graph.edges.visit(p, reach * 2, [&](int id) {
+            const auto& other = graph.roads[id];
+            const bool joined = road.from == other.from || road.from == other.to || road.to == other.from ||
+                                road.to == other.to;
+            if (joined || !groundRoad(other))
+                return;
+            const auto delta = nearest(p, other.a, other.b) - p;
+            const bool alongside = squared(delta) <= 4 * reach * reach &&
+                                   std::abs(dot(dir, other.direction())) >= parallel &&
+                                   std::abs(dot(delta, other.direction())) < 1.75f;
+            // The index includes further pieces of this road, cut at 18 m for the elevation profile.
+            if (!alongside)
+                return;
+            const float across = dot(delta, left(dir));
+            auto& cap = limit[across < 0];
+            cap = std::min(cap, std::abs(across) * .5f);
+        });
+        return {int(limit[0] / FIT_ACROSS), int(limit[1] / FIT_ACROSS)};
+    }
+    std::optional<Measurement> sample(const Graph& graph, const Road& road, Point p, int& count) {
+        const auto dir = road.direction();
+        const auto reach = road.envelope() * .5f + FIT_SEEK_EXTRA;
+        center = int(reach / FIT_ACROSS);
+        cells.assign(2 * center + 1, 0);
+        ++stamp;
+        grid.visit(p, reach, [&](int id) { mark(id, p, dir, reach); });
+        const bool junction = cells[center] & Junction;
+        if (junction)
+            return {};
+        ++count;
+        const auto [l, r] = limits(graph, road, p, reach);
+        int start = center + 1;
+        for (int d = 0; d <= std::max(l, r); d++) {
+            const bool onLeft = d <= l && (cells[center + d] & Paved);
+            const bool onRight = d <= r && (cells[center - d] & Paved);
+            if (onLeft || onRight) {
+                start = onLeft ? d : -d;
+                break;
+            }
+        }
+        const bool missing = start > center;
+        if (missing)
+            return {};
+        int island = 0;
+        auto walk = [&](int sign, int limit) {
+            int lastPaved = start, pending = 0;
+            for (int at = start + sign; at * sign <= limit; at += sign) {
+                const auto cell = cells[center + at];
+                const bool paved = cell & Paved;
+                if (paved) {
+                    island += std::exchange(pending, 0);
+                    lastPaved = at;
+                    continue;
+                }
+                const bool median = cell & Island;
+                if (!median)
+                    break;
+                ++pending;
+            }
+            return (lastPaved + sign * .5f) * FIT_ACROSS;
+        };
+        const float outer = walk(1, l), inner = walk(-1, r);
+        return Measurement{(outer + inner) / 2, outer - inner, island * FIT_ACROSS};
+    }
+
+  public:
+    explicit Sections(std::span<const Polygon> polygons)
+        : areas(polygons), boxes(areas.size()), visited(areas.size()) {
+        for (size_t i = 0; i < areas.size(); ++i) {
+            const auto& area = areas[i];
+            const bool relevant = area.kind == Feature::Carriageway || area.kind == Feature::Junction ||
+                                  area.kind == Feature::Island || area.kind == Feature::Walk;
+            if (!relevant || area.rings.empty())
+                continue;
+            haveRoad |= area.kind == Feature::Carriageway;
+            boxes[i] = bounds(area.rings.front());
+            grid.add(int(i), boxes[i].lo, boxes[i].hi);
+        }
+    }
+    bool empty() const { return !haveRoad; }
+    std::optional<Measurement> fit(const Graph& graph, const Road& road) {
+        const float usable = road.length() - 2 * FIT_END_SKIP;
+        const int n = int(std::round(usable / FIT_STEP));
+        const bool eligible = groundRoad(road) && n + 1 >= FIT_MIN_SAMPLES;
+        if (!eligible)
+            return {};
+        vector<float> offsets, widths, medians, penalty;
+        int count = 0;
+        for (int i = 0; i <= n; ++i) {
+            const auto p = road.a + road.direction() * (FIT_END_SKIP + usable * i / n);
+            const auto row = sample(graph, road, p, count);
+            if (!row)
+                continue;
+            offsets.push_back(row->offset);
+            widths.push_back(row->width);
+            medians.push_back(row->median);
+            penalty.resize(cells.size());
+            for (size_t j = 0; j < cells.size(); ++j) {
+                const bool footway = cells[j] & (Walk | Island);
+                const bool roadway = cells[j] & (Paved | Junction);
+                penalty[j] += footway ? 4.f : roadway ? 0.f : .35f;
+            }
+        }
+        const bool covered = count >= FIT_MIN_SAMPLES && offsets.size() >= FIT_COVERED * count;
+        if (!covered)
+            return {};
+        const float offset = middle(offsets);
+        const auto last = offsets.size() - 1;
+        const float spread = offsets[9 * last / 10] - offsets[last / 10];
+        const bool reliable =
+            spread <= FIT_SPREAD && std::abs(offset) <= std::min(float(FIT_MAX_SHIFT), road.envelope() * .5f);
+        if (!reliable)
+            return {};
+        // Nine 25 cm samples span the car and a small margin on both sides.
+        vector<float> conflicts(penalty.size());
+        for (int j = 0; j < int(penalty.size()); ++j) {
+            for (int k = -4; k <= 4; ++k)
+                conflicts[j] += penalty[clamp(j + k, 0, int(penalty.size()) - 1)];
+            conflicts[j] /= float(offsets.size());
+        }
+        return Measurement{std::abs(offset) < FIT_MIN_SHIFT ? 0.f : offset, middle(widths), middle(medians),
+                           std::move(conflicts)};
+    }
+};
+
+// A shared node must have one displacement even when the arms of a junction
+// have different normals. Fit only the across-road component measured on each arm.
+struct Constraint {
+    float xx = 0, xz = 0, zz = 0;
+    Point target{};
+    float radius = FIT_MAX_SHIFT;
+    bool pinned = false;
+    void add(const Road& road, const std::optional<Measurement>& fit) {
+        pinned |= !groundRoad(road);
+        radius = std::min(radius, road.envelope() * .5f);
+        const Point n = left(road.direction());
+        const float weight = fit ? 1.f : .15f;
+        xx += weight * n.x * n.x;
+        xz += weight * n.x * n.z;
+        zz += weight * n.z * n.z;
+        if (fit)
+            target += n * fit->offset;
+    }
+    Point capped(Point v) const {
+        const float d = length(v);
+        return d > radius ? v * (radius / d) : v;
+    }
+    Point solve(Point neighbors, float weight) const {
+        if (pinned)
+            return {};
+        const auto b = target + neighbors;
+        const float u = xx + weight, v = zz + weight;
+        return capped(Point{v * b.x - xz * b.z, u * b.z - xz * b.x} / (u * v - xz * xz));
+    }
+};
+struct Link {
+    int a, b;
+    float allowed;
+};
+vector<Point> displacements(const Graph& graph, const vector<Constraint>& constraints) {
+    const auto& nodes = graph.nodes;
+    vector<Point> shifts(nodes.size()), next(nodes.size());
+    for (int iteration = 0; iteration < 16; ++iteration) {
+        float change = 0;
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            Point neighbors{};
+            float weight = .015f;
+            for (const auto step : nodes[i].out) {
+                const auto& road = graph.roads[step.edge];
+                const float scale = 2.f / std::max(1.f, road.length());
+                weight += scale;
+                neighbors += shifts[road.endNode(step.sign)] * scale;
+            }
+            next[i] = constraints[i].solve(neighbors, weight);
+            change = std::max(change, squared(next[i] - shifts[i]));
+        }
+        next.swap(shifts);
+        const bool stable = change < 1e-6f;
+        if (stable)
+            break;
+    }
+    // Limit the rate at which the adjustment enters/leaves the original street.
+    // Short pieces next to a ramp must fade too, including where the surface is missing.
+    const float slope = std::tan(SLOPE_DEGREES * rad);
+    vector<Link> links;
+    links.reserve(graph.roads.size());
+    for (const auto& r : graph.roads)
+        links.push_back({r.from, r.to, slope * r.length()});
+    for (int iteration = 0; iteration < 96; ++iteration) {
+        float worst = 0;
+        for (const auto [a, b, allowed] : links) {
+            const Point delta = shifts[b] - shifts[a];
+            const float d = length(delta);
+            const bool smooth = d <= allowed;
+            if (smooth)
+                continue;
+            worst = std::max(worst, d - allowed);
+            const Point correction = delta * ((d - allowed) / d);
+            const float share = constraints[a].pinned ? 0.f : constraints[b].pinned ? 1.f : .5f;
+            shifts[a] = constraints[a].capped(shifts[a] + correction * share);
+            shifts[b] = constraints[b].capped(shifts[b] - correction * (1 - share));
+        }
+        const bool stable = worst < .0001f;
+        if (stable)
+            break;
+    }
+    return shifts;
+}
+void applyWidth(Road& road, const Measurement& fit) {
+    const float target = std::min(road.envelope(), fit.width);
+    const bool divided = road.forward && road.backward;
+    const float median = divided ? std::max(fit.median, road.median) : 0;
+    const float directions = divided ? 2 : 1;
+    road.originalWidth = road.width;
+    road.originalMedian = road.median;
+    if (road.estimatedLanes) {
+        const float parking = reserveParking ? parkingBand : 0.f;
+        const int count = int(((target - median - road.shoulders()) / directions - parking) / COUNTED_LANE);
+        road.forward = road.forward ? std::max(road.forward, count) : 0;
+        road.backward = road.backward ? std::max(road.backward, count) : 0;
+    }
+    // A narrow survey can be a parking bay. It must not erase a recorded traffic lane.
+    const float floor = directions * std::max(road.forward, road.backward) * narrowestLane + road.shoulders();
+    road.width = std::max(target, std::min(floor + road.median, road.width));
+    road.median = std::min(median, std::max(0.f, road.width - floor));
+    road.fitted = true;
+}
+
+// The middle of the road polygon can fall inside a divider, especially on a street
+// with a parking band on just one side. Prefer a slightly narrower lane or a small
+// lateral adjustment over putting part of a car on the divider or footway.
+void optimizeOutline(Road& road, Measurement& fit, std::optional<float> fixed) {
+    const bool surveyed = road.surveyWidth > 0 && !fit.conflicts.empty();
+    if (!surveyed)
+        return;
+    const auto originalMedian = road.median;
+    const float limit = std::min(float(FIT_MAX_SHIFT), road.envelope() * .5f);
+    const float shift = fixed.value_or(fit.offset);
+    const int extent = fixed ? 0 : int(FIT_SPREAD / FIT_ACROSS);
+    const float first = std::min(laneWidth, road.laneWidth(road.forward ? 1 : -1));
+    const int n = road.forward + road.backward;
+    const float medianRoom =
+        road.width - road.shoulders() - 2 * std::max(road.forward, road.backward) * narrowestLane;
+    const bool canHaveMedian = road.forward && road.backward && medianRoom > 0 && fit.median > 0;
+    const int count = canHaveMedian ? int(std::min(medianRoom, fit.median + 1.f) / .5f) : 0;
+    const int last = int(fit.conflicts.size()) - 1;
+    auto conflict = [&](float lateral) {
+        const float index = clamp(last * .5f + lateral / FIT_ACROSS, 0.f, float(last));
+        const int begin = int(index);
+        return mix(fit.conflicts[begin], fit.conflicts[std::min(begin + 1, last)], index - begin);
+    };
+    float best = 1e9f, preferred = shift, width = first, divider = originalMedian;
+    const float saved = road.paintWidth;
+    for (int i = -extent; i <= extent; ++i) {
+        const float offset = shift + i * FIT_ACROSS;
+        const bool tiny = std::abs(offset) < FIT_MIN_SHIFT && offset != 0;
+        const bool skip = !fixed && (std::abs(offset) > limit || tiny);
+        if (skip)
+            continue;
+        for (int m = -1; m <= count; ++m) {
+            road.median = m < 0 ? originalMedian : .5f * m;
+            for (int w = 0; w <= 2; ++w) {
+                road.paintWidth = std::min(first, std::max(narrowestLane, first - w * .25f));
+                const float adjustment = offset - shift;
+                const float narrow = first - road.paintWidth;
+                const float resize = road.median - originalMedian;
+                float score = adjustment * adjustment + narrow * narrow * n + resize * resize * .25f;
+                const bool costsMore = score >= best;
+                if (costsMore)
+                    continue;
+                for (int sign : {-1, 1})
+                    for (int j = 0; j < road.lanes(sign); ++j)
+                        score += conflict(offset + road.laneOffset(sign, j) * sign);
+                const bool better = score < best;
+                if (better) {
+                    best = score;
+                    preferred = offset;
+                    width = road.paintWidth;
+                    divider = road.median;
+                }
+            }
+        }
+    }
+    road.median = fixed ? divider : originalMedian;
+    road.paintWidth = fixed ? width : saved;
+    fit.offset = preferred;
+}
+} // namespace
+
+void resolveLanes(Road& road, float surveyWidth, LaneEvidence evidence) {
+    using namespace rules;
+    const bool oneWay = evidence.direction != 0;
+    const bool mappedWidth = evidence.width > 2;
+    const float sidewalks = surveyWidth >= PAVED_FROM ? 2 * pavementWidth : 0;
+    const float room = mappedWidth ? std::min(surveyWidth, evidence.width) : surveyWidth - sidewalks;
+    const int directions = oneWay ? 1 : 2;
+    const float available = (room - 2 * shoulder) / directions;
+    const int fitting = std::max(1, int(available / narrowestLane));
+    const int along = evidence.forward ? evidence.forward : evidence.backward;
+    const int against = evidence.backward ? evidence.backward : evidence.forward;
+    const int total = along + against;
+    const int most = std::max(along, against);
+    const bool jartic = evidence.jartic > 0;
+    const bool listed = evidence.jartic == 0;
+    int f = 1, b = 1;
+    road.estimatedLanes = !jartic && (listed || !total);
+    if (jartic) {
+        const auto count = evidence.jartic;
+        const bool closerToTotal = total && std::abs(count - total) <= std::abs(count - most);
+        const bool exceedsOneSide = count * JARTIC_TOTAL_TEST > available + shoulder + 1;
+        const bool bothWays = !oneWay && (closerToTotal || exceedsOneSide);
+        f = b = bothWays ? (count + 1) / 2 : count;
+    } else if (listed) {
+        f = b = clamp(int(available / laneWidth), 2, JARTIC_BLANK_MOST);
+    } else if (total) {
+        f = oneWay ? most : along;
+        b = oneWay ? most : against;
+    }
+    road.surveyWidth = surveyWidth;
+    road.forward = evidence.direction < 0 ? 0 : std::min(fitting, f);
+    road.backward = evidence.direction > 0 ? 0 : std::min(fitting, b);
+    const auto n = std::max(road.forward, road.backward);
+    const float span = directions * n * laneWidth + 2 * shoulder;
+    const float implied = std::min(float(MEDIAN_MOST), evidence.separation - shoulder - n * laneWidth);
+    road.median = oneWay ? 0.f : clamp(implied, 0.f, std::max(0.f, room - span));
+    road.width = std::min(room, span + road.median);
+}
+
+void Graph::fitStreets(std::span<const Polygon> pavement) {
+    Sections sections(pavement);
+    if (sections.empty())
+        return;
+    vector<std::optional<Measurement>> fits;
+    vector<Constraint> constraints(nodes.size());
+    fits.reserve(roads.size());
+    for (auto& r : roads) {
+        auto measured = sections.fit(*this, r);
+        if (measured) {
+            applyWidth(r, *measured);
+            optimizeOutline(r, *measured, {});
+        }
+        fit.matched += int(measured.has_value());
+        for (int id : {r.from, r.to})
+            constraints[id].add(r, measured);
+        fits.push_back(std::move(measured));
+    }
+    const bool none = fit.matched == 0;
+    if (none)
+        return;
+    const auto shifts = displacements(*this, constraints);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        nodes[i].adjustment = shifts[i];
+        nodes[i].p += shifts[i];
+        nodes[i].radius = 0;
+        fit.maxShift = std::max(fit.maxShift, length(shifts[i]));
+    }
+    edges = Grid(48);
+    for (size_t i = 0; i < roads.size(); ++i) {
+        auto& r = roads[i];
+        const auto mean = (shifts[r.from] + shifts[r.to]) * .5f;
+        r.fitShift = dot(mean, left(r.direction()));
+        fit.shifted += int(std::abs(r.fitShift) >= FIT_MIN_SHIFT);
+        if (fits[i])
+            optimizeOutline(r, *fits[i], r.fitShift);
+        r.a = nodes[r.from].p;
+        r.b = nodes[r.to].p;
+        for (int id : {r.from, r.to})
+            nodes[id].radius = std::max(nodes[id].radius, r.width * .5f);
+        edges.add(int(i), r.a, r.b);
+    }
+}
+} // namespace tokyo

@@ -2,6 +2,164 @@
 default:
     @just --list
 
+# macOS 版を Apple の SDK と C++20 で構成する（初回だけ固定したソースを取得）
+configure-mac:
+    env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S native -B .cache/mac/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+
+# Metal 版を out/Tokyo Open Drive.app にまとめ、ローカル署名する
+build-mac:
+    test -f .cache/mac/build/build.ninja || just configure-mac
+    env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target package-mac
+
+# デスクトップ版を起動する
+run-mac: build-mac
+    open "out/Tokyo Open Drive.app"
+
+# macOS 版の道路・モデル・走行ロジックを GPU なしで検証する
+test-mac: build-mac
+    env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target drive-tests
+    ctest --test-dir .cache/mac/build --output-on-failure
+
+# 東京駅・銀座間の往復に必要な地図タイルを取得して走行を記録する
+record-mac-route tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ginza.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/survey-live >.qa/mac/survey-live.jsonl
+    @out/drive --check-schema response .qa/mac/survey-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-live/latest.jsonl -P native/tests/CheckRoute.cmake
+
+# 保存済み地図で同じ往復を再生し、通信なしで到着・接触・違反を検査する
+check-mac-route tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ginza.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/survey-replay >.qa/mac/survey-replay.jsonl
+    @out/drive --check-schema response .qa/mac/survey-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-replay/latest.jsonl -P native/tests/CheckRoute.cmake
+
+# 東京駅・秋葉原・銀座・東京タワー・芝公園の8経路を走り地図を記録する
+record-mac-routes tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/city-routes.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/city-live >.qa/mac/city-live.jsonl
+    @out/drive --check-schema response .qa/mac/city-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+
+# 保存済み地図の8経路で到着・停車位置・接触・違反を検査する
+check-mac-routes tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/city-routes.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/city-replay >.qa/mac/city-replay.jsonl
+    @out/drive --check-schema response .qa/mac/city-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+
+# 芝公園の地下道の地形を記録して両方向に走る（保存後は live を付けずに再生できる）
+record-mac-underpass tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/underpass.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/underpass-live >.qa/mac/underpass-live.jsonl
+    @out/drive --check-schema response .qa/mac/underpass-live.jsonl
+    @out/drive --check-schema log .qa/mac/underpass-live/latest.jsonl
+
+# 保存した地図だけで、地下道の進行方向・通り抜け・地上への復帰を両方向で検証する
+check-mac-underpass tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/underpass.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/underpass >.qa/mac/underpass.jsonl
+    @out/drive --check-schema response .qa/mac/underpass.jsonl
+    @out/drive --check-schema log .qa/mac/underpass/latest.jsonl
+
+# 銀座の橋を両方向に渡り、芝園橋も走って検査用の公開地図を保存する
+record-mac-bridges tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/bridges.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/bridges-live >.qa/mac/bridges-live.jsonl
+    @out/drive --check-schema response .qa/mac/bridges-live.jsonl
+    @out/drive --check-schema log .qa/mac/bridges-live/latest.jsonl
+
+# 保存済み地図で一般道の橋を通り抜け、桁上の高さと対岸への到達を検査する
+check-mac-bridges tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/bridges.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/bridges >.qa/mac/bridges.jsonl
+    @out/drive --check-schema response .qa/mac/bridges.jsonl
+    @out/drive --check-schema log .qa/mac/bridges/latest.jsonl
+
+# 麻布台の高架から掘割・トンネルを抜け、道路の階層・高さ・昼間の自動点灯を検査する
+check-mac-expressway tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/expressway.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/expressway >.qa/mac/expressway.jsonl
+    @out/drive --check-schema response .qa/mac/expressway.jsonl
+    @out/drive --check-schema log .qa/mac/expressway/latest.jsonl
+
+# 柱と歩道の5地点の検査に必要な公開地図を取得し、配置結果を記録する
+record-mac-streets tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/streets.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/streets-live >.qa/mac/streets-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets-live.jsonl -DLOG=.qa/mac/streets-live/latest.jsonl -P native/tests/CheckStreets.cmake
+
+# 保存した地図の5地点で、柱と走行車線・渡り口・建物の重なりを描画せずに検査する
+check-mac-streets tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
+
+# 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
+check-mac-departures tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/departures.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/departures >.qa/mac/departures.jsonl
+    @out/drive --check-schema response .qa/mac/departures.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
+
+# JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
+lint-schema: build-mac
+    ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
+
+# JSON または JSON Lines を検査する（kind は request・response・log・benchmark）
+check-schema kind file:
+    @just build-mac >&2
+    out/drive --check-schema {{ quote(kind) }} {{ quote(file) }}
+
+# 1 行 1 命令の JSON を標準入力から受け取る（標準出力は応答のみ）
+run-mac-api:
+    @just build-mac >&2
+    @out/drive --api
+
+# 同じユーザーから CLI で操作できるテスト用の別ウインドウを開く
+start-mac-session name="demo": build-mac
+    out/drive --serve {{ quote(name) }} --window
+
+# シナリオの操作とアサーションを順に実行する
+run-mac-scenario path="native/tests/drive.jsonl":
+    @just build-mac >&2
+    @out/drive --script {{ quote(path) }}
+
+# スナップショットと同じ操作を構造化ログから再生する
+replay-mac-log path=".qa/logs/latest.jsonl":
+    @just build-mac >&2
+    @out/drive --replay {{ quote(path) }}
+
+# Apple Clang の PCH は LLVM と互換性が無いため、解析専用のコンパイルデータベースを作る
+lint-mac:
+    env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S native -B .cache/mac/tidy -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DCMAKE_OSX_SYSROOT="$(env -u SDKROOT -u DEVELOPER_DIR /usr/bin/xcrun --sdk macosx --show-sdk-path)"
+    printf '%s\0' native/src/*.cpp native/tests/*.cpp native/tools/*.cpp | xargs -0 -n 1 -P 3 env -u SDKROOT -u DEVELOPER_DIR "$(command -v clang-tidy-unwrapped || command -v clang-tidy)" -p .cache/mac/tidy --warnings-as-errors='*'
+
+# C++ とテストを clang-format で整える
+format-mac:
+    clang-format -i native/src/*.cpp native/src/*.hpp native/tests/*.cpp native/tools/*.cpp
+
+# Core ML の演算割り当て、天空遮蔽の CPU 版との誤差と速度を調べる
+check-ane: build-mac
+    out/drive --check-ane
+
+# Metal 4 と直接描画を同じ視点・天候で比較し、画素差と描画命令を検査する
+check-renderers: build-mac
+    env MTL_DEBUG_LAYER=1 out/drive --compare-renderers --out .qa/mac/compare
+    out/drive --check-schema log .qa/logs/latest.jsonl
+    env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --out .qa/mac/compare-shaders
+    out/drive --check-schema log .qa/logs/latest.jsonl
+
+# 描画を測定する（backend は auto・direct・metal4、mode は throughput・latency・stages）
+measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
+    @just build-mac >&2
+    @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
+
+# C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
+check-mac: test-mac lint-mac
+    out/drive --check
+    out/drive --check-schema log .qa/logs/latest.jsonl
+
 # 依存パッケージをインストールする（pnpm-workspace.yaml の minimumReleaseAge が効く）
 install-deps:
     pnpm install --frozen-lockfile
@@ -151,6 +309,14 @@ record-drive minutes="3" every="6" time="day":
 # 視点表 scripts/qa/views/<name>.json の全視点をヘッドレス Chrome で撮り .qa/views/<name>/round-NN/ に画像・JSON・コンタクトシート・run.json・レビューの雛形を書く（多視点レビュー、開発サーバーが必要。失敗したコマがあれば終了コード 1。port を空にすると空きポートを探す）
 shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
     pnpm exec tsx scripts/qa/views.ts {{ name }} --base {{ base }} {{ if round != "" { "--round " + round } else { "" } }} {{ if port != "" { "--port " + port } else { "" } }}
+
+# 公開地図を記録しつつ Metal で固定視点を撮り、初回レビュー用の画像と測定値を残す
+record-mac-views tiles=".qa/mac/tiles": build-mac
+    pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }} --live
+
+# 保存済み地図を使い Metal で同じ視点表を撮る（判定は just check-convergence metal）
+shoot-mac-views tiles=".qa/mac/tiles": build-mac
+    pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }}
 
 # 多視点レビューの .qa/reviews/<name>/round-NN.jsonl を各周の run.json と合わせて前の周と比べ、新規・消えた・持ち越しの指摘（diff-NN.json）と収束判定（verdict.json）を書く
 check-convergence name:

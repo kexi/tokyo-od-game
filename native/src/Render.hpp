@@ -1,0 +1,69 @@
+#pragma once
+#include "Geometry.hpp"
+#include <memory>
+namespace CA {
+class MetalLayer;
+}
+namespace tokyo {
+class Overlay;
+struct Game;
+struct HudStorage;
+struct Hud {
+    int width = 0, height = 0;
+    std::shared_ptr<HudStorage> storage;
+};
+enum class RenderMode { Auto, Direct, Metal4 };
+RenderMode renderMode(std::string_view value);
+inline constexpr std::array gpuPasses{"cull", "reflection", "mirrors", "shadow", "world", "post"};
+struct FrameStats {
+    bool timestamps = false;
+    std::array<double, gpuPasses.size()> passes{};
+    uint64_t frame = 0;
+    double cpuMs = 0, gpuMs = 0, waitMs = 0;
+    uint64_t draws = 0, executions = 0, bindings = 0, copiedBytes = 0, candidates = 0, visible = 0,
+             triangles = 0;
+    uint64_t workers = 0, indexedDraws = 0, tableWrites = 0, instanceBytes = 0;
+};
+class Renderer {
+  public:
+    explicit Renderer(const Catalog& catalog, RenderMode mode = RenderMode::Auto);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    void attach(CA::MetalLayer* layer);
+    const Materials& materials() const;
+    class Upload {
+        friend class Renderer;
+        struct Data;
+        std::unique_ptr<Data> data;
+        Upload();
+
+      public:
+        ~Upload();
+        Upload(Upload&&) noexcept;
+    };
+    // prepareScene only touches the immutable device and fresh allocations.
+    // setScene swaps them on the render thread once the old frames are done.
+    Upload prepareScene(const Scene& scene) const;
+    void setScene(const Scene& scene, Upload&& upload);
+    void setScene(const Scene& scene);
+    Hud hud(Overlay& ui, const Game& game, int width, int height, bool editing = false);
+    Picture draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
+                 const Hud* overlay = nullptr, bool readback = false);
+    string deviceName() const;
+    int sampleCount() const;
+    void wait();
+    void startProfile(bool timestamps = false);
+    vector<FrameStats> finishProfile();
+    string backend() const;
+    bool unifiedMemory() const;
+    const FrameStats& captureStats() const;
+    Json captureReport() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+int compareRenderers(const Catalog& catalog, std::span<char*> args);
+int benchmark(const Catalog& catalog, std::span<char*> args);
+} // namespace tokyo
