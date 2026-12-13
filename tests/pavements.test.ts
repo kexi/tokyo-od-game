@@ -155,33 +155,27 @@ describe("uniquePolygons (each ward's tiles repeat the roads of the wards beside
   });
 });
 
-describe("kerbTops (the 歩車道境界ブロック's tops on the paving's edge)", () => {
-  const square = [new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new Vector2(0, 10)];
-  const tops = (ring: Vector2[], isHole: boolean) => {
-    const b = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
-    kerbTops(
-      ring,
-      0,
-      ring,
-      ring.map(() => 1),
-      isHole,
-      b,
-      () => 1,
-    );
-    return b;
-  };
-  /** y of each triangle's normal. */
-  const ups = (b: { pos: number[]; idx: number[] }) => {
-    const out: number[] = [];
-    for (let t = 0; t < b.idx.length; t += 3) {
-      const [a, c, d] = [0, 1, 2].map((k) => b.idx[t + k] * 3);
-      const [ux, uz] = [b.pos[c] - b.pos[a], b.pos[c + 2] - b.pos[a + 2]];
-      const [vx, vz] = [b.pos[d] - b.pos[a], b.pos[d + 2] - b.pos[a + 2]];
-      out.push(uz * vx - ux * vz);
-    }
-    return out;
-  };
+const TEN_M = [new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new Vector2(0, 10)];
+/** The kerb tops of one ring, the paving flat at 1 m. */
+const topsOf = (ring: Vector2[], isHole: boolean) => {
+  const b = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
+  const level = ring.map(() => 1);
+  kerbTops(ring, 0, ring, level, isHole, b, () => 1);
+  return b;
+};
+/** y of each triangle's normal. */
+const upsOf = (b: { pos: number[]; idx: number[] }) => {
+  const out: number[] = [];
+  for (let t = 0; t < b.idx.length; t += 3) {
+    const [a, c, d] = [0, 1, 2].map((k) => b.idx[t + k] * 3);
+    const [ux, uz] = [b.pos[c] - b.pos[a], b.pos[c + 2] - b.pos[a + 2]];
+    const [vx, vz] = [b.pos[d] - b.pos[a], b.pos[d + 2] - b.pos[a + 2]];
+    out.push(uz * vx - ux * vz);
+  }
+  return out;
+};
 
+describe("kerbTops (the 歩車道境界ブロック's tops on the paving's edge)", () => {
   it.each([
     { name: "counter-clockwise", ring: TEN_M },
     { name: "clockwise", ring: TEN_M.toReversed() },
