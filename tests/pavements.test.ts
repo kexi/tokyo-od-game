@@ -83,7 +83,7 @@ describe("roadAreaWidth (the street lamps' class on PLATEAU's road areas)", () =
 
   it("reads a square junction box as its side, and subtracts holes", () => {
     expect(roadAreaWidth([rect(20, 20)], "junction")).toBeCloseTo(20);
-    const hole = rect(2, 100).map((p) => p.clone().add(new Vector2(50, 10)));
+    const hole = rect(2, 100).map((p) => new Vector2(p.x + 50, p.y + 10));
     expect(roadAreaWidth([rect(22, 400), hole], "carriageway")).toBeLessThan(
       roadAreaWidth([rect(22, 400)], "carriageway"),
     );
