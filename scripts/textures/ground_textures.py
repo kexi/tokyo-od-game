@@ -107,13 +107,14 @@ def soil() -> Image.Image:
 
 def gravel() -> Image.Image:
     """Crushed stone: packed stones of a few sizes over darker gaps."""
-    big_h, big_t = stones(SIZE, 5200, 7.0, seed=401)
-    small_h, small_t = stones(SIZE, 14000, 3.0, seed=402)
+    # 10–25 mm stones (砕石 below a cemetery's paths); bigger ones read as noise from a car's height.
+    big_h, big_t = stones(SIZE, 16000, 3.6, seed=401)
+    small_h, small_t = stones(SIZE, 40000, 1.7, seed=402)
     patch = fft_noise(SIZE, 2.2, seed=403)
     height = np.maximum(big_h, small_h)
     tone = np.where(big_h >= small_h, big_t, small_t)
-    shade = 0.55 + 0.45 * height
-    shade *= 0.92 + 0.16 * (tone - 1.0)
+    shade = 0.68 + 0.32 * height
+    shade *= 0.94 + 0.1 * (tone - 1.0)
     shade *= 0.94 + 0.12 * (patch - 0.5)
     warm = 0.5 + 0.5 * (tone - 1.0) / 0.35
     r = 150.0 * shade * (1.0 + 0.03 * warm)

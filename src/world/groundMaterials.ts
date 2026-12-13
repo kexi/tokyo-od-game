@@ -79,11 +79,15 @@ export type GroundWeights = {
  * crowns are a dark blue-green, green barely above red and blue about as high, which it put below
  * its threshold, so most of 日比谷公園 came out as concrete (knowledge/ground-materials.md).
  */
-export function photoGreen(photo: Node<"vec3">): Node<"float"> {
+export function photoGreen(photo: Node<"vec3">, isStrict = false): Node<"float"> {
   const c = photo.max(0).sqrt();
   const greenRed = c.g.sub(c.r).div(max(c.g.add(c.r), 0.05));
   const greenBlue = c.g.sub(c.b).div(max(c.g.add(c.b), 0.05));
-  return smoothstep(0.01, 0.07, greenRed).mul(smoothstep(-0.1, -0.02, greenBlue));
+  // Strict (outside any land-use area): the bluish shadows of houses and their gardens' trees are
+  // alike in the photo, and a residential lot read as lawn looked wrong where concrete did not.
+  return isStrict
+    ? smoothstep(0.06, 0.14, greenRed).mul(smoothstep(0.0, 0.05, greenBlue))
+    : smoothstep(0.01, 0.07, greenRed).mul(smoothstep(-0.1, -0.02, greenBlue));
 }
 
 /**
@@ -91,10 +95,16 @@ export function photoGreen(photo: Node<"vec3">): Node<"float"> {
  * steep step, so lawn ends in tufts rather than a blur (the photo is 0.6–2.4 m a pixel, which near
  * the camera spread the green like a stain on the concrete).
  */
-function raggedGreen(photo: Node<"vec3">): Node<"float"> {
-  const tufts = valueNoise(positionWorld.xz.mul(1.1)).sub(0.5).mul(0.6);
-  return smoothstep(0.35, 0.65, photoGreen(photo).add(tufts));
+function raggedGreen(green: Node<"float">): Node<"float"> {
+  const tufts = valueNoise(positionWorld.xz.mul(1.1)).sub(0.5).mul(0.3);
+  return smoothstep(0.4, 0.6, green.add(tufts));
 }
+
+/**
+ * The mask's share made sharper: the mask is 3.9 m a pixel and linearly filtered, which blurred a
+ * car park's edge over a few metres; the step leaves about a third of that.
+ */
+const crisp = (share: Node<"float">) => smoothstep(0.3, 0.7, share);
 
 /**
  * The weights from the chunk's land-use mask (landuseData.ts: R earth, G lawn, B gravel, A paved,
@@ -103,16 +113,18 @@ function raggedGreen(photo: Node<"vec3">): Node<"float"> {
  * - earth (parks, playgrounds, dirt pitches, farms): green is lawn, the rest soil;
  * - gravel (cemeteries, rail yards): green is lawn, the rest gravel;
  * - lawn: lawn whatever the photo shows; paved (car parks): asphalt whatever the photo shows.
- * The mask is linearly filtered, so a boundary blends over a pixel (about 4 m).
+ * Outside every area the green is read strictly (photoGreen's isStrict).
  */
 export function groundWeights(photo: Node<"vec3">, mask: Node<"vec4">): GroundWeights {
-  const green = raggedGreen(photo);
-  const unknown = clamp(mask.r.add(mask.g).add(mask.b).add(mask.a), 0, 1).oneMinus();
+  const m = { earth: crisp(mask.r), lawn: crisp(mask.g), gravel: crisp(mask.b), paved: crisp(mask.a) };
+  const unknown = clamp(m.earth.add(m.lawn).add(m.gravel).add(m.paved), 0, 1).oneMinus();
+  const green = raggedGreen(photoGreen(photo));
+  const strictGreen = raggedGreen(photoGreen(photo, true));
   return {
-    asphalt: mask.a,
-    gravel: green.oneMinus().mul(mask.b),
-    soil: green.oneMinus().mul(mask.r),
-    grass: green.mul(unknown.add(mask.r).add(mask.b)).add(mask.g),
+    asphalt: m.paved,
+    gravel: green.oneMinus().mul(m.gravel),
+    soil: green.oneMinus().mul(m.earth),
+    grass: green.mul(m.earth.add(m.gravel)).add(strictGreen.mul(unknown)).add(m.lawn),
   };
 }
 
