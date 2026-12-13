@@ -1423,6 +1423,8 @@ async function main(): Promise<void> {
     stopsNear = { frame, poles, near };
     return near;
   };
+  /** A deck's surface this far under the ground still counts as on it (a ramp's mouth sits at grade, give or take). */
+  const TREE_DECK_GROUND_M = 1.5;
   const streetTrees = new StreetTrees(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
@@ -1431,6 +1433,11 @@ async function main(): Promise<void> {
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
       return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    isUnderDeck: (x, z, g) => {
+      const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
+      return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
@@ -1763,7 +1770,13 @@ async function main(): Promise<void> {
       },
       work,
     );
-    chainSpots.rebuild(graph, frame);
+    // Their pole signs keep clear of the poles already standing at the kerb.
+    chainSpots.rebuild(graph, frame, [
+      ...signs.postPositions(),
+      ...control.signalPoles.map((p) => p.pos),
+      ...streetLights.feet(),
+      ...utilityPoles.sites().filter((p) => !p.hidden),
+    ]);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
       warn("street_trees_failed", { error: String(error) }),
