@@ -1701,6 +1701,9 @@ async function main(): Promise<void> {
     stagesMs["network"] = work.cpuMs;
     await work.yield();
     await measure("parked", () => traffic.rebuildParkedAsync(graph, work), true);
+    // The kerb the signal poles, lamps and sign posts stand behind: the 歩道 drawn, planned now (W7).
+    const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
+    control.kerb = kerbLine;
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
@@ -1717,8 +1720,6 @@ async function main(): Promise<void> {
       },
       true,
     );
-    // The kerb the lamps and sign posts stand behind: the 歩道 drawn, planned now (W7).
-    const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
     // 消火栓 and schools add their own signs to the posts.
     const furnitureSigns = await measure(
       "furniture",

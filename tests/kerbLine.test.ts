@@ -8,6 +8,7 @@ import { carriagewayWidth } from "../src/world/laneChange";
 import { SIGN, type AppliedRegulations } from "../src/world/regulations";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import { gatherPosts } from "../src/world/signs";
+import { clearSpot } from "../src/world/trafficControl";
 import { placeLamps } from "../src/world/streetLights";
 
 const frame = new LocalFrame(35.68, 139.76, 40);
@@ -155,5 +156,13 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     const [after] = gatherPosts(graph, regs, [], kerb);
     expect(after.pos.z).toBeCloseTo(-(kerbAt + SIGN_KERB.value), 1);
     expect(after.pos.x).toBeCloseTo(before.pos.x, 2);
+  });
+
+  it("let a signal pole stand on the 歩道 drawn inside the 幅員 (clearSpot), never on the lanes", () => {
+    const { graph, lanes, kerbAt, kerb } = setUp((h) => h + 0.1);
+    const onPaving = new Vector3(200, 0, -(kerbAt + 1.2));
+    const onLanes = new Vector3(200, 0, -(lanes - 0.5));
+    expect(clearSpot(graph, [onPaving])).toBeNull();
+    expect(clearSpot(graph, [onLanes, onPaving], undefined, kerb)).toBe(onPaving);
   });
 });
