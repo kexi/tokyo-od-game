@@ -39,9 +39,11 @@ import {
   fitFrontage,
   fitKerb,
   fitMirror,
+  fitStore,
   heightOf,
+  HUNG,
+  meets,
   MIRROR_MIDDLE,
-  overlap,
   pavementWalk,
   planKerbsideSteps,
   sizeOf,
@@ -54,6 +56,7 @@ import {
   type KerbsideInput,
   type KerbsidePlan,
   type MirrorSlot,
+  type StoreSlot,
   type Wall,
 } from "./kerbsidePlan";
 import { KERBSIDE_SPEC } from "./kerbsideSpec";
@@ -63,7 +66,8 @@ import { TREE_PIT } from "./streetTreeSpec";
 /**
  * The kerbside's everyday things: vending machines (their windows lit at night), rows of bicycles on
  * their stands, and parked cars beside the 16 with a body of traffic-ai.ts; the pots, 室外機 and ゴミ集積所
- * of homes, the のぼり, 立て看板 and postboxes of shops, and the カーブミラー of narrow junctions. kerbsidePlan.ts decides where;
+ * of homes, the のぼり, 立て看板 and postboxes of shops, their 日よけ, shutters and goods, and the カーブミラー of
+ * narrow junctions. kerbsidePlan.ts decides where;
  * here the places near the camera are judged a few a frame as the buildings and the pavements come in,
  * and what stands there is drawn as a handful of InstancedMeshes (knowledge/kerbside.md).
  *
@@ -98,6 +102,12 @@ export const KERBSIDE_LOD: Record<Exclude<KerbsideQuality, "off">, Record<KerbKi
     noboriB: 180,
     standBoard: 110,
     postbox: 160,
+    awningRed: 160,
+    awningGreen: 160,
+    awningPlain: 160,
+    shutter: 180,
+    goodsFruit: 60,
+    goodsWagon: 60,
     mirrorPole: 200,
     mirrorFace: 200,
   },
@@ -116,6 +126,12 @@ export const KERBSIDE_LOD: Record<Exclude<KerbsideQuality, "off">, Record<KerbKi
     noboriB: 80,
     standBoard: 45,
     postbox: 70,
+    awningRed: 80,
+    awningGreen: 80,
+    awningPlain: 80,
+    shutter: 80,
+    goodsFruit: 35,
+    goodsWagon: 35,
     mirrorPole: 110,
     mirrorFace: 110,
   },
@@ -133,14 +149,23 @@ export const SOLID: ReadonlySet<KerbKind> = new Set([
   "aircon",
   "garbageBox",
   "postbox",
+  "goodsFruit",
+  "goodsWagon",
   "mirrorPole",
 ]);
+/**
+ * The kinds drawn as one group whatever their distance, all casting shadows: few triangles and few of them, so a
+ * second draw call for the far ones would cost more than their shadows.
+ */
+const ONE_GROUP: ReadonlySet<KerbKind> = new Set(["awningRed", "awningGreen", "awningPlain", "shutter"]);
 /** The kinds that stand level whatever the ground: all but what stands on wheels. */
 const ON_WHEELS: ReadonlySet<KerbKind> = new Set(["bike", "kei", "sedan"]);
 /** Places further apart than this (m) have no things that meet: each reaches FRONTAGE_REACH back and half a row aside. */
 const ROWS_MEET_WITHIN = 2 * (FRONTAGE_REACH.value + 3);
 /** Least room between a tree's bark and something's box (m), where the tree's planting pit is no wider. */
 const TRUNK_APART = 0.3;
+/** How far over the ground the walls are looked at (m): where a machine's or a car's back meets them. */
+const EYE_OF_WALL = 1.2;
 /** A car this near something's place (m) keeps it from appearing there (it would appear round the car). */
 const OCCUPIED_WITHIN = 5;
 
@@ -162,6 +187,14 @@ const TINTS: Record<KerbKind, readonly number[]> = {
   noboriB: [0xffffff],
   standBoard: [0xffffff],
   postbox: [0xffffff],
+  awningRed: [0xffffff],
+  awningGreen: [0xffffff],
+  // Wine, navy, moss, ochre, brown, grey: one colour each.
+  awningPlain: [0x7a2430, 0x2b3f63, 0x3f5a3c, 0xb98a3e, 0x5b4334, 0x6d7276],
+  // Galvanised grey, cream, pale blue, pale green.
+  shutter: [0xd6d6d2, 0xd6d6d2, 0xcfc7b2, 0xb3bfc4, 0xb8c2ae],
+  goodsFruit: [0xffffff],
+  goodsWagon: [0xffffff],
   mirrorPole: [0xffffff],
   mirrorFace: [0xffffff],
 };
@@ -176,6 +209,8 @@ export type KerbsideDeps = {
   isPaving: (x: number, z: number) => boolean;
   /** KerbWorld.isRoad; changes only with the road network (rebuildAsync). */
   isRoad: (x: number, z: number) => boolean;
+  /** KerbWorld.isOtherFront: the made-up chains' shop fronts (chainSpots.ts). */
+  isOtherFront: (x: number, z: number, reach: number) => boolean;
   /** How many pavement pieces are laid: places are judged again when it changes. */
   pavingCount: () => number;
   isOpen: (x: number, z: number, g: number) => boolean;
@@ -197,6 +232,7 @@ type Place = {
   frontage: FrontageSlot | null;
   kerb: KerbSlot | null;
   mirror: MirrorSlot | null;
+  store: StoreSlot | null;
   x: number;
   z: number;
   /** Not asked again before this (performance.now ms). */
@@ -225,6 +261,12 @@ const KINDS: readonly KerbKind[] = [
   "noboriB",
   "standBoard",
   "postbox",
+  "awningRed",
+  "awningGreen",
+  "awningPlain",
+  "shutter",
+  "goodsFruit",
+  "goodsWagon",
   "mirrorPole",
   "mirrorFace",
 ];
@@ -368,12 +410,12 @@ export class Kerbside {
       ];
     };
     /** A mesh drawn as the glb has it, with its own (textured or mirror) material. */
-    const display = (name: string): Part => {
+    const display = (name: string, tinted = false): Part => {
       const mesh = find(name) as Mesh;
       return {
         geometry: mesh.geometry as BufferGeometry,
         material: mesh.material as Material,
-        tinted: false,
+        tinted,
       };
     };
     const plain = (name: string, tint = "") => parts(find(name), tint, paint, rest);
@@ -397,6 +439,13 @@ export class Kerbside {
       noboriB: [...plain("NoboriPole"), display("NoboriFlagB")],
       standBoard: [...plain("StandBoard"), display("StandBoardFace")],
       postbox: plain("PostBox"),
+      // One mesh each on the printed sheet's material, whose plain colours serve for their frames: one draw call.
+      awningRed: [display("AwningRed")],
+      awningGreen: [display("AwningGreen")],
+      awningPlain: [display("AwningPlain", true)],
+      shutter: [display("Shutter", true)],
+      goodsFruit: [display("GoodsFruit")],
+      goodsWagon: [display("GoodsWagon")],
       mirrorPole: plain("MirrorPole"),
       mirrorFace: [...plain("MirrorHead"), display("MirrorGlass")],
       displays: [display("VendingDisplayA"), display("VendingDisplayB")],
@@ -480,19 +529,20 @@ export class Kerbside {
     const plan = yield* planKerbsideSteps(graph, input);
     const old = this.places;
     const places = new Map<string, Place>();
-    const add = (key: string, slots: Pick<Place, "frontage" | "kerb" | "mirror">, x: number, z: number) => {
+    type Slots = Pick<Place, "frontage" | "kerb" | "mirror" | "store">;
+    const none: Slots = { frontage: null, kerb: null, mirror: null, store: null };
+    const add = (key: string, slots: Partial<Slots>, x: number, z: number) => {
       const things = old.get(key)?.things ?? [];
-      const place: Place = { key, ...slots, x, z, waitUntil: 0, none: null, things };
+      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things };
       places.set(key, place);
     };
-    for (const slot of plan.frontage)
-      add(slot.key, { frontage: slot, kerb: null, mirror: null }, slot.x, slot.z);
+    for (const slot of plan.frontage) add(slot.key, { frontage: slot }, slot.x, slot.z);
+    for (const slot of plan.stores) add(slot.key, { store: slot }, slot.at.x, slot.at.z);
     for (const slot of plan.kerb) {
       const { pos } = graph.sample(slot.seg, slot.s);
-      add(slot.key, { frontage: null, kerb: slot, mirror: null }, pos.x, pos.z);
+      add(slot.key, { kerb: slot }, pos.x, pos.z);
     }
-    for (const slot of plan.mirrors)
-      add(slot.key, { frontage: null, kerb: null, mirror: slot }, slot.x, slot.z);
+    for (const slot of plan.mirrors) add(slot.key, { mirror: slot }, slot.x, slot.z);
     for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
     this.places = places;
     this.walks.clear();
@@ -512,6 +562,7 @@ export class Kerbside {
     this.tally = { judged: 0, cpuMs: 0, maxSliceMs: 0, isLogged: false };
     log("kerbside_planned", {
       frontage: plan.frontage.length,
+      stores: plan.stores.length,
       kerb: plan.kerb.length,
       mirrors: plan.mirrors.length,
       busStops: this.deps.busStops().length,
@@ -664,8 +715,16 @@ export class Kerbside {
         isReading = wall === "reading";
         return wall === "reading" ? null : wall;
       },
+      wallUp: (x, z, dx, dz, reach, up) => {
+        if (isReading) return null;
+        // deps.wall looks 1.2 m over the height it is given (frontOf).
+        const wall = deps.wall(x, (deps.groundAt(x, z) ?? y) + up - EYE_OF_WALL, z, dx, dz, reach);
+        isReading = wall === "reading";
+        return wall === "reading" || wall === null ? null : wall.d;
+      },
       isPaving: deps.isPaving,
       isRoad: deps.isRoad,
+      isOtherFront: deps.isOtherFront,
       isOpen: (x, z) => {
         const g = deps.groundAt(x, z);
         return g !== null && !deps.isCut(x, z) && deps.isOpen(x, z, g);
@@ -681,11 +740,13 @@ export class Kerbside {
       },
       isByBusStop: (x, z, reach) => deps.busStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
     };
-    const fit: Fit = place.frontage
-      ? fitFrontage(place.frontage, world, graph, plan.furniture)
-      : place.mirror
-        ? fitMirror(place.mirror, world, graph, plan.furniture)
-        : fitKerb(place.kerb!, world, graph, plan.furniture);
+    const fitPlace = (): Fit => {
+      if (place.frontage) return fitFrontage(place.frontage, world, graph, plan.furniture);
+      if (place.store) return fitStore(place.store, world, graph, plan.furniture);
+      if (place.mirror) return fitMirror(place.mirror, world, graph, plan.furniture);
+      return fitKerb(place.kerb!, world, graph, plan.furniture);
+    };
+    const fit = fitPlace();
     if (isReading) return wait();
     if ("none" in fit) {
       place.none = fit.none;
@@ -727,7 +788,7 @@ export class Kerbside {
       const dz = other.z - place.z;
       const isFar = dx * dx + dz * dz > ROWS_MEET_WITHIN ** 2;
       if (isFar || other === place) continue;
-      const isMet = other.things.some((t) => fit.items.some((item) => overlap(t, item)));
+      const isMet = other.things.some((t) => fit.items.some((item) => meets(t, item)));
       if (isMet) met.push(other);
     }
     const isOutranked = met.some((other) => seedOfPlace(other) < seedOfPlace(place));
@@ -790,7 +851,9 @@ export class Kerbside {
     const z = new Vector3(sin, 0, cos);
     const x = new Vector3(cos, 0, -sin);
     // A machine stands level, its foot on the lowest of the ground under it.
-    const y = isLevel ? Math.min(front, back, left, right) : (front + back + left + right) / 4;
+    // What hangs on a wall is measured from the highest: an awning's hem is so far up everywhere under it.
+    const level = HUNG.has(item.kind) ? Math.max : Math.min;
+    const y = isLevel ? level(front, back, left, right) : (front + back + left + right) / 4;
     if (!isLevel) {
       z.y = (front - back) / (2 * reachV);
       x.y = (left - right) / (2 * reachU);
@@ -799,6 +862,7 @@ export class Kerbside {
     const up = new Vector3().crossVectors(z, x).normalize();
     x.crossVectors(up, z);
     const { hang = { x: 0, z: 0 }, ...thing } = item;
+    if (item.wide) x.multiplyScalar(item.wide / width);
     const matrix = new Matrix4().makeBasis(x, up, z).setPosition(item.x + hang.x, y, item.z + hang.z);
     // A mirror leans down about its own middle: its arm's height, MIRROR_MIDDLE over the ground.
     if (item.tilt) {
@@ -847,7 +911,8 @@ export class Kerbside {
               key: thing,
             });
           if (d > lod[thing.kind]) continue;
-          const group = picked[hasShadows && d < SHADOW_WITHIN ? "near" : "far"];
+          const isNear = hasShadows && (d < SHADOW_WITHIN || ONE_GROUP.has(thing.kind));
+          const group = picked[isNear ? "near" : "far"];
           const list = group.get(thing.kind);
           if (list) list.push(thing);
           else group.set(thing.kind, [thing]);
@@ -1028,7 +1093,7 @@ export function frontOf(
       // of BUILDINGS too.
       (collider) => collider.collisionGroups() === BUILDING_GROUPS || walls.isCollider(collider.handle),
     );
-  const hit = ray(1.2, reach);
+  const hit = ray(EYE_OF_WALL, reach);
   if (!hit) return null;
   const d = hit.timeOfImpact;
   const packed = walls.facadeAt(hit.collider.handle, x + dx * d, z + dz * d);
@@ -1044,10 +1109,11 @@ export function frontOf(
 
 /**
  * Which of two places that meet keeps its things: the lower wins. A mirror before anything (it is for the
- * drivers), a minor place's small things after every main place's.
+ * drivers), a minor place's small things after every main place's, a shop's goods after those.
  */
 const seedOfPlace = (place: Place) => {
   if (place.mirror) return -1;
+  if (place.store) return place.store.seed + 2 ** 33;
   const slot = place.frontage ?? place.kerb!;
   return place.frontage?.minor ? slot.seed + 2 ** 32 : slot.seed;
 };

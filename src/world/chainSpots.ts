@@ -44,6 +44,8 @@ const JUDGE_MS = 0.8;
 const RETRY_MS = 3000;
 /** Things are drawn within this of the camera (m); phones nearer. */
 const DRAW_RADIUS = QUALITY.isMobile ? 350 : 700;
+/** A shop front lies within this of its place (m): the point is the shop's, somewhere in the building. */
+const FRONT_REACH = 25;
 /** The mesh is filled again when the camera has moved this far (m). */
 const REFILL_STEP = 60;
 
@@ -64,6 +66,8 @@ export type ChainSpotsDeps = {
   groundAt: (x: number, z: number) => number | null;
   /** A collider of the PLATEAU buildings (Buildings.isCollider). */
   isBuilding: (handle: number) => boolean;
+  /** A shop front was built or taken down within `radius` of `centre`: what others hung there is to be judged again. */
+  onFront?: (centre: Vector3, radius: number) => void;
   /** ?chainspots=off: nothing is loaded or placed. */
   isOff?: boolean;
 };
@@ -198,6 +202,17 @@ export class ChainSpots {
       place.colliders = plan.parts.filter((p) => p.solid).map((p) => this.solid(p));
     }
     if (wasBuilt !== null || place.built !== null) this.isDirty = true;
+    const isFrontChanged = (wasBuilt === "front") !== (place.built === "front");
+    if (isFrontChanged) this.deps.onFront?.(new Vector3(place.x, 0, place.z), FRONT_REACH);
+  }
+
+  /** Whether a built shop front's box comes within `reach` of (x, z). */
+  hasFrontNear(x: number, z: number, reach: number): boolean {
+    return this.places.some(
+      (place) =>
+        place.built === "front" &&
+        place.parts.some((p) => Math.hypot(p.x - x, p.z - z) < reach + Math.max(p.w, p.d) / 2),
+    );
   }
 
   private solid(p: BoxPart): RAPIER.Collider {

@@ -1539,6 +1539,7 @@ async function main(): Promise<void> {
     wall: (x, y, z, dx, dz, reach) => frontOf(world, buildings, x, y, z, dx, dz, reach),
     isPaving: (x, z) => pavements.contains(x, z),
     isRoad: (x, z) => kerbRoads?.has(x, z) ?? false,
+    isOtherFront: (x, z, reach) => chainSpots.hasFrontNear(x, z, reach),
     pavingCount: () => pavements.count,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
@@ -1575,6 +1576,8 @@ async function main(): Promise<void> {
   const chainSpots = new ChainSpots(scene, world, {
     groundAt: footY,
     isBuilding: (handle) => buildings.isCollider(handle),
+    // Their fronts and the kerbside's awnings and shutters take turns: the chains' come first.
+    onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
   if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
