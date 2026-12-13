@@ -388,6 +388,15 @@ const KERB_STEP_M = 2;
  * front clipped the pole at the corner, 1.30 m from the path (0.21 m to spare).
  */
 const TIGHT_TURN_RADIUS = 5;
+/**
+ * A turn's curve tighter than this (radius, m) is a kink of the street's line, not a curve to
+ * follow: driven as before (TURN_SPEED, the usual look-ahead). Why (三原橋, 2026-12): the right turn
+ * from seg 1404 into 1403 has radius 0.85 m; slowed to 5 km/h with a 2.5 m look-ahead the car began
+ * to turn only at the kink, full lock could not bring it round (least turning circle 4.4 m), and it
+ * stopped 50° off its path (lost lane in 4 of 4 runs, 0 of 6 before); with the long look-ahead it
+ * starts turning about 5 m short and gets round, 1.8 m wide.
+ */
+const TIGHT_TURN_LEAST = 2;
 /** The shortest look-ahead (m) through a tight turn. */
 const TIGHT_LOOK_MIN = 2.5;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -960,7 +969,7 @@ export class AutoDriver {
       const isTurn = c.kind === "left" || c.kind === "right" || c.kind === "uturn";
       // A tight turn's curve no faster than its radius allows (3.6 m: 11 km/h), others at TURN_SPEED.
       const vRadius = Math.sqrt(LATERAL_ACCEL * c.radius);
-      const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS;
+      const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
       const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
       v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * 2.5 * Math.max(0, c.from - this.at)));
@@ -2045,6 +2054,7 @@ export class AutoDriver {
       (c) =>
         (c.kind === "left" || c.kind === "right") &&
         c.radius < TIGHT_TURN_RADIUS &&
+        c.radius >= TIGHT_TURN_LEAST &&
         c.to > this.at &&
         c.from - this.at < lookahead,
     );
