@@ -3221,6 +3221,7 @@ async function main(): Promise<void> {
     $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
     godMode.on = prefs.godMode;
     $<HTMLInputElement>("#opt-god").checked = prefs.godMode;
+    $<HTMLInputElement>("#opt-god-title").checked = prefs.godMode;
     $("#god-status").hidden = !prefs.godMode;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
@@ -3249,6 +3250,20 @@ async function main(): Promise<void> {
   i18n.onLocaleChange(showControls);
   input.pad.onChange(showControls);
   mountPadSettings($("#pad-settings"), input.pad);
+  const logControls = (prefs: ControlPrefs) =>
+    log("controls_changed", {
+      layout: prefs.layout,
+      assist: prefs.assist,
+      seatUpM: prefs.seatUp,
+      seatBackM: prefs.seatBack,
+      volume: prefs.volume,
+      minimap: prefs.minimap,
+      minimapNorthUp: prefs.minimapNorthUp,
+      nav: prefs.nav,
+      latlon: prefs.latlon,
+      charm: prefs.charm,
+      godMode: prefs.godMode,
+    });
   const savePrefsAndApply = (prefs: ControlPrefs) => {
     savePrefs(prefs);
     applyPrefs(prefs);
@@ -3294,21 +3309,14 @@ async function main(): Promise<void> {
         if (isGodRefused) toast(i18n.t("toast.godModeBusy"), "#ff6b6b");
         else if (prefs.godMode !== wasGod)
           toast(i18n.t(prefs.godMode ? "toast.godModeOn" : "toast.godModeOff"), "#ffd400");
-        if (type === "change")
-          log("controls_changed", {
-            layout: prefs.layout,
-            assist: prefs.assist,
-            seatUpM: prefs.seatUp,
-            seatBackM: prefs.seatBack,
-            volume: prefs.volume,
-            minimap: prefs.minimap,
-            minimapNorthUp: prefs.minimapNorthUp,
-            nav: prefs.nav,
-            latlon: prefs.latlon,
-            charm: prefs.charm,
-            godMode: prefs.godMode,
-          });
+        if (type === "change") logControls(prefs);
       });
+  // The start screen's box: the same ゴッドモード as 設定 › 遊び方 (the police are not on anyone yet).
+  const titleGod = $<HTMLInputElement>("#opt-god-title");
+  titleGod.addEventListener("change", () => {
+    savePrefsAndApply({ ...prefsNow, godMode: titleGod.checked });
+    logControls(prefsNow);
+  });
   let paused = false;
   const inCarOnly = (fn: () => void) => () => {
     if (mode === "car" && state === "playing") fn();
