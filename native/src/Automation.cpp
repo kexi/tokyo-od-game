@@ -68,6 +68,77 @@ const char* surfaceName(std::optional<Feature::Kind> surface) {
            : surface == Feature::Water       ? "water"
                                              : "unknown";
 }
+Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit) {
+    std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
+    int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
+    vector<std::pair<float, size_t>> nearest;
+    Grid neighbours(4);
+    for (size_t i = 0; i < scene.posts.size(); ++i) {
+        const auto& post = scene.posts[i];
+        const auto p = post.p;
+        const auto gap = distance(p, center);
+        if (gap > radius)
+            continue;
+        ++total;
+        ++kinds[post.kind];
+        const auto surface = city.surfaceAt(p);
+        ++surfaces[surfaceName(surface)];
+        const bool paved = surface == Feature::Walk || surface == Feature::Island;
+        const bool roadway = surface == Feature::Carriageway || surface == Feature::Junction;
+        if (paved) {
+            ++onPaving;
+            ++pavedByKind[post.kind];
+        }
+        if (roadway) {
+            ++onRoad;
+            ++onRoadByKind[post.kind];
+        }
+        const bool inLanes = city.roadGap(p) < .30f;
+        const bool inCrossing = city.crossingGap(p) < .30f;
+        const bool clash = city.ceiling(p, .12f) < post.top;
+        lanes += int(inLanes);
+        crossings += int(inCrossing);
+        overhead += int(clash);
+        neighbours.visit(p, .6f, [&](int j) { close += int(distance(p, scene.posts[j].p) < .6f); });
+        neighbours.add(int(i), p, p);
+        nearest.emplace_back(gap, i);
+    }
+    std::sort(nearest.begin(), nearest.end());
+    auto posts = Json::array();
+    for (auto [gap, i] : nearest) {
+        if (posts.size() >= limit)
+            break;
+        const auto& post = scene.posts[i];
+        const auto p = post.p;
+        const auto geo = unproject(p);
+        posts.push_back({{"postId", i},
+                         {"kind", post.kind},
+                         {"distanceM", rounded(gap)},
+                         {"lat", geo.lat},
+                         {"lon", geo.lon},
+                         {"x", rounded(p.x)},
+                         {"z", rounded(p.z)},
+                         {"baseM", rounded(post.foot)},
+                         {"topM", rounded(post.top)},
+                         {"bearing", std::fmod(rounded(540. - yawOf(post.facing) / rad), 360.)},
+                         {"surface", surfaceName(city.surfaceAt(p))},
+                         {"laneGapM", rounded(city.roadGap(p))},
+                         {"crossingGapM", rounded(city.crossingGap(p))}});
+    }
+    return {{"radiusM", radius},
+            {"total", total},
+            {"kinds", kinds},
+            {"surfaces", surfaces},
+            {"onPaving", onPaving},
+            {"onRoad", onRoad},
+            {"pavedByKind", pavedByKind},
+            {"onRoadByKind", onRoadByKind},
+            {"inLanes", lanes},
+            {"inCrossing", crossings},
+            {"overheadClashes", overhead},
+            {"closePairs", close},
+            {"posts", std::move(posts)}};
+}
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
     int covered = 0, exposed = 0, steep = 0, isolated = 0, blocked = 0;
     float grade = 0, clearance = 1e6f;
@@ -557,10 +628,13 @@ void Automation::sync() {
     }
 }
 void Automation::prepareRenderer() {
+    const bool upload = !renderer || !scene || scene->coverage.empty();
     if (!renderer)
         renderer = std::make_unique<Renderer>(catalog);
-    if (!scene) {
+    if (!scene)
         scene = std::make_unique<Scene>(*city, catalog, renderer->materials());
+    if (upload) {
+        scene->prepareLighting(*city, catalog);
         renderer->setScene(*scene);
     }
     game->environment.hardware =
@@ -699,8 +773,22 @@ Json Automation::execute(const Json& request) {
         done = true;
         return Json::object();
     }
-    if (op == "inspect")
-        return surroundings(g, request);
+    if (op == "inspect") {
+        auto result = surroundings(g, request);
+        const bool audit = request.value("streetAudit", false);
+        if (!audit)
+            return result;
+        if (!scene) {
+            // Headless CI needs the same sites and dimensions, without a Metal device.
+            if (!renderer && !auditMaterials)
+                auditMaterials = Assets(catalog).textures;
+            const auto& materials = renderer ? renderer->materials() : *auditMaterials;
+            scene = std::make_unique<Scene>(*city, catalog, materials, Scene::Usage::Inspect);
+        }
+        result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
+                                            request.value("limit", 30u));
+        return result;
+    }
     if (op == "expect")
         return expect(state(), request);
     if (op == "capture")

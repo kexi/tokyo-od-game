@@ -424,6 +424,10 @@
         },
         "itinerary": {
           "type": "boolean"
+        },
+        "streetAudit": {
+          "type": "boolean",
+          "description": "Measure signal, sign and street-light posts built for the current region."
         }
       },
       "required": ["op"],

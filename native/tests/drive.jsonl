@@ -25,5 +25,5 @@
 {"op":"action","name":"door"}
 {"op":"expect","path":"/driver/walking","eq":false}
 {"op":"search","query":"東京","limit":2,"stations":true}
-{"op":"inspect","limit":3}
+{"op":"inspect","limit":3,"radius":300,"streetAudit":true,"requestId":"street"}
 {"op":"shutdown","requestId":"end"}

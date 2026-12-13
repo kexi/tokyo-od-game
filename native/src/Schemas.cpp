@@ -215,6 +215,8 @@ void Schemas::test() const {
     check("request", {{"op", "capture"}, {"name", "../out"}}, false);
     check("request", {{"op", "capture"}, {"width", fullHD.width}, {"height", fullHD.height}}, true);
     check("request", {{"op", "capture"}, {"width", 1024}, {"height", 768}}, true);
+    check("request", {{"op", "inspect"}, {"streetAudit", true}}, true);
+    check("request", {{"op", "inspect"}, {"streetAudit", "true"}}, false);
     check("request", {{"op", "warp"}, {"start", 0}}, true);
     check("request", {{"op", "warp"}, {"start", 1}, {"bearing", 35}, {"layer", "underpass"}}, true);
     check("request", {{"op", "warp"}, {"start", 1}, {"bearing", 360}}, false);

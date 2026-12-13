@@ -362,17 +362,16 @@ class Builder {
     }
 
     Grid furnitureGrid{8};
-    Ring posts;
-    void reservePost(Point p) {
-        furnitureGrid.add(int(posts.size()), p, p);
-        posts.push_back(p);
+    void reservePost(Point p, Point dir, float top, const string& kind) {
+        furnitureGrid.add(int(scene.posts.size()), p, p);
+        scene.posts.push_back({p, dir, city.surfaceHeight(p), top, kind});
     }
     bool freePost(Point p, float radius = .92f) const {
         if (city.nearCut(p, .55f))
             return false;
         bool clear = true;
         furnitureGrid.visit(p, radius, [&](int i) {
-            if (squared(p - posts[i]) < radius * radius)
+            if (squared(p - scene.posts[i].p) < radius * radius)
                 clear = false;
         });
         return clear;
@@ -392,10 +391,10 @@ class Builder {
             return false;
         return !city.blocked(p, city.surfaceHeight(p), .32f);
     }
-    void column(Point p, float top, float range) {
+    void column(Point p, Point face, float top, float range, const string& kind) {
         const auto ground = city.surfaceHeight(p);
         prop("pole", resize(pose(p, ground - .25f, 0), 1, top - ground + .25f, 1), p, top - ground, range);
-        reservePost(p);
+        reservePost(p, face, top, kind);
     }
     void head(Point base, Point center, Point d, float y, int controller, int source, bool ped) {
         const auto& mount = ped ? tex.walking : tex.vehicle;
@@ -436,7 +435,7 @@ class Builder {
         const Point center = base - l * arm - d * .07f;
         const auto y = city.surfaceHeight(center) + tex.vehicle.height;
         const auto top = y + tex.vehicle.hang;
-        column(base, top + .25f, 420);
+        column(base, -d, top + .25f, 420, "signal");
         auto& mesh = cell(base, 420);
         mesh.pole(xyz(base, top), xyz(base - l * arm, top), .068f, rgb(0x787f80));
         mesh.pole(xyz(base, top - .64f), xyz(base - l * (arm * .65f), top - .08f), .036f, rgb(0x7c8385));
@@ -467,7 +466,7 @@ class Builder {
                 continue;
             const float y = city.surfaceHeight(base) + tex.walking.height;
             const Point center = base - d * tex.walking.offset;
-            column(base, y + .55f, 420);
+            column(base, -d, y + .55f, 420, "walkSignal");
             head(base, center, d, y, c.signal, index, true);
         }
     }
@@ -494,7 +493,7 @@ class Builder {
         if (!lower && !signs.insert(key).second)
             return;
         if (!lower)
-            reservePost(p);
+            reservePost(p, -dir, y + 2.72f + size * .5f, face);
         auto& mesh = cell(p, 250);
         const auto top = xyz(p, y + 2.72f);
         mesh.pole(xyz(p, y - .2f), top, .041f, rgb(0xaeb5bb), Matte, 7);
@@ -654,7 +653,7 @@ class Builder {
             const auto arm = top - xyz(n) * 2.15f + up * .58f;
             if (!clearCurb(foot) || city.ceiling(foot, 2.5f) < h + 8.7f)
                 continue;
-            reservePost(foot);
+            reservePost(foot, -n, arm.y, "streetLight");
             mesh.pole(xyz(foot, h - .28f), top, .077f, rgb(0x747d83));
             mesh.pole(top, arm, .055f, rgb(0x70787c));
             mesh.box(arm - up * .14f, n, .42f, .14f, 1.05f, rgb(0x65696d), Matte);
@@ -798,12 +797,18 @@ class Builder {
     }
 };
 } // namespace
-Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials) {
-    Builder(*this, city, catalog, materials).build();
+void Scene::prepareLighting(const City& city, const Catalog& catalog) {
+    if (!coverage.empty())
+        return;
     // Align samples to the same world grid after every streamed region swap.
     skyCenter =
         Point{std::round(city.center.x / sky::cell), std::round(city.center.z / sky::cell)} * sky::cell;
     coverage = sky::coverage(city, catalog, skyCenter);
+}
+Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
+    Builder(*this, city, catalog, materials).build();
+    if (usage == Usage::Render)
+        prepareLighting(city, catalog);
     size_t triangles = 0;
     for (const auto& c : chunks)
         triangles += c.mesh.indices.size() / 3;

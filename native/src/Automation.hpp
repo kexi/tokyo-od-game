@@ -18,6 +18,7 @@ class Automation {
     std::unique_ptr<Game> game;
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<Scene> scene;
+    std::optional<Materials> auditMaterials;
     std::unique_ptr<TestWindow> window;
     Overlay ui;
     int width = fullHD.width, height = fullHD.height, weekday = 1;

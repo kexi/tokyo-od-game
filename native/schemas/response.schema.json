@@ -31,7 +31,12 @@
       "$ref": "#/definitions/state"
     },
     "result": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "streetAudit": {
+          "$ref": "#/definitions/streetAudit"
+        }
+      }
     },
     "error": {
       "type": "object",
@@ -480,6 +485,155 @@
         "indexedDraws",
         "tableWrites",
         "instanceBytes"
+      ],
+      "additionalProperties": false
+    },
+    "streetPost": {
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "baseM": {
+          "type": "number"
+        },
+        "topM": {
+          "type": "number"
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 360
+        },
+        "surface": {
+          "enum": ["sidewalk", "island", "road", "junction", "water", "unknown"]
+        },
+        "laneGapM": {
+          "type": "number"
+        },
+        "crossingGapM": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "postId",
+        "kind",
+        "distanceM",
+        "lat",
+        "lon",
+        "x",
+        "z",
+        "baseM",
+        "topM",
+        "bearing",
+        "surface",
+        "laneGapM",
+        "crossingGapM"
+      ],
+      "additionalProperties": false
+    },
+    "postCounts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "streetAudit": {
+      "type": "object",
+      "properties": {
+        "radiusM": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kinds": {
+          "$ref": "#/definitions/postCounts"
+        },
+        "surfaces": {
+          "$ref": "#/definitions/postCounts"
+        },
+        "onPaving": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onRoad": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pavedByKind": {
+          "$ref": "#/definitions/postCounts"
+        },
+        "onRoadByKind": {
+          "$ref": "#/definitions/postCounts"
+        },
+        "inLanes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inCrossing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "overheadClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "closePairs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "posts": {
+          "type": "array",
+          "maxItems": 150,
+          "items": {
+            "$ref": "#/definitions/streetPost"
+          }
+        }
+      },
+      "required": [
+        "radiusM",
+        "total",
+        "kinds",
+        "surfaces",
+        "onPaving",
+        "onRoad",
+        "pavedByKind",
+        "onRoadByKind",
+        "inLanes",
+        "inCrossing",
+        "overheadClashes",
+        "closePairs",
+        "posts"
       ],
       "additionalProperties": false
     }

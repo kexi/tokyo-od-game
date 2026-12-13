@@ -124,7 +124,13 @@ struct MountedHead {
     int controller, source;
     bool pedestrian;
 };
+struct StreetPost {
+    Point p, facing;
+    float foot, top;
+    string kind;
+};
 struct Scene {
+    vector<StreetPost> posts;
     vector<MountedHead> signals;
     // Adding a road sign can allocate a new chunk while its street is still being built.
     std::deque<Chunk> chunks;
@@ -132,7 +138,9 @@ struct Scene {
     vector<F4> lamps;
     Point skyCenter;
     Bytes coverage;
-    Scene(const City& city, const Catalog& catalog, const Materials& textures);
+    enum class Usage { Render, Inspect };
+    Scene(const City& city, const Catalog& catalog, const Materials& textures, Usage usage = Usage::Render);
+    void prepareLighting(const City& city, const Catalog& catalog);
 };
 struct Pose {
     Point p{};
