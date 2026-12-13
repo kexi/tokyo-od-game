@@ -404,6 +404,7 @@ main の 7 コミット（案内標識・車と運転席の寸法・空と光と
 - **WGSL の一様性**: 分岐（If・select の片側ではなく実際の if）の中で微分や暗黙ミップのサンプルを使うと検証エラー。
 - **NodeMaterial.fragmentNode も setupOutput を通る**: `fog` と `premultipliedAlpha` が効く。自前のマテリアルは `fog = false`。
 - **WebGPU のキャンバスへの出力**: `alpha: false`（WebGPURenderer の既定は true で、透明なマテリアルがキャンバスの透け穴になる）、出力ノードもアルファ 1。
+- **`renderOutput` は入力のアルファを色に掛ける**（2026-12-13）: r186 の RenderOutputNode は入力を乗算済みとして扱い、アルファで割る → トーンマップ → 色空間 → アルファを掛ける。結果の `.rgb` を取ってアルファを 1 にしても、色はもうフレームのアルファ倍になっている。フレームのアルファはレンズフレアの探りが 0 を書く所があるので、太陽の中心が黒い四角になった。出力パスは `renderOutput(vec4(input.rgb, 1), …)` と、アルファを 1 にしてから渡す（[空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) の訂正）。
 - **読み戻し**: `readRenderTargetPixels` は無く `readRenderTargetPixelsAsync` だけ。WebGPU は行が上から・256 バイト揃え、WebGL 2 バックエンドは下から・詰め。
 - **ノードフレーム**: FRAME 単位のノード（影の重複判定、BloomNode）はレンダラーのループで進む。`__game.advance()` は step() を直接呼ぶので、その間はフレームが進まない（影がそのフレームの主カメラ分しか描かれない）。
 - **ライトの数が変わると全マテリアルが組み直し**: WebGL と同じ（救急車・駐車監視の PointLight が出入りする）。WebGPU のシェーダー作成は WebGL より重い可能性があり、段階 B・C で計る。
