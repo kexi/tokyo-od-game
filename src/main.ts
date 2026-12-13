@@ -1730,6 +1730,8 @@ async function main(): Promise<void> {
         ],
         hydrants: furniture.hydrants,
         crosswalks: applied?.crossings ?? [],
+        // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
+        junctions: control.approaches.filter((a) => a.site === "junction"),
       },
       work,
     );

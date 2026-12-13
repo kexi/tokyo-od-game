@@ -18,13 +18,20 @@ import {
   KERB_CAR_CORNER,
   KERB_STRAIGHT,
   LANE_CLEAR,
+  MIRROR_RULE,
+  MIRROR_SITE,
+  NOBORI_ROW,
   PARKING_ALLOWED_CODES,
   PAVEMENT_CLEAR,
+  PLANT_ROW,
+  SMALL_CORNER,
+  SMALL_SHARE,
   TIDY_DISTRICT_FACTOR,
   VENDING_ROW,
   WALKING_BAND,
   type Frontage,
   type FrontageKind,
+  type SmallKind,
 } from "./kerbsideAssumptions";
 import { KERBSIDE_SPEC } from "./kerbsideSpec";
 import { carriagewayWidth, laneCentreOffset, streetRoom } from "./laneChange";
@@ -33,11 +40,13 @@ import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { PointGrid, inPoleFreeDistrict, isArterial, lineMiddle, type Obstacle } from "./utilityPoles";
 
 /**
- * Where the vending machines, the rows of parked bicycles and the parked cars of the kerbside stand.
- * Pure (tests/kerbside.test.ts); kerbside.ts draws them. Two steps:
+ * Where the vending machines, the rows of parked bicycles and the parked cars of the kerbside stand; the
+ * small things before the buildings (pots, 室外機, ゴミ集積所, のぼり, 立て看板, postboxes); and the カーブミラー
+ * of narrow junctions. Pure (tests/kerbside.test.ts); kerbside.ts draws them. Two steps:
  *
  * 1. planKerbsideSteps, once a road network: the places along the streets (`FrontageSlot`s beside the
- *    road, `KerbSlot`s on the carriageway), from the graph, the regulations and the street furniture.
+ *    road, main and `minor` between them, `KerbSlot`s on the carriageway, `MirrorSlot`s across a narrow
+ *    street's mouth), from the graph, the regulations, the junctions' control and the street furniture.
  * 2. fitFrontage / fitKerb, once a place is near the camera: what stands there, from the wall behind
  *    it and the pavement, which stream in after the graph. Pure in what it asks of `KerbWorld`, so
  *    fitting a place again gives the same things.
@@ -47,7 +56,23 @@ import { PointGrid, inPoleFreeDistrict, isArterial, lineMiddle, type Obstacle } 
  * not. The carriageway's own (KerbSlot) are left to the few streets with the room and no ban.
  */
 
-export type KerbKind = "vending" | "bin" | "bike" | "kei" | "sedan";
+export type KerbKind =
+  | "vending"
+  | "bin"
+  | "bike"
+  | "kei"
+  | "sedan"
+  | "pot"
+  | "planter"
+  | "aircon"
+  | "garbageNet"
+  | "garbageBox"
+  | "noboriA"
+  | "noboriB"
+  | "standBoard"
+  | "postbox"
+  | "mirrorPole"
+  | "mirrorFace";
 export type KerbItem = {
   kind: KerbKind;
   /** The middle of its box on the ground, and its heading (its +Z is (sin yaw, cos yaw)). */
@@ -56,6 +81,8 @@ export type KerbItem = {
   yaw: number;
   /** In [0, 1), for its colour and its lit window. */
   look: number;
+  /** A mirror's: where it hangs from (x, z), its pole, whose ground it stands by (m in the plane). */
+  hang?: { x: number; z: number };
 };
 
 /** A place beside a street, `s` along it on side `side` (+1 left of the points' order). */
@@ -74,6 +101,28 @@ export type FrontageSlot = {
   az: number;
   isByCorner: boolean;
   isTidy: boolean;
+  /** Between two main places: only small things (SMALL_SHARE), which make way for the main places' (kerbside.ts). */
+  minor: boolean;
+};
+
+/**
+ * A カーブミラー across the crossed street from a narrow street's mouth (MIRROR_RULE): the pole's first
+ * choice and the way along the crossed street's edge it may slide (MIRROR_SITE), and each mirror's
+ * heading (its face looks along (sin, cos)), turned to show the driver in the mouth one arm of the crossed street.
+ */
+export type MirrorSlot = {
+  key: string;
+  seed: number;
+  x: number;
+  z: number;
+  ax: number;
+  az: number;
+  /** Away from the junction, square to the crossed street: the pole may come nearer its edge along it (MIRROR_SITE.edges). */
+  bx: number;
+  bz: number;
+  faces: number[];
+  /** Why it is there: the stem has a 一時停止, is the stem of a T, or neither. */
+  why: "stop" | "tee" | "other";
 };
 
 /** A place for a car on the carriageway at its left edge, facing (hx, hz) with the traffic. */
@@ -104,6 +153,7 @@ const KERB_SKIPS: readonly KerbSkip[] = [
 export type KerbsidePlan = {
   frontage: FrontageSlot[];
   kerb: KerbSlot[];
+  mirrors: MirrorSlot[];
   /** Places along the carriageway no car may take, by the first reason. */
   skipped: Record<KerbSkip, number>;
   furniture: PointGrid;
@@ -114,6 +164,8 @@ export type KerbsideInput = {
   furniture?: readonly Obstacle[];
   hydrants?: readonly Obstacle[];
   crosswalks?: ReadonlyArray<{ seg: Segment; s: number }>;
+  /** The junctions' approaches (TrafficControl): a signal's junction has no mirror; a 一時停止 makes one likelier. */
+  junctions?: ReadonlyArray<{ seg: Segment; dir: 1 | -1; kind: "signal" | "stop" }>;
 };
 
 type PlaceGraph = Pick<RoadGraph, "segments" | "nodes" | "sample" | "carriagewaysAt" | "nearestOn">;
@@ -288,6 +340,7 @@ export function* planKerbsideSteps(
   }
   const skipped = Object.fromEntries(KERB_SKIPS.map((r) => [r, 0])) as Record<KerbSkip, number>;
   const found: FrontageSlot[] = [];
+  const small: FrontageSlot[] = [];
   const kerb: KerbSlot[] = [];
   for (const seg of graph.segments) {
     yield;
@@ -297,15 +350,26 @@ export function* planKerbsideSteps(
       skipped.bridge++;
       continue;
     }
-    addFrontage(graph, seg, crosswalks, found);
+    addFrontage(graph, seg, crosswalks, found, small);
     addKerb(graph, seg, crosswalks, { hydrants }, kerb, skipped);
   }
   yield;
-  return { frontage: thinned(found), kerb, skipped, furniture };
+  const mirrors = yield* planMirrors(graph, input.junctions ?? []);
+  // Each set on its own: the main places stand as they did before the small things came.
+  return { frontage: [...thinned(found), ...thinned(small)], kerb, mirrors, skipped, furniture };
 }
 
-/** Places every FRONTAGE_SPACING along both sides of a street, off its corners and crosswalks. */
-function addFrontage(graph: PlaceGraph, seg: Segment, crosswalks: Crosswalks, into: FrontageSlot[]) {
+/**
+ * Places every FRONTAGE_SPACING along both sides of a street, off its corners and crosswalks; and the
+ * minor ones halfway between two of them (`small`).
+ */
+function addFrontage(
+  graph: PlaceGraph,
+  seg: Segment,
+  crosswalks: Crosswalks,
+  into: FrontageSlot[],
+  small: FrontageSlot[],
+) {
   const spacing = FRONTAGE_SPACING.value;
   const fromEdge = sideEdge(graph, seg.from, seg);
   const toEdge = sideEdge(graph, seg.to, seg);
@@ -320,7 +384,10 @@ function addFrontage(graph: PlaceGraph, seg: Segment, crosswalks: Crosswalks, in
   const isTidy = isArterial(seg.line) && inPoleFreeDistrict(lon, lat) !== null;
   const street = streetKey(seg);
   const out = new Vector3();
-  for (let k = 0; k < count; k++) {
+  // k: the main places; k + 0.5: the minor one after k, where the street goes on to another.
+  for (let half = 0; half < 2 * count - 1; half++) {
+    const k = half / 2;
+    const isMinor = half % 2 === 1;
     const s = start + k * spacing;
     // A crosswalk is 4 m wide; nobody leaves a row of machines at its mouth.
     const isByCrosswalk = isCrosswalkWithin(graph, crosswalks, seg, s, 2 + FRONTAGE_CORNER);
@@ -329,11 +396,11 @@ function addFrontage(graph: PlaceGraph, seg: Segment, crosswalks: Crosswalks, in
     const { pos, dir } = graph.sample(seg, s);
     for (const side of [1, -1] as const) {
       leftOf(dir, side, out);
-      const key = `${street}:${k}:${side}`;
+      const key = isMinor ? `${street}:${Math.floor(k)}m:${side}` : `${street}:${k}:${side}`;
       const { withinM } = CORNER_VENDING.value;
       const isByCorner =
         (fromEdge > 0 && s - fromEdge < withinM) || (toEdge > 0 && seg.length - s - toEdge < withinM);
-      into.push({
+      (isMinor ? small : into).push({
         key,
         seed: seedOf(key),
         seg,
@@ -347,6 +414,7 @@ function addFrontage(graph: PlaceGraph, seg: Segment, crosswalks: Crosswalks, in
         az: dir.z,
         isByCorner,
         isTidy,
+        minor: isMinor,
       });
     }
   }
@@ -479,6 +547,182 @@ function addKerb(
   }
 }
 
+// ---------- カーブミラー ----------
+
+/** One street leaving a junction: the unit vector from the node into it, over its first few metres. */
+type Leg = { seg: Segment; out: Vector3; width: number };
+
+/** How far into each street its way out of the junction is read (m). */
+const LEG_LOOK = 6;
+/** Two legs this near opposite (cos) are one street going straight on. */
+const STRAIGHT_ON = -0.8;
+/** A driver waits this far (m) back from the crossed street's edge, and looks this far (m) down each arm. */
+const DRIVER_BACK = 2;
+const ARM_LOOK = 25;
+/** Two mirrors of one pole closer in heading than this (rad) would stand in each other: one is enough. */
+const FACES_APART = 0.6;
+
+function legsAt(graph: PlaceGraph, node: number): { at: Vector3; legs: Leg[] } | null {
+  const legs: Leg[] = [];
+  let at: Vector3 | null = null;
+  for (const id of graph.nodes.get(node) ?? []) {
+    const seg = graph.segments[id];
+    const isLoop = seg.from === seg.to;
+    if (isLoop) return null;
+    const isFrom = seg.from === node;
+    const end = isFrom ? seg.pts[0] : seg.pts[seg.pts.length - 1];
+    const look = Math.min(LEG_LOOK, seg.length / 2);
+    const { pos } = graph.sample(seg, isFrom ? look : seg.length - look);
+    const out = new Vector3(pos.x - end.x, 0, pos.z - end.z);
+    const isPoint = out.length() < 0.01;
+    if (isPoint) return null;
+    at ??= end.clone();
+    legs.push({ seg, out: out.normalize(), width: seg.line.width });
+  }
+  return at ? { at, legs } : null;
+}
+
+/** A node's own name on the earth: the coordinates its first street ends at there. */
+function nodeKey(graph: PlaceGraph, node: number): string | null {
+  const id = (graph.nodes.get(node) ?? [])[0];
+  if (id === undefined) return null;
+  const seg = graph.segments[id];
+  const c = seg.line.coords;
+  const [lon, lat] = seg.from === node ? [c[0], c[1]] : [c[c.length - 2], c[c.length - 1]];
+  return `${lon.toFixed(6)},${lat.toFixed(6)}`;
+}
+
+/** The heading of a mirror at `p` that shows a driver at `driver` what comes from `arm`: the bisector of the two. */
+function mirrorHeading(p: Vector3, driver: Vector3, arm: Vector3): number {
+  const a = new Vector3().subVectors(driver, p).setY(0).normalize();
+  const b = new Vector3().subVectors(arm, p).setY(0).normalize();
+  const n = a.add(b);
+  return Math.atan2(n.x, n.z);
+}
+
+/**
+ * The mirrors of the network's unsignalled junctions (MIRROR_RULE): for each narrow street a driver comes
+ * out of, maybe a pole across the crossed street from its mouth, a mirror for each arm. Keyed by the
+ * junction's and the stem's places on the earth, so the same in every frame and whatever order.
+ */
+export function* planMirrors(
+  graph: PlaceGraph,
+  junctions: NonNullable<KerbsideInput["junctions"]>,
+): Generator<void, MirrorSlot[]> {
+  const { stemMax, crossMax, stop, tee, other, perJunction } = MIRROR_RULE.value;
+  const signalled = new Set<number>();
+  const stopped = new Set<string>();
+  for (const j of junctions) {
+    const node = j.dir === 1 ? j.seg.to : j.seg.from;
+    if (j.kind === "signal") signalled.add(node);
+    else stopped.add(`${j.seg.id}:${node}`);
+  }
+  const mirrors: MirrorSlot[] = [];
+  let n = 0;
+  for (const [node, ids] of graph.nodes) {
+    if (++n % 200 === 0) yield;
+    const isJunction = ids.length === 3 || ids.length === 4;
+    if (!isJunction || signalled.has(node)) continue;
+    const found = legsAt(graph, node);
+    const name = nodeKey(graph, node);
+    if (!found || !name) continue;
+    const { at, legs } = found;
+    const isStreets = legs.every(
+      ({ seg }) => hasRoadside(seg.line) && seg.line.bridge !== true && seg.line.tunnel !== true,
+    );
+    if (!isStreets) continue;
+    const stems = legs
+      .filter((leg) => leg.width <= stemMax + 1e-6)
+      .map((leg) => ({ leg, key: `mirror:${name}:${streetKey(leg.seg)}` }))
+      .toSorted((a, b) => (a.key < b.key ? -1 : 1));
+    let placed = 0;
+    for (const { leg, key } of stems) {
+      if (placed >= perJunction) break;
+      const rest = legs.filter((l) => l !== leg);
+      const opposite = rest.find((l) => l.out.dot(leg.out) < STRAIGHT_ON) ?? null;
+      const cross = rest.filter((l) => l !== opposite);
+      // A street going straight on through a junction of three is no stem: the side street is.
+      const isStem = cross.length === 2 && !(legs.length === 3 && opposite);
+      if (!isStem) continue;
+      const crossWidth = Math.max(...cross.map((l) => l.width));
+      if (crossWidth > crossMax + 1e-6) continue;
+      const why = stopped.has(`${leg.seg.id}:${node}`) ? "stop" : legs.length === 3 ? "tee" : "other";
+      const seed = seedOf(key);
+      const chance = why === "stop" ? stop : why === "tee" ? tee : other;
+      if (draw(seed, 1) >= chance) continue;
+      // Across the crossed street from the mouth; at a crossroads, beside the mouth of the street opposite.
+      const back = leg.out.clone().negate();
+      const p = at.clone().addScaledVector(back, crossWidth / 2 + MIRROR_SITE.value.edges[0]);
+      let ax = back.z;
+      let az = -back.x;
+      if (opposite) {
+        const side = draw(seed, 2) < 0.5 ? 1 : -1;
+        ax *= side;
+        az *= side;
+        const aside = opposite.width / 2 + 0.6;
+        p.x += ax * aside;
+        p.z += az * aside;
+      }
+      const driver = at.clone().addScaledVector(leg.out, crossWidth / 2 + DRIVER_BACK);
+      const faces: number[] = [];
+      for (const arm of cross) {
+        const yaw = mirrorHeading(p, driver, at.clone().addScaledVector(arm.out, ARM_LOOK));
+        const isApart = faces.every(
+          (f) => Math.abs(Math.atan2(Math.sin(f - yaw), Math.cos(f - yaw))) > FACES_APART,
+        );
+        if (isApart) faces.push(yaw);
+      }
+      mirrors.push({ key, seed, x: p.x, z: p.z, ax, az, bx: back.x, bz: back.z, faces, why });
+      placed++;
+    }
+  }
+  return mirrors;
+}
+
+/**
+ * The mirrors of a pole side by side on its bar, and the bar's heading (it runs along (cos, −sin)): square
+ * to the way between the faces, each mirror on the side it is turned to. One alone hangs before the pole.
+ */
+export function mirrorsOnBar(faces: readonly number[]): {
+  yaw: number;
+  hung: Array<{ face: number; hang: { x: number; z: number } }>;
+} {
+  const sum = (f: (a: number) => number) => faces.reduce((total, face) => total + f(face), 0);
+  const yaw = Math.atan2(sum(Math.sin), sum(Math.cos));
+  const { aside } = KERBSIDE_SPEC.mirrorFace.mirror;
+  const hung = faces.map((face) => {
+    const d = faces.length > 1 ? Math.sign(Math.sin(face - yaw)) * aside : 0;
+    return { face, hang: { x: Math.cos(yaw) * d, z: -Math.sin(yaw) * d } };
+  });
+  return { yaw, hung };
+}
+
+/** The pole of a mirror place, slid along the crossed street's edge until it stands on open ground clear of every road and post. */
+export function fitMirror(slot: MirrorSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
+  const point = new Vector3();
+  const pole = KERBSIDE_SPEC.mirrorPole.width / 2;
+  const { edges, slide } = MIRROR_SITE.value;
+  const sites = edges.flatMap((edge) => slide.map((d) => ({ out: edge - edges[0], d })));
+  const { yaw, hung } = mirrorsOnBar(slot.faces);
+  for (const { out, d } of sites) {
+    const x = slot.x + slot.ax * d + slot.bx * out;
+    const z = slot.z + slot.az * d + slot.bz * out;
+    const isOnRoad = graph.carriagewaysAt(point.set(x, 0, z), pole + 0.04).length > 0;
+    if (isOnRoad || !world.isOpen(x, z)) continue;
+    const isOnPost = furniture.within(x, z, 2).some((post) => Math.hypot(post.x - x, post.z - z) < 0.45);
+    if (isOnPost) continue;
+    // Built up to where a mirror hangs: the next site.
+    const isWalled = hung.some(({ hang }) => !world.isOpen(x + hang.x, z + hang.z));
+    if (isWalled) continue;
+    const items: KerbItem[] = [
+      { kind: "mirrorPole", x, z, yaw, look: draw(slot.seed, 3) },
+      ...hung.map(({ face, hang }) => ({ kind: "mirrorFace" as const, x, z, yaw: face, look: 0, hang })),
+    ];
+    return { items };
+  }
+  return { none: "blocked" };
+}
+
 // ---------- what stands at a place ----------
 
 /** A wall `d` m away; `front` null where the building is a landmark's, whose fronts are its own. */
@@ -510,14 +754,26 @@ export type FitNone = "noWall" | "farWall" | "notDrawn" | "noRoom" | "blocked" |
 export type Fit = { items: KerbItem[] } | { none: FitNone };
 
 type Size = { width: number; length: number };
-/** An item's box on the ground. */
+/** The KERBSIDE_SPEC entry of an item: the two のぼり share one. */
+export function specOf(kind: KerbKind): keyof typeof KERBSIDE_SPEC {
+  if (kind === "bike") return "bicycle";
+  if (kind === "noboriA" || kind === "noboriB") return "nobori";
+  return kind;
+}
+/**
+ * An item's box on the ground. A mirror's is its pole's: the mirror hangs 2.55 m up, over the road's edge,
+ * where nothing on the ground meets it.
+ */
 export function sizeOf(kind: KerbKind): Size {
-  if (kind === "vending" || kind === "bin") {
-    const { width, depth } = KERBSIDE_SPEC[kind];
-    return { width, length: depth };
-  }
-  const { width, length } = KERBSIDE_SPEC[kind === "bike" ? "bicycle" : kind];
-  return { width, length };
+  if (kind === "mirrorFace") return sizeOf("mirrorPole");
+  const spec = KERBSIDE_SPEC[specOf(kind)];
+  return "length" in spec
+    ? { width: spec.width, length: spec.length }
+    : { width: spec.width, length: spec.depth };
+}
+/** How tall an item stands (m). */
+export function heightOf(kind: KerbKind): number {
+  return KERBSIDE_SPEC[specOf(kind)].height;
 }
 
 /** The corners and the side middles of an item's box. */
@@ -618,11 +874,12 @@ export function beginsAt(slot: FrontageSlot, world: KerbWorld, maySitOnPaving: b
   return Math.max(beyond, (end ?? half + 8) + FRONTAGE_GAP.value.road);
 }
 
-/** Which kind is tried at a place before `front`: at most one. */
+/** Which kind is tried at a place before `front`: at most one. A minor place tries only the small things (SMALL_SHARE). */
 export function kindAt(
-  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy">,
+  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy"> & { minor?: boolean },
   front: Frontage,
 ): FrontageKind | null {
+  if (slot.minor) return smallKindAt(slot, front);
   const share = FRONTAGE_SHARE.value[front];
   const tidy = slot.isTidy ? TIDY_DISTRICT_FACTOR.value : 1;
   const isHome = front === "house" || front === "flats";
@@ -634,6 +891,24 @@ export function kindAt(
   ];
   let left = draw(slot.seed, 3);
   for (const [kind, chance] of chances) {
+    if (left < chance) return kind;
+    left -= chance;
+  }
+  return null;
+}
+
+function smallKindAt(
+  slot: Pick<FrontageSlot, "seed" | "isByCorner" | "isTidy">,
+  front: Frontage,
+): SmallKind | null {
+  const share = SMALL_SHARE.value[front];
+  const tidy = slot.isTidy ? TIDY_DISTRICT_FACTOR.value : 1;
+  const corner = slot.isByCorner ? SMALL_CORNER.value : 1;
+  const kinds: readonly SmallKind[] = ["plants", "aircon", "garbage", "nobori", "board", "postbox"];
+  let left = draw(slot.seed, 3);
+  for (const kind of kinds) {
+    // A postbox is the post's, not the shop's: a tidy district has its postboxes too.
+    const chance = (share[kind] ?? 0) * (kind === "postbox" ? corner : tidy);
     if (left < chance) return kind;
     left -= chance;
   }
@@ -660,6 +935,8 @@ export function layOut(
 ): { width: number; laid: Laid[] } | null {
   const gap = FRONTAGE_GAP.value.wall;
   const r = (n: number) => draw(seed, 10 + n);
+  const isSmall = kind !== "vending" && kind !== "bikes" && kind !== "car";
+  if (isSmall) return laySmall(kind, r, free, gap);
   if (kind === "vending") {
     const { width, depth } = KERBSIDE_SPEC.vending;
     if (free < depth + gap) return null;
@@ -733,6 +1010,99 @@ export function layOut(
   return null;
 }
 
+/** A row of one of the small kinds, as layOut's. Those on the wall stand against it; the のぼり, the board and the postbox stand out towards the street. */
+function laySmall(
+  kind: SmallKind,
+  r: (n: number) => number,
+  free: number,
+  gap: number,
+): { width: number; laid: Laid[] } | null {
+  const against = (k: KerbKind, u: number, look: number): Laid => ({
+    kind: k,
+    u,
+    v: gap + sizeOf(k).length / 2,
+    turn: 0,
+    look,
+  });
+  /** Items side by side along the wall, `apart` between them, centred on the place. */
+  const row = (kinds: KerbKind[], apart: number) => {
+    const widths = kinds.map((k) => sizeOf(k).width);
+    const total = widths.reduce((a, b) => a + b, 0) + apart * (kinds.length - 1);
+    let u = -total / 2;
+    const laid = kinds.map((k, i) => {
+      const item = against(k, u + widths[i] / 2, r(60 + i));
+      u += widths[i] + apart;
+      return item;
+    });
+    return { width: total, laid };
+  };
+  const deepest = (kinds: KerbKind[]) => Math.max(...kinds.map((k) => sizeOf(k).length));
+  if (kind === "plants") {
+    const { min, max, planter } = PLANT_ROW.value;
+    const count = min + Math.floor(r(0) * (max - min + 1));
+    const kinds = Array.from({ length: count }, (_, i): KerbKind =>
+      r(40 + i) < planter ? "planter" : "pot",
+    );
+    // Where a round pot has no room, the long planters alone.
+    const fits = free >= deepest(kinds) + gap;
+    if (fits) return row(kinds, 0.05);
+    if (free < sizeOf("planter").length + gap) return null;
+    return row(
+      kinds.map((): KerbKind => "planter"),
+      0.05,
+    );
+  }
+  if (kind === "aircon") {
+    if (free < sizeOf("aircon").length + gap) return null;
+    return row(r(0) < 0.7 ? ["aircon"] : ["aircon", "aircon"], 0.15);
+  }
+  if (kind === "garbage") {
+    const k: KerbKind = r(0) < 0.6 ? "garbageNet" : "garbageBox";
+    if (free < sizeOf(k).length + gap) return null;
+    return row([k], 0);
+  }
+  /** One that stands free, turned by `turn`: its box's reach along the wall and out of it. */
+  const turned = (k: KerbKind, turn: number) => {
+    const { width, length } = sizeOf(k);
+    const c = Math.abs(Math.cos(turn));
+    const s = Math.abs(Math.sin(turn));
+    return { along: width * c + length * s, out: width * s + length * c };
+  };
+  /** How far out from the wall a free one stands: towards the street by up to `most` of the room left. */
+  const outFrom = (out: number, most: number) =>
+    gap + out / 2 + Math.max(0, Math.min(most, free - out - gap)) * r(5);
+  if (kind === "nobori") {
+    const { min, max, pitch, turn: angle } = NOBORI_ROW.value;
+    const turn = r(2) < 0.5 ? angle : -angle;
+    const { along, out } = turned("noboriA", turn);
+    if (free < out + gap) return null;
+    const count = min + Math.floor(r(0) * (max - min + 1));
+    const k: KerbKind = r(1) < 0.55 ? "noboriA" : "noboriB";
+    const step = Math.max(pitch, along + 0.05);
+    const v = outFrom(out, 0.8);
+    const laid = Array.from({ length: count }, (_, i) => ({
+      kind: k,
+      u: (i - (count - 1) / 2) * step,
+      v,
+      turn,
+      look: r(60 + i),
+    }));
+    return { width: (count - 1) * step + along, laid };
+  }
+  if (kind === "board") {
+    const turn = (r(1) - 0.5) * 0.5;
+    const { along, out } = turned("standBoard", turn);
+    if (free < out + gap) return null;
+    return { width: along, laid: [{ kind: "standBoard", u: 0, v: outFrom(out, 0.6), turn, look: r(3) }] };
+  }
+  const { length } = sizeOf("postbox");
+  if (free < length + gap) return null;
+  return {
+    width: sizeOf("postbox").width,
+    laid: [{ kind: "postbox", u: 0, v: outFrom(length, 0.4), turn: 0, look: r(3) }],
+  };
+}
+
 /** Least distance from an item's box to a post's middle (a pole's radius, 0.17 m, and a little). */
 const POST_CLEAR = 0.2;
 
@@ -777,6 +1147,9 @@ export function fitFrontage(
   return isClear ? { items } : { none: "blocked" };
 }
 
+/** The kinds whose rows stand against the wall: the rest (cars, のぼり, boards, postboxes) stand free of it. */
+const LEANS_ON_WALL: ReadonlySet<FrontageKind> = new Set(["vending", "bikes", "plants", "aircon", "garbage"]);
+
 /** How far apart the wall behind a row is measured (m). */
 const WALL_STEP = 0.5;
 
@@ -800,8 +1173,8 @@ function layAlong(
     const count = Math.max(2, Math.ceil(width / WALL_STEP));
     const outs = Array.from({ length: count + 1 }, (_, i) => at(width * (i / count - 0.5))?.d ?? Infinity);
     const nearest = Math.min(...outs);
-    // Machines and bicycles lean on a wall: not over an alley's mouth, nor a step of the wall.
-    const isBroken = kind !== "car" && outs.some((d) => d > nearest + 1.2);
+    // Machines, bicycles and the things of a home lean on a wall: not over an alley's mouth, nor a step of the wall.
+    const isBroken = LEANS_ON_WALL.has(kind) && outs.some((d) => d > nearest + 1.2);
     if (isBroken) return null;
     const slope = (outs[count] - outs[0]) / width;
     const centre = (outs[0] + outs[count]) / 2;

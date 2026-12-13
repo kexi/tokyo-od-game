@@ -580,13 +580,15 @@ export const LOG_EVENTS = {
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
-   * streets, `kerb` places for a car on the carriageway, and why the carriageway's others take none
+   * streets (main and minor), `kerb` places for a car on the carriageway, `mirrors` カーブミラー at narrow
+   * junctions, and why the carriageway's others take none
    * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
    * `busStops`: the stops known by then (0: the bus network had not loaded).
    */
   kerbside_planned: info({
     frontage: count,
     kerb: count,
+    mirrors: count,
     busStops: count,
     skipped: counts,
     durationMs: z.number(),
@@ -594,7 +596,8 @@ export const LOG_EVENTS = {
   /**
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
-   * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * of them on the carriageway; also pot, planter, aircon, garbageNet, garbageBox, noboriA/B, standBoard,
+   * postbox, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
    * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({

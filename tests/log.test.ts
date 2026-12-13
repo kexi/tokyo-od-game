@@ -232,6 +232,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   kerbside_planned: {
     frontage: 9000,
     kerb: 60,
+    mirrors: 120,
     busStops: 40,
     skipped: { narrow: 5000, banned: 300, corner: 8 },
     durationMs: 60,
