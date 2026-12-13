@@ -347,6 +347,10 @@ make-signboard-textures:
     pnpm exec oxfmt assets/signboards/shops.json
     uv run scripts/textures/signboard_textures.py
 
+# 街の色調整の表（トーンマップの後に掛ける 17³ の 3D LUT）assets/grade/street.cube を src/render/gradeLook.ts から書き出す
+make-grade-lut:
+    pnpm exec tsx scripts/gradeLut.ts
+
 # 街路樹（樹形 6 種 × 近・中・遠）を Blender CLI でモデリングし public/models/street_trees.glb を書き出す（寸法 assets/trees/forms.json を src/world/streetTreeSpec.ts から、葉の図柄 assets/trees/textures を描き直してから。preview を渡すと見本の画像も描く）
 make-street-tree-model preview="":
     pnpm exec tsx scripts/streetTreeSpec.ts

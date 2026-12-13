@@ -1,8 +1,9 @@
-import { ACESFilmicToneMapping, PCFShadowMap, SRGBColorSpace, type RenderTarget } from "three";
+import { PCFShadowMap, SRGBColorSpace, type RenderTarget } from "three";
 import { WebGPURenderer } from "three/webgpu";
 import type { GraphicsSettings } from "../graphics";
 import type { MessageKey } from "../i18n";
 import { log, warn } from "../log";
+import { TONE_MAP, TONE_MAPS } from "./toneMap";
 
 /**
  * The game's renderer: three's WebGPURenderer, on WebGPU where the browser has it and on its WebGL 2
@@ -63,7 +64,7 @@ export async function createRenderer(
   depthTowardEye = isReversed ? 1 : -1;
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMapping = TONE_MAPS[TONE_MAP].three;
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.shadowMap.enabled = quality.shadows;
   renderer.shadowMap.type = PCFShadowMap;
@@ -73,7 +74,12 @@ export async function createRenderer(
     depth: isReversed ? "reversed" : "logarithmic",
     label: isWebGPU ? "graphics.runningWebgpu" : webgl,
   };
-  log("renderer_ready", { backend: info.backend, depth: info.depth, samples: renderer.samples });
+  log("renderer_ready", {
+    backend: info.backend,
+    depth: info.depth,
+    samples: renderer.samples,
+    toneMap: TONE_MAP,
+  });
   return { renderer, info };
 }
 

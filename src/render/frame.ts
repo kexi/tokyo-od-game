@@ -18,7 +18,8 @@ import {
   Vector2,
 } from "three";
 import { type Node, NodeMaterial, QuadMesh, type TextureNode, type WebGPURenderer } from "three/webgpu";
-import { renderOutput, screenUV, texture, vec4 } from "three/tsl";
+import { renderOutput, screenUV, texture } from "three/tsl";
+import { graded, loadGrade } from "./grade";
 
 /**
  * A full-screen effect on the street: the world as the main camera drew it, before anything close to
@@ -98,7 +99,8 @@ export function holdShadows<T>(fn: () => T): T {
  *   → a copy for the windscreen water (street + wipers)
  *   → the interior (near camera, depth cleared), then the glass refracting the copy
  *   → frame readers (the lens flare's sun probe reads the finished frame)
- *   → present: tone mapping (ACES, the exposure the environment sets) and sRGB, to the canvas.
+ *   → present: tone mapping (render/toneMap.ts, the exposure the environment sets), sRGB and the
+ *     grade (render/grade.ts), to the canvas.
  *
  * Why one target and one output pass, not renderer.render() to the canvas for each step: with
  * tone mapping on, WebGPURenderer draws every render() and every clear to the canvas into an
@@ -132,6 +134,7 @@ export class FrameComposer {
 
   constructor(private readonly renderer: WebGPURenderer) {
     this.target = sceneTarget(renderer, 1, 1);
+    void loadGrade();
     this.output = this.outputQuad(renderer.toneMapping, renderer.outputColorSpace);
     this.develop = this.outputQuad(renderer.toneMapping, renderer.outputColorSpace);
   }
@@ -266,7 +269,7 @@ export class FrameComposer {
     const input = texture(this.target.texture, screenUV);
     const material = new NodeMaterial();
     // Opaque: the canvas is, and so is a photo.
-    material.fragmentNode = vec4(renderOutput(input, toneMapping, colorSpace).rgb, 1);
+    material.fragmentNode = graded(renderOutput(input, toneMapping, colorSpace) as Node<"vec4">);
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;

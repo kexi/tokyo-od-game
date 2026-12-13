@@ -7,6 +7,7 @@ import {
   Color,
   DataTexture,
   InstancedMesh,
+  LinearFilter,
   type Material,
   Matrix4,
   Mesh,
@@ -186,7 +187,7 @@ export function mergedParts(
 }
 
 /** A soft round spot, white in the middle: the light a machine's window throws on the ground. */
-function spotTexture(): DataTexture {
+export function spotTexture(): DataTexture {
   const n = 64;
   const data = new Uint8Array(n * n * 4);
   for (let j = 0; j < n; j++)
@@ -197,6 +198,12 @@ function spotTexture(): DataTexture {
     }
   const t = new DataTexture(data, n, n);
   t.colorSpace = SRGBColorSpace;
+  // Filtered, as every other map is (a DataTexture is not by default). Why it matters beyond its own
+  // look: three's materials share one texture node for `map`, and compileAsync yields between writing
+  // a shader's code and its bindings. With this spot drawn in that gap, the other material's shader
+  // lost its sampler and did not compile (the driver's gauges, a number plate: not drawn).
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearFilter;
   t.needsUpdate = true;
   return t;
 }

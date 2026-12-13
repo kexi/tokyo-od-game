@@ -23,6 +23,7 @@ import { SkyEnvMap, type EnvState } from "./skyEnvMap";
 import { type SkyLook, TokyoSky } from "./skyShader";
 import { lightBalance, nightFactorAt, type LightBalance } from "./skyLight";
 import { useStableShadows } from "../render/stableShadow";
+import { TONE_MAP, TONE_MAPS } from "../render/toneMap";
 
 export type TimeMode = "real" | "morning" | "day" | "evening" | "night";
 export const TIME_MODES: TimeMode[] = ["real", "morning", "day", "evening", "night"];
@@ -377,7 +378,7 @@ export class Environment {
     ATMOSPHERE.fogSunColor.x = sunColor.r;
     ATMOSPHERE.fogSunColor.y = sunColor.g * 0.9;
     ATMOSPHERE.fogSunColor.z = sunColor.b * 0.75;
-    this.renderer.toneMappingExposure = light.exposure;
+    this.renderer.toneMappingExposure = light.exposure * TONE_MAPS[TONE_MAP].gain;
 
     const look = this.look;
     look.uSkyGain.value = light.skyGain;

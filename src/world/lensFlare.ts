@@ -40,6 +40,7 @@ import {
 import { GRAPHICS } from "../device";
 import type { FrameReader, StreetPass } from "../render/frame";
 import { HALF_MAX } from "../render/shaderMath";
+import { sceneExposure } from "../render/toneMap";
 import { smoothstep as smooth } from "./skyLight";
 import { retireObject } from "../render/retire";
 
@@ -264,7 +265,7 @@ export class LensFlare implements StreetPass {
       this.probe.scale.setScalar(PROBE_DISTANCE * Math.tan(PROBE_RADIUS));
       this.probe.updateMatrixWorld();
     }
-    const exposure = this.renderer.toneMappingExposure;
+    const exposure = sceneExposure(this.renderer);
     const size = this.renderer.getDrawingBufferSize(new Vector2());
     this.aspect.value = size.x / Math.max(1, size.y);
     this.sunUV.value.copy(this.sun);
