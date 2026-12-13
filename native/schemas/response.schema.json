@@ -51,6 +51,20 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "halfWidthM": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "projectedHalfWidthM": {
+                "description": "Half the span of the oriented body perpendicular to the observer's heading.",
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "widthBeyondM": {
+                "description": "Additional front-band allowance relative to a parallel passenger car.",
+                "type": "number",
+                "minimum": 0
+              },
               "path": {
                 "description": "Upcoming traffic path in local metres with itinerary enabled.",
                 "type": "array",
@@ -74,6 +88,9 @@
                   "additionalProperties": false
                 }
               }
+            },
+            "dependencies": {
+              "halfLengthM": ["halfWidthM", "projectedHalfWidthM", "widthBeyondM"]
             }
           }
         },

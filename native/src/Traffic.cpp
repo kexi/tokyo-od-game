@@ -35,8 +35,9 @@ std::optional<float> crossingSpeed(const Traffic::Driver& a, const Traffic::Driv
         return {};
     const auto delta = b.pose.p - a.pose.p;
     const float da = cross(delta, v) / sine, db = cross(delta, u) / sine;
-    const float shoulder = 1.3f / std::abs(sine);
-    const float ra = a.halfLength + shoulder, rb = b.halfLength + shoulder;
+    const auto aBody = a.dimensions(), bBody = b.dimensions();
+    const float ra = aBody.halfLength + (bBody.halfWidth + .35f) / std::abs(sine);
+    const float rb = bBody.halfLength + (aBody.halfWidth + .35f) / std::abs(sine);
     if (da < -ra || db < -rb || da > 40 || db > 40)
         return {};
     const Point conflict = a.pose.p + u * da;
@@ -68,11 +69,12 @@ std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, f
     const auto u = heading(car.yaw), v = heading(other.pose.yaw);
     const bool separate = other.parked || other.guide.route.empty() || pilot.route.empty() ||
                           squared(delta) > 42 * 42 || std::abs(other.pose.height - car.height) > 2.25f ||
-                          dot(u, v) > -.2f || dot(delta, u) < -nose || dot(delta, v) > other.halfLength;
+                          dot(u, v) > -.2f || dot(delta, u) < -nose ||
+                          dot(delta, v) > other.dimensions().halfLength;
     if (separate)
         return {};
     constexpr int ahead = 28;
-    constexpr float clear = 2.32f;
+    const float clear = 2.32f + std::max(0.f, other.dimensions().halfWidth - body::OTHER_WIDTH_HALF);
     std::array<Point, ahead + 1> opposing;
     const auto& guide = other.guide;
     const int last = std::min(int(guide.remaining()), ahead);
@@ -92,7 +94,7 @@ std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, f
     }
     if (a > ahead)
         return {};
-    const float room = a - nose, otherRoom = b - other.halfLength;
+    const float room = a - nose, otherRoom = b - other.dimensions().halfLength;
     const bool urgent = std::min(room, otherRoom) < 6 ||
                         std::min(room / std::max(2.f, speed), otherRoom / std::max(2.f, other.speed)) < 3.5f;
     if (!urgent)
@@ -111,15 +113,18 @@ float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed, 
     const float angle = car.yaw - other.pose.yaw;
     const float sin = std::abs(std::sin(angle));
     const float projected = std::max(0.f, speed * std::cos(angle));
-    const float following = speedBehind(other.pose, other.speed, other.halfLength, car.p, car.height,
-                                        projected, 2.3f, 1.96f + sin * 1.27f);
+    const float following =
+        speedBehind(other.pose, other.speed, other.dimensions().halfLength, car.p, car.height, projected,
+                    playerBody.reach(heading(car.yaw), heading(other.pose.yaw)),
+                    other.dimensions().halfWidth + .09f +
+                        playerBody.reach(heading(car.yaw), left(heading(other.pose.yaw))));
     if (pilot) {
         const auto turn = turnConflict(*pilot, car, speed, 2.16f, other);
         if (turn)
             return std::min(following, turn->other);
     }
     const bool alreadyAhead =
-        std::cos(angle) > .45f && dot(diff, heading(other.pose.yaw)) < -other.halfLength;
+        std::cos(angle) > .45f && dot(diff, heading(other.pose.yaw)) < -other.dimensions().halfLength;
     if (alreadyAhead || sin < .28f || speed < .2f || other.speed < .2f)
         return following;
     // Long vehicles need to yield before their nose reaches the player's projected turning path.
@@ -130,18 +135,25 @@ float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed, 
         const auto point = car.p + heading(car.yaw + yawRate * t * .5f) * (speed * t);
         const auto direction = guide.direction(other.speed * t);
         const auto separation = point - guide.route.sample(guide.along + other.speed * t);
-        const float width = 1.98f + std::abs(cross(direction, heading(car.yaw + yawRate * t))) * 1.3f;
+        const auto future = heading(car.yaw + yawRate * t);
+        const float width = other.dimensions().halfWidth + .11f + playerBody.reach(future, left(direction));
         if (std::abs(dot(separation, left(direction))) > width)
             continue;
-        if (std::abs(dot(separation, direction)) > other.halfLength + 2.45f)
+        if (std::abs(dot(separation, direction)) >
+            other.dimensions().halfLength + .3f + playerBody.reach(future, direction))
             continue;
         return std::min(following, stoppingSpeed(other.speed * t - 1.65f, 3.2f));
     }
     return following;
 }
 float mergingSpeed(const Guidance& guide, float speed, float nose, const Traffic::Driver& other) {
-    if (speed < .35f || other.speed < .25f)
+    if (guide.route.empty())
         return 100;
+    // A queuing driver's rear corner can still be across the route. Use the
+    // observed pose at a standstill, including when no path is available.
+    const bool stationary = other.speed < .25f || other.guide.route.empty();
+    const Point observed = heading(other.pose.yaw);
+    const auto body = other.dimensions();
     const float reach = std::max(4.f, speed);
     // A car turning onto this road becomes the leader before its centre crosses our lane line.
     // Compare the swept paths rather than waiting until it is already in the braking distance.
@@ -151,17 +163,16 @@ float mergingSpeed(const Guidance& guide, float speed, float nose, const Traffic
         const Point mine = guide.route.sample(guide.along + travel);
         const Point u = guide.direction(travel);
         const float advance = other.speed * t;
-        const Point his = other.guide.route.sample(other.guide.along + advance);
+        const Point his = stationary ? other.pose.p : other.guide.route.sample(other.guide.along + advance);
         const auto delta = his - mine;
         if (squared(delta) > 144)
             continue;
-        const Point v = other.guide.direction(advance);
-        const float overlap = std::abs(cross(u, v));
+        const Point v = stationary ? observed : other.guide.direction(advance);
         const float forward = dot(delta, u);
-        const float width = 1.95f + overlap * (other.halfLength - .9f);
+        const float width = playerBody.halfWidth + body.reach(v, left(u)) + .18f;
         if (std::abs(dot(delta, left(u))) > width)
             continue;
-        const float extent = .9f + std::abs(dot(u, v)) * (other.halfLength - .9f);
+        const float extent = body.reach(v, u);
         if (forward < -nose - extent || forward > nose + extent + 2)
             continue;
         const float ahead = std::max(0.f, other.speed * dot(u, v));
@@ -269,13 +280,14 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
     if (distance(start, avoid) < clearance)
         return false;
     Driver driver;
-    driver.halfLength = large ? 5.4f : 2.2f;
+    driver.pose.model = model;
+    const auto dimensions = driver.dimensions();
     for (const auto& other : cars)
-        if (distance(start, other.pose.p) < driver.halfLength + other.halfLength + 3.6f)
+        if (distance(start, other.pose.p) < dimensions.halfLength + other.dimensions().halfLength + 3.6f)
             return false;
     const auto front = r.direction(m.step.sign);
     const float h = r.height(start);
-    if (city.collision(start, front, h, 1.1f, driver.halfLength))
+    if (city.collision(start, front, h, std::max(1.1f, dimensions.halfWidth), dimensions.halfLength))
         return false;
     auto path = city.graph.follow(start, front, 450, h, true);
     if (path.length() < 48 || distance(path.path.front(), start) > 2.6f)
@@ -285,13 +297,12 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
     pose.p = driver.guide.route.path.front();
     pose.height = h + .056f;
     pose.yaw = yawOf(driver.guide.direction());
-    pose.model = model;
     const uint32_t seed = seedAt(start);
     pose.tint = rgb(model == "taxi"       ? 0x151922
                     : model == "truck10t" ? 0xe3e9e7
                                           : tokyo::cars[seed % std::size(tokyo::cars)]);
     driver.limit = .77f + random01(seed + 34) * .2f;
-    driver.speed = std::min(6.f, driver.guide.speedFor(city, 0, 0, driver.halfLength, 0));
+    driver.speed = std::min(6.f, driver.guide.speedFor(city, 0, 0, dimensions.halfLength, 0));
     driver.id = ++nextId;
     cars.push_back(std::move(driver));
     return true;
@@ -400,9 +411,15 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
                 continue;
             }
         }
-        const float angle = std::cos(car.yaw - other.pose.yaw);
-        const float radius = std::abs(angle) * (other.halfLength - .9f) + .9f;
-        const float width = 1.86f + (1 - std::abs(angle)) * (other.halfLength - .9f);
+        // A shallow angle already puts the far corner into our path. The old
+        // 1 - cos approximation grew quadratically and missed turning buses.
+        const Point path = heading(car.yaw), vehicle = heading(other.pose.yaw);
+        const auto shape = other.dimensions();
+        const float angle = dot(path, vehicle);
+        const float radius = shape.reach(vehicle, path);
+        const float own = me ? me->dimensions().halfWidth : playerBody.halfWidth;
+        const float width =
+            std::max(body::IN_LANE, own + body::OTHER_WIDTH_HALF) + shape.widthBeyond(vehicle, path);
         limit = std::min(limit, speedBehind(car, speed, nose, other.pose.p, other.pose.height,
                                             std::max(0.f, other.speed * angle), radius, width));
     }
@@ -427,10 +444,11 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
         auto& guide = agent.guide;
         if (agent.parked)
             continue;
-        const float cruising = guide.speedFor(city, seconds, agent.speed, agent.halfLength, dt) * agent.limit;
+        const float cruising =
+            guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt) * agent.limit;
         const float previous = agent.speed;
         const auto player = yieldToPlayer(agent, car, speed, pilot);
-        const float ahead = safeSpeed(pose, agent.speed, agent.halfLength, &agent);
+        const float ahead = safeSpeed(pose, agent.speed, agent.dimensions().halfLength, &agent);
         const float target = std::min({cruising, player, ahead});
         agent.constraint = target == cruising ? (guide.stoppingFor >= 0 ? "stop" : "route")
                            : target == player ? "player"
@@ -523,12 +541,19 @@ std::optional<Traffic::Contact> Traffic::collision(const Pose& car) const {
             return Contact{who.id, true, who.pose.p, who.pose.stride == 0 ? 0.f : who.speed};
     }
     for (const auto& other : cars) {
-        const float extent = other.halfLength - .92f;
+        const Point delta = other.pose.p - car.p;
+        const bool separate = std::abs(car.height - other.pose.height) > 1.7f || squared(delta) > 100;
+        if (separate)
+            continue;
         const auto u = heading(other.pose.yaw);
-        const int count = std::max(1, int(std::ceil(extent / .7f)));
-        for (int i = -count; i <= count; ++i)
-            if (overlaps(other.pose.p + u * (extent * i / count), other.pose.height, .9f))
-                return Contact{other.id, false, other.pose.p, other.speed};
+        const auto shape = other.dimensions();
+        const auto separated = [&](Point axis) {
+            return std::abs(dot(delta, axis)) >= playerBody.reach(d, axis) + shape.reach(u, axis);
+        };
+        // A chain of equal-radius discs misses a long vehicle's corners.
+        const bool contact = !separated(d) && !separated(left(d)) && !separated(u) && !separated(left(u));
+        if (contact)
+            return Contact{other.id, false, other.pose.p, other.speed};
     }
     return {};
 }

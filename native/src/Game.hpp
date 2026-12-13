@@ -116,6 +116,7 @@ struct Driver {
     float indicatorTurn = 0, wiperPhase = 0;
     float rpm() const;
     void advance(const Controls& input, float dt, float rain);
+    void follow(float targetSpeed, float turn, float dt, float rain);
     void updateBody(const City& city, float dt);
     bool illuminated(float hour, float rain, bool tunnel) const;
     void updateLights(float seconds, float hour, float rain, bool onBrake, bool tunnel);

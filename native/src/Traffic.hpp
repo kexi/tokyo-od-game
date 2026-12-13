@@ -1,6 +1,7 @@
 #pragma once
 #include "Geometry.hpp"
 #include "Tiles.hpp"
+#include "VehicleRules.hpp"
 
 namespace tokyo {
 struct Approach {
@@ -18,11 +19,29 @@ struct Guidance {
     float remaining() const { return std::max(0.f, route.length() - along); }
     float speedFor(const City& city, float seconds, float speed, float nose, float dt);
 };
+struct VehicleBody {
+    float halfLength, halfWidth;
+    float reach(Point forward, Point axis) const {
+        return std::abs(dot(forward, axis)) * halfLength + std::abs(cross(forward, axis)) * halfWidth;
+    }
+    float widthBeyond(Point forward, Point path) const {
+        return std::max(0.f, reach(forward, left(path)) - body::OTHER_WIDTH_HALF);
+    }
+};
+inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
 struct Traffic {
     struct Driver {
         Pose pose;
         Guidance guide;
-        float speed = 0, limit = 1, halfLength = 2.2f, wait = 0;
+        float speed = 0, limit = 1, wait = 0;
+        VehicleBody dimensions() const {
+            const bool bus = pose.model == "bus", truck = pose.model == "truck10t";
+            if (bus)
+                return {body::busHalfLength, body::busWidth * .5f};
+            if (truck)
+                return {body::truck10tHalfLength, body::truck10tWidth * .5f};
+            return {2.2f, body::OTHER_WIDTH_HALF};
+        }
         bool parked = false;
         int id = 0;
         const char* constraint = "route";

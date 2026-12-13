@@ -1,6 +1,7 @@
 {"op":"state","requestId":"initial"}
 {"op":"expect","path":"/screen","eq":"title"}
 {"op":"start","requestId":"drive"}
+{"op":"inspect","radius":400,"limit":150,"requestId":"traffic-body"}
 {"op":"configure","traffic":false,"rules":true}
 {"op":"step","ticks":120,"throttle":0.8,"requestId":"accelerate"}
 {"op":"expect","path":"/speedKmh","gte":10,"lte":15}

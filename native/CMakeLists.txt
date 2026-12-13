@@ -12,6 +12,25 @@ set(DRIVE_OUTPUT_DIR "${ROOT}/out" CACHE PATH "Directory for the application and
 include(Dependencies.cmake)
 include(EventList.cmake)
 include(StreetRules.cmake)
+
+# Match the Web driver's length allowances (rounded for trucks) and actual model widths.
+read_rules(driving game/autoTraffic)
+read_rules(vehicles game/vehicleModels)
+set(header "#pragma once\nnamespace tokyo::body {\n")
+foreach(key OWN_HALF OWN_WIDTH_HALF OTHER_WIDTH_HALF IN_LANE)
+    decimal(${key} driving "const ${key} = ([0-9]+[.][0-9]+);")
+endforeach()
+foreach(model bus truck10t)
+    string(REGEX MATCH "${model}: ([0-9.]+)," length "${driving}")
+    if(NOT length)
+        message(FATAL_ERROR "Missing ${model} length in autoTraffic")
+    endif()
+    string(APPEND header "inline constexpr float ${model}HalfLength = float(${CMAKE_MATCH_1});\n")
+    decimal(${model}Width vehicles "${model}: \\[[0-9.]+, ([0-9]+[.][0-9]+),")
+endforeach()
+string(APPEND header "}\n")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/VehicleRules.hpp" CONTENT "${header}" @ONLY)
+
 include(KerbsideRules.cmake)
 include(FacadeRules.cmake)
 

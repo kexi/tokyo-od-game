@@ -17,6 +17,17 @@ float slow(float speed, float amount) {
     return std::copysign(std::max(0.f, std::abs(speed) - amount), speed);
 }
 } // namespace
+void Driver::follow(float targetSpeed, float turn, float dt, float rain) {
+    Controls input;
+    input.turn = turn;
+    const float diff = targetSpeed - speed;
+    if (diff > .02f)
+        input.throttle = clamp(diff * .8f, .04f, .9f);
+    if (diff < -.19f)
+        input.brake = clamp(-diff * .67f, .07f, 1.f);
+    input.handbrake = targetSpeed < .08f && speed < .2f;
+    advance(input, dt, rain);
+}
 void Driver::advance(const Controls& input, float dt, float rain) {
     const float before = speed;
     const float grip = 1 - rain * .22f;
@@ -295,20 +306,12 @@ void Game::pilot(float dt) {
     const float wheel =
         std::atan2(2 * wheelbase * std::sin(bearing), std::max(2.7f, distance(target, car.p)));
     const float lock = steeringLock(driver.speed);
-    Controls input;
-    input.turn = clamp(wheel / lock, -1.f, 1.f);
+    const float turn = clamp(wheel / lock, -1.f, 1.f);
     const float desired = guide.speedFor(*city, seconds, driver.speed, 2.16f, dt);
     const float safe = traffic.safeSpeed(car, driver.speed, 2.16f, nullptr, &guide);
     const float speed = std::min({desired, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
-    const float diff = speed - driver.speed;
-    if (diff > .02f)
-        input.throttle = clamp(diff * .8f, .04f, .9f);
-    if (diff < -.19f)
-        input.brake = clamp(-diff * .67f, .07f, 1.f);
-    if (speed < .08f && driver.speed < .2f)
-        input.handbrake = true;
     driver.indicator = nav.distance < 30 ? nav.turn : 0;
-    driver.advance(input, dt, prefs.rain(environment.weather));
+    driver.follow(speed, turn, dt, prefs.rain(environment.weather));
 }
 void Game::movement(float dt) {
     if (walking) {

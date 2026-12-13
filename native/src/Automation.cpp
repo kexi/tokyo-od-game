@@ -533,7 +533,12 @@ Json surroundings(const Game& game, const Json& request) {
         if (objects.size() == n)
             continue;
         auto& car = objects.back();
-        car["halfLengthM"] = rounded(d.halfLength);
+        const auto shape = d.dimensions();
+        const auto axis = heading(d.pose.yaw);
+        car["halfLengthM"] = rounded(shape.halfLength);
+        car["halfWidthM"] = rounded(shape.halfWidth);
+        car["projectedHalfWidthM"] = rounded(shape.reach(axis, left(facing)));
+        car["widthBeyondM"] = rounded(shape.widthBeyond(axis, facing));
         if (request.value("itinerary", false) && !d.guide.route.empty()) {
             auto preview = Json::array();
             const auto end = std::min(30.f, d.guide.remaining());

@@ -681,6 +681,87 @@ void checkThroughRoads() {
     require(g.follow({10, 0}, {1, 0}, 50, 0, true).empty(), "no ambient spawn in a dead end");
     require(g.follow({10, 0}, {1, 0}, 50).length() > 35, "a destination may still be on a dead end");
 }
+void checkFrontWidth() {
+    const Point forward{0, 1};
+    Traffic::Driver agent;
+    const auto sedan = agent.dimensions();
+    require(sedan.widthBeyond(forward, forward) == 0 && sedan.widthBeyond(-forward, forward) == 0 &&
+                std::abs(sedan.widthBeyond({1, 0}, forward) - (sedan.halfLength - .95f)) < 1e-5f,
+            "a parallel car adds no width in either direction and a crossing car shows its length");
+    agent.pose.model = "truck10t";
+    const auto truck = agent.dimensions();
+    require(truck.halfLength == 6 && truck.halfWidth == 1.245f,
+            "a large truck uses its full length allowance and its model width");
+    agent.pose.model = "bus";
+    const auto bus = agent.dimensions();
+    const float angle = 6 * rad;
+    require(std::abs(bus.widthBeyond(forward, forward) - .295f) < 1e-5f &&
+                std::abs(bus.widthBeyond(heading(angle), forward) -
+                         (5.25f * std::sin(angle) + 1.245f * std::cos(angle) - .95f)) < 1e-5f,
+            "the rear corner of a bus six degrees off the lane reaches into the path");
+    // Match the four departures in frontBodyWidth.test.ts, using the native
+    // longitudinal controller and the contact check at every physics tick.
+    const auto depart = [&](float across, float yaw, float kmh, bool lead) {
+        Traffic traffic;
+        auto& other = traffic.cars.emplace_back();
+        other.pose.model = "bus";
+        other.pose.p = {across, 12};
+        other.pose.yaw = yaw;
+        other.speed = kmh / 3.6f;
+        Driver self;
+        float peak = 0;
+        bool picked = false;
+        constexpr float dt = 1.f / 120;
+        for (int tick = 0; tick < 1800; ++tick) {
+            const float limit = traffic.safeSpeed(self.car, self.speed, 2.16f);
+            picked |= limit < 99;
+            self.follow(std::min(13.f, limit), 0, dt, 0);
+            peak = std::max(peak, self.speed);
+            other.pose.p += heading(yaw) * (dt * other.speed);
+            require(!traffic.collision(self.car), "a departure behind a bus never crosses its body");
+        }
+        require(picked == lead, "the moving bus constrains speed only as it enters our path");
+        require(lead ? self.car.p.z > 20 : peak * 3.6f > 40,
+                "following continues while a separated adjacent lane permits passing");
+    };
+    depart(1.95f, 0, 10.5f, true);
+    depart(2.1f, angle, 3, true);
+    depart(-2.1f, -angle, 3, true);
+    depart(3.25f, 0, 10.5f, false);
+
+    Traffic queued;
+    auto& other = queued.cars.emplace_back();
+    other.pose.model = "bus";
+    other.parked = true;
+    other.pose.p = {2.1f, 7.3f};
+    const Pose car;
+    require(queued.collision(car) && queued.safeSpeed(car, 0, 2.16f) == 0,
+            "the squared-off rear of a stopped bus cannot disappear between contact samples");
+    other.pose.p.x = 2.18f;
+    require(!queued.collision(car), "a narrow but positive side clearance stays clear");
+    // At a curved merge a car that has almost stopped stays off the current
+    // heading. Its observed pose still covers the driver's path beyond the bend.
+    other.pose.model = "traffic";
+    other.parked = false;
+    other.pose.p = {4, 10};
+    other.pose.yaw = -.65f;
+    other.guide.route.append({16, 10});
+    other.guide.route.append({24, 16});
+    Guidance bend;
+    bend.route.append({0, 0});
+    bend.route.append({0, 3});
+    bend.route.append({4, 12});
+    bend.route.append({5, 26});
+    for (const float speed : {0.f, .12f}) {
+        other.speed = speed;
+        require(queued.safeSpeed(car, 7, 2.16f) > 50 && queued.safeSpeed(car, 7, 2.16f, nullptr, &bend) < 7,
+                "observed stopped and creeping vehicles remain visible around the bend");
+    }
+    other.pose.p = {0, 7};
+    other.pose.height = 5;
+    require(!queued.collision(car) && queued.safeSpeed(car, 5, 2.16f) > 50,
+            "vehicles on separate decks do not impose a speed limit even when their footprints overlap");
+}
 void checkOpposingTurns(const City& city) {
     Traffic traffic;
     traffic.replenish = 120;
@@ -1480,6 +1561,7 @@ int main(int argc, char** argv) try {
     checkLaneCounts();
     checkOpenStructures();
     checkPropertyTables();
+    checkFrontWidth();
     checkDistrictRules();
     checkShortFacades();
     checkBlankTerrain();
