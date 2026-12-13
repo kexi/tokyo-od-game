@@ -112,7 +112,8 @@ bool clearDeparture(const City& city, Route route, VehicleBody body) {
     // facade. Use the same within-lane correction as the pilot before ranking it.
     fitLaneClearance(city, route, body);
     const float horizon = std::min(35.f, route.length());
-    for (float s = .5f; s < horizon; s += .5f) {
+    for (int sample = 1; .5f * sample < horizon; ++sample) {
+        const float s = .5f * sample;
         const auto step = route.stepAt(s);
         if (!step)
             continue;
