@@ -56,6 +56,10 @@ make-bicycle-volume:
     pnpm exec tsx scripts/bicycle-volume.ts
     pnpm exec oxfmt src/world/bicycleVolumeTable.ts
 
+# 東京都建設局「都道の街路樹」（CC BY 4.0）の高木の位置・樹種・大きさを public/data/trees に書き出す（CSV は .cache/street-trees に 1 回だけ取得し、SHA-256 とカタログのライセンスを確かめる。TREES_CSV=<file> で手元のファイルを使う）
+make-street-tree-data:
+    pnpm exec tsx scripts/streetTrees.ts
+
 # 都営バス GTFS の平日の便を数え、時台ごとの始発便数・走っている便数と始発・終着の時刻を 1 行の JSON ログに出す（交通の bus の運行時間の根拠。zip は .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
 count-bus-hours:
     pnpm exec tsx scripts/bus-hours.ts
@@ -335,6 +339,13 @@ make-signboard-textures:
     pnpm exec tsx scripts/signboardShops.ts
     pnpm exec oxfmt assets/signboards/shops.json
     uv run scripts/textures/signboard_textures.py
+
+# 街路樹（樹形 6 種 × 近・中・遠）を Blender CLI でモデリングし public/models/street_trees.glb を書き出す（寸法 assets/trees/forms.json を src/world/streetTreeSpec.ts から、葉の図柄 assets/trees/textures を描き直してから。preview を渡すと見本の画像も描く）
+make-street-tree-model preview="":
+    pnpm exec tsx scripts/streetTreeSpec.ts
+    pnpm exec oxfmt assets/trees/forms.json
+    uv run scripts/textures/tree_textures.py
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_trees.py -- public/models/street_trees.glb {{ preview }}
 
 # 可搬式オービス（三脚の測定部・ストロボ・地面のケース）を Blender CLI でモデリングし public/models/portable_orbis.glb を書き出す
 make-portable-orbis-model:

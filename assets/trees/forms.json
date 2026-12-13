@@ -1,0 +1,50 @@
+{
+  "forms": {
+    "cone": {
+      "height": 10,
+      "spread": 3.6,
+      "crownBase": 2.8,
+      "trunk": 0.17
+    },
+    "vase": {
+      "height": 12,
+      "spread": 7,
+      "crownBase": 3.4,
+      "trunk": 0.22
+    },
+    "round": {
+      "height": 8,
+      "spread": 3.8,
+      "crownBase": 2.6,
+      "trunk": 0.16
+    },
+    "small": {
+      "height": 4.5,
+      "spread": 2.6,
+      "crownBase": 1.6,
+      "trunk": 0.06
+    },
+    "umbrella": {
+      "height": 7,
+      "spread": 6,
+      "crownBase": 2.3,
+      "trunk": 0.15
+    },
+    "weeping": {
+      "height": 6,
+      "spread": 4,
+      "crownBase": 1.9,
+      "trunk": 0.12
+    }
+  },
+  "pit": {
+    "side": 1.2,
+    "kerb": 0.1,
+    "rise": 0.05
+  },
+  "marks": {
+    "twig": -0.4,
+    "pit": -1,
+    "leafFrom": 0.04
+  }
+}

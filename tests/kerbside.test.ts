@@ -645,6 +645,7 @@ describe("in the world (Kerbside)", () => {
       busStops: () => stops,
       parked: () => [],
       vehicles: () => [],
+      trees: () => [],
       night: () => 0,
       models,
       ...over,
@@ -791,6 +792,37 @@ describe("in the world (Kerbside)", () => {
       vehicles.length = 0; // it drove off
       taken.run();
       expect(isThere()).toBe(true);
+    }),
+  );
+
+  it(
+    "makes way for the street trees, those planted later too, and stands again where one has gone",
+    as("full", async () => {
+      const free = await setUp(ew(9));
+      const things = free.kerbside.things();
+      expect(things.length).toBeGreaterThan(5);
+      // A trunk by every other thing, at its box's edge: none of these may keep its place.
+      const trees = things
+        .filter((_, i) => i % 2 === 0)
+        .map((t) => ({ x: t.x + Math.sin(t.yaw) * 0.6, z: t.z + Math.cos(t.yaw) * 0.6, radius: 0.15 }));
+      let planted: typeof trees = [];
+      const near = (x: number, z: number, reach: number) =>
+        planted.filter((t) => Math.hypot(t.x - x, t.z - z) < reach);
+      const { kerbside, run } = await setUp(ew(9), { trees: near });
+      expect(kerbside.things()).toHaveLength(things.length);
+      const told = () => kerbside.wallsCame(new Vector3(100, 10, 0), 400);
+      planted = trees;
+      told();
+      run();
+      const left = kerbside.things();
+      expect(left.length).toBeGreaterThan(0);
+      expect(left.length).toBeLessThan(things.length);
+      for (const thing of left)
+        for (const tree of trees) expect(distanceTo(thing, tree.x, tree.z)).toBeGreaterThanOrEqual(0.45);
+      planted = [];
+      told();
+      run();
+      expect(kerbside.things()).toHaveLength(things.length);
     }),
   );
 
