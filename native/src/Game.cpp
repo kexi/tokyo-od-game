@@ -209,7 +209,8 @@ void Game::changeCity(const City& next, bool relocate) {
     }
     auto& car = driver.car;
     const float previousHeight = car.height;
-    car.height = city->roadHeight(car.p, deck ? previousHeight : city->ground(car.p)) + .058f;
+    car.height =
+        city->roadHeight(car.p, (deck || underpass) ? previousHeight : city->surfaceHeight(car.p)) + .058f;
     if (prefs.traffic)
         traffic.reset(*city, car, environment.buses);
     replan();
@@ -670,7 +671,7 @@ void Game::taxi() {
     driver.car.model = "taxi";
     driver.car.tint = rgb(0x12151e);
     driver.car.p = m.p;
-    driver.car.height = city->roadHeight(m.p, city->ground(m.p)) + .06f;
+    driver.car.height = city->roadHeight(m.p, city->surfaceHeight(m.p)) + .06f;
     driver.car.yaw = yawOf(city->graph.roads[m.step.edge].direction(m.step.sign));
     automatic = true;
     walking = false;

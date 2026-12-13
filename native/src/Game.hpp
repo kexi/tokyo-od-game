@@ -169,8 +169,8 @@ struct Game {
           walkYaw = 0, walkPhase = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0, stuck = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
-    bool posted = false, deck = false, automatic = false, walking = false, stations = false,
-         showGround = false;
+    bool posted = false, deck = false, underpass = false, automatic = false, walking = false,
+         stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
     Point foot{};
     bool playing() const { return screen == Screen::Road; }

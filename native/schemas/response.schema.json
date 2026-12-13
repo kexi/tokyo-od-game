@@ -129,6 +129,10 @@
             "crosswalkGapM": {
               "type": "number",
               "description": "Distance from vehicle centre to the painted crossing, clipped at 100 m. Negative inside."
+            },
+            "underpass": {
+              "type": "boolean",
+              "description": "On the lower road in an open or covered cutting."
             }
           },
           "required": ["name", "limitKmh", "posted", "deck"],

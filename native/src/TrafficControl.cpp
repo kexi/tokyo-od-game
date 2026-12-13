@@ -45,7 +45,7 @@ ApproachPath approachPath(const Graph& graph, Step outward) {
     float travelled = 0;
     while (travelled < 70) {
         const auto& r = graph.roads[outward.edge];
-        if (r.deck || r.closed || !r.lanes(-outward.sign))
+        if (r.layer() != 0 || r.closed || !r.lanes(-outward.sign))
             break;
         result.push_back({outward, travelled});
         travelled += r.length();
@@ -129,7 +129,7 @@ struct Siting {
         float clearance = 2;
         for (auto road : node.out) {
             const auto& other = graph.roads[road.edge];
-            if (other.deck || std::abs(dot(d, other.direction())) > .9f)
+            if (other.layer() != 0 || std::abs(dot(d, other.direction())) > .9f)
                 continue;
             clearance = std::max(clearance, other.laneSpan() * .5f);
         }
@@ -172,7 +172,7 @@ struct Siting {
         if (!m)
             return;
         const auto& r = graph.roads[m.step.edge];
-        if (r.deck || std::abs(dot(r.direction(), c.direction())) > .5f)
+        if (r.layer() != 0 || std::abs(dot(r.direction(), c.direction())) > .5f)
             return;
         c.signal = int(graph.signals.size());
         graph.signals.push_back({m.p, r.direction(), random01(seedAt(m.p)) * regular.period()});
@@ -218,7 +218,7 @@ void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, 
     Grid junctions(40);
     for (size_t i = 0; i < nodes.size(); ++i) {
         const auto& n = nodes[i];
-        const bool ground = n.junction() && !roads[n.out.front().edge].deck;
+        const bool ground = n.junction() && roads[n.out.front().edge].layer() == 0;
         if (ground)
             junctions.add(int(i), n.p, n.p);
     }
@@ -276,7 +276,7 @@ void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, 
             seed = std::min(seed, seedAt(n.p));
             for (auto leg : n.out) {
                 const auto& first = roads[leg.edge];
-                if (first.deck)
+                if (first.layer() != 0)
                     continue;
                 if (first.width > widest) {
                     widest = first.width;
@@ -286,7 +286,7 @@ void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, 
                 while (travelled <= BOX_LINK) {
                     const auto& r = roads[leg.edge];
                     travelled += r.length();
-                    if (r.deck || travelled > BOX_LINK)
+                    if (r.layer() != 0 || travelled > BOX_LINK)
                         break;
                     const int end = r.endNode(leg.sign);
                     auto& other = nodes[end];
@@ -326,7 +326,7 @@ void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, 
         if (!m)
             continue;
         auto& r = roads[m.step.edge];
-        if (r.deck)
+        if (r.layer() != 0)
             continue;
         const bool atEnd = distance(r.b, p) < distance(r.a, p);
         if (nodes[atEnd ? r.to : r.from].signal < 0)
@@ -337,7 +337,7 @@ void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, 
         for (auto leg : n.out) {
             const auto& r = roads[leg.edge];
             const bool controlsEntry = n.signal >= 0 || r.stop(-leg.sign);
-            if (controlsEntry && r.lanes(-leg.sign) > 0 && !r.deck)
+            if (controlsEntry && r.lanes(-leg.sign) > 0 && r.layer() == 0)
                 siting.approach(n, leg);
         }
     for (auto p : midblock)

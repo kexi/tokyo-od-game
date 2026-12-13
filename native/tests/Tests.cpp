@@ -2,6 +2,7 @@
 #include "Game.hpp"
 #include "Models.hpp"
 #include "Resolution.hpp"
+#include "RoadPaint.hpp"
 #include "Tiles.hpp"
 
 using namespace tokyo;
@@ -349,6 +350,122 @@ void checkPlay(const Catalog& catalog, City& city) {
     game.update(.034f);
     require(!game.automatic, "driver overrides automatic mode");
 }
+void checkRoadPaint() {
+    // Crossing next to a grid boundary with another road directly below.
+    Mesh road, markings;
+    const auto point = [](float x, float z, float offset) {
+        return F3{x, 2.f + x * .03f + z * .02f + offset, z};
+    };
+    for (float level : {-6.f, 0.f, 8.f})
+        road.quad(point(6, 7, level), point(15, 7, level), point(15, 17, level), point(6, 17, level),
+                  rgb(0x808080), Asphalt, {0, 1, 0});
+    RoadPaint paint;
+    paint.add(road);
+    paint.stripe(markings, {10, 12}, {18, 12}, .45f, rgb(0xffffff), 2.6f);
+    float area = 0;
+    for (const auto& v : markings.vertices) {
+        const auto p = v.p;
+        require(p.x >= 9.999f && p.x <= 15.001f && std::abs(p.z - 12) <= .2251f,
+                "road paint ends exactly at the asphalt boundary");
+        require(std::abs(p.y - point(p.x, p.z, .019f).y) < .0001f,
+                "a zebra stripe follows the road slope on the correct layer");
+    }
+    for (size_t i = 0; i < markings.indices.size(); i += 3) {
+        const auto a = markings.vertices[markings.indices[i]].p;
+        const auto b = markings.vertices[markings.indices[i + 1]].p;
+        const auto c = markings.vertices[markings.indices[i + 2]].p;
+        area += std::abs(simd_cross(b - a, c - a).y) * .5f;
+    }
+    require(std::abs(area - 5 * .45f) < .001f, "no duplication or gaps between projected fragments");
+}
+void checkUnderpass(City& city) {
+    constexpr Point origin{9200, 8200};
+    city.center = origin;
+    city.cuts = Grid(32);
+    city.obstacles = Grid(30);
+    city.openCuts = city.coveredCuts = 0;
+    const auto bank = [=](Point p) {
+        const auto q = p - origin;
+        const bool deep = std::abs(q.x) < 6 && std::abs(q.z) >= 30 && std::abs(q.z) <= 60;
+        return deep ? -2.f : 4.f;
+    };
+    vector<Road> roads;
+    for (int i = -16; i < 16; ++i) {
+        auto& r = roads.emplace_back();
+        r.a = origin + Point{0, i * 10.f};
+        r.b = r.a + Point{0, 10};
+        r.y0 = bank(r.a);
+        r.y1 = bank(r.b);
+        r.tunnel = i >= -3 && i < 3;
+        r.limit = 40;
+        r.width = r.surveyWidth = 4.3f;
+    }
+    auto flat = roads;
+    fitUnderpasses(flat, {}, [](Point) { return 3.f; });
+    require(std::none_of(flat.begin(), flat.end(), [](const Road& r) { return r.underpass; }),
+            "a tunnel tag without a measured depression does not invent a cut");
+    auto surface = roads.front();
+    surface.a = origin + Point{-60, 0};
+    surface.b = origin + Point{60, 0};
+    surface.width = surface.surveyWidth = 10;
+    roads.push_back(surface);
+    const vector<RoadEdge> edges{{origin + Point{-6.5f, -100}, origin + Point{-6.5f, 100}},
+                                 {origin + Point{6.5f, -100}, origin + Point{6.5f, 100}}};
+    fitUnderpasses(roads, edges, bank);
+    for (const auto& r : roads) {
+        if (r.underpass)
+            require(std::abs(r.y1 - r.y0) <= r.length() * underpassGrade + .002f,
+                    "the approach does not climb the DEM roof");
+    }
+    city.graph.build(std::move(roads), {}, {});
+    city.indexUnderpasses();
+    require(city.openCuts >= 6 && city.coveredCuts == 6, "the same road can be open, covered and open again");
+    require(city.roadHeight(origin, 4) > 3.9f && city.roadHeight(origin, -2) < -1.9f,
+            "two independent road levels share the same map coordinates");
+    for (const auto& edge : city.graph.roads)
+        if (edge.underpass)
+            require(std::abs(edge.y1 - edge.y0) <= edge.length() * underpassGrade + .002f,
+                    "snapping the approach to a street preserves the grade envelope");
+    const auto p = origin + Point{0, -45};
+    require(city.nearCut(p) && !city.nearCut(origin) && city.surfaceHeight(p) > 3.9f,
+            "a roof covers only the bore");
+    require(!city.nearCut(origin + Point{0, -29}) && city.nearCut(origin + Point{0, -31}),
+            "a road opening ends at the portal, without a round cap on the roof");
+    const auto floor = city.graph.locate(p, 10, {0, 1}, -2, false);
+    const auto& road = city.graph.roads[floor.step.edge];
+    require(road.underpass && road.width > 12 && road.width < 13, "two road edges determine the opening");
+    require(!city.collision(p, {0, 1}, -2) && city.blocked(p + Point{6.3f, 0}, -2, .3f),
+            "only the bank stops a vehicle in the cutting");
+    auto lowerRoute = city.graph.follow(road.lanePoint(1, 5), {0, 1}, 96, -2);
+    const auto crossingStep = lowerRoute.stepAt(45);
+    require(lowerRoute.length() > 80 && crossingStep && city.graph.roads[crossingStep.edge].underground,
+            "route samples retain the actual road through a grade-separated crossing");
+    const auto above = lowerRoute.sample(45);
+    const auto id = int(city.graph.stops.size());
+    city.graph.stops.push_back({above, {0, 1}, 5, -1, true});
+    city.graph.stopGrid.add(id, above, above);
+    Guidance guidance;
+    guidance.install(city, std::move(lowerRoute));
+    require(guidance.lines.empty(), "a stop on the lid is ignored in the bore");
+    Route groundRoute;
+    groundRoute.append(above - Point{0, 12});
+    groundRoute.append(above + Point{0, 12});
+    guidance.install(city, std::move(groundRoute));
+    require(guidance.lines.size() == 1, "surface guidance still sees the same stop");
+    vector<Ring> spans;
+    require(city.clipGround({p, p + Point{1, 1}, p + Point{-1, 1}}, spans) && spans.empty(),
+            "no terrain triangle roofs over the cutting");
+    require(city.clipGround({p + Point{-20, -4}, p + Point{20, -4}, p + Point{0, 4}}, spans) &&
+                !spans.empty(),
+            "a triangle crossing a bank keeps the terrain beside it");
+    float area = 0;
+    for (const auto& poly : spans) {
+        for (size_t i = 2; i < poly.size(); ++i)
+            area += std::abs(cross(poly[i] - poly[0], poly[i - 1] - poly[0])) * .5f;
+    }
+    require(std::abs(area - 2 * 4 * (20 - 6.3f) * (20 - 6.3f) / 20) < .1f,
+            "the clipped area agrees with the two triangular sides");
+}
 void checkWalkways(City& city) {
     // The crosswalk survey stops short of the kerbs and spans two carriageways.
     const Point origin{9500, 5000};
@@ -428,6 +545,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
                              {"remaining", distance(route.path.back(), catalog.starts[i].p)}});
     }
     checkWalkways(city);
+    checkUnderpass(city);
 }
 } // namespace
 int main(int argc, char** argv) try {
@@ -442,6 +560,7 @@ int main(int argc, char** argv) try {
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkSizes();
     checkRoadFragments();
+    checkRoadPaint();
     checkModels(root);
     checkControls();
     checkThroughRoads();

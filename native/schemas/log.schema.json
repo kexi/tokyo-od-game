@@ -597,6 +597,14 @@
     "crosswalkGapM": {
       "type": "number",
       "maximum": 100
+    },
+    "openCuts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "coveredCuts": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false,

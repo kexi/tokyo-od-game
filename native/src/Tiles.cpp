@@ -254,13 +254,17 @@ void decodeLayer(Wire layer, Block& tile) {
                 role = value.text;
         }
         Feature line;
-        if (name == "road") {
+        const bool boundary = name == "road" && code == 2201 && type == 2;
+        if (boundary)
+            line.kind = Feature::RoadEdge;
+        else if (name == "road") {
             const bool park = (code == 2711 || code == 2713) && kind != 0 && kind != 1;
             if (type != 2 || code / 100 != 27 || level != 0 || park || highway || kind == 3)
                 continue;
             constexpr float widths[] = {2.5f, 4.3f, 9.f, 16.f, 22.f};
             line.width = width > 0 ? clamp(width, 2.f, 45.f) : widths[rank >= 0 && rank < 5 ? rank : 1];
             line.bridge = code == 2703;
+            line.tunnel = code == rules::ROAD_TUNNEL_CODE;
             line.roadClass = kind;
         } else if (name == "railway" && type == 2 && code == rules::VIADUCT_CODE)
             line.kind = Feature::Track;

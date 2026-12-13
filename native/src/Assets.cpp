@@ -413,13 +413,7 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         const auto& lens = spec.lenses[int(active)];
         objects[model].push_back({simd_mul(head.transform, translate(lens.offset)), lens.color});
     }
-    for (auto point : frame.arrows) {
-        const auto match = graph.locate(point, 9);
-        if (!match)
-            continue;
-        const auto& road = graph.roads[match.step.edge];
-        const auto d = road.direction(dot(road.direction(), point - frame.car.p) > 0 ? 1 : -1);
-        objects["arrow"].push_back({pose(point, road.height(point) + .12f, yawOf(d))});
-    }
+    for (const auto& transform : frame.arrows)
+        objects["arrow"].push_back({transform});
 }
 } // namespace tokyo

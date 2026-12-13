@@ -15,7 +15,7 @@ vector<Road> split(const vector<Road>& raw) {
         const float len = length(u);
         if (len < 0.35f || len > 4000)
             continue;
-        if (!r.deck) {
+        if (r.layer() == 0) {
             std::unordered_set<int> seen;
             auto intersect = [&](int j) {
                 if (!seen.insert(j).second)
@@ -147,13 +147,13 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
     *this = Graph{};
     Grid corners(8);
     vector<float> levels;
-    vector<bool> decks;
-    auto insertNode = [&](Point p, float y, bool deck) {
+    vector<int> layers;
+    auto insertNode = [&](Point p, float y, int layer) {
         int found = -1;
-        float distanceLimit = deck ? 0.62f : 1.75f;
+        float distanceLimit = layer != 0 ? 0.62f : 1.75f;
         corners.visit(p, 2, [&](int i) {
             const auto d = distance(p, nodes[i].p);
-            if (deck != decks[i] || d >= distanceLimit || std::abs(y - levels[i]) > 1.8f)
+            if (layer != layers[i] || d >= distanceLimit || std::abs(y - levels[i]) > 1.8f)
                 return;
             found = i;
             distanceLimit = d;
@@ -165,14 +165,14 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
         n.p = p;
         nodes.push_back(n);
         levels.push_back(y);
-        decks.push_back(deck);
+        layers.push_back(layer);
         corners.add(i, p, p);
         return i;
     };
     std::unordered_set<uint64_t> paired;
     for (auto& r : split(segments)) {
-        r.from = insertNode(r.a, r.y0, r.deck);
-        r.to = insertNode(r.b, r.y1, r.deck);
+        r.from = insertNode(r.a, r.y0, r.layer());
+        r.to = insertNode(r.b, r.y1, r.layer());
         if (r.from == r.to ||
             !paired.insert(packedKey(std::min(r.from, r.to), std::max(r.from, r.to))).second)
             continue;
@@ -191,12 +191,12 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
     // Foot of a ramp may share a street in plan view. Only an actual foot at grade can join it.
     for (size_t i = 0; i < nodes.size(); ++i) {
         auto& node = nodes[i];
-        if (!decks[i] || node.out.size() != 1)
+        if (layers[i] == 0 || node.out.size() != 1)
             continue;
         int best = -1;
-        float range = 12;
+        float range = layers[i] < 0 ? 2.5f : 12;
         corners.visit(node.p, range, [&](int j) {
-            if (decks[j] || nodes[j].out.empty() || std::abs(levels[i] - levels[j]) > 1.7f)
+            if (layers[j] != 0 || nodes[j].out.empty() || std::abs(levels[i] - levels[j]) > 1.7f)
                 return;
             const float d = distance(node.p, nodes[j].p);
             if (d < range) {
@@ -222,6 +222,7 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
         edges.add(step.edge, road.a, road.b);
     }
     fitStreets(pavement);
+    joinUnderpasses();
     linkThroughRoads(*this);
     controls(lights, stopSigns, crossings, painted);
 }
@@ -235,7 +236,8 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
         const float d = distance(q, p);
         if (d > reach)
             return;
-        const float vertical = preferGround ? (r.deck ? 1000.f : 0.f) : std::abs(r.height(q) - y) * 2.6f;
+        const float vertical =
+            preferGround ? (r.layer() != 0 ? 1000.f : 0.f) : std::abs(r.height(q) - y) * 2.6f;
         const float alignment = dot(facing, r.direction());
         const int sign = (r.backward && alignment < 0) || !r.forward ? -1 : 1;
         const auto dir = r.direction(sign);
@@ -248,12 +250,19 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
     return best;
 }
 
-void Route::append(Point p) {
+void Route::append(Point p, Step edge) {
     const auto d = path.empty() ? 0 : distance(p, path.back());
     if (!path.empty() && d < .03f)
         return;
     at.push_back(length() + d);
     path.push_back(p);
+    source.push_back(edge);
+}
+Step Route::stepAt(float s) const {
+    if (source.empty())
+        return {};
+    const auto i = std::lower_bound(at.begin(), at.end(), s);
+    return source[std::min(size_t(i - at.begin()), source.size() - 1)];
 }
 Point Route::sample(float s) const {
     if (path.empty())
@@ -287,7 +296,8 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     route.steps = steps;
     struct Leg {
         const Road* road;
-        int sign;
+        int edge, sign;
+        Step step() const { return {edge, sign}; }
         float at, from, to;
         Point dir;
         float offset;
@@ -303,12 +313,12 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         const float from = i ? 0 : start, to = i + 1 == steps.size() ? end : r.length();
         if (to <= from)
             continue;
-        legs.push_back({&r, s, total, from, to, r.direction(s), r.laneOffset(s)});
+        legs.push_back({&r, id, s, total, from, to, r.direction(s), r.laneOffset(s)});
         total += to - from;
     }
     if (legs.empty())
         return {};
-    route.append(legs.front().sample(0));
+    route.append(legs.front().sample(0), legs.front().step());
     // A junction often spans several very short road fragments. Trim the entrance and exit by
     // distance along the street, so an inside lane cannot fold backwards at a fragment boundary.
     struct Bend {
@@ -340,25 +350,30 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     size_t j = 0;
     for (const auto& bend : bends) {
         while (j + 1 < legs.size() && legs[j].finish() < bend.begin) {
-            route.append(legs[j].sample(legs[j].finish()));
+            route.append(legs[j].sample(legs[j].finish()), legs[j].step());
             ++j;
         }
+        size_t cursor = j;
         const auto a = legs[j].sample(bend.begin), u = legs[j].dir;
         while (j + 1 < legs.size() && legs[j].finish() < bend.end)
             ++j;
         const auto b = legs[j].sample(bend.end), v = legs[j].dir;
-        route.append(a);
+        route.append(a, legs[cursor].step());
         const float span = distance(a, b);
         const float handle = span * (.33f + .068f * (1 - dot(u, v)));
         const auto c = a + u * handle, d = b - v * handle;
         const int count = std::max(2, int(std::ceil(span / 1.2f)));
         for (int k = 1; k <= count; k++) {
             const float h = float(k) / count;
-            route.append(mix(mix(mix(a, c, h), mix(c, d, h), h), mix(mix(c, d, h), mix(d, b, h), h), h));
+            const float distanceAlong = mix(bend.begin, bend.end, h);
+            while (cursor < j && legs[cursor].finish() < distanceAlong)
+                ++cursor;
+            route.append(mix(mix(mix(a, c, h), mix(c, d, h), h), mix(mix(c, d, h), mix(d, b, h), h), h),
+                         legs[cursor].step());
         }
     }
     for (; j < legs.size(); ++j)
-        route.append(legs[j].sample(legs[j].finish()));
+        route.append(legs[j].sample(legs[j].finish()), legs[j].step());
     return route;
 }
 
@@ -393,7 +408,7 @@ Route Graph::plan(Point p, Point dir, Point goal, float y) const {
         const float rate = 50.f / std::max(1, road.limit);
         const auto a = road.lanePoint(step.sign, begin), b = road.lanePoint(step.sign, length);
         const float t = fraction(goal, a, b);
-        const float gap = distance(mix(a, b, t), goal) + (road.deck ? 30.f : 0.f);
+        const float gap = distance(mix(a, b, t), goal) + (road.layer() != 0 ? 30.f : 0.f);
         const float travel = (length - begin) * rate;
         const bool near = gap <= arrivalRadius;
         const float score = cost + t * travel + gap * (near ? 5.f : 50.f);

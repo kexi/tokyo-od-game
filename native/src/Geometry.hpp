@@ -77,6 +77,7 @@ struct Mesh {
     void pole(F3 a, F3 b, float r, F4 tint, uint32_t kind = Matte, int sides = 8);
     void strip(Point a, Point b, float ya, float yb, float w, F4 color, uint32_t type, uint32_t texture = 0);
 };
+void drawUnderpass(Mesh& mesh, const City& city, const Road& r, int asphalt, float distance);
 struct Joint {
     string name;
     Mat origin;
@@ -159,7 +160,7 @@ struct Frame {
     int wipers = 0, indicator = 0;
     float sweep = 0, rpm = 0, fuel = 1, temperature = 0;
     bool handbrake = false;
-    vector<Point> arrows;
+    vector<Mat> arrows;
     std::optional<Point> destination;
 };
 class Instances {

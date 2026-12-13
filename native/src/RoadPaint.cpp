@@ -1,0 +1,69 @@
+#include "RoadPaint.hpp"
+
+namespace tokyo {
+namespace {
+struct Footprint {
+    // Each half-plane can add at most one vertex to a convex polygon.
+    std::array<F3, 7> points{};
+    size_t size = 0;
+    Footprint clip(F3 axis, float bound) const {
+        Footprint next;
+        if (size < 3)
+            return next;
+        F3 a = points[size - 1];
+        float u = simd_dot(axis, a) - bound;
+        for (size_t i = 0; i < size; ++i) {
+            const F3 b = points[i];
+            const float v = simd_dot(axis, b) - bound;
+            const bool crosses = (u > 0 && v < 0) || (v > 0 && u < 0);
+            if (crosses)
+                next.points[next.size++] = a + (b - a) * (u / (u - v));
+            if (v <= 0)
+                next.points[next.size++] = b;
+            a = b;
+            u = v;
+        }
+        return next;
+    }
+};
+} // namespace
+void RoadPaint::add(const Mesh& mesh) {
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const auto& v = mesh.vertices[mesh.indices[i]];
+        if (v.kind != Asphalt)
+            continue;
+        const F3 a = v.p, b = mesh.vertices[mesh.indices[i + 1]].p, c = mesh.vertices[mesh.indices[i + 2]].p;
+        const auto lo = simd_min(a, simd_min(b, c)), hi = simd_max(a, simd_max(b, c));
+        index.add(int(patches.size()), {lo.x, lo.z}, {hi.x, hi.z});
+        patches.push_back({a, b, c});
+    }
+}
+void RoadPaint::stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface) {
+    const auto mid = (start + end) * .5f;
+    const auto dir = unit(end - start);
+    const auto x = xyz(dir), z = xyz(left(dir));
+    const float half = distance(end, start) * .5f, side = width * .5f;
+    const auto offset = xyz(mid);
+    constexpr F3 up{0, 1, 0};
+    ++stamp;
+    index.visit(mid, half + side, [&](int id) {
+        auto& patch = patches[id];
+        if (patch.visit == stamp)
+            return;
+        patch.visit = stamp;
+        const Footprint plane{{patch.a - offset, patch.b - offset, patch.c - offset}, 3};
+        const auto polygon = plane.clip(x, half).clip(-x, half).clip(z, side).clip(-z, side);
+        if (polygon.size < 3)
+            return;
+        // This is a ground crossing. Its footprint can also intersect the
+        // expressway above or the lower carriageway under a portal.
+        const bool otherLevel = std::abs(polygon.points.front().y - surface) > 1.7f;
+        if (otherLevel)
+            return;
+        const auto origin = offset + up * .019f;
+        for (size_t i = 2; i < polygon.size; ++i)
+            target.tri(polygon.points.front() + origin, polygon.points[i - 1] + origin,
+                       polygon.points[i] + origin, color, PaintLine, up);
+    });
+}
+} // namespace tokyo

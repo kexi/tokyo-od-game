@@ -126,6 +126,10 @@ void Guidance::install(const City& city, Route path) {
     const auto& g = city.graph;
     std::unordered_set<int> seen;
     for (size_t j = 1; j < route.path.size(); j++) {
+        const auto step = route.source[j];
+        const bool separate = step && g.roads[step.edge].layer() != 0;
+        if (separate)
+            continue;
         const auto a = route.path[j - 1], b = route.path[j];
         const Point d = unit(b - a);
         const float len = distance(a, b);
@@ -156,7 +160,9 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
         return 0;
     const auto& g = city.graph;
     const Point p = route.sample(along), d = direction();
-    const auto m = g.locate(p, 10, d);
+    const auto at = route.stepAt(along);
+    const bool separated = at && g.roads[at.edge].layer() != 0;
+    const auto m = separated ? Match{at, p} : g.locate(p, 10, d);
     float target = 8;
     if (m) {
         const auto& road = g.roads[m.step.edge];
@@ -205,7 +211,7 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
         return false;
     const auto& r = city.graph.roads[m.step.edge];
     const bool large = model == "bus" || model == "truck10t";
-    if (r.width < (large ? 7 : 3.7f) || r.closed || r.deck)
+    if (r.width < (large ? 7 : 3.7f) || r.closed || r.layer() != 0)
         return false;
     const Point start = r.lanePoint(m.step.sign, m.along);
     if (distance(start, avoid) < clearance)
@@ -253,7 +259,7 @@ void Traffic::populate(const City& city, Point center) {
         const bool bike = !crossing && seed % 12 == 0;
         const float t = crossing ? 0.f : random01(seed + 4);
         const Point p = mix(a, b, t);
-        const float height = city.ground(p) + (city.survey.terrain.empty() ? -.032f : .12f);
+        const float height = city.surfaceHeight(p) + (city.survey.terrain.empty() ? -.032f : .12f);
         for (auto q : {a, b, p})
             if (city.blocked(q, height, .39f))
                 return;
@@ -281,7 +287,7 @@ void Traffic::populate(const City& city, Point center) {
         if (people.size() >= 95 || !seen.insert(id).second)
             return;
         const auto& r = city.graph.roads[id];
-        if (r.deck || r.width < 4 || distance(r.a, center) > 158 || r.length() < 7.f)
+        if (r.layer() != 0 || r.width < 4 || distance(r.a, center) > 158 || r.length() < 7.f)
             return;
         for (int side : {1, -1}) {
             if (hash32(sequence++ + id) % 3 != 0 && distance(r.a, center) > 75)
@@ -293,8 +299,8 @@ void Traffic::populate(const City& city, Point center) {
             const int n = std::max(1, int(std::ceil(distance(a, b))));
             for (int i = 0; i <= n; ++i) {
                 const auto p = mix(a, b, float(i) / n);
-                if (city.roadGap(p) < .42f || city.junctionGap(p) < .4f ||
-                    city.blocked(p, city.ground(p), .44f)) {
+                if (city.nearCut(p, .44f) || city.roadGap(p) < .42f || city.junctionGap(p) < .4f ||
+                    city.blocked(p, city.surfaceHeight(p), .44f)) {
                     clear = false;
                     break;
                 }
@@ -403,9 +409,9 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
         const auto d = unit(person.end - person.start);
         auto& pose = person.pose;
         pose.p = mix(person.start, person.end, person.progress);
-        pose.height = city.ground(pose.p) + (person.crossing               ? .045f
-                                             : city.survey.terrain.empty() ? -.032f
-                                                                           : .12f);
+        pose.height = city.surfaceHeight(pose.p) + (person.crossing               ? .045f
+                                                    : city.survey.terrain.empty() ? -.032f
+                                                                                  : .12f);
         pose.stride = .48f * std::sin(5.15f * person.progress * gap);
         pose.yaw += angleDelta(pose.yaw, yawOf(d)) * saturate(dt * 8);
     }

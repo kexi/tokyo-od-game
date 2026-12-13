@@ -5,7 +5,7 @@ namespace tokyo {
 namespace {
 using namespace rules;
 bool groundRoad(const Road& road) {
-    return !road.deck && !road.bridge && !road.underground;
+    return road.layer() == 0 && !road.bridge && !road.underground;
 }
 struct Measurement {
     float offset = 0, width = 0, median = 0;

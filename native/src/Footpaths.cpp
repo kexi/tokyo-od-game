@@ -12,7 +12,7 @@ std::optional<Point> waitPoint(const City& city, Point origin, Point out) {
         const bool uncharted = !surface && i >= 5 && city.junctionGap(p) > .45f;
         if ((!walkway && !uncharted) || city.roadGap(p) < .60f)
             continue;
-        const bool clear = !city.blocked(p, city.ground(p), .42f);
+        const bool clear = !city.nearCut(p, .42f) && !city.blocked(p, city.surfaceHeight(p), .42f);
         if (clear)
             return p;
     }
@@ -28,7 +28,7 @@ Ring refugePoints(const City& city, Point a, Point b) {
         const float along = sample * .5f;
         const auto p = a + dir * along;
         const bool safe = city.surfaceAt(p) == Feature::Island && city.roadGap(p) > .62f &&
-                          !city.blocked(p, city.ground(p), .48f);
+                          !city.nearCut(p, .48f) && !city.blocked(p, city.surfaceHeight(p), .48f);
         if (safe) {
             if (begin < 0)
                 begin = along;
@@ -65,7 +65,11 @@ void City::buildWalkways() {
             const auto a = points[i - 1], b = points[i];
             const float speed = distance(a, b) / seconds;
             // A walker who cannot clear this phase would wait on the kerb forever.
-            const bool possible = speed <= 1.72f && distance(a, b) >= 5;
+            bool crossesCut = false;
+            const float span = distance(a, b);
+            for (float t = 0; openCuts && t <= span && !crossesCut; t += .5f)
+                crossesCut = nearCut(mix(a, b, t / span), .3f);
+            const bool possible = !crossesCut && speed <= 1.72f && span >= 5;
             if (possible)
                 walkLegs.push_back({a, b, c.signal, speed});
         }
@@ -102,9 +106,11 @@ void City::prepareArrival(Route& route, Point goal) const {
         if (back == 0)
             return;
         const auto count = size_t(std::lower_bound(route.at.begin(), route.at.end(), at) - route.at.begin());
+        const auto step = route.stepAt(at);
         route.at.resize(count);
         route.path.resize(count);
-        route.append(p);
+        route.source.resize(count);
+        route.append(p, step);
         return;
     }
 }

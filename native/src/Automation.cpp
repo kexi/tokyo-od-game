@@ -36,6 +36,8 @@ Json describePlace(const Place& item, int id, Point p) {
             {"lon", geo.lon}};
 }
 Json nextLight(const Game& game) {
+    if (game.deck || game.underpass)
+        return nullptr;
     const auto& graph = game.city->graph;
     const auto facing = game.direction(), front = game.position() + facing * (game.walking ? 0 : 2.16f);
     float nearest = 125;
@@ -66,6 +68,47 @@ const char* surfaceName(std::optional<Feature::Kind> surface) {
            : surface == Feature::Water       ? "water"
                                              : "unknown";
 }
+Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
+    int covered = 0, exposed = 0, steep = 0, isolated = 0;
+    float grade = 0, clearance = 1e6f;
+    auto examples = Json::array();
+    for (size_t i = 0; i < graph.roads.size(); ++i) {
+        const auto& r = graph.roads[i];
+        const bool nearby = r.underpass && distance(nearest(center, r.a, r.b), center) <= radius;
+        if (!nearby)
+            continue;
+        const float slope = std::abs(r.y1 - r.y0) / std::max(.01f, r.length());
+        const float cover = std::min(r.rim0 - r.y0, r.rim1 - r.y1);
+        grade = std::max(grade, slope);
+        if (r.underground) {
+            ++covered;
+            clearance = std::min(clearance, cover);
+        } else {
+            ++exposed;
+        }
+        const bool unlinked = graph.nodes[r.from].out.size() == 1 || graph.nodes[r.to].out.size() == 1;
+        const bool sharp = slope > underpassGrade + .0001f;
+        isolated += int(unlinked);
+        steep += int(sharp);
+        const bool report = (sharp || unlinked) && examples.size() < limit;
+        if (report)
+            examples.push_back({{"roadId", i},
+                                {"grade", slope},
+                                {"unlinked", unlinked},
+                                {"covered", r.underground},
+                                {"tag", r.tunnel},
+                                {"name", r.name},
+                                {"a", {r.a.x, r.a.z, r.y0, r.rim0}},
+                                {"b", {r.b.x, r.b.z, r.y1, r.rim1}}});
+    }
+    return {{"open", exposed},
+            {"covered", covered},
+            {"unlinked", isolated},
+            {"steep", steep},
+            {"maxGrade", grade},
+            {"minDepthM", covered ? Json(rounded(clearance)) : Json(nullptr)},
+            {"examples", std::move(examples)}};
+}
 Json auditRoads(const City& city, Point center, float radius, size_t limit) {
     const auto& graph = city.graph;
     struct Totals {
@@ -87,7 +130,7 @@ Json auditRoads(const City& city, Point center, float radius, size_t limit) {
     vector<Json> regressions;
     int segments = 0, fitted = 0, samples = 0, entered = 0, leftWalk = 0;
     for (const auto& road : graph.roads) {
-        const bool ground = !road.deck && !road.bridge && !road.underground;
+        const bool ground = road.layer() == 0 && !road.bridge && !road.underground;
         if (!ground)
             continue;
         const auto a = road.a - graph.nodes[road.from].adjustment;
@@ -143,6 +186,7 @@ Json auditRoads(const City& city, Point center, float radius, size_t limit) {
     return {{"regressions", std::move(regressions)},
             {"radiusM", radius},
             {"segments", segments},
+            {"underpasses", auditUnderpasses(graph, center, radius, limit)},
             {"fitted", fitted},
             {"samples", samples},
             {"before", before.describe()},
@@ -233,6 +277,7 @@ Json surroundings(const Game& game, const Json& request) {
         result["lane"] = {{"roadId", match.step.edge},
                           {"widthM", road.width},
                           {"fitted", road.fitted},
+                          {"underpass", road.underpass},
                           {"shiftM", rounded(road.fitShift * match.step.sign)},
                           {"medianM", rounded(road.median)},
                           {"forward", road.lanes(match.step.sign)},
@@ -260,7 +305,7 @@ Json surroundings(const Game& game, const Json& request) {
             const auto surface = game.city->surfaceAt(q);
             const auto* name = surfaceName(surface);
             const auto ground = game.city->ground(q);
-            const auto nearest = graph.locate(q, 32, facing);
+            const auto nearest = graph.locate(q, 32, facing, ground, false);
             Json row = {{"leftM", offset},
                         {"groundM", rounded(ground)},
                         {"sourceM", rounded(game.city->survey.height(q))},
@@ -271,6 +316,11 @@ Json surroundings(const Game& game, const Json& request) {
                 row["sideM"] = rounded(nearest.side);
                 const auto& road = graph.roads[nearest.step.edge];
                 row["widthM"] = rounded(road.width);
+                row["underpass"] = road.underpass;
+                row["covered"] = road.underground;
+                row["grade"] = (road.y1 - road.y0) / road.length() * nearest.step.sign;
+                row["rimM"] = rounded(game.city->surfaceHeight(q));
+                row["inCut"] = game.city->nearCut(q);
                 row["fitted"] = road.fitted;
                 row["forward"] = road.lanes(nearest.step.sign);
                 row["opposing"] = road.lanes(-nearest.step.sign);
@@ -358,13 +408,14 @@ Json Automation::state() const {
               {"lon", geo.lon},
               {"x", rounded(pos.x)},
               {"z", rounded(pos.z)},
-              {"y", rounded(g.walking ? city->ground(pos) : d.car.height)},
+              {"y", rounded(g.walking ? city->surfaceHeight(pos) : d.car.height)},
               {"bearing", rounded(bearing)},
               {"town", g.address}}},
             {"road",
              {{"name", g.street},
               {"limitKmh", g.limit},
               {"deck", g.deck},
+              {"underpass", g.underpass},
               {"posted", g.posted},
               {"crosswalkGapM", rounded(city->crossingGap(pos))}}},
             {"driver",

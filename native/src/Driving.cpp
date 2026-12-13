@@ -159,7 +159,7 @@ void Game::checkRules(Point before, float dt) {
         }
     } else
         reverseTurn = 0;
-    if (road.deck)
+    if (road.layer() != 0)
         return;
     const auto nose = d * 2.16f;
     graph.stopGrid.visit(car.p, 11, [&](int index) {
@@ -187,11 +187,12 @@ void Game::environmentUpdate() {
     if (!match) {
         limit = 0;
         street = "";
-        posted = deck = false;
+        posted = deck = underpass = false;
         return;
     }
     const auto& road = city->graph.roads[match.step.edge];
     deck = road.deck;
+    underpass = road.underpass;
     street = road.name;
     limit = match.gap < road.width * .5f + 1 ? road.limit : 0;
     posted = road.posted;
@@ -200,7 +201,8 @@ void Game::replan() {
     const auto p = position(), d = direction();
     Route route;
     if (mission) {
-        route = city->graph.plan(p, d, mission->destination.p, walking ? city->ground(p) : driver.car.height);
+        route = city->graph.plan(p, d, mission->destination.p,
+                                 walking ? city->surfaceHeight(p) : driver.car.height);
         if (automatic)
             city->prepareArrival(route, mission->destination.p);
     } else if (automatic)
@@ -301,7 +303,7 @@ void Game::movement(float dt) {
         walkYaw = std::remainder(walkYaw + keys.turn * dt * 2.35f, 2 * pi);
         const float stride = (keys.throttle - keys.brake) * dt * (keys.run ? 4.65f : 1.48f);
         const auto q = foot + heading(walkYaw) * stride;
-        if (!city->blocked(q, city->ground(q), .29f)) {
+        if (!city->nearCut(q, .29f) && !city->blocked(q, city->surfaceHeight(q), .29f)) {
             foot = q;
             walkPhase += stride * 5.1f;
         }
@@ -518,7 +520,7 @@ Frame Game::frame() const {
     result.headlights = lights;
     result.car.lights.x = lights ? (driver.high ? 2.f : 1.f) : 0.f;
     const auto p = position();
-    const float y = walking ? city->ground(p) + .15f : result.car.height;
+    const float y = walking ? city->surfaceHeight(p) + .15f : result.car.height;
     const bool title = screen == Screen::Title;
     const bool rear = keys.reverseView;
     const int mode = title ? 0 : camera;
@@ -576,8 +578,14 @@ Frame Game::frame() const {
     }
     if (mission) {
         result.destination = mission->destination.p;
-        for (int i = 9; i <= 65 && i < guide.remaining(); i += 9)
-            result.arrows.push_back(guide.route.sample(guide.along + i));
+        for (int i = 9; i <= 65 && i < guide.remaining(); i += 9) {
+            const auto step = guide.route.stepAt(guide.along + i);
+            if (!step)
+                continue;
+            const auto& road = city->graph.roads[step.edge];
+            const auto point = guide.route.sample(guide.along + i);
+            result.arrows.push_back(pose(point, road.height(point) + .12f, yawOf(guide.direction(i))));
+        }
     }
     return result;
 }

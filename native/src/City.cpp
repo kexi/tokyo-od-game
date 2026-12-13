@@ -372,7 +372,8 @@ void streets(City& city, Sources& source) {
     std::set<string> covered;
     Grid live(50);
     vector<Road> raw;
-    auto insert = [&](Point a, Point b, float width, bool bridge) {
+    vector<RoadEdge> edges;
+    auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false) {
         if (distance(a, b) < .6f)
             return;
         Road r;
@@ -380,12 +381,20 @@ void streets(City& city, Sources& source) {
         r.b = b;
         r.width = width;
         r.bridge = bridge;
+        r.tunnel = tunnel;
         r.forward = r.backward = width > 17 ? 3 : (width >= 12.8f ? 2 : 1);
         live.add(int(raw.size()), a, b);
         raw.push_back(std::move(r));
     };
     for (const auto& block : city.survey.blocks) {
         for (const auto& f : block->features) {
+            const bool edge = f.kind == Feature::RoadEdge;
+            if (edge) {
+                for (const auto& line : f.rings)
+                    for (size_t j = 1; j < line.size(); ++j)
+                        edges.push_back({line[j - 1], line[j]});
+                continue;
+            }
             if (f.kind != Feature::Road) {
                 if (f.kind != Feature::Footprint)
                     city.polygons.push_back({f.kind, f.rings});
@@ -394,7 +403,7 @@ void streets(City& city, Sources& source) {
             covered.insert(block->tile.key());
             for (const auto& line : f.rings)
                 for (size_t i = 1; i < line.size(); ++i)
-                    insert(line[i - 1], line[i], f.width, f.bridge);
+                    insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel);
         }
     }
     const size_t surveyed = raw.size();
@@ -445,6 +454,8 @@ void streets(City& city, Sources& source) {
             source.segments.push_back(std::move(piece));
         }
     }
+    if (!city.survey.terrain.empty())
+        fitUnderpasses(source.segments, edges, [&](Point p) { return city.ground(p); });
 }
 bool special(const Catalog& catalog, Point p, float pad) {
     for (const auto& l : catalog.landmarks) {
@@ -523,7 +534,7 @@ void architecture(const Catalog& catalog, City& city) {
     if (!city.buildings.empty())
         return;
     for (const auto& r : city.graph.roads) {
-        if (r.deck || r.length() < 6)
+        if (r.layer() != 0 || r.length() < 6)
             continue;
         const auto d = r.direction(), l = left(d);
         for (int side : {-1, 1}) {
@@ -674,11 +685,12 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     for (size_t i = 0; i < graph.nodes.size(); ++i) {
         const auto& n = graph.nodes[i];
-        if (!n.junction() || graph.roads[n.out.front().edge].deck)
+        if (!n.junction() || graph.roads[n.out.front().edge].layer() != 0)
             continue;
         const Point half{n.radius + 4, n.radius + 4};
         junctions.add(int(i), n.p - half, n.p + half);
     }
+    indexUnderpasses();
     architecture(catalog, *this);
     buildRailway();
     buildWalkways();
@@ -690,6 +702,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"buildings", buildings.size()},
                        {"trees", trees.size()},
                        {"openStructures", openStructures},
+                       {"openCuts", openCuts},
+                       {"coveredCuts", coveredCuts},
                        {"railSpans", rails.size()},
                        {"railPiers", piers.size()},
                        {"online", survey.online()}});
@@ -719,7 +733,7 @@ float City::roadGap(Point p) const {
     float gap = 100;
     graph.edges.visit(p, 21, [&](int id) {
         const auto& road = graph.roads[id];
-        if (road.deck || road.underground)
+        if (road.layer() != 0 || road.underground)
             return;
         gap = std::min(gap, distance(p, nearest(p, road.a, road.b)) - road.laneSpan() * .5f);
     });
@@ -757,10 +771,10 @@ bool City::collision(Point p, Point dir, float height, float halfWidth, float ha
 float City::roadHeight(Point p, float last) const {
     const auto match = graph.locate(p, 22, {}, last, false);
     if (!match)
-        return ground(p);
+        return surfaceHeight(p);
     const auto& r = graph.roads[match.step.edge];
     if (match.gap > r.width * .5f + .4f)
-        return ground(p);
+        return surfaceHeight(p);
     return r.height(p);
 }
 Match City::spawn(Point p, Point dir) const {
@@ -778,7 +792,7 @@ Match City::spawn(Point p, Point dir) const {
     auto search = [&](float range) {
         graph.edges.visit(p, range, [&](int id) {
             const auto& road = graph.roads[id];
-            if (road.deck || road.closed || road.width < 3 || road.length() < 3.6f)
+            if (road.layer() != 0 || road.closed || road.width < 3 || road.length() < 3.6f)
                 return;
             for (int sign : {1, -1}) {
                 if (!road.lanes(sign))

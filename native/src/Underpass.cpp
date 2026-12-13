@@ -1,0 +1,408 @@
+#include "City.hpp"
+#include <queue>
+
+namespace tokyo {
+namespace {
+struct Link {
+    int end;
+    float length;
+};
+struct Station {
+    Point p, dir;
+    float width = 0;
+    vector<Link> links;
+    bool tunnel = false;
+    float approach = 1e6f, ground = 0, rim = 0, measured = 0, floor = 1e6f;
+};
+using SurveyLine = std::function<float(Point)>;
+
+class Profiles {
+    vector<Station> stations;
+    vector<std::array<int, 2>> links;
+    Grid index{12}, boundary{32};
+    const std::span<const RoadEdge> edges;
+    const SurveyLine& height;
+
+    int insert(Point p, Point dir, float width, bool tunnel) {
+        int id = -1;
+        index.visit(p, .7f, [&](int i) {
+            const auto& s = stations[i];
+            const bool same = distance(p, s.p) < .7f && std::abs(dot(dir, s.dir)) > .875f &&
+                              std::abs(width - s.width) < std::max(1.5f, width * .45f);
+            if (same)
+                id = i;
+        });
+        if (id < 0) {
+            id = int(stations.size());
+            auto& s = stations.emplace_back();
+            s.p = p;
+            s.dir = dir;
+            s.width = width;
+            index.add(id, p, p);
+        }
+        stations[id].tunnel |= tunnel;
+        return id;
+    }
+
+    // A road edge must continue along both sides. A single kerb belongs just
+    // as often to a nearby side street as to the bank of the cutting.
+    float opening(const Road& r) const {
+        const auto p = (r.a + r.b) * .5f, dir = r.direction();
+        float leftGap = 10, rightGap = 10;
+        boundary.visit(p, 10, [&](int i) {
+            const auto [a, b] = edges[i];
+            if (std::abs(dot(unit(b - a), dir)) < .92f)
+                return;
+            const auto delta = nearest(p, a, b) - p;
+            if (std::abs(dot(delta, dir)) > 1.2f)
+                return;
+            const float d = dot(delta, left(dir));
+            if (d > 3.3f)
+                leftGap = std::min(leftGap, d);
+            else if (d < -3.3f)
+                rightGap = std::min(rightGap, -d);
+        });
+        const bool pair = std::max(leftGap, rightGap) < 9.9f && std::abs(leftGap - rightGap) < 3.75f;
+        return pair ? clamp(leftGap + rightGap - .4f, 7.f, 14.f) : clamp(r.width, 7.f, 13.f);
+    }
+    void profile(Station& s) const {
+        const auto d = left(s.dir);
+        s.ground = height(s.p);
+        s.measured = std::min({s.ground, height(s.p - d * 2), height(s.p + d * 2)});
+        auto side = [&](Point n) {
+            return std::max({height(s.p + n * 11), height(s.p + n * 14), height(s.p + n * 17)});
+        };
+        const auto a = side(d), b = side(-d);
+        const bool banks = std::abs(a - b) < 2.75f;
+        s.rim = banks ? std::max(s.ground, (a + b) * .5f) : s.ground;
+    }
+    using Entry = std::pair<float, int>;
+    using Queue = std::priority_queue<Entry, vector<Entry>, std::greater<Entry>>;
+    // Minimum envelope along each connected branch. Using the raw DEM on
+    // a tunnel roof would lift the lower road up six metres at a crossing.
+    void relax(Queue& queue, float Station::* field, float slope, float maxApproach) {
+        while (!queue.empty()) {
+            const auto [val, i] = queue.top();
+            queue.pop();
+            auto& s = stations[i];
+            if (val > s.*field || s.approach > maxApproach)
+                continue;
+            for (auto [end, span] : s.links) {
+                auto& next = stations[end];
+                const float cost = val + span * slope;
+                if (cost >= next.*field)
+                    continue;
+                next.*field = cost;
+                queue.emplace(cost, end);
+            }
+        }
+    }
+
+  public:
+    Profiles(std::span<const RoadEdge> edges, const SurveyLine& height) : edges(edges), height(height) {}
+    void fit(vector<Road>& roads) {
+        const bool hasTunnel =
+            std::any_of(roads.begin(), roads.end(), [](const Road& r) { return r.tunnel; });
+        if (!hasTunnel)
+            return;
+        links.resize(roads.size(), {-1, -1});
+        for (size_t i = 0; i < roads.size(); ++i) {
+            const auto& r = roads[i];
+            if (r.deck || r.bridge || r.surveyWidth <= 0)
+                continue;
+            const int a = insert(r.a, r.direction(), r.surveyWidth, r.tunnel);
+            const int b = insert(r.b, r.direction(), r.surveyWidth, r.tunnel);
+            if (a == b)
+                continue;
+            const float d = distance(stations[a].p, stations[b].p);
+            links[i] = {a, b};
+            stations[a].links.push_back({b, d});
+            stations[b].links.push_back({a, d});
+        }
+        Queue queue;
+        for (size_t i = 0; i < stations.size(); ++i) {
+            auto& s = stations[i];
+            if (s.tunnel) {
+                s.approach = 0;
+                queue.emplace(0, int(i));
+            }
+        }
+        constexpr float rampLength = 180;
+        relax(queue, &Station::approach, 1, rampLength);
+        for (size_t i = 0; i < stations.size(); ++i) {
+            auto& s = stations[i];
+            if (s.approach > rampLength)
+                continue;
+            profile(s);
+            const float depth = s.rim - s.measured;
+            const bool evidence = depth > 1.8f;
+            if (!evidence)
+                continue;
+            s.floor = std::max(s.measured, s.rim - 9.f);
+            queue.emplace(s.floor, int(i));
+        }
+        if (queue.empty())
+            return;
+        relax(queue, &Station::floor, underpassGrade, rampLength);
+        for (size_t i = 0; i < stations.size(); ++i) {
+            auto& s = stations[i];
+            const bool overRoad = s.tunnel && s.floor < s.rim - .7f;
+            if (!overRoad)
+                continue;
+            s.floor = std::min(s.floor, s.rim - 6.1f);
+            queue.emplace(s.floor, int(i));
+        }
+        relax(queue, &Station::floor, underpassGrade, rampLength);
+        for (size_t i = 0; i < edges.size(); ++i)
+            boundary.add(int(i), edges[i].a, edges[i].b);
+        vector<float> widths(roads.size());
+        for (size_t i = 0; i < roads.size(); ++i) {
+            auto& r = roads[i];
+            const auto [u, v] = links[i];
+            if (u < 0)
+                continue;
+            const auto& a = stations[u];
+            const auto& b = stations[v];
+            const float depth = std::max(a.rim - a.floor, b.rim - b.floor);
+            const bool cut = std::max(a.approach, b.approach) <= rampLength && depth > .42f;
+            if (!cut)
+                continue;
+            r.underpass = true;
+            r.rim0 = a.rim;
+            r.rim1 = b.rim;
+            r.y0 = std::min(a.ground, a.floor);
+            r.y1 = std::min(b.ground, b.floor);
+            r.underground = r.tunnel && std::min(r.rim0 - r.y0, r.rim1 - r.y1) > 4.7f;
+            widths[i] = opening(r);
+            r.width = widths[i];
+        }
+        // The roof hides the edging in precisely the sections where a step in
+        // width would be most visible. Carry measured widths through the bore.
+        for (size_t i = 0; i < roads.size(); ++i) {
+            auto& r = roads[i];
+            if (!r.underpass)
+                continue;
+            const auto [u, v] = links[i];
+            stations[u].width = std::max(stations[u].width, widths[i]);
+            stations[v].width = std::max(stations[v].width, widths[i]);
+        }
+        for (size_t i = 0; i < roads.size(); ++i) {
+            auto& r = roads[i];
+            if (!r.underpass)
+                continue;
+            const auto [u, v] = links[i];
+            r.width = std::min(14.f, (stations[u].width + stations[v].width) * .5f);
+            if (r.forward && r.backward && r.width > 11.8f) {
+                r.forward = r.backward = 2;
+                r.median = .55f;
+                r.paintWidth = 2.85f;
+            }
+        }
+    }
+};
+} // namespace
+
+void fitUnderpasses(vector<Road>& roads, std::span<const RoadEdge> edges, const SurveyLine& height) {
+    Profiles(edges, height).fit(roads);
+}
+
+void Graph::joinUnderpasses() {
+    const bool needed = std::any_of(roads.begin(), roads.end(), [](const Road& r) { return r.underpass; });
+    if (!needed)
+        return;
+    // Snapping an approach to its street can shorten the last segment or
+    // raise its foot. Bound slopes on the final graph, keeping street heights.
+    struct Height {
+        float ceiling = 1e6f, inverted = 1e6f;
+        bool pinned = false;
+    };
+    vector<Height> heights(nodes.size());
+    for (const auto& road : roads) {
+        if (!road.underpass)
+            continue;
+        heights[road.from].ceiling = road.y0;
+        heights[road.to].ceiling = road.y1;
+    }
+    for (const auto& road : roads) {
+        if (road.layer() != 0)
+            continue;
+        for (int id : {road.from, road.to}) {
+            auto& h = heights[id];
+            if (h.ceiling == 1e6f)
+                continue;
+            h.inverted = -h.ceiling;
+            h.pinned = true;
+        }
+    }
+    auto envelope = [&](float Height::* field) {
+        using Item = std::pair<float, int>;
+        std::priority_queue<Item, vector<Item>, std::greater<Item>> queue;
+        for (size_t i = 0; i < heights.size(); ++i)
+            if (heights[i].*field < 1e6f)
+                queue.emplace(heights[i].*field, int(i));
+        while (!queue.empty()) {
+            const auto [value, id] = queue.top();
+            queue.pop();
+            if (value > heights[id].*field)
+                continue;
+            for (const auto step : nodes[id].out) {
+                const auto& road = roads[step.edge];
+                if (!road.underpass)
+                    continue;
+                auto next = road.endNode(step.sign);
+                const auto bound = value + road.length() * underpassGrade;
+                if (bound >= heights[next].*field)
+                    continue;
+                heights[next].*field = bound;
+                queue.emplace(bound, next);
+            }
+        }
+    };
+    envelope(&Height::ceiling);
+    envelope(&Height::inverted);
+    auto adjusted = [&](int id, float original) {
+        const auto& h = heights[id];
+        return h.pinned ? original : std::max(h.ceiling, -h.inverted);
+    };
+    for (auto& road : roads) {
+        if (!road.underpass)
+            continue;
+        road.y0 = adjusted(road.from, road.y0);
+        road.y1 = adjusted(road.to, road.y1);
+    }
+}
+
+std::array<Point, 4> City::cutOutline(const Road& r) const {
+    auto side = [&](const Node& n, Point forward) {
+        const auto normal = left(r.direction());
+        for (auto link : n.out) {
+            const auto& other = graph.roads[link.edge];
+            if (!other.underpass || &other == &r)
+                continue;
+            const auto u = other.direction(link.sign);
+            const float alignment = dot(forward, u);
+            if (alignment > -.8f)
+                continue;
+            const auto bisector = unit(left(forward - u));
+            const float cosine = dot(normal, bisector);
+            return bisector * ((r.width + other.width) * .25f / cosine);
+        }
+        return normal * (r.width * .5f);
+    };
+    const auto a = side(graph.nodes[r.from], r.direction()), b = side(graph.nodes[r.to], -r.direction());
+    return {r.a + a, r.a - a, r.b - b, r.b + b};
+}
+namespace {
+void subtract(Ring polygon, const std::array<Point, 4>& hole, vector<Ring>& pieces) {
+    for (size_t side = 0; side < 4 && polygon.size() >= 3; ++side) {
+        const auto a = hole[side], d = hole[(side + 1) % 4] - a;
+        Ring within, outside;
+        Point p = polygon.back();
+        float u = cross(d, p - a);
+        for (const auto& q : polygon) {
+            const float v = cross(d, q - a);
+            const bool crosses = (v > 0) != (u > 0);
+            if (crosses) {
+                const auto point = mix(p, q, u / (u - v));
+                within.push_back(point);
+                outside.push_back(point);
+            }
+            (v > 0 ? outside : within).push_back(q);
+            u = v;
+            p = q;
+        }
+        if (outside.size() >= 3)
+            pieces.push_back(std::move(outside));
+        polygon = std::move(within);
+    }
+}
+} // namespace
+bool City::clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const {
+    if (!openCuts)
+        return false;
+    const auto p = (triangle[0] + triangle[1] + triangle[2]) / 3;
+    const float radius =
+        std::sqrt(std::max({squared(p - triangle[0]), squared(p - triangle[1]), squared(p - triangle[2])}));
+    vector<int> candidates;
+    cuts.visit(p, radius, [&](int i) {
+        const auto& r = graph.roads[i];
+        const bool overlaps =
+            !r.underground && distance(p, nearest(p, r.a, r.b)) < radius + r.width * .5f + 3;
+        if (overlaps && std::find(candidates.begin(), candidates.end(), i) == candidates.end())
+            candidates.push_back(i);
+    });
+    if (candidates.empty())
+        return false;
+    visible = {Ring(triangle.begin(), triangle.end())};
+    for (int index : candidates) {
+        const auto hole = cutOutline(graph.roads[index]);
+        vector<Ring> output;
+        for (auto& ring : visible) {
+            bool separate = false;
+            for (size_t k = 0; k < 4 && !separate; ++k) {
+                const auto start = hole[k], d = hole[(k + 1) % 4] - start;
+                separate =
+                    std::all_of(ring.begin(), ring.end(), [&](Point p) { return cross(d, p - start) >= 0; });
+            }
+            if (separate)
+                output.push_back(std::move(ring));
+            else
+                subtract(std::move(ring), hole, output);
+        }
+        visible = std::move(output);
+        if (visible.empty())
+            break;
+    }
+    return true;
+}
+void City::indexUnderpasses() {
+    for (size_t i = 0; i < graph.roads.size(); ++i) {
+        const auto& r = graph.roads[i];
+        if (!r.underpass)
+            continue;
+        cuts.add(int(i), {std::min(r.a.x, r.b.x) - 18, std::min(r.a.z, r.b.z) - 18},
+                 {std::max(r.a.x, r.b.x) + 18, std::max(r.a.z, r.b.z) + 18});
+        if (r.underground)
+            ++coveredCuts;
+        else
+            ++openCuts;
+        const auto corners = cutOutline(r);
+        for (int side : {0, 1}) {
+            const float bottom = std::min(r.y0, r.y1);
+            const float top = std::min(r.rim0, r.rim1) + (r.underground ? -1.f : .85f);
+            if (top > bottom + 1)
+                addWall(corners[side], corners[3 - side], bottom, top);
+        }
+    }
+}
+bool City::nearCut(Point p, float margin) const {
+    bool hit = false;
+    cuts.visit(p, 0, [&](int i) {
+        const auto& r = graph.roads[i];
+        if (r.underground || hit)
+            return;
+        const auto corners = cutOutline(r);
+        for (size_t j = 0; j < corners.size(); ++j) {
+            const auto edge = corners[(j + 1) % 4] - corners[j];
+            if (cross(edge, p - corners[j]) > margin * length(edge))
+                return;
+        }
+        hit = true;
+    });
+    return hit;
+}
+float City::surfaceHeight(Point p) const {
+    float base = ground(p);
+    float nearestBank = 1e6f;
+    cuts.visit(p, 0, [&](int i) {
+        const auto& r = graph.roads[i];
+        const auto q = nearest(p, r.a, r.b);
+        const float gap = distance(p, q) - r.width * .5f;
+        if (gap > 7 || gap >= nearestBank)
+            return;
+        nearestBank = gap;
+        base = mix(ground(p), r.rim(q), saturate((7 - gap) * .22f));
+    });
+    return base;
+}
+} // namespace tokyo

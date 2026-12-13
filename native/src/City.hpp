@@ -1,6 +1,7 @@
 #pragma once
 #include "Core.hpp"
 #include "StreetRules.hpp"
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -49,11 +50,11 @@ struct Building {
     bool covers(Point point) const;
 };
 struct Feature {
-    enum Kind { Road, Water, Footprint, Walk, Island, Park, Track, Carriageway, Junction };
+    enum Kind { Road, Water, Footprint, Walk, Island, Park, Track, Carriageway, Junction, RoadEdge };
     Kind kind = Road;
     vector<Ring> rings;
     float width = 0;
-    bool bridge = false;
+    bool bridge = false, tunnel = false;
     int roadClass = 0;
 };
 struct Block {
@@ -93,6 +94,10 @@ struct Road {
     bool fitted = false, estimatedLanes = false;
     string name;
     bool deck = false, bridge = false, underground = false, noOvertake = false, noChange = false;
+    bool tunnel = false, underpass = false;
+    float rim0 = 0, rim1 = 0;
+    int layer() const { return underpass ? -1 : deck ? 1 : 0; }
+    float rim(Point p) const { return mix(rim0, rim1, fraction(p, a, b)); }
     bool stopForward = false, stopBack = false, posted = false;
     bool parking = false, stopping = false, noUturn = false, slow = false, closed = false;
     float length() const { return distance(a, b); }
@@ -131,6 +136,12 @@ struct Road {
     }
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
 };
+struct RoadEdge {
+    Point a, b;
+};
+constexpr float underpassGrade = .065f;
+void fitUnderpasses(vector<Road>& roads, std::span<const RoadEdge> edges,
+                    const std::function<float(Point)>& height);
 struct LaneEvidence {
     int direction = 0, jartic = -1, forward = 0, backward = 0;
     float width = 0, separation = 0;
@@ -192,13 +203,14 @@ struct Stop {
     }
 };
 struct Route {
-    vector<Step> steps;
+    vector<Step> steps, source;
     Ring path;
     vector<float> at;
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
     float project(Point p, float lower = 0, float upper = 1e9f) const;
-    void append(Point p);
+    void append(Point p, Step edge = {});
+    Step stepAt(float s) const;
     bool empty() const { return path.size() < 2; }
 };
 struct FitSummary {
@@ -217,6 +229,7 @@ struct Graph {
                std::span<Crossing> crossings = {}, std::span<const Point> painted = {},
                std::span<const Polygon> pavement = {});
     void fitStreets(std::span<const Polygon> pavement);
+    void joinUnderpasses();
     void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true) const;
@@ -264,6 +277,13 @@ struct City {
     int openStructures = 0;
     void buildRailway();
     float ceiling(Point p, float margin = 0) const;
+    Grid cuts{32};
+    int openCuts = 0, coveredCuts = 0;
+    void indexUnderpasses();
+    bool nearCut(Point p, float margin = 0) const;
+    std::array<Point, 4> cutOutline(const Road& r) const;
+    bool clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const;
+    float surfaceHeight(Point p) const;
     Grid obstacles{30}, surfaces{24}, junctions{40};
     vector<Building> buildings;
     string district;

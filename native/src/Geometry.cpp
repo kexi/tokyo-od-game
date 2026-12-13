@@ -1,4 +1,5 @@
 #include "Geometry.hpp"
+#include "RoadPaint.hpp"
 #include "Sky.hpp"
 #include <earcut.hpp>
 #include <unordered_set>
@@ -33,17 +34,41 @@ auto flattened(const vector<Ring>& rings) {
     }
     return mapbox::earcut<uint32_t>(data);
 }
+bool emitGroundCuts(Mesh& mesh, const City& city, Point a, Point b, Point c,
+                    const std::function<float(Point)>& y, F4 color, uint32_t kind, uint32_t texture) {
+    vector<Ring> visible;
+    if (!city.clipGround({a, b, c}, visible))
+        return false;
+    auto pos = [&](Point p) { return xyz(p, y(p)); };
+    for (const auto& ring : visible)
+        for (size_t i = 2; i < ring.size(); ++i)
+            mesh.tri(pos(ring[0]), pos(ring[i - 1]), pos(ring[i]), color, kind, up, texture);
+    return true;
+}
 void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Point)>& y, F4 tint,
-             uint32_t kind, int texture = 0) {
+             uint32_t kind, int texture = 0, const City* clip = nullptr) {
     if (rings.empty() || rings.front().size() < 3)
         return;
     const auto triangles = flattened(rings);
-    vector<F3> v;
+    const auto start = uint32_t(mesh.vertices.size());
+    auto add = [&](Point p) {
+        const auto v = xyz(p, y(p));
+        mesh.vertices.push_back({v, up, tint, coords(v, kind, up), kind, uint32_t(texture)});
+    };
     for (const auto& ring : rings)
         for (auto p : ring)
-            v.push_back(xyz(p, y(p)));
-    for (size_t k = 0; k < triangles.size(); k += 3)
-        mesh.tri(v[triangles[k]], v[triangles[k + 1]], v[triangles[k + 2]], tint, kind, up, texture);
+            add(p);
+    const auto point = [&](uint32_t i) {
+        const auto v = mesh.vertices[i].p;
+        return Point{v.x, v.z};
+    };
+    for (size_t k = 0; k < triangles.size(); k += 3) {
+        const auto a = start + triangles[k], b = start + triangles[k + 1], c = start + triangles[k + 2];
+        const bool clipped =
+            clip && emitGroundCuts(mesh, *clip, point(a), point(b), point(c), y, tint, kind, texture);
+        if (!clipped)
+            mesh.indices.insert(mesh.indices.end(), {a, b, c});
+    }
 }
 void disc(Mesh& mesh, Point center, float y, float radius, int sides, F4 tint, uint32_t kind,
           int texture = 0) {
@@ -124,6 +149,9 @@ class Builder {
     }
     void terrain() {
         const Point center = city.center;
+        const auto ground = [&](Point p) {
+            return city.surfaceHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
+        };
         for (int z = -10; z <= 10; z++)
             for (int x = -10; x <= 10; x++) {
                 const auto origin = center + Point{x * 144.f, z * 144.f};
@@ -137,14 +165,29 @@ class Builder {
                 for (int j = 0; j <= cuts; j++)
                     for (int i = 0; i <= cuts; i++) {
                         const auto p = origin + Point{step * i, step * j};
-                        const auto v = xyz(p, city.ground(p) - (city.survey.terrain.empty() ? .036f : .27f));
+                        const auto v = xyz(p, ground(p));
                         mesh.vertices.push_back(
                             {v, up, rgb(0xb6b2a7), coords(v, Pavement, up), Pavement, uint32_t(paving)});
-                        if (i == 0 || j == 0)
-                            continue;
+                    }
+                // Clipping appends extra vertices, so finish the regular grid before
+                // deriving its indices from (i,j).
+                for (int j = 1; j <= cuts; ++j)
+                    for (int i = 1; i <= cuts; ++i) {
+                        const auto p = origin + Point{step * i, step * j};
                         const uint32_t c = base + j * (cuts + 1) + i;
                         const uint32_t a = c - cuts - 2;
-                        mesh.indices.insert(mesh.indices.end(), {a, a + 1, c, c, c - 1, a});
+                        const bool near = city.openCuts && city.nearCut(p, 1.5f * step);
+                        if (!near) {
+                            mesh.indices.insert(mesh.indices.end(), {a, a + 1, c, c, c - 1, a});
+                            continue;
+                        }
+                        const auto corner = p - Point{step, step};
+                        if (!emitGroundCuts(mesh, city, corner, p - Point{0, step}, p, ground, rgb(0xb6b2a7),
+                                            Pavement, paving))
+                            mesh.indices.insert(mesh.indices.end(), {a, a + 1, c});
+                        if (!emitGroundCuts(mesh, city, p, p - Point{step, 0}, corner, ground, rgb(0xb6b2a7),
+                                            Pavement, paving))
+                            mesh.indices.insert(mesh.indices.end(), {c, c - 1, a});
                     }
             }
         for (const auto& poly : city.polygons) {
@@ -155,12 +198,17 @@ class Builder {
             if (poly.kind == Feature::Water) {
                 auto sea = [&](Point a) { return std::min(1.f, city.ground(a)) - .045f; };
                 polygon(mesh, poly.rings, sea, rgb(0x487479), Water);
+            } else if (poly.kind == Feature::Carriageway || poly.kind == Feature::Junction) {
+                const auto surface = [&](Point a) { return city.surfaceHeight(a) - .04f; };
+                polygon(mesh, poly.rings, surface, rgb(0x838688), Asphalt, asphalt, &city);
             } else if (poly.kind == Feature::Walk || poly.kind == Feature::Island) {
-                auto elevation = [&](Point a) { return city.ground(a) + .115f; };
-                polygon(mesh, poly.rings, elevation, rgb(0xd2cdc4), Pavement, paving);
+                auto elevation = [&](Point a) { return city.surfaceHeight(a) + .115f; };
+                polygon(mesh, poly.rings, elevation, rgb(0xd2cdc4), Pavement, paving, &city);
                 for (const auto& ring : poly.rings)
                     for (size_t i = 0; i < ring.size(); i++) {
                         auto a = ring[i], b = ring[(i + 1) % ring.size()];
+                        if (city.nearCut((a + b) * .5f))
+                            continue;
                         auto v = xyz(a, elevation(a)), w = xyz(b, elevation(b));
                         mesh.quad(v, w, w - up * .38f, v - up * .38f, rgb(0xb5b2ac), Concrete);
                         mesh.strip(a, b, v.y + .006f, w.y + .006f, .14f, rgb(0xdfdcd2), Concrete);
@@ -299,6 +347,8 @@ class Builder {
         posts.push_back(p);
     }
     bool freePost(Point p, float radius = .92f) const {
+        if (city.nearCut(p, .55f))
+            return false;
         bool clear = true;
         furnitureGrid.visit(p, radius, [&](int i) {
             if (squared(p - posts[i]) < radius * radius)
@@ -319,10 +369,10 @@ class Builder {
             return false;
         if (!city.onSidewalk(p) && city.junctionGap(p) < .24f)
             return false;
-        return !city.blocked(p, city.ground(p), .32f);
+        return !city.blocked(p, city.surfaceHeight(p), .32f);
     }
     void column(Point p, float top, float range) {
-        const auto ground = city.ground(p);
+        const auto ground = city.surfaceHeight(p);
         prop("pole", resize(pose(p, ground - .25f, 0), 1, top - ground + .25f, 1), p, top - ground, range);
         reservePost(p);
     }
@@ -363,7 +413,7 @@ class Builder {
         if (arm <= 0)
             return;
         const Point center = base - l * arm - d * .07f;
-        const auto y = city.ground(center) + tex.vehicle.height;
+        const auto y = city.surfaceHeight(center) + tex.vehicle.height;
         const auto top = y + tex.vehicle.hang;
         column(base, top + .25f, 420);
         auto& mesh = cell(base, 420);
@@ -394,7 +444,7 @@ class Builder {
             }
             if (best > 1e4f)
                 continue;
-            const float y = city.ground(base) + tex.walking.height;
+            const float y = city.surfaceHeight(base) + tex.walking.height;
             const Point center = base - d * tex.walking.offset;
             column(base, y + .55f, 420);
             head(base, center, d, y, c.signal, index, true);
@@ -417,7 +467,7 @@ class Builder {
         if (!found)
             return;
         p = foot;
-        y = city.ground(p);
+        y = city.surfaceHeight(p);
         const auto key = packedKey(int(std::round(p.x / 5)), int(std::round(p.z / 5)));
         if (!signs.insert(key).second)
             return;
@@ -437,6 +487,10 @@ class Builder {
         if (dist > 1320)
             return;
         auto& mesh = cell(p, r.deck ? 1500 : 930);
+        if (r.underpass) {
+            drawUnderpass(mesh, city, r, asphalt, dist);
+            return;
+        }
         const auto d = r.direction(), l = left(d);
         const auto& graph = city.graph;
         const auto& from = graph.nodes[r.from];
@@ -568,12 +622,16 @@ class Builder {
             if (n.out.empty() || distance(n.p, city.center) > 900)
                 continue;
             const auto& r = city.graph.roads[n.out[0].edge];
-            if (r.deck)
+            if (r.layer() != 0)
                 continue;
             if (n.junction() || n.out.size() == 1)
                 disc(cell(n.p, 930), n.p, r.height(n.p) + .035f, n.radius, 18, rgb(0x838688), Asphalt,
                      asphalt);
         }
+        RoadPaint paint;
+        for (const auto& chunk : scene.chunks)
+            if (distance(chunk.center, city.center) < 670 + chunk.radius)
+                paint.add(chunk.mesh);
         for (const auto& crossing : city.crossings) {
             const auto a = crossing.a, b = crossing.b;
             const Point p = (a + b) * .5f;
@@ -582,16 +640,11 @@ class Builder {
             auto& mesh = cell(p, 630);
             const float len = distance(a, b);
             const auto across = unit(b - a), dir = left(across);
-            const auto m = city.graph.locate(p, 14);
-            if (!m)
-                continue;
-            const auto& r = city.graph.roads[m.step.edge];
-            const float h = r.height(p) + .076f;
             const int count = std::max(1, int(len / .9f));
             for (int i = 0; i < count; i++) {
                 const auto mid = p + across * ((i - (count - 1) * .5f) * .9f);
-                mesh.strip(mid - dir * Crossing::halfBreadth, mid + dir * Crossing::halfBreadth, h, h, .45f,
-                           rgb(0xe8e6de), PaintLine);
+                paint.stripe(mesh, mid - dir * Crossing::halfBreadth, mid + dir * Crossing::halfBreadth, .45f,
+                             rgb(0xe8e6de), city.surfaceHeight(mid));
             }
         }
         for (size_t id = 0; id < city.graph.stops.size(); ++id) {
@@ -603,9 +656,9 @@ class Builder {
             if (!m)
                 continue;
             auto& mesh = cell(p, 470);
-            const float h = city.graph.roads[m.step.edge].height(p) + .086f;
+            const float h = city.surfaceHeight(p);
             const auto extent = l * std::max(.75f, stop.width * .5f - .32f);
-            mesh.strip(p - extent, p + extent, h, h, .38f, rgb(0xe9e5dc), PaintLine);
+            paint.stripe(mesh, p - extent, p + extent, .38f, rgb(0xe9e5dc), h);
             if (stop.mandatory)
                 sign(p + l * (stop.width * .5f + .46f), d, h, "stop", .86f);
             if (stop.signal >= 0)
@@ -628,9 +681,14 @@ class Builder {
             if (!match)
                 return;
             const auto& road = city.graph.roads[match.step.edge];
-            const bool overhead = city.ceiling(p, crown * .4f) < city.ground(p) + height;
-            if (overhead || road.deck || match.gap < road.width * .5f + .13f ||
-                city.blocked(p, city.ground(p), .25f) || !freePost(p, 1.85f))
+            const auto surface = city.surfaceAt(p);
+            const bool exposed = surface == Feature::Carriageway || surface == Feature::Junction ||
+                                 surface == Feature::Water || city.nearCut(p, 2.25f);
+            if (exposed || city.roadGap(p) < .5f)
+                return;
+            const bool overhead = city.ceiling(p, crown * .4f) < city.surfaceHeight(p) + height;
+            if (overhead || road.layer() != 0 || match.gap < road.width * .5f + .13f ||
+                city.blocked(p, city.surfaceHeight(p), .25f) || !freePost(p, 1.85f))
                 return;
             bool busy = false;
             seen.visit(p, 3, [&](int i) { busy |= distance(planted[i], p) < 3; });
@@ -643,14 +701,15 @@ class Builder {
             const string kind = small ? "Small" : (vase ? "Vase" : "Round");
             const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
             const float s = clamp(crown / (small ? 2.6f : vase ? 7.f : 3.8f), .6f, 1.85f);
-            auto m = resize(pose(p, city.ground(p) + .03f, random01(key) * 6.28f), s, h, s);
+            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
             prop(kind + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
                  rgb(key % 2 ? 0x628938 : 0x869b40));
         };
         for (const auto& tree : city.trees)
             place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4);
         for (const auto& road : city.graph.roads) {
-            if (road.deck || road.width < 6.0f || distance(road.a, city.center) > 590 || road.length() < 8)
+            if (road.layer() != 0 || road.width < 6.0f || distance(road.a, city.center) > 590 ||
+                road.length() < 8)
                 continue;
             if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
                 continue;
