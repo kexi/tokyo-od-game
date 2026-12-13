@@ -34,6 +34,7 @@ just serve-dev
 
 - **开发 shell**（`nix develop`）中备有：Node.js 24、pnpm、just、lefthook、uv、yq、ffmpeg、gitleaks、pinact、actionlint、shellcheck、ruff。
 - **git hook** 会在进入开发 shell 时由 `lefthook install` 自动安装。
+- 如果只构建 Mac 版，请安装 Xcode 或 Command Line Tools 并运行 `nix develop .#mac`。使用 `nix flake check`、`just test-mac` 和 `just lint-mac` 运行与 CI 相同的检查。
 - **只安装发布已满 1 天的软件包**（`pnpm-workspace.yaml` 中的 `minimumReleaseAge: 1440`）。这是为了防范供应链攻击，添加新软件包时也请不要放宽。安装时的脚本也不会运行（`allowBuilds`）。
 - **地图、建筑与数据**：`public/data/` 中的开放数据已包含在仓库中，无需重新获取即可运行。PLATEAU 的 3D 城市模型、地理院瓦片等，会在游玩期间由浏览器从各提供方加载。
 
@@ -51,7 +52,7 @@ just build-app     # 生产构建到 dist/
 just preview-app   # 在本地提供生产构建以便确认
 ```
 
-- **提交之前**，lefthook 会对变更的文件执行与 CI 相同的检查（gitleaks、tsc、oxlint、oxfmt、justfile、pinact、actionlint、ruff、知识库）。
+- **提交之前**，lefthook 会检查敏感信息和暂存文件（gitleaks、oxlint、oxfmt、clang-format、justfile、pinact、actionlint、ruff）。**推送之前**，根据变更内容执行类型检查、知识库检查、Nix 格式检查，并在 macOS 上运行 C++ 测试和 clang-tidy。
 - **提交信息**按 [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）书写，正文写明“为什么修改”。
 - **部署**：push 到 `main` 后，GitHub Actions 会在 CI 之后发布到 GitHub Pages。
 - **脚本**：`scripts/*.ts` 用 tsx 运行（`pnpm exec tsx scripts/<name>.ts`，或调用它的配方）。用 `node scripts/<name>.ts` 无法运行。

@@ -1,13 +1,13 @@
 # git hook（設置は `lefthook install`。nix develop 入室時に自動実行）。
-# CI（.github/workflows/ci.yml）と同じ検査を commit 前に走らせる。
+# ステージした差分と秘密情報は commit 前、プロジェクト全体の検査は push 前に調べる。
 pre-commit:
   parallel: true
   jobs:
     - name: gitleaks
       run: gitleaks git --pre-commit --staged --no-banner --redact
-    - name: typecheck
-      glob: "*.{ts,tsx}"
-      run: pnpm exec tsc --noEmit
+    - name: clang-format
+      glob: "native/**/*.{cpp,hpp}"
+      run: clang-format --dry-run -Werror {staged_files}
     - name: oxlint
       glob: "*.{ts,tsx,js,mjs}"
       run: pnpm exec oxlint {staged_files}
@@ -29,6 +29,22 @@ pre-commit:
     - name: ruff
       glob: "*.py"
       run: ruff format --check {staged_files} && ruff check {staged_files}
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: typecheck
+      glob: "*.{ts,tsx}"
+      run: pnpm exec tsc --noEmit
     - name: knowledge
       glob: "knowledge/**"
       run: bash bin/lint-knowledge.sh
+    - name: nix
+      glob: "{flake.nix,flake.lock}"
+      run: nix flake check
+    # test-mac runs the packaged API, its JSON Schema lint and a replay without a GPU.
+    - name: mac
+      glob: "{native/**,justfile,lefthook.yml}"
+      only:
+        - run: test "$(uname -s)" = Darwin
+      run: just test-mac && just lint-mac

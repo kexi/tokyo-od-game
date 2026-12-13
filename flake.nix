@@ -1,5 +1,5 @@
 {
-  description = "TOKYO OPEN DRIVE — WebGPU driving game on Tokyo open data";
+  description = "TOKYO OPEN DRIVE — WebGPU and native Metal driving game on Tokyo open data";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -28,6 +28,7 @@
           programs.just.enable = true;
           programs.shellcheck.enable = true;
           programs.ruff-format.enable = true;
+          programs.clang-format.enable = true;
           settings.global.excludes = [
             "public/data/**"
             "pnpm-lock.yaml"
@@ -36,7 +37,7 @@
       );
     in
     {
-      # `nix fmt` formats every language in the repo (nix / TS / CSS / justfile / shell).
+      # `nix fmt` formats every language in the repo (C++ / nix / TS / CSS / justfile / shell).
       formatter = forAll (pkgs: treefmt.${pkgs.system}.config.build.wrapper);
       checks = forAll (pkgs: {
         formatting = treefmt.${pkgs.system}.config.build.check ./.;
@@ -45,26 +46,44 @@
         pkgs:
         {
           default = pkgs.mkShell {
-            packages = with pkgs; [
-              nodejs_24
-              pnpm
-              just
-              lefthook
-              gitleaks
-              pinact
-              actionlint
-              shellcheck
-              ruff
-              # The Python generators (scripts/textures/*.py, PEP 723) run through uv; the knowledge
-              # lint reads the frontmatter with yq (it skips the tag check without it); the teaser
-              # (`just make-teaser`) cuts its frames and soundtrack together with ffmpeg.
-              uv
-              yq-go
-              ffmpeg
-            ];
+            packages =
+              with pkgs;
+              [
+                clang-tools
+                nodejs_24
+                pnpm
+                just
+                lefthook
+                gitleaks
+                pinact
+                actionlint
+                shellcheck
+                ruff
+                # The Python generators (scripts/textures/*.py, PEP 723) run through uv; the knowledge
+                # lint reads the frontmatter with yq (it skips the tag check without it); the teaser
+                # (`just make-teaser`) cuts its frames and soundtrack together with ffmpeg.
+                uv
+                yq-go
+                ffmpeg
+              ]
+              ++ lib.optionals stdenv.hostPlatform.isDarwin [
+                cmake
+                ninja
+              ];
             shellHook = ''
               lefthook install >/dev/null 2>&1 || true
             '';
+          };
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          # Keep the Xcode toolchain in charge of the SDK, system frameworks and code signing.
+          mac = pkgs.mkShellNoCC {
+            packages = with pkgs; [
+              clang-tools
+              cmake
+              ninja
+              just
+            ];
           };
         }
         # Blender (~1.6 GB) only regenerates public/models/*.glb (`just make-car-model`), so it lives in its
