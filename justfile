@@ -395,7 +395,7 @@ make-landuse:
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
-# 料金所（OSM の barrier=toll_booth・highway=toll_gantry、23 区の高速道路の上）を public/data/tollbooths に再生成する（Overpass に data/expressway の抽出と同じ時点で問い合わせる。入口の ETC ゲートの位置に使う）
+# 料金所（OSM の barrier=toll_booth・highway=toll_gantry、23 区の高速道路の上）を public/data/tollbooths に再生成する（data/expressway と同じ固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf から。入口の ETC ゲートの位置に使う）
 make-toll-booths:
     pnpm exec tsx scripts/expresswayTollBooths.ts
 

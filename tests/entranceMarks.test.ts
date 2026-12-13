@@ -24,7 +24,7 @@ const runs: XwTileRun[] = [...files.tiles.values()].flatMap((t) => t.runs);
 const entrances: XwEntrance[] = [...files.tiles.values()].flatMap((t) => t.entrances ?? []);
 const booths = TollBoothFileSchema.parse(
   JSON.parse(readFileSync(join(import.meta.dirname, "../public/data/tollbooths/toll-booths.json"), "utf8")),
-).booths;
+).booths.filter((b) => b.kind === "booth");
 
 /** The entrance's plan in a frame at its mouth (heights as given: no geoid). */
 function planOf(e: XwEntrance): {

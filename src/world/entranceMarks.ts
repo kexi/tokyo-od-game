@@ -682,7 +682,8 @@ export class EntranceMarks {
     try {
       const res = await fetch(`${import.meta.env.BASE_URL}${TOLL_BOOTHS_PATH}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      this.booths = TollBoothFileSchema.parse(await res.json()).booths;
+      // A toll_gantry is a free-flow gantry with no bar: only the booths take the gate.
+      this.booths = TollBoothFileSchema.parse(await res.json()).booths.filter((b) => b.kind === "booth");
       this.planned = null;
     } catch (error) {
       warn("toll_booths_failed", { error: String(error) });

@@ -42,7 +42,8 @@ sources:
 - 床版が別の床版と同一面（`decks` の `same`）か、別の床版の下（`below`）の所には何も立てない。看板を掛ける壁高欄が無いか、門型の上に床版が在るかもしれないため。台場の入口は口から 78 m が隣の床版と同一面なので、舗装と看板は無い。
 - 看板は 325 自動車専用（7〜15 m の左の壁高欄、`signPlan.ts`）より手前に収める（テストが見る）。
 - トンネルの中には門型を立てない。
-- ゲートは OSM の料金所（`barrier=toll_booth`・`highway=toll_gantry`）の点に立てる。点は `just make-toll-booths`（`scripts/expresswayTollBooths.ts`）が Overpass に `data/expressway` の抽出と同じ時点（`EXPECTED_EXTRACT_TIMESTAMP`）で問い合わせ、23 区の motorway・motorway_link の上のものを `public/data/tollbooths/toll-booths.json` に書く（id・位置・種類だけ。名前は事業者名を含むので持たない）。`data/expressway` はビルドのたびに消して作り直すので、別のフォルダにした。
+- ゲートは OSM の料金所（`barrier=toll_booth`。開閉バーの無い `highway=toll_gantry` は使わない）の点に立てる。点は `just make-toll-booths`（`scripts/expresswayTollBooths.ts`）が `data/expressway` と同じ固定の抽出（`.cache/osm/kanto-<時刻>.osm.pbf`）から、23 区の motorway・motorway_link の上のものを `public/data/tollbooths/toll-booths.json` に書く（id・位置・種類だけ。名前は事業者名を含むので持たない）。`data/expressway` はビルドのたびに消して作り直すので、別のフォルダにした。
+- 2026-12-13 の `toll-booths.json`（163 点: booth 147・gantry 16）は、スクリプトの出力ではない。固定の抽出が Mac に無かったので、同じ時点（`[date:"2026-10-03T20:20:50Z"]`）・同じ条件で公開の Overpass API に問い合わせた保存済みの応答から作った（motorway・motorway_link 以外の道からの点 0 件を確認）。その後 Overpass はこの Mac からの問い合わせを恒久的に断ったので、スクリプトは Overpass を使わず抽出を読む。固定の抽出が揃ったら `just make-toll-booths` で作り直して差が無いことを見る。
 - ゲームはランプの中心線を 1 m おきにたどり、車道の端から 3 m 以内に来る点のうち一番近い所の道のりを取る（`boothAlong`）。その所が同一面・トンネルなら 4 m おきに前後 24 m まで探し、それでも無ければ仮の範囲（`ETC_GATE` の 38〜140 m）。ランプは 260 m までたどる。
 - 2026-12-13 の位置: 芝公園 39 m（仮の位置とほぼ同じ）、汐留 201 m（前は 38 m 付近）、台場 187 m（前は 86 m）。ETC 専用かは点のタグに無いことが多い（23 区の 147 点のうち支払いの書いてあるのは 35 点）ので、どこも ETC 専用として描く。
 - PLATEAU の道路（`tran:TrafficArea`・`AuxiliaryTrafficArea` の `function`）には料金所の区分が無い。3 つの入口まわりの LOD1・LOD2 にも無かった。

@@ -1376,7 +1376,7 @@ export const en: Messages = {
   "credits.expressway.extract":
     "The expressway center lines, lane counts, route numbers and entrance names are taken from Geofabrik’s Kanto extract ({geofabrik}), and their plan and vertical alignment are redesigned within the Road Structure Ordinance (data/expressway). The alignment, heights and pier positions are the game’s estimates and differ from the real structures.",
   "credits.expressway.tollBooths":
-    "The ETC gates on the entrance ramps stand at the toll booth positions in OpenStreetMap at the same date (data/tollbooths, fetched with the Overpass API). Whether a booth is ETC-only is mostly not in the data, so every gate is drawn as ETC-only.",
+    "The ETC gates on the entrance ramps stand at the toll booth positions in OpenStreetMap at the same date (data/tollbooths). Whether a booth is ETC-only is mostly not in the data, so every gate is drawn as ETC-only.",
   "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
   "credits.landuse.extract":
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
