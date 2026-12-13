@@ -797,9 +797,26 @@ export class TrafficAI {
     return this.cars.map((c) => c.object.position);
   }
 
+  /** Where the 路上駐車 with a body stand, for what must not be put on them (kerbside.ts). */
+  bodiedCars(): Vector3[] {
+    return this.parked.map((p) => p.object.position);
+  }
+
+  /**
+   * The kerbside's still cars on the carriageway near the camera (kerbside.ts roadCars): they stand
+   * outside the lanes, so the traffic does not look at them; the riders at the edge and the
+   * self-driving cars do, through parkedPoses. None: no kerbside (the tests, ?kerbside=off).
+   */
+  kerbsideCars: () => ReadonlyArray<{ position: Vector3; yaw: number; key: object }> = () => [];
+
   /** 路上駐車 cars (they never move off), for self-driving cars to tell from traffic (read-only). */
   parkedPoses(): Array<{ position: Vector3; yaw: number; key: object }> {
-    return this.parked.map((p) => ({ position: p.object.position, yaw: p.object.rotation.y, key: p.object }));
+    const own = this.parked.map((p) => ({
+      position: p.object.position,
+      yaw: p.object.rotation.y,
+      key: p.object as object,
+    }));
+    return [...own, ...this.kerbsideCars()];
   }
 
   /**

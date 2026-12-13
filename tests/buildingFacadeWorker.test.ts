@@ -105,6 +105,21 @@ describe("building records through the worker", () => {
     compute.dispose();
   });
 
+  it("sends the triangles as a copy too (the 袖看板's walls), the drawn index staying attached", async () => {
+    const worker = new WorkerStub();
+    const compute = new BuildingFacadeCompute(() => worker as unknown as Worker);
+    const source = tall();
+    const index = Uint16Array.from({ length: 12 }, (_, i) => i);
+    source.setIndex(new BufferAttribute(index, 1));
+    const pending = compute.prepare(source, matrix(), "indexed", shopHouses());
+    expect(worker.requests[0].input.index).toEqual(index);
+    expect(worker.requests[0].input.index?.buffer).not.toBe(index.buffer);
+    expect(source.getIndex()?.array).toHaveLength(12);
+    worker.reply(0);
+    await pending;
+    compute.dispose();
+  });
+
   it("keeps the records for the inline fallback when the worker fails after the send", async () => {
     frames();
     const worker = new WorkerStub();

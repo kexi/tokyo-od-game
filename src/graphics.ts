@@ -31,15 +31,21 @@ export type GraphicsSettings = {
   wetRoads: "off" | "simple" | "full";
   /** Pools of light from the nearest street lights. */
   streetLights: "0" | "8" | "16" | "32";
+  /** 路肩の自販機・止めた自転車・駐車車両 (kerbside.ts): drawn far, only near by, or none. */
+  kerbside: "full" | "simple" | "off";
   /**
    * 電柱と電線: full = every wire and the house 引込線, drawn far; simple = fewer wires, nearer
    * (the poles themselves and their colliders stay: what the car can hit does not change).
    */
   utilityPoles: "full" | "simple";
+  /** 袖看板 (the lit signs standing out from shops' walls): drawn far, only near by, or none. */
+  signboards: "full" | "simple" | "off";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
   /** How far the ground, imagery and buildings are loaded. */
   viewDistance: "near" | "medium" | "far";
+  /** 屋上の設備 (塔屋, 室外機, 給水タンク …): drawn far, only near by and without 手すり, or none. */
+  rooftops: "full" | "simple" | "off";
   /** Cars on the roads and people on the pavements. */
   traffic: "few" | "normal" | "many";
   antialias: "off" | "on";
@@ -177,11 +183,29 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "kerbside",
+    label: "graphics.kerbside",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "utilityPoles",
     label: "graphics.utilityPoles",
     options: [
       { value: "full", label: "graphics.utilityPolesFull" },
       { value: "simple", label: "graphics.utilityPolesSimple" },
+    ],
+  },
+  {
+    key: "signboards",
+    label: "graphics.signboards",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
     ],
   },
   {
@@ -200,6 +224,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
       { value: "far", label: "graphics.far" },
       { value: "medium", label: "graphics.medium" },
       { value: "near", label: "graphics.near" },
+    ],
+  },
+  {
+    key: "rooftops",
+    label: "graphics.rooftops",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
     ],
   },
   {
@@ -268,11 +301,14 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "rooms",
     farLights: "full",
     wetRoads: "full",
+    kerbside: "full",
     streetLights: "32",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "far",
     traffic: "many",
+    rooftops: "full",
     antialias: "on",
   },
   high: {
@@ -285,11 +321,14 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "rooms",
     farLights: "full",
     wetRoads: "full",
+    kerbside: "full",
     streetLights: "16",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
+    rooftops: "full",
     antialias: "on",
   },
   medium: {
@@ -302,11 +341,14 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "lit",
     farLights: "full",
     wetRoads: "simple",
+    kerbside: "full",
     streetLights: "8",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
+    rooftops: "full",
     antialias: "on",
   },
   low: {
@@ -319,11 +361,14 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     windows: "flat",
     farLights: "simple",
     wetRoads: "simple",
+    kerbside: "simple",
     streetLights: "0",
     utilityPoles: "simple",
+    signboards: "simple",
     rainGlass: "off",
     viewDistance: "near",
     traffic: "few",
+    rooftops: "simple",
     antialias: "off",
   },
 };

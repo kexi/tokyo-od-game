@@ -1,10 +1,12 @@
 import { Vector3 } from "three";
 import type { LocalFrame } from "../../geo/frame";
 import { turnDeg } from "../centreline";
-import { carriagewayWidth } from "../laneChange";
+import { carriagewayWidth, lanesInCarriageway, sectionOf } from "../laneChange";
 import type { RoadAreaPolygon } from "../pavements";
 import { fitSegment, isOnPlateauRoad, roadAreaIndex } from "../plateauRoads";
 import { PolygonIndex } from "../polygonIndex";
+import type { AppliedRegulations } from "../regulations";
+import { gapsOf, hasRoadsideBands, MARKING, markedLength, planMarkings } from "../roadMarkings";
 import { lateralAt, ribbonRows, stepAlong } from "../ribbon";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
@@ -14,13 +16,14 @@ import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
  * 道路の形のルール: what a street drawn in the game must look like, as one table that the check tool
  * (scripts/checkRoadShape.ts, `just check-road-shape`) and the test (tests/roadShape.test.ts) both
  * run, with the limits the generation keeps to (limits.ts; centreline.ts and ribbon.ts read them).
- * Not the traffic rules (src/rules/ judges driving): these judge the drawing.
+ * Not the traffic rules (src/rules/ judges driving): these judge the drawing. S1–S6 judge the
+ * street's shape, L1–L3 its lanes and lines (knowledge/road-shape-rules.md).
  *
  * Every rule looks at the streets whose asphalt the surface lays (usesGroundSurface) and returns
  * one violation per place, with where it is (lat / lon) and how far over the limit it goes.
  */
 
-export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6";
+export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "L1" | "L2" | "L3" | "L4";
 
 export type ShapeViolation = {
   rule: ShapeRuleId;
@@ -53,12 +56,17 @@ export type ShapeInput = {
    * end), so S6 does not judge the ground under it. Absent: no water.
    */
   isOverWater?: (x: number, z: number) => boolean;
+  /**
+   * The regulations applied to the graph (applyRegulations): L3 reads their 横断歩道, where the lines
+   * stop, as the surface does. Absent: no 横断歩道 (the lines stop only at junctions).
+   */
+  applied?: AppliedRegulations | null;
 };
 
 export type ShapeRule = {
   id: ShapeRuleId;
   title: string;
-  unit: "deg" | "m" | "m2";
+  unit: "deg" | "m" | "m2" | "lanes" | "share";
   limit: number;
   measure: (input: ShapeInput) => ShapeViolation[];
 };
@@ -107,6 +115,34 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
     limit: SHAPE_LIMITS.surfaceWaveM,
     measure: surfaceWaves,
   },
+  {
+    id: "L1",
+    title: "車道に線の無い帯が残らない",
+    unit: "m",
+    limit: SHAPE_LIMITS.unmarkedBandM,
+    measure: unmarkedBands,
+  },
+  {
+    id: "L2",
+    title: "車道の幅に見合う車線がある",
+    unit: "lanes",
+    limit: 0,
+    measure: lanesShort,
+  },
+  {
+    id: "L3",
+    title: "線を引く道に線が引かれている",
+    unit: "share",
+    limit: SHAPE_LIMITS.markedShareMin,
+    measure: unmarkedStreets,
+  },
+  {
+    id: "L4",
+    title: "路側帯のある細い道に外側線が引かれている",
+    unit: "share",
+    limit: SHAPE_LIMITS.markedShareMin,
+    measure: narrowUnmarked,
+  },
 ];
 
 /** Every rule's violations, and their count per rule. */
@@ -114,7 +150,10 @@ export function checkShape(input: ShapeInput): {
   counts: Record<ShapeRuleId, number>;
   violations: ShapeViolation[];
 } {
-  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, S6: 0 } satisfies Record<ShapeRuleId, number>;
+  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, S6: 0, L1: 0, L2: 0, L3: 0, L4: 0 } satisfies Record<
+    ShapeRuleId,
+    number
+  >;
   const violations: ShapeViolation[] = [];
   for (const rule of SHAPE_RULES) {
     const found = rule.measure(input);
@@ -614,4 +653,107 @@ function surfaceWaves({ graph, frame, heightAt, isOverWater }: ShapeInput): Shap
     out.push(violationAt("S6", seg, frame, profile.at, profile.worst));
   }
   return out;
+}
+
+/**
+ * PLATEAU's carriageway across a street, where its LOD2 車道部 was fitted (plateauRoads.ts): its width
+ * with the 島 in it, and the 島. LOD1 is the whole road with its pavements, not a carriageway.
+ */
+function measuredCarriageway(seg: Segment): { width: number; median: number } | null {
+  const fit = seg.plateau;
+  const isCarriageway = fit !== undefined && fit.source !== "lod1";
+  return isCarriageway ? { width: fit.width, median: fit.median } : null;
+}
+
+/** Width (m) between a street's outermost lines: its lanes both ways and the 中央帯 between. */
+function linedSpan(seg: Segment): number {
+  const section = sectionOf(seg);
+  const isTwoWay = seg.oneway === 0;
+  return isTwoWay
+    ? 2 * section.lanes * section.laneWidth + section.median
+    : section.lanes * section.laneWidth;
+}
+
+/**
+ * L1: on a street fitted to PLATEAU's carriageway, the asphalt outside its outer lines (the
+ * 車道外側線 at the lanes' edge) is wider than unmarkedBandM on a side: PLATEAU's measured width less
+ * the lanes and 中央帯, halved (the centreline sits on PLATEAU's middle after the fit). The value is
+ * that width (m), at the segment's middle. Streets too short for lines (planMarkings) are skipped.
+ */
+function unmarkedBands({ graph, frame }: ShapeInput): ShapeViolation[] {
+  const out: ShapeViolation[] = [];
+  for (const seg of graph.segments) {
+    if (!usesGroundSurface(seg.line)) continue;
+    const measured = measuredCarriageway(seg);
+    if (!measured) continue;
+    if (carriagewayWidth(seg) < MARKING.centreMinWidth) continue;
+    const band = (measured.width - linedSpan(seg)) / 2;
+    if (round2(band) <= SHAPE_LIMITS.unmarkedBandM) continue;
+    out.push(violationAt("L1", seg, frame, graph.sample(seg, seg.length / 2).pos, band));
+  }
+  return out;
+}
+
+/**
+ * L2: on a street fitted to PLATEAU's carriageway, fewer lanes a direction than its measured width
+ * holds (laneChange.ts lanesInCarriageway: 3 m a lane once the 島, a 路肩 each side and a 停車帯 a
+ * direction are taken off; the estimate the section itself uses where JARTIC and OSM give no count).
+ * The value is the lanes a direction short. What is left after the estimate: streets whose JARTIC or
+ * OSM count is lower than the width holds, and those the GSI 幅員 caps narrower than PLATEAU.
+ */
+function lanesShort({ graph, frame }: ShapeInput): ShapeViolation[] {
+  const out: ShapeViolation[] = [];
+  for (const seg of graph.segments) {
+    if (!usesGroundSurface(seg.line)) continue;
+    const measured = measuredCarriageway(seg);
+    if (!measured) continue;
+    const dirs = seg.oneway === 0 ? 2 : 1;
+    const short =
+      lanesInCarriageway(measured.width, dirs === 2 ? measured.median : 0, dirs) - Math.max(1, seg.lanes);
+    if (short <= 0) continue;
+    out.push(violationAt("L2", seg, frame, graph.sample(seg, seg.length / 2).pos, short));
+  }
+  return out;
+}
+
+/**
+ * The streets judged by `id` at least markedMinLengthM long whose longitudinal lines cover less than
+ * markedShareMin of their length: the plan's lines (planMarkings, cut short of each junction) less
+ * where they stop (crossingGaps), as the surface draws them. The value is the share drawn, at the
+ * segment's middle.
+ */
+function shortOfLines(
+  { graph, frame, applied }: ShapeInput,
+  id: "L3" | "L4",
+  isJudged: (seg: Segment) => boolean,
+): ShapeViolation[] {
+  const out: ShapeViolation[] = [];
+  const crosswalks = applied?.crossings ?? [];
+  for (const seg of graph.segments) {
+    if (!usesGroundSurface(seg.line)) continue;
+    if (seg.length < SHAPE_LIMITS.markedMinLengthM || !isJudged(seg)) continue;
+    const plan = planMarkings(graph, seg, applied ?? null);
+    const share = markedLength(plan, gapsOf(graph, seg, crosswalks)) / seg.length;
+    if (round2(share) >= SHAPE_LIMITS.markedShareMin) continue;
+    out.push(violationAt(id, seg, frame, graph.sample(seg, seg.length / 2).pos, share));
+  }
+  return out;
+}
+
+/** L3: a street whose carriageway takes lines (MARKING.centreMinWidth or more) lacks them. */
+function unmarkedStreets(input: ShapeInput): ShapeViolation[] {
+  return shortOfLines(input, "L3", (seg) => carriagewayWidth(seg) >= MARKING.centreMinWidth);
+}
+
+/**
+ * L4: a street narrower than MARKING.centreMinWidth with a paved band outside its carriageway
+ * (PLATEAU's 車道部 runs MARKING.roadsideBandMin or more past it each side, hasRoadsideBands) lacks
+ * its 車道外側線. Before the remodel's PR 3 these streets drew no line at all; L3 does not see them.
+ */
+function narrowUnmarked(input: ShapeInput): ShapeViolation[] {
+  return shortOfLines(
+    input,
+    "L4",
+    (seg) => carriagewayWidth(seg) < MARKING.centreMinWidth && hasRoadsideBands(seg),
+  );
 }

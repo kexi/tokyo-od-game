@@ -162,10 +162,18 @@ export const LOG_EVENTS = {
    * each pipeline is built in the frame its material is first drawn (in place of pipelines_compiled).
    */
   pipelines_skipped: info({ setting: z.literal("off") }),
+  /** src/world/kerbside.ts could not load public/models/kerbside.glb: the kerbsides stay empty. */
+  kerbside_model_failed: failedWith(),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
+  /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
+  rooftop_model_failed: failedWith(),
+  /** src/world/rooftops.ts could not read a tile's roofs: they stay bare, the rest goes on. */
+  rooftop_read_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
+  /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
+  signboard_texture_failed: failedWith(),
   controls_changed: info({
     layout: z.string(),
     assist: z.string(),
@@ -526,6 +534,33 @@ export const LOG_EVENTS = {
     durationMs: z.number(),
   }),
   /**
+   * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
+   * streets, `kerb` places for a car on the carriageway, and why the carriageway's others take none
+   * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
+   * `busStops`: the stops known by then (0: the bus network had not loaded).
+   */
+  kerbside_planned: info({
+    frontage: count,
+    kerb: count,
+    busStops: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
+  /**
+   * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
+   * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
+   * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * noRoom, blocked, parked, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
+   */
+  kerbside_settled: info({
+    judged: count,
+    things: counts,
+    roadCars: count,
+    empty: counts,
+    cpuMs: z.number(),
+    maxSliceMs: z.number(),
+  }),
+  /**
    * src/world/utilityPoles.ts placed the 電柱 of the road network: `poles` placed (before any is
    * found under a viaduct or inside a building), `spans` between them (of which `crossings` cross a
    * street), and the stations left out, by rule (`skipped`: arterial, district, bridge, carriageway,
@@ -537,6 +572,21 @@ export const LOG_EVENTS = {
     closures: count,
     spans: count,
     crossings: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
+  /**
+   * src/world/signboards.ts hung the 袖看板 of the buildings in reach, once a road network: `buildings`
+   * the district rules give signs to in the tiles loaded, `placed` those judged so far, the `columns`
+   * and `panels` (signs) hung on them, and the buildings with fewer columns than asked for, by the last
+   * reason (`skipped`: no-street, narrow, carriageway, furniture, wires, deck). `durationMs`: main
+   * thread, summed over the frames.
+   */
+  signboards_placed: info({
+    buildings: count,
+    placed: count,
+    columns: count,
+    panels: count,
     skipped: counts,
     durationMs: z.number(),
   }),
@@ -553,6 +603,24 @@ export const LOG_EVENTS = {
         key: z.string().optional(),
       }),
     ),
+  }),
+  /**
+   * src/world/rooftops.ts read the roofs of the near tiles in reach, at most one line in 30 s: `tiles`
+   * held now, `tilesRead` since the last line, the `roofs` in them, how many the camera came near enough
+   * to for their things to be `planned`, those `items` by part and how many of them a deck hides. Main
+   * thread since the last line: `readMs` / `maxReadMs` reading and planning (summed over the frames, the
+   * longest frame's), `maxFillMs` the longest gathering of the instances.
+   */
+  rooftops_read: info({
+    tiles: count,
+    tilesRead: count,
+    roofs: count,
+    planned: count,
+    items: counts,
+    hidden: count,
+    readMs: z.number(),
+    maxReadMs: z.number(),
+    maxFillMs: z.number(),
   }),
   closure_area_implausible: warning({
     areaKm2: z.number(),
@@ -1798,10 +1866,16 @@ export const LOG_EVENTS = {
   sign_registry_written: info({ files: z.array(z.string()), signs: count, drawn: count, lanes: count }),
   /** scripts/qa/signMounts.ts: each plate's mounting for the sign review (.qa/signs/mounts.json). */
   sign_mounts_written: info({ file: z.string(), plates: count }),
+  /** scripts/kerbsideSpec.ts wrote the sizes kerbside_parts.py models from. */
+  kerbside_spec_written: info({ file: z.string() }),
   /** scripts/signals.ts wrote the signal-head registry signals.py models from. */
   signal_heads_written: info({ file: z.string(), heads: count }),
+  /** scripts/rooftopSpec.ts wrote the sizes rooftop_parts.py models from. */
+  rooftop_spec_written: info({ file: z.string() }),
   /** scripts/utilityPoleSpec.ts wrote the pole dimensions utility_pole.py models from. */
   utility_pole_spec_written: info({ file: z.string() }),
+  /** scripts/signboardShops.ts wrote the invented shops signboard_textures.py draws. */
+  signboard_shops_written: info({ file: z.string(), shops: count }),
   /**
    * src/world/signs.ts: a 進行方向別通行区分 whose lane pattern was not drawn ahead of time (more than
    * the 6 lanes assumedLanes covers, or a turn:lanes value newer than the registry), so no plate is
@@ -1921,11 +1995,11 @@ export const LOG_EVENTS = {
    */
   road_shape_rule: info({
     label: z.string(),
-    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6"]),
+    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4"]),
     title: z.string(),
     count,
     limit: z.number(),
-    unit: z.enum(["deg", "m", "m2"]),
+    unit: z.enum(["deg", "m", "m2", "lanes", "share"]),
   }),
   /**
    * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and
@@ -3115,7 +3189,11 @@ export const BASE_KEYS = Object.keys(LogBaseSchema.shape) as ReadonlyArray<
   keyof z.infer<typeof LogBaseSchema>
 >;
 
-/** A whole line of `event` (base keys and its fields): what tests and tools parse a line with. */
-export function entrySchema<E extends LogEventName>(event: E) {
+/**
+ * A whole line of `event` (base keys and its fields): what tests and tools parse a line with.
+ * Typed as a plain ZodObject: inferring it over every event makes tsc give up (TS2590) once the
+ * event list grows (seen with the signboard and rooftop events together).
+ */
+export function entrySchema<E extends LogEventName>(event: E): z.ZodObject {
   return LogBaseSchema.extend(LOG_EVENTS[event].fields.shape).extend({ event: z.literal(event) });
 }

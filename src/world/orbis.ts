@@ -447,6 +447,8 @@ export class OrbisDevices {
   private flashes: Array<{ lens: LensRef; at: number; glow: Sprite; material: SpriteNodeMaterial }> = [];
   private fired = new Map<number, number>();
   private body: RAPIER.RigidBody | null = null;
+  /** The posts' feet as last stood up (x, z), for what hangs over the street (signboards.ts). */
+  feet: ReadonlyArray<{ x: number; z: number }> = [];
   // The lens shows its instance colour as it is (the WebGL `toneMapped: false`, which
   // WebGPURenderer ignores: render/untonemapped.ts).
   private readonly lensMaterial = new UntonemappedBasicMaterial();
@@ -761,6 +763,7 @@ export class OrbisDevices {
       for (let i = 0; i < lists.portable.length; i++)
         this.lensOf[this.sites.length + i] = [{ mesh: lenses, index: i, centre: pk.lensCentre, glow: 3 }];
     }
+    this.feet = poles.map(({ pos }) => ({ x: pos.x, z: pos.z }));
     // Poles are solid for cars and people (not for ground probes), as the signal poles are.
     if (poles.length === 0) return;
     this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());

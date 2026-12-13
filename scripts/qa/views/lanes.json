@@ -1,0 +1,69 @@
+{
+  "name": "lanes",
+  "description": "車線と区画線の作り直し（knowledge/road-shape-rules.md「車線のルール L1〜L3」）の前後比較。PLATEAU の車道が広いのに片側 1 車線で、外側線の外に線の無いアスファルトが残る所（L1・L2）、交差点の手前で線が途切れる所（L3）。上空から真下・斜め、運転席から。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261212,
+    "moment": "2026-11-10T11:00:00+09:00",
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "marunouchi-2chome",
+      "start": [35.68057, 139.76339],
+      "views": [
+        {
+          "id": "marunouchi-2chome-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68052, "lon": 139.7637, "h": 0, "ref": "ground" } },
+          "altitudeM": 90,
+          "pitchDeg": 90,
+          "expect": { "geometry": "片側 1 車線の外側線の外に、線の無いアスファルトが残るか" }
+        },
+        {
+          "id": "marunouchi-2chome-driver",
+          "camera": "driver",
+          "at": { "lat": 35.68057, "lon": 139.76339, "headingDeg": 90, "lookAheadM": 40 },
+          "expect": { "geometry": "運転席から: 車線の数と外側線の位置" }
+        }
+      ]
+    },
+    {
+      "id": "marunouchi-1chome",
+      "start": [35.68165, 139.76456],
+      "views": [
+        {
+          "id": "marunouchi-1chome-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6821, "lon": 139.7646, "h": 0, "ref": "ground" } },
+          "altitudeM": 120,
+          "pitchDeg": 90,
+          "expect": { "geometry": "交差点の先の多車線の道: 左側に線の無い帯、交差点の手前の途切れ" }
+        },
+        {
+          "id": "marunouchi-1chome-oblique",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6821, "lon": 139.7646, "h": 0, "ref": "ground" } },
+          "altitudeM": 45,
+          "pitchDeg": 35,
+          "expect": { "geometry": "斜めから: 区画線が舗装の上に見え、ちらつかない" }
+        }
+      ]
+    },
+    {
+      "id": "ginza-4chome",
+      "start": [35.6717, 139.765],
+      "views": [
+        {
+          "id": "ginza-4chome-overhead",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.6717, "lon": 139.765, "h": 0, "ref": "ground" } },
+          "altitudeM": 120,
+          "pitchDeg": 90,
+          "expect": { "geometry": "大通りの交差点: 線が停止線・横断歩道まで届くか" }
+        }
+      ]
+    }
+  ]
+}
