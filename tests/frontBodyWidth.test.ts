@@ -145,7 +145,7 @@ describe("a vehicle's body across the path (widthBeyond)", () => {
 
   it("is 0 for an ordinary car lined up with the path (either way), a person, a rider and a car of no heading", () => {
     expect(widthBeyond(car(0), 2.25, north)).toBe(0);
-    expect(widthBeyond(car(Math.PI), 2.25, north)).toBe(0);
+    expect(widthBeyond(car(Math.PI), 2.25, north)).toBeCloseTo(0, 9);
     expect(widthBeyond(car(0, { halfWidth: 0.92 }), 2.25, north)).toBe(0);
     expect(widthBeyond({ position: new Vector3(), kind: "person" }, 0.4, north)).toBe(0);
     expect(widthBeyond(car(Math.PI / 2, { kind: "rider", halfWidth: 0.3 }), 0.93, north)).toBe(0);
