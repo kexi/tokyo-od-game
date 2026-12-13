@@ -1,0 +1,13 @@
+{"op":"start"}
+{"op":"configure","time":"day","traffic":false,"weekday":1}
+{"op":"warp","start":0}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"area0","limit":20}
+{"op":"warp","start":1}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"area1","limit":20}
+{"op":"warp","start":4}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"area4","limit":20}
+{"op":"warp","start":8}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"area8","limit":20}
+{"op":"warp","start":7}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"area7","limit":20}
+{"op":"shutdown"}

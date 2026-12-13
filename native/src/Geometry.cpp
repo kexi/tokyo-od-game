@@ -1,4 +1,5 @@
 #include "Geometry.hpp"
+#include "Kerbs.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
 #include <earcut.hpp>
@@ -135,7 +136,7 @@ class Builder {
     const Materials& tex;
     std::map<std::tuple<int, int, int>, int> cells;
     int asphalt, paving;
-    Grid crossingGrid{36};
+    Kerbs kerbs;
     std::set<uint64_t> signs;
     Mesh& cell(Point p, int range = 800) {
         const int x = int(std::floor(p.x / 144)), z = int(std::floor(p.z / 144));
@@ -376,20 +377,54 @@ class Builder {
         });
         return clear;
     }
-    bool clearCurb(Point p) const {
-        if (!freePost(p))
+    bool clearCurb(Point p, float radius, float height) const {
+        const bool clear = freePost(p, std::max(rules::POST_APART_M, 2 * radius)) && kerbs.clear(p, radius) &&
+                           city.roadGap(p) >= rules::LANE_CLEAR;
+        if (!clear)
             return false;
-        bool onCrossing = false;
-        crossingGrid.visit(p, 2.15f, [&](int i) {
-            const auto& c = city.crossings[i];
-            if (distance(p, nearest(p, c.a, c.b)) < 2.15f)
-                onCrossing = true;
-        });
-        if (onCrossing || city.roadGap(p) < .32f)
+        const auto surface = city.surfaceAt(p);
+        const bool junction =
+            surface != Feature::Walk && surface != Feature::Island && city.junctionGap(p) < .24f;
+        if (junction || surface == Feature::Water)
             return false;
-        if (!city.onSidewalk(p) && city.junctionGap(p) < .24f)
-            return false;
-        return !city.blocked(p, city.surfaceHeight(p), .32f);
+        const float y = city.surfaceHeight(p);
+        return !city.inBuilding(p, y) && !city.blocked(p, y, std::max(.32f, radius)) &&
+               city.ceiling(p, radius) > y + height;
+    }
+    float sitingPenalty(Point p) const {
+        const auto surface = city.surfaceAt(p);
+        if (surface == Feature::Walk || surface == Feature::Island)
+            return 0;
+        return surface == Feature::Carriageway || surface == Feature::Junction ? 6.f : 3.f;
+    }
+    std::optional<Point> mount(Point center, Point dir, float halfWidth, float laneEdge, bool lamp) const {
+        const float setback = lamp ? rules::SETBACK : rules::SIGN_KERB;
+        const float least = lamp ? rules::SETBACK_LEAST : rules::POST_KERB_LEAST;
+        const float radius = lamp ? rules::FOOT : rules::POST_FOOT_M;
+        const auto out = left(dir);
+        const float step = rules::POST_APART_M;
+        float best = 1e6f;
+        std::optional<Point> chosen;
+        for (float shift : {0.f, step, -step, 2 * step, -2 * step, 2.4f, -2.4f, 3.6f, -3.6f}) {
+            const float cost = std::abs(shift);
+            if (cost >= best)
+                break;
+            const auto origin = center + dir * shift;
+            const auto at = kerbs.across(origin, out, halfWidth, laneEdge, setback, least);
+            for (float delta : {0.f, .72f, 1.45f, 2.2f, 3.f, 4.f}) {
+                const auto p = origin + out * (at + delta);
+                const float rank = cost + delta * .65f + sitingPenalty(p);
+                if (rank >= best || !clearCurb(p, radius, lamp ? 8.95f : 3.3f))
+                    continue;
+                if (lamp && city.ceiling(p, 2.5f) < city.surfaceHeight(p) + 8.95f)
+                    continue;
+                best = rank;
+                chosen = p;
+                if (rank < 1e-3f)
+                    return chosen;
+            }
+        }
+        return chosen;
     }
     void column(Point p, Point face, float top, float range, const string& kind) {
         const auto ground = city.surfaceHeight(p);
@@ -415,19 +450,27 @@ class Builder {
         // occupy that kerb, in which case the near-side foot is a better support.
         for (float along : {0.f, 1.5f, 3.f, -1.5f, 4.5f, 6.f, -3.f, 8.f, 10.f, 13.f, -distanceToLine + 2,
                             -distanceToLine - 1}) {
-            for (float lateral : {.72f, 1.45f, 2.2f, 3.1f, 4.1f, 5.4f}) {
-                const float cost = std::abs(along) * .55f + std::abs(lateral - 1.4f);
+            const auto origin = start + d * along;
+            const float offset =
+                kerbs.across(origin, l, laneEdge, laneEdge, rules::SIGNAL_POLE_KERB, rules::POLE_KERB_LEAST);
+            for (float across : {offset, laneEdge + .72f, laneEdge + 1.45f, laneEdge + 2.2f, laneEdge + 3.1f,
+                                 laneEdge + 4.1f, laneEdge + 5.4f}) {
+                const float cost = std::abs(along) * .55f + std::abs(across - offset) * .75f;
                 if (cost >= best)
                     continue;
-                const Point candidate = start + d * along + l * (laneEdge + lateral);
-                if (!clearCurb(candidate))
+                const auto candidate = origin + l * across;
+                const float rank = cost + sitingPenalty(candidate);
+                if (rank >= best ||
+                    !clearCurb(candidate, rules::FOOT, tex.vehicle.height + tex.vehicle.hang + .3f))
                     continue;
-                const float rank = cost + (city.onSidewalk(candidate) ? 0.f : 1.7f);
-                if (rank >= best)
+                const auto reach = clamp(across - laneEdge + std::min(1.75f, laneEdge), 2.4f, 6.4f);
+                const auto target = candidate - l * reach - d * .07f;
+                const float top = city.surfaceHeight(target) + tex.vehicle.height + tex.vehicle.hang + .25f;
+                if (city.ceiling(candidate, rules::FOOT) <= top || city.ceiling(target, .8f) <= top)
                     continue;
                 best = rank;
                 base = candidate;
-                arm = clamp(lateral + std::min(1.75f, laneEdge), 2.4f, 6.4f);
+                arm = reach;
             }
         }
         if (arm <= 0)
@@ -446,17 +489,19 @@ class Builder {
             return;
         for (int side : {1, -1}) {
             const auto d = c.direction() * side;
-            const Point end = side == 1 ? c.b : c.a;
             Point base{};
             float best = 1e5f;
-            for (float advance : {.55f, 1.2f, 2.25f, 3.25f, 4.5f}) {
-                for (float shift : {2.28f, -2.28f, 3.2f, -3.2f, 0.f}) {
-                    const Point candidate = end + d * advance + left(d) * shift;
-                    const float cost = advance + std::abs(shift) * .37f;
-                    if (cost >= best || !clearCurb(candidate))
+            const float half = distance(c.a, c.b) * .5f;
+            const auto at =
+                kerbs.across(c.center(), d, half, half, rules::PED_POLE_KERB, rules::POLE_KERB_LEAST);
+            for (float extra : {0.f, 1.5f, 3.2f, 4.5f}) {
+                for (float shift : {3.2f, -3.2f, 4.5f, -4.5f, 6.f, -6.f, 2.6f, -2.6f}) {
+                    const auto candidate = c.center() + d * (at + extra) + left(d) * shift;
+                    const float cost = extra + std::abs(std::abs(shift) - 3.2f) * .5f;
+                    if (cost >= best)
                         continue;
-                    const float rank = cost + (city.onSidewalk(candidate) ? 0.f : 1.25f);
-                    if (rank >= best)
+                    const float rank = cost + sitingPenalty(candidate);
+                    if (rank >= best || !clearCurb(candidate, rules::FOOT, tex.walking.height + .6f))
                         continue;
                     base = candidate;
                     best = rank;
@@ -471,19 +516,10 @@ class Builder {
         }
     }
 
-    void sign(Point p, Point dir, const string& face, float size = .68f) {
-        Point foot = p;
-        bool found = false;
-        for (float move : {0.f, .8f, 1.7f, 2.8f, 4.f}) {
-            foot = p + left(dir) * move;
-            if (clearCurb(foot)) {
-                found = true;
-                break;
-            }
-        }
-        if (!found)
-            return;
-        postFace(foot, dir, city.surfaceHeight(foot), face, size, false);
+    void sign(Point origin, Point dir, float half, float laneEdge, const string& face, float size = .68f) {
+        const auto foot = mount(origin, dir, half, laneEdge, false);
+        if (foot)
+            postFace(*foot, dir, city.surfaceHeight(*foot), face, size, false);
     }
     void postFace(Point p, Point dir, float y, const string& face, float size, bool lower) {
         const int texture = tex.find(face);
@@ -521,7 +557,7 @@ class Builder {
                     postFace(p + left(d) * (road.width * .5f - .21f), d, road.height(p), restriction.face,
                              .78f, true);
                 else
-                    sign(p + left(d) * (road.width * .5f + .48f), d, restriction.face, .78f);
+                    sign(p, d, road.width * .5f, road.laneSpan() * .5f, restriction.face, .78f);
             }
         }
     }
@@ -638,21 +674,23 @@ class Builder {
             if (!r.lanes(side))
                 continue;
             const Point dir = d * side, n = l * side;
-            const float h = (ya + yb) * .5f;
+            const float edge = r.laneSpan() * .5f;
             const uint32_t seed = seedAt(p + dir);
             if (r.posted && seed % 12 == 0)
-                sign(p + n * (half + .5f), dir, "speed" + std::to_string(r.limit));
+                sign(p, dir, half, edge, "speed" + std::to_string(r.limit));
             else if (r.parking && seed % 14 == 1)
-                sign(p + n * (half + .5f), dir, r.stopping ? "noStopping" : "noParking");
+                sign(p, dir, half, edge, r.stopping ? "noStopping" : "noParking");
             if (!r.lanes(-side) && graph.nodes[r.endNode(side)].junction())
-                sign(r.end(side) - dir * (half + .5f) - n * (half + .5f), -dir, "noEntry");
+                sign(r.end(side) - dir * (half + .5f), -dir, half, edge, "noEntry");
             if (r.width < 7 || seed % 5 != 0 || gapA + gapB > len)
                 continue;
-            const auto foot = p + n * (half + .66f);
+            const auto candidate = mount(p, dir, half, edge, true);
+            if (!candidate)
+                continue;
+            const auto foot = *candidate;
+            const float h = city.surfaceHeight(foot);
             const auto top = xyz(foot, h + 8.3f);
             const auto arm = top - xyz(n) * 2.15f + up * .58f;
-            if (!clearCurb(foot) || city.ceiling(foot, 2.5f) < h + 8.7f)
-                continue;
             reservePost(foot, -n, arm.y, "streetLight");
             mesh.pole(xyz(foot, h - .28f), top, .077f, rgb(0x747d83));
             mesh.pole(top, arm, .055f, rgb(0x70787c));
@@ -703,10 +741,17 @@ class Builder {
             const float h = city.surfaceHeight(p);
             const auto extent = l * std::max(.75f, stop.width * .5f - .32f);
             paint.stripe(mesh, p - extent, p + extent, .38f, rgb(0xe9e5dc), h);
-            if (stop.mandatory)
-                sign(p + l * (stop.width * .5f + .46f), d, "stop", .86f);
+        }
+    }
+    void trafficPosts() {
+        for (size_t i = 0; i < city.graph.stops.size(); ++i) {
+            const auto& stop = city.graph.stops[i];
+            if (distance(stop.line, city.center) > 490)
+                continue;
             if (stop.signal >= 0)
-                vehicleHead(stop, int(id));
+                vehicleHead(stop, int(i));
+            if (stop.mandatory)
+                sign(stop.line, stop.dir, stop.width * .5f, stop.width * .5f, "stop", .86f);
         }
         for (size_t i = 0; i < city.crossings.size(); ++i) {
             const auto& crossing = city.crossings[i];
@@ -770,16 +815,13 @@ class Builder {
   public:
     Builder(Scene& output, const City& c, const Catalog& locations, const Materials& materials)
         : scene(output), city(c), catalog(locations), tex(materials), asphalt(tex.find("asphalt")),
-          paving(tex.find("paving")) {}
+          paving(tex.find("paving")), kerbs(c) {}
     void build() {
-        for (size_t i = 0; i < city.crossings.size(); ++i) {
-            const auto& c = city.crossings[i];
-            crossingGrid.add(int(i), c.a, c.b);
-        }
         terrain();
         railway();
         for (const auto& b : city.buildings)
             building(b);
+        trafficPosts();
         for (const auto& r : city.graph.roads)
             closurePosts(r);
         for (const auto& r : city.graph.roads)

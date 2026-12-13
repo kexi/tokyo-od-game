@@ -1,6 +1,7 @@
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Game.hpp"
+#include "Kerbs.hpp"
 #include "Models.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
@@ -556,6 +557,20 @@ void checkWalkways(City& city) {
     require(city.walkLegs.empty(),
             "an overlong crossing has no walkers stuck waiting for an impossible phase");
     add(-2, 2, Feature::Island);
+    const Point out{1, 0};
+    const Kerbs kerbs(city);
+    const float sign = kerbs.across(origin, out, 13, 12, rules::SIGN_KERB, rules::POST_KERB_LEAST);
+    require(std::abs(sign - 15.7f) < .025f,
+            "a post sits behind the actual kerb even when the mapped width misses it by two metres");
+    const float noWalk = kerbs.across(origin, out, 7, 6, rules::SETBACK, rules::SETBACK_LEAST);
+    require(std::abs(noWalk - 7.6f) < .01f, "a distant pavement cannot steal a lamp from another road");
+    add(23, 25.1f, Feature::Walk);
+    const auto narrow =
+        kerbs.across(origin + Point{20, 0}, out, 3.4f, 2.6f, rules::SETBACK, rules::SETBACK_LEAST);
+    require(std::abs(narrow - 3.48f) < .03f, "a narrow pavement keeps 1.5 m behind the lamp foot");
+    const bool blocked = !kerbs.clear(origin + Point{13.5f, 1}, .11f);
+    require(blocked && kerbs.clear(origin + Point{13.5f, 3}, .11f),
+            "the waiting strip beyond the painted crossing stays clear on both sides");
     city.buildWalkways();
     require(city.walkLegs.size() == 2 && city.walkLegs[0].b == city.walkLegs[1].a,
             "a refuge splits the crossing into two usable legs");

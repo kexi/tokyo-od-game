@@ -1,5 +1,6 @@
 #include "Automation.hpp"
 #include "Apple.hpp"
+#include "Kerbs.hpp"
 #include "Platform.hpp"
 #include <cctype>
 #include <chrono>
@@ -73,6 +74,8 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
     vector<std::pair<float, size_t>> nearest;
     Grid neighbours(4);
+    const Kerbs kerbs(city);
+    int inMouth = 0, indoors = 0;
     for (size_t i = 0; i < scene.posts.size(); ++i) {
         const auto& post = scene.posts[i];
         const auto p = post.p;
@@ -93,13 +96,17 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             ++onRoad;
             ++onRoadByKind[post.kind];
         }
-        const bool inLanes = city.roadGap(p) < .30f;
-        const bool inCrossing = city.crossingGap(p) < .30f;
-        const bool clash = city.ceiling(p, .12f) < post.top;
+        const bool inLanes = city.roadGap(p) < rules::LANE_CLEAR;
+        const bool inCrossing = city.crossingGap(p) < rules::MOUTH_SIDE_M;
+        const bool clash = city.ceiling(p, rules::FOOT) < post.top;
+        const bool light = post.kind == "signal" || post.kind == "walkSignal" || post.kind == "streetLight";
+        inMouth += int(!kerbs.clear(p, light ? rules::FOOT : rules::POST_FOOT_M));
+        indoors += int(city.inBuilding(p, post.foot));
         lanes += int(inLanes);
         crossings += int(inCrossing);
         overhead += int(clash);
-        neighbours.visit(p, .6f, [&](int j) { close += int(distance(p, scene.posts[j].p) < .6f); });
+        neighbours.visit(p, rules::POST_APART_M,
+                         [&](int j) { close += int(distance(p, scene.posts[j].p) < rules::POST_APART_M); });
         neighbours.add(int(i), p, p);
         nearest.emplace_back(gap, i);
     }
@@ -136,6 +143,8 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"inLanes", lanes},
             {"inCrossing", crossings},
             {"overheadClashes", overhead},
+            {"inMouth", inMouth},
+            {"inBuilding", indoors},
             {"closePairs", close},
             {"posts", std::move(posts)}};
 }

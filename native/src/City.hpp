@@ -275,7 +275,8 @@ struct City {
     vector<Barrier> walls;
     vector<RailSpan> rails;
     vector<RailPier> piers;
-    Grid spans{24}, roofs{32};
+    Grid spans{24}, roofs{32}, buildingGrid{35};
+    bool inBuilding(Point p, float y) const;
     int openStructures = 0;
     void buildRailway();
     float ceiling(Point p, float margin = 0) const;

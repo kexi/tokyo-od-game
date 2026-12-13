@@ -618,6 +618,14 @@
           "items": {
             "$ref": "#/definitions/streetPost"
           }
+        },
+        "inBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inMouth": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [

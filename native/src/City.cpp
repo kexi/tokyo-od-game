@@ -469,7 +469,7 @@ bool special(const Catalog& catalog, Point p, float pad) {
     return false;
 }
 void architecture(const Catalog& catalog, City& city) {
-    Grid land(35);
+    auto& land = city.buildingGrid;
     auto add = [&](Building b) {
         const auto p = b.box.center();
         if (special(catalog, p, 12))
@@ -768,6 +768,16 @@ float City::junctionGap(Point p) const {
 void City::addWall(Point a, Point b, float bottom, float top) {
     obstacles.add(int(walls.size()), a, b);
     walls.push_back({a, b, bottom, top});
+}
+bool City::inBuilding(Point p, float y) const {
+    bool hit = false;
+    buildingGrid.visit(p, 0, [&](int index) {
+        const auto& b = buildings[index];
+        const bool occupied = !b.open && b.bottom < y + 2 && b.top >= y;
+        if (!hit && occupied && b.covers(p))
+            hit = true;
+    });
+    return hit;
 }
 bool City::blocked(Point p, float height, float r) const {
     bool hit = false;

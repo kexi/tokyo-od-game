@@ -48,6 +48,18 @@ check-mac-underpass tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/underpass.jsonl
     @out/drive --check-schema log .qa/mac/underpass/latest.jsonl
 
+# 柱と歩道の5地点の検査に必要な公開地図を取得し、配置結果を記録する
+record-mac-streets tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/streets.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/streets-live >.qa/mac/streets-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets-live.jsonl -DLOG=.qa/mac/streets-live/latest.jsonl -P native/tests/CheckStreets.cmake
+
+# 保存した地図の5地点で、柱と走行車線・渡り口・建物の重なりを描画せずに検査する
+check-mac-streets tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
