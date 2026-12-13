@@ -458,6 +458,11 @@ export const LOG_EVENTS = {
   pavements_built: info({
     wards: z.array(z.string()),
     polygons: count,
+    /**
+     * Of the polygons laid (with the sidewalk plan's, less those in a cut), how many were taken as
+     * the last lay built them (Pavements.reusable) rather than built again.
+     */
+    reusedPolygons: count.optional(),
     /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
     roadAreas: count,
     roadAreaTriangles: count,

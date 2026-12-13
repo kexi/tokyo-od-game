@@ -873,7 +873,13 @@ async function main(): Promise<void> {
           ? target.copy(taxi.position)
           : vehicle.position(target);
   const pavementTiles = new PavementTiles();
-  const pavements = new Pavements(scene, world, (x, z) => groundY(x, z));
+  // Paving built where no bridge deck may stand is kept for the next lay (decks come with the streets).
+  const pavements = new Pavements(
+    scene,
+    world,
+    (x, z) => groundY(x, z),
+    (minX, minZ, maxX, maxZ) => !water.hasDeckIn(minX, minZ, maxX, maxZ),
+  );
   /**
    * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), lower in a
    * 横断歩道's cut-down (kerbCutDowns.ts, down to 2 cm over the drawn asphalt: DRAWN_CUT_DOWN), else 0.
@@ -1204,6 +1210,7 @@ async function main(): Promise<void> {
     log("pavements_built", {
       wards: paving.wards,
       polygons: paving.polys.length,
+      reusedPolygons: pavements.lastBuild.reused,
       roadAreas: paving.roads.length,
       roadAreaTriangles: roadAreaSurface.triangles,
       order,
