@@ -262,4 +262,126 @@ const en = {
   sfx: true,
 };
 
-export const CUTS = { ja, en };
+const CITY_WARDS = ["実在の東京 23 区を走る", "実際の道路と建物のデータから作った街"];
+const CITY_CHASE = ["警察に追われ、止められる", "止まると、警察官が窓まで来る"];
+const CITY_RAMP = ["都市高速にも乗れる", "芝公園入口から上り、都心環状線に合流"];
+const CITY_AUTO = ["自動運転に任せる", "J キーで、目的地まで法令どおりに走る"];
+const CITY_BRIDGE = ["レインボーブリッジを渡って、お台場へ", "芝浦から海の上へ、夕暮れのドライブ"];
+const CITY_NAVI = ["ナビで行き先を決める", "名所を名前で検索、交差点とレーンを案内"];
+const CITY_TAXI = ["自動運転タクシーを呼ぶ", "スマホで配車して、後ろの席に乗る"];
+const CITY_SKY = ["時刻も天気も変わる", "夜のドライブも、雨のドライブも"];
+
+/**
+ * The Japanese introduction of the game, feature by feature (out/teaser.city.mp4): what the player
+ * does, not how it is drawn. The offences, the phone, the navi and the walk are the English cut's
+ * sections, filmed by the same sessions; the expressway and the streets are its own (`c-…`:
+ * sounds.mjs keeps one scene per section id for all the cuts). The expressway is 「都市高速」 as in the
+ * game, never an operator's name (AGENTS.md); the entrances' and routes' names are the real ones.
+ */
+const city = {
+  lang: "ja",
+  edit: [
+    "c-open",
+    "c-title",
+    "c-crossing",
+    "c-trees",
+    "c-signs",
+    "stopline",
+    "red",
+    "orbis",
+    "chase",
+    "stop",
+    "ticket",
+    "y",
+    "c-ramp",
+    "c-merge",
+    "c-main",
+    "c-side",
+    "c-bridge",
+    "c-bridge-side",
+    "search",
+    "navi",
+    "taxi-call",
+    "taxi-come",
+    "taxi-ride",
+    "walk",
+    "talk",
+    "c-night",
+    "c-rain",
+    "c-end",
+  ],
+  // The sessions that film it: the other cuts' are not opened.
+  sessions: ["c-tower", "c-ginza", "c-gaien", "c-shinjuku", "accident", "day", "orbis", "c-deck", "ote"],
+  seconds: {
+    red: 4.5,
+    orbis: 3.4,
+    chase: 2.8,
+    stop: 2.5,
+    y: 5,
+    navi: 3.5,
+    search: 3,
+    "taxi-call": 2,
+    "taxi-come": 2.2,
+    "taxi-ride": 2,
+    walk: 2.6,
+    talk: 3,
+  },
+  captions: {
+    "c-crossing": first(CITY_WARDS),
+    "c-trees": carried(CITY_WARDS),
+    "c-signs": last(CITY_WARDS),
+    stopline: only(["道路交通法どおりに走る", "一時停止も信号も制限速度も、実際の規制データから"]),
+    red: only(["違反すると、その場で判子", "信号無視、速度超過、一時不停止…"]),
+    orbis: only(["オービスも見ている", "制限速度を大きく超えると、光る"]),
+    chase: first(CITY_CHASE),
+    stop: last(CITY_CHASE),
+    ticket: only(["その場で青切符", "反則金と違反点数は道路交通法どおり"]),
+    y: only(["目撃者が Y に投稿する", "違反の動画に、返信と拡散が次々と"]),
+    "c-ramp": first(CITY_RAMP),
+    "c-merge": last(CITY_RAMP),
+    "c-main": first(CITY_AUTO),
+    "c-side": last(CITY_AUTO),
+    "c-bridge": first(CITY_BRIDGE),
+    "c-bridge-side": last(CITY_BRIDGE),
+    search: first(CITY_NAVI),
+    navi: last(CITY_NAVI),
+    "taxi-call": first(CITY_TAXI),
+    "taxi-come": carried(CITY_TAXI),
+    "taxi-ride": last(CITY_TAXI),
+    walk: only(["車を降りて、歩く", "Q で降りて、街の中を自由に"]),
+    // Off the conversation's panel, at the lower left.
+    talk: ["出会った人と話せる", "E で声をかけて、街のことを聞く", { at: 0.3, out: -0.45, right: true }],
+    "c-night": first(CITY_SKY),
+    "c-rain": last(CITY_SKY),
+  },
+  // What the navi's search is asked for, and the robotaxi's destination in the app's list.
+  search: "東京タワー",
+  taxiStation: "駅（",
+  // The drop on the title, the pad alone as the post spreads, the second drop up the expressway's ramp.
+  music: ["c-title", "y", "c-ramp", "c-end"],
+  cards: {
+    tag: "道路交通法を守って走る、東京のドライブゲーム",
+    url: "kexi.github.io/tokyo-od-game",
+    credits:
+      "データ: 3D 都市モデル（Project PLATEAU）・東京都オープンデータ・© OpenStreetMap contributors・地理院タイル・交通規制情報（JARTIC）",
+    captionBand: true,
+  },
+  // 画質 最高 as the preset has it now: the items added since the other cuts were filmed.
+  graphics: {
+    grading: "on",
+    farLights: "full",
+    kerbside: "full",
+    utilityPoles: "full",
+    signboards: "full",
+    streetTrees: "full",
+    rooftops: "full",
+  },
+  // The helpers that put the car on the decks and the camera by it (page.mjs stageDrives).
+  drives: true,
+  // The same traffic, signs' shop names and people on every take (?seed=).
+  seed: 20261213,
+  pads: true,
+  sfx: true,
+};
+
+export const CUTS = { ja, en, city };

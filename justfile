@@ -133,6 +133,10 @@ make-teaser base="http://localhost:5173/tokyo-od-game/":
 make-teaser-en base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/teaser.mjs --lang en --base {{ base }} --out out/teaser.en.mp4
 
+# 日本語の紹介動画 out/teaser.city.mp4（遊びを 1 つずつ、都市高速も、約 100 秒、曲にゲームの音を重ねる）を撮影・編集する（開発サーバーか開発ビルドが必要）
+make-teaser-city base="http://localhost:5173/tokyo-od-game/":
+    node scripts/teaser/teaser.mjs --lang city --base {{ base }} --out out/teaser.city.mp4
+
 # 撮影済みのティザーの音だけを作り直す（曲にゲームの音を重ね、−16 LUFS で映像と合わせる。ja は out/teaser.sfx.mp4 に書く。開発サーバーか開発ビルドが必要）
 mix-teaser-sound lang="en" base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/sound.mjs --lang {{ lang }} --base {{ base }}
