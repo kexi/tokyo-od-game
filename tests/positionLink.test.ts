@@ -7,6 +7,7 @@ import {
   shouldWriteStart,
   startValue,
   URL_MIN_MS,
+  withoutStart,
   withStart,
   writeClipboard,
   type WriteInput,
@@ -18,6 +19,12 @@ import { setLocale } from "../src/i18n";
 const TOKYO = { lat: 35.681236, lon: 139.767128 };
 /** About `m` metres north of `p` (1° of latitude ≈ 111.2 km). */
 const north = (p: { lat: number; lon: number }, m: number) => ({ lat: p.lat + m / 111_195, lon: p.lon });
+/** A PositionLink with 設定 › 緯度・経度 on (off by default). */
+const shownLink = (...args: ConstructorParameters<typeof PositionLink>): PositionLink => {
+  const link = new PositionLink(...args);
+  link.setShown(true);
+  return link;
+};
 /** A start at `p` that is not the browser's own position. */
 const startAt = (p: { lat: number; lon: number }) => ({ ...p, yaw: 0, label: () => "" });
 
@@ -163,6 +170,7 @@ describe("writeClipboard", () => {
 
 /** Just enough of the HUD's button: its text (writes counted), its click listener and blur(). */
 class FakeLine {
+  hidden = false;
   blurred = 0;
   textWrites = 0;
   private text = "—";
@@ -201,6 +209,16 @@ function fakeAddressBar(search: string) {
   return bar;
 }
 
+describe("withoutStart: taking ?start= back out", () => {
+  it("drops every start pair and leaves the rest byte for byte", () => {
+    expect(withoutStart("?seed=7&expressway&start=35.6,139.7&q=a%20b&start=1,2")).toBe(
+      "?seed=7&expressway&q=a%20b",
+    );
+    expect(withoutStart("?start=35.6,139.7")).toBe("");
+    expect(withoutStart("")).toBe("");
+  });
+});
+
 describe("PositionLink: the HUD line and the address bar together", () => {
   const toasts: { text: string; color?: string }[] = [];
   const toast = (text: string, color?: string) => void toasts.push({ text, color });
@@ -212,10 +230,48 @@ describe("PositionLink: the HUD line and the address bar together", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("is off by default: the line hidden and blank, nothing written to the address bar", () => {
+    const bar = fakeAddressBar("?seed=1&start=35.6,139.7");
+    const line = new FakeLine();
+    const link = new PositionLink(line as unknown as HTMLElement, start, toast, null);
+    expect(line.hidden).toBe(true);
+    link.update(TOKYO.lat, TOKYO.lon, 0, true, null);
+    link.landedFromWarp();
+    link.update(TOKYO.lat, TOKYO.lon, 5000, true, null);
+    expect(line.textWrites).toBe(0);
+    expect(bar.replaced).toEqual([]);
+    expect(bar.search).toBe("?seed=1&start=35.6,139.7");
+  });
+
+  it("turned on shows the line and writes at once; turned off hides it and takes back only what it wrote", () => {
+    const bar = fakeAddressBar("?seed=1&start=35.6,139.7");
+    const line = new FakeLine();
+    const link = new PositionLink(line as unknown as HTMLElement, start, toast, null);
+    link.setShown(false);
+    expect(bar.replaced).toEqual([]);
+    link.setShown(true);
+    expect(line.hidden).toBe(false);
+    link.update(TOKYO.lat, TOKYO.lon, 100, true, null);
+    expect(line.textContent).toBe("35.68124, 139.76713");
+    expect(bar.search).toBe("?seed=1&start=35.68124,139.76713");
+    link.setShown(false);
+    expect(line.hidden).toBe(true);
+    expect(bar.search).toBe("?seed=1");
+    const p = north(TOKYO, 500);
+    link.update(p.lat, p.lon, 9000, true, null);
+    expect(bar.search).toBe("?seed=1");
+
+    // Opened with a ?start= and turned off before anything was written: that start stays.
+    const opened = fakeAddressBar("?start=35.6,139.7");
+    const other = shownLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
+    other.setShown(false);
+    expect(opened.replaced).toEqual([]);
+  });
+
   it("refreshes the HUD a few times a second, not every frame, and writes its text only when it changes", () => {
     fakeAddressBar("?seed=1");
     const line = new FakeLine();
-    const link = new PositionLink(line as unknown as HTMLElement, start, toast, null);
+    const link = shownLink(line as unknown as HTMLElement, start, toast, null);
     for (let frame = 0; frame < 60; frame++)
       link.update(TOKYO.lat, TOKYO.lon + frame * 1e-7, frame * 16.7, false, null);
     // 1 s of frames: the line was due at 0, 250.5, 501, 751.5 ms, and the place moved < 1 m in all.
@@ -225,7 +281,7 @@ describe("PositionLink: the HUD line and the address bar together", () => {
 
   it("writes ?start= with replaceState only once the car is down, keeps the rest of the URL, never pushes", () => {
     const bar = fakeAddressBar("?seed=1&expressway&start=35.6,139.7");
-    const link = new PositionLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
+    const link = shownLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
     link.update(TOKYO.lat, TOKYO.lon, 0, false, null);
     expect(bar.replaced).toEqual([]);
     link.update(TOKYO.lat, TOKYO.lon, 100, true, null);
@@ -241,7 +297,7 @@ describe("PositionLink: the HUD line and the address bar together", () => {
 
   it("writes at once where a warp put the car down", () => {
     const bar = fakeAddressBar("");
-    const link = new PositionLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
+    const link = shownLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
     link.update(TOKYO.lat, TOKYO.lon, 0, true, null);
     link.landedFromWarp();
     const tower = { lat: 35.658581, lon: 139.745433 };
@@ -254,7 +310,7 @@ describe("PositionLink: the HUD line and the address bar together", () => {
   it("leaves ?start=here alone in a session started at the browser's position until a warp takes the car away", () => {
     const bar = fakeAddressBar("?start=here&seed=3");
     const line = new FakeLine();
-    const link = new PositionLink(line as unknown as HTMLElement, { ...start, here: true }, toast, TOKYO);
+    const link = shownLink(line as unknown as HTMLElement, { ...start, here: true }, toast, TOKYO);
     const drove = north(TOKYO, 3000);
     link.update(drove.lat, drove.lon, 5000, true, null);
     expect(bar.replaced).toEqual([]);
@@ -278,7 +334,7 @@ describe("PositionLink: the HUD line and the address bar together", () => {
     const bar = fakeAddressBar("?start=here&seed=3");
     const line = new FakeLine() as unknown as HTMLElement;
     // 1. The here session: 自宅 is marked, and nothing is written there.
-    const hereSession = new PositionLink(line, { ...here, yaw: 0, label: () => "", here: true }, toast, here);
+    const hereSession = shownLink(line, { ...here, yaw: 0, label: () => "", here: true }, toast, here);
     const home = hereSession.homeToKeep(carAtStart, null);
     expect(home.nearHere).toBe(true);
     hereSession.update(carAtStart.lat, carAtStart.lon, 1000, true, home);
@@ -288,13 +344,13 @@ describe("PositionLink: the HUD line and the address bar together", () => {
     hereSession.update(tower.lat, tower.lon, 2000, true, home);
     expect(bar.search).toBe("?start=35.65858,139.74543&seed=3");
     // 3. That URL loaded again in the same tab (sessionStorage still holds the position), 自宅へ移動.
-    const reloaded = new PositionLink(line, { ...tower, yaw: 0, label: () => "" }, toast, here);
+    const reloaded = shownLink(line, { ...tower, yaw: 0, label: () => "" }, toast, here);
     reloaded.update(tower.lat, tower.lon, 100, true, home);
     reloaded.landedFromWarp();
     reloaded.update(home.lat, home.lon, 5000, true, home);
     expect(bar.search).toBe("?start=35.65858,139.74543&seed=3");
     // 4. Another day: no position held, the default start, 自宅へ移動 again; then driven 1.1 km off.
-    const nextDay = new PositionLink(line, { ...TOKYO, yaw: 0, label: () => "" }, toast, null);
+    const nextDay = shownLink(line, { ...TOKYO, yaw: 0, label: () => "" }, toast, null);
     nextDay.update(TOKYO.lat, TOKYO.lon, 100, true, home);
     expect(bar.search).toBe(`?start=${startValue(TOKYO.lat, TOKYO.lon)}&seed=3`);
     nextDay.landedFromWarp();
@@ -309,8 +365,8 @@ describe("PositionLink: the HUD line and the address bar together", () => {
   it("marks a home chosen near the browser's position or near the marked home it replaces, and only those", () => {
     const here = TOKYO;
     const line = new FakeLine() as unknown as HTMLElement;
-    const holding = new PositionLink(line, { ...north(TOKYO, 9000), yaw: 0, label: () => "" }, toast, here);
-    const plain = new PositionLink(line, { ...north(TOKYO, 9000), yaw: 0, label: () => "" }, toast, null);
+    const holding = shownLink(line, { ...north(TOKYO, 9000), yaw: 0, label: () => "" }, toast, here);
+    const plain = shownLink(line, { ...north(TOKYO, 9000), yaw: 0, label: () => "" }, toast, null);
     const nearHere = north(here, 300);
     const across = north(here, 6000);
     expect(holding.homeToKeep({ ...nearHere, label: "千代田区" }, null)).toEqual({
@@ -337,12 +393,12 @@ describe("PositionLink: the HUD line and the address bar together", () => {
     const tower = { lat: 35.658581, lon: 139.745433 };
     const line = new FakeLine() as unknown as HTMLElement;
     // A tab with no position held, the last start chosen not 現在地: nothing changes, the same object.
-    const plain = new PositionLink(line, startAt(TOKYO), toast, null);
+    const plain = shownLink(line, startAt(TOKYO), toast, null);
     expect(plain.savedHome(legacy, null)).toBe(legacy);
     expect(plain.savedHome(legacy, "35.65858,139.74543")).toBe(legacy);
     expect(plain.savedHome(null, "here")).toBeNull();
     // A tab holding a position 990 m from it marks it; a home across town is left as it was.
-    const holding = new PositionLink(line, startAt(tower), toast, north(legacy, -990));
+    const holding = shownLink(line, startAt(tower), toast, north(legacy, -990));
     const marked = holding.savedHome(legacy, null);
     expect(marked).toEqual({ ...legacy, nearHere: true });
     expect(holding.savedHome({ ...tower }, null)).toEqual(tower);
@@ -361,17 +417,17 @@ describe("PositionLink: the HUD line and the address bar together", () => {
     const legacy: Home = { lat: 35.68995, lon: 139.70183 };
     const line = new FakeLine() as unknown as HTMLElement;
     // The position is gone (another day): readStart fell back to 東京駅, and nothing is held.
-    const nextDay = new PositionLink(line, startAt(TOKYO), toast, null);
+    const nextDay = shownLink(line, startAt(TOKYO), toast, null);
     const marked = nextDay.savedHome(legacy, "here");
     expect(marked).toEqual({ ...legacy, nearHere: true });
     // Whatever the tab holds: a position far from it (a 現在地 at work) does not keep it unmarked.
-    const atWork = new PositionLink(line, startAt(TOKYO), toast, north(legacy, 8000));
+    const atWork = shownLink(line, startAt(TOKYO), toast, north(legacy, 8000));
     expect(atWork.savedHome(legacy, "here")).toEqual({ ...legacy, nearHere: true });
     // A home this version judged far (false) is not marked again for "here"…
     const judgedFar: Home = { ...legacy, nearHere: false };
     expect(nextDay.savedHome(judgedFar, "here")).toBe(judgedFar);
     // …but is when a tab holding the position near it loads it, as an unmarked one would be.
-    const holding = new PositionLink(line, startAt(TOKYO), toast, north(legacy, -500));
+    const holding = shownLink(line, startAt(TOKYO), toast, north(legacy, -500));
     expect(holding.savedHome(judgedFar, null)).toEqual({ ...legacy, nearHere: true });
     // Marked, 自宅へ移動 on that day lands 15 m from it and the address bar keeps 東京駅.
     const bar = fakeAddressBar("?seed=20261207");
@@ -387,7 +443,7 @@ describe("PositionLink: the HUD line and the address bar together", () => {
     const writes: string[] = [];
     vi.stubGlobal("navigator", { clipboard: { writeText: async (t: string) => void writes.push(t) } });
     const line = new FakeLine();
-    const link = new PositionLink(line as unknown as HTMLElement, start, toast, null);
+    const link = shownLink(line as unknown as HTMLElement, start, toast, null);
     link.update(TOKYO.lat, TOKYO.lon, 0, false, null);
     line.press();
     await vi.waitFor(() => expect(toasts).toHaveLength(1));
@@ -407,7 +463,7 @@ describe("PositionLink: the HUD line and the address bar together", () => {
 
   it("copies nothing before the HUD has shown a place", async () => {
     fakeAddressBar("");
-    const link = new PositionLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
+    const link = shownLink(new FakeLine() as unknown as HTMLElement, start, toast, null);
     expect(await link.copy()).toBe(false);
     expect(toasts).toEqual([]);
   });

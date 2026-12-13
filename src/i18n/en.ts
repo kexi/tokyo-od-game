@@ -58,6 +58,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.expresswayEntrances": "{operator} entrances",
 
   "settings.title": "Settings",
   "settings.paused": "Paused",
@@ -89,6 +90,7 @@ export const en: Messages = {
   "settings.minimapHeading": "Heading up",
   "settings.minimapNorthUp": "North up",
   "settings.nav": "Turn guidance (navi)",
+  "settings.latlon": "Latitude and longitude (on screen and in the address bar)",
   "settings.graphics": "Graphics",
   "settings.sound": "Sound",
   "settings.volume": "Volume",
@@ -205,6 +207,7 @@ export const en: Messages = {
   "graphics.utilityPolesSimple": "Fewer",
   "graphics.signboards": "Shop blade signs",
   "graphics.rainGlass": "Raindrops on the windshield",
+  "graphics.streetTrees": "Street trees",
   "graphics.viewDistance": "View distance",
   "graphics.traffic": "Cars and pedestrians",
   "graphics.rooftops": "Rooftop equipment",
@@ -638,6 +641,8 @@ export const en: Messages = {
   "toast.homeSet": "This place is now your home",
   "toast.latlonCopied": "Copied the latitude and longitude: {latlon}",
   "toast.latlonRefused": "Couldn't copy (the clipboard isn't allowed): {latlon}",
+  "toast.shareCopied": "Copied a link to this place",
+  "toast.shareRefused": "Couldn't copy (the clipboard isn't allowed). Copy the link below by hand",
   // main.ts: 時間帯・天気・視点・地面・音
   "time.label.real": "Real time",
   "time.label.morning": "Morning",
@@ -1061,11 +1066,19 @@ export const en: Messages = {
     "Today's drive ends here. Penalty points, fines and sanctions are reset. Your violation records (replays), the spots you found, your home and your control settings stay in this browser.",
   "dialog.toTitle": "To the title",
   "dialog.keepDriving": "Keep driving",
+  "share.title": "Share a link to this place?",
+  "share.body":
+    "The link carries the real latitude and longitude of where you are (to about 1 m). Anyone who opens it can find the place on a map. Don't share it near your home, work, school or anywhere you'd rather keep to yourself.",
+  "share.near": "⚠ This is within 1 km of your home or of this browser's position.",
+  "share.confirm": "Share",
+  "share.cancel": "Cancel",
+  "share.shareTitle": "Drive from here",
   "warp.intro":
     "Takes you and your car anywhere you like. You set off again from the left side of the nearest road.",
   "warp.toHome": "🏠 Home",
   "warp.toExpressway": "🛣️ To the expressway (nearest)",
   "warp.setHome": "Make this place home",
+  "warp.share": "🔗 Share this place",
   "warp.placeholder": "Station, spot, police station, ward… (Japanese names)",
   "dest.title": "Destination",
   "dest.intro": "Choose where to go and the navi guides you there by a legal route.",
@@ -1350,6 +1363,11 @@ export const en: Messages = {
     "Source: Metropolitan Police Department, “Traffic volume statistics (交通量統計表)”, 2024 survey (even-year survey), main intersections (wards) and main road sections ({url}), Metropolitan Police Department, {license}, processed. The game uses this work modified (aggregated into the ratio of bicycles to four-wheeled vehicles and the shape by hour).",
   "credits.mpdVolume.use":
     "A table of bicycles on the roadway and on the pavement by hour, aggregated from the 7:00–19:00 counts at 91 main intersections of the 23 wards, for setting how many bicycles ride at each hour. The figures are the game's own aggregation, not the Metropolitan Police Department's.",
+  "credits.h.streetTrees": "Street trees",
+  "credits.streetTrees.source":
+    "Source: Bureau of Construction, Tokyo Metropolitan Government, “Street trees of the metropolitan roads (都道の街路樹)”, 23 wards ({url}), Tokyo Metropolitan Government, Bureau of Construction, {license}, processed. The game uses this work modified (the tall trees alone, their positions, species, heights, spreads and girths converted to the game's format).",
+  "credits.streetTrees.use":
+    "Used for where the trees of the metropolitan roads in the 23 wards stand, their species and their sizes. Some are moved a few metres to fit the game's streets, and some are left out. The rows along national and ward roads, the colours of the leaves and when they fall are the game's own assumptions, not the Tokyo Metropolitan Government's.",
   "credits.h.geoid": "Geoid height",
   "credits.geoid":
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",

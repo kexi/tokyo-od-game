@@ -44,6 +44,8 @@ export type GraphicsSettings = {
   signboards: "full" | "simple" | "off";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
+  /** 街路樹 (streetTrees.ts): drawn far with shadows, only near by, or none (their trunks are not solid then). */
+  streetTrees: "full" | "simple" | "off";
   /** How far the ground, imagery and buildings are loaded. */
   viewDistance: "near" | "medium" | "far";
   /** 屋上の設備 (塔屋, 室外機, 給水タンク …): drawn far, only near by and without 手すり, or none. */
@@ -228,6 +230,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "streetTrees",
+    label: "graphics.streetTrees",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "viewDistance",
     label: "graphics.viewDistance",
     onReload: true,
@@ -318,6 +329,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "full",
     signboards: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "far",
     traffic: "many",
     rooftops: "full",
@@ -339,6 +351,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "full",
     signboards: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "medium",
     traffic: "normal",
     rooftops: "full",
@@ -360,6 +373,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "full",
     signboards: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "medium",
     traffic: "normal",
     rooftops: "full",
@@ -381,6 +395,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "simple",
     signboards: "simple",
     rainGlass: "off",
+    streetTrees: "simple",
     viewDistance: "near",
     traffic: "few",
     rooftops: "simple",

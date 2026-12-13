@@ -53,6 +53,7 @@ export const zh: Messages = {
   "start.failed": "无法获取位置",
   "start.towerTokyo": "东京塔",
   "start.towerSkytree": "东京晴空塔",
+  "start.expresswayEntrances": "{operator}入口",
 
   "settings.title": "设置",
   "settings.paused": "已暂停",
@@ -83,6 +84,7 @@ export const zh: Messages = {
   "settings.minimapHeading": "车头朝上",
   "settings.minimapNorthUp": "北方朝上",
   "settings.nav": "路口引导（导航）",
+  "settings.latlon": "纬度和经度（屏幕和地址栏）",
   "settings.graphics": "画质",
   "settings.sound": "声音",
   "settings.volume": "音量",
@@ -195,6 +197,7 @@ export const zh: Messages = {
   "graphics.utilityPolesSimple": "减少",
   "graphics.signboards": "侧挂招牌",
   "graphics.rainGlass": "挡风玻璃雨滴",
+  "graphics.streetTrees": "行道树",
   "graphics.viewDistance": "可视距离",
   "graphics.traffic": "车辆与行人数量",
   "graphics.rooftops": "屋顶设备",
@@ -607,6 +610,8 @@ export const zh: Messages = {
   "toast.homeSet": "已将当前位置设为家",
   "toast.latlonCopied": "已复制纬度和经度：{latlon}",
   "toast.latlonRefused": "无法复制（剪贴板未获允许）：{latlon}",
+  "toast.shareCopied": "已复制此地点的链接",
+  "toast.shareRefused": "无法复制（剪贴板未获允许）。请手动复制下方的链接",
   // main.ts: 時間帯・天気・視点・地面・音
   "time.label.real": "实时",
   "time.label.morning": "早晨",
@@ -1009,10 +1014,18 @@ export const zh: Messages = {
     "今天的驾驶将在此结束。违章记分、罚款和行政处分状态会被重置。违章记录（回放）、已发现的景点、家和操作设置会保留在此浏览器中。",
   "dialog.toTitle": "返回标题",
   "dialog.keepDriving": "继续驾驶",
+  "share.title": "要分享此地点的链接吗？",
+  "share.body":
+    "链接包含你当前位置的真实纬度和经度（精度约 1 米）。打开链接的人可以在地图上找到这个地方。请不要在家、公司、学校等不想让人知道的地方附近分享。",
+  "share.near": "⚠ 此处距离你的家或此浏览器的位置不到 1 公里。",
+  "share.confirm": "分享",
+  "share.cancel": "取消",
+  "share.shareTitle": "从这里开始驾驶",
   "warp.intro": "连人带车传送到想去的地方。到达后从附近道路的左侧出发。",
   "warp.toHome": "🏠 回家",
   "warp.toExpressway": "🛣️ 去都市高速（最近处）",
   "warp.setHome": "将此处设为家",
+  "warp.share": "🔗 分享此地点",
   "warp.placeholder": "车站、景点、警察署、区名等（日文名称）",
   "dest.title": "目的地",
   "dest.intro": "选择目的地后，导航会按合法路线为你引导。",
@@ -1283,6 +1296,11 @@ export const zh: Messages = {
     "来源：警视厅“交通量统计表”令和6年（2024 年）调查（偶数年调查）主要交叉口（区部）、主要断面（{url}），警视厅，{license}，经加工制作。本游戏对该作品进行了改编（汇总为自行车与四轮车的数量比及各时段的分布形状）后使用。",
   "credits.mpdVolume.use":
     "依据 23 区 91 处主要交叉口 7〜19 时的数值汇总的车行道与人行道自行车分时段数量表（用于按时刻决定自行车数量）。数值为本游戏自行汇总，并非警视厅制作。",
+  "credits.h.streetTrees": "行道树的位置与树种",
+  "credits.streetTrees.source":
+    "来源：东京都建设局“都道的行道树”行道树（都道：23 区）（{url}），东京都・建设局，{license}，经加工制作。本游戏对该作品进行了改编（仅提取高大乔木，并将位置、树种、树高、冠幅、干周转换为游戏用格式）后使用。",
+  "credits.streetTrees.use":
+    "用于 23 区都道行道树的位置、树种与大小。为配合游戏中的道路，部分树木移动了数米或未放置。国道与区道的行道树、叶色和落叶时期均为本游戏的假设，并非东京都制作。",
   "credits.h.geoid": "大地水准面高",
   "credits.geoid":
     "EGM2008（U.S. National Geospatial-Intelligence Agency，公有领域）。从 {proj} 的 us_nga_egm08_25.tif 中提取东京周边，用于将海拔转换为椭球高。",

@@ -97,10 +97,14 @@ import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
+import { StreetTrees } from "./world/streetTrees";
+import { StreetTreeTiles } from "./world/streetTreeData";
+import { sightLines } from "./world/streetTreePlan";
+import { dayOfYear } from "./world/streetTreeSeason";
+import { PolygonIndex } from "./world/polygonIndex";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
-import { PolygonIndex } from "./world/polygonIndex";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
@@ -124,7 +128,8 @@ import {
   type RoadAreaPolygon,
 } from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
-import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
+import { initStartPicker, readStart, sessionHere, START_ENTRANCES } from "./game/startPoint";
+import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
 import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
@@ -146,7 +151,7 @@ import {
   type WeatherMode,
 } from "./world/environment";
 import { Terrain } from "./world/terrain";
-import { drawnEllipsoidalAt, drawnGroundY } from "./world/terrainSurface";
+import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSurface";
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
@@ -225,6 +230,7 @@ import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
 import { loadHome, saveHome, searchPlaces, type Home, type Place as WarpPlace } from "./game/warp";
+import { expresswayMode } from "./game/expresswayFlag";
 import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
@@ -544,8 +550,14 @@ async function main(): Promise<void> {
   const stations = pois
     .filter((p) => p.category === "station")
     .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
-  const spawn = readStart(SPAWN_DEFAULT, stations);
-  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn);
+  // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
+  // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
+  // superelevation. With them off nothing of it runs and the streets are as before, and the start
+  // screen offers none of its entrances.
+  const expresswayFlag = expresswayMode(location.search);
+  const startEntrances = expresswayFlag === null ? [] : START_ENTRANCES;
+  const spawn = readStart(SPAWN_DEFAULT, stations, startEntrances);
+  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn, startEntrances);
   // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
   const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
   // Where the day starts and ends (the street the game put the car on). Read and marked before the
@@ -608,10 +620,6 @@ async function main(): Promise<void> {
   const terrain = new Terrain(scene, world, dem, renderer, frame);
   // Rivers, canals and the bay: their surface replaces the ground there, bridges get decks.
   const water = new WaterLayer(scene, world, dem, new TokyoTide(), frame);
-  // Expressway decks behind ?expressway (P3: drivable, with colliders near the car and their chunks
-  // in the road graph); ?expressway=bank also tilts them by the compiled superelevation. Without
-  // the flag nothing of it runs and the streets are as before.
-  const expresswayFlag = new URLSearchParams(location.search).get("expressway");
   const expressway =
     expresswayFlag === null
       ? null
@@ -884,6 +892,16 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
+  let gridFrame = frame;
+  let gridOfFrame = drawnGridOf(frame);
+  roadSurface.gridOf = (x, z) => {
+    if (gridFrame !== frame) {
+      gridFrame = frame;
+      gridOfFrame = drawnGridOf(frame);
+    }
+    return gridOfFrame(x, z);
+  };
   let roadLines: RoadLine[] = [];
   let roadRegs: RegulationData | null = null;
   /** The expressway chunks of the same area as graph lines (?expressway only), frame-free. */
@@ -1099,6 +1117,8 @@ async function main(): Promise<void> {
       return groundCuts.containsLonLat(g.lon, g.lat);
     },
     viewHeight: () => renderer.getDrawingBufferSize(drawingSize).y,
+    // ?posters=off leaves out the 貼り紙 and はり札 on them (the A/B of the pictures).
+    postersOff: new URLSearchParams(location.search).get("posters") === "off",
   });
   // 袖看板 on the walls over the streets (hung with the graph, after the poles and wires they keep clear
   // of). ?signboards=off leaves them out: the A/B of the pictures and the frames.
@@ -1111,6 +1131,95 @@ async function main(): Promise<void> {
     frame: () => frame,
     isOff: isSignboardsOff,
   });
+  // 街路樹 (planned with the graph, after everything they keep clear of). ?trees=off leaves them out,
+  // trunks and all: the A/B of the pictures, the frames and the drives.
+  const isTreesOff = new URLSearchParams(location.search).get("trees") === "off";
+  const treeTiles = new StreetTreeTiles();
+  /** The bus stops' posts near the road network, in its frame; none until the bus network has loaded. */
+  let stopsNear: { frame: LocalFrame; poles: ReturnType<typeof transit.stopPoles>; near: Vector3[] } | null =
+    null;
+  const treeStops = (): Vector3[] => {
+    const poles = transit.stopPoles();
+    const isKnown = stopsNear !== null && stopsNear.frame === frame && stopsNear.poles === poles;
+    if (isKnown) return stopsNear!.near;
+    const near = (poles ?? [])
+      .map(([, lat, lon]) => frame.toLocal(lat, lon, frame.origin.h))
+      // As far from the origin as the car goes before it is moved, and the trees by the camera beyond.
+      .filter((p) => Math.hypot(p.x, p.z) < RECENTER_DISTANCE + 300);
+    stopsNear = { frame, poles, near };
+    return near;
+  };
+  const streetTrees = new StreetTrees(scene, world, {
+    groundAt: footY,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isCut: (x, z) => {
+      const isNone = groundCuts.isEmpty();
+      if (isNone) return false;
+      const g = frame.toGeodetic(new Vector3(x, 0, z));
+      return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    isPaving: (x, z) => pavements.contains(x, z),
+    pavingCount: () => pavements.count,
+    isByBusStop: (x, z, reach) => treeStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
+    onChange: (centre, radius) => kerbside.wallsCame(centre, radius),
+    // The shown moment's date (a replay, a QA shot), as the sky's.
+    day: () => {
+      const { m, d } = tokyoDate(env.shownNow());
+      return dayOfYear(m, d);
+    },
+  });
+  /**
+   * The trees of the network just installed: the survey's of its tiles, and rows where it has none. Not
+   * awaited by the install: the survey is fetched outside the road queue, which would hold up the pavements, and
+   * the trees are planned in it once it is here, if the network still stands. Without it (a failed fetch) the
+   * last ones stay.
+   */
+  const plantTrees = async (
+    graph: RoadGraph,
+    applied: AppliedRegulations | null,
+    source: { centre: { lat: number; lon: number }; areas: RoadAreaPolygon[] | null },
+  ) => {
+    if (isTreesOff) return;
+    const survey = await treeTiles.around(source.centre.lat, source.centre.lon);
+    if (!survey) return;
+    const planted = frame;
+    const isCurrent = () => roadGraph === graph && frame === planted;
+    await roadUpdates.run(async () => {
+      if (!isCurrent()) return;
+      const work = new FrameWork();
+      const driven = (source.areas ?? []).filter(({ kind }) => kind === "carriageway" || kind === "junction");
+      const carriageways = work.measure(() => new PolygonIndex(driven, planted));
+      await work.yield();
+      const plates = signs.debugPlates().flatMap(({ pos, travel, plateHeights }) => {
+        const heights = plateHeights.filter((h): h is number => h !== null);
+        return heights.length > 0 ? [{ pos, travel, y: Math.max(...heights) }] : [];
+      });
+      const heads = control.approaches.filter((a) => a.kind === "signal");
+      await streetTrees.rebuildAsync(
+        graph,
+        {
+          frame: planted,
+          survey,
+          isCarriageway: (x, z) => carriageways.has(x, z),
+          posts: [
+            // Hidden ones too: which are hidden changes as the buildings come in, and the trees with it.
+            ...signs.debugPlates().map((p) => p.pos),
+            ...streetLights.feet(),
+            ...utilityPoles.sites(),
+            ...guideSigns.inPlan().feet,
+            ...orbis.feet,
+            ...furniture.hydrants,
+          ],
+          signals: control.signalPoles.map((p) => p.pos),
+          parked: traffic.parkedPoses().map((p) => p.position),
+          crosswalks: applied?.crossings ?? [],
+          sights: sightLines(graph, heads, plates),
+        },
+        work,
+        isCurrent,
+      );
+    });
+  };
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
   const orbis = new OrbisDevices(
@@ -1159,6 +1268,7 @@ async function main(): Promise<void> {
       return near;
     },
     parked: () => traffic.bodiedCars(),
+    trees: (x, z, reach) => streetTrees.trunksNear(x, z, reach),
     vehicles: () => [
       vehicle.position(),
       ...(taxi ? [taxi.position] : []),
@@ -1179,6 +1289,8 @@ async function main(): Promise<void> {
     .catch(() => undefined);
   /** `load`: the road load whose tiles the graph was built from, taken when its build started. */
   const installRoadNetwork = async ({ graph, applied, signalRecords }: RoadNetwork, load: number) => {
+    // Taken now: the next load's may come before the trees are planned.
+    const treeSource = { centre: roadDataCenter, areas: roadAreas };
     const started = performance.now();
     const work = new FrameWork();
     const stagesMs: Record<string, number> = {};
@@ -1359,6 +1471,10 @@ async function main(): Promise<void> {
       },
       work,
     );
+    // After everything they keep clear of; their time is on their own line (street_trees_placed).
+    void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
+      warn("street_trees_failed", { error: String(error) }),
+    );
   };
   const buildRoadNetwork = async () => {
     const revision = ++roadRevision;
@@ -1396,6 +1512,8 @@ async function main(): Promise<void> {
     // PLATEAU's road areas, which the streets are fitted to: LOD2's carriageway, and LOD1's roads
     // (every ward) where LOD2 has none.
     const areaWards = areas?.wardsIn(lon - 0.012, lat - 0.01, lon + 0.012, lat + 0.01) ?? [];
+    // Asked for now so that plantTrees finds them in the cache.
+    if (!isTreesOff) void treeTiles.around(lat, lon);
     void Promise.all([
       roadTiles.around(lat, lon),
       regulationTiles.around(lat, lon),
@@ -1830,6 +1948,7 @@ async function main(): Promise<void> {
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
           signboards.reanchor(m, q);
+          streetTrees.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
           kerbside.reanchor(m, q);
@@ -2353,6 +2472,38 @@ async function main(): Promise<void> {
     saveHome(home);
     showWarpResults();
     toast(i18n.t("toast.homeSet"), "#7dff9a");
+  });
+  // この場所を共有: the link carries the real place, so a dialog says so before it goes anywhere
+  // (game/placeShare.ts), and in red near 自宅 or the browser's own position.
+  const shareDialog = $<HTMLDialogElement>("#share-dialog");
+  let sharing: { url: string; nearPrivate: boolean } | null = null;
+  $("#warp-share").addEventListener("click", () => {
+    const g = frame.toGeodetic(focusPos());
+    const pos = { lat: g.lat, lon: g.lon };
+    sharing = {
+      url: shareUrl(location.origin, location.pathname, pos),
+      nearPrivate: isNearPrivate(pos, spawn, sessionHere(), home),
+    };
+    $("#share-url").textContent = sharing.url;
+    $("#share-near").hidden = !sharing.nearPrivate;
+    shareDialog.showModal();
+  });
+  $("#share-confirm").addEventListener("click", () => {
+    const now = sharing;
+    if (!now) return;
+    void handOn(now.url, i18n.t("share.shareTitle")).then((result) => {
+      // Closed by the player in the share sheet: the dialog stays, to share or cancel again.
+      if (result === "cancelled") return;
+      // Refused: the dialog stays with the link on it, to be copied by hand.
+      if (result === "refused") return toast(i18n.t("toast.shareRefused"), "#ff6b6b");
+      shareDialog.close();
+      sharing = null;
+      log("place_link_shared", {
+        via: result === "shared" ? "share-sheet" : "clipboard",
+        nearPrivate: now.nearPrivate,
+      });
+      if (result === "copied") toast(i18n.t("toast.shareCopied"), "#7dff9a");
+    });
   });
 
   // ---------- UI wiring ----------
@@ -2941,6 +3092,8 @@ async function main(): Promise<void> {
     $<HTMLSelectElement>("#opt-minimap-north").value = prefs.minimapNorthUp ? "north" : "heading";
     navHidden = !prefs.nav;
     $<HTMLInputElement>("#opt-nav").checked = prefs.nav;
+    positionLink.setShown(prefs.latlon);
+    $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
     mirrorCharms.setChoice(prefs.charm);
@@ -2981,6 +3134,7 @@ async function main(): Promise<void> {
     "#opt-minimap",
     "#opt-minimap-north",
     "#opt-nav",
+    "#opt-latlon",
     "#opt-charm",
   ];
   // "input" too: the seat and the volume follow the slider while it is dragged.
@@ -3000,6 +3154,7 @@ async function main(): Promise<void> {
           minimap: $<HTMLInputElement>("#opt-minimap").checked,
           minimapNorthUp: $<HTMLSelectElement>("#opt-minimap-north").value === "north",
           nav: $<HTMLInputElement>("#opt-nav").checked,
+          latlon: $<HTMLInputElement>("#opt-latlon").checked,
           charm: charmOf($<HTMLSelectElement>("#opt-charm").value),
         };
         savePrefsAndApply(prefs);
@@ -3013,6 +3168,7 @@ async function main(): Promise<void> {
             minimap: prefs.minimap,
             minimapNorthUp: prefs.minimapNorthUp,
             nav: prefs.nav,
+            latlon: prefs.latlon,
             charm: prefs.charm,
           });
       });
@@ -3431,6 +3587,9 @@ async function main(): Promise<void> {
     if (cached) i18n.bindText(optAiNote, () => i18n.t("title.aiCached"));
   })();
 
+  // A start at an expressway entrance (START_ENTRANCES) begins with a 移動 to its spot: read the
+  // spots now, while the title is up.
+  if (spawn.entrance) loadExpresswaySpots();
   startButton.addEventListener("click", () => {
     if (state !== "ready") return;
     audio.start();
@@ -3457,9 +3616,17 @@ async function main(): Promise<void> {
     vehicle.setFrozen(false);
     frozen = false;
     chase.snap();
-    needsStreetSpawn = true;
+    // An entrance's spot, once its spots are read: the car goes on the street before its ramp, as
+    // from the 移動 list (finishWarp). Else (not read yet, or no such spot) the nearest street as
+    // any start: the ramp's foot is there.
+    const entranceSpot = spawn.entrance
+      ? expresswayPlaces().find((place) => place.name === spawn.entrance && place.approach)
+      : undefined;
+    needsStreetSpawn = entranceSpot === undefined;
     streetSpawnSince = performance.now();
     needsTrip = true;
+    // Before play: warpTo raises its own loading screen only in play, and the start's below covers it.
+    if (entranceSpot) warpTo(entranceSpot);
     state = "playing";
     // Each drive starts at a random time of day and weather (the buttons still change them).
     const roll = Math.random();
@@ -3610,10 +3777,13 @@ async function main(): Promise<void> {
     utilityPoles.setPrewarm(true);
     await signboards.ready();
     signboards.setPrewarm(true);
+    await streetTrees.ready();
+    streetTrees.setPrewarm(!isTreesOff);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
     rooftops.setPrewarm(false);
     utilityPoles.setPrewarm(false);
     signboards.setPrewarm(false);
+    streetTrees.setPrewarm(false);
   };
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
@@ -4560,6 +4730,7 @@ async function main(): Promise<void> {
     streetLights.update(dt, camera, env, wall);
     farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);
+    streetTrees.update(camera, wall, env.getObservation()?.wind ?? 3, env.nightFactor);
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
@@ -7338,6 +7509,10 @@ async function main(): Promise<void> {
           signboards.suppress();
           return [];
         },
+        streetTrees: () => {
+          streetTrees.suppress();
+          return [];
+        },
       },
       loadState: () => ({
         isRoadsLoading: roadsLoading,
@@ -7467,6 +7642,7 @@ async function main(): Promise<void> {
         streetLights,
         utilityPoles,
         signboards,
+        streetTrees,
         orbis,
         guideSigns,
         groundY,
