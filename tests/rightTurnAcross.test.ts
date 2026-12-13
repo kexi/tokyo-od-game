@@ -149,13 +149,14 @@ describe("a course across the right turn still to drive (crossesTurn)", () => {
 
 describe("turning right, lets by a car crossing from the street on the left (三原橋)", () => {
   it("after the oncoming car, does not move off until the crossing car is past the node (ahead on the way out), and keeps clear of it", () => {
-    // Before: it moved off as soon as the oncoming car had gone, the crossing car 5–10 m short of
-    // the turn's path.
-    for (const lead of [10, 13, 16]) {
+    // Before: it moved off as soon as the oncoming car had gone, the crossing car 6.5–10.5 m short of
+    // the node, and came within 4.4–2.0 m of it centre to centre (the bodies met at 16 and 18, at 9
+    // and 15 km/h). Now 4.5 m past the node and 8.9 m apart at the nearest.
+    for (const lead of [14, 16, 18]) {
       const r = rightTurn(lead);
       expect(r.crosserAtMoveOff).not.toBeNull();
       expect(r.crosserAtMoveOff!).toBeGreaterThan(0);
-      expect(r.nearest).toBeGreaterThan(3.5);
+      expect(r.nearest).toBeGreaterThan(6);
       expect(r.arrived).toBe(true);
     }
   });
