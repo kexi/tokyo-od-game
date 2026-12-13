@@ -694,7 +694,7 @@ export const zh: Messages = {
   "toast.phoneTownReduced": "上次页面意外关闭，已减少建筑的显示",
   "toast.charmTip":
     "后视镜挂饰要小。妨碍视野或后视镜作用的挂饰可能违法（《道路交通法》第55条第2款、《东京都道路交通规则》第8条第8项）。可在设置中选择“无”",
-  "toast.welcome": "光柱＝东京都开放数据中的真实地点。按 {key} 键选择目的地",
+  "toast.welcome": "按 {key} 键选择目的地（东京都开放数据中的真实地点）",
   "toast.firstTrip": "第一个目的地：{name}（约 {km} 公里）。请守法驾驶前往",
   "toast.beltBeforeStart": "出发前请按 {key} 系好安全带（佩戴安全带义务，第71条之3）",
   "toast.autopilotOverride": "因驾驶操作已解除自动驾驶",
@@ -723,7 +723,6 @@ export const zh: Messages = {
   "hud.hintGetIn": "{key} 上车",
   "hud.hintTaxi": "{key} 乘坐出租车",
   "hud.hintTaxiOut": "{key} 下出租车",
-  "toast.found": "发现！{name}（{category}）+{points}",
   "toast.missionTimeout": "时间到了…按 {key} 选择下一个目的地",
   "toast.missionDone": "任务完成！{name} +{points}",
   "mission.category.culture": "东京都指定文化遗产",
@@ -896,8 +895,6 @@ export const zh: Messages = {
   "hud.oneWay": "⬆ 单行道",
   "hud.licensePoints": "违章记分 {points} / 6",
   "hud.licenseFines": "罚款 {fines} 日元",
-  "hud.collected": "发现 {found} / {total}",
-  "hud.collectedWard": "发现 {found} / {total}·{ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category}·{ward}·还剩 {left}·{clock}",
   "hud.missionTrip": "守法前往",
   "hud.missionSeconds": "{s} 秒",
@@ -1071,7 +1068,8 @@ export const zh: Messages = {
   "toast.destArrived": "已到达目的地：{name}",
   "help.settingsBefore": "键位、简单模式、座椅、模糊和音量可在",
   "help.settingsAfter": "中更改。",
-  "help.spots": "光柱是东京都开放数据中的真实地点。开车碰到即可“发现”。进度保存在此浏览器中。",
+  "help.spots":
+    "目的地可从东京都开放数据中的真实地点（名胜、文化财、车站等）中选择。小地图上的点是附近的地点。",
   "parking.title": "车上贴着违停确认标贴",
   "parking.body":
     "停车监管员确认车内无驾驶人，贴上了黄色标贴。标贴只能由驾驶人或车辆使用者取下（《道路交通法》第51条之4）。你要怎么做？",

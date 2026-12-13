@@ -732,7 +732,7 @@ export const ja = {
   "toast.phoneTownReduced": "前回、画面が突然閉じたため、建物の表示を減らしました",
   "toast.charmTip":
     "ミラーの飾りは小さく。視野やミラーの効用を妨げる飾りは違反になりえます（道交法第55条第2項・都規則第8条第8号）。設定で「なし」にできます",
-  "toast.welcome": "光の柱＝東京都オープンデータの実在スポット。{key} キーで目的地を選べます",
+  "toast.welcome": "{key} キーで目的地を選べます（東京都オープンデータの実在スポット）",
   "toast.firstTrip": "最初の目的地: {name}（約 {km} km）。法令を守って向かいましょう",
   "toast.beltBeforeStart": "出発前に {key} でシートベルトを締めましょう（座席ベルト装着義務、第71条の3）",
   "toast.autopilotOverride": "運転操作で自動運転を解除しました",
@@ -763,7 +763,6 @@ export const ja = {
   "hud.hintGetIn": "{key} で乗車",
   "hud.hintTaxi": "{key} でタクシーに乗る",
   "hud.hintTaxiOut": "{key} でタクシーを降りる",
-  "toast.found": "発見！ {name}（{category}） +{points}",
   "toast.missionTimeout": "時間切れ… {key} で次の目的地",
   "toast.missionDone": "ミッション達成！ {name} +{points}",
   "mission.category.culture": "都指定文化財",
@@ -942,8 +941,6 @@ export const ja = {
   "hud.oneWay": "⬆ 一方通行",
   "hud.licensePoints": "違反点数 {points} / 6",
   "hud.licenseFines": "反則金 {fines}円",
-  "hud.collected": "発見 {found} / {total}",
-  "hud.collectedWard": "発見 {found} / {total}・{ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category}・{ward}・残り {left}・{clock}",
   "hud.missionTrip": "法令を守って向かおう",
   "hud.missionSeconds": "{s} 秒",
@@ -1120,7 +1117,7 @@ export const ja = {
   "help.settingsBefore": "キー配置・簡単操作・座席・ブラー・音量は",
   "help.settingsAfter": "で変えられます。",
   "help.spots":
-    "光の柱は東京都オープンデータの実在スポットです。車で触れると「発見」できます。進捗はこのブラウザに保存されます。",
+    "目的地は東京都オープンデータの実在スポット（名所・文化財・駅など）から選べます。ミニマップの点が近くのスポットです。",
   "parking.title": "放置車両確認標章が取り付けられています",
   "parking.body":
     "駐車監視員が、運転者のいない車を確認して黄色の標章を貼りました。標章は運転者か使用者しか取り除けません（道路交通法 第51条の4）。どちらにしますか？",

@@ -1,4 +1,4 @@
-import { Scene, Vector3 } from "three";
+import { Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Poi } from "../src/data/schema";
 import { LocalFrame } from "../src/geo/frame";
@@ -22,7 +22,6 @@ function fieldOn(groundAt: (x: number, z: number) => number | null) {
   const frame = new LocalFrame(ORIGIN.lat, ORIGIN.lon, ORIGIN.h);
   const asked: Array<{ x: number; z: number }> = [];
   const field = new PoiField(
-    new Scene(),
     [POI],
     CATEGORIES,
     (x, z) => {

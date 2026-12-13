@@ -1237,7 +1237,6 @@ export const LOG_EVENTS = {
   // ---------- driving ----------
   trip_started: info({ target: z.string(), distanceM: z.number() }),
   destination_set: info({ name: z.string(), distanceKm: z.number() }),
-  poi_collected: info({ poiId: z.number().int(), category: z.string(), ward: z.string() }),
   /**
    * A crash: the car's speed, and for a body with a mass the blow by both masses (Δv, energy).
    * `otherKind` who was hit (a traffic car, a kerbside parked car, the robotaxi, a patrol, a bus, a
