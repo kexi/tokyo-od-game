@@ -51,7 +51,8 @@ just build-app     # 本番ビルドを dist/ に
 just preview-app   # 本番ビルドをローカルで配信して確かめる
 ```
 
-- **コミットの前**には lefthook が、変更したファイルに CI と同じ検査（gitleaks・tsc・oxlint・oxfmt・justfile・pinact・actionlint・ruff・ナレッジ）をかけます。
+- **コミットの前**には lefthook が、stage したファイルに gitleaks をかけます。
+- **push の前**には lefthook が、push する commit で変えたファイルに CI と同じ検査（tsc・oxlint・oxfmt・justfile・pinact・actionlint・ruff・ナレッジ）をかけます。
 - **コミットメッセージ**は [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）で書き、本文には「なぜ変えたか」を書きます。
 - **デプロイ**: `main` に push すると GitHub Actions が CI のあと GitHub Pages に出します。
 - **スクリプト**: `scripts/*.ts` は tsx で動かします（`pnpm exec tsx scripts/<name>.ts` か、それを呼ぶレシピ）。`node scripts/<name>.ts` では動きません。

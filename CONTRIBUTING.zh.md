@@ -51,7 +51,8 @@ just build-app     # 生产构建到 dist/
 just preview-app   # 在本地提供生产构建以便确认
 ```
 
-- **提交之前**，lefthook 会对变更的文件执行与 CI 相同的检查（gitleaks、tsc、oxlint、oxfmt、justfile、pinact、actionlint、ruff、知识库）。
+- **提交之前**，lefthook 会对暂存的文件执行 gitleaks。
+- **推送之前**，lefthook 会对待推送提交中变更的文件执行与 CI 相同的检查（tsc、oxlint、oxfmt、justfile、pinact、actionlint、ruff、知识库）。
 - **提交信息**按 [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）书写，正文写明“为什么修改”。
 - **部署**：push 到 `main` 后，GitHub Actions 会在 CI 之后发布到 GitHub Pages。
 - **脚本**：`scripts/*.ts` 用 tsx 运行（`pnpm exec tsx scripts/<name>.ts`，或调用它的配方）。用 `node scripts/<name>.ts` 无法运行。
