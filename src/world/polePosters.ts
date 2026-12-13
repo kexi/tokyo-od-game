@@ -84,10 +84,10 @@ export function poleRadiusAt(y: number): number {
   return radiusGround - ((radiusGround - radiusTop) * y) / height;
 }
 
-/** Whether a sheet from `bottom` to `top` lies on the striped sleeve. */
-function isOnBand(bottom: number, top: number): boolean {
+/** Whether a sheet from `bottom` to `top` lies on the striped sleeve (on a pole that has one). */
+function isOnBand(bottom: number, top: number, hasBand: boolean): boolean {
   const { band } = POLE_SPEC;
-  return bottom < band.to && top > band.from;
+  return hasBand && bottom < band.to && top > band.from;
 }
 
 /** A number in [0, 1) from the pole's seed and a salt. */
@@ -114,9 +114,10 @@ const between = ([lo, hi]: readonly [number, number], t: number) => lo + (hi - l
  * What one pole carries, from its seed (PoleSite.seed). Pure: the same seed gives the same posters.
  * Flyers go above the striped sleeve (under the first step bolt) or on it; the remnant goes where a
  * flyer would; a plate hangs facing the street or the houses (the step bolts stick out along the street
- * above 2.6 m).
+ * above 2.6 m). `hasBand`: the pole carries the 電柱標識板 (PoleSite.band); a sheet there sits on it,
+ * elsewhere on the bare concrete.
  */
-export function posterSlots(seed: number): PosterSlot[] {
+export function posterSlots(seed: number, hasBand = true): PosterSlot[] {
   const slots: PosterSlot[] = [];
   const heights = POSTER_HEIGHTS.value;
   const paperHeight = POSTER_SIZE.value.paper.height;
@@ -124,7 +125,7 @@ export function posterSlots(seed: number): PosterSlot[] {
     const isOnSleeve = seedUnit(seed, salt) < heights.onBandShare;
     const bottom = between(isOnSleeve ? heights.onBand : heights.aboveBand, seedUnit(seed, salt + 1));
     const top = bottom + paperHeight;
-    const base = poleRadiusAt(bottom) + (isOnBand(bottom, top) ? POLE_SPEC.band.pad : 0);
+    const base = poleRadiusAt(bottom) + (isOnBand(bottom, top, hasBand) ? POLE_SPEC.band.pad : 0);
     // Over every sheet already up at these heights (whichever way it faces).
     const under = slots
       .filter((s) => s.form === "paper" && s.bottom < top && s.bottom + paperHeight > bottom)
@@ -162,7 +163,7 @@ export function posterSlots(seed: number): PosterSlot[] {
       bottom,
       radius:
         poleRadiusAt(bottom) +
-        (isOnBand(bottom, bottom + 0.01) ? POLE_SPEC.band.pad : 0) +
+        (isOnBand(bottom, bottom + 0.01, hasBand) ? POLE_SPEC.band.pad : 0) +
         POSTER_SIZE.value.plate.standoff,
     });
   }
@@ -274,10 +275,10 @@ export class PolePosters {
   }
 
   /** The posters of one pole standing at (x, ground, z), its +Z turned `yaw` about +Y. */
-  add(x: number, ground: number, z: number, yaw: number, seed: number): void {
+  add(x: number, ground: number, z: number, yaw: number, seed: number, hasBand = true): void {
     if (this.isOff) return;
     const o = this.tmp;
-    for (const slot of posterSlots(seed)) {
+    for (const slot of posterSlots(seed, hasBand)) {
       const turn = yaw + slot.yaw;
       if (slot.form === "paper") {
         if (this.nPaper >= PAPER_CAPACITY) continue;
