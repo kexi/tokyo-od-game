@@ -9,6 +9,7 @@
  * plus MOUTH_SIDE_M each side; across it, the carriageway's half width plus MOUTH_REACH_M each side.
  */
 import type { Assumption } from "../expressway/assumptions";
+import type { KerbLine } from "./kerbLine";
 import type { Crossing } from "./regulations";
 import type { RoadGraph } from "./roads";
 import { CROSSWALK_DEPTH } from "./streetAssumptions";
@@ -54,11 +55,27 @@ export function mouthOf(x: number, z: number, ax: number, az: number, width: num
   };
 }
 
-/** The mouths of an area's crosswalks (AppliedRegulations.crossings, as roadMarkings.ts paints them). */
-export function crosswalkMouthsOf(graph: RoadGraph, crossings: readonly Crossing[]): CrosswalkMouths {
+/**
+ * The mouths of an area's crosswalks (AppliedRegulations.crossings, as roadMarkings.ts paints them).
+ * With the kerb drawn (KerbLine), a mouth reaches MOUTH_REACH_M past it where it lies past the
+ * 幅員's edge: a sign post moved to that kerb stood past the mouth on the 誘導用ブロック (Mac, #312:
+ * 15 at 丸の内・銀座).
+ */
+export function crosswalkMouthsOf(
+  graph: RoadGraph,
+  crossings: readonly Crossing[],
+  kerb: KerbLine | null = null,
+): CrosswalkMouths {
   const mouths = crossings.map((c) => {
     const { pos, dir } = graph.sample(c.seg, c.s);
-    return mouthOf(pos.x, pos.z, dir.x, dir.z, c.seg.line.width);
+    const mouth = mouthOf(pos.x, pos.z, dir.x, dir.z, c.seg.line.width);
+    if (!kerb) return mouth;
+    const half = c.seg.line.width / 2;
+    const drawn = Math.max(
+      kerb.across(c.seg, pos, dir, 1, half, 0),
+      kerb.across(c.seg, pos, dir, -1, half, 0),
+    );
+    return { ...mouth, halfAcross: Math.max(mouth.halfAcross, drawn + MOUTH_REACH_M.value) };
   });
   return new CrosswalkMouths(mouths);
 }
@@ -125,6 +142,7 @@ export class CrosswalkMouths {
    * to the side `prefer` points to (x/z, e.g. against the traffic: before the crosswalk) when the
    * foot is right in the middle, else to the nearer side. Unchanged when it is clear already. A
    * spot moved into a second mouth is moved once more (at most 3 times); null when it stays in one.
+   * `away`: first to the other side.
    */
   stepOut(
     x: number,
@@ -132,6 +150,7 @@ export class CrosswalkMouths {
     radius: number,
     prefer: { x: number; z: number },
     gap = 0.05,
+    away = false,
   ): { x: number; z: number } | null {
     let px = x;
     let pz = z;
@@ -140,7 +159,9 @@ export class CrosswalkMouths {
       if (!mouth) return { x: px, z: pz };
       const along = (px - mouth.x) * mouth.ax + (pz - mouth.z) * mouth.az;
       const towards = prefer.x * mouth.ax + prefer.z * mouth.az;
-      const sign = Math.abs(along) > 0.25 ? Math.sign(along) : towards >= 0 ? 1 : -1;
+      const near = Math.abs(along) > 0.25 ? Math.sign(along) : towards >= 0 ? 1 : -1;
+      // `away`: the first step to the other side (the side chosen stood in another street).
+      const sign = away && k === 0 ? -near : near;
       // To just past the mouth's edge on that side.
       const move = sign * (mouth.halfAlong + radius + gap) - along;
       px += mouth.ax * move;

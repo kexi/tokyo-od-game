@@ -52,7 +52,8 @@ just build-app     # 生产构建到 dist/
 just preview-app   # 在本地提供生产构建以便确认
 ```
 
-- **提交之前**，lefthook 会检查敏感信息和暂存文件（gitleaks、oxlint、oxfmt、clang-format、justfile、pinact、actionlint、ruff）。**推送之前**，根据变更内容执行类型检查、知识库检查、Nix 格式检查，并在 macOS 上运行 C++ 测试和 clang-tidy。
+- **提交之前**，lefthook 用 gitleaks、oxfmt、clang-format、ruff format 和 pinact 检查暂存文件中的敏感信息、格式和 Actions 的 SHA 固定情况。
+- **推送之前**，根据待推送的变更运行 tsc、oxlint、justfile、actionlint、ruff check、知识库和 Nix 检查。在 macOS 上还会按需执行 C++ 测试和 clang-tidy。
 - **提交信息**按 [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）书写，正文写明“为什么修改”。
 - **部署**：push 到 `main` 后，GitHub Actions 会在 CI 之后发布到 GitHub Pages。
 - **脚本**：`scripts/*.ts` 用 tsx 运行（`pnpm exec tsx scripts/<name>.ts`，或调用它的配方）。用 `node scripts/<name>.ts` 无法运行。

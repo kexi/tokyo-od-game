@@ -39,23 +39,47 @@ const PRELOAD = `(() => { try {
     viewDistance: 'near', traffic: 'few', antialias: 'off', backend: 'auto' }));
   localStorage.setItem('tod.charmTip', '1'); localStorage.setItem('tod.tvNotice', '1'); } catch {} })();`;
 
+/** The game's page with its audio classes ready. */
+async function openGame(base, port) {
+  const b = await launch(base, { width: 640, height: 360, port, preload: PRELOAD });
+  let state = null;
+  for (let i = 0; i < 180 && state !== "ready"; i++) {
+    await b.sleep(1000);
+    state = await b.evaluate("window.__game?.getState()").catch(() => null);
+  }
+  if (state === "ready") return b;
+  await b.close();
+  throw new Error(`the game did not load (${state})`);
+}
+
+/** How long one try at a section may take (ms): the longest took 36 s, at a load average of 350. */
+const RENDER_MS = 90_000;
+/**
+ * The page a section did not finish in is closed and the section tried in a new one, this often. Why:
+ * on a busy machine (load average over 300) an OfflineAudioContext suspended every frame now and then
+ * stayed suspended for good while the page itself answered, and once it had, the tries after it in
+ * the same page stalled too.
+ */
+const RENDER_TRIES = 8;
+
 /** The game's sounds for every section of the cut, laid on it: interleaved stereo float32. */
 async function renderSfx({ sections, seconds, base, port }) {
   const PAD = 0.02;
   const out = new Float32Array(Math.round(seconds * SR) * 2);
-  const b = await launch(base, { width: 640, height: 360, port, preload: PRELOAD });
+  let b = await openGame(base, port);
   try {
-    let state = null;
-    for (let i = 0; i < 180 && state !== "ready"; i++) {
-      await b.sleep(1000);
-      state = await b.evaluate("window.__game?.getState()").catch(() => null);
-    }
-    if (state !== "ready") throw new Error(`the game did not load (${state})`);
     for (const s of sections) {
       const t0 = performance.now();
-      const b64 = await b.evaluate(
-        `(${renderSection})(${JSON.stringify({ scene: s.scene, seconds: s.seconds, pad: PAD })})`,
-      );
+      const render = `Promise.race([(${renderSection})(${JSON.stringify({ scene: s.scene, seconds: s.seconds, pad: PAD })}),
+        new Promise((resolve) => setTimeout(() => resolve(null), ${RENDER_MS}))])`;
+      let b64 = await b.evaluate(render);
+      for (let i = 1; b64 === null && i < RENDER_TRIES; i++) {
+        log("sfx_stalled", { id: s.id, attempt: i });
+        await b.close();
+        b = await openGame(base, port);
+        b64 = await b.evaluate(render);
+      }
+      if (b64 === null) throw new Error(`${s.id}: its sound did not render in ${RENDER_TRIES} tries`);
       const buf = Buffer.from(b64, "base64");
       const data = new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4);
       // Laid from `pad` before the cut to `pad` after it, faded over 2 × pad at both ends: the

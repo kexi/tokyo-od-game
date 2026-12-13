@@ -103,6 +103,8 @@ import { StreetTreeTiles } from "./world/streetTreeData";
 import { sightLines } from "./world/streetTreePlan";
 import { dayOfYear } from "./world/streetTreeSeason";
 import { PolygonIndex } from "./world/polygonIndex";
+import { KerbLine } from "./world/kerbLine";
+import { crosswalkMouthsOf } from "./world/crosswalkMouths";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
@@ -130,6 +132,7 @@ import {
   PavementTiles,
   type RoadAreaPolygon,
 } from "./world/pavements";
+import { PavingCompute } from "./world/pavingCompute";
 import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
 import { crosswalkCutDowns, KerbCutDowns } from "./world/kerbCutDowns";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
@@ -873,7 +876,15 @@ async function main(): Promise<void> {
           ? target.copy(taxi.position)
           : vehicle.position(target);
   const pavementTiles = new PavementTiles();
-  const pavements = new Pavements(scene, world, (x, z) => groundY(x, z));
+  // Paving built where no bridge deck may stand is kept for the next lay (decks come with the streets).
+  const pavements = new Pavements(
+    scene,
+    world,
+    (x, z) => groundY(x, z),
+    (minX, minZ, maxX, maxZ) => !water.hasDeckIn(minX, minZ, maxX, maxZ),
+  );
+  // Its polygons built in a Worker while the frames go on (pavingCompute.ts).
+  pavements.compute = new PavingCompute(dem);
   /**
    * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), lower in a
    * 横断歩道's cut-down (kerbCutDowns.ts, down to 2 cm over the drawn asphalt: DRAWN_CUT_DOWN), else 0.
@@ -889,7 +900,13 @@ async function main(): Promise<void> {
   // Bystanders who film the player's violations with their phones (Y on the screen).
   const witnessPhones = new WitnessPhones(pedestrians);
   const roadTiles = new RoadTiles();
-  const control = new TrafficControl(scene, (x, z) => groundY(x, z), world);
+  // Its poles keep out of the buildings standing near the car (and out of the crosswalks' mouths).
+  const control = new TrafficControl(
+    scene,
+    (x, z) => groundY(x, z),
+    world,
+    () => buildings.tileColliders(),
+  );
   const traffic = new TrafficAI(scene, world, (x, z) => groundY(x, z), control);
   // The 都営バス run as the traffic's cars under their pilots, on the bus clock (src/world/transit.ts).
   transit.attach({
@@ -1025,6 +1042,11 @@ async function main(): Promise<void> {
   let roadAreas: RoadAreaPolygon[] | null = null;
   /** Whether a LOD1 tile of the load failed (the streets fitted to LOD2 only, logged). */
   let roadAreasLod1Failed = false;
+  /**
+   * PLATEAU's 歩道 of the same tiles as roadAreas (the paving's, fetched once), which the streets'
+   * lamps and sign posts stand against (streetKerbLine). Null where a PLATEAU tile failed.
+   */
+  let roadPaving: PavementPolygon[] | null = null;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
   /**
@@ -1125,15 +1147,25 @@ async function main(): Promise<void> {
     const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
     const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
     if (!isPlannable || isPlanned) return;
+    // The plan the streets' things were placed against (streetKerbLine), when made for these streets.
+    const made = streetPlan;
+    const isMade =
+      made !== null && made.load === paving.load && made.plan.graph === graph && !made.plan.isStale;
+    paving.plan = isMade ? made.plan : await makeSidewalkPlan(graph, paving.polys, paving.roads, work);
+  };
+  /**
+   * The sidewalk plan (sidewalkPlan.ts) of `graph` beside PLATEAU's 歩道 `polys` and road areas
+   * `roads` (LOD2's are read), with the buildings standing now.
+   */
+  const makeSidewalkPlan = async (
+    graph: RoadGraph,
+    polys: PavementPolygon[],
+    roads: RoadAreaPolygon[],
+    work: FrameWork,
+  ): Promise<NonNullable<PavingLoad["plan"]>> => {
     // Buildings waiting stay waiting: looked at against this plan after the next physics step.
     const started = performance.now();
-    const steps = planSidewalkSteps({
-      graph,
-      frame,
-      paving: paving.polys,
-      roadAreas: paving.roads,
-      isOpen: isUnbuilt,
-    });
+    const steps = planSidewalkSteps({ graph, frame, paving: polys, roadAreas: roads, isOpen: isUnbuilt });
     isPlanningSidewalks = true;
     const plan = await work.run(steps).finally(() => (isPlanningSidewalks = false));
     const ms = Math.round(performance.now() - started);
@@ -1149,7 +1181,25 @@ async function main(): Promise<void> {
           .multiplyScalar(0.5),
       );
     });
-    paving.plan = { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
+    return { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
+  };
+  /**
+   * The sidewalk plan made with the streets of `load` (streetKerbLine), which the paving of the same
+   * load lays (planPaving) unless buildings came over it since.
+   */
+  let streetPlan: { load: number; plan: NonNullable<PavingLoad["plan"]> } | null = null;
+  /**
+   * The kerb drawn beside the streets of `load` (kerbLine.ts): PLATEAU's 歩道 of the load's tiles and
+   * the sidewalk plan's, planned now so the lamps and sign posts stand against the 歩道 the paving
+   * lays (W7). None where a PLATEAU tile failed: the things then stand by the 幅員, as before.
+   */
+  const streetKerbLine = async (graph: RoadGraph, load: number, work: FrameWork): Promise<KerbLine> => {
+    const polys = roadPaving;
+    if (polys === null || roadDataLoad !== load) return KerbLine.none;
+    const plan = isSidewalkPlanOff ? null : await makeSidewalkPlan(graph, polys, roadAreas ?? [], work);
+    streetPlan = plan && { load, plan };
+    const drawn = new PolygonIndex([...polys, ...(plan?.polys ?? [])], frame);
+    return new KerbLine((x, z) => drawn.has(x, z));
   };
   /** How much of a long frame the paving may take (FrameWork's share): a quarter, up to 24 ms. */
   const PAVING_FRAME_SHARE = { frameShare: 0.25, maxBudgetMs: 24 };
@@ -1204,6 +1254,8 @@ async function main(): Promise<void> {
     log("pavements_built", {
       wards: paving.wards,
       polygons: paving.polys.length,
+      reusedPolygons: pavements.lastBuild.reused,
+      workerPolygons: pavements.lastBuild.inWorker,
       roadAreas: paving.roads.length,
       roadAreaTriangles: roadAreaSurface.triangles,
       order,
@@ -1316,17 +1368,21 @@ async function main(): Promise<void> {
    * step, with buildings waiting.
    */
   const checkWalls = () => {
-    const plan = lastPaving?.plan;
+    // The plan laid, and the one made with the streets (streetPlan) the paving has not laid yet.
+    const plans = [...new Set([lastPaving?.plan, streetPlan?.plan])].filter((p) => p !== undefined);
     // No plan and none being made: the next one looks for every building there is. While the first
     // is made, the buildings wait for it (it may have looked past them already).
-    if (!plan && !isPlanningSidewalks) wallsWaiting.length = 0;
-    if (!plan || plan.isStale) return;
-    const isUnder = wallsWaiting.some(({ centre, radius }) =>
-      plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
+    if (plans.length === 0 && !isPlanningSidewalks) wallsWaiting.length = 0;
+    const fresh = plans.filter((p) => !p.isStale);
+    if (fresh.length === 0) return;
+    const under = fresh.filter((plan) =>
+      wallsWaiting.some(({ centre, radius }) =>
+        plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
+      ),
     );
     wallsWaiting.length = 0;
-    if (!isUnder) return;
-    plan.isStale = true;
+    if (under.length === 0) return;
+    for (const plan of under) plan.isStale = true;
     waitForWalls();
   };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
@@ -1545,6 +1601,8 @@ async function main(): Promise<void> {
       poles: null,
       near: [],
     };
+  /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
+  const destinationsLoaded = loadDestinations();
   /** PLATEAU's road areas of the network installed, in its frame. */
   let kerbRoads: PolygonIndex<RoadAreaPolygon["kind"], RoadAreaPolygon> | null = null;
   const kerbside = new Kerbside(scene, world, {
@@ -1552,6 +1610,7 @@ async function main(): Promise<void> {
     wall: (x, y, z, dx, dz, reach) => frontOf(world, buildings, x, y, z, dx, dz, reach),
     isPaving: (x, z) => pavements.contains(x, z),
     isRoad: (x, z) => kerbRoads?.has(x, z) ?? false,
+    isOtherFront: (x, z, reach) => chainSpots.hasFrontNear(x, z, reach),
     pavingCount: () => pavements.count,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
@@ -1588,6 +1647,8 @@ async function main(): Promise<void> {
   const chainSpots = new ChainSpots(scene, world, {
     groundAt: footY,
     isBuilding: (handle) => buildings.isCollider(handle),
+    // Their fronts and the kerbside's awnings and shutters take turns: the chains' come first.
+    onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
   if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
@@ -1659,6 +1720,9 @@ async function main(): Promise<void> {
     stagesMs["network"] = work.cpuMs;
     await work.yield();
     await measure("parked", () => traffic.rebuildParkedAsync(graph, work), true);
+    // The kerb the signal poles, lamps and sign posts stand behind: the 歩道 drawn, planned now (W7).
+    const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
+    control.kerb = kerbLine;
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
@@ -1684,7 +1748,7 @@ async function main(): Promise<void> {
     if (applied) applied.signs.push(...furnitureSigns);
     await measure(
       "signs",
-      () => signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work),
+      () => signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work, kerbLine),
       true,
     );
     await measure(
@@ -1703,7 +1767,15 @@ async function main(): Promise<void> {
       true,
     );
     await measure("orbis", () => orbis.rebuild(graph, frame));
-    await measure("streetLights", () => streetLights.rebuildAsync(graph, work), true);
+    await measure(
+      "streetLights",
+      () =>
+        streetLights.rebuildAsync(graph, work, {
+          kerb: kerbLine,
+          mouths: crosswalkMouthsOf(graph, applied?.crossings ?? [], kerbLine),
+        }),
+      true,
+    );
     await measure(
       "utilityPoles",
       () =>
@@ -1775,6 +1847,15 @@ async function main(): Promise<void> {
     log("road_sections", sectionSummary(graph));
     if (!isKerbsideOff) kerbRoads = work.measure(() => new PolygonIndex(roadAreas ?? [], frame));
     await work.yield();
+    // Waited for: planned without the stations, the 駅前 would stay bare until the next network.
+    const stations = ((await destinationsLoaded)?.items ?? [])
+      .filter((d) => d.kind === "station")
+      .map(({ lat, lon }) => {
+        const { x, z } = frame.toLocal(lat, lon, frame.origin.h);
+        return { x, z, name: `${lon.toFixed(6)},${lat.toFixed(6)}` };
+      })
+      // The road network reaches 1.3 km from the origin.
+      .filter((p) => Math.hypot(p.x, p.z) < 1500);
     // Last, after everything it keeps clear of; its time is on its own line (kerbside_planned).
     await kerbside.rebuildAsync(
       isKerbsideOff ? null : graph,
@@ -1790,6 +1871,7 @@ async function main(): Promise<void> {
         crosswalks: applied?.crossings ?? [],
         // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
         junctions: control.approaches.filter((a) => a.site === "junction"),
+        stations,
       },
       work,
     );
@@ -1799,6 +1881,8 @@ async function main(): Promise<void> {
       ...control.signalPoles.map((p) => p.pos),
       ...streetLights.feet(),
       ...utilityPoles.sites().filter((p) => !p.hidden),
+      ...guideSigns.inPlan().feet,
+      ...orbis.feet,
     ]);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
@@ -1849,8 +1933,9 @@ async function main(): Promise<void> {
       expressway ? expressway.roadInput(lat, lon) : Promise.resolve(null),
       pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
+      pavementTiles.around(lat, lon, areaWards),
     ])
-      .then(([lines, regs, xw, plateauRoads]) => {
+      .then(([lines, regs, xw, plateauRoads, , plateauPaving]) => {
         const isStale = load !== roadLoadSerial;
         if (isStale) return;
         roadLines = lines;
@@ -1858,6 +1943,7 @@ async function main(): Promise<void> {
         roadExpressway = xw;
         roadAreas = plateauRoads?.areas ?? null;
         roadAreasLod1Failed = plateauRoads?.lod1Failed ?? false;
+        roadPaving = plateauRoads ? plateauPaving : null;
         roadDataCenter = { lat, lon };
         roadDataLoad = load;
         return buildRoadNetwork();
@@ -2242,7 +2328,7 @@ async function main(): Promise<void> {
   let needsTrip = false;
   // 目的地 and 移動 also search every station and the notable places (destinations.json, OSM).
   let destinations: Destination[] = [];
-  void loadDestinations().then((d) => {
+  void destinationsLoaded.then((d) => {
     if (d) destinations = d.items;
   });
   /** A station or a place as the lists show it: its English name in English, the kind translated. */
@@ -8243,6 +8329,7 @@ async function main(): Promise<void> {
                 ...(deckPlates?.debugClashParts("deck") ?? []),
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
+                ...streetLights.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,

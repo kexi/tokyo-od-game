@@ -2,22 +2,24 @@
 // on a virtual clock (clock.mjs) with the dev hook window.__game and the staging in page.mjs, then
 // ffmpeg cuts the sections together with a synthesized soundtrack (music.py; no third-party music).
 //
-//   node scripts/teaser/teaser.mjs [--lang ja|en] [--base http://localhost:5173/tokyo-od-game/]
-//                                  [--out out/teaser.mp4] [--only night,day] [--port 9340] [--sfx on|off]
+//   node scripts/teaser/teaser.mjs [--lang ja|en|city] [--base http://localhost:5173/tokyo-od-game/]
+//                                  [--out out/teaser.mp4] [--only night,day] [--shots c-rain] [--port 9340] [--sfx on|off]
 //
 // --lang picks the cut (cuts.mjs): ja, the Japanese teaser (out/teaser.mp4), or en, the English
 // introduction that shows the features one by one (out/teaser.en.mp4), the game itself in that
-// language. Needs the dev server (just serve-dev) or a development build served with the dev hook.
+// language; or city, the Japanese introduction of what there is to do
+// (out/teaser.city.mp4). Needs the dev server (just serve-dev) or a development build served with the dev hook.
 // Each session films its sections into out/teaser-frames[-<lang>]/<section>/; --only re-films just
-// those sessions and the edit reuses the other sections' frames from the last run. --sfx on lays
-// the game's own sounds over the music (sound.mjs; on by default for the English cut).
+// those sessions and the edit reuses the other sections' frames from the last run; --shots id,id
+// re-films just those sections of the city cut's sessions. --sfx on lays
+// the game's own sounds over the music (sound.mjs; on by default for the English and city cuts).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launch } from "../qa/browser.mjs";
 import { installClock } from "./clock.mjs";
 import { CUTS } from "./cuts.mjs";
-import { stage } from "./page.mjs";
+import { stage, stageDrives } from "./page.mjs";
 import { addSound } from "./sound.mjs";
 
 const args = Object.fromEntries(
@@ -29,10 +31,13 @@ const LANG = args.lang ?? "ja";
 const CUT = CUTS[LANG];
 if (!CUT) throw new Error(`no cut for --lang ${LANG} (${Object.keys(CUTS).join(", ")})`);
 const isJa = LANG === "ja";
+/** Whether the game itself is in Japanese (the ticket then has no summary in another language). */
+const isJaGame = CUT.lang === "ja";
 const BASE = args.base ?? "http://localhost:5173/tokyo-od-game/";
 const OUT = resolve(args.out ?? (isJa ? "out/teaser.mp4" : `out/teaser.${LANG}.mp4`));
 const WORK = resolve(args.work ?? (isJa ? "out/teaser-frames" : `out/teaser-frames-${LANG}`));
 const ONLY = args.only ? new Set(args.only.split(",")) : null;
+const SHOTS = args.shots ? new Set(args.shots.split(",")) : null;
 const PORT = Number(args.port ?? 9340);
 const FPS = 30;
 // The line shape of src/log.ts (ts, level, event, traceId = this run). Why not import it: these
@@ -43,8 +48,8 @@ const log = (event, fields = {}) =>
 
 /** The cut, in order. Each id is a section one of the sessions below films into WORK/<id>/. */
 const EDIT = CUT.edit;
-/** Whether the cut has a section (the sessions skip the shots of sections it leaves out). */
-const has = (id) => EDIT.includes(id);
+/** Whether a section is to be filmed: the cut has it (and --shots, when given, names it). */
+const has = (id) => EDIT.includes(id) && (!SHOTS || SHOTS.has(id));
 
 // What the browser remembers before the game loads: 画質 最高 (the presets' own values, so the
 // preset reads 最高), the cut's language, both mirror charms, and the one-time tips already seen.
@@ -64,7 +69,7 @@ const ULTRA = {
   antialias: "on",
 };
 const STORAGE = {
-  "tod.graphics": JSON.stringify(ULTRA),
+  "tod.graphics": JSON.stringify({ ...ULTRA, ...CUT.graphics }),
   "tod.lang": CUT.lang,
   "tod.charmTip": "1",
   "tod.tvNotice": "1",
@@ -81,7 +86,12 @@ const PRELOAD = `(() => { const s = ${JSON.stringify(STORAGE)};
 
 /** One page of the game: open at a place, time of day and weather, ready to film. */
 async function session(name, { start = null, time, weather }) {
-  const b = await launch(`${BASE}${start ? `?start=${start}` : ""}`, {
+  // With a seed, the time and weather from the first frame too: a drive that starts at random in the
+  // rain still has drops on the windscreen when the shot's clear sky is set.
+  const query = [start && `start=${start}`, CUT.seed && `seed=${CUT.seed}&time=${time}&weather=${weather}`]
+    .filter(Boolean)
+    .join("&");
+  const b = await launch(`${BASE}${query ? `?${query}` : ""}`, {
     width: 1920,
     height: 1080,
     port: PORT,
@@ -98,6 +108,7 @@ async function session(name, { start = null, time, weather }) {
     log("session", { name, backend });
     await b.evaluate("window.__clock.start()");
     await b.evaluate(`(${stage})(${JSON.stringify(CUT.cards)})`);
+    if (CUT.drives) await b.evaluate(`(${stageDrives})()`);
   } catch (error) {
     await b.close();
     throw error;
@@ -169,6 +180,7 @@ async function session(name, { start = null, time, weather }) {
  */
 async function run(name, options, shots) {
   if (ONLY && !ONLY.has(name)) return;
+  if (CUT.sessions && !CUT.sessions.includes(name)) return;
   if (options.sections && !options.sections.some(has)) return;
   const s = await session(name, options);
   try {
@@ -183,6 +195,10 @@ async function run(name, options, shots) {
 const begin = async (s, { wipersHi = false } = {}) => {
   await s.ev("window.__game.start()");
   await s.pump(5);
+  // The keys work only once the loading screen after the start is gone (the older cuts were filmed
+  // before there was one).
+  if (CUT.drives && !(await s.until("!window.__game.debug.arrival()", 3000)))
+    throw new Error("the loading screen after the start did not lift");
   await s.sky();
   await s.pump(25);
   // The phone sits in its holder from the start: in the pocket for the cinematic shots (F).
@@ -191,12 +207,43 @@ const begin = async (s, { wipersHi = false } = {}) => {
   if (wipersHi) for (const _ of [1, 2, 3]) await s.key("Tab");
   await s.pump(15);
 };
+/**
+ * The car's body shown (the cockpit view hides it: from outside it has no roof or doors), and the
+ * latitude and longitude known to be off. The keys work only once the game's loading screen after
+ * the start is gone (debug.arrival): a KeyC pressed under it is lost.
+ */
+const outside = async (s, hud = "none") => {
+  const inCockpit = "document.querySelector('#hud').classList.contains('in-cockpit')";
+  const hasArrived = `!window.__game.debug.arrival() && ${inCockpit}`;
+  if (!(await s.until(hasArrived, 3000))) throw new Error("the drive did not begin in the cockpit");
+  // Bonnet, overhead, chase.
+  for (const _ of [1, 2, 3]) {
+    await s.key("KeyC");
+    await s.pump(4);
+  }
+  if (await s.ev(inCockpit)) throw new Error("the view stayed in the cockpit");
+  await s.ev(`window.__tz.hud('${hud}')`);
+  const isShown = await s.ev("!document.querySelector('#latlon').hidden");
+  if (isShown) throw new Error("the HUD shows the latitude and longitude (設定 › 緯度・経度)");
+};
+/** Staging that must work: the page's answer, or an error naming what could not be staged. */
+const staged = async (s, js) => {
+  const answer = await s.ev(`window.__tz.${js}`);
+  if (!answer) throw new Error(`could not stage: ${js}`);
+  return answer;
+};
 /** The signal approach ahead of the car (window.__ap), within `range` m; its distance. */
 const findSignal = (range) => `(() => { const G = window.__game; const y = G.vehicle.yaw();
   const fwd = G.vehicle.position().set(Math.sin(y), 0, Math.cos(y));
   const a = G.control.ahead(G.vehicle.position(), fwd, ${range});
   window.__ap = a && a.approach.kind === 'signal' ? a.approach : null; return window.__ap ? a.dist : null; })()`;
 const lightIs = (state) => `window.__ap && window.__game.control.state(window.__ap) === '${state}'`;
+/**
+ * A light with no arrow (大名小路, south from 東京駅's front): the one ahead at the start now shows a
+ * right-turn arrow on red, and a run on it is not booked at the line but as the car leaves the
+ * junction, or not at all within 3 s of the arrow (src/game/signalViolations.ts).
+ */
+const PLAIN_LIGHT = "signalAt(35.67977, 139.76401, 196)";
 /** No route arrows on the road (for the cinematic shots). */
 const quietWorld = `(() => { const G = window.__game;
   G.ribbon.update = () => {}; G.ribbon.object.visible = false; })()`;
@@ -293,6 +340,9 @@ const typeQuery = (
   text,
 ) => `(() => { const q = document.querySelector('#dest-query'); q.value = ${JSON.stringify(text)};
   q.dispatchEvent(new Event('input')); })()`;
+/** What is searched for, letter by letter within a second and a half. */
+const QUERY = CUT.search ?? "Tokyo Tower";
+const QUERY_STEP = CUT.search ? 1.2 / QUERY.length : 0.09;
 /** A result of the destination search picked by its name. */
 const pickResult = (name) =>
   `[...document.querySelectorAll('#dest-results button')].find((b) => b.firstChild?.textContent === ${JSON.stringify(name)})?.click()`;
@@ -359,7 +409,7 @@ const throughOrbis = (
   const T = G.traffic; for (let i = T.cars.length - 1; i >= 0; i--) if (T.cars[i].object.position.distanceTo(o.line) < 110) { T.remove(T.cars[i]); T.cars.splice(i, 1); }
   for (const el of document.querySelectorAll('#stamps > *')) el.remove();
   const cd = G.law.cooldown; cd.get = (k) => (k === 'speed' ? Map.prototype.get.call(cd, k) : Infinity); cd.delete('speed');
-  const lat = o.kerb - ${kind === "fixed" ? 1.5 : 0.5} * o.laneWidth; const t = o.travel;
+  const lat = (o.laneEdge ?? o.kerb) - ${kind === "fixed" ? 1.5 : 0.5} * o.laneWidth; const t = o.travel;
   const p = o.line.clone().addScaledVector(t, -${back}); p.x += t.z * lat; p.z += -t.x * lat; p.y = G.groundY(p.x, p.z) + 0.9;
   const kmh = o.limit + o.threshold + ${over};
   G.vehicle.teleport(p, Math.atan2(t.x, t.z)); G.vehicle.body.setLinvel({ x: (t.x * kmh) / 3.6, y: 0, z: (t.z * kmh) / 3.6 }, true);
@@ -490,7 +540,8 @@ await run("ote", { start: "35.68530,139.76315", time: "day", weather: "clear" },
   await s.ev(capAutopilot(8));
   await s.until("window.__game.vehicle.speedKmh() > 15", 300);
   // The cockpit view hides the car's body: the outside shots of the English cut use the chase view's.
-  if (!isJa) for (const _ of [1, 2, 3]) await s.key("KeyC");
+  if (CUT.drives) await outside(s);
+  else if (!isJa) for (const _ of [1, 2, 3]) await s.key("KeyC");
   // PLATEAU's towers from low beside the car.
   await s.ev(`window.__tz.camera((cam, c) => {
     const back = 7 - c.k * 1.5;
@@ -531,14 +582,16 @@ await run("ote", { start: "35.68530,139.76315", time: "day", weather: "clear" },
       `window.__tz.zoom([{ t: 0, sel: '#dest-query', fx: 0.5, fy: 4.5, s: 1.35 }], { edges: true })`,
     );
     await s.film("search", 3, [
-      ...[..."Tokyo Tower"].map((_, i) => [0.35 + i * 0.09, typeQuery("Tokyo Tower".slice(0, i + 1))]),
-      [2.2, pickResult("Tokyo Tower")],
+      ...[...QUERY].map((_, i) => [0.35 + i * QUERY_STEP, typeQuery(QUERY.slice(0, i + 1))]),
+      [2.2, pickResult(QUERY)],
       [2.25, "window.__tz.zoom(null)"],
     ]);
   }
   if (has("walk")) {
     // On foot among the towers: out of the car (Q), walking up the pavement and looking up.
-    await s.ev("window.__tz.zoom(null); window.__tz.caption(null); window.__tz.hud('foot')");
+    await s.ev(
+      `window.__tz.zoom(null); window.__tz.caption(null); window.__tz.hud('${CUT.drives ? "stroll" : "foot"}')`,
+    );
     if (await s.ev("Boolean(window.__game.getAutopilot())")) await s.key("KeyJ");
     await s.hold("KeyS", true);
     await s.until("window.__game.vehicle.speedKmh() < 0.5", 300);
@@ -547,8 +600,9 @@ await run("ote", { start: "35.68530,139.76315", time: "day", weather: "clear" },
     await s.pump(20);
     log("on_foot", { mode: await s.ev("window.__game.getMode()") });
     await s.ev(`(() => { const G = window.__game; const w = G.walker; w.camYaw = w.heading; })()`);
+    if (CUT.drives) log("pavement", { at: await staged(s, "onPavement(35.6868, 139.7638)") });
     await s.ev(`window.__tz.hooks.set('look', (t, len) => { const k = Math.min(1, Math.max(0, (t - 0.6) / (len - 0.8)));
-      window.__game.walker.camPitch = 1.05 * k * k * (3 - 2 * k); })`);
+      window.__game.walker.camPitch = ${CUT.drives ? 0.3 : 1.05} * k * k * (3 - 2 * k); })`);
     // Looking up into the sun: no lens flare (its probe shows as a black square on the sun, and the
     // walker's own camera is not one tz.coverSun follows).
     await s.ev(graphic("lensFlare", "off"));
@@ -592,11 +646,13 @@ await run("day", { time: "day", weather: "clear" }, async (s) => {
   // Red-light running, staged at the light ahead: a patrol car on patrol is put behind, and the car
   // is set rolling at 40 km/h as the light turns yellow, to reach the stop line a second after red.
   // (Looked for again while the roads around are still being laid out: once it found none.)
-  await s.until(`${findSignal(200)} !== null`, 600, 15);
+  if (CUT.drives) await staged(s, PLAIN_LIGHT);
+  else await s.until(`${findSignal(200)} !== null`, 600, 15);
   // A marked patrol car if one comes by (an unmarked one tails quietly first, lights off).
   await s.until("window.__game.getPatrols().some((u) => u.kind === 'patrol')", 2400, 15);
   await s.until(lightIs("green"), 1500);
   await s.until(lightIs("yellow"), 1500, 1);
+  if (CUT.drives) await s.ev("window.__tz.clearTraffic(window.__ap.a, 90)");
   const V = 11;
   await s.ev(`(() => { const G = window.__game; const ap = window.__ap; const tr = ap.travel;
     const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5); const D = ${V} * 4; const yaw = Math.atan2(tr.x, tr.z);
@@ -654,7 +710,7 @@ await run("day", { time: "day", weather: "clear" }, async (s) => {
   // The ticket: whole, then its top (who, what, where), then the fine and the points.
   // Kept to the right of the frame (the caption is at the lower left). The English cut reads its
   // summary in English first (the form itself stays Japanese, as the real one), then the form.
-  if (isJa)
+  if (isJaGame)
     await s.ev(`window.__tz.zoom([{ t: 0 }, ${form(0.9, 0.3)}, ${form(2.4, 0.3)}, ${form(3.3, 0.74)}])`);
   else {
     // The summary in English up close (what, the article, the points and the fine), then the form
@@ -727,39 +783,41 @@ await run("day", { time: "day", weather: "clear" }, async (s) => {
   // Put away, still in 拡大表示 (the phone remembers it): the taxi app comes up large too.
   await s.key("KeyF");
   await s.pump(5);
-  // The mirror charms under a hard stop from 50 km/h, back on the first street.
-  await s.ev("window.__tz.hud('none')");
-  await s.ev(`(() => { const G = window.__game; const h = window.__home; const v = 13.5;
+  if (has("charm")) {
+    // The mirror charms under a hard stop from 50 km/h, back on the first street.
+    await s.ev("window.__tz.hud('none')");
+    await s.ev(`(() => { const G = window.__game; const h = window.__home; const v = 13.5;
     G.vehicle.teleport(h.at, h.yaw); G.vehicle.body.setLinvel({ x: Math.sin(h.yaw) * v, y: 0, z: Math.cos(h.yaw) * v }, true);
     window.__tz.drive(48); })()`);
-  await s.pump(20);
-  await s.ev("window.__tz.camera(null)");
-  await s.pump(2);
-  await s.ev("window.__tz.seat(0.84, 0.1, 46)");
-  await s.film("charm", 3, [
-    [0.7, "window.__tz.drive(null); window.__tz.key('KeyS', true)"],
-    [2.9, "window.__tz.key('KeyS', false)"],
-  ]);
-  // ナビのテレビ: stopped with the parking brake on, the picture comes up.
-  await s.until("window.__game.vehicle.speedKmh() < 0.3", 200);
-  await s.hold("Space", true);
-  await s.ev("window.__tz.camera(null)");
-  await s.pump(2);
-  await s.key("Digit3");
-  await s.pump(20);
-  await s.ev("window.__tz.seat(0.57, -0.25, 24)");
-  await s.film("tv", 3);
-  if (has("look")) {
-    // A look around the cabin from the driver's seat: the door side across to the passenger's.
+    await s.pump(20);
     await s.ev("window.__tz.camera(null)");
     await s.pump(2);
-    await s.ev("window.__tz.seat(-0.95, 0.02, 66, { yaw: 1.05, pitch: -0.04, fov: 66 })");
-    await s.film("look", 2.2);
+    await s.ev("window.__tz.seat(0.84, 0.1, 46)");
+    await s.film("charm", 3, [
+      [0.7, "window.__tz.drive(null); window.__tz.key('KeyS', true)"],
+      [2.9, "window.__tz.key('KeyS', false)"],
+    ]);
+    // ナビのテレビ: stopped with the parking brake on, the picture comes up.
+    await s.until("window.__game.vehicle.speedKmh() < 0.3", 200);
+    await s.hold("Space", true);
+    await s.ev("window.__tz.camera(null)");
+    await s.pump(2);
+    await s.key("Digit3");
+    await s.pump(20);
+    await s.ev("window.__tz.seat(0.57, -0.25, 24)");
+    await s.film("tv", 3);
+    if (has("look")) {
+      // A look around the cabin from the driver's seat: the door side across to the passenger's.
+      await s.ev("window.__tz.camera(null)");
+      await s.pump(2);
+      await s.ev("window.__tz.seat(-0.95, 0.02, 66, { yaw: 1.05, pitch: -0.04, fov: 66 })");
+      await s.film("look", 2.2);
+    }
+    await s.hold("Space", false);
+    await s.ev("window.__tz.camera(null); window.__tz.caption(null)");
   }
-  await s.hold("Space", false);
-  await s.ev("window.__tz.camera(null); window.__tz.caption(null)");
   // The robotaxi: out of the car (Q), called from the phone (U).
-  await s.key("Digit3");
+  if (has("tv")) await s.key("Digit3");
   await s.key("KeyQ");
   await s.pump(10);
   // On the pavement of 行幸通り, away from the parked car (the taxi would wait behind it, as behind
@@ -777,7 +835,7 @@ await run("day", { time: "day", weather: "clear" }, async (s) => {
   await s.pump(10);
   await s.key("KeyU");
   await s.pump(10);
-  await s.ev("window.__tz.hud('talk')");
+  await s.ev(`window.__tz.hud('${CUT.drives ? "stroll" : "talk"}')`);
   await s.ev(`window.__tz.zoom([{ t: 0 }, { t: 0.7, sel: '#phone', fx: 0.5, fy: 0.42, s: 1.2 }])`);
   await s.film("taxi-call", 2);
   await s.ev("window.__tz.zoom(null)");
@@ -825,11 +883,13 @@ await run("day", { time: "day", weather: "clear" }, async (s) => {
   await s.pump(3);
   await s.key("KeyQ");
   log("taxi", { mode: await s.ev("window.__game.getMode()") });
-  await s.ev("window.__tz.hud('drive')");
+  await s.ev(`window.__tz.hud('${CUT.drives ? "stroll" : "drive"}')`);
   await s.ev(`window.__tz.camera((cam, c) => { const t = c.G.getTaxi(); if (!t) return; const p = t.position; const y = t.car.yaw();
     const f = { x: Math.sin(y), z: Math.cos(y) }; cam.position.set(p.x - f.x * 8 + f.z * 1.5, p.y + 2.6, p.z - f.z * 8 - f.x * 1.5);
     cam.lookAt(p.x + f.x * 8, p.y + 0.8, p.z + f.z * 8); cam.fov = 55; })`);
   await s.pump(20);
+  // Off from the kerb and up to speed first.
+  if (CUT.drives) await s.until("window.__game.getTaxi()?.speed > 5", 900);
   await s.film("taxi-ride", 2);
 });
 
@@ -912,7 +972,8 @@ await run(
     await s.ev(quietWorld);
     await s.ev("window.__tz.hud('outside')");
     // The chase view, for the car's body in the outside shots.
-    for (const _ of [1, 2, 3]) await s.key("KeyC");
+    if (CUT.drives) await outside(s, "outside");
+    else for (const _ of [1, 2, 3]) await s.key("KeyC");
     await s.pump(30);
     // The fixed camera (a gantry over 第一京浜, 60 km/h): 98 km/h through it, seen from the middle of the
     // road past the gantry. Other violations are held off so its 速度超過 is the one stamp.
@@ -921,8 +982,18 @@ await run(
     const gy = c.G.groundY(L.x, L.z) ?? 0;
     cam.position.set(L.x + t.x * (14 - c.k * 2) - t.z, gy + 3.2, L.z + t.z * (14 - c.k * 2) + t.x);
     cam.lookAt(L.x - t.x * 40 + t.z * 9, gy + 3.0, L.z - t.z * 40 - t.x * 9); cam.fov = 55; })`);
+    if (CUT.drives) {
+      // The light between the car and the gantry green, so that speed is all the car does wrong
+      // (the camera is up already: no jump of it smears the take).
+      await s.ev(findSignal(60));
+      await s.ev("window.__tz.drive(null); window.__game.vehicle.body.setLinvel({ x: 0, y: 0, z: 0 }, true)");
+      await s.until(`!window.__ap || (${lightIs("red")})`, 3000);
+      await s.until(`!window.__ap || (${lightIs("green")})`, 3000, 1);
+      await s.ev(throughOrbis("fixed", 60, 8));
+    }
     await s.film("orbis", 3.5);
     log("orbis", { fired: await s.ev(fired) });
+    if (!has("portable")) return;
     // A portable one on a side street (where today's are put), 30 km/h: 55 km/h past its tripod.
     await s.ev("window.__tz.drive(null); window.__game.vehicle.body.setLinvel({ x: 0, y: 0, z: 0 }, true)");
     await s.pump(40);
@@ -986,8 +1057,8 @@ await run(
     if (has("stopline")) {
       // Up to a 止まれ line at 25 km/h and a full stop just before it, from the driver's seat (the
       // HUD counts the metres down to it).
-      log("stopline", { at: await s.ev(toStopLine(22)) });
-      await s.pump(4);
+      log("stopline", { at: await s.ev(toStopLine(CUT.drives ? 25 : 22)) });
+      await s.pump(CUT.drives ? 12 : 4);
       await s.ev("window.__tz.seat(0, -0.03, window.__game.camera.fov * 0.9)");
       await s.film("stopline", 3.5);
       log("stopline", { stopped: await s.ev("Boolean(window.__stoppedAt)") });
@@ -1002,6 +1073,7 @@ await run(
       await s.film("idle", 3);
       await s.ev("window.__tz.zoom(null); window.__tz.hooks.delete('stopline')");
     }
+    if (!has("accident")) return;
     // Back to the street the drive began on.
     await s.ev(`(() => { const G = window.__game; const h = window.__home; G.vehicle.teleport(h.at, h.yaw);
       G.vehicle.body.setLinvel({ x: 0, y: 0, z: 0 }, true); window.__tz.camera(null); })()`);
@@ -1057,6 +1129,187 @@ await run(
   },
 );
 
+// ---- the city cut: the expressway and the streets (its sessions, and those it shares, are named
+// in cuts.mjs) ----
+/** Until the streets, the buildings and the ground round the car are in (at most `max` frames). */
+const settle = async (s, max = 1500) => {
+  await s.pump(30);
+  const isIn = await s.until("window.__game.debug.settled().isSettled", max, 10);
+  if (!isIn) log("not_settled", { state: await s.ev("window.__game.debug.settled()") });
+  // The poles, the kerb's things and the roofs are laid out a few a frame after that.
+  await s.pump(60);
+};
+/**
+ * A section filmed under watch: eight unfilmed frames first (the motion blur of a camera's jump
+ * lasts that long), then the take. One in which the law booked the car, or something went wrong
+ * (page.mjs trouble()), is thrown away, so that the edit stops for want of it.
+ */
+const take = async (s, id, seconds, events = []) => {
+  if (!has(id)) return;
+  // Watched from before those frames: a light run in them leaves its seal in the take.
+  await s.ev("window.__tz.t = 0; window.__tz.watch()");
+  const isSealed = await s.ev("window.__tz.sealed()");
+  await s.pump(8);
+  await s.film(id, seconds, events);
+  const trouble = [...(isSealed ? ["sealed"] : []), ...(await s.ev("window.__tz.trouble()"))];
+  log("take", { id, trouble, kmh: Math.round(await s.ev("window.__game.vehicle.speedKmh()")) });
+  if (trouble.length > 0) rmSync(join(WORK, id), { recursive: true, force: true });
+};
+const CHASE = { back: 8, up: 2.3, side: 0.5, ahead: 18, lookUp: 1.5, fov: 56 };
+/** 汐留出口 and the street after it, お台場: where the autopilot is sent. */
+const SHIODOME = "35.66325, 139.76275";
+const ODAIBA = "35.6333, 139.7786";
+
+// 東京タワー: the city at dusk from above and the title, the night for the end.
+await run("c-tower", { start: "35.6560,139.7478", time: "evening", weather: "clear" }, async (s) => {
+  await begin(s);
+  await s.ev(quietWorld);
+  await outside(s);
+  await s.ev("window.__tz.clock('16:20')");
+  await s.ev(`window.__tz.fly({ eye: [35.6652, 139.7556, 250], eyeTo: [35.6631, 139.7524, 125],
+    look: [${TOWER.lat}, ${TOWER.lon}, 80], lookTo: [${TOWER.lat}, ${TOWER.lon}, 120] })`);
+  await settle(s);
+  await take(s, "c-open", 4.5);
+  await s.ev(`window.__tz.fly({ eye: [35.6631, 139.7524, 125], eyeTo: [35.6627, 139.7518, 119],
+    look: [${TOWER.lat}, ${TOWER.lon}, 120], lookTo: [${TOWER.lat}, ${TOWER.lon}, 124] })`);
+  await s.ev("window.__tz.card('tz-title', { at: 0.1, out: 3.45 })");
+  await take(s, "c-title", 4);
+  await s.ev("window.__tz.card(null)");
+  await s.ev("window.__tz.clock('18:30'); window.__tz.caption(null)");
+  await s.ev(`window.__tz.fly({ eye: [35.6547, 139.7497, 55], eyeTo: [35.6543, 139.7503, 85],
+    look: [${TOWER.lat}, ${TOWER.lon}, 125], lookTo: [${TOWER.lat}, ${TOWER.lon}, 110] })`);
+  await settle(s);
+  await s.ev("window.__tz.card('tz-end', { at: 0.5, out: null })");
+  await take(s, "c-end", 5.5);
+});
+
+// The expressway: 芝公園入口 and the merge, the main line by day, the bridge at dusk, the lamps at night.
+await run("c-deck", { start: "35.6534,139.7497", time: "day", weather: "clear" }, async (s) => {
+  await begin(s);
+  await s.ev(quietWorld);
+  await outside(s);
+  await settle(s);
+  if (has("c-ramp")) {
+    await s.ev("window.__tz.clock('11:30')");
+    log("ramp", await staged(s, "toRampFoot('861095931', 18)"));
+    await staged(s, `autoTo(${SHIODOME})`);
+    await s.ev(`window.__tz.follow(${JSON.stringify(CHASE)})`);
+    await take(s, "c-ramp", 4);
+    // Up the ramp, unfilmed, to where it comes alongside the main line.
+    await s.pump(300);
+    await take(s, "c-merge", 4);
+  }
+  if (has("c-main")) {
+    await s.ev("window.__tz.caption(null)");
+    log("main", await staged(s, "onDeck('24402611', 35.653394, 139.752804, 0, 48)"));
+    await settle(s);
+    await staged(s, "onDeck('24402611', 35.653394, 139.752804, 0, 48)");
+    log("main", {
+      traffic: await s.ev(
+        `window.__tz.deckTraffic('24402611', [[35.653082, 139.75502, 46], [35.652992, 139.756055, 48]])`,
+      ),
+    });
+    await staged(s, `autoTo(${SHIODOME})`);
+    await s.ev(`window.__tz.follow(${JSON.stringify(CHASE)}, { back: 6.8, up: 1.9 })`);
+    await take(s, "c-main", 3.5);
+    // Alongside, from over the median: the car and the town going by behind it.
+    await s.ev(
+      "window.__tz.follow({ back: 0.8, up: 0.9, side: -4.8, ahead: -1.2, aim: 3, lookUp: 0.7, fov: 55 }, { back: -0.8 })",
+    );
+    await take(s, "c-side", 3);
+  }
+  if (has("c-bridge")) {
+    await s.ev("window.__tz.caption(null); window.__tz.clock('15:58')");
+    await s.ev("window.__tz.park(35.6391, 139.756)");
+    await settle(s);
+    log("bridge", await staged(s, "onDeck('4848762', 35.637780, 139.759550, 0, 38)"));
+    await staged(s, `autoTo(${ODAIBA})`);
+    await s.ev(`window.__tz.follow(${JSON.stringify(CHASE)}, { back: 10, up: 3 })`);
+    await s.pump(20);
+    await take(s, "c-bridge", 4.5);
+    // On the span, from the kerb side against the low sun: the hangers and the bay behind the car.
+    await s.ev("window.__tz.clock('16:12')");
+    await staged(s, "onDeck('4848762', 35.637305, 139.761067, 0, 38)");
+    await staged(s, `autoTo(${ODAIBA})`);
+    await s.ev(
+      "window.__tz.follow({ back: -0.6, up: 1, side: 4.8, ahead: 2.2, aim: -2, lookUp: 1, fov: 55 }, { back: 0.8 })",
+    );
+    await s.pump(20);
+    await take(s, "c-bridge-side", 3.5);
+  }
+  if (has("c-night")) {
+    await s.ev("window.__tz.caption(null); window.__tz.clock('18:40'); window.__tz.park(35.6557, 139.7415)");
+    await settle(s);
+    log("night", await staged(s, "onDeck('24402611', 35.655552, 139.73932, 0, 48)"));
+    await settle(s, 300);
+    await staged(s, "onDeck('24402611', 35.655552, 139.73932, 0, 48)");
+    await staged(s, `autoTo(${SHIODOME})`);
+    await s.ev(`window.__tz.follow(${JSON.stringify({ ...CHASE, up: 1.5, lookUp: 3.2 })})`);
+    await take(s, "c-night", 4);
+  }
+});
+
+// 新宿 at night: a lane of 雑居ビル and their hanging signs.
+await run("c-shinjuku", { start: "35.6940,139.7027", time: "night", weather: "clear" }, async (s) => {
+  await begin(s);
+  await s.ev(quietWorld);
+  await outside(s);
+  // 19:30: later, part of the signs is off (the shops closed).
+  await s.ev("window.__tz.clock('19:30'); window.__tz.clearLens(25)");
+  await s.ev("window.__tz.walk(35.69422, 139.702664, 201, { h: 1.6, go: 5, rise: 6, riseTo: 4.5, fov: 50 })");
+  await settle(s);
+  await take(s, "c-signs", 2.8);
+});
+
+// 外苑's ginkgo avenue in November, up its middle at a car's pace.
+// Why not behind the car as on the decks: put on this street the autopilot lost its lane (the trees
+// stand between its lanes), and the take was thrown away.
+await run("c-gaien", { start: "35.6735,139.7200", time: "day", weather: "clear" }, async (s) => {
+  await begin(s);
+  await s.ev(quietWorld);
+  await outside(s);
+  // The season by the game's own switch for it: the leaves, the sun and the sky of that day.
+  await s.ev("window.__game.debug.camera.moment('2026-11-23T11:30:00+09:00'); window.__tz.clearLens(45)");
+  await s.ev("window.__tz.park(35.6731, 139.7202)");
+  await s.ev(
+    "window.__tz.walk(35.673705, 139.720055, 337, { h: 1.4, go: 38, rise: 3, riseTo: 2.2, fov: 60 })",
+  );
+  await settle(s);
+  await take(s, "c-trees", 2.8);
+});
+
+// 銀座: the crossing from above by day, 晴海通り in the rain at dusk.
+await run("c-ginza", { start: "35.6712,139.7640", time: "day", weather: "clear" }, async (s) => {
+  await begin(s);
+  await s.ev(quietWorld);
+  await outside(s);
+  await s.ev("window.__tz.clock('11:30')");
+  await settle(s);
+  // The middle of 銀座四丁目's crossing, from its stop lines.
+  const c = await staged(s, "signalCentre(35.6715, 139.7652, 45)");
+  log("crossing", c);
+  await s.ev(`window.__tz.fly({ eye: [${c.lat - 0.00012}, ${c.lon + 0.00003}, 98], eyeTo: [${c.lat - 0.0003}, ${c.lon + 0.00009}, 66],
+    look: [${c.lat}, ${c.lon}, 0] })`);
+  await take(s, "c-crossing", 3.2);
+  await s.ev("window.__tz.caption(null)");
+  await s.ev(`document.querySelector('[data-weather="rain"]').click();
+    window.__game.env.wetness = window.__game.env.overcast = 1; window.__tz.clock('16:34')`);
+  await s.pump(60);
+  // Past the crossing before 銀座四丁目's, off as the light there has just turned green.
+  const HARUMI = "onStreet(35.671929, 139.764098, 131, 36)";
+  log("rain", await staged(s, HARUMI));
+  await settle(s, 300);
+  await s.until(`${findSignal(200)} !== null`, 600, 15);
+  await s.until(lightIs("red"), 1500);
+  await s.until(lightIs("green"), 1500, 1);
+  await staged(s, HARUMI);
+  await staged(s, "autoTo(35.6672, 139.7707)");
+  // People had walked out round the car as it stood here waiting for the light.
+  await s.ev("window.__tz.clearLens(35)");
+  await s.ev("window.__tz.follow({ back: 7.5, up: 0.7, side: -1.8, ahead: 16, lookUp: 2.2, fov: 55 })");
+  await take(s, "c-rain", 4.5);
+});
+
 // ---- Edit: the sections in order → H.264, with the soundtrack fitted to the cut ----
 // Sections not filmed yet (a first run with --only): nothing to cut.
 const missing = EDIT.filter((id) => !existsSync(join(WORK, id)));
@@ -1086,6 +1339,26 @@ execFileSync("uv", ["run", join(import.meta.dirname, "music.py"), music, String(
   stdio: "inherit",
 });
 mkdirSync(resolve(OUT, ".."), { recursive: true });
+// The JPEG frames are full range: limited-range yuv420p plays the same everywhere.
+const toVideo = "scale=in_range=pc:out_range=tv,format=yuv420p";
+// The cut's QR code (qr.py) over every frame, put on here so that it can change with no new filming.
+const qr = join(WORK, "qr.png");
+if (CUT.qr)
+  execFileSync("uv", ["run", join(import.meta.dirname, "qr.py"), qr, CUT.qr.url, CUT.qr.label], {
+    stdio: "inherit",
+  });
+const picture = CUT.qr
+  ? [
+      "-i",
+      qr,
+      "-filter_complex",
+      `[0:v][2:v]overlay=${CUT.qr.x}:${CUT.qr.y}:format=rgb,${toVideo}[v]`,
+      "-map",
+      "[v]",
+      "-map",
+      "1:a",
+    ]
+  : ["-vf", toVideo];
 execFileSync(
   "ffmpeg",
   [
@@ -1096,9 +1369,7 @@ execFileSync(
     join(edit, "f%05d.jpg"),
     "-i",
     music,
-    // The JPEG frames are full range: limited-range yuv420p plays the same everywhere.
-    "-vf",
-    "scale=in_range=pc:out_range=tv,format=yuv420p",
+    ...picture,
     "-c:v",
     "libx264",
     "-pix_fmt",

@@ -52,7 +52,8 @@ just build-app     # Production build into dist/
 just preview-app   # Serve the production build locally to check it
 ```
 
-- **Before each commit**, lefthook checks secrets and staged files with gitleaks, oxlint, oxfmt, clang-format, justfile checks, pinact, actionlint and ruff. **Before a push**, relevant changes trigger type checking, knowledge checks, Nix formatting checks and, on macOS, C++ tests and clang-tidy.
+- **Before each commit**, lefthook checks staged files for secrets, formatting and pinned action revisions with gitleaks, oxfmt, clang-format, ruff format and pinact.
+- **Before each push**, the files being pushed determine which checks run. These cover tsc, oxlint, the justfile, actionlint, ruff check, knowledge and Nix. On macOS, relevant changes also run the C++ tests and clang-tidy.
 - **Commit messages** follow [Semantic Commit Messages](https://www.conventionalcommits.org/) (`feat(input): …`, `fix(accidents): …`), and the body says why the change was made.
 - **Deployment**: pushing to `main` makes GitHub Actions publish to GitHub Pages after CI.
 - **Scripts**: `scripts/*.ts` are run with tsx (`pnpm exec tsx scripts/<name>.ts`, or a recipe that calls it). They do not run with `node scripts/<name>.ts`.

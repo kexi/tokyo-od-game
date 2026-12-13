@@ -18,7 +18,8 @@ export type WorkerFailEvent =
   | "dem_worker_failed"
   | "water_worker_failed"
   | "terrain_worker_failed"
-  | "building_worker_failed";
+  | "building_worker_failed"
+  | "paving_worker_failed";
 
 /** How long a job may take on the Worker before the Worker is given up (ms). */
 export const WORKER_JOB_TIMEOUT_MS = 30_000;

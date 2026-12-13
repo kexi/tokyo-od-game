@@ -228,6 +228,9 @@ export function bendLines(c: KerbCutDown, s = LAW_CUT_DOWN): Line[] {
 }
 
 /** A set of cut-downs, looked up through a 32 m grid. */
+/** A length (m) in whole 0.1 mm: what KerbCutDowns.keyIn compares. */
+const tenthMm = (v: number) => Math.round(v * 1e4);
+
 export class KerbCutDowns {
   private readonly grid = new Map<number, number[]>();
   readonly boxes: Array<{ minX: number; minZ: number; maxX: number; maxZ: number }> = [];
@@ -284,6 +287,21 @@ export class KerbCutDowns {
           if (b.minX <= maxX && b.maxX >= minX && b.minZ <= maxZ && b.maxZ >= minZ) return true;
         }
     return false;
+  }
+
+  /**
+   * What of these cut-downs reaches the box (minX, minZ)–(maxX, maxZ), as text: "" with none, else
+   * the shape and each one's place, direction and flat (to 0.1 mm), in a fixed order. Equal keys:
+   * paving in the box is cut down the same (Pavements reuses what it built there).
+   */
+  keyIn(minX: number, minZ: number, maxX: number, maxZ: number): string {
+    const near = this.near(minX, minZ, maxX, maxZ);
+    if (near.length === 0) return "";
+    const each = near.map((i) => {
+      const c = this.cuts[i];
+      return [c.x, c.z, c.dx, c.dz, c.flat[0], c.flat[1]].map(tenthMm).join(",");
+    });
+    return `${this.shape.step},${this.shape.ramp}|${each.toSorted().join("|")}`;
   }
 
   /** The cut-downs whose boxes reach the box (minX, minZ)–(maxX, maxZ), by index. */

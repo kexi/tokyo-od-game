@@ -226,6 +226,10 @@ make-teaser base="http://localhost:5173/tokyo-od-game/":
 make-teaser-en base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/teaser.mjs --lang en --base {{ base }} --out out/teaser.en.mp4
 
+# 日本語の紹介動画 out/teaser.city.mp4（遊びを 1 つずつ、都市高速も、約 100 秒、曲にゲームの音を重ねる）を撮影・編集する（開発サーバーか開発ビルドが必要）
+make-teaser-city base="http://localhost:5173/tokyo-od-game/":
+    node scripts/teaser/teaser.mjs --lang city --base {{ base }} --out out/teaser.city.mp4
+
 # 撮影済みのティザーの音だけを作り直す（曲にゲームの音を重ね、−16 LUFS で映像と合わせる。ja は out/teaser.sfx.mp4 に書く。開発サーバーか開発ビルドが必要）
 mix-teaser-sound lang="en" base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/sound.mjs --lang {{ lang }} --base {{ base }}
@@ -420,7 +424,7 @@ make-landmark-models:
 make-all-landmark-models:
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- --all
 
-# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・カーブミラー）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓とのぼり・立て看板の図柄 assets/kerbside/textures を描き直してから）
+# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・日よけ・シャッター・店先の商品・歩行者用の柵・工事用コーン・駐輪ラック・タクシー乗り場の標識・案内図・カーブミラー）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓と、のぼり・看板・日よけなどの図柄 assets/kerbside/textures を描き直してから）
 make-kerbside-models:
     pnpm exec tsx scripts/kerbsideSpec.ts
     pnpm exec oxfmt assets/kerbside/parts.json

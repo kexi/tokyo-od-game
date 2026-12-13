@@ -1,5 +1,5 @@
 # git hook（設置は `lefthook install`。nix develop 入室時に自動実行）。
-# ステージした差分と秘密情報は commit 前、プロジェクト全体の検査は push 前に調べる。
+# 秘密情報は一度 commit すると履歴に残るため、整形と SHA の固定と一緒に先に検査する。
 pre-commit:
   parallel: true
   jobs:
@@ -8,41 +8,42 @@ pre-commit:
     - name: clang-format
       glob: "native/**/*.{cpp,hpp}"
       run: clang-format --dry-run -Werror {staged_files}
-    - name: oxlint
-      glob: "*.{ts,tsx,js,mjs}"
-      run: pnpm exec oxlint {staged_files}
-    # 対象外（.oxfmtrc.json の ignorePatterns、public/data/** など）のファイルだけを stage した commit で
-    # oxfmt が「対象のファイルが無い」と失敗しないよう --no-error-on-unmatched-pattern を付ける。
-    # Why not lefthook の exclude に同じ除外を書く: .oxfmtrc.json と 2 か所になり、片方だけ直されてずれる。
+    # public/data などの除外設定を .oxfmtrc.json と二重管理しない。
     - name: oxfmt
       glob: "*.{ts,tsx,js,mjs,json,css,html,md,yml,yaml}"
       run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern {staged_files}
-    - name: justfile
-      glob: "justfile"
-      run: bash bin/lint-justfile.sh
+    - name: ruff-format
+      glob: "*.py"
+      run: ruff format --check {staged_files}
     - name: pinact
       glob: ".github/workflows/*.{yml,yaml}"
       run: pinact run --check
-    - name: actionlint
-      glob: ".github/workflows/*.{yml,yaml}"
-      run: actionlint
-    - name: ruff
-      glob: "*.py"
-      run: ruff format --check {staged_files} && ruff check {staged_files}
 
+# 型検査や C++ のビルドは複数の commit にまたがるため、push する差分で一度だけ実行する。
 pre-push:
   parallel: true
   jobs:
     - name: typecheck
       glob: "*.{ts,tsx}"
       run: pnpm exec tsc --noEmit
+    - name: oxlint
+      glob: "*.{ts,tsx,js,mjs}"
+      run: pnpm exec oxlint {push_files}
+    - name: justfile
+      glob: "justfile"
+      run: bash bin/lint-justfile.sh
+    - name: actionlint
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: actionlint
+    - name: ruff
+      glob: "*.py"
+      run: ruff check {push_files}
     - name: knowledge
       glob: "knowledge/**"
       run: bash bin/lint-knowledge.sh
     - name: nix
       glob: "{flake.nix,flake.lock}"
       run: nix flake check
-    # test-mac runs the packaged API, its JSON Schema lint and a replay without a GPU.
     - name: mac
       glob: "{native/**,justfile,lefthook.yml}"
       only:

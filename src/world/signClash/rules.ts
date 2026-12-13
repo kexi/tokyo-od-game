@@ -19,9 +19,10 @@ export type ClashRuleId = "X1" | "X2" | "X3" | "X4" | "X5";
 
 /**
  * Which signs a part belongs to: the street's 規制・指示・警戒 plates, the 案内標識, the deck's signs
- * (G6), the signals' poles (車両用 and 歩行者用, trafficControl.ts; only X5 has a reason to look).
+ * (G6), the signals' poles (車両用 and 歩行者用, trafficControl.ts) and the street's lamp poles
+ * (道路照明, streetLights.ts). The last two are judged for X5 and X3 only (they have no panels here).
  */
-export type SignFamily = "plate" | "guide" | "deck" | "signal";
+export type SignFamily = "plate" | "guide" | "deck" | "signal" | "lamp";
 
 /** 柱 (what stands: post, pole, gantry leg) or 板・腕 (what is held: plate, board, arm, band, truss). */
 export type PartClass = "support" | "panel";
@@ -128,7 +129,7 @@ export const SIGN_CLASH_RULES: readonly ClashRule[] = [
   },
   {
     id: "X5",
-    title: "標識・信号の柱が横断歩道の渡り口に立たない",
+    title: "標識・信号・街灯の柱が横断歩道の渡り口に立たない",
     cls: "support",
     obstacle: "crosswalk",
     unit: "m",

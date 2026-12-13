@@ -52,7 +52,8 @@ just build-app     # 本番ビルドを dist/ に
 just preview-app   # 本番ビルドをローカルで配信して確かめる
 ```
 
-- **コミットの前**に lefthook が秘密情報と変更ファイルを検査します（gitleaks・oxlint・oxfmt・clang-format・justfile・pinact・actionlint・ruff）。**push の前**に対象の変更に応じて型検査、ナレッジの検査、Nix の整形検査、macOS では C++ のテストと clang-tidy を実行します。
+- **コミットの前**に lefthook がステージした差分の秘密情報、整形、Actions の SHA 固定を検査します（gitleaks・oxfmt・clang-format・ruff format・pinact）。
+- **push の前**に対象の変更に応じて tsc、oxlint、justfile、actionlint、ruff check、ナレッジ、Nix を検査します。macOS では C++ のテストと clang-tidy も実行します。
 - **コミットメッセージ**は [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）で書き、本文には「なぜ変えたか」を書きます。
 - **デプロイ**: `main` に push すると GitHub Actions が CI のあと GitHub Pages に出します。
 - **スクリプト**: `scripts/*.ts` は tsx で動かします（`pnpm exec tsx scripts/<name>.ts` か、それを呼ぶレシピ）。`node scripts/<name>.ts` では動きません。

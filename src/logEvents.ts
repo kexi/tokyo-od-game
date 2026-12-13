@@ -304,6 +304,8 @@ export const LOG_EVENTS = {
   dem_text_failed: failedWith({ key: z.string() }),
   /** The terrain Worker failed or timed out: every chunk from then on is prepared on the page, in 4 ms slices. */
   terrain_worker_failed: failedWith(),
+  /** The paving Worker (pavingCompute.ts) gave up: the page builds the paving's polygons itself from now on. */
+  paving_worker_failed: failedWith(),
   /** A terrain chunk (z15 x/y) could not be built: that chunk stays missing until it is wanted again. */
   terrain_build_failed: failedWith({ key: z.string() }),
   building_worker_failed: failedWith(),
@@ -458,6 +460,13 @@ export const LOG_EVENTS = {
   pavements_built: info({
     wards: z.array(z.string()),
     polygons: count,
+    /**
+     * Of the polygons laid (with the sidewalk plan's, less those in a cut), how many were taken as
+     * the last lay built them (Pavements.reusable) rather than built again.
+     */
+    reusedPolygons: count.optional(),
+    /** Of those built, how many the paving Worker built (pavingCompute.ts); the rest the page did. */
+    workerPolygons: count.optional(),
     /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
     roadAreas: count,
     roadAreaTriangles: count,
@@ -582,14 +591,21 @@ export const LOG_EVENTS = {
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
-   * streets (main and minor), `kerb` places for a car on the carriageway, `mirrors` カーブミラー at narrow
-   * junctions, and why the carriageway's others take none
+   * streets (main and minor), `stores` awnings, shutters and goods to try where the main ones' walls are
+   * shops', `kerb` places for a car on the carriageway, `works` roadworks on wide roads, `fences` rows of
+   * their 歩行者用の柵 by the junctions, `racks` places for a rack of bicycles and `stations` signs and
+   * boards to try round the stations, `mirrors` カーブミラー at narrow junctions, and why the carriageway's others take none
    * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
    * `busStops`: the stops known by then (0: the bus network had not loaded).
    */
   kerbside_planned: info({
     frontage: count,
+    stores: count,
     kerb: count,
+    works: count,
+    fences: count,
+    racks: count,
+    stations: count,
     mirrors: count,
     busStops: count,
     skipped: counts,
@@ -599,7 +615,8 @@ export const LOG_EVENTS = {
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
    * of them on the carriageway; also pot, planter, aircon, garbageNet, garbageBox, noboriA/B, standBoard,
-   * postbox, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * postbox, awningRed/Green/Plain, shutter, goodsFruit, goodsWagon, fence,
+   * roadworks, bikeRack, taxiSign, mapBoard, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
    * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({

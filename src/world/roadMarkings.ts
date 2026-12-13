@@ -148,13 +148,20 @@ export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment)
 
 /** Bends sharper than this (the angle between the two streets at the node, rad) trim their lines. */
 const BEND_TRIM_ANGLE = (150 * Math.PI) / 180;
+/**
+ * Below this angle (rad) the two segments are not a corner but a road splitting in two from a point
+ * (a divided road's carriageways meeting, both nearly parallel): trimmed by |offset| / tan(α / 2) its
+ * lines lost up to 53 m (136 lines over 8 m in 23 wards, 2026-12-13), so they are left whole.
+ */
+const BEND_TRIM_LEAST = (60 * Math.PI) / 180;
 
 /**
  * How far short of `node` (m) a line `offset` left of `seg`'s centreline stops where the street bends
  * there (two segments and no junction): on the inside of the bend it meets the next segment's line
  * |offset| / tan(α / 2) before the node (α the angle between the two), and ran on to cross it (a
  * narrow street's 車道外側線 crossed about 1 m at a right-angled corner in 中野, 2026-12-13). The
- * outside's lines end at the node, leaving that much open outside the corner.
+ * outside's lines end at the node, leaving that much open outside the corner. Not at a split
+ * (BEND_TRIM_LEAST).
  */
 export function bendTrim(graph: RoadGraph, seg: Segment, node: number, offset: number): number {
   if (offset === 0) return 0;
@@ -166,7 +173,7 @@ export function bendTrim(graph: RoadGraph, seg: Segment, node: number, offset: n
   const back = endDirection(seg, node, true).negate();
   const on = endDirection(other, node, false);
   const alpha = Math.acos(Math.max(-1, Math.min(1, back.dot(on))));
-  if (alpha >= BEND_TRIM_ANGLE) return 0;
+  if (alpha >= BEND_TRIM_ANGLE || alpha < BEND_TRIM_LEAST) return 0;
   // The line's side: left of the segment's own direction (from → to).
   const along = seg.to === node ? back.clone().negate() : back;
   const left = leftOf(along, 1);

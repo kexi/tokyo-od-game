@@ -33,7 +33,8 @@ import { PLATES, plateBoxMm } from "../signs/plates";
 import { auxDesignFor, designFor, type Design, type GameTable } from "../signs/game";
 import { laneKey } from "../signs/lanes";
 import { log, warn } from "../log";
-import { leftOf, type RoadGraph } from "./roads";
+import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { KerbLine } from "./kerbLine";
 import type { Approach, SignalPole } from "./trafficControl";
 import { sharedDraco } from "../render/draco";
 import { FaceLayerPool } from "./signFaces";
@@ -403,6 +404,15 @@ export type PostPlan = {
 const POST_FOOT_M = 0.35;
 
 /**
+ * The nearest a sign post stands to the kerb drawn on a narrow 歩道 (m): the 60 cm plate's half
+ * width plus the 25 cm its face keeps from the carriageway's edge (SIGN_KERB's reason).
+ */
+const POST_KERB_LEAST = 0.55;
+
+/** The nearest two sign posts stand to each other (m): a 60 cm plate's width. */
+const POST_APART_M = 0.6;
+
+/**
  * Gathers the plates of the placed signs into posts: 一時停止 first (the top plate where it shares
  * a post), then the regulation signs, then 横断歩道 at both kerb ends of crossings without signals.
  * Plates for the same traffic within 2 m share a post, three at most. One step per sign, so the
@@ -413,21 +423,68 @@ export function* gatherPostSteps(
   regs: AppliedRegulations,
   approaches: Approach[],
   posts: PostPlan[],
+  kerb: KerbLine = KerbLine.none,
 ): Generator<void> {
-  const mouths = crosswalkMouthsOf(graph, regs.crossings);
+  const mouths = crosswalkMouthsOf(graph, regs.crossings, kerb);
+  /**
+   * `at` placed SIGN_KERB behind the 幅員's edge of `seg` at `s`: SIGN_KERB behind the kerb drawn, on
+   * a narrow 歩道 down to POST_KERB_LEAST.
+   */
+  const atKerb = (at: Vector3, seg: Segment, s: number) => {
+    const moved = kerb.moveFoot(graph, seg, s, at, SIGN_KERB.value, POST_KERB_LEAST);
+    return moved !== at && kerb.inRoad(graph, moved, 0.3) ? at : moved;
+  };
+  // Posts by POST_APART_M cell, so a new one is checked against its neighbours only (a scan over
+  // every post cost ~27 ms more at 丸の内).
+  const cells = new Map<string, PostPlan[]>();
+  const file = (post: PostPlan) => {
+    const key = `${Math.floor(post.pos.x / POST_APART_M)},${Math.floor(post.pos.z / POST_APART_M)}`;
+    const cell = cells.get(key);
+    if (cell) cell.push(post);
+    else cells.set(key, [post]);
+  };
+  for (const post of posts) file(post);
+  const isCrowded = (p: Vector3) => {
+    const i = Math.floor(p.x / POST_APART_M);
+    const j = Math.floor(p.z / POST_APART_M);
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++)
+        for (const q of cells.get(`${i + di},${j + dj}`) ?? [])
+          if (Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < POST_APART_M) return true;
+    return false;
+  };
+  /**
+   * A new post `pos` kept POST_APART_M from every other: plates facing the other way (the far
+   * side's traffic, a one-way exit) would otherwise stand on nearly the same spot once both were
+   * moved to the kerb drawn (#320: 11 such pairs, most within 5 cm). Stepped along the street, to
+   * a spot that is neither in a crosswalk's mouth nor in a carriageway; else left where it is.
+   */
+  const apart = (pos: Vector3, travel: Vector3): Vector3 => {
+    if (!isCrowded(pos)) return pos;
+    const along = travel.clone().setY(0).normalize();
+    const steps = [1, -1, 2, -2].map((k) => pos.clone().addScaledVector(along, k * POST_APART_M));
+    const free = steps.find(
+      (p) => !isCrowded(p) && mouths.isClear(p.x, p.z, POST_FOOT_M) && !kerb.inRoad(graph, p, 0.3),
+    );
+    return free ?? pos;
+  };
   const add = (at: Vector3, travel: Vector3, d: Design | null, aux: AuxPlate[] = []) => {
     if (!d) return;
     // Not in a crosswalk's mouth (横断歩道の渡り口, where walkers step off): along the street to
     // just past it, before the crosswalk for the traffic the plate faces when it is in the middle.
-    const out = mouths.stepOut(at.x, at.z, POST_FOOT_M, { x: -travel.x, z: -travel.z });
+    // Never in another road's carriageway (junctions, the far side of a narrow crossing): then the
+    // mouth's other side (7 of 15 posts moved off the 誘導用ブロック at 丸の内 were lost so, #316).
+    const prefer = { x: -travel.x, z: -travel.z };
+    const spots = [false, true].map((away) => mouths.stepOut(at.x, at.z, POST_FOOT_M, prefer, 0.05, away));
+    const out = spots.find((o) => o !== null && !kerb.inRoad(graph, at.clone().set(o.x, at.y, o.z), 0.3));
     if (!out) return;
     const pos = at.clone().set(out.x, at.y, out.z);
-    // Never in another road's carriageway (junctions, the far side of a narrow crossing).
-    if (graph.carriagewaysAt(pos, 0.3).length > 0) return;
     // Several plates for the same traffic at (nearly) the same spot share one post.
     const post = posts.find((p) => p.pos.distanceTo(pos) < 2 && p.travel.dot(travel) > 0.7);
     if (!post) {
-      posts.push({ pos, travel, plates: [d], auxOf: [aux] });
+      const placed: PostPlan = { pos: apart(pos, travel), travel, plates: [d], auxOf: [aux] };
+      posts.push(placed);
+      file(placed);
       return;
     }
     const isNewPlate = !post.plates.some((x) => x.file === d.file) && post.plates.length < 3;
@@ -435,15 +492,17 @@ export function* gatherPostSteps(
     post.plates.push(d);
     post.auxOf.push(aux);
   };
-  const kerb = SIGN_KERB.value;
+  const kerbM = SIGN_KERB.value;
   for (const ap of approaches) {
     yield;
     if (ap.kind !== "stop") continue;
     const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5);
-    add(mid.add(leftOf(ap.travel, ap.seg.line.width / 2 + kerb)), ap.travel, design(SIGN.stop, 0));
+    const s = graph.nearestOn(ap.seg, mid).s;
+    const foot = mid.add(leftOf(ap.travel, ap.seg.line.width / 2 + kerbM));
+    add(atKerb(foot, ap.seg, s), ap.travel, design(SIGN.stop, 0));
   }
   for (const s of regs.signs) {
-    add(s.pos, s.travel, design(s.type, s.value, s.lanes), s.aux);
+    add(atKerb(s.pos, s.seg, s.s), s.travel, design(s.type, s.value, s.lanes), s.aux);
     yield;
   }
   const signalStops = approaches.filter((a) => a.kind === "signal");
@@ -458,16 +517,21 @@ export function* gatherPostSteps(
     const { dir: along } = graph.sample(seg, c.s);
     for (const side of [1, -1]) {
       const travel = along.clone().multiplyScalar(seg.oneway === 0 ? side : seg.oneway);
-      const offset = leftOf(along, side * (seg.line.width / 2 + kerb));
-      add(c.pos.clone().add(offset), travel, design(SIGN.crosswalk, 0));
+      const offset = leftOf(along, side * (seg.line.width / 2 + kerbM));
+      add(atKerb(c.pos.clone().add(offset), seg, c.s), travel, design(SIGN.crosswalk, 0));
     }
   }
 }
 
 /** gatherPostSteps all at once (tests). */
-export function gatherPosts(graph: RoadGraph, regs: AppliedRegulations, approaches: Approach[]): PostPlan[] {
+export function gatherPosts(
+  graph: RoadGraph,
+  regs: AppliedRegulations,
+  approaches: Approach[],
+  kerb: KerbLine = KerbLine.none,
+): PostPlan[] {
   const posts: PostPlan[] = [];
-  for (const _ of gatherPostSteps(graph, regs, approaches, posts)) {
+  for (const _ of gatherPostSteps(graph, regs, approaches, posts, kerb)) {
     /* run to the end */
   }
   return posts;
@@ -563,14 +627,16 @@ export class TrafficSigns {
     }
   }
 
+  /** `kerb`: the kerb drawn, the posts stand SIGN_KERB behind (kerbLine.ts). */
   rebuildAsync(
     graph: RoadGraph,
     regs: AppliedRegulations | null,
     approaches: Approach[],
     poles: readonly SignalPole[],
     work: FrameWork,
+    kerb: KerbLine = KerbLine.none,
   ): Promise<void> {
-    return work.run(this.rebuildSteps(graph, regs, approaches, poles));
+    return work.run(this.rebuildSteps(graph, regs, approaches, poles, kerb));
   }
 
   private *rebuildSteps(
@@ -578,6 +644,7 @@ export class TrafficSigns {
     regs: AppliedRegulations | null,
     approaches: Approach[],
     poles: readonly SignalPole[],
+    kerb: KerbLine = KerbLine.none,
   ): Generator<void | boolean> {
     this.clear(true);
     if (!graph || !regs || !kit) {
@@ -585,9 +652,9 @@ export class TrafficSigns {
       return;
     }
     const plans: PostPlan[] = [];
-    yield* gatherPostSteps(graph, regs, approaches, plans);
+    yield* gatherPostSteps(graph, regs, approaches, plans, kerb);
     const shared = sharedPoles(plans, poles);
-    const isInRoad = (p: Vector3) => graph.carriagewaysAt(p, 0.3).length > 0;
+    const isInRoad = (p: Vector3) => kerb.inRoad(graph, p, 0.3);
     const posts: Post[] = [];
     for (const [i, plan] of plans.entries()) {
       const mounted = mountPost(plan, shared[i], isInRoad);
