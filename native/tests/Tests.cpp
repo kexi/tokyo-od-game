@@ -9,6 +9,7 @@
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
+#include "LaneClearance.hpp"
 #include "Models.hpp"
 #include "Projection.hpp"
 #include "Resolution.hpp"
@@ -1372,6 +1373,53 @@ void checkKerbside(City& city, const Catalog& catalog) {
                 city.walkingHeight(p(2, 7.25f), false) < level - .14f,
             "another object, an unrelated lot or a long setback cannot inherit the sidewalk level");
 }
+void checkLaneClearance(City& city) {
+    city.walls.clear();
+    city.obstacles = Grid(30);
+    Road road;
+    road.a = {0, 0};
+    road.b = {0, 110};
+    road.width = 7.5f;
+    city.graph.roads = {road};
+    const auto point = [&](float z) { return road.lanePoint(1, z); };
+    const auto step = Step{0, 1};
+    Route original;
+    original.steps.push_back(step);
+    original.append(point(0), step);
+    original.append(point(110), step);
+    city.addWall(point(50) + Point{.82f, 0}, point(58) + Point{.82f, 0}, -1, 9);
+    auto route = original;
+    fitLaneClearance(city, route, playerBody);
+    require(route.steps == original.steps && route.path.front() == original.path.front() &&
+                route.path.back() == original.path.back() && route.length() < 110.1f,
+            "a curbside adjustment keeps the itinerary, endpoints and a bounded extra distance");
+    require(city.collision(point(54), {0, 1}, 0) && route.sample(54).x < point(54).x - .3f,
+            "a wall clipping the nominal lane produces a lateral correction on the path");
+    for (int tick = 0; tick * .2f < route.length(); ++tick) {
+        const float s = tick * .2f;
+        const auto p = route.sample(s);
+        const auto dir = unit(route.sample(s + 1) - route.sample(s - 1));
+        require(route.stepAt(s) == step && p.x >= playerBody.halfWidth && p.x <= point(0).x + .001f &&
+                    std::abs(dir.x) < .075f && !city.collision(p, dir, 0),
+                "the approach and departure clear the wall smoothly inside the same lane");
+    }
+    city.graph.roads[0].deck = true;
+    auto deck = original;
+    fitLaneClearance(city, deck, playerBody);
+    require(deck.path == original.path, "a street obstacle cannot deflect a flyover");
+    city.graph.roads[0].deck = false;
+    city.addWall(point(50) - Point{.84f, 0}, point(58) - Point{.84f, 0}, -1, 9);
+    auto narrow = original;
+    fitLaneClearance(city, narrow, playerBody);
+    require(narrow.path == original.path,
+            "a passage narrower than the car cannot cause an adjacent lane excursion");
+    city.obstacles = Grid(30);
+    city.walls.clear();
+    city.addWall(point(45), point(65), 5, 20);
+    auto clear = original;
+    fitLaneClearance(city, clear, playerBody);
+    require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
+}
 void checkWater(City& city) {
     const Point center{23600, 3000};
     city.center = center;
@@ -1507,6 +1555,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkBore(city);
     checkKerbside(city, catalog);
     checkWater(city);
+    checkLaneClearance(city);
 }
 } // namespace
 int main(int argc, char** argv) try {

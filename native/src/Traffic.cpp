@@ -1,4 +1,5 @@
 #include "Traffic.hpp"
+#include "LaneClearance.hpp"
 #include <unordered_set>
 
 namespace tokyo {
@@ -183,8 +184,9 @@ float mergingSpeed(const Guidance& guide, float speed, float nose, const Traffic
 }
 } // namespace
 
-void Guidance::install(const City& city, Route path) {
+void Guidance::install(const City& city, Route path, VehicleBody body) {
     *this = Guidance{};
+    fitLaneClearance(city, path, body);
     route = std::move(path);
     const auto& g = city.graph;
     std::unordered_set<int> seen;
@@ -292,7 +294,7 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
     auto path = city.graph.follow(start, front, 450, h, true);
     if (path.length() < 48 || distance(path.path.front(), start) > 2.6f)
         return false;
-    driver.guide.install(city, std::move(path));
+    driver.guide.install(city, std::move(path), dimensions);
     auto& pose = driver.pose;
     pose.p = driver.guide.route.path.front();
     pose.height = h + .056f;
@@ -505,7 +507,7 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
                                distance(route.path.front(), pose.p) < .65f &&
                                dot(tangent(route, 0), dir) > .9f;
         if (continues)
-            guide.install(city, std::move(route));
+            guide.install(city, std::move(route), agent.dimensions());
     }
     std::erase_if(cars, [&](const auto& other) {
         const float gap = distance(other.pose.p, car.p);

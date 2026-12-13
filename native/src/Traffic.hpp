@@ -8,17 +8,6 @@ struct Approach {
     float at;
     int stop;
 };
-struct Guidance {
-    Route route;
-    vector<Approach> lines;
-    float along = 0, held = 0;
-    float clearedAt = -1;
-    int stoppingFor = -1;
-    void install(const City& city, Route path);
-    Point direction(float offset = 0) const;
-    float remaining() const { return std::max(0.f, route.length() - along); }
-    float speedFor(const City& city, float seconds, float speed, float nose, float dt);
-};
 struct VehicleBody {
     float halfLength, halfWidth;
     float reach(Point forward, Point axis) const {
@@ -29,6 +18,17 @@ struct VehicleBody {
     }
 };
 inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
+struct Guidance {
+    Route route;
+    vector<Approach> lines;
+    float along = 0, held = 0;
+    float clearedAt = -1;
+    int stoppingFor = -1;
+    void install(const City& city, Route path, VehicleBody body = playerBody);
+    Point direction(float offset = 0) const;
+    float remaining() const { return std::max(0.f, route.length() - along); }
+    float speedFor(const City& city, float seconds, float speed, float nose, float dt);
+};
 struct Traffic {
     struct Driver {
         Pose pose;

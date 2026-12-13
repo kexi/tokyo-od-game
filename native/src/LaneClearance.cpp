@@ -1,0 +1,109 @@
+#include "LaneClearance.hpp"
+#include "Traffic.hpp"
+
+namespace tokyo {
+namespace {
+struct Inset {
+    float at, shift;
+};
+// Allow the lateral controller to finish the shift before the front corner
+// arrives. The thresholds here are modelling choices, not road standards.
+constexpr float transition = 15.f;
+constexpr float gap = .30f;
+constexpr float sampleSpacing = .8f;
+
+float constrained(const Road& road, int sign, Point p, float width, float target) {
+    const float room = road.laneWidth(sign) * .5f - width - .06f;
+    if (room <= 0)
+        return 0;
+    const float offset = dot(p - road.start(sign), left(road.direction(sign))) - road.laneOffset(sign);
+    if (std::abs(offset) > room)
+        return 0;
+    return clamp(target, -room - offset, room - offset);
+}
+
+vector<Inset> findInsets(const City& city, const Route& route, VehicleBody body) {
+    vector<Inset> insets;
+    const float target = body.halfWidth + gap;
+    for (size_t i = 1; i < route.path.size(); ++i) {
+        const auto step = route.source[i];
+        if (!step)
+            continue;
+        const auto& road = city.graph.roads[step.edge];
+        const auto dir = road.direction(step.sign);
+        const Point a = route.path[i - 1], b = route.path[i];
+        const bool straight = road.layer() == 0 && dot(unit(b - a), dir) > .98f;
+        if (!straight)
+            continue;
+        const auto side = left(dir);
+        const int count = std::max(1, int(std::ceil(distance(a, b) / sampleSpacing)));
+        for (int j = 0; j < count; ++j) {
+            const float t = (float(j) + .5f) / count;
+            const auto p = mix(a, b, t);
+            const float y = road.height(p) + .06f;
+            if (!city.blocked(p, y, target))
+                continue;
+            // At a general obstruction the driver must still stop. Only correct a
+            // near miss with room to spare inside this particular painted lane.
+            float best = 0;
+            for (int k = 1; k <= 8 && !best; k++) {
+                for (const float sign : {-1.f, 1.f}) {
+                    const auto shift = constrained(road, step.sign, p, body.halfWidth, sign * .1f * k);
+                    if (!shift || city.blocked(p + side * shift, y, target))
+                        continue;
+                    best = shift;
+                    break;
+                }
+            }
+            if (best)
+                insets.push_back({mix(route.at[i - 1], route.at[i], t), best});
+        }
+    }
+    return insets;
+}
+} // namespace
+
+void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
+    const auto insets = findInsets(city, route, body);
+    if (insets.empty())
+        return;
+    const auto flat = body.halfLength + 3.5f;
+    const auto reach = flat + transition;
+    Route corrected;
+    corrected.steps = route.steps;
+    corrected.append(route.path.front(), route.source.front());
+    size_t first = 0;
+    for (size_t i = 1; i < route.path.size(); ++i) {
+        const auto step = route.source[i];
+        const float start = route.at[i - 1], end = route.at[i];
+        while (first < insets.size() && insets[first].at < start - reach)
+            ++first;
+        const bool near = step && first < insets.size() && insets[first].at <= end + reach;
+        if (!near) {
+            corrected.append(route.path[i], step);
+            continue;
+        }
+        const auto& road = city.graph.roads[step.edge];
+        const auto side = left(road.direction(step.sign));
+        const int count = std::max(1, int(std::ceil((end - start) / 1.5f)));
+        for (int j = 1; j <= count; ++j) {
+            const float t = float(j) / count;
+            const auto at = mix(start, end, t);
+            auto p = mix(route.path[i - 1], route.path[i], t);
+            float lo = 0, hi = 0;
+            for (size_t k = first; k < insets.size() && insets[k].at <= at + reach; ++k) {
+                const float f = saturate((reach - std::abs(insets[k].at - at)) / transition);
+                const float delta = insets[k].shift * f * f * (3 - 2 * f);
+                lo = std::min(lo, delta);
+                hi = std::max(hi, delta);
+            }
+            const auto shift = constrained(road, step.sign, p, body.halfWidth, lo + hi);
+            const auto candidate = p + side * shift;
+            const bool safe = road.layer() == 0 && at < route.length() && shift != 0 &&
+                              !city.blocked(candidate, road.height(p) + .06f, body.halfWidth + .04f);
+            corrected.append(safe ? candidate : p, step);
+        }
+    }
+    route = std::move(corrected);
+}
+} // namespace tokyo
