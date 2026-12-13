@@ -123,7 +123,13 @@ import { loadSignalModels } from "./world/signalModels";
 import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
-import { type PavementPolygon, Pavements, PavementTiles, type RoadAreaPolygon } from "./world/pavements";
+import {
+  DRAWN_CUT_DOWN,
+  type PavementPolygon,
+  Pavements,
+  PavementTiles,
+  type RoadAreaPolygon,
+} from "./world/pavements";
 import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
 import { crosswalkCutDowns, KerbCutDowns } from "./world/kerbCutDowns";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
@@ -869,8 +875,8 @@ async function main(): Promise<void> {
   const pavementTiles = new PavementTiles();
   const pavements = new Pavements(scene, world, (x, z) => groundY(x, z));
   /**
-   * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), 2 cm in a
-   * 横断歩道's cut-down (kerbCutDowns.ts), else 0.
+   * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), lower in a
+   * 横断歩道's cut-down (kerbCutDowns.ts, down to 2 cm over the drawn asphalt: DRAWN_CUT_DOWN), else 0.
    */
   const kerbAt = (x: number, z: number) => pavements.kerbAt(x, z);
   /** Where a foot or a post stands at (x, z): groundY, on a pavement a kerb above it. */
@@ -1098,7 +1104,10 @@ async function main(): Promise<void> {
     const crossings = roadApplied?.crossings ?? [];
     if (!graph || crossings.length === 0) return new KerbCutDowns();
     const drawn = new PolygonIndex(polys, frame);
-    return new KerbCutDowns(crosswalkCutDowns(graph, crossings, (x, z) => drawn.has(x, z)));
+    return new KerbCutDowns(
+      crosswalkCutDowns(graph, crossings, (x, z) => drawn.has(x, z)),
+      DRAWN_CUT_DOWN,
+    );
   };
   /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
   const isUnbuilt = (x: number, z: number) => {

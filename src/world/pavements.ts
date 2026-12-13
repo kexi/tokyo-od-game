@@ -24,9 +24,10 @@ import { warn } from "../log";
 import { StreetMaterial } from "./streetLights";
 import { retireObject } from "../render/retire";
 import { pavingOnCreases } from "./meshCreases";
-import { drawnGridOf } from "./terrainSurface";
-import { KERB } from "./kerb";
-import { KerbCutDowns } from "./kerbCutDowns";
+import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
+import { CROSSWALK_STEP, KERB } from "./kerb";
+import { cutDownShape, KerbCutDowns } from "./kerbCutDowns";
+import { ROAD_AREA_RAISE } from "./ribbon";
 
 /**
  * 歩道 from PLATEAU 道路モデル LOD2 (2025, PDL1.0): TrafficArea polygons whose tran:function is
@@ -101,6 +102,16 @@ export { KERB };
 const EDGE_STEP = 4; // m between vertices along a ring, so the paving follows the terrain
 
 export type PavementKind = "sidewalk" | "island";
+/**
+ * The cut-downs the paving is drawn with (kerbCutDowns.ts): 2 cm (第9条) over the asphalt as drawn,
+ * not over the ground. The asphalt lies STREET_LIFT_M over the ground and PLATEAU's ROAD_AREA_RAISE
+ * over that, while KERB counts from the ground, so the law's 2 cm over the ground lay 8–9 cm under
+ * the asphalt: where the drawn carriageway reaches over the paving (61 % of the cut-downs' lowered
+ * area on 丸の内〜銀座's 25 tiles) the asphalt hid it, and only slivers showed. Over the asphalt a
+ * cut-down comes down to 13.2 cm and rises back to KERB in 0.36 m.
+ */
+export const DRAWN_CUT_DOWN = cutDownShape(STREET_LIFT_M + ROAD_AREA_RAISE + CROSSWALK_STEP);
+
 /** One polygon in lon/lat: outer ring first, then holes; each ring [lon, lat, lon, lat, …]. */
 export type PavementPolygon = { kind: PavementKind; rings: number[][] };
 
