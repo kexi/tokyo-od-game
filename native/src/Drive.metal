@@ -740,7 +740,8 @@ fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
         glow+=max(s-.96,0.)*.012;
     }
     col+=glow;
-    if(rain>0.&&g.shadowCenter.w<.5){
+    const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
+    if(nearbyRain>0.){
         float drops=0;
         for(int layer=0;layer<2;++layer){
             float2 q=(uv+float2(uv.y*.082,-t*(1.35+.55*layer)))*float2(330-135*layer,23-9*layer);
@@ -748,7 +749,7 @@ fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
             float2 f=fract(q);
             drops+=step(.93,seed)*(1.-smoothstep(.02,.12,abs(f.x-.5)))*smoothstep(0.,.75,f.y);
         }
-        col+=drops*rain*.12*outside;
+        col+=drops*nearbyRain*.12*outside;
     }
     const float2 c=uv-.5;
     const float interior=g.shadowCenter.w>.5?1.:1.-smoothstep(0.,.27,abs(primary.a-.5));

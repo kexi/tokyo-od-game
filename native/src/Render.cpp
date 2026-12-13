@@ -140,7 +140,7 @@ struct Slot {
     Ref<Buffer> instances;
     Ref<Texture> overlay;
 };
-Uniforms parameters(const Frame& frame, int width, int height) {
+Uniforms parameters(const Frame& frame, const City& city, int width, int height) {
     const auto& camera = frame.camera;
     const Projection lens(camera, width, height);
     const float t = (frame.hour - 6.f) / 12.f * pi;
@@ -157,6 +157,10 @@ Uniforms parameters(const Frame& frame, int width, int height) {
         center += axis * (std::round(delta / units) * units - delta);
     }
     const auto illumination = district::lighting(frame.hour, frame.dayOff);
+    // Positive denotes a tunnel. An open-sided deck only attenuates nearby rain.
+    const bool wet = frame.rain > 0 && !frame.sheltered;
+    const auto eye = camera.eye;
+    const float cover = wet ? city.rainCover({eye.x, eye.z}, eye.y) : 0.f;
     return {extend(camera.eye, frame.clock),
             extend(lens.forward, lens.sy),
             extend(lens.right, lens.sx),
@@ -165,7 +169,7 @@ Uniforms parameters(const Frame& frame, int width, int height) {
             F4{lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
             extend(lightRight, shadowRange),
             extend(lightUp, 1.f / shadowSize),
-            extend(center, frame.sheltered ? 1.f : 0.f),
+            extend(center, frame.sheltered ? 1.f : -cover),
             F2{float(width), float(height)},
             illumination.windows,
             extend(xyz(frame.car.p, frame.car.height + 1.f), frame.headlights ? 1.f : 0.f),
@@ -587,7 +591,7 @@ struct Renderer::Impl : gpu::Resources {
         counters.waitMs = millis(waiting);
         counters.workers = 1;
         auto* target = drawable ? drawable->texture() : output.get();
-        auto args = parameters(frame, w, h);
+        auto args = parameters(frame, city, w, h);
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
         const bool refresh = updateProbe(frame, readback);

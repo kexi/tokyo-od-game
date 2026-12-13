@@ -349,6 +349,7 @@ struct City {
     int openStructures = 0;
     void buildRailway();
     float ceiling(Point p, float margin = 0) const;
+    float rainCover(Point p, float y) const;
     Grid cuts{32}, roadBeds{14}, streetDecks{20};
     int openCuts = 0, coveredCuts = 0;
     void indexRoadSurfaces();

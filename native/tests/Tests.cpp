@@ -1120,6 +1120,40 @@ void checkBore(City& city) {
     require(std::abs(lit - 2 * .3f * metres) < .02f,
             "each row includes the partial fixture that continues after the station boundary");
 }
+void checkRainCover(City& city) {
+    const Point p{22100, 15700};
+    city.viaducts = Grid(32);
+    city.streetDecks = Grid(20);
+    city.spans = Grid(32);
+    city.cuts = Grid(32);
+    city.roofs = Grid(40);
+    Road deck;
+    deck.a = p - Point{0, 18};
+    deck.b = p + Point{0, 18};
+    deck.deck = deck.bridge = true;
+    deck.girder = 2;
+    deck.width = 12;
+    deck.y0 = deck.y1 = 12;
+    Road street = deck;
+    street.deck = false;
+    street.waterDeck = true;
+    street.y0 = street.y1 = 5;
+    city.graph.build({deck, street});
+    city.indexRoadSurfaces();
+    const Point edge = p + Point{6 + rules::PARAPET_WIDTH, 0};
+    require(city.rainCover(p, 6) == 1 && !city.tunnelRoof(p, 6) && city.rainCover(p, 13) == 0,
+            "the upper deck shelters a camera on the lower bridge without triggering tunnel lighting");
+    require(city.rainCover(edge - Point{1, 0}, 6) == 1 && city.rainCover(edge + Point{1, 0}, 6) == 0 &&
+                std::abs(city.rainCover(edge, 6) - .5f) < .002f,
+            "rain resumes progressively past the edge");
+    city.viaducts = Grid(32);
+    require(city.rainCover(p, 1) == 1 && city.rainCover(p, 6) == 0,
+            "a raised street only shelters the space below");
+    city.spans.add(int(city.rails.size()), deck.a, deck.b);
+    city.rails.push_back({deck.a, deck.b, 12, 12});
+    require(city.rainCover(p, 6) == 1 && city.rainCover(p + Point{4, 0}, 6) == 0,
+            "a narrow railway shelters the camera only under its span");
+}
 void checkPaving(const City& city, Point origin) {
     const auto& kerbs = city.kerbs;
     require(kerbs.crossings().size() == 1, "one cutting spans a crossing with a refuge");
@@ -1793,6 +1827,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkWater(city);
     checkLaneClearance(city);
     checkRightTurn(city);
+    checkRainCover(city);
 }
 } // namespace
 int main(int argc, char** argv) try {

@@ -125,6 +125,40 @@ void City::buildRailway() {
     }
 }
 
+float City::rainCover(Point p, float y) const {
+    // The lowest ceiling may be below a camera between two decks. Keep looking
+    // up, and feather the transition at the drip line as the camera moves.
+    constexpr float edge = .85f;
+    float cover = 0;
+    const auto under = [&](float underside, float margin) {
+        const bool above = y < underside;
+        if (above)
+            cover = std::max(cover, clamp(.5f + margin / (2 * edge), 0.f, 1.f));
+    };
+    viaducts.visit(p, edge, [&](int i) {
+        const auto& r = graph.roads[i];
+        const auto q = nearest(p, r.a, r.b);
+        under(r.height(q) - r.girder, r.width * .5f + rules::PARAPET_WIDTH - distance(p, q));
+    });
+    streetDecks.visit(p, edge, [&](int i) {
+        const auto& r = graph.roads[i];
+        const auto q = nearest(p, r.a, r.b);
+        under(r.height(q) - r.girder, r.deckSpan() * .5f - distance(p, q));
+    });
+    spans.visit(p, RailSpan::halfWidth + edge, [&](int i) {
+        const auto& rail = rails[i];
+        const auto q = nearest(p, rail.a, rail.b);
+        under(rail.height(q) - RailSpan::depth, RailSpan::halfWidth - distance(p, q));
+    });
+    roofs.visit(p, 0, [&](int i) {
+        const auto& b = buildings[i];
+        const bool sheltered = y < b.bottom && b.covers(p);
+        if (sheltered)
+            cover = 1.f;
+    });
+    return cover;
+}
+
 float City::ceiling(Point p, float margin) const {
     float ceiling = 1e6f;
     viaducts.visit(p, margin, [&](int i) {
