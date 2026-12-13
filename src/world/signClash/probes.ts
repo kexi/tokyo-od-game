@@ -1,0 +1,84 @@
+import RAPIER from "@dimforge/rapier3d-compat";
+import { GIRDER_DEPTH, PARAPET_WIDTH } from "../../expressway/assumptions";
+import type { DeckOverhead } from "../deckOverhead";
+import type { DeckSlab } from "./rules";
+
+/**
+ * The game's probes for the sign clash rules (rules.ts ClashWorld): the decks from the road graph,
+ * the buildings from their Rapier colliders.
+ */
+
+/**
+ * The viaducts' slabs over a point: each viaduct (or embankment) deck whose carriageway and parapet
+ * (PARAPET_WIDTH) cover it, from its road surface down GIRDER_DEPTH. Why GIRDER_DEPTH and not the
+ * chunk's own girder: the graph's lines do not carry it, and a chunk thinned to GIRDER_MIN (P2.7-6)
+ * is at most 0.5 m shallower, which the violation's value (how far into the slab) shows.
+ */
+export function deckSlabs(decks: DeckOverhead): (x: number, z: number) => DeckSlab[] {
+  return (x, z) =>
+    decks.viaductsOver(x, z, PARAPET_WIDTH.value).map((top) => ({ top, bottom: top - GIRDER_DEPTH.value }));
+}
+
+/** Lowest and highest local y a column's ray covers (m): below every street, above every tower. */
+const RAY_FROM_Y = -500;
+const RAY_LENGTH = 1500;
+/** A step past each crossing so the next cast does not hit the same face again (m). */
+const PAST_M = 1e-3;
+/** At most this many crossings a collider and column (a tile's buildings stacked on one spot are few). */
+const MAX_CROSSINGS = 64;
+
+/**
+ * Whether a point is inside a building, by the parity of an upward ray's crossings with each
+ * building collider: odd, inside. Why parity and not the hit's normal or Rapier's projectPoint: a
+ * tile's trimesh is a surface (its triangles' winding is not promised), and a parent tile and its
+ * children both carry colliders of the same building while they swap (buildings.ts: "Overlapping
+ * parent/child walls are fine"), so the crossings are counted per collider and any odd one counts.
+ * A point under an overhang (a pilotis, an arcade) crosses the overhang twice: outside, as it is.
+ *
+ * Each column (x, z to the centimetre) is cast once, from far below, and its crossings kept: a post's
+ * points stand one over another. The probe is made for one check (the colliders it was given).
+ */
+export function buildingProbe(
+  world: RAPIER.World,
+  colliders: readonly RAPIER.Collider[],
+): (x: number, y: number, z: number) => boolean {
+  const handles = new Set(colliders.map((c) => c.handle));
+  const columns = new Map<string, number[][]>();
+  const up = { x: 0, y: 1, z: 0 };
+  const crossingsAt = (x: number, z: number): number[][] => {
+    const key = `${x.toFixed(2)},${z.toFixed(2)}`;
+    const known = columns.get(key);
+    if (known) return known;
+    const hit: RAPIER.Collider[] = [];
+    world.intersectionsWithRay(
+      new RAPIER.Ray({ x, y: RAY_FROM_Y, z }, up),
+      RAY_LENGTH,
+      false,
+      (h) => {
+        hit.push(h.collider);
+        return true;
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (c) => handles.has(c.handle),
+    );
+    const out = hit.map((c) => {
+      const ys: number[] = [];
+      let from = RAY_FROM_Y;
+      for (let i = 0; i < MAX_CROSSINGS; i++) {
+        const left = RAY_FROM_Y + RAY_LENGTH - from;
+        if (left <= 0) break;
+        const toi = c.castRay(new RAPIER.Ray({ x, y: from, z }, up), left, false);
+        if (toi < 0) break;
+        ys.push(from + toi);
+        from += toi + PAST_M;
+      }
+      return ys;
+    });
+    columns.set(key, out);
+    return out;
+  };
+  return (x, y, z) => crossingsAt(x, z).some((ys) => ys.reduce((n, cy) => (cy > y ? n + 1 : n), 0) % 2 === 1);
+}

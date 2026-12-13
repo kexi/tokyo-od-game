@@ -39,6 +39,8 @@ import { sharedDraco } from "../render/draco";
 import { FaceLayerPool } from "./signFaces";
 import { attachFaceLayers, SignFaceMaterial } from "./signFaceMaterial";
 import { BASE_GLOW } from "../signs/retroAssumptions";
+import { partOf, tagClashRole } from "./signClash/gather";
+import type { ClashPart, SignFamily } from "./signClash/rules";
 
 // Sign artwork drawn by scripts/textures/sign_textures.py (道路標識、区画線及び道路標示に関する命令
 // 別表第二); Vite bundles each PNG with a content hash.
@@ -594,6 +596,24 @@ export class TrafficSigns {
     }));
   }
 
+  /**
+   * The parts standing now as the sign clash rules' boxes (src/world/signClash): each post's
+   * columns not hidden, the post's index as the sign's name. `family` says whose plates these are
+   * (the street's, or the decks' 323・325 through ExpresswaySigns).
+   */
+  debugClashParts(family: SignFamily): ClashPart[] {
+    const out: ClashPart[] = [];
+    for (const [n, post] of this.posts.entries())
+      for (const column of post.columns) {
+        if (column.hidden) continue;
+        for (const [mesh, i] of column.refs) {
+          const part = partOf(mesh, i, family, String(n));
+          if (part) out.push(part);
+        }
+      }
+    return out;
+  }
+
   reanchor(matrix: Matrix4, rotation: Quaternion): void {
     this.instances.reanchor(matrix);
     // The focus the faces were last ranked from moves with the frame (the next rank reads it).
@@ -771,6 +791,7 @@ export class TrafficSigns {
       if (!plate) continue;
       // attachFaceLayers gives the mesh its `faceLayer` as it is taken, before it can be drawn.
       const mesh = this.instanced(faceGeometry(shape, plate.face), material, items, true, attachFaceLayers);
+      tagClashRole(mesh, "plate");
       // The review hooks read which artwork each instance shows (src/debug/privateViews.ts).
       mesh.userData.faceKeys = files;
       const face = { mesh, files, items, large: isLargePlate(shape) };
@@ -780,7 +801,7 @@ export class TrafficSigns {
     }
     for (const [shape, items] of byShape) {
       const plate = k.plate(shape);
-      if (plate) this.instanced(plate.back, plate.backMaterial, items);
+      if (plate) tagClashRole(this.instanced(plate.back, plate.backMaterial, items), "back");
       yield true;
     }
     for (const [role, items] of byRole) {
@@ -788,7 +809,7 @@ export class TrafficSigns {
       if (!mesh) continue;
       // Small fittings cast no shadow worth its cost; the posts do.
       const isPost = role === "post";
-      this.instanced(mesh.geometry, mesh.material as Material, items, isPost);
+      tagClashRole(this.instanced(mesh.geometry, mesh.material as Material, items, isPost), role);
       yield true;
     }
     this.posts = posts;

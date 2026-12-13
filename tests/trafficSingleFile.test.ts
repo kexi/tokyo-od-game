@@ -235,3 +235,46 @@ describe("two traffic cars coming up to either end of a narrow two-way street (#
     expect(r.out).toEqual({ a: true, b: true });
   });
 });
+
+/**
+ * `crossing` with the narrow street cut in two at its middle by a 9 m two-way stub north to a dead end
+ * (no way on, so neither car turns into it): two runs joined end to end at that junction.
+ */
+function chain(narrowWidth: number): RoadLine[] {
+  const lines = crossing(narrowWidth, 2, 200);
+  lines.push(
+    line(
+      [
+        [100, 0],
+        [100, 40],
+      ],
+      0,
+      9,
+    ),
+  );
+  return lines;
+}
+
+describe("two traffic cars coming up to either end of two narrow streets joined end to end (#194)", () => {
+  it("the stub ends the run: two runs", () => {
+    const graph = new RoadGraph(chain(4.3), frame);
+    const runs = singleFileRuns(graph);
+    const narrow = graph.segments.filter(isSingleFile);
+    expect(narrow).toHaveLength(2);
+    expect(runs.get(narrow[0])).not.toBe(runs.get(narrow[1]));
+  });
+
+  for (const fromEnd of [
+    [40, 40],
+    [30, 45],
+    [45, 30],
+  ] as Array<[number, number]>)
+    it(`${fromEnd[0]} and ${fromEnd[1]} m short of the ends: the first claims both runs, the other waits; never face to face`, () => {
+      const r = meet(chain(4.3), fromEnd, 2, 30, 90);
+      expect(r.bothInAgainst, JSON.stringify(r)).toBe(0);
+      expect(r.facingS).toBe(0);
+      expect(r.stuck).toBe(false);
+      expect(r.out).toEqual({ a: true, b: true });
+      expect(r.nearest).toBeGreaterThan(3);
+    });
+});

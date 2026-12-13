@@ -18,7 +18,7 @@ import {
   Vector3,
 } from "three";
 import type { z } from "zod";
-import { RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
+import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
 import * as i18n from "./i18n";
 import { formatClock, formatDay, formatNumber, formatYen } from "./i18n/format";
@@ -170,7 +170,7 @@ import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSu
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
-import { CutRelay, GroundCuts } from "./world/groundCuts";
+import { CutRelay, GroundCuts, localCutTest } from "./world/groundCuts";
 import type { XwRoadInput } from "./world/expresswayRoads";
 import { Pedestrians, type Pedestrian, type RiderBox } from "./world/pedestrians";
 import {
@@ -192,6 +192,8 @@ import { letsDriverGo } from "./signals/plan";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
 import { GodMode } from "./game/godMode";
 import { TrafficSigns, loadSignModels, pumpSignFaces } from "./world/signs";
+import { signClashReport } from "./world/signClash/gather";
+import { DeckOverhead } from "./world/deckOverhead";
 import { pumpBoardFaces } from "./world/boardFacePool";
 import {
   bindSignFaceRenderer,
@@ -201,6 +203,8 @@ import {
 } from "./world/signFaces";
 import { GuideSigns } from "./world/guideSigns";
 import { ExpresswaySigns } from "./world/expresswaySigns";
+import { EntranceMarks } from "./world/entranceMarks";
+import type { XwEntrance } from "./expressway/format";
 import { boardNames } from "./signs/board/content";
 import { createHuman, disposeHuman, loadHumanModels } from "./world/human";
 import { loadFacadeTextures } from "./world/facade";
@@ -940,7 +944,13 @@ async function main(): Promise<void> {
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;
   // The entrances come with the tiles (format 6): the plan of the 103・104 is redone as they do.
-  expressway?.onEntrances((list) => guideSigns.setEntrances(list));
+  // The marks on the ramps (立入防止カラー舗装, the boards at the mouth, the ETC gate) stand from them too.
+  const entranceMarks = expressway ? new EntranceMarks(scene) : null;
+  let entranceList: XwEntrance[] = [];
+  expressway?.onEntrances((list) => {
+    guideSigns.setEntrances(list);
+    entranceList = list;
+  });
   const speedometer = new Speedometer($("#hud-speed"));
   const nav = new NavGuide($("#nav"), () => audio.muted);
   const ribbon = new RouteArrows(scene, (x, z) => groundY(x, z));
@@ -961,11 +971,7 @@ async function main(): Promise<void> {
     water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z);
   const roadSurface = new RoadSurface(scene, streetSurfaceAt);
   // Streets are not drawn over the ground taken away for the expressway's cuts (P9).
-  roadSurface.cutAt = (x, z) => {
-    if (groundCuts.isEmpty()) return false;
-    const g = frame.toGeodetic(new Vector3(x, 0, z));
-    return groundCuts.containsLonLat(g.lon, g.lat);
-  };
+  roadSurface.cutAt = localCutTest(groundCuts, () => frame);
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
@@ -1037,6 +1043,12 @@ async function main(): Promise<void> {
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
+  /**
+   * 移動s so far. Paving being laid when one starts is dropped at its next slice: the car waited for the
+   * old town's (39万 triangles on a 7.7 m ground, minutes on a slow CPU) before the place's own.
+   * Why not every newer load: driving starts one each 300 m, and a slow CPU might then never lay one.
+   */
+  let warpCount = 0;
   // The paving goes up after its load's bridge decks (src/world/pavingOrder.ts).
   const pavingOrder = new PavingOrder<PavingLoad>();
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
@@ -1046,10 +1058,27 @@ async function main(): Promise<void> {
     lastPaving = paving;
     const work = new FrameWork();
     const started = performance.now();
+    const warpsAtStart = warpCount;
+    const isWarpedAway = () => warpCount !== warpsAtStart;
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
-    await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
-    pedestrians.pavementsChanged();
-    await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
+    const isPavementLaid = await pavements.rebuildAsync(
+      pavementsOffCuts(paving.polys),
+      frame,
+      work,
+      isWarpedAway,
+    );
+    if (isPavementLaid) pedestrians.pavementsChanged();
+    const isAsphaltLaid =
+      isPavementLaid && (await roadAreaSurface.rebuildAsync(paving.roads, frame, work, isWarpedAway));
+    if (!isAsphaltLaid) {
+      log("pavements_dropped", {
+        load: paving.load,
+        step: isPavementLaid ? "roadAreas" : "pavements",
+        durationMs: performance.now() - started,
+        cpuMs: work.cpuMs,
+      });
+      return;
+    }
     // Never back to an older load: a cut-out's relay lays the last paving again.
     pavingLaid = Math.max(pavingLaid, paving.load);
     log("pavements_built", {
@@ -2057,6 +2086,7 @@ async function main(): Promise<void> {
           signs.reanchor(m, q);
           deckPlates?.reanchor(m, q);
           expresswaySigns?.reanchor();
+          entranceMarks?.reanchor();
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
@@ -2170,6 +2200,7 @@ async function main(): Promise<void> {
       triedStreet: false,
     };
     deckHold = null;
+    warpCount++;
     const kind = deck ? "expressway" : "street";
     log(
       "warp_start",
@@ -3225,6 +3256,7 @@ async function main(): Promise<void> {
     $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
     godMode.on = prefs.godMode;
     $<HTMLInputElement>("#opt-god").checked = prefs.godMode;
+    $<HTMLInputElement>("#opt-god-title").checked = prefs.godMode;
     $("#god-status").hidden = !prefs.godMode;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
@@ -3253,6 +3285,20 @@ async function main(): Promise<void> {
   i18n.onLocaleChange(showControls);
   input.pad.onChange(showControls);
   mountPadSettings($("#pad-settings"), input.pad);
+  const logControls = (prefs: ControlPrefs) =>
+    log("controls_changed", {
+      layout: prefs.layout,
+      assist: prefs.assist,
+      seatUpM: prefs.seatUp,
+      seatBackM: prefs.seatBack,
+      volume: prefs.volume,
+      minimap: prefs.minimap,
+      minimapNorthUp: prefs.minimapNorthUp,
+      nav: prefs.nav,
+      latlon: prefs.latlon,
+      charm: prefs.charm,
+      godMode: prefs.godMode,
+    });
   const savePrefsAndApply = (prefs: ControlPrefs) => {
     savePrefs(prefs);
     applyPrefs(prefs);
@@ -3298,21 +3344,14 @@ async function main(): Promise<void> {
         if (isGodRefused) toast(i18n.t("toast.godModeBusy"), "#ff6b6b");
         else if (prefs.godMode !== wasGod)
           toast(i18n.t(prefs.godMode ? "toast.godModeOn" : "toast.godModeOff"), "#ffd400");
-        if (type === "change")
-          log("controls_changed", {
-            layout: prefs.layout,
-            assist: prefs.assist,
-            seatUpM: prefs.seatUp,
-            seatBackM: prefs.seatBack,
-            volume: prefs.volume,
-            minimap: prefs.minimap,
-            minimapNorthUp: prefs.minimapNorthUp,
-            nav: prefs.nav,
-            latlon: prefs.latlon,
-            charm: prefs.charm,
-            godMode: prefs.godMode,
-          });
+        if (type === "change") logControls(prefs);
       });
+  // The start screen's box: the same ゴッドモード as 設定 › 遊び方 (the police are not on anyone yet).
+  const titleGod = $<HTMLInputElement>("#opt-god-title");
+  titleGod.addEventListener("change", () => {
+    savePrefsAndApply({ ...prefsNow, godMode: titleGod.checked });
+    logControls(prefsNow);
+  });
   let paused = false;
   const inCarOnly = (fn: () => void) => () => {
     if (mode === "car" && state === "playing") fn();
@@ -4444,6 +4483,16 @@ async function main(): Promise<void> {
         eyeLevel,
       );
       deckPlates?.update(focus, wall);
+      // The ETC gates' bars lift for the player's car and the traffic at them.
+      entranceMarks?.update(
+        entranceList,
+        (run, maxM) => expressway.rampFrom(run, maxM),
+        expressway.place(),
+        expressway.tileVersion,
+        geo,
+        isInCar ? [carPos, ...traffic.positions()] : traffic.positions(),
+        dt,
+      );
     }
     orbis.update(now);
     // カーナビ to the mission target, along legal streets.
@@ -7882,6 +7931,24 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
+          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // standing now: the decks everywhere, the buildings within `radius` of the car (their
+          // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
+          signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
+            signClashReport({
+              parts: [
+                ...signs.debugClashParts("plate"),
+                ...guideSigns.debugClashParts(),
+                ...(deckPlates?.debugClashParts("deck") ?? []),
+                ...(expresswaySigns?.debugClashParts() ?? []),
+              ],
+              decks: roadGraph ? new DeckOverhead(roadGraph) : null,
+              world,
+              colliders: buildings.tileColliders(),
+              frame,
+              focus: vehicle.position(),
+              radius,
+            }),
           // The last 2,000 log lines: logs.query({ event: /^pursuit_/ }), logs.chain("vio-…"), logs.jsonl().
           logs: recentLogs,
           camera: viewHooks.camera,

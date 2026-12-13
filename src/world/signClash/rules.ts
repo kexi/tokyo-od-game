@@ -1,0 +1,261 @@
+/**
+ * 標識の貫通のルール: a sign the game stands up (its post, plate, arm or board) must not run through
+ * an expressway deck over the street nor into a building. One table (SIGN_CLASH_RULES) read by the
+ * game's review hook (window.__game.debug.signClashes, src/world/signClash/gather.ts), the check
+ * tool (scripts/qa/signClashes.ts, `just check-sign-clashes`) and the test (tests/signClash.test.ts),
+ * as the road's shape rules are (src/world/shapeRules/rules.ts). knowledge/sign-clash-rules.md.
+ *
+ * Pure: a sign comes in as boxes (one per drawn part: the instance's geometry box through its
+ * matrix), the world as two probes (the decks' slabs over a point, whether a point is inside a
+ * building). The probes the game uses are in probes.ts; the test gives its own.
+ *
+ * Why boxes sampled at points and not the meshes' triangles: what is asked is "is any of this part
+ * inside the deck or the building", which a grid of points through each part answers at
+ * SAMPLE_STEP_M; the parts are posts, plates and boards a few centimetres to a few metres across.
+ */
+
+export type ClashRuleId = "X1" | "X2" | "X3" | "X4";
+
+/** Which signs a part belongs to: the street's 規制・指示・警戒 plates, the 案内標識, the deck's signs (G6). */
+export type SignFamily = "plate" | "guide" | "deck";
+
+/** 柱 (what stands: post, pole, gantry leg) or 板・腕 (what is held: plate, board, arm, band, truss). */
+export type PartClass = "support" | "panel";
+
+export type Vec3 = { x: number; y: number; z: number };
+
+/**
+ * One drawn part as an oriented box, in the game's local frame (m): every point centre + a·u + b·v
+ * + c·w with a, b, c in [−1, 1], where u, v, w are the half-extent vectors (not unit).
+ */
+export type ClashPart = {
+  /** The sign it belongs to, unique within its family (e.g. "12" for the 12th post). */
+  sign: string;
+  family: SignFamily;
+  /** The drawn role (src/signs/mount.ts MEMBER_ROLES, or "plate", "back", "board"). */
+  role: string;
+  cls: PartClass;
+  centre: Vec3;
+  half: readonly [Vec3, Vec3, Vec3];
+};
+
+/** A deck's slab over a point: its road surface (top) and its underside (the girder's bottom). */
+export type DeckSlab = { top: number; bottom: number };
+
+export type ClashWorld = {
+  /** The decks over a local (x, z). Absent: X1 and X2 find nothing. */
+  slabsAt?: (x: number, z: number) => readonly DeckSlab[];
+  /** Whether a local point is inside a building. Absent: X3 and X4 find nothing. */
+  isInBuilding?: (x: number, y: number, z: number) => boolean;
+};
+
+export type ClashInput = { parts: readonly ClashPart[]; world: ClashWorld };
+
+export type ClashViolation = {
+  rule: ClashRuleId;
+  family: SignFamily;
+  sign: string;
+  /** The worst part's role. */
+  role: string;
+  /** The worst point found (local frame). */
+  at: Vec3;
+  /** The measured value in the rule's unit (rounded to 0.01). */
+  value: number;
+};
+
+export type ClashRule = {
+  id: ClashRuleId;
+  title: string;
+  /** What parts it judges. */
+  cls: PartClass;
+  obstacle: "deck" | "building";
+  /** m: how far the part reaches up into the slab; share: of the part's points inside a building. */
+  unit: "m" | "share";
+  limit: number;
+};
+
+/** The rule table: one place for what is checked, read by the hook, the tool and the test alike. */
+export const SIGN_CLASH_RULES: readonly ClashRule[] = [
+  {
+    id: "X1",
+    title: "標識の柱が高速の床版を貫通しない",
+    cls: "support",
+    obstacle: "deck",
+    unit: "m",
+    limit: 0,
+  },
+  {
+    id: "X2",
+    title: "標識の板・腕が高速の床版に入らない",
+    cls: "panel",
+    obstacle: "deck",
+    unit: "m",
+    limit: 0,
+  },
+  {
+    id: "X3",
+    title: "標識の柱が建物の中に立たない",
+    cls: "support",
+    obstacle: "building",
+    unit: "share",
+    limit: 0,
+  },
+  {
+    id: "X4",
+    title: "標識の板・腕が建物に入らない",
+    cls: "panel",
+    obstacle: "building",
+    unit: "share",
+    limit: 0,
+  },
+];
+
+/** Spacing of the points sampled through a part (m). */
+export const SAMPLE_STEP_M = 0.2;
+/** At most this many points a part (a longer part's step grows to fit). */
+const MAX_POINTS = 600;
+/**
+ * A point this close under a deck's surface is on it, not in it (m): the deck's own signs and
+ * anything standing on the surface. And a point this close over the underside only touches it.
+ */
+export const DECK_TOLERANCE_M = 0.05;
+/** Points this close to a part's skin are not sampled (m): a plate flush on a wall is not in it. */
+const SKIN_M = 0.02;
+
+/**
+ * Which roles stand (柱): posts, poles and gantry legs. Everything else a sign draws (plates, their
+ * backs, bands, rails, arms, flanges, trusses, brackets, boards) is held by them.
+ */
+const SUPPORT_ROLES: ReadonlySet<string> = new Set([
+  "post",
+  "postCap",
+  "pole",
+  "boardPost",
+  "gantryLeg",
+  "gantryFoot",
+]);
+
+export const partClass = (role: string): PartClass => (SUPPORT_ROLES.has(role) ? "support" : "panel");
+
+/** The points sampled through a part: a grid at ≤ SAMPLE_STEP_M along each axis, inset by SKIN_M. */
+export function samplePoints(part: Pick<ClashPart, "centre" | "half">): Vec3[] {
+  const lengths = part.half.map((h) => 2 * Math.hypot(h.x, h.y, h.z));
+  const countFor = (step: number) =>
+    lengths.map((len) => (len - 2 * SKIN_M <= step ? 1 : Math.ceil((len - 2 * SKIN_M) / step) + 1));
+  let step = SAMPLE_STEP_M;
+  let counts = countFor(step);
+  while (counts[0] * counts[1] * counts[2] > MAX_POINTS) {
+    step *= 1.25;
+    counts = countFor(step);
+  }
+  // Each axis from −(1 − inset) to 1 − inset, or the centre alone when thinner than the step.
+  const ticks = counts.map((n, k) => {
+    if (n === 1) return [0];
+    const inset = lengths[k] > 0 ? Math.min(0.5, (2 * SKIN_M) / lengths[k]) : 0;
+    const span = 1 - inset;
+    return Array.from({ length: n }, (_, i) => -span + (2 * span * i) / (n - 1));
+  });
+  const [u, v, w] = part.half;
+  const out: Vec3[] = [];
+  for (const a of ticks[0])
+    for (const b of ticks[1])
+      for (const c of ticks[2])
+        out.push({
+          x: part.centre.x + a * u.x + b * v.x + c * w.x,
+          y: part.centre.y + a * u.y + b * v.y + c * w.y,
+          z: part.centre.z + a * u.z + b * v.z + c * w.z,
+        });
+  return out;
+}
+
+const round = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * How far a part reaches up into a deck's slab (m, at most the slab's depth), and where: 0 when no
+ * point is inside one. The deck's own signs (family "deck") are not judged: they stand on and hang
+ * from their deck by design (expresswaySigns.ts), within its parapet's reach.
+ */
+function intoDeck(points: readonly Vec3[], slabsAt: NonNullable<ClashWorld["slabsAt"]>) {
+  let worst = 0;
+  let at: Vec3 | null = null;
+  // Many points share a column (a post's points stand one over another): ask once per column.
+  const columns = new Map<string, readonly DeckSlab[]>();
+  for (const p of points) {
+    const key = `${p.x.toFixed(2)},${p.z.toFixed(2)}`;
+    let slabs = columns.get(key);
+    if (!slabs) {
+      slabs = slabsAt(p.x, p.z);
+      columns.set(key, slabs);
+    }
+    for (const s of slabs) {
+      const isInside = p.y > s.bottom + DECK_TOLERANCE_M && p.y < s.top - DECK_TOLERANCE_M;
+      if (!isInside) continue;
+      const depth = p.y - s.bottom;
+      if (depth > worst) {
+        worst = depth;
+        at = p;
+      }
+    }
+  }
+  return { value: worst, at };
+}
+
+/** The share of a part's points inside a building, and the first such point. */
+function intoBuilding(points: readonly Vec3[], isIn: NonNullable<ClashWorld["isInBuilding"]>) {
+  let inside = 0;
+  let at: Vec3 | null = null;
+  for (const p of points) {
+    if (!isIn(p.x, p.y, p.z)) continue;
+    inside++;
+    at ??= p;
+  }
+  return { value: points.length === 0 ? 0 : inside / points.length, at };
+}
+
+/**
+ * Every rule over every part: one violation per sign and rule (its worst part), sorted by rule then
+ * value (largest first). A rule whose probe is absent finds nothing.
+ */
+export function checkSignClashes(input: ClashInput): ClashViolation[] {
+  const worst = new Map<string, ClashViolation>();
+  const { slabsAt, isInBuilding } = input.world;
+  for (const part of input.parts) {
+    const points = samplePoints(part);
+    for (const rule of SIGN_CLASH_RULES) {
+      if (rule.cls !== part.cls) continue;
+      const isDeckRule = rule.obstacle === "deck";
+      const found = isDeckRule
+        ? slabsAt && part.family !== "deck"
+          ? intoDeck(points, slabsAt)
+          : null
+        : isInBuilding
+          ? intoBuilding(points, isInBuilding)
+          : null;
+      const isOver = found !== null && found.at !== null && found.value > rule.limit;
+      if (!isOver) continue;
+      const key = `${rule.id}|${part.family}|${part.sign}`;
+      const known = worst.get(key);
+      if (known && known.value >= found.value) continue;
+      const at = found.at as Vec3;
+      worst.set(key, {
+        rule: rule.id,
+        family: part.family,
+        sign: part.sign,
+        role: part.role,
+        at: { x: round(at.x), y: round(at.y), z: round(at.z) },
+        value: Math.max(0.01, round(found.value)),
+      });
+    }
+  }
+  const order = new Map(SIGN_CLASH_RULES.map((r, i) => [r.id, i]));
+  return [...worst.values()].toSorted(
+    (a, b) => (order.get(a.rule) ?? 0) - (order.get(b.rule) ?? 0) || b.value - a.value,
+  );
+}
+
+/** Violations counted by rule (every rule present, 0 when none). */
+export function countByRule(violations: readonly ClashViolation[]): Record<ClashRuleId, number> {
+  const out = Object.fromEntries(SIGN_CLASH_RULES.map((r) => [r.id, 0])) as Record<ClashRuleId, number>;
+  for (const v of violations) out[v.rule]++;
+  return out;
+}

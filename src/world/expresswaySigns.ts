@@ -1,3 +1,5 @@
+import { partOf, tagClashRole } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import {
   Euler,
   type BufferGeometry,
@@ -93,6 +95,7 @@ export class ExpresswaySigns {
   private planned: { lat: number; lon: number; version: number } | null = null;
   private lastUpdate = 0;
   private readonly reported = new Set<string>();
+  private clashMeshes: Array<{ mesh: InstancedMesh; names: readonly string[] }> = [];
   private plateViews: Array<{ sign: XwSign; chunk: string; pos: Vector3; mount: ResolvedMount }> = [];
 
   constructor(
@@ -244,6 +247,14 @@ export class ExpresswaySigns {
     this.faces = null;
     const lists = new Map<MemberRole, Matrix4[]>();
     const boards: Matrix4[] = [];
+    // Which sign each instance belongs to (same order as its list): the sign clash rules name it.
+    const owners = new Map<Matrix4[], string[]>();
+    const own = (list: Matrix4[], id: string) => {
+      const names = owners.get(list) ?? [];
+      names.push(id);
+      owners.set(list, names);
+    };
+    this.clashMeshes = [];
     const deckPosts: PostMount[] = [];
     this.plateViews = [];
     let dropped = 0;
@@ -287,11 +298,13 @@ export class ExpresswaySigns {
           const list = lists.get(m.role) ?? [];
           list.push(local(m.x, m.y, m.z, new Vector3(m.sx, m.sy, m.sz), m.pitch));
           lists.set(m.role, list);
+          own(list, `${chunk.id}:${sign.id}`);
         }
         const placed = placeBoard(at, dm, mount, w, h);
         if (!placed) continue;
         const { board, bottomM } = placed;
         boards.push(board);
+        own(boards, `${chunk.id}:${sign.id}`);
         this.standing.push({
           sign,
           chunk: chunk.id,
@@ -306,11 +319,13 @@ export class ExpresswaySigns {
       }
     }
     for (const [role, list] of lists) {
-      for (const part of kit.members[role] ?? []) this.instanced(part.geometry, part.material, list);
+      for (const part of kit.members[role] ?? [])
+        this.forClash(this.instanced(part.geometry, part.material, list), role, owners.get(list));
     }
-    this.instanced(kit.back.geometry, kit.back.material, boards);
+    this.forClash(this.instanced(kit.back.geometry, kit.back.material, boards), "back", owners.get(boards));
     this.faceGeometry ??= kit.face.clone();
     this.faces = this.instanced(this.faceGeometry, sharedBoardFaces().material, boards, attachFaceLayers);
+    this.forClash(this.faces, "board", owners.get(boards));
     this.faces.userData.guideFaces = true;
     this.instances.end();
     this.layerVersion = -1;
@@ -356,6 +371,22 @@ export class ExpresswaySigns {
       designs: mount.faces.map(() => d),
       deck: { baseY: at.pos.y, side: dm.side },
     };
+  }
+
+  /** A mesh the sign clash rules read, with the sign of each instance. */
+  private forClash(mesh: InstancedMesh, role: string, names: readonly string[] = []): void {
+    this.clashMeshes.push({ mesh: tagClashRole(mesh, role), names });
+  }
+
+  /** The boards and their supports standing now as the sign clash rules' boxes (src/world/signClash). */
+  debugClashParts(): ClashPart[] {
+    const out: ClashPart[] = [];
+    for (const { mesh, names } of this.clashMeshes)
+      for (let i = 0; i < mesh.count; i++) {
+        const part = partOf(mesh, i, "deck", names[i] ?? `?${i}`);
+        if (part) out.push(part);
+      }
+    return out;
   }
 
   private instanced(

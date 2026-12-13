@@ -193,6 +193,8 @@ export const LOG_EVENTS = {
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
   pole_posters_texture_failed: failedWith(),
+  /** The 都市高速 entrance marks' sheet (assets/expressway/entrance/entrance.png) did not load: no paving, boards or ETC gates. */
+  entrance_marks_texture_failed: failedWith(),
   /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
   signboard_texture_failed: failedWith(),
   controls_changed: info({
@@ -481,6 +483,13 @@ export const LOG_EVENTS = {
    * landed (`deckCheck`).
    */
   pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
+  /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
+  pavements_dropped: info({
+    load: count,
+    step: z.enum(["pavements", "roadAreas"]),
+    durationMs: z.number(),
+    cpuMs: z.number(),
+  }),
   /** P9: streets and pavements laid again round expressway holes (cuts, tunnel portals) read later. */
   ground_cuts_relaid: info({ holes: count, pavements: count }),
   ground_cuts_relay_failed: warning({ error: z.string() }),
@@ -2128,6 +2137,42 @@ export const LOG_EVENTS = {
     count,
     limit: z.number(),
     unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
+  }),
+  /**
+   * scripts/qa/signClashes.ts counted one sign clash rule (src/world/signClash/rules.ts) at one place
+   * of the running game: the rule, its Japanese title, the violations and the limit in its unit.
+   */
+  sign_clash_rule: info({
+    label: z.string(),
+    place: z.string(),
+    rule: z.enum(["X1", "X2", "X3", "X4"]),
+    title: z.string(),
+    count,
+    limit: z.number(),
+    unit: z.enum(["m", "share"]),
+  }),
+  /**
+   * scripts/qa/signClashes.ts finished a place: the signs and parts judged (all of them for the decks,
+   * those near the car for the buildings), the building colliders standing and the count per rule.
+   */
+  sign_clashes_checked: info({
+    label: z.string(),
+    place: z.string(),
+    start: latLon,
+    parts: count,
+    nearParts: count,
+    signs: counts,
+    nearSigns: counts,
+    buildingColliders: count,
+    radius: z.number(),
+    rules: counts,
+    file: z.string(),
+  }),
+  /** scripts/qa/signClashes.ts could not check a place (the page did not settle, no signs stood). */
+  sign_clashes_place_failed: warning({
+    label: z.string(),
+    place: z.string(),
+    reason: z.string(),
   }),
   /**
    * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and

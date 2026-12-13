@@ -359,6 +359,9 @@ export class RoadSurface {
   ): Promise<SurfacePart[]> {
     const draft = new RoadSurface(this.scene, surfaceAt);
     draft.gridOf = this.gridOf;
+    // The holes too: without them the streets the game lays (main.ts, always through here) lidded
+    // 麻布台's cut from end to end, the car hidden under the asphalt (2026-12-13).
+    draft.cutAt = this.cutAt;
     return work.run(draft.prepareSteps(graph, regs, approaches));
   }
 
@@ -737,12 +740,18 @@ export class RoadAreaSurface {
   /** Triangles of asphalt laid by the last rebuild. */
   triangles = 0;
 
-  rebuildAsync(areas: readonly RoadAreaPolygon[], frame: LocalFrame, work: FrameWork): Promise<void> {
-    return work.run(this.rebuildSteps(areas, frame));
+  /** Lay `areas` a slice a frame; false if `isStale` turned true before they went in (the old stay). */
+  rebuildAsync(
+    areas: readonly RoadAreaPolygon[],
+    frame: LocalFrame,
+    work: FrameWork,
+    isStale: () => boolean = () => false,
+  ): Promise<boolean> {
+    return work.run(this.rebuildSteps(areas, frame, isStale));
   }
 
   rebuild(areas: readonly RoadAreaPolygon[], frame: LocalFrame): void {
-    for (const _ of this.rebuildSteps(areas, frame)) {
+    for (const _ of this.rebuildSteps(areas, frame, () => false)) {
       /* synchronous path for tests */
     }
   }
@@ -758,7 +767,11 @@ export class RoadAreaSurface {
     this.mesh = null;
   }
 
-  private *rebuildSteps(areas: readonly RoadAreaPolygon[], frame: LocalFrame): Generator<void> {
+  private *rebuildSteps(
+    areas: readonly RoadAreaPolygon[],
+    frame: LocalFrame,
+    isStale: () => boolean,
+  ): Generator<void, boolean> {
     const b: Builder = { pos: [], idx: [], st: [] };
     const gridOf = drawnGridOf(frame);
     for (const area of areas) {
@@ -766,6 +779,7 @@ export class RoadAreaSurface {
       const isAsphalt = area.kind === "carriageway" || area.kind === "junction";
       if (!isAsphalt) continue;
       yield;
+      if (isStale()) return false;
       const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;
       const { pts: flat, tris } = pavingOnCreases(outline, gridOf);
@@ -789,16 +803,18 @@ export class RoadAreaSurface {
       }
     }
     if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+    if (isStale()) return false;
     this.triangles = b.idx.length / 3;
     if (b.idx.length === 0) {
       this.clear();
-      return;
+      return true;
     }
     const g = new BufferGeometry();
     g.setAttribute("position", new BufferAttribute(new Float32Array(b.pos), 3));
     g.setAttribute("aStreet", new BufferAttribute(new Float32Array(b.st), 4));
     g.setIndex(b.idx);
     yield* roadGeometrySteps(g);
+    if (isStale()) return false;
     const mesh = this.mesh ?? new Mesh(new BufferGeometry(), asphalt);
     mesh.name = "road-areas";
     mesh.geometry = updateRoadGeometry(mesh.geometry, g);
@@ -809,5 +825,6 @@ export class RoadAreaSurface {
     mesh.renderOrder = 1;
     this.scene.add(mesh);
     this.mesh = mesh;
+    return true;
   }
 }
