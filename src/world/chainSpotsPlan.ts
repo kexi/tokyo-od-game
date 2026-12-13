@@ -97,7 +97,7 @@ const WALL_REACH = 30;
 /** The store band: from this high above the ground, this tall, this far out from the wall (m). */
 export const BAND = { bottom: 2.75, height: 0.85, depth: 0.32 } as const;
 /** Widths tried for a store front, widest first (m). */
-const FRONT_WIDTHS = [10, 8, 6.5, 5] as const;
+const FRONT_WIDTHS = [10, 8, 6.5, 5, 4] as const;
 /** A front's ends are checked this far in from its ends (m): past a wall's corner it would stick out. */
 const END_IN = 0.05;
 /** A wall counts as one plane at the front's ends when within this of the middle's (m). */
