@@ -444,9 +444,12 @@ struct Renderer::Impl : gpu::Resources {
             for (const auto& chunk : scene.chunks)
                 chunks.emplace_back(device.get(), chunk.mesh);
     }
-    bool updateProbe(const Frame& frame) {
-        const F3 p = xyz(frame.car.p, frame.car.height + 1.38f);
-        const bool reusable = simd_distance(p, probePosition) < 1.65f &&
+    bool updateProbe(const Frame& frame, bool capture) {
+        // A free camera can inspect a storefront several blocks from the parked car.
+        const bool freeView = !frame.showCar && !frame.cockpit;
+        const F3 p = freeView ? frame.camera.eye : xyz(frame.car.p, frame.car.height + 1.38f);
+        const float reuseDistance = (freeView && capture) ? .001f : 1.65f;
+        const bool reusable = simd_distance(p, probePosition) < reuseDistance &&
                               std::abs(frame.hour - probeHour) < .025f && frame.rain == probeRain;
         if (reusable)
             return false;
@@ -455,8 +458,7 @@ struct Renderer::Impl : gpu::Resources {
         probeRain = frame.rain;
         return true;
     }
-    void reflectCity(CommandBuffer* command, const Scene& scene, const Frame& frame, const Uniforms& main,
-                     Buffer* instances) {
+    void reflectCity(CommandBuffer* command, const Scene& scene, const Uniforms& main, Buffer* instances) {
         for (int face = 0; face < 6; face++) {
             const auto args = reflection(main, probePosition, face);
             const F3 forward = args.forward.xyz, right = args.right.xyz;
@@ -485,7 +487,7 @@ struct Renderer::Impl : gpu::Resources {
             enc->setFragmentTexture(atlas.get(), 0);
             for (size_t i = 0; i < chunks.size(); i++) {
                 const auto& cell = scene.chunks[i];
-                const Point q = cell.center - frame.car.p;
+                const Point q = cell.center - Point{probePosition.x, probePosition.z};
                 const float depth = q.x * forward.x + q.z * forward.z;
                 const float side = q.x * right.x + q.z * right.z;
                 const bool beyond = length(q) > 220 + cell.radius;
@@ -570,7 +572,7 @@ struct Renderer::Impl : gpu::Resources {
         auto args = parameters(frame, w, h);
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
-        const bool refresh = updateProbe(frame);
+        const bool refresh = updateProbe(frame, readback);
         if (driven) {
             slot.hud = overlay ? overlay->storage : nullptr;
             const Destination destination{target, slot.hud ? slot.hud->texture.get() : clearHud.get(),
@@ -650,7 +652,7 @@ struct Renderer::Impl : gpu::Resources {
                 pendingGuides = false;
             }
             if (refresh)
-                reflectCity(command, scene, frame, args, slot.instances.get());
+                reflectCity(command, scene, args, slot.instances.get());
             if (frame.cockpit)
                 rearView(command, args, slot.instances.get(), draws);
             counters.bindings += 8 + 7 + 3;

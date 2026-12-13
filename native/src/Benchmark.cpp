@@ -1,3 +1,5 @@
+#include "FrameView.hpp"
+#include "KerbsideRules.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Schemas.hpp"
@@ -245,10 +247,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         int camera, hour, weather;
         bool hud;
     };
-    const Shot cases[] = {
-        {"day", 0, 1, 0, true},        {"night", 0, 3, 0, false},   {"cabin", 1, 3, 2, true},
-        {"cabin-day", 1, 1, 0, false}, {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
-        {"far", 4, 0, 1, true},        {"back", 0, 3, 2, true},     {"restore", 0, 1, 0, true}};
+    const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false},
+                          {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
+                          {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
+                          {"far", 4, 0, 1, true},      {"back", 0, 3, 2, true},
+                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -259,8 +262,29 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         game.keys.reverseView = shot.name == "back";
         for (int i = 0; i < 35; ++i)
             game.update(1.f / 60);
-        const Frame frame = game.frame();
+        auto frame = game.frame();
         const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
+        if (shot.name == "sidewalk") {
+            // Keep the vehicle where it was. The probe must follow the camera
+            // when inspecting a board far beyond the driver's reflection range.
+            const auto target = center + Point{285, 65};
+            const auto y = city.surfaceHeight(target);
+            F3 eye = xyz(target, y + 4.5f), at = xyz(center, y + 2.5f);
+            float best = 1e6f;
+            for (const auto& item : city.furniture) {
+                if (item.part != &kerbside::mapBoard)
+                    continue;
+                const auto d = distance(center, item.p);
+                const auto score = std::abs(d - 325);
+                if (d > 435 || score >= best)
+                    continue;
+                best = score;
+                eye = xyz(item.p + item.front * 2.f, item.y + 1.54f);
+                at = xyz(item.p, item.y + 1.37f);
+            }
+            frameView(frame, city, width, height,
+                      {{"view", {{"eye", geodetic(eye)}, {"lookAt", geodetic(at)}, {"fov", 51}}}});
+        }
         // Alternate odd HUD strides and readback with in-flight images. Force
         // a scene swap as well, to cover caches that could outlive a scene.
         if (index == 4) {

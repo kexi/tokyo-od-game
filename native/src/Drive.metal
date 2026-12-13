@@ -172,13 +172,11 @@ float shadowAt(float3 p,float3 n,constant Globals& g,depth2d<float> map){
         s+=map.sample_compare(compareSampler,uv+float2(i,j)*g.lightUp.w*.92,d);
     return mix(s/9.,1.,smoothstep(.86,1.,edge));
 }
-float3 reflection(float3 r,float3 p,constant Globals& g) {
-    float3 sky=skyColor(r,g);
-    float az=atan2(r.x,r.z);
-    float block=hash(float2(floor(az*7.5),floor(p.y*.025)));
-    float edge=.08+.53*block;
-    float3 building=mix(float3(.018,.025,.039),float3(.095,.13,.17),g.sun.w)*(.6+block*.88);
-    return mix(building,sky,smoothstep(edge-.018,edge+.014,r.y));
+// Reuse the city's six faces for wet streets, windows and water. Broaden
+// the reflected image with distance instead of drawing a synthetic skyline.
+float3 cityReflection(texturecube<float> city,float3 ray,float roughness,float dist) {
+    const float lod=clamp(roughness+2.15*smoothstep(15.,122.,dist),1.,5.8);
+    return city.sample(glossSampler,ray,level(lod)).rgb;
 }
 float3 officeLight(float2 uv,float seed,float mask,float day,float dusk) {
     const float2 cell=floor(uv*4.);
@@ -309,7 +307,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         float open=smoothstep(.45,.85,mask);
         float reflectionRate=(.07+.75*grazing)*mask+.095*open;
         r.y+=.024*(chance-.5);
-        const float3 skyline=reflection(r,p,g);
+        const float3 skyline=cityReflection(city,r,2.35,dist);
         env=skyline*reflectionRate;
         albedo*=1.-.22*open;
         emission+=officeLight(v.uv,v.color.r,mask,day,dusk);
@@ -382,15 +380,22 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         gloss=.08+rain*.25;
     }
     if(k==Foliage) {
-        albedo*=v.color.a<0?1.1:1.56;
+        albedo*=v.color.a<0?1.04:1.37;
         ao=.62+.37*saturate(n.y+.45);
     }
     if(k==Water){
         float t=g.eye.w;
-        n=normalize(float3(.023*sin(p.x*5.+t)+.019*sin(p.z*6.+t),1,.08*noise(p.xz*9.+t)-.04));
+        const float2 drift=float2(.27,-.13)*t;
+        const float near=1.-smoothstep(12.,58.,dist);
+        const float2 breeze=float2(noise(p.xz*1.1+drift),noise(p.zx*1.8-drift*1.31))-.5;
+        const float2 ripples=float2(noise(p.xz*5.+drift*2.),noise(p.zx*7.-drift*1.8))-.5;
+        const float2 slope=breeze*.095+near*ripples*(.042+.08*rain);
+        n=normalize(float3(slope.x,1,slope.y));
         r=reflect(-view,n);
-        env=reflection(r,p,g)*(.32+.54*grazing);
-        albedo*=.47;gloss=.68;
+        float edge=1.-saturate(dot(n,view));
+        edge*=edge;
+        env=cityReflection(city,r,1.92,dist)*(.085+.86*edge*edge);
+        albedo*=float3(.45,.53,.55);gloss=.43;
     }
     if(k==BodyPaint||k==Glass){
         bool glass=k==Glass;
@@ -417,7 +422,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     const float3 sun=g.sun.xyz;
     float direct=saturate(dot(n,sun));
     float sh=day>.01?shadowAt(p,n,g,shadowMap):1.;
-    if(k==Foliage)direct=.48+direct*.52;
+    if(k==Foliage)direct=.33+direct*.67;
     float3 directColor=mix(float3(1.18,1.10,.96),float3(1.45,.64,.29),dusk);
     float3 ambient=mix(float3(.095,.14,.24),float3(.46,.56,.71),day)*(.7+.3*saturate(n.y+.1));
     ambient=mix(ambient,float3(.44,.51,.58)*(.3+.7*day),rain*.6);
@@ -487,9 +492,11 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
             }
         }
         if(rain>.0){
-            float ripples=noise(p.xz*float2(3,5))*noise(p.xz*.84);
-            r.y+=.18*ripples;
-            col+=reflection(r,p,g)*rain*(.07+.24*grazing)*(.55+ripples);
+            const float ripples=noise(p.xz*float2(3,5))*noise(p.xz*.84);
+            r.y+=.095*(ripples-.16);
+            const float puddle=smoothstep(.36,.68,noise(p.xz*.29+2.7));
+            const float3 wet=cityReflection(city,r,mix(3.8,2.3,puddle),dist);
+            col+=wet*rain*(.052+.32*grazing)*(.50+ripples+.34*puddle);
         }
     }
     if(!bore&&dist<100&&(night+.65*dusk+rain*.5)>.01){

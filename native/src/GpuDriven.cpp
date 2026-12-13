@@ -669,7 +669,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     auto writeView = [&](size_t i, const Uniforms& g, uint32_t mask) {
         const UInt4 config{mask, uint32_t(active.chunks), uint32_t(active.batches),
                            uint32_t(slot.instanceCapacity)};
-        views[i] = {g, config, F4{globals.eye.x, globals.eye.z, globals.car.x, globals.car.z}};
+        views[i] = {g, config, F4{globals.eye.x, globals.eye.z, probeCenter.x, probeCenter.z}};
     };
     writeView(mainView, globals, cityPass);
     writeView(shadowView, globals, active.shadow ? sunPass : 0);

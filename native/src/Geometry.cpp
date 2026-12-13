@@ -859,7 +859,9 @@ class Builder {
             const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
             auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
             prop(kind + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
-                 rgb(key % 2 ? 0x628938 : 0x869b40));
+                 rgb(key % 3 == 0   ? 0x4b7042
+                     : key % 3 == 1 ? 0x667d42
+                                    : 0x4f7651));
         };
         for (const auto& tree : city.trees)
             place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4);
