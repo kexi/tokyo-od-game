@@ -18,6 +18,8 @@ const ITEMS: Item[] = [
   { action: "weather", label: "toolbar.weather" },
   { action: "ground", label: "toolbar.ground", title: "toolbarTitle.ground" },
   { action: "camera", label: "toolbar.camera" },
+  // On every screen: the saved picture is the only way to keep a view (the key is 0 or F12).
+  { action: "screenshot", label: "toolbar.screenshot", title: "toolbarTitle.screenshot" },
   { action: "mute", label: "toolbar.mute" },
   { action: "help", label: "toolbar.help" },
   { action: "settings", label: "toolbar.settings", title: "toolbarTitle.settings" },
@@ -46,7 +48,6 @@ const ITEMS: Item[] = [
   { action: "time", label: "toolbar.time", wide: true },
   { action: "pause", label: "toolbar.pause", wide: true },
   { action: "reset", label: "toolbar.reset", wide: true },
-  { action: "screenshot", label: "toolbar.screenshot", wide: true },
 ];
 
 /**
