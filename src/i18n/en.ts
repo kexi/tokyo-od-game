@@ -193,6 +193,7 @@ export const en: Messages = {
   "graphics.windowsRooms": "Rooms inside",
   "graphics.windowsLit": "Varied lighting",
   "graphics.windowsFlat": "Flat color",
+  "graphics.farLights": "Headlights in the distance (night)",
   "graphics.wetRoads": "Wet roads",
   "graphics.wetRoadsFull": "Puddles and ripples",
   "graphics.wetRoadsSimple": "Wet color and sheen",
@@ -1298,7 +1299,7 @@ export const en: Messages = {
   "credits.signals.cycle":
     "The signal cycles (the green, yellow and red times and the offsets between junctions) are the game's own and differ from the real signals.",
   "credits.roadlanes.extract":
-    "The street lane counts and widths (OpenStreetMap's {tags}) are extracted likewise and matched to the GSI road centrelines to lay out the lanes (public/data/roadlanes).",
+    "The street lane counts and widths (OpenStreetMap's {tags}) are extracted likewise and matched to the GSI road centrelines to lay out the lanes (public/data/roadlanes). The roads the distant headlights run along at night (public/data/farlights) are derived from them and from the guide signs' route data.",
   "credits.h.guide": "Guide signs (destinations and directions)",
   "credits.h.destinations": "Destinations (stations and places)",
   "credits.h.expressway": "Elevated urban expressways",

@@ -202,6 +202,7 @@ export const ja = {
   "graphics.windowsRooms": "部屋の奥行き",
   "graphics.windowsLit": "点灯のばらつき",
   "graphics.windowsFlat": "単色",
+  "graphics.farLights": "遠くの車の光（夜）",
   "graphics.wetRoads": "雨の路面",
   "graphics.wetRoadsFull": "水たまりと波紋",
   "graphics.wetRoadsSimple": "濡れた色と艶",
@@ -1287,7 +1288,7 @@ export const ja = {
   "credits.signals.cycle":
     "信号の表示サイクル（青・黄・赤の時間と交差点ごとのずれ）はゲーム側の設定で、実際の信号とは異なります。",
   "credits.roadlanes.extract":
-    "一般道の車線数と幅（OpenStreetMap の {tags}）も同じく取り出し、地理院の道路中心線に対応付けて車線の配置に使っています（public/data/roadlanes）。",
+    "一般道の車線数と幅（OpenStreetMap の {tags}）も同じく取り出し、地理院の道路中心線に対応付けて車線の配置に使っています（public/data/roadlanes）。夜に遠くを流れる車の光の道路（public/data/farlights）も、これと案内標識の路線のデータから作っています。",
   "credits.h.guide": "案内標識（方面及び方向）",
   "credits.h.destinations": "目的地の一覧（駅・名所）",
   "credits.h.expressway": "高架の自動車専用道路（都市高速）",

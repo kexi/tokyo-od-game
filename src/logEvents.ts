@@ -1163,6 +1163,21 @@ export const LOG_EVENTS = {
     raining: z.boolean(),
   }),
   /**
+   * src/world/farLights.ts laid out the far traffic's lights round the player: `slots` places for a
+   * car within `reachM` (`dropped` did not fit the buffer, `unplaced` have no ground loaded yet).
+   * `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
+   */
+  far_lights_laid: info({
+    slots: count,
+    dropped: count,
+    unplaced: count,
+    reachM: z.number(),
+    cpuMs: z.number(),
+    maxSliceMs: z.number(),
+  }),
+  /** src/world/farLights.ts could not read its roads (public/data/farlights/roads.json) or lay them out: no new lights in the distance. */
+  far_lights_failed: failedWith(),
+  /**
    * The number of traffic cars the AI keeps on the road changed with the game clock (traffic-ai.ts,
    * trafficVolume.ts): the new target and the cap it is a share of, that share (the busiest hour =
    * 1), the clock (JST hours), the heavy and bus shares of a draw on a road 9 m wide or more (%), and
@@ -1784,6 +1799,20 @@ export const LOG_EVENTS = {
     byKind: counts,
     byTag: counts,
     midBlock: counts,
+  }),
+  /**
+   * scripts/far-roads.ts wrote public/data/farlights/roads.json: kilometres of the routes' ways,
+   * left out for want of lanes, bridged between laned ones, and kept (roads, their lanes).
+   */
+  far_roads_written: info({
+    routesKm: count,
+    untaggedKm: count,
+    bridgedKm: count,
+    roads: count,
+    roadsKm: count,
+    laneKm: count,
+    points: count,
+    bytes: count,
   }),
   /** scripts/regulations.ts: street ways with lanes / width kept for public/data/roadlanes. */
   osm_road_lanes: info({

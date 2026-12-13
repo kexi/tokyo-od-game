@@ -93,6 +93,7 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
+import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
@@ -649,6 +650,16 @@ async function main(): Promise<void> {
   // A phone opened with `?phoneTown=…` reads its own run off the screen (no logs reach a published
   // build). Why not on every phone: the readout is for a trial, not for play.
   if (PHONE_TOWN_PARAM) startPhoneTownHud(PHONE_TOWN_PARAM, () => buildings.tiles);
+  // The far traffic's lights at night. ?farlights=off leaves them out: the A/B of the pictures and the frames.
+  const farLights = new FarLights(scene, {
+    frame,
+    ground: (lat, lon) => terrain.shownGround(lat, lon),
+    groundStamp: () => terrain.shownGroundStamp(),
+    ellipsoidal: (lat, lon, h) => dem.ellipsoidal(lat, lon, h),
+    base: import.meta.env.BASE_URL,
+    decks: expressway ? () => fetchExpresswayTiles(import.meta.env.BASE_URL) : null,
+    isOff: new URLSearchParams(location.search).get("farlights") === "off",
+  });
   // PLATEAU buildings that stand into a deck are cut down below its soffit as its tile is read.
   // Set here, before the first expressway.update() in the frame loop: no tile is read before it.
   if (expressway) expressway.onCutPoints = (points) => buildings.cutAboveDecks(points);
@@ -1807,6 +1818,7 @@ async function main(): Promise<void> {
           camera.position.applyMatrix4(m);
           frame = next;
           anchorStage("terrain", () => terrain.setFrame(next));
+          farLights.setFrame(next);
           anchorStage("water", () => water.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
@@ -3515,6 +3527,7 @@ async function main(): Promise<void> {
    */
   const precompile = async (): Promise<void> => {
     const started = performance.now();
+    farLights.setPrewarm(true);
     const ground = groundY(0, 0) ?? 0;
     const eye = new PerspectiveCamera(100, camera.aspect, camera.near, camera.far);
     eye.position.set(0, ground + 1.6, 0);
@@ -3567,6 +3580,7 @@ async function main(): Promise<void> {
       await Promise.all(pending);
     } finally {
       disposeHuman(person);
+      farLights.setPrewarm(false);
       for (const v of vehicles) for (const m of [...v.lamps.values(), ...v.beacons.flat()]) m.dispose();
     }
     log("pipelines_compiled", { durationMs: Math.round(performance.now() - started) });
@@ -4544,6 +4558,7 @@ async function main(): Promise<void> {
     water.update(dt, env);
     rooftops.update(camera, wall);
     streetLights.update(dt, camera, env, wall);
+    farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
       appliedNight = env.nightFactor;
@@ -7414,6 +7429,7 @@ async function main(): Promise<void> {
         dem,
         field,
         env,
+        farLights,
         missions,
         transit,
         // The roadway riders (null under ?traffic=full or ?riders=off; scripts/qa/bicycles.ts).

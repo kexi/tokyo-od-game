@@ -183,6 +183,7 @@ export const zh: Messages = {
   "graphics.windowsRooms": "室内纵深",
   "graphics.windowsLit": "灯光错落",
   "graphics.windowsFlat": "单色",
+  "graphics.farLights": "远处的车灯（夜间）",
   "graphics.wetRoads": "雨天路面",
   "graphics.wetRoadsFull": "积水与涟漪",
   "graphics.wetRoadsSimple": "湿润色泽",
@@ -1233,7 +1234,7 @@ export const zh: Messages = {
   "credits.odbl": "提取出的数据库以 {odbl} 提供（{file}）。",
   "credits.signals.cycle": "信号灯的周期（绿、黄、红的时长及各路口间的错开）由游戏设定，与实际信号灯不同。",
   "credits.roadlanes.extract":
-    "一般道路的车道数与宽度（OpenStreetMap 的 {tags}）同样提取，并与国土地理院的道路中心线对应，用于车道布局（public/data/roadlanes）。",
+    "一般道路的车道数与宽度（OpenStreetMap 的 {tags}）同样提取，并与国土地理院的道路中心线对应，用于车道布局（public/data/roadlanes）。夜间远处车灯所沿的道路（public/data/farlights）也由此及指路标志的路线数据生成。",
   "credits.h.guide": "指路标志（方向及方位）",
   "credits.h.destinations": "目的地列表（车站・名胜）",
   "credits.h.expressway": "高架汽车专用道路（城市高速）",

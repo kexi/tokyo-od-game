@@ -704,6 +704,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     clockH: 10.5,
     raining: false,
   },
+  far_lights_laid: { slots: 41000, dropped: 0, unplaced: 12, reachM: 8000, cpuMs: 60, maxSliceMs: 2.4 },
+  far_lights_failed: { error: "Error: HTTP 404" },
   traffic_target_changed: {
     target: 9,
     maxCars: 34,
@@ -869,6 +871,16 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     midBlock: { nodes: 400 },
   },
   osm_layer_unchanged: { layer: "junctions", tiles: 380 },
+  far_roads_written: {
+    routesKm: 2414,
+    untaggedKm: 645,
+    bridgedKm: 9,
+    roads: 915,
+    roadsKm: 1761,
+    laneKm: 4109,
+    points: 12022,
+    bytes: 135660,
+  },
   osm_road_lanes: {
     ways: 40000,
     tiles: 120,

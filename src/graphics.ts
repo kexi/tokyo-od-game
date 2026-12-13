@@ -25,6 +25,8 @@ export type GraphicsSettings = {
   reflections: "off" | "low" | "high";
   /** Night windows: one flat colour, lit with variety, or rooms behind them (interior mapping). */
   windows: "flat" | "lit" | "rooms";
+  /** 遠くの車の光 at night (farLights.ts): out to 8 km, to 3.5 km, or none. */
+  farLights: "full" | "simple" | "off";
   /** Wet roads in rain: off, darker and glossy, or with puddles and ripples. */
   wetRoads: "off" | "simple" | "full";
   /** Pools of light from the nearest street lights. */
@@ -150,6 +152,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
       { value: "rooms", label: "graphics.windowsRooms" },
       { value: "lit", label: "graphics.windowsLit" },
       { value: "flat", label: "graphics.windowsFlat" },
+    ],
+  },
+  {
+    key: "farLights",
+    label: "graphics.farLights",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
     ],
   },
   {
@@ -288,6 +299,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "on",
     reflections: "high",
     windows: "rooms",
+    farLights: "full",
     wetRoads: "full",
     kerbside: "full",
     streetLights: "32",
@@ -307,6 +319,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "on",
     reflections: "high",
     windows: "rooms",
+    farLights: "full",
     wetRoads: "full",
     kerbside: "full",
     streetLights: "16",
@@ -326,6 +339,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "off",
     reflections: "low",
     windows: "lit",
+    farLights: "full",
     wetRoads: "simple",
     kerbside: "full",
     streetLights: "8",
@@ -345,6 +359,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "off",
     reflections: "off",
     windows: "flat",
+    farLights: "simple",
     wetRoads: "simple",
     kerbside: "simple",
     streetLights: "0",
