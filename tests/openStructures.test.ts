@@ -2,7 +2,15 @@ import { BatchTable } from "3d-tiles-renderer/core";
 import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { RECORD_KEYS, readBuildingRecords } from "../src/world/buildingRecords";
-import { OPEN_SLAB, isOpenClass, liftOpenStructures, openFeatures } from "../src/world/openStructures";
+import type { RoadLine } from "../src/world/roads";
+import {
+  OPEN_SLAB,
+  type StreetsOf,
+  isOpenClass,
+  liftOpenStructures,
+  openFeatures,
+  openOverStreets,
+} from "../src/world/openStructures";
 
 // 秋葉原駅前 (35.69954, 139.77263) on the WGS84 ellipsoid, and its up.
 const lat = (35.69954 * Math.PI) / 180;
@@ -93,6 +101,47 @@ describe("無壁舎 drawn as a slab over open ground", () => {
     const { geometry, matrix } = tile([[0, 0, 0, 10, 10, 0, 10]]);
     geometry.deleteAttribute("_batchid");
     expect(liftOpenStructures(geometry, matrix, new Uint8Array([1]))).toBe(0);
+  });
+});
+
+/** A street along `north` m from `west` to `east` m (lon/lat), as the GSI road layer gives it. */
+function street(north: number, west: number, east: number, kind: RoadLine["kind"] = "local"): RoadLine {
+  const lonOf = (e: number) => 139.77263 + e / (111320 * Math.cos(lat));
+  const latOf = (n: number) => 35.69954 + n / 110950;
+  return { coords: [lonOf(west), latOf(north), lonOf(east), latOf(north)], width: 25, oneway: 0, kind };
+}
+
+describe("only a 無壁舎 a street runs under is raised", () => {
+  // 0: the deck across the street at 秋葉原駅前, 1: a 料金所 roof by a ramp with no street under it.
+  const boxes: Box[] = [
+    [0, -24, -67, -3, 26, 3.3, 12],
+    [1, 40, 40, 52, 46, 3, 11],
+  ];
+  const open = new Uint8Array([1, 1]);
+
+  it("picks the deck the street crosses and leaves the roof with none under it", async () => {
+    const { geometry, matrix } = tile(boxes);
+    let asked: ReadonlyArray<[number, number]> = [];
+    const streets: StreetsOf = async (tiles) => {
+      asked = tiles;
+      return [street(3, -182, 29)];
+    };
+    const lift = await openOverStreets(geometry, matrix, open, streets);
+    expect(lift).toEqual(new Uint8Array([1, 0]));
+    // The z16 tile of the spot (58212, 25802), as the road layer reads it.
+    expect(asked).toContainEqual([58212, 25802]);
+    liftOpenStructures(geometry, matrix, lift!);
+    const h = heights(geometry, matrix);
+    expect(h.get(0)![0]).toBeCloseTo(12 - OPEN_SLAB.value, 2);
+    expect(h.get(1)![0]).toBeCloseTo(3, 2);
+  });
+
+  it("counts a street that ends under the deck, not one that passes by", async () => {
+    const { geometry, matrix } = tile(boxes);
+    const ending = await openOverStreets(geometry, matrix, open, async () => [street(3, -100, -10)]);
+    expect(ending).toEqual(new Uint8Array([1, 0]));
+    const passing = await openOverStreets(geometry, matrix, open, async () => [street(-80, -100, 100)]);
+    expect(passing).toBeNull();
   });
 });
 
