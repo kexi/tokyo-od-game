@@ -190,6 +190,7 @@ export const zh: Messages = {
   "graphics.utilityPoles": "电线杆电线",
   "graphics.utilityPolesFull": "全部",
   "graphics.utilityPolesSimple": "减少",
+  "graphics.signboards": "侧挂招牌",
   "graphics.rainGlass": "挡风玻璃雨滴",
   "graphics.viewDistance": "可视距离",
   "graphics.traffic": "车辆与行人数量",

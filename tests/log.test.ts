@@ -77,6 +77,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   rooftop_read_failed: { error: "Error: x" },
   prewarm_failed: { error: "Error: x" },
   utility_poles_model_failed: { error: "Error: x" },
+  signboard_texture_failed: { error: "Error: x" },
   controls_changed: {
     layout: "wasd",
     assist: "easy",
@@ -265,6 +266,14 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     byClass: { arterial: 100, main: 200, street: 150, residential: 100, lane: 50 },
     signals: 80,
     durationMs: 22,
+  },
+  signboards_placed: {
+    buildings: 7359,
+    placed: 299,
+    columns: 247,
+    panels: 916,
+    skipped: { "no-street": 63, wires: 18 },
+    durationMs: 33,
   },
   utility_poles_placed: {
     poles: 900,
@@ -891,6 +900,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   signal_heads_written: { file: "assets/signals/heads.json", heads: 5 },
   rooftop_spec_written: { file: "assets/rooftops/parts.json" },
   utility_pole_spec_written: { file: "assets/poles/pole.json" },
+  signboard_shops_written: { file: "assets/signboards/shops.json", shops: 48 },
   sign_lanes_unrendered: { lanes: "l-t-t-t-t-t-t-r", count: 8 },
   sign_aux_undrawn: { sign: "502", lines: ["7:30-9", "土・日・休日を除く"] },
   sign_faces_unmounted: { faces: 2, posts: 120 },

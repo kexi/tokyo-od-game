@@ -528,6 +528,31 @@ export function wireHolds(quality: UtilityPoleQuality): Array<{ cls: WireClass; 
   return [...high, ...lowAll, ...commAll];
 }
 
+/** A wire's run between two poles, in plan. */
+export type WireRun = { ax: number; az: number; bx: number; bz: number };
+
+/**
+ * Each wire's run as a line in plan: where it is held on the 腕金 and the racks, not the poles' axes (the
+ * innermost 高圧 runs 0.7 m nearer the walls).
+ */
+export function wireRuns(
+  poles: ReadonlyArray<Pick<PoleSite, "x" | "z" | "ax" | "az">>,
+  spans: ReadonlyArray<Pick<PoleSpan, "a" | "b">>,
+): WireRun[] {
+  // The classes held at about the same distance from the axis are one line.
+  const offsets = [...new Set(wireHolds("full").map((h) => Math.round(h.z * 10) / 10))];
+  return spans.flatMap(({ a, b }) => {
+    const from = poles[a];
+    const to = poles[b];
+    return offsets.map((z) => ({
+      ax: from.x + from.ax * z,
+      az: from.z + from.az * z,
+      bx: to.x + to.ax * z,
+      bz: to.z + to.az * z,
+    }));
+  });
+}
+
 /** Height below the chord at `t` of a span `length` long sagging SAG_RATIO (a parabola). */
 export function sagAt(t: number, length: number, ratio = SAG_RATIO.value): number {
   return 4 * ratio * length * t * (1 - t);
@@ -801,6 +826,11 @@ export class UtilityPoles {
       ground: p.ground,
       transformer: p.transformer,
     }));
+  }
+
+  /** The wires in plan, for what hangs over the street (signboards.ts). */
+  wireLines(): WireRun[] {
+    return wireRuns(this.poles, this.plan?.spans ?? []);
   }
 
   /**
