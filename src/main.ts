@@ -123,14 +123,9 @@ import { loadSignalModels } from "./world/signalModels";
 import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
-import {
-  KERB,
-  type PavementPolygon,
-  Pavements,
-  PavementTiles,
-  type RoadAreaPolygon,
-} from "./world/pavements";
+import { type PavementPolygon, Pavements, PavementTiles, type RoadAreaPolygon } from "./world/pavements";
 import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
+import { crosswalkCutDowns, KerbCutDowns } from "./world/kerbCutDowns";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import {
   askedStart,
@@ -863,8 +858,11 @@ async function main(): Promise<void> {
           : vehicle.position(target);
   const pavementTiles = new PavementTiles();
   const pavements = new Pavements(scene, world, (x, z) => groundY(x, z));
-  /** The kerb under (x, z): KERB on a PLATEAU pavement (its paving is that much over the ground), else 0. */
-  const kerbAt = (x: number, z: number) => (pavements.contains(x, z) ? KERB : 0);
+  /**
+   * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), 2 cm in a
+   * 横断歩道's cut-down (kerbCutDowns.ts), else 0.
+   */
+  const kerbAt = (x: number, z: number) => pavements.kerbAt(x, z);
   /** Where a foot or a post stands at (x, z): groundY, on a pavement a kerb above it. */
   const footY = (x: number, z: number): number | null => {
     const g = groundY(x, z);
@@ -1072,11 +1070,26 @@ async function main(): Promise<void> {
       /** A building came over a planned piece after the plan: plan again. */
       isStale?: boolean;
     };
+    /** The streets whose 横断歩道 the paving was last laid with cut-downs for (kerbCutDowns.ts). */
+    cutFor?: RoadGraph | null;
   };
   /** ?sidewalks=plateau draws PLATEAU's 歩道 alone, without the sidewalk plan's (for A/B). */
   const isSidewalkPlanOff = new URLSearchParams(location.search).get("sidewalks") === "plateau";
   /** The paving drawn for a load: PLATEAU's 歩道, and the plan's where PLATEAU draws none. */
   const drawnPaving = (paving: PavingLoad) => [...paving.polys, ...(paving.plan?.polys ?? [])];
+  /**
+   * The 横断歩道's cut-downs (kerbCutDowns.ts) for a load's paving: the installed streets' when they are
+   * the load's, else none (laid again with them, planOnStreets). Each reaches 3 m past where the paving
+   * drawn begins on its line, found in that paving.
+   */
+  const cutDownsFor = (polys: PavementPolygon[], paving: PavingLoad): KerbCutDowns => {
+    const graph = roadDataLoad === paving.load ? roadGraph : null;
+    paving.cutFor = graph;
+    const crossings = roadApplied?.crossings ?? [];
+    if (!graph || crossings.length === 0) return new KerbCutDowns();
+    const drawn = new PolygonIndex(polys, frame);
+    return new KerbCutDowns(crosswalkCutDowns(graph, crossings, (x, z) => drawn.has(x, z)));
+  };
   /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
   const isUnbuilt = (x: number, z: number) => {
     const g = groundY(x, z);
@@ -1143,11 +1156,13 @@ async function main(): Promise<void> {
     const isWarpedAway = () => warpCount !== warpsAtStart;
     await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
+    const laid = pavementsOffCuts(drawnPaving(paving));
     const isPavementLaid = await pavements.rebuildAsync(
-      pavementsOffCuts(drawnPaving(paving)),
+      laid,
       frame,
       work,
       isWarpedAway,
+      cutDownsFor(laid, paving),
     );
     if (isPavementLaid) pedestrians.pavementsChanged();
     const isAsphaltLaid =
@@ -1223,12 +1238,11 @@ async function main(): Promise<void> {
       .catch((error: unknown) => warn("pavements_failed", { step: "deckCheck", error: String(error) }));
   };
   /**
-   * Streets were installed: the paving laid without their sidewalk plan (it came first, or the
-   * streets were rebuilt) is laid again with it, in the road queue after the paving that waited for
-   * them (which plans with them itself).
+   * Streets were installed: the paving laid without their sidewalk plan or their 横断歩道's cut-downs
+   * (it came first, or the streets were rebuilt) is laid again with them, in the road queue after the
+   * paving that waited for them (which plans with them itself).
    */
   const planOnStreets = () => {
-    if (isSidewalkPlanOff) return;
     void roadUpdates
       .run(async () => {
         const paving = lastPaving;
@@ -1238,7 +1252,8 @@ async function main(): Promise<void> {
           paving.load === roadLoadSerial &&
           graph !== null &&
           roadDataLoad === paving.load &&
-          (paving.plan?.graph !== graph || paving.plan.isStale === true);
+          (paving.cutFor !== graph ||
+            (!isSidewalkPlanOff && (paving.plan?.graph !== graph || paving.plan.isStale === true)));
         if (!isDue) return;
         await layPaving(paving, "plan");
       })
@@ -1311,7 +1326,8 @@ async function main(): Promise<void> {
         const paving = lastPaving;
         if (paving) {
           const work = new FrameWork();
-          await pavements.rebuildAsync(pavementsOffCuts(drawnPaving(paving)), frame, work);
+          const laid = pavementsOffCuts(drawnPaving(paving));
+          await pavements.rebuildAsync(laid, frame, work, undefined, cutDownsFor(laid, paving));
           pedestrians.pavementsChanged();
           await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
@@ -1407,6 +1423,8 @@ async function main(): Promise<void> {
     stopsNear = { frame, poles, near };
     return near;
   };
+  /** A deck's surface this far under the ground still counts as on it (a ramp's mouth sits at grade, give or take). */
+  const TREE_DECK_GROUND_M = 1.5;
   const streetTrees = new StreetTrees(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
@@ -1415,6 +1433,11 @@ async function main(): Promise<void> {
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
       return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    isUnderDeck: (x, z, g) => {
+      const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
+      return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,

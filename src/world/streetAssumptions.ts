@@ -111,6 +111,18 @@ export const CROSSWALK_DEPTH: Assumption<number> = {
   reason: "未確認。別表第六の図に寸法が無い（幅は公安委員会が決める）。都市部で見かける 4 m を置いた",
 };
 
+/**
+ * How far past a street's 歩道 edge (sidewalkEdge: half the wider of the GSI carriageway and PLATEAU's
+ * LOD2 車道部, m) a 横断歩道's cut-down stays flat at the 2 cm step (kerb.ts, kerbCutDowns.ts), before
+ * it rises back at 5 %. The guideline asks for a flat part of 1.5 m where a wheelchair turns.
+ */
+export const CUT_DOWN_FLAT: Assumption<number> = {
+  value: 3,
+  verified: false,
+  reason:
+    "未確認。道路の移動等円滑化整備ガイドラインの、横断歩道に接する歩道の平たん部 1.5 m に、地理院の道の線と PLATEAU の歩道のずれ（丸の内で 1 m ほど）を見込んで 1.5 m を足した。歩道の奥行きが 3 m ほどまでなら、横断歩道の前は奥まで下がる",
+};
+
 /** All entries, for the test that each says it is unverified and why. */
 export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   PAVED_FROM,
@@ -125,4 +137,5 @@ export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> =
   DIAMOND_LINE,
   DIAMOND_LENGTH,
   CROSSWALK_DEPTH,
+  CUT_DOWN_FLAT,
 };

@@ -26,6 +26,7 @@ import { retireObject } from "../render/retire";
 import { pavingOnCreases } from "./meshCreases";
 import { drawnGridOf } from "./terrainSurface";
 import { KERB } from "./kerb";
+import { KerbCutDowns } from "./kerbCutDowns";
 
 /**
  * 歩道 from PLATEAU 道路モデル LOD2 (2025, PDL1.0): TrafficArea polygons whose tran:function is
@@ -362,6 +363,8 @@ export class Pavements {
   private polygons: Array<{ rings: Vector2[][]; minX: number; minZ: number; maxX: number; maxZ: number }> =
     [];
   private grid = new Map<string, number[]>();
+  /** The 横断歩道's cut-downs the laid paving was lowered at (kerbCutDowns.ts), in its frame. */
+  private cuts = new KerbCutDowns();
   private readonly materials: Record<PavementKind, StreetMaterial>;
   private readonly kerbMaterial = new StreetMaterial("concrete", { color: 0xb9b6ae, roughness: 0.85 });
 
@@ -389,29 +392,32 @@ export class Pavements {
     if (this.body) reanchorBody(this.body, matrix, rotation);
   }
 
-  rebuild(polys: PavementPolygon[], frame: LocalFrame): void {
-    for (const _ of this.rebuildSteps(polys, frame, () => false)) {
+  rebuild(polys: PavementPolygon[], frame: LocalFrame, cuts = new KerbCutDowns()): void {
+    for (const _ of this.rebuildSteps(polys, frame, () => false, cuts)) {
       /* synchronous compatibility path */
     }
   }
 
   /**
    * Lay `polys` a slice a frame; false if `isStale` turned true before they went in (nothing changed:
-   * the old paving and its collider stay).
+   * the old paving and its collider stay). `cuts`: the 横断歩道's cut-downs (kerbCutDowns.ts) in the
+   * frame, where the paving comes down to a 2 cm step.
    */
   rebuildAsync(
     polys: PavementPolygon[],
     frame: LocalFrame,
     work: FrameWork,
     isStale: () => boolean = () => false,
+    cuts = new KerbCutDowns(),
   ): Promise<boolean> {
-    return work.run(this.rebuildSteps(polys, frame, isStale));
+    return work.run(this.rebuildSteps(polys, frame, isStale, cuts));
   }
 
   private *rebuildSteps(
     polys: PavementPolygon[],
     frame: LocalFrame,
     isStale: () => boolean,
+    cuts: KerbCutDowns,
   ): Generator<void | boolean, boolean> {
     const indexedRings: Vector2[][][] = [];
     const byKind: Record<PavementKind, { pos: number[]; uv: number[]; idx: number[] }> = {
@@ -425,13 +431,16 @@ export class Pavements {
     for (const poly of polys) {
       yield;
       if (isStale()) return false;
-      const outline = poly.rings.map((r) => densify(toLocalRing(r, frame)));
+      const outline = poly.rings.map((r) => densify(toLocalRing(r, frame), cuts));
       if (outline[0].length < 3) continue;
       // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
-      const { rings, pts: flat, tris } = pavingOnCreases(outline, gridOf);
+      const { rings, pts: flat, tris: onCreases } = pavingOnCreases(outline, gridOf);
+      // Finer where a 横断歩道's cut-down bends the paving (its flat meets its ramps).
+      const tris = cuts.refine(flat, onCreases);
       // A wide polygon cut to the mesh is thousands of triangles: let the frame end between the two.
       yield;
-      const heights = liftedHeights(flat, tris, (x, z) => (this.groundAt(x, z) ?? 0) + KERB);
+      const kerbs = flat.map((p) => cuts.kerbAt(p.x, p.y));
+      const heights = liftedHeights(flat, tris, (x, z) => (this.groundAt(x, z) ?? 0) + cuts.kerbAt(x, z));
       // Top surface.
       const b = byKind[poly.kind];
       const base = b.pos.length / 3;
@@ -459,13 +468,15 @@ export class Pavements {
           const c = flat[ic];
           const ya = heights[ia];
           const yc = heights[ic];
+          // Down to the street's surface under it (a cut-down's kerb is 2 cm), and 5 cm into it.
+          const [ka, kc] = [kerbs[ia], kerbs[ic]];
           const k0 = kerb.pos.length / 3;
-          kerb.pos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - KERB - 0.05, c.y, a.x, ya - KERB - 0.05, a.y);
+          kerb.pos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc - 0.05, c.y, a.x, ya - ka - 0.05, a.y);
           const len = a.distanceTo(c);
           kerb.uv.push(0, 1, len, 1, len, 0, 0, 0);
           kerb.idx.push(k0, k0 + 1, k0 + 2, k0, k0 + 2, k0 + 3, k0, k0 + 2, k0 + 1, k0, k0 + 3, k0 + 2);
           const q = colliderPos.length / 3;
-          colliderPos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - KERB, c.y, a.x, ya - KERB, a.y);
+          colliderPos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc, c.y, a.x, ya - ka, a.y);
           colliderIdx.push(q, q + 1, q + 2, q, q + 2, q + 3, q, q + 2, q + 1, q, q + 3, q + 2);
         }
         offset += ring.length;
@@ -499,6 +510,7 @@ export class Pavements {
       this.currentToLocal.identity();
       this.polygons = [];
       this.grid.clear();
+      this.cuts = cuts;
       for (const rings of indexedRings) this.index(rings);
       const oldMeshes = this.meshes;
       this.meshes = [];
@@ -575,6 +587,16 @@ export class Pavements {
     return false;
   }
 
+  /**
+   * The kerb (m) a pavement at (x, z) stands over the ground: KERB, lower in a 横断歩道's cut-down
+   * (kerbCutDowns.ts); 0 off the pavements.
+   */
+  kerbAt(x: number, z: number): number {
+    if (!this.contains(x, z)) return 0;
+    const point = new Vector3(x, 0, z).applyMatrix4(this.currentToLocal);
+    return this.cuts.kerbAt(point.x, point.z);
+  }
+
   clear(): void {
     this.localToCurrent.identity();
     this.currentToLocal.identity();
@@ -587,6 +609,7 @@ export class Pavements {
     this.body = null;
     this.polygons = [];
     this.grid.clear();
+    this.cuts = new KerbCutDowns();
   }
 
   private index(rings: Vector2[][]): void {
@@ -757,15 +780,23 @@ export function liftedHeights(
   return h;
 }
 
-/** Extra vertices along long edges so the paving follows the ground. */
-export function densify(ring: Vector2[]): Vector2[] {
+/**
+ * Extra vertices along long edges so the paving follows the ground: every EDGE_STEP, and where a
+ * 横断歩道's cut-down bends the kerb (`cuts`, KerbCutDowns.bendsAt), so the kerb face follows it down.
+ */
+export function densify(ring: Vector2[], cuts?: KerbCutDowns): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];
     const b = ring[(i + 1) % ring.length];
-    out.push(a);
-    const n = Math.floor(a.distanceTo(b) / EDGE_STEP);
-    for (let k = 1; k < n; k++) out.push(a.clone().lerp(b, k / n));
+    const n = Math.max(1, Math.floor(a.distanceTo(b) / EDGE_STEP));
+    for (let k = 0; k < n; k++) {
+      const p = k === 0 ? a : a.clone().lerp(b, k / n);
+      out.push(p);
+      if (!cuts) continue;
+      const q = a.clone().lerp(b, (k + 1) / n);
+      for (const t of cuts.bendsAt(p, q)) out.push(p.clone().lerp(q, t));
+    }
   }
   return out;
 }

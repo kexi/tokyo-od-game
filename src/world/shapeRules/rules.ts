@@ -25,6 +25,7 @@ import {
   streetChord,
 } from "../ribbon";
 import type { GridOf } from "../terrainSurface";
+import type { KerbCutDowns } from "../kerbCutDowns";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
 import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
@@ -115,6 +116,11 @@ export type ShapeInput = {
    * every 歩道 stands KERB high, as pavements.ts draws it.
    */
   kerbAt?: (x: number, z: number) => number;
+  /**
+   * The 横断歩道's cut-downs the paving is lowered at (kerbCutDowns.ts): the kerb K2 reads where no
+   * kerbAt is given, and where K1 does not judge. Absent: none.
+   */
+  cutDowns?: KerbCutDowns;
 };
 
 export type ShapeRule = {

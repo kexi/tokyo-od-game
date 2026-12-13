@@ -45,6 +45,7 @@ import {
 } from "../src/world/groundFit.ts";
 import { streetProfile } from "../src/world/shapeRules/rules.ts";
 import { planSidewalks, planSummary } from "../src/world/sidewalkPlan.ts";
+import { crosswalkCutDowns, KerbCutDowns } from "../src/world/kerbCutDowns.ts";
 import { BuildDem } from "./demTiles.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
@@ -202,16 +203,26 @@ const named = graph.segments.filter((seg) => seg.plateauRoute).length;
 const planStarted = performance.now();
 const plan = isPlanOff ? null : planSidewalks({ graph, frame, paving: sidewalks, roadAreas });
 const planMs = Math.round(performance.now() - planStarted);
+const drawnSidewalks = plan ? [...sidewalks, ...plan.polygons] : sidewalks;
+// Where the paving drawn lies, for where each 横断歩道's 歩道 begins (kerbCutDowns.ts).
+const drawnIndex = new PolygonIndex(
+  drawnSidewalks.map((p) => ({ kind: "sidewalk" as const, rings: p.rings })),
+  frame,
+);
 const shapeInput: ShapeInput = {
   graph,
   frame,
-  sidewalks: plan ? [...sidewalks, ...plan.polygons] : sidewalks,
+  sidewalks: drawnSidewalks,
   roadAreas,
   heightAt,
   // The surface bends its painted lines at the ground's creases (ribbon.ts rowsOnCreases).
   gridOf: drawnGridOf(frame),
   isOverWater,
   applied,
+  // The kerb the paving is drawn at: 15 cm, down to 2 cm at each 横断歩道 (kerbCutDowns.ts).
+  cutDowns: new KerbCutDowns(
+    crosswalkCutDowns(graph, applied?.crossings ?? [], (x, z) => drawnIndex.has(x, z)),
+  ),
 };
 const { counts, violations } = checkShape(shapeInput);
 // The 歩道 the sidewalk rules found along the streets of 5.5 m and more (km).
