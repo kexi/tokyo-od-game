@@ -330,7 +330,12 @@ export function clearSpot(
   const offRoad = candidates.filter((p) => !kerb.inRoad(graph, p, 0.3));
   const isOutOfMouths = (p: Vector3) => mouths.isClear(p.x, p.z, POLE_RADIUS);
   const outside = offRoad.filter((p) => !isInBuilding(p));
-  return outside.find(isOutOfMouths) ?? outside[0] ?? offRoad.find(isOutOfMouths) ?? offRoad[0] ?? null;
+  const pick = outside.find(isOutOfMouths) ?? outside[0] ?? offRoad.find(isOutOfMouths) ?? offRoad[0] ?? null;
+  // Not on PLATEAU's carriageway drawn (asphalt past the 幅員, 129 車両用 poles at 丸の内・銀座・中野)
+  // when a spot on the paving drawn will do: paving is known land, where the buildings are not yet.
+  const isOnAsphalt = pick !== null && kerb.isOnAsphalt(pick.x, pick.z);
+  if (!isOnAsphalt) return pick;
+  return outside.find((p) => isOutOfMouths(p) && kerb.isPaving(p.x, p.z)) ?? pick;
 }
 
 /**
@@ -1410,6 +1415,7 @@ export class TrafficControl {
         half + POLE_KERB,
         POLE_KERB,
         POLE_KERB_LEAST,
+        true,
       );
       const kerbM =
         across === half + POLE_KERB
@@ -1520,6 +1526,7 @@ export class TrafficControl {
           half + PED_POLE_KERB,
           PED_POLE_KERB,
           POLE_KERB_LEAST,
+          true,
         );
         const kerbSpot = c.pos.clone().add(leftOf(dir, side * out));
         const spot = clearSpot(

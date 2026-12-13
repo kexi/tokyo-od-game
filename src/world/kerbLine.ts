@@ -20,8 +20,20 @@ export class KerbLine {
   /** No paving known: every spot is kept. */
   static readonly none = new KerbLine(() => false);
 
-  /** @param isPaving whether (x, z) (local) is on paving drawn. */
-  constructor(readonly isPaving: (x: number, z: number) => boolean) {}
+  /**
+   * @param isPaving whether (x, z) (local) is on paving drawn.
+   * @param isAsphalt whether (x, z) is on PLATEAU's carriageway drawn (車道部・車道交差部), which can
+   * reach past the street's 幅員 (signal poles step off it onto the paving beyond: isOffAsphalt).
+   */
+  constructor(
+    readonly isPaving: (x: number, z: number) => boolean,
+    readonly isAsphalt: (x: number, z: number) => boolean = () => false,
+  ) {}
+
+  /** Whether (x, z) is on PLATEAU's carriageway drawn, with no paving drawn over it. */
+  isOnAsphalt(x: number, z: number): boolean {
+    return !this.isPaving(x, z) && this.isAsphalt(x, z);
+  }
 
   /**
    * How far across the street (m from the centreline at `pos`, on the `side` leftOf `dir` points to)
@@ -30,7 +42,8 @@ export class KerbLine {
    * street's 歩道 edge to REACH_OUT past the kerb the 幅員 gives. Kept at `wanted` where no paving
    * begins there, or where the spot found is not on paving (a 歩道 narrower than `kerbM`). On a 歩道
    * too narrow to leave WALK_CLEAR behind it, nearer the kerb, down to `least`. Never nearer than
-   * LANE_CLEAR to the lanes the cars drive (a street whose line runs off PLATEAU's).
+   * LANE_CLEAR to the lanes the cars drive (a street whose line runs off PLATEAU's). `isOffAsphalt`
+   * (signal poles): where it would stand on PLATEAU's carriageway drawn, onto the paving past it.
    */
   across(
     seg: Segment,
@@ -40,6 +53,7 @@ export class KerbLine {
     wanted: number,
     kerbM: number,
     least = kerbM,
+    isOffAsphalt = false,
   ): number {
     const len = Math.hypot(dir.x, dir.z) || 1;
     const ux = (side * dir.z) / len;
@@ -67,6 +81,24 @@ export class KerbLine {
         return on(at) ? at : wanted;
       }
       wasOn = isOn;
+    }
+    return isOffAsphalt ? this.pavingPastAsphalt(pos, ux, uz, wanted, least) : wanted;
+  }
+
+  /**
+   * `wanted` on PLATEAU's carriageway drawn, with no 歩道 begun before it: moved `least` onto the
+   * paving drawn that begins past the asphalt within ASPHALT_REACH, else kept. Only onto paving:
+   * past the asphalt with none drawn lies land the game does not know yet (the buildings come
+   * later), and stepping off the asphalt alone put signal poles into buildings (12 → 15, Mac #324).
+   */
+  private pavingPastAsphalt(pos: Vector3, ux: number, uz: number, wanted: number, least: number): number {
+    const at = (d: number) => [pos.x + ux * d, pos.z + uz * d] as const;
+    if (!this.isOnAsphalt(...at(wanted))) return wanted;
+    const on = (d: number) => this.isPaving(...at(d));
+    for (let d = wanted + SCAN_STEP; d < wanted + ASPHALT_REACH + SCAN_STEP; d += SCAN_STEP) {
+      if (!on(d)) continue;
+      const spot = edgeBetween(on, d - SCAN_STEP, d) + least;
+      return on(spot) ? spot : wanted;
     }
     return wanted;
   }
@@ -119,6 +151,12 @@ const SCAN_INSIDE = 2;
  */
 const REACH_OUT = 3;
 const SCAN_STEP = 0.25;
+/**
+ * How far past its spot a signal pole on the asphalt drawn looks for paving (m): the Mac found room
+ * for 45 of 91 such poles within 4 m, the arm growing with the step (median 4.1 m → 7.2 m when
+ * moved anywhere).
+ */
+const ASPHALT_REACH = 4;
 /**
  * The walkway a thing on a 歩道 leaves behind it (m): 1.5 m, the 有効幅員 構造令 第11条第3項 asks
  * at the least (移動等円滑化基準 第4条's 2 m with its 経過措置). On a 歩道 narrower than kerbM plus

@@ -206,6 +206,42 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     expect(Math.abs(after!.z)).toBeGreaterThan(lanes);
   });
 
+  it("step a signal pole off the asphalt drawn onto the 歩道 past it, never onto unknown land", () => {
+    const graph = new RoadGraph([street(0, 400, 16)], frame);
+    const seg = graph.segments[0];
+    const { pos, dir } = graph.sample(seg, 200);
+    // PLATEAU 車道部 drawn 4 m past the 幅員's edge (8 m), its 歩道 from 12 m to 16 m: past the
+    // kerb scan's reach (wanted − kerbM + 3 = 11 m), so only the asphalt step finds it.
+    const asphalt = (_x: number, z: number) => Math.abs(z) < 12;
+    const withPaving = new KerbLine((_x, z) => Math.abs(z) >= 12 && Math.abs(z) <= 16, asphalt);
+    expect(withPaving.across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5)).toBeCloseTo(9.2, 5);
+    const stepped = withPaving.across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5, true);
+    expect(stepped).toBeCloseTo(12.5, 1);
+    // No 歩道 past the asphalt: the pole stays (the land past it may be a building's).
+    const bare = new KerbLine(() => false, asphalt);
+    expect(bare.across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5, true)).toBeCloseTo(9.2, 5);
+    // Off the asphalt already: kept.
+    const narrow = new KerbLine(
+      () => false,
+      (_x, z) => Math.abs(z) < 8,
+    );
+    expect(narrow.across(seg, pos, dir, 1, 8.5, 0.3, 0.3, true)).toBeCloseTo(8.5, 5);
+  });
+
+  it("let clearSpot take a spot on the 歩道 drawn over one on the asphalt drawn", () => {
+    const graph = new RoadGraph([street(0, 400, 16)], frame);
+    const kerb = new KerbLine(
+      (_x, z) => Math.abs(z) >= 10,
+      (_x, z) => Math.abs(z) < 10,
+    );
+    const onAsphalt = new Vector3(200, 0, -9.2);
+    const onPaving = new Vector3(200, 0, -10.5);
+    expect(clearSpot(graph, [onAsphalt, onPaving], undefined, kerb)).toBe(onPaving);
+    // Without paving among the candidates the first stands, as before.
+    expect(clearSpot(graph, [onAsphalt], undefined, kerb)).toBe(onAsphalt);
+    expect(clearSpot(graph, [onAsphalt, onPaving])).toBe(onAsphalt);
+  });
+
   it("let a signal pole stand on the 歩道 drawn inside the 幅員 (clearSpot), never on the lanes", () => {
     const { graph, lanes, kerbAt, kerb } = setUp((h) => h + 0.1);
     const onPaving = new Vector3(200, 0, -(kerbAt + 1.2));
