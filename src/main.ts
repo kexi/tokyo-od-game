@@ -104,6 +104,7 @@ import { sightLines } from "./world/streetTreePlan";
 import { dayOfYear } from "./world/streetTreeSeason";
 import { PolygonIndex } from "./world/polygonIndex";
 import { KerbLine } from "./world/kerbLine";
+import { crosswalkMouthsOf } from "./world/crosswalkMouths";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
@@ -1750,7 +1751,11 @@ async function main(): Promise<void> {
     await measure("orbis", () => orbis.rebuild(graph, frame));
     await measure(
       "streetLights",
-      () => streetLights.rebuildAsync(graph, work, { kerb: kerbLine, mouths: control.crosswalkMouths }),
+      () =>
+        streetLights.rebuildAsync(graph, work, {
+          kerb: kerbLine,
+          mouths: crosswalkMouthsOf(graph, applied?.crossings ?? [], kerbLine),
+        }),
       true,
     );
     await measure(

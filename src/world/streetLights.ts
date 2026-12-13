@@ -208,6 +208,11 @@ export function isUnderDeck(overhead: Overhead, ground: number, height: number):
 
 /** Pole foot behind the carriageway edge (on the pavement, clear of the kerb). */
 const SETBACK = 0.6;
+/**
+ * …and on a 歩道 too narrow to leave 1.5 m behind it (kerbLine.ts WALK_CLEAR): just behind the
+ * 150 mm kerb block, in the 0.5 m 路上施設帯 (構造令 第11条第3項).
+ */
+const SETBACK_LEAST = 0.25;
 // A fixed bearing (not along the usual N–S / E–W grid) that picks the lit side of one-sided
 // streets: the same physical side whichever way a segment's points run.
 const SIDE_PICK = new Vector3(0.6, 0, -0.8);
@@ -321,7 +326,7 @@ export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator
         if (graph.carriagewaysAt(probe, 0.3).length > 0) continue;
         // SETBACK behind the kerb drawn: inside the 幅員's edge where it takes the 歩道 in, there
         // only when clear of every street's lanes (else at the 幅員's edge, as before).
-        const across = kerb.across(seg, pos, dir, side, half + SETBACK, SETBACK);
+        const across = kerb.across(seg, pos, dir, side, half + SETBACK, SETBACK, SETBACK_LEAST);
         if (across !== half + SETBACK) {
           leftOf(dir, side * across, out);
           probe.set(pos.x + out.x, 0, pos.z + out.z);
