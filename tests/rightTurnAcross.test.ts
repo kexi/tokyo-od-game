@@ -1,4 +1,3 @@
-import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { AutoDriver, type DriveObstacle, type DriveWorld } from "../src/game/autoDriver";
