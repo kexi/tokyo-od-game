@@ -12,7 +12,7 @@ import {
   type Matrix4,
   type Quaternion,
   type Scene,
-} from "three";
+} from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import { towardEye } from "../render/renderer";
 import { SIGN, type PlacedSign } from "./regulations";

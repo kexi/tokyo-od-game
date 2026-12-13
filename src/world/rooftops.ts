@@ -11,10 +11,10 @@ import {
   type Object3D,
   type Scene,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
+import { mergeGeometries } from "../gpu";
+import { MeshStandardNodeMaterial } from "../gpu";
 import { GRAPHICS, QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";
 import type { GraphicsSettings } from "../graphics";

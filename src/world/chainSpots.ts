@@ -11,9 +11,9 @@ import {
   Texture,
   TextureLoader,
   Vector3,
-} from "three";
-import { attribute, texture, uv } from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+  MeshStandardNodeMaterial,
+} from "../gpu";
+import { attribute, texture, uv } from "../gpu/shader";
 import sheetUrl from "../../assets/chainspots/textures/chainspots.png?url";
 import { QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";

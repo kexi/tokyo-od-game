@@ -1,5 +1,12 @@
-import { type BufferGeometry, type Material, Mesh, SRGBColorSpace, TextureLoader, type Texture } from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import {
+  type BufferGeometry,
+  type Material,
+  Mesh,
+  SRGBColorSpace,
+  TextureLoader,
+  type Texture,
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { UntonemappedBasicMaterial } from "../render/untonemapped";
 import { sharedDraco } from "../render/draco";
 import { PED_HEAD, PUSH_BUTTON_BOX, SIGNAL_HEADS, VEHICLE_HEAD } from "../signals/heads";

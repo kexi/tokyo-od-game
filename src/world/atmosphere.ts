@@ -1,5 +1,5 @@
-import { type Fog, Vector3, Vector4 } from "three";
-import type { Node } from "three/webgpu";
+import { type Fog, Vector3, Vector4 } from "../gpu";
+import type { Node } from "../gpu";
 import {
   abs,
   cameraPosition,
@@ -19,7 +19,7 @@ import {
   smoothstep,
   uniform,
   vec3,
-} from "three/tsl";
+} from "../gpu/shader";
 
 /**
  * Depth fog as the air does it, for every material with `fog` on (the scene's fogNode):

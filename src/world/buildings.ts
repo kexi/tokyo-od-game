@@ -1,9 +1,9 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { BUILDING_GROUPS } from "../physics/groups";
 import { reanchorCollider } from "../physics/reanchor";
-import { DEFAULT_LRU_CACHE, LRUCache, TilesRenderer } from "3d-tiles-renderer";
-import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "3d-tiles-renderer/three";
-import { GLTFExtensionsPlugin, LoadRegionPlugin, SphereRegion } from "3d-tiles-renderer/plugins";
+import { DEFAULT_LRU_CACHE, LRUCache, TilesRenderer } from "../tiles";
+import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "../tiles";
+import { GLTFExtensionsPlugin, LoadRegionPlugin, SphereRegion } from "../tiles";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -18,7 +18,7 @@ import {
   type Material,
   type Object3D,
   type Scene,
-} from "three";
+} from "../gpu";
 import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET } from "../config";
 import { QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";

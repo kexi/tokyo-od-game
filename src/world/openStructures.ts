@@ -1,0 +1,254 @@
+/**
+ * PLATEAU's 無壁舎 (bldg:class 普通無壁舎 / 堅ろう無壁舎: a roof with no walls, such as a ペデストリアン
+ * デッキ, a station's platform roof or a canopy) drawn as what they are: a slab up in the air with the
+ * space under it open, not a solid block down to the ground.
+ *
+ * Why: LOD1 extrudes every building from the ground to its measured height, so a deck that spans a
+ * street became a wall across it. 秋葉原駅前 (35.69954, 139.77263): a 普通無壁舎 21 × 93 m and 8.7 m
+ * high (the deck from 秋葉原ダイビル to UDX) stood across the 25 m street between them, and the
+ * 総武線 platform roofs (232 × 26 m, 20 m high) stood on the ground as long walls.
+ *
+ * How: every vertex of such a building below its top less OPEN_SLAB.value is raised to that height,
+ * along the ellipsoid's up. The LOD1 walls are single quads from the ground to the roof, so this keeps
+ * a closed box (walls, roof and floor), only shorter. A low one (a carport, a small canopy) whose slab
+ * would leave less than CLEARANCE_HEIGHT (構造令 第12条, 4.5 m) under it is left as it is: no car
+ * drives under it anyway, and a slab at knee height would only be a bar to hit.
+ *
+ * Only one that a street runs under (a GSI ground centreline, not an expressway's, crosses its
+ * outline: openOverStreets) is raised. The others stay solid, as LOD1 draws them: a slab with nothing
+ * under it floats in the air where LOD1 has no columns and no viaduct (the 料金所 roofs by the 汐留
+ * and 浜崎橋 ramps, 2026-12-13, after the first version raised every 無壁舎), while a deck over a street
+ * floating is what lets the street through.
+ *
+ * Run on the tile's geometry before the façade preparation (buildingFacadePlugin.ts), so the walls,
+ * the ECEF copy the landmark cut reads, and the colliders built from the triangles all see the slab.
+ */
+
+import { type BufferGeometry, type Matrix4, Vector3 } from "../gpu";
+import type { Assumption } from "../expressway/assumptions";
+import { ecefToGeodetic } from "../geo/ellipsoid";
+import { latToTileY, lonToTileX } from "../geo/tiles";
+import { CLEARANCE_HEIGHT } from "../law/roadStandards";
+import { gsiVectorTile } from "./gsiVectorTiles";
+import { OSM_EXPRESSWAY_KIND } from "./roadClass";
+import type { RoadLine } from "./roads";
+import { ROAD_TILE_ZOOM, roadLinesOfTile } from "./roadTiles";
+
+/** How thick the slab of a 無壁舎 is drawn (m): the deck or roof and its edge. */
+export const OPEN_SLAB: Assumption<number> = {
+  value: 1,
+  verified: false,
+  reason:
+    "未確認。LOD1 は屋根の高さしか持たず、床版・屋根の厚さはデータに無い。歩道橋・デッキの桁と高欄、駅の上屋の屋根が遠目に板に見える厚さとして決めた",
+};
+
+/** PLATEAU's bldg:class for a building with no walls (codelist: 3003 普通無壁舎, 3004 堅ろう無壁舎). */
+export function isOpenClass(value: unknown): boolean {
+  return typeof value === "string" && value.includes("無壁舎");
+}
+
+/** 1 for each feature id whose bldg:class is a 無壁舎; null when the tile has none (nothing to do). */
+export function openFeatures(classes: ArrayLike<unknown> | null): Uint8Array | null {
+  if (!classes) return null;
+  const open = new Uint8Array(classes.length);
+  let count = 0;
+  for (let i = 0; i < classes.length; i++) {
+    if (!isOpenClass(classes[i])) continue;
+    open[i] = 1;
+    count++;
+  }
+  return count > 0 ? open : null;
+}
+
+// WGS84, for the ellipsoid's up at the mesh.
+const A2 = 6378137 ** 2;
+const B2 = 6356752.314245 ** 2;
+
+/**
+ * Raise the floors of the 無壁舎 in `geometry` (positions in the mesh's frame, `matrixWorld` taking
+ * them to ECEF). `open[id]` is 1 for a 無壁舎 feature. Returns how many buildings were raised.
+ * Why one up for the whole mesh: a tile spans a few km at most, and over a 20 m height the
+ * ellipsoid's up turns by less than a centimetre across it.
+ */
+export function liftOpenStructures(geometry: BufferGeometry, matrixWorld: Matrix4, open: Uint8Array): number {
+  const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
+  const pos = geometry.getAttribute("position");
+  if (!ids || !pos || pos.count === 0) return 0;
+  const n = pos.count;
+  const v = new Vector3();
+  const world = new Float64Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(matrixWorld);
+    world[i * 3] = v.x;
+    world[i * 3 + 1] = v.y;
+    world[i * 3 + 2] = v.z;
+  }
+  const up = new Vector3(world[0] / A2, world[1] / A2, world[2] / B2).normalize();
+  const height = new Float64Array(n);
+  const low = new Map<number, number>();
+  const high = new Map<number, number>();
+  for (let i = 0; i < n; i++) {
+    const id = ids.getX(i);
+    if (open[id] !== 1) continue;
+    const h = world[i * 3] * up.x + world[i * 3 + 1] * up.y + world[i * 3 + 2] * up.z;
+    height[i] = h;
+    low.set(id, Math.min(low.get(id) ?? Infinity, h));
+    high.set(id, Math.max(high.get(id) ?? -Infinity, h));
+  }
+  const floors = new Map<number, number>();
+  for (const [id, top] of high) {
+    const floor = top - OPEN_SLAB.value;
+    const isClear = floor - low.get(id)! >= CLEARANCE_HEIGHT.value;
+    if (isClear) floors.set(id, floor);
+  }
+  if (floors.size === 0) return 0;
+  const back = matrixWorld.clone().invert();
+  for (let i = 0; i < n; i++) {
+    const floor = floors.get(ids.getX(i));
+    const isBelow = floor !== undefined && height[i] < floor;
+    if (!isBelow) continue;
+    const rise = floor - height[i];
+    v.set(world[i * 3] + up.x * rise, world[i * 3 + 1] + up.y * rise, world[i * 3 + 2] + up.z * rise);
+    v.applyMatrix4(back);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  pos.needsUpdate = true;
+  return floors.size;
+}
+
+/** [lon, lat]. */
+export type LonLat = [number, number];
+
+/**
+ * Each 無壁舎's outline seen from above: the convex hull (lon/lat) of its vertices. Why a hull, not
+ * the footprint ring: LOD1 gives triangles, not rings, and a deck or a roof is a strip or a box.
+ */
+export function openHulls(
+  geometry: BufferGeometry,
+  matrixWorld: Matrix4,
+  open: Uint8Array,
+): Map<number, LonLat[]> {
+  const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
+  const pos = geometry.getAttribute("position");
+  const points = new Map<number, LonLat[]>();
+  if (!ids || !pos) return points;
+  const v = new Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const id = ids.getX(i);
+    if (open[id] !== 1) continue;
+    v.fromBufferAttribute(pos, i).applyMatrix4(matrixWorld);
+    const g = ecefToGeodetic(v.x, v.y, v.z);
+    const list = points.get(id);
+    const point: LonLat = [g.lon, g.lat];
+    if (list) list.push(point);
+    else points.set(id, [point]);
+  }
+  const hulls = new Map<number, LonLat[]>();
+  for (const [id, list] of points) hulls.set(id, convexHull(list));
+  return hulls;
+}
+
+/** Twice the signed area of o, a, b: > 0 when b is left of o → a. */
+function cross(o: LonLat, a: LonLat, b: LonLat): number {
+  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+}
+
+/** Andrew's monotone chain, counter-clockwise, no repeated first point. */
+function convexHull(points: LonLat[]): LonLat[] {
+  const sorted = points.toSorted((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list: LonLat[]) => {
+    const out: LonLat[] = [];
+    for (const p of list) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
+      out.push(p);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(sorted), ...half(sorted.toReversed())];
+}
+
+function isInside(hull: LonLat[], x: number, y: number): boolean {
+  let isIn = false;
+  for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+    const [ax, ay] = hull[i];
+    const [bx, by] = hull[j];
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) isIn = !isIn;
+  }
+  return isIn;
+}
+
+function segmentsCross(a: LonLat, b: LonLat, c: LonLat, d: LonLat): boolean {
+  const side = (p: LonLat, q: LonLat, r: LonLat) => Math.sign(cross(p, q, r));
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+}
+
+/** Whether one of `lines`' centrelines runs under `hull`: a point of it inside, or a piece across an edge. */
+export function crossesStreet(hull: LonLat[], lines: readonly RoadLine[]): boolean {
+  if (hull.length < 3) return false;
+  const xs = hull.map((p) => p[0]);
+  const ys = hull.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (const line of lines) {
+    const c = line.coords;
+    for (let k = 0; k + 3 < c.length; k += 2) {
+      const a: LonLat = [c[k], c[k + 1]];
+      const b: LonLat = [c[k + 2], c[k + 3]];
+      const isAwayX = Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1;
+      const isAwayY = Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1;
+      if (isAwayX || isAwayY) continue;
+      if (isInside(hull, a[0], a[1]) || isInside(hull, b[0], b[1])) return true;
+      for (let i = 0, j = hull.length - 1; i < hull.length; j = i++) {
+        if (segmentsCross(a, b, hull[j], hull[i])) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The streets of the z16 tiles (x, y) a slab may be raised over: GSI ground centrelines, no expressway, no tunnel. */
+export type StreetsOf = (tiles: ReadonlyArray<[number, number]>) => Promise<RoadLine[]>;
+
+/**
+ * The GSI streets of the tiles, through the cache the road layer fills (the tiles round the car are
+ * there already). A tile that fails gives none: its 無壁舎 then stay solid, as before.
+ */
+export const gsiStreets: StreetsOf = async (tiles) => {
+  const read = async ([x, y]: [number, number]): Promise<RoadLine[]> => {
+    try {
+      const tile = await gsiVectorTile(ROAD_TILE_ZOOM, x, y);
+      return tile ? roadLinesOfTile(tile, x, y) : [];
+    } catch {
+      return [];
+    }
+  };
+  const lines = (await Promise.all(tiles.map(read))).flat();
+  return lines.filter((line) => line.kind !== OSM_EXPRESSWAY_KIND && !line.tunnel);
+};
+
+/** 1 for each 無壁舎 a street runs under (the ones to raise: liftOpenStructures); null for none. */
+export async function openOverStreets(
+  geometry: BufferGeometry,
+  matrixWorld: Matrix4,
+  open: Uint8Array,
+  streets: StreetsOf = gsiStreets,
+): Promise<Uint8Array | null> {
+  const hulls = openHulls(geometry, matrixWorld, open);
+  if (hulls.size === 0) return null;
+  const tiles = new Map<string, [number, number]>();
+  for (const hull of hulls.values()) {
+    const xs = hull.map((p) => Math.floor(lonToTileX(p[0], ROAD_TILE_ZOOM)));
+    const ys = hull.map((p) => Math.floor(latToTileY(p[1], ROAD_TILE_ZOOM)));
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x++)
+      for (let y = Math.min(...ys); y <= Math.max(...ys); y++) tiles.set(`${x}/${y}`, [x, y]);
+  }
+  const lines = await streets([...tiles.values()]);
+  const lift = new Uint8Array(open.length);
+  let count = 0;
+  for (const [id, hull] of hulls) {
+    if (!crossesStreet(hull, lines)) continue;
+    lift[id] = 1;
+    count++;
+  }
+  return count > 0 ? lift : null;
+}

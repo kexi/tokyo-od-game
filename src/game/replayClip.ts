@@ -1,4 +1,4 @@
-import { Quaternion, Vector3, type Object3D } from "three";
+import { Quaternion, Vector3, type Object3D } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import type { BicycleVariant } from "../world/bicycleModel";
 import type { HumanColors } from "../world/human";

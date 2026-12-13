@@ -14,7 +14,7 @@ import { z } from "zod";
  * - the line's own keys (ts, level, event, traceId, spanId, parentId) are never event fields.
  *
  * Why not z.enum for kinds (violation kind, unit kind…): the schemas would have to import the game
- * modules that define them (three.js and the world among them) into the logger, which boot.ts and
+ * modules that define them (the renderer and the world among them) into the logger, which boot.ts and
  * the Node scripts load first; a string keeps the logger a leaf module. Strict objects still catch
  * a renamed or misspelt field, which is what goes wrong at call sites.
  */
@@ -166,6 +166,7 @@ export const LOG_EVENTS = {
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count, toneMap: z.string() }),
+  gpu_error: warning({ error }),
   /** src/render/grade.ts could not load the colour table: the picture is not graded. */
   grade_lut_failed: failedWith(),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),
@@ -195,6 +196,7 @@ export const LOG_EVENTS = {
   pole_posters_texture_failed: failedWith(),
   /** The 都市高速 entrance marks' sheet (assets/expressway/entrance/entrance.png) did not load: no paving, boards or ETC gates. */
   entrance_marks_texture_failed: failedWith(),
+  toll_booths_failed: failedWith(),
   /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
   signboard_texture_failed: failedWith(),
   /** src/world/chainSpots.ts could not load assets/chainspots/textures/chainspots.png: the shop fronts stay plain. */
@@ -459,7 +461,15 @@ export const LOG_EVENTS = {
     /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
     roadAreas: count,
     roadAreaTriangles: count,
-    order: z.enum(["afterDecks", "beforeDecks", "onDecks"]),
+    /** `plan`: laid again for the sidewalk plan of streets installed after it (sidewalkPlan.ts). */
+    order: z.enum(["afterDecks", "beforeDecks", "onDecks", "plan"]),
+    /**
+     * The sidewalk plan's 歩道 laid with PLATEAU's (km both sides, by source; pieces), and the time
+     * planning took. Absent with no streets of the load yet, or with ?sidewalks=plateau.
+     */
+    sidewalkPlan: z
+      .object({ lod1: z.number(), rule: z.number(), polygons: count, ms: z.number() })
+      .optional(),
     deckSpans: count,
     sinceArrivalMs: z.number(),
     durationMs: z.number(),
@@ -482,9 +492,9 @@ export const LOG_EVENTS = {
   /**
    * Laying a load's PLATEAU paving failed (main.ts): on its tiles' arrival (`arrival`, the tiles'
    * fetch included), once PavingOrder let it go (`released`), or in the check after its decks
-   * landed (`deckCheck`).
+   * landed (`deckCheck`), or laid again with the sidewalk plan of streets installed after it (`plan`).
    */
-  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
+  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck", "plan"]) }),
   /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
   pavements_dropped: info({
     load: count,
@@ -572,13 +582,15 @@ export const LOG_EVENTS = {
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
-   * streets, `kerb` places for a car on the carriageway, and why the carriageway's others take none
+   * streets (main and minor), `kerb` places for a car on the carriageway, `mirrors` カーブミラー at narrow
+   * junctions, and why the carriageway's others take none
    * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
    * `busStops`: the stops known by then (0: the bus network had not loaded).
    */
   kerbside_planned: info({
     frontage: count,
     kerb: count,
+    mirrors: count,
     busStops: count,
     skipped: counts,
     durationMs: z.number(),
@@ -586,7 +598,8 @@ export const LOG_EVENTS = {
   /**
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
-   * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * of them on the carriageway; also pot, planter, aircon, garbageNet, garbageBox, noboriA/B, standBoard,
+   * postbox, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
    * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({
@@ -1862,6 +1875,7 @@ export const LOG_EVENTS = {
     unmatchedNames: ids,
   }),
   geoid_written: info({ points: count, minM: z.number(), maxM: z.number() }),
+  toll_booths_written: info({ out: z.string(), booths: count, gantries: count }),
   jartic_download: info({ month: z.string(), link: z.string() }),
   jartic_parsed: info({
     counts,
@@ -2236,6 +2250,10 @@ export const LOG_EVENTS = {
      * and the length with a 歩道 (km).
      */
     sidewalks: z.object({ judgedKm: z.number(), sidewalkKm: z.number() }).optional(),
+    /** The sidewalk plan's 歩道 where PLATEAU draws none (km, both sides), absent with --no-plan. */
+    sidewalkPlan: z
+      .object({ lod1: z.number(), rule: z.number(), polygons: z.number(), ms: z.number() })
+      .optional(),
     checkMs: milliseconds,
     file: z.string(),
   }),

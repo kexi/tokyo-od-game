@@ -1,12 +1,16 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { Group } from "three";
+import { Group } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { dropLoadRecords } from "../src/world/buildings";
 
 const ROOT = join(import.meta.dirname, "..");
 
+/** The tiles renderer makes the records (src/tiles, as the library did from node_modules): not scanned. */
+const TILES = join(ROOT, "src", "tiles");
+
 function sources(dir: string): string[] {
+  if (dir === TILES) return [];
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return sources(path);

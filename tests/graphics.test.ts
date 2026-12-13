@@ -86,49 +86,11 @@ describe("画質", () => {
     });
   });
 
-  describe("描画方式", () => {
-    it("starts on 自動 (WebGPU where the browser has it), on a phone too", () => {
-      expect(defaultGraphics(false).backend).toBe("auto");
-      expect(defaultGraphics(true).backend).toBe("auto");
-    });
-
-    it("is a row of its own that takes effect on reload", () => {
-      const row = GRAPHICS_ITEMS.find((i) => i.key === "backend");
-      expect(row?.label).toBe("graphics.backend");
-      expect([ja["graphics.backend"], en["graphics.backend"], zh["graphics.backend"]]).toEqual([
-        "描画方式",
-        "Renderer",
-        "渲染方式",
-      ]);
-      expect(row?.onReload).toBe(true);
-      expect(row?.options.map((o) => o.value)).toEqual(["auto", "webgl"]);
-    });
-
-    it("says in every language which backend is running, and why WebGL 2 when it is", () => {
-      const keys = [
-        "graphics.running",
-        "graphics.runningWebgpu",
-        "graphics.runningWebglAsked",
-        "graphics.runningWebglFallback",
-      ] as const;
-      for (const dict of [ja, en, zh]) for (const key of keys) expect(dict[key]).toBeTruthy();
-      for (const dict of [ja, en, zh]) expect(dict["graphics.running"]).toContain("{backend}");
-    });
-
-    it("is not a quality level: WebGL 2 keeps the preset, and a preset keeps WebGL 2", () => {
-      const webgl = withItem(withPreset("high"), "backend", "webgl");
-      expect(webgl.backend).toBe("webgl");
-      expect(webgl.preset).toBe("high");
-      const low = withPreset("low", webgl);
-      expect(low.backend).toBe("webgl");
-      expect(low.shadows).toBe("off");
-    });
-
-    it("is remembered, and an unknown stored value falls back to 自動", () => {
-      expect(parseGraphics({ backend: "webgl" }, false).backend).toBe("webgl");
-      expect(parseGraphics({ backend: "vulkan" }, false).backend).toBe("auto");
-      expect(parseGraphics({ backend: "webgl", bloom: "low" }, false).preset).toBe("custom");
-    });
+  it("ignores legacy renderer choices and keeps independent quality settings", () => {
+    expect(parseGraphics({ backend: "webgl", bloom: "low" }, false)).toEqual(
+      withItem(defaultGraphics(false), "bloom", "low"),
+    );
+    for (const dict of [ja, en, zh]) expect(dict["graphics.runningWebgpu"]).toBe("WebGPU");
   });
 
   describe("シェーダーの事前作成", () => {
@@ -147,15 +109,13 @@ describe("画質", () => {
       expect(parseGraphics({ shaderPrebuild: "off" }, true).shaderPrebuild).toBe("off");
     });
 
-    it("is not a quality level: off keeps the preset, a preset keeps off, and 描画方式 stays too", () => {
+    it("is not a quality level: off keeps the preset, and a preset keeps off", () => {
       const off = withItem(withPreset("high"), "shaderPrebuild", "off");
       expect(off.shaderPrebuild).toBe("off");
       expect(off.preset).toBe("high");
-      const both = withItem(off, "backend", "webgl");
       for (const preset of ["ultra", "high", "medium", "low"] as const) {
-        const chosen = withPreset(preset, both);
+        const chosen = withPreset(preset, off);
         expect(chosen.shaderPrebuild).toBe("off");
-        expect(chosen.backend).toBe("webgl");
         expect(chosen.preset).toBe(preset);
       }
       expect(PRESET_ITEMS.map((i) => i.key)).not.toContain("shaderPrebuild");

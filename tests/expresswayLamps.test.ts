@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Object3D, Scene } from "three";
+import { Object3D, Scene } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { PARAPET_WIDTH } from "../src/expressway/assumptions";
 import { LocalFrame } from "../src/geo/frame";

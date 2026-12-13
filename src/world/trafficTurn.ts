@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { cornerPath, deflection } from "../game/drivePath";
 import { leftOf } from "./roads";
 

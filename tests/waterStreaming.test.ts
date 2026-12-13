@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BufferGeometry, Mesh, Scene, Sphere, Vector3 } from "three";
+import { BufferGeometry, Mesh, Scene, Sphere, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";

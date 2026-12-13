@@ -62,7 +62,6 @@ const ULTRA = {
   viewDistance: "far",
   traffic: "many",
   antialias: "on",
-  backend: "auto",
 };
 const STORAGE = {
   "tod.graphics": JSON.stringify(ULTRA),
@@ -95,7 +94,7 @@ async function session(name, { start = null, time, weather }) {
       state = await b.evaluate("window.__game?.getState()").catch(() => null);
     }
     if (state !== "ready") throw new Error(`${name}: the game did not load (${state})`);
-    const backend = await b.evaluate("window.__game.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2'");
+    const backend = await b.evaluate("window.__game.renderInfo.backend");
     log("session", { name, backend });
     await b.evaluate("window.__clock.start()");
     await b.evaluate(`(${stage})(${JSON.stringify(CUT.cards)})`);

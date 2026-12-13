@@ -1,4 +1,4 @@
-import { Group, PerspectiveCamera, Scene } from "three";
+import { Group, PerspectiveCamera, Scene } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { Cockpit } from "../src/game/cockpit";
 import type { FrameComposer } from "../src/render/frame";

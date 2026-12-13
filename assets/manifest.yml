@@ -731,18 +731,19 @@ assets:
     notes: agy への委譲ジョブ agy-7b811c で作り、システムフォントの使用とフォールバックを Claude Code が直した。grille.png は cockpit とパトカーも使う。
 
   - id: kerbside-parts
-    name: 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン）
+    name: 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・カーブミラー）
     purpose: >-
       道の脇に並ぶ飲み物の自動販売機（光る窓 2 種）、空き容器の回収箱、スタンドを立てたママチャリ、家の前や路肩に停めた軽ワゴン。
-      ゲームが部品ごとにインスタンス描画し、色を 1 台ずつ変える。
+      建物の前の鉢植え・プランター・エアコンの室外機・ゴミ集積所のネットと箱・のぼり 2 種・A 型の立て看板・郵便ポスト（印なし）、
+      狭い交差点のカーブミラー（支柱と鏡 1 枚）。ゲームが部品ごとにインスタンス描画し、色を 1 つずつ変える。
     kind: model
     files: [public/models/kerbside.glb]
     generator: { script: scripts/blender/kerbside_parts.py, recipe: make-kerbside-models }
     made_by: blender-cli
-    source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機の一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカーの名前・ロゴ・車種の形は入れていない。ナンバープレートは無地）
+    source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機・室外機・ゴミ集積ボックス・ポスト・カーブミラーの一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカー・家電メーカーの名前・ロゴ・車種の形、郵便の印は入れていない。ナンバープレートは無地）
     license: repo
     used_by: [src/world/kerbside.ts]
-    inputs: [kerbside-parts-spec, vending-display]
+    inputs: [kerbside-parts-spec, vending-display, streetside-signs]
     docs: [knowledge/kerbside.md]
     notes: 寸法は assets/kerbside/parts.json（src/world/kerbsideSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。普通車は car.glb の CarLow を使う。
 
@@ -766,6 +767,19 @@ assets:
     generator: { script: scripts/textures/vending_textures.py, recipe: make-kerbside-models }
     made_by: procedural
     source: 自作（Pillow で無地の缶・ボトルを描画。文字は一般名詞の「ドリンク」「つめたい」「あたたかい」と値段だけで、飲料メーカー・商品の名前・ロゴ・配色の写しは無い。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/kerbside.md]
+
+  - id: streetside-signs
+    name: のぼりと立て看板の図柄
+    purpose: 店先ののぼり 2 種（赤地に「営業中」、黄地に「大売出し」）と A 型の立て看板の黒板（本日のおすすめ・品書き 3 行・営業中）。kerbside-parts に埋め込む。
+    kind: texture
+    files: [assets/kerbside/textures/streetside_signs.png]
+    generator: { script: scripts/textures/streetside_textures.py, recipe: make-kerbside-models }
+    made_by: procedural
+    source: 自作（Pillow で描画。文字は一般名詞の「営業中」「大売出し」「本日のおすすめ」「ランチ」「日替わり定食」「コーヒー」と値段だけで、店・メーカーの名前・ロゴは無い。文字は Noto Sans JP を画像に描いたもの）
     license: repo
     used_by: []
     inputs: [noto-sans-jp]
@@ -1160,6 +1174,21 @@ assets:
       カードの左下に出典（PLATEAU を加工して作成・© OpenStreetMap contributors・地理院タイル）を書いた。題字は Noto Sans JP。
     license: [repo, PDL-1.0, ODbL-1.0]
     used_by: [index.html]
+    inputs: [noto-sans-jp]
+
+  - id: favicon
+    name: ファビコン
+    purpose: >-
+      ブラウザのタブ・ブックマーク・ホーム画面に出るアイコン。スタート画面の「法令厳守」の板と同じ色で、
+      白地に赤い輪、青い太字の「法」の丸い板（実在の標識には無い図柄）。favicon.ico は 16・32・48 px、
+      icon-192.png は透過、apple-touch-icon.png（180 px）はテーマ色の紺の地に載せる。
+    kind: image
+    files: [public/favicon.ico, public/icon-192.png, public/apple-touch-icon.png]
+    generator: { script: scripts/textures/favicon.py, recipe: make-favicon }
+    made_by: procedural
+    source: 自作（手続き生成。文字はコミット固定の Noto Sans JP）
+    license: repo
+    used_by: [index.html, assets.html]
     inputs: [noto-sans-jp]
 
   # ---------------------------------------------------------------- データ

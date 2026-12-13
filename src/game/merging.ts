@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { laneCentreOffset, laneWidth } from "../world/laneChange";
 import { onTrunk, runOf, type LaneLink } from "../world/laneLinks";
 import type { RoadGraph, Segment } from "../world/roads";

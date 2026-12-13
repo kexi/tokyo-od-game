@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type InterleavedBufferAttribute, Scene, StaticDrawUsage, Vector3 } from "three";
+import { type InterleavedBufferAttribute, Scene, StaticDrawUsage, Vector3 } from "../src/gpu";
 import type { XwTile } from "../src/expressway/format";
 import { LocalFrame } from "../src/geo/frame";
 import { recentLogs } from "../src/log";

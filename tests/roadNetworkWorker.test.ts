@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { LocalFrame } from "../src/geo/frame";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import { applyRegulations, type RegulationData } from "../src/world/regulations";

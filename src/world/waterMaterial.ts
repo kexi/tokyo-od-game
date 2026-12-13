@@ -1,5 +1,13 @@
-import { Color, HalfFloatType, Matrix4, RenderTarget, Vector3 } from "three";
-import { MeshBasicNodeMaterial, type Node, type TextureNode } from "three/webgpu";
+import {
+  Color,
+  HalfFloatType,
+  Matrix4,
+  RenderTarget,
+  Vector3,
+  MeshBasicNodeMaterial,
+  type Node,
+  type TextureNode,
+} from "../gpu";
 import {
   abs,
   attribute,
@@ -25,7 +33,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 
 /**
  * Water surface of the rivers, canals and the bay.
@@ -41,16 +49,11 @@ import {
  * - Sun glint: a sharp specular lobe along the reflected ray.
  * - The atmospheric fog of atmosphere.ts (the scene's fog node) and the frame's tone mapping, as
  *   every material. The tide raises the tidal vertices (aTidal = 1) by uTide.
- * The TSL port of the WebGL version's GLSL, term for term; the uniforms keep its names and value
- * types (WaterLayer sets them every frame).
- * Why not three's Water (examples/objects/Water.js) or the TSL reflector(): they need a normal-map
- * texture or render their own reflection for every camera that draws them (the mirrors, a
- * bystander's phone), and have no fallback for water at other levels.
+ * Only the primary camera updates the reflection. Mirrors and witnesses use the sky,
+ * keeping the number of water passes independent of the number of cameras.
  */
 export type WaterMaterial = MeshBasicNodeMaterial & {
   uniforms: ReturnType<typeof waterUniforms>;
-  /** Kept for WaterLayer, which flags a per-mesh uniform change (node uniforms need no flag). */
-  uniformsNeedUpdate: boolean;
 };
 
 type F = Node<"float">;
@@ -80,7 +83,7 @@ function waterUniforms() {
 // Dave Hoskins' hash12 (without sine).
 function hash12(p: V2): F {
   // Plain expressions, no toVar()/addAssign: these are also called while a material is built,
-  // outside any Fn(), where an assignment has no stack to go to (TSL: "No stack defined").
+  // outside any Fn(), where an assignment has no stack to go to.
   const p0 = fract(vec3(p.x, p.y, p.x).mul(0.1031));
   const p3 = p0.add(dot(p0, p0.yzx.add(33.33)));
   return fract(p3.x.add(p3.y).mul(p3.z));
@@ -159,7 +162,6 @@ export function createWaterMaterial(waves: number): WaterMaterial {
   const material = new MeshBasicNodeMaterial() as WaterMaterial;
   material.name = "water";
   material.uniforms = u;
-  material.uniformsNeedUpdate = false;
   // The tide raises the tidal vertices (aTidal = 1).
   material.positionNode = positionLocal.add(vec3(0, attribute<"float">("aTidal", "float").mul(u.uTide), 0));
   // Projected into the reflection's picture per vertex (the texture matrix includes the mirror's

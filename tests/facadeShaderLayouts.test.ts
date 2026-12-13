@@ -1,16 +1,16 @@
-import { BufferGeometry, Group, Mesh, PerspectiveCamera, Scene, type Material } from "three";
+import { BufferGeometry, Group, Mesh, PerspectiveCamera, Scene, type Material } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { FacadeShaderLayouts, STAND_IN_NAME } from "../src/world/facadeShaderLayouts";
 
 /**
- * three's own geometry key (RenderObject.getGeometryCacheKey reads only `this.geometry`). Why a
- * computed import path: three ships no type declarations for src/renderers/common, and a key written
- * out here would only repeat the code under test.
+ * A geometry's vertex layout as the engine's pipelines see it: each attribute's name and width,
+ * sorted, then the index. Every attribute is uploaded as 32-bit floats (src/gpu/vertices.ts), so
+ * the batch ids' array types (Uint16 or Float32), which three's keys told apart, do not count here.
  */
 async function geometryKey(geometry: BufferGeometry): Promise<string> {
-  const path = "three/src/renderers/common/RenderObject.js";
-  const { default: RenderObject } = await import(/* @vite-ignore */ path);
-  return RenderObject.prototype.getGeometryCacheKey.call({ geometry });
+  const names = Object.keys(geometry.attributes).toSorted();
+  const attributes = names.map((name) => `${name},${geometry.attributes[name].itemSize},`).join("");
+  return attributes + (geometry.index ? "index," : "");
 }
 
 /**
@@ -18,9 +18,10 @@ async function geometryKey(geometry: BufferGeometry): Promise<string> {
  * 2026-12-08 on 56e58ea6, and again on 92421063 and 7c8acaa8 on 2026-12-09).
  */
 const LIVE_TILE_KEYS = [
-  "_batchid,4,1,facade,2,normal,3,position,3,index,",
-  "_batchid,2,1,facade,2,normal,3,position,3,index,",
-  "_feature_id_0,2,1,facade,2,normal,3,position,3,index,",
+  // Float32 and Uint16 batch ids (three's "_batchid,4,1," and "_batchid,2,1,").
+  "_batchid,1,facade,2,normal,3,position,3,index,",
+  "_batchid,1,facade,2,normal,3,position,3,index,",
+  "_feature_id_0,1,facade,2,normal,3,position,3,index,",
 ];
 
 describe("the near façade's shaders kept for the tiles' vertex layouts", () => {

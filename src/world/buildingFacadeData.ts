@@ -6,7 +6,7 @@ import {
   Matrix4,
   Vector3,
   type TypedArray,
-} from "three";
+} from "../gpu";
 import type { BuildingRecords } from "./buildingRecords";
 import { facadeAttributeSteps } from "./facadeData";
 import { signWallSteps, type SignCandidate, type SignWalls } from "./signWalls";

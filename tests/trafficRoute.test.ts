@@ -4,7 +4,7 @@
 // open to it, every exit of a junction is drawn (two and four exits as well as three), one pick is
 // still one step of the car's random state, and a car with a pilot is offered every exit.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene } from "three";
+import { Group, Scene } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

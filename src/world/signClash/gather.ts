@@ -1,5 +1,5 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "three";
+import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "../../gpu";
 import type { LocalFrame } from "../../geo/frame";
 import type { DeckOverhead } from "../deckOverhead";
 import { buildingProbe, deckSlabs } from "./probes";
@@ -82,6 +82,21 @@ export function clashesOf(
   }
   return parts.length === 0 ? [] : checkSignClashes({ parts, world: probes });
 }
+
+/**
+ * How much of a plate or board may stand in a wall before it is hidden (share of its points): below
+ * it, the post outside and only the plate's edge in the wall, the sign stays (けいさん chose to keep
+ * the signs where it can be done). Measured (8 places, 2026-12-13): 23 of the 29 signs hidden for a
+ * building had only 12–40 % of a plate in a wall, among them 一時停止 and 横断歩道 that read whole.
+ */
+export const HIDE_PANEL_SHARE = 0.5;
+
+/**
+ * Whether the building rules' findings hide a sign: a post standing in a building (X3), or a plate
+ * or board at least HIDE_PANEL_SHARE in one (X4).
+ */
+export const hidesInBuilding = (found: readonly ClashViolation[]): boolean =>
+  found.some((f) => f.rule === "X3" || (f.rule === "X4" && f.value >= HIDE_PANEL_SHARE));
 
 /**
  * A key that changes when the building colliders standing do (a tile's came or went): a column

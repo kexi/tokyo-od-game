@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { XwEntrance } from "../expressway/format";
 import { routeSymbol } from "../game/roadNames";
 import type { LocalFrame } from "../geo/frame";

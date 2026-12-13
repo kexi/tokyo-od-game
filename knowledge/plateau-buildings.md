@@ -21,9 +21,27 @@ verified:
   - { by: process:vitest, at: 2026-11-16T00:30:00Z }
   - { by: claude-opus-5-5, at: 2026-11-16T00:40:00Z }
   - { by: claude-opus-5-5/1m, at: 2026-10-04T03:45:00Z }
+  - { by: process:vitest, at: 2026-12-13T05:05:31Z }
+  - { by: process:headless-chrome, at: 2026-12-13T05:07:00Z }
+  - { by: process:node, at: 2026-12-13T05:12:00Z }
   - { by: process:vitest, at: 2026-11-15T07:00:00Z }
   - { by: claude-opus-5-5/1m, at: 2026-11-15T07:00:00Z }
 sources:
+  - id: glb-textures
+    resource: public/models/*.glb 30 個の JSON にある基本色、法線、発光、金属度・粗さの texture index の種類数と、Node で画像デコードを代替して計測した呼び出し回数
+    title: 材質間のテクスチャ共有（2026-12-13）
+  - id: native-models
+    resource: tests/gpuModels.test.ts
+    title: 全 GLB の Draco 展開、RTC と軸変換、視界外の建物タイルの読み込みと解放
+  - id: chrome-models
+    resource: Vite 開発サーバーで public/models/*.glb 30 個をヘッドレス Chrome から順に取得。DRACOLoader のワーカー 2 本と createImageBitmap を使用
+    title: ローカルモデルと埋め込み画像の読み込み検証（2026-12-13）
+  - id: chiyoda-lod1
+    resource: https://assets.cms.plateau.reearth.io/assets/3f/e07412-5455-40c0-9f64-2ac43086a209/13101_chiyoda-ku_pref_2025_citygml_1_op_bldg_3dtiles_13101_chiyoda-ku_lod1/tileset.json
+    title: 千代田区 LOD1（data/data19.b3dm、data/data0.b3dm）
+  - id: taito-lod1
+    resource: https://assets.cms.plateau.reearth.io/assets/98/c5ff8d-d6b4-40fb-8ef9-fcca1407f9c0/13106_taito-ku_city_2025_citygml_1_op_bldg_3dtiles_lod1/tileset.json
+    title: 台東区 LOD1（18/232844/39517_bldg_Building.glb）
   - id: arrival-nearby
     resource: scripts/qa/measure-arrival.mjs で近い順あり（scratchpad の写し、ポート 6122）・なし（6120）・基準 4ad9eb7e（6121）を 1 周ずつ順に 2 組（.qa/realism-design/warp-arrival/fix-r1/variant-3・4、after-3・4、base-3・4。ローカル保存）
     title: 読み込み画面の間だけ近い順の、移動 5 地点の 300 m 以内のそろい
@@ -118,16 +136,32 @@ sources:
 
 # 構成
 
-- 都全域の集約 tileset（`13-bldg-lod1-latest`）を 3DTilesRendererJS 0.5.3 で読む。配信元は CORS `*`。中身は 3D Tiles 1.0 の b3dm で、Draco 圧縮と CESIUM_RTC を使っている。
-- `LoadRegionPlugin` で読み込み範囲を絞る。
-  - プレイヤーを中心とする半径 2.8km（スマホは 1.6km）の SphereRegion をマスクにする。
+- 都全域の集約 tileset（`13-bldg-lod1-latest`）を読む。`3d-tiles-renderer/core` が階層の走査・リクエスト・キャッシュを担当し、`src/world/plateauTiles.ts` が描画範囲の判定とモデルの配置を行う。配信元は CORS `*`。
+- 近景の読み込み範囲をプレイヤー中心の球で絞る。
+  - 描画距離の設定に応じて半径 1.6 km、2.8 km、4 km のうち、カメラの視野と重なるタイルを選ぶ。
   - 半径 250m は全方向を最高詳細度で読む。車の背後にも衝突判定を作るため。
-- 衝突判定は、見えているタイルのメッシュから Rapier の trimesh を作る。作るのは 100ms ごとに 1 個まで。
+- 衝突判定は、見えているタイルのメッシュから Rapier の trimesh を作る。通常は 100 ms ごとに近い順に作り、4 ms を超えたら残りを次回に回す。
 - LOD1 には色が無いため、窓・ブロックごとの色・夜の点灯はシェーダーで描く（`src/world/facade.ts`）。
+
+## WebGPU 移行時のモデル検証（2026-12-13）
+
+千代田区の b3dm は `CESIUM_RTC.center` に ECEF の中心を持ち、台東区の GLB はノードの `translation` に Y-up の原点を持つ。頂点とノードの移動量に X 軸まわり +90° の回転をかけ、RTC 中心を加えてからタイルの変換を適用する。b3dm のバッチ表はヘッダーの長さから読み飛ばす。千代田区の data0 ではこの JSON だけで約 10 MB あり、外壁に必要な建物 ID は頂点属性から取得できる。[^chiyoda-lod1][^taito-lod1]
+
+Node で `parseBuildings` に実データを渡し、全頂点を ECEF に変換後、`ecefToGeodetic` で楕円体高の範囲を求めた。確認した 3 タイルでは配信元の `boundingVolume.region` の上下限との差は最大 5.5 cm だった。
+
+| タイル                         | 建物 ID         | 頂点の楕円体高（m） | 配信元の範囲（m） |
+| ------------------------------ | --------------- | ------------------- | ----------------- |
+| 千代田区 data19.b3dm           | `_batchid`      | 33.50〜236.05       | 33.50〜236.05     |
+| 千代田区 data0.b3dm            | `_batchid`      | 36.12〜171.79       | 36.12〜171.79     |
+| 台東区 39517_bldg_Building.glb | `_feature_id_0` | 43.69〜89.08        | 43.75〜89.04      |
+
+車や人物も同じ `src/gpu/gltf.ts` と `draco3dgltf` を使う。ヘッドレス Chrome で同梱の GLB 30 個を読み込み、655 メッシュ、274,444 三角形、基本色の画像を持つ 184 材質を確認した。これは読み込みの検証で、描画結果の見た目の比較は含まない。Vitest では画像デコードを代替し、実際の WASM で頂点とインデックスの整合、部品名、材質、付加情報を検証している。[^native-models][^chrome-models]
+
+ライトアップ用の材質では、同じ画像を別々のテクスチャ番号で参照していた。30 個の GLB で材質が参照したテクスチャ番号はファイルごとの重複を除いて合計 287 件。ファイル内で画像・サンプラー・色空間が一致する場合に共有すると、画像の展開は合計 138 回で済む。スカイツリーの昼と夜の材質で、基本色の画像だけが共有されることをテストに追加した。[^glb-textures][^native-models]
 
 # 遠くの街並み（2026-10-05 追加）
 
-- 同じ集約 tileset をもう 1 つの TilesRenderer で、粗い階層（区ごとの大きい建物 20〜80 棟）だけ 14〜26 km まで読む。子を preprocessNode で刈るプラグイン（`pruneToCoarse`）で、細かい階層と、最初の中身がもう全詳細の台東区を読まない。簡略版の外壁、衝突判定・影なし、近景と重なる所は 0.1 % 奥に描く。
+- 同じ集約 tileset をもう 1 つの PlateauTiles で、粗い階層（区ごとの大きい建物 20〜80 棟）だけ 14〜26 km まで読む。子を preprocessNode で刈るプラグイン（`CoarseTilesPlugin`）で、細かい階層と、最初の中身がもう全詳細の台東区を読まない。簡略版の外壁、衝突判定・影なし、近景と重なる所は 0.1 % 奥に描く。
 - 上位の階層の中身（港区の根は 20 棟・411 三角形・141 KB のうち batch table 108 KB）、区ごとの最初の geometricError（165〜1,003 m、台東区は 32〜64 m の葉）、プリセットごとのタイル数と通信量は [遠景](far-skyline.md)。
 
 # 近景と遠景の LRU（2026-11-15、X0）
@@ -579,6 +613,16 @@ B1 は近景の全部（最高で半径 4 km、東京駅で 234 枚）を待つ�
 [^site-policy]: PLATEAU サイトポリシー
 
 [^streaming-check]: 3D Tiles ストリーミング検証
+
+[^chiyoda-lod1]: 千代田区 LOD1 のタイル 2 件
+
+[^taito-lod1]: 台東区 LOD1 のタイル 1 件
+
+[^native-models]: GLB の属性とタイルの座標・読み込み・解放の回帰テスト
+
+[^chrome-models]: ローカルモデルと埋め込み画像の読み込み検証
+
+[^glb-textures]: 材質間のテクスチャ共有
 
 [^x0-points]: 止まっている地点の LRU・表示タイル・ヒープ・フレーム間隔
 

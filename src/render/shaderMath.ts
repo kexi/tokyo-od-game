@@ -1,8 +1,8 @@
-import type { Node } from "three/webgpu";
-import { dot, float, floor, fract, mix, select, vec2, vec3 } from "three/tsl";
+import type { Node } from "../gpu";
+import { dot, float, floor, fract, mix, select, vec2, vec3 } from "../gpu/shader";
 
 /**
- * Small TSL helpers shared by the surface materials (façades, streets).
+ * Small shader helpers shared by the surface materials (façades, streets).
  * Plain expressions (no statements), so they can be used in any node slot, inside or outside Fn.
  */
 
@@ -39,7 +39,7 @@ export function valueNoise(p: Node<"vec2">): Node<"float"> {
 /**
  * values[index] for a small whole-number index held in a float (a table lookup without an array
  * in the shader): a chain of selects, the last value for anything past the end.
- * Why not a const array indexed in WGSL: TSL has no typed const arrays, and the tables have 5–8
+ * These tables have 5–8
  * entries, so a few selects cost less than a uniform buffer read.
  */
 export function byIndex(index: Node<"float">, values: readonly number[]): Node<"float"> {

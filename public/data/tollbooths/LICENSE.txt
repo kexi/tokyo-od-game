@@ -1,0 +1,9 @@
+Toll booth positions in this folder are extracted from OpenStreetMap.
+© OpenStreetMap contributors — https://www.openstreetmap.org/copyright
+This database is made available under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+Source: OSM as of 2026-10-03T20:20:50Z (the replication timestamp of the Geofabrik Kanto extract
+data/expressway is built from). Filter within [139.56,35.52,139.92,35.82] (west, south, east, north):
+node["barrier"="toll_booth"] and node["highway"="toll_gantry"] on way["highway"~"^motorway(_link)?$"].
+Only the node id, its position and which of the two tags it has are kept.
+Method: scripts/expresswayTollBooths.ts.

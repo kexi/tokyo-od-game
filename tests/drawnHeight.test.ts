@@ -1,6 +1,6 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Scene } from "three";
-import type { WebGPURenderer } from "three/webgpu";
+import { Scene } from "../src/gpu";
+import type { WebGPURenderer } from "../src/gpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TERRAIN_SEGMENTS, TERRAIN_ZOOM } from "../src/config";
 import { LocalFrame } from "../src/geo/frame";

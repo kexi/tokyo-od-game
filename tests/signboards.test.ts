@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Object3D, PerspectiveCamera, Scene, Vector3 } from "three";
+import { Object3D, PerspectiveCamera, Scene, Vector3 } from "../src/gpu";
 import { afterEach, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";

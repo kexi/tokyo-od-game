@@ -1,5 +1,7 @@
 # What stands along Tokyo's kerbsides for TOKYO OPEN DRIVE: a vending machine with one of two lit
-# windows, its recycling bin, a ママチャリ on its stand and a 軽ワゴン.
+# windows, its recycling bin, a ママチャリ on its stand and a 軽ワゴン; before the buildings a 鉢植え, a
+# プランター, an air-conditioner's 室外機, a ゴミ集積所's folded net and its box, two のぼり, an A型の立て看板
+# and a postbox; and a カーブミラー's pole and one mirror on its arm.
 #
 #   nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 \
 #     --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb [preview-dir]
@@ -14,6 +16,12 @@
 # `Tint*` take the instance's colour; the game merges the others of a part into one mesh with their
 # colours on the vertices (kerbside.ts), so a part is two draw calls however many materials it has.
 # - Vending, VendingDisplayA / B (the lit window alone), RecycleBin, ParkedBike, KeiWagon.
+# - PotPlant, Planter (TintPot), AirCon (TintAircon), GarbageNet, GarbageBox (TintNet), NoboriPole with
+#   NoboriFlagA / B, StandBoard with StandBoardFace (the cloth and the board printed from
+#   assets/kerbside/textures/streetside_signs.png, drawn as they are), PostBox (no mark), MirrorPole with
+#   its child MirrorBar across it (along X), and MirrorHead with MirrorGlass (a mirror of its own material).
+#   The mirror's frame has its clamp on the bar at x = z = 0 and looks along +Z; the game hangs one for each
+#   arm of the junction, side by side on the bar.
 #
 # Why a bicycle of its own and not bicycle.glb's: that one is 5,200 triangles in 22 primitives with
 # its moving parts apart, for a few riders; this stands still, in rows.
@@ -23,7 +31,7 @@ import math
 import os
 import sys
 
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import police_common as pc  # noqa: E402
@@ -61,6 +69,28 @@ material("CarWheel", 0x9EA3A7, metallic=0.5, roughness=0.4)
 material("CarLamp", 0xD9E0E2, roughness=0.15)
 material("CarTail", 0x8E1712, roughness=0.25)
 material("CarPlate", 0xE3B81C, roughness=0.5)
+material("TintPot", 0xFFFFFF, roughness=0.75)
+material("PotSoil", 0x3B2A1F, roughness=0.95)
+material("Leaf", 0x3F7A36, roughness=0.8)
+material("LeafDark", 0x2C5A2A, roughness=0.85)
+material("Flower", 0xD2475A, roughness=0.6)
+material("TintAircon", 0xFFFFFF, roughness=0.55)
+material("AirconGrille", 0x2A2D30, roughness=0.7)
+material("AirconFoot", 0x4A4E52, roughness=0.8)
+material("PipeCover", 0xE2DFD4, roughness=0.6)
+material("TintNet", 0xFFFFFF, roughness=0.85)
+material("NetFrame", 0x8C9296, metallic=0.3, roughness=0.5)
+material("NoboriBase", 0xEDEDE8, roughness=0.5)
+material("NoboriMetal", 0xC4C8CB, metallic=0.6, roughness=0.3)
+material("StreetsideSigns", 0xFFFFFF, roughness=0.8, tex="streetside_signs.png", tex_dir=TEX, double_sided=True)
+material("BoardFrame", 0x3A2A1E, roughness=0.75)
+material("PostRed", 0xC8161E, roughness=0.4)
+material("PostSlot", 0x161718, roughness=0.8)
+material("PostPlate", 0xF2F2F2, roughness=0.5)
+material("PostFoot", 0x55595C, roughness=0.6)
+material("MirrorOrange", 0xE36A1C, roughness=0.45)
+material("MirrorDark", 0x303336, roughness=0.6)
+material("MirrorGlass", 0xDDE3E8, metallic=1.0, roughness=0.06)
 root = empty("Kerbside")
 
 
@@ -327,6 +357,238 @@ for vert in car.bm.verts:
 car.obj("KeiWagon", parent=root)
 
 
+# ---------------------------------------------------------------------------- 鉢植え・プランター
+def slab(mesh, centre, size, angle_x, mat):
+    """A box turned by angle_x about X (its +Y towards +Z for a positive angle)."""
+    mesh.box(centre, size, mat, rot=Matrix.Rotation(angle_x, 3, "X"))
+
+
+def leaves(mesh, blobs, mat):
+    """A bush: low-poly tufts, each (centre, radii)."""
+    for centre, radii in blobs:
+        mesh.ellipsoid(centre, radii, mat, segs=6, rows=4)
+
+
+def soften(ob):
+    """The leaves shaded round, the pot under them flat."""
+    for poly in ob.data.polygons:
+        poly.use_smooth = ob.data.materials[poly.material_index].name.startswith("Leaf")
+
+
+p = S["pot"]
+pt = Mesh(["TintPot", "PotSoil", "Leaf", "LeafDark"])
+PR = p["width"] / 2 - 0.01
+pt.tube((0, 0, 0), (0, 0.3, 0), PR - 0.04, PR, "TintPot", segs=12)
+pt.tube((0, 0.29, 0), (0, 0.3, 0), PR - 0.015, PR - 0.015, "PotSoil", segs=12)
+PH = p["height"]
+leaves(
+    pt,
+    [
+        ((-0.06, 0.42, 0.04), (0.12, 0.13, 0.12)),
+        ((0.02, PH - 0.13, 0.0), (0.11, 0.13, 0.11)),
+        ((0.09, 0.5, 0.06), (0.08, 0.1, 0.09)),
+    ],
+    "Leaf",
+)
+leaves(pt, [((0.07, 0.4, -0.05), (0.11, 0.12, 0.12)), ((-0.07, 0.54, -0.04), (0.09, 0.11, 0.1))], "LeafDark")
+for vert in pt.bm.verts:
+    vert.co.x = max(-p["width"] / 2, min(p["width"] / 2, vert.co.x))
+    vert.co.z = max(-p["depth"] / 2, min(p["depth"] / 2, vert.co.z))
+    vert.co.y = min(p["height"], vert.co.y)
+soften(pt.obj("PotPlant", parent=root))
+
+q = S["planter"]
+pl = Mesh(["TintPot", "PotSoil", "Leaf", "LeafDark", "Flower"])
+pl.box((0, 0.11, 0), (q["width"] - 0.01, 0.22, q["depth"] - 0.01), "TintPot")
+pl.box((0, 0.215, 0), (q["width"] - 0.05, 0.012, q["depth"] - 0.05), "PotSoil")
+leaves(pl, [((-0.2, 0.34, 0), (0.115, 0.15, 0.11)), ((0.08, 0.35, 0.01), (0.11, 0.16, 0.1))], "Leaf")
+leaves(pl, [((-0.06, 0.32, -0.01), (0.11, 0.13, 0.1)), ((0.21, 0.32, 0), (0.11, 0.14, 0.11))], "LeafDark")
+for x, y, z in ((-0.23, 0.47, 0.04), (-0.12, 0.41, 0.08), (0.05, 0.5, 0.03), (0.15, 0.4, 0.09), (0.24, 0.44, 0.04)):
+    pl.ellipsoid((x, y, z), (0.028, 0.025, 0.028), "Flower", segs=5, rows=2)
+soften(pl.obj("Planter", parent=root))
+
+# ---------------------------------------------------------------------------- 室外機
+a = S["aircon"]
+UW, UH, UD = 0.78, 0.55, 0.26
+UZ = a["depth"] / 2 - UD / 2 - 0.005  # its back 5 cm off the wall's pipe cover
+FOOT = 0.06
+ac = Mesh(["TintAircon", "AirconGrille", "AirconFoot", "PipeCover"])
+ac.box((0, FOOT + UH / 2, UZ), (UW, UH, UD), "TintAircon")
+for sx in (-1, 1):
+    ac.box((sx * (UW / 2 - 0.08), FOOT / 2, UZ), (0.08, FOOT, UD - 0.02), "AirconFoot")
+# The fan behind its round grille on the left, the vents and the valves on the right.
+ac.tube(
+    (-0.12, FOOT + UH / 2, UZ + UD / 2 - 0.004),
+    (-0.12, FOOT + UH / 2, UZ + UD / 2 + 0.002),
+    0.21,
+    0.21,
+    "AirconGrille",
+    segs=20,
+)
+for k in range(5):
+    ac.box((0.27, FOOT + 0.12 + k * 0.08, UZ + UD / 2 + 0.001), (0.16, 0.012, 0.004), "AirconGrille")
+ac.box((UW / 2 - 0.05, FOOT + 0.14, UZ), (0.04, 0.1, UD * 0.6), "AirconGrille")
+# The pipes in their cover: out of the unit's side and up the wall into the house.
+PX = UW / 2 - 0.09
+PZ = -a["depth"] / 2 + 0.035
+ac.box((PX, FOOT + 0.2, (PZ + UZ - UD / 2) / 2), (0.08, 0.07, UZ - UD / 2 - PZ + 0.07), "PipeCover")
+ac.box((PX, (FOOT + 0.2 + a["height"]) / 2, PZ), (0.08, a["height"] - FOOT - 0.2, 0.07), "PipeCover")
+ac.obj("AirCon", parent=root)
+
+# ---------------------------------------------------------------------------- ゴミ集積所
+g = S["garbageNet"]
+gn = Mesh(["TintNet"])
+# A net gathered into a heap: wide and low, with a smaller fold over it.
+NW, ND = g["width"] / 2 - 0.01, g["depth"] / 2 - 0.02
+gn.loft(
+    [
+        (0, NW, ND, 0, 0),
+        (0.06, NW * 0.96, ND * 0.95, 0, 0),
+        (0.12, NW * 0.72, ND * 0.7, 0.03, -0.01),
+        (0.15, NW * 0.3, ND * 0.3, 0.08, 0),
+    ],
+    10,
+    "TintNet",
+)
+gn.loft(
+    [
+        (0.08, NW * 0.5, ND * 0.62, -0.2, 0.04),
+        (0.16, NW * 0.42, ND * 0.5, -0.2, 0.03),
+        (0.21, NW * 0.2, ND * 0.2, -0.17, 0.02),
+    ],
+    8,
+    "TintNet",
+)
+gn.obj("GarbageNet", parent=root)
+
+g = S["garbageBox"]
+gb = Mesh(["TintNet", "NetFrame"])
+GW, GD, GH = g["width"], g["depth"], g["height"]
+T = 0.03
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        gb.box((sx * (GW / 2 - T / 2), GH / 2, sz * (GD / 2 - T / 2)), (T, GH, T), "NetFrame")
+for y in (T / 2, GH - 0.06):
+    gb.box((0, y, GD / 2 - T / 2), (GW, T, T), "NetFrame")
+    gb.box((0, y, -GD / 2 + T / 2), (GW, T, T), "NetFrame")
+# Mesh panels on four sides, the lid a little over the top.
+gb.box((0, GH / 2 - 0.03, GD / 2 - 0.012), (GW - 2 * T, GH - 0.1, 0.01), "TintNet")
+gb.box((0, GH / 2 - 0.03, -GD / 2 + 0.012), (GW - 2 * T, GH - 0.1, 0.01), "TintNet")
+for sx in (-1, 1):
+    gb.box((sx * (GW / 2 - 0.012), GH / 2 - 0.03, 0), (0.01, GH - 0.1, GD - 2 * T), "TintNet")
+slab(gb, (0, GH - 0.03, 0.0), (GW, 0.02, GD - 0.02), 0.03, "TintNet")
+gb.obj("GarbageBox", parent=root)
+
+# ---------------------------------------------------------------------------- のぼり
+n = S["nobori"]
+fl = n["flag"]
+POLE_X = -0.2
+nb = Mesh(["NoboriBase", "NoboriMetal"])
+nb.box((POLE_X, 0.09, 0), (0.3, 0.18, 0.3), "NoboriBase")
+nb.tube((POLE_X, 0.18, 0), (POLE_X, n["height"] - 0.05, 0), 0.014, 0.012, "NoboriMetal", segs=8)
+TOP = fl["bottom"] + fl["height"]
+nb.beam((POLE_X, TOP, 0), (POLE_X + fl["width"] + 0.02, TOP, 0), 0.012, "NoboriMetal")
+nb.obj("NoboriPole", parent=root)
+for k, name in enumerate(("NoboriFlagA", "NoboriFlagB")):
+    cloth = Mesh(["StreetsideSigns"])
+    u0, u1 = k * 0.25, (k + 1) * 0.25
+    x0, x1 = POLE_X + 0.01, POLE_X + 0.01 + fl["width"]
+    y0, y1 = fl["bottom"], TOP - 0.005
+    cloth.face(
+        [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)],
+        "StreetsideSigns",
+        uvs=[(u0, 0), (u1, 0), (u1, 1), (u0, 1)],
+        facing=(0, 0, 1),
+    )
+    cloth.obj(name, parent=root)
+
+# ---------------------------------------------------------------------------- 立て看板（A 型）
+b = S["standBoard"]
+face = b["face"]
+LEAN = math.atan(0.22 / 0.92)
+BOARD = (b["width"] - 0.02, 0.92, 0.025)
+CY, CZ = 0.49, 0.13
+sb = Mesh(["BoardFrame"])
+for sz in (-1, 1):
+    slab(sb, (0, CY, sz * CZ), BOARD, -sz * LEAN, "BoardFrame")
+sb.box((0, 0.93, 0), (b["width"] - 0.06, 0.02, 0.05), "BoardFrame")
+sb.obj("StandBoard", parent=root)
+normal = Vector((0, math.sin(LEAN), math.cos(LEAN)))
+up = Vector((0, math.cos(LEAN), -math.sin(LEAN)))
+centre = Vector((0, CY, CZ)) + normal * (BOARD[2] / 2 + 0.002) + up * ((face["y"] - CY) / math.cos(LEAN))
+hw, hh = face["width"] / 2, face["height"] / 2
+side = Vector((1, 0, 0))
+board_face = Mesh(["StreetsideSigns"])
+board_face.face(
+    [
+        centre - side * hw - up * hh,
+        centre + side * hw - up * hh,
+        centre + side * hw + up * hh,
+        centre - side * hw + up * hh,
+    ],
+    "StreetsideSigns",
+    uvs=[(0.5, 0.3), (1, 0.3), (1, 1), (0.5, 1)],
+    facing=tuple(normal),
+)
+board_face.obj("StandBoardFace", parent=root)
+
+# ---------------------------------------------------------------------------- 郵便差出箱（印なし）
+o = S["postbox"]
+pb = Mesh(["PostRed", "PostSlot", "PostPlate", "PostFoot"])
+BR = o["depth"] / 2 - 0.01
+TOP_Y = o["height"] - BR
+pb.box((0, 0.25, 0), (0.12, 0.5, 0.12), "PostFoot")
+pb.box((0, (0.5 + TOP_Y) / 2, 0), (o["width"] - 0.02, TOP_Y - 0.5, 2 * BR), "PostRed")
+# Its ends 2 mm inside the body's, whose sides they would share a plane with.
+pb.tube((-(o["width"] / 2 - 0.012), TOP_Y, 0), (o["width"] / 2 - 0.012, TOP_Y, 0), BR, BR, "PostRed", segs=16)
+for vert in pb.bm.verts:
+    vert.co.y = max(vert.co.y, 0.0)
+pb.box((0, TOP_Y - 0.06, BR + 0.004), (0.26, 0.03, 0.008), "PostSlot")
+pb.box((0, TOP_Y - 0.26, BR + 0.004), (0.2, 0.14, 0.008), "PostPlate")
+pb.obj("PostBox", parent=root)
+
+# ---------------------------------------------------------------------------- カーブミラー
+m = S["mirrorPole"]
+mp = Mesh(["MirrorOrange", "MirrorDark"])
+mp.tube((0, 0, 0), (0, 0.12, 0), 0.048, 0.048, "MirrorDark", segs=12)
+mp.tube((0, 0.12, 0), (0, m["height"] - 0.04, 0), 0.038, 0.038, "MirrorOrange", segs=12)
+mp.tube((0, m["height"] - 0.04, 0), (0, m["height"], 0), 0.046, 0.04, "MirrorOrange", segs=12)
+mirror_pole = mp.obj("MirrorPole", parent=root)
+
+f = S["mirrorFace"]
+mi = f["mirror"]
+RIM = mi["diameter"] / 2 + 0.03
+MY = mi["bottom"] + RIM
+OUT_Z = mi["out"]
+# The bar across the pole that the mirrors hang from, with its clamp: the pole's child, drawn with it.
+bar = Mesh(["MirrorOrange", "MirrorDark"])
+bar.tube((0, MY - 0.07, 0), (0, MY + 0.07, 0), 0.05, 0.05, "MirrorDark", segs=12)
+bar.beam((-mi["aside"], MY, 0), (mi["aside"], MY, 0), 0.04, "MirrorOrange")
+bar.obj("MirrorBar", parent=mirror_pole)
+mh = Mesh(["MirrorOrange", "MirrorDark"])
+# The mirror's clamp on the bar, its stub arm, and its housing.
+mh.tube((0, MY - 0.05, 0), (0, MY + 0.05, 0), 0.035, 0.035, "MirrorDark", segs=8)
+mh.beam((0, MY, 0), (0, MY, OUT_Z - 0.08), 0.05, "MirrorOrange")
+mh.tube((0, MY, OUT_Z - 0.1), (0, MY, OUT_Z), RIM - 0.12, RIM, "MirrorOrange", segs=24)
+mh.obj("MirrorHead", parent=root)
+# The glass is convex, as a real one's (φ800 mm: R 3,000 mm, so a 27 mm dome; here 24 mm, inside its box):
+# a flat disc would show one colour of the sky all over.
+glass = Mesh(["MirrorGlass"])
+DOME, SEGS = 0.024, 24
+rings = []
+for t in (1.0, 0.75, 0.5, 0.25):
+    r = t * mi["diameter"] / 2
+    z = OUT_Z + 0.004 + DOME * (1 - t * t)
+    turns = [2 * math.pi * k / SEGS for k in range(SEGS)]
+    rings.append([glass.bm.verts.new((math.cos(a) * r, MY + math.sin(a) * r, z)) for a in turns])
+for outer, inner in zip(rings, rings[1:], strict=False):
+    for k in range(SEGS):
+        n = (k + 1) % SEGS
+        glass.face([outer[k], outer[n], inner[n], inner[k]], "MirrorGlass", facing=(0, 0, 1))
+glass.face(rings[-1], "MirrorGlass", facing=(0, 0, 1))
+glass.obj("MirrorGlass", parent=root, smooth=True)
+
+
 # ---------------------------------------------------------------------------- checks, extras & export
 def check(name, size):
     """A part must lie in the box the game keeps clear for it."""
@@ -347,6 +609,21 @@ for part, key in (
     ("RecycleBin", "bin"),
     ("ParkedBike", "bicycle"),
     ("KeiWagon", "kei"),
+    ("PotPlant", "pot"),
+    ("Planter", "planter"),
+    ("AirCon", "aircon"),
+    ("GarbageNet", "garbageNet"),
+    ("GarbageBox", "garbageBox"),
+    ("NoboriPole", "nobori"),
+    ("NoboriFlagA", "nobori"),
+    ("NoboriFlagB", "nobori"),
+    ("StandBoard", "standBoard"),
+    ("StandBoardFace", "standBoard"),
+    ("PostBox", "postbox"),
+    ("MirrorPole", "mirrorPole"),
+    ("MirrorBar", "mirrorFace"),
+    ("MirrorHead", "mirrorFace"),
+    ("MirrorGlass", "mirrorFace"),
 ):
     check(part, S[key])
 root["specSha256"] = hashlib.sha256(SPEC_BYTES).hexdigest()
@@ -357,7 +634,14 @@ log("exported", file=OUT, bytes=os.path.getsize(OUT), tris=tris, total=sum(tris.
 if PREVIEW:
     os.makedirs(PREVIEW, exist_ok=True)
     # The tints as the game would give them.
-    for name, colour in (("TintVending", 0xC8D4DA), ("TintBike", 0x37597A), ("TintCar", 0xCFC6B4)):
+    for name, colour in (
+        ("TintVending", 0xC8D4DA),
+        ("TintBike", 0x37597A),
+        ("TintCar", 0xCFC6B4),
+        ("TintPot", 0xA65A38),
+        ("TintAircon", 0xE6E3D8),
+        ("TintNet", 0x2F6FB5),
+    ):
         pc.MAT[name].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = pc.lin(colour)
     cam = pc.preview_setup(lens=40, ground=12.0)
     objs = {o.name: o for o in pc.scene().objects}
@@ -366,7 +650,28 @@ if PREVIEW:
     objs["RecycleBin"].location.x = 0.8
     objs["ParkedBike"].location.x = -2.2
     objs["KeiWagon"].location.x = -4.6
+    # The things before the buildings in a row behind the others, the mirror at its end.
+    for name, x in (
+        ("PotPlant", 0.0),
+        ("Planter", 0.6),
+        ("AirCon", 1.5),
+        ("GarbageNet", 2.6),
+        ("GarbageBox", 4.0),
+        ("NoboriPole", 5.2),
+        ("NoboriFlagA", 5.2),
+        ("StandBoard", 6.2),
+        ("StandBoardFace", 6.2),
+        ("PostBox", 7.0),
+        ("MirrorPole", 8.2),
+        ("MirrorHead", 8.2),
+        ("MirrorGlass", 8.2),
+    ):
+        objs[name].location = (x, 0, -3.0)
+    objs["NoboriFlagB"].location = (5.8, 0, -3.0)
     for view, (eye, target) in {
+        "streetside": ((3.4, 1.9, 6.4), (3.4, 1.0, -3.0)),
+        "plants": ((0.3, 1.3, -0.6), (0.3, 0.35, -3.0)),
+        "mirror": ((5.6, 1.7, 2.6), (8.2, 1.9, -3.0)),
         "vending": ((0.9, 1.5, 3.4), (0.3, 0.95, 0.0)),
         "bike": ((-0.6, 1.3, 2.2), (-2.2, 0.55, 0.0)),
         "kei-front": ((-1.2, 1.7, 5.0), (-4.6, 0.8, 0.0)),

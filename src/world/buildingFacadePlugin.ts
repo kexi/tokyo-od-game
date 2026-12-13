@@ -1,8 +1,9 @@
-import { BufferAttribute, Mesh, type Object3D } from "three";
+import { BufferAttribute, Mesh, type Object3D } from "../gpu";
 import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
+import { liftOpenStructures, openOverStreets } from "./openStructures";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -118,10 +119,13 @@ export class BuildingFacadePlugin {
         // The tile's batch table (b3dm) is still on the scene here: load-model drops it (buildings.ts
         // dropLoadRecords). A 3D Tiles 1.1 mesh's property table stays on its userData as before.
         const readStart = performance.now();
-        const { records, source } = readBuildingRecords(scene, mesh);
+        const { records, source, open } = readBuildingRecords(scene, mesh);
         if (records) this.records.set(mesh, records);
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
+        // 無壁舎 a street runs under (decks, platform roofs) become slabs before anything reads the walls.
+        const lift = open ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open) : null;
+        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift);
         const data = await this.compute.prepare(
           mesh.geometry,
           mesh.matrixWorld,

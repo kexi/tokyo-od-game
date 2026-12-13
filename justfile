@@ -10,6 +10,9 @@ install-deps:
 serve-dev:
     pnpm exec vite
 
+# 開発サーバーと Chrome で WebGPU のシェーダー・画素・モデル表示を検証する
+check-webgpu:
+    node scripts/qa/webgpu.mjs
 # 開発サーバを、data/expressway を計測のフォルダ dir（.cache/expressway-area/<label> など）から配って起動する（XW_DATA_DIR。道具も同じ変数で同じフォルダを読む。本番のビルドと serve-qa-bundle は public/data/expressway のまま）
 serve-expressway-data dir port="5173":
     XW_DATA_DIR={{ dir }} pnpm exec vite --port {{ port }} --strictPort
@@ -327,11 +330,12 @@ make-landmark-models:
 make-all-landmark-models:
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- --all
 
-# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓の図柄 assets/kerbside/textures を描き直してから）
+# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・カーブミラー）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓とのぼり・立て看板の図柄 assets/kerbside/textures を描き直してから）
 make-kerbside-models:
     pnpm exec tsx scripts/kerbsideSpec.ts
     pnpm exec oxfmt assets/kerbside/parts.json
     uv run scripts/textures/vending_textures.py
+    uv run scripts/textures/streetside_textures.py
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
 
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）
@@ -400,6 +404,10 @@ make-landuse:
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
+
+# 料金所（OSM の barrier=toll_booth・highway=toll_gantry、23 区の高速道路の上）を public/data/tollbooths に再生成する（data/expressway と同じ固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf から。入口の ETC ゲートの位置に使う）
+make-toll-booths:
+    pnpm exec tsx scripts/expresswayTollBooths.ts
 
 # OSM の高速道路（motorway・motorway_link）と構造物上書きの一般道（レインボーブリッジの下層）を道路構造令の平面・縦断線形にコンパイルし public/data/expressway を書き出す（range は hamazakibashi,rainbow,azabudai,azabudai_exit,shiodome のようにカンマ区切りか all、橋の床の高さは landmarks.json の deckLevels、OSM は just fetch-regs のキャッシュから写した固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf、別の抽出で作るなら flags に --accept-extract、標高は .cache/gsi-dem）
 make-expressway-data range="hamazakibashi,rainbow,azabudai,azabudai_exit,shiodome" flags="":
@@ -501,6 +509,10 @@ make-guide-sign-model:
 make-og-image base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/og.mjs --base {{ base }} --out out/og
     uv run scripts/textures/og_image.py out/og/scene.png public/og.png
+
+# ブラウザのタブ・ホーム画面のアイコン（favicon.ico・icon-192.png・apple-touch-icon.png）を public に作り直す（赤い輪に青い「法」の丸い板）
+make-favicon:
+    uv run scripts/textures/favicon.py public
 
 # 東京駅・スカイツリー・東京タワーの写真 6 枚と、Y の炎上・違反切符・法令遵守の 3 枚を out/photos に撮り、カバーと同じ体裁で英語の作品名・見出しを入れる（最高画質・雨の夜・車内から・PNG。lang はゲームの言語、開発サーバーが必要）
 make-photos lang="en" base="http://localhost:5173/tokyo-od-game/":

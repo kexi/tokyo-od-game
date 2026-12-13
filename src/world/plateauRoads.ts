@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
 import { resolveSection } from "./laneChange";
 import type { RoadAreaKind, RoadAreaPolygon } from "./pavements";

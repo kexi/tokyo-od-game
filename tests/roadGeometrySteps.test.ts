@@ -1,9 +1,9 @@
-import { BoxGeometry, BufferGeometry, Float32BufferAttribute } from "three";
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { roadGeometrySteps } from "../src/world/roadGeometrySteps";
 
 describe("cooperative geometry preparation", () => {
-  it("keeps Three.js normals and bounds for curved, shared and degenerate triangles", () => {
+  it("matches the synchronous normals and bounds for curved, shared and degenerate triangles", () => {
     const source = new BoxGeometry(40, 20, 70, 40, 40, 40);
     const positions = source.getAttribute("position");
     for (let i = 0; i < positions.count; i++)

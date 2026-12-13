@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Matrix4, Object3D, Vector3 } from "three";
+import { Matrix4, Object3D, Vector3 } from "../src/gpu";
 import { VIEW } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";
 import { Geoid } from "../src/geo/geoid";

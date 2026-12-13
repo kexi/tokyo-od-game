@@ -8,7 +8,7 @@
 // its terminus it stands 20 s before its trip is done and the bus behind it calls where it stands;
 // the bicycles' rule against a car parked just past a rider (PR B3) holds no car behind a bus.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, MeshStandardMaterial, Object3D, Scene, Vector3 } from "three";
+import { Group, MeshStandardMaterial, Object3D, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleInstance, VehicleKind } from "../src/game/vehicleModels";

@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, Group, type Object3D, Mesh, MeshStandardMaterial, Scene, Vector3 } from "three";
+import { BoxGeometry, Group, type Object3D, Mesh, MeshStandardMaterial, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { MassiveBody } from "../src/physics/massContacts";

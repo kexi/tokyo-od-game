@@ -1,4 +1,4 @@
-import { Box3, Vector3, type Object3D } from "three";
+import { Box3, Vector3, type Object3D } from "../gpu";
 import type { Voice, VoiceOutput } from "../ai/tts";
 import type { AreaIndex } from "../geo/areas";
 // A namespace: TvSound calls its time `t`.

@@ -1,4 +1,4 @@
-import { ShapeUtils, Vector2 } from "three";
+import { ShapeUtils, Vector2 } from "../gpu";
 import type { GridOf } from "./terrainSurface";
 
 /** A point this near a crease (grid units, ~1.5 mm) is on it, so no sliver is cut off beside it. */

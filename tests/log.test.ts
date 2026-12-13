@@ -71,6 +71,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   data_loaded: { pois: 2310, geoid: true },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4, toneMap: "agx" },
+  gpu_error: { error: "invalid shader" },
   grade_lut_failed: { error: "Error: x" },
   gpu_device_lost: { reason: null, error: "device lost" },
   pipelines_compiled: { durationMs: 1840 },
@@ -88,6 +89,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   chain_spots_texture_failed: { error: "Error: x" },
   pole_posters_texture_failed: { error: "Error: x" },
   entrance_marks_texture_failed: { error: "Error: x" },
+  toll_booths_failed: { error: "Error: x" },
   controls_changed: {
     layout: "wasd",
     assist: "easy",
@@ -231,6 +233,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   kerbside_planned: {
     frontage: 9000,
     kerb: 60,
+    mirrors: 120,
     busStops: 40,
     skipped: { narrow: 5000, banned: 300, corner: 8 },
     durationMs: 60,
@@ -870,6 +873,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     unmatchedNames: ["101 三崎町1丁目"],
   },
   geoid_written: { points: 400, minM: 36.1, maxM: 37.2 },
+  toll_booths_written: { out: "public/data/tollbooths/toll-booths.json", booths: 147, gantries: 0 },
   jartic_download: { month: "202609", link: "https://example.org/jartic.zip" },
   jartic_parsed: {
     counts: { "1": 10 },

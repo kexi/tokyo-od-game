@@ -19,10 +19,10 @@ import {
   Vector3,
   Vector4,
   type Scene,
-} from "three";
-import type { WebGPURenderer } from "three/webgpu";
+  type WebGPURenderer,
+} from "../gpu";
 import { holdShadows, sceneTarget } from "../render/frame";
-import { clipNearTo, depthRange } from "../render/obliqueClip";
+import { clipNearTo } from "../render/obliqueClip";
 import { TERRAIN_ZOOM } from "../config";
 import { GRAPHICS, QUALITY } from "../device";
 import { haversineMeters } from "../geo/ellipsoid";
@@ -961,11 +961,7 @@ export class WaterLayer implements GroundWater {
     mesh.name = `water-${tile.x}-${tile.y}`;
     mesh.onBeforeRender = (_renderer, _scene, camera) => {
       const on = camera === this.reflectedFor ? this.reflectionOn : 0;
-      const u = this.material.uniforms.uReflectionOn;
-      if (u.value === on) return;
-      u.value = on;
-      // Shared material: make three upload the changed uniform before this mesh is drawn.
-      this.material.uniformsNeedUpdate = true;
+      this.material.uniforms.uReflectionOn.value = on;
     };
     // The tide moves the surface up to ~1 m: keep it inside the culling sphere.
     if (g.boundingSphere) g.boundingSphere.radius += 2;
@@ -1225,7 +1221,7 @@ export class WaterLayer implements GroundWater {
     } else if (this.reflection.width !== size.x || this.reflection.height !== size.y) {
       this.reflection.setSize(size.x, size.y);
     }
-    this.placeMirror(renderer, camera, planeY);
+    this.placeMirror(camera, planeY);
     // Not in the reflection: the water itself, and the small things (people, cars, signs, poles:
     // ~2,000 of the ~2,700 draw calls on a street) that a rippled, half-size mirror would blur
     // away anyway. Why not a layer: the objects belong to other modules, made before the water.
@@ -1264,8 +1260,6 @@ export class WaterLayer implements GroundWater {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(
       this.tmpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-      camera.coordinateSystem,
-      camera.reversedDepth,
     );
     const eye = camera.getWorldPosition(new Vector3());
     const tide = this.material.uniforms.uTide.value as number;
@@ -1287,7 +1281,7 @@ export class WaterLayer implements GroundWater {
   }
 
   /** The mirror camera below the plane, with its near plane clipped obliquely to the water. */
-  private placeMirror(renderer: WebGPURenderer, camera: PerspectiveCamera, planeY: number): void {
+  private placeMirror(camera: PerspectiveCamera, planeY: number): void {
     camera.updateMatrixWorld();
     const eye = new Vector3().setFromMatrixPosition(camera.matrixWorld);
     const rot = new Matrix4().extractRotation(camera.matrixWorld);
@@ -1306,23 +1300,17 @@ export class WaterLayer implements GroundWater {
     m.near = camera.near;
     m.far = Math.min(camera.far, REFLECT_FAR);
     m.layers.mask = camera.layers.mask;
-    // The renderer's conventions before the projection is made (the renderer would otherwise make
-    // it again on the first render, without the oblique plane): WebGPU's or WebGL's clip space, and
-    // the reversed depth (the flag has no setter; Renderer sets it the same way).
-    m.coordinateSystem = renderer.coordinateSystem;
-    Reflect.set(m, "_reversedDepth", renderer.reversedDepthBuffer);
     m.updateMatrixWorld();
     m.updateProjectionMatrix();
-    // Texture matrix: world → [0, 1]² of the reflection target, v = 0 at the top (three samples a
-    // render target's row 0 at v = 0 on both backends).
+    // World → [0, 1]² of the reflection target, v = 0 at the top.
     this.material.uniforms.uReflectionMatrix.value
-      .set(0.5, 0, 0, 0.5, 0, -0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+      .set(0.5, 0, 0, 0.5, 0, -0.5, 0, 0.5, 0, 0, 1, 0, 0, 0, 0, 1)
       .multiply(m.projectionMatrix)
       .multiply(m.matrixWorldInverse);
     // Oblique near plane (Lengyel): nothing below the water is drawn into the reflection.
     const plane = new Plane(new Vector3(0, 1, 0), -planeY).applyMatrix4(m.matrixWorldInverse);
     const clip = new Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
-    clipNearTo(m.projectionMatrix, clip, depthRange(m.coordinateSystem, m.reversedDepth));
+    clipNearTo(m.projectionMatrix, clip);
     m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
   }
 

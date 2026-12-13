@@ -244,17 +244,13 @@ export const ja = {
   "graphics.traffic": "車と歩行者の数",
   "graphics.rooftops": "屋上の設備",
   "graphics.antialias": "アンチエイリアス",
-  "graphics.backend": "描画方式",
-  "graphics.backendAuto": "自動（WebGPU 優先）",
-  "graphics.backendWebgl": "WebGL 2",
   "graphics.shaderPrebuild": "シェーダーの事前作成",
   "graphics.shaderPrebuildOn": "先に作る（読み込みが少し長い）",
   "graphics.shaderPrebuildOff": "作らない（初めて出る物で一瞬止まる）",
-  // 設定 › 画質 の下: いま動いている描画方式（自動は WebGL 2 に落ちることがある）
   "graphics.running": "いまの描画方式: {backend}",
+  "graphics.gpuRequired":
+    "WebGPU を初期化できません。対応ブラウザでハードウェア アクセラレーションを有効にし、HTTPS または localhost で開いてください。",
   "graphics.runningWebgpu": "WebGPU",
-  "graphics.runningWebglAsked": "WebGL 2（設定で選択）",
-  "graphics.runningWebglFallback": "WebGL 2（この端末・ブラウザに WebGPU が無いため）",
   // The option words several items share.
   "graphics.ultra": "最高",
   "graphics.high": "高",
@@ -1365,6 +1361,8 @@ export const ja = {
   "guide.operator": "都市高速",
   "credits.expressway.extract":
     "Geofabrik の関東抽出（{geofabrik}）から自動車専用道路の中心線・車線数・路線記号・出入口名を取り出し、道路構造令の範囲で平面・縦断線形を設計し直して（data/expressway）描いています。線形・高さ・橋脚の位置はゲームの推定で、実際の構造とは異なります。",
+  "credits.expressway.tollBooths":
+    "入口の ETC ゲートは、同じ時点の OpenStreetMap の料金所の位置（data/tollbooths）に立てています。ETC 専用かどうかはデータに無いことが多く、どこも ETC 専用として描いています。",
   "credits.h.landuse": "道路以外の地面（公園・芝生・校庭・駐車場など）",
   "credits.landuse.extract":
     "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",

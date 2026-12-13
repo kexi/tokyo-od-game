@@ -12,8 +12,8 @@ import {
   Vector3,
   type Quaternion,
   type Scene,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import {
   abs,
   attribute,
@@ -29,8 +29,8 @@ import {
   uniform,
   varying,
   vec4,
-} from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu/shader";
+import { MeshStandardNodeMaterial } from "../gpu";
 import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";

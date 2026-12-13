@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { readExpresswayFiles } from "../scripts/expresswayFiles";
 import type { XwChunk, XwEntrance, XwTileRun } from "../src/expressway/format";
 import { LocalFrame } from "../src/geo/frame";
 import * as assumptions from "../src/world/entranceAssumptions";
 import { ETC_GATE } from "../src/world/entranceAssumptions";
+import { TollBoothFileSchema } from "../src/expressway/tollBooths";
 import {
+  boothAlong,
   ENTRANCE_SHEET,
   isAtGate,
   planEntranceMarks,
@@ -20,6 +22,9 @@ const files = readExpresswayFiles();
 const chunks = new Map<string, XwChunk>(files.chunks.map((c) => [c.id, c]));
 const runs: XwTileRun[] = [...files.tiles.values()].flatMap((t) => t.runs);
 const entrances: XwEntrance[] = [...files.tiles.values()].flatMap((t) => t.entrances ?? []);
+const booths = TollBoothFileSchema.parse(
+  JSON.parse(readFileSync(join(import.meta.dirname, "../public/data/tollbooths/toll-booths.json"), "utf8")),
+).booths.filter((b) => b.kind === "booth");
 
 /** The entrance's plan in a frame at its mouth (heights as given: no geoid). */
 function planOf(e: XwEntrance): {
@@ -28,8 +33,8 @@ function planOf(e: XwEntrance): {
   chain: ReturnType<typeof rampChain>;
 } {
   const frame = new LocalFrame(e.lat, e.lon, 0);
-  const chain = rampChain(chunks, runs, e.run, 200);
-  const plan = planEntranceMarks(e.run, chain, (lat, lon, z) => frame.toLocal(lat, lon, z));
+  const chain = rampChain(chunks, runs, e.run, 260);
+  const plan = planEntranceMarks(e.run, chain, (lat, lon, z) => frame.toLocal(lat, lon, z), booths);
   return { plan, frame, chain };
 }
 
@@ -123,6 +128,17 @@ describe("entrance marks (立入防止カラー舗装・看板・ETC ゲート)"
           expect(u, `${name} ${region}`).toBeGreaterThan(p.hw - shoulder);
           expect(u, `${name} ${region}`).toBeLessThan(p.hw + 0.01);
         }
+        // The posts behind it (thin, tall boxes near the board) stand 0.3 m or more off the 外側線
+        // (round 2 on the Mac: the far post of the banner stood right beside it at 汐留).
+        const posts = plan.boxes.filter(
+          (b) =>
+            b.half[0] < 0.05 && b.half[1] > 0.3 && b.centre.distanceTo(face.corners[0]) < spec.width + 0.5,
+        );
+        expect(posts.length, `${name} ${region}`).toBeGreaterThanOrEqual(2);
+        for (const b of posts) {
+          const u = b.centre.clone().sub(p.pos).dot(left) * side;
+          expect(u, `${name} ${region} post`).toBeGreaterThan(p.hw - shoulder + 0.3);
+        }
       }
     }
   });
@@ -171,5 +187,29 @@ describe("entrance marks (立入防止カラー舗装・看板・ETC ゲート)"
     expect(isAtGate(gate, new Vector3(12, 10.5, 0))).toBe(false);
     expect(isAtGate(gate, new Vector3(-10, 10.5, 6))).toBe(false);
     expect(isAtGate(gate, new Vector3(-10, 2, 0))).toBe(false);
+  });
+
+  it("stands the ETC gate at the OSM 料金所 on the ramp, and at the assumed range without one", () => {
+    // Measured along the ramps on 2026-12-13 (OSM nodes 10120726982, 9695445779, 7580273923).
+    const expected: Record<string, number> = { "861095931": 39, "23705286": 202, "4848755": 187 };
+    for (const e of entrances) {
+      const { plan, frame, chain } = planOf(e);
+      const toLocal = (lat: number, lon: number, z: number) => frame.toLocal(lat, lon, z);
+      const at = boothAlong(chain, booths, toLocal);
+      expect(at, `${e.name ?? e.run}`).not.toBeNull();
+      expect(Math.abs(at! - expected[e.run]!), `${e.name ?? e.run} booth at ${at}`).toBeLessThan(6);
+      expect(plan.gate?.from, e.run).toBe("osm");
+      expect(Math.abs(plan.gate!.d - at!), e.run).toBeLessThanOrEqual(24);
+      // Without the booths: back to the assumed range.
+      const assumed = planEntranceMarks(e.run, chain, toLocal, []);
+      expect(assumed.gate?.from, e.run).toBe("assumed");
+      expect(assumed.gate!.d).toBeGreaterThanOrEqual(assumptions.ETC_GATE.value.fromM);
+      expect(assumed.gate!.d).toBeLessThanOrEqual(assumptions.ETC_GATE.value.toM);
+    }
+    // A booth far from every ramp is not taken.
+    const { frame, chain } = planOf(entrances[0]!);
+    expect(
+      boothAlong(chain, [{ lat: 35.7, lon: 139.7 }], (lat, lon, z) => frame.toLocal(lat, lon, z)),
+    ).toBeNull();
   });
 });

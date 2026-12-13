@@ -21,8 +21,11 @@ import {
   UnsignedByteType,
   Vector2,
   Vector3,
-} from "three";
-import { NodeMaterial, type Node, type TextureNode, type WebGPURenderer } from "three/webgpu";
+  NodeMaterial,
+  type Node,
+  type TextureNode,
+  type WebGPURenderer,
+} from "../gpu";
 import {
   attribute,
   bool,
@@ -57,7 +60,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import type { FrameComposer } from "../render/frame";
 
 /**

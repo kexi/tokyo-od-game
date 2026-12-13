@@ -11,7 +11,7 @@
 // brake for cars overtaking it; the traffic's own spawn draws are the same with a rider about; and a
 // car moving back in after a rider goes on by an oncoming car standing in its own lane.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import {
