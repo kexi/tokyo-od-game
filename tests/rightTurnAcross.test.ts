@@ -58,16 +58,14 @@ function rightTurn(lead: number) {
     { x: 2.25, y: 100 + 8 * tNode, dx: 0, dy: -1, speed: 8 },
     { x: -lead - (15 / 3.6) * tNode, y: 102.25, dx: 1, dy: 0, speed: 15 / 3.6 },
   ];
-  const vehicles = movers.map(
-    (m): DriveObstacle => ({
-      position: at(m.x, m.y),
-      kind: "vehicle",
-      speed: m.speed,
-      heading: yawAt(m.x, m.y, m.dx, m.dy),
-      key: {},
-      source: "traffic",
-    }),
-  );
+  const vehicles = movers.map((m): DriveObstacle => ({
+    position: at(m.x, m.y),
+    kind: "vehicle",
+    speed: m.speed,
+    heading: yawAt(m.x, m.y, m.dx, m.dy),
+    key: {},
+    source: "traffic",
+  }));
   const world: DriveWorld = {
     graph,
     control: noSignals,
