@@ -15,7 +15,7 @@ operator's own page on keeping pedestrians, bicycles and mopeds out (knowledge/e
 
 - the 大型注意喚起看板 (横断幕): a green 「都市高速入口」 panel and a yellow 「歩行者 自転車 原付 立入禁止!!」 one
   (the operator's real name is never written: AGENTS.md, the fictional 「都市高速」 stands for it);
-- the 立入禁止看板 (「はいっちゃだめ」): the moped, the bicycle and the walker crossed out in red;
+- the 立入禁止看板 (「はいっちゃだめ」 as a red headline): the moped, the bicycle and the walker crossed out in red;
 - the purple 「ETC専用」 board of the ETC gate's gantry;
 - the white 「ETC」 painted on the lane before the gate (drawn upright here, stretched along the lane
   by the game, as road lettering is);
@@ -55,7 +55,6 @@ RED = (214, 32, 39)
 BLACK = (24, 24, 24)
 WHITE = (250, 250, 248)
 ORANGE = (238, 120, 30)
-BLUE = (28, 76, 160)
 PURPLE = (112, 44, 140)
 
 
@@ -142,33 +141,38 @@ def bicycle(d: ImageDraw.ImageDraw, cx: float, cy: float, s: float, motor: bool 
 
 
 def keep_out(img: Image.Image, x: int, y: int, w: int, h: int) -> None:
-    """The 「はいっちゃだめ」 board: three crossed-out pictograms and a blue DO NOT ENTER panel."""
+    """The 「はいっちゃだめ」 board: the words as a big red headline, then three crossed-out pictograms.
+
+    Round 2 on the Mac: with the words in a narrow blue column, they could be read only 2 m before
+    the mouth. The headline now takes the top third of the board.
+    """
     d = ImageDraw.Draw(img)
     d.rectangle([x, y, x + w - 1, y + h - 1], fill=WHITE, outline=(160, 160, 160), width=4)
-    blue_w = int(w * 0.13)
-    d.rectangle([x + w - blue_w - 8, y + 8, x + w - 9, y + h - 9], fill=BLUE)
-    bx = x + w - blue_w / 2 - 8
-    for i, ch in enumerate("はいっちゃだめ"):
-        text_centre(d, (bx, y + 34 + i * 38), ch, 34, blue_w * 0.8, WHITE)
-    text_centre(d, (bx, y + h - 60), "DO NOT", 26, blue_w * 0.85, WHITE)
-    text_centre(d, (bx, y + h - 30), "ENTER", 26, blue_w * 0.85, WHITE)
-    cell = (w - blue_w - 24) / 3
-    labels = [("げんつきじてんしゃ", "原付自転車", "MOPED"), ("じてんしゃ", "自転車", "BICYCLE"), ("ほこうしゃ", "歩行者", "PEDESTRIAN")]
-    for i, (kana, kanji, en) in enumerate(labels):
-        cx = x + 8 + cell * (i + 0.5)
-        text_centre(d, (cx, y + 34), kana, 38, cell * 0.9, ORANGE)
-        top, size = y + 62, min(cell * 0.72, h * 0.6)
-        d.rectangle([cx - size / 2, top, cx + size / 2, top + size], fill=(255, 236, 200), outline=ORANGE, width=8)
+    head_h = int(h * 0.34)
+    d.rectangle([x + 8, y + 8, x + w - 9, y + head_h], fill=RED)
+    text_centre(d, (x + w * 0.42, y + 8 + head_h / 2 - 4), "はいっちゃだめ！", int(head_h * 0.8), w * 0.62, WHITE)
+    text_centre(d, (x + w * 0.86, y + 8 + head_h * 0.3), "DO NOT", int(head_h * 0.3), w * 0.2, WHITE)
+    text_centre(d, (x + w * 0.86, y + 8 + head_h * 0.68), "ENTER", int(head_h * 0.3), w * 0.2, WHITE)
+    cell = (w - 16) / 3
+    labels = [("原付", "MOPED"), ("自転車", "BICYCLE"), ("歩行者", "PEDESTRIAN")]
+    for i, (kanji, en) in enumerate(labels):
+        size = min(cell * 0.5, h - head_h - 44)
+        top = y + head_h + (h - head_h - size) / 2 + 2
+        left = x + 8 + cell * i + 14
+        px = left + size / 2
+        d.rectangle([left, top, left + size, top + size], fill=(255, 236, 200), outline=ORANGE, width=8)
         cy = top + size / 2
         if i == 0:
-            bicycle(d, cx, cy + size * 0.04, size * 0.36, motor=True)
+            bicycle(d, px, cy + size * 0.04, size * 0.36, motor=True)
         elif i == 1:
-            bicycle(d, cx, cy + size * 0.04, size * 0.36)
+            bicycle(d, px, cy + size * 0.04, size * 0.36)
         else:
-            walker(d, cx, cy + size * 0.04, size * 0.38)
-        crossed(d, cx, cy, size * 0.42)
-        text_centre(d, (cx, top + size + 22), kanji, 28, cell * 0.8, BLACK)
-        text_centre(d, (cx, top + size + 50), en, 22, cell * 0.8, BLACK)
+            walker(d, px, cy + size * 0.04, size * 0.38)
+        crossed(d, px, cy, size * 0.42)
+        room = x + 8 + cell * (i + 1) - (left + size) - 12
+        tx = left + size + 6 + room / 2
+        text_centre(d, (tx, cy - size * 0.1), kanji, int(size * 0.3), room, BLACK)
+        text_centre(d, (tx, cy + size * 0.24), en, int(size * 0.13), room, BLACK)
 
 
 def etc_board(img: Image.Image, x: int, y: int, w: int, h: int) -> None:
