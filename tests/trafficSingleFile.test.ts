@@ -237,16 +237,16 @@ describe("two traffic cars coming up to either end of a narrow two-way street (#
 });
 
 /**
- * `crossing` with the narrow street cut in two at its middle by a 9 m two-way stub north to a dead end
- * (no way on, so neither car turns into it): two runs joined end to end at that junction.
+ * `crossing` with a 120 m narrow street cut in two at its middle by a 9 m two-way stub north to a dead
+ * end (no way on, so neither car turns into it): two 60 m runs joined end to end at that junction.
  */
 function chain(narrowWidth: number): RoadLine[] {
-  const lines = crossing(narrowWidth, 2, 200);
+  const lines = crossing(narrowWidth, 2, 120);
   lines.push(
     line(
       [
-        [100, 0],
-        [100, 40],
+        [60, 0],
+        [60, 40],
       ],
       0,
       9,
@@ -270,11 +270,45 @@ describe("two traffic cars coming up to either end of two narrow streets joined 
     [45, 30],
   ] as Array<[number, number]>)
     it(`${fromEnd[0]} and ${fromEnd[1]} m short of the ends: the first claims both runs, the other waits; never face to face`, () => {
-      const r = meet(chain(4.3), fromEnd, 2, 30, 90);
+      const r = meet(chain(4.3), fromEnd, 2, 30, 60);
       expect(r.bothInAgainst, JSON.stringify(r)).toBe(0);
       expect(r.facingS).toBe(0);
       expect(r.stuck).toBe(false);
       expect(r.out).toEqual({ a: true, b: true });
       expect(r.nearest).toBeGreaterThan(3);
     });
+});
+
+describe("a car waiting at one mouth while cars keep coming to the other (#194)", () => {
+  it("cars come to the other mouth after it waits there: they wait for it, and it goes through", () => {
+    const { world, graph, ai, inside } = traffic(crossing(4.3));
+    try {
+      const westIn = graph.segments[0];
+      const eastIn = graph.segments[1];
+      const focus = new Vector3(0, 0, 0);
+      const far = new Vector3(5000, 0, 5000);
+      const fwd = new Vector3(0, 0, 1);
+      // One car from the west already at the mouth (in first), then the one from the east.
+      ai.placeCar(westIn, westIn.length - 6, 30 / 3.6);
+      ai.update(1 / 60, focus, far, fwd, 0);
+      ai.placeCar(eastIn, eastIn.length - 40, 30 / 3.6);
+      ai.update(1 / 60, focus, far, fwd, 0);
+      const east = inside.cars[1];
+      let throughS: number | null = null;
+      for (let i = 0; i < 60 * 60 && throughS === null; i++) {
+        // Another car from the west every 6 s for 30 s, each 40 m short of the mouth.
+        const isNewWest = i > 0 && i % (60 * 6) === 0 && i <= 60 * 30;
+        if (isNewWest) ai.placeCar(westIn, westIn.length - 40, 30 / 3.6);
+        ai.update(1 / 60, focus, far, fwd, 0);
+        // Out on the road beyond its west end: the 9 m two-way road south.
+        const isOut = east.seg.line.width === 9 && east.seg.line.oneway === 0;
+        if (isOut) throughS = i / 60;
+      }
+      expect(throughS).not.toBeNull();
+      expect(throughS!).toBeLessThan(30);
+      expect(inside.cars.every((c) => !c.stuck)).toBe(true);
+    } finally {
+      world.free();
+    }
+  });
 });

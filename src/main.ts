@@ -918,11 +918,14 @@ async function main(): Promise<void> {
   // People walking the street keep clear of the riders' bodies (PR B3): one standing cannot move aside.
   if (bicycles) pedestrians.roadwayRiders = () => riderBoxesOf(bicycles.list());
   const regulationTiles = new RegulationTiles();
+  // Both hide what runs into a deck or a building (the sign clash rules, src/world/signClash).
   const signs = new TrafficSigns(
     scene,
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    "plate",
+    () => buildings.tileColliders(),
   );
   // 案内標識 (方面及び方向, 108 系) at the signalled junctions of numbered and named streets.
   const guideSigns = new GuideSigns(
@@ -930,6 +933,7 @@ async function main(): Promise<void> {
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    () => buildings.tileColliders(),
   );
   // The 都市高速's signs on the decks (G6, ?expressway only): guide boards on gantries, girders and
   // 壁高欄, and the 323・325 plates through a TrafficSigns of their own (its posts stand at the
@@ -940,6 +944,10 @@ async function main(): Promise<void> {
         (x, z) => groundY(x, z),
         world,
         () => true,
+        "deck",
+        () => [],
+        // Their own decks aside, they are judged against the others in the graph (a ramp over them).
+        () => roadGraph,
       )
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;
@@ -975,6 +983,11 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The street lamps' class on PLATEAU's road areas: the GSI street they belong to (its 幅員).
+  const widthProbe = new Vector3();
+  roadAreaSurface.widthAt = (x, z) =>
+    roadGraph?.nearest(widthProbe.set(x, 0, z), 25, (seg) => usesGroundSurface(seg.line))?.seg.line.width ??
+    null;
   // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
   let gridFrame = frame;
   let gridOfFrame = drawnGridOf(frame);
