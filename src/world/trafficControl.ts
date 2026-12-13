@@ -80,6 +80,8 @@ import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { crosswalkBack, gapsOf, junctionClearance, MARKING } from "./roadMarkings";
 import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
+import { CrosswalkMouths, crosswalkMouthsOf } from "./crosswalkMouths";
+import type { ClashPart } from "./signClash/rules";
 
 /**
  * What a signal's main lamps show: one of 施行令第2条's three colours, 黄・赤の点滅, or dark. Read by
@@ -305,9 +307,18 @@ type CrossingSkips = { outside: number; noCrosswalk: number; nearJunction: numbe
 const recordHash = (lon: number, lat: number): number =>
   (Math.imul(Math.round(lon * 1e4), 73856093) ^ Math.imul(Math.round(lat * 1e4), 19349663)) >>> 0;
 
-/** First spot clear of every carriageway (poles stand on the pavement), or null. */
-function clearSpot(graph: RoadGraph, candidates: Vector3[]): Vector3 | null {
-  return candidates.find((p) => graph.carriagewaysAt(p, 0.3).length === 0) ?? null;
+/**
+ * First spot clear of every carriageway (poles stand on the pavement) and of every crosswalk's mouth
+ * (横断歩道の渡り口, crosswalkMouths.ts: walkers step off there); failing that, the first clear of the
+ * carriageways alone; else null.
+ */
+export function clearSpot(
+  graph: RoadGraph,
+  candidates: Vector3[],
+  mouths: CrosswalkMouths = CrosswalkMouths.none,
+): Vector3 | null {
+  const offRoad = candidates.filter((p) => graph.carriagewaysAt(p, 0.3).length === 0);
+  return offRoad.find((p) => mouths.isClear(p.x, p.z, POLE_RADIUS)) ?? offRoad[0] ?? null;
 }
 
 /**
@@ -324,6 +335,30 @@ export class TrafficControl {
   approaches: Approach[] = [];
   /** The 車両用 poles of the last build (one per signalled approach). */
   signalPoles: SignalPole[] = [];
+  /** Every pole of the last build (車両用 and 歩行者用): foot (y = ground) and height, m. */
+  standingPoles: Array<{ pos: Vector3; height: number }> = [];
+  /** The crosswalk mouths of the last build (poles keep out of them; the sign clash rule X5). */
+  crosswalkMouths: CrosswalkMouths = CrosswalkMouths.none;
+  /**
+   * The poles standing as the sign clash rules' boxes (family "signal", role "pole"): the review
+   * hook (window.__game.debug.signClashes) judges them by X5.
+   */
+  debugClashParts(): ClashPart[] {
+    return this.standingPoles.map(({ pos, height }, i) => ({
+      sign: String(i),
+      family: "signal",
+      role: "pole",
+      cls: "support",
+      centre: { x: pos.x, y: pos.y + height / 2, z: pos.z },
+      half: [
+        { x: POLE_RADIUS, y: 0, z: 0 },
+        { x: 0, y: height / 2, z: 0 },
+        { x: 0, y: 0, z: POLE_RADIUS },
+      ],
+    }));
+  }
+  /** Where each signalled approach's 車両用 pole stands (its name plate hangs on its arm). */
+  private poleOf = new Map<Approach, Vector3>();
   private bySegment = new Map<number, Approach[]>();
   private meshes: InstancedMesh[] = [];
   private readonly instances = new RoadInstances();
@@ -772,6 +807,9 @@ export class TrafficControl {
     this.pedLamps = null;
     this.pedOwners = [];
     this.signalPoles = [];
+    this.standingPoles = [];
+    this.poleOf.clear();
+    this.crosswalkMouths = CrosswalkMouths.none;
     this.buttons = [];
     this.waitLamps = null;
     for (const p of this.plates) {
@@ -1290,6 +1328,8 @@ export class TrafficControl {
     if (!kit) return;
     const signals = this.approaches.filter((a) => a.kind === "signal");
     const ground = (p: Vector3) => this.groundAt(p.x, p.z) ?? 0;
+    const mouths = crosswalkMouthsOf(graph, crossings);
+    this.crosswalkMouths = mouths;
     const o = new Object3D();
     const poles: Array<{ pos: Vector3; height: number }> = [];
     const arms: Object3D["matrix"][] = [];
@@ -1315,18 +1355,25 @@ export class TrafficControl {
       const corner = headBase.clone().add(leftOf(ap.travel, half + POLE_KERB));
       // The pole stands on the pavement: in a big junction box the corner by GSI widths can fall
       // in a crossing street's carriageway, so step further on and further out until it is clear.
+      // Nor in the mouth of the crosswalk across the street it stands by (the junction's far-side
+      // crosswalk is often right at the corner): then just past it, or back toward the corner.
       const base =
-        clearSpot(graph, [
-          corner,
-          ...[2, 4, 6].map((k) => corner.clone().addScaledVector(ap.travel, k)),
-          ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
-          ...[1, 2, 3].map((k) =>
-            corner
-              .clone()
-              .addScaledVector(ap.travel, k * 2)
-              .add(leftOf(ap.travel, k)),
-          ),
-        ]) ?? corner;
+        clearSpot(
+          graph,
+          [
+            corner,
+            ...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => corner.clone().addScaledVector(ap.travel, k)),
+            ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
+            ...[1, 2, 3].map((k) =>
+              corner
+                .clone()
+                .addScaledVector(ap.travel, k * 2)
+                .add(leftOf(ap.travel, k)),
+            ),
+            ...[1, 2, 3].map((k) => corner.clone().addScaledVector(ap.travel, -k)),
+          ],
+          mouths,
+        ) ?? corner;
       const g = ground(base);
       const armY = g + SIGNAL_HEIGHT + HEAD_HANG * HEAD_SCALE;
       poles.push({ pos: base.clone().setY(g), height: armY - g + 0.25 });
@@ -1338,6 +1385,7 @@ export class TrafficControl {
         kerbM: POLE_KERB,
         minBottomM: 0,
       });
+      this.poleOf.set(ap, base.clone().setY(g));
       if (ap.site === "crossing") crossingPoles.push(base.clone().setY(g));
       const toHead = new Vector3(head.x - base.x, 0, head.z - base.z);
       o.position.set(base.x, armY, base.z);
@@ -1399,18 +1447,22 @@ export class TrafficControl {
         // near a junction box the kerb by GSI width can be inside the crossing road.
         const across = leftOf(dir, -side); // from this kerb toward the far one
         const kerb = c.pos.clone().add(leftOf(dir, side * (c.seg.line.width / 2 + 0.9)));
-        const spot = clearSpot(graph, [
-          kerb.clone().addScaledVector(dir, 3.2 * side),
-          kerb.clone().addScaledVector(dir, -3.2 * side),
-          kerb
-            .clone()
-            .add(leftOf(dir, side * 1.5))
-            .addScaledVector(dir, 3.2 * side),
-          kerb
-            .clone()
-            .add(leftOf(dir, side * 1.5))
-            .addScaledVector(dir, -3.2 * side),
-        ]);
+        const spot = clearSpot(
+          graph,
+          [
+            kerb.clone().addScaledVector(dir, 3.2 * side),
+            kerb.clone().addScaledVector(dir, -3.2 * side),
+            kerb
+              .clone()
+              .add(leftOf(dir, side * 1.5))
+              .addScaledVector(dir, 3.2 * side),
+            kerb
+              .clone()
+              .add(leftOf(dir, side * 1.5))
+              .addScaledVector(dir, -3.2 * side),
+          ],
+          mouths,
+        );
         if (!spot) continue;
         // At a 単路 crossing the vehicle head's pole stands at this kerb too: the walk head and the
         // button go on it (共架), not on a second pole beside it.
@@ -1497,6 +1549,7 @@ export class TrafficControl {
     }
 
     // Poles: the unit pole stretched to height; solid for cars and people (not ground probes).
+    this.standingPoles = poles;
     const poleMatrices = poles.map(({ pos, height }) => {
       o.position.copy(pos);
       o.rotation.set(0, 0, 0);
@@ -1596,7 +1649,7 @@ export class TrafficControl {
       }
       if (!best || !ap.headBase || !ap.head) continue;
       const half = ap.seg.line.width / 2;
-      const base = ap.headBase.clone().add(leftOf(ap.travel, half + POLE_KERB));
+      const base = this.poleOf.get(ap) ?? ap.headBase.clone().add(leftOf(ap.travel, half + POLE_KERB));
       const head = ap.head;
       const toHead = head.clone().sub(base).setY(0);
       const armLen = toHead.length();
