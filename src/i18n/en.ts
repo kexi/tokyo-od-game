@@ -58,6 +58,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.expresswayEntrances": "{operator} entrances",
 
   "settings.title": "Settings",
   "settings.paused": "Paused",
@@ -205,6 +206,7 @@ export const en: Messages = {
   "graphics.utilityPolesSimple": "Fewer",
   "graphics.signboards": "Shop blade signs",
   "graphics.rainGlass": "Raindrops on the windshield",
+  "graphics.streetTrees": "Street trees",
   "graphics.viewDistance": "View distance",
   "graphics.traffic": "Cars and pedestrians",
   "graphics.rooftops": "Rooftop equipment",
@@ -1360,6 +1362,11 @@ export const en: Messages = {
     "Source: Metropolitan Police Department, “Traffic volume statistics (交通量統計表)”, 2024 survey (even-year survey), main intersections (wards) and main road sections ({url}), Metropolitan Police Department, {license}, processed. The game uses this work modified (aggregated into the ratio of bicycles to four-wheeled vehicles and the shape by hour).",
   "credits.mpdVolume.use":
     "A table of bicycles on the roadway and on the pavement by hour, aggregated from the 7:00–19:00 counts at 91 main intersections of the 23 wards, for setting how many bicycles ride at each hour. The figures are the game's own aggregation, not the Metropolitan Police Department's.",
+  "credits.h.streetTrees": "Street trees",
+  "credits.streetTrees.source":
+    "Source: Bureau of Construction, Tokyo Metropolitan Government, “Street trees of the metropolitan roads (都道の街路樹)”, 23 wards ({url}), Tokyo Metropolitan Government, Bureau of Construction, {license}, processed. The game uses this work modified (the tall trees alone, their positions, species, heights, spreads and girths converted to the game's format).",
+  "credits.streetTrees.use":
+    "Used for where the trees of the metropolitan roads in the 23 wards stand, their species and their sizes. Some are moved a few metres to fit the game's streets, and some are left out. The rows along national and ward roads, the colours of the leaves and when they fall are the game's own assumptions, not the Tokyo Metropolitan Government's.",
   "credits.h.geoid": "Geoid height",
   "credits.geoid":
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",

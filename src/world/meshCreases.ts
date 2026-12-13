@@ -8,7 +8,7 @@ const MIN_AREA = 1e-6;
 
 /** The three families of the drawn mesh's creases, each a whole value of one of these. */
 type Crease = (i: number, j: number) => number;
-const CREASES: readonly Crease[] = [(i) => i, (_, j) => j, (i, j) => i + j];
+export const CREASES: readonly Crease[] = [(i) => i, (_, j) => j, (i, j) => i + j];
 
 /** Whole values strictly between lo and hi, further than ON from both, ascending. */
 function wholeBetween(lo: number, hi: number): number[] {

@@ -1,4 +1,5 @@
-import { bindText, setI18nText, t, type MessageKey } from "../i18n";
+import { bindText, onLocaleChange, setI18nText, t, type MessageKey } from "../i18n";
+import { OPERATOR_KEY } from "./roadNames";
 import { formatLatLon } from "./positionLink";
 import { savedStart, saveStart } from "./titlePrefs";
 
@@ -29,6 +30,11 @@ export type StartPoint = {
   label: () => string;
   /** Set when lat/lon are the browser's own position (?start=here): never to be put in a URL. */
   here?: true;
+  /**
+   * An expressway entrance (START_ENTRANCES): its warp spot's name. The drive starts with a 移動 to
+   * that spot (main.ts), so the car stands on the street before the ramp as from the 移動 list.
+   */
+  entrance?: string;
 };
 export type Station = { name: string; ward: string; lat: number; lon: number };
 
@@ -41,6 +47,18 @@ export type Station = { name: string; ward: string; lat: number; lon: number };
 export const START_LANDMARKS: ReadonlyArray<Station & { key: MessageKey }> = [
   { name: "東京タワー", key: "start.towerTokyo", ward: "港区", lat: 35.658581, lon: 139.745433 },
   { name: "東京スカイツリー", key: "start.towerSkytree", ward: "墨田区", lat: 35.710063, lon: 139.8107 },
+];
+
+/**
+ * The 都市高速's entrances to start at (the user asked for them, 2026-12-13): the ramp's foot as
+ * the published decks record it (public/data/expressway, a tile's `entrances`), and the warp spot's
+ * name (expresswayWarp.ts: the entrance's name with 入口). Only with the decks drawn (expresswayFlag.ts).
+ * tests/startEntrances.test.ts holds each one to the data. 台場's entrance has no name in the data,
+ * so none is made up for it.
+ */
+export const START_ENTRANCES: ReadonlyArray<{ name: string; lat: number; lon: number }> = [
+  { name: "汐留入口", lat: 35.6632505, lon: 139.7627599 },
+  { name: "芝公園入口", lat: 35.6534112, lon: 139.7498822 },
 ];
 
 // The game's data covers the 23 wards (same box as the data pipeline).
@@ -77,7 +95,11 @@ export function sessionHere(): { lat: number; lon: number } | null {
 const isSamePoint = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
   Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
 
-export function readStart(fallback: StartPoint, stations: Station[]): StartPoint {
+export function readStart(
+  fallback: StartPoint,
+  stations: Station[],
+  entrances: ReadonlyArray<{ name: string; lat: number; lon: number }> = [],
+): StartPoint {
   const raw = askedStart();
   if (!raw) return fallback;
   if (raw === "here") {
@@ -87,7 +109,9 @@ export function readStart(fallback: StartPoint, stations: Station[]): StartPoint
   }
   const [lat, lon] = raw.split(",").map(Number);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !inBounds(lat, lon)) return fallback;
-  const isAt = (s: Station) => isSamePoint(s, { lat, lon });
+  const isAt = (s: { lat: number; lon: number }) => isSamePoint(s, { lat, lon });
+  const entrance = entrances.find(isAt);
+  if (entrance) return { lat, lon, yaw: fallback.yaw, label: () => entrance.name, entrance: entrance.name };
   const landmark = START_LANDMARKS.find(isAt);
   if (landmark) return { lat, lon, yaw: fallback.yaw, label: () => t(landmark.key) };
   const station = stations.find(isAt);
@@ -130,6 +154,9 @@ export function unlistedStart(
   return isTaken ? { lat, lon } : null;
 }
 
+/** The picker's group of entrances, with the operator's name from the name layer's key (roadNames.ts OPERATOR_KEY). */
+const entrancesLabel = () => t("start.expresswayEntrances", { operator: t(OPERATOR_KEY) });
+
 /** Reload the page starting at `value` ("" = default, "here", or "lat,lon"). */
 function go(value: string): void {
   saveStart(value);
@@ -145,6 +172,7 @@ export function initStartPicker(
   note: HTMLElement,
   stations: Station[],
   current: StartPoint,
+  entrances: ReadonlyArray<{ name: string; lat: number; lon: number }> = [],
 ): void {
   const option = (value: string, text: string, parent: HTMLElement = select) => {
     const o = document.createElement("option");
@@ -156,6 +184,13 @@ export function initStartPicker(
   setI18nText(option("", ""), "start.defaultOption");
   setI18nText(option("here", ""), "start.hereOption");
   for (const l of START_LANDMARKS) setI18nText(option(`${l.lat},${l.lon}`, ""), l.key);
+  if (entrances.length > 0) {
+    const group = document.createElement("optgroup");
+    group.label = entrancesLabel();
+    onLocaleChange(() => (group.label = entrancesLabel()));
+    for (const e of entrances) option(`${e.lat},${e.lon}`, e.name, group);
+    select.append(group);
+  }
   const byWard = new Map<string, Station[]>();
   for (const s of stations) byWard.set(s.ward, [...(byWard.get(s.ward) ?? []), s]);
   for (const ward of [...byWard.keys()].toSorted((a, b) => a.localeCompare(b, "ja"))) {

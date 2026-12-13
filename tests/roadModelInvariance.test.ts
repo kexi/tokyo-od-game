@@ -68,6 +68,19 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * and every surface mesh and fingerprint moved with the curve. The darwin baseline
  * (fingerprints.json, discrete.json) was retaken.
  *
+ * Updated again on purpose by the lane remodel's PR 3 (#216, 2026-12-12,
+ * knowledge/road-shape-rules.md): a street's lines stop short of a junction by the other roads'
+ * width there (roadMarkings.ts junctionClearance leaves out the street's own straight
+ * continuation), at a surveyed 停止線 or 横断歩道 where there is one. Against the rows before
+ * (d7823a1): only the white markings' meshes moved (surface and surfaceUnsurveyed), on 4 segments
+ * at two junctions: at 丸の内 segments 29 and 30 (5.5 m meeting 4.3 m), unsurveyed only, the line
+ * ends and the synthesised 停止線 and 横断歩道 came 0.6 m nearer the junction; at 芝公園 segments
+ * 250 and 251 (22 m meeting 9 m) the line ends came 11.5 m nearer with the surveyed markings, and
+ * the ends, 停止線 and 横断歩道 6.5 m nearer without. 渋谷 has no junction of three roads or more.
+ * The wire, lanes, nearest segments, routes, autopilot, traffic lanes, TrafficControl's approaches
+ * and discrete.json did not change (the fixture has no signals, so #216's moved signal stops are
+ * not seen here). The darwin baseline (fingerprints.json) was retaken.
+ *
  * Inputs are the frozen regulation, turn-lane and street-lane tiles of
  * tests/fixtures/sign-placement (sources in its LICENSE.txt; read by tests/roadFixtures.ts): GSI tiles are served for real-time use, so the roads are the regulation
  * tile's own lines, as in tests/signPlacement.test.ts. Unlike there, each line gets a kind, a

@@ -34,6 +34,7 @@ import { USES } from "./districtRules";
 import { unpackFacade } from "./facadeData";
 import { FLATS_FROM, FRONTAGE_REACH, PARKED_APART } from "./kerbsideAssumptions";
 import {
+  distanceTo,
   fitFrontage,
   fitKerb,
   overlap,
@@ -52,6 +53,7 @@ import {
 } from "./kerbsidePlan";
 import { KERBSIDE_SPEC } from "./kerbsideSpec";
 import type { RoadGraph } from "./roads";
+import { TREE_PIT } from "./streetTreeSpec";
 
 /**
  * The kerbside's everyday things: vending machines (their windows lit at night), rows of bicycles on
@@ -80,6 +82,8 @@ export const KERBSIDE_LOD: Record<Exclude<KerbsideQuality, "off">, Record<KerbKi
 };
 /** Places further apart than this (m) have no things that meet: each reaches FRONTAGE_REACH back and half a row aside. */
 const ROWS_MEET_WITHIN = 2 * (FRONTAGE_REACH.value + 3);
+/** Least room between a tree's bark and something's box (m), where the tree's planting pit is no wider. */
+const TRUNK_APART = 0.3;
 /** A car this near something's place (m) keeps it from appearing there (it would appear round the car). */
 const OCCUPIED_WITHIN = 5;
 
@@ -109,6 +113,8 @@ export type KerbsideDeps = {
   /** The 路上駐車 with a body, and the vehicles that may stand anywhere (the player's, the taxi). */
   parked: () => ReadonlyArray<{ x: number; z: number }>;
   vehicles: () => ReadonlyArray<{ x: number; z: number }>;
+  /** The street trees' trunks within `reach` of (x, z). */
+  trees: (x: number, z: number, reach: number) => ReadonlyArray<{ x: number; z: number; radius: number }>;
   /** 0 day … 1 night. */
   night: () => number;
   /** The models' scenes (the tests' stand-ins; the game loads the glb). */
@@ -430,7 +436,10 @@ export class Kerbside {
     this.queue = [];
   }
 
-  /** Walls within `radius` of `centre` came (Buildings.onWalls): the places by them are judged again. */
+  /**
+   * Walls within `radius` of `centre` came (Buildings.onWalls), or the trees there were planted or moved
+   * (StreetTreeDeps.onChange): the places by them are judged again.
+   */
   wallsCame(centre: Vector3, radius: number): void {
     const reach = radius + FRONTAGE_REACH.value;
     for (const place of this.places.values())
@@ -585,6 +594,20 @@ export class Kerbside {
     );
     if (isByParked) {
       place.none = "parked";
+      this.due.delete(place);
+      this.empty(place);
+      return;
+    }
+    // Why these make way for the trees and not the trees for them: the trees stand where they were surveyed,
+    // and these are judged only near the camera, so a tree's place would hang on where one had driven.
+    const trees = deps.trees(place.x, place.z, ROWS_MEET_WITHIN);
+    const isByTree = fit.items.some((item) =>
+      trees.some(
+        (tree) => distanceTo(item, tree.x, tree.z) < Math.max(TREE_PIT.side / 2, tree.radius + TRUNK_APART),
+      ),
+    );
+    if (isByTree) {
+      place.none = "tree";
       this.due.delete(place);
       this.empty(place);
       return;
