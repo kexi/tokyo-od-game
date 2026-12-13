@@ -149,6 +149,10 @@ shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
 check-convergence name:
     pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
 
+# 標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）を 8 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
+check-sign-clashes label only="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/signClashes.ts --label {{ label }} --base {{ base }} {{ if only != "" { "--only " + only } else { "" } }}
+
 # 案内標識を 5 地点と固定内容（高速道路名・10/15 cm の 108）で計画・描画して配置と面の画素を .qa/guide-boards/<label>/ に書き、against を渡せばその label と比べる（108 系が変われば終了コード 1）
 compare-guide-boards label against="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/guideBoards.ts --label {{ label }} --base {{ base }} {{ if against != "" { "--against " + against } else { "" } }}

@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import { isOnGround } from "./roadClass";
+import { isOnGround, structureOf } from "./roadClass";
 import { DECK_REACH, type RoadGraph, type Segment } from "./roads";
 
 /**
@@ -56,9 +56,24 @@ export class DeckOverhead {
    * decides which matter (a tunnel under the street is not in a pole's way).
    */
   surfacesOver(x: number, z: number, margin: number): number[] {
+    return this.over(x, z, margin, false);
+  }
+
+  /**
+   * surfacesOver, of the viaducts (and embankments, a viaduct to the graph) alone: the decks a slab
+   * hangs under (src/world/signClash/probes.ts). A tunnel's or a cut's road has nothing over it
+   * that the street reaches.
+   */
+  viaductsOver(x: number, z: number, margin: number): number[] {
+    return this.over(x, z, margin, true);
+  }
+
+  private over(x: number, z: number, margin: number, isViaductOnly: boolean): number[] {
     const out: number[] = [];
     const p = this.p.set(x, 0, z);
     for (const b of this.boxes) {
+      const isSkipped = isViaductOnly && structureOf(b.seg.line) !== "viaduct";
+      if (isSkipped) continue;
       const isOutside = x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ;
       if (isOutside) continue;
       const on = this.graph.nearestOn(b.seg, p);
