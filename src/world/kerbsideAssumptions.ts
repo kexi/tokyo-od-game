@@ -17,7 +17,12 @@ export const FRONTAGE_SPACING: Assumption<number> = {
 
 /** What stands in front of a building, by what it is (地区ルール表's 窓の使い方 and 店舗帯). */
 export type Frontage = "shop" | "flats" | "house" | "office" | "works";
-export type FrontageKind = "vending" | "bikes" | "car";
+export type FrontageKind = "vending" | "bikes" | "car" | SmallKind;
+/**
+ * The small things of a place between two of the places above (`minor`), by what the building is: the
+ * 鉢植え and 室外機 of a home, its ゴミ集積所, a shop's のぼり and 立て看板, a postbox.
+ */
+export type SmallKind = "plants" | "aircon" | "garbage" | "nobori" | "board" | "postbox";
 
 /** Chance at each place that each kind is tried there. The rest stays empty. */
 export const FRONTAGE_SHARE: Assumption<Record<Frontage, Record<FrontageKind, number>>> = {
@@ -31,6 +36,45 @@ export const FRONTAGE_SHARE: Assumption<Record<Frontage, Record<FrontageKind, nu
   verified: false,
   reason:
     "仮定。店の前は自転車と自販機、集合住宅の前は自転車、戸建ての前は車、という東京の街並みの見た目から置いた。数えた調査は無い（清涼飲料の自販機の全国の台数の統計はあるが、道ごとの密度は無い）。置ける空きが無ければ何も置かないので、出る割合はこれより小さい",
+};
+
+/**
+ * The chance at each place between two of the places above (a `minor` place, FRONTAGE_SPACING / 2 along) that
+ * each small kind is tried there. Where it meets what stands at a main place, the main place keeps it.
+ */
+export const SMALL_SHARE: Assumption<Record<Frontage, Partial<Record<SmallKind, number>>>> = {
+  value: {
+    house: { plants: 0.32, aircon: 0.14, garbage: 0.03 },
+    flats: { plants: 0.1, aircon: 0.06, garbage: 0.12 },
+    shop: { nobori: 0.3, board: 0.14, plants: 0.08, postbox: 0.015 },
+    office: { plants: 0.08, board: 0.03, postbox: 0.015 },
+    works: { aircon: 0.1, plants: 0.04 },
+  },
+  verified: false,
+  reason:
+    "仮定。住宅街の路地は玄関脇の鉢植えと壁際の室外機、集合住宅は前のゴミ集積所、商店街は店先ののぼりと立て看板、という東京の街並みの見た目から置いた（けいさんの表「場所ごとに置いてあるもの」）。数えた調査は無い。郵便ポストは東京 23 区に数千本で、店の前の 1.5 % は角で 4 倍（SMALL_CORNER）にしても多すぎない程度",
+};
+
+/** Postboxes stand by corners: their share is multiplied by this within CORNER_VENDING.withinM of a junction. */
+export const SMALL_CORNER: Assumption<number> = {
+  value: 4,
+  verified: false,
+  reason: "仮定。郵便ポストは人の集まる角の店先・たばこ屋の前に多い、という見た目から",
+};
+
+/** Pots in a row (least, most) and the chance that a pot is a long planter rather than a round one. */
+export const PLANT_ROW: Assumption<{ min: number; max: number; planter: number }> = {
+  value: { min: 2, max: 7, planter: 0.3 },
+  verified: false,
+  reason: "仮定。玄関の脇や塀の前に 2〜7 鉢が並ぶ、という見た目から。間は 5 cm",
+};
+
+/** のぼり in a row (least, most), their pitch (m) and how far each cloth is turned from facing the street (rad). */
+export const NOBORI_ROW: Assumption<{ min: number; max: number; pitch: number; turn: number }> = {
+  value: { min: 2, max: 4, pitch: 0.9, turn: 0.95 },
+  verified: false,
+  reason:
+    "仮定。店先に 2〜4 本、竿の間 0.9 m ほどで立てる、という見た目から。布は道を行く人と車から読めるよう、道に向けて約 55° 振る",
 };
 
 /** Before houses and flats the share of vending machines is multiplied by this beside a junction (the 角 of a housing street). */
@@ -166,9 +210,44 @@ export const PARKED_APART: Assumption<number> = {
   reason: "仮定。車の長さ 4.3 m と前後の間 1.7 m。物理つきの 16 台に重ねないため",
 };
 
+// ---------- カーブミラー ----------
+
+/**
+ * Where a junction has a カーブミラー: the street a driver comes out of (the stem) is at most `stemMax` m
+ * wide, the street crossed at most `crossMax`, and no signal controls the junction. The chance by how the
+ * stem meets it: under a 一時停止, as the stem of a T, or otherwise.
+ */
+export const MIRROR_RULE: Assumption<{
+  stemMax: number;
+  crossMax: number;
+  stop: number;
+  tee: number;
+  other: number;
+  perJunction: number;
+}> = {
+  value: { stemMax: 5.5, crossMax: 13, stop: 0.75, tee: 0.45, other: 0.2, perJunction: 2 },
+  verified: false,
+  reason:
+    "設置の条件は名古屋市の道路反射鏡の設置基準（交差点の形で見通しが悪く「停止線、止まれ」があっても事故が危惧される所。T 字路はその標示が無くてもよい。信号で整理された所（一灯点滅式を除く）には置かない）。幅員 5.5 m は歩道の規則が歩道を置かない道（sidewalkPlan）の上限で、両側に建物が迫り見通しの悪い生活道路。割合は見た目の仮定で、数えた調査は無い",
+};
+
+/** A mirror's pole stands this far (m) beyond the crossed street's edge (the first, else the next), and may slide along it by these steps. */
+export const MIRROR_SITE: Assumption<{ edges: readonly number[]; slide: readonly number[] }> = {
+  value: { edges: [0.35, 0.15], slide: [0, 0.6, -0.6, 1.2, -1.2, 2] },
+  verified: false,
+  reason:
+    "仮定。支柱（φ76.3 mm）は路端の外の路肩・民地境に立つ。幅員の端から 0.35 m は、地理院の幅員と描く路端の差と支柱の半径の余り。家の塀や電柱でふさがれたら路端に沿って最大 2 m ずらし、それでも立たなければ路端から 0.15 m（支柱の外側と路端の間 0.1 m）まで寄せる。T 字路の突き当たりは家の壁が路端まで迫ることが多いため",
+};
+
 export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   FRONTAGE_SPACING,
   FRONTAGE_SHARE,
+  SMALL_SHARE,
+  SMALL_CORNER,
+  PLANT_ROW,
+  NOBORI_ROW,
+  MIRROR_RULE,
+  MIRROR_SITE,
   CORNER_VENDING,
   TIDY_DISTRICT_FACTOR,
   FLATS_FROM,

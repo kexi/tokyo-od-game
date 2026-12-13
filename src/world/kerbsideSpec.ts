@@ -1,6 +1,7 @@
 /**
  * The one definition of the sizes of what stands along the kerbside (kerbside.ts): the vending
- * machine, its bin, the parked bicycle and the parked cars. scripts/kerbsideSpec.ts writes it to
+ * machine, its bin, the parked bicycle and the parked cars; the pots, air-conditioner units, ゴミ集積所,
+ * のぼり, 立て看板 and postboxes before the buildings; and the カーブミラー at narrow junctions. scripts/kerbsideSpec.ts writes it to
  * assets/kerbside/parts.json for scripts/blender/kerbside_parts.py, and the placement keeps its
  * clearances by the same numbers (tests/kerbside.test.ts compares the JSON with this object, and the
  * glb's extras with the JSON's hash).
@@ -25,6 +26,29 @@ export const KERBSIDE_SPEC = {
   kei: { width: 1.475, length: 3.395, height: 1.75 },
   /** car.glb's CarLow, as traffic-ai.ts parks it (a 0.92 × 2.15 m half box). */
   sedan: { width: 1.84, length: 4.3, height: 1.46 },
+  /** 鉢植え: a round pot of 10〜12 号 with its plant (未確認: the common sizes sold). */
+  pot: { width: 0.36, depth: 0.36, height: 0.75 },
+  /** A long プランター with its plants. */
+  planter: { width: 0.65, depth: 0.24, height: 0.55 },
+  /** エアコンの室外機 of a home's 2.2〜2.8 kW unit, with its pipe cover up the wall (未確認: makers' catalogues, 800 × 285 × 550 mm or so). */
+  aircon: { width: 0.8, depth: 0.32, height: 1.6 },
+  /** ゴミ集積所: the folded カラス除けネット left at the wall between collection days. */
+  garbageNet: { width: 1.2, depth: 0.6, height: 0.22 },
+  /** ゴミ集積所: a folding 集積ボックス of mesh panels (未確認: the common 1,200 × 700 × 900 mm). */
+  garbageBox: { width: 1.2, depth: 0.7, height: 0.95 },
+  /** のぼり on its pole in a water-filled base, the pole 0.2 m left of the box's middle and the cloth to its right. `flag`: the cloth, 450 × 1,800 mm (the common size). */
+  nobori: { width: 0.8, depth: 0.36, height: 2.5, flag: { width: 0.45, height: 1.8, bottom: 0.55 } },
+  /** A型の立て看板, open; `face`: its board. */
+  standBoard: { width: 0.5, depth: 0.5, height: 0.95, face: { width: 0.44, height: 0.62, y: 0.55 } },
+  /** 郵便差出箱 on its post (未確認: the round-topped box of the streets, about 400 × 350 × 1,250 mm). No mark. */
+  postbox: { width: 0.42, depth: 0.38, height: 1.28 },
+  /** カーブミラーの支柱: φ76.3 mm (名古屋市の道路反射鏡の調書の支柱径). `height`: to its cap. */
+  mirrorPole: { width: 0.1, depth: 0.1, height: 3.4 },
+  /**
+   * One mirror on its arm, the pole's axis at x = z = 0 and its face looking along +Z: φ800 mm (調書の鏡面の
+   * 種別 φ600・φ800・φ1000), its lower edge 2.55 m up (2.5 m 以上 above a pavement or the shoulder).
+   */
+  mirrorFace: { width: 0.9, depth: 0.5, height: 3.45, mirror: { diameter: 0.8, bottom: 2.55, out: 0.22 } },
 } as const;
 
 /** Repository path of the JSON copy the Blender script models from. */
