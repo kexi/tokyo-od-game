@@ -4,8 +4,9 @@
 // it (scripts/gameStreets.ts: the regulations of public/data applied, so the lanes S4 measures are
 // the ones the game draws; no expressway joined, which none of the rules looks at).
 //
-// Logs one line per rule (road_shape_rule: count, limit) and one when done (road_shape_checked), and
-// writes every violation with its lat / lon to .qa/road-shape/<label>.json.
+// Logs one line per rule (road_shape_rule: count, how many lie past the measured tiles, limit) and one
+// when done (road_shape_checked), and writes every violation with its lat / lon to
+// .qa/road-shape/<label>.json.
 //
 // Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir] [--no-fit] [--no-heights] [--no-plan]
 //   [--fit-max=<m>] [--fit-mu=<w>] [--fit-rounds=<n>]
@@ -228,6 +229,13 @@ const shapeInput: ShapeInput = {
   ),
 };
 const { counts, violations } = checkShape(shapeInput);
+// The measured tiles' own area: past it a street runs on with no PLATEAU 歩道 read beside it.
+const west = tileXToLon(Math.min(...xs), 16);
+const east = tileXToLon(Math.max(...xs) + 1, 16);
+const north = tileYToLat(Math.min(...ys), 16);
+const south = tileYToLat(Math.max(...ys) + 1, 16);
+const isOutside = (v: { lat: number; lon: number }) =>
+  v.lon < west || v.lon > east || v.lat > north || v.lat < south;
 // The 歩道 the sidewalk rules found along the streets of 5.5 m and more (km).
 const sidewalkSides = sidewalkCoverage(shapeInput);
 const checkMs = Math.round(performance.now() - started);
@@ -238,6 +246,7 @@ for (const rule of SHAPE_RULES)
     rule: rule.id,
     title: rule.title,
     count: counts[rule.id],
+    outside: violations.filter((v) => v.rule === rule.id && isOutside(v)).length,
     limit: rule.limit,
     unit: rule.unit,
   });
@@ -322,7 +331,7 @@ await writeFile(
       counts,
       sidewalks: sidewalkSides,
       sidewalkPlan: planned,
-      violations,
+      violations: violations.map((v) => ({ ...v, outside: isOutside(v) })),
       groundFit,
     },
     null,
