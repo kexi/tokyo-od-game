@@ -1802,6 +1802,8 @@ async function main(): Promise<void> {
       ...control.signalPoles.map((p) => p.pos),
       ...streetLights.feet(),
       ...utilityPoles.sites().filter((p) => !p.hidden),
+      ...guideSigns.inPlan().feet,
+      ...orbis.feet,
     ]);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
