@@ -16,6 +16,7 @@ export const zh: Messages = {
   "title.aiCached": "使用已下载的模型（无需重新下载）。在本机运行，对话内容不会发送到外部。",
   "title.aiUnsupported": "此设备无法使用对话 AI（{reason}），将使用固定回复。",
   "title.voiceOption": "行人中文语音（sanoTTS，约4 MB）",
+  "title.godModeNote": "违章不会被记录，也不会被警车追赶。之后可在设置 › 玩法中切换。",
   "title.start": "开始",
   "title.credits": "数据来源与许可",
   "title.source": "源代码",
