@@ -119,7 +119,7 @@ const PAVING_LIFT = 0.025;
  * entrance are); the boards at the mouth are lit by the lamps there, which the game does not place,
  * so they glow a little. Without it all three were dark and unreadable at 20:00 (round 1 on the Mac).
  */
-const GLOW = { etc: 0.9, boards: 0.35 } as const;
+const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.12 } as const;
 const GLOW_ATTRIBUTE = "entranceGlow";
 /** The painted 「ETC」 is cut into strips this long along the lane, so it bends with the ramp. */
 const TEXT_STRIP_M = 0.5;
@@ -236,6 +236,11 @@ function box(
   };
 }
 
+/** The far post of a mouth board keeps this far off the 外側線 (m). */
+const POST_CLEAR_M = 0.35;
+/** The two posts of a mouth board stand at least this far apart (m). */
+const MIN_POST_GAP_M = 0.6;
+
 /**
  * A board on a 壁高欄 at the mouth, turned toward the cars coming in: its near end on the parapet's
  * inner face, its far end swung out over the shoulder by ENTRANCE_BOARDS.turnDeg (never past the
@@ -285,8 +290,13 @@ function parapetBoard(
   });
   boxes.push(box(centre, along, normal, [size.width, size.height, 0.03], BOARD_BACK));
   const postTo = ph + liftM + size.height;
-  for (const x of [-hx + 0.25, hx - 0.25]) {
-    const foot = centre.clone().addScaledVector(along, x).addScaledVector(normal, -0.05);
+  // The posts, by distance from the near end. The far one keeps POST_CLEAR_M off the shoulder's
+  // inner edge (the 外側線): at the full swing it stood right beside the line (round 2, 汐留).
+  const sin = Math.sin(turn);
+  const farMax = sin > 1e-6 ? (shoulder - 0.04 - POST_CLEAR_M) / sin : size.width;
+  const far = Math.min(size.width - 0.25, Math.max(0.25 + MIN_POST_GAP_M, farMax));
+  for (const t of [0.25, far]) {
+    const foot = near.clone().addScaledVector(dir, t).addScaledVector(normal, -0.05);
     // On the parapet's top while within its width, else down to the shoulder.
     const inward = foot.clone().sub(p.pos).dot(wallward);
     const postFrom = inward >= p.hw - 0.02 ? ph : 0;
@@ -553,7 +563,11 @@ const REACH_M = 700;
 const RAMP_M = ETC_GATE.value.toM + 20;
 
 export class EntranceMarks {
-  private readonly structure = new MeshStandardNodeMaterial({
+  /**
+   * The 門型, cabinet, posts and board backs: lit by the street lamps as the kerbs are. Under a plain
+   * material they were near black at night (round 2 on the Mac, 汐留 gate).
+   */
+  private readonly structure = new StreetMaterial("concrete", {
     vertexColors: true,
     roughness: 0.75,
     metalness: 0.1,
@@ -565,23 +579,32 @@ export class EntranceMarks {
     emissive: 0x111111,
   });
   private faceMaterial: MeshStandardNodeMaterial | null = null;
-  private barMaterial: MeshStandardNodeMaterial | null = null;
+  private barMaterial: StreetMaterial | null = null;
   private textMaterial: StreetMaterial | null = null;
   private built: Built = { meshes: [], bars: [] };
   private planned: { lat: number; lon: number; version: number; entrances: number } | null = null;
 
   constructor(private readonly scene: Scene) {
+    // The gate's own lights and the lamps at the mouth (which the game does not place) keep the
+    // steel and posts from going black where no street lamp reaches.
+    this.structure.emissiveNode = attribute<"vec3">("color", "vec3")
+      .mul(GLOW.structure)
+      .mul(facadeUniforms.uNight);
     new TextureLoader().loadAsync(sheetUrl).then(
       (t) => {
         t.colorSpace = SRGBColorSpace;
         t.anisotropy = 4;
-        const faces = new MeshStandardNodeMaterial({ map: t, roughness: 0.55, metalness: 0, alphaTest: 0.5 });
+        // Rough, so the white boards do not wash out in the sun (汐留 by day, round 2).
+        const faces = new MeshStandardNodeMaterial({ map: t, roughness: 0.85, metalness: 0, alphaTest: 0.5 });
         // Lit faces at night: the board's own colours, by its glow, once the sun is down.
         faces.emissiveNode = texture(t, uvNode())
           .rgb.mul(attribute<"float">(GLOW_ATTRIBUTE, "float"))
           .mul(facadeUniforms.uNight);
         this.faceMaterial = faces;
-        this.barMaterial = new MeshStandardNodeMaterial({ map: t, roughness: 0.5, metalness: 0 });
+        // The bar's stripes are retroreflective: a little glow at night, or the closed bar is lost.
+        const bar = new StreetMaterial("concrete", { map: t, roughness: 0.5, metalness: 0 });
+        bar.emissiveNode = texture(t, uvNode()).rgb.mul(GLOW.bar).mul(facadeUniforms.uNight);
+        this.barMaterial = bar;
         this.textMaterial = new StreetMaterial("paint", {
           map: t,
           alphaTest: 0.5,

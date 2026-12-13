@@ -10,6 +10,7 @@ import {
   SIGN_CLASH_RULES,
   type ClashPart,
   type ClashRuleId,
+  type ClashWorld,
   type ClashViolation,
   type SignFamily,
 } from "./rules";
@@ -65,6 +66,31 @@ export function partOf(mesh: InstancedMesh, i: number, family: SignFamily, sign:
     centre: { x: centre.x, y: centre.y, z: centre.z },
     half: [axis(size.x / 2, 0, 0), axis(0, size.y / 2, 0), axis(0, 0, size.z / 2)],
   };
+}
+
+/** The rules over the parts some instances draw (a post's column, a guide sign): what they find. */
+export function clashesOf(
+  refs: ReadonlyArray<readonly [InstancedMesh, number]>,
+  family: SignFamily,
+  probes: ClashWorld,
+  standsOn?: number,
+): ClashViolation[] {
+  const parts: ClashPart[] = [];
+  for (const [mesh, i] of refs) {
+    const part = partOf(mesh, i, family, "");
+    if (part) parts.push(standsOn === undefined ? part : { ...part, standsOn });
+  }
+  return parts.length === 0 ? [] : checkSignClashes({ parts, world: probes });
+}
+
+/**
+ * A key that changes when the building colliders standing do (a tile's came or went): a column
+ * already found clear of them is not looked at again until it changes.
+ */
+export function collidersKey(colliders: readonly RAPIER.Collider[]): string {
+  let sum = 0;
+  for (const c of colliders) sum = (sum + c.handle * 2654435761) % 4294967296;
+  return `${colliders.length}:${sum}`;
 }
 
 export type SignClashOptions = {

@@ -916,11 +916,14 @@ async function main(): Promise<void> {
   // People walking the street keep clear of the riders' bodies (PR B3): one standing cannot move aside.
   if (bicycles) pedestrians.roadwayRiders = () => riderBoxesOf(bicycles.list());
   const regulationTiles = new RegulationTiles();
+  // Both hide what runs into a deck or a building (the sign clash rules, src/world/signClash).
   const signs = new TrafficSigns(
     scene,
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    "plate",
+    () => buildings.tileColliders(),
   );
   // 案内標識 (方面及び方向, 108 系) at the signalled junctions of numbered and named streets.
   const guideSigns = new GuideSigns(
@@ -928,6 +931,7 @@ async function main(): Promise<void> {
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    () => buildings.tileColliders(),
   );
   // The 都市高速's signs on the decks (G6, ?expressway only): guide boards on gantries, girders and
   // 壁高欄, and the 323・325 plates through a TrafficSigns of their own (its posts stand at the
@@ -938,6 +942,10 @@ async function main(): Promise<void> {
         (x, z) => groundY(x, z),
         world,
         () => true,
+        "deck",
+        () => [],
+        // Their own decks aside, they are judged against the others in the graph (a ramp over them).
+        () => roadGraph,
       )
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;
@@ -973,6 +981,11 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The street lamps' class on PLATEAU's road areas: the GSI street they belong to (its 幅員).
+  const widthProbe = new Vector3();
+  roadAreaSurface.widthAt = (x, z) =>
+    roadGraph?.nearest(widthProbe.set(x, 0, z), 25, (seg) => usesGroundSurface(seg.line))?.seg.line.width ??
+    null;
   // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
   let gridFrame = frame;
   let gridOfFrame = drawnGridOf(frame);
@@ -1654,8 +1667,12 @@ async function main(): Promise<void> {
     pavingWanted = load;
     pavingWantedAt = performance.now();
     void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
-      .then(([polys, roads]) =>
-        roadUpdates.run(async () => {
+      .then(async ([polys, roads]) => {
+        // Not into the road queue ahead of a recentre in flight: after a 移動, the place's paving
+        // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
+        // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
+        await recenterSettled();
+        return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
@@ -1664,8 +1681,8 @@ async function main(): Promise<void> {
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);
-        }),
-      )
+        });
+      })
       .catch((error: unknown) => {
         // A car waiting for these kerbs does not wait out its 10 s for paving that will not come.
         if (load === pavingWanted) pavingLaid = load;
@@ -2038,6 +2055,12 @@ async function main(): Promise<void> {
   };
 
   let recentering: object | null = null;
+  /** The last recentre's work, to its end (recentering cleared). */
+  let recenterWork: Promise<void> = Promise.resolve();
+  /** Resolves once no recentre is in flight (a forced one can follow another). */
+  const recenterSettled = async () => {
+    while (recentering !== null) await recenterWork;
+  };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
     if (isPending) return;
@@ -2051,7 +2074,7 @@ async function main(): Promise<void> {
     // Its install lays the decks of the load in flight when it makes that load's build stale.
     const load = roadDataLoad;
     pavingOrder.buildStarted();
-    return roadBuilder
+    const work = roadBuilder
       .build(roadLines, roadRegs, next, roadExpressway, roadAreas)
       .then((network) =>
         roadUpdates.run(async () => {
@@ -2129,6 +2152,8 @@ async function main(): Promise<void> {
         if (isCurrent) recentering = null;
         queuePaving(pavingOrder.buildEnded(), "beforeDecks");
       });
+    recenterWork = work;
+    return work;
   };
 
   // ---------- 通知（左の欄） ----------

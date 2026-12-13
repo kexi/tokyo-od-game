@@ -631,6 +631,85 @@ const CELL = 32;
 const cellKey = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 
 /** A lon / lat ring in the frame, as (x, z) in a Vector2. */
+/**
+ * About how wide a PLATEAU road area is (m), from its area A and outline length P alone (holes
+ * subtract their area and add their outline): a long strip of width W has P ≈ 2L, so W ≈ 2A / P;
+ * a junction box is nearer a square of side W, P ≈ 4W, so W ≈ 4A / P. What the street lamps'
+ * average light picks its lighting class by (streetLights.ts farLuxNode), where the area has no
+ * GSI cross-section. Clipping at the tile's edge adds a short side, which barely moves it.
+ */
+export function roadAreaWidth(rings: readonly Vector2[][], kind: RoadAreaKind): number {
+  let area = 0;
+  let perimeter = 0;
+  for (const ring of rings) {
+    let twice = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      twice += a.x * b.y - b.x * a.y;
+      perimeter += a.distanceTo(b);
+    }
+    // The outer ring adds, holes (wound the other way, or not) subtract.
+    area += ring === rings[0] ? Math.abs(twice) / 2 : -Math.abs(twice) / 2;
+  }
+  if (perimeter <= 0 || area <= 0) return 0;
+  return ((kind === "junction" ? 4 : 2) * area) / perimeter;
+}
+
+/**
+ * The width (m) a PLATEAU road area's street lamps go by: the GSI street it belongs to, asked at
+ * three points inside it (its centroid, and half way from there to the outline a quarter and three
+ * quarters round). Why not roadAreaWidth alone: PLATEAU splits a divided street's carriageway at
+ * its median, so each half of 日比谷通り (25 m) read 9–12 m while its junction boxes read 27–30 m,
+ * and the average light changed in steps at every junction. A junction takes the widest street
+ * through it, a carriageway the middle answer (a side street's piece by a wide road is not lit as
+ * the wide road). Without any answer: roadAreaWidth.
+ */
+export function roadAreaLampWidth(
+  rings: readonly Vector2[][],
+  kind: RoadAreaKind,
+  widthAt: ((x: number, z: number) => number | null) | null,
+): number {
+  const outer = rings[0];
+  if (!widthAt || outer.length < 3) return roadAreaWidth(rings, kind);
+  let cx = 0;
+  let cy = 0;
+  let twice = 0;
+  let perimeter = 0;
+  for (let i = 0; i < outer.length; i++) {
+    const a = outer[i];
+    const b = outer[(i + 1) % outer.length];
+    const cross = a.x * b.y - b.x * a.y;
+    twice += cross;
+    cx += (a.x + b.x) * cross;
+    cy += (a.y + b.y) * cross;
+    perimeter += a.distanceTo(b);
+  }
+  if (Math.abs(twice) < 1e-6) return roadAreaWidth(rings, kind);
+  cx /= 3 * twice;
+  cy /= 3 * twice;
+  const round = (t: number): Vector2 => {
+    let left = t * perimeter;
+    for (let i = 0; i < outer.length; i++) {
+      const a = outer[i];
+      const b = outer[(i + 1) % outer.length];
+      const d = a.distanceTo(b);
+      if (left <= d) return a.clone().lerp(b, d > 0 ? left / d : 0);
+      left -= d;
+    }
+    return outer[0];
+  };
+  const widths: number[] = [];
+  for (const p of [new Vector2(cx, cy), round(0.25), round(0.75)]) {
+    const isCentroid = p.x === cx && p.y === cy;
+    const w = isCentroid ? widthAt(p.x, p.y) : widthAt((p.x + cx) / 2, (p.y + cy) / 2);
+    if (w !== null && w > 0) widths.push(w);
+  }
+  if (widths.length === 0) return roadAreaWidth(rings, kind);
+  const sorted = widths.toSorted((a, b) => a - b);
+  return kind === "junction" ? sorted[sorted.length - 1] : sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
 export function toLocalRing(ring: number[], frame: LocalFrame): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i + 1 < ring.length; i += 2) {

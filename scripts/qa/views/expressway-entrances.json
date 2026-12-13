@@ -29,20 +29,6 @@
       "start": [35.6534, 139.7499],
       "views": [
         {
-          "id": "shibakoen-mouth-driver",
-          "camera": "driver",
-          "target": {
-            "expressway": "207111988:0",
-            "share": 0
-          },
-          "distanceM": 14,
-          "fov": 60,
-          "expect": {
-            "paving": "口から 12 m ほど、両端と口の両端に黄と白の市松（立入防止カラー舗装）。路面から浮かず、壁高欄に食い込まない",
-            "boards": "左の壁高欄の上に「都市高速入口 / 歩行者 自転車 原付 立入禁止!!」、右に「はいっちゃだめ」。文字が読める向き、325 自動車専用と重ならない"
-          }
-        },
-        {
           "id": "shibakoen-gate-driver",
           "camera": "driver",
           "target": {
@@ -52,12 +38,40 @@
           "distanceM": 25,
           "fov": 50,
           "expect": {
-            "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）",
-            "text": "ゲートの手前の路面に白い「ETC」が縦長に読める"
+            "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）。夜も板の文字が読める",
+            "text": "ゲートの手前の路面に白い「ETC」が縦長に読める。夜は白線と同じように街灯を受ける"
           }
         },
         {
-          "id": "shibakoen-mouth-overhead",
+          "id": "shibakoen-gate-near",
+          "camera": "driver",
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0.63
+          },
+          "distanceM": 10,
+          "fov": 60,
+          "expect": {
+            "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）。夜も板の文字が読める"
+          }
+        },
+        {
+          "id": "shibakoen-road-text-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0.235
+          },
+          "altitudeM": 9,
+          "pitchDeg": 60,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "strips": "路面の「ETC」が車線の曲がりに沿い、字が傾いたり途切れたりしない。字の奥や横に細い線（図柄シートのにじみ）が無い"
+          }
+        },
+        {
+          "id": "shibakoen-ramp-overhead",
           "camera": "overhead",
           "target": {
             "expressway": "861095931:1",
@@ -71,6 +85,50 @@
             "paving": "ランプの口の市松の枠が床版の上にあり、街路にはみ出さない",
             "gate": "奥に ETC ゲートの門型"
           }
+        },
+        {
+          "id": "shibakoen-mouth-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "861095931:1",
+            "share": 0.3
+          },
+          "altitudeM": 14,
+          "pitchDeg": 50,
+          "angleDeg": 180,
+          "fov": 60,
+          "expect": {
+            "paving": "黄と白の市松（立入防止カラー舗装）が口の 1.5〜13.5 m の両端と口の両端に並ぶ。路面から浮かず、壁高欄に食い込まない。夜は隣の白線と同じように街灯を受ける",
+            "lines": "右の端の市松が車道外側線を隠さない。看板の奥の端が路肩の内に収まる"
+          }
+        },
+        {
+          "id": "shibakoen-mouth-near",
+          "camera": "driver",
+          "target": {
+            "expressway": "861095931:1",
+            "share": 0
+          },
+          "distanceM": 6,
+          "fov": 75,
+          "expect": {
+            "boards": "左の看板「都市高速入口 / 歩行者 自転車 原付 立入禁止!!」と右の「はいっちゃだめ」の両方の文字が、入ってくる車から読める。板は路肩の内に収まり車線に出ない。夜も読める明るさ",
+            "paving": "黄と白の市松（立入防止カラー舗装）が口の 1.5〜13.5 m の両端と口の両端に並ぶ。路面から浮かず、壁高欄に食い込まない。夜は隣の白線と同じように街灯を受ける"
+          }
+        },
+        {
+          "id": "shibakoen-mouth-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "861095931:1",
+            "share": 0
+          },
+          "distanceM": 10,
+          "fov": 60,
+          "expect": {
+            "boards": "左の看板「都市高速入口 / 歩行者 自転車 原付 立入禁止!!」と右の「はいっちゃだめ」の両方の文字が、入ってくる車から読める。板は路肩の内に収まり車線に出ない。夜も読める明るさ",
+            "paving": "黄と白の市松（立入防止カラー舗装）が口の 1.5〜13.5 m の両端と口の両端に並ぶ。路面から浮かず、壁高欄に食い込まない。夜は隣の白線と同じように街灯を受ける"
+          }
         }
       ]
     },
@@ -78,20 +136,6 @@
       "id": "shiodome",
       "start": [35.66325, 139.76276],
       "views": [
-        {
-          "id": "shiodome-mouth-driver",
-          "camera": "driver",
-          "target": {
-            "expressway": "23705286:0",
-            "share": 0.85
-          },
-          "distanceM": 13,
-          "fov": 60,
-          "expect": {
-            "paving": "掘割の中の口に市松の立入防止カラー舗装",
-            "boards": "看板が掘割の擁壁に食い込まず、文字が読める"
-          }
-        },
         {
           "id": "shiodome-gate-driver",
           "camera": "driver",
@@ -102,7 +146,80 @@
           "distanceM": 25,
           "fov": 50,
           "expect": {
-            "gate": "門型・ETC専用板・開閉バー（閉）・路面の ETC"
+            "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）。夜も板の文字が読める",
+            "text": "ゲートの手前の路面に白い「ETC」が縦長に読める。夜は白線と同じように街灯を受ける"
+          }
+        },
+        {
+          "id": "shiodome-gate-near",
+          "camera": "driver",
+          "target": {
+            "expressway": "23705286:1",
+            "share": 0.82
+          },
+          "distanceM": 10,
+          "fov": 60,
+          "expect": {
+            "gate": "門型の脚が両側の壁高欄の上に立ち、桁の正面に紫の「ETC専用」板。左の路肩にキャビネットと黄黒の開閉バー（閉）。夜も板の文字が読める"
+          }
+        },
+        {
+          "id": "shiodome-road-text-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "23705286:1",
+            "share": 0.24
+          },
+          "altitudeM": 9,
+          "pitchDeg": 60,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "strips": "路面の「ETC」が車線の曲がりに沿い、字が傾いたり途切れたりしない。字の奥や横に細い線（図柄シートのにじみ）が無い"
+          }
+        },
+        {
+          "id": "shiodome-mouth-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "23705286:0",
+            "share": 0.4
+          },
+          "altitudeM": 14,
+          "pitchDeg": 50,
+          "angleDeg": 180,
+          "fov": 60,
+          "expect": {
+            "paving": "黄と白の市松（立入防止カラー舗装）が口の 1.5〜13.5 m の両端と口の両端に並ぶ。路面から浮かず、壁高欄に食い込まない。夜は隣の白線と同じように街灯を受ける",
+            "lines": "右の端の市松が車道外側線を隠さない。看板の奥の端が路肩の内に収まる"
+          }
+        },
+        {
+          "id": "shiodome-mouth-near",
+          "camera": "driver",
+          "target": {
+            "expressway": "23705286:0",
+            "share": 0.24
+          },
+          "distanceM": 6,
+          "fov": 75,
+          "expect": {
+            "boards": "左の看板「都市高速入口 / 歩行者 自転車 原付 立入禁止!!」と右の「はいっちゃだめ」の両方の文字が、入ってくる車から読める。板は路肩の内に収まり車線に出ない。夜も読める明るさ",
+            "paving": "黄と白の市松（立入防止カラー舗装）が口の 1.5〜13.5 m の両端と口の両端に並ぶ。路面から浮かず、壁高欄に食い込まない。夜は隣の白線と同じように街灯を受ける"
+          }
+        },
+        {
+          "id": "shiodome-mouth-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "23705286:0",
+            "share": 0.24
+          },
+          "distanceM": 10,
+          "fov": 60,
+          "expect": {
+            "boards": "左の看板「都市高速入口 / 歩行者 自転車 原付 立入禁止!!」と右の「はいっちゃだめ」の両方の文字が、入ってくる車から読める。板は路肩の内に収まり車線に出ない。夜も読める明るさ",
+            "paving": "黄と白の市松（立入防止カラー舗装）が口の 1.5〜13.5 m の両端と口の両端に並ぶ。路面から浮かず、壁高欄に食い込まない。夜は隣の白線と同じように街灯を受ける"
           }
         }
       ]

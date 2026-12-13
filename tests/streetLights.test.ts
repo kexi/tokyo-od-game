@@ -4,12 +4,16 @@ import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import {
+  averageLux,
   darkness,
   edgeFade,
+  FAR_LUX,
+  farShare,
   filmWetness,
   groundLux,
   kelvinRgb,
   lampOn,
+  lampsOn,
   lampSpecFor,
   luminaire,
   nearestLamps,
@@ -232,6 +236,50 @@ describe("nearest-lamp selection", () => {
       .toSorted((a, b) => a.d - b.d);
     expect([...out]).toEqual(sorted.slice(0, 16).map((e) => e.i));
     expect(cutoff).toBeCloseTo(sorted[16].d, 4);
+  });
+});
+
+describe("the average light of the streets beyond the listed lamps", () => {
+  it("averages a 9 m one-sided street near the 13 lx its row gives (knowledge table)", () => {
+    const spec = lampSpecFor(street(0, 100, 9, "local"));
+    if (!spec) throw new Error("no spec");
+    expect(averageLux(spec, 9)).toBeGreaterThan(10);
+    expect(averageLux(spec, 9)).toBeLessThan(16);
+    expect(FAR_LUX.street).toBeCloseTo(averageLux(spec, 9));
+  });
+
+  it("lights the wide streets and the expressway brightest, 防犯灯 streets dim, paving less than its street", () => {
+    for (const wide of [FAR_LUX.arterial, FAR_LUX.main, FAR_LUX.expressway]) {
+      expect(wide).toBeGreaterThan(FAR_LUX.street);
+      expect(wide).toBeLessThan(40);
+    }
+    expect(FAR_LUX.residential).toBeLessThan(FAR_LUX.street / 2);
+    expect(FAR_LUX.residential).toBeGreaterThan(1);
+    expect(FAR_LUX.lane).toBeLessThan(FAR_LUX.residential);
+    expect(FAR_LUX.paving).toBeLessThan(FAR_LUX.street);
+  });
+
+  it("takes over exactly as the listed lamps fade out, nothing well inside, everything from the first left out", () => {
+    const cutoff = 120;
+    for (const d of [0, 50, 84, 95, 110, 120, 400]) {
+      expect(farShare(d, cutoff, 16) + edgeFade(d, cutoff)).toBeCloseTo(1);
+    }
+    expect(farShare(30, cutoff, 16)).toBe(0);
+    expect(farShare(cutoff, cutoff, 16)).toBe(1);
+  });
+
+  it("lights every street with the average when no lamp is listed (街灯の光 なし), none past an all-listed set", () => {
+    expect(farShare(0, Infinity, 0)).toBe(1);
+    expect(farShare(5000, Infinity, 12)).toBe(0);
+  });
+
+  it("comes on through dusk with the lamps' photocells, all on by darkness 0.36", () => {
+    expect(lampsOn(0.15)).toBe(0);
+    expect(lampsOn(0.2)).toBe(0);
+    expect(lampsOn(0.26)).toBeGreaterThan(0.3);
+    expect(lampsOn(0.26)).toBeLessThan(0.7);
+    expect(lampsOn(0.36)).toBe(1);
+    expect(lampsOn(0.3)).toBeGreaterThan(lampsOn(0.25));
   });
 });
 
