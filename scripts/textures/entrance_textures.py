@@ -21,9 +21,9 @@ operator's own page on keeping pedestrians, bicycles and mopeds out (knowledge/e
   by the game, as road lettering is);
 - the yellow and black stripes of the 開閉バー.
 
-The regions are fixed: ENTRANCE_SHEET in src/world/entranceMarks.ts holds the same numbers, and
-tests/entranceMarks.test.ts reads SHEET here to check the two agree. The lettering is Noto Sans JP (OFL 1.1, pinned and checked by
-car_textures.py). Run through `just make-entrance-textures`.
+ENTRANCE_SHEET in src/world/entranceMarks.ts holds the same regions. The test in tests/entranceMarks.test.ts
+checks SHEET against that list. The lettering uses Noto Sans JP (OFL 1.1, pinned and checked by car_textures.py).
+Run through `just make-entrance-textures`.
 """
 
 from __future__ import annotations
@@ -31,9 +31,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PIL import Image, ImageDraw
-
 from car_textures import get_noto_font
+from PIL import Image, ImageDraw
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = PROJECT_ROOT / "assets" / "expressway" / "entrance" / "entrance.png"
@@ -66,7 +65,9 @@ def fit_font(text: str, size: int, max_width: float, bold: bool = True):
     return font
 
 
-def text_centre(draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, size: int, max_width: float, fill, bold=True):
+def text_centre(
+    draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, size: int, max_width: float, fill, bold=True
+):
     font = fit_font(text, size, max_width, bold)
     draw.text(xy, text, font=font, fill=fill, anchor="mm")
 
@@ -121,7 +122,12 @@ def bicycle(d: ImageDraw.ImageDraw, cx: float, cy: float, s: float, motor: bool 
     if motor:
         # The moped: a body over the back wheel, a front fork and a rider in a helmet.
         d.polygon(
-            [(cx - s * 0.62, cy + s * 0.05), (cx + s * 0.1, cy + s * 0.05), (cx + s * 0.2, cy + s * 0.3), (cx - s * 0.5, cy + s * 0.3)],
+            [
+                (cx - s * 0.62, cy + s * 0.05),
+                (cx + s * 0.1, cy + s * 0.05),
+                (cx + s * 0.2, cy + s * 0.3),
+                (cx - s * 0.5, cy + s * 0.3),
+            ],
             fill=BLACK,
         )
         d.line([front, (cx + s * 0.3, cy - s * 0.3)], fill=BLACK, width=w)
