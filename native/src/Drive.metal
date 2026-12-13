@@ -5,9 +5,13 @@ enum Surface : uint {
     Matte, Asphalt, PaintLine, Concrete, Wall, Glass, BodyPaint, HeadLight, TailLight, Water,
     Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
-    Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, Cabin, Instrument, TurnLeft, TurnRight,
+    Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall,
+    Cabin, Instrument, TurnLeft, TurnRight,
     BeamLamp, ParkLamp, InteriorMirror
 };
+inline bool facadeSurface(uint kind) {
+    return kind==Wall||kind==ShopWall||kind==ResidentialWall;
+}
 inline float lampRangeSquared(float power) {
     return power<.5f ? 12.25f : 550.f;
 }
@@ -187,6 +191,120 @@ float3 officeLight(float2 uv,float seed,float mask,float day,float dusk) {
     const float blind=mix(1.,.4,smoothstep(0.,.014,variation*.66-fract(uv.y*4.)));
     return temperature*on*blind*(1.-day+dusk*.32)*(.12+variation*.61);
 }
+float band(float x,float mid,float halfSpan,float aa) {
+    return 1.-smoothstep(halfSpan-aa,halfSpan+aa,abs(x-mid));
+}
+float repeatBand(float x,float pitch,float radius,float aa) {
+    const float d=abs(fract(x/pitch+.5)-.5)*pitch;
+    return band(d,0.,radius,aa)*(1.-smoothstep(.16,.45,aa/pitch));
+}
+// Intersect the ray behind the glass with a room in metres. Its back wall
+// recedes with the observer, while handles and safety stripes stay on the pane.
+float3 interior(float2 entry,float2 slope,float span,float seed,float pixel,bool shop) {
+    const float2 size=float2(span,3.12);
+    const float2 edge=select(entry,size-entry,slope>0.);
+    const float2 hit=max(edge,0.)/max(abs(slope),.0001);
+    const float depth=3.75+seed*1.85;
+    const float travel=min(depth,min(hit.x,hit.y));
+    const float2 pt=entry+travel*slope;
+    const float aa=min(.14,pixel*(.87+.34*travel));
+    const float2 lampCoord=float2(pt.x,travel);
+    const float2 row=fract(lampCoord*float2(1./1.85,1./1.7))-.5;
+    const float cone=saturate(1.-dot(row,row)*2.);
+    const bool horizontal=hit.y<min(depth,hit.x);
+    if(horizontal) {
+        const bool ceiling=slope.y>0.;
+        if(ceiling) {
+            const float lamp=band(row.y,0.,.062,aa)*band(row.x,0.,.29,aa);
+            const float joint=max(repeatBand(pt.x,.925,.009,aa),repeatBand(travel,.85,.009,aa));
+            const float light=.35+.27*cone+lamp*6.6-.12*joint;
+            return light*float3(1.,.99,.94);
+        }
+        const float joint=max(repeatBand(pt.x,.64,.009,aa),repeatBand(travel,.64,.009,aa));
+        const float shine=band(row.x,0.,.2,.22)*band(row.y,0.,.15,.28);
+        return float3(.53,.53,.55)*(.65+.87*shine-.18*joint)*(.45+.55*smoothstep(0.,.65,travel));
+    }
+    const bool side=hit.x<depth;
+    const float u=side?travel:pt.x;
+    const float wallLight=.54+.45*pow(.5+.5*cos((u-.9)*3.4),2.)*smoothstep(.15,2.8,pt.y);
+    const float kick=1.-.72*band(pt.y,.08,.08,aa);
+    const float seam=repeatBand(u,1.2,.016,aa);
+    float3 wall=float3(.79,.74,.66)*(wallLight-.17*seam)*kick;
+    if(shop) {
+        const float shelf=band(pt.y,1.17,.89,aa);
+        const float2 stock=float2(u*6.7,(pt.y-.3)/.347);
+        const float2 cell=floor(stock);
+        const float2 uv=fract(stock);
+        const float label=hash(cell+floor(seed*87.));
+        const float top=.44+.48*hash(cell+2.64);
+        const float soft=min(.33,aa*3.4);
+        const float carton=band(uv.x,.5,.415,soft)*band(uv.y,.5*top,.5*top,soft);
+        const float paper=band(uv.y,.37,.12,soft);
+        const float3 pigment=mix(float3(.21,.37,.36),float3(.86,.24,.086),label);
+        const float3 goods=mix(float3(.125,.108,.09),pigment+.23*paper,carton);
+        const float lip=repeatBand(pt.y-.3,.347,.025,aa);
+        const float post=repeatBand(u,1.34,.035,aa);
+        const float3 rack=mix(goods+.65*lip,float3(.106,.084,.07),post);
+        wall=mix(wall,rack,shelf*(1.-smoothstep(.025,.12,pixel)));
+        wall+=float3(.86,.79,.63)*band(pt.y,2.095,.027,aa);
+    } else {
+        const float partition=band(u,2.25,1.05,aa)*band(pt.y,1.25,1.2,aa);
+        const float seam=repeatBand(u-.22,1.04,.021,aa);
+        wall=mix(wall,float3(.085,.145,.18)+.084*seam,partition);
+        const float wood=band(u,4.56,.83,aa)*band(pt.y,1.57,1.53,aa);
+        wall=mix(wall,float3(.47,.265,.14)*(.66+.27*repeatBand(u,.14,.028,aa)),wood);
+    }
+    const float3 room=wall*(side?.71:1.);
+    // A counter in front of the shelves adds a second depth discontinuity.
+    const float counterZ=2.+.48*seed;
+    const float2 counter=entry+slope*counterZ;
+    const float desk=band(counter.y,.53,.53,aa)*band(counter.x,.67*span,span*.25,aa);
+    const float lightEdge=band(counter.y,.99,.022,aa);
+    return mix(room,float3(.265,.17,.105)+.96*lightEdge,desk*step(counterZ,travel));
+}
+
+void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,float facing,
+                 float pixel,float day,float dusk,thread float3& albedo,thread float3& env,
+                 thread float3& emission) {
+    const float near=1.-smoothstep(47.,82.,dist);
+    const float seed=hash(floor(v.color.rg*151.));
+    const bool shop=v.kind==ShopWall;
+    const float span=shop?5.9:7.5;
+    const float x=v.uv.x*12.8+seed*2.;
+    const float bay=floor(x/span);
+    const float body=x-bay*span;
+    const float tone=hash(float2(bay,seed));
+    const float open=step(shop?.13:.31,tone);
+    const float3 tint=mix(float3(1.,.62,.33),float3(.77,.89,1.),tone*.72+(shop?0.:.24));
+    const float3 ambient=tint*(.025+.06*day+(.22+.09*dusk)*open);
+    const float y=height-.19;
+    const float aa=clamp(.58*pixel,.001,.12);
+    const float column=repeatBand(x,span,.16,aa);
+    const float stud=repeatBand(x,span*.25,.033,aa);
+    const float rail=repeatBand(y-2.52,3.12,.034,aa);
+    const float pane=band(y,1.56,1.56,aa)*(1.-max(column,max(rail,stud)));
+    const float kick=band(y,.10,.09,aa);
+    float3 inside=ambient*.45;
+    if(near>0. && pane>0.) {
+        const float2 axis=normalize(float2(v.normal.z,-v.normal.x));
+        const float2 slope=-float2(dot(view.xz,axis),view.y)/max(facing,.075);
+        const float3 lit=interior(float2(body,y),slope,span,tone,pixel,shop);
+        inside=mix(inside,lit*ambient,near);
+    }
+    const float handle=band(abs(body-span*.5),.12,.017,aa)*band(y,1.20,.41,aa);
+    const float frost=band(y,1.08,.027,aa)*(.57+.43*repeatBand(x,.255,.078,aa));
+    const float trim=max(handle,max(frost*.54,kick));
+    const float glass=pane*(1.-trim);
+    const float3 metal=mix(float3(.148,.169,.175),float3(.44,.44,.42),max(column,kick));
+    const float3 frame=mix(metal,float3(.78,.78,.76),max(handle,frost));
+    const float coverage=1.-smoothstep(3.34,3.44,height);
+    const float f=1.-facing;
+    const float fresnel=.105+.59*f*f*f*f;
+    albedo=mix(albedo,mix(frame,float3(.074,.105,.14),glass),coverage);
+    env=mix(env,reflected*(fresnel*glass+.032+.34*handle),coverage);
+    emission=mix(emission,inside*glass*(1.-fresnel)+.06*frost*pane,coverage);
+}
+
 fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 #if GPU_DRIVEN
                               constant CityTextures& tex [[buffer(6)]]) {
@@ -195,19 +313,24 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
                               texture2d_array<float> images [[texture(0)]]) {
 #endif
     float3 albedo=v.color.rgb;
+    float mask=0.;
     if(v.tex>0){
         float4 sample=images.sample(tileSampler,v.uv,v.tex);
-        if(sample.a<.46)discard_fragment();
+        if(sample.a<.46&&!facadeSurface(v.kind))discard_fragment();
+        mask=sample.a;
         albedo*=sample.rgb;
     }
     float3 light=float3(.036,.053,.09)+float3(.57,.64,.73)*g.sun.w;
     if(v.color.w<-1.&&(v.kind==Asphalt||v.kind==PaintLine||v.kind==Concrete))
         light=float3(.44,.38,.31);
     float3 col=pow(max(albedo,.001),2.2)*light;
-    if(v.kind==Wall) {
-        const float mask=images.sample(tileSampler,v.uv,v.tex+1).r;
+    if(facadeSurface(v.kind)) {
         col+=officeLight(v.uv,v.color.r,mask,g.sun.w,g.sky.x);
         col+=float3(.04,.046,.06)*mask;
+        if(v.kind!=ResidentialWall && v.point.y-v.color.w<3.4) {
+            const float strip=smoothstep(.022,.055,abs(fract(v.uv.x*2.14)-.5));
+            col=mix(float3(.016,.025,.034),float3(.128,.094,.067),strip);
+        }
     }
     if(v.kind==Light)col+=albedo*3.;
     if(v.kind==VendingDisplay)col+=albedo*albedo*(1.2+1.3*(1.-g.sun.w));
@@ -274,9 +397,11 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(bore)rain=0.;
     const bool tactile=k==TactileDots||k==TactileBars;
     const bool pavement=k==Asphalt||k==PaintLine||k==Pavement||tactile||k==Kerbstone;
+    float mask=0.;
     if(v.tex!=0) {
         float4 paint=images.sample(tileSampler,v.uv,v.tex);
-        if(paint.a<.46)discard_fragment();
+        if(paint.a<.46&&!facadeSurface(k))discard_fragment();
+        mask=paint.a;
         albedo*=paint.rgb;
     }
     // The resolved HDR alpha is a coverage mask. Rain and windshield refraction stay outside the cabin.
@@ -298,12 +423,10 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         const float rim=(.015+.022*grazing)*(.26+.74*day)*(.4+.6*abs(n.y));
         return float4(base*fill*(.45+.55*saturate(n.y+.4))+rim*float3(.62,.71,.91),0.);
     }
-    if(k==Wall) {
+    if(facadeSurface(k)) {
         const float height=max(0.,p.y-v.color.w);
-        float mask=images.sample(tileSampler,v.uv,v.tex+1).r;
         float2 cell=floor(v.uv*4.);
         float chance=hash(cell+floor(v.color.r*100));
-        float variation=hash(cell.yx+6.27);
         float open=smoothstep(.45,.85,mask);
         float reflectionRate=(.07+.75*grazing)*mask+.095*open;
         r.y+=.024*(chance-.5);
@@ -312,14 +435,14 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         albedo*=1.-.22*open;
         emission+=officeLight(v.uv,v.color.r,mask,day,dusk);
         ao=.58+.42*smoothstep(0.,8.,height);
-        if(height<4.1){
-            float frame=step(.033,fract(v.uv.x*7.))*step(.29,height)*step(height,3.42);
-            float mullion=step(.955,fract(v.uv.x*1.25));
-            float under=step(3.42,height);
-            albedo=mix(float3(.22,.23,.22),albedo,under);
-            albedo*=1.-.47*frame;
-            env+=skyline*frame*.28;
-            emission=emission*under+float3(.85,.67,.45)*night*frame*(.04+.17*variation)*(1.-mullion);
+        if(k==ResidentialWall){
+            const float plinth=1.-smoothstep(.23,.29,height);
+            albedo=mix(albedo,float3(.46,.45,.43),plinth);
+            env*=1.-plinth;
+            emission*=1.-plinth;
+        } else if(height<3.44) {
+            const float pixel=2.*dist/(g.display.y*g.forward.w*max(facing,.2));
+            groundFloor(v,view,skyline,height,dist,facing,pixel,day,dusk,albedo,env,emission);
         }
     }
     if(k==Asphalt){

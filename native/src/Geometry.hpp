@@ -1,53 +1,12 @@
 #pragma once
 #include "City.hpp"
 #include "Models.hpp"
+#include "Surface.hpp"
 #include <deque>
 #include <map>
 #include <memory_resource>
 
 namespace tokyo {
-enum Surface : uint32_t {
-    Matte,
-    Asphalt,
-    PaintLine,
-    Concrete,
-    Wall,
-    Glass,
-    BodyPaint,
-    HeadLight,
-    TailLight,
-    Water,
-    Grass,
-    Foliage,
-    Sign,
-    Light,
-    Pavement,
-    Mark,
-    BlinkerL,
-    BlinkerR,
-    ReverseLight,
-    RoadLight,
-    Roof,
-    Rail,
-    Brick,
-    Indicator,
-    Clothing,
-    Dashboard,
-    Shadow,
-    Guide,
-    Kerbstone,
-    TactileDots,
-    TactileBars,
-    StreetPaint,
-    VendingDisplay,
-    Cabin,
-    Instrument,
-    TurnLeft,
-    TurnRight,
-    BeamLamp,
-    ParkLamp,
-    InteriorMirror
-};
 struct Vertex {
     F3 p, normal;
     F4 color;

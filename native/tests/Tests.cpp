@@ -1335,6 +1335,15 @@ int main(int argc, char** argv) try {
     checkModels(root);
     {
         Assets assets(catalog);
+        const auto facade = assets.textures.find("office_glass");
+        const auto& paint = assets.images.at(facade).rgba;
+        bool opaque = false, transparent = false;
+        for (size_t i = 3; i < paint.size(); i += 4) {
+            opaque |= paint[i] > 215;
+            transparent |= paint[i] < 96;
+        }
+        require(facade && opaque && transparent && !assets.textures.find("office_glass_mask"),
+                "an opaque wall carries the window mask in the facade texture itself");
         Mesh mounted;
         mountAreaMap(mounted, assets.textures.areaBoard, matrix_identity_float4x4, 753);
         int face = 0;

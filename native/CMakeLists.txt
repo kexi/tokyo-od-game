@@ -14,6 +14,18 @@ include(EventList.cmake)
 include(StreetRules.cmake)
 include(KerbsideRules.cmake)
 
+# The shader may also be compiled from the app bundle at runtime. Generate the
+# CPU indices from that enum so adding a finish cannot shift instrument IDs.
+set(shader "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader}")
+file(READ "${shader}" msl)
+string(REGEX MATCH "enum Surface : uint[ \t\r\n]*[{]([^}]+)[}]" surface_enum "${msl}")
+if(NOT surface_enum)
+    message(FATAL_ERROR "Drive.metal must define the Surface material IDs")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
+    CONTENT "#pragma once\n#include <cstdint>\nnamespace tokyo { enum Surface : std::uint32_t { ${CMAKE_MATCH_1} }; }\n" @ONLY)
+
 add_library(drive STATIC
     src/Benchmark.cpp src/City.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp

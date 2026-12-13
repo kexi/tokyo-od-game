@@ -17,8 +17,11 @@ F3 normalOf(F3 a, F3 b, F3 c, F3 n) {
     const F3 cross = simd_cross(b - a, c - a);
     return simd_length_squared(cross) < 1e-12f ? up : simd_normalize(cross);
 }
+bool facadeSurface(uint32_t kind) {
+    return kind == Wall || kind == ShopWall || kind == ResidentialWall;
+}
 F2 coords(F3 p, uint32_t kind, F3 n) {
-    if (kind == Wall) {
+    if (facadeSurface(kind)) {
         const Point u = unit({n.z, -n.x});
         return {(p.x * u.x + p.z * u.z) / 12.8f, -p.y / 14.f};
     }
@@ -27,7 +30,7 @@ F2 coords(F3 p, uint32_t kind, F3 n) {
 }
 bool planar(uint32_t kind) {
     return kind == Asphalt || kind == Pavement || kind == Grass || kind == Roof || kind == Water ||
-           kind == Wall;
+           facadeSurface(kind);
 }
 auto flattened(const vector<Ring>& rings) {
     vector<vector<std::array<float, 2>>> data;
@@ -457,6 +460,10 @@ class Builder {
             "office_glass",    "office_tile", "office_concrete", "apartment_balcony",
             "apartment_small", "mixed_use",   "brick",           "metal_panel"};
         const int style = kerbside::facade(b);
+        const auto wall = style == 5 || style == 6   ? ShopWall
+                          : style == 3 || style == 4 ? ResidentialWall
+                                                     : Wall;
+        const auto firstVertex = mesh.vertices.size();
         const auto texture = tex.find(names[style]);
         const float k = .80f + random01(seed) * .27f;
         F4 tone = {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f),
@@ -478,18 +485,25 @@ class Builder {
                     normal = -normal;
                 if (roof && normal.y < 0)
                     normal = -normal;
-                mesh.tri(a, v, c, roof ? roofColor : tone, roof ? Roof : Wall, normal, roof ? 0 : texture);
+                mesh.tri(a, v, c, roof ? roofColor : tone, roof ? Roof : wall, normal, roof ? 0 : texture);
             }
         } else {
             Ring ring;
             for (const auto& [a, c] : b.walls) {
                 const Point n = left(unit(c - a));
                 const F3 normal = xyz(dot(a - p, n) > 0 ? n : -n);
-                mesh.quad(xyz(a, b.bottom), xyz(c, b.bottom), xyz(c, b.top), xyz(a, b.top), tone, Wall,
+                mesh.quad(xyz(a, b.bottom), xyz(c, b.bottom), xyz(c, b.top), xyz(a, b.top), tone, wall,
                           normal, texture);
                 ring.push_back(a);
             }
             polygon(mesh, {ring}, [&](Point) { return b.top; }, roofColor, Roof);
+        }
+        // The texture repeats every four floors. Anchor its first floor to this
+        // building so a balcony cannot start half-way through the pavement.
+        for (size_t i = firstVertex; i < mesh.vertices.size(); ++i) {
+            auto& v = mesh.vertices[i];
+            if (facadeSurface(v.kind))
+                v.uv.y = (b.bottom - v.p.y) / 14.f;
         }
         if (distance(p, city.center) > 590 || height < 14 || b.canopy)
             return;

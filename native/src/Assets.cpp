@@ -208,7 +208,14 @@ Assets::Assets(const Catalog& catalog) {
                               "apartment_small", "mixed_use", "brick", "metal_panel"}) {
         const string prefix = "buildings/textures/facade_" + name;
         load(name, prefix + ".png");
-        load(name + "_mask", prefix + "_mask.png");
+        // Facades are opaque. Packing the window mask in alpha makes a
+        // single sample sufficient in the city, mirror and reflection passes.
+        const auto mask = decodeImage(readBytes(root / "assets" / (prefix + "_mask.png")), 512);
+        auto& color = images.at(textures.find(name)).rgba;
+        if (mask.rgba.size() != color.size())
+            throw std::runtime_error("Invalid window mask for " + name);
+        for (size_t i = 0; i < color.size(); i += 4)
+            color[i + 3] = mask.rgba[i];
     }
     for (const auto& [key, path] : catalog.street.faces)
         load(key, path);
