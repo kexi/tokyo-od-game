@@ -583,7 +583,8 @@ export const LOG_EVENTS = {
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
    * streets (main and minor), `stores` awnings, shutters and goods to try where the main ones' walls are
-   * shops', `kerb` places for a car on the carriageway, `mirrors` カーブミラー at narrow junctions, and why the carriageway's others take none
+   * shops', `kerb` places for a car on the carriageway, `works` roadworks on wide roads, `fences` rows of
+   * their 歩行者用の柵 by the junctions, `mirrors` カーブミラー at narrow junctions, and why the carriageway's others take none
    * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
    * `busStops`: the stops known by then (0: the bus network had not loaded).
    */
@@ -591,6 +592,8 @@ export const LOG_EVENTS = {
     frontage: count,
     stores: count,
     kerb: count,
+    works: count,
+    fences: count,
     mirrors: count,
     busStops: count,
     skipped: counts,
@@ -600,7 +603,8 @@ export const LOG_EVENTS = {
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
    * of them on the carriageway; also pot, planter, aircon, garbageNet, garbageBox, noboriA/B, standBoard,
-   * postbox, awningRed/Green/Plain, shutter, goodsFruit, goodsWagon, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * postbox, awningRed/Green/Plain, shutter, goodsFruit, goodsWagon, fence,
+   * roadworks, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
    * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({

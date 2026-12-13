@@ -9,7 +9,7 @@
 # exclude-newer = "2026-10-03T00:00:00Z"
 # ///
 """The printed faces of the kerbside's things (streetside_signs.png): two のぼり, a 立て看板, the 日よけ's
-cloths, a shop's shutter and the goods before a shop.
+cloths, a shop's shutter and the goods before a shop, and a roadworks' board and bars.
 
 One sheet, 2048 x 1024, its cells in streetside_cells.py (scripts/blender/kerbside_parts.py maps the
 parts onto the same cells): the のぼり are 450 x 1,800 mm over the full height, and the free corner holds
@@ -156,6 +156,56 @@ def crate() -> Image.Image:
     return img.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
 
 
+def stripes(d: ImageDraw.ImageDraw, box, pitch: float, colours) -> None:
+    """Slanted stripes of two colours over a box, each `pitch` wide along it."""
+    x0, y0, x1, y1 = box
+    d.rectangle(box, fill=colours[0])
+    h = y1 - y0
+    x = x0 - h - pitch
+    while x < x1 + h:
+        d.polygon([(x, y1), (x + pitch, y1), (x + pitch + h, y0), (x + h, y0)], fill=colours[1])
+        x += 2 * pitch
+
+
+def works_sign() -> Image.Image:
+    """標示板（工事中）, 道路工事保安施設設置基準（案） 番号12: black and white stripes, a worker, the words."""
+    left, top, right, bottom = CELLS["worksSign"]
+    w, h = (right - left) * SS, (bottom - top) * SS
+    img = Image.new("RGB", (w, h), (246, 246, 242))
+    d = ImageDraw.Draw(img)
+    black = (24, 24, 26)
+    band = int(h * 0.075)
+    stripes(d, (0, 0, w, band), w * 0.09, ((246, 246, 242), black))
+    d.rectangle((0, band, w, h), fill=(246, 246, 242))
+    cx, cy, r = w / 2, h * 0.24, w * 0.36
+    d.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], fill=black)
+    r -= w * 0.03
+    d.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], fill=(236, 190, 40))
+    # A figure bent over a shovel at a heap: head, back, legs, shovel.
+    u = w * 0.01
+    d.ellipse((cx - 2 * u, cy - 17 * u, cx + 5 * u, cy - 10 * u), fill=black)
+    d.line([(cx - 1 * u, cy - 9 * u), (cx - 8 * u, cy + 1 * u)], fill=black, width=int(6 * u))
+    d.line(
+        [(cx - 8 * u, cy + 1 * u), (cx - 3 * u, cy + 7 * u), (cx - 5 * u, cy + 14 * u)], fill=black, width=int(4 * u)
+    )
+    d.line([(cx - 8 * u, cy + 1 * u), (cx - 14 * u, cy + 13 * u)], fill=black, width=int(4 * u))
+    d.line([(cx - 2 * u, cy - 7 * u), (cx + 5 * u, cy + 1 * u)], fill=black, width=int(3 * u))
+    d.line([(cx - 3 * u, cy - 1 * u), (cx + 12 * u, cy + 9 * u)], fill=black, width=int(2 * u))
+    d.polygon([(cx + 7 * u, cy + 14 * u), (cx + 13 * u, cy + 6 * u), (cx + 19 * u, cy + 14 * u)], fill=black)
+    vertical(d, "工事中", w / 2, h * 0.41, h * 0.98, int(w * 0.46), black)
+    d.rectangle((0, 0, w - 1, h - 1), outline=(120, 122, 124), width=SS * 2)
+    return img.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
+
+
+def bar() -> Image.Image:
+    """A コーンバー, 1.45 m long: yellow and black."""
+    left, top, right, bottom = CELLS["bar"]
+    w, h = (right - left) * SS, (bottom - top) * SS
+    img = Image.new("RGB", (w, h))
+    stripes(ImageDraw.Draw(img), (0, 0, w, h), w / 14, ((238, 190, 30), (28, 28, 30)))
+    return img.resize((right - left, bottom - top), Image.Resampling.LANCZOS)
+
+
 # Each cell's edge is drawn this far (px) beyond it, so the smaller mip levels mix it with itself.
 BLEED = 4
 
@@ -183,6 +233,8 @@ def main() -> None:
     put(sheet, CELLS["cardSale"], card("cardSale", "特売", (246, 220, 70), (190, 30, 34)))
     put(sheet, CELLS["cardPrice"], card("cardPrice", "100円", (250, 250, 246), (30, 30, 32)))
     put(sheet, CELLS["crate"], crate())
+    put(sheet, CELLS["worksSign"], works_sign())
+    put(sheet, CELLS["bar"], bar())
     OUT.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(OUT, optimize=True)
     print(f"wrote {OUT}")

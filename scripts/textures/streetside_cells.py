@@ -21,6 +21,9 @@ CELLS: dict[str, tuple[int, int, int, int]] = {
     "cardSale": (1544, 188, 1672, 268),
     "cardPrice": (1544, 276, 1672, 356),
     "crate": (1680, 188, 1936, 284),
+    # The roadworks' board (550 x 1,400 mm) and the bars between its cones.
+    "worksSign": (1544, 372, 1720, 820),
+    "bar": (1680, 292, 2040, 316),
 }
 
 # Plain colours in a grid of squares on the sheet's free corner: a part of several colours stays one
@@ -42,6 +45,8 @@ SWATCHES: dict[str, tuple[int, int, int]] = {
     "paleGreen": (170, 196, 104),
     "blue": (50, 94, 156),
     "brown": (132, 92, 58),
+    "coneRed": (206, 52, 30),
+    "sand": (150, 140, 118),
 }
 SWATCH_COLUMNS, SWATCH_SIZE = 8, 64
 SWATCH_LEFT, SWATCH_TOP = 512, 728
