@@ -1,0 +1,457 @@
+{
+  "name": "farlights",
+  "description": "夜に遠くを流れる車の光（src/world/farLights.ts）。レインボーブリッジ・1 号羽田線の高架の上（浜崎橋の南）、東京タワーの展望台の高さ、地上の京葉道路を、19:30・0:30（タワーは雨の 19:30 も）で。-before は ?farlights=off の同じ構図。",
+  "defaults": {
+    "time": "night",
+    "weather": "clear",
+    "seed": 20261213,
+    "moment": "2026-12-13T19:30:00+09:00",
+    "params": {
+      "expressway": ""
+    },
+    "hide": ["pedestrians"],
+    "quietS": 6
+  },
+  "sessions": [
+    {
+      "id": "rainbow",
+      "start": [35.6361, 139.7642],
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "bridge-north",
+          "camera": "free",
+          "eye": {
+            "lat": 35.638,
+            "lon": 139.759,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.656,
+            "lon": 139.756,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "レインボーブリッジの上から北。浜崎橋へ向かう高速と海岸通りに、白（こちらへ来る）と赤（離れる）の帯が流れて見える",
+            "near": "橋の上の近くには点の光が浮いていない"
+          }
+        },
+        {
+          "id": "bridge-west",
+          "camera": "free",
+          "eye": {
+            "lat": 35.638,
+            "lon": 139.759,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.625,
+            "lon": 139.73,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "品川・大井の方の幹線と 1 号羽田線の帯"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rainbow-before",
+      "start": [35.6361, 139.7642],
+      "params": {
+        "farlights": "off"
+      },
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "bridge-north-before",
+          "camera": "free",
+          "eye": {
+            "lat": 35.638,
+            "lon": 139.759,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.656,
+            "lon": 139.756,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "レインボーブリッジの上から北。浜崎橋へ向かう高速と海岸通りに、白（こちらへ来る）と赤（離れる）の帯が流れて見える",
+            "near": "橋の上の近くには点の光が浮いていない"
+          }
+        },
+        {
+          "id": "bridge-west-before",
+          "camera": "free",
+          "eye": {
+            "lat": 35.638,
+            "lon": 139.759,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.625,
+            "lon": 139.73,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "品川・大井の方の幹線と 1 号羽田線の帯"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda",
+      "start": [35.6465, 139.7572],
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "deck-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45021972:8",
+            "share": 0.5
+          },
+          "distanceM": 40,
+          "fov": 45,
+          "expect": {
+            "lights": "1 号羽田線の下りの運転席。先の本線に赤い尾灯、対向の上りに白い前照灯が続き、約 600 m より手前には無い"
+          }
+        },
+        {
+          "id": "deck-above",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6478,
+            "lon": 139.7578,
+            "h": 42,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.633,
+            "lon": 139.7508,
+            "h": 12,
+            "ref": "tp"
+          },
+          "fov": 45,
+          "expect": {
+            "lights": "浜崎橋の南の高架の上から南。1 号羽田線の上り（白、右）と下り（赤、左）の帯が分かれる（左側通行）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda-before",
+      "start": [35.6465, 139.7572],
+      "params": {
+        "farlights": "off"
+      },
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "deck-driver-before",
+          "camera": "driver",
+          "target": {
+            "expressway": "45021972:8",
+            "share": 0.5
+          },
+          "distanceM": 40,
+          "fov": 45,
+          "expect": {
+            "lights": "1 号羽田線の下りの運転席。先の本線に赤い尾灯、対向の上りに白い前照灯が続き、約 600 m より手前には無い"
+          }
+        },
+        {
+          "id": "deck-above-before",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6478,
+            "lon": 139.7578,
+            "h": 42,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.633,
+            "lon": 139.7508,
+            "h": 12,
+            "ref": "tp"
+          },
+          "fov": 45,
+          "expect": {
+            "lights": "浜崎橋の南の高架の上から南。1 号羽田線の上り（白、右）と下り（赤、左）の帯が分かれる（左側通行）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tower",
+      "start": [35.657, 139.7475],
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        },
+        {
+          "id": "rain",
+          "time": "night",
+          "weather": "rain",
+          "moment": "2026-12-13T19:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "tower-south",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6586,
+            "lon": 139.7462,
+            "h": 165,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.638,
+            "lon": 139.75,
+            "h": 0,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "東京タワーの展望台の高さから南。幹線の帯が街区の間に見え、遠くほど弱い"
+          }
+        },
+        {
+          "id": "tower-west",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6586,
+            "lon": 139.7448,
+            "h": 165,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.659,
+            "lon": 139.71,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "西（六本木通り・首都高 3 号の方）。幹線の帯"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tower-before",
+      "start": [35.657, 139.7475],
+      "params": {
+        "farlights": "off"
+      },
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        },
+        {
+          "id": "rain",
+          "time": "night",
+          "weather": "rain",
+          "moment": "2026-12-13T19:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "tower-south-before",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6586,
+            "lon": 139.7462,
+            "h": 165,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.638,
+            "lon": 139.75,
+            "h": 0,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "東京タワーの展望台の高さから南。幹線の帯が街区の間に見え、遠くほど弱い"
+          }
+        },
+        {
+          "id": "tower-west-before",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6586,
+            "lon": 139.7448,
+            "h": 165,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.659,
+            "lon": 139.71,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "lights": "西（六本木通り・首都高 3 号の方）。幹線の帯"
+          }
+        }
+      ]
+    },
+    {
+      "id": "street",
+      "start": [35.6943, 139.7915],
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "street-east",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69424,
+            "lon": 139.7912,
+            "headingDeg": 86,
+            "lookAheadM": 60
+          },
+          "fov": 45,
+          "expect": {
+            "lights": "京葉道路（国道 14 号）の地上から東。1.6 km まっすぐな道の先に、左に離れる車の赤、右に来る車の白。建物の手前に光が抜けて出ない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "street-before",
+      "start": [35.6943, 139.7915],
+      "params": {
+        "farlights": "off"
+      },
+      "looks": [
+        {
+          "id": "evening",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-13T19:30:00+09:00"
+        },
+        {
+          "id": "midnight",
+          "time": "night",
+          "weather": "clear",
+          "moment": "2026-12-14T00:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "street-east-before",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.69424,
+            "lon": 139.7912,
+            "headingDeg": 86,
+            "lookAheadM": 60
+          },
+          "fov": 45,
+          "expect": {
+            "lights": "京葉道路（国道 14 号）の地上から東。1.6 km まっすぐな道の先に、左に離れる車の赤、右に来る車の白。建物の手前に光が抜けて出ない"
+          }
+        }
+      ]
+    }
+  ]
+}

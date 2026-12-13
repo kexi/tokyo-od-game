@@ -105,7 +105,7 @@ export type GeoSpot = {
 
 /** "ground": metres above the drawn ground there; "tp": T.P. (orthometric); "ellipsoid": WGS84. */
 export type HeightRef = "ground" | "tp" | "ellipsoid";
-export type HideKind = "traffic" | "pedestrians" | "utilityPoles" | "streetTrees";
+export type HideKind = "traffic" | "pedestrians" | "utilityPoles" | "signboards" | "streetTrees";
 
 export type ViewHookDeps = {
   scene: Scene;

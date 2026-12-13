@@ -2,9 +2,18 @@
 
 [日本語](README.md) | **English** | [中文](README.zh.md)
 
+[![Gameplay: autopilot driving from Ginza 4-chome along Showa-dori](docs/media/play.webp)](docs/media/play.mp4)
+
+[▶ 26-second video (mp4)](docs/media/play.mp4)
+
 A 3D driving and exploration game built with three.js, in which you drive around Tokyo's 23 wards in a world made from Tokyo Metropolitan Government open data × PLATEAU 3D city models. (In English the game is "Law-Abiding TOKYO OPEN DRIVE".)
 
 **Play:** https://kexi.github.io/tokyo-od-game/
+
+|                                                         |                                                                          |
+| ------------------------------------------------------- | ------------------------------------------------------------------------ |
+| ![Showa-dori by day](docs/media/day.jpg)                | ![Showa-dori at night](docs/media/night.jpg)                             |
+| ![Harumi-dori in the evening rain](docs/media/rain.jpg) | ![An intersection with pedestrians and a bicycle](docs/media/street.jpg) |
 
 - Buildings come from MLIT's (Ministry of Land, Infrastructure, Transport and Tourism) PLATEAU 3D city models (LOD1 buildings: every building in the 23 wards and, beyond them, the municipalities of Tokyo, Kanagawa, Saitama and Chiba that PLATEAU covers), streamed straight into the browser from around where you are driving. Cities without PLATEAU (Ichikawa, Urayasu, Matsudo in Chiba and others) have no buildings.
 - Sidewalks are drawn as paving with curbs from the sidewalk parts of PLATEAU's LOD2 road models (LOD2 covers most of Chiyoda, Chuo, Taito and Minato, and parts of the other wards). Pedestrians walk on the sidewalks, wait for the signal at crosswalks and cross the road. On narrow roads without a sidewalk they walk along the right edge of the road (道路交通法 (Road Traffic Act) Art. 10).

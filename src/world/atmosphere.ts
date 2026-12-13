@@ -116,6 +116,35 @@ function perRender(node: unknown): Node {
 }
 
 /**
+ * Optical depth of σ₀·exp(−h/H) from the eye (height h₀) along `ray` (of length `dist`, rising by Δh):
+ * τ = σ₀ · d · exp(−h₀/H) · (1 − exp(−Δh/H)) / (Δh/H). Near level rays take the series (the quotient
+ * is 0/0 there; select keeps it out of the result).
+ */
+function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"float"> {
+  const u = FOG_UNIFORMS;
+  const k = ray.y.div(u.atmo.y);
+  const rise = select(
+    abs(k).greaterThan(1e-3),
+    float(1).sub(exp(k.negate())).div(k),
+    float(1).sub(k.mul(0.5)),
+  );
+  const base = exp(max(cameraPosition.y.sub(u.atmo.z), 0).negate().div(u.atmo.y));
+  return u.atmo.x.mul(dist).mul(base).mul(rise);
+}
+
+/**
+ * Share of a bright light's radiance that reaches the eye from a point `ray` away: 1 − hazeCover of a
+ * light at PIERCE_FULL or more without the linear floor (23 km and beyond, past all that uses it), for what is added onto the picture (farLights.ts). Why not the fog
+ * node there: it mixes the haze's own colour in, which an additive quad would lay over the picture a
+ * second time.
+ */
+export function lightThrough(ray: Node<"vec3">): Node<"float"> {
+  const veil = float(1).sub(exp(opticalDepth(ray, length(ray)).negate()));
+  const isOn = FOG_UNIFORMS.atmo.w.greaterThan(0.5);
+  return select(isOn, float(1).sub(veil.mul(1 - LIGHT_FLOOR)), float(1));
+}
+
+/**
  * The scene's fog node (scene.fogNode) for a three Fog whose colour (a radiance), near and far the
  * environment sets: the linear ramp is the floor, the atmosphere's optical depth the rest.
  */
@@ -127,17 +156,7 @@ export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
   const floorFactor = rangeFogFactor(near, far);
   const ray = positionWorld.sub(cameraPosition);
   const dist = length(ray);
-  // Optical depth of σ₀·exp(−h/H) from the eye (height h₀) along the ray rising by Δh:
-  // τ = σ₀ · d · exp(−h₀/H) · (1 − exp(−Δh/H)) / (Δh/H). Near level rays take the series (the
-  // quotient is 0/0 there; select keeps it out of the result).
-  const k = ray.y.div(u.atmo.y);
-  const rise = select(
-    abs(k).greaterThan(1e-3),
-    float(1).sub(exp(k.negate())).div(k),
-    float(1).sub(k.mul(0.5)),
-  );
-  const base = exp(max(cameraPosition.y.sub(u.atmo.z), 0).negate().div(u.atmo.y));
-  const tau = u.atmo.x.mul(dist).mul(base).mul(rise);
+  const tau = opticalDepth(ray, dist);
   const isOn = u.atmo.w.greaterThan(0.5);
   const direction = ray.div(max(dist, 1e-3));
   const tint = select(isOn, hazeTint(color, direction), color);

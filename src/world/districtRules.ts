@@ -6,6 +6,14 @@
 //
 // Everything below the PLATEAU code lists is an assumption of this game (what a Tokyo street looks
 // like), not a survey: see knowledge/district-rules.md.
+import {
+  SECOND_COLUMN_SHARE,
+  SIGNBOARD_MAX_HEIGHT,
+  SIGNBOARD_MAX_PANELS,
+  SIGNBOARD_MIN_STOREYS,
+  SIGNBOARD_SHARE,
+  SIGNBOARD_ZONE_FACTOR,
+} from "./signboardAssumptions";
 
 /** Texture-array layers of the façade textures, in this order (scripts/textures/building_textures.py). */
 export const STYLES = [
@@ -411,6 +419,44 @@ export function facadeRule(facts: BuildingFacts, rStyle: number, rShop: number):
   const isAllowed = isShopHouse || !isQuietZone;
   const shopFront = isTallEnough && isAllowed && rShop < chance;
   return { style, use: USES.indexOf(rule.use), shopFront, storeyM };
+}
+
+/** The 袖看板 a building carries: columns of signs, each up to `panels` storeys from the second. */
+export type SignboardRule = { columns: 0 | 1 | 2; panels: number };
+const NO_SIGNBOARDS: SignboardRule = { columns: 0, panels: 0 };
+
+/**
+ * Whether a building carries 袖看板 (signs standing out from its wall over the street), from the same
+ * facts as its façade and the façade it got: only with a shop on its first storey, three storeys or
+ * more, not a tower, and not in the zones where a shop is the exception. `rSign` and `rSecond` are the
+ * building's own random numbers, as facadeRule's. Where they hang is signboardPlan.ts' matter.
+ */
+export function signboardRule(
+  facts: BuildingFacts,
+  facade: FacadeRule,
+  rSign: number,
+  rSecond: number,
+): SignboardRule {
+  const isQuietZone = QUIET_ZONES.has(facts.zone);
+  if (!facade.shopFront || isQuietZone) return NO_SIGNBOARDS;
+  const usage = USAGES[facts.usage] ?? "";
+  const storeys = Math.floor(facts.tallM / facade.storeyM + 0.25);
+  const isOffice = usage === "業務施設";
+  const limit = isOffice ? SIGNBOARD_MAX_HEIGHT.value.office : SIGNBOARD_MAX_HEIGHT.value.any;
+  const isOutOfRange = storeys < SIGNBOARD_MIN_STOREYS.value || facts.tallM > limit;
+  if (isOutOfRange) return NO_SIGNBOARDS;
+  const share = SIGNBOARD_SHARE.value[usage] ?? SIGNBOARD_SHARE.value.none;
+  const zone = ZONES[facts.zone] ?? "";
+  const { neighbourhood, other, unknown } = SIGNBOARD_ZONE_FACTOR.value;
+  const byZone =
+    zone === "商業地域" ? 1 : zone === "近隣商業地域" ? neighbourhood : zone === "" ? unknown : other;
+  const isCarried = rSign < share * byZone;
+  if (!isCarried) return NO_SIGNBOARDS;
+  // A shop-house has the one shop of its first storey; the rest house a tenant a storey.
+  const isShopHouse = usage === "店舗等併用住宅" || usage === "店舗等併用共同住宅" || usage === "共同住宅";
+  const most = isShopHouse ? SIGNBOARD_MAX_PANELS.value.own : SIGNBOARD_MAX_PANELS.value.tenants;
+  const hasSecond = !isShopHouse && rSecond < SECOND_COLUMN_SHARE.value;
+  return { columns: hasSecond ? 2 : 1, panels: Math.min(storeys - 1, most) };
 }
 
 /**

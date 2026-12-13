@@ -1,7 +1,13 @@
-import { CENTRE_LINE_DIMENSIONS, MARKING_DIMENSIONS, MARKING_SYMBOL_DIMENSIONS } from "../law/roadStandards";
+import {
+  CENTRE_LINE_DIMENSIONS,
+  MARKING_DIMENSIONS,
+  MARKING_SYMBOL_DIMENSIONS,
+  SHOULDER,
+} from "../law/roadStandards";
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
+import { Vector3 } from "three";
 import type { RoadGraph, Segment } from "./roads";
 
 /**
@@ -38,6 +44,14 @@ export const MARKING = {
   crosswalkEdge: 0.6,
   /** 車道中央線 only on carriageways of 5.5 m or more (命令 別表第三). */
   centreMinWidth: 5.5,
+  /**
+   * A street narrower than centreMinWidth gets 車道外側線 at its carriageway's edges where PLATEAU's
+   * carriageway runs at least this far past them on each side (the 第4種 路肩, 構造令 第8条): the
+   * paved band outside is the 路側帯 / 路肩 the line parts off. Aerial photos (seamlessphoto z18, 11
+   * one-lane streets round 丸の内・銀座・日本橋) show white lines 4.0–5.5 m apart, near the GSI 4.3 m,
+   * with PLATEAU's 5.75–8 m reaching over the band outside them (knowledge/road-shape-rules.md).
+   */
+  roadsideBandMin: SHOULDER.value.type4Left,
   /** Solid white centre line from this half width (片側 6 m 以上). */
   solidCentreHalf: 6,
   /** ◇ (210): 1.5 m across (別表第六); one outline, its line and length assumed (streetAssumptions). */
@@ -77,14 +91,123 @@ const EMPTY: MarkingPlan = { lines: [], bars: [] };
 /** Whether a node is a junction (3 or more segments meet). */
 const isJunction = (graph: RoadGraph, node: number) => (graph.nodes.get(node)?.length ?? 0) >= 3;
 
+/** Cosine of the largest turn (30°) at which another segment at a node goes on as the same street. */
+const THROUGH_COS = Math.cos((30 * Math.PI) / 180);
+
+/** Unit direction (XZ) of a segment at its end on `node`: into the node, or out of it. */
+function endDirection(seg: Segment, node: number, isInto: boolean): Vector3 {
+  const atTo = seg.to === node;
+  const n = seg.pts.length;
+  const [a, b] = atTo ? [seg.pts[n - 2], seg.pts[n - 1]] : [seg.pts[1], seg.pts[0]];
+  const into = new Vector3(b.x - a.x, 0, b.z - a.z).normalize();
+  return isInto ? into : into.negate();
+}
+
 /**
- * Distance from a junction node to the kerb line of the widest crossing road. The GSI 幅員, not
- * the carriageway: the junction box is the asphalt the signals' stop lines measure too
- * (trafficControl.ts), and where the 幅員 includes the pavement the crosswalk belongs past it.
+ * Distance from a junction node to the kerb line of the widest road crossing there (the GSI 幅員,
+ * not the carriageway: the junction box is the asphalt, and where the 幅員 includes the pavement the
+ * crosswalk belongs past it). The street itself does not count, nor the segment that goes on from it
+ * within 30° (the same street cut at the node): a wide street meeting a lane keeps its lines and its
+ * stop line up to the lane's kerb. With no crossing road, the street's own width. The 停止線 the
+ * surface paints (planMarkings) and the one the signals hold traffic at (trafficControl.ts) both
+ * measure from it. Without `seg`, the widest road at the node.
  */
-export function junctionClearance(graph: RoadGraph, node: number): number {
-  const widths = (graph.nodes.get(node) ?? []).map((id) => graph.segments[id].line.width);
-  return Math.max(...widths) / 2 + 1.5;
+export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment): number {
+  const ids = [...new Set(graph.nodes.get(node) ?? [])];
+  if (!seg) return Math.max(...ids.map((id) => graph.segments[id].line.width)) / 2 + 1.5;
+  const into = endDirection(seg, node, true);
+  let through: Segment | null = null;
+  let best = THROUGH_COS;
+  for (const id of ids) {
+    const other = graph.segments[id];
+    if (other === seg || other.pts.length < 2) continue;
+    const straightness = endDirection(other, node, false).dot(into);
+    if (straightness > best) {
+      best = straightness;
+      through = other;
+    }
+  }
+  const crossing = ids.map((id) => graph.segments[id]).filter((o) => o !== seg && o !== through);
+  const widest = crossing.length ? Math.max(...crossing.map((o) => o.line.width)) : seg.line.width;
+  return widest / 2 + 1.5;
+}
+
+/** How far past a junction's clearance (m) a 停止線 or 横断歩道 still belongs to that junction. */
+export const JUNCTION_REACH = 20;
+
+/**
+ * The surveyed (JARTIC) 停止線 for traffic on `seg` travelling `dir` that lies nearest the node it
+ * heads into, 2 m to `reach` back from it: its distance back from the node (m), or null.
+ */
+export function surveyedStopBack(
+  seg: Segment,
+  dir: 1 | -1,
+  applied: AppliedRegulations | null,
+  reach: number,
+): number | null {
+  let best: number | null = null;
+  for (const l of applied?.stopLines ?? []) {
+    if (l.seg !== seg || l.dir !== dir) continue;
+    // `at` runs along the travel, so the node traffic heads into is at seg.length.
+    const back = seg.length - l.at;
+    if (back < 2 || back > reach) continue;
+    if (best === null || back < best) best = back;
+  }
+  return best;
+}
+
+/**
+ * The surveyed 横断歩道 on `seg` nearest the node traffic travelling `dir` heads into, within
+ * `reach` of it and nearer that junction's carriageway edge than the edge of the junction the
+ * segment starts from (a crosswalk just out of the last junction is that junction's): its centre's
+ * distance back from the node (m), or null.
+ */
+export function crosswalkBack(
+  graph: RoadGraph,
+  seg: Segment,
+  dir: 1 | -1,
+  applied: AppliedRegulations | null,
+  reach: number,
+): number | null {
+  const ahead = dir === 1 ? seg.to : seg.from;
+  const behind = dir === 1 ? seg.from : seg.to;
+  const clearAhead = junctionClearance(graph, ahead, seg);
+  const clearBehind = isJunction(graph, behind) ? junctionClearance(graph, behind, seg) : null;
+  let best: number | null = null;
+  for (const c of applied?.crossings ?? []) {
+    if (c.seg !== seg) continue;
+    const back = dir === 1 ? seg.length - c.s : c.s;
+    if (back > reach) continue;
+    const isBehind = clearBehind !== null && seg.length - back - clearBehind < back - clearAhead;
+    if (isBehind) continue;
+    if (best === null || back < best) best = back;
+  }
+  return best;
+}
+
+/**
+ * How far (m) before the junction at `end` a street's longitudinal lines stop: at the surveyed 停止線
+ * for traffic into that end where there is one (nearer or farther than the clearance), else at the
+ * near edge of a surveyed 横断歩道 there, else, where the area's markings are surveyed, just past
+ * the other roads' carriageway (junctionClearance + 1 m: the end has neither), else at the 停止線
+ * planMarkings synthesises (2 m before the 横断歩道 it centres 2 m past the kerb line). Only a
+ * surveyed 停止線 may cut past the middle.
+ */
+function junctionCut(graph: RoadGraph, seg: Segment, end: "from" | "to", applied: AppliedRegulations | null) {
+  const node = end === "from" ? seg.from : seg.to;
+  const clear = junctionClearance(graph, node, seg);
+  // Traffic into `to` travels along the coordinates (dir 1), into `from` against them.
+  const into = end === "to" ? 1 : -1;
+  const reach = clear + JUNCTION_REACH;
+  const stop = surveyedStopBack(seg, into, applied, reach);
+  const crosswalk = crosswalkBack(graph, seg, into, applied, reach);
+  // A surveyed stop line holds wherever it is: past the middle, the street keeps no line there.
+  if (stop !== null) return stop;
+  let cut: number;
+  if (crosswalk !== null) cut = crosswalk + MARKING.crosswalkDepth / 2;
+  else if (applied?.hasMarkings) cut = clear + 1;
+  else cut = clear + 2 + MARKING.crosswalkDepth / 2 + 2;
+  return Math.min(seg.length / 2, cut);
 }
 
 /** The bars of a 横断歩道 centred `s` along the segment, across the whole carriageway. */
@@ -118,9 +241,11 @@ export function planStopLine(seg: Segment, s: number, travel: 1 | -1): MarkingBa
 
 /**
  * Lines along one street, and (where the area has no surveyed markings) a synthesised 横断歩道 and
- * 停止線 at each junction end: 車道外側線 both sides; 中央線 on two-way carriageways ≥ 5.5 m (yellow
+ * 停止線 at each junction end: 車道外側線 both sides (on a carriageway under 5.5 m only these, at its
+ * edges, and only where a paved band lies outside: hasRoadsideBands); 中央線 on two-way carriageways ≥ 5.5 m (yellow
  * where はみ出し禁止, else white, solid for 2+ lanes or ≥ 6 m a direction); 車線境界線 between the
- * lanes of each direction (yellow where 進路変更禁止). Markings stop short of each junction.
+ * lanes of each direction (yellow where 進路変更禁止). Markings stop short of each junction at its
+ * 停止線 (junctionCut).
  */
 export function planMarkings(
   graph: RoadGraph,
@@ -128,20 +253,24 @@ export function planMarkings(
   applied: AppliedRegulations | null,
 ): MarkingPlan {
   const w = carriagewayWidth(seg);
-  const startCut = isJunction(graph, seg.from)
-    ? Math.min(seg.length / 2, junctionClearance(graph, seg.from) + 6)
-    : 0;
-  const endCut = isJunction(graph, seg.to)
-    ? Math.min(seg.length / 2, junctionClearance(graph, seg.to) + 6)
-    : 0;
-  const isMarked = w >= MARKING.centreMinWidth && seg.length - startCut - endCut > 4;
-  if (!isMarked) return EMPTY;
+  const startCut = isJunction(graph, seg.from) ? junctionCut(graph, seg, "from", applied) : 0;
+  const endCut = isJunction(graph, seg.to) ? junctionCut(graph, seg, "to", applied) : 0;
+  const isLong = seg.length - startCut - endCut > 4;
+  if (!isLong) return EMPTY;
   const from = startCut;
   const to = seg.length - endCut;
   const dashed = { length: MARKING.dash, gap: MARKING.gap };
   const lines: MarkingLine[] = [];
   const add = (kind: MarkingKind, offset: number, colour: MarkingColour, isDashed: boolean) =>
     lines.push({ kind, offset, from, to, colour, width: MARKING.lineWidth, dash: isDashed ? dashed : null });
+  if (w < MARKING.centreMinWidth) {
+    // A narrow street: only the 車道外側線 parting the carriageway from a paved band outside it.
+    if (!hasRoadsideBands(seg)) return EMPTY;
+    const at = w / 2 - MARKING.lineWidth / 2;
+    add("edge", -at, "white", false);
+    add("edge", at, "white", false);
+    return { lines, bars: [] };
+  }
 
   const isTwoWay = seg.oneway === 0;
   const lanes = seg.lanes;
@@ -179,8 +308,8 @@ export function planMarkings(
   const bars: MarkingBar[] = [];
   // 横断歩道 2 m beyond the kerb line, and the 停止線 2 m before it on the approaching half.
   const ends: Array<[boolean, number, 1 | -1]> = [
-    [isJunction(graph, seg.from), junctionClearance(graph, seg.from) + 2, 1],
-    [isJunction(graph, seg.to), seg.length - junctionClearance(graph, seg.to) - 2, -1],
+    [isJunction(graph, seg.from), junctionClearance(graph, seg.from, seg) + 2, 1],
+    [isJunction(graph, seg.to), seg.length - junctionClearance(graph, seg.to, seg) - 2, -1],
   ];
   for (const [isEnd, at, side] of ends) {
     const isRoom = isEnd && at >= 4 && at <= seg.length - 4;
@@ -190,6 +319,93 @@ export function planMarkings(
     bars.push(planStopLine(seg, at + side * (MARKING.crosswalkDepth / 2 + 2), side === 1 ? -1 : 1));
   }
   return { lines, bars };
+}
+
+/**
+ * Whether PLATEAU's measured carriageway (LOD2 車道部, not the LOD1 road area that takes in the
+ * pavements) runs MARKING.roadsideBandMin or more past the game's carriageway on each side. The fit
+ * puts the centreline on PLATEAU's middle, so the band is the same both sides.
+ */
+export function hasRoadsideBands(seg: Segment): boolean {
+  const fit = seg.plateau;
+  if (fit === undefined || fit.source === "lod1") return false;
+  const band = (fit.width - carriagewayWidth(seg)) / 2;
+  return band >= MARKING.roadsideBandMin - 1e-9;
+}
+
+/** Half the stretch (m) a longitudinal line leaves open round a 横断歩道 the regulations place. */
+const CROSSWALK_GAP_HALF = 2.6;
+/** Spacing (m) along a street at which crossingGaps looks for another road's carriageway. */
+const CROSSING_STEP = 1.5;
+/**
+ * Where a street's longitudinal lines stop, as ranges along it (m): round each 横断歩道 of the street
+ * (CROSSWALK_GAP_HALF either side) and where it runs through another road's carriageway at more than
+ * about 32° (big junctions are several GSI nodes joined by short links, so planMarkings' cuts at the
+ * nodes miss most of the box). Yields every 48 m so the surface can spread it over frames; the rules
+ * (shapeRules/rules.ts L3) run it through with gapsOf. One function, so the lines the rule measures
+ * are the lines the surface draws.
+ */
+export function* crossingGaps(
+  graph: RoadGraph,
+  seg: Segment,
+  crosswalks: readonly { seg: Segment; s: number }[],
+): Generator<void, Array<[number, number]>> {
+  const list: Array<[number, number]> = [];
+  for (const c of crosswalks)
+    if (c.seg === seg) list.push([c.s - CROSSWALK_GAP_HALF, c.s + CROSSWALK_GAP_HALF]);
+  let start: number | null = null;
+  for (let s = 0; s <= seg.length + CROSSING_STEP; s += CROSSING_STEP) {
+    const checkpoint = s % 48 === 0;
+    if (checkpoint) yield;
+    const at = Math.min(s, seg.length);
+    const { pos, dir } = graph.sample(seg, at);
+    const isCrossing =
+      s <= seg.length && graph.carriagewaysAt(pos, 0.5, seg).some((o) => Math.abs(o.dir.dot(dir)) < 0.85);
+    if (isCrossing && start === null) start = at;
+    if (!isCrossing && start !== null) {
+      list.push([start - CROSSING_STEP, at + 1]);
+      start = null;
+    }
+  }
+  return list;
+}
+
+/** crossingGaps run through at once (Node tools, the rules). */
+export function gapsOf(
+  graph: RoadGraph,
+  seg: Segment,
+  crosswalks: readonly { seg: Segment; s: number }[],
+): Array<[number, number]> {
+  const steps = crossingGaps(graph, seg, crosswalks);
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+/** The union of ranges [from, to] as disjoint ranges in order; empty ranges dropped. */
+function unionOf(ranges: ReadonlyArray<[number, number]>): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of ranges.filter(([lo, hi]) => hi > lo).toSorted((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * How much of a street's length (m) has a longitudinal line drawn on it: the union of the plan's
+ * lines from / to, less the gaps (crossingGaps). The surface interrupts each line at the gaps the
+ * same way (roadSurface.ts longitudinal).
+ */
+export function markedLength(plan: MarkingPlan, gaps: ReadonlyArray<[number, number]>): number {
+  const lined = unionOf(plan.lines.map((l): [number, number] => [l.from, l.to]));
+  let length = 0;
+  for (const [a, b] of lined) {
+    const cuts = unionOf(gaps.map(([g0, g1]): [number, number] => [Math.max(a, g0), Math.min(b, g1)]));
+    length += b - a - cuts.reduce((sum, [c0, c1]) => sum + (c1 - c0), 0);
+  }
+  return length;
 }
 
 /**

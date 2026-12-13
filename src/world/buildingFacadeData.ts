@@ -9,6 +9,7 @@ import {
 } from "three";
 import type { BuildingRecords } from "./buildingRecords";
 import { facadeAttributeSteps } from "./facadeData";
+import { signWallSteps, type SignCandidate, type SignWalls } from "./signWalls";
 
 export type BuildingAttribute = {
   array: TypedArray;
@@ -26,8 +27,15 @@ export type BuildingFacadeInput = {
   matrix: number[];
   /** The tile's building records by feature id (the district rules read them), or none. */
   records: BuildingRecords | null;
+  /** The triangles' vertices, for the walls the 袖看板 hang on. Absent or null: a mesh without an index. */
+  index?: Uint16Array | Uint32Array | null;
 };
-export type BuildingFacadeData = { ecef: Float32Array; facade: Float32Array };
+export type BuildingFacadeData = {
+  ecef: Float32Array;
+  facade: Float32Array;
+  /** The walls of the buildings that carry 袖看板 (signWalls.ts), or null when none does. */
+  signs: SignWalls | null;
+};
 
 function attribute(input: BuildingAttribute): BufferAttribute | InterleavedBufferAttribute {
   const { array, itemSize, normalized, stride, offset } = input;
@@ -50,13 +58,28 @@ export function* buildingFacadeSteps(input: BuildingFacadeInput): Generator<void
     vertex.fromBufferAttribute(position, i).applyMatrix4(matrix);
     ecef.set([vertex.x, vertex.y, vertex.z], i * 3);
   }
+  const candidates: SignCandidate[] = [];
   const facade = yield* facadeAttributeSteps(
     position.count,
     ecef,
     ids ? (i) => ids.getX(i) : null,
     input.records,
+    candidates,
   );
-  return { ecef, facade };
+  if (!ids) return { ecef, facade, signs: null };
+  const signs = yield* signWallSteps(
+    position.count,
+    (i, into) => {
+      vertex.fromBufferAttribute(position, i).applyMatrix4(matrix);
+      into[0] = vertex.x;
+      into[1] = vertex.y;
+      into[2] = vertex.z;
+    },
+    (i) => Math.round(ids.getX(i)),
+    input.index ?? null,
+    candidates,
+  );
+  return { ecef, facade, signs };
 }
 
 export function computeBuildingFacade(input: BuildingFacadeInput): BuildingFacadeData {
