@@ -5,7 +5,7 @@ description: 東京都建設局の「都道の街路樹」（CC BY 4.0、1 本�
 tags: [opendata, licensing, roads, rendering, physics, assets]
 status: draft
 stale_after: 2027-06-13T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-13T00:00:00Z }
+generated: { by: claude-code, at: 2026-12-13T00:00:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-13T00:00:00Z }
   - { by: process:headless-chrome-cdp, at: 2026-12-13T00:00:00Z }
@@ -20,19 +20,19 @@ sources:
   - id: code
     resource: "src/world/streetTrees.ts・streetTreePlan.ts・streetTreeSeason.ts・streetTreeKinds.ts・streetTreeData.ts・streetTreeAssumptions.ts・streetTreeSpec.ts、scripts/streetTrees.ts・streetTreeSurvey.ts、scripts/blender/street_trees.py、scripts/textures/tree_textures.py"
     title: 実装
-    author: claude-opus-5-5
+    author: claude-code
   - id: tests
     resource: "tests/streetTrees.test.ts・tests/streetTreeData.test.ts"
     title: 配置・季節・描画・データのテスト
-    author: claude-opus-5-5
+    author: claude-code
   - id: probe
     resource: ".qa/trees/scripts/ の probe・probe2・why・kinds（地理院の道路タイルと PLATEAU の道路モデルを Node で読み、ゲームと同じ道路網の上で調査の木の位置を数えた。コミットしない作業用）"
     title: 調査の木とゲームの道の位置の照合
-    author: claude-opus-5-5
+    author: claude-code
   - id: headless
     resource: ".qa/trees/scripts/ の look・gallery・signals・counts・perf・drive・walkers（開発サーバー 5377、ヘッドレス Chrome、M2 Max、1280×720。コミットしない作業用）と just shoot-views trees（scripts/qa/views/trees.json）"
     title: 実際の街での計測と撮影
-    author: claude-opus-5-5
+    author: claude-code
 ---
 
 # 何をしたか
@@ -182,6 +182,12 @@ PLATEAU の植生（veg）・都市設備（frn）は使わない。前の調べ
 距離と事故は行き先と信号で揺れるので、木のおかげで減ったとは言えない。
 
 歩行者（銀座、2 分、0.2 秒ごと、75 人・34,435 回）: 幹に入った人 0。体の中心が幹の面の 0.2 m 以内に来たのは 1 人（0.11 m）。歩道の自転車は通らなかったので、実際の街では確かめていない（テストだけ）。
+
+神田（110 秒、447 m）も事故 0。都営バスの確認（`just check-transit-buses`）は 21 項目とも合格。
+
+表参道から神田へ移動して原点が動いた後も、1,806 本を植え直し、近くの 129 本の地面と当たりのずれは無かった。30 km/h で幹に正面から当てると車は止まり、事故（`pole`、25 km/h）になった。
+
+本数・負荷・表参道と銀座の走行・歩行者・WebGL 2 は、コードレビューの直しの前の版で測った。バス・神田・移動・衝突は後の版。
 
 WebGL 2（描画方式 webgl）でも、季節・枝の払い方・植樹桝とも同じに出ることを画面で確かめた。
 

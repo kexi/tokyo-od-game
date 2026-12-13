@@ -12,7 +12,7 @@ sources:
   - id: street-trees
     resource: https://catalog.data.metro.tokyo.lg.jp/dataset/t000014d2000000029（都道の街路樹、東京都建設局）。2026-12-13 に CKAN の package_show で license_id CC-BY-4.0 を確かめた。東京都オープンデータ利用規約の本文はこの作業では読み直していない（書式は昼間人口と同じ）
     title: 都道の街路樹と利用条件
-    author: claude-opus-5-5
+    author: claude-code
   - id: mpd-volume
     resource: https://www.keishicho.metro.tokyo.lg.jp/about_mpd/jokyo_tokei/tokei_jokyo/ryo.html（交通量統計表）、東京都オープンデータカタログ t000022d0000000035（2026-12-04 に CKAN の package_show で license_id CC-BY-4.0・組織 警視庁を確かめた）、https://www.keishicho.metro.tokyo.lg.jp/about/kenri_link.html（権利、リンクについて、更新日 2026-08-05。同日に本文を読んだ。出典は「出典：警視庁ホームページ（当該ページのURL）」、加工したら「…を加工して作成」、警視庁が作ったように見せない、例外事項としてカタログに載るデータは都の利用規約に従う）。東京都オープンデータ利用規約の本文はこの作業では読み直していない
     title: 警視庁 交通量統計表と利用条件
