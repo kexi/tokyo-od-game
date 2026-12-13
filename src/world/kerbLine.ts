@@ -30,6 +30,11 @@ export class KerbLine {
     readonly isAsphalt: (x: number, z: number) => boolean = () => false,
   ) {}
 
+  /** The same kerb with no asphalt known: things placed by the paving drawn alone. */
+  withoutAsphalt(): KerbLine {
+    return this === KerbLine.none ? this : new KerbLine(this.isPaving);
+  }
+
   /** Whether (x, z) is on PLATEAU's carriageway drawn, with no paving drawn over it. */
   isOnAsphalt(x: number, z: number): boolean {
     return !this.isPaving(x, z) && this.isAsphalt(x, z);

@@ -226,6 +226,9 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
       (_x, z) => Math.abs(z) < 8,
     );
     expect(narrow.across(seg, pos, dir, 1, 8.5, 0.3, 0.3, true)).toBeCloseTo(8.5, 5);
+    // Without the asphalt known (a moved pole's arm grew too long): by the paving alone.
+    expect(withPaving.withoutAsphalt().across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5, true)).toBeCloseTo(9.2, 5);
+    expect(KerbLine.none.withoutAsphalt()).toBe(KerbLine.none);
   });
 
   it("let clearSpot take a spot on the 歩道 drawn over one on the asphalt drawn", () => {

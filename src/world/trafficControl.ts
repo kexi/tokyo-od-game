@@ -345,6 +345,11 @@ export function clearSpot(
  * at 浜崎橋・銀座); the junction side of the mouth is usually the corner's open pavement (隅切り).
  */
 const POLE_STEPS_M = [-1, 1, -2, 2, -3, 3, 4, 5, 6, 7, 8];
+/**
+ * The longest arm (m, pole to head) a 車両用 pole is moved off the asphalt drawn for: past it the
+ * pole stays by the kerb drawn alone. 12 m: the longest of the Mac's main arms but 11 (#332).
+ */
+const ARM_MOST = 12;
 /** The same for a 歩行者用灯器's pole beside a crosswalk (m along the street, away from it first). */
 const PED_POLE_STEPS_M = [3.2, -3.2, 4.5, -4.5, 6, -6];
 /**
@@ -1407,44 +1412,55 @@ export class TrafficControl {
       if (!headBase || !head) continue;
       const half = ap.seg.line.width / 2;
       // POLE_KERB behind the kerb drawn (down to POLE_KERB_LEAST on a narrow 歩道), else the 幅員's.
-      const across = kerb.across(
-        ap.seg,
-        headBase,
-        ap.travel,
-        1,
-        half + POLE_KERB,
-        POLE_KERB,
-        POLE_KERB_LEAST,
-        true,
-      );
-      const kerbM =
-        across === half + POLE_KERB
-          ? POLE_KERB
-          : across - kerb.across(ap.seg, headBase, ap.travel, 1, half, 0);
-      const corner = headBase.clone().add(leftOf(ap.travel, across));
-      // The pole stands on the pavement: in a big junction box the corner by GSI widths can fall
-      // in a crossing street's carriageway, so step further on and further out until it is clear.
-      // Nor in the mouth of the crosswalk across the street it stands by (the junction's far-side
-      // crosswalk is often right at the corner): then just past it, or back toward the corner.
-      // Never into a building (of those standing near the car): then it stays where it was.
-      const base =
-        clearSpot(
-          graph,
-          [
-            corner,
-            ...POLE_STEPS_M.map((k) => corner.clone().addScaledVector(ap.travel, k)),
-            ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
-            ...[1, 2, 3].map((k) =>
-              corner
-                .clone()
-                .addScaledVector(ap.travel, k * 2)
-                .add(leftOf(ap.travel, k)),
-            ),
-          ],
-          mouths,
-          kerb,
-          isInBuilding,
-        ) ?? corner;
+      const place = (by: KerbLine, isOffAsphalt: boolean) => {
+        const across = by.across(
+          ap.seg,
+          headBase,
+          ap.travel,
+          1,
+          half + POLE_KERB,
+          POLE_KERB,
+          POLE_KERB_LEAST,
+          isOffAsphalt,
+        );
+        const kerbM =
+          across === half + POLE_KERB
+            ? POLE_KERB
+            : across - by.across(ap.seg, headBase, ap.travel, 1, half, 0);
+        const corner = headBase.clone().add(leftOf(ap.travel, across));
+        // The pole stands on the pavement: in a big junction box the corner by GSI widths can fall
+        // in a crossing street's carriageway, so step further on and further out until it is clear.
+        // Nor in the mouth of the crosswalk across the street it stands by (the junction's far-side
+        // crosswalk is often right at the corner): then just past it, or back toward the corner.
+        // Never into a building (of those standing near the car): then it stays where it was.
+        const base =
+          clearSpot(
+            graph,
+            [
+              corner,
+              ...POLE_STEPS_M.map((k) => corner.clone().addScaledVector(ap.travel, k)),
+              ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
+              ...[1, 2, 3].map((k) =>
+                corner
+                  .clone()
+                  .addScaledVector(ap.travel, k * 2)
+                  .add(leftOf(ap.travel, k)),
+              ),
+            ],
+            mouths,
+            by,
+            isInBuilding,
+          ) ?? corner;
+        return { base, kerbM };
+      };
+      const armOf = (p: Vector3) => Math.hypot(head.x - p.x, head.z - p.z);
+      let { base, kerbM } = place(kerb, true);
+      // Off the asphalt drawn only while the arm stays in reach: moved there, 3 more arms grew past
+      // ARM_MOST (Mac, #332: up to 18.5 m). Then where it stood by the kerb drawn alone, if shorter.
+      if (armOf(base) > ARM_MOST) {
+        const plain = place(kerb.withoutAsphalt(), false);
+        if (armOf(plain.base) < armOf(base)) ({ base, kerbM } = plain);
+      }
       const g = ground(base);
       const armY = g + SIGNAL_HEIGHT + HEAD_HANG * HEAD_SCALE;
       poles.push({ pos: base.clone().setY(g), height: armY - g + 0.25 });
