@@ -19,9 +19,17 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
+import { BICYCLE_PARKING_STANDARDS, BICYCLE_SPACE, PAVEMENT_LEFT } from "../src/law/bicycleParkingStandards";
 import { CROSSING_FENCE_HEIGHT, GUARD_FENCE_STANDARDS } from "../src/law/guardFenceStandards";
 import { PARKING_STANDARDS, ROOM_ON_THE_RIGHT } from "../src/law/parkingStandards";
-import { AWNING_LOWEST, AWNING_OVER_ROAD, ROAD_OCCUPANCY_STANDARDS } from "../src/law/roadOccupancyStandards";
+import {
+  AWNING_LOWEST,
+  AWNING_OVER_ROAD,
+  MAP_BOARD,
+  OCCUPANCY_APART,
+  ROAD_OCCUPANCY_STANDARDS,
+  TAXI_SIGN,
+} from "../src/law/roadOccupancyStandards";
 import { BUILDING_GROUPS } from "../src/physics/groups";
 import { CONE_HEIGHT, CONE_PITCH, ROADWORKS_STANDARDS, WORKS_SIGN } from "../src/law/roadworksStandards";
 import { ALWAYS } from "../src/time/ruleTime";
@@ -29,6 +37,7 @@ import { packFacade } from "../src/world/facadeData";
 import { S, USES } from "../src/world/districtRules";
 import { Kerbside, SOLID, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
 import {
+  BIKE_RACK,
   FENCE,
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
@@ -40,11 +49,14 @@ import {
   KERB_CAR_BUS_STOP,
   KERB_CAR_CORNER,
   LANE_CLEAR,
+  MAP_BOARDS,
   PAVEMENT_CLEAR,
   ROADWORKS_CORNER,
   ROADWORKS_EVERY,
+  STATION_NEAR,
   STORE_WIDTH,
   STOREFRONT_SHARE,
+  TAXI_STAND,
   type Frontage,
 } from "../src/world/kerbsideAssumptions";
 import {
@@ -54,6 +66,8 @@ import {
   fitFrontage,
   fitKerb,
   fitMirror,
+  fitRack,
+  fitStation,
   fitStore,
   HUNG,
   kindAt,
@@ -65,6 +79,7 @@ import {
   pavementWalk,
   planKerbside,
   roadsideEdge,
+  seedOf,
   sizeOf,
   storefrontAt,
   type KerbItem,
@@ -155,6 +170,8 @@ describe("the values", () => {
       expect(s.source, name).toMatch(/^東京都 道路占用許可基準（昭和52年告示第751号）/);
     for (const [name, s] of Object.entries(GUARD_FENCE_STANDARDS))
       expect(s.source, name).toMatch(/^防護柵の設置基準（平成16年3月31日 道路局長通達）/);
+    for (const [name, s] of Object.entries(BICYCLE_PARKING_STANDARDS))
+      expect(s.source, name).toMatch(/^路上自転車・自動二輪車等駐車場設置指針（平成18年 国道交安第28号）/);
     for (const [name, s] of Object.entries(ROADWORKS_STANDARDS))
       expect(s.source, name).toMatch(/^道路工事保安施設設置基準（案）（令和6年2月 道路局国道・技術課）/);
   });
@@ -834,6 +851,216 @@ describe("roadworks (工事用コーン)", () => {
   });
 });
 
+describe("round the stations (駐輪ラック・タクシーのりば・周辺案内図)", () => {
+  /** A 16 m 国道 with pavements `width` m wide from 5 m out (the walkers' line is found to half a metre), a 9 m street across it at x = 300, a station beside them. */
+  const town16 = (width = 4, station = { x: 300, z: 60 }) => {
+    const graph = new RoadGraph(
+      [
+        street([[0, 0], [300, 0]], 16, { kind: "national" }),
+        street([[300, 0], [600, 0]], 16, { kind: "national" }),
+        street([[300, 0], [300, 200]], 9),
+      ],
+      frame,
+    ); // prettier-ignore
+    const paving = (_x: number, z: number) => Math.abs(z) >= 5 && Math.abs(z) < 5 + width;
+    const input = { stations: [{ ...station, name: "139.65,35.705" }] };
+    return { graph, input, paving, world: walkedTown(graph, { paving }) };
+  };
+  const standingRacks = (graph: RoadGraph, plan: KerbsidePlan, world: KerbWorld) =>
+    plan.racks.flatMap((slot) => {
+      const fit = fitRack(slot, world, graph, plan);
+      return "items" in fit ? [fit.items] : [];
+    });
+
+  it("has parts of the sizes the standards let them have", () => {
+    const { bikeRack, taxiSign, mapBoard } = KERBSIDE_SPEC;
+    const { length, width } = BICYCLE_SPACE.value;
+    // Two bicycles side by side, `turn` off square to the kerb, are pitch · cos(turn) apart.
+    expect(bikeRack.pitch * Math.cos(bikeRack.turn)).toBeGreaterThanOrEqual(width - 0.001);
+    expect(sizeOf("bike").length).toBeLessThanOrEqual(length);
+    expect(taxiSign.board).toBeLessThanOrEqual(TAXI_SIGN.value.side);
+    expect(taxiSign.height).toBeLessThanOrEqual(TAXI_SIGN.value.top);
+    expect(mapBoard.width).toBeLessThanOrEqual(MAP_BOARD.value.width);
+    expect(mapBoard.face.height).toBeLessThanOrEqual(MAP_BOARD.value.height);
+    expect(mapBoard.height).toBeLessThanOrEqual(MAP_BOARD.value.top);
+    expect(mapBoard.face.bottom).toBeGreaterThanOrEqual(MAP_BOARD.value.foot);
+  });
+
+  it("puts racks on wide pavements 50–250 m from a station, 2 m left to walk on, bicycles in most of their places", () => {
+    const { graph, input, world, paving } = town16();
+    const plan = planKerbside(graph, input);
+    const racks = standingRacks(graph, plan, world);
+    expect(racks.length).toBeGreaterThan(10);
+    const { from, to } = BIKE_RACK.value;
+    const walkers = new SidewalkNetwork(
+      graph,
+      [],
+      () => null,
+      () => true,
+      paving,
+    );
+    let bikes = 0;
+    for (const [rack, ...parked] of racks) {
+      expect(rack.kind).toBe("bikeRack");
+      expect(new Set(parked.map((i) => i.kind))).toEqual(new Set(["bike"]));
+      bikes += parked.length;
+      const away = Math.hypot(rack.x - 300, rack.z - 60);
+      expect(away).toBeGreaterThan(from - 10);
+      expect(away).toBeLessThan(to + 10);
+      const lines = Array.from(
+        { length: 40 },
+        (_, id) => walkers.attach(new Vector3(rack.x, 0, rack.z), id)!.lateral,
+      );
+      for (const item of [rack, ...parked]) {
+        for (const p of outline(item)) {
+          expect(paving(p.x, p.z), item.kind).toBe(true);
+          expect(Math.abs(p.z) - 5, item.kind).toBeGreaterThanOrEqual(PAVEMENT_LEFT.value.other - 0.02);
+          expect(Math.abs(p.z) - Math.max(...lines)).toBeGreaterThan(0.25);
+          // The bicycles within the rack's own box.
+          expect(distanceTo(rack, p.x, p.z)).toBeLessThan(0.02);
+        }
+      }
+      for (const [i, a] of parked.entries())
+        for (const b of parked.slice(i + 1)) expect(overlap(a, b)).toBe(false);
+      // Their noses to the plots, as the model's hoops are turned.
+      for (const bike of parked) expect(Math.sign(Math.cos(bike.yaw))).toBe(Math.sign(bike.z));
+    }
+    const { filled } = BIKE_RACK.value;
+    const share = bikes / (racks.length * KERBSIDE_SPEC.bikeRack.bikes);
+    expect(share).toBeGreaterThan(filled - 0.15);
+    expect(share).toBeLessThan(Math.min(1, filled + 0.15));
+    // A pavement under 3.5 m has none, nor a town without a station.
+    const narrow = town16(3.4);
+    expect(standingRacks(narrow.graph, planKerbside(narrow.graph, narrow.input), narrow.world)).toHaveLength(
+      0,
+    );
+    expect(planKerbside(graph).racks).toHaveLength(0);
+    // Nor where its walkers have no line on the pavement: they may walk anywhere on it.
+    expect(standingRacks(graph, plan, { ...world, pavementWalk: () => null })).toHaveLength(0);
+    expect(planKerbside(graph).stations).toHaveLength(0);
+  });
+
+  it("keeps the racks 5 m off corners and crosswalks, and 10 m off a bus stop", () => {
+    const { graph, input, world } = town16();
+    const { corner, busStop } = OCCUPANCY_APART.value;
+    const half = KERBSIDE_SPEC.bikeRack.width / 2;
+    const free = standingRacks(graph, planKerbside(graph, input), world).map(([rack]) => rack);
+    // The junction's side edge is half the widest road there, 8 m from its middle.
+    for (const rack of free) expect(Math.abs(rack.x - 300) - half).toBeGreaterThan(8 + corner - 0.1);
+    const seg = graph.segments.find((s) => s.line.width === 16 && s.pts[0].x < 100)!;
+    const s = free.filter((r) => r.x < 290)[0].x;
+    const crossed = planKerbside(graph, { ...input, crosswalks: [{ seg, s }] });
+    for (const [rack] of standingRacks(graph, crossed, world))
+      expect(Math.abs(rack.x - s) - half).toBeGreaterThan(2 + corner - 0.2);
+    const hydrant = { x: s, z: 5.6 };
+    const watered = planKerbside(graph, { ...input, hydrants: [hydrant] });
+    for (const [rack] of standingRacks(graph, watered, world))
+      expect(distanceTo(rack, hydrant.x, hydrant.z)).toBeGreaterThanOrEqual(corner);
+    const stopped = {
+      ...world,
+      isByBusStop: (x: number, _z: number, reach: number) => Math.abs(x - s) < reach,
+    };
+    for (const [rack] of standingRacks(graph, planKerbside(graph, input), stopped))
+      expect(Math.abs(rack.x - s)).toBeGreaterThanOrEqual(busStop);
+  });
+
+  it("stands one タクシーのりば at the kerb of a wide road near the station, read both ways along the road", () => {
+    const near = town16(3.6, { x: 260, z: 60 });
+    const plan = planKerbside(near.graph, near.input);
+    const taxis = plan.stations.filter((slot) => slot.kind === "taxiSign");
+    expect(taxis).toHaveLength(1);
+    const fit = fitStation(taxis[0], near.world, near.graph, plan);
+    if (!("items" in fit)) throw new Error(fit.none);
+    const [sign] = fit.items;
+    expect(fit.items).toHaveLength(1);
+    expect(Math.hypot(sign.x - 260, sign.z - 60)).toBeLessThan(TAXI_STAND.value.within + 4);
+    // On the station's side of the road, between the kerb and the walkers (1.2 m in, less 0.3 m and a body).
+    expect(sign.z).toBeGreaterThan(5);
+    for (const p of outline(sign)) {
+      expect(p.z).toBeGreaterThan(5);
+      expect(p.z).toBeLessThan(5 + 1.2 - 0.3 - 0.25);
+    }
+    expect(Math.abs(Math.sin(sign.yaw))).toBeCloseTo(1, 2);
+    // A post on the first spot: the next.
+    const posted = planKerbside(near.graph, { ...near.input, furniture: [{ x: sign.x, z: sign.z }] });
+    const moved = fitStation(posted.stations[0], near.world, near.graph, posted);
+    if (!("items" in moved)) throw new Error(moved.none);
+    expect(Math.hypot(moved.items[0].x - sign.x, moved.items[0].z - sign.z)).toBeGreaterThan(1);
+    // Too far from a wide road: none.
+    const far = town16(3.6, { x: 300, z: 180 });
+    expect(planKerbside(far.graph, far.input).stations.some((slot) => slot.kind === "taxiSign")).toBe(false);
+  });
+
+  it("stands one 周辺案内図 or two near the station, apart, at the pavement's back and facing the walk", () => {
+    const counts = new Set<number>();
+    for (let k = 0; k < 12; k++) {
+      const { graph, world, paving } = town16(3.6, { x: 240, z: 30 });
+      const plan = planKerbside(graph, { stations: [{ x: 240, z: 30, name: `station ${k}` }] });
+      const boards = plan.stations
+        .filter((slot) => slot.kind === "mapBoard")
+        .flatMap((slot) => {
+          const fit = fitStation(slot, world, graph, plan);
+          return "items" in fit ? fit.items : [];
+        });
+      counts.add(boards.length);
+      for (const board of boards) {
+        expect(Math.hypot(board.x - 240, board.z - 30)).toBeLessThan(MAP_BOARDS.value.within + 5);
+        // Its face to the road, its back by the end of the paving.
+        expect(Math.sign(Math.cos(board.yaw))).toBe(-Math.sign(board.z));
+        const outs = outline(board).map((p) => Math.abs(p.z));
+        expect(Math.max(...outs)).toBeGreaterThan(5 + 3.6 - 0.3);
+        for (const p of outline(board)) expect(paving(p.x, p.z)).toBe(true);
+        expect(Math.min(...outs) - 5).toBeGreaterThan(PAVEMENT_LEFT.value.other);
+      }
+      if (boards.length === 2)
+        expect(Math.hypot(boards[0].x - boards[1].x, boards[0].z - boards[1].z)).toBeGreaterThan(20);
+    }
+    expect([...counts].toSorted()).toEqual([1, 2]);
+  });
+
+  it("makes the postboxes likelier there, and nothing else", () => {
+    const count = (isByStation: boolean) => {
+      const kinds = Array.from({ length: 30_000 }, (_, i) =>
+        kindAt({ seed: seedOf(`p${i}`), isByCorner: false, isTidy: false, minor: true, isByStation }, "shop"),
+      );
+      return kinds;
+    };
+    const [away, near] = [count(false), count(true)];
+    const boxes = (kinds: typeof near) => kinds.filter((k) => k === "postbox").length;
+    const ratio = boxes(near) / boxes(away);
+    expect(ratio).toBeGreaterThan(STATION_NEAR.value.postbox * 0.8);
+    expect(ratio).toBeLessThan(STATION_NEAR.value.postbox * 1.2);
+    for (const [i, kind] of away.entries()) if (kind) expect(near[i]).toBe(kind);
+    const { graph, input } = town16();
+    for (const slot of planKerbside(graph, input).frontage)
+      expect(slot.isByStation).toBe(Math.hypot(slot.x - 300, slot.z - 60) < STATION_NEAR.value.within);
+  });
+
+  it("is the same from another origin and whatever order the streets come in", () => {
+    const at = { lon: LON0 + 300 * M_LON, lat: LAT0 - 60 * M_LAT };
+    const keys = (lines: RoadLine[], f: LocalFrame) => {
+      const { x, z } = f.toLocal(at.lat, at.lon, f.origin.h);
+      const plan = planKerbside(new RoadGraph(lines, f), { stations: [{ x, z, name: "s" }] });
+      const earth = (seg: KerbsidePlan["racks"][number]["seg"], s: number) =>
+        `${seg.line.coords[0]}:${s.toFixed(1)}`;
+      return [
+        ...plan.racks.map((r) => r.key),
+        ...plan.stations.map((p) => `${p.key} ${p.spots.map((q) => `${earth(q.seg, q.s)}${q.side}`).join()}`),
+      ].toSorted();
+    };
+    const lines = town16().graph.segments.map((seg) => seg.line);
+    const first = keys(lines, frame);
+    expect(first.length).toBeGreaterThan(10);
+    expect(keys(lines.toReversed(), frame)).toEqual(first);
+    for (const [dLat, dLon] of [
+      [0.001, -0.001],
+      [0.004, -0.006],
+      [-0.007, 0.005],
+    ])
+      expect(keys(lines, new LocalFrame(LAT0 + dLat, LON0 + dLon, 40))).toEqual(first);
+  });
+});
+
 describe("カーブミラー", () => {
   // A T: a 4.3 m street from the south ends at a 4.3 m street running east-west (z falls to the north).
   const tee = (stemWidth = 4.3, crossWidth = 4.3) => [
@@ -1315,6 +1542,9 @@ describe("in the world (Kerbside)", () => {
       "GoodsWagon",
       "Fence",
       "Roadworks",
+      "BikeRack",
+      "TaxiSign",
+      "MapBoard",
       "MirrorGlass",
     ]) {
       const mesh = new Mesh(new BoxGeometry(1, 1, 0.01), new MeshStandardMaterial());
@@ -1607,8 +1837,8 @@ describe("in the world (Kerbside)", () => {
         scene.children.filter((o) => (o as InstancedMesh).isInstancedMesh && o.visible) as InstancedMesh[];
       expect(shown()).toHaveLength(0);
       await kerbside.prewarm();
-      // Two groups (near with shadows, far) of 34 kinds' parts and 2 windows, and the light on the ground.
-      expect(shown()).toHaveLength(2 * 36 + 1);
+      // Two groups (near with shadows, far) of 37 kinds' parts and 2 windows, and the light on the ground.
+      expect(shown()).toHaveLength(2 * 39 + 1);
       const at = new Matrix4();
       for (const mesh of shown()) {
         mesh.getMatrixAt(0, at);
@@ -1719,6 +1949,42 @@ describe("in the world (Kerbside)", () => {
   );
 
   it(
+    "opens the fence round a タクシーのりば, whichever was judged first, and has the racks before the bicycles by the walls",
+    as("full", async () => {
+      const lines = [
+        street([[0, 0], [200, 0]], 16, { kind: "national" }),
+        street([[200, 0], [400, 0]], 16, { kind: "national" }),
+        street([[200, 0], [200, 120]], 9),
+      ]; // prettier-ignore
+      const isPaving = (_x: number, z: number) => Math.abs(z) >= 5 && Math.abs(z) < 8.7;
+      const wall: KerbsideDeps["wall"] = () => ({ d: 0.8, front: "shop" });
+      const eye = new Vector3(170, 12, 0);
+      const withStation = (graph: RoadGraph) => {
+        const seg = graph.segments.find((s) => s.line.width === 16 && s.pts[0].x < 100)!;
+        return {
+          crosswalks: [{ seg, s: seg.length - 12 }],
+          stations: [{ x: 172, z: 30, name: "139.65,35.705" }],
+        };
+      };
+      const { kerbside } = await setUp(lines, { isPaving, wall }, eye, withStation);
+      const things = kerbside.things();
+      const signs = things.filter((t) => t.kind === "taxiSign");
+      expect(signs).toHaveLength(1);
+      const fences = things.filter((t) => t.kind === "fence");
+      expect(fences.length).toBeGreaterThan(5);
+      for (const f of fences)
+        expect(Math.hypot(f.x - signs[0].x, f.z - signs[0].z)).toBeGreaterThanOrEqual(TAXI_STAND.value.fence);
+      expect(things.some((t) => t.kind === "bikeRack")).toBe(true);
+      expect(things.some((t) => t.kind === "mapBoard")).toBe(true);
+      const onGround = things.filter((t) => !HUNG.has(t.kind));
+      const racks = onGround.filter((t) => t.kind === "bikeRack");
+      for (const rack of racks)
+        for (const other of onGround)
+          if (other.kind !== "bikeRack" && other.kind !== "bike") expect(overlap(rack, other)).toBe(false);
+    }),
+  );
+
+  it(
     "has the riders and the self-driving cars take a roadworks for two parked cars, its right side theirs",
     as("full", async () => {
       const lines = Array.from({ length: 12 }, (_, i) =>
@@ -1764,7 +2030,9 @@ describe("in the world (Kerbside)", () => {
         const keys = new Set(cars.map((c) => c.key));
         expect(keys.size).toBe(cars.length);
         run(3);
-        for (const c of kerbside.roadCars()) expect(keys.has(c.key)).toBe(true);
+        // The same keys later on (more may have come: places are judged by the clock).
+        const later = new Set(kerbside.roadCars().map((c) => c.key));
+        for (const key of keys) expect(later.has(key)).toBe(true);
       }
       expect(seen).toBeGreaterThan(0);
     }),
@@ -1836,8 +2104,12 @@ describe("the models", () => {
         "800円",
         "900円",
         "コーヒー",
+        "タクシーのりば",
         "ランチ",
         "営業中",
+        "駅",
+        "周辺案内図",
+        "現在地",
         "大売出し",
         "日替わり定食",
         "本日のおすすめ",

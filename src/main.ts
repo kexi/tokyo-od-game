@@ -1591,6 +1591,8 @@ async function main(): Promise<void> {
       poles: null,
       near: [],
     };
+  /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
+  const destinationsLoaded = loadDestinations();
   /** PLATEAU's road areas of the network installed, in its frame. */
   let kerbRoads: PolygonIndex<RoadAreaPolygon["kind"], RoadAreaPolygon> | null = null;
   const kerbside = new Kerbside(scene, world, {
@@ -1835,6 +1837,15 @@ async function main(): Promise<void> {
     log("road_sections", sectionSummary(graph));
     if (!isKerbsideOff) kerbRoads = work.measure(() => new PolygonIndex(roadAreas ?? [], frame));
     await work.yield();
+    // Waited for: planned without the stations, the 駅前 would stay bare until the next network.
+    const stations = ((await destinationsLoaded)?.items ?? [])
+      .filter((d) => d.kind === "station")
+      .map(({ lat, lon }) => {
+        const { x, z } = frame.toLocal(lat, lon, frame.origin.h);
+        return { x, z, name: `${lon.toFixed(6)},${lat.toFixed(6)}` };
+      })
+      // The road network reaches 1.3 km from the origin.
+      .filter((p) => Math.hypot(p.x, p.z) < 1500);
     // Last, after everything it keeps clear of; its time is on its own line (kerbside_planned).
     await kerbside.rebuildAsync(
       isKerbsideOff ? null : graph,
@@ -1850,6 +1861,7 @@ async function main(): Promise<void> {
         crosswalks: applied?.crossings ?? [],
         // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
         junctions: control.approaches.filter((a) => a.site === "junction"),
+        stations,
       },
       work,
     );
@@ -2306,7 +2318,7 @@ async function main(): Promise<void> {
   let needsTrip = false;
   // 目的地 and 移動 also search every station and the notable places (destinations.json, OSM).
   let destinations: Destination[] = [];
-  void loadDestinations().then((d) => {
+  void destinationsLoaded.then((d) => {
     if (d) destinations = d.items;
   });
   /** A station or a place as the lists show it: its English name in English, the kind translated. */
