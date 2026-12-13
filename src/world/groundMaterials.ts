@@ -86,7 +86,7 @@ export function photoGreen(photo: Node<"vec3">, isStrict = false): Node<"float">
   // Strict (outside any land-use area): the bluish shadows of houses and their gardens' trees are
   // alike in the photo, and a residential lot read as lawn looked wrong where concrete did not.
   return isStrict
-    ? smoothstep(0.06, 0.14, greenRed).mul(smoothstep(0.0, 0.05, greenBlue))
+    ? smoothstep(0.04, 0.11, greenRed).mul(smoothstep(-0.04, 0.03, greenBlue))
     : smoothstep(0.01, 0.07, greenRed).mul(smoothstep(-0.1, -0.02, greenBlue));
 }
 

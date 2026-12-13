@@ -1,6 +1,6 @@
 import { warn } from "../log";
 import { LANDUSE_CLASSES, LANDUSE_CHANNEL } from "./landuseClasses";
-import { rasterize } from "./waterMasks";
+import { coverage } from "./waterMasks";
 
 /** Zoom of the land-use tiles under public/data/landuse (scripts/landuse.ts). */
 export const LANDUSE_ZOOM = 14;
@@ -19,9 +19,10 @@ const latToY = (lat: number, z: number) => {
 };
 
 /**
- * The chunk's mask (rows north first, as the water's, RGBA per pixel): 255 in the channel of the
- * class of the last area painted over the pixel's centre (LANDUSE_CHANNEL), 0 elsewhere, all 0 where
- * no area lies. Rows come largest area first, so smaller areas inside win. Null without any area.
+ * The chunk's mask (rows north first, as the water's, RGBA per pixel): each class's share of the
+ * pixel in its channel (LANDUSE_CHANNEL), 0–255, all 0 where no area lies. Rows come largest area
+ * first and each is painted over what is there (its share replaces as much of the others), so
+ * smaller areas inside win. Null without any area.
  */
 export function landuseMask(
   rows: readonly LanduseRow[],
@@ -53,13 +54,17 @@ export function landuseMask(
     }
     const isOff = maxX < x || minX > x + 1 || maxY < y || minY > y + 1;
     if (isOff) continue;
-    const inside = rasterize([local], x, y, 1, size);
+    // Coverage (4×4 samples a pixel), not the pixel's centre: the shader steps the share at a half,
+    // which then follows a slanted edge within a pixel instead of the raster's stairs.
+    const share = coverage([local], x, y, 1, size);
     const channel = LANDUSE_CHANNEL[name];
-    for (let p = 0; p < inside.length; p++) {
-      if (inside[p] === 0) continue;
+    for (let p = 0; p < share.length; p++) {
+      const c = share[p];
+      if (c === 0) continue;
       const o = p * 4;
-      out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0;
-      out[o + channel] = 255;
+      const keep = 1 - c / 255;
+      for (let k = 0; k < 4; k++) out[o + k] = Math.round(out[o + k] * keep);
+      out[o + channel] = Math.min(255, out[o + channel] + c);
       painted++;
     }
   }
