@@ -108,6 +108,7 @@ export function widthBeyond(o: DriveObstacle, half: number, dir: Vector3): numbe
   const reach = half * across + (o.halfWidth ?? OTHER_WIDTH_HALF) * along;
   return Math.max(0, reach - OTHER_WIDTH_HALF);
 }
+
 /** 側方間隔 kept to a parked or stopped car when passing (m between the bodies). */
 export const SIDE_GAP = 0.6;
 /** In our lane: closer to the path than our half width + theirs (and a little). */
