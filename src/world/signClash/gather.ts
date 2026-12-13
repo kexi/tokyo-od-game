@@ -146,9 +146,16 @@ const signsOf = (parts: readonly ClashPart[]): Record<SignFamily, number> => {
     guide: new Set(),
     deck: new Set(),
     signal: new Set(),
+    lamp: new Set(),
   };
   for (const p of parts) seen[p.family].add(p.sign);
-  return { plate: seen.plate.size, guide: seen.guide.size, deck: seen.deck.size, signal: seen.signal.size };
+  return {
+    plate: seen.plate.size,
+    guide: seen.guide.size,
+    deck: seen.deck.size,
+    signal: seen.signal.size,
+    lamp: seen.lamp.size,
+  };
 };
 
 /**

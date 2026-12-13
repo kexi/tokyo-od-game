@@ -79,6 +79,8 @@ import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from 
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
+import { CrosswalkMouths } from "./crosswalkMouths";
+import type { ClashPart } from "./signClash/rules";
 import { GIRDER_DEPTH, PARAPET_WIDTH } from "../expressway/assumptions";
 
 /**
@@ -204,6 +206,9 @@ export function isUnderDeck(overhead: Overhead, ground: number, height: number):
   return overhead.head.some((y) => y > ground - 0.5 && y < top);
 }
 
+/** A lamp pole's radius (its collider and the pole drawn): kept out of the crosswalks' mouths, m. */
+const LAMP_FOOT_M = 0.11;
+
 /** Pole foot behind the carriageway edge (on the pavement, clear of the kerb). */
 const SETBACK = 0.6;
 // A fixed bearing (not along the usual N–S / E–W grid) that picks the lit side of one-sided
@@ -266,14 +271,17 @@ type PlaceGraph = Pick<RoadGraph, "segments" | "sample" | "carriagewaysAt" | "ne
  * the kerb, skipped where it would stand in another carriageway (junction boxes, narrow crossings)
  * or within 0.4 S of a lamp already placed (segment joins, the corner of a crossing street).
  */
-export function placeLamps(graph: PlaceGraph): LampSite[] {
-  const steps = placeLampSteps(graph);
+export function placeLamps(graph: PlaceGraph, mouths: CrosswalkMouths = CrosswalkMouths.none): LampSite[] {
+  const steps = placeLampSteps(graph, mouths);
   let result = steps.next();
   while (!result.done) result = steps.next();
   return result.value;
 }
 
-export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> {
+export function* placeLampSteps(
+  graph: PlaceGraph,
+  mouths: CrosswalkMouths = CrosswalkMouths.none,
+): Generator<void, LampSite[]> {
   const sites: LampSite[] = [];
   const grid = new Map<string, number[]>();
   const CELL = 16;
@@ -304,8 +312,11 @@ export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> 
       for (const s of stations(seg.length, spec.spacing, offset)) {
         const { pos, dir } = graph.sample(seg, s);
         leftOf(dir, side * (half + SETBACK), out);
-        const x = pos.x + out.x;
-        const z = pos.z + out.z;
+        // Not at a crosswalk's end (横断歩道の渡り口, crosswalkMouths.ts): along the street to just
+        // past it. The sign clash rule X5 counts lamps that still stand there.
+        const spot = mouths.stepOut(pos.x + out.x, pos.z + out.z, LAMP_FOOT_M, dir);
+        if (!spot) continue;
+        const { x, z } = spot;
         probe.set(x, 0, z);
         if (graph.carriagewaysAt(probe, 0.3).length > 0) continue;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
@@ -1233,7 +1244,7 @@ export type StreetLightDeps = {
    * tunnel (P2.7-5: one stood in 麻布台's box at night). Absent: none.
    */
   isCut?: (x: number, z: number) => boolean;
-  control: { approaches: Approach[]; state(ap: Approach): LightState };
+  control: { approaches: Approach[]; state(ap: Approach): LightState; crosswalkMouths?: CrosswalkMouths };
   traffic: { forEachCar(visit: (object: Object3D, speed: number, kind: string | null) => void): void };
   /** The player's car: its tail lamps glint behind it while its lights are on. */
   player: { object: Object3D; headlights: Array<{ intensity: number }> };
@@ -1328,6 +1339,33 @@ export class StreetLights {
 
   private get lamps(): readonly Lamp[] {
     return this.set.lamps;
+  }
+
+  /**
+   * The street's lamp poles standing now as the sign clash rules' boxes (family "lamp", role "pole"):
+   * the review hook (window.__game.debug.signClashes) judges them by X5. Not the decks' lamps, nor
+   * hidden ones, nor one whose ground is not known yet.
+   */
+  debugClashParts(): ClashPart[] {
+    const parts: ClashPart[] = [];
+    this.lamps.forEach((lamp, i) => {
+      const isStanding = lamp.deckY === undefined && !lamp.hidden && lamp.ground !== null;
+      if (!isStanding) return;
+      const h = lamp.spec.height;
+      parts.push({
+        sign: String(i),
+        family: "lamp",
+        role: "pole",
+        cls: "support",
+        centre: { x: lamp.x, y: (lamp.ground ?? 0) + h / 2, z: lamp.z },
+        half: [
+          { x: LAMP_FOOT_M, y: 0, z: 0 },
+          { x: 0, y: h / 2, z: 0 },
+          { x: 0, y: 0, z: LAMP_FOOT_M },
+        ],
+      });
+    });
+    return parts;
   }
 
   private get live(): Uint8Array {
@@ -1459,7 +1497,7 @@ export class StreetLights {
       return;
     }
     const t0 = performance.now();
-    const streetSites = yield* placeLampSteps(graph);
+    const streetSites = yield* placeLampSteps(graph, this.deps.control.crosswalkMouths);
     const sites = [...streetSites, ...(yield* placeDeckLampSteps(graph))];
     // A lamp in a cut's hole is hidden from the start, wherever the camera is (settle only looks
     // within 220 m every 2 s: a view shot far off showed one standing in 麻布台's box, P2.7-5).

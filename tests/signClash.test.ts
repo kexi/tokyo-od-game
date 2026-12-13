@@ -365,6 +365,9 @@ describe("deckSlabs", () => {
   });
 });
 
+/** A building whose wall runs along x = 3 (it fills x > 3). */
+const isInWall = (p: Vector3) => p.x > 3;
+
 describe("clearSpot (signal poles)", () => {
   it("takes the first spot off the carriageways and out of every crosswalk's mouth", () => {
     // The carriageway is z ∈ (−5, 5); the crosswalk's mouth at x = 0 covers the corner spot.
@@ -377,5 +380,17 @@ describe("clearSpot (signal poles)", () => {
     expect(clearSpot(graph, [new Vector3(0, 0, 0), corner], mouths)).toBe(corner);
     expect(clearSpot(graph, [corner, past])).toBe(corner);
     expect(clearSpot(graph, [new Vector3(0, 0, 0)], mouths)).toBeNull();
+  });
+
+  it("keeps out of buildings first: a spot at a crosswalk's end before one in a wall", () => {
+    const graph = {
+      carriagewaysAt: (p: Vector3) => (Math.abs(p.z) < 5 ? [{}] : []),
+    } as unknown as RoadGraph;
+    const corner = new Vector3(0.5, 0, 6.2);
+    const back = new Vector3(-3, 0, 6.2);
+    const past = new Vector3(4, 0, 6.2);
+    expect(clearSpot(graph, [corner, past, back], mouths, isInWall)).toBe(back);
+    expect(clearSpot(graph, [corner, past], mouths, isInWall)).toBe(corner);
+    expect(clearSpot(graph, [past], mouths, () => true)).toBe(past);
   });
 });
