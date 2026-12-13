@@ -232,7 +232,10 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   water_tile_failed: { key: "14/14550/6450", error: "Error: x" },
   kerbside_planned: {
     frontage: 9000,
+    stores: 2000,
     kerb: 60,
+    works: 2,
+    fences: 300,
     mirrors: 120,
     busStops: 40,
     skipped: { narrow: 5000, banned: 300, corner: 8 },

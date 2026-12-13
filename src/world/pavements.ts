@@ -547,11 +547,29 @@ export function tactileQuads(
           if (o.crossing !== crossing && Math.hypot(o.b.x - b.x, o.b.z - b.z) < apart) return true;
     return false;
   };
-  for (const [crossing, c] of cuts.cuts.entries())
+  // Each end of a crossing (its blocks share a way) as the blocks wholly on paving there, the
+  // fullest first: where two ends meet at a corner, the fuller is laid whole and the other left
+  // out whole (laid round the first, a few stray blocks were left of it: the Mac's 銀座 corner).
+  type End = { crossing: number; blocks: Array<{ b: TactileBlock; corners: Array<[number, number]> }> };
+  const ends: End[] = [];
+  for (const [crossing, c] of cuts.cuts.entries()) {
+    let end: End = { crossing, blocks: [] };
+    let way = "";
     for (const b of crossingBlocks(c)) {
+      const blockWay = `${b.ax},${b.az}`;
+      if (blockWay !== way) {
+        end = { crossing, blocks: [] };
+        ends.push(end);
+        way = blockWay;
+      }
       const corners = blockCorners(b);
-      if (!corners.every(([x, z]) => isPaving(x, z))) continue;
-      if (isOverLaid(b, crossing)) continue;
+      if (corners.every(([x, z]) => isPaving(x, z))) end.blocks.push({ b, corners });
+    }
+  }
+  const fullestFirst = ends.toSorted((a, b) => b.blocks.length - a.blocks.length);
+  for (const { crossing, blocks } of fullestFirst) {
+    if (blocks.some(({ b }) => isOverLaid(b, crossing))) continue;
+    for (const { b, corners } of blocks) {
       const heights = corners.map(([x, z]) => groundAt(x, z));
       if (heights.some((h) => h === null)) continue;
       const base = out.pos.length / 3;
@@ -573,6 +591,7 @@ export function tactileQuads(
       const key = `${Math.floor(b.x)},${Math.floor(b.z)}`;
       laid.set(key, [...(laid.get(key) ?? []), { b, crossing }]);
     }
+  }
   return out;
 }
 

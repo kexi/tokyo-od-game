@@ -100,6 +100,12 @@ describe("the 誘導用ブロック laid on the paving", () => {
         if (isOther)
           expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(TACTILE_BLOCK * Math.SQRT2 - 1e-9);
       }
+    // Each end laid whole or not at all: no stray blocks of the end that gave way.
+    const perEnd = rows * 7 + guide;
+    const byWay = new Map<string, number>();
+    for (const b of quads.blocks) byWay.set(`${b.ax},${b.az}`, (byWay.get(`${b.ax},${b.az}`) ?? 0) + 1);
+    for (const count of byWay.values()) expect(count).toBe(perEnd);
+    expect(byWay.size).toBe(3);
   });
 
   it("are none away from a cut-down or off the ground", () => {

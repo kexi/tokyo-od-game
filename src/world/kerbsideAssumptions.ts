@@ -79,6 +79,99 @@ export const NOBORI_ROW: Assumption<{ min: number; max: number; pitch: number; t
     "仮定。店先に 2〜4 本、竿の間 0.9 m ほどで立てる、という見た目から。布は道を行く人と車から読めるよう、道に向けて約 55° 振る",
 };
 
+// ---------- 店先（日よけ・シャッター・商品） ----------
+
+/**
+ * What a main place's wall carries where its first storey is a shop: a closed shop's `shutter`, or an `awning`
+ * let down. On a shop street (its 車道 at most `streetM` m wide) awnings are `streetFactor` times as likely.
+ * Drawn apart from FRONTAGE_SHARE: a vending machine may still stand by either.
+ */
+export const STOREFRONT_SHARE: Assumption<{
+  shutter: number;
+  awning: number;
+  streetM: number;
+  streetFactor: number;
+}> = {
+  value: { shutter: 0.15, awning: 0.35, streetM: 6, streetFactor: 1.5 },
+  verified: false,
+  reason:
+    "仮定。商店街では店の 3〜5 割に日よけが出ていて、1〜2 割はシャッターが下りている、という見た目から置いた。数えた調査は無い（空き店舗率の統計はあるが、店の前の道ごとの数は無い）。車道 6 m 以下の商店街は個人の店が多く、大通りのビルの 1 階より日よけが多い",
+};
+
+/** The chance that a shop with an awning has goods out under it. */
+export const GOODS_SHARE: Assumption<number> = {
+  value: 0.25,
+  verified: false,
+  reason:
+    "仮定。八百屋・果物屋・雑貨屋など、店先に商品を並べる店は日よけのある店の一部、という見た目から。道路の外にだけ置く（道路の上に商品を置くのは占用の許可の対象にもならない）",
+};
+
+/** An awning's or a shutter's width (m): one shop's front. */
+export const STORE_WIDTH: Assumption<{ least: number; most: number }> = {
+  value: { least: 2.7, most: 3.6 },
+  verified: false,
+  reason: "仮定。間口 1.5〜2 間（2.7〜3.6 m）の小さな店に合わせた",
+};
+
+/** How straight the wall behind an awning or a shutter must be (m off a line), and up to where it must stand (m). */
+export const STORE_WALL: Assumption<{ straight: number; up: number }> = {
+  value: { straight: 0.04, up: 3.3 },
+  verified: false,
+  reason:
+    "仮定。シャッターの板は壁から 5 cm 出るので、それより大きな段のある壁に付けると壁に隠れる。3.3 m は日よけの巻き取りの箱の上端（3.25 m）で、塀や低い物置の壁には付けない",
+};
+
+// ---------- 幹線道路（歩行者用の柵・工事） ----------
+
+/** A road is wide here from this much 車道 (m), or where it is a 国道 or a 都道: it has the fences and the roadworks. */
+export const WIDE_ROAD: Assumption<number> = {
+  value: 13,
+  verified: false,
+  reason:
+    "仮定。片側 2 車線（3.25 m × 4）の車道。歩道の規則（sidewalkPlan.ts BUSY_CARRIAGEWAY_M）と同じ線引き",
+};
+
+/**
+ * The 歩行者用の柵 at a junction with a signal or a crosswalk on that approach: panels every `pitch` m along the kerb,
+ * from `mouth` m past where people cross its mouth to `reach` m back from the side edge, `inset` m in from the
+ * kerb line; of five in a row, `least` at least or none. None within `crosswalk` m of a crosswalk's middle or `busStop` m of a stop's post, nor on a pavement
+ * less than `pavement` m wide.
+ */
+export const FENCE: Assumption<{
+  pitch: number;
+  mouth: number;
+  reach: number;
+  inset: number;
+  crosswalk: number;
+  busStop: number;
+  pavement: number;
+  least: number;
+}> = {
+  value: { pitch: 2, mouth: 1.5, reach: 30, inset: 0.25, crosswalk: 5, busStop: 12, pavement: 1.5, least: 2 },
+  verified: false,
+  reason:
+    "設置基準の 3-1(2) は「横断歩道以外の場所での横断防止が特に必要と認められる区間」と言うだけで、距離も間隔も決めていない。横断歩道や信号のある交差点の手前 30 m に並ぶ、という東京の幹線の見た目から置いた。2 m は白いパイプ柵のよくある 1 枚の幅。横断歩道の中心から 5 m は、幅 4 m の半分と切り下げのすり付け（kerb.ts CUT_DOWN_ALONG 4.6 m）の外。12 m は都営バスの長さ 10.5 m に余りを足した、乗り降りする所。木や柱に掛かって 1 枚だけ残る所は、離れ小島に見えるので置かない",
+};
+
+/** Roadworks at the kerb of a wide road: one is tried about every this many km of kerb (most tries find no room). */
+export const ROADWORKS_EVERY: Assumption<number> = {
+  value: 0.5,
+  verified: false,
+  reason:
+    "仮定。23 区の幹線を数 km 走ると 1 か所ほど見る、という印象から。車が置けるのと同じ条件（交差点から 30 m・曲がり・横断歩道・停留所）を満たす左端にだけ置くので、街なかでは 9 割方が落ちる。0.5 km で、神保町・青梅街道・高円寺・浅草の道路網の広い道 37 km に 8 か所（4〜5 km に 1 か所）になった。工事の件数の統計は見ていない",
+};
+
+/**
+ * How far roadworks keep from a junction's side edge (m): `ahead`, the one the traffic beside them comes to, and
+ * `behind`, the one it has left.
+ */
+export const ROADWORKS_CORNER: Assumption<{ ahead: number; behind: number }> = {
+  value: { ahead: 30, behind: 5 },
+  verified: false,
+  reason:
+    "仮定。先の交差点からは、路肩の車と同じ 30 m（KERB_CAR_CORNER。自動運転は左折の 30 m 手前から左端へ寄る）。出てきた側の交差点からは、寄る車がいないので、巻き込みの見通しの 5 m だけにした。幹線に細い道が 40〜60 m おきに付くので、両側 30 m だと神保町・青梅街道・高円寺・浅草の道路網（広い道 37 km）で合わせて 2 か所、この値で 8 か所だった",
+};
+
 /** Before houses and flats the share of vending machines is multiplied by this beside a junction (the 角 of a housing street). */
 export const CORNER_VENDING: Assumption<{ withinM: number; factor: number }> = {
   value: { withinM: 14, factor: 3 },
@@ -268,6 +361,14 @@ export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>>
   SMALL_CORNER,
   PLANT_ROW,
   NOBORI_ROW,
+  STOREFRONT_SHARE,
+  GOODS_SHARE,
+  STORE_WIDTH,
+  STORE_WALL,
+  WIDE_ROAD,
+  FENCE,
+  ROADWORKS_EVERY,
+  ROADWORKS_CORNER,
   MIRROR_RULE,
   MIRROR_SITE,
   MIRROR_AIM,

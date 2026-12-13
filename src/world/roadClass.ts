@@ -37,6 +37,10 @@ export function kindFromGsi(rdCtg: number, motorway: number): RoadKind {
   return "local";
 }
 
+/** Whether GSI's 道路種別 and 高速道路フラグ make a line the 高速道路 kind (roadTiles' raised bridge ends). */
+export const isGsiExpressway = (rdCtg: number, motorway: number): boolean =>
+  kindFromGsi(rdCtg, motorway) === EXPRESSWAY_KIND;
+
 export const sourceOf = (line: RoadLine): RoadSource => line.source ?? "gsi";
 export const structureOf = (line: RoadLine): RoadStructure => line.structure ?? "ground";
 /** 0 on the ground; decks above count up, tunnels down. Part of the junction key (roads.ts). */
