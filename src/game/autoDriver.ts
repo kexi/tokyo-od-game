@@ -1,5 +1,5 @@
 import { Vector3 } from "../gpu/math";
-import { steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
+import { MAX_STEER, steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 import { isLaneChangeBanned, laneOfOffset, laneWidth } from "../world/laneChange";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
@@ -399,6 +399,19 @@ const TIGHT_TURN_RADIUS = 5;
 const TIGHT_TURN_LEAST = 2;
 /** The shortest look-ahead (m) through a tight turn. */
 const TIGHT_LOOK_MIN = 2.5;
+/** The car's tightest circle at full lock (m, its centre line). */
+const LEAST_TURN_RADIUS = WHEELBASE / Math.tan(MAX_STEER);
+/**
+ * Through a left turn's curve tighter than the car can turn (LEAST_TURN_RADIUS), the line is moved
+ * out (right) by this share of the difference, eased in and out over TURN_WIDEN_RAMP_M. Why (三原橋,
+ * 2026-12): through the 3.6 m left turn out of the 4.3 m street, at 10 km/h on full lock the car
+ * still swung 22° short of the path's heading (its circle 4.4 m), its body passed 1.11 m from the
+ * corner pole's centre where 1.09 m is needed and touched it: a wider circle tangent to the same
+ * lane lines passes nearer the inside corner (0.41 × the difference at 90°), so the line is moved
+ * out by more than that.
+ */
+const TURN_WIDEN_SHARE = 0.5;
+const TURN_WIDEN_RAMP_M = 8;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
@@ -2065,7 +2078,7 @@ export class AutoDriver {
     const kept = plan.corner
       ? plan.offset
       : this.keptLeft(route, seg, lane, isPavement, lanes, wanted, lookahead + KERB_AHEAD_M);
-    const line = kept + this.passShift;
+    const line = kept + this.passShift - this.turnWiden(route);
     this.lineFromPath = line - plan.offset;
     // In the lane past a rider at the edge: no 合図 (no 進路変更), and eased (SHIFT_RATE) so the
     // gap to the target stays under laneSignal's 0.3 m.
@@ -2120,6 +2133,23 @@ export class AutoDriver {
     const curvature = (2 * left) / Math.max(1, dx * dx + dz * dz);
     const angle = Math.atan(curvature * WHEELBASE);
     return Math.max(-1, Math.min(1, angle / steerLimit(this.speed)));
+  }
+
+  /**
+   * How far right of the path the line moves through a left turn's curve tighter than the car can
+   * turn (TURN_WIDEN_SHARE), eased in before it and out after it (m, 0 elsewhere).
+   */
+  private turnWiden(route: Route): number {
+    let widen = 0;
+    for (const c of route.corners) {
+      const isTooTight = c.kind === "left" && c.radius >= TIGHT_TURN_LEAST && c.radius < LEAST_TURN_RADIUS;
+      if (!isTooTight) continue;
+      const off = Math.max(c.from - this.at, this.at - c.to, 0);
+      if (off >= TURN_WIDEN_RAMP_M) continue;
+      const full = TURN_WIDEN_SHARE * (LEAST_TURN_RADIUS - c.radius);
+      widen = Math.max(widen, full * (1 - off / TURN_WIDEN_RAMP_M));
+    }
+    return widen;
   }
 
   /**
