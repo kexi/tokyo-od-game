@@ -127,6 +127,7 @@ describe("the values", () => {
 });
 
 describe("beside the road (自販機・自転車・家の前の車)", () => {
+  // About 2 s alone, but over 5 s on the CI runner while the whole suite runs (main CI 27ce3d7, c1900b2).
   it("stands wholly between the road's edge and the wall, whatever the room, and none over another", () => {
     const graph = new RoadGraph([ew(4.3)], frame);
     const plan = planKerbside(graph);
@@ -148,7 +149,7 @@ describe("beside the road (自販機・自転車・家の前の車)", () => {
           }
       }
     expect([...kinds].toSorted()).toEqual(["bike", "bin", "kei", "sedan", "vending"]);
-  });
+  }, 30_000);
 
   it("turns the machines' windows to the street", () => {
     const graph = new RoadGraph([ew(4.3)], frame);
