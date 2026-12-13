@@ -1013,6 +1013,12 @@ async function main(): Promise<void> {
   let roadAreasLod1Failed = false;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
+  /**
+   * The load roadGraph's tiles came from (refreshRoads's serial). A recentre in a 移動 can install the
+   * last place's streets in the new frame before the place's own: the car waiting for a street was put
+   * on one of them (389 m off at 銀座, 59 m at 千駄ヶ谷).
+   */
+  let roadGraphLoad = -1;
   let roadCenter = { lat: 0, lon: 0 };
   let roadDataCenter = roadCenter;
   let roadsLoading = false;
@@ -1035,6 +1041,8 @@ async function main(): Promise<void> {
    */
   const KERB_WAIT_MS = 10_000;
   /** This load's paving laid (none, or its fetch failed: laid too), or waited for since it was asked for. */
+  /** The installed streets are those of the last load refreshRoads started (pavingWanted's, see there). */
+  const isOwnGraph = () => roadGraph !== null && roadGraphLoad === pavingWanted;
   const isPavingIn = () => pavingLaid === pavingWanted || performance.now() - pavingWantedAt > KERB_WAIT_MS;
   /**
    * A 移動 dropped a load in flight (its streets or its paving): the place's own is read on the next
@@ -1573,6 +1581,7 @@ async function main(): Promise<void> {
     if (replaced && replaced.unknownGroundHits > 0)
       warn("road_surface_unknown", { hits: replaced.unknownGroundHits, segments: replaced.segments.length });
     roadGraph = graph;
+    roadGraphLoad = load;
     if (expressway) logExpresswayGraph(graph);
     const models = work.measure(() => {
       const steps = control.setNetwork(graph, applied, signalRecords);
@@ -2603,7 +2612,7 @@ async function main(): Promise<void> {
     const isPlaceRead =
       haversineMeters(centre.lat, centre.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300;
     const isIdle = !roadsLoading && !needsRoadReload && recentering === null && roadUpdates.pending === 0;
-    return roadGraph !== null && isPlaceRead && isIdle && isPavingDone;
+    return isOwnGraph() && isPlaceRead && isIdle && isPavingDone;
   };
   /** What the loading screen waits for, read from the world's own state (src/game/arrival.ts). */
   const arrivalGates = (): ArrivalGates => {
@@ -4278,7 +4287,7 @@ async function main(): Promise<void> {
     const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
     // to cancel the move and leave it where the place itself was.
-    if (needsStreetSpawn && roadGraph && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
+    if (needsStreetSpawn && isOwnGraph() && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
     // With no street found it looks on while the place's streets are still coming (a slow load left
     // the car on the station's plaza at the old 15 s), and lets the car go where it stands only once
     // they are in, or at the cap (src/game/streetSpawn.ts).
