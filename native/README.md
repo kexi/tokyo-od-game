@@ -4,7 +4,7 @@
 
 ## ビルドと起動
 
-macOS、Metal 対応 GPU、Apple の C++ コンパイラと macOS SDK が必要です。Metal 4 の実機検証には macOS 26 の M2 Max を使いました。ビルドには CMake 3.24 以降、Ninja、just を使います。プロジェクトの開発ツールは `nix develop` にあります。
+macOS、Metal 対応 GPU、Apple の C++ コンパイラと macOS SDK が必要です。Metal 4 の実機検証には M2 Max、macOS 27.2.1、SDK 27.2 を使いました。ビルドには CMake 3.24 以降、Ninja、just を使います。プロジェクトの開発ツールは `nix develop` にあります。
 
 ```sh
 just build-mac
