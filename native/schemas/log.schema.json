@@ -576,6 +576,20 @@
     "railPiers": {
       "type": "integer",
       "minimum": 0
+    },
+    "endX": {
+      "type": "number"
+    },
+    "endZ": {
+      "type": "number"
+    },
+    "laneGapM": {
+      "type": "number",
+      "minimum": 0
+    },
+    "goalGapM": {
+      "type": "number",
+      "minimum": 0
     }
   },
   "additionalProperties": false,

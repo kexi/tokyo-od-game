@@ -200,6 +200,61 @@ void checkStreetFit() {
                 narrow.roads[0].laneWidth() >= 2.75f,
             "a narrow measurement keeps the recorded lanes");
 }
+void checkRoadHorizon() {
+    const auto origin = Tile::at({});
+    for (Point p : {Point{}, origin.point(.001, .001), origin.point(.999, .999), origin.point(.5, .5)}) {
+        const auto ring = outerRoadTiles(p);
+        const auto middle = Tile::at(p);
+        std::set<string> tiles;
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                tiles.insert(middle.offset(x, y).key());
+        for (const auto& tile : ring)
+            require(tiles.insert(tile.key()).second, "no duplicate downloads in the outer ring");
+        for (int i = 0; i < 360; ++i) {
+            const auto edge = Tile::at(p + heading(i * rad) * roadHorizon);
+            require(tiles.contains(edge.key()), "the driving horizon is independent of tile boundaries");
+        }
+    }
+}
+void checkRouteChoice() {
+    auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 4;
+        r.backward = 0;
+        r.limit = 40;
+        return r;
+    };
+    auto avenue = street({0, 0}, {0, 200});
+    avenue.width = 34;
+    avenue.median = 5;
+    avenue.forward = avenue.backward = 3;
+    const auto car = avenue.lanePoint(1, 25);
+    const Point south{0, 1};
+    Graph g;
+    auto nearby = street({car.x + 2, 0}, {car.x + 2, 30});
+    auto upper = street({car.x, 0}, {car.x, 48});
+    upper.y0 = upper.y1 = 7;
+    upper.deck = true;
+    g.build({avenue, nearby, upper}, {}, {});
+    auto route = g.plan(car, south, avenue.lanePoint(1, 170));
+    require(route.length() > 140 && route.steps.front() == Step{0, 1} && route.path.front() == car,
+            "refreshing the graph finds the current lane under a flyover and beside a service road");
+    require(g.follow(car, south, 115).length() > 114, "lane following also stays on the avenue");
+    require(g.follow(car, south, 115, 7).length() < 25, "the flyover stays separate at its own height");
+
+    g.build({street({0, 0}, {0, 140}), street({0, 140}, {240, 140}), street({240, 140}, {240, 80}),
+             street({240, 80}, {8, 80})},
+            {}, {});
+    route = g.plan({0, 10}, south, {8, 80});
+    require(route.length() == 70 && route.steps.size() == 1, "an eight metre walk beats a 600 m detour");
+    route = g.plan({0, 10}, south, {40, 80});
+    require(route.length() > 500 && distance(route.path.back(), {40, 80}) < .1f,
+            "a distant parallel street still needs the detour");
+    require(g.plan({0, 10}, -south, {0, 90}).empty(), "a one-way route cannot start in reverse");
+}
 void checkThroughRoads() {
     auto oneWay = [](Point a, Point b) {
         Road r;
@@ -314,6 +369,8 @@ int main(int argc, char** argv) try {
     checkModels(root);
     checkControls();
     checkThroughRoads();
+    checkRoadHorizon();
+    checkRouteChoice();
     checkStreetFit();
     checkLaneCounts();
     checkOpenStructures();

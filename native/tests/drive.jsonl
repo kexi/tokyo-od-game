@@ -17,6 +17,7 @@
 {"op":"expect","path":"/menu/count","gte":1}
 {"op":"action","name":"accept"}
 {"op":"expect","path":"/navigation/remainingM","gte":30}
+{"op":"inspect","itinerary":true,"requestId":"itinerary","limit":4}
 {"op":"action","name":"cancel"}
 {"op":"input","handbrake":false}
 {"op":"action","name":"door"}

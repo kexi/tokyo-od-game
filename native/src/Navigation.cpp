@@ -61,6 +61,36 @@ vector<Road> split(const vector<Road>& raw) {
 int slot(Step step) {
     return step.sign > 0 ? 0 : 1;
 }
+// A vehicle on the leftmost lane of a divided avenue may be closer to the centre
+// of a side street than to its own median. Match the actual lane used by trace().
+Match routeStart(const Graph& graph, Point p, Point facing, float y, float reach) {
+    Match best;
+    float score = std::numeric_limits<float>::max();
+    graph.edges.visit(p, reach, [&](int i) {
+        const auto& road = graph.roads[i];
+        if (road.closed)
+            return;
+        const auto q = nearest(p, road.a, road.b);
+        const float level = std::abs(road.height(q) - y);
+        for (int sign : {-1, 1}) {
+            const auto dir = road.direction(sign);
+            const float alignment = dot(dir, facing);
+            const bool legal = road.lanes(sign) && alignment >= -.1f;
+            if (!legal)
+                continue;
+            const float along = distance(q, road.start(sign));
+            const auto lane = road.lanePoint(sign, along);
+            const float gap = distance(p, lane);
+            const float cost = gap + level * 3.f + 8.f * (1 - alignment);
+            const bool closer = gap < reach && cost < score;
+            if (!closer)
+                continue;
+            score = cost;
+            best = {{i, sign}, lane, gap, along, dot(p - q, left(dir))};
+        }
+    });
+    return best;
+}
 Step continuation(const Graph& graph, Step tail, bool continuous) {
     const auto& r = graph.roads[tail.edge];
     const auto& n = graph.nodes[r.endNode(tail.sign)];
@@ -333,80 +363,91 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
 }
 
 Route Graph::plan(Point p, Point dir, Point goal, float y) const {
-    auto start = locate(p, 60, dir, y, false);
+    const auto start = routeStart(*this, p, dir, y, 60);
     if (!start)
         return {};
-    const auto& initial = roads[start.step.edge];
-    const int source = initial.endNode(start.step.sign);
-    vector<Step> previous(nodes.size());
-    vector<float> cost(nodes.size(), std::numeric_limits<float>::max());
+
+    // Different arrivals at the same node permit different onward turns. Settling
+    // just the node can lose a legal route through a one-way junction.
+    struct Arrival {
+        float cost = std::numeric_limits<float>::max();
+        int via = -1;
+    };
+    auto key = [](Step step) { return 2 * step.edge + slot(step); };
+    auto stepAt = [](int k) { return Step{k / 2, k % 2 == 0 ? 1 : -1}; };
+    vector<Arrival> arrivals(roads.size() * 2);
     using Pair = std::pair<float, int>;
     std::priority_queue<Pair, vector<Pair>, std::greater<Pair>> queue;
-    cost[source] = 0;
-    queue.emplace(0, source);
-    Step last = start.step;
-    float end = start.along;
-    float gap = distance(p, goal);
+
+    // A few metres' gain at a shop entrance must not send a car around the
+    // district again. Keep a margin for braking inside the 22 m arrival radius.
+    constexpr float arrivalRadius = 18;
+    const float initialGap = distance(p, goal);
+    float best = std::numeric_limits<float>::max(), end = 0;
+    bool reached = false;
+    Step last;
     int via = -1;
-    auto consider = [&](Step step, int from, float begin) {
+    auto visit = [&](Step step, int parent, float begin, float cost) {
         const auto& road = roads[step.edge];
-        const auto a = road.lanePoint(step.sign, begin), b = road.lanePoint(step.sign, road.length());
+        const float length = road.length();
+        const float rate = 50.f / std::max(1, road.limit);
+        const auto a = road.lanePoint(step.sign, begin), b = road.lanePoint(step.sign, length);
         const float t = fraction(goal, a, b);
-        const float distanceTo = distance(mix(a, b, t), goal) + (road.deck ? 30.f : 0.f);
-        if (distanceTo >= gap)
-            return;
-        last = step;
-        gap = distanceTo;
-        end = mix(begin, road.length(), t);
-        via = from;
+        const float gap = distance(mix(a, b, t), goal) + (road.deck ? 30.f : 0.f);
+        const float travel = (length - begin) * rate;
+        const bool near = gap <= arrivalRadius;
+        const float score = cost + t * travel + gap * (near ? 5.f : 50.f);
+        const bool better = near != reached ? near : score < best;
+        if (better && gap < initialGap - 1) {
+            last = step;
+            end = mix(begin, length, t);
+            via = parent;
+            best = score;
+            reached = near;
+        }
+        const int k = key(step);
+        const float total = cost + travel;
+        const bool improve = total < arrivals[k].cost;
+        if (improve) {
+            arrivals[k] = {total, parent};
+            queue.emplace(total, k);
+        }
     };
-    consider(start.step, -1, start.along);
+    visit(start.step, -1, start.along, 0);
     while (!queue.empty()) {
-        const auto [score, i] = queue.top();
+        const auto [cost, k] = queue.top();
         queue.pop();
-        if (cost[i] < score)
+        const bool finished = reached && cost >= best;
+        if (finished)
+            break;
+        if (cost > arrivals[k].cost)
             continue;
-        const Step incoming = i == source ? start.step : previous[i];
-        const auto forward = roads[incoming.edge].direction(incoming.sign);
-        for (auto step : nodes[i].out) {
+        const auto incoming = stepAt(k);
+        const auto& road = roads[incoming.edge];
+        const auto forward = road.direction(incoming.sign);
+        const auto& node = nodes[road.endNode(incoming.sign)];
+        for (auto step : node.out) {
             const auto& r = roads[step.edge];
-            if (!r.lanes(step.sign) || r.closed)
+            const float alignment = dot(forward, r.direction(step.sign));
+            const bool reverse =
+                step.edge == incoming.edge || (alignment < -.78f && (r.noUturn || road.noUturn));
+            if (reverse || !r.lanes(step.sign) || r.closed)
                 continue;
-            const bool uTurn = step.edge == incoming.edge;
-            if (uTurn ||
-                (dot(forward, r.direction(step.sign)) < -.78f && (r.noUturn || roads[incoming.edge].noUturn)))
-                continue;
-            const int next = r.endNode(step.sign);
-            const float bend = 1 - dot(forward, r.direction(step.sign));
-            const float weight = r.length() * 50 / r.limit + 9.f * bend + (nodes[i].signal >= 0 ? 5.f : 0.f);
-            consider(step, i, 0);
-            if (score + weight >= cost[next])
-                continue;
-            previous[next] = step;
-            cost[next] = score + weight;
-            queue.emplace(cost[next], next);
+            const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
+            visit(step, k, 0, cost + turn);
         }
     }
-    if (gap >= distance(p, goal) - 1)
+    if (!last)
         return {};
-    vector<Step> steps;
-    if (via >= 0) {
-        steps.push_back(last);
-        for (int i = via; i != source;) {
-            const Step back = previous[i];
-            if (!back || steps.size() > nodes.size())
-                return {};
-            steps.push_back(back);
-            i = roads[back.edge].endNode(-back.sign);
-        }
-    }
-    steps.push_back(start.step);
+    vector<Step> steps{last};
+    for (int k = via; k >= 0; k = arrivals[k].via)
+        steps.push_back(stepAt(k));
     std::reverse(steps.begin(), steps.end());
     return trace(steps, start.along, end);
 }
 
 Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous) const {
-    const auto start = locate(p, 45, dir, y, false);
+    const auto start = routeStart(*this, p, dir, y, 45);
     if (!start)
         return {};
     if (continuous && !through[start.step.edge][slot(start.step)])

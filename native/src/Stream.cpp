@@ -258,6 +258,25 @@ void Stream::cancel() {
     cache->stop = true;
 }
 
+vector<Tile> outerRoadTiles(Point center) {
+    const auto middle = Tile::at(center);
+    vector<Tile> tiles;
+    for (int y = -3; y <= 3; ++y)
+        for (int x = -3; x <= 3; ++x) {
+            const bool inner = std::abs(x) <= 1 && std::abs(y) <= 1;
+            if (inner)
+                continue;
+            const auto tile = middle.offset(x, y);
+            Box bounds;
+            bounds.add(tile.point());
+            bounds.add(tile.point(1, 1));
+            const bool nearby = bounds.gap(center) <= roadHorizon;
+            if (nearby)
+                tiles.push_back(tile);
+        }
+    return tiles;
+}
+
 Survey Stream::load(Point center, bool buildings) {
     Survey out;
     vector<Job> jobs;
@@ -285,6 +304,11 @@ Survey Stream::load(Point center, bool buildings) {
             });
         });
     }
+    // Keep the transition between road surveys outside the next recentering
+    // boundary. Only the inner nine tiles need the detailed sidewalk polygons.
+    const auto middle = Tile::at(center);
+    for (const auto& tile : outerRoadTiles(center))
+        addBlock(tile, string(gsi) + "experimental_bvmap/" + tile.url() + ".pbf");
     process(jobs, c.stop);
     std::erase(out.terrain, nullptr);
     std::erase_if(out.blocks, [](const auto& ptr) { return !ptr || ptr->features.empty(); });
@@ -306,6 +330,9 @@ Survey Stream::load(Point center, bool buildings) {
         }
         for (const auto& block : vector(out.blocks)) {
             const auto t = block->tile;
+            const bool outer = std::abs(t.x - middle.x) > 1 || std::abs(t.y - middle.y) > 1;
+            if (outer)
+                continue;
             std::set<string> wards;
             for (float x : {.12f, .5f, .88f})
                 for (float y : {.12f, .5f, .88f}) {

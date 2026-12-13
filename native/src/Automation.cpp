@@ -3,6 +3,7 @@
 #include "Platform.hpp"
 #include <cctype>
 #include <chrono>
+#include <unordered_set>
 
 namespace tokyo {
 namespace {
@@ -198,7 +199,11 @@ Json surroundings(const Game& game, const Json& request) {
         result["roadAudit"] = auditRoads(*game.city, here, radius, limit);
     const auto& graph = game.city->graph;
     vector<Json> lines;
+    std::unordered_set<int> seenStops;
     graph.stopGrid.visit(here, radius, [&](int index) {
+        const bool first = seenStops.insert(index).second;
+        if (!first)
+            return;
         const auto& stop = graph.stops[index];
         const auto delta = stop.line - here;
         const auto gap = length(delta);
@@ -274,6 +279,26 @@ Json surroundings(const Game& game, const Json& request) {
             samples.push_back(std::move(row));
         }
         result["section"] = std::move(samples);
+    }
+    const bool itinerary = request.value("itinerary", false);
+    if (itinerary) {
+        auto points = Json::array();
+        const auto& r = guide.route;
+        const float stride = std::max(1.f, guide.remaining() / std::max(1.f, float(limit) - 1));
+        for (size_t n = 0; n < limit && !r.empty(); ++n) {
+            const float ahead =
+                (n + 1 == limit) ? guide.remaining() : std::min(n * stride, guide.remaining());
+            const auto p = r.sample(guide.along + ahead);
+            const auto geo = unproject(p);
+            points.push_back({{"aheadM", rounded(ahead)},
+                              {"x", rounded(p.x)},
+                              {"z", rounded(p.z)},
+                              {"lat", geo.lat},
+                              {"lon", geo.lon}});
+            if (ahead >= guide.remaining())
+                break;
+        }
+        result["itinerary"] = std::move(points);
     }
     result["path"] = std::move(path);
     return result;

@@ -354,6 +354,9 @@
         },
         "roadAudit": {
           "type": "boolean"
+        },
+        "itinerary": {
+          "type": "boolean"
         }
       },
       "required": ["op"],

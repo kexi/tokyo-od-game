@@ -204,11 +204,21 @@ void Game::replan() {
     else if (automatic)
         route = city->graph.follow(p, d, 720, driver.car.height);
     guide.install(*city, std::move(route));
-    if (automatic || mission)
+    if (automatic || mission) {
+        const auto& path = guide.route.path;
+        const auto end = path.empty() ? p : path.back();
         log("route_planned", {{"length", guide.route.length()},
                               {"steps", guide.route.steps.size()},
                               {"pilot", automatic},
-                              {"stops", guide.lines.size()}});
+                              {"stops", guide.lines.size()},
+                              {"gameTime", seconds},
+                              {"x", p.x},
+                              {"z", p.z},
+                              {"endX", end.x},
+                              {"endZ", end.z},
+                              {"laneGapM", path.empty() ? 0.f : distance(p, path.front())},
+                              {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f}});
+    }
     routeTime = 2;
     navigate();
     if (automatic && guide.route.empty()) {

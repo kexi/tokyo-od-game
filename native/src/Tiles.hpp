@@ -5,6 +5,8 @@
 #include <stop_token>
 
 namespace tokyo {
+constexpr float roadHorizon = 1250;
+vector<Tile> outerRoadTiles(Point center);
 Block decodeVectorTile(Tile tile, std::span<const uint8_t> bytes);
 DEM decodeTerrain(Tile tile, std::span<const uint8_t> bytes);
 vector<Building> decodePlateau(std::span<const uint8_t> bytes);

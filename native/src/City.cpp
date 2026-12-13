@@ -398,7 +398,7 @@ void streets(City& city, Sources& source) {
         }
     }
     const size_t surveyed = raw.size();
-    // Keep the same graph and rules when outside the nine live vector tiles or when offline.
+    // Keep the same graph and rules when outside the live vector tiles or when offline.
     for (auto kind : {Rule::Lanes, Rule::Name, Rule::OneWay, Rule::Speed, Rule::Section})
         for (const auto& row : source.lines) {
             if (row.kind != kind)
