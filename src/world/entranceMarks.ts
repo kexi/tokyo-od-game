@@ -121,8 +121,10 @@ const PAVING_LIFT = 0.025;
  * The faces' glow at night, over their albedo. The ETC board is lit from inside (as the 案内標識 of an
  * entrance are); the boards at the mouth are lit by the lamps there, which the game does not place,
  * so they glow a little. Without it all three were dark and unreadable at 20:00 (round 1 on the Mac).
+ * The steel only a trace, to read about as the 壁高欄 beside it (0.12 with the lamps' light was white,
+ * round 3 on the Mac).
  */
-const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.12 } as const;
+const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.015 } as const;
 const GLOW_ATTRIBUTE = "entranceGlow";
 /** The painted 「ETC」 is cut into strips this long along the lane, so it bends with the ramp. */
 const TEXT_STRIP_M = 0.5;
@@ -622,10 +624,12 @@ const REACH_M = 700;
 
 export class EntranceMarks {
   /**
-   * The 門型, cabinet, posts and board backs: lit by the street lamps as the kerbs are. Under a plain
-   * material they were near black at night (round 2 on the Mac, 汐留 gate).
+   * The 門型, cabinet, posts and board backs: a plain material, as the decks' 壁高欄 beside them, with
+   * a faint glow at night (GLOW.structure). Round 2 on the Mac: near black at night (15 of 255).
+   * Round 3: under StreetMaterial the beam stood up to the deck lamps' heads and went white (236 at
+   * night, 195 by day; the walls beside it 36–68), so the lamps' light is not taken.
    */
-  private readonly structure = new StreetMaterial("concrete", {
+  private readonly structure = new MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 0.75,
     metalness: 0.1,
