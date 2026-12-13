@@ -16,6 +16,7 @@ import { MeshStandardNodeMaterial } from "three/webgpu";
 import sheetUrl from "../../assets/expressway/entrance/entrance.png?url";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
 import { ST, type XwChunk, type XwEntrance } from "../expressway/format";
+import { TOLL_BOOTHS_PATH, TollBoothFileSchema, type TollBooth } from "../expressway/tollBooths";
 import { lastS, type RampLink } from "./entranceRamp";
 export { rampChain, type RampLink } from "./entranceRamp";
 import { frameAt } from "../expressway/profile";
@@ -104,6 +105,8 @@ export type GatePlan = {
   pivot: Vector3;
   across: Vector3;
   length: number;
+  /** Where it was placed from: the OSM 料金所 on the ramp, or the assumed range (ETC_GATE.fromM…toM). */
+  from: "osm" | "assumed";
 };
 export type EntrancePlan = {
   run: string;
@@ -313,7 +316,7 @@ function gateAt(
   faces: Quad[],
   boxes: Box[],
   paving: Quad[],
-): GatePlan {
+): Omit<GatePlan, "from"> {
   const g = ETC_GATE.value;
   const ph = PARAPET_HEIGHT.value;
   const pw = PARAPET_WIDTH.value;
@@ -390,8 +393,24 @@ function dOf(chain: readonly RampLink[], p: Pick<RampPoint, "chunk" | "s">): num
   return link ? link.d0 + (p.s - p.chunk.st[ST.s]) : 0;
 }
 
+/**
+ * The ramp is followed this far from its mouth: past the farthest booth of the shipped entrances
+ * (汐留, 202 m up its ramp in OSM) and the assumed range.
+ */
+const RAMP_M = Math.max(ETC_GATE.value.toM + 20, 260);
+/** An OSM 料金所 counts as on the ramp within this far off its carriageway's edge (m): booths are points
+ * on the centre line, or on a booth island beside it. */
+const BOOTH_REACH_M = 3;
+/** Where the booth's own spot cannot take the gantry, it moves at most this far along the ramp (m). */
+const BOOTH_SHIFT_M = 24;
+
 /** Everything that stands for one entrance, from its ramp's chunks (mouth first). */
-export function planEntranceMarks(run: string, chain: readonly RampLink[], toLocal: ToLocal): EntrancePlan {
+export function planEntranceMarks(
+  run: string,
+  chain: readonly RampLink[],
+  toLocal: ToLocal,
+  booths: readonly Pick<TollBooth, "lat" | "lon">[] = [],
+): EntrancePlan {
   const plan: EntrancePlan = { run, paving: [], faces: [], boxes: [], gate: null };
   if (chain.length === 0) return plan;
   plan.paving = pavingOf(chain, toLocal);
@@ -405,14 +424,55 @@ export function planEntranceMarks(run: string, chain: readonly RampLink[], toLoc
     parapetBoard(p, side, spec, region, plan.faces, plan.boxes);
   }
   const g = ETC_GATE.value;
-  for (let d = g.fromM; d <= g.toM; d += g.stepM) {
+  const booth = boothAlong(chain, booths, toLocal);
+  const tries: Array<{ d: number; from: GatePlan["from"] }> = [];
+  if (booth !== null) {
+    // At the booth, else the nearest open spot round it (a shared slab, a tunnel), nearer ones first.
+    for (let k = 0; k * g.stepM <= BOOTH_SHIFT_M; k++) {
+      for (const d of k === 0 ? [booth] : [booth + k * g.stepM, booth - k * g.stepM]) {
+        if (d >= g.fromM) tries.push({ d, from: "osm" });
+      }
+    }
+  }
+  for (let d = g.fromM; d <= g.toM; d += g.stepM) tries.push({ d, from: "assumed" });
+  for (const { d, from } of tries) {
     const p = rampPointAt(chain, d, toLocal);
-    if (!p) break;
+    if (!p) continue;
     if (p.chunk.structure === "tunnel" || isCrowded(p, 8)) continue;
-    plan.gate = gateAt(chain, p, toLocal, plan.faces, plan.boxes, plan.paving);
+    const gate = gateAt(chain, p, toLocal, plan.faces, plan.boxes, plan.paving);
+    plan.gate = { ...gate, from };
     break;
   }
   return plan;
+}
+
+/**
+ * How far up the ramp (m from the mouth) an OSM 料金所 stands on it, or null where none is within
+ * BOOTH_REACH_M of its centre line: the nearest booth to the ramp, sampled every metre.
+ */
+export function boothAlong(
+  chain: readonly RampLink[],
+  booths: readonly Pick<TollBooth, "lat" | "lon">[],
+  toLocal: ToLocal,
+): number | null {
+  if (chain.length === 0 || booths.length === 0) return null;
+  const mouth = rampPointAt(chain, 0, toLocal);
+  if (!mouth) return null;
+  // Only the booths within reach of the ramp at all (a ramp is short; the city has 150 booths).
+  const near = booths
+    .map((b) => toLocal(b.lat, b.lon, 0))
+    .filter((v) => Math.hypot(v.x - mouth.pos.x, v.z - mouth.pos.z) <= RAMP_M + 50);
+  if (near.length === 0) return null;
+  let best: { d: number; gap: number } | null = null;
+  for (let d = 0; d <= RAMP_M; d += 1) {
+    const p = rampPointAt(chain, d, toLocal);
+    if (!p) break;
+    for (const v of near) {
+      const gap = Math.hypot(v.x - p.pos.x, v.z - p.pos.z);
+      if (gap <= p.hw + BOOTH_REACH_M && (!best || gap < best.gap)) best = { d, gap };
+    }
+  }
+  return best ? best.d : null;
 }
 
 /** Whether a vehicle at `v` is at the gate: on its carriageway from BAR_TRIGGER before it to after it. */
@@ -559,8 +619,6 @@ type Built = {
 const MOVE_M = 150;
 /** Entrances within this distance of the player stand. */
 const REACH_M = 700;
-/** The ramp is followed this far from its mouth. */
-const RAMP_M = ETC_GATE.value.toM + 20;
 
 export class EntranceMarks {
   /**
@@ -583,6 +641,8 @@ export class EntranceMarks {
   private textMaterial: StreetMaterial | null = null;
   private built: Built = { meshes: [], bars: [] };
   private planned: { lat: number; lon: number; version: number; entrances: number } | null = null;
+  /** The OSM 料金所 (empty until loaded, or if the file fails: the gates then stand at the assumed range). */
+  private booths: readonly TollBooth[] = [];
 
   constructor(private readonly scene: Scene) {
     // The gate's own lights and the lamps at the mouth (which the game does not place) keep the
@@ -615,6 +675,19 @@ export class EntranceMarks {
       },
       (error: unknown) => warn("entrance_marks_texture_failed", { error: String(error) }),
     );
+    void this.loadBooths();
+  }
+
+  private async loadBooths(): Promise<void> {
+    try {
+      const res = await fetch(`${import.meta.env.BASE_URL}${TOLL_BOOTHS_PATH}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // A toll_gantry is a free-flow gantry with no bar: only the booths take the gate.
+      this.booths = TollBoothFileSchema.parse(await res.json()).booths.filter((b) => b.kind === "booth");
+      this.planned = null;
+    } catch (error) {
+      warn("toll_booths_failed", { error: String(error) });
+    }
   }
 
   /**
@@ -692,7 +765,7 @@ export class EntranceMarks {
     for (const e of entrances) {
       const isNear = Math.hypot((e.lat - geo.lat) * 111_000, (e.lon - geo.lon) * 90_000) <= REACH_M;
       if (!isNear) continue;
-      const plan = planEntranceMarks(e.run, rampFrom(e.run, RAMP_M), toLocal);
+      const plan = planEntranceMarks(e.run, rampFrom(e.run, RAMP_M), toLocal, this.booths);
       if (plan.paving.length === 0 && plan.faces.length === 0) continue;
       n++;
       for (const q of plan.paving) {
