@@ -784,7 +784,10 @@ const wetMode = (): WetMode => GRAPHICS.settings.wetRoads;
 const stFilm = property("float", "stFilm");
 const stPuddle = property("float", "stPuddle");
 
-/** `aStreet`: lateral offset from the centreline (left +), half width, lane width, lane origin. */
+/**
+ * `aStreet`: lateral offset from the centreline (left +), half width, lane width, lane origin. On
+ * PLATEAU's road areas y is minus half the area's width (no cross-section: no ruts nor gutter).
+ */
 const aStreet = attribute<"vec4">("aStreet", "vec4");
 
 /**
@@ -991,14 +994,16 @@ type LightAccumulators = Record<"directDiffuse" | "directSpecular", Node<"vec3">
 /**
  * The average illuminance (lx, FAR_LUX) of the lamps along this surface: by the street's width
  * where the geometry carries it (aStreet.y, half of it; the classes of lampSpecFor), the deck's
- * lamps on the expressway, the edge of the pools on the paving.
+ * lamps on the expressway, the edge of the pools on the paving. The classes split at the widths
+ * lampSpecFor does (19.5 / 13 / 5.5 / 3 m).
  */
 function farLuxNode(surface: SurfaceKind, hasStreet: boolean): Node<"float"> {
   if (surface === "porous") return float(FAR_LUX.expressway);
   if (surface === "paving" || surface === "concrete") return float(FAR_LUX.paving);
   if (!hasStreet) return float(FAR_LUX.street);
-  const width = aStreet.y.mul(2);
-  // No cross-section (PLATEAU's 車道部, arrows): a 9 m street's lamps.
+  // PLATEAU's road areas carry minus half their width (roadSurface.ts RoadAreaSurface).
+  const width = abs(aStreet.y).mul(2);
+  // Nothing to go by (arrows, numerals): a 9 m street's lamps.
   return select(
     width.greaterThanEqual(19.5),
     float(FAR_LUX.arterial),

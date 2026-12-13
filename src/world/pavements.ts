@@ -614,6 +614,31 @@ const CELL = 32;
 const cellKey = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 
 /** A lon / lat ring in the frame, as (x, z) in a Vector2. */
+/**
+ * About how wide a PLATEAU road area is (m), from its area A and outline length P alone (holes
+ * subtract their area and add their outline): a long strip of width W has P ≈ 2L, so W ≈ 2A / P;
+ * a junction box is nearer a square of side W, P ≈ 4W, so W ≈ 4A / P. What the street lamps'
+ * average light picks its lighting class by (streetLights.ts farLuxNode), where the area has no
+ * GSI cross-section. Clipping at the tile's edge adds a short side, which barely moves it.
+ */
+export function roadAreaWidth(rings: readonly Vector2[][], kind: RoadAreaKind): number {
+  let area = 0;
+  let perimeter = 0;
+  for (const ring of rings) {
+    let twice = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      twice += a.x * b.y - b.x * a.y;
+      perimeter += a.distanceTo(b);
+    }
+    // The outer ring adds, holes (wound the other way, or not) subtract.
+    area += ring === rings[0] ? Math.abs(twice) / 2 : -Math.abs(twice) / 2;
+  }
+  if (perimeter <= 0 || area <= 0) return 0;
+  return ((kind === "junction" ? 4 : 2) * area) / perimeter;
+}
+
 export function toLocalRing(ring: number[], frame: LocalFrame): Vector2[] {
   const out: Vector2[] = [];
   for (let i = 0; i + 1 < ring.length; i += 2) {

@@ -1,6 +1,6 @@
 import { Vector2 } from "three";
 import { describe, expect, it } from "vitest";
-import { liftedHeights, polygonsOf } from "../src/world/pavements";
+import { densify, liftedHeights, polygonsOf, roadAreaWidth } from "../src/world/pavements";
 
 const square = (x0: number, y0: number, x1: number, y1: number, clockwise = true) => {
   // Tile space has y down, so "clockwise on screen" is the MVT outer-ring winding.
@@ -64,5 +64,32 @@ describe("PLATEAU pavement polygons from MVT", () => {
     expect(h).toEqual(pts.map((p) => 2 + 0.3 * p.x - 0.1 * p.y));
     // Each vertex, then each triangle's centre: on the plane, so no edge probes and no second pass.
     expect(reads).toBe(pts.length + tris.length);
+  });
+});
+
+describe("roadAreaWidth (the street lamps' class on PLATEAU's road areas)", () => {
+  const rect = (w: number, l: number) => [
+    new Vector2(0, 0),
+    new Vector2(l, 0),
+    new Vector2(l, w),
+    new Vector2(0, w),
+  ];
+
+  it("reads a long carriageway strip as about its width, whatever its length or densifying", () => {
+    expect(roadAreaWidth([rect(22, 400)], "carriageway")).toBeCloseTo(22, -0.5);
+    expect(roadAreaWidth([densify(rect(9, 120))], "carriageway")).toBeGreaterThan(8);
+    expect(roadAreaWidth([densify(rect(9, 120))], "carriageway")).toBeLessThan(9.1);
+  });
+
+  it("reads a square junction box as its side, and subtracts holes", () => {
+    expect(roadAreaWidth([rect(20, 20)], "junction")).toBeCloseTo(20);
+    const hole = rect(2, 100).map((p) => p.clone().add(new Vector2(50, 10)));
+    expect(roadAreaWidth([rect(22, 400), hole], "carriageway")).toBeLessThan(
+      roadAreaWidth([rect(22, 400)], "carriageway"),
+    );
+  });
+
+  it("gives 0 for an empty outline", () => {
+    expect(roadAreaWidth([[new Vector2(0, 0), new Vector2(1, 0)]], "carriageway")).toBe(0);
   });
 });

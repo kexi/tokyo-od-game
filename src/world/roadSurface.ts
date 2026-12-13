@@ -68,7 +68,7 @@ import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
 import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
-import { densify, liftedHeights, toLocalRing, type RoadAreaPolygon } from "./pavements";
+import { densify, liftedHeights, roadAreaWidth, toLocalRing, type RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
 import { retireObject } from "../render/retire";
 
@@ -103,7 +103,10 @@ const asphaltRough = asphaltMap(asphaltRoughnessUrl, false);
 // marking_wear.png: on the asphalt's grid and stones; R wear, G grime (B, the glass beads, unused).
 const markingWear = asphaltMap(markingWearUrl, false);
 const worldUv = positionWorld.xz.div(ASPHALT_TILE);
-/** `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. */
+/**
+ * `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. On
+ * PLATEAU's road areas (no cross-section) y is minus half the area's width (roadAreaWidth).
+ */
 const aStreet = attribute<"vec4">("aStreet", "vec4");
 
 /**
@@ -768,6 +771,9 @@ export class RoadAreaSurface {
       yield;
       const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;
+      // No cross-section, only how wide the area is, as a negative half width: the ruts, the kerb
+      // band and the gutter read aStreet.y > 0.5 and stay off; the lamps' average light reads |y|.
+      const half = roadAreaWidth(outline, area.kind) / 2;
       const { pts: flat, tris } = pavingOnCreases(outline, gridOf);
       yield;
       const heights = liftedHeights(
@@ -778,8 +784,7 @@ export class RoadAreaSurface {
       const base = b.pos.length / 3;
       flat.forEach((p, i) => {
         b.pos.push(p.x, heights[i], p.y);
-        // No street cross-section here (no ruts, no kerb band): the wet shading's neutral value.
-        b.st.push(0, 0, 0, 0);
+        b.st.push(0, -half, 0, 0);
       });
       for (const [i, j, k] of tris) {
         const [pa, pb, pc] = [flat[i], flat[j], flat[k]];
