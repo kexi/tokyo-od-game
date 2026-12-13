@@ -45,7 +45,7 @@ ApproachPath approachPath(const Graph& graph, Step outward) {
     float travelled = 0;
     while (travelled < 70) {
         const auto& r = graph.roads[outward.edge];
-        if (r.layer() != 0 || r.closed || !r.lanes(-outward.sign))
+        if (r.layer() != 0 || r.closed() || !r.lanes(-outward.sign))
             break;
         result.push_back({outward, travelled});
         travelled += r.length();

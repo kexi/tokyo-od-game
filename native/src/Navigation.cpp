@@ -68,7 +68,7 @@ Match routeStart(const Graph& graph, Point p, Point facing, float y, float reach
     float score = std::numeric_limits<float>::max();
     graph.edges.visit(p, reach, [&](int i) {
         const auto& road = graph.roads[i];
-        if (road.closed)
+        if (road.closed())
             return;
         const auto q = nearest(p, road.a, road.b);
         const float level = std::abs(road.height(q) - y);
@@ -98,7 +98,7 @@ Step continuation(const Graph& graph, Step tail, bool continuous) {
     float best = -2;
     for (const auto& option : n.out) {
         const auto& road = graph.roads[option.edge];
-        if (option.edge == tail.edge || !road.lanes(option.sign) || road.closed)
+        if (option.edge == tail.edge || !road.lanes(option.sign) || road.closed())
             continue;
         const float alignment = dot(r.direction(tail.sign), road.direction(option.sign));
         if (continuous && (alignment < -.75f || !graph.through[option.edge][slot(option)]))
@@ -120,7 +120,7 @@ void linkThroughRoads(Graph& graph) {
         for (int sign : {-1, 1}) {
             const Step step{i, sign};
             const auto& road = graph.roads[i];
-            if (!road.lanes(sign) || road.closed)
+            if (!road.lanes(sign) || road.closed())
                 continue;
             graph.through[i][slot(step)] = step;
             pending.push(step);
@@ -446,7 +446,7 @@ Route Graph::plan(Point p, Point dir, Point goal, float y) const {
             const float alignment = dot(forward, r.direction(step.sign));
             const bool reverse =
                 step.edge == incoming.edge || (alignment < -.78f && (r.noUturn || road.noUturn));
-            if (reverse || !r.lanes(step.sign) || r.closed)
+            if (reverse || !r.lanes(step.sign) || r.closed())
                 continue;
             const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
             visit(step, k, 0, cost + turn);

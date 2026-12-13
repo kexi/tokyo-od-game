@@ -141,7 +141,7 @@ void Game::checkRules(Point before, float dt) {
     const bool junction =
         (next.junction() && road.length() - m.along < next.radius + 3) ||
         (graph.nodes[road.endNode(-m.step.sign)].junction() && m.along < road.width * .5f + 3);
-    if (persistent(!junction && moving && (alignment < -.8f || road.closed), wrongWay, 1.55f))
+    if (persistent(!junction && moving && (alignment < -.8f || road.closed()), wrongWay, 1.55f))
         book("通行禁止違反", 2, 7000);
     if (persistent(!junction && moving && road.forward && road.backward && m.side < -1.15f &&
                        road.width >= 6 && alignment > .94f,

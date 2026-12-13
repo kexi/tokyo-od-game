@@ -194,6 +194,17 @@ void Schemas::test() const {
         broken.update(change);
         check("log", broken, false);
     }
+    auto district = entry;
+    district.update({{"level", "warn"},
+                     {"event", "closures_implausible_share"},
+                     {"closedRoads", 268},
+                     {"streets", 415},
+                     {"maxShare", .5},
+                     {"x", 0.},
+                     {"z", 0.}});
+    check("log", district, true);
+    district["maxShare"] = 50;
+    check("log", district, false);
     check("benchmark", {{"backend", "metal4"}}, false);
     check("request", {{"op", "schema"}, {"kind", "benchmark"}}, true);
     check("request", {{"op", "step"}, {"throttle", .7}, {"ticks", 60}}, true);

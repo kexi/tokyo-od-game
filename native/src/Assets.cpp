@@ -221,7 +221,7 @@ Assets::Assets(const Catalog& catalog) {
         load(name + "_mask", prefix + "_mask.png");
     }
     const auto registry = readJson(root / "assets/signs/game.json");
-    for (const string kind : {"speed", "stop", "noEntry", "noParking", "noStopping", "crosswalk", "slow"}) {
+    auto loadSign = [&](const string& kind) {
         const auto& faces = registry.at("kinds").at(kind).at("faces");
         for (const auto& f : faces) {
             const auto key = kind == "speed" ? kind + std::to_string(f.at("value").get<int>()) : kind;
@@ -229,7 +229,11 @@ Assets::Assets(const Catalog& catalog) {
             if (kind != "speed")
                 break;
         }
-    }
+    };
+    for (const string kind : {"speed", "stop", "noEntry", "noParking", "noStopping", "crosswalk", "slow"})
+        loadSign(kind);
+    for (const auto& restriction : rules::restrictions)
+        loadSign(restriction.face);
     Import car(*this, root, "models/car.glb");
     car.part("car", "CarHi");
     car.part("taxiHi", "CarHi", true);

@@ -1,4 +1,5 @@
 #include "City.hpp"
+#include "Closures.hpp"
 #include "Game.hpp"
 #include "Models.hpp"
 #include "Resolution.hpp"
@@ -10,6 +11,24 @@ namespace {
 void require(bool condition, const char* what) {
     if (!condition)
         throw std::runtime_error(what);
+}
+void checkClosures() {
+    require(std::size(rules::restrictions) == 4, "each restriction has a sign from the registry");
+    Closures closures;
+    closures.add(2, false, {{0, 0}, {38, 0}, {102, 0}});
+    closures.add(4, false, {{0, 15}, {10, 15}});
+    require(closures.restriction({5, 5}, {105, 5}) == 2 && closures.restriction({55, -3}, {22, -3}) == 2,
+            "parallel line votes survive direction changes");
+    require(!closures.restriction({0, 7}, {50, 7}) && !closures.restriction({23, -7}, {23, 7}),
+            "parallel paths outside the matching radius and crossing roads stay open");
+    require(closures.restriction({0, 15}, {8, 15}) == 4 && !closures.restriction({0, 15}, {50, 15}),
+            "a short line cannot close an entire long road with a single vote");
+    Closures district;
+    district.add(1, true, {{10, 10}, {80, 10}, {80, 85}, {10, 85}});
+    district.add(3, true, {{0, 0}, {3000, 0}, {3000, 3000}, {0, 3000}});
+    require(district.restriction({20, 20}, {66, 20}) == 1, "area restrictions close interior streets");
+    require(!district.restriction({20, 18}, {66, 18}) && !district.restriction({110, 20}, {120, 20}),
+            "boundary roads and implausibly large polygons cannot close traffic");
 }
 void checkRoadFragments() {
     const Tile tile{58211, 25808, 16};
@@ -568,6 +587,7 @@ int main(int argc, char** argv) try {
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkSizes();
+    checkClosures();
     checkRoadFragments();
     checkRoadPaint();
     checkModels(root);

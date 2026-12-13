@@ -605,6 +605,31 @@
     "coveredCuts": {
       "type": "integer",
       "minimum": 0
+    },
+    "closedRoads": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "streets": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "maxShare": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "areaKm2": {
+      "type": "number",
+      "minimum": 0
+    },
+    "maxKm2": {
+      "type": "number",
+      "minimum": 0
+    },
+    "closureKind": {
+      "type": "integer",
+      "minimum": 1
     }
   },
   "additionalProperties": false,
@@ -1158,6 +1183,28 @@
         }
       },
       "required": ["width", "height"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["closures_implausible_share"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["closedRoads", "streets", "maxShare", "x", "z"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["closure_area_implausible"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["areaKm2", "maxKm2", "closureKind", "x", "z"]
     }
   ],
   "definitions": {

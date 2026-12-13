@@ -451,10 +451,7 @@ class Builder {
         }
     }
 
-    void sign(Point p, Point dir, float y, const string& face, float size = .68f) {
-        const int texture = tex.find(face);
-        if (!texture)
-            return;
+    void sign(Point p, Point dir, const string& face, float size = .68f) {
         Point foot = p;
         bool found = false;
         for (float move : {0.f, .8f, 1.7f, 2.8f, 4.f}) {
@@ -466,12 +463,17 @@ class Builder {
         }
         if (!found)
             return;
-        p = foot;
-        y = city.surfaceHeight(p);
-        const auto key = packedKey(int(std::round(p.x / 5)), int(std::round(p.z / 5)));
-        if (!signs.insert(key).second)
+        postFace(foot, dir, city.surfaceHeight(foot), face, size, false);
+    }
+    void postFace(Point p, Point dir, float y, const string& face, float size, bool lower) {
+        const int texture = tex.find(face);
+        if (!texture)
             return;
-        reservePost(p);
+        const auto key = packedKey(int(std::round(p.x / 5)), int(std::round(p.z / 5)));
+        if (!lower && !signs.insert(key).second)
+            return;
+        if (!lower)
+            reservePost(p);
         auto& mesh = cell(p, 250);
         const auto top = xyz(p, y + 2.72f);
         mesh.pole(xyz(p, y - .2f), top, .041f, rgb(0xaeb5bb), Matte, 7);
@@ -480,6 +482,28 @@ class Builder {
         const auto origin = top - xyz(dir) * .075f;
         mesh.quad(origin + half + vertical, origin - half + vertical, origin - half - vertical,
                   origin + half - vertical, rgb(0xffffff), Sign, -xyz(dir), texture);
+    }
+    void closurePosts(const Road& road) {
+        if (!road.closed() || road.length() < 8 || distance(road.a, city.center) > 510)
+            return;
+        const auto& graph = city.graph;
+        for (int dir : {-1, 1}) {
+            const auto& out = graph.nodes[road.endNode(-dir)].out;
+            const bool entrance = std::any_of(out.begin(), out.end(),
+                                              [&](Step step) { return !graph.roads[step.edge].closed(); });
+            if (!entrance)
+                continue;
+            const Point d = road.direction(dir), p = road.start(dir) + d * 3;
+            for (const auto& restriction : rules::restrictions) {
+                if (restriction.code != road.closure)
+                    continue;
+                if (road.underpass)
+                    postFace(p + left(d) * (road.width * .5f - .21f), d, road.height(p), restriction.face,
+                             .78f, true);
+                else
+                    sign(p + left(d) * (road.width * .5f + .48f), d, restriction.face, .78f);
+            }
+        }
     }
     void roadway(const Road& r) {
         const Point p = (r.a + r.b) * .5f;
@@ -597,11 +621,11 @@ class Builder {
             const float h = (ya + yb) * .5f;
             const uint32_t seed = seedAt(p + dir);
             if (r.posted && seed % 12 == 0)
-                sign(p + n * (half + .5f), dir, h, "speed" + std::to_string(r.limit));
+                sign(p + n * (half + .5f), dir, "speed" + std::to_string(r.limit));
             else if (r.parking && seed % 14 == 1)
-                sign(p + n * (half + .5f), dir, h, r.stopping ? "noStopping" : "noParking");
+                sign(p + n * (half + .5f), dir, r.stopping ? "noStopping" : "noParking");
             if (!r.lanes(-side) && graph.nodes[r.endNode(side)].junction())
-                sign(r.end(side) - dir * (half + .5f) - n * (half + .5f), -dir, h, "noEntry");
+                sign(r.end(side) - dir * (half + .5f) - n * (half + .5f), -dir, "noEntry");
             if (r.width < 7 || seed % 5 != 0 || gapA + gapB > len)
                 continue;
             const auto foot = p + n * (half + .66f);
@@ -660,7 +684,7 @@ class Builder {
             const auto extent = l * std::max(.75f, stop.width * .5f - .32f);
             paint.stripe(mesh, p - extent, p + extent, .38f, rgb(0xe9e5dc), h);
             if (stop.mandatory)
-                sign(p + l * (stop.width * .5f + .46f), d, h, "stop", .86f);
+                sign(p + l * (stop.width * .5f + .46f), d, "stop", .86f);
             if (stop.signal >= 0)
                 vehicleHead(stop, int(id));
         }
@@ -736,6 +760,8 @@ class Builder {
         railway();
         for (const auto& b : city.buildings)
             building(b);
+        for (const auto& r : city.graph.roads)
+            closurePosts(r);
         for (const auto& r : city.graph.roads)
             roadway(r);
         junctions();

@@ -95,16 +95,17 @@ Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t lim
                              {"widthM", r.width},
                              {"forward", r.forward},
                              {"backward", r.backward},
-                             {"closed", r.closed},
+                             {"closed", r.closed()},
+                             {"closureKind", r.closure},
                              {"covered", r.underground}});
         bool blockedExit = false;
         for (int sign : {-1, 1}) {
-            if (r.closed || !r.lanes(sign))
+            if (r.closed() || !r.lanes(sign))
                 continue;
             const auto& exits = graph.nodes[r.endNode(sign)].out;
             const auto canContinue = [&](Step step) {
                 const auto& next = graph.roads[step.edge];
-                return size_t(step.edge) != i && next.lanes(step.sign) > 0 && !next.closed;
+                return size_t(step.edge) != i && next.lanes(step.sign) > 0 && !next.closed();
             };
             blockedExit |= std::none_of(exits.begin(), exits.end(), canContinue);
         }
@@ -309,7 +310,8 @@ Json surroundings(const Game& game, const Json& request) {
                           {"leftOfCenterM", match.side},
                           {"laneCenterM", road.laneOffset(match.step.sign)},
                           {"noUturn", road.noUturn},
-                          {"closed", road.closed},
+                          {"closed", road.closed()},
+                          {"closureKind", road.closure},
                           {"roadEndM", road.length() - match.along}};
     }
     auto path = Json::array();

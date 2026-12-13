@@ -99,7 +99,9 @@ struct Road {
     int layer() const { return underpass ? -1 : deck ? 1 : 0; }
     float rim(Point p) const { return mix(rim0, rim1, fraction(p, a, b)); }
     bool stopForward = false, stopBack = false, posted = false;
-    bool parking = false, stopping = false, noUturn = false, slow = false, closed = false;
+    bool parking = false, stopping = false, noUturn = false, slow = false;
+    int closure = 0;
+    bool closed() const { return closure != 0; }
     float length() const { return distance(a, b); }
     Point direction(int sign = 1) const { return unit(b - a) * sign; }
     Point start(int sign) const { return sign > 0 ? a : b; }

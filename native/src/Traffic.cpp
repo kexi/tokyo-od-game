@@ -211,7 +211,7 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
         return false;
     const auto& r = city.graph.roads[m.step.edge];
     const bool large = model == "bus" || model == "truck10t";
-    if (r.width < (large ? 7 : 3.7f) || r.closed || r.layer() != 0)
+    if (r.width < (large ? 7 : 3.7f) || r.closed() || r.layer() != 0)
         return false;
     const Point start = r.lanePoint(m.step.sign, m.along);
     if (distance(start, avoid) < clearance)

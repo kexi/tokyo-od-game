@@ -1,4 +1,5 @@
 #include "City.hpp"
+#include "Closures.hpp"
 #include "Data.hpp"
 #include <ctime>
 #include <unordered_set>
@@ -15,7 +16,7 @@ string present(const Json& row, size_t index) {
     return row.size() > index && row[index].is_string() ? row[index].get<string>() : "";
 }
 struct Rule {
-    enum Type { Lanes, Name, Speed, OneWay, Yellow, NoChange, Section, Closure, LaneCount, Count };
+    enum Type { Lanes, Name, Speed, OneWay, Yellow, NoChange, Section, LaneCount, Count };
     Point a, b;
     Type kind;
     int value = 0, back = 0;
@@ -24,6 +25,7 @@ struct Rule {
 };
 struct Sources {
     vector<Rule> lines;
+    Closures closures;
     vector<std::pair<int, Ring>> zones;
     vector<SignalSite> lights;
     Ring stops, painted;
@@ -102,7 +104,7 @@ struct Sources {
         for (const auto& a : arrayOf(tile, "closures")) {
             size_t i = 2;
             if (active(a, i))
-                add(a, i, Rule::Closure, a[0]);
+                closures.add(a.at(1).get<int>(), a.at(0) == 3, pathOf(a, i));
         }
         for (const auto& a : arrayOf(tile, "stopLine"))
             if (inRange(pairAt(a)))
@@ -310,7 +312,7 @@ struct Sources {
         road.limit = clamp(road.limit, 10, 100);
         road.noOvertake = evidence[Rule::Yellow];
         road.noChange = evidence[Rule::NoChange];
-        road.closed = evidence[Rule::Closure] && best[Rule::Closure] < 3.5f;
+        road.closure = closures.restriction(road.a, road.b);
     }
 };
 
@@ -694,7 +696,23 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     architecture(catalog, *this);
     buildRailway();
     buildWalkways();
+    int streets = 0, closed = 0;
+    for (const auto& road : graph.roads) {
+        if (road.deck)
+            continue;
+        ++streets;
+        closed += int(road.closed());
+    }
+    const bool excessive = closed >= rules::CLOSED_MIN_WARN && closed > rules::CLOSED_SHARE_WARN * streets;
+    if (excessive)
+        log("closures_implausible_share", {{"streets", streets},
+                                           {"closedRoads", closed},
+                                           {"maxShare", rules::CLOSED_SHARE_WARN},
+                                           {"x", c.x},
+                                           {"z", c.z}});
     log("city_ready", {{"roads", graph.roads.size()},
+                       {"streets", streets},
+                       {"closedRoads", closed},
                        {"signals", graph.signals.size()},
                        {"fittedRoads", graph.fit.matched},
                        {"shiftedRoads", graph.fit.shifted},
@@ -792,7 +810,7 @@ Match City::spawn(Point p, Point dir, int layer, bool align) const {
     auto search = [&](float range) {
         graph.edges.visit(p, range, [&](int id) {
             const auto& road = graph.roads[id];
-            if (road.layer() != layer || road.closed || road.width < 3 || road.length() < 3.6f)
+            if (road.layer() != layer || road.closed() || road.width < 3 || road.length() < 3.6f)
                 return;
             for (int sign : {1, -1}) {
                 if (!road.lanes(sign))
