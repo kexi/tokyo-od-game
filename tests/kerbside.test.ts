@@ -29,6 +29,7 @@ import {
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
   KERBSIDE_ASSUMPTIONS,
+  MIRROR_AIM,
   MIRROR_RULE,
   SMALL_SHARE,
   KERB_CAR_BUS_STOP,
@@ -44,6 +45,8 @@ import {
   fitKerb,
   fitMirror,
   kindAt,
+  mirrorAim,
+  MIRROR_MIDDLE,
   outline,
   overlap,
   pavementWalk,
@@ -460,6 +463,7 @@ describe("カーブミラー", () => {
   it("stands across the crossed street from a narrow street's mouth, a mirror to each arm, turned to the driver", () => {
     // Whether one stands is drawn: over many places on the earth, most T's with a 一時停止 have one.
     let seen = 0;
+    const faceCounts = new Set<number>();
     for (let k = 0; k < 40; k++) {
       const f = new LocalFrame(LAT0 + k * 0.01, LON0, 40);
       const lines = tee().map((l) => ({ ...l, coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.01 : c)) }));
@@ -473,13 +477,62 @@ describe("カーブミラー", () => {
       const node = stem.from === nodeOf(graph) ? stem.pts[0] : stem.pts[stem.pts.length - 1];
       // North of the crossed street (the stem comes from the south, z > 0), beyond its edge.
       expect(m.z - node.z).toBeCloseTo(-(4.3 / 2 + 0.35), 1);
-      expect(m.faces).toHaveLength(2);
-      // Each mirror faces back south, one turned east and one west.
+      // One mirror or two. Each faces back south; one alone is turned east, to the arm on the right of a
+      // driver coming north out of the stem; two are turned one east and one west.
+      faceCounts.add(m.faces.length);
       for (const yaw of m.faces) expect(Math.cos(yaw)).toBeGreaterThan(0.3);
-      expect(Math.sign(Math.sin(m.faces[0]))).toBe(-Math.sign(Math.sin(m.faces[1])));
+      if (m.faces.length === 1) expect(Math.sin(m.faces[0])).toBeGreaterThan(0);
+      else expect(Math.sign(Math.sin(m.faces[0]))).toBe(-Math.sign(Math.sin(m.faces[1])));
     }
     expect(seen).toBeGreaterThan(40 * MIRROR_RULE.value.stop - 12);
     expect(seen).toBeLessThan(40);
+    expect([...faceCounts].toSorted()).toEqual([1, 2]);
+  });
+
+  it("leans each mirror down so the driver in the mouth sees the cars coming along its arm, not the sky", () => {
+    // A mirror 3 m up over the north edge, the driver's eye 6.5 m south of it, an arm running east.
+    const p = new Vector3(0, 0, 0);
+    const driver = new Vector3(0, 0, 6.5);
+    const arm = new Vector3(25, 0, 2.5);
+    const { yaw, tilt } = mirrorAim(p, driver, arm);
+    // Face: (cos tilt · sin yaw, −sin tilt, cos tilt · cos yaw). Reflecting the ray from the eye to the
+    // mirror's middle must send it along the arm, to what comes 1 m up.
+    const n = new Vector3(Math.cos(tilt) * Math.sin(yaw), -Math.sin(tilt), Math.cos(tilt) * Math.cos(yaw));
+    const { eye, target } = MIRROR_AIM.value;
+    const inRay = new Vector3(p.x - driver.x, MIRROR_MIDDLE - eye, p.z - driver.z).normalize();
+    const out = inRay.clone().sub(n.clone().multiplyScalar(2 * inRay.dot(n)));
+    const want = new Vector3(arm.x - p.x, target - MIRROR_MIDDLE, arm.z - p.z).normalize();
+    expect(out.distanceTo(want)).toBeLessThan(1e-9);
+    // Down by some degrees (the eye is 1.8 m below, the arm's cars 2 m below at 25 m): not level, not steep.
+    expect(tilt).toBeGreaterThan((4 * Math.PI) / 180);
+    expect(tilt).toBeLessThan((20 * Math.PI) / 180);
+    // Every planned mirror leans down so, one lean to each face.
+    for (let k = 0; k < 20; k++) {
+      const { plan } = mirrorsOf(tee(), "stop", new LocalFrame(LAT0, LON0 + k * 0.0005, 40));
+      for (const m of plan.mirrors) {
+        expect(m.tilts).toHaveLength(m.faces.length);
+        for (const t of m.tilts) expect(t).toBeGreaterThan(0.05);
+      }
+    }
+  });
+
+  it("never leans a mirror so far that its glass meets the pole, however nearly ahead the arm opens", () => {
+    const { leanMost } = MIRROR_AIM.value;
+    const most = (leanMost * Math.PI) / 180;
+    const driver = new Vector3(0, 0, 6.5);
+    // Arms from square across the driver's way (0°) to nearly straight ahead (75°).
+    const leans = [0, 30, 50, 65, 75].map((deg) => {
+      const a = (deg * Math.PI) / 180;
+      return mirrorAim(new Vector3(0, 0, 0), driver, new Vector3(25 * Math.cos(a), 0, -25 * Math.sin(a)))
+        .tilt;
+    });
+    for (const lean of leans) expect(lean).toBeLessThanOrEqual(most);
+    expect(leans.at(-1)).toBeCloseTo(most, 9);
+    // One mirror alone hangs before the pole: the lower edge of its glass stays in front of it.
+    const { diameter, out } = KERBSIDE_SPEC.mirrorFace.mirror;
+    const POLE_RADIUS = 0.038;
+    const lowerEdge = out * Math.cos(most) - (diameter / 2) * Math.sin(most);
+    expect(lowerEdge).toBeGreaterThan(POLE_RADIUS);
   });
 
   it("stands at no signal's junction, and not where the stem or the crossed street is wide", () => {
@@ -535,11 +588,13 @@ describe("カーブミラー", () => {
         expect(pole.kind).toBe("mirrorPole");
         expect(faces.map((f) => f.kind)).toEqual(slot.faces.map(() => "mirrorFace"));
         expect([pole.x, pole.z]).toEqual([slot.x, slot.z]);
-        // Side by side on the pole's bar, each turned outwards: the two discs do not meet.
+        // Two side by side on the pole's bar, each turned outwards: the two discs do not meet. One alone
+        // hangs before the pole.
         const { diameter, out } = KERBSIDE_SPEC.mirrorFace.mirror;
         const rim = diameter / 2 + 0.03;
         const along = (v: { x: number; z: number }) => v.x * Math.cos(pole.yaw) - v.z * Math.sin(pole.yaw);
-        for (const face of faces) {
+        if (faces.length === 1) expect(Math.hypot(faces[0].hang!.x, faces[0].hang!.z)).toBe(0);
+        for (const face of faces.length > 1 ? faces : []) {
           const turned = Math.sin(face.yaw - pole.yaw);
           const centre = along(face.hang!) + turned * out;
           expect(Math.sign(centre)).toBe(Math.sign(turned));
@@ -1198,7 +1253,9 @@ describe("in the world (Kerbside)", () => {
         const faces = things.filter((t) => t.kind === "mirrorFace");
         found = poles.length;
         if (poles.length === 0) continue;
-        expect(faces.length).toBe(2 * poles.length);
+        // One or two mirrors to a pole.
+        expect(faces.length).toBeGreaterThanOrEqual(poles.length);
+        expect(faces.length).toBeLessThanOrEqual(2 * poles.length);
         let solid = 0;
         world.forEachCollider(() => solid++);
         expect(solid).toBe(things.filter((t) => SOLID.has(t.kind)).length);

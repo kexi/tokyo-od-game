@@ -1142,6 +1142,8 @@ async function main(): Promise<void> {
     });
     paving.plan = { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
   };
+  /** How much of a long frame the paving may take (FrameWork's share): a quarter, up to 24 ms. */
+  const PAVING_FRAME_SHARE = { frameShare: 0.25, maxBudgetMs: 24 };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
   /**
@@ -1160,7 +1162,9 @@ async function main(): Promise<void> {
     order: Exclude<PavingArrival, "held"> | "onDecks" | "plan",
   ) => {
     lastPaving = paving;
-    const work = new FrameWork();
+    // A share of long frames too: 銀座's paving (5,965 polygons) was not laid 420 s after a 移動 on a
+    // 4x slower CPU at 4 ms a frame.
+    const work = new FrameWork(4, undefined, PAVING_FRAME_SHARE);
     const started = performance.now();
     const warpsAtStart = warpCount;
     const isWarpedAway = () => warpCount !== warpsAtStart;

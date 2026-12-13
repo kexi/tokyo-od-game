@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { gameStreetGraph } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { smoothCentreline, turnDeg } from "../src/world/centreline";
-import type { RoadAreaPolygon } from "../src/world/pavements";
+import { type RoadAreaPolygon, uniquePolygons } from "../src/world/pavements";
 import { carriagewayWidth, lanesInCarriageway } from "../src/world/laneChange";
 import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
 import { MARKING, markedLength, planMarkings } from "../src/world/roadMarkings";
@@ -69,12 +69,14 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
   it("stays within each rule's budget", () => {
     const tile = "14552-6451";
     const frame = placeFrame(tile);
-    const { sidewalks } = JSON.parse(readFileSync(join(FIXTURES, "sidewalks.json"), "utf8")) as {
-      sidewalks: SidewalkPolygon[];
-    };
-    const { roads } = JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as {
-      roads: RoadAreaPolygon[];
-    };
+    // Once each, as the game lays them: the fixture keeps each ward's copy of a road (pavements.ts).
+    const sidewalks = uniquePolygons(
+      (JSON.parse(readFileSync(join(FIXTURES, "sidewalks.json"), "utf8")) as { sidewalks: SidewalkPolygon[] })
+        .sidewalks,
+    );
+    const roads = uniquePolygons(
+      (JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as { roads: RoadAreaPolygon[] }).roads,
+    );
     // Fitted to PLATEAU's carriageway as the game fits them (plateauRoads.ts).
     const { graph, applied } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile), roads);
     const budget = JSON.parse(readFileSync(join(FIXTURES, "budget.json"), "utf8")) as Record<
@@ -83,8 +85,8 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     >;
     // The place is really there: a budget passes trivially on an empty graph or no sidewalks.
     expect(graph.segments.length).toBeGreaterThan(300);
-    expect(sidewalks.length).toBeGreaterThan(500);
-    expect(roads.length).toBeGreaterThan(300);
+    expect(sidewalks.length).toBeGreaterThan(300);
+    expect(roads.length).toBeGreaterThan(250);
     expect(graph.segments.filter((seg) => seg.plateau).length).toBeGreaterThan(10);
     // The 歩道 the game draws: PLATEAU's and the plan's where PLATEAU draws none (sidewalkPlan.ts).
     const plan = planSidewalks({ graph, frame, paving: sidewalks, roadAreas: roads });

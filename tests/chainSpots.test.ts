@@ -324,10 +324,28 @@ describe("what stands at a place", () => {
     expect(sign?.z).toBeLessThan(6.5);
   });
 
-  it("gives a station already built in PLATEAU only its sign", () => {
-    const probe = world(5, [{ x0: -20, x1: 20, z0: 8, z1: 30, top: 6 }]);
+  it("puts a station's band on the building PLATEAU already has there, and its sign", () => {
+    // A 6.5 m block from 3 m behind the kerb: the band at a canopy's height on its street face.
+    const probe = world(5, [{ x0: -20, x1: 20, z0: 8, z1: 30, top: 6.5 }]);
     const plan = planSpot("fuel_blue", 0, 15, null, probe);
-    expect(built(plan)).toBe("pole");
+    expect(built(plan)).toBe("front");
+    const band = partsOf(plan).find((p) => p.front === "band");
+    expect(band?.y).toBeCloseTo(10 + CANOPY.under);
+    expect(band?.fz).toBeCloseTo(-1);
+    expect((band?.z ?? 0) + (band?.d ?? 0) / 2).toBeCloseTo(8, 1);
+    expect(partsOf(plan).some((p) => p.front === "panel")).toBe(true);
+    // A low block: a shop band's height.
+    const low = partsOf(
+      planSpot("fuel_blue", 0, 15, null, world(5, [{ x0: -20, x1: 20, z0: 8, z1: 30, top: 4 }])),
+    );
+    expect(low.find((p) => p.front === "band")?.y).toBeCloseTo(10 + BAND.bottom);
+  });
+
+  it("stands no pole sign where the street seen from afar is not there", () => {
+    // The street ends at x = 0 (taken as straight, it would run on); the place is level with x = 20.
+    const probe = world(4, []);
+    const ended: ChainProbe = { ...probe, isRoad: (x, z) => x < 0 && probe.isRoad(x, z) };
+    expect(built(planSpot("conv_blue", 20, 12, null, ended))).toBeNull();
   });
 
   it("fits a default canopy round a point and none in a lot too small", () => {
