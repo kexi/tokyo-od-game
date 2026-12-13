@@ -1,8 +1,9 @@
 import { BufferAttribute, Mesh, type Object3D } from "three";
 import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
-import { BuildingFacadeCompute, type BuildingFacadeMetrics } from "./buildingFacadeCompute";
+import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
+import type { SignWalls } from "./signWalls";
 
 /**
  * How long preparations are summed while the town keeps loading before their line is written
@@ -68,8 +69,11 @@ export class BuildingFacadeTally {
   }
 }
 
-/** A mesh's façade attribute and its vertices in the tileset's ECEF frame (the landmark cut reads them). */
-type Prepared = { facade: BufferAttribute; ecef: Float32Array };
+/**
+ * A mesh's façade attribute, its vertices in the tileset's ECEF frame (the landmark cut reads them) and
+ * the walls its 袖看板 hang on (signWalls.ts).
+ */
+type Prepared = { facade: BufferAttribute; ecef: Float32Array; signs: SignWalls | null };
 
 /** Readies a near tile's scene (material, shaders) before it is shown; `signal` aborts when the tile is dropped. */
 export type PrepareScene = (scene: Object3D, tile: Tile, signal: AbortSignal) => Promise<void>;
@@ -83,6 +87,11 @@ export class BuildingFacadePlugin {
   readonly name = "BUILDING_FACADE_PLUGIN";
   private readonly prepared = new WeakMap<Mesh, Prepared>();
   private readonly pending = new Map<Tile, AbortController>();
+  /**
+   * Each near mesh's building records for as long as its tile lives (8 bytes a building), for what stands
+   * on the roofs (Buildings.roofsOf): the tables they were read from are dropped on load-model.
+   */
+  private readonly records = new WeakMap<Mesh, RecordRead["records"]>();
   private readonly tally = new BuildingFacadeTally();
   private disposed = false;
 
@@ -110,6 +119,7 @@ export class BuildingFacadePlugin {
         // dropLoadRecords). A 3D Tiles 1.1 mesh's property table stays on its userData as before.
         const readStart = performance.now();
         const { records, source } = readBuildingRecords(scene, mesh);
+        if (records) this.records.set(mesh, records);
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
         const data = await this.compute.prepare(
@@ -124,7 +134,7 @@ export class BuildingFacadePlugin {
           },
         );
         const facade = new BufferAttribute(data.facade, 2);
-        this.prepared.set(mesh, { facade, ecef: data.ecef });
+        this.prepared.set(mesh, { facade, ecef: data.ecef, signs: data.signs });
         this.throwIfCancelled(controller);
       }
       const hasScenePreparation = this.prepareScene !== undefined;
@@ -152,6 +162,11 @@ export class BuildingFacadePlugin {
     }
   }
 
+  /** The walls the mesh's 袖看板 hang on (null: none), to be read before attach() hands the rest over. */
+  signWalls(mesh: Mesh): SignWalls | null {
+    return this.prepared.get(mesh)?.signs ?? null;
+  }
+
   /** Puts the prepared façade attribute back on (load-model) and hands over the vertices' ECEF copy, once. */
   attach(mesh: Mesh): Float32Array {
     const data = this.prepared.get(mesh);
@@ -160,6 +175,11 @@ export class BuildingFacadePlugin {
     if (isUnprepared) throw new Error("Building tile loaded before façade preparation finished");
     mesh.geometry.setAttribute("facade", data.facade);
     return data.ecef;
+  }
+
+  /** The mesh's building records (null: its tile had none). */
+  recordsOf(mesh: Mesh): RecordRead["records"] {
+    return this.records.get(mesh) ?? null;
   }
 
   /** Writes the preparations' line once the near load is idle (Buildings.update, each frame). */

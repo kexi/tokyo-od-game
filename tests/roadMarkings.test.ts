@@ -224,7 +224,7 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
     expect(MARKING.crosswalkDepth).toBe(CROSSWALK_DEPTH.value);
   });
 
-  it("paints nothing on carriageways under 5.5 m, and no 中央線 on a one-way street", () => {
+  it("paints nothing on carriageways under 5.5 m without PLATEAU's band outside, and no 中央線 on a one-way street", () => {
     const narrow = street(5);
     expect(planMarkings(narrow.graph, narrow.seg, surveyed)).toEqual({ lines: [], bars: [] });
     const oneway = street(9, {}, 1);
@@ -264,5 +264,131 @@ describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
       expect(b.to - b.from).toBe(MARKING.crosswalkDepth);
     }
     expect(planMarkings(graph, seg, surveyed).bars).toEqual([]);
+  });
+
+  it("stops the lines at the 停止線 of the widest other road, not of the street's own width", () => {
+    // A 22 m street through a junction with a 4.3 m lane.
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, -200],
+            [0, 0],
+            [0, 200],
+          ],
+          22,
+        ),
+        line(
+          [
+            [-100, 0],
+            [0, 0],
+          ],
+          4.3,
+        ),
+      ],
+      frame,
+    );
+    const seg = graph.segments.find((s) => s.line.width === 22 && s.length > 150)!;
+    const nearEnd = (plan: MarkingPlan) => {
+      const atJunction = seg.to === graph.segments.find((s) => s.line.width === 4.3)!.to ? "to" : "from";
+      return atJunction === "to" ? seg.length - plan.lines[0].to : plan.lines[0].from;
+    };
+    // At the synthesised 停止線 4.3 / 2 + 1.5 + 6 m back, where the street's own 22 m gave 18.5 m;
+    // where the markings are surveyed and the end has none, just past the lane's carriageway.
+    expect(nearEnd(planMarkings(graph, seg, null))).toBeCloseTo(4.3 / 2 + 1.5 + 6, 6);
+    expect(nearEnd(planMarkings(graph, seg, surveyed))).toBeCloseTo(4.3 / 2 + 1.5 + 1, 6);
+  });
+
+  it("lets a surveyed 停止線 past the middle of a short link cut its lines, not the middle", () => {
+    // A 30 m link between two 12 m cross streets.
+    const cross = (y: number) =>
+      line(
+        [
+          [-200, y],
+          [0, y],
+          [200, y],
+        ],
+        12,
+      );
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, -200],
+            [0, 0],
+            [0, 30],
+            [0, 230],
+          ],
+          12,
+        ),
+        cross(0),
+        cross(30),
+      ],
+      frame,
+    );
+    const seg = graph.segments.find((s) => s.line.width === 12 && Math.abs(s.length - 30) < 0.5)!;
+    expect(planMarkings(graph, seg, surveyed).lines.length).toBeGreaterThan(0);
+    // Traffic into seg.to stops 20 m back, past the middle: nothing is left between the stop lines.
+    const stop = {
+      hasMarkings: true,
+      crossings: [],
+      stopLines: [{ seg, dir: 1, at: seg.length - 20, pos: seg.pts.at(-1)! }],
+    } as unknown as AppliedRegulations;
+    expect(planMarkings(graph, seg, stop).lines).toEqual([]);
+    // A crosswalk 6 m out of the junction at seg.from belongs to it, not to the one at seg.to.
+    const crosswalk = {
+      hasMarkings: true,
+      stopLines: [],
+      crossings: [{ seg, s: 6, pos: seg.pts[0] }],
+    } as unknown as AppliedRegulations;
+    const [first] = planMarkings(graph, seg, crosswalk).lines;
+    expect(first.from).toBeCloseTo(6 + MARKING.crosswalkDepth / 2, 6);
+    expect(seg.length - first.to).toBeCloseTo(12 / 2 + 1.5 + 1, 6);
+  });
+
+  it("stops the lines at a surveyed 停止線, nearer or farther, else at a surveyed 横断歩道's near edge", () => {
+    const graph = new RoadGraph(
+      [
+        line(
+          [
+            [0, -200],
+            [0, 0],
+            [0, 200],
+          ],
+          12,
+        ),
+        line(
+          [
+            [-200, 0],
+            [0, 0],
+            [200, 0],
+          ],
+          12,
+        ),
+      ],
+      frame,
+    );
+    const seg = graph.segments[0];
+    // The junction end of the segment, and the travel into it (dir 1 into seg.to).
+    const isAtTo = graph.nodes.get(seg.to)!.length >= 3;
+    const into: 1 | -1 = isAtTo ? 1 : -1;
+    const backOf = (plan: MarkingPlan) => (isAtTo ? seg.length - plan.lines[0].to : plan.lines[0].from);
+    const stopAt = (back: number) =>
+      ({
+        hasMarkings: true,
+        crossings: [],
+        stopLines: [{ seg, dir: into, at: seg.length - back, pos: seg.pts.at(-1)! }],
+      }) as unknown as AppliedRegulations;
+    const crosswalkAt = (back: number) =>
+      ({
+        hasMarkings: true,
+        stopLines: [],
+        crossings: [{ seg, s: isAtTo ? seg.length - back : back, pos: seg.pts.at(-1)! }],
+      }) as unknown as AppliedRegulations;
+    expect(backOf(planMarkings(graph, seg, surveyed))).toBeCloseTo(12 / 2 + 1.5 + 1, 6);
+    expect(backOf(planMarkings(graph, seg, stopAt(5)))).toBeCloseTo(5, 6);
+    expect(backOf(planMarkings(graph, seg, stopAt(15)))).toBeCloseTo(15, 6);
+    // A crosswalk centred 10 m back, 4 m deep: the lines stop at its near edge, 12 m back.
+    expect(backOf(planMarkings(graph, seg, crosswalkAt(10)))).toBeCloseTo(10 + MARKING.crosswalkDepth / 2, 6);
   });
 });

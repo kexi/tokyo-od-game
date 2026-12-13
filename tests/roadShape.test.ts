@@ -6,8 +6,9 @@ import { gameStreetGraph } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { smoothCentreline, turnDeg } from "../src/world/centreline";
 import type { RoadAreaPolygon } from "../src/world/pavements";
-import { carriagewayWidth } from "../src/world/laneChange";
+import { carriagewayWidth, lanesInCarriageway } from "../src/world/laneChange";
 import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
+import { MARKING, markedLength, planMarkings } from "../src/world/roadMarkings";
 import { leftOf, type RoadLine } from "../src/world/roads";
 import {
   checkShape,
@@ -39,6 +40,12 @@ const noXw = { lines: [], ends: [] };
  *   but three segments' lanes moved onto a sidewalk edge by more than 1 m²: the fixture's widths are
  *   assigned by index (roadFixtures.ts), so its sections do not match PLATEAU's carriageway. On the
  *   real 25 tiles the fit took S4 993 → 930 (area −31 %) and S5 1,009 → 906.
+ * - L1 2, L2 0, L3 0 (2026-12-12): two streets fitted to PLATEAU keep 3.25 / 4.5 m of asphalt outside
+ *   their lines on a side. L2 was 4 before the lanes were counted in PLATEAU's carriageway with a
+ *   停車帯 a direction (laneChange.ts lanesInCarriageway). The fixture's widths are assigned by index,
+ *   so these say little of the city: on the real 25 tiles see knowledge/road-shape-rules.md.
+ * - L4 0 (2026-12-12): every narrow street with PLATEAU's band outside draws its 車道外側線
+ *   (roadMarkings.ts hasRoadsideBands); before, these streets drew no line.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -52,7 +59,7 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
       roads: RoadAreaPolygon[];
     };
     // Fitted to PLATEAU's carriageway as the game fits them (plateauRoads.ts).
-    const { graph } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile), roads);
+    const { graph, applied } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile), roads);
     const budget = JSON.parse(readFileSync(join(FIXTURES, "budget.json"), "utf8")) as Record<
       ShapeRuleId,
       number
@@ -62,7 +69,7 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     expect(sidewalks.length).toBeGreaterThan(500);
     expect(roads.length).toBeGreaterThan(300);
     expect(graph.segments.filter((seg) => seg.plateau).length).toBeGreaterThan(10);
-    const { counts } = checkShape({ graph, frame, sidewalks, roadAreas: roads });
+    const { counts } = checkShape({ graph, frame, sidewalks, roadAreas: roads, applied });
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
@@ -110,6 +117,53 @@ const moat = (x: number) => Math.abs(x) < 15;
 const strip = (x: number) => x > 40 && x < 46;
 /** A 0.3 m dip 10 m long, centred on x = 0. */
 const junctionDip = (x: number) => (Math.abs(x) < 5 ? -0.3 : 0);
+
+/** A 22 m road running north–south at x = e, with a point where a street along x crosses it. */
+const crossRoad = (e: number) =>
+  lineOf(
+    [
+      [e, -60],
+      [e, 0],
+      [e, 60],
+    ],
+    { width: 22 },
+  );
+/** A white lane line of a marking plan from `from` to `to` along the street. */
+const laneLine = (from: number, to: number) => ({
+  kind: "lane" as const,
+  offset: 0,
+  from,
+  to,
+  colour: "white" as const,
+  width: 0.15,
+  dash: null,
+});
+
+/** L3's count on a 9 m street crossing two 22 m roads `gap` m apart (the street's middle piece is judged). */
+const l3Between = (gap: number) => {
+  const street = lineOf([
+    [-60, 0],
+    [0, 0],
+    [gap, 0],
+    [gap + 60, 0],
+  ]);
+  const { graph } = gameStreetGraph([street, crossRoad(0), crossRoad(gap)], noXw, frame, null);
+  return checkShape({ graph, frame, sidewalks: [] }).counts.L3;
+};
+
+/** A 22 m GSI street 100 m long over a PLATEAU carriageway `across` m wide, fitted to it. */
+const graphOn = (across: number) => {
+  const street = lineOf(
+    [
+      [-50, 0],
+      [50, 0],
+    ],
+    { width: 22 },
+  );
+  const areas = [roadArea("carriageway", -60, -across / 2, 60, across / 2)];
+  const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
+  return { graph, areas };
+};
 
 describe("each rule finds what it is for", () => {
   it("S1: a 20° kink at every point of a curve drawn as given (not GSI's), none once smoothed", () => {
@@ -308,6 +362,63 @@ describe("each rule finds what it is for", () => {
     expect(worstOf(split, along(split))).toBeCloseTo(worstOf(whole, along(whole)), 2);
   });
 
+  it("L1/L2: PLATEAU's 16 m two-way carriageway holds one lane a way and a 停車帯, 4.75 m bare a side; 22 m is drawn with two lanes a way", () => {
+    const countsOn = ({ graph, areas }: ReturnType<typeof graphOn>) =>
+      checkShape({ graph, frame, sidewalks: [], roadAreas: areas }).counts;
+    // (16 − 2 × 0.5) / 2 = 7.5 m a way, less a 2.5 m 停車帯: one 3 m lane. One 3.25 m lane a way
+    // lines 6.5 m: (16 − 6.5) / 2 = 4.75 m > 3 m bare.
+    const narrow = graphOn(16);
+    expect(narrow.graph.segments[0].plateau?.width).toBeCloseTo(16, 0);
+    expect(narrow.graph.segments[0].lanes).toBe(1);
+    expect(countsOn(narrow)).toMatchObject({ L1: 1, L2: 0 });
+    // 22 m: (10.5 − 2.5) / 3 = 2 lanes a way, counted from PLATEAU (no JARTIC or OSM here).
+    const wide = graphOn(22);
+    expect(wide.graph.segments[0].plateau?.width).toBeCloseTo(22, 0);
+    expect(wide.graph.segments[0].lanes).toBe(2);
+    expect(wide.graph.segments[0].section?.basis).toBe("plateau");
+    expect(countsOn(wide).L2).toBe(0);
+    // A count lower than the width holds (as JARTIC or OSM may give) is a lane short.
+    wide.graph.segments[0].lanes = 1;
+    expect(countsOn(wide).L2).toBe(1);
+  });
+
+  it("lanesInCarriageway leaves a 停車帯 a direction: one-way 7 m holds 1 lane, 9.5 m 2; two-way 16 m 1, 22 m 2", () => {
+    expect(lanesInCarriageway(7, 0, 1)).toBe(1);
+    expect(lanesInCarriageway(9, 0, 1)).toBe(1);
+    expect(lanesInCarriageway(9.5, 0, 1)).toBe(2);
+    expect(lanesInCarriageway(16, 0, 2)).toBe(1);
+    expect(lanesInCarriageway(22, 0, 2)).toBe(2);
+    expect(lanesInCarriageway(4, 0, 2)).toBe(1);
+  });
+
+  it("L3: a 9 m street between two 22 m roads 40 m apart carries no line; 100 m apart it does", () => {
+    // planMarkings stops each line 22 / 2 + 1.5 + 6 = 18.5 m short of a junction: 40 − 37 m is too
+    // short for lines at all; 100 m keeps 63 m of them.
+    expect(l3Between(40)).toBe(1);
+    expect(l3Between(100)).toBe(0);
+  });
+
+  it("L4: a 4.3 m street on PLATEAU's 7 m carriageway gets its 車道外側線 at the carriageway's edges", () => {
+    const banded = narrowStreetOn(4.3, 7);
+    expect(banded.l4).toBe(0);
+    expect(banded.edges).toHaveLength(2);
+    expect(banded.edges[1]).toBeCloseTo(4.3 / 2 - MARKING.lineWidth / 2, 6);
+    expect(banded.edges[0]).toBeCloseTo(-banded.edges[1], 6);
+    // PLATEAU's carriageway only 0.25 m past each edge: no band to part off, so no line.
+    expect(narrowStreetOn(4.3, 4.8).edges).toEqual([]);
+  });
+
+  it("L3 measures the lines once where they overlap, less every gap once", () => {
+    const plan = { lines: [laneLine(10, 90), laneLine(10, 90), laneLine(50, 95)], bars: [] };
+    expect(
+      markedLength(plan, [
+        [20, 30],
+        [25, 40],
+        [100, 120],
+      ]),
+    ).toBeCloseTo(85 - 20, 6);
+  });
+
   it("S4: a sidewalk with a hole over the lanes (a square round an island of road) does not count the hole", () => {
     const street = lineOf([
       [-50, 0],
@@ -359,3 +470,19 @@ describe("smoothCentreline", () => {
     expect(out).toHaveLength(3);
   });
 });
+
+/** A 100 m one-way street of GSI 幅員 `gsi` on PLATEAU's `plateau` m carriageway: its L4 count and edge lines. */
+function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: number[] } {
+  const street = lineOf(
+    [
+      [-50, 0],
+      [50, 0],
+    ],
+    { width: gsi, oneway: 1 },
+  );
+  const areas = [roadArea("carriageway", -60, -plateau / 2, 60, plateau / 2)];
+  const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
+  const { counts } = checkShape({ graph, frame, sidewalks: [], roadAreas: areas });
+  const edges = planMarkings(graph, graph.segments[0], null).lines.filter((l) => l.kind === "edge");
+  return { l4: counts.L4, edges: edges.map((l) => l.offset).toSorted((a, b) => a - b) };
+}

@@ -150,6 +150,17 @@ export const SHOULDER: Statute<{
 };
 
 /**
+ * 第9条第2項: 停車帯 width, 2.5 m (1.5 m where large vehicles are few). The lane count estimated
+ * from PLATEAU's carriageway leaves room for one on each direction's left (laneChange.ts
+ * lanesInCarriageway; that the room is left is the user's decision, streetAssumptions
+ * PARKING_BAND_RESERVED).
+ */
+export const PARKING_BAND: Statute<{ standard: number; small: number }> = {
+  value: { standard: 2.5, small: 1.5 },
+  source: "構造令 第9条第2項",
+};
+
+/**
  * 第11条第3項: 歩道 width, at least 3.5 m where pedestrian traffic is heavy and 2 m elsewhere
  * (第1項: a 第四種 road has one on each side). The lane resolver takes 3.5 m off each side of a
  * wide GSI 幅員 with no other evidence (src/world/laneChange.ts; applying it there is an assumption).
@@ -265,6 +276,7 @@ export const ROAD_STANDARDS: Readonly<Record<string, Statute<unknown>>> = {
   LANE_WIDTH,
   MEDIAN_TYPE2_CLASS2,
   SHOULDER,
+  PARKING_BAND,
   PAVEMENT_WIDTH,
   CLEARANCE_HEIGHT,
   CLEARANCE_HEIGHT_REDUCED,

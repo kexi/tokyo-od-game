@@ -36,10 +36,14 @@ export type GraphicsSettings = {
    * (the poles themselves and their colliders stay: what the car can hit does not change).
    */
   utilityPoles: "full" | "simple";
+  /** 袖看板 (the lit signs standing out from shops' walls): drawn far, only near by, or none. */
+  signboards: "full" | "simple" | "off";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
   /** How far the ground, imagery and buildings are loaded. */
   viewDistance: "near" | "medium" | "far";
+  /** 屋上の設備 (塔屋, 室外機, 給水タンク …): drawn far, only near by and without 手すり, or none. */
+  rooftops: "full" | "simple" | "off";
   /** Cars on the roads and people on the pavements. */
   traffic: "few" | "normal" | "many";
   antialias: "off" | "on";
@@ -185,6 +189,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "signboards",
+    label: "graphics.signboards",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "rainGlass",
     label: "graphics.rainGlass",
     options: [
@@ -200,6 +213,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
       { value: "far", label: "graphics.far" },
       { value: "medium", label: "graphics.medium" },
       { value: "near", label: "graphics.near" },
+    ],
+  },
+  {
+    key: "rooftops",
+    label: "graphics.rooftops",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
+      { value: "off", label: "graphics.off" },
     ],
   },
   {
@@ -270,9 +292,11 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     kerbside: "full",
     streetLights: "32",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "far",
     traffic: "many",
+    rooftops: "full",
     antialias: "on",
   },
   high: {
@@ -287,9 +311,11 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     kerbside: "full",
     streetLights: "16",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
+    rooftops: "full",
     antialias: "on",
   },
   medium: {
@@ -304,9 +330,11 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     kerbside: "full",
     streetLights: "8",
     utilityPoles: "full",
+    signboards: "full",
     rainGlass: "on",
     viewDistance: "medium",
     traffic: "normal",
+    rooftops: "full",
     antialias: "on",
   },
   low: {
@@ -321,9 +349,11 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     kerbside: "simple",
     streetLights: "0",
     utilityPoles: "simple",
+    signboards: "simple",
     rainGlass: "off",
     viewDistance: "near",
     traffic: "few",
+    rooftops: "simple",
     antialias: "off",
   },
 };
@@ -388,7 +418,11 @@ function matchingPreset(s: GraphicsSettings): GraphicsPreset | "custom" {
 export function parseGraphics(raw: unknown, isMobile: boolean): GraphicsSettings {
   const base = defaultGraphics(isMobile);
   if (typeof raw !== "object" || raw === null) return base;
-  let s = base;
+  // An item added since these were stored takes the stored preset's value: from the default, a computer
+  // on 低 would get a new item at 最高's, and its preset would read カスタム.
+  const preset = (raw as Record<string, unknown>).preset;
+  const isPreset = typeof preset === "string" && Object.hasOwn(PRESETS, preset);
+  let s = isPreset ? withPreset(preset as GraphicsPreset, base) : base;
   for (const item of GRAPHICS_ITEMS) {
     const value = (raw as Record<string, unknown>)[item.key];
     if (typeof value === "string") s = withItem(s, item.key, value);

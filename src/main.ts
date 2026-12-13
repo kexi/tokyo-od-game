@@ -91,8 +91,11 @@ import { ADULT_KG } from "./physics/masses";
 import { Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
+import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
 import { UtilityPoles } from "./world/utilityPoles";
+import { Signboards } from "./world/signboards";
+import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
@@ -148,7 +151,7 @@ import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
 import { CutRelay, GroundCuts } from "./world/groundCuts";
 import type { XwRoadInput } from "./world/expresswayRoads";
-import { Pedestrians, type Pedestrian } from "./world/pedestrians";
+import { Pedestrians, type Pedestrian, type RiderBox } from "./world/pedestrians";
 import {
   RegulationTiles,
   isInForce,
@@ -649,6 +652,12 @@ async function main(): Promise<void> {
   // PLATEAU buildings that stand into a deck are cut down below its soffit as its tile is read.
   // Set here, before the first expressway.update() in the frame loop: no tile is read before it.
   if (expressway) expressway.onCutPoints = (points) => buildings.cutAboveDecks(points);
+  // 屋上の設備 on the near town's roofs. ?rooftops=off leaves them out: the A/B of the pictures and the frames.
+  const rooftops = new Rooftops(scene, {
+    source: buildings,
+    frame: () => frame,
+    isOff: new URLSearchParams(location.search).get("rooftops") === "off",
+  });
   // The landmarks (public/data/landmarks.json) replace their PLATEAU copies: tell the buildings
   // before the first tiles arrive.
   const landmarkEntries = await fetchLandmarks();
@@ -1080,6 +1089,17 @@ async function main(): Promise<void> {
     },
     viewHeight: () => renderer.getDrawingBufferSize(drawingSize).y,
   });
+  // 袖看板 on the walls over the streets (hung with the graph, after the poles and wires they keep clear
+  // of). ?signboards=off leaves them out: the A/B of the pictures and the frames.
+  const isSignboardsOff = new URLSearchParams(location.search).get("signboards") === "off";
+  const signboards = new Signboards(scene, {
+    source: buildings,
+    groundAt: footY,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isHidden: (x, z) => buildings.isHiddenAt(x, z),
+    frame: () => frame,
+    isOff: isSignboardsOff,
+  });
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
   const orbis = new OrbisDevices(
@@ -1259,6 +1279,27 @@ async function main(): Promise<void> {
         ),
       true,
     );
+    await measure("signboards", () => {
+      const { furniture: post, signal } = SIGNBOARD_CLEARANCE.value;
+      const keep = (points: ReadonlyArray<{ x: number; z: number }>, clear: number) =>
+        points.map(({ x, z }) => ({ x, z, clear }));
+      const guides = guideSigns.inPlan();
+      signboards.setStreets(
+        isSignboardsOff ? null : graph,
+        [
+          ...keep(signs.postPositions(), post),
+          ...keep(streetLights.feet(), post),
+          ...keep(utilityPoles.sites(), post),
+          ...keep(guides.feet, post),
+          ...keep(orbis.feet, post),
+          ...keep(
+            control.signalPoles.map((p) => p.pos),
+            signal,
+          ),
+        ],
+        [...utilityPoles.wireLines(), ...guides.spans],
+      );
+    });
     log("road_network_built", {
       durationMs: performance.now() - started,
       cpuMs: work.cpuMs,
@@ -1776,6 +1817,7 @@ async function main(): Promise<void> {
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
+          signboards.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
           kerbside.reanchor(m, q);
@@ -3546,11 +3588,18 @@ async function main(): Promise<void> {
     }
     await kerbside.prewarm();
     setLoading(() => i18n.t("loading.shaders"), 0.95);
+    // The roofs' things, as the poles below: built here even with no roof read yet.
+    await rooftops.ready();
+    rooftops.setPrewarm(true);
     // The poles' parts and wires: built here even with no pole in reach of the start.
     await utilityPoles.ready();
     utilityPoles.setPrewarm(true);
+    await signboards.ready();
+    signboards.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
+    rooftops.setPrewarm(false);
     utilityPoles.setPrewarm(false);
+    signboards.setPrewarm(false);
   };
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
@@ -4493,6 +4542,7 @@ async function main(): Promise<void> {
     env.setShelter(shelter);
     env.update(dt, focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
+    rooftops.update(camera, wall);
     streetLights.update(dt, camera, env, wall);
     utilityPoles.update(camera, wall);
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
@@ -4502,6 +4552,8 @@ async function main(): Promise<void> {
     kerbside.update(camera, wall);
     // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
     buildings.setFacadeClock(env.shownNow(), env.wetness);
+    // After the clock: the signs are lit by the hour it set.
+    signboards.update(camera, wall);
     const isDark = env.nightFactor > 0.25 || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
@@ -5958,6 +6010,34 @@ async function main(): Promise<void> {
     for (const u of patrols) moving("patrol", u, u.position, u.car.forwardSpeed(), u.car.yaw());
     return list;
   };
+  /**
+   * The car bodies people on foot stand for and step round (Pedestrians.carBodies): the player's car
+   * (driven or left standing while they are out of it), the robotaxi and the patrols by their chassis
+   * colliders, and the traffic's cars standing still by their models. Why the traffic only standing:
+   * it does not yet yield to people on foot, so a moving one would sweep them out of its way; one
+   * stopped on a crossing at a red light is walked round instead of through.
+   */
+  const TRAFFIC_STANDING_MPS = 0.5;
+  const walkerCarBodies = (): RiderBox[] => {
+    const boxes: RiderBox[] = [];
+    const ofVehicle = (v: Vehicle) => {
+      const p = v.position();
+      const speed = Math.abs(v.forwardSpeed());
+      boxes.push({ x: p.x, z: p.z, yaw: v.yaw(), half: v.halfLength, halfWidth: v.halfWidth, speed });
+    };
+    ofVehicle(vehicle);
+    if (taxi) ofVehicle(taxi.car);
+    for (const u of patrols) ofVehicle(u.car);
+    traffic.forEachCar((o, speed, kind, halfWidth) => {
+      // A roadway rider is in roadwayRiders already.
+      const isStandingCar = kind !== "bicycle" && Math.abs(speed) < TRAFFIC_STANDING_MPS;
+      if (!isStandingCar) return;
+      const half = halfLengthOf(kind);
+      boxes.push({ x: o.position.x, z: o.position.z, yaw: o.rotation.y, half, halfWidth, speed: 0 });
+    });
+    return boxes;
+  };
+  pedestrians.carBodies = walkerCarBodies;
   // Buildings, poles and gantries round a pose, for the manoeuvres back onto the road.
   const driveClearance = rapierClearance(world, (x, z) => groundY(x, z));
   const taxiWorld = (): TaxiWorld | null =>
@@ -7239,6 +7319,10 @@ async function main(): Promise<void> {
           utilityPoles.suppress();
           return [];
         },
+        signboards: () => {
+          signboards.suppress();
+          return [];
+        },
       },
       loadState: () => ({
         isRoadsLoading: roadsLoading,
@@ -7363,8 +7447,10 @@ async function main(): Promise<void> {
         getMission: () => missions.current,
         kerbside,
         furniture,
+        rooftops,
         streetLights,
         utilityPoles,
+        signboards,
         orbis,
         guideSigns,
         groundY,
