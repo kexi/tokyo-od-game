@@ -945,6 +945,158 @@ pre.notice {
   margin: 2px 0 10px 24px;
 }
 
+.opt-start button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* スタート地点を地図で選ぶ (src/game/startMap.ts): nearly the whole screen, so a phone held sideways
+   (~915×412) still has a map; the search's results float over the map. */
+#start-map {
+  width: min(960px, calc(100vw - 16px));
+  height: min(720px, calc(100dvh - 16px));
+  max-width: none;
+  max-height: none;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+#start-map[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.start-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.start-map-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.start-map-intro {
+  margin: 0;
+}
+.start-map-search {
+  position: relative;
+}
+#start-map-query {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+}
+#start-map-results {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: min(40dvh, 320px);
+  overflow-y: auto;
+  background: #101a2b;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+#start-map-results button {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  margin: 1px 0;
+}
+#start-map-results .kind {
+  opacity: 0.7;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.start-map-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+#start-map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+#start-map-canvas:active {
+  cursor: grabbing;
+}
+.start-map-zoom {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.start-map-zoom button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 20px;
+  background: rgba(16, 26, 43, 0.85);
+}
+.start-map-credit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 1px 6px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.8);
+}
+.start-map-credit a {
+  color: #222;
+}
+.start-map-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#start-map-chosen {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#start-map-go {
+  flex: none;
+  padding: 8px 20px;
+  background: var(--accent);
+  color: #111;
+  border: none;
+  font-weight: 700;
+}
+/* Short screens (a phone sideways): the map before the words. */
+@media (max-height: 500px) {
+  .start-map-intro {
+    display: none;
+  }
+  .start-map-head h2 {
+    font-size: 15px;
+  }
+}
+
 #ai-chip {
   color: var(--accent-2);
 }
