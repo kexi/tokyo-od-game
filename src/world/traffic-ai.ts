@@ -19,6 +19,7 @@ import type { Assumption } from "../expressway/assumptions";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
 import { classOf, isDrivable } from "./roadClass";
+import { headingIn, singleFileRuns, type SingleFileRun } from "./singleFile";
 import { carriagewayWidth, laneCentreOffset } from "./laneChange";
 import {
   ENOUGH_GAP,
@@ -116,6 +117,11 @@ type AiCar = {
   facing: number;
   /** Given up on a face-to-face standoff (FACING_GIVE_UP_S): it leaves once out of view. */
   stuck: boolean;
+  /**
+   * The single-file runs ahead it has claimed, and which end of each it heads for (singleFileWait,
+   * #194): no car enters one of them the other way until it is through. Empty: none.
+   */
+  claims: Array<{ run: SingleFileRun; heading: 0 | 1 }>;
   /** Its class, mass with driver, people and load, and motion for the collisions (massContacts). */
   massClass: MassClass;
   mass: MassiveBody;
@@ -617,6 +623,8 @@ export class TrafficAI {
    * Null where the graph has no expressway.
    */
   private reach: Set<number> | null = null;
+  /** The graph's single-file runs by piece (singleFile.ts, #194), worked out with each new graph. */
+  private singleFile = new Map<Segment, SingleFileRun>();
   private rampLinks = new Map<number, LaneLink>();
   /** The expressway's segments a car may appear on (they lead back to the streets). */
   private xwSpawn: Segment[] = [];
@@ -670,11 +678,13 @@ export class TrafficAI {
       c.seg = hit.seg;
       c.s = c.dir === 1 ? hit.s : hit.seg.length - hit.s;
       c.route = [];
+      c.claims = [];
       kept.push(c);
     }
     this.cars = kept;
     this.graph = graph;
     this.graphAt = this.time;
+    this.singleFile = graph ? singleFileRuns(graph) : new Map();
     const links = graph?.laneLinks ?? [];
     this.reach = graph && links.length > 0 ? reachesStreets(graph) : null;
     const reach = this.reach;
@@ -2246,10 +2256,116 @@ export class TrafficAI {
       : consider(player, 2.2, isPlayerFleeing, 0, lane, beyond > 0 && pf.dot(dir) < -0.5);
     gap = Math.min(gap, this.rightTurnWait(graph, c), this.turnInWait(graph, c));
     if (isRider) gap = Math.min(gap, this.entryWait(graph, c, player, pf, ps));
-    else gap = Math.min(gap, this.riderYieldWait(graph, c));
+    else gap = Math.min(gap, this.riderYieldWait(graph, c), this.singleFileWait(graph, c, reach));
     // The car coming the other way that stands nearest in its way, when it is what holds it (#186).
     const facing = nearestAgainst !== null && nearestAgainstGap <= gap + 1e-6 ? nearestAgainst : null;
     return { gap, playerAhead, facing };
+  }
+
+  /**
+   * Where a traffic car waits before driving into a single-file street (singleFile.ts, #194): route
+   * distance from its centre to a stop line at the mouth of the run it would enter (Infinity: it need
+   * not wait). Each run it enters along the roads it has chosen (`route`, laid as far as the look's
+   * `reach` by lanePath) is claimed for the way it goes once no car is in it, nor has claimed it,
+   * going the other way (isOpposed); until then the car stands at the mouth. Runs joined on to the
+   * first one (through a junction with no other road between) are claimed with it, all or none, so
+   * that a car is not let into one only to meet a car coming out of the next. Claims are kept while
+   * the run is still ahead on its route, and given up once inside it (being in it is the claim then)
+   * or once the route no longer goes there.
+   * Not for a rider (it goes by a car coming the other way: look's isRiderMeeting), nor for a car
+   * under a pilot (its owner drives it; it counts as in a run all the same). Not while the street is
+   * one-way at this hour (Segment.oneway), and not once the car could no longer stop short of the
+   * mouth at its everyday braking: it is committed, and claims the run as it goes in.
+   * Why not wait inside a run for the next one: two cars each in a run either side of a junction,
+   * each waiting for the other's, would stand for good; a car already in a run goes on, claiming what
+   * it can (a meeting there is #186's standoff, given up out of view, as before).
+   * Who goes first when cars come up to both mouths at once: the first the frame's loop drives (the
+   * traffic's order of its cars), as the claim is made at once and the other sees it in the same frame.
+   */
+  private singleFileWait(graph: RoadGraph, c: AiCar, reach: number): number {
+    const runs = this.singleFile;
+    if (c.pilot || runs.size === 0) {
+      c.claims.length = 0;
+      return Infinity;
+    }
+    const here = runs.get(c.seg) ?? null;
+    // The runs entered along the chosen roads: where (route distance from its centre to the mouth),
+    // which end it heads for, from which road, and in which group of runs joined end to end.
+    type Entry = { run: SingleFileRun; heading: 0 | 1; at: number; step: number; group: number };
+    const entries: Entry[] = [];
+    let at = c.seg.length - c.s;
+    let prev = here;
+    let group = 0;
+    for (let i = 0; i < c.route.length; i++) {
+      const step = c.route[i];
+      const run = runs.get(step.seg) ?? null;
+      const isOffRuns = run === null;
+      if (isOffRuns && entries.length > 0) group++;
+      const isEntry = run !== null && run !== prev && step.seg.oneway === 0;
+      if (isEntry) entries.push({ run, heading: headingIn(run, step.seg, step.dir), at, step: i, group });
+      prev = run;
+      at += step.seg.length;
+    }
+    const isClaimed = (e: { run: SingleFileRun; heading: 0 | 1 }) =>
+      c.claims.some((k) => k.run === e.run && k.heading === e.heading);
+    // The claims still ahead on its route; the rest given up.
+    const kept = c.claims.filter((k) => entries.some((e) => e.run === k.run && e.heading === k.heading));
+    c.claims.length = 0;
+    c.claims.push(...kept);
+    const first = entries[0];
+    const isNear = first !== undefined && first.at < reach;
+    if (!isNear) return Infinity;
+    const joined = entries.filter((e) => e.group === first.group && !isClaimed(e));
+    if (joined.length === 0) return Infinity;
+    const isOpposedAny = joined.some((e) => this.isOpposed(c, e.run, e.heading));
+    // In a run already: on, claiming what is free (above).
+    const isInside = here !== null;
+    if (!isOpposedAny || isInside) {
+      for (const e of joined) if (!this.isOpposed(c, e.run, e.heading)) c.claims.push(e);
+      return Infinity;
+    }
+    const mouth = joined[0];
+    const stopAt = mouth.at - this.mouthSetback(graph, c, mouth.step);
+    const brakingM = (c.speed * c.speed) / (2 * Math.max(0.5, c.decel));
+    const isCommitted = stopAt - c.half - 0.25 < brakingM - 0.5;
+    if (isCommitted) {
+      for (const e of joined) c.claims.push(e);
+      return Infinity;
+    }
+    return stopAt + STOP_LINE_GAP;
+  }
+
+  /**
+   * Whether a car other than `c` (null: any) is in `run` heading for its other end, or has claimed it
+   * that way: no car goes in heading for `heading` then. Riders at the left edge are no such car (they
+   * go by one coming the other way).
+   */
+  private isOpposed(c: AiCar | null, run: SingleFileRun, heading: 0 | 1): boolean {
+    for (const o of this.cars) {
+      const isOther = o !== c && o.alive && o.kerbRider === null;
+      if (!isOther) continue;
+      const isInAgainst = this.singleFile.get(o.seg) === run && headingIn(run, o.seg, o.dir) !== heading;
+      if (isInAgainst) return true;
+      for (const k of o.claims) if (k.run === run && k.heading !== heading) return true;
+    }
+    return false;
+  }
+
+  /**
+   * How far short of the node where the car enters route step `step` it stands to wait for a run
+   * (singleFileWait): half the widest other carriageway there (out of the junction), at least 1 m.
+   */
+  private mouthSetback(graph: RoadGraph, c: AiCar, step: number): number {
+    const into = c.route[step];
+    const before = step === 0 ? c.seg : c.route[step - 1].seg;
+    const node = into.dir === 1 ? into.seg.from : into.seg.to;
+    let setback = 1;
+    for (const id of graph.nodes.get(node) ?? []) {
+      const x = graph.segments[id];
+      const isOther = x !== undefined && x !== into.seg && x !== before;
+      if (isOther) setback = Math.max(setback, carriagewayWidth(x) / 2);
+    }
+    return setback;
   }
 
   /**
@@ -3306,6 +3422,7 @@ export class TrafficAI {
       deadEnd: 0,
       facing: 0,
       stuck: false,
+      claims: [],
       xwLane: 0,
       lookGap: null,
       firstSeen: null,
@@ -3485,6 +3602,12 @@ export class TrafficAI {
       );
       if (!placed && isByRider) continue;
       const dir: 1 | -1 = seg.oneway === -1 ? -1 : seg.oneway === 1 ? 1 : this.serial % 2 ? 1 : -1;
+      // Nor into a single-file run another car is in, or has claimed, the other way (#194): it would
+      // meet it face to face.
+      const run = this.singleFile.get(seg);
+      const isAgainstRun =
+        run !== undefined && seg.oneway === 0 && this.isOpposed(null, run, headingIn(run, seg, dir));
+      if (!placed && isAgainstRun) continue;
       // Tokyo's mix: route buses and trucks on the wider roads (their share by the hour, no route
       // bus before 6:00: trafficVolume.ts), motorbikes anywhere.
       const isWide = seg.line.width >= WIDE_ROAD_M;
@@ -3528,6 +3651,7 @@ export class TrafficAI {
         deadEnd: 0,
         facing: 0,
         stuck: false,
+        claims: [],
         xwLane: 0,
         lookGap: null,
         firstSeen: null,

@@ -25,6 +25,7 @@ import { StreetMaterial } from "./streetLights";
 import { retireObject } from "../render/retire";
 import { pavingOnCreases } from "./meshCreases";
 import { drawnGridOf } from "./terrainSurface";
+import { KERB } from "./kerb";
 
 /**
  * 歩道 from PLATEAU 道路モデル LOD2 (2025, PDL1.0): TrafficArea polygons whose tran:function is
@@ -94,8 +95,8 @@ export const WARD_TILES_LOD1: Record<string, string> = {
 const ZOOM = 16;
 /** How long one PLATEAU tile may take before it counts as failed (ms). */
 const TILE_TIMEOUT_MS = 15_000;
-/** Kerb height. PLATEAU LOD2 has no heights across the road; 15 cm is the usual 歩道 kerb. */
-export const KERB = 0.15;
+/** Kerb height (kerb.ts). PLATEAU LOD2 has no heights across the road. */
+export { KERB };
 const EDGE_STEP = 4; // m between vertices along a ring, so the paving follows the terrain
 
 export type PavementKind = "sidewalk" | "island";
