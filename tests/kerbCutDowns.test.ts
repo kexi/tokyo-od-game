@@ -4,8 +4,16 @@ import { LocalFrame } from "../src/geo/frame";
 import { ShapeUtils } from "../src/gpu";
 import { Vector2 } from "../src/gpu/math";
 import { CROSSWALK_STEP, CUT_DOWN_ALONG, CUT_DOWN_HALF, CUT_DOWN_RAMP, KERB } from "../src/world/kerb";
-import { crosswalkCutDowns, cutDownKerb, KerbCutDowns, type KerbCutDown } from "../src/world/kerbCutDowns";
-import { densify } from "../src/world/pavements";
+import {
+  crosswalkCutDowns,
+  cutDownKerb,
+  KerbCutDowns,
+  LAW_CUT_DOWN,
+  type KerbCutDown,
+} from "../src/world/kerbCutDowns";
+import { densify, DRAWN_CUT_DOWN } from "../src/world/pavements";
+import { ROAD_AREA_RAISE } from "../src/world/ribbon";
+import { STREET_LIFT_M } from "../src/world/terrainSurface";
 import { PolygonIndex } from "../src/world/polygonIndex";
 import type { Crossing } from "../src/world/regulations";
 import type { RoadLine } from "../src/world/roads";
@@ -33,6 +41,24 @@ describe("a cut-down's kerb", () => {
     expect(cutDownKerb(cut, 0, -9)).toBeCloseTo(0.07, 9);
     expect(cutDownKerb(cut, 0, 7)).toBeCloseTo(0.07, 9);
     expect(cutDownKerb(cut, 0, -20)).toBe(KERB);
+  });
+
+  it("is drawn 2 cm over the asphalt, which lies over the ground the kerb counts from", () => {
+    // The asphalt as drawn: STREET_LIFT_M over the ground, PLATEAU's ROAD_AREA_RAISE over that.
+    const asphalt = STREET_LIFT_M + ROAD_AREA_RAISE;
+    expect(DRAWN_CUT_DOWN.step - asphalt).toBeCloseTo(CROSSWALK_STEP, 9);
+    expect(DRAWN_CUT_DOWN.step).toBeLessThan(KERB);
+    // Back up to KERB at 5 %.
+    expect(DRAWN_CUT_DOWN.ramp).toBeCloseTo((KERB - DRAWN_CUT_DOWN.step) / 0.05, 9);
+    const drawn = new KerbCutDowns([cut], DRAWN_CUT_DOWN);
+    expect(drawn.kerbAt(0, -7.9)).toBeCloseTo(DRAWN_CUT_DOWN.step, 9);
+    expect(drawn.kerbAt(CUT_DOWN_HALF + DRAWN_CUT_DOWN.ramp / 2, 0)).toBeCloseTo(
+      (DRAWN_CUT_DOWN.step + KERB) / 2,
+      9,
+    );
+    expect(drawn.kerbAt(CUT_DOWN_HALF + DRAWN_CUT_DOWN.ramp, 0)).toBeCloseTo(KERB, 9);
+    // The law's, which the shape rules judge, by default.
+    expect(new KerbCutDowns([cut]).shape).toBe(LAW_CUT_DOWN);
   });
 
   it("takes the lowest of the cut-downs at a point, KERB away from all", () => {
@@ -121,7 +147,11 @@ describe("paving near a cut-down", () => {
     expect(densify(far, cuts)).toHaveLength(densify(far).length);
   });
 
-  it("is cut where it bends, crack-free, its ring edges untouched, on the kerb exactly", () => {
+  it.each([
+    { name: "the law's", shape: LAW_CUT_DOWN },
+    { name: "the drawn", shape: DRAWN_CUT_DOWN },
+  ])("is cut where it bends, crack-free, its ring edges untouched, on $name kerb exactly", ({ shape }) => {
+    const cuts = new KerbCutDowns([cut], shape);
     // As pavements.ts lays it: the ring densified (a vertex where the kerb bends), then triangulated.
     const ring = densify(
       [new Vector2(-12, 6), new Vector2(12, 6), new Vector2(12, 12), new Vector2(-12, 12)],
