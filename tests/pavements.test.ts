@@ -183,10 +183,10 @@ describe("kerbTops (the 歩車道境界ブロック's tops on the paving's edge)
   };
 
   it.each([
-    { name: "counter-clockwise", ring: square },
-    { name: "clockwise", ring: square.toReversed() },
+    { name: "counter-clockwise", ring: TEN_M },
+    { name: "clockwise", ring: TEN_M.toReversed() },
   ])("lies 15 cm wide inside an outer ring ($name), facing up, just over the paving", ({ ring }) => {
-    const b = tops(ring, false);
+    const b = topsOf(ring, false);
     expect(b.idx).toHaveLength(4 * 6);
     const xs = b.pos.filter((_, i) => i % 3 === 0);
     const zs = b.pos.filter((_, i) => i % 3 === 2);
@@ -194,15 +194,15 @@ describe("kerbTops (the 歩車道境界ブロック's tops on the paving's edge)
     expect(xs.filter((x) => Math.abs(x - 0.15) < 1e-9).length).toBeGreaterThan(0);
     expect(xs.every((x) => x >= -1e-9 && x <= 10 + 1e-9)).toBe(true);
     expect(zs.every((z) => z >= -1e-9 && z <= 10 + 1e-9)).toBe(true);
-    expect(ups(b).every((y) => y > 0)).toBe(true);
+    expect(upsOf(b).every((y) => y > 0)).toBe(true);
     const ys = b.pos.filter((_, i) => i % 3 === 1);
     expect(ys.every((y) => y > 1 && y < 1.01)).toBe(true);
   });
 
   it("lies outside a hole: the paving is round it", () => {
-    const b = tops(square, true);
+    const b = topsOf(TEN_M, true);
     const xs = b.pos.filter((_, i) => i % 3 === 0);
     expect(Math.min(...xs)).toBeCloseTo(-0.15, 9);
-    expect(ups(b).every((y) => y > 0)).toBe(true);
+    expect(upsOf(b).every((y) => y > 0)).toBe(true);
   });
 });
