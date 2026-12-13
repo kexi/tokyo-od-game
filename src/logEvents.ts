@@ -2128,6 +2128,42 @@ export const LOG_EVENTS = {
     unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
   }),
   /**
+   * scripts/qa/signClashes.ts counted one sign clash rule (src/world/signClash/rules.ts) at one place
+   * of the running game: the rule, its Japanese title, the violations and the limit in its unit.
+   */
+  sign_clash_rule: info({
+    label: z.string(),
+    place: z.string(),
+    rule: z.enum(["X1", "X2", "X3", "X4"]),
+    title: z.string(),
+    count,
+    limit: z.number(),
+    unit: z.enum(["m", "share"]),
+  }),
+  /**
+   * scripts/qa/signClashes.ts finished a place: the signs and parts judged (all of them for the decks,
+   * those near the car for the buildings), the building colliders standing and the count per rule.
+   */
+  sign_clashes_checked: info({
+    label: z.string(),
+    place: z.string(),
+    start: latLon,
+    parts: count,
+    nearParts: count,
+    signs: counts,
+    nearSigns: counts,
+    buildingColliders: count,
+    radius: z.number(),
+    rules: counts,
+    file: z.string(),
+  }),
+  /** scripts/qa/signClashes.ts could not check a place (the page did not settle, no signs stood). */
+  sign_clashes_place_failed: warning({
+    label: z.string(),
+    place: z.string(),
+    reason: z.string(),
+  }),
+  /**
    * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and
    * their 歩道部 polygons), the graph's segments, whether regulations were applied, the count per
    * rule, how long the rules took and the JSON file with every violation.

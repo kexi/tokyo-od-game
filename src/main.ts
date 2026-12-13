@@ -18,7 +18,7 @@ import {
   Vector3,
 } from "three";
 import type { z } from "zod";
-import { RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
+import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
 import * as i18n from "./i18n";
 import { formatClock, formatDay, formatNumber, formatYen } from "./i18n/format";
@@ -192,6 +192,8 @@ import { letsDriverGo } from "./signals/plan";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
 import { GodMode } from "./game/godMode";
 import { TrafficSigns, loadSignModels, pumpSignFaces } from "./world/signs";
+import { signClashReport } from "./world/signClash/gather";
+import { DeckOverhead } from "./world/deckOverhead";
 import { pumpBoardFaces } from "./world/boardFacePool";
 import {
   bindSignFaceRenderer,
@@ -7886,6 +7888,24 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
+          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // standing now: the decks everywhere, the buildings within `radius` of the car (their
+          // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
+          signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
+            signClashReport({
+              parts: [
+                ...signs.debugClashParts("plate"),
+                ...guideSigns.debugClashParts(),
+                ...(deckPlates?.debugClashParts("deck") ?? []),
+                ...(expresswaySigns?.debugClashParts() ?? []),
+              ],
+              decks: roadGraph ? new DeckOverhead(roadGraph) : null,
+              world,
+              colliders: buildings.tileColliders(),
+              frame,
+              focus: vehicle.position(),
+              radius,
+            }),
           // The last 2,000 log lines: logs.query({ event: /^pursuit_/ }), logs.chain("vio-…"), logs.jsonl().
           logs: recentLogs,
           camera: viewHooks.camera,

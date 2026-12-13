@@ -1,0 +1,247 @@
+import RAPIER from "@dimforge/rapier3d-compat";
+import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "three";
+import { beforeAll, describe, expect, it } from "vitest";
+import { GIRDER_DEPTH } from "../src/expressway/assumptions";
+import { DeckOverhead } from "../src/world/deckOverhead";
+import type { RoadGraph, Segment } from "../src/world/roads";
+import { partOf, tagClashRole } from "../src/world/signClash/gather";
+import { buildingProbe, deckSlabs } from "../src/world/signClash/probes";
+import {
+  checkSignClashes,
+  countByRule,
+  partClass,
+  samplePoints,
+  SIGN_CLASH_RULES,
+  type ClashPart,
+} from "../src/world/signClash/rules";
+
+beforeAll(() => RAPIER.init());
+
+/** An axis-aligned box part from its min and max corners. */
+const box = (
+  role: string,
+  min: [number, number, number],
+  max: [number, number, number],
+  family: ClashPart["family"] = "plate",
+  sign = "0",
+): ClashPart => ({
+  sign,
+  family,
+  role,
+  cls: partClass(role),
+  centre: { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 },
+  half: [
+    { x: (max[0] - min[0]) / 2, y: 0, z: 0 },
+    { x: 0, y: (max[1] - min[1]) / 2, z: 0 },
+    { x: 0, y: 0, z: (max[2] - min[2]) / 2 },
+  ],
+});
+
+/** A deck over x ∈ [−5, 5] (all z): road surface at 8 m, girder 2 m deep. */
+const slabsAt = (x: number) => (Math.abs(x) <= 5 ? [{ top: 8, bottom: 6 }] : []);
+/** A building filling x ∈ [10, 20], z ∈ [−10, 10], up to 30 m. */
+const isInBuilding = (x: number, y: number, z: number) =>
+  x > 10 && x < 20 && Math.abs(z) < 10 && y > 0 && y < 30;
+
+describe("the rule table", () => {
+  it("has the four rules, one per obstacle and part class", () => {
+    expect(SIGN_CLASH_RULES.map((r) => r.id)).toEqual(["X1", "X2", "X3", "X4"]);
+    const pairs = new Set(SIGN_CLASH_RULES.map((r) => `${r.obstacle}/${r.cls}`));
+    expect(pairs.size).toBe(4);
+  });
+
+  it("calls posts, poles and gantry legs supports and the rest panels", () => {
+    for (const role of ["post", "pole", "boardPost", "gantryLeg"]) expect(partClass(role)).toBe("support");
+    for (const role of ["plate", "back", "board", "arm", "band", "truss"])
+      expect(partClass(role)).toBe("panel");
+  });
+});
+
+describe("samplePoints", () => {
+  it("keeps a thin plate's points on its mid-plane, inside the box", () => {
+    const points = samplePoints(box("plate", [0, 2, 0], [0.8, 2.8, 0.01]));
+    expect(points.length).toBeGreaterThan(9);
+    for (const p of points) {
+      expect(p.z).toBeCloseTo(0.005, 6);
+      expect(p.x).toBeGreaterThan(0);
+      expect(p.x).toBeLessThan(0.8);
+    }
+  });
+
+  it("caps a long part's points", () => {
+    expect(samplePoints(box("truss", [0, 0, 0], [40, 2, 2])).length).toBeLessThanOrEqual(600);
+  });
+});
+
+describe("X1・X2: the decks", () => {
+  it("finds a post standing up into a deck, by how far it reaches into the slab", () => {
+    const [v] = checkSignClashes({ parts: [box("post", [0, 0, 0], [0.06, 7, 0.06])], world: { slabsAt } });
+    expect(v.rule).toBe("X1");
+    expect(v.value).toBeGreaterThan(0.8);
+    expect(v.value).toBeLessThanOrEqual(1);
+  });
+
+  it("finds a plate in the slab, and counts a post through the whole slab at its depth", () => {
+    const found = checkSignClashes({
+      parts: [
+        box("post", [0, 0, 0], [0.06, 12, 0.06], "plate", "a"),
+        box("plate", [0, 6.5, 0], [0.6, 7.1, 0.01], "plate", "a"),
+      ],
+      world: { slabsAt },
+    });
+    expect(found.map((v) => v.rule)).toEqual(["X1", "X2"]);
+    expect(found[0].value).toBeGreaterThan(1.7);
+  });
+
+  it("leaves a post under the deck, one beside it and the deck's own signs alone", () => {
+    const found = checkSignClashes({
+      parts: [
+        box("post", [0, 0, 0], [0.06, 5.5, 0.06]),
+        box("post", [6, 0, 0], [6.06, 12, 0.06], "plate", "beside"),
+        box("post", [0, 8, 0], [0.06, 10, 0.06], "deck", "on-deck"),
+        box("gantryLeg", [0, 5, 0], [0.3, 9, 0.3], "deck", "hung"),
+      ],
+      world: { slabsAt },
+    });
+    expect(found).toEqual([]);
+  });
+});
+
+describe("X3・X4: the buildings", () => {
+  it("finds a post standing inside a building and a board reaching into one", () => {
+    const found = checkSignClashes({
+      parts: [
+        box("pole", [12, 0, 0], [12.3, 6, 0.3], "guide", "1"),
+        box("board", [9, 5, 0], [11, 7, 0.02], "guide", "2"),
+      ],
+      world: { isInBuilding },
+    });
+    expect(found.map((v) => [v.rule, v.sign])).toEqual([
+      ["X3", "1"],
+      ["X4", "2"],
+    ]);
+    expect(found[0].value).toBe(1);
+    expect(found[1].value).toBeGreaterThan(0.3);
+    expect(found[1].value).toBeLessThan(0.7);
+  });
+
+  it("keeps one violation per sign and rule, its worst part", () => {
+    const found = checkSignClashes({
+      parts: [box("plate", [9.5, 2, 0], [10.5, 3, 0.01]), box("back", [9.5, 2, 0], [12, 3, 0.01])],
+      world: { isInBuilding },
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0].role).toBe("back");
+  });
+
+  it("finds nothing without a probe", () => {
+    const parts = [box("pole", [12, 0, 0], [12.3, 6, 0.3])];
+    expect(checkSignClashes({ parts, world: {} })).toEqual([]);
+    expect(countByRule([])).toEqual({ X1: 0, X2: 0, X3: 0, X4: 0 });
+  });
+});
+
+/** A closed box as a Rapier trimesh (12 triangles). */
+function boxTrimesh(world: RAPIER.World, min: [number, number, number], max: [number, number, number]) {
+  const [x0, y0, z0] = min;
+  const [x1, y1, z1] = max;
+  const v = new Float32Array([
+    x0,
+    y0,
+    z0,
+    x1,
+    y0,
+    z0,
+    x1,
+    y1,
+    z0,
+    x0,
+    y1,
+    z0,
+    x0,
+    y0,
+    z1,
+    x1,
+    y0,
+    z1,
+    x1,
+    y1,
+    z1,
+    x0,
+    y1,
+    z1,
+  ]);
+  const i = new Uint32Array([
+    0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6,
+    5,
+  ]);
+  return world.createCollider(RAPIER.ColliderDesc.trimesh(v, i));
+}
+
+describe("buildingProbe", () => {
+  it("tells inside from outside by the crossings above, per collider", () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const tower = boxTrimesh(world, [0, 0, 0], [10, 30, 10]);
+    // The same building again (a parent tile and its child both standing): still inside.
+    const twin = boxTrimesh(world, [0, 0, 0], [10, 30, 10]);
+    // An overhang: a slab over the street at 5–6 m.
+    const overhang = boxTrimesh(world, [12, 5, 0], [16, 6, 10]);
+    // Terrain (not a building): never counted.
+    const ground = boxTrimesh(world, [-50, -2, -50], [50, 0.001, 50]);
+    world.step();
+    const isIn = buildingProbe(world, [tower, twin, overhang]);
+    expect(isIn(5, 10, 5)).toBe(true);
+    expect(isIn(5, 31, 5)).toBe(false);
+    expect(isIn(-1, 10, 5)).toBe(false);
+    expect(isIn(14, 3, 5)).toBe(false);
+    expect(isIn(14, 5.5, 5)).toBe(true);
+    expect(isIn(30, 0.5, 5)).toBe(false);
+    expect(ground.handle).not.toBe(tower.handle);
+  });
+});
+
+describe("partOf", () => {
+  it("turns an instance into its box through the instance's matrix, and skips a hidden one", () => {
+    const mesh = tagClashRole(
+      new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial(), 2),
+      "post",
+    );
+    const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
+    mesh.setMatrixAt(0, new Matrix4().compose(new Vector3(3, 2, 1), turn, new Vector3(0.1, 4, 2)));
+    mesh.setMatrixAt(1, new Matrix4().makeScale(0, 0, 0));
+    const part = partOf(mesh, 0, "plate", "7");
+    expect(part?.cls).toBe("support");
+    expect(part?.centre).toEqual({ x: 3, y: 2, z: 1 });
+    // The x half (0.05) turned onto −z, the z half (1) onto +x.
+    expect(part?.half[0].z).toBeCloseTo(-0.05, 6);
+    expect(part?.half[1].y).toBeCloseTo(2, 6);
+    expect(part?.half[2].x).toBeCloseTo(1, 6);
+    expect(partOf(mesh, 1, "plate", "7")).toBeNull();
+    const untagged = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial(), 1);
+    expect(partOf(untagged, 0, "plate", "7")).toBeNull();
+  });
+});
+
+/** A straight deck along x from −50 to 50 at height y, 10 m wide. */
+const deckSeg = (structure: "viaduct" | "tunnel", y: number) =>
+  ({
+    line: { width: 10, structure, level: structure === "viaduct" ? 1 : -1, coords: [], kind: "highway" },
+    pts: [new Vector3(-50, y, 0), new Vector3(50, y, 0)],
+    elev: [y, y],
+  }) as unknown as Segment;
+
+describe("deckSlabs", () => {
+  it("hangs a viaduct's slab GIRDER_DEPTH under its surface, and leaves a tunnel out", () => {
+    const viaduct = deckSeg("viaduct", 12);
+    const tunnel = deckSeg("tunnel", -10);
+    const graph = {
+      segments: [viaduct, tunnel],
+      nearestOn: (_: Segment, p: Vector3) => ({ dist: Math.abs(p.z), s: p.x + 50 }),
+      surfaceY: (s: Segment) => s.elev?.[0] ?? null,
+    } as unknown as RoadGraph;
+    const slabs = deckSlabs(new DeckOverhead(graph));
+    expect(slabs(0, 0)).toEqual([{ top: 12, bottom: 12 - GIRDER_DEPTH.value }]);
+    expect(slabs(0, 5.4)).toHaveLength(1);
+    expect(slabs(0, 6)).toEqual([]);
+  });
+});

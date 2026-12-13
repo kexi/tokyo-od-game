@@ -1,0 +1,139 @@
+import type RAPIER from "@dimforge/rapier3d-compat";
+import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "three";
+import type { LocalFrame } from "../../geo/frame";
+import type { DeckOverhead } from "../deckOverhead";
+import { buildingProbe, deckSlabs } from "./probes";
+import {
+  checkSignClashes,
+  countByRule,
+  partClass,
+  SIGN_CLASH_RULES,
+  type ClashPart,
+  type ClashRuleId,
+  type ClashViolation,
+  type SignFamily,
+} from "./rules";
+
+/**
+ * The signs as drawn, turned into the rules' boxes (rules.ts ClashPart), and the check over them
+ * that the review hook runs (main.ts window.__game.debug.signClashes). Each sign class tags its
+ * meshes with the role they draw (tagClashRole) and reads its instances back through partOf.
+ */
+
+const ROLE_KEY = "clashRole";
+
+/** Marks a sign mesh with the role it draws (MEMBER_ROLES, "plate", "back" or "board"). */
+export function tagClashRole<T extends InstancedMesh>(mesh: T, role: string): T {
+  mesh.userData[ROLE_KEY] = role;
+  return mesh;
+}
+
+const box = new Box3();
+const instance = new Matrix4();
+const world = new Matrix4();
+const linear = new Matrix3();
+const v = new Vector3();
+
+/**
+ * The box of instance `i` of a tagged mesh: its geometry's box through the mesh's and the instance's
+ * matrices. Null for an untagged mesh and for a hidden instance (its matrix scaled to 0).
+ */
+export function partOf(mesh: InstancedMesh, i: number, family: SignFamily, sign: string): ClashPart | null {
+  const role = mesh.userData[ROLE_KEY] as string | undefined;
+  if (role === undefined) return null;
+  const geometry = mesh.geometry;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  box.copy(geometry.boundingBox ?? box.makeEmpty());
+  if (box.isEmpty()) return null;
+  mesh.updateMatrixWorld();
+  mesh.getMatrixAt(i, instance);
+  world.multiplyMatrices(mesh.matrixWorld, instance);
+  const isHidden = Math.abs(world.determinant()) < 1e-12;
+  if (isHidden) return null;
+  const centre = box.getCenter(new Vector3()).applyMatrix4(world);
+  const size = box.getSize(v);
+  linear.setFromMatrix4(world);
+  const axis = (x: number, y: number, z: number) => {
+    const a = new Vector3(x, y, z).applyMatrix3(linear);
+    return { x: a.x, y: a.y, z: a.z };
+  };
+  return {
+    sign,
+    family,
+    role,
+    cls: partClass(role),
+    centre: { x: centre.x, y: centre.y, z: centre.z },
+    half: [axis(size.x / 2, 0, 0), axis(0, size.y / 2, 0), axis(0, 0, size.z / 2)],
+  };
+}
+
+export type SignClashOptions = {
+  /** Every sign part standing now (each class's debugClashParts). */
+  parts: readonly ClashPart[];
+  /** The decks over the streets (from the road graph), null without one. */
+  decks: DeckOverhead | null;
+  world: RAPIER.World;
+  /** The building tiles' colliders standing now (Buildings.tileColliders). */
+  colliders: readonly RAPIER.Collider[];
+  frame: LocalFrame;
+  /** The player: the buildings are judged only within `radius` of it, where their colliders stand. */
+  focus: Vector3;
+  /** m; BUILDING_COLLIDER_RADIUS less a margin by default (the caller's). */
+  radius: number;
+};
+
+export type SignClashReport = {
+  rules: Array<{ id: ClashRuleId; title: string; unit: string; limit: number; count: number }>;
+  /** Parts and signs looked at: all of them for X1・X2, those within `radius` for X3・X4. */
+  checked: {
+    parts: number;
+    signs: Record<SignFamily, number>;
+    nearParts: number;
+    nearSigns: Record<SignFamily, number>;
+    radius: number;
+    buildingColliders: number;
+  };
+  violations: Array<ClashViolation & { lat: number; lon: number }>;
+};
+
+const signsOf = (parts: readonly ClashPart[]): Record<SignFamily, number> => {
+  const seen: Record<SignFamily, Set<string>> = { plate: new Set(), guide: new Set(), deck: new Set() };
+  for (const p of parts) seen[p.family].add(p.sign);
+  return { plate: seen.plate.size, guide: seen.guide.size, deck: seen.deck.size };
+};
+
+/** The rules over the signs standing now: the decks everywhere, the buildings near the player. */
+export function signClashReport(o: SignClashOptions): SignClashReport {
+  const near = o.parts.filter((p) => Math.hypot(p.centre.x - o.focus.x, p.centre.z - o.focus.z) <= o.radius);
+  const onDecks =
+    o.decks && !o.decks.isEmpty
+      ? checkSignClashes({ parts: o.parts, world: { slabsAt: deckSlabs(o.decks) } })
+      : [];
+  const inBuildings = checkSignClashes({
+    parts: near,
+    world: { isInBuilding: buildingProbe(o.world, o.colliders) },
+  });
+  const violations = [...onDecks, ...inBuildings];
+  const counts = countByRule(violations);
+  return {
+    rules: SIGN_CLASH_RULES.map((r) => ({
+      id: r.id,
+      title: r.title,
+      unit: r.unit,
+      limit: r.limit,
+      count: counts[r.id],
+    })),
+    checked: {
+      parts: o.parts.length,
+      signs: signsOf(o.parts),
+      nearParts: near.length,
+      nearSigns: signsOf(near),
+      radius: o.radius,
+      buildingColliders: o.colliders.length,
+    },
+    violations: violations.map((x) => {
+      const g = o.frame.toGeodetic(new Vector3(x.at.x, x.at.y, x.at.z));
+      return { ...x, lat: Math.round(g.lat * 1e6) / 1e6, lon: Math.round(g.lon * 1e6) / 1e6 };
+    }),
+  };
+}
