@@ -420,6 +420,18 @@ export class EmergencyResponse {
     this.close();
   }
 
+  /**
+   * ゴッドモード (game/godMode.ts): the patrol car does not follow the driver who left. Unlike
+   * cancelPursuit the scene stays: the ambulance called for the victim still comes and takes them.
+   */
+  dropPursuit(): void {
+    if (!this.pursuit) return;
+    this.pursuit = null;
+    const pol = this.responders.police;
+    this.stopSiren(pol);
+    pol.root.visible = false;
+  }
+
   /** A witness reported the plate: a patrol car comes after the fleeing driver. */
   private startPursuit(now: number, player: Vector3): void {
     const pol = this.responders.police;
