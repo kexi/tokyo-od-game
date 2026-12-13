@@ -13,7 +13,10 @@ constexpr float gap = .30f;
 constexpr float sampleSpacing = .8f;
 
 float constrained(const Road& road, int sign, Point p, float width, float target) {
-    const float room = road.laneWidth(sign) * .5f - width - .06f;
+    // Only an undivided, one-lane street has no neighbouring lane to cross.
+    const bool single = road.forward + road.backward == 1;
+    const float span = single ? road.width : road.laneWidth(sign);
+    const float room = span * .5f - width - .06f;
     if (room <= 0)
         return 0;
     const float offset = dot(p - road.start(sign), left(road.direction(sign))) - road.laneOffset(sign);
@@ -41,15 +44,18 @@ vector<Inset> findInsets(const City& city, const Route& route, VehicleBody body)
             const float t = (float(j) + .5f) / count;
             const auto p = mix(a, b, t);
             const float y = road.height(p) + .06f;
-            if (!city.blocked(p, y, target))
+            const auto clear = [&](Point center) {
+                return !city.blocked(center, y, target) && !city.onSidewalk(center + side * target) &&
+                       !city.onSidewalk(center - side * target);
+            };
+            if (clear(p))
                 continue;
-            // At a general obstruction the driver must still stop. Only correct a
-            // near miss with room to spare inside this particular painted lane.
+            // At a general obstruction the driver must still stop.
             float best = 0;
             for (int k = 1; k <= 8 && !best; k++) {
                 for (const float sign : {-1.f, 1.f}) {
                     const auto shift = constrained(road, step.sign, p, body.halfWidth, sign * .1f * k);
-                    if (!shift || city.blocked(p + side * shift, y, target))
+                    if (!shift || !clear(p + side * shift))
                         continue;
                     best = shift;
                     break;
@@ -100,6 +106,7 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
             const auto shift = constrained(road, step.sign, p, body.halfWidth, lo + hi);
             const auto candidate = p + side * shift;
             const bool safe = road.layer() == 0 && at < route.length() && shift != 0 &&
+                              !city.onSidewalk(candidate + side * std::copysign(body.halfWidth, shift)) &&
                               !city.blocked(candidate, road.height(p) + .06f, body.halfWidth + .04f);
             corrected.append(safe ? candidate : p, step);
         }

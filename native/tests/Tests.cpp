@@ -1572,6 +1572,36 @@ void checkLaneClearance(City& city) {
     require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
     require(clearDeparture(city, departure, playerBody), "an overhead passage does not block a departure");
 }
+void checkKerbAhead(City& city) {
+    // The kerb from tests/kerbAhead.test.ts closes in by 1.06 m over 24 m.
+    Road road;
+    road.a = {0, 0};
+    road.b = {0, -600};
+    road.limit = 60;
+    resolveLanes(road, 12, {.direction = 1});
+    auto& graph = city.graph;
+    graph.build({road});
+    city.surfaces = Grid(24);
+    city.surfaces.add(int(city.polygons.size()), {-6, -600}, {0, 0});
+    city.polygons.push_back(
+        {Feature::Walk, {{{-6, 0}, {-1.52f, 0}, {-1.52f, -200}, {-.46f, -224}, {-.46f, -600}, {-6, -600}}}});
+    Guidance guide;
+    guide.install(city, graph.trace({{0, 1}}, 20, 590));
+    Driver driver;
+    driver.car.p = guide.route.path.front();
+    driver.car.yaw = pi;
+    driver.speed = 50 / 3.6f;
+    float least = 100;
+    for (int step = 0; step < 25 * 120 && -driver.car.p.z < 320; ++step) {
+        guide.along = guide.route.project(driver.car.p, guide.along - 3, guide.along + 12);
+        driver.follow(50 / 3.6f, driver.steerTowards(guide), 1.f / 120, 0);
+        const float kerb = mix(1.52f, .46f, saturate((-driver.car.p.z - 200) / 24));
+        least = std::min(least, kerb + driver.car.p.x - playerBody.halfWidth);
+    }
+    require(-driver.car.p.z > 300 && least > .3f, "the body clears a narrowing kerb by 30 cm at 50 km/h");
+    city.surfaces = Grid(24);
+    city.polygons.pop_back();
+}
 void checkEntryYield(City& city) {
     const Point origin{23100, 4190};
     const auto road = [&](Point a, Point b, float survey) {
@@ -1929,6 +1959,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkTerraces(city);
     checkWater(city);
     checkLaneClearance(city);
+    checkKerbAhead(city);
     checkRightTurn(city);
     checkEntryYield(city);
     checkRainCover(city);
