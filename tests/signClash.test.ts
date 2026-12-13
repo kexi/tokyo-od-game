@@ -39,6 +39,8 @@ const box = (
 
 /** A deck over x ∈ [−5, 5] (all z): road surface at 8 m, girder 2 m deep. */
 const slabsAt = (x: number) => (Math.abs(x) <= 5 ? [{ top: 8, bottom: 6 }] : []);
+/** slabsAt's deck over a lower one (surface at 3 m, girder 2 m). */
+const twoDecksAt = (x: number) => [...slabsAt(x), { top: 3, bottom: 1 }];
 /** A building filling x ∈ [10, 20], z ∈ [−10, 10], up to 30 m. */
 const isInBuilding = (x: number, y: number, z: number) =>
   x > 10 && x < 20 && Math.abs(z) < 10 && y > 0 && y < 30;
@@ -91,6 +93,15 @@ describe("X1・X2: the decks", () => {
     });
     expect(found.map((v) => v.rule)).toEqual(["X1", "X2"]);
     expect(found[0].value).toBeGreaterThan(1.7);
+  });
+
+  it("judges a deck's plate whose deck is known against the other decks alone", () => {
+    // A plate on a lower deck (surface at 3 m) whose top reaches the slab of slabsAt (6–8 m).
+    const plate = { ...box("post", [0, 3, 0], [0.06, 7, 0.06], "deck", "under-ramp"), standsOn: 3 };
+    const [v] = checkSignClashes({ parts: [plate], world: { slabsAt: twoDecksAt } });
+    expect(v.rule).toBe("X1");
+    const low = { ...box("post", [0, 3, 0], [0.06, 5, 0.06], "deck", "clear"), standsOn: 3 };
+    expect(checkSignClashes({ parts: [low], world: { slabsAt: twoDecksAt } })).toEqual([]);
   });
 
   it("leaves a post under the deck, one beside it and the deck's own signs alone", () => {

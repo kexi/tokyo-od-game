@@ -153,6 +153,8 @@ export async function loadSignModels(): Promise<void> {
  */
 /** Time a building check (update) may spend on X3・X4 before leaving the rest to the next one (ms). */
 const BUILDING_BUDGET_MS = 3;
+/** How soon a building check that ran out of budget is taken up again (ms; the round is 2 s). */
+const CATCH_UP_MS = 250;
 const SMALL_LAYERS = 104;
 const LARGE_LAYERS = 17;
 /** A plate this wide or high (mm) takes a large layer: the 90 cm boards. */
@@ -509,6 +511,10 @@ export class TrafficSigns {
   private posts: Post[] = [];
   private body: RAPIER.RigidBody | null = null;
   private lastCheck = 0;
+  /** The last building check ran out of its budget with columns left to judge. */
+  private isBehind = false;
+  /** The graph the decks' plates were last judged on (judgeDeckPosts). */
+  private deckJudgedOn: RoadGraph | null = null;
   private hiddenCounts: HiddenCounts = { single: 0, doubleFirst: 0, doubleSecond: 0, doubleWhole: 0 };
   private readonly reportedRoles = new Set<MemberRole>();
   private faceMeshes: FaceMesh[] = [];
@@ -525,6 +531,8 @@ export class TrafficSigns {
     private readonly family: SignFamily = "plate",
     /** The building tiles' colliders standing now (Buildings.tileColliders), for X3・X4. */
     private readonly buildingColliders: () => readonly RAPIER.Collider[] = () => [],
+    /** The road graph now (the decks' plates are judged against its decks: judgeDeckPosts). */
+    private readonly graphNow: () => RoadGraph | null = () => null,
   ) {}
 
   /**
@@ -623,7 +631,7 @@ export class TrafficSigns {
         if (column.hidden) continue;
         for (const [mesh, i] of column.refs) {
           const part = partOf(mesh, i, family, String(n));
-          if (part) out.push(part);
+          if (part) out.push(post.deck ? { ...part, standsOn: post.deck.baseY } : part);
         }
       }
     return out;
@@ -664,18 +672,25 @@ export class TrafficSigns {
    */
   update(focus: Vector3, now: number): void {
     this.pumpFaces();
-    if (now - this.lastCheck < 2000) return;
+    if (this.family === "deck") this.judgeDeckPosts();
+    // Columns left unjudged by the last check's budget are taken up sooner than the 2 s round.
+    const wait = this.isBehind ? CATCH_UP_MS : 2000;
+    if (now - this.lastCheck < wait) return;
     this.lastCheck = now;
     this.lastFocus = focus.clone();
     this.wantFaces(focus);
+    this.isBehind = false;
     const colliders = this.buildingColliders();
     const key = collidersKey(colliders);
     let probe: ((x: number, y: number, z: number) => boolean) | null = null;
     const started = performance.now();
     let changed = false;
     let clashing = 0;
-    for (const post of this.posts) {
-      if (post.hidden || post.pos.distanceTo(focus) > 200) continue;
+    // Nearest first: the budget goes to what the player sees first.
+    const near = this.posts
+      .filter((post) => !post.hidden && post.pos.distanceTo(focus) <= 200)
+      .toSorted((a, b) => a.pos.distanceTo(focus) - b.pos.distanceTo(focus));
+    for (const post of near) {
       for (const [k, column] of post.columns.entries()) {
         if (column.hidden) continue;
         const isFootInside = column.feet.some((p) => {
@@ -685,15 +700,14 @@ export class TrafficSigns {
         // X3・X4 (src/world/signClash): a plate in a wall, a post in a tower taller than the foot
         // test's ray, a plate on a signal pole (no feet of its own). A few ms each check at most;
         // the columns left over are looked at in the next one.
-        const isToJudge =
-          !isFootInside &&
-          colliders.length > 0 &&
-          column.buildingKey !== key &&
-          performance.now() - started < BUILDING_BUDGET_MS;
+        const isUnjudged = !isFootInside && colliders.length > 0 && column.buildingKey !== key;
+        const isToJudge = isUnjudged && performance.now() - started < BUILDING_BUDGET_MS;
+        if (isUnjudged && !isToJudge) this.isBehind = true;
         let isClashing = false;
         if (isToJudge) {
           probe ??= buildingProbe(this.world, colliders);
-          isClashing = clashesOf(column.refs, this.family, { isInBuilding: probe }).length > 0;
+          const clashes = clashesOf(column.refs, this.family, { isInBuilding: probe }, post.deck?.baseY);
+          isClashing = clashes.length > 0;
           column.buildingKey = key;
         }
         if (!isFootInside && !isClashing) continue;
@@ -705,6 +719,21 @@ export class TrafficSigns {
     }
     if (clashing > 0) log("sign_clashes_hidden", { family: this.family, deck: 0, building: clashing });
     if (changed) log("sign_columns_hidden", { ...this.hiddenCounts, posts: this.posts.length });
+  }
+
+  /**
+   * The decks' plates (family "deck"): X1・X2 against the graph's other decks, once for each graph
+   * (the plates stand with the expressway's tiles, the graph comes with the roads: either may be
+   * first). A few posts: done at once.
+   */
+  private judgeDeckPosts(): void {
+    const graph = this.graphNow();
+    const isJudged = graph === null || graph === this.deckJudgedOn || this.posts.length === 0;
+    if (isJudged) return;
+    this.deckJudgedOn = graph;
+    for (const _ of this.hideIntoDecks(graph)) {
+      /* at once */
+    }
   }
 
   /** Hides a column's instances and takes its colliders away; the post is hidden with its last column. */
@@ -725,18 +754,21 @@ export class TrafficSigns {
    * X1・X2 (src/world/signClash) once the posts stand: a column whose post or plates run into an
    * expressway deck over it (a ramp coming down near the ground, a viaduct low over the pavement) is
    * hidden. The graph has every deck at once, so this is done where they are built, for all of them.
-   * The decks' own plates are not judged (they stand on their deck).
+   * The decks' own 323・325 are judged against the other decks (a ramp over their 壁高欄), once the
+   * graph they are judged on is in (judgeDeckPosts).
    */
   private *hideIntoDecks(graph: RoadGraph): Generator<void> {
-    if (this.family === "deck") return;
     const decks = new DeckOverhead(graph);
     if (decks.isEmpty) return;
     const world = { slabsAt: deckSlabs(decks) };
     let hidden = 0;
     for (const [n, post] of this.posts.entries()) {
+      // A deck's plate is judged against the other decks alone (rules.ts standsOn).
+      const isUnjudged = this.family === "deck" && post.deck === undefined;
+      if (isUnjudged) continue;
       for (const [k, column] of post.columns.entries()) {
         if (column.hidden) continue;
-        const isIntoDeck = clashesOf(column.refs, this.family, world).length > 0;
+        const isIntoDeck = clashesOf(column.refs, this.family, world, post.deck?.baseY).length > 0;
         if (!isIntoDeck) continue;
         this.hideColumn(post, k);
         hidden++;
@@ -944,6 +976,7 @@ export class TrafficSigns {
       this.instances.end();
       return;
     }
+    this.deckJudgedOn = null;
     const posts: Post[] = mounted.map((m) => ({
       ...m,
       plates: m.designs,

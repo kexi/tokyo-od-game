@@ -73,11 +73,12 @@ export function clashesOf(
   refs: ReadonlyArray<readonly [InstancedMesh, number]>,
   family: SignFamily,
   probes: ClashWorld,
+  standsOn?: number,
 ): ClashViolation[] {
   const parts: ClashPart[] = [];
   for (const [mesh, i] of refs) {
     const part = partOf(mesh, i, family, "");
-    if (part) parts.push(part);
+    if (part) parts.push(standsOn === undefined ? part : { ...part, standsOn });
   }
   return parts.length === 0 ? [] : checkSignClashes({ parts, world: probes });
 }

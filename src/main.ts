@@ -945,6 +945,9 @@ async function main(): Promise<void> {
         world,
         () => true,
         "deck",
+        () => [],
+        // Their own decks aside, they are judged against the others in the graph (a ramp over them).
+        () => roadGraph,
       )
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;

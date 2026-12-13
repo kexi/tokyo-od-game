@@ -71,6 +71,8 @@ import type { ClashPart } from "./signClash/rules";
 const ROUTE_ZOOM = 14;
 /** Time a building check (update) may spend on X3・X4 before leaving the rest to the next one (ms). */
 const BUILDING_BUDGET_MS = 2;
+/** How soon a building check that ran out of budget is taken up again (ms; the round is 2 s). */
+const CATCH_UP_MS = 250;
 const ROAD_ZOOM = 16;
 // Heights, the 3° lean and the gap to the pole: src/signs/mount.ts (片持式 cantilever-f, 路側式
 // double-post on the pavement, 2.5 m).
@@ -153,6 +155,8 @@ export class GuideSigns {
   private generation = 0;
   private lastUpdate = 0;
   private lastCheck = 0;
+  /** The last building check ran out of its budget with signs left to judge. */
+  private isBehind = false;
   private ready: Promise<void>;
   /** The 都市高速's entrances (meta.json, G6): 103・104 stand on the streets before them. */
   private entrances: XwEntrance[] = [];
@@ -482,26 +486,28 @@ export class GuideSigns {
     const wanted = pool.want("guide", boards, eye, eyeLevel);
     for (const s of this.signs) s.isNear = !s.hidden && wanted.has(s.key);
     this.applyLayers();
-    if (now - this.lastCheck < 2000) return;
+    // Signs left unjudged by the last check's budget are taken up sooner than the 2 s round.
+    if (now - this.lastCheck < (this.isBehind ? CATCH_UP_MS : 2000)) return;
     this.lastCheck = now;
+    this.isBehind = false;
     const colliders = this.buildingColliders();
     const key = collidersKey(colliders);
     let probe: ((x: number, y: number, z: number) => boolean) | null = null;
     const started = performance.now();
     let clashing = 0;
-    for (const s of this.signs) {
-      if (s.hidden || Math.hypot(s.plan.pos.x - focus.x, s.plan.pos.z - focus.z) > 200) continue;
+    // Nearest first: the budget goes to what the player sees first.
+    const away = (s: Sign) => Math.hypot(s.plan.pos.x - focus.x, s.plan.pos.z - focus.z);
+    const near = this.signs.filter((s) => !s.hidden && away(s) <= 200).toSorted((a, b) => away(a) - away(b));
+    for (const s of near) {
       const isInside = s.feet.some((f) => {
         const g = this.groundAt(f.x, f.z);
         return g !== null && !this.isOpen(f.x, f.z, g);
       });
       // X3・X4 (src/world/signClash): a board or an arm in a wall, a pole in a tower taller than the
       // foot test's ray. A few ms each check at most; the rest are looked at in the next one.
-      const isToJudge =
-        !isInside &&
-        colliders.length > 0 &&
-        s.buildingKey !== key &&
-        performance.now() - started < BUILDING_BUDGET_MS;
+      const isUnjudged = !isInside && colliders.length > 0 && s.buildingKey !== key;
+      const isToJudge = isUnjudged && performance.now() - started < BUILDING_BUDGET_MS;
+      if (isUnjudged && !isToJudge) this.isBehind = true;
       let isClashing = false;
       if (isToJudge) {
         probe ??= buildingProbe(this.world, colliders);
@@ -523,14 +529,14 @@ export class GuideSigns {
     if (decks.isEmpty) return;
     const world = { slabsAt: deckSlabs(decks) };
     let hidden = 0;
-    for (const [n, s] of this.signs.entries()) {
+    for (const s of this.signs) {
       if (s.hidden) continue;
       if (clashesOf(s.refs, "guide", world).length > 0) {
         this.hide(s);
         hidden++;
       }
-      const checkpoint = n % 16 === 0;
-      if (checkpoint) yield;
+      // A sign a step: one sign's parts are many points (16 a step took up to 27 ms, measured).
+      yield;
     }
     if (hidden > 0) log("sign_clashes_hidden", { family: "guide", deck: hidden, building: 0 });
   }
