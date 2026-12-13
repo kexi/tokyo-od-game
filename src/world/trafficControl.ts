@@ -342,6 +342,12 @@ export function clearSpot(
 const POLE_STEPS_M = [-1, 1, -2, 2, -3, 3, 4, 5, 6, 7, 8];
 /** The same for a 歩行者用灯器's pole beside a crosswalk (m along the street, away from it first). */
 const PED_POLE_STEPS_M = [3.2, -3.2, 4.5, -4.5, 6, -6];
+/**
+ * How much further back from the kerb (m) a 歩行者用灯器's pole may step when every spot along the
+ * kerb is in a carriageway or a crosswalk's mouth: 3 m clears the mouth of a crossing street's
+ * crosswalk (MOUTH_REACH_M past its kerb), where 2 corners at 丸の内 left the pole on 点字ブロック.
+ */
+const PED_POLE_BACK_M = [1.5, 3.2];
 
 /**
  * A 車両用 signal pole as it stands: its foot (y = ground), the traffic its head faces, the arm's
@@ -1520,11 +1526,13 @@ export class TrafficControl {
           graph,
           [
             ...PED_POLE_STEPS_M.map((k) => kerbSpot.clone().addScaledVector(dir, k * side)),
-            ...PED_POLE_STEPS_M.map((k) =>
-              kerbSpot
-                .clone()
-                .add(leftOf(dir, side * 1.5))
-                .addScaledVector(dir, k * side),
+            ...PED_POLE_BACK_M.flatMap((back) =>
+              PED_POLE_STEPS_M.map((k) =>
+                kerbSpot
+                  .clone()
+                  .add(leftOf(dir, side * back))
+                  .addScaledVector(dir, k * side),
+              ),
             ),
           ],
           mouths,

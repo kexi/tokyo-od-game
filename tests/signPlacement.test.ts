@@ -45,6 +45,10 @@ import { design, gatherPosts, mountPost } from "../src/world/signs";
  * alone, 16 for other plates dropped the same way) and 24 posts gained a 407a; no row was lost and
  * no other row changed.
  *
+ * And by posts kept apart (2026-12-13, W7): a new post within 60 cm of another (plates for the
+ * other way's traffic put on nearly the same spot) steps 0.6 or 1.2 m along its street. 17 rows
+ * moved so; none was added or lost and no other row changed.
+ *
  * The inputs are frozen copies of three regs / turnlanes tiles (tests/fixtures/sign-placement, with
  * their sources), so `just fetch-regs` does not rewrite the snapshot.
  *

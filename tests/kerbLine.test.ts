@@ -161,6 +161,39 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     expect(after.pos.x).toBeCloseTo(before.pos.x, 2);
   });
 
+  it("keep two sign posts for opposite traffic apart, not on the same spot", () => {
+    const { graph, seg, kerb } = setUp((h) => h + 0.1);
+    const { pos, dir } = graph.sample(seg, 200);
+    const foot = pos.clone().add(new Vector3(dir.z, 0, -dir.x).multiplyScalar(8 + SIGN_KERB.value));
+    const regs: AppliedRegulations = {
+      crossings: [],
+      signs: [
+        { type: SIGN.noParking, value: 0, pos: foot, travel: dir.clone(), seg, s: 200, dir: 1 },
+        {
+          type: SIGN.noParking,
+          value: 0,
+          pos: foot.clone(),
+          travel: dir.clone().negate(),
+          seg,
+          s: 200,
+          dir: -1,
+        },
+      ],
+      turnRules: [],
+      stopLines: [],
+      stopSigns: [],
+      signals: [],
+      junctionNames: [],
+      footbridges: [],
+      laneUse: [],
+      hasMarkings: false,
+    };
+    const posts = gatherPosts(graph, regs, [], kerb);
+    expect(posts.length).toBe(2);
+    expect(posts[0].pos.distanceTo(posts[1].pos)).toBeGreaterThanOrEqual(0.6 - 1e-6);
+    expect(posts[1].pos.z).toBeCloseTo(posts[0].pos.z, 3);
+  });
+
   it("let a signal pole stand on the 歩道 drawn inside the 幅員 (clearSpot), never on the lanes", () => {
     const { graph, lanes, kerbAt, kerb } = setUp((h) => h + 0.1);
     const onPaving = new Vector3(200, 0, -(kerbAt + 1.2));
