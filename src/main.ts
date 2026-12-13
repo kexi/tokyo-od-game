@@ -135,7 +135,7 @@ import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
 import { Missions } from "./game/missions";
-import { PoiField, storageKeyFor } from "./game/pois";
+import { PoiField } from "./game/pois";
 import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
 import { error as logError, log, newSpan, recentLogs, warn, type Span } from "./log";
 import type { LogFields } from "./logEvents";
@@ -741,14 +741,7 @@ async function main(): Promise<void> {
   scene.add(vehicle.object);
   vehicle.setFrozen(true);
   // The POIs and the buses' view test stand on groundY (declared below, read only once the game runs).
-  const field = new PoiField(
-    scene,
-    pois,
-    categories,
-    (x, z) => groundY(x, z),
-    frame,
-    storageKeyFor(poiFile?.generatedAt ?? "none"),
-  );
+  const field = new PoiField(pois, categories, (x, z) => groundY(x, z), frame);
   const missions = new Missions(field);
   // The floating yellow arrow over the car is not added: the route's green arrows and the navi lead
   // the way, and a pointer through the buildings only distracted.
@@ -1588,8 +1581,6 @@ async function main(): Promise<void> {
   const brain = new NpcBrain();
   const voice = new Voice(() => audio.context);
   nav.voice = voice;
-  const wardTotals = new Map<string, number>();
-  for (const p of pois) wardTotals.set(p.ward, (wardTotals.get(p.ward) ?? 0) + 1);
 
   // ---------- helpers bound to the current frame ----------
   /**
@@ -4657,15 +4648,6 @@ async function main(): Promise<void> {
       lastPoiRefresh = wall;
       field.refresh(geo.lat, geo.lon);
     }
-    for (const p of field.collect(focus)) {
-      const cat = field.category(p.category);
-      score += cat?.points ?? 10;
-      audio.chime();
-      const category = categoryLabel(p.category, cat?.label ?? p.category);
-      toast(i18n.t("toast.found", { name: p.name, category, points: cat?.points ?? 10 }), cat?.color);
-      log("poi_collected", { poiId: p.id, category: p.category, ward: p.ward });
-    }
-    field.update(dt, env.nightFactor);
 
     // A chosen place is reached at the end of the navi's route (the street nearest to it).
     const isRouteDone = nav.route !== null && nav.route.reachesTarget && nav.route.length - nav.lastAt < 25;
@@ -7259,17 +7241,6 @@ async function main(): Promise<void> {
       ahead?.approach.kind === "signal" ? control.state(ahead.approach) : (ahead?.approach.kind ?? "");
     $("#license-points").textContent = i18n.t("hud.licensePoints", { points: law.state.points });
     $("#license-fines").textContent = i18n.t("hud.licenseFines", { fines: formatNumber(law.state.fines) });
-    const inWard = pois.filter((p) => p.ward === wardName);
-    const wardDone = inWard.filter((p) => field.collected.has(p.id)).length;
-    const found = { found: formatNumber(field.collected.size), total: formatNumber(pois.length) };
-    $("#collected").textContent = inWard.length
-      ? i18n.t("hud.collectedWard", {
-          ...found,
-          ward: wardName,
-          wardDone,
-          wardTotal: wardTotals.get(wardName) ?? 0,
-        })
-      : i18n.t("hud.collected", found);
 
     const mission = missions.current;
     if (mission) {
