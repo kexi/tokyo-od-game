@@ -12,9 +12,9 @@ import {
   type BufferGeometry,
   type Material,
   type Scene,
-} from "three";
+} from "../gpu";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";
 import { log, warn } from "../log";
@@ -398,10 +398,12 @@ export class GuideSigns {
   }
 
   private makeNear(s: Sign): void {
+    const kit = this.kit;
+    if (!kit) return;
     const mesh =
       this.nearPool.pop() ??
       new Mesh(
-        this.kit?.face,
+        kit.face,
         new MeshStandardMaterial({
           map: faceTexture(s.key, s.layout),
           // Retroreflective sheeting, as the other signs: a little self-illumination at night.

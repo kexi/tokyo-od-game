@@ -1,6 +1,6 @@
-import { InstancedMesh, type BufferGeometry, type Material, type Matrix4 } from "three";
+import { InstancedMesh, type BufferGeometry, type Material, type Matrix4 } from "../gpu";
 
-/** Retain instance identities: WebGPU's node builder cache includes an InstancedMesh's UUID. */
+/** Keep each batch alive so its matrix and colour buffers can survive a road rebuild. */
 export class RoadInstances {
   private entries: Array<{ mesh: InstancedMesh; used: boolean }> = [];
 

@@ -1,5 +1,5 @@
 // Geometry helpers on lon/lat polylines near Tokyo, shared by scripts/regulations.ts (build) and
-// the game (sign placement). Pure functions: no three.js, no DOM.
+// the game (sign placement). Pure functions: no rendering, no DOM.
 
 export const M_LON = 111_320 * Math.cos((35.7 * Math.PI) / 180);
 export const M_LAT = 110_540;

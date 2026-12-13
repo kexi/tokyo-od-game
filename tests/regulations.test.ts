@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import { parseCoords, streamCsv } from "../scripts/jartic";
 import { anchors, M_LAT as LAT_M, M_LON as LON_M, turnMask } from "../src/world/anchors";

@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Euler, Matrix4, Quaternion, Vector3 } from "three";
+import { Euler, Matrix4, Quaternion, Vector3 } from "../src/gpu/math";
 import { beforeAll, describe, expect, it } from "vitest";
 import { reanchorBody, reanchorCollider } from "../src/physics/reanchor";
 

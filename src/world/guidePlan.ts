@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import type { LocalFrame } from "../geo/frame";
 import { LineGrid } from "./regulations";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";

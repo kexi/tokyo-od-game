@@ -12,7 +12,7 @@ import {
   SRGBColorSpace,
   Vector3,
   type Scene,
-} from "three";
+} from "../gpu";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { RoadPlates } from "./roadPlates";

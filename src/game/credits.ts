@@ -152,7 +152,7 @@ export function renderCredits(sources: Source[], regs: RegulationMeta | null = n
       })
     : text("credits.jartic.editionUnknown");
   const software =
-    "three.js (MIT) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
+    "Sky and tone mapping adapted from three.js (MIT) / Earcut (ISC) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
     "  Rapier (Apache License 2.0, Copyright 2020 Dimforge EURL) / Zod (MIT) / Draco (Apache License 2.0, Google) /\n" +
     "  LiteRT-LM (Apache License 2.0, Google) / sanoTTS-jp (MIT) / sanoTTS Web (GPL-3.0-or-later)";
   const isJapanese = getLocale() === "ja";

@@ -1,5 +1,5 @@
-import { Group, Mesh, type Material, type Object3D, type Scene } from "three";
-import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { Group, Mesh, type Material, type Object3D, type Scene } from "../gpu";
+import { GLTFLoader, type GLTF } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { haversineMeters } from "../geo/ellipsoid";
 import { warn } from "../log";
@@ -207,8 +207,7 @@ export class Landmarks {
   private async loadGltf(path: string, l: Loaded): Promise<GLTF | null> {
     try {
       const gltf = await this.loader.loadAsync(`${import.meta.env.BASE_URL}${path}`);
-      const materials = (await gltf.parser.getDependencies("material")) as Material[];
-      for (const m of materials) l.materials.set(`${path}|${m.name}`, m);
+      for (const m of gltf.materials) l.materials.set(`${path}|${m.name}`, m);
       gltf.scene.userData.path = path;
       gltf.scene.traverse((o) => {
         if (o instanceof Mesh) o.userData.dayMaterial = o.material;

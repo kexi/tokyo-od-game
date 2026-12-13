@@ -16,8 +16,13 @@ import {
   Vector4,
   type Matrix4,
   type Scene,
-} from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+  MeshStandardNodeMaterial,
+  PhysicalLightingModel,
+  type MeshStandardNodeMaterialParameters,
+  type Node,
+  type NodeBuilder,
+} from "../gpu";
+import { mergeGeometries } from "../gpu/geometry";
 import {
   abs,
   attribute,
@@ -62,14 +67,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
-import {
-  MeshStandardNodeMaterial,
-  PhysicalLightingModel,
-  type MeshStandardNodeMaterialParameters,
-  type Node,
-  type NodeBuilder,
-} from "three/webgpu";
+} from "../gpu/shader";
 import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 import { log } from "../log";
@@ -86,7 +84,7 @@ import type { Approach, LightState } from "./trafficControl";
  * pools from the nearest lamps, and the long streaky reflections of lamps, signals and car lamps on
  * a wet road. See knowledge/street-lighting-and-wet-roads.md for the sources and measurements.
  *
- * Why not real three.js lights: every PointLight is evaluated by every lit material and changing
+ * Why not point lights: every PointLight is evaluated by every lit material and changing
  * their number recompiles every pipeline. Here only the street surfaces (StreetMaterial: asphalt,
  * paint, paving, kerbs) read a small uniform array of the nearest lamps, refilled each frame as the
  * car moves, in their lighting model.
@@ -605,9 +603,7 @@ function buildStreetNodes(
     };
   const colorNode = Fn(() => {
     // How: read the albedo (and its texture) first, in uniform control flow, then the water.
-    // materialColor is the colour (vec3), or colour × map (vec4): vec4() takes either, as three's
-    // own diffuse stage does; the cast only quiets the vec3 in its type.
-    const albedo = (base.color ?? vec4(materialColor as unknown as Node<"vec4">)).toVar();
+    const albedo = (base.color ?? materialColor).toVar();
     const up = normalWorldGeometry.y.toVar();
     stFilm.assign(0);
     stPuddle.assign(0);
@@ -780,7 +776,7 @@ export type StreetMaterialOptions = MeshStandardNodeMaterialParameters & {
 };
 
 /**
- * A street surface (asphalt, markings, paving, kerbs): three's standard material under the wet
+ * A street surface (asphalt, markings, paving, kerbs): the standard material under the wet
  * shading of 雨の路面 and the light of the nearest street lamps (StreetLights.update).
  */
 export class StreetMaterial extends MeshStandardNodeMaterial {

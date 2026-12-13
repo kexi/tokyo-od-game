@@ -7,7 +7,7 @@ import {
   SphereGeometry,
   Vector3,
   type Scene,
-} from "three";
+} from "../gpu";
 import { animateHuman, createHuman, disposeHuman, type HumanModel } from "../world/human";
 
 /**

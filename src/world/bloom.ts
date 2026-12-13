@@ -7,8 +7,12 @@ import {
   type Texture,
   Vector2,
   Vector4,
-} from "three";
-import { type Node, NodeMaterial, QuadMesh, type TextureNode, type WebGPURenderer } from "three/webgpu";
+  type Node,
+  NodeMaterial,
+  QuadMesh,
+  type TextureNode,
+  type WebGPURenderer,
+} from "../gpu";
 import {
   distance,
   float,
@@ -24,7 +28,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import { GRAPHICS } from "../device";
 import type { StreetPass } from "../render/frame";
 import { HALF_MAX } from "../render/shaderMath";

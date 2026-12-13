@@ -13,9 +13,11 @@ import {
   SRGBColorSpace,
   Vector3,
   type Scene,
-} from "three";
-import { texture, uv, vec2 } from "three/tsl";
-import { MeshStandardNodeMaterial, type TextureNode, type WebGPURenderer } from "three/webgpu";
+  MeshStandardNodeMaterial,
+  type TextureNode,
+  type WebGPURenderer,
+} from "../gpu";
+import { texture, uv, vec2 } from "../gpu/shader";
 import {
   GSI,
   PLATEAU_ORTHO,

@@ -93,9 +93,9 @@ for (const [time, weather] of conditions) {
         return legacy ? slot++ % surfaces.length : actualNext.call(this, surfaces, camera);
       };
       const actualRender = G.renderer.render;
-      G.renderer.render = function(scene, camera) {
-        if (scene === G.scene && camera.isPerspectiveCamera && camera.far === 400) mirrorCalls++;
-        return actualRender.call(this, scene, camera);
+      G.renderer.render = function(scene, camera, ...args) {
+        if (scene === G.scene && camera.name.startsWith('mirror-')) mirrorCalls++;
+        return actualRender.call(this, scene, camera, ...args);
       };
       const display = cockpit.displayTexture;
       if (!display) throw new Error('display texture missing');
@@ -112,7 +112,7 @@ for (const [time, weather] of conditions) {
       }
       const fingerprint = () => {
         const objects = [];
-        G.scene.traverse(o => objects.push([o.uuid, o.visible, ...o.position.toArray(), ...o.quaternion.toArray(), ...o.scale.toArray()]));
+        G.scene.traverse(o => objects.push([o.id, o.visible, ...o.position.toArray(), ...o.quaternion.toArray(), ...o.scale.toArray()]));
         const json = JSON.stringify(objects);
         let hash = 2166136261;
         for (let i = 0; i < json.length; i++) hash = Math.imul(hash ^ json.charCodeAt(i), 16777619);
@@ -195,7 +195,11 @@ for (const [time, weather] of conditions) {
       if (!equal) throw new Error('date results differ');
       return { equal, samples: results.map(({checksum: _checksum, ...r}) => r) };
     })()`);
-    scenario.errors = await browser.evaluate("__game.debug.logs.query({event:'uncaught_error'})");
+    scenario.errors = await browser.evaluate(
+      "__game.debug.logs.query({event: /^(uncaught_error|gpu_error|gpu_device_lost)$/})",
+    );
+    const hasErrors = scenario.errors.length > 0;
+    if (hasErrors) process.exitCode = 1;
     await browser.screenshot(join(out, `${time}-${weather}.png`));
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
   } finally {

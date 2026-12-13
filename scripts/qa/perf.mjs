@@ -104,46 +104,43 @@ for (const [time, weather] of [
       wrap(G.composer, 'drawWorld', 'world');
       wrap(G.scene, 'updateMatrixWorld', 'sceneMatrices');
       wrap(G.world, 'step', 'physics');
-      let shadowChecks = 0, shadowVersionMisses = 0, frames = 0;
-      // Private three r186 diagnostics only; these are not application behavior or GPU timings.
-      for (const ro of r._objects._renderObjects) {
-        if (ro.material.name !== 'ShadowMaterial') continue;
-        const old = ro.getMaterialCacheKey;
-        ro.getMaterialCacheKey = function() {
-          shadowChecks++;
-          if (this.version !== this.material.version) shadowVersionMisses++;
-          return old.call(this);
-        };
-        restore.push(() => ro.getMaterialCacheKey = old);
-      }
+      let frames = 0;
       const mirror = totals.mirrors = { calls: 0, ms: 0 };
       const original = r.render;
-      r.render = function(scene, camera) {
-        const isMirror = scene === G.scene && camera.isPerspectiveCamera && camera.far === 400;
+      r.render = function(scene, camera, ...args) {
+        const isMirror = scene === G.scene && camera.name.startsWith('mirror-');
         const start = performance.now();
-        try { return original.call(this, scene, camera); }
+        try { return original.call(this, scene, camera, ...args); }
         finally { if (isMirror) { mirror.calls++; mirror.ms += performance.now() - start; } }
       };
       restore.push(() => r.render = original);
       let display;
       G.scene.getObjectByName('Display_Center')?.traverse(o => { if (o.material?.map) display = o.material.map; });
       const version = display?.version ?? 0;
+      const initial = { ...r.info.render };
       const start = performance.now();
       try {
         await new Promise(resolve => { const tick = t => {
           frames++;
           if (t - start < 6000) requestAnimationFrame(tick); else resolve();
         }; requestAnimationFrame(tick); });
-        return { frames, elapsed: performance.now() - start, totals, shadowChecks, shadowVersionMisses,
-          displayUploadsRequested: (display?.version ?? 0) - version, render: { ...r.info.render } };
+        const { calls, triangles } = r.info.render;
+        return { frames, elapsed: performance.now() - start, totals, memory: r.info.memory,
+          displayUploadsRequested: (display?.version ?? 0) - version,
+          render: { calls: calls - initial.calls, triangles: triangles - initial.triangles } };
       } finally { restore.reverse().forEach(fn => fn()); }
     })()`);
     await b.screenshot(join(out, `${time}-${weather}.png`));
-    scenario.errors = await b.evaluate("__game.debug.logs.query({event: 'uncaught_error'})");
+    scenario.errors = await b.evaluate(
+      "__game.debug.logs.query({event: /^(uncaught_error|gpu_error|gpu_device_lost)$/})",
+    );
     report.scenarios.push(scenario);
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
+    const hasErrors = scenario.errors.length > 0;
+    if (hasErrors) process.exitCode = 1;
     process.stdout.write(
       JSON.stringify({
+        errors: scenario.errors.length,
         report: join(out, "report.json"),
         scenario: `${time}-${weather}`,
         samples: scenario.samples.map(({ long: _long, ...s }) => s),

@@ -9,8 +9,8 @@ import {
   type Object3D,
   Quaternion,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import type { MessageKey } from "../i18n";
 import { warn } from "../log";
 import { type Cabin, cabinFromMirror, CharmRig, type CharmKind, DEFAULT_CABIN } from "../physics/charmRig";

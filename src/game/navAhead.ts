@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import type { RouteInfo } from "../world/guidePlan";
 import type { RoadGraph, Segment } from "../world/roads";
 import type { Route, TravelMode } from "./navigation";

@@ -1,5 +1,5 @@
-import { Group, Mesh, MeshStandardMaterial, SpotLight, type Material, type Object3D } from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { Group, Mesh, MeshStandardMaterial, SpotLight, type Material, type Object3D } from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { sharedDraco } from "../render/draco";
 
 /**

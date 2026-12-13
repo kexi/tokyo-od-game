@@ -1,27 +1,24 @@
 import {
   AmbientLight,
   Box3,
+  type BufferGeometry,
   DirectionalLight,
   GridHelper,
   type Material,
   Mesh,
-  MeshStandardMaterial,
+  MeshBasicMaterial,
   type Object3D,
   PerspectiveCamera,
-  PMREMGenerator,
   Raycaster,
   Scene,
   SphereGeometry,
-  SRGBColorSpace,
+  type Texture,
   Vector2,
   Vector3,
-  WebGLRenderer,
-  MeshBasicMaterial,
-} from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+  WebGPURenderer,
+} from "./gpu";
+import { OrbitControls } from "./gpu/orbit";
+import { DRACOLoader, type GLTF, GLTFLoader } from "./gpu/gltf";
 import manifestJson from "../assets/manifest.yml";
 import type { AssetKind, Maker, ResolvedAssetEntry, ResolvedAssetManifest } from "./data/assetManifest";
 import { REPO_URL } from "./game/credits";
@@ -320,12 +317,37 @@ function refreshSummary(): void {
 
 // ---------------------------------------------------------------- 3D viewer
 
+function releaseModel({ scene, materials }: GLTF): void {
+  scene.removeFromParent();
+  const geometries = new Set<BufferGeometry>();
+  // Some lighting variants have images but are never attached to a mesh in the default scene.
+  const allMaterials = new Set<Material>(materials);
+  scene.traverse((node) => {
+    const isMesh = node instanceof Mesh;
+    if (!isMesh) return;
+    geometries.add(node.geometry);
+    for (const m of Array.isArray(node.material) ? node.material : [node.material]) allMaterials.add(m);
+  });
+  for (const geometry of geometries) geometry.dispose();
+  const textures = new Set<Texture>();
+  for (const m of allMaterials) {
+    for (const texture of [m.map, m.emissiveMap, m.normalMap, m.roughnessMap, m.metalnessMap]) {
+      if (texture) textures.add(texture);
+    }
+    m.dispose();
+  }
+  for (const texture of textures) {
+    texture.dispose();
+    const bitmap = texture.image;
+    if (bitmap instanceof ImageBitmap) bitmap.close();
+  }
+}
+
 class ModelView {
   readonly canvas = document.createElement("canvas");
-  private readonly renderer = new WebGLRenderer({
+  private readonly renderer = new WebGPURenderer({
     canvas: this.canvas,
     antialias: true,
-    preserveDrawingBuffer: true,
   });
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(40, 1, 0.01, 500);
@@ -333,8 +355,12 @@ class ModelView {
   private readonly loader = new GLTFLoader().setDRACOLoader(
     new DRACOLoader().setDecoderPath(`${base}draco/`),
   );
-  private readonly markers: Mesh[] = [];
-  root: Object3D | null = null;
+  private readonly markers: Mesh<SphereGeometry, MeshBasicMaterial>[] = [];
+  private readonly ready: Promise<void>;
+  private model: GLTF | null = null;
+  private readonly centre = new Vector3();
+  private size = 1;
+  private frame: number | null = null;
   private wire = false;
   get isWire(): boolean {
     return this.wire;
@@ -342,54 +368,85 @@ class ModelView {
 
   constructor() {
     this.canvas.className = "view";
-    this.renderer.outputColorSpace = SRGBColorSpace;
-    const pmrem = new PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.add(new AmbientLight(0xffffff, 0.3));
     const sun = new DirectionalLight(0xffffff, 1.6);
     sun.position.set(4, 8, 5);
     this.scene.add(sun);
     this.scene.add(new GridHelper(20, 40, 0x888888, 0x444444));
-    const loop = () => {
-      this.resize();
-      this.controls.update();
-      this.renderer.render(this.scene, this.camera);
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
+    this.ready = this.renderer.init();
+    new ResizeObserver(() => this.requestDraw()).observe(this.canvas);
+    this.canvas.addEventListener("wheel", () => this.requestDraw(), { passive: true });
+    this.canvas.addEventListener("pointermove", (event) => {
+      const dragging = event.buttons || this.canvas.hasPointerCapture(event.pointerId);
+      if (dragging) this.requestDraw();
+    });
   }
 
-  async load(url: string): Promise<void> {
-    if (this.root) this.scene.remove(this.root);
-    for (const m of this.markers) this.scene.remove(m);
-    this.markers.length = 0;
-    const gltf = await this.loader.loadAsync(url);
-    this.root = gltf.scene;
-    this.scene.add(this.root);
-    const box = new Box3().setFromObject(this.root);
-    const size = box.getSize(new Vector3()).length();
-    const centre = box.getCenter(new Vector3());
-    this.controls.target.copy(centre);
-    this.camera.position.copy(centre).add(new Vector3(0.8, 0.5, 1).normalize().multiplyScalar(size * 1.1));
-    this.camera.near = size / 200;
-    this.camera.far = size * 50;
-    this.camera.updateProjectionMatrix();
+  requestDraw(): void {
+    const needsFrame = this.model && this.frame === null && this.canvas.isConnected;
+    if (!needsFrame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      this.draw();
+    });
+  }
+
+  private draw(): void {
+    const visible = this.canvas.isConnected && this.canvas.clientWidth && this.canvas.clientHeight;
+    if (!visible) return;
+    this.resize();
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  clear(): void {
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.canvas.onclick = null;
+    this.clearMarkers();
+    if (this.model) releaseModel(this.model);
+    this.model = null;
+  }
+
+  async load(bytes: ArrayBuffer, signal: AbortSignal): Promise<void> {
+    await this.ready;
+    if (signal.aborted) return;
+    const gltf = await this.loader.parseAsync(new Uint8Array(bytes));
+    // The network request can be aborted, but an already dispatched Draco job still finishes.
+    if (signal.aborted) return releaseModel(gltf);
+    this.model = gltf;
+    this.scene.add(gltf.scene);
+    const box = new Box3().setFromObject(gltf.scene);
+    this.size = box.getSize(new Vector3()).length();
+    box.getCenter(this.centre);
+    this.resetView();
     this.setWire(this.wire);
+  }
+
+  resetView(): void {
+    this.controls.target.copy(this.centre);
+    this.camera.position
+      .copy(this.centre)
+      .add(new Vector3(0.8, 0.5, 1).normalize().multiplyScalar(this.size * 1.1));
+    this.camera.near = this.size / 200;
+    this.camera.far = this.size * 50;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.requestDraw();
   }
 
   setWire(on: boolean): void {
     this.wire = on;
-    this.root?.traverse((o) => {
+    this.model?.scene.traverse((o) => {
       if (!(o instanceof Mesh)) return;
-      for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as Material[]) {
-        (m as MeshStandardMaterial).wireframe = on;
-      }
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.wireframe = on;
     });
+    this.requestDraw();
   }
 
   /** Part under a click: name and point, for a pin. */
   pick(e: MouseEvent): { object: string; point: [number, number, number] } | null {
-    if (!this.root) return null;
+    if (!this.model) return null;
     const r = this.canvas.getBoundingClientRect();
     const ndc = new Vector2(
       ((e.clientX - r.left) / r.width) * 2 - 1,
@@ -397,7 +454,7 @@ class ModelView {
     );
     const ray = new Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    const hit = ray.intersectObject(this.root, true).find((h) => h.object.visible);
+    const hit = ray.intersectObject(this.model.scene, true).find((h) => h.object.visible);
     if (!hit) return null;
     let o: Object3D | null = hit.object;
     while (o && !o.name && o.parent) o = o.parent;
@@ -405,14 +462,21 @@ class ModelView {
     return { object: o?.name || hit.object.name || "?", point: [round(p.x), round(p.y), round(p.z)] };
   }
 
-  showPins(pins: Pin[]): void {
-    for (const m of this.markers) this.scene.remove(m);
+  private clearMarkers(): void {
+    for (const marker of this.markers) {
+      marker.removeFromParent();
+      marker.geometry.dispose();
+      marker.material.dispose();
+    }
     this.markers.length = 0;
-    const size = this.root ? new Box3().setFromObject(this.root).getSize(new Vector3()).length() : 1;
+  }
+
+  showPins(pins: Pin[]): void {
+    this.clearMarkers();
     for (const pin of pins) {
       if (!pin.point) continue;
       const m = new Mesh(
-        new SphereGeometry(size * 0.012, 12, 8),
+        new SphereGeometry(this.size * 0.012, 12, 8),
         new MeshBasicMaterial({ color: 0xff3b2f, depthTest: false }),
       );
       m.position.set(...pin.point);
@@ -420,17 +484,20 @@ class ModelView {
       this.scene.add(m);
       this.markers.push(m);
     }
+    this.requestDraw();
   }
 
   snapshot(): string {
-    this.renderer.render(this.scene, this.camera);
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.draw();
     return this.canvas.toDataURL("image/jpeg", 0.85);
   }
 
   /** Objects with their triangle counts, for the parts list. */
   parts(): Array<{ object: Object3D; tris: number }> {
     const out: Array<{ object: Object3D; tris: number }> = [];
-    for (const child of this.root?.children ?? []) {
+    for (const child of this.model?.scene.children ?? []) {
       let tris = 0;
       child.traverse((o) => {
         if (!(o instanceof Mesh)) return;
@@ -456,6 +523,16 @@ class ModelView {
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
 let viewer: ModelView | null = null;
+let selection: AbortController | null = null;
+
+function beginSelection(): AbortSignal {
+  // Comparing file IDs alone misses a rapid A → B → A switch.
+  selection?.abort();
+  selection = new AbortController();
+  viewer?.clear();
+  $("#detail").replaceChildren();
+  return selection.signal;
+}
 
 // ---------------------------------------------------------------- entry card (the register)
 
@@ -534,6 +611,7 @@ function appendReadmes(aside: HTMLElement, entry: ResolvedAssetEntry): void {
 function selectEntry(id: string): void {
   const entry = entryById.get(id);
   if (!entry) return;
+  beginSelection();
   current = null;
   currentEntry = entry;
   openEntries.add(entry.id);
@@ -588,6 +666,7 @@ async function select(id: string): Promise<void> {
   const a = fileById.get(id);
   if (!a) return;
   if (!a.view) return selectEntry(a.entry.id);
+  const signal = beginSelection();
   current = a;
   currentEntry = null;
   openEntries.add(a.entry.id);
@@ -603,25 +682,38 @@ async function select(id: string): Promise<void> {
     ["パス", a.path],
   ];
   if (a.isReviewable) info.push(["レビューで渡す", a.generators.length ? lines(a.generators) : "—"]);
-  const size = await fetch(a.url ?? "")
-    .then((r) => r.blob())
-    .then((b) => b.size)
-    .catch(() => 0);
-  info.push(["サイズ", `${(size / 1024).toFixed(1)} KB`]);
-  // Another file was picked while this one was loading.
-  const isStale = () => current !== a;
-  if (isStale()) return;
+  const bytes = await fetch(a.url ?? "", { signal })
+    .then((response) => (response.ok ? response.arrayBuffer() : null))
+    .catch(() => null);
+  if (signal.aborted) return;
+  if (!bytes) {
+    stage.replaceChildren(hint("ファイルを読み込めません。"));
+    renderDetail(a, info);
+    return;
+  }
+  info.push(["サイズ", `${(bytes.byteLength / 1024).toFixed(1)} KB`]);
 
   if (a.view === "model") {
     viewer ??= new ModelView();
-    stage.append(viewer.canvas);
+    try {
+      await viewer.load(bytes, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      viewer.clear();
+      stage.replaceChildren(hint("3D プレビューを表示できません。" + String(error)));
+      renderDetail(a, info);
+      return;
+    }
+    if (signal.aborted) return;
     const bar = toolbar([
       ["ワイヤーフレーム", () => viewer?.setWire(!viewer.isWire)],
-      ["視点を戻す", () => void viewer?.load(a.url ?? "")],
+      ["視点を戻す", () => viewer?.resetView()],
     ]);
-    stage.append(bar, hint("ドラッグで回転・ホイールで拡大。Shift+クリックで部品に指摘ピンを置く"));
-    await viewer.load(a.url ?? "");
-    if (isStale()) return;
+    stage.append(
+      viewer.canvas,
+      bar,
+      hint("ドラッグで回転・ホイールで拡大。Shift+クリックで部品に指摘ピンを置く"),
+    );
     viewer.showPins(review.pins);
     viewer.canvas.onclick = (e) => {
       if (!e.shiftKey || !viewer) return;
@@ -629,8 +721,8 @@ async function select(id: string): Promise<void> {
       if (!hit) return;
       review.pins.push({ n: review.pins.length + 1, note: "", ...hit });
       review.verdict ??= "changes";
-      review.snapshot = viewer.snapshot();
       viewer.showPins(review.pins);
+      review.snapshot = viewer.snapshot();
       saveDraft();
       renderDetail(a, info);
     };
@@ -649,7 +741,7 @@ async function select(id: string): Promise<void> {
       hint(a.isReviewable ? "クリックで画像に指摘ピンを置く" : "この画像はレビューの対象外"),
     );
     await img.decode().catch(() => undefined);
-    if (isStale()) return;
+    if (signal.aborted) return;
     info.push(["寸法", `${img.naturalWidth} × ${img.naturalHeight}`]);
     const drawPins = () => {
       for (const p of frame.querySelectorAll(".pin")) p.remove();
@@ -693,7 +785,10 @@ function renderDetail(a: FileItem, info: Array<[string, Node | string]>): void {
       const cb = el("input");
       cb.type = "checkbox";
       cb.checked = object.visible;
-      cb.onchange = () => (object.visible = cb.checked);
+      cb.onchange = () => {
+        object.visible = cb.checked;
+        viewer?.requestDraw();
+      };
       label.append(cb, `${object.name || "(名前なし)"} — ${Math.round(tris).toLocaleString()} 三角形`);
       parts.append(label);
     }
@@ -754,6 +849,11 @@ function renderDetail(a: FileItem, info: Array<[string, Node | string]>): void {
       review.pins = [];
       review.snapshot = undefined;
       saveDraft();
+      if (a.view === "model" && viewer) {
+        viewer.showPins([]);
+        renderDetail(a, info);
+        return;
+      }
       void select(a.id);
     };
     aside.append(ol, clear);

@@ -1,9 +1,9 @@
 /**
  * The light of Tokyo's sky as a function of the sun's elevation and the cloud: direct sun, skylight,
- * the city's glow at night, the haze colour, exposure. Pure numbers (no three.js), so the curves are
+ * the city's glow at night, the haze colour, exposure. Pure numbers (no renderer), so the curves are
  * tested on their own (tests/skyLight.test.ts) and Environment only copies them into lights.
  *
- * Colours are linear RGB radiances (what three's Color.setRGB takes); the haze too, which
+ * Colours are linear RGB radiances (what Color.setRGB takes); the haze too, which
  * atmosphere.ts tone-maps like a lit surface.
  */
 export type Rgb = { r: number; g: number; b: number };

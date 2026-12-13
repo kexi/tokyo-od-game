@@ -1,0 +1,73 @@
+---
+type: Reference
+title: ネイティブ WebGPU の描画と実機検証
+description: three.js を外したレンダラーの境界、描画パスの共有、移行中の誤り、Chrome での回帰検査と東京駅の計測条件。
+tags: [rendering, testing]
+status: draft
+stale_after: 2027-06-13T00:00:00Z
+generated: { by: codex/gpt-6, at: 2026-12-13T05:23:00Z }
+verified:
+  - { by: process:vitest, at: 2026-12-13T05:27:39Z }
+  - { by: process:vite-preview, at: 2026-12-13T05:28:42Z }
+  - { by: process:chrome-webgpu, at: 2026-12-13T05:21:00Z }
+  - { by: process:headless-chrome, at: 2026-12-13T05:23:52Z }
+sources:
+  - id: gpu
+    resource: scripts/qa/webgpu.mjs
+    title: Chrome の WebGPU で画素とシェーダー、モデル表示を検査
+  - id: tests
+    resource: tests/webgpu.test.ts
+    title: WGSL の型、描画パスの共有パラメーター、写真の行と起動エラー
+  - id: perf
+    resource: scripts/qa/perf.mjs
+    title: 実時間のフレーム間隔を測る QA スクリプト
+  - id: before
+    resource: git:d72cd3f7705e6dceb7069c6bb476c42a3173809b
+    title: 比較元の WebGPU 版
+---
+
+# ネイティブ WebGPU の描画と実機検証
+
+ゲーム本体、通行人の写真とアイコン、アセット画面は WebGPU 専用。HTTPS または `localhost` で、WebGPU を使えるブラウザと GPU が必要。保存済みの旧描画方式は読み飛ばす。ブラウザでアダプターやデバイスを確保できないときは開始画面に対応環境を案内する。
+
+## 描画の境界
+
+- `src/gpu/device.ts` がデバイス、描画パス、可視判定と描画順を管理する。`src/gpu/pipelines.ts` で WGSL、頂点入力、面の向き、合成、サンプル数などに応じてパイプラインを再利用する。遠景の地面の上方向はタイルごとに違うので、定数としてシェーダーに埋め込むと走行中にパイプラインが増え続ける。値は uniform に渡す。
+- `src/gpu/shader.ts` が街・空・水面などの式から WGSL を組み立て、`src/gpu/program.ts` で照明や霧を合成する。街灯 48 個分の位置と色、窓、霧の値は描画パスごとに共有する。物体ごとの変換や材質の値はストレージバッファに詰め、動的オフセットで選ぶ。
+- `src/render/frame.ts` では街からガラス、車内までを半精度 HDR で重ね、逆転深度の `depth32float` で手前を優先する。出力時に ACES と sRGB 変換を 1 回だけ適用する。空の反射には正距円筒図法の HDR 画像を再利用し、材質の粗さでミップレベルを選ぶ。旧 PMREM とは反射のぼけ方が異なる。アセット画面の環境光は上下の色から計算する。
+- `3d-tiles-renderer/core` はタイルの選択と配信を担当する。パッケージの任意 peer にある three はインストール対象に含めない。座標変換、GLB、Draco 展開の検証は [PLATEAU 建物](plateau-buildings.md) を参照。
+
+## 動作確認
+
+開発サーバーを `just serve-dev` で起動し、別端末で `just check-webgpu` を実行する。ポートが異なる場合は `QA_URL` に末尾のスラッシュまで含むゲーム URL を渡す。Chrome の実デバイスで次を検査した。[^gpu] [^tests]
+
+- 空、水面、外壁、濡れた路面の組み合わせを含む 18 オブジェクトを 1 サンプルと 4 サンプルでコンパイル。車のプレビューとワイヤーフレームも確認した。
+- 37 × 19 の写真で上が赤、下が緑、読み戻しが 2,812 バイト。先に描いた赤が手前に残ること、256 バイト境界の余白を落として下の行から RGBA を渡すことを確かめた。
+- 移行途中、街灯の整数カウンターを浮動小数点のゼロと比較して GPU が WGSL を拒否した。フレーム時刻は進んでいたため、その回の測定は破棄した。比較相手には `0i` を出す。再発時は `.qa/logs/` で `gpu_error`、`gpu_device_lost`、`uncaught_error` を調べる。
+
+本番ビルドをローカルでプレビューし、Chrome で 2 通りの起動を検査した。WebGPU を無効化すると読み込み画面に対応環境を表示し、スタートボタンは無効のままだった。旧 WebGL 指定と低画質を保存した状態では、低画質を維持してゲームを開始し、GLB 25 件の取得と描画を確認した。GPU 検証エラーは 0 件。別ディレクトリでロックファイルから依存を復元し、three 本体と型パッケージが含まれないことも確認した。
+
+## 東京駅での参考値
+
+2026-12-13、Apple M2 Max、Headless Chrome 158、Metal 3、1280 × 800、DPR 1。比較元は `d72cd3f7` の three.js 経由の WebGPU。両版とも最高画質、4× MSAA、影 4096、車内視点で、東京駅（35.681236, 139.767125）、seed 20261006 を指定した。開始 20 秒後から 10 秒間のフレーム間隔を測り、ゲームが実際にフレームを表示していることも検査した。[^before] [^perf]
+
+| 条件   | 実装               |  fps | 中央値 ms | p95 ms | 可視メッシュ数 |
+| ------ | ------------------ | ---: | --------: | -----: | -------------: |
+| 昼晴れ | 旧版               | 20.4 |      50.0 |   83.3 |          1,659 |
+| 昼晴れ | 移行後・パス共有前 | 38.7 |      33.3 |   33.4 |          1,621 |
+| 昼晴れ | 移行後・パス共有後 | 44.5 |      16.7 |   33.4 |          1,647 |
+| 夜雨   | 旧版               | 27.4 |      33.4 |   50.0 |          1,734 |
+| 夜雨   | 移行後・パス共有前 | 35.1 |      33.3 |   33.5 |          1,665 |
+| 夜雨   | 移行後・パス共有後 | 29.9 |      33.3 |   50.0 |          1,695 |
+
+最終計測で上記 3 種類のエラーは両条件とも 0 件。夜雨では旧版と最終計測の p95 が同じで、共有化だけの効果をこの比較から切り分けることはできない。
+
+1 条件あたり各回 10 秒の観測。配信された建物、交通、バックグラウンド負荷に差がある。端末全体の性能やほかのブラウザでの改善率を示すものではない。
+
+[^gpu]: [実 GPU で検査する手順](../scripts/qa/webgpu.mjs)
+
+[^tests]: [WebGPU の単体テスト](../tests/webgpu.test.ts)
+
+[^before]: [比較元のコミット](https://github.com/kexi/tokyo-od-game/commit/d72cd3f7705e6dceb7069c6bb476c42a3173809b)
+
+[^perf]: [同じ地点の再計測](../scripts/qa/perf.mjs) は `node scripts/qa/perf.mjs --label native --seconds 10 --runs 1 --warmup 20`。フレーム間隔の定義は [frameStats](../src/game/perf.ts) を参照。

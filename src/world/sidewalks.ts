@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import type { Crossing } from "./regulations";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 

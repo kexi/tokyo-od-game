@@ -1,4 +1,4 @@
-import { Vector2 } from "three";
+import { Vector2 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import { liftedHeights, polygonsOf } from "../src/world/pavements";
 

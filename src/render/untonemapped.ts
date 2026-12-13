@@ -1,6 +1,5 @@
-import { Matrix3 } from "three";
-import { MeshBasicNodeMaterial, type Node, type NodeBuilder } from "three/webgpu";
-import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3 } from "three/tsl";
+import { Matrix3, MeshBasicNodeMaterial, type Node, type NodeBuilder } from "../gpu";
+import { mat3, max, min, saturate, sqrt, toneMappingExposure, vec3 } from "../gpu/shader";
 
 /**
  * Colours that must show on screen as they are, not tone-mapped: the lit lamps of the signals and
@@ -60,9 +59,9 @@ const ACES_OUT = new Matrix3().set(
 const FROM_OUT = ACES_OUT.clone().invert();
 const FROM_IN = ACES_IN.clone().invert();
 /**
- * fit(v) = (v² + A1·v − A0) / (B2·v² + B1·v + B0), as three's TSL writes it: its denominator is
+ * fit(v) = (v² + A1·v − A0) / (B2·v² + B1·v + B0), as the WGSL fit in gpu/program.ts writes it: its denominator is
  * v·((v + 0.432951)·0.983729) + 0.238081, so B1 is 0.432951 × 0.983729 (the GLSL chunk's
- * v·(0.983729·v + 0.432951) + 0.238081 differs; the WebGPU renderer runs the TSL one).
+ * v·(0.983729·v + 0.432951) + 0.238081 differs; keep the order of factors in sync with the shader).
  */
 const A1 = 0.0245786;
 const A0 = 0.000090537;
@@ -156,7 +155,7 @@ export class UntonemappedBasicMaterial extends MeshBasicNodeMaterial {
   }
 
   override customProgramCacheKey(): string {
-    // setupLighting is not a node property, so three's key would not tell this material apart.
+    // Distinguish the strobe and lamp shader in GPU diagnostics.
     return `${super.customProgramCacheKey()}:untonemapped`;
   }
 }

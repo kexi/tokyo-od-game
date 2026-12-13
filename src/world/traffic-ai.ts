@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { type Object3D, Quaternion, Vector3, type Group, type Scene } from "three";
+import { type Object3D, Quaternion, Vector3, type Group, type Scene } from "../gpu";
 import { QUALITY } from "../device";
 import { createLowCar } from "../game/carModel";
 import { FrameWork } from "../game/frameWork";

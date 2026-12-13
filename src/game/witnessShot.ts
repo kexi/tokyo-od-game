@@ -8,8 +8,8 @@ import {
   type Object3D,
   type RenderTarget,
   type Scene,
-} from "three";
-import type { WebGPURenderer } from "three/webgpu";
+  type WebGPURenderer,
+} from "../gpu";
 import { log, warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
 import { readPixels } from "../render/renderer";

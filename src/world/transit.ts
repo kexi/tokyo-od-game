@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3, type Scene } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3, type Scene } from "../gpu";
 import { ODPT } from "../config";
 // As a namespace: `t` is the buses' progress along their legs here.
 import * as i18n from "../i18n";

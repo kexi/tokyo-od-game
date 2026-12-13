@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Color } from "three";
+import { Color } from "../src/gpu/math";
 import { Busy, DueQueue, FrameGate } from "../src/game/frameSlices";
 import { developRows, type Look } from "../src/game/photoDevelop";
 import { SocialFeed, type SocialPost } from "../src/game/social";

@@ -3,7 +3,7 @@ type: Reference
 title: WebGPU への移行（WebGPURenderer・フレームの組み立て・残りの移植）
 description: three.js r186 の WebGPURenderer へ移した段階 A の記録。描画方式（WebGPU / WebGL 2）の設定、逆転 float 深度を選んだ理由、1 枚の HDR ターゲットに街・ブラー・ワイパー・雨のガラス・車内を重ねて最後に 1 回だけトーンマップするフレームの組み立て、TSL に移したブラーと雨のガラス、非同期になった通行人の写真、仮の node material で走らせているモジュールと後続（段階 B・C）が守るべき接点（main の空・光・ブルームを取り込んだ後の一覧）、three の WebGPU で踏んだ落とし穴。段階 B（空・霧・ブルーム・レンズフレア・水面を TSL に。太陽が見えているかをフレームのアルファで測る方法、閾値を放射輝度にしたブルーム、逆転深度での水面の鏡）と段階 C（外壁・地形の切り抜き・濡れた路面・街灯の光を TSL の node material に）、ブラウザなしで WGSL を生成して naga で検証する方法。WebGPURenderer では toneMapped を false にしても効かない信号のレンズとオービスを、ACES を逆にたどった放射輝度で WebGL 版の色に見せる方法（色域外の緑と黄、ブルームとの関係）。
 tags: [rendering]
-status: draft
+status: deprecated
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T00:25:00Z }
 verified:
@@ -89,6 +89,8 @@ sources:
     title: 色をそのまま見せるマテリアルの検査
     author: claude-opus-5-5/1m
 ---
+
+> この文書は three.js を使っていた時期の記録です。現在の実装と検査手順は [ネイティブ WebGPU の描画と実機検証](native-webgpu.md) を参照してください。
 
 # 段階 A でしたこと
 

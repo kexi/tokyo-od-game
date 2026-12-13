@@ -2,9 +2,11 @@
 
 [日本語](README.md) | [English](README.en.md) | **中文**
 
-用东京都开放数据 × PLATEAU 3D 城市模型，驾车在东京 23 区四处探索的 three.js 3D 驾驶游戏。（中文名为“严守法令 TOKYO OPEN DRIVE”。）
+在 3D 驾驶游戏《严守法令 TOKYO OPEN DRIVE》中，驾车探索用东京都开放数据和 PLATEAU 3D 城市模型还原的东京 23 区。
 
 **游玩：** https://kexi.github.io/tokyo-od-game/
+
+游戏和资产管理页面的 3D 预览直接使用 WebGPU 渲染。请使用支持 WebGPU 的设备和浏览器，通过 HTTPS 或 `localhost` 打开页面。
 
 - 建筑物使用国土交通省 PLATEAU 的 3D 城市模型（建筑物 LOD1，23 区的全部建筑），从行驶地点周边直接流式加载到浏览器。
 - 人行道取自 PLATEAU 道路模型 LOD2 的人行道部分，绘制为带路缘石的铺装（LOD2 覆盖千代田、中央、台东、港四区的大部分以及其他区的一部分）。行人在人行道上行走，在人行横道等信号灯后过马路。在没有人行道的窄路上，行人沿道路右侧边缘行走（道路交通法（日本《道路交通法》）第10条）。
@@ -84,6 +86,7 @@ push 到 `main` 后，GitHub Actions 会部署到 GitHub Pages。
 
 | 路径                                         | 作用                                                                                                          |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `src/gpu/`                                   | WebGPU 渲染引擎、WGSL 着色器生成、场景图和 glTF 模型加载                                                      |
 | `src/geo/`                                   | WGS84、ECEF、ENU 之间的转换，浮动原点（LocalFrame），瓦片坐标，太阳位置                                       |
 | `src/world/`                                 | 地形（DEM→网格＋trimesh 碰撞体）、PLATEAU 建筑（3d-tiles-renderer＋碰撞体＋窗户着色器）、天空与天气、都营巴士 |
 | `src/physics/`                               | Rapier 的射线检测车辆                                                                                         |

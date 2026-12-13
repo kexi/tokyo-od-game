@@ -11,7 +11,9 @@ import {
   Vector3,
   Vector4,
   type Scene,
-} from "three";
+  MeshStandardNodeMaterial,
+  type WebGPURenderer,
+} from "../gpu";
 import {
   attribute,
   dot,
@@ -28,8 +30,7 @@ import {
   uv,
   vec3,
   vec4,
-} from "three/tsl";
-import { MeshStandardNodeMaterial, type WebGPURenderer } from "three/webgpu";
+} from "../gpu/shader";
 import { GSI, TERRAIN_ZOOM } from "../config";
 import { QUALITY } from "../device";
 import { geodeticToEcef } from "../geo/ellipsoid";
@@ -485,7 +486,8 @@ export class FarGround {
     const world = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz;
     const fromPlayer = length(world.xz.sub(this.player));
     const raise = smoothstep(this.ramp.x, this.ramp.y, fromPlayer).mul(sea.oneMinus()).mul(CARPET);
-    m.positionNode = positionGeometry.add(vec3(up.x, up.y, up.z).mul(raise));
+    // Embedding each radial in WGSL would compile a new pipeline for every streamed tile.
+    m.positionNode = positionGeometry.add(uniform(up).mul(raise));
     // Leave the near terrain's square to it (its own photo and DEM are finer).
     const t = aFar.yz;
     const h = this.hole;

@@ -1,10 +1,10 @@
-import { ShapeUtils, Vector2 } from "three";
+import { ShapeUtils, Vector2 } from "../gpu";
 import { polygonsOf } from "./pavements";
 
 /**
  * Pure parts of the water layer (GSI 地理院ベクトルタイル `waterarea`): polygons in global tile
  * units, triangulation, rasters for point tests and the terrain cut-out, the choice of surface
- * level, and the profile of a bridge deck over the water. No three.js scene objects, no fetches.
+ * level, and the profile of a bridge deck over the water. No scene objects, no fetches.
  */
 
 /** Zoom of the GSI vector tiles the water comes from (the same tiles as the roads). */

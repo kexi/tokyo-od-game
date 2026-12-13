@@ -1,5 +1,5 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, Mesh, MeshStandardMaterial, Vector3, type Scene } from "three";
+import { BoxGeometry, Mesh, MeshStandardMaterial, Vector3, type Scene } from "../gpu";
 import { OFFICER_KG, RIDER_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
 import { createVehicle, setBeacons, type VehicleInstance } from "./vehicleModels";

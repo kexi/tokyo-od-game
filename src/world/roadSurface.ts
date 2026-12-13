@@ -10,7 +10,7 @@ import {
   Vector3,
   type Matrix4,
   type Scene,
-} from "three";
+} from "../gpu";
 import {
   cameraViewMatrix,
   cross,
@@ -22,7 +22,7 @@ import {
   positionWorld,
   texture,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import asphaltAlbedoUrl from "../../assets/road/textures/asphalt_albedo.jpg?url";
 import asphaltNormalUrl from "../../assets/road/textures/asphalt_normal.jpg?url";
 import asphaltRoughnessUrl from "../../assets/road/textures/asphalt_roughness.png?url";
@@ -80,7 +80,7 @@ function asphaltBase(): StreetBase {
   const bump = texture(bumps, worldUv).xyz.mul(2).sub(1);
   return {
     // The colour (no map on this material, so a vec3) times the albedo map, as map_fragment did.
-    color: vec4(materialColor, 1).mul(texture(albedo, worldUv)),
+    color: materialColor.mul(texture(albedo, worldUv)),
     roughness: materialRoughness.mul(texture(rough, worldUv).g),
     normal: normalize(t.mul(bump.x).add(b.mul(bump.y)).add(n.mul(bump.z))),
   };

@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Quaternion, Vector3, type Group, type SpotLight } from "three";
+import { Quaternion, Vector3, type Group, type SpotLight } from "../gpu";
 import { createCarModel, WHEEL_RADIUS, type CarModel, type CarStyle } from "../game/carModel";
 import { VEHICLE_SOLVER_GROUPS } from "./groups";
 import { massContactsFor } from "./massContacts";
@@ -82,7 +82,7 @@ const WHEEL_POSITIONS: Array<[number, number, number]> = [
 
 /**
  * Raycast-vehicle car on Rapier's DynamicRayCastVehicleController.
- * Chassis forward is +Z (three.js lookAt convention for non-camera objects).
+ * Chassis forward is +Z (lookAt convention for non-camera objects).
  */
 export class Vehicle {
   readonly body: RAPIER.RigidBody;

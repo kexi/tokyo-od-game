@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Color, PerspectiveCamera, Scene, type Vector2, Vector3 } from "three";
-import type { WebGPURenderer } from "three/webgpu";
+import { Color, PerspectiveCamera, Scene, type Vector2, Vector3, type WebGPURenderer } from "../src/gpu";
 import { GRAPHICS } from "../src/device";
 import {
   flareStrength,

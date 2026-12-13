@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import { laneOfOffset } from "../world/laneChange";
 import { isInForce, type LaneDirection, type LaneUse, type TurnRule } from "../world/regulations";
 import type { GameClock } from "../world/ruleTime";

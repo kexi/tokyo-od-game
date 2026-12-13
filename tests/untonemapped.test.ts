@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Color, Matrix3, Vector3 } from "three";
+import { Color, Matrix3, Vector3 } from "../src/gpu/math";
 import { acesInverse, displayToRadiance, NEAR_BLACK, RADIANCE_MAX } from "../src/render/untonemapped";
 import { bloomSettings, bloomShare } from "../src/world/bloom";
 
@@ -7,7 +7,7 @@ type Rgb = [number, number, number];
 
 // A copy of three r186's acesFilmicToneMapping (nodes/display/ToneMappingFunctions.js) as the
 // WebGPU renderer runs it: mat3() with nine numbers is new Matrix3(…), which takes rows; the fit's
-// denominator is v·((v + 0.4329510)·0.983729) + 0.238081 as the TSL writes it.
+// denominator is v·((v + 0.4329510)·0.983729) + 0.238081 as the WGSL shader writes it.
 const ACES_IN = new Matrix3(0.59719, 0.35458, 0.04823, 0.076, 0.90834, 0.01566, 0.0284, 0.13383, 0.83777);
 const ACES_OUT = new Matrix3(
   1.60475,

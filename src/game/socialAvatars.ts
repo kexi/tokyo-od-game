@@ -1,12 +1,4 @@
-import {
-  ACESFilmicToneMapping,
-  DirectionalLight,
-  HemisphereLight,
-  PerspectiveCamera,
-  Scene,
-  SRGBColorSpace,
-  WebGLRenderer,
-} from "three";
+import { DirectionalLight, HemisphereLight, PerspectiveCamera, Scene, WebGPURenderer } from "../gpu";
 import { warn } from "../log";
 import { animateHuman, createHuman, disposeHuman } from "../world/human";
 import { hashString, type AvatarSpec, type PictureMotif, type SocialAccount } from "./socialAccounts";
@@ -14,7 +6,7 @@ import { hashString, type AvatarSpec, type PictureMotif, type SocialAccount } fr
 /**
  * The pictures of Y (SOCIAL_APP_NAME): profile images, banners and the photos in everyday posts, painted once
  * and cached as JPEG data URLs. Portraits are the game's own pedestrian model in a small off-screen
- * three.js render (head and shoulders on a backdrop), made lazily a couple per tick and capped;
+ * WebGPU render (head and shoulders on a backdrop), made lazily a couple per tick and capped;
  * everything else is drawn on a 2D canvas.
  */
 
@@ -134,22 +126,20 @@ export function pictureUrl(key: string, motif: PictureMotif, hue: number, w = 48
   return url;
 }
 
-// ---------- portraits (three.js) ----------
+// ---------- portraits (WebGPU) ----------
 
-let studio: { renderer: WebGLRenderer; scene: Scene; camera: PerspectiveCamera } | null | undefined;
+let studio: { renderer: WebGPURenderer; scene: Scene; camera: PerspectiveCamera } | null | undefined;
 
 function getStudio(): typeof studio {
   if (studio !== undefined) return studio;
   try {
     const canvas = document.createElement("canvas");
-    const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    const renderer = WebGPURenderer.shared({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(1);
     renderer.setSize(AVATAR_PX, AVATAR_PX, false);
     renderer.setClearColor(0x000000, 0);
-    renderer.toneMapping = ACESFilmicToneMapping;
     // A little brighter than the street: profile photos are taken in good light.
     renderer.toneMappingExposure = 1.3;
-    renderer.outputColorSpace = SRGBColorSpace;
     const scene = new Scene();
     scene.add(new HemisphereLight(0xffffff, 0x5a5048, 2.2));
     const key = new DirectionalLight(0xfff4e8, 2.6);

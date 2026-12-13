@@ -10,6 +10,10 @@ install-deps:
 serve-dev:
     pnpm exec vite
 
+# 開発サーバーと Chrome で WebGPU のシェーダー・画素・モデル表示を検証する
+check-webgpu:
+    node scripts/qa/webgpu.mjs
+
 # 本番ビルドを dist/ に出力する
 build-app:
     pnpm exec vite build

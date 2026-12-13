@@ -1,4 +1,4 @@
-import { MathUtils, type Object3D, type PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { MathUtils, type Object3D, type PerspectiveCamera, Quaternion, Vector3 } from "../gpu";
 
 /**
  * リプレイ: the last minutes of driving, recorded 15 times a second (the player's car, traffic,

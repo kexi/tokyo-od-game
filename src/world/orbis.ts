@@ -9,7 +9,6 @@ import {
   MeshStandardMaterial,
   OneFactor,
   Sprite,
-  type SpriteMaterial,
   SRGBColorSpace,
   Vector3,
   type BufferGeometry,
@@ -18,12 +17,13 @@ import {
   type Object3D,
   type Quaternion,
   type Scene,
-} from "three";
+  type Node,
+  SpriteNodeMaterial,
+} from "../gpu";
 import { RoadInstances } from "./roadInstances";
-import { type Node, SpriteNodeMaterial } from "three/webgpu";
-import { materialColor, materialOpacity, sRGBTransferEOTF, sRGBTransferOETF, vec4 } from "three/tsl";
+import { materialColor, materialOpacity, sRGBTransferEOTF, sRGBTransferOETF, vec4 } from "../gpu/shader";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
@@ -402,14 +402,11 @@ function glowMaterial(): SpriteNodeMaterial {
     // An additive layer mixed toward the haze would add the haze's colour; a 5 m glow needs no fog.
     fog: false,
   });
-  // colour × map (three's materialColor is a vec4 with a map; the cast only quiets the vec3 in its
-  // type, as in streetLights.ts), and its alpha × the fading opacity.
-  const base = vec4(materialColor as unknown as Node<"vec4">);
+  const base = materialColor;
   const alpha = base.a.mul(materialOpacity);
   const encoded = sRGBTransferOETF(base.rgb) as Node<"vec3">;
   const overBlack = sRGBTransferEOTF(encoded.mul(alpha)) as Node<"vec3">;
-  // The map's alpha: three multiplies colorNode's alpha by the opacity (setupDiffuseColor), so the
-  // output alpha is `alpha`, as the sprite's was.
+  // The fragment shader applies opacity to the map alpha once.
   material.colorNode = vec4(untonemapped(overBlack), base.a);
   material.blending = CustomBlending;
   material.blendEquation = AddEquation;
@@ -573,8 +570,7 @@ export class OrbisDevices {
     const m = new Matrix4();
     lens.mesh.getMatrixAt(lens.index, m);
     const material = this.glowMaterial.clone();
-    // three's types take a SpriteMaterial only; WebGPURenderer draws a sprite with its node form.
-    const glow = new Sprite(material as unknown as SpriteMaterial);
+    const glow = new Sprite(material);
     // Just in front of the window, so the burst is not hidden inside the housing.
     glow.position
       .copy(lens.centre)

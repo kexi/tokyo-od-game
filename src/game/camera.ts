@@ -1,4 +1,4 @@
-import { MathUtils, Quaternion, Vector3, type PerspectiveCamera } from "three";
+import { MathUtils, Quaternion, Vector3, type PerspectiveCamera } from "../gpu";
 
 export type CameraMode = "chase" | "far" | "hood" | "cockpit";
 const MODES: CameraMode[] = ["chase", "cockpit", "hood", "far"];

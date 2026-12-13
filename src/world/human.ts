@@ -8,8 +8,8 @@ import {
   type Object3D,
   Quaternion,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { sharedDraco } from "../render/draco";
 
 export type HumanColors = { shirt: number; pants: number; skin: number; hair: number; umbrella: number };

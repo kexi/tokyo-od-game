@@ -9,7 +9,7 @@ import {
   SpriteMaterial,
   Vector3,
   type Scene,
-} from "three";
+} from "../gpu";
 import { ADULT_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
 import type { RoadGraph, Segment } from "../world/roads";
@@ -298,7 +298,15 @@ function makePin(): Sprite {
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
-  const sprite = new Sprite(new SpriteMaterial({ map: texture, depthTest: false, sizeAttenuation: false }));
+  const sprite = new Sprite(
+    new SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      sizeAttenuation: false,
+    }),
+  );
   sprite.scale.set(0.035, 0.0525, 1);
   sprite.center.set(0.5, 0);
   sprite.position.set(0, 1.6, 0);

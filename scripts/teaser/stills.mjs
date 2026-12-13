@@ -32,7 +32,6 @@ const ULTRA = {
   viewDistance: "far",
   traffic: "many",
   antialias: "on",
-  backend: "auto",
 };
 
 /** What the browser remembers before the game loads: 最高, the language, the one-time tips seen. */

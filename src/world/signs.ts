@@ -14,12 +14,12 @@ import {
   type Matrix4,
   type Quaternion,
   type Scene,
-} from "three";
+} from "../gpu";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { RoadPlates } from "./roadPlates";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import { PROP_GROUPS } from "../physics/groups";
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import catalog from "../../assets/signs/catalog.json";

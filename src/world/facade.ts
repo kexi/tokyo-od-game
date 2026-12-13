@@ -6,7 +6,12 @@ import {
   SRGBColorSpace,
   Vector3,
   type BufferGeometry,
-} from "three";
+  MeshStandardNodeMaterial,
+  PhysicalLightingModel,
+  type Node,
+  type NodeBuilder,
+  type TextureNode,
+} from "../gpu";
 import {
   abs,
   attribute,
@@ -49,14 +54,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
-import {
-  MeshStandardNodeMaterial,
-  PhysicalLightingModel,
-  type Node,
-  type NodeBuilder,
-  type TextureNode,
-} from "three/webgpu";
+} from "../gpu/shader";
 import { GRAPHICS, QUALITY } from "../device";
 import { geodeticToEcef } from "../geo/ellipsoid";
 import type { LocalFrame } from "../geo/frame";
@@ -72,7 +70,7 @@ import { gameClock, tokyoDate } from "./ruleTime";
  * Each building gets a style chosen from its height and floors counted from its own base
  * (vertex attribute `facade`, computed when a tile loads).
  *
- * All in the one façade material (a MeshStandardNodeMaterial built in TSL; no extra draw calls or
+ * All in the one façade material (a MeshStandardNodeMaterial compiled to WGSL; no extra draw calls or
  * geometry): windows lit by the hour and the building's use, each with its own lamp colour, blind
  * or curtain; a fake room behind each lit window near the camera (interior mapping, not on
  * phones); glass that reflects the sky; walls darker where they meet the street; and wet walls
@@ -244,7 +242,7 @@ const IMAGES = import.meta.glob<string>("../../assets/buildings/textures/facade_
 });
 
 /**
- * What the façade shader reads, set from the CPU (`value`). The scalars are TSL uniforms in the
+ * What the façade shader reads, set from the CPU (`value`). The scalars are uniforms in the
  * shared render group: one upload per render reaches every façade material.
  */
 export const facadeUniforms = {
@@ -413,7 +411,7 @@ export function setFacadeOrigin(frame: LocalFrame): void {
   facadeUniforms.uOrigin.value.set(wrap(east), wrap(up), wrap(south));
 }
 
-// ---------- the façade in TSL ----------
+// ---------- the façade shader ----------
 
 /**
  * 画質 › 夜の窓: flat = the original single colour on a fixed 40 % of windows, lit = per-window

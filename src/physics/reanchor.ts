@@ -1,5 +1,5 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Quaternion, Vector3, type Matrix4 } from "three";
+import { Quaternion, Vector3, type Matrix4 } from "../gpu/math";
 
 /** A floating origin is a rigid transform; rebuilding a trimesh repeats its expensive BVH build. */
 export function reanchorCollider(collider: RAPIER.Collider, matrix: Matrix4, rotation: Quaternion): void {

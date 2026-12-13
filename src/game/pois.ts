@@ -2,7 +2,6 @@ import {
   AdditiveBlending,
   Color,
   CylinderGeometry,
-  DynamicDrawUsage,
   InstancedMesh,
   Matrix4,
   MeshBasicMaterial,
@@ -10,7 +9,7 @@ import {
   Quaternion,
   Vector3,
   type Scene,
-} from "three";
+} from "../gpu";
 import { POI_COLLECT_RADIUS, POI_VISIBLE_RADIUS } from "../config";
 import type { Category, Poi } from "../data/schema";
 import { haversineMeters } from "../geo/ellipsoid";
@@ -70,7 +69,6 @@ export class PoiField {
       MAX_VISIBLE,
     );
     for (const m of [this.beams, this.gems]) {
-      m.instanceMatrix.setUsage(DynamicDrawUsage);
       m.frustumCulled = false;
       m.count = 0;
       scene.add(m);

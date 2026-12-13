@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import { isLaneChangeBanned, laneBand, laneOfOffset } from "../world/laneChange";
 import { laneOffset, leftOf, type RoadGraph, type Segment } from "../world/roads";
 import type { LaneHint, Maneuver, Route, Step, Turn } from "./navigation";

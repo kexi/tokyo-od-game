@@ -15,8 +15,12 @@ import {
   Vector2,
   Vector3,
   ZeroFactor,
-} from "three";
-import { type Node, NodeMaterial, QuadMesh, type TextureNode, type WebGPURenderer } from "three/webgpu";
+  type Node,
+  NodeMaterial,
+  QuadMesh,
+  type TextureNode,
+  type WebGPURenderer,
+} from "../gpu";
 import {
   abs,
   atan,
@@ -36,7 +40,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import { GRAPHICS } from "../device";
 import type { FrameReader, StreetPass } from "../render/frame";
 import { HALF_MAX } from "../render/shaderMath";

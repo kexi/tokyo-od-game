@@ -10,8 +10,7 @@ import {
   Sphere,
   Vector2,
   Vector3,
-} from "three";
-import { SphereRegion } from "3d-tiles-renderer/plugins";
+} from "../src/gpu";
 import { QUALITY } from "../src/device";
 import { Buildings, createFarTiles, FAR_CACHE, prepareFarTile } from "../src/world/buildings";
 import { farFacadeMaterial } from "../src/world/facade";
@@ -126,9 +125,7 @@ describe("the far skyline's memory", () => {
       prepareFarTile(tile, { cut: () => undefined });
       expect(mesh.material).toBe(farFacadeMaterial());
       expect(ownDisposed).toBe(true);
-      expect((tile as Group & { batchTable?: unknown }).batchTable).toBeNull();
-      // What the renderer does on dispose-model: the materials it listed before load-model.
-      own.dispose();
+      expect(tile).not.toHaveProperty("batchTable");
       mesh.geometry.dispose();
     }
     expect(sharedDisposals).toBe(0);
@@ -137,7 +134,7 @@ describe("the far skyline's memory", () => {
   it("has no plugin that disposes the shown material, and a bounded LRU", () => {
     const tiles = createFarTiles(
       "https://example.invalid/tileset.json",
-      new SphereRegion({ mask: true, errorTarget: 1e9, sphere: new Sphere(new Vector3(), 1) }),
+      new Sphere(new Vector3(), 1),
       undefined as never,
       150,
       40,

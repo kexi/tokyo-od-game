@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-13
+
+- [ネイティブ WebGPU の描画と実機検証](native-webgpu.md) を追加。旧 WebGPU 移行記録を履歴扱いにし、[PLATEAU 建物](plateau-buildings.md) に実データの座標変換とモデルの展開結果を追記。
+
 ## 2026-10-05
 
 - **Update**: [ティザー動画の撮り方](teaser-movie.md) に「ゲームの音（曲に重ねる）」を追加。撮り直さずに、区間ごとの場面（sounds.mjs）をゲーム自身の GameAudio・SpatialAudio・判子の音・テレビの音で OfflineAudioContext に鳴らし（sfxPage.mjs）、カットに並べて曲と混ぜ（mix.py、ダッキング −6 dB、ゲームの音のリミッター）、−16 LUFS・真のピーク −1 dBTP 以下で映像はそのままで入れ直す仕組み（sound.mjs、`just make-teaser-en` の既定、`just mix-teaser-sound`）。コマから読んだ時刻と仮定したもの、ゲームに音が無いので足さなかったもの（オービスのシャッター・Y の通知・切符・ノック・発信音・ワイパー・足音・声）、loudnorm を使わなかった理由、結果のラウドネス（英語版 −16.0 LUFS・−2.2 dBTP、日本語版の音付き out/teaser.sfx.mp4 −16.1 LUFS・−2.9 dBTP）を記録。

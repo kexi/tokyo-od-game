@@ -62,6 +62,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   data_loaded: { pois: 2310, geoid: true, busStops: 3801 },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4 },
+  gpu_error: { error: "invalid shader" },
   gpu_device_lost: { reason: null, error: "device lost" },
   pipelines_compiled: { durationMs: 1840 },
   precompile_failed: { error: "Error: x" },

@@ -1,5 +1,4 @@
-import { type Fog, Vector3, Vector4 } from "three";
-import type { Node } from "three/webgpu";
+import { type Fog, Vector3, Vector4, type Node } from "../gpu";
 import {
   abs,
   cameraPosition,
@@ -19,7 +18,7 @@ import {
   smoothstep,
   uniform,
   vec3,
-} from "three/tsl";
+} from "../gpu/shader";
 
 /**
  * Depth fog as the air does it, for every material with `fog` on (the scene's fogNode):
@@ -59,7 +58,7 @@ export const ATMOSPHERE = {
   fogSunColor: new Vector3(1, 0.85, 0.6),
 };
 
-/** The fog's shared parameters as TSL uniforms (the sky's horizon haze reads them too). */
+/** The fog's shared parameters as shader uniforms (the sky's horizon haze reads them too). */
 export const FOG_UNIFORMS = {
   atmo: uniform(ATMOSPHERE.fogAtmo).setGroup(renderGroup),
   sun: uniform(ATMOSPHERE.fogSun).setGroup(renderGroup),
@@ -109,21 +108,12 @@ export function hazeTint(fogColor: Node<"vec3">, direction: Node<"vec3">): Node<
   return fogColor.add(u.sunColor.mul(u.sun.w).mul(lobe));
 }
 
-/** A reference uploaded once per render call, as three's own scene fog does (ReferenceNode has
- * setGroup; its typings do not list it). */
-function perRender(node: unknown): Node {
-  return (node as { setGroup(group: typeof renderGroup): Node }).setGroup(renderGroup);
-}
-
-/**
- * The scene's fog node (scene.fogNode) for a three Fog whose colour (a radiance), near and far the
- * environment sets: the linear ramp is the floor, the atmosphere's optical depth the rest.
- */
+/** The linear ramp caps the visible distance at the edge of the terrain. */
 export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
   const u = FOG_UNIFORMS;
-  const color = perRender(reference("color", "color", sceneFog)) as Node<"vec3">;
-  const near = perRender(reference("near", "float", sceneFog)) as Node<"float">;
-  const far = perRender(reference("far", "float", sceneFog)) as Node<"float">;
+  const color = reference("color", "color", sceneFog).setGroup(renderGroup) as Node<"vec3">;
+  const near = reference("near", "float", sceneFog).setGroup(renderGroup) as Node<"float">;
+  const far = reference("far", "float", sceneFog).setGroup(renderGroup) as Node<"float">;
   const floorFactor = rangeFogFactor(near, far);
   const ray = positionWorld.sub(cameraPosition);
   const dist = length(ray);
@@ -141,7 +131,7 @@ export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
   const isOn = u.atmo.w.greaterThan(0.5);
   const direction = ray.div(max(dist, 1e-3));
   const tint = select(isOn, hazeTint(color, direction), color);
-  // How: `output` is the surface's colour (NodeMaterial.setupFog assigns it before the fog node).
+  // How: `output` is the surface's colour (the fragment shader assigns it before the fog node).
   const luma = vec3(0.2126, 0.7152, 0.0722);
   const brightness = dot(output.rgb, luma).div(max(dot(tint, luma), 1e-4));
   const lightsThrough = smoothstep(PIERCE_FROM, PIERCE_FULL, brightness);

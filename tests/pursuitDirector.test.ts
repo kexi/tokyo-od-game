@@ -1,4 +1,4 @@
-import { Object3D, Quaternion, Vector3 } from "three";
+import { Object3D, Quaternion, Vector3 } from "../src/gpu";
 import { beforeEach, describe, expect, it } from "vitest";
 import { decideSanction } from "../src/game/sanctions";
 import type { PolicePatrol } from "../src/game/policePatrol";

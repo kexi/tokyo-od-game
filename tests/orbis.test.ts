@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import { WARDS, network, wardAt, walkUpstream as walkOsm, type WardShapes } from "../scripts/orbis";
 import { LocalFrame } from "../src/geo/frame";

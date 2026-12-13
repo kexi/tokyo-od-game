@@ -1,12 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { reanchorCollider } from "../physics/reanchor";
-import { TilesRenderer } from "3d-tiles-renderer";
-import {
-  GLTFExtensionsPlugin,
-  LoadRegionPlugin,
-  SphereRegion,
-  UnloadTilesPlugin,
-} from "3d-tiles-renderer/plugins";
+import { PlateauTiles } from "./plateauTiles";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -20,7 +14,7 @@ import {
   type Material,
   type Object3D,
   type Scene,
-} from "three";
+} from "../gpu";
 import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET } from "../config";
 import { QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";
@@ -130,21 +124,24 @@ export type FarTileHost = { cut(geometry: BufferGeometry, ecef: Float32Array): v
 
 /**
  * Turn a far tile's meshes into the far skyline's: façade attribute, landmark cut-outs, the shared
- * simplified material, no shadows; its batch and feature tables dropped (they hold the whole b3dm,
- * ~150 KB, mostly attribute JSON, and nothing reads them). The tile's own materials are disposed:
- * the renderer disposes only those (it listed them before load-model), never the shared one.
+ * simplified material and no shadows. The loader already discarded its batch and feature tables.
+ * Only these per-tile materials are disposed; all far tiles share one replacement.
  */
 export function prepareFarTile(scene: Object3D, host: FarTileHost): void {
-  Object.assign(scene, { batchTable: null, featureTable: null });
   scene.updateMatrixWorld(true);
+  // A deferred tile may already be attached to the local frame by the time its turn comes.
+  const parentToEcef = scene.parent?.matrixWorld.clone().invert();
+  const toEcef = new Matrix4();
   const v = new Vector3();
   scene.traverse((o) => {
     if (!(o instanceof Mesh)) return;
     const geometry = o.geometry as BufferGeometry;
     const pos = geometry.getAttribute("position");
     const ecef = new Float32Array(pos.count * 3);
+    toEcef.copy(o.matrixWorld);
+    if (parentToEcef) toEcef.premultiply(parentToEcef);
     for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      v.fromBufferAttribute(pos, i).applyMatrix4(toEcef);
       ecef.set([v.x, v.y, v.z], i * 3);
     }
     const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
@@ -160,25 +157,18 @@ export function prepareFarTile(scene: Object3D, host: FarTileHost): void {
 
 /**
  * The far skyline's tiles renderer: the PLATEAU tileset kept to its coarse levels within `region`.
- * Why no UnloadTilesPlugin (the near town has one): it disposes the *current* material of a tile
- * that leaves the view, here the one material every far tile shares, so each turn of the camera
- * dropped the skyline's pipeline and every far mesh rebuilt its node material (the title screen's
- * slow pan at 大泉学園 grew the heap by ~1.2 GB in 50 s and once hung the loading). Far tiles are
- * small and stay on the GPU until the LRU (FAR_CACHE) evicts them.
+ * The skyline's small meshes remain on the GPU until the LRU evicts them. Disposing their
+ * shared material on visibility changes used to drop every other tile's pipeline as well.
  */
 export function createFarTiles(
   url: string,
-  region: SphereRegion,
+  region: Sphere,
   dracoLoader: ReturnType<typeof sharedDraco>,
   minError: number,
   errorTarget: number,
-): TilesRenderer {
-  const tiles = new TilesRenderer(url);
-  tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader }));
+): PlateauTiles {
+  const tiles = new PlateauTiles(url, dracoLoader, region);
   tiles.registerPlugin(new CoarseTilesPlugin(minError));
-  const regions = new LoadRegionPlugin();
-  regions.addRegion(region);
-  tiles.registerPlugin(regions);
   tiles.errorTarget = errorTarget;
   tiles.lruCache.minBytesSize = FAR_CACHE.minBytes;
   tiles.lruCache.maxBytesSize = FAR_CACHE.maxBytes;
@@ -192,13 +182,13 @@ export function createFarTiles(
  * trimesh colliders generated on demand from the tiles that are visible near the player.
  */
 export class Buildings {
-  tiles!: TilesRenderer;
+  tiles!: PlateauTiles;
   private readonly models = new Map<Object3D, Model>();
   private readonly draco = sharedDraco();
   private frame: LocalFrame;
   private lastColliderTick = 0;
-  private readonly maskRegion = new SphereRegion({ mask: true, errorTarget: 1e9 });
-  private readonly detailRegion = new SphereRegion({ mask: false });
+  private readonly maskRegion = new Sphere();
+  private readonly detailRegion = new Sphere();
   loadedCount = 0;
   /** Footprints (local XZ rings) of buildings drawn by hero models instead (landmarks). */
   private hidden: Vector3[][] = [];
@@ -208,8 +198,8 @@ export class Buildings {
    * buildings, its towers among them) out to QUALITY.farBuildingRadius, with the simplified façade
    * and no colliders or shadows. Started once the town around the player has loaded.
    */
-  private far: TilesRenderer | null = null;
-  private readonly farRegion = new SphereRegion({ mask: true, errorTarget: 1e9 });
+  private far: PlateauTiles | null = null;
+  private readonly farRegion = new Sphere();
   private readonly createdAt = performance.now();
   /** Far tiles loaded (for the console). */
   farLoadedCount = 0;
@@ -368,10 +358,9 @@ export class Buildings {
     updateFacadeClock(gameTime, wetness, performance.now() / 1000);
   }
 
-  /** Why not setResolutionFromRenderer: it is typed for WebGLRenderer, and reads only the size. */
-  private setResolution(tiles: TilesRenderer): void {
+  private setResolution(tiles: PlateauTiles): void {
     const size = this.renderer.getSize(new Vector2());
-    tiles.setResolution(this.camera, size.x, size.y);
+    tiles.setView(this.camera, size.y);
   }
 
   onResize(): void {
@@ -383,9 +372,9 @@ export class Buildings {
     this.camera.updateMatrixWorld();
     // Regions live in the tileset's (ECEF) frame.
     const centerEcef = player.clone().applyMatrix4(this.frame.localToEcef);
-    this.maskRegion.sphere.set(centerEcef, LOAD_RADIUS);
-    this.detailRegion.sphere.set(centerEcef, DETAIL_RADIUS);
-    this.farRegion.sphere.set(centerEcef, QUALITY.farBuildingRadius);
+    this.maskRegion.set(centerEcef, LOAD_RADIUS);
+    this.detailRegion.set(centerEcef, DETAIL_RADIUS);
+    this.farRegion.set(centerEcef, QUALITY.farBuildingRadius);
     this.tiles.update();
     // After the town (they share the network): the skyline is for the distance.
     const isTownLoaded = this.loadedCount > 0 && this.tiles.loadProgress >= 0.999;
@@ -425,18 +414,10 @@ export class Buildings {
   }
 
   private createTiles(): void {
-    const tiles = new TilesRenderer(PLATEAU_TILESET);
-    tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));
-    tiles.registerPlugin(new UnloadTilesPlugin());
-    const regions = new LoadRegionPlugin();
-    regions.addRegion(this.maskRegion);
-    regions.addRegion(this.detailRegion);
-    tiles.registerPlugin(regions);
+    const tiles = new PlateauTiles(PLATEAU_TILESET, this.draco, this.maskRegion, this.detailRegion);
     tiles.errorTarget = QUALITY.isMobile ? 26 : 16;
-    this.detailRegion.errorTarget = tiles.errorTarget;
     tiles.lruCache.minBytesSize = QUALITY.buildingCacheBytes * 0.6;
     tiles.lruCache.maxBytesSize = QUALITY.buildingCacheBytes;
-    tiles.setCamera(this.camera);
     this.setResolution(tiles);
 
     tiles.addEventListener("load-model", ({ scene }) => {
@@ -468,7 +449,7 @@ export class Buildings {
       const model = this.models.get(scene);
       if (model) this.removeCollider(model);
       this.models.delete(scene);
-      // The façade materials replaced the tile's own after the renderer listed what to dispose.
+      // Only the near town owns its façade materials.
       scene.traverse((o) => {
         if (o instanceof Mesh) (o.material as Material).dispose();
       });
@@ -487,7 +468,7 @@ export class Buildings {
     this.applyFrameTo(this.tiles);
   }
 
-  private applyFrameTo(tiles: TilesRenderer): void {
+  private applyFrameTo(tiles: PlateauTiles): void {
     const group = tiles.group;
     group.matrixAutoUpdate = false;
     group.matrix.copy(this.frame.ecefToLocal);
@@ -495,7 +476,7 @@ export class Buildings {
   }
 
   /** The far skyline's tiles renderer (see `far`). */
-  private createFarTiles(): TilesRenderer {
+  private createFarTiles(): PlateauTiles {
     const tiles = createFarTiles(
       PLATEAU_TILESET,
       this.farRegion,
@@ -503,7 +484,6 @@ export class Buildings {
       QUALITY.farBuildingMinError,
       QUALITY.farBuildingErrorTarget,
     );
-    tiles.setCamera(this.camera);
     this.setResolution(tiles);
     tiles.addEventListener("load-model", ({ scene }) => {
       this.farLoadedCount++;

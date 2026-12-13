@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Object3D, PerspectiveCamera, Scene } from "three";
+import { Object3D, PerspectiveCamera, Scene } from "../src/gpu";
 import { beforeAll, expect, it } from "vitest";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";

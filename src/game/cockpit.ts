@@ -13,9 +13,9 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
-} from "three";
-import type { WebGPURenderer } from "three/webgpu";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+  type WebGPURenderer,
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { GRAPHICS, QUALITY } from "../device";
 import { warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
@@ -147,12 +147,14 @@ export class Cockpit {
         // The target is made with the renderer (its format matches the frame's: see sceneTarget).
         mesh.material = new MeshBasicMaterial();
         this.mirrorSurfaces.push(mesh);
+        const camera = new PerspectiveCamera(name === "Rear" ? 32 : 26, 2, 0.3, 400);
+        camera.name = `mirror-${name}`;
         this.mirrors.push({
           surface: mesh,
           centre,
           size: name === "Rear" ? [320, 96] : [192, 128],
           target: null,
-          camera: new PerspectiveCamera(name === "Rear" ? 32 : 26, 2, 0.3, 400),
+          camera,
         });
       }
     } catch (error) {
@@ -363,7 +365,6 @@ export class Cockpit {
     near.quaternion.copy(camera.quaternion);
     near.fov = camera.fov;
     near.aspect = camera.aspect;
-    near.coordinateSystem = camera.coordinateSystem;
     near.updateProjectionMatrix();
     near.updateMatrixWorld();
     if (updateMirrors) this.updateMirror(renderer, scene, near);
