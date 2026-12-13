@@ -28,12 +28,6 @@ import type { ShapeInput, ShapeRuleId, ShapeViolation } from "./rules";
 const SIDE_STEP = 2;
 /** Step (m) of the scan across, outward from the carriageway's edge. */
 const ACROSS = 0.25;
-/**
- * How far inside the edge (m) the scan starts: the centreline is moved onto PLATEAU's carriageway
- * by its largest offset along the segment (plateauRoads.ts), so elsewhere the 歩道 can begin a little
- * inside the drawn edge (on the 丸の内 fixture, 13 % of the fitted streets' samples within 1 m).
- */
-const INSIDE_EDGE = 1;
 /** Step (m) of the look past the edge for another carriageway (a 中央帯, a road alongside). */
 const FACING_PROBE = 1;
 /**
@@ -43,6 +37,8 @@ const FACING_PROBE = 1;
 const FACING_REACH = 10;
 /** Farthest (m) the edge follows PLATEAU's 車道部 past the drawn carriageway (edgeAt). */
 const EDGE_FOLLOW_MOST = 6;
+/** W4 breaks found within this (m) of one another are one. */
+const SAME_PLACE = 3;
 /** Step (m) along which W4 finds where a break in the 歩道 begins and ends. */
 const GAP_STEP = 0.25;
 /** A side judged for fewer metres than this is too short to say a 歩道 is missing (W3). */
@@ -112,10 +108,14 @@ function endClearance(graph: RoadGraph, seg: Segment, node: number): number {
 
 /**
  * Where the 歩道 lies across from the carriageway's edge (`half` from the centreline) at a
- * centreline point: scanned outward every ACROSS m from INSIDE_EDGE inside it, the first point on a
- * 歩道 within sidewalkReachM past it starts it, and it runs as far as the points stay on one (at most
- * sidewalkWidestM). The width is what lies past the edge; a piece ending on the lanes is skipped, and
- * pieces parted by no more than a 植樹帯 count as one 歩道 as wide as its widest piece.
+ * centreline point: scanned outward every ACROSS m from near the centreline (the centreline is moved
+ * onto PLATEAU's carriageway by its largest offset along the segment, plateauRoads.ts, and a street
+ * placed off PLATEAU's paving can lie over its 歩道), in steps that meet the edge (else a 歩道
+ * starting at the edge began a step inside it and read as on the lanes), the first point on a 歩道
+ * within sidewalkReachM past the edge starts it, and it runs as far as the points stay on one (at
+ * most sidewalkWidestM: what lies beyond is a plaza, not another 歩道). The width is what lies past
+ * the edge; a piece ending on the lanes is skipped, and pieces parted by no more than a 植樹帯 count
+ * as one 歩道 as wide as its widest piece.
  */
 function scanAcross(
   pos: Vector3,
@@ -127,11 +127,12 @@ function scanAcross(
   const p = new Vector3();
   const left = new Vector3();
   const at = (off: number) => p.copy(pos).add(leftOf(dir, side * off, left));
-  const reach = Math.round((SHAPE_LIMITS.sidewalkReachM + INSIDE_EDGE) / ACROSS);
+  const first = -Math.floor(half / ACROSS);
+  const reach = Math.round(SHAPE_LIMITS.sidewalkReachM / ACROSS);
   const most = Math.round(SHAPE_LIMITS.sidewalkWidestM / ACROSS);
   let isOnLanesOnly = false;
-  for (let k = 0; k < reach; k++) {
-    const inner = half - INSIDE_EDGE + k * ACROSS;
+  for (let k = first; k < reach; k++) {
+    const inner = half + k * ACROSS;
     const start = at(inner + ACROSS / 2);
     if (!onSidewalk(start.x, start.z)) continue;
     let n = 1;
@@ -153,6 +154,7 @@ function scanAcross(
     // pieces within PLANTING_STRIP of each other are one 歩道, and its width is the widest piece's.
     const onLanes = inner < half;
     let widest = { inner: from, width: outer - from, onLanes };
+    if (n >= most) return widest;
     let end = outer;
     const gapMost = Math.round(PLANTING_STRIP.value / ACROSS);
     while (end - from < SHAPE_LIMITS.sidewalkWidestM) {
@@ -162,7 +164,7 @@ function scanAcross(
         if (onSidewalk(q.x, q.z)) break;
         gap++;
       }
-      if (gap > gapMost) break;
+      if (gap > gapMost || gap === 0) break;
       const next = end + gap * ACROSS;
       let m = 1;
       while (m < most) {
@@ -191,34 +193,145 @@ function onCarriagewayOf(input: ShapeInput): ((x: number, z: number) => boolean)
 }
 
 /**
+ * cos of the turn (the outgoing directions' angle from opposite) below which a street meeting this
+ * one at a node goes on from it: about 45°. A bend just past it still continues the street; a
+ * branch leaving the node the same way (a slip road, a road alongside sharing its first node) does
+ * not.
+ */
+const CONTINUE_COS = 0.7;
+/** A street shorter than this (m) between two nodes is a link the street continues through. */
+const SHORT_LINK = 20;
+/** |cos| above which another carriageway runs alongside: the side faces it (about 30°). */
+const PARALLEL_COS = 0.85;
+
+/** The streets whose carriageway covers `seg`'s centreline point `pos` (its twins drawn over it). */
+function streetsUnder(graph: RoadGraph, seg: Segment, pos: Vector3): Set<number> {
+  return new Set(graph.carriagewaysAt(pos, 0, seg).map((o) => o.seg.id));
+}
+
+/** The direction (unit) in which `seg` leaves `node`. */
+function leaving(graph: RoadGraph, seg: Segment, node: number): Vector3 {
+  const s = Math.min(3, seg.length / 2);
+  if (seg.from === node) return graph.sample(seg, s).dir.clone();
+  return graph
+    .sample(seg, seg.length - s)
+    .dir.clone()
+    .negate();
+}
+
+/**
+ * How near (m) the node where it meets this street a continuation is the same street: its rounded
+ * end and the bend lie here; farther on it may run alongside (two streets 12 m apart joined at an
+ * end, 35.66636,139.76509), and there it is another street.
+ */
+const CONTINUE_NEAR = 20;
+
+const continuationCache = new WeakMap<RoadGraph, Map<number, Map<number, Vector3>>>();
+
+/** A node's point: the end of a segment there. */
+const nodePoint = (seg: Segment, node: number) =>
+  seg.from === node ? seg.pts[0] : (seg.pts.at(-1) as Vector3);
+
+/**
+ * The segments that continue `seg` as one street: met at either end with a turn under about 45°
+ * (CONTINUE_COS), and on through links shorter than SHORT_LINK (a street cut twice at close
+ * nodes), each with the point of the node where it meets the street. Their rounded ends bulge beside
+ * this one; counted as another street, they made 1 km of 中央帯 sides 6 km on 丸の内〜銀座, and
+ * dropped street ends as facing.
+ */
+function continuationsOf(graph: RoadGraph, seg: Segment): Map<number, Vector3> {
+  let byGraph = continuationCache.get(graph);
+  if (!byGraph) continuationCache.set(graph, (byGraph = new Map()));
+  const known = byGraph.get(seg.id);
+  if (known) return known;
+  const out = new Map<number, Vector3>();
+  const walk = (from: Segment, node: number, run: number) => {
+    const out1 = leaving(graph, from, node);
+    for (const id of graph.nodes.get(node) ?? []) {
+      if (id === seg.id || out.has(id)) continue;
+      const next = graph.segments[id];
+      if (next.from === next.to) continue;
+      const isOn = out1.dot(leaving(graph, next, node)) < -CONTINUE_COS;
+      if (!isOn) continue;
+      out.set(id, nodePoint(next, node));
+      const far = next.from === node ? next.to : next.from;
+      if (next.length < SHORT_LINK && run + next.length < SHORT_LINK * 2) walk(next, far, run + next.length);
+    }
+  };
+  if (seg.from !== seg.to) {
+    walk(seg, seg.from, 0);
+    walk(seg, seg.to, 0);
+  }
+  byGraph.set(seg.id, out);
+  return out;
+}
+
+/**
+ * Another street's carriageway at (x, z), not one continuing this street within CONTINUE_NEAR of
+ * where it meets it (continuationsOf):
+ * `alongside` when one runs within about 30° of `dir` (PARALLEL_COS), else `across` (a street
+ * crossing at a junction), else null. Not a street whose carriageway covers this one's centreline
+ * there (`under`, streetsUnder): GSI draws some streets twice over one another, and the twin is the
+ * same street (taken as one alongside, it dropped 1.07 km of sides on 丸の内〜銀座).
+ */
+function otherStreetAt(
+  graph: RoadGraph,
+  seg: Segment,
+  p: Vector3,
+  dir: Vector3,
+  under: ReadonlySet<number>,
+): "alongside" | "across" | null {
+  const same = continuationsOf(graph, seg);
+  let found: "alongside" | "across" | null = null;
+  for (const o of graph.carriagewaysAt(p, 0, seg)) {
+    const meets = same.get(o.seg.id);
+    const isSame = meets !== undefined && Math.hypot(p.x - meets.x, p.z - meets.z) < CONTINUE_NEAR;
+    if (isSame || under.has(o.seg.id)) continue;
+    if (Math.abs(o.dir.dot(dir)) > PARALLEL_COS) return "alongside";
+    found = "across";
+  }
+  return found;
+}
+
+/**
  * The carriageway's edge (m from the centreline) on one side at a centreline point: `half`
  * (sidewalkEdge), or farther where PLATEAU LOD2's 車道部 runs on past it with no 歩道 on it (a
  * street drawn narrower than PLATEAU's carriageway and not fitted to it, a bus bay), by at most
- * EDGE_FOLLOW_MOST.
+ * EDGE_FOLLOW_MOST. Following it stops at another street's carriageway; `facing`: one running
+ * alongside (the other half of a divided road, PLATEAU drawing both as one 車道部), so the side
+ * faces it and takes no 歩道. A street crossing at a junction only stops it.
  */
 function edgeAt(
+  graph: RoadGraph,
+  seg: Segment,
   pos: Vector3,
   dir: Vector3,
   side: 1 | -1,
   half: number,
   onSidewalk: (x: number, z: number) => boolean,
   onCarriageway: ((x: number, z: number) => boolean) | null,
-): number {
-  if (!onCarriageway) return half;
+): { edge: number; facing: boolean } {
+  if (!onCarriageway) return { edge: half, facing: false };
+  const under = streetsUnder(graph, seg, pos);
   const p = new Vector3();
   const left = new Vector3();
   let edge = half;
   while (edge < half + EDGE_FOLLOW_MOST) {
     p.copy(pos).add(leftOf(dir, side * (edge + ACROSS / 2), left));
     if (onSidewalk(p.x, p.z) || !onCarriageway(p.x, p.z)) break;
+    // Another street: the other half of a divided road alongside is faced; a street crossing at a
+    // junction only ends the edge (its 横断歩道's ends are judged, K2).
+    const other = otherStreetAt(graph, seg, p, dir, under);
+    if (other === "alongside") return { edge, facing: true };
+    if (other === "across") break;
     edge += ACROSS;
   }
-  return edge;
+  return { edge, facing: false };
 }
 
 /**
- * Whether another street's carriageway lies within FACING_REACH past the edge with no 歩道 between:
- * the 中央帯 side of a divided road, or a road alongside. Such a side takes no 歩道, so it is not
+ * Whether another street's carriageway running alongside lies within FACING_REACH past the edge with
+ * no 歩道 between: the 中央帯 side of a divided road, or a road alongside. Such a side takes no 歩道, so it is not
  * judged. Probed every metre outward; a 歩道 met first ends the look.
  */
 function facesCarriageway(
@@ -230,12 +343,13 @@ function facesCarriageway(
   edge: number,
   onSidewalk: (x: number, z: number) => boolean,
 ): boolean {
+  const under = streetsUnder(graph, seg, pos);
   const p = new Vector3();
   const left = new Vector3();
   for (let off = FACING_PROBE; off <= FACING_REACH; off += FACING_PROBE) {
     p.copy(pos).add(leftOf(dir, side * (edge + off), left));
     if (onSidewalk(p.x, p.z)) return false;
-    if (graph.carriagewaysAt(p, 0, seg).length > 0) return true;
+    if (otherStreetAt(graph, seg, p, dir, under) === "alongside") return true;
   }
   return false;
 }
@@ -269,12 +383,13 @@ export function sidesOf(input: ShapeInput): SidewalkSide[] {
           continue;
         }
         const { pos, dir } = graph.sample(seg, s);
-        const edge = edgeAt(pos, dir, side, half, onSidewalk, onCarriageway);
+        const { edge, facing } = edgeAt(graph, seg, pos, dir, side, half, onSidewalk, onCarriageway);
         const across = scanAcross(pos, dir, side, edge, onSidewalk);
         const isFacing =
-          across.width === 0 &&
-          !across.onLanes &&
-          facesCarriageway(graph, seg, pos, dir, side, edge, onSidewalk);
+          facing ||
+          (across.width === 0 &&
+            !across.onLanes &&
+            facesCarriageway(graph, seg, pos, dir, side, edge, onSidewalk));
         samples.push(isFacing ? null : { s, pos: pos.clone(), dir: dir.clone(), ...across });
       }
       out.push({ seg, side, step, samples });
@@ -372,6 +487,7 @@ export function missingSidewalks(input: ShapeInput): ShapeViolation[] {
  */
 export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
   const out: ShapeViolation[] = [];
+  const found: Vector3[] = [];
   const onSidewalk = onSidewalkOf(input);
   for (const side of sidesOf(input)) {
     if (round2(shareOf(side).share) < SHAPE_LIMITS.sidewalkShareMin) continue;
@@ -381,7 +497,7 @@ export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
     const onCarriageway = onCarriagewayOf(input);
     const isPaved = (s: number) => {
       const { pos, dir } = input.graph.sample(seg, s);
-      const edge = edgeAt(pos, dir, side.side, half, onSidewalk, onCarriageway);
+      const { edge } = edgeAt(input.graph, seg, pos, dir, side.side, half, onSidewalk, onCarriageway);
       return hasSidewalk(scanAcross(pos, dir, side.side, edge, onSidewalk));
     };
     for (const [a, b] of runsOf(samples, (s) => !hasSidewalk(s))) {
@@ -397,7 +513,12 @@ export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
       const length = to - from + GAP_STEP;
       if (round2(length) <= SHAPE_LIMITS.sidewalkGapM) continue;
       const mid = samples[Math.floor((a + b) / 2)] as SideSample;
-      out.push(violationAt(input, "W4", seg, outward(mid, side.side, half + 1), length));
+      const at = outward(mid, side.side, half + 1);
+      // Two streets drawn over each other (a split way, a ramp's line) find one break twice.
+      const isSeen = found.some((p) => p.distanceTo(at) < SAME_PLACE);
+      if (isSeen) continue;
+      found.push(at);
+      out.push(violationAt(input, "W4", seg, at, length));
     }
   }
   return out;
@@ -482,7 +603,8 @@ export function crosswalkKerbs(input: ShapeInput): ShapeViolation[] {
     const half = sidewalkEdge(c.seg);
     const { pos, dir } = graph.sample(c.seg, c.s);
     for (const side of [1, -1] as const) {
-      const edge = edgeAt(pos, dir, side, half, onSidewalk, onCarriageway);
+      const { edge, facing } = edgeAt(graph, c.seg, pos, dir, side, half, onSidewalk, onCarriageway);
+      if (facing) continue;
       const { width, inner } = scanAcross(pos, dir, side, edge, onSidewalk);
       if (width === 0) continue;
       const at = pos.clone().add(leftOf(dir, side * (inner + ACROSS / 2), new Vector3()));
