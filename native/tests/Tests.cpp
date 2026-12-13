@@ -192,6 +192,23 @@ void checkJunctions() {
                 "crossing vehicles cannot have green together");
     }
 }
+void checkBlankTerrain() {
+    constexpr float blank = std::numeric_limits<float>::quiet_NaN();
+    DEM dem{Tile::at({}, 15), vector<float>(256 * 256, blank)};
+    const int origin = 128 * 256 + 80;
+    dem.samples[origin] = 3;
+    dem.samples[origin + 4] = 7;
+    dem.samples[0] = 0;
+    dem.samples[1] = -1.5f;
+    dem.fillBlanks();
+    require(dem.samples[origin + 2] == 5 && dem.samples[origin - 1] == 3 && dem.samples[origin + 5] == 7,
+            "blank DEM rings fill simultaneously from both banks");
+    require(dem.samples[origin + 4 + rules::BLANK_REACH] == 7 &&
+                dem.samples[origin + 5 + rules::BLANK_REACH] == 0,
+            "filling stops short of carrying a shore across open water");
+    require(dem.samples[0] == 0 && dem.samples[1] == -1.5f && dem.samples[255] == 0,
+            "surveyed zero and negative elevations survive without wrapping across tile edges");
+}
 void checkShortFacades() {
     Building building;
     const Ring outline{{0, 0}, {3, 0}, {3, .094f}, {4, .094f}, {4, 3}, {0, 3}};
@@ -1193,6 +1210,7 @@ int main(int argc, char** argv) try {
     checkLaneCounts();
     checkOpenStructures();
     checkShortFacades();
+    checkBlankTerrain();
     checkJunctions();
     checkCity(catalog, {});
     if (argc >= 3) {

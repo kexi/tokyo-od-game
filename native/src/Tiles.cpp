@@ -481,9 +481,50 @@ DEM decodeTerrain(Tile tile, Span bytes) {
         int v = (image.rgba[i] << 16) | (image.rgba[i + 1] << 8) | image.rgba[i + 2];
         if (v >= 0x800000)
             v -= 0x1000000;
-        dem.samples.push_back(v < -2500 || v > 100000 ? 0.f : v * 0.01f);
+        dem.samples.push_back(v < -2500 || v > 100000 ? std::numeric_limits<float>::quiet_NaN() : v * 0.01f);
     }
+    dem.fillBlanks();
     return dem;
+}
+void DEM::fillBlanks() {
+    constexpr int size = 256;
+    if (samples.size() != size * size)
+        throw std::invalid_argument("Invalid DEM sample count");
+    vector<int> missing;
+    for (int i = 0; i < size * size; ++i)
+        if (!std::isfinite(samples[i]))
+            missing.push_back(i);
+    vector<std::pair<int, float>> next;
+    for (int pass = 0; pass < rules::BLANK_REACH && !missing.empty(); ++pass) {
+        next.clear();
+        size_t remaining = 0;
+        for (int id : missing) {
+            const int x = id % size, y = id / size;
+            double total = 0;
+            int n = 0;
+            for (int j = std::max(y - 1, 0); j <= std::min(y + 1, size - 1); ++j)
+                for (int i = std::max(x - 1, 0); i <= std::min(x + 1, size - 1); ++i) {
+                    const float h = samples[j * size + i];
+                    if (std::isfinite(h)) {
+                        total += h;
+                        ++n;
+                    }
+                }
+            if (n)
+                next.emplace_back(id, float(total / n));
+            else
+                missing[remaining++] = id;
+        }
+        if (next.empty())
+            break;
+        // Writing inside the scan would spread the first bank all the way
+        // across a river in one direction, but only one pixel in the other.
+        for (auto [id, h] : next)
+            samples[id] = h;
+        missing.resize(remaining);
+    }
+    for (int id : missing)
+        samples[id] = 0;
 }
 float DEM::height(Point p) const {
     const auto a = tile.point(), b = tile.point(1, 1);

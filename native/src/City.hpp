@@ -70,6 +70,7 @@ struct Block {
 struct DEM {
     Tile tile;
     vector<float> samples;
+    void fillBlanks();
     float height(Point p) const;
 };
 struct Survey {
