@@ -1,7 +1,14 @@
 import { context, materialColor, materialReference, uv, vec2, vec3, vec4 } from "three/tsl";
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace, type Texture } from "three";
+import {
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  RGBAFormat,
+  SRGBColorSpace,
+  type Texture,
+} from "three";
 import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
-import { groundColour, photoWeights } from "./groundMaterials";
+import { groundColour, groundWeights } from "./groundMaterials";
 
 /**
  * The map a chunk draws with until its photo arrives: one white texel, which times the grey colour
@@ -41,6 +48,37 @@ export function bindTerrainMask(material: MeshStandardNodeMaterial, mask: Textur
   material.maskNode = waterMask;
 }
 
+/**
+ * No land-use area over the chunk: one empty RGBA texel (landuseData.ts), filtered like the masks
+ * that replace it so the program stays the same (three keys WebGPU programs by the sampler).
+ */
+const NO_LANDUSE = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat);
+NO_LANDUSE.magFilter = LinearFilter;
+NO_LANDUSE.minFilter = LinearFilter;
+NO_LANDUSE.needsUpdate = true;
+
+/** A chunk's land-use mask (landuseData.ts landuseMask, rows north first) as its texture. */
+export function landuseTexture(data: Uint8Array, size: number): DataTexture {
+  const t = new DataTexture(data, size, size, RGBAFormat);
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+// Read per chunk through the material, as the water mask (one program for every chunk).
+const landuseSample = materialReference("terrainGroundMap", "texture") as unknown as Node<"vec4">;
+const landuseMask = context(landuseSample, { getUV: () => vec2(uv().x, uv().y.oneMinus()) });
+
+/** Gives the chunk its land-use mask (or none, with null); the chunk's old mask is let go. */
+export function bindTerrainLanduse(material: MeshStandardNodeMaterial, mask: DataTexture | null): void {
+  const current = (material as MeshStandardNodeMaterial & { terrainGroundMap?: DataTexture })
+    .terrainGroundMap;
+  const ownsCurrent = current !== undefined && current !== NO_LANDUSE && current !== mask;
+  if (ownsCurrent) current.dispose();
+  Object.assign(material, { terrainGroundMap: mask ?? NO_LANDUSE });
+}
+
 let groundNode: Node<"vec4"> | null = null;
 /**
  * The colour every chunk draws with: the ground materials near the camera, the photo (three's
@@ -50,7 +88,7 @@ let groundNode: Node<"vec4"> | null = null;
  */
 function terrainColour(): Node<"vec4"> {
   const photo = vec3(materialColor as unknown as Node<"vec3">);
-  groundNode ??= vec4(groundColour(photo, photoWeights(photo)), 1);
+  groundNode ??= vec4(groundColour(photo, groundWeights(photo, landuseMask)), 1);
   return groundNode;
 }
 
@@ -69,6 +107,7 @@ export function createTerrainMaterial(dry: Texture): MeshStandardNodeMaterial {
     map: WHITE_MAP,
   });
   material.colorNode = terrainColour();
+  bindTerrainLanduse(material, null);
   bindTerrainMask(material, dry);
   return material;
 }

@@ -1252,6 +1252,9 @@ export const zh: Messages = {
   "guide.operator": "都市高速",
   "credits.expressway.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出汽车专用道路的中心线、车道数、路线编号和出入口名称，并在《道路构造令》的范围内重新设计平面与纵断线形（data/expressway）后绘制。线形、高度与桥墩位置为游戏的推算，与实际结构不同。",
+  "credits.h.landuse": "道路以外的地面（公园、草坪、校园操场、停车场等）",
+  "credits.landuse.extract":
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出公园、草坪、运动场、停车场、墓地、铁路用地等范围（data/landuse），用来选择镜头附近地面的材质（泥土、草坪、砂石、沥青）。材质纹理由游戏制作，与实际地面不同。",
   "credits.destinations.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.link.geofabrik": "Geofabrik 的关东提取数据",
