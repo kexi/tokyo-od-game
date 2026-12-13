@@ -10,6 +10,7 @@ import { isAllDay } from "../time/ruleTime";
 import {
   BIKE_ROW,
   CORNER_VENDING,
+  FENCE,
   FRONTAGE_GAP,
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
@@ -28,6 +29,8 @@ import {
   PARKING_ALLOWED_CODES,
   PAVEMENT_CLEAR,
   PLANT_ROW,
+  ROADWORKS_CORNER,
+  ROADWORKS_EVERY,
   SMALL_CORNER,
   SMALL_SHARE,
   STORE_WALL,
@@ -36,6 +39,7 @@ import {
   TIDY_DISTRICT_FACTOR,
   VENDING_ROW,
   WALKING_BAND,
+  WIDE_ROAD,
   type Frontage,
   type FrontageKind,
   type SmallKind,
@@ -44,17 +48,18 @@ import { KERBSIDE_SPEC } from "./kerbsideSpec";
 import { carriagewayWidth, laneCentreOffset, streetRoom } from "./laneChange";
 import { hasRoadside } from "./roadClass";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { isMainRoad } from "./sidewalkPlan";
 import { PointGrid, inPoleFreeDistrict, isArterial, lineMiddle, type Obstacle } from "./utilityPoles";
 
 /**
  * Where the vending machines, the rows of parked bicycles and the parked cars of the kerbside stand; the
  * small things before the buildings (pots, 室外機, ゴミ集積所, のぼり, 立て看板, postboxes); the 日よけ, the
- * shutters and the goods of shops; and the カーブミラー of narrow junctions. Pure (tests/kerbside.test.ts); kerbside.ts draws them. Two steps:
+ * shutters and the goods of shops; the fences and the roadworks of wide roads; and the カーブミラー of narrow junctions. Pure (tests/kerbside.test.ts); kerbside.ts draws them. Two steps:
  *
  * 1. planKerbsideSteps, once a road network: the places along the streets (`FrontageSlot`s beside the
  *    road, main and `minor` between them, `StoreSlot`s on the walls of the main ones, `KerbSlot`s on the
- *    carriageway, `MirrorSlot`s across a narrow street's mouth), from the graph, the regulations, the junctions' control and the street furniture.
- * 2. fitFrontage / fitStore / fitKerb / fitMirror, once a place is near the camera: what stands there, from the wall behind
+ *    carriageway, `FenceSlot`s along a wide road's kerb, `MirrorSlot`s across a narrow street's mouth), from the graph, the regulations, the junctions' control and the street furniture.
+ * 2. fitFrontage / fitStore / fitKerb / fitFence / fitMirror, once a place is near the camera: what stands there, from the wall behind
  *    it and the pavement, which stream in after the graph. Pure in what it asks of `KerbWorld`, so
  *    fitting a place again gives the same things.
  *
@@ -84,6 +89,8 @@ export type KerbKind =
   | "shutter"
   | "goodsFruit"
   | "goodsWagon"
+  | "fence"
+  | "roadworks"
   | "mirrorPole"
   | "mirrorFace";
 export type KerbItem = {
@@ -158,7 +165,17 @@ export type MirrorSlot = {
   why: "stop" | "tee" | "other";
 };
 
-/** A place for a car on the carriageway at its left edge, facing (hx, hz) with the traffic. */
+/** Some panels in a row of a 歩行者用の柵 (FENCE) along one side of a wide road: each stands or not on its own. */
+export type FenceSlot = {
+  key: string;
+  seed: number;
+  seg: Segment;
+  side: 1 | -1;
+  /** Where along the street each panel's middle is (m). */
+  panels: number[];
+};
+
+/** A place on the carriageway at its left edge, for a car or a roadworks, facing (hx, hz) with the traffic. */
 export type KerbSlot = {
   key: string;
   seed: number;
@@ -167,7 +184,7 @@ export type KerbSlot = {
   side: 1 | -1;
   hx: number;
   hz: number;
-  kind: "kei" | "sedan";
+  kind: "kei" | "sedan" | "roadworks";
   /** How near the centreline the car's right side may come (m): the driving lane lies inside it. */
   inner: number;
 };
@@ -187,6 +204,9 @@ export type KerbsidePlan = {
   frontage: FrontageSlot[];
   stores: StoreSlot[];
   kerb: KerbSlot[];
+  /** Roadworks (ROADWORKS_EVERY), where a car could stand but for the signs' bans. */
+  works: KerbSlot[];
+  fences: FenceSlot[];
   mirrors: MirrorSlot[];
   /** Places along the carriageway no car may take, by the first reason. */
   skipped: Record<KerbSkip, number>;
@@ -310,10 +330,16 @@ function isCrosswalkWithin(
   );
 }
 
-/** Whether a junction's side edge lies within `keep` m of (seg, s) along the road, either way. */
-function isJunctionWithin(graph: PlaceGraph, seg: Segment, s: number, keep: number): boolean {
+/** Whether a junction's side edge lies within `keep` m of (seg, s) along the road, either way (or `ways` alone). */
+function isJunctionWithin(
+  graph: PlaceGraph,
+  seg: Segment,
+  s: number,
+  keep: number,
+  ways: ReadonlyArray<1 | -1> = [1, -1],
+): boolean {
   const widest = 20; // half a 40 m road: how far a side edge lies from its junction's node at most
-  return ([1, -1] as const).some((way) => {
+  return ways.some((way) => {
     const { junction } = roadOn(graph, seg, s, way, keep + widest);
     return junction !== null && junction.at < sideEdge(graph, junction.node, junction.seg) + keep;
   });
@@ -376,6 +402,9 @@ export function* planKerbsideSteps(
   const found: FrontageSlot[] = [];
   const small: FrontageSlot[] = [];
   const kerb: KerbSlot[] = [];
+  const works: KerbSlot[] = [];
+  const fences: FenceSlot[] = [];
+  const signalled = signalledNodes(input.junctions ?? []);
   for (const seg of graph.segments) {
     yield;
     if (!hasRoadside(seg.line)) continue;
@@ -386,13 +415,16 @@ export function* planKerbsideSteps(
     }
     addFrontage(graph, seg, crosswalks, found, small);
     addKerb(graph, seg, crosswalks, { hydrants }, kerb, skipped);
+    addWorks(graph, seg, crosswalks, { hydrants }, works);
+    addFences(graph, seg, crosswalks, signalled, fences);
   }
   yield;
   const mirrors = yield* planMirrors(graph, input.junctions ?? []);
   // Each set on its own: the main places stand as they did before the small things came.
   const main = thinned(found);
   const stores = main.flatMap(storesOf);
-  return { frontage: [...main, ...thinned(small)], stores, kerb, mirrors, skipped, furniture };
+  const frontage = [...main, ...thinned(small)];
+  return { frontage, stores, kerb, works, fences, mirrors, skipped, furniture };
 }
 
 /**
@@ -515,6 +547,11 @@ export function roadsideEdge(seg: Segment): number {
   return Math.min(seg.line.width, Math.max(room, carriagewayWidth(seg))) / 2;
 }
 
+/** Whether a road is wide for its fences and roadworks (WIDE_ROAD). */
+export function isWideRoad(seg: Segment): boolean {
+  return carriagewayWidth(seg) >= WIDE_ROAD.value - 1e-6 || isMainRoad(seg);
+}
+
 /** The larger car that fits between the lane's traffic and `edge` (m left of the centreline), if any. */
 export function kerbCarFor(seg: Segment, edge: number, wantsSedan: boolean): "kei" | "sedan" | null {
   const inner = laneClearOf(seg);
@@ -576,20 +613,8 @@ function addKerb(
       const { pos, dir } = graph.sample(seg, s);
       const reach = KERBSIDE_SPEC[kind].length / 2;
       at.copy(pos).add(leftOf(dir, side * (edge - KERBSIDE_SPEC[kind].width / 2), left));
-      const reason = ((): KerbSkip | null => {
-        if (isJunctionWithin(graph, seg, s, KERB_CAR_CORNER.value + reach)) return "corner";
-        // A まがりかど (第44条第1項第2号, 5 m) is within this reach too, and turns far more.
-        if (isTurningWithin(graph, seg, s, 8 + reach, KERB_STRAIGHT.value)) return "bend";
-        // A crosswalk is 4 m wide: its sides are 2 m either way of its middle.
-        const keep = 2 + NO_STOPPING_NEAR.value.crosswalk + reach;
-        if (isCrosswalkWithin(graph, crosswalks, seg, s, keep)) return "crosswalk";
-        if (grids.hydrants.near(at.x, at.z, NO_PARKING_HYDRANT.value + reach)) return "hydrant";
-        const isOnOther = [-reach, 0, reach].some(
-          (d) =>
-            graph.carriagewaysAt(new Vector3(at.x + dir.x * d, 0, at.z + dir.z * d), 0.3, seg).length > 0,
-        );
-        return isOnOther ? "corner" : null;
-      })();
+      const isByJunction = isJunctionWithin(graph, seg, s, KERB_CAR_CORNER.value + reach);
+      const reason = isByJunction ? "corner" : whyNotAtKerb(graph, seg, s, at, dir, reach, crosswalks, grids);
       if (reason) {
         skipped[reason]++;
         continue;
@@ -607,6 +632,221 @@ function addKerb(
       });
     }
   }
+}
+
+/** Why nothing may stand at the kerb at `at`, (seg, s) across from it, `reach` m either way, junctions aside; null where it may. */
+function whyNotAtKerb(
+  graph: PlaceGraph,
+  seg: Segment,
+  s: number,
+  at: Vector3,
+  dir: Vector3,
+  reach: number,
+  crosswalks: Crosswalks,
+  grids: Grids,
+): KerbSkip | null {
+  // A まがりかど (第44条第1項第2号, 5 m) is within this reach too, and turns far more.
+  if (isTurningWithin(graph, seg, s, 8 + reach, KERB_STRAIGHT.value)) return "bend";
+  // A crosswalk is 4 m wide: its sides are 2 m either way of its middle.
+  const keep = 2 + NO_STOPPING_NEAR.value.crosswalk + reach;
+  if (isCrosswalkWithin(graph, crosswalks, seg, s, keep)) return "crosswalk";
+  if (grids.hydrants.near(at.x, at.z, NO_PARKING_HYDRANT.value + reach)) return "hydrant";
+  const isOnOther = [-reach, 0, reach].some(
+    (d) => graph.carriagewaysAt(new Vector3(at.x + dir.x * d, 0, at.z + dir.z * d), 0.3, seg).length > 0,
+  );
+  return isOnOther ? "corner" : null;
+}
+
+// ---------- 幹線道路 ----------
+
+/**
+ * Roadworks on a wide road, rare (ROADWORKS_EVERY), at the left edge where a car could stand. Not the
+ * carriageway's car places themselves: those are left out under a parking ban, as most wide roads have, and the
+ * bans are on parking, not on the road's own works.
+ */
+function addWorks(
+  graph: PlaceGraph,
+  seg: Segment,
+  crosswalks: Crosswalks,
+  grids: Grids,
+  into: KerbSlot[],
+): void {
+  const isOut = !isWideRoad(seg) || seg.closures.length > 0;
+  if (isOut) return;
+  const { width, length } = sizeOf("roadworks");
+  const edge = roadsideEdge(seg);
+  const inner = laneClearOf(seg);
+  const hasRoom = edge - KERB_CAR.value.edge - width >= inner - 1e-9;
+  if (!hasRoom) return;
+  const { spacing } = KERB_CAR.value;
+  const count = Math.floor(lengthOnEarth(seg) / spacing);
+  const start = (seg.length - (count - 1) * spacing) / 2;
+  const street = streetKey(seg);
+  const sides = seg.oneway === 0 ? ([1, -1] as const) : ([seg.oneway] as const);
+  const left = new Vector3();
+  for (let k = 0; k < count; k++)
+    for (const side of sides) {
+      const key = `${street}:works${k}:${side}`;
+      const seed = seedOf(key);
+      const isWanted = draw(seed, 1) < spacing / 1000 / ROADWORKS_EVERY.value;
+      if (!isWanted) continue;
+      const s = start + k * spacing;
+      const { pos, dir } = graph.sample(seg, s);
+      const at = pos.clone().add(leftOf(dir, side * (edge - width / 2), left));
+      const { ahead, behind } = ROADWORKS_CORNER.value;
+      const isByJunction =
+        isJunctionWithin(graph, seg, s, ahead + length / 2, [side]) ||
+        isJunctionWithin(graph, seg, s, behind + length / 2, [side === 1 ? -1 : 1]);
+      if (isByJunction || whyNotAtKerb(graph, seg, s, at, dir, length / 2, crosswalks, grids)) continue;
+      into.push({ key, seed, seg, s, side, hx: dir.x * side, hz: dir.z * side, kind: "roadworks", inner });
+    }
+}
+
+/** Panels to a FenceSlot: 10 m, so that what is near one is near its place (kerbside.ts judges by places). */
+const FENCE_GROUP = 5;
+
+const signalledNodes = (junctions: NonNullable<KerbsideInput["junctions"]>): Set<number> =>
+  new Set(junctions.filter((j) => j.kind === "signal").map((j) => (j.dir === 1 ? j.seg.to : j.seg.from)));
+
+/**
+ * The fences of a wide road's two ends (FENCE), on both sides: where a junction has a signal or its approach a
+ * crosswalk, for a fence keeps people to the crosswalk there. Where the approaches of a short street meet, the
+ * one from its first end goes on and the other stops short of it.
+ */
+function addFences(
+  graph: PlaceGraph,
+  seg: Segment,
+  crosswalks: Crosswalks,
+  signalled: ReadonlySet<number>,
+  into: FenceSlot[],
+): void {
+  if (!isWideRoad(seg) || seg.closed) return;
+  const { pitch, mouth, reach, crosswalk } = FENCE.value;
+  const from = sideEdge(graph, seg.from, seg);
+  const to = sideEdge(graph, seg.to, seg);
+  // Where there is no crosswalk, people cross a street's mouth 1.2 m past the side edge (sidewalks.ts endInsetAt).
+  const past = 1.2 + mouth + pitch / 2;
+  const street = streetKey(seg);
+  const ends = [
+    { node: seg.from, edge: from, at: (d: number) => d, name: "a" },
+    { node: seg.to, edge: to, at: (d: number) => seg.length - d, name: "b" },
+  ];
+  let taken = -Infinity;
+  for (const { node, edge, at, name } of ends) {
+    const isJunction = edge > 0;
+    if (!isJunction) continue;
+    const isCrossed = (crosswalks.get(seg) ?? []).some((c) => Math.abs(c - at(0)) < edge + CROSSED_WITHIN);
+    if (!isCrossed && !signalled.has(node)) continue;
+    const all: number[] = [];
+    for (let d = edge + past; d + pitch / 2 <= edge + reach + 1e-6; d += pitch) all.push(at(d));
+    const panels = all.filter(
+      (s) =>
+        (name === "a" || s - taken > pitch) &&
+        s > (from > 0 ? from + past : pitch / 2) - 1e-6 &&
+        s < seg.length - (to > 0 ? to + past : pitch / 2) + 1e-6 &&
+        !isCrosswalkWithin(graph, crosswalks, seg, s, crosswalk + pitch / 2),
+    );
+    if (name === "a") taken = Math.max(-Infinity, ...panels);
+    for (const side of [1, -1] as const)
+      for (let g = 0; g * FENCE_GROUP < all.length; g++) {
+        const inGroup = new Set(all.slice(g * FENCE_GROUP, (g + 1) * FENCE_GROUP));
+        const own = panels.filter((s) => inGroup.has(s));
+        if (own.length === 0) continue;
+        const key = `${street}:fence${name}${g}:${side}`;
+        into.push({ key, seed: seedOf(key), seg, side, panels: own });
+      }
+  }
+}
+
+/** A crosswalk this near a junction's side edge (m) is its approach's. */
+const CROSSED_WITHIN = 15;
+
+/**
+ * Where the kerb line of one side runs at `s` (m from the centreline): the first pavement out from the
+ * carriageway's edge, to a centimetre. Null where none is mapped.
+ */
+function kerbLineAt(
+  graph: Pick<RoadGraph, "sample">,
+  isPaving: (x: number, z: number) => boolean,
+  seg: Segment,
+  s: number,
+  side: 1 | -1,
+): { at: number; pos: Vector3; out: Vector3 } | null {
+  const { pos, dir } = graph.sample(seg, s);
+  const out = leftOf(dir, side, new Vector3());
+  const middle = pos.clone();
+  const isPavedAt = (l: number) => isPaving(middle.x + out.x * l, middle.z + out.z * l);
+  // From near the carriageway's edge, as beginsAt: an island in the middle of the road is paving too.
+  const from = Math.max(1, carriagewayWidth(seg) / 2 - 1.5);
+  const most = seg.line.width / 2 + 3;
+  let l = from;
+  while (l <= most && !isPavedAt(l)) l += 0.1;
+  if (l > most) return null;
+  // Paved from the first look on: the kerb is nearer the middle than it can be.
+  if (l === from) return null;
+  let [low, high] = [l - 0.1, l];
+  while (high - low > 0.01) {
+    const mid = (low + high) / 2;
+    if (isPavedAt(mid)) high = mid;
+    else low = mid;
+  }
+  return { at: high, pos: middle, out };
+}
+
+/** The panels of a FenceSlot that stand: along the kerb line, on a pavement wide enough to walk on past them, off posts and stops. */
+export function fitFence(slot: FenceSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
+  const { seg, side } = slot;
+  const { pitch, inset, busStop, pavement } = FENCE.value;
+  // Where no pavement is mapped along most of the street, its walkers keep by the 幅員's edge: 0.2 m inside it at
+  // the nearest (SidewalkNetwork.besideCarriageway). What paving there is may still have its fence.
+  const walk = world.pavementWalk(seg, side) ?? seg.line.width / 2 - 0.2;
+  const items: KerbItem[] = [];
+  const point = new Vector3();
+  for (const s of slot.panels) {
+    const [a, b] = [-pitch / 2, pitch / 2].map((d) =>
+      kerbLineAt(graph, world.isPaving, seg, Math.min(seg.length, Math.max(0, s + d)), side),
+    );
+    // A kerb that jogs within a panel (a lay-by, an entrance) has none.
+    const isAlong = a && b && Math.abs(a.at - b.at) < 0.3;
+    if (!isAlong) continue;
+    const l = (a.at + b.at) / 2;
+    const isOffWalk = walk - (l + inset) >= WALKING_BAND.value.half;
+    const onLine = ({ at, pos, out }: typeof a, off: number) => ({
+      x: pos.x + out.x * (at + off),
+      z: pos.z + out.z * (at + off),
+    });
+    const isPaved = [0.1, pavement / 2, pavement].every((off) =>
+      [a, b].every((end) => {
+        const p = onLine(end, off);
+        return world.isPaving(p.x, p.z);
+      }),
+    );
+    // Another carriageway just past it: an island between two, not a pavement.
+    const isIsland = [1.5, 3].some((off) => {
+      const p = onLine(a, off);
+      return graph.carriagewaysAt(point.set(p.x, 0, p.z), 0, seg).length > 0;
+    });
+    if (!isOffWalk || !isPaved || isIsland) continue;
+    const p = onLine(a, inset);
+    const q = onLine(b, inset);
+    // Square to the line through its ends, its face to the road.
+    const [nx, nz] = [q.z - p.z, p.x - q.x];
+    const toRoad = nx * a.out.x + nz * a.out.z < 0 ? 1 : -1;
+    const item: KerbItem = {
+      kind: "fence",
+      x: (p.x + q.x) / 2,
+      z: (p.z + q.z) / 2,
+      yaw: Math.atan2(nx * toRoad, nz * toRoad),
+      look: 0,
+    };
+    const isClear =
+      !world.isByBusStop(item.x, item.z, busStop) &&
+      world.isOpen(item.x, item.z) &&
+      isOffPosts(item, furniture) &&
+      outline(item).every((c) => graph.carriagewaysAt(point.set(c.x, 0, c.z), 0, seg).length === 0);
+    if (isClear) items.push(item);
+  }
+  return items.length >= FENCE.value.least ? { items } : { none: "blocked" };
 }
 
 // ---------- カーブミラー ----------
@@ -687,13 +927,12 @@ export function* planMirrors(
   junctions: NonNullable<KerbsideInput["junctions"]>,
 ): Generator<void, MirrorSlot[]> {
   const { stemMax, crossMax, stop, tee, other, perJunction } = MIRROR_RULE.value;
-  const signalled = new Set<number>();
-  const stopped = new Set<string>();
-  for (const j of junctions) {
-    const node = j.dir === 1 ? j.seg.to : j.seg.from;
-    if (j.kind === "signal") signalled.add(node);
-    else stopped.add(`${j.seg.id}:${node}`);
-  }
+  const signalled = signalledNodes(junctions);
+  const stopped = new Set(
+    junctions
+      .filter((j) => j.kind === "stop")
+      .map((j) => `${j.seg.id}:${j.dir === 1 ? j.seg.to : j.seg.from}`),
+  );
   const mirrors: MirrorSlot[] = [];
   let n = 0;
   for (const [node, ids] of graph.nodes) {
@@ -1496,7 +1735,7 @@ function walksOnRoad(slot: KerbSlot, world: KerbWorld, graph: PlaceGraph): boole
   });
 }
 
-/** The car of a kerb place, against the pavement's kerb where one is mapped, else the road's edge (roadsideEdge). */
+/** The car, or the roadworks, of a kerb place, against the pavement's kerb where one is mapped, else the road's edge (roadsideEdge). */
 export function fitKerb(slot: KerbSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
   const { width, length } = KERBSIDE_SPEC[slot.kind];
   const half = slot.seg.line.width / 2;

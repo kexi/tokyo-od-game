@@ -53,6 +53,17 @@ export const KERBSIDE_SPEC = {
   shutter: { width: 3.0, depth: 0.17, height: 2.75, curtain: 2.45 },
   /** Goods before a shop: a stand with crates of fruit, or a 特売 wagon (未確認: the common 900 × 600 mm). */
   goods: { width: 0.9, depth: 0.6, height: 0.95 },
+  /**
+   * One panel of the 歩行者用の柵 along a wide road's kerb (種別 P, 横断防止): white pipes, its own two posts, a
+   * hand's breadth from the next. `height`: src/law/guardFenceStandards.ts. Its width runs along the kerb, its
+   * +Z to the road.
+   */
+  fence: { width: 1.96, depth: 0.07, height: 0.8 },
+  /**
+   * A short roadworks at the kerb, one part: `cones` cones `pitch` m apart joined by bars, and the 工事中 board at the end
+   * the traffic comes to (−Z; +Z is the traffic's way). Cone and board: src/law/roadworksStandards.ts.
+   */
+  roadworks: { width: 0.6, length: 8.8, height: 1.42, cones: 6, pitch: 1.45 },
   /** カーブミラーの支柱: φ76.3 mm (名古屋市の道路反射鏡の調書の支柱径). `height`: to its cap. */
   mirrorPole: { width: 0.1, depth: 0.1, height: 3.4 },
   /**
