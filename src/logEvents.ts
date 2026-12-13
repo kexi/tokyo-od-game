@@ -206,6 +206,7 @@ export const LOG_EVENTS = {
     nav: z.boolean(),
     latlon: z.boolean(),
     charm: z.string(),
+    godMode: z.boolean(),
   }),
   // ---------- gamepads and the Pro Controller over WebHID (gamepad.ts, procon.ts) ----------
   /** The pad in use changed (first press, or another pad pressed); `source` api or hid. */
@@ -1765,6 +1766,8 @@ export const LOG_EVENTS = {
 
   // ---------- the police ----------
   /** A patrol unit lit up for what it saw (span: the violation it saw last). */
+  /** ゴッドモード (game/godMode.ts): a violation the checks found was waived, not booked. */
+  violation_waived: info({ kind: z.string() }),
   patrol_pursuit: info({ unitKind: z.string().nullable(), violationIds: ids }),
   patrol_ticket: info({
     unitKind: z.string(),

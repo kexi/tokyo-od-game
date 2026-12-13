@@ -29,6 +29,11 @@ export type ControlPrefs = {
   latlon: boolean;
   /** ミラーの飾り: what hangs from the rear-view mirror (game/mirrorCharm.ts). */
   charm: CharmChoice;
+  /**
+   * ゴッドモード (game/godMode.ts): violations are waived, not booked, so the police never chase or
+   * ticket. Off unless chosen: the game is about driving by the law.
+   */
+  godMode: boolean;
 };
 
 /** ミラーの飾り: nothing, the plush bear, the お守り, or both on the one stay. */
@@ -56,6 +61,7 @@ export const DEFAULT_PREFS: ControlPrefs = {
   // The bear: what the 飾り are for, and small (3.6 × 5.8 cm), hanging just under the mirror near
   // the left A-pillar as the driver sees it; なし is one choice away.
   charm: "plush",
+  godMode: false,
 };
 const SEAT_UP = [-0.08, 0.16] as const;
 const SEAT_BACK = [-0.1, 0.12] as const;
@@ -94,6 +100,7 @@ export function loadPrefs(): ControlPrefs {
       minimapNorthUp: saved?.minimapNorthUp === true,
       latlon: saved?.latlon === true,
       charm: charmOf(saved?.charm),
+      godMode: saved?.godMode === true,
     };
   } catch {
     // Storage blocked (private window, previews): the defaults.

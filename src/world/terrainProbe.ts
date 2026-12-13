@@ -4,7 +4,7 @@ import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
 import { cutWallHeight } from "../expressway/below";
 import { frameAt, surfaceHeight, surfaceSamples } from "../expressway/profile";
 import { carriagewayWidth } from "../expressway/section";
-import { TERRAIN_ZOOM } from "../config";
+import { TERRAIN_SEGMENTS, TERRAIN_ZOOM } from "../config";
 import { latToTileY, lonToTileX } from "../geo/tiles";
 import {
   DECK_SLAB_M,
@@ -42,8 +42,10 @@ export const OVER_ROAD_M = 0.02;
  * away without cutting the street that goes on from there.
  */
 export const END_M = 2;
-/** The terrain collider's pieces where a hole touches it (terrainCut.ts: a ~15.5 m cell in CUT_SUBDIVISIONS). */
-const COLLIDER_PIECE_M = 15.5 / CUT_SUBDIVISIONS;
+/** The terrain grid's cell (m) at Tokyo's latitude: a z15 tile's width in TERRAIN_SEGMENTS. */
+const CELL_M = (40075016.686 * Math.cos((35.68 * Math.PI) / 180)) / 2 ** TERRAIN_ZOOM / TERRAIN_SEGMENTS;
+/** The terrain collider's pieces where a hole touches it (terrainCut.ts: a cell in CUT_SUBDIVISIONS). */
+const COLLIDER_PIECE_M = CELL_M / CUT_SUBDIVISIONS;
 
 /** A street's centreline (lon/lat pairs) and width, as the game lays it (roadTiles.ts). */
 export type ProbeStreet = { coords: readonly number[]; width: number; bridge?: boolean };

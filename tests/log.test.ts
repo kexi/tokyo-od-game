@@ -97,6 +97,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     nav: true,
     latlon: false,
     charm: "none",
+    godMode: false,
   },
   pad_connected: {
     padId: "057e-2009",
@@ -823,6 +824,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   social_praise: { kind: "crosswalk" },
   social_video_played: { postId: 7, camera: "witness" },
   social_stop_post: { postId: 9, phase: "ticket", reach: 300 },
+  violation_waived: { kind: "signal" },
   patrol_pursuit: { unitKind: "patrol", violationIds: ["x"] },
   patrol_ticket: { unitKind: "patrol", kinds: ["signal"], violationIds: ["x"], totalPoints: 2 },
   patrol_lost: { unitKind: "unmarked", violationIds: ["x"] },
