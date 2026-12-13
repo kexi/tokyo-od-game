@@ -78,6 +78,9 @@ void City::buildWalkways() {
 }
 
 float City::walkingHeight(Point p, bool crossing) const {
+    const auto terrace = terraceHeight(p);
+    if (terrace)
+        return *terrace;
     const auto base = surfaceHeight(p);
     const auto kind = surfaceAt(p);
     const bool paved = kind == Feature::Walk || kind == Feature::Island;

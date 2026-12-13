@@ -1529,6 +1529,43 @@ void checkLaneClearance(City& city) {
     fitLaneClearance(city, clear, playerBody);
     require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
 }
+void checkTerraces(City& city) {
+    const Point origin{19800, 8200};
+    city.center = origin;
+    city.cuts = Grid(32);
+    city.roadBeds = Grid(14);
+    city.terraces = Grid(12);
+    city.retaining.clear();
+    city.crossings.clear();
+    city.kerbs = {};
+    city.survey = {};
+    city.water = {};
+    const auto street = [&](float x, float height) {
+        Road road;
+        road.a = origin + Point{x, -18};
+        road.b = origin + Point{x, 18};
+        road.y0 = road.y1 = height;
+        road.width = 6;
+        return road;
+    };
+    city.graph.build({street(-5, 2), street(5, 6), street(15, 6)});
+    city.indexRoadSurfaces();
+    const auto west = city.terrainHeight(origin - Point{.01f, 0});
+    const auto east = city.terrainHeight(origin + Point{.01f, 0});
+    require(std::abs(east - west) < .1f && west > 2 && east < 6,
+            "opposite shoulders have no height jump at the nearest-road boundary");
+    city.buildRetainingWalls();
+    require(!city.retaining.empty(), "two parallel streets at different levels need a retaining face");
+    for (const auto& [a, b] : city.retaining) {
+        const auto mid = (a.face + b.face) * .5f;
+        const auto walk = (a.edge + b.edge + b.face) / 3.f;
+        const auto height = (a.upper + b.upper * 2) / 3.f;
+        require(mid.x < origin.x + 2 && city.roadGap(mid) >= .4f && city.blocked(mid, 2, .15f),
+                "only the steep side has a collision barrier and it leaves the lanes clear");
+        require(std::abs(city.walkingHeight(walk, false) - height) < .01f,
+                "the upper walkway follows the same triangle as its visible cap");
+    }
+}
 void checkWater(City& city) {
     const Point center{23600, 3000};
     city.center = center;
@@ -1664,6 +1701,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkSignalBases(city, catalog);
     checkBore(city);
     checkKerbside(city, catalog);
+    checkTerraces(city);
     checkWater(city);
     checkLaneClearance(city);
 }

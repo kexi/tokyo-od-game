@@ -7,6 +7,7 @@
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
 #include <earcut.hpp>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace tokyo {
@@ -111,16 +112,54 @@ void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Po
         const auto v = mesh.vertices[i].p;
         return Point{v.x, v.z};
     };
-    for (size_t k = 0; k < triangles.size(); k += 3) {
-        const auto a = start + triangles[k], b = start + triangles[k + 1], c = start + triangles[k + 2];
+    const auto emit = [&](uint32_t a, uint32_t b, uint32_t c) {
         const bool cut =
             kind == Pavement && clip && cutPavement(mesh, *clip, point(a), point(b), point(c), tint, texture);
         if (cut)
-            continue;
+            return;
         const bool clipped = clip && emitGroundCuts(mesh, *clip, point(a), point(b), point(c), y, tint, kind,
                                                     texture, kind == Asphalt);
         if (!clipped)
             mesh.indices.insert(mesh.indices.end(), {a, b, c});
+    };
+    // A single survey triangle can span both levels of a hillside. Only
+    // the shared edge may decide whether to sample it, or a crack opens.
+    std::unordered_map<uint64_t, uint32_t> centres;
+    const auto priority = [&](Point p, Point q) {
+        const auto mid = (p + q) * .5f;
+        float limit = 2.5f + .034f * distance(mid, clip->center);
+        for (const auto pole : clip->street.signalIslands)
+            limit = std::min(limit, .85f + .16f * distance(mid, pole));
+        return squared(p - q) / (limit * limit);
+    };
+    const auto refine = [&](auto&& self, uint32_t a, uint32_t b, uint32_t c) -> void {
+        const auto pa = point(a), pb = point(b), pc = point(c);
+        const float ab = priority(pa, pb), bc = priority(pb, pc), ca = priority(pc, pa);
+        const float longest = std::max({ab, bc, ca});
+        if (longest <= 1.f)
+            return emit(a, b, c);
+        const auto split = [&](uint32_t u, uint32_t v, uint32_t opposite) {
+            const auto mid = (point(u) + point(v)) * .5f;
+            const auto key = packedKey(int(std::min(u, v)), int(std::max(u, v)));
+            const auto [it, fresh] = centres.try_emplace(key, uint32_t(mesh.vertices.size()));
+            if (fresh)
+                add(mid);
+            const auto m = it->second;
+            self(self, u, m, opposite);
+            self(self, m, v, opposite);
+        };
+        if (ab == longest)
+            return split(a, b, c);
+        if (bc == longest)
+            return split(b, c, a);
+        split(c, a, b);
+    };
+    for (size_t k = 0; k < triangles.size(); k += 3) {
+        const auto a = start + triangles[k], b = start + triangles[k + 1], c = start + triangles[k + 2];
+        if (clip && kind == Asphalt)
+            refine(refine, a, b, c);
+        else
+            emit(a, b, c);
     }
 }
 void disc(Mesh& mesh, const City& city, Point center, float y, float radius, int sides, F4 tint,
@@ -300,10 +339,60 @@ class Builder {
             mesh.quad(u + back, v + back, v + back - up, u + back - up, rgb(0x898983), Concrete, -normal);
         }
     }
+    void retainingWalls() {
+        std::unordered_set<uint64_t> posts;
+        for (const auto& [a, b] : city.retaining) {
+            auto& mesh = cell((a.face + b.face) * .5f, 760);
+            const auto out = unit(a.face - a.edge + b.face - b.edge);
+            const auto outer = xyz(out);
+            const auto u = xyz(a.face, a.upper), v = xyz(b.face, b.upper);
+            const auto x = xyz(a.edge, a.upper), y = xyz(b.edge, b.upper);
+            const auto bottom = std::min(a.lower, b.lower) - .65f;
+            const auto stone = rgb(0xb6b5aa);
+            const auto steel = rgb(0x858f91);
+            mesh.quad(x, y, v, u, rgb(0xcac8bf), Pavement, up, paving);
+            mesh.quad(x - up * .48f, y - up * .48f, y, x, stone, Concrete, -outer);
+            mesh.quad(xyz(a.face, bottom), xyz(b.face, bottom), v, u, rgb(0xb6b5aa, -.5f), Concrete, outer, 0,
+                      F2{distance(a.face, b.face), a.upper - bottom});
+            const auto cap = up * .13f;
+            mesh.quad(u, v, v + cap, u + cap, stone, Concrete, outer);
+            mesh.quad(u + cap, v + cap, v + cap - outer * .26f, u + cap - outer * .26f, stone, Concrete, up);
+            const auto support = [&](const auto& end) {
+                const auto p = end.face;
+                const auto key = packedKey(int(std::round(p.x * 100)), int(std::round(p.z * 100)));
+                const auto base = xyz(p - unit(p - end.edge) * .13f, end.upper);
+                if (posts.insert(key).second)
+                    mesh.pole(base, base + up * .97f, .042f, steel, Matte, 5);
+                return base;
+            };
+            const auto post = support(a), next = support(b);
+            for (float h : {.46f, .73f, .97f})
+                mesh.pole(post + up * h, next + up * h, .036f, steel, Matte, 5);
+        }
+    }
+    float fillHeight(Point p) const {
+        const float ground = city.terrainHeight(p);
+        float best = 36, fill = ground;
+        // Only the infill under the street ribbons is cut back. The upper
+        // street and the horizontal cap keep their surveyed elevations.
+        city.terraces.visit(p, 0, [&](int i) {
+            const auto& [a, b] = city.retaining[i];
+            const float t = fraction(p, a.face, b.face);
+            const auto face = mix(a.face, b.face, t);
+            const auto edge = mix(a.edge, b.edge, t);
+            const auto d2 = squared(p - face);
+            if (d2 >= best || dot(p - edge, unit(face - edge)) < -1.8f)
+                return;
+            best = d2;
+            const auto low = mix(a.lower, b.lower, t);
+            fill = std::min(ground, mix(low, ground, saturate((d2 - 16) / 20)));
+        });
+        return fill;
+    }
     void terrain() {
         const Point center = city.center;
         const auto ground = [&](Point p) {
-            return city.terrainHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
+            return fillHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
         };
         auto divisions = [](int x, int z) {
             const auto gap = length(Point{x * 144.f, z * 144.f});
@@ -373,7 +462,7 @@ class Builder {
             const auto p = bounds(poly.rings[0]).center();
             auto& mesh = cell(p, surveyRange);
             if (poly.kind == Feature::Carriageway || poly.kind == Feature::Junction) {
-                const auto surface = [&](Point a) { return city.terrainHeight(a) - .04f; };
+                const auto surface = [&](Point a) { return fillHeight(a) - .04f; };
                 polygon(mesh, poly.rings, surface, rgb(0x838688), Asphalt, asphalt, &city);
             } else if (poly.kind == Feature::Walk || poly.kind == Feature::Island) {
                 auto elevation = [&](Point a) {
@@ -900,6 +989,7 @@ class Builder {
     void build() {
         terrain();
         waterways();
+        retainingWalls();
         tactilePaving();
         railway();
         for (const auto& pier : city.deckPiers)

@@ -557,18 +557,35 @@ float City::terrainHeight(Point p) const {
     // Keep the road bed level across its width, then blend back to the DEM.
     // Elevated roads and bores must never flatten the ground below or above.
     float nearestStreet = 1e6f, pavement = base;
+    float total = 0, weighted = 0, strongest = 0;
     roadBeds.visit(p, 0, [&](int i) {
         const auto& r = graph.roads[i];
         const auto q = nearest(p, r.a, r.b);
         const float d = distance(p, q);
-        const float gap = d - r.width * .5f;
-        const float priority = std::max(0.f, gap) + .05f * d;
-        if (gap >= shoulderBlend || priority >= nearestStreet)
+        // The width of a short, wide section must not extend a semicircle
+        // past both ends and flatten a narrower uphill street.
+        const float beyond = std::abs(dot(p - q, r.direction()));
+        const float gap = std::max(d - r.width * .5f, beyond - .5f);
+        if (gap >= shoulderBlend)
             return;
-        nearestStreet = priority;
-        const float t = saturate((shoulderBlend - gap) / 4.f);
-        pavement = mix(base, r.height(q), t * t * (3 - 2 * t));
+        if (gap <= 0) {
+            if (d < nearestStreet) {
+                nearestStreet = d;
+                pavement = r.height(q);
+            }
+            return;
+        }
+        // Picking just the nearest shoulder makes the terrain jump at the
+        // bisector of two parallel roads on different levels.
+        const float t = 1 - gap / shoulderBlend;
+        const float influence = t * t * (3 - 2 * t);
+        const float weight = influence / std::max(.0025f, gap * gap);
+        total += weight;
+        weighted += r.height(q) * weight;
+        strongest = std::max(strongest, influence);
     });
+    if (nearestStreet == 1e6f && total > 0)
+        pavement = mix(base, weighted / total, strongest);
     return std::max(pavement, minimum);
 }
 } // namespace tokyo

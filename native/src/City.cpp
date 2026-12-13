@@ -718,6 +718,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     graph.controls(source.lights, source.stops, crossings, source.painted);
     buildDeckPiers(source.supports);
     buildWalkways();
+    buildRetainingWalls();
     // Traffic controls must keep their sites when optional shopfronts change.
     street = planStreet(*this, catalog);
     for (const auto p : street.signalIslands) {

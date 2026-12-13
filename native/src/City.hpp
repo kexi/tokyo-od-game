@@ -301,6 +301,13 @@ struct Barrier {
     Point a, b;
     float bottom, top;
 };
+struct RetainingWall {
+    struct End {
+        Point edge, face;
+        float upper, lower;
+    };
+    End a, b;
+};
 struct WalkLeg {
     Point a, b;
     int signal;
@@ -329,6 +336,10 @@ struct City {
     float crossingGap(Point p) const;
     void prepareArrival(Route& route, Point goal) const;
     vector<Barrier> walls;
+    vector<RetainingWall> retaining;
+    Grid terraces{12};
+    void buildRetainingWalls();
+    std::optional<float> terraceHeight(Point p) const;
     vector<RailSpan> rails;
     vector<RailPier> piers;
     vector<DeckPier> deckPiers;
