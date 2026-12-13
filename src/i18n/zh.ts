@@ -614,6 +614,8 @@ export const zh: Messages = {
   "arrival.stage.street": "正在将车辆移到道路上…",
   "toast.arrivalStillLoading": "仍在加载，完成后即可驾驶",
   "toast.warped": "已到达{place}",
+  "toast.deadEndAhead": "前方城市高速尚未开通（死路）",
+  "toast.deadEndLeft": "前方城市高速尚未开通，已将车移到附近的普通道路",
   "warp.kind.landmark": "地标",
   "warp.kind.ward": "区（景点的中心）",
   "warp.kind.licenseCenter": "驾照考试场",
@@ -929,6 +931,8 @@ export const zh: Messages = {
   "hud.paused": "已暂停（按 {key} 继续）",
   "hud.autopilotHow": "（按 {key} 或进行驾驶操作即可解除）",
   "hud.phoneButton": "手机（{key}）",
+  "hud.share": "分享",
+  "hud.shareTitle": "分享此地点的链接（含经纬度）",
   "incident.call119": "拨打 119",
   "incident.call110": "拨打 110",
   "incident.text":

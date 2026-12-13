@@ -646,6 +646,8 @@ export const en: Messages = {
   "arrival.stage.street": "Moving your car onto the street…",
   "toast.arrivalStillLoading": "Still loading — you can drive once it's done",
   "toast.warped": "Arrived at {place}",
+  "toast.deadEndAhead": "The expressway isn't open past here yet (dead end ahead)",
+  "toast.deadEndLeft": "The expressway isn't open past here yet, so your car was moved to a nearby street",
   "warp.kind.landmark": "Landmark",
   "warp.kind.ward": "Ward (center of its spots)",
   "warp.kind.licenseCenter": "Driver's license center",
@@ -978,6 +980,8 @@ export const en: Messages = {
   "hud.paused": "Paused (press {key} to resume)",
   "hud.autopilotHow": "({key} or take over to turn off)",
   "hud.phoneButton": "Phone ({key})",
+  "hud.share": "Share",
+  "hud.shareTitle": "Share a link to this place (with latitude and longitude)",
   "incident.call119": "Call 119",
   "incident.call110": "Call 110",
   "incident.text":

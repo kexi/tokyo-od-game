@@ -204,6 +204,16 @@
       </div>
 
       <canvas id="minimap" width="180" height="180"></canvas>
+      <!-- この場所を共有, in sight under the minimap: the same warning dialog as 移動's button (#share-dialog). -->
+      <button
+        type="button"
+        id="hud-share"
+        class="panel"
+        title="この場所のリンクを共有（緯度・経度入り）"
+        data-i18n-title="hud.shareTitle"
+      >
+        🔗<span data-i18n="hud.share">共有</span>
+      </button>
 
       <div
         id="hud-license"
