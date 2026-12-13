@@ -2200,7 +2200,7 @@ export const LOG_EVENTS = {
   sign_clash_rule: info({
     label: z.string(),
     place: z.string(),
-    rule: z.enum(["X1", "X2", "X3", "X4"]),
+    rule: z.enum(["X1", "X2", "X3", "X4", "X5"]),
     title: z.string(),
     count,
     limit: z.number(),
