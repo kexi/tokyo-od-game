@@ -6,7 +6,7 @@ namespace {
 constexpr unsigned muted = 0x112338, blue = 0x279ef6;
 constexpr const char* times[] = {"朝", "昼", "夕方", "夜", "東京時刻"};
 constexpr const char* weather[] = {"晴れ", "小雨", "雨", "実況"};
-constexpr const char* quality[] = {"省電力", "標準", "高精細"};
+constexpr const char* quality[] = {"省電力  720p", "標準  1080p", "高精細  1620p"};
 string num(int n) {
     return std::to_string(n);
 }

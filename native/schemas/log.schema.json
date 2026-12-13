@@ -1136,6 +1136,17 @@
         "indexedDraws",
         "directIndexedDraws"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["drawable_resized"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["width", "height"]
     }
   ],
   "definitions": {

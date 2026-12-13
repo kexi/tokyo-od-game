@@ -509,8 +509,8 @@ void Automation::display() {
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
     prepareRenderer();
-    width = request.value("width", 1440);
-    height = request.value("height", 900);
+    width = request.value("width", fullHD.width);
+    height = request.value("height", fullHD.height);
     const bool show = request.value("hud", true);
     Hud hud;
     if (show)

@@ -1,5 +1,6 @@
 #pragma once
 #include "Game.hpp"
+#include "Resolution.hpp"
 
 namespace tokyo {
 struct Rect {
@@ -24,7 +25,7 @@ class Overlay {
     Point mapTarget(float u, float v) const;
 
   private:
-    float w = 1440, h = 900;
+    float w = fullHD.width, h = fullHD.height;
     Point mouse{-1, -1};
     vector<Button> buttons;
     Rect field{}, map{};

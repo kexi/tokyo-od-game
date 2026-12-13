@@ -97,8 +97,8 @@ int preview(const Catalog& catalog, const fs::path& folder, bool online) {
         }
         game.camera = look == "seat" ? 1 : look == "aerial" ? 3 : 0;
         auto frame = game.frame();
-        const auto hud = renderer.hud(overlay, game, 1440, 900);
-        const auto image = renderer.draw(scene, city, frame, 1440, 900, &hud, true);
+        const auto hud = renderer.hud(overlay, game, fullHD.width, fullHD.height);
+        const auto image = renderer.draw(scene, city, frame, fullHD.width, fullHD.height, &hud, true);
         if (!image)
             throw std::runtime_error("GPU readback");
         writeImage(folder / (look + ".png"), image);

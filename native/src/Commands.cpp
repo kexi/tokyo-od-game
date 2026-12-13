@@ -19,6 +19,8 @@ constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
   --check-ane                                Core ML の実行計画、誤差、処理時間
   --smoke                                    ウインドウと入力の実機テスト
 
+  撮影と描画計測の既定サイズは 1920×1080。capture は width と height で変更できます。
+
   --out DIR     画像と状態の出力先 (.qa/mac/api)
   --logs DIR    ログの出力先 (.qa/logs)
   --tiles DIR   収録済みのタイルをオフラインで再現

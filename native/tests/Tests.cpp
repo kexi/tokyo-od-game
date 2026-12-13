@@ -1,6 +1,7 @@
 #include "City.hpp"
 #include "Game.hpp"
 #include "Models.hpp"
+#include "Resolution.hpp"
 #include "Tiles.hpp"
 
 using namespace tokyo;
@@ -8,6 +9,15 @@ namespace {
 void require(bool condition, const char* what) {
     if (!condition)
         throw std::runtime_error(what);
+}
+void checkSizes() {
+    require(fitWindow(960, 540) == Resolution{1920, 1080} && fitWindow(1312, 738) == fullHD,
+            "desktop and test windows start in full HD independently of their point size");
+    require(fitWindow(1440, 900) == Resolution{1728, 1080} && fitWindow(1200, 500) == Resolution{1920, 800},
+            "full screen and window resizing preserve aspect ratio");
+    require(fitWindow(1280, 720, resolutions.front()) == Resolution{1280, 720} &&
+                fitWindow(1280, 720, resolutions.back()) == Resolution{2880, 1620},
+            "the quality setting can override the default pixel budget");
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -416,6 +426,7 @@ int main(int argc, char** argv) try {
     require(!catalog.search({}, "Tokyo", true).empty(), "search by English station name");
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
+    checkSizes();
     checkModels(root);
     checkControls();
     checkThroughRoads();

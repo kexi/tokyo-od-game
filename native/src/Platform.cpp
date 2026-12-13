@@ -196,15 +196,16 @@ struct Desktop {
         send<BOOL>(app, "setActivationPolicy:", long(0));
         const auto display = send(type("NSScreen"), "mainScreen");
         const CGRect work = send<CGRect>(display, "visibleFrame");
-        const double width = std::min(smoke ? 960. : 1320., work.size.width * .9);
-        const double height = std::min(width * .625, work.size.height * .9);
+        const double unit =
+            std::floor(std::min({smoke ? 60. : 82., work.size.width * .9 / 16, work.size.height * .9 / 9}));
+        const double width = unit * 16, height = unit * 9;
         window.replace(send(send(type("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:",
                             CGRectMake(0, 0, width, height), 15ul, 2ul, no));
         if (!window)
             throw std::runtime_error("NSWindow");
         send<void>(window, "setReleasedWhenClosed:", no);
         send<void>(window, "setTitle:", cocoa::string("Tokyo Open Drive"));
-        send<void>(window, "setContentMinSize:", CGSizeMake(840, 520));
+        send<void>(window, "setContentMinSize:", CGSizeMake(832, 468));
         send<void>(window, "setAcceptsMouseMovedEvents:", yes);
         send<void>(window, "setCollectionBehavior:", 1ul << 7);
         view = send(window, "contentView");
@@ -676,9 +677,8 @@ bool TestWindow::poll() {
 }
 std::pair<int, int> TestWindow::size() const {
     const auto size = impl->bounds().size;
-    const auto factor = std::min(2., 1920 / std::max(size.width, size.height * 1.42));
-    return {std::max(1, int(std::round(size.width * factor))),
-            std::max(1, int(std::round(size.height * factor)))};
+    const auto [w, h] = fitWindow(size.width, size.height);
+    return {w, h};
 }
 
 int desktop(const Catalog& catalog, bool smoke, bool offline) {
@@ -739,14 +739,12 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         const auto size = window.bounds().size;
         if (size.width < 5 || size.height < 5)
             continue;
-        constexpr int budgets[] = {1280, 1920, 2880};
-        const int pixels = smoke ? 970 : budgets[game.prefs.quality];
-        const auto factor = std::min(send<double>(window.window, "backingScaleFactor"),
-                                     pixels / std::max(size.width, size.height * 1.42));
-        const int width = std::max(1, int(std::round(size.width * factor))),
-                  height = std::max(1, int(std::round(size.height * factor)));
+        const auto [width, height] = fitWindow(size.width, size.height, resolutions.at(game.prefs.quality));
+        const bool unexpected = smoke && frame == 0 && Resolution{width, height} != fullHD;
+        if (unexpected)
+            throw std::runtime_error("Initial desktop drawable must be 1920 x 1080");
         const int clock = int(game.prefs.hour() * 60);
-        const int ow = std::min(width, 1920), oh = int(std::round(float(height) * ow / width));
+        const int ow = std::min(width, fullHD.width), oh = int(std::round(float(height) * ow / width));
         redraw -= dt;
         const bool changed = game.screen != screen || hud.width != ow || hud.height != oh || minute != clock;
         if (redraw <= 0 || changed || game.typing()) {
@@ -760,7 +758,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         if (game.photo) {
             game.photo = false;
             try {
-                screenshot(renderer, view, drive, width, height);
+                screenshot(renderer, view, drive, fullHD.width, fullHD.height);
                 game.say("ピクチャの Tokyo Open Drive に保存しました");
             } catch (const std::exception& e) {
                 game.say("画像を保存できませんでした", true);

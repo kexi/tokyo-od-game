@@ -1,4 +1,5 @@
 #include "Schemas.hpp"
+#include "Resolution.hpp"
 #include <map>
 #include <nlohmann/json-schema.hpp>
 
@@ -46,6 +47,13 @@ struct Schemas::Impl {
                 branch["definitions"] = definition.at("definitions");
                 for (const auto& op : branch.at("properties").at("op").at("enum")) {
                     const auto key = op.get<string>();
+                    if (key == "capture") {
+                        const auto& args = branch.at("properties");
+                        const bool documented = args.at("width").at("default") == fullHD.width &&
+                                                args.at("height").at("default") == fullHD.height;
+                        if (!documented)
+                            throw std::invalid_argument("Capture dimensions disagree with the renderer");
+                    }
                     if (operations.contains(key))
                         throw std::invalid_argument("Ambiguous operation " + key);
                     operations.try_emplace(key, branch, nullptr, schema::default_string_format_check);
@@ -194,6 +202,8 @@ void Schemas::test() const {
     check("request", {{"op", "step"}, {"throtle", 1}}, false);
     check("request", {{"op", "warp"}, {"lat", 35.6}}, false);
     check("request", {{"op", "capture"}, {"name", "../out"}}, false);
+    check("request", {{"op", "capture"}, {"width", fullHD.width}, {"height", fullHD.height}}, true);
+    check("request", {{"op", "capture"}, {"width", 1024}, {"height", 768}}, true);
     check("request", {{"op", "warp"}, {"start", 0}}, true);
     check("response", {{"ok", true}, {"state", Json::object()}}, false);
     std::cout << Json{{"schemas", impl->validators.size()}, {"draft", 7}, {"selfTest", "passed"}}.dump()

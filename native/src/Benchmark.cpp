@@ -9,7 +9,7 @@
 namespace tokyo {
 namespace {
 struct Options {
-    int frames = 180, width = 1440, height = 900, start = 0;
+    int frames = 180, width = fullHD.width, height = fullHD.height, start = 0;
     fs::path tiles, output;
     string preset = "drive", modeName = "throughput";
     RenderMode mode = RenderMode::Auto;

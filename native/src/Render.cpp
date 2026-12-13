@@ -378,8 +378,10 @@ struct Renderer::Impl : gpu::Resources {
         wait();
         w = width;
         h = height;
-        if (layer)
+        if (layer) {
             layer->setDrawableSize(CGSizeMake(width, height));
+            log("drawable_resized", {{"width", width}, {"height", height}});
+        }
         color = texture(colorFormat, w, h, 1, false, true);
         if (samples > 1)
             msaa = texture(colorFormat, w, h, samples, false, false);
