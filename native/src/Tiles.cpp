@@ -4,6 +4,7 @@
 #include <atomic>
 #include <curl/curl.h>
 #include <map>
+#include <regex>
 #include <thread>
 #include <unordered_set>
 
@@ -233,7 +234,7 @@ void decodeLayer(Wire layer, Block& tile) {
         float width = 0;
         int code = 0, kind = -1, level = 0, rank = -1;
         bool highway = false;
-        string role;
+        string role, route, section;
         while (tags.more()) {
             const auto k = tags.number(), v = tags.number();
             const auto& attr = keys.at(k);
@@ -252,6 +253,19 @@ void decodeLayer(Wire layer, Block& tile) {
                 highway = value.numeric == 1;
             else if (attr == "tran_function")
                 role = value.text;
+            else if (attr == "gml_name")
+                route = value.text;
+            else if (attr == "uro_RoadStructureAttribute_uro_sectionType")
+                section = value.text;
+        }
+        // LOD2 also contains the motorway's own pavement. Its deck is
+        // already drawn from vertical stations. At ground level the same
+        // footprint would fill the channel or block the deck's own piers.
+        const bool separate = pavement && (section == "高架橋" || section == "トンネル");
+        if (separate) {
+            static const std::regex motorwayName(rules::expresswayRoute);
+            if (std::regex_search(route, motorwayName))
+                continue;
         }
         Feature line;
         const bool boundary = name == "road" && code == 2201 && type == 2;

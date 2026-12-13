@@ -126,6 +126,13 @@ void City::buildRailway() {
 
 float City::ceiling(Point p, float margin) const {
     float ceiling = 1e6f;
+    viaducts.visit(p, margin, [&](int i) {
+        const auto& road = graph.roads[i];
+        const auto q = nearest(p, road.a, road.b);
+        const bool over = distance(p, q) < road.width * .5f + rules::PARAPET_WIDTH + margin;
+        if (over)
+            ceiling = std::min(ceiling, road.height(q) - road.girder);
+    });
     spans.visit(p, RailSpan::halfWidth + margin, [&](int i) {
         const auto& rail = rails[i];
         const bool over = distance(p, nearest(p, rail.a, rail.b)) < RailSpan::halfWidth + margin;

@@ -1,6 +1,7 @@
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Data.hpp"
+#include "Expressway.hpp"
 #include <ctime>
 #include <unordered_set>
 
@@ -30,6 +31,7 @@ struct Sources {
     vector<SignalSite> lights;
     Ring stops, painted;
     vector<Road> segments;
+    vector<DeckPier> supports;
     Grid grid{42};
     std::unordered_set<uint64_t> unique;
     Point center;
@@ -117,34 +119,6 @@ struct Sources {
             const auto len = distance(p, q);
             if (len > 2 && len < 65 && inRange(p))
                 city.crossings.emplace_back(p, q);
-        }
-    }
-    void decks(const Json& tile) {
-        for (const auto& chunk : tile.at("chunks")) {
-            const auto& points = chunk.at("st");
-            const auto structure = chunk.at("structure").get<string>();
-            for (size_t i = 7; i + 6 < points.size(); i += 7) {
-                Road r;
-                r.a = pairAt(points, i - 6);
-                r.b = pairAt(points, i + 1);
-                if (!inRange(r.a) || distance(r.a, r.b) < 0.1f)
-                    continue;
-                r.y0 = points[i - 4].get<float>();
-                r.y1 = points[i + 3].get<float>();
-                r.forward = chunk.at("lanes");
-                r.backward = 0;
-                r.width = r.forward * chunk.at("laneWidth").get<float>() +
-                          chunk.at("shoulderL").get<float>() + chunk.at("shoulderR").get<float>();
-                r.name = "都市高速";
-                if (chunk.at("name").is_string())
-                    r.name += " " + chunk.at("name").get<string>();
-                r.limit = chunk.at("maxspeed").is_number() ? chunk.at("maxspeed").get<int>() : 60;
-                r.posted = true;
-                r.deck = true;
-                r.bridge = structure == "viaduct";
-                r.underground = structure == "tunnel" || structure == "cut";
-                segments.push_back(std::move(r));
-            }
         }
     }
     LaneEvidence laneEvidence(const Road& line, const Grid& live, std::span<const Road> streets) const {
@@ -344,7 +318,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        source.decks(decks);
+        loadDecks(decks, source.center, source.segments, source.supports);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -712,6 +686,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     const auto measured = crossings.size();
     crossings = graph.matchCrossings(crossings, this);
     graph.controls(source.lights, source.stops, crossings, source.painted);
+    buildDeckPiers(source.supports);
     buildWalkways();
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
@@ -746,6 +721,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"coveredCuts", coveredCuts},
                        {"railSpans", rails.size()},
                        {"railPiers", piers.size()},
+                       {"deckPiers", deckPiers.size()},
+                       {"pierSites", source.supports.size()},
                        {"online", survey.online()}});
 }
 std::optional<Feature::Kind> City::surfaceAt(Point p) const {

@@ -96,6 +96,8 @@ struct Road {
     string name;
     bool deck = false, bridge = false, underground = false, noOvertake = false, noChange = false;
     bool tunnel = false, underpass = false;
+    float girder = 0, station = 0;
+    bool embankment = false;
     int elevation = 0;
     bool landA = false, landB = false;
     float rim0 = 0, rim1 = 0;
@@ -250,6 +252,10 @@ struct RailSpan {
     float y0, y1;
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
 };
+struct DeckPier {
+    Point p, dir;
+    float bottom, top, across;
+};
 struct RailPier {
     Point p, dir;
     float bottom, top;
@@ -283,7 +289,9 @@ struct City {
     vector<Barrier> walls;
     vector<RailSpan> rails;
     vector<RailPier> piers;
-    Grid spans{24}, roofs{32}, buildingGrid{35};
+    vector<DeckPier> deckPiers;
+    void buildDeckPiers(std::span<const DeckPier> candidates);
+    Grid spans{24}, roofs{32}, buildingGrid{35}, viaducts{32};
     bool inBuilding(Point p, float y) const;
     int openStructures = 0;
     void buildRailway();

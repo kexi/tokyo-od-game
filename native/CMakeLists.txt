@@ -15,7 +15,7 @@ include(StreetRules.cmake)
 
 add_library(drive STATIC
     src/Benchmark.cpp src/City.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Geometry.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
-    src/Navigation.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Navigation.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)

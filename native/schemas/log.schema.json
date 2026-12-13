@@ -666,6 +666,30 @@
     "bridgeSegments": {
       "type": "integer",
       "minimum": 0
+    },
+    "deckPiers": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pierSites": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "profiles": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pieces": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "piers": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "maxErrorM": {
+      "type": "number",
+      "minimum": 0
     }
   },
   "additionalProperties": false,
@@ -1241,6 +1265,17 @@
         }
       },
       "required": ["areaKm2", "maxKm2", "closureKind", "x", "z"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["deck_profiles_tested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["profiles", "pieces", "piers", "maxErrorM"]
     }
   ],
   "definitions": {

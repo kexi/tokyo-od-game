@@ -400,6 +400,11 @@ constexpr float shoulderBlend = 7;
 void City::indexRoadSurfaces() {
     for (size_t i = 0; i < graph.roads.size(); ++i) {
         const auto& r = graph.roads[i];
+        if (r.deck && r.bridge) {
+            const float pad = r.width * .5f + rules::PARAPET_WIDTH;
+            viaducts.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
+                         {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
+        }
         if (r.elevation > 0) {
             const float pad = r.envelope() * .5f + 2.f;
             streetDecks.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},

@@ -1,4 +1,5 @@
 #include "Geometry.hpp"
+#include "ExpresswayMesh.hpp"
 #include "Kerbs.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
@@ -736,27 +737,7 @@ class Builder {
         if (elevatedStreet) {
             streetDeck(mesh, r, l0, l1, ya, yb);
         } else if (r.deck || r.bridge) {
-            const float girder = r.deck ? 1.7f : .5f;
-            for (int side : {-1, 1}) {
-                auto a = xyz(r.a + l0 * (side * half), ya), b = xyz(r.b + l1 * (side * half), yb);
-                mesh.quad(a, b, b - up * girder, a - up * girder, rgb(0x969b9e), Concrete, xyz(l * side));
-                mesh.box(xyz(p + l * (side * (half - .15f)), (ya + yb) * .5f - .25f), d, .31f, 1.27f,
-                         len + .16f, rgb(0xb5b6af), Concrete);
-                if (r.underground) {
-                    const auto roof = up * 6.2f;
-                    mesh.quad(a, b, b + roof, a + roof, rgb(0x9d9283), Concrete, xyz(-l * side));
-                }
-            }
-            strip(0, r.width, -girder, rgb(0x686c70), Concrete);
-            if (r.underground)
-                strip(0, r.width, 6.2f, rgb(0x716859), Concrete);
-            const auto ground = city.ground(r.a);
-            if (ya - ground > 5 && seedAt(r.a) % 6 == 0) {
-                auto street = graph.locate(r.a, 22);
-                const bool clear = !street || street.gap > graph.roads[street.step.edge].width / 2 + 1.3f;
-                if (clear)
-                    mesh.pole(xyz(r.a, ground - .7f), xyz(r.a, ya - 1), 1.05f, rgb(0xb1ada5), Concrete, 12);
-            }
+            drawDeck(mesh, city, r, l0, l1, ya, yb);
         }
         if (dist > 740)
             return;
@@ -801,7 +782,7 @@ class Builder {
                     line(offset, gapA, len - gapB, .16f,
                          (center ? r.noOvertake : r.noChange) ? yellow : white);
                 else {
-                    const float phase = std::fmod(dot(r.a, d), 10.f);
+                    const float phase = std::fmod(r.deck ? r.station : dot(r.a, d), 10.f);
                     for (int dash = -1; dash * 10.f - phase < len; ++dash) {
                         const float s = dash * 10.f - phase;
                         line(offset, std::max(gapA, s), std::min(len - gapB, s + 5), .14f, white);
@@ -967,6 +948,8 @@ class Builder {
         terrain();
         tactilePaving();
         railway();
+        for (const auto& pier : city.deckPiers)
+            drawPier(cell(pier.p, 1500), pier);
         for (const auto& b : city.buildings)
             building(b);
         trafficPosts();

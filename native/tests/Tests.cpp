@@ -1,5 +1,6 @@
 #include "City.hpp"
 #include "Closures.hpp"
+#include "Expressway.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
 #include "Kerbs.hpp"
@@ -329,6 +330,61 @@ void checkCrossingFit() {
     const auto pair = graph.matchCrossings(source);
     require(pair.size() == 1 && pair[0].a == Point{-10, 0} && pair[0].b == Point{10, 0},
             "a crossing can serve two divided carriageways without spilling into a frontage lane");
+}
+void checkExpressway(const fs::path& root) {
+    using namespace rules;
+    const auto dir = root / "data" / "expressway";
+    const auto meta = readJson(dir / "meta.json");
+    size_t profiles = 0, pieces = 0, supported = 0;
+    float worst = 0;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        const auto& file = entry.path();
+        const auto stem = file.stem().string();
+        if (file.extension() != ".json" || stem.find('-') == string::npos)
+            continue;
+        const auto tile = readJson(file);
+        for (const auto& chunk : tile.at("chunks")) {
+            const auto& st = chunk.at("st");
+            vector<DeckPier> piers;
+            vector<Road> roads;
+            loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers);
+            require(piers.size() * PIER_STRIDE == chunk.at("piers").size(),
+                    "each compiled pier has one location on the deck");
+            supported += piers.size();
+            for (const auto& pier : piers)
+                require(pier.top > pier.bottom && pier.across > 0,
+                        "a pier joins the surveyed ground to the underside");
+            size_t next = 0;
+            for (size_t i = STATION_STRIDE; i < st.size(); i += STATION_STRIDE) {
+                const size_t a = i - STATION_STRIDE;
+                const float h = st[i].get<float>() - st[a].get<float>();
+                const DeckProfile profile{h, st.at(a + ST_z), st.at(i + ST_z), st.at(a + ST_grade),
+                                          st.at(i + ST_grade)};
+                const int n = profile.pieces();
+                require(profile.deviation(n) <= SURFACE_TOLERANCE_M,
+                        "every vertical curve stays within the surface budget");
+                ++profiles;
+                for (int j = 0; j < n; ++j) {
+                    const auto& r = roads.at(next++);
+                    require(r.deck && r.girder == chunk.at("girder").get<float>(),
+                            "each station uses its own girder depth");
+                    for (int k = 0; k <= 16; ++k) {
+                        const float t = k / 16.f;
+                        const float dz = std::abs(profile.height((j + t) / n) - mix(r.y0, r.y1, t));
+                        worst = std::max(worst, dz);
+                    }
+                    ++pieces;
+                }
+            }
+            require(next == roads.size(), "driving and drawing use the same surface cuts");
+        }
+    }
+    require(profiles > 0 && supported == meta.at("counts").at("piers"),
+            "all shipped expressway tiles were read");
+    log("deck_profiles_tested",
+        {{"profiles", profiles}, {"pieces", pieces}, {"piers", supported}, {"maxErrorM", worst}});
+    require(worst <= SURFACE_TOLERANCE_M,
+            "a rendered chord follows the compiled vertical curve to one centimetre");
 }
 void checkStreetBridges() {
     auto street = [](Point a, Point b, int level = 0) {
@@ -891,6 +947,7 @@ int main(int argc, char** argv) try {
     checkThroughRoads();
     checkRoadHorizon();
     checkStreetBridges();
+    checkExpressway(root);
     checkCrossingFit();
     checkRouteChoice();
     checkStreetFit();
