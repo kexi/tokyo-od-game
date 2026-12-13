@@ -104,12 +104,32 @@ export type PavementKind = "sidewalk" | "island";
 /** One polygon in lon/lat: outer ring first, then holes; each ring [lon, lat, lon, lat, …]. */
 export type PavementPolygon = { kind: PavementKind; rings: number[][] };
 
+/**
+ * Polygons with a duplicate dropped: one of the same kind on exactly the same points. Each ward's
+ * PLATEAU tiles also hold the roads of the wards beside it, so the wards' tiles of one place repeat
+ * them (丸の内's 3 × 3 tiles: 3,918 歩道・島 from 千代田・中央・港, 1,684 apart): every repeat was
+ * laid, cut and given a collider again.
+ */
+export function uniquePolygons<P extends { kind?: string; rings: readonly (readonly number[])[] }>(
+  polys: readonly P[],
+): P[] {
+  const seen = new Set<string>();
+  const out: P[] = [];
+  for (const p of polys) {
+    const key = `${p.kind ?? ""}:${p.rings.map((r) => r.join(",")).join("|")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
 export class PavementTiles {
   private readonly cache = new Map<string, Promise<TranTile | null>>();
 
   /** The 3×3 z16 tiles around a point, from each ward in `wards` that has LOD2 roads. */
   async around(lat: number, lon: number, wards: string[]): Promise<PavementPolygon[]> {
-    return (await this.tilesAround(lat, lon, wards)).flatMap((t) => t?.paving ?? []);
+    return uniquePolygons((await this.tilesAround(lat, lon, wards)).flatMap((t) => t?.paving ?? []));
   }
 
   /**
@@ -127,11 +147,12 @@ export class PavementTiles {
     const lod2 = await this.tilesAround(lat, lon, wards);
     const hasLod2Failed = lod2.some((t) => t === null);
     if (hasLod2Failed) return null;
-    const areas = lod2.flatMap((t) => t?.roads ?? []);
+    const areas = uniquePolygons(lod2.flatMap((t) => t?.roads ?? []));
     if (!withLod1) return { areas, lod1Failed: false };
     const lod1 = await this.tilesAround(lat, lon, wards, "lod1");
     const lod1Failed = lod1.some((t) => t === null);
-    return { areas: lod1Failed ? areas : [...areas, ...lod1.flatMap((t) => t?.roads ?? [])], lod1Failed };
+    const lod1Areas = uniquePolygons(lod1.flatMap((t) => t?.roads ?? []));
+    return { areas: lod1Failed ? areas : [...areas, ...lod1Areas], lod1Failed };
   }
 
   private tilesAround(

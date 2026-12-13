@@ -16,10 +16,28 @@ export class FrameWork {
   /** The length of every slice handed back so far (ms), for a log's distribution. */
   readonly slices: number[] = [];
 
+  /** The frame's length as last seen between two slices (ms), for `frameShare`; null before one. */
+  private frameMs: number | null = null;
+
+  /**
+   * `frameShare`: the slice may also take this share of the frame's length as seen (up to
+   * `maxBudgetMs`), so a slow device, whose frames are long anyway, gets through as many frames' worth
+   * of work as a fast one. Why: 銀座's paving at play's 4 ms a frame was not laid 420 s after a 移動 on
+   * a 4x slower CPU (frames of ~100 ms: 4 % of each); on a 60 Hz device a quarter of 16.7 ms is the
+   * 4 ms as before.
+   */
   constructor(
     private readonly budgetMs = 4,
     private readonly nextFrame = FrameWork.nextFrame,
+    private readonly share: { frameShare: number; maxBudgetMs: number } | null = null,
   ) {}
+
+  /** The slice's budget now (ms): budgetMs, or more on long frames with `share`. */
+  private budget(): number {
+    if (!this.share || this.frameMs === null) return this.budgetMs;
+    const byFrame = this.share.frameShare * this.frameMs;
+    return Math.max(this.budgetMs, Math.min(this.share.maxBudgetMs, byFrame));
+  }
 
   private static nextFrame(): Promise<void> {
     return new Promise((resolve) => {
@@ -33,7 +51,10 @@ export class FrameWork {
     this.maxSliceMs = Math.max(this.maxSliceMs, this.sliceMs);
     this.slices.push(this.sliceMs);
     this.yields++;
+    const handedBack = performance.now();
     await this.nextFrame();
+    // The frame: the wait for it and the slice before it.
+    this.frameMs = performance.now() - handedBack + this.sliceMs;
     this.sliceMs = 0;
   }
 
@@ -62,7 +83,7 @@ export class FrameWork {
       const isCovered = covered !== null;
       const exhausted = isCovered
         ? this.sliceMs >= covered
-        : renderEachStep || result.value === true || this.sliceMs >= this.budgetMs;
+        : renderEachStep || result.value === true || this.sliceMs >= this.budget();
       if (exhausted) await this.yield();
     }
   }
