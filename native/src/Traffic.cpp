@@ -180,6 +180,32 @@ float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed, 
     }
     return following;
 }
+std::optional<float> rightTurnSpeed(const Guidance& guide, float nose, const Traffic::Driver& other) {
+    if (other.parked || other.speed <= .5f)
+        return {};
+    const auto p = other.pose.p, direction = heading(other.pose.yaw);
+    for (const auto& turn : guide.turns) {
+        const float room = turn.waitAt - guide.along - nose;
+        if (room > 55)
+            break;
+        if (room < -.5f)
+            continue;
+        const float alignment = dot(turn.approach, direction);
+        if (alignment > body::LINED_UP)
+            continue;
+        const auto delta = turn.node - p;
+        const float forward = dot(delta, direction);
+        const bool oncoming = alignment < -.7f && std::abs(cross(delta, direction)) < turn.halfWidth + 2 &&
+                              forward > -turn.halfWidth &&
+                              forward < turn.halfWidth + other.speed * body::YIELD_TIME;
+        const float reach = turn.halfWidth + body::TURN_LOOK_M;
+        const bool nearby = squared(delta) < reach * reach;
+        const float end = std::min(guide.route.length(), turn.at + body::TURN_EXIT_M);
+        if (oncoming || (nearby && crossesTurn(guide.route, guide.along, end, p, direction, other.speed)))
+            return stoppingSpeed(room - .55f, 3.25f);
+    }
+    return {};
+}
 float mergingSpeed(const Guidance& guide, float speed, float nose, const Traffic::Driver& other) {
     if (guide.route.empty())
         return 100;
@@ -217,6 +243,33 @@ float mergingSpeed(const Guidance& guide, float speed, float nose, const Traffic
 }
 } // namespace
 
+bool crossesTurn(const Route& route, float begin, float end, Point p, Point direction, float speed) {
+    if (route.empty() || end <= begin || speed < .5f)
+        return false;
+    // The actual turn is curved. A straight projection of our own current
+    // heading misses a vehicle crossing the exit from a side street.
+    const auto finish = p + direction * (speed * body::YIELD_TIME);
+    float gap = 1e6f, closest = begin;
+    bool crosses = false;
+    const int count = int(std::ceil(end - begin));
+    for (int i = 0; i <= count; ++i) {
+        const float at = std::min(end, begin + i);
+        const auto point = route.sample(at);
+        const float current = squared(point - p);
+        if (current < gap) {
+            closest = at;
+            gap = current;
+        }
+        // Closest approach over the whole interval avoids gaps between
+        // successive quarter-second observations of a fast vehicle.
+        crosses |=
+            squared(point - nearest(point, p, finish)) < body::TURN_CROSS_CLEAR * body::TURN_CROSS_CLEAR;
+    }
+    const bool leader =
+        gap < body::IN_LANE * body::IN_LANE && dot(tangent(route, closest), direction) > body::TURN_LINED_UP;
+    return crosses && !leader;
+}
+
 void Guidance::install(const City& city, Route path, VehicleBody body) {
     *this = Guidance{};
     fitLaneClearance(city, path, body);
@@ -228,6 +281,22 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
         const bool separate = step && g.roads[step.edge].layer() != 0;
         if (separate)
             continue;
+        const auto previous = route.source[j - 1];
+        if (previous && step && previous != step) {
+            const auto& in = g.roads[previous.edge];
+            const auto& out = g.roads[step.edge];
+            const auto node = in.endNode(previous.sign);
+            const auto approach = in.direction(previous.sign);
+            const bool right = in.layer() == 0 && out.endNode(-step.sign) == node &&
+                               g.nodes[node].junction() && cross(approach, out.direction(step.sign)) > .32f;
+            if (right) {
+                const auto& junction = g.nodes[node];
+                const auto at = route.project(junction.p, route.at[j - 1] - 16, route.at[j] + 16);
+                const float width = std::max(in.width * .5f, junction.radius);
+                const float setback = clamp(width * .7f, 3.5f, 8.5f);
+                turns.push_back({junction.p, approach, at, at - setback, width});
+            }
+        }
         const auto a = route.path[j - 1], b = route.path[j];
         const Point d = unit(b - a);
         const float len = distance(a, b);
@@ -432,6 +501,9 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
         if (&other == me || squared(other.pose.p - car.p) > 64 * 64)
             continue;
         if (pilot && std::abs(other.pose.height - car.height) < 2.25f) {
+            const auto across = rightTurnSpeed(*pilot, nose, other);
+            if (across)
+                limit = std::min(limit, *across);
             const auto turn = turnConflict(*pilot, car, speed, nose, other);
             const auto ahead = dot(other.pose.p - car.p, heading(car.yaw));
             if (turn)

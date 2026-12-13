@@ -1529,6 +1529,86 @@ void checkLaneClearance(City& city) {
     fitLaneClearance(city, clear, playerBody);
     require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
 }
+void checkRightTurn(City& city) {
+    Route arc;
+    for (Point p : Ring{{-2.25f, 4},
+                        {-2, 2},
+                        {-1, 0},
+                        {.5f, -1.5f},
+                        {2.5f, -2.25f},
+                        {6, -2.25f},
+                        {10, -2.25f},
+                        {14, -2.25f}})
+        arc.append(p);
+    const auto crosses = [&](Point p, Point direction, float speed = 4.f) {
+        return crossesTurn(arc, 0, arc.length(), p, direction, speed);
+    };
+    const float h = std::sqrt(.5f);
+    require(crosses({-10, -2.25f}, {1, 0}) && crosses({6.75f - 4.5f * h, -6.75f + 4.5f * h}, {h, h}),
+            "a side street or an opposing left turn can cross our exit");
+    require(!crosses({9, -2.25f}, {1, 0}) && !crosses({4, -6}, {h, h}, 0) && !crosses({2.25f, 8}, {0, 1}),
+            "an aligned leader, a stopped vehicle or one moving away cannot lock a turn");
+    require(crosses({10, -15}, {0, 1}) && !crosses({10, -40}, {0, 1}),
+            "only a vehicle within the forecast horizon can hold a turn");
+
+    const Point origin{23100, 4190};
+    const auto at = [&](float east, float north) { return origin + Point{east, -north}; };
+    const auto road = [&](float x1, float z1, float x2, float z2, float width) {
+        Road r;
+        r.a = at(x1, z1);
+        r.b = at(x2, z2);
+        r.width = width;
+        r.limit = 40;
+        return r;
+    };
+    city.center = origin;
+    city.survey = {};
+    city.roadBeds = Grid(14);
+    city.streetDecks = Grid(20);
+    city.cuts = Grid(32);
+    city.junctions = Grid(40);
+    city.graph.build(
+        {road(0, -160, 0, 0, 20), road(0, 0, 0, 200, 20), road(-120, 0, 0, 0, 5), road(0, 0, 120, 0, 5)});
+    // Same three gaps as rightTurnAcross.test.ts, with no access to the other drivers' plans.
+    for (const int lead : {14, 16, 18}) {
+        Traffic traffic;
+        traffic.cars.resize(2);
+        auto& through = traffic.cars[0];
+        auto& side = traffic.cars[1];
+        through.pose.yaw = 0;
+        through.speed = 8;
+        side.pose.yaw = pi * .5f;
+        side.speed = 15 / 3.6f;
+        Guidance guide;
+        guide.install(city, city.graph.trace({{0, 1}, {3, 1}}, 145, 90));
+        require(guide.turns.size() == 1, "the crossing is a single right turn");
+        Driver self;
+        self.car.p = guide.route.path.front();
+        self.car.yaw = pi;
+        bool stood = false;
+        std::optional<float> departure;
+        float nearestCar = 1e5f;
+        constexpr float dt = 1.f / 120;
+        for (int tick = 0; tick < 120 * 40 && guide.remaining() >= .7f; ++tick) {
+            const float t = tick * dt;
+            through.pose.p = at(2.5f, 48 - 8 * t);
+            side.pose.p = at(-lead + (t - 6) * side.speed, 1.25f);
+            guide.along = guide.route.project(self.car.p, guide.along - 3, guide.along + 12);
+            const auto turn = self.steerTowards(guide);
+            const float safe = traffic.safeSpeed(self.car, self.speed, 2.16f, nullptr, &guide);
+            self.follow(std::min(guide.speedFor(city, t, self.speed, 2.16f, dt), safe), turn, dt, 0);
+            const bool waiting = distance(self.car.p, origin) < 12 && self.speed < .1f;
+            stood |= waiting;
+            const bool movedOff = stood && !departure && self.speed > 1;
+            if (movedOff)
+                departure = side.pose.p.x - origin.x;
+            nearestCar = std::min(nearestCar, distance(self.car.p, side.pose.p));
+            require(!traffic.collision(self.car), "a right turn must clear both crossing vehicles");
+        }
+        require(departure && *departure > 0 && nearestCar > 6 && guide.remaining() < 1,
+                "at Miharabashi the car waits for both directions, then completes the turn");
+    }
+}
 void checkTerraces(City& city) {
     const Point origin{19800, 8200};
     city.center = origin;
@@ -1712,6 +1792,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkTerraces(city);
     checkWater(city);
     checkLaneClearance(city);
+    checkRightTurn(city);
 }
 } // namespace
 int main(int argc, char** argv) try {

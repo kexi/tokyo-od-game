@@ -18,9 +18,15 @@ struct VehicleBody {
     }
 };
 inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
+struct RightTurn {
+    Point node, approach;
+    float at, waitAt, halfWidth;
+};
+bool crossesTurn(const Route& route, float begin, float end, Point p, Point direction, float speed);
 struct Guidance {
     Route route;
     vector<Approach> lines;
+    vector<RightTurn> turns;
     float along = 0, held = 0;
     float clearedAt = -1;
     int stoppingFor = -1;

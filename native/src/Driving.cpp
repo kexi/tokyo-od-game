@@ -293,6 +293,15 @@ void Game::navigate() {
         lastSpoken = seconds;
     }
 }
+float Driver::steerTowards(const Guidance& guide) const {
+    const float look = clamp(3.f + speed * .52f, 3.8f, 11.5f);
+    const Point target = guide.route.sample(guide.along + look);
+    const float bearing = angleDelta(car.yaw, yawOf(target - car.p));
+    const float wheel =
+        std::atan2(2 * wheelbase * std::sin(bearing), std::max(2.7f, distance(target, car.p)));
+    const float lock = steeringLock(speed);
+    return clamp(wheel / lock, -1.f, 1.f);
+}
 void Game::pilot(float dt) {
     if (guide.route.empty()) {
         automatic = false;
@@ -300,13 +309,7 @@ void Game::pilot(float dt) {
     }
     auto& car = driver.car;
     guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
-    const float look = clamp(3.f + driver.speed * .52f, 3.8f, 11.5f);
-    const Point target = guide.route.sample(guide.along + look);
-    const float bearing = angleDelta(car.yaw, yawOf(target - car.p));
-    const float wheel =
-        std::atan2(2 * wheelbase * std::sin(bearing), std::max(2.7f, distance(target, car.p)));
-    const float lock = steeringLock(driver.speed);
-    const float turn = clamp(wheel / lock, -1.f, 1.f);
+    const float turn = driver.steerTowards(guide);
     const float desired = guide.speedFor(*city, seconds, driver.speed, 2.16f, dt);
     const float safe = traffic.safeSpeed(car, driver.speed, 2.16f, nullptr, &guide);
     const float speed = std::min({desired, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
