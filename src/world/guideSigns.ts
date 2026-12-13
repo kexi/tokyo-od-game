@@ -47,7 +47,7 @@ import { GUIDE_POLE_KERB } from "../signs/mountAssumptions";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { attachFaceLayers } from "./signFaceMaterial";
-import { clashesOf, collidersKey, partOf, tagClashRole } from "./signClash/gather";
+import { clashesOf, collidersKey, hidesInBuilding, partOf, tagClashRole } from "./signClash/gather";
 import { buildingProbe, deckSlabs } from "./signClash/probes";
 import { DeckOverhead } from "./deckOverhead";
 import type { ClashPart } from "./signClash/rules";
@@ -511,7 +511,7 @@ export class GuideSigns {
       let isClashing = false;
       if (isToJudge) {
         probe ??= buildingProbe(this.world, colliders);
-        isClashing = clashesOf(s.refs, "guide", { isInBuilding: probe }).length > 0;
+        isClashing = hidesInBuilding(clashesOf(s.refs, "guide", { isInBuilding: probe }));
         s.buildingKey = key;
       }
       if (isClashing) clashing++;
