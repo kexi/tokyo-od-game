@@ -63,6 +63,7 @@ export const ja = {
   "start.failed": "位置情報を取得できませんでした",
   "start.towerTokyo": "東京タワー",
   "start.towerSkytree": "東京スカイツリー",
+  "start.expresswayEntrances": "{operator}の入口",
 
   // 設定
   "settings.title": "設定",
@@ -198,6 +199,7 @@ export const ja = {
   "graphics.reflections": "空の映り込み",
   "graphics.bloom": "光のにじみ（ブルーム）",
   "graphics.lensFlare": "レンズフレア",
+  "graphics.grading": "色調整（カラーグレーディング）",
   "graphics.motionBlur": "ブラー（速度と旋回）",
   "graphics.windows": "夜の窓",
   "graphics.windowsRooms": "部屋の奥行き",
@@ -214,6 +216,7 @@ export const ja = {
   "graphics.utilityPolesSimple": "減らす",
   "graphics.signboards": "袖看板",
   "graphics.rainGlass": "フロントガラスの雨粒",
+  "graphics.streetTrees": "街路樹",
   "graphics.viewDistance": "描画距離",
   "graphics.traffic": "車と歩行者の数",
   "graphics.rooftops": "屋上の設備",
@@ -276,11 +279,12 @@ export const ja = {
   "toolbar.time": "時間帯",
   "toolbar.pause": "一時停止",
   "toolbar.reset": "復帰",
-  "toolbar.screenshot": "撮影",
+  "toolbar.screenshot": "スクショ",
   "toolbarTitle.mission": "目的地を選ぶ（検索・ランドマーク・自宅・おまかせ）",
   "toolbarTitle.warp": "好きな場所へ移動",
   "toolbarTitle.taxi": "自動運転タクシーを呼ぶ",
   "toolbarTitle.ground": "地面: 地理院写真 / PLATEAU オルソ",
+  "toolbarTitle.screenshot": "スクリーンショットを保存",
   "toolbarTitle.settings": "設定（開いている間は一時停止）",
   "toolbarTitle.title": "タイトル画面に戻る",
   "toolbarTitle.talk": "話しかける・エンジン始動",
@@ -667,6 +671,8 @@ export const ja = {
   "toast.groundPhoto": "地理院 全国最新写真",
   "toast.groundPlateau": "PLATEAU オルソ画像 2023",
   "toast.camera": "視点: {name}",
+  "toast.screenshot": "📷 スクリーンショットを保存しました（{file}）",
+  "toast.screenshotFailed": "スクリーンショットを保存できませんでした",
   "camera.chase": "追従",
   "camera.far": "俯瞰",
   "camera.hood": "ボンネット",
@@ -1350,6 +1356,11 @@ export const ja = {
     "出典：警視庁「交通量統計表」令和6年調査（偶数年調査）主要交差点（区部）・主要断面（{url}）、警視庁、{license} を加工して作成。この著作物を改変（自転車と四輪の台数の比・時間帯ごとの形への集計）して利用しています。",
   "credits.mpdVolume.use":
     "23 区の主要交差点 91 か所の 7〜19 時の値から集計した、車道と歩道の自転車の時間帯ごとの台数の表（自転車の台数を時刻で決めるためのもの）。数値はゲームが集計したもので、警視庁が作成したものではありません。",
+  "credits.h.streetTrees": "街路樹の位置と樹種",
+  "credits.streetTrees.source":
+    "出典：東京都建設局「都道の街路樹」街路樹（都道：23区）（{url}）、東京都・建設局、{license} を加工して作成。この著作物を改変（高木だけを抜き出し、位置・樹種・樹高・枝張・幹周をゲーム用の形に変換）して利用しています。",
+  "credits.streetTrees.use":
+    "23 区の都道の街路樹の位置・樹種・大きさに使います。ゲームの道に合わせて数 m 動かしたり、置かない木があります。国道と区道の並木、葉の色と落葉の時期はゲームの仮定で、東京都が作成したものではありません。",
   "credits.h.geoid": "ジオイド高",
   "credits.geoid":
     "EGM2008（U.S. National Geospatial-Intelligence Agency、パブリックドメイン）。{proj} の us_nga_egm08_25.tif から東京付近を抽出し、標高→楕円体高の変換に使用。",

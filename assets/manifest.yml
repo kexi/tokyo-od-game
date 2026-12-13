@@ -551,6 +551,31 @@ assets:
     used_by: []
     docs: [knowledge/utility-poles.md]
 
+  - id: pole-poster-textures
+    name: 電柱の貼り紙・はり札の図柄
+    purpose: 住宅街の電柱に貼られた怪しいチラシ（即日融資・土地買います・不用品回収・霊視など）と迷い猫の貼り紙、はがされた跡、針金で留めた聖書の言葉などの板。チラシ 16 面（256×384 px、4×4）と板 8 面（128×384 px、8×1）を 1 枚に並べ、ゲームが 2 つのテクスチャ配列に切り分けて近い柱に貼る。はがされた跡は透明で切り抜く。
+    kind: texture
+    files: [assets/poles/textures/posters.png]
+    generator: { script: scripts/textures/pole_poster_textures.py, recipe: make-pole-poster-textures }
+    made_by: procedural
+    source: 自作（Pillow で描画。文言はこの種の貼り紙によくある一般的な言い回しで、会社・団体・人・ロゴ・URL は書かない。電話番号は市外局番の次が 0 で始まり、日本の番号計画ではかからない番号（tests/polePosters.test.ts）。聖書の言葉は短い句の要約で、配布団体の名前は書かない。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: [src/world/polePosters.ts]
+    inputs: [pole-poster-art, noto-sans-jp]
+    docs: [knowledge/pole-posters.md]
+
+  - id: pole-poster-art
+    name: 電柱の貼り紙・はり札の文言と配色
+    purpose: src/world/polePosterArt.ts から書き出した、貼り紙・はり札の文言・配色・飾り・シートの割り付け。図柄のスクリプトが読む（ゲームは同じ一覧を TS から読む）。
+    kind: data
+    files: [assets/poles/posters.json]
+    generator: { script: scripts/polePosterArt.ts, recipe: make-pole-poster-textures }
+    made_by: procedural
+    source: 自作（src/world/polePosterArt.ts から生成。文言はすべて架空・一般的な言い回し）
+    license: repo
+    used_by: []
+    docs: [knowledge/pole-posters.md]
+
   - id: signboard-textures
     name: 袖看板の図柄
     purpose: 雑居ビル・商店の道路側の壁から突き出す袖看板の面。架空の店 48 軒を 128×384 px ずつ 8×6 に並べた 1 枚で、ゲームがテクスチャ配列に切り分けて貼り、夜は営業中の店だけ内照で光らせる。
@@ -575,6 +600,49 @@ assets:
     license: repo
     used_by: []
     docs: [knowledge/signboards.md]
+
+  - id: street-trees
+    name: 街路樹（円錐形・箒形・丸形・小高木・傘形・枝垂れ）
+    purpose: >-
+      都道・国道・広い区道の歩道に並ぶ街路樹。樹形 6 種をそれぞれ近景・中景・遠景の 3 段で持ち、幹・枝・植樹桝・葉の房を 1 つのメッシュにまとめる。
+      ゲームが樹種ごとの樹高・枝張に拡大し、日付から葉の色と量を決めてインスタンス描画する（芽吹き・花・紅葉・落葉）。
+    kind: model
+    files: [public/models/street_trees.glb]
+    generator: { script: scripts/blender/street_trees.py, recipe: make-street-tree-model }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。大きさは東京都建設局「都道の街路樹」の種ごとの樹高・枝張の中央値のあたり。外部の 3D 素材・写真は使っていない）
+    license: repo
+    used_by: [src/world/streetTrees.ts]
+    inputs: [street-tree-atlas, street-tree-forms]
+    docs: [knowledge/street-trees.md]
+    notes: >-
+      2 組目の UV が「葉の落ちる順番（0 は幹、−0.4 は細い枝、−1 は植樹桝）」と「陰り」を持つ。寸法は assets/trees/forms.json から読み、glb の extras の
+      specSha256 にその SHA-256 を書く。位置のデータ（public/data/trees）は東京都のオープンデータで、public/data/trees/LICENSE.txt に出典がある。
+
+  - id: street-tree-atlas
+    name: 街路樹の葉と樹皮の図柄
+    purpose: 葉の房（広葉・小さい葉・イチョウ・柳の枝）、冬の小枝、樹皮、植樹桝の土と縁、遠景の樹冠（葉のある時と無い時）を 4 × 4 に並べたアルファ付きの図柄。葉は灰色で描き、ゲームが日付の色を掛ける。
+    kind: texture
+    files: [assets/trees/textures/tree_atlas.png]
+    generator: { script: scripts/textures/tree_textures.py, recipe: make-street-tree-model }
+    made_by: procedural
+    source: 自作（scripts/textures/tree_textures.py が固定の種から手続き生成。写真は使っていない）
+    license: repo
+    used_by: []
+    docs: [knowledge/street-trees.md]
+    notes: public/models/street_trees.glb に埋め込まれる。
+
+  - id: street-tree-forms
+    name: 街路樹の樹形の寸法
+    purpose: src/world/streetTreeSpec.ts から書き出した樹形ごとの高さ・枝張・枝下・幹の太さと植樹桝の大きさ。Blender の街路樹スクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/trees/forms.json]
+    generator: { script: scripts/streetTreeSpec.ts, recipe: make-street-tree-model }
+    made_by: procedural
+    source: 自作（src/world/streetTreeSpec.ts から生成。出典と仮定は knowledge/street-trees.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/street-trees.md]
 
   - id: portable-orbis
     name: 可搬式オービス（可搬式速度違反自動取締装置）
@@ -1427,3 +1495,16 @@ assets:
     notes: >-
       配置・点灯予定・デッキの高さ（deckLevels）は landmark-placements（public/data/landmarks.json）の rainbow_bridge。
       y = T.P. の標高（baseHeight 0）。_far.glb は遠景だけの別ファイル。
+
+  # ---------------------------------------------------------------- 色調整
+  - id: street-grade-lut
+    name: 街の色調整の表（3D LUT）
+    purpose: トーンマップ（AgX）の後に掛け、明暗の差・彩度・影の青みと明部の暖かみを軽く足す。信号の灯色はそのまま通す。
+    kind: data
+    files: [assets/grade/street.cube]
+    generator: { script: [scripts/gradeLut.ts, src/render/gradeLook.ts], recipe: make-grade-lut }
+    made_by: procedural
+    source: 自作（式は src/render/gradeLook.ts。外部の LUT や写真は使っていない）
+    license: repo
+    used_by: [src/render/grade.ts]
+    docs: [knowledge/tone-mapping.md]

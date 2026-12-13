@@ -56,6 +56,10 @@ make-bicycle-volume:
     pnpm exec tsx scripts/bicycle-volume.ts
     pnpm exec oxfmt src/world/bicycleVolumeTable.ts
 
+# 東京都建設局「都道の街路樹」（CC BY 4.0）の高木の位置・樹種・大きさを public/data/trees に書き出す（CSV は .cache/street-trees に 1 回だけ取得し、SHA-256 とカタログのライセンスを確かめる。TREES_CSV=<file> で手元のファイルを使う）
+make-street-tree-data:
+    pnpm exec tsx scripts/streetTrees.ts
+
 # 都営バス GTFS の平日の便を数え、時台ごとの始発便数・走っている便数と始発・終着の時刻を 1 行の JSON ログに出す（交通の bus の運行時間の根拠。zip は .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
 count-bus-hours:
     pnpm exec tsx scripts/bus-hours.ts
@@ -217,6 +221,7 @@ make-textures:
     uv run scripts/textures/major_building_textures.py
     just make-expressway-textures
     just make-signboard-textures
+    just make-pole-poster-textures
 
 # 首都高の床版の排水性舗装と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリートのテクスチャを手続き生成し直す（sheet に PNG のパスを渡すと 2×2 の継ぎ目の確認用シートも書く）
 make-expressway-textures sheet="":
@@ -330,11 +335,28 @@ make-utility-pole-model:
     pnpm exec oxfmt assets/poles/pole.json
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/utility_pole.py -- public/models/utility_pole.glb
 
+# 電柱の貼り紙・はり札の図柄（怪しいチラシ 16 面・板 8 面）を描き assets/poles/textures/posters.png を書き出す（文言 assets/poles/posters.json を src/world/polePosterArt.ts から作り直してから）
+make-pole-poster-textures:
+    pnpm exec tsx scripts/polePosterArt.ts
+    pnpm exec oxfmt assets/poles/posters.json
+    uv run scripts/textures/pole_poster_textures.py
+
 # 袖看板の図柄（架空の店 48 軒、縦書き）を描き assets/signboards/textures/signboards.png を書き出す（店の一覧 assets/signboards/shops.json を src/world/signboardShops.ts から作り直してから）
 make-signboard-textures:
     pnpm exec tsx scripts/signboardShops.ts
     pnpm exec oxfmt assets/signboards/shops.json
     uv run scripts/textures/signboard_textures.py
+
+# 街の色調整の表（トーンマップの後に掛ける 17³ の 3D LUT）assets/grade/street.cube を src/render/gradeLook.ts から書き出す
+make-grade-lut:
+    pnpm exec tsx scripts/gradeLut.ts
+
+# 街路樹（樹形 6 種 × 近・中・遠）を Blender CLI でモデリングし public/models/street_trees.glb を書き出す（寸法 assets/trees/forms.json を src/world/streetTreeSpec.ts から、葉の図柄 assets/trees/textures を描き直してから。preview を渡すと見本の画像も描く）
+make-street-tree-model preview="":
+    pnpm exec tsx scripts/streetTreeSpec.ts
+    pnpm exec oxfmt assets/trees/forms.json
+    uv run scripts/textures/tree_textures.py
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_trees.py -- public/models/street_trees.glb {{ preview }}
 
 # 可搬式オービス（三脚の測定部・ストロボ・地面のケース）を Blender CLI でモデリングし public/models/portable_orbis.glb を書き出す
 make-portable-orbis-model:

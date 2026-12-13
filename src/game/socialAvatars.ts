@@ -147,6 +147,7 @@ function getStudio(): typeof studio {
     renderer.setPixelRatio(1);
     renderer.setSize(AVATAR_PX, AVATAR_PX, false);
     renderer.setClearColor(0x000000, 0);
+    // Why not the street's tone map (render/toneMap.ts): this is some phone's picture, lit here for ACES.
     renderer.toneMapping = ACESFilmicToneMapping;
     // A little brighter than the street: profile photos are taken in good light.
     renderer.toneMappingExposure = 1.3;

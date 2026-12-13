@@ -394,9 +394,11 @@ function glowTexture(): CanvasTexture {
  * The strobe's glow: an additive sprite (colour × the glow texture, faded by opacity) that shows as
  * the WebGL version's did over a dark scene, whatever the exposure. WebGL drew it untonemapped onto
  * the 8-bit canvas with the blend src·alpha + dst, adding the encoded colour × alpha; here the
- * sprite adds the radiance that the frame's ACES shows as that much over black
+ * sprite adds the radiance that the frame's tone map shows as that much over black
  * (render/untonemapped.ts). Over a lit scene it adds in radiance, so it brightens less than on the
- * canvas (ACES compresses the sum), as light does.
+ * canvas (the tone map compresses the sum), as light does. AgX's negative channels are clamped to 0
+ * here (NodeMaterial does), so its red core shows paler, (242, 120, 100) for (255, 48, 32): added
+ * signed, the light would take green and blue away from the scene behind it.
  * How the blend adds that radiance as it is: CustomBlending One + One for the colour (the
  * AdditiveBlending of an unpremultiplied material would multiply it by alpha again, and its
  * premultiplied form multiplies in the shader); the alpha adds as AdditiveBlending's does.

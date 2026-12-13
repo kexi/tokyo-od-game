@@ -5,7 +5,8 @@ import { developRows, type Look } from "../src/game/photoDevelop";
 import { SocialFeed, type SocialPost } from "../src/game/social";
 import { VIOLATIONS, type ViolationRecord } from "../src/game/traffic";
 import { PROBE_SHOWN, probeSees } from "../src/game/witnessShot";
-import { acesInverse } from "../src/render/untonemapped";
+import { acesInverse, displayToRadiance } from "../src/render/untonemapped";
+import { agx, neutral } from "./toneMaps";
 
 // The work after a violation, spread over the frames that follow it (frameSlices.ts, main's book
 // and afterViolations, witnessShot.ts): what each piece guarantees.
@@ -208,9 +209,15 @@ function probe(pixels: Array<readonly number[]>, total = 64 * 36): Uint8Array {
 }
 
 describe("the shot's probe: the car painted in one colour that tone-maps back to itself", () => {
-  it("uses a colour ACES can show from some radiance (so the probe material shows it exactly)", () => {
+  it("uses a colour every tone map can show (so the probe material shows it exactly)", () => {
     const c = new Color().setRGB(PROBE_SHOWN[0] / 255, PROBE_SHOWN[1] / 255, PROBE_SHOWN[2] / 255, "srgb");
-    expect(acesInverse([c.r, c.g, c.b]).every((x) => x >= 0)).toBe(true);
+    const want = [c.r, c.g, c.b] as const;
+    expect(acesInverse(want).every((x) => x >= 0)).toBe(true);
+    for (const [id, shown] of [
+      ["agx", agx],
+      ["neutral", neutral],
+    ] as const)
+      shown(displayToRadiance(want, 0.8, id), 0.8).forEach((x, i) => expect(x).toBeCloseTo(want[i], 3));
   });
 
   it("sees the car when a few dozen pixels (0.4 % and more) come back in the probe colour", () => {

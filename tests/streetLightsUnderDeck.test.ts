@@ -172,11 +172,15 @@ describe("StreetLights under a viaduct whose colliders are not built yet", () =>
       );
       return hits;
     };
-    const internals = lights as unknown as { lamps: Array<{ x: number; z: number }>; live: Uint8Array };
-    /** How many lamps are lit (live) within the box. */
+    const internals = lights as unknown as {
+      lamps: Array<{ x: number; z: number; deckY?: number }>;
+      live: Uint8Array;
+    };
+    /** How many of the streets' lamps are lit (live) within the box (the deck's own stand on it). */
     const liveIn = (x0: number, x1: number, z0: number, z1: number) =>
       internals.lamps.filter(
-        (l, i) => internals.live[i] === 1 && l.x > x0 && l.x < x1 && l.z > z0 && l.z < z1,
+        (l, i) =>
+          internals.live[i] === 1 && l.deckY === undefined && l.x > x0 && l.x < x1 && l.z > z0 && l.z < z1,
       ).length;
     return { world, lights, collidersIn, liveIn, setGround: (y: number) => (groundY = y) };
   };
@@ -223,8 +227,9 @@ describe("StreetLights under a viaduct whose colliders are not built yet", () =>
       // Read from the lamps' light (live), not their colliders: a collider made after a re-anchor
       // is placed in the moved body's own coordinates (a separate defect, see the knowledge).
       // (Along the street the poles stand 9.6 m off the centre; across it, in the lanes.)
-      const internals = lights as unknown as { lamps: Array<{ x: number; z: number }> };
-      expect(internals.lamps.filter((l) => Math.abs(l.z) < 10).length).toBeGreaterThan(10);
+      const internals = lights as unknown as { lamps: Array<{ x: number; z: number; deckY?: number }> };
+      const streets = internals.lamps.filter((l) => l.deckY === undefined);
+      expect(streets.filter((l) => Math.abs(l.z) < 10).length).toBeGreaterThan(10);
       expect(liveIn(-50, 700, -10, 10)).toBe(0);
       // The open street's lamps near the camera were set again too, on the new ground, and light.
       expect(liveIn(0, 400, 280, 320)).toBeGreaterThan(5);

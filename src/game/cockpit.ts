@@ -19,6 +19,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { GRAPHICS, QUALITY } from "../device";
 import { warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
+import { SignedBasicMaterial } from "../render/untonemapped";
 import { withSceneMatrices } from "../render/sceneMatrices";
 import { RainGlass, WIPER_BLADES } from "./rainGlass";
 import { sharedDraco } from "../render/draco";
@@ -146,7 +147,7 @@ export class Cockpit {
           surface instanceof Mesh ? surface : surface?.children.find((c): c is Mesh => c instanceof Mesh);
         if (!centre || !mesh) continue;
         // The target is made with the renderer (its format matches the frame's: see sceneTarget).
-        mesh.material = new MeshBasicMaterial();
+        mesh.material = new SignedBasicMaterial();
         this.mirrorSurfaces.push(mesh);
         this.mirrors.push({
           surface: mesh,
@@ -460,7 +461,7 @@ export class Cockpit {
     const m = this.mirrors[index];
     if (!m.target) {
       m.target = sceneTarget(renderer, ...m.size);
-      const surface = m.surface.material as MeshBasicMaterial;
+      const surface = m.surface.material as SignedBasicMaterial;
       surface.map = m.target.texture;
       surface.needsUpdate = true;
     }

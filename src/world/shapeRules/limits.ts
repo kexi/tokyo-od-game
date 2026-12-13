@@ -1,3 +1,10 @@
+import {
+  CROSSWALK_KERB_STEP,
+  KERB_HEIGHT,
+  PAVEMENT_GRADE,
+  PAVEMENT_WIDTH_LEAST,
+} from "../../law/roadStandards";
+
 /**
  * Limits of the street shape rules (rules.ts) and of the generation that keeps to them
  * (centreline.ts, the surface's corner joins). Not law: what a street drawn in the game must look
@@ -49,6 +56,38 @@ export const SHAPE_LIMITS = {
   markedShareMin: 0.5,
   /** L3: streets shorter than this (m) are not judged (junction to junction, all of it is the box's edge). */
   markedMinLengthM: 30,
+  /**
+   * L5: a street's longitudinal lines may sink under the asphalt beside them for at most this long
+   * (m, summed over its lines). Half a metre: a dash is 5 m, so shorter runs are specks.
+   */
+  buriedLineM: 0.5,
+  /** L5: spacing (m) of the probes between two of a line's vertices. */
+  buriedProbeM: 0.5,
+  /**
+   * W2–W5, K1, K2 (sidewalkRules.ts): how far past the carriageway's edge (m) a 歩道 may start and
+   * still be the street's: a 停車帯 (構造令 第9条, 2.5 m), a 路肩 (第8条, 0.5 m) and the gutter.
+   */
+  sidewalkReachM: 3.5,
+  /** Widest 歩道 measured across (m): past it the paving is a plaza or a forecourt. */
+  sidewalkWidestM: 12,
+  /** W2: narrowest 歩道 (m), 移動等円滑化基準 第4条's least for now (1.5 m). */
+  sidewalkLeastWidthM: PAVEMENT_WIDTH_LEAST.value,
+  /** W2: a 歩道 narrower than that for this long (m) is a violation; shorter is a corner's taper. */
+  sidewalkNarrowRunM: 10,
+  /** W3: least share of a side of a 5.5 m street that has a 歩道; W4 judges gaps only past it. */
+  sidewalkShareMin: 0.5,
+  /** W4: longest break (m) in a 歩道 away from junctions and crossings (a driveway's width). */
+  sidewalkGapM: 3,
+  /** W5: steepest grade along a 歩道 (%), 移動等円滑化基準 第6条 where unavoidable (8 %). */
+  sidewalkGradePct: Math.round(PAVEMENT_GRADE.value.along.special * 100),
+  /** W5: the length (m) the grade is read over. */
+  sidewalkGradeWindowM: 10,
+  /** K1: lowest a 歩道's kerb stands over the carriageway (m), 移動等円滑化基準 第7条. */
+  kerbLeastM: KERB_HEIGHT.value.least,
+  /** K1: highest (m), the guideline's most on a bridge or in a tunnel. */
+  kerbMostM: KERB_HEIGHT.value.bridge,
+  /** K2: highest step (m) from a 横断歩道 onto the 歩道, 移動等円滑化基準 第9条. */
+  crosswalkStepM: CROSSWALK_KERB_STEP.value,
 } as const;
 
 /**
