@@ -129,6 +129,7 @@ import {
   PavementTiles,
   type RoadAreaPolygon,
 } from "./world/pavements";
+import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import {
   askedStart,
@@ -1032,6 +1033,36 @@ async function main(): Promise<void> {
     roads: RoadAreaPolygon[];
     wards: string[];
     arrivedAt: number;
+    /** The sidewalk plan's 歩道 for the streets it was made for (sidewalkPlan.ts), once they are in. */
+    plan?: {
+      graph: RoadGraph;
+      polys: PavementPolygon[];
+      summary: ReturnType<typeof planSummary> & { ms: number };
+    };
+  };
+  /** ?sidewalks=plateau draws PLATEAU's 歩道 alone, without the sidewalk plan's (for A/B). */
+  const isSidewalkPlanOff = new URLSearchParams(location.search).get("sidewalks") === "plateau";
+  /** The paving drawn for a load: PLATEAU's 歩道, and the plan's where PLATEAU draws none. */
+  const drawnPaving = (paving: PavingLoad) => [...paving.polys, ...(paving.plan?.polys ?? [])];
+  /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
+  const isUnbuilt = (x: number, z: number) => {
+    const g = groundY(x, z);
+    if (g === null) return true;
+    const hitY = rayDown(x, z, g + 60);
+    return hitY === null || Math.abs(hitY - g) < 1.2;
+  };
+  /**
+   * Plan the load's 歩道 where PLATEAU draws none (sidewalkPlan.ts), for the streets installed from
+   * the same load's data; kept on the load. Nothing before those streets are in.
+   */
+  const planPaving = async (paving: PavingLoad, work: FrameWork) => {
+    const graph = roadGraph;
+    const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
+    if (!isPlannable || paving.plan?.graph === graph) return;
+    const started = performance.now();
+    const plan = await work.run(planSidewalkSteps({ graph, frame, paving: paving.polys, isOpen: isUnbuilt }));
+    const ms = Math.round(performance.now() - started);
+    paving.plan = { graph, polys: plan.polygons, summary: { ...planSummary(plan), ms } };
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
@@ -1040,12 +1071,16 @@ async function main(): Promise<void> {
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
     polys.filter((p) => !p.rings.some((ring) => groundCuts.touchesLonLat(ring)));
   /** Lay a load's paving (in the road queue), with how it stands to the load's decks. */
-  const layPaving = async (paving: PavingLoad, order: Exclude<PavingArrival, "held"> | "onDecks") => {
+  const layPaving = async (
+    paving: PavingLoad,
+    order: Exclude<PavingArrival, "held"> | "onDecks" | "plan",
+  ) => {
     lastPaving = paving;
     const work = new FrameWork();
     const started = performance.now();
+    await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
-    await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
+    await pavements.rebuildAsync(pavementsOffCuts(drawnPaving(paving)), frame, work);
     pedestrians.pavementsChanged();
     await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
     // Never back to an older load: a cut-out's relay lays the last paving again.
@@ -1056,6 +1091,7 @@ async function main(): Promise<void> {
       roadAreas: paving.roads.length,
       roadAreaTriangles: roadAreaSurface.triangles,
       order,
+      sidewalkPlan: paving.plan?.summary,
       deckSpans: water.deckSpans,
       sinceArrivalMs: started - paving.arrivedAt,
       durationMs: performance.now() - started,
@@ -1108,6 +1144,28 @@ async function main(): Promise<void> {
       })
       .catch((error: unknown) => warn("pavements_failed", { step: "deckCheck", error: String(error) }));
   };
+  /**
+   * Streets were installed: the paving laid without their sidewalk plan (it came first, or the
+   * streets were rebuilt) is laid again with it, in the road queue after the paving that waited for
+   * them (which plans with them itself).
+   */
+  const planOnStreets = () => {
+    if (isSidewalkPlanOff) return;
+    void roadUpdates
+      .run(async () => {
+        const paving = lastPaving;
+        const graph = roadGraph;
+        const isDue =
+          paving !== null &&
+          paving.load === roadLoadSerial &&
+          graph !== null &&
+          roadDataLoad === paving.load &&
+          paving.plan?.graph !== graph;
+        if (!isDue) return;
+        await layPaving(paving, "plan");
+      })
+      .catch((error: unknown) => warn("pavements_failed", { step: "plan", error: String(error) }));
+  };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
   // a hole lies in the area laid. While the streets are loading, their own install cuts the holes.
@@ -1128,7 +1186,7 @@ async function main(): Promise<void> {
         const paving = lastPaving;
         if (paving) {
           const work = new FrameWork();
-          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
+          await pavements.rebuildAsync(pavementsOffCuts(drawnPaving(paving)), frame, work);
           pedestrians.pavementsChanged();
           await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
@@ -1421,6 +1479,8 @@ async function main(): Promise<void> {
     await measure("water", () => water.setRoadsAsync(graph, work), true);
     // The paving of the load reads them too: what waited for them goes up after this install.
     pavingOnDecks(load);
+    // Paving laid before these streets: laid again with their sidewalk plan (after the above).
+    planOnStreets();
     await measure(
       "surface",
       async () => {
