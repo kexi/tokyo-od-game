@@ -1,6 +1,6 @@
 import { Vector2 } from "three";
 import { describe, expect, it } from "vitest";
-import { densify, liftedHeights, polygonsOf, roadAreaWidth } from "../src/world/pavements";
+import { densify, liftedHeights, polygonsOf, roadAreaLampWidth, roadAreaWidth } from "../src/world/pavements";
 
 const square = (x0: number, y0: number, x1: number, y1: number, clockwise = true) => {
   // Tile space has y down, so "clockwise on screen" is the MVT outer-ring winding.
@@ -91,5 +91,39 @@ describe("roadAreaWidth (the street lamps' class on PLATEAU's road areas)", () =
 
   it("gives 0 for an empty outline", () => {
     expect(roadAreaWidth([[new Vector2(0, 0), new Vector2(1, 0)]], "carriageway")).toBe(0);
+  });
+});
+
+/** A 25 m divided street along y = 0 and a 4.3 m side street along x = 0, north of it. */
+function widthAt(x: number, y: number): number | null {
+  if (Math.abs(y) <= 25) return 25;
+  if (Math.abs(x) <= 25 && y > 0) return 4.3;
+  return null;
+}
+
+describe("roadAreaLampWidth (the GSI street a PLATEAU road area belongs to)", () => {
+  const rect = (x0: number, y0: number, w: number, l: number) => [
+    new Vector2(x0, y0),
+    new Vector2(x0 + l, y0),
+    new Vector2(x0 + l, y0 + w),
+    new Vector2(x0, y0 + w),
+  ];
+
+  it("lights each half of a divided street by the whole street, not the half's own 11 m", () => {
+    const half = rect(-200, 1, 11, 400);
+    expect(roadAreaWidth([half], "carriageway")).toBeLessThan(13);
+    expect(roadAreaLampWidth([half], "carriageway", widthAt)).toBe(25);
+  });
+
+  it("gives a junction its widest street, a side street's piece by the wide road its own", () => {
+    expect(roadAreaLampWidth([rect(-3, -12, 24, 6)], "junction", widthAt)).toBe(25);
+    // From 13 m out to 113 m: two of three points are past the wide road's reach.
+    expect(roadAreaLampWidth([rect(-2, 13, 100, 4)], "carriageway", widthAt)).toBe(4.3);
+  });
+
+  it("falls back on the area's own shape where no street answers", () => {
+    const far = rect(1000, 1000, 9, 120);
+    expect(roadAreaLampWidth([far], "carriageway", widthAt)).toBe(roadAreaWidth([far], "carriageway"));
+    expect(roadAreaLampWidth([far], "carriageway", null)).toBe(roadAreaWidth([far], "carriageway"));
   });
 });

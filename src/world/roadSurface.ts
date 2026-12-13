@@ -68,7 +68,7 @@ import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
 import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
-import { densify, liftedHeights, roadAreaWidth, toLocalRing, type RoadAreaPolygon } from "./pavements";
+import { densify, liftedHeights, roadAreaLampWidth, toLocalRing, type RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
 import { retireObject } from "../render/retire";
 
@@ -105,7 +105,7 @@ const markingWear = asphaltMap(markingWearUrl, false);
 const worldUv = positionWorld.xz.div(ASPHALT_TILE);
 /**
  * `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. On
- * PLATEAU's road areas (no cross-section) y is minus half the area's width (roadAreaWidth).
+ * PLATEAU's road areas (no cross-section) y is minus half their street's width (roadAreaLampWidth).
  */
 const aStreet = attribute<"vec4">("aStreet", "vec4");
 
@@ -731,6 +731,11 @@ export class RoadAreaSurface {
   private mesh: Mesh | null = null;
   /** As RoadSurface.cutAt: a triangle whose middle is cut away for the expressway is left out. */
   cutAt: ((x: number, z: number) => boolean) | null = null;
+  /**
+   * The GSI width (m) of the street nearest (x, z), or null: what the street lamps' average light
+   * goes by on an area (roadAreaLampWidth). Absent: the area's own shape.
+   */
+  widthAt: ((x: number, z: number) => number | null) | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -771,9 +776,9 @@ export class RoadAreaSurface {
       yield;
       const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;
-      // No cross-section, only how wide the area is, as a negative half width: the ruts, the kerb
+      // No cross-section, only how wide its street is, as a negative half width: the ruts, the kerb
       // band and the gutter read aStreet.y > 0.5 and stay off; the lamps' average light reads |y|.
-      const half = roadAreaWidth(outline, area.kind) / 2;
+      const half = roadAreaLampWidth(outline, area.kind, this.widthAt) / 2;
       const { pts: flat, tris } = pavingOnCreases(outline, gridOf);
       yield;
       const heights = liftedHeights(
