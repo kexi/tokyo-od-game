@@ -23,6 +23,8 @@ import {
   type NodeBuilder,
 } from "../gpu";
 import { mergeGeometries } from "../gpu/geometry";
+import { CrosswalkMouths } from "./crosswalkMouths";
+import { KerbLine } from "./kerbLine";
 import {
   abs,
   attribute,
@@ -266,14 +268,25 @@ type PlaceGraph = Pick<RoadGraph, "segments" | "sample" | "carriagewaysAt" | "ne
  * the kerb, skipped where it would stand in another carriageway (junction boxes, narrow crossings)
  * or within 0.4 S of a lamp already placed (segment joins, the corner of a crossing street).
  */
-export function placeLamps(graph: PlaceGraph): LampSite[] {
-  const steps = placeLampSteps(graph);
+export function placeLamps(graph: PlaceGraph, at: LampKerb = {}): LampSite[] {
+  const steps = placeLampSteps(graph, at);
   let result = steps.next();
   while (!result.done) result = steps.next();
   return result.value;
 }
 
-export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> {
+/**
+ * What the street lamps stand against: the kerb drawn (KerbLine: the pole SETBACK behind it, not
+ * behind the 幅員's edge) and the 横断歩道's mouths, where walkers step off (no pole there).
+ */
+export type LampKerb = { kerb?: KerbLine; mouths?: CrosswalkMouths };
+
+/** Half the pole's foot (m): the 横断歩道's mouth is kept clear of it. */
+const POLE_FOOT = 0.15;
+
+export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator<void, LampSite[]> {
+  const kerb = at.kerb ?? KerbLine.none;
+  const mouths = at.mouths ?? CrosswalkMouths.none;
   const sites: LampSite[] = [];
   const grid = new Map<string, number[]>();
   const CELL = 16;
@@ -304,14 +317,27 @@ export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> 
       for (const s of stations(seg.length, spec.spacing, offset)) {
         const { pos, dir } = graph.sample(seg, s);
         leftOf(dir, side * (half + SETBACK), out);
-        const x = pos.x + out.x;
-        const z = pos.z + out.z;
-        probe.set(x, 0, z);
+        probe.set(pos.x + out.x, 0, pos.z + out.z);
         if (graph.carriagewaysAt(probe, 0.3).length > 0) continue;
+        // SETBACK behind the kerb drawn: inside the 幅員's edge where it takes the 歩道 in, there
+        // only when clear of every street's lanes (else at the 幅員's edge, as before).
+        const across = kerb.across(seg, pos, dir, side, half + SETBACK, SETBACK);
+        if (across !== half + SETBACK) {
+          leftOf(dir, side * across, out);
+          probe.set(pos.x + out.x, 0, pos.z + out.z);
+          if (kerb.inRoad(graph, probe, 0.3)) {
+            leftOf(dir, side * (half + SETBACK), out);
+            probe.set(pos.x + out.x, 0, pos.z + out.z);
+          }
+        }
+        const x = probe.x;
+        const z = probe.z;
+        if (!mouths.isClear(x, z, POLE_FOOT)) continue;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
         const id = sites.length;
-        const ax = -out.x / (half + SETBACK);
-        const az = -out.z / (half + SETBACK);
+        const outLen = Math.hypot(out.x, out.z) || 1;
+        const ax = -out.x / outLen;
+        const az = -out.z / outLen;
         // The pole and the luminaire at the end of its arm (over the street under the deck).
         const overhead = decks.isEmpty
           ? NO_DECK
@@ -1432,14 +1458,15 @@ export class StreetLights {
     this.lastSettle = performance.now();
   }
 
-  rebuild(graph: RoadGraph | null): void {
-    for (const _ of this.rebuildSteps(graph)) {
+  rebuild(graph: RoadGraph | null, at: LampKerb = {}): void {
+    for (const _ of this.rebuildSteps(graph, at)) {
       /* synchronous compatibility path */
     }
   }
 
-  rebuildAsync(graph: RoadGraph, work: FrameWork): Promise<void> {
-    return work.run(this.rebuildSteps(graph));
+  /** `at`: the kerb drawn and the 横断歩道's mouths the street lamps stand against (LampKerb). */
+  rebuildAsync(graph: RoadGraph, work: FrameWork, at: LampKerb = {}): Promise<void> {
+    return work.run(this.rebuildSteps(graph, at));
   }
 
   /**
@@ -1449,7 +1476,7 @@ export class StreetLights {
    * shone, stood or glinted: at night the whole street went black for 2–4 frames each time
    * (knowledge/street-lighting-and-wet-roads.md).
    */
-  private *rebuildSteps(graph: RoadGraph | null): Generator<void | boolean> {
+  private *rebuildSteps(graph: RoadGraph | null, at: LampKerb = {}): Generator<void | boolean> {
     // Left by a rebuild that threw before its lamps were in.
     if (this.stagedBody) this.world.removeRigidBody(this.stagedBody);
     this.stagedBody = null;
@@ -1459,7 +1486,7 @@ export class StreetLights {
       return;
     }
     const t0 = performance.now();
-    const streetSites = yield* placeLampSteps(graph);
+    const streetSites = yield* placeLampSteps(graph, at);
     const sites = [...streetSites, ...(yield* placeDeckLampSteps(graph))];
     // A lamp in a cut's hole is hidden from the start, wherever the camera is (settle only looks
     // within 220 m every 2 s: a view shot far off showed one standing in 麻布台's box, P2.7-5).
