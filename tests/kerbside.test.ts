@@ -13,6 +13,7 @@ import {
   Quaternion,
   Scene,
   Vector3,
+  LinearFilter,
 } from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
@@ -23,7 +24,7 @@ import { BUILDING_GROUPS } from "../src/physics/groups";
 import { ALWAYS } from "../src/time/ruleTime";
 import { packFacade } from "../src/world/facadeData";
 import { S, USES } from "../src/world/districtRules";
-import { Kerbside, frontOf, type KerbsideDeps } from "../src/world/kerbside";
+import { Kerbside, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
 import {
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
@@ -645,6 +646,7 @@ describe("in the world (Kerbside)", () => {
       busStops: () => stops,
       parked: () => [],
       vehicles: () => [],
+      trees: () => [],
       night: () => 0,
       models,
       ...over,
@@ -795,6 +797,37 @@ describe("in the world (Kerbside)", () => {
   );
 
   it(
+    "makes way for the street trees, those planted later too, and stands again where one has gone",
+    as("full", async () => {
+      const free = await setUp(ew(9));
+      const things = free.kerbside.things();
+      expect(things.length).toBeGreaterThan(5);
+      // A trunk by every other thing, at its box's edge: none of these may keep its place.
+      const trees = things
+        .filter((_, i) => i % 2 === 0)
+        .map((t) => ({ x: t.x + Math.sin(t.yaw) * 0.6, z: t.z + Math.cos(t.yaw) * 0.6, radius: 0.15 }));
+      let planted: typeof trees = [];
+      const near = (x: number, z: number, reach: number) =>
+        planted.filter((t) => Math.hypot(t.x - x, t.z - z) < reach);
+      const { kerbside, run } = await setUp(ew(9), { trees: near });
+      expect(kerbside.things()).toHaveLength(things.length);
+      const told = () => kerbside.wallsCame(new Vector3(100, 10, 0), 400);
+      planted = trees;
+      told();
+      run();
+      const left = kerbside.things();
+      expect(left.length).toBeGreaterThan(0);
+      expect(left.length).toBeLessThan(things.length);
+      for (const thing of left)
+        for (const tree of trees) expect(distanceTo(thing, tree.x, tree.z)).toBeGreaterThanOrEqual(0.45);
+      planted = [];
+      told();
+      run();
+      expect(kerbside.things()).toHaveLength(things.length);
+    }),
+  );
+
+  it(
     "judges again when the pavements are laid and when the bus stops come, and waits for walls being read",
     as("full", async () => {
       let paved = 0;
@@ -897,6 +930,13 @@ describe("in the world (Kerbside)", () => {
       expect(kerbside.things()).toHaveLength(0);
     }),
   );
+});
+
+describe("the light a vending machine throws on the ground", () => {
+  it("is filtered: an unfiltered map drops the sampler from shaders three builds at the same time", () => {
+    const t = spotTexture();
+    expect([t.magFilter, t.minFilter]).toEqual([LinearFilter, LinearFilter]);
+  });
 });
 
 describe("the models", () => {

@@ -6,24 +6,67 @@ import type { RoadAreaPolygon } from "../pavements";
 import { fitSegment, isOnPlateauRoad, roadAreaIndex } from "../plateauRoads";
 import { PolygonIndex } from "../polygonIndex";
 import type { AppliedRegulations } from "../regulations";
-import { gapsOf, hasRoadsideBands, MARKING, markedLength, planMarkings } from "../roadMarkings";
-import { lateralAt, ribbonRows, stepAlong } from "../ribbon";
+import {
+  gapsOf,
+  hasRoadsideBands,
+  MARKING,
+  markedLength,
+  planMarkings,
+  type MarkingLine,
+} from "../roadMarkings";
+import {
+  lateralAt,
+  PAINT_LIFT,
+  ribbonRows,
+  ROAD_AREA_RAISE,
+  rowsOnCreases,
+  stepAlong,
+  lineBase,
+  streetChord,
+} from "../ribbon";
+import type { GridOf } from "../terrainSurface";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
 import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
+import {
+  crosswalkKerbs,
+  kerbHeights,
+  missingSidewalks,
+  narrowSidewalks,
+  sidewalkGaps,
+  steepSidewalks,
+} from "./sidewalkRules";
 
 /**
  * 道路の形のルール: what a street drawn in the game must look like, as one table that the check tool
  * (scripts/checkRoadShape.ts, `just check-road-shape`) and the test (tests/roadShape.test.ts) both
  * run, with the limits the generation keeps to (limits.ts; centreline.ts and ribbon.ts read them).
  * Not the traffic rules (src/rules/ judges driving): these judge the drawing. S1–S6 judge the
- * street's shape, L1–L3 its lanes and lines (knowledge/road-shape-rules.md).
+ * street's shape, L1–L5 its lanes and lines (knowledge/road-shape-rules.md), W2–W5 the 歩道 beside
+ * it and K1–K2 its kerb (sidewalkRules.ts, knowledge/sidewalk-rules.md; W1 is S4).
  *
  * Every rule looks at the streets whose asphalt the surface lays (usesGroundSurface) and returns
  * one violation per place, with where it is (lat / lon) and how far over the limit it goes.
  */
 
-export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "L1" | "L2" | "L3" | "L4";
+export type ShapeRuleId =
+  | "S1"
+  | "S2"
+  | "S3"
+  | "S4"
+  | "S5"
+  | "S6"
+  | "L1"
+  | "L2"
+  | "L3"
+  | "L4"
+  | "L5"
+  | "W2"
+  | "W3"
+  | "W4"
+  | "W5"
+  | "K1"
+  | "K2";
 
 export type ShapeViolation = {
   rule: ShapeRuleId;
@@ -51,6 +94,12 @@ export type ShapeInput = {
    */
   heightAt?: (x: number, z: number) => number | null;
   /**
+   * The drawn ground's grid at a local (x, z) (terrainSurface.ts drawnGridOf), on whose creases the
+   * surface bends its painted lines (ribbon.ts rowsOnCreases). Absent: L5 measures the lines on their
+   * rows alone, as the surface drew them before.
+   */
+  gridOf?: GridOf;
+  /**
    * Whether a local (x, z) is on water (GSI waterarea). Where a street crosses water the game lays a
    * deck (water.ts spansOf: a GSI bridge, a wet run of 15 m or more, or one reaching the segment's
    * end), so S6 does not judge the ground under it. Absent: no water.
@@ -61,12 +110,17 @@ export type ShapeInput = {
    * stop, as the surface does. Absent: no 横断歩道 (the lines stop only at junctions).
    */
   applied?: AppliedRegulations | null;
+  /**
+   * The kerb's height (m) over the carriageway at a 歩道's edge at a local (x, z) (K1, K2). Absent:
+   * every 歩道 stands KERB high, as pavements.ts draws it.
+   */
+  kerbAt?: (x: number, z: number) => number;
 };
 
 export type ShapeRule = {
   id: ShapeRuleId;
   title: string;
-  unit: "deg" | "m" | "m2" | "lanes" | "share";
+  unit: "deg" | "m" | "m2" | "lanes" | "share" | "percent";
   limit: number;
   measure: (input: ShapeInput) => ShapeViolation[];
 };
@@ -143,6 +197,55 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
     limit: SHAPE_LIMITS.markedShareMin,
     measure: narrowUnmarked,
   },
+  {
+    id: "L5",
+    title: "線がアスファルトに埋もれない",
+    unit: "m",
+    limit: SHAPE_LIMITS.buriedLineM,
+    measure: buriedLines,
+  },
+  {
+    id: "W2",
+    title: "歩道の幅が足りる",
+    unit: "m",
+    limit: SHAPE_LIMITS.sidewalkLeastWidthM,
+    measure: narrowSidewalks,
+  },
+  {
+    id: "W3",
+    title: "歩道を設ける道に歩道がある",
+    unit: "share",
+    limit: SHAPE_LIMITS.sidewalkShareMin,
+    measure: missingSidewalks,
+  },
+  {
+    id: "W4",
+    title: "歩道が途切れない",
+    unit: "m",
+    limit: SHAPE_LIMITS.sidewalkGapM,
+    measure: sidewalkGaps,
+  },
+  {
+    id: "W5",
+    title: "歩道が急坂にならない",
+    unit: "percent",
+    limit: SHAPE_LIMITS.sidewalkGradePct,
+    measure: steepSidewalks,
+  },
+  {
+    id: "K1",
+    title: "縁石の高さが基準の範囲",
+    unit: "m",
+    limit: SHAPE_LIMITS.kerbLeastM,
+    measure: kerbHeights,
+  },
+  {
+    id: "K2",
+    title: "横断歩道の端は段差 2 cm",
+    unit: "m",
+    limit: SHAPE_LIMITS.crosswalkStepM,
+    measure: crosswalkKerbs,
+  },
 ];
 
 /** Every rule's violations, and their count per rule. */
@@ -150,10 +253,25 @@ export function checkShape(input: ShapeInput): {
   counts: Record<ShapeRuleId, number>;
   violations: ShapeViolation[];
 } {
-  const counts = { S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, S6: 0, L1: 0, L2: 0, L3: 0, L4: 0 } satisfies Record<
-    ShapeRuleId,
-    number
-  >;
+  const counts = {
+    S1: 0,
+    S2: 0,
+    S3: 0,
+    S4: 0,
+    S5: 0,
+    S6: 0,
+    L1: 0,
+    L2: 0,
+    L3: 0,
+    L4: 0,
+    L5: 0,
+    W2: 0,
+    W3: 0,
+    W4: 0,
+    W5: 0,
+    K1: 0,
+    K2: 0,
+  } satisfies Record<ShapeRuleId, number>;
   const violations: ShapeViolation[] = [];
   for (const rule of SHAPE_RULES) {
     const found = rule.measure(input);
@@ -756,4 +874,88 @@ function narrowUnmarked(input: ShapeInput): ShapeViolation[] {
     "L4",
     (seg) => carriagewayWidth(seg) < MARKING.centreMinWidth && hasRoadsideBands(seg),
   );
+}
+
+/** The pieces a line is drawn in (roadSurface.ts longitudinal): its dashes, or the whole of it. */
+function piecesOf(l: MarkingLine): Array<[number, number]> {
+  if (!l.dash) return [[l.from, l.to]];
+  const pieces: Array<[number, number]> = [];
+  for (let s = l.from; s + 1 < l.to; s += l.dash.length + l.dash.gap)
+    pieces.push([s, Math.min(s + l.dash.length, l.to)]);
+  return pieces;
+}
+
+/**
+ * L5: a street's longitudinal lines sink under the asphalt beside them. The surface lays a line's
+ * vertices PAINT_LIFT above the ground at its rows (ribbonRows, up to RIBBON_STEP apart; where
+ * gridOf is given, also on the ground's creases and the asphalt's rows, rowsOnCreases, above both,
+ * lineBase) and draws straight between them. Two asphalts lie under it: PLATEAU's, ROAD_AREA_RAISE above the ground and cut along the
+ * ground mesh's creases (so bending where the ground does), and the street's own ribbon, straight
+ * between its rows (streetChord: its rows along the whole segment, between them read at the line's
+ * lateral; the ribbon's cut across its width is not followed). Probed every buriedProbeM between a
+ * line's rows; the length under either is summed over the segment's lines. The value is the deepest
+ * the line lies under one (m). Bridges and raised streets are not judged (isProfiled).
+ */
+function buriedLines({ graph, frame, heightAt, gridOf, applied }: ShapeInput): ShapeViolation[] {
+  if (!heightAt) return [];
+  const out: ShapeViolation[] = [];
+  const left = new Vector3();
+  for (const seg of graph.segments) {
+    if (!isProfiled(seg)) continue;
+    const plan = planMarkings(graph, seg, applied ?? null);
+    const half = seg.line.width / 2;
+    const street = ribbonRows(graph, seg, 0, seg.length, { left: half, right: half });
+    let buried = 0;
+    let deepest = 0;
+    const at = new Vector3();
+    for (const l of plan.lines) {
+      const reach = { left: Math.max(0, l.offset + l.width / 2), right: Math.max(0, l.width / 2 - l.offset) };
+      const ribbonAt = (s: number) => streetChord(street, s, l.offset, heightAt);
+      for (const [a, z] of piecesOf(l)) {
+        let prev: { x: number; z: number; s: number; h: number } | null = null;
+        const along = ribbonRows(graph, seg, a, z, reach);
+        const rows = gridOf
+          ? rowsOnCreases(
+              graph,
+              seg,
+              along,
+              l.offset,
+              gridOf,
+              street.map((r) => r.s),
+            )
+          : along;
+        for (const row of rows) {
+          leftOf(row.dir, lateralAt(row, l.offset), left);
+          const x = row.pos.x + left.x;
+          const zz = row.pos.z + left.z;
+          const h = gridOf ? lineBase(row, l.offset, heightAt, street) : heightAt(x, zz);
+          const cur = h === null ? null : { x, z: zz, s: row.s, h: h + PAINT_LIFT };
+          if (prev && cur) {
+            const len = Math.hypot(cur.x - prev.x, cur.z - prev.z);
+            const n = Math.max(1, Math.ceil(len / SHAPE_LIMITS.buriedProbeM));
+            for (let k = 1; k < n; k++) {
+              const t = k / n;
+              const px = prev.x + t * (cur.x - prev.x);
+              const pz = prev.z + t * (cur.z - prev.z);
+              const ground = heightAt(px, pz);
+              if (ground === null) continue;
+              const ribbon = ribbonAt(prev.s + t * (cur.s - prev.s));
+              const top = Math.max(ground + ROAD_AREA_RAISE, ribbon ?? -Infinity);
+              const depth = top - (prev.h + t * (cur.h - prev.h));
+              if (depth <= 0) continue;
+              buried += len / n;
+              if (depth > deepest) {
+                deepest = depth;
+                at.set(px, 0, pz);
+              }
+            }
+          }
+          prev = cur;
+        }
+      }
+    }
+    if (buried < SHAPE_LIMITS.buriedLineM) continue;
+    out.push(violationAt("L5", seg, frame, at, deepest));
+  }
+  return out;
 }

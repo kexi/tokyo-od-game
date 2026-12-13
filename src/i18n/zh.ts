@@ -53,6 +53,7 @@ export const zh: Messages = {
   "start.failed": "无法获取位置",
   "start.towerTokyo": "东京塔",
   "start.towerSkytree": "东京晴空塔",
+  "start.expresswayEntrances": "{operator}入口",
 
   "settings.title": "设置",
   "settings.paused": "已暂停",
@@ -179,6 +180,7 @@ export const zh: Messages = {
   "graphics.reflections": "天空反射",
   "graphics.bloom": "光晕（Bloom）",
   "graphics.lensFlare": "镜头光晕",
+  "graphics.grading": "调色",
   "graphics.motionBlur": "动态模糊（速度与转弯）",
   "graphics.windows": "夜间窗户",
   "graphics.windowsRooms": "室内纵深",
@@ -195,6 +197,7 @@ export const zh: Messages = {
   "graphics.utilityPolesSimple": "减少",
   "graphics.signboards": "侧挂招牌",
   "graphics.rainGlass": "挡风玻璃雨滴",
+  "graphics.streetTrees": "行道树",
   "graphics.viewDistance": "可视距离",
   "graphics.traffic": "车辆与行人数量",
   "graphics.rooftops": "屋顶设备",
@@ -259,6 +262,7 @@ export const zh: Messages = {
   "toolbarTitle.warp": "移动到任意地点",
   "toolbarTitle.taxi": "呼叫自动驾驶出租车",
   "toolbarTitle.ground": "地面：国土地理院航拍 / PLATEAU 正射影像",
+  "toolbarTitle.screenshot": "保存截图",
   "toolbarTitle.settings": "设置（打开期间游戏暂停）",
   "toolbarTitle.title": "返回标题画面",
   "toolbarTitle.talk": "搭话 / 启动引擎",
@@ -629,6 +633,8 @@ export const zh: Messages = {
   "toast.groundPhoto": "国土地理院 全国最新航拍",
   "toast.groundPlateau": "PLATEAU 正射影像 2023",
   "toast.camera": "视角：{name}",
+  "toast.screenshot": "📷 已保存截图（{file}）",
+  "toast.screenshotFailed": "无法保存截图",
   "camera.chase": "跟随",
   "camera.far": "俯瞰",
   "camera.hood": "引擎盖",
@@ -688,7 +694,7 @@ export const zh: Messages = {
   "toast.phoneTownReduced": "上次页面意外关闭，已减少建筑的显示",
   "toast.charmTip":
     "后视镜挂饰要小。妨碍视野或后视镜作用的挂饰可能违法（《道路交通法》第55条第2款、《东京都道路交通规则》第8条第8项）。可在设置中选择“无”",
-  "toast.welcome": "光柱＝东京都开放数据中的真实地点。按 {key} 键选择目的地",
+  "toast.welcome": "按 {key} 键选择目的地（东京都开放数据中的真实地点）",
   "toast.firstTrip": "第一个目的地：{name}（约 {km} 公里）。请守法驾驶前往",
   "toast.beltBeforeStart": "出发前请按 {key} 系好安全带（佩戴安全带义务，第71条之3）",
   "toast.autopilotOverride": "因驾驶操作已解除自动驾驶",
@@ -717,7 +723,6 @@ export const zh: Messages = {
   "hud.hintGetIn": "{key} 上车",
   "hud.hintTaxi": "{key} 乘坐出租车",
   "hud.hintTaxiOut": "{key} 下出租车",
-  "toast.found": "发现！{name}（{category}）+{points}",
   "toast.missionTimeout": "时间到了…按 {key} 选择下一个目的地",
   "toast.missionDone": "任务完成！{name} +{points}",
   "mission.category.culture": "东京都指定文化遗产",
@@ -890,8 +895,6 @@ export const zh: Messages = {
   "hud.oneWay": "⬆ 单行道",
   "hud.licensePoints": "违章记分 {points} / 6",
   "hud.licenseFines": "罚款 {fines} 日元",
-  "hud.collected": "发现 {found} / {total}",
-  "hud.collectedWard": "发现 {found} / {total}·{ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category}·{ward}·还剩 {left}·{clock}",
   "hud.missionTrip": "守法前往",
   "hud.missionSeconds": "{s} 秒",
@@ -1065,7 +1068,8 @@ export const zh: Messages = {
   "toast.destArrived": "已到达目的地：{name}",
   "help.settingsBefore": "键位、简单模式、座椅、模糊和音量可在",
   "help.settingsAfter": "中更改。",
-  "help.spots": "光柱是东京都开放数据中的真实地点。开车碰到即可“发现”。进度保存在此浏览器中。",
+  "help.spots":
+    "目的地可从东京都开放数据中的真实地点（名胜、文化财、车站等）中选择。小地图上的点是附近的地点。",
   "parking.title": "车上贴着违停确认标贴",
   "parking.body":
     "停车监管员确认车内无驾驶人，贴上了黄色标贴。标贴只能由驾驶人或车辆使用者取下（《道路交通法》第51条之4）。你要怎么做？",
@@ -1296,6 +1300,11 @@ export const zh: Messages = {
     "来源：警视厅“交通量统计表”令和6年（2024 年）调查（偶数年调查）主要交叉口（区部）、主要断面（{url}），警视厅，{license}，经加工制作。本游戏对该作品进行了改编（汇总为自行车与四轮车的数量比及各时段的分布形状）后使用。",
   "credits.mpdVolume.use":
     "依据 23 区 91 处主要交叉口 7〜19 时的数值汇总的车行道与人行道自行车分时段数量表（用于按时刻决定自行车数量）。数值为本游戏自行汇总，并非警视厅制作。",
+  "credits.h.streetTrees": "行道树的位置与树种",
+  "credits.streetTrees.source":
+    "来源：东京都建设局“都道的行道树”行道树（都道：23 区）（{url}），东京都・建设局，{license}，经加工制作。本游戏对该作品进行了改编（仅提取高大乔木，并将位置、树种、树高、冠幅、干周转换为游戏用格式）后使用。",
+  "credits.streetTrees.use":
+    "用于 23 区都道行道树的位置、树种与大小。为配合游戏中的道路，部分树木移动了数米或未放置。国道与区道的行道树、叶色和落叶时期均为本游戏的假设，并非东京都制作。",
   "credits.h.geoid": "大地水准面高",
   "credits.geoid":
     "EGM2008（U.S. National Geospatial-Intelligence Agency，公有领域）。从 {proj} 的 us_nga_egm08_25.tif 中提取东京周边，用于将海拔转换为椭球高。",

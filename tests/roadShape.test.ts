@@ -46,6 +46,14 @@ const noXw = { lines: [], ends: [] };
  *   so these say little of the city: on the real 25 tiles see knowledge/road-shape-rules.md.
  * - L4 0 (2026-12-12): every narrow street with PLATEAU's band outside draws its 車道外側線
  *   (roadMarkings.ts hasRoadsideBands); before, these streets drew no line.
+ * - L5 0: the fixture has no ground heights (no DEM in the repository), so L5 finds nothing here;
+ *   its own test below and the 25 tiles judge it.
+ * - W2–W5, K1, K2 (2026-12-13, sidewalkRules.ts): W2 0 (the 歩道 found narrower than 1.5 m all reach
+ *   onto the lanes of a street placed off PLATEAU's paving, which W2 leaves to S4); W3 135 (sides of
+ *   5.5 m streets with no 歩道: PLATEAU's 歩道部 covers only the 2 × 2 z16 tiles of the 4 × 4 the
+ *   streets span, and the fixture's widths are by index); W4 14; W5 0 (no heights); K1 0 (every
+ *   歩道 is drawn KERB high); K2 123 (every 横断歩道 end on a 歩道 steps up 15 cm: no cut-downs yet,
+ *   a later PR of knowledge/sidewalk-rules.md brings it to 0).
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -408,6 +416,33 @@ describe("each rule finds what it is for", () => {
     expect(narrowStreetOn(4.3, 4.8).edges).toEqual([]);
   });
 
+  it("L5: a line drawn straight between its rows sinks under ground that bends between them", () => {
+    const street = lineOf(
+      [
+        [-50, 0],
+        [50, 0],
+      ],
+      { width: 12 },
+    );
+    const { graph } = gameStreetGraph([street], noXw, frame, null);
+    const l5On = (heightAt: (x: number, z: number) => number) =>
+      checkShape({ graph, frame, sidewalks: [], heightAt }).counts.L5;
+    expect(l5On(() => 0)).toBe(0);
+    // A plane, however steep, is followed exactly by the straight pieces.
+    expect(l5On((x) => 0.1 * x)).toBe(0);
+    // Ridges every 3.7 m, 10 % each side: the chords between rows pass under them.
+    expect(l5On(ridges)).toBe(1);
+    // With a vertex on each crease (the ridges are the grid's whole i), the line follows them.
+    expect(checkShape({ graph, frame, sidewalks: [], heightAt: ridges, gridOf: ridgeGrid }).counts.L5).toBe(
+      0,
+    );
+    // Troughs where the crests were: the line keeps to the street's asphalt, straight between its
+    // rows, rather than following the ground under it.
+    expect(checkShape({ graph, frame, sidewalks: [], heightAt: troughs, gridOf: ridgeGrid }).counts.L5).toBe(
+      0,
+    );
+  });
+
   it("L3 measures the lines once where they overlap, less every gap once", () => {
     const plan = { lines: [laneLine(10, 90), laneLine(10, 90), laneLine(50, 95)], bars: [] };
     expect(
@@ -485,4 +520,19 @@ function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: numb
   const { counts } = checkShape({ graph, frame, sidewalks: [], roadAreas: areas });
   const edges = planMarkings(graph, graph.segments[0], null).lines.filter((l) => l.kind === "edge");
   return { l4: counts.L4, edges: edges.map((l) => l.offset).toSorted((a, b) => a - b) };
+}
+
+/** Ground with a ridge every 3.7 m along x, 10 % each side. */
+function ridges(x: number): number {
+  return -0.1 * Math.abs((((x % 3.7) + 3.7) % 3.7) - 1.85);
+}
+
+/** A grid whose whole i are the ridges' crests, and no whole j near the street. */
+function ridgeGrid(x: number, z: number): { i: number; j: number } {
+  return { i: (x - 1.85) / 3.7, j: 0.5 + z / 1000 };
+}
+
+/** The ridges turned over: a trough every 3.7 m. */
+function troughs(x: number): number {
+  return -ridges(x);
 }

@@ -58,6 +58,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.expresswayEntrances": "{operator} entrances",
 
   "settings.title": "Settings",
   "settings.paused": "Paused",
@@ -189,6 +190,7 @@ export const en: Messages = {
   "graphics.reflections": "Sky reflections",
   "graphics.bloom": "Glow (bloom)",
   "graphics.lensFlare": "Lens flare",
+  "graphics.grading": "Color grading",
   "graphics.motionBlur": "Motion blur (speed and turns)",
   "graphics.windows": "Windows at night",
   "graphics.windowsRooms": "Rooms inside",
@@ -205,6 +207,7 @@ export const en: Messages = {
   "graphics.utilityPolesSimple": "Fewer",
   "graphics.signboards": "Shop blade signs",
   "graphics.rainGlass": "Raindrops on the windshield",
+  "graphics.streetTrees": "Street trees",
   "graphics.viewDistance": "View distance",
   "graphics.traffic": "Cars and pedestrians",
   "graphics.rooftops": "Rooftop equipment",
@@ -269,6 +272,7 @@ export const en: Messages = {
   "toolbarTitle.warp": "Travel to any place",
   "toolbarTitle.taxi": "Call a self-driving taxi",
   "toolbarTitle.ground": "Ground: GSI aerial photos / PLATEAU orthophotos",
+  "toolbarTitle.screenshot": "Save a screenshot",
   "toolbarTitle.settings": "Settings (the game pauses while open)",
   "toolbarTitle.title": "Back to the title screen",
   "toolbarTitle.talk": "Talk to someone / start the engine",
@@ -660,6 +664,8 @@ export const en: Messages = {
   "toast.groundPhoto": "GSI latest aerial photos",
   "toast.groundPlateau": "PLATEAU orthophotos 2023",
   "toast.camera": "Camera: {name}",
+  "toast.screenshot": "📷 Screenshot saved ({file})",
+  "toast.screenshotFailed": "Could not save the screenshot",
   "camera.chase": "Chase",
   "camera.far": "Overhead",
   "camera.hood": "Hood",
@@ -720,7 +726,7 @@ export const en: Messages = {
   "toast.phoneTownReduced": "The page closed suddenly last time, so fewer buildings are shown",
   "toast.charmTip":
     "Keep mirror charms small. One that blocks your view or the mirror can be a violation (Road Traffic Act Art. 55(2); Tokyo Metropolitan Road Traffic Rules Art. 8(viii)). You can choose “None” in Settings",
-  "toast.welcome": "Pillars of light = real spots from Tokyo open data. Press {key} to choose a destination",
+  "toast.welcome": "Press {key} to choose a destination (real spots from Tokyo open data)",
   "toast.firstTrip": "First destination: {name} (about {km} km). Get there by the rules",
   "toast.beltBeforeStart": "Fasten your seatbelt with {key} before you set off (seatbelt duty, Art. 71-3)",
   "toast.autopilotOverride": "You took over: autopilot off",
@@ -753,7 +759,6 @@ export const en: Messages = {
   "hud.hintGetIn": "{key}: get in",
   "hud.hintTaxi": "{key}: get in the taxi",
   "hud.hintTaxiOut": "{key}: get out of the taxi",
-  "toast.found": "Found! {name} ({category}) +{points}",
   "toast.missionTimeout": "Out of time… {key} for the next destination",
   "toast.missionDone": "Mission complete! {name} +{points}",
   "mission.category.culture": "Tokyo cultural property",
@@ -937,8 +942,6 @@ export const en: Messages = {
   "hud.oneWay": "⬆ One way",
   "hud.licensePoints": "Penalty points {points} / 6",
   "hud.licenseFines": "Fines ¥{fines}",
-  "hud.collected": "Found {found} / {total}",
-  "hud.collectedWard": "Found {found} / {total} · {ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category} · {ward} · {left} to go · {clock}",
   "hud.missionTrip": "Get there by the rules",
   "hud.missionSeconds": "{s} s",
@@ -1119,7 +1122,7 @@ export const en: Messages = {
   "help.settingsBefore": "Open",
   "help.settingsAfter": "to change the key layout, easy mode, seat, blur and volume.",
   "help.spots":
-    "The pillars of light are real places from Tokyo's open data. Touch one with the car to “find” it. Your progress is saved in this browser.",
+    "Destinations are real places from Tokyo's open data (sights, cultural properties, stations and more). The dots on the minimap are the spots nearby.",
   "parking.title": "An unattended-vehicle sticker is on your car",
   "parking.body":
     "A parking enforcement officer found the car with no driver and put on the yellow sticker. Only the driver or the car's owner may remove it (Road Traffic Act Art. 51-4). What will you do?",
@@ -1363,6 +1366,11 @@ export const en: Messages = {
     "Source: Metropolitan Police Department, “Traffic volume statistics (交通量統計表)”, 2024 survey (even-year survey), main intersections (wards) and main road sections ({url}), Metropolitan Police Department, {license}, processed. The game uses this work modified (aggregated into the ratio of bicycles to four-wheeled vehicles and the shape by hour).",
   "credits.mpdVolume.use":
     "A table of bicycles on the roadway and on the pavement by hour, aggregated from the 7:00–19:00 counts at 91 main intersections of the 23 wards, for setting how many bicycles ride at each hour. The figures are the game's own aggregation, not the Metropolitan Police Department's.",
+  "credits.h.streetTrees": "Street trees",
+  "credits.streetTrees.source":
+    "Source: Bureau of Construction, Tokyo Metropolitan Government, “Street trees of the metropolitan roads (都道の街路樹)”, 23 wards ({url}), Tokyo Metropolitan Government, Bureau of Construction, {license}, processed. The game uses this work modified (the tall trees alone, their positions, species, heights, spreads and girths converted to the game's format).",
+  "credits.streetTrees.use":
+    "Used for where the trees of the metropolitan roads in the 23 wards stand, their species and their sizes. Some are moved a few metres to fit the game's streets, and some are left out. The rows along national and ward roads, the colours of the leaves and when they fall are the game's own assumptions, not the Tokyo Metropolitan Government's.",
   "credits.h.geoid": "Geoid height",
   "credits.geoid":
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",

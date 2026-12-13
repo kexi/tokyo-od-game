@@ -21,6 +21,8 @@ export type GraphicsSettings = {
   bloom: "off" | "low" | "high";
   /** The sun's ghosts, halo and starburst when it is seen (and the lamps' ghosts at night). */
   lensFlare: "off" | "on";
+  /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
+  grading: "off" | "on";
   /** The sky in reflections (car paint, glass, wet roads): off = a fixed studio light. */
   reflections: "off" | "low" | "high";
   /** Night windows: one flat colour, lit with variety, or rooms behind them (interior mapping). */
@@ -42,6 +44,8 @@ export type GraphicsSettings = {
   signboards: "full" | "simple" | "off";
   /** Drops running on the windscreen (driver's seat). */
   rainGlass: "off" | "on";
+  /** 街路樹 (streetTrees.ts): drawn far with shadows, only near by, or none (their trunks are not solid then). */
+  streetTrees: "full" | "simple" | "off";
   /** How far the ground, imagery and buildings are loaded. */
   viewDistance: "near" | "medium" | "far";
   /** 屋上の設備 (塔屋, 室外機, 給水タンク …): drawn far, only near by and without 手すり, or none. */
@@ -137,6 +141,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "grading",
+    label: "graphics.grading",
+    onReload: true,
+    options: [
+      { value: "on", label: "graphics.on" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "motionBlur",
     label: "graphics.motionBlur",
     options: [
@@ -213,6 +226,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     label: "graphics.rainGlass",
     options: [
       { value: "on", label: "graphics.on" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "streetTrees",
+    label: "graphics.streetTrees",
+    options: [
+      { value: "full", label: "graphics.far" },
+      { value: "simple", label: "graphics.near" },
       { value: "off", label: "graphics.off" },
     ],
   },
@@ -297,6 +319,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "light",
     bloom: "high",
     lensFlare: "on",
+    grading: "on",
     reflections: "high",
     windows: "rooms",
     farLights: "full",
@@ -306,6 +329,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "full",
     signboards: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "far",
     traffic: "many",
     rooftops: "full",
@@ -317,6 +341,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "light",
     bloom: "high",
     lensFlare: "on",
+    grading: "on",
     reflections: "high",
     windows: "rooms",
     farLights: "full",
@@ -326,6 +351,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "full",
     signboards: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "medium",
     traffic: "normal",
     rooftops: "full",
@@ -337,6 +363,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "light",
     bloom: "low",
     lensFlare: "off",
+    grading: "on",
     reflections: "low",
     windows: "lit",
     farLights: "full",
@@ -346,6 +373,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "full",
     signboards: "full",
     rainGlass: "on",
+    streetTrees: "full",
     viewDistance: "medium",
     traffic: "normal",
     rooftops: "full",
@@ -357,6 +385,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "off",
     bloom: "off",
     lensFlare: "off",
+    grading: "off",
     reflections: "off",
     windows: "flat",
     farLights: "simple",
@@ -366,6 +395,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     utilityPoles: "simple",
     signboards: "simple",
     rainGlass: "off",
+    streetTrees: "simple",
     viewDistance: "near",
     traffic: "few",
     rooftops: "simple",

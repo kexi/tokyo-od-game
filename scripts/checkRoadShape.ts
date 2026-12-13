@@ -20,7 +20,13 @@ import type { RegulationData } from "../src/world/regulations.ts";
 import type { RoadLine } from "../src/world/roads.ts";
 import { shapeInputOfTile } from "../src/world/shapeRules/plateau.ts";
 import { decodeLod1Tile, type RoadAreaPolygon } from "../src/world/pavements.ts";
-import { checkShape, SHAPE_RULES, type SidewalkPolygon } from "../src/world/shapeRules/rules.ts";
+import {
+  checkShape,
+  SHAPE_RULES,
+  type ShapeInput,
+  type SidewalkPolygon,
+} from "../src/world/shapeRules/rules.ts";
+import { sidewalkCoverage } from "../src/world/shapeRules/sidewalkRules.ts";
 import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
 import { PolygonIndex } from "../src/world/polygonIndex.ts";
@@ -164,8 +170,10 @@ if (!isHeightsOff) {
   const corners: Array<[number, number]> = [];
   const [lon0, lon1] = [tileXToLon(Math.min(...xs), 16), tileXToLon(Math.max(...xs) + 1, 16)];
   const [lat1, lat0] = [tileYToLat(Math.min(...ys), 16), tileYToLat(Math.max(...ys) + 1, 16)];
-  for (let lon = lon0; lon <= lon1 + 0.005; lon += 0.004)
-    for (let lat = lat0; lat <= lat1 + 0.004; lat += 0.003) corners.push([lon, lat]);
+  // The same margin on every side: streets reach past the tiles, and the west and south ones
+  // were read with no DEM tile there (the check failed at 千駄ヶ谷 and お台場, 2026-12-13).
+  for (let lon = lon0 - 0.005; lon <= lon1 + 0.005; lon += 0.004)
+    for (let lat = lat0 - 0.004; lat <= lat1 + 0.004; lat += 0.003) corners.push([lon, lat]);
   await dem.prefetch(corners);
   const sampler = {
     sampleGlobal: (gx: number, gy: number) =>
@@ -187,15 +195,20 @@ const { graph, applied, plateau } = gameStreetGraph(
 const fitted = graph.segments.filter((seg) => seg.plateau && seg.plateau.source !== "lod1").length;
 const placedByLod1 = graph.segments.filter((seg) => seg.plateau?.source === "lod1").length;
 const named = graph.segments.filter((seg) => seg.plateauRoute).length;
-const { counts, violations } = checkShape({
+const shapeInput: ShapeInput = {
   graph,
   frame,
   sidewalks,
   roadAreas,
   heightAt,
+  // The surface bends its painted lines at the ground's creases (ribbon.ts rowsOnCreases).
+  gridOf: drawnGridOf(frame),
   isOverWater,
   applied,
-});
+};
+const { counts, violations } = checkShape(shapeInput);
+// The 歩道 the sidewalk rules found along the streets of 5.5 m and more (km).
+const sidewalkSides = sidewalkCoverage(shapeInput);
 const checkMs = Math.round(performance.now() - started);
 
 for (const rule of SHAPE_RULES)
@@ -285,6 +298,7 @@ await writeFile(
       limits: SHAPE_LIMITS,
       rules: SHAPE_RULES.map((r) => ({ id: r.id, title: r.title, unit: r.unit, limit: r.limit })),
       counts,
+      sidewalks: sidewalkSides,
       violations,
       groundFit,
     },
@@ -306,6 +320,7 @@ log("road_shape_checked", {
   segments: graph.segments.length,
   regulations: regs !== null,
   counts,
+  sidewalks: sidewalkSides,
   checkMs,
   file: outFile,
 });

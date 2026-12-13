@@ -11,6 +11,7 @@ const OSM_COPYRIGHT = "https://www.openstreetmap.org/copyright";
 const ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/";
 const CENSUS_URL = "https://www.mlit.go.jp/road/census/r3/index.html";
 const DAYTIME_URL = "https://catalog.data.metro.tokyo.lg.jp/dataset/t000003d0000000627";
+const STREET_TREES_URL = "https://catalog.data.metro.tokyo.lg.jp/dataset/t000014d2000000029";
 const MPD_VOLUME_URL = "https://www.keishicho.metro.tokyo.lg.jp/about_mpd/jokyo_tokei/tokei_jokyo/ryo.html";
 
 const esc = (s: string) =>
@@ -68,7 +69,8 @@ function holder(publisher: string): string {
  * 東京都・総務局, the licence, and 「改変して利用」, with the URL as for the census); and 警視庁「交通量統計表」 baked
  * into src/world/bicycleVolumeTable.ts (CC BY 4.0 on 東京都オープンデータカタログ t000022d0000000035, which 警視庁's
  * 権利、リンクについて names for its open data: title, 警視庁, the licence, the page's URL and 「加工して作成」 /
- * 「改変して利用」). Kept in code next to the endpoints so that adding a data source without credit is visible in review.
+ * 「改変して利用」); and 東京都建設局「都道の街路樹」 cut into public/data/trees (CC BY 4.0, 利用規約 2(1)イ as above).
+ * Kept in code next to the endpoints so that adding a data source without credit is visible in review.
  */
 const ttsUrl = (file: string) => new URL(`${import.meta.env.BASE_URL}tts/${file}`, location.href).href;
 
@@ -321,6 +323,15 @@ export function renderCredits(
       license: link(CC_BY_DEED, "CC BY 4.0"),
     })),
     text("credits.mpdVolume.use"),
+  )}</p>
+
+  <h3>${text("credits.h.streetTrees")}</h3>
+  <p>${then(
+    required("credits.streetTrees.source", () => ({
+      url: link(STREET_TREES_URL, STREET_TREES_URL),
+      license: link(CC_BY_DEED, "CC BY 4.0"),
+    })),
+    text("credits.streetTrees.use"),
   )}</p>
 
   <h3>${text("credits.h.geoid")}</h3>

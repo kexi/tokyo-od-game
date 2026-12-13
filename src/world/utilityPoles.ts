@@ -40,6 +40,7 @@ import { reanchorCollider } from "../physics/reanchor";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
+import { POSTER_REACH, PolePosters } from "./polePosters";
 import { GIRDER_DEPTH } from "../expressway/assumptions";
 import {
   ARTERIAL_FROM,
@@ -676,6 +677,8 @@ export type UtilityPoleDeps = {
   isCut?: (x: number, z: number) => boolean;
   /** The drawing buffer's height in pixels, for the wires' pixel width. */
   viewHeight: () => number;
+  /** ?posters=off: no 貼り紙 or はり札 on the poles (polePosters.ts). */
+  postersOff?: boolean;
 };
 
 type Pole = PoleSite & {
@@ -752,12 +755,15 @@ export class UtilityPoles {
   private lodDirty = true;
   private quality: UtilityPoleQuality = GRAPHICS.settings.utilityPoles;
   private readonly loading: Promise<void>;
+  /** The 貼り紙 and はり札 on the near poles (refilled with the near parts). */
+  readonly posters: PolePosters;
 
   constructor(
     private readonly scene: Scene,
     private readonly world: RAPIER.World,
     private readonly deps: UtilityPoleDeps,
   ) {
+    this.posters = new PolePosters(scene, deps.postersOff === true);
     const w = new WireBuilder();
     w.add(new Vector3(0, -50, 0), new Vector3(0.01, -50, 0), 0.001, 0);
     this.sample = new Mesh(w.geometry(), this.material);
@@ -879,9 +885,9 @@ export class UtilityPoles {
     return work.run(this.rebuildSteps(graph, input));
   }
 
-  /** Resolves once the model has loaded (or failed to). */
+  /** Resolves once the model and the posters' artwork have loaded (or failed to). */
   ready(): Promise<void> {
-    return this.loading;
+    return Promise.all([this.loading, this.posters.ready()]).then(() => undefined);
   }
 
   /**
@@ -900,6 +906,7 @@ export class UtilityPoles {
     this.refreshInstances(this.lodAt);
     for (const { mesh } of this.nearMeshes) mesh.visible = this.isShown && mesh.count > 0;
     for (const mesh of this.farMeshes) mesh.visible = this.isShown && mesh.count > 0;
+    this.posters.setShown(this.isShown, on);
   }
 
   /**
@@ -961,6 +968,8 @@ export class UtilityPoles {
     this.body = null;
     this.poles = [];
     this.plan = null;
+    this.posters.begin();
+    this.posters.end(false);
   }
 
   /** Sort the spans into wire tiles by their middles (none built yet: refreshWires builds them). */
@@ -1077,6 +1086,7 @@ export class UtilityPoles {
     const isShown = this.isShown;
     for (const { mesh } of this.nearMeshes) mesh.visible = isShown && mesh.count > 0;
     for (const mesh of this.farMeshes) mesh.visible = isShown && mesh.count > 0;
+    this.posters.setShown(isShown, this.isPrewarming);
   }
 
   /** Near poles to the detailed parts, the rest within reach to the far pole. */
@@ -1085,6 +1095,8 @@ export class UtilityPoles {
     const o = this.tmp;
     const counts = this.nearMeshes.map(() => 0);
     let far = 0;
+    const posterReach = POSTER_REACH[this.quality];
+    this.posters.begin();
     for (const pole of this.poles) {
       if (!this.isLive(pole) || pole.ground === null) continue;
       const d = Math.hypot(pole.x - eye.x, pole.z - eye.z);
@@ -1104,7 +1116,9 @@ export class UtilityPoles {
         if (!isCarried) return;
         mesh.setMatrixAt(counts[k]++, o.matrix);
       });
+      if (d < posterReach) this.posters.add(pole.x, pole.ground, pole.z, o.rotation.y, pole.seed);
     }
+    this.posters.end(this.isPrewarming);
     const finish = (mesh: InstancedMesh, n: number) => {
       const isStandIn = n === 0 && this.isPrewarming;
       if (isStandIn) mesh.setMatrixAt(0, UNDERGROUND);
