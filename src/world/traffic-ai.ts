@@ -1975,10 +1975,9 @@ export class TrafficAI {
     c.waited = isStanding ? c.waited + dt : 0;
     // After the stop, on only when no crossing traffic is coming into the junction — at 赤の点滅 the
     // crossing road usually flashes 黄 (it goes on with care and does not stop), as the autopilot's
-    // mustYield waits for it; at a 一時停止 sign the same (第43条「交差道路を通行する車両等の進行妨害を
-    // してはならない」). Why the sign too: at 三原橋 (2026-12) a car came out of a 4.3 m street's 一時停止
-    // across 晴海通り at 15 km/h in front of the autopilot, which it never looked at (the sign's rule
-    // was the stop, then on).
+    // mustYield waits for it; at a 一時停止 sign the same (第43条「交差道路を通行する車両等の進行妨害
+    // をしてはならない」). Why the sign too (2026-12, looking into 三原橋): its rule was the stop, then
+    // on whatever came along the crossing road, the player's car included.
     const isYielding = this.isCrossingTrafficComing(graph, c, approach.node, approach.travel);
     if (c.waited > 1.2 && !isYielding) {
       c.served = approach.id;
@@ -2298,8 +2297,8 @@ export class TrafficAI {
       ? consider(player, ownHalfWidth + PLAYER_HALF_WIDTH + ONCOMING_RIDER_KEEP, isPlayerFleeing, 0, ownLine)
       : consider(player, 2.2, isPlayerFleeing, 0, lane, beyond > 0 && pf.dot(dir) < -0.5);
     gap = Math.min(gap, this.rightTurnWait(graph, c), this.turnInWait(graph, c));
-    if (isRider) gap = Math.min(gap, this.entryWait(graph, c, player, pf, ps));
-    else gap = Math.min(gap, this.riderYieldWait(graph, c), this.singleFileWait(graph, c, reach));
+    gap = Math.min(gap, this.entryWait(graph, c, player, pf, ps));
+    if (!isRider) gap = Math.min(gap, this.riderYieldWait(graph, c), this.singleFileWait(graph, c, reach));
     // The car coming the other way that stands nearest in its way, when it is what holds it (#186).
     const facing = nearestAgainst !== null && nearestAgainstGap <= gap + 1e-6 ? nearestAgainst : null;
     // The standing car that holds it, whichever way that one heads (a knot when it holds that one too).
@@ -2446,8 +2445,8 @@ export class TrafficAI {
   }
 
   /**
-   * Where a rider at the left edge coming out of its road onto a clearly wider one waits (route
-   * distance from its centre, as a stop line: Infinity when it need not), 第36条第2項「交通整理の行なわれ
+   * Where a rider at the left edge (or a car, below) coming out of its road onto a clearly wider one
+   * waits (route distance from its centre, as a stop line: Infinity when it need not), 第36条第2項「交通整理の行なわれ
    * ていない交差点においては、…その通行している道路の幅員よりも交差道路の幅員が明らかに広いものであるとき
    * は、当該交差道路を通行する車両等の進行妨害をしてはならない」: its front at the wider road's
    * carriageway edge, while a vehicle on it coming toward the junction (a traffic car or the player's
@@ -2465,7 +2464,12 @@ export class TrafficAI {
    * 26 km/h), the rider took it in only once it was in front, and the two stood overlapped −0.59 m for
    * 30 s; the look measures a car on another road only by its body across the rider's own line.
    * Why not the vehicles outside the AI (extraObstacles): no speed is known for them here.
-   * Why not for the traffic's own cars: they keep no 第36条 yet, and that is not B3's to change.
+   * The traffic's own cars wait the same way for a clearly wider road (第36条第2項), turning right too
+   * (for both ways, as straight on), their time to clear from their everyday acceleration. Why (三原橋,
+   * 2026-12): a car out of a 4.3 m street drove across 晴海通り (32.5 m, no signals) at 15 km/h in
+   * front of the autopilot, which its look took in only once it was across its own lane. Why not the
+   * peers from the left (第36条第1項第1号) for cars too: not measured on the busy narrow grids where
+   * the single-file waits run (#194); left as it was.
    */
   private entryWait(graph: RoadGraph, c: AiCar, player: Vector3, pf: Vector3, ps: number): number {
     // Far from the end of its road the stop line would not slow it yet (followTarget reads a gap
@@ -2485,7 +2489,8 @@ export class TrafficAI {
     const tIn = this.lanePoint(graph, c.seg, c.dir, c.seg.length).dir;
     const tOut = this.lanePoint(graph, next.seg, next.dir, 0).dir;
     const movement = movementOf(tIn, tOut);
-    if (movement === "right") return Infinity;
+    const isRider = c.kerbRider !== null;
+    if (movement === "right" && isRider) return Infinity;
     const endNode = c.dir === 1 ? c.seg.to : c.seg.from;
     const { widerBy, paceMps, marginS, reachM } = ROADWAY_ENTRY_YIELD.value;
     const ownWidth = c.seg.line.width;
@@ -2502,7 +2507,7 @@ export class TrafficAI {
       if (!isOther) continue;
       const isWider = x.line.width >= ownWidth * widerBy - 1e-9;
       const isNarrower = ownWidth >= x.line.width * widerBy - 1e-9;
-      const isPeer = movement === "through" && !isWider && !isNarrower;
+      const isPeer = isRider && movement === "through" && !isWider && !isNarrower;
       if (!isWider && !isPeer) continue;
       (isWider ? crossing : fromLeft).push(x);
       const xDir = this.lanePoint(graph, x, x.to === endNode ? 1 : -1, x.length).dir;
@@ -2515,8 +2520,15 @@ export class TrafficAI {
     const isCommitted = toFront <= 0.5;
     if (isCommitted) return Infinity;
     const clearM = movement === "left" ? edgeM : 2 * edgeM;
-    const clearS = (toFront + clearM + 2 * c.half) / Math.max(c.speed, paceMps) + marginS;
-    // Coming its new way (turning left) or across its way (straight on), toward the node.
+    const runM = toFront + clearM + 2 * c.half;
+    // A rider at its pace; a car pulling away at its everyday acceleration (from a rider's 2 m/s a
+    // car out of a 4.3 m street would wait 21 s for anything within 100 m of a 32.5 m road).
+    const runS = isRider
+      ? runM / Math.max(c.speed, paceMps)
+      : (Math.sqrt(c.speed * c.speed + 2 * c.accel * runM) - c.speed) / c.accel;
+    const clearS = runS + marginS;
+    // Coming its new way (turning left) or across its way (straight on, a car's right turn), toward
+    // the node.
     const isInWay = (heading: Vector3) =>
       movement === "left"
         ? heading.x * tOut.x + heading.z * tOut.z > 0.5

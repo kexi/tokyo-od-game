@@ -1,7 +1,9 @@
-// 三原橋 (2026-12): a traffic car came out of a 4.3 m street's 一時停止 across 晴海通り in front
-// of the autopilot: after its stop the sign's rule let it on at once, and the look at crossing traffic
-// (赤の点滅's) saw only the traffic's own cars. After the stop at a 一時停止 sign it now lets by
-// whatever comes along the crossing road, the player's car too (第43条).
+// 三原橋 (2026-12): a traffic car out of a 4.3 m street drove across 晴海通り (32.5 m, no signals) at
+// 15 km/h in front of the autopilot: the traffic's cars kept no 第36条 (only the riders waited at a
+// clearly wider road, entryWait), and after a 一時停止 sign's stop they went on at once whatever came
+// (the look at crossing traffic was 赤の点滅's only, and left the player's car out). Now a car waits
+// at a clearly wider road for what comes along it (第36条第2項), and after a 一時停止 sign's stop for
+// what comes along the crossing road (第43条), the player's car included.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -14,6 +16,14 @@ beforeAll(() => RAPIER.init());
 
 const frame = new LocalFrame(35.68, 139.76, 40);
 const LAT = 1 / 110_950;
+const LON = 1 / (111_320 * Math.cos((35.68 * Math.PI) / 180));
+const road = (x0: number, y0: number, x1: number, y1: number, width: number): RoadLine => ({
+  coords: [139.76 + x0 * LON, 35.68 + y0 * LAT, 139.76 + x1 * LON, 35.68 + y1 * LAT],
+  width,
+  kind: "local",
+  oneway: 0,
+});
+const at = (x: number, y: number) => frame.toLocal(35.68 + y * LAT, 139.76 + x * LON, frame.origin.h).setY(0);
 /** A 4.3 m street north, its 一時停止 line 200 m on, the junction node 3 m past it. */
 const side: RoadLine = {
   coords: [139.76, 35.68, 139.76, 35.68 + 400 * LAT],
@@ -24,6 +34,8 @@ const side: RoadLine = {
 
 type Inside = {
   stopGap(graph: RoadGraph, car: unknown, dt: number): number;
+  entryWait(graph: RoadGraph, car: unknown, player: Vector3, pf: Vector3, ps: number): number;
+  cars: unknown[];
   lastPlayer: Vector3 | null;
   lastPlayerForward: Vector3 | null;
   lastPlayerSpeed: number;
@@ -84,6 +96,89 @@ describe("a traffic car after its stop at a 一時停止 sign (第43条)", () =>
       } finally {
         world.free();
       }
+    }
+  });
+});
+
+/**
+ * As at 三原橋: a 4.3 m street north crossing a 32.5 m road (east–west) at (0, 100), no signals. A
+ * traffic car 20 m short of the road on the street from the south, going `way` there.
+ */
+function wideRoad(way: "through" | "left" | "right") {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+  const graph = new RoadGraph(
+    [
+      road(0, -200, 0, 100, 4.3),
+      road(0, 100, 0, 300, 4.3),
+      road(-300, 100, 0, 100, 32.5),
+      road(0, 100, 300, 100, 32.5),
+    ],
+    frame,
+  );
+  const node = at(0, 100);
+  const ends = (seg: Segment) => [seg.pts[0], seg.pts[seg.pts.length - 1]];
+  const touches = (seg: Segment, x: number, y: number) =>
+    ends(seg).some((p) => p.distanceTo(at(x, y)) < 1);
+  const south = graph.segments.find((g) => touches(g, 0, -200))!;
+  const next = {
+    through: graph.segments.find((g) => touches(g, 0, 300))!,
+    left: graph.segments.find((g) => touches(g, -300, 100))!,
+    right: graph.segments.find((g) => touches(g, 300, 100))!,
+  }[way];
+  const southDir: 1 | -1 = south.pts[0].distanceTo(node) > 1 ? 1 : -1;
+  const nextDir: 1 | -1 = next.pts[0].distanceTo(node) < 1 ? 1 : -1;
+  const ai = new TrafficAI(new Scene(), world, () => 0, null) as unknown as Inside;
+  const car = {
+    seg: south,
+    dir: southDir,
+    s: south.length - 20,
+    speed: 8,
+    half: 2.25,
+    accel: 2,
+    kerbRider: null,
+    route: [{ seg: next, dir: nextDir }],
+  };
+  return { world, graph, ai, car, node };
+}
+
+describe("a traffic car coming out of a narrow street onto a clearly wider road (第36条第2項, 三原橋)", () => {
+  // The player's car on the wide road, `from` m east of the junction (west when negative), and the
+  // way toward the junction from there.
+  const playerAt = (from: number) => at(from, from > 0 ? 104 : 96);
+  const toward = (from: number) => (from > 0 ? at(-1, 0).sub(at(0, 0)) : at(1, 0).sub(at(0, 0))).normalize();
+
+  it("going straight across or turning right, stops at the road's edge for the player's car coming either way", () => {
+    for (const way of ["through", "right"] as const)
+      for (const from of [-40, 40]) {
+        const { world, graph, ai, car } = wideRoad(way);
+        try {
+          const gap = ai.entryWait(graph, car, playerAt(from), toward(from), 40 / 3.6);
+          // Its front at the road's edge (16.25 m short of the node), 20 m short now.
+          expect(gap, `${way} from ${from}`).toBeLessThan(20);
+        } finally {
+          world.free();
+        }
+      }
+  });
+
+  it("turning left, only for the player's car coming its new way (from its right)", () => {
+    const { world, graph, ai, car } = wideRoad("left");
+    try {
+      expect(ai.entryWait(graph, car, playerAt(40), toward(40), 40 / 3.6)).toBeLessThan(20);
+      expect(ai.entryWait(graph, car, playerAt(-40), toward(-40), 40 / 3.6)).toBe(Infinity);
+    } finally {
+      world.free();
+    }
+  });
+
+  it("not for the player's car standing, far off (150 m at 40 km/h), or driving away", () => {
+    const { world, graph, ai, car } = wideRoad("through");
+    try {
+      expect(ai.entryWait(graph, car, playerAt(40), toward(40), 0)).toBe(Infinity);
+      expect(ai.entryWait(graph, car, playerAt(150), toward(150), 40 / 3.6)).toBe(Infinity);
+      expect(ai.entryWait(graph, car, playerAt(40), toward(-40), 40 / 3.6)).toBe(Infinity);
+    } finally {
+      world.free();
     }
   });
 });
