@@ -457,7 +457,15 @@ export const LOG_EVENTS = {
     /** PLATEAU's carriageway, junction and 島 polygons of the load, and the asphalt triangles laid from them. */
     roadAreas: count,
     roadAreaTriangles: count,
-    order: z.enum(["afterDecks", "beforeDecks", "onDecks"]),
+    /** `plan`: laid again for the sidewalk plan of streets installed after it (sidewalkPlan.ts). */
+    order: z.enum(["afterDecks", "beforeDecks", "onDecks", "plan"]),
+    /**
+     * The sidewalk plan's 歩道 laid with PLATEAU's (km both sides, by source; pieces), and the time
+     * planning took. Absent with no streets of the load yet, or with ?sidewalks=plateau.
+     */
+    sidewalkPlan: z
+      .object({ lod1: z.number(), rule: z.number(), polygons: count, ms: z.number() })
+      .optional(),
     deckSpans: count,
     sinceArrivalMs: z.number(),
     durationMs: z.number(),
@@ -480,9 +488,9 @@ export const LOG_EVENTS = {
   /**
    * Laying a load's PLATEAU paving failed (main.ts): on its tiles' arrival (`arrival`, the tiles'
    * fetch included), once PavingOrder let it go (`released`), or in the check after its decks
-   * landed (`deckCheck`).
+   * landed (`deckCheck`), or laid again with the sidewalk plan of streets installed after it (`plan`).
    */
-  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
+  pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck", "plan"]) }),
   /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
   pavements_dropped: info({
     load: count,
@@ -2211,6 +2219,10 @@ export const LOG_EVENTS = {
      * and the length with a 歩道 (km).
      */
     sidewalks: z.object({ judgedKm: z.number(), sidewalkKm: z.number() }).optional(),
+    /** The sidewalk plan's 歩道 where PLATEAU draws none (km, both sides), absent with --no-plan. */
+    sidewalkPlan: z
+      .object({ lod1: z.number(), rule: z.number(), polygons: z.number(), ms: z.number() })
+      .optional(),
     checkMs: milliseconds,
     file: z.string(),
   }),

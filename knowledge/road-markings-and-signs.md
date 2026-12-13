@@ -7,8 +7,9 @@ tags: [roads, traffic-law, opendata, rendering]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-04T19:45:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-05T05:47:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-13T08:15:00Z }
 verified:
+  - { by: process:vitest, at: 2026-12-13T08:11:00Z }
   - { by: process:vitest, at: 2026-12-05T05:35:00Z }
   - { by: claude-opus-5-5, at: 2026-11-11T06:30:00Z }
   - { by: process:vitest, at: 2026-11-11T02:00:00Z }
@@ -230,7 +231,7 @@ sources:
    - ゲーム（`src/world/signs.ts`）がまだ `crosswalk.png` を `PlateSquare` で使っているので、ファイルは消さずに catalog の `variants` に legacy として残した。
    - 新しい `407a.png` は `PlatePentagon` に貼る。
 4. **326-A の図（155）は矢印だけ**である。既存の `one_way_right/left.png` は矢印の軸に「一方通行」を入れている。
-   - 図示は例示（備考一(一)1）なので残した。
+   - ~~図示は例示（備考一(一)1）なので残した。~~ **訂正（2026-12-13）**: 様式に無い文字なので消した。`regulatory.one_way_wide`（`scripts/textures/signs/regulatory.py`）が 326-B・326の2-A と同じ縁 15 mm・縁線 12 mm・軸 8 cm の白い矢印だけを 60 × 35 cm に描く（ユーザーの指示「一方通行の標識に文字が書いてあるけど、道路交通法確認して直して」）。実物の板には軸に「一方通行」と書いた物が多いが、令の図 155 には無い。裏の面（`one_way_left.png`）は矢印の向きを変えるだけになった。
 
 ## 寸法と板
 

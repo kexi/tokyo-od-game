@@ -351,6 +351,20 @@ def _one_way_plate(w: float, h: float) -> Face:
     return rect_face(w, h, BLUE, rim=15, rim_fill=BLUE, line=12, line_fill=WHITE, r=30, major=512)
 
 
+def one_way_wide(pointing_right: bool = True) -> Image.Image:
+    """326-A 一方通行: 60 × 35 cm, a white arrow (shaft 8 cm) and nothing else (図 155).
+
+    The figure has no lettering; the 「一方通行」 often painted on the shaft of real plates is not part
+    of the 様式, so it is not drawn. The plate stands parallel to the street (道路標識設置基準), and
+    each face points the way traffic may go as seen from that side: the game shows the
+    right-pointing face to the carriageway and the left-pointing one on the back.
+    """
+    f = _one_way_plate(600, 350)
+    tail, tip = (45, 555) if pointing_right else (555, 45)
+    arrow_path(f, [(tail, 175), (tip, 175)], 80, 200, 230, WHITE)
+    return f.finish()
+
+
 def one_way_tall() -> Image.Image:
     """326-B 一方通行: 35 × 60 cm, a white arrow (shaft 8 cm) pointing up."""
     f = _one_way_plate(350, 600)

@@ -3134,7 +3134,7 @@
       "variable": null,
       "source": "https://laws.e-gov.go.jp/law/335M50004002003",
       "figure": "https://laws.e-gov.go.jp/api/2/attachment/335M50004002003_20260901_508M60000802003?src=./pict/S35F03102010003-155.jpg",
-      "note": "図 155 は矢印のみ。既存テクスチャは矢印の軸に「一方通行」を青字で入れた実務上の表示（図示は例示）",
+      "note": "図 155 は矢印のみ（文字なし）。実物によくある矢印の軸の「一方通行」は様式に無いので描かない",
       "variants": [
         {
           "key": "left",
