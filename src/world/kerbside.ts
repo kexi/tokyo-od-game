@@ -33,13 +33,15 @@ import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import { USES } from "./districtRules";
 import { unpackFacade } from "./facadeData";
-import { FENCE, FLATS_FROM, FRONTAGE_REACH, PARKED_APART } from "./kerbsideAssumptions";
+import { FENCE, FLATS_FROM, FRONTAGE_REACH, PARKED_APART, TAXI_STAND } from "./kerbsideAssumptions";
 import {
   distanceTo,
   fitFence,
   fitFrontage,
   fitKerb,
   fitMirror,
+  fitRack,
+  fitStation,
   fitStore,
   heightOf,
   HUNG,
@@ -58,6 +60,8 @@ import {
   type KerbsideInput,
   type KerbsidePlan,
   type MirrorSlot,
+  type RackSlot,
+  type StationSlot,
   type StoreSlot,
   type Wall,
 } from "./kerbsidePlan";
@@ -69,7 +73,8 @@ import { TREE_PIT } from "./streetTreeSpec";
  * The kerbside's everyday things: vending machines (their windows lit at night), rows of bicycles on
  * their stands, and parked cars beside the 16 with a body of traffic-ai.ts; the pots, 室外機 and ゴミ集積所
  * of homes, the のぼり, 立て看板 and postboxes of shops, their 日よけ, shutters and goods, the fences and the
- * roadworks of wide roads, and the カーブミラー of narrow junctions. kerbsidePlan.ts decides where;
+ * roadworks of wide roads, the racks, the タクシーのりば and the 周辺案内図 round the stations, and the カーブミラー of
+ * narrow junctions. kerbsidePlan.ts decides where;
  * here the places near the camera are judged a few a frame as the buildings and the pavements come in,
  * and what stands there is drawn as a handful of InstancedMeshes (knowledge/kerbside.md).
  *
@@ -112,6 +117,9 @@ export const KERBSIDE_LOD: Record<Exclude<KerbsideQuality, "off">, Record<KerbKi
     goodsWagon: 60,
     fence: 130,
     roadworks: 200,
+    bikeRack: 80,
+    taxiSign: 150,
+    mapBoard: 120,
     mirrorPole: 200,
     mirrorFace: 200,
   },
@@ -138,12 +146,15 @@ export const KERBSIDE_LOD: Record<Exclude<KerbsideQuality, "off">, Record<KerbKi
     goodsWagon: 35,
     fence: 60,
     roadworks: 90,
+    bikeRack: 40,
+    taxiSign: 70,
+    mapBoard: 60,
     mirrorPole: 110,
     mirrorFace: 110,
   },
 };
 /**
- * The kinds with a collider: what a car would stop against. The pots, the folded net, the のぼり's
+ * The kinds with a collider: what a car would stop against. A rack's is its bicycles' own. The pots, the folded net, the のぼり's
  * cloth and the board are left without: they stand off the road, and a car that leaves it goes over them.
  */
 export const SOLID: ReadonlySet<KerbKind> = new Set([
@@ -159,6 +170,8 @@ export const SOLID: ReadonlySet<KerbKind> = new Set([
   "goodsWagon",
   "fence",
   "roadworks",
+  "taxiSign",
+  "mapBoard",
   "mirrorPole",
 ]);
 /**
@@ -172,6 +185,9 @@ const ONE_GROUP: ReadonlySet<KerbKind> = new Set([
   "shutter",
   "fence",
   "roadworks",
+  "bikeRack",
+  "taxiSign",
+  "mapBoard",
 ]);
 /** The kinds that lean with the ground: what stands on wheels, and what is long. The rest stand level whatever it is. */
 const LEANING: ReadonlySet<KerbKind> = new Set(["bike", "kei", "sedan", "fence", "roadworks"]);
@@ -212,6 +228,9 @@ const TINTS: Record<KerbKind, readonly number[]> = {
   goodsWagon: [0xffffff],
   fence: [0xffffff],
   roadworks: [0xffffff],
+  bikeRack: [0xffffff],
+  taxiSign: [0xffffff],
+  mapBoard: [0xffffff],
   mirrorPole: [0xffffff],
   mirrorFace: [0xffffff],
 };
@@ -257,6 +276,8 @@ type Place = {
   mirror: MirrorSlot | null;
   store: StoreSlot | null;
   fence: FenceSlot | null;
+  rack: RackSlot | null;
+  station: StationSlot | null;
   x: number;
   z: number;
   /** Not asked again before this (performance.now ms). */
@@ -293,6 +314,9 @@ const KINDS: readonly KerbKind[] = [
   "goodsWagon",
   "fence",
   "roadworks",
+  "bikeRack",
+  "taxiSign",
+  "mapBoard",
   "mirrorPole",
   "mirrorFace",
 ];
@@ -474,6 +498,9 @@ export class Kerbside {
       goodsWagon: [display("GoodsWagon")],
       fence: [display("Fence")],
       roadworks: [display("Roadworks")],
+      bikeRack: [display("BikeRack")],
+      taxiSign: [display("TaxiSign")],
+      mapBoard: [display("MapBoard")],
       mirrorPole: plain("MirrorPole"),
       mirrorFace: [...plain("MirrorHead"), display("MirrorGlass")],
       displays: [display("VendingDisplayA"), display("VendingDisplayB")],
@@ -557,8 +584,16 @@ export class Kerbside {
     const plan = yield* planKerbsideSteps(graph, input);
     const old = this.places;
     const places = new Map<string, Place>();
-    type Slots = Pick<Place, "frontage" | "kerb" | "mirror" | "store" | "fence">;
-    const none: Slots = { frontage: null, kerb: null, mirror: null, store: null, fence: null };
+    type Slots = Pick<Place, "frontage" | "kerb" | "mirror" | "store" | "fence" | "rack" | "station">;
+    const none: Slots = {
+      frontage: null,
+      kerb: null,
+      mirror: null,
+      store: null,
+      fence: null,
+      rack: null,
+      station: null,
+    };
     const add = (key: string, slots: Partial<Slots>, x: number, z: number) => {
       const things = old.get(key)?.things ?? [];
       const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things };
@@ -576,6 +611,13 @@ export class Kerbside {
       out.copy(pos).add(leftOf(dir, (slot.side * slot.seg.line.width) / 2));
       add(slot.key, { fence: slot }, out.x, out.z);
     }
+    for (const slot of plan.racks) {
+      const { pos, dir } = graph.sample(slot.seg, slot.s);
+      out.copy(pos).add(leftOf(dir, (slot.side * slot.seg.line.width) / 2));
+      add(slot.key, { rack: slot }, out.x, out.z);
+    }
+    // By the station's point until it is judged: then where it stands (judge).
+    for (const slot of plan.stations) add(slot.key, { station: slot }, slot.x, slot.z);
     for (const slot of plan.mirrors) add(slot.key, { mirror: slot }, slot.x, slot.z);
     for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
     this.places = places;
@@ -600,6 +642,8 @@ export class Kerbside {
       kerb: plan.kerb.length,
       works: plan.works.length,
       fences: plan.fences.length,
+      racks: plan.racks.length,
+      stations: plan.stations.length,
       mirrors: plan.mirrors.length,
       busStops: this.deps.busStops().length,
       skipped: plan.skipped,
@@ -694,7 +738,10 @@ export class Kerbside {
     const busStops = this.deps.busStops();
     if (busStops !== this.busStopsSeen) {
       this.busStopsSeen = busStops;
-      for (const place of this.places.values()) if (place.kerb || place.fence) this.due.add(place);
+      for (const place of this.places.values()) {
+        const isAtStation = place.rack !== null || place.station !== null;
+        if (place.kerb || place.fence || isAtStation) this.due.add(place);
+      }
     }
     const isQueueDue = this.queue.length === 0 && now - this.lastQueue > 500;
     if (isQueueDue) {
@@ -780,6 +827,8 @@ export class Kerbside {
       if (place.frontage) return fitFrontage(place.frontage, world, graph, plan.furniture);
       if (place.store) return fitStore(place.store, world, graph, plan.furniture);
       if (place.fence) return fitFence(place.fence, world, graph, plan.furniture);
+      if (place.rack) return fitRack(place.rack, world, graph, plan.furniture);
+      if (place.station) return fitStation(place.station, world, graph, plan.furniture);
       if (place.mirror) return fitMirror(place.mirror, world, graph, plan.furniture);
       return fitKerb(place.kerb!, world, graph, plan.furniture);
     };
@@ -792,6 +841,11 @@ export class Kerbside {
       // collider as the player drove off. What stood there stays.
       if (fit.none !== "noWall") this.empty(place);
       return;
+    }
+    if (place.station) {
+      // Where it stands, not its station's point up to TAXI_STAND.within off: what meets it is looked for round here.
+      place.x = fit.items[0].x;
+      place.z = fit.items[0].z;
     }
     const parked = deps.parked();
     const isByParked = fit.items.some((item) => {
@@ -811,8 +865,8 @@ export class Kerbside {
       trees.some(
         (tree) => distanceTo(item, tree.x, tree.z) < Math.max(TREE_PIT.side / 2, tree.radius + TRUNK_APART),
       );
-    // A fence runs on past a tree: the panel by it alone is left out.
-    if (place.fence) fit.items = fit.items.filter((item) => !isByTrunk(item));
+    // A fence runs on past a tree: the panel by it alone is left out. And it leaves a タクシーのりば open.
+    if (place.fence) fit.items = fit.items.filter((item) => !isByTrunk(item) && !this.isByTaxiSign(item));
     const isFenceGone = place.fence !== null && fit.items.length < FENCE.value.least;
     const isByTree = isFenceGone || fit.items.some(isByTrunk);
     if (isByTree) {
@@ -870,6 +924,23 @@ export class Kerbside {
     this.standing.add(place);
     this.due.delete(place);
     this.isDirty = true;
+    // The fences judged before it: they make way now (isByTaxiSign).
+    if (place.station?.kind === "taxiSign")
+      for (const other of this.standing)
+        if (other.fence && Math.hypot(other.x - place.x, other.z - place.z) < ROWS_MEET_WITHIN)
+          this.due.add(other);
+  }
+
+  /** Whether a タクシーのりば stands within TAXI_STAND.fence of a fence's panel. */
+  private isByTaxiSign(item: KerbItem): boolean {
+    for (const place of this.standing) {
+      if (place.station?.kind !== "taxiSign") continue;
+      const isNear = place.things.some(
+        (t) => Math.hypot(t.x - item.x, t.z - item.z) < TAXI_STAND.value.fence,
+      );
+      if (isNear) return true;
+    }
+    return false;
   }
 
   /** An item on the ground under it, leaning with it where its kind does (LEANING). */
@@ -1145,18 +1216,41 @@ export function frontOf(
 }
 
 /**
- * Which of two places that meet keeps its things: the lower wins. A mirror before anything (it is for the
- * drivers), a roadworks before the parked cars, a minor place's small things after every main place's, a shop's
- * goods after those, a fence last.
+ * Which of two places that meet keeps its things: the lower wins, by what they are first (TIERS) and then by
+ * their seeds.
  */
 const seedOfPlace = (place: Place) => {
-  if (place.mirror) return -1;
-  if (place.kerb?.kind === "roadworks") return -0.5;
-  if (place.fence) return place.fence.seed + 2 ** 34;
-  if (place.store) return place.store.seed + 2 ** 33;
-  const slot = place.frontage ?? place.kerb!;
-  return place.frontage?.minor ? slot.seed + 2 ** 32 : slot.seed;
+  const isWorks = place.kerb?.kind === "roadworks";
+  const slot = (place.frontage ??
+    place.kerb ??
+    place.mirror ??
+    place.store ??
+    place.fence ??
+    place.rack ??
+    place.station)!;
+  const tier = place.mirror
+    ? "mirror"
+    : isWorks
+      ? "works"
+      : place.station
+        ? "station"
+        : place.rack
+          ? "rack"
+          : place.store
+            ? "store"
+            : place.fence
+              ? "fence"
+              : place.frontage?.minor
+                ? "small"
+                : "main";
+  return TIERS.indexOf(tier) * 2 ** 32 + slot.seed;
 };
+/**
+ * A mirror before anything (it is for the drivers), a roadworks before the parked cars, what the station has before
+ * its neighbours' things, a minor place's small things after every main place's, a shop's goods after those, a
+ * fence last.
+ */
+const TIERS = ["mirror", "works", "station", "rack", "main", "small", "store", "fence"] as const;
 /** The kinds that may stand on the carriageway (KerbSlot), or beside a house. */
 const isOnRoad = (kind: KerbKind) => kind === "kei" || kind === "sedan" || kind === "roadworks";
 /** Half the width and half the length those who drive round a parked car take it to have (m: bicycles.ts, autoDriver.ts). */

@@ -236,6 +236,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     kerb: 60,
     works: 2,
     fences: 300,
+    racks: 40,
+    stations: 6,
     mirrors: 120,
     busStops: 40,
     skipped: { narrow: 5000, banned: 300, corner: 8 },

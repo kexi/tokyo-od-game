@@ -64,6 +64,17 @@ export const KERBSIDE_SPEC = {
    * the traffic comes to (−Z; +Z is the traffic's way). Cone and board: src/law/roadworksStandards.ts.
    */
   roadworks: { width: 0.6, length: 8.8, height: 1.42, cones: 6, pitch: 1.45 },
+  /**
+   * A rack of `bikes` bicycles on a pavement, one part: its back (−Z) to the plots, +Z to the road. Each bicycle stands
+   * `turn` rad off square to the kerb, its nose to the back, `pitch` m on from the last along the kerb: 0.6 m
+   * between two side by side (src/law/bicycleParkingStandards.ts), and 1.48 m deep in all, so that a 3.5 m
+   * pavement keeps 2 m.
+   */
+  bikeRack: { width: 7.4, depth: 1.475, height: 0.5, bikes: 6, pitch: 1.102, turn: 0.995 },
+  /** タクシー乗り場's sign on its pole: the board's two faces along ±Z, its side and top as src/law/roadOccupancyStandards.ts TAXI_SIGN. */
+  taxiSign: { width: 0.46, depth: 0.3, height: 2.45, board: 0.46 },
+  /** 周辺案内図: a board on two posts, its face along +Z (MAP_BOARD). `face`: the map. */
+  mapBoard: { width: 1.9, depth: 0.14, height: 2.05, face: { width: 1.68, height: 1.13, bottom: 0.82 } },
   /** カーブミラーの支柱: φ76.3 mm (名古屋市の道路反射鏡の調書の支柱径). `height`: to its cap. */
   mirrorPole: { width: 0.1, depth: 0.1, height: 3.4 },
   /**

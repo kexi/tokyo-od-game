@@ -26,7 +26,29 @@ export const AWNING_OVER_ROAD: Statute<{ pavement: number; narrow: number; wideF
   source: `${TEXT} 十三 1(三)`,
 };
 
+/** タクシー乗り場標識 on a 歩道: a side of its board, and its top over the road's surface (m), at most. */
+export const TAXI_SIGN: Statute<{ side: number; top: number }> = {
+  value: { side: 0.6, top: 2.5 },
+  source: `${TEXT} 二十九 1(三)`,
+};
+
+/** 地理案内板: its board's width and height, its top and its foot over the road's surface (m), and its posts' thickness. */
+export const MAP_BOARD: Statute<{ width: number; height: number; top: number; foot: number; post: number }> =
+  {
+    value: { width: 2.5, height: 2, top: 3, foot: 0.5, post: 0.2 },
+    source: `${TEXT} 二十七の二`,
+  };
+
+/** What stands on a road keeps this far from a 横断歩道 or a 街角, and from a bus stop (m). */
+export const OCCUPANCY_APART: Statute<{ corner: number; busStop: number }> = {
+  value: { corner: 5, busStop: 10 },
+  source: "東京都 道路占用許可基準（昭和52年告示第751号）第一 一(三)",
+};
+
 export const ROAD_OCCUPANCY_STANDARDS: Readonly<Record<string, Statute<unknown>>> = {
   AWNING_LOWEST,
   AWNING_OVER_ROAD,
+  TAXI_SIGN,
+  MAP_BOARD,
+  OCCUPANCY_APART,
 };

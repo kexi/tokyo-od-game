@@ -172,6 +172,60 @@ export const ROADWORKS_CORNER: Assumption<{ ahead: number; behind: number }> = {
     "仮定。先の交差点からは、路肩の車と同じ 30 m（KERB_CAR_CORNER。自動運転は左折の 30 m 手前から左端へ寄る）。出てきた側の交差点からは、寄る車がいないので、巻き込みの見通しの 5 m だけにした。幹線に細い道が 40〜60 m おきに付くので、両側 30 m だと神保町・青梅街道・高円寺・浅草の道路網（広い道 37 km）で合わせて 2 か所、この値で 8 か所だった",
 };
 
+// ---------- 駅前（駐輪ラック・タクシー乗り場・案内図） ----------
+
+/** 駅前 reaches this far (m) from a station's point (destinations.json): its postboxes are `postbox` times as likely. */
+export const STATION_NEAR: Assumption<{ within: number; postbox: number }> = {
+  value: { within: 200, postbox: 2 },
+  verified: false,
+  reason:
+    "仮定。駅の点（OSM）はホームの中ほどにあり、長さ 200 m のホームの端までで 100 m、駅前の店の並びがその先 100 m ほど。ポストの 2 倍は、駅前に赤いポストがある、という見た目から",
+};
+
+/**
+ * Racks of bicycles on the pavements round a station: from `from` to `to` m of its point, a place every `spacing` m
+ * along both sides, `share` of them with a rack, on a pavement `pavement` m wide or more. `filled`: how many of a
+ * rack's places have a bicycle. `back`: at most this far in from the kerb (m) its back stands.
+ */
+export const BIKE_RACK: Assumption<{
+  from: number;
+  to: number;
+  spacing: number;
+  share: number;
+  pavement: number;
+  filled: number;
+  back: number;
+}> = {
+  value: { from: 50, to: 250, spacing: 11, share: 0.5, pavement: 3.5, filled: 0.85, back: 4.5 },
+  verified: false,
+  reason:
+    "仮定。駅から歩いて 1〜3 分の歩道に路上の駐輪ラックが並ぶ、という見た目から。幅 3.5 m は、奥行き 1.48 m のラックを置いて指針の 2 m が残る歩道。歩行者の線が縁石から 1.2〜1.7 m（sidewalks.ts、0.5 m 刻みで探すため）にあるので、縁石側ではなく歩道の奥（民地側）に置く。広場のように奥行きのある舗装では、縁石から 4.5 m までに置く",
+};
+
+/** One タクシーのりば a station: at the kerb of the nearest wide road within `within` m of its point, `inset` m in from the kerb line. */
+export const TAXI_STAND: Assumption<{ within: number; inset: number; fence: number }> = {
+  value: { within: 80, inset: 0.35, fence: 8 },
+  verified: false,
+  reason:
+    "仮定。駅前広場の中の乗り場は広場のデータが無いので置けず、駅に近い広い道の縁石に 1 本だけ立てる。0.35 m は板（幅 0.46 m）が車道に出ない位置。前後 8 m は、乗り降りする所として歩行者用の柵を空ける長さ",
+};
+
+/** 周辺案内図 a station: one, or two with the chance `second`, within `within` m of its point, `apart` m from each other. */
+export const MAP_BOARDS: Assumption<{ within: number; second: number; apart: number }> = {
+  value: { within: 60, second: 0.5, apart: 25 },
+  verified: false,
+  reason:
+    "仮定。駅の出口のそばに 1〜2 枚、という見た目から。出口の位置のデータが無いので、駅の点に近い歩道に立てる",
+};
+
+/** The places along the streets round a station's point looked at for its sign and its boards: every `step` m, the nearest `most`. */
+export const STATION_TRIES: Assumption<{ step: number; most: number }> = {
+  value: { step: 4, most: 40 },
+  verified: false,
+  reason:
+    "仮定。柱・横断歩道・歩道の途切れでふさがれたら次に近い所を試す。40 か所で、駅の周りの両側の歩道およそ 80 m 分",
+};
+
 /** Before houses and flats the share of vending machines is multiplied by this beside a junction (the 角 of a housing street). */
 export const CORNER_VENDING: Assumption<{ withinM: number; factor: number }> = {
   value: { withinM: 14, factor: 3 },
@@ -369,6 +423,11 @@ export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>>
   FENCE,
   ROADWORKS_EVERY,
   ROADWORKS_CORNER,
+  STATION_NEAR,
+  BIKE_RACK,
+  TAXI_STAND,
+  MAP_BOARDS,
+  STATION_TRIES,
   MIRROR_RULE,
   MIRROR_SITE,
   MIRROR_AIM,
