@@ -324,10 +324,47 @@ describe("what stands at a place", () => {
     expect(sign?.z).toBeLessThan(6.5);
   });
 
-  it("gives a station already built in PLATEAU only its sign", () => {
-    const probe = world(5, [{ x0: -20, x1: 20, z0: 8, z1: 30, top: 6 }]);
+  it("puts a station's band at the top of the low building PLATEAU already has there, its sign past an end", () => {
+    // A 6.5 m block from 3 m behind the kerb, 16 m along the street.
+    const probe = world(5, [{ x0: -8, x1: 8, z0: 8, z1: 30, top: 6.5 }]);
     const plan = planSpot("fuel_blue", 0, 15, null, probe);
-    expect(built(plan)).toBe("pole");
+    expect(built(plan)).toBe("front");
+    const band = partsOf(plan).find((p) => p.front === "band");
+    const bandTop = (band?.y ?? 0) + (band?.h ?? 0);
+    expect(bandTop).toBeLessThanOrEqual(10 + 6.5);
+    expect(bandTop).toBeGreaterThan(10 + 6.5 - 0.45);
+    expect(band?.fz).toBeCloseTo(-1);
+    expect((band?.z ?? 0) + (band?.d ?? 0) / 2).toBeCloseTo(8, 1);
+    // Within the wall's ends.
+    expect((band?.w ?? 0) / 2).toBeLessThanOrEqual(8);
+    // The price sign past the band's end, not in front of the name.
+    const sign = partsOf(plan).find((p) => p.front === "panel");
+    expect(Math.abs(sign?.x ?? 0)).toBeGreaterThan((band?.w ?? 0) / 2);
+  });
+
+  it("gives no band to a station under an office block or a block too low to be its canopy", () => {
+    for (const top of [30, 3.5]) {
+      const plan = planSpot("fuel_blue", 0, 15, null, world(5, [{ x0: -20, x1: 20, z0: 8, z1: 30, top }]));
+      expect(partsOf(plan).some((p) => p.front === "band")).toBe(false);
+    }
+  });
+
+  it("stands no pole sign inside a building or with its face in a wall", () => {
+    // A building right at the kerb (the kerb check starts inside it).
+    const flush = world(4, [{ x0: -20, x1: 20, z0: 3.5, z1: 30, top: 8 }]);
+    expect(partsOf(planSpot("conv_blue", 0, 12, null, flush)).some((p) => p.front === "pole")).toBe(false);
+    // A station's building 0.6 m behind where its price sign would go: the 2.2 m face would reach into it.
+    const close = world(5, [{ x0: -30, x1: 30, z0: 6.4, z1: 30, top: 8 }]);
+    const plan = planSpot("fuel_red", 0, 15, null, close);
+    expect(built(plan)).toBe("front");
+    expect(partsOf(plan).some((p) => p.front === "panel")).toBe(false);
+  });
+
+  it("stands no pole sign where the street seen from afar is not there", () => {
+    // The street ends at x = 0 (taken as straight, it would run on); the place is level with x = 20.
+    const probe = world(4, []);
+    const ended: ChainProbe = { ...probe, isRoad: (x, z) => x < 0 && probe.isRoad(x, z) };
+    expect(built(planSpot("conv_blue", 20, 12, null, ended))).toBeNull();
   });
 
   it("fits a default canopy round a point and none in a lot too small", () => {

@@ -80,6 +80,16 @@ export type SkipReason = "no-street" | "no-ground" | "far" | "no-room" | "covere
 
 /** How far a place may be from its street (m): beyond, it is not a roadside shop we can show. */
 export const STREET_REACH = 45;
+/** A pole sign: its height, its face's width (and height) and the panel's height under it (m). */
+const POLE_SIZE = {
+  park: { pole: 3.4, face: 1.1, panel: 0.75 },
+  fuel: { pole: 7, face: 2.2, panel: 2.2 },
+  conv: { pole: 5.5, face: 1.8, panel: 1.2 },
+} as const;
+/** Along the street from level with a station, where its price sign is tried when nothing else places it (m). */
+const SIGN_SLIDE = [0, 2.5, -2.5, 5, -5, 8, -8] as const;
+/** A pole sign's face keeps this far off a wall beside it (m). */
+const FACE_CLEAR = 0.2;
 /** Along the street from level with the place, where a kerb pole sign is tried (m). */
 const KERB_SLIDE = [0, 2.5, -2.5] as const;
 /** A store's wall is looked for this far past the kerb (m). */
@@ -87,7 +97,9 @@ const WALL_REACH = 30;
 /** The store band: from this high above the ground, this tall, this far out from the wall (m). */
 export const BAND = { bottom: 2.75, height: 0.85, depth: 0.32 } as const;
 /** Widths tried for a store front, widest first (m). */
-const FRONT_WIDTHS = [10, 8, 6.5, 5] as const;
+const FRONT_WIDTHS = [10, 8, 6.5, 5, 4] as const;
+/** A front's ends are checked this far in from its ends (m): past a wall's corner it would stick out. */
+const END_IN = 0.05;
 /** A wall counts as one plane at the front's ends when within this of the middle's (m). */
 const SAME_PLANE = 0.6;
 /** The station canopy: underside height, roof depth, default size, room kept from the lot's edge (m). */
@@ -144,8 +156,8 @@ export function planSpot(
   return plans.find((p) => p !== "wait" && p.built !== null) ?? plans[0];
 }
 
-/** Looked round a station this far for the streets it may face (m). */
-const STATION_LOOK = 15;
+/** Looked round a station at these distances for the streets it may face (m): a 25 m avenue's centreline can be 20 m off. */
+const STATION_LOOK = [12, 25] as const;
 /** A farther street wins over a nearer one when it is this much wider per metre farther (m of 幅員 per m). */
 const WIDTH_PER_GAP = 0.3;
 
@@ -162,10 +174,11 @@ export function stationStreets(
   probe: ChainProbe,
 ): StreetNear[] {
   const seeds: Array<readonly [number, number]> = [...(ring ?? [])];
-  for (let k = 0; k < 8; k++) {
-    const a = (k * Math.PI) / 4;
-    seeds.push([ox + Math.cos(a) * STATION_LOOK, oz + Math.sin(a) * STATION_LOOK]);
-  }
+  for (const r of STATION_LOOK)
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      seeds.push([ox + Math.cos(a) * r, oz + Math.sin(a) * r]);
+    }
   const found: StreetNear[] = [nearest];
   for (const [x, z] of seeds) {
     const s = probe.street(x, z, STREET_REACH);
@@ -232,9 +245,10 @@ function frontWidth(
   wz: number,
   g: number,
   wall: { nx: number; nz: number },
+  y = g + 1.6,
 ): number | null {
   for (const w of FRONT_WIDTHS) {
-    const isFlat = [-w / 2 + 0.3, w / 2 - 0.3].every((off) => sameWall(probe, wx, wz, g + 1.6, wall, off));
+    const isFlat = [-w / 2 + END_IN, w / 2 - END_IN].every((off) => sameWall(probe, wx, wz, y, wall, off));
     if (isFlat) return w;
   }
   return null;
@@ -354,10 +368,22 @@ function poleAt(
   const out = (px - s.x) * s.nx + (pz - s.z) * s.nz - Math.max(0, s.half - 1);
   const kx = px - s.nx * out;
   const kz = pz - s.nz * out;
+  // The street really runs there (a street seen from afar is taken as straight: it may bend or end).
+  if (!probe.isRoad(kx, kz)) return null;
   const toPole = Math.hypot(px - kx, pz - kz);
   const between = probe.wall(kx, g + 1.2, kz, s.nx, s.nz, toPole + 0.5);
   if (between === "reading") return "wait";
   if (between) return null;
+  // Not inside a building (a wall right at the kerb: the ray above starts inside it and sees no face).
+  if (probe.roofOver(px, pz, g + 0.5)) return null;
+  // The face spans across the street (towards the building behind): clear of any wall there.
+  const size = POLE_SIZE[kind];
+  const faceY = g + size.pole - size.face / 2;
+  const reach = size.face / 2 + FACE_CLEAR;
+  const behind = probe.wall(px, faceY, pz, s.nx, s.nz, reach);
+  if (behind === "reading") return "wait";
+  if (behind || probe.roofOver(px + s.nx * reach, pz + s.nz * reach, g + size.pole - size.face - size.panel))
+    return null;
   return { built: "pole", parts: poleParts(chain, px, g, pz, s.tx, s.tz, kind) };
 }
 
@@ -372,12 +398,7 @@ export function poleParts(
   kind: "conv" | "park" | "fuel",
 ): BoxPart[] {
   const c = CHAINS[chain];
-  const size =
-    kind === "park"
-      ? { pole: 3.4, face: 1.1, panel: 0.75 }
-      : kind === "fuel"
-        ? { pole: 7, face: 2.2, panel: 2.2 }
-        : { pole: 5.5, face: 1.8, panel: 1.2 };
+  const size = POLE_SIZE[kind];
   const top = size.pole;
   const parts: BoxPart[] = [
     { x, y: g, z, w: 0.22, h: top - size.face / 2, d: 0.22, fx: tx, fz: tz, colour: GREY, solid: true },
@@ -540,17 +561,23 @@ function planStation(
           : null;
     }
   } else rect = null;
-  // The price sign at the kerb past the canopy's ends along the street, or level with the point.
-  const mid = rect ? (rect.x - s.x) * s.tx + (rect.z - s.z) * s.tz : 0;
-  const alongs = rect
-    ? [
-        mid + rect.length / 2 + 1.5,
-        mid - rect.length / 2 - 1.5,
-        mid + rect.length / 2 + 4,
-        mid - rect.length / 2 - 4,
-        mid,
-      ]
-    : KERB_SLIDE.map((d) => (ox - s.x) * s.tx + (oz - s.z) * s.tz + d);
+  // PLATEAU often has the station already (its canopy or shop as a block): its band on that.
+  const front = rect && g !== null ? null : stationFront(chain, ox, oz, s, probe);
+  if (front === "wait") return "wait";
+  // The price sign at the kerb past the canopy's or the band's ends (not hiding the name), else round the point.
+  const ends = (mid: number, half: number) => [
+    mid + half + 1.5,
+    mid - half - 1.5,
+    mid + half + 4,
+    mid - half - 4,
+  ];
+  const here = (ox - s.x) * s.tx + (oz - s.z) * s.tz;
+  const alongs =
+    rect && g !== null
+      ? [...ends((rect.x - s.x) * s.tx + (rect.z - s.z) * s.tz, rect.length / 2), here]
+      : front
+        ? [...ends(front.along, front.width / 2), ...SIGN_SLIDE.map((d) => here + d)]
+        : SIGN_SLIDE.map((d) => here + d);
   const inset = 0.8;
   let pole: SpotPlan | null = null;
   for (const along of alongs) {
@@ -562,10 +589,70 @@ function planStation(
   }
   const sign = pole?.built ? pole.parts : [];
   if (!rect || g === null) {
+    if (front) return { built: "front", parts: [...front.parts, ...sign] };
     if (sign.length > 0) return { built: "pole", parts: sign };
     return { built: null, reason: g === null && rect ? "no-ground" : "covered" };
   }
   return { built: "canopy", parts: [...canopyParts(chain, rect, g), ...sign] };
+}
+
+/** A station front's wall is looked for this far back from the kerb (m). */
+const STATION_WALL_REACH = 25;
+
+/** A station building's band sits at its wall's top when that is this high above the ground (m), checked every STEP_UP. */
+const STATION_TOP = { least: 4.4, most: 10 } as const;
+const STEP_UP = 0.4;
+
+/**
+ * The chain's band along the top of the building PLATEAU has at the station (its canopy or a
+ * low shop), on its wall facing the street level with the place. Not on a tall building: a station
+ * is not in an office block's ground floor here. Null when no such wall faces the street.
+ */
+function stationFront(
+  chain: ChainId,
+  ox: number,
+  oz: number,
+  s: StreetNear,
+  probe: ChainProbe,
+): { parts: BoxPart[]; along: number; width: number } | "wait" | null {
+  const along = (ox - s.x) * s.tx + (oz - s.z) * s.tz;
+  const start = Math.max(0, s.half - 1.5);
+  const sx = s.x + s.tx * along + s.nx * start;
+  const sz = s.z + s.tz * along + s.nz * start;
+  const g0 = probe.groundAt(sx + s.nx * 3, sz + s.nz * 3);
+  if (g0 === null) return null;
+  const hit = probe.wall(sx, g0 + 1.6, sz, s.nx, s.nz, STATION_WALL_REACH);
+  if (hit === "reading") return "wait";
+  if (!hit || hit.nx * s.nx + hit.nz * s.nz > -0.7) return null;
+  const wx = sx + s.nx * hit.d;
+  const wz = sz + s.nz * hit.d;
+  const g = probe.groundAt(wx + hit.nx * 0.6, wz + hit.nz * 0.6) ?? g0;
+  // The wall's top: the last height the same plane is still there.
+  let top = 0;
+  for (let y = STATION_TOP.least - STEP_UP; y <= STATION_TOP.most + STEP_UP; y += STEP_UP) {
+    if (!sameWall(probe, wx, wz, g + y, hit, 0)) break;
+    top = y;
+  }
+  if (top < STATION_TOP.least || top > STATION_TOP.most) return null;
+  const bottom = top - CANOPY.roof;
+  const width = frontWidth(probe, wx, wz, g, hit, g + bottom + CANOPY.roof / 2);
+  if (width === null) return null;
+  const parts: BoxPart[] = [
+    {
+      x: wx + hit.nx * (BAND.depth / 2),
+      y: g + bottom,
+      z: wz + hit.nz * (BAND.depth / 2),
+      w: width,
+      h: CANOPY.roof,
+      d: BAND.depth,
+      fx: hit.nx,
+      fz: hit.nz,
+      colour: hex(CHAINS[chain].ground),
+      front: "band",
+      glow: 0.9 * artGlow(chain),
+    },
+  ];
+  return { parts, along: (wx - s.x) * s.tx + (wz - s.z) * s.tz, width };
 }
 
 /** The roof with the band round it and lamps under it, its pillars, and the pump islands. */

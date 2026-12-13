@@ -1,6 +1,15 @@
 import { Vector2 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
-import { densify, liftedHeights, polygonsOf, roadAreaLampWidth, roadAreaWidth } from "../src/world/pavements";
+import {
+  densify,
+  kerbTops,
+  ringEdges,
+  liftedHeights,
+  polygonsOf,
+  roadAreaLampWidth,
+  roadAreaWidth,
+  uniquePolygons,
+} from "../src/world/pavements";
 
 const square = (x0: number, y0: number, x1: number, y1: number, clockwise = true) => {
   // Tile space has y down, so "clockwise on screen" is the MVT outer-ring winding.
@@ -125,5 +134,83 @@ describe("roadAreaLampWidth (the GSI street a PLATEAU road area belongs to)", ()
     const far = rect(1000, 1000, 9, 120);
     expect(roadAreaLampWidth([far], "carriageway", widthAt)).toBe(roadAreaWidth([far], "carriageway"));
     expect(roadAreaLampWidth([far], "carriageway", null)).toBe(roadAreaWidth([far], "carriageway"));
+  });
+});
+
+describe("uniquePolygons (each ward's tiles repeat the roads of the wards beside it)", () => {
+  const square = [139.76, 35.68, 139.761, 35.68, 139.761, 35.681];
+  it("keeps one of each polygon on exactly the same points", () => {
+    const a = { kind: "sidewalk" as const, rings: [square] };
+    const polys = uniquePolygons([a, { kind: "sidewalk" as const, rings: [[...square]] }, a]);
+    expect(polys).toEqual([a]);
+  });
+  it("keeps polygons apart that differ in kind, a point or a hole", () => {
+    const moved = [...square.slice(0, -1), 35.6811];
+    const polys = uniquePolygons([
+      { kind: "sidewalk" as const, rings: [square] },
+      { kind: "island" as const, rings: [square] },
+      { kind: "sidewalk" as const, rings: [moved] },
+      { kind: "sidewalk" as const, rings: [square, moved] },
+    ]);
+    expect(polys).toHaveLength(4);
+  });
+});
+
+const TEN_M = [new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new Vector2(0, 10)];
+/** The kerb tops of one ring, the paving flat at 1 m. */
+const topsOf = (ring: Vector2[], isHole: boolean) => {
+  const b = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
+  const level = ring.map(() => 1);
+  kerbTops(ring, 0, ring, level, ringEdges(ring, 0, ring.length, isHole), b, () => 1);
+  return b;
+};
+/** y of each triangle's normal. */
+const upsOf = (b: { pos: number[]; idx: number[] }) => {
+  const out: number[] = [];
+  for (let t = 0; t < b.idx.length; t += 3) {
+    const [a, c, d] = [0, 1, 2].map((k) => b.idx[t + k] * 3);
+    const [ux, uz] = [b.pos[c] - b.pos[a], b.pos[c + 2] - b.pos[a + 2]];
+    const [vx, vz] = [b.pos[d] - b.pos[a], b.pos[d + 2] - b.pos[a + 2]];
+    out.push(uz * vx - ux * vz);
+  }
+  return out;
+};
+
+describe("kerbTops (the 歩車道境界ブロック's tops on the paving's edge)", () => {
+  it.each([
+    { name: "counter-clockwise", ring: TEN_M },
+    { name: "clockwise", ring: TEN_M.toReversed() },
+  ])("lies 15 cm wide inside an outer ring ($name), facing up, just over the paving", ({ ring }) => {
+    const b = topsOf(ring, false);
+    expect(b.idx).toHaveLength(4 * 6);
+    const xs = b.pos.filter((_, i) => i % 3 === 0);
+    const zs = b.pos.filter((_, i) => i % 3 === 2);
+    // The inner corners 15 cm in from each side.
+    expect(xs.filter((x) => Math.abs(x - 0.15) < 1e-9).length).toBeGreaterThan(0);
+    expect(xs.every((x) => x >= -1e-9 && x <= 10 + 1e-9)).toBe(true);
+    expect(zs.every((z) => z >= -1e-9 && z <= 10 + 1e-9)).toBe(true);
+    expect(upsOf(b).every((y) => y > 0)).toBe(true);
+    const ys = b.pos.filter((_, i) => i % 3 === 1);
+    expect(ys.every((y) => y > 1 && y < 1.01)).toBe(true);
+  });
+
+  it("leaves out an edge another piece of 歩道 goes on past, square at its neighbours", () => {
+    // Paving east of x 10: the edge from (10, 0) to (10, 10) is shared.
+    const edges = ringEdges(TEN_M, 0, 4, false, (x) => x > 10);
+    expect(edges.open).toEqual([true, false, true, true]);
+    const b = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
+    kerbTops(TEN_M, 0, TEN_M, [1, 1, 1, 1], edges, b, () => 1);
+    expect(b.idx).toHaveLength(3 * 6);
+    const xs = b.pos.filter((_, i) => i % 3 === 0);
+    // The strips meeting it end square at x 10, not mitred in to 9.85.
+    expect(Math.max(...xs)).toBeCloseTo(10, 9);
+    expect(xs.filter((x) => Math.abs(x - 9.85) < 1e-9)).toHaveLength(0);
+  });
+
+  it("lies outside a hole: the paving is round it", () => {
+    const b = topsOf(TEN_M, true);
+    const xs = b.pos.filter((_, i) => i % 3 === 0);
+    expect(Math.min(...xs)).toBeCloseTo(-0.15, 9);
+    expect(upsOf(b).every((y) => y > 0)).toBe(true);
   });
 });

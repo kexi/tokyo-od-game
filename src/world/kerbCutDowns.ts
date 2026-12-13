@@ -1,5 +1,6 @@
 import { Vector2 } from "../gpu";
 import { CROSSWALK_STEP, CUT_DOWN_HALF, CUT_DOWN_RAMP, KERB } from "./kerb";
+import { PAVEMENT_GRADE } from "../law/roadStandards";
 import type { Crossing } from "./regulations";
 import { usesGroundSurface } from "./roadClass";
 import type { RoadGraph } from "./roads";
@@ -31,7 +32,29 @@ export type KerbCutDown = {
    * from the centre, and on the other.
    */
   flat: [number, number];
+  /**
+   * Where the 歩道 begins across the street (m from the centre, the same two sides), as the scan found
+   * it: the flat starts no nearer than the street's 歩道 edge, the paving may start up to SCAN_INSIDE
+   * before it. The 誘導用ブロック stand back from here (tactilePaving.ts). Absent: flat − CUT_DOWN_FLAT.
+   */
+  begins?: [number, number];
 };
+
+/**
+ * How low a cut-down comes and how long its ramp back up to KERB is (m). The law's (LAW_CUT_DOWN)
+ * is CROSSWALK_STEP over the carriageway, what the shape rules judge; the paving the game draws
+ * takes its own step over the drawn asphalt (cutDownShape, pavements.ts DRAWN_CUT_DOWN).
+ */
+export type CutDownShape = { step: number; ramp: number };
+
+/** A cut-down down to `step` (m), rising back to KERB at the 歩道's grade along (第6条, 5 %). */
+export const cutDownShape = (step: number): CutDownShape => ({
+  step,
+  ramp: (KERB - step) / PAVEMENT_GRADE.value.along.standard,
+});
+
+/** The law's cut-down: 2 cm (第9条), 2.6 m of ramp. */
+export const LAW_CUT_DOWN: CutDownShape = { step: CROSSWALK_STEP, ramp: CUT_DOWN_RAMP };
 
 /** Where the scan for a crossing's 歩道 starts, inside the street's 歩道 edge (m). */
 const SCAN_INSIDE = 2;
@@ -55,19 +78,23 @@ export function crosswalkCutDowns(
     const len = Math.hypot(dir.x, dir.z) || 1;
     const [dx, dz] = [dir.x / len, dir.z / len];
     const edge = sidewalkEdge(c.seg);
-    const begins = (side: 1 | -1) => {
+    const beginsAt = (side: 1 | -1) => {
       if (!onPaving) return edge;
       // Where paving begins past the carriageway: a street drawn on a 歩道 (S4) starts on paving.
       let wasOn = true;
       for (let d = 0; d <= edge + SCAN_REACH; d += SCAN_STEP) {
         const isOn = onPaving(pos.x + side * dz * d, pos.z - side * dx * d);
-        if (isOn && !wasOn && d >= edge - SCAN_INSIDE) return Math.max(edge, d);
+        if (isOn && !wasOn && d >= edge - SCAN_INSIDE) return d;
         wasOn = isOn;
       }
       return edge;
     };
-    const flat: [number, number] = [begins(1) + CUT_DOWN_FLAT.value, begins(-1) + CUT_DOWN_FLAT.value];
-    out.push({ x: pos.x, z: pos.z, dx, dz, flat });
+    const begins: [number, number] = [beginsAt(1), beginsAt(-1)];
+    const flat: [number, number] = [
+      Math.max(edge, begins[0]) + CUT_DOWN_FLAT.value,
+      Math.max(edge, begins[1]) + CUT_DOWN_FLAT.value,
+    ];
+    out.push({ x: pos.x, z: pos.z, dx, dz, flat, begins });
   }
   return out;
 }
@@ -78,7 +105,7 @@ export function crosswalkCutDowns(
  * is linear on each, and each but TOP is convex: a triangle with its corners on one of them is flat
  * to the kerb (it bends only where they meet).
  */
-export function cutDownPiece(c: KerbCutDown, x: number, z: number): number {
+export function cutDownPiece(c: KerbCutDown, x: number, z: number, s = LAW_CUT_DOWN): number {
   const ox = x - c.x;
   const oz = z - c.z;
   const along = ox * c.dx + oz * c.dz;
@@ -87,29 +114,29 @@ export function cutDownPiece(c: KerbCutDown, x: number, z: number): number {
   const eb = across >= 0 ? across - c.flat[0] : -across - c.flat[1];
   const most = Math.max(ea, eb);
   if (most <= 0) return 0;
-  if (most >= CUT_DOWN_RAMP) return TOP;
+  if (most >= s.ramp) return TOP;
   if (ea >= eb) return along >= 0 ? 1 : 2;
   return across >= 0 ? 3 : 4;
 }
 
 /** The kerb (m over the carriageway) one cut-down leaves at (x, z): KERB outside it. */
-export function cutDownKerb(c: KerbCutDown, x: number, z: number): number {
+export function cutDownKerb(c: KerbCutDown, x: number, z: number, s = LAW_CUT_DOWN): number {
   const ox = x - c.x;
   const oz = z - c.z;
   const along = Math.abs(ox * c.dx + oz * c.dz);
   const across = ox * c.dz - oz * c.dx;
   const beyond = across >= 0 ? across - c.flat[0] : -across - c.flat[1];
-  const t = Math.max(along - CUT_DOWN_HALF, beyond, 0) / CUT_DOWN_RAMP;
-  return t >= 1 ? KERB : CROSSWALK_STEP + (KERB - CROSSWALK_STEP) * t;
+  const t = Math.max(along - CUT_DOWN_HALF, beyond, 0) / s.ramp;
+  return t >= 1 ? KERB : s.step + (KERB - s.step) * t;
 }
 
 /**
  * Whether the convex hull of `pts` (2 or 3 points) reaches inside a cut-down's rectangle, ramps
  * included (separating axes: the rectangle's two and the hull's edge normals).
  */
-function reachesInto(c: KerbCutDown, pts: readonly Vector2[]): boolean {
-  const ext = CUT_DOWN_HALF + CUT_DOWN_RAMP - ON;
-  const [lo, hi] = [-(c.flat[1] + CUT_DOWN_RAMP) + ON, c.flat[0] + CUT_DOWN_RAMP - ON];
+function reachesInto(c: KerbCutDown, pts: readonly Vector2[], s: CutDownShape): boolean {
+  const ext = CUT_DOWN_HALF + s.ramp - ON;
+  const [lo, hi] = [-(c.flat[1] + s.ramp) + ON, c.flat[0] + s.ramp - ON];
   const local = pts.map((p) => {
     const ox = p.x - c.x;
     const oz = p.y - c.z;
@@ -150,6 +177,22 @@ const MIN_AREA = 1e-6;
 /** Where a point is, to the millimetre: two cuts of one edge from either side land on one key. */
 const pointKey = (x: number, z: number) => Math.round(x * 1e3) * 2 ** 26 + Math.round(z * 1e3);
 
+/**
+ * The bend lines (bendLines' indices) round each of a cut-down's pieces (cutDownPiece): the flat's
+ * four edges, each ramp's foot, top and the two diagonals it meets the ramps across by, the top's
+ * four ramp tops.
+ */
+const BORDERS: Readonly<Record<number, readonly number[]>> = {
+  0: [0, 1, 4, 6],
+  1: [0, 2, 8, 10],
+  2: [1, 3, 9, 11],
+  3: [4, 5, 8, 9],
+  4: [6, 7, 10, 11],
+  [TOP]: [2, 3, 5, 7],
+};
+/** Cuts at most into one triangle for one cut-down (the 12 lines, and some to spare). */
+const MAX_CUTS = 16;
+
 /** A line n · (x, z) = w, n a unit vector. */
 type Line = { nx: number; nz: number; w: number };
 
@@ -159,8 +202,8 @@ type Line = { nx: number; nz: number; w: number };
  * one across at a corner. Each runs on past where it bends; cut along those parts the paving only
  * gets an edge it did not need.
  */
-export function bendLines(c: KerbCutDown): Line[] {
-  const [h, r] = [CUT_DOWN_HALF, CUT_DOWN_RAMP];
+export function bendLines(c: KerbCutDown, s = LAW_CUT_DOWN): Line[] {
+  const [h, r] = [CUT_DOWN_HALF, s.ramp];
   const [f0, f1] = c.flat;
   const line = (ax: number, az: number, off: number): Line => {
     const len = Math.hypot(ax, az);
@@ -189,13 +232,18 @@ export class KerbCutDowns {
   private readonly grid = new Map<number, number[]>();
   readonly boxes: Array<{ minX: number; minZ: number; maxX: number; maxZ: number }> = [];
 
-  constructor(readonly cuts: readonly KerbCutDown[] = []) {
+  /** `shape`: how low the cut-downs come (the law's, or the drawn paving's over the asphalt). */
+  constructor(
+    readonly cuts: readonly KerbCutDown[] = [],
+    readonly shape: CutDownShape = LAW_CUT_DOWN,
+  ) {
+    const ramp = shape.ramp;
     for (const [i, c] of cuts.entries()) {
       // The rectangle's corners, ramps included.
-      const along = CUT_DOWN_HALF + CUT_DOWN_RAMP;
+      const along = CUT_DOWN_HALF + ramp;
       const box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
       for (const a of [-along, along])
-        for (const d of [c.flat[0] + CUT_DOWN_RAMP, -(c.flat[1] + CUT_DOWN_RAMP)]) {
+        for (const d of [c.flat[0] + ramp, -(c.flat[1] + ramp)]) {
           const x = c.x + a * c.dx + d * c.dz;
           const z = c.z + a * c.dz - d * c.dx;
           box.minX = Math.min(box.minX, x);
@@ -221,7 +269,7 @@ export class KerbCutDowns {
   kerbAt(x: number, z: number): number {
     let kerb = KERB;
     for (const i of this.grid.get(keyOf(Math.floor(x / CELL), Math.floor(z / CELL))) ?? [])
-      kerb = Math.min(kerb, cutDownKerb(this.cuts[i], x, z));
+      kerb = Math.min(kerb, cutDownKerb(this.cuts[i], x, z, this.shape));
     return kerb;
   }
 
@@ -267,10 +315,10 @@ export class KerbCutDowns {
     const out: KerbCutDown[] = [];
     for (const i of this.near(minX, minZ, maxX, maxZ)) {
       const c = this.cuts[i];
-      const piece = cutDownPiece(c, corners[0].x, corners[0].y);
+      const piece = cutDownPiece(c, corners[0].x, corners[0].y, this.shape);
       const isBent =
-        corners.some((p) => cutDownPiece(c, p.x, p.y) !== piece) ||
-        (piece === TOP && reachesInto(c, corners));
+        corners.some((p) => cutDownPiece(c, p.x, p.y, this.shape) !== piece) ||
+        (piece === TOP && reachesInto(c, corners, this.shape));
       if (isBent) out.push(c);
     }
     return out;
@@ -290,7 +338,7 @@ export class KerbCutDowns {
     const ts: number[] = [];
     const len = a.distanceTo(b);
     for (const c of this.bendingOver([a, b]))
-      for (const l of bendLines(c)) {
+      for (const l of bendLines(c, this.shape)) {
         const sa = l.nx * a.x + l.nz * a.y - l.w;
         const sb = l.nx * b.x + l.nz * b.y - l.w;
         const isCrossing = (sa < -ON && sb > ON) || (sa > ON && sb < -ON);
@@ -307,8 +355,9 @@ export class KerbCutDowns {
    * paving, linear on each triangle, follows the kerb exactly: the flat, the ramps and the top each
    * get triangles of their own. Triangles away from every bend stay as they were. `pts` gets the new
    * points; the returned triangles index it.
-   * How: each bent triangle is split along each line through it into convex pieces (meshCreases.ts
-   * splits along the ground's creases the same way); a point is made once for its position to the
+   * How: each bent triangle is split into convex pieces (meshCreases.ts splits along the ground's
+   * creases the same way), along a bend line round a piece one of its corners lies on, again until
+   * each lies on one piece (the lines run on past their bends: only where they bend do they cut); a point is made once for its position to the
    * millimetre, so two triangles cutting their shared edge share the point. A neighbour that does not
    * bend there, or a piece cut by other lines, gets the point too where it lies on one of its edges
    * (no T-junction to crack). Ring edges got their points beforehand (bendsAt), so the kerb faces
@@ -373,8 +422,28 @@ export class KerbCutDowns {
         continue;
       }
       let pieces = [t];
-      for (const c of this.bendingOver(corners))
-        for (const l of bendLines(c)) pieces = pieces.flatMap((poly) => splitBy(poly, l));
+      for (const c of this.bendingOver(corners)) {
+        const lines = bendLines(c, this.shape);
+        /** A convex piece cut along the bend lines of the pieces it lies on, until it lies on one. */
+        const cutAlong = (poly: number[], depth: number): number[][] => {
+          const at = poly.map((k) => pts[k]);
+          const cx = at.reduce((sum, p) => sum + p.x, 0) / at.length;
+          const cz = at.reduce((sum, p) => sum + p.y, 0) / at.length;
+          // Each corner's piece a hair inside the polygon: a corner on a line belongs to its side.
+          const on = at.map((p) =>
+            cutDownPiece(c, p.x + (cx - p.x) * 1e-3, p.y + (cz - p.y) * 1e-3, this.shape),
+          );
+          const isOne = on.every((v) => v === on[0]) && !(on[0] === TOP && reachesInto(c, at, this.shape));
+          if (isOne || depth > MAX_CUTS) return [poly];
+          for (const piece of new Set(on))
+            for (const k of BORDERS[piece]) {
+              const halves = splitBy(poly, lines[k]);
+              if (halves.length === 2) return halves.flatMap((h) => cutAlong(h, depth + 1));
+            }
+          return [poly];
+        };
+        pieces = pieces.flatMap((poly) => cutAlong(poly, 0));
+      }
       polys.push(...pieces);
     }
     if (fresh.length === 0) return tris;

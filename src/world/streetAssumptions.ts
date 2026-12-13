@@ -123,6 +123,24 @@ export const CUT_DOWN_FLAT: Assumption<number> = {
     "未確認。道路の移動等円滑化整備ガイドラインの、横断歩道に接する歩道の平たん部 1.5 m に、地理院の道の線と PLATEAU の歩道のずれ（丸の内で 1 m ほど）を見込んで 1.5 m を足した。歩道の奥行きが 3 m ほどまでなら、横断歩道の前は奥まで下がる",
 };
 
+/**
+ * 視覚障害者誘導用ブロック at a 横断歩道's end (tactilePaving.ts): how far the 点状ブロック's row stands
+ * back from where the 歩道 begins on the crossing's line (m), how many rows of 30 cm blocks, how far
+ * along the street either side of the crossing's centre they reach (m), and how many 線状ブロック lead
+ * from them into the 歩道.
+ */
+export const CROSSING_TACTILE: Assumption<{
+  setBack: number;
+  rows: number;
+  halfWidth: number;
+  guide: number;
+}> = {
+  value: { setBack: 0.3, rows: 2, halfWidth: 1.05, guide: 4 },
+  verified: false,
+  reason:
+    "未確認。大田区「福祉のまちづくり整備ガイドライン（区道編）」第5章: 点状ブロックは歩車道境界から 30 cm 程度離す、横断歩道の両側 1 m には敷かない（4 m の横断歩道で 2 m ほど、30 cm 角 7 枚）、横断歩道へ誘導する線状ブロックは 4 枚程度。列数は国のガイドライン（道路の移動等円滑化に関するガイドライン）の点状ブロックの幅 約 60 cm から 2 列とした",
+};
+
 /** All entries, for the test that each says it is unverified and why. */
 export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   PAVED_FROM,
@@ -138,4 +156,5 @@ export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> =
   DIAMOND_LENGTH,
   CROSSWALK_DEPTH,
   CUT_DOWN_FLAT,
+  CROSSING_TACTILE,
 };

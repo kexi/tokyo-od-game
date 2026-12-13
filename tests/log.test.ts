@@ -1059,6 +1059,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     rule: "S1",
     title: "中心線が急に折れない",
     count: 3,
+    outside: 0,
     limit: 12,
     unit: "deg",
   },

@@ -39,6 +39,38 @@ describe("world work between frames", () => {
     expect(work.maxSliceMs).toBe(4);
   });
 
+  it("with a frame share, takes a share of long frames up to its cap, and the plain budget on short ones", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    let frameLength = 100;
+    // A frame: the rest of it after the slice handed back (rendering, the game's own update).
+    const nextFrame = async () => {
+      now += frameLength;
+    };
+    const work = new FrameWork(4, nextFrame, { frameShare: 0.25, maxBudgetMs: 24 });
+    function* steps(count: number): Generator<void> {
+      for (let i = 0; i < count; i++) {
+        now += 1;
+        yield;
+      }
+    }
+    // First slice: no frame seen yet, so the plain 4 ms; then 24 ms (a quarter of 104 ms, capped).
+    await work.run(steps(4 + 24 * 3));
+    expect(work.slices).toEqual([4, 24, 24, 24]);
+    // Short frames (16 ms after the slice): it comes down to a quarter of the frame, slice and all
+    // (x = (16 + x) / 4, 5.3 ms), as on a 60 Hz device.
+    frameLength = 16;
+    await work.run(steps(200));
+    const settled = work.slices.slice(-10);
+    for (const slice of settled) expect(slice).toBeGreaterThanOrEqual(5);
+    for (const slice of settled) expect(slice).toBeLessThanOrEqual(6);
+    // Without a share, long frames keep the plain budget.
+    const plain = new FrameWork(4, nextFrame);
+    frameLength = 100;
+    await plain.run(steps(12));
+    expect(plain.slices).toEqual([4, 4, 4]);
+  });
+
   it("gives drawing a turn after publishing a mesh even when the CPU budget remains", async () => {
     const order: string[] = [];
     const work = new FrameWork(1000, async () => {
