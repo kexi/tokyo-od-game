@@ -144,8 +144,8 @@ export function planSpot(
   return plans.find((p) => p !== "wait" && p.built !== null) ?? plans[0];
 }
 
-/** Looked round a station this far for the streets it may face (m). */
-const STATION_LOOK = 15;
+/** Looked round a station at these distances for the streets it may face (m): a 25 m avenue's centreline can be 20 m off. */
+const STATION_LOOK = [12, 25] as const;
 /** A farther street wins over a nearer one when it is this much wider per metre farther (m of 幅員 per m). */
 const WIDTH_PER_GAP = 0.3;
 
@@ -162,10 +162,11 @@ export function stationStreets(
   probe: ChainProbe,
 ): StreetNear[] {
   const seeds: Array<readonly [number, number]> = [...(ring ?? [])];
-  for (let k = 0; k < 8; k++) {
-    const a = (k * Math.PI) / 4;
-    seeds.push([ox + Math.cos(a) * STATION_LOOK, oz + Math.sin(a) * STATION_LOOK]);
-  }
+  for (const r of STATION_LOOK)
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      seeds.push([ox + Math.cos(a) * r, oz + Math.sin(a) * r]);
+    }
   const found: StreetNear[] = [nearest];
   for (const [x, z] of seeds) {
     const s = probe.street(x, z, STREET_REACH);
@@ -354,6 +355,8 @@ function poleAt(
   const out = (px - s.x) * s.nx + (pz - s.z) * s.nz - Math.max(0, s.half - 1);
   const kx = px - s.nx * out;
   const kz = pz - s.nz * out;
+  // The street really runs there (a street seen from afar is taken as straight: it may bend or end).
+  if (!probe.isRoad(kx, kz)) return null;
   const toPole = Math.hypot(px - kx, pz - kz);
   const between = probe.wall(kx, g + 1.2, kz, s.nx, s.nz, toPole + 0.5);
   if (between === "reading") return "wait";
@@ -562,10 +565,68 @@ function planStation(
   }
   const sign = pole?.built ? pole.parts : [];
   if (!rect || g === null) {
+    // PLATEAU often has the station already (its canopy or shop as a block): its band on that.
+    const front = stationFront(chain, ox, oz, s, probe);
+    if (front === "wait") return "wait";
+    if (front) return { built: "front", parts: [...front, ...sign] };
     if (sign.length > 0) return { built: "pole", parts: sign };
     return { built: null, reason: g === null && rect ? "no-ground" : "covered" };
   }
   return { built: "canopy", parts: [...canopyParts(chain, rect, g), ...sign] };
+}
+
+/** A station front's wall is looked for this far back from the kerb (m). */
+const STATION_WALL_REACH = 25;
+
+/**
+ * The chain's band along the top of the building PLATEAU has at the station, on its wall facing the
+ * street level with the place: at a canopy's height when the wall reaches it, else a shop band's.
+ * Null when no wall faces the street there.
+ */
+function stationFront(
+  chain: ChainId,
+  ox: number,
+  oz: number,
+  s: StreetNear,
+  probe: ChainProbe,
+): BoxPart[] | "wait" | null {
+  const along = (ox - s.x) * s.tx + (oz - s.z) * s.tz;
+  const start = Math.max(0, s.half - 1.5);
+  const sx = s.x + s.tx * along + s.nx * start;
+  const sz = s.z + s.tz * along + s.nz * start;
+  const g0 = probe.groundAt(sx + s.nx * 3, sz + s.nz * 3);
+  if (g0 === null) return null;
+  const hit = probe.wall(sx, g0 + 1.6, sz, s.nx, s.nz, STATION_WALL_REACH);
+  if (hit === "reading") return "wait";
+  if (!hit || hit.nx * s.nx + hit.nz * s.nz > -0.7) return null;
+  const wx = sx + s.nx * hit.d;
+  const wz = sz + s.nz * hit.d;
+  const g = probe.groundAt(wx + hit.nx * 0.6, wz + hit.nz * 0.6) ?? g0;
+  const width = frontWidth(probe, wx, wz, g, hit);
+  if (width === null) return null;
+  const canopyTop = CANOPY.under + CANOPY.roof;
+  const isTall = sameWall(probe, wx, wz, g + canopyTop - 0.1, hit, 0);
+  const [bottom, height] = isTall
+    ? [CANOPY.under, CANOPY.roof]
+    : sameWall(probe, wx, wz, g + BAND.bottom + BAND.height, hit, 0)
+      ? [BAND.bottom, BAND.height]
+      : [null, 0];
+  if (bottom === null) return null;
+  return [
+    {
+      x: wx + hit.nx * (BAND.depth / 2),
+      y: g + bottom,
+      z: wz + hit.nz * (BAND.depth / 2),
+      w: width,
+      h: height,
+      d: BAND.depth,
+      fx: hit.nx,
+      fz: hit.nz,
+      colour: hex(CHAINS[chain].ground),
+      front: "band",
+      glow: 0.9 * artGlow(chain),
+    },
+  ];
 }
 
 /** The roof with the band round it and lamps under it, its pillars, and the pump islands. */
