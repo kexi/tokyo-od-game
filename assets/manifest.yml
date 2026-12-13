@@ -1135,6 +1135,21 @@ assets:
     used_by: [index.html]
     inputs: [noto-sans-jp]
 
+  - id: favicon
+    name: ファビコン
+    purpose: >-
+      ブラウザのタブ・ブックマーク・ホーム画面に出るアイコン。スタート画面の「法令厳守」の板と同じ色で、
+      白地に赤い輪、青い太字の「法」の丸い板（実在の標識には無い図柄）。favicon.ico は 16・32・48 px、
+      icon-192.png は透過、apple-touch-icon.png（180 px）はテーマ色の紺の地に載せる。
+    kind: image
+    files: [public/favicon.ico, public/icon-192.png, public/apple-touch-icon.png]
+    generator: { script: scripts/textures/favicon.py, recipe: make-favicon }
+    made_by: procedural
+    source: 自作（手続き生成。文字はコミット固定の Noto Sans JP）
+    license: repo
+    used_by: [index.html, assets.html]
+    inputs: [noto-sans-jp]
+
   # ---------------------------------------------------------------- データ
   - id: sign-catalog
     name: 道路標識カタログ

@@ -1669,8 +1669,12 @@ async function main(): Promise<void> {
     pavingWanted = load;
     pavingWantedAt = performance.now();
     void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
-      .then(([polys, roads]) =>
-        roadUpdates.run(async () => {
+      .then(async ([polys, roads]) => {
+        // Not into the road queue before a 移動's frame has moved to the place: the place's paving
+        // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
+        // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
+        await warpFrameSettled();
+        return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
@@ -1679,8 +1683,8 @@ async function main(): Promise<void> {
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);
-        }),
-      )
+        });
+      })
       .catch((error: unknown) => {
         // A car waiting for these kerbs does not wait out its 10 s for paving that will not come.
         if (load === pavingWanted) pavingLaid = load;
@@ -2053,6 +2057,21 @@ async function main(): Promise<void> {
   };
 
   let recentering: object | null = null;
+  /**
+   * A 移動's frame is still to move to the car (finishWarp's test). Why not recentering alone: a
+   * build of the old frame's streets invalidates the recentre in flight, which then ends with the
+   * frame unmoved, and the next one starts a frame later.
+   */
+  const isWarpFrameMoving = () => {
+    if (!warping) return false;
+    const pos = vehicle.position();
+    return recentering !== null || Math.hypot(pos.x, pos.z) > 1;
+  };
+  /** Resolves once a 移動's frame has moved to the place (at once when no 移動 is on). */
+  const warpFrameSettled = async () => {
+    const work = new FrameWork();
+    while (isWarpFrameMoving()) await work.yield();
+  };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
     if (isPending) return;
