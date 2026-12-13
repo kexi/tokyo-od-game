@@ -569,11 +569,13 @@ describe("カーブミラー", () => {
         expect(pole.kind).toBe("mirrorPole");
         expect(faces.map((f) => f.kind)).toEqual(slot.faces.map(() => "mirrorFace"));
         expect([pole.x, pole.z]).toEqual([slot.x, slot.z]);
-        // Side by side on the pole's bar, each turned outwards: the two discs do not meet.
+        // Two side by side on the pole's bar, each turned outwards: the two discs do not meet. One alone
+        // hangs before the pole.
         const { diameter, out } = KERBSIDE_SPEC.mirrorFace.mirror;
         const rim = diameter / 2 + 0.03;
         const along = (v: { x: number; z: number }) => v.x * Math.cos(pole.yaw) - v.z * Math.sin(pole.yaw);
-        for (const face of faces) {
+        if (faces.length === 1) expect(Math.hypot(faces[0].hang!.x, faces[0].hang!.z)).toBe(0);
+        for (const face of faces.length > 1 ? faces : []) {
           const turned = Math.sin(face.yaw - pole.yaw);
           const centre = along(face.hang!) + turned * out;
           expect(Math.sign(centre)).toBe(Math.sign(turned));
