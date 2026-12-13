@@ -106,6 +106,8 @@ import { PolygonIndex } from "./world/polygonIndex";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
+import { ChainSpots } from "./world/chainSpots";
+import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
@@ -1550,8 +1552,18 @@ async function main(): Promise<void> {
     night: () => env.nightFactor,
   });
   traffic.kerbsideCars = () => kerbside.roadCars();
+  // The made-up chains' convenience store fronts, coin car park signs and filling stations at the real
+  // chains' places (public/data/chainspots.json, OSM). ?chainspots=off leaves them out: the A/B.
+  const isChainSpotsOff = new URLSearchParams(location.search).get("chainspots") === "off";
+  const chainSpots = new ChainSpots(scene, world, {
+    groundAt: footY,
+    isBuilding: (handle) => buildings.isCollider(handle),
+    isOff: isChainSpotsOff,
+  });
+  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
   buildings.onWalls = (centre, radius) => {
     kerbside.wallsCame(centre, radius);
+    chainSpots.wallsCame(centre, radius);
     planWallsCame(centre, radius);
   };
   let places: Places | null = null;
@@ -1751,6 +1763,7 @@ async function main(): Promise<void> {
       },
       work,
     );
+    chainSpots.rebuild(graph, frame);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
       warn("street_trees_failed", { error: String(error) }),
@@ -2305,6 +2318,7 @@ async function main(): Promise<void> {
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
           kerbside.reanchor(m, q);
+          chainSpots.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
           anchorStage("landmarks", () => landmarks.setFrame(next));
           anchorStage("field", () => field.setFrame(next));
@@ -5191,6 +5205,7 @@ async function main(): Promise<void> {
       buildings.setNightFactor(appliedNight);
     }
     kerbside.update(camera, wall);
+    chainSpots.update(camera);
     // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
     buildings.setFacadeClock(env.shownNow(), env.wetness);
     // After the clock: the signs are lit by the hour it set.
@@ -8094,6 +8109,7 @@ async function main(): Promise<void> {
         getPatrols: () => patrols,
         getMission: () => missions.current,
         kerbside,
+        chainSpots,
         furniture,
         rooftops,
         streetLights,
