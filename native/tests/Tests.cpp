@@ -192,6 +192,20 @@ void checkJunctions() {
                 "crossing vehicles cannot have green together");
     }
 }
+void checkShortFacades() {
+    Building building;
+    const Ring outline{{0, 0}, {3, 0}, {3, .094f}, {4, .094f}, {4, 3}, {0, 3}};
+    for (size_t i = 0; i < outline.size(); ++i) {
+        const auto a = outline[i], b = outline[(i + 1) % outline.size()];
+        building.box.add(a);
+        addPlateauFace(building, {{a, b, b}, {0, 0, 7}});
+        addPlateauFace(building, {{b, a, a}, {7, 7, 0}});
+    }
+    require(building.walls.size() == outline.size(),
+            "the lower edges of a PLATEAU wall include its short returns");
+    require(building.covers({2, .047f}) && !building.covers({3.5f, .047f}) && building.covers({3.5f, .15f}),
+            "a narrow facade step keeps the interior and the kerb on opposite sides");
+}
 void checkOpenStructures() {
     Road street;
     street.a = {43, -20};
@@ -1100,6 +1114,7 @@ int main(int argc, char** argv) try {
     checkStreetFit();
     checkLaneCounts();
     checkOpenStructures();
+    checkShortFacades();
     checkJunctions();
     checkCity(catalog, {});
     if (argc >= 3) {

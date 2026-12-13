@@ -10,6 +10,7 @@ vector<Tile> outerRoadTiles(Point center);
 vector<Ring> roadFragments(Tile tile, std::span<const Ring> normalized);
 Block decodeVectorTile(Tile tile, std::span<const uint8_t> bytes);
 DEM decodeTerrain(Tile tile, std::span<const uint8_t> bytes);
+void addPlateauFace(Building& building, const Triangle& triangle);
 vector<Building> decodePlateau(std::span<const uint8_t> bytes);
 vector<Building> decodePlateau(std::span<const uint8_t> bytes, const std::array<double, 16>& matrix);
 struct Weather {

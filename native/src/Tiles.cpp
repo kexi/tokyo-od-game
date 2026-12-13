@@ -423,16 +423,7 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
                     bldg.bottom = std::min(bldg.bottom, y);
                     bldg.top = std::max(bldg.top, y);
                 }
-                bldg.faces.push_back(tri);
-                const float area = std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0]));
-                if (area > 0.05f)
-                    continue;
-                for (int k = 0; k < 3; ++k) {
-                    const int j = (k + 1) % 3;
-                    if (std::abs(tri.y[k] - tri.y[j]) < 0.6f && distance(tri.p[k], tri.p[j]) > 0.25f &&
-                        tri.y[k] < tri.y[(k + 2) % 3] - 1)
-                        bldg.walls.emplace_back(tri.p[k], tri.p[j]);
-                }
+                addPlateauFace(bldg, tri);
             }
         }
     };
@@ -445,6 +436,22 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
     return out;
 }
 } // namespace
+
+void addPlateauFace(Building& bldg, const Triangle& tri) {
+    bldg.faces.push_back(tri);
+    const float area = std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0]));
+    if (area > 0.05f)
+        return;
+    for (int k = 0; k < 3; ++k) {
+        const int j = (k + 1) % 3;
+        // Even a 9 cm return in a facade closes the footprint. Dropping
+        // it makes the parity test leak across the rest of the building.
+        const bool lowerEdge =
+            std::abs(tri.y[k] - tri.y[j]) < .6f && tri.p[k] != tri.p[j] && tri.y[k] < tri.y[(k + 2) % 3] - 1;
+        if (lowerEdge)
+            bldg.walls.emplace_back(tri.p[k], tri.p[j]);
+    }
+}
 
 Block decodeVectorTile(Tile tile, Span bytes) {
     Block out{tile, {}};
