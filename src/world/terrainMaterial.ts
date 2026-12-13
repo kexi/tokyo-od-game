@@ -1,6 +1,7 @@
-import { context, materialReference, uv, vec2 } from "three/tsl";
+import { context, materialColor, materialReference, uv, vec2, vec3, vec4 } from "three/tsl";
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace, type Texture } from "three";
 import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
+import { groundColour, photoWeights } from "./groundMaterials";
 
 /**
  * The map a chunk draws with until its photo arrives: one white texel, which times the grey colour
@@ -40,6 +41,19 @@ export function bindTerrainMask(material: MeshStandardNodeMaterial, mask: Textur
   material.maskNode = waterMask;
 }
 
+let groundNode: Node<"vec4"> | null = null;
+/**
+ * The colour every chunk draws with: the ground materials near the camera, the photo (three's
+ * colour times map, so the grey before it comes) far away (groundMaterials.ts).
+ * Why one node for every chunk: as with the water mask, a node per chunk would give each chunk its
+ * own program key; the photo is read through the material's own `map`, which varies by value only.
+ */
+function terrainColour(): Node<"vec4"> {
+  const photo = vec3(materialColor as unknown as Node<"vec3">);
+  groundNode ??= vec4(groundColour(photo, photoWeights(photo)), 1);
+  return groundNode;
+}
+
 /**
  * A new chunk's material: the grey ground of before, already built as the photo's program (the white
  * map and the shared water mask, here the dry texel), so the photo only changes values.
@@ -54,6 +68,7 @@ export function createTerrainMaterial(dry: Texture): MeshStandardNodeMaterial {
     metalness: 0,
     map: WHITE_MAP,
   });
+  material.colorNode = terrainColour();
   bindTerrainMask(material, dry);
   return material;
 }

@@ -905,6 +905,24 @@ assets:
     used_by: []
     docs: [knowledge/major-buildings-blender.md]
 
+  - id: ground-textures
+    name: 道路以外の地面の素材
+    purpose: >-
+      車道・歩道の外の地面を近くで描く素材（駐車場や建物の間のコンクリート・芝生・校庭のダスト・砂利、
+      どれも 4 m で 1 タイル）。ワールド座標で敷き、遠くは航空写真のまま。
+    kind: texture
+    files:
+      - assets/ground/textures/ground_paving.jpg
+      - assets/ground/textures/ground_grass.jpg
+      - assets/ground/textures/ground_soil.jpg
+      - assets/ground/textures/ground_gravel.jpg
+    generator: { script: scripts/textures/ground_textures.py, recipe: make-textures }
+    made_by: procedural
+    source: 自作（リポジトリ内のスクリプトで手続き生成、シード固定。写真・外部の画像は使っていない）
+    license: repo
+    used_by: [src/world/groundMaterials.ts]
+    docs: [knowledge/ground-materials.md]
+
   - id: asphalt-textures
     name: 車道のアスファルト
     purpose: 車道の密粒度アスファルト（色・法線・粗さ、4 m で 1 タイル）。ワールド座標で敷くので継ぎ目が出ない。
@@ -919,7 +937,7 @@ assets:
       自作（リポジトリ内のスクリプトで手続き生成、外部の画像は使っていない）。色の目安は PLATEAU 橋梁 LOD2 の
       航空写真の上面の平均色から読んだ値で、画素は使っていない（knowledge/road-textures.md）
     license: repo
-    used_by: [src/world/roadSurface.ts]
+    used_by: [src/world/roadSurface.ts, src/world/groundMaterials.ts]
     docs: [knowledge/road-textures.md]
     notes: >-
       初版（2026-10）の作成者は記録が無い（knowledge にも README にも無い。車のテクスチャと同じく委譲で作られた
