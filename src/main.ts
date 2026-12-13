@@ -98,6 +98,8 @@ import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
+import { Kerbside, frontOf } from "./world/kerbside";
+import { PolygonIndex } from "./world/polygonIndex";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
@@ -1110,6 +1112,52 @@ async function main(): Promise<void> {
       kerbAt,
     }),
   );
+  // Vending machines, parked bicycles and still cars along the streets (laid out with the graph, judged
+  // near the camera). ?kerbside=off leaves them out: the A/B of the pictures, the frames and the drives.
+  const isKerbsideOff = new URLSearchParams(location.search).get("kerbside") === "off";
+  let kerbStops: { frame: LocalFrame | null; poles: ReturnType<typeof transit.stopPoles>; near: Vector3[] } =
+    {
+      frame: null,
+      poles: null,
+      near: [],
+    };
+  /** PLATEAU's road areas of the network installed, in its frame. */
+  let kerbRoads: PolygonIndex<RoadAreaPolygon["kind"], RoadAreaPolygon> | null = null;
+  const kerbside = new Kerbside(scene, world, {
+    groundAt: footY,
+    wall: (x, y, z, dx, dz, reach) => frontOf(world, buildings, x, y, z, dx, dz, reach),
+    isPaving: (x, z) => pavements.contains(x, z),
+    isRoad: (x, z) => kerbRoads?.has(x, z) ?? false,
+    pavingCount: () => pavements.count,
+    isOpen: (x, z, g) => isOpenGround(x, z, g),
+    isCut: (x, z) => {
+      const isNone = groundCuts.isEmpty();
+      if (isNone) return false;
+      const g = frame.toGeodetic(new Vector3(x, 0, z));
+      return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    busStops: () => {
+      const poles = transit.stopPoles();
+      const isKnown = kerbStops.frame === frame && kerbStops.poles === poles;
+      if (isKnown) return kerbStops.near;
+      // The road network reaches 1.3 km from the origin.
+      const near = (poles ?? [])
+        .map(([, lat, lon]) => frame.toLocal(lat, lon, frame.origin.h))
+        .filter((p) => Math.hypot(p.x, p.z) < 1500);
+      kerbStops = { frame, poles, near };
+      return near;
+    },
+    parked: () => traffic.bodiedCars(),
+    vehicles: () => [
+      vehicle.position(),
+      ...(taxi ? [taxi.position] : []),
+      ...patrols.map((unit) => unit.position),
+      ...(walker.active ? [walker.position(new Vector3())] : []),
+    ],
+    night: () => env.nightFactor,
+  });
+  traffic.kerbsideCars = () => kerbside.roadCars();
+  buildings.onWalls = (centre, radius) => kerbside.wallsCame(centre, radius);
   let places: Places | null = null;
   void fetch(`${import.meta.env.BASE_URL}data/places.json`)
     .then((r) => (r.ok ? r.json() : null))
@@ -1282,6 +1330,24 @@ async function main(): Promise<void> {
       signs: applied?.signs.length ?? 0,
     });
     log("road_sections", sectionSummary(graph));
+    if (!isKerbsideOff) kerbRoads = work.measure(() => new PolygonIndex(roadAreas ?? [], frame));
+    await work.yield();
+    // Last, after everything it keeps clear of; its time is on its own line (kerbside_planned).
+    await kerbside.rebuildAsync(
+      isKerbsideOff ? null : graph,
+      {
+        furniture: [
+          ...signs.postPositions(),
+          ...control.signalPoles.map((p) => p.pos),
+          ...streetLights.feet(),
+          ...utilityPoles.sites().filter((p) => !p.hidden),
+          ...furniture.hydrants,
+        ],
+        hydrants: furniture.hydrants,
+        crosswalks: applied?.crossings ?? [],
+      },
+      work,
+    );
   };
   const buildRoadNetwork = async () => {
     const revision = ++roadRevision;
@@ -1754,6 +1820,7 @@ async function main(): Promise<void> {
           signboards.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
+          kerbside.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
           anchorStage("landmarks", () => landmarks.setFrame(next));
           anchorStage("field", () => field.setFrame(next));
@@ -3519,6 +3586,7 @@ async function main(): Promise<void> {
       log("pipelines_skipped", { setting: "off" });
       return;
     }
+    await kerbside.prewarm();
     setLoading(() => i18n.t("loading.shaders"), 0.95);
     // The roofs' things, as the poles below: built here even with no roof read yet.
     await rooftops.ready();
@@ -4481,6 +4549,7 @@ async function main(): Promise<void> {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
     }
+    kerbside.update(camera, wall);
     // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
     buildings.setFacadeClock(env.shownNow(), env.wetness);
     // After the clock: the signs are lit by the hour it set.
@@ -7376,6 +7445,7 @@ async function main(): Promise<void> {
         getPolice: () => police,
         getPatrols: () => patrols,
         getMission: () => missions.current,
+        kerbside,
         furniture,
         rooftops,
         streetLights,
