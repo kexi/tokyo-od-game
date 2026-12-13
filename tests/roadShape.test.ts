@@ -430,6 +430,11 @@ describe("each rule finds what it is for", () => {
     expect(checkShape({ graph, frame, sidewalks: [], heightAt: ridges, gridOf: ridgeGrid }).counts.L5).toBe(
       0,
     );
+    // Troughs where the crests were: the line keeps to the street's asphalt, straight between its
+    // rows, rather than following the ground under it.
+    expect(checkShape({ graph, frame, sidewalks: [], heightAt: troughs, gridOf: ridgeGrid }).counts.L5).toBe(
+      0,
+    );
   });
 
   it("L3 measures the lines once where they overlap, less every gap once", () => {
@@ -519,4 +524,9 @@ function ridges(x: number): number {
 /** A grid whose whole i are the ridges' crests, and no whole j near the street. */
 function ridgeGrid(x: number, z: number): { i: number; j: number } {
   return { i: (x - 1.85) / 3.7, j: 0.5 + z / 1000 };
+}
+
+/** The ridges turned over: a trough every 3.7 m. */
+function troughs(x: number): number {
+  return -ridges(x);
 }

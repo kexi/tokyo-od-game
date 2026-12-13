@@ -160,10 +160,12 @@ function keepEdgesForward(rows: RibbonRow[], reach: number, side: 1 | -1): void 
 
 /**
  * `rows` with a row added wherever the line `lateral` m left of the centreline crosses one of the
- * drawn ground's creases between two rows (meshCreases.ts: a whole i, j or i + j of the grid). The
- * ground is flat between its creases, so a narrow strip (a painted line) laid on these rows bends
- * where the ground does; on the rows alone it ran straight over a ridge and under the asphalt that
- * follows the creases (shape rule L5). An added row is square to its piece of the centreline.
+ * drawn ground's creases between two rows (meshCreases.ts: a whole i, j or i + j of the grid), and
+ * at each of `alsoAt` (the street asphalt's own rows, ribbonRows over the whole segment). The ground
+ * is flat between its creases and the street's asphalt straight between its rows, so a narrow strip
+ * (a painted line) laid on these rows at lineBase bends wherever either does; on its own rows alone
+ * it ran straight over a ridge, under the asphalt (shape rule L5). An added row is square to its
+ * piece of the centreline.
  */
 export function rowsOnCreases(
   graph: RoadGraph,
@@ -171,6 +173,7 @@ export function rowsOnCreases(
   rows: readonly RibbonRow[],
   lateral: number,
   gridOf: GridOf,
+  alsoAt: readonly number[] = [],
 ): RibbonRow[] {
   if (rows.length === 0) return [];
   const left = new Vector3();
@@ -184,17 +187,18 @@ export function rowsOnCreases(
     const a = rows[k - 1];
     const b = rows[k];
     const g1 = gridAt(b);
-    const ts: number[] = [];
+    const ss: number[] = [];
     for (const crease of CREASES) {
       const f0 = crease(g0.i, g0.j);
       const f1 = crease(g1.i, g1.j);
       for (let w = Math.floor(Math.min(f0, f1)) + 1; w < Math.max(f0, f1); w++) {
         const t = (w - f0) / (f1 - f0);
-        if (t > CREASE_T_MIN && t < 1 - CREASE_T_MIN) ts.push(t);
+        if (t > CREASE_T_MIN && t < 1 - CREASE_T_MIN) ss.push(a.s + t * (b.s - a.s));
       }
     }
-    for (const t of ts.toSorted((x, y) => x - y)) {
-      const s = a.s + t * (b.s - a.s);
+    const gap = (b.s - a.s) * CREASE_T_MIN;
+    for (const s of alsoAt) if (s > a.s + gap && s < b.s - gap) ss.push(s);
+    for (const s of ss.toSorted((x, y) => x - y)) {
       const { pos, dir } = graph.sample(seg, s);
       out.push({ s, pos: pos.clone(), dir: dir.clone(), miter: 1, keepL: a.keepL, keepR: a.keepR });
     }
@@ -206,3 +210,60 @@ export function rowsOnCreases(
 
 /** A crease this near a row (share of the gap) is left to the row: no sliver of a piece. */
 const CREASE_T_MIN = 1e-3;
+
+/** Where a strip's point `lateral` m left of the centreline on `row` lies (x, z). */
+function pointOn(row: RibbonRow, lateral: number, out: Vector3): Vector3 {
+  leftOf(row.dir, lateralAt(row, lateral), out);
+  return out.set(row.pos.x + out.x, 0, row.pos.z + out.z);
+}
+const scratch = new Vector3();
+
+/**
+ * The street asphalt's height `lateral` m left of the centreline at `s`: straight between the two
+ * of its rows (`street`, ribbonRows over the whole segment) round s, each at the ground there (its
+ * cut across the width is not followed). Null where the ground is not loaded.
+ */
+export function streetChord(
+  street: readonly RibbonRow[],
+  s: number,
+  lateral: number,
+  heightAt: (x: number, z: number) => number | null,
+): number | null {
+  if (street.length < 2) return null;
+  // The first row at or past s (binary search), kept off the ends so a and b both exist.
+  let lo = 0;
+  let hi = street.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (street[mid].s >= s) hi = mid;
+    else lo = mid + 1;
+  }
+  hi = Math.max(1, hi);
+  const a = street[hi - 1];
+  const b = street[hi];
+  const pa = pointOn(a, lateral, scratch);
+  const ha = heightAt(pa.x, pa.z);
+  const pb = pointOn(b, lateral, scratch);
+  const hb = heightAt(pb.x, pb.z);
+  if (ha === null || hb === null) return null;
+  const t = b.s > a.s ? Math.min(1, Math.max(0, (s - a.s) / (b.s - a.s))) : 0;
+  return ha + t * (hb - ha);
+}
+
+/**
+ * The height a painted strip's point `lateral` m left of the centreline on `row` sits PAINT_LIFT
+ * above: the ground there, or the street's asphalt (streetChord) where that runs higher (in a sag
+ * between its rows). Null where the ground is not loaded.
+ */
+export function lineBase(
+  row: RibbonRow,
+  lateral: number,
+  heightAt: (x: number, z: number) => number | null,
+  street: readonly RibbonRow[],
+): number | null {
+  const p = pointOn(row, lateral, scratch);
+  const ground = heightAt(p.x, p.z);
+  if (ground === null) return null;
+  const asphalt = streetChord(street, row.s, lateral, heightAt);
+  return asphalt === null ? ground : Math.max(ground, asphalt);
+}

@@ -14,7 +14,16 @@ import {
   planMarkings,
   type MarkingLine,
 } from "../roadMarkings";
-import { lateralAt, PAINT_LIFT, ribbonRows, ROAD_AREA_RAISE, rowsOnCreases, stepAlong } from "../ribbon";
+import {
+  lateralAt,
+  PAINT_LIFT,
+  ribbonRows,
+  ROAD_AREA_RAISE,
+  rowsOnCreases,
+  stepAlong,
+  lineBase,
+  streetChord,
+} from "../ribbon";
 import type { GridOf } from "../terrainSurface";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
@@ -799,12 +808,14 @@ function piecesOf(l: MarkingLine): Array<[number, number]> {
 
 /**
  * L5: a street's longitudinal lines sink under the asphalt beside them. The surface lays a line's
- * vertices PAINT_LIFT above the drawn ground at its rows (ribbonRows, up to RIBBON_STEP apart, and
- * on the ground's creases where gridOf is given: rowsOnCreases) and draws straight between them; the ground (and PLATEAU's asphalt, ROAD_AREA_RAISE above it, cut
- * along the ground mesh's creases) bends at the creases in between, so over a ridge the line's
- * chord can pass under it. Probed every buriedProbeM between a line's rows (along its middle); the
- * length under PLATEAU's asphalt is summed over the segment's lines. The value is the deepest the
- * line lies under it (m), where it does. Bridges and raised streets are not judged (isProfiled).
+ * vertices PAINT_LIFT above the ground at its rows (ribbonRows, up to RIBBON_STEP apart; where
+ * gridOf is given, also on the ground's creases and the asphalt's rows, rowsOnCreases, above both,
+ * lineBase) and draws straight between them. Two asphalts lie under it: PLATEAU's, ROAD_AREA_RAISE above the ground and cut along the
+ * ground mesh's creases (so bending where the ground does), and the street's own ribbon, straight
+ * between its rows (streetChord: its rows along the whole segment, between them read at the line's
+ * lateral; the ribbon's cut across its width is not followed). Probed every buriedProbeM between a
+ * line's rows; the length under either is summed over the segment's lines. The value is the deepest
+ * the line lies under one (m). Bridges and raised streets are not judged (isProfiled).
  */
 function buriedLines({ graph, frame, heightAt, gridOf, applied }: ShapeInput): ShapeViolation[] {
   if (!heightAt) return [];
@@ -813,21 +824,33 @@ function buriedLines({ graph, frame, heightAt, gridOf, applied }: ShapeInput): S
   for (const seg of graph.segments) {
     if (!isProfiled(seg)) continue;
     const plan = planMarkings(graph, seg, applied ?? null);
+    const half = seg.line.width / 2;
+    const street = ribbonRows(graph, seg, 0, seg.length, { left: half, right: half });
     let buried = 0;
     let deepest = 0;
     const at = new Vector3();
     for (const l of plan.lines) {
       const reach = { left: Math.max(0, l.offset + l.width / 2), right: Math.max(0, l.width / 2 - l.offset) };
+      const ribbonAt = (s: number) => streetChord(street, s, l.offset, heightAt);
       for (const [a, z] of piecesOf(l)) {
-        let prev: { x: number; z: number; h: number } | null = null;
+        let prev: { x: number; z: number; s: number; h: number } | null = null;
         const along = ribbonRows(graph, seg, a, z, reach);
-        const rows = gridOf ? rowsOnCreases(graph, seg, along, l.offset, gridOf) : along;
+        const rows = gridOf
+          ? rowsOnCreases(
+              graph,
+              seg,
+              along,
+              l.offset,
+              gridOf,
+              street.map((r) => r.s),
+            )
+          : along;
         for (const row of rows) {
           leftOf(row.dir, lateralAt(row, l.offset), left);
           const x = row.pos.x + left.x;
           const zz = row.pos.z + left.z;
-          const ground = heightAt(x, zz);
-          const cur = ground === null ? null : { x, z: zz, h: ground + PAINT_LIFT };
+          const h = gridOf ? lineBase(row, l.offset, heightAt, street) : heightAt(x, zz);
+          const cur = h === null ? null : { x, z: zz, s: row.s, h: h + PAINT_LIFT };
           if (prev && cur) {
             const len = Math.hypot(cur.x - prev.x, cur.z - prev.z);
             const n = Math.max(1, Math.ceil(len / SHAPE_LIMITS.buriedProbeM));
@@ -835,9 +858,11 @@ function buriedLines({ graph, frame, heightAt, gridOf, applied }: ShapeInput): S
               const t = k / n;
               const px = prev.x + t * (cur.x - prev.x);
               const pz = prev.z + t * (cur.z - prev.z);
-              const under = heightAt(px, pz);
-              if (under === null) continue;
-              const depth = under + ROAD_AREA_RAISE - (prev.h + t * (cur.h - prev.h));
+              const ground = heightAt(px, pz);
+              if (ground === null) continue;
+              const ribbon = ribbonAt(prev.s + t * (cur.s - prev.s));
+              const top = Math.max(ground + ROAD_AREA_RAISE, ribbon ?? -Infinity);
+              const depth = top - (prev.h + t * (cur.h - prev.h));
               if (depth <= 0) continue;
               buried += len / n;
               if (depth > deepest) {
