@@ -21,6 +21,7 @@ import {
   type Pose,
 } from "./autoRecovery";
 import {
+  crossesTurn,
   crossingsAhead,
   followSpeed,
   frontSlant,
@@ -189,6 +190,10 @@ const SIGNAL_LEAD = 3; // s of 合図 before moving across (施行令 第21条: 
 const PASS_TOP = 20 / 3.6; // m/s beside a parked car
 const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priority (第36条第3項)
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
+/** The right turn's stretch weighed for traffic across it (acrossTurn): this far past the node (m). */
+const TURN_EXIT_M = 20;
+/** Traffic this far outside the junction box (m) is weighed for crossing the right turn. */
+const TURN_LOOK_M = 8;
 const SIGHT = 60; // m: how far off a stopped vehicle is watched (to tell it has stalled)
 const PLAN_MS = 4; // ms of manoeuvre search per look
 /** A pass is weighed only this close behind the blockage (m, bumper to bumper). */
@@ -1774,7 +1779,9 @@ export class AutoDriver {
       const curve = route.corners.find((c) => c.from <= j.at && j.at <= c.to + 1);
       const waitAt = Math.min(j.at - 1, curve ? curve.from + 1 : j.at - j.half);
       const isBeforeTurn = front < waitAt + 0.5;
-      if (isRight && isBeforeTurn && this.oncoming(j, world).length) stopBefore(waitAt);
+      const isToYield =
+        isRight && isBeforeTurn && (this.oncoming(j, world).length > 0 || this.acrossTurn(route, j, world));
+      if (isToYield) stopBefore(waitAt);
       if (j.signalled) continue;
       const isEntered = front > j.at - j.half;
       if (isEntered) continue;
@@ -1784,6 +1791,32 @@ export class AutoDriver {
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
     return cap;
+  }
+
+  /**
+   * Whether a vehicle in or at junction `j` crosses the stretch of the right turn still to drive
+   * (第37条, autoTraffic.ts crossesTurn): from where the car is to TURN_EXIT_M past the node, its
+   * course over YIELD_TIME. Only traffic within TURN_LOOK_M of the box (one beyond it is the signal's
+   * or 第36条's to stop: its course at its speed now would run through a red it slows for) and not
+   * going the car's way (its heading's dot with the way in under LINED_UP: those beside or behind
+   * the car turn or go on with it). Why besides oncoming(): see crossesTurn.
+   */
+  private acrossTurn(route: Route, j: JunctionAhead, world: DriveWorld): boolean {
+    const reach = Math.max(j.half, j.inSeg.line.width / 2) + TURN_LOOK_M;
+    const near = (world.vehicles ?? []).filter((o) => {
+      if (o.kind !== "vehicle" || o.heading === undefined) return false;
+      const isNear = Math.hypot(o.position.x - j.pos.x, o.position.z - j.pos.z) < reach;
+      const isWithUs = Math.sin(o.heading) * j.inDir.x + Math.cos(o.heading) * j.inDir.z > LINED_UP;
+      return isNear && !isWithUs && (o.speed ?? 0) > 0.5;
+    });
+    if (near.length === 0) return false;
+    const end = Math.min(route.length, j.at + TURN_EXIT_M);
+    const path: Vector3[] = [];
+    for (let d = this.at; d < end; d += 1) path.push(this.pathAt(route, d));
+    path.push(this.pathAt(route, end));
+    return near.some((o) =>
+      crossesTurn(path, { position: o.position, heading: o.heading!, speed: o.speed ?? 0 }, YIELD_TIME),
+    );
   }
 
   /** Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). */
