@@ -53,6 +53,7 @@ export const zh: Messages = {
   "start.failed": "无法获取位置",
   "start.towerTokyo": "东京塔",
   "start.towerSkytree": "东京晴空塔",
+  "start.expresswayEntrances": "{operator}入口",
 
   "settings.title": "设置",
   "settings.paused": "已暂停",
