@@ -45,8 +45,6 @@ export const SHAPE_LIMITS = {
    * A 停車帯 (第9条, 2.5 m) and the 路肩 fit inside it.
    */
   unmarkedBandM: 3,
-  /** L2: lane width (m) a direction's lanes are counted at in PLATEAU's carriageway (第5条 第四種第二級). */
-  countedLaneM: 3,
   /** L3: least share of a marked street's length that carries a longitudinal line. */
   markedShareMin: 0.5,
   /** L3: streets shorter than this (m) are not judged (junction to junction, all of it is the box's edge). */

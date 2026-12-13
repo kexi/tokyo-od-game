@@ -1,9 +1,11 @@
-import { LANE_WIDTH, PAVEMENT_WIDTH, SHOULDER } from "../law/roadStandards";
+import { LANE_WIDTH, PARKING_BAND, PAVEMENT_WIDTH, SHOULDER } from "../law/roadStandards";
 import {
+  COUNTED_LANE,
   JARTIC_BLANK_MOST,
   JARTIC_TOTAL_TEST,
   MEDIAN_MOST,
   NARROWEST_LANE,
+  PARKING_BAND_RESERVED,
   PAVED_FROM,
 } from "./streetAssumptions";
 import type { RoadLine, Segment } from "./roads";
@@ -20,7 +22,7 @@ import type { RoadLine, Segment } from "./roads";
  */
 
 /** What a section rests on (QA and tests read it); "statute" / "assumption" as src/expressway/section.ts. */
-export type SectionBasis = "jartic" | "osm" | "width" | "statute" | "assumption";
+export type SectionBasis = "jartic" | "osm" | "width" | "plateau" | "statute" | "assumption";
 
 /**
  * One direction's carriageway across, constant along a section (a change starts a new section).
@@ -220,8 +222,50 @@ export function resolveSection(
 }
 
 /**
+ * Lanes a direction a carriageway `width` m across holds (PLATEAU's, measured): what is left of it
+ * once the 中央帯 (`median`, PLATEAU's 島) and a 路肩 each side (構造令 第8条) are taken off, split
+ * between the `dirs` directions, less a 停車帯 (第9条, 2.5 m) on each direction's left
+ * (PARKING_BAND_RESERVED), at COUNTED_LANE a lane; at least one. The one estimate the section
+ * (fittedToPlateau) and the shape rule L2 (shapeRules/rules.ts) both use.
+ */
+export function lanesInCarriageway(width: number, median: number, dirs: 1 | 2): number {
+  const room = (width - median - 2 * STREET.shoulder) / dirs;
+  const parking = PARKING_BAND_RESERVED.value ? PARKING_BAND.value.standard : 0;
+  return Math.max(1, Math.floor((room - parking) / COUNTED_LANE.value + 1e-9));
+}
+
+/**
+ * Where neither JARTIC nor OSM gave the count (basis "width": one lane, or a blank JARTIC count
+ * taken from the GSI 幅員), the lanes PLATEAU's carriageway holds (lanesInCarriageway), when that is
+ * more: as many lanes as fit at STREET.laneWidth (3.25 m), narrower down to what the room leaves, the
+ * rest as 路肩. Never fewer lanes than the section had.
+ */
+function countedInPlateau(base: StreetSection, target: number, median: number, dirs: 1 | 2): StreetSection {
+  const isEstimate = base.basis === "width";
+  if (!isEstimate) return base;
+  const lanes = lanesInCarriageway(target, median, dirs);
+  if (lanes <= base.lanes) return base;
+  const span = target - median - 2 * STREET.shoulder;
+  const drawnLane = Math.min(STREET.laneWidth, span / (dirs * lanes));
+  const shoulder = (target - median - dirs * lanes * drawnLane) / 2;
+  return {
+    ...base,
+    lanes,
+    laneWidth: drawnLane,
+    shoulderL: shoulder,
+    shoulderR: shoulder,
+    median,
+    basis: "plateau",
+    forward: base.forward > 0 ? lanes : 0,
+    backward: base.backward > 0 ? lanes : 0,
+    carriageway: target,
+  };
+}
+
+/**
  * A section fitted to PLATEAU's measured carriageway (LaneEvidence.plateau), never past the GSI
- * 幅員. The lanes keep their count (a count from JARTIC or OSM is not taken away because PLATEAU
+ * 幅員. Without a JARTIC or OSM count, the lanes are counted in it first (countedInPlateau). The
+ * lanes keep their count (a count from JARTIC or OSM is not taken away because PLATEAU
  * measured narrower: often a stretch of parking bays, or one carriageway of a road drawn as two;
  * the design review's call). Wider than without PLATEAU: the same lanes at the same width,
  * PLATEAU's 島 as the 中央帯 where it is wider, and the rest as 路肩, so the edge lines stay by the
@@ -229,13 +273,14 @@ export function resolveSection(
  * lane (NARROWEST_LANE) and no further, the 路肩 and 中央帯 kept.
  */
 function fittedToPlateau(
-  base: StreetSection,
+  given: StreetSection,
   width: number,
   plateau: { width: number; median: number },
 ): StreetSection {
   const target = Math.min(width, plateau.width);
-  const isOneWay = base.forward === 0 || base.backward === 0;
+  const isOneWay = given.forward === 0 || given.backward === 0;
   const dirs = isOneWay ? 1 : 2;
+  const base = countedInPlateau(given, target, isOneWay ? 0 : plateau.median, dirs);
   const isWider = target > base.carriageway + 1e-9;
   if (isWider) {
     const lanesWidth = dirs * base.lanes * base.laneWidth;

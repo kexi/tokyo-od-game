@@ -66,6 +66,29 @@ export const WHOLE_ROAD_81_REACH: Assumption<number> = {
     "未確認。JARTIC の 81 の両方向の行は上下線と地下道をまとめた中心線 1 本で、上下分離の道の地上の車道は線から 7〜20 m 離れる（京橋二丁目の昭和通りで最大 19.9 m、届き max(6, 幅員/2 + 2) の 6.5 m では付かなかった）。20 m では余裕が 0.1 m、20〜25 m の帯では線の反対側にも車道がある割合が約 2 割に落ちるので 22 m。LineGrid は 25 m 格子の 3×3 しか見ないので 25 m を超えられない。並走する別の道に付く過剰一致は幾何の目安で 13 % 前後（地図の正解は無い）。片側の行には使わない（片側の行は自分の側の車道の上に描かれ、上下線をまとめた線ではない）",
 };
 
+/**
+ * Width a lane is counted at when a street's lanes are estimated from PLATEAU's carriageway (no
+ * JARTIC or OSM count): 第四種第二級 (構造令 第5条第4項, 3 m), the narrower class, so a carriageway
+ * is not read as more lanes than it holds at the lanes it is drawn with (3.25 m where there is room).
+ */
+export const COUNTED_LANE: Assumption<number> = {
+  value: 3,
+  verified: false,
+  reason:
+    "未確認。車線数を PLATEAU の車道幅から推定するときの 1 車線の幅。構造令 第5条第4項の第四種第二級の 3 m（第一級は 3.25 m）。どちらの級かを決めるデータが無いので、車線を多く数えすぎない方の値を置いた",
+};
+
+/**
+ * Whether the estimate from PLATEAU's carriageway leaves room for a 停車帯 (構造令 第9条, 2.5 m) on
+ * each direction's left before it counts lanes.
+ */
+export const PARKING_BAND_RESERVED: Assumption<boolean> = {
+  value: true,
+  verified: false,
+  reason:
+    "未確認。けいさんの決定（2026-12-12、道路と車線の作り直し）。丸の内〜銀座 25 タイルで、幅に対して車線が足りない 703 区間のうち 598 区間が PLATEAU の幅 7〜9 m の一方通行で、停車帯を見込まないとその多くが 2 車線になる。銀座の 8 m 前後の一方通行は 1 車線と停車・荷さばきの帯が多いという見立てによる（区間ごとには確かめていない）",
+};
+
 /** ◇ (210)'s outline width. */
 export const DIAMOND_LINE: Assumption<number> = {
   value: 0.2,
@@ -92,6 +115,8 @@ export const CROSSWALK_DEPTH: Assumption<number> = {
 export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   PAVED_FROM,
   NARROWEST_LANE,
+  COUNTED_LANE,
+  PARKING_BAND_RESERVED,
   JARTIC_TOTAL_TEST,
   JARTIC_BLANK_MOST,
   MEDIAN_MOST,
