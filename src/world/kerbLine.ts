@@ -23,7 +23,7 @@ export class KerbLine {
   /**
    * @param isPaving whether (x, z) (local) is on paving drawn.
    * @param isAsphalt whether (x, z) is on PLATEAU's carriageway drawn (車道部・車道交差部), which can
-   * reach past the street's 幅員: a pole there stood on the asphalt (Mac, #317: 46 signal poles).
+   * reach past the street's 幅員: where no 歩道 is drawn, things step off it (offAsphalt).
    */
   constructor(
     readonly isPaving: (x: number, z: number) => boolean,
@@ -37,7 +37,8 @@ export class KerbLine {
    * street's 歩道 edge to REACH_OUT past the kerb the 幅員 gives. Kept at `wanted` where no paving
    * begins there, or where the spot found is not on paving (a 歩道 narrower than `kerbM`). On a 歩道
    * too narrow to leave WALK_CLEAR behind it, nearer the kerb, down to `least`. Never nearer than
-   * LANE_CLEAR to the lanes the cars drive (a street whose line runs off PLATEAU's).
+   * LANE_CLEAR to the lanes the cars drive (a street whose line runs off PLATEAU's). `isOffAsphalt`:
+   * where no 歩道 is drawn, off PLATEAU's carriageway drawn too (signal poles; offAsphalt).
    */
   across(
     seg: Segment,
@@ -47,6 +48,7 @@ export class KerbLine {
     wanted: number,
     kerbM: number,
     least = kerbM,
+    isOffAsphalt = false,
   ): number {
     const len = Math.hypot(dir.x, dir.z) || 1;
     const ux = (side * dir.z) / len;
@@ -75,18 +77,31 @@ export class KerbLine {
       }
       wasOn = isOn;
     }
+    return isOffAsphalt ? this.offAsphalt(pos, ux, uz, wanted, least) : wanted;
+  }
+
+  /**
+   * No 歩道 drawn: `wanted` moved just off PLATEAU's carriageway drawn, `least` past its edge, where
+   * that reaches past the 幅員 (46 signal poles stood on it, #320's measure). Kept where it is off
+   * the asphalt already, or the asphalt goes on past REACH_OUT (a junction). Why only signal poles,
+   * and moved, not dropped: PLATEAU's 車道部 takes the 路側帯 in, where the sign posts of streets with
+   * no 歩道 rightly stand; counting it as road dropped 398 of 丸の内's 1,541 (Mac, #324's first push).
+   */
+  private offAsphalt(pos: Vector3, ux: number, uz: number, wanted: number, least: number): number {
+    const isOnAsphalt = (d: number) => this.isAsphalt(pos.x + ux * d, pos.z + uz * d);
+    if (!isOnAsphalt(wanted)) return wanted;
+    for (let d = wanted + SCAN_STEP; d < wanted + REACH_OUT + SCAN_STEP; d += SCAN_STEP)
+      if (!isOnAsphalt(d)) return edgeBetween((x) => !isOnAsphalt(x), d - SCAN_STEP, d) + least;
     return wanted;
   }
 
   /**
-   * Whether `p` stands in a street within `margin` (m): on PLATEAU's carriageway drawn (off paving),
-   * or in a street's 幅員 (carriagewaysAt), but on paving drawn only in its lanes (carriagewayWidth):
+   * Whether `p` stands in a street within `margin` (m): in a street's 幅員 (carriagewaysAt), but on
+   * paving drawn only in its lanes (carriagewayWidth):
    * the 幅員 takes the 歩道 in where its edge lies past the kerb, and a thing moved to the kerb drawn
    * stands inside it.
    */
   inRoad(graph: Pick<RoadGraph, "carriagewaysAt" | "nearestOn">, p: Vector3, margin: number): boolean {
-    const isOnAsphalt = !this.isPaving(p.x, p.z) && this.isAsphalt(p.x, p.z);
-    if (isOnAsphalt) return true;
     const streets = graph.carriagewaysAt(p, margin);
     if (streets.length === 0 || !this.isPaving(p.x, p.z)) return streets.length > 0;
     return streets.some(({ seg }) => graph.nearestOn(seg, p).dist < carriagewayWidth(seg) / 2 + margin);
