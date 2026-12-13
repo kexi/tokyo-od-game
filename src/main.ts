@@ -1037,8 +1037,8 @@ async function main(): Promise<void> {
     plan?: {
       graph: RoadGraph;
       polys: PavementPolygon[];
-      /** Each planned piece's middle (local): where a building that came later is looked for. */
-      centres: Vector3[];
+      /** Points along each planned piece's middle (local): where a building that came later is looked for. */
+      points: Vector3[];
       summary: ReturnType<typeof planSummary> & { ms: number };
       /** A building came over a planned piece after the plan: plan again. */
       isStale?: boolean;
@@ -1064,6 +1064,8 @@ async function main(): Promise<void> {
     const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
     const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
     if (!isPlannable || isPlanned) return;
+    // Buildings that came before this plan are in its look; those that come while it runs are not.
+    wallsWaiting.length = 0;
     const started = performance.now();
     const steps = planSidewalkSteps({
       graph,
@@ -1074,12 +1076,20 @@ async function main(): Promise<void> {
     });
     const plan = await work.run(steps);
     const ms = Math.round(performance.now() - started);
-    const centres = plan.polygons.map(({ rings: [ring] }) => {
-      const c = new Vector3();
-      for (let i = 0; i + 1 < ring.length; i += 2) c.add(frame.toLocal(ring[i + 1], ring[i], 0));
-      return c.divideScalar(ring.length / 2);
+    // A piece's ring is its inner edge forward and its outer edge back, a point every 2 m.
+    const points = plan.polygons.flatMap(({ rings: [ring] }) => {
+      const pts: Vector3[] = [];
+      for (let i = 0; i + 1 < ring.length; i += 2) pts.push(frame.toLocal(ring[i + 1], ring[i], 0));
+      const half = pts.length / 2;
+      return pts.slice(0, half).map((p, k) =>
+        p
+          .clone()
+          .add(pts[pts.length - 1 - k])
+          .multiplyScalar(0.5),
+      );
     });
-    paving.plan = { graph, polys: plan.polygons, centres, summary: { ...planSummary(plan), ms } };
+    paving.plan = { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
+    checkWalls();
   };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
@@ -1187,15 +1197,29 @@ async function main(): Promise<void> {
   const PLAN_WALLS_WAIT_MS = 2000;
   let planWallsTimer: ReturnType<typeof setTimeout> | null = null;
   /**
-   * A tile's buildings can be hit from now on (Buildings.onWalls): if one stands over a planned
-   * 歩道 (planned before it came), plan again once the buildings have stopped coming for a while.
+   * Buildings that came (Buildings.onWalls) since the plan was made, not yet looked at: kept while a
+   * new plan is waited for or made, and looked at against it once it is in.
    */
+  const wallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
+  /** A tile's buildings can be hit from now on: look for them over the planned 歩道. */
   const planWallsCame = (centre: Vector3, radius: number) => {
+    if (isSidewalkPlanOff) return;
+    wallsWaiting.push({ centre: centre.clone(), radius });
+    checkWalls();
+  };
+  /**
+   * If a building that came after the plan stands over a planned 歩道 (a point every 2 m along its
+   * middle), plan again once the buildings have stopped coming for a while.
+   */
+  const checkWalls = () => {
     const plan = lastPaving?.plan;
+    // No plan: the next one looks for every building there is.
+    if (!plan) wallsWaiting.length = 0;
     if (!plan || plan.isStale) return;
-    const isUnder = plan.centres.some(
-      (c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z),
+    const isUnder = wallsWaiting.some(({ centre, radius }) =>
+      plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
     );
+    wallsWaiting.length = 0;
     if (!isUnder) return;
     plan.isStale = true;
     if (planWallsTimer !== null) clearTimeout(planWallsTimer);
