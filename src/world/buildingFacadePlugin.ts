@@ -3,7 +3,7 @@ import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
-import { liftOpenStructures } from "./openStructures";
+import { liftOpenStructures, openOverStreets } from "./openStructures";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -121,10 +121,11 @@ export class BuildingFacadePlugin {
         const readStart = performance.now();
         const { records, source, open } = readBuildingRecords(scene, mesh);
         if (records) this.records.set(mesh, records);
-        // 無壁舎 (decks, platform roofs) become slabs over open ground before anything reads the walls.
-        if (open) liftOpenStructures(mesh.geometry, mesh.matrixWorld, open);
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
+        // 無壁舎 a street runs under (decks, platform roofs) become slabs before anything reads the walls.
+        const lift = open ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open) : null;
+        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift);
         const data = await this.compute.prepare(
           mesh.geometry,
           mesh.matrixWorld,

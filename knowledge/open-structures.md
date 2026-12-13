@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: 無壁舎（デッキ・駅の上屋）を宙に浮いた板として描く
-description: PLATEAU LOD1 は全部の建物を地面から計測高さまで押し出すので、bldg:class が 普通無壁舎・堅ろう無壁舎（壁の無い屋根：ペデストリアンデッキ、駅の上屋、上屋根）が道路をまたぐ所で壁になり、道をふさいでいた（秋葉原駅前のダイビル〜UDX のデッキ）。無壁舎は屋根から 1 m だけを残し、下を開ける。下に 4.5 m（構造令 第12条）空かない低いものはそのまま。
+description: PLATEAU LOD1 は全部の建物を地面から計測高さまで押し出すので、bldg:class が 普通無壁舎・堅ろう無壁舎（壁の無い屋根：ペデストリアンデッキ、駅の上屋、上屋根）が道路をまたぐ所で壁になり、道をふさいでいた（秋葉原駅前のダイビル〜UDX のデッキ）。無壁舎のうち地理院の街路が下を通るものだけ、屋根から 1 m を残して下を開ける。下に 4.5 m（構造令 第12条）空かない低いもの、下に街路の無いもの（料金所の屋根など）はそのまま。
 tags: [plateau, roads, rendering]
 status: draft
 stale_after: 2027-06-13T00:00:00Z
@@ -12,7 +12,7 @@ sources:
     title: 秋葉原駅前の建物と道路
     author: claude-opus-5-5
   - id: tests
-    resource: tests/openStructures.test.ts（無壁舎の見分け、デッキを板にする・建物と低い無壁舎は変えない、feature id の無いメッシュ、bldg:class を readBuildingRecords で読むこと）
+    resource: tests/openStructures.test.ts（無壁舎の見分け、デッキを板にする・建物と低い無壁舎は変えない、feature id の無いメッシュ、街路が下を通るものだけ選ぶこと、bldg:class を readBuildingRecords で読むこと）
     title: テスト
     author: claude-opus-5-5
 ---
@@ -27,11 +27,17 @@ sources:
 
 # 直し
 
-`src/world/openStructures.ts`。近景のタイルを読み込んだとき（`BuildingFacadePlugin.processTileModel`、外壁の計算より前）に、`bldg:class` に「無壁舎」を含む建物の頂点のうち、屋根の高さ − `OPEN_SLAB`（1 m、仮定）より下のものをその高さまで楕円体の上向きに持ち上げる。
+`src/world/openStructures.ts`。近景のタイルを読み込んだとき（`BuildingFacadePlugin.processTileModel`、外壁の計算より前）に、`bldg:class` に「無壁舎」を含み、下を街路が通る（次の節）建物の頂点のうち、屋根の高さ − `OPEN_SLAB`（1 m、仮定）より下のものをその高さまで楕円体の上向きに持ち上げる。
 
 - LOD1 の壁は地面から屋根までの 1 枚の四角なので、持ち上げても壁・屋根・底の閉じた箱のまま、薄くなるだけ。外壁の計算・ランドマークの切り抜きが読む ECEF の写し・三角形から作るコライダーは、どれも持ち上げた後の形を見る（車は下をくぐれる）。
 - 板の下が 4.5 m（`CLEARANCE_HEIGHT`、構造令 第12条の建築限界）に満たない低い無壁舎（カーポート、ガソリンスタンドの上屋の一部）は変えない。下を車が通らず、膝の高さの板は当たるだけのため。
 - 列は `readBuildingRecords`（`buildingRecords.ts`）が用途・階数と同じ表（b3dm の batch table か 3D Tiles 1.1 の property table）から読み、`open` として返す。batch table に触ってよいのはこの関数と `dropLoadRecords` だけ（`tests/loadRecords.test.ts`）。
+
+# 下に街路があるものだけ（2026-12-13 の訂正）
+
+最初の版（PR #270）は無壁舎を全部板にした。すると下に街路の無いもの、たとえば汐留・浜崎橋のランプの料金所の屋根（壁の無い 1 階建て）が、柱も高架も無い宙に浮いた板になった。LOD1 には柱が無いので、下を通る物が無い所では板は浮いて見えるだけになる。
+
+今は `openOverStreets` で、無壁舎の頂点の凸包（上から見た外形）を地理院の z16 タイルの街路の中心線（`roadLinesOfTile` の地上の線。都市高速とトンネルは除く）と比べ、中心線の点が凸包の中にあるか、辺と交わるものだけを持ち上げる。タイルは道路の層と同じキャッシュ（`gsiVectorTile`）から読む。読めないタイルの所は板にしない（前の形のまま）。
 
 # 残り・確かめていないこと
 
