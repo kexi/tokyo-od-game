@@ -1,0 +1,10 @@
+{
+ "source": "OpenStreetMap contributors (ODbL 1.0)",
+ "osmTimestamp": "2026-10-03T20:20:50Z",
+ "box": [139.56, 35.52, 139.92, 35.82],
+ "booths": [
+  { "id": 7580273923, "lon": 139.77726, "lat": 35.63486, "kind": "booth" },
+  { "id": 9695445779, "lon": 139.76155, "lat": 35.66175, "kind": "booth" },
+  { "id": 10120726982, "lon": 139.75027, "lat": 35.65354, "kind": "booth" }
+ ]
+}
