@@ -282,6 +282,9 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
     Grid neighbours(4);
     const Kerbs& kerbs = city.kerbs;
     int inMouth = 0, indoors = 0;
+    const auto& islands = city.street.signalIslands;
+    const auto protectedBases =
+        std::count_if(islands.begin(), islands.end(), [&](Point p) { return distance(p, center) <= radius; });
     for (size_t i = 0; i < city.street.posts.size(); ++i) {
         const auto& post = city.street.posts[i];
         const auto p = post.p;
@@ -347,6 +350,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"onRoad", onRoad},
             {"pavedByKind", pavedByKind},
             {"onRoadByKind", onRoadByKind},
+            {"protectedBases", protectedBases},
             {"inLanes", lanes},
             {"inCrossing", crossings},
             {"overheadClashes", overhead},

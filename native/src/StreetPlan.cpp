@@ -45,7 +45,7 @@ class Planner {
         });
         return clear;
     }
-    bool clearCurb(Point p, float radius, float height) const {
+    bool clearCurb(Point p, float radius, float height, bool protect = false) const {
         const bool clear = freePost(p, std::max(rules::POST_APART_M, 2 * radius)) &&
                            city.kerbs.clear(p, radius) && city.roadGap(p) >= rules::LANE_CLEAR;
         if (!clear)
@@ -53,7 +53,14 @@ class Planner {
         const auto surface = city.surfaceAt(p);
         const bool junction =
             surface != Feature::Walk && surface != Feature::Island && city.junctionGap(p) < .24f;
-        if (junction || surface == Feature::Water)
+        // A surveyed junction can be an irregular polygon well beyond the
+        // circular centre used by junctionGap. Its asphalt is never a kerb.
+        const bool roadway = surface == Feature::Carriageway || surface == Feature::Junction;
+        if (junction || roadway != protect || surface == Feature::Water)
+            return false;
+        // An island needs room for its entire kerb and a buffer around it.
+        if (protect && (city.roadGap(p) < radius + .6f || city.junctionGap(p) < radius + .6f ||
+                        city.crossingGap(p) < radius + rules::MOUTH_SIDE_M || city.nearCut(p, radius)))
             return false;
         const float y = city.surfaceHeight(p);
         return !city.inBuilding(p, y) && !city.blocked(p, y, std::max(.32f, radius)) &&
@@ -63,7 +70,7 @@ class Planner {
         const auto surface = city.surfaceAt(p);
         if (surface == Feature::Walk || surface == Feature::Island)
             return 0;
-        return surface == Feature::Carriageway || surface == Feature::Junction ? 6.f : 3.f;
+        return 3.f;
     }
     std::optional<Point> mount(Point center, Point dir, float halfWidth, float laneEdge, bool lamp) const {
         const float setback = lamp ? rules::SETBACK : rules::SIGN_KERB;
@@ -73,9 +80,10 @@ class Planner {
         const float step = rules::POST_APART_M;
         float best = 1e6f;
         std::optional<Point> chosen;
-        for (float shift : {0.f, step, -step, 2 * step, -2 * step, 2.4f, -2.4f, 3.6f, -3.6f}) {
+        for (float shift :
+             {0.f, step, -step, 2 * step, -2 * step, 2.4f, -2.4f, 3.6f, -3.6f, 4.8f, -4.8f, 6.f, -6.f}) {
             const float cost = std::abs(shift);
-            if (cost >= best)
+            if (cost >= best || (!lamp && cost > 4.8f))
                 break;
             const auto origin = center + dir * shift;
             const auto at = city.kerbAcross(origin, out, halfWidth, laneEdge, setback, least);
@@ -102,36 +110,71 @@ class Planner {
         float best = 1e5f;
         Point base{};
         float arm = 0;
-        // Start on the far side of the junction. A right-turn pocket or an angled street can
-        // occupy that kerb, in which case the near-side foot is a better support.
-        for (float along : {0.f, 1.5f, 3.f, -1.5f, 4.5f, 6.f, -3.f, 8.f, 10.f, 13.f, -distanceToLine + 2,
-                            -distanceToLine - 1}) {
+        // Search out from either kerb. If the far left pavement is missing,
+        // a head over the same approach may hang from the opposite side.
+        const auto trySide = [&](float side, float along, bool wider, bool protect = false) {
             const auto origin = start + d * along;
-            const float offset = city.kerbAcross(origin, l, laneEdge, laneEdge, rules::SIGNAL_POLE_KERB,
-                                                 rules::POLE_KERB_LEAST);
-            for (float across : {offset, laneEdge + .72f, laneEdge + 1.45f, laneEdge + 2.2f, laneEdge + 3.1f,
-                                 laneEdge + 4.1f, laneEdge + 5.4f}) {
+            const auto offset = city.kerbAcross(origin, l * side, laneEdge, laneEdge, rules::SIGNAL_POLE_KERB,
+                                                rules::POLE_KERB_LEAST);
+            const auto consider = [&](float across) {
                 const float cost = std::abs(along) * .55f + std::abs(across - offset) * .75f;
+                if (across - laneEdge > 9.7f)
+                    return;
                 if (cost >= best)
-                    continue;
-                const auto candidate = origin + l * across;
+                    return;
+                const auto candidate = origin + l * (across * side);
                 const float rank = cost + sitingPenalty(candidate);
+                const auto radius = protect ? StreetPlan::islandRadius : rules::FOOT;
                 if (rank >= best ||
-                    !clearCurb(candidate, rules::FOOT,
-                               catalog.street.vehicle.height + catalog.street.vehicle.hang + .3f))
-                    continue;
-                const auto reach = clamp(across - laneEdge + std::min(1.75f, laneEdge), 2.4f, 6.4f);
-                const auto target = candidate - l * reach - d * .07f;
+                    !clearCurb(candidate, radius,
+                               catalog.street.vehicle.height + catalog.street.vehicle.hang + .3f, protect))
+                    return;
+                const auto reach =
+                    clamp(across - laneEdge + std::min(1.75f, laneEdge), 2.4f, wider ? 8.2f : 6.4f);
+                const auto target = candidate - l * (reach * side) - d * .07f;
                 const float top = city.surfaceHeight(target) + catalog.street.vehicle.height +
                                   catalog.street.vehicle.hang + .25f;
                 if (city.ceiling(candidate, rules::FOOT) <= top || city.ceiling(target, .8f) <= top)
-                    continue;
+                    return;
                 best = rank;
                 base = candidate;
-                arm = reach;
+                arm = reach * side;
+            };
+            if (protect) {
+                for (int i = 4; i <= 11; ++i)
+                    consider(laneEdge + .4f * i);
+                return;
+            }
+            consider(offset);
+            if (wider) {
+                for (int i = 1; i <= 24; ++i)
+                    consider(laneEdge + .4f * i);
+                return;
+            }
+            for (float extra : {.72f, 1.45f, 2.2f, 3.1f, 4.1f, 5.4f})
+                consider(laneEdge + extra);
+        };
+        for (float along : {0.f, 1.5f, 3.f, -1.5f, 4.5f, 6.f, -3.f, 8.f, 10.f, 13.f, -distanceToLine + 2})
+            trySide(1, along, false);
+        if (!arm) {
+            const int whole = std::min(90, int(std::ceil(distanceToLine + 19)));
+            for (int step = 1; step <= whole; ++step) {
+                const auto along = step - distanceToLine;
+                trySide(1, along, true);
+                trySide(-1, along, true);
             }
         }
-        if (arm <= 0)
+        // Some surveyed intersections cover an entire square. Only when
+        // neither pavement is reachable, build a raised base clear of traffic.
+        if (!arm) {
+            for (int step = 0; step <= 14; ++step) {
+                trySide(1, float(step), false, true);
+                trySide(-1, float(step), false, true);
+            }
+            if (arm)
+                plan.signalIslands.push_back(base);
+        }
+        if (!arm)
             return;
         const Point center = base - l * arm - d * .07f;
         const auto y = city.surfaceHeight(center) + catalog.street.vehicle.height;
@@ -149,8 +192,9 @@ class Planner {
             const float half = distance(c.a, c.b) * .5f;
             const auto at =
                 city.kerbAcross(c.center(), d, half, half, rules::PED_POLE_KERB, rules::POLE_KERB_LEAST);
-            for (float extra : {0.f, 1.5f, 3.2f, 4.5f}) {
-                for (float shift : {3.2f, -3.2f, 4.5f, -4.5f, 6.f, -6.f, 2.6f, -2.6f}) {
+            for (float extra : {0.f, .7f, 1.5f, 2.3f, 3.2f, 4.5f, 5.4f}) {
+                for (float shift :
+                     {3.2f, -3.2f, 4.5f, -4.5f, 6.f, -6.f, 2.6f, -2.6f, 3.8f, -3.8f, 5.2f, -5.2f}) {
                     const auto candidate = c.center() + d * (at + extra) + left(d) * shift;
                     const float cost = extra + std::abs(std::abs(shift) - 3.2f) * .5f;
                     if (cost >= best)

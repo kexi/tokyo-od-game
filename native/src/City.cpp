@@ -720,6 +720,15 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     buildWalkways();
     // Traffic controls must keep their sites when optional shopfronts change.
     street = planStreet(*this, catalog);
+    for (const auto p : street.signalIslands) {
+        Ring ring;
+        constexpr int sides = 16;
+        for (int i = 0; i < sides; ++i)
+            ring.push_back(p + heading(2 * pi * i / sides) * StreetPlan::islandRadius);
+        const auto box = bounds(ring);
+        surfaces.add(int(polygons.size()), box.lo, box.hi);
+        polygons.push_back({Feature::Island, {std::move(ring)}});
+    }
     kerbside::furnish(*this, catalog);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {

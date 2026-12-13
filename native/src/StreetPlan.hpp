@@ -33,6 +33,8 @@ struct SignalSitePlan {
     bool pedestrian;
 };
 struct StreetPlan {
+    static constexpr float islandRadius = .7f;
+    vector<Point> signalIslands;
     vector<StreetPost> posts;
     vector<StreetSign> signs;
     vector<SignalSitePlan> heads;

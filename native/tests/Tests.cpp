@@ -1319,6 +1319,38 @@ void checkGuides(City& city, const Catalog& catalog) {
     require(planGuides(city, catalog, [](Point, float) { return false; }).empty(),
             "a board is omitted if all its pole sites are occupied");
 }
+void checkSignalBases(City& city, const Catalog& catalog) {
+    const Point origin{17800, 5000};
+    const auto p = [&](float x, float z) { return origin + Point{x, z}; };
+    city.center = origin;
+    city.surfaces = Grid(24);
+    city.junctions = Grid(40);
+    city.crossings.clear();
+    city.kerbs = {};
+    city.signage = {};
+    Road road;
+    road.a = p(0, -80);
+    road.b = p(0, 80);
+    road.width = 7;
+    road.forward = road.backward = 1;
+    city.graph.build({road});
+    city.graph.signals.push_back({origin, {0, 1}, 0});
+    city.graph.stops.push_back({p(0, -8), {0, 1}, 3.25f, 0, false, origin, 8, {0, 1}});
+    const auto addSurface = [&](Feature::Kind kind, const Ring& points) {
+        city.surfaces.add(int(city.polygons.size()), points[0], points[2]);
+        city.polygons.push_back({kind, {points}});
+    };
+    addSurface(Feature::Junction, {p(-50, -50), p(50, -50), p(50, 50), p(-50, 50)});
+    const auto square = planStreet(city, catalog);
+    require(square.signalIslands.size() == 1 && square.heads.size() == 1 &&
+                distance(square.signalIslands[0], square.heads[0].base) < .01f &&
+                city.roadGap(square.heads[0].base) >= StreetPlan::islandRadius + .6f,
+            "a broad paved square gets a raised signal base clear of the full lane width");
+    addSurface(Feature::Walk, {p(5, -25), p(8, -25), p(8, 30), p(5, 30)});
+    const auto curb = planStreet(city, catalog);
+    require(curb.signalIslands.empty() && curb.heads.size() == 1 && city.onSidewalk(curb.heads[0].base),
+            "an available pavement on either side takes priority over building a signal island");
+}
 void checkKerbside(City& city, const Catalog& catalog) {
     const Point origin{22000, 4000};
     const auto p = [&](float x, float z) { return origin + Point{x, z}; };
@@ -1629,6 +1661,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkWalkways(city);
     checkUnderpass(city);
     checkGuides(city, catalog);
+    checkSignalBases(city, catalog);
     checkBore(city);
     checkKerbside(city, catalog);
     checkWater(city);

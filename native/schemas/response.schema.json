@@ -684,6 +684,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "protectedBases": {
+          "type": "integer",
+          "minimum": 0
+        },
         "overheadClashes": {
           "type": "integer",
           "minimum": 0
@@ -729,6 +733,7 @@
         "onRoad",
         "pavedByKind",
         "onRoadByKind",
+        "protectedBases",
         "inLanes",
         "inCrossing",
         "overheadClashes",
