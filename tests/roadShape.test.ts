@@ -18,6 +18,8 @@ import {
   type SidewalkPolygon,
 } from "../src/world/shapeRules/rules";
 import { planSidewalks } from "../src/world/sidewalkPlan";
+import { crosswalkCutDowns, KerbCutDowns } from "../src/world/kerbCutDowns";
+import { PolygonIndex } from "../src/world/polygonIndex";
 import { placeFrame, roadsOf, tileData } from "./roadFixtures";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "road-shape");
@@ -54,9 +56,13 @@ const noXw = { lines: [], ends: [] };
  *   W3 34 (139 on PLATEAU's alone: the plan gives a 5.5 m street not on PLATEAU's carriageway its
  *   歩道; the 34 are sides where another street, a fold of the street, LOD2's road areas or
  *   PLATEAU's own lie in the way); W4 45 (11 on PLATEAU's alone: the plan's 歩道 stops where another
- *   carriageway is beside it); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high); K2 175 (109
- *   on PLATEAU's alone: every 横断歩道 end on a 歩道 steps up 15 cm, no cut-downs yet, a later PR
- *   brings it to 0). S4 57 with the plan (56 without): one 5 m² piece at a bend of a 4.9 km line.
+ *   carriageway is beside it); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high, lower only in
+ *   a cut-down, which K1 does not judge); S4 57 with the plan (56 without): one 5 m² piece at a bend
+ *   of a 4.9 km line.
+ * - K2 1 (2026-12-13, kerbCutDowns.ts): each 横断歩道 lowers the paving to a 2 cm step out to 3 m
+ *   past where its 歩道 begins (175 before: every end stepped up 15 cm). With the flat at the
+ *   street's 歩道 edge alone it was 45: GSI's line lies metres off PLATEAU's paving here. The one
+ *   left reads a 歩道 9.5 m out where paving begins 5.5 m out (a crossing street's corner).
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -83,7 +89,15 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     // The 歩道 the game draws: PLATEAU's and the plan's where PLATEAU draws none (sidewalkPlan.ts).
     const plan = planSidewalks({ graph, frame, paving: sidewalks, roadAreas: roads });
     const drawn = [...sidewalks, ...plan.polygons];
-    const { counts } = checkShape({ graph, frame, sidewalks: drawn, roadAreas: roads, applied });
+    // The kerb as the paving draws it: down to 2 cm at each 横断歩道 (kerbCutDowns.ts).
+    const onDrawn = new PolygonIndex(
+      drawn.map((d) => ({ kind: "sidewalk" as const, rings: d.rings })),
+      frame,
+    );
+    const cutDowns = new KerbCutDowns(
+      crosswalkCutDowns(graph, applied?.crossings ?? [], (x, z) => onDrawn.has(x, z)),
+    );
+    const { counts } = checkShape({ graph, frame, sidewalks: drawn, roadAreas: roads, applied, cutDowns });
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
