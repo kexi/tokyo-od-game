@@ -177,7 +177,7 @@ if (!isHeightsOff) {
   heightAt = heightOn(grid);
 }
 const started = performance.now();
-const { graph, plateau } = gameStreetGraph(
+const { graph, applied, plateau } = gameStreetGraph(
   lines,
   { lines: [], ends: [] },
   frame,
@@ -187,7 +187,15 @@ const { graph, plateau } = gameStreetGraph(
 const fitted = graph.segments.filter((seg) => seg.plateau && seg.plateau.source !== "lod1").length;
 const placedByLod1 = graph.segments.filter((seg) => seg.plateau?.source === "lod1").length;
 const named = graph.segments.filter((seg) => seg.plateauRoute).length;
-const { counts, violations } = checkShape({ graph, frame, sidewalks, roadAreas, heightAt, isOverWater });
+const { counts, violations } = checkShape({
+  graph,
+  frame,
+  sidewalks,
+  roadAreas,
+  heightAt,
+  isOverWater,
+  applied,
+});
 const checkMs = Math.round(performance.now() - started);
 
 for (const rule of SHAPE_RULES)

@@ -39,6 +39,18 @@ export const SHAPE_LIMITS = {
   surfaceWaveM: 0.1,
   /** S6: the window (m) the profile is fitted over, centred on each sample. */
   surfaceWindowM: 28,
+  /**
+   * L1: widest asphalt (m) PLATEAU measures outside a street's outer lines on one side, a 車線 of
+   * 第四種第二級 (構造令 第5条, 3 m) wide: a band that wide with no line looks like a lane left out.
+   * A 停車帯 (第9条, 2.5 m) and the 路肩 fit inside it.
+   */
+  unmarkedBandM: 3,
+  /** L2: lane width (m) a direction's lanes are counted at in PLATEAU's carriageway (第5条 第四種第二級). */
+  countedLaneM: 3,
+  /** L3: least share of a marked street's length that carries a longitudinal line. */
+  markedShareMin: 0.5,
+  /** L3: streets shorter than this (m) are not judged (junction to junction, all of it is the box's edge). */
+  markedMinLengthM: 30,
 } as const;
 
 /**
