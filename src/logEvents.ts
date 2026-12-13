@@ -556,6 +556,8 @@ export const LOG_EVENTS = {
     byClass: counts,
     signals: count,
     durationMs: z.number(),
+    /** Of which putting the new lamps in the old ones' place, in one frame (streetLights.ts swapIn). */
+    swapMs: z.number(),
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the

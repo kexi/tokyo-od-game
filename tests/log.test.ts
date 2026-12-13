@@ -292,6 +292,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     byClass: { arterial: 100, main: 200, street: 150, residential: 100, lane: 50 },
     signals: 80,
     durationMs: 22,
+    swapMs: 1.4,
   },
   signboards_placed: {
     buildings: 7359,
