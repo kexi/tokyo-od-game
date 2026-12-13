@@ -129,10 +129,10 @@ Json auditPaving(const Scene& scene, const City& city, Point center, float radiu
             {"overlaps", overlapping},
             {"tiles", std::move(tiles)}};
 }
-Json auditGuides(const Scene& scene, Point origin, Point center, float radius, size_t limit) {
+Json auditGuides(const StreetPlan& street, Point origin, Point center, float radius, size_t limit) {
     vector<std::pair<float, size_t>> nearest;
-    for (size_t i = 0; i < scene.guides.size(); ++i) {
-        const auto gap = distance(scene.guides[i].pole, center);
+    for (size_t i = 0; i < street.guides.size(); ++i) {
+        const auto gap = distance(street.guides[i].pole, center);
         if (gap <= radius)
             nearest.emplace_back(gap, i);
     }
@@ -141,7 +141,7 @@ Json auditGuides(const Scene& scene, Point origin, Point center, float radius, s
     for (const auto& [gap, i] : nearest) {
         if (list.size() == limit)
             break;
-        const auto& guide = scene.guides[i];
+        const auto& guide = street.guides[i];
         const auto face = xyz(guide.center() - guide.travel * (rules::guideRailOffset - .02f),
                               guide.base + rules::OVERHEAD_BOTTOM + guide.height * .5f);
         auto exits = Json::array();
@@ -172,6 +172,98 @@ Json auditGuides(const Scene& scene, Point origin, Point center, float radius, s
     }
     return list;
 }
+Json auditFurniture(const City& city, Point center, float radius, size_t limit) {
+    vector<std::pair<float, size_t>> nearby;
+    std::map<string, int> kinds;
+    int inLanes = 0, onRoad = 0, inBuilding = 0, inMouth = 0, byPost = 0;
+    Grid posts(6);
+    for (size_t i = 0; i < city.street.posts.size(); ++i)
+        posts.add(int(i), city.street.posts[i].p, city.street.posts[i].p);
+    for (size_t i = 0; i < city.furniture.size(); ++i) {
+        const auto& item = city.furniture[i];
+        const float gap = distance(center, item.p);
+        if (gap > radius)
+            continue;
+        nearby.emplace_back(gap, i);
+        ++kinds[item.part->id];
+        bool lane = false, road = false, indoors = false, mouth = false;
+        const auto check = [&](Point p) {
+            const auto kind = city.surfaceAt(p);
+            lane |= city.roadGap(p) < 0;
+            road |= kind == Feature::Carriageway || kind == Feature::Junction;
+            indoors |= city.inBuilding(p, item.y);
+            mouth |= !city.kerbs.clear(p, 0);
+        };
+        check(item.p);
+        for (auto corner : item.corners())
+            check(corner);
+        inLanes += int(lane);
+        onRoad += int(road);
+        inBuilding += int(indoors);
+        inMouth += int(mouth);
+        bool clash = false;
+        posts.visit(item.p, .5f * std::hypot(item.width(), item.part->depth) + .2f, [&](int j) {
+            const auto relative = city.street.posts[j].p - item.p;
+            clash |= std::abs(dot(relative, item.front)) < .5f * item.part->depth + .08f &&
+                     std::abs(cross(relative, item.front)) < .5f * item.width() + .08f;
+        });
+        byPost += int(clash);
+    }
+    std::sort(nearby.begin(), nearby.end());
+    auto items = Json::array();
+    for (const auto& [gap, i] : nearby) {
+        if (items.size() >= limit)
+            break;
+        const auto& item = city.furniture[i];
+        const float h = item.part->height;
+        auto& row = items.emplace_back(Json{{"objectId", i},
+                                            {"kind", item.part->id},
+                                            {"distanceM", rounded(gap)},
+                                            {"position", geodetic(xyz(item.p, item.y))},
+                                            {"widthM", rounded(item.width())},
+                                            {"heightM", rounded(h)},
+                                            {"depthM", rounded(item.part->depth)},
+                                            {"solid", item.solid()},
+                                            {"bearing", std::fmod(540. - yawOf(item.front) / rad, 360.)}});
+        // A parked bicycle can face the wall. Give a replay a clear sightline
+        // from either side of the item, even in a narrow gap between buildings.
+        const float reach = std::max({2.6f, h * 1.7f, item.width() * 1.42f, item.part->depth * 1.28f});
+        const auto aim = xyz(item.p, item.y + (item.overhead() ? .89f : .52f) * h);
+        for (const float turn : {.31f, -.31f, 0.f, 1.24f, -1.24f, pi + .31f, pi - .31f, pi}) {
+            const auto dir = heading(yawOf(item.front) + turn);
+            const auto eye = item.p + dir * reach;
+            if (distance(eye, city.center) >= 449)
+                continue;
+            const float cameraY = item.y + std::min(1.56f, .93f + h * .44f);
+            const auto lateral = std::abs(cross(dir, item.front));
+            const auto along = std::abs(dot(dir, item.front));
+            const float edge = .5f * std::min(item.width() / std::max(lateral, .001f),
+                                              item.part->depth / std::max(along, .001f));
+            bool visible = true;
+            const int steps = int(std::ceil((reach - edge) / .12f));
+            for (int sample = 0; sample + 1 < steps; ++sample) {
+                const auto offset = reach - sample * .12f;
+                const auto p = item.p + dir * offset;
+                const float y = mix(aim.y, cameraY, offset / reach);
+                const bool blocked = city.inBuilding(p, y) || city.blocked(p, y, .075f);
+                if (blocked) {
+                    visible = false;
+                    break;
+                }
+            }
+            if (!visible)
+                continue;
+            row["view"] = {{"eye", geodetic(xyz(eye, cameraY))},
+                           {"lookAt", geodetic(aim)},
+                           {"fov", 49},
+                           {"showCar", false}};
+            break;
+        }
+    }
+    return {{"total", nearby.size()}, {"kinds", kinds},           {"inLanes", inLanes},
+            {"onRoad", onRoad},       {"inBuilding", inBuilding}, {"inMouth", inMouth},
+            {"postClashes", byPost},  {"items", std::move(items)}};
+}
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
@@ -179,8 +271,8 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
     Grid neighbours(4);
     const Kerbs& kerbs = city.kerbs;
     int inMouth = 0, indoors = 0;
-    for (size_t i = 0; i < scene.posts.size(); ++i) {
-        const auto& post = scene.posts[i];
+    for (size_t i = 0; i < city.street.posts.size(); ++i) {
+        const auto& post = city.street.posts[i];
         const auto p = post.p;
         const auto gap = distance(p, center);
         if (gap > radius)
@@ -208,8 +300,9 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
         lanes += int(inLanes);
         crossings += int(inCrossing);
         overhead += int(clash);
-        neighbours.visit(p, rules::POST_APART_M,
-                         [&](int j) { close += int(distance(p, scene.posts[j].p) < rules::POST_APART_M); });
+        neighbours.visit(p, rules::POST_APART_M, [&](int j) {
+            close += int(distance(p, city.street.posts[j].p) < rules::POST_APART_M);
+        });
         neighbours.add(int(i), p, p);
         nearest.emplace_back(gap, i);
     }
@@ -218,7 +311,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
     for (auto [gap, i] : nearest) {
         if (posts.size() >= limit)
             break;
-        const auto& post = scene.posts[i];
+        const auto& post = city.street.posts[i];
         const auto p = post.p;
         const auto geo = unproject(p);
         posts.push_back({{"postId", i},
@@ -250,7 +343,8 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"paving", auditPaving(scene, city, center, radius, limit)},
             {"inBuilding", indoors},
             {"closePairs", close},
-            {"guides", auditGuides(scene, city.center, center, radius, limit)},
+            {"guides", auditGuides(city.street, city.center, center, radius, limit)},
+            {"furniture", auditFurniture(city, center, radius, limit)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {

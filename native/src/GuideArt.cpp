@@ -2,9 +2,8 @@
 #include "Canvas.hpp"
 
 namespace tokyo {
-void mountGuide(Mesh& mesh, Scene& scene, const Materials& materials, size_t index) {
+void mountGuide(Mesh& mesh, Scene& scene, const Materials& materials, const GuideBoard& board, size_t index) {
     using namespace rules;
-    const auto& board = scene.guides.at(index);
     const auto root = pose(board.pole, board.base, yawOf(-board.travel));
     const auto part = [&](const string& model, Mat transform) {
         scene.props.push_back({model, {transform}, board.pole, board.poleHeight + 2, 510});

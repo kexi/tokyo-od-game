@@ -30,10 +30,28 @@ void gpu::gatherLights(Lighting& lights, Uniforms& args, const Scene& scene, con
     const Point eye = {args.eye.x, args.eye.z};
     auto& nearby = lights.lamps;
     size_t count = 0;
+    bool ordered = false;
+    const auto range = [&](F4 lamp) { return squared(eye - Point{lamp.x, lamp.z}); };
+    const auto closer = [&](F4 a, F4 b) { return range(a) < range(b); };
     for (const auto& lamp : scene.lamps) {
-        const float d = distance(eye, {lamp.x, lamp.z});
-        if (d < 145 && count < nearby.size())
+        const float reach = lamp.w < .5f ? 104.f : 124.f;
+        if (range(lamp) > reach * reach)
+            continue;
+        if (count < nearby.size()) {
             nearby[count++] = lamp;
+            continue;
+        }
+        // A nearby shop can appear after every street lamp in the region.
+        // Only pay the cost of ordering lights when the tile mask is full.
+        if (!ordered) {
+            std::make_heap(nearby.begin(), nearby.end(), closer);
+            ordered = true;
+        }
+        if (!closer(lamp, nearby.front()))
+            continue;
+        std::pop_heap(nearby.begin(), nearby.end(), closer);
+        nearby.back() = lamp;
+        std::push_heap(nearby.begin(), nearby.end(), closer);
     }
     args.controls.y = float(count);
     auto& contacts = lights.contacts;

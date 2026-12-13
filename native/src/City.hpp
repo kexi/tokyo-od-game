@@ -1,7 +1,8 @@
 #pragma once
 #include "Core.hpp"
-#include "GuidePlan.hpp"
 #include "Kerbs.hpp"
+#include "Kerbside.hpp"
+#include "StreetPlan.hpp"
 #include "StreetRules.hpp"
 #include <functional>
 #include <memory>
@@ -30,6 +31,7 @@ struct Catalog {
     const Town* town(Point point) const;
     vector<int> search(Point p, const string& query, bool stations = false) const;
     fs::path root;
+    StreetAssets street;
     vector<Place> places;
     vector<GuidePlace> guidePlaces;
     vector<Town> towns;
@@ -189,6 +191,7 @@ struct Node {
     int signal = -1;
     Point adjustment{};
     bool junction() const { return out.size() >= 3; }
+    float markingInset(float trim) const { return std::max(trim, junction() ? radius + .18f : 0.f); }
 };
 enum class Lamp { Green, Yellow, Red };
 enum class WalkLight { Go, Flash, Stop };
@@ -304,6 +307,8 @@ struct City {
     vector<Tree> trees;
     vector<Crossing> crossings;
     vector<WalkLeg> walkLegs;
+    StreetPlan street;
+    vector<kerbside::Item> furniture;
     Kerbs kerbs;
     float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,
                      float least) const;

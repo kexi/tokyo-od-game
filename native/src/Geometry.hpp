@@ -38,6 +38,8 @@ enum Surface : uint32_t {
     Kerbstone,
     TactileDots,
     TactileBars,
+    StreetPaint,
+    VendingDisplay,
     Cabin,
     Instrument,
     TurnLeft,
@@ -86,14 +88,6 @@ struct Joint {
     Mat origin;
     float gain;
 };
-struct Lens {
-    F3 offset{};
-    F4 color{};
-};
-struct SignalModel {
-    std::array<Lens, 3> lenses{};
-    float height = 0, scale = 1, offset = 0, hang = 0;
-};
 struct Materials {
     SignalModel vehicle, walking;
     Mesh panel;
@@ -129,14 +123,7 @@ struct MountedHead {
     int controller, source;
     bool pedestrian;
 };
-struct StreetPost {
-    Point p, facing;
-    float foot, top;
-    string kind;
-};
 struct Scene {
-    vector<StreetPost> posts;
-    vector<GuideBoard> guides;
     vector<Bytes> guideImages;
     vector<TactileBlock> tactile;
     vector<MountedHead> signals;

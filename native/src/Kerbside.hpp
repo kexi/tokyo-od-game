@@ -1,0 +1,31 @@
+#pragma once
+#include "Core.hpp"
+
+namespace tokyo {
+struct City;
+struct Catalog;
+struct Building;
+namespace kerbside {
+struct Part {
+    const char *id, *model;
+    float width, depth, height, range;
+    std::span<const unsigned> tints;
+};
+struct Shares {
+    float vending, bikes, car, plants, aircon, garbage, nobori, board, postbox;
+};
+struct Item {
+    const Part* part;
+    Point p, front;
+    float y;
+    unsigned tint;
+    float stretch = 1;
+    float width() const { return part->width * stretch; }
+    bool overhead() const;
+    bool solid() const;
+    std::array<Point, 4> corners() const;
+};
+int facade(const Building& b);
+void furnish(City& city, const Catalog& catalog);
+} // namespace kerbside
+} // namespace tokyo

@@ -1052,6 +1052,83 @@ void checkGuides(City& city, const Catalog& catalog) {
     require(planGuides(city, catalog, [](Point, float) { return false; }).empty(),
             "a board is omitted if all its pole sites are occupied");
 }
+void checkKerbside(City& city, const Catalog& catalog) {
+    const Point origin{22000, 4000};
+    const auto p = [&](float x, float z) { return origin + Point{x, z}; };
+    city.center = origin;
+    city.survey = {};
+    city.signage = {};
+    city.graph = {};
+    city.junctions = Grid(40);
+    city.cuts = Grid(32);
+    city.streetDecks = Grid(20);
+    city.roadBeds = Grid(14);
+    city.buildingGrid = Grid(35);
+    city.surfaces = Grid(24);
+    city.buildings.clear();
+    city.trees.clear();
+    city.crossings.clear();
+    city.buildWalkways();
+    Road main;
+    main.a = p(-245, 0);
+    main.b = p(245, 0);
+    main.width = 8;
+    main.limit = 30;
+    main.name = "商店街";
+    city.graph.build({main});
+    for (int side : {-1, 1}) {
+        const Ring outline{p(-225, 9 * side), p(225, 9 * side), p(225, 19 * side), p(-225, 19 * side)};
+        auto& b = city.buildings.emplace_back();
+        b.top = 11;
+        for (size_t i = 0; i < outline.size(); ++i) {
+            b.box.add(outline[i]);
+            b.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
+        }
+        city.buildingGrid.add(int(city.buildings.size()) - 1, b.box.lo, b.box.hi);
+    }
+    const auto furnish = [&] {
+        city.furniture.clear();
+        city.obstacles = Grid(30);
+        city.walls.clear();
+        for (const auto& b : city.buildings)
+            for (const auto& [a, c] : b.walls)
+                city.addWall(a, c, -1, b.top);
+        kerbside::furnish(city, catalog);
+    };
+    city.street = {};
+    furnish();
+    const auto expected = city.furniture;
+    require(!expected.empty(), "a street with room between the walls and the road receives shopfronts");
+    for (const auto& item : expected) {
+        for (const auto c : item.corners())
+            require(!city.inBuilding(c, item.y) && city.roadGap(c) > 0,
+                    "the whole footprint fits off the road and outside the building");
+        const auto edge = item.corners().front();
+        if (item.solid())
+            require(city.blocked(edge, item.y, .05f),
+                    "a solid object's footprint participates in collision tests");
+    }
+    std::reverse(city.buildings.begin(), city.buildings.end());
+    city.buildingGrid = Grid(35);
+    for (size_t i = 0; i < city.buildings.size(); ++i) {
+        const auto& box = city.buildings[i].box;
+        city.buildingGrid.add(int(i), box.lo, box.hi);
+    }
+    furnish();
+    require(std::equal(expected.begin(), expected.end(), city.furniture.begin(), city.furniture.end(),
+                       [](const auto& a, const auto& b) {
+                           return a.p == b.p && a.front == b.front && a.part == b.part && a.tint == b.tint;
+                       }),
+            "survey arrival order does not change the shopfronts or their colours");
+    const auto occupied = expected.front().p;
+    city.street.posts.push_back({occupied, {0, 1}, 0, 3, "noEntry"});
+    city.street.feet.add(0, occupied, occupied);
+    furnish();
+    for (const auto& item : city.furniture)
+        require(distance(item.p, occupied) >=
+                    rules::POST_FOOT_M + .5f * std::hypot(item.width(), item.part->depth),
+                "decorations cannot displace a traffic control");
+}
 void checkCity(const Catalog& catalog, Survey survey) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -1086,6 +1163,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkUnderpass(city);
     checkGuides(city, catalog);
     checkBore(city);
+    checkKerbside(city, catalog);
 }
 } // namespace
 int main(int argc, char** argv) try {

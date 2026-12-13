@@ -564,7 +564,7 @@ void architecture(const Catalog& catalog, City& city) {
 }
 } // namespace
 
-Catalog::Catalog(fs::path assets) : root(std::move(assets)) {
+Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     const auto data = root / "data";
     std::ifstream names(root / "names.txt");
     for (string word; std::getline(names, word);)
@@ -711,6 +711,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     graph.controls(source.lights, source.stops, crossings, source.painted);
     buildDeckPiers(source.supports);
     buildWalkways();
+    // Traffic controls must keep their sites when optional shopfronts change.
+    street = planStreet(*this, catalog);
+    kerbside::furnish(*this, catalog);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
         if (road.deck)
@@ -733,6 +736,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"surveyedCrossings", measured},
                        {"crossings", crossings.size()},
                        {"walkLegs", walkLegs.size()},
+                       {"furniture", furniture.size()},
                        {"bridgeSegments", raised},
                        {"fittedRoads", graph.fit.matched},
                        {"shiftedRoads", graph.fit.shifted},

@@ -1,4 +1,5 @@
 #include "Geometry.hpp"
+#include "KerbsideRules.hpp"
 #include <functional>
 
 namespace tokyo {
@@ -78,6 +79,14 @@ class Import {
             m.color = rgb(0x34383c);
         if (name == "Chrome")
             m.kind = Glass;
+        if (file == "models/kerbside.glb") {
+            if (name == "VendingDisplay")
+                m.kind = VendingDisplay;
+            else if (name == "TintCar")
+                m.kind = BodyPaint;
+            else if (name.starts_with("Tint") || name == "StreetsideSigns")
+                m.kind = StreetPaint;
+        }
         if (file == "models/cockpit.glb") {
             m.kind = Cabin;
             if (name.starts_with("Gauge_") || name == "Needle")
@@ -175,28 +184,6 @@ class Import {
             add(assets.models[out], node, matrix_identity_float4x4, false, 0);
     }
 };
-SignalModel readHead(const Json& data, const string& node) {
-    const auto& heads = data.at("heads");
-    const auto it =
-        std::find_if(heads.begin(), heads.end(), [&](const auto& h) { return h.at("node") == node; });
-    if (it == heads.end())
-        throw std::runtime_error("Missing signal head layout " + node);
-    const auto& head = *it;
-    const auto& fitting = data.at("mounts").at(head.at("mount").get<string>());
-    const auto& colors = data.at("lampColours").at(head.at("use").get<string>());
-    SignalModel model;
-    model.scale = fitting.at("drawScale");
-    model.height = fitting.at("centreHeightM");
-    model.offset = fitting.at("offsetM");
-    model.hang = head.at("hangM").get<float>() * model.scale;
-    for (const auto& p : head.at("layout")) {
-        const string name = p.at("lamp");
-        const auto light = name == "green" ? Lamp::Green : name == "red" ? Lamp::Red : Lamp::Yellow;
-        const F3 origin = {p.at("x"), p.at("y"), data.at("lensZM")};
-        model.lenses[int(light)] = {origin, rgb(colors.at(name))};
-    }
-    return model;
-}
 } // namespace
 
 int Assets::addImage(const string& name, std::span<const uint8_t> data) {
@@ -223,20 +210,8 @@ Assets::Assets(const Catalog& catalog) {
         load(name, prefix + ".png");
         load(name + "_mask", prefix + "_mask.png");
     }
-    const auto registry = readJson(root / "assets/signs/game.json");
-    auto loadSign = [&](const string& kind) {
-        const auto& faces = registry.at("kinds").at(kind).at("faces");
-        for (const auto& f : faces) {
-            const auto key = kind == "speed" ? kind + std::to_string(f.at("value").get<int>()) : kind;
-            load(key, "signs/textures/" + f.at("file").get<string>() + ".png");
-            if (kind != "speed")
-                break;
-        }
-    };
-    for (const string kind : {"speed", "stop", "noEntry", "noParking", "noStopping", "crosswalk", "slow"})
-        loadSign(kind);
-    for (const auto& restriction : rules::restrictions)
-        loadSign(restriction.face);
+    for (const auto& [key, path] : catalog.street.faces)
+        load(key, path);
     Import car(*this, root, "models/car.glb");
     car.part("car", "CarHi");
     car.part("taxiHi", "CarHi", true);
@@ -266,9 +241,8 @@ Assets::Assets(const Catalog& catalog) {
     lens("lamp", "lens_led");
     lens("pedStop", "ped_stop");
     lens("pedGo", "ped_go");
-    const auto heads = readJson(root / "assets/signals/heads.json");
-    textures.vehicle = readHead(heads, "SignalHead");
-    textures.walking = readHead(heads, "PedHead");
+    textures.vehicle = catalog.street.vehicle;
+    textures.walking = catalog.street.walking;
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
@@ -285,6 +259,19 @@ Assets::Assets(const Catalog& catalog) {
     for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuideBoard"})
         guide.part(member, member);
     textures.panel = std::move(models.extract("GuideBoard").mapped());
+    Import street(*this, root, "models/kerbside.glb");
+    for (const auto* part : kerbside::catalog) {
+        if (part == &kerbside::sedan)
+            continue;
+        const string key = part->model;
+        street.part(key, key);
+        if (part == &kerbside::noboriA || part == &kerbside::noboriB)
+            street.part(key, "NoboriPole");
+        if (part == &kerbside::standBoard)
+            street.part(key, "StandBoardFace");
+    }
+    for (const string face : {"VendingDisplayA", "VendingDisplayB"})
+        street.part(face, face);
     textures.firstGuide = uint32_t(images.size());
     auto& shadow = models["shadow"];
     shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
@@ -423,7 +410,8 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
             model = active == Lamp::Red ? "pedStop" : "pedGo";
         }
         const auto& lens = spec.lenses[int(active)];
-        objects[model].push_back({simd_mul(head.transform, translate(lens.offset)), lens.color});
+        objects[model].push_back(
+            {simd_mul(head.transform, translate(F3{lens.x, lens.y, lens.z})), rgb(lens.color)});
     }
     for (const auto& transform : frame.arrows)
         objects["arrow"].push_back({transform});

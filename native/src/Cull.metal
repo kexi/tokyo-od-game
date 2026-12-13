@@ -165,7 +165,7 @@ kernel void binLights(constant Globals& g [[buffer(1)]],
     uint3 lampBits=0,actorBits=0;
     if(1.-g.sun.w+.65*g.sky.x+.5*g.up.w>.01){
         for(uint i=0;i<uint(g.controls.y);++i){
-            if(reachesCell(lights[i].xz,center,550.f))lampBits[i>>5]|=1u<<(i&31);
+            if(reachesCell(lights[i].xz,center,lampRangeSquared(lights[i].w)))lampBits[i>>5]|=1u<<(i&31);
         }
     }
     for(uint i=0;i<uint(g.controls.z)/2;++i){

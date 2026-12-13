@@ -5,9 +5,12 @@ enum Surface : uint {
     Matte, Asphalt, PaintLine, Concrete, Wall, Glass, BodyPaint, HeadLight, TailLight, Water,
     Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
-    Kerbstone, TactileDots, TactileBars, Cabin, Instrument, TurnLeft, TurnRight,
+    Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, Cabin, Instrument, TurnLeft, TurnRight,
     BeamLamp, ParkLamp, InteriorMirror
 };
+inline float lampRangeSquared(float power) {
+    return power<.5f ? 12.25f : 550.f;
+}
 struct Globals {
     float4 eye, forward, right, up, sun, sky, lightRight, lightUp, shadowCenter, display, car, travel, controls, cityGrid;
 };
@@ -89,6 +92,7 @@ Varying prepare(Vertex a,Instance model) {
     v.normal=normalize((model.transform*float4(a.normal,0)).xyz);
     v.color=a.color;
     if(a.kind==BodyPaint||a.kind==Light||a.kind==Clothing)v.color=model.tint;
+    if(a.kind==StreetPaint)v.color.rgb*=model.tint.rgb;
     if(a.kind==Foliage&&a.color.w>0)v.color.rgb*=model.tint.rgb;
     v.uv=a.uv;v.kind=a.kind;v.tex=a.tex;v.lights=model.lights;
     return v;
@@ -208,6 +212,7 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
         col+=float3(.04,.046,.06)*mask;
     }
     if(v.kind==Light)col+=albedo*3.;
+    if(v.kind==VendingDisplay)col+=albedo*albedo*(1.2+1.3*(1.-g.sun.w));
     if(v.kind==HeadLight)col+=float3(1.,.96,.79)*(.07+v.lights.x*5.);
     if(v.kind==TailLight)col+=float3(1.,.014,.004)*(.3+v.lights.y*3.8);
     if(v.kind==RoadLight)col+=float3(1.5,1.2,.9)*(v.color.w<-1.?3.:1.-g.sun.w);
@@ -405,6 +410,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(k==ReverseLight&&v.lights.w>1.5)emission=float3(1.4);
     if((k==BlinkerL&&(v.lights.z<-.5||v.lights.z>1.5))||(k==BlinkerR&&v.lights.z>.5))emission=float3(5.,1.25,.02);
     if(k==Light)emission=albedo*albedo*4.;
+    if(k==VendingDisplay)emission=albedo*albedo*(.52+.22*night);
     if(k==RoadLight)emission=albedo*(bore?7.:night*5.+dusk);
     if(k==Guide)emission=albedo*1.4;
     float3 base=pow(max(albedo,float3(.001)),float3(2.2));
@@ -495,13 +501,16 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 #else
         for(uint i=0;i<uint(g.controls.y);i++){
 #endif
-            float3 toLight=lamps[i].xyz-p;
-            const float d2=dot(toLight,toLight);
-            if(d2>550.||toLight.y<0.)continue;
-            const float edge=saturate(1.-d2/550.);
-            float fall=edge*edge*54./(d2+20.);
-            float3 l=normalize(toLight);
-            float3 tint=float3(1.,.82,.57);
+            const float4 lamp=lamps[i];
+            const bool display=lamp.w<.5f;
+            const float3 toLight=lamp.xyz-p;
+            const float d2=max(dot(toLight,toLight),.001f);
+            const float reach=lampRangeSquared(lamp.w);
+            if(d2>reach||toLight.y<0.)continue;
+            const float edge=saturate(1.-d2/reach);
+            const float fall=edge*edge*(display ? 1.86f/(d2+1.f) : 54.f/(d2+20.f));
+            const float3 l=toLight*rsqrt(d2);
+            const float3 tint=display ? float3(.72,.86,1.) : float3(1.,.82,.57);
             float cone=smoothstep(.21,.72,l.y);
             localLight+=tint*fall*cone*(base*(.24+.76*saturate(dot(n,l)))+.1*gloss*pow(saturate(dot(l,r)),13.));
             if(pavement)localLight+=tint*rain*.86*fall*pow(saturate(dot(l,r)),12.);

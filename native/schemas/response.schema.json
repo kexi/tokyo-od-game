@@ -698,6 +698,9 @@
           "items": {
             "$ref": "#/definitions/guideBoard"
           }
+        },
+        "furniture": {
+          "$ref": "#/definitions/furnitureAudit"
         }
       },
       "required": [
@@ -949,25 +952,7 @@
           }
         },
         "view": {
-          "type": "object",
-          "properties": {
-            "eye": {
-              "$ref": "#/definitions/tpPoint"
-            },
-            "lookAt": {
-              "$ref": "#/definitions/tpPoint"
-            },
-            "fov": {
-              "type": "number",
-              "minimum": 5,
-              "maximum": 120
-            },
-            "showCar": {
-              "const": false
-            }
-          },
-          "required": ["eye", "lookAt", "fov", "showCar"],
-          "additionalProperties": false
+          "$ref": "#/definitions/targetView"
         }
       },
       "required": [
@@ -981,6 +966,123 @@
         "measuredKerb",
         "exits"
       ],
+      "additionalProperties": false
+    },
+    "targetView": {
+      "type": "object",
+      "properties": {
+        "eye": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "lookAt": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "fov": {
+          "type": "number",
+          "minimum": 5,
+          "maximum": 120
+        },
+        "showCar": {
+          "const": false
+        }
+      },
+      "required": ["eye", "lookAt", "fov", "showCar"],
+      "additionalProperties": false
+    },
+    "streetItem": {
+      "type": "object",
+      "properties": {
+        "objectId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "position": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "widthM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "depthM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "heightM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "solid": {
+          "type": "boolean"
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": [
+        "objectId",
+        "kind",
+        "distanceM",
+        "position",
+        "widthM",
+        "depthM",
+        "heightM",
+        "solid",
+        "bearing"
+      ],
+      "additionalProperties": false
+    },
+    "furnitureAudit": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kinds": {
+          "$ref": "#/definitions/postCounts"
+        },
+        "inLanes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onRoad": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inMouth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "postClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 150,
+          "items": {
+            "$ref": "#/definitions/streetItem"
+          }
+        }
+      },
+      "required": ["total", "kinds", "inLanes", "onRoad", "inMouth", "inBuilding", "postClashes", "items"],
       "additionalProperties": false
     }
   },
