@@ -35,6 +35,7 @@ import {
   PASS_GAP,
   passPlan,
   placeOnRoute,
+  widthBeyond,
   slantOnPath,
   QUEUE_GAP,
   STANDING_SPEED,
@@ -1078,7 +1079,8 @@ export class AutoDriver {
         h === undefined ? 0 : (o.speed ?? 0) * (Math.sin(h) * place.dir.x + Math.cos(h) * place.dir.z);
       const stoppedFor = o.kind === "parked" ? Infinity : o.key ? (this.stood.get(o.key) ?? 0) : 0;
       const half = o.halfLength ?? (o.kind === "person" ? 0.4 : 2.25);
-      seen.push({ o, at: place.at, lateral: place.lateral, half, along, stoppedFor });
+      const wide = widthBeyond(o, half, place.dir);
+      seen.push({ o, at: place.at, lateral: place.lateral, half, along, stoppedFor, wide });
     };
     for (const o of world.vehicles ?? []) add(o);
     for (const p of world.obstacles) add({ position: p, kind: "person" });
@@ -1188,7 +1190,7 @@ export class AutoDriver {
       return Math.abs(Math.sin(h) * d.x + Math.cos(h) * d.z) > LINED_UP;
     };
     const inLane = vehicles.filter(
-      (s) => s.at > this.at + 0.5 && Math.abs(s.lateral) < IN_LANE && isAligned(s),
+      (s) => s.at > this.at + 0.5 && Math.abs(s.lateral) < IN_LANE + s.wide && isAligned(s),
     );
     const people = seen
       .filter((s) => s.o.kind === "person" && Math.abs(s.lateral) < IN_LANE)
@@ -1213,7 +1215,7 @@ export class AutoDriver {
     const slant = frontSlant(headingSlant, drift, isStanding);
     const noseAt = nosePlace?.at ?? this.at;
     const front = vehicles.find(
-      (s) => s.at > this.at + 0.5 && isInFrontBand(s.lateral, own, slant, s.at - noseAt, band),
+      (s) => s.at > this.at + 0.5 && isInFrontBand(s.lateral, own, slant, s.at - noseAt, band + s.wide),
     );
     this.notePick(vehicles, front, own, band, slant, headingSlant, drift);
     this.looked.front = null;
@@ -1755,7 +1757,7 @@ export class AutoDriver {
       if (isInside) continue;
       // The first slow car in our lane past the start of the zone: room for us beyond it?
       const isSlowPast = (s: Seen) => s.at + s.half > z.start && s.along < 2;
-      const inLane = vehicles.find((s) => isSlowPast(s) && Math.abs(s.lateral) < IN_LANE);
+      const inLane = vehicles.find((s) => isSlowPast(s) && Math.abs(s.lateral) < IN_LANE + s.wide);
       const isRiderNearer = followed !== null && isSlowPast(followed) && (!inLane || followed.at < inLane.at);
       const beyond = isRiderNearer ? followed : inLane;
       if (!beyond) continue;

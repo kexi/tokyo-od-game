@@ -6810,8 +6810,9 @@ async function main(): Promise<void> {
       speed: number,
       heading: number,
       halfLength?: number,
-    ) => list.push({ position, kind: "vehicle", speed, heading, halfLength, key, source });
-    traffic.forEachCar((o, speed, kind) => {
+      halfWidth?: number,
+    ) => list.push({ position, kind: "vehicle", speed, heading, halfLength, halfWidth, key, source });
+    traffic.forEachCar((o, speed, kind, halfWidth) => {
       // A roadway rider (PR B1) is passed within the lane by kerbPass (AutoDriver.kerbRiders, PR A1).
       if (kind === "bicycle") {
         list.push({
@@ -6827,7 +6828,8 @@ async function main(): Promise<void> {
         });
         return;
       }
-      moving("traffic", o, o.position, speed, o.rotation.y, halfLengthOf(kind));
+      // Its width too: the autopilot's bands are widened for a bus's (autoTraffic.ts widthBeyond).
+      moving("traffic", o, o.position, speed, o.rotation.y, halfLengthOf(kind), halfWidth);
     });
     for (const p of traffic.parkedPoses()) {
       list.push({ position: p.position, kind: "parked", heading: p.yaw, key: p.key, source: "parked" });
