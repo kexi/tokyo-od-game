@@ -138,6 +138,7 @@ import {
   START_ENTRANCES,
   START_LANDMARKS,
   startAt,
+  takeStartOutOfUrl,
 } from "./game/startPoint";
 import { searchOnlySpots, StartMap, startSpots } from "./game/startMap";
 import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
@@ -619,6 +620,8 @@ async function main(): Promise<void> {
   const startMapButton = $<HTMLButtonElement>("#opt-start-map");
   startMapButton.addEventListener("click", () => startMap.open());
   startMapButton.disabled = false;
+  // Read: no coordinates left in the address bar (a reload of the tab still starts there).
+  takeStartOutOfUrl();
   // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
   const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
   // Where the day starts and ends (the street the game put the car on). Read and marked before the
@@ -2535,7 +2538,8 @@ async function main(): Promise<void> {
   // (game/placeShare.ts), and in red near 自宅 or the browser's own position.
   const shareDialog = $<HTMLDialogElement>("#share-dialog");
   let sharing: { url: string; nearPrivate: boolean } | null = null;
-  $("#warp-share").addEventListener("click", () => {
+  // From 移動 and from the button under the minimap (#hud-share): the same dialog either way.
+  const openShare = () => {
     const g = frame.toGeodetic(focusPos());
     const pos = { lat: g.lat, lon: g.lon };
     sharing = {
@@ -2545,6 +2549,13 @@ async function main(): Promise<void> {
     $("#share-url").textContent = sharing.url;
     $("#share-near").hidden = !sharing.nearPrivate;
     shareDialog.showModal();
+  };
+  $("#warp-share").addEventListener("click", openShare);
+  $("#hud-share").addEventListener("click", (e) => {
+    // Let go of focus first, as the toolbar does: the closed dialog hands focus back to what had it,
+    // and a focused button would take the next Space as another click.
+    (e.currentTarget as HTMLButtonElement).blur();
+    if (!shareDialog.open) openShare();
   });
   $("#share-confirm").addEventListener("click", () => {
     const now = sharing;

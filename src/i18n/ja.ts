@@ -977,6 +977,8 @@ export const ja = {
   "hud.paused": "一時停止中（{key} で再開）",
   "hud.autopilotHow": "（{key}・運転操作で解除）",
   "hud.phoneButton": "スマホ ({key})",
+  "hud.share": "共有",
+  "hud.shareTitle": "この場所のリンクを共有（緯度・経度入り）",
   "incident.call119": "119 に通報",
   "incident.call110": "110 に通報",
   "incident.text":
