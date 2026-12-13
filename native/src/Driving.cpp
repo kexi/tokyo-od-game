@@ -187,12 +187,13 @@ void Game::environmentUpdate() {
     if (!match) {
         limit = 0;
         street = "";
-        posted = deck = underpass = false;
+        posted = deck = underpass = streetBridge = false;
         return;
     }
     const auto& road = city->graph.roads[match.step.edge];
     deck = road.deck;
     underpass = road.underpass;
+    streetBridge = road.elevation > 0 && match.gap <= road.envelope() * .5f;
     street = road.name;
     limit = match.gap < road.width * .5f + 1 ? road.limit : 0;
     posted = road.posted;

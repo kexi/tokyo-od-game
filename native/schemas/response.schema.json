@@ -163,6 +163,10 @@
             "underpass": {
               "type": "boolean",
               "description": "On the lower road in an open or covered cutting."
+            },
+            "streetBridge": {
+              "type": "boolean",
+              "description": "On a raised span of a local street. This does not set the expressway deck flag."
             }
           },
           "required": ["name", "limitKmh", "posted", "deck"],

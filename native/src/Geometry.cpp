@@ -257,7 +257,7 @@ class Builder {
     void terrain() {
         const Point center = city.center;
         const auto ground = [&](Point p) {
-            return city.surfaceHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
+            return city.terrainHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
         };
         auto divisions = [](int x, int z) {
             const auto gap = length(Point{x * 144.f, z * 144.f});
@@ -327,7 +327,7 @@ class Builder {
                 auto sea = [&](Point a) { return std::min(1.f, city.ground(a)) - .045f; };
                 polygon(mesh, poly.rings, sea, rgb(0x487479), Water);
             } else if (poly.kind == Feature::Carriageway || poly.kind == Feature::Junction) {
-                const auto surface = [&](Point a) { return city.surfaceHeight(a) - .04f; };
+                const auto surface = [&](Point a) { return city.terrainHeight(a) - .04f; };
                 polygon(mesh, poly.rings, surface, rgb(0x838688), Asphalt, asphalt, &city);
             } else if (poly.kind == Feature::Walk || poly.kind == Feature::Island) {
                 auto elevation = [&](Point a) {
@@ -662,6 +662,48 @@ class Builder {
             }
         }
     }
+    void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
+        const float half = std::max(r.envelope(), r.width) * .5f;
+        const auto steel = rgb(0x667480), stone = rgb(0xa4a49e);
+        constexpr float depth = .89f;
+        const auto leftEdge = xyz(l0 * half), rightEdge = xyz(l1 * half);
+        const auto baseA = xyz(r.a, ya - depth), baseB = xyz(r.b, yb - depth);
+        mesh.quad(baseA - leftEdge, baseA + leftEdge, baseB + rightEdge, baseB - rightEdge, stone, Concrete,
+                  -up);
+        for (int sign : {-1, 1}) {
+            const auto a = r.a + l0 * (sign * half), b = r.b + l1 * (sign * half);
+            const auto x = xyz(a, ya), z = xyz(b, yb), out = xyz(left(r.direction()) * sign);
+            const auto face = [&](float low, float high, F4 tint) {
+                mesh.quad(x + up * low, z + up * low, z + up * high, x + up * high, tint, Concrete, out);
+            };
+            face(-depth, -.72f, steel);
+            face(-.72f, -.24f, rgb(0x657071));
+            face(-.24f, .01f, stone);
+            const int bays = std::max(1, int(std::ceil(distance(a, b) / 1.9f)));
+            bool previous = false;
+            for (int k = 0; k < bays; ++k) {
+                const float from = float(k) / bays, to = float(k + 1) / bays;
+                const auto p = mix(a, b, (from + to) * .5f);
+                // A guard rail follows the outer edge, past the pavement.
+                // Never wall off the zebra crossing or a branch on the deck.
+                const bool gap = city.junctionGap(p) < .6f || city.roadGap(p) < .25f;
+                if (gap) {
+                    previous = false;
+                    continue;
+                }
+                const auto u = x + (z - x) * from - out * .13f, v = x + (z - x) * to - out * .13f;
+                auto post = [&](F3 foot) { mesh.pole(foot, foot + up * 1.21f, .047f, steel, Matte, 6); };
+                if (!previous)
+                    post(u);
+                post(v);
+                for (const float h : {.4f, .77f, 1.19f}) {
+                    const auto delta = up * h;
+                    mesh.pole(u + delta, v + delta, h > 1 ? .048f : .028f, rgb(0x88939a), Matte, 6);
+                }
+                previous = true;
+            }
+        }
+    }
     void roadway(const Road& r) {
         const Point p = (r.a + r.b) * .5f;
         const float dist = distance(city.center, p);
@@ -689,8 +731,11 @@ class Builder {
                       xyz(r.b + l1 * (center - w * .5f), yb + h), xyz(r.b + l1 * (center + w * .5f), yb + h),
                       tint, kind, normal, texture);
         };
-        strip(0, r.width, 0, base, Asphalt, asphalt);
-        if (r.deck || r.bridge) {
+        const bool elevatedStreet = r.elevation > 0;
+        strip(0, elevatedStreet ? std::max(r.envelope(), r.width) : r.width, 0, base, Asphalt, asphalt);
+        if (elevatedStreet) {
+            streetDeck(mesh, r, l0, l1, ya, yb);
+        } else if (r.deck || r.bridge) {
             const float girder = r.deck ? 1.7f : .5f;
             for (int side : {-1, 1}) {
                 auto a = xyz(r.a + l0 * (side * half), ya), b = xyz(r.b + l1 * (side * half), yb);

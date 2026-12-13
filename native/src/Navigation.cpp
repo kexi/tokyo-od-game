@@ -15,7 +15,8 @@ vector<Road> split(const vector<Road>& raw) {
         const float len = length(u);
         if (len < 0.35f || len > 4000)
             continue;
-        if (r.layer() == 0) {
+        const bool atGrade = r.layer() == 0 && r.elevation == 0;
+        if (atGrade) {
             std::unordered_set<int> seen;
             auto intersect = [&](int j) {
                 if (!seen.insert(j).second)
@@ -171,8 +172,11 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
     };
     std::unordered_set<uint64_t> paired;
     for (auto& r : split(segments)) {
-        r.from = insertNode(r.a, r.y0, r.layer());
-        r.to = insertNode(r.b, r.y1, r.layer());
+        // An elevated street belongs to the local network only at its two banks.
+        // A line below the span is never a turn, even where DEM heights agree.
+        const int spanLayer = r.elevation + 1;
+        r.from = insertNode(r.a, r.y0, r.elevation && !r.landA ? spanLayer : r.layer());
+        r.to = insertNode(r.b, r.y1, r.elevation && !r.landB ? spanLayer : r.layer());
         if (r.from == r.to ||
             !paired.insert(packedKey(std::min(r.from, r.to), std::max(r.from, r.to))).second)
             continue;
@@ -191,7 +195,7 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
     // Foot of a ramp may share a street in plan view. Only an actual foot at grade can join it.
     for (size_t i = 0; i < nodes.size(); ++i) {
         auto& node = nodes[i];
-        if (layers[i] == 0 || node.out.size() != 1)
+        if (layers[i] == 0 || layers[i] > 1 || node.out.size() != 1)
             continue;
         int best = -1;
         float range = layers[i] < 0 ? 2.5f : 12;

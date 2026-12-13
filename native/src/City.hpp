@@ -56,7 +56,7 @@ struct Feature {
     vector<Ring> rings;
     float width = 0;
     bool bridge = false, tunnel = false;
-    int roadClass = 0;
+    int roadClass = 0, elevation = 0;
 };
 struct Block {
     Tile tile;
@@ -96,6 +96,8 @@ struct Road {
     string name;
     bool deck = false, bridge = false, underground = false, noOvertake = false, noChange = false;
     bool tunnel = false, underpass = false;
+    int elevation = 0;
+    bool landA = false, landB = false;
     float rim0 = 0, rim1 = 0;
     int layer() const { return underpass ? -1 : deck ? 1 : 0; }
     float rim(Point p) const { return mix(rim0, rim1, fraction(p, a, b)); }
@@ -139,6 +141,8 @@ struct Road {
     }
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
 };
+vector<Road> streetBridges(std::span<const Road> raised, std::span<const Road> atGrade,
+                           const std::function<float(Point)>& height);
 struct RoadEdge {
     Point a, b;
 };
@@ -285,12 +289,13 @@ struct City {
     int openStructures = 0;
     void buildRailway();
     float ceiling(Point p, float margin = 0) const;
-    Grid cuts{32}, roadBeds{14};
+    Grid cuts{32}, roadBeds{14}, streetDecks{20};
     int openCuts = 0, coveredCuts = 0;
     void indexRoadSurfaces();
     bool nearCut(Point p, float margin = 0) const;
     std::array<Point, 4> cutOutline(const Road& r) const;
     bool clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const;
+    float terrainHeight(Point p) const;
     float surfaceHeight(Point p) const;
     Grid obstacles{30}, surfaces{24}, junctions{40};
     vector<Building> buildings;

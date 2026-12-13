@@ -400,6 +400,11 @@ constexpr float shoulderBlend = 7;
 void City::indexRoadSurfaces() {
     for (size_t i = 0; i < graph.roads.size(); ++i) {
         const auto& r = graph.roads[i];
+        if (r.elevation > 0) {
+            const float pad = r.envelope() * .5f + 2.f;
+            streetDecks.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
+                            {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
+        }
         const bool street = r.layer() == 0 && !r.bridge && !r.tunnel;
         if (street) {
             const float pad = r.width * .5f + shoulderBlend;
@@ -439,7 +444,7 @@ bool City::nearCut(Point p, float margin) const {
     });
     return hit;
 }
-float City::surfaceHeight(Point p) const {
+float City::terrainHeight(Point p) const {
     const float source = ground(p);
     float base = source;
     float nearestBank = 1e6f;

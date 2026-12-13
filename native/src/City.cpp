@@ -373,9 +373,9 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
 void streets(City& city, Sources& source) {
     std::set<string> covered;
     Grid live(50);
-    vector<Road> raw;
+    vector<Road> raw, raised;
     vector<RoadEdge> edges;
-    auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false) {
+    auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false, int elevation = 0) {
         if (distance(a, b) < .6f)
             return;
         Road r;
@@ -385,6 +385,11 @@ void streets(City& city, Sources& source) {
         r.bridge = bridge;
         r.tunnel = tunnel;
         r.forward = r.backward = width > 17 ? 3 : (width >= 12.8f ? 2 : 1);
+        if (elevation > 0) {
+            r.elevation = elevation;
+            raised.push_back(std::move(r));
+            return;
+        }
         live.add(int(raw.size()), a, b);
         raw.push_back(std::move(r));
     };
@@ -405,8 +410,12 @@ void streets(City& city, Sources& source) {
             covered.insert(block->tile.key());
             for (const auto& line : f.rings)
                 for (size_t i = 1; i < line.size(); ++i)
-                    insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel);
+                    insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel, f.elevation);
         }
+    }
+    for (auto& bridge : streetBridges(raised, raw, [&](Point p) { return city.ground(p); })) {
+        live.add(int(raw.size()), bridge.a, bridge.b);
+        raw.push_back(std::move(bridge));
     }
     const size_t surveyed = raw.size();
     // Keep the same graph and rules when outside the live vector tiles or when offline.
@@ -451,8 +460,11 @@ void streets(City& city, Sources& source) {
             auto piece = line;
             piece.a = mix(line.a, line.b, float(i) / cuts);
             piece.b = mix(line.a, line.b, float(i + 1) / cuts);
-            piece.y0 = city.ground(piece.a);
-            piece.y1 = city.ground(piece.b);
+            const bool raisedSpan = line.elevation > 0;
+            piece.y0 = raisedSpan ? line.height(piece.a) : city.ground(piece.a);
+            piece.y1 = raisedSpan ? line.height(piece.b) : city.ground(piece.b);
+            piece.landA = line.landA && i == 0;
+            piece.landB = line.landB && i + 1 == cuts;
             source.segments.push_back(std::move(piece));
         }
     }

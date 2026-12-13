@@ -298,6 +298,53 @@ void checkStreetFit() {
                 narrow.roads[0].laneWidth() >= 2.75f,
             "a narrow measurement keeps the recorded lanes");
 }
+void checkStreetBridges() {
+    auto street = [](Point a, Point b, int level = 0) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 8;
+        r.limit = 40;
+        r.elevation = level;
+        r.bridge = level > 0;
+        r.y0 = r.y1 = a.x > 0 ? 5 : 4;
+        return r;
+    };
+    vector<Road> ground{street({-60, 0}, {-20, 0}), street({20, 0}, {60, 0}), street({0, -24}, {0, 0}),
+                        street({0, 0}, {0, 24})};
+    const vector<Road> pieces{street({-20, 0}, {0, 0}, 1), street({20, 0}, {0, 0}, 2),
+                              street({20, 0}, {0, 0}, 2), street({45, -8}, {45, 8}, 1)};
+    const auto height = [](Point p) { return p.x <= -20 ? 4.f : p.x >= 20 ? 5.f : -2.f; };
+    const auto connected = streetBridges(pieces, ground, height);
+    require(connected.size() == 2 && connected[0].landA && connected[1].landB &&
+                connected[0].b == connected[1].a && connected[0].elevation == connected[1].elevation,
+            "opposite tile directions form one span with two landings and no duplicate or unsupported decks");
+    require(connected[0].y0 == 4 && connected[0].y1 == 4.5f && connected[1].y0 == 4.5f &&
+                connected[1].y1 == 5,
+            "a bridge follows its banks rather than the DEM sample of the trench below");
+    const auto incomplete = streetBridges(pieces, std::span(ground).first(1), height);
+    require(incomplete.empty(), "one bank cannot establish the other end of a raised span");
+    auto fork = pieces;
+    fork.push_back(street({0, 0}, {0, 20}, 2));
+    auto banks = ground;
+    banks.push_back(street({0, 20}, {0, 35}));
+    const auto joined = streetBridges(fork, banks, [&](Point p) { return p.z > 10 ? 6.f : height(p); });
+    require(joined.size() == 3 && joined[0].y1 == 5.f && joined[1].y0 == 5.f && joined[2].y0 == 5.f,
+            "all three branches of a raised intersection meet above the trench");
+    ground.insert(ground.end(), connected.begin(), connected.end());
+    Graph graph;
+    graph.build(ground, {}, {});
+    const auto m = graph.locate({-3, 0}, 5, {1, 0}, 4.5f, false);
+    require(m && graph.roads[m.step.edge].elevation > 0, "a bridge is part of the street graph");
+    const auto& deck = graph.roads[m.step.edge];
+    const auto& middle = graph.nodes[deck.endNode(m.step.sign)];
+    require(middle.out.size() == 2 && graph.roads[middle.out[0].edge].bridge &&
+                graph.roads[middle.out[1].edge].bridge,
+            "a plan crossing does not permit turning onto the street beneath the bridge");
+    const auto route = graph.plan({-50, 0}, {1, 0}, {50, 0}, 4);
+    require(!route.empty() && route.length() > 90 && route.length() < 110,
+            "routing crosses a raised street from bank to bank");
+}
 void checkRoadHorizon() {
     const auto origin = Tile::at({});
     for (Point p : {Point{}, origin.point(.001, .001), origin.point(.999, .999), origin.point(.5, .5)}) {
@@ -773,6 +820,7 @@ int main(int argc, char** argv) try {
     checkControls();
     checkThroughRoads();
     checkRoadHorizon();
+    checkStreetBridges();
     checkRouteChoice();
     checkStreetFit();
     checkLaneCounts();

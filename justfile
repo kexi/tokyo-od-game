@@ -48,6 +48,20 @@ check-mac-underpass tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/underpass.jsonl
     @out/drive --check-schema log .qa/mac/underpass/latest.jsonl
 
+# 銀座の一般道の橋を両方向に渡り、検査に使う公開地図を保存する
+record-mac-bridges tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/bridges.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/bridges-live >.qa/mac/bridges-live.jsonl
+    @out/drive --check-schema response .qa/mac/bridges-live.jsonl
+    @out/drive --check-schema log .qa/mac/bridges-live/latest.jsonl
+
+# 保存済み地図で一般道の橋を通り抜け、桁上の高さと対岸への到達を検査する
+check-mac-bridges tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/bridges.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/bridges >.qa/mac/bridges.jsonl
+    @out/drive --check-schema response .qa/mac/bridges.jsonl
+    @out/drive --check-schema log .qa/mac/bridges/latest.jsonl
+
 # 柱と歩道の5地点の検査に必要な公開地図を取得し、配置結果を記録する
 record-mac-streets tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac

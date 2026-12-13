@@ -584,6 +584,7 @@ Json Automation::state() const {
               {"limitKmh", g.limit},
               {"deck", g.deck},
               {"underpass", g.underpass},
+              {"streetBridge", g.streetBridge},
               {"posted", g.posted},
               {"crosswalkGapM", rounded(city->crossingGap(pos))}}},
             {"driver",
