@@ -4,7 +4,8 @@ using namespace metal;
 enum Surface : uint {
     Matte, Asphalt, PaintLine, Concrete, Wall, Glass, BodyPaint, HeadLight, TailLight, Water,
     Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
-    Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide, Cabin, Instrument, TurnLeft, TurnRight,
+    Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
+    Kerbstone, TactileDots, TactileBars, Cabin, Instrument, TurnLeft, TurnRight,
     BeamLamp, ParkLamp, InteriorMirror
 };
 struct Globals {
@@ -264,7 +265,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     const float f2=(1.-facing)*(1.-facing);
     float grazing=f2*f2;
     const uint k=v.kind;
-    const bool pavement=k==Asphalt||k==PaintLine||k==Pavement;
+    const bool tactile=k==TactileDots||k==TactileBars;
+    const bool pavement=k==Asphalt||k==PaintLine||k==Pavement||tactile||k==Kerbstone;
     if(v.tex!=0) {
         float4 paint=images.sample(tileSampler,v.uv,v.tex);
         if(paint.a<.46)discard_fragment();
@@ -329,6 +331,33 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(k==Concrete||k==Pavement||k==Roof){
         albedo*=.86+.18*noise(p.xz*.37+p.y*.3);
         if(k==Pavement)albedo*=1.18;
+    }
+    if(k==Kerbstone) {
+        const float du=max(.0005,fwidth(v.uv.x));
+        const float edge=abs(fract(v.uv.x+.5)-.5);
+        const float joint=1.-smoothstep(.003,.01+du*.46,edge);
+        const float bevel=1.-smoothstep(.01,.026+du,v.uv.y);
+        const float face=1.-abs(n.y);
+        float shade=.95+.10*noise(p.xz*3.5+p.y);
+        shade*=1.-.31*face*smoothstep(.03,.50,v.uv.y);
+        shade+=(.10*bevel-.40*joint)*(1.-smoothstep(.025,.16,du));
+        albedo*=shade;
+        gloss=.025+.16*rain;
+    }
+    if(tactile) {
+        const float2 uv=v.uv;
+        const float pixel=max(.0001,length(fwidth(uv)));
+        const float2 edge=.5-abs(uv-.5);
+        const float joint=1.-smoothstep(.003,.016+.45*pixel,min(edge.x,edge.y));
+        const bool warning=k==TactileDots;
+        const float2 stud=fract(uv*(warning?5.:4.))-.5;
+        const float d=warning?length(stud):max(abs(stud.x),.35-4.*edge.y);
+        const float bias=warning?dot(stud,float2(-.86,.5)):-stud.x;
+        const float ring=1.-smoothstep(.13,.21+pixel*2.,d);
+        const float ridge=ring*(.045+1.18*bias);
+        const float detail=1.-smoothstep(.045,.145,pixel);
+        albedo*=.94+.075*noise(p.xz*4.)+detail*(ridge-.42*joint);
+        gloss=.08+rain*.25;
     }
     if(k==Foliage) {
         albedo*=v.color.a<0?1.1:1.56;

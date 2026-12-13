@@ -1,5 +1,6 @@
 #pragma once
 #include "Core.hpp"
+#include "Kerbs.hpp"
 #include "StreetRules.hpp"
 #include <functional>
 #include <memory>
@@ -169,7 +170,7 @@ struct SignalSite {
     int flags = 0;
 };
 struct Crossing {
-    static constexpr float halfBreadth = 1.85f;
+    static constexpr float halfBreadth = rules::CROSSWALK_DEPTH * .5f;
     Point a, b;
     int signal = -1;
     Point center() const { return (a + b) * .5f; }
@@ -269,6 +270,10 @@ struct City {
     vector<Tree> trees;
     vector<Crossing> crossings;
     vector<WalkLeg> walkLegs;
+    Kerbs kerbs;
+    float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,
+                     float least) const;
+    float walkingHeight(Point p, bool crossing) const;
     void buildWalkways();
     float crossingGap(Point p) const;
     void prepareArrival(Route& route, Point goal) const;

@@ -579,6 +579,59 @@ void checkUnderpass(City& city) {
     require(std::abs(area - 2 * 4 * (20 - 6.3f) * (20 - 6.3f) / 20) < .1f,
             "the clipped area agrees with the two triangular sides");
 }
+void checkPaving(const City& city, Point origin) {
+    const auto& kerbs = city.kerbs;
+    require(kerbs.crossings().size() == 1, "one cutting spans a crossing with a refuge");
+    const auto& mouth = kerbs.crossings().front();
+    const float east = mouth.center.x - origin.x + mouth.begins[0];
+    const float west = mouth.center.x - origin.x - mouth.begins[1];
+    require(std::abs(east - 15) < .02f && std::abs(west + 15) < .02f,
+            "the two cut-downs follow the surveyed kerbs");
+    const auto at = [&](float along) { return kerbs.height(origin + Point{15.5f, along}); };
+    require(at(0) == .02f && at(2) == .02f && std::abs(at(3) - .07f) < 1e-5f && at(4.7f) == .15f &&
+                kerbs.height(origin) == .02f,
+            "the waiting strip and island are lowered and meet a five percent slope");
+    const auto blocks = kerbs.blocks(city);
+    const auto bars =
+        std::count_if(blocks.begin(), blocks.end(), [](const auto& block) { return block.bars; });
+    require(blocks.size() == 36 && bars == 8, "each end has two rows of seven studs and a four-block guide");
+    for (const auto& block : blocks) {
+        for (const auto p : block.corners())
+            require(city.onSidewalk(p), "all corners of every tactile block are on paving");
+        const float y = city.walkingHeight(block.center, false) - city.surfaceHeight(block.center);
+        require(std::abs(y - Kerbs::roadLift - rules::CROSSWALK_STEP - rules::TACTILE_LIFT) < .001f,
+                "walker feet meet the lowered walkway and warning blocks");
+    }
+    const auto line = kerbs.split({origin + Point{15, -9}, origin + Point{15, 9}});
+    float len = 0;
+    for (const auto& segment : line) {
+        require(segment.size() == 2, "splitting the kerb must leave line segments");
+        len += distance(segment.front(), segment.back());
+        const auto a = segment.front(), b = segment.back();
+        require(std::abs(kerbs.height((a + b) * .5f) - (kerbs.height(a) + kerbs.height(b)) * .5f) < .0002f,
+                "a piece of kerbstone never bridges over the waiting strip");
+    }
+    require(std::abs(len - 18) < .002f && line.size() == 5,
+            "a flat, two ramps and two full-height kerbs cover the edge");
+}
+void checkRampPieces(const Kerbs& kerbs, Point origin) {
+    // The crossing runs through this triangle. Sampling only its corners would miss both ramps.
+    const Ring triangle{origin + Point{-26, -15}, origin + Point{28, -15}, origin + Point{0, 22}};
+    const auto pieces = kerbs.split(triangle);
+    float area = 0;
+    for (const auto& polygon : pieces) {
+        require(polygon.size() >= 3, "all ramp pieces have area");
+        for (size_t j = 2; j < polygon.size(); ++j) {
+            const auto a = polygon[0], b = polygon[j - 1], c = polygon[j];
+            const float expected = (kerbs.height(a) + kerbs.height(b) + kerbs.height(c)) / 3;
+            const auto p = a + ((b - a) + (c - a)) / 3.f;
+            require(std::abs(kerbs.height(p) - expected) < .00025f,
+                    "interpolating a ramp respects the lower envelope");
+            area += std::abs(cross(b - a, c - a)) * .5f;
+        }
+    }
+    require(std::abs(area - 54 * 37 * .5f) < .1f, "pavement partition has no missing or duplicated area");
+}
 void checkWalkways(City& city) {
     // The crosswalk survey stops short of the kerbs and spans two carriageways.
     const Point origin{9500, 5000};
@@ -612,14 +665,21 @@ void checkWalkways(City& city) {
     add(-2, 2, Feature::Island);
     const Point out{1, 0};
     const Kerbs kerbs(city);
-    const float sign = kerbs.across(origin, out, 13, 12, rules::SIGN_KERB, rules::POST_KERB_LEAST);
+    checkPaving(city, origin);
+    checkRampPieces(kerbs, origin);
+    city.crossings.push_back(city.crossings.front());
+    require(Kerbs(city).blocks(city).size() == 36, "coincident crossing data cannot double up tiles");
+    city.crossings.back() = {origin + Point{-1, -12}, origin + Point{4, 15}, 0};
+    checkRampPieces(Kerbs(city), origin);
+    city.crossings.pop_back();
+    const float sign = city.kerbAcross(origin, out, 13, 12, rules::SIGN_KERB, rules::POST_KERB_LEAST);
     require(std::abs(sign - 15.7f) < .025f,
             "a post sits behind the actual kerb even when the mapped width misses it by two metres");
-    const float noWalk = kerbs.across(origin, out, 7, 6, rules::SETBACK, rules::SETBACK_LEAST);
+    const float noWalk = city.kerbAcross(origin, out, 7, 6, rules::SETBACK, rules::SETBACK_LEAST);
     require(std::abs(noWalk - 7.6f) < .01f, "a distant pavement cannot steal a lamp from another road");
     add(23, 25.1f, Feature::Walk);
     const auto narrow =
-        kerbs.across(origin + Point{20, 0}, out, 3.4f, 2.6f, rules::SETBACK, rules::SETBACK_LEAST);
+        city.kerbAcross(origin + Point{20, 0}, out, 3.4f, 2.6f, rules::SETBACK, rules::SETBACK_LEAST);
     require(std::abs(narrow - 3.48f) < .03f, "a narrow pavement keeps 1.5 m behind the lamp foot");
     const bool blocked = !kerbs.clear(origin + Point{13.5f, 1}, .11f);
     require(blocked && kerbs.clear(origin + Point{13.5f, 3}, .11f),

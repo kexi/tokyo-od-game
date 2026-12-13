@@ -520,7 +520,8 @@ Frame Game::frame() const {
     result.headlights = lights;
     result.car.lights.x = lights ? (driver.high ? 2.f : 1.f) : 0.f;
     const auto p = position();
-    const float y = walking ? city->surfaceHeight(p) + .15f : result.car.height;
+    const bool onStreet = walking && (city->roadGap(p) <= 0 || city->junctionGap(p) <= 0);
+    const float y = walking ? city->walkingHeight(p, onStreet) : result.car.height;
     const bool title = screen == Screen::Title;
     const bool rear = keys.reverseView;
     const int mode = title ? 0 : camera;

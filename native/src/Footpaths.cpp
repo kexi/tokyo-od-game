@@ -74,6 +74,19 @@ void City::buildWalkways() {
                 walkLegs.push_back({a, b, c.signal, speed});
         }
     }
+    kerbs = Kerbs(*this);
+}
+
+float City::walkingHeight(Point p, bool crossing) const {
+    const auto base = surfaceHeight(p);
+    const auto kind = surfaceAt(p);
+    const bool paved = kind == Feature::Walk || kind == Feature::Island;
+    if (paved)
+        return base + Kerbs::roadLift + kerbs.height(p) + rules::TACTILE_LIFT;
+    const bool road = crossing || kind == Feature::Carriageway || kind == Feature::Junction;
+    if (road)
+        return base + Kerbs::roadLift + rules::CROSSWALK_STEP;
+    return base - (survey.terrain.empty() ? .032f : .26f);
 }
 
 float City::crossingGap(Point p) const {

@@ -46,6 +46,33 @@ bool emitGroundCuts(Mesh& mesh, const City& city, Point a, Point b, Point c,
             mesh.tri(pos(ring[0]), pos(ring[i - 1]), pos(ring[i]), color, kind, up, texture);
     return true;
 }
+bool cutPavement(Mesh& mesh, const City& city, Point a, Point b, Point c, F4 color, int texture) {
+    const auto area = cross(b - a, c - a);
+    const bool degenerate = std::abs(area) < .00001f;
+    if (degenerate)
+        return false;
+    const auto pieces = city.kerbs.split({a, b, c});
+    if (pieces.empty())
+        return false;
+    const float base = city.surfaceHeight(a), db = city.surfaceHeight(b) - base,
+                dc = city.surfaceHeight(c) - base;
+    // Re-sampling the DEM on just one side of a shared edge can leave a crack.
+    const auto elevation = [&](Point p) {
+        const float terrain = base + (db * cross(p - a, c - a) + dc * cross(b - a, p - a)) / area;
+        return terrain + Kerbs::roadLift + city.kerbs.height(p);
+    };
+    const auto vertex = [&](Point p) { return xyz(p, elevation(p)); };
+    for (const auto& face : pieces) {
+        for (size_t i = 2; i < face.size(); ++i) {
+            const auto p = face[0], q = face[i - 1], r = face[i];
+            const bool clipped =
+                city.openCuts && emitGroundCuts(mesh, city, p, q, r, elevation, color, Pavement, texture);
+            if (!clipped)
+                mesh.tri(vertex(p), vertex(q), vertex(r), color, Pavement, up, texture);
+        }
+    }
+    return true;
+}
 void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Point)>& y, F4 tint,
              uint32_t kind, int texture = 0, const City* clip = nullptr) {
     if (rings.empty() || rings.front().size() < 3)
@@ -65,6 +92,10 @@ void polygon(Mesh& mesh, const vector<Ring>& rings, const std::function<float(Po
     };
     for (size_t k = 0; k < triangles.size(); k += 3) {
         const auto a = start + triangles[k], b = start + triangles[k + 1], c = start + triangles[k + 2];
+        const bool cut =
+            kind == Pavement && clip && cutPavement(mesh, *clip, point(a), point(b), point(c), tint, texture);
+        if (cut)
+            continue;
         const bool clipped =
             clip && emitGroundCuts(mesh, *clip, point(a), point(b), point(c), y, tint, kind, texture);
         if (!clipped)
@@ -136,7 +167,7 @@ class Builder {
     const Materials& tex;
     std::map<std::tuple<int, int, int>, int> cells;
     int asphalt, paving;
-    Kerbs kerbs;
+    const Kerbs& kerbs;
     std::set<uint64_t> signs;
     Mesh& cell(Point p, int range = 800) {
         const int x = int(std::floor(p.x / 144)), z = int(std::floor(p.z / 144));
@@ -147,6 +178,80 @@ class Builder {
     }
     void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff)) {
         scene.props.push_back({name, {m, tint}, p, radius, range});
+    }
+    void kerbstones(Mesh& mesh, const Ring& ring) const {
+        float along = 0;
+        for (size_t i = 0; i < ring.size(); ++i) {
+            const auto a = ring[i], b = ring[(i + 1) % ring.size()];
+            const float len = distance(a, b);
+            const float before = along;
+            along += len;
+            const auto mid = (a + b) * .5f;
+            const bool far = distance(mid, city.center) > 705;
+            if (len < .005f || city.nearCut(mid))
+                continue;
+            auto normal = left(unit(b - a));
+            const bool plus = city.onSidewalk(mid + normal * .04f);
+            const bool minus = city.onSidewalk(mid - normal * .04f);
+            const bool shared = plus && minus;
+            if (shared)
+                continue;
+            if (!plus)
+                normal = -normal;
+            const float ya = city.surfaceHeight(a), yb = city.surfaceHeight(b);
+            auto draw = [&](Point p, Point q) {
+                const float width = distance(p, q);
+                if (width < .002f)
+                    return;
+                const auto height = [&](Point x) {
+                    return mix(ya, yb, fraction(x, a, b)) + Kerbs::roadLift + kerbs.height(x);
+                };
+                const auto v = xyz(p, height(p)), w = xyz(q, height(q));
+                const float u = (before + distance(a, p)) / rules::KERB_LENGTH;
+                const F2 span{width / rules::KERB_LENGTH, 1};
+                const auto first = mesh.vertices.size();
+                mesh.quad(v, w, w - up * .42f, v - up * .42f, rgb(0xbebbb4), Kerbstone, -xyz(normal), 0,
+                          span);
+                if (!far) {
+                    const auto inner = [&](Point x, F3 top) {
+                        const auto y = x + normal * rules::KERB_WIDTH;
+                        return xyz(y, top.y + kerbs.height(y) - kerbs.height(x));
+                    };
+                    const auto lift = up * rules::KERB_TOP_LIFT;
+                    mesh.quad(v + lift, w + lift, inner(q, w) + lift, inner(p, v) + lift, rgb(0xccc9c0),
+                              Kerbstone, up, 0, span);
+                }
+                for (size_t j = first; j < mesh.vertices.size(); ++j)
+                    mesh.vertices[j].uv.x += u;
+            };
+            const auto parts = kerbs.split({a, b});
+            if (parts.empty())
+                draw(a, b);
+            for (const auto& part : parts)
+                draw(part.front(), part.back());
+        }
+    }
+    void tactilePaving() {
+        const auto tiles = kerbs.blocks(city);
+        if (tiles.empty())
+            return;
+        RoadPaint surface;
+        for (const auto& chunk : scene.chunks) {
+            const bool local =
+                chunk.range == 1350 && distance(chunk.center, city.center) < 670 + chunk.radius;
+            if (local)
+                surface.add(chunk.mesh, Pavement);
+        }
+        for (const auto& tile : tiles) {
+            const auto p = tile.center;
+            const auto d = tile.outward * (rules::TACTILE_BLOCK * .5f);
+            auto& mesh = cell(p, 205);
+            const auto kind = tile.bars ? TactileBars : TactileDots;
+            const bool placed = surface.stripe(mesh, p - d, p + d, rules::TACTILE_BLOCK, rgb(0xeac047),
+                                               city.surfaceHeight(p), kind);
+            if (placed)
+                scene.tactile.push_back(tile);
+        }
     }
     void terrain() {
         const Point center = city.center;
@@ -224,17 +329,12 @@ class Builder {
                 const auto surface = [&](Point a) { return city.surfaceHeight(a) - .04f; };
                 polygon(mesh, poly.rings, surface, rgb(0x838688), Asphalt, asphalt, &city);
             } else if (poly.kind == Feature::Walk || poly.kind == Feature::Island) {
-                auto elevation = [&](Point a) { return city.surfaceHeight(a) + .115f; };
+                auto elevation = [&](Point a) {
+                    return city.surfaceHeight(a) + Kerbs::roadLift + kerbs.height(a);
+                };
                 polygon(mesh, poly.rings, elevation, rgb(0xd2cdc4), Pavement, paving, &city);
                 for (const auto& ring : poly.rings)
-                    for (size_t i = 0; i < ring.size(); i++) {
-                        auto a = ring[i], b = ring[(i + 1) % ring.size()];
-                        if (city.nearCut((a + b) * .5f))
-                            continue;
-                        auto v = xyz(a, elevation(a)), w = xyz(b, elevation(b));
-                        mesh.quad(v, w, w - up * .38f, v - up * .38f, rgb(0xb5b2ac), Concrete);
-                        mesh.strip(a, b, v.y + .006f, w.y + .006f, .14f, rgb(0xdfdcd2), Concrete);
-                    }
+                    kerbstones(mesh, ring);
             } else if (poly.kind == Feature::Park) {
                 polygon(
                     mesh, poly.rings, [&](Point a) { return city.ground(a) - .12f; }, rgb(0xb2cc88), Grass,
@@ -410,7 +510,7 @@ class Builder {
             if (cost >= best)
                 break;
             const auto origin = center + dir * shift;
-            const auto at = kerbs.across(origin, out, halfWidth, laneEdge, setback, least);
+            const auto at = city.kerbAcross(origin, out, halfWidth, laneEdge, setback, least);
             for (float delta : {0.f, .72f, 1.45f, 2.2f, 3.f, 4.f}) {
                 const auto p = origin + out * (at + delta);
                 const float rank = cost + delta * .65f + sitingPenalty(p);
@@ -451,8 +551,8 @@ class Builder {
         for (float along : {0.f, 1.5f, 3.f, -1.5f, 4.5f, 6.f, -3.f, 8.f, 10.f, 13.f, -distanceToLine + 2,
                             -distanceToLine - 1}) {
             const auto origin = start + d * along;
-            const float offset =
-                kerbs.across(origin, l, laneEdge, laneEdge, rules::SIGNAL_POLE_KERB, rules::POLE_KERB_LEAST);
+            const float offset = city.kerbAcross(origin, l, laneEdge, laneEdge, rules::SIGNAL_POLE_KERB,
+                                                 rules::POLE_KERB_LEAST);
             for (float across : {offset, laneEdge + .72f, laneEdge + 1.45f, laneEdge + 2.2f, laneEdge + 3.1f,
                                  laneEdge + 4.1f, laneEdge + 5.4f}) {
                 const float cost = std::abs(along) * .55f + std::abs(across - offset) * .75f;
@@ -493,7 +593,7 @@ class Builder {
             float best = 1e5f;
             const float half = distance(c.a, c.b) * .5f;
             const auto at =
-                kerbs.across(c.center(), d, half, half, rules::PED_POLE_KERB, rules::POLE_KERB_LEAST);
+                city.kerbAcross(c.center(), d, half, half, rules::PED_POLE_KERB, rules::POLE_KERB_LEAST);
             for (float extra : {0.f, 1.5f, 3.2f, 4.5f}) {
                 for (float shift : {3.2f, -3.2f, 4.5f, -4.5f, 6.f, -6.f, 2.6f, -2.6f}) {
                     const auto candidate = c.center() + d * (at + extra) + left(d) * shift;
@@ -701,8 +801,8 @@ class Builder {
             if (r.layer() != 0)
                 continue;
             if (n.junction() || n.out.size() == 1)
-                disc(cell(n.p, 930), n.p, r.height(n.p) + .035f, n.radius, 18, rgb(0x838688), Asphalt,
-                     asphalt);
+                disc(cell(n.p, 930), n.p, r.height(n.p) + Kerbs::roadLift, n.radius, 18, rgb(0x838688),
+                     Asphalt, asphalt);
         }
         RoadPaint paint;
         for (const auto& chunk : scene.chunks)
@@ -809,9 +909,10 @@ class Builder {
   public:
     Builder(Scene& output, const City& c, const Catalog& locations, const Materials& materials)
         : scene(output), city(c), catalog(locations), tex(materials), asphalt(tex.find("asphalt")),
-          paving(tex.find("paving")), kerbs(c) {}
+          paving(tex.find("paving")), kerbs(c.kerbs) {}
     void build() {
         terrain();
+        tactilePaving();
         railway();
         for (const auto& b : city.buildings)
             building(b);

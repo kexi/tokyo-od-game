@@ -20,7 +20,8 @@ class RoadPaint {
     size_t stamp = 0;
 
   public:
-    void add(const Mesh& mesh);
-    void stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface);
+    void add(const Mesh& mesh, Surface surface = Asphalt);
+    bool stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface,
+                Surface material = PaintLine);
 };
 } // namespace tokyo

@@ -51,10 +51,10 @@ struct Footprint {
     }
 };
 } // namespace
-void RoadPaint::add(const Mesh& mesh) {
+void RoadPaint::add(const Mesh& mesh, Surface surface) {
     for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
         const auto& v = mesh.vertices[mesh.indices[i]];
-        if (v.kind != Asphalt)
+        if (v.kind != surface)
             continue;
         const F3 a = v.p, b = mesh.vertices[mesh.indices[i + 1]].p, c = mesh.vertices[mesh.indices[i + 2]].p;
         const auto lo = simd_min(a, simd_min(b, c)), hi = simd_max(a, simd_max(b, c));
@@ -62,7 +62,9 @@ void RoadPaint::add(const Mesh& mesh) {
         patches.push_back({a, b, c});
     }
 }
-void RoadPaint::stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface) {
+bool RoadPaint::stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface,
+                       Surface material) {
+    const auto begin = target.vertices.size();
     const auto mid = (start + end) * .5f;
     const auto dir = unit(end - start);
     const auto x = xyz(dir), z = xyz(left(dir));
@@ -84,10 +86,20 @@ void RoadPaint::stripe(Mesh& target, Point start, Point end, float width, F4 col
         const bool otherLevel = std::abs(polygon.points.front().y - surface) > 1.7f;
         if (otherLevel)
             return;
-        const auto origin = offset + up * .019f;
+        const auto origin = offset + up * (material == PaintLine ? .019f : rules::TACTILE_LIFT);
         for (size_t i = 2; i < polygon.size; ++i)
             target.tri(polygon.points.front() + origin, polygon.points[i - 1] + origin,
-                       polygon.points[i] + origin, color, PaintLine, up);
+                       polygon.points[i] + origin, color, material, up);
     });
+    if (material != PaintLine) {
+        // Fragments of one tile can be on several pavement triangles.
+        // Keep the dots and bars aligned across those triangle boundaries.
+        for (size_t i = begin; i < target.vertices.size(); ++i) {
+            auto& vertex = target.vertices[i];
+            const auto local = vertex.p - offset;
+            vertex.uv = {.5f + simd_dot(local, z) / width, .5f + simd_dot(local, x) / (2 * half)};
+        }
+    }
+    return target.vertices.size() > begin;
 }
 } // namespace tokyo

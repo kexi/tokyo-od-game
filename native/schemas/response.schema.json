@@ -651,6 +651,9 @@
         "inMouth": {
           "type": "integer",
           "minimum": 0
+        },
+        "paving": {
+          "$ref": "#/definitions/pavingAudit"
         }
       },
       "required": [
@@ -760,6 +763,72 @@
         }
       },
       "required": ["eye", "lookAt", "fov", "showCar", "custom", "probes"],
+      "additionalProperties": false
+    },
+    "pavingAudit": {
+      "type": "object",
+      "properties": {
+        "ends": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "raisedEnds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offPaving": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "overlaps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tiles": {
+          "type": "array",
+          "maxItems": 150,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": ["bars", "dots"]
+              },
+              "distanceM": {
+                "type": "number",
+                "minimum": 0
+              },
+              "point": {
+                "$ref": "#/definitions/tpPoint"
+              },
+              "stepM": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "bearing": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 360
+              }
+            },
+            "required": ["kind", "distanceM", "point", "stepM", "bearing"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["ends", "raisedEnds", "dots", "bars", "offPaving", "inBuilding", "overlaps", "tiles"],
       "additionalProperties": false
     }
   },

@@ -1,4 +1,5 @@
 #include "Kerbs.hpp"
+#include "City.hpp"
 
 namespace tokyo {
 bool CrossingMouth::contains(Point p, float radius) const {
@@ -7,23 +8,32 @@ bool CrossingMouth::contains(Point p, float radius) const {
     return std::abs(dot(delta, across)) < reach + radius &&
            std::abs(dot(delta, left(across))) < half + radius;
 }
-Kerbs::Kerbs(const City& c) : city(c) {
+Kerbs::Kerbs(const City& city) {
     for (const auto& crossing : city.crossings) {
         const auto p = crossing.center();
         if (squared(p - city.center) > 650 * 650)
             continue;
         const auto side = crossing.direction();
         const auto half = distance(crossing.a, crossing.b) * .5f;
-        const auto width = std::max({half, across(p, side, half, 0, 0, 0), across(p, -side, half, 0, 0, 0)});
+        const float right = city.kerbAcross(p, side, half, 0, 0, 0);
+        const float left = city.kerbAcross(p, -side, half, 0, 0, 0);
+        const auto width = std::max({half, right, left});
         const float reach = width + rules::MOUTH_REACH_M;
-        const Point extent{reach + 5, reach + 5};
+        const float maxRadius =
+            width + rules::CUT_DOWN_FLAT + 2 * (rules::KERB - rules::CROSSWALK_STEP) / rules::PAVEMENT_GRADE;
+        const Point extent{maxRadius, maxRadius};
         grid.add(int(mouths.size()), p - extent, p + extent);
-        mouths.push_back({p, side, reach});
+        mouths.push_back(
+            {p,
+             side,
+             reach,
+             {right, left},
+             {std::max(half, right) + rules::CUT_DOWN_FLAT, std::max(half, left) + rules::CUT_DOWN_FLAT}});
     }
 }
-float Kerbs::across(Point center, Point out, float halfWidth, float laneEdge, float setback,
-                    float least) const {
-    const auto on = [&](float d) { return city.onSidewalk(center + out * d); };
+float City::kerbAcross(Point start, Point out, float halfWidth, float laneEdge, float setback,
+                       float least) const {
+    const auto on = [&](float d) { return onSidewalk(start + out * d); };
     constexpr float step = rules::SCAN_STEP;
     auto edge = [&](float hi, bool into) {
         float lo = hi - step;
@@ -75,5 +85,213 @@ bool Kerbs::clear(Point p, float radius) const {
             clear = false;
     });
     return clear;
+}
+namespace {
+struct Plane {
+    Point origin{}, slope{};
+    float base = rules::KERB;
+    float at(Point p) const { return base + dot(slope, p - origin); }
+};
+using Planes = std::array<Plane, 5>;
+Planes planes(const CrossingMouth& m) {
+    const auto across = m.across, along = left(across);
+    auto ramp = [&](Point axis, float bound) {
+        return Plane{m.center, axis * rules::PAVEMENT_GRADE,
+                     rules::CROSSWALK_STEP - bound * rules::PAVEMENT_GRADE};
+    };
+    return {Plane{m.center, {}, rules::CROSSWALK_STEP}, ramp(along, Crossing::halfBreadth),
+            ramp(-along, Crossing::halfBreadth), ramp(across, m.flat[0]), ramp(-across, m.flat[1])};
+}
+
+struct Face {
+    Ring ring;
+    Plane height;
+};
+
+// Clip both the paving and its exposed edges with the very same two planes.
+// Retain a <= b, returning a > b. Insert shared vertices only on a real crossing.
+Ring clip(Ring& ring, const Plane& a, const Plane& b) {
+    constexpr float tolerance = .00001f;
+    const auto side = [&](Point p) {
+        const float d = a.at(p) - b.at(p);
+        return std::abs(d) < tolerance ? 0.f : d;
+    };
+    bool lower = false, higher = false;
+    for (auto p : ring) {
+        lower |= side(p) < 0;
+        higher |= side(p) > 0;
+    }
+    if (!higher)
+        return {};
+    if (!lower)
+        return std::exchange(ring, {});
+    Ring keep, outside;
+    const bool line = ring.size() == 2;
+    auto previous = line ? ring.front() : ring.back();
+    float u = side(previous);
+    for (auto p : ring) {
+        const float v = side(p);
+        const bool crosses = (u > 0 && v < 0) || (u < 0 && v > 0);
+        if (crosses) {
+            const auto joint = mix(previous, p, u / (u - v));
+            keep.push_back(joint);
+            outside.push_back(joint);
+        }
+        if (v <= 0)
+            keep.push_back(p);
+        if (v >= 0)
+            outside.push_back(p);
+        previous = p;
+        u = v;
+    }
+    ring = std::move(keep);
+    return outside;
+}
+
+// One crossing takes the maximum of its flat and four slopes. Where crossings
+// overlap, keep the lower surface. Subdividing by length would also split all
+// the level triangles and make the same junction much more expensive to build.
+void lower(Face face, const Planes& cut, vector<Face>& out) {
+    auto& polygon = face.ring;
+    for (const auto& plane : cut) {
+        const bool beyond = std::all_of(polygon.begin(), polygon.end(),
+                                        [&](Point p) { return plane.at(p) >= face.height.at(p) - .00001f; });
+        if (beyond) {
+            out.push_back(std::move(face));
+            return;
+        }
+    }
+    for (const auto& plane : cut) {
+        auto unchanged = clip(polygon, plane, face.height);
+        if (!unchanged.empty())
+            out.push_back({std::move(unchanged), face.height});
+        if (polygon.empty())
+            return;
+    }
+    for (const auto& plane : cut) {
+        auto part = polygon;
+        for (const auto& other : cut) {
+            if (&plane == &other)
+                continue;
+            auto lower = clip(part, other, plane);
+            const bool tied = lower.empty() && &other < &plane &&
+                              std::all_of(
+                                  part.begin(), part.end(),
+                                  [&](Point p) { return std::abs(plane.at(p) - other.at(p)) < .00001f; });
+            if (tied) {
+                part.clear();
+                break;
+            }
+            if (part.empty())
+                break;
+        }
+        if (!part.empty())
+            out.push_back({std::move(part), plane});
+    }
+}
+} // namespace
+
+float CrossingMouth::height(Point p) const {
+    const auto d = p - center;
+    const float x = dot(d, across);
+    const float step = std::max(
+        {0.f, std::abs(dot(d, left(across))) - Crossing::halfBreadth, std::abs(x) - flat[x >= 0 ? 0 : 1]});
+    return std::min(rules::KERB, rules::CROSSWALK_STEP + step * rules::PAVEMENT_GRADE);
+}
+float Kerbs::height(Point p) const {
+    float h = rules::KERB;
+    grid.visit(p, 0, [&](int id) { h = std::min(h, mouths[id].height(p)); });
+    return h;
+}
+vector<Ring> Kerbs::split(const Ring& piece) const {
+    const bool valid = piece.size() >= 2;
+    if (!valid)
+        return {};
+    const auto box = bounds(piece);
+    const auto center = box.center();
+    const float radius = distance(center, box.lo);
+    vector<int> candidates;
+    constexpr float slope = (rules::KERB - rules::CROSSWALK_STEP) / rules::PAVEMENT_GRADE;
+    grid.visit(center, radius, [&](int id) {
+        const auto& m = mouths[id];
+        const auto d = center - m.center;
+        const float x = dot(d, m.across);
+        const bool overlaps = std::abs(x) < radius + m.flat[x >= 0 ? 0 : 1] + slope &&
+                              std::abs(dot(d, left(m.across))) < radius + Crossing::halfBreadth + slope;
+        if (overlaps)
+            candidates.push_back(id);
+    });
+    if (candidates.empty())
+        return {};
+    std::sort(candidates.begin(), candidates.end());
+    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+    vector<Face> faces{{piece, {}}}, next;
+    for (int id : candidates) {
+        const auto cut = planes(mouths[id]);
+        next.clear();
+        for (auto& face : faces)
+            lower(std::move(face), cut, next);
+        faces.swap(next);
+    }
+    vector<Ring> result;
+    if (faces.size() <= 1)
+        return result;
+    for (auto& face : faces)
+        result.push_back(std::move(face.ring));
+    return result;
+}
+
+std::array<Point, 4> TactileBlock::corners() const {
+    constexpr float half = rules::TACTILE_BLOCK * .5f;
+    const auto u = left(outward) * half, v = outward * half;
+    return {center - u - v, center + u - v, center + u + v, center - u + v};
+}
+vector<TactileBlock> Kerbs::blocks(const City& city) const {
+    constexpr float block = rules::TACTILE_BLOCK;
+    constexpr int along = int(rules::TACTILE_HALF_WIDTH / block - .5f + .0001f);
+    vector<vector<TactileBlock>> ends;
+    for (const auto& mouth : mouths) {
+        for (int sign : {1, -1}) {
+            const auto out = mouth.across * sign;
+            const float from = mouth.begins[sign > 0 ? 0 : 1] + rules::TACTILE_SETBACK;
+            auto& end = ends.emplace_back();
+            for (int row = 0; row < rules::TACTILE_ROWS + rules::TACTILE_GUIDE; ++row) {
+                const bool bars = row >= rules::TACTILE_ROWS;
+                const int extent = bars ? 0 : along;
+                for (int col = -extent; col <= extent; ++col) {
+                    const auto p =
+                        mouth.center + out * (from + (row + .5f) * block) + left(out) * (col * block);
+                    const TactileBlock tile{p, out, bars};
+                    const auto corners = tile.corners();
+                    const bool paved = std::all_of(corners.begin(), corners.end(),
+                                                   [&](Point q) { return city.onSidewalk(q); });
+                    if (paved && !city.nearCut(p, block) && !city.inBuilding(p, city.surfaceHeight(p)))
+                        end.push_back(tile);
+                }
+            }
+        }
+    }
+    std::stable_sort(ends.begin(), ends.end(),
+                     [](const auto& a, const auto& b) { return a.size() > b.size(); });
+    Grid laid(1);
+    vector<TactileBlock> blocks;
+    for (const auto& end : ends) {
+        const bool fragment = end.size() < rules::TACTILE_END_LEAST;
+        if (fragment)
+            break;
+        // A corner gets one complete end. Partial leftovers read as detached tiles.
+        bool occupied = false;
+        for (const auto& tile : end)
+            laid.visit(tile.center, block * 2, [&](int i) {
+                occupied |= squared(blocks[i].center - tile.center) < 2 * block * block;
+            });
+        if (occupied)
+            continue;
+        for (const auto& tile : end) {
+            laid.add(int(blocks.size()), tile.center, tile.center);
+            blocks.push_back(tile);
+        }
+    }
+    return blocks;
 }
 } // namespace tokyo

@@ -259,7 +259,7 @@ void Traffic::populate(const City& city, Point center) {
         const bool bike = !crossing && seed % 12 == 0;
         const float t = crossing ? 0.f : random01(seed + 4);
         const Point p = mix(a, b, t);
-        const float height = city.surfaceHeight(p) + (city.survey.terrain.empty() ? -.032f : .12f);
+        const float height = city.walkingHeight(p, crossing);
         for (auto q : {a, b, p})
             if (city.blocked(q, height, .39f))
                 return;
@@ -409,9 +409,7 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
         const auto d = unit(person.end - person.start);
         auto& pose = person.pose;
         pose.p = mix(person.start, person.end, person.progress);
-        pose.height = city.surfaceHeight(pose.p) + (person.crossing               ? .045f
-                                                    : city.survey.terrain.empty() ? -.032f
-                                                                                  : .12f);
+        pose.height = city.walkingHeight(pose.p, person.crossing);
         pose.stride = .48f * std::sin(5.15f * person.progress * gap);
         pose.yaw += angleDelta(pose.yaw, yawOf(d)) * saturate(dt * 8);
     }

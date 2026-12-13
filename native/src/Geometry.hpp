@@ -35,6 +35,9 @@ enum Surface : uint32_t {
     Dashboard,
     Shadow,
     Guide,
+    Kerbstone,
+    TactileDots,
+    TactileBars,
     Cabin,
     Instrument,
     TurnLeft,
@@ -131,6 +134,7 @@ struct StreetPost {
 };
 struct Scene {
     vector<StreetPost> posts;
+    vector<TactileBlock> tactile;
     vector<MountedHead> signals;
     // Adding a road sign can allocate a new chunk while its street is still being built.
     std::deque<Chunk> chunks;

@@ -70,12 +70,70 @@ const char* surfaceName(std::optional<Feature::Kind> surface) {
            : surface == Feature::Water       ? "water"
                                              : "unknown";
 }
+Json auditPaving(const Scene& scene, const City& city, Point center, float radius, size_t limit) {
+    int dots = 0, bars = 0, offPaving = 0, inBuilding = 0, overlapping = 0, mouths = 0, raised = 0;
+    const auto& cuts = city.kerbs;
+    for (const auto& mouth : cuts.crossings()) {
+        if (distance(center, mouth.center) > radius)
+            continue;
+        for (int side : {1, -1}) {
+            const float d = mouth.begins[side > 0 ? 0 : 1] + rules::TACTILE_SETBACK;
+            const auto p = mouth.center + mouth.across * (side * d);
+            if (!city.onSidewalk(p))
+                continue;
+            ++mouths;
+            raised += int(cuts.height(p) > rules::CROSSWALK_STEP + .0001f);
+        }
+    }
+    Grid placed(1);
+    vector<std::pair<float, size_t>> nearest;
+    for (size_t i = 0; i < scene.tactile.size(); ++i) {
+        const auto& tile = scene.tactile[i];
+        const auto p = tile.center;
+        const float gap = distance(center, p);
+        if (gap > radius)
+            continue;
+        dots += int(!tile.bars);
+        bars += int(tile.bars);
+        const auto corners = tile.corners();
+        const bool paved =
+            std::all_of(corners.begin(), corners.end(), [&](Point q) { return city.onSidewalk(q); });
+        offPaving += int(!paved);
+        inBuilding += int(city.inBuilding(p, city.surfaceHeight(p)));
+        placed.visit(p, rules::TACTILE_BLOCK, [&](int index) {
+            overlapping += int(distance(p, scene.tactile[index].center) < rules::TACTILE_BLOCK - .002f);
+        });
+        placed.add(int(i), p, p);
+        nearest.emplace_back(gap, i);
+    }
+    std::sort(nearest.begin(), nearest.end());
+    auto tiles = Json::array();
+    for (auto [gap, i] : nearest) {
+        if (tiles.size() >= limit)
+            break;
+        const auto& tile = scene.tactile[i];
+        const auto p = tile.center;
+        tiles.push_back({{"kind", tile.bars ? "bars" : "dots"},
+                         {"distanceM", rounded(gap)},
+                         {"point", geodetic(xyz(p, city.walkingHeight(p, false)))},
+                         {"stepM", rounded(cuts.height(p))},
+                         {"bearing", std::fmod(rounded(540. - yawOf(tile.outward) / rad), 360.)}});
+    }
+    return {{"ends", mouths},
+            {"raisedEnds", raised},
+            {"dots", dots},
+            {"bars", bars},
+            {"offPaving", offPaving},
+            {"inBuilding", inBuilding},
+            {"overlaps", overlapping},
+            {"tiles", std::move(tiles)}};
+}
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
     vector<std::pair<float, size_t>> nearest;
     Grid neighbours(4);
-    const Kerbs kerbs(city);
+    const Kerbs& kerbs = city.kerbs;
     int inMouth = 0, indoors = 0;
     for (size_t i = 0; i < scene.posts.size(); ++i) {
         const auto& post = scene.posts[i];
@@ -145,6 +203,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"inCrossing", crossings},
             {"overheadClashes", overhead},
             {"inMouth", inMouth},
+            {"paving", auditPaving(scene, city, center, radius, limit)},
             {"inBuilding", indoors},
             {"closePairs", close},
             {"posts", std::move(posts)}};
