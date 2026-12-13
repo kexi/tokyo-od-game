@@ -401,6 +401,7 @@ void checkUnderpass(City& city) {
     constexpr Point origin{9200, 8200};
     city.center = origin;
     city.cuts = Grid(32);
+    city.roadBeds = Grid(14);
     city.obstacles = Grid(30);
     city.openCuts = city.coveredCuts = 0;
     const auto bank = [=](Point p) {
@@ -437,7 +438,13 @@ void checkUnderpass(City& city) {
                     "the approach does not climb the DEM roof");
     }
     city.graph.build(std::move(roads), {}, {});
-    city.indexUnderpasses();
+    city.indexRoadSurfaces();
+    const auto edge = origin + Point{27, 4.8f};
+    require(std::abs(city.surfaceHeight(edge) - 4.f) < .001f,
+            "the ground at a carriageway edge follows the transverse profile of the street");
+    const auto bankPoint = origin + Point{27, 14};
+    require(std::abs(city.surfaceHeight(bankPoint) - city.ground(bankPoint)) < .001f,
+            "terrain beyond a shoulder keeps its original DEM elevation");
     require(city.openCuts >= 6 && city.coveredCuts == 6, "the same road can be open, covered and open again");
     require(city.roadHeight(origin, 4) > 3.9f && city.roadHeight(origin, -2) < -1.9f,
             "two independent road levels share the same map coordinates");

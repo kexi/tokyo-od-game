@@ -355,9 +355,18 @@ bool City::clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) cons
     }
     return true;
 }
-void City::indexUnderpasses() {
+namespace {
+constexpr float shoulderBlend = 7;
+}
+void City::indexRoadSurfaces() {
     for (size_t i = 0; i < graph.roads.size(); ++i) {
         const auto& r = graph.roads[i];
+        const bool street = r.layer() == 0 && !r.bridge && !r.tunnel;
+        if (street) {
+            const float pad = r.width * .5f + shoulderBlend;
+            roadBeds.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
+                         {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
+        }
         if (!r.underpass)
             continue;
         cuts.add(int(i), {std::min(r.a.x, r.b.x) - 18, std::min(r.a.z, r.b.z) - 18},
@@ -392,7 +401,8 @@ bool City::nearCut(Point p, float margin) const {
     return hit;
 }
 float City::surfaceHeight(Point p) const {
-    float base = ground(p);
+    const float source = ground(p);
+    float base = source;
     float nearestBank = 1e6f;
     cuts.visit(p, 0, [&](int i) {
         const auto& r = graph.roads[i];
@@ -401,8 +411,24 @@ float City::surfaceHeight(Point p) const {
         if (gap > 7 || gap >= nearestBank)
             return;
         nearestBank = gap;
-        base = mix(ground(p), r.rim(q), saturate((7 - gap) * .22f));
+        base = mix(source, r.rim(q), saturate((7 - gap) * .22f));
     });
-    return base;
+    // A DEM pixel can contain both the road and the bank of a deep cut.
+    // Keep the road bed level across its width, then blend back to the DEM.
+    // Elevated roads and bores must never flatten the ground below or above.
+    float nearestStreet = 1e6f, pavement = base;
+    roadBeds.visit(p, 0, [&](int i) {
+        const auto& r = graph.roads[i];
+        const auto q = nearest(p, r.a, r.b);
+        const float d = distance(p, q);
+        const float gap = d - r.width * .5f;
+        const float priority = std::max(0.f, gap) + .05f * d;
+        if (gap >= shoulderBlend || priority >= nearestStreet)
+            return;
+        nearestStreet = priority;
+        const float t = saturate((shoulderBlend - gap) / 4.f);
+        pavement = mix(base, r.height(q), t * t * (3 - 2 * t));
+    });
+    return pavement;
 }
 } // namespace tokyo

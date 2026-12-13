@@ -692,7 +692,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         const Point half{n.radius + 4, n.radius + 4};
         junctions.add(int(i), n.p - half, n.p + half);
     }
-    indexUnderpasses();
+    indexRoadSurfaces();
     architecture(catalog, *this);
     buildRailway();
     buildWalkways();

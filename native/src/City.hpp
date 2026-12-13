@@ -279,9 +279,9 @@ struct City {
     int openStructures = 0;
     void buildRailway();
     float ceiling(Point p, float margin = 0) const;
-    Grid cuts{32};
+    Grid cuts{32}, roadBeds{14};
     int openCuts = 0, coveredCuts = 0;
-    void indexUnderpasses();
+    void indexRoadSurfaces();
     bool nearCut(Point p, float margin = 0) const;
     std::array<Point, 4> cutOutline(const Road& r) const;
     bool clipGround(std::array<Point, 3> triangle, vector<Ring>& visible) const;

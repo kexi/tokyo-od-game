@@ -152,6 +152,10 @@ class Builder {
         const auto ground = [&](Point p) {
             return city.surfaceHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
         };
+        auto divisions = [](int x, int z) {
+            const auto gap = length(Point{x * 144.f, z * 144.f});
+            return gap < 340 ? 48 : gap < 700 ? 24 : 8;
+        };
         for (int z = -10; z <= 10; z++)
             for (int x = -10; x <= 10; x++) {
                 const auto origin = center + Point{x * 144.f, z * 144.f};
@@ -159,13 +163,30 @@ class Builder {
                 if (gap > 1540)
                     continue;
                 auto& mesh = cell(origin, 1700);
-                const int cuts = gap < 700 ? 24 : 8;
+                const int cuts = divisions(x, z);
                 const float step = 144.f / cuts;
+                // A fine tile's boundary vertices must lie on the coarser tile's
+                // straight edges. Sampling the DEM at a midpoint would leave cracks.
+                auto vertexHeight = [&](int i, int j, Point p) {
+                    const bool edgeX = i == 0 || i == cuts, edgeZ = j == 0 || j == cuts;
+                    if (edgeX == edgeZ)
+                        return ground(p);
+                    const int neighbour =
+                        edgeX ? divisions(x + (i ? 1 : -1), z) : divisions(x, z + (j ? 1 : -1));
+                    if (neighbour >= cuts)
+                        return ground(p);
+                    const int stride = cuts / neighbour, offset = (edgeX ? j : i) % stride;
+                    if (!offset)
+                        return ground(p);
+                    const Point axis = edgeX ? Point{0, step} : Point{step, 0};
+                    const auto a = p - axis * offset;
+                    return mix(ground(a), ground(a + axis * stride), float(offset) / stride);
+                };
                 const auto base = uint32_t(mesh.vertices.size());
                 for (int j = 0; j <= cuts; j++)
                     for (int i = 0; i <= cuts; i++) {
                         const auto p = origin + Point{step * i, step * j};
-                        const auto v = xyz(p, ground(p));
+                        const auto v = xyz(p, vertexHeight(i, j, p));
                         mesh.vertices.push_back(
                             {v, up, rgb(0xb6b2a7), coords(v, Pavement, up), Pavement, uint32_t(paving)});
                     }
