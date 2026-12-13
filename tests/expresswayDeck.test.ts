@@ -6,6 +6,7 @@ import { planeAt } from "../src/expressway/geo";
 import { LocalFrame } from "../src/geo/frame";
 import { frameAt, hermite, surfaceHeight } from "../src/expressway/profile";
 import { deckArraySteps, type GeoToLocal, isSupportedMeta } from "../src/world/expresswayDeck";
+import { DECK_SURFACE, deckSurfaceAttribute } from "../src/world/deckSurface";
 
 // A 200 m chunk going east, climbing from T.P. 10 m to 14 m over ground at T.P. 3 m, except its
 // last station where the ground rises to 1 m under the deck (as near a touchdown).
@@ -97,6 +98,23 @@ describe("高架の床版の押し出し（描画のみ、P1）", () => {
       if (Math.abs(p.x - last.x) < 0.5) nearLast.push(p.y);
     }
     expect(Math.min(...nearLast)).toBeGreaterThanOrEqual(groundY - 0.3 - 1e-3);
+  });
+
+  it("faces its painted lines up, so the street lamps and headlights light them at night", () => {
+    const code = deckSurfaceAttribute(arrays.position, arrays.color);
+    const p = arrays.position;
+    let painted = 0;
+    for (let t = 0; t + 8 < p.length; t += 9) {
+      const isPaint = code[t] === DECK_SURFACE.paintWhite || code[t] === DECK_SURFACE.paintYellow;
+      if (!isPaint) continue;
+      painted++;
+      // The face's normal as computeVertexNormals makes it: (b − a) × (c − a).
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = p.subarray(t, t + 9);
+      const normalY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+      const area = Math.hypot(bx - ax, by - ay, bz - az) * Math.hypot(cx - ax, cy - ay, cz - az);
+      expect(normalY / (area || 1)).toBeGreaterThan(0);
+    }
+    expect(painted).toBeGreaterThan(20);
   });
 
   it("is the same deck after a change of origin: building in the new frame equals moving the old one", () => {

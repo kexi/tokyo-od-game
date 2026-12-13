@@ -2265,8 +2265,19 @@ function* paintTriangles(
     const b = ringPoint(rings[i + 1], u, heightAt(i + 1, u) + PAINT_LIFT);
     return [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t];
   };
+  /**
+   * The quad p0 p1 p2 p3 (in order round it) as two triangles facing up, whichever way round the
+   * caller went: the way its diagonals cross says it ((p2 − p0) × (p3 − p1) points up when the
+   * order is counter-clockwise from above). Why: the faces' normals (computeVertexNormals) are the
+   * lit side, and a line's strip (left, right, on) went clockwise from above, so 93 % of the paint
+   * faced down and the street lamps and headlights (NoL ≤ 0) left it black at night.
+   */
   const quad = (p: number[][], colour: number[]) => {
-    pos.push(...p[0], ...p[3], ...p[2], ...p[0], ...p[2], ...p[1]);
+    const [a, b, c, d] = p;
+    const upness = (c[2] - a[2]) * (d[0] - b[0]) - (c[0] - a[0]) * (d[2] - b[2]);
+    const isUp = upness >= 0;
+    if (isUp) pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    else pos.push(...a, ...c, ...b, ...a, ...d, ...c);
     for (let v = 0; v < 6; v++) col.push(...colour);
   };
   // A strip along s from a to b at offset u, cut at the rings so it lies on the faces.
