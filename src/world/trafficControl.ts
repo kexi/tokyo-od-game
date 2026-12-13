@@ -81,6 +81,7 @@ import { crosswalkBack, gapsOf, junctionClearance, MARKING } from "./roadMarking
 import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 import { CrosswalkMouths, crosswalkMouthsOf } from "./crosswalkMouths";
+import { KerbLine } from "./kerbLine";
 import type { ClashPart } from "./signClash/rules";
 
 /**
@@ -316,8 +317,10 @@ export function clearSpot(
   graph: RoadGraph,
   candidates: Vector3[],
   mouths: CrosswalkMouths = CrosswalkMouths.none,
+  kerb: KerbLine = KerbLine.none,
 ): Vector3 | null {
-  const offRoad = candidates.filter((p) => graph.carriagewaysAt(p, 0.3).length === 0);
+  // On paving drawn only the lanes are a carriageway (KerbLine.inRoad): the 幅員 takes the 歩道 in.
+  const offRoad = candidates.filter((p) => !kerb.inRoad(graph, p, 0.3));
   return offRoad.find((p) => mouths.isClear(p.x, p.z, POLE_RADIUS)) ?? offRoad[0] ?? null;
 }
 
@@ -330,6 +333,13 @@ export function clearSpot(
 export type SignalPole = { pos: Vector3; travel: Vector3; armY: number; kerbM: number; minBottomM: number };
 /** From the far-left corner spot of a 車両用 pole to its approach's carriageway edge, m. */
 const POLE_KERB = SIGNAL_POLE_KERB.value;
+/** From a 歩行者用 pole (at a crosswalk's end, beside it) to the carriageway edge, m. */
+const PED_POLE_KERB = 0.9;
+/**
+ * The nearest a signal pole stands to the kerb drawn, on a 歩道 too narrow to leave 1.5 m behind it
+ * (kerbLine.ts WALK_CLEAR), m: the pole's foot (φ ~0.3 m) just behind the 150 mm kerb block.
+ */
+const POLE_KERB_LEAST = 0.5;
 
 export class TrafficControl {
   approaches: Approach[] = [];
@@ -339,6 +349,11 @@ export class TrafficControl {
   standingPoles: Array<{ pos: Vector3; height: number }> = [];
   /** The crosswalk mouths of the last build (poles keep out of them; the sign clash rule X5). */
   crosswalkMouths: CrosswalkMouths = CrosswalkMouths.none;
+  /**
+   * The kerb drawn the poles stand behind (kerbLine.ts, W7), set before the models are built: the
+   * 車両用 pole POLE_KERB behind it at the junction's far-left corner, the 歩行者用 one PED_POLE_KERB.
+   */
+  kerb: KerbLine = KerbLine.none;
   /**
    * The poles standing as the sign clash rules' boxes (family "signal", role "pole"): the review
    * hook (window.__game.debug.signClashes) judges them by X5.
@@ -1328,7 +1343,8 @@ export class TrafficControl {
     if (!kit) return;
     const signals = this.approaches.filter((a) => a.kind === "signal");
     const ground = (p: Vector3) => this.groundAt(p.x, p.z) ?? 0;
-    const mouths = crosswalkMouthsOf(graph, crossings);
+    const kerb = this.kerb;
+    const mouths = crosswalkMouthsOf(graph, crossings, kerb);
     this.crosswalkMouths = mouths;
     const o = new Object3D();
     const poles: Array<{ pos: Vector3; height: number }> = [];
@@ -1352,7 +1368,21 @@ export class TrafficControl {
       const head = ap.head;
       if (!headBase || !head) continue;
       const half = ap.seg.line.width / 2;
-      const corner = headBase.clone().add(leftOf(ap.travel, half + POLE_KERB));
+      // POLE_KERB behind the kerb drawn (down to POLE_KERB_LEAST on a narrow 歩道), else the 幅員's.
+      const across = kerb.across(
+        ap.seg,
+        headBase,
+        ap.travel,
+        1,
+        half + POLE_KERB,
+        POLE_KERB,
+        POLE_KERB_LEAST,
+      );
+      const kerbM =
+        across === half + POLE_KERB
+          ? POLE_KERB
+          : across - kerb.across(ap.seg, headBase, ap.travel, 1, half, 0);
+      const corner = headBase.clone().add(leftOf(ap.travel, across));
       // The pole stands on the pavement: in a big junction box the corner by GSI widths can fall
       // in a crossing street's carriageway, so step further on and further out until it is clear.
       // Nor in the mouth of the crosswalk across the street it stands by (the junction's far-side
@@ -1373,6 +1403,7 @@ export class TrafficControl {
             ...[1, 2, 3].map((k) => corner.clone().addScaledVector(ap.travel, -k)),
           ],
           mouths,
+          kerb,
         ) ?? corner;
       const g = ground(base);
       const armY = g + SIGNAL_HEIGHT + HEAD_HANG * HEAD_SCALE;
@@ -1382,7 +1413,7 @@ export class TrafficControl {
         pos: base.clone().setY(g),
         travel: ap.travel.clone(),
         armY: armY - g,
-        kerbM: POLE_KERB,
+        kerbM,
         minBottomM: 0,
       });
       this.poleOf.set(ap, base.clone().setY(g));
@@ -1446,29 +1477,40 @@ export class TrafficControl {
         // Beside the crosswalk (not in it), just behind the kerb — and never in a carriageway:
         // near a junction box the kerb by GSI width can be inside the crossing road.
         const across = leftOf(dir, -side); // from this kerb toward the far one
-        const kerb = c.pos.clone().add(leftOf(dir, side * (c.seg.line.width / 2 + 0.9)));
+        const half = c.seg.line.width / 2;
+        const out = kerb.across(
+          c.seg,
+          c.pos,
+          dir,
+          side,
+          half + PED_POLE_KERB,
+          PED_POLE_KERB,
+          POLE_KERB_LEAST,
+        );
+        const kerbSpot = c.pos.clone().add(leftOf(dir, side * out));
         const spot = clearSpot(
           graph,
           [
-            kerb.clone().addScaledVector(dir, 3.2 * side),
-            kerb.clone().addScaledVector(dir, -3.2 * side),
-            kerb
+            kerbSpot.clone().addScaledVector(dir, 3.2 * side),
+            kerbSpot.clone().addScaledVector(dir, -3.2 * side),
+            kerbSpot
               .clone()
               .add(leftOf(dir, side * 1.5))
               .addScaledVector(dir, 3.2 * side),
-            kerb
+            kerbSpot
               .clone()
               .add(leftOf(dir, side * 1.5))
               .addScaledVector(dir, -3.2 * side),
           ],
           mouths,
+          kerb,
         );
         if (!spot) continue;
         // At a 単路 crossing the vehicle head's pole stands at this kerb too: the walk head and the
         // button go on it (共架), not on a second pole beside it.
         const shared =
           controller !== null && controller.crosswalks.length > 0
-            ? crossingPoles.find((p) => Math.hypot(p.x - kerb.x, p.z - kerb.z) < SHARED_POLE_M)
+            ? crossingPoles.find((p) => Math.hypot(p.x - kerbSpot.x, p.z - kerbSpot.z) < SHARED_POLE_M)
             : undefined;
         const at = shared ? shared.clone() : spot;
         const g = ground(at);
@@ -1503,7 +1545,7 @@ export class TrafficControl {
         if (!controller || !hasBox) continue;
         // 押ボタン箱: banded to the same pole (電柱抱込式), facing along the pavement toward the
         // crosswalk, where the waiting walker stands.
-        const toCrossing = kerb.clone().sub(at).setY(0);
+        const toCrossing = kerbSpot.clone().sub(at).setY(0);
         const faceDir = toCrossing.lengthSq() > 1e-6 ? toCrossing.normalize() : across.clone();
         const box = PUSH_BUTTON_BOX;
         const boxAt = at.clone().addScaledVector(faceDir, box.offsetM);
