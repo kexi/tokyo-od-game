@@ -87,7 +87,7 @@ jq -c 'select(.requestId == "accelerate") | {event,traceId,spanId,parentId,seq,d
 out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 ```
 
-1 イベント 1 行です。`traceId` を起動単位、`requestId` を命令単位、`spanId` と `parentId` を処理の親子関係に使います。`seq` は同じトレース内の順序、`elapsedUs` は起動時からの経過、`build` はビルドの識別子です。命令の内容や検索語もログに残るので、外部に渡す前に確認してください。
+1 イベント 1 行です。`traceId` を起動単位、`requestId` を命令単位、`spanId` と `parentId` を処理の親子関係に使います。`seq` は同じトレース内の順序、`elapsedUs` は起動時からの経過、`build` には Git のコミットと、ソース・生成したルール・同梱した地図やモデルなどから計算したハッシュが入ります。外部の `--tiles` に保存した地図はこのハッシュに含みません。命令の内容や検索語もログに残るので、外部に渡す前に確認してください。
 
 `--replay` は開始から終了までのログを検査し、通過した記録の `api_request` を順に実行します。途中で切れた記録、連番の欠落、応答の取り違えは最初の命令を実行する前に検出します。再生側の `replay_validated` に元の `sourceTraceId`、`sourceBuild`、`commandCount` が残ります。長いシナリオでは `2>full.jsonl` で標準エラーも保存してください。ファイルの上限 24 MiB を超えると、`trace_limit` 以降は標準エラーだけに出ます。
 

@@ -39,7 +39,7 @@ foreach(model bus truck10t)
         message(FATAL_ERROR "Missing ${model} length in autoTraffic")
     endif()
     string(APPEND header "inline constexpr float ${model}HalfLength = float(${CMAKE_MATCH_1});\n")
-    decimal(${model}Width vehicles "${model}: \\[[0-9.]+, ([0-9]+[.][0-9]+),")
+    decimal(${model}Width vehicles "${model}: [[][0-9.]+, ([0-9]+[.][0-9]+),")
 endforeach()
 string(APPEND header "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/VehicleRules.hpp" CONTENT "${header}" @ONLY)
@@ -134,8 +134,6 @@ add_custom_command(OUTPUT "${icon}"
     DEPENDS "${ROOT}/public/icon-192.png" "${CMAKE_CURRENT_SOURCE_DIR}/Icon.cmake" VERBATIM)
 add_custom_target(package-mac ALL
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${resources}/licenses"
-    COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "${ROOT}/LICENSE" "${icon}" "${ROOT}/public/icon-192.png" "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal" "${CMAKE_CURRENT_SOURCE_DIR}/src/Cull.metal"
         "${CMAKE_BINARY_DIR}/pavements.txt" "${CMAKE_BINARY_DIR}/names.txt"
@@ -150,6 +148,8 @@ add_custom_target(package-mac ALL
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/data/" "${resources}/data/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/models/" "${resources}/models/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/assets/" "${resources}/assets/"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${bundle}"
     DEPENDS TokyoOpenDrive "${icon}" VERBATIM)
@@ -162,6 +162,7 @@ enable_testing()
 add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 add_test(NAME drive-tests COMMAND drive-tests "${resources}")
+add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")
 
 add_test(NAME schema-lint COMMAND TokyoOpenDrive --check-schema)
 
