@@ -11,6 +11,7 @@ import {
   TextureLoader,
   Vector3,
 } from "../gpu";
+import { attribute, texture, uv as uvNode } from "../gpu/shader";
 import { MeshStandardNodeMaterial } from "../gpu";
 import sheetUrl from "../../assets/expressway/entrance/entrance.png?url";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
@@ -29,6 +30,8 @@ import {
   ETC_ROAD_TEXT,
 } from "./entranceAssumptions";
 import type { GeoToLocal } from "./expresswayMerge";
+import { facadeUniforms } from "./facade";
+import { StreetMaterial } from "./streetLights";
 
 /**
  * The marks of a 都市高速 entrance on its ramp (knowledge/expressway-entrances.md): what the
@@ -58,10 +61,10 @@ export const ENTRANCE_SHEET = {
   height: 1024,
   regions: {
     banner: [0, 0, 2048, 456],
-    keepOut: [0, 456, 1152, 384],
-    etcBoard: [1152, 456, 896, 384],
-    roadText: [0, 840, 768, 184],
-    barStripes: [768, 840, 1280, 64],
+    keepOut: [0, 472, 1136, 379],
+    etcBoard: [1152, 472, 896, 384],
+    roadText: [0, 872, 736, 152],
+    barStripes: [768, 880, 1280, 64],
   },
 } as const;
 export type SheetRegion = keyof typeof ENTRANCE_SHEET.regions;
@@ -78,6 +81,10 @@ export type Quad = {
   facing: Vector3;
   colour?: number;
   region?: SheetRegion;
+  /** Radiance at night over the face's albedo (GLOW): 0 for paint, which the street lamps light. */
+  glow?: number;
+  /** UVs of the corners in the region, 0–1 each way (default the whole region). */
+  uv?: [number, number, number, number];
 };
 /** A box: its centre, its three unit axes and its half sizes along them. */
 export type Box = {
@@ -107,6 +114,15 @@ export type EntrancePlan = {
 };
 
 const PAVING_LIFT = 0.025;
+/**
+ * The faces' glow at night, over their albedo. The ETC board is lit from inside (as the 案内標識 of an
+ * entrance are); the boards at the mouth are lit by the lamps there, which the game does not place,
+ * so they glow a little. Without it all three were dark and unreadable at 20:00 (round 1 on the Mac).
+ */
+const GLOW = { etc: 0.9, boards: 0.35 } as const;
+const GLOW_ATTRIBUTE = "entranceGlow";
+/** The painted 「ETC」 is cut into strips this long along the lane, so it bends with the ramp. */
+const TEXT_STRIP_M = 0.5;
 const PAVING_YELLOW = 0xe0b83c;
 const PAVING_WHITE = 0xdcd9ce;
 const STEEL = 0xbac2bd;
@@ -177,22 +193,27 @@ function pavingOf(chain: readonly RampLink[], toLocal: ToLocal): Quad[] {
   if (!first) return out;
   const hw = first.hw;
   const edge = hw - 0.1;
+  // Each edge row stays on its shoulder, clear of the 車道外側線 (0.20 m wide at the shoulder's inner
+  // edge): on a ramp's 0.5 m right shoulder the row is narrower (it covered the line, 汐留 round 1).
+  const rowL = Math.max(0.15, Math.min(across, first.chunk.shoulderL - 0.25));
+  const rowR = Math.max(0.15, Math.min(across, first.chunk.shoulderR - 0.25));
   // Along both edges.
   for (let d = fromM, i = 0; d < toM - 1e-6; d += along, i++) {
     const d1 = Math.min(toM, d + along);
-    tile(d, d1, edge, edge - across, i % 2 === 0 ? PAVING_YELLOW : PAVING_WHITE);
-    tile(d, d1, -edge + across, -edge, i % 2 === 0 ? PAVING_WHITE : PAVING_YELLOW);
+    tile(d, d1, edge, edge - rowL, i % 2 === 0 ? PAVING_YELLOW : PAVING_WHITE);
+    tile(d, d1, -edge + rowR, -edge, i % 2 === 0 ? PAVING_WHITE : PAVING_YELLOW);
   }
   // Across both ends, between the edge rows.
-  const inner = edge - across;
-  const n = Math.max(2, Math.round((2 * inner) / 0.8));
-  const w = (2 * inner) / n;
+  const innerL = edge - rowL;
+  const innerR = -edge + rowR;
+  const n = Math.max(2, Math.round((innerL - innerR) / 0.8));
+  const w = (innerL - innerR) / n;
   for (const [d0, k] of [
     [fromM, 1],
     [toM - across, 0],
   ] as const) {
     for (let j = 0; j < n; j++) {
-      const u0 = inner - j * w;
+      const u0 = innerL - j * w;
       tile(d0, d0 + across, u0, u0 - w, (j + k) % 2 === 0 ? PAVING_YELLOW : PAVING_WHITE);
     }
   }
@@ -216,8 +237,12 @@ function box(
 }
 
 /**
- * A board on a 壁高欄's inner face at the mouth: its face turned across the lane, its lower edge
- * just over the parapet's top, two posts behind it on the parapet.
+ * A board on a 壁高欄 at the mouth, turned toward the cars coming in: its near end on the parapet's
+ * inner face, its far end swung out over the shoulder by ENTRANCE_BOARDS.turnDeg (never past the
+ * shoulder's inner edge, so it stays out of the lane). Why turned: flat along the wall, both boards
+ * were seen edge-on from the street (the 「はいっちゃだめ」 could not be read 8 m before the mouth,
+ * round 1 on the Mac). Two posts behind it: on the parapet's top, or on the shoulder where the board
+ * has left the wall.
  */
 function parapetBoard(
   p: RampPoint,
@@ -228,36 +253,44 @@ function parapetBoard(
   boxes: Box[],
 ): void {
   const ph = PARAPET_HEIGHT.value;
-  const lift = ENTRANCE_BOARDS.value.liftM;
-  const u = side * (p.hw - 0.04);
-  const centre = offset(p, u, ph + lift + size.height / 2);
-  // The face looks into the lane: for the left board that is to the right of travel.
-  const normal = leftOf(p.travel).multiplyScalar(-side);
-  // Seen from the front, "right" along the board: for the left board (facing right of travel) that
-  // is the travel; for the right one, against it.
-  const along = p.travel.clone().multiplyScalar(side);
+  const { liftM, turnDeg } = ENTRANCE_BOARDS.value;
+  const shoulder = side === 1 ? p.chunk.shoulderL : p.chunk.shoulderR;
+  const maxTurn = Math.asin(Math.min(1, Math.max(0, shoulder - 0.1) / size.width));
+  const turn = Math.min((turnDeg * Math.PI) / 180, maxTurn);
+  const wallward = leftOf(p.travel).multiplyScalar(side);
+  // From the near end to the far one, and the face's normal (into the lane and back toward the street).
+  const dir = p.travel.clone().multiplyScalar(Math.cos(turn)).addScaledVector(wallward, -Math.sin(turn));
+  const normal = wallward.clone().multiplyScalar(-Math.cos(turn)).addScaledVector(p.travel, -Math.sin(turn));
+  const y = ph + liftM + size.height / 2;
+  const near = offset(p, side * (p.hw - 0.04), y).addScaledVector(
+    p.travel,
+    (-size.width / 2) * Math.cos(turn),
+  );
+  const centre = near.clone().addScaledVector(dir, size.width / 2);
+  // Seen from the front, "right" along the board: the far end for the left board, the near one for the right.
+  const along = dir.clone().multiplyScalar(side);
   const hx = size.width / 2;
   const hy = size.height / 2;
   const front = centre.clone().addScaledVector(normal, 0.016);
-  const corner = (x: number, y: number) =>
+  const corner = (x: number, yy: number) =>
     front
       .clone()
       .addScaledVector(along, x)
-      .add(new Vector3(0, y, 0));
+      .add(new Vector3(0, yy, 0));
   faces.push({
     corners: [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)],
     facing: normal,
     region,
+    glow: GLOW.boards,
   });
   boxes.push(box(centre, along, normal, [size.width, size.height, 0.03], BOARD_BACK));
-  const postFrom = ph;
-  const postTo = ph + lift + size.height;
+  const postTo = ph + liftM + size.height;
   for (const x of [-hx + 0.25, hx - 0.25]) {
-    const c = centre
-      .clone()
-      .addScaledVector(along, x)
-      .addScaledVector(normal, -0.05)
-      .setY(p.pos.y + (postFrom + postTo) / 2);
+    const foot = centre.clone().addScaledVector(along, x).addScaledVector(normal, -0.05);
+    // On the parapet's top while within its width, else down to the shoulder.
+    const inward = foot.clone().sub(p.pos).dot(wallward);
+    const postFrom = inward >= p.hw - 0.02 ? ph : 0;
+    const c = foot.setY(p.pos.y + (postFrom + postTo) / 2);
     boxes.push(box(c, along, normal, [0.06, postTo - postFrom, 0.06], POST));
   }
 }
@@ -304,6 +337,7 @@ function gateAt(
     corners: [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)],
     facing: back,
     region: "etcBoard",
+    glow: GLOW.etc,
   });
   // The cabinet on the left shoulder, the bar hinged on its side toward the lane.
   const cabU = p.hw - 0.3;
@@ -315,11 +349,15 @@ function gateAt(
   // 「ETC」 on the lane before the gate: its foot toward the cars coming up.
   const t = ETC_ROAD_TEXT.value;
   const d = chain.length > 0 ? dOf(chain, p) : 0;
-  const a = rampPointAt(chain, d - t.beforeM - t.along, toLocal);
-  const b = rampPointAt(chain, d - t.beforeM, toLocal);
-  if (a && b && !isCrowded(a, 0) && !isCrowded(b, 0)) {
-    const h = t.across / 2;
-    paving.push({
+  const h = t.across / 2;
+  const d0 = d - t.beforeM - t.along;
+  const n = Math.max(1, Math.round(t.along / TEXT_STRIP_M));
+  const strips: Quad[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = rampPointAt(chain, d0 + (t.along * i) / n, toLocal);
+    const b = rampPointAt(chain, d0 + (t.along * (i + 1)) / n, toLocal);
+    if (!a || !b || isCrowded(a, 0) || isCrowded(b, 0)) break;
+    strips.push({
       corners: [
         offset(a, laneU + h, PAVING_LIFT + 0.002),
         offset(a, laneU - h, PAVING_LIFT + 0.002),
@@ -328,8 +366,11 @@ function gateAt(
       ],
       facing: UP,
       region: "roadText",
+      uv: [0, i / n, 1, (i + 1) / n],
     });
   }
+  // All of it or none: half a word on the lane would be worse.
+  if (strips.length === n) paving.push(...strips);
   return { d, at: p.pos.clone(), travel: p.travel.clone(), hw: p.hw, pivot, across: right, length };
 }
 
@@ -380,18 +421,25 @@ export function isAtGate(gate: Pick<GatePlan, "at" | "travel" | "hw">, v: Vector
 }
 
 /** UVs of a region's corners (bottom-left, bottom-right, top-right, top-left), the sheet loaded with flipY. */
-function regionUv(region: SheetRegion): number[] {
+function regionUv(region: SheetRegion, part: [number, number, number, number] = [0, 0, 1, 1]): number[] {
   const [x, y, w, h] = ENTRANCE_SHEET.regions[region];
   const { width: W, height: H } = ENTRANCE_SHEET;
-  const u0 = x / W;
-  const u1 = (x + w) / W;
-  const v0 = 1 - (y + h) / H;
-  const v1 = 1 - y / H;
+  // A pixel and a half inside the region's edge: the filtering never reads past it.
+  const inset = 1.5;
+  const x0 = x + inset;
+  const x1 = x + w - inset;
+  const y0 = y + h - inset;
+  const y1 = y + inset;
+  const [p0, q0, p1, q1] = part;
+  const u0 = (x0 + (x1 - x0) * p0) / W;
+  const u1 = (x0 + (x1 - x0) * p1) / W;
+  const v0 = 1 - (y0 + (y1 - y0) * q0) / H;
+  const v1 = 1 - (y0 + (y1 - y0) * q1) / H;
   return [u0, v0, u1, v0, u1, v1, u0, v1];
 }
 
-type Arrays = { position: number[]; normal: number[]; color: number[]; uv: number[] };
-const arrays = (): Arrays => ({ position: [], normal: [], color: [], uv: [] });
+type Arrays = { position: number[]; normal: number[]; color: number[]; uv: number[]; glow: number[] };
+const arrays = (): Arrays => ({ position: [], normal: [], color: [], uv: [], glow: [] });
 
 function pushQuad(
   out: Arrays,
@@ -399,6 +447,7 @@ function pushQuad(
   facing: Vector3,
   colour: Color | null,
   uv: number[] | null,
+  glow: number | null = null,
 ): void {
   const [a, b, , d] = corners;
   const n = new Vector3().subVectors(b, a).cross(new Vector3().subVectors(d, a)).normalize();
@@ -411,6 +460,7 @@ function pushQuad(
     out.normal.push(n.x, n.y, n.z);
     if (colour) out.color.push(colour.r, colour.g, colour.b);
     if (uv) out.uv.push(uv[i * 2], uv[i * 2 + 1]);
+    if (glow !== null) out.glow.push(glow);
   }
 }
 
@@ -469,12 +519,13 @@ function pushBox(out: Arrays, b: Box): void {
   }
 }
 
-function geometryOf(a: Arrays, withColour: boolean, withUv: boolean): BufferGeometry {
+function geometryOf(a: Arrays, withColour: boolean, withUv: boolean, withGlow = false): BufferGeometry {
   const g = new BufferGeometry();
   g.setAttribute("position", new Float32BufferAttribute(a.position, 3));
   g.setAttribute("normal", new Float32BufferAttribute(a.normal, 3));
   if (withColour) g.setAttribute("color", new Float32BufferAttribute(a.color, 3));
   if (withUv) g.setAttribute("uv", new Float32BufferAttribute(a.uv, 2));
+  if (withGlow) g.setAttribute(GLOW_ATTRIBUTE, new Float32BufferAttribute(a.glow, 1));
   g.computeBoundingSphere();
   return g;
 }
@@ -507,7 +558,15 @@ export class EntranceMarks {
     roughness: 0.75,
     metalness: 0.1,
   });
+  /** The checks: paint on the road, lit by the street lamps and wet with it as the 区画線 are. */
+  private readonly paving = new StreetMaterial("paint", {
+    vertexColors: true,
+    roughness: 0.7,
+    emissive: 0x111111,
+  });
   private faceMaterial: MeshStandardNodeMaterial | null = null;
+  private barMaterial: MeshStandardNodeMaterial | null = null;
+  private textMaterial: StreetMaterial | null = null;
   private built: Built = { meshes: [], bars: [] };
   private planned: { lat: number; lon: number; version: number; entrances: number } | null = null;
 
@@ -516,11 +575,18 @@ export class EntranceMarks {
       (t) => {
         t.colorSpace = SRGBColorSpace;
         t.anisotropy = 4;
-        this.faceMaterial = new MeshStandardNodeMaterial({
+        const faces = new MeshStandardNodeMaterial({ map: t, roughness: 0.55, metalness: 0, alphaTest: 0.5 });
+        // Lit faces at night: the board's own colours, by its glow, once the sun is down.
+        faces.emissiveNode = texture(t, uvNode())
+          .rgb.mul(attribute<"float">(GLOW_ATTRIBUTE, "float"))
+          .mul(facadeUniforms.uNight);
+        this.faceMaterial = faces;
+        this.barMaterial = new MeshStandardNodeMaterial({ map: t, roughness: 0.5, metalness: 0 });
+        this.textMaterial = new StreetMaterial("paint", {
           map: t,
-          roughness: 0.55,
-          metalness: 0,
           alphaTest: 0.5,
+          roughness: 0.7,
+          emissive: 0x222222,
         });
         this.planned = null;
       },
@@ -596,7 +662,9 @@ export class EntranceMarks {
     this.built = { meshes: [], bars: [] };
     const toLocal: ToLocal = (lat, lon, z) => place.frame.toLocal(lat, lon, place.ellipsoidal(lat, lon, z));
     const solid = arrays();
+    const paint = arrays();
     const faces = arrays();
+    const text = arrays();
     let n = 0;
     for (const e of entrances) {
       const isNear = Math.hypot((e.lat - geo.lat) * 111_000, (e.lon - geo.lon) * 90_000) <= REACH_M;
@@ -605,18 +673,19 @@ export class EntranceMarks {
       if (plan.paving.length === 0 && plan.faces.length === 0) continue;
       n++;
       for (const q of plan.paving) {
-        if (q.region) pushQuad(faces, q.corners, q.facing, null, regionUv(q.region));
-        else pushQuad(solid, q.corners, q.facing, new Color(q.colour ?? PAVING_WHITE), null);
+        if (q.region) pushQuad(text, q.corners, q.facing, null, regionUv(q.region, q.uv));
+        else pushQuad(paint, q.corners, q.facing, new Color(q.colour ?? PAVING_WHITE), null);
       }
-      for (const q of plan.faces) pushQuad(faces, q.corners, q.facing, null, regionUv(q.region ?? "banner"));
+      for (const q of plan.faces)
+        pushQuad(faces, q.corners, q.facing, null, regionUv(q.region ?? "banner", q.uv), q.glow ?? 0);
       for (const b of plan.boxes) pushBox(solid, b);
-      if (plan.gate && this.faceMaterial) {
+      if (plan.gate && this.barMaterial) {
         const gate = plan.gate;
         const hinge = new Object3D();
         hinge.position.copy(gate.pivot);
         const z = new Vector3().crossVectors(gate.across, UP);
         hinge.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(gate.across, UP, z));
-        const bar = new Mesh(barGeometry(gate.length), this.faceMaterial);
+        const bar = new Mesh(barGeometry(gate.length), this.barMaterial);
         bar.castShadow = true;
         hinge.add(bar);
         this.scene.add(hinge);
@@ -630,8 +699,18 @@ export class EntranceMarks {
       mesh.receiveShadow = true;
       this.built.meshes.push(mesh);
     }
+    if (paint.position.length > 0) {
+      const mesh = new Mesh(geometryOf(paint, true, false), this.paving);
+      mesh.receiveShadow = true;
+      this.built.meshes.push(mesh);
+    }
     if (faces.position.length > 0 && this.faceMaterial) {
-      const mesh = new Mesh(geometryOf(faces, false, true), this.faceMaterial);
+      const mesh = new Mesh(geometryOf(faces, false, true, true), this.faceMaterial);
+      mesh.receiveShadow = true;
+      this.built.meshes.push(mesh);
+    }
+    if (text.position.length > 0 && this.textMaterial) {
+      const mesh = new Mesh(geometryOf(text, false, true), this.textMaterial);
       mesh.receiveShadow = true;
       this.built.meshes.push(mesh);
     }

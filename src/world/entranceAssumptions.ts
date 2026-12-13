@@ -14,29 +14,33 @@ import type { Assumption } from "../expressway/assumptions";
  * across, m) laid along both edges and across the mouth's two ends.
  */
 export const ENTRANCE_PAVING: Assumption<{ fromM: number; toM: number; along: number; across: number }> = {
-  value: { fromM: 0.5, toM: 12.5, along: 1, across: 0.5 },
+  value: { fromM: 1.5, toM: 13.5, along: 1, across: 0.5 },
   verified: false,
   reason:
-    "未確認。事業者の入口写真では、ランプの口から 10 m ほどの間に黄と白の市松のブロックが両端と横に並ぶ（枠の形）。ブロックの寸法は写真の見た目から置いた",
+    "未確認。事業者の入口写真では、ランプの口から 10 m ほどの間に黄と白の市松のブロックが両端と横に並ぶ（枠の形）。ブロックの寸法は写真の見た目から置いた。口の 1.5 m は街路の歩道の地面が被ることがある（汐留）ので空ける",
 };
 
 /**
  * The boards on the 壁高欄 at the mouth: the 大型注意喚起看板 on the left, the 「はいっちゃだめ」 on the
- * right. Size (m), centre's distance up the ramp (m), and the gap of the lower edge over the 壁高欄's top.
+ * right. Size (m), centre's distance up the ramp (m), the gap of the lower edge over the 壁高欄's top,
+ * and how far each is turned from the wall toward the cars coming in (its far end over the shoulder;
+ * less where the shoulder is narrower than the board's swing).
  */
 export const ENTRANCE_BOARDS: Assumption<{
   banner: { width: number; height: number; atM: number };
   keepOut: { width: number; height: number; atM: number };
   liftM: number;
+  turnDeg: number;
 }> = {
   value: {
     banner: { width: 3.6, height: 0.8, atM: 3.5 },
     keepOut: { width: 1.8, height: 0.6, atM: 4 },
     liftM: 0.05,
+    turnDeg: 15,
   },
   verified: false,
   reason:
-    "未確認。写真の横断幕は口の左の柵に横長（縦横比およそ 4.5:1）、立入禁止看板は 3:1。高さは柵の上に載る見た目から。325 自動車専用（ランプの 7〜15 m の左の壁高欄、signPlan.ts）より手前に置く",
+    "未確認。写真の横断幕は口の左の柵に横長（縦横比およそ 4.5:1）、立入禁止看板は 3:1。高さは柵の上に載る見た目から。写真では口の曲がりで看板が入ってくる車の方を向くので、壁から 15° 回す（路肩の内に収まる角度）。325 自動車専用（ランプの 7〜15 m の左の壁高欄、signPlan.ts）より手前に置く",
 };
 
 /**

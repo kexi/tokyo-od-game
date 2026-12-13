@@ -39,15 +39,16 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = PROJECT_ROOT / "assets" / "expressway" / "entrance" / "entrance.png"
 
 W, H = 2048, 1024
-# x, y, width, height in px (top-left origin). Mirrored by ENTRANCE_SHEET in entranceMarks.ts.
+# x, y, width, height in px (top-left origin). Mirrored by ENTRANCE_SHEET in entranceMarks.ts. At least
+# 16 px of clear between regions: the mipmaps of one never bleed into another (a white line ran along
+# the painted 「ETC」 from the board above it).
 SHEET = {
     "banner": (0, 0, 2048, 456),
-    "keepOut": (0, 456, 1152, 384),
-    "etcBoard": (1152, 456, 896, 384),
-    "roadText": (0, 840, 768, 184),
-    "barStripes": (768, 840, 1280, 64),
+    "keepOut": (0, 472, 1136, 379),
+    "etcBoard": (1152, 472, 896, 384),
+    "roadText": (0, 872, 736, 152),
+    "barStripes": (768, 880, 1280, 64),
 }
-
 GREEN = (22, 128, 72)
 YELLOW = (250, 204, 21)
 RED = (214, 32, 39)

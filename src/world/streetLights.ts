@@ -1101,6 +1101,26 @@ const HALF_LENGTH: Record<string, number> = { bus: 5.5, truck10t: 5.2, truck8t: 
 type Lamp = LampSite & { ground: number | null; hidden: boolean; collider: RAPIER.Collider | null };
 type Head = { x: number; y: number; z: number; faceX: number; faceZ: number; approach: Approach };
 
+/** One road network's lamps: what lights the street, stands solid on it and glints, replaced as a whole. */
+type LampSet = {
+  readonly lamps: Lamp[];
+  /** Where each lamp's light is, and whether it gives any (for nearestLamps, every frame). */
+  readonly xs: Float32Array;
+  readonly zs: Float32Array;
+  readonly live: Uint8Array;
+  readonly heads: Head[];
+  /** The poles' colliders. */
+  readonly body: RAPIER.RigidBody | null;
+};
+const lampSet = (lamps: Lamp[], heads: Head[], body: RAPIER.RigidBody | null): LampSet => ({
+  lamps,
+  xs: new Float32Array(lamps.length),
+  zs: new Float32Array(lamps.length),
+  live: new Uint8Array(lamps.length),
+  heads,
+  body,
+});
+
 /**
  * 道路照明 along the road graph: instanced poles and luminaires (two draw calls), solid poles, and
  * each frame the nearest lamps, signal heads and car lamps written into the street shading.
@@ -1111,14 +1131,12 @@ export class StreetLights {
   /** Debug override of 街灯の光 (lamps in the shaders) for frame-time checks; null = the setting. */
   limit: number | null = null;
   private readonly instances = new RoadInstances();
-  private lamps: Lamp[] = [];
-  private xs = new Float32Array(0);
-  private zs = new Float32Array(0);
-  private live = new Uint8Array(0);
-  private heads: Head[] = [];
+  /** The lamps in the world now; a rebuild prepares the next ones beside them (rebuildSteps). */
+  private set = lampSet([], [], null);
+  /** The body of the lamps being prepared, until they are in the world. */
+  private stagedBody: RAPIER.RigidBody | null = null;
   private metal: InstancedMesh | null = null;
   private lens: InstancedMesh | null = null;
-  private body: RAPIER.RigidBody | null = null;
   private readonly metalMaterial = new MeshStandardMaterial({
     color: 0x8e9398,
     metalness: 0.5,
@@ -1146,6 +1164,14 @@ export class StreetLights {
 
   get count(): number {
     return this.lamps.length;
+  }
+
+  private get lamps(): readonly Lamp[] {
+    return this.set.lamps;
+  }
+
+  private get live(): Uint8Array {
+    return this.set.live;
   }
 
   /**
@@ -1208,15 +1234,17 @@ export class StreetLights {
     if (this.lens) this.lens.visible = this.enabled;
   }
 
+  /** Never during a rebuild (main.ts runs both in roadUpdates, one after the other): only `set` moves. */
   reanchor(matrix: Matrix4, rotation: Quaternion): void {
     this.instances.reanchor(matrix);
+    const { xs, zs, heads, body } = this.set;
     const point = new Vector3();
     const direction = new Vector3();
     for (const [i, lamp] of this.lamps.entries()) {
       const ground = lamp.ground ?? 0;
-      point.set(this.xs[i], ground + lamp.spec.height, this.zs[i]).applyMatrix4(matrix);
-      this.xs[i] = point.x;
-      this.zs[i] = point.z;
+      point.set(xs[i], ground + lamp.spec.height, zs[i]).applyMatrix4(matrix);
+      xs[i] = point.x;
+      zs[i] = point.z;
       const moveY = (y: number) => point.set(lamp.x, y, lamp.z).applyMatrix4(matrix).y;
       const hasDeck = lamp.overhead.foot.length > 0 || lamp.overhead.head.length > 0;
       if (hasDeck)
@@ -1230,7 +1258,7 @@ export class StreetLights {
       lamp.ax = direction.x;
       lamp.az = direction.z;
     }
-    for (const head of this.heads) {
+    for (const head of heads) {
       point.set(head.x, head.y, head.z).applyMatrix4(matrix);
       head.x = point.x;
       head.y = point.y;
@@ -1239,7 +1267,7 @@ export class StreetLights {
       head.faceX = direction.x;
       head.faceZ = direction.z;
     }
-    if (this.body) reanchorBody(this.body, matrix, rotation);
+    if (body) reanchorBody(body, matrix, rotation);
     this.lastSettle = performance.now();
   }
 
@@ -1253,9 +1281,19 @@ export class StreetLights {
     return work.run(this.rebuildSteps(graph));
   }
 
+  /**
+   * The lamps of a new road network, worked out over many frames while the old ones stay lit, then
+   * put in their place in one go (swapIn). Why not take the old ones down first (as before): the
+   * network is built again every 10–15 s at 110 km/h, and from the first step to the last no lamp
+   * shone, stood or glinted: at night the whole street went black for 2–4 frames each time
+   * (knowledge/street-lighting-and-wet-roads.md).
+   */
   private *rebuildSteps(graph: RoadGraph | null): Generator<void | boolean> {
-    this.clear(true);
+    // Left by a rebuild that threw before its lamps were in.
+    if (this.stagedBody) this.world.removeRigidBody(this.stagedBody);
+    this.stagedBody = null;
     if (!graph) {
+      this.clear(true);
       this.instances.end();
       return;
     }
@@ -1265,50 +1303,43 @@ export class StreetLights {
     // A lamp in a cut's hole is hidden from the start, wherever the camera is (settle only looks
     // within 220 m every 2 s: a view shot far off showed one standing in 麻布台's box, P2.7-5).
     // A deck's lamp stands on its deck (deckY), whatever the ground or a cut's hole below it.
-    this.lamps = sites.map((s) => ({
+    const lamps = sites.map((s) => ({
       ...s,
       ground: s.deckY ?? this.deps.groundAt(s.x, s.z),
       hidden: s.deckY === undefined && (this.deps.isCut?.(s.x, s.z) ?? false),
       collider: null,
     }));
-    const n = this.lamps.length;
-    this.xs = new Float32Array(n);
-    this.zs = new Float32Array(n);
-    this.live = new Uint8Array(n);
-    this.metal = this.instances.take(this.geometry.metal, this.metalMaterial, n);
-    this.lens = this.instances.take(this.geometry.lens, this.lensMaterial, n);
-    this.metal.count = this.lens.count = n;
-    this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    for (const [i, lamp] of this.lamps.entries()) {
-      this.place(lamp, i);
-      this.lens?.setColorAt(i, this.colour.setScalar(0.2));
+    const n = lamps.length;
+    this.stagedBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const next = lampSet(lamps, this.signalHeads(), this.stagedBody);
+    // Why not write into new meshes: the instanced meshes are kept for good (RoadInstances), and the
+    // old lamps are still drawn with them.
+    const matrices = new Float32Array(n * 16);
+    for (const [i, lamp] of next.lamps.entries()) {
+      this.arrange(next, lamp, i).toArray(matrices, i * 16);
       const checkpoint = i % 32 === 0;
       if (checkpoint) yield;
     }
-    for (const m of [this.metal, this.lens]) {
-      m.frustumCulled = false; // instances span the whole area
-      this.scene.add(m);
-      yield true;
-    }
-    this.metal.castShadow = true;
-    this.heads = this.signalHeads();
-    this.lastDark = -1;
-    this.instances.end();
+    const swapStart = performance.now();
+    this.swapIn(next, matrices);
+    const swapMs = performance.now() - swapStart;
+    // The frame that draws them first does no more of the streets' work.
+    yield true;
     log("street_lights_placed", {
       lamps: n,
-      sodium: this.lamps.filter((l) => l.sodium).length,
+      sodium: lamps.filter((l) => l.sodium).length,
       // Of the lamps whose ground is known: before the terrain has loaded a lamp's height is a guess.
-      underDeck: this.lamps.filter(
-        (l) => l.ground !== null && isUnderDeck(l.overhead, l.ground, l.spec.height),
-      ).length,
+      underDeck: lamps.filter((l) => l.ground !== null && isUnderDeck(l.overhead, l.ground, l.spec.height))
+        .length,
       byClass: Object.fromEntries(
         ["arterial", "main", "street", "residential", "lane", "expressway"].map((c) => [
           c,
-          this.lamps.filter((l) => l.spec.name === c).length,
+          lamps.filter((l) => l.spec.name === c).length,
         ]),
       ),
-      signals: this.heads.length,
+      signals: next.heads.length,
       durationMs: Math.round(performance.now() - t0),
+      swapMs: Math.round(swapMs * 10) / 10,
     });
   }
 
@@ -1317,17 +1348,51 @@ export class StreetLights {
     else this.instances.clear();
     for (const m of [this.metal, this.lens]) if (m) this.scene.remove(m);
     this.metal = this.lens = null;
-    if (this.body) this.world.removeRigidBody(this.body);
-    this.body = null;
-    this.lamps = [];
-    this.xs = new Float32Array(0);
-    this.zs = new Float32Array(0);
-    this.live = new Uint8Array(0);
-    this.heads = [];
+    if (this.set.body) this.world.removeRigidBody(this.set.body);
+    this.set = lampSet([], [], null);
   }
 
-  /** Pole, luminaire, collider and light position of lamp i at its current ground height. */
+  /**
+   * The prepared lamps in the old ones' place, all at once: no yield in here, so no frame is drawn
+   * without lamps, or with the lamps' light and not their lenses.
+   */
+  private swapIn(next: LampSet, matrices: Float32Array): void {
+    this.clear(true);
+    this.set = next;
+    this.stagedBody = null;
+    const n = next.lamps.length;
+    this.metal = this.instances.take(this.geometry.metal, this.metalMaterial, n);
+    this.lens = this.instances.take(this.geometry.lens, this.lensMaterial, n);
+    for (let i = 0; i < n; i++) this.lens.setColorAt(i, this.colour.setScalar(0.2));
+    for (const m of [this.metal, this.lens]) {
+      m.instanceMatrix.array.set(matrices);
+      m.instanceMatrix.needsUpdate = true;
+      m.frustumCulled = false; // instances span the whole area
+      this.scene.add(m);
+    }
+    this.metal.castShadow = true;
+    // The next update(), before the next frame is drawn, gives the lenses their colours.
+    this.lastDark = -1;
+    this.instances.end();
+    // A cut's hole that came while they were prepared was taken out of the old lamps only.
+    this.hideInCuts();
+  }
+
+  /** Lamp i of the lamps in the world, at its current ground height (arrange), and its instance. */
   private place(lamp: Lamp, i: number): void {
+    const matrix = this.arrange(this.set, lamp, i);
+    for (const m of [this.metal, this.lens]) {
+      if (!m) continue;
+      m.setMatrixAt(i, matrix);
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Collider and light position of lamp i of `set` at its current ground height; returns where its
+   * pole and luminaire are drawn (a matrix used again by the next call).
+   */
+  private arrange(set: LampSet, lamp: Lamp, i: number): Matrix4 {
     const scale = lamp.spec.height / MODEL_HEIGHT;
     const g = lamp.ground ?? 0;
     const isGone = lamp.hidden || isUnderDeck(lamp.overhead, g, lamp.spec.height);
@@ -1336,27 +1401,24 @@ export class StreetLights {
     o.rotation.set(0, Math.atan2(lamp.ax, lamp.az), 0);
     o.scale.setScalar(isGone ? 0 : scale);
     o.updateMatrix();
-    this.metal?.setMatrixAt(i, o.matrix);
-    this.lens?.setMatrixAt(i, o.matrix);
-    if (this.metal) this.metal.instanceMatrix.needsUpdate = true;
-    if (this.lens) this.lens.instanceMatrix.needsUpdate = true;
     // The light source: the lens under the end of the arm.
     const out = (MODEL_REACH + 0.2) * scale;
-    this.xs[i] = lamp.x + lamp.ax * out;
-    this.zs[i] = lamp.z + lamp.az * out;
-    this.live[i] = isGone || lamp.ground === null ? 0 : 1;
+    set.xs[i] = lamp.x + lamp.ax * out;
+    set.zs[i] = lamp.z + lamp.az * out;
+    set.live[i] = isGone || lamp.ground === null ? 0 : 1;
     if (lamp.collider) this.world.removeCollider(lamp.collider, false);
     lamp.collider = null;
     // A deck's pole stands in the 壁高欄, which keeps a car off it.
     const isOnDeck = lamp.deckY !== undefined;
-    if (isGone || isOnDeck || !this.body) return;
+    if (isGone || isOnDeck || !set.body) return o.matrix;
     const h = lamp.spec.height - 0.3 * scale;
     lamp.collider = this.world.createCollider(
       RAPIER.ColliderDesc.cylinder(h / 2, 0.11 * scale)
         .setTranslation(lamp.x, g + h / 2, lamp.z)
         .setCollisionGroups(PROP_GROUPS),
-      this.body,
+      set.body,
     );
+    return o.matrix;
   }
 
   /**
@@ -1444,14 +1506,15 @@ export class StreetLights {
     if (isLit) {
       const picked = this.picked.subarray(0, wanted);
       const dist = this.pickedDist.subarray(0, wanted);
-      const { count, cutoff } = nearestLamps(this.xs, this.zs, this.live, fx, fz, wanted, picked, dist);
+      const { xs, zs } = this.set;
+      const { count, cutoff } = nearestLamps(xs, zs, this.live, fx, fz, wanted, picked, dist);
       for (let k = 0; k < count; k++) {
         const i = picked[k];
         const lamp = this.lamps[i];
         const on = lampOn(dark, lamp.threshold) * edgeFade(dist[k], cutoff);
         const y = (lamp.ground ?? 0) + lamp.spec.height - LENS_DROP * (lamp.spec.height / MODEL_HEIGHT);
         const colour = lamp.sodium ? this.sodium : this.led;
-        push(this.xs[i], y, this.zs[i], lamp.spec.candela * LUX * on, colour, lightDepth(lamp));
+        push(xs[i], y, zs[i], lamp.spec.candela * LUX * on, colour, lightDepth(lamp));
       }
     }
     const lamps = n;
@@ -1466,7 +1529,7 @@ export class StreetLights {
       return smoothstep(-0.2, 0.5, (dx * faceX + dz * faceZ) / d);
     };
     // Signal heads: the lit lamp of the nearest heads facing the camera.
-    const heads = this.heads
+    const heads = this.set.heads
       .map((h) => ({ h, d: Math.hypot(h.x - eye.x, h.z - eye.z) }))
       .filter((e) => e.d < 220)
       .toSorted((a, b) => a.d - b.d)

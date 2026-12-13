@@ -484,6 +484,13 @@ export const LOG_EVENTS = {
    * landed (`deckCheck`).
    */
   pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck"]) }),
+  /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
+  pavements_dropped: info({
+    load: count,
+    step: z.enum(["pavements", "roadAreas"]),
+    durationMs: z.number(),
+    cpuMs: z.number(),
+  }),
   /** P9: streets and pavements laid again round expressway holes (cuts, tunnel portals) read later. */
   ground_cuts_relaid: info({ holes: count, pavements: count }),
   ground_cuts_relay_failed: warning({ error: z.string() }),
@@ -559,6 +566,8 @@ export const LOG_EVENTS = {
     byClass: counts,
     signals: count,
     durationMs: z.number(),
+    /** Of which putting the new lamps in the old ones' place, in one frame (streetLights.ts swapIn). */
+    swapMs: z.number(),
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
