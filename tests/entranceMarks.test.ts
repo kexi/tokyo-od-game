@@ -101,6 +101,56 @@ describe("entrance marks (立入防止カラー舗装・看板・ETC ゲート)"
     }
   });
 
+  it("turns the boards toward the cars coming in, out of the lane", () => {
+    for (const name of ["芝公園", "汐留"]) {
+      const e = entrances.find((x) => x.name === name)!;
+      const { plan, frame, chain } = planOf(e);
+      const toLocal = (lat: number, lon: number, z: number) => frame.toLocal(lat, lon, z);
+      for (const [region, spec, side] of [
+        ["banner", assumptions.ENTRANCE_BOARDS.value.banner, 1],
+        ["keepOut", assumptions.ENTRANCE_BOARDS.value.keepOut, -1],
+      ] as const) {
+        const face = plan.faces.find((f) => f.region === region)!;
+        const p = rampPointAt(chain, spec.atM, toLocal)!;
+        const left = new Vector3(p.travel.z, 0, -p.travel.x);
+        // Faces back toward the street (and into the lane), lit a little at night.
+        expect(face.facing.dot(p.travel), `${name} ${region}`).toBeLessThan(-0.2);
+        expect(face.facing.dot(left) * side, `${name} ${region}`).toBeLessThan(0);
+        expect(face.glow).toBeGreaterThan(0);
+        const shoulder = side === 1 ? p.chunk.shoulderL : p.chunk.shoulderR;
+        for (const c of face.corners) {
+          const u = c.clone().sub(p.pos).dot(left) * side;
+          expect(u, `${name} ${region}`).toBeGreaterThan(p.hw - shoulder);
+          expect(u, `${name} ${region}`).toBeLessThan(p.hw + 0.01);
+        }
+      }
+    }
+  });
+
+  it("paints 「ETC」 in strips that follow the ramp, and keeps the edge rows off the 外側線", () => {
+    for (const e of entrances) {
+      const { plan, frame, chain } = planOf(e);
+      const strips = plan.paving.filter((q) => q.region === "roadText");
+      // All or none (台場's text would lie where its ramp shares a slab: none).
+      expect(e.name === null ? [0, 10] : [10], e.run).toContain(strips.length);
+      const p = rampPointAt(chain, 5, (lat, lon, z) => frame.toLocal(lat, lon, z));
+      if (!p || plan.paving.every((q) => q.region)) continue;
+      const left = new Vector3(p.travel.z, 0, -p.travel.x);
+      // The rows along the edges at 5 m: none reaches the 外側線 (0.20 m at the shoulder's inner edge).
+      const lineL = p.hw - p.chunk.shoulderL;
+      const lineR = -(p.hw - p.chunk.shoulderR);
+      for (const q of plan.paving.filter((x) => !x.region)) {
+        const us = q.corners.map((c) => c.clone().sub(p.pos).dot(left));
+        const along = q.corners.map((c) => c.clone().sub(p.pos).dot(p.travel));
+        if (Math.max(...along) > 0.6 || Math.min(...along) < -0.6) continue;
+        const isEdgeRow = Math.max(...us) - Math.min(...us) < 0.6;
+        if (!isEdgeRow) continue;
+        if (Math.min(...us) > 0) expect(Math.min(...us), e.run).toBeGreaterThan(lineL + 0.1);
+        else expect(Math.max(...us), e.run).toBeLessThan(lineR - 0.1);
+      }
+    }
+  });
+
   it("keeps the boards clear of the 325 自動車専用 on the same 壁高欄", () => {
     for (const e of entrances) {
       const { chain } = planOf(e);
