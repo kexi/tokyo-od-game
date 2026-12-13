@@ -415,6 +415,30 @@ export class WaterLayer implements GroundWater {
     return best;
   }
 
+  /**
+   * Whether a deck may stand in the box (minX, minZ)–(maxX, maxZ) (current local): a span's grid
+   * cell reaches it. Where none does, deckAt is null all over it.
+   */
+  hasDeckIn(minX: number, minZ: number, maxX: number, maxZ: number): boolean {
+    if (this.spans.length === 0) return false;
+    // The box's corners in the decks' frame, and the box round them there.
+    let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+    const p = new Vector3();
+    for (const [x, z] of [
+      [minX, minZ],
+      [maxX, minZ],
+      [minX, maxZ],
+      [maxX, maxZ],
+    ]) {
+      p.set(x, 0, z).applyMatrix4(this.currentToDeck);
+      [x0, z0, x1, z1] = [Math.min(x0, p.x), Math.min(z0, p.z), Math.max(x1, p.x), Math.max(z1, p.z)];
+    }
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
+      for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++)
+        if (this.spanGrid.has(gridKey(cx * CELL, cz * CELL))) return true;
+    return false;
+  }
+
   /** How many deck spans (a street's run over water, one segment's share of a bridge) stand now. */
   get deckSpans(): number {
     return this.spans.length;
