@@ -1326,7 +1326,8 @@ export const ja = {
     "様式は「道路標識、区画線及び道路標示に関する命令」別表第二と「道路の案内標識の英語による表示に関する告示」（国土交通省）によります。",
   "credits.guide.estimate":
     "どの地名を出すかはゲームが道路網から推定したもので、実際の案内標識とは異なります。",
-  "credits.guide.fonts": "文字は Noto Sans JP と Overpass（いずれも {ofl}）のサブセットを同梱しています。",
+  "credits.guide.fonts":
+    "文字は Noto Sans JP・M PLUS 1（都市高速の板）・Overpass（いずれも {ofl}）のサブセットを同梱しています。",
   "credits.h.models": "車・道路標識・歩行者・建物の外観",
   "credits.link.blender": "Blender のスクリプト",
   "credits.link.howMade": "生成方法",

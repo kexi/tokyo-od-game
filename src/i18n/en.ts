@@ -1335,7 +1335,8 @@ export const en: Messages = {
     "The design follows Appended Table 2 of the Order on Road Signs, Lane Lines and Road Markings, and MLIT's notice on English on road guide signs.",
   "credits.guide.estimate":
     "Which places a sign names is the game's estimate from the road network and differs from the real signs.",
-  "credits.guide.fonts": "The lettering uses bundled subsets of Noto Sans JP and Overpass (both {ofl}).",
+  "credits.guide.fonts":
+    "The lettering uses bundled subsets of Noto Sans JP, M PLUS 1 (the expressway boards) and Overpass (all {ofl}).",
   "credits.h.models": "Cars, road signs, pedestrians and building facades",
   "credits.link.blender": "Blender scripts",
   "credits.link.howMade": "how they are made",

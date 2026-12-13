@@ -56,7 +56,7 @@ function nameNodes(
     {
       type: "text",
       text: spacedName(n),
-      font: "jp",
+      font: "xw",
       cm: h,
       x,
       y: y + 0.02 * h,
@@ -97,14 +97,14 @@ export function layoutExit(
   const cell = ARROW_CELL * h;
   const isExitOnly = c.exitName === null;
   const headW = isExitOnly
-    ? Math.max(textWidth(measure, "jp", h, "出口"), textWidth(measure, "latin", romanHeight(h), "EXIT"))
-    : nameWidth(measure, c.exitName as SignName, h);
+    ? Math.max(textWidth(measure, "xw", h, "出口"), textWidth(measure, "latin", romanHeight(h), "EXIT"))
+    : nameWidth(measure, c.exitName as SignName, h, "xw");
   const distanceText = c.distance === null ? null : `${c.distance}m`;
   const lineW =
-    textWidth(measure, "jp", 0.8 * h, "出口") +
+    textWidth(measure, "xw", 0.8 * h, "出口") +
     (distanceText ? 0.5 * h + textWidth(measure, "latin", 0.8 * h, distanceText) : 0);
   const plateW = c.number ? Math.max(1.6 * h, textWidth(measure, "latin", h, c.number) + 0.6 * h) : 0;
-  const namesW = c.names.reduce((s, n) => s + nameWidth(measure, n, h) + 0.6 * h, 0);
+  const namesW = c.names.reduce((s, n) => s + nameWidth(measure, n, h, "xw") + 0.6 * h, 0);
   const topW = m + cell + 0.3 * h + Math.max(headW, isExitOnly ? 0 : lineW) + m;
   const bottomW = m + plateW + (plateW > 0 ? 0.5 * h : 0) + namesW + m;
   const width = Math.max((320 * h) / 30, topW, bottomW);
@@ -125,7 +125,7 @@ export function layoutExit(
     nodes.push({
       type: "text",
       text: "出口",
-      font: "jp",
+      font: "xw",
       cm: 0.8 * h,
       x: x0,
       y: lineY,
@@ -140,7 +140,7 @@ export function layoutExit(
         text: distanceText,
         font: "latin",
         cm: 0.8 * h,
-        x: x0 + textWidth(measure, "jp", 0.8 * h, "出口") + 0.5 * h,
+        x: x0 + textWidth(measure, "xw", 0.8 * h, "出口") + 0.5 * h,
         y: lineY + 0.08 * h,
         align: "left",
         baseline: "top",
@@ -178,7 +178,7 @@ export function layoutExit(
     x += plateW + 0.5 * h;
   }
   for (const n of c.names) {
-    const w = nameWidth(measure, n, h);
+    const w = nameWidth(measure, n, h, "xw");
     nodes.push(...nameNodes(n, x, by, w, h, "white"));
     x += w + 0.6 * h;
   }
@@ -196,15 +196,15 @@ export function layoutEntrance(
   // The band's route symbol: its frame ENTRANCE_ROUTE_SYMBOL of the 日本字 high (an assumption:
   // the cap of 備考一(五)6 is written for 108の2, G5 review W6).
   const symbol = c.route ? (ENTRANCE_ROUTE_SYMBOL.value * h) / ROUTE_FRAME_ASPECT : 0;
-  const topW = m + (symbol > 0 ? symbol + 0.4 * h : 0) + nameWidth(measure, operator, h) + m;
+  const topW = m + (symbol > 0 ? symbol + 0.4 * h : 0) + nameWidth(measure, operator, h, "xw") + m;
   const lower: SignName[] = [...(c.entranceName ? [c.entranceName] : []), ...c.names];
   const entranceText = c.distance === null ? "入口" : `入口 ${c.distance}m`;
   const lowerW =
     m +
     (c.angle !== null ? ARROW_CELL * h + 0.3 * h : 0) +
     Math.max(
-      textWidth(measure, "jp", 0.85 * h, entranceText),
-      ...lower.map((n) => nameWidth(measure, n, h)),
+      textWidth(measure, "xw", 0.85 * h, entranceText),
+      ...lower.map((n) => nameWidth(measure, n, h, "xw")),
     ) +
     m;
   const width = Math.max((120 * h) / 20, topW, lowerW);
@@ -243,7 +243,7 @@ export function layoutEntrance(
   nodes.push({
     type: "text",
     text: entranceText,
-    font: "jp",
+    font: "xw",
     cm: 0.85 * h,
     x: lx,
     y: ly + lower.length * NAME_H(h) + 0.1 * h,
@@ -268,8 +268,8 @@ export function layoutLane(
   const plateW = c.number ? Math.max(1.6 * h, textWidth(measure, "latin", h, c.number) + 0.6 * h) : 0;
   const distanceText = `${c.distance}m`;
   const exitW =
-    textWidth(measure, "jp", 0.8 * h, "出口") + 0.4 * h + textWidth(measure, "latin", 0.8 * h, distanceText);
-  const namesW = Math.max(...c.names.map((n) => nameWidth(measure, n, h)));
+    textWidth(measure, "xw", 0.8 * h, "出口") + 0.4 * h + textWidth(measure, "latin", 0.8 * h, distanceText);
+  const namesW = Math.max(...c.names.map((n) => nameWidth(measure, n, h, "xw")));
   const arrowCell = 1.4 * h;
   const bottomW = plateW + (plateW > 0 ? 0.8 * h : 0) + arrowCell + 0.8 * h + exitW;
   // 図 029 is 320 cm wide at its letters (read as 30 cm); never narrower than what it carries.
@@ -279,7 +279,7 @@ export function layoutLane(
   const height = 2 * m + namesH + 0.2 * h + bottomH;
   const nodes: BoxNode[] = [{ type: "background", field: "green", letter: h }];
   c.names.forEach((n, i) => {
-    const w = nameWidth(measure, n, h);
+    const w = nameWidth(measure, n, h, "xw");
     nodes.push(...nameNodes(n, (width - w) / 2, m + i * NAME_H(h), w, h, "white"));
   });
   const cy = m + namesH + 0.2 * h + bottomH / 2;
@@ -312,7 +312,7 @@ export function layoutLane(
   // The arrow down onto the lane (180°: straight down).
   nodes.push(arrow(x + arrowCell / 2, cy, 180, 1.35 * h, h));
   x += arrowCell + 0.8 * h;
-  const line = (text: string, font: "jp" | "latin", cm: number, tx: number, ty: number): BoxNode => ({
+  const line = (text: string, font: "xw" | "latin", cm: number, tx: number, ty: number): BoxNode => ({
     type: "text",
     text,
     font,
@@ -324,13 +324,13 @@ export function layoutLane(
     colour: "white",
     maxW: null,
   });
-  nodes.push(line("出口", "jp", 0.8 * h, x, cy - 0.55 * h));
+  nodes.push(line("出口", "xw", 0.8 * h, x, cy - 0.55 * h));
   nodes.push(
     line(
       distanceText,
       "latin",
       0.8 * h,
-      x + textWidth(measure, "jp", 0.8 * h, "出口") + 0.4 * h,
+      x + textWidth(measure, "xw", 0.8 * h, "出口") + 0.4 * h,
       cy - 0.47 * h,
     ),
   );
@@ -351,9 +351,9 @@ export function layoutNose(
   const m = 0.42 * h;
   const small = 0.6 * h;
   const plateW = c.number ? Math.max(h, textWidth(measure, "latin", 0.76 * h, c.number) + 0.3 * h) : 0;
-  const placeW = c.names.reduce((w, n) => Math.max(w, nameWidth(measure, n, small)), 0);
+  const placeW = c.names.reduce((w, n) => Math.max(w, nameWidth(measure, n, small, "xw")), 0);
   const bottomW = plateW + (plateW > 0 && placeW > 0 ? 0.3 * h : 0) + placeW;
-  const width = Math.max(3 * h, textWidth(measure, "jp", h, "出口") + 2 * m, bottomW + 2 * m);
+  const width = Math.max(3 * h, textWidth(measure, "xw", h, "出口") + 2 * m, bottomW + 2 * m);
   const arrowH = 2.2 * h;
   const hasBottom = c.number !== null || c.names.length > 0;
   const bottomH = hasBottom ? 1.3 * h : 0;
@@ -361,7 +361,7 @@ export function layoutNose(
   const nodes: BoxNode[] = [{ type: "background", field: "green", letter: h }];
   const text = (
     t: string,
-    font: "jp" | "latin",
+    font: "xw" | "latin",
     cm: number,
     x: number,
     y: number,
@@ -378,7 +378,7 @@ export function layoutNose(
     colour,
     maxW: width - 2 * m,
   });
-  nodes.push(text("出口", "jp", h, width / 2, m));
+  nodes.push(text("出口", "xw", h, width / 2, m));
   nodes.push(text("EXIT", "latin", 0.5 * h, width / 2, m + 1.15 * h));
   const arrowY = m + 1.9 * h + arrowH / 2;
   nodes.push(arrow(width / 2, arrowY, c.angle, arrowH * 0.95, 1.2 * h));
@@ -443,7 +443,7 @@ export function layoutPictogram(c: PictogramContent): { width: number; height: n
       {
         type: "text",
         text: f.text,
-        font: "jp",
+        font: "xw",
         cm: c.letter,
         x: width / 2,
         y: height - m - captionH / 2,

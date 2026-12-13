@@ -343,8 +343,10 @@ sources:
 ## ゲームでの作り方
 
 1. **データ**：`pnpm exec tsx scripts/guide-signs.ts`（`just make-guide-data`）。OSM の幹線の番号・通称名・行き先と `junction=yes` の交差点名を `public/data/routes/` に、表示地名を `guide-places.json` に書き、板に出うる文字を `assets/signs/guide/charset.txt` に書く。
-2. **字形**：`just make-guide-fonts`。コミット固定の Noto Sans JP（ウェイト 700）と Overpass（700）を charset に切り出して woff2 にする（日本字 233KB・2,005 グリフ、ローマ字 14KB）。
+2. **字形**：`just make-guide-fonts`。コミット固定の Noto Sans JP（ウェイト 700）・M PLUS 1（700）・Overpass（700）を charset に切り出して woff2 にする（日本字 233KB・2,005 グリフ、ローマ字 14KB）。
    - Overpass は米国の道路標識書体 Highway Gothic を手本にした OFL のサンセリフである。
+   - 都市高速の緑の板（`src/signs/board/expressway.ts` の出口・入口・車線・分岐・非常電話、108の2-C〜E）の日本字は M PLUS 1（OFL、ウェイト 700、`guide-xw.woff2`、同じ charset で 130KB・1,210 グリフ）。線の太さが揃い端が角で切れているので、旧い高速道路の「公団ゴシック」に寄せられる。M PLUS 1 に無い字（2026-12-13 の charset では「笄」「蹊」と全角記号の 6 字）は CSS の次の GuideJP（Noto Sans JP）で描く。一般道の青い板と、青い板の中の高速道路名の緑の枠は Noto Sans JP のまま。
+   - 公団ゴシックを再現した GD-高速道路ゴシックJA は、同梱・サブセット化に作者の事前の許諾が要るので使っていない（[利用条件](licensing-decisions.md)）。
    - Roboto Condensed は詰めた書体で、標識の字形の要素が無い。
 3. **計画**：`src/world/guidePlan.ts`（純粋関数、vitest あり）。
    - 対象は信号のある交差点（`TrafficControl` の流入路と制御機の節点）。
