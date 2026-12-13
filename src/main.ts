@@ -4728,12 +4728,12 @@ async function main(): Promise<void> {
 
     // Where the focus is heading (knowledge/lookahead-loading.md). Nothing is led while a 移動 or a
     // start holds the car for its street: those loads are of the place itself (arrivalGates).
-    const isHeld = warping !== null || needsStreetSpawn || arriving !== null;
-    if (isHeld) groundVelocity.reset();
+    const isLoadHeld = warping !== null || needsStreetSpawn || arriving !== null;
+    if (isLoadHeld) groundVelocity.reset();
     else groundVelocity.update(geo, dt);
     const townLead = groundVelocity.ahead(geo, TOWN_LEAD_S, TOWN_LEAD_MAX_M);
     terrain.update(geo.lat, geo.lon);
-    buildings.update(focus, wall, isHeld ? null : frame.toLocal(townLead.lat, townLead.lon, geo.h));
+    buildings.update(focus, wall, isLoadHeld ? null : frame.toLocal(townLead.lat, townLead.lon, geo.h));
     finishWarp(wall);
     lastGeo = { lat: geo.lat, lon: geo.lon };
     pedestrians.raining = env.isRaining();
@@ -4746,7 +4746,7 @@ async function main(): Promise<void> {
     // next one's tiles are fetched further ahead while this one stands.
     const roadLead = groundVelocity.ahead(geo, ROAD_LEAD_S, ROAD_LEAD_MAX_M);
     if (needsRoadLoad(roadLead, roadCenter) || needsRoadReload) refreshRoads(roadLead.lat, roadLead.lon);
-    if (!isHeld) prefetchRoadsAhead(groundVelocity.ahead(geo, ROAD_PREFETCH_S, ROAD_PREFETCH_MAX_M));
+    if (!isLoadHeld) prefetchRoadsAhead(groundVelocity.ahead(geo, ROAD_PREFETCH_S, ROAD_PREFETCH_MAX_M));
     expressway?.update(geo.lat, geo.lon);
     // The game's clock for the plans that change at night (夜間点滅, 夜間の押ボタン).
     control.setTimeOfDay(env.displayHour(geo.lat, geo.lon) * 60);
