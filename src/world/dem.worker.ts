@@ -1,5 +1,5 @@
-/// <reference lib="webworker" />
-import type { DemDone, DemReply, DemRequest } from "./demCompute";
+import { serveJobs } from "../workers/serveJobs";
+import type { DemDone, DemRequest } from "./demCompute";
 import { fillBlanks, parseDemText, smoothGround } from "./demData";
 
 function run(request: DemRequest): DemDone {
@@ -9,12 +9,7 @@ function run(request: DemRequest): DemDone {
   return { data: isSmooth ? smoothGround(request.data) : parseDemText(request.text), counts: null };
 }
 
-self.addEventListener("message", (event: MessageEvent<DemRequest>) => {
-  const request = event.data;
-  try {
-    const { data, counts } = run(request);
-    postMessage({ id: request.id, data, counts } satisfies DemReply, [data.buffer]);
-  } catch (error) {
-    postMessage({ id: request.id, error: String(error) } satisfies DemReply);
-  }
+serveJobs<DemRequest, DemDone>((request) => {
+  const done = run(request);
+  return { done, transfer: [done.data.buffer] };
 });
