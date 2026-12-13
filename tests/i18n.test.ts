@@ -194,9 +194,10 @@ describe("index.html の翻訳対象", () => {
     for (const [, , key, text] of leaves) expect(squash(text), key).toBe(ja[key as keyof typeof ja]);
   });
 
-  it("offers each language, named in itself, on the title screen and in 設定", () => {
+  it("offers each language, named in itself, on the title screen, the data notice and in 設定", () => {
     const buttons = [...html.matchAll(/<button[^>]*data-lang="(\w+)"[^>]*>([^<]*)</g)];
-    expect(buttons.map((m) => m[1])).toEqual([...LOCALES]);
+    // The title's bar, then the data notice's (src/dataNotice.ts: it covers the title as it asks).
+    expect(buttons.map((m) => m[1])).toEqual([...LOCALES, ...LOCALES]);
     for (const [, lang, name] of buttons) expect(name).toBe(LOCALE_NAMES[lang as keyof typeof LOCALE_NAMES]);
     const select = html.match(/<select id="opt-lang"[\s\S]*?<\/select>/)?.[0] ?? "";
     expect([...select.matchAll(/value="(\w+)"/g)].map((m) => m[1])).toEqual([...LOCALES]);

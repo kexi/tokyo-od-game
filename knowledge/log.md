@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **Creation**: [起動時のデータ量のお知らせ](data-notice.md) を追加した。確認まで何も読み込まない作り、実測の方法と 5 地点の値（ほぼ PLATEAU の建物、遠景のタイルが大きい）、ダイアログの言い方、測り直し方、QA のブラウザでの扱い。
 - **Update**: [WebGPU への移行](webgpu-migration.md) のキャンバスの画像の節に、スクリーンショットを描いたコマのタスクでだけ取ること、ボタンをどの画面幅でも出すこと、保存の光とトーストを追記した。
 - **Update**: [空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) に、太陽の中心の黒い四角の原因（出力パスの `renderOutput` が入力を乗算済みとして扱い、レンズフレアの探りが書いたアルファ 0 を色に掛けていた）と直し方・確かめ方を訂正として追記した。[WebGPU への移行](webgpu-migration.md) の落とし穴と [ティザー動画](teaser-movie.md) の未修正の行も直した。
 - **Creation**: [トーンマップと色調整](tone-mapping.md) を追加した。AgX と 3D LUT、露出を変えずに済んだ理由、AgX の逆と負のチャンネル、信号の灯の画素の前後、three の落とし穴 2 つ。[空・光・ブルーム](sky-light-and-bloom.md) と [WebGPU への移行](webgpu-migration.md) から参照を足した。

@@ -158,6 +158,11 @@ export const LOG_EVENTS = {
    * own position. The place itself is never logged.
    */
   place_link_shared: info({ via: z.string(), nearPrivate: z.boolean() }),
+  /**
+   * src/dataNotice.ts: the player's answer to the data notice before the game downloads anything.
+   * `forever`: 「次回から表示しない」 ticked; `metered`: the browser said mobile data or data saver.
+   */
+  data_notice_answered: info({ accepted: z.boolean(), forever: z.boolean(), metered: z.boolean() }),
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count, toneMap: z.string() }),

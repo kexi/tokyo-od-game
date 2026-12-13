@@ -3394,6 +3394,66 @@ pre.notice {
   word-break: break-all;
 }
 
+/* The data notice before the game downloads (src/dataNotice.ts): the sizes as a short table, the
+   language buttons at its top right as on the title. */
+#data-notice {
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 18px 20px;
+}
+#data-notice .lang-picker {
+  float: right;
+  margin: -6px -6px 8px 12px;
+}
+#data-notice h2 {
+  margin-top: 0;
+}
+.data-sizes {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  margin: 10px 0;
+}
+.data-sizes dt {
+  color: var(--sub);
+}
+.data-sizes dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+}
+.data-advice {
+  font-weight: 700;
+}
+#data-notice-ok {
+  background: var(--accent);
+  color: #111;
+  border: none;
+  font-weight: 700;
+  padding: 8px 20px;
+}
+#data-notice-reopen {
+  margin: 8px auto;
+}
+/* A phone held sideways (~412 px tall): the whole notice on one screen, the buttons included. */
+@media (max-height: 520px) {
+  #data-notice {
+    max-height: calc(100dvh - 12px);
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+  #data-notice h2 {
+    font-size: 17px;
+    margin-bottom: 4px;
+  }
+  #data-notice p,
+  #data-notice .data-sizes {
+    margin: 5px 0;
+  }
+  #data-notice .dialog-actions {
+    margin-top: 6px;
+  }
+}
+
 /* A dialog's choices side by side (タイトルへ / 運転を続ける) */
 .dialog-actions {
   display: flex;

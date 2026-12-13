@@ -1,14 +1,16 @@
 // How much a player downloads, measured on the wire (DevTools' encodedDataLength: compressed bytes
-// with headers) in a fresh headless Chrome with an empty cache: up to the title screen's スタート
-// being ready, from スタート until the loading screen lifts, and for `--tail` seconds after it (the
-// far skyline comes in then). By host, so the game's own files, PLATEAU's tiles and GSI's show apart.
-// The numbers in the data notice (src/dataNotice.ts DATA_SIZES) come from this (knowledge/data-notice.md).
+// with headers) in a fresh headless Chrome with an empty cache: before the data notice is answered
+// (a build that has it: the page alone should come), up to the title screen's スタート being ready,
+// from スタート until the loading screen lifts, and for `--tail` seconds after it (the far skyline
+// comes in then). By host, so the game's own files, PLATEAU's tiles and GSI's show apart. The
+// numbers in the data notice (src/dataNotice.ts DATA_SIZES) come from this (knowledge/data-notice.md).
+// Only the page is watched: what a Worker fetches (the pedestrians' voice model, ~6 MB) is not counted.
 //
 //   pnpm exec tsx scripts/qa/measure-download.ts --label prod                      (the published game)
 //   pnpm exec tsx scripts/qa/measure-download.ts --label local --base http://127.0.0.1:4173/tokyo-od-game/
-//   flags: --places Shinjuku,Asakusa (default all five), --tail 30 (s), --mobile (an Android phone's
-//          user agent: the phone's 画質 and town, as perf-buildings.ts --mobile), --out <file>
-//          (.qa/download/<label>.json)
+//   flags: --places Shinjuku,Asakusa (default all five), --tail 120 (s; 30 ran out mid-download on a
+//          slow line), --mobile (an Android phone's user agent: the phone's 画質 and town, as
+//          perf-buildings.ts --mobile), --out <file> (.qa/download/<label>.json)
 //
 // Needs the network to the tile servers (PLATEAU, GSI): run it on a machine that reaches them.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -24,7 +26,7 @@ const flag = (name: string, fallback: string | null): string | null => {
 };
 const label = flag("label", "prod") ?? "prod";
 const base = flag("base", "https://kexi.github.io/tokyo-od-game/") ?? "";
-const tailS = Number(flag("tail", "30"));
+const tailS = Number(flag("tail", "120"));
 const isMobile = args.includes("--mobile");
 const ANDROID_UA =
   "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
@@ -42,7 +44,7 @@ const only = flag("places", null)?.split(",") ?? null;
 const places = only ? PLACES.filter((p) => only.includes(p.name)) : PLACES;
 
 type Request = { url: string; host: string; bytes: number; failed: boolean };
-type Phase = "title" | "start" | "tail";
+type Phase = "notice" | "title" | "start" | "tail";
 
 /** The page's requests through a second DevTools client on the same target, each with its bytes. */
 async function watchNetwork(port: number) {
@@ -136,7 +138,7 @@ for (const place of places) {
   url.searchParams.set("time", "day");
   url.searchParams.set("weather", "clear");
   const port = await freePort();
-  const b = await launch("about:blank", { port, width: 1280, height: 720 });
+  const b = await launch("about:blank", { port, width: 1280, height: 720, dataNotice: true });
   const until = async (expr: string, timeoutS: number): Promise<boolean> => {
     for (let i = 0; i < timeoutS; i++) {
       const v = await b.evaluate(expr).catch(() => null);
@@ -155,11 +157,19 @@ for (const place of places) {
       t = Date.now();
     };
     await b.send("Page.navigate", { url: url.href });
-    // A build with the data notice: on a fresh profile it asks first; the preload of browser.mjs says
-    // yes, and this presses its button as well should it show.
+    // A build with the data notice asks first: what came before the answer is its own phase (it
+    // should be the page alone), then this says yes. A build without one goes straight to the title.
+    const isAsked = await until(
+      `!!document.querySelector('#data-notice')?.open || !!(document.querySelector('#start') && !document.querySelector('#start').disabled)`,
+      240,
+    );
+    if (isAsked && (await b.evaluate("!!document.querySelector('#data-notice')?.open"))) {
+      for (let i = 0; i < 20 && net.quietMs() < 3000; i++) await b.sleep(500);
+      close("notice");
+      await b.evaluate("document.querySelector('#data-notice-ok').click()");
+    }
     const isTitleReady = await until(
-      `(() => { document.querySelector('#data-notice-ok')?.click();
-        const s = document.querySelector('#start'); return s && !s.disabled; })()`,
+      "(() => { const s = document.querySelector('#start'); return !!s && !s.disabled; })()",
       240,
     );
     if (!isTitleReady) throw new Error("スタート never became ready");
@@ -180,18 +190,19 @@ for (const place of places) {
     continue;
   }
   await b.close();
-  const total = (["title", "start", "tail"] as const).reduce((s, k) => s + (phases[k]?.mb ?? 0), 0);
+  const total = (["notice", "title", "start", "tail"] as const).reduce((s, k) => s + (phases[k]?.mb ?? 0), 0);
   (report.places as unknown[]).push({ ...place, totalMb: Math.round(total * 100) / 100, phases });
   save();
-  console.log(
-    JSON.stringify({
+  process.stdout.write(
+    `${JSON.stringify({
       place: place.name,
+      notice: phases.notice?.mb,
       title: phases.title?.mb,
       start: phases.start?.mb,
       tail: phases.tail?.mb,
       total: Math.round(total * 100) / 100,
-    }),
+    })}\n`,
   );
 }
 save();
-console.log(`wrote ${out}`);
+process.stdout.write(`wrote ${out}\n`);

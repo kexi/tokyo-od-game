@@ -1075,6 +1075,25 @@ export const en: Messages = {
   "share.near": "⚠ This is within 1 km of your home or of this browser's position.",
   "share.confirm": "Share",
   "share.cancel": "Cancel",
+  "dataNotice.title": "About data usage",
+  "dataNotice.intro":
+    "This game streams a 3D city model (PLATEAU), maps and aerial photos from the internet as you drive. What a first start downloads before you drive off (measured from an empty cache at 5 places in the 23 wards):",
+  "dataNotice.desktopLabel": "Computer",
+  "dataNotice.phoneLabel": "Smartphone",
+  "dataNotice.rangeGb": "about {min}–{max} GB",
+  "dataNotice.rangeMb": "about {min}–{max} MB",
+  "dataNotice.more": "Driving on to new places, or moving somewhere, downloads more.",
+  "dataNotice.optional":
+    "The conversation AI (about 2.0 GB) is downloaded only if you choose it on the title screen.",
+  "dataNotice.advice":
+    "We don't recommend playing on a metered connection (mobile data, tethering, a plan with a data cap). Please play on Wi-Fi or another unmetered connection.",
+  "dataNotice.metered": "⚠ You seem to be on a mobile network, or Data Saver is on.",
+  "dataNotice.never": "Don't show this again",
+  "dataNotice.ok": "Download and start",
+  "dataNotice.cancel": "Not now",
+  "dataNotice.waiting": "Waiting for your OK to download",
+  "dataNotice.declined": "Nothing is being downloaded. Connect to an unmetered network, then press Download.",
+  "dataNotice.reopen": "Download",
   "share.shareTitle": "Drive from here",
   "warp.intro":
     "Takes you and your car anywhere you like. You set off again from the left side of the nearest road.",
