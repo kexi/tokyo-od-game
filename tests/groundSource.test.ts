@@ -96,10 +96,11 @@ describe("main.ts's expressway decks, given the DEM for a cut's walls and the dr
 describe("main.ts's kerb, the 15 cm a pavement's paving stands over groundY", () => {
   it("is added in one function (kerbAt), which the people, the lamps and the オービス all read", () => {
     const main = sourceFiles("src").find((f) => f.path === "src/main.ts")!.code;
-    // Outside the import statements, KERB is named once: in kerbAt.
+    // main.ts never names KERB: the pavements say how high their paving stands, 2 cm in a
+    // 横断歩道's cut-down (kerbCutDowns.ts), so what stands on it stands where it is drawn.
     const code = main.replaceAll(/^import\b[^;]*;/gm, "");
-    expect(code.match(/\bKERB\b/g)).toHaveLength(1);
-    expect(code).toMatch(/const kerbAt = [^;]*?pavements\.contains\(\s*x,\s*z,?\s*\)\s*\?\s*KERB\s*:\s*0/);
+    expect(code.match(/\bKERB\b/g)).toBeNull();
+    expect(code).toMatch(/const kerbAt = \(x: number, z: number\) => pavements\.kerbAt\(x, z\);/);
     expect(main).toMatch(/new Pedestrians\(\s*scene,\s*world,\s*footY,/);
     expect(main).toMatch(/groundAt:\s*footY,/);
     expect(main).toMatch(/\bkerbAt\s*[,}]/);
