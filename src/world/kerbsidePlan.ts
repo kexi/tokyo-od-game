@@ -607,13 +607,18 @@ export const MIRROR_MIDDLE =
  * from `arm` (points on the ground): its face square to the bisector of the two, in three dimensions.
  * Hung 3 m up and seen from 1.2 m, a mirror turned only about the vertical shows the driver the sky
  * over the crossed street; leaning down, it shows the cars on it (MIRROR_AIM).
+ *
+ * The lean stops at `leanMost`. Why not the bisector's whole lean: to an arm nearly ahead of the driver the
+ * two directions cancel in the plane, the bisector points at the ground (over 45°), and the glass's lower
+ * edge goes through the pole. The glass is convex, so within the limit the horizon only moves up or down on it.
  */
 export function mirrorAim(p: Vector3, driver: Vector3, arm: Vector3): { yaw: number; tilt: number } {
-  const { eye, target } = MIRROR_AIM.value;
+  const { eye, target, leanMost } = MIRROR_AIM.value;
   const a = new Vector3(driver.x - p.x, eye - MIRROR_MIDDLE, driver.z - p.z).normalize();
   const b = new Vector3(arm.x - p.x, target - MIRROR_MIDDLE, arm.z - p.z).normalize();
   const n = a.add(b);
-  return { yaw: Math.atan2(n.x, n.z), tilt: Math.atan2(-n.y, Math.hypot(n.x, n.z)) };
+  const lean = Math.atan2(-n.y, Math.hypot(n.x, n.z));
+  return { yaw: Math.atan2(n.x, n.z), tilt: Math.min(lean, (leanMost * Math.PI) / 180) };
 }
 
 /**

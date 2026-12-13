@@ -243,13 +243,14 @@ export const MIRROR_SITE: Assumption<{ edges: readonly number[]; slide: readonly
 
 /**
  * Whom a mirror is aimed for: a driver's eye `eye` m up, waiting at the mouth, and what comes along the
- * crossed street `target` m up. The mirror's face is square to the bisector of the two, so it leans down.
+ * crossed street `target` m up. The mirror's face is square to the bisector of the two, so it leans down,
+ * `leanMost` degrees at most.
  */
-export const MIRROR_AIM: Assumption<{ eye: number; target: number }> = {
-  value: { eye: 1.2, target: 1.0 },
+export const MIRROR_AIM: Assumption<{ eye: number; target: number; leanMost: number }> = {
+  value: { eye: 1.2, target: 1.0, leanMost: 14 },
   verified: false,
   reason:
-    "仮定。乗用車の運転者の目の高さ 1.2 m 前後と、来る車の車体の中ほど 1.0 m。鏡は 3 m の高さにあるので、鉛直の軸だけで向けると空が映り、運転者には車が見えない。設置の手引き（道路反射鏡設置指針）の俯角の数値は読んでいない",
+    "仮定。乗用車の運転者の目の高さ 1.2 m 前後と、来る車の車体の中ほど 1.0 m。鏡は 3 m の高さにあるので、鉛直の軸だけで向けると空が映り、運転者には車が見えない。俯角の上限 14° は、1 枚だけの鏡の下端が支柱（半径 38 mm）に刺さらない限界（約 14.5°）から。腕が運転者のほぼ正面に開く交差点では、二等分の俯角が 50° 近くになる。設置の手引き（道路反射鏡設置指針）の俯角の数値は読んでいない",
 };
 
 /** The chance that a pole has two mirrors, one to each arm; else one, to the arm on the waiting driver's right. */

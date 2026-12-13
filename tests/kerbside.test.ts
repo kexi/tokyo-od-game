@@ -516,6 +516,25 @@ describe("カーブミラー", () => {
     }
   });
 
+  it("never leans a mirror so far that its glass meets the pole, however nearly ahead the arm opens", () => {
+    const { leanMost } = MIRROR_AIM.value;
+    const most = (leanMost * Math.PI) / 180;
+    const driver = new Vector3(0, 0, 6.5);
+    // Arms from square across the driver's way (0°) to nearly straight ahead (75°).
+    const leans = [0, 30, 50, 65, 75].map((deg) => {
+      const a = (deg * Math.PI) / 180;
+      return mirrorAim(new Vector3(0, 0, 0), driver, new Vector3(25 * Math.cos(a), 0, -25 * Math.sin(a)))
+        .tilt;
+    });
+    for (const lean of leans) expect(lean).toBeLessThanOrEqual(most);
+    expect(leans.at(-1)).toBeCloseTo(most, 9);
+    // One mirror alone hangs before the pole: the lower edge of its glass stays in front of it.
+    const { diameter, out } = KERBSIDE_SPEC.mirrorFace.mirror;
+    const POLE_RADIUS = 0.038;
+    const lowerEdge = out * Math.cos(most) - (diameter / 2) * Math.sin(most);
+    expect(lowerEdge).toBeGreaterThan(POLE_RADIUS);
+  });
+
   it("stands at no signal's junction, and not where the stem or the crossed street is wide", () => {
     const count = (lines: RoadLine[], junctions: "none" | "signal" | "stop") => {
       let n = 0;
