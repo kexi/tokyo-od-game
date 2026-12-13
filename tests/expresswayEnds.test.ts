@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { readExpresswayFiles } from "../scripts/expresswayFiles";
-import { STATION_STRIDE, type XwEnd, type XwTileRun } from "../src/expressway/format";
-import { endAhead, endsAhead, rangeOfChunks, type RunRange } from "../src/world/expresswayEnds";
+import { STATION_STRIDE, type XwChunk, type XwEnd, type XwTileRun } from "../src/expressway/format";
+import { closureSign } from "../src/world/expresswayDeck";
+import {
+  deadEndAhead,
+  deadEndPoints,
+  endAhead,
+  endsAhead,
+  rangeOfChunks,
+  type RunRange,
+} from "../src/world/expresswayEnds";
 
 // R1-1b 3.1: which ends have nothing written going on beyond them (the ends the game closes with a
 // wall), from the tiles' run summaries and the runs' loaded ranges alone.
@@ -149,5 +157,65 @@ describe("既定のデータの先の無い端（R1-1b 2 節）", () => {
       return (side === "start" ? list[0] : list[list.length - 1]).structure === "tunnel";
     });
     expect(inTunnel).toEqual([]);
+  });
+});
+
+describe("行き止まりの点と、車がそこへ向かっているか（deadEndPoints・deadEndAhead、霞が関 2026-12-13）", () => {
+  const { tiles } = readExpresswayFiles();
+  const runs = new Map<string, XwTileRun>();
+  const byRun = new Map<string, XwChunk[]>();
+  for (const t of tiles.values()) {
+    for (const r of t.runs) runs.set(r.id, r);
+    for (const c of t.chunks) byRun.set(c.run, [...(byRun.get(c.run) ?? []).filter((x) => x.id !== c.id), c]);
+  }
+  const ends = deadEndPoints(runs, (r) => byRun.get(r) ?? []);
+
+  it("finds the 霞が関 end of 都心環状線 外回り (24039751:end), pointing out east-north-east", () => {
+    const d = ends.find((e) => e.run === "24039751" && e.end === "end");
+    expect(d).toBeDefined();
+    expect(d!.lat).toBeCloseTo(35.67197, 4);
+    expect(d!.lon).toBeCloseTo(139.74467, 4);
+    expect(d!.outE).toBeGreaterThan(0.9);
+    expect(Math.hypot(d!.outE, d!.outN)).toBeCloseTo(1, 6);
+  });
+
+  it("names every dead end endsAhead gives, and nothing else", () => {
+    const rangeOf = (r: string) => rangeOfChunks(byRun.get(r) ?? [], STATION_STRIDE);
+    const dead = [...endsAhead(runs, rangeOf)].filter(([, a]) => !a.ahead).map(([k]) => k);
+    expect(ends.map((e) => `${e.run}:${e.end}`)).toEqual(dead);
+  });
+
+  it("a car 10 m before the wall facing it is driving into it; turned round, beside the road or far back it is not", () => {
+    const d = ends.find((e) => e.run === "24039751" && e.end === "end")!;
+    const back = (m: number, side = 0) => {
+      const k = 110_950;
+      const cos = Math.cos((d.lat * Math.PI) / 180);
+      const e = -d.outE * m - d.outN * side;
+      const n = -d.outN * m + d.outE * side;
+      return { lon: d.lon + e / (k * cos), lat: d.lat + n / k };
+    };
+    const p = back(10);
+    const hit = deadEndAhead(ends, p.lon, p.lat, d.outE, d.outN, 25);
+    expect(hit?.end.run).toBe("24039751");
+    expect(hit!.aheadM).toBeCloseTo(10, 0);
+    expect(deadEndAhead(ends, p.lon, p.lat, -d.outE, -d.outN, 25)).toBeNull();
+    const far = back(60);
+    expect(deadEndAhead(ends, far.lon, far.lat, d.outE, d.outN, 25)).toBeNull();
+    const aside = back(10, 20);
+    expect(deadEndAhead(ends, aside.lon, aside.lat, d.outE, d.outN, 25)).toBeNull();
+    // Pushed against the face (its centre 1 m past the station): still at the wall, 0 m.
+    const past = back(-1);
+    expect(deadEndAhead(ends, past.lon, past.lat, d.outE, d.outN, 25)?.aheadM).toBe(0);
+  });
+
+  it("the 301 before a dead end stands on its run's last chunk, 6 m before the end, on the left 壁高欄", () => {
+    const last = (byRun.get("24039751") ?? []).find((c) => c.next === null)!;
+    const sign = closureSign(last);
+    const sEnd = last.st[last.st.length - STATION_STRIDE];
+    expect(sign.plate).toEqual({ id: "301", value: null });
+    expect(sign.mount).toBe("barrier-mount");
+    expect(sign.side).toBe("left");
+    expect(sign.s).toBeGreaterThanOrEqual(last.st[0]);
+    expect(sign.s).toBeCloseTo(Math.max(last.st[0], sEnd - 6), 6);
   });
 });

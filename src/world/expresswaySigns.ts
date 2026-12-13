@@ -326,13 +326,15 @@ export class ExpresswaySigns {
     });
   }
 
-  /** A 323 / 325 plate on its 壁高欄, as a TrafficSigns post standing at the deck's height. */
+  /** A 323 / 325 plate (or the game's 301 before an end wall) on its 壁高欄, as a TrafficSigns post standing at the deck's height. */
   private platePost(chunk: XwChunk, sign: XwSign, at: SignFrame): PostMount | null {
     const plate = sign.plate!;
     const found =
       plate.id === "325"
         ? design(SIGN.motorOnly, 0)
-        : design(SIGN.speed, plate.value ?? STATUTORY_SPEED.value.ordinary);
+        : plate.id === "301"
+          ? design(SIGN.roadClosed, 0)
+          : design(SIGN.speed, plate.value ?? STATUTORY_SPEED.value.ordinary);
     if (!found) {
       this.report(`plate:${plate.id}:${plate.value}`, () =>
         warn("expressway_sign_invalid", { chunk: chunk.id, id: sign.id, s: sign.s }),
