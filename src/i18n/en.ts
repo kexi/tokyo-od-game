@@ -21,6 +21,8 @@ export const en: Messages = {
   "title.aiUnsupported":
     "The conversation AI can't run on this device ({reason}). People answer with set replies.",
   "title.voiceOption": "Pedestrian voices in English (sanoTTS, about 10 MB)",
+  "title.godModeNote":
+    "Violations aren't recorded and no patrol car comes after you. You can change it later in Settings › Play.",
   "title.start": "Start",
   "title.credits": "Credits & licenses",
   "title.source": "Source code",

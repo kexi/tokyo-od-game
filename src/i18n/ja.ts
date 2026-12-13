@@ -23,6 +23,8 @@ export const ja = {
     "ダウンロード済みのモデルを使います（再ダウンロード不要）。端末内で動き、会話は外部に送信されません。",
   "title.aiUnsupported": "この端末では会話 AI を使えません（{reason}）。定型応答で話せます。",
   "title.voiceOption": "歩行者の声（日本語 sanoTTS-jp・約6MB）",
+  "title.godModeNote":
+    "違反しても記録されず、パトカーに追われません。あとから設定 › 遊び方で切り替えられます。",
   "title.start": "スタート",
   "title.credits": "出典・ライセンス",
   "title.source": "ソースコード",
