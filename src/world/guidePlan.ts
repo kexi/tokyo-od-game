@@ -7,6 +7,7 @@ import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import type { ArmSpec, BoardContent, JunctionContent, Shield, SignName } from "../signs/board/content";
 import { letterHeight } from "../signs/board/letters";
 import { hasRoadside, isDrivable } from "./roadClass";
+import { KerbLine } from "./kerbLine";
 
 /**
  * 案内標識 of the 108 series for the junctions of the road graph: which approaches get one, where
@@ -666,6 +667,8 @@ export type PlanInput = {
   dests: GuideDest[];
   /** Posts, poles and crossings the sign must keep clear of (y ignored). */
   avoid: Vector3[];
+  /** The kerb drawn (kerbLine.ts): the poles stand KERB_GAP behind it, not behind the 幅員's edge. */
+  kerb?: KerbLine;
 };
 
 /** Board for an approach: arms with their names, shields and street boxes. */
@@ -751,6 +754,26 @@ export function walkBack(
 }
 
 /**
+ * A guide sign's pole KERB_GAP behind the kerb beside `seg` at `s` (`pos` on its centreline, the
+ * traffic going `travel`): behind the kerb drawn (W7: by the 幅員's edge, 86 % of the poles on a
+ * 歩道 stood more than 1 m into it, median 2.8 m, up to 6 m at the buildings), else behind the
+ * 幅員's edge. Null when it is in a carriageway.
+ */
+export function guidePoleSpot(
+  graph: RoadGraph,
+  seg: Segment,
+  s: number,
+  pos: Vector3,
+  travel: Vector3,
+  kerb: KerbLine = KerbLine.none,
+): Vector3 | null {
+  const byWidth = pos.clone().add(leftOf(travel, seg.line.width / 2 + KERB_GAP));
+  const moved = kerb.moveFoot(graph, seg, s, byWidth, KERB_GAP);
+  const spot = moved !== byWidth && kerb.inRoad(graph, moved, 0.3) ? byWidth : moved;
+  return kerb.inRoad(graph, spot, 0.3) ? null : spot;
+}
+
+/**
  * Where a sign `back` metres before the stop line can stand: on the left kerb, not on a bridge,
  * clear of every carriageway, 12 m from any junction node, 5 m from other posts, and without
  * passing another signalled junction on the way. Null when the spot fails.
@@ -762,6 +785,7 @@ export function spotFor(
   signalled: ReadonlySet<number>,
   junctionNodes: Vector3[],
   avoid: Vector3[],
+  kerbLine: KerbLine = KerbLine.none,
 ): { pos: Vector3; travel: Vector3; seg: Segment; centreline: Vector3 } | null {
   const stopS = ap.dir === 1 ? ap.at : ap.seg.length - ap.at;
   const w = walkBack(graph, ap.seg, stopS, ap.dir, back);
@@ -772,8 +796,8 @@ export function spotFor(
   const { pos, dir } = graph.sample(w.seg, w.s);
   const travel = dir.clone().multiplyScalar(w.dir);
   const centreline = pos.clone();
-  const kerb = pos.clone().add(leftOf(travel, w.seg.line.width / 2 + KERB_GAP));
-  if (graph.carriagewaysAt(kerb, 0.3).length > 0) return null;
+  const kerb = guidePoleSpot(graph, w.seg, w.s, pos, travel, kerbLine);
+  if (!kerb) return null;
   // Between side streets, as on real streets with a crossing every 30 m: 12 m from any junction node.
   const isNearJunction = junctionNodes.some((n) => Math.hypot(n.x - centreline.x, n.z - centreline.z) < 12);
   if (isNearJunction) return null;
@@ -854,7 +878,7 @@ export function* planGuideSteps(input: PlanInput): Generator<void, GuidePlan[]> 
     const approachRoute = routes.get(ap.seg.id) ?? null;
     const place = (backs: number[], advance: boolean) => {
       for (const back of backs) {
-        const spot = spotFor(graph, ap, back, signalled, junctionNodes, avoid);
+        const spot = spotFor(graph, ap, back, signalled, junctionNodes, avoid, input.kerb);
         if (!spot || !isSpaced(spot.pos, spot.travel)) continue;
         const before = back + stopToCentre;
         const board = boardFor(

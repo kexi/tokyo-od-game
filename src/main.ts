@@ -1763,6 +1763,7 @@ async function main(): Promise<void> {
           signs.postPositions(),
           work,
           control.signalPoles,
+          kerbLine,
         ),
       true,
     );

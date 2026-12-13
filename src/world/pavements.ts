@@ -798,7 +798,7 @@ export class Pavements {
     frame: LocalFrame,
     isStale: () => boolean,
     cuts: KerbCutDowns,
-  ): Generator<void | boolean, boolean> {
+  ): Generator<void | boolean | Promise<unknown>, boolean> {
     const indexedRings: Vector2[][][] = [];
     const gridOf = drawnGridOf(frame);
     // Every polygon's outline first: where two meet edge to edge, neither draws a kerb (ringEdges).
@@ -824,18 +824,17 @@ export class Pavements {
     const compute = this.compute;
     const offPage = due.filter((n) => this.isSteadyOutline(outlines[n]));
     if (compute && offPage.length >= WORKER_LEAST) {
-      // Filled when the Worker answers (null: build them here); the frames go on meanwhile.
+      // Filled when the Worker answers (null: build them here). The frames go on meanwhile: FrameWork
+      // waits for it without a slice spent asking (a loop of yields spun 3 million times in 1.5 s at
+      // 銀座, 50–67 ms frames).
       const reply: { pieces?: PieceData[] | null } = {};
       const outlinesOff = offPage.map((n) => outlines[n]);
-      void compute.build(frame, outlinesOff, drawn, cuts).then(
+      yield compute.build(frame, outlinesOff, drawn, cuts).then(
         (pieces) => (reply.pieces = pieces),
         () => (reply.pieces = null),
       );
-      while (reply.pieces === undefined) {
-        yield;
-        if (isStale()) return false;
-      }
-      const pieces = reply.pieces;
+      if (isStale()) return false;
+      const pieces = reply.pieces ?? null;
       if (pieces) for (const [k, n] of offPage.entries()) built.set(n, pieces[k]);
     }
     const kept = new Map<PavementPolygon, PolygonPieces>();
