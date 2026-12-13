@@ -75,7 +75,9 @@ class Model {
             log("compute_plan", {{"layers", plan.total}, {"neuralLayers", plan.neural}});
         }
     }
-    Field predict(const Field& map) const {
+    // Pointers into a Core ML array only live for its access block. Filling
+    // and packing there avoids two full-size staging images on every reload.
+    void run(const auto& fill, const auto& consume) const {
         const auto pool = autoreleasePool();
         Obj error = nullptr;
         const auto one = send(type("NSNumber"), "numberWithInt:", 1);
@@ -85,15 +87,14 @@ class Model {
         Owned input(send(send(type("MLMultiArray"), "alloc"), "initWithShape:dataType:error:", shape, float32,
                          &error));
         ensure(input, error, "MLMultiArray input");
-        const auto* source = map.data();
-        __block bool copied = false;
+        __block bool ready = false;
         send<void>(input, "getMutableBytesWithHandler:", ^(void* bytes, long size, Obj strides) {
           if (valid(strides, size)) {
-              std::memcpy(bytes, source, dataBytes);
-              copied = true;
+              fill(std::span<float>(static_cast<float*>(bytes), pixels));
+              ready = true;
           }
         });
-        if (!copied)
+        if (!ready)
             throw std::runtime_error("Unsupported Core ML input strides");
         const auto dict =
             send(type("NSDictionary"), "dictionaryWithObject:forKey:", Obj(input), cocoa::string("heights"));
@@ -106,24 +107,25 @@ class Model {
             send(send(result, "featureValueForName:", cocoa::string("coverage")), "multiArrayValue");
         if (send<long>(output, "dataType") != float32 || send<long>(output, "count") != pixels)
             throw std::runtime_error("Core ML output dimensions");
-        Field out(pixels);
-        auto* dest = out.data();
-        copied = false;
+        ready = false;
         send<void>(output, "getBytesWithHandler:", ^(const void* bytes, long size) {
           if (valid(send(output, "strides"), size)) {
-              std::memcpy(dest, bytes, dataBytes);
-              copied = true;
+              consume(std::span<const float>(static_cast<const float*>(bytes), pixels));
+              ready = true;
           }
         });
-        if (!copied)
+        if (!ready)
             throw std::runtime_error("Unsupported Core ML output strides");
+    }
+    Field predict(const Field& map) const {
+        Field out(pixels);
+        run([&](std::span<float> input) { std::copy(map.begin(), map.end(), input.begin()); },
+            [&](std::span<const float> output) { std::copy(output.begin(), output.end(), out.begin()); });
         return out;
     }
 };
-} // namespace
 // Rasterize actual footprint edges. A bounding box would cast a shadow across courtyards and streets.
-Field heights(const City& city, const Catalog& catalog, Point center) {
-    Field result(pixels);
+void rasterize(const City& city, const Catalog& catalog, Point center, std::span<float> result) {
     const auto pixel = [&](Point p) {
         return (p - center) / cell + Point{side * .5f - .5f, side * .5f - .5f};
     };
@@ -154,6 +156,23 @@ Field heights(const City& city, const Catalog& catalog, Point center) {
     for (const auto& l : catalog.landmarks)
         if (l.footprint.size() >= 3)
             plot(bounds(l.footprint), l.height, [&](Point p) { return inside(p, l.footprint); });
+}
+void pack(std::span<const float> output, Bytes& texture) {
+    for (int i = 0; i < pixels; ++i)
+        texture[i] = uint8_t(std::round(saturate(output[i]) * 255));
+}
+void infer(const Model& model, const City& city, const Catalog& catalog, Point center, Bytes& texture) {
+    model.run(
+        [&](std::span<float> input) {
+            std::fill(input.begin(), input.end(), 0.f);
+            rasterize(city, catalog, center, input);
+        },
+        [&](std::span<const float> output) { pack(output, texture); });
+}
+} // namespace
+Field heights(const City& city, const Catalog& catalog, Point center) {
+    Field result(pixels);
+    rasterize(city, catalog, center, result);
     return result;
 }
 Field reference(const Field& map) {
@@ -171,20 +190,16 @@ Field reference(const Field& map) {
 }
 Bytes coverage(const City& city, const Catalog& catalog, Point center) {
     const auto began = Clock::now();
-    const auto map = heights(city, catalog, center);
-    Field output;
+    Bytes texture(pixels);
     string backend = "cpu";
     try {
         static const Model model(catalog.root);
-        output = model.predict(map);
+        infer(model, city, catalog, center, texture);
         backend = "coreml-cpu-and-neural-engine";
     } catch (const std::exception& e) {
         log("cpu_fallback", {{"reason", e.what()}});
-        output = reference(map);
+        pack(reference(heights(city, catalog, center)), texture);
     }
-    Bytes texture(pixels);
-    for (int i = 0; i < pixels; ++i)
-        texture[i] = uint8_t(std::round(saturate(output[i]) * 255));
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count();
     log("occlusion", {{"backend", backend}, {"durationUs", elapsed}});
     return texture;
@@ -194,6 +209,12 @@ int test(const Catalog& catalog) {
     const auto input = heights(city, catalog, {});
     const Model model(catalog.root, true);
     auto actual = model.predict(input), expected = reference(input);
+    Bytes direct(pixels), staged(pixels);
+    infer(model, city, catalog, {}, direct);
+    pack(actual, staged);
+    const bool identical = direct == staged;
+    if (!identical)
+        throw std::runtime_error("Core ML direct packing changed sky coverage");
     float maxError = 0, peak = 0;
     for (int i = 0; i < pixels; ++i) {
         if (!std::isfinite(actual[i]))
