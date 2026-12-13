@@ -75,10 +75,20 @@ export class FrameWork {
     }
   }
 
-  async run<T>(steps: Generator<void | boolean, T>, renderEachStep = false): Promise<T> {
+  /**
+   * Run `steps` a slice a frame. A step may yield `true` to have its frame drawn now (renderEachStep),
+   * or a promise to wait for (a Worker's answer): the frame is handed back and the steps go on once it
+   * settles, without a slice spent polling for it.
+   */
+  async run<T>(steps: Generator<void | boolean | Promise<unknown>, T>, renderEachStep = false): Promise<T> {
     for (;;) {
       const result = this.measure(() => steps.next());
       if (result.done) return result.value;
+      if (result.value instanceof Promise) {
+        await this.yield();
+        await result.value.catch(() => undefined);
+        continue;
+      }
       const covered = FrameWork.coveredBudgetMs;
       const isCovered = covered !== null;
       const exhausted = isCovered

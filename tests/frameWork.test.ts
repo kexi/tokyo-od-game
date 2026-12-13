@@ -186,4 +186,43 @@ describe("world work under the loading screen (FrameWork.coveredBudgetMs)", () =
     await work.yield();
     expect(order).toEqual(["stage", "frame"]);
   });
+
+  it("waits for a yielded promise without stepping: hands the frame back, also under the screen", async () => {
+    const order: string[] = [];
+    const work = new FrameWork(4, async () => {
+      order.push("frame");
+    });
+    FrameWork.coveredBudgetMs = 32;
+    let answer: (value: string) => void = () => {};
+    const reply = new Promise<string>((r) => {
+      answer = r;
+    });
+    let steps = 0;
+    function* waiting(): Generator<void | Promise<unknown>, string> {
+      steps++;
+      const got: { value?: string } = {};
+      yield reply.then((v) => (got.value = v));
+      steps++;
+      return got.value ?? "none";
+    }
+    const pending = work.run(waiting());
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    // One step, one frame handed back, then nothing until the answer (a loop of yields spun here).
+    expect(steps).toBe(1);
+    expect(order).toEqual(["frame"]);
+    answer("pieces");
+    expect(await pending).toBe("pieces");
+    expect(steps).toBe(2);
+    expect(work.yields).toBe(1);
+  });
+
+  it("goes on after a yielded promise that fails (the steps see no answer)", async () => {
+    const work = new FrameWork(4, async () => {});
+    function* failing(): Generator<void | Promise<unknown>, string> {
+      const got: { value?: string } = {};
+      yield Promise.reject(new Error("worker gone")).then((v: string) => (got.value = v));
+      return got.value ?? "none";
+    }
+    expect(await work.run(failing())).toBe("none");
+  });
 });
