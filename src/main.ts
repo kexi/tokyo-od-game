@@ -900,7 +900,13 @@ async function main(): Promise<void> {
   // Bystanders who film the player's violations with their phones (Y on the screen).
   const witnessPhones = new WitnessPhones(pedestrians);
   const roadTiles = new RoadTiles();
-  const control = new TrafficControl(scene, (x, z) => groundY(x, z), world);
+  // Its poles keep out of the buildings standing near the car (and out of the crosswalks' mouths).
+  const control = new TrafficControl(
+    scene,
+    (x, z) => groundY(x, z),
+    world,
+    () => buildings.tileColliders(),
+  );
   const traffic = new TrafficAI(scene, world, (x, z) => groundY(x, z), control);
   // The 都営バス run as the traffic's cars under their pilots, on the bus clock (src/world/transit.ts).
   transit.attach({
@@ -8323,6 +8329,7 @@ async function main(): Promise<void> {
                 ...(deckPlates?.debugClashParts("deck") ?? []),
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
+                ...streetLights.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,

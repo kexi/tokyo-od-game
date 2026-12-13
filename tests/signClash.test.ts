@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
 import { CrosswalkMouths, MOUTH_REACH_M, MOUTH_SIDE_M, mouthOf } from "../src/world/crosswalkMouths";
 import { DeckOverhead } from "../src/world/deckOverhead";
+import { KerbLine } from "../src/world/kerbLine";
 import { clearSpot } from "../src/world/trafficControl";
 import { CROSSWALK_DEPTH } from "../src/world/streetAssumptions";
 import type { RoadGraph, Segment } from "../src/world/roads";
@@ -365,6 +366,9 @@ describe("deckSlabs", () => {
   });
 });
 
+/** A building whose wall runs along x = 3 (it fills x > 3). */
+const isInWall = (p: Vector3) => p.x > 3;
+
 describe("clearSpot (signal poles)", () => {
   it("takes the first spot off the carriageways and out of every crosswalk's mouth", () => {
     // The carriageway is z ∈ (−5, 5); the crosswalk's mouth at x = 0 covers the corner spot.
@@ -377,5 +381,17 @@ describe("clearSpot (signal poles)", () => {
     expect(clearSpot(graph, [new Vector3(0, 0, 0), corner], mouths)).toBe(corner);
     expect(clearSpot(graph, [corner, past])).toBe(corner);
     expect(clearSpot(graph, [new Vector3(0, 0, 0)], mouths)).toBeNull();
+  });
+
+  it("keeps out of buildings first: a spot at a crosswalk's end before one in a wall", () => {
+    const graph = {
+      carriagewaysAt: (p: Vector3) => (Math.abs(p.z) < 5 ? [{}] : []),
+    } as unknown as RoadGraph;
+    const corner = new Vector3(0.5, 0, 6.2);
+    const back = new Vector3(-3, 0, 6.2);
+    const past = new Vector3(4, 0, 6.2);
+    expect(clearSpot(graph, [corner, past, back], mouths, KerbLine.none, isInWall)).toBe(back);
+    expect(clearSpot(graph, [corner, past], mouths, KerbLine.none, isInWall)).toBe(corner);
+    expect(clearSpot(graph, [past], mouths, KerbLine.none, () => true)).toBe(past);
   });
 });

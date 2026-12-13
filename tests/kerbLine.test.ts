@@ -132,7 +132,10 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     const graph = new RoadGraph([street(0, 400, 16)], frame);
     const all = placeLamps(graph);
     const mouths = new CrosswalkMouths(all.map((l) => mouthOf(l.x, 0, 1, 0, 16)));
-    expect(placeLamps(graph, { mouths })).toEqual([]);
+    // Stepped along the street to just past each mouth (crosswalkMouths.ts stepOut), not dropped.
+    const placed = placeLamps(graph, { mouths });
+    expect(placed.length).toBeGreaterThan(0);
+    for (const l of placed) expect(mouths.isClear(l.x, l.z, 0.15)).toBe(true);
   });
 
   it("stand a sign's post SIGN_KERB behind the kerb drawn", () => {

@@ -81,6 +81,7 @@ import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from 
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
+import type { ClashPart } from "./signClash/rules";
 import { GIRDER_DEPTH, PARAPET_WIDTH } from "../expressway/assumptions";
 
 /**
@@ -205,6 +206,9 @@ export function isUnderDeck(overhead: Overhead, ground: number, height: number):
   const top = ground + height + GIRDER_DEPTH.value;
   return overhead.head.some((y) => y > ground - 0.5 && y < top);
 }
+
+/** A lamp pole's radius (its collider and the pole drawn): its box for the sign clash rules, m. */
+const LAMP_FOOT_M = 0.11;
 
 /** Pole foot behind the carriageway edge (on the pavement, clear of the kerb). */
 const SETBACK = 0.6;
@@ -335,9 +339,16 @@ export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator
             probe.set(pos.x + out.x, 0, pos.z + out.z);
           }
         }
+        // Not at a crosswalk's end (横断歩道の渡り口, crosswalkMouths.ts): along the street to just
+        // past it, and still off every street's lanes there. The sign clash rule X5 counts lamps
+        // that still stand in one.
+        const spot = mouths.stepOut(probe.x, probe.z, POLE_FOOT, dir);
+        if (!spot) continue;
+        const isMoved = spot.x !== probe.x || spot.z !== probe.z;
+        probe.set(spot.x, 0, spot.z);
+        if (isMoved && kerb.inRoad(graph, probe, 0.3)) continue;
         const x = probe.x;
         const z = probe.z;
-        if (!mouths.isClear(x, z, POLE_FOOT)) continue;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
         const id = sites.length;
         const outLen = Math.hypot(out.x, out.z) || 1;
@@ -1359,6 +1370,36 @@ export class StreetLights {
 
   private get lamps(): readonly Lamp[] {
     return this.set.lamps;
+  }
+
+  /**
+   * The street's lamp poles standing now as the sign clash rules' boxes (family "lamp", role "pole"):
+   * the review hook (window.__game.debug.signClashes) judges them by X5. Not the decks' lamps, nor
+   * hidden ones, nor those under a viaduct (not drawn), nor one whose ground is not known yet.
+   */
+  debugClashParts(): ClashPart[] {
+    const parts: ClashPart[] = [];
+    this.lamps.forEach((lamp, i) => {
+      const isStanding = lamp.deckY === undefined && !lamp.hidden && lamp.ground !== null;
+      if (!isStanding) return;
+      // One a viaduct leaves no room for is neither drawn nor solid (isUnderDeck).
+      const isLeftOut = isUnderDeck(lamp.overhead, lamp.ground ?? 0, lamp.spec.height);
+      if (isLeftOut) return;
+      const h = lamp.spec.height;
+      parts.push({
+        sign: String(i),
+        family: "lamp",
+        role: "pole",
+        cls: "support",
+        centre: { x: lamp.x, y: (lamp.ground ?? 0) + h / 2, z: lamp.z },
+        half: [
+          { x: LAMP_FOOT_M, y: 0, z: 0 },
+          { x: 0, y: h / 2, z: 0 },
+          { x: 0, y: 0, z: LAMP_FOOT_M },
+        ],
+      });
+    });
+    return parts;
   }
 
   private get live(): Uint8Array {
