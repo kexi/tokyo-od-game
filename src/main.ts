@@ -1763,7 +1763,13 @@ async function main(): Promise<void> {
       },
       work,
     );
-    chainSpots.rebuild(graph, frame);
+    // Their pole signs keep clear of the poles already standing at the kerb.
+    chainSpots.rebuild(graph, frame, [
+      ...signs.postPositions(),
+      ...control.signalPoles.map((p) => p.pos),
+      ...streetLights.feet(),
+      ...utilityPoles.sites().filter((p) => !p.hidden),
+    ]);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
       warn("street_trees_failed", { error: String(error) }),

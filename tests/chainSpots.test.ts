@@ -204,6 +204,7 @@ describe("the made-up chains", () => {
 function world(
   half: number,
   boxes: Array<{ x0: number; x1: number; z0: number; z1: number; top: number }>,
+  poles: Array<[number, number]> = [],
 ): ChainProbe {
   const inBox = (x: number, z: number) => boxes.find((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
   return {
@@ -214,6 +215,7 @@ function world(
     },
     isRoad: (_x, z) => Math.abs(z) < half,
     groundAt: () => 10,
+    isCrowded: (x, z) => poles.some(([px, pz]) => Math.hypot(px - x, pz - z) < 1.6),
     wall: (x, y, z, dx, dz, reach): WallHit | null => {
       // March the ray: the first box it enters below the box's top.
       for (let d = 0; d <= reach; d += 0.02) {
@@ -386,6 +388,7 @@ describe("what stands at a place", () => {
       },
       isRoad: (x, z) => Math.abs(z) < main || Math.abs(x - lane.x) < lane.half,
       groundAt: () => 10,
+      isCrowded: () => false,
       wall: () => null,
       roofOver: () => false,
     };
@@ -397,6 +400,27 @@ describe("what stands at a place", () => {
     const roof = partsOf(planSpot("fuel_red", 10, 18, null, probe)).find((p) => p.underGlow);
     // Laid along the wide street (x), its face to it.
     expect(roof?.fz).toBeCloseTo(-1);
+  });
+
+  it("moves a price sign off a street lamp standing at the kerb", () => {
+    const outline: Array<[number, number]> = [
+      [-11, 12],
+      [11, 12],
+      [11, -12],
+      [-11, -12],
+    ];
+    // A lamp where the sign would go past the canopy's +x end (x 11, 0.8 m in from the kerb).
+    const probe = world(5, [], [[11, 5.6]]);
+    const sign = partsOf(planSpot("fuel_red", 0, 17, outline, probe)).find((p) => p.front === "panel");
+    expect(sign).toBeDefined();
+    expect(Math.hypot((sign?.x ?? 0) - 11, (sign?.z ?? 0) - 5.6)).toBeGreaterThan(1.6);
+  });
+
+  it("slides a store's kerb pole sign along the street past a lamp", () => {
+    const probe = world(4, [], [[0, 4.8]]);
+    const pole = partsOf(planSpot("conv_blue", 0, 12, null, probe)).find((p) => p.front === "pole");
+    expect(pole).toBeDefined();
+    expect(Math.abs(pole?.x ?? 0)).toBeCloseTo(2.5);
   });
 
   it("dims white faces and the canopy's under side at night", () => {
