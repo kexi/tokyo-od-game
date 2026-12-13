@@ -1,5 +1,6 @@
 #include "Geometry.hpp"
 #include "ExpresswayMesh.hpp"
+#include "FacadeRules.hpp"
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
@@ -456,18 +457,15 @@ class Builder {
         if (distance(p, city.center) > range + 440)
             return;
         auto& mesh = cell(p, range);
-        constexpr const char* names[] = {
-            "office_glass",    "office_tile", "office_concrete", "apartment_balcony",
-            "apartment_small", "mixed_use",   "brick",           "metal_panel"};
-        const int style = kerbside::facade(b);
-        const auto wall = style == 5 || style == 6   ? ShopWall
-                          : style == 3 || style == 4 ? ResidentialWall
-                                                     : Wall;
+        const auto face = district::facade(b);
+        const bool plain = face.use == district::Use::home || face.use == district::Use::works;
+        const auto wall = face.shopFront ? ShopWall : (plain ? ResidentialWall : Wall);
         const auto firstVertex = mesh.vertices.size();
-        const auto texture = tex.find(names[style]);
+        const auto texture = tex.find(district::textures[face.style]);
         const float k = .80f + random01(seed) * .27f;
+        // The shader normalizes ground-floor parallax by the fractional storey height.
         F4 tone = {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f),
-                   b.bottom};
+                   float(face.use) + .1f * face.storeyM};
         const auto roofColor = rgb(0x969690);
         if (!b.faces.empty()) {
             for (const auto& tri : b.faces) {
@@ -503,7 +501,7 @@ class Builder {
         for (size_t i = firstVertex; i < mesh.vertices.size(); ++i) {
             auto& v = mesh.vertices[i];
             if (facadeSurface(v.kind))
-                v.uv.y = (b.bottom - v.p.y) / 14.f;
+                v.uv.y = (b.bottom - v.p.y) / (4.f * face.storeyM);
         }
         if (distance(p, city.center) > 590 || height < 14 || b.canopy)
             return;

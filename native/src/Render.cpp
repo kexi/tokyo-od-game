@@ -156,6 +156,7 @@ Uniforms parameters(const Frame& frame, int width, int height) {
         const float delta = simd_dot(center, axis);
         center += axis * (std::round(delta / units) * units - delta);
     }
+    const auto illumination = district::lighting(frame.hour, frame.dayOff);
     return {extend(camera.eye, frame.clock),
             extend(lens.forward, lens.sy),
             extend(lens.right, lens.sx),
@@ -165,10 +166,11 @@ Uniforms parameters(const Frame& frame, int width, int height) {
             extend(lightRight, shadowRange),
             extend(lightUp, 1.f / shadowSize),
             extend(center, frame.sheltered ? 1.f : 0.f),
-            F4{float(width), float(height), 1.f / width, 1.f / height},
+            F2{float(width), float(height)},
+            illumination.windows,
             extend(xyz(frame.car.p, frame.car.height + 1.f), frame.headlights ? 1.f : 0.f),
             extend(xyz(heading(frame.car.yaw)), frame.car.lights.x),
-            F4{float(frame.wipers), 0, 0, frame.sweep},
+            F4{illumination.shops, 0, 0, frame.sweep},
             {}};
 }
 } // namespace
@@ -182,6 +184,7 @@ struct Renderer::Impl : gpu::Resources {
     size_t chunkCount = 0;
     F3 probePosition{};
     float probeHour = -1, probeRain = -1;
+    bool probeDayOff = false;
     bool pendingGuides = false;
     std::array<Slot, framesInFlight> slots;
     size_t serial = 0;
@@ -450,12 +453,14 @@ struct Renderer::Impl : gpu::Resources {
         const F3 p = freeView ? frame.camera.eye : xyz(frame.car.p, frame.car.height + 1.38f);
         const float reuseDistance = (freeView && capture) ? .001f : 1.65f;
         const bool reusable = simd_distance(p, probePosition) < reuseDistance &&
-                              std::abs(frame.hour - probeHour) < .025f && frame.rain == probeRain;
+                              std::abs(frame.hour - probeHour) < .025f && frame.rain == probeRain &&
+                              frame.dayOff == probeDayOff;
         if (reusable)
             return false;
         probePosition = p;
         probeHour = frame.hour;
         probeRain = frame.rain;
+        probeDayOff = frame.dayOff;
         return true;
     }
     void reflectCity(CommandBuffer* command, const Scene& scene, const Uniforms& main, Buffer* instances) {

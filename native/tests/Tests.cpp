@@ -2,6 +2,7 @@
 #include "Closures.hpp"
 #include "Expressway.hpp"
 #include "ExpresswayMesh.hpp"
+#include "FacadeRules.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
 #include "GuideArt.hpp"
@@ -217,6 +218,52 @@ void checkBlankTerrain() {
             "filling stops short of carrying a shore across open water");
     require(dem.samples[0] == 0 && dem.samples[1] == -1.5f && dem.samples[255] == 0,
             "surveyed zero and negative elevations survive without wrapping across tile edges");
+}
+void checkDistrictRules() {
+    namespace d = district;
+    const Json batch = {
+        {d::usageKey, {" 業務施設 ", "店舗等併用共同住宅", "工場", "宿泊施設", "住宅", "不明", nullptr}},
+        {d::zoneKey, {"商業地域", "田園住居地域", "準工業地域", "第1種低層住居専用地域", "商業地域", "未知"}},
+        {d::storeysKey, {5, 8, 1, 1.5, -128, 301, nullptr}},
+        {d::idKey, {"bldg_8", "東京🗼", nullptr}},
+        {d::classKey, {"普通建物", "堅ろう建物", "無壁舎"}}};
+    Building b;
+    const auto view = [&](size_t id, float height, double style, double shop) {
+        d::readRecord(b, batch, id);
+        return d::select(b.record, height, style, shop);
+    };
+    const auto office = view(0, 20, 0, .59);
+    require(!b.canopy && b.record.seed == 1600009889u && office.use == d::Use::office &&
+                office.style == d::office_tile && office.storeyM == 4 && office.shopFront &&
+                !view(0, 20, 0, .6).shopFront,
+            "a commercial office uses the official tile and the commercial threshold");
+    const auto mixed = view(1, 20, .74, .999);
+    require(b.record.seed == 205848561u && mixed.use == d::Use::home && mixed.style == d::apartment_balcony &&
+                mixed.shopFront && mixed.storeyM == 2.8f && !view(1, 4, 0, .2).shopFront,
+            "shop-houses can carry flats above a shop in a quiet zone unless the building is a stand-in");
+    const auto factory = view(2, 5.8f, .8, 0);
+    require(b.canopy && !b.record.seed && factory.style == d::metal_panel && factory.use == d::Use::works &&
+                !factory.shopFront && factory.storeyM == 4.6f,
+            "a tall single floor is clamped and a factory stays industrial");
+    const auto hotel = view(3, 41, .99, 0);
+    require(!b.canopy && hotel.use == d::Use::home && !hotel.shopFront && b.record.storeys == 0 &&
+                hotel.storeyM == 3.5f,
+            "a hotel in a quiet zone keeps residential lighting and no shop");
+    require(!view(4, 10, 0, 0).shopFront && !b.record.storeys,
+            "a house keeps its entrance even in a commercial area");
+    require(view(5, 25, .1, .2399).shopFront && b.record.storeys == 255 && !view(5, 25, .1, .24).shopFront &&
+                view(6, 25, .1, .24).storeyM == 3.5f && view(220, 18, .91, 0).style == d::apartment_small,
+            "missing and unknown fields use the height table and a credible storey fallback");
+    require(view(0, 205, .7, .7).storeyM == 3.5f && view(0, 7, .7, .7).storeyM == 3.5f,
+            "an implausible height per storey never stretches the facade");
+    const auto week = d::lighting(21, false);
+    const auto rest = d::lighting(21, true);
+    require(week.windows[0].share == 77 && rest.windows[0].share == 23 && week.windows[1].share == 184 &&
+                rest.windows[1].share == 184 && week.windows[1].correlation == 0 &&
+                week.windows[0].correlation == 166 && rest.shops == week.shops &&
+                d::lighting(23.5f, false).shops == d::lighting(-.5f, false).shops &&
+                std::abs(d::lighting(23.5f, false).shops - .18f) < 1e-5f,
+            "office and residential lighting follow their respective hours, including across midnight");
 }
 void checkShortFacades() {
     Building building;
@@ -1368,6 +1415,7 @@ int main(int argc, char** argv) try {
     checkStreetFit();
     checkLaneCounts();
     checkOpenStructures();
+    checkDistrictRules();
     checkShortFacades();
     checkBlankTerrain();
     checkJunctions();
@@ -1390,6 +1438,10 @@ int main(int argc, char** argv) try {
                                 {"max", highest},
                                 {"nearest", length(nearest)}});
         require(block.features.size() > 20 && buildings.size() > 150, "real GSI and PLATEAU content");
+        require(std::count_if(
+                    buildings.begin(), buildings.end(),
+                    [](const auto& b) { return b.record.seed && b.record.usage && b.record.storeys; }) > 45,
+                "the station batch table resolves usage, id and storeys by feature");
         require(lowest > -20 && lowest < 15 && highest > 90 && length(nearest) < 150, "ECEF and geoid");
         if (argc >= 4) {
             Stream stream(catalog, path / "tiles");

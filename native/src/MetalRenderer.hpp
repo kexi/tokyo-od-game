@@ -18,10 +18,12 @@ inline void check(NS::Error* error) {
         throw std::runtime_error(error->localizedDescription()->utf8String());
 }
 struct Uniforms {
-    F4 eye, forward, right, up, sun, sky, lightRight, lightUp, shadowCenter, display, car, travel, controls,
-        cityGrid;
+    F4 eye, forward, right, up, sun, sky, lightRight, lightUp, shadowCenter;
+    F2 display;
+    district::WindowRates windows;
+    F4 car, travel, controls, cityGrid;
 };
-static_assert(sizeof(Uniforms) == 224);
+static_assert(sizeof(Uniforms) == 224 && offsetof(Uniforms, windows) == 152);
 struct Lighting {
     std::array<F4, 96> lamps;
     std::array<F4, 192> contacts;

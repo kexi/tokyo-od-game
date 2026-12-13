@@ -376,7 +376,7 @@ struct MatrixD {
 };
 
 vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
-    Json classes;
+    Json records;
     std::array<double, 3> center{};
     if (readLE<uint32_t>(bytes, 0) == 0x6d643362) {
         const size_t f = readLE<uint32_t>(bytes, 12), fb = readLE<uint32_t>(bytes, 16);
@@ -391,8 +391,7 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
         }
         if (b) {
             const auto batch = bytes.subspan(28 + f + fb, b);
-            const auto json = Json::parse(batch.begin(), batch.end());
-            classes = arrayOf(json, "bldg:class");
+            records = Json::parse(batch.begin(), batch.end());
         }
         bytes = bytes.subspan(data);
     }
@@ -444,8 +443,7 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
                     auto& bldg = out.emplace_back();
                     bldg.bottom = 1e7f;
                     bldg.top = -1e7f;
-                    if (id < classes.size() && classes[id].is_string())
-                        bldg.canopy = classes[id].get<string>().find("無壁舎") != string::npos;
+                    district::readRecord(bldg, records, id);
                 }
                 auto& bldg = out[it->second];
                 Triangle tri;

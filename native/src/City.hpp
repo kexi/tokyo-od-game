@@ -1,5 +1,6 @@
 #pragma once
 #include "Core.hpp"
+#include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
 #include "StreetPlan.hpp"
@@ -53,6 +54,7 @@ struct Building {
     float bottom = 0, top = 0;
     vector<Triangle> faces;
     vector<std::pair<Point, Point>> walls;
+    district::Record record;
     bool canopy = false, open = false;
     bool covers(Point point) const;
 };
@@ -305,6 +307,7 @@ struct WalkLeg {
     float minimumSpeed;
 };
 struct City {
+    bool dayOff = false;
     static constexpr float radius = 1450;
     Point center;
     Survey survey;

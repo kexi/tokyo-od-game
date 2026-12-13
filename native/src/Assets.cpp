@@ -1,3 +1,4 @@
+#include "FacadeRules.hpp"
 #include "Geometry.hpp"
 #include "KerbsideRules.hpp"
 #include <functional>
@@ -204,8 +205,7 @@ Assets::Assets(const Catalog& catalog) {
     load("grass", "ground/textures/ground_grass.jpg");
     load("paving", "ground/textures/ground_paving.jpg");
     load("wear", "road/textures/marking_wear.png");
-    for (const string name : {"office_glass", "office_tile", "office_concrete", "apartment_balcony",
-                              "apartment_small", "mixed_use", "brick", "metal_panel"}) {
+    for (const string name : district::textures) {
         const string prefix = "buildings/textures/facade_" + name;
         load(name, prefix + ".png");
         // Facades are opaque. Packing the window mask in alpha makes a

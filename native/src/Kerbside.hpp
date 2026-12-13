@@ -4,7 +4,6 @@
 namespace tokyo {
 struct City;
 struct Catalog;
-struct Building;
 namespace kerbside {
 struct Part {
     const char *id, *model;
@@ -29,7 +28,6 @@ struct Item {
     bool solid() const;
     std::array<Point, 4> corners() const;
 };
-int facade(const Building& b);
 void alignFrontages(City& city);
 void furnish(City& city, const Catalog& catalog);
 } // namespace kerbside

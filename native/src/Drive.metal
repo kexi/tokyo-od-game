@@ -16,7 +16,10 @@ inline float lampRangeSquared(float power) {
     return power<.5f ? 12.25f : 550.f;
 }
 struct Globals {
-    float4 eye, forward, right, up, sun, sky, lightRight, lightUp, shadowCenter, display, car, travel, controls, cityGrid;
+    float4 eye, forward, right, up, sun, sky, lightRight, lightUp, shadowCenter;
+    float2 display;
+    uchar2 windows[4]; // share and whole-floor correlation, in district::Use order
+    float4 car, travel, controls, cityGrid;
 };
 struct Vertex {
     float3 point, normal;
@@ -182,13 +185,21 @@ float3 cityReflection(texturecube<float> city,float3 ray,float roughness,float d
     const float lod=clamp(roughness+2.15*smoothstep(15.,122.,dist),1.,5.8);
     return city.sample(glossSampler,ray,level(lod)).rgb;
 }
-float3 officeLight(float2 uv,float seed,float mask,float day,float dusk) {
-    const float2 cell=floor(uv*4.);
-    const float chance=hash(cell+floor(seed*100));
-    const float variation=hash(cell.yx+6.27);
-    const float on=step(.61,chance)*smoothstep(.42,.87,mask);
-    const float3 temperature=mix(float3(1,.52,.23),float3(.78,.91,1),variation);
-    const float blind=mix(1.,.4,smoothstep(0.,.014,variation*.66-fract(uv.y*4.)));
+float2 windowRate(constant Globals& g,Varying v) {
+    return float2(g.windows[min(uint(v.color.w),3u)])*(1./255.);
+}
+float3 windowLight(Varying v,float mask,float2 rate,float day,float dusk) {
+    const float2 cell=floor(v.uv*4.);
+    const float seed=floor(v.color.r*241.)+floor(v.color.g*521.);
+    const float2 pane=cell+seed;
+    const float floorSeed=hash(float2(cell.y,seed));
+    const float variation=hash(pane.yx+6.27);
+    const float choice=variation<rate.y?floorSeed:hash(pane);
+    const float on=smoothstep(choice-.014,choice+.014,rate.x)*smoothstep(.42,.87,mask);
+    const bool home=uint(v.color.w)==1;
+    const float tone=hash(pane+12.47);
+    const float3 temperature=mix(float3(1,.51,.21),float3(.78,.91,1),home?tone*.61:.24+tone*.76);
+    const float blind=mix(1.,.4,smoothstep(0.,.014,tone*.66-fract(v.uv.y*4.)));
     return temperature*on*blind*(1.-day+dusk*.32)*(.12+variation*.61);
 }
 float band(float x,float mid,float halfSpan,float aa) {
@@ -264,7 +275,7 @@ float3 interior(float2 entry,float2 slope,float span,float seed,float pixel,bool
 }
 
 void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,float facing,
-                 float pixel,float day,float dusk,thread float3& albedo,thread float3& env,
+                 float pixel,float day,float dusk,float share,thread float3& albedo,thread float3& env,
                  thread float3& emission) {
     const float near=1.-smoothstep(47.,82.,dist);
     const float seed=hash(floor(v.color.rg*151.));
@@ -274,7 +285,7 @@ void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,
     const float bay=floor(x/span);
     const float body=x-bay*span;
     const float tone=hash(float2(bay,seed));
-    const float open=step(shop?.13:.31,tone);
+    const float open=smoothstep(-.018,.018,share-hash(float2(bay+3.7,seed)));
     const float3 tint=mix(float3(1.,.62,.33),float3(.77,.89,1.),tone*.72+(shop?0.:.24));
     const float3 ambient=tint*(.025+.06*day+(.22+.09*dusk)*open);
     const float y=height-.19;
@@ -287,7 +298,8 @@ void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,
     float3 inside=ambient*.45;
     if(near>0. && pane>0.) {
         const float2 axis=normalize(float2(v.normal.z,-v.normal.x));
-        const float2 slope=-float2(dot(view.xz,axis),view.y)/max(facing,.075);
+        const float floorScale=.35/fract(v.color.w);
+        const float2 slope=-float2(dot(view.xz,axis),view.y*floorScale)/max(facing,.075);
         const float3 lit=interior(float2(body,y),slope,span,tone,pixel,shop);
         inside=mix(inside,lit*ambient,near);
     }
@@ -325,11 +337,13 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
         light=float3(.44,.38,.31);
     float3 col=pow(max(albedo,.001),2.2)*light;
     if(facadeSurface(v.kind)) {
-        col+=officeLight(v.uv,v.color.r,mask,g.sun.w,g.sky.x);
+        const float2 rate=windowRate(g,v);
+        col+=windowLight(v,mask,rate,g.sun.w,g.sky.x);
         col+=float3(.04,.046,.06)*mask;
-        if(v.kind!=ResidentialWall && v.point.y-v.color.w<3.4) {
+        if(v.kind!=ResidentialWall && -v.uv.y*14.<3.4) {
             const float strip=smoothstep(.022,.055,abs(fract(v.uv.x*2.14)-.5));
-            col=mix(float3(.016,.025,.034),float3(.128,.094,.067),strip);
+            const float share=v.kind==ShopWall?g.controls.x:rate.x;
+            col=mix(float3(.016,.025,.034),float3(.18,.138,.099),strip*share);
         }
     }
     if(v.kind==Light)col+=albedo*3.;
@@ -424,7 +438,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         return float4(base*fill*(.45+.55*saturate(n.y+.4))+rim*float3(.62,.71,.91),0.);
     }
     if(facadeSurface(k)) {
-        const float height=max(0.,p.y-v.color.w);
+        const float height=max(0.,-v.uv.y*14.);
         float2 cell=floor(v.uv*4.);
         float chance=hash(cell+floor(v.color.r*100));
         float open=smoothstep(.45,.85,mask);
@@ -433,7 +447,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         const float3 skyline=cityReflection(city,r,2.35,dist);
         env=skyline*reflectionRate;
         albedo*=1.-.22*open;
-        emission+=officeLight(v.uv,v.color.r,mask,day,dusk);
+        const float2 rate=windowRate(g,v);
+        emission+=windowLight(v,mask,rate,day,dusk);
         ao=.58+.42*smoothstep(0.,8.,height);
         if(k==ResidentialWall){
             const float plinth=1.-smoothstep(.23,.29,height);
@@ -442,7 +457,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
             emission*=1.-plinth;
         } else if(height<3.44) {
             const float pixel=2.*dist/(g.display.y*g.forward.w*max(facing,.2));
-            groundFloor(v,view,skyline,height,dist,facing,pixel,day,dusk,albedo,env,emission);
+            groundFloor(v,view,skyline,height,dist,facing,pixel,day,dusk,k==ShopWall?g.controls.x:rate.x,albedo,env,emission);
         }
     }
     if(k==Asphalt){
@@ -705,7 +720,7 @@ float2 glassDrops(float2 uv,constant Globals& g) {
 fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
                         texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
     const float2 uv=v.uv;
-    const float2 px=g.display.zw;
+    const float2 px=1./g.display;
     float2 coord=uv;
     float t=g.eye.w,rain=g.up.w;
     float4 primary=hdr.sample(screenSampler,coord);

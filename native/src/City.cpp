@@ -684,6 +684,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     if (const auto t = catalog.town(c))
         district = t->name;
     Sources source(c, minutes, weekday);
+    dayOff = source.weekday == 0 || source.weekday == 6;
     const auto tile = Tile::at(c, 14);
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)

@@ -119,7 +119,7 @@ struct Frame {
     vector<Pose> traffic;
     vector<WalkerPose> walkers;
     float hour = 13.5f, rain = 0, clock = 0, speed = 0, exposure = 1;
-    bool showCar = true, cockpit = false, headlights = false, sheltered = false;
+    bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
     int wipers = 0, indicator = 0;
     float sweep = 0, rpm = 0, fuel = 1, temperature = 0;
     bool handbrake = false;

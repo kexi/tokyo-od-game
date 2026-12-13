@@ -2,14 +2,6 @@
 #include <tuple>
 
 namespace tokyo::kerbside {
-int facade(const Building& b) {
-    const auto seed = seedAt(b.box.center());
-    const float height = b.top - b.bottom;
-    return height > 51   ? (seed % 4 == 0 ? 2 : 0)
-           : height > 29 ? (seed % 3 == 0 ? 1 : (seed % 3 == 1 ? 0 : 3))
-                         : (height < 10 ? int(4 + seed % 4) : int(1 + seed % 6));
-}
-
 bool Item::overhead() const {
     return part == &awningRed || part == &awningGreen || part == &awningPlain;
 }
@@ -134,14 +126,15 @@ class Frontages {
     }
     const Shares& use(const Slot& at) const {
         const auto& b = *at.building;
-        const int style = facade(b);
-        const bool low = b.top - b.bottom < FLATS_FROM + 1;
-        if (style == 5 || style == 6 || (at.road->name.size() && style == 1))
+        const auto face = district::facade(b);
+        if (face.shopFront)
             return shop;
-        if (style == 7)
+        const bool industrial = face.use == district::Use::works;
+        if (industrial)
             return works;
-        if (style == 4 || style == 3)
-            return low ? house : flats;
+        const bool housing = face.use == district::Use::home;
+        if (housing)
+            return b.top - b.bottom < FLATS_FROM + 1 ? house : flats;
         return office;
     }
     void row(const Slot& at) {
