@@ -342,7 +342,7 @@ export class TilesRenderer extends TilesRendererBase<TilesRendererEventMap> {
       }
       case "gltf":
       case "glb": {
-        scene = (await this.gltfLoader.parseAsync(new Uint8Array(buffer))).scene;
+        scene = (await this.gltfLoader.parseAsync(new Uint8Array(buffer), _url)).scene;
         scene.updateMatrix();
         scene.matrix.multiply(this.upRotationMatrix).decompose(scene.position, scene.quaternion, scene.scale);
         break;
