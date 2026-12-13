@@ -1,7 +1,7 @@
 // The plugins of 3d-tiles-renderer's three.js layer the game uses (0.5.3, src/three/plugins), ported
 // onto src/gpu: load regions (LoadRegionPlugin, SphereRegion), the GPU unload of tiles out of view
-// (UnloadTilesPlugin) and the glTF set-up (GLTFExtensionsPlugin: the Draco decoder; CESIUM_RTC is
-// always read by src/gpu/gltf.ts).
+// (UnloadTilesPlugin) and the glTF set-up (GLTFExtensionsPlugin: the Draco decoder and the glb
+// tiles' metadata, src/tiles/metadata.ts; CESIUM_RTC is always read by src/gpu/gltf.ts).
 import { LRUCache, type Tile } from "3d-tiles-renderer/core";
 import type { DRACOLoader } from "../gpu/gltf";
 import { Sphere } from "../gpu/math";
@@ -9,17 +9,31 @@ import type { BufferGeometry } from "../gpu/geometry";
 import type { Material, Texture } from "../gpu/material";
 import type { Object3D } from "../gpu/scene";
 import type { TileBoundingVolume } from "./math";
+import { GLTFMeshFeaturesExtension, GLTFStructuralMetadataExtension } from "./metadata";
 import type { RendererTile, TilesRenderer } from "./renderer";
 
-/** Gives the renderer's glTF loader the Draco decoder (`rtc` is accepted for the library's options). */
+/**
+ * Gives the renderer's glTF loader the Draco decoder and, unless `metadata` is false, the glb
+ * tiles' EXT_structural_metadata / EXT_mesh_features (`rtc` is accepted for the library's options).
+ */
 export class GLTFExtensionsPlugin {
   readonly name = "GLTF_EXTENSIONS_PLUGIN";
   constructor(
-    private readonly options: { rtc?: boolean; dracoLoader?: Pick<DRACOLoader, "decode"> | null },
+    private readonly options: {
+      rtc?: boolean;
+      dracoLoader?: Pick<DRACOLoader, "decode"> | null;
+      /** EXT_structural_metadata and EXT_mesh_features (on by default, as in the library). */
+      metadata?: boolean;
+    },
   ) {}
   init(tiles: TilesRenderer): void {
     const draco = this.options.dracoLoader;
     if (draco) tiles.gltfLoader.setDRACOLoader(draco);
+    const hasMetadata = this.options.metadata ?? true;
+    if (hasMetadata) {
+      tiles.gltfLoader.register(new GLTFStructuralMetadataExtension());
+      tiles.gltfLoader.register(new GLTFMeshFeaturesExtension());
+    }
   }
 }
 

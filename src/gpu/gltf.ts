@@ -34,7 +34,7 @@ type Primitive = {
   mode?: number;
   extensions?: {
     KHR_draco_mesh_compression?: { bufferView: number; attributes: Record<string, number> };
-  };
+  } & Record<string, unknown>;
 };
 type NodeDef = {
   name?: string;
@@ -64,13 +64,29 @@ type Document = {
     byteOffset?: number;
   }[];
   bufferViews: { byteLength: number; byteOffset?: number; byteStride?: number }[];
-  extensions?: { CESIUM_RTC?: { center: number[] } };
+  extensionsUsed?: string[];
+  extensions?: { CESIUM_RTC?: { center: number[] } } & Record<string, unknown>;
 };
 
 export type GLTF = {
   scene: Group;
   materials: MeshStandardMaterial[];
 };
+
+/**
+ * A parsed glb as an extension sees it after the scene is built (three's GLTFLoader plugin
+ * `afterRoot`): the JSON, a bufferView's bytes, and which mesh and primitive each Mesh came from.
+ */
+export type GLTFParsed = {
+  scene: Group;
+  json: Document;
+  /** The bufferView's bytes, copied into their own ArrayBuffer (typed arrays over it need alignment). */
+  bufferView(index: number): ArrayBuffer;
+  associations: Map<Object3D, { mesh: number; primitive: number }>;
+  /** The URL the glb's relative URIs resolve against (three's `parser.options.path`), if known. */
+  path: string | null;
+};
+export type GLTFExtension = { readonly name: string; afterRoot(parsed: GLTFParsed): Promise<void> | void };
 
 const widths = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 const attributeNames: Record<string, string> = {
@@ -231,6 +247,14 @@ async function loadGeometry(binary: Binary, primitive: Primitive, draco?: Pick<D
 
 export class GLTFLoader {
   private draco?: Pick<DRACOLoader, "decode">;
+  private readonly extensions: GLTFExtension[] = [];
+
+  /** Adds an extension run on every glb parsed (three's `register`); one per name. */
+  register(extension: GLTFExtension): this {
+    const isNew = !this.extensions.some((e) => e.name === extension.name);
+    if (isNew) this.extensions.push(extension);
+    return this;
+  }
 
   setDRACOLoader(draco: Pick<DRACOLoader, "decode">): this {
     this.draco = draco;
@@ -240,10 +264,10 @@ export class GLTFLoader {
   async loadAsync(url: string): Promise<GLTF> {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`GLB ${response.status}: ${url}`);
-    return this.parseAsync(new Uint8Array(await response.arrayBuffer()));
+    return this.parseAsync(new Uint8Array(await response.arrayBuffer()), url);
   }
 
-  async parseAsync(bytes: Uint8Array<ArrayBuffer>): Promise<GLTF> {
+  async parseAsync(bytes: Uint8Array<ArrayBuffer>, path: string | null = null): Promise<GLTF> {
     const binary = unpack(bytes);
     const { json } = binary;
     const [mats, geometries] = await Promise.all([
@@ -258,6 +282,7 @@ export class GLTFLoader {
     const scene = new Group();
     scene.name = info.name ?? "";
     Object.assign(scene.userData, info.extras);
+    const associations = new Map<Object3D, { mesh: number; primitive: number }>();
     const center = json.extensions?.CESIUM_RTC?.center;
     if (center) scene.position.fromArray(center);
 
@@ -274,6 +299,7 @@ export class GLTFLoader {
                   p.material === undefined ? new MeshStandardMaterial() : mats[p.material],
                 ),
             );
+      for (const [primitive, mesh] of meshes.entries()) associations.set(mesh, { mesh: meshId!, primitive });
       // An articulated part with several materials has one pivot shared by its primitives.
       const object = meshes.length === 1 ? meshes[0] : new Group().add(...meshes);
       object.name = def.name ?? "";
@@ -289,6 +315,9 @@ export class GLTFLoader {
       return object;
     }
     for (const root of info.nodes) scene.add(build(root));
+    const bufferView = (index: number) => binary.view(index).slice().buffer;
+    for (const extension of this.extensions)
+      await extension.afterRoot({ scene, json, bufferView, associations, path });
     return { scene, materials: mats };
   }
 }
