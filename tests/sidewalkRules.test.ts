@@ -74,6 +74,35 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     expect(checkShape({ graph: pair, frame, sidewalks: [walk(-1)] }).counts.W3).toBe(1);
   });
 
+  it("W3: stops following PLATEAU's carriageway at another street's, and does not take its 歩道", () => {
+    // A narrow street 2 m past the edge, PLATEAU drawing one 車道部 over both and the strip between,
+    // its own 歩道 beyond it (within the reach of an edge followed 6 m).
+    const lane: RoadLine = { ...street, width: 4.3 };
+    const laneHalf = sidewalkEdge(gameStreetGraph([lane], noXw, frame, null).graph.segments[0]);
+    const gap = half + 2 + laneHalf;
+    const other: RoadLine = {
+      ...lane,
+      coords: [...lonLat(-100, gap), ...lonLat(0, gap), ...lonLat(100, gap)],
+    };
+    const pair = gameStreetGraph([street, other], noXw, frame, null).graph;
+    const whole = [rect(-110, -half, 110, gap + laneHalf)].map((r) => ({
+      kind: "carriageway" as const,
+      ...r,
+    }));
+    const sidewalks = [walk(-1), rect(-110, gap + laneHalf, 110, gap + laneHalf + 3)];
+    expect(gap + laneHalf).toBeLessThan(half + 6 + 3.5);
+    // Only the wide street's outer side is judged (the narrow one takes no 歩道 by W3).
+    const { judgedKm } = sidewalkCoverage({ graph: pair, frame, sidewalks, roadAreas: whole });
+    expect(judgedKm).toBeCloseTo(0.2, 1);
+  });
+
+  it("W3: a 歩道 the street lies over (placed off PLATEAU's paving) counts as one", () => {
+    // The 歩道 from 0.5 m off the centreline to 1.25 m inside the drawn edge.
+    const under = [rect(-110, 0.5, 110, half - 1.25), walk(-1)];
+    expect(half - 1.25).toBeGreaterThan(1);
+    expect(countsOf(under).W3).toBe(0);
+  });
+
   it("W3: finds the 歩道 past PLATEAU's carriageway where the street is drawn narrower", () => {
     // PLATEAU's 車道部 runs 4 m past the drawn edge on each side, the 歩道 beyond it.
     const wide = [rect(-110, -half - 4, 110, half + 4)].map((r) => ({ kind: "carriageway" as const, ...r }));
