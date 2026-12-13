@@ -28,7 +28,10 @@ export type DriveObstacle = {
   heading?: number;
   /** Half its length: 2.25 m for a car, more for a bus or a truck. */
   halfLength?: number;
-  /** A rider's half width (m; RIDER_HALF_WIDTH 0.3 when absent). */
+  /**
+   * Half its body's width (m): a rider's (RIDER_HALF_WIDTH 0.3 when absent), a traffic car's from
+   * its model (a bus 1.245 m; OTHER_WIDTH_HALF when absent).
+   */
   halfWidth?: number;
   /** A rider stopped at the edge to let the car by (第27条第2項): passed at YIELD_PASS's speed. */
   yielding?: boolean;
@@ -77,11 +80,34 @@ export type Seen = {
   along: number;
   /** Seconds it has stood still (0 while moving). */
   stoppedFor: number;
+  /** How much further across the path its body reaches than an ordinary car lined up (widthBeyond). */
+  wide: number;
 };
 
 export const OWN_HALF = 2.15;
 export const OWN_WIDTH_HALF = 0.92;
 const OTHER_WIDTH_HALF = 0.95;
+
+/**
+ * How much further across the path a vehicle's body reaches than an ordinary car lined up with it
+ * (m, 0 or more): its box (half length `half`, half width) turned by its heading against the path's
+ * direction `dir` at its place, less OTHER_WIDTH_HALF. The bands that look for a vehicle in the
+ * car's lane (IN_LANE, the front's band) test its centre and are sized for that ordinary car; they
+ * are widened by this. Why: at 三原橋 (2026-12) a bus (2.49 m wide) 6° off the car's line, its centre
+ * just over 1.7 m across, was out of the band while its back corner was in front of the car's nose,
+ * and the autopilot drove into it at 27 km/h with nothing ahead. 0 for people, riders (kerbPass.ts
+ * weighs their width) and vehicles of no heading, so an ordinary car lined up is looked at as before.
+ */
+export function widthBeyond(o: DriveObstacle, half: number, dir: Vector3): number {
+  const isBody = o.kind === "vehicle" || o.kind === "parked";
+  if (!isBody || o.heading === undefined) return 0;
+  const hx = Math.sin(o.heading);
+  const hz = Math.cos(o.heading);
+  const along = Math.abs(hx * dir.x + hz * dir.z);
+  const across = Math.abs(hx * dir.z - hz * dir.x);
+  const reach = half * across + (o.halfWidth ?? OTHER_WIDTH_HALF) * along;
+  return Math.max(0, reach - OTHER_WIDTH_HALF);
+}
 /** 側方間隔 kept to a parked or stopped car when passing (m between the bodies). */
 export const SIDE_GAP = 0.6;
 /** In our lane: closer to the path than our half width + theirs (and a little). */
