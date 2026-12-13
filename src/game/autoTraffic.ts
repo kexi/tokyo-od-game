@@ -320,15 +320,17 @@ const TURN_LINED_UP = 0.9;
 
 /**
  * Whether a vehicle moving through a junction crosses the stretch of a right turn the car has still
- * to drive (第37条: a right turn lets by the traffic going straight on or turning left from the
- * other way): it is across the path now, or its course straight on at its speed comes within
+ * to drive: it is across the path now, or its course straight on at its speed comes within
  * TURN_CROSS_CLEAR of it within `horizon` s. Not one lined up with the path where it is and on it
  * (TURN_LINED_UP, IN_LANE): that is a car in front, followed by the front's band. Why its course
- * and not only the cars facing the car (AutoDriver.oncoming, heading within 45° of straight at
- * it): one turning left from the other way faces across once into its turn, and at 三原橋 (2026-12)
- * the car moved off then and met it at 14 km/h in the street both turned into. Why straight on and
- * not its curve: the look has its heading and speed only; a car turning sweeps its course across
- * the turn's path while it turns, which is when it has to be let by.
+ * and not only the cars facing the car (AutoDriver.oncoming, heading within 45° of straight at it,
+ * 第37条): at 三原橋 (2026-12) a car crossing from the street on the left went on through the
+ * junction while the autopilot waited for the oncoming cars, and it moved off once they had gone
+ * and met the crossing car at up to 14 km/h in the street both went into (how it came to be
+ * crossing then, a red run or a light just changed, is the traffic's side). A car from the other
+ * way turning left faces across once into its turn, and is let by the same way. Why straight on
+ * and not its curve: the look has its heading and speed only; a car turning sweeps its course
+ * across the turn's path while it turns, which is when it has to be let by.
  */
 export function crossesTurn(
   path: readonly Vector3[],

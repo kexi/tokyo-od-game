@@ -8,10 +8,11 @@ import { gameClock } from "../src/world/ruleTime";
 import type { TrafficControl } from "../src/world/trafficControl";
 
 // 三原橋 (2026-12): waiting to turn right, the autopilot let the cars coming straight at it by
-// (AutoDriver.oncoming: heading within 45° of straight at it), then moved off while a car from the
-// other way turning left was still in its turn, facing across, and met it at 14 km/h in the street
-// both turned into. The right turn now also lets by traffic whose course crosses the turn still to
-// drive (autoTraffic.ts crossesTurn, AutoDriver.acrossTurn). Places are east x, north y in metres.
+// (AutoDriver.oncoming: heading within 45° of straight at it), then moved off in front of a car
+// crossing the junction from the street on its left at 15 km/h and met it at up to 14 km/h in the
+// street both went into. The right turn now also lets by traffic whose course crosses the turn
+// still to drive (autoTraffic.ts crossesTurn, AutoDriver.acrossTurn). Places are east x, north y in
+// metres.
 
 const frame = new LocalFrame(35.68, 139.76, 40);
 const LAT = 1 / 110_950;
@@ -38,56 +39,42 @@ const yawAt = (x: number, y: number, dx: number, dy: number) => {
   return Math.atan2(d.x, d.z);
 };
 
-/**
- * A car from the north in the southbound lane (x 2.25) at 15 km/h (as at 三原橋), turning left into
- * the eastbound lane (y 102.25) round a quarter circle of radius 4.5 m, `lead` s from the arc.
- * Its place (east, north) and heading (east of the way south: 0 coming down, 90 once turned) at t.
- */
-function leftTurner(t: number, lead: number) {
-  const v = 15 / 3.6;
-  const r = 4.5;
-  const s = v * (t - lead);
-  if (s < 0) return { x: 2.25, y: 102.25 + r - s, dx: 0, dy: -1, turned: 0 };
-  const arc = (Math.PI / 2) * r;
-  if (s < arc) {
-    const th = s / r;
-    return {
-      x: 2.25 + r - r * Math.cos(th),
-      y: 102.25 + r - r * Math.sin(th),
-      dx: Math.sin(th),
-      dy: -Math.cos(th),
-      turned: (th * 180) / Math.PI,
-    };
-  }
-  return { x: 2.25 + r + (s - arc), y: 102.25, dx: 1, dy: 0, turned: 90 };
-}
+type Mover = { x: number; y: number; dx: number; dy: number; speed: number };
 
 /**
- * The autopilot from 15 m short of the junction, standing, to the east street, with the left turner
- * about. Returns how far the left turner had turned (°) when the car first moved off after standing
- * at the turn, and the nearest the two centres came.
+ * The autopilot from 15 m short of the junction, standing, turning right to the east street, with
+ * a car coming straight down the other way at 8 m/s (it stands at the turn for it) and a car from
+ * the west street crossing straight on at 15 km/h (as at 三原橋), `lead` m west of the node when the
+ * first is at the node. Returns where the crossing car was (east of the node, m) when the autopilot
+ * moved off after standing at the turn, the nearest the two centres came, and whether it arrived.
  */
 function rightTurn(lead: number) {
   const graph = new RoadGraph(cross, frame);
   const driver = new AutoDriver();
   const p0 = at(-2.25, 85);
   let yaw = yawAt(-2.25, 85, 0, 1);
-  const key = {};
-  const other: DriveObstacle = {
-    position: at(2.25, 200),
-    kind: "vehicle",
-    speed: 15 / 3.6,
-    heading: 0,
-    key,
-    source: "traffic",
-  };
+  const tNode = 6;
+  const movers: Mover[] = [
+    { x: 2.25, y: 100 + 8 * tNode, dx: 0, dy: -1, speed: 8 },
+    { x: -lead - (15 / 3.6) * tNode, y: 102.25, dx: 1, dy: 0, speed: 15 / 3.6 },
+  ];
+  const vehicles = movers.map(
+    (m): DriveObstacle => ({
+      position: at(m.x, m.y),
+      kind: "vehicle",
+      speed: m.speed,
+      heading: yawAt(m.x, m.y, m.dx, m.dy),
+      key: {},
+      source: "traffic",
+    }),
+  );
   const world: DriveWorld = {
     graph,
     control: noSignals,
     turnRules: [],
     clock: gameClock(2026, 10, 1, 600),
     obstacles: [],
-    vehicles: [other],
+    vehicles,
   };
   driver.place(p0, yaw);
   expect(driver.plan(world, at(90, 102))).toBe(true);
@@ -95,13 +82,13 @@ function rightTurn(lead: number) {
   let v = 0;
   let steer = 0;
   let hasStood = false;
-  let turnedAtMoveOff: number | null = null;
+  let crosserAtMoveOff: number | null = null;
   let nearest = Infinity;
   let arrived = false;
   for (let t = 0; t < 40 && !arrived; t += DT) {
-    const o = leftTurner(t, lead);
-    other.position.copy(at(o.x, o.y));
-    other.heading = yawAt(o.x, o.y, o.dx, o.dy);
+    movers.forEach((m, i) => {
+      vehicles[i].position.copy(at(m.x + m.dx * m.speed * t, m.y + m.dy * m.speed * t));
+    });
     const out = driver.update(DT, world, { position: pos, yaw, speed: v });
     steer += (out.input.steer * steerLimit(v) - steer) * Math.min(1, DT * 8);
     v = Math.max(0, v + (out.input.throttle * 4.16 - 0.12 * v - out.input.brake * 7) * DT);
@@ -110,11 +97,12 @@ function rightTurn(lead: number) {
     pos.z += Math.cos(yaw) * v * DT;
     const isNearJunction = pos.distanceTo(at(0, 100)) < 12;
     if (isNearJunction && v < 0.1) hasStood = true;
-    if (hasStood && turnedAtMoveOff === null && v > 1) turnedAtMoveOff = o.turned;
-    nearest = Math.min(nearest, pos.distanceTo(other.position));
+    const crosser = movers[1];
+    if (hasStood && crosserAtMoveOff === null && v > 1) crosserAtMoveOff = crosser.x + crosser.speed * t;
+    nearest = Math.min(nearest, pos.distanceTo(vehicles[1].position));
     arrived = out.done;
   }
-  return { turnedAtMoveOff, nearest, arrived };
+  return { crosserAtMoveOff, nearest, arrived };
 }
 
 describe("a course across the right turn still to drive (crossesTurn)", () => {
@@ -135,10 +123,13 @@ describe("a course across the right turn still to drive (crossesTurn)", () => {
     speed,
   });
 
-  it("takes in a car from the other way half into its left turn, heading across the turn's end", () => {
-    const o = leftTurner(4 + (Math.PI / 4) * (4.5 / (15 / 3.6)), 4);
-    expect(o.turned).toBeCloseTo(45, 0);
-    expect(crossesTurn(turn, car(o.x, o.y, o.dx, o.dy), 4.5)).toBe(true);
+  it("takes in a car crossing from the street on the left toward the turn's way out", () => {
+    expect(crossesTurn(turn, car(-10, 102.25, 1, 0), 4.5)).toBe(true);
+  });
+
+  it("takes in a car from the other way half into its left turn (radius 4.5 m), heading across the turn's end", () => {
+    const h = Math.SQRT1_2;
+    expect(crossesTurn(turn, car(2.25 + 4.5 - 4.5 * h, 106.75 - 4.5 * h, h, -h), 4.5)).toBe(true);
   });
 
   it("not a car lined up ahead on the turn's way out, nor one standing, nor one moving away", () => {
@@ -153,13 +144,14 @@ describe("a course across the right turn still to drive (crossesTurn)", () => {
   });
 });
 
-describe("turning right, lets by a car from the other way turning left (第37条, 三原橋)", () => {
-  it("does not move off until it has turned (lined up in the street both turn into), and keeps clear of it", () => {
-    const r = rightTurn(4);
-    expect(r.turnedAtMoveOff).not.toBeNull();
-    // Before: it moved off as the other faced 45° across (no longer "oncoming"); lined up from ~64°.
-    expect(r.turnedAtMoveOff!).toBeGreaterThan(58);
-    expect(r.nearest).toBeGreaterThan(4);
-    expect(r.arrived).toBe(true);
+describe("turning right, lets by a car crossing from the street on the left (三原橋)", () => {
+  it("after the oncoming car, does not move off until the crossing car is past the node (on the way out ahead), and keeps clear of it", () => {
+    for (const lead of [2, 5, 8]) {
+      const r = rightTurn(lead);
+      expect(r.crosserAtMoveOff).not.toBeNull();
+      expect(r.crosserAtMoveOff!).toBeGreaterThan(0);
+      expect(r.nearest).toBeGreaterThan(3.5);
+      expect(r.arrived).toBe(true);
+    }
   });
 });
