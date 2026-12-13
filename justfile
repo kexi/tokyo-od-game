@@ -79,6 +79,8 @@ check-ane: build-mac
 check-renderers: build-mac
     env MTL_DEBUG_LAYER=1 out/drive --compare-renderers --out .qa/mac/compare
     out/drive --check-schema log .qa/logs/latest.jsonl
+    env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --out .qa/mac/compare-shaders
+    out/drive --check-schema log .qa/logs/latest.jsonl
 
 # 描画を測定する（backend は auto・direct・metal4、mode は throughput・latency・stages）
 measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":

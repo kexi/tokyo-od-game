@@ -267,6 +267,9 @@ struct Renderer::Impl : gpu::Resources {
         log("metal_ready", {{"device", device->name()->utf8String()},
                             {"samples", samples},
                             {"metalCpp", TOKYO_METAL_CPP_REVISION},
+                            {"icbRange", !metal4                  ? "none"
+                                         : driven->boundedRange() ? "bounded"
+                                                                  : "gpu"},
                             {"metal4", device->supportsFamily(GPUFamilyMetal4)},
                             {"unifiedMemory", device->hasUnifiedMemory()},
                             {"backend", metal4 ? "metal4" : "direct"}});

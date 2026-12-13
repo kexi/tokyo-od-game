@@ -52,6 +52,7 @@ class GpuDriven {
     ~GpuDriven();
     GpuDriven(const GpuDriven&) = delete;
     GpuDriven& operator=(const GpuDriven&) = delete;
+    bool boundedRange() const;
     void setScene(const Scene& scene);
     void encode(size_t slot, const Scene& scene, const City& city, const Frame& frame, Uniforms globals,
                 const Destination& output, bool refresh, F3 probeCenter, FrameStats& stats);

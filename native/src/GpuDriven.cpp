@@ -346,6 +346,7 @@ struct GpuDriven::Impl {
     Ref<Buffer> chunks;
     std::map<string, MeshRange> meshTable;
     Worker auxiliary;
+    bool boundedRange = false;
 
     Impl(const Resources& resources, const Assets& assets) : r(resources) {
         queue = take(r.device->newMTL4CommandQueue(), "Metal 4 command queue");
@@ -353,6 +354,13 @@ struct GpuDriven::Impl {
         emitDraws = compute(r, "emitDraws");
         binLights = compute(r, "binLights");
         instanceCull = compute(r, "cullInstances");
+        // On M2 Max the shader validation layer skips GPU-counted execution
+        // even with per-pipeline instrumentation off. Keep the same compute and
+        // render pipelines under validation and execute a cleared upper bound.
+        const auto* validation = std::getenv("MTL_SHADER_VALIDATION");
+        const bool validating = validation && std::string_view(validation) != "0";
+        boundedRange = validating || r.world->shaderValidation() == ShaderValidationEnabled ||
+                       emitDraws->shaderValidation() == ShaderValidationEnabled;
         size_t vertices = 0, indices = 0;
         for (const auto& [key, mesh] : assets.models) {
             vertices += mesh.vertices.size();
@@ -480,6 +488,14 @@ struct GpuDriven::Impl {
         slot.stamp(buffer, 0);
         auto* encoder = buffer->computeCommandEncoder();
         encoder->setLabel(str("GPU frusta and indirect indexed draws"));
+        if (boundedRange) {
+            for (size_t i = 0; i < active.rows(); ++i) {
+                const auto count = active.draws(i);
+                if (count)
+                    encoder->resetCommandsInBuffer(slot.views[i].commands.get(), NS::Range::Make(0, count));
+            }
+            encoder->barrierAfterEncoderStages(StageBlit, StageDispatch, MTL4::VisibilityOptionDevice);
+        }
         encoder->setArgumentTable(slot.culling.get());
         if (active.chunks) {
             encoder->setComputePipelineState(cityCull.get());
@@ -545,7 +561,9 @@ struct GpuDriven::Impl {
             enc->setRenderPipelineState(index == mainView ? r.world.get() : r.probe.get());
         }
         const auto count = active.draws(index);
-        if (count)
+        if (count && boundedRange)
+            enc->executeCommandsInBuffer(view.commands.get(), NS::Range::Make(0, count));
+        else if (count)
             enc->executeCommandsInBuffer(view.commands.get(),
                                          slot.stats->gpuAddress() + index * sizeof(DrawStats));
         // After the main pass has sampled the shadow, mirrors and cubemap the
@@ -605,6 +623,9 @@ GpuDriven::GpuDriven(const Resources& resources, const Assets& assets)
     : impl(std::make_unique<Impl>(resources, assets)) {
 }
 GpuDriven::~GpuDriven() = default;
+bool GpuDriven::boundedRange() const {
+    return impl->boundedRange;
+}
 void GpuDriven::setScene(const Scene& scene) {
     impl->setScene(scene);
 }

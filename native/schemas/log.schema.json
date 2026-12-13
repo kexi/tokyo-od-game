@@ -314,6 +314,9 @@
       "type": "string",
       "pattern": "^[a-f0-9]{40}$"
     },
+    "icbRange": {
+      "enum": ["gpu", "bounded", "none"]
+    },
     "metal4": {
       "type": "boolean"
     },
