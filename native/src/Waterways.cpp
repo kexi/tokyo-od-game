@@ -89,7 +89,8 @@ void Waterways::build(const City& city) {
                 const auto normal = left(unit(b - a));
                 const int n = std::max(1, int(std::ceil(len / SHORE_STEP)));
                 for (int j = 0; j < n; ++j) {
-                    const auto x = mix(a, b, float(j) / n), y = mix(a, b, float(j + 1) / n);
+                    const auto x = mix(a, b, float(j) / n);
+                    const auto y = j + 1 == n ? b : mix(a, b, float(j + 1) / n);
                     const auto mid = (x + y) * .5f;
                     const int pos = basin(mid + normal * .19f), neg = basin(mid - normal * .19f);
                     if (pos >= 0 && neg >= 0) {
@@ -166,17 +167,41 @@ void Waterways::build(const City& city) {
     const auto key = [](Point p) {
         return packedKey(int(std::round(p.x * 100)), int(std::round(p.z * 100)));
     };
-    std::unordered_map<uint64_t, float> corners;
+    struct Joint {
+        Point back, normal{};
+        float height, reach = 2 * Shore::capWidth;
+    };
+    std::unordered_map<uint64_t, Joint> corners;
     for (const auto& bank : banks)
         for (const auto end : {bank.a, bank.b}) {
             const auto height = smooth(end, bank);
-            auto [it, fresh] = corners.try_emplace(key(end), height);
-            if (!fresh)
-                it->second = std::max(it->second, height);
+            auto& joint = corners.try_emplace(key(end), Joint{end, {}, height}).first->second;
+            joint.height = std::max(joint.height, height);
+            joint.normal += bank.out;
         }
+    // Intersect adjacent offsets along the bisector. Short or very sharp
+    // bends share a shorter miter so the landward face cannot turn inside out.
+    for (auto& [_, joint] : corners)
+        joint.normal = unit(joint.normal);
+    for (const auto& bank : banks) {
+        const auto edge = bank.b - bank.a;
+        for (const auto end : {bank.a, bank.b}) {
+            auto& joint = corners.at(key(end));
+            const float across = dot(joint.normal, bank.out);
+            const float along = std::abs(dot(joint.normal, unit(edge)));
+            const float width = across > 0 ? Shore::capWidth / across : 0.f;
+            joint.reach = std::min({joint.reach, width, .45f * length(edge) / std::max(.001f, along)});
+        }
+    }
+    for (auto& [_, joint] : corners)
+        joint.back += joint.normal * joint.reach;
     for (auto& bank : banks) {
-        bank.topA = corners.at(key(bank.a));
-        bank.topB = corners.at(key(bank.b));
+        const auto& a = corners.at(key(bank.a));
+        const auto& b = corners.at(key(bank.b));
+        bank.topA = a.height;
+        bank.topB = b.height;
+        bank.backA = a.back;
+        bank.backB = b.back;
     }
 }
 

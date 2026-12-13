@@ -1708,10 +1708,17 @@ void checkWater(City& city) {
     require(lowBank > rules::TK_MEAN && water.bankHeight(at(-11, 0), 8) == 8 &&
                 water.bankHeight(at(-30, 0), -1) == -1,
             "a channel-bed pixel on land is raised without lowering a high bank or modifying inland terrain");
-    for (const auto& a : water.banks)
+    for (const auto& a : water.banks) {
+        const auto width = Waterways::Shore::capWidth;
+        require(std::abs(dot(a.backA - a.a, a.out) - width) < .002f &&
+                    std::abs(dot(a.backB - a.b, a.out) - width) < .002f &&
+                    dot(a.backB - a.backA, a.b - a.a) > 0,
+                "the coping retains its width round the island and on both sides of the tile join");
         for (const auto& b : water.banks)
             if (distance(a.b, b.a) < .001f)
-                require(a.topB == b.topA, "a joint between embankment panels shares one crest height");
+                require(a.topB == b.topA && a.backB == b.backA,
+                        "a joint shares the entire landward edge including the top of the embankment");
+    }
     const auto landArea = [&](Waterways::Footprint triangle) {
         vector<Ring> faces;
         require(water.clip(triangle, faces), "terrain ends at the channel");

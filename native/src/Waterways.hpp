@@ -11,9 +11,11 @@ struct Waterways {
         int basin;
     };
     struct Shore {
+        static constexpr float capWidth = .42f;
         Point a, b, out;
         int basin;
         float topA = 0, topB = 0;
+        Point backA{}, backB{};
     };
     Grid index{24};
     Grid shores{16};

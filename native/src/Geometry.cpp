@@ -338,9 +338,9 @@ class Builder {
             mesh.vertices[start + 1].uv = {panels * 4, base - water};
             mesh.vertices[start + 2].uv = {panels * 4, v.y - water};
             mesh.vertices[start + 3].uv = {0, u.y - water};
-            const auto back = xyz(shore.out * .42f);
-            mesh.quad(u, v, v + back, u + back, rgb(0xaaa89f), Concrete, up);
-            mesh.quad(u + back, v + back, v + back - up, u + back - up, rgb(0x898983), Concrete, -normal);
+            const auto x = xyz(shore.backA, u.y), y = xyz(shore.backB, v.y);
+            mesh.quad(u, v, y, x, rgb(0xaaa89f), Concrete, up);
+            mesh.quad(x, y, y - up, x - up, rgb(0x898983), Concrete, -normal);
         }
     }
     void retainingWalls() {
