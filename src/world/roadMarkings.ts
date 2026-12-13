@@ -2,6 +2,7 @@ import {
   CENTRE_LINE_DIMENSIONS,
   MARKING_DIMENSIONS,
   MARKING_SYMBOL_DIMENSIONS,
+  PAVEMENT_WIDTH_LEAST,
   SHOULDER,
 } from "../law/roadStandards";
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
@@ -52,6 +53,13 @@ export const MARKING = {
    * with PLATEAU's 5.75–8 m reaching over the band outside them (knowledge/road-shape-rules.md).
    */
   roadsideBandMin: SHOULDER.value.type4Left,
+  /**
+   * Where only LOD1's whole road is known (the outer wards: 68 % of street length, 2026-12-13), its
+   * width takes the pavements in. A band this wide each side (路側帯's 0.75 m) and narrower than a
+   * 歩道 (PAVEMENT_WIDTH_LEAST: sidewalkPlan.ts plans a raised 歩道 there instead, and no line) is
+   * taken as 路側帯, which the narrow street's 車道外側線 parts off.
+   */
+  lod1RoadsideBandMin: 0.75,
   /** Solid white centre line from this half width (片側 6 m 以上). */
   solidCentreHalf: 6,
   /** ◇ (210): 1.5 m across (別表第六); one outline, its line and length assumed (streetAssumptions). */
@@ -322,15 +330,17 @@ export function planMarkings(
 }
 
 /**
- * Whether PLATEAU's measured carriageway (LOD2 車道部, not the LOD1 road area that takes in the
- * pavements) runs MARKING.roadsideBandMin or more past the game's carriageway on each side. The fit
- * puts the centreline on PLATEAU's middle, so the band is the same both sides.
+ * Whether PLATEAU's measured carriageway (LOD2 車道部) runs MARKING.roadsideBandMin or more past the
+ * game's carriageway on each side, or, where only LOD1's whole road is known (pavements taken in),
+ * a 路側帯's band: MARKING.lod1RoadsideBandMin up to a 歩道's PAVEMENT_WIDTH_LEAST. The fit puts the
+ * centreline on PLATEAU's middle, so the band is the same both sides.
  */
 export function hasRoadsideBands(seg: Segment): boolean {
   const fit = seg.plateau;
-  if (fit === undefined || fit.source === "lod1") return false;
+  if (fit === undefined) return false;
   const band = (fit.width - carriagewayWidth(seg)) / 2;
-  return band >= MARKING.roadsideBandMin - 1e-9;
+  if (fit.source !== "lod1") return band >= MARKING.roadsideBandMin - 1e-9;
+  return band >= MARKING.lod1RoadsideBandMin - 1e-9 && band < PAVEMENT_WIDTH_LEAST.value;
 }
 
 /** Half the stretch (m) a longitudinal line leaves open round a 横断歩道 the regulations place. */
