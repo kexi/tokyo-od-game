@@ -15,7 +15,6 @@ import {
   junctionArms,
   junctionCentre,
   junctionNodesOf,
-  KERB_GAP,
   lanesFor,
   letterHeight,
   MIN_SPACING,
@@ -31,6 +30,7 @@ import {
   type GuidePlan,
   type PlanInput,
   type Trace,
+  guidePoleSpot,
 } from "./guidePlan";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import { hasRoadside } from "./roadClass";
@@ -180,7 +180,7 @@ function alongArm(
   graph: RoadGraph,
   arm: Arm,
   after: number,
-): { seg: Segment; pos: Vector3; dir: Vector3; passed: number[] } | null {
+): { seg: Segment; s: number; pos: Vector3; dir: Vector3; passed: number[] } | null {
   let left = after;
   let seg = arm.seg;
   let dir = arm.dir;
@@ -197,7 +197,7 @@ function alongArm(
     if (left <= seg.length) {
       const s = dir === 1 ? left : seg.length - left;
       const { pos, dir: d } = graph.sample(seg, s);
-      return { seg, pos: pos.clone(), dir: d.clone().multiplyScalar(dir), passed };
+      return { seg, s, pos: pos.clone(), dir: d.clone().multiplyScalar(dir), passed };
     }
     left -= seg.length;
   }
@@ -303,7 +303,7 @@ export function* planRowSteps(input: RowsInput): Generator<void, RowsPlan[]> {
     if (isDirection) {
       for (const back of rule105.tries) {
         if (back > rule105.maxBeforeM) continue;
-        const spot = spotFor(graph, ap, back, signalled, junctionNodes, avoid);
+        const spot = spotFor(graph, ap, back, signalled, junctionNodes, avoid, input.kerb);
         if (!spot || !isSpaced(spot.pos, spot.travel)) continue;
         const isBlocked =
           mount === "overhead" && isUnderSignalArm(spot.pos, spot.travel, OVERHEAD_REACH, signalArms);
@@ -340,8 +340,8 @@ export function* planRowSteps(input: RowsInput): Generator<void, RowsPlan[]> {
       const isPastOtherSignal = at.passed.some((n) => signalled.has(n) && !own.has(n));
       if (isPastOtherSignal || at.seg.line.bridge || !hasRoadside(at.seg.line)) continue;
       const travel = at.dir;
-      const kerb = at.pos.clone().add(leftOf(travel, at.seg.line.width / 2 + KERB_GAP));
-      if (graph.carriagewaysAt(kerb, 0.3).length > 0) continue;
+      const kerb = guidePoleSpot(graph, at.seg, at.s, at.pos, travel, input.kerb);
+      if (!kerb) continue;
       const isNearJunction = junctionNodes.some((n) => Math.hypot(n.x - at.pos.x, n.z - at.pos.z) < 12);
       const isCrowded = avoid.some((p) => Math.hypot(p.x - kerb.x, p.z - kerb.z) < 5);
       if (isNearJunction || isCrowded || !isSpaced(kerb, travel)) continue;
