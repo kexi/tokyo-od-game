@@ -115,6 +115,18 @@ void checkJunctions() {
         return r;
     };
     Graph graph;
+    graph.build({avenue({0, 100}, {0, 0}), avenue({0, 0}, {100, 0})}, {}, {});
+    const auto& in = graph.roads[0];
+    const auto& out = graph.roads[1];
+    auto a = streetCorner(graph, in, in.to), b = streetCorner(graph, out, out.from);
+    require(a.trim(-2) == 2 && b.trim(-2) == 2 && !a.trim(2) && !b.trim(2),
+            "only the inside paint of a right turn stops at the intersection of the two lines");
+    graph.build({avenue({0, 4}, {}), avenue({}, {12, 0})}, {}, {});
+    auto tiny = streetCorner(graph, graph.roads[0], graph.roads[0].to);
+    require(tiny.trim(-3.5f) == 2, "a single bend cannot erase more than half a short segment");
+    graph.build({avenue({0, 90}, {}), avenue({}, {20, 40})}, {}, {});
+    require(!streetCorner(graph, graph.roads[0], graph.roads[0].to).trim(-2),
+            "a sharp fork does not trigger bend trimming");
     const vector<SignalSite> sites = {{{0, 0}, 0}, {{15, 0}, 0}};
     vector<Crossing> walks = {{{-9, -4}, {-9, 4}}};
     const Ring lines = {{-14, 1.75f}};

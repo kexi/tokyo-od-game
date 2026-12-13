@@ -1,6 +1,30 @@
 #include "RoadPaint.hpp"
 
 namespace tokyo {
+StreetCorner streetCorner(const Graph& graph, const Road& road, int node) {
+    const Point normal = left(road.direction());
+    const auto& links = graph.nodes[node].out;
+    if (links.size() != 2)
+        return {normal};
+    const auto step = &graph.roads[links[0].edge] == &road ? links[1] : links[0];
+    const auto& next = graph.roads[step.edge];
+    const auto inward = road.direction(road.from == node ? 1 : -1);
+    const auto following = next.direction(step.sign);
+    const float cosine = clamp(dot(inward, following), -1.f, 1.f);
+    if (cosine > std::cos(rules::BEND_TRIM_LEAST * rad))
+        return {normal};
+    // Projection on the other ray gives cot(alpha / 2), signed for the
+    // inside edge. A short segment must never fold its own asphalt over.
+    const float ratio = dot(normal, following) / (1 - cosine);
+    const bool fits =
+        std::abs(ratio) * road.width <= road.length() && std::abs(ratio) * next.width <= next.length();
+    // Where the asphalt is already mitred the painted line meets it exactly.
+    const bool miter = cosine < -.04f && fits;
+    if (miter)
+        return {normal + inward * ratio};
+    const bool trim = cosine > std::cos(rules::BEND_TRIM_ANGLE * rad);
+    return {normal, trim ? ratio : 0.f, road.length() * .5f};
+}
 namespace {
 struct Footprint {
     // Each half-plane can add at most one vertex to a convex polygon.

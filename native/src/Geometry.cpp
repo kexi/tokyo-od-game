@@ -580,18 +580,8 @@ class Builder {
         const auto white = rgb(0xe7e5da), yellow = rgb(0xf6a01c);
         const float lift = r.deck ? .055f : .025f;
         const auto normal = simd_normalize(up - xyz(d) * ((r.y1 - r.y0) / len));
-        auto miter = [&](const Node& n, Point forward) {
-            if (n.out.size() != 2)
-                return l;
-            const auto& a = graph.roads[n.out[0].edge];
-            const auto& b = graph.roads[n.out[1].edge];
-            const auto u = a.direction(n.out[0].sign), v = b.direction(n.out[1].sign);
-            const auto other = dot(u, forward) > .99f ? v : u;
-            const auto bisector = unit(left(forward - other));
-            const auto cos = dot(bisector, l);
-            return std::abs(cos) < .72f ? l : bisector / cos;
-        };
-        const Point l0 = miter(from, d), l1 = miter(to, -d);
+        const auto start = streetCorner(graph, r, r.from), finish = streetCorner(graph, r, r.to);
+        const Point l0 = start.across, l1 = finish.across;
         const float ya = r.y0 + lift, yb = r.y1 + lift;
         auto strip = [&](float center, float w, float h, F4 tint, uint32_t kind, int texture = 0) {
             mesh.quad(xyz(r.a + l0 * (center + w * .5f), ya + h), xyz(r.a + l0 * (center - w * .5f), ya + h),
@@ -628,6 +618,10 @@ class Builder {
         const float gapB = std::max(r.trimEnd, to.junction() ? to.radius + .18f : 0.f);
         auto line = [&](float x, float begin, float end, float w, F4 tint) {
             if (!r.deck) {
+                if (gapA == 0)
+                    begin = std::max(begin, start.trim(x));
+                if (gapB == 0)
+                    end = std::min(end, len - finish.trim(x));
                 while (end > begin && city.junctionGap(r.a + d * begin) < .12f)
                     begin += .25f;
                 while (end > begin && city.junctionGap(r.a + d * end) < .12f)

@@ -2,6 +2,12 @@
 #include "Geometry.hpp"
 
 namespace tokyo {
+struct StreetCorner {
+    Point across;
+    float inside = 0, cap = 0;
+    float trim(float offset) const { return clamp(inside * offset, 0.f, cap); }
+};
+StreetCorner streetCorner(const Graph& graph, const Road& road, int node);
 // Surveyed polygons, road ribbons and junction fans can all overlap. Project
 // onto the actual triangles so the depth test selects the exposed paint.
 class RoadPaint {
