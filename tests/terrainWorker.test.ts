@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BufferAttribute, BufferGeometry, Matrix4, Scene, Vector3, type Mesh, type Texture } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Matrix4,
+  Scene,
+  Vector3,
+  type Mesh,
+  type Texture,
+} from "../src/gpu";
 import type RAPIER from "@dimforge/rapier3d-compat";
-import type { MeshStandardNodeMaterial, WebGPURenderer } from "three/webgpu";
+import type { MeshStandardNodeMaterial, WebGPURenderer } from "../src/gpu";
 import { TERRAIN_SEGMENTS } from "../src/config";
 import { Geoid } from "../src/geo/geoid";
 import { LocalFrame } from "../src/geo/frame";

@@ -12,9 +12,9 @@ import {
   type BufferGeometry,
   type Material,
   type Scene,
-} from "three";
+} from "../gpu";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";
 import { log, warn } from "../log";
@@ -47,7 +47,9 @@ import { GUIDE_POLE_KERB } from "../signs/mountAssumptions";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { attachFaceLayers } from "./signFaceMaterial";
-import { partOf, tagClashRole } from "./signClash/gather";
+import { clashesOf, collidersKey, hidesInBuilding, partOf, tagClashRole } from "./signClash/gather";
+import { buildingProbe, deckSlabs } from "./signClash/probes";
+import { DeckOverhead } from "./deckOverhead";
 import type { ClashPart } from "./signClash/rules";
 
 /**
@@ -67,6 +69,10 @@ import type { ClashPart } from "./signClash/rules";
  */
 
 const ROUTE_ZOOM = 14;
+/** Time a building check (update) may spend on X3・X4 before leaving the rest to the next one (ms). */
+const BUILDING_BUDGET_MS = 2;
+/** How soon a building check that ran out of budget is taken up again (ms; the round is 2 s). */
+const CATCH_UP_MS = 250;
 const ROAD_ZOOM = 16;
 // Heights, the 3° lean and the gap to the pole: src/signs/mount.ts (片持式 cantilever-f, 路側式
 // double-post on the pavement, 2.5 m).
@@ -115,6 +121,8 @@ type Sign = {
   /** Showing its drawn face (one of the nearest). */
   isNear: boolean;
   hidden: boolean;
+  /** The building colliders (collidersKey) its parts were last found clear of; null: not yet. */
+  buildingKey: string | null;
 };
 
 /** Placement of a part: at p, turned rotY about +Y, then leaning `pitch` about its own X. */
@@ -147,6 +155,8 @@ export class GuideSigns {
   private generation = 0;
   private lastUpdate = 0;
   private lastCheck = 0;
+  /** The last building check ran out of its budget with signs left to judge. */
+  private isBehind = false;
   private ready: Promise<void>;
   /** The 都市高速's entrances (meta.json, G6): 103・104 stand on the streets before them. */
   private entrances: XwEntrance[] = [];
@@ -161,6 +171,8 @@ export class GuideSigns {
     private readonly groundAt: (x: number, z: number) => number | null,
     private readonly world: RAPIER.World,
     private readonly isOpen: (x: number, z: number, groundY: number) => boolean,
+    /** The building tiles' colliders standing now (Buildings.tileColliders), for X3・X4. */
+    private readonly buildingColliders: () => readonly RAPIER.Collider[] = () => [],
   ) {
     this.ready = Promise.all([this.loadModel(), this.loadPlaces(), loadGuideFonts()])
       .then(() => undefined)
@@ -316,6 +328,7 @@ export class GuideSigns {
       this.plans = [...junctionBoards, ...rowBoards, ...entranceBoards];
       await work.yield();
       await work.run(this.build(this.kit));
+      await work.run(this.hideIntoDecks(graph));
       this.instances.end();
       log("guide_signs_placed", {
         signs: this.plans.length,
@@ -473,16 +486,59 @@ export class GuideSigns {
     const wanted = pool.want("guide", boards, eye, eyeLevel);
     for (const s of this.signs) s.isNear = !s.hidden && wanted.has(s.key);
     this.applyLayers();
-    if (now - this.lastCheck < 2000) return;
+    // Signs left unjudged by the last check's budget are taken up sooner than the 2 s round.
+    if (now - this.lastCheck < (this.isBehind ? CATCH_UP_MS : 2000)) return;
     this.lastCheck = now;
-    for (const s of this.signs) {
-      if (s.hidden || Math.hypot(s.plan.pos.x - focus.x, s.plan.pos.z - focus.z) > 200) continue;
+    this.isBehind = false;
+    const colliders = this.buildingColliders();
+    const key = collidersKey(colliders);
+    let probe: ((x: number, y: number, z: number) => boolean) | null = null;
+    const started = performance.now();
+    let clashing = 0;
+    // Nearest first: the budget goes to what the player sees first.
+    const away = (s: Sign) => Math.hypot(s.plan.pos.x - focus.x, s.plan.pos.z - focus.z);
+    const near = this.signs.filter((s) => !s.hidden && away(s) <= 200).toSorted((a, b) => away(a) - away(b));
+    for (const s of near) {
       const isInside = s.feet.some((f) => {
         const g = this.groundAt(f.x, f.z);
         return g !== null && !this.isOpen(f.x, f.z, g);
       });
-      if (isInside) this.hide(s);
+      // X3・X4 (src/world/signClash): a board or an arm in a wall, a pole in a tower taller than the
+      // foot test's ray. A few ms each check at most; the rest are looked at in the next one.
+      const isUnjudged = !isInside && colliders.length > 0 && s.buildingKey !== key;
+      const isToJudge = isUnjudged && performance.now() - started < BUILDING_BUDGET_MS;
+      if (isUnjudged && !isToJudge) this.isBehind = true;
+      let isClashing = false;
+      if (isToJudge) {
+        probe ??= buildingProbe(this.world, colliders);
+        isClashing = hidesInBuilding(clashesOf(s.refs, "guide", { isInBuilding: probe }));
+        s.buildingKey = key;
+      }
+      if (isClashing) clashing++;
+      if (isInside || isClashing) this.hide(s);
     }
+    if (clashing > 0) log("sign_clashes_hidden", { family: "guide", deck: 0, building: clashing });
+  }
+
+  /**
+   * X1・X2 (src/world/signClash) once the signs stand: a sign whose pole, arm or board runs into an
+   * expressway deck over it (a ramp coming down near the ground) is hidden.
+   */
+  private *hideIntoDecks(graph: RoadGraph): Generator<void> {
+    const decks = new DeckOverhead(graph);
+    if (decks.isEmpty) return;
+    const world = { slabsAt: deckSlabs(decks) };
+    let hidden = 0;
+    for (const s of this.signs) {
+      if (s.hidden) continue;
+      if (clashesOf(s.refs, "guide", world).length > 0) {
+        this.hide(s);
+        hidden++;
+      }
+      // A sign a step: one sign's parts are many points (16 a step took up to 27 ms, measured).
+      yield;
+    }
+    if (hidden > 0) log("sign_clashes_hidden", { family: "guide", deck: hidden, building: 0 });
   }
 
   /** A sign as the pool weighs it: the face's centre and normal, its width. */
@@ -565,6 +621,7 @@ export class GuideSigns {
         colliders: [],
         isNear: false,
         hidden: false,
+        buildingKey: null,
       };
       const add = (list: Matrix4[], m: Matrix4) => {
         list.push(m);

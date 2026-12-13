@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Matrix4, Quaternion, Vector3 } from "three";
+import { Matrix4, Quaternion, Vector3 } from "../gpu/math";
 
 /**
  * ミラーの飾り: a plush toy and/or an お守り hanging on a cord from the stay of the player's

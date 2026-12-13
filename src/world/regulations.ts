@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { displayPlace } from "../game/roadNames";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";

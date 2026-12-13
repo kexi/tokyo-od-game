@@ -12,8 +12,8 @@ import {
   Vector3,
   type Quaternion,
   type Scene,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import {
   abs,
   attribute,
@@ -29,8 +29,8 @@ import {
   uniform,
   varying,
   vec4,
-} from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu/shader";
+import { MeshStandardNodeMaterial } from "../gpu";
 import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";
@@ -44,6 +44,7 @@ import { POSTER_REACH, PolePosters } from "./polePosters";
 import { GIRDER_DEPTH } from "../expressway/assumptions";
 import {
   ARTERIAL_FROM,
+  BAND_RULE,
   CLOSURE_SHARE,
   CORNER_CLEARANCE,
   CROSSWALK_CLEARANCE,
@@ -125,6 +126,8 @@ export type PoleSite = {
   seed: number;
   transformer: boolean;
   closure: boolean;
+  /** Carries the yellow-and-black 電柱標識板 (BAND_RULE: where a vehicle comes close). */
+  band: boolean;
   /** Deck surfaces over the foot and over the end of the arm (empty off the expressway). */
   overhead: { foot: number[]; head: number[] };
 };
@@ -273,6 +276,37 @@ export function poleStations(length: number, spacing: number, fromReach: number,
   return Array.from({ length: count }, (_, k) => first + k * gap);
 }
 
+/** Why a pole carries the 電柱標識板, or null for a plain grey pole (BAND_RULE). */
+export type BandReason = "corner" | "narrow" | "bend" | "other";
+
+/**
+ * Whether the pole at station `s` of `seg` carries the striped 電柱標識板, and why: by a junction's
+ * corner (`fromReach` / `toReach` > 0 at a junction end, as poleStations() takes them), on a street
+ * BAND_RULE.narrowWidth wide or narrower, where the street bends, or for a share of the rest from the
+ * pole's seed. Pure, so the same pole gets the same sleeve from any frame origin.
+ */
+export function poleBand(
+  graph: Pick<PlaceGraph, "sample">,
+  seg: Segment,
+  s: number,
+  fromReach: number,
+  toReach: number,
+  seed: number,
+): BandReason | null {
+  const rule = BAND_RULE.value;
+  const isByFromCorner = fromReach > 0 && s - fromReach <= rule.cornerReach;
+  const isByToCorner = toReach > 0 && seg.length - s - toReach <= rule.cornerReach;
+  if (isByFromCorner || isByToCorner) return "corner";
+  if (seg.line.width <= rule.narrowWidth) return "narrow";
+  const back = graph.sample(seg, Math.max(0, s - rule.bendSpan)).dir;
+  const ahead = graph.sample(seg, Math.min(seg.length, s + rule.bendSpan)).dir;
+  const cos = Math.min(1, Math.max(-1, back.x * ahead.x + back.z * ahead.z));
+  const turn = (Math.acos(cos) * 180) / Math.PI;
+  if (turn >= rule.bendDeg) return "bend";
+  if (hashUnit(seed * 1e6, 41) < rule.otherShare) return "other";
+  return null;
+}
+
 export function planPoles(graph: PlaceGraph, input: PlanInput = {}): PolePlan {
   const steps = planPoleSteps(graph, input);
   let result = steps.next();
@@ -375,6 +409,7 @@ export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Genera
           seed,
           transformer: hashUnit(seed * 1e6, 17) < TRANSFORMER_SHARE.value,
           closure: hashUnit(seed * 1e6, 29) < CLOSURE_SHARE.value,
+          band: poleBand(graph, seg, s, fromReach, toReach, seed) !== null,
           overhead: decks.isEmpty
             ? { foot: [], head: [] }
             : {
@@ -739,7 +774,7 @@ export class UtilityPoles {
   private tiles: Tile[] = [];
   private builtTiles = 0;
   private readonly instances = new RoadInstances();
-  private nearMeshes: Array<{ mesh: InstancedMesh; only?: "transformer" | "closure" }> = [];
+  private nearMeshes: Array<{ mesh: InstancedMesh; only?: "transformer" | "closure" | "band" }> = [];
   private farMeshes: InstancedMesh[] = [];
   private body: RAPIER.RigidBody | null = null;
   private readonly material = wireMaterial();
@@ -1029,7 +1064,7 @@ export class UtilityPoles {
     const near = Math.min(n, NEAR_CAPACITY);
     this.nearMeshes = [
       ...take(kit.body, near, true).map((mesh) => ({ mesh })),
-      ...take(kit.band, near, false).map((mesh) => ({ mesh })),
+      ...take(kit.band, near, false).map((mesh) => ({ mesh, only: "band" as const })),
       ...take(kit.hardware, near, true).map((mesh) => ({ mesh })),
       ...take(kit.insulators, near, false).map((mesh) => ({ mesh })),
       ...take(kit.transformer, near, true).map((mesh) => ({ mesh, only: "transformer" as const })),
@@ -1116,7 +1151,7 @@ export class UtilityPoles {
         if (!isCarried) return;
         mesh.setMatrixAt(counts[k]++, o.matrix);
       });
-      if (d < posterReach) this.posters.add(pole.x, pole.ground, pole.z, o.rotation.y, pole.seed);
+      if (d < posterReach) this.posters.add(pole.x, pole.ground, pole.z, o.rotation.y, pole.seed, pole.band);
     }
     this.posters.end(this.isPrewarming);
     const finish = (mesh: InstancedMesh, n: number) => {

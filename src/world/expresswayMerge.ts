@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { SAME_SURFACE_ALLOWED_DZ_M } from "../expressway/allowlist";
 import { DIVIDER_MIN_WIDTH, PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
 import {

@@ -9,7 +9,7 @@ import {
   SpriteMaterial,
   Vector3,
   type Scene,
-} from "three";
+} from "../gpu";
 import { CAR_RIDE_HEIGHT } from "../physics/carBody";
 import { ADULT_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";

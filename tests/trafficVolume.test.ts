@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3, type Object3D } from "three";
+import { Group, Scene, Vector3, type Object3D } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { jstHour } from "../src/geo/sun";

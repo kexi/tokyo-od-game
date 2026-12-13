@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Scene, Vector3 } from "three";
+import { Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { DemStore } from "../src/world/dem";
@@ -194,6 +194,41 @@ describe("deckAt answers past a span's end only where another span goes on (wate
       water.setRoads(graph);
       // Outside the turn, past the first piece's end and before the second's start.
       expect(water.deckAt(21, -6)).not.toBeNull();
+    } finally {
+      water.dispose();
+      world.free();
+    }
+  });
+});
+
+describe("hasDeckIn (where paving may be kept: pavements.ts isGroundSteady)", () => {
+  it("is true for a box a deck reaches, after an origin change too, and false away from it", () => {
+    const { water, world, graph } = riverAcross(
+      [-50, 0, 60, 120],
+      (x) => x > 1.5 && x < 40,
+      (x) => (x <= 1.5 ? 4 : x < 40 ? 0 : 5),
+    );
+    try {
+      expect(water.hasDeckIn(10, -2, 12, 2)).toBe(false);
+      water.setRoads(graph);
+      // Every point deckAt answers for lies in a box it says may have a deck.
+      for (const [x, z] of [
+        [1, 0],
+        [20, 3],
+        [38, -3],
+      ]) {
+        expect(water.deckAt(x, z)).not.toBeNull();
+        expect(water.hasDeckIn(x - 0.5, z - 0.5, x + 0.5, z + 0.5)).toBe(true);
+      }
+      expect(water.hasDeckIn(10, 100, 30, 120)).toBe(false);
+      expect(water.hasDeckIn(-200, -20, -150, 20)).toBe(false);
+      // A frame 500 m east (a recentre): the deck is where it went.
+      const next = new LocalFrame(35.68, 139.76 + 500 / 90_400, 0);
+      water.setFrame(next);
+      const at = new Vector3(20, 0, 0).applyMatrix4(next.transformFrom(new LocalFrame(35.68, 139.76, 0)));
+      expect(water.deckAt(at.x, at.z)).not.toBeNull();
+      expect(water.hasDeckIn(at.x - 0.5, at.z - 0.5, at.x + 0.5, at.z + 0.5)).toBe(true);
+      expect(water.hasDeckIn(19.5, -0.5, 20.5, 0.5)).toBe(false);
     } finally {
       water.dispose();
       world.free();

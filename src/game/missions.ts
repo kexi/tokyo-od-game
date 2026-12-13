@@ -1,4 +1,4 @@
-import { ConeGeometry, Mesh, MeshBasicMaterial, Vector3, type Object3D } from "three";
+import { ConeGeometry, Mesh, MeshBasicMaterial, Vector3, type Object3D } from "../gpu";
 import type { Poi } from "../data/schema";
 import { haversineMeters } from "../geo/ellipsoid";
 import type { PoiField } from "./pois";

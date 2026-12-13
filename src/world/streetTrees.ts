@@ -15,8 +15,8 @@ import {
   type Texture,
   Vector2,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import {
   attribute,
   clamp,
@@ -32,9 +32,6 @@ import {
   select,
   sin,
   smoothstep,
-  specularColor,
-  specularColorBlended,
-  specularF90,
   step,
   texture,
   uniform,
@@ -42,8 +39,8 @@ import {
   varying,
   vec3,
   vec4,
-} from "three/tsl";
-import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
+} from "../gpu/shader";
+import { MeshStandardNodeMaterial, type Node } from "../gpu";
 import { GRAPHICS } from "../device";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
@@ -133,6 +130,12 @@ export type StreetTreeDeps = {
   /** Open ground at (x, z) on `g`, not inside a building. */
   isOpen: (x: number, z: number, g: number) => boolean;
   isCut: (x: number, z: number) => boolean;
+  /**
+   * Whether an expressway deck stands over the trunk at (x, z) on `g`, or lies on the ground there (a ramp's
+   * mouth). The plan leaves such trees out only once the decks are in the road graph; until then the
+   * trunk stood in the ramp's lane while the city came in (round 3 on the Mac, 汐留). Absent: none.
+   */
+  isUnderDeck?: (x: number, z: number, g: number) => boolean;
   isPaving: (x: number, z: number) => boolean;
   /** How many pavement pieces are laid: the trees are set by the walkers' lines again when it changes. */
   pavingCount: () => number;
@@ -185,11 +188,7 @@ const glow = uniform(0);
  * whitened the crowns' tops.
  */
 class LeafMaterial extends MeshStandardNodeMaterial {
-  override setupSpecular(): void {
-    specularColor.assign(vec3(0, 0, 0));
-    specularColorBlended.assign(vec3(0, 0, 0));
-    specularF90.assign(0);
-  }
+  override specularLit = false;
 
   override customProgramCacheKey(): string {
     return `${super.customProgramCacheKey()}:leaf`;
@@ -618,6 +617,7 @@ export class StreetTrees {
     const isHidden =
       spot === null ||
       deps.isCut(x, z) ||
+      (deps.isUnderDeck?.(x, z, ground) ?? false) ||
       deps.isByBusStop(x, z, TREE_CLEARANCE.value.busStop) ||
       !deps.isOpen(x, z, ground);
     const hasRisen = tree.ground === null || Math.abs(ground - tree.ground) > 0.03;

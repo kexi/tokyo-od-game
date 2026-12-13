@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Vector3 } from "../gpu";
 import type { GeoidGrid } from "../data/schema";
 import { geodeticToEcef } from "../geo/ellipsoid";
 import { Geoid } from "../geo/geoid";

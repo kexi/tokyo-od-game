@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { afterEach, describe, expect, it } from "vitest";
 import { laneAdvice } from "../src/game/laneView";
 import { compassLabel } from "../src/game/minimap";

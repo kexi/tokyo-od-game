@@ -1,5 +1,5 @@
 import { BatchTable } from "3d-tiles-renderer/core";
-import { Group, Mesh } from "three";
+import { Group, Mesh } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import {
   countRecords,

@@ -1,5 +1,14 @@
-import { BackSide, BoxGeometry, Color, Mesh, Vector3, Vector4 } from "three";
-import { NodeMaterial, type Node, type UniformNode } from "three/webgpu";
+import {
+  BackSide,
+  BoxGeometry,
+  Color,
+  Mesh,
+  Vector3,
+  Vector4,
+  NodeMaterial,
+  type Node,
+  type UniformNode,
+} from "../gpu";
 import {
   acos,
   add,
@@ -31,12 +40,12 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import { FOG_UNIFORMS, hazeTint } from "./atmosphere";
 
 /**
- * Tokyo's sky: three's Preetham sky with clouds (SkyMesh, its TSL port of Sky.js, followed term for
- * term) and these additions:
+ * Preetham sky with clouds, adapted from SkyMesh (see scripts/notices/sky-mit.txt).
+ * The following effects are specific to Tokyo.
  * - Night: the city's light scattered back by the air (light pollution), brightest at the horizon;
  *   under a cloud deck the whole sky glows and the cloud base is lit from below.
  * - A few stars, on clear nights only and well above the horizon's glow (above ~15°).
@@ -50,11 +59,8 @@ import { FOG_UNIFORMS, hazeTint } from "./atmosphere";
  * - For the environment map only: the ground and a ragged skyline (lit windows at night) below
  *   and just above the horizon, so car paint and glass reflect a city, not a sky all round.
  *
- * Why a sky of our own rather than SkyMesh plus a dome over it: the stars and the glow belong
- * behind the clouds and the deck in front of them, which only the sky's own compositing knows, and
- * SkyMesh keeps its noise and its varyings inside its constructor. (The WebGL version patched these
- * into Sky.js's GLSL at five anchors; the TSL here is that patch in place.) Every addition is gated
- * by its uniform (a uniform branch), so the day sky pays only for the ozone and the gain.
+ * Stars and city glow belong behind the clouds. Compositing them in the sky
+ * shader avoids a separate dome, and daytime branches skip the night effects.
  */
 export type SkyLook = {
   /** Gain on Preetham's radiance. */
@@ -100,7 +106,7 @@ export function createSkyLook(): SkyLook {
 // Sinless 3D hash (as the clouds' gradient()), for the stars and the skyline.
 function skyHash3(q: V3): V3 {
   // Plain expressions, no toVar()/addAssign: these are also called while a material is built,
-  // outside any Fn(), where an assignment has no stack to go to (TSL: "No stack defined").
+  // outside any Fn(), where an assignment has no stack to go to.
   const p0 = fract(q.mul(vec3(0.1031, 0.103, 0.0973)));
   const p = p0.add(dot(p0, p0.yxz.add(33.33)));
   return fract(p.xxy.add(p.yxx).mul(p.zyx));
@@ -109,7 +115,7 @@ function skyHash3(q: V3): V3 {
 // Gradient at a lattice corner; sinless hash so every GPU produces the same clouds (SkyMesh).
 function gradient(i: V2): V2 {
   // Plain expressions, no toVar()/addAssign: these are also called while a material is built,
-  // outside any Fn(), where an assignment has no stack to go to (TSL: "No stack defined").
+  // outside any Fn(), where an assignment has no stack to go to.
   const p0 = fract(vec3(i.x, i.y, i.x).mul(vec3(0.1031, 0.103, 0.0973)));
   const p = p0.add(dot(p0, p0.yzx.add(33.33)));
   return fract(p.xx.add(p.yz).mul(p.zy)).mul(2).sub(1);
@@ -171,9 +177,9 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
     material.depthWrite = false;
     // The sky's haze is its own (it has no depth for the fog to integrate).
     material.fog = false;
-    // At the far plane (z = w), as SkyMesh.
+    // The far plane in reversed Z is zero.
     const clip = modelViewProjection as unknown as V4;
-    material.vertexNode = vec4(clip.x, clip.y, clip.w, clip.w);
+    material.vertexNode = vec4(clip.x, clip.y, 0, clip.w);
     material.colorNode = this.buildColour();
   }
 

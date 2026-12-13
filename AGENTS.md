@@ -2,6 +2,11 @@
 
 このリポジトリで作業する AI エージェント（Claude Code / Codex / Antigravity など）への指示。
 
+## 修正方針
+
+- LLM や AI で修正する前に、ルールシステムで対応できるかどうかを必ず検討する。対応できる場合は、ルールシステムで修正する。
+- 適用できるルールシステムがない場合は、必要に応じて新たに作成する。
+
 ## モデリング
 
 - 3D モデリングは Blender CLI を使用する（`blender --background --python scripts/blender/<name>.py`）。

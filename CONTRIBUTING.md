@@ -10,7 +10,7 @@
 | ----------------------------------------------------- | ---------------------------------------------------------------------------- |
 | [Nix](https://nixos.org/download/)（flakes を有効に） | 開発に使うツールをまとめて揃える。ほかのツールを個別に入れる必要はありません |
 | [direnv](https://direnv.net/)（任意）                 | リポジトリに入ると開発シェルに自動で入る（`.envrc` が `use flake`）          |
-| Google Chrome（または Chromium 系）                   | 遊んで確かめる。WebGPU が使えるとより速く描画します（使えなければ WebGL 2）  |
+| Google Chrome（または Chromium 系）                   | ゲームと 3D プレビューの動作確認には WebGPU 対応の端末とブラウザが必要です   |
 | macOS（Apple Silicon）または Linux                    | Blender のシェル（`.#blender`）は x86_64 の macOS では使えません             |
 
 ## セットアップ
@@ -30,6 +30,7 @@ just serve-dev
 ```
 
 ブラウザで <http://localhost:5173/tokyo-od-game/> を開くとタイトル画面が出ます。
+描画エンジンは WebGPU を直接使います。`localhost` 以外で動作を確かめる場合は HTTPS で配信してください。
 
 - **開発シェル**（`nix develop`）には次が揃います: Node.js 24、pnpm、just、lefthook、uv、yq、ffmpeg、gitleaks、pinact、actionlint、shellcheck、ruff。
 - **git hook** は、開発シェルに入ると `lefthook install` で自動的に設置されます。
@@ -42,6 +43,7 @@ just serve-dev
 
 ```sh
 just serve-dev     # 開発サーバー
+just check-webgpu  # 別のターミナルで just serve-dev を起動しておき、実機の Chrome で WebGPU 描画を検証
 just check-all     # 型・lint・整形・テスト・justfile・Actions・ナレッジの検査（CI と同じ）
 just run-tests     # ユニットテスト（vitest）だけ
 just format-code   # 整形（oxfmt）
@@ -49,7 +51,8 @@ just build-app     # 本番ビルドを dist/ に
 just preview-app   # 本番ビルドをローカルで配信して確かめる
 ```
 
-- **コミットの前**には lefthook が、変更したファイルに CI と同じ検査（gitleaks・tsc・oxlint・oxfmt・justfile・pinact・actionlint・ruff・ナレッジ）をかけます。
+- **コミットの前**には lefthook が、stage したファイルに gitleaks をかけます。
+- **push の前**には lefthook が、push する commit で変えたファイルに CI と同じ検査（tsc・oxlint・oxfmt・justfile・pinact・actionlint・ruff・ナレッジ）をかけます。
 - **コミットメッセージ**は [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）で書き、本文には「なぜ変えたか」を書きます。
 - **デプロイ**: `main` に push すると GitHub Actions が CI のあと GitHub Pages に出します。
 - **スクリプト**: `scripts/*.ts` は tsx で動かします（`pnpm exec tsx scripts/<name>.ts` か、それを呼ぶレシピ）。`node scripts/<name>.ts` では動きません。

@@ -175,7 +175,10 @@ describe("fitting the streets to PLATEAU's carriageway (plateauRoads.ts)", () =>
       5,
     );
     expect(fitted.segments.map(rulesOf)).toEqual(plain.segments.map(rulesOf));
-  });
+    // 30 s, not the 5 s default: the 丸の内 fixture's whole fit takes 2.3 s alone on main and 3.5 s here
+    // (vitest inlines src/gpu, so every Vector3 goes through its module runner, where three was
+    // external), and 5.6 s on a busy CI runner.
+  }, 30_000);
 
   it("places a street by LOD1's whole road where LOD2 has none: moved, but no width taken from it", () => {
     // LOD1's road, pavements included, 16 m wide with its middle 1.5 m north.

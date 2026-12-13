@@ -10,7 +10,7 @@ How to set up the development environment for 法令厳守 TOKYO OPEN DRIVE, and
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | [Nix](https://nixos.org/download/) (with flakes enabled) | Provides all the tools used for development. You don't need to install any other tool separately   |
 | [direnv](https://direnv.net/) (optional)                 | Enters the development shell automatically when you enter the repository (`.envrc` is `use flake`) |
-| Google Chrome (or another Chromium-based browser)        | Playing and checking. Draws faster with WebGPU (WebGL 2 if WebGPU is not available)                |
+| Google Chrome (or another Chromium-based browser)        | Playing the game and previewing models require a device and browser with WebGPU support            |
 | macOS (Apple Silicon) or Linux                           | The Blender shell (`.#blender`) is not available on x86_64 macOS                                   |
 
 ## Setup
@@ -30,6 +30,7 @@ just serve-dev
 ```
 
 Open <http://localhost:5173/tokyo-od-game/> in the browser to see the title screen.
+The renderer uses WebGPU directly. Serve the site over HTTPS when testing outside `localhost`.
 
 - **The development shell** (`nix develop`) provides: Node.js 24, pnpm, just, lefthook, uv, yq, ffmpeg, gitleaks, pinact, actionlint, shellcheck, ruff.
 - **Git hooks** are installed automatically with `lefthook install` when you enter the development shell.
@@ -42,6 +43,7 @@ Open <http://localhost:5173/tokyo-od-game/> in the browser to see the title scre
 
 ```sh
 just serve-dev     # Development server
+just check-webgpu  # Test WebGPU in Chrome on your machine while just serve-dev runs in another terminal
 just check-all     # Check types, lint, formatting, tests, the justfile, Actions and knowledge (same as CI)
 just run-tests     # Unit tests (vitest) only
 just format-code   # Format (oxfmt)
@@ -49,7 +51,8 @@ just build-app     # Production build into dist/
 just preview-app   # Serve the production build locally to check it
 ```
 
-- **Before each commit**, lefthook runs the same checks as CI on the changed files (gitleaks, tsc, oxlint, oxfmt, justfile, pinact, actionlint, ruff, knowledge).
+- **Before each commit**, lefthook runs gitleaks on the staged files.
+- **Before each push**, lefthook runs the same checks as CI on the files changed in the commits being pushed (tsc, oxlint, oxfmt, justfile, pinact, actionlint, ruff, knowledge).
 - **Commit messages** follow [Semantic Commit Messages](https://www.conventionalcommits.org/) (`feat(input): …`, `fix(accidents): …`), and the body says why the change was made.
 - **Deployment**: pushing to `main` makes GitHub Actions publish to GitHub Pages after CI.
 - **Scripts**: `scripts/*.ts` are run with tsx (`pnpm exec tsx scripts/<name>.ts`, or a recipe that calls it). They do not run with `node scripts/<name>.ts`.

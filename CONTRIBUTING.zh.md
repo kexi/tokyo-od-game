@@ -10,7 +10,7 @@
 | ------------------------------------------------- | ------------------------------------------------------------ |
 | [Nix](https://nixos.org/download/)（启用 flakes） | 一次性备齐开发所用的工具。无需单独安装其他工具               |
 | [direnv](https://direnv.net/)（可选）             | 进入仓库时自动进入开发 shell（`.envrc` 为 `use flake`）      |
-| Google Chrome（或其他 Chromium 系浏览器）         | 游玩与确认。可用 WebGPU 时绘制更快（不可用时使用 WebGL 2）   |
+| Google Chrome（或其他 Chromium 系浏览器）         | 游玩和预览模型需要支持 WebGPU 的设备和浏览器                 |
 | macOS（Apple Silicon）或 Linux                    | Blender 的 shell（`.#blender`）不能在 x86_64 的 macOS 上使用 |
 
 ## 环境搭建
@@ -30,6 +30,7 @@ just serve-dev
 ```
 
 在浏览器中打开 <http://localhost:5173/tokyo-od-game/> 即会显示标题画面。
+渲染引擎直接使用 WebGPU。在 `localhost` 以外的地址测试时，请通过 HTTPS 提供页面。
 
 - **开发 shell**（`nix develop`）中备有：Node.js 24、pnpm、just、lefthook、uv、yq、ffmpeg、gitleaks、pinact、actionlint、shellcheck、ruff。
 - **git hook** 会在进入开发 shell 时由 `lefthook install` 自动安装。
@@ -42,6 +43,7 @@ just serve-dev
 
 ```sh
 just serve-dev     # 开发服务器
+just check-webgpu  # 在另一个终端保持 just serve-dev 运行，用本机的 Chrome 验证 WebGPU 渲染
 just check-all     # 检查类型、lint、格式、测试、justfile、Actions 和知识库（与 CI 相同）
 just run-tests     # 仅运行单元测试（vitest）
 just format-code   # 格式化（oxfmt）
@@ -49,7 +51,8 @@ just build-app     # 生产构建到 dist/
 just preview-app   # 在本地提供生产构建以便确认
 ```
 
-- **提交之前**，lefthook 会对变更的文件执行与 CI 相同的检查（gitleaks、tsc、oxlint、oxfmt、justfile、pinact、actionlint、ruff、知识库）。
+- **提交之前**，lefthook 会对暂存的文件执行 gitleaks。
+- **推送之前**，lefthook 会对待推送提交中变更的文件执行与 CI 相同的检查（tsc、oxlint、oxfmt、justfile、pinact、actionlint、ruff、知识库）。
 - **提交信息**按 [Semantic Commit Messages](https://www.conventionalcommits.org/)（`feat(input): …`、`fix(accidents): …`）书写，正文写明“为什么修改”。
 - **部署**：push 到 `main` 后，GitHub Actions 会在 CI 之后发布到 GitHub Pages。
 - **脚本**：`scripts/*.ts` 用 tsx 运行（`pnpm exec tsx scripts/<name>.ts`，或调用它的配方）。用 `node scripts/<name>.ts` 无法运行。

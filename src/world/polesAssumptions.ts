@@ -82,6 +82,31 @@ export const CLOSURE_SHARE: Assumption<number> = {
   reason: "未確認。接続箱（クロージャ）の頻度の公表値は無い。写真の目視の目安",
 };
 
+/**
+ * Which poles carry the yellow-and-black 電柱標識板 (the striped sleeve, utilityPoleSpec.ts `band`).
+ * Not every pole does: the sheet is a safety sign "to keep cars and the like from hitting the pole"
+ * (makers' and the power companies' own words), so it goes where a vehicle comes close to a pole.
+ * No published rule says which poles (the 道路占用許可基準 of 墨田区・川崎市 only place the poles; the
+ * makers' pages and a 東北電力 spec give no siting rule), so this is the game's reading of that purpose:
+ * - `cornerReach`: a pole within this many metres of a junction's corner (turning vehicles cut close);
+ * - `narrowWidth`: a street this narrow or narrower (GSI 幅員, m: the "3 m 未満" class), where passing
+ *   cars come within a hand's breadth of every pole;
+ * - `bendDeg`: the street turns at least this much over `bendSpan` m either side of the pole;
+ * - `otherShare`: the rest, for what the data cannot see (a shop's car park, a garage, a lane mouth).
+ */
+export const BAND_RULE: Assumption<{
+  cornerReach: number;
+  narrowWidth: number;
+  bendDeg: number;
+  bendSpan: number;
+  otherShare: number;
+}> = {
+  value: { cornerReach: 6.5, narrowWidth: 3, bendDeg: 30, bendSpan: 10, otherShare: 0.1 },
+  verified: false,
+  reason:
+    "未確認。どの柱に標識板を付けるかの公表された基準は見つからなかった（道路占用許可基準は柱の位置だけ、メーカーと東北電力の仕様は寸法・色だけ）。目的が「車との衝突を防ぐ」なので、車が柱に寄る所（交差点の角、3 m 未満の道、曲がり）に付け、残りは駐車場の出入口など見えない理由で 1 割とした",
+};
+
 /** Share of poles with house 引込線 to the buildings beside the street. */
 export const DROP_SHARE: Assumption<number> = {
   value: 0.5,
@@ -189,6 +214,7 @@ export const POLES_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = 
   SPAN_ROADSIDE,
   TRANSFORMER_SHARE,
   CLOSURE_SHARE,
+  BAND_RULE,
   DROP_SHARE,
   SAG_RATIO,
   CROSSING_HEIGHT,

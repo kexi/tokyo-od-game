@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../../gpu";
 import { SignalViolationCheck, type SignalViolationKind } from "../../game/signalViolations";
 import { VIOLATIONS } from "../../game/traffic";
 import type { Approach, TrafficControl } from "../../world/trafficControl";

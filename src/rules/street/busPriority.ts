@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../../gpu";
 import { hasHeldOver, heldSince } from "../../game/lawTimers";
 import { VIOLATIONS } from "../../game/traffic";
 import { inJapanese } from "../../i18n/reverse";

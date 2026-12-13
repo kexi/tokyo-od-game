@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import { TrafficLaw, speedViolation } from "../src/game/traffic";
 import { setLocale } from "../src/i18n";

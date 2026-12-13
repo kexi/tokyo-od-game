@@ -1,10 +1,20 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "three";
+import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
+import { CrosswalkMouths, MOUTH_REACH_M, MOUTH_SIDE_M, mouthOf } from "../src/world/crosswalkMouths";
 import { DeckOverhead } from "../src/world/deckOverhead";
+import { clearSpot } from "../src/world/trafficControl";
+import { CROSSWALK_DEPTH } from "../src/world/streetAssumptions";
 import type { RoadGraph, Segment } from "../src/world/roads";
-import { partOf, tagClashRole } from "../src/world/signClash/gather";
+import {
+  clashesOf,
+  collidersKey,
+  HIDE_PANEL_SHARE,
+  hidesInBuilding,
+  partOf,
+  tagClashRole,
+} from "../src/world/signClash/gather";
 import { buildingProbe, deckSlabs } from "../src/world/signClash/probes";
 import {
   checkSignClashes,
@@ -39,15 +49,17 @@ const box = (
 
 /** A deck over x ∈ [−5, 5] (all z): road surface at 8 m, girder 2 m deep. */
 const slabsAt = (x: number) => (Math.abs(x) <= 5 ? [{ top: 8, bottom: 6 }] : []);
+/** slabsAt's deck over a lower one (surface at 3 m, girder 2 m). */
+const twoDecksAt = (x: number) => [...slabsAt(x), { top: 3, bottom: 1 }];
 /** A building filling x ∈ [10, 20], z ∈ [−10, 10], up to 30 m. */
 const isInBuilding = (x: number, y: number, z: number) =>
   x > 10 && x < 20 && Math.abs(z) < 10 && y > 0 && y < 30;
 
 describe("the rule table", () => {
-  it("has the four rules, one per obstacle and part class", () => {
-    expect(SIGN_CLASH_RULES.map((r) => r.id)).toEqual(["X1", "X2", "X3", "X4"]);
+  it("has the five rules, one per obstacle and part class", () => {
+    expect(SIGN_CLASH_RULES.map((r) => r.id)).toEqual(["X1", "X2", "X3", "X4", "X5"]);
     const pairs = new Set(SIGN_CLASH_RULES.map((r) => `${r.obstacle}/${r.cls}`));
-    expect(pairs.size).toBe(4);
+    expect(pairs.size).toBe(5);
   });
 
   it("calls posts, poles and gantry legs supports and the rest panels", () => {
@@ -91,6 +103,15 @@ describe("X1・X2: the decks", () => {
     });
     expect(found.map((v) => v.rule)).toEqual(["X1", "X2"]);
     expect(found[0].value).toBeGreaterThan(1.7);
+  });
+
+  it("judges a deck's plate whose deck is known against the other decks alone", () => {
+    // A plate on a lower deck (surface at 3 m) whose top reaches the slab of slabsAt (6–8 m).
+    const plate = { ...box("post", [0, 3, 0], [0.06, 7, 0.06], "deck", "under-ramp"), standsOn: 3 };
+    const [v] = checkSignClashes({ parts: [plate], world: { slabsAt: twoDecksAt } });
+    expect(v.rule).toBe("X1");
+    const low = { ...box("post", [0, 3, 0], [0.06, 5, 0.06], "deck", "clear"), standsOn: 3 };
+    expect(checkSignClashes({ parts: [low], world: { slabsAt: twoDecksAt } })).toEqual([]);
   });
 
   it("leaves a post under the deck, one beside it and the deck's own signs alone", () => {
@@ -137,7 +158,60 @@ describe("X3・X4: the buildings", () => {
   it("finds nothing without a probe", () => {
     const parts = [box("pole", [12, 0, 0], [12.3, 6, 0.3])];
     expect(checkSignClashes({ parts, world: {} })).toEqual([]);
-    expect(countByRule([])).toEqual({ X1: 0, X2: 0, X3: 0, X4: 0 });
+    expect(countByRule([])).toEqual({ X1: 0, X2: 0, X3: 0, X4: 0, X5: 0 });
+  });
+});
+
+/** A crosswalk at the origin across a 10 m street running along x. */
+const mouths = new CrosswalkMouths([mouthOf(0, 0, 1, 0, 10)]);
+const HALF_ALONG = CROSSWALK_DEPTH.value / 2 + MOUTH_SIDE_M.value;
+const HALF_ACROSS = 5 + MOUTH_REACH_M.value;
+
+describe("CrosswalkMouths", () => {
+  it("covers the crosswalk and the pavement behind each kerb, by depth along the street", () => {
+    expect(mouths.into(0, 0).depth).toBeCloseTo(HALF_ALONG);
+    expect(mouths.into(1, 6).depth).toBeCloseTo(HALF_ALONG - 1);
+    expect(mouths.into(0, -(HALF_ACROSS - 0.1)).depth).toBeGreaterThan(0);
+    expect(mouths.isClear(0, HALF_ACROSS + 0.1)).toBe(true);
+    expect(mouths.isClear(HALF_ALONG + 0.1, 6)).toBe(true);
+    expect(mouths.isClear(HALF_ALONG + 0.1, 6, 0.13)).toBe(false);
+    expect(CrosswalkMouths.none.isClear(0, 0)).toBe(true);
+  });
+
+  it("steps a spot along the street just out, to the nearer side or the preferred one", () => {
+    const nearer = mouths.stepOut(0.8, 6, 0.1, { x: -1, z: 0 });
+    expect(nearer?.x).toBeCloseTo(HALF_ALONG + 0.1 + 0.05);
+    expect(nearer?.z).toBe(6);
+    const middle = mouths.stepOut(0, 6, 0.1, { x: -1, z: 0 });
+    expect(middle?.x).toBeCloseTo(-(HALF_ALONG + 0.1 + 0.05));
+    expect(mouths.stepOut(9, 6, 0.1, { x: 1, z: 0 })).toEqual({ x: 9, z: 6 });
+  });
+});
+
+const mouthDepth = (x: number, z: number) => mouths.into(x, z).depth;
+
+describe("X5: the crosswalks' mouths", () => {
+  it("finds a signal pole and a sign post standing where walkers step off", () => {
+    const parts = [
+      box("pole", [0.87, 0, 6], [1.13, 6, 6.26], "signal", "3"),
+      box("post", [-0.03, 0, -5.73], [0.03, 3, -5.67], "plate", "8"),
+    ];
+    const found = checkSignClashes({ parts, world: { mouthDepth } });
+    expect(found.map((f) => [f.rule, f.family, f.sign])).toEqual([
+      ["X5", "plate", "8"],
+      ["X5", "signal", "3"],
+    ]);
+    expect(found[1].value).toBeCloseTo(HALF_ALONG - 0.89, 1);
+  });
+
+  it("leaves poles past the mouth, plates (a panel) and the decks' signs alone", () => {
+    const parts = [
+      box("pole", [HALF_ALONG + 0.05, 0, 6], [HALF_ALONG + 0.31, 6, 6.26], "signal"),
+      box("pole", [0, 0, HALF_ACROSS + 0.1], [0.26, 6, HALF_ACROSS + 0.36], "signal"),
+      box("plate", [-0.3, 2, 6], [0.3, 2.6, 6.02]),
+      box("post", [0, 8, 0], [0.06, 10, 0.06], "deck"),
+    ];
+    expect(checkSignClashes({ parts, world: { mouthDepth } })).toEqual([]);
   });
 });
 
@@ -230,6 +304,51 @@ const deckSeg = (structure: "viaduct" | "tunnel", y: number) =>
     elev: [y, y],
   }) as unknown as Segment;
 
+describe("clashesOf", () => {
+  it("judges the parts a column's instances draw, and nothing once they are hidden", () => {
+    const post = tagClashRole(
+      new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial(), 1),
+      "post",
+    );
+    // A 7 m post from the ground at x = 0, up into the deck of slabsAt (6–8 m).
+    post.setMatrixAt(
+      0,
+      new Matrix4().compose(new Vector3(0, 3.5, 0), new Quaternion(), new Vector3(0.06, 7, 0.06)),
+    );
+    const refs = [[post, 0]] as const;
+    expect(clashesOf(refs, "plate", { slabsAt }).map((v) => v.rule)).toEqual(["X1"]);
+    expect(clashesOf(refs, "deck", { slabsAt })).toEqual([]);
+    post.setMatrixAt(0, new Matrix4().makeScale(0, 0, 0));
+    expect(clashesOf(refs, "plate", { slabsAt })).toEqual([]);
+  });
+
+  it("keys the building colliders by which stand", () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const a = boxTrimesh(world, [0, 0, 0], [1, 1, 1]);
+    const b = boxTrimesh(world, [2, 0, 0], [3, 1, 1]);
+    expect(collidersKey([a, b])).toBe(collidersKey([b, a]));
+    expect(collidersKey([a])).not.toBe(collidersKey([a, b]));
+  });
+});
+
+describe("hidesInBuilding", () => {
+  it("hides a post in a building and a plate mostly in a wall, keeps a plate whose edge alone is", () => {
+    const at = { x: 0, y: 0, z: 0 };
+    const v = (rule: "X3" | "X4", value: number) => ({
+      rule,
+      family: "plate" as const,
+      sign: "",
+      role: "plate",
+      at,
+      value,
+    });
+    expect(hidesInBuilding([v("X3", 0.05)])).toBe(true);
+    expect(hidesInBuilding([v("X4", HIDE_PANEL_SHARE)])).toBe(true);
+    expect(hidesInBuilding([v("X4", 0.4)])).toBe(false);
+    expect(hidesInBuilding([])).toBe(false);
+  });
+});
+
 describe("deckSlabs", () => {
   it("hangs a viaduct's slab GIRDER_DEPTH under its surface, and leaves a tunnel out", () => {
     const viaduct = deckSeg("viaduct", 12);
@@ -243,5 +362,20 @@ describe("deckSlabs", () => {
     expect(slabs(0, 0)).toEqual([{ top: 12, bottom: 12 - GIRDER_DEPTH.value }]);
     expect(slabs(0, 5.4)).toHaveLength(1);
     expect(slabs(0, 6)).toEqual([]);
+  });
+});
+
+describe("clearSpot (signal poles)", () => {
+  it("takes the first spot off the carriageways and out of every crosswalk's mouth", () => {
+    // The carriageway is z ∈ (−5, 5); the crosswalk's mouth at x = 0 covers the corner spot.
+    const graph = {
+      carriagewaysAt: (p: Vector3) => (Math.abs(p.z) < 5 ? [{}] : []),
+    } as unknown as RoadGraph;
+    const corner = new Vector3(0.5, 0, 6.2);
+    const past = new Vector3(4, 0, 6.2);
+    expect(clearSpot(graph, [new Vector3(0, 0, 0), corner, past], mouths)).toBe(past);
+    expect(clearSpot(graph, [new Vector3(0, 0, 0), corner], mouths)).toBe(corner);
+    expect(clearSpot(graph, [corner, past])).toBe(corner);
+    expect(clearSpot(graph, [new Vector3(0, 0, 0)], mouths)).toBeNull();
   });
 });

@@ -4,10 +4,11 @@
 // it (scripts/gameStreets.ts: the regulations of public/data applied, so the lanes S4 measures are
 // the ones the game draws; no expressway joined, which none of the rules looks at).
 //
-// Logs one line per rule (road_shape_rule: count, limit) and one when done (road_shape_checked), and
-// writes every violation with its lat / lon to .qa/road-shape/<label>.json.
+// Logs one line per rule (road_shape_rule: count, how many lie past the measured tiles, limit) and one
+// when done (road_shape_checked), and writes every violation with its lat / lon to
+// .qa/road-shape/<label>.json.
 //
-// Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir] [--no-fit] [--no-heights]
+// Run: pnpm exec tsx scripts/checkRoadShape.ts <label> [tiles-dir] [--no-fit] [--no-heights] [--no-plan]
 //   [--fit-max=<m>] [--fit-mu=<w>] [--fit-rounds=<n>]
 //   tiles-dir defaults to .qa/road-smooth/tiles.
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -19,7 +20,7 @@ import { tileXToLon, tileYToLat } from "../src/geo/tiles.ts";
 import type { RegulationData } from "../src/world/regulations.ts";
 import type { RoadLine } from "../src/world/roads.ts";
 import { shapeInputOfTile } from "../src/world/shapeRules/plateau.ts";
-import { decodeLod1Tile, type RoadAreaPolygon } from "../src/world/pavements.ts";
+import { decodeLod1Tile, type RoadAreaPolygon, uniquePolygons } from "../src/world/pavements.ts";
 import {
   checkShape,
   SHAPE_RULES,
@@ -31,7 +32,7 @@ import { SHAPE_LIMITS } from "../src/world/shapeRules/limits.ts";
 import { log } from "../src/log.ts";
 import { PolygonIndex } from "../src/world/polygonIndex.ts";
 import { WATER_ZOOM, waterPolygons } from "../src/world/waterGeometry.ts";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { TERRAIN_ZOOM } from "../src/config.ts";
 import { drawnGridOf, drawnHeightAt, type GridDem } from "../src/world/terrainSurface.ts";
 import { TERRAIN_SEGMENTS } from "../src/config.ts";
@@ -44,6 +45,8 @@ import {
   withOffsets,
 } from "../src/world/groundFit.ts";
 import { streetProfile } from "../src/world/shapeRules/rules.ts";
+import { planSidewalks, planSummary } from "../src/world/sidewalkPlan.ts";
+import { crosswalkCutDowns, KerbCutDowns } from "../src/world/kerbCutDowns.ts";
 import { BuildDem } from "./demTiles.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
@@ -52,6 +55,8 @@ const ROOT = join(import.meta.dirname, "..");
 const isFitOff = process.argv.includes("--no-fit");
 // --no-heights skips S6 (no DEM read: the drawn ground needs GSI's elevation tiles, cached in .cache/gsi-dem).
 const isHeightsOff = process.argv.includes("--no-heights");
+// --no-plan checks PLATEAU's 歩道 alone, without the sidewalk plan's (src/world/sidewalkPlan.ts).
+const isPlanOff = process.argv.includes("--no-plan");
 // --fit-max=<m> / --fit-mu=<w> / --fit-rounds=<n> change the ground-fit estimate's limit, smoothness
 // and rounds (groundFit.ts GROUND_FIT_DEFAULTS, GROUND_FIT_ROUNDS) to compare them.
 const flag = (name: string) => {
@@ -136,8 +141,8 @@ for (const t of gsiTiles) {
 const waterIndex = new PolygonIndex(water, frame);
 const isOverWater = (x: number, z: number) => waterIndex.has(x, z);
 
-const sidewalks: SidewalkPolygon[] = [];
-const roadAreas: RoadAreaPolygon[] = [];
+let sidewalks: SidewalkPolygon[] = [];
+let roadAreas: RoadAreaPolygon[] = [];
 const wards: string[] = [];
 for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-")).toSorted()) {
   wards.push(dir);
@@ -156,6 +161,9 @@ for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-
     roadAreas.push(...decoded.roadAreas);
   }
 }
+// Each ward's tiles hold the roads of the wards beside it too: once each, as the game lays them.
+sidewalks = uniquePolygons(sidewalks);
+roadAreas = uniquePolygons(roadAreas);
 
 // The drawn ground, as scripts/expresswayTerrainProbe.ts reads it: the build's DEM through the
 // terrain mesh's own triangles (meshHeightAt), the one ground the asphalt is laid on.
@@ -195,18 +203,39 @@ const { graph, applied, plateau } = gameStreetGraph(
 const fitted = graph.segments.filter((seg) => seg.plateau && seg.plateau.source !== "lod1").length;
 const placedByLod1 = graph.segments.filter((seg) => seg.plateau?.source === "lod1").length;
 const named = graph.segments.filter((seg) => seg.plateauRoute).length;
+// The 歩道 the game draws: PLATEAU's, and the plan's where PLATEAU draws none.
+const planStarted = performance.now();
+const plan = isPlanOff ? null : planSidewalks({ graph, frame, paving: sidewalks, roadAreas });
+const planMs = Math.round(performance.now() - planStarted);
+const drawnSidewalks = plan ? [...sidewalks, ...plan.polygons] : sidewalks;
+// Where the paving drawn lies, for where each 横断歩道's 歩道 begins (kerbCutDowns.ts).
+const drawnIndex = new PolygonIndex(
+  drawnSidewalks.map((p) => ({ kind: "sidewalk" as const, rings: p.rings })),
+  frame,
+);
 const shapeInput: ShapeInput = {
   graph,
   frame,
-  sidewalks,
+  sidewalks: drawnSidewalks,
   roadAreas,
   heightAt,
   // The surface bends its painted lines at the ground's creases (ribbon.ts rowsOnCreases).
   gridOf: drawnGridOf(frame),
   isOverWater,
   applied,
+  // The kerb the paving is drawn at: 15 cm, down to 2 cm at each 横断歩道 (kerbCutDowns.ts).
+  cutDowns: new KerbCutDowns(
+    crosswalkCutDowns(graph, applied?.crossings ?? [], (x, z) => drawnIndex.has(x, z)),
+  ),
 };
 const { counts, violations } = checkShape(shapeInput);
+// The measured tiles' own area: past it a street runs on with no PLATEAU 歩道 read beside it.
+const west = tileXToLon(Math.min(...xs), 16);
+const east = tileXToLon(Math.max(...xs) + 1, 16);
+const north = tileYToLat(Math.min(...ys), 16);
+const south = tileYToLat(Math.max(...ys) + 1, 16);
+const isOutside = (v: { lat: number; lon: number }) =>
+  v.lon < west || v.lon > east || v.lat > north || v.lat < south;
 // The 歩道 the sidewalk rules found along the streets of 5.5 m and more (km).
 const sidewalkSides = sidewalkCoverage(shapeInput);
 const checkMs = Math.round(performance.now() - started);
@@ -217,6 +246,7 @@ for (const rule of SHAPE_RULES)
     rule: rule.id,
     title: rule.title,
     count: counts[rule.id],
+    outside: violations.filter((v) => v.rule === rule.id && isOutside(v)).length,
     limit: rule.limit,
     unit: rule.unit,
   });
@@ -284,6 +314,7 @@ if (grid && heightAt) {
   };
 }
 
+const planned = plan ? { ...planSummary(plan), ms: planMs } : undefined;
 const outDir = join(ROOT, ".qa", "road-shape");
 await mkdir(outDir, { recursive: true });
 const outFile = join(outDir, `${label}.json`);
@@ -299,7 +330,8 @@ await writeFile(
       rules: SHAPE_RULES.map((r) => ({ id: r.id, title: r.title, unit: r.unit, limit: r.limit })),
       counts,
       sidewalks: sidewalkSides,
-      violations,
+      sidewalkPlan: planned,
+      violations: violations.map((v) => ({ ...v, outside: isOutside(v) })),
       groundFit,
     },
     null,
@@ -321,6 +353,7 @@ log("road_shape_checked", {
   regulations: regs !== null,
   counts,
   sidewalks: sidewalkSides,
+  sidewalkPlan: planned,
   checkMs,
   file: outFile,
 });

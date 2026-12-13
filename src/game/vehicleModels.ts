@@ -1,5 +1,5 @@
-import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
 

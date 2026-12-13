@@ -166,8 +166,11 @@ export function renderCredits(
   const odblUrl = new URL(`${import.meta.env.BASE_URL}data/signals/LICENSE.txt`, location.href).href;
   const routesOdblUrl = new URL(`${import.meta.env.BASE_URL}data/routes/LICENSE.txt`, location.href).href;
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
+  const chainOdblUrl = new URL(`${import.meta.env.BASE_URL}data/chainspots.LICENSE.txt`, location.href).href;
   const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
   const expresswayOdblUrl = new URL(`${import.meta.env.BASE_URL}data/expressway/LICENSE.txt`, location.href)
+    .href;
+  const tollBoothsOdblUrl = new URL(`${import.meta.env.BASE_URL}data/tollbooths/LICENSE.txt`, location.href)
     .href;
   const jarticUrl = regs?.url ?? "https://www.jartic.or.jp/service/opendata/";
   const jarticSource = regs
@@ -183,7 +186,7 @@ export function renderCredits(
       })
     : text("credits.jartic.editionUnknown");
   const software =
-    "three.js (MIT) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
+    "Sky and tone mapping adapted from three.js (MIT) / Earcut (ISC) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
     "  Rapier (Apache License 2.0, Copyright 2020 Dimforge EURL) / Zod (MIT) / Draco (Apache License 2.0, Google) /\n" +
     "  LiteRT-LM (Apache License 2.0, Google) / sanoTTS-jp (MIT) / sanoTTS Web (GPL-3.0-or-later)";
   const isJapanese = getLocale() === "ja";
@@ -262,12 +265,21 @@ export function renderCredits(
   })}
   ${odbl(destOdblUrl)}</p>
 
+  <h3>${text("credits.h.chainSpots")}</h3>
+  <p>${osm()}
+  ${text("credits.chainSpots.extract", {
+    geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
+  })}
+  ${odbl(chainOdblUrl)}</p>
+
   <h3>${text("credits.h.expressway")}</h3>
   <p>${osm()}
   ${text("credits.expressway.extract", {
     geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
   })}
-  ${odbl(expresswayOdblUrl)}</p>
+  ${odbl(expresswayOdblUrl)}
+  ${text("credits.expressway.tollBooths")}
+  ${odbl(tollBoothsOdblUrl)}</p>
 
   <h3>${text("credits.h.landuse")}</h3>
   <p>${osm()}

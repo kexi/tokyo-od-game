@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Matrix4, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Matrix4, Vector3 } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { BuildingFootprints } from "../src/world/buildingFootprints";
 

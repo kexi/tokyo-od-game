@@ -1,9 +1,9 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { BUILDING_GROUPS } from "../physics/groups";
 import { reanchorCollider } from "../physics/reanchor";
-import { DEFAULT_LRU_CACHE, LRUCache, TilesRenderer } from "3d-tiles-renderer";
-import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "3d-tiles-renderer/three";
-import { GLTFExtensionsPlugin, LoadRegionPlugin, SphereRegion } from "3d-tiles-renderer/plugins";
+import { DEFAULT_LRU_CACHE, LRUCache, TilesRenderer } from "../tiles";
+import { EllipsoidRegion, OBB, WGS84_ELLIPSOID } from "../tiles";
+import { GLTFExtensionsPlugin, LoadRegionPlugin, SphereRegion } from "../tiles";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -18,7 +18,7 @@ import {
   type Material,
   type Object3D,
   type Scene,
-} from "three";
+} from "../gpu";
 import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET } from "../config";
 import { QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";
@@ -33,6 +33,7 @@ import {
 import { sharedDraco } from "../render/draco";
 import { readBuildingRecords, type BuildingRecords } from "./buildingRecords";
 import { startLoad, stepLoad, type LoadCounts, type LoadState } from "./loadProgress";
+import { TOWN_AHEAD_RADIUS_M } from "./lookahead";
 import {
   countLeft,
   nearbyLoading,
@@ -380,6 +381,12 @@ export class Buildings {
   private lastColliderTick = 0;
   private readonly maskRegion = new GatedSphereRegion({ mask: true, errorTarget: 1e9 });
   private readonly detailRegion = new SphereRegion({ mask: false });
+  /**
+   * Full detail ahead of the car too (src/world/lookahead.ts): a sphere TOWN_AHEAD_RADIUS_M round the
+   * point it will reach in TOWN_LEAD_S, so the buildings it is heading for are in, with their
+   * colliders, before it gets there. At rest, or while held, it sits on the car inside detailRegion.
+   */
+  private readonly aheadRegion = new SphereRegion({ mask: false });
   /** Marks the near town's tiles that reach NEARBY_RADIUS_M round the load's centre (src/world/nearbyLoad.ts). */
   private readonly nearbyMarks = new NearbyMarks();
   /**
@@ -913,12 +920,15 @@ export class Buildings {
     if (this.far) this.setResolution(this.far);
   }
 
-  update(player: Vector3, now: number): void {
+  /** `ahead`: the point the car is heading for (local), or null (at rest, held for its street). */
+  update(player: Vector3, now: number, ahead: Vector3 | null = null): void {
     this.camera.updateMatrixWorld();
     // Regions live in the tileset's (ECEF) frame.
     const centerEcef = player.clone().applyMatrix4(this.frame.localToEcef);
     this.maskRegion.sphere.set(centerEcef, LOAD_RADIUS);
     this.detailRegion.sphere.set(centerEcef, DETAIL_RADIUS);
+    const aheadEcef = ahead ? ahead.clone().applyMatrix4(this.frame.localToEcef) : centerEcef;
+    this.aheadRegion.sphere.set(aheadEcef, ahead ? TOWN_AHEAD_RADIUS_M : 0);
     this.farRegion.sphere.set(centerEcef, QUALITY.farBuildingRadius);
     this.nearbyMarks.sphere.center.copy(centerEcef);
     // The queue is the library's module-wide one: the far skyline is paced with the town.
@@ -1025,6 +1035,7 @@ export class Buildings {
     const regions = new LoadRegionPlugin();
     regions.addRegion(this.maskRegion);
     regions.addRegion(this.detailRegion);
+    regions.addRegion(this.aheadRegion);
     regions.addRegion(this.nearbyMarks);
     tiles.registerPlugin(regions);
     // The library's module-wide queues, shared with the far skyline (its tiles are never marked
@@ -1041,6 +1052,7 @@ export class Buildings {
     this.parseJobs = tiles.parseQueue.maxJobs;
     tiles.errorTarget = QUALITY.isMobile ? 26 : 16;
     this.detailRegion.errorTarget = tiles.errorTarget;
+    this.aheadRegion.errorTarget = tiles.errorTarget;
     // The item limits stay the library's (6,000 / 8,000): the bytes bound the town.
     lru.minBytesSize = QUALITY.buildingCacheBytes * 0.6;
     lru.maxBytesSize = QUALITY.buildingCacheBytes;

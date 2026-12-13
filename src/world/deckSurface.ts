@@ -1,4 +1,4 @@
-import { DoubleSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "three";
+import { DoubleSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "../gpu";
 import {
   abs,
   attribute,
@@ -17,13 +17,13 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import concreteAlbedoUrl from "../../assets/expressway/textures/concrete_albedo.jpg?url";
 import concreteNrmUrl from "../../assets/expressway/textures/concrete_nrm.png?url";
 import porousAlbedoUrl from "../../assets/expressway/textures/porous_asphalt_albedo.jpg?url";
 import porousNrmUrl from "../../assets/expressway/textures/porous_asphalt_nrm.png?url";
 import markingWearUrl from "../../assets/road/textures/marking_wear.png?url";
-import type { Node } from "three/webgpu";
+import type { Node } from "../gpu";
 import { valueNoise } from "../render/shaderMath";
 import { StreetMaterial } from "./streetLights";
 

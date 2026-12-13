@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { gameStreetGraph } from "../scripts/gameStreets";
 import { LocalFrame } from "../src/geo/frame";
 import { smoothCentreline, turnDeg } from "../src/world/centreline";
-import type { RoadAreaPolygon } from "../src/world/pavements";
+import { type RoadAreaPolygon, uniquePolygons } from "../src/world/pavements";
 import { carriagewayWidth, lanesInCarriageway } from "../src/world/laneChange";
 import { lateralAt, ribbonRows, stepAlong } from "../src/world/ribbon";
 import { MARKING, markedLength, planMarkings } from "../src/world/roadMarkings";
@@ -17,6 +17,9 @@ import {
   streetProfile,
   type SidewalkPolygon,
 } from "../src/world/shapeRules/rules";
+import { planSidewalks } from "../src/world/sidewalkPlan";
+import { crosswalkCutDowns, KerbCutDowns } from "../src/world/kerbCutDowns";
+import { PolygonIndex } from "../src/world/polygonIndex";
 import { placeFrame, roadsOf, tileData } from "./roadFixtures";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "road-shape");
@@ -48,25 +51,32 @@ const noXw = { lines: [], ends: [] };
  *   (roadMarkings.ts hasRoadsideBands); before, these streets drew no line.
  * - L5 0: the fixture has no ground heights (no DEM in the repository), so L5 finds nothing here;
  *   its own test below and the 25 tiles judge it.
- * - W2–W5, K1, K2 (2026-12-13, sidewalkRules.ts): W2 0 (the 歩道 found narrower than 1.5 m all reach
- *   onto the lanes of a street placed off PLATEAU's paving, which W2 leaves to S4); W3 139 (sides of
- *   5.5 m streets with no 歩道: PLATEAU's 歩道部 covers only the 2 × 2 z16 tiles of the 4 × 4 the
- *   streets span, and the fixture's widths are by index; up from 125 when the sides of streets GSI
- *   draws twice over themselves stopped being dropped as facing their twin); W4 11; W5 0 (no
- *   heights); K1 0 (every 歩道 is drawn KERB high); K2 109 (every 横断歩道 end on a 歩道 steps up 15 cm: no cut-downs yet,
- *   a later PR of knowledge/sidewalk-rules.md brings it to 0).
+ * - W2–W5, K1, K2 (2026-12-13, sidewalkRules.ts), on the 歩道 the game draws: PLATEAU's and the
+ *   sidewalk plan's where PLATEAU draws none (sidewalkPlan.ts, 90 km of 2–3.5 m 歩道 here). W2 0;
+ *   W3 34 (139 on PLATEAU's alone: the plan gives a 5.5 m street not on PLATEAU's carriageway its
+ *   歩道; the 34 are sides where another street, a fold of the street, LOD2's road areas or
+ *   PLATEAU's own lie in the way); W4 45 (11 on PLATEAU's alone: the plan's 歩道 stops where another
+ *   carriageway is beside it); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high, lower only in
+ *   a cut-down, which K1 does not judge); S4 57 with the plan (56 without): one 5 m² piece at a bend
+ *   of a 4.9 km line.
+ * - K2 1 (2026-12-13, kerbCutDowns.ts): each 横断歩道 lowers the paving to a 2 cm step out to 3 m
+ *   past where its 歩道 begins (175 before: every end stepped up 15 cm). With the flat at the
+ *   street's 歩道 edge alone it was 45: GSI's line lies metres off PLATEAU's paving here. The one
+ *   left reads a 歩道 9.5 m out where paving begins 5.5 m out (a crossing street's corner).
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
   it("stays within each rule's budget", () => {
     const tile = "14552-6451";
     const frame = placeFrame(tile);
-    const { sidewalks } = JSON.parse(readFileSync(join(FIXTURES, "sidewalks.json"), "utf8")) as {
-      sidewalks: SidewalkPolygon[];
-    };
-    const { roads } = JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as {
-      roads: RoadAreaPolygon[];
-    };
+    // Once each, as the game lays them: the fixture keeps each ward's copy of a road (pavements.ts).
+    const sidewalks = uniquePolygons(
+      (JSON.parse(readFileSync(join(FIXTURES, "sidewalks.json"), "utf8")) as { sidewalks: SidewalkPolygon[] })
+        .sidewalks,
+    );
+    const roads = uniquePolygons(
+      (JSON.parse(readFileSync(join(FIXTURES, "roads.json"), "utf8")) as { roads: RoadAreaPolygon[] }).roads,
+    );
     // Fitted to PLATEAU's carriageway as the game fits them (plateauRoads.ts).
     const { graph, applied } = gameStreetGraph(roadsOf(tileData(tile)), noXw, frame, tileData(tile), roads);
     const budget = JSON.parse(readFileSync(join(FIXTURES, "budget.json"), "utf8")) as Record<
@@ -75,10 +85,21 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     >;
     // The place is really there: a budget passes trivially on an empty graph or no sidewalks.
     expect(graph.segments.length).toBeGreaterThan(300);
-    expect(sidewalks.length).toBeGreaterThan(500);
-    expect(roads.length).toBeGreaterThan(300);
+    expect(sidewalks.length).toBeGreaterThan(300);
+    expect(roads.length).toBeGreaterThan(250);
     expect(graph.segments.filter((seg) => seg.plateau).length).toBeGreaterThan(10);
-    const { counts } = checkShape({ graph, frame, sidewalks, roadAreas: roads, applied });
+    // The 歩道 the game draws: PLATEAU's and the plan's where PLATEAU draws none (sidewalkPlan.ts).
+    const plan = planSidewalks({ graph, frame, paving: sidewalks, roadAreas: roads });
+    const drawn = [...sidewalks, ...plan.polygons];
+    // The kerb as the paving draws it: down to 2 cm at each 横断歩道 (kerbCutDowns.ts).
+    const onDrawn = new PolygonIndex(
+      drawn.map((d) => ({ kind: "sidewalk" as const, rings: d.rings })),
+      frame,
+    );
+    const cutDowns = new KerbCutDowns(
+      crosswalkCutDowns(graph, applied?.crossings ?? [], (x, z) => onDrawn.has(x, z)),
+    );
+    const { counts } = checkShape({ graph, frame, sidewalks: drawn, roadAreas: roads, applied, cutDowns });
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
@@ -417,6 +438,20 @@ describe("each rule finds what it is for", () => {
     expect(narrowStreetOn(4.3, 4.8).edges).toEqual([]);
   });
 
+  it("L4: on LOD1's whole road only, a 4.3 m street gets its lines where the band is a 路側帯, not a 歩道", () => {
+    // Band each side: (5.3 − 4.3) / 2 = 0.5 m, too narrow; (6.3 − 4.3) / 2 = 1 m, a 路側帯; (8.3 − 4.3)
+    // / 2 = 2 m, a 歩道 (sidewalkPlan.ts plans one, and the kerb parts it off).
+    expect(narrowStreetOn(4.3, 5.3, "road").edges).toEqual([]);
+    const banded = narrowStreetOn(4.3, 6.3, "road");
+    expect(banded.edges).toHaveLength(2);
+    // At the carriageway's edges (its lanes' width here), inside the GSI 4.3 m.
+    expect(banded.edges[0]).toBeCloseTo(-banded.edges[1], 6);
+    expect(banded.edges[1]).toBeGreaterThan(1.9);
+    expect(banded.edges[1]).toBeLessThanOrEqual(4.3 / 2 - MARKING.lineWidth / 2 + 1e-9);
+    expect(banded.l4).toBe(0);
+    expect(narrowStreetOn(4.3, 8.3, "road").edges).toEqual([]);
+  });
+
   it("L5: a line drawn straight between its rows sinks under ground that bends between them", () => {
     const street = lineOf(
       [
@@ -507,8 +542,15 @@ describe("smoothCentreline", () => {
   });
 });
 
-/** A 100 m one-way street of GSI 幅員 `gsi` on PLATEAU's `plateau` m carriageway: its L4 count and edge lines. */
-function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: number[] } {
+/**
+ * A 100 m one-way street of GSI 幅員 `gsi` on PLATEAU's `plateau` m carriageway (LOD2), or LOD1's
+ * whole road with `kind` "road": its L4 count and edge lines.
+ */
+function narrowStreetOn(
+  gsi: number,
+  plateau: number,
+  kind: "carriageway" | "road" = "carriageway",
+): { l4: number; edges: number[] } {
   const street = lineOf(
     [
       [-50, 0],
@@ -516,7 +558,7 @@ function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: numb
     ],
     { width: gsi, oneway: 1 },
   );
-  const areas = [roadArea("carriageway", -60, -plateau / 2, 60, plateau / 2)];
+  const areas = [roadArea(kind, -60, -plateau / 2, 60, plateau / 2)];
   const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
   const { counts } = checkShape({ graph, frame, sidewalks: [], roadAreas: areas });
   const edges = planMarkings(graph, graph.segments[0], null).lines.filter((l) => l.kind === "edge");

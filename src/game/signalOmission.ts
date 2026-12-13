@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu";
 import { classifyTurn, type Turn } from "./navigation";
 
 /**

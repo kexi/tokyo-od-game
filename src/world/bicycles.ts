@@ -1,4 +1,4 @@
-import { Group, type Object3D, Vector3 } from "three";
+import { Group, type Object3D, Vector3 } from "../gpu";
 import { halfLengthOf } from "../game/autoTraffic";
 import { ENOUGH_GAP, RIDER_HALF_WIDTH } from "../game/kerbPass";
 import { judgePedestrianBlow, type PedestrianBlowJudgement } from "../game/pedestrianBlow";

@@ -39,6 +39,12 @@ import { design, gatherPosts, mountPost } from "../src/world/signs";
  * placeSigns gives 955 → 958, 1,425 → 1,423 and 1,025 → 1,029 signs (no kind gained or lost more
  * than 10), and 720 of 1,063, 725 of 1,514 and 818 of 1,212 post rows are unchanged.
  *
+ * Rewritten on purpose by the crosswalk mouths' other side (2026-12-13, knowledge/sidewalk-rules.md
+ * W7): a plate whose step out of a 横断歩道's mouth landed in another street (a junction past the
+ * crosswalk) was dropped; it now tries the mouth's other side. 157 posts were added (141 a 407a
+ * alone, 16 for other plates dropped the same way) and 24 posts gained a 407a; no row was lost and
+ * no other row changed.
+ *
  * The inputs are frozen copies of three regs / turnlanes tiles (tests/fixtures/sign-placement, with
  * their sources), so `just fetch-regs` does not rewrite the snapshot.
  *

@@ -5,7 +5,6 @@ import {
   Group,
   Matrix4,
   MathUtils,
-  type Material,
   type Object3D,
   Mesh,
   MeshBasicMaterial,
@@ -16,7 +15,7 @@ import {
   Sphere,
   Vector2,
   Vector3,
-} from "three";
+} from "./gpu";
 import type { z } from "zod";
 import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
@@ -104,9 +103,13 @@ import { StreetTreeTiles } from "./world/streetTreeData";
 import { sightLines } from "./world/streetTreePlan";
 import { dayOfYear } from "./world/streetTreeSeason";
 import { PolygonIndex } from "./world/polygonIndex";
+import { KerbLine } from "./world/kerbLine";
+import { crosswalkMouthsOf } from "./world/crosswalkMouths";
 import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
+import { ChainSpots } from "./world/chainSpots";
+import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
@@ -123,12 +126,15 @@ import { loadBicycleModels } from "./world/bicycleModel";
 import { pavementBicycleCapAt, pavementBicycleShareOfCrowd } from "./world/bicycleVolume";
 import { SidewalkNetwork } from "./world/sidewalks";
 import {
-  KERB,
+  DRAWN_CUT_DOWN,
   type PavementPolygon,
   Pavements,
   PavementTiles,
   type RoadAreaPolygon,
 } from "./world/pavements";
+import { PavingCompute } from "./world/pavingCompute";
+import { planSidewalkSteps, planSummary } from "./world/sidewalkPlan";
+import { crosswalkCutDowns, KerbCutDowns } from "./world/kerbCutDowns";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import {
   askedStart,
@@ -183,10 +189,20 @@ import { carriagewayWidth, laneOfOffset } from "./world/laneChange";
 import { lanesUnderPavement, sectionSummary } from "./world/roadMarkings";
 import { leftOf, speedLimit, type RoadGraph, type RoadLine, type Segment } from "./world/roads";
 import { laneChangeSide, laneCountedIn } from "./world/laneLinks";
+import {
+  GroundVelocity,
+  needsRoadLoad,
+  ROAD_LEAD_MAX_M,
+  ROAD_LEAD_S,
+  ROAD_PREFETCH_MAX_M,
+  ROAD_PREFETCH_S,
+  TOWN_LEAD_MAX_M,
+  TOWN_LEAD_S,
+} from "./world/lookahead";
 import { RoadNetworkBuilder } from "./world/roadNetworkBuilder";
 import type { RoadNetwork } from "./world/roadNetworkData";
 import { RoadAreaSurface, RoadSurface } from "./world/roadSurface";
-import { RoadTiles } from "./world/roadTiles";
+import { ROAD_TILE_ZOOM, RoadTiles } from "./world/roadTiles";
 import { TrafficControl, type LightState } from "./world/trafficControl";
 import { letsDriverGo } from "./signals/plan";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
@@ -654,11 +670,10 @@ async function main(): Promise<void> {
   log("data_loaded", { pois: pois.length, geoid: geoidGrid !== null });
 
   setLoading(() => i18n.t("loading.renderer"), 0.14);
-  // WebGPU where the browser has it, WebGL 2 otherwise or when 画質 描画方式 asks (render/renderer.ts).
   const { renderer, info: renderInfo } = await createRenderer(
     $<HTMLCanvasElement>("#scene"),
-    GRAPHICS.settings,
     QUALITY,
+    i18n.t("graphics.gpuRequired"),
   );
   // The sign faces' array textures are written on the GPU directly (world/signFaces.ts).
   bindSignFaceRenderer(renderer);
@@ -861,9 +876,20 @@ async function main(): Promise<void> {
           ? target.copy(taxi.position)
           : vehicle.position(target);
   const pavementTiles = new PavementTiles();
-  const pavements = new Pavements(scene, world, (x, z) => groundY(x, z));
-  /** The kerb under (x, z): KERB on a PLATEAU pavement (its paving is that much over the ground), else 0. */
-  const kerbAt = (x: number, z: number) => (pavements.contains(x, z) ? KERB : 0);
+  // Paving built where no bridge deck may stand is kept for the next lay (decks come with the streets).
+  const pavements = new Pavements(
+    scene,
+    world,
+    (x, z) => groundY(x, z),
+    (minX, minZ, maxX, maxZ) => !water.hasDeckIn(minX, minZ, maxX, maxZ),
+  );
+  // Its polygons built in a Worker while the frames go on (pavingCompute.ts).
+  pavements.compute = new PavingCompute(dem);
+  /**
+   * The kerb under (x, z): KERB on a pavement (its paving is that much over the ground), lower in a
+   * 横断歩道's cut-down (kerbCutDowns.ts, down to 2 cm over the drawn asphalt: DRAWN_CUT_DOWN), else 0.
+   */
+  const kerbAt = (x: number, z: number) => pavements.kerbAt(x, z);
   /** Where a foot or a post stands at (x, z): groundY, on a pavement a kerb above it. */
   const footY = (x: number, z: number): number | null => {
     const g = groundY(x, z);
@@ -918,11 +944,14 @@ async function main(): Promise<void> {
   // People walking the street keep clear of the riders' bodies (PR B3): one standing cannot move aside.
   if (bicycles) pedestrians.roadwayRiders = () => riderBoxesOf(bicycles.list());
   const regulationTiles = new RegulationTiles();
+  // Both hide what runs into a deck or a building (the sign clash rules, src/world/signClash).
   const signs = new TrafficSigns(
     scene,
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    "plate",
+    () => buildings.tileColliders(),
   );
   // 案内標識 (方面及び方向, 108 系) at the signalled junctions of numbered and named streets.
   const guideSigns = new GuideSigns(
@@ -930,6 +959,7 @@ async function main(): Promise<void> {
     (x, z) => groundY(x, z),
     world,
     (x, z, g) => isOpenGround(x, z, g),
+    () => buildings.tileColliders(),
   );
   // The 都市高速's signs on the decks (G6, ?expressway only): guide boards on gantries, girders and
   // 壁高欄, and the 323・325 plates through a TrafficSigns of their own (its posts stand at the
@@ -940,6 +970,10 @@ async function main(): Promise<void> {
         (x, z) => groundY(x, z),
         world,
         () => true,
+        "deck",
+        () => [],
+        // Their own decks aside, they are judged against the others in the graph (a ramp over them).
+        () => roadGraph,
       )
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;
@@ -975,6 +1009,11 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The street lamps' class on PLATEAU's road areas: the GSI street they belong to (its 幅員).
+  const widthProbe = new Vector3();
+  roadAreaSurface.widthAt = (x, z) =>
+    roadGraph?.nearest(widthProbe.set(x, 0, z), 25, (seg) => usesGroundSurface(seg.line))?.seg.line.width ??
+    null;
   // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
   let gridFrame = frame;
   let gridOfFrame = drawnGridOf(frame);
@@ -997,8 +1036,19 @@ async function main(): Promise<void> {
   let roadAreas: RoadAreaPolygon[] | null = null;
   /** Whether a LOD1 tile of the load failed (the streets fitted to LOD2 only, logged). */
   let roadAreasLod1Failed = false;
+  /**
+   * PLATEAU's 歩道 of the same tiles as roadAreas (the paving's, fetched once), which the streets'
+   * lamps and sign posts stand against (streetKerbLine). Null where a PLATEAU tile failed.
+   */
+  let roadPaving: PavementPolygon[] | null = null;
   let roadApplied: AppliedRegulations | null = null;
   let roadGraph: RoadGraph | null = null;
+  /**
+   * The load roadGraph's tiles came from (refreshRoads's serial). A recentre in a 移動 can install the
+   * last place's streets in the new frame before the place's own: the car waiting for a street was put
+   * on one of them (389 m off at 銀座, 59 m at 千駄ヶ谷).
+   */
+  let roadGraphLoad = -1;
   let roadCenter = { lat: 0, lon: 0 };
   let roadDataCenter = roadCenter;
   let roadsLoading = false;
@@ -1021,6 +1071,8 @@ async function main(): Promise<void> {
    */
   const KERB_WAIT_MS = 10_000;
   /** This load's paving laid (none, or its fetch failed: laid too), or waited for since it was asked for. */
+  /** The installed streets are those of the last load refreshRoads started (pavingWanted's, see there). */
+  const isOwnGraph = () => roadGraph !== null && roadGraphLoad === pavingWanted;
   const isPavingIn = () => pavingLaid === pavingWanted || performance.now() - pavingWantedAt > KERB_WAIT_MS;
   /**
    * A 移動 dropped a load in flight (its streets or its paving): the place's own is read on the next
@@ -1040,7 +1092,111 @@ async function main(): Promise<void> {
     roads: RoadAreaPolygon[];
     wards: string[];
     arrivedAt: number;
+    /** The sidewalk plan's 歩道 for the streets it was made for (sidewalkPlan.ts), once they are in. */
+    plan?: {
+      graph: RoadGraph;
+      polys: PavementPolygon[];
+      /** Points along each planned piece's middle (local): where a building that came later is looked for. */
+      points: Vector3[];
+      summary: ReturnType<typeof planSummary> & { ms: number };
+      /** A building came over a planned piece after the plan: plan again. */
+      isStale?: boolean;
+    };
+    /** The streets whose 横断歩道 the paving was last laid with cut-downs for (kerbCutDowns.ts). */
+    cutFor?: RoadGraph | null;
   };
+  /** ?sidewalks=plateau draws PLATEAU's 歩道 alone, without the sidewalk plan's (for A/B). */
+  const isSidewalkPlanOff = new URLSearchParams(location.search).get("sidewalks") === "plateau";
+  /** The paving drawn for a load: PLATEAU's 歩道, and the plan's where PLATEAU draws none. */
+  const drawnPaving = (paving: PavingLoad) => [...paving.polys, ...(paving.plan?.polys ?? [])];
+  /**
+   * The 横断歩道's cut-downs (kerbCutDowns.ts) for a load's paving: the installed streets' when they are
+   * the load's, else none (laid again with them, planOnStreets). Each reaches 3 m past where the paving
+   * drawn begins on its line, found in that paving.
+   */
+  const cutDownsFor = (polys: PavementPolygon[], paving: PavingLoad): KerbCutDowns => {
+    const graph = roadDataLoad === paving.load ? roadGraph : null;
+    paving.cutFor = graph;
+    const crossings = roadApplied?.crossings ?? [];
+    if (!graph || crossings.length === 0) return new KerbCutDowns();
+    const drawn = new PolygonIndex(polys, frame);
+    return new KerbCutDowns(
+      crosswalkCutDowns(graph, crossings, (x, z) => drawn.has(x, z)),
+      DRAWN_CUT_DOWN,
+    );
+  };
+  /** Whether nothing stands at (x, z) above the ground (a building): where a planned 歩道 may go. */
+  const isUnbuilt = (x: number, z: number) => {
+    const g = groundY(x, z);
+    if (g === null) return true;
+    const hitY = rayDown(x, z, g + 60);
+    return hitY === null || Math.abs(hitY - g) < 1.2;
+  };
+  /**
+   * Plan the load's 歩道 where PLATEAU draws none (sidewalkPlan.ts), for the streets installed from
+   * the same load's data; kept on the load. Nothing before those streets are in.
+   */
+  const planPaving = async (paving: PavingLoad, work: FrameWork) => {
+    const graph = roadGraph;
+    const isPlannable = !isSidewalkPlanOff && graph !== null && roadDataLoad === paving.load;
+    const isPlanned = paving.plan?.graph === graph && !paving.plan.isStale;
+    if (!isPlannable || isPlanned) return;
+    // The plan the streets' things were placed against (streetKerbLine), when made for these streets.
+    const made = streetPlan;
+    const isMade =
+      made !== null && made.load === paving.load && made.plan.graph === graph && !made.plan.isStale;
+    paving.plan = isMade ? made.plan : await makeSidewalkPlan(graph, paving.polys, paving.roads, work);
+  };
+  /**
+   * The sidewalk plan (sidewalkPlan.ts) of `graph` beside PLATEAU's 歩道 `polys` and road areas
+   * `roads` (LOD2's are read), with the buildings standing now.
+   */
+  const makeSidewalkPlan = async (
+    graph: RoadGraph,
+    polys: PavementPolygon[],
+    roads: RoadAreaPolygon[],
+    work: FrameWork,
+  ): Promise<NonNullable<PavingLoad["plan"]>> => {
+    // Buildings waiting stay waiting: looked at against this plan after the next physics step.
+    const started = performance.now();
+    const steps = planSidewalkSteps({ graph, frame, paving: polys, roadAreas: roads, isOpen: isUnbuilt });
+    isPlanningSidewalks = true;
+    const plan = await work.run(steps).finally(() => (isPlanningSidewalks = false));
+    const ms = Math.round(performance.now() - started);
+    // A piece's ring is its inner edge forward and its outer edge back, a point every 2 m.
+    const points = plan.polygons.flatMap(({ rings: [ring] }) => {
+      const pts: Vector3[] = [];
+      for (let i = 0; i + 1 < ring.length; i += 2) pts.push(frame.toLocal(ring[i + 1], ring[i], 0));
+      const half = pts.length / 2;
+      return pts.slice(0, half).map((p, k) =>
+        p
+          .clone()
+          .add(pts[pts.length - 1 - k])
+          .multiplyScalar(0.5),
+      );
+    });
+    return { graph, polys: plan.polygons, points, summary: { ...planSummary(plan), ms } };
+  };
+  /**
+   * The sidewalk plan made with the streets of `load` (streetKerbLine), which the paving of the same
+   * load lays (planPaving) unless buildings came over it since.
+   */
+  let streetPlan: { load: number; plan: NonNullable<PavingLoad["plan"]> } | null = null;
+  /**
+   * The kerb drawn beside the streets of `load` (kerbLine.ts): PLATEAU's 歩道 of the load's tiles and
+   * the sidewalk plan's, planned now so the lamps and sign posts stand against the 歩道 the paving
+   * lays (W7). None where a PLATEAU tile failed: the things then stand by the 幅員, as before.
+   */
+  const streetKerbLine = async (graph: RoadGraph, load: number, work: FrameWork): Promise<KerbLine> => {
+    const polys = roadPaving;
+    if (polys === null || roadDataLoad !== load) return KerbLine.none;
+    const plan = isSidewalkPlanOff ? null : await makeSidewalkPlan(graph, polys, roadAreas ?? [], work);
+    streetPlan = plan && { load, plan };
+    const drawn = new PolygonIndex([...polys, ...(plan?.polys ?? [])], frame);
+    return new KerbLine((x, z) => drawn.has(x, z));
+  };
+  /** How much of a long frame the paving may take (FrameWork's share): a quarter, up to 24 ms. */
+  const PAVING_FRAME_SHARE = { frameShare: 0.25, maxBudgetMs: 24 };
   /** The paving last laid, kept to be laid again when a cut-out arrives (P9) or decks land under it. */
   let lastPaving: PavingLoad | null = null;
   /**
@@ -1054,18 +1210,26 @@ async function main(): Promise<void> {
   const pavementsOffCuts = (polys: PavementPolygon[]) =>
     polys.filter((p) => !p.rings.some((ring) => groundCuts.touchesLonLat(ring)));
   /** Lay a load's paving (in the road queue), with how it stands to the load's decks. */
-  const layPaving = async (paving: PavingLoad, order: Exclude<PavingArrival, "held"> | "onDecks") => {
+  const layPaving = async (
+    paving: PavingLoad,
+    order: Exclude<PavingArrival, "held"> | "onDecks" | "plan",
+  ) => {
     lastPaving = paving;
-    const work = new FrameWork();
+    // A share of long frames too: 銀座's paving (5,965 polygons) was not laid 420 s after a 移動 on a
+    // 4x slower CPU at 4 ms a frame.
+    const work = new FrameWork(4, undefined, PAVING_FRAME_SHARE);
     const started = performance.now();
     const warpsAtStart = warpCount;
     const isWarpedAway = () => warpCount !== warpsAtStart;
+    await planPaving(paving, work);
     // A pavement reaching into a cut (P9) is left out: its kerb and collider would lid the cut.
+    const laid = pavementsOffCuts(drawnPaving(paving));
     const isPavementLaid = await pavements.rebuildAsync(
-      pavementsOffCuts(paving.polys),
+      laid,
       frame,
       work,
       isWarpedAway,
+      cutDownsFor(laid, paving),
     );
     if (isPavementLaid) pedestrians.pavementsChanged();
     const isAsphaltLaid =
@@ -1084,9 +1248,12 @@ async function main(): Promise<void> {
     log("pavements_built", {
       wards: paving.wards,
       polygons: paving.polys.length,
+      reusedPolygons: pavements.lastBuild.reused,
+      workerPolygons: pavements.lastBuild.inWorker,
       roadAreas: paving.roads.length,
       roadAreaTriangles: roadAreaSurface.triangles,
       order,
+      sidewalkPlan: paving.plan?.summary,
       deckSpans: water.deckSpans,
       sinceArrivalMs: started - paving.arrivedAt,
       durationMs: performance.now() - started,
@@ -1139,6 +1306,79 @@ async function main(): Promise<void> {
       })
       .catch((error: unknown) => warn("pavements_failed", { step: "deckCheck", error: String(error) }));
   };
+  /**
+   * Streets were installed: the paving laid without their sidewalk plan or their 横断歩道's cut-downs
+   * (it came first, or the streets were rebuilt) is laid again with them, in the road queue after the
+   * paving that waited for them (which plans with them itself).
+   */
+  const planOnStreets = () => {
+    void roadUpdates
+      .run(async () => {
+        const paving = lastPaving;
+        const graph = roadGraph;
+        const isDue =
+          paving !== null &&
+          paving.load === roadLoadSerial &&
+          graph !== null &&
+          roadDataLoad === paving.load &&
+          (paving.cutFor !== graph ||
+            (!isSidewalkPlanOff && (paving.plan?.graph !== graph || paving.plan.isStale === true)));
+        if (!isDue) return;
+        await layPaving(paving, "plan");
+      })
+      .catch((error: unknown) => warn("pavements_failed", { step: "plan", error: String(error) }));
+  };
+  /** The wait (ms) for more buildings before the sidewalk plan is made again for those that came. */
+  const PLAN_WALLS_WAIT_MS = 2000;
+  let planWallsTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Buildings that came (Buildings.onWalls) since the plan was made, not yet looked at: kept while a
+   * new plan is waited for or made, and looked at against it once it is in.
+   */
+  const wallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
+  /** Whether a sidewalk plan is being made (planPaving). */
+  let isPlanningSidewalks = false;
+  /**
+   * A tile's buildings came: look for them over the planned 歩道 after the next physics step (a
+   * collider made now is hit by no ray before world.step: looked at at once, 3 of 5 loads of 中野
+   * kept 歩道 under buildings). While a new plan is waited for, the wait starts again.
+   */
+  const planWallsCame = (centre: Vector3, radius: number) => {
+    if (isSidewalkPlanOff) return;
+    wallsWaiting.push({ centre: centre.clone(), radius });
+    if (planWallsTimer !== null) waitForWalls();
+  };
+  /** Plan again once no more buildings have come for PLAN_WALLS_WAIT_MS. */
+  const waitForWalls = () => {
+    if (planWallsTimer !== null) clearTimeout(planWallsTimer);
+    planWallsTimer = setTimeout(() => {
+      planWallsTimer = null;
+      planOnStreets();
+    }, PLAN_WALLS_WAIT_MS);
+  };
+  /**
+   * If a building that came after the plan stands over a planned 歩道 (a point every 2 m along its
+   * middle), plan again once the buildings have stopped coming for a while. Called after a physics
+   * step, with buildings waiting.
+   */
+  const checkWalls = () => {
+    // The plan laid, and the one made with the streets (streetPlan) the paving has not laid yet.
+    const plans = [...new Set([lastPaving?.plan, streetPlan?.plan])].filter((p) => p !== undefined);
+    // No plan and none being made: the next one looks for every building there is. While the first
+    // is made, the buildings wait for it (it may have looked past them already).
+    if (plans.length === 0 && !isPlanningSidewalks) wallsWaiting.length = 0;
+    const fresh = plans.filter((p) => !p.isStale);
+    if (fresh.length === 0) return;
+    const under = fresh.filter((plan) =>
+      wallsWaiting.some(({ centre, radius }) =>
+        plan.points.some((c) => Math.hypot(c.x - centre.x, c.z - centre.z) < radius && !isUnbuilt(c.x, c.z)),
+      ),
+    );
+    wallsWaiting.length = 0;
+    if (under.length === 0) return;
+    for (const plan of under) plan.isStale = true;
+    waitForWalls();
+  };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
   // a hole lies in the area laid. While the streets are loading, their own install cuts the holes.
@@ -1159,7 +1399,8 @@ async function main(): Promise<void> {
         const paving = lastPaving;
         if (paving) {
           const work = new FrameWork();
-          await pavements.rebuildAsync(pavementsOffCuts(paving.polys), frame, work);
+          const laid = pavementsOffCuts(drawnPaving(paving));
+          await pavements.rebuildAsync(laid, frame, work, undefined, cutDownsFor(laid, paving));
           pedestrians.pavementsChanged();
           await roadAreaSurface.rebuildAsync(paving.roads, frame, work);
         }
@@ -1255,6 +1496,8 @@ async function main(): Promise<void> {
     stopsNear = { frame, poles, near };
     return near;
   };
+  /** A deck's surface this far under the ground still counts as on it (a ramp's mouth sits at grade, give or take). */
+  const TREE_DECK_GROUND_M = 1.5;
   const streetTrees = new StreetTrees(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
@@ -1263,6 +1506,11 @@ async function main(): Promise<void> {
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
       return groundCuts.containsLonLat(g.lon, g.lat);
+    },
+    // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    isUnderDeck: (x, z, g) => {
+      const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
+      return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
@@ -1347,6 +1595,8 @@ async function main(): Promise<void> {
       poles: null,
       near: [],
     };
+  /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
+  const destinationsLoaded = loadDestinations();
   /** PLATEAU's road areas of the network installed, in its frame. */
   let kerbRoads: PolygonIndex<RoadAreaPolygon["kind"], RoadAreaPolygon> | null = null;
   const kerbside = new Kerbside(scene, world, {
@@ -1354,6 +1604,7 @@ async function main(): Promise<void> {
     wall: (x, y, z, dx, dz, reach) => frontOf(world, buildings, x, y, z, dx, dz, reach),
     isPaving: (x, z) => pavements.contains(x, z),
     isRoad: (x, z) => kerbRoads?.has(x, z) ?? false,
+    isOtherFront: (x, z, reach) => chainSpots.hasFrontNear(x, z, reach),
     pavingCount: () => pavements.count,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
@@ -1384,7 +1635,22 @@ async function main(): Promise<void> {
     night: () => env.nightFactor,
   });
   traffic.kerbsideCars = () => kerbside.roadCars();
-  buildings.onWalls = (centre, radius) => kerbside.wallsCame(centre, radius);
+  // The made-up chains' convenience store fronts, coin car park signs and filling stations at the real
+  // chains' places (public/data/chainspots.json, OSM). ?chainspots=off leaves them out: the A/B.
+  const isChainSpotsOff = new URLSearchParams(location.search).get("chainspots") === "off";
+  const chainSpots = new ChainSpots(scene, world, {
+    groundAt: footY,
+    isBuilding: (handle) => buildings.isCollider(handle),
+    // Their fronts and the kerbside's awnings and shutters take turns: the chains' come first.
+    onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
+    isOff: isChainSpotsOff,
+  });
+  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+  buildings.onWalls = (centre, radius) => {
+    kerbside.wallsCame(centre, radius);
+    chainSpots.wallsCame(centre, radius);
+    planWallsCame(centre, radius);
+  };
   let places: Places | null = null;
   void fetch(`${import.meta.env.BASE_URL}data/places.json`)
     .then((r) => (r.ok ? r.json() : null))
@@ -1437,6 +1703,7 @@ async function main(): Promise<void> {
     if (replaced && replaced.unknownGroundHits > 0)
       warn("road_surface_unknown", { hits: replaced.unknownGroundHits, segments: replaced.segments.length });
     roadGraph = graph;
+    roadGraphLoad = load;
     if (expressway) logExpresswayGraph(graph);
     const models = work.measure(() => {
       const steps = control.setNetwork(graph, applied, signalRecords);
@@ -1447,11 +1714,16 @@ async function main(): Promise<void> {
     stagesMs["network"] = work.cpuMs;
     await work.yield();
     await measure("parked", () => traffic.rebuildParkedAsync(graph, work), true);
+    // The kerb the signal poles, lamps and sign posts stand behind: the 歩道 drawn, planned now (W7).
+    const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
+    control.kerb = kerbLine;
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
     // The paving of the load reads them too: what waited for them goes up after this install.
     pavingOnDecks(load);
+    // Paving laid before these streets: laid again with their sidewalk plan (after the above).
+    planOnStreets();
     await measure(
       "surface",
       async () => {
@@ -1470,7 +1742,7 @@ async function main(): Promise<void> {
     if (applied) applied.signs.push(...furnitureSigns);
     await measure(
       "signs",
-      () => signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work),
+      () => signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work, kerbLine),
       true,
     );
     await measure(
@@ -1489,7 +1761,15 @@ async function main(): Promise<void> {
       true,
     );
     await measure("orbis", () => orbis.rebuild(graph, frame));
-    await measure("streetLights", () => streetLights.rebuildAsync(graph, work), true);
+    await measure(
+      "streetLights",
+      () =>
+        streetLights.rebuildAsync(graph, work, {
+          kerb: kerbLine,
+          mouths: crosswalkMouthsOf(graph, applied?.crossings ?? [], kerbLine),
+        }),
+      true,
+    );
     await measure(
       "utilityPoles",
       () =>
@@ -1561,6 +1841,15 @@ async function main(): Promise<void> {
     log("road_sections", sectionSummary(graph));
     if (!isKerbsideOff) kerbRoads = work.measure(() => new PolygonIndex(roadAreas ?? [], frame));
     await work.yield();
+    // Waited for: planned without the stations, the 駅前 would stay bare until the next network.
+    const stations = ((await destinationsLoaded)?.items ?? [])
+      .filter((d) => d.kind === "station")
+      .map(({ lat, lon }) => {
+        const { x, z } = frame.toLocal(lat, lon, frame.origin.h);
+        return { x, z, name: `${lon.toFixed(6)},${lat.toFixed(6)}` };
+      })
+      // The road network reaches 1.3 km from the origin.
+      .filter((p) => Math.hypot(p.x, p.z) < 1500);
     // Last, after everything it keeps clear of; its time is on its own line (kerbside_planned).
     await kerbside.rebuildAsync(
       isKerbsideOff ? null : graph,
@@ -1574,9 +1863,21 @@ async function main(): Promise<void> {
         ],
         hydrants: furniture.hydrants,
         crosswalks: applied?.crossings ?? [],
+        // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
+        junctions: control.approaches.filter((a) => a.site === "junction"),
+        stations,
       },
       work,
     );
+    // Their pole signs keep clear of the poles already standing at the kerb.
+    chainSpots.rebuild(graph, frame, [
+      ...signs.postPositions(),
+      ...control.signalPoles.map((p) => p.pos),
+      ...streetLights.feet(),
+      ...utilityPoles.sites().filter((p) => !p.hidden),
+      ...guideSigns.inPlan().feet,
+      ...orbis.feet,
+    ]);
     // After everything they keep clear of; their time is on their own line (street_trees_placed).
     void plantTrees(graph, applied, treeSource).catch((error: unknown) =>
       warn("street_trees_failed", { error: String(error) }),
@@ -1626,8 +1927,9 @@ async function main(): Promise<void> {
       expressway ? expressway.roadInput(lat, lon) : Promise.resolve(null),
       pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
+      pavementTiles.around(lat, lon, areaWards),
     ])
-      .then(([lines, regs, xw, plateauRoads]) => {
+      .then(([lines, regs, xw, plateauRoads, , plateauPaving]) => {
         const isStale = load !== roadLoadSerial;
         if (isStale) return;
         roadLines = lines;
@@ -1635,6 +1937,7 @@ async function main(): Promise<void> {
         roadExpressway = xw;
         roadAreas = plateauRoads?.areas ?? null;
         roadAreasLod1Failed = plateauRoads?.lod1Failed ?? false;
+        roadPaving = plateauRoads ? plateauPaving : null;
         roadDataCenter = { lat, lon };
         roadDataLoad = load;
         return buildRoadNetwork();
@@ -1656,8 +1959,13 @@ async function main(): Promise<void> {
     pavingWanted = load;
     pavingWantedAt = performance.now();
     void Promise.all([pavementTiles.around(lat, lon, wards), pavementTiles.roadAreasAround(lat, lon, wards)])
-      .then(([polys, roads]) =>
-        roadUpdates.run(async () => {
+      .then(async ([polys, roads]) => {
+        // Not into the road queue before a 移動's frame has moved to the place: the place's paving
+        // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
+        // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
+        await warpFrameSettled();
+        await streetsBeforePaving(load);
+        return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
           // While the car waits to be put on its street, its kerbs are wanted now (hasKerbs).
@@ -1666,8 +1974,8 @@ async function main(): Promise<void> {
           const arrival = pavingOrder.arrive(load, paving, isCarWaiting);
           if (arrival === "held") return;
           await layPaving(paving, arrival);
-        }),
-      )
+        });
+      })
       .catch((error: unknown) => {
         // A car waiting for these kerbs does not wait out its 10 s for paving that will not come.
         if (load === pavingWanted) pavingLaid = load;
@@ -1690,6 +1998,31 @@ async function main(): Promise<void> {
     void regulationTiles.around(spawn.lat, spawn.lon).catch(() => undefined);
     void pavementTiles.around(spawn.lat, spawn.lon, wards);
   };
+  /**
+   * The z16 tile whose 3×3 was last fetched ahead of the car (prefetchRoadsAhead), so the caches are
+   * asked again only when the point ahead moves to another tile.
+   */
+  let prefetchedTile = "";
+  /**
+   * The tiles of the next streets' load fetched before it is asked for (knowledge/lookahead-loading.md):
+   * the 3×3 z16 tiles round `at` (the car ROAD_PREFETCH_S ahead), into the same caches refreshRoads
+   * reads from, so a load asked for on the move waits only for its build. Water and the decks are
+   * not fetched here: their `around` also drops what is far from the point, and the car is not there yet.
+   */
+  const prefetchRoadsAhead = (at: { lat: number; lon: number }) => {
+    const tileX = Math.floor(lonToTileX(at.lon, ROAD_TILE_ZOOM));
+    const tile = `${tileX}/${Math.floor(latToTileY(at.lat, ROAD_TILE_ZOOM))}`;
+    if (tile === prefetchedTile) return;
+    prefetchedTile = tile;
+    const wards = areas?.wardsIn(at.lon - 0.012, at.lat - 0.01, at.lon + 0.012, at.lat + 0.01) ?? [];
+    void roadTiles.around(at.lat, at.lon);
+    void regulationTiles.around(at.lat, at.lon).catch(() => undefined);
+    void pavementTiles.around(at.lat, at.lon, wards);
+    void pavementTiles.roadAreasAround(at.lat, at.lon, wards, true);
+    if (!isTreesOff) void treeTiles.around(at.lat, at.lon);
+  };
+  /** Where the focus (car, taxi, walker) is heading: the streets' and the town's loads lead it. */
+  const groundVelocity = new GroundVelocity();
   const brain = new NpcBrain();
   const voice = new Voice(() => audio.context);
   nav.voice = voice;
@@ -1989,7 +2322,7 @@ async function main(): Promise<void> {
   let needsTrip = false;
   // 目的地 and 移動 also search every station and the notable places (destinations.json, OSM).
   let destinations: Destination[] = [];
-  void loadDestinations().then((d) => {
+  void destinationsLoaded.then((d) => {
     if (d) destinations = d.items;
   });
   /** A station or a place as the lists show it: its English name in English, the kind translated. */
@@ -2040,6 +2373,37 @@ async function main(): Promise<void> {
   };
 
   let recentering: object | null = null;
+  /**
+   * A 移動's frame is still to move to the car (finishWarp's test). Why not recentering alone: a
+   * build of the old frame's streets invalidates the recentre in flight, which then ends with the
+   * frame unmoved, and the next one starts a frame later.
+   */
+  const isWarpFrameMoving = () => {
+    if (!warping) return false;
+    const pos = vehicle.position();
+    return recentering !== null || Math.hypot(pos.x, pos.z) > 1;
+  };
+  /** Resolves once a 移動's frame has moved to the place (at once when no 移動 is on). */
+  const warpFrameSettled = async () => {
+    const work = new FrameWork();
+    while (isWarpFrameMoving()) await work.yield();
+  };
+  /**
+   * While a car waits for its street, `load`'s paving goes into the road queue only after `load`'s
+   * streets are in (or their load ended without them, or was replaced). A 移動 from 丸の内 to 銀座 on a
+   * 4x slower CPU laid the place's paving first (243–267 s), and the car's 60 s street search gave up
+   * with no streets, 12 m off its place facing a shop wall. The car is put by its kerbs only 10 s
+   * after it began to wait (hasKerbs), so the paving's part waits less than the streets' did.
+   */
+  const streetsBeforePaving = async (load: number) => {
+    const work = new FrameWork();
+    const isWaiting = () =>
+      (needsStreetSpawn || warping !== null) &&
+      roadsLoading &&
+      load === roadLoadSerial &&
+      roadGraphLoad !== load;
+    while (isWaiting()) await work.yield();
+  };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
     if (isPending) return;
@@ -2095,6 +2459,7 @@ async function main(): Promise<void> {
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
           kerbside.reanchor(m, q);
+          chainSpots.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
           anchorStage("landmarks", () => landmarks.setFrame(next));
           anchorStage("field", () => field.setFrame(next));
@@ -2200,6 +2565,10 @@ async function main(): Promise<void> {
       triedStreet: false,
     };
     deckHold = null;
+    // A street spawn still waiting (the start's, 6 s in) is the old place's: left on, it moved the car
+    // during the 移動 (27 m), which then needed a second recentre queued behind the place's paving,
+    // and the car stayed held 143–420 s on a 4x slower CPU. The landing asks for its own.
+    needsStreetSpawn = false;
     warpCount++;
     const kind = deck ? "expressway" : "street";
     log(
@@ -2446,7 +2815,7 @@ async function main(): Promise<void> {
     const isPlaceRead =
       haversineMeters(centre.lat, centre.lon, roadDataCenter.lat, roadDataCenter.lon) <= 300;
     const isIdle = !roadsLoading && !needsRoadReload && recentering === null && roadUpdates.pending === 0;
-    return roadGraph !== null && isPlaceRead && isIdle && isPavingDone;
+    return isOwnGraph() && isPlaceRead && isIdle && isPavingDone;
   };
   /** What the loading screen waits for, read from the world's own state (src/game/arrival.ts). */
   const arrivalGates = (): ArrivalGates => {
@@ -2758,16 +3127,8 @@ async function main(): Promise<void> {
     const size = hasShadows ? Number(g.shadows) : env.sun.shadow.mapSize.x;
     const isShadowChanged = hasShadows !== renderer.shadowMap.enabled || env.sun.shadow.mapSize.x !== size;
     if (!isShadowChanged) return;
-    // The shadow node resizes its map to mapSize itself.
     env.sun.shadow.mapSize.set(size, size);
-    const isToggled = hasShadows !== renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = hasShadows;
-    if (!isToggled) return;
-    // Materials build the shadow lookups in or out: have them rebuilt.
-    scene.traverse((o) => {
-      const m = (o as Mesh).material as Material | Material[] | undefined;
-      for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true;
-    });
   };
   applyGraphics(GRAPHICS.settings);
   GRAPHICS.onChange(applyGraphics);
@@ -4064,6 +4425,12 @@ async function main(): Promise<void> {
       return;
     }
     stepArrival(wall);
+    // With no screen up, a car held for its street still gets the screen's longer slices: on a 4x
+    // slower CPU the place's install took 70.9 s at play's 4 ms, of which 2.6 s was work and the rest
+    // 505 frames handed back. The car is held there, so the frames it lets go are not driven in.
+    const isScreenUp = arriving !== null && arriving.lifted === null;
+    if (!isScreenUp)
+      FrameWork.coveredBudgetMs = needsStreetSpawn || warping !== null ? COVERED_SLICE_MS : null;
 
     // What the sign faces send back of the player's lamps, and the driver's eye the game camera
     // sees them from (world/signFaces.ts). Before the replay's branch, which returns early.
@@ -4121,7 +4488,8 @@ async function main(): Promise<void> {
     const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
     // to cancel the move and leave it where the place itself was.
-    if (needsStreetSpawn && roadGraph && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
+    if (needsStreetSpawn && !warping && isOwnGraph() && hasKerbs && isInCar)
+      needsStreetSpawn = !placeOnStreet();
     // With no street found it looks on while the place's streets are still coming (a slow load left
     // the car on the station's plaza at the old 15 s), and lets the car go where it stands only once
     // they are in, or at the cap (src/game/streetSpawn.ts).
@@ -4228,6 +4596,8 @@ async function main(): Promise<void> {
       accumulator -= world.timestep;
       steps++;
     }
+    // Buildings that came over the sidewalk plan's 歩道 can be hit now that the world has stepped.
+    if (steps > 0 && wallsWaiting.length > 0) checkWalls();
     vehicle.syncVisuals();
     // The charms feel the chassis' motion over the steps just taken (none: they stay as they are).
     mirrorCharms.update(vehicle.body, steps * world.timestep, cockpit.active);
@@ -4366,7 +4736,7 @@ async function main(): Promise<void> {
 
     // The camera's view for open-world spawning (traffic and people appear and leave out of it).
     viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    viewFrustum.setFromProjectionMatrix(viewMatrix, camera.coordinateSystem, camera.reversedDepth);
+    viewFrustum.setFromProjectionMatrix(viewMatrix);
     const carPos = vehicle.position();
     const carRot = vehicle.quaternion();
     // Today's distance at the wheel (re-anchoring and respawns jump; ignore those).
@@ -4449,8 +4819,14 @@ async function main(): Promise<void> {
     const needsRecenter = Math.hypot(focus.x, focus.z) > (warping ? 1 : RECENTER_DISTANCE);
     if (needsRecenter) recenter();
 
+    // Where the focus is heading (knowledge/lookahead-loading.md). Nothing is led while a 移動 or a
+    // start holds the car for its street: those loads are of the place itself (arrivalGates).
+    const isLoadHeld = warping !== null || needsStreetSpawn || arriving !== null;
+    if (isLoadHeld) groundVelocity.reset();
+    else groundVelocity.update(geo, dt);
+    const townLead = groundVelocity.ahead(geo, TOWN_LEAD_S, TOWN_LEAD_MAX_M);
     terrain.update(geo.lat, geo.lon);
-    buildings.update(focus, wall);
+    buildings.update(focus, wall, isLoadHeld ? null : frame.toLocal(townLead.lat, townLead.lon, geo.h));
     finishWarp(wall);
     lastGeo = { lat: geo.lat, lon: geo.lon };
     pedestrians.raining = env.isRaining();
@@ -4459,8 +4835,11 @@ async function main(): Promise<void> {
     carForward.normalize();
     pedestrians.update(dt, focus, carPos, isInCar ? speed / 3.6 : 0, carForward);
     witnessPhones.update(dt, env.nightFactor);
-    const isOffRoads = haversineMeters(geo.lat, geo.lon, roadCenter.lat, roadCenter.lon) > 300;
-    if (isOffRoads || needsRoadReload) refreshRoads(geo.lat, geo.lon);
+    // The streets' load is judged and centred ROAD_LEAD_S ahead (the car itself at rest), and the
+    // next one's tiles are fetched further ahead while this one stands.
+    const roadLead = groundVelocity.ahead(geo, ROAD_LEAD_S, ROAD_LEAD_MAX_M);
+    if (needsRoadLoad(roadLead, roadCenter) || needsRoadReload) refreshRoads(roadLead.lat, roadLead.lon);
+    if (!isLoadHeld) prefetchRoadsAhead(groundVelocity.ahead(geo, ROAD_PREFETCH_S, ROAD_PREFETCH_MAX_M));
     expressway?.update(geo.lat, geo.lon);
     // The game's clock for the plans that change at night (夜間点滅, 夜間の押ボタン).
     control.setTimeOfDay(env.displayHour(geo.lat, geo.lon) * 60);
@@ -4981,6 +5360,7 @@ async function main(): Promise<void> {
       buildings.setNightFactor(appliedNight);
     }
     kerbside.update(camera, wall);
+    chainSpots.update(camera);
     // The shown moment's hour (a replay, a QA shot), as the sky: lit windows and open shops match it.
     buildings.setFacadeClock(env.shownNow(), env.wetness);
     // After the clock: the signs are lit by the hour it set.
@@ -7884,6 +8264,7 @@ async function main(): Promise<void> {
         getPatrols: () => patrols,
         getMission: () => missions.current,
         kerbside,
+        chainSpots,
         furniture,
         rooftops,
         streetLights,
@@ -7941,8 +8322,10 @@ async function main(): Promise<void> {
                 ...guideSigns.debugClashParts(),
                 ...(deckPlates?.debugClashParts("deck") ?? []),
                 ...(expresswaySigns?.debugClashParts() ?? []),
+                ...control.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
+              mouths: control.crosswalkMouths,
               world,
               colliders: buildings.tileColliders(),
               frame,

@@ -14,7 +14,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../src/expressway/assumptions.ts";
 import { ST, STATION_STRIDE, type XwChunk } from "../src/expressway/format.ts";
 import { ReportSchema } from "../src/expressway/report.ts";

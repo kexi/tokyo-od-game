@@ -218,7 +218,7 @@ export function stage(cards = {}) {
     tz.sunCover = (cam) => {
       cam.updateMatrixWorld();
       p.copy(G.env.sunDir).multiplyScalar(1000).add(cam.position).project(cam);
-      const isAhead = p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1;
+      const isAhead = p.z >= 0 && p.z <= 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1;
       disc.style.opacity = String(isAhead ? Math.min(1, G.lensFlare.seen * 1.2) : 0);
       disc.style.translate = `${((p.x + 1) / 2) * innerWidth}px ${((1 - p.y) / 2) * innerHeight}px`;
     };

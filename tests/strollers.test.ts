@@ -1,7 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Group, type Object3D, Scene, Vector3 } from "three";
+import { Group, type Object3D, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 // The real physics car, without its glTF body (loaded by the browser): wheels and lamps only.
@@ -17,7 +17,7 @@ vi.mock("../src/game/carModel", () => ({
 // (no glb loader in Node); animateHuman and the stroller's numbers are the real ones.
 vi.mock("../src/world/human", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/world/human")>();
-  const { Group: G } = await import("three");
+  const { Group: G } = await import("../src/gpu");
   return {
     ...actual,
     createHuman: (_colors: unknown, height = 1) => {
@@ -53,7 +53,7 @@ vi.mock("../src/world/human", async (importOriginal) => {
 });
 vi.mock("../src/world/strollerModel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/world/strollerModel")>();
-  const three = await import("three");
+  const three = await import("../src/gpu");
   const geometry = new three.BoxGeometry();
   const material = new three.MeshStandardMaterial();
   const node = (name: string) => {

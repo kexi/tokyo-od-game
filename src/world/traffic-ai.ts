@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { type Object3D, Quaternion, Vector3, type Group, type Scene } from "three";
+import { type Object3D, Quaternion, Vector3, type Group, type Scene } from "../gpu";
 import { QUALITY } from "../device";
 import { createLowCar } from "../game/carModel";
 import { FrameWork } from "../game/frameWork";
@@ -127,6 +127,12 @@ type AiCar = {
    * #194): no car enters one of them the other way until it is through. Empty: none.
    */
   claims: Array<{ run: SingleFileRun; heading: 0 | 1 }>;
+  /**
+   * The runs it stands waiting at a mouth to enter (the first and those joined on to it), the way it
+   * would go, and since when (the traffic's clock): no car claims them the other way meanwhile unless
+   * it came to wait earlier (singleFileWait, isOpposed). Null: not waiting at a mouth.
+   */
+  mouthWait: { runs: Array<{ run: SingleFileRun; heading: 0 | 1 }>; since: number } | null;
   /** Its class, mass with driver, people and load, and motion for the collisions (massContacts). */
   massClass: MassClass;
   mass: MassiveBody;
@@ -528,11 +534,14 @@ const WALK_ACROSS_MPS = 0.4;
 const FACING_GIVE_UP_S = 20;
 
 /**
- * How many roads past the look's reach a car's route is chosen ahead while it ends in a single-file
- * street (TrafficAI.singleFileWait), so that a chain of runs joined end to end is claimed as one.
- * Past this many it goes on as before: from inside a run, it claims what is free.
+ * How far ahead (m of route from the car's centre) runs joined end to end are claimed as one, and the
+ * route chosen ahead through them (TrafficAI.singleFileWait). Past it a car goes on as before: from
+ * inside a run, it claims what is free. Why not further (#255 took up to 8 roads ahead): a claim made
+ * far ahead held the run's other mouth for a car not yet there, and at 高円寺南 (Node, seeds 37–38)
+ * cars waited at mouths 103 times against 8 (27 of them 40 s or more, the longest 421 s), 16 of the 21
+ * that headed such a queue held only by a claim of a car still on another road.
  */
-const SINGLE_FILE_CHAIN_STEPS = 8;
+const SINGLE_FILE_CHAIN_M = 120;
 const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
@@ -691,6 +700,7 @@ export class TrafficAI {
       c.s = c.dir === 1 ? hit.s : hit.seg.length - hit.s;
       c.route = [];
       c.claims = [];
+      c.mouthWait = null;
       kept.push(c);
     }
     this.cars = kept;
@@ -2286,8 +2296,9 @@ export class TrafficAI {
    * Where a traffic car waits before driving into a single-file street (singleFile.ts, #194): route
    * distance from its centre to a stop line at the mouth of the run it would enter (Infinity: it need
    * not wait). Each run it enters along the roads it has chosen (`route`, laid as far as the look's
-   * `reach` by lanePath, and on through the runs there up to SINGLE_FILE_CHAIN_STEPS) is claimed for the way it goes once no car is in it, nor has claimed it,
-   * going the other way (isOpposed); until then the car stands at the mouth. Runs joined on to the
+   * `reach` by lanePath, and on through the runs there as far as SINGLE_FILE_CHAIN_M) is claimed for
+   * the way it goes once no car is in it, nor has claimed it, going the other way, nor came earlier
+   * to wait at its other mouth (isOpposed); until then the car stands at the mouth (`mouthWait`). Runs joined on to the
    * first one (through a junction with no other road between) are claimed with it, all or none, so
    * that a car is not let into one only to meet a car coming out of the next. Claims are kept while
    * the run is still ahead on its route, and given up once inside it (being in it is the claim then)
@@ -2306,18 +2317,25 @@ export class TrafficAI {
     const runs = this.singleFile;
     if (c.pilot || runs.size === 0) {
       c.claims.length = 0;
+      c.mouthWait = null;
       return Infinity;
     }
     const here = runs.get(c.seg) ?? null;
+    const was = c.mouthWait;
+    c.mouthWait = null;
     // The roads on through the runs it is coming to, chosen now (upcoming(): the same choices it would
     // make on getting there), so that runs joined end to end are claimed together. Why: laid only as
     // far as the look's reach, a car claimed the first run of a chain of 4.3 m streets and drove on into
     // the next one unclaimed from inside it (138 of 166 meetings in a run at 高円寺南 and 銀座, Node, 12
     // seeds), and two such cars met where the runs join and stood there for good.
-    for (let k = 0; k < SINGLE_FILE_CHAIN_STEPS; k++) {
+    let ahead = c.seg.length - c.s;
+    for (const step of c.route) ahead += step.seg.length;
+    while (ahead < SINGLE_FILE_CHAIN_M) {
       const last = c.route.at(-1);
       const isInRuns = last ? runs.has(last.seg) : here !== null;
-      if (!isInRuns || this.upcoming(graph, c, c.route.length) === null) break;
+      const step = isInRuns ? this.upcoming(graph, c, c.route.length) : null;
+      if (step === null) break;
+      ahead += step.seg.length;
     }
     // The runs entered along the chosen roads: where (route distance from its centre to the mouth),
     // which end it heads for, from which road, and in which group of runs joined end to end.
@@ -2345,13 +2363,16 @@ export class TrafficAI {
     const first = entries[0];
     const isNear = first !== undefined && first.at < reach;
     if (!isNear) return Infinity;
-    const joined = entries.filter((e) => e.group === first.group && !isClaimed(e));
+    const isInChain = (e: Entry) => e === first || e.at < SINGLE_FILE_CHAIN_M;
+    const joined = entries.filter((e) => e.group === first.group && isInChain(e) && !isClaimed(e));
     if (joined.length === 0) return Infinity;
-    const isOpposedAny = joined.some((e) => this.isOpposed(c, e.run, e.heading));
+    // Since when it waits (now: it does not), against cars come to wait at the other mouths before it.
+    const since = was?.since ?? this.time;
+    const isOpposedAny = joined.some((e) => this.isOpposed(c, e.run, e.heading, since));
     // In a run already: on, claiming what is free (above).
     const isInside = here !== null;
     if (!isOpposedAny || isInside) {
-      for (const e of joined) if (!this.isOpposed(c, e.run, e.heading)) c.claims.push(e);
+      for (const e of joined) if (!this.isOpposed(c, e.run, e.heading, since)) c.claims.push(e);
       return Infinity;
     }
     const mouth = joined[0];
@@ -2362,21 +2383,32 @@ export class TrafficAI {
       for (const e of joined) c.claims.push(e);
       return Infinity;
     }
+    const isSameWait = was !== null && was.runs[0].run === mouth.run && was.runs[0].heading === mouth.heading;
+    const waited = joined.map((e) => ({ run: e.run, heading: e.heading }));
+    c.mouthWait = { runs: waited, since: isSameWait ? was.since : this.time };
     return stopAt + STOP_LINE_GAP;
   }
 
   /**
    * Whether a car other than `c` (null: any) is in `run` heading for its other end, or has claimed it
-   * that way: no car goes in heading for `heading` then. Riders at the left edge are no such car (they
-   * go by one coming the other way).
+   * that way, or has stood waiting to go in that way since before `since` (when `c` came to wait; now
+   * for one not waiting): no car goes in heading for `heading` then. Riders at the left edge are no
+   * such car (they go by one coming the other way). A car given up on a standoff (`stuck`) holds no
+   * claim nor wait, only the run it is in.
+   * Why the earlier wait: as each car through a run was followed by the next one claiming it, a car
+   * at the other mouth was never let in (#255's measure at 高円寺南: a queue head waited 421 s).
    */
-  private isOpposed(c: AiCar | null, run: SingleFileRun, heading: 0 | 1): boolean {
+  private isOpposed(c: AiCar | null, run: SingleFileRun, heading: 0 | 1, since = this.time): boolean {
     for (const o of this.cars) {
       const isOther = o !== c && o.alive && o.kerbRider === null;
       if (!isOther) continue;
       const isInAgainst = this.singleFile.get(o.seg) === run && headingIn(run, o.seg, o.dir) !== heading;
       if (isInAgainst) return true;
+      if (o.stuck) continue;
       for (const k of o.claims) if (k.run === run && k.heading !== heading) return true;
+      const w = o.mouthWait;
+      const isEarlier = w !== null && w.since < since;
+      if (isEarlier && w.runs.some((k) => k.run === run && k.heading !== heading)) return true;
     }
     return false;
   }
@@ -3473,6 +3505,7 @@ export class TrafficAI {
       heldBy: null,
       stuck: false,
       claims: [],
+      mouthWait: null,
       xwLane: 0,
       lookGap: null,
       firstSeen: null,
@@ -3703,6 +3736,7 @@ export class TrafficAI {
         heldBy: null,
         stuck: false,
         claims: [],
+        mouthWait: null,
         xwLane: 0,
         lookGap: null,
         firstSeen: null,

@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { PARAPET_HEIGHT } from "../src/expressway/assumptions";
 import type { XwChunk } from "../src/expressway/format";

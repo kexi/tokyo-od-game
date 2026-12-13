@@ -1,5 +1,5 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Object3D, Scene, Vector3 } from "three";
+import { Group, Object3D, Scene, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { MassiveBody } from "../src/physics/massContacts";
 import { FILM_RANGE, MAX_FILMERS, planFilming } from "../src/game/witnessPhones";

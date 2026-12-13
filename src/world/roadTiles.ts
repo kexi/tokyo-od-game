@@ -2,7 +2,7 @@ import type { VectorTile } from "@mapbox/vector-tile";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { warn } from "../log";
 import { gsiVectorTile } from "./gsiVectorTiles";
-import { kindFromGsi } from "./roadClass";
+import { isGsiExpressway, kindFromGsi } from "./roadClass";
 import type { RoadLine } from "./roads";
 
 /**
@@ -87,23 +87,30 @@ export class RoadTiles {
 }
 
 /**
- * The ground-level centrelines of one decoded z16 tile (x, y). Exported for the build-time terrain
- * probe (scripts/expresswayTerrainProbe.ts), which reads the same streets the game lays.
+ * The ground-level centrelines of one decoded z16 tile (x, y), with the raised ends of ground bridges
+ * (isBridgeEndOverBank). Exported for the build-time terrain probe (scripts/expresswayTerrainProbe.ts),
+ * which reads the same streets the game lays.
  */
 export function roadLinesOfTile(tile: VectorTile, x: number, y: number): RoadLine[] {
   const layer = tile.layers.road;
   if (!layer) return [];
   const lines: RoadLine[] = [];
+  const bridgeEnds = groundBridgeEnds(tile);
+  const water = waterRingsOf(tile, layer.extent);
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i);
     const p = f.properties as Record<string, number>;
     const isCentreline = Math.floor(p.ftCode / 100) === 27;
-    // Elevated roads (the 都市高速 etc.) have no drivable surface in the game yet.
-    const isGround = (p.lvOrder ?? 0) === 0;
-    if (!isCentreline || !isGround || f.type !== 2) continue;
+    if (!isCentreline || f.type !== 2) continue;
     if (isParkPath(p.ftCode, p.rdCtg)) continue;
     const width = p.Width && p.Width > 0 ? p.Width : (WIDTH_BY_RANK[p.rnkWidth] ?? 4.3);
     for (const ring of f.loadGeometry()) {
+      // Elevated roads (the 都市高速 etc.) have no drivable surface in the game yet, except the
+      // raised end of a ground bridge over its riverside path (isBridgeEndOverBank).
+      const isGround = (p.lvOrder ?? 0) === 0;
+      const points = ring.map((pt) => [pt.x, pt.y] as const);
+      const isKept = isGround || isBridgeEndOverBank(p, points, bridgeEnds, water);
+      if (!isKept) continue;
       const coords: number[] = [];
       for (const pt of ring) {
         coords.push(tileXToLon(x + pt.x / layer.extent, ZOOM), tileYToLat(y + pt.y / layer.extent, ZOOM));
@@ -120,4 +127,97 @@ export function roadLinesOfTile(tile: VectorTile, x: number, y: number): RoadLin
     }
   }
   return lines;
+}
+
+/** GSI's 橋・高架 centreline (ftCode 2703). */
+const BRIDGE_CODE = 2703;
+
+/** A point in a tile's own coordinates (0..extent). */
+export type TilePoint = readonly [number, number];
+
+/** The key an end point has in isBridgeEndOverBank's set of ground-bridge ends. */
+export const tilePointKey = ([px, py]: TilePoint): string => `${px},${py}`;
+
+/** The end points of the tile's ground-level (lvOrder 0) 橋 centrelines. */
+function groundBridgeEnds(tile: VectorTile): Set<string> {
+  const ends = new Set<string>();
+  const layer = tile.layers.road;
+  if (!layer) return ends;
+  for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i);
+    const p = f.properties as Record<string, number>;
+    const isGroundBridge = p.ftCode === BRIDGE_CODE && (p.lvOrder ?? 0) === 0 && f.type === 2;
+    if (!isGroundBridge) continue;
+    for (const ring of f.loadGeometry()) {
+      if (ring.length === 0) continue;
+      ends.add(tilePointKey([ring[0].x, ring[0].y]));
+      ends.add(tilePointKey([ring[ring.length - 1].x, ring[ring.length - 1].y]));
+    }
+  }
+  return ends;
+}
+
+/** Every ring of the tile's waterarea polygons, scaled to the road layer's `extent`. */
+function waterRingsOf(tile: VectorTile, extent: number): TilePoint[][] {
+  const layer = tile.layers.waterarea;
+  if (!layer) return [];
+  const scale = extent / layer.extent;
+  const rings: TilePoint[][] = [];
+  for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i);
+    if (f.type !== 3) continue;
+    for (const ring of f.loadGeometry()) rings.push(ring.map((pt) => [pt.x * scale, pt.y * scale] as const));
+  }
+  return rings;
+}
+
+/** Even-odd test over all rings (outer rings and holes alike). */
+function isInRings(rings: readonly (readonly TilePoint[])[], px: number, py: number): boolean {
+  let inside = false;
+  for (const ring of rings) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      const crosses = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+      if (crosses) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Tile units between the points that test a line against the water (~2 m at z16's 4096 extent). */
+const WATER_PROBE_STEP = 16;
+
+/**
+ * GSI raises the end of a ground bridge to 階層 1 where it passes over the riverside path (隅田川
+ * テラス): 駒形橋's west end is 50 m of lvOrder 1 between 江戸通り and the lvOrder 0 span (17 such
+ * places in 2,750 z16 tiles over the 23 wards' middle and east). Dropped like an elevated road, the
+ * bridge started over the water, so the shore's 護岸 and 胸壁 stood across the street
+ * (?start=35.70474,139.79452, 2026-12-13). Such a piece is laid as a ground street, so the water
+ * layer builds its deck from the bank: a 橋 centreline (not a 高速道路) that continues a ground-level
+ * 橋 (an end shared in the tile) and lies partly over the tile's water. Whole elevated bridges (船堀橋,
+ * 平井大橋: lvOrder 1 bank to bank) and 跨線橋 touch no ground 橋 and stay out: their approaches over
+ * streets have no deck to stand on.
+ */
+export function isBridgeEndOverBank(
+  props: Readonly<Record<string, number>>,
+  line: readonly TilePoint[],
+  groundBridgeEndKeys: ReadonlySet<string>,
+  water: readonly (readonly TilePoint[])[],
+): boolean {
+  const isStreetBridge = props.ftCode === BRIDGE_CODE && !isGsiExpressway(props.rdCtg, props.motorway);
+  if (!isStreetBridge || line.length < 2) return false;
+  const ends = [line[0], line[line.length - 1]];
+  const continuesGroundBridge = ends.some((end) => groundBridgeEndKeys.has(tilePointKey(end)));
+  if (!continuesGroundBridge) return false;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1];
+    const [bx, by] = line[i];
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / WATER_PROBE_STEP));
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      if (isInRings(water, ax + (bx - ax) * t, ay + (by - ay) * t)) return true;
+    }
+  }
+  return false;
 }

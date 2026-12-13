@@ -1,6 +1,7 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "three";
+import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "../../gpu";
 import type { LocalFrame } from "../../geo/frame";
+import type { CrosswalkMouths } from "../crosswalkMouths";
 import type { DeckOverhead } from "../deckOverhead";
 import { buildingProbe, deckSlabs } from "./probes";
 import {
@@ -10,6 +11,7 @@ import {
   SIGN_CLASH_RULES,
   type ClashPart,
   type ClashRuleId,
+  type ClashWorld,
   type ClashViolation,
   type SignFamily,
 } from "./rules";
@@ -67,11 +69,53 @@ export function partOf(mesh: InstancedMesh, i: number, family: SignFamily, sign:
   };
 }
 
+/** The rules over the parts some instances draw (a post's column, a guide sign): what they find. */
+export function clashesOf(
+  refs: ReadonlyArray<readonly [InstancedMesh, number]>,
+  family: SignFamily,
+  probes: ClashWorld,
+  standsOn?: number,
+): ClashViolation[] {
+  const parts: ClashPart[] = [];
+  for (const [mesh, i] of refs) {
+    const part = partOf(mesh, i, family, "");
+    if (part) parts.push(standsOn === undefined ? part : { ...part, standsOn });
+  }
+  return parts.length === 0 ? [] : checkSignClashes({ parts, world: probes });
+}
+
+/**
+ * How much of a plate or board may stand in a wall before it is hidden (share of its points): below
+ * it, the post outside and only the plate's edge in the wall, the sign stays (けいさん chose to keep
+ * the signs where it can be done). Measured (8 places, 2026-12-13): 23 of the 29 signs hidden for a
+ * building had only 12–40 % of a plate in a wall, among them 一時停止 and 横断歩道 that read whole.
+ */
+export const HIDE_PANEL_SHARE = 0.5;
+
+/**
+ * Whether the building rules' findings hide a sign: a post standing in a building (X3), or a plate
+ * or board at least HIDE_PANEL_SHARE in one (X4).
+ */
+export const hidesInBuilding = (found: readonly ClashViolation[]): boolean =>
+  found.some((f) => f.rule === "X3" || (f.rule === "X4" && f.value >= HIDE_PANEL_SHARE));
+
+/**
+ * A key that changes when the building colliders standing do (a tile's came or went): a column
+ * already found clear of them is not looked at again until it changes.
+ */
+export function collidersKey(colliders: readonly RAPIER.Collider[]): string {
+  let sum = 0;
+  for (const c of colliders) sum = (sum + c.handle * 2654435761) % 4294967296;
+  return `${colliders.length}:${sum}`;
+}
+
 export type SignClashOptions = {
   /** Every sign part standing now (each class's debugClashParts). */
   parts: readonly ClashPart[];
   /** The decks over the streets (from the road graph), null without one. */
   decks: DeckOverhead | null;
+  /** The crosswalks' mouths (TrafficControl.crosswalkMouths), null without them: X5 finds nothing. */
+  mouths: CrosswalkMouths | null;
   world: RAPIER.World;
   /** The building tiles' colliders standing now (Buildings.tileColliders). */
   colliders: readonly RAPIER.Collider[];
@@ -84,7 +128,7 @@ export type SignClashOptions = {
 
 export type SignClashReport = {
   rules: Array<{ id: ClashRuleId; title: string; unit: string; limit: number; count: number }>;
-  /** Parts and signs looked at: all of them for X1・X2, those within `radius` for X3・X4. */
+  /** Parts and signs looked at: all of them for X1・X2・X5, those within `radius` for X3・X4. */
   checked: {
     parts: number;
     signs: Record<SignFamily, number>;
@@ -97,12 +141,20 @@ export type SignClashReport = {
 };
 
 const signsOf = (parts: readonly ClashPart[]): Record<SignFamily, number> => {
-  const seen: Record<SignFamily, Set<string>> = { plate: new Set(), guide: new Set(), deck: new Set() };
+  const seen: Record<SignFamily, Set<string>> = {
+    plate: new Set(),
+    guide: new Set(),
+    deck: new Set(),
+    signal: new Set(),
+  };
   for (const p of parts) seen[p.family].add(p.sign);
-  return { plate: seen.plate.size, guide: seen.guide.size, deck: seen.deck.size };
+  return { plate: seen.plate.size, guide: seen.guide.size, deck: seen.deck.size, signal: seen.signal.size };
 };
 
-/** The rules over the signs standing now: the decks everywhere, the buildings near the player. */
+/**
+ * The rules over the signs standing now: the decks and the crosswalks' mouths everywhere, the
+ * buildings near the player.
+ */
 export function signClashReport(o: SignClashOptions): SignClashReport {
   const near = o.parts.filter((p) => Math.hypot(p.centre.x - o.focus.x, p.centre.z - o.focus.z) <= o.radius);
   const onDecks =
@@ -113,7 +165,11 @@ export function signClashReport(o: SignClashOptions): SignClashReport {
     parts: near,
     world: { isInBuilding: buildingProbe(o.world, o.colliders) },
   });
-  const violations = [...onDecks, ...inBuildings];
+  const mouths = o.mouths;
+  const inMouths = mouths
+    ? checkSignClashes({ parts: o.parts, world: { mouthDepth: (x, z) => mouths.into(x, z).depth } })
+    : [];
+  const violations = [...onDecks, ...inBuildings, ...inMouths];
   const counts = countByRule(violations);
   return {
     rules: SIGN_CLASH_RULES.map((r) => ({

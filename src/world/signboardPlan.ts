@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import {
   HIGHEST_EDGE,
   LOWEST_EDGE,

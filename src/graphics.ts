@@ -4,9 +4,8 @@ import type { MessageKey } from "./i18n";
  * 画質: each graphics feature on its own setting, and the 最高 / 高 / 中 / 低 presets that set them
  * all. Remembered in this browser; phones start on 低, computers on 高. Most settings take effect
  * at once (the renderer, the shaders and the passes read them every frame or on change); the
- * ones that size what is loaded (view distance, traffic, anti-aliasing), the 描画方式 (the
- * renderer's backend) and シェーダーの事前作成 (whether the loading screen builds the pipelines) on
- * the next load.
+ * ones that size what is loaded (view distance, traffic, anti-aliasing) and シェーダーの事前作成
+ * (whether the loading screen builds the pipelines) on the next load.
  */
 export type GraphicsPreset = "ultra" | "high" | "medium" | "low";
 
@@ -54,11 +53,6 @@ export type GraphicsSettings = {
   traffic: "few" | "normal" | "many";
   antialias: "off" | "on";
   /**
-   * 描画方式: auto = WebGPU where the browser has it, else WebGL 2 (three's WebGPURenderer picks);
-   * webgl = WebGL 2 always (forceWebGL), for a GPU or driver that misbehaves under WebGPU.
-   */
-  backend: "auto" | "webgl";
-  /**
    * シェーダーの事前作成: on = the loading screen waits while main.ts's precompile builds the
    * pipelines of the town, the traffic, the driver's seat, the passes and the witnesses; off = play
    * starts without it, and each material's pipeline is built in the frame it is first drawn.
@@ -68,10 +62,10 @@ export type GraphicsSettings = {
 
 export type GraphicsKey = Exclude<keyof GraphicsSettings, "preset">;
 /**
- * The items the presets leave alone: 描画方式 and シェーダーの事前作成 are not quality levels (a
- * driver that misbehaves, a wait the player would rather skip), so a preset keeps them.
+ * The items the presets leave alone: シェーダーの事前作成 is not a quality level (a wait the player
+ * would rather skip), so a preset keeps it.
  */
-export type NonPresetKey = "backend" | "shaderPrebuild";
+export type NonPresetKey = "shaderPrebuild";
 /** The items the presets set. */
 export type PresetKey = Exclude<GraphicsKey, NonPresetKey>;
 
@@ -277,16 +271,6 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
-    key: "backend",
-    label: "graphics.backend",
-    onReload: true,
-    inPreset: false,
-    options: [
-      { value: "auto", label: "graphics.backendAuto" },
-      { value: "webgl", label: "graphics.backendWebgl" },
-    ],
-  },
-  {
     key: "shaderPrebuild",
     label: "graphics.shaderPrebuild",
     onReload: true,
@@ -407,13 +391,12 @@ const STORE_KEY = "tod.graphics";
 
 /** What the presets leave alone, as a fresh browser has it. */
 export const NON_PRESET: Pick<GraphicsSettings, NonPresetKey> = {
-  backend: "auto",
   shaderPrebuild: SHADER_PREBUILD_DEFAULT,
 };
 
 /**
  * The items outside the presets as they are in `s`, every key of NON_PRESET.
- * Why not name them here one by one (as `{ backend: from.backend }` did): a second item outside the
+ * Why not name them here one by one (as an earlier version did): a second item outside the
  * presets was then reset by every preset until someone remembered this line.
  */
 function nonPresetOf(s: GraphicsSettings): Pick<GraphicsSettings, NonPresetKey> {

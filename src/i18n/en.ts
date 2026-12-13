@@ -235,16 +235,13 @@ export const en: Messages = {
   "graphics.traffic": "Cars and pedestrians",
   "graphics.rooftops": "Rooftop equipment",
   "graphics.antialias": "Anti-aliasing",
-  "graphics.backend": "Renderer",
-  "graphics.backendAuto": "Auto (WebGPU first)",
-  "graphics.backendWebgl": "WebGL 2",
   "graphics.shaderPrebuild": "Build shaders in advance",
   "graphics.shaderPrebuildOn": "Before play (loading takes a little longer)",
   "graphics.shaderPrebuildOff": "Off (a brief stall when something first appears)",
   "graphics.running": "Renderer in use: {backend}",
+  "graphics.gpuRequired":
+    "WebGPU could not start. Use a supported browser with hardware acceleration enabled over HTTPS or localhost.",
   "graphics.runningWebgpu": "WebGPU",
-  "graphics.runningWebglAsked": "WebGL 2 (chosen in settings)",
-  "graphics.runningWebglFallback": "WebGL 2 (WebGPU is not available on this device or browser)",
   "graphics.ultra": "Ultra",
   "graphics.high": "High",
   "graphics.medium": "Medium",
@@ -1371,15 +1368,20 @@ export const en: Messages = {
     "The street lane counts and widths (OpenStreetMap's {tags}) are extracted likewise and matched to the GSI road centrelines to lay out the lanes (public/data/roadlanes). The roads the distant headlights run along at night (public/data/farlights) are derived from them and from the guide signs' route data.",
   "credits.h.guide": "Guide signs (destinations and directions)",
   "credits.h.destinations": "Destinations (stations and places)",
+  "credits.h.chainSpots": "Convenience stores, car parks and filling stations",
   "credits.h.expressway": "Elevated urban expressways",
   "guide.operator": "TOSHI EXPWY",
   "credits.expressway.extract":
     "The expressway center lines, lane counts, route numbers and entrance names are taken from Geofabrik’s Kanto extract ({geofabrik}), and their plan and vertical alignment are redesigned within the Road Structure Ordinance (data/expressway). The alignment, heights and pier positions are the game’s estimates and differ from the real structures.",
+  "credits.expressway.tollBooths":
+    "The ETC gates on the entrance ramps stand at the toll booth positions in OpenStreetMap at the same date (data/tollbooths). Whether a booth is ETC-only is mostly not in the data, so every gate is drawn as ETC-only.",
   "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
   "credits.landuse.extract":
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
+  "credits.chainSpots.extract":
+    "The places of the large chains’ convenience stores, coin car parks and filling stations in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/chainspots.json). The shop names and signs are made up for this game and have nothing to do with the real companies.",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",
   "credits.guide.extract":
     "The route numbers and common names of national and metropolitan roads, the destinations ({tag}) and the junction names are taken from OpenStreetMap ({geofabrik}), matched to the roads and shown.",

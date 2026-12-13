@@ -6,6 +6,7 @@ import { log, warn } from "../log";
 import { DemCompute } from "./demCompute";
 import { overrideGround } from "./groundOverrides";
 import type { TerrainInput } from "./terrainData";
+import { demTileKey, tileVertex } from "./tileDem";
 export { parseDemText, smoothGround } from "./demData";
 
 const SIZE = 256;
@@ -112,12 +113,26 @@ export class DemStore {
    * gives 0 for a tile not loaded where the drawn ground must say "unknown".
    */
   vertex(i: number, j: number): number | null {
-    const tx = Math.floor(i / TERRAIN_SEGMENTS);
-    const ty = Math.floor(j / TERRAIN_SEGMENTS);
-    const tile = this.loaded.get(`${tx}/${ty}`);
-    if (!tile) return null;
-    const step = SIZE / TERRAIN_SEGMENTS;
-    return tile[(j - ty * TERRAIN_SEGMENTS) * step * SIZE + (i - tx * TERRAIN_SEGMENTS) * step];
+    return tileVertex(this.loaded, i, j);
+  }
+
+  /**
+   * Copies of the loaded tiles x0…x1, y0…y1 (z15) and of the geoid grid: the ground the paving Worker
+   * reads (tileDem.ts), the same as this store's drawn ground where they are loaded.
+   */
+  tilesIn(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): { tiles: Map<string, Float32Array>; geoid: ReturnType<Geoid["snapshot"]> } {
+    const tiles = new Map<string, Float32Array>();
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++) {
+        const tile = this.loaded.get(demTileKey(x, y));
+        if (tile) tiles.set(demTileKey(x, y), tile.slice());
+      }
+    return { tiles, geoid: this.geoid.snapshot() };
   }
 
   /** WGS84 ellipsoidal ground height, or null when the covering tile is not loaded yet. */

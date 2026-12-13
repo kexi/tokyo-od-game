@@ -38,3 +38,6 @@ export const HEADED_START_MS: number;
 
 /** Page-side: replaces speechSynthesis.speak / cancel with a silent queue that fires the same events. */
 export function quietSpeech(): void;
+
+/** The Chrome for Testing builds found under `home` (and /Applications), newest first. */
+export function chromeForTestingPaths(home?: string): string[];

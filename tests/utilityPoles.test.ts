@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import {
+  BAND_RULE,
   CORNER_CLEARANCE,
   CROSSWALK_CLEARANCE,
   DROP_LINE,
@@ -29,6 +30,7 @@ import {
   inPoleFreeDistrict,
   lowestOfSpan,
   planPoles,
+  poleBand,
   poleStations,
   poleUnderDeck,
   streetWithoutPoles,
@@ -319,6 +321,87 @@ describe("junction corners", () => {
         expect(graph.carriagewaysAt(p, POLE_SETBACK.value + SPAN_ROADSIDE.value).length).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+/** A 6 m street through `pts` (for the crossroads below). */
+const sixMetre = (pts: Array<[number, number]>) => street(pts, 6);
+
+describe("the 電柱標識板 (yellow-and-black sleeve): only where a vehicle comes close", () => {
+  const rule = BAND_RULE.value;
+
+  it("leaves most poles on a long straight 4.3 m street plain grey, a share of them banded", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const { poles } = planPoles(graph);
+    expect(poles.length).toBeGreaterThan(8);
+    const banded = poles.filter((p) => p.band).length;
+    expect(banded).toBeLessThan(poles.length / 2);
+  });
+
+  it("bands every pole on a street of the narrowest class (3 m 未満)", () => {
+    const graph = new RoadGraph([ew(2.5)], frame);
+    const { poles } = planPoles(graph);
+    expect(poles.length).toBeGreaterThan(0);
+    for (const p of poles) expect(p.band).toBe(true);
+  });
+
+  it("bands the poles at a junction's corners", () => {
+    const graph = new RoadGraph(
+      [
+        sixMetre([
+          [-200, 0],
+          [0, 0],
+        ]),
+        sixMetre([
+          [0, 0],
+          [200, 0],
+        ]),
+        sixMetre([
+          [0, -200],
+          [0, 0],
+        ]),
+        sixMetre([
+          [0, 0],
+          [0, 200],
+        ]),
+      ],
+      frame,
+    );
+    const { poles } = planPoles(graph);
+    const nearest = poles.filter((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) < 12);
+    expect(nearest.length).toBeGreaterThan(0);
+    for (const p of nearest) expect(p.band).toBe(true);
+  });
+
+  it("bands a pole where the street bends, and not on the straight either side", () => {
+    const graph = new RoadGraph(
+      [
+        street(
+          [
+            [0, 0],
+            [150, 0],
+            [250, 100],
+          ],
+          4.3,
+        ),
+      ],
+      frame,
+    );
+    const seg = graph.segments[0];
+    const bendAt = 150;
+    expect(poleBand(graph, seg, bendAt, 0, 0, 0.99)).toBe("bend");
+    // On the straight only the seeded share can band it, never the bend.
+    expect([null, "other"]).toContain(poleBand(graph, seg, 60, 0, 0, 0.99));
+  });
+
+  it("gives about BAND_RULE.otherShare of the rest a band, from the seed", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const seg = graph.segments[0];
+    const n = 4000;
+    let banded = 0;
+    for (let k = 0; k < n; k++) if (poleBand(graph, seg, 200, 0, 0, (k + 0.5) / n) === "other") banded++;
+    expect(banded / n).toBeGreaterThan(rule.otherShare * 0.6);
+    expect(banded / n).toBeLessThan(rule.otherShare * 1.4);
   });
 });
 

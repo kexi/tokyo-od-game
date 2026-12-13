@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { laneCentreOffset, laneOfOffset } from "./laneChange";
 import { sourceOf } from "./roadClass";
 import type { RoadGraph, RoadHit, Segment } from "./roads";

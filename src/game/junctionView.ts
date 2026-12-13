@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import type { RoadGraph } from "../world/roads";
 import { fitCanvas } from "./navMap";
 import type { Maneuver, Route } from "./navigation";

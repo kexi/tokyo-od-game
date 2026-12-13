@@ -1,4 +1,4 @@
-import type { MeshStandardMaterial, Object3D } from "three";
+import type { MeshStandardMaterial, Object3D } from "../gpu";
 import type { VehicleInstance } from "../game/vehicleModels";
 import type { BusLook } from "./pilot";
 

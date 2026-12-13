@@ -1,7 +1,7 @@
 // #186: a long vehicle at a stop sign is let on after its stop, though its centre stands farther
 // back from the line than a saloon's (it never got within the old 3 m and stood there for good).
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

@@ -1,7 +1,7 @@
 // #186: a traffic car with no way on drives on to its road's end, where advance() turns it round
 // after 25 s or lets it leave out of view, instead of standing 2 m short of it for good.
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

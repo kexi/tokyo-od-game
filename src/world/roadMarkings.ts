@@ -2,13 +2,14 @@ import {
   CENTRE_LINE_DIMENSIONS,
   MARKING_DIMENSIONS,
   MARKING_SYMBOL_DIMENSIONS,
+  PAVEMENT_WIDTH_LEAST,
   SHOULDER,
 } from "../law/roadStandards";
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
-import { Vector3 } from "three";
-import type { RoadGraph, Segment } from "./roads";
+import { Vector3 } from "../gpu";
+import { leftOf, type RoadGraph, type Segment } from "./roads";
 
 /**
  * Which lines are painted on a street, where, and how: a pure plan (MarkingPlan) from the segment,
@@ -52,6 +53,19 @@ export const MARKING = {
    * with PLATEAU's 5.75–8 m reaching over the band outside them (knowledge/road-shape-rules.md).
    */
   roadsideBandMin: SHOULDER.value.type4Left,
+  /**
+   * Where only LOD1's whole road is known (the outer wards: 68 % of street length, 2026-12-13), its
+   * width takes the pavements in. A band this wide each side (路側帯's 0.75 m) and narrower than a
+   * 歩道 (PAVEMENT_WIDTH_LEAST: sidewalkPlan.ts plans a raised 歩道 there instead, and no line) is
+   * taken as 路側帯, which the narrow street's 車道外側線 parts off.
+   */
+  lod1RoadsideBandMin: 0.75,
+  /**
+   * …and only on carriageways this wide or more. Aerial photos of LOD1-only narrow streets
+   * (2026-12-13, 17 streets) showed real 外側線 on about half of those the band rule picked, 2.8–3.8 m
+   * apart; GSI's narrowest class (2.5 m, 103 km of them) leaves no room for a car between two lines.
+   */
+  lod1EdgeLineMinCarriageway: 3,
   /** Solid white centre line from this half width (片側 6 m 以上). */
   solidCentreHalf: 6,
   /** ◇ (210): 1.5 m across (別表第六); one outline, its line and length assumed (streetAssumptions). */
@@ -130,6 +144,42 @@ export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment)
   const crossing = ids.map((id) => graph.segments[id]).filter((o) => o !== seg && o !== through);
   const widest = crossing.length ? Math.max(...crossing.map((o) => o.line.width)) : seg.line.width;
   return widest / 2 + 1.5;
+}
+
+/** Bends sharper than this (the angle between the two streets at the node, rad) trim their lines. */
+const BEND_TRIM_ANGLE = (150 * Math.PI) / 180;
+/**
+ * Below this angle (rad) the two segments are not a corner but a road splitting in two from a point
+ * (a divided road's carriageways meeting, both nearly parallel): trimmed by |offset| / tan(α / 2) its
+ * lines lost up to 53 m (136 lines over 8 m in 23 wards, 2026-12-13), so they are left whole.
+ */
+const BEND_TRIM_LEAST = (60 * Math.PI) / 180;
+
+/**
+ * How far short of `node` (m) a line `offset` left of `seg`'s centreline stops where the street bends
+ * there (two segments and no junction): on the inside of the bend it meets the next segment's line
+ * |offset| / tan(α / 2) before the node (α the angle between the two), and ran on to cross it (a
+ * narrow street's 車道外側線 crossed about 1 m at a right-angled corner in 中野, 2026-12-13). The
+ * outside's lines end at the node, leaving that much open outside the corner. Not at a split
+ * (BEND_TRIM_LEAST).
+ */
+export function bendTrim(graph: RoadGraph, seg: Segment, node: number, offset: number): number {
+  if (offset === 0) return 0;
+  const ids = [...new Set(graph.nodes.get(node) ?? [])];
+  if (ids.length !== 2) return 0;
+  const other = ids.map((id) => graph.segments[id]).find((o) => o !== seg);
+  if (!other || other.pts.length < 2 || seg.pts.length < 2) return 0;
+  // Rays out of the node: back along this segment, and on along the other.
+  const back = endDirection(seg, node, true).negate();
+  const on = endDirection(other, node, false);
+  const alpha = Math.acos(Math.max(-1, Math.min(1, back.dot(on))));
+  if (alpha >= BEND_TRIM_ANGLE || alpha < BEND_TRIM_LEAST) return 0;
+  // The line's side: left of the segment's own direction (from → to).
+  const along = seg.to === node ? back.clone().negate() : back;
+  const left = leftOf(along, 1);
+  const isInside = Math.sign(left.dot(on)) === Math.sign(offset);
+  if (!isInside) return 0;
+  return Math.min(Math.abs(offset) / Math.tan(alpha / 2), seg.length / 2);
 }
 
 /** How far past a junction's clearance (m) a 停止線 or 横断歩道 still belongs to that junction. */
@@ -261,8 +311,21 @@ export function planMarkings(
   const to = seg.length - endCut;
   const dashed = { length: MARKING.dash, gap: MARKING.gap };
   const lines: MarkingLine[] = [];
-  const add = (kind: MarkingKind, offset: number, colour: MarkingColour, isDashed: boolean) =>
-    lines.push({ kind, offset, from, to, colour, width: MARKING.lineWidth, dash: isDashed ? dashed : null });
+  const add = (kind: MarkingKind, offset: number, colour: MarkingColour, isDashed: boolean) => {
+    // At a bend (no junction) the inside line stops where it meets the next segment's (bendTrim).
+    const a = startCut > 0 ? from : from + bendTrim(graph, seg, seg.from, offset);
+    const z = endCut > 0 ? to : to - bendTrim(graph, seg, seg.to, offset);
+    if (z - a <= 0) return;
+    lines.push({
+      kind,
+      offset,
+      from: a,
+      to: z,
+      colour,
+      width: MARKING.lineWidth,
+      dash: isDashed ? dashed : null,
+    });
+  };
   if (w < MARKING.centreMinWidth) {
     // A narrow street: only the 車道外側線 parting the carriageway from a paved band outside it.
     if (!hasRoadsideBands(seg)) return EMPTY;
@@ -322,15 +385,18 @@ export function planMarkings(
 }
 
 /**
- * Whether PLATEAU's measured carriageway (LOD2 車道部, not the LOD1 road area that takes in the
- * pavements) runs MARKING.roadsideBandMin or more past the game's carriageway on each side. The fit
- * puts the centreline on PLATEAU's middle, so the band is the same both sides.
+ * Whether PLATEAU's measured carriageway (LOD2 車道部) runs MARKING.roadsideBandMin or more past the
+ * game's carriageway on each side, or, where only LOD1's whole road is known (pavements taken in),
+ * a 路側帯's band: MARKING.lod1RoadsideBandMin up to a 歩道's PAVEMENT_WIDTH_LEAST. The fit puts the
+ * centreline on PLATEAU's middle, so the band is the same both sides.
  */
 export function hasRoadsideBands(seg: Segment): boolean {
   const fit = seg.plateau;
-  if (fit === undefined || fit.source === "lod1") return false;
+  if (fit === undefined) return false;
   const band = (fit.width - carriagewayWidth(seg)) / 2;
-  return band >= MARKING.roadsideBandMin - 1e-9;
+  if (fit.source !== "lod1") return band >= MARKING.roadsideBandMin - 1e-9;
+  const isWideEnough = carriagewayWidth(seg) >= MARKING.lod1EdgeLineMinCarriageway - 1e-9;
+  return isWideEnough && band >= MARKING.lod1RoadsideBandMin - 1e-9 && band < PAVEMENT_WIDTH_LEAST.value;
 }
 
 /** Half the stretch (m) a longitudinal line leaves open round a 横断歩道 the regulations place. */

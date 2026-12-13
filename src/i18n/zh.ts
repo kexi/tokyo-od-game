@@ -223,16 +223,13 @@ export const zh: Messages = {
   "graphics.traffic": "车辆与行人数量",
   "graphics.rooftops": "屋顶设备",
   "graphics.antialias": "抗锯齿",
-  "graphics.backend": "渲染方式",
-  "graphics.backendAuto": "自动（优先 WebGPU）",
-  "graphics.backendWebgl": "WebGL 2",
   "graphics.shaderPrebuild": "预先生成着色器",
   "graphics.shaderPrebuildOn": "开始前生成（加载稍长）",
   "graphics.shaderPrebuildOff": "不生成（首次出现的物体会短暂卡顿）",
   "graphics.running": "当前渲染方式：{backend}",
+  "graphics.gpuRequired":
+    "无法启动 WebGPU。请使用支持的浏览器，启用硬件加速，并通过 HTTPS 或 localhost 访问。",
   "graphics.runningWebgpu": "WebGPU",
-  "graphics.runningWebglAsked": "WebGL 2（在设置中选择）",
-  "graphics.runningWebglFallback": "WebGL 2（此设备或浏览器不支持 WebGPU）",
   "graphics.ultra": "极高",
   "graphics.high": "高",
   "graphics.medium": "中",
@@ -1302,15 +1299,20 @@ export const zh: Messages = {
     "一般道路的车道数与宽度（OpenStreetMap 的 {tags}）同样提取，并与国土地理院的道路中心线对应，用于车道布局（public/data/roadlanes）。夜间远处车灯所沿的道路（public/data/farlights）也由此及指路标志的路线数据生成。",
   "credits.h.guide": "指路标志（方向及方位）",
   "credits.h.destinations": "目的地列表（车站・名胜）",
+  "credits.h.chainSpots": "便利店、投币停车场和加油站的位置",
   "credits.h.expressway": "高架汽车专用道路（城市高速）",
   "guide.operator": "都市高速",
   "credits.expressway.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出汽车专用道路的中心线、车道数、路线编号和出入口名称，并在《道路构造令》的范围内重新设计平面与纵断线形（data/expressway）后绘制。线形、高度与桥墩位置为游戏的推算，与实际结构不同。",
+  "credits.expressway.tollBooths":
+    "入口匝道上的 ETC 闸门设置在同一时点 OpenStreetMap 的收费站位置（data/tollbooths）。数据中大多没有是否仅限 ETC 的信息，因此所有闸门都按仅限 ETC 绘制。",
   "credits.h.landuse": "道路以外的地面（公园、草坪、校园操场、停车场等）",
   "credits.landuse.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出公园、草坪、运动场、停车场、墓地、铁路用地等范围（data/landuse），用来选择镜头附近地面的材质（泥土、草坪、砂石、沥青）。材质纹理由游戏制作，与实际地面不同。",
   "credits.destinations.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
+  "credits.chainSpots.extract":
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内大型连锁便利店、投币停车场和加油站的位置（data/chainspots.json）。招牌上的店名和图案是本游戏虚构的，与真实企业无关。",
   "credits.link.geofabrik": "Geofabrik 的关东提取数据",
   "credits.guide.extract":
     "从 OpenStreetMap（{geofabrik}）中提取国道与都道的路线编号和通称、目的地（{tag}）以及路口名称，与道路对应后显示。",

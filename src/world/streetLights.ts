@@ -16,8 +16,15 @@ import {
   Vector4,
   type Matrix4,
   type Scene,
-} from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+  MeshStandardNodeMaterial,
+  PhysicalLightingModel,
+  type MeshStandardNodeMaterialParameters,
+  type Node,
+  type NodeBuilder,
+} from "../gpu";
+import { mergeGeometries } from "../gpu/geometry";
+import { CrosswalkMouths } from "./crosswalkMouths";
+import { KerbLine } from "./kerbLine";
 import {
   abs,
   attribute,
@@ -62,14 +69,7 @@ import {
   vec2,
   vec3,
   vec4,
-} from "three/tsl";
-import {
-  MeshStandardNodeMaterial,
-  PhysicalLightingModel,
-  type MeshStandardNodeMaterialParameters,
-  type Node,
-  type NodeBuilder,
-} from "three/webgpu";
+} from "../gpu/shader";
 import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 import { log } from "../log";
@@ -89,7 +89,7 @@ import { GIRDER_DEPTH, PARAPET_WIDTH } from "../expressway/assumptions";
  * pools from the nearest lamps, and the long streaky reflections of lamps, signals and car lamps on
  * a wet road. See knowledge/street-lighting-and-wet-roads.md for the sources and measurements.
  *
- * Why not real three.js lights: every PointLight is evaluated by every lit material and changing
+ * Why not point lights: every PointLight is evaluated by every lit material and changing
  * their number recompiles every pipeline. Here only the street surfaces (StreetMaterial: asphalt,
  * paint, paving, kerbs) read a small uniform array of the nearest lamps, refilled each frame as the
  * car moves, in their lighting model.
@@ -208,6 +208,11 @@ export function isUnderDeck(overhead: Overhead, ground: number, height: number):
 
 /** Pole foot behind the carriageway edge (on the pavement, clear of the kerb). */
 const SETBACK = 0.6;
+/**
+ * …and on a 歩道 too narrow to leave 1.5 m behind it (kerbLine.ts WALK_CLEAR): just behind the
+ * 150 mm kerb block, in the 0.5 m 路上施設帯 (構造令 第11条第3項).
+ */
+const SETBACK_LEAST = 0.25;
 // A fixed bearing (not along the usual N–S / E–W grid) that picks the lit side of one-sided
 // streets: the same physical side whichever way a segment's points run.
 const SIDE_PICK = new Vector3(0.6, 0, -0.8);
@@ -268,14 +273,25 @@ type PlaceGraph = Pick<RoadGraph, "segments" | "sample" | "carriagewaysAt" | "ne
  * the kerb, skipped where it would stand in another carriageway (junction boxes, narrow crossings)
  * or within 0.4 S of a lamp already placed (segment joins, the corner of a crossing street).
  */
-export function placeLamps(graph: PlaceGraph): LampSite[] {
-  const steps = placeLampSteps(graph);
+export function placeLamps(graph: PlaceGraph, at: LampKerb = {}): LampSite[] {
+  const steps = placeLampSteps(graph, at);
   let result = steps.next();
   while (!result.done) result = steps.next();
   return result.value;
 }
 
-export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> {
+/**
+ * What the street lamps stand against: the kerb drawn (KerbLine: the pole SETBACK behind it, not
+ * behind the 幅員's edge) and the 横断歩道's mouths, where walkers step off (no pole there).
+ */
+export type LampKerb = { kerb?: KerbLine; mouths?: CrosswalkMouths };
+
+/** Half the pole's foot (m): the 横断歩道's mouth is kept clear of it. */
+const POLE_FOOT = 0.15;
+
+export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator<void, LampSite[]> {
+  const kerb = at.kerb ?? KerbLine.none;
+  const mouths = at.mouths ?? CrosswalkMouths.none;
   const sites: LampSite[] = [];
   const grid = new Map<string, number[]>();
   const CELL = 16;
@@ -306,14 +322,27 @@ export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> 
       for (const s of stations(seg.length, spec.spacing, offset)) {
         const { pos, dir } = graph.sample(seg, s);
         leftOf(dir, side * (half + SETBACK), out);
-        const x = pos.x + out.x;
-        const z = pos.z + out.z;
-        probe.set(x, 0, z);
+        probe.set(pos.x + out.x, 0, pos.z + out.z);
         if (graph.carriagewaysAt(probe, 0.3).length > 0) continue;
+        // SETBACK behind the kerb drawn: inside the 幅員's edge where it takes the 歩道 in, there
+        // only when clear of every street's lanes (else at the 幅員's edge, as before).
+        const across = kerb.across(seg, pos, dir, side, half + SETBACK, SETBACK, SETBACK_LEAST);
+        if (across !== half + SETBACK) {
+          leftOf(dir, side * across, out);
+          probe.set(pos.x + out.x, 0, pos.z + out.z);
+          if (kerb.inRoad(graph, probe, 0.3)) {
+            leftOf(dir, side * (half + SETBACK), out);
+            probe.set(pos.x + out.x, 0, pos.z + out.z);
+          }
+        }
+        const x = probe.x;
+        const z = probe.z;
+        if (!mouths.isClear(x, z, POLE_FOOT)) continue;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
         const id = sites.length;
-        const ax = -out.x / (half + SETBACK);
-        const az = -out.z / (half + SETBACK);
+        const outLen = Math.hypot(out.x, out.z) || 1;
+        const ax = -out.x / outLen;
+        const az = -out.z / outLen;
         // The pole and the luminaire at the end of its arm (over the street under the deck).
         const overhead = decks.isEmpty
           ? NO_DECK
@@ -358,9 +387,14 @@ export function deckLampSpec(line: RoadLine): LampSpec | null {
   // A tunnel has its own ceiling lamps (expresswayDeck.ts tunnelExtras).
   const isTunnel = structureOf(line) === "tunnel";
   if (!isDeck || isTunnel) return null;
+  return deckLampAt(line.width);
+}
+
+/** The deck lamps of a carriageway `width` m wide (deckLampSpec). */
+function deckLampAt(width: number): LampSpec {
   const height = 10;
   const arrangement: Arrangement =
-    line.width <= height ? "one-side" : line.width <= height * 1.5 ? "staggered" : "opposite";
+    width <= height ? "one-side" : width <= height * 1.5 ? "staggered" : "opposite";
   return { name: "expressway", height, spacing: 35, reach: 1.8, arrangement, candela: 2400 };
 }
 
@@ -477,6 +511,99 @@ export function groundLux(spec: Pick<LampSpec, "height" | "candela">, d: number)
   const r = Math.hypot(d, spec.height);
   const c = spec.height / r;
   return (spec.candela * luminaire(c) * c) / (r * r);
+}
+
+/**
+ * Average horizontal illuminance (lx) over a straight carriageway `width` m wide under an endless
+ * row of these lamps: their arrangement and spacing, the poles SETBACK behind the kerb, the
+ * luminaires `reach` over the road. What a street's lamps add up to once their pools are too far
+ * off to tell apart (farLux).
+ */
+export function averageLux(spec: LampSpec, width: number): number {
+  const half = width / 2;
+  const across = half + SETBACK - spec.reach;
+  const heads: Array<[number, number]> = [];
+  for (let k = -8; k <= 8; k++) {
+    heads.push([k * spec.spacing, -across]);
+    if (spec.arrangement === "opposite") heads.push([k * spec.spacing, across]);
+    if (spec.arrangement === "staggered") heads.push([(k + 0.5) * spec.spacing, across]);
+  }
+  const ALONG = 24;
+  const ACROSS = 8;
+  let sum = 0;
+  for (let i = 0; i < ALONG; i++)
+    for (let j = 0; j < ACROSS; j++) {
+      const x = ((i + 0.5) / ALONG) * spec.spacing;
+      const y = -half + ((j + 0.5) / ACROSS) * width;
+      for (const [hx, hy] of heads) sum += groundLux(spec, Math.hypot(x - hx, y - hy));
+    }
+  return sum / (ALONG * ACROSS);
+}
+
+/**
+ * The carriageway width (m) each lighting class's average is worked out at: the GSI rnkWidth
+ * midpoints that fall in it (lampSpecFor) and a 2-lane deck with its shoulders.
+ */
+const CLASS_WIDTH: Record<LampSpec["name"], number> = {
+  arterial: 22,
+  main: 16,
+  street: 9,
+  residential: 4.3,
+  lane: 2.5,
+  expressway: 7,
+};
+
+/**
+ * Sidewalks, islands and kerbs beside a lit street get less than its carriageway: the cut-off
+ * luminaires hang over the road, so the paving behind the poles is lit by the edge of their pools.
+ * Assumed (not measured): about 60 % of a 9 m street's average.
+ */
+const PAVING_SHARE = 0.6;
+
+/** The average light (lx) of one lighting class's lamps at its CLASS_WIDTH (averageLux). */
+function classLux(name: LampSpec["name"]): number {
+  const width = CLASS_WIDTH[name];
+  const street: RoadLine = { coords: [0, 0, 1e-3, 0], width, oneway: 0, kind: "local" };
+  const spec = name === "expressway" ? deckLampAt(width) : lampSpecFor(street);
+  if (spec?.name !== name) throw new Error(`no ${name} lamps at ${width} m`);
+  return averageLux(spec, width);
+}
+
+/**
+ * The average light (lx) of the lamps of each class, and of the paving beside a street: what a
+ * road far off, out of reach of the nearest lamps in the shader's list, gets instead of their
+ * pools (farLight, StreetLights.fillFar).
+ */
+export const FAR_LUX = (() => {
+  const street = classLux("street");
+  return {
+    arterial: classLux("arterial"),
+    main: classLux("main"),
+    street,
+    residential: classLux("residential"),
+    lane: classLux("lane"),
+    expressway: classLux("expressway"),
+    paving: street * PAVING_SHARE,
+  };
+})();
+
+/**
+ * The share of a surface `d` m from the lamps' ranking point that takes the average light
+ * (FAR_LUX) rather than the pools of the listed lamps: 0 well inside the list, rising as those
+ * lamps fade out (edgeFade), 1 from the first lamp left out. With no lamps listed (街灯の光 なし)
+ * the average lights every street; with every lamp listed there are no streets beyond them.
+ */
+export function farShare(d: number, cutoff: number, listed: number): number {
+  if (listed === 0) return 1;
+  return 1 - edgeFade(d, cutoff);
+}
+
+/** Share of the lamps lit at darkness `dark` (their thresholds spread over 0.2–0.32: placeLamps). */
+export function lampsOn(dark: number): number {
+  const STEPS = 12;
+  let sum = 0;
+  for (let k = 0; k < STEPS; k++) sum += lampOn(dark, 0.2 + (0.12 * (k + 0.5)) / STEPS);
+  return sum / STEPS;
 }
 
 /**
@@ -646,13 +773,18 @@ const colourSlots = Array.from({ length: MAX_LIGHTS }, () => new Vector4());
  * Shared by every street material, in the render uniform group: written once per frame, uploaded
  * once per render for all of them. stLight: xyz world position, w intensity (scene units × cd);
  * stColor: rgb linear colour, w how far below a lamp it lights (lightDepth, 0: no limit); stState: x lamps, y glints (after the lamps), z wetness, w time (s);
- * stRain: the share of ripple cells with a drop.
+ * stRain: the share of ripple cells with a drop. stFar, stFarLight: the average light of the lamps
+ * not in the list, on the streets beyond them (farLight).
  */
 const UNIFORMS = {
   stLight: uniformArray<"vec4">(lightSlots, "vec4").setGroup(renderGroup),
   stColor: uniformArray<"vec4">(colourSlots, "vec4").setGroup(renderGroup),
   stState: uniform(new Vector4()).setGroup(renderGroup),
   stRain: uniform(0).setGroup(renderGroup),
+  /** The lamps' ranking point (x, z) and the distances over which the average light takes over (farShare). */
+  stFar: uniform(new Vector4(0, 0, 1e7, 2e7)).setGroup(renderGroup),
+  /** The average light's colour × scene units per lux × the share of lamps lit (rgb). */
+  stFarLight: uniform(new Vector4()).setGroup(renderGroup),
 };
 
 export type SurfaceKind = "asphalt" | "porous" | "paint" | "paving" | "concrete";
@@ -681,7 +813,10 @@ const wetMode = (): WetMode => GRAPHICS.settings.wetRoads;
 const stFilm = property("float", "stFilm");
 const stPuddle = property("float", "stPuddle");
 
-/** `aStreet`: lateral offset from the centreline (left +), half width, lane width, lane origin. */
+/**
+ * `aStreet`: lateral offset from the centreline (left +), half width, lane width, lane origin. On
+ * PLATEAU's road areas y is minus half the area's width (no cross-section: no ruts nor gutter).
+ */
 const aStreet = attribute<"vec4">("aStreet", "vec4");
 
 /**
@@ -798,9 +933,7 @@ function buildStreetNodes(
     };
   const colorNode = Fn(() => {
     // How: read the albedo (and its texture) first, in uniform control flow, then the water.
-    // materialColor is the colour (vec3), or colour × map (vec4): vec4() takes either, as three's
-    // own diffuse stage does; the cast only quiets the vec3 in its type.
-    const albedo = (base.color ?? vec4(materialColor as unknown as Node<"vec4">)).toVar();
+    const albedo = (base.color ?? materialColor).toVar();
     const up = normalWorldGeometry.y.toVar();
     stFilm.assign(0);
     stPuddle.assign(0);
@@ -886,6 +1019,55 @@ function lobe(L: Node<"vec3">, NoL: Node<"float">, { V, N, T, B, NoV, a, aT, aB 
 type LightAccumulators = Record<"directDiffuse" | "directSpecular", Node<"vec3">>;
 
 /**
+ * The average illuminance (lx, FAR_LUX) of the lamps along this surface: by the street's width
+ * where the geometry carries it (aStreet.y, half of it; the classes of lampSpecFor), the deck's
+ * lamps on the expressway, the edge of the pools on the paving. The classes split at the widths
+ * lampSpecFor does (19.5 / 13 / 5.5 / 3 m).
+ */
+function farLuxNode(surface: SurfaceKind, hasStreet: boolean): Node<"float"> {
+  if (surface === "porous") return float(FAR_LUX.expressway);
+  if (surface === "paving" || surface === "concrete") return float(FAR_LUX.paving);
+  if (!hasStreet) return float(FAR_LUX.street);
+  // PLATEAU's road areas carry minus half their width (roadSurface.ts RoadAreaSurface).
+  const width = abs(aStreet.y).mul(2);
+  // Nothing to go by (arrows, numerals): a 9 m street's lamps.
+  return select(
+    width.greaterThanEqual(19.5),
+    float(FAR_LUX.arterial),
+    select(
+      width.greaterThanEqual(13),
+      float(FAR_LUX.main),
+      select(
+        width.greaterThanEqual(5.5),
+        float(FAR_LUX.street),
+        select(
+          width.greaterThanEqual(3),
+          float(FAR_LUX.residential),
+          select(width.greaterThan(1), float(FAR_LUX.lane), float(FAR_LUX.street)),
+        ),
+      ),
+    ),
+  );
+}
+
+/**
+ * The streets beyond the listed lamps: lit by the average of their lamps (farLuxNode) instead of
+ * pools, fading in as the listed lamps fade out (farShare), on up-facing surfaces. Why: only the
+ * nearest 8–32 lamps make pools, so past them (often under 100 m ahead) the streets went black at
+ * night while the far ground glows (farGround.ts CITY_GLOW). Diffuse only, at every distance (no
+ * 300 m cut: it is a few instructions and the haze takes it over).
+ */
+function farLight(light: LightAccumulators, surface: SurfaceKind, hasStreet: boolean): void {
+  const far = UNIFORMS.stFar;
+  const d = length(positionWorld.xz.sub(far.xy));
+  const share = smoothstepN(far.z, far.w, d);
+  const up = clampN(normalize(normalWorld).y, 0, 1);
+  const albedo = diffuseContribution.mul(1 / Math.PI);
+  const E = UNIFORMS.stFarLight.xyz.mul(farLuxNode(surface, hasStreet).mul(share).mul(up));
+  light.directDiffuse.addAssign(E.mul(albedo));
+}
+
+/**
  * The lamps' pools and streaks, and the glints, added to the direct light. A wet road's
  * microfacets spread the reflection of a light towards the viewer (long vertical streaks) and keep
  * it narrow across: anisotropic GGX in a frame with B along the view direction laid on the surface
@@ -958,14 +1140,20 @@ function streetLights(light: LightAccumulators, hasGlints: boolean): void {
 
 /** Three's physical lighting plus the street lamps' light (Why not PointLights: see the top). */
 class StreetLightingModel extends PhysicalLightingModel {
-  constructor(private readonly hasGlints: boolean) {
+  constructor(
+    private readonly surface: SurfaceKind,
+    private readonly hasStreet: boolean,
+  ) {
     super();
   }
 
   override start(builder: NodeBuilder): void {
     super.start(builder);
     const { reflectedLight } = builder.context as { reflectedLight: LightAccumulators };
-    streetLights(reflectedLight, this.hasGlints);
+    const surface = this.surface;
+    const isCarriageway = surface === "asphalt" || surface === "porous" || surface === "paint";
+    streetLights(reflectedLight, isCarriageway);
+    farLight(reflectedLight, surface, this.hasStreet);
   }
 }
 
@@ -976,7 +1164,7 @@ export type StreetMaterialOptions = MeshStandardNodeMaterialParameters & {
 };
 
 /**
- * A street surface (asphalt, markings, paving, kerbs): three's standard material under the wet
+ * A street surface (asphalt, markings, paving, kerbs): the standard material under the wet
  * shading of 雨の路面 and the light of the nearest street lamps (StreetLights.update).
  */
 export class StreetMaterial extends MeshStandardNodeMaterial {
@@ -1009,8 +1197,7 @@ export class StreetMaterial extends MeshStandardNodeMaterial {
   }
 
   override setupLightingModel(): PhysicalLightingModel {
-    const isCarriageway = this.surface === "asphalt" || this.surface === "porous" || this.surface === "paint";
-    return new StreetLightingModel(isCarriageway);
+    return new StreetLightingModel(this.surface, this.hasStreet);
   }
 
   // The lighting model is not a node, so the surface goes into the key: kinds must not share one.
@@ -1232,6 +1419,7 @@ export class StreetLights {
     const lamps = this.limit ?? Number(setting);
     const glints = GLINTS[String(this.limit ?? setting)] ?? GLINTS["32"];
     const [lit, glinting] = this.enabled ? this.fillLights(camera, dark, env, lamps, glints) : [0, 0];
+    if (!this.enabled) UNIFORMS.stFarLight.value.set(0, 0, 0, 0);
     state.x = lit;
     state.y = glinting;
     if (this.metal) this.metal.visible = this.enabled;
@@ -1275,14 +1463,15 @@ export class StreetLights {
     this.lastSettle = performance.now();
   }
 
-  rebuild(graph: RoadGraph | null): void {
-    for (const _ of this.rebuildSteps(graph)) {
+  rebuild(graph: RoadGraph | null, at: LampKerb = {}): void {
+    for (const _ of this.rebuildSteps(graph, at)) {
       /* synchronous compatibility path */
     }
   }
 
-  rebuildAsync(graph: RoadGraph, work: FrameWork): Promise<void> {
-    return work.run(this.rebuildSteps(graph));
+  /** `at`: the kerb drawn and the 横断歩道's mouths the street lamps stand against (LampKerb). */
+  rebuildAsync(graph: RoadGraph, work: FrameWork, at: LampKerb = {}): Promise<void> {
+    return work.run(this.rebuildSteps(graph, at));
   }
 
   /**
@@ -1292,7 +1481,7 @@ export class StreetLights {
    * shone, stood or glinted: at night the whole street went black for 2–4 frames each time
    * (knowledge/street-lighting-and-wet-roads.md).
    */
-  private *rebuildSteps(graph: RoadGraph | null): Generator<void | boolean> {
+  private *rebuildSteps(graph: RoadGraph | null, at: LampKerb = {}): Generator<void | boolean> {
     // Left by a rebuild that threw before its lamps were in.
     if (this.stagedBody) this.world.removeRigidBody(this.stagedBody);
     this.stagedBody = null;
@@ -1302,7 +1491,7 @@ export class StreetLights {
       return;
     }
     const t0 = performance.now();
-    const streetSites = yield* placeLampSteps(graph);
+    const streetSites = yield* placeLampSteps(graph, at);
     const sites = [...streetSites, ...(yield* placeDeckLampSteps(graph))];
     // A lamp in a cut's hole is hidden from the start, wherever the camera is (settle only looks
     // within 220 m every 2 s: a view shot far off showed one standing in 麻布台's box, P2.7-5).
@@ -1485,6 +1674,24 @@ export class StreetLights {
     return heads;
   }
 
+  /**
+   * The average light of the lamps left out of the list (farLight): from `cutoff` (farShare's
+   * band) round the ranking point (x, z), in the LED colour, as far on as the lamps are.
+   */
+  private fillFar(x: number, z: number, dark: number, listed: number, cutoff: number): void {
+    const far = UNIFORMS.stFar.value;
+    const light = UNIFORMS.stFarLight.value;
+    const on = this.enabled ? lampsOn(dark) : 0;
+    const c = this.led;
+    light.set(c.r * LUX * on, c.g * LUX * on, c.b * LUX * on, 0);
+    // farShare as a smoothstep band: everywhere (no lamps listed), from 0.7–1 × cutoff, or nowhere.
+    const isEverywhere = listed === 0;
+    const isNowhere = !isEverywhere && !Number.isFinite(cutoff);
+    if (isEverywhere) far.set(x, z, -2, -1);
+    else if (isNowhere) far.set(x, z, 1e7, 2e7);
+    else far.set(x, z, cutoff * 0.7, cutoff);
+  }
+
   /** Writes this frame's lamps, then glints, into the shared uniforms; returns how many of each. */
   private fillLights(
     camera: Camera,
@@ -1505,13 +1712,15 @@ export class StreetLights {
     // Rank lamps round a point ahead of the camera: those in view matter most.
     const fx = eye.x + this.forward.x * 25;
     const fz = eye.z + this.forward.z * 25;
-    const wanted = Math.min(MAX_LAMPS, maxLamps);
+    const wanted = Math.min(MAX_LAMPS, Math.max(0, maxLamps));
+    this.fillFar(fx, fz, dark, 0, Infinity);
     const isLit = dark > 0.18 && wanted > 0;
     if (isLit) {
       const picked = this.picked.subarray(0, wanted);
       const dist = this.pickedDist.subarray(0, wanted);
       const { xs, zs } = this.set;
       const { count, cutoff } = nearestLamps(xs, zs, this.live, fx, fz, wanted, picked, dist);
+      this.fillFar(fx, fz, dark, count, cutoff);
       for (let k = 0; k < count; k++) {
         const i = picked[k];
         const lamp = this.lamps[i];

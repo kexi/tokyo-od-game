@@ -22,7 +22,7 @@
 // (just check-expressway-locate <dir>).
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Vector3 } from "three";
+import type { Vector3 } from "../src/gpu";
 import { ST, STATION_STRIDE, type XwChunk } from "../src/expressway/format.ts";
 import { LocalFrame } from "../src/geo/frame.ts";
 import { log } from "../src/log.ts";

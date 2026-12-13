@@ -1,4 +1,4 @@
-import type { BufferGeometry, Matrix4, Vector3 } from "three";
+import type { BufferGeometry, Matrix4, Vector3 } from "../gpu";
 
 type Footprint = { ring: readonly Vector3[]; x0: number; x1: number; z0: number; z1: number };
 

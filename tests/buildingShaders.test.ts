@@ -1,4 +1,4 @@
-import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, BoxGeometry } from "three";
+import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, BoxGeometry } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { prepareBuildingShaders } from "../src/world/buildingShaders";
 

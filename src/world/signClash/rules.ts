@@ -1,6 +1,7 @@
 /**
  * 標識の貫通のルール: a sign the game stands up (its post, plate, arm or board) must not run through
- * an expressway deck over the street nor into a building. One table (SIGN_CLASH_RULES) read by the
+ * an expressway deck over the street nor into a building, and nothing that stands (a sign's post, a
+ * signal pole) stands in a crosswalk's mouth (X5, 横断歩道の渡り口: src/world/crosswalkMouths.ts). One table (SIGN_CLASH_RULES) read by the
  * game's review hook (window.__game.debug.signClashes, src/world/signClash/gather.ts), the check
  * tool (scripts/qa/signClashes.ts, `just check-sign-clashes`) and the test (tests/signClash.test.ts),
  * as the road's shape rules are (src/world/shapeRules/rules.ts). knowledge/sign-clash-rules.md.
@@ -14,10 +15,13 @@
  * SAMPLE_STEP_M; the parts are posts, plates and boards a few centimetres to a few metres across.
  */
 
-export type ClashRuleId = "X1" | "X2" | "X3" | "X4";
+export type ClashRuleId = "X1" | "X2" | "X3" | "X4" | "X5";
 
-/** Which signs a part belongs to: the street's 規制・指示・警戒 plates, the 案内標識, the deck's signs (G6). */
-export type SignFamily = "plate" | "guide" | "deck";
+/**
+ * Which signs a part belongs to: the street's 規制・指示・警戒 plates, the 案内標識, the deck's signs
+ * (G6), the signals' poles (車両用 and 歩行者用, trafficControl.ts; only X5 has a reason to look).
+ */
+export type SignFamily = "plate" | "guide" | "deck" | "signal";
 
 /** 柱 (what stands: post, pole, gantry leg) or 板・腕 (what is held: plate, board, arm, band, truss). */
 export type PartClass = "support" | "panel";
@@ -37,6 +41,12 @@ export type ClashPart = {
   cls: PartClass;
   centre: Vec3;
   half: readonly [Vec3, Vec3, Vec3];
+  /**
+   * A deck sign's own deck surface (local y) where it is known (the 323・325 on the 壁高欄): X1・X2
+   * then judge it against every other deck (a ramp over it), not its own. Absent on a deck sign:
+   * not judged by X1・X2.
+   */
+  standsOn?: number;
 };
 
 /** A deck's slab over a point: its road surface (top) and its underside (the girder's bottom). */
@@ -47,6 +57,11 @@ export type ClashWorld = {
   slabsAt?: (x: number, z: number) => readonly DeckSlab[];
   /** Whether a local point is inside a building. Absent: X3 and X4 find nothing. */
   isInBuilding?: (x: number, y: number, z: number) => boolean;
+  /**
+   * How far a local (x, z) is inside a crosswalk's mouth, along the street (m, 0 outside):
+   * CrosswalkMouths.into. Absent: X5 finds nothing.
+   */
+  mouthDepth?: (x: number, z: number) => number;
 };
 
 export type ClashInput = { parts: readonly ClashPart[]; world: ClashWorld };
@@ -68,8 +83,11 @@ export type ClashRule = {
   title: string;
   /** What parts it judges. */
   cls: PartClass;
-  obstacle: "deck" | "building";
-  /** m: how far the part reaches up into the slab; share: of the part's points inside a building. */
+  obstacle: "deck" | "building" | "crosswalk";
+  /**
+   * m: how far the part reaches up into the slab (X1・X2) or into a crosswalk's mouth along the
+   * street (X5); share: of the part's points inside a building.
+   */
   unit: "m" | "share";
   limit: number;
 };
@@ -108,6 +126,14 @@ export const SIGN_CLASH_RULES: readonly ClashRule[] = [
     unit: "share",
     limit: 0,
   },
+  {
+    id: "X5",
+    title: "標識・信号の柱が横断歩道の渡り口に立たない",
+    cls: "support",
+    obstacle: "crosswalk",
+    unit: "m",
+    limit: 0,
+  },
 ];
 
 /** Spacing of the points sampled through a part (m). */
@@ -119,6 +145,8 @@ const MAX_POINTS = 600;
  * anything standing on the surface. And a point this close over the underside only touches it.
  */
 export const DECK_TOLERANCE_M = 0.05;
+/** A deck whose surface is this close to a deck sign's `standsOn` is the one it stands on (m). */
+export const OWN_DECK_M = 0.5;
 /** Points this close to a part's skin are not sampled (m): a plate flush on a wall is not in it. */
 const SKIN_M = 0.02;
 
@@ -172,10 +200,15 @@ const round = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * How far a part reaches up into a deck's slab (m, at most the slab's depth), and where: 0 when no
- * point is inside one. The deck's own signs (family "deck") are not judged: they stand on and hang
- * from their deck by design (expresswaySigns.ts), within its parapet's reach.
+ * point is inside one. A deck's own signs (family "deck") stand on and hang from their deck by
+ * design (expresswaySigns.ts): only one whose deck is known (`standsOn`) is judged, and then only
+ * against the other decks (a ramp over the 壁高欄 it stands on).
  */
-function intoDeck(points: readonly Vec3[], slabsAt: NonNullable<ClashWorld["slabsAt"]>) {
+function intoDeck(
+  points: readonly Vec3[],
+  slabsAt: NonNullable<ClashWorld["slabsAt"]>,
+  standsOn: number | undefined,
+) {
   let worst = 0;
   let at: Vec3 | null = null;
   // Many points share a column (a post's points stand one over another): ask once per column.
@@ -188,6 +221,8 @@ function intoDeck(points: readonly Vec3[], slabsAt: NonNullable<ClashWorld["slab
       columns.set(key, slabs);
     }
     for (const s of slabs) {
+      const isOwnDeck = standsOn !== undefined && Math.abs(s.top - standsOn) < OWN_DECK_M;
+      if (isOwnDeck) continue;
       const isInside = p.y > s.bottom + DECK_TOLERANCE_M && p.y < s.top - DECK_TOLERANCE_M;
       if (!isInside) continue;
       const depth = p.y - s.bottom;
@@ -195,6 +230,24 @@ function intoDeck(points: readonly Vec3[], slabsAt: NonNullable<ClashWorld["slab
         worst = depth;
         at = p;
       }
+    }
+  }
+  return { value: worst, at };
+}
+
+/** How far a part's points reach into a crosswalk's mouth (m, the deepest), and where. */
+function intoMouth(points: readonly Vec3[], depthAt: NonNullable<ClashWorld["mouthDepth"]>) {
+  let worst = 0;
+  let at: Vec3 | null = null;
+  const columns = new Set<string>();
+  for (const p of points) {
+    const key = `${p.x.toFixed(2)},${p.z.toFixed(2)}`;
+    if (columns.has(key)) continue;
+    columns.add(key);
+    const d = depthAt(p.x, p.z);
+    if (d > worst) {
+      worst = d;
+      at = p;
     }
   }
   return { value: worst, at };
@@ -213,24 +266,38 @@ function intoBuilding(points: readonly Vec3[], isIn: NonNullable<ClashWorld["isI
 }
 
 /**
+ * One rule over one part: what it finds, or null when its probe is absent or the part is not its
+ * kind (a deck sign whose deck is unknown for X1・X2; a deck sign for X5: it stands on its deck,
+ * over whatever crosswalk the street under it has).
+ */
+function judge(
+  rule: ClashRule,
+  part: ClashPart,
+  points: readonly Vec3[],
+  slabsAt: ClashWorld["slabsAt"],
+  isInBuilding: ClashWorld["isInBuilding"],
+  mouthDepth: ClashWorld["mouthDepth"],
+): { value: number; at: Vec3 | null } | null {
+  if (rule.obstacle === "deck") {
+    const isJudged = part.family !== "deck" || part.standsOn !== undefined;
+    return slabsAt && isJudged ? intoDeck(points, slabsAt, part.standsOn) : null;
+  }
+  if (rule.obstacle === "building") return isInBuilding ? intoBuilding(points, isInBuilding) : null;
+  return mouthDepth && part.family !== "deck" ? intoMouth(points, mouthDepth) : null;
+}
+
+/**
  * Every rule over every part: one violation per sign and rule (its worst part), sorted by rule then
  * value (largest first). A rule whose probe is absent finds nothing.
  */
 export function checkSignClashes(input: ClashInput): ClashViolation[] {
   const worst = new Map<string, ClashViolation>();
-  const { slabsAt, isInBuilding } = input.world;
+  const { slabsAt, isInBuilding, mouthDepth } = input.world;
   for (const part of input.parts) {
     const points = samplePoints(part);
     for (const rule of SIGN_CLASH_RULES) {
       if (rule.cls !== part.cls) continue;
-      const isDeckRule = rule.obstacle === "deck";
-      const found = isDeckRule
-        ? slabsAt && part.family !== "deck"
-          ? intoDeck(points, slabsAt)
-          : null
-        : isInBuilding
-          ? intoBuilding(points, isInBuilding)
-          : null;
+      const found = judge(rule, part, points, slabsAt, isInBuilding, mouthDepth);
       const isOver = found !== null && found.at !== null && found.value > rule.limit;
       if (!isOver) continue;
       const key = `${rule.id}|${part.family}|${part.sign}`;

@@ -10,7 +10,7 @@ import {
   Vector3,
   type Matrix4,
   type Scene,
-} from "three";
+} from "../gpu";
 import { dropCut } from "./groundCuts";
 import {
   abs,
@@ -33,8 +33,8 @@ import {
   texture,
   vec3,
   vec4,
-} from "three/tsl";
-import type { Node } from "three/webgpu";
+} from "../gpu/shader";
+import type { Node } from "../gpu";
 import asphaltAlbedoUrl from "../../assets/road/textures/asphalt_albedo.jpg?url";
 import asphaltNormalUrl from "../../assets/road/textures/asphalt_normal.jpg?url";
 import asphaltRoughnessUrl from "../../assets/road/textures/asphalt_roughness.png?url";
@@ -68,7 +68,7 @@ import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
 import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
-import { densify, liftedHeights, toLocalRing, type RoadAreaPolygon } from "./pavements";
+import { densify, liftedHeights, roadAreaLampWidth, toLocalRing, type RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
 import { retireObject } from "../render/retire";
 
@@ -103,7 +103,10 @@ const asphaltRough = asphaltMap(asphaltRoughnessUrl, false);
 // marking_wear.png: on the asphalt's grid and stones; R wear, G grime (B, the glass beads, unused).
 const markingWear = asphaltMap(markingWearUrl, false);
 const worldUv = positionWorld.xz.div(ASPHALT_TILE);
-/** `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. */
+/**
+ * `aStreet` (streetLights.ts): lateral offset (left +), half width, lane width, lane origin. On
+ * PLATEAU's road areas (no cross-section) y is minus half their street's width (roadAreaLampWidth).
+ */
 const aStreet = attribute<"vec4">("aStreet", "vec4");
 
 /**
@@ -151,7 +154,7 @@ function asphaltBase(): StreetBase {
   const bump = texture(asphaltBumps, worldUv).xyz.mul(2).sub(1);
   return {
     // The colour (no map on this material, so a vec3) times the albedo map, as map_fragment did.
-    color: vec4(materialColor, 1).mul(vec4(asphaltColour(), 1)),
+    color: vec4(materialColor.rgb, 1).mul(vec4(asphaltColour(), 1)),
     // Tyres polish the wheel paths a little.
     roughness: materialRoughness.mul(texture(asphaltRough, worldUv).g).mul(wheelPaths().mul(-0.08).add(1)),
     normal: normalize(t.mul(bump.x).add(b.mul(bump.y)).add(n.mul(bump.z))),
@@ -197,6 +200,8 @@ const yellow = new StreetMaterial("paint", {
   roughness: 0.7,
   emissive: 0x221800,
 });
+/** The road's own street materials, for the WebGPU compile check (scripts/qa/webgpu.mjs). */
+export const ROAD_MATERIALS: readonly StreetMaterial[] = [asphalt, white, yellow];
 const digitMaterials = new Map<number, StreetMaterial>();
 
 /** 規制標示「最高速度」(105): yellow numerals stretched along the lane so drivers can read them. */
@@ -731,6 +736,11 @@ export class RoadAreaSurface {
   private mesh: Mesh | null = null;
   /** As RoadSurface.cutAt: a triangle whose middle is cut away for the expressway is left out. */
   cutAt: ((x: number, z: number) => boolean) | null = null;
+  /**
+   * The GSI width (m) of the street nearest (x, z), or null: what the street lamps' average light
+   * goes by on an area (roadAreaLampWidth). Absent: the area's own shape.
+   */
+  widthAt: ((x: number, z: number) => number | null) | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -782,6 +792,9 @@ export class RoadAreaSurface {
       if (isStale()) return false;
       const outline = area.rings.map((r) => densify(toLocalRing(r, frame)));
       if (outline[0].length < 3) continue;
+      // No cross-section, only how wide its street is, as a negative half width: the ruts, the kerb
+      // band and the gutter read aStreet.y > 0.5 and stay off; the lamps' average light reads |y|.
+      const half = roadAreaLampWidth(outline, area.kind, this.widthAt) / 2;
       const { pts: flat, tris } = pavingOnCreases(outline, gridOf);
       yield;
       const heights = liftedHeights(
@@ -792,8 +805,7 @@ export class RoadAreaSurface {
       const base = b.pos.length / 3;
       flat.forEach((p, i) => {
         b.pos.push(p.x, heights[i], p.y);
-        // No street cross-section here (no ruts, no kerb band): the wet shading's neutral value.
-        b.st.push(0, 0, 0, 0);
+        b.st.push(0, -half, 0, 0);
       });
       for (const [i, j, k] of tris) {
         const [pa, pb, pc] = [flat[i], flat[j], flat[k]];

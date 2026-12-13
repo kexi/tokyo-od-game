@@ -1,5 +1,5 @@
 {
-  description = "TOKYO OPEN DRIVE — three.js driving game on Tokyo open data";
+  description = "TOKYO OPEN DRIVE — WebGPU driving game on Tokyo open data";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

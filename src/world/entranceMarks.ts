@@ -10,12 +10,13 @@ import {
   type Scene,
   TextureLoader,
   Vector3,
-} from "three";
-import { attribute, texture, uv as uvNode } from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu";
+import { attribute, texture, uv as uvNode, vec3 } from "../gpu/shader";
+import { MeshStandardNodeMaterial } from "../gpu";
 import sheetUrl from "../../assets/expressway/entrance/entrance.png?url";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
 import { ST, type XwChunk, type XwEntrance } from "../expressway/format";
+import { TOLL_BOOTHS_PATH, TollBoothFileSchema, type TollBooth } from "../expressway/tollBooths";
 import { lastS, type RampLink } from "./entranceRamp";
 export { rampChain, type RampLink } from "./entranceRamp";
 import { frameAt } from "../expressway/profile";
@@ -104,6 +105,8 @@ export type GatePlan = {
   pivot: Vector3;
   across: Vector3;
   length: number;
+  /** Where it was placed from: the OSM 料金所 on the ramp, or the assumed range (ETC_GATE.fromM…toM). */
+  from: "osm" | "assumed";
 };
 export type EntrancePlan = {
   run: string;
@@ -118,8 +121,10 @@ const PAVING_LIFT = 0.025;
  * The faces' glow at night, over their albedo. The ETC board is lit from inside (as the 案内標識 of an
  * entrance are); the boards at the mouth are lit by the lamps there, which the game does not place,
  * so they glow a little. Without it all three were dark and unreadable at 20:00 (round 1 on the Mac).
+ * The steel only a little, to read about as the 壁高欄 beside it (0.12 with the lamps' light was white,
+ * round 3 on the Mac; 0.015 left it under the wall and the posts near black, round 4).
  */
-const GLOW = { etc: 0.9, boards: 0.35 } as const;
+const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.05 } as const;
 const GLOW_ATTRIBUTE = "entranceGlow";
 /** The painted 「ETC」 is cut into strips this long along the lane, so it bends with the ramp. */
 const TEXT_STRIP_M = 0.5;
@@ -236,6 +241,11 @@ function box(
   };
 }
 
+/** The far post of a mouth board keeps this far off the 外側線 (m). */
+const POST_CLEAR_M = 0.35;
+/** The two posts of a mouth board stand at least this far apart (m). */
+const MIN_POST_GAP_M = 0.6;
+
 /**
  * A board on a 壁高欄 at the mouth, turned toward the cars coming in: its near end on the parapet's
  * inner face, its far end swung out over the shoulder by ENTRANCE_BOARDS.turnDeg (never past the
@@ -285,8 +295,13 @@ function parapetBoard(
   });
   boxes.push(box(centre, along, normal, [size.width, size.height, 0.03], BOARD_BACK));
   const postTo = ph + liftM + size.height;
-  for (const x of [-hx + 0.25, hx - 0.25]) {
-    const foot = centre.clone().addScaledVector(along, x).addScaledVector(normal, -0.05);
+  // The posts, by distance from the near end. The far one keeps POST_CLEAR_M off the shoulder's
+  // inner edge (the 外側線): at the full swing it stood right beside the line (round 2, 汐留).
+  const sin = Math.sin(turn);
+  const farMax = sin > 1e-6 ? (shoulder - 0.04 - POST_CLEAR_M) / sin : size.width;
+  const far = Math.min(size.width - 0.25, Math.max(0.25 + MIN_POST_GAP_M, farMax));
+  for (const t of [0.25, far]) {
+    const foot = near.clone().addScaledVector(dir, t).addScaledVector(normal, -0.05);
     // On the parapet's top while within its width, else down to the shoulder.
     const inward = foot.clone().sub(p.pos).dot(wallward);
     const postFrom = inward >= p.hw - 0.02 ? ph : 0;
@@ -303,7 +318,7 @@ function gateAt(
   faces: Quad[],
   boxes: Box[],
   paving: Quad[],
-): GatePlan {
+): Omit<GatePlan, "from"> {
   const g = ETC_GATE.value;
   const ph = PARAPET_HEIGHT.value;
   const pw = PARAPET_WIDTH.value;
@@ -380,8 +395,24 @@ function dOf(chain: readonly RampLink[], p: Pick<RampPoint, "chunk" | "s">): num
   return link ? link.d0 + (p.s - p.chunk.st[ST.s]) : 0;
 }
 
+/**
+ * The ramp is followed this far from its mouth: past the farthest booth of the shipped entrances
+ * (汐留, 202 m up its ramp in OSM) and the assumed range.
+ */
+const RAMP_M = Math.max(ETC_GATE.value.toM + 20, 260);
+/** An OSM 料金所 counts as on the ramp within this far off its carriageway's edge (m): booths are points
+ * on the centre line, or on a booth island beside it. */
+const BOOTH_REACH_M = 3;
+/** Where the booth's own spot cannot take the gantry, it moves at most this far along the ramp (m). */
+const BOOTH_SHIFT_M = 24;
+
 /** Everything that stands for one entrance, from its ramp's chunks (mouth first). */
-export function planEntranceMarks(run: string, chain: readonly RampLink[], toLocal: ToLocal): EntrancePlan {
+export function planEntranceMarks(
+  run: string,
+  chain: readonly RampLink[],
+  toLocal: ToLocal,
+  booths: readonly Pick<TollBooth, "lat" | "lon">[] = [],
+): EntrancePlan {
   const plan: EntrancePlan = { run, paving: [], faces: [], boxes: [], gate: null };
   if (chain.length === 0) return plan;
   plan.paving = pavingOf(chain, toLocal);
@@ -395,14 +426,55 @@ export function planEntranceMarks(run: string, chain: readonly RampLink[], toLoc
     parapetBoard(p, side, spec, region, plan.faces, plan.boxes);
   }
   const g = ETC_GATE.value;
-  for (let d = g.fromM; d <= g.toM; d += g.stepM) {
+  const booth = boothAlong(chain, booths, toLocal);
+  const tries: Array<{ d: number; from: GatePlan["from"] }> = [];
+  if (booth !== null) {
+    // At the booth, else the nearest open spot round it (a shared slab, a tunnel), nearer ones first.
+    for (let k = 0; k * g.stepM <= BOOTH_SHIFT_M; k++) {
+      for (const d of k === 0 ? [booth] : [booth + k * g.stepM, booth - k * g.stepM]) {
+        if (d >= g.fromM) tries.push({ d, from: "osm" });
+      }
+    }
+  }
+  for (let d = g.fromM; d <= g.toM; d += g.stepM) tries.push({ d, from: "assumed" });
+  for (const { d, from } of tries) {
     const p = rampPointAt(chain, d, toLocal);
-    if (!p) break;
+    if (!p) continue;
     if (p.chunk.structure === "tunnel" || isCrowded(p, 8)) continue;
-    plan.gate = gateAt(chain, p, toLocal, plan.faces, plan.boxes, plan.paving);
+    const gate = gateAt(chain, p, toLocal, plan.faces, plan.boxes, plan.paving);
+    plan.gate = { ...gate, from };
     break;
   }
   return plan;
+}
+
+/**
+ * How far up the ramp (m from the mouth) an OSM 料金所 stands on it, or null where none is within
+ * BOOTH_REACH_M of its centre line: the nearest booth to the ramp, sampled every metre.
+ */
+export function boothAlong(
+  chain: readonly RampLink[],
+  booths: readonly Pick<TollBooth, "lat" | "lon">[],
+  toLocal: ToLocal,
+): number | null {
+  if (chain.length === 0 || booths.length === 0) return null;
+  const mouth = rampPointAt(chain, 0, toLocal);
+  if (!mouth) return null;
+  // Only the booths within reach of the ramp at all (a ramp is short; the city has 150 booths).
+  const near = booths
+    .map((b) => toLocal(b.lat, b.lon, 0))
+    .filter((v) => Math.hypot(v.x - mouth.pos.x, v.z - mouth.pos.z) <= RAMP_M + 50);
+  if (near.length === 0) return null;
+  let best: { d: number; gap: number } | null = null;
+  for (let d = 0; d <= RAMP_M; d += 1) {
+    const p = rampPointAt(chain, d, toLocal);
+    if (!p) break;
+    for (const v of near) {
+      const gap = Math.hypot(v.x - p.pos.x, v.z - p.pos.z);
+      if (gap <= p.hw + BOOTH_REACH_M && (!best || gap < best.gap)) best = { d, gap };
+    }
+  }
+  return best ? best.d : null;
 }
 
 /** Whether a vehicle at `v` is at the gate: on its carriageway from BAR_TRIGGER before it to after it. */
@@ -549,10 +621,14 @@ type Built = {
 const MOVE_M = 150;
 /** Entrances within this distance of the player stand. */
 const REACH_M = 700;
-/** The ramp is followed this far from its mouth. */
-const RAMP_M = ETC_GATE.value.toM + 20;
 
 export class EntranceMarks {
+  /**
+   * The 門型, cabinet, posts and board backs: a plain material, as the decks' 壁高欄 beside them, with
+   * a faint glow at night (GLOW.structure). Round 2 on the Mac: near black at night (15 of 255).
+   * Round 3: under StreetMaterial the beam stood up to the deck lamps' heads and went white (236 at
+   * night, 195 by day; the walls beside it 36–68), so the lamps' light is not taken.
+   */
   private readonly structure = new MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 0.75,
@@ -565,23 +641,36 @@ export class EntranceMarks {
     emissive: 0x111111,
   });
   private faceMaterial: MeshStandardNodeMaterial | null = null;
-  private barMaterial: MeshStandardNodeMaterial | null = null;
+  private barMaterial: StreetMaterial | null = null;
   private textMaterial: StreetMaterial | null = null;
   private built: Built = { meshes: [], bars: [] };
   private planned: { lat: number; lon: number; version: number; entrances: number } | null = null;
+  /** The OSM 料金所 (empty until loaded, or if the file fails: the gates then stand at the assumed range). */
+  private booths: readonly TollBooth[] = [];
 
   constructor(private readonly scene: Scene) {
+    // The gate's own lights and the lamps at the mouth (which the game does not place) keep the
+    // steel and posts from going black: all of it glows as the steel does, so the darker posts
+    // (11 of 255 at night by their own colour, round 4) read as well as the beam.
+    const steel = new Color(STEEL);
+    this.structure.emissiveNode = vec3(steel.r, steel.g, steel.b)
+      .mul(GLOW.structure)
+      .mul(facadeUniforms.uNight);
     new TextureLoader().loadAsync(sheetUrl).then(
       (t) => {
         t.colorSpace = SRGBColorSpace;
         t.anisotropy = 4;
-        const faces = new MeshStandardNodeMaterial({ map: t, roughness: 0.55, metalness: 0, alphaTest: 0.5 });
+        // Rough, so the white boards do not wash out in the sun (汐留 by day, round 2).
+        const faces = new MeshStandardNodeMaterial({ map: t, roughness: 0.85, metalness: 0, alphaTest: 0.5 });
         // Lit faces at night: the board's own colours, by its glow, once the sun is down.
         faces.emissiveNode = texture(t, uvNode())
           .rgb.mul(attribute<"float">(GLOW_ATTRIBUTE, "float"))
           .mul(facadeUniforms.uNight);
         this.faceMaterial = faces;
-        this.barMaterial = new MeshStandardNodeMaterial({ map: t, roughness: 0.5, metalness: 0 });
+        // The bar's stripes are retroreflective: a little glow at night, or the closed bar is lost.
+        const bar = new StreetMaterial("concrete", { map: t, roughness: 0.5, metalness: 0 });
+        bar.emissiveNode = texture(t, uvNode()).rgb.mul(GLOW.bar).mul(facadeUniforms.uNight);
+        this.barMaterial = bar;
         this.textMaterial = new StreetMaterial("paint", {
           map: t,
           alphaTest: 0.5,
@@ -592,6 +681,19 @@ export class EntranceMarks {
       },
       (error: unknown) => warn("entrance_marks_texture_failed", { error: String(error) }),
     );
+    void this.loadBooths();
+  }
+
+  private async loadBooths(): Promise<void> {
+    try {
+      const res = await fetch(`${import.meta.env.BASE_URL}${TOLL_BOOTHS_PATH}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // A toll_gantry is a free-flow gantry with no bar: only the booths take the gate.
+      this.booths = TollBoothFileSchema.parse(await res.json()).booths.filter((b) => b.kind === "booth");
+      this.planned = null;
+    } catch (error) {
+      warn("toll_booths_failed", { error: String(error) });
+    }
   }
 
   /**
@@ -669,7 +771,7 @@ export class EntranceMarks {
     for (const e of entrances) {
       const isNear = Math.hypot((e.lat - geo.lat) * 111_000, (e.lon - geo.lon) * 90_000) <= REACH_M;
       if (!isNear) continue;
-      const plan = planEntranceMarks(e.run, rampFrom(e.run, RAMP_M), toLocal);
+      const plan = planEntranceMarks(e.run, rampFrom(e.run, RAMP_M), toLocal, this.booths);
       if (plan.paving.length === 0 && plan.faces.length === 0) continue;
       n++;
       for (const q of plan.paving) {

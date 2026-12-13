@@ -15,7 +15,7 @@ import {
   Scene,
   Texture,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";
@@ -756,6 +756,20 @@ describe("the trees in the world", () => {
     trees.setPrewarm(false);
     step(10_000);
     expect(drawn()).toHaveLength(0);
+  });
+
+  it("hides a tree on an expressway deck's footprint once the deck is in, before the plan knows it", async () => {
+    // A ramp's mouth at grade: its surface level with the ground, which the open-ground ray takes for ground.
+    set("full");
+    let isDeckIn = false;
+    const isUnderDeck = (x: number, _z: number, g: number) => isDeckIn && Math.abs(x - 100) < 4 && g >= 0;
+    const { trees, physics, step } = await world({ isUnderDeck });
+    step(10_000);
+    expect(trees.count).toBe(2);
+    isDeckIn = true;
+    step(20_000);
+    expect(trees.count).toBe(1);
+    expect(physics.colliders.len()).toBe(1);
   });
 
   it("hides a tree whose place turns out to be inside a building", async () => {

@@ -14,7 +14,7 @@ import {
   PerspectiveCamera,
   Scene,
   Vector3,
-} from "three";
+} from "../src/gpu";
 import { afterEach, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";

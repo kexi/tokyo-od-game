@@ -111,6 +111,36 @@ export const CROSSWALK_DEPTH: Assumption<number> = {
   reason: "未確認。別表第六の図に寸法が無い（幅は公安委員会が決める）。都市部で見かける 4 m を置いた",
 };
 
+/**
+ * How far past a street's 歩道 edge (sidewalkEdge: half the wider of the GSI carriageway and PLATEAU's
+ * LOD2 車道部, m) a 横断歩道's cut-down stays flat at the 2 cm step (kerb.ts, kerbCutDowns.ts), before
+ * it rises back at 5 %. The guideline asks for a flat part of 1.5 m where a wheelchair turns.
+ */
+export const CUT_DOWN_FLAT: Assumption<number> = {
+  value: 3,
+  verified: false,
+  reason:
+    "未確認。道路の移動等円滑化整備ガイドラインの、横断歩道に接する歩道の平たん部 1.5 m に、地理院の道の線と PLATEAU の歩道のずれ（丸の内で 1 m ほど）を見込んで 1.5 m を足した。歩道の奥行きが 3 m ほどまでなら、横断歩道の前は奥まで下がる",
+};
+
+/**
+ * 視覚障害者誘導用ブロック at a 横断歩道's end (tactilePaving.ts): how far the 点状ブロック's row stands
+ * back from where the 歩道 begins on the crossing's line (m), how many rows of 30 cm blocks, how far
+ * along the street either side of the crossing's centre they reach (m), and how many 線状ブロック lead
+ * from them into the 歩道.
+ */
+export const CROSSING_TACTILE: Assumption<{
+  setBack: number;
+  rows: number;
+  halfWidth: number;
+  guide: number;
+}> = {
+  value: { setBack: 0.3, rows: 2, halfWidth: 1.05, guide: 4 },
+  verified: false,
+  reason:
+    "未確認。大田区「福祉のまちづくり整備ガイドライン（区道編）」第5章: 点状ブロックは歩車道境界から 30 cm 程度離す、横断歩道の両側 1 m には敷かない（4 m の横断歩道で 2 m ほど、30 cm 角 7 枚）、横断歩道へ誘導する線状ブロックは 4 枚程度。列数は国のガイドライン（道路の移動等円滑化に関するガイドライン）の点状ブロックの幅 約 60 cm から 2 列とした",
+};
+
 /** All entries, for the test that each says it is unverified and why. */
 export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   PAVED_FROM,
@@ -125,4 +155,6 @@ export const STREET_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> =
   DIAMOND_LINE,
   DIAMOND_LENGTH,
   CROSSWALK_DEPTH,
+  CUT_DOWN_FLAT,
+  CROSSING_TACTILE,
 };

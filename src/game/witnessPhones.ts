@@ -15,9 +15,9 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
-} from "three";
-import type { WebGPURenderer } from "three/webgpu";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+  type WebGPURenderer,
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import type { Pedestrians } from "../world/pedestrians";
 import { severityOf, type SocialPost } from "./social";
@@ -157,31 +157,24 @@ export class WitnessPhones {
     const shelf = new Group();
     // One of each case colour; the even ids carry the video light and its glow.
     for (let i = 0; i < Math.max(2, this.caseColors.length); i++) shelf.add(this.makePhone(i));
-    // The video light again, as it is after dark: three keys a material's numbers as zero or not,
-    // so the light at 3 is another build than the light at 0.
-    const night = this.makePhone(0);
-    for (const o of [shelf, night]) o.traverse((m) => (m.frustumCulled = false));
+    // Emissive intensity is a uniform, so the same pipeline also handles nighttime.
+    shelf.traverse((m) => (m.frustumCulled = false));
     const glow = this.glow?.mesh.material as Material | undefined;
     const glowWasVisible = glow?.visible ?? false;
-    const lit = this.light.emissiveIntensity;
     const eye = new PerspectiveCamera();
     const before = renderer.getRenderTarget();
-    const compiled: Array<Promise<void>> = [];
+    let compiled: Promise<void>;
     try {
       // A hidden material is not drawn, so not compiled either: shown while the build is collected
       // (compileAsync collects before it returns).
       if (glow) glow.visible = true;
       renderer.setRenderTarget(frameTarget);
-      this.light.emissiveIntensity = 0;
-      compiled.push(renderer.compileAsync(shelf, eye, scene));
-      this.light.emissiveIntensity = 3;
-      compiled.push(renderer.compileAsync(night, eye, scene));
+      compiled = renderer.compileAsync(shelf, eye, scene);
     } finally {
-      this.light.emissiveIntensity = lit;
       if (glow) glow.visible = glowWasVisible;
       renderer.setRenderTarget(before);
     }
-    await Promise.all(compiled);
+    await compiled;
   }
 
   /** Runs the shared screen; `nightFactor` (0 day … 1 night) switches the video lights on. */
