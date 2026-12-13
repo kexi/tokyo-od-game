@@ -1368,6 +1368,7 @@ export const en: Messages = {
     "The street lane counts and widths (OpenStreetMap's {tags}) are extracted likewise and matched to the GSI road centrelines to lay out the lanes (public/data/roadlanes). The roads the distant headlights run along at night (public/data/farlights) are derived from them and from the guide signs' route data.",
   "credits.h.guide": "Guide signs (destinations and directions)",
   "credits.h.destinations": "Destinations (stations and places)",
+  "credits.h.chainSpots": "Convenience stores, car parks and filling stations",
   "credits.h.expressway": "Elevated urban expressways",
   "guide.operator": "TOSHI EXPWY",
   "credits.expressway.extract":
@@ -1379,6 +1380,8 @@ export const en: Messages = {
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
+  "credits.chainSpots.extract":
+    "The places of the large chains’ convenience stores, coin car parks and filling stations in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/chainspots.json). The shop names and signs are made up for this game and have nothing to do with the real companies.",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",
   "credits.guide.extract":
     "The route numbers and common names of national and metropolitan roads, the destinations ({tag}) and the junction names are taken from OpenStreetMap ({geofabrik}), matched to the roads and shown.",

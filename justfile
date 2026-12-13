@@ -355,6 +355,12 @@ make-pole-poster-textures:
     pnpm exec oxfmt assets/poles/posters.json
     uv run scripts/textures/pole_poster_textures.py
 
+# 架空のコンビニ・コインパーキング・ガソリンスタンドの図柄を描き assets/chainspots/textures/chainspots.png を書き出す（一覧 assets/chainspots/chains.json を src/world/chainSpotsData.ts から作り直してから）
+make-chain-spot-textures:
+    pnpm exec tsx scripts/chainSpotArt.ts
+    pnpm exec oxfmt assets/chainspots/chains.json
+    uv run scripts/textures/chain_spot_textures.py
+
 # 袖看板の図柄（架空の店 48 軒、縦書き）を描き assets/signboards/textures/signboards.png を書き出す（店の一覧 assets/signboards/shops.json を src/world/signboardShops.ts から作り直してから）
 make-signboard-textures:
     pnpm exec tsx scripts/signboardShops.ts
@@ -482,6 +488,10 @@ measure-street-bands dir="public/data/expressway" flags="":
 # 高速道路のランプの足（地表端）をゲームと同じに一般道へ結び、接続路が自分の床版の脇へ入る・最初の 5 m が足の向きに真っすぐでない足を数える（dir はラベルか生成先のフォルダ、地理院タイルは .cache/gsi-vector、1 行の JSON ログ、破る足が 1 本でもあれば終了コード 1、flags に --cache <dir>・--cache-only）
 check-expressway-feet dir="public/data/expressway" flags="":
     pnpm exec tsx scripts/expresswayFeetProbe.ts {{ dir }} {{ flags }}
+
+# 23 区内のコンビニ・コインパーキング・ガソリンスタンドの位置を OSM から public/data/chainspots.json に書き出す（架空のチェーンに振り分ける。OSM は just fetch-regs のキャッシュを使う）
+make-chain-spots:
+    pnpm exec tsx scripts/chain-spots.ts
 
 # ナビの目的地の一覧（23 区内の駅・名所と注目の目的地）を OSM から public/data/destinations.json に書き出す（OSM は just fetch-regs のキャッシュを使う）
 make-destinations:

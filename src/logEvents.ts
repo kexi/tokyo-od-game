@@ -199,6 +199,8 @@ export const LOG_EVENTS = {
   toll_booths_failed: failedWith(),
   /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
   signboard_texture_failed: failedWith(),
+  /** src/world/chainSpots.ts could not load assets/chainspots/textures/chainspots.png: the shop fronts stay plain. */
+  chain_spots_texture_failed: failedWith(),
   controls_changed: info({
     layout: z.string(),
     assist: z.string(),
@@ -646,6 +648,19 @@ export const LOG_EVENTS = {
    * reason (`skipped`: no-street, narrow, carriageway, furniture, wires, deck). `durationMs`: main
    * thread, summed over the frames.
    */
+  /**
+   * src/world/chainSpots.ts judged the made-up chains' shop fronts, car park signs and filling stations
+   * in reach of a road network (knowledge/chain-spots.md): `spots` in the network's reach, `judged` so
+   * far, what was built by form (`front`: band on a wall, `pole`: a standing sign only, `canopy`: a
+   * station's roof and pumps), the ones left out by reason, and the main thread's time summed.
+   */
+  chain_spots_placed: info({
+    spots: count,
+    judged: count,
+    built: counts,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
   signboards_placed: info({
     buildings: count,
     placed: count,
@@ -2007,6 +2022,8 @@ export const LOG_EVENTS = {
   utility_pole_spec_written: info({ file: z.string() }),
   /** scripts/signboardShops.ts wrote the invented shops signboard_textures.py draws. */
   signboard_shops_written: info({ file: z.string(), shops: count }),
+  /** scripts/chainSpotArt.ts wrote the made-up chains chain_spot_textures.py draws. */
+  chain_art_written: info({ file: z.string(), chains: count }),
   /** scripts/polePosterArt.ts wrote the 電柱's 貼り紙 and はり札 pole_poster_textures.py draws. */
   pole_poster_art_written: info({ file: z.string(), paper: count, plate: count }),
   /**
@@ -2076,6 +2093,14 @@ export const LOG_EVENTS = {
     brandQids: z.array(z.string()),
     durationS: z.number(),
     rssMb: z.number(),
+  }),
+  /** scripts/chain-spots.ts wrote public/data/chainspots.json: rows by made-up chain, those with an outline. */
+  chain_spots_written: info({
+    file: z.string(),
+    items: count,
+    counts,
+    withOutline: count,
+    durationS: z.number(),
   }),
   moved_into_wards: info({ list: z.array(z.string()) }),
   water_stations: info({ all: count, levelStations: count, wards: count }),

@@ -1355,6 +1355,7 @@ export const ja = {
     "一般道の車線数と幅（OpenStreetMap の {tags}）も同じく取り出し、地理院の道路中心線に対応付けて車線の配置に使っています（public/data/roadlanes）。夜に遠くを流れる車の光の道路（public/data/farlights）も、これと案内標識の路線のデータから作っています。",
   "credits.h.guide": "案内標識（方面及び方向）",
   "credits.h.destinations": "目的地の一覧（駅・名所）",
+  "credits.h.chainSpots": "コンビニ・コインパーキング・ガソリンスタンドの位置",
   "credits.h.expressway": "高架の自動車専用道路（都市高速）",
   // The operator on the 都市高速's green boards (src/signs/board/expressway.ts): fictional, never a real operator's name.
   "guide.operator": "都市高速",
@@ -1367,6 +1368,8 @@ export const ja = {
     "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",
   "credits.destinations.extract":
     "Geofabrik の関東抽出（{geofabrik}）から、23 区内の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
+  "credits.chainSpots.extract":
+    "Geofabrik の関東抽出（{geofabrik}）から、23 区内の大手のコンビニ・コインパーキング・ガソリンスタンドの位置を取り出しています（data/chainspots.json）。看板の店名と図柄はこのゲームの架空のもので、実在の企業とは関係ありません。",
   "credits.link.geofabrik": "Geofabrik の関東抽出",
   "credits.guide.extract":
     "国道・都道の路線番号と通称名、行き先（{tag}）、交差点名を OpenStreetMap（{geofabrik}）から取り出し、道路に対応付けて表示しています。",
