@@ -29,6 +29,7 @@ import { haversine, tileKey } from "../expressway/geo";
 import { deckLevelAt, nearestOnChunk } from "../expressway/deckLevel";
 import { frameAt, ST, surfaceAt } from "../expressway/profile";
 import { carriagewayWidth } from "../expressway/section";
+import { rampChain, type RampLink } from "./entranceRamp";
 import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
 import type { LocalFrame } from "../geo/frame";
@@ -2645,6 +2646,16 @@ export class ExpresswayDecks {
       out.push(closure ? { ...c, signs: [...(c.signs ?? []), closure] } : c);
     }
     return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  /**
+   * An entrance ramp's chunks read so far, from its ground end up to `maxM` m (entranceMarks.ts):
+   * the run's chunks through `next`, then the run seamed onto its end (a ramp is often cut into runs
+   * at a bridge's or a level's edge), and so on. Each with its distance from the mouth at its first
+   * station. Stops at the first chunk not read yet.
+   */
+  rampFrom(run: string, maxM: number): RampLink[] {
+    return rampChain(this.known, this.runs.values(), run, maxM);
   }
 
   /**

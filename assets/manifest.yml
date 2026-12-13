@@ -1026,6 +1026,25 @@ assets:
     used_by: [src/world/roadSurface.ts, src/world/deckSurface.ts]
     docs: [knowledge/road-textures.md]
 
+  - id: expressway-entrance-marks
+    name: 都市高速の入口の看板・ETC ゲートの図柄
+    purpose: >-
+      都市高速の入口ランプの口と ETC ゲートに立てる図柄を 1 枚に並べたもの。口の左の壁高欄の大型注意喚起看板
+      （「都市高速入口」と「歩行者 自転車 原付 立入禁止!!」）、右の「はいっちゃだめ」看板（原付・自転車・歩行者に赤の斜線）、
+      ETC ゲートの門型の紫の「ETC専用」板、ゲート手前の路面の白い「ETC」、開閉バーの黄と黒の縞。
+    kind: texture
+    files: [assets/expressway/entrance/entrance.png]
+    generator: { script: scripts/textures/entrance_textures.py, recipe: make-entrance-textures }
+    made_by: procedural
+    source: >-
+      自作（Pillow で描画。文字は Noto Sans JP を画像に描いたもの、絵文字はすべて図形から描いた）。看板の種類と並びは
+      事業者の「歩行者や自転車等の進入禁止」の頁の写真を見て決めたが、画素・ロゴは使っていない。事業者名は書かず
+      架空の「都市高速」にした（AGENTS.md）
+    license: repo
+    used_by: [src/world/entranceMarks.ts]
+    inputs: [noto-sans-jp]
+    docs: [knowledge/expressway-entrance-marks.md]
+
   - id: expressway-textures
     name: 首都高の床版・壁高欄・桁・橋脚のテクスチャ
     purpose: >-
