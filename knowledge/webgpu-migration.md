@@ -182,7 +182,7 @@ WebGPU に同期の読み戻しは無い。2026-10-05 からは、違反の次�
 
 ## キャンバスの画像（F12/0 のスクリーンショット、違反の記録の画面）
 
-present と同じタスクで `canvas.toBlob`（スクリーンショット）/ `createImageBitmap`（違反の記録の画面。2026-10-05 までは `drawImage` + `toDataURL`。JPEG にするのは暗室ワーカー: [違反の瞬間のカクつき](violation-hitch.md)）。WebGPU のキャンバスでも、提示前の現在のテクスチャが読める前提（実機で確認する項目）。
+present と同じタスクで `canvas.toBlob`（スクリーンショット）/ `createImageBitmap`（違反の記録の画面。2026-10-05 までは `drawImage` + `toDataURL`。JPEG にするのは暗室ワーカー: [違反の瞬間のカクつき](violation-hitch.md)）。WebGPU のキャンバスでも、提示前の現在のテクスチャが読める前提（実機で確認する項目）。スクリーンショットは描いたコマのタスクでだけ取る（2026-12、`src/game/screenshot.ts`。ダイアログで画面が覆われて描かないコマでは待つ。提示のあとの WebGPU のキャンバスは空で読める）。ボタンはどの画面幅でもツールバーに出し、保存したらシャッターの白い光とトーストを出す。
 
 ## socialAvatars.ts と assetsPage.ts の WebGLRenderer は残した
 
