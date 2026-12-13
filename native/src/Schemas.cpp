@@ -225,6 +225,14 @@ void Schemas::test() const {
     check("request", {{"op", "step"}, {"ticks", 2}, {"seconds", 2}}, false);
     check("request", {{"op", "step"}, {"brake", 1.01}}, false);
     check("request", {{"op", "step"}, {"throtle", 1}}, false);
+    Json until = {{"op", "until"}, {"path", "/speedKmh"}, {"lte", 2}};
+    check("request", until, false);
+    for (int ticks : {0, 1, 108000, 108001}) {
+        until["maxTicks"] = ticks;
+        check("request", until, ticks == 1 || ticks == 108000);
+    }
+    until.update({{"op", "expect"}, {"maxTicks", 60}});
+    check("request", until, false);
     check("request", {{"op", "warp"}, {"lat", 35.6}}, false);
     check("request", {{"op", "capture"}, {"name", "../out"}}, false);
     check("request", {{"op", "capture"}, {"width", fullHD.width}, {"height", fullHD.height}}, true);

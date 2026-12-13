@@ -34,6 +34,20 @@ check-mac-route tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/survey-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-replay/latest.jsonl -P native/tests/CheckRoute.cmake
 
+# 東京駅・秋葉原・銀座・東京タワー・芝公園の8経路を走り地図を記録する
+record-mac-routes tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/city-routes.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/city-live >.qa/mac/city-live.jsonl
+    @out/drive --check-schema response .qa/mac/city-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+
+# 保存済み地図の8経路で到着・停車位置・接触・違反を検査する
+check-mac-routes tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/city-routes.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/city-replay >.qa/mac/city-replay.jsonl
+    @out/drive --check-schema response .qa/mac/city-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+
 # 芝公園の地下道の地形を記録して両方向に走る（保存後は live を付けずに再生できる）
 record-mac-underpass tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac

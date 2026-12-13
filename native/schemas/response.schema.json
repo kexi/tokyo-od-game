@@ -1165,6 +1165,25 @@
       }
     }
   ],
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true }, "op": { "const": "until" } } },
+      "then": {
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "path": { "type": "string" },
+              "actual": { "type": ["string", "number", "boolean", "null"] },
+              "advancedTicks": { "type": "integer", "minimum": 0, "maximum": 108000 }
+            },
+            "required": ["path", "actual", "advancedTicks"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ],
   "if": {
     "properties": {
       "ok": {

@@ -29,6 +29,7 @@ constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
   --cli help
   --cli schema kind=request
   --cli --session demo step seconds=2 throttle=0.6
+  --cli --session demo until path=/distanceM gte=50 maxTicks=1200
   --cli --session demo capture name=turn
   --cli --session demo shutdown
 )";

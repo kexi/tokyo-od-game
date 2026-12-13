@@ -28,4 +28,8 @@
 {"op":"search","query":"東京","limit":2,"stations":true}
 {"op":"inspect","limit":3,"radius":300,"streetAudit":true,"requestId":"street"}
 {"op":"inspect","radius":300,"limit":2,"furnitureKind":"vending","requestId":"vending"}
+{"op":"until","path":"/driver/walking","eq":false,"maxTicks":120,"requestId":"already-parked"}
+{"op":"until","path":"/tick","eq":197,"maxTicks":120,"requestId":"first-match"}
+{"op":"expect","path":"/tick","eq":197}
+{"op":"until","path":"/tick","gte":217,"lte":217,"maxTicks":20,"requestId":"at-limit"}
 {"op":"shutdown","requestId":"end"}

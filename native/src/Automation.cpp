@@ -696,20 +696,18 @@ void input(Controls& keys, const Json& request) {
     keys.run = request.value("run", keys.run);
     keys.reverseView = request.value("rear", keys.reverseView);
 }
-Json expect(const Json& state, const Json& request) {
-    const string path = request.at("path");
-    Json value;
+Json readState(const Json& state, const string& path) {
     try {
-        value = state.at(Json::json_pointer(path));
+        return state.at(Json::json_pointer(path));
     } catch (const Json::exception&) {
         throw Failure("unknown_path", "No such state field " + path);
     }
+}
+bool matches(const Json& value, const Json& request) {
     const bool same = !request.contains("eq") || value == request.at("eq");
     const bool above = !request.contains("gte") || (value.is_number() && value >= request.at("gte"));
     const bool below = !request.contains("lte") || (value.is_number() && value <= request.at("lte"));
-    if (!(same && above && below))
-        throw Failure("assertion_failed", path + " was " + value.dump());
-    return {{"path", path}, {"actual", std::move(value)}};
+    return same && above && below;
 }
 string token(const Json& row, const char* key, const string& fallback) {
     if (!row.contains(key) || !row.at(key).is_string())
@@ -1038,8 +1036,31 @@ Json Automation::execute(const Json& request) {
                                             request.value("limit", 30u), request.value("furnitureKind", ""));
         return result;
     }
-    if (op == "expect")
-        return expect(state(), request);
+    if (op == "expect" || op == "until") {
+        const auto path = request.at("path").get<string>();
+        const auto limit = request.value("maxTicks", 0);
+        const auto initial = g.ticks;
+        for (int i = 0;; ++i) {
+            // A long trip need not rebuild the menu, signal and road snapshot
+            // on every tick just to observe one integer.
+            const Json actual = path == "/tripCount" ? Json(g.record.trips) : readState(state(), path);
+            if (matches(actual, request)) {
+                Json result = {{"path", path}, {"actual", actual}};
+                if (op == "until")
+                    result["advancedTicks"] = g.ticks - initial;
+                return result;
+            }
+            const auto detail = [&] { return path + " was " + actual.dump(); };
+            if (op == "expect")
+                throw Failure("assertion_failed", detail());
+            if (i == limit)
+                throw Failure("condition_timeout", detail() + " after " + std::to_string(i) + " ticks");
+            if (!g.playing())
+                throw Failure("simulation_stopped", "Cannot advance the simulation on this screen");
+            g.update(1.f / Game::frequency);
+            sync();
+        }
+    }
     if (op == "capture")
         return capture(request);
     if (op == "search") {

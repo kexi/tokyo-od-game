@@ -578,7 +578,13 @@
       "type": "object",
       "properties": {
         "op": {
-          "enum": ["expect"]
+          "enum": ["expect", "until"]
+        },
+        "maxTicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 108000,
+          "description": "Advance until the first matching state, including the current tick. Limit in 120 Hz simulation ticks."
         },
         "requestId": {
           "$ref": "#/definitions/id"
@@ -598,6 +604,9 @@
         }
       },
       "required": ["op", "path"],
+      "if": { "properties": { "op": { "const": "until" } } },
+      "then": { "required": ["maxTicks"] },
+      "else": { "not": { "required": ["maxTicks"] } },
       "additionalProperties": false,
       "anyOf": [
         {
