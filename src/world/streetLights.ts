@@ -1344,13 +1344,16 @@ export class StreetLights {
   /**
    * The street's lamp poles standing now as the sign clash rules' boxes (family "lamp", role "pole"):
    * the review hook (window.__game.debug.signClashes) judges them by X5. Not the decks' lamps, nor
-   * hidden ones, nor one whose ground is not known yet.
+   * hidden ones, nor those under a viaduct (not drawn), nor one whose ground is not known yet.
    */
   debugClashParts(): ClashPart[] {
     const parts: ClashPart[] = [];
     this.lamps.forEach((lamp, i) => {
       const isStanding = lamp.deckY === undefined && !lamp.hidden && lamp.ground !== null;
       if (!isStanding) return;
+      // One a viaduct leaves no room for is neither drawn nor solid (isUnderDeck).
+      const isLeftOut = isUnderDeck(lamp.overhead, lamp.ground ?? 0, lamp.spec.height);
+      if (isLeftOut) return;
       const h = lamp.spec.height;
       parts.push({
         sign: String(i),
