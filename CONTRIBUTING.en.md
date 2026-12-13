@@ -51,7 +51,8 @@ just build-app     # Production build into dist/
 just preview-app   # Serve the production build locally to check it
 ```
 
-- **Before each commit**, lefthook runs the same checks as CI on the changed files (gitleaks, tsc, oxlint, oxfmt, justfile, pinact, actionlint, ruff, knowledge).
+- **Before each commit**, lefthook runs gitleaks on the staged files.
+- **Before each push**, lefthook runs the same checks as CI on the files changed in the commits being pushed (tsc, oxlint, oxfmt, justfile, pinact, actionlint, ruff, knowledge).
 - **Commit messages** follow [Semantic Commit Messages](https://www.conventionalcommits.org/) (`feat(input): …`, `fix(accidents): …`), and the body says why the change was made.
 - **Deployment**: pushing to `main` makes GitHub Actions publish to GitHub Pages after CI.
 - **Scripts**: `scripts/*.ts` are run with tsx (`pnpm exec tsx scripts/<name>.ts`, or a recipe that calls it). They do not run with `node scripts/<name>.ts`.
