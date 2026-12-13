@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **Creation**: [計算 Worker の共通部分](compute-workers.md) を追加した（#190）。ページ側の WorkerJobs と Worker 側の serveJobs、持ち主に残したもの、変えた動き 2 つ、入れなかった Worker。
 - **Update**: [WebGPU への移行](webgpu-migration.md) の雨のガラスに、昼にワイパーの拭き跡が白く飛んでいた原因（膜の霞が太陽の光輪を圧縮せずに混ぜていた、乾いたガラスにも膜を作っていた）と直し方を追記した。
 - **Update**: [街灯と濡れた路面](street-lighting-and-wet-roads.md) に、首都高の床版の灯（壁高欄の柱、10 m・35 m、高架の下へ光を漏らさない `lightDepth`）を追記した。
 - **Update**: [WebGPU への移行](webgpu-migration.md) のキャンバスの画像の節に、スクリーンショットを描いたコマのタスクでだけ取ること、ボタンをどの画面幅でも出すこと、保存の光とトーストを追記した。

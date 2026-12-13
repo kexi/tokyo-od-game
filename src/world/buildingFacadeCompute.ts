@@ -1,7 +1,8 @@
 import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute, Matrix4, TypedArray } from "three";
 import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
-import { newSpan, warn, type Span } from "../log";
+import { newSpan, type Span } from "../log";
+import { WorkerJobs, type WorkerReply } from "../workers/workerJobs";
 import type { BuildingRecords, RecordCounts, RecordSource } from "./buildingRecords";
 import {
   buildingFacadeSteps,
@@ -42,9 +43,8 @@ const NO_RECORDS: RecordRead = {
   counts: { buildings: 0, usage: 0, unknownUsage: 0, storeys: 0 },
   readMs: 0,
 };
-export type BuildingFacadeReply =
-  | { id: number; data: BuildingFacadeData; computeMs: number }
-  | { id: number; error: string };
+export type BuildingFacadeDone = { data: BuildingFacadeData; computeMs: number };
+export type BuildingFacadeReply = WorkerReply<BuildingFacadeDone>;
 type Job = {
   request: BuildingFacadeRequest;
   span: Span;
@@ -111,13 +111,10 @@ function recordBuffers(records: BuildingRecords | null): ArrayBuffer[] {
 }
 
 export class BuildingFacadeCompute {
-  private worker: Worker | null = null;
-  private failed = false;
   private disposed = false;
-  private serial = 0;
-  private readonly jobs = new Map<number, Job>();
   private readonly fallback = new SerialWork();
   private readonly fallbackJobs = new Set<Job>();
+  private readonly channel: WorkerJobs<Job, BuildingFacadeDone>;
   /**
    * Told each preparation's cost (BuildingFacadePlugin sums them into one line per load). Why not a
    * log line per preparation, as the October PR wrote: a near tile is about one mesh, a district is
@@ -127,9 +124,17 @@ export class BuildingFacadeCompute {
   onPrepared: ((metrics: BuildingFacadeMetrics) => void) | null = null;
 
   constructor(
-    private readonly createWorker = () =>
+    createWorker = () =>
       new Worker(new URL("./buildingFacade.worker.ts", import.meta.url), { type: "module" }),
-  ) {}
+  ) {
+    this.channel = new WorkerJobs<Job, BuildingFacadeDone>({
+      label: "Building façade",
+      failEvent: "building_worker_failed",
+      create: createWorker,
+      onDone: (job, done) => this.finish(job, done.data, "worker", done.computeMs, 0, 0),
+      onFallback: (job) => this.runFallback(job),
+    });
+  }
 
   /**
    * `read`: the mesh's building records (read on this thread while its tile still holds its
@@ -154,7 +159,7 @@ export class BuildingFacadeCompute {
     };
     return new Promise((resolve, reject) => {
       const job: Job = {
-        request: { id: ++this.serial, input },
+        request: { id: this.channel.nextId(), input },
         span: newSpan("building"),
         key,
         read,
@@ -163,12 +168,12 @@ export class BuildingFacadeCompute {
         sendMs: 0,
         resolve,
         reject,
-        timer: setTimeout(() => this.fail("Building façade worker timed out"), 30000),
+        timer: this.channel.startTimer(),
       };
-      this.jobs.set(job.request.id, job);
+      this.channel.jobs.set(job.request.id, job);
       try {
         const readyStart = performance.now();
-        const worker = this.ready();
+        const worker = this.channel.ready();
         job.prepareMs += performance.now() - readyStart;
         const isInline = !worker;
         if (isInline) {
@@ -192,37 +197,9 @@ export class BuildingFacadeCompute {
         worker.postMessage({ id: job.request.id, input: transfer } satisfies BuildingFacadeRequest, buffers);
         job.sendMs = performance.now() - start;
       } catch (error) {
-        this.fail(String(error));
+        this.channel.fail(String(error));
       }
     });
-  }
-
-  private ready(): Worker | null {
-    if (this.failed) return null;
-    if (this.worker) return this.worker;
-    const worker = this.createWorker();
-    this.worker = worker;
-    worker.addEventListener("message", (event: MessageEvent<BuildingFacadeReply>) => {
-      const reply = event.data;
-      const job = this.jobs.get(reply.id);
-      if (!job) return;
-      const hasError = "error" in reply;
-      if (hasError) {
-        this.fail(reply.error);
-        return;
-      }
-      this.finish(job, reply.data, "worker", reply.computeMs, 0, 0);
-    });
-    worker.addEventListener("error", (event) => {
-      event.preventDefault();
-      // A script that fails to load (404 chunk, CSP) fires an error event
-      // with no message; without a fallback the failure log loses its reason.
-      this.fail(event.message || "Building façade worker failed to load");
-    });
-    worker.addEventListener("messageerror", () =>
-      this.fail("Building façade worker reply could not be decoded"),
-    );
-    return worker;
   }
 
   private finish(
@@ -235,7 +212,7 @@ export class BuildingFacadeCompute {
   ): void {
     if (this.disposed) return;
     clearTimeout(job.timer);
-    this.jobs.delete(job.request.id);
+    this.channel.jobs.delete(job.request.id);
     this.onPrepared?.({
       key: job.key,
       backend,
@@ -254,18 +231,9 @@ export class BuildingFacadeCompute {
     job.resolve(data);
   }
 
-  private fail(error: string): void {
-    if (this.failed) return;
-    this.failed = true;
-    warn("building_worker_failed", { error }, this.jobs.values().next().value?.span);
-    this.worker?.terminate();
-    this.worker = null;
-    for (const job of this.jobs.values()) this.runFallback(job);
-  }
-
   private runFallback(job: Job): void {
     clearTimeout(job.timer);
-    this.jobs.delete(job.request.id);
+    this.channel.jobs.delete(job.request.id);
     this.fallbackJobs.add(job);
     void this.fallback.run(async () => {
       try {
@@ -293,14 +261,12 @@ export class BuildingFacadeCompute {
 
   dispose(): void {
     this.disposed = true;
-    this.worker?.terminate();
-    this.worker = null;
-    this.failed = true;
-    for (const job of [...this.jobs.values(), ...this.fallbackJobs]) {
+    this.channel.close();
+    for (const job of [...this.channel.jobs.values(), ...this.fallbackJobs]) {
       clearTimeout(job.timer);
       job.reject(new Error("Building façade preparation disposed"));
     }
-    this.jobs.clear();
+    this.channel.jobs.clear();
     this.fallbackJobs.clear();
   }
 }

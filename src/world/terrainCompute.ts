@@ -1,12 +1,12 @@
 import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
-import { log, newSpan, warn, type Span } from "../log";
+import { log, newSpan, type Span } from "../log";
+import { WorkerJobs, type WorkerReply } from "../workers/workerJobs";
 import { terrainSteps, type TerrainData, type TerrainInput } from "./terrainData";
 
 export type TerrainRequest = { id: number; input: TerrainInput };
-export type TerrainReply =
-  | { id: number; data: TerrainData; computeMs: number }
-  | { id: number; error: string };
+export type TerrainDone = { data: TerrainData; computeMs: number };
+export type TerrainReply = WorkerReply<TerrainDone>;
 type Job = {
   request: TerrainRequest;
   key: string;
@@ -21,25 +21,29 @@ type Job = {
 
 /** Only copied DEM arrays cross the Worker boundary; driving still reads the store's originals. */
 export class TerrainCompute {
-  private worker: Worker | null = null;
-  private failed = false;
   private disposed = false;
-  private serial = 0;
-  private readonly jobs = new Map<number, Job>();
   private readonly fallback = new SerialWork();
   private readonly fallbackJobs = new Set<Job>();
+  private readonly channel: WorkerJobs<Job, TerrainDone>;
 
   constructor(
-    private readonly createWorker = () =>
-      new Worker(new URL("./terrain.worker.ts", import.meta.url), { type: "module" }),
-  ) {}
+    createWorker = () => new Worker(new URL("./terrain.worker.ts", import.meta.url), { type: "module" }),
+  ) {
+    this.channel = new WorkerJobs<Job, TerrainDone>({
+      label: "Terrain",
+      failEvent: "terrain_worker_failed",
+      create: createWorker,
+      onDone: (job, done) => this.finish(job, done.data, "worker", done.computeMs, 0, 0),
+      onFallback: (job) => this.runFallback(job),
+    });
+  }
 
   prepare(input: TerrainInput, key: string): Promise<TerrainData> {
     if (this.disposed) return Promise.reject(new Error("Terrain preparation disposed"));
     const started = performance.now();
     return new Promise((resolve, reject) => {
       const job: Job = {
-        request: { id: ++this.serial, input },
+        request: { id: this.channel.nextId(), input },
         key,
         span: newSpan("terrain"),
         started,
@@ -47,11 +51,11 @@ export class TerrainCompute {
         sendMs: 0,
         resolve,
         reject,
-        timer: setTimeout(() => this.fail("Terrain worker timed out"), 30000),
+        timer: this.channel.startTimer(),
       };
-      this.jobs.set(job.request.id, job);
+      this.channel.jobs.set(job.request.id, job);
       try {
-        const worker = this.ready();
+        const worker = this.channel.ready();
         job.prepareMs = performance.now() - started;
         const isInline = !worker;
         if (isInline) {
@@ -69,34 +73,9 @@ export class TerrainCompute {
           job.sendMs = performance.now() - sendStarted;
         }
       } catch (error) {
-        this.fail(String(error));
+        this.channel.fail(String(error));
       }
     });
-  }
-
-  private ready(): Worker | null {
-    if (this.failed) return null;
-    if (this.worker) return this.worker;
-    const worker = this.createWorker();
-    this.worker = worker;
-    worker.addEventListener("message", (event: MessageEvent<TerrainReply>) => {
-      const reply = event.data,
-        job = this.jobs.get(reply.id);
-      const isUnknown = !job;
-      if (isUnknown) return;
-      const hasError = "error" in reply;
-      if (hasError) {
-        this.fail(reply.error);
-        return;
-      }
-      this.finish(job, reply.data, "worker", reply.computeMs, 0, 0);
-    });
-    worker.addEventListener("error", (event) => {
-      event.preventDefault();
-      this.fail(event.message);
-    });
-    worker.addEventListener("messageerror", () => this.fail("Terrain worker reply could not be decoded"));
-    return worker;
   }
 
   private finish(
@@ -109,7 +88,7 @@ export class TerrainCompute {
   ): void {
     if (this.disposed) return;
     clearTimeout(job.timer);
-    this.jobs.delete(job.request.id);
+    this.channel.jobs.delete(job.request.id);
     log(
       "terrain_chunk_prepared",
       {
@@ -129,18 +108,9 @@ export class TerrainCompute {
     job.resolve(data);
   }
 
-  private fail(error: string): void {
-    if (this.failed) return;
-    this.failed = true;
-    warn("terrain_worker_failed", { error }, this.jobs.values().next().value?.span);
-    this.worker?.terminate();
-    this.worker = null;
-    for (const job of this.jobs.values()) this.runFallback(job);
-  }
-
   private runFallback(job: Job): void {
     clearTimeout(job.timer);
-    this.jobs.delete(job.request.id);
+    this.channel.jobs.delete(job.request.id);
     this.fallbackJobs.add(job);
     void this.fallback.run(async () => {
       try {
@@ -170,14 +140,12 @@ export class TerrainCompute {
 
   dispose(): void {
     this.disposed = true;
-    this.failed = true;
-    this.worker?.terminate();
-    this.worker = null;
-    for (const job of [...this.jobs.values(), ...this.fallbackJobs]) {
+    this.channel.close();
+    for (const job of [...this.channel.jobs.values(), ...this.fallbackJobs]) {
       clearTimeout(job.timer);
       job.reject(new Error("Terrain preparation disposed"));
     }
-    this.jobs.clear();
+    this.channel.jobs.clear();
     this.fallbackJobs.clear();
   }
 }
