@@ -150,6 +150,22 @@ const MIN_AREA = 1e-6;
 /** Where a point is, to the millimetre: two cuts of one edge from either side land on one key. */
 const pointKey = (x: number, z: number) => Math.round(x * 1e3) * 2 ** 26 + Math.round(z * 1e3);
 
+/**
+ * The bend lines (bendLines' indices) round each of a cut-down's pieces (cutDownPiece): the flat's
+ * four edges, each ramp's foot, top and the two diagonals it meets the ramps across by, the top's
+ * four ramp tops.
+ */
+const BORDERS: Readonly<Record<number, readonly number[]>> = {
+  0: [0, 1, 4, 6],
+  1: [0, 2, 8, 10],
+  2: [1, 3, 9, 11],
+  3: [4, 5, 8, 9],
+  4: [6, 7, 10, 11],
+  [TOP]: [2, 3, 5, 7],
+};
+/** Cuts at most into one triangle for one cut-down (the 12 lines, and some to spare). */
+const MAX_CUTS = 16;
+
 /** A line n · (x, z) = w, n a unit vector. */
 type Line = { nx: number; nz: number; w: number };
 
@@ -307,8 +323,9 @@ export class KerbCutDowns {
    * paving, linear on each triangle, follows the kerb exactly: the flat, the ramps and the top each
    * get triangles of their own. Triangles away from every bend stay as they were. `pts` gets the new
    * points; the returned triangles index it.
-   * How: each bent triangle is split along each line through it into convex pieces (meshCreases.ts
-   * splits along the ground's creases the same way); a point is made once for its position to the
+   * How: each bent triangle is split into convex pieces (meshCreases.ts splits along the ground's
+   * creases the same way), along a bend line round a piece one of its corners lies on, again until
+   * each lies on one piece (the lines run on past their bends: only where they bend do they cut); a point is made once for its position to the
    * millimetre, so two triangles cutting their shared edge share the point. A neighbour that does not
    * bend there, or a piece cut by other lines, gets the point too where it lies on one of its edges
    * (no T-junction to crack). Ring edges got their points beforehand (bendsAt), so the kerb faces
@@ -373,8 +390,26 @@ export class KerbCutDowns {
         continue;
       }
       let pieces = [t];
-      for (const c of this.bendingOver(corners))
-        for (const l of bendLines(c)) pieces = pieces.flatMap((poly) => splitBy(poly, l));
+      for (const c of this.bendingOver(corners)) {
+        const lines = bendLines(c);
+        /** A convex piece cut along the bend lines of the pieces it lies on, until it lies on one. */
+        const cutAlong = (poly: number[], depth: number): number[][] => {
+          const at = poly.map((k) => pts[k]);
+          const cx = at.reduce((sum, p) => sum + p.x, 0) / at.length;
+          const cz = at.reduce((sum, p) => sum + p.y, 0) / at.length;
+          // Each corner's piece a hair inside the polygon: a corner on a line belongs to its side.
+          const on = at.map((p) => cutDownPiece(c, p.x + (cx - p.x) * 1e-3, p.y + (cz - p.y) * 1e-3));
+          const isOne = on.every((v) => v === on[0]) && !(on[0] === TOP && reachesInto(c, at));
+          if (isOne || depth > MAX_CUTS) return [poly];
+          for (const piece of new Set(on))
+            for (const k of BORDERS[piece]) {
+              const halves = splitBy(poly, lines[k]);
+              if (halves.length === 2) return halves.flatMap((h) => cutAlong(h, depth + 1));
+            }
+          return [poly];
+        };
+        pieces = pieces.flatMap((poly) => cutAlong(poly, 0));
+      }
       polys.push(...pieces);
     }
     if (fresh.length === 0) return tris;
