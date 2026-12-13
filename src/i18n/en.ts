@@ -190,6 +190,7 @@ export const en: Messages = {
   "graphics.reflections": "Sky reflections",
   "graphics.bloom": "Glow (bloom)",
   "graphics.lensFlare": "Lens flare",
+  "graphics.grading": "Color grading",
   "graphics.motionBlur": "Motion blur (speed and turns)",
   "graphics.windows": "Windows at night",
   "graphics.windowsRooms": "Rooms inside",

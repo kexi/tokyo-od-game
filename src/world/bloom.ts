@@ -28,6 +28,7 @@ import {
 import { GRAPHICS } from "../device";
 import type { StreetPass } from "../render/frame";
 import { HALF_MAX } from "../render/shaderMath";
+import { sceneExposure } from "../render/toneMap";
 import { smoothstep } from "./skyLight";
 
 /**
@@ -70,8 +71,9 @@ export const CAP = 40;
 /** The day's threshold: above the brightest sky (the horizon at noon, ~5.4) with its knee. */
 const DAY_THRESHOLD = 9;
 /**
- * The night's: below a lit signal lens's LEDs (~1.0–1.8, render/untonemapped.ts) and a headlamp
- * (~1.4–2.2), above the sky's glow.
+ * The night's: below a lit signal lens's LEDs (~1.7–3.8 under AgX, ~1.0–1.8 under ACES:
+ * render/untonemapped.ts) and a headlamp (~1.4–2.2), above the sky's glow. AgX takes more radiance to
+ * show a lamp's colour, so the same lens spills two to three times as much as under ACES.
  */
 const NIGHT_THRESHOLD = 0.55;
 
@@ -228,7 +230,7 @@ export class Bloom implements StreetPass {
     this.fit(this.size.x, this.size.y, MODES[mode].first, MODES[mode].levels);
     const knee = threshold * KNEE;
     this.knee.value.set(threshold, threshold - knee, 2 * knee, 0.25 / knee);
-    this.exposure.value = r.toneMappingExposure;
+    this.exposure.value = sceneExposure(r);
     this.strength.value = strength;
     this.prefilterSource.value = street;
     this.texel.value.set(1 / this.size.x, 1 / this.size.y);

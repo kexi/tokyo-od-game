@@ -180,6 +180,7 @@ export const zh: Messages = {
   "graphics.reflections": "天空反射",
   "graphics.bloom": "光晕（Bloom）",
   "graphics.lensFlare": "镜头光晕",
+  "graphics.grading": "调色",
   "graphics.motionBlur": "动态模糊（速度与转弯）",
   "graphics.windows": "夜间窗户",
   "graphics.windowsRooms": "室内纵深",

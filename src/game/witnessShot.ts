@@ -88,8 +88,8 @@ const EYE = 1.52;
 
 /**
  * The car's colour in a probe, as the 8-bit picture shows it (sRGB): a magenta nothing in town is
- * painted. ACES can show it (tests/frameSlices.test.ts), so the probe material outputs the radiance
- * that tone-maps back to it whatever the exposure (UntonemappedBasicMaterial).
+ * painted. Every tone map can show it (tests/afterViolation.test.ts) and the grade leaves it
+ * recognisable (tests/grade.test.ts), so the probe material outputs the radiance that tone-maps back to it whatever the exposure (UntonemappedBasicMaterial).
  */
 export const PROBE_SHOWN = [220, 30, 210] as const;
 const PROBE_TOLERANCE = 28;
