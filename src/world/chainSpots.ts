@@ -92,6 +92,7 @@ export class ChainSpots {
     this.mesh.receiveShadow = true;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.name = "chain-spots";
+    this.mesh.visible = false; // nothing to draw yet (an empty geometry lacks the glow attribute's data)
     scene.add(this.mesh);
   }
 
@@ -269,6 +270,7 @@ export class ChainSpots {
       for (const part of place.parts) out.box(part, row);
     }
     const old = this.mesh.geometry;
+    this.mesh.visible = !out.isEmpty;
     this.mesh.geometry = out.geometry();
     old.dispose();
   }
@@ -361,6 +363,10 @@ export class GeometryWriter {
   private readonly col: number[] = [];
   private readonly glow: number[] = [];
   private readonly idx: number[] = [];
+
+  get isEmpty(): boolean {
+    return this.idx.length === 0;
+  }
 
   /** One face: centre c, normal n, its right a (unit, square to n), half sizes along a and along b = n × a. */
   quad(

@@ -2431,6 +2431,10 @@ async function main(): Promise<void> {
       triedStreet: false,
     };
     deckHold = null;
+    // A street spawn still waiting (the start's, 6 s in) is the old place's: left on, it moved the car
+    // during the 移動 (27 m), which then needed a second recentre queued behind the place's paving,
+    // and the car stayed held 143–420 s on a 4x slower CPU. The landing asks for its own.
+    needsStreetSpawn = false;
     warpCount++;
     const kind = deck ? "expressway" : "street";
     log(
@@ -4350,7 +4354,8 @@ async function main(): Promise<void> {
     const hasKerbs = isPavingIn() || wall - streetSpawnSince > KERB_WAIT_MS;
     // Until it is on its street the car is held (see vehicle.update below): driving off first used
     // to cancel the move and leave it where the place itself was.
-    if (needsStreetSpawn && isOwnGraph() && hasKerbs && isInCar) needsStreetSpawn = !placeOnStreet();
+    if (needsStreetSpawn && !warping && isOwnGraph() && hasKerbs && isInCar)
+      needsStreetSpawn = !placeOnStreet();
     // With no street found it looks on while the place's streets are still coming (a slow load left
     // the car on the station's plaza at the old 15 s), and lets the car go where it stands only once
     // they are in, or at the cap (src/game/streetSpawn.ts).
