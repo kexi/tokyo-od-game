@@ -1,0 +1,68 @@
+import { describe, it, expect } from "vitest";
+import { measureExposure, metalPlan } from "../scripts/qa/metalShots";
+import { parseViewTable, shotKeys } from "../scripts/qa/viewTable";
+import cameras from "../scripts/qa/views/metal.json";
+
+const table = parseViewTable(cameras);
+const plan = metalPlan(table);
+const first = plan.frames.get("ginza.day--guide-type")!;
+const observation = {
+  width: 1920,
+  height: 1080,
+  path: "test.png",
+  view: {
+    custom: true,
+    showCar: false,
+    fov: first.fov,
+    probes: [{ id: "center", inFrame: true, depthM: 9, pixel: [960, 540] }],
+  },
+  render: { visible: 241 },
+};
+const state = { online: true, tick: 0, weather: "clear", weekday: 1, traffic: { cars: 0, pedestrians: 0 } };
+
+describe("the Mac review contract", () => {
+  it("requests every table shot exactly once, reusing the same city across lighting changes", () => {
+    const shots = plan.commands.filter((c) => c.op === "capture");
+    expect(shots.map((c) => c.requestId)).toEqual(shotKeys(table));
+    expect(shots.every((c) => c.width === 1920 && c.height === 1080 && c.hud === false)).toBe(true);
+    const sites = plan.commands.filter((c) => c.op === "warp");
+    expect(sites).toHaveLength(table.sessions.length);
+    expect(sites.filter((c) => c.layer === "expressway")).toHaveLength(1);
+    expect(
+      plan.commands.filter((c) => c.op === "configure").every((c) => c.traffic === false && c.weekday === 1),
+    ).toBe(true);
+  });
+  it("resolves the weekday in Tokyo and rejects ignored camera overrides", () => {
+    const modified = structuredClone(table);
+    modified.defaults.moment = "2026-12-13T14:00:00Z";
+    expect(metalPlan(modified).commands[1]).toMatchObject({ weekday: 0 });
+    modified.sessions[0].views[0].state = { signalStep: 3 };
+    expect(() => metalPlan(modified)).toThrow("Unsupported Metal");
+  });
+  it("measures actual pixel displacement even for sub-pixel errors", () => {
+    expect(measureExposure(first, state, observation)).toEqual({
+      path: "test.png",
+      aimError: 0,
+      visible: 241,
+    });
+    const offset = structuredClone(observation);
+    offset.view.probes[0].pixel = [960.75, 539];
+    expect(measureExposure(first, state, offset).aimError).toBeCloseTo(1.25);
+  });
+  it("never accepts an empty, offline, animated or incompatible exposure", () => {
+    for (const wrong of [
+      { online: false },
+      { weather: "rain" },
+      { tick: 1 },
+      { weekday: 2 },
+      { traffic: { cars: 1, pedestrians: 0 } },
+    ])
+      expect(() => measureExposure(first, { ...state, ...wrong }, observation)).toThrow();
+    for (const wrong of [
+      { width: 960 },
+      { render: { visible: 0 } },
+      { view: { ...observation.view, showCar: true } },
+    ])
+      expect(() => measureExposure(first, state, { ...observation, ...wrong })).toThrow();
+  });
+});

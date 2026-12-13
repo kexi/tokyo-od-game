@@ -303,6 +303,14 @@ record-drive minutes="3" every="6" time="day":
 shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
     pnpm exec tsx scripts/qa/views.ts {{ name }} --base {{ base }} {{ if round != "" { "--round " + round } else { "" } }} {{ if port != "" { "--port " + port } else { "" } }}
 
+# 公開地図を記録しつつ Metal で固定視点を撮り、初回レビュー用の画像と測定値を残す
+record-mac-views tiles=".qa/mac/tiles": build-mac
+    pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }} --live
+
+# 保存済み地図を使い Metal で同じ視点表を撮る（判定は just check-convergence metal）
+shoot-mac-views tiles=".qa/mac/tiles": build-mac
+    pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }}
+
 # 多視点レビューの .qa/reviews/<name>/round-NN.jsonl を各周の run.json と合わせて前の周と比べ、新規・消えた・持ち越しの指摘（diff-NN.json）と収束判定（verdict.json）を書く
 check-convergence name:
     pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
