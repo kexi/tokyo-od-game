@@ -62,10 +62,16 @@ function overlaps(a: Box, b: Box): boolean {
 /**
  * The autopilot standing on its path 40 m along the street moves off; a bus `ahead` m on (centre
  * to centre) runs at `kmh`, `across` m left of the path (right when negative), turned `deg` away
- * from the path (its back end toward it, as the bus at 三原橋 was to the car). Returns whether the bodies ever met, whether
- * the bus was ever the car in front, and the car's top speed.
+ * from the path (its back end toward it, as the bus at 三原橋 was to the car). Returns whether the
+ * bodies ever met, whether the bus was ever the car in front, and the car's top speed.
  */
-function moveOffBehindBus(args: { ahead: number; across: number; deg: number; kmh: number; seconds?: number }) {
+function moveOffBehindBus(args: {
+  ahead: number;
+  across: number;
+  deg: number;
+  kmh: number;
+  seconds?: number;
+}) {
   const graph = new RoadGraph([street], frame);
   const driver = new AutoDriver();
   const world: DriveWorld = {
@@ -116,7 +122,13 @@ function moveOffBehindBus(args: { ahead: number; across: number; deg: number; km
     bus.position.addScaledVector(busDir, (bus.speed ?? 0) * DT);
     fastest = Math.max(fastest, v);
     const own: Box = { x: pos.x, z: pos.z, yaw, ...OWN };
-    const other: Box = { x: bus.position.x, z: bus.position.z, yaw: busYaw, half: 5.25, halfWidth: BUS_HALF_WIDTH };
+    const other: Box = {
+      x: bus.position.x,
+      z: bus.position.z,
+      yaw: busYaw,
+      half: 5.25,
+      halfWidth: BUS_HALF_WIDTH,
+    };
     met ||= overlaps(own, other);
   }
   return { met, picked, fastestKmh: fastest * 3.6 };
@@ -141,7 +153,10 @@ describe("a vehicle's body across the path (widthBeyond)", () => {
   });
 
   it("is a bus's extra half width lined up, and grows with its turn off the path", () => {
-    expect(widthBeyond(car(0, { halfWidth: BUS_HALF_WIDTH }), 5.25, north)).toBeCloseTo(BUS_HALF_WIDTH - 0.95, 6);
+    expect(widthBeyond(car(0, { halfWidth: BUS_HALF_WIDTH }), 5.25, north)).toBeCloseTo(
+      BUS_HALF_WIDTH - 0.95,
+      6,
+    );
     const six = (6 * Math.PI) / 180;
     expect(widthBeyond(car(six, { halfWidth: BUS_HALF_WIDTH }), 5.25, north)).toBeCloseTo(
       5.25 * Math.sin(six) + BUS_HALF_WIDTH * Math.cos(six) - 0.95,
