@@ -98,7 +98,13 @@ export const SPAWN = { lat: 35.68075, lon: 139.76345, yaw: Math.PI / 2 };
 export const TERRAIN_ZOOM = 15;
 export const TERRAIN_RENDER_RADIUS = 2; // chunks (z15 tile ≈ 990 m in Tokyo)
 export const TERRAIN_COLLIDER_RADIUS = 1;
-export const TERRAIN_SEGMENTS = 64;
+/**
+ * Grid cells a z15 terrain tile is split into each way: 128, about 7.7 m in Tokyo (every second
+ * DEM5A pixel). 64 (15.5 m) could not follow a street along a slope or past a step: the streets,
+ * laid on the mesh, rose and fell by up to 1.5–2 m where the DEM runs smooth (千駄ヶ谷, お台場,
+ * けいさん's reports 2026-12-13; knowledge/road-shape-rules.md).
+ */
+export const TERRAIN_SEGMENTS = 128;
 export const RECENTER_DISTANCE = 1500; // metres from origin before re-anchoring the frame
 export const BUILDING_COLLIDER_RADIUS = 260;
 export const POI_VISIBLE_RADIUS = 1800;
