@@ -245,6 +245,7 @@ export type KerbsidePlan = {
   /** Places along the carriageway no car may take, by the first reason. */
   skipped: Record<KerbSkip, number>;
   furniture: PointGrid;
+  hydrants: PointGrid;
 };
 
 export type KerbsideInput = {
@@ -471,7 +472,11 @@ export function* planKerbsideSteps(
       (p) => Math.hypot(p.x - slot.x, p.z - slot.z) < STATION_NEAR.value.within,
     );
   yield;
-  const atStations = stations.flatMap((station) => stationSlots(graph, crosswalks, station));
+  const atStations: StationSlot[] = [];
+  for (const station of stations) {
+    atStations.push(...stationSlots(graph, crosswalks, station));
+    yield;
+  }
   return {
     frontage,
     stores,
@@ -483,6 +488,7 @@ export function* planKerbsideSteps(
     mirrors,
     skipped,
     furniture,
+    hydrants,
   };
 }
 
@@ -1079,10 +1085,16 @@ function isOnPavement(
   seg: Segment,
   world: KerbWorld,
   graph: PlaceGraph,
-  furniture: PointGrid,
+  { furniture, hydrants }: Posts,
 ): boolean {
   const point = new Vector3();
+  const { corner } = OCCUPANCY_APART.value;
+  const reach = Math.hypot(boxOf(item).width, boxOf(item).length) / 2;
+  const isByHydrant = hydrants
+    .within(item.x, item.z, corner + reach)
+    .some((p) => distanceTo(item, p.x, p.z) < corner);
   return (
+    !isByHydrant &&
     world.isOpen(item.x, item.z) &&
     isOffPosts(item, furniture) &&
     outline(item).every(
@@ -1102,8 +1114,11 @@ function leftToWalk(spot: PavementSpot, kerb: number, world: KerbWorld): number 
   return Math.max(PAVEMENT_LEFT.value.other, walk - kerb + WALKING_BAND.value.half);
 }
 
+/** What already stands on the pavements: a plan's posts of every kind, and its hydrants. */
+type Posts = Pick<KerbsidePlan, "furniture" | "hydrants">;
+
 /** A rack at the back of a pavement near a station, with a bicycle in most of its places. */
-export function fitRack(slot: RackSlot, world: KerbWorld, graph: PlaceGraph, furniture: PointGrid): Fit {
+export function fitRack(slot: RackSlot, world: KerbWorld, graph: PlaceGraph, posts: Posts): Fit {
   const { width, depth, bikes, pitch, turn } = KERBSIDE_SPEC.bikeRack;
   const { pavement, back, filled } = BIKE_RACK.value;
   const stretch = stretchAt(graph, world, slot, width, back);
@@ -1135,17 +1150,12 @@ export function fitRack(slot: RackSlot, world: KerbWorld, graph: PlaceGraph, fur
       look: draw(slot.seed, 30 + i),
     });
   }
-  const isClear = items.every((item) => isOnPavement(item, slot.seg, world, graph, furniture));
+  const isClear = items.every((item) => isOnPavement(item, slot.seg, world, graph, posts));
   return isClear ? { items } : { none: "blocked" };
 }
 
 /** A station's sign or board at the first of its spots with the room: the sign at the kerb, its faces along the road; the board at the pavement's back, facing the walk. */
-export function fitStation(
-  slot: StationSlot,
-  world: KerbWorld,
-  graph: PlaceGraph,
-  furniture: PointGrid,
-): Fit {
+export function fitStation(slot: StationSlot, world: KerbWorld, graph: PlaceGraph, posts: Posts): Fit {
   const isSign = slot.kind === "taxiSign";
   const { width, length: depth } = sizeOf(slot.kind);
   for (const spot of slot.spots) {
@@ -1162,7 +1172,7 @@ export function fitStation(
     if (world.isByBusStop(at.x, at.z, OCCUPANCY_APART.value.busStop)) continue;
     const yaw = stretch.facing + (isSign ? Math.PI / 2 : 0);
     const item: KerbItem = { kind: slot.kind, ...at, yaw, look: 0 };
-    if (isOnPavement(item, spot.seg, world, graph, furniture)) return { items: [item] };
+    if (isOnPavement(item, spot.seg, world, graph, posts)) return { items: [item] };
   }
   return { none: "noRoom" };
 }

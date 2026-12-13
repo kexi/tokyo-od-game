@@ -39,10 +39,15 @@ export const MAP_BOARD: Statute<{ width: number; height: number; top: number; fo
     source: `${TEXT} 二十七の二`,
   };
 
-/** What stands on a road keeps this far from a 横断歩道 or a 街角, and from a bus stop (m). */
+/**
+ * What stands on a road keeps this far (m), in principle, from a 横断歩道・消火栓・街角・交通信号機・道路標識・消火栓標識
+ * (`corner`), and from a bus stop, a bridge, a tunnel and a 踏切道 (`busStop`). What the game keeps of it: the
+ * crosswalks, the corners, the hydrants and the bus stops; a signal's or a sign's post only has to be clear of
+ * the thing itself (kerbsidePlan.ts isOffPosts).
+ */
 export const OCCUPANCY_APART: Statute<{ corner: number; busStop: number }> = {
   value: { corner: 5, busStop: 10 },
-  source: "東京都 道路占用許可基準（昭和52年告示第751号）第一 一(三)",
+  source: "東京都 道路占用許可基準（昭和52年告示第751号）第一 一(三)(1)・(3)",
 };
 
 export const ROAD_OCCUPANCY_STANDARDS: Readonly<Record<string, Statute<unknown>>> = {

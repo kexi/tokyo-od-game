@@ -199,7 +199,7 @@ export const BIKE_RACK: Assumption<{
   value: { from: 50, to: 250, spacing: 11, share: 0.5, pavement: 3.5, filled: 0.85, back: 4.5 },
   verified: false,
   reason:
-    "仮定。駅から歩いて 1〜3 分の歩道に路上の駐輪ラックが並ぶ、という見た目から。幅 3.5 m は、奥行き 1.48 m のラックを置いて指針の 2 m が残る歩道。歩行者の線が縁石から 1.2〜1.7 m（sidewalks.ts、0.5 m 刻みで探すため）にあるので、縁石側ではなく歩道の奥（民地側）に置く。広場のように奥行きのある舗装では、縁石から 4.5 m までに置く",
+    "仮定。駅から歩いて 1〜3 分の歩道に路上の駐輪ラックが並ぶ、という見た目から。幅 3.5 m は、奥行き 1.48 m のラックを置いて指針 2-9 の「その他の道路」の 2 m が残る歩道。指針は歩行者の多い道路では 3.5 m を残すよう求めるが、そうすると 5 m 以上の歩道が要り、駅の周りにほとんど置けないので、使っていない（歩行者の数のデータも無い）。歩行者の線が縁石から 1.2〜1.7 m（sidewalks.ts、0.5 m 刻みで探すため）にあるので、縁石側ではなく歩道の奥（民地側）に置く。広場のように奥行きのある舗装では、縁石から 4.5 m までに置く",
 };
 
 /** One タクシーのりば a station: at the kerb of the nearest wide road within `within` m of its point, `inset` m in from the kerb line. */

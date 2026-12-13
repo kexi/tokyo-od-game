@@ -827,8 +827,8 @@ export class Kerbside {
       if (place.frontage) return fitFrontage(place.frontage, world, graph, plan.furniture);
       if (place.store) return fitStore(place.store, world, graph, plan.furniture);
       if (place.fence) return fitFence(place.fence, world, graph, plan.furniture);
-      if (place.rack) return fitRack(place.rack, world, graph, plan.furniture);
-      if (place.station) return fitStation(place.station, world, graph, plan.furniture);
+      if (place.rack) return fitRack(place.rack, world, graph, plan);
+      if (place.station) return fitStation(place.station, world, graph, plan);
       if (place.mirror) return fitMirror(place.mirror, world, graph, plan.furniture);
       return fitKerb(place.kerb!, world, graph, plan.furniture);
     };

@@ -868,7 +868,7 @@ describe("round the stations (駐輪ラック・タクシーのりば・周辺�
   };
   const standingRacks = (graph: RoadGraph, plan: KerbsidePlan, world: KerbWorld) =>
     plan.racks.flatMap((slot) => {
-      const fit = fitRack(slot, world, graph, plan.furniture);
+      const fit = fitRack(slot, world, graph, plan);
       return "items" in fit ? [fit.items] : [];
     });
 
@@ -952,6 +952,10 @@ describe("round the stations (駐輪ラック・タクシーのりば・周辺�
     const crossed = planKerbside(graph, { ...input, crosswalks: [{ seg, s }] });
     for (const [rack] of standingRacks(graph, crossed, world))
       expect(Math.abs(rack.x - s) - half).toBeGreaterThan(2 + corner - 0.2);
+    const hydrant = { x: s, z: 5.6 };
+    const watered = planKerbside(graph, { ...input, hydrants: [hydrant] });
+    for (const [rack] of standingRacks(graph, watered, world))
+      expect(distanceTo(rack, hydrant.x, hydrant.z)).toBeGreaterThanOrEqual(corner);
     const stopped = {
       ...world,
       isByBusStop: (x: number, _z: number, reach: number) => Math.abs(x - s) < reach,
@@ -965,7 +969,7 @@ describe("round the stations (駐輪ラック・タクシーのりば・周辺�
     const plan = planKerbside(near.graph, near.input);
     const taxis = plan.stations.filter((slot) => slot.kind === "taxiSign");
     expect(taxis).toHaveLength(1);
-    const fit = fitStation(taxis[0], near.world, near.graph, plan.furniture);
+    const fit = fitStation(taxis[0], near.world, near.graph, plan);
     if (!("items" in fit)) throw new Error(fit.none);
     const [sign] = fit.items;
     expect(fit.items).toHaveLength(1);
@@ -979,7 +983,7 @@ describe("round the stations (駐輪ラック・タクシーのりば・周辺�
     expect(Math.abs(Math.sin(sign.yaw))).toBeCloseTo(1, 2);
     // A post on the first spot: the next.
     const posted = planKerbside(near.graph, { ...near.input, furniture: [{ x: sign.x, z: sign.z }] });
-    const moved = fitStation(posted.stations[0], near.world, near.graph, posted.furniture);
+    const moved = fitStation(posted.stations[0], near.world, near.graph, posted);
     if (!("items" in moved)) throw new Error(moved.none);
     expect(Math.hypot(moved.items[0].x - sign.x, moved.items[0].z - sign.z)).toBeGreaterThan(1);
     // Too far from a wide road: none.
@@ -995,7 +999,7 @@ describe("round the stations (駐輪ラック・タクシーのりば・周辺�
       const boards = plan.stations
         .filter((slot) => slot.kind === "mapBoard")
         .flatMap((slot) => {
-          const fit = fitStation(slot, world, graph, plan.furniture);
+          const fit = fitStation(slot, world, graph, plan);
           return "items" in fit ? fit.items : [];
         });
       counts.add(boards.length);
@@ -1048,10 +1052,12 @@ describe("round the stations (駐輪ラック・タクシーのりば・周辺�
     const first = keys(lines, frame);
     expect(first.length).toBeGreaterThan(10);
     expect(keys(lines.toReversed(), frame)).toEqual(first);
-    const moved = keys(lines, new LocalFrame(LAT0 + 0.001, LON0 - 0.001, 40));
-    expect(moved.filter((key) => key.includes(":rack"))).toEqual(
-      first.filter((key) => key.includes(":rack")),
-    );
+    for (const [dLat, dLon] of [
+      [0.001, -0.001],
+      [0.004, -0.006],
+      [-0.007, 0.005],
+    ])
+      expect(keys(lines, new LocalFrame(LAT0 + dLat, LON0 + dLon, 40))).toEqual(first);
   });
 });
 
