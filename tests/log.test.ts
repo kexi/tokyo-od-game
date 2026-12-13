@@ -67,6 +67,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   game_started: {},
   title_reload: {},
   place_link_shared: { via: "clipboard", nearPrivate: false },
+  data_notice_answered: { accepted: true, forever: false, metered: false },
   data_loaded: { pois: 2310, geoid: true },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4, toneMap: "agx" },

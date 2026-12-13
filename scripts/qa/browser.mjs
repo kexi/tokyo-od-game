@@ -13,7 +13,8 @@ const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/M
  * page's own scripts (Page.addScriptToEvaluateOnNewDocument): the teaser's virtual clock. `headed`
  * opens a window instead (the GPU paces frames as for a player: headless Chrome's come in steps of
  * 16.7 ms, so a p95 there reads 33, 50 or 83 ms). `extraArgs` go to Chrome's command line as they are
- * (memory-buildings.ts caps V8's heap with --js-flags).
+ * (memory-buildings.ts caps V8's heap with --js-flags). The data notice before the game downloads
+ * is answered for the page unless `dataNotice` (then the page asks, as for a new player).
  */
 /**
  * The Chromes this process started and has not closed. A run that ends another way than close() (an
@@ -152,6 +153,9 @@ export function quietSpeech() {
   };
 }
 
+/** Page-side: the data notice's yes for this tab (src/dataNotice.ts SESSION_KEY); about:blank has no storage. */
+const ACKNOWLEDGE_DATA = `try { sessionStorage.setItem("tod.dataNotice", "ok"); } catch {}`;
+
 export async function launch(
   url,
   {
@@ -163,6 +167,7 @@ export async function launch(
     headed = false,
     startMs = headed ? HEADED_START_MS : START_MS,
     extraArgs = [],
+    dataNotice = false,
   } = {},
 ) {
   // A Chrome left behind on the port (a run that crashed) would answer instead of the new one.
@@ -305,6 +310,9 @@ export async function launch(
   // also keep the teaser's frames encodable.
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `(${quietSpeech})();` });
+  // The data notice (src/dataNotice.ts) answered yes for the tab, as a player who said yes once: the
+  // game loads at once, as it did before the notice. `dataNotice: true` leaves it to ask.
+  if (!dataNotice) await send("Page.addScriptToEvaluateOnNewDocument", { source: ACKNOWLEDGE_DATA });
   if (preload) await send("Page.addScriptToEvaluateOnNewDocument", { source: preload });
   await send("Page.navigate", { url });
   const evaluate = async (expression) => {
