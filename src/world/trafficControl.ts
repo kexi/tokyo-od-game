@@ -77,6 +77,7 @@ import {
   type Step,
 } from "../signals/plan";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { crosswalkBack, gapsOf, junctionClearance, MARKING } from "./roadMarkings";
 import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 
@@ -988,10 +989,14 @@ export class TrafficControl {
       this.refresh(c, this.time);
       this.controllers.push(c);
       entries.forEach((e, i) => {
-        const fromNode = this.clearance(graph, e.node, e.seg) + 5;
-        const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, fromNode + 15);
-        const back = jartic ?? fromNode;
-        if (e.seg.length - back < 1) return;
+        const fromNode = junctionClearance(graph, e.node, e.seg) + 5;
+        const reach = fromNode + 15;
+        const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, reach);
+        // Unsurveyed: 2 m before the junction's surveyed 横断歩道, never on it.
+        const crosswalk = crosswalkBack(graph, e.seg, e.dir, regs, reach);
+        const beforeCrosswalk = crosswalk === null ? 0 : crosswalk + MARKING.crosswalkDepth / 2 + 2;
+        const back = jartic ?? outsideOtherRoads(graph, e.seg, e.dir, Math.max(fromNode, beforeCrosswalk));
+        if (back === null || e.seg.length - back < 1) return;
         const ap = this.approach(
           graph,
           e.seg,
@@ -1009,7 +1014,7 @@ export class TrafficControl {
         const nodePos = this.nodePos(graph, e.node) ?? ap.a;
         this.setHead(
           ap,
-          nodePos.clone().addScaledVector(ap.travel, this.clearance(graph, e.node, e.seg) + 1),
+          nodePos.clone().addScaledVector(ap.travel, junctionClearance(graph, e.node, e.seg) + 1),
         );
         this.approaches.push(ap);
         taken.add(`${e.seg.id}/${e.dir}`);
@@ -1270,14 +1275,6 @@ export class TrafficControl {
   private setHead(ap: Approach, base: Vector3): void {
     ap.headBase = base;
     ap.head = base.clone().add(leftOf(ap.travel, (ap.seg.line.width / 2) * 0.35));
-  }
-
-  /** Distance from a junction node to the kerb line of the widest other road there. */
-  private clearance(graph: RoadGraph, node: number, except: Segment): number {
-    const widths = (graph.nodes.get(node) ?? [])
-      .filter((id) => id !== except.id)
-      .map((id) => graph.segments[id].line.width);
-    return (widths.length ? Math.max(...widths) : except.line.width) / 2 + 1.5;
   }
 
   // ---------- models ----------
@@ -1776,4 +1773,23 @@ function namePlate(name: string, en: string): Mesh {
   ]);
   mesh.castShadow = true;
   return mesh;
+}
+
+/**
+ * A guessed stop line `back` m before the node traffic on `seg` travelling `dir` heads into, moved
+ * back out of any other road's carriageway it lies in (crossingGaps: the short links of a big
+ * junction, or a main road whose guess reaches over a side road's) to 1 m before that carriageway.
+ * Null where that leaves no room on the segment: that link is no approach of the junction.
+ */
+function outsideOtherRoads(graph: RoadGraph, seg: Segment, dir: 1 | -1, back: number): number | null {
+  const gaps = gapsOf(graph, seg, []);
+  let moved = back;
+  for (;;) {
+    const s = dir === 1 ? seg.length - moved : moved;
+    const gap = gaps.find(([a, b]) => s >= a && s <= b);
+    if (!gap) return moved;
+    // Away from the node: towards s = 0 for traffic along the coordinates, else towards the end.
+    moved = dir === 1 ? seg.length - (gap[0] - 1) : gap[1] + 1;
+    if (moved > seg.length - 1) return null;
+  }
 }

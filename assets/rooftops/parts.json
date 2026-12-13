@@ -1,0 +1,42 @@
+{
+  "stair": {
+    "node": "StairHead",
+    "size": [2.3, 2.6, 3.4]
+  },
+  "machine": {
+    "node": "MachineRoom",
+    "size": [5.6, 4.2, 4.6]
+  },
+  "tank": {
+    "node": "WaterTank",
+    "size": [2.2, 2.4, 1.7]
+  },
+  "cubicle": {
+    "node": "Cubicle",
+    "size": [3.2, 2.4, 1.7]
+  },
+  "acLarge": {
+    "node": "AcLarge",
+    "size": [3.9, 1.85, 0.9]
+  },
+  "acSmall": {
+    "node": "AcSmall",
+    "size": [2.1, 1.5, 0.45]
+  },
+  "cooling": {
+    "node": "CoolingTower",
+    "size": [3, 2.9, 2.4]
+  },
+  "billboard": {
+    "node": "BillboardFrame",
+    "size": [6, 4.2, 1.5]
+  },
+  "rail": {
+    "node": "Rail",
+    "size": [4, 1.1, 0.08]
+  },
+  "parapet": {
+    "node": "Parapet",
+    "size": [1, 0.45, 0.2]
+  }
+}
