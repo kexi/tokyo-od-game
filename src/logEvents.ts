@@ -2002,7 +2002,7 @@ export const LOG_EVENTS = {
    */
   road_shape_rule: info({
     label: z.string(),
-    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4"]),
+    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4", "L5"]),
     title: z.string(),
     count,
     limit: z.number(),

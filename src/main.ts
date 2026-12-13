@@ -147,7 +147,7 @@ import {
   type WeatherMode,
 } from "./world/environment";
 import { Terrain } from "./world/terrain";
-import { drawnEllipsoidalAt, drawnGroundY } from "./world/terrainSurface";
+import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSurface";
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
@@ -888,6 +888,16 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
+  let gridFrame = frame;
+  let gridOfFrame = drawnGridOf(frame);
+  roadSurface.gridOf = (x, z) => {
+    if (gridFrame !== frame) {
+      gridFrame = frame;
+      gridOfFrame = drawnGridOf(frame);
+    }
+    return gridOfFrame(x, z);
+  };
   let roadLines: RoadLine[] = [];
   let roadRegs: RegulationData | null = null;
   /** The expressway chunks of the same area as graph lines (?expressway only), frame-free. */
