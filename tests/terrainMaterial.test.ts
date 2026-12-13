@@ -93,3 +93,18 @@ it("keeps the program graph and material version while changing imagery sizes an
   dry.dispose();
   wet.dispose();
 });
+
+it("draws every chunk's ground materials with one colour node, so the program key stays shared", () => {
+  const dry = new DataTexture(new Uint8Array([0]), 1, 1, RedFormat);
+  const a = createTerrainMaterial(dry),
+    b = createTerrainMaterial(dry);
+  try {
+    expect(a.colorNode).not.toBeNull();
+    expect(a.colorNode).toBe(b.colorNode);
+    expect(a.customProgramCacheKey()).toBe(b.customProgramCacheKey());
+  } finally {
+    a.dispose();
+    b.dispose();
+    dry.dispose();
+  }
+});

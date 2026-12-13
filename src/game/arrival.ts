@@ -4,7 +4,7 @@
  * The frame loop (main.ts stepArrival) reads the world's gates each frame and hands them here with
  * the frame's wall time; this decides what the screen says, how full its bar is, and whether it
  * lifts. The screen itself is src/game/arrivalScreen.ts. Nothing here touches the world: the warp's
- * own waits (warping, needsStreetSpawn and their 12 s, 10 s and 15 s) stay as they were, and their
+ * own waits (warping, needsStreetSpawn and their 12 s, 10 s and the street search's, streetSpawn.ts) stay as they were, and their
  * outcome is only read.
  *
  * It lifts once the car has landed, the town round it is in (or 12 s have gone, as the warp's landing
@@ -38,7 +38,7 @@ export type ArrivalGates = {
    * paving of this load laid (or waited for its 10 s, as the car's kerbs are).
    */
   roadsIdle: boolean;
-  /** The car stands on its street after landing (or the street search gave up after its 15 s). */
+  /** The car stands on its street after landing (or the street search gave up: src/game/streetSpawn.ts). */
   onStreet: boolean;
   /** The traffic's cars over the hour's target (1 when the target is 0). */
   trafficShare: number;

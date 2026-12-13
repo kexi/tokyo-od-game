@@ -158,6 +158,11 @@ export const LOG_EVENTS = {
    * own position. The place itself is never logged.
    */
   place_link_shared: info({ via: z.string(), nearPrivate: z.boolean() }),
+  /**
+   * src/dataNotice.ts: the player's answer to the data notice before the game downloads anything.
+   * `forever`: 「次回から表示しない」 ticked; `metered`: the browser said mobile data or data saver.
+   */
+  data_notice_answered: info({ accepted: z.boolean(), forever: z.boolean(), metered: z.boolean() }),
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count, toneMap: z.string() }),
@@ -279,6 +284,7 @@ export const LOG_EVENTS = {
   screen_grab_failed: failedWith(),
   pavement_tile_failed: failedWith({ key: z.string() }),
   regulation_tile_failed: failedWith({ path: z.string() }),
+  landuse_tile_failed: failedWith({ path: z.string() }),
   road_tile_failed: failedWith({ key: z.string() }),
   road_worker_failed: failedWith(),
   dem_worker_failed: failedWith(),
@@ -739,6 +745,19 @@ export const LOG_EVENTS = {
     lon: z.number(),
     onDeck: z.boolean(),
     kmh: z.number(),
+  }),
+  /**
+   * The car let go off a street after スタート or a 移動 (main.ts, src/game/streetSpawn.ts): no street
+   * within placeOnStreet's 1 km once the place's streets were in (`no_street`), or the streets still
+   * not in at the 60 s cap (`cap`). The car stays where the place itself was (`lat`, `lon`).
+   * `graph` whether a road network was there at all. A warning: the start was asked to be on a road.
+   */
+  street_spawn_gave_up: warning({
+    reason: z.enum(["no_street", "cap"]),
+    waitedMs: count,
+    graph: z.boolean(),
+    lat: z.number(),
+    lon: z.number(),
   }),
   /**
    * The car put back on request: the reset key or a retraining. Info, not a warning: nothing went
@@ -1237,7 +1256,6 @@ export const LOG_EVENTS = {
   // ---------- driving ----------
   trip_started: info({ target: z.string(), distanceM: z.number() }),
   destination_set: info({ name: z.string(), distanceKm: z.number() }),
-  poi_collected: info({ poiId: z.number().int(), category: z.string(), ward: z.string() }),
   /**
    * A crash: the car's speed, and for a body with a mass the blow by both masses (Δv, energy).
    * `otherKind` who was hit (a traffic car, a kerbside parked car, the robotaxi, a patrol, a bus, a
@@ -1811,6 +1829,16 @@ export const LOG_EVENTS = {
   }),
   /** An OSM tile layer came out byte for byte as committed, so it was left alone (scripts/regulations.ts). */
   osm_layer_unchanged: info({ layer: z.string(), tiles: count }),
+  landuse_written: info({
+    tiles: count,
+    areas: count,
+    ways: count,
+    relations: count,
+    small: count,
+    outside: count,
+    broken: count,
+    byClass: z.record(z.string(), count),
+  }),
   osm_parsed: info({
     police: count,
     orbis: count,

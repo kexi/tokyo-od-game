@@ -694,7 +694,7 @@ export const zh: Messages = {
   "toast.phoneTownReduced": "上次页面意外关闭，已减少建筑的显示",
   "toast.charmTip":
     "后视镜挂饰要小。妨碍视野或后视镜作用的挂饰可能违法（《道路交通法》第55条第2款、《东京都道路交通规则》第8条第8项）。可在设置中选择“无”",
-  "toast.welcome": "光柱＝东京都开放数据中的真实地点。按 {key} 键选择目的地",
+  "toast.welcome": "按 {key} 键选择目的地（东京都开放数据中的真实地点）",
   "toast.firstTrip": "第一个目的地：{name}（约 {km} 公里）。请守法驾驶前往",
   "toast.beltBeforeStart": "出发前请按 {key} 系好安全带（佩戴安全带义务，第71条之3）",
   "toast.autopilotOverride": "因驾驶操作已解除自动驾驶",
@@ -723,7 +723,6 @@ export const zh: Messages = {
   "hud.hintGetIn": "{key} 上车",
   "hud.hintTaxi": "{key} 乘坐出租车",
   "hud.hintTaxiOut": "{key} 下出租车",
-  "toast.found": "发现！{name}（{category}）+{points}",
   "toast.missionTimeout": "时间到了…按 {key} 选择下一个目的地",
   "toast.missionDone": "任务完成！{name} +{points}",
   "mission.category.culture": "东京都指定文化遗产",
@@ -896,8 +895,6 @@ export const zh: Messages = {
   "hud.oneWay": "⬆ 单行道",
   "hud.licensePoints": "违章记分 {points} / 6",
   "hud.licenseFines": "罚款 {fines} 日元",
-  "hud.collected": "发现 {found} / {total}",
-  "hud.collectedWard": "发现 {found} / {total}·{ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category}·{ward}·还剩 {left}·{clock}",
   "hud.missionTrip": "守法前往",
   "hud.missionSeconds": "{s} 秒",
@@ -1023,6 +1020,24 @@ export const zh: Messages = {
   "share.near": "⚠ 此处距离你的家或此浏览器的位置不到 1 公里。",
   "share.confirm": "分享",
   "share.cancel": "取消",
+  "dataNotice.title": "关于流量",
+  "dataNotice.intro":
+    "本游戏在驾驶时会从网络加载 3D 城市模型（PLATEAU）、地图和航拍照片等。首次启动到开始驾驶前的下载量参考（从空缓存、在 23 区的 5 个地点实测）：",
+  "dataNotice.desktopLabel": "电脑",
+  "dataNotice.phoneLabel": "智能手机",
+  "dataNotice.rangeGb": "约 {min}–{max} GB",
+  "dataNotice.rangeMb": "约 {min}–{max} MB",
+  "dataNotice.more": "开往新地点或移动时，还会继续下载。",
+  "dataNotice.optional": "对话 AI（约 2.0 GB）只有在标题画面选择时才会下载。",
+  "dataNotice.advice":
+    "不建议在按流量计费的网络（移动数据、热点共享、有流量上限的套餐）下使用。请使用 Wi-Fi 等不限流量的网络。",
+  "dataNotice.metered": "⚠ 当前连接似乎是移动网络，或已开启省流量模式。",
+  "dataNotice.never": "下次不再显示",
+  "dataNotice.ok": "下载并开始",
+  "dataNotice.cancel": "暂不",
+  "dataNotice.waiting": "正在等待确认下载",
+  "dataNotice.declined": "已停止下载。请连接不限流量的网络后点击「下载」。",
+  "dataNotice.reopen": "下载",
   "share.shareTitle": "从这里开始驾驶",
   "warp.intro": "连人带车传送到想去的地方。到达后从附近道路的左侧出发。",
   "warp.toHome": "🏠 回家",
@@ -1071,7 +1086,8 @@ export const zh: Messages = {
   "toast.destArrived": "已到达目的地：{name}",
   "help.settingsBefore": "键位、简单模式、座椅、模糊和音量可在",
   "help.settingsAfter": "中更改。",
-  "help.spots": "光柱是东京都开放数据中的真实地点。开车碰到即可“发现”。进度保存在此浏览器中。",
+  "help.spots":
+    "目的地可从东京都开放数据中的真实地点（名胜、文化财、车站等）中选择。小地图上的点是附近的地点。",
   "parking.title": "车上贴着违停确认标贴",
   "parking.body":
     "停车监管员确认车内无驾驶人，贴上了黄色标贴。标贴只能由驾驶人或车辆使用者取下（《道路交通法》第51条之4）。你要怎么做？",
@@ -1258,6 +1274,9 @@ export const zh: Messages = {
   "guide.operator": "都市高速",
   "credits.expressway.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出汽车专用道路的中心线、车道数、路线编号和出入口名称，并在《道路构造令》的范围内重新设计平面与纵断线形（data/expressway）后绘制。线形、高度与桥墩位置为游戏的推算，与实际结构不同。",
+  "credits.h.landuse": "道路以外的地面（公园、草坪、校园操场、停车场等）",
+  "credits.landuse.extract":
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出公园、草坪、运动场、停车场、墓地、铁路用地等范围（data/landuse），用来选择镜头附近地面的材质（泥土、草坪、砂石、沥青）。材质纹理由游戏制作，与实际地面不同。",
   "credits.destinations.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.link.geofabrik": "Geofabrik 的关东提取数据",

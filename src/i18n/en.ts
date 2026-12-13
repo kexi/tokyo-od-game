@@ -726,7 +726,7 @@ export const en: Messages = {
   "toast.phoneTownReduced": "The page closed suddenly last time, so fewer buildings are shown",
   "toast.charmTip":
     "Keep mirror charms small. One that blocks your view or the mirror can be a violation (Road Traffic Act Art. 55(2); Tokyo Metropolitan Road Traffic Rules Art. 8(viii)). You can choose “None” in Settings",
-  "toast.welcome": "Pillars of light = real spots from Tokyo open data. Press {key} to choose a destination",
+  "toast.welcome": "Press {key} to choose a destination (real spots from Tokyo open data)",
   "toast.firstTrip": "First destination: {name} (about {km} km). Get there by the rules",
   "toast.beltBeforeStart": "Fasten your seatbelt with {key} before you set off (seatbelt duty, Art. 71-3)",
   "toast.autopilotOverride": "You took over: autopilot off",
@@ -759,7 +759,6 @@ export const en: Messages = {
   "hud.hintGetIn": "{key}: get in",
   "hud.hintTaxi": "{key}: get in the taxi",
   "hud.hintTaxiOut": "{key}: get out of the taxi",
-  "toast.found": "Found! {name} ({category}) +{points}",
   "toast.missionTimeout": "Out of time… {key} for the next destination",
   "toast.missionDone": "Mission complete! {name} +{points}",
   "mission.category.culture": "Tokyo cultural property",
@@ -943,8 +942,6 @@ export const en: Messages = {
   "hud.oneWay": "⬆ One way",
   "hud.licensePoints": "Penalty points {points} / 6",
   "hud.licenseFines": "Fines ¥{fines}",
-  "hud.collected": "Found {found} / {total}",
-  "hud.collectedWard": "Found {found} / {total} · {ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category} · {ward} · {left} to go · {clock}",
   "hud.missionTrip": "Get there by the rules",
   "hud.missionSeconds": "{s} s",
@@ -1075,6 +1072,25 @@ export const en: Messages = {
   "share.near": "⚠ This is within 1 km of your home or of this browser's position.",
   "share.confirm": "Share",
   "share.cancel": "Cancel",
+  "dataNotice.title": "About data usage",
+  "dataNotice.intro":
+    "This game streams a 3D city model (PLATEAU), maps and aerial photos from the internet as you drive. What a first start downloads before you drive off (measured from an empty cache at 5 places in the 23 wards):",
+  "dataNotice.desktopLabel": "Computer",
+  "dataNotice.phoneLabel": "Smartphone",
+  "dataNotice.rangeGb": "about {min}–{max} GB",
+  "dataNotice.rangeMb": "about {min}–{max} MB",
+  "dataNotice.more": "Driving on to new places, or moving somewhere, downloads more.",
+  "dataNotice.optional":
+    "The conversation AI (about 2.0 GB) is downloaded only if you choose it on the title screen.",
+  "dataNotice.advice":
+    "We don't recommend playing on a metered connection (mobile data, tethering, a plan with a data cap). Please play on Wi-Fi or another unmetered connection.",
+  "dataNotice.metered": "⚠ You seem to be on a mobile network, or Data Saver is on.",
+  "dataNotice.never": "Don't show this again",
+  "dataNotice.ok": "Download and start",
+  "dataNotice.cancel": "Not now",
+  "dataNotice.waiting": "Waiting for your OK to download",
+  "dataNotice.declined": "Nothing is being downloaded. Connect to an unmetered network, then press Download.",
+  "dataNotice.reopen": "Download",
   "share.shareTitle": "Drive from here",
   "warp.intro":
     "Takes you and your car anywhere you like. You set off again from the left side of the nearest road.",
@@ -1125,7 +1141,7 @@ export const en: Messages = {
   "help.settingsBefore": "Open",
   "help.settingsAfter": "to change the key layout, easy mode, seat, blur and volume.",
   "help.spots":
-    "The pillars of light are real places from Tokyo's open data. Touch one with the car to “find” it. Your progress is saved in this browser.",
+    "Destinations are real places from Tokyo's open data (sights, cultural properties, stations and more). The dots on the minimap are the spots nearby.",
   "parking.title": "An unattended-vehicle sticker is on your car",
   "parking.body":
     "A parking enforcement officer found the car with no driver and put on the yellow sticker. Only the driver or the car's owner may remove it (Road Traffic Act Art. 51-4). What will you do?",
@@ -1323,6 +1339,9 @@ export const en: Messages = {
   "guide.operator": "TOSHI EXPWY",
   "credits.expressway.extract":
     "The expressway center lines, lane counts, route numbers and entrance names are taken from Geofabrik’s Kanto extract ({geofabrik}), and their plan and vertical alignment are redesigned within the Road Structure Ordinance (data/expressway). The alignment, heights and pier positions are the game’s estimates and differ from the real structures.",
+  "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
+  "credits.landuse.extract":
+    "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",

@@ -166,6 +166,7 @@ export function renderCredits(
   const odblUrl = new URL(`${import.meta.env.BASE_URL}data/signals/LICENSE.txt`, location.href).href;
   const routesOdblUrl = new URL(`${import.meta.env.BASE_URL}data/routes/LICENSE.txt`, location.href).href;
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
+  const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
   const expresswayOdblUrl = new URL(`${import.meta.env.BASE_URL}data/expressway/LICENSE.txt`, location.href)
     .href;
   const jarticUrl = regs?.url ?? "https://www.jartic.or.jp/service/opendata/";
@@ -267,6 +268,13 @@ export function renderCredits(
     geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
   })}
   ${odbl(expresswayOdblUrl)}</p>
+
+  <h3>${text("credits.h.landuse")}</h3>
+  <p>${osm()}
+  ${text("credits.landuse.extract", {
+    geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
+  })}
+  ${odbl(landuseOdblUrl)}</p>
 
   <h3>${text("credits.h.models")}</h3>
   <p>${text("credits.models", {

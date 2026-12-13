@@ -732,7 +732,7 @@ export const ja = {
   "toast.phoneTownReduced": "前回、画面が突然閉じたため、建物の表示を減らしました",
   "toast.charmTip":
     "ミラーの飾りは小さく。視野やミラーの効用を妨げる飾りは違反になりえます（道交法第55条第2項・都規則第8条第8号）。設定で「なし」にできます",
-  "toast.welcome": "光の柱＝東京都オープンデータの実在スポット。{key} キーで目的地を選べます",
+  "toast.welcome": "{key} キーで目的地を選べます（東京都オープンデータの実在スポット）",
   "toast.firstTrip": "最初の目的地: {name}（約 {km} km）。法令を守って向かいましょう",
   "toast.beltBeforeStart": "出発前に {key} でシートベルトを締めましょう（座席ベルト装着義務、第71条の3）",
   "toast.autopilotOverride": "運転操作で自動運転を解除しました",
@@ -763,7 +763,6 @@ export const ja = {
   "hud.hintGetIn": "{key} で乗車",
   "hud.hintTaxi": "{key} でタクシーに乗る",
   "hud.hintTaxiOut": "{key} でタクシーを降りる",
-  "toast.found": "発見！ {name}（{category}） +{points}",
   "toast.missionTimeout": "時間切れ… {key} で次の目的地",
   "toast.missionDone": "ミッション達成！ {name} +{points}",
   "mission.category.culture": "都指定文化財",
@@ -942,8 +941,6 @@ export const ja = {
   "hud.oneWay": "⬆ 一方通行",
   "hud.licensePoints": "違反点数 {points} / 6",
   "hud.licenseFines": "反則金 {fines}円",
-  "hud.collected": "発見 {found} / {total}",
-  "hud.collectedWard": "発見 {found} / {total}・{ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category}・{ward}・残り {left}・{clock}",
   "hud.missionTrip": "法令を守って向かおう",
   "hud.missionSeconds": "{s} 秒",
@@ -1071,6 +1068,24 @@ export const ja = {
   "share.near": "⚠ ここは自宅、またはこのブラウザの位置から 1 km 以内です。",
   "share.confirm": "共有する",
   "share.cancel": "やめる",
+  "dataNotice.title": "通信量についてのご注意",
+  "dataNotice.intro":
+    "このゲームは、3D 都市モデル（PLATEAU）・地図・航空写真などをインターネットから読み込みながら走ります。初めて起動して走り出すまでに読み込む量の目安（空のキャッシュから、23 区の 5 地点で実測）：",
+  "dataNotice.desktopLabel": "パソコン",
+  "dataNotice.phoneLabel": "スマートフォン",
+  "dataNotice.rangeGb": "約 {min}〜{max} GB",
+  "dataNotice.rangeMb": "約 {min}〜{max} MB",
+  "dataNotice.more": "走って新しい場所へ行ったり、移動したりすると、さらに読み込みます。",
+  "dataNotice.optional": "会話 AI（約 2.0 GB）は、タイトル画面で選んだときだけ読み込みます。",
+  "dataNotice.advice":
+    "従量課金の回線（モバイルデータ通信・テザリング・通信量に上限のあるプラン）での利用はおすすめしません。Wi-Fi など定額の回線でお楽しみください。",
+  "dataNotice.metered": "⚠ いまの接続はモバイル回線、またはデータセーバーが有効のようです。",
+  "dataNotice.never": "次回から表示しない",
+  "dataNotice.ok": "読み込んで始める",
+  "dataNotice.cancel": "やめる",
+  "dataNotice.waiting": "データの読み込みの確認を待っています",
+  "dataNotice.declined": "読み込みを止めています。定額の回線につないでから「読み込む」を押してください。",
+  "dataNotice.reopen": "読み込む",
   "share.shareTitle": "この場所から運転する",
   "warp.intro": "行きたい場所へ車ごと移動します。着いたら近くの道路の左側から走り出します。",
   "warp.toHome": "🏠 自宅へ",
@@ -1120,7 +1135,7 @@ export const ja = {
   "help.settingsBefore": "キー配置・簡単操作・座席・ブラー・音量は",
   "help.settingsAfter": "で変えられます。",
   "help.spots":
-    "光の柱は東京都オープンデータの実在スポットです。車で触れると「発見」できます。進捗はこのブラウザに保存されます。",
+    "目的地は東京都オープンデータの実在スポット（名所・文化財・駅など）から選べます。ミニマップの点が近くのスポットです。",
   "parking.title": "放置車両確認標章が取り付けられています",
   "parking.body":
     "駐車監視員が、運転者のいない車を確認して黄色の標章を貼りました。標章は運転者か使用者しか取り除けません（道路交通法 第51条の4）。どちらにしますか？",
@@ -1314,6 +1329,9 @@ export const ja = {
   "guide.operator": "都市高速",
   "credits.expressway.extract":
     "Geofabrik の関東抽出（{geofabrik}）から自動車専用道路の中心線・車線数・路線記号・出入口名を取り出し、道路構造令の範囲で平面・縦断線形を設計し直して（data/expressway）描いています。線形・高さ・橋脚の位置はゲームの推定で、実際の構造とは異なります。",
+  "credits.h.landuse": "道路以外の地面（公園・芝生・校庭・駐車場など）",
+  "credits.landuse.extract":
+    "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",
   "credits.destinations.extract":
     "Geofabrik の関東抽出（{geofabrik}）から、23 区内の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.link.geofabrik": "Geofabrik の関東抽出",

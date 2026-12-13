@@ -70,6 +70,8 @@
         </p>
         <p id="loading-status" data-i18n="loading.data">データを読み込み中…</p>
         <div class="bar"><div id="loading-bar"></div></div>
+        <!-- After やめる on the data notice (src/dataNotice.ts): asks again. -->
+        <button id="data-notice-reopen" type="button" hidden data-i18n="dataNotice.reopen">読み込む</button>
         <fieldset class="options">
           <label class="opt opt-start">
             <span data-i18n="title.startPlace">スタート地点</span>
@@ -197,7 +199,6 @@
 
       <div id="hud-score" class="panel">
         <div class="score"><span id="score">0</span><small>pt</small></div>
-        <div id="collected" class="sub">発見 0</div>
       </div>
 
       <canvas id="minimap" width="180" height="180"></canvas>
@@ -593,6 +594,47 @@
       </div>
     </dialog>
 
+    <!-- Before anything large is downloaded (src/dataNotice.ts, src/start.ts): the sizes, and a word
+         against metered lines. The language buttons work here too (i18n/boot.ts binds every one). -->
+    <dialog id="data-notice" aria-labelledby="data-notice-heading">
+      <div class="panel segmented lang-picker" role="group" aria-label="言語 / Language / 语言">
+        <button type="button" data-lang="ja" lang="ja">日本語</button>
+        <button type="button" data-lang="en" lang="en">English</button>
+        <button type="button" data-lang="zh" lang="zh-Hans" title="简体中文">中文</button>
+      </div>
+      <h2 id="data-notice-heading" data-i18n="dataNotice.title">通信量についてのご注意</h2>
+      <p data-i18n="dataNotice.intro">
+        このゲームは、3D
+        都市モデル（PLATEAU）・地図・航空写真などをインターネットから読み込みながら走ります。初めて起動して走り出すまでに読み込む量の目安（空のキャッシュから、23
+        区の 5 地点で実測）：
+      </p>
+      <dl class="data-sizes">
+        <dt data-i18n="dataNotice.desktopLabel">パソコン</dt>
+        <dd id="data-notice-desktop-size"></dd>
+        <dt data-i18n="dataNotice.phoneLabel">スマートフォン</dt>
+        <dd id="data-notice-phone-size"></dd>
+      </dl>
+      <p data-i18n="dataNotice.more">走って新しい場所へ行ったり、移動したりすると、さらに読み込みます。</p>
+      <p class="sub" data-i18n="dataNotice.optional">
+        会話 AI（約 2.0 GB）は、タイトル画面で選んだときだけ読み込みます。
+      </p>
+      <p class="data-advice" data-i18n="dataNotice.advice">
+        従量課金の回線（モバイルデータ通信・テザリング・通信量に上限のあるプラン）での利用はおすすめしません。Wi-Fi
+        など定額の回線でお楽しみください。
+      </p>
+      <p id="data-notice-metered" class="share-near" data-i18n="dataNotice.metered" hidden>
+        ⚠ いまの接続はモバイル回線、またはデータセーバーが有効のようです。
+      </p>
+      <label class="opt">
+        <input type="checkbox" id="data-notice-never" />
+        <span data-i18n="dataNotice.never">次回から表示しない</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" id="data-notice-ok" data-i18n="dataNotice.ok">読み込んで始める</button>
+        <button type="button" id="data-notice-cancel" data-i18n="dataNotice.cancel">やめる</button>
+      </div>
+    </dialog>
+
     <!-- 移動 › この場所を共有: the warning before the link is handed on (src/game/placeShare.ts). -->
     <dialog id="share-dialog" aria-labelledby="share-title">
       <h2 id="share-title" data-i18n="share.title">この場所のリンクを共有しますか？</h2>
@@ -683,7 +725,7 @@
       </p>
       <dl id="help-keys"></dl>
       <p data-i18n="help.spots">
-        光の柱は東京都オープンデータの実在スポットです。車で触れると「発見」できます。進捗はこのブラウザに保存されます。
+        目的地は東京都オープンデータの実在スポット（名所・文化財・駅など）から選べます。ミニマップの点が近くのスポットです。
       </p>
       <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
     </dialog>
@@ -884,6 +926,7 @@
     <script type="module" src="./src/diagnosticsBoot.ts"></script>
     <!-- The language first, as its own small script: the title is translated before the game loads. -->
     <script type="module" src="./src/i18n/boot.ts"></script>
-    <script type="module" src="./src/main.ts"></script>
+    <!-- The game: after the data notice (src/start.ts imports main.ts only once the player agrees). -->
+    <script type="module" src="./src/start.ts"></script>
   </body>
 </html>

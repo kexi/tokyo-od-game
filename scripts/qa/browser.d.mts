@@ -28,6 +28,8 @@ export function launch(
     /** How long each Chrome may take to offer its page (ms; START_MS, a window HEADED_START_MS). */
     startMs?: number;
     extraArgs?: string[];
+    /** Leave the data notice (src/dataNotice.ts) to ask; by default it is answered yes for the page. */
+    dataNotice?: boolean;
   },
 ): Promise<Browser>;
 

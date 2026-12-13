@@ -203,8 +203,7 @@ const HELP = `
 const CLEAN = `(() => {
   const st = document.createElement('style'); st.id = 'qa-clean';
   st.textContent = '* { visibility: hidden !important } #scene { visibility: visible !important }';
-  document.head.append(st); const G = window.__game;
-  for (const m of [G.field?.beams, G.field?.gems]) if (m) m.visible = false; })()`;
+  document.head.append(st); })()`;
 
 // ---------- 1. scan ----------
 /** A pair of neighbouring centre-line samples steeper than 15 %: its middle, grade and length. */
