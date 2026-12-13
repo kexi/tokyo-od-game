@@ -19,6 +19,7 @@ import {
 } from "three";
 import { type Node, NodeMaterial, QuadMesh, type TextureNode, type WebGPURenderer } from "three/webgpu";
 import { renderOutput, screenUV, texture, vec4 } from "three/tsl";
+import { graded, loadGrade } from "./grade";
 
 /**
  * A full-screen effect on the street: the world as the main camera drew it, before anything close to
@@ -98,7 +99,8 @@ export function holdShadows<T>(fn: () => T): T {
  *   → a copy for the windscreen water (street + wipers)
  *   → the interior (near camera, depth cleared), then the glass refracting the copy
  *   → frame readers (the lens flare's sun probe reads the finished frame)
- *   → present: tone mapping (ACES, the exposure the environment sets) and sRGB, to the canvas.
+ *   → present: tone mapping (render/toneMap.ts, the exposure the environment sets), sRGB and the
+ *     grade (render/grade.ts), to the canvas.
  *
  * Why one target and one output pass, not renderer.render() to the canvas for each step: with
  * tone mapping on, WebGPURenderer draws every render() and every clear to the canvas into an
@@ -132,6 +134,7 @@ export class FrameComposer {
 
   constructor(private readonly renderer: WebGPURenderer) {
     this.target = sceneTarget(renderer, 1, 1);
+    void loadGrade();
     this.output = this.outputQuad(renderer.toneMapping, renderer.outputColorSpace);
     this.develop = this.outputQuad(renderer.toneMapping, renderer.outputColorSpace);
   }
@@ -269,7 +272,7 @@ export class FrameComposer {
     // sun probe writes 0 there to mark the sun (lensFlare.ts). renderOutput treats its input as
     // premultiplied (unpremultiply, tone-map, premultiply again), so the frame's own alpha would
     // multiply the colour by it, and the probe showed as a black square on the sun. Read as opaque.
-    material.fragmentNode = vec4(renderOutput(vec4(input.rgb, 1), toneMapping, colorSpace).rgb, 1);
+    material.fragmentNode = graded(renderOutput(vec4(input.rgb, 1), toneMapping, colorSpace) as Node<"vec4">);
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;

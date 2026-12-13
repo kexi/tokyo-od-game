@@ -281,6 +281,8 @@ WebGL 版は信号のレンズ（signalModels.ts）とオービスのレンズ�
 
 ## 方法: ACES を逆にたどる（render/untonemapped.ts）
 
+**2026-12-13**: 逆はトーンマップごとに持つようになった。既定の AgX では負のチャンネルを使うので、下の「ACES が出せない色」の緑もそのまま出る（[トーンマップと色調整](tone-mapping.md)）。この節は ACES（画質「色調整」が切のとき）の逆の説明。
+
 見せたい色 d（線形 sRGB、0〜1 に切る。8 bit のキャンバスと同じ）から、three r186 の TSL の `acesFilmicToneMapping`（露出 / 0.6 → ACESInputMat → RRTAndODTFit → ACESOutputMat → 0〜1 に切る）を逆にたどり、出力パスの ACES がちょうど d に戻す放射輝度を描く。
 
 1. z = OUT⁻¹·d（RRTAndODTFit が返すべき値）。OUT⁻¹ は成分が正で行の和が 1 なので、0 ≤ z ≤ 1。

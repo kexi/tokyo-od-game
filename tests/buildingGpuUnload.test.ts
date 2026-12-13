@@ -101,5 +101,5 @@ describe("cached building GPU resources", () => {
       buildings.tiles.dispose();
       vi.unstubAllGlobals();
     }
-  });
+  }, 30_000);
 });

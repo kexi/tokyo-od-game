@@ -1123,7 +1123,8 @@ export class RainGlass {
       const water = select(isCabin, cabin, mix(cabin, seen, cap.w)).toVar();
       // At night the lights around also light the whole drop a little (a soft glow). Squeezed back
       // into the range the tuning was made in (the linear copy holds the lights' full radiance).
-      const hdrHalo = frame.sample(screen).level(float(6)).rgb;
+      // (Not below 0: a signal lamp may have a negative channel under AgX, render/agxInverse.ts.)
+      const hdrHalo = max(frame.sample(screen).level(float(6)).rgb, 0);
       const halo = hdrHalo.div(hdrHalo.add(1));
       water.addAssign(max(halo.sub(0.1), 0).mul(1.2).mul(u.glow).mul(wet));
       // The film also scatters a little light: a faint haze over the smear.
