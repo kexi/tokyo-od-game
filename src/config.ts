@@ -102,5 +102,4 @@ export const TERRAIN_SEGMENTS = 64;
 export const RECENTER_DISTANCE = 1500; // metres from origin before re-anchoring the frame
 export const BUILDING_COLLIDER_RADIUS = 260;
 export const POI_VISIBLE_RADIUS = 1800;
-export const POI_COLLECT_RADIUS = 14;
 export const GEOID_FALLBACK = 36.9; // metres, Tokyo-area average used if geoid.json is missing

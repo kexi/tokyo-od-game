@@ -215,6 +215,7 @@ make-textures:
     uv run scripts/textures/cockpit_textures.py
     uv run scripts/textures/landmark_textures.py
     uv run scripts/textures/asphalt_textures.py
+    uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
@@ -376,6 +377,10 @@ make-charm-models:
 # 案内標識（108 系）の国道・都道番号・通称名・OSM の行き先と表示地名を public/data/routes・guide-places.json に書き出す（OSM は just fetch-regs のキャッシュを使う）
 make-guide-data:
     pnpm exec tsx scripts/guide-signs.ts
+
+# 道路以外の地面の素材を選ぶ OSM の土地利用（公園・芝生・運動場・駐車場・墓地・鉄道用地など）を public/data/landuse に書き出す（just fetch-regs のキャッシュ .cache/osm/kanto-latest.osm.pbf を読むだけで取得しない。OSM_FILE=<pbf> で別の抽出）
+make-landuse:
+    pnpm exec tsx scripts/landuse.ts
 
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
