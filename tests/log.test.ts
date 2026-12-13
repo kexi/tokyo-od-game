@@ -1039,6 +1039,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     limit: 12,
     unit: "deg",
   },
+  sign_clashes_hidden: { family: "plate", deck: 3, building: 0 },
   sign_clash_rule: {
     label: "first",
     place: "shibakoen",
