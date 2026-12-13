@@ -28,10 +28,19 @@ export class KerbLine {
    * a thing meant to stand `kerbM` behind the kerb stands, when placed at `wanted` m across by the
    * 幅員: `kerbM` past where the paving begins on that line, searched from SCAN_INSIDE inside the
    * street's 歩道 edge to REACH_OUT past the kerb the 幅員 gives. Kept at `wanted` where no paving
-   * begins there, or where the spot found is not on paving (a 歩道 narrower than `kerbM`). Never
-   * nearer than LANE_CLEAR to the lanes the cars drive (a street whose line runs off PLATEAU's).
+   * begins there, or where the spot found is not on paving (a 歩道 narrower than `kerbM`). On a 歩道
+   * too narrow to leave WALK_CLEAR behind it, nearer the kerb, down to `least`. Never nearer than
+   * LANE_CLEAR to the lanes the cars drive (a street whose line runs off PLATEAU's).
    */
-  across(seg: Segment, pos: Vector3, dir: Vector3, side: 1 | -1, wanted: number, kerbM: number): number {
+  across(
+    seg: Segment,
+    pos: Vector3,
+    dir: Vector3,
+    side: 1 | -1,
+    wanted: number,
+    kerbM: number,
+    least = kerbM,
+  ): number {
     const len = Math.hypot(dir.x, dir.z) || 1;
     const ux = (side * dir.z) / len;
     const uz = (-side * dir.x) / len;
@@ -44,7 +53,15 @@ export class KerbLine {
       const isOn = on(d);
       if (isOn && !wasOn) {
         const begins = edgeBetween(on, d - SCAN_STEP, d);
-        const at = Math.max(begins + kerbM, carriagewayWidth(seg) / 2 + LANE_CLEAR);
+        // A narrow 歩道: nearer the kerb, down to `least`, so walkers keep WALK_CLEAR behind it.
+        let ends = begins + kerbM + WALK_CLEAR + FOOT;
+        for (let e = begins + SCAN_STEP; e < ends; e += SCAN_STEP)
+          if (!on(e)) {
+            ends = e;
+            break;
+          }
+        const set = Math.min(kerbM, Math.max(least, ends - begins - WALK_CLEAR - FOOT));
+        const at = Math.max(begins + set, carriagewayWidth(seg) / 2 + LANE_CLEAR);
         return on(at) ? at : wanted;
       }
       wasOn = isOn;
@@ -65,10 +82,17 @@ export class KerbLine {
 
   /**
    * A foot already placed beside `seg` at `s` (`foot`, `kerbM` behind the 幅員's kerb), moved across
-   * the street to stand `kerbM` behind the kerb drawn (across); along the street it stays. The same
+   * the street to stand `kerbM` (down to `least`) behind the kerb drawn (across); along the street it stays. The same
    * Vector3 when it stays.
    */
-  moveFoot(graph: Pick<RoadGraph, "sample">, seg: Segment, s: number, foot: Vector3, kerbM: number): Vector3 {
+  moveFoot(
+    graph: Pick<RoadGraph, "sample">,
+    seg: Segment,
+    s: number,
+    foot: Vector3,
+    kerbM: number,
+    least = kerbM,
+  ): Vector3 {
     if (this === KerbLine.none) return foot;
     const { pos, dir } = graph.sample(seg, Math.min(seg.length, Math.max(0, s)));
     const len = Math.hypot(dir.x, dir.z) || 1;
@@ -77,7 +101,7 @@ export class KerbLine {
     const signed = (foot.x - pos.x) * lx + (foot.z - pos.z) * lz;
     const side: 1 | -1 = signed >= 0 ? 1 : -1;
     const wanted = Math.abs(signed);
-    const at = this.across(seg, pos, dir, side, wanted, kerbM);
+    const at = this.across(seg, pos, dir, side, wanted, kerbM, least);
     if (at === wanted) return foot;
     const shift = side * (at - wanted);
     return foot.clone().set(foot.x + lx * shift, foot.y, foot.z + lz * shift);
@@ -93,6 +117,14 @@ const SCAN_INSIDE = 2;
  */
 const REACH_OUT = 3;
 const SCAN_STEP = 0.25;
+/**
+ * The walkway a thing on a 歩道 leaves behind it (m): 1.5 m, the 有効幅員 構造令 第11条第3項 asks
+ * at the least (移動等円滑化基準 第4条's 2 m with its 経過措置). On a 歩道 narrower than kerbM plus
+ * this, the thing stands nearer the kerb, down to the placer's least (W7).
+ */
+export const WALK_CLEAR = 1.5;
+/** Half a post's or pole's foot (m), from the walkway left beside it. */
+const FOOT = 0.1;
 /** The least room (m) between the lanes' edge and a thing moved in. */
 const LANE_CLEAR = 0.3;
 
