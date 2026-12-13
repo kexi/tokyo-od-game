@@ -46,6 +46,12 @@ describe("a crossing's 誘導用ブロック", () => {
     expect(far.every((b) => b.az === 1)).toBe(true);
   });
 
+  it("stands back from where the scan found the 歩道 beginning, where that is noted", () => {
+    const noted = crossingBlocks({ ...cut, begins: [4.2, 4] });
+    const near = noted.filter((b) => b.z < 0 && b.kind === "dots");
+    expect(Math.max(...near.map((b) => b.z))).toBeCloseTo(-(4.2 + setBack + TACTILE_BLOCK / 2), 9);
+  });
+
   it("is a 30 cm square round its centre", () => {
     const corners = blockCorners(blocks[0]);
     const xs = corners.map(([x]) => x);
