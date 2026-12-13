@@ -1284,20 +1284,22 @@ assets:
     notes: 取得と照合は car_textures.py の get_noto_font。他の生成スクリプトはそれを import する。システムフォントへのフォールバックはしない。
 
   - id: guide-fonts
-    name: 案内標識の文字（Noto Sans JP・Overpass のサブセット）
-    purpose: 実行時に描く案内標識の板の日本字（Noto Sans JP、ウェイト 700）とローマ字（Overpass、700）。板の文字だけに絞ったサブセットをゲームに同梱する。
+    name: 案内標識の文字（Noto Sans JP・M PLUS 1・Overpass のサブセット）
+    purpose: 実行時に描く案内標識の板の日本字（Noto Sans JP、ウェイト 700。都市高速の緑の板は「公団ゴシック」に寄せた M PLUS 1、700）とローマ字（Overpass、700）。板の文字だけに絞ったサブセットをゲームに同梱する。
     kind: font
     files: [assets/signs/guide/*.woff2]
     generator: { script: scripts/textures/guide_fonts.py, recipe: make-guide-fonts }
     made_by: [external, procedural]
     source: >-
-      Google Fonts の google/fonts コミット 295d98a の Noto Sans JP と Overpass を SHA-256 で照合して取得し、
+      Google Fonts の google/fonts コミット 295d98a の Noto Sans JP・M PLUS 1・Overpass を SHA-256 で照合して取得し、
       fontTools でウェイト 700 に固定して guide-charset の文字に切り出したもの（名前テーブルの著作権・ライセンス表記は残す）
     license: OFL-1.1
     used_by: [src/world/guideArt.ts, src/world/expresswaySigns.ts]
-    inputs: [noto-sans-jp, overpass, guide-charset]
+    inputs: [noto-sans-jp, mplus1, overpass, guide-charset]
     docs: [knowledge/road-markings-and-signs.md]
-    notes: OFL の予約フォント名（Noto Sans JP の 'Source'）は使っていない。ゲームでは GuideJP / GuideLatin の名前で読み込む。
+    notes: >-
+      OFL の予約フォント名（Noto Sans JP の 'Source'）は使っていない。ゲームでは GuideJP / GuideXW / GuideLatin の名前で読み込む。
+      公団ゴシックを再現した GD-高速道路ゴシックJA は、同梱・サブセット化に作者の事前の許諾が要るので使っていない（knowledge/licensing-decisions.md）。
 
   - id: overpass
     name: Overpass
@@ -1309,6 +1311,20 @@ assets:
       sha256: 970717df17a7f9911dee45f60695d05bfa9d745fa0a11fc5c348371fa21f0073
     made_by: external
     source: Google Fonts（google/fonts のコミット 295d98a で固定。Copyright 2021 The Overpass Project Authors、https://github.com/RedHatOfficial/Overpass）。取得物は ~/.cache/tokyo-od-game/fonts に置き、SHA-256 を照合する
+    license: OFL-1.1
+    used_by: [scripts/textures/guide_fonts.py]
+    docs: [knowledge/road-markings-and-signs.md]
+
+  - id: mplus1
+    name: M PLUS 1
+    purpose: 都市高速の緑の案内標識の日本字。線の太さが揃い端が角で切れた OFL のゴシックで、旧い高速道路の「公団ゴシック」に寄せる（生成時だけ取得し、サブセットを guide-fonts に入れる）。
+    kind: font
+    files: []
+    remote:
+      url: https://raw.githubusercontent.com/google/fonts/295d98a7a0c17c68f1341eaeea354e7960ea70d3/ofl/mplus1/MPLUS1%5Bwght%5D.ttf
+      sha256: 20785932102b0e9809422b2f31cc6b55183d0285c7af63d5373101208267bdc6
+    made_by: external
+    source: Google Fonts（google/fonts のコミット 295d98a で固定。Copyright 2021 The M+ FONTS Project Authors、https://github.com/coz-m/MPLUS_FONTS）。取得物は ~/.cache/tokyo-od-game/fonts に置き、SHA-256 を照合する
     license: OFL-1.1
     used_by: [scripts/textures/guide_fonts.py]
     docs: [knowledge/road-markings-and-signs.md]

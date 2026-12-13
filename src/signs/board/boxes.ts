@@ -62,7 +62,8 @@ export type StreetBox = { type: "street"; x: number; y: number; w: number; lette
 export type TextBox = {
   type: "text";
   text: string;
-  font: "jp" | "latin";
+  /** jp / xw: the ordinary boards' / the 都市高速's 日本字 (fonts.ts); latin: Overpass. */
+  font: "jp" | "xw" | "latin";
   /** 日本字: the em; latin: the capital height (the font is sized so its capitals are this tall). */
   cm: number;
   x: number;

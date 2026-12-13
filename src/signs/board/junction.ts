@@ -1,6 +1,6 @@
 import type { BoxNode, Colour, Measure, Point } from "./boxes";
 import type { ArmSpec, SignName } from "./content";
-import { jpFont, MEASURE_K, NAME_H, nameWidth, spacedName } from "./fonts";
+import { faceOf, jpFont, MEASURE_K, NAME_H, nameWidth, spacedName } from "./fonts";
 import { inArrowHeight, romanHeight } from "./letters";
 import { ROUTE_FRAME_ASPECT } from "./routeSymbol";
 import { ROUTE_SYMBOL_ON_ARM } from "../expresswaySignAssumptions";
@@ -63,12 +63,13 @@ export function layoutJunction(
   measure: Measure,
 ): { width: number; height: number; nodes: BoxNode[] } {
   const h = spec.letter;
+  const face = faceOf(spec.field);
   const m = 0.42 * h; // margin inside the rim
   const isAdvance = spec.distance !== null;
   const height = ((isAdvance ? 240 : 220) * h) / 30;
   const named = spec.arms.filter((a) => a.names.length > 0);
   const blockWidth = (a: ArmSpec, stack: boolean) => {
-    const ws = a.names.map((n) => nameWidth(measure, n, h));
+    const ws = a.names.map((n) => nameWidth(measure, n, h, face));
     return stack ? Math.max(...ws) : ws.reduce((sum, w) => sum + w, 0) + (ws.length - 1) * 0.9 * h;
   };
   const straight = named.find((a) => a.angle === 0);
@@ -252,7 +253,8 @@ function nameNodes(
   field: Colour,
 ): BoxNode[] {
   const { box, names, stack } = label;
-  const natural = names.map((n) => nameWidth(measure, n, h));
+  const face = faceOf(field);
+  const natural = names.map((n) => nameWidth(measure, n, h, face));
   // Side by side, the names share the box (condensed alike when they do not fit).
   const gap = 0.9 * h;
   const total = natural.reduce((sum, w) => sum + w, 0) + (names.length - 1) * gap;
@@ -285,7 +287,7 @@ function nameNodes(
     out.push({
       type: "text",
       text: spacedName(n),
-      font: "jp",
+      font: face,
       cm: h,
       x: cx,
       y: by + 0.02 * h,

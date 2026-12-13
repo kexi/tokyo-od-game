@@ -1,5 +1,6 @@
 import jpFontUrl from "../../assets/signs/guide/guide-jp.woff2?url";
 import latinFontUrl from "../../assets/signs/guide/guide-latin.woff2?url";
+import xwFontUrl from "../../assets/signs/guide/guide-xw.woff2?url";
 import { warn } from "../log";
 import { GUIDE_COLOURS, IN_ARROW_RATIO } from "../signs/boardStandards";
 import type {
@@ -15,7 +16,7 @@ import type {
   TextBox,
 } from "../signs/board/boxes";
 import type { BoardContent } from "../signs/board/content";
-import { JP, LATIN, jpFont, latinFont } from "../signs/board/fonts";
+import { JP, LATIN, textFont } from "../signs/board/fonts";
 import { layoutBoard } from "../signs/board/layout";
 import { ROUTE_FRAME_ASPECT } from "../signs/board/routeSymbol";
 
@@ -28,8 +29,9 @@ import { ROUTE_FRAME_ASPECT } from "../signs/board/routeSymbol";
  * drew them before G5, line for line at the same canvas scale, so their pixels are unchanged
  * (scripts/qa/guideBoards.ts compares every board of five places).
  *
- * Fonts: Noto Sans JP and Overpass subset by scripts/textures/guide_fonts.py and shipped with
- * the game; the system's gothic stands in until they load (or if they fail to).
+ * Fonts: Noto Sans JP, M PLUS 1 (the 都市高速's green boards) and Overpass subset by
+ * scripts/textures/guide_fonts.py and shipped with the game; the system's gothic stands in until
+ * they load (or if they fail to).
  */
 
 const PAINT: Record<Colour, string> = {
@@ -49,6 +51,7 @@ export function loadGuideFonts(): Promise<void> {
   const faces = [
     new FontFace("GuideJP", `url(${jpFontUrl})`, { weight: "700" }),
     new FontFace("GuideLatin", `url(${latinFontUrl})`, { weight: "700" }),
+    new FontFace("GuideXW", `url(${xwFontUrl})`, { weight: "700" }),
   ];
   fonts = Promise.all(
     faces.map((f) =>
@@ -299,7 +302,7 @@ function drawText(ctx: Ctx, t: TextBox, k: number): void {
   ctx.fillStyle = PAINT[t.colour];
   ctx.textAlign = t.align;
   ctx.textBaseline = t.baseline;
-  ctx.font = t.font === "jp" ? jpFont(t.cm, k) : latinFont(t.cm, k);
+  ctx.font = textFont(t.font, t.cm, k);
   if (t.maxW === null) ctx.fillText(t.text, t.x * k, t.y * k);
   else fitText(ctx, t.text, t.x * k, t.y * k, t.maxW * k);
 }

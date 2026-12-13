@@ -1288,7 +1288,8 @@ export const zh: Messages = {
   "credits.guide.style":
     "样式依据《关于道路标志、车道线及道路标线的命令》附表第二，以及国土交通省《关于道路指路标志英文标示的告示》。",
   "credits.guide.estimate": "显示哪些地名是游戏根据路网推测的，与实际指路标志不同。",
-  "credits.guide.fonts": "文字使用随附的 Noto Sans JP 与 Overpass 子集（均为 {ofl}）。",
+  "credits.guide.fonts":
+    "文字使用随附的 Noto Sans JP、M PLUS 1（城市高速的标志）与 Overpass 子集（均为 {ofl}）。",
   "credits.h.models": "车辆、道路标志、行人与建筑外观",
   "credits.link.blender": "Blender 脚本",
   "credits.link.howMade": "生成方法",

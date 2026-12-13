@@ -470,7 +470,7 @@ check-expressway-feet dir="public/data/expressway" flags="":
 make-destinations:
     pnpm exec tsx scripts/destinations.ts
 
-# 案内標識の板の文字に使う Noto Sans JP・Overpass のサブセット（woff2）を assets/signs/guide に書き出す
+# 案内標識の板の文字に使う Noto Sans JP・M PLUS 1（都市高速の板）・Overpass のサブセット（woff2）を assets/signs/guide に書き出す
 make-guide-fonts:
     uv run scripts/textures/guide_fonts.py
 
