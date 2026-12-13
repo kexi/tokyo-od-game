@@ -144,12 +144,14 @@ describe("高架・トンネル・掘割の組み立ては 7b の前と同じ（
   // the positions' checksum): a viaduct, a tunnel and a cut, with and without the terrain the cut
   // walls read. An embankment is the only section 7b changes. S6 PR 7c1 (F3) adds collider-only
   // strips beside a cut's walls where it reads a terrain: 120 triangles more, drawn the same.
+  // 2026-12-13: the paint's triangles were turned to face up (expresswayDeck.ts paintTriangles
+  // quad): the same vertices in another order, so only the checksums changed.
   const cases: Array<[string, XwChunk, GeoToLocal, number, number, number]> = [
-    ["viaduct", chunkOf("viaduct", 2), place, 750, 140, 802781016],
-    ["viaduct over a sloped terrain", chunkOf("viaduct", 2), sloped(4, 1), 750, 140, 802781016],
-    ["tunnel", chunkOf("tunnel", 30), place, 930, 220, 245554516],
-    ["cut", chunkOf("cut", 15), place, 630, 100, 254709793],
-    ["cut in a sloped terrain", chunkOf("cut", 15), sloped(16, 13), 630, 220, 645563562],
+    ["viaduct", chunkOf("viaduct", 2), place, 750, 140, 711972215],
+    ["viaduct over a sloped terrain", chunkOf("viaduct", 2), sloped(4, 1), 750, 140, 711972215],
+    ["tunnel", chunkOf("tunnel", 30), place, 930, 220, 154745715],
+    ["cut", chunkOf("cut", 15), place, 630, 100, 163900992],
+    ["cut in a sloped terrain", chunkOf("cut", 15), sloped(16, 13), 630, 220, 554754761],
   ];
   it.each(cases)(
     "%s: the same vertices, collider triangles and positions",
