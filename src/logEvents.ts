@@ -172,6 +172,8 @@ export const LOG_EVENTS = {
   rooftop_read_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
+  /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
+  pole_posters_texture_failed: failedWith(),
   /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
   signboard_texture_failed: failedWith(),
   controls_changed: info({
@@ -1876,6 +1878,8 @@ export const LOG_EVENTS = {
   utility_pole_spec_written: info({ file: z.string() }),
   /** scripts/signboardShops.ts wrote the invented shops signboard_textures.py draws. */
   signboard_shops_written: info({ file: z.string(), shops: count }),
+  /** scripts/polePosterArt.ts wrote the 電柱's 貼り紙 and はり札 pole_poster_textures.py draws. */
+  pole_poster_art_written: info({ file: z.string(), paper: count, plate: count }),
   /**
    * src/world/signs.ts: a 進行方向別通行区分 whose lane pattern was not drawn ahead of time (more than
    * the 6 lanes assumedLanes covers, or a turn:lanes value newer than the registry), so no plate is

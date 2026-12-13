@@ -217,6 +217,7 @@ make-textures:
     uv run scripts/textures/major_building_textures.py
     just make-expressway-textures
     just make-signboard-textures
+    just make-pole-poster-textures
 
 # 首都高の床版の排水性舗装と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリートのテクスチャを手続き生成し直す（sheet に PNG のパスを渡すと 2×2 の継ぎ目の確認用シートも書く）
 make-expressway-textures sheet="":
@@ -329,6 +330,12 @@ make-utility-pole-model:
     pnpm exec tsx scripts/utilityPoleSpec.ts
     pnpm exec oxfmt assets/poles/pole.json
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/utility_pole.py -- public/models/utility_pole.glb
+
+# 電柱の貼り紙・はり札の図柄（怪しいチラシ 16 面・板 8 面）を描き assets/poles/textures/posters.png を書き出す（文言 assets/poles/posters.json を src/world/polePosterArt.ts から作り直してから）
+make-pole-poster-textures:
+    pnpm exec tsx scripts/polePosterArt.ts
+    pnpm exec oxfmt assets/poles/posters.json
+    uv run scripts/textures/pole_poster_textures.py
 
 # 袖看板の図柄（架空の店 48 軒、縦書き）を描き assets/signboards/textures/signboards.png を書き出す（店の一覧 assets/signboards/shops.json を src/world/signboardShops.ts から作り直してから）
 make-signboard-textures:
