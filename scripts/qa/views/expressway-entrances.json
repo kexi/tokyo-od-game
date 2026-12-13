@@ -168,11 +168,11 @@
           "camera": "overhead",
           "target": {
             "expressway": "45068172:1",
-            "share": 0.0588
+            "share": 0
           },
-          "altitudeM": 9,
+          "altitudeM": 15,
           "pitchDeg": 60,
-          "angleDeg": 180,
+          "angleDeg": 0,
           "fov": 50,
           "expect": {
             "strips": "路面の「ETC」が車線の曲がりに沿い、字が傾いたり途切れたりしない。字の奥や横に細い線（図柄シートのにじみ）が無い"
