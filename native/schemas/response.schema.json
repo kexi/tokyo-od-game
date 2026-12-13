@@ -46,6 +46,33 @@
             "properties": {
               "point": {
                 "$ref": "#/definitions/tpPoint"
+              },
+              "halfLengthM": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "path": {
+                "description": "Upcoming traffic path in local metres with itinerary enabled.",
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    },
+                    "aheadM": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 30
+                    }
+                  },
+                  "required": ["x", "z", "aheadM"],
+                  "additionalProperties": false
+                }
               }
             }
           }

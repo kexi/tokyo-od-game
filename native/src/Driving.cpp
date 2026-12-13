@@ -332,10 +332,10 @@ void Game::movement(float dt) {
     const float displacement = distance(car.p, before.p);
     if (displacement > .00001f) {
         const auto dir = direction();
-        bool person = false;
         const bool obstacle = city->collision(car.p, dir, car.height);
-        const bool hit = traffic.collision(car, person);
+        const auto hit = traffic.collision(car);
         if (obstacle || hit) {
+            const bool pilotAtImpact = automatic;
             const float impact = std::abs(driver.speed);
             car = before;
             if (automatic && obstacle) {
@@ -346,10 +346,16 @@ void Game::movement(float dt) {
             if (impact > 1.5f && seconds - lastImpact > 2) {
                 lastImpact = seconds;
                 const TraceSpan scope("impact");
-                log("contact", {{"speed", impact},
-                                {"person", person},
-                                {"vehicle", hit && !person},
-                                {"gameTime", seconds}});
+                const bool person = hit && hit->person;
+                Json row = {{"speed", impact},     {"person", person},      {"vehicle", hit && !person},
+                            {"gameTime", seconds}, {"x", car.p.x},          {"z", car.p.z},
+                            {"yaw", car.yaw},      {"pilot", pilotAtImpact}};
+                if (hit)
+                    row["participant"] = {{"id", hit->id},
+                                          {"speed", hit->speed},
+                                          {"x", hit->position.x},
+                                          {"z", hit->position.z}};
+                log("contact", std::move(row));
                 if (prefs.rules && hit && impact > 2.2f && !inTaxi()) {
                     book("安全運転義務違反", 2, 9000);
                     if (person) {

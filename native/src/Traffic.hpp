@@ -46,7 +46,13 @@ struct Traffic {
     void render(Frame& frame) const;
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr) const;
-    bool collision(const Pose& car, bool& person) const;
+    struct Contact {
+        int id;
+        bool person;
+        Point position;
+        float speed;
+    };
+    std::optional<Contact> collision(const Pose& car) const;
 
   private:
     bool spawn(const City& city, Point p, Point dir, Point avoid, const string& model, float clearance);

@@ -452,8 +452,7 @@ void Traffic::render(Frame& frame) const {
     for (const auto& person : people)
         frame.walkers.push_back(person.pose);
 }
-bool Traffic::collision(const Pose& car, bool& person) const {
-    person = false;
+std::optional<Traffic::Contact> Traffic::collision(const Pose& car) const {
     const auto d = heading(car.yaw);
     auto overlaps = [&](Point p, float height, float radius) {
         const bool separate = std::abs(car.height - height) > 1.7f || squared(car.p - p) > 64;
@@ -462,10 +461,8 @@ bool Traffic::collision(const Pose& car, bool& person) const {
         return distance(p, nearest(p, car.p - d * 1.25f, car.p + d * 1.25f)) < .9f + radius;
     };
     for (const auto& who : people) {
-        if (overlaps(who.pose.p, who.pose.height, .25f)) {
-            person = true;
-            return true;
-        }
+        if (overlaps(who.pose.p, who.pose.height, .25f))
+            return Contact{who.id, true, who.pose.p, who.pose.stride == 0 ? 0.f : who.speed};
     }
     for (const auto& other : cars) {
         const float extent = other.halfLength - .92f;
@@ -473,8 +470,8 @@ bool Traffic::collision(const Pose& car, bool& person) const {
         const int count = std::max(1, int(std::ceil(extent / .7f)));
         for (int i = -count; i <= count; ++i)
             if (overlaps(other.pose.p + u * (extent * i / count), other.pose.height, .9f))
-                return true;
+                return Contact{other.id, false, other.pose.p, other.speed};
     }
-    return false;
+    return {};
 }
 } // namespace tokyo

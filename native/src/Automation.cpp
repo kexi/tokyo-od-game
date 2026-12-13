@@ -383,6 +383,16 @@ Json surroundings(const Game& game, const Json& request) {
         if (objects.size() == n)
             continue;
         auto& car = objects.back();
+        car["halfLengthM"] = rounded(d.halfLength);
+        if (request.value("itinerary", false) && !d.guide.route.empty()) {
+            auto preview = Json::array();
+            const auto end = std::min(30.f, d.guide.remaining());
+            for (int k = 0; k * 2 <= end; ++k) {
+                const auto p = d.guide.route.sample(d.guide.along + k * 2.f);
+                preview.push_back({{"aheadM", 2 * k}, {"x", rounded(p.x)}, {"z", rounded(p.z)}});
+            }
+            car["path"] = std::move(preview);
+        }
         car["waitSeconds"] = rounded(d.wait);
         car["constraint"] = d.constraint;
         if (d.guide.stoppingFor >= 0) {
