@@ -134,6 +134,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   dem_worker_failed: { error: "x" },
   water_worker_failed: { error: "x" },
   terrain_worker_failed: { error: "x" },
+  paving_worker_failed: { error: "x" },
   terrain_build_failed: { key: "1/2", error: "x" },
   terrain_chunk_prepared: {
     key: "1/2",
@@ -269,6 +270,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     wards: ["千代田区"],
     polygons: 812,
     reusedPolygons: 540,
+    workerPolygons: 260,
     roadAreas: 1530,
     roadAreaTriangles: 48210,
     order: "afterDecks",
