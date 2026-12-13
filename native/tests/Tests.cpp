@@ -156,24 +156,25 @@ void checkJunctions() {
         return r;
     };
     Graph graph;
-    graph.build({avenue({0, 100}, {0, 0}), avenue({0, 0}, {100, 0})}, {}, {});
+    graph.build({avenue({0, 100}, {0, 0}), avenue({0, 0}, {100, 0})});
     const auto& in = graph.roads[0];
     const auto& out = graph.roads[1];
     auto a = streetCorner(graph, in, in.to), b = streetCorner(graph, out, out.from);
     require(a.trim(-2) == 2 && b.trim(-2) == 2 && !a.trim(2) && !b.trim(2),
             "only the inside paint of a right turn stops at the intersection of the two lines");
-    graph.build({avenue({0, 4}, {}), avenue({}, {12, 0})}, {}, {});
+    graph.build({avenue({0, 4}, {}), avenue({}, {12, 0})});
     auto tiny = streetCorner(graph, graph.roads[0], graph.roads[0].to);
     require(tiny.trim(-3.5f) == 2, "a single bend cannot erase more than half a short segment");
-    graph.build({avenue({0, 90}, {}), avenue({}, {20, 40})}, {}, {});
+    graph.build({avenue({0, 90}, {}), avenue({}, {20, 40})});
     require(!streetCorner(graph, graph.roads[0], graph.roads[0].to).trim(-2),
             "a sharp fork does not trigger bend trimming");
     const vector<SignalSite> sites = {{{0, 0}, 0}, {{15, 0}, 0}};
     vector<Crossing> walks = {{{-9, -4}, {-9, 4}}};
     const Ring lines = {{-14, 1.75f}};
     graph.build({avenue({-70, 0}, {-4, 0}), avenue({-4, 0}, {0, 0}), avenue({0, 0}, {15, 0}),
-                 avenue({15, 0}, {70, 0}), avenue({0, 0}, {0, -60}), avenue({15, 0}, {15, 60})},
-                sites, {}, walks, lines);
+                 avenue({15, 0}, {70, 0}), avenue({0, 0}, {0, -60}), avenue({15, 0}, {15, 60})});
+    walks = graph.matchCrossings(walks);
+    graph.controls(sites, {}, walks, lines);
     require(graph.signals.size() == 1 && walks[0].signal == 0,
             "two junctions and a crossing share a controller");
     require(graph.stops.size() == 4, "only the four external entries have lights");
@@ -196,7 +197,7 @@ void checkOpenStructures() {
     street.surveyWidth = 9;
     street.y0 = street.y1 = 2;
     Graph g;
-    g.build({street}, {}, {});
+    g.build({street});
     Building building;
     building.box = {{-65, -4}, {55, 4}};
     building.top = 12;
@@ -212,7 +213,7 @@ void checkOpenStructures() {
     building.top = 12;
     Graph other;
     street.a.x = street.b.x = 68;
-    other.build({street}, {}, {});
+    other.build({street});
     require(!openOverStreet(building, other), "a street nearby alone cannot open a canopy");
     require(openOverStreet(building, g), "a real street crossing near the far end opens the roof");
     require(building.open && building.bottom == 11 && building.faces[0].y[0] == building.bottom &&
@@ -254,7 +255,7 @@ void checkStreetFit() {
     };
     auto fit = [](vector<Road> streets, vector<Polygon> areas) {
         Graph graph;
-        graph.build(std::move(streets), {}, {}, {}, {}, areas);
+        graph.build(std::move(streets), areas);
         return graph;
     };
     const auto offset = area(Feature::Carriageway, -1.5f, 5.5f);
@@ -298,6 +299,37 @@ void checkStreetFit() {
                 narrow.roads[0].laneWidth() >= 2.75f,
             "a narrow measurement keeps the recorded lanes");
 }
+void checkCrossingFit() {
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 8;
+        r.limit = 40;
+        return r;
+    };
+    Graph graph;
+    auto upper = street({-28, 3}, {28, 3});
+    upper.deck = true;
+    upper.y0 = upper.y1 = 8;
+    auto lower = street({-28, 25}, {28, 25});
+    lower.underpass = lower.tunnel = true;
+    lower.y0 = lower.y1 = -6;
+    vector<Crossing> marks = {
+        {{-2, -2}, {2, 9}}, {{1, 7}, {1, -1}}, {{6, 1}, {16, 1}}, {{7, 21}, {7, 29}}, {{29, -5}, {29, 5}}};
+    graph.build({street({-30, 0}, {0, 0}), street({0, 0}, {30, 0}), upper, lower});
+    marks = graph.matchCrossings(marks);
+    require(marks.size() == 1 && marks.front().edge >= 0,
+            "one crossing survives a split, duplication, deck, bore and a parallel measurement");
+    const auto& c = marks.front();
+    require(c.a == Point{0, -4} && c.b == Point{0, 4},
+            "the surveyed midpoint along a street determines a kerb-to-kerb normal");
+    graph.build({street({-6, -25}, {-6, 25}), street({6, -25}, {6, 25}), street({17, -25}, {17, 25})});
+    const vector<Crossing> source{{{-11, 0}, {10, 0}}};
+    const auto pair = graph.matchCrossings(source);
+    require(pair.size() == 1 && pair[0].a == Point{-10, 0} && pair[0].b == Point{10, 0},
+            "a crossing can serve two divided carriageways without spilling into a frontage lane");
+}
 void checkStreetBridges() {
     auto street = [](Point a, Point b, int level = 0) {
         Road r;
@@ -333,7 +365,7 @@ void checkStreetBridges() {
             "all three branches of a raised intersection meet above the trench");
     ground.insert(ground.end(), connected.begin(), connected.end());
     Graph graph;
-    graph.build(ground, {}, {});
+    graph.build(ground);
     const auto m = graph.locate({-3, 0}, 5, {1, 0}, 4.5f, false);
     require(m && graph.roads[m.step.edge].elevation > 0, "a bridge is part of the street graph");
     const auto& deck = graph.roads[m.step.edge];
@@ -383,7 +415,7 @@ void checkRouteChoice() {
     auto upper = street({car.x, 0}, {car.x, 48});
     upper.y0 = upper.y1 = 7;
     upper.deck = true;
-    g.build({avenue, nearby, upper}, {}, {});
+    g.build({avenue, nearby, upper});
     auto route = g.plan(car, south, avenue.lanePoint(1, 170));
     require(route.length() > 140 && route.steps.front() == Step{0, 1} && route.path.front() == car,
             "refreshing the graph finds the current lane under a flyover and beside a service road");
@@ -391,8 +423,7 @@ void checkRouteChoice() {
     require(g.follow(car, south, 115, 7).length() < 25, "the flyover stays separate at its own height");
 
     g.build({street({0, 0}, {0, 140}), street({0, 140}, {240, 140}), street({240, 140}, {240, 80}),
-             street({240, 80}, {8, 80})},
-            {}, {});
+             street({240, 80}, {8, 80})});
     route = g.plan({0, 10}, south, {8, 80});
     require(route.length() == 70 && route.steps.size() == 1, "an eight metre walk beats a 600 m detour");
     route = g.plan({0, 10}, south, {40, 80});
@@ -412,8 +443,7 @@ void checkThroughRoads() {
     };
     Graph g;
     g.build({oneWay({-40, 0}, {0, 0}), oneWay({0, 0}, {20, 0}), oneWay({20, 0}, {50, 0}),
-             oneWay({0, 0}, {0, 40}), oneWay({0, 40}, {-40, 40}), oneWay({-40, 40}, {-40, 0})},
-            {}, {});
+             oneWay({0, 0}, {0, 40}), oneWay({0, 40}, {-40, 40}), oneWay({-40, 40}, {-40, 0})});
     const auto ambient = g.follow({-30, 0}, {1, 0}, 350, 0, true);
     require(ambient.length() > 275, "ambient traffic keeps circulating past a multi-edge cul-de-sac");
     for (const auto& p : ambient.path)
@@ -596,7 +626,7 @@ void checkUnderpass(City& city) {
             require(std::abs(r.y1 - r.y0) <= r.length() * underpassGrade + .002f,
                     "the approach does not climb the DEM roof");
     }
-    city.graph.build(std::move(roads), {}, {});
+    city.graph.build(std::move(roads));
     city.indexRoadSurfaces();
     const auto edge = origin + Point{27, 4.8f};
     require(std::abs(city.surfaceHeight(edge) - 4.f) < .001f,
@@ -753,12 +783,17 @@ void checkWalkways(City& city) {
         city.surfaces.add(int(city.polygons.size()), ring.front(), ring[2]);
         city.polygons.push_back({kind, {std::move(ring)}});
     };
-    city.graph.build({road(-9), road(9)}, {}, {});
+    city.graph.build({road(-9), road(9)});
     city.graph.signals.push_back({origin, {0, 1}, 0});
     add(-19, -15, Feature::Walk);
     add(15, 19, Feature::Walk);
     add(-15, 15, Feature::Carriageway);
-    city.crossings = {Crossing{origin + Point{-11, 0}, origin + Point{11, 0}, 0}};
+    const vector<Crossing> measured{{origin + Point{-11, 0}, origin + Point{11, 0}}};
+    city.crossings = city.graph.matchCrossings(measured, &city);
+    require(city.crossings.size() == 1 &&
+                std::abs(distance(city.crossings.front().a, city.crossings.front().b) - 30) < .3f,
+            "a continuous surveyed carriageway reaches the kerbs even when paint endpoints are inset");
+    city.crossings.front().signal = 0;
     city.buildWalkways();
     require(city.walkLegs.empty(),
             "an overlong crossing has no walkers stuck waiting for an impossible phase");
@@ -856,6 +891,7 @@ int main(int argc, char** argv) try {
     checkThroughRoads();
     checkRoadHorizon();
     checkStreetBridges();
+    checkCrossingFit();
     checkRouteChoice();
     checkStreetFit();
     checkLaneCounts();

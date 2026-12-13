@@ -689,7 +689,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         for (int i = -1; i <= 1; ++i)
             loadLocalTile(catalog, tile.offset(i, j), source, *this);
     streets(*this, source);
-    graph.build(std::move(source.segments), source.lights, source.stops, crossings, source.painted, polygons);
+    graph.build(std::move(source.segments), polygons);
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
         if (area.rings.empty() || area.kind == Feature::Track || area.kind == Feature::Park)
@@ -707,12 +707,18 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     indexRoadSurfaces();
     architecture(catalog, *this);
     buildRailway();
+    // Signals, painted crossings and waiting pedestrians must all see the
+    // same alignment after the pavement fit, before any stop lines are set.
+    const auto measured = crossings.size();
+    crossings = graph.matchCrossings(crossings, this);
+    graph.controls(source.lights, source.stops, crossings, source.painted);
     buildWalkways();
-    int streets = 0, closed = 0;
+    int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
         if (road.deck)
             continue;
         ++streets;
+        raised += int(road.elevation > 0);
         closed += int(road.closed());
     }
     const bool excessive = closed >= rules::CLOSED_MIN_WARN && closed > rules::CLOSED_SHARE_WARN * streets;
@@ -726,6 +732,10 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"streets", streets},
                        {"closedRoads", closed},
                        {"signals", graph.signals.size()},
+                       {"surveyedCrossings", measured},
+                       {"crossings", crossings.size()},
+                       {"walkLegs", walkLegs.size()},
+                       {"bridgeSegments", raised},
                        {"fittedRoads", graph.fit.matched},
                        {"shiftedRoads", graph.fit.shifted},
                        {"maxShiftM", graph.fit.maxShift},

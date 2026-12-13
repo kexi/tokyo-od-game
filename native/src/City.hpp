@@ -176,7 +176,7 @@ struct SignalSite {
 struct Crossing {
     static constexpr float halfBreadth = rules::CROSSWALK_DEPTH * .5f;
     Point a, b;
-    int signal = -1;
+    int signal = -1, edge = -1;
     Point center() const { return (a + b) * .5f; }
     Point direction() const { return unit(b - a); }
 };
@@ -232,11 +232,10 @@ struct Graph {
     vector<Stop> stops;
     vector<std::array<Step, 2>> through;
     Grid edges{48}, stopGrid{60};
-    void build(vector<Road> segments, std::span<const SignalSite> lights, const Ring& stopSigns,
-               std::span<Crossing> crossings = {}, std::span<const Point> painted = {},
-               std::span<const Polygon> pavement = {});
+    void build(vector<Road> segments, std::span<const Polygon> pavement = {});
     void fitStreets(std::span<const Polygon> pavement);
     void joinUnderpasses();
+    vector<Crossing> matchCrossings(std::span<const Crossing> raw, const City* city = nullptr) const;
     void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true) const;

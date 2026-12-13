@@ -142,9 +142,7 @@ void linkThroughRoads(Graph& graph) {
 }
 } // namespace
 
-void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, const Ring& stopSigns,
-                  std::span<Crossing> crossings, std::span<const Point> painted,
-                  std::span<const Polygon> pavement) {
+void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
     *this = Graph{};
     Grid corners(8);
     vector<float> levels;
@@ -228,7 +226,6 @@ void Graph::build(vector<Road> segments, std::span<const SignalSite> lights, con
     fitStreets(pavement);
     joinUnderpasses();
     linkThroughRoads(*this);
-    controls(lights, stopSigns, crossings, painted);
 }
 
 Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGround) const {

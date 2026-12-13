@@ -650,6 +650,22 @@
       "required": ["id", "x", "z", "speed"],
       "additionalProperties": false,
       "description": "Local participant identifier in inspect, position in metres and speed in metres per second."
+    },
+    "surveyedCrossings": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "crossings": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "walkLegs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bridgeSegments": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false,

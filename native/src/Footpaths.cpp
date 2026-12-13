@@ -54,8 +54,8 @@ void City::buildWalkways() {
         const auto start = waitPoint(*this, c.a, -d), finish = waitPoint(*this, c.b, d);
         if (!start || !finish)
             continue;
-        c.a = *start + d * .45f;
-        c.b = *finish - d * .45f;
+        // Waiting positions can be behind a wide kerb or over an uncharted
+        // shoulder, so do not extend the painted footprint to the walkers.
         if (c.signal < 0)
             continue;
         const auto& signal = graph.signals[c.signal];

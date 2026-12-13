@@ -867,11 +867,13 @@ class Builder {
             auto& mesh = cell(p, 630);
             const float len = distance(a, b);
             const auto across = unit(b - a), dir = left(across);
+            const auto h =
+                crossing.edge >= 0 ? city.graph.roads[crossing.edge].height(p) : city.surfaceHeight(p);
             const int count = std::max(1, int(len / .9f));
             for (int i = 0; i < count; i++) {
                 const auto mid = p + across * ((i - (count - 1) * .5f) * .9f);
                 paint.stripe(mesh, mid - dir * Crossing::halfBreadth, mid + dir * Crossing::halfBreadth, .45f,
-                             rgb(0xe8e6de), city.surfaceHeight(mid));
+                             rgb(0xe8e6de), h);
             }
         }
         for (size_t id = 0; id < city.graph.stops.size(); ++id) {
