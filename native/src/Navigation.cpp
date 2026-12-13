@@ -62,11 +62,23 @@ vector<Road> split(const vector<Road>& raw) {
 int slot(Step step) {
     return step.sign > 0 ? 0 : 1;
 }
+// A cutting and the street above it may be parallel for hundreds of metres.
+// A lane centre can be closer to the other axis than its own at the mouth.
+// Only prefer the previous layer while it physically supports the vehicle.
+bool supports(const Road& road, Point p, Point q, float level, std::optional<int> layer) {
+    const bool same =
+        layer && road.layer() == *layer && level < 1.6f && distance(p, q) <= road.width * .5f + .4f;
+    if (!same)
+        return false;
+    const float beyond = std::abs(dot(p - q, road.direction()));
+    return beyond < .22f;
+}
 // A vehicle on the leftmost lane of a divided avenue may be closer to the centre
 // of a side street than to its own median. Match the actual lane used by trace().
-Match routeStart(const Graph& graph, Point p, Point facing, float y, float reach) {
+Match routeStart(const Graph& graph, Point p, Point facing, float y, float reach, std::optional<int> layer) {
     Match best;
     float score = std::numeric_limits<float>::max();
+    bool supported = false;
     graph.edges.visit(p, reach, [&](int i) {
         const auto& road = graph.roads[i];
         if (road.closed())
@@ -83,10 +95,12 @@ Match routeStart(const Graph& graph, Point p, Point facing, float y, float reach
             const auto lane = road.lanePoint(sign, along);
             const float gap = distance(p, lane);
             const float cost = gap + level * 3.f + 8.f * (1 - alignment);
-            const bool closer = gap < reach && cost < score;
+            const bool same = supports(road, p, q, level, layer);
+            const bool closer = gap < reach && (same == supported ? cost < score : same);
             if (!closer)
                 continue;
             score = cost;
+            supported = same;
             best = {{i, sign}, lane, gap, along, dot(p - q, left(dir))};
         }
     });
@@ -228,8 +242,10 @@ void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
     linkThroughRoads(*this);
 }
 
-Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGround) const {
+Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGround,
+                    std::optional<int> layer) const {
     Match best;
+    bool supported = false;
     float score = 1e9f;
     edges.visit(p, reach, [&](int i) {
         const auto& r = roads[i];
@@ -243,9 +259,12 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
         const int sign = (r.backward && alignment < 0) || !r.forward ? -1 : 1;
         const auto dir = r.direction(sign);
         const float cost = d + vertical + 3.5f * (length(facing) - std::abs(alignment));
-        if (cost >= score)
+        const bool same = supports(r, p, q, std::abs(r.height(q) - y), layer);
+        const bool better = same == supported ? cost < score : same;
+        if (!better)
             return;
         score = cost;
+        supported = same;
         best = {{i, sign}, q, d, distance(q, r.start(sign)), dot(p - q, left(dir))};
     });
     return best;
@@ -378,8 +397,8 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     return route;
 }
 
-Route Graph::plan(Point p, Point dir, Point goal, float y) const {
-    const auto start = routeStart(*this, p, dir, y, 60);
+Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> layer) const {
+    const auto start = routeStart(*this, p, dir, y, 60, layer);
     if (!start)
         return {};
 
@@ -462,8 +481,9 @@ Route Graph::plan(Point p, Point dir, Point goal, float y) const {
     return trace(steps, start.along, end);
 }
 
-Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous) const {
-    const auto start = routeStart(*this, p, dir, y, 45);
+Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous,
+                    std::optional<int> layer) const {
+    const auto start = routeStart(*this, p, dir, y, 45, layer);
     if (!start)
         return {};
     if (continuous && !through[start.step.edge][slot(start.step)])

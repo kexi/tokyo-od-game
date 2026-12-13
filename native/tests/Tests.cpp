@@ -479,6 +479,23 @@ void checkRouteChoice() {
     require(g.follow(car, south, 115).length() > 114, "lane following also stays on the avenue");
     require(g.follow(car, south, 115, 7).length() < 25, "the flyover stays separate at its own height");
 
+    auto trench = street({0, 0}, {0, 60});
+    trench.deck = trench.underground = true;
+    trench.width = 9;
+    auto frontage = street({3, 0}, {3, 100});
+    frontage.y0 = frontage.y1 = .4f;
+    g.build({frontage, trench});
+    const Point beside{3, 15};
+    const auto supported = g.locate(beside, 8, south, 0, false, 1);
+    const auto onStreet = g.locate(beside, 8, south, .4f, false, 0);
+    const auto pastEnd = g.locate({3, 61}, 8, south, 0, false, 1);
+    require(supported && g.roads[supported.step.edge].deck && onStreet && !g.roads[onStreet.step.edge].deck,
+            "parallel streets cannot steal a car while both levels still support the wheels");
+    require(pastEnd && !g.roads[pastEnd.step.edge].deck, "the previous level no longer wins after its end");
+    const auto retained = g.follow(beside, south, 75, 0, false, 1);
+    require(!retained.empty() && g.roads[retained.steps.front().edge].deck && retained.length() < 50,
+            "replanning at an open cut starts on the same level as the car");
+
     g.build({street({0, 0}, {0, 140}), street({0, 140}, {240, 140}), street({240, 140}, {240, 80}),
              street({240, 80}, {8, 80})});
     route = g.plan({0, 10}, south, {8, 80});

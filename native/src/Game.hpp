@@ -109,6 +109,7 @@ struct Ticket {
 };
 struct Driver {
     Pose car;
+    int layer = 0;
     float speed = 0, acceleration = 0, steering = 0, stopped = 0, brakeHeld = 0;
     bool engine = true, belt = true, high = false, hazards = false, blinking = false;
     int lights = 0, wipers = 0, indicator = 0;
@@ -116,7 +117,8 @@ struct Driver {
     float rpm() const;
     void advance(const Controls& input, float dt, float rain);
     void updateBody(const City& city, float dt);
-    void updateLights(float seconds, float hour, float rain, bool onBrake);
+    bool illuminated(float hour, float rain, bool tunnel) const;
+    void updateLights(float seconds, float hour, float rain, bool onBrake, bool tunnel);
 };
 struct Mission {
     Place destination;
@@ -169,6 +171,7 @@ struct Game {
           walkYaw = 0, walkPhase = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0, stuck = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;

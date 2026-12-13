@@ -194,6 +194,9 @@
             "streetBridge": {
               "type": "boolean",
               "description": "On a raised span of a local street. This does not set the expressway deck flag."
+            },
+            "structure": {
+              "enum": ["street", "bridge", "viaduct", "embankment", "cut", "tunnel"]
             }
           },
           "required": ["name", "limitKmh", "posted", "deck"],
@@ -237,6 +240,10 @@
             },
             "wipers": {
               "type": "integer"
+            },
+            "headlights": {
+              "type": "boolean",
+              "description": "Lights actually requested by the switch or by automatic lighting in a tunnel, rain or darkness."
             }
           },
           "required": [

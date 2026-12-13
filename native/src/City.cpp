@@ -818,8 +818,8 @@ bool City::collision(Point p, Point dir, float height, float halfWidth, float ha
             return true;
     return false;
 }
-float City::roadHeight(Point p, float last) const {
-    const auto match = graph.locate(p, 22, {}, last, false);
+float City::roadHeight(Point p, float last, std::optional<int> layer) const {
+    const auto match = graph.locate(p, 22, {}, last, false, layer);
     if (!match)
         return surfaceHeight(p);
     const auto& r = graph.roads[match.step.edge];
@@ -866,11 +866,11 @@ Match City::spawn(Point p, Point dir, int layer, bool align) const {
                     continue;
                 if (layer == 0 && (!fits(q, d) || nearCut(q, .92f)))
                     continue;
-                const auto closest = graph.locate(q, 14, d, road.height(q), false);
+                const auto closest = graph.locate(q, 14, d, road.height(q), false, layer);
                 if (!closest || graph.roads[closest.step.edge].layer() != layer ||
                     (closest.step.edge != id && closest.side < -.6f))
                     continue;
-                const auto route = graph.follow(q, d, 95, road.height(q));
+                const auto route = graph.follow(q, d, 95, road.height(q), false, layer);
                 const bool connected =
                     closest && bool(graph.through[closest.step.edge][closest.step.sign > 0 ? 0 : 1]);
                 const float rank =

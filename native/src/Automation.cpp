@@ -16,6 +16,7 @@ struct Failure : std::runtime_error {
 };
 constexpr const char* screens[] = {"title", "road",    "paused",  "settings", "map",    "locations", "phone",
                                    "help",  "credits", "parking", "report",   "record", "replay"};
+constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
 constexpr const char* times[] = {"morning", "day", "dusk", "night"};
@@ -492,7 +493,8 @@ Json surroundings(const Game& game, const Json& request) {
     if (lines.size() > limit)
         lines.resize(limit);
     result["stops"] = std::move(lines);
-    const auto match = graph.locate(here, 24, facing, game.driver.car.height, false);
+    const auto match =
+        graph.locate(here, 24, facing, game.driver.car.height, false, game.walking ? 0 : game.driver.layer);
     if (match) {
         const auto& road = graph.roads[match.step.edge];
         result["lane"] = {{"roadId", match.step.edge},
@@ -637,6 +639,7 @@ Json Automation::state() const {
              {{"name", g.street},
               {"limitKmh", g.limit},
               {"deck", g.deck},
+              {"structure", structures[size_t(g.form)]},
               {"underpass", g.underpass},
               {"streetBridge", g.streetBridge},
               {"posted", g.posted},
@@ -651,6 +654,8 @@ Json Automation::state() const {
               {"steer", rounded(d.steering)},
               {"lights", d.lights},
               {"highBeam", d.high},
+              {"headlights", d.illuminated(g.prefs.hour(), g.prefs.rain(g.environment.weather),
+                                           g.form == RoadForm::Tunnel)},
               {"indicator", d.indicator},
               {"hazards", d.hazards},
               {"wipers", d.wipers}}},

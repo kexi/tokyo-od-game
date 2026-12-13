@@ -212,8 +212,9 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     }
     auto& car = driver.car;
     const float previousHeight = car.height;
-    car.height =
-        city->roadHeight(car.p, (deck || underpass) ? previousHeight : city->surfaceHeight(car.p)) + .058f;
+    car.height = city->roadHeight(car.p, (deck || underpass) ? previousHeight : city->surfaceHeight(car.p),
+                                  driver.layer) +
+                 .058f;
     if (prefs.traffic)
         traffic.reset(*city, car, environment.buses);
     replan();
@@ -231,6 +232,7 @@ void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
     driver = Driver{};
     auto& car = driver.car;
+    driver.layer = road.layer();
     car.p = spawn.p;
     car.yaw = yawOf(road.direction(spawn.step.sign));
     car.height = road.height(car.p) + .058f;

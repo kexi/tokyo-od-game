@@ -86,6 +86,7 @@ struct Polygon {
     Feature::Kind kind;
     vector<Ring> rings;
 };
+enum class RoadForm { Street, Bridge, Viaduct, Embankment, Cut, Tunnel };
 struct Road {
     Point a, b;
     int from = -1, to = -1;
@@ -104,6 +105,18 @@ struct Road {
     bool landA = false, landB = false;
     float rim0 = 0, rim1 = 0;
     int layer() const { return underpass ? -1 : deck ? 1 : 0; }
+    RoadForm form() const {
+        const bool covered = underpass ? underground : tunnel;
+        if (covered)
+            return RoadForm::Tunnel;
+        if (underpass || underground)
+            return RoadForm::Cut;
+        if (embankment)
+            return RoadForm::Embankment;
+        if (bridge)
+            return deck ? RoadForm::Viaduct : RoadForm::Bridge;
+        return RoadForm::Street;
+    }
     float rim(Point p) const { return mix(rim0, rim1, fraction(p, a, b)); }
     bool stopForward = false, stopBack = false, posted = false;
     bool parking = false, stopping = false, noUturn = false, slow = false;
@@ -243,9 +256,11 @@ struct Graph {
     vector<Crossing> matchCrossings(std::span<const Crossing> raw, const City* city = nullptr) const;
     void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                   std::span<const Point> painted);
-    Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true) const;
-    Route plan(Point p, Point dir, Point goal, float y = 0) const;
-    Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false) const;
+    Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
+                 std::optional<int> layer = {}) const;
+    Route plan(Point p, Point dir, Point goal, float y = 0, std::optional<int> layer = {}) const;
+    Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
+                 std::optional<int> layer = {}) const;
     Route trace(const vector<Step>& steps, float start, float end) const;
 };
 
@@ -313,7 +328,7 @@ struct City {
     string district;
     City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = -1);
     float ground(Point p) const { return survey.height(p); }
-    float roadHeight(Point p, float last) const;
+    float roadHeight(Point p, float last, std::optional<int> layer = {}) const;
     bool onSidewalk(Point p) const;
     std::optional<Feature::Kind> surfaceAt(Point p) const;
     float junctionGap(Point p) const;

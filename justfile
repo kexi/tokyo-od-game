@@ -62,6 +62,13 @@ check-mac-bridges tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/bridges.jsonl
     @out/drive --check-schema log .qa/mac/bridges/latest.jsonl
 
+# 麻布台の高架から掘割・トンネルを抜け、道路の階層・高さ・昼間の自動点灯を検査する
+check-mac-expressway tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/expressway.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/expressway >.qa/mac/expressway.jsonl
+    @out/drive --check-schema response .qa/mac/expressway.jsonl
+    @out/drive --check-schema log .qa/mac/expressway/latest.jsonl
+
 # 柱と歩道の5地点の検査に必要な公開地図を取得し、配置結果を記録する
 record-mac-streets tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac

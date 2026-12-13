@@ -53,9 +53,13 @@ void Driver::advance(const Controls& input, float dt, float rain) {
 }
 void Driver::updateBody(const City& city, float dt) {
     const Point d = heading(car.yaw);
-    const float ground = city.roadHeight(car.p, car.height);
-    const float front = city.roadHeight(car.p + d * 1.35f, ground),
-                back = city.roadHeight(car.p - d * 1.35f, ground);
+    const auto match = city.graph.locate(car.p, 22, {}, car.height, false, layer);
+    const bool supported = match && match.gap <= city.graph.roads[match.step.edge].width * .5f + .4f;
+    layer = supported ? city.graph.roads[match.step.edge].layer() : 0;
+    const float ground =
+        supported ? city.graph.roads[match.step.edge].height(car.p) : city.surfaceHeight(car.p);
+    const float front = city.roadHeight(car.p + d * 1.35f, ground, layer),
+                back = city.roadHeight(car.p - d * 1.35f, ground, layer);
     const float slope = clamp((front - back) / wheelbase, -.22f, .22f);
     const float target = ground + .062f;
     car.height = std::max(target - .08f, approach(car.height, target, dt, 29));
@@ -68,9 +72,12 @@ float Driver::rpm() const {
     const float gear = velocity < 7 ? 1.f : velocity < 14 ? 1.88f : velocity < 22 ? 2.67f : 3.55f;
     return 780 + velocity * 427 / gear;
 }
-void Driver::updateLights(float seconds, float hour, float rain, bool onBrake) {
-    const bool dusk = hour < 6.45f || hour > 17.15f;
-    const bool active = lights == 1 || (lights == 0 && (dusk || rain > .15f));
+bool Driver::illuminated(float hour, float rain, bool tunnel) const {
+    const bool dim = hour < 6.45f || hour > 17.15f || rain > .15f || tunnel;
+    return lights == 1 || (lights == 0 && dim);
+}
+void Driver::updateLights(float seconds, float hour, float rain, bool onBrake, bool tunnel) {
+    const bool active = illuminated(hour, rain, tunnel);
     blinking = std::fmod(seconds, .76f) < .38f && (hazards || indicator != 0);
     car.lights = F4{active ? (high ? 2.f : 1.f) : 0.f, onBrake ? 1.f : 0.f,
                     blinking ? (hazards ? 2.f : float(indicator)) : 0.f, speed < -.03f ? 2.f : 0.f};
@@ -119,7 +126,7 @@ void Game::checkRules(Point before, float dt) {
     const auto d = direction();
     const float kmh = std::abs(driver.speed) * 3.6f;
     const auto& graph = city->graph;
-    const auto m = graph.locate(car.p, 21, d, car.height, false);
+    const auto m = graph.locate(car.p, 21, d, car.height, false, driver.layer);
     if (!m)
         return;
     const auto& road = graph.roads[m.step.edge];
@@ -183,14 +190,17 @@ void Game::environmentUpdate() {
     const auto p = position();
     const auto location = catalog.town(p);
     address = location ? location->name : "東京都周辺";
-    const auto match = city->graph.locate(p, 27, direction(), driver.car.height, false);
+    const auto match =
+        city->graph.locate(p, 27, direction(), driver.car.height, false, walking ? 0 : driver.layer);
     if (!match) {
         limit = 0;
         street = "";
+        form = RoadForm::Street;
         posted = deck = underpass = streetBridge = false;
         return;
     }
     const auto& road = city->graph.roads[match.step.edge];
+    form = road.form();
     deck = road.deck;
     underpass = road.underpass;
     streetBridge = road.elevation > 0 && match.gap <= road.envelope() * .5f;
@@ -203,11 +213,12 @@ void Game::replan() {
     Route route;
     if (mission) {
         route = city->graph.plan(p, d, mission->destination.p,
-                                 walking ? city->surfaceHeight(p) : driver.car.height);
+                                 walking ? city->surfaceHeight(p) : driver.car.height,
+                                 walking ? 0 : driver.layer);
         if (automatic)
             city->prepareArrival(route, mission->destination.p);
     } else if (automatic)
-        route = city->graph.follow(p, d, 720, driver.car.height);
+        route = city->graph.follow(p, d, 720, driver.car.height, false, driver.layer);
     guide.install(*city, std::move(route));
     if (automatic || mission) {
         const auto& path = guide.route.path;
@@ -397,7 +408,8 @@ void Game::tick(float dt) {
         movement(dt);
     driver.updateLights(seconds, prefs.hour(), prefs.rain(environment.weather),
                         keys.brake > 0 || keys.handbrake || driver.acceleration < -1.55f ||
-                            std::abs(driver.speed) < .01f);
+                            std::abs(driver.speed) < .01f,
+                        form == RoadForm::Tunnel);
     if (driver.wipers || driver.wiperPhase > 0) {
         driver.wiperPhase += dt * (driver.wipers == 2 ? 1.38f : .81f);
         if (driver.wiperPhase >= 1)
@@ -521,9 +533,7 @@ Frame Game::frame() const {
     result.handbrake = keys.handbrake;
     result.fuel = 1.f - saturate(dayDistance / 520000.f);
     result.temperature = .49f * saturate(seconds / 240.f);
-    const bool lights =
-        driver.lights == 1 ||
-        (driver.lights == 0 && (result.hour < 6.45f || result.hour > 17.15f || result.rain > .15f));
+    const bool lights = driver.illuminated(result.hour, result.rain, form == RoadForm::Tunnel);
     result.headlights = lights;
     result.car.lights.x = lights ? (driver.high ? 2.f : 1.f) : 0.f;
     const auto p = position();

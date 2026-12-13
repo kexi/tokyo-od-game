@@ -443,7 +443,9 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
         pose.yaw += angleDelta(pose.yaw, wanted) * saturate(dt * 11);
         pose.p = p;
         pose.spin = std::remainder(pose.spin + agent.speed * dt / .36f, 2 * pi);
-        pose.height = city.roadHeight(p, pose.height) + .055f;
+        const auto edge = guide.route.stepAt(guide.along);
+        const int layer = edge ? city.graph.roads[edge.edge].layer() : 0;
+        pose.height = city.roadHeight(p, pose.height, layer) + .055f;
         pose.lights.y = target < .2f || previous > agent.speed + .02f;
         const float delta = angleDelta(pose.yaw, yawOf(guide.direction(11)));
         pose.lights.z = std::abs(delta) > .64f && std::fmod(seconds, .74f) < .38f ? (delta > 0 ? -1 : 1) : 0;
