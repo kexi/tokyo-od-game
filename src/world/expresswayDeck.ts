@@ -21,6 +21,7 @@ import {
   type XwChunk,
   type XwEntrance,
   type XwMeta,
+  type XwSign,
   type XwTile,
   type XwTileRun,
 } from "../expressway/format";
@@ -91,7 +92,7 @@ import {
   NEIGHBOUR_REACH_DEG,
   stationBox,
 } from "./expresswayBore";
-import { END_NODE_EPS_M, endAhead, rangeOfChunks } from "./expresswayEnds";
+import { type DeadEnd, deadEndPoints, END_NODE_EPS_M, endAhead, rangeOfChunks } from "./expresswayEnds";
 import { retireObject } from "../render/retire";
 
 /**
@@ -699,6 +700,7 @@ export function* deckArraySteps(
           solid,
           col_.top!,
         );
+        closureStripes(end, rings[k], col_.lo, col_.hi, bank, col_.top!, pos, col);
         boxes.push({ lo: col_.lo, hi: col_.hi, top: col_.top! });
         widthM += built.widthM;
         heightM = Math.max(heightM, built.heightM);
@@ -1535,6 +1537,82 @@ function closeEnd(
     }
   const bottom = Math.min(box[0][1], box[1][1]);
   return { widthM: Math.round((hi - lo) * 1000) / 1000, heightM: Math.round((top - bottom) * 1000) / 1000 };
+}
+
+/** The closure's yellow and black bands on an end wall's face (m): from, to over the road, and each band's width. */
+const CLOSURE_BAND = { from: 0.15, to: 1.0, stripe: 0.3 } as const;
+
+/**
+ * Yellow and black stripes at 45° across the road side of an end wall over `lo..hi` (paint only, no
+ * collider), CLOSURE_BAND over the road and never above the wall's `top`: the 工事用 closure's
+ * colours, so the wall reads as a closed road (R1-1b's plain wall read as one standing in the road,
+ * 霞が関 2026-12-13). Each band is the strip between two 45° lines clipped to the rectangle.
+ */
+function closureStripes(
+  end: "start" | "end",
+  ring: DeckRing,
+  lo: number,
+  hi: number,
+  bank: boolean,
+  top: number,
+  pos: number[],
+  col: number[],
+): void {
+  const back = end === "start" ? 1 : -1;
+  const d = PARAPET_WIDTH.value + PAINT_LIFT;
+  const roadY = (u: number) => ringPoint(ring, u, liftAt(ring, u, bank)).y;
+  const h1 = Math.min(CLOSURE_BAND.to, top - Math.max(roadY(lo), roadY(hi)) - 0.05);
+  const h0 = CLOSURE_BAND.from;
+  const width = hi - lo;
+  if (h1 - h0 < 0.2 || width < 0.2) return;
+  const at = (x: number, h: number) =>
+    ringPoint(ring, lo + x, liftAt(ring, lo + x, bank) + h).addScaledVector(ring.t, back * d);
+  const w = CLOSURE_BAND.stripe;
+  const bands = Math.ceil((width + h1) / w);
+  for (let k = 0; k < bands; k++) {
+    // The band k·w ≤ x + h < (k+1)·w within 0 ≤ x ≤ width, h0 ≤ h ≤ h1.
+    let poly: Array<[number, number]> = [
+      [0, h0],
+      [width, h0],
+      [width, h1],
+      [0, h1],
+    ];
+    poly = clipHalf(poly, (x, h) => x + h - k * w);
+    poly = clipHalf(poly, (x, h) => (k + 1) * w - (x + h));
+    if (poly.length < 3) continue;
+    const colour = k % 2 === 0 ? PAINT_YELLOW : ASPHALT;
+    const pts = poly.map(([x, h]) => at(x, h));
+    for (let i = 1; i + 1 < pts.length; i++)
+      for (const tri of [
+        [pts[0], pts[i], pts[i + 1]],
+        [pts[0], pts[i + 1], pts[i]],
+      ])
+        for (const p of tri) {
+          pos.push(p.x, p.y, p.z);
+          col.push(...colour);
+        }
+  }
+}
+
+/** A convex polygon cut to where `f` ≥ 0 (f linear: one Sutherland–Hodgman pass). */
+function clipHalf(
+  poly: ReadonlyArray<[number, number]>,
+  f: (x: number, h: number) => number,
+): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const fa = f(a[0], a[1]);
+    const fb = f(b[0], b[1]);
+    if (fa >= 0) out.push(a);
+    const crosses = fa >= 0 !== fb >= 0;
+    if (crosses) {
+      const t = fa / (fa - fb);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -2394,6 +2472,30 @@ function pierTriangles(
   return boxes;
 }
 
+/** How far before an end wall its 301 通行止め stands (m along the run; assumed, not measured). */
+const CLOSURE_SIGN_BEFORE_M = 3;
+
+/**
+ * The 301 通行止め CLOSURE_SIGN_BEFORE_M before a run's dead end (the end of its last chunk `c`), on
+ * the left: the data stops there, and a sign says the road is closed (R1-1b's wall alone read as a
+ * wall standing in the road, 霞が関 2026-12-13). expresswaySigns.ts stands it on a post of its own on
+ * the 路肩 (closurePost), whatever `mount` says. Never before the chunk's first station.
+ */
+export function closureSign(c: XwChunk): XwSign {
+  const last = c.st.length - STATION_STRIDE;
+  const s = Math.max(c.st[0], c.st[last] - CLOSURE_SIGN_BEFORE_M);
+  return {
+    id: "301",
+    s,
+    z: frameAt(c.st, s).z,
+    level: 1,
+    side: "left",
+    mount: "barrier-mount",
+    plate: { id: "301", value: null },
+    ref: { kind: "run", node: null, beforeM: CLOSURE_SIGN_BEFORE_M },
+  };
+}
+
 type Built = {
   chunk: XwChunk;
   mesh: Mesh;
@@ -2404,6 +2506,8 @@ type Built = {
   collider: ColliderArrays;
   piers: PierBox[];
   body: RAPIER.RigidBody | null;
+  /** The run's ends this chunk closed with an end wall (R1-1b), for deadEnds. */
+  walls: ReadonlyArray<"start" | "end">;
 };
 
 /**
@@ -2527,12 +2631,19 @@ export class ExpresswayDecks {
    */
   tileVersion = 0;
 
-  /** The chunks read so far within `radius` m of a point that carry signs (G6). */
+  /**
+   * The chunks read so far within `radius` m of a point that carry signs (G6). A run's end chunk
+   * whose end is dead (an end wall, R1-1b) comes as a copy with a 301 通行止め before the wall
+   * (closureSign), so the wall reads as a closed road and not as a wall standing in it.
+   */
   signChunksNear(lat: number, lon: number, radius: number): XwChunk[] {
+    const closing = new Set(this.deadEndsRead().flatMap((d) => (d.end === "end" ? [d.run] : [])));
     const out: XwChunk[] = [];
     for (const c of this.known.values()) {
-      const hasSigns = (c.signs?.length ?? 0) > 0;
-      if (hasSigns && distanceTo(c, lon, lat) <= radius) out.push(c);
+      const closure = c.next === null && closing.has(c.run) ? closureSign(c) : null;
+      const hasSigns = (c.signs?.length ?? 0) > 0 || closure !== null;
+      if (!hasSigns || distanceTo(c, lon, lat) > radius) continue;
+      out.push(closure ? { ...c, signs: [...(c.signs ?? []), closure] } : c);
     }
     return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
@@ -2567,6 +2678,32 @@ export class ExpresswayDecks {
       terrainAt: this.terrainAt,
     };
   }
+
+  /**
+   * The dead ends of the runs read so far whose end wall stands (expresswayEnds.ts deadEndPoints),
+   * for the car that drives into one (main.ts puts it on a street). The points are worked out again
+   * only when a tile came in.
+   */
+  deadEnds(): readonly DeadEnd[] {
+    // Only the ends whose wall stands now (a built chunk closed it): the answer from the tiles alone
+    // can read an end as dead before the tile of the run going on beyond it is in.
+    const walled = new Set<string>();
+    for (const b of this.built.values()) for (const end of b.walls) walled.add(`${b.chunk.run}:${end}`);
+    return this.deadEndsRead().filter((d) => walled.has(`${d.run}:${d.end}`));
+  }
+
+  /** The dead ends as the tiles read so far give them (deadEndPoints), worked out again when a tile came in. */
+  private deadEndsRead(): DeadEnd[] {
+    const isStale = this.deadEndCache?.version !== this.tileVersion;
+    if (isStale)
+      this.deadEndCache = {
+        version: this.tileVersion,
+        ends: deadEndPoints(this.index.runs, (run) => this.index.chunksOf(run)),
+      };
+    return this.deadEndCache!.ends;
+  }
+
+  private deadEndCache: { version: number; ends: DeadEnd[] } | null = null;
 
   /** The entrances of the tiles read so far (for the 103・104 on the streets), by run. */
   entrances(): XwEntrance[] {
@@ -3046,7 +3183,13 @@ export class ExpresswayDecks {
 
   private publish(
     chunk: XwChunk,
-    result: { arrays: DeckArrays; collider: ColliderArrays; piers: PierBox[]; lamps?: Float32Array },
+    result: {
+      arrays: DeckArrays;
+      collider: ColliderArrays;
+      piers: PierBox[];
+      lamps?: Float32Array;
+      endWalls?: ReadonlyArray<{ end: "start" | "end" }>;
+    },
     frame: LocalFrame,
   ): Built {
     const g = new BufferGeometry();
@@ -3085,6 +3228,7 @@ export class ExpresswayDecks {
       collider: result.collider,
       piers: result.piers,
       body: null,
+      walls: (result.endWalls ?? []).map((w) => w.end),
     };
   }
 

@@ -763,6 +763,29 @@ export const LOG_EVENTS = {
     lon: z.number(),
   }),
   /**
+   * placeOnStreet (main.ts) left the car off the deck under it, because that deck runs into an end
+   * wall (the expressway's data stops there, R1-1b) `aheadM` on: dead end `run`:`end`. The car goes to
+   * the nearest street instead. Info: meant, a start or R before the wall had no way on.
+   */
+  car_kept_off_dead_end: info({
+    run: z.string(),
+    end: z.enum(["start", "end"]),
+    aheadM: count,
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  /**
+   * The car stood at an end wall (main.ts noteDeadEnd) and was put on the nearest street (`put`:
+   * whether one was found). Info: the way out of a dead end of the expressway's data.
+   */
+  car_left_dead_end: info({
+    run: z.string(),
+    end: z.enum(["start", "end"]),
+    put: z.boolean(),
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  /**
    * The car put back on request: the reset key or a retraining. Info, not a warning: nothing went
    * wrong (PR #71 review). Same fields as car_respawned.
    */
@@ -2105,6 +2128,42 @@ export const LOG_EVENTS = {
     count,
     limit: z.number(),
     unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
+  }),
+  /**
+   * scripts/qa/signClashes.ts counted one sign clash rule (src/world/signClash/rules.ts) at one place
+   * of the running game: the rule, its Japanese title, the violations and the limit in its unit.
+   */
+  sign_clash_rule: info({
+    label: z.string(),
+    place: z.string(),
+    rule: z.enum(["X1", "X2", "X3", "X4"]),
+    title: z.string(),
+    count,
+    limit: z.number(),
+    unit: z.enum(["m", "share"]),
+  }),
+  /**
+   * scripts/qa/signClashes.ts finished a place: the signs and parts judged (all of them for the decks,
+   * those near the car for the buildings), the building colliders standing and the count per rule.
+   */
+  sign_clashes_checked: info({
+    label: z.string(),
+    place: z.string(),
+    start: latLon,
+    parts: count,
+    nearParts: count,
+    signs: counts,
+    nearSigns: counts,
+    buildingColliders: count,
+    radius: z.number(),
+    rules: counts,
+    file: z.string(),
+  }),
+  /** scripts/qa/signClashes.ts could not check a place (the page did not settle, no signs stood). */
+  sign_clashes_place_failed: warning({
+    label: z.string(),
+    place: z.string(),
+    reason: z.string(),
   }),
   /**
    * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and

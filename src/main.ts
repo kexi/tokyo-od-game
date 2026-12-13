@@ -18,7 +18,7 @@ import {
   Vector3,
 } from "three";
 import type { z } from "zod";
-import { RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
+import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
 import * as i18n from "./i18n";
 import { formatClock, formatDay, formatNumber, formatYen } from "./i18n/format";
@@ -79,6 +79,7 @@ import {
 } from "./game/arrival";
 import { ArrivalScreen } from "./game/arrivalScreen";
 import { streetSearchEnd } from "./game/streetSpawn";
+import { deadEndAhead } from "./world/expresswayEnds";
 import { ConversationController } from "./game/conversation";
 import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
@@ -138,6 +139,7 @@ import {
   START_ENTRANCES,
   START_LANDMARKS,
   startAt,
+  takeStartOutOfUrl,
 } from "./game/startPoint";
 import { searchOnlySpots, StartMap, startSpots } from "./game/startMap";
 import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
@@ -168,7 +170,7 @@ import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSu
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
 import { ExpresswayDecks } from "./world/expresswayDeck";
-import { CutRelay, GroundCuts } from "./world/groundCuts";
+import { CutRelay, GroundCuts, localCutTest } from "./world/groundCuts";
 import type { XwRoadInput } from "./world/expresswayRoads";
 import { Pedestrians, type Pedestrian, type RiderBox } from "./world/pedestrians";
 import {
@@ -190,6 +192,8 @@ import { letsDriverGo } from "./signals/plan";
 import { ExpresswayWatch, type OtherVehicle } from "./game/expresswayWatch";
 import { GodMode } from "./game/godMode";
 import { TrafficSigns, loadSignModels, pumpSignFaces } from "./world/signs";
+import { signClashReport } from "./world/signClash/gather";
+import { DeckOverhead } from "./world/deckOverhead";
 import { pumpBoardFaces } from "./world/boardFacePool";
 import {
   bindSignFaceRenderer,
@@ -457,6 +461,20 @@ const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4;
 /** A street a car is put on by placeOnStreet; a narrower lane (isSpawnLane) only if none is near. */
 const isSpawnStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
 const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;
+/**
+ * A car is not put on a deck facing an end wall this near (m): a few car lengths to stop in at the
+ * deck's 50–60 km/h would leave nothing to drive (assumed, not a measured value).
+ */
+const DEAD_END_SPAWN_M = 120;
+/** How far before an end wall the car on a deck is told of it (m; about 12 s at 60 km/h, assumed). */
+const DEAD_END_WARN_M = 200;
+/**
+ * A car standing within this of a dead end's last station (m along the run, the wall's face is
+ * there) is at the wall: 15 m left a car stopped one car length short of the face standing (霞が関).
+ */
+const DEAD_END_STOP_REACH_M = 30;
+/** How long the car stands at an end wall before it is put on a street (ms, assumed). */
+const DEAD_END_STOP_MS = 2500;
 
 /** A speed in m/s as km/h to 0.1 (the accident line's Δv). */
 const kmh1 = (ms: number) => Math.round(ms * 36) / 10;
@@ -621,6 +639,8 @@ async function main(): Promise<void> {
   const startMapButton = $<HTMLButtonElement>("#opt-start-map");
   startMapButton.addEventListener("click", () => startMap.open());
   startMapButton.disabled = false;
+  // Read: no coordinates left in the address bar (a reload of the tab still starts there).
+  takeStartOutOfUrl();
   // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
   const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
   // Where the day starts and ends (the street the game put the car on). Read and marked before the
@@ -951,11 +971,7 @@ async function main(): Promise<void> {
     water.deckAt(x, z) ?? terrain.surfaceAt(x, z) ?? groundY(x, z);
   const roadSurface = new RoadSurface(scene, streetSurfaceAt);
   // Streets are not drawn over the ground taken away for the expressway's cuts (P9).
-  roadSurface.cutAt = (x, z) => {
-    if (groundCuts.isEmpty()) return false;
-    const g = frame.toGeodetic(new Vector3(x, 0, z));
-    return groundCuts.containsLonLat(g.lon, g.lat);
-  };
+  roadSurface.cutAt = localCutTest(groundCuts, () => frame);
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
@@ -1786,6 +1802,22 @@ async function main(): Promise<void> {
     return pose;
   };
   /**
+   * The expressway's dead end (an end wall, R1-1b: the data stops there) that a car at `p` heading
+   * along `dir` drives into within `maxM`, or null (expresswayEnds.ts deadEndAhead). The heading is
+   * read in east / north through the frame, whatever its axes.
+   */
+  const deadEndBefore = (p: Vector3, dir: Vector3, maxM: number) => {
+    const ends = expressway?.deadEnds() ?? [];
+    if (ends.length === 0) return null;
+    const a = frame.toGeodetic(p);
+    const b = frame.toGeodetic(p.clone().addScaledVector(dir, 10));
+    const e = (b.lon - a.lon) * Math.cos((a.lat * Math.PI) / 180);
+    const n = b.lat - a.lat;
+    const len = Math.hypot(e, n);
+    if (len === 0) return null;
+    return deadEndAhead(ends, a.lon, a.lat, e / len, n / len, maxM);
+  };
+  /**
    * Put the car in the left lane of the nearest proper street, facing a legal way (one-way
    * streets their way, otherwise the way it already faced): spawn points are stations and
    * plazas, which are not roads.
@@ -1801,7 +1833,29 @@ async function main(): Promise<void> {
     const isDeck = (seg: Segment) =>
       seg.line.xid !== undefined && isCarSurface(seg) && isDrivable(seg.line, "spawn") && !seg.closed;
     const deckHit = graph.nearestOnSurface(car, 10, isDeck);
-    if (deckHit) {
+    // Not facing an end wall a few car lengths on (the expressway's data stops there): a start or an
+    // R there left the car standing before the wall with no way on (霞が関, 35.67195,139.74458). It
+    // goes to the nearest street instead.
+    const deckSpot =
+      deckHit && deckPose(graph, deckHit.seg, Math.min(deckHit.seg.length - 2, Math.max(2, deckHit.s)));
+    const wallAhead = deckSpot
+      ? deadEndBefore(
+          deckSpot.at,
+          new Vector3(Math.sin(deckSpot.yaw), 0, Math.cos(deckSpot.yaw)),
+          DEAD_END_SPAWN_M,
+        )
+      : null;
+    if (deckHit && wallAhead) {
+      const g = frame.toGeodetic(car);
+      log("car_kept_off_dead_end", {
+        run: wallAhead.end.run,
+        end: wallAhead.end.end,
+        aheadM: Math.round(wallAhead.aheadM),
+        lat: Number(g.lat.toFixed(6)),
+        lon: Number(g.lon.toFixed(6)),
+      });
+    }
+    if (deckHit && !wallAhead) {
       const seg = deckHit.seg;
       const s = Math.min(seg.length - 2, Math.max(2, deckHit.s));
       const isPut = putOnDeck(graph, seg, s) !== null;
@@ -2544,7 +2598,8 @@ async function main(): Promise<void> {
   // (game/placeShare.ts), and in red near 自宅 or the browser's own position.
   const shareDialog = $<HTMLDialogElement>("#share-dialog");
   let sharing: { url: string; nearPrivate: boolean } | null = null;
-  $("#warp-share").addEventListener("click", () => {
+  // From 移動 and from the button under the minimap (#hud-share): the same dialog either way.
+  const openShare = () => {
     const g = frame.toGeodetic(focusPos());
     const pos = { lat: g.lat, lon: g.lon };
     sharing = {
@@ -2554,6 +2609,13 @@ async function main(): Promise<void> {
     $("#share-url").textContent = sharing.url;
     $("#share-near").hidden = !sharing.nearPrivate;
     shareDialog.showModal();
+  };
+  $("#warp-share").addEventListener("click", openShare);
+  $("#hud-share").addEventListener("click", (e) => {
+    // Let go of focus first, as the toolbar does: the closed dialog hands focus back to what had it,
+    // and a focused button would take the next Space as another click.
+    (e.currentTarget as HTMLButtonElement).blur();
+    if (!shareDialog.open) openShare();
   });
   $("#share-confirm").addEventListener("click", () => {
     const now = sharing;
@@ -3170,6 +3232,7 @@ async function main(): Promise<void> {
     $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
     godMode.on = prefs.godMode;
     $<HTMLInputElement>("#opt-god").checked = prefs.godMode;
+    $<HTMLInputElement>("#opt-god-title").checked = prefs.godMode;
     $("#god-status").hidden = !prefs.godMode;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
@@ -3198,6 +3261,20 @@ async function main(): Promise<void> {
   i18n.onLocaleChange(showControls);
   input.pad.onChange(showControls);
   mountPadSettings($("#pad-settings"), input.pad);
+  const logControls = (prefs: ControlPrefs) =>
+    log("controls_changed", {
+      layout: prefs.layout,
+      assist: prefs.assist,
+      seatUpM: prefs.seatUp,
+      seatBackM: prefs.seatBack,
+      volume: prefs.volume,
+      minimap: prefs.minimap,
+      minimapNorthUp: prefs.minimapNorthUp,
+      nav: prefs.nav,
+      latlon: prefs.latlon,
+      charm: prefs.charm,
+      godMode: prefs.godMode,
+    });
   const savePrefsAndApply = (prefs: ControlPrefs) => {
     savePrefs(prefs);
     applyPrefs(prefs);
@@ -3243,21 +3320,14 @@ async function main(): Promise<void> {
         if (isGodRefused) toast(i18n.t("toast.godModeBusy"), "#ff6b6b");
         else if (prefs.godMode !== wasGod)
           toast(i18n.t(prefs.godMode ? "toast.godModeOn" : "toast.godModeOff"), "#ffd400");
-        if (type === "change")
-          log("controls_changed", {
-            layout: prefs.layout,
-            assist: prefs.assist,
-            seatUpM: prefs.seatUp,
-            seatBackM: prefs.seatBack,
-            volume: prefs.volume,
-            minimap: prefs.minimap,
-            minimapNorthUp: prefs.minimapNorthUp,
-            nav: prefs.nav,
-            latlon: prefs.latlon,
-            charm: prefs.charm,
-            godMode: prefs.godMode,
-          });
+        if (type === "change") logControls(prefs);
       });
+  // The start screen's box: the same ゴッドモード as 設定 › 遊び方 (the police are not on anyone yet).
+  const titleGod = $<HTMLInputElement>("#opt-god-title");
+  titleGod.addEventListener("change", () => {
+    savePrefsAndApply({ ...prefsNow, godMode: titleGod.checked });
+    logControls(prefsNow);
+  });
   let paused = false;
   const inCarOnly = (fn: () => void) => () => {
     if (mode === "car" && state === "playing") fn();
@@ -3592,6 +3662,41 @@ async function main(): Promise<void> {
       touching: vehicle.touching(),
       stillMs: Math.round(now - deckStillSince),
     });
+  };
+  /** Since when the car has stood at an end wall (game ms), and the dead end last warned of. */
+  let deadEndStillSince: number | null = null;
+  let deadEndWarned: string | null = null;
+  /**
+   * The car on a deck driving into an end wall (the expressway's data stops there, R1-1b): told once
+   * DEAD_END_WARN_M before it, and once it has stood DEAD_END_STOP_MS at the wall it goes to the
+   * nearest street (placeOnStreet keeps it off a deck facing the wall), as there is no way on and a
+   * one-way deck has no way back.
+   */
+  const noteDeadEnd = (p: Vector3, kmh: number, now: number) => {
+    const ahead = carOnDeck ? deadEndBefore(p, headingVector(vehicle.quaternion()), DEAD_END_WARN_M) : null;
+    const key = ahead ? `${ahead.end.run}:${ahead.end.end}` : null;
+    const isNewWall = key !== null && key !== deadEndWarned;
+    if (isNewWall) toast(i18n.t("toast.deadEndAhead"), "#ffb347");
+    if (key !== null) deadEndWarned = key;
+    const isAtWall = ahead !== null && ahead.aheadM <= DEAD_END_STOP_REACH_M && kmh < 3 && !frozen;
+    if (!isAtWall) {
+      deadEndStillSince = null;
+      return;
+    }
+    deadEndStillSince ??= now;
+    if (now - deadEndStillSince < DEAD_END_STOP_MS) return;
+    deadEndStillSince = null;
+    deadEndWarned = null;
+    const g = frame.toGeodetic(p);
+    const isPut = placeOnStreet();
+    log("car_left_dead_end", {
+      run: ahead.end.run,
+      end: ahead.end.end,
+      put: isPut,
+      lat: Number(g.lat.toFixed(6)),
+      lon: Number(g.lon.toFixed(6)),
+    });
+    if (isPut) toast(i18n.t("toast.deadEndLeft"), "#7dff9a");
   };
   /** The player's car on the expressway (第4章の2, expresswayWatch.ts). */
   const expresswayWatch = new ExpresswayWatch();
@@ -4285,6 +4390,7 @@ async function main(): Promise<void> {
       if (isThroughBuilding) noteBuildingCrossed(carPos);
       // A 移動's car held where it was put stands as meant, not stalled (deckHold.ts isStallMuted).
       if (!isStallMuted(deckHold)) noteDeckStall(carPos, speed, isDeckReady, now);
+      noteDeadEnd(carPos, speed, now);
     }
     const gy = groundY(carPos.x, carPos.z);
     // Fallen through the ground: put back. Not on a deck: in a tunnel or cut (P9) the road is more
@@ -7801,6 +7907,24 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
+          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // standing now: the decks everywhere, the buildings within `radius` of the car (their
+          // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
+          signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
+            signClashReport({
+              parts: [
+                ...signs.debugClashParts("plate"),
+                ...guideSigns.debugClashParts(),
+                ...(deckPlates?.debugClashParts("deck") ?? []),
+                ...(expresswaySigns?.debugClashParts() ?? []),
+              ],
+              decks: roadGraph ? new DeckOverhead(roadGraph) : null,
+              world,
+              colliders: buildings.tileColliders(),
+              frame,
+              focus: vehicle.position(),
+              radius,
+            }),
           // The last 2,000 log lines: logs.query({ event: /^pursuit_/ }), logs.chain("vio-…"), logs.jsonl().
           logs: recentLogs,
           camera: viewHooks.camera,

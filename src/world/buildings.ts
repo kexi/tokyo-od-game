@@ -777,6 +777,17 @@ export class Buildings {
     return false;
   }
 
+  /**
+   * The tiles' colliders standing now (not the landmarks' footprint walls, which are walls without
+   * a roof): the sign clash check's building probe (src/world/signClash/probes.ts) counts its rays'
+   * crossings with each of them.
+   */
+  tileColliders(): RAPIER.Collider[] {
+    const out: RAPIER.Collider[] = [];
+    for (const model of this.models.values()) if (model.collider) out.push(model.collider);
+    return out;
+  }
+
   /** Synchronously build every collider near a point (used before spawning the car). */
   buildCollidersNear(point: Vector3): number {
     let count = 0;

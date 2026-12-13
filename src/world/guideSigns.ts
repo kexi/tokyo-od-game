@@ -47,6 +47,8 @@ import { GUIDE_POLE_KERB } from "../signs/mountAssumptions";
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { attachFaceLayers } from "./signFaceMaterial";
+import { partOf, tagClashRole } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 
 /**
  * 案内標識 on the streets around the player: the 108 series planned by guidePlan.ts and the 105・106
@@ -400,6 +402,19 @@ export class GuideSigns {
     };
   }
 
+  /** The parts standing now as the sign clash rules' boxes (src/world/signClash), the plan's index as the sign's name. */
+  debugClashParts(): ClashPart[] {
+    const out: ClashPart[] = [];
+    for (const [n, s] of this.signs.entries()) {
+      if (s.hidden) continue;
+      for (const [mesh, i] of s.refs) {
+        const part = partOf(mesh, i, "guide", String(n));
+        if (part) out.push(part);
+      }
+    }
+    return out;
+  }
+
   reanchor(matrix: Matrix4, rotation: Quaternion, graph: RoadGraph): void {
     this.instances.reanchor(matrix);
     const shiftedCentres = new Set<Vector3>();
@@ -604,13 +619,14 @@ export class GuideSigns {
       return sign;
     });
     const instanced = (
+      role: string,
       geometry: BufferGeometry,
       material: Material,
       list: Matrix4[],
       shadow = true,
       prepare?: (mesh: InstancedMesh) => void,
     ) => {
-      const mesh = this.instances.take(geometry, material, list.length, prepare);
+      const mesh = tagClashRole(this.instances.take(geometry, material, list.length, prepare), role);
       mesh.count = list.length;
       list.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.frustumCulled = false; // instances span the whole area
@@ -623,26 +639,26 @@ export class GuideSigns {
       return mesh;
     };
     for (const p of k.pole) {
-      instanced(p.geometry, p.material, poles);
+      instanced("pole", p.geometry, p.material, poles);
       yield true;
     }
     for (const p of k.arm) {
-      instanced(p.geometry, p.material, arms);
+      instanced("arm", p.geometry, p.material, arms);
       yield true;
     }
     for (const p of k.flange) {
-      instanced(p.geometry, p.material, flanges);
+      instanced("flange", p.geometry, p.material, flanges);
       yield true;
     }
     for (const p of k.post) {
-      instanced(p.geometry, p.material, posts);
+      instanced("boardPost", p.geometry, p.material, posts);
       yield true;
     }
-    instanced(k.back.geometry, k.back.material, boards);
+    instanced("back", k.back.geometry, k.back.material, boards);
     // A clone of the face for the instance attribute (the glb's geometry stays as loaded).
     this.faceGeometry ??= k.face.clone();
     // attachFaceLayers gives the mesh its `faceLayer` as it is taken, before it can be drawn.
-    this.faces = instanced(this.faceGeometry, faces().material, boards, false, attachFaceLayers);
+    this.faces = instanced("board", this.faceGeometry, faces().material, boards, false, attachFaceLayers);
     // The review hooks and the perf probe tell the faces by this (as the plates' faceKeys).
     this.faces.userData.guideFaces = true;
     this.layerVersion = -1;

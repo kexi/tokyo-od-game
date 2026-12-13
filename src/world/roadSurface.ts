@@ -359,6 +359,9 @@ export class RoadSurface {
   ): Promise<SurfacePart[]> {
     const draft = new RoadSurface(this.scene, surfaceAt);
     draft.gridOf = this.gridOf;
+    // The holes too: without them the streets the game lays (main.ts, always through here) lidded
+    // 麻布台's cut from end to end, the car hidden under the asphalt (2026-12-13).
+    draft.cutAt = this.cutAt;
     return work.run(draft.prepareSteps(graph, regs, approaches));
   }
 

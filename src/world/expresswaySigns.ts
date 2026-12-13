@@ -1,3 +1,5 @@
+import { partOf, tagClashRole } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import {
   Euler,
   type BufferGeometry,
@@ -12,6 +14,7 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { XwChunk, XwSign } from "../expressway/format";
 import { frameAt } from "../expressway/profile";
+import { carriagewayWidth } from "../expressway/section";
 
 import { log, warn } from "../log";
 import { sharedDraco } from "../render/draco";
@@ -92,6 +95,7 @@ export class ExpresswaySigns {
   private planned: { lat: number; lon: number; version: number } | null = null;
   private lastUpdate = 0;
   private readonly reported = new Set<string>();
+  private clashMeshes: Array<{ mesh: InstancedMesh; names: readonly string[] }> = [];
   private plateViews: Array<{ sign: XwSign; chunk: string; pos: Vector3; mount: ResolvedMount }> = [];
 
   constructor(
@@ -243,6 +247,14 @@ export class ExpresswaySigns {
     this.faces = null;
     const lists = new Map<MemberRole, Matrix4[]>();
     const boards: Matrix4[] = [];
+    // Which sign each instance belongs to (same order as its list): the sign clash rules name it.
+    const owners = new Map<Matrix4[], string[]>();
+    const own = (list: Matrix4[], id: string) => {
+      const names = owners.get(list) ?? [];
+      names.push(id);
+      owners.set(list, names);
+    };
+    this.clashMeshes = [];
     const deckPosts: PostMount[] = [];
     this.plateViews = [];
     let dropped = 0;
@@ -286,11 +298,13 @@ export class ExpresswaySigns {
           const list = lists.get(m.role) ?? [];
           list.push(local(m.x, m.y, m.z, new Vector3(m.sx, m.sy, m.sz), m.pitch));
           lists.set(m.role, list);
+          own(list, `${chunk.id}:${sign.id}`);
         }
         const placed = placeBoard(at, dm, mount, w, h);
         if (!placed) continue;
         const { board, bottomM } = placed;
         boards.push(board);
+        own(boards, `${chunk.id}:${sign.id}`);
         this.standing.push({
           sign,
           chunk: chunk.id,
@@ -305,11 +319,13 @@ export class ExpresswaySigns {
       }
     }
     for (const [role, list] of lists) {
-      for (const part of kit.members[role] ?? []) this.instanced(part.geometry, part.material, list);
+      for (const part of kit.members[role] ?? [])
+        this.forClash(this.instanced(part.geometry, part.material, list), role, owners.get(list));
     }
-    this.instanced(kit.back.geometry, kit.back.material, boards);
+    this.forClash(this.instanced(kit.back.geometry, kit.back.material, boards), "back", owners.get(boards));
     this.faceGeometry ??= kit.face.clone();
     this.faces = this.instanced(this.faceGeometry, sharedBoardFaces().material, boards, attachFaceLayers);
+    this.forClash(this.faces, "board", owners.get(boards));
     this.faces.userData.guideFaces = true;
     this.instances.end();
     this.layerVersion = -1;
@@ -326,13 +342,15 @@ export class ExpresswaySigns {
     });
   }
 
-  /** A 323 / 325 plate on its 壁高欄, as a TrafficSigns post standing at the deck's height. */
+  /** A 323 / 325 plate (or the game's 301 before an end wall) on its 壁高欄, as a TrafficSigns post standing at the deck's height. */
   private platePost(chunk: XwChunk, sign: XwSign, at: SignFrame): PostMount | null {
     const plate = sign.plate!;
     const found =
       plate.id === "325"
         ? design(SIGN.motorOnly, 0)
-        : design(SIGN.speed, plate.value ?? STATUTORY_SPEED.value.ordinary);
+        : plate.id === "301"
+          ? design(SIGN.roadClosed, 0)
+          : design(SIGN.speed, plate.value ?? STATUTORY_SPEED.value.ordinary);
     if (!found) {
       this.report(`plate:${plate.id}:${plate.value}`, () =>
         warn("expressway_sign_invalid", { chunk: chunk.id, id: sign.id, s: sign.s }),
@@ -342,6 +360,7 @@ export class ExpresswaySigns {
     // Drawn larger on the deck than on the streets (expresswaySignAssumptions.ts DECK_PLATE_SCALE).
     const d = { ...found, scale: DECK_PLATE_SCALE.value };
     const size = 0.6 * d.scale;
+    if (plate.id === "301") return closurePost(chunk, at, d, size);
     const dm = deckMount(chunk, sign, [{ width: size, height: size }]);
     const mount = resolveMount(dm.placement);
     const origin = at.pos.clone().add(leftOf(at.travel, dm.u));
@@ -352,6 +371,22 @@ export class ExpresswaySigns {
       designs: mount.faces.map(() => d),
       deck: { baseY: at.pos.y, side: dm.side },
     };
+  }
+
+  /** A mesh the sign clash rules read, with the sign of each instance. */
+  private forClash(mesh: InstancedMesh, role: string, names: readonly string[] = []): void {
+    this.clashMeshes.push({ mesh: tagClashRole(mesh, role), names });
+  }
+
+  /** The boards and their supports standing now as the sign clash rules' boxes (src/world/signClash). */
+  debugClashParts(): ClashPart[] {
+    const out: ClashPart[] = [];
+    for (const { mesh, names } of this.clashMeshes)
+      for (let i = 0; i < mesh.count; i++) {
+        const part = partOf(mesh, i, "deck", names[i] ?? `?${i}`);
+        if (part) out.push(part);
+      }
+    return out;
   }
 
   private instanced(
@@ -391,6 +426,37 @@ export class ExpresswaySigns {
 export type SignFrame = { pos: Vector3; travel: Vector3 };
 
 const leftOf = (travel: Vector3, u: number) => new Vector3(travel.z * u, 0, -travel.x * u);
+
+/** How far in from the carriageway's left edge the closure's post stands (m, on the 路肩; assumed). */
+const CLOSURE_POST_IN_M = 0.6;
+
+/**
+ * The 301 before an end wall (expresswayDeck.ts closureSign) on a post of its own standing on the
+ * left 路肩, not clamped on the 壁高欄: in a cut the retaining wall rises 3–4 m where the 壁高欄 would
+ * be, and a plate clamped there sat inside it (霞が関, 2026-12-13). Its foot is at the post (kerbM
+ * wide enough that resolvePosts does not move it back), on the deck's road surface at the sign.
+ */
+function closurePost(
+  chunk: Pick<XwChunk, "lanes" | "laneWidth" | "shoulderL" | "shoulderR">,
+  at: SignFrame,
+  d: NonNullable<ReturnType<typeof design>>,
+  size: number,
+): PostMount {
+  const hw = carriagewayWidth({ ...chunk, median: 0 }) / 2;
+  const mount = resolveMount({
+    kind: "single-post",
+    site: "roadside",
+    kerbM: 2 * size,
+    plates: [{ width: size, height: size }],
+  });
+  return {
+    pos: at.pos.clone().add(leftOf(at.travel, hw - CLOSURE_POST_IN_M)),
+    travel: at.travel.clone(),
+    mount,
+    designs: mount.faces.map(() => d),
+    deck: { baseY: at.pos.y, side: 1 },
+  };
+}
 
 /** The centre line at the sign's run distance, on the road surface, and the direction of travel. */
 export function signFrame(chunk: XwChunk, sign: Pick<XwSign, "s">, place: GeoToLocal): SignFrame {
