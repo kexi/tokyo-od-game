@@ -1339,6 +1339,9 @@ export const en: Messages = {
   "guide.operator": "TOSHI EXPWY",
   "credits.expressway.extract":
     "The expressway center lines, lane counts, route numbers and entrance names are taken from Geofabrik’s Kanto extract ({geofabrik}), and their plan and vertical alignment are redesigned within the Road Structure Ordinance (data/expressway). The alignment, heights and pier positions are the game’s estimates and differ from the real structures.",
+  "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
+  "credits.landuse.extract":
+    "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",

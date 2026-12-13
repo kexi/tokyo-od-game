@@ -152,6 +152,8 @@ import {
   type WeatherMode,
 } from "./world/environment";
 import { Terrain } from "./world/terrain";
+import { groundDetail } from "./world/groundMaterials";
+import { LanduseStore } from "./world/landuseData";
 import { drawnEllipsoidalAt, drawnGridOf, drawnGroundY } from "./world/terrainSurface";
 import { TokyoTide } from "./world/tide";
 import { WaterLayer } from "./world/water";
@@ -620,6 +622,11 @@ async function main(): Promise<void> {
   const AT_THE_WHEEL = [{ seat: "driver" as const, kg: ADULT_KG }];
   const NOBODY: typeof AT_THE_WHEEL = [];
   const terrain = new Terrain(scene, world, dem, renderer, frame);
+  // The ground off the road: materials chosen by OSM land use near the camera (groundMaterials.ts).
+  // ?ground=photo draws the aerial photo alone, as before: the A/B of the look.
+  const isGroundPhoto = new URLSearchParams(location.search).get("ground") === "photo";
+  if (isGroundPhoto) groundDetail.value = 0;
+  else terrain.setLanduse(new LanduseStore());
   // Rivers, canals and the bay: their surface replaces the ground there, bridges get decks.
   const water = new WaterLayer(scene, world, dem, new TokyoTide(), frame);
   const expressway =
