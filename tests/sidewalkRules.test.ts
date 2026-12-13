@@ -57,6 +57,31 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     expect(valuesOf([rect(-110, half + 5, 110, half + 8), walk(-1)], "W3")).toEqual([0]);
   });
 
+  it("W3: does not judge the side facing another carriageway (a divided road's 中央帯 side)", () => {
+    // The other carriageway 6 m past the edge, nothing between: two streets, 歩道 on the outer sides.
+    const gap = 2 * half + 6;
+    const other: RoadLine = {
+      ...street,
+      coords: [...lonLat(-100, gap), ...lonLat(0, gap), ...lonLat(100, gap)],
+    };
+    const pair = gameStreetGraph([street, other], noXw, frame, null).graph;
+    const outer = [walk(-1), rect(-110, gap + half, 110, gap + half + 3)];
+    expect(pair.segments).toHaveLength(2);
+    expect(checkShape({ graph: pair, frame, sidewalks: outer }).counts.W3).toBe(0);
+    // With a 歩道 between them, both inner sides are judged and have one.
+    const between = [...outer, rect(-110, half, 110, gap - half)];
+    expect(checkShape({ graph: pair, frame, sidewalks: between }).counts.W3).toBe(0);
+    expect(checkShape({ graph: pair, frame, sidewalks: [walk(-1)] }).counts.W3).toBe(1);
+  });
+
+  it("W3: finds the 歩道 past PLATEAU's carriageway where the street is drawn narrower", () => {
+    // PLATEAU's 車道部 runs 4 m past the drawn edge on each side, the 歩道 beyond it.
+    const wide = [rect(-110, -half - 4, 110, half + 4)].map((r) => ({ kind: "carriageway" as const, ...r }));
+    const beyond = [rect(-110, half + 4, 110, half + 7), rect(-110, -half - 7, 110, -half - 4)];
+    expect(countsOf(beyond).W3).toBe(2);
+    expect(countsOf(beyond, { roadAreas: wide }).W3).toBe(0);
+  });
+
   it("W2: finds a stretch narrower than 1.5 m, not a short one", () => {
     const narrow = [walk(1, -110, -20), walk(1, -20, 0, 1), walk(1, 0, 110), walk(-1)];
     expect(valuesOf(narrow, "W2")).toEqual([1]);

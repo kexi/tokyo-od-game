@@ -17,9 +17,11 @@ import type { ShapeInput, ShapeRuleId, ShapeViolation } from "./rules";
  *
  * Every rule reads one scan of each street's two sides (sidesOf): every SIDE_STEP m along, outward
  * from the carriageway's edge, where a 歩道 starts (within sidewalkReachM) and how wide it runs.
- * A sample is not judged where the street's lines stop (a junction box, a 横断歩道, another road's
+ * The edge follows PLATEAU LOD2's 車道部 where it runs past the drawn carriageway (edgeAt). A sample
+ * is not judged where the street's lines stop (a junction box, a 横断歩道, another road's
  * carriageway: gapsOf), within a junction's clearance of either end, or where another carriageway
- * lies just past the edge (a divided road's 中央帯 side, a road alongside).
+ * lies within FACING_REACH past the edge with no 歩道 between (a divided road's 中央帯 side, a road
+ * alongside).
  */
 
 /** Spacing (m) of a side's samples along the street. */
@@ -32,8 +34,15 @@ const ACROSS = 0.25;
  * inside the drawn edge (on the 丸の内 fixture, 13 % of the fitted streets' samples within 1 m).
  */
 const INSIDE_EDGE = 1;
-/** How far past the edge (m) the scan looks for another carriageway (a 中央帯, a road alongside). */
+/** Step (m) of the look past the edge for another carriageway (a 中央帯, a road alongside). */
 const FACING_PROBE = 1;
+/**
+ * How far past the edge (m) that look goes: on 丸の内〜銀座 the other carriageway of a divided road
+ * lies 4–8 m off with no 歩道 between (都道316号).
+ */
+const FACING_REACH = 10;
+/** Farthest (m) the edge follows PLATEAU's 車道部 past the drawn carriageway (edgeAt). */
+const EDGE_FOLLOW_MOST = 6;
 /** Step (m) along which W4 finds where a break in the 歩道 begins and ends. */
 const GAP_STEP = 0.25;
 /** A side judged for fewer metres than this is too short to say a 歩道 is missing (W3). */
@@ -51,7 +60,10 @@ type SideSample = {
   inner: number;
   /** The 歩道's width (m) across from `inner`; 0 where no 歩道 lies within reach. */
   width: number;
-  /** The 歩道 reaches onto the lanes (S4): the street is not where PLATEAU's paving says, so W2 does not judge its width. */
+  /**
+   * The 歩道 reaches onto the lanes (S4): the street is not where PLATEAU's paving says, so W2 does
+   * not judge its width. With `width` 0, a 歩道 lies only on the lanes: there is one (W3, W4).
+   */
   onLanes: boolean;
 };
 
@@ -117,6 +129,7 @@ function scanAcross(
   const at = (off: number) => p.copy(pos).add(leftOf(dir, side * off, left));
   const reach = Math.round((SHAPE_LIMITS.sidewalkReachM + INSIDE_EDGE) / ACROSS);
   const most = Math.round(SHAPE_LIMITS.sidewalkWidestM / ACROSS);
+  let isOnLanesOnly = false;
   for (let k = 0; k < reach; k++) {
     const inner = half - INSIDE_EDGE + k * ACROSS;
     const start = at(inner + ACROSS / 2);
@@ -131,6 +144,7 @@ function scanAcross(
     // S4's, and the scan goes on past it.
     const outer = inner + n * ACROSS;
     if (outer < half + ACROSS) {
+      isOnLanesOnly = true;
       k += n;
       continue;
     }
@@ -161,7 +175,69 @@ function scanAcross(
     }
     return widest;
   }
-  return { inner: 0, width: 0, onLanes: false };
+  // Only a piece on the lanes: a 歩道 is there, but the street lies over it (S4).
+  return isOnLanesOnly ? { inner: half, width: 0, onLanes: true } : { inner: 0, width: 0, onLanes: false };
+}
+
+/** PLATEAU LOD2's 車道部 and 車道交差部 as an index, once per input (null without road areas). */
+const carriageways = new WeakMap<ShapeInput, ((x: number, z: number) => boolean) | null>();
+function onCarriagewayOf(input: ShapeInput): ((x: number, z: number) => boolean) | null {
+  if (carriageways.has(input)) return carriageways.get(input) ?? null;
+  const areas = (input.roadAreas ?? []).filter((a) => a.kind === "carriageway" || a.kind === "junction");
+  const index = areas.length ? new PolygonIndex(areas, input.frame) : null;
+  const has = index ? (x: number, z: number) => index.has(x, z) : null;
+  carriageways.set(input, has);
+  return has;
+}
+
+/**
+ * The carriageway's edge (m from the centreline) on one side at a centreline point: `half`
+ * (sidewalkEdge), or farther where PLATEAU LOD2's 車道部 runs on past it with no 歩道 on it (a
+ * street drawn narrower than PLATEAU's carriageway and not fitted to it, a bus bay), by at most
+ * EDGE_FOLLOW_MOST.
+ */
+function edgeAt(
+  pos: Vector3,
+  dir: Vector3,
+  side: 1 | -1,
+  half: number,
+  onSidewalk: (x: number, z: number) => boolean,
+  onCarriageway: ((x: number, z: number) => boolean) | null,
+): number {
+  if (!onCarriageway) return half;
+  const p = new Vector3();
+  const left = new Vector3();
+  let edge = half;
+  while (edge < half + EDGE_FOLLOW_MOST) {
+    p.copy(pos).add(leftOf(dir, side * (edge + ACROSS / 2), left));
+    if (onSidewalk(p.x, p.z) || !onCarriageway(p.x, p.z)) break;
+    edge += ACROSS;
+  }
+  return edge;
+}
+
+/**
+ * Whether another street's carriageway lies within FACING_REACH past the edge with no 歩道 between:
+ * the 中央帯 side of a divided road, or a road alongside. Such a side takes no 歩道, so it is not
+ * judged. Probed every metre outward; a 歩道 met first ends the look.
+ */
+function facesCarriageway(
+  graph: RoadGraph,
+  seg: Segment,
+  pos: Vector3,
+  dir: Vector3,
+  side: 1 | -1,
+  edge: number,
+  onSidewalk: (x: number, z: number) => boolean,
+): boolean {
+  const p = new Vector3();
+  const left = new Vector3();
+  for (let off = FACING_PROBE; off <= FACING_REACH; off += FACING_PROBE) {
+    p.copy(pos).add(leftOf(dir, side * (edge + off), left));
+    if (onSidewalk(p.x, p.z)) return false;
+    if (graph.carriagewaysAt(p, 0, seg).length > 0) return true;
+  }
+  return false;
 }
 
 const sideCache = new WeakMap<ShapeInput, SidewalkSide[]>();
@@ -173,9 +249,8 @@ export function sidesOf(input: ShapeInput): SidewalkSide[] {
   const { graph, applied } = input;
   const onSidewalk = onSidewalkOf(input);
   const crosswalks = applied?.crossings ?? [];
+  const onCarriageway = onCarriagewayOf(input);
   const out: SidewalkSide[] = [];
-  const probe = new Vector3();
-  const left = new Vector3();
   for (const seg of graph.segments) {
     if (!usesGroundSurface(seg.line) || seg.closed) continue;
     const half = sidewalkEdge(seg);
@@ -194,14 +269,13 @@ export function sidesOf(input: ShapeInput): SidewalkSide[] {
           continue;
         }
         const { pos, dir } = graph.sample(seg, s);
-        probe.copy(pos).add(leftOf(dir, side * (half + FACING_PROBE), left));
-        const isFacing = graph.carriagewaysAt(probe, 0, seg).length > 0;
-        if (isFacing) {
-          samples.push(null);
-          continue;
-        }
-        const across = scanAcross(pos, dir, side, half, onSidewalk);
-        samples.push({ s, pos: pos.clone(), dir: dir.clone(), ...across });
+        const edge = edgeAt(pos, dir, side, half, onSidewalk, onCarriageway);
+        const across = scanAcross(pos, dir, side, edge, onSidewalk);
+        const isFacing =
+          across.width === 0 &&
+          !across.onLanes &&
+          facesCarriageway(graph, seg, pos, dir, side, edge, onSidewalk);
+        samples.push(isFacing ? null : { s, pos: pos.clone(), dir: dir.clone(), ...across });
       }
       out.push({ seg, side, step, samples });
     }
@@ -214,6 +288,9 @@ export function sidesOf(input: ShapeInput): SidewalkSide[] {
 function outward(sample: SideSample, side: 1 | -1, off: number): Vector3 {
   return sample.pos.clone().add(leftOf(sample.dir, side * off, new Vector3()));
 }
+
+/** Whether a 歩道 lies beside the street at a sample: past the edge, or only on the lanes (S4). */
+const hasSidewalk = (s: { width: number; onLanes: boolean }) => s.width > 0 || s.onLanes;
 
 /** Runs of consecutive samples that pass `isIn`, each as [first, last] indices. */
 function runsOf(
@@ -261,7 +338,7 @@ export function narrowSidewalks(input: ShapeInput): ShapeViolation[] {
 /** The share of a side's judged samples that have a 歩道, and how long it is judged (m). */
 function shareOf({ step, samples }: SidewalkSide): { share: number; judgedM: number } {
   const judged = samples.filter((s): s is SideSample => s !== null);
-  const paved = judged.filter((s) => s.width > 0).length;
+  const paved = judged.filter(hasSidewalk).length;
   return { share: judged.length ? paved / judged.length : 0, judgedM: judged.length * step };
 }
 
@@ -301,14 +378,16 @@ export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
     const { seg, samples } = side;
     const half = sidewalkEdge(seg);
     /** Whether a 歩道 lies beside the street at s (scanned as the samples are). */
+    const onCarriageway = onCarriagewayOf(input);
     const isPaved = (s: number) => {
       const { pos, dir } = input.graph.sample(seg, s);
-      return scanAcross(pos, dir, side.side, half, onSidewalk).width > 0;
+      const edge = edgeAt(pos, dir, side.side, half, onSidewalk, onCarriageway);
+      return hasSidewalk(scanAcross(pos, dir, side.side, edge, onSidewalk));
     };
-    for (const [a, b] of runsOf(samples, (s) => s.width === 0)) {
+    for (const [a, b] of runsOf(samples, (s) => !hasSidewalk(s))) {
       const before = samples[a - 1];
       const after = samples[b + 1];
-      const isClosed = (before?.width ?? 0) > 0 && (after?.width ?? 0) > 0;
+      const isClosed = !!before && hasSidewalk(before) && !!after && hasSidewalk(after);
       if (!isClosed || !before || !after) continue;
       // The break's ends found to GAP_STEP between the samples either side of it.
       let from = (samples[a] as SideSample).s;
@@ -395,6 +474,7 @@ export function crosswalkKerbs(input: ShapeInput): ShapeViolation[] {
   const crossings = applied?.crossings ?? [];
   if (crossings.length === 0) return [];
   const onSidewalk = onSidewalkOf(input);
+  const onCarriageway = onCarriagewayOf(input);
   const kerbAt = kerbOf(input);
   const out: ShapeViolation[] = [];
   for (const c of crossings) {
@@ -402,7 +482,8 @@ export function crosswalkKerbs(input: ShapeInput): ShapeViolation[] {
     const half = sidewalkEdge(c.seg);
     const { pos, dir } = graph.sample(c.seg, c.s);
     for (const side of [1, -1] as const) {
-      const { width, inner } = scanAcross(pos, dir, side, half, onSidewalk);
+      const edge = edgeAt(pos, dir, side, half, onSidewalk, onCarriageway);
+      const { width, inner } = scanAcross(pos, dir, side, edge, onSidewalk);
       if (width === 0) continue;
       const at = pos.clone().add(leftOf(dir, side * (inner + ACROSS / 2), new Vector3()));
       const step = kerbAt(at.x, at.z);
@@ -425,7 +506,7 @@ export function sidewalkCoverage(input: ShapeInput): { judgedKm: number; sidewal
     for (const s of samples) {
       if (s === null) continue;
       judged += step;
-      if (s.width > 0) paved += step;
+      if (hasSidewalk(s)) paved += step;
     }
   }
   return { judgedKm: round2(judged / 1000), sidewalkKm: round2(paved / 1000) };
