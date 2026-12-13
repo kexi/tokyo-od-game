@@ -193,6 +193,8 @@ const { counts, violations } = checkShape({
   sidewalks,
   roadAreas,
   heightAt,
+  // The surface bends its painted lines at the ground's creases (ribbon.ts rowsOnCreases).
+  gridOf: drawnGridOf(frame),
   isOverWater,
   applied,
 });

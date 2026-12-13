@@ -14,7 +14,8 @@ import {
   planMarkings,
   type MarkingLine,
 } from "../roadMarkings";
-import { lateralAt, PAINT_LIFT, ribbonRows, ROAD_AREA_RAISE, stepAlong } from "../ribbon";
+import { lateralAt, PAINT_LIFT, ribbonRows, ROAD_AREA_RAISE, rowsOnCreases, stepAlong } from "../ribbon";
+import type { GridOf } from "../terrainSurface";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
 import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
@@ -57,6 +58,12 @@ export type ShapeInput = {
    * and colliders stand on (terrainSurface.ts); null where not loaded. Absent: S6 finds nothing.
    */
   heightAt?: (x: number, z: number) => number | null;
+  /**
+   * The drawn ground's grid at a local (x, z) (terrainSurface.ts drawnGridOf), on whose creases the
+   * surface bends its painted lines (ribbon.ts rowsOnCreases). Absent: L5 measures the lines on their
+   * rows alone, as the surface drew them before.
+   */
+  gridOf?: GridOf;
   /**
    * Whether a local (x, z) is on water (GSI waterarea). Where a street crosses water the game lays a
    * deck (water.ts spansOf: a GSI bridge, a wet run of 15 m or more, or one reaching the segment's
@@ -792,14 +799,14 @@ function piecesOf(l: MarkingLine): Array<[number, number]> {
 
 /**
  * L5: a street's longitudinal lines sink under the asphalt beside them. The surface lays a line's
- * vertices PAINT_LIFT above the drawn ground at its rows (ribbonRows, up to RIBBON_STEP apart) and
- * draws straight between them; the ground (and PLATEAU's asphalt, ROAD_AREA_RAISE above it, cut
+ * vertices PAINT_LIFT above the drawn ground at its rows (ribbonRows, up to RIBBON_STEP apart, and
+ * on the ground's creases where gridOf is given: rowsOnCreases) and draws straight between them; the ground (and PLATEAU's asphalt, ROAD_AREA_RAISE above it, cut
  * along the ground mesh's creases) bends at the creases in between, so over a ridge the line's
  * chord can pass under it. Probed every buriedProbeM between a line's rows (along its middle); the
  * length under PLATEAU's asphalt is summed over the segment's lines. The value is the deepest the
  * line lies under it (m), where it does. Bridges and raised streets are not judged (isProfiled).
  */
-function buriedLines({ graph, frame, heightAt, applied }: ShapeInput): ShapeViolation[] {
+function buriedLines({ graph, frame, heightAt, gridOf, applied }: ShapeInput): ShapeViolation[] {
   if (!heightAt) return [];
   const out: ShapeViolation[] = [];
   const left = new Vector3();
@@ -813,7 +820,9 @@ function buriedLines({ graph, frame, heightAt, applied }: ShapeInput): ShapeViol
       const reach = { left: Math.max(0, l.offset + l.width / 2), right: Math.max(0, l.width / 2 - l.offset) };
       for (const [a, z] of piecesOf(l)) {
         let prev: { x: number; z: number; h: number } | null = null;
-        for (const row of ribbonRows(graph, seg, a, z, reach)) {
+        const along = ribbonRows(graph, seg, a, z, reach);
+        const rows = gridOf ? rowsOnCreases(graph, seg, along, l.offset, gridOf) : along;
+        for (const row of rows) {
           leftOf(row.dir, lateralAt(row, l.offset), left);
           const x = row.pos.x + left.x;
           const zz = row.pos.z + left.z;

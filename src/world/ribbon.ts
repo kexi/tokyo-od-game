@@ -1,5 +1,7 @@
 import { Vector3 } from "three";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { CREASES } from "./meshCreases";
+import type { GridOf } from "./terrainSurface";
 
 /** Metres between cross-sections; dense enough to hug the terrain mesh. */
 export const RIBBON_STEP = 2.5;
@@ -155,3 +157,52 @@ function keepEdgesForward(rows: RibbonRow[], reach: number, side: 1 | -1): void 
     if (isFixable) r[key] = Math.min(r[key], Math.max(0, base / slope));
   }
 }
+
+/**
+ * `rows` with a row added wherever the line `lateral` m left of the centreline crosses one of the
+ * drawn ground's creases between two rows (meshCreases.ts: a whole i, j or i + j of the grid). The
+ * ground is flat between its creases, so a narrow strip (a painted line) laid on these rows bends
+ * where the ground does; on the rows alone it ran straight over a ridge and under the asphalt that
+ * follows the creases (shape rule L5). An added row is square to its piece of the centreline.
+ */
+export function rowsOnCreases(
+  graph: RoadGraph,
+  seg: Segment,
+  rows: readonly RibbonRow[],
+  lateral: number,
+  gridOf: GridOf,
+): RibbonRow[] {
+  if (rows.length === 0) return [];
+  const left = new Vector3();
+  const gridAt = (row: RibbonRow) => {
+    leftOf(row.dir, lateralAt(row, lateral), left);
+    return gridOf(row.pos.x + left.x, row.pos.z + left.z);
+  };
+  const out: RibbonRow[] = [rows[0]];
+  let g0 = gridAt(rows[0]);
+  for (let k = 1; k < rows.length; k++) {
+    const a = rows[k - 1];
+    const b = rows[k];
+    const g1 = gridAt(b);
+    const ts: number[] = [];
+    for (const crease of CREASES) {
+      const f0 = crease(g0.i, g0.j);
+      const f1 = crease(g1.i, g1.j);
+      for (let w = Math.floor(Math.min(f0, f1)) + 1; w < Math.max(f0, f1); w++) {
+        const t = (w - f0) / (f1 - f0);
+        if (t > CREASE_T_MIN && t < 1 - CREASE_T_MIN) ts.push(t);
+      }
+    }
+    for (const t of ts.toSorted((x, y) => x - y)) {
+      const s = a.s + t * (b.s - a.s);
+      const { pos, dir } = graph.sample(seg, s);
+      out.push({ s, pos: pos.clone(), dir: dir.clone(), miter: 1, keepL: a.keepL, keepR: a.keepR });
+    }
+    out.push(b);
+    g0 = g1;
+  }
+  return out;
+}
+
+/** A crease this near a row (share of the gap) is left to the row: no sliver of a piece. */
+const CREASE_T_MIN = 1e-3;

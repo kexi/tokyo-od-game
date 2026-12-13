@@ -426,6 +426,10 @@ describe("each rule finds what it is for", () => {
     expect(l5On((x) => 0.1 * x)).toBe(0);
     // Ridges every 3.7 m, 10 % each side: the chords between rows pass under them.
     expect(l5On(ridges)).toBe(1);
+    // With a vertex on each crease (the ridges are the grid's whole i), the line follows them.
+    expect(checkShape({ graph, frame, sidewalks: [], heightAt: ridges, gridOf: ridgeGrid }).counts.L5).toBe(
+      0,
+    );
   });
 
   it("L3 measures the lines once where they overlap, less every gap once", () => {
@@ -510,4 +514,9 @@ function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: numb
 /** Ground with a ridge every 3.7 m along x, 10 % each side. */
 function ridges(x: number): number {
   return -0.1 * Math.abs((((x % 3.7) + 3.7) % 3.7) - 1.85);
+}
+
+/** A grid whose whole i are the ridges' crests, and no whole j near the street. */
+function ridgeGrid(x: number, z: number): { i: number; j: number } {
+  return { i: (x - 1.85) / 3.7, j: 0.5 + z / 1000 };
 }

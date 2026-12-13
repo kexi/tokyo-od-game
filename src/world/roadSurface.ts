@@ -54,11 +54,11 @@ import {
   type MarkingBar,
 } from "./roadMarkings";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
-import { lateralAt, PAINT_LIFT, ribbonRows, ROAD_AREA_RAISE } from "./ribbon";
+import { lateralAt, PAINT_LIFT, ribbonRows, ROAD_AREA_RAISE, rowsOnCreases } from "./ribbon";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { usesGroundSurface } from "./roadClass";
-import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
+import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
 import { densify, liftedHeights, toLocalRing, type RoadAreaPolygon } from "./pavements";
 import type { LocalFrame } from "../geo/frame";
@@ -312,6 +312,12 @@ export class RoadSurface {
    * triangle whose middle is there is left out, so a street drawn over a cut does not lid it.
    */
   cutAt: ((x: number, z: number) => boolean) | null = null;
+  /**
+   * The drawn ground's grid at a local (x, z) (terrainSurface.ts drawnGridOf): the painted lines get
+   * a vertex on each of its creases (ribbon.ts rowsOnCreases), so they bend with the ground and do
+   * not sink under the asphalt over a ridge (shape rule L5). Null: on their rows only.
+   */
+  gridOf: GridOf | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -344,6 +350,7 @@ export class RoadSurface {
     surfaceAt = this.surfaceAt,
   ): Promise<SurfacePart[]> {
     const draft = new RoadSurface(this.scene, surfaceAt);
+    draft.gridOf = this.gridOf;
     return work.run(draft.prepareSteps(graph, regs, approaches));
   }
 
@@ -495,10 +502,13 @@ export class RoadSurface {
   ): Generator<void> {
     // 0.1, not more: 停止線 are 0.45 m deep and must not be dropped as degenerate.
     if (s1 - s0 < 0.1) return;
-    const rows = ribbonRows(graph, seg, s0, s1, {
+    const onRows = ribbonRows(graph, seg, s0, s1, {
       left: Math.max(0, offset + width / 2),
       right: Math.max(0, width / 2 - offset),
     });
+    // Paint bends at the ground's creases; the asphalt (wider than a crease's reach) on its rows.
+    const gridOf = extraLift > 0 ? this.gridOf : null;
+    const rows = gridOf ? rowsOnCreases(graph, seg, onRows, offset, gridOf) : onRows;
     const n = rows.length - 1;
     const cols = Math.max(1, Math.ceil(width / ACROSS));
     const base = b.pos.length / 3;
