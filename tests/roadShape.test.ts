@@ -436,6 +436,20 @@ describe("each rule finds what it is for", () => {
     expect(narrowStreetOn(4.3, 4.8).edges).toEqual([]);
   });
 
+  it("L4: on LOD1's whole road only, a 4.3 m street gets its lines where the band is a 路側帯, not a 歩道", () => {
+    // Band each side: (5.3 − 4.3) / 2 = 0.5 m, too narrow; (6.3 − 4.3) / 2 = 1 m, a 路側帯; (8.3 − 4.3)
+    // / 2 = 2 m, a 歩道 (sidewalkPlan.ts plans one, and the kerb parts it off).
+    expect(narrowStreetOn(4.3, 5.3, "road").edges).toEqual([]);
+    const banded = narrowStreetOn(4.3, 6.3, "road");
+    expect(banded.edges).toHaveLength(2);
+    // At the carriageway's edges (its lanes' width here), inside the GSI 4.3 m.
+    expect(banded.edges[0]).toBeCloseTo(-banded.edges[1], 6);
+    expect(banded.edges[1]).toBeGreaterThan(1.9);
+    expect(banded.edges[1]).toBeLessThanOrEqual(4.3 / 2 - MARKING.lineWidth / 2 + 1e-9);
+    expect(banded.l4).toBe(0);
+    expect(narrowStreetOn(4.3, 8.3, "road").edges).toEqual([]);
+  });
+
   it("L5: a line drawn straight between its rows sinks under ground that bends between them", () => {
     const street = lineOf(
       [
@@ -526,8 +540,15 @@ describe("smoothCentreline", () => {
   });
 });
 
-/** A 100 m one-way street of GSI 幅員 `gsi` on PLATEAU's `plateau` m carriageway: its L4 count and edge lines. */
-function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: number[] } {
+/**
+ * A 100 m one-way street of GSI 幅員 `gsi` on PLATEAU's `plateau` m carriageway (LOD2), or LOD1's
+ * whole road with `kind` "road": its L4 count and edge lines.
+ */
+function narrowStreetOn(
+  gsi: number,
+  plateau: number,
+  kind: "carriageway" | "road" = "carriageway",
+): { l4: number; edges: number[] } {
   const street = lineOf(
     [
       [-50, 0],
@@ -535,7 +556,7 @@ function narrowStreetOn(gsi: number, plateau: number): { l4: number; edges: numb
     ],
     { width: gsi, oneway: 1 },
   );
-  const areas = [roadArea("carriageway", -60, -plateau / 2, 60, plateau / 2)];
+  const areas = [roadArea(kind, -60, -plateau / 2, 60, plateau / 2)];
   const { graph } = gameStreetGraph([street], noXw, frame, null, areas);
   const { counts } = checkShape({ graph, frame, sidewalks: [], roadAreas: areas });
   const edges = planMarkings(graph, graph.segments[0], null).lines.filter((l) => l.kind === "edge");
