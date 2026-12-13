@@ -975,6 +975,11 @@ async function main(): Promise<void> {
   // PLATEAU's carriageway and junction boxes as asphalt over the ribbons, laid with the paving.
   const roadAreaSurface = new RoadAreaSurface(scene, streetSurfaceAt);
   roadAreaSurface.cutAt = roadSurface.cutAt;
+  // The street lamps' class on PLATEAU's road areas: the GSI street they belong to (its 幅員).
+  const widthProbe = new Vector3();
+  roadAreaSurface.widthAt = (x, z) =>
+    roadGraph?.nearest(widthProbe.set(x, 0, z), 25, (seg) => usesGroundSurface(seg.line))?.seg.line.width ??
+    null;
   // The painted lines bend at the drawn ground's creases (ribbon.ts rowsOnCreases); the frame moves.
   let gridFrame = frame;
   let gridOfFrame = drawnGridOf(frame);
