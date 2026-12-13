@@ -29,6 +29,7 @@ import {
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
   KERBSIDE_ASSUMPTIONS,
+  MIRROR_AIM,
   MIRROR_RULE,
   SMALL_SHARE,
   KERB_CAR_BUS_STOP,
@@ -44,6 +45,8 @@ import {
   fitKerb,
   fitMirror,
   kindAt,
+  mirrorAim,
+  MIRROR_MIDDLE,
   outline,
   overlap,
   pavementWalk,
@@ -480,6 +483,33 @@ describe("カーブミラー", () => {
     }
     expect(seen).toBeGreaterThan(40 * MIRROR_RULE.value.stop - 12);
     expect(seen).toBeLessThan(40);
+  });
+
+  it("leans each mirror down so the driver in the mouth sees the cars coming along its arm, not the sky", () => {
+    // A mirror 3 m up over the north edge, the driver's eye 6.5 m south of it, an arm running east.
+    const p = new Vector3(0, 0, 0);
+    const driver = new Vector3(0, 0, 6.5);
+    const arm = new Vector3(25, 0, 2.5);
+    const { yaw, tilt } = mirrorAim(p, driver, arm);
+    // Face: (cos tilt · sin yaw, −sin tilt, cos tilt · cos yaw). Reflecting the ray from the eye to the
+    // mirror's middle must send it along the arm, to what comes 1 m up.
+    const n = new Vector3(Math.cos(tilt) * Math.sin(yaw), -Math.sin(tilt), Math.cos(tilt) * Math.cos(yaw));
+    const { eye, target } = MIRROR_AIM.value;
+    const inRay = new Vector3(p.x - driver.x, MIRROR_MIDDLE - eye, p.z - driver.z).normalize();
+    const out = inRay.clone().sub(n.clone().multiplyScalar(2 * inRay.dot(n)));
+    const want = new Vector3(arm.x - p.x, target - MIRROR_MIDDLE, arm.z - p.z).normalize();
+    expect(out.distanceTo(want)).toBeLessThan(1e-9);
+    // Down by some degrees (the eye is 1.8 m below, the arm's cars 2 m below at 25 m): not level, not steep.
+    expect(tilt).toBeGreaterThan((4 * Math.PI) / 180);
+    expect(tilt).toBeLessThan((20 * Math.PI) / 180);
+    // Every planned mirror leans down so, one lean to each face.
+    for (let k = 0; k < 20; k++) {
+      const { plan } = mirrorsOf(tee(), "stop", new LocalFrame(LAT0, LON0 + k * 0.0005, 40));
+      for (const m of plan.mirrors) {
+        expect(m.tilts).toHaveLength(m.faces.length);
+        for (const t of m.tilts) expect(t).toBeGreaterThan(0.05);
+      }
+    }
   });
 
   it("stands at no signal's junction, and not where the stem or the crossed street is wide", () => {

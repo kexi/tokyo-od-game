@@ -40,6 +40,7 @@ import {
   fitKerb,
   fitMirror,
   heightOf,
+  MIRROR_MIDDLE,
   overlap,
   pavementWalk,
   planKerbsideSteps,
@@ -799,6 +800,14 @@ export class Kerbside {
     x.crossVectors(up, z);
     const { hang = { x: 0, z: 0 }, ...thing } = item;
     const matrix = new Matrix4().makeBasis(x, up, z).setPosition(item.x + hang.x, y, item.z + hang.z);
+    // A mirror leans down about its own middle: its arm's height, MIRROR_MIDDLE over the ground.
+    if (item.tilt) {
+      const lean = new Matrix4()
+        .makeTranslation(0, MIRROR_MIDDLE, 0)
+        .multiply(new Matrix4().makeRotationX(item.tilt))
+        .multiply(new Matrix4().makeTranslation(0, -MIRROR_MIDDLE, 0));
+      matrix.multiply(lean);
+    }
     return { ...thing, y, matrix, collider: null };
   }
 

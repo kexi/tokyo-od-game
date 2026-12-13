@@ -241,6 +241,17 @@ export const MIRROR_SITE: Assumption<{ edges: readonly number[]; slide: readonly
     "仮定。支柱（φ76.3 mm）は路端の外の路肩・民地境に立つ。幅員の端から 0.35 m は、地理院の幅員と描く路端の差と支柱の半径の余り。家の塀や電柱でふさがれたら路端に沿って最大 2 m ずらし、それでも立たなければ路端から 0.15 m（支柱の外側と路端の間 0.1 m）まで寄せる。T 字路の突き当たりは家の壁が路端まで迫ることが多いため",
 };
 
+/**
+ * Whom a mirror is aimed for: a driver's eye `eye` m up, waiting at the mouth, and what comes along the
+ * crossed street `target` m up. The mirror's face is square to the bisector of the two, so it leans down.
+ */
+export const MIRROR_AIM: Assumption<{ eye: number; target: number }> = {
+  value: { eye: 1.2, target: 1.0 },
+  verified: false,
+  reason:
+    "仮定。乗用車の運転者の目の高さ 1.2 m 前後と、来る車の車体の中ほど 1.0 m。鏡は 3 m の高さにあるので、鉛直の軸だけで向けると空が映り、運転者には車が見えない。設置の手引き（道路反射鏡設置指針）の俯角の数値は読んでいない",
+};
+
 export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>> = {
   FRONTAGE_SPACING,
   FRONTAGE_SHARE,
@@ -250,6 +261,7 @@ export const KERBSIDE_ASSUMPTIONS: Readonly<Record<string, Assumption<unknown>>>
   NOBORI_ROW,
   MIRROR_RULE,
   MIRROR_SITE,
+  MIRROR_AIM,
   CORNER_VENDING,
   TIDY_DISTRICT_FACTOR,
   FLATS_FROM,

@@ -18,6 +18,7 @@ import {
   KERB_CAR_CORNER,
   KERB_STRAIGHT,
   LANE_CLEAR,
+  MIRROR_AIM,
   MIRROR_RULE,
   MIRROR_SITE,
   NOBORI_ROW,
@@ -83,6 +84,8 @@ export type KerbItem = {
   look: number;
   /** A mirror's: where it hangs from (x, z), its pole, whose ground it stands by (m in the plane). */
   hang?: { x: number; z: number };
+  /** A mirror's: how far its face leans down from level (rad), about its own middle. */
+  tilt?: number;
 };
 
 /** A place beside a street, `s` along it on side `side` (+1 left of the points' order). */
@@ -121,6 +124,8 @@ export type MirrorSlot = {
   bx: number;
   bz: number;
   faces: number[];
+  /** Each mirror's downward lean (rad), as `faces` (mirrorAim). */
+  tilts: number[];
   /** Why it is there: the stem has a 一時停止, is the stem of a T, or neither. */
   why: "stop" | "tee" | "other";
 };
@@ -592,12 +597,22 @@ function nodeKey(graph: PlaceGraph, node: number): string | null {
   return `${lon.toFixed(6)},${lat.toFixed(6)}`;
 }
 
-/** The heading of a mirror at `p` that shows a driver at `driver` what comes from `arm`: the bisector of the two. */
-function mirrorHeading(p: Vector3, driver: Vector3, arm: Vector3): number {
-  const a = new Vector3().subVectors(driver, p).setY(0).normalize();
-  const b = new Vector3().subVectors(arm, p).setY(0).normalize();
+/** How high a mirror's middle hangs over the ground its pole stands on (m). */
+export const MIRROR_MIDDLE =
+  KERBSIDE_SPEC.mirrorFace.mirror.bottom + KERBSIDE_SPEC.mirrorFace.mirror.diameter / 2 + 0.03;
+
+/**
+ * The heading and the downward lean of a mirror at `p` that shows a driver's eye at `driver` what comes
+ * from `arm` (points on the ground): its face square to the bisector of the two, in three dimensions.
+ * Hung 3 m up and seen from 1.2 m, a mirror turned only about the vertical shows the driver the sky
+ * over the crossed street; leaning down, it shows the cars on it (MIRROR_AIM).
+ */
+export function mirrorAim(p: Vector3, driver: Vector3, arm: Vector3): { yaw: number; tilt: number } {
+  const { eye, target } = MIRROR_AIM.value;
+  const a = new Vector3(driver.x - p.x, eye - MIRROR_MIDDLE, driver.z - p.z).normalize();
+  const b = new Vector3(arm.x - p.x, target - MIRROR_MIDDLE, arm.z - p.z).normalize();
   const n = a.add(b);
-  return Math.atan2(n.x, n.z);
+  return { yaw: Math.atan2(n.x, n.z), tilt: Math.atan2(-n.y, Math.hypot(n.x, n.z)) };
 }
 
 /**
@@ -665,14 +680,17 @@ export function* planMirrors(
       }
       const driver = at.clone().addScaledVector(leg.out, crossWidth / 2 + DRIVER_BACK);
       const faces: number[] = [];
+      const tilts: number[] = [];
       for (const arm of cross) {
-        const yaw = mirrorHeading(p, driver, at.clone().addScaledVector(arm.out, ARM_LOOK));
+        const { yaw, tilt } = mirrorAim(p, driver, at.clone().addScaledVector(arm.out, ARM_LOOK));
         const isApart = faces.every(
           (f) => Math.abs(Math.atan2(Math.sin(f - yaw), Math.cos(f - yaw))) > FACES_APART,
         );
-        if (isApart) faces.push(yaw);
+        if (!isApart) continue;
+        faces.push(yaw);
+        tilts.push(tilt);
       }
-      mirrors.push({ key, seed, x: p.x, z: p.z, ax, az, bx: back.x, bz: back.z, faces, why });
+      mirrors.push({ key, seed, x: p.x, z: p.z, ax, az, bx: back.x, bz: back.z, faces, tilts, why });
       placed++;
     }
   }
@@ -704,6 +722,7 @@ export function fitMirror(slot: MirrorSlot, world: KerbWorld, graph: PlaceGraph,
   const { edges, slide } = MIRROR_SITE.value;
   const sites = edges.flatMap((edge) => slide.map((d) => ({ out: edge - edges[0], d })));
   const { yaw, hung } = mirrorsOnBar(slot.faces);
+  const tilt = (face: number) => slot.tilts[slot.faces.indexOf(face)] ?? 0;
   for (const { out, d } of sites) {
     const x = slot.x + slot.ax * d + slot.bx * out;
     const z = slot.z + slot.az * d + slot.bz * out;
@@ -716,7 +735,15 @@ export function fitMirror(slot: MirrorSlot, world: KerbWorld, graph: PlaceGraph,
     if (isWalled) continue;
     const items: KerbItem[] = [
       { kind: "mirrorPole", x, z, yaw, look: draw(slot.seed, 3) },
-      ...hung.map(({ face, hang }) => ({ kind: "mirrorFace" as const, x, z, yaw: face, look: 0, hang })),
+      ...hung.map(({ face, hang }) => ({
+        kind: "mirrorFace" as const,
+        x,
+        z,
+        yaw: face,
+        look: 0,
+        hang,
+        tilt: tilt(face),
+      })),
     ];
     return { items };
   }
