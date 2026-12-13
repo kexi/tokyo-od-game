@@ -77,6 +77,10 @@ const attributeNames: Record<string, string> = {
   POSITION: "position",
   NORMAL: "normal",
   TEXCOORD_0: "uv",
+  // As three names them, and as uv(1) reads them (src/gpu/shader.ts): the street trees' second UV.
+  TEXCOORD_1: "uv1",
+  TEXCOORD_2: "uv2",
+  TEXCOORD_3: "uv3",
   COLOR_0: "color",
 };
 

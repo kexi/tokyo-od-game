@@ -30,6 +30,7 @@ async function checkRendering() {
   const { readPixels } = await import("./src/render/renderer.ts");
   const { sceneTarget, FrameComposer } = await import("./src/render/frame.ts");
   const { StreetMaterial } = await import("./src/world/streetLights.ts");
+  const { ROAD_MATERIALS } = await import("./src/world/roadSurface.ts");
   const { facadeMaterial, farFacadeMaterial } = await import("./src/world/facade.ts");
   const { createWaterMaterial } = await import("./src/world/waterMaterial.ts");
   const { TokyoSky } = await import("./src/world/skyShader.ts");
@@ -71,10 +72,15 @@ async function checkRendering() {
       mats.push(m);
     }
   }
+  // The road's asphalt and paint carry their own base graphs (src/world/roadSurface.ts).
+  mats.push(...ROAD_MATERIALS);
   for (const m of mats) scene.add(new gpu.Mesh(geometry, m));
-  for (const samples of [1, 4]) {
-    r.setRenderTarget(new gpu.RenderTarget(37, 19, { type: gpu.HalfFloatType, samples }));
-    await r.compileAsync(scene, camera);
+  for (const setting of ["off", "simple", "full"]) {
+    for (const m of ROAD_MATERIALS) m.setWetRoads(setting);
+    for (const samples of [1, 4]) {
+      r.setRenderTarget(new gpu.RenderTarget(37, 19, { type: gpu.HalfFloatType, samples }));
+      await r.compileAsync(scene, camera);
+    }
   }
   await r.device.queue.onSubmittedWorkDone();
   return { bottom, top, byteLength: bytes.length, shaders: scene.children.length };

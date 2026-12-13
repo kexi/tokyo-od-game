@@ -31,6 +31,12 @@ describe("binary glTF", () => {
         const count = attributes.position.count;
         expect(count).toBeGreaterThan(0);
         expect(attributes.normal.count).toBe(count);
+        // Every UV set under the name the shaders read (uv, uv1, …), not glTF's TEXCOORD_n.
+        expect(
+          Object.keys(attributes).filter((name) => /^texcoord/i.test(name)),
+          file,
+        ).toEqual([]);
+        if (file === "street_trees.glb") expect(attributes.uv1?.count, node.name).toBe(count);
         expect(index?.count).toBeGreaterThan(0);
         expect(index?.array.some((i) => i >= count)).toBe(false);
         expect(node.matrixWorld.elements.every(Number.isFinite)).toBe(true);

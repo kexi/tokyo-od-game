@@ -45,6 +45,7 @@ PR #254 を main（841 コミット先）へ載せたときの判断。
 - three の内部を回避していた部分は不要になったので外した: 影の安定化（`render/stableShadow.ts`）、three の NodeMaterial が出力を 0 で切るのを避ける確認（`tests/signedRadiance.test.ts`）、ファサードの影パスの近道とその確認（`tests/facadeShadow.test.ts`。src/gpu の影パスはアルファテストもマスクも無い材質で色の式を組まない）。
 - three 互換を src/gpu に足した: インスタンス行列を `positionNode` の前に掛ける、`castShadowPositionNode`、アルファで抜く影、ヘッドランプを拡散だけにする印（標識の面）、葉の鏡面なし、半精度・インターリーブ頂点、配列テクスチャの層ごとの更新、`materialReference`。
 - ソフトウェア WebGPU（lavapipe）のヘッドレス Chrome で `check-webgpu` が合格し、昼晴れ・夜雨でゲーム開始後の GPU 検証エラー 0 を確かめた。コンテナからは GSI・PLATEAU に届かず、道路・建物の見た目は Mac の実機で確かめる。
+- Mac の実機（東京駅・昼）では PR 版だけに 27 件のエラーが出て、原因は 2 つだった。街路樹の glb の 2 つ目の UV（`TEXCOORD_1`）を `uv1` と呼ばず「Missing vertex attribute uv1」（23 件）。路面アスファルトの色が `vec4(materialColor, 1)` で、src/gpu の `materialColor` は vec4 なので WGSL が拒否（4 件）。前者は `tests/gpuModels.test.ts` が glTF の UV 名を、後者は `check-webgpu` が路面の材質（`ROAD_MATERIALS`）を 3 つの濡れ設定でコンパイルして確かめる。
 
 ## 動作確認
 

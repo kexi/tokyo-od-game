@@ -151,7 +151,7 @@ function asphaltBase(): StreetBase {
   const bump = texture(asphaltBumps, worldUv).xyz.mul(2).sub(1);
   return {
     // The colour (no map on this material, so a vec3) times the albedo map, as map_fragment did.
-    color: vec4(materialColor, 1).mul(vec4(asphaltColour(), 1)),
+    color: vec4(materialColor.rgb, 1).mul(vec4(asphaltColour(), 1)),
     // Tyres polish the wheel paths a little.
     roughness: materialRoughness.mul(texture(asphaltRough, worldUv).g).mul(wheelPaths().mul(-0.08).add(1)),
     normal: normalize(t.mul(bump.x).add(b.mul(bump.y)).add(n.mul(bump.z))),
@@ -197,6 +197,8 @@ const yellow = new StreetMaterial("paint", {
   roughness: 0.7,
   emissive: 0x221800,
 });
+/** The road's own street materials, for the WebGPU compile check (scripts/qa/webgpu.mjs). */
+export const ROAD_MATERIALS: readonly StreetMaterial[] = [asphalt, white, yellow];
 const digitMaterials = new Map<number, StreetMaterial>();
 
 /** 規制標示「最高速度」(105): yellow numerals stretched along the lane so drivers can read them. */
