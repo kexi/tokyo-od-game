@@ -1,8 +1,9 @@
 // 標識の貫通のルール (src/world/signClash/rules.ts, knowledge/sign-clash-rules.md) at fixed places of
 // the running game: each place is loaded, the car let settle, the building colliders round it built,
-// and window.__game.debug.signClashes() asked for X1–X4 over the signs standing (the street's plates,
-// the 案内標識, the decks' signs). The decks are judged over every sign, the buildings over those
-// within the hook's radius of the car (where their colliders stand).
+// and window.__game.debug.signClashes() asked for X1–X5 over the signs standing (the street's plates,
+// the 案内標識, the decks' signs) and the signals' poles. The decks and the crosswalks' mouths are
+// judged over every sign, the buildings over those within the hook's radius of the car (where their
+// colliders stand).
 //
 //   pnpm exec tsx scripts/qa/signClashes.ts --label first [--base URL] [--only shibakoen,ginza4]
 //
@@ -22,7 +23,8 @@ const ROOT = join(import.meta.dirname, "..", "..");
 
 /**
  * Under the 都市高速's decks of the shipped data (浜崎橋〜芝公園〜汐留: knowledge/expressway-generation.md)
- * and in the dense centre (the 案内標識's survey places: knowledge/road-markings-and-signs.md).
+ * and in the dense centre (the 案内標識's survey places: knowledge/road-markings-and-signs.md);
+ * marunouchi-x: signal poles were found standing in a crosswalk's mouth on both kerbs (X5, 2026-12-13).
  */
 const PLACES = [
   { id: "shibakoen", start: [35.6537, 139.7508] },
@@ -33,6 +35,7 @@ const PLACES = [
   { id: "ginza4", start: [35.67165, 139.76506] },
   { id: "kasumigaseki", start: [35.67345, 139.75045] },
   { id: "kudanshita", start: [35.6955, 139.7514] },
+  { id: "marunouchi-x", start: [35.6801, 139.7628] },
 ] as const;
 
 const argv = process.argv.slice(2);

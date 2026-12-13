@@ -2179,6 +2179,12 @@ export const LOG_EVENTS = {
     ]),
     title: z.string(),
     count,
+    /**
+     * Of `count`, those found outside the measured tiles (a street running on past their edge): there
+     * PLATEAU's 歩道 stops at the tile edge and the plan begins, so W3・W4 count gaps the game, which
+     * reads the tiles beyond, does not have.
+     */
+    outside: count,
     limit: z.number(),
     unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
   }),
@@ -2199,7 +2205,7 @@ export const LOG_EVENTS = {
   sign_clash_rule: info({
     label: z.string(),
     place: z.string(),
-    rule: z.enum(["X1", "X2", "X3", "X4"]),
+    rule: z.enum(["X1", "X2", "X3", "X4", "X5"]),
     title: z.string(),
     count,
     limit: z.number(),

@@ -33,7 +33,8 @@ import { PLATES, plateBoxMm } from "../signs/plates";
 import { auxDesignFor, designFor, type Design, type GameTable } from "../signs/game";
 import { laneKey } from "../signs/lanes";
 import { log, warn } from "../log";
-import { leftOf, type RoadGraph } from "./roads";
+import { leftOf, type RoadGraph, type Segment } from "./roads";
+import { KerbLine } from "./kerbLine";
 import type { Approach, SignalPole } from "./trafficControl";
 import { sharedDraco } from "../render/draco";
 import { FaceLayerPool } from "./signFaces";
@@ -42,6 +43,7 @@ import { BASE_GLOW } from "../signs/retroAssumptions";
 import { clashesOf, collidersKey, hidesInBuilding, partOf, tagClashRole } from "./signClash/gather";
 import { buildingProbe, deckSlabs } from "./signClash/probes";
 import { DeckOverhead } from "./deckOverhead";
+import { crosswalkMouthsOf } from "./crosswalkMouths";
 import type { ClashPart, SignFamily } from "./signClash/rules";
 
 // Sign artwork drawn by scripts/textures/sign_textures.py (道路標識、区画線及び道路標示に関する命令
@@ -396,6 +398,12 @@ export type PostPlan = {
 };
 
 /**
+ * How far round a post's spot is kept out of a crosswalk's mouth (m): the 60 cm plate's half width
+ * over the post, so neither the post nor the plate's edge stands where walkers step off.
+ */
+const POST_FOOT_M = 0.35;
+
+/**
  * Gathers the plates of the placed signs into posts: 一時停止 first (the top plate where it shares
  * a post), then the regulation signs, then 横断歩道 at both kerb ends of crossings without signals.
  * Plates for the same traffic within 2 m share a post, three at most. One step per sign, so the
@@ -406,11 +414,23 @@ export function* gatherPostSteps(
   regs: AppliedRegulations,
   approaches: Approach[],
   posts: PostPlan[],
+  kerb: KerbLine = KerbLine.none,
 ): Generator<void> {
-  const add = (pos: Vector3, travel: Vector3, d: Design | null, aux: AuxPlate[] = []) => {
+  const mouths = crosswalkMouthsOf(graph, regs.crossings);
+  /** `at` placed SIGN_KERB behind the 幅員's edge of `seg` at `s`: SIGN_KERB behind the kerb drawn. */
+  const atKerb = (at: Vector3, seg: Segment, s: number) => {
+    const moved = kerb.moveFoot(graph, seg, s, at, SIGN_KERB.value);
+    return moved !== at && kerb.inRoad(graph, moved, 0.3) ? at : moved;
+  };
+  const add = (at: Vector3, travel: Vector3, d: Design | null, aux: AuxPlate[] = []) => {
     if (!d) return;
+    // Not in a crosswalk's mouth (横断歩道の渡り口, where walkers step off): along the street to
+    // just past it, before the crosswalk for the traffic the plate faces when it is in the middle.
+    const out = mouths.stepOut(at.x, at.z, POST_FOOT_M, { x: -travel.x, z: -travel.z });
+    if (!out) return;
+    const pos = at.clone().set(out.x, at.y, out.z);
     // Never in another road's carriageway (junctions, the far side of a narrow crossing).
-    if (graph.carriagewaysAt(pos, 0.3).length > 0) return;
+    if (kerb.inRoad(graph, pos, 0.3)) return;
     // Several plates for the same traffic at (nearly) the same spot share one post.
     const post = posts.find((p) => p.pos.distanceTo(pos) < 2 && p.travel.dot(travel) > 0.7);
     if (!post) {
@@ -422,15 +442,17 @@ export function* gatherPostSteps(
     post.plates.push(d);
     post.auxOf.push(aux);
   };
-  const kerb = SIGN_KERB.value;
+  const kerbM = SIGN_KERB.value;
   for (const ap of approaches) {
     yield;
     if (ap.kind !== "stop") continue;
     const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5);
-    add(mid.add(leftOf(ap.travel, ap.seg.line.width / 2 + kerb)), ap.travel, design(SIGN.stop, 0));
+    const s = graph.nearestOn(ap.seg, mid).s;
+    const foot = mid.add(leftOf(ap.travel, ap.seg.line.width / 2 + kerbM));
+    add(atKerb(foot, ap.seg, s), ap.travel, design(SIGN.stop, 0));
   }
   for (const s of regs.signs) {
-    add(s.pos, s.travel, design(s.type, s.value, s.lanes), s.aux);
+    add(atKerb(s.pos, s.seg, s.s), s.travel, design(s.type, s.value, s.lanes), s.aux);
     yield;
   }
   const signalStops = approaches.filter((a) => a.kind === "signal");
@@ -445,16 +467,21 @@ export function* gatherPostSteps(
     const { dir: along } = graph.sample(seg, c.s);
     for (const side of [1, -1]) {
       const travel = along.clone().multiplyScalar(seg.oneway === 0 ? side : seg.oneway);
-      const offset = leftOf(along, side * (seg.line.width / 2 + kerb));
-      add(c.pos.clone().add(offset), travel, design(SIGN.crosswalk, 0));
+      const offset = leftOf(along, side * (seg.line.width / 2 + kerbM));
+      add(atKerb(c.pos.clone().add(offset), seg, c.s), travel, design(SIGN.crosswalk, 0));
     }
   }
 }
 
 /** gatherPostSteps all at once (tests). */
-export function gatherPosts(graph: RoadGraph, regs: AppliedRegulations, approaches: Approach[]): PostPlan[] {
+export function gatherPosts(
+  graph: RoadGraph,
+  regs: AppliedRegulations,
+  approaches: Approach[],
+  kerb: KerbLine = KerbLine.none,
+): PostPlan[] {
   const posts: PostPlan[] = [];
-  for (const _ of gatherPostSteps(graph, regs, approaches, posts)) {
+  for (const _ of gatherPostSteps(graph, regs, approaches, posts, kerb)) {
     /* run to the end */
   }
   return posts;
@@ -528,7 +555,7 @@ export class TrafficSigns {
     private readonly world: RAPIER.World,
     private readonly isOpen: (x: number, z: number, groundY: number) => boolean,
     /** Whose plates these are: the street's, or the decks' (standDeckPosts), which X1・X2 leave alone. */
-    private readonly family: SignFamily = "plate",
+    private readonly family: "plate" | "deck" = "plate",
     /** The building tiles' colliders standing now (Buildings.tileColliders), for X3・X4. */
     private readonly buildingColliders: () => readonly RAPIER.Collider[] = () => [],
     /** The road graph now (the decks' plates are judged against its decks: judgeDeckPosts). */
@@ -550,14 +577,16 @@ export class TrafficSigns {
     }
   }
 
+  /** `kerb`: the kerb drawn, the posts stand SIGN_KERB behind (kerbLine.ts). */
   rebuildAsync(
     graph: RoadGraph,
     regs: AppliedRegulations | null,
     approaches: Approach[],
     poles: readonly SignalPole[],
     work: FrameWork,
+    kerb: KerbLine = KerbLine.none,
   ): Promise<void> {
-    return work.run(this.rebuildSteps(graph, regs, approaches, poles));
+    return work.run(this.rebuildSteps(graph, regs, approaches, poles, kerb));
   }
 
   private *rebuildSteps(
@@ -565,6 +594,7 @@ export class TrafficSigns {
     regs: AppliedRegulations | null,
     approaches: Approach[],
     poles: readonly SignalPole[],
+    kerb: KerbLine = KerbLine.none,
   ): Generator<void | boolean> {
     this.clear(true);
     if (!graph || !regs || !kit) {
@@ -572,9 +602,9 @@ export class TrafficSigns {
       return;
     }
     const plans: PostPlan[] = [];
-    yield* gatherPostSteps(graph, regs, approaches, plans);
+    yield* gatherPostSteps(graph, regs, approaches, plans, kerb);
     const shared = sharedPoles(plans, poles);
-    const isInRoad = (p: Vector3) => graph.carriagewaysAt(p, 0.3).length > 0;
+    const isInRoad = (p: Vector3) => kerb.inRoad(graph, p, 0.3);
     const posts: Post[] = [];
     for (const [i, plan] of plans.entries()) {
       const mounted = mountPost(plan, shared[i], isInRoad);

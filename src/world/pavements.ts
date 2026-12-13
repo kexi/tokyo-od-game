@@ -24,9 +24,11 @@ import { warn } from "../log";
 import { StreetMaterial } from "./streetLights";
 import { retireObject } from "../render/retire";
 import { pavingOnCreases } from "./meshCreases";
-import { drawnGridOf } from "./terrainSurface";
-import { KERB } from "./kerb";
-import { KerbCutDowns } from "./kerbCutDowns";
+import { drawnGridOf, STREET_LIFT_M } from "./terrainSurface";
+import { CROSSWALK_STEP, KERB } from "./kerb";
+import { cutDownShape, KerbCutDowns } from "./kerbCutDowns";
+import { ROAD_AREA_RAISE } from "./ribbon";
+import { blockCorners, crossingBlocks, TACTILE_BLOCK, type TactileBlock } from "./tactilePaving";
 
 /**
  * 歩道 from PLATEAU 道路モデル LOD2 (2025, PDL1.0): TrafficArea polygons whose tran:function is
@@ -101,15 +103,45 @@ export { KERB };
 const EDGE_STEP = 4; // m between vertices along a ring, so the paving follows the terrain
 
 export type PavementKind = "sidewalk" | "island";
+/**
+ * The cut-downs the paving is drawn with (kerbCutDowns.ts): 2 cm (第9条) over the asphalt as drawn,
+ * not over the ground. The asphalt lies STREET_LIFT_M over the ground and PLATEAU's ROAD_AREA_RAISE
+ * over that, while KERB counts from the ground, so the law's 2 cm over the ground lay 8–9 cm under
+ * the asphalt: where the drawn carriageway reaches over the paving (61 % of the cut-downs' lowered
+ * area on 丸の内〜銀座's 25 tiles) the asphalt hid it, and only slivers showed. Over the asphalt a
+ * cut-down comes down to 13.2 cm and rises back to KERB in 0.36 m.
+ */
+export const DRAWN_CUT_DOWN = cutDownShape(STREET_LIFT_M + ROAD_AREA_RAISE + CROSSWALK_STEP);
+
 /** One polygon in lon/lat: outer ring first, then holes; each ring [lon, lat, lon, lat, …]. */
 export type PavementPolygon = { kind: PavementKind; rings: number[][] };
+
+/**
+ * Polygons with a duplicate dropped: one of the same kind on exactly the same points. Each ward's
+ * PLATEAU tiles also hold the roads of the wards beside it, so the wards' tiles of one place repeat
+ * them (丸の内's 3 × 3 tiles: 3,918 歩道・島 from 千代田・中央・港, 1,684 apart): every repeat was
+ * laid, cut and given a collider again.
+ */
+export function uniquePolygons<P extends { kind?: string; rings: readonly (readonly number[])[] }>(
+  polys: readonly P[],
+): P[] {
+  const seen = new Set<string>();
+  const out: P[] = [];
+  for (const p of polys) {
+    const key = `${p.kind ?? ""}:${p.rings.map((r) => r.join(",")).join("|")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
 
 export class PavementTiles {
   private readonly cache = new Map<string, Promise<TranTile | null>>();
 
   /** The 3×3 z16 tiles around a point, from each ward in `wards` that has LOD2 roads. */
   async around(lat: number, lon: number, wards: string[]): Promise<PavementPolygon[]> {
-    return (await this.tilesAround(lat, lon, wards)).flatMap((t) => t?.paving ?? []);
+    return uniquePolygons((await this.tilesAround(lat, lon, wards)).flatMap((t) => t?.paving ?? []));
   }
 
   /**
@@ -127,11 +159,12 @@ export class PavementTiles {
     const lod2 = await this.tilesAround(lat, lon, wards);
     const hasLod2Failed = lod2.some((t) => t === null);
     if (hasLod2Failed) return null;
-    const areas = lod2.flatMap((t) => t?.roads ?? []);
+    const areas = uniquePolygons(lod2.flatMap((t) => t?.roads ?? []));
     if (!withLod1) return { areas, lod1Failed: false };
     const lod1 = await this.tilesAround(lat, lon, wards, "lod1");
     const lod1Failed = lod1.some((t) => t === null);
-    return { areas: lod1Failed ? areas : [...areas, ...lod1.flatMap((t) => t?.roads ?? [])], lod1Failed };
+    const lod1Areas = uniquePolygons(lod1.flatMap((t) => t?.roads ?? []));
+    return { areas: lod1Failed ? areas : [...areas, ...lod1Areas], lod1Failed };
   }
 
   private tilesAround(
@@ -325,6 +358,287 @@ function clipToSquare(ring: Pt[], extent: number): Pt[] {
 const lerpAt = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 
 /** Procedural interlocking paving: 20×10 cm blocks in a running bond, 1 m per texture repeat. */
+/**
+ * The 歩車道境界ブロック the kerbs are drawn as (knowledge/sidewalk-rules.md 縁石の形, 川崎市 道路標準図):
+ * A 種, 150 mm wide on top, 600 mm long. Every ring of the paving gets them, the 民地 side too (its
+ * 地先境界ブロック is about as wide).
+ */
+const KERB_BLOCK = { top: 0.15, length: 0.6 } as const;
+/** The kerb tops' lift over the paving (m), off its triangles. */
+const KERB_TOP_LIFT = 0.003;
+/** v of a kerb face's foot in kerbTexture (its top is 1, the block tops' strip above KERB_TOP_V). */
+const KERB_FACE_V = 0;
+const KERB_TOP_V = 0.92;
+/** A sharp corner's mitre is cut to this many top widths. */
+const MITRE_MOST = 2;
+
+/** A ring's edges: each one's normal into the paving (unit x, z), and whether no paving lies past it. */
+export type RingEdges = { normals: Array<{ x: number; z: number }>; open: boolean[] };
+
+/** How far past an edge's middle (m) ringEdges looks for paving beyond it. */
+const EDGE_PROBE = 0.05;
+
+/**
+ * The edges of a ring (`flat` from `offset`, `n` long): their normals into the paving (the polygon's
+ * inside on its outer ring, outside a hole), and which are open, no paving past them (`isPavingAt`):
+ * PLATEAU cuts a 歩道 into pieces block by block, and where two meet edge to edge there is no kerb.
+ */
+export function ringEdges(
+  flat: readonly Vector2[],
+  offset: number,
+  n: number,
+  isHole: boolean,
+  isPavingAt: (x: number, z: number) => boolean = () => false,
+): RingEdges {
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const [a, c] = [flat[offset + i], flat[offset + ((i + 1) % n)]];
+    area += a.x * c.y - c.x * a.y;
+  }
+  // Left of the way round on a counter-clockwise (x, z) outer ring is inside.
+  const side = (area > 0 ? 1 : -1) * (isHole ? -1 : 1);
+  const normals: RingEdges["normals"] = [];
+  const open: boolean[] = [];
+  for (let i = 0; i < n; i++) {
+    const [a, c] = [flat[offset + i], flat[offset + ((i + 1) % n)]];
+    const len = a.distanceTo(c) || 1;
+    const nx = (-side * (c.y - a.y)) / len;
+    const nz = (side * (c.x - a.x)) / len;
+    normals.push({ x: nx, z: nz });
+    open.push(!isPavingAt((a.x + c.x) / 2 - nx * EDGE_PROBE, (a.y + c.y) / 2 - nz * EDGE_PROBE));
+  }
+  return { normals, open };
+}
+
+/**
+ * The tops of a ring's kerb blocks: a strip KERB_BLOCK.top wide inside the paving along its open
+ * edges (`flat` from `offset`, at `heights`; `edges` from ringEdges), mitred where two meet and square
+ * where the next is shared, KERB_TOP_LIFT over the paving. A piece the mitres would turn over (a
+ * sharp corner on a short edge) is left out.
+ */
+export function kerbTops(
+  ring: readonly Vector2[],
+  offset: number,
+  flat: readonly Vector2[],
+  heights: readonly number[],
+  edges: RingEdges,
+  kerb: { pos: number[]; uv: number[]; idx: number[] },
+  /** The paving's height at (x, z) before liftedHeights' lift: ground + kerb. */
+  paved: (x: number, z: number) => number,
+): void {
+  const n = ring.length;
+  if (n < 3) return;
+  const { normals, open } = edges;
+  const w = KERB_BLOCK.top;
+  const inner = Array.from({ length: n }, (_, i) => {
+    const prev = (i + n - 1) % n;
+    const [p, q] = [normals[prev], normals[i]];
+    let mx: number;
+    let mz: number;
+    if (!open[prev] || !open[i]) {
+      // Square on: only the open edge's own normal.
+      const own = open[i] ? q : p;
+      [mx, mz] = [own.x * w, own.z * w];
+    } else {
+      const dot = p.x * q.x + p.z * q.z;
+      [mx, mz] = [((p.x + q.x) / Math.max(1 + dot, 1e-6)) * w, ((p.z + q.z) / Math.max(1 + dot, 1e-6)) * w];
+      const most = MITRE_MOST * w;
+      const m = Math.hypot(mx, mz);
+      if (m > most) [mx, mz] = [(mx / m) * most, (mz / m) * most];
+    }
+    const v = flat[offset + i];
+    return { x: v.x + mx, z: v.y + mz };
+  });
+  let along = 0;
+  for (let i = 0; i < n; i++) {
+    const [ia, ic] = [offset + i, offset + ((i + 1) % n)];
+    const [a, c] = [flat[ia], flat[ic]];
+    const [ai, ci] = [inner[i], inner[(i + 1) % n]];
+    const len = a.distanceTo(c);
+    const [u0, u1] = [along / KERB_BLOCK.length, (along + len) / KERB_BLOCK.length];
+    along += len;
+    if (!open[i]) continue;
+    const isTurned = (ci.x - ai.x) * (c.x - a.x) + (ci.z - ai.z) * (c.y - a.y) <= 0;
+    if (isTurned) continue;
+    // The inner corners as high over the paving there as the ring's vertex is over its own (the lift
+    // liftedHeights gave it): on a cut-down's ramp the paving rises across the strip.
+    const [ya, yc] = [heights[ia] + KERB_TOP_LIFT, heights[ic] + KERB_TOP_LIFT];
+    const yai = paved(ai.x, ai.z) + (heights[ia] - paved(a.x, a.y)) + KERB_TOP_LIFT;
+    const yci = paved(ci.x, ci.z) + (heights[ic] - paved(c.x, c.y)) + KERB_TOP_LIFT;
+    const k0 = kerb.pos.length / 3;
+    kerb.pos.push(a.x, ya, a.y, c.x, yc, c.y, ci.x, yci, ci.z, ai.x, yai, ai.z);
+    kerb.uv.push(u0, KERB_TOP_V, u1, KERB_TOP_V, u1, 1, u0, 1);
+    // Wound to face up (+Y), as the paving's triangles.
+    const isUp = (c.y - a.y) * (ci.x - a.x) - (c.x - a.x) * (ci.z - a.y) > 0;
+    if (isUp) kerb.idx.push(k0, k0 + 1, k0 + 2, k0, k0 + 2, k0 + 3);
+    else kerb.idx.push(k0, k0 + 2, k0 + 1, k0, k0 + 3, k0 + 2);
+  }
+}
+
+/**
+ * The kerb blocks' concrete: one 600 mm block across u (a dark joint at its ends), its face below
+ * KERB_TOP_V (darker at the foot, a lit chamfer at the top), its top above.
+ */
+const KERB_TEXTURE = (() => {
+  let tex: CanvasTexture | null = null;
+  return () => (tex ??= kerbTexture());
+})();
+
+function kerbTexture(): CanvasTexture {
+  const w = 128;
+  const h = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
+  // v 1 is the canvas's top row (flipY): the top strip first, then the face down to the foot.
+  const topRows = Math.round(h * (1 - KERB_TOP_V));
+  ctx.fillStyle = "#c4c0b7";
+  ctx.fillRect(0, 0, w, topRows);
+  ctx.fillStyle = "#d6d2c9";
+  ctx.fillRect(0, topRows, w, 3);
+  for (let y = topRows + 3; y < h; y++) {
+    const shade = Math.round(178 - ((y - topRows) / (h - topRows)) * 40);
+    ctx.fillStyle = `rgb(${shade},${shade - 3},${shade - 9})`;
+    ctx.fillRect(0, y, w, 1);
+  }
+  // The joints between blocks.
+  ctx.fillStyle = "#5e5a52";
+  ctx.fillRect(0, 0, 2, h);
+  ctx.fillRect(w - 2, 0, 2, h);
+  const tex = new CanvasTexture(canvas);
+  tex.wrapS = RepeatWrapping;
+  tex.colorSpace = SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** How far a 誘導用ブロック's top stands over the paving (m): its raised dots and bars, as drawn. */
+const TACTILE_LIFT = 0.006;
+
+/**
+ * The 横断歩道's 誘導用ブロック (tactilePaving.ts) as quads: those whose four corners lie on the paving
+ * (`isPaving`, local x, z), each corner at the paving's height there (ground + the cut-down's kerb)
+ * plus TACTILE_LIFT. uv: the left half of tactileTexture for 点状, the right for 線状, v into the 歩道.
+ */
+export function tactileQuads(
+  cuts: KerbCutDowns,
+  isPaving: (x: number, z: number) => boolean,
+  groundAt: (x: number, z: number) => number | null,
+): { pos: number[]; uv: number[]; idx: number[]; blocks: TactileBlock[] } {
+  const out = { pos: [] as number[], uv: [] as number[], idx: [] as number[], blocks: [] as TactileBlock[] };
+  // Laid blocks by 1 m cell, with their crossing: at a corner two crossings' blocks would lie over
+  // each other (a crossing's own lie side by side, TACTILE_BLOCK apart).
+  const laid = new Map<string, Array<{ b: TactileBlock; crossing: number }>>();
+  const apart = TACTILE_BLOCK * Math.SQRT2;
+  const isOverLaid = (b: TactileBlock, crossing: number) => {
+    for (let cx = Math.floor(b.x) - 1; cx <= Math.floor(b.x) + 1; cx++)
+      for (let cz = Math.floor(b.z) - 1; cz <= Math.floor(b.z) + 1; cz++)
+        for (const o of laid.get(`${cx},${cz}`) ?? [])
+          if (o.crossing !== crossing && Math.hypot(o.b.x - b.x, o.b.z - b.z) < apart) return true;
+    return false;
+  };
+  for (const [crossing, c] of cuts.cuts.entries())
+    for (const b of crossingBlocks(c)) {
+      const corners = blockCorners(b);
+      if (!corners.every(([x, z]) => isPaving(x, z))) continue;
+      if (isOverLaid(b, crossing)) continue;
+      const heights = corners.map(([x, z]) => groundAt(x, z));
+      if (heights.some((h) => h === null)) continue;
+      const base = out.pos.length / 3;
+      const u0 = b.kind === "dots" ? 0 : 0.5;
+      corners.forEach(([x, z], i) => {
+        out.pos.push(x, heights[i]! + cuts.kerbAt(x, z) + TACTILE_LIFT, z);
+        out.uv.push(u0 + (i === 1 || i === 2 ? 0.5 : 0), i >= 2 ? 1 : 0);
+      });
+      // Wound to face up (+Y), as the paving's triangles.
+      for (const [i, j, k] of [
+        [0, 1, 2],
+        [0, 2, 3],
+      ]) {
+        const [pa, pb, pc] = [corners[i], corners[j], corners[k]];
+        const isUp = (pb[1] - pa[1]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[1] - pa[1]) > 0;
+        out.idx.push(base + i, base + (isUp ? j : k), base + (isUp ? k : j));
+      }
+      out.blocks.push(b);
+      const key = `${Math.floor(b.x)},${Math.floor(b.z)}`;
+      laid.set(key, [...(laid.get(key) ?? []), { b, crossing }]);
+    }
+  return out;
+}
+
+/** Whether (x, z) lies on one of the outlines (local rings: outer first, then holes). */
+function onOutlines(outlines: readonly Vector2[][][]): (x: number, z: number) => boolean {
+  const grid = new Map<string, number[]>();
+  const boxes = outlines.map((rings, id) => {
+    let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of rings[0]) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
+    }
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const list = grid.get(`${cx},${cz}`) ?? [];
+        list.push(id);
+        grid.set(`${cx},${cz}`, list);
+      }
+    return { minX, minZ, maxX, maxZ };
+  });
+  return (x, z) =>
+    (grid.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? []).some((id) => {
+      const b = boxes[id];
+      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return false;
+      const [outer, ...holes] = outlines[id];
+      return inRing(outer, x, z) && !holes.some((h) => inRing(h, x, z));
+    });
+}
+
+/**
+ * 視覚障害者誘導用ブロック's faces, yellow (道路移動等円滑化基準 第34条): the left half 点状 (5 × 5
+ * dots, JIS T 9251's least), the right 線状 (4 bars along v, the way to walk).
+ */
+function tactileTexture(): CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size * 2;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
+  ctx.fillStyle = "#8a7440";
+  ctx.fillRect(0, 0, size * 2, size);
+  // Each block inside its joint (rects only: the tests' canvas stand-in has nothing else).
+  ctx.fillStyle = "#d9a91a";
+  ctx.fillRect(2, 2, size - 4, size - 4);
+  ctx.fillRect(size + 2, 2, size - 4, size - 4);
+  /** A rounded blob: a cross of two rects and a square, its shade offset down-right. */
+  const blob = (cx: number, cy: number, r: number, colour: string) => {
+    ctx.fillStyle = colour;
+    ctx.fillRect(cx - r, cy - r * 0.55, 2 * r, 1.1 * r);
+    ctx.fillRect(cx - r * 0.55, cy - r, 1.1 * r, 2 * r);
+    ctx.fillRect(cx - r * 0.8, cy - r * 0.8, 1.6 * r, 1.6 * r);
+  };
+  const step = size / 5;
+  for (let i = 0; i < 5; i++)
+    for (let j = 0; j < 5; j++) {
+      const [cx, cy] = [(i + 0.5) * step, (j + 0.5) * step];
+      blob(cx + 1.5, cy + 1.5, step * 0.3, "#9c7a12");
+      blob(cx, cy, step * 0.28, "#f3c63a");
+    }
+  const bar = size / 4;
+  for (let i = 0; i < 4; i++) {
+    const x = size + (i + 0.5) * bar;
+    ctx.fillStyle = "#9c7a12";
+    ctx.fillRect(x - bar * 0.17 + 1.5, size * 0.08, bar * 0.34, size * 0.84);
+    ctx.fillStyle = "#f3c63a";
+    ctx.fillRect(x - bar * 0.17, size * 0.08, bar * 0.34, size * 0.84);
+  }
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function pavingTexture(): CanvasTexture {
   const size = 256;
   const canvas = document.createElement("canvas");
@@ -366,7 +680,11 @@ export class Pavements {
   /** The 横断歩道's cut-downs the laid paving was lowered at (kerbCutDowns.ts), in its frame. */
   private cuts = new KerbCutDowns();
   private readonly materials: Record<PavementKind, StreetMaterial>;
-  private readonly kerbMaterial = new StreetMaterial("concrete", { color: 0xb9b6ae, roughness: 0.85 });
+  private readonly kerbMaterial = new StreetMaterial("concrete", { map: KERB_TEXTURE(), roughness: 0.85 });
+  /** The kerb blocks' tops, a strip on the paving's edges (kerbTops), on the same texture. */
+  private readonly kerbTopMaterial = new StreetMaterial("concrete", { map: KERB_TEXTURE(), roughness: 0.85 });
+  /** 視覚障害者誘導用ブロック (tactilePaving.ts): yellow, dots and bars side by side in one texture. */
+  private readonly tactileMaterial = new StreetMaterial("paving", { map: tactileTexture(), roughness: 0.7 });
 
   constructor(
     private readonly scene: Scene,
@@ -425,13 +743,22 @@ export class Pavements {
       island: { pos: [], uv: [], idx: [] },
     };
     const kerb = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
+    const kerbTop = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
     const colliderPos: number[] = [];
     const colliderIdx: number[] = [];
     const gridOf = drawnGridOf(frame);
-    for (const poly of polys) {
+    // Every polygon's outline first: where two meet edge to edge, neither draws a kerb (ringEdges).
+    const outlines: Vector2[][][] = [];
+    for (const [n, poly] of polys.entries()) {
+      if (n % 200 === 0) yield;
+      outlines.push(poly.rings.map((r) => densify(toLocalRing(r, frame), cuts)));
+    }
+    if (isStale()) return false;
+    const isPavingAt = onOutlines(outlines.filter((o) => o[0].length >= 3));
+    for (const [n, poly] of polys.entries()) {
       yield;
       if (isStale()) return false;
-      const outline = poly.rings.map((r) => densify(toLocalRing(r, frame), cuts));
+      const outline = outlines[n];
       if (outline[0].length < 3) continue;
       // Cut along the drawn ground's creases, so the paving lies on it (meshCreases.ts).
       const { rings, pts: flat, tris: onCreases } = pavingOnCreases(outline, gridOf);
@@ -440,7 +767,8 @@ export class Pavements {
       // A wide polygon cut to the mesh is thousands of triangles: let the frame end between the two.
       yield;
       const kerbs = flat.map((p) => cuts.kerbAt(p.x, p.y));
-      const heights = liftedHeights(flat, tris, (x, z) => (this.groundAt(x, z) ?? 0) + cuts.kerbAt(x, z));
+      const paved = (x: number, z: number) => (this.groundAt(x, z) ?? 0) + cuts.kerbAt(x, z);
+      const heights = liftedHeights(flat, tris, paved);
       // Top surface.
       const b = byKind[poly.kind];
       const base = b.pos.length / 3;
@@ -458,9 +786,13 @@ export class Pavements {
         b.idx.push(base + i, base + u, base + v);
         colliderIdx.push(cBase + i, cBase + u, cBase + v);
       }
-      // Kerb faces round every ring, from below the road surface up to the paving.
+      // Kerb faces round every ring, from below the road surface up to the paving, in 600 mm blocks
+      // (kerbTexture), and the blocks' tops a strip on the paving's edge (kerbTops).
       let offset = 0;
-      for (const ring of rings) {
+      for (const [r, ring] of rings.entries()) {
+        const edges = ringEdges(flat, offset, ring.length, r > 0, isPavingAt);
+        kerbTops(ring, offset, flat, heights, edges, kerbTop, (x, z) => paved(x, z));
+        let along = 0;
         for (let i = 0; i < ring.length; i++) {
           const ia = offset + i;
           const ic = offset + ((i + 1) % ring.length);
@@ -468,12 +800,16 @@ export class Pavements {
           const c = flat[ic];
           const ya = heights[ia];
           const yc = heights[ic];
+          const len = a.distanceTo(c);
+          const [u0, u1] = [along / KERB_BLOCK.length, (along + len) / KERB_BLOCK.length];
+          along += len;
+          // No kerb where the next piece of 歩道 goes on beyond the edge.
+          if (!edges.open[i]) continue;
           // Down to the street's surface under it (a cut-down's kerb is 2 cm), and 5 cm into it.
           const [ka, kc] = [kerbs[ia], kerbs[ic]];
           const k0 = kerb.pos.length / 3;
           kerb.pos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc - 0.05, c.y, a.x, ya - ka - 0.05, a.y);
-          const len = a.distanceTo(c);
-          kerb.uv.push(0, 1, len, 1, len, 0, 0, 0);
+          kerb.uv.push(u0, KERB_TOP_V, u1, KERB_TOP_V, u1, KERB_FACE_V, u0, KERB_FACE_V);
           kerb.idx.push(k0, k0 + 1, k0 + 2, k0, k0 + 2, k0 + 3, k0, k0 + 2, k0 + 1, k0, k0 + 3, k0 + 2);
           const q = colliderPos.length / 3;
           colliderPos.push(a.x, ya, a.y, c.x, yc, c.y, c.x, yc - kc, c.y, a.x, ya - ka, a.y);
@@ -483,11 +819,16 @@ export class Pavements {
       }
       indexedRings.push(outline);
     }
+    // The 横断歩道's 誘導用ブロック, those wholly on the paving, on its top.
+    yield;
+    const tactile = tactileQuads(cuts, isPavingAt, (x, z) => this.groundAt(x, z));
     const parts: Array<{ geometry: BufferGeometry; material: StreetMaterial }> = [];
     for (const [builder, material] of [
       [byKind.sidewalk, this.materials.sidewalk],
       [byKind.island, this.materials.island],
       [kerb, this.kerbMaterial],
+      [kerbTop, this.kerbTopMaterial],
+      [tactile, this.tactileMaterial],
     ] as const) {
       const geometry = yield* this.prepareGeometry(builder);
       if (geometry) parts.push({ geometry, material });
