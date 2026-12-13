@@ -551,6 +551,31 @@ assets:
     used_by: []
     docs: [knowledge/utility-poles.md]
 
+  - id: pole-poster-textures
+    name: 電柱の貼り紙・はり札の図柄
+    purpose: 住宅街の電柱に貼られた怪しいチラシ（即日融資・土地買います・不用品回収・霊視など）と迷い猫の貼り紙、はがされた跡、針金で留めた聖書の言葉などの板。チラシ 16 面（256×384 px、4×4）と板 8 面（128×384 px、8×1）を 1 枚に並べ、ゲームが 2 つのテクスチャ配列に切り分けて近い柱に貼る。はがされた跡は透明で切り抜く。
+    kind: texture
+    files: [assets/poles/textures/posters.png]
+    generator: { script: scripts/textures/pole_poster_textures.py, recipe: make-pole-poster-textures }
+    made_by: procedural
+    source: 自作（Pillow で描画。文言はこの種の貼り紙によくある一般的な言い回しで、会社・団体・人・ロゴ・URL は書かない。電話番号は市外局番の次が 0 で始まり、日本の番号計画ではかからない番号（tests/polePosters.test.ts）。聖書の言葉は短い句の要約で、配布団体の名前は書かない。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: [src/world/polePosters.ts]
+    inputs: [pole-poster-art, noto-sans-jp]
+    docs: [knowledge/pole-posters.md]
+
+  - id: pole-poster-art
+    name: 電柱の貼り紙・はり札の文言と配色
+    purpose: src/world/polePosterArt.ts から書き出した、貼り紙・はり札の文言・配色・飾り・シートの割り付け。図柄のスクリプトが読む（ゲームは同じ一覧を TS から読む）。
+    kind: data
+    files: [assets/poles/posters.json]
+    generator: { script: scripts/polePosterArt.ts, recipe: make-pole-poster-textures }
+    made_by: procedural
+    source: 自作（src/world/polePosterArt.ts から生成。文言はすべて架空・一般的な言い回し）
+    license: repo
+    used_by: []
+    docs: [knowledge/pole-posters.md]
+
   - id: signboard-textures
     name: 袖看板の図柄
     purpose: 雑居ビル・商店の道路側の壁から突き出す袖看板の面。架空の店 48 軒を 128×384 px ずつ 8×6 に並べた 1 枚で、ゲームがテクスチャ配列に切り分けて貼り、夜は営業中の店だけ内照で光らせる。

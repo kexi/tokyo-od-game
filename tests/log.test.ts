@@ -83,6 +83,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   street_tree_tiles_failed: { error: "Error: HTTP 404 meta.json" },
   utility_poles_model_failed: { error: "Error: x" },
   signboard_texture_failed: { error: "Error: x" },
+  pole_posters_texture_failed: { error: "Error: x" },
   controls_changed: {
     layout: "wasd",
     assist: "easy",
@@ -956,6 +957,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   street_tree_spec_written: { file: "assets/trees/forms.json" },
   utility_pole_spec_written: { file: "assets/poles/pole.json" },
   signboard_shops_written: { file: "assets/signboards/shops.json", shops: 48 },
+  pole_poster_art_written: { file: "assets/poles/posters.json", paper: 16, plate: 8 },
   sign_lanes_unrendered: { lanes: "l-t-t-t-t-t-t-r", count: 8 },
   sign_aux_undrawn: { sign: "502", lines: ["7:30-9", "土・日・休日を除く"] },
   sign_faces_unmounted: { faces: 2, posts: 120 },

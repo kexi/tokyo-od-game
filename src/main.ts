@@ -1117,6 +1117,8 @@ async function main(): Promise<void> {
       return groundCuts.containsLonLat(g.lon, g.lat);
     },
     viewHeight: () => renderer.getDrawingBufferSize(drawingSize).y,
+    // ?posters=off leaves out the 貼り紙 and はり札 on them (the A/B of the pictures).
+    postersOff: new URLSearchParams(location.search).get("posters") === "off",
   });
   // 袖看板 on the walls over the streets (hung with the graph, after the poles and wires they keep clear
   // of). ?signboards=off leaves them out: the A/B of the pictures and the frames.
