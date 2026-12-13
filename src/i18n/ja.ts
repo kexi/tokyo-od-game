@@ -107,6 +107,10 @@ export const ja = {
   "settings.charmBoth": "両方",
   "settings.charmNote":
     "飾りは小さく、ミラーより下に。視野やミラーの効用を妨げる物は違反になりえます（道路交通法第55条第2項、東京都道路交通規則第8条第8号）。",
+  "settings.play": "遊び方",
+  "settings.godMode": "ゴッドモード（警察に捕まらない）",
+  "settings.godModeNote":
+    "違反は記録されず、点数・反則金・パトカーの追跡・オービス・駐車監視員・SNS の投稿もありません。違反したことはお知らせに出ます。取り締まりの最中はオンにできません。",
   "settings.screen": "画面",
   "settings.minimap": "小さな地図",
   "settings.minimapNorth": "小さな地図の向き（地図のクリックでも切り替え）",
@@ -763,6 +767,11 @@ export const ja = {
   "toast.ownerOrder": "使用者に放置違反金 {fine} 円の納付命令（違反点数なし）",
   "toast.ownerOrderLimit":
     "放置違反金の納付命令 {n} 回目: 車両の使用制限命令（最長 {days} 日）の対象になり得ます（第75条の2第2項）",
+  "toast.godModeOn": "ゴッドモード: 違反しても警察に捕まりません",
+  "toast.godModeOff": "ゴッドモードを切りました。違反は取り締まりの対象です",
+  "toast.godModeBusy": "取り締まりの最中はゴッドモードにできません",
+  "toast.hitAndRunGod":
+    "負傷者を救護せず現場を離れました（ゴッドモード: 追跡はありません。救急車は向かっています）",
   "toast.hitAndRun":
     "負傷者を救護せず現場を離れました。目撃者が 119 番・110 番に通報し、パトカーが追跡しています",
   "toast.ambulanceArrived": "🚑 救急車が到着しました",
@@ -805,6 +814,7 @@ export const ja = {
   "notify.seenBy.patrol": "パトカーに見られた: {label}",
   "notify.seenBy.unmarked": "覆面パトカーに見られた: {label}",
   "notify.seenBy.shirobai": "白バイに見られた: {label}",
+  "notify.waived": "{label}（ゴッドモードで不問）",
   "notify.uncaught": "{label}（未検挙）",
   "notify.posted": "誰かがあなたの運転を「{app}」にポストしました（{label}）",
   "notify.traced": "拡散された動画から警察が車を特定しました。後日、出頭の通知が届きます",
@@ -1044,6 +1054,8 @@ export const ja = {
   "replay.camera": "カメラ",
   "replay.exit": "終了",
   "hud.carStatus": "車の状態",
+  "hud.godMode": "GOD",
+  "hud.godModeTitle": "ゴッドモード: 違反しても警察に捕まりません（設定で切り替え）",
   "hud.pursuit": "🚨 パトカーが追ってきています。左に寄って止まりましょう",
   "hud.autopilotOn": "🚘 自動運転中",
   "hud.taxiYen": "円",
