@@ -65,7 +65,12 @@ const DANGEROUS_KINDS: ReadonlySet<ViolationKind> = new Set([
   "speed",
   "noEntry",
   "keepLeft",
+  "xwWrongWay",
+  "xwCrossing",
+  "xwMergeObstruct",
   "pedestrianCrossing",
+  // 第18条第3項: a cyclist passed close at speed is put in danger, as a pedestrian at a crossing is.
+  "sidePassing",
   "stopSign",
   "uturn",
   "turnBan",

@@ -1,7 +1,12 @@
-import { Vector3 } from "../gpu/math";
+import { Vector3 } from "three";
+import { displayPlace, isExpresswayName } from "../game/roadNames";
 import type { LocalFrame } from "../geo/frame";
 import { LineGrid } from "./regulations";
+import { GUIDE_POLE_KERB } from "../signs/mountAssumptions";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
+import type { ArmSpec, BoardContent, JunctionContent, Shield, SignName } from "../signs/board/content";
+import { letterHeight } from "../signs/board/letters";
+import { hasRoadside, isDrivable } from "./roadClass";
 
 /**
  * 案内標識 of the 108 series for the junctions of the road graph: which approaches get one, where
@@ -15,6 +20,9 @@ import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
  * their 国道番号. The places come from the 表示地名 (重要地・主要地・一般地) by the road's class:
  * straight on, the nearest 重要地 and 主要地 of a 主要幹線道路 (left the farther or more important,
  * right the nearer); to the side, one name by the crossing road's class.
+ *
+ * The board's content is a BoardContent (src/signs/board/content.ts, the layouter's first step).
+ * 105・106 are planned after these by guideRows.ts, from the same junctions.
  */
 
 /** 0 一般国道 (主要幹線道路), 1 主要地方道 (幹線道路), 2 一般都道府県道 (補助幹線道路), 3 other streets. */
@@ -28,24 +36,18 @@ export type RouteTile = { roads: RouteRoad[]; dests: RouteDest[]; names: RouteNa
 /** public/data/guide-places.json rows: [name, English, rank, lon, lat, "N1,P301"]. */
 export type PlaceRow = [string, string, number, number, number, string];
 
-/** rank 1 重要地, 2 主要地, 3 一般地 (a named junction on the road), 4 a ward (一般地 of the last resort). */
+/**
+ * rank 0 基準地 (東京, at 日本橋: only the 106 name it), 1 重要地, 2 主要地, 3 一般地 (a named junction on the
+ * road), 4 a ward (一般地 of the last resort).
+ */
 export type GuidePlace = { ja: string; en: string; rank: number; pos: Vector3; routes: Set<string> };
 export type GuideName = { ja: string; en: string; pos: Vector3 };
 export type GuideDest = { pos: Vector3; heading: Vector3; names: string[]; en: string[]; ref: string };
 
-export type SignName = { ja: string; en: string; expressway: boolean };
-export type Shield = { kind: "national" | "prefectural"; number: string };
-/** One arm of the arrow diagram: angle in degrees from straight on, + to the left. */
-export type ArmSpec = { angle: number; names: SignName[]; shields: Shield[]; street: string | null };
-export type BoardKind = "108-A" | "108の2-A" | "108の3" | "108の4";
-export type BoardSpec = {
-  kind: BoardKind;
-  arms: ArmSpec[];
-  /** 予告: metres to the junction, rounded as printed ("300m"); null at the junction. */
-  distance: number | null;
-  /** Height of the Japanese letters (cm). */
-  letter: number;
-};
+export type { ArmSpec, Shield, SignName };
+/** A 108 board's content (the junction-diagram template). */
+export type BoardSpec = JunctionContent;
+export type BoardKind = BoardSpec["kind"];
 export type JunctionShape =
   | "straight"
   | "cross"
@@ -57,14 +59,15 @@ export type JunctionShape =
   | "right-bend"
   | "multi";
 
-export type GuidePlan = {
-  board: BoardSpec;
+/** A placed board: the 108 series (planGuideSteps) and, with B = BoardContent, 105・106 too. */
+export type GuidePlan<B extends BoardContent = BoardSpec> = {
+  board: B;
   shape: JunctionShape;
   /** Foot of the pole (y = 0), on the kerb left of the traffic it faces. */
   pos: Vector3;
   travel: Vector3;
   mount: "overhead" | "roadside";
-  /** Metres along the road from the sign to the junction centre. */
+  /** Metres along the road from the sign to the junction centre (negative: past it, 106). */
   before: number;
   centre: Vector3;
   seg: Segment;
@@ -88,8 +91,8 @@ const MIN_PLACE = 300; // a place this close is "here", not a direction
 // a station (rank 3, 一般地) only within 3 km.
 const MAX_PLACE = 12000;
 const MAX_STATION = 3000;
-const MIN_SPACING = 30; // two guide signs for the same traffic stand at least this far apart
-const KERB_GAP = 0.9; // pole axis behind the kerb line
+export const MIN_SPACING = 30; // two guide signs for the same traffic stand at least this far apart
+export const KERB_GAP = GUIDE_POLE_KERB.value; // pole axis behind the kerb line (src/signs/mountAssumptions.ts)
 
 // ---------------------------------------------------------------- data on the graph
 
@@ -122,7 +125,7 @@ export function* matchRouteSteps(
   const cos = Math.cos(25 * DEG);
   for (const seg of graph.segments) {
     yield;
-    if (seg.line.kind === "highway") continue;
+    if (!isDrivable(seg.line, "guide")) continue;
     const fractions = seg.length < 20 ? [0.5] : [0.2, 0.5, 0.8];
     const votes = new Map<RouteInfo, number>();
     for (const f of fractions) {
@@ -169,11 +172,12 @@ export function localDests(rows: RouteDest[], frame: LocalFrame): GuideDest[] {
   return rows.map(([lon, lat, bearing, dest, en, ref]) => ({
     pos: toLocal(frame, lon, lat),
     heading: bearingVector(bearing),
+    // OSM destinations may name the real operator (「…銀座入口」): shown through the name layer.
     names: dest
       .split(";")
-      .map((s) => s.trim())
+      .map((s) => displayPlace(s.trim()))
       .filter(Boolean),
-    en: en.split(";").map((s) => s.trim()),
+    en: en.split(";").map((s) => displayPlace(s.trim(), "en")),
     ref,
   }));
 }
@@ -222,12 +226,8 @@ export function signEnglish(ja: string, en: string): string {
   return e;
 }
 
-/** 首都高・高速道路の名前: shown in a green box on a blue board (備考一(三)1(13) ただし書). */
-export function isExpresswayName(ja: string): boolean {
-  return /(首都高|高速|自動車道|東名|中央道|関越道|東北道|常磐道|京葉道|外環|第三京浜|湾岸線|JCT$|IC$|^[EC]\d+)/.test(
-    ja,
-  );
-}
+/** 高速道路等の名前 on a blue board: the name layer's rule (src/game/roadNames.ts). */
+export { isExpresswayName };
 
 // ---------------------------------------------------------------- geometry of a junction
 
@@ -270,7 +270,7 @@ export function classifyShape(angles: number[]): JunctionShape {
   return "straight";
 }
 
-const nodePos = (graph: RoadGraph, node: number): Vector3 | null => {
+export const nodePos = (graph: RoadGraph, node: number): Vector3 | null => {
   const id = graph.nodes.get(node)?.[0];
   if (id === undefined) return null;
   const seg = graph.segments[id];
@@ -317,7 +317,7 @@ export function traceRoad(
     let best: { seg: Segment; dir: 1 | -1; score: number } | null = null;
     for (const id of graph.nodes.get(end) ?? []) {
       const c = graph.segments[id];
-      if (c === cur || c.line.kind === "highway") continue;
+      if (c === cur || !isDrivable(c.line, "guide")) continue;
       const cd: 1 | -1 = c.from === end ? 1 : -1;
       const isAllowed = c.oneway === 0 || c.oneway === cd;
       if (!isAllowed) continue;
@@ -345,7 +345,7 @@ export function traceAt(trace: Trace, along: number): Vector3 {
 }
 
 /** Distance from p to the trace and how far along it the nearest point is. */
-function onTrace(trace: Trace, p: Vector3): { dist: number; along: number } {
+export function onTrace(trace: Trace, p: Vector3): { dist: number; along: number } {
   let best = { dist: Infinity, along: 0 };
   let acc = 0;
   for (let i = 1; i < trace.pts.length; i++) {
@@ -390,7 +390,7 @@ export function junctionArms(
     for (const id of graph.nodes.get(node) ?? []) {
       const seg = graph.segments[id];
       const other = seg.from === node ? seg.to : seg.from;
-      if (members.has(other) || seg.line.kind === "highway") continue;
+      if (members.has(other) || !isDrivable(seg.line, "guide")) continue;
       const dir: 1 | -1 = seg.from === node ? 1 : -1;
       const isAllowed = seg.oneway === 0 || seg.oneway === dir;
       if (!isAllowed) continue;
@@ -610,24 +610,16 @@ export function mappedDestination(arm: Arm, dests: GuideDest[]): GuideDest | nul
 
 // ---------------------------------------------------------------- board contents
 
-/** Lanes for this direction: JARTIC's count where it gave one, else from the width (3.25 m). */
+/**
+ * Lanes for this direction: the street's section (laneChange.ts resolveSection: JARTIC, OSM lanes,
+ * the width), the same count the lanes are painted with.
+ */
 export function lanesFor(seg: Segment): number {
-  if (seg.lanes > 1) return seg.lanes;
-  const width = seg.oneway === 0 ? seg.line.width / 2 : seg.line.width;
-  return Math.max(1, Math.round(width / 3.25));
+  return seg.lanes;
 }
 
-/**
- * 漢字 height (cm) by design speed and lanes: 国土交通省「案内標識の文字の大きさ」 (別表第二 備考一(五)2
- * with its 1.5× enlargement): 片側2車線以上 15 / 30 / 30 cm for ≤30, 40–60, ≥70 km/h, 片側1車線 10 / 20 / 30.
- * ローマ字 is half (the art module).
- */
-export function letterHeight(designSpeed: number, lanes: number): number {
-  const isWide = lanes >= 2;
-  if (designSpeed <= 30) return isWide ? 15 : 10;
-  if (designSpeed < 70) return isWide ? 30 : 20;
-  return 30;
-}
+/** 漢字 height (cm) by design speed and lanes: src/signs/board/letters.ts (別表第二 備考一(五)2). */
+export { letterHeight };
 
 /** 予告 distance as printed: to the nearest 50 m, at least 100 m. */
 export function printedDistance(metres: number): number {
@@ -657,10 +649,10 @@ export function refShields(ref: string): Shield[] {
 }
 
 /** A 通称名 the 108の3 / 108の4 box can show (国道 show their number instead, 設置基準 3-2-1). */
-const streetOf = (route: RouteInfo | null): string | null =>
+export const streetOf = (route: RouteInfo | null): string | null =>
   route && route.cls > 0 && /(通り|街道|大通|新道)$/.test(route.name) ? route.name : null;
 
-function signName(ja: string, en: string, places: GuidePlace[], names: GuideName[]): SignName {
+export function signName(ja: string, en: string, places: GuidePlace[], names: GuideName[]): SignName {
   const known = en || places.find((p) => p.ja === ja)?.en || names.find((n) => n.ja === ja)?.en || "";
   return { ja, en: signEnglish(ja, known), expressway: isExpresswayName(ja) };
 }
@@ -742,7 +734,7 @@ export function walkBack(
     let best: { seg: Segment; dir: 1 | -1; score: number } | null = null;
     for (const id of graph.nodes.get(node) ?? []) {
       const c = graph.segments[id];
-      if (c === cur || c.line.kind === "highway") continue;
+      if (c === cur || !isDrivable(c.line, "guide")) continue;
       const arrives: 1 | -1 = c.to === node ? 1 : -1;
       const isAllowed = c.oneway === 0 || c.oneway === arrives;
       if (!isAllowed) continue;
@@ -776,7 +768,7 @@ export function spotFor(
   if (!w) return null;
   const own = new Set(ap.nodes);
   const isPastOtherSignal = w.passed.some((n) => signalled.has(n) && !own.has(n));
-  if (isPastOtherSignal || w.seg.line.bridge || w.seg.line.kind === "highway") return null;
+  if (isPastOtherSignal || w.seg.line.bridge || !hasRoadside(w.seg.line)) return null;
   const { pos, dir } = graph.sample(w.seg, w.s);
   const travel = dir.clone().multiplyScalar(w.dir);
   const centreline = pos.clone();
@@ -798,14 +790,43 @@ export function planGuideSigns(input: PlanInput): GuidePlan[] {
   return result.value;
 }
 
-export function* planGuideSteps(input: PlanInput): Generator<void, GuidePlan[]> {
-  const { graph, routes } = input;
+/** Where the graph's junctions are (nodes of three roads or more): signs keep 12 m from them. */
+export function junctionNodesOf(graph: RoadGraph): Vector3[] {
   const junctionNodes: Vector3[] = [];
   for (const [node, ids] of graph.nodes) {
     if (ids.length < 3) continue;
     const p = nodePos(graph, node);
     if (p) junctionNodes.push(p);
   }
+  return junctionNodes;
+}
+
+/**
+ * 片持式 over the road where the approach has two lanes or more each way or is 9 m wide or more,
+ * else 路側式 (the 108 series since 2026-10-05; 105・106 follow the same rule).
+ */
+export function mountFor(seg: Segment): GuidePlan["mount"] {
+  const isWide = lanesFor(seg) >= 2 || seg.line.width >= 9;
+  return isWide ? "overhead" : "roadside";
+}
+
+/** The junction's centre: the mean of its nodes (null when none is on the graph). */
+export function junctionCentre(graph: RoadGraph, nodes: number[]): Vector3 | null {
+  const at = nodes.map((n) => nodePos(graph, n)).filter((p): p is Vector3 => p !== null);
+  if (at.length === 0) return null;
+  return at.reduce((a, p) => a.add(p), new Vector3()).multiplyScalar(1 / at.length);
+}
+
+/**
+ * Whether the arms make a guide junction: a numbered or named road crosses here (local side
+ * streets get no 108).
+ */
+export const isGuideJunction = (arms: Arm[]) =>
+  arms.some((a) => Math.abs(a.angle) >= 30 && (a.cls <= 2 || streetOf(a.route) !== null));
+
+export function* planGuideSteps(input: PlanInput): Generator<void, GuidePlan[]> {
+  const { graph, routes } = input;
+  const junctionNodes = junctionNodesOf(graph);
   const signalled = new Set(input.approaches.flatMap((a) => a.nodes));
   const plans: GuidePlan[] = [];
   const avoid = [...input.avoid];
@@ -819,18 +840,14 @@ export function* planGuideSteps(input: PlanInput): Generator<void, GuidePlan[]> 
     const approachCls = roadClass(ap.seg, routes);
     const isArterial = approachCls <= 2 && ap.seg.line.width >= 7;
     if (!isArterial) continue;
-    const nodes = ap.nodes.map((n) => nodePos(graph, n)).filter((p): p is Vector3 => p !== null);
-    if (nodes.length === 0) continue;
-    const centre = nodes.reduce((a, p) => a.add(p), new Vector3()).multiplyScalar(1 / nodes.length);
+    const centre = junctionCentre(graph, ap.nodes);
+    if (!centre) continue;
     const arms = junctionArms(graph, ap, routes, centre);
-    const turning = arms.filter((a) => Math.abs(a.angle) >= 30);
-    // A guide junction: a numbered or named road crosses here (local side streets get none).
-    const isGuideJunction = turning.some((a) => a.cls <= 2 || streetOf(a.route) !== null);
-    if (!isGuideJunction) continue;
+    if (!isGuideJunction(arms)) continue;
     const lanes = lanesFor(ap.seg);
     const design = Math.max(40, speedLimit(ap.seg));
     const letter = letterHeight(design, lanes);
-    const mount: GuidePlan["mount"] = lanes >= 2 || ap.seg.line.width >= 9 ? "overhead" : "roadside";
+    const mount = mountFor(ap.seg);
     const shape = classifyShape(arms.map((a) => a.angle));
     const stop = graph.sample(ap.seg, ap.dir === 1 ? ap.at : ap.seg.length - ap.at).pos;
     const stopToCentre = Math.hypot(stop.x - centre.x, stop.z - centre.z);

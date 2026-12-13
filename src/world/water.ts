@@ -38,19 +38,18 @@ import type { Environment } from "./environment";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import type { RoadGraph, Segment } from "./roads";
 import { meshHeightAt, type GroundWater } from "./terrain";
+import { drawnGroundY } from "./terrainSurface";
 import type { Tide } from "./tide";
 import { createWaterMaterial } from "./waterMaterial";
+import { WaterCompute } from "./waterCompute";
 import {
   applyGauges,
   chooseLevel,
-  coverage,
   DECK_CLEARANCE,
   deckHeights,
-  dilate,
   fillUnknown,
   GAUGE_REACH,
   isClipEdge,
-  rasterize,
   triangulate,
   WATER_ZOOM,
   waterPolygons,
@@ -60,6 +59,8 @@ import {
   type LevelSamples,
   type WaterPolygon,
 } from "./waterGeometry";
+import { usesGroundSurface } from "./roadClass";
+import { retireObject } from "../render/retire";
 
 /** Raster resolution per z16 tile (~497 m): ~1 m on desktop, ~2 m on phones. */
 const RASTER = QUALITY.isMobile ? 256 : 512;
@@ -82,8 +83,17 @@ const DECK_SIDEWALK = 2.5;
 const DECK_DEPTH = 1.3;
 const RAILING = 1.0;
 const DECK_STEP = 2;
+/** How near a node (m) a span's end counts as at it: the ends sit on the profile's DECK_STEP grid. */
+const END_SLACK = DECK_STEP / 2;
 /** How far beyond the water's edge a bridge looks for the top of its embankment (m). */
 const BANK_REACH = 12;
+/**
+ * A bridge lands where the ground first comes within this of its embankment's top (m), not further
+ * on where the street keeps rising a few centimetres: a deck run on to a node over a gentle rise
+ * spreads its half-width over the streets meeting there, and the riverside street by SPAWN's 一石橋
+ * stepped 0.4 m down off it 20 m from the node.
+ */
+const BANK_TOL = 0.1;
 /** Reflections are drawn only for water this close (m), and at this fraction of the frame size. */
 const REFLECT_RANGE = 1500;
 const REFLECT_SCALE = 0.5;
@@ -126,6 +136,8 @@ type Span = {
   /** Deck height (local y) every DECK_STEP from s0. */
   heights: number[];
   half: number;
+  /** Whether its end at s0 / s1 stops at a node no other span reaches (markOpenEnds): past it is street. */
+  open: [boolean, boolean];
 };
 
 /**
@@ -138,7 +150,17 @@ type Span = {
  */
 export class WaterLayer implements GroundWater {
   private readonly tiles = new Map<string, WaterTile>();
+  /**
+   * The tile isWater found last: the shore's levels ask it ~113 times a point, nearly all in one
+   * tile. Why not the key string and Map lookup each time: with surveyedAt's they were a large
+   * share of the shore's CPU (knowledge/water-sample-performance.md). Forgotten wherever tiles
+   * changes (fetchTile's set, around's eviction, dispose), so an evicted or replaced tile is never
+   * read again.
+   */
+  private waterTile: WaterTile | undefined;
   private readonly loading = new Map<string, Promise<void>>();
+  private readonly masks = new WaterCompute();
+  private disposed = false;
   /** Water-level gauges (東京都・国土交通省), baked by scripts/water-levels.ts. */
   private readonly gauges: Promise<Gauge[]>;
   private gaugeList: Gauge[] = [];
@@ -203,6 +225,7 @@ export class WaterLayer implements GroundWater {
 
   /** Water in the tiles around a point; resolves once the roads' 3×3 is in (the ring follows). */
   async around(lat: number, lon: number): Promise<void> {
+    if (this.disposed) return;
     const cx = Math.floor(lonToTileX(lon, WATER_ZOOM));
     const cy = Math.floor(latToTileY(lat, WATER_ZOOM));
     this.centre = { x: cx, y: cy };
@@ -218,6 +241,7 @@ export class WaterLayer implements GroundWater {
       if (!isFar) continue;
       this.disposeTile(tile);
       this.tiles.delete(key);
+      this.waterTile = undefined;
     }
     await Promise.all(inner);
   }
@@ -292,8 +316,16 @@ export class WaterLayer implements GroundWater {
 
   /** Is the global z16 point on water (as far as the loaded tiles know)? */
   isWater(gx: number, gy: number): boolean {
-    const tile = this.tiles.get(`${Math.floor(gx)}/${Math.floor(gy)}`);
-    if (!tile || tile.polygons.length === 0) return false;
+    const x = Math.floor(gx);
+    const y = Math.floor(gy);
+    const last = this.waterTile;
+    const isLastTile = last !== undefined && last.x === x && last.y === y;
+    const tile = isLastTile ? last : this.tiles.get(`${x}/${y}`);
+    const isMissing = !tile;
+    if (isMissing) return false;
+    this.waterTile = tile;
+    const isDryTile = tile.polygons.length === 0;
+    if (isDryTile) return false;
     const i = Math.min(RASTER - 1, Math.floor((gx - tile.x) * RASTER));
     const j = Math.min(RASTER - 1, Math.floor((gy - tile.y) * RASTER));
     return tile.raster[j * RASTER + i] === 1;
@@ -346,10 +378,11 @@ export class WaterLayer implements GroundWater {
     const spans: Span[] = [];
     const grid = new Map<number, number[]>();
     for (const seg of graph.segments) {
-      if (seg.line.kind === "highway") continue;
+      if (!usesGroundSurface(seg.line)) continue;
       for (const span of this.spansOf(graph, seg)) this.addSpan(span, graph, spans, grid);
       yield;
     }
+    markOpenEnds(spans);
     // Keep the old deck and its collider during the scan; replace both before physics runs again.
     this.graph = graph;
     this.clearDecks();
@@ -374,13 +407,44 @@ export class WaterLayer implements GroundWater {
     let best: number | null = null;
     for (const id of ids) {
       const span = this.spans[id];
-      const hit = nearestOnSegment(span.seg, p);
-      const isOnDeck = hit.dist <= span.half && hit.s >= span.s0 && hit.s <= span.s1;
-      if (!isOnDeck) continue;
+      const hit = deckHit(span, p);
+      if (!hit) continue;
       const h = new Vector3(p.x, profileAt(span, hit.s), p.z).applyMatrix4(this.deckToCurrent).y;
       if (best === null || h > best) best = h;
     }
     return best;
+  }
+
+  /** How many deck spans (a street's run over water, one segment's share of a bridge) stand now. */
+  get deckSpans(): number {
+    return this.spans.length;
+  }
+
+  /**
+   * How many points of the decks, every `step` m along and across each span (current local x, z),
+   * pass `test`: with pavements.contains, whether paving built before the decks stands on them
+   * (main.ts, PavingOrder's check). One span a step, so a wide crossing does not fill a frame.
+   */
+  *deckPointSteps(test: (x: number, z: number) => boolean, step = DECK_STEP): Generator<void, number> {
+    const graph = this.graph;
+    if (!graph) return 0;
+    let passed = 0;
+    const centre = new Vector3();
+    const dir = new Vector3();
+    const side = new Vector3();
+    const at = new Vector3();
+    for (const span of this.spans) {
+      for (let s = span.s0; s <= span.s1 + 1e-6; s += step) {
+        graph.sample(span.seg, s, centre, dir);
+        side.set(dir.z, 0, -dir.x);
+        for (let t = -span.half; t <= span.half + 1e-6; t += step) {
+          at.copy(centre).addScaledVector(side, t).applyMatrix4(this.deckToCurrent);
+          if (test(at.x, at.z)) passed++;
+        }
+      }
+      yield;
+    }
+    return passed;
   }
 
   /** Where along the segment the street is on water, as spans with their deck heights. */
@@ -420,11 +484,12 @@ export class WaterLayer implements GroundWater {
    * from each end that is still on water; every piece then takes its share of one profile.
    */
   private spanFor(graph: RoadGraph, seg: Segment, sa: number, sb: number): Span | null {
-    // Each bank is the highest ground within BANK_REACH of the water along the street: the DEM
+    // Each bank is the highest ground within BANK_REACH of the water along the street: the ground
     // right at the water's edge is pulled down by the channel (両国橋: 1.3 m at the east edge, 4.1 m
-    // a few metres on), and the deck should land on the embankment, not dip to the edge. A bridge is
-    // often several segments (split at tile edges and junctions), so the search walks on along the
-    // straightest street; every piece then takes its share of one profile.
+    // a few metres on), and the deck should land on the embankment, not dip to the edge, though not
+    // past a node once on land (bankFrom). A bridge is often several segments (split at tile edges
+    // and junctions), so the search walks on over the water along the straightest street; every
+    // piece then takes its share of one profile.
     const before = this.bankFrom(graph, seg, sa, -1);
     const after = this.bankFrom(graph, seg, sb, 1);
     const mid = graph.sample(seg, (sa + sb) / 2).pos;
@@ -451,13 +516,15 @@ export class WaterLayer implements GroundWater {
       s1: startS + (from + part.length - 1) * DECK_STEP,
       heights: part,
       half: seg.line.width / 2 + DECK_SIDEWALK,
+      open: [false, false],
     };
   }
 
   /**
    * Walk the street from `s` on `seg` away from the water (way −1 toward seg.from, +1 toward seg.to,
-   * on through nodes along the straightest street) to the first land, then on BANK_REACH: the
-   * highest ground there and how far along it is; null if the street never reaches land.
+   * on through nodes along the straightest street while on the water) to the first land, then on
+   * BANK_REACH but not past a node: the first ground within BANK_TOL of the highest there and how far
+   * along it is; null if the street never reaches land.
    */
   private bankFrom(
     graph: RoadGraph,
@@ -469,13 +536,29 @@ export class WaterLayer implements GroundWater {
     let at = s;
     let dir = way;
     let walked = 0;
-    let best: { dist: number; height: number } | null = null;
+    const land: Array<{ dist: number; height: number }> = [];
     let dryAt = -1;
     const pos = new Vector3();
     for (let hops = 0; walked < 1500 && hops < 16;) {
       let next = at + dir * DECK_STEP;
       const isPastEnd = next < 0 || next > cur.length;
       if (isPastEnd) {
+        // On land before the node, the node is the farthest bank. The deck is drawn only on the
+        // pieces over the water (spansOf), so a bank past the node left the deck's end standing
+        // over the street there by as much as the ground climbs on to it: up to 2.1 m by 築地川
+        // (p0, 1.8 m before the DEM's blanks were filled from the survey), 1.2 m at 両国, 0.5 m at
+        // 日本橋川 (knowledge/terrain-and-geoid.md「DEM の空白を測量で埋める」). Why not draw the
+        // deck on across the node to that bank: the streets meeting at the node would step up to
+        // it instead (駒形 in PR 2's review).
+        const toNode = dir > 0 ? cur.length - at : at;
+        graph.sample(cur, dir > 0 ? cur.length : 0, pos);
+        const isLandAtNode = !this.isWaterLocal(pos.x, pos.z);
+        if (isLandAtNode) {
+          const isWithinReach = dryAt < 0 || walked + toNode <= dryAt + BANK_REACH;
+          const h = isWithinReach ? this.groundLocal(pos.x, pos.z) : null;
+          if (h !== null) land.push({ dist: walked + toNode, height: h });
+          break;
+        }
         const node = dir > 0 ? cur.to : cur.from;
         const over = dir > 0 ? next - cur.length : -next;
         const arriving = leavingDir(cur, node).negate();
@@ -483,7 +566,7 @@ export class WaterLayer implements GroundWater {
         let bestDot = 0.7;
         for (const id of graph.nodes.get(node) ?? []) {
           const cand = graph.segments[id];
-          if (cand === cur || cand.line.kind === "highway") continue;
+          if (cand === cur || !usesGroundSurface(cand.line)) continue;
           const d = leavingDir(cand, node).dot(arriving);
           if (d > bestDot) {
             bestDot = d;
@@ -504,9 +587,12 @@ export class WaterLayer implements GroundWater {
       if (dryAt >= 0 && (isWet || walked > dryAt + BANK_REACH)) break;
       if (dryAt < 0) dryAt = walked;
       const h = this.groundLocal(pos.x, pos.z);
-      if (h !== null && (best === null || h > best.height)) best = { dist: walked, height: h };
+      if (h !== null) land.push({ dist: walked, height: h });
     }
-    return best;
+    const isAshore = land.length > 0;
+    if (!isAshore) return null;
+    const top = Math.max(...land.map((p) => p.height));
+    return land.find((p) => p.height >= top - BANK_TOL) ?? null;
   }
 
   private addSpan(span: Span, graph: RoadGraph, spans: Span[], grid: Map<number, number[]>): void {
@@ -597,9 +683,7 @@ export class WaterLayer implements GroundWater {
   private otherDeckAt(p: Vector3, except: number): boolean {
     for (const id of this.spanGrid.get(gridKey(p.x, p.z)) ?? []) {
       if (id === except) continue;
-      const span = this.spans[id];
-      const hit = nearestOnSegment(span.seg, p);
-      if (hit.dist <= span.half && hit.s >= span.s0 && hit.s <= span.s1) return true;
+      if (deckHit(this.spans[id], p)) return true;
     }
     return false;
   }
@@ -608,7 +692,7 @@ export class WaterLayer implements GroundWater {
     this.spans = [];
     this.spanGrid.clear();
     if (this.deckMesh) {
-      this.scene.remove(this.deckMesh);
+      retireObject(this.deckMesh);
       this.deckMesh.geometry.dispose();
       this.deckMesh = null;
     }
@@ -624,7 +708,10 @@ export class WaterLayer implements GroundWater {
     let job = this.loading.get(key);
     if (job) return job;
     job = this.fetchTile(x, y)
-      .catch((error: unknown) => warn("water_tile_failed", { key, error: String(error) }))
+      .catch((error: unknown) => {
+        if (this.disposed) return;
+        warn("water_tile_failed", { key, error: String(error) });
+      })
       .finally(() => this.loading.delete(key));
     this.loading.set(key, job);
     return job;
@@ -632,6 +719,8 @@ export class WaterLayer implements GroundWater {
 
   private async fetchTile(x: number, y: number): Promise<void> {
     const vt = await gsiVectorTile(WATER_ZOOM, x, y);
+    const isStaleFetch = !this.isCurrentTile(x, y);
+    if (isStaleFetch) return;
     const layer = vt?.layers.waterarea;
     const polygons: WaterPolygon[] = [];
     const features = layer ? Array.from({ length: layer.length }, (_unused, i) => layer.feature(i)) : [];
@@ -639,16 +728,18 @@ export class WaterLayer implements GroundWater {
       if (f.type !== 3 || !layer) continue;
       polygons.push(...waterPolygons(f.loadGeometry(), x, y, layer.extent));
     }
-    const isStale = Math.max(Math.abs(x - this.centre.x), Math.abs(y - this.centre.y)) > OUTER + 1;
-    if (isStale) return;
-    const raster = rasterize(polygons, x, y, 1, RASTER);
+    // The masks come back from the worker (or the frame-sliced fallback) frames later: the ring is
+    // checked again, so a warp in the meantime does not publish a tile it has left behind.
+    const { raster, cut } = await this.masks.rasterize(polygons, x, y, RASTER);
+    const isStaleMasks = !this.isCurrentTile(x, y);
+    if (isStaleMasks) return;
     const tile: WaterTile = {
       x,
       y,
       version: 1,
       polygons,
       raster,
-      cut: dilate(coverage(polygons, x, y, 1, RASTER), RASTER),
+      cut,
       shores: null,
       surface: null,
       walls: null,
@@ -656,6 +747,7 @@ export class WaterLayer implements GroundWater {
       probe: new Float32Array(0),
     };
     this.tiles.set(`${x}/${y}`, tile);
+    this.waterTile = undefined;
     if (polygons.length === 0) return;
     // Levels and walls read the DEM around the tile: its z15 parent, and the parents' neighbours on
     // the sides this quarter touches (samples reach 30 m across the border).
@@ -693,6 +785,11 @@ export class WaterLayer implements GroundWater {
       await work.yield();
       await work.run(this.wallSteps(tile));
     });
+  }
+
+  /** Whether a tile is still in the ring being loaded (OUTER + 1 around the centre) and the layer lives. */
+  private isCurrentTile(x: number, y: number): boolean {
+    return !this.disposed && Math.max(Math.abs(x - this.centre.x), Math.abs(y - this.centre.y)) <= OUTER + 1;
   }
 
   /** A ring densified to SHORE_STEP with the still level at each point. */
@@ -804,11 +901,16 @@ export class WaterLayer implements GroundWater {
     return best;
   }
 
-  /** The DEM ground (local y) at a local point, as groundY reads it, or null if not loaded. */
+  /**
+   * The drawn ground (local y) at a local point, as groundY reads it off a deck, or null if not
+   * loaded: a bridge's bank, so the deck lands where the asphalt beside it is. Why not the DEM's
+   * bilinear height (dem.heightAt) as before: up to 4 m off the drawn triangles, and a deck's end
+   * stood up to 0.73 m off the asphalt 2 m on (0.42 m after: the deck meets the ground at its end,
+   * and the ground falls away past a bank that is the highest within BANK_REACH;
+   * knowledge/terrain-and-geoid.md「PR 2」).
+   */
   private groundLocal(x: number, z: number): number | null {
-    const g = this.frame.toGeodetic(new Vector3(x, 0, z));
-    const h = this.dem.heightAt(g.lat, g.lon);
-    return h === null ? null : this.frame.toLocal(g.lat, g.lon, h).y;
+    return drawnGroundY(this.dem, this.frame, x, z);
   }
 
   private local(gx: number, gy: number, orthometric: number, target = new Vector3()): Vector3 {
@@ -868,7 +970,7 @@ export class WaterLayer implements GroundWater {
     for (let i = 0; i < tidal.length; i += 4)
       probe.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], tidal[i], levels[i]);
     tile.probe = new Float32Array(probe);
-    tile.surface?.removeFromParent();
+    if (tile.surface) retireObject(tile.surface);
     tile.surface?.geometry.dispose();
     tile.surface = mesh;
     this.scene.add(mesh);
@@ -984,7 +1086,7 @@ export class WaterLayer implements GroundWater {
       }
     }
     if (idx.length === 0) {
-      tile.walls?.removeFromParent();
+      if (tile.walls) retireObject(tile.walls);
       tile.walls?.geometry.dispose();
       tile.walls = null;
       return;
@@ -1049,7 +1151,7 @@ export class WaterLayer implements GroundWater {
   private disposeTile(tile: WaterTile): void {
     for (const mesh of [tile.surface, tile.walls]) {
       if (!mesh) continue;
-      this.scene.remove(mesh);
+      retireObject(mesh);
       mesh.geometry.dispose();
     }
     tile.surface = null;
@@ -1221,8 +1323,11 @@ export class WaterLayer implements GroundWater {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.masks.dispose();
     for (const tile of this.tiles.values()) this.disposeTile(tile);
     this.tiles.clear();
+    this.waterTile = undefined;
     this.clearDecks();
     if (this.shoreBody) this.world.removeRigidBody(this.shoreBody);
     this.reflection?.dispose();
@@ -1269,19 +1374,57 @@ function leavingDir(seg: Segment, node: number): Vector3 {
   return b.clone().sub(a).setY(0).normalize();
 }
 
-function nearestOnSegment(seg: Segment, p: Vector3): { s: number; dist: number } {
-  let best = { s: 0, dist: Infinity };
+/**
+ * The nearest point of a segment to p: its s, the distance, and how far p lies past the segment's
+ * start (negative) or end (positive) along the end piece, 0 when it projects inside.
+ */
+function nearestOnSegment(seg: Segment, p: Vector3): { s: number; dist: number; past: number } {
+  let best = { s: 0, dist: Infinity, past: 0 };
+  const last = seg.pts.length - 1;
   for (let i = 1; i < seg.pts.length; i++) {
     const a = seg.pts[i - 1];
     const ex = seg.pts[i].x - a.x;
     const ez = seg.pts[i].z - a.z;
     const len = Math.hypot(ex, ez);
     if (len < 1e-6) continue;
-    const t = Math.min(len, Math.max(0, ((p.x - a.x) * ex + (p.z - a.z) * ez) / len));
+    const along = ((p.x - a.x) * ex + (p.z - a.z) * ez) / len;
+    const t = Math.min(len, Math.max(0, along));
     const dist = Math.hypot(a.x + (ex / len) * t - p.x, a.z + (ez / len) * t - p.z);
-    if (dist < best.dist) best = { s: seg.cum[i - 1] + t, dist };
+    if (dist >= best.dist) continue;
+    const isBeforeStart = i === 1 && along < 0;
+    const isAfterEnd = i === last && along > len;
+    best = { s: seg.cum[i - 1] + t, dist, past: isBeforeStart ? along : isAfterEnd ? along - len : 0 };
   }
   return best;
+}
+
+/**
+ * Where p is on a span's deck (deckAt, the rails' otherDeckAt), or null off it: within `half` of the
+ * centre line between s0 and s1, and not past an end that stops at a node no other span reaches.
+ * Why not the clamp alone as before: at a node end every point within `half` past the node counted
+ * as deck, a disc no slab is drawn on, and with the ends landed at nodes (bankFrom) the streets
+ * meeting there read a deck under or over their asphalt (1.1–1.3 m by 日本橋川 on a sloping shore).
+ * Why keep it where another span reaches the node: it fills the wedge outside an angled joint over
+ * the water, which neither piece's slab covers.
+ */
+function deckHit(span: Span, p: Vector3): { s: number } | null {
+  const hit = nearestOnSegment(span.seg, p);
+  const isOnDeck = hit.dist <= span.half && hit.s >= span.s0 && hit.s <= span.s1;
+  if (!isOnDeck) return null;
+  const isPastOpenEnd = (span.open[0] && hit.past < 0) || (span.open[1] && hit.past > 0);
+  return isPastOpenEnd ? null : hit;
+}
+
+/** Marks each span's ends that stop at a node (within END_SLACK) no other span reaches there. */
+function markOpenEnds(spans: Span[]): void {
+  const reaches = (o: Span, node: number) =>
+    (o.seg.from === node && o.s0 <= END_SLACK) || (o.seg.to === node && o.s1 >= o.seg.length - END_SLACK);
+  for (const span of spans) {
+    const isAtStart = span.s0 <= END_SLACK;
+    const isAtEnd = span.s1 >= span.seg.length - END_SLACK;
+    const isJoined = (node: number) => spans.some((o) => o !== span && reaches(o, node));
+    span.open = [isAtStart && !isJoined(span.seg.from), isAtEnd && !isJoined(span.seg.to)];
+  }
 }
 
 function profileAt(span: Span, s: number): number {

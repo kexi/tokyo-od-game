@@ -1,13 +1,15 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Quaternion, Vector3 } from "../src/gpu/math";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { charmOf, DEFAULT_PREFS, loadPrefs } from "../src/game/controlsHelp";
+import { charmOf, DEFAULT_PREFS, loadPrefs, SEAT_RANGE } from "../src/game/controlsHelp";
 import {
+  BODIES,
   CharmRig,
   type CharmKind,
   CORDS,
   cordLayout,
   DEFAULT_CABIN,
+  DEFAULT_EYE,
   frameStep,
   MAX_ACCEL,
   twistAngle,
@@ -262,6 +264,95 @@ describe("the charms on their cords (Rapier, headless)", () => {
     expect(later[1].position.distanceTo(settled[1])).toBeLessThan(0.00005);
     // Pouch on the driver's side (−X), the bear beside it, kept apart by their contact.
     expect(later[0].position.x).toBeLessThan(later[1].position.x - 0.02);
+  });
+});
+
+/** Does the segment from `a` to `b` pass through the box (centre, half sizes, rotation)? */
+function crossesBox(a: Vector3, b: Vector3, box: { centre: Vector3; half: Vector3; rotation: Quaternion }) {
+  const inv = box.rotation.clone().invert();
+  const p = a.clone().sub(box.centre).applyQuaternion(inv);
+  const d = b.clone().sub(a).applyQuaternion(inv);
+  let t0 = 0;
+  let t1 = 1;
+  for (const axis of ["x", "y", "z"] as const) {
+    if (Math.abs(d[axis]) < 1e-12) {
+      if (Math.abs(p[axis]) > box.half[axis]) return false;
+      continue;
+    }
+    const ta = (-box.half[axis] - p[axis]) / d[axis];
+    const tb = (box.half[axis] - p[axis]) / d[axis];
+    t0 = Math.max(t0, Math.min(ta, tb));
+    t1 = Math.min(t1, Math.max(ta, tb));
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/** Points over a charm's face (its collider's front, 3 across × 5 down), in the car's frame. */
+function facePoints(kind: CharmKind, pose: { position: Vector3; quaternion: Quaternion }): Vector3[] {
+  const shape = BODIES[kind].shape;
+  const [w, top, bottom, z] =
+    shape.kind === "box"
+      ? [shape.half[0], shape.at[1] + shape.half[1], shape.at[1] - shape.half[1], shape.half[2]]
+      : [shape.radius, shape.at[1] + shape.halfHeight, shape.at[1] - shape.halfHeight, shape.radius];
+  const points: Vector3[] = [];
+  for (const x of [-w, 0, w])
+    for (let i = 0; i <= 4; i++)
+      points.push(
+        new Vector3(x, top + ((bottom - top) * i) / 4, z).applyQuaternion(pose.quaternion).add(pose.position),
+      );
+  return points;
+}
+
+describe("from the driver's seat", () => {
+  beforeAll(async () => {
+    await RAPIER.init();
+  });
+  const rigs: CharmRig[] = [];
+  afterEach(() => {
+    for (const r of rigs.splice(0)) r.dispose();
+  });
+  const settle = (kinds: CharmKind[]) => {
+    const rig = new CharmRig(DEFAULT_CABIN, kinds);
+    rigs.push(rig);
+    const still = sample();
+    rig.follow(still, 0);
+    for (let i = 0; i < 180; i++) rig.follow(still, H);
+    return rig.poses();
+  };
+  // Every corner of 座席の調整 and the seat as modelled.
+  const eyes = [SEAT_RANGE.up[0], 0, SEAT_RANGE.up[1]].flatMap((up) =>
+    [SEAT_RANGE.back[0], 0, SEAT_RANGE.back[1]].map((back) =>
+      DEFAULT_EYE.clone().add(new Vector3(0, up, -back)),
+    ),
+  );
+
+  it("sees every charm whole below the mirror, however the seat is set", () => {
+    // The knot is behind the mirror, ~20 cm from the eye: on the 9–10 cm cords the お守り had,
+    // the housing hid up to 58% of it with the seat raised.
+    for (const kinds of [["plush"], ["omamori"], ["omamori", "plush"]] as CharmKind[][]) {
+      const poses = settle(kinds);
+      for (const [i, kind] of kinds.entries())
+        for (const eye of eyes)
+          for (const p of facePoints(kind, poses[i]))
+            expect(crossesBox(eye, p, DEFAULT_CABIN.housing), `${kinds.join("+")}: ${kind}`).toBe(false);
+    }
+  });
+
+  it("hangs the pair across the line of sight, so the pouch does not hide the bear", () => {
+    const [pouch, bear] = settle(["omamori", "plush"]);
+    const o = BODIES.omamori.shape;
+    if (o.kind !== "box") throw new Error("the お守り is a box");
+    const pouchBox = {
+      centre: new Vector3(...o.at).applyQuaternion(pouch.quaternion).add(pouch.position),
+      half: new Vector3(...o.half),
+      rotation: pouch.quaternion,
+    };
+    for (const eye of eyes) {
+      const points = facePoints("plush", bear);
+      const hidden = points.filter((p) => crossesBox(eye, p, pouchBox)).length;
+      expect(hidden / points.length).toBeLessThanOrEqual(0.2);
+    }
   });
 });
 

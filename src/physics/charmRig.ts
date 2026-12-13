@@ -83,20 +83,32 @@ export const BODIES: Record<CharmKind, CharmBody> = { plush: PLUSH, omamori: OMA
  * Cords: 3 mm braided cord in segments of 2–2.5 cm. Each segment is heavier than real cord
  * (0.3–0.5 g against ~0.08 g). Why not the real mass: at 400:1 to the plush the iterative solver
  * lets the chain stretch and buzz; at 60:1 the 12 cm cord stretches 1.4 mm.
+ *
+ * How long: the knot is behind the mirror (as the driver sees it) and only ~20 cm from the eye, so
+ * the mirror hides whatever hangs within a couple of centimetres of its lower edge, more so with
+ * the seat raised (controlsHelp SEAT_RANGE). On 12 cm cords both charms hang wholly below it from
+ * every seat height (tests/mirrorCharm.test.ts); the お守り on a 9–10 cm cord was up to 58% hidden.
  */
 export const CORDS: Record<"single" | "pair", Record<CharmKind, CordSpec>> = {
-  // Alone: the bear's head 2.5 cm under the mirror; the pouch on a shorter cord.
+  // Alone: the bear's head 2.5 cm under the mirror, the pouch's knot as low.
   single: {
     plush: { segments: 5, segment: 0.024, radius: 0.0015, mass: 0.0005 },
-    omamori: { segments: 4, segment: 0.025, radius: 0.0015, mass: 0.0003 },
+    omamori: { segments: 5, segment: 0.024, radius: 0.0015, mass: 0.0003 },
   },
-  // Together on the one stay: side by side on their own cords, the pouch a little higher; they
-  // lean on each other and splay apart a little, as two charms on one stay do.
+  // Together: side by side along the mirror (PAIR_SPREAD), on cords as long as when alone.
   pair: {
     plush: { segments: 5, segment: 0.025, radius: 0.0015, mass: 0.0005 },
-    omamori: { segments: 4, segment: 0.0225, radius: 0.0015, mass: 0.0003 },
+    omamori: { segments: 5, segment: 0.024, radius: 0.0015, mass: 0.0003 },
   },
 };
+
+/**
+ * When both hang, their knots sit this far either side of the stay along the mirror's width (m):
+ * the mirror faces the driver, so that is across the driver's line of sight and neither hides the
+ * other. 12 mm apart along the car's X, as before, put the bear behind the pouch (64% hidden):
+ * from the driver's seat the knot is 56° to the left, nearly along X.
+ */
+export const PAIR_SPREAD = 0.025;
 
 /** Where the charms hang and what they can touch, in the car's frame (+Y up, +Z forward, +X left). */
 export type Cabin = {
@@ -148,11 +160,14 @@ export function cabinFromMirror(centre: Vector3, normal: Vector3, eye: Vector3):
   };
 }
 
+/** cockpit.glb's DriverEye in the car's frame (the seat as modelled, before 座席の調整). */
+export const DEFAULT_EYE = new Vector3(-0.37, 0.351, -0.073);
+
 /** Mirror_Rear and the eye as cockpit.glb has them (for tests and before the model loads). */
 export const DEFAULT_CABIN = cabinFromMirror(
-  new Vector3(-0.012, 0.444, 0.1325),
-  new Vector3(-0.3733, -0.1448, -0.9163),
-  new Vector3(-0.37, 0.351, -0.073),
+  new Vector3(-0.012, 0.4441, 0.1323),
+  new Vector3(-0.487, -0.1425, -0.8617),
+  DEFAULT_EYE,
 );
 
 /**
@@ -300,10 +315,12 @@ export class CharmRig {
     this.anchor = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
     this.addCabin();
     const layout = kinds.length > 1 ? CORDS.pair : CORDS.single;
-    // Side by side on the stay when both hang: their knots 12 mm either side, along the car's X.
+    // Side by side when both hang: the first on the driver's side (the housing's +X), the second
+    // on the passenger's, PAIR_SPREAD either side of the stay along the mirror's width.
+    const across = new Vector3(1, 0, 0).applyQuaternion(cabin.housing.rotation);
     for (const [i, kind] of kinds.entries()) {
-      const side = kinds.length > 1 ? (i === 0 ? -0.012 : 0.012) : 0;
-      this.addChain(kind, layout[kind], new Vector3(side, 0, 0));
+      const side = kinds.length > 1 ? (i === 0 ? PAIR_SPREAD : -PAIR_SPREAD) : 0;
+      this.addChain(kind, layout[kind], across.clone().multiplyScalar(side));
     }
     this.seat(new Quaternion());
   }

@@ -82,15 +82,27 @@ assets:
 
   - id: sign-plates
     name: 道路標識の板と支柱
-    purpose: 実寸の標識板（円・逆三角・正方形・一方通行など）と支柱・取付金具。図柄は実行時に sign-textures を貼る。
+    purpose: >-
+      実寸の標識板（円・逆三角・正方形・一方通行など）と、取付の単位部材（1 m の支柱 SignPostUnit・笠 SignPostCap・
+      1 m のレール SignRail・U バンド SignBand・信号柱の共架バンド SignalBand・壁高欄の金具 BarrierBracket・桁の吊り金具
+      GirderHanger）。図柄は実行時に sign-textures を貼り、部材は src/signs/mount.ts の resolveMount が伸ばす・並べる。
     kind: model
     files: [public/models/signs.glb]
     generator: { script: scripts/blender/signs.py, recipe: make-sign-model }
     made_by: blender-cli
-    source: 自作（bpy で手続きモデリング。板の寸法は道路標識、区画線及び道路標示に関する命令 別表第二による）
+    source: >-
+      自作（bpy で手続きモデリング。板の種類・形・寸法は sign-registry の plates（src/signs/plates.ts）を読む。
+      寸法は道路標識、区画線及び道路標示に関する命令 別表第二と警察庁「交通規制基準」による）
     license: repo
     used_by: [src/world/signs.ts]
-    docs: [knowledge/car-model-blender.md, knowledge/road-markings-and-signs.md]
+    inputs: [sign-registry]
+    docs: [knowledge/sign-system.md, knowledge/car-model-blender.md, knowledge/road-markings-and-signs.md]
+    notes: >-
+      G2 から板を src/signs/plates.ts の宣言から作る（それまでは signs.py に寸法を直書き）。移したあとの出力が
+      移す前の signs.glb とバイト一致することを確かめた（knowledge/sign-system.md）。ノード名は互換のため固定。
+      G4 で単位部材のノードを末尾に足した。既存のノード（板・Post・Bracket）は符号化済みの頂点までバイト一致のまま
+      （Post・Bracket はゲームでは使わなくなったが互換のため残す）。部材の径は仮定（mount.ts の MEMBER_SIZES、
+      tests/signMount.test.ts が signs.py の定数と照合）。
 
   - id: human
     name: 歩行者
@@ -107,7 +119,7 @@ assets:
 
   - id: signals
     name: 信号機
-    purpose: 交差点の車両用 LED 3 灯横型・歩行者用 2 灯縦型の灯器と、信号柱・アーム。点灯はゲームがレンズの色で切り替える。
+    purpose: 交差点と単路の横断歩道の車両用 LED 3 灯横型・歩行者用 2 灯縦型の灯器、信号柱・アーム、単路の押ボタン式の柱に付ける歩行者用押ボタン箱（おまちください灯つき）。点灯はゲームがレンズの色で切り替える。右折矢印段付きは右折専用車線のある交差点に出す。縦型 3 灯と左折・直進・右折の矢印段付きの灯器も入っているが、ゲームではまだ出さない。
     kind: model
     files: [public/models/signals.glb]
     generator: { script: scripts/blender/signals.py, recipe: make-signal-model }
@@ -115,8 +127,20 @@ assets:
     source: 自作（bpy で手続きモデリング。外部の 3D 素材は使っていない）
     license: repo
     used_by: [src/world/signalModels.ts]
-    inputs: [signal-textures]
-    docs: [knowledge/car-model-blender.md]
+    inputs: [signal-heads, signal-textures]
+    docs: [knowledge/signal-system.md, knowledge/car-model-blender.md]
+
+  - id: signal-heads
+    name: 信号灯器の型と灯の配置
+    purpose: src/signals の灯器の宣言から書き出した、灯器ごとの寸法・灯の位置（施行令第3条の並び）・取付の値と、押ボタン箱の寸法・取付高さ。Blender の信号機スクリプトが読む。
+    kind: data
+    files: [assets/signals/heads.json]
+    generator: { script: scripts/signals.ts, recipe: make-signal-layout }
+    made_by: procedural
+    source: 自作（src/signals/heads.ts・mounts.ts から生成。灯器の寸法はゲームの従来値で、規格の一次情報は未確認。押ボタン箱の高さ 200 mm・地上 900 mm 以上は岐阜県警察「交通安全施設整備工事共通仕様書（信号機及び交通管制システム工事編）」第5節の標準設置姿図、幅・奥行き・ボタンと灯の寸法は仮定）
+    license: repo
+    used_by: []
+    docs: [knowledge/signal-system.md]
 
   - id: ambulance
     name: 救急車
@@ -206,11 +230,10 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。ブランドのロゴは入れていない）
     license: repo
-    used_by: []
+    used_by: [src/world/strollerModel.ts]
     inputs: [stroller-textures]
-    docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 2026-10-05 時点でゲームはまだ読み込んでいない。
+    docs: [knowledge/street-characters-blender.md, knowledge/bicycles-and-strollers.md]
+    notes: 2026-12-04（PR S1）から歩行者の一部が押して歩く（src/world/pedestrians.ts）。押す姿勢・車輪の半径・ハンドルの位置は strollerModel.ts の定数で持ち、tests/strollers.test.ts が glb の extras と突き合わせる。
 
   - id: bicycle
     name: 自転車（ママチャリ・クロスバイク）
@@ -221,11 +244,10 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。大きさは普通自転車の範囲、ブランドのロゴは入れていない）
     license: repo
-    used_by: []
+    used_by: [src/world/bicycleModel.ts, src/world/pedestrians.ts]
     inputs: [bicycle-textures]
     docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 2026-10-05 時点でゲームはまだ読み込んでいない。
+    notes: 2026-12-05（PR M1）からゲームが起動時に読み込む。PR P1 から JARTIC 81（普通自転車歩道通行可）の歩道を歩行者の仲間として走る（src/world/pedestrians.ts）。車道にはまだ出さない（B1）。開発ビルドのデバッグのフック（視点表 scripts/qa/views/street-life.json）でも置ける。乗る人の姿勢は glb の extras を読み、tests/bicycleModel.test.ts がペダル・握り・腰の位置と突き合わせる。
 
   - id: smartphone
     name: スマートフォン（撮影する通行人）
@@ -382,6 +404,83 @@ assets:
       近景の材質（TS_BrickRed ほか）は agy のテクスチャができるまで単色の仮の色。UV はタイル単位のワールド座標で、
       材質ごとのテクスチャの大きさ・タイル寸法は knowledge/tokyo-station-blender.md の「テクスチャの依頼書」にある。
 
+  - id: tokyo-tocho
+    name: 東京都庁第一本庁舎
+    purpose: >-
+      西新宿に実寸（最高部 243.4 m）で立つ都庁第一本庁舎。低層部の上で分かれる双塔（「33 階で分かれる」は一次情報で未確認）、45° 回した上層、北塔の無線塔。
+      夜は塔頂部の投光と執務室の窓。遠くでは箱のシルエットに替える。
+    kind: model
+    files: [public/models/tokyo_tocho.glb, public/models/tokyo_tocho_far.glb]
+    generator:
+      script: [scripts/blender/landmarks.py, scripts/blender/major_buildings.py]
+      recipe: make-all-landmark-models
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。高さ・階数は東京都財務局の公表値、平面は OpenStreetMap、段の高さと平面の
+      段差は PLATEAU LOD2 の断面、見た目は Wikimedia Commons の写真で確かめた。写真の画素は使っていない。
+    license: [repo, PDL-1.0, ODbL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [major-building-textures]
+    docs: [knowledge/major-buildings-blender.md]
+    notes: 配置と点灯時刻は landmark-placements（public/data/landmarks.json）。_far.glb は遠景だけの別ファイル。
+
+  - id: national-diet
+    name: 国会議事堂
+    purpose: >-
+      永田町に実寸（幅 206.36 m・奥行 88.63 m・中央塔 65.45 m）で立つ国会議事堂。両翼・中庭・中央の柱廊と
+      段々のピラミッド屋根の塔。夜は残業の窓と外灯の照り返し。
+    kind: model
+    files: [public/models/national_diet.glb, public/models/national_diet_far.glb]
+    generator:
+      script: [scripts/blender/landmarks.py, scripts/blender/major_buildings.py]
+      recipe: make-all-landmark-models
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。寸法は衆議院・参議院の公表値、平面と中庭は OpenStreetMap、塔の段の高さは
+      Wikimedia Commons の正面写真で測った。PLATEAU には議事堂が無い。紋章・院名の文字は入れていない。
+    license: [repo, ODbL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [major-building-textures]
+    docs: [knowledge/major-buildings-blender.md]
+
+  - id: tokyo-intl-exhibition
+    name: 東京国際展示場 会議棟
+    purpose: >-
+      有明に実寸（高さ 58 m）で立つ展示場の会議棟。4 本の柱に載る 4 つの逆ピラミッドとその間のガラスの吹き抜け。
+      夜は逆三角形の照り返しと吹き抜けの明かり。
+    kind: model
+    files: [public/models/tokyo_intl_exhibition.glb, public/models/tokyo_intl_exhibition_far.glb]
+    generator:
+      script: [scripts/blender/landmarks.py, scripts/blender/major_buildings.py]
+      recipe: make-all-landmark-models
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。逆ピラミッドの段と柱は OpenStreetMap の building:part、高さは観光公式と
+      Wikipedia、デッキ高は PLATEAU LOD2、外装は Wikimedia Commons の写真で確かめた。施設名・ロゴは入れていない。
+    license: [repo, PDL-1.0, ODbL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [major-building-textures]
+    docs: [knowledge/major-buildings-blender.md]
+
+  - id: national-stadium
+    name: 国立競技場
+    purpose: >-
+      霞ヶ丘町に実寸（最高 47.35 m・南北約 350 m）で立つ 2019 年竣工の国立競技場。木の軒庇 3 段、屋根と開口、
+      3 層のスタンド、トラックと芝。夜は軒庇の木の照り返し。
+    kind: model
+    files: [public/models/national_stadium.glb, public/models/national_stadium_far.glb]
+    generator:
+      script: [scripts/blender/landmarks.py, scripts/blender/major_buildings.py]
+      recipe: make-all-landmark-models
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。高さは JIA 建築賞の設計概要、外形・席数は JSC、平面と屋根の開口・軒庇の高さは
+      PLATEAU LOD2 の断面と OpenStreetMap から取った。命名権の名称・ロゴは入れていない。
+    license: [repo, PDL-1.0, ODbL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [major-building-textures]
+    docs: [knowledge/major-buildings-blender.md]
+
   - id: orbis
     name: オービス（速度違反自動取締装置）と予告看板
     purpose: 道路の上の門型（車線ごとのカメラとストロボ）・狭い道の柱型と、その手前の「スピード落せ 自動速度取締機設置路線」の看板。撮影するとその車線のストロボが光る。
@@ -395,6 +494,155 @@ assets:
     inputs: [orbis-textures]
     docs: [knowledge/orbis.md]
     notes: 梁（GantryBeam）は長さ 1 で、ゲームが車道の幅に伸ばす。配置の元データは public/data/police.json の orbis（OSM、ODbL）。
+
+  - id: rooftop-parts
+    name: 屋上の設備
+    purpose: >-
+      中高層のビルの平らな天面に載る、階段室・昇降機の機械室・高置水槽（FRP パネル）・キュービクル・室外機（ビル用マルチと小型）・冷却塔・
+      屋上広告の骨組み・手すり・パラペット。ゲームが部品ごとにインスタンス描画する。
+    kind: model
+    files: [public/models/rooftop_parts.glb]
+    generator: { script: scripts/blender/rooftop_parts.py, recipe: make-rooftop-models }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は一般的な大きさの仮定。外部の 3D 素材・写真は使わず、メーカー名・ロゴ・文字は入れていない。屋上広告は骨組みだけで面が無い）
+    license: repo
+    used_by: [src/world/rooftops.ts]
+    inputs: [rooftop-parts-spec]
+    docs: [knowledge/rooftops.md]
+    notes: 寸法は assets/rooftops/parts.json（src/world/rooftopSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。どの建物に何を置くかは src/world/rooftopRules.ts、置き場所は rooftopPlan.ts が決める。
+
+  - id: rooftop-parts-spec
+    name: 屋上の設備の寸法
+    purpose: src/world/rooftopSpec.ts から書き出した部品の幅・高さ・奥行。Blender のスクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/rooftops/parts.json]
+    generator: { script: scripts/rooftopSpec.ts, recipe: make-rooftop-models }
+    made_by: procedural
+    source: 自作（src/world/rooftopSpec.ts から生成。仮定は knowledge/rooftops.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/rooftops.md]
+
+  - id: utility-pole
+    name: 電柱（配電柱）
+    purpose: >-
+      住宅街の道の片側に立つコンクリートの配電柱。テーパーの柱・黄黒の巻き・腕金と高圧ピンがいし・低圧のラック・通信線の金具・足場ボルト、
+      一部の柱にだけ付く柱上変圧器と通信線の接続箱、遠景の単純な柱。ゲームが部品ごとにインスタンス描画し、柱の間に電線を張る。
+    kind: model
+    files: [public/models/utility_pole.glb]
+    generator: { script: scripts/blender/utility_pole.py, recipe: make-utility-pole-model }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は JIS A 5373 の 14 m 柱の末口・テーパーと、総務省の資料の共用柱の図の装柱の高さ。外部の 3D 素材・写真は使わず、電力会社・通信会社の名前・ロゴ・柱番号札の文字は入れていない）
+    license: repo
+    used_by: [src/world/utilityPoles.ts]
+    inputs: [utility-pole-spec]
+    docs: [knowledge/utility-poles.md]
+    notes: 寸法は assets/poles/pole.json（src/world/utilityPoleSpec.ts から生成）から読み、glb の extras の specSha256 にその SHA-256 を書く。置き場所は src/world/utilityPoles.ts が道路網から決める。
+
+  - id: utility-pole-spec
+    name: 電柱の寸法と電線の取付位置
+    purpose: src/world/utilityPoleSpec.ts から書き出した電柱の高さ・半径・腕金・がいし・低圧・通信線・変圧器の位置。Blender の電柱スクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/poles/pole.json]
+    generator: { script: scripts/utilityPoleSpec.ts, recipe: make-utility-pole-model }
+    made_by: procedural
+    source: 自作（src/world/utilityPoleSpec.ts から生成。出典と仮定は knowledge/utility-poles.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/utility-poles.md]
+
+  - id: pole-poster-textures
+    name: 電柱の貼り紙・はり札の図柄
+    purpose: 住宅街の電柱に貼られた怪しいチラシ（即日融資・土地買います・不用品回収・霊視など）と迷い猫の貼り紙、はがされた跡、針金で留めた聖書の言葉などの板。チラシ 16 面（256×384 px、4×4）と板 8 面（128×384 px、8×1）を 1 枚に並べ、ゲームが 2 つのテクスチャ配列に切り分けて近い柱に貼る。はがされた跡は透明で切り抜く。
+    kind: texture
+    files: [assets/poles/textures/posters.png]
+    generator: { script: scripts/textures/pole_poster_textures.py, recipe: make-pole-poster-textures }
+    made_by: procedural
+    source: 自作（Pillow で描画。文言はこの種の貼り紙によくある一般的な言い回しで、会社・団体・人・ロゴ・URL は書かない。電話番号は市外局番の次が 0 で始まり、日本の番号計画ではかからない番号（tests/polePosters.test.ts）。聖書の言葉は短い句の要約で、配布団体の名前は書かない。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: [src/world/polePosters.ts]
+    inputs: [pole-poster-art, noto-sans-jp]
+    docs: [knowledge/pole-posters.md]
+
+  - id: pole-poster-art
+    name: 電柱の貼り紙・はり札の文言と配色
+    purpose: src/world/polePosterArt.ts から書き出した、貼り紙・はり札の文言・配色・飾り・シートの割り付け。図柄のスクリプトが読む（ゲームは同じ一覧を TS から読む）。
+    kind: data
+    files: [assets/poles/posters.json]
+    generator: { script: scripts/polePosterArt.ts, recipe: make-pole-poster-textures }
+    made_by: procedural
+    source: 自作（src/world/polePosterArt.ts から生成。文言はすべて架空・一般的な言い回し）
+    license: repo
+    used_by: []
+    docs: [knowledge/pole-posters.md]
+
+  - id: signboard-textures
+    name: 袖看板の図柄
+    purpose: 雑居ビル・商店の道路側の壁から突き出す袖看板の面。架空の店 48 軒を 128×384 px ずつ 8×6 に並べた 1 枚で、ゲームがテクスチャ配列に切り分けて貼り、夜は営業中の店だけ内照で光らせる。
+    kind: texture
+    files: [assets/signboards/textures/signboards.png]
+    generator: { script: scripts/textures/signboard_textures.py, recipe: make-signboard-textures }
+    made_by: procedural
+    source: 自作（Pillow で縦書きを描画。店名はこのゲームのために作った架空の名前で、業種は一般名詞。実在の店・企業の名称・ロゴは使わず、チェーン名との照合は tests/signboards.test.ts。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: [src/world/signboards.ts]
+    inputs: [signboard-shops, noto-sans-jp]
+    docs: [knowledge/signboards.md]
+
+  - id: signboard-shops
+    name: 袖看板の架空の店の一覧
+    purpose: src/world/signboardShops.ts から書き出した、袖看板の業種・店名・色・割り付け。図柄のスクリプトが読む（ゲームは同じ一覧を TS から読む）。
+    kind: data
+    files: [assets/signboards/shops.json]
+    generator: { script: scripts/signboardShops.ts, recipe: make-signboard-textures }
+    made_by: procedural
+    source: 自作（src/world/signboardShops.ts から生成。店名はすべて架空）
+    license: repo
+    used_by: []
+    docs: [knowledge/signboards.md]
+
+  - id: street-trees
+    name: 街路樹（円錐形・箒形・丸形・小高木・傘形・枝垂れ）
+    purpose: >-
+      都道・国道・広い区道の歩道に並ぶ街路樹。樹形 6 種をそれぞれ近景・中景・遠景の 3 段で持ち、幹・枝・植樹桝・葉の房を 1 つのメッシュにまとめる。
+      ゲームが樹種ごとの樹高・枝張に拡大し、日付から葉の色と量を決めてインスタンス描画する（芽吹き・花・紅葉・落葉）。
+    kind: model
+    files: [public/models/street_trees.glb]
+    generator: { script: scripts/blender/street_trees.py, recipe: make-street-tree-model }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。大きさは東京都建設局「都道の街路樹」の種ごとの樹高・枝張の中央値のあたり。外部の 3D 素材・写真は使っていない）
+    license: repo
+    used_by: [src/world/streetTrees.ts]
+    inputs: [street-tree-atlas, street-tree-forms]
+    docs: [knowledge/street-trees.md]
+    notes: >-
+      2 組目の UV が「葉の落ちる順番（0 は幹、−0.4 は細い枝、−1 は植樹桝）」と「陰り」を持つ。寸法は assets/trees/forms.json から読み、glb の extras の
+      specSha256 にその SHA-256 を書く。位置のデータ（public/data/trees）は東京都のオープンデータで、public/data/trees/LICENSE.txt に出典がある。
+
+  - id: street-tree-atlas
+    name: 街路樹の葉と樹皮の図柄
+    purpose: 葉の房（広葉・小さい葉・イチョウ・柳の枝）、冬の小枝、樹皮、植樹桝の土と縁、遠景の樹冠（葉のある時と無い時）を 4 × 4 に並べたアルファ付きの図柄。葉は灰色で描き、ゲームが日付の色を掛ける。
+    kind: texture
+    files: [assets/trees/textures/tree_atlas.png]
+    generator: { script: scripts/textures/tree_textures.py, recipe: make-street-tree-model }
+    made_by: procedural
+    source: 自作（scripts/textures/tree_textures.py が固定の種から手続き生成。写真は使っていない）
+    license: repo
+    used_by: []
+    docs: [knowledge/street-trees.md]
+    notes: public/models/street_trees.glb に埋め込まれる。
+
+  - id: street-tree-forms
+    name: 街路樹の樹形の寸法
+    purpose: src/world/streetTreeSpec.ts から書き出した樹形ごとの高さ・枝張・枝下・幹の太さと植樹桝の大きさ。Blender の街路樹スクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/trees/forms.json]
+    generator: { script: scripts/streetTreeSpec.ts, recipe: make-street-tree-model }
+    made_by: procedural
+    source: 自作（src/world/streetTreeSpec.ts から生成。出典と仮定は knowledge/street-trees.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/street-trees.md]
 
   - id: portable-orbis
     name: 可搬式オービス（可搬式速度違反自動取締装置）
@@ -411,7 +659,9 @@ assets:
 
   - id: guide-sign-model
     name: 案内標識の支柱・腕・標示板
-    purpose: 方面及び方向（108 系）の案内標識を立てる片持式（F 形）の支柱と腕、路側式の支柱、1 × 1 m の標示板。ゲームが標識ごとに伸縮してインスタンス描画する。
+    purpose: >-
+      方面及び方向（108 系）の案内標識を立てる片持式（F 形）の支柱と腕、路側式の支柱、1 × 1 m の標示板と、門型の脚
+      （GantryLeg・GantryFoot）と梁の 1 m の節（GantryTruss）。ゲームが標識ごとに伸縮・反復してインスタンス描画する。
     kind: model
     files: [public/models/guide_signs.glb]
     generator: { script: scripts/blender/guide_signs.py, recipe: make-guide-sign-model }
@@ -419,8 +669,11 @@ assets:
     source: 自作（bpy で手続きモデリング。寸法は道路標識設置基準の設置高さと一般的な F 形柱の鋼管径。外部の 3D 素材・写真は使っていない）
     license: repo
     used_by: [src/world/guideSigns.ts]
-    docs: [knowledge/road-markings-and-signs.md]
-    notes: 板の面（GuideFace）は実行時に src/world/guideArt.ts が標識ごとに描く。腕（GuideArm）と板は長さ 1 で、ゲームが伸ばす。
+    docs: [knowledge/road-markings-and-signs.md, knowledge/sign-system.md]
+    notes: >-
+      板の面（GuideFace）は実行時に src/world/guideArt.ts が標識ごとに描く。腕（GuideArm）と板は長さ 1 で、ゲームが伸ばす。
+      配置は G4 から src/signs/mount.ts の resolveMount（片持式 cantilever-f・路側式 double-post）。門型の部材は G6（都市高速）
+      まで使わない。既存のノードは G4 の前とバイト一致。
 
   - id: mirror-charms
     name: ミラーの飾り（ぬいぐるみ・お守り）
@@ -450,9 +703,54 @@ assets:
     docs: [assets/car/textures/README.md, knowledge/car-model-blender.md]
     notes: agy への委譲ジョブ agy-7b811c で作り、システムフォントの使用とフォールバックを Claude Code が直した。grille.png は cockpit とパトカーも使う。
 
+  - id: kerbside-parts
+    name: 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン）
+    purpose: >-
+      道の脇に並ぶ飲み物の自動販売機（光る窓 2 種）、空き容器の回収箱、スタンドを立てたママチャリ、家の前や路肩に停めた軽ワゴン。
+      ゲームが部品ごとにインスタンス描画し、色を 1 台ずつ変える。
+    kind: model
+    files: [public/models/kerbside.glb]
+    generator: { script: scripts/blender/kerbside_parts.py, recipe: make-kerbside-models }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機の一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカーの名前・ロゴ・車種の形は入れていない。ナンバープレートは無地）
+    license: repo
+    used_by: [src/world/kerbside.ts]
+    inputs: [kerbside-parts-spec, vending-display]
+    docs: [knowledge/kerbside.md]
+    notes: 寸法は assets/kerbside/parts.json（src/world/kerbsideSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。普通車は car.glb の CarLow を使う。
+
+  - id: kerbside-parts-spec
+    name: 路肩の小物の寸法
+    purpose: src/world/kerbsideSpec.ts から書き出した自販機・回収箱・自転車・軽自動車・普通車の大きさ。Blender のスクリプトが読む（ゲームは同じ値を TS から読む）。
+    kind: data
+    files: [assets/kerbside/parts.json]
+    generator: { script: scripts/kerbsideSpec.ts, recipe: make-kerbside-models }
+    made_by: procedural
+    source: 自作（src/world/kerbsideSpec.ts から生成。出典と仮定は knowledge/kerbside.md）
+    license: repo
+    used_by: []
+    docs: [knowledge/kerbside.md]
+
+  - id: vending-display
+    name: 自販機の光る窓の図柄
+    purpose: 自販機の前面の窓 2 種（3 段の飲み物・値札・つめたい／あたたかいの帯）。kerbside-parts に埋め込み、夜はこの絵のまま光る。
+    kind: texture
+    files: [assets/kerbside/textures/vending_display.png]
+    generator: { script: scripts/textures/vending_textures.py, recipe: make-kerbside-models }
+    made_by: procedural
+    source: 自作（Pillow で無地の缶・ボトルを描画。文字は一般名詞の「ドリンク」「つめたい」「あたたかい」と値段だけで、飲料メーカー・商品の名前・ロゴ・配色の写しは無い。文字は Noto Sans JP を画像に描いたもの）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/kerbside.md]
+
   - id: sign-textures
     name: 道路標識の図柄
-    purpose: 別表第一の番号ごとの道路標識の図柄 345 枚。実行時に sign-plates の板へ貼る（どの番号がどのファイルかは sign-catalog）。
+    purpose: >-
+      別表第一の番号ごとの道路標識の図柄 345 枚と、ゲームが通行禁止の標識の下に吊る補助標識 502 日・時間の図柄 388 枚
+      （502_h<文言のハッシュ>.png、16 色のパレット PNG）。実行時に sign-plates の板へ貼る（どの番号がどのファイルかは sign-registry）。
+      G3 から、置いた図柄だけを配列テクスチャの層（256 px、90 cm の板は 512 px）に縮めて載せ、SignFaceMaterial が層を選ぶ
+      （src/world/signFaces.ts）。
     kind: texture
     files: [assets/signs/textures/*.png]
     generator: { script: scripts/textures/sign_textures.py, recipe: make-sign-textures }
@@ -460,9 +758,14 @@ assets:
     source: 自作（手続き生成）。様式・色・寸法は道路標識、区画線及び道路標示に関する命令 別表第二（e-Gov、2026-09-01 施行版）による。
     license: repo
     used_by: [src/world/signs.ts]
-    inputs: [noto-sans-jp]
-    docs: [assets/signs/textures/README.md, knowledge/road-markings-and-signs.md]
-    notes: 最初の 24 種は agy への 2 回目の委譲で作り、残りは Claude Code が scripts/textures/signs/ に群ごとに足した。
+    inputs: [noto-sans-jp, sign-registry]
+    docs: [assets/signs/textures/README.md, knowledge/road-markings-and-signs.md, knowledge/sign-system.md]
+    notes: >-
+      最初の 24 種は agy への 2 回目の委譲で作り、残りは Claude Code が scripts/textures/signs/ に群ごとに足した。
+      G1b から、何をどの関数で描くかは sign-registry（各図柄の paint と車線の版）を読む。Pillow は 12.3.0 に固定し、
+      作り直した 345 枚がコミット済みのものとバイト一致することを確かめてある（knowledge/sign-system.md）。
+      G2 で補助標識の 388 枚を足した（16 色のパレット PNG、2.3〜15.5 KB、計 2.55 MB）。文言は public/data/regs（JARTIC 交通規制情報）の規制時間から src/signs/auxPlates.ts が決め、
+      sign-registry の aux に並ぶ。just fetch-regs のあとは just rebuild-sign-assets で足し引きする。
 
   - id: human-textures
     name: 歩行者のテクスチャ
@@ -591,8 +894,7 @@ assets:
     license: repo
     used_by: []
     docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 材料にしている stroller モデルがまだゲームで使われていない。
+    notes: stroller.glb に埋め込むだけなので used_by は空（台帳では stroller の inputs から辿る）。
 
   - id: bicycle-textures
     name: 自転車のテクスチャ
@@ -605,8 +907,7 @@ assets:
     license: repo
     used_by: []
     docs: [knowledge/street-characters-blender.md]
-    status: unused
-    notes: 材料にしている bicycle モデルがまだゲームで使われていない。
+    notes: bicycle.glb に埋め込むだけなので used_by は空（台帳では bicycle の inputs から辿る）。
 
   - id: cockpit-textures
     name: 車内のテクスチャ
@@ -658,6 +959,38 @@ assets:
     used_by: []
     docs: [knowledge/tokyo-station-blender.md]
 
+  - id: major-building-textures
+    name: 主要な建物 4 棟のテクスチャ
+    purpose: >-
+      都庁の外壁（花崗岩の格子と窓）、国会議事堂の翼の一間と切石、会議棟のチタンの三角パネルとガラス、
+      国立競技場の杉のルーバー・客席のモザイク・トラックと芝、夜の窓の発光マップ。
+    kind: texture
+    files: [assets/landmarks/textures/mb_*]
+    generator: { script: scripts/textures/major_building_textures.py, recipe: make-textures }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真・フォント・ロゴ・文字なし）
+    license: repo
+    used_by: []
+    docs: [knowledge/major-buildings-blender.md]
+
+  - id: ground-textures
+    name: 道路以外の地面の素材
+    purpose: >-
+      車道・歩道の外の地面を近くで描く素材（駐車場や建物の間のコンクリート・芝生・校庭のダスト・砂利、
+      どれも 4 m で 1 タイル）。ワールド座標で敷き、遠くは航空写真のまま。
+    kind: texture
+    files:
+      - assets/ground/textures/ground_paving.jpg
+      - assets/ground/textures/ground_grass.jpg
+      - assets/ground/textures/ground_soil.jpg
+      - assets/ground/textures/ground_gravel.jpg
+    generator: { script: scripts/textures/ground_textures.py, recipe: make-textures }
+    made_by: procedural
+    source: 自作（リポジトリ内のスクリプトで手続き生成、シード固定。写真・外部の画像は使っていない）
+    license: repo
+    used_by: [src/world/groundMaterials.ts]
+    docs: [knowledge/ground-materials.md]
+
   - id: asphalt-textures
     name: 車道のアスファルト
     purpose: 車道の密粒度アスファルト（色・法線・粗さ、4 m で 1 タイル）。ワールド座標で敷くので継ぎ目が出ない。
@@ -667,21 +1000,73 @@ assets:
       - assets/road/textures/asphalt_normal.jpg
       - assets/road/textures/asphalt_roughness.png
     generator: { script: scripts/textures/asphalt_textures.py, recipe: make-textures }
-    made_by: unknown
+    made_by: procedural
+    source: >-
+      自作（リポジトリ内のスクリプトで手続き生成、外部の画像は使っていない）。色の目安は PLATEAU 橋梁 LOD2 の
+      航空写真の上面の平均色から読んだ値で、画素は使っていない（knowledge/road-textures.md）
+    license: repo
+    used_by: [src/world/roadSurface.ts, src/world/groundMaterials.ts]
+    docs: [knowledge/road-textures.md]
+    notes: >-
+      初版（2026-10）の作成者は記録が無い（knowledge にも README にも無い。車のテクスチャと同じく委譲で作られた
+      とみられる）。2026-11-11 に Claude Code が密粒度の石の密度・色・法線の精度（256 色への量子化をやめた）を
+      作り直し、確認用シートの既定の出力先に残っていた scratchpad のパスを消した（P4）。
+
+  - id: marking-wear-texture
+    name: 区画線の摩耗マスク
+    purpose: >-
+      一般道と首都高の床版の区画線・停止線・横断歩道の摩耗（R）・汚れ（G）・ガラスビーズ（B、未使用）。
+      アスファルトと同じ 4 m の格子と石で作り、すり減った所に下の舗装が見える。タイヤの通る位置で摩耗を強める。
+    kind: texture
+    files: [assets/road/textures/marking_wear.png]
+    generator: { script: scripts/textures/asphalt_textures.py, recipe: make-textures }
+    made_by: procedural
     source: 自作（リポジトリ内のスクリプトで手続き生成、外部の画像は使っていない）
     license: repo
-    used_by: [src/world/roadSurface.ts]
-    notes: >-
-      作成者の記録が無い（knowledge にも README にも無い）。スクリプトには委譲時のタスク記述から
-      取ったとみられる scratchpad の絶対パスが確認用シートの既定の出力先として残っている。
+    used_by: [src/world/roadSurface.ts, src/world/deckSurface.ts]
+    docs: [knowledge/road-textures.md]
+
+  - id: expressway-entrance-marks
+    name: 都市高速の入口の看板・ETC ゲートの図柄
+    purpose: >-
+      都市高速の入口ランプの口と ETC ゲートに立てる図柄を 1 枚に並べたもの。口の左の壁高欄の大型注意喚起看板
+      （「都市高速入口」と「歩行者 自転車 原付 立入禁止!!」）、右の「はいっちゃだめ」看板（原付・自転車・歩行者に赤の斜線）、
+      ETC ゲートの門型の紫の「ETC専用」板、ゲート手前の路面の白い「ETC」、開閉バーの黄と黒の縞。
+    kind: texture
+    files: [assets/expressway/entrance/entrance.png]
+    generator: { script: scripts/textures/entrance_textures.py, recipe: make-entrance-textures }
+    made_by: procedural
+    source: >-
+      自作（Pillow で描画。文字は Noto Sans JP を画像に描いたもの、絵文字はすべて図形から描いた）。看板の種類と並びは
+      事業者の「歩行者や自転車等の進入禁止」の頁の写真を見て決めたが、画素・ロゴは使っていない。事業者名は書かず
+      架空の「都市高速」にした（AGENTS.md）
+    license: repo
+    used_by: [src/world/entranceMarks.ts]
+    inputs: [noto-sans-jp]
+    docs: [knowledge/expressway-entrance-marks.md]
+
+  - id: expressway-textures
+    name: 首都高の床版・壁高欄・桁・橋脚のテクスチャ
+    purpose: >-
+      高架の床版の表層の排水性舗装（4 m で 1 タイル）と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリート
+      （3.6 m で 1 タイル、型枠の目地・セパ穴・まだら、アルファに雨だれ）。色と、法線 x/y・粗さ・マスクを詰めた
+      _nrm の 2 枚ずつ。ワールド座標で敷く（舗装は平面、コンクリートは三平面投影）。
+    kind: texture
+    files: [assets/expressway/textures/*]
+    generator: { script: scripts/textures/expressway_textures.py, recipe: make-expressway-textures }
+    made_by: procedural
+    source: >-
+      自作（手続き生成、外部の画像は使っていない）。色と寸法の目安は PLATEAU 港区 2025 の橋梁 LOD2・LOD3 から
+      読んだ値で、画素と形状は使っていない。事業者の配色・意匠・ロゴは描かない汎用の形（knowledge/road-textures.md）
+    license: repo
+    used_by: [src/world/deckSurface.ts]
+    docs: [knowledge/road-textures.md]
 
   - id: asphalt-texture-extras
     name: アスファルトの未使用バリエーション
-    purpose: 生成スクリプトが一緒に書き出す PNG 原版と、轍・補修跡・排水性舗装のバリエーション。ゲームは読み込んでいない。
+    purpose: 生成スクリプトが一緒に書き出す轍・補修跡・排水性舗装のバリエーション（初版のまま）。ゲームは読み込んでいない。
     kind: texture
     files:
-      - assets/road/textures/asphalt_albedo.png
-      - assets/road/textures/asphalt_normal.png
       - assets/road/textures/asphalt_worn_albedo.*
       - assets/road/textures/asphalt_patch_albedo.*
       - assets/road/textures/asphalt_porous_albedo.*
@@ -691,6 +1076,21 @@ assets:
     license: repo
     used_by: []
     status: unused
+
+  - id: asphalt-texture-originals
+    name: 密粒度アスファルトの PNG 原版
+    purpose: 生成スクリプトが JPEG と一緒に書き出す密粒度の色・法線の可逆の原版。ゲームは JPEG を読む。
+    kind: texture
+    files:
+      - assets/road/textures/asphalt_albedo.png
+      - assets/road/textures/asphalt_normal.png
+    generator: { script: scripts/textures/asphalt_textures.py, recipe: make-textures }
+    made_by: procedural
+    source: 自作（2026-11-11 に Claude Code が作り直した密粒度の版。外部の画像は使っていない）
+    license: repo
+    used_by: []
+    status: unused
+    docs: [knowledge/road-textures.md]
 
   - id: orbis-textures
     name: オービスの予告看板の図柄
@@ -741,24 +1141,96 @@ assets:
     purpose: 別表第一の全番号と法定外 7 種について、図柄のファイル・板の形・寸法・根拠（描いていない番号は理由）を引く表。
     kind: data
     files: [assets/signs/catalog.json]
-    generator: { script: scripts/textures/sign_textures.py, recipe: make-sign-textures }
+    generator: { script: scripts/signs.ts, recipe: make-sign-registry }
     made_by: procedural
     source: 道路標識、区画線及び道路標示に関する命令（e-Gov 法令 API、2026-09-01 施行版）の別表第一・第二を読んで作った表
     license: repo
-    used_by: [src/world/signs.ts, src/world/coverage.ts]
-    docs: [knowledge/road-markings-and-signs.md]
+    used_by: []
+    inputs: [sign-law-table]
+    docs: [knowledge/sign-system.md, knowledge/road-markings-and-signs.md]
+    status: unused
+    notes: >-
+      G1a から定義の正は src/signs/defs/*.ts で、scripts/signs.ts が registry から同じ形・同じバイトで書く
+      （tests/signRegistry.test.ts が保証）。G1c でゲーム（src/world/signs.ts）は sign-game-table を読むようになり、
+      今は tests/coverage.test.ts だけが読む。そこを移したら消す。
+
+  - id: sign-registry
+    name: 道路標識レジストリ
+    purpose: >-
+      道路標識の定義（src/signs/defs）を検査して書き出したもの。番号ごとの板・図柄・変種・車線の版・
+      ゲームの標識種別、各図柄を描く関数（paint）、表示の倍率（displayScale）と、別表第二の図。板の形と寸法（plates）、
+      ゲームが吊る補助標識の文言と描き方（aux）。図柄（Pillow、sign_textures.py）と板（Blender、signs.py）の入力。
+    kind: data
+    files: [assets/signs/registry.json]
+    generator: { script: scripts/signs.ts, recipe: make-sign-registry }
+    made_by: procedural
+    source: >-
+      src/signs/defs/*.ts（catalog.json から機械変換した定義）と sign-law-table。車線の版は、ゲームの assumedLanes と
+      public/data/turnlanes（OSM、オープンデータのため台帳の外）の turn:lanes から規則で導く（src/signs/defs/lanes.ts）。
+      補助標識の文言は public/data/regs（JARTIC 交通規制情報）の通行禁止の規制時間から導く（src/signs/defs/auxiliary.ts）
+    license: repo
+    used_by: []
+    inputs: [sign-law-table]
+    docs: [knowledge/sign-system.md]
+    notes: >-
+      古いとテスト（tests/signRegistry.test.ts）が落ちる。定義を直したら just make-sign-registry。
+      just fetch-regs で turnlanes・regs が変わったときも書き直し、図柄を just make-sign-textures で足す。
+
+  - id: sign-game-table
+    name: 道路標識のゲーム対応表
+    purpose: >-
+      ゲームの標識種別（src/signs/game.ts の SIGN）ごとに、表示する番号・図柄・板・倍率と選び方（既定の図柄・値・車線）。
+      補助標識は文言ごとの図柄（aux）。配置した標識の図柄を決める（src/world/signs.ts design()）。
+    kind: data
+    files: [assets/signs/game.json]
+    generator: { script: scripts/signs.ts, recipe: make-sign-registry }
+    made_by: procedural
+    source: src/signs/defs/*.ts の game・gameValue と車線の版（src/signs/gameTable.ts が組む）
+    license: repo
+    used_by: [src/world/signs.ts]
+    inputs: [sign-registry]
+    docs: [knowledge/sign-system.md]
+    notes: >-
+      定義の名前・注記をバンドルに入れないため、ゲームには registry.json でも catalog.json でもなくこれを読ませる
+      （約 78 KB、うち補助標識の表が約 49 KB。レビュー I9）。古いとテスト（tests/signRegistry.test.ts）が落ちる。
+
+  - id: sign-law-table
+    name: 標識令 別表第一の番号表
+    purpose: 別表第一の全番号（範囲は展開）の種類・群・別表第二の図のファイル名。標識の定義が全番号を覆うことをこの表で検査する。
+    kind: data
+    files: [assets/signs/law-table.json]
+    generator: { script: scripts/sign-law-table.ts, recipe: fetch-sign-law-table }
+    made_by: procedural
+    source: >-
+      e-Gov 法令 API v2 law_data（道路標識、区画線及び道路標示に関する命令、
+      版 335M50004002003_20260901_508M60000802003）の別表第一・第二の表を読んだもの
+    license: repo
+    used_by: []
+    docs: [knowledge/sign-system.md]
+    notes: >-
+      法令の表の写し（著作権法第 13 条により権利の目的とならない）。
+      手で直さない（生成器の出力そのもの）。125-B の図は sign-law-table.ts の FIGURE_OVERRIDES で旧 law_table.py
+      どおり null にしている（e-Gov の表では S35F03102010003-087.jpg。G1a の直後に撤去、knowledge/sign-system.md）。
 
   - id: landmark-placements
     name: ランドマークの配置と点灯予定
-    purpose: 3 つのランドマークの位置・向き・地盤高・遠景に替える距離・置き換える PLATEAU 建物・ライトアップの予定表。
+    purpose: >-
+      ランドマークの一覧と、各ランドマークの位置・向き・地盤高・遠景に替える距離・置き換える PLATEAU 建物・
+      表示する近景ノード・ライトアップの予定表。どのランドマークが在るかはこのファイルが正（台帳には件数・棟名を書かない）。
     kind: data
     files: [public/data/landmarks.json]
     generator:
-      script: [scripts/blender/landmarks.py, scripts/blender/tokyo_station.py]
-      recipe: make-landmark-models
+      script:
+        [
+          scripts/blender/landmarks.py,
+          scripts/blender/tokyo_station.py,
+          scripts/blender/tower_area.py,
+          scripts/blender/major_buildings.py,
+        ]
+      recipe: make-all-landmark-models
     made_by: blender-cli
     source: >-
-      足元の形は OpenStreetMap（Overpass、2026-10-04）、置き換える建物は PLATEAU の gml_id、
+      足元の形は OpenStreetMap（Overpass、2026-10-04）または PLATEAU LOD1 の外形、置き換える建物は PLATEAU の gml_id、
       点灯の予定は各施設の公式サイトの記述から作った。
     license: [ODbL-1.0, PDL-1.0]
     used_by: [src/world/landmarks.ts]
@@ -767,9 +1239,35 @@ assets:
       public/data は普段オープンデータの置き場だが、これは landmarks.py が書く台帳なのでここで管理する。
       OSM の足元の多角形を含むので、公開時は ODbL の帰属表示（各エントリの sources に記載）が要る。
 
+  - id: plateau-root-tileset
+    name: PLATEAU の建物（4 都県）の根のタイルセット
+    purpose: >-
+      東京都・神奈川県・埼玉県・千葉県の PLATEAU 建築物 LOD1 のタイルセットを子に持つ、内容の無い根。近景と遠景の
+      タイルレンダラーはこれ 1 本を読む。建物そのものは入っていない（県のタイルセットへのポインタだけ）。
+    kind: data
+    files: [public/data/plateau/tileset.json]
+    generator: { script: scripts/plateauRoot.ts, recipe: make-plateau-root }
+    made_by: procedural
+    source: >-
+      src/config.ts の PLATEAU_SOURCES（県コード・URL・範囲の箱）と、神奈川・埼玉・千葉の県の根が持つ市の範囲（門）から作った。
+      指す先も門の写し元も PLATEAU 配信サービスの
+      https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/{13,14,11,12}-bldg-lod1-latest/tileset.json。
+    license: [repo, PDL-1.0]
+    used_by: [src/config.ts]
+    docs: [knowledge/plateau-buildings.md]
+    notes: >-
+      public/data は普段オープンデータの置き場だが、これは plateauRoot.ts が書く自作のデータなのでここで管理する。
+      指す先の建物のデータは PLATEAU サイトポリシー（公共データ利用規約 第1.0版、著作権は各地方公共団体）に従い、
+      出典は src/game/credits.ts に出す。建物そのもの（タイル）は取り込まず実行時に -latest の URL から読む（同梱・
+      再配布しない）ので、remote（commit 固定の URL と SHA-256）は書かない。一方、東京以外の子の extras.gate（門）は、
+      生成のときの県の根の子の boundingVolume.region（市の範囲の数値、計 97 件）の写しで、これはこのファイルに同梱して
+      いる。そのため license に PDL-1.0 を足した。門は、近景の球がそのどれかに掛かるときだけその県を読むのに使う
+      （src/world/buildings.ts GatedSphereRegion）。-latest の中身は PLATEAU 側で変わるため、just check-plateau-root で 200・範囲・
+      オープンデータ（_op_）と、門が今の県の根と一致するか（古さ）を確かめ直し、違えば just make-plateau-root で作り直す。
+
   - id: guide-charset
     name: 案内標識に出る文字の一覧
-    purpose: 案内標識の板に出うる文字（表示地名・交差点名・通称名・OSM の行き先）。guide-fonts のサブセットの範囲になる。
+    purpose: 案内標識の板に出うる文字（表示地名・交差点名・通称名・OSM の行き先、都市高速の板の固定の語「非常電話」「非常駐車帯」「都市高速」など）。guide-fonts のサブセットの範囲になる。
     kind: data
     files: [assets/signs/guide/charset.txt]
     generator: { script: scripts/guide-signs.ts, recipe: make-guide-data }
@@ -778,7 +1276,11 @@ assets:
     license: repo
     used_by: []
     docs: [knowledge/road-markings-and-signs.md]
-    notes: 文字の一覧だけで、地名や位置は入っていない。データを作り直したら guide-fonts も作り直す。
+    notes: >-
+      文字の一覧だけで、地名や位置は入っていない。データを作り直したら guide-fonts も作り直す。
+      G6（2026-11-11）で guide-signs.ts の固定の文字に都市高速の板の語を足し、無かった「非」を加えた
+      （PBF からの全体の作り直しはせず、同じ規則で 1 字だけ足して並べ直した。tests/expresswaySigns.test.ts が
+      都市高速の板の文字がすべてここにあることを検査する）。
 
   # ---------------------------------------------------------------- フォント
   - id: noto-sans-jp
@@ -801,20 +1303,22 @@ assets:
     notes: 取得と照合は car_textures.py の get_noto_font。他の生成スクリプトはそれを import する。システムフォントへのフォールバックはしない。
 
   - id: guide-fonts
-    name: 案内標識の文字（Noto Sans JP・Overpass のサブセット）
-    purpose: 実行時に描く案内標識の板の日本字（Noto Sans JP、ウェイト 700）とローマ字（Overpass、700）。板の文字だけに絞ったサブセットをゲームに同梱する。
+    name: 案内標識の文字（Noto Sans JP・M PLUS 1・Overpass のサブセット）
+    purpose: 実行時に描く案内標識の板の日本字（Noto Sans JP、ウェイト 700。都市高速の緑の板は「公団ゴシック」に寄せた M PLUS 1、700）とローマ字（Overpass、700）。板の文字だけに絞ったサブセットをゲームに同梱する。
     kind: font
     files: [assets/signs/guide/*.woff2]
     generator: { script: scripts/textures/guide_fonts.py, recipe: make-guide-fonts }
     made_by: [external, procedural]
     source: >-
-      Google Fonts の google/fonts コミット 295d98a の Noto Sans JP と Overpass を SHA-256 で照合して取得し、
+      Google Fonts の google/fonts コミット 295d98a の Noto Sans JP・M PLUS 1・Overpass を SHA-256 で照合して取得し、
       fontTools でウェイト 700 に固定して guide-charset の文字に切り出したもの（名前テーブルの著作権・ライセンス表記は残す）
     license: OFL-1.1
-    used_by: [src/world/guideArt.ts]
-    inputs: [noto-sans-jp, overpass, guide-charset]
+    used_by: [src/world/guideArt.ts, src/world/expresswaySigns.ts]
+    inputs: [noto-sans-jp, mplus1, overpass, guide-charset]
     docs: [knowledge/road-markings-and-signs.md]
-    notes: OFL の予約フォント名（Noto Sans JP の 'Source'）は使っていない。ゲームでは GuideJP / GuideLatin の名前で読み込む。
+    notes: >-
+      OFL の予約フォント名（Noto Sans JP の 'Source'）は使っていない。ゲームでは GuideJP / GuideXW / GuideLatin の名前で読み込む。
+      公団ゴシックを再現した GD-高速道路ゴシックJA は、同梱・サブセット化に作者の事前の許諾が要るので使っていない（knowledge/licensing-decisions.md）。
 
   - id: overpass
     name: Overpass
@@ -826,6 +1330,20 @@ assets:
       sha256: 970717df17a7f9911dee45f60695d05bfa9d745fa0a11fc5c348371fa21f0073
     made_by: external
     source: Google Fonts（google/fonts のコミット 295d98a で固定。Copyright 2021 The Overpass Project Authors、https://github.com/RedHatOfficial/Overpass）。取得物は ~/.cache/tokyo-od-game/fonts に置き、SHA-256 を照合する
+    license: OFL-1.1
+    used_by: [scripts/textures/guide_fonts.py]
+    docs: [knowledge/road-markings-and-signs.md]
+
+  - id: mplus1
+    name: M PLUS 1
+    purpose: 都市高速の緑の案内標識の日本字。線の太さが揃い端が角で切れた OFL のゴシックで、旧い高速道路の「公団ゴシック」に寄せる（生成時だけ取得し、サブセットを guide-fonts に入れる）。
+    kind: font
+    files: []
+    remote:
+      url: https://raw.githubusercontent.com/google/fonts/295d98a7a0c17c68f1341eaeea354e7960ea70d3/ofl/mplus1/MPLUS1%5Bwght%5D.ttf
+      sha256: 20785932102b0e9809422b2f31cc6b55183d0285c7af63d5373101208267bdc6
+    made_by: external
+    source: Google Fonts（google/fonts のコミット 295d98a で固定。Copyright 2021 The M+ FONTS Project Authors、https://github.com/coz-m/MPLUS_FONTS）。取得物は ~/.cache/tokyo-od-game/fonts に置き、SHA-256 を照合する
     license: OFL-1.1
     used_by: [scripts/textures/guide_fonts.py]
     docs: [knowledge/road-markings-and-signs.md]
@@ -875,3 +1393,171 @@ assets:
       Web配布物は公式LICENSEのGPL-3.0-or-laterとして扱う。LICENSE.MITは限定されたC runtimeファイルにのみ適用し、Web資産にMITを推定しない。
       ピンイン辞書はpypinyin由来のMIT（NOTICE-G2P.md）。JSローダーにES module exportを追加し、Chinese辞書inflateにgzip magic判定を追加した。
       SOURCE.mdから同一固定commitの対応するソースとビルド手順へアクセスできる。
+
+  # ---------------------------------------------------------------- 東京タワー周辺の建物（scripts/blender/tower_area.py）
+  - id: zojoji-sangedatsumon
+    name: 増上寺 三解脱門
+    purpose: >-
+      日比谷通りに面した増上寺の三門（重要文化財、1622 年、五間三戸二階二重門・入母屋造・本瓦葺、高さ 21 m）と両脇の山廊。
+      反りのある屋根・高欄・花頭窓まで作った近景（約 3,500 三角形）と遠景。夜は境内灯の照り返し程度に淡く光る。
+    kind: model
+    files: [public/models/zojoji_sangedatsumon.glb, public/models/zojoji_sangedatsumon_far.glb]
+    generator:
+      {
+        script: [scripts/blender/tower_area.py, scripts/blender/landmarks.py],
+        recipe: make-all-landmark-models,
+      }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。平面と高さの枠は PLATEAU LOD2（港区 2025 年度、bldg_9cd7634f…）、柱間 21.05 × 9.72 m は
+      Columbia 大学 JAANUS、各部の高さは Wikimedia Commons の写真（Zojo-ji sanmon.jpg）を柱間で縮尺して測った。
+      写真の画素はモデルにもテクスチャにも使っていない。
+    license: [repo, PDL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [tower-area-textures]
+    docs: [knowledge/tokyo-tower-surroundings-blender.md]
+    notes: >-
+      2025-01〜2032-11（予定）は保存修理工事の覆いの中で、模型は工事前の姿。配置は landmark-placements
+      （public/data/landmarks.json、tower_area.py が自分のエントリを書く）。
+
+  - id: zojoji-daiden
+    name: 増上寺 大殿と周辺の堂
+    purpose: >-
+      増上寺の本堂（1974 年再建、二重の入母屋屋根と金の鴟尾、基壇と正面の階段）と、PLATEAU で 1 棟になっている南の堂・会館。
+      近景（約 7,000 三角形）と遠景。夜は淡い照り返し。
+    kind: model
+    files: [public/models/zojoji_daiden.glb, public/models/zojoji_daiden_far.glb]
+    generator:
+      {
+        script: [scripts/blender/tower_area.py, scripts/blender/landmarks.py],
+        recipe: make-all-landmark-models,
+      }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。平面・棟高（T.P. 42.6 m）・周辺の堂の高さは PLATEAU LOD2（bldg_e1565e4f…）、軒と各階の高さは
+      Wikimedia Commons の写真（Zojo-ji Hondo 3.jpg ほか）で人の背丈を縮尺に測った。
+    license: [repo, PDL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [tower-area-textures]
+    docs: [knowledge/tokyo-tower-surroundings-blender.md]
+
+  - id: shiba-park-hotel-south
+    name: 芝公園の高層ホテル（タワーの南）
+    purpose: >-
+      東京タワーの南に建つ 33 階・高さ 104.4 m の高層ホテル（2005 年）。五角形に近い平面、白い方立と青いガラスのカーテンウォール、
+      屋上の白い枠と機械室、航空障害灯。夜は客室の窓が宵と深夜で灯る。施設名・企業名・ロゴは使わず一般名で呼ぶ。
+    kind: model
+    files: [public/models/shiba_park_hotel_south.glb, public/models/shiba_park_hotel_south_far.glb]
+    generator:
+      {
+        script: [scripts/blender/tower_area.py, scripts/blender/landmarks.py],
+        recipe: make-all-landmark-models,
+      }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。平面・屋上高は PLATEAU LOD2（bldg_1867a421…）、階数・高さ 104.40 m は Wikipedia、
+      外壁の見えは Wikimedia Commons の写真で確かめた。
+    license: [repo, PDL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [tower-area-textures]
+    docs: [knowledge/tokyo-tower-surroundings-blender.md]
+
+  - id: shiba-park-hotel-east
+    name: 芝公園のホテル（タワーの東）
+    purpose: >-
+      東京タワーの東、増上寺の北に建つ 1964 年のホテル。11 階・高さ約 38 m の 2 本の板状棟をずらして並べ、中央のコアの上に
+      文字の無い看板箱、低層の基壇と宴会棟。夜は客室の窓が灯る。施設名・企業名・ロゴは使わず一般名で呼ぶ。
+    kind: model
+    files: [public/models/shiba_park_hotel_east.glb, public/models/shiba_park_hotel_east_far.glb]
+    generator:
+      {
+        script: [scripts/blender/tower_area.py, scripts/blender/landmarks.py],
+        recipe: make-all-landmark-models,
+      }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。棟の配置と高さは PLATEAU LOD2（bldg_67ae778f…・bldg_623f21fd…）、外観は Wikimedia Commons の
+      写真で確かめた。
+    license: [repo, PDL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [tower-area-textures]
+    docs: [knowledge/tokyo-tower-surroundings-blender.md]
+    notes: PLATEAU では本館と宴会棟が別の 2 棟なので、landmarks.json の footprint と extraFootprints の 2 つの輪で隠す。
+
+  - id: tower-north-hall
+    name: 東京タワー北の会館
+    purpose: >-
+      東京タワーの正面（北）に建つ 1966 年の会館（地上 6 階・塔屋 3 階、鉄骨鉄筋コンクリート造）。ベージュのプレキャストの腰壁と
+      横連窓、ピロティの 1 階、塔屋とアンテナ。夜は執務室の窓が灯る。団体の名称は使わず一般名で呼ぶ。
+    kind: model
+    files: [public/models/tower_north_hall.glb, public/models/tower_north_hall_far.glb]
+    generator:
+      {
+        script: [scripts/blender/tower_area.py, scripts/blender/landmarks.py],
+        recipe: make-all-landmark-models,
+      }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。平面と高さ（屋上 24.7 m・塔屋 35 m・アンテナ 46 m）は PLATEAU LOD2（bldg_002f53bc…）、
+      階数と構造は Wikipedia、外壁の見えは Wikimedia Commons の写真で確かめた。
+    license: [repo, PDL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [tower-area-textures]
+    docs: [knowledge/tokyo-tower-surroundings-blender.md]
+
+  - id: tower-area-textures
+    name: 東京タワー周辺の建物のテクスチャ
+    purpose: >-
+      芝公園のホテル 2 棟・タワー北の会館の窓の格子（昼）と夜の点灯マップ（宵・深夜）、増上寺の本瓦葺の屋根。
+      1 枚が何間 × 何階の繰り返しかは scripts/textures/tower_area_textures.py の TILES。
+    kind: texture
+    files: [assets/landmarks/textures/ta_*.jpg]
+    generator: { script: scripts/textures/tower_area_textures.py, recipe: make-textures }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真・フォント・ロゴ・文字なし）
+    license: repo
+    used_by: []
+    docs: [knowledge/tokyo-tower-surroundings-blender.md]
+
+  - id: rainbow-bridge
+    name: レインボーブリッジ（東京港連絡橋）
+    purpose: >-
+      芝浦〜台場の吊橋を実寸（中央径間 570 m・主塔 T.P.+126 m・桁下 T.P.+51.266 m）で描く構造物だけのモデル。
+      主塔 2 基・主ケーブルとハンガー・2 層の補剛トラス・芝浦と台場のアンカレイジと、夏・冬のライトアップ。
+      路面・床版・衝突判定は持たず、上層（高速道路）・下層（臨港道路・ゆりかもめ・遊歩道）の路面は
+      道路側が landmark-placements の deckLevels に合わせて作る。遠くではケーブル・ハンガーを省いた軽いシルエットに替える。
+    kind: model
+    files: [public/models/rainbow_bridge.glb, public/models/rainbow_bridge_far.glb]
+    generator:
+      script:
+        [
+          scripts/blender/landmarks.py,
+          scripts/blender/rainbow_bridge.py,
+          scripts/blender/rainbow_bridge_spec.py,
+        ]
+      recipe: make-all-landmark-models
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。平面（主塔・アンカレイジ・橋軸・橋上の道路の位置）は OpenStreetMap、
+      寸法は Wikipedia（橋梁年鑑・『橋梁』1991 を引く値）と開通 30 周年の主塔ツアーの報道、公表されていない高さ
+      （主塔位置の桁下・トラス高・横梁）は Wikimedia Commons の写真で測った。写真の画素は使っていない。
+      道路事業者の名称・ロゴは描いていない。
+    license: [repo, ODbL-1.0]
+    used_by: [src/world/landmarks.ts]
+    docs: [knowledge/rainbow-bridge-blender.md]
+    notes: >-
+      配置・点灯予定・デッキの高さ（deckLevels）は landmark-placements（public/data/landmarks.json）の rainbow_bridge。
+      y = T.P. の標高（baseHeight 0）。_far.glb は遠景だけの別ファイル。
+
+  # ---------------------------------------------------------------- 色調整
+  - id: street-grade-lut
+    name: 街の色調整の表（3D LUT）
+    purpose: トーンマップ（AgX）の後に掛け、明暗の差・彩度・影の青みと明部の暖かみを軽く足す。信号の灯色はそのまま通す。
+    kind: data
+    files: [assets/grade/street.cube]
+    generator: { script: [scripts/gradeLut.ts, src/render/gradeLook.ts], recipe: make-grade-lut }
+    made_by: procedural
+    source: 自作（式は src/render/gradeLook.ts。外部の LUT や写真は使っていない）
+    license: repo
+    used_by: [src/render/grade.ts]
+    docs: [knowledge/tone-mapping.md]

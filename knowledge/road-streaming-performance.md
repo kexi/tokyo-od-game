@@ -42,6 +42,9 @@ sources:
   - id: qa
     resource: ../scripts/qa/perf-road-streaming.mjs, ../scripts/qa/perf-road-worker.mjs
     title: 反映終了後までフレームを計測する手順
+  - id: covered
+    resource: warp-arrival.md, ../src/game/frameWork.ts, ../tests/frameWork.test.ts, ../.qa/perf/2026-12-06T20-53-05-572Z-streaming/report.json
+    title: 移動・スタートの読み込み画面の下の急ぎモードと、その後の perf-road-streaming（ローカル保存）
 ---
 
 # 変更
@@ -76,6 +79,12 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 
 **停止の完全解消は未達。** 新地域の描画・3Dタイルの展開には100 ms以上のフレームがある。また分割反映には数秒かかり、実行中の古い反映は最後まで進んでから新しい反映へ移る。信号・標識・街灯の見た目は段階的に公開される。この変更だけで新地域への移動を一定のフレーム時間に保証しない。従来の固定1800 msの計測窓では数秒の反映の後半を取りこぼすため、反映完了後2秒まで観測し、新地域では読み込み後も10秒を追加する。`QA_MODES`で操作、`QA_PROFILE=1`でCPUプロファイルを選べる。[^qa]
 
+# 読み込み画面の下の急ぎモード（2026-12-07 追記）
+
+移動とスタートの後は、不透明な読み込み画面が世界を覆う（warp-arrival.md）。その間は `FrameWork.coveredBudgetMs = 32` にする。`run()` は `yield true` と `renderEachStep` による強制 yield を無視し、スライスが 32 ms に達したときだけ yield する。install の段階ごとの直接の `yield()` は残る。強制 yield は、新しい Mesh の GPU 初回処理をフレームに散らすためのもの。覆いの間は誰も見ていないので、まとめてよい。覆いの間は世界も描かない。描き始めるのは読み込み画面の「仕上げ」で、そこで GPU の初回処理を受ける。仕上げに入った時点で `coveredBudgetMs` は null に戻す。[^covered]
+
+移動先の座標系で道路網を入れ直す install は、4 ms のスライスで 143〜212 回 yield し、着地を median 19.1 s まで待たせていた。急ぎモードでは 19〜27 回になり、原点変更は median 2.9 s で終わる（負荷 30〜61 の同じマシンで交互に 3 組）。覆いの外では動作を変えていない。変更後の perf-road-streaming（UTC 2026-12-06T20:53 の `20-53-05`、負荷約 56）での yield 数は、通常更新 134〜148 回、原点変更 141 回。2 つのワープ（未読込地域、古いワープの上書き）は覆いの下で 24 / 19 回だった。例外・道路処理失敗・スキーマエラーは 0 件。coldWarp の最長 1016.6 ms は、覆いの下での仕上げの最初の描画（新しい街の GPU 初回処理）で、画面には出ない。このスクリプトの計測窓は覆いの間も含むため、ワープの最長フレームは以前の値と比べられない。[^covered]
+
 # 正しさと見つかった不具合
 
 全体945テスト、型チェック、lint、本番buildを実行。HTTPログテストはsandbox内のlistenが拒否されるため、localhostへlistenできる環境で実行する。Rapierの実形状で、原点変更後の高さ・衝突形状のhandleの維持、歩道の穴、準備中の旧歩道の高さ、複数コライダーへの分割後の描画との一致を検証した。駐車車両の移動済み位置と衝突形状の再利用、新しい車を描画フレームへ分けることも検証した。[^tests]
@@ -107,3 +116,5 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 [^heights]: 実ゲームの地形コライダー・橋の高さと原点変更、最終ワープの検証
 
 [^production-workers]: 本番buildの配信サブパスでDEM Workerを起動して解析
+
+[^covered]: 読み込み画面の下の急ぎモード（32 ms、強制 yield を無視）と、変更後の perf-road-streaming

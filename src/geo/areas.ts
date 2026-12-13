@@ -1,6 +1,6 @@
 /**
  * 町丁 (small-area) lookup from e-Stat census boundaries, shared by the build script (POI
- * validation) and the game (current ward/town, crowd density). Replaces calls to GSI's reverse
+ * validation) and the game (current ward/town, crowd density by night and by day). Replaces calls to GSI's reverse
  * geocoder, which GSI provides mainly for its own map site.
  *
  * File format (public/data/areas.json): coordinates are integers in 1e-5° units, each ring
@@ -13,12 +13,16 @@ export type AreaFile = {
     w: number; // index into wards
     n: string; // town name (町丁・字)
     d: number; // residents per km² (2020 census)
+    // People there in the daytime per km² (東京都 第11表 町丁・字等別昼間人口, scripts/daytimePopulation.ts).
+    // Optional: a file from before 2026-12-03 (a browser's or a service worker's cache) has none.
+    dd?: number;
     b: [number, number, number, number]; // bbox minLon,minLat,maxLon,maxLat (1e-5°)
     r: number[][]; // rings, delta-encoded [x0,y0,dx,dy,…] (1e-5°)
   }>;
 };
 
-export type AreaHit = { ward: string; town: string; density: number };
+/** density: residents per km²; dayDensity: people there in the daytime per km². */
+export type AreaHit = { ward: string; town: string; density: number; dayDensity: number };
 
 const Q = 1e5;
 const CELL = 1000; // 0.01° grid cells in 1e-5° units
@@ -27,6 +31,7 @@ type Town = {
   ward: string;
   town: string;
   density: number;
+  dayDensity: number;
   bbox: [number, number, number, number];
   rings: Int32Array[];
 };
@@ -40,6 +45,9 @@ export class AreaIndex {
       ward: file.wards[t.w],
       town: t.n,
       density: t.d,
+      // No daytime density (an older file): the residents' one, so the crowd keeps a number (as before
+      // the field, day and night alike) instead of NaN, which would let nobody appear.
+      dayDensity: t.dd ?? t.d,
       bbox: t.b,
       rings: t.r.map(decodeRing),
     }));
@@ -66,6 +74,27 @@ export class AreaIndex {
     return [...hit];
   }
 
+  /**
+   * Every town with a point inside it to go to (the start map's search, game/startMap.ts): the
+   * middle of its bounding box when that is in the town, else the mean of its outer ring's corners.
+   */
+  townPoints(): Array<{ ward: string; town: string; lat: number; lon: number }> {
+    return this.towns.map((t) => {
+      const cx = Math.round((t.bbox[0] + t.bbox[2]) / 2);
+      const cy = Math.round((t.bbox[1] + t.bbox[3]) / 2);
+      if (insideRings(t.rings, cx, cy)) return { ward: t.ward, town: t.town, lat: cy / Q, lon: cx / Q };
+      const ring = t.rings[0];
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < ring.length; i += 2) {
+        sx += ring[i];
+        sy += ring[i + 1];
+      }
+      const n = ring.length / 2;
+      return { ward: t.ward, town: t.town, lat: sy / n / Q, lon: sx / n / Q };
+    });
+  }
+
   /** Every town's rings with its ward (x = lon, y = lat, in 1e-5°), to draw a map of the wards. */
   forEachRing(fn: (ward: string, ring: Int32Array) => void): void {
     for (const t of this.towns) for (const r of t.rings) fn(t.ward, r);
@@ -78,7 +107,8 @@ export class AreaIndex {
     for (const i of candidates) {
       const t = this.towns[i];
       const isInBox = x >= t.bbox[0] && x <= t.bbox[2] && y >= t.bbox[1] && y <= t.bbox[3];
-      if (isInBox && insideRings(t.rings, x, y)) return { ward: t.ward, town: t.town, density: t.density };
+      if (isInBox && insideRings(t.rings, x, y))
+        return { ward: t.ward, town: t.town, density: t.density, dayDensity: t.dayDensity };
     }
     return null;
   }

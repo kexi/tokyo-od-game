@@ -1,0 +1,223 @@
+{
+  "name": "street-life",
+  "description": "ふだんの道の自転車（PR M1）。まだ道を走らないので、視点ごとにデバッグのフック（targets.find の bicycle）で高円寺南二丁目の一方通行の道に 1 台置く。漕ぐ 4 つの位相、足を着いて止まる姿（クランク 90° からも）、クロスバイク、夜の灯火を見る。ベビーカー・歩道の自転車はそれぞれの PR で足す。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 1,
+    "moment": "2026-11-10T11:00:00+09:00",
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "koenji",
+      "start": [35.7004, 139.6512],
+      "views": [
+        {
+          "id": "city-crank-000",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 0
+            }
+          },
+          "angleDeg": 90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "右クランクが前で水平。右足は前のペダル、左足は後ろのペダルに載る",
+            "hands": "両手がハンドルの握りにある"
+          }
+        },
+        {
+          "id": "city-crank-090",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 90
+            }
+          },
+          "angleDeg": 90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "右ペダルが下。右膝が最も伸びるが伸び切らない"
+          }
+        },
+        {
+          "id": "city-crank-180",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 180
+            }
+          },
+          "angleDeg": 90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "右クランクが後ろで水平"
+          }
+        },
+        {
+          "id": "city-crank-270",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 270
+            }
+          },
+          "angleDeg": 90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "右ペダルが上。右膝が最も曲がり、ハンドルやかごに当たらない"
+          }
+        },
+        {
+          "id": "city-front34",
+          "camera": "pedestrian",
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 45,
+              "steerDeg": 10
+            }
+          },
+          "angleDeg": 35,
+          "distanceM": 5,
+          "fov": 45,
+          "expect": {
+            "steer": "ハンドル・かご・前輪が一緒に左へ 10° 切れる",
+            "ground": "前後の車輪が路面に接し、浮かず沈まない"
+          }
+        },
+        {
+          "id": "city-foot-down",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 30,
+              "footDown": true
+            }
+          },
+          "angleDeg": -90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "サドルの前へ降りて左足が路面に着き、車体が少し左へ傾く。右足は右ペダル、両手は握り。クランクは水平（30° を頼んでも 0° に直る）"
+          }
+        },
+        {
+          "id": "city-foot-down-090",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 90,
+              "footDown": true
+            }
+          },
+          "angleDeg": -90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "クランク 90° で止めても水平（0°）に直してから足を着く。左脚が左ペダルを貫かない",
+            "legs": "左の脛とペダルが離れて見える"
+          }
+        },
+        {
+          "id": "sport-side",
+          "camera": "pedestrian",
+          "eyeHeightM": 1.2,
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "variant": "sport",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 45
+            }
+          },
+          "angleDeg": 90,
+          "distanceM": 4,
+          "fov": 40,
+          "expect": {
+            "pose": "前傾が深い（0.45 rad）。手はフラットバーの握り、足はペダル"
+          }
+        }
+      ]
+    },
+    {
+      "id": "koenji-night",
+      "start": [35.7004, 139.6512],
+      "time": "night",
+      "moment": "2026-11-10T21:00:00+09:00",
+      "views": [
+        {
+          "id": "city-lamps-front",
+          "camera": "pedestrian",
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 45,
+              "lamps": true
+            }
+          },
+          "angleDeg": 20,
+          "distanceM": 6,
+          "fov": 45,
+          "expect": {
+            "lamps": "前照灯が白〜淡黄色に光る（東京都道路交通規則 第9条）、ペダルの反射器材が橙"
+          }
+        },
+        {
+          "id": "city-lamps-rear",
+          "camera": "pedestrian",
+          "target": {
+            "bicycle": {
+              "id": "bike",
+              "at": [35.699391, 139.651196],
+              "headingDeg": 15,
+              "crankDeg": 45,
+              "lamps": true
+            }
+          },
+          "angleDeg": 160,
+          "distanceM": 6,
+          "fov": 45,
+          "expect": {
+            "lamps": "後部の反射器材が赤に見える（施行規則第9条の4）"
+          }
+        }
+      ]
+    }
+  ]
+}

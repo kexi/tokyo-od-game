@@ -48,6 +48,8 @@ interface CommonViolationEntry {
   label: string;
   article: string;
   isMatch: (v: ViolationRecord) => boolean;
+  /** The row's name for the records it matched, where it depends on them (else `label`). */
+  labelFor?: (matched: readonly ViolationRecord[]) => string;
 }
 
 const COMMON_VIOLATION_ENTRIES: CommonViolationEntry[] = [
@@ -63,7 +65,13 @@ const COMMON_VIOLATION_ENTRIES: CommonViolationEntry[] = [
     code: "02",
     label: "信号無視（赤色等）",
     article: "道交法7",
-    isMatch: (v) => v.kind === "signal",
+    // 信号無視（点滅） is the same article and row; the row is named for what was booked (施行令
+    // 別表第六 names the two apart). How a real 告知書 prints the 点滅 case was not checked.
+    isMatch: (v) => v.kind === "signal" || v.kind === "signalFlashing",
+    labelFor: (matched) => {
+      const isFlashingOnly = matched.length > 0 && matched.every((v) => v.kind === "signalFlashing");
+      return isFlashingOnly ? "信号無視（点滅）" : "信号無視（赤色等）";
+    },
   },
   {
     id: "stopSign",
@@ -129,6 +137,29 @@ const COMMON_VIOLATION_ENTRIES: CommonViolationEntry[] = [
     isMatch: (v) => v.kind === "safeDriving",
   },
   {
+    // 高速自動車国道等の特例（第4章の2）: 本線車道での転回・後退、駐停車、合流の妨害、出入の方法。
+    // 逆走は通行区分違反（第17条）なので「その他」に入る。
+    id: "expressway",
+    code: "12",
+    label: "高速自動車国道等違反",
+    article: "道交法75の5〜75の8",
+    isMatch: (v) =>
+      v.kind === "xwCrossing" ||
+      v.kind === "xwStopping" ||
+      v.kind === "xwMergeObstruct" ||
+      v.kind === "xwRampMethod",
+  },
+  {
+    // 第18条第3項（令和8年4月1日施行）: 車道の自転車の右側を、間隔に応じた安全な速度でなく通過した。
+    // Why a row of its own and not「その他」: the game books it as a 反則行為 of its own name (施行令
+    // 別表第二・第六), new enough that a real form's printed boxes were not checked.
+    id: "sidePassing",
+    code: "13",
+    label: "歩行者等側方安全通過義務違反",
+    article: "道交法18-3",
+    isMatch: (v) => v.kind === "sidePassing",
+  },
+  {
     id: "other",
     code: "99",
     label: "その他反則行為",
@@ -151,6 +182,11 @@ const COMMON_VIOLATION_ENTRIES: CommonViolationEntry[] = [
         "parking",
         "parkingNoStop",
         "safeDriving",
+        "xwCrossing",
+        "xwStopping",
+        "xwMergeObstruct",
+        "xwRampMethod",
+        "sidePassing",
       ].includes(v.kind);
       return !isHandled;
     },
@@ -234,7 +270,9 @@ export function renderTicketHtml(data: TicketData): string {
 
   // チェックボックス欄の生成
   const checklistHtml = COMMON_VIOLATION_ENTRIES.map((entry) => {
-    const isChecked = violations.some((v) => entry.isMatch(v));
+    const matched = violations.filter((v) => entry.isMatch(v));
+    const isChecked = matched.length > 0;
+    const label = entry.labelFor?.(matched) ?? entry.label;
     const checkMark = isChecked ? "☑" : "□";
     const highlightClass = isChecked ? "item-checked" : "";
     let extraNote = "";
@@ -246,7 +284,7 @@ export function renderTicketHtml(data: TicketData): string {
       <div class="chk-item ${highlightClass}">
         <span class="chk-code">${entry.code}</span>
         <span class="chk-box">${checkMark}</span>
-        <span class="chk-label">${entry.label}</span>
+        <span class="chk-label">${label}</span>
         <span class="chk-art">(${entry.article})</span>${extraNote}
       </div>
     `;

@@ -13,6 +13,9 @@ serve-dev:
 # 開発サーバーと Chrome で WebGPU のシェーダー・画素・モデル表示を検証する
 check-webgpu:
     node scripts/qa/webgpu.mjs
+# 開発サーバを、data/expressway を計測のフォルダ dir（.cache/expressway-area/<label> など）から配って起動する（XW_DATA_DIR。道具も同じ変数で同じフォルダを読む。本番のビルドと serve-qa-bundle は public/data/expressway のまま）
+serve-expressway-data dir port="5173":
+    XW_DATA_DIR={{ dir }} pnpm exec vite --port {{ port }} --strictPort
 
 # 本番ビルドを dist/ に出力する
 build-app:
@@ -22,13 +25,71 @@ build-app:
 preview-app: build-app
     pnpm exec vite preview
 
+# QA の計測用に、DEV のまま（import.meta.env.DEV が真、window.__game あり）公開の版と同じ設定で束ねて dist-qa/ に出す（DEV のときだけの __game・viewHooks の動的 import のため、チャンクの分け方は公開の版と違う）
+build-qa-bundle:
+    NODE_ENV=development pnpm exec vite build --mode development --outDir dist-qa --emptyOutDir
+
+# build-qa-bundle の dist-qa/ を vite preview で配る（ページのログは .qa/logs へ）
+serve-qa-bundle port="4174":
+    pnpm exec vite preview --outDir dist-qa --port {{ port }} --strictPort
+
 # 東京都オープンデータ等を取得し public/data を再生成する（ライセンス検証込み）
 fetch-data:
     pnpm exec tsx scripts/fetch-data.ts
 
-# JARTIC 交通規制情報と OSM の信号機を取得し public/data/regs・signals を再生成する
+# public/data/areas.json の各町丁に昼間人口密度 dd だけを足し直す（東京都 第11表 町丁・字等別昼間人口の CSV は .cache/tokyo-daytime-2020 に取得して SHA-256 を照合。DAYTIME_CSV=<path> で手元の写しを使う。境界は取り直さない）
+add-daytime-density:
+    pnpm exec tsx scripts/fetch-data.ts daytime
+
+# JARTIC 交通規制情報と OSM の信号機・車線などを取得し public/data/regs・signals・roadlanes 等を再生成する
 fetch-regs:
     pnpm exec tsx scripts/regulations.ts
+
+# OSM の一般道の車線数・幅員・一方通行だけを public/data/roadlanes に再生成する（OSM_FILE=<pbf> で手元の抽出を使う）
+fetch-road-lanes:
+    pnpm exec tsx scripts/regulations.ts roadlanes
+
+# 道路交通センサス（令和3年度・東京都）から 23 区の一般道の時間帯係数と大型車比率の表 src/world/trafficVolumeTable.ts を作り直す（CSV は .cache/census-r3 に取得して SHA-256 を照合。CENSUS_DIR=<dir> で手元の写しを使う）
+make-traffic-volume:
+    pnpm exec tsx scripts/traffic-volume.ts
+    pnpm exec oxfmt src/world/trafficVolumeTable.ts
+
+# 警視庁「交通量統計表」（令和6年調査）から 23 区の主要交差点の自転車（車道・歩道）と四輪の時間帯別の表 src/world/bicycleVolumeTable.ts を作り直す（zip は .cache/mpd-r6 に取得して SHA-256 を照合。版ごとに同じ名前で上書きされるので、MPD_DIR=<dir> で令和6年の写しを使う）
+make-bicycle-volume:
+    pnpm exec tsx scripts/bicycle-volume.ts
+    pnpm exec oxfmt src/world/bicycleVolumeTable.ts
+
+# 東京都建設局「都道の街路樹」（CC BY 4.0）の高木の位置・樹種・大きさを public/data/trees に書き出す（CSV は .cache/street-trees に 1 回だけ取得し、SHA-256 とカタログのライセンスを確かめる。TREES_CSV=<file> で手元のファイルを使う）
+make-street-tree-data:
+    pnpm exec tsx scripts/streetTrees.ts
+
+# 都営バス GTFS の平日の便を数え、時台ごとの始発便数・走っている便数と始発・終着の時刻を 1 行の JSON ログに出す（交通の bus の運行時間の根拠。zip は .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
+count-bus-hours:
+    pnpm exec tsx scripts/bus-hours.ts
+
+# 都営バス GTFS から系統パターン・標柱・時刻表の派生データ public/data/toei-bus/{meta,network,timetable}.json を作り直す（zip は count-bus-hours と同じ .cache/gtfs に取得、GTFS_ZIP=<zip> で手元の写しを使う）
+make-toei-bus-data:
+    pnpm exec tsx scripts/toei-bus.ts
+
+# 都営バスの系統の shape を経路照合器（src/transit/routeMatch.ts）でゲームの街路網（地理院 z16 の 3×3 と規制、.cache/gsi-vector）に照合し、照合できた長さの割合と合否（95% 以上で合格、80〜95% は外れ区間を台帳のみ、80% 未満は設計の見直し、タイルが 1 枚も読めなければ unmeasured）・外れの分類・窓の外への歩みの終わり方・1 回の費用を 1 行の JSON ログと .qa/toei-bus-match/result.json に出す（「見直し」・unmeasured・つながらない道・進まない歩みで終了コード 1。flags は位置引数で、例 just check-toei-bus-match "--clock weekday-08 --fetch"：--clock off|weekday-08|weekday-14 で規制を判定する時刻（setClock、既定 off）、--fetch でキャッシュに無いタイルを地理院から 1 枚ずつ取る、--every <n> で n 枚に 1 枚の窓だけ、--only <パターン ID,…>）
+check-toei-bus-match flags="":
+    pnpm exec tsx scripts/qa/toei-bus-match.ts {{ flags }}
+
+# 道路の形のルール（src/world/shapeRules/rules.ts の S1 中心線が急に折れない・S2 舗装の縁が折り返さない・S3 幅が急に跳ばない・S4 歩道が車線にかからない・S5 車線が PLATEAU の車道の外に出ない・S6 路面が縦に波打たない）を、tiles のフォルダ（gsi/16-x-y.pbf と plateau-<区>/16-x-y.mvt、既定 .qa/road-smooth/tiles）からゲームと同じに作った街路網（PLATEAU の車道に合わせる。flags に --no-fit で合わせない、--no-heights で S6 を外す。S6 は地理院の標高タイルを .cache/gsi-dem に取る）で数え、ルールごとの件数を 1 行の JSON ログに、違反の一覧（緯度経度つき）を .qa/road-shape/<label>.json に書く
+check-road-shape label tiles="" flags="":
+    pnpm exec tsx scripts/checkRoadShape.ts {{ label }} {{ tiles }} {{ flags }}
+
+# 銀座四丁目で車道の自転車を走らせ、8 時に跳ばして出現・目標どおりの台数・交通の車と自動運転が横を抜くときの車体の間隔（最小・1 m 未満で 30 km/h 超のフレーム・重なり）・自転車との事故 0・uncaught_error 0、自動運転の通過で歩行者等側方安全通過義務違反が記録されないこと、自車で自転車の横を近く速く抜くと記録されること（close の段）、traffic=full と riders=off で 0 台、自車を自転車に当てた別のページで人身事故（accident の onBicycle）・ケガ人と倒れた自転車・救護の発生（hit の段）、細い道の多い高円寺南で day と同じ確かめと幅 5.5 m 未満の道を走った自転車（narrow の段、B3）、どの走りでも自転車が歩行者に触れないこと・対向の交通の車が横の自転車に重ならないことをヘッドレスで確かめ、.qa/bicycles/result.json に書く（開発サーバーが必要。失敗は終了コード 1。flags は位置引数で、例 just check-bicycles "--phases day --seconds 90"、DevTools の port を決めるなら "--cdp-port 5611"）
+check-bicycles base="http://localhost:5173/tokyo-od-game/" flags="":
+    pnpm exec tsx scripts/qa/bicycles.ts --base {{ base }} {{ flags }}
+
+# HUD の緯度経度の行とアドレスバーの ?start= が自車（歩いていれば歩く人）に付いていくこと（タイトル中は書かない・20 m と 1 秒ごと・他のパラメータはそのまま・再読み込みも履歴も増やさない・HUD は秒に 4 回まで・クリックとタップでコピーと拒否の通知・移動の直後・書かれた URL の読み込み直しと開始画面の一覧・デスクトップとスマホと狭い窓の配置・幅 722〜1200 px の窓と 667×375〜932×430 のスマホと 960×600〜1180×820 のタブレットで数字が何にも覆われないこと（日本語・英語・中国語。日本語と中国語の窓は 1024 px 以上でバスの行を残す）・?start=here は移動で 1 km より離れるまで書かない・その回に決まった自宅へは読み込み直した後も翌日も書かない・印の無い旧い自宅は位置を持つタブで印が付き、開始画面で最後に「現在地」を選んだ人なら位置の無い日にも印が付いて自宅へ移動で書かない）をヘッドレスで確かめ、.qa/realism-design/hud-latlon/ に画像と report.json を書く（開発サーバーが必要。port は Chrome の DevTools。失敗は終了コード 1）
+check-hud-latlon base="http://localhost:5173/tokyo-od-game/" port="9373":
+    QA_URL={{ base }} QA_CDP_PORT={{ port }} node scripts/qa/hud-latlon.mjs
+
+# 銀座四丁目で都営バスを走らせ、出現・前扉と標柱の差 1.0 m 以内の停車・uncaught_error 0・見えている間の 1 フレーム 3 m 以下の跳び・1 つの便の出現 3 回以下・道路グラフの作り直し後も shape の上・時刻プリセットで上限以下・ODPT を塞ぐと時刻表へ戻ることをヘッドレスで確かめ、.qa/transit-buses/result.json に書く（開発サーバーが必要。失敗は終了コード 1。flags は位置引数で、例 just check-transit-buses "--phases preset --seconds 60"）
+check-transit-buses base="http://localhost:5173/tokyo-od-game/" flags="":
+    pnpm exec tsx scripts/qa/transit-buses.ts --base {{ base }} {{ flags }}
 
 # 車のテクスチャ（assets/car/textures）を手続き生成し直す（フォントはコミット固定の Noto Sans JP）
 make-car-textures:
@@ -39,16 +100,29 @@ make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
 
 # 道路標識の板・支柱を Blender CLI でモデリングし public/models/signs.glb を書き出す
-make-sign-model:
+make-sign-model: make-sign-registry
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/signs.py -- public/models/signs.glb
 
 # 歩行者を Blender CLI でモデリングし public/models/human.glb を書き出す
 make-human-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/human.py -- public/models/human.glb
 
-# 信号機（車両用・歩行者用灯器、信号柱）を Blender CLI でモデリングし public/models/signals.glb を書き出す
-make-signal-model:
-    nix develop .#blender -c blender --background --factory-startup --python scripts/blender/signals.py -- public/models/signals.glb
+# 23 区の OSM 信号ノードのタグ（押ボタン・音響・方向・単路の横断歩道など）を数えて 1 行の JSON ログに出す（OSM は just fetch-regs のキャッシュ）
+count-signal-tags:
+    pnpm exec tsx scripts/signal-tags.ts
+
+# OSM の信号タイル（public/data/signals）を .cache/osm の抽出から作り直す（古いキャッシュもそのまま使い、中身の変わらない他の OSM 層は書き換えない）
+rebuild-signal-tiles:
+    REGS_USE_CACHE=1 pnpm exec tsx scripts/regulations.ts signals
+
+# 信号灯器の型と灯の配置（src/signals）から Blender 用の assets/signals/heads.json を書き出す
+make-signal-layout:
+    pnpm exec tsx scripts/signals.ts
+    pnpm exec oxfmt assets/signals/heads.json
+
+# 信号機（車両用・歩行者用灯器、信号柱）を Blender CLI でモデリングし public/models/signals.glb を書き出す（preview を渡すと灯器ごとに多視点のレンダーも書く）
+make-signal-model preview="": make-signal-layout
+    nix develop .#blender -c blender --background --factory-startup --python scripts/blender/signals.py -- public/models/signals.glb {{ preview }}
 
 # 高規格救急車を Blender CLI でモデリングし public/models/ambulance.glb を書き出す
 make-ambulance-model:
@@ -69,6 +143,28 @@ mix-teaser-sound lang="en" base="http://localhost:5173/tokyo-od-game/":
 # 自動運転で走らせて画面と状態を .qa/runs/ に記録する（road-qa スキルの判定用、開発サーバーが必要）
 record-drive minutes="3" every="6" time="day":
     node scripts/qa/drive.mjs --minutes {{ minutes }} --every {{ every }} --time {{ time }}
+
+# 視点表 scripts/qa/views/<name>.json の全視点をヘッドレス Chrome で撮り .qa/views/<name>/round-NN/ に画像・JSON・コンタクトシート・run.json・レビューの雛形を書く（多視点レビュー、開発サーバーが必要。失敗したコマがあれば終了コード 1。port を空にすると空きポートを探す）
+shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
+    pnpm exec tsx scripts/qa/views.ts {{ name }} --base {{ base }} {{ if round != "" { "--round " + round } else { "" } }} {{ if port != "" { "--port " + port } else { "" } }}
+
+# 多視点レビューの .qa/reviews/<name>/round-NN.jsonl を各周の run.json と合わせて前の周と比べ、新規・消えた・持ち越しの指摘（diff-NN.json）と収束判定（verdict.json）を書く
+check-convergence name:
+    pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
+
+# 標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）を 8 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
+check-sign-clashes label only="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/signClashes.ts --label {{ label }} --base {{ base }} {{ if only != "" { "--only " + only } else { "" } }}
+
+# 案内標識を 5 地点と固定内容（高速道路名・10/15 cm の 108）で計画・描画して配置と面の画素を .qa/guide-boards/<label>/ に書き、against を渡せばその label と比べる（108 系が変われば終了コード 1）
+compare-guide-boards label against="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/guideBoards.ts --label {{ label }} --base {{ base }} {{ if against != "" { "--against " + against } else { "" } }}
+
+# 標識の見本: 図柄のある全番号を signs.glb の板・支柱に貼って正面・30°・60° で描き .qa/signs/ に番号ごとの画像と角度ごとのシートを書く（Blender は nix の別シェル）
+render-sign-review:
+    pnpm exec tsx scripts/qa/signMounts.ts .qa/signs
+    nix develop .#blender -c blender --background --factory-startup --python scripts/blender/signs.py --python scripts/blender/sign_review.py -- .qa/signs/signs.glb
+    pnpm exec tsx scripts/qa/signSheet.ts .qa/signs
 
 # アセット管理画面（3D モデルとテクスチャのプレビューとレビュー）を開発サーバーで開く
 open-assets:
@@ -110,7 +206,7 @@ list-logs n="10":
 check-assets:
     pnpm exec vitest run tests/assetManifest.test.ts
 
-# 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルト・警察車両・東京駅丸の内駅舎のテクスチャを手続き生成し直す
+# 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
@@ -126,16 +222,55 @@ make-textures:
     uv run scripts/textures/cockpit_textures.py
     uv run scripts/textures/landmark_textures.py
     uv run scripts/textures/asphalt_textures.py
+    uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
     uv run scripts/textures/tokyo_station_textures.py
+    uv run scripts/textures/tower_area_textures.py
+    uv run scripts/textures/major_building_textures.py
+    just make-expressway-textures
+    just make-entrance-textures
+    just make-signboard-textures
+    just make-pole-poster-textures
 
-# 道路標識の図柄と catalog.json を作り直し、群ごとのコンタクトシートを書き出す
+# 都市高速の入口の図柄（大型注意喚起看板・はいっちゃだめ看板・ETC専用板・路面の ETC・開閉バーの縞）を描き assets/expressway/entrance/entrance.png を書き出す
+make-entrance-textures:
+    uv run scripts/textures/entrance_textures.py
+
+# 首都高の床版の排水性舗装と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリートのテクスチャを手続き生成し直す（sheet に PNG のパスを渡すと 2×2 の継ぎ目の確認用シートも書く）
+make-expressway-textures sheet="":
+    uv run scripts/textures/expressway_textures.py {{ sheet }}
+
+# 道路標識の図柄を assets/signs/registry.json から作り直し、群ごとのコンタクトシートを書き出す
 make-sign-textures sheet="${TMPDIR:-/tmp}/signs":
     uv run scripts/textures/sign_textures.py --sheet {{ sheet }}
 
 # 文字や車線が変わる道路標識を 1 枚描く（例: just render-sign 327の7-A --lanes "left+through,through,right" -o out.png）
 render-sign *args:
     uv run scripts/textures/sign_textures.py render {{ args }}
+
+# 道路標識の定義（src/signs/defs）を検査し、assets/signs/registry.json・game.json・catalog.json に書き出す
+make-sign-registry:
+    pnpm exec tsx scripts/signs.ts
+
+# fetch-regs の後に、道路標識のレジストリと図柄を作り直し、どの定義にも無い図柄を消す（車線の版は turn:lanes、補助標識の文言は規制時間から決まるため）
+rebuild-sign-assets: make-sign-registry
+    uv run scripts/textures/sign_textures.py --prune
+
+# 道路標識の定義のうち、未描画の番号と、図柄はあるがゲームが配置していない番号を一覧する
+show-sign-coverage:
+    pnpm exec tsx scripts/signs.ts coverage
+
+# PLATEAU の建物（東京都・神奈川県・埼玉県・千葉県）を 1 本にまとめる根のタイルセットを、src/config.ts の PLATEAU_SOURCES と、神奈川・埼玉・千葉の県の根から写した市の範囲（門）で public/data/plateau/tileset.json に書き出す（県の根を取得する。ビルドと CI は通信しない）
+make-plateau-root:
+    pnpm exec tsx scripts/plateauRoot.ts
+
+# PLATEAU の 4 都県のタイルセットを取得し、200・CORS・範囲の箱・オープンデータ（_op_）・同梱の門と今の県の根の一致を確かめて市区町村コードをログに出す（違えば終了コード 1）
+check-plateau-root:
+    pnpm exec tsx scripts/plateauRoot.ts --check
+
+# 標識令の別表第一（番号・種類・別表第二の図）を e-Gov 法令 API から assets/signs/law-table.json に書き出す（版は scripts/sign-law-table.ts に固定）
+fetch-sign-law-table:
+    pnpm exec tsx scripts/sign-law-table.ts
 
 # 大型路線バス（ノンステップ）を Blender CLI でモデリングし public/models/bus.glb を書き出す
 make-bus-model:
@@ -187,18 +322,64 @@ make-cockpit-model:
 
 # ランドマーク 3 体をライトアップ用の発光マテリアル付きで Blender CLI でモデリングし public/models と landmarks.json を書き出す
 make-landmark-models:
-    nix develop .#blender -c blender --background --factory-startup --python scripts/blender/landmarks.py -- public/models/tokyo_tower.glb
-    nix develop .#blender -c blender --background --factory-startup --python scripts/blender/landmarks.py -- public/models/tokyo_skytree.glb
-    nix develop .#blender -c blender --background --factory-startup --python scripts/blender/landmarks.py -- public/models/tokyo_station.glb
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- public/models/tokyo_tower.glb
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- public/models/tokyo_skytree.glb
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- public/models/tokyo_station.glb
+
+# landmarks.py の BUILDERS に登録された全ランドマーク（LANDMARK_MODULES のモジュール分を含む）を登録順に作り直し、public/models と landmarks.json を書き出す
+make-all-landmark-models:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/landmarks.py -- --all
+
+# 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン）を Blender CLI でモデリングし public/models/kerbside.glb を書き出す（寸法 assets/kerbside/parts.json を src/world/kerbsideSpec.ts から、自販機の窓の図柄 assets/kerbside/textures を描き直してから）
+make-kerbside-models:
+    pnpm exec tsx scripts/kerbsideSpec.ts
+    pnpm exec oxfmt assets/kerbside/parts.json
+    uv run scripts/textures/vending_textures.py
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
 
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）
 make-orbis-model:
     uv run scripts/textures/orbis_textures.py
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/orbis.py -- public/models/orbis.glb
 
+# 電柱（配電柱・腕金・がいし・柱上変圧器・通信の接続箱・遠景の柱）を Blender CLI でモデリングし public/models/utility_pole.glb を書き出す（寸法 assets/poles/pole.json を src/world/utilityPoleSpec.ts から作り直してから）
+make-utility-pole-model:
+    pnpm exec tsx scripts/utilityPoleSpec.ts
+    pnpm exec oxfmt assets/poles/pole.json
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/utility_pole.py -- public/models/utility_pole.glb
+
+# 電柱の貼り紙・はり札の図柄（怪しいチラシ 16 面・板 8 面）を描き assets/poles/textures/posters.png を書き出す（文言 assets/poles/posters.json を src/world/polePosterArt.ts から作り直してから）
+make-pole-poster-textures:
+    pnpm exec tsx scripts/polePosterArt.ts
+    pnpm exec oxfmt assets/poles/posters.json
+    uv run scripts/textures/pole_poster_textures.py
+
+# 袖看板の図柄（架空の店 48 軒、縦書き）を描き assets/signboards/textures/signboards.png を書き出す（店の一覧 assets/signboards/shops.json を src/world/signboardShops.ts から作り直してから）
+make-signboard-textures:
+    pnpm exec tsx scripts/signboardShops.ts
+    pnpm exec oxfmt assets/signboards/shops.json
+    uv run scripts/textures/signboard_textures.py
+
+# 街の色調整の表（トーンマップの後に掛ける 17³ の 3D LUT）assets/grade/street.cube を src/render/gradeLook.ts から書き出す
+make-grade-lut:
+    pnpm exec tsx scripts/gradeLut.ts
+
+# 街路樹（樹形 6 種 × 近・中・遠）を Blender CLI でモデリングし public/models/street_trees.glb を書き出す（寸法 assets/trees/forms.json を src/world/streetTreeSpec.ts から、葉の図柄 assets/trees/textures を描き直してから。preview を渡すと見本の画像も描く）
+make-street-tree-model preview="":
+    pnpm exec tsx scripts/streetTreeSpec.ts
+    pnpm exec oxfmt assets/trees/forms.json
+    uv run scripts/textures/tree_textures.py
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_trees.py -- public/models/street_trees.glb {{ preview }}
+
 # 可搬式オービス（三脚の測定部・ストロボ・地面のケース）を Blender CLI でモデリングし public/models/portable_orbis.glb を書き出す
 make-portable-orbis-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/portable_orbis.py -- public/models/portable_orbis.glb
+
+# 屋上の設備（階段室・機械室・高置水槽・キュービクル・室外機・冷却塔・屋上広告の骨組み・手すり・パラペット）を Blender CLI でモデリングし public/models/rooftop_parts.glb を書き出す（寸法 assets/rooftops/parts.json を src/world/rooftopSpec.ts から作り直してから）
+make-rooftop-models:
+    pnpm exec tsx scripts/rooftopSpec.ts
+    pnpm exec oxfmt assets/rooftops/parts.json
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/rooftop_parts.py -- public/models/rooftop_parts.glb
 
 # ミラーの飾り（クマのぬいぐるみ・交通安全のお守り）を Blender CLI でモデリングし public/models/mirror_charms.glb を書き出す（錦と毛並みのテクスチャ assets/charms/textures も作り直す）
 make-charm-models:
@@ -209,11 +390,99 @@ make-charm-models:
 make-guide-data:
     pnpm exec tsx scripts/guide-signs.ts
 
+# 道路以外の地面の素材を選ぶ OSM の土地利用（公園・芝生・運動場・駐車場・墓地・鉄道用地など）を public/data/landuse に書き出す（just fetch-regs のキャッシュ .cache/osm/kanto-latest.osm.pbf を読むだけで取得しない。OSM_FILE=<pbf> で別の抽出）
+make-landuse:
+    pnpm exec tsx scripts/landuse.ts
+
+# 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
+make-far-roads:
+    pnpm exec tsx scripts/far-roads.ts
+
+# OSM の高速道路（motorway・motorway_link）と構造物上書きの一般道（レインボーブリッジの下層）を道路構造令の平面・縦断線形にコンパイルし public/data/expressway を書き出す（range は hamazakibashi,rainbow,azabudai,azabudai_exit,shiodome のようにカンマ区切りか all、橋の床の高さは landmarks.json の deckLevels、OSM は just fetch-regs のキャッシュから写した固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf、別の抽出で作るなら flags に --accept-extract、標高は .cache/gsi-dem）
+make-expressway-data range="hamazakibashi,rainbow,azabudai,azabudai_exit,shiodome" flags="":
+    pnpm exec tsx scripts/expressway.ts --range {{ range }} {{ flags }}
+
+# 高速道路を計測用に生成し（.cache/expressway-area/<label>/、public/data/expressway は触らない）、スコアカードを .qa/expressway/<label>.report.json に書く（range は ship・all か名前付き範囲、below は pruned か all＝トンネル・掘割を見送らない計測専用、flags は --accept-extract や --baseline tests/fixtures/expresswayScorecard.ship.json、固定点 block の計測なら --partition blocks --quiet-factor 1.5、縦断の目的は既定 v2 で重みの掃引なら --grade-change 1 --reach 150、比較用の旧い目的なら --objective v1、決定の表を外すなら --decisions none・feet-only・structures-only（値は当てる表）など）
+measure-expressway-area label range="ship" below="pruned" flags="":
+    pnpm exec tsx scripts/expressway.ts --range {{ range }} --below {{ below }} --out .cache/expressway-area/{{ label }} --label {{ label }} --report .qa/expressway/{{ label }}.report.json {{ flags }}
+
+# 高速道路のスコアカード 2 つの差分表を出す（a・b はラベルか .report.json のパス、時間の欄は差に数えない、flags に --check で時間以外が違えば終了コード 1）
+compare-expressway-reports a b flags="":
+    pnpm exec tsx scripts/compareExpresswayReports.ts {{ a }} {{ b }} {{ flags }}
+
+# 高速道路の生成 2 つの高さを比べる（a・b はラベルか生成先のフォルダ、b の測点を a の路面と比べた |Δz| の分布・固定点の ±Q とそれ以外・大きく動いた run を 1 行の JSON ログに、flags に --report <b のスコアカード>）
+compare-expressway-heights a b flags="":
+    pnpm exec tsx scripts/compareExpresswayHeights.ts {{ a }} {{ b }} {{ flags }}
+
+# 出荷範囲を計画だけで読む（解かない）: 他社の境・挟まれた印の無い way・範囲 v2 で増えるランプと規則 A で外れるランプ・ref の表の漏れを .qa/expressway/scope-probe-<below>-<borders>.json に（below は pruned か all、borders は keep か cut）
+probe-expressway-scope below="pruned" borders="keep":
+    pnpm exec tsx scripts/expresswayScopeProbe.ts --below {{ below }} --run-borders {{ borders }}
+
+# 生成したフォルダで、先の無い端（ゲームが壁で閉じる端、src/world/expresswayEnds.ts）を数える（dir は生成先のフォルダ、flags に --districts central やスコアカードと突き合わせる --report <path>、違えば終了コード 1）
+check-expressway-ends dir="public/data/expressway" flags="":
+    pnpm exec tsx scripts/expresswayEnds.ts {{ dir }} {{ flags }}
+
+# 生成したフォルダで、端の壁を Node で組んで ray で確かめる（壁の隙間・先へ続く run の端の塞ぎ・口の壁高欄、scripts/expresswayEndWalls.ts。flags にスコアカードの --report <path>、外れがあれば終了コード 1）
+check-expressway-end-walls dir="public/data/expressway" flags="":
+    pnpm exec tsx --import ./scripts/assetUrlHooks.mjs scripts/expresswayEndWalls.ts {{ dir }} {{ flags }}
+
+# 生成したフォルダのタイルを、地区の公開の段（central → + east → + yamate → + outside）ごとに詰め直して gzip の合計と 1 タイルの最大を測る（dir は生成先のフォルダ）
+measure-district-sizes dir:
+    pnpm exec tsx scripts/expresswayDistrictSizes.ts {{ dir }}
+
+# 生成したフォルダの 23 区外の測点の下で、DEM5A が無く DEM10B に落ちる所と、PLATEAU の門の外の km を測る（dir は生成先のフォルダ）
+measure-outside-ground dir:
+    pnpm exec tsx scripts/expresswayOutsideGround.ts {{ dir }}
+
+# 高速道路の計測ラベルの未許可の重なりを S6 の 5 区分（つながる / つながらない × 同一面から / 途中、1 段にあと少し）で種類ごとに数え、1 行の JSON ログに出す（base に基準のラベルを渡すと、基準の「つながる・同一面から」の組がまだ未許可かを追う）
+count-overlap-shapes label base="":
+    pnpm exec tsx scripts/expresswayOverlapShapes.ts {{ label }} {{ base }}
+
+# 高速道路の許容の台帳 ledger.json をデータのフォルダから数え直して書き直す（dir は生成先のフォルダかラベル、新しい事例は new・無くなった事例は gone で追加しかしない、flags に --seed <別の台帳> で判断を key で引き継ぐ・--prune で gone を消す・--write-budget で budget を今の件数に書き換える）
+update-expressway-ledger dir="public/data/expressway" flags="":
+    pnpm exec tsx --import ./scripts/assetUrlHooks.mjs scripts/expresswayLedger.ts {{ dir }} {{ flags }}
+
+# 高速道路の壁の無い落差（手放した組で車線が離れ床版が重なる所の、上の床版の車線から相手へのレイが壁に当たらない点、A1 のテスト 22）を数えて JSONL に書く（dir はデータのフォルダ、against に別の生成や main で書いた同じ形の一覧を渡すと新しい点・消えた点を 1 行の JSON ログに、新しい点があれば終了コード 1）
+count-bare-drops dir="public/data/expressway" against="" out="":
+    pnpm exec tsx --import ./scripts/assetUrlHooks.mjs scripts/expresswayBareDrops.ts {{ dir }} {{ if against != "" { "--against " + against } else { "" } }} {{ if out != "" { "--out " + out } else { "" } }}
+
+# 高速道路の床版の上の車の点（全区間・全車線の中心を 2 m ごと、路面 + 0.86 m）でゲームの locate が別の run を答える所を、同じ run・同じ面（分合流）・別の面（取り違え）に分け、別の面を車が居られる点と居られない点に分けて数える（dir はラベルか生成先のフォルダ、タイルごとのフレーム、1 行の JSON ログ、flags に --out <file> で組の一覧・--forms で直しの候補の形ごとの残り・--points <file> で main の取り違えの点を 1 点ずつ（コライダーで確かめる用）・--dy <m> で車の点の高さをずらす、車が居られる点に取り違えがあれば終了コード 1）
+check-expressway-locate dir="public/data/expressway" flags="":
+    pnpm exec tsx --import ./scripts/assetUrlHooks.mjs scripts/expresswayLocateProbe.ts {{ dir }} {{ flags }}
+
+# 高速道路の生成 2 つのチャンクをバイト単位で比べる（a・b はラベルか生成先のフォルダ、v5・v6 どちらのタイルも読む、違うチャンク・片方にしか無いチャンクの数と ID を 1 行の JSON ログに、違いがあれば終了コード 1）
+compare-expressway-chunks a b:
+    pnpm exec tsx scripts/compareExpresswayChunks.ts {{ a }} {{ b }}
+
+# 高速道路の盛土・掘割・地平 run の車道の上に地形（ゲームと同じ地形の高さ、穴を反映）や一般道の路面が出る点を数える（dir はラベルか生成先のフォルダ、1 m × 0.5 m ごと、路面 − 2 cm より高い点の数と多いチャンクを 1 行の JSON ログに、1 点でもあれば終了コード 1、flags に --no-streets）
+check-expressway-terrain dir="public/data/expressway" flags="":
+    pnpm exec tsx scripts/expresswayTerrainProbe.ts {{ dir }} {{ flags }}
+
+# 盛土の床版の縁の内に車線の中心が入る、ゲームが残す一般道の車線を数える（ゲームと同じ切り方の道路網に public/data の規制（JARTIC・OSM の車線数・一方通行）を当てた車線、地理院タイルは .cache/gsi-vector のものだけ、台帳の lane-in-site、1 行の JSON ログ、件数が上限を超えれば終了コード 1、flags に --cases <file> で台帳の道具の --site-lanes に渡す一覧）
+check-expressway-lanes dir="public/data/expressway" flags="":
+    pnpm exec tsx scripts/expresswayLanesProbe.ts {{ dir }} {{ flags }}
+
+# 同じ道の規則（R1-2b M1、α）が外した線の切れ端が、帯の内で足もとでない所に残っていないかを確かめる（ゲームと同じ切り方の道路網、地理院タイルは .cache/gsi-vector のものだけ、1 行の JSON ログの leftInBandNotFoot が 0 でないか、キャッシュに無いタイルで飛ばした窓（skippedForMissingTiles）があれば終了コード 1）
+check-same-road-pieces dir="public/data/expressway":
+    pnpm exec tsx scripts/measureSameRoad.ts {{ dir }}
+
+# 高速道路の掘割の敷地（擁壁の外面 + 1 m）に中心が掛かる一般道の車線を、ゲームと同じ道路網（地理院タイル、.cache/gsi-vector のものだけ。高速道路を結んで敷地で切り、public/data の規制を当てた車線）で run ごとに数える（台帳の street-lane-over-cut、1 行の JSON ログ、flags に --cases <file> で台帳の道具の --lanes に渡す一覧）
+check-hole-lanes dir="public/data/expressway" flags="":
+    pnpm exec tsx scripts/expresswayHoleLanes.ts {{ dir }} {{ flags }}
+
+# 高速道路の盛土・掘割が沿う一般道の区間を、ゲームと同じ道路網と規制（JARTIC・OSM）で数え、R1-2a の類（clear・A 中央帯・A' 部屋の上限・B1・B2・B3・C 当てない）、車線 0 の節点での跳びの前後、外側線が PLATEAU の歩道に乗る所、足・橋脚・2 本の節点を測る（P2.7 R1-2、地理院タイルは .cache/gsi-vector、PLATEAU は .cache/plateau-tran に写す、1 行の JSON ログ、flags に --out <file> で一覧、--moves <file> で R1-2b 手順 0b の表: 線を左右 2 本に分ける・片側へずらすときのずれ・幅員の外へ出る量・先の敷地・街路・PLATEAU の歩道・地理院の建物・JARTIC の上下分離、手順 0-A の形 E の欄、キャッシュに無いタイルで飛ばした敷地のチャンクがあれば終了コード 1）
+measure-street-bands dir="public/data/expressway" flags="":
+    pnpm exec tsx scripts/measureStreetBands.ts {{ dir }} {{ flags }}
+
+# 高速道路のランプの足（地表端）をゲームと同じに一般道へ結び、接続路が自分の床版の脇へ入る・最初の 5 m が足の向きに真っすぐでない足を数える（dir はラベルか生成先のフォルダ、地理院タイルは .cache/gsi-vector、1 行の JSON ログ、破る足が 1 本でもあれば終了コード 1、flags に --cache <dir>・--cache-only）
+check-expressway-feet dir="public/data/expressway" flags="":
+    pnpm exec tsx scripts/expresswayFeetProbe.ts {{ dir }} {{ flags }}
+
 # ナビの目的地の一覧（23 区内の駅・名所と注目の目的地）を OSM から public/data/destinations.json に書き出す（OSM は just fetch-regs のキャッシュを使う）
 make-destinations:
     pnpm exec tsx scripts/destinations.ts
 
-# 案内標識の板の文字に使う Noto Sans JP・Overpass のサブセット（woff2）を assets/signs/guide に書き出す
+# 案内標識の板の文字に使う Noto Sans JP・M PLUS 1（都市高速の板）・Overpass のサブセット（woff2）を assets/signs/guide に書き出す
 make-guide-fonts:
     uv run scripts/textures/guide_fonts.py
 
@@ -246,13 +515,81 @@ collect-final-media:
     cp out/teaser.en.mp4 out/final/teaser-en.mp4
     [ -f out/youtube-description.txt ] && cp out/youtube-description.txt out/final/ || true
 
-# 実時間で昼晴れ・夜雨のフレーム時間と描画負荷を各3回計測する（開発サーバーが必要）
-measure-perf label="sample":
-    node scripts/qa/perf.mjs --label {{ label }}
+# 実時間で昼晴れ・夜雨のフレーム時間と描画負荷を各3回計測する（開発サーバーが必要。start に lat,lon を渡すと開始地点を変える。既定は東京駅、例: just measure-perf ginza 35.6717,139.7650。flags は位置引数で、自転車ありで測るなら "--traffic clock"、その比べに "--traffic clock --riders off"）
+measure-perf label="sample" start="" flags="":
+    node scripts/qa/perf.mjs --label {{ label }} {{ if start == "" { "" } else { "--start " + start } }} {{ flags }}
 
 # シーンを固定して従来・改善後の描画CPU時間を交互に各4回計測する（開発サーバーが必要）
 measure-perf-fixed:
     node scripts/qa/perf-fixed-scene.mjs
+
+# 23 区の中心・県境・区外の 6 地点で、PLATEAU の建物の負荷（昼のフレーム間隔、近景・遠景のタイル数、LRU、PLATEAU へのリクエストの数とバイト、ヒープ）を測って .qa/perf-buildings/<label>/ に書く（A/B は変更前を別の開発サーバーで配って base を替える。args に --view near|medium|far・--mobile・--points a,c）
+measure-buildings-load label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/perf-buildings.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# PLATEAU の建物のメモリ（近景の LRU の持っている量・使っている量、遠景の LRU、強制 GC 後のヒープと配列の実体）を、ワープで道順をたどりながら（既定は東京駅→新宿→渋谷→池袋→上野を 300 m ずつ）またはタイトル画面で、時間を追って .qa/memory-buildings/<label>.json に書く（args に --route・--step・--every・--sample-every・--title・--view・--mobile・--heap-limit・--sample・--seconds）
+measure-buildings-memory label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/memory-buildings.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# __game を使わずに（公開の版でも）東京駅から自動運転で走り、強制 GC 後のヒープと配列の実体を、速度計から積んだ走行距離とともに .qa/memory-plain/<label>.json に書く（args に --seconds・--every・--view・--still・--stuck）
+measure-plain-memory label="run" base="http://localhost:4174/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/memory-plain.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# PLATEAU の建物の読み込みを時系列で測り（読み込み画面が閉じた時刻・settled・最後のタイル・それぞれの時点の残り・閉じた時点の 300 m 以内の表示の割合・残り 0 の谷）、.qa/timeline-buildings/<label>.json に書く（開発サーバーが必要。args に --start lat,lon・--view・--mobile・--warp lat,lon・--seconds）
+measure-buildings-timeline label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/timeline-buildings.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# 画質 › シェーダーの事前作成を on / off にして 1 回読み込み、読み込み画面が閉じた時刻・precompile の時間・走り出しの長いフレームとパイプラインの数・初めて出る物（運転席・最初の違反・最初の雨）の前後 1 秒を .qa/shader-prebuild/<label>.json に書く（開発サーバーが必要。args に --prebuild on|off・--mobile・--seconds・--start lat,lon）
+measure-shader-prebuild label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/shader-prebuild.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# 止まっている地点（既定は東京駅、視界 far）で、近景の建物のタイルが持つ配列を種類ごと（位置・法線・UV・索引・外壁の属性・テクスチャ・b3dm の表）に足し上げ、LRU の数字と GC 後のヒープ・配列の実体と並べて .qa/memory-tiles/<label>.json に書く（args に --start・--view、表と読み込みの結果を外して測り直す --drop-tables、持ち主を見る --probe-holders）
+measure-tile-memory label="run" base="http://localhost:4174/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/memory-tiles.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# 夜雨の東京駅から、未読込の地域へのワープと移動中のワープの置き換えで CPU プロファイルを取り、50 ms を超えたフレームの中の時間を関数・ゲームのファイル・旧性能 PR の候補ごとに足し上げて .qa/frame-attribution/<label>/ に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp・--interval（µs）・--over（ms））
+measure-frame-attribution label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/frame-attribution.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# 夜雨の東京駅の読み込み・走り出し・ワープで、近景の外壁のシェーダーの生成（同期・非同期、主・影、タイル・代役）と、代役の鍵がタイルの鍵を覆い three のキャッシュに残っているかを .qa/facade-layouts/<label>.json に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp,purge（purge は近景の全タイルを CPU のキャッシュから落として読み直す）・--webgl・--cdp）
+measure-facade-layouts label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    pnpm exec tsx scripts/qa/facade-layouts.ts --label {{ label }} --base {{ base }} {{ args }}
+
+# 時刻の preset で開いて交通の台数・目標・車種を 3 秒ごとに読み、jump を渡すとその時刻と 17 時に跳ばして続けて読む（.qa/traffic-hour/ に書く。開発サーバーが必要。例: just measure-traffic-hour day 45 3）
+measure-traffic-hour time="day" seconds="45" jump="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/traffic-hour.ts --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
+
+# 開始地点と時刻の preset で開いて歩行者の目標人数・歩いている人数・町丁の昼夜の密度を 3 秒ごとに読み、jump を渡すとその時刻に跳ばして続けて読む（.qa/crowd-hour/ に書く。開発サーバーが必要。例: just measure-crowd-hour 35.6717,139.7650 ginza4 night 30 3）
+measure-crowd-hour start="35.6717,139.7650" label="ginza4" time="day" seconds="30" jump="" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/crowd-hour.ts --start {{ start }} --label {{ label }} --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
+
+# 首都高の床版の上に自車を置き、昼と雨の夜のフレーム間隔を 12 秒ずつ測って .qa/perf-deck-<label>.json に書く（A/B は変更前を別の開発サーバーで配って base を替える）
+measure-perf-deck label="run" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/perf-deck.ts --label {{ label }} --base {{ base }}
+
+# 床版の走行の経路表 scripts/qa/deckRoutes.ts の経路（省くと入口ランプから C1 内回り・汐留出口への一定速、all で全経路）を走らせ、建物との交差・停止・落下・|dy|・大きな減速・終点への到達（自動運転は到着と違反）を .qa/drive-deck-<label>[-<route>].json に書く（out を渡せばそのフォルダに <route>.json、throttle で CPU を N 倍遅くして走る、失敗は終了コード 1、invalid は 2）
+check-deck-drive label="run" route="" base="http://localhost:5173/tokyo-od-game/" out="" throttle="1":
+    pnpm exec tsx scripts/qa/drive-deck.ts --label {{ label }} --base {{ base }} {{ if route != "" { "--route " + route } else { "" } }} {{ if out != "" { "--out " + out } else { "" } }} --cpu-throttle {{ throttle }}
+
+# 計測のフォルダ dir の地区 district の走行の表（本線の車線 0 を入口 → 本線 → 出口の鎖で、ランプの全車線、先の無い端の壁、自動運転 20 本、ランプの足の街路の場所）を作り、.qa/district-routes/<label>.json に書く（commit しない、同じデータからは同じ表、見積もりの実時間と 25 分の束の数つき）
+make-district-routes dir district label="":
+    pnpm exec tsx scripts/qa/make-district-routes.ts {{ dir }} {{ district }} {{ label }}
+
+# 走行の表が計測のフォルダの地区をどれだけ走るか（長さ × 車線の割合、走らない run と理由）を 1 行の JSON に書く（理由の無い run があれば終了コード 1）
+measure-route-coverage dir table:
+    pnpm exec tsx scripts/qa/measure-route-coverage.ts {{ dir }} {{ table }}
+
+# 生成した走行の表 table を、開発サーバーの 1 枚のページで経路から経路へ移しながら走らせ（10 本ごとと JS のヒープ 1.5 GB で開き直す）、.qa/drive-deck-<label>/<route>.json に書く（済んだ経路は飛ばす、見込み時間が budget 分を超える前に止めて次の経路を書く。データは XW_DATA_DIR で開発サーバーと揃える）
+check-district-drive label table budget="20" base="http://localhost:5173/tokyo-od-game/":
+    pnpm exec tsx scripts/qa/drive-deck.ts --label {{ label }} --base {{ base }} --routes {{ table }} --resume --budget-min {{ budget }}
+
+# 街路の場所の表 scripts/qa/streetPlaces.ts（ids をカンマで渡せばその場所だけ）で、車をいちばん近い街路の車線へ 40 m 手前に置き、自動運転で 40 m 先まで走らせ、到着（10 m 以内）・地面からの高さ 0.4〜1.3 m・落下・建物・止まり・置き直しを .qa/street-drive-<label>/<id>.json に書く（事故・検挙の回は撮り直す、flags に --site-lanes <file>・--hole-lanes <file> で探りの事例の内の不合格を known に、--baseline <main の結果のフォルダ> で main の結果に在る種類だけの不合格を known-main に分ける、データは XW_DATA_DIR で開発サーバーと揃える、同じデータ・一覧・baseline の結果は飛ばす、終了コードは失敗 1・invalid 2・まだ結果の無い場所 5・known 3・known-main だけ 4・baseline を読めない 6）
+check-street-drive label="run" ids="" base="http://localhost:5173/tokyo-od-game/" flags="":
+    pnpm exec tsx scripts/qa/street-drive.ts --label {{ label }} --base {{ base }} {{ if ids != "" { "--only " + ids } else { "" } }} {{ flags }}
+
+# 地面が 1 つか（groundY が描かれた地形のメッシュと同じか）をヘッドレスで確かめ、.qa/ground-consistency/result.json に書く: SPAWN と p0 の街路の中心線 2 m 刻みで |surfaceAt − groundY| ≤ 5 mm、p0・p1・p2 の 50 m 以内の街灯・信号柱・標識の柱・立ち止まった歩行者・歩道の頂点が描かれた地面 ±0.10 m（p0 で 1 つも見えなければ失敗）、p0 の止めた車（placeCar の印）の原点がアスファルトから模型の高さ ±0.10 m、p0 の 30 m 以内の歩道のコライダーと縁石の上端が groundY から 0.25 m 以内、そこに立つ人の足（groundY + KERB）と舗装の上面が ±0.10 m、東京駅と吾妻橋の groundY の時間が旧 1.1 倍以内、撮影は報告の構図（p1・p2 の high も）で、PR 2 の段として SPAWN と p0 の橋の床版の端 − 2 m 先の描かれた地面・高速道路の床版の terrainAt（前の式と 0.002 m 以内）・駒形・両国・日本橋・御茶ノ水・皇居の濠の水位を読み、PR 3 の段として街路の中心線の勾配（15 % 超の延長）と p1・p2 の横断の歩道の上面 − アスファルト（0.05 ± 0.10 m、歩道が無ければ n/a）を読み、--before に前の result.json を渡すと 2 地域と水位の 5 ページのそれぞれで床版の端の段の最大・街路が床版に出入りする段（節点も標本）の 0.3 m 超の数と最大が前以下か、terrainAt と水位が前と同じか、15 % 超の延長が前より短いかを見る。地面そのものを替える変更では flags に --ground-moves を足すと terrainAt は測るだけ（開発サーバーが必要。port は Chrome の DevTools の番号で空ならその場で選ぶ。失敗は終了コード 1。flags は位置引数で、例 just check-ground "" "" "--phases spots --shots .qa/realism-design/floating-after"、"--phases decks,water --before <前>/result.json --ground-moves"）
+check-ground base="http://localhost:5173/tokyo-od-game/" port="" flags="":
+    pnpm exec tsx scripts/qa/ground-consistency.ts --base {{ base }} {{ if port != "" { "--port " + port } else { "" } }} {{ flags }}
 
 # 交通と雨が動く通常プレイで夜雨の従来・改善後を交互に各4回計測する
 measure-perf-night:
@@ -265,6 +602,86 @@ measure-road-worker:
 # 道路の分割反映・原点変更・未読込地域への移動を夜雨で最後まで計測する
 measure-road-streaming:
     node scripts/qa/perf-road-streaming.mjs
+
+# 実道路の近傍検索を旧全探索と交互に計測し、結果の一致とCPU時間を確かめる（開発サーバーが必要。QA_URL・QA_PORT・QA_PARAMS）
+measure-road-nearest:
+    node scripts/qa/perf-road-nearest.mjs
+
+# 移動とスタートから運転できるまでの時間と、その時点の街・道路作業・交通・その後のフレームを .qa/arrival/<label>.json に書く（開発サーバーが必要。比べる版は別の開発サーバーで配って base を替える。args に --rounds・--starts・--tail・--cdp・--out）
+measure-arrival label="run" base="http://localhost:5173/tokyo-od-game/" *args:
+    node scripts/qa/measure-arrival.mjs --label {{ label }} --base {{ base }} {{ args }}
+
+# measure-arrival の 2 つの結果（変更前・変更後）を受け入れ条件の項目で比べる
+compare-arrival before after:
+    node scripts/qa/measure-arrival.mjs --compare {{ before }} {{ after }}
+
+# 移動・スタートの読み込み画面の振る舞い（すぐ出る・不透明・キーとパッドで閉じない・一時停止中の移動・連続の移動・道路の読み込み中の近くへの移動・同じ場所への連続の移動・捨てた舗装の取得に待たされない・断られた移動・道路タイルが止まったときの 20 秒と「読み込みが続いています」・スタートと移動の後に放した車がばねの上に立ち（地面から 0.7 m 以上）、最初のアクセルで 0.1 m より跳ね上がらない）を確かめ、.qa/arrival/check.json と撮影を書く（開発サーバーが必要）
+check-arrival base="http://localhost:5173/tokyo-od-game/" *args:
+    node scripts/qa/check-arrival.mjs --base {{ base }} {{ args }}
+
+# 実道路2地域で枝の元（main）の経路探索・自動運転計画と全出力を比べ、交互にCPUを測る（開発サーバーが必要。QA_URL・QA_CDP_PORT・QA_PARAMS・QA_REFERENCE）
+measure-route-search:
+    pnpm exec tsx scripts/qa/perf-route-search.mjs
+
+# 信号の交差点照合を、枝の元（main）の TrafficControl と実地域（東京駅・吾妻橋）の道路網で交互に 30 回ずつ測り、出力の一致を確かめる（開発サーバーが必要）
+measure-signal-network:
+    node scripts/qa/perf-signal-network.mjs
+
+# 不透明な外壁の影を旧処理と両backend・全窓設定で全画素比較し、生成CPUを計測する
+measure-facade-shadows:
+    pnpm exec tsx scripts/qa/facade-shadow-parity.mjs
+
+# 近景の建物のシェーダーを表示前に準備した初回描画と、準備しない初回描画を両backend・昼夜・全窓設定で全画素比較し、外壁の同期生成と準備中に捨てたタイルのGPU資源の解放を確かめる（開発サーバーが必要。QA_URL・QA_CDP_PORT）
+measure-building-shaders:
+    pnpm exec tsx scripts/qa/perf-building-shaders.mjs
+
+# 影の材質を元の材質ごとに持つ前後で、固定の場面の全画素を両 backend で比べる（QA_LIVE=1 で、夜雨の通常プレイの getMaterialCacheKey とフレームを同じページで交互に 4 往復測る。QA_ORDER=1 で旧と新の描く順を変えた走り、QA_COUNT=1 で 10 分の走りの写しの数と場面の材質の数。QA_URL で配る木、QA_PORT で Chrome の DevTools の番号を替える。開発サーバーが必要）
+measure-shadow-cache:
+    pnpm exec tsx scripts/qa/shadow-parity.mjs
+
+# 建物のGPU解放・再表示を旧処理と両backend・全窓設定で全画素比較し、シェーダー再生成を測る（開発サーバーが必要）
+measure-building-gpu:
+    pnpm exec tsx scripts/qa/perf-building-gpu.mjs
+
+# 実建物の座標・外壁属性を固定した旧処理とWorker・分割フォールバックで全値比較し、CPUを測る（開発サーバーが必要。QA_URL・QA_PORT）
+measure-building-worker:
+    pnpm exec tsx scripts/qa/perf-building-worker.mjs
+
+# 実建物のランドマークの切り抜きを固定した旧処理（全三角形の走査）と全値比較し、交互に CPU を測る（開発サーバーが必要。QA_URL・QA_PORT）
+measure-building-footprints:
+    pnpm exec tsx scripts/qa/perf-building-footprints.mjs
+
+# 近景の外壁の代役（facadeShaderLayouts.ts）を部品の場面で確かめる: 調査した 3 構成の 8 棟をタイルとして準備して描き、破棄して新しいタイルで描き直し、代役なし（main）・ありを両backend・昼夜・全窓設定と途中の設定変更で全画素比較し、タイルの準備の中とフレームの中の外壁の組み立て・準備の時間・代役の鍵を数える（開発サーバーが必要）
+measure-facade-layouts-parity:
+    pnpm exec tsx scripts/qa/perf-facade-layouts.mjs
+
+# 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
+measure-terrain-mask:
+    node scripts/qa/terrain-mask-parity.mjs
+
+# 地形の初期の灰色・写真の到着・解像度/スタイルの変更・水域・原点・タイル交換を、旧処理（写真が来たら needsUpdate）と両backend・昼夜で全画素比較し、写真の到着以後の地形のシェーダー生成が 0 回であることを確かめる（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号を替える。QA_LIVE=1 で夜雨のゲームの新地域・連続ワープの地形の生成とフレームを数える）
+measure-terrain-imagery:
+    pnpm exec tsx scripts/qa/perf-terrain-imagery.mjs
+
+# 車内の行列更新を旧処理と交互比較し、昼晴れ・夜雨の画素と行列の一致を確認する
+measure-scene-matrices:
+    node scripts/qa/perf-scene-matrices.mjs
+
+# 実地形の標高・頂点・法線・境界を、固定した旧同期処理とWorker・分割版・本番で全値比較し、メインCPUを測る（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号、QA_REFERENCE で比較元のコミットを替える）
+measure-terrain-worker:
+    pnpm exec tsx scripts/qa/perf-terrain-worker.mjs
+
+# 実水域の水域マスクを、Worker・フレーム分割のフォールバックと旧処理（main の同期処理）で同じページで比べ、全画素の一致と停止時間を測る（開発サーバーが必要。QA_URL で配る木を替える）
+measure-water-masks:
+    pnpm exec tsx scripts/qa/perf-water-masks.mjs
+
+# 実川岸2地域で水位・潮位・標高サンプルを旧処理（main の変更前）と同じページで照合し、川岸生成CPUを交互に計測する（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号、QA_REFERENCE で比較元のコミットを替える）
+measure-water-samples:
+    pnpm exec tsx scripts/qa/perf-water-samples.mjs
+
+# 実Workerと移植前の main の同期版（QA_REFERENCE で替える）の運転経路を全比較し、メインCPUと返答待ち時間を別々に測る（開発サーバーが必要。QA_URL で配る木、QA_REGIONS・QA_PARAMS で地域と高架を替える）
+measure-driver-worker:
+    QA_WORKER=1 pnpm exec tsx scripts/qa/perf-driver-worker.mjs
 
 # 型チェックを行う
 check-types:

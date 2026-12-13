@@ -1,11 +1,19 @@
-import { Vector3 } from "../gpu/math";
+import { Vector3 } from "three";
+import { displayPlace } from "../game/roadNames";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";
 import { warn, type LogFields } from "../log";
 import { anchors, M_LAT, M_LON, reversed } from "./anchors";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
-import { CLOSURE, MAX_CLOSURE_AREA_KM2, ringAreaKm2, type ClosureKind } from "./closures";
+import { CLOSURE, MAX_CLOSURE_AREA_KM2, readClosureRow, ringAreaKm2, type ClosureKind } from "./closures";
 import { inForce, readTime, timeNote, type GameClock, type RuleTime } from "./ruleTime";
+import { auxPlatesFor, type AuxPlate } from "../signs/auxPlates";
+import { SIGN } from "../signs/game";
+import { SIGN_KERB } from "../signs/mountAssumptions";
+import { isEnterable, takesJarticRules } from "./roadClass";
+import { resolveSection, streetRoom, type LaneEvidence } from "./laneChange";
+import { ROAD_LANES_COLUMN } from "./roadLanesData";
+import { OSM_ONEWAY_REACH, WHOLE_ROAD_81_REACH } from "./streetAssumptions";
 
 /**
  * Traffic regulations for the area around the player, as tiled by scripts/regulations.ts:
@@ -33,6 +41,11 @@ export type RegulationData = {
   footbridges: Array<[number, number[], number[][]]>;
   /** OSM: turn:lanes at junction approaches, [lon, lat, bearing°, "left;through|through|right"]. */
   turnlanes: Array<[number, number, number, string]>;
+  /**
+   * OSM: street lanes, [forward, backward (0 = not mapped), one-way 1/0, width dm (0 = none),
+   * …coords in the forward order] (scripts/roadLanes.ts).
+   */
+  roadlanes: number[][];
 };
 
 /** A direction a lane may take at the junction (OSM turn:lanes vocabulary). */
@@ -59,39 +72,11 @@ export type LaneUse = {
   source: "osm" | "assumed";
 };
 
-/** Sign types (the game maps them to 道路標識 artwork). */
-export const SIGN = {
-  speed: 1,
-  oneway: 2,
-  noEntry: 3,
-  noParking: 4,
-  noStopping: 5,
-  noUturn: 6,
-  slow: 7,
-  turn: 8,
-  crosswalk: 9, // 横断歩道 (407-A), placed at runtime at crossings without signals
-  stop: 10, // 一時停止 (330-A), placed at runtime at 一時停止 approaches
-  closed: 11, // 車両通行止め (302), at the entrances of streets under 通行禁止
-  pedestrianRoad: 12, // 歩行者等専用 (325の4: 歩行者用道路), mostly with school-run hours
-  roadClosed: 13, // 通行止め (301)
-  motorClosed: 14, // 自動車 (incl. 二輪) 通行止め (310 with 補助)
-  noPedestrianCrossing: 15, // 歩行者等横断禁止 (332)
-  noOvertakeRight: 16, // 追越しのための右側部分はみ出し通行禁止 (314)
-  noOvertake: 17, // 追越し禁止 (314の2)
-  noVehicleCrossing: 18, // 車両横断禁止 (312)
-  horn: 19, // 警笛鳴らせ (328)
-  bikeOnPavement: 20, // 普通自転車等及び歩行者等専用 (325の3: 普通自転車歩道通行可)
-  parkingAllowed: 21, // 駐車可 (403)
-  timedParking: 22, // 時間制限駐車区間 (318)
-  busLane: 23, // 専用通行帯 (327の4)
-  bikeLane: 24, // 普通自転車専用通行帯 (327の4の2)
-  busPriority: 25, // 路線バス等優先通行帯 (327の5)
-  vehicleClass: 26, // 車両通行区分 (327)
-  laneArrows: 27, // 進行方向別通行区分 (327の7), the lanes in PlacedSign.lanes
-  hydrant: 28, // 消火栓 (法定外: the red disc at hydrants)
-  school: 29, // 学校、幼稚園、保育所等あり (208)
-  schoolRoute: 30, // 通学路 (法定外 plate, under 歩行者専用 in school hours)
-} as const;
+/**
+ * Sign types (codes in PlacedSign.type). The table lives with the sign definitions, which say which
+ * 別表第一 number and face each type shows (src/signs/game.ts, src/signs/defs).
+ */
+export { SIGN } from "../signs/game";
 
 const REG_ZOOM = 14;
 const ROAD_ZOOM = 16; // RoadTiles covers the 3×3 z16 tiles around the player
@@ -114,6 +99,7 @@ const empty = (): RegulationData => ({
   junctions: [],
   footbridges: [],
   turnlanes: [],
+  roadlanes: [],
 });
 
 export type RegulationMeta = { targetMonth: string; releaseDay: string; fetchedAt: string; url: string };
@@ -132,7 +118,7 @@ export class RegulationTiles {
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++)
         keys.add(`${Math.floor((cx + dx) / shift)}-${Math.floor((cy + dy) / shift)}`);
-    const osmDirs = ["signals", "junctions", "footbridges", "turnlanes"] as const;
+    const osmDirs = ["signals", "junctions", "footbridges", "turnlanes", "roadlanes"] as const;
     const [regIndex, ...osmIndex] = await Promise.all([
       this.tileIndex("regs"),
       ...osmDirs.map((d) => this.tileIndex(d)),
@@ -155,7 +141,7 @@ export class RegulationTiles {
         if (regIndex.has(key)) {
           const t = (await this.json(`regs/${key}.json`)) as Omit<
             RegulationData,
-            "signals" | "junctions" | "footbridges" | "turnlanes"
+            "signals" | "junctions" | "footbridges" | "turnlanes" | "roadlanes"
           > | null;
           if (t) for (const k of Object.keys(t) as (keyof typeof t)[]) add(out[k], t[k]);
         }
@@ -287,8 +273,8 @@ export type PlacedSign = {
   seg: Segment;
   s: number; // along-distance on seg (coordinate order)
   dir: 1 | -1; // travel direction relative to seg coordinates
-  /** 補助標識 text under the plate, e.g. "7-8:30\n土・日・休日を除く". */
-  note?: string;
+  /** 補助標識 under the plate (src/signs/auxPlates.ts), e.g. 502 ["7-8:30", "土・日・休日を除く"]. */
+  aux?: AuxPlate[];
   /** 進行方向別通行区分: lanes from the left, e.g. [["left","through"],["right"]]. */
   lanes?: LaneDirection[][];
 };
@@ -335,6 +321,108 @@ const PARALLEL = Math.cos((25 * Math.PI) / 180);
 // the bounding roads and never marks 面規制の外周道路有無 in Tokyo, which the spec uses to say a
 // bounding road is included. A point counts as inside only this far from the ring.
 const AREA_EDGE = 8;
+/** JARTIC 81 普通自転車歩道通行可: read by pedestrians.ts (ridesOn), side and all. */
+const BIKE_ON_PAVEMENT = 81;
+/** 24 路線バス等優先通行帯 and 1112 路線バス等専用通行帯: lanes of one side (laneSectionMatcher). */
+const LANE_SECTIONS: ReadonlySet<number> = new Set([24, 1112]);
+/** Streets narrower than this have no pavement (sidewalks.ts NARROW: people walk the edge). */
+const PAVED_FROM_WIDTH = 5.5;
+
+/**
+ * The side of its own coordinate order (+1 left, −1 right) a one-sided JARTIC section row
+ * (r[1] === 0, 片側) covers. Measured on the data (2026-12-05): of the one-sided rows with a
+ * one-sided row of the same code running the other way 5–40 m beside them, that row lay on the
+ * coordinate order's right for 81 in 23 of 23, for 65 in 187 of 187 and for 115 in 159 of 160; and
+ * within 4 m of a JARTIC one-way line, the one-sided 81 rows ran the way of travel in 17 of 17
+ * (knowledge/road-markings-and-signs.md). JARTIC's specification is not at hand to say it.
+ * The plates (signAnchors) and 81's pavements (pavementCyclingMatcher) both read sectionSides, so
+ * a correction here moves the plates and the riders together.
+ */
+const ONE_SIDED_ROW_SIDE: 1 | -1 = 1;
+const BOTH_SIDES: ReadonlyArray<1 | -1> = [1, -1];
+const ONE_SIDE: ReadonlyArray<1 | -1> = [ONE_SIDED_ROW_SIDE];
+
+/** The sides of its own coordinate order (+1 left, −1 right) a JARTIC section row covers. */
+export function sectionSides(row: readonly number[]): ReadonlyArray<1 | -1> {
+  const isBothWays = row[1] === 1;
+  return isBothWays ? BOTH_SIDES : ONE_SIDE;
+}
+
+/** A sample point on a segment: where, the segment's way (unit, from → to), the reach of a section. */
+type SectionSample = { x: number; z: number; dx: number; dz: number; wide: number; isPavedGround: boolean };
+/** A section's vote at a sample: its hours, and whether it covers the left (+1) and right (−1) side. */
+type SectionVote = { time: RuleTime; left: boolean; right: boolean };
+/** The rows of one section code, and their vote at a sample point. */
+type SectionMatcher = { add(row: number[]): void; vote(at: SectionSample): SectionVote | null };
+
+/** A code's rows, any within the reach and parallel: a vote for the whole street, both sides. */
+function sectionMatcher(frame: LocalFrame): SectionMatcher {
+  const grid = new LineGrid<RuleTime>();
+  return {
+    add(row) {
+      const { time, next } = readTime(row, 2);
+      grid.add(time, toLocal(frame, row, next));
+    },
+    vote({ x, z, dx, dz, wide }) {
+      const hit = grid.nearest(x, z, wide, (ex, ez) => Math.abs(ex * dx + ez * dz) > PARALLEL);
+      return hit && { time: hit.owner, left: true, right: true };
+    },
+  };
+}
+
+/**
+ * 81's rows, by side: a 両方向 row within the reach covers both pavements; a one-sided row running
+ * along the segment covers the segment's side its own (sectionSides), one running against it the
+ * other. Why each way asked apart: the nearest row alone missed the second of two one-sided rows
+ * running opposite ways either side of a wide road, and took a pavement that is allowed away.
+ * Only where no 81 row is within the reach does a 両方向 row as far as WHOLE_ROAD_81_REACH count, on
+ * a ground street with pavements: JARTIC draws a divided road's 81 as one line over the middle.
+ * Why not a one-sided row that far: it is drawn over its own carriageway, not over the middle.
+ */
+function pavementCyclingMatcher(frame: LocalFrame): SectionMatcher {
+  return sidedMatcher(frame, true);
+}
+
+/**
+ * A lane's rows (24 路線バス等優先通行帯, 1112 路線バス等専用通行帯), by side as 81's: a bus lane is the
+ * leftmost lane of the traffic one way, so the rules need to know which way it covers (src/rules
+ * busLane.ts). Why not the whole-road reach: a lane row is drawn over its own carriageway.
+ */
+function laneSectionMatcher(frame: LocalFrame): SectionMatcher {
+  return sidedMatcher(frame, false);
+}
+
+function sidedMatcher(frame: LocalFrame, reachesWholeRoad: boolean): SectionMatcher {
+  const bothWays = new LineGrid<RuleTime>();
+  const oneSided = new LineGrid<{ time: RuleTime; side: 1 | -1 }>();
+  return {
+    add(row) {
+      const { time, next } = readTime(row, 2);
+      const pts = toLocal(frame, row, next);
+      const sides = sectionSides(row);
+      const isBothWays = sides.length === 2;
+      if (isBothWays) bothWays.add(time, pts);
+      else oneSided.add({ time, side: sides[0] }, pts);
+    },
+    vote({ x, z, dx, dz, wide, isPavedGround }) {
+      const isParallel = (ex: number, ez: number) => Math.abs(ex * dx + ez * dz) > PARALLEL;
+      const isAlong = (ex: number, ez: number) => ex * dx + ez * dz > PARALLEL;
+      const isAgainst = (ex: number, ez: number) => ex * dx + ez * dz < -PARALLEL;
+      const near = bothWays.nearest(x, z, wide, isParallel);
+      const along = oneSided.nearest(x, z, wide, isAlong);
+      const against = oneSided.nearest(x, z, wide, isAgainst);
+      const isUnmatched = near === null && along === null && against === null;
+      const takesWholeRoad = reachesWholeRoad && isUnmatched && isPavedGround;
+      const reach = Math.max(wide, WHOLE_ROAD_81_REACH.value);
+      const whole = takesWholeRoad ? bothWays.nearest(x, z, reach, isParallel) : near;
+      const time = whole?.owner ?? along?.owner.time ?? against?.owner.time;
+      if (time === undefined) return null;
+      const covers = (side: 1 | -1) =>
+        whole !== null || along?.owner.side === side || against?.owner.side === -side;
+      return { time, left: covers(1), right: covers(-1) };
+    },
+  };
+}
 
 function insidePolygon(x: number, z: number, ring: Vector3[]): boolean {
   let inside = false;
@@ -376,7 +464,7 @@ type ReportDiagnostic = (diagnostic: RegulationDiagnostic) => void;
 const reportDiagnostic: ReportDiagnostic = ({ event, fields }) => warn(event, fields);
 
 function warnIfDistrictClosed(graph: RoadGraph, report: ReportDiagnostic): void {
-  const streets = graph.segments.filter((s) => s.line.kind !== "highway");
+  const streets = graph.segments.filter((s) => takesJarticRules(s.line));
   const closed = streets.filter((s) => s.closures.length > 0).length;
   const isImplausible = closed >= 200 && closed > streets.length * CLOSED_SHARE_WARN;
   if (!isImplausible) return;
@@ -395,7 +483,19 @@ export function applyRegulations(
   data: RegulationData,
   frame: LocalFrame,
   report: ReportDiagnostic = reportDiagnostic,
+  /**
+   * Streets moved onto PLATEAU's carriageway (plateauRoads.ts), with the GSI points they had: the
+   * rules are matched on those (one-way, limits, sections, closures, lanes stay what GSI's line
+   * matched: JARTIC traces its lines along GSI's, and matching on the moved line lost one-ways),
+   * and the stop lines, crosswalks and posts are placed on the moved streets.
+   */
+  matchOn: ReadonlyMap<Segment, Vector3[]> | null = null,
 ): AppliedRegulations {
+  const moved = new Map<Segment, Vector3[]>();
+  for (const [seg, pts] of matchOn ?? []) {
+    moved.set(seg, seg.pts);
+    graph.reshape(seg, pts);
+  }
   const oneways = new LineGrid<RuleTime>();
   for (const r of data.oneway) {
     const { time, next } = readTime(r, 0);
@@ -405,9 +505,8 @@ export function applyRegulations(
   const closureLines = new LineGrid<Closure>();
   const closureAreas: Array<{ closure: Closure; ring: Vector3[] }> = [];
   for (const r of data.closures) {
-    const { time, next } = readTime(r, 2);
-    const closure = { kind: r[1] as ClosureKind, time };
-    const isArea = r[0] === 3;
+    const { isArea, kind, time, coordsFrom: next } = readClosureRow(r);
+    const closure = { kind, time };
     if (!isArea) {
       closureLines.add(closure, toLocal(frame, r, next));
       continue;
@@ -438,27 +537,46 @@ export function applyRegulations(
   for (const r of data.noLaneChange) noLaneChange.add(true, toLocal(frame, r));
   const laneLines = new LineGrid<number>();
   for (const r of data.lanes) laneLines.add(r[0], toLocal(frame, r, 1));
-  const sectionGrids = new Map<number, LineGrid<RuleTime>>();
+  // Street index, shared by the OSM lane matcher (mutual nearest) and the point features below.
+  let segs = new LineGrid<Segment>();
+  for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
+  const osmLanes = osmLaneMatcher(graph, data, frame, segs);
+  // One matcher a code, in the order the data first lists the codes: seg.rules keeps that order.
+  const sectionMatchers = new Map<number, SectionMatcher>();
   for (const r of data.sections) {
-    const { time, next } = readTime(r, 2);
-    const grid = sectionGrids.get(r[0]) ?? new LineGrid<RuleTime>();
-    grid.add(time, toLocal(frame, r, next));
-    sectionGrids.set(r[0], grid);
+    const isBikeOnPavement = r[0] === BIKE_ON_PAVEMENT;
+    const isLaneRow = LANE_SECTIONS.has(r[0]);
+    const matcher =
+      sectionMatchers.get(r[0]) ??
+      (isBikeOnPavement
+        ? pavementCyclingMatcher(frame)
+        : isLaneRow
+          ? laneSectionMatcher(frame)
+          : sectionMatcher(frame));
+    matcher.add(r);
+    sectionMatchers.set(r[0], matcher);
   }
 
   const pos = new Vector3();
   const dir = new Vector3();
   for (const seg of graph.segments) {
+    // Only what JARTIC decides is reset: a line outside it (the expressway) keeps the limit and
+    // lanes its own data gave the segment (RoadGraph: OSM maxspeed, line.section).
+    if (!takesJarticRules(seg.line)) continue;
+    // Back to what the line itself says (GSI lines: no limit, one lane), then JARTIC on top.
     seg.onewayRule = null;
-    seg.limit = null;
-    seg.limitKind = "statutory";
+    seg.limit = seg.line.limit ?? null;
+    seg.limitKind = seg.line.limit === undefined ? "statutory" : "sign";
     seg.noOvertake = false;
     seg.noLaneChange = false;
-    seg.lanes = 1;
+    seg.lanes = seg.line.section?.lanes ?? 1;
     seg.rules = [];
     seg.closures = [];
-    if (seg.line.kind === "highway") continue;
     const fractions = seg.length < 20 ? [0.5] : [0.2, 0.5, 0.8];
+    // A divided road's carriageway on the ground, with pavements to ride (WHOLE_ROAD_81_REACH). Why
+    // not its 4.3 m underpass: the 81 line runs over it, within the usual reach already. Why not
+    // leave bridges out as well: a rider would then get off and push at every bridge.
+    const isPavedGround = !seg.line.tunnel && seg.line.width >= PAVED_FROM_WIDTH;
     let votes = 0;
     let rule: RuleTime | null = null;
     const limitVotes = new Map<number, number>();
@@ -466,10 +584,13 @@ export function applyRegulations(
     let laneChangeVotes = 0;
     let laneVotes = 0;
     let laneCount = 0;
-    const ruleVotes = new Map<number, { n: number; time: RuleTime }>();
+    const ruleVotes = new Map<number, { n: number; left: number; right: number; time: RuleTime }>();
     const closureVotes = new Map<Closure, number>();
+    // The sample points, kept for the OSM lane matcher (which votes at the same points).
+    const samples: LaneSample[] = [];
     for (const f of fractions) {
       graph.sample(seg, seg.length * f, pos, dir);
+      samples.push({ x: pos.x, z: pos.z, dx: dir.x, dz: dir.z });
       const isParallel = (dx: number, dz: number) => Math.abs(dx * dir.x + dz * dir.z) > PARALLEL;
       const ow = oneways.nearest(pos.x, pos.z, MATCH_DIST, isParallel);
       if (ow) {
@@ -482,11 +603,14 @@ export function applyRegulations(
       const wide = Math.max(MATCH_DIST, seg.line.width / 2 + 2);
       if (noOvertake.nearest(pos.x, pos.z, wide, isParallel)) overtakeVotes++;
       if (noLaneChange.nearest(pos.x, pos.z, wide, isParallel)) laneChangeVotes++;
-      for (const [code, grid] of sectionGrids) {
-        const hit = grid.nearest(pos.x, pos.z, wide, isParallel);
-        if (!hit) continue;
-        const v = ruleVotes.get(code) ?? { n: 0, time: hit.owner };
+      const at: SectionSample = { x: pos.x, z: pos.z, dx: dir.x, dz: dir.z, wide, isPavedGround };
+      for (const [code, matcher] of sectionMatchers) {
+        const vote = matcher.vote(at);
+        if (!vote) continue;
+        const v = ruleVotes.get(code) ?? { n: 0, left: 0, right: 0, time: vote.time };
         v.n++;
+        if (vote.left) v.left++;
+        if (vote.right) v.right++;
         ruleVotes.set(code, v);
       }
       // A closure shuts the whole street, so its line lies on the centreline: matching within
@@ -511,8 +635,27 @@ export function applyRegulations(
     for (const [closure, n] of closureVotes) if (n >= majority) seg.closures.push(closure);
     seg.noOvertake = overtakeVotes >= majority;
     seg.noLaneChange = laneChangeVotes >= majority;
-    if (laneVotes >= majority) seg.lanes = lanesPerDirection(seg, laneCount);
-    for (const [code, v] of ruleVotes) if (v.n >= majority) seg.rules.push({ code, time: v.time });
+    // A line with its own section keeps its lanes: the section is the stronger evidence (P7's 臨港道路).
+    const hasSection = seg.line.section !== undefined;
+    if (!hasSection) {
+      const evidence: LaneEvidence = {
+        ...osmLanes(seg, samples),
+        jartic: laneVotes >= majority ? laneCount : null,
+      };
+      const section = streetSectionOf(seg, evidence);
+      seg.section = section;
+      seg.lanes = section.lanes;
+    }
+    for (const [code, v] of ruleVotes) {
+      if (v.n < majority) continue;
+      // Both pavements, or neither by a majority of its own (a row along and one against, each at
+      // a sample): no side, as before. Why not drop the rule there: no street loses what it had.
+      const isLeft = v.left >= majority;
+      const isRight = v.right >= majority;
+      const isOneSide = isLeft !== isRight;
+      if (!isOneSide) seg.rules.push({ code, time: v.time });
+      else seg.rules.push({ code, time: v.time, side: isLeft ? 1 : -1 });
+    }
     const posted = [...limitVotes].filter(([, n]) => n >= majority).toSorted((a, b) => b[1] - a[1])[0];
     if (posted) {
       seg.limit = posted[0];
@@ -530,10 +673,14 @@ export function applyRegulations(
     }
   }
   warnIfDistrictClosed(graph, report);
+  // Matched: the moved streets back, and the point features placed on them.
+  if (moved.size > 0) {
+    for (const [seg, pts] of moved) graph.reshape(seg, pts);
+    segs = new LineGrid<Segment>();
+    for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
+  }
 
   // Segment index for the point features.
-  const segs = new LineGrid<Segment>();
-  for (const seg of graph.segments) if (seg.line.kind !== "highway") segs.add(seg, seg.pts);
   const resolveStopLine = (p: Vector3): StopLine | null => {
     const hit = segs.nearest(p.x, p.z, 10);
     if (!hit) return null;
@@ -600,7 +747,7 @@ export function applyRegulations(
     signs.push({
       type: SIGN.laneArrows,
       value: 0,
-      pos: pos.clone().add(leftOf(travel, seg.line.width / 2 + 0.7)),
+      pos: pos.clone().add(leftOf(travel, seg.line.width / 2 + SIGN_KERB.value)),
       travel,
       seg,
       s,
@@ -616,10 +763,11 @@ export function applyRegulations(
     stopLines,
     stopSigns,
     signals: data.signals.map(([lon, lat]) => toLocal(frame, [lon, lat])[0]),
+    // Through the name layer: a few OSM junction names carry the real operator's (「…出入口」).
     junctionNames: data.junctions.map(([lon, lat, name, en]) => ({
       pos: toLocal(frame, [lon, lat])[0],
-      name,
-      en,
+      name: displayPlace(name),
+      en: displayPlace(en, "en"),
     })),
     footbridges: data.footbridges.map(([width, deck, stairs]) => ({
       width,
@@ -643,7 +791,9 @@ function exitDirections(graph: RoadGraph, seg: Segment, dir: 1 | -1): Set<LaneDi
   const inbound = arrivingDir(seg, dir);
   const out = new Set<LaneDirection>();
   for (const next of graph.exits(node, seg.id)) {
-    if (next.line.kind === "highway") continue;
+    // Every road a car can turn into counts, an on-ramp too (isEnterable): the arrows say where
+    // the lanes lead, not which roads JARTIC covers.
+    if (!isEnterable(next.line)) continue;
     const forward = next.from === node;
     const n = next.pts.length;
     const [a, b] = forward ? [next.pts[0], next.pts[1]] : [next.pts[n - 1], next.pts[n - 2]];
@@ -688,7 +838,7 @@ function resolveLaneUse(
     const heading = new Vector3(Math.sin(rad), 0, -Math.cos(rad));
     let best: { seg: Segment; dir: 1 | -1; d: number } | null = null;
     for (const seg of graph.segments) {
-      if (seg.line.kind === "highway") continue;
+      if (!takesJarticRules(seg.line)) continue;
       for (const dir of [1, -1] as const) {
         const end = dir === 1 ? seg.pts[seg.pts.length - 1] : seg.pts[0];
         const d = end.distanceTo(p);
@@ -727,7 +877,7 @@ function resolveLaneUse(
             ? 1
             : -1;
     if (out.has(key(seg, dir))) continue;
-    const n = r[0] > 0 ? Math.min(r[0], 5) : seg.lanes;
+    const n = Math.min(r[0] > 0 ? r[0] : seg.lanes, 5);
     if (n < 2) continue;
     const exits = exitDirections(graph, seg, dir);
     if (exits.size < 2) continue;
@@ -738,16 +888,187 @@ function resolveLaneUse(
 }
 
 /**
- * 車両通行帯 lanes per direction. JARTIC's count is often blank; when it is given and cannot fit
- * one direction of the carriageway at ≥3 m per lane, it is the total for both directions.
+ * A street's section from the evidence (resolveSection: JARTIC 車両通行帯, whose count is often blank
+ * and, when it cannot fit one direction at ≥3 m a lane, is the total for both; then OSM lanes; then
+ * the GSI 幅員). The one-way here is the rule's, not the clock's: lanes do not change with the time
+ * of day.
  */
-function lanesPerDirection(seg: Segment, count: number): number {
-  const isOneWay = (seg.onewayRule?.dir ?? seg.line.oneway) !== 0;
-  const span = isOneWay ? seg.line.width : seg.line.width / 2;
-  const estimate = Math.min(4, Math.max(2, Math.round(span / 3.25)));
-  if (!count) return estimate;
-  const perDirection = !isOneWay && count * 3 > span + 1 ? Math.ceil(count / 2) : count;
-  return Math.max(1, Math.min(perDirection, Math.floor(span / 2.75)));
+function streetSectionOf(seg: Segment, evidence: LaneEvidence) {
+  // LOD1 places a street but says nothing of its carriageway (its width takes the pavements in).
+  const isCarriagewayFit = seg.plateau !== undefined && seg.plateau.source !== "lod1";
+  const plateau = isCarriagewayFit ? { width: seg.plateau!.width, median: seg.plateau!.median } : null;
+  return resolveSection(seg.line.width, seg.onewayRule?.dir ?? seg.line.oneway, { ...evidence, plateau });
+}
+
+/** One more vote for `value` (a count of 0 is no vote). */
+const vote = (map: Map<number, number>, value: number) => {
+  if (value > 0) map.set(value, (map.get(value) ?? 0) + 1);
+};
+
+/** A point the regulation pass sampled on a segment, with the segment's direction there. */
+type LaneSample = { x: number; z: number; dx: number; dz: number };
+
+/** An OSM way's lanes as matched: forward / backward along the way, one-way, width (m), OSM layer. */
+type OsmWayLanes = { forward: number; backward: number; oneway: boolean; width: number; layer: number };
+/** LineGrid.nearest looks no farther than its cell (25 m): the widest reach asked of it. */
+const GRID_REACH = 25;
+
+/**
+ * Whether a lon/lat line (from coordinate `from` of a row) has a point within `margin` m of the
+ * graph's extent, tested in degrees so that far rows are skipped before any frame conversion.
+ */
+function nearGraph(
+  graph: RoadGraph,
+  frame: LocalFrame,
+  margin: number,
+): (row: number[], from: number) => boolean {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const seg of graph.segments)
+    for (const p of seg.pts) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
+    }
+  const isEmpty = minX > maxX;
+  if (isEmpty) return () => false;
+  const sw = frame.toGeodetic(new Vector3(minX - margin, 0, maxZ + margin));
+  const ne = frame.toGeodetic(new Vector3(maxX + margin, 0, minZ - margin));
+  return (row, from) => {
+    for (let i = from; i + 1 < row.length; i += 2) {
+      const isInside = row[i] >= sw.lon && row[i] <= ne.lon && row[i + 1] >= sw.lat && row[i + 1] <= ne.lat;
+      if (isInside) return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * Matches the OSM street ways of `roadlanes` onto the segments, as the JARTIC lines are (votes at
+ * 20/50/80 % of the segment, parallel within 25°). A way carrying both directions lies on the
+ * centreline, so within MATCH_DIST as JARTIC's lines; a one-way way (one carriageway of a divided
+ * road) may lie a quarter of the width off, so within half the 幅員 plus OSM_ONEWAY_REACH. Two
+ * guards against the parallel street a few metres away: the way's point must have this segment as
+ * its nearest parallel GSI centreline (mutual nearest), and its lanes must fit the room the 幅員
+ * leaves (streetRoom, the same room the section is laid out in). A bridge way (layer > 0) is taken
+ * only onto a GSI 橋. A way running against the segment gives its backward lanes as the segment's
+ * forward ones; a one-way way gives only the direction it runs. Returns the evidence for
+ * resolveSection.
+ */
+function osmLaneMatcher(
+  graph: RoadGraph,
+  data: RegulationData,
+  frame: LocalFrame,
+  streets: LineGrid<Segment>,
+): (
+  seg: Segment,
+  samples: readonly LaneSample[],
+) => Pick<LaneEvidence, "osm" | "osmWidth" | "osmSeparation"> {
+  const none = { osm: null, osmWidth: null, osmSeparation: null };
+  // No street lanes in the area: no grids to build (the regulation pass runs on every rebuild).
+  const hasData = data.roadlanes.length > 0;
+  if (!hasData) return () => none;
+  const C = ROAD_LANES_COLUMN;
+  const ways = new LineGrid<OsmWayLanes>();
+  // Only the ways near the graph: the z14 tiles reach far beyond the 3×3 z16 roads, and turning
+  // every vertex into the local frame was most of the matcher's cost (review perf).
+  const isNear = nearGraph(graph, frame, GRID_REACH);
+  for (const r of data.roadlanes) {
+    if (!isNear(r, C.coords)) continue;
+    const lanes = {
+      forward: r[C.forward],
+      backward: r[C.backward],
+      oneway: r[C.oneway] === 1,
+      width: r[C.widthDm] / 10,
+      layer: r[C.layer],
+    };
+    ways.add(lanes, toLocal(frame, r, C.coords));
+  }
+  return (seg, samples) => {
+    const reach = Math.min(GRID_REACH, seg.line.width / 2 + OSM_ONEWAY_REACH.value);
+    const isBridge = seg.line.bridge === true;
+    const mutual = new Map<OsmWayLanes, boolean>();
+    const votes = { forward: new Map<number, number>(), backward: new Map<number, number>() };
+    const widths = new Map<number, number>();
+    // A divided road: the gap between its two one-way carriageways' ways, by sample (dm).
+    const separations: number[] = [];
+    const travel = seg.onewayRule?.dir ?? seg.line.oneway;
+    const isOneWay = travel !== 0;
+    const { fitting } = streetRoom(seg.line.width, travel);
+    for (const { x, z, dx: ax, dz: az } of samples) {
+      // Each way along the segment and each against it: a divided road has one of each.
+      const carriageways: Array<{ x: number; z: number }> = [];
+      for (const sense of [1, -1] as const) {
+        const isAligned = (dx: number, dz: number) => sense * (dx * ax + dz * az) > PARALLEL;
+        // One query to the reach of a one-way carriageway; a two-way way that far off is another road.
+        // Why not a query per kind: two scans of the grid per sample were most of the matcher's time.
+        const hit = ways.nearest(x, z, reach, isAligned);
+        if (!hit) continue;
+        const isTooFarForTwoWay = !hit.owner.oneway && hit.dist > MATCH_DIST;
+        if (isTooFarForTwoWay) continue;
+        const isOnItsLevel = hit.owner.layer === 0 || (hit.owner.layer > 0 && isBridge);
+        if (!isOnItsLevel) continue;
+        // The point of the way nearest the sample; its nearest parallel street must be this one.
+        const wx = x - hit.lateral * hit.dz;
+        const wz = z + hit.lateral * hit.dx;
+        // Asked once per way and segment: the 3 samples of one way give the same answer.
+        let isMutual = mutual.get(hit.owner);
+        if (isMutual === undefined) {
+          const isParallel = (dx: number, dz: number) => Math.abs(dx * hit.dx + dz * hit.dz) > PARALLEL;
+          isMutual = streets.nearest(wx, wz, reach, isParallel)?.owner === seg;
+          mutual.set(hit.owner, isMutual);
+        }
+        if (!isMutual) continue;
+        const way = hit.owner;
+        // Lanes along the segment and against it: a one-way way gives only the side it runs on.
+        const along = way.oneway ? (sense === 1 ? way.forward : 0) : sense === 1 ? way.forward : way.backward;
+        const against = way.oneway
+          ? sense === 1
+            ? 0
+            : way.forward
+          : sense === 1
+            ? way.backward
+            : way.forward;
+        const fits = Math.max(along, against) <= fitting;
+        if (!fits) continue;
+        vote(votes.forward, along);
+        vote(votes.backward, against);
+        // OSM width is the way's carriageway: the segment's whole one only when the way carries
+        // both directions, or the segment is one-way too.
+        const isWhole = !way.oneway || isOneWay;
+        if (isWhole) vote(widths, Math.round(way.width * 10));
+        if (way.oneway) carriageways.push({ x: wx, z: wz });
+      }
+      // Across the segment (its normal), how far apart the two carriageways run.
+      const isDivided = carriageways.length === 2 && !isOneWay;
+      if (isDivided) {
+        const [a, b] = carriageways;
+        separations.push(Math.abs((a.x - b.x) * -az + (a.z - b.z) * ax));
+      }
+    }
+    const majority = Math.ceil(samples.length / 2);
+    const winner = (map: Map<number, number>) => {
+      const best = [...map]
+        .filter(([, n]) => n >= majority)
+        .toSorted((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+      return best?.[0] ?? 0;
+    };
+    const forward = winner(votes.forward);
+    const backward = winner(votes.backward);
+    const width = winner(widths) / 10;
+    const isSeparated = separations.length >= majority;
+    const separation = isSeparated ? separations.toSorted((a, b) => a - b)[separations.length >> 1] : 0;
+    const isMatched = forward + backward > 0 || width > 0;
+    if (!isMatched) return none;
+    return {
+      osm: forward + backward > 0 ? { forward, backward } : null,
+      osmWidth: width || null,
+      osmSeparation: separation || null,
+    };
+  };
 }
 
 /**
@@ -792,7 +1113,11 @@ export function signAnchors(data: RegulationData): number[][] {
   for (const coords of data.noOvertake) along(SIGN.noOvertakeRight, 0, coords, 400, true);
   for (const r of data.sections) {
     const kind = bySection[r[0]];
-    if (kind) along(kind[0], 0, r.slice(readTime(r, 2).next), kind[1], r[1] === 1);
+    if (!kind) continue;
+    const coords = r.slice(readTime(r, 2).next);
+    // A plate stands at the left kerb of the traffic it faces: the coordinate order's for the left.
+    for (const side of sectionSides(r))
+      for (const a of anchors(side === 1 ? coords : reversed(coords), kind[1])) out.push([kind[0], 0, ...a]);
   }
   for (const [cx, cy, ex, ey, mask] of data.turns) {
     // On the approach, ~12 m before the junction centre.
@@ -918,7 +1243,7 @@ function placeSigns(
   const isClear = (seg: Segment, s: number, foot: Vector3) =>
     graph.carriagewaysAt(foot, 0.5, seg).length === 0 &&
     !crossings.some((c) => c.seg === seg && Math.abs(c.s - s) < 3.5);
-  const put = (type: number, value: number, seg: Segment, s0: number, dir: 1 | -1, note?: string) => {
+  const put = (type: number, value: number, seg: Segment, s0: number, dir: 1 | -1, aux?: AuxPlate[]) => {
     // Slide along the travel direction, past the junction, until the kerb is clear.
     let s = s0;
     let pos = new Vector3();
@@ -928,7 +1253,7 @@ function placeSigns(
       if (s < 1 || s > seg.length - 1) break;
       ({ pos, dir: d } = graph.sample(seg, s));
       const travelHere = d.clone().multiplyScalar(dir);
-      const candidate = pos.clone().add(leftOf(travelHere, seg.line.width / 2 + 0.7));
+      const candidate = pos.clone().add(leftOf(travelHere, seg.line.width / 2 + SIGN_KERB.value));
       if (isClear(seg, s, candidate)) {
         foot = candidate;
         break;
@@ -940,7 +1265,9 @@ function placeSigns(
       (o) =>
         o.type === type && o.value === value && o.pos.distanceTo(foot) < 15 && o.travel.dot(travel) > 0.7,
     );
-    if (!isDuplicate) placed.push({ type, value, pos: foot, travel, seg, s, dir, note });
+    if (isDuplicate) return;
+    const hasAux = aux !== undefined && aux.length > 0;
+    placed.push({ type, value, pos: foot, travel, seg, s, dir, ...(hasAux ? { aux } : {}) });
   };
   for (const [type, value, lon, lat, heading] of signAnchors(data)) {
     const p = toLocal(frame, [lon, lat])[0];
@@ -976,7 +1303,7 @@ function placeSigns(
       [seg.to, -1, seg.length - 3],
     ] as const) {
       const isEntrance = (graph.nodes.get(node) ?? []).some((id) => graph.segments[id].closures.length === 0);
-      if (isEntrance) put(closureSign[closure.kind], 0, seg, s, dir, timeNote(time) ?? undefined);
+      if (isEntrance) put(closureSign[closure.kind], 0, seg, s, dir, auxPlatesFor(closure));
       // 歩行者用道路 for the school run: the ward's 通学路 plate on the same post.
       const isSchoolRun = closure.kind === CLOSURE.pedestrianRoad && timeNote(time) !== null;
       if (isEntrance && isSchoolRun) put(SIGN.schoolRoute, 0, seg, s, dir);

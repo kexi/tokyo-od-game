@@ -154,6 +154,13 @@ const TRAIL_ROOM = 0.95;
 const MICRO_DRY_TAU = 240; // s, fine droplets evaporating once the rain stops
 const FILM_TAU = 0.7; // s, the wiper's film thinning out
 const FILM_DEPTH = 3e-6; // m of water a fresh film holds; it beads up into fine droplets
+/**
+ * Water depth (m) of fine droplets under the blade that leaves a full film. Rain of about 2 mm/h and
+ * up lays one at every stroke; a dry blade lays none. Above FILM_DEPTH's beads (≈ 0.033 of
+ * MICRO_SCALE after a 1.5 s stroke) so that a film alone lays a thinner one each stroke, and the
+ * streaks die out a few strokes after the glass has dried.
+ */
+const FILM_FULL = 0.04 * MICRO_SCALE;
 const RESIDUAL = 0.04; // share of fine droplets a blade leaves behind
 const DEPOSIT_KEEP = 0.2; // share of the pushed water left at the top of the stroke
 const DEPOSIT_BEADS = 16; // beads along the blade there, of about DEPOSIT_A contact radius
@@ -650,13 +657,20 @@ export class RainSim {
         this.a[i] = 0;
       }
       const { cells, phi } = this.bladeCells[b];
+      let hasLaid = load > 0;
       for (let k = lowerBound(phi, lo); k < phi.length && phi[k] <= hi; k++) {
         const c = cells[k];
-        load += this.water[c] * (1 - RESIDUAL) * CELL_AREA;
+        const w = this.water[c];
+        load += w * (1 - RESIDUAL) * CELL_AREA;
         this.water[c] *= RESIDUAL;
-        this.film[c] = 1;
+        // The film is the water the rubber smears out: none on dry glass (a dry blade leaves the
+        // glass as it was), a full one where the glass was wet.
+        const film = Math.min(1, w / FILM_FULL);
+        if (film <= this.film[c]) continue;
+        this.film[c] = film;
+        hasLaid = true;
       }
-      this.isWet = true;
+      if (hasLaid) this.isWet = true;
       this.bladeLoad[b] += load;
       const dir = Math.sign(delta);
       // Up the glass the blade carries its water to the top of the stroke and leaves it there;
@@ -1126,12 +1140,17 @@ export class RainGlass {
       const water = select(isCabin, cabin, mix(cabin, seen, cap.w)).toVar();
       // At night the lights around also light the whole drop a little (a soft glow). Squeezed back
       // into the range the tuning was made in (the linear copy holds the lights' full radiance).
-      const hdrHalo = frame.sample(screen).level(float(6)).rgb;
+      // (Not below 0: a signal lamp may have a negative channel under AgX, render/agxInverse.ts.)
+      const hdrHalo = max(frame.sample(screen).level(float(6)).rgb, 0);
       const halo = hdrHalo.div(hdrHalo.add(1));
       water.addAssign(max(halo.sub(0.1), 0).mul(1.2).mul(u.glow).mul(wet));
-      // The film also scatters a little light: a faint haze over the smear.
+      // The film also scatters a little light: a faint haze over the smear. The sky's radiance is
+      // squeezed back into the range the tuning was made in, as the halo's: the copy is linear HDR,
+      // and with the sun ahead its glow (the disc ~6·10⁴) filled the mip the haze reads, so 8 % of
+      // it turned every wiped arc white by day.
+      const hdrSky = max(sky, 0);
       const smear = film.mul(0.9);
-      const smeared = mix(seen, sky, 0.08);
+      const smeared = mix(seen, hdrSky.div(hdrSky.add(1)), 0.08);
       const total = max(wet, smear);
       Discard(total.lessThan(0.002));
       const col = mix(mix(base, smeared, smear.mul(wet.oneMinus())), water, wet);

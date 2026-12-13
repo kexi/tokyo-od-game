@@ -1,6 +1,7 @@
 // Measure the complete streamed install, including the frames after new GPU data is published.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
@@ -11,23 +12,66 @@ const out = join(
   new Date().toISOString().replace(/[:.]/g, "-") + "-streaming",
 );
 mkdirSync(out, { recursive: true });
+const currentSources = {};
+for (const file of [
+  "src/main.ts",
+  "src/game/autoDriver.ts",
+  "src/game/policePatrol.ts",
+  "src/game/robotaxi.ts",
+  "src/game/drivingRoute.ts",
+  "src/game/drivingRouteData.ts",
+  "src/game/drivingRoutePlanner.ts",
+  "src/game/drivingRoute.worker.ts",
+  "src/world/buildings.ts",
+  "src/world/buildingFootprints.ts",
+  "src/world/facade.ts",
+  "src/world/buildingGpuUnload.ts",
+  "src/world/facadeShaderLayouts.ts",
+  "src/world/terrain.ts",
+  "src/world/terrainMaterial.ts",
+  "src/world/terrainData.ts",
+  "src/world/terrainCompute.ts",
+  "src/world/terrain.worker.ts",
+  "src/world/dem.ts",
+  "src/world/water.ts",
+  "src/world/waterGeometry.ts",
+  "src/geo/geoid.ts",
+  "src/world/facadeData.ts",
+  "src/world/buildingFacadeData.ts",
+  "src/world/buildingFacadeCompute.ts",
+  "src/world/buildingFacade.worker.ts",
+  "src/world/buildingFacadePlugin.ts",
+  "src/world/buildingShaders.ts",
+  // Why skip a missing file: the same script measures the base the files were added on, too.
+].filter((path) => existsSync(path))) {
+  const source = readFileSync(file, "utf8");
+  currentSources[file] = createHash("sha256").update(source).digest("hex");
+  writeFileSync(join(out, file.replaceAll("/", "-") + ".txt"), source);
+}
 const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 for (const [key, value] of Object.entries({
   seed: "20261006",
   start: "35.681236,139.767125",
   time: "night",
   weather: "rain",
+  // The cap's cars at any hour (main.ts ?traffic=full): the baselines were taken with a full road.
+  traffic: "full",
 }))
   url.searchParams.set(key, value);
+// QA_PARAMS="start=35.656,139.756&expressway=1" overrides or adds query parameters (A/B of a flag
+// at another place, e.g. the expressway decks).
+for (const [key, value] of new URLSearchParams(process.env.QA_PARAMS ?? "")) url.searchParams.set(key, value);
 const report = {
   commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   status: execFileSync("git", ["status", "--short"], { encoding: "utf8" }),
+  currentSources,
   host: { cpu: cpus()[0]?.model, load: loadavg() },
   url: url.href,
   samples: [],
 };
 const save = () => writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
-const browser = await launch(url.href, { port: 9359 });
+// QA_CDP_PORT: another Chrome port, for runs side by side (each run its own debugging port).
+const browser = await launch(url.href, { port: Number(process.env.QA_CDP_PORT ?? 9359) });
 try {
   let ready = false;
   for (let i = 0; i < 120; i++) {
@@ -58,18 +102,27 @@ try {
   const started = await browser.evaluate("__game.getState() === 'playing'");
   if (!started) throw new Error("game did not enter playing state");
   await browser.sleep(30000);
-  const warmed = await browser.evaluate(`__game.getState() === 'playing' &&
-    __game.debug.roads.input().lines.length > 100 &&
-    __game.debug.logs.query({event:'road_network_built'}).at(-1)?.segments > 100 &&
-    !__game.debug.roads.input().loading`);
+  // Why not the 30 s alone: with other runs on the host (load average 170, 2026-12-07) the first
+  // road graph had not arrived by then. A page that never gets it still fails below.
+  let warmed = false;
+  for (let i = 0; i < 180 && !warmed; i++) {
+    warmed = await browser.evaluate(`__game.getState() === 'playing' &&
+      __game.debug.roads.input().lines.length > 100 &&
+      __game.debug.logs.query({event:'road_network_built'}).at(-1)?.segments > 100 &&
+      !__game.debug.roads.input().loading`);
+    if (!warmed) await browser.sleep(1000);
+  }
   if (!warmed) throw new Error("game or road data not ready after warmup (check for HMR)");
   report.context = await browser.evaluate(`(async () => {
     const { GRAPHICS } = await import(new URL('src/device.ts', location.href).href);
     return { render:__game.renderInfo, graphics:GRAPHICS.settings, userAgent:navigator.userAgent,
       input:__game.debug.roads.input().lines.length, initial:__game.debug.logs.query({event:'road_network_built'}).at(-1),
-      session:__game.debug.logs.query({event:'session_start'}).at(-1)?.traceId };
+      session:__game.debug.logs.query({limit:1}).at(-1)?.traceId };
   })()`);
-  await browser.evaluate(`window.__qaMeshes = () => {
+  // The session is the page's trace on the newest entry and the game object itself: session_start
+  // can leave the 2,000-entry log ring before the last mode, and a run was stopped as if HMR had
+  // reloaded the page.
+  await browser.evaluate(`window.__qaGame = __game; window.__qaMeshes = () => {
     const G = __game;
     return [...G.debug.roads.surface.meshes.values(), ...G.control.meshes, ...G.control.plates,
       ...G.guideSigns.meshes, G.streetLights.metal, G.streetLights.lens,
@@ -87,6 +140,8 @@ try {
   __qaWrap(__game.renderer,'render','render');
   __qaWrap(__game.terrain,'update','terrain');
   __qaWrap(__game.buildings,'update','buildings');
+  // The far tiles' cuts run inside 'buildings' (prepareFarTiles), the near ones' in load-model: not a part to add to it.
+  __qaWrap(__game.buildings,'cutFootprints','buildingCutFootprints');
   __qaWrap(__game.streetLights,'update','lights');
   __qaWrap(__game.nav,'update','nav');
   for (const [object,method,phase] of [
@@ -96,6 +151,32 @@ try {
     [__game.transit,'update','transit'], [__game.control,'update','control'],
     [__game.guideSigns,'update','guideSigns'], [__game.orbis,'update','orbis'],
   ]) __qaWrap(object,method,phase);`);
+  // Each node material build: the synchronous ones stall the frame that draws the object first;
+  // the asynchronous ones (compileAsync, before a tile is shown) yield between their stages.
+  await browser.evaluate(`window.__qaShaders=[];window.__qaAsyncShaders=[];
+    const original=__game.renderer.debug.onNodeBuilderCreated;
+    __game.renderer.debug.onNodeBuilderCreated=(builder,renderObject)=>{
+      original?.(builder,renderObject);
+      const build=builder.build;
+      builder.build=function(...args){
+        const start=performance.now();
+        try{return build.apply(this,args);}
+        finally{
+          const m=this.material,g=this.object?.geometry;
+          __qaShaders.push({at:start,ms:performance.now()-start,name:m?.name,type:m?.type,
+            constructor:m?.constructor.name,windows:m?.windows,shadow:m?.isShadowPassMaterial===true,
+            objectName:this.object?.name,world:this.scene===__game.scene,
+            attributes:Object.keys(g?.attributes??{}),vertices:g?.attributes.position?.count,indexed:!!g?.index});
+        }
+      };
+      const buildAsync=builder.buildAsync;
+      if(buildAsync)builder.buildAsync=async function(...args){
+        const start=performance.now(),m=this.material;
+        try{return await buildAsync.apply(this,args);}
+        finally{__qaAsyncShaders.push({at:start,durationMs:performance.now()-start,name:m?.name,
+          constructor:m?.constructor.name,windows:m?.windows,objectName:this.object?.name});}
+      };
+    };`);
   const modes = process.env.QA_MODES?.split(",") ?? [
     "baseline",
     "update",
@@ -123,12 +204,16 @@ try {
         requestAnimationFrame(loop);
       });
       const watch = longFramesDuring(performance.now(), frames);
+      // By time, not by count: the page keeps its last 2000 log lines only (log.ts recentLogs).
+      const sceneStartTs = new Date().toISOString();
       await new Promise(r => setTimeout(r, 150));
       const beforeMeshes = new Set(__qaMeshes()), beforeParked = new Set(G.traffic.parkedPoses().map(p=>p.key));
       const beforeLines = G.debug.roads.input().lines;
       const beforeFrame = G.getFrame(), beforeGeo = beforeFrame.toGeodetic(G.vehicle.position());
       const start = performance.now();
       __qaCpu = [];
+      __qaShaders = [];
+      __qaAsyncShaders = [];
       let heldUntilReady = null, landed = null;
       if (${JSON.stringify(mode)} === 'baseline') await new Promise(r => setTimeout(r, 6000));
       else if (${JSON.stringify(mode)} === 'update') {
@@ -175,8 +260,16 @@ try {
         afterGeo:G.getFrame().toGeodetic(G.vehicle.position()),
         recentered:G.debug.logs.query({event:'frame_recentered'}).at(-1),
         installed:G.debug.logs.query({event:'road_network_built'}).at(-1),
-        session:G.debug.logs.query({event:'session_start'}).at(-1)?.traceId,
-        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|road_worker_failed|log_schema_invalid/})};
+        sameGame:G===window.__qaGame,
+        session:G.debug.logs.query({limit:1}).at(-1)?.traceId,
+        water:G.debug.logs.query({event:'water_masks_prepared'}).filter(e=>e.ts>=sceneStartTs),
+        routes:G.debug.logs.query({event:/route_plan_prepared|route_plan_applied|route_plan_discarded/}).filter(e=>e.ts>=sceneStartTs),
+        terrainPreparation:G.debug.logs.query({event:'terrain_chunk_prepared'}).filter(e=>e.ts>=sceneStartTs),
+        buildingPreparation:G.debug.logs.query({event:'building_facade_prepared'}).filter(e=>e.ts>=sceneStartTs),
+        shaders:__qaShaders,
+        asyncShaders:__qaAsyncShaders,
+        buildingShaders:G.debug.logs.query({event:'building_shader_prepared'}).filter(e=>e.ts>=sceneStartTs),
+        errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|route_worker_failed|water_worker_failed|water_tile_failed|terrain_worker_failed|terrain_build_failed|building_worker_failed|building_shader_failed|log_schema_invalid/})};
     })()`);
     if (process.env.QA_PROFILE) {
       const profile = await browser.send("Profiler.stop");
@@ -184,7 +277,8 @@ try {
     }
     report.samples.push(sample);
     save();
-    if (sample.session !== report.context.session) throw new Error("HMR changed the measured session");
+    const isSameSession = sample.sameGame && sample.session === report.context.session;
+    if (!isSameSession) throw new Error("HMR changed the measured session");
     if (sample.errors.length) throw new Error(`${mode} logged a runtime failure; see ${out}/report.json`);
     process.stdout.write(
       JSON.stringify({

@@ -1,11 +1,12 @@
 ---
 type: Reference
 title: アセット台帳（assets/manifest.yml）
-description: ゲームのアセット 44 件を名前・用途・生成方法・出典・ライセンス付きで管理する YAML 台帳と、その検査（vitest）・アセット管理画面での使い方。台帳を作る過程で分かった未使用のアセット 8 件、作成者の記録が無いアスファルト、生成アセットのライセンスが README に無い点も記録する。
+description: ゲームのアセット（作成時 44 件、2026-11-11 は 76 件）を名前・用途・生成方法・出典・ライセンス付きで管理する YAML 台帳と、その検査（vitest）・アセット管理画面での使い方。台帳を作る過程で分かった未使用のアセット 8 件、作成者の記録が無かったアスファルト（P4 で訂正）、生成アセットのライセンスが README に無い点も記録する。
 tags: [assets, licensing, testing]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-04T16:50:00Z }
+updated: { by: claude-opus-5-5, at: 2026-11-11T06:00:00Z }
 verified:
   - { by: claude-opus-5-5/1m, at: 2026-10-04T16:45:00Z }
 sources:
@@ -87,20 +88,31 @@ sources:
 
 ## 件数（2026-10-05）
 
-| 種類       | 件数 | 内訳                                                     |
-| ---------- | ---: | -------------------------------------------------------- |
-| 3D モデル  |   21 | glb 24 本（ランドマーク 3 体は近景・遠景の 2 本ずつ）    |
-| テクスチャ |   17 | 16 セット＋アスファルトの未使用分                        |
-| 画像       |    1 | OGP 画像                                                 |
-| データ     |    2 | 標識カタログ、ランドマークの配置                         |
-| フォント   |    2 | Noto Sans JP、Yomogi（どちらもリポジトリに置いていない） |
-| 音声       |    1 | sanoTTS-jp                                               |
+| 種類       | 件数 | 内訳                                                                                                                    |
+| ---------- | ---: | ----------------------------------------------------------------------------------------------------------------------- |
+| 3D モデル  |   21 | glb 24 本（ランドマーク 3 体は近景・遠景の 2 本ずつ）                                                                   |
+| テクスチャ |   17 | 16 セット＋アスファルトの未使用分                                                                                       |
+| 画像       |    1 | OGP 画像                                                                                                                |
+| データ     |    5 | 標識カタログ・標識レジストリ・標識令の番号表、ランドマークの配置、案内標識の文字の一覧（2026-11-10 に更新。作成時は 2） |
+| フォント   |    2 | Noto Sans JP、Yomogi（どちらもリポジトリに置いていない）                                                                |
+| 音声       |    1 | sanoTTS-jp                                                                                                              |
 
 台帳が持つファイルは 512 本（`public/data/landmarks.json` を含む）。[^inventory]
 
-## 未使用（`status: unused`、8 件）
+2026-11-11（P4）の時点では 76 件で、うちテクスチャ 25 件。P4 で `marking-wear-texture`（区画線の摩耗マスク）と `expressway-textures`（首都高の排水性舗装と型枠コンクリート）、作り直した密粒度の PNG 原版を初版の変種から分けた `asphalt-texture-originals`（未使用）の 3 件を足した（[路面と高架のテクスチャ](road-textures.md)）。
+
+## 未使用（`status: unused`、作成時 8 件、2026-11-10 時点 6 件）
 
 ゲームのどのソースも読み込んでいない。[^usage-grep]
+
+2026-11-10 時点で台帳が `status: unused` とするのは、次の 6 件である。
+
+- `stroller`、`bicycle`、`stroller-textures`、`bicycle-textures`、`asphalt-texture-extras`
+- `sign-registry`（G1b で図柄の生成が読むまで、[sign-system.md](sign-system.md)）
+
+2026-12-04 追記: `stroller` と `stroller-textures` は PR S1 で使われるようになった（`src/world/strollerModel.ts` が読む。テクスチャは glb に埋め込むだけなので `used_by` は空のまま、`status` を外した。[ふだんの道の自転車とベビーカー](bicycles-and-strollers.md)）。`bicycle`・`bicycle-textures` は M1 まで未使用。
+
+下の警察官の 2 体と制服のテクスチャは、台帳では未使用でなくなっている。
 
 - モデル: `police.glb`（制服警察官）、`stroller.glb`、`bicycle.glb`、`police_rider.glb`（白バイ隊員の立ち姿）。
   - `vehicleModels.ts` が読むのは白バイの乗車姿だけ。
@@ -109,11 +121,14 @@ sources:
   - `roadSurface.ts` が読むのは `asphalt_albedo.jpg`・`asphalt_normal.jpg`・`asphalt_roughness.png` だけ。
   - それでもアセット管理画面の glob には入るので、本番ビルドにも出力される。
 
+2026-12-05 追記: `bicycle` と `bicycle-textures` は PR M1 で使われるようになった（`src/world/bicycleModel.ts` が起動時に読む。テクスチャは glb に埋め込むだけなので `used_by` は空のまま、`status` を外した）。道にはまだ出さず、置けるのは開発ビルドのデバッグのフックだけ（[Blender CLI での路上キャラクター](street-characters-blender.md)「ゲームでの使い方」）。
+
 ## 記録が無いもの
 
-- **アスファルトのテクスチャの作成者**（`made_by: unknown`）。knowledge にも README にも記録が無い。
+- **アスファルトのテクスチャの作成者**（作成時 `made_by: unknown`）。knowledge にも README にも記録が無い。
+  - 2026-11-11 訂正: P4 で密粒度の石・色・法線を作り直し、確認用シートの scratchpad のパスを消したので、`asphalt-textures` は `made_by: procedural`（Claude Code）にした。初版の作成者が不明なことは台帳の `notes` とスクリプトの docstring に残した。未使用の 3 変種（`asphalt-texture-extras`）は初版のままで `unknown` のまま。作り直した PNG 原版は `asphalt-texture-originals`（`procedural`・未使用）に分けた（[路面と高架のテクスチャ](road-textures.md)）。
   - `scripts/textures/asphalt_textures.py` の確認用シートの既定の出力先に、委譲時のタスク記述から取ったとみられる scratchpad の絶対パスが残っている（コメントは "Default scratchpad path from task description"）。
-  - 車のテクスチャを agy に委譲したときと同じ種類の問題（[Blender CLI でのモデリング](car-model-blender.md)）。直していない。
+  - 車のテクスチャを agy に委譲したときと同じ種類の問題（[Blender CLI でのモデリング](car-model-blender.md)）。P4 で直した（上）。
 - **生成アセットのライセンス**。README の「ライセンス」節はソースコード（MIT）とデータ（各提供元）しか書いていない。
   - 台帳では `repo`（リポジトリの LICENSE）とし、その旨を `licenses.repo.notes` に書いた。
   - 明文化するかはユーザーの判断が要る。

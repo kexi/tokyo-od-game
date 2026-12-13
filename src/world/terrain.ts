@@ -11,13 +11,12 @@ import {
   Mesh,
   RedFormat,
   SRGBColorSpace,
+  Sphere,
   Vector3,
   type Scene,
-  MeshStandardNodeMaterial,
-  type TextureNode,
-  type WebGPURenderer,
-} from "../gpu";
-import { texture, uv, vec2 } from "../gpu/shader";
+} from "three";
+import { texture } from "three/tsl";
+import type { MeshStandardNodeMaterial, TextureNode, WebGPURenderer } from "three/webgpu";
 import {
   GSI,
   PLATEAU_ORTHO,
@@ -27,12 +26,26 @@ import {
   type GroundStyle,
 } from "../config";
 import { QUALITY } from "../device";
-import { geodeticToEcef } from "../geo/ellipsoid";
 import type { LocalFrame } from "../geo/frame";
-import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
+import { latToTileY, lonToTileX } from "../geo/tiles";
 import type { DemStore } from "./dem";
+import type { CutTest } from "./groundCuts";
 import { FarGround, type TileRect } from "./farGround";
 import { TerrainHeight } from "./terrainHeight";
+import { colliderTriangles, type ColliderMesh, type CutGridTest, type GridTest } from "./terrainCut";
+import { retireObject } from "../render/retire";
+import {
+  bindTerrainLanduse,
+  bindTerrainMask,
+  landuseTexture,
+  createTerrainMaterial,
+  disposeTerrainImagery,
+  setTerrainImagery,
+} from "./terrainMaterial";
+import { TerrainCompute } from "./terrainCompute";
+import { drawnEllipsoidalAt } from "./terrainSurface";
+import { LANDUSE_MASK_SIZE, type LanduseStore } from "./landuseData";
+import { warn } from "../log";
 
 type Chunk = {
   x: number;
@@ -41,7 +54,10 @@ type Chunk = {
   centerEcef: Vector3;
   height: TerrainHeight | null;
   heightBounds: Box3;
-  collider: RAPIER.Collider | null;
+  /** The collider the car drives on: all COLLIDER_BANDS trimeshes, or none yet. */
+  colliders: RAPIER.Collider[];
+  /** A collider being built a step a frame (stepCollider), swapped in for `colliders` when whole. */
+  colliderPlan: ColliderPlan | null;
   imageryZoom: number;
   imageryStyle: GroundStyle;
   imageryLoading: boolean;
@@ -50,6 +66,8 @@ type Chunk = {
   waterMask: Uint8Array | null;
   waterSize: number;
   waterVersion: number;
+  /** The expressway's cut-out (GroundWater.cutTest) on the chunk's grid (terrainCut.ts), or null. */
+  cutTest: CutGridTest | null;
 };
 
 /**
@@ -62,6 +80,12 @@ export type GroundWater = {
   versionAt(x: number, y: number): number;
   /** Water over the z15 chunk (rows north first, 0–255 = share of the pixel) or null when it has none. */
   maskAt(x: number, y: number): { data: Uint8Array; size: number } | null;
+  /**
+   * Ground taken away for the expressway's cuts and tunnel portals (P9, groundCuts.ts), already in
+   * `maskAt`: the exact test of a point of the z15 chunk (u east, v south, 0–1), or null when none
+   * reaches it. The collider is clipped to it (terrainCut.ts), not only thinned like water's.
+   */
+  cutTest?(x: number, y: number): CutTest | null;
 };
 
 /** No water: one dry texel, filtered like the masks that replace it (they share the sampler). */
@@ -71,6 +95,16 @@ NO_WATER.minFilter = LinearFilter;
 NO_WATER.needsUpdate = true;
 
 const S = TERRAIN_SEGMENTS;
+/** Trimeshes a chunk's collider is built in, one a frame (stepCollider). */
+const COLLIDER_BANDS = 4;
+/**
+ * A chunk's next collider: its triangles (null until planned, a frame of its own) and the bands
+ * built so far. Kept apart from the live collider so a water re-cut never leaves a hole to fall in.
+ */
+type ColliderPlan = { mesh: ColliderMesh | null; next: number; built: RAPIER.Collider[] };
+const newPlan = (): ColliderPlan => ({ mesh: null, next: 0, built: [] });
+/** Whether the chunk has a whole collider (a re-cut being built keeps the old one until then). */
+const hasWholeCollider = (chunk: Chunk) => chunk.colliders.length > 0;
 const MAX_CONCURRENT_BUILDS = 3;
 const RENDER_RADIUS = QUALITY.terrainRadius;
 /** Imagery zoom by ring: sharpest under the player, capped on phones (2048² canvases are heavy). */
@@ -86,6 +120,8 @@ const imageryZoom = (ring: number) =>
  * changes mesh matrices; physics colliders (which need local coordinates) are rebuilt instead.
  */
 export class Terrain {
+  private readonly compute = new TerrainCompute();
+  private disposed = false;
   private readonly chunks = new Map<string, Chunk>();
   private lastHeight: TerrainHeight | null = null;
   private readonly building = new Set<string>();
@@ -93,6 +129,8 @@ export class Terrain {
   private style: GroundStyle = "photo";
   private readonly tmpMatrix = new Matrix4();
   private water: GroundWater | null = null;
+  /** The OSM land-use areas that choose the ground's materials (groundMaterials.ts), or none. */
+  private landuse: LanduseStore | null = null;
   /** The ground beyond these chunks, to the horizon (farGround.ts). */
   private readonly far: FarGround;
   /** The square of chunks drawn (all built), which the far ground leaves out; null before any. */
@@ -117,8 +155,9 @@ export class Terrain {
     this.far.setFrame(frame);
     for (const chunk of this.chunks.values()) {
       this.placeMesh(chunk);
-      if (!chunk.collider) continue;
-      reanchorCollider(chunk.collider, matrix, rotation);
+      for (const collider of chunk.colliders) reanchorCollider(collider, matrix, rotation);
+      // A half-built collider's triangles are in the old frame: start it again (rebases are rare).
+      if (chunk.colliderPlan) this.restartPlan(chunk);
     }
   }
 
@@ -153,6 +192,10 @@ export class Terrain {
     this.water = water;
   }
 
+  setLanduse(landuse: LanduseStore): void {
+    this.landuse = landuse;
+  }
+
   setStyle(style: GroundStyle): void {
     this.style = style;
   }
@@ -165,12 +208,15 @@ export class Terrain {
   hasColliderAt(lat: number, lon: number): boolean {
     const x = Math.floor(lonToTileX(lon, TERRAIN_ZOOM));
     const y = Math.floor(latToTileY(lat, TERRAIN_ZOOM));
-    return this.chunks.get(`${x}/${y}`)?.collider != null;
+    const chunk = this.chunks.get(`${x}/${y}`);
+    return chunk !== undefined && hasWholeCollider(chunk);
   }
 
   update(lat: number, lon: number): void {
+    if (this.disposed) return;
     const cx = Math.floor(lonToTileX(lon, TERRAIN_ZOOM));
     const cy = Math.floor(latToTileY(lat, TERRAIN_ZOOM));
+    this.centre = { x: cx, y: cy };
 
     const wanted: Array<{ x: number; y: number; ring: number }> = [];
     for (let dy = -RENDER_RADIUS; dy <= RENDER_RADIUS; dy++) {
@@ -185,10 +231,15 @@ export class Terrain {
       const isQueued = this.chunks.has(key) || this.building.has(key);
       if (isQueued || this.building.size >= MAX_CONCURRENT_BUILDS) continue;
       this.building.add(key);
-      void this.buildChunk(w.x, w.y, w.ring).finally(() => this.building.delete(key));
+      void this.buildChunk(w.x, w.y, w.ring)
+        .catch((error) => {
+          if (this.disposed) return;
+          warn("terrain_build_failed", { key, error: String(error) });
+        })
+        .finally(() => this.building.delete(key));
     }
 
-    let createdCollider = false;
+    let steppedCollider = false;
     let refreshedWater = false;
     for (const [key, chunk] of this.chunks) {
       const ring = Math.max(Math.abs(chunk.x - cx), Math.abs(chunk.y - cy));
@@ -204,12 +255,16 @@ export class Terrain {
         refreshedWater = true;
       }
       const wantsCollider = ring <= TERRAIN_COLLIDER_RADIUS;
-      // One trimesh per frame keeps collider creation from causing visible hitches.
-      if (wantsCollider && !chunk.collider && !createdCollider) {
-        this.createCollider(chunk);
-        createdCollider = true;
-      } else if (!wantsCollider && chunk.collider) {
+      if (!wantsCollider) {
         this.removeCollider(chunk);
+      } else {
+        if (chunk.colliders.length === 0 && !chunk.colliderPlan) chunk.colliderPlan = newPlan();
+        // One step (the plan, or one band) of one chunk per frame keeps collider creation from
+        // causing visible hitches.
+        if (chunk.colliderPlan && !steppedCollider) {
+          this.stepCollider(chunk);
+          steppedCollider = true;
+        }
       }
       // z18 (~0.5 m/px) under the car, z17 next ring, z16 at the fog edge.
       const zoom = imageryZoom(ring);
@@ -224,9 +279,55 @@ export class Terrain {
     this.far.update(lat, lon, this.square);
   }
 
+  /** The z15 chunk the last update centred on. */
+  private centre: { x: number; y: number } | null = null;
+
+  /**
+   * Whether the drawn square is the whole RENDER_RADIUS around the last centre: until it is, the far
+   * ground shows through the near terrain's place (and through a cut's hole, which the far ground
+   * is not cut by: P2.7-5's band in 麻布台's box, shot before the chunks round the camera came in).
+   */
+  isSquareComplete(): boolean {
+    const c = this.centre;
+    const q = this.square;
+    const isUnbuilt = !c || !q;
+    if (isUnbuilt) return false;
+    return (
+      q.x0 <= c.x - RENDER_RADIUS &&
+      q.x1 >= c.x + RENDER_RADIUS + 1 &&
+      q.y0 <= c.y - RENDER_RADIUS &&
+      q.y1 >= c.y + RENDER_RADIUS + 1
+    );
+  }
+
   /** The square of z15 chunks drawn around the player (the far ground leaves it out), or null. */
   coverage(): TileRect | null {
     return this.square;
+  }
+
+  /**
+   * The ground drawn at a place, near or far, as a WGS84 height: the chunks' inside their square, the
+   * far ground's outside it (`isFar`: its shader raises the land there, farGround.ts CARPET). Null
+   * where neither is loaded.
+   */
+  shownGround(lat: number, lon: number): { height: number; isFar: boolean } | null {
+    const q = this.square;
+    const x = lonToTileX(lon, TERRAIN_ZOOM);
+    const y = latToTileY(lat, TERRAIN_ZOOM);
+    const isNear = q !== null && x >= q.x0 && x < q.x1 && y >= q.y0 && y < q.y1;
+    if (isNear) {
+      const height = drawnEllipsoidalAt(this.dem, lat, lon);
+      return height === null ? null : { height, isFar: false };
+    }
+    const far = this.far.heightAt(lat, lon);
+    return far === null ? null : { height: this.dem.ellipsoidal(lat, lon, far), isFar: true };
+  }
+
+  /** What shownGround stands on now: another value once the chunks' square or the far tiles change. */
+  shownGroundStamp(): string {
+    const q = this.square;
+    const square = q ? `${q.x0},${q.y0},${q.x1},${q.y1}` : "none";
+    return `${square}:${this.far.stats.built}`;
   }
 
   /** Chunks inside the square are drawn; the rest (kept for a while past the radius) are not. */
@@ -244,62 +345,40 @@ export class Terrain {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.compute.dispose();
     for (const chunk of this.chunks.values()) this.disposeChunk(chunk);
     this.chunks.clear();
     this.far.dispose();
   }
 
+  /**
+   * The heights, vertices, normals and bounds come from terrainCompute.ts (a Worker, or 4 ms slices
+   * after it fails); only attaching them is left here. The reply is placed in the frame current when
+   * it lands (placeMesh): the vertices are relative to the chunk's ECEF centre, so a re-anchor while
+   * it is prepared costs nothing. Why not compute here as before: up to 3 chunks whose DEM came in
+   * together ran in one task between two frames (knowledge/terrain-worker-performance.md).
+   */
   private async buildChunk(x: number, y: number, ring: number): Promise<void> {
-    // Corner samples at i = S read pixel 0 of the east/south neighbours, so load those too.
-    await Promise.all([
-      this.dem.load(x, y),
-      this.dem.load(x + 1, y),
-      this.dem.load(x, y + 1),
-      this.dem.load(x + 1, y + 1),
-    ]);
-
-    const midLat = tileYToLat(y + 0.5, TERRAIN_ZOOM);
-    const midLon = tileXToLon(x + 0.5, TERRAIN_ZOOM);
-    const c = geodeticToEcef(midLat, midLon, 40);
-    const centerEcef = new Vector3(c.x, c.y, c.z);
-
-    const positions = new Float32Array((S + 1) * (S + 1) * 3);
-    const uvs = new Float32Array((S + 1) * (S + 1) * 2);
-    for (let j = 0; j <= S; j++) {
-      const lat = tileYToLat(y + j / S, TERRAIN_ZOOM);
-      for (let i = 0; i <= S; i++) {
-        const lon = tileXToLon(x + i / S, TERRAIN_ZOOM);
-        const orthometric = this.dem.sampleGlobal((x + i / S) * 256, (y + j / S) * 256);
-        const p = geodeticToEcef(lat, lon, this.dem.ellipsoidal(lat, lon, orthometric));
-        const k = j * (S + 1) + i;
-        positions[k * 3] = p.x - centerEcef.x;
-        positions[k * 3 + 1] = p.y - centerEcef.y;
-        positions[k * 3 + 2] = p.z - centerEcef.z;
-        uvs[k * 2] = i / S;
-        uvs[k * 2 + 1] = 1 - j / S;
-      }
-    }
-    const indices = new Uint32Array(S * S * 6);
-    let n = 0;
-    for (let j = 0; j < S; j++) {
-      for (let i = 0; i < S; i++) {
-        const a = j * (S + 1) + i;
-        const b = a + 1;
-        const c2 = a + (S + 1);
-        const d = c2 + 1;
-        // Counter-clockwise when viewed from above (north = -j direction).
-        indices.set([a, c2, b, b, c2, d], n);
-        n += 6;
-      }
-    }
+    const input = await this.dem.loadTerrainInput(x, y);
+    if (this.disposed) return;
+    const data = await this.compute.prepare(input, `${x}/${y}`);
+    if (this.disposed) return;
+    const centerEcef = new Vector3().fromArray(data.centerEcef);
     const geometry = new BufferGeometry();
-    geometry.setAttribute("position", new BufferAttribute(positions, 3));
-    geometry.setAttribute("uv", new BufferAttribute(uvs, 2));
-    geometry.setIndex(new BufferAttribute(indices, 1));
-    geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
+    geometry.setAttribute("position", new BufferAttribute(data.positions, 3));
+    geometry.setAttribute("uv", new BufferAttribute(data.uvs, 2));
+    const normals = new BufferAttribute(data.normals, 3);
+    normals.needsUpdate = true;
+    geometry.setAttribute("normal", normals);
+    geometry.setIndex(new BufferAttribute(data.indices, 1));
+    geometry.boundingBox = new Box3(
+      new Vector3().fromArray(data.box.min),
+      new Vector3().fromArray(data.box.max),
+    );
+    geometry.boundingSphere = new Sphere(new Vector3().fromArray(data.sphere.center), data.sphere.radius);
 
-    const material = new MeshStandardNodeMaterial({ color: 0x8a8f86, roughness: 0.97, metalness: 0 });
+    const material = createTerrainMaterial(NO_WATER);
     const water = texture(NO_WATER);
     const mesh = new Mesh(geometry, material);
     mesh.matrixAutoUpdate = false;
@@ -313,7 +392,8 @@ export class Terrain {
       centerEcef,
       height: null,
       heightBounds: new Box3(),
-      collider: null,
+      colliders: [],
+      colliderPlan: null,
       imageryZoom: 0,
       imageryStyle: this.style,
       imageryLoading: false,
@@ -321,11 +401,21 @@ export class Terrain {
       waterMask: null,
       waterSize: 0,
       waterVersion: -1,
+      cutTest: null,
     };
     this.placeMesh(chunk);
     this.scene.add(mesh);
     this.chunks.set(`${x}/${y}`, chunk);
     void this.loadImagery(chunk, imageryZoom(ring));
+    void this.loadLanduse(chunk);
+  }
+
+  /** The chunk's land-use mask, once (the areas do not change while playing). */
+  private async loadLanduse(chunk: Chunk): Promise<void> {
+    const mask = (await this.landuse?.maskAt(chunk.x, chunk.y)) ?? null;
+    const isDisposed = this.chunks.get(`${chunk.x}/${chunk.y}`) !== chunk;
+    if (isDisposed || !mask) return;
+    bindTerrainLanduse(chunk.mesh.material, landuseTexture(mask, LANDUSE_MASK_SIZE));
   }
 
   private placeMesh(chunk: Chunk): void {
@@ -337,7 +427,8 @@ export class Terrain {
     chunk.heightBounds.copy(chunk.mesh.geometry.boundingBox!).applyMatrix4(chunk.mesh.matrix);
   }
 
-  private createCollider(chunk: Chunk): void {
+  /** The chunk's collider triangles in the current frame, for its bands to be built from. */
+  private colliderMesh(chunk: Chunk): ColliderMesh {
     const src = chunk.mesh.geometry.getAttribute("position") as BufferAttribute;
     const verts = new Float32Array(src.count * 3);
     const v = new Vector3();
@@ -346,41 +437,65 @@ export class Terrain {
       verts.set([v.x, v.y, v.z], i * 3);
     }
     const index = chunk.mesh.geometry.getIndex();
-    if (!index) return;
-    const desc = RAPIER.ColliderDesc.trimesh(
-      verts,
-      this.dryTriangles(chunk, index.array),
-      RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
-    ).setFriction(1.0);
-    chunk.collider = this.world.createCollider(desc);
+    if (!index) return { vertices: verts, indices: new Uint32Array(0) };
+    return colliderTriangles(verts, index.array, S, this.wetTest(chunk), chunk.cutTest);
   }
 
   /**
-   * The chunk's triangles minus those lying wholly on water (all three corners and the middle):
-   * the riverbed of the DEM is not ground to drive on. Triangles reaching a bank stay, so the
-   * shore and streams narrower than the grid (~15 m) keep their ground.
+   * One frame's step of the chunk's next collider: its triangles (36–53 ms where expressway cuts
+   * clip the ground), then each of its COLLIDER_BANDS trimeshes (a 7.7 m grid's whole chunk took
+   * 20–40 ms in Rapier, more on a slow phone). The car's wheels are rays (physics/vehicle.ts), so the
+   * seams between the bands do not catch them. When the last band is built it replaces the old
+   * collider in the same frame.
    */
-  private dryTriangles(chunk: Chunk, index: ArrayLike<number>): Uint32Array {
+  private stepCollider(chunk: Chunk): void {
+    const plan = chunk.colliderPlan;
+    if (!plan) return;
+    if (!plan.mesh) {
+      plan.mesh = this.colliderMesh(chunk);
+      return;
+    }
+    const { vertices, indices } = plan.mesh;
+    const triangles = indices.length / 3;
+    const from = Math.floor((triangles * plan.next) / COLLIDER_BANDS) * 3;
+    const to = Math.floor((triangles * (plan.next + 1)) / COLLIDER_BANDS) * 3;
+    plan.next++;
+    // No triangles at all (a chunk all water): the one empty trimesh as before, so it counts as built.
+    if (triangles === 0) plan.next = COLLIDER_BANDS;
+    if (to > from || triangles === 0) {
+      const desc = RAPIER.ColliderDesc.trimesh(
+        vertices,
+        indices.slice(from, to),
+        RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+      ).setFriction(1.0);
+      plan.built.push(this.world.createCollider(desc));
+    }
+    if (plan.next < COLLIDER_BANDS) return;
+    for (const collider of chunk.colliders) this.world.removeCollider(collider, false);
+    chunk.colliders = plan.built;
+    chunk.colliderPlan = null;
+  }
+
+  /** Drop the half-built next collider and plan it afresh (the live one stays meanwhile). */
+  private restartPlan(chunk: Chunk): void {
+    for (const collider of chunk.colliderPlan?.built ?? []) this.world.removeCollider(collider, false);
+    chunk.colliderPlan = newPlan();
+  }
+
+  /**
+   * Whether a grid point of the chunk is on water (the mask's share ≥ 50 %), or null without water.
+   * The riverbed of the DEM is not ground to drive on (terrainCut.ts keeps the triangles reaching a
+   * bank).
+   */
+  private wetTest(chunk: Chunk): GridTest | null {
     const mask = chunk.waterMask;
-    if (!mask) return new Uint32Array(index);
+    if (!mask) return null;
     const size = chunk.waterSize;
-    const isWet = (i: number, j: number) => {
+    return (i, j) => {
       const px = Math.min(size - 1, Math.floor((i / S) * size));
       const py = Math.min(size - 1, Math.floor((j / S) * size));
       return mask[py * size + px] >= 128;
     };
-    const kept: number[] = [];
-    for (let t = 0; t + 2 < index.length; t += 3) {
-      const corners = [index[t], index[t + 1], index[t + 2]].map((k) => [
-        k % (S + 1),
-        Math.floor(k / (S + 1)),
-      ]);
-      const ci = (corners[0][0] + corners[1][0] + corners[2][0]) / 3;
-      const cj = (corners[0][1] + corners[1][1] + corners[2][1]) / 3;
-      const isOnWater = corners.every(([i, j]) => isWet(i, j)) && isWet(ci, cj);
-      if (!isOnWater) kept.push(index[t], index[t + 1], index[t + 2]);
-    }
-    return new Uint32Array(kept);
   }
 
   private applyWater(chunk: Chunk, version: number): void {
@@ -389,6 +504,12 @@ export class Terrain {
     if (chunk.water.value !== NO_WATER) chunk.water.value.dispose();
     chunk.waterMask = mask?.data ?? null;
     chunk.waterSize = mask?.size ?? 0;
+    const cut = this.water?.cutTest?.(chunk.x, chunk.y) ?? null;
+    chunk.cutTest = cut
+      ? Object.assign((i: number, j: number) => cut(i / S, j / S), {
+          near: (i0: number, j0: number, i1: number, j1: number) => cut.near(i0 / S, j0 / S, i1 / S, j1 / S),
+        })
+      : null;
     if (mask) {
       const maskTexture = new DataTexture(mask.data, mask.size, mask.size, RedFormat);
       maskTexture.magFilter = LinearFilter;
@@ -398,15 +519,21 @@ export class Terrain {
     } else {
       chunk.water.value = NO_WATER;
     }
-    if (!chunk.collider) return;
-    this.removeCollider(chunk);
-    this.createCollider(chunk);
+    // The grey ground stays whole until its photo is on (loadImagery cuts the water out then).
+    // Why not the material's maskNode as the sign, as before: every chunk now has the mask from the start.
+    const hasImagery = chunk.imageryZoom > 0;
+    if (hasImagery) bindTerrainMask(chunk.mesh.material, chunk.water.value);
+    // Re-cut the collider a step a frame like a new one; the old one carries the car meanwhile.
+    // Re-cuts in a row (water arrives in pieces) restart one plan rather than build each in full.
+    if (chunk.colliders.length === 0 && !chunk.colliderPlan) return;
+    this.restartPlan(chunk);
   }
 
   private removeCollider(chunk: Chunk): void {
-    if (!chunk.collider) return;
-    this.world.removeCollider(chunk.collider, false);
-    chunk.collider = null;
+    for (const collider of chunk.colliders) this.world.removeCollider(collider, false);
+    for (const collider of chunk.colliderPlan?.built ?? []) this.world.removeCollider(collider, false);
+    chunk.colliders = [];
+    chunk.colliderPlan = null;
   }
 
   private async loadImagery(chunk: Chunk, zoom: number): Promise<void> {
@@ -444,15 +571,10 @@ export class Terrain {
     const photo = new CanvasTexture(canvas);
     photo.colorSpace = SRGBColorSpace;
     photo.anisotropy = Math.min(8, this.renderer.getMaxAnisotropy());
-    const material = chunk.mesh.material;
-    material.map?.dispose();
-    material.map = photo;
-    material.color.set(0xffffff);
     // Cut the water out of the ground: the photo there shows the river from above, and the water
     // layer draws the surface and the shore walls instead. Only once the photo is on, which is
     // also when the river would show as ground. The mask's rows run north first (v = 1 here).
-    material.maskNode ??= chunk.water.sample(vec2(uv().x, uv().y.oneMinus())).r.lessThanEqual(0.5);
-    material.needsUpdate = true;
+    setTerrainImagery(chunk.mesh.material, photo, chunk.water.value);
     chunk.imageryZoom = zoom;
     chunk.imageryStyle = style;
   }
@@ -461,9 +583,10 @@ export class Terrain {
     this.lastHeight = null;
     this.removeCollider(chunk);
     if (chunk.water.value !== NO_WATER) chunk.water.value.dispose();
-    this.scene.remove(chunk.mesh);
+    retireObject(chunk.mesh);
     chunk.mesh.geometry.dispose();
-    chunk.mesh.material.map?.dispose();
+    disposeTerrainImagery(chunk.mesh.material);
+    bindTerrainLanduse(chunk.mesh.material, null);
     chunk.mesh.material.dispose();
   }
 }
@@ -498,24 +621,4 @@ export function builtSquare(
   return { x0: cx - reach, y0: cy - reach, x1: cx + reach + 1, y1: cy + reach + 1 };
 }
 
-/**
- * Height (T.P. m) of the drawn ground at a point: the chunks' grid triangles (TERRAIN_SEGMENTS per
- * z15 tile, ~15 m), which is what a wall must meet, rather than the 5 m DEM between grid points.
- */
-export function meshHeightAt(dem: DemStore, lat: number, lon: number): number {
-  const gi = lonToTileX(lon, TERRAIN_ZOOM) * S;
-  const gj = latToTileY(lat, TERRAIN_ZOOM) * S;
-  const i0 = Math.floor(gi);
-  const j0 = Math.floor(gj);
-  const u = gi - i0;
-  const v = gj - j0;
-  const h = (i: number, j: number) => dem.sampleGlobal((i / S) * 256, (j / S) * 256);
-  // Each cell is split along its b–c diagonal (see buildChunk): corner a = (i, j) on one side.
-  const isNearA = u + v <= 1;
-  if (isNearA) {
-    const a = h(i0, j0);
-    return a + u * (h(i0 + 1, j0) - a) + v * (h(i0, j0 + 1) - a);
-  }
-  const d = h(i0 + 1, j0 + 1);
-  return d + (1 - u) * (h(i0, j0 + 1) - d) + (1 - v) * (h(i0 + 1, j0) - d);
-}
+export { meshHeightAt } from "./terrainSurface";

@@ -1,4 +1,5 @@
-import { type Fog, Vector3, Vector4, type Node } from "../gpu";
+import { type Fog, Vector3, Vector4 } from "three";
+import type { Node } from "three/webgpu";
 import {
   abs,
   cameraPosition,
@@ -18,7 +19,7 @@ import {
   smoothstep,
   uniform,
   vec3,
-} from "../gpu/shader";
+} from "three/tsl";
 
 /**
  * Depth fog as the air does it, for every material with `fog` on (the scene's fogNode):
@@ -58,7 +59,7 @@ export const ATMOSPHERE = {
   fogSunColor: new Vector3(1, 0.85, 0.6),
 };
 
-/** The fog's shared parameters as shader uniforms (the sky's horizon haze reads them too). */
+/** The fog's shared parameters as TSL uniforms (the sky's horizon haze reads them too). */
 export const FOG_UNIFORMS = {
   atmo: uniform(ATMOSPHERE.fogAtmo).setGroup(renderGroup),
   sun: uniform(ATMOSPHERE.fogSun).setGroup(renderGroup),
@@ -108,18 +109,19 @@ export function hazeTint(fogColor: Node<"vec3">, direction: Node<"vec3">): Node<
   return fogColor.add(u.sunColor.mul(u.sun.w).mul(lobe));
 }
 
-/** The linear ramp caps the visible distance at the edge of the terrain. */
-export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
+/** A reference uploaded once per render call, as three's own scene fog does (ReferenceNode has
+ * setGroup; its typings do not list it). */
+function perRender(node: unknown): Node {
+  return (node as { setGroup(group: typeof renderGroup): Node }).setGroup(renderGroup);
+}
+
+/**
+ * Optical depth of σ₀·exp(−h/H) from the eye (height h₀) along `ray` (of length `dist`, rising by Δh):
+ * τ = σ₀ · d · exp(−h₀/H) · (1 − exp(−Δh/H)) / (Δh/H). Near level rays take the series (the quotient
+ * is 0/0 there; select keeps it out of the result).
+ */
+function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"float"> {
   const u = FOG_UNIFORMS;
-  const color = reference("color", "color", sceneFog).setGroup(renderGroup) as Node<"vec3">;
-  const near = reference("near", "float", sceneFog).setGroup(renderGroup) as Node<"float">;
-  const far = reference("far", "float", sceneFog).setGroup(renderGroup) as Node<"float">;
-  const floorFactor = rangeFogFactor(near, far);
-  const ray = positionWorld.sub(cameraPosition);
-  const dist = length(ray);
-  // Optical depth of σ₀·exp(−h/H) from the eye (height h₀) along the ray rising by Δh:
-  // τ = σ₀ · d · exp(−h₀/H) · (1 − exp(−Δh/H)) / (Δh/H). Near level rays take the series (the
-  // quotient is 0/0 there; select keeps it out of the result).
   const k = ray.y.div(u.atmo.y);
   const rise = select(
     abs(k).greaterThan(1e-3),
@@ -127,11 +129,38 @@ export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
     float(1).sub(k.mul(0.5)),
   );
   const base = exp(max(cameraPosition.y.sub(u.atmo.z), 0).negate().div(u.atmo.y));
-  const tau = u.atmo.x.mul(dist).mul(base).mul(rise);
+  return u.atmo.x.mul(dist).mul(base).mul(rise);
+}
+
+/**
+ * Share of a bright light's radiance that reaches the eye from a point `ray` away: 1 − hazeCover of a
+ * light at PIERCE_FULL or more without the linear floor (23 km and beyond, past all that uses it), for what is added onto the picture (farLights.ts). Why not the fog
+ * node there: it mixes the haze's own colour in, which an additive quad would lay over the picture a
+ * second time.
+ */
+export function lightThrough(ray: Node<"vec3">): Node<"float"> {
+  const veil = float(1).sub(exp(opticalDepth(ray, length(ray)).negate()));
+  const isOn = FOG_UNIFORMS.atmo.w.greaterThan(0.5);
+  return select(isOn, float(1).sub(veil.mul(1 - LIGHT_FLOOR)), float(1));
+}
+
+/**
+ * The scene's fog node (scene.fogNode) for a three Fog whose colour (a radiance), near and far the
+ * environment sets: the linear ramp is the floor, the atmosphere's optical depth the rest.
+ */
+export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
+  const u = FOG_UNIFORMS;
+  const color = perRender(reference("color", "color", sceneFog)) as Node<"vec3">;
+  const near = perRender(reference("near", "float", sceneFog)) as Node<"float">;
+  const far = perRender(reference("far", "float", sceneFog)) as Node<"float">;
+  const floorFactor = rangeFogFactor(near, far);
+  const ray = positionWorld.sub(cameraPosition);
+  const dist = length(ray);
+  const tau = opticalDepth(ray, dist);
   const isOn = u.atmo.w.greaterThan(0.5);
   const direction = ray.div(max(dist, 1e-3));
   const tint = select(isOn, hazeTint(color, direction), color);
-  // How: `output` is the surface's colour (the fragment shader assigns it before the fog node).
+  // How: `output` is the surface's colour (NodeMaterial.setupFog assigns it before the fog node).
   const luma = vec3(0.2126, 0.7152, 0.0722);
   const brightness = dot(output.rgb, luma).div(max(dot(tint, luma), 1e-4));
   const lightsThrough = smoothstep(PIERCE_FROM, PIERCE_FULL, brightness);

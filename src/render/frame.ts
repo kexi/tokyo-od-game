@@ -15,9 +15,11 @@ import {
   NodeMaterial,
   QuadMesh,
   type TextureNode,
+  type ToneMapping,
   type WebGPURenderer,
 } from "../gpu";
 import { renderOutput, screenUV, texture, vec4 } from "../gpu/shader";
+import { graded, loadGrade } from "./grade";
 
 /**
  * A full-screen effect on the street: the world as the main camera drew it, before anything close to
@@ -88,7 +90,8 @@ export function holdShadows<T>(fn: () => T): T {
  *   → a copy for the windscreen water (street + wipers)
  *   → the interior (near camera, depth cleared), then the glass refracting the copy
  *   → frame readers (the lens flare's sun probe reads the finished frame)
- *   → present: tone mapping (ACES, the exposure the environment sets) and sRGB, to the canvas.
+ *   → present: tone mapping (render/toneMap.ts, the exposure the environment sets), sRGB and the
+ *     grade (render/grade.ts), to the canvas.
  *
  * The copies read linear HDR values: lights stay above 1 in what the motion blur smears and the
  * drops refract, as they are in the scene.
@@ -116,8 +119,9 @@ export class FrameComposer {
 
   constructor(private readonly renderer: WebGPURenderer) {
     this.target = sceneTarget(renderer, 1, 1);
-    this.output = this.outputQuad();
-    this.develop = this.outputQuad();
+    void loadGrade();
+    this.output = this.outputQuad(renderer.toneMapping);
+    this.develop = this.outputQuad(renderer.toneMapping);
   }
 
   /** The scene target sized to the canvas (in device pixels) and bound for drawing. */
@@ -230,11 +234,14 @@ export class FrameComposer {
     await Promise.all(pending);
   }
 
-  private outputQuad(): { quad: QuadMesh; input: TextureNode } {
+  private outputQuad(toneMapping: ToneMapping): { quad: QuadMesh; input: TextureNode } {
     const input = texture(this.target.texture, screenUV);
     const material = new NodeMaterial();
-    // Opaque: the canvas is, and so is a photo.
-    material.fragmentNode = vec4(renderOutput(input).rgb, 1);
+    // Opaque: the canvas is, and so is a photo. The frame's alpha is not coverage: the lens flare's
+    // sun probe writes 0 there to mark the sun (lensFlare.ts). renderOutput treats its input as
+    // premultiplied (unpremultiply, tone-map, premultiply again), so the frame's own alpha would
+    // multiply the colour by it, and the probe showed as a black square on the sun. Read as opaque.
+    material.fragmentNode = graded(renderOutput(vec4(input.rgb, 1), toneMapping) as Node<"vec4">);
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;

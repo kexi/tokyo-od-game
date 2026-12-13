@@ -13,12 +13,14 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
-  type WebGPURenderer,
-} from "../gpu";
-import { GLTFLoader } from "../gpu/gltf";
+} from "three";
+import type { WebGPURenderer } from "three/webgpu";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { GRAPHICS, QUALITY } from "../device";
 import { warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
+import { SignedBasicMaterial } from "../render/untonemapped";
+import { withSceneMatrices } from "../render/sceneMatrices";
 import { RainGlass, WIPER_BLADES } from "./rainGlass";
 import { sharedDraco } from "../render/draco";
 import { MirrorUpdates } from "./mirrorUpdates";
@@ -145,16 +147,14 @@ export class Cockpit {
           surface instanceof Mesh ? surface : surface?.children.find((c): c is Mesh => c instanceof Mesh);
         if (!centre || !mesh) continue;
         // The target is made with the renderer (its format matches the frame's: see sceneTarget).
-        mesh.material = new MeshBasicMaterial();
+        mesh.material = new SignedBasicMaterial();
         this.mirrorSurfaces.push(mesh);
-        const camera = new PerspectiveCamera(name === "Rear" ? 32 : 26, 2, 0.3, 400);
-        camera.name = `mirror-${name}`;
         this.mirrors.push({
           surface: mesh,
           centre,
           size: name === "Rear" ? [320, 96] : [192, 128],
           target: null,
-          camera,
+          camera: new PerspectiveCamera(name === "Rear" ? 32 : 26, 2, 0.3, 400),
         });
       }
     } catch (error) {
@@ -260,6 +260,17 @@ export class Cockpit {
   private eyeBase: Vector3 | null = null;
   private seat = { up: 0, back: 0 };
 
+  /**
+   * The driver's eye in the world (the DriverEye node with the seat's adjustment), whether or not
+   * the cockpit view is on: the sign faces' retroreflection is seen from it (world/signFaces.ts).
+   * Null before the model is in.
+   */
+  driverEye(target: Vector3): Vector3 | null {
+    if (!this.eye) return null;
+    this.eye.updateWorldMatrix(true, false);
+    return target.setFromMatrixPosition(this.eye.matrixWorld);
+  }
+
   /** Camera at the driver's eye, looking ahead (plus a look-aside yaw and a look up / down). */
   placeCamera(camera: PerspectiveCamera, lookYaw: number, lookPitch = 0): void {
     if (!this.eye) return;
@@ -345,6 +356,9 @@ export class Cockpit {
    * Why not a smaller near plane for everything: depth precision 4 km away would fall apart (road
    * paint and kerbs flicker); with 0.5 m the roof lining, the upper windscreen, the pillars and the
    * door trims (30–60 cm from the eye) were cut away, showing the sky and the car's own tyres.
+   * The driver's seat's views are drawn from one pose with one scene-wide matrix update
+   * (withSceneMatrices): inside that scope, nothing in the scene (the scene itself included) may be
+   * moved, or what moved must update its own matrixWorld before it is drawn.
    */
   render(
     composer: FrameComposer,
@@ -353,34 +367,39 @@ export class Cockpit {
     camera: PerspectiveCamera,
     updateMirrors = true,
   ): void {
-    if (!this.active || !this.root) {
+    const root = this.root;
+    const isCockpitActive = this.active && root !== null;
+    if (!isCockpitActive) {
       composer.begin();
       composer.drawWorld(scene, camera);
       composer.street();
       return;
     }
     this.lightInterior(scene);
-    const near = this.nearCamera;
-    near.position.copy(camera.position);
-    near.quaternion.copy(camera.quaternion);
-    near.fov = camera.fov;
-    near.aspect = camera.aspect;
-    near.updateProjectionMatrix();
-    near.updateMatrixWorld();
-    if (updateMirrors) this.updateMirror(renderer, scene, near);
-    // 画質 フロントガラスの雨粒 なし: the glass stays clear (and its simulation is not run).
-    const isGlassWet = GRAPHICS.settings.rainGlass !== "off" && this.rain.isWet();
-    // The drops go into their own texture first: binding another target mid-frame would split it.
-    if (isGlassWet) this.rain.drawDrops(renderer);
-    composer.begin();
-    composer.drawWorld(scene, camera);
-    composer.street();
-    near.layers.set(OUTSIDE_LAYER);
-    composer.drawOver(scene, near);
-    near.layers.set(INTERIOR_LAYER);
-    const glassFrame = isGlassWet ? composer.copyForGlass() : null;
-    composer.drawOver(scene, near);
-    if (glassFrame) this.rain.drawPanes(composer, glassFrame, camera, this.root, near);
+    withSceneMatrices(scene, () => {
+      const near = this.nearCamera;
+      near.position.copy(camera.position);
+      near.quaternion.copy(camera.quaternion);
+      near.fov = camera.fov;
+      near.aspect = camera.aspect;
+      near.coordinateSystem = camera.coordinateSystem;
+      near.updateProjectionMatrix();
+      near.updateMatrixWorld();
+      if (updateMirrors) this.updateMirror(renderer, scene, near);
+      // 画質 フロントガラスの雨粒 なし: the glass stays clear (and its simulation is not run).
+      const isGlassWet = GRAPHICS.settings.rainGlass !== "off" && this.rain.isWet();
+      // The drops go into their own texture first: binding another target mid-frame would split it.
+      if (isGlassWet) this.rain.drawDrops(renderer);
+      composer.begin();
+      composer.drawWorld(scene, camera);
+      composer.street();
+      near.layers.set(OUTSIDE_LAYER);
+      composer.drawOver(scene, near);
+      near.layers.set(INTERIOR_LAYER);
+      const glassFrame = isGlassWet ? composer.copyForGlass() : null;
+      composer.drawOver(scene, near);
+      if (glassFrame) this.rain.drawPanes(composer, glassFrame, camera, root, near);
+    });
   }
 
   /**
@@ -442,7 +461,7 @@ export class Cockpit {
     const m = this.mirrors[index];
     if (!m.target) {
       m.target = sceneTarget(renderer, ...m.size);
-      const surface = m.surface.material as MeshBasicMaterial;
+      const surface = m.surface.material as SignedBasicMaterial;
       surface.map = m.target.texture;
       surface.needsUpdate = true;
     }

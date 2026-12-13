@@ -77,7 +77,12 @@ const FOCUS = new Vector3(0, 0, 150);
 const FORWARD = new Vector3(1, 0, 0);
 function run(peds: Pedestrians, seconds: number, car: Vector3, carSpeed = 0): void {
   const dt = 1 / 30;
-  for (let t = 0; t < seconds; t += dt) peds.update(dt, FOCUS, car, carSpeed, FORWARD);
+  for (let t = 0; t < seconds; t += dt) {
+    // Nobody comes or goes on their own: the target is the people placed (fill() adds nobody and
+    // trimToCrowd() takes nobody off).
+    peds.crowd = peds.list.length;
+    peds.update(dt, FOCUS, car, carSpeed, FORWARD);
+  }
 }
 const phone = () => new Object3D();
 const angleTo = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));

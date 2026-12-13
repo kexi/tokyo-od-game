@@ -9,13 +9,17 @@ import {
   SpriteMaterial,
   Vector3,
   type Scene,
-} from "../gpu";
+} from "three";
+import { CAR_RIDE_HEIGHT } from "../physics/carBody";
 import { ADULT_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
 import type { RoadGraph, Segment } from "../world/roads";
+import { laneCentreOffset } from "../world/laneChange";
 import { AutoDriver, type DriveWorld } from "./autoDriver";
 import { progressOn } from "./navigation";
 import type { CarModel } from "./carModel";
+import { isDrivable as isRoutable } from "../world/roadClass";
+import { retireObject } from "../render/retire";
 
 /**
  * 自動運転タクシー (robotaxi) called from the phone. Level-4 driverless operation (特定自動運行,
@@ -38,7 +42,6 @@ export function fareFor(metres: number, slowSeconds: number): number {
   return FARE.first + FARE.step * Math.ceil((units - FARE.firstMetres) / FARE.stepMetres);
 }
 
-const RIDE_HEIGHT = 0.86;
 /** Seconds a robotaxi that gave up (stuck, or blocked where it may not pass) waits before trying again. */
 const RETRY_AFTER = 10;
 const IDLE: DriveInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true };
@@ -64,7 +67,7 @@ export class RoboTaxi {
   destinationName = "";
 
   constructor(
-    private readonly scene: Scene,
+    scene: Scene,
     world: RAPIER.World,
     private readonly groundAt: (x: number, z: number) => number | null,
   ) {
@@ -121,9 +124,10 @@ export class RoboTaxi {
     const { pos, dir } = graph.sample(start.seg, start.s);
     const travel = dir.multiplyScalar(start.dir);
     const yaw = Math.atan2(travel.x, travel.z);
-    const left = new Vector3(travel.z, 0, -travel.x).multiplyScalar(start.seg.line.width * 0.25);
+    // The left lane's centre (laneChange.ts), not a quarter of the GSI 幅員 (which may hold the pavement).
+    const left = new Vector3(travel.z, 0, -travel.x).multiplyScalar(laneCentreOffset(start.seg, 0));
     const at = pos.clone().add(left);
-    at.y = (this.groundAt(at.x, at.z) ?? pos.y) + RIDE_HEIGHT;
+    at.y = (this.groundAt(at.x, at.z) ?? pos.y) + CAR_RIDE_HEIGHT;
     this.car.setCoasting(true);
     this.car.teleport(at, yaw);
     this.car.syncVisuals();
@@ -163,7 +167,8 @@ export class RoboTaxi {
   }
 
   dispose(): void {
-    this.scene.remove(this.car.object);
+    this.driver.cancelPlanning();
+    retireObject(this.car.object);
     this.car.dispose();
   }
 
@@ -228,7 +233,7 @@ export class RoboTaxi {
   }
 }
 
-const isDrivable = (seg: Segment) => seg.line.kind !== "highway" && seg.line.width >= 3;
+const isDrivable = (seg: Segment) => isRoutable(seg.line, "autopilot") && seg.line.width >= 3;
 
 const displays = new Map<string, CanvasTexture>();
 const DISPLAY_COLOUR: Record<string, string> = {
@@ -298,15 +303,7 @@ function makePin(): Sprite {
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
-  const sprite = new Sprite(
-    new SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      sizeAttenuation: false,
-    }),
-  );
+  const sprite = new Sprite(new SpriteMaterial({ map: texture, depthTest: false, sizeAttenuation: false }));
   sprite.scale.set(0.035, 0.0525, 1);
   sprite.center.set(0.5, 0);
   sprite.position.set(0, 1.6, 0);

@@ -70,11 +70,15 @@
         </p>
         <p id="loading-status" data-i18n="loading.data">データを読み込み中…</p>
         <div class="bar"><div id="loading-bar"></div></div>
+        <!-- After やめる on the data notice (src/dataNotice.ts): asks again. -->
+        <button id="data-notice-reopen" type="button" hidden data-i18n="dataNotice.reopen">読み込む</button>
         <fieldset class="options">
-          <label class="opt opt-start">
-            <span data-i18n="title.startPlace">スタート地点</span>
+          <div class="opt opt-start">
+            <label for="opt-start" data-i18n="title.startPlace">スタート地点</label>
             <select id="opt-start" aria-describedby="opt-start-note"></select>
-          </label>
+            <!-- The map to pick it on (src/game/startMap.ts), once the game's data is in (main.ts). -->
+            <button type="button" id="opt-start-map" disabled data-i18n="startMap.open">🗺 地図で選ぶ</button>
+          </div>
           <p class="sub" id="opt-start-note"></p>
           <label class="opt opt-start">
             <span data-i18n="title.graphics">画質</span>
@@ -96,6 +100,13 @@
             <input type="checkbox" id="opt-voice" checked />
             <span data-i18n="title.voiceOption">歩行者の声（日本語 sanoTTS-jp・約6MB）</span>
           </label>
+          <label class="opt">
+            <input type="checkbox" id="opt-god-title" aria-describedby="opt-god-title-note" />
+            <span data-i18n="settings.godMode">ゴッドモード（警察に捕まらない）</span>
+          </label>
+          <p class="sub" id="opt-god-title-note" data-i18n="title.godModeNote">
+            違反しても記録されず、パトカーに追われません。あとから設定 › 遊び方で切り替えられます。
+          </p>
         </fieldset>
         <button id="start" type="button" disabled data-i18n="title.start">スタート</button>
         <p class="title-links">
@@ -118,7 +129,19 @@
 
     <div id="hud" hidden>
       <div id="hud-location" class="panel">
-        <div id="ward">—</div>
+        <div class="place-head">
+          <div id="ward">—</div>
+          <button
+            id="latlon"
+            type="button"
+            hidden
+            class="sub"
+            title="現在地の緯度・経度（WGS84）。クリック・タップでコピー"
+            data-i18n-title="hud.latlonTitle"
+          >
+            —
+          </button>
+        </div>
         <div id="town" class="sub">—</div>
         <div id="clock" class="sub">—</div>
         <div id="weather" class="sub">—</div>
@@ -185,10 +208,19 @@
 
       <div id="hud-score" class="panel">
         <div class="score"><span id="score">0</span><small>pt</small></div>
-        <div id="collected" class="sub">発見 0</div>
       </div>
 
       <canvas id="minimap" width="180" height="180"></canvas>
+      <!-- この場所を共有, in sight under the minimap: the same warning dialog as 移動's button (#share-dialog). -->
+      <button
+        type="button"
+        id="hud-share"
+        class="panel"
+        title="この場所のリンクを共有（緯度・経度入り）"
+        data-i18n-title="hud.shareTitle"
+      >
+        🔗<span data-i18n="hud.share">共有</span>
+      </button>
 
       <div
         id="hud-license"
@@ -268,6 +300,7 @@
         <span id="ind-left" class="ind">◀</span>
         <span id="light-status"></span>
         <span id="belt-status"></span>
+        <span id="god-status" hidden data-i18n="hud.godMode" data-i18n-title="hud.godModeTitle">GOD</span>
         <span id="ind-right" class="ind">▶</span>
       </div>
 
@@ -581,6 +614,130 @@
       </div>
     </dialog>
 
+    <!-- Before anything large is downloaded (src/dataNotice.ts, src/start.ts): the sizes, and a word
+         against metered lines. The language buttons work here too (i18n/boot.ts binds every one). -->
+    <dialog id="data-notice" aria-labelledby="data-notice-heading">
+      <div class="panel segmented lang-picker" role="group" aria-label="言語 / Language / 语言">
+        <button type="button" data-lang="ja" lang="ja">日本語</button>
+        <button type="button" data-lang="en" lang="en">English</button>
+        <button type="button" data-lang="zh" lang="zh-Hans" title="简体中文">中文</button>
+      </div>
+      <h2 id="data-notice-heading" data-i18n="dataNotice.title">通信量についてのご注意</h2>
+      <p data-i18n="dataNotice.intro">
+        このゲームは、3D
+        都市モデル（PLATEAU）・地図・航空写真などをインターネットから読み込みながら走ります。初めて起動して走り出すまでに読み込む量の目安（空のキャッシュから、23
+        区の 5 地点で実測）：
+      </p>
+      <dl class="data-sizes">
+        <dt data-i18n="dataNotice.desktopLabel">パソコン</dt>
+        <dd id="data-notice-desktop-size"></dd>
+        <dt data-i18n="dataNotice.phoneLabel">スマートフォン</dt>
+        <dd id="data-notice-phone-size"></dd>
+      </dl>
+      <p data-i18n="dataNotice.more">走って新しい場所へ行ったり、移動したりすると、さらに読み込みます。</p>
+      <p class="sub" data-i18n="dataNotice.optional">
+        会話 AI（約 2.0 GB）は、タイトル画面で選んだときだけ読み込みます。
+      </p>
+      <p class="data-advice" data-i18n="dataNotice.advice">
+        従量課金の回線（モバイルデータ通信・テザリング・通信量に上限のあるプラン）での利用はおすすめしません。Wi-Fi
+        など定額の回線でお楽しみください。
+      </p>
+      <p id="data-notice-metered" class="share-near" data-i18n="dataNotice.metered" hidden>
+        ⚠ いまの接続はモバイル回線、またはデータセーバーが有効のようです。
+      </p>
+      <label class="opt">
+        <input type="checkbox" id="data-notice-never" />
+        <span data-i18n="dataNotice.never">次回から表示しない</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" id="data-notice-ok" data-i18n="dataNotice.ok">読み込んで始める</button>
+        <button type="button" id="data-notice-cancel" data-i18n="dataNotice.cancel">やめる</button>
+      </div>
+    </dialog>
+
+    <!-- 移動 › この場所を共有: the warning before the link is handed on (src/game/placeShare.ts). -->
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <h2 id="share-title" data-i18n="share.title">この場所のリンクを共有しますか？</h2>
+      <p data-i18n="share.body">
+        リンクには、いまいる場所の実際の緯度・経度（約 1 m
+        の精度）が入ります。開いた人は地図でその場所がわかります。自宅・職場・学校など、知られたくない場所の近くでは共有しないでください。
+      </p>
+      <p id="share-near" class="share-near" data-i18n="share.near" hidden>
+        ⚠ ここは自宅、またはこのブラウザの位置から 1 km 以内です。
+      </p>
+      <p class="sub"><code id="share-url"></code></p>
+      <div class="dialog-actions">
+        <button type="button" id="share-confirm" data-i18n="share.confirm">共有する</button>
+        <form method="dialog"><button data-i18n="share.cancel">やめる</button></form>
+      </div>
+    </dialog>
+
+    <!-- The loading screen after 移動 or スタート (src/game/arrivalScreen.ts): opaque, over everything. -->
+    <dialog id="arrival" aria-labelledby="arrival-title" aria-describedby="arrival-stage">
+      <div class="arrival-card">
+        <div class="arrival-spinner" aria-hidden="true"></div>
+        <h2 id="arrival-title" data-i18n="arrival.start">出発の準備中</h2>
+        <!-- Only the stage is read out as it changes: the town's % beside it changes every frame or two. -->
+        <p class="sub arrival-stage-line">
+          <span id="arrival-stage" aria-live="polite"></span>
+          <span id="arrival-percent" aria-hidden="true"></span>
+        </p>
+        <div class="bar"><div id="arrival-bar"></div></div>
+      </div>
+    </dialog>
+
+    <!-- スタート地点を地図で選ぶ (src/game/startMap.ts): GSI's 標準地図, the 23 wards bright, a search. -->
+    <dialog id="start-map" aria-labelledby="start-map-title">
+      <div class="start-map-head">
+        <h2 id="start-map-title" data-i18n="startMap.title">スタート地点を地図で選ぶ</h2>
+        <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
+      </div>
+      <p class="sub start-map-intro" data-i18n="startMap.intro">
+        地図をタップして場所を選びます。オレンジの線の内側（東京 23
+        区）から始められます。着いたら近くの道路から走り出します。
+      </p>
+      <div class="start-map-search">
+        <input
+          id="start-map-query"
+          type="search"
+          placeholder="駅・町名・スポットの名前"
+          data-i18n-placeholder="startMap.placeholder"
+          autocomplete="off"
+          enterkeyhint="search"
+        />
+        <ul id="start-map-results" hidden></ul>
+      </div>
+      <div class="start-map-view">
+        <canvas
+          id="start-map-canvas"
+          tabindex="0"
+          data-i18n-aria-label="startMap.canvas"
+          aria-label="地図"
+        ></canvas>
+        <div class="start-map-zoom">
+          <button type="button" id="start-map-in" data-i18n-aria-label="startMap.zoomIn" aria-label="拡大">
+            ＋
+          </button>
+          <button type="button" id="start-map-out" data-i18n-aria-label="startMap.zoomOut" aria-label="縮小">
+            －
+          </button>
+        </div>
+        <p class="start-map-credit">
+          <a
+            href="https://maps.gsi.go.jp/development/ichiran.html"
+            target="_blank"
+            rel="noopener"
+            data-i18n="startMap.credit"
+            >地理院タイル（標準地図）に 23 区の範囲と駅などを追記</a
+          >
+        </p>
+      </div>
+      <div class="start-map-foot">
+        <p id="start-map-chosen" aria-live="polite"></p>
+        <button type="button" id="start-map-go" data-i18n="startMap.go">ここからスタート</button>
+      </div>
+    </dialog>
+
     <dialog id="warp" aria-labelledby="warp-title">
       <h2 id="warp-title" data-i18n="toolbar.warp">移動</h2>
       <p class="sub" data-i18n="warp.intro">
@@ -588,7 +745,11 @@
       </p>
       <div class="warp-home">
         <button type="button" id="warp-home" data-i18n="warp.toHome">🏠 自宅へ</button>
+        <button type="button" id="warp-expressway" data-i18n="warp.toExpressway" hidden>
+          🛣️ 都市高速へ（いちばん近い所）
+        </button>
         <button type="button" id="warp-set-home" data-i18n="warp.setHome">いまの場所を自宅にする</button>
+        <button type="button" id="warp-share" data-i18n="warp.share">🔗 この場所を共有</button>
         <span id="warp-home-label" class="sub"></span>
       </div>
       <input
@@ -636,7 +797,7 @@
       </p>
       <dl id="help-keys"></dl>
       <p data-i18n="help.spots">
-        光の柱は東京都オープンデータの実在スポットです。車で触れると「発見」できます。進捗はこのブラウザに保存されます。
+        目的地は東京都オープンデータの実在スポット（名所・文化財・駅など）から選べます。ミニマップの点が近くのスポットです。
       </p>
       <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
     </dialog>
@@ -728,6 +889,19 @@
         </p>
       </section>
       <section class="settings-group">
+        <h3 data-i18n="settings.play">遊び方</h3>
+        <div class="control-options">
+          <label class="check"
+            ><input id="opt-god" type="checkbox" />
+            <span data-i18n="settings.godMode">ゴッドモード（警察に捕まらない）</span></label
+          >
+        </div>
+        <p class="sub" data-i18n="settings.godModeNote">
+          違反は記録されず、点数・反則金・パトカーの追跡・オービス・駐車監視員・SNS
+          の投稿もありません。違反したことはお知らせに出ます。取り締まりの最中はオンにできません。
+        </p>
+      </section>
+      <section class="settings-group">
         <h3 data-i18n="settings.screen">画面</h3>
         <div class="control-options">
           <label class="check"
@@ -744,6 +918,10 @@
           <label class="check"
             ><input id="opt-nav" type="checkbox" />
             <span data-i18n="settings.nav">交差点の案内（ナビ）</span></label
+          >
+          <label class="check"
+            ><input id="opt-latlon" type="checkbox" />
+            <span data-i18n="settings.latlon">緯度・経度（画面とアドレスバー）</span></label
           >
         </div>
       </section>
@@ -833,6 +1011,7 @@
     <script type="module" src="./src/diagnosticsBoot.ts"></script>
     <!-- The language first, as its own small script: the title is translated before the game loads. -->
     <script type="module" src="./src/i18n/boot.ts"></script>
-    <script type="module" src="./src/main.ts"></script>
+    <!-- The game: after the data notice (src/start.ts imports main.ts only once the player agrees). -->
+    <script type="module" src="./src/start.ts"></script>
   </body>
 </html>

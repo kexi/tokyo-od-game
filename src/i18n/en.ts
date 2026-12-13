@@ -21,6 +21,8 @@ export const en: Messages = {
   "title.aiUnsupported":
     "The conversation AI can't run on this device ({reason}). People answer with set replies.",
   "title.voiceOption": "Pedestrian voices in English (sanoTTS, about 10 MB)",
+  "title.godModeNote":
+    "Violations aren't recorded and no patrol car comes after you. You can change it later in Settings › Play.",
   "title.start": "Start",
   "title.credits": "Credits & licenses",
   "title.source": "Source code",
@@ -47,7 +49,25 @@ export const en: Messages = {
   "start.defaultOption": "Tokyo Station (Marunouchi) — default",
   "start.hereOption": "Where I am (browser location)",
   "start.here": "Your location",
+  "start.pickedNear": "near {place}",
+  "startMap.open": "🗺 Pick on map",
+  "startMap.title": "Pick where to start on the map",
+  "startMap.intro":
+    "Tap the map to choose a place. You can start anywhere inside the orange line (Tokyo's 23 wards); the car is put on the nearest street.",
+  "startMap.placeholder": "Station, town or spot name",
+  "startMap.canvas": "Map. Drag to move, pinch or scroll to zoom, tap to choose a place",
+  "startMap.zoomIn": "Zoom in",
+  "startMap.zoomOut": "Zoom out",
+  "startMap.credit": "GSI Tiles (standard map), with the 23 wards and stations added",
+  "startMap.chosen": "Chosen: {place}",
+  "startMap.hint": "Tap the map to choose a place",
+  "startMap.outside": "You can't start here. Choose land inside the orange line",
+  "startMap.go": "Start here",
+  "startMap.kind.default": "Default start",
+  "startMap.kind.station": "Station",
+  "startMap.kind.town": "Town",
   "start.picked": "Chosen point",
+  "start.pickedOption": "Chosen point ({place})",
   "start.current": "Starting from: {place}",
   "start.noGeolocation": "This browser can't share your location",
   "start.locating": "Finding your location…",
@@ -57,6 +77,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.expresswayEntrances": "{operator} entrances",
 
   "settings.title": "Settings",
   "settings.paused": "Paused",
@@ -82,12 +103,17 @@ export const en: Messages = {
   "settings.charmBoth": "Both",
   "settings.charmNote":
     "Keep charms small and below the mirror. Anything that blocks your view or the mirror can be a violation (Road Traffic Act Art. 55(2); Tokyo Metropolitan Road Traffic Rules Art. 8(8)).",
+  "settings.play": "Play",
+  "settings.godMode": "God mode (the police never catch you)",
+  "settings.godModeNote":
+    "Violations aren't recorded: no points, fines, police chases, speed cameras, parking wardens or social posts. The notices still say what you did. Can't be turned on while the police are dealing with you.",
   "settings.screen": "Display",
   "settings.minimap": "Minimap",
   "settings.minimapNorth": "Minimap orientation (or click the map)",
   "settings.minimapHeading": "Heading up",
   "settings.minimapNorthUp": "North up",
   "settings.nav": "Turn guidance (navi)",
+  "settings.latlon": "Latitude and longitude (on screen and in the address bar)",
   "settings.graphics": "Graphics",
   "settings.sound": "Sound",
   "settings.volume": "Volume",
@@ -175,7 +201,8 @@ export const en: Messages = {
   "graphics.preset": "Preset",
   "graphics.custom": "Custom",
   "graphics.reloadSuffix": "{label} (applies on reload)",
-  "graphics.reloadNote": "View distance, traffic, anti-aliasing and the renderer change after a reload.",
+  "graphics.reloadNote":
+    "View distance, traffic, anti-aliasing, the renderer and building shaders in advance change after a reload.",
   "graphics.reload": "Reload",
   "graphics.resolution": "Resolution",
   "graphics.resolution2": "Ultra (2×)",
@@ -186,19 +213,31 @@ export const en: Messages = {
   "graphics.reflections": "Sky reflections",
   "graphics.bloom": "Glow (bloom)",
   "graphics.lensFlare": "Lens flare",
+  "graphics.grading": "Color grading",
   "graphics.motionBlur": "Motion blur (speed and turns)",
   "graphics.windows": "Windows at night",
   "graphics.windowsRooms": "Rooms inside",
   "graphics.windowsLit": "Varied lighting",
   "graphics.windowsFlat": "Flat color",
+  "graphics.farLights": "Headlights in the distance (night)",
   "graphics.wetRoads": "Wet roads",
   "graphics.wetRoadsFull": "Puddles and ripples",
   "graphics.wetRoadsSimple": "Wet color and sheen",
+  "graphics.kerbside": "Vending machines, parked bikes and cars",
   "graphics.streetLights": "Street lighting",
+  "graphics.utilityPoles": "Overhead wires",
+  "graphics.utilityPolesFull": "All",
+  "graphics.utilityPolesSimple": "Fewer",
+  "graphics.signboards": "Shop blade signs",
   "graphics.rainGlass": "Raindrops on the windshield",
+  "graphics.streetTrees": "Street trees",
   "graphics.viewDistance": "View distance",
   "graphics.traffic": "Cars and pedestrians",
+  "graphics.rooftops": "Rooftop equipment",
   "graphics.antialias": "Anti-aliasing",
+  "graphics.shaderPrebuild": "Build shaders in advance",
+  "graphics.shaderPrebuildOn": "Before play (loading takes a little longer)",
+  "graphics.shaderPrebuildOff": "Off (a brief stall when something first appears)",
   "graphics.running": "Renderer in use: {backend}",
   "graphics.gpuRequired":
     "WebGPU could not start. Use a supported browser with hardware acceleration enabled over HTTPS or localhost.",
@@ -253,6 +292,7 @@ export const en: Messages = {
   "toolbarTitle.warp": "Travel to any place",
   "toolbarTitle.taxi": "Call a self-driving taxi",
   "toolbarTitle.ground": "Ground: GSI aerial photos / PLATEAU orthophotos",
+  "toolbarTitle.screenshot": "Save a screenshot",
   "toolbarTitle.settings": "Settings (the game pauses while open)",
   "toolbarTitle.title": "Back to the title screen",
   "toolbarTitle.talk": "Talk to someone / start the engine",
@@ -334,6 +374,15 @@ export const en: Messages = {
   "nav.say.turnInPlain": "In {dist}, {turn}.",
   "nav.say.turnSoon": "{turn} just ahead, at {name}.",
   "nav.say.turnSoonPlain": "{turn} ahead.",
+  "nav.xw.entrance": "Expressway entrance",
+  "nav.xw.entranceRef": "{ref} entrance",
+  "nav.xw.exit": "Exit",
+  "nav.xw.branch": "Junction",
+  "nav.xw.branchRef": "toward {ref}",
+  "nav.say.xwEnterIn": "In {dist}, take {name} onto the expressway.",
+  "nav.say.xwEnterSoon": "Take {name} onto the expressway ahead.",
+  "nav.say.xwLeaveIn": "In {dist}, {turn} for {name}.",
+  "nav.say.xwLeaveSoon": "{turn} for {name} ahead.",
   "nav.say.straightAhead": "Up ahead, continue straight at {name}.",
   "nav.say.straightSoon": "Continue straight at {name}.",
   "nav.say.lane": "Use the {lane}.",
@@ -381,6 +430,7 @@ export const en: Messages = {
   // Violations, laws, sanctions, tickets (traffic.ts, sanctions.ts, violationReview.ts, drivingTips.ts, ticketForm.ts, src/i18n/law.ts)
   // 違反名（traffic.ts の label と日本語が一致するもの。記録は日本語のまま保存し、表示で訳す）
   "violation.label.signal": "Running a red light",
+  "violation.label.signalFlashing": "Not stopping at a flashing red light",
   "violation.label.stopSign": "Failing to stop at a stop sign",
   "violation.label.noEntry": "Wrong way down a one-way street",
   "violation.label.turnBan": "Prohibited turn (against the direction sign)",
@@ -396,7 +446,14 @@ export const en: Messages = {
   "violation.label.hornMisuse": "Unnecessary use of the horn",
   "violation.label.seatBelt": "Not wearing a seatbelt",
   "violation.label.keepLeft": "Driving on the right side of the road",
+  "violation.label.centreLine": "Crossing a no-overtaking centre line",
+  "violation.label.overtake": "Overtaking where prohibited",
+  "violation.label.busLane": "Driving in a bus-only lane",
+  "violation.label.busPriority": "Not giving way in a bus priority lane",
+  "violation.label.hornRequired": "Not sounding the horn where required",
+  "violation.label.noCrossing": "Crossing the road where prohibited",
   "violation.label.pedestrianCrossing": "Failing to yield to pedestrians crossing",
+  "violation.label.sidePassing": "Passing a cyclist without a safe gap or speed",
   "violation.label.safeDriving": "Careless driving",
   "violation.label.injury": "Injury accident (additional points, minor injury)",
   "violation.label.phone": "Holding a phone while driving",
@@ -408,6 +465,11 @@ export const en: Messages = {
   "violation.label.negligentInjury": "Negligent driving causing injury",
   "violation.label.obstruction": "Obstructing officers in the performance of duty",
   "violation.label.propertyDamage": "Damaging property (a police vehicle)",
+  "violation.label.xwCrossing": "U-turning or reversing on an expressway main line",
+  "violation.label.xwWrongWay": "Driving the wrong way (expressway)",
+  "violation.label.xwStopping": "Stopping where stopping is banned (expressway)",
+  "violation.label.xwMergeObstruct": "Obstructing main-line traffic at a merge",
+  "violation.label.xwRampMethod": "Entering or leaving the main line improperly",
   // 値の入る違反名（speedViolation・injuryViolation・chargeOwner が作る形）
   "violation.pattern.speed": "Speeding ({over} km/h over)",
   "violation.pattern.injury": "Injury accident, additional points ({injury})",
@@ -506,11 +568,23 @@ export const en: Messages = {
     "A yellow lane line means no lane changes. Pick your lane early before a junction, while the line is still dashed white.",
   "tips.laneUse":
     "On roads with two or more lanes each way, stay in the left lane unless you're overtaking or getting ready to turn right.",
+  "tips.xwCrossing":
+    "No U-turns and no reversing on an expressway main line: if you miss your exit, take the next one.",
+  "tips.xwWrongWay":
+    "Driving the wrong way on an expressway causes head-on crashes. Check the signs at entrances and exits; if it happens, pull over to the left, stop and call for help.",
+  "tips.xwStopping":
+    "Do not stop on an expressway except in a jam or a breakdown. Broken down, put the hazards on and pull onto a shoulder wide enough for the car.",
+  "tips.xwMergeObstruct":
+    "At a merge the main line has priority: match its speed in the acceleration lane and slot into a gap behind a car.",
+  "tips.xwRampMethod":
+    "Join the main line from the acceleration lane, and move into the exit lane well before the exit.",
   "tips.laneDirection":
     "The arrows on the road show where each lane may go. Watch the navi's lane guide and pick your lane in good time.",
   "tips.phone": "Never hold your phone while driving. Pull over somewhere safe before using it.",
   "tips.phoneDanger":
     "Looking at your phone while driving leads straight to crashes. Leave the notifications until you've finished driving.",
+  "tips.sidePassing":
+    "Give a cyclist on the carriageway room when you pass. Where you cannot, slow down to suit the gap (the National Police Agency suggests about 1 m, or about 20–30 km/h when you cannot keep it: a guide, not a figure in the law).",
   "tips.safeDriving":
     "Leave plenty of room to the car ahead, and before junctions and crosswalks, drive at a speed you can stop from at any moment.",
   "tips.injury":
@@ -562,8 +636,17 @@ export const en: Messages = {
   "toast.warpBusy": "You can't travel now (the police are dealing with you)",
   "toast.warpInTaxi": "You can't travel while riding a taxi",
   "toast.autopilotOffForWarp": "Autopilot off for fast travel",
-  "toast.warping": "Traveling to {place}…",
+  // The loading screen after fast travel or the start (src/game/arrivalScreen.ts)
+  "arrival.warp": "Traveling to {place}",
+  "arrival.start": "Getting ready to drive",
+  "arrival.stage.roads": "Loading the road data…",
+  "arrival.stage.town": "Loading the town…",
+  "arrival.stage.install": "Laying out the roads…",
+  "arrival.stage.street": "Moving your car onto the street…",
+  "toast.arrivalStillLoading": "Still loading — you can drive once it's done",
   "toast.warped": "Arrived at {place}",
+  "toast.deadEndAhead": "The expressway isn't open past here yet (dead end ahead)",
+  "toast.deadEndLeft": "The expressway isn't open past here yet, so your car was moved to a nearby street",
   "warp.kind.landmark": "Landmark",
   "warp.kind.ward": "Ward (center of its spots)",
   "warp.kind.licenseCenter": "Driver's license center",
@@ -572,8 +655,17 @@ export const en: Messages = {
   "warp.homeLabel": "Home: {place}",
   "warp.homeSet": "set",
   "warp.noHome": "No home set yet",
+  "warp.kind.xwEntrance": "{operator} entrance",
+  "warp.kind.xwExit": "{operator} exit",
+  "warp.kind.xwRoute": "{operator} route",
+  "warp.expresswayLoading": "Loading the expressway's places",
+  "warp.expresswayFailed": "Could not load the expressway's places. Open this again to retry",
   "toast.noHome": "No home yet. Set one with “Make this place home”.",
   "toast.homeSet": "This place is now your home",
+  "toast.latlonCopied": "Copied the latitude and longitude: {latlon}",
+  "toast.latlonRefused": "Couldn't copy (the clipboard isn't allowed): {latlon}",
+  "toast.shareCopied": "Copied a link to this place",
+  "toast.shareRefused": "Couldn't copy (the clipboard isn't allowed). Copy the link below by hand",
   // main.ts: 時間帯・天気・視点・地面・音
   "time.label.real": "Real time",
   "time.label.morning": "Morning",
@@ -594,6 +686,8 @@ export const en: Messages = {
   "toast.groundPhoto": "GSI latest aerial photos",
   "toast.groundPlateau": "PLATEAU orthophotos 2023",
   "toast.camera": "Camera: {name}",
+  "toast.screenshot": "📷 Screenshot saved ({file})",
+  "toast.screenshotFailed": "Could not save the screenshot",
   "camera.chase": "Chase",
   "camera.far": "Overhead",
   "camera.hood": "Hood",
@@ -651,9 +745,10 @@ export const en: Messages = {
   "toast.idlingStop":
     "Engine switched off (Tokyo Metropolitan Environmental Security Ordinance Art. 52: no idling)",
   "toast.dayStart": "Today's drive starts: {time}, {weather}",
+  "toast.phoneTownReduced": "The page closed suddenly last time, so fewer buildings are shown",
   "toast.charmTip":
     "Keep mirror charms small. One that blocks your view or the mirror can be a violation (Road Traffic Act Art. 55(2); Tokyo Metropolitan Road Traffic Rules Art. 8(viii)). You can choose “None” in Settings",
-  "toast.welcome": "Pillars of light = real spots from Tokyo open data. Press {key} to choose a destination",
+  "toast.welcome": "Press {key} to choose a destination (real spots from Tokyo open data)",
   "toast.firstTrip": "First destination: {name} (about {km} km). Get there by the rules",
   "toast.beltBeforeStart": "Fasten your seatbelt with {key} before you set off (seatbelt duty, Art. 71-3)",
   "toast.autopilotOverride": "You took over: autopilot off",
@@ -668,6 +763,11 @@ export const en: Messages = {
     "The car's owner is ordered to pay a ¥{fine} unattended-parking charge (no penalty points)",
   "toast.ownerOrderLimit":
     "Unattended-parking charge order no. {n}: the car may now be banned from use for up to {days} days (Art. 75-2(2))",
+  "toast.godModeOn": "God mode: the police won't catch you",
+  "toast.godModeOff": "God mode off: violations are enforced again",
+  "toast.godModeBusy": "God mode can't be turned on while the police are dealing with you",
+  "toast.hitAndRunGod":
+    "You left the injured person without helping (god mode: no chase; an ambulance is on its way)",
   "toast.hitAndRun":
     "You left the scene without helping the injured. Witnesses called 119 and 110, and a patrol car is after you",
   "toast.ambulanceArrived": "🚑 The ambulance has arrived",
@@ -686,7 +786,6 @@ export const en: Messages = {
   "hud.hintGetIn": "{key}: get in",
   "hud.hintTaxi": "{key}: get in the taxi",
   "hud.hintTaxiOut": "{key}: get out of the taxi",
-  "toast.found": "Found! {name} ({category}) +{points}",
   "toast.missionTimeout": "Out of time… {key} for the next destination",
   "toast.missionDone": "Mission complete! {name} +{points}",
   "mission.category.culture": "Tokyo cultural property",
@@ -712,6 +811,7 @@ export const en: Messages = {
   "notify.seenBy.patrol": "Seen by a patrol car: {label}",
   "notify.seenBy.unmarked": "Seen by an unmarked police car: {label}",
   "notify.seenBy.shirobai": "Seen by a police motorcycle: {label}",
+  "notify.waived": "{label} (waived: god mode)",
   "notify.uncaught": "{label} (not caught)",
   "notify.posted": "Someone posted your driving on “{app}” ({label})",
   "notify.traced": "The police traced your car from the viral video. A notice to appear will follow",
@@ -860,13 +960,16 @@ export const en: Messages = {
   "hud.signal.green": "Green",
   "hud.signal.yellow": "Yellow",
   "hud.signal.red": "Red",
+  "hud.signal.redRightArrow": "Red + right arrow",
+  "hud.signal.redArrows": "Red + arrow",
+  "hud.signal.flashingYellow": "Flashing yellow",
+  "hud.signal.flashingRed": "Flashing red",
+  "hud.signal.off": "Dark",
   "hud.signalAhead": "🚦 {light} · {m} m",
   "hud.stopAhead": "🛑 Stop · {m} m",
   "hud.oneWay": "⬆ One way",
   "hud.licensePoints": "Penalty points {points} / 6",
   "hud.licenseFines": "Fines ¥{fines}",
-  "hud.collected": "Found {found} / {total}",
-  "hud.collectedWard": "Found {found} / {total} · {ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category} · {ward} · {left} to go · {clock}",
   "hud.missionTrip": "Get there by the rules",
   "hud.missionSeconds": "{s} s",
@@ -876,6 +979,8 @@ export const en: Messages = {
   "hud.paused": "Paused (press {key} to resume)",
   "hud.autopilotHow": "({key} or take over to turn off)",
   "hud.phoneButton": "Phone ({key})",
+  "hud.share": "Share",
+  "hud.shareTitle": "Share a link to this place (with latitude and longitude)",
   "incident.call119": "Call 119",
   "incident.call110": "Call 110",
   "incident.text":
@@ -895,14 +1000,35 @@ export const en: Messages = {
   "violationDetail.turnLeftNoSignal": "Turned left without signaling",
   "violationDetail.turnRightNoSignal": "Turned right without signaling",
   "violationDetail.laneChangeNoSignal": "Changed lanes without signaling",
+  "violationDetail.xwUturn": "Turned round on the main line of the expressway",
+  "violationDetail.xwReverse": "Reversed on the main line of the expressway",
+  "violationDetail.xwWrongWay": "Drove against the traffic on the expressway",
+  "violationDetail.xwStoppingMain": "Stopped on the expressway's main line without a reason that allows it",
+  "violationDetail.xwStoppingRamp": "Stopped on an expressway ramp without a reason that allows it",
+  "violationDetail.xwRightLane": "Kept to the rightmost of {lanes} lanes on the main line without overtaking",
+  "violationDetail.xwMergeObstruct": "Merged so that a main-line car had to brake hard ({brake} m/s²)",
+  "violationDetail.xwMergeCutIn": "Merged right in front of a main-line car ({gap} m gap)",
+  "violationDetail.xwMergeNoAccel":
+    "Cut across the zebra area ({gap} m short of the main lanes) instead of using the acceleration lane",
+  "violationDetail.xwExitLate":
+    "Was not in the exit lane {metres} m before the exit and cut across {lanes} lane(s) into it",
   "violationDetail.orbis": "Photographed by a speed camera (Orbis): {kmh} km/h (limit {limit} km/h)",
   "violationDetail.orbisPortable":
     "Photographed by a portable speed camera (portable Orbis): {kmh} km/h (limit {limit} km/h)",
   "violationDetail.noLights": "Drove at night with the headlights off",
   "violationDetail.seatBelt": "Drove without a seatbelt",
   "violationDetail.horn": "Sounded the horn with no danger to avoid",
+  "violationDetail.centreLine":
+    "Crossed the yellow centre line (no overtaking over it) to overtake the car ahead",
+  "violationDetail.overtake": "Overtook the car ahead on a no-overtaking stretch",
+  "violationDetail.busLane": "Drove in the bus-only lane during its hours",
+  "violationDetail.busPriority": "Did not move out of the bus priority lane for a bus coming up behind",
+  "violationDetail.hornRequired": "Did not sound the horn on a stretch signed to sound it",
+  "violationDetail.noCrossing": "Cut across the road to the right and off it where crossing is prohibited",
   "violationDetail.laneDirection": "From the lane for {allowed} (lane {n} from the left), went {turn}",
   "violationDetail.phoneCrash": "Caused an accident while using a phone",
+  "violationDetail.sidePassing":
+    "Passed a cyclist going the same way on its right, {gap} m from it at {kmh} km/h",
   "violationDetail.fled": "Caught driving without a valid license, ignored the order to stop and fled",
   // violationWord.*: Japanese words inside those details (closures, lanes, turns), translated in place
   "violationWord.pedestrianRoad": "Pedestrians only",
@@ -925,6 +1051,7 @@ export const en: Messages = {
   "hud.licenseTitle": "Penalty points under the Road Traffic Act (standard car)",
   "hud.reviewOpen": "View violation records",
   "hud.speedTitle": "Speedometer (the red range is over the speed limit here)",
+  "hud.latlonTitle": "Latitude and longitude here (WGS84). Click or tap to copy",
   "hud.notices": "Notices",
   "hud.noticeLog": "Notices (latest 10)",
   "replay.playPause": "Play / pause",
@@ -933,6 +1060,8 @@ export const en: Messages = {
   "replay.camera": "Camera",
   "replay.exit": "Exit",
   "hud.carStatus": "Car status",
+  "hud.godMode": "GOD",
+  "hud.godModeTitle": "God mode: the police won't catch you (change it in Settings)",
   "hud.pursuit": "🚨 A patrol car is after you. Pull over to the left and stop",
   "hud.autopilotOn": "🚘 Autopilot",
   "hud.taxiYen": "yen",
@@ -969,10 +1098,38 @@ export const en: Messages = {
     "Today's drive ends here. Penalty points, fines and sanctions are reset. Your violation records (replays), the spots you found, your home and your control settings stay in this browser.",
   "dialog.toTitle": "To the title",
   "dialog.keepDriving": "Keep driving",
+  "share.title": "Share a link to this place?",
+  "share.body":
+    "The link carries the real latitude and longitude of where you are (to about 1 m). Anyone who opens it can find the place on a map. Don't share it near your home, work, school or anywhere you'd rather keep to yourself.",
+  "share.near": "⚠ This is within 1 km of your home or of this browser's position.",
+  "share.confirm": "Share",
+  "share.cancel": "Cancel",
+  "dataNotice.title": "About data usage",
+  "dataNotice.intro":
+    "This game streams a 3D city model (PLATEAU), maps and aerial photos from the internet as you drive. What a first start downloads before you drive off (measured from an empty cache at 5 places in the 23 wards):",
+  "dataNotice.desktopLabel": "Computer",
+  "dataNotice.phoneLabel": "Smartphone",
+  "dataNotice.rangeGb": "about {min}–{max} GB",
+  "dataNotice.rangeMb": "about {min}–{max} MB",
+  "dataNotice.more": "Driving on to new places, or moving somewhere, downloads more.",
+  "dataNotice.optional":
+    "The conversation AI (about 2.0 GB) is downloaded only if you choose it on the title screen.",
+  "dataNotice.advice":
+    "We don't recommend playing on a metered connection (mobile data, tethering, a plan with a data cap). Please play on Wi-Fi or another unmetered connection.",
+  "dataNotice.metered": "⚠ You seem to be on a mobile network, or Data Saver is on.",
+  "dataNotice.never": "Don't show this again",
+  "dataNotice.ok": "Download and start",
+  "dataNotice.cancel": "Not now",
+  "dataNotice.waiting": "Waiting for your OK to download",
+  "dataNotice.declined": "Nothing is being downloaded. Connect to an unmetered network, then press Download.",
+  "dataNotice.reopen": "Download",
+  "share.shareTitle": "Drive from here",
   "warp.intro":
     "Takes you and your car anywhere you like. You set off again from the left side of the nearest road.",
   "warp.toHome": "🏠 Home",
+  "warp.toExpressway": "🛣️ To the expressway (nearest)",
   "warp.setHome": "Make this place home",
+  "warp.share": "🔗 Share this place",
   "warp.placeholder": "Station, spot, police station, ward… (Japanese names)",
   "dest.title": "Destination",
   "dest.intro": "Choose where to go and the navi guides you there by a legal route.",
@@ -1016,7 +1173,7 @@ export const en: Messages = {
   "help.settingsBefore": "Open",
   "help.settingsAfter": "to change the key layout, easy mode, seat, blur and volume.",
   "help.spots":
-    "The pillars of light are real places from Tokyo's open data. Touch one with the car to “find” it. Your progress is saved in this browser.",
+    "Destinations are real places from Tokyo's open data (sights, cultural properties, stations and more). The dots on the minimap are the spots nearby.",
   "parking.title": "An unattended-vehicle sticker is on your car",
   "parking.body":
     "A parking enforcement officer found the car with no driver and put on the yellow sticker. Only the driver or the car's owner may remove it (Road Traffic Act Art. 51-4). What will you do?",
@@ -1162,18 +1319,19 @@ export const en: Messages = {
   "credits.h.plateau": "3D city models",
   "credits.link.plateauSite": "PLATEAU website",
   "credits.plateau.source":
-    "Source: MLIT, {site}, “3D City Models (Project PLATEAU) Tokyo” (LOD1 buildings; the sidewalks and islands of the LOD2 roads), processed by the game",
+    "Source: MLIT, {site}, “3D City Models (Project PLATEAU) Tokyo, Kanagawa, Saitama, Chiba” (LOD1 buildings) and “3D City Models (Project PLATEAU) Tokyo” (the sidewalks and islands of the LOD2 roads), processed by the game",
   "credits.plateau.drawn":
-    "(The windows and colors of the facades, the sidewalk paving and the curb heights are drawn by the game.)",
+    "(The windows and colors of the facades, the sidewalk paving and the curb heights are drawn by the game. The road and viaduct textures are generated by the game; only their colors and sizes were read from the bridge models as a guide.)",
   "credits.link.plateauPolicy": "PLATEAU site policy",
   "credits.plateau.terms":
-    "Copyright holders: the Tokyo Metropolitan Government and other local governments. Terms: {policy} (Public Data License 1.0, compatible with CC BY 4.0).",
+    "Copyright holders: the local governments that produced each dataset. Terms: {policy} (Public Data License 1.0, compatible with CC BY 4.0).",
   "credits.link.plateauService": "PLATEAU distribution service (trial)",
   "credits.plateau.fetch":
     "Data from the {service}; the ground's “PLATEAU orthophotos 2023” come from the same service.",
   "credits.h.gsi": "Maps, aerial photos and elevation (GSI)",
   "credits.link.gsiTiles": "GSI Tiles (Geospatial Information Authority of Japan)",
-  "credits.gsi.source": "Source: {tiles} (latest nationwide photos (seamless), elevation tiles).",
+  "credits.gsi.source":
+    "Source: {tiles} (latest nationwide photos (seamless), elevation tiles, the standard map on the start screen).",
   "credits.gsi.terrain":
     "The terrain is made by processing GSI Tiles (elevation tiles: the Fundamental Geospatial Data digital elevation model); the water heights at the time of survey, read from the text edition of the 5 m mesh elevation, are used to estimate the water level.",
   "credits.link.gsiVector": "GSI vector tile experiment",
@@ -1181,6 +1339,8 @@ export const en: Messages = {
     "Road center lines and widths, and the shapes of the water (rivers, canals, sea): source {vector} (processed to draw the road surface, white lines and crosswalks, to drive the AI vehicles, to judge traffic violations, and to draw the water, embankments and bridges).",
   "credits.gsi.live":
     "The tiles are loaded live while you play; they are not bundled with or redistributed by this game.",
+  "credits.gsi.expressway":
+    "Road surface heights of the elevated roads: made by processing GSI Tiles (elevation tiles: the Fundamental Geospatial Data digital elevation model). They are estimates the game designed with the ground elevation as a constraint, not the real road heights or survey results. The ground elevations under the stations and piers (smoothed values of the elevation tiles) are included, processed, as well.",
   "credits.h.jartic":
     "Traffic regulations (one-way streets, speed limits, crosswalks, stop lines, stop signs)",
   "credits.jartic.source":
@@ -1192,20 +1352,29 @@ export const en: Messages = {
   "credits.jartic.extract":
     "From the Tokyo (Metropolitan Police Department) part of {edition}, the one-way streets, speed limits (sections and zones), crosswalks, stop lines and stop signs around the 23 wards are extracted and matched to GSI's road center lines.",
   "credits.jartic.omitted":
-    "Regulations for set periods or days of the week, those on the Metropolitan Expressway, and variable speed limits are left out. The matching includes the game's own estimates and may differ from the actual regulations.",
+    "Regulations for set periods or days of the week, those on the city expressway (a motorway), and variable speed limits are left out. The matching includes the game's own estimates and may differ from the actual regulations.",
   "credits.jartic.real": "When you really drive, follow the signs and road markings on site.",
   "credits.link.jarticTerms": "Traffic Regulation Information terms of use",
   "credits.jartic.terms": "Terms: {terms} (compatible with CC BY 4.0).",
   "credits.h.signals": "Traffic signal positions",
   "credits.osm": "© {osm}.",
-  "credits.link.bbbike": "BBBike's Tokyo extract",
+  "credits.link.geofabrikKanto": "Geofabrik's Kanto extract",
   "credits.signals.extract":
-    "OpenStreetMap's {tag} are taken from {bbbike}, matched to the junctions and shown.",
+    "OpenStreetMap's {tag} are taken from {extract}, matched to the junctions and crosswalks and shown.",
   "credits.odbl": "The extracted database is offered under the {odbl} ({file}).",
   "credits.signals.cycle":
     "The signal cycles (the green, yellow and red times and the offsets between junctions) are the game's own and differ from the real signals.",
+  "credits.roadlanes.extract":
+    "The street lane counts and widths (OpenStreetMap's {tags}) are extracted likewise and matched to the GSI road centrelines to lay out the lanes (public/data/roadlanes). The roads the distant headlights run along at night (public/data/farlights) are derived from them and from the guide signs' route data.",
   "credits.h.guide": "Guide signs (destinations and directions)",
   "credits.h.destinations": "Destinations (stations and places)",
+  "credits.h.expressway": "Elevated urban expressways",
+  "guide.operator": "TOSHI EXPWY",
+  "credits.expressway.extract":
+    "The expressway center lines, lane counts, route numbers and entrance names are taken from Geofabrik’s Kanto extract ({geofabrik}), and their plan and vertical alignment are redesigned within the Road Structure Ordinance (data/expressway). The alignment, heights and pier positions are the game’s estimates and differ from the real structures.",
+  "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
+  "credits.landuse.extract":
+    "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",
@@ -1218,25 +1387,49 @@ export const en: Messages = {
     "The design follows Appended Table 2 of the Order on Road Signs, Lane Lines and Road Markings, and MLIT's notice on English on road guide signs.",
   "credits.guide.estimate":
     "Which places a sign names is the game's estimate from the road network and differs from the real signs.",
-  "credits.guide.fonts": "The lettering uses bundled subsets of Noto Sans JP and Overpass (both {ofl}).",
+  "credits.guide.fonts":
+    "The lettering uses bundled subsets of Noto Sans JP, M PLUS 1 (the expressway boards) and Overpass (all {ofl}).",
   "credits.h.models": "Cars, road signs, pedestrians and building facades",
   "credits.link.blender": "Blender scripts",
   "credits.link.howMade": "how they are made",
   "credits.models":
     "The cars, the road signs' plates and posts, and the pedestrians were made for this game with {blender}. The textures (number plates, sign faces, clothes, building facades and more) are generated procedurally too ({how}). The sign faces and colors follow the designs of the Order on Road Signs, Lane Lines and Road Markings. Lettering in Noto Sans JP ({ofl}). Any resemblance to real car models, companies, buildings or registration numbers is unintended.",
+  "credits.landmarks":
+    "The landmarks were also modeled with {blender}. Their shapes, heights and dimensions come from OpenStreetMap, MLIT's PLATEAU 3D city model (used with changes) and the figures published by their owners and designers, and some details were measured on photographs (no photograph is used as an image). No logos, emblems or lettering of the facilities are drawn. The sources of each model:",
   "credits.h.estat": "Town and ward boundaries and population",
   "credits.link.estat": "Portal Site of Official Statistics of Japan (e-Stat)",
   "credits.link.terms": "terms of use",
   "credits.estat.source":
     "Source: {estat}, “2020 Population Census, small area (town and block) boundary data, Tokyo”, processed by the game ({terms}: based on the Government Standard Terms of Use 2.0).",
   "credits.estat.use":
-    "Used for the ward and town names of where you are, to check the spots' coordinates, and for how many pedestrians there are (population density).",
+    "Used for the ward and town names of where you are, to check the spots' coordinates, and for how many pedestrians there are (the population density at night).",
+  "credits.h.census": "Traffic and the share of heavy vehicles by hour",
+  "credits.link.census": "Road Traffic Census",
+  "credits.census.source":
+    "Source: Ministry of Land, Infrastructure, Transport and Tourism (MLIT), “FY2021 {census}, general traffic volume survey, tables by section and by hour (Tokyo)” ({url}), processed by the game (Public Data License 1.0).",
+  "credits.census.use":
+    "Used to set how many cars run at each hour and what share of them are buses and trucks, from the weekday counts of the 76 sections of the 23 wards' general roads observed for 24 hours. The figures are the game's own aggregation, not MLIT's.",
+  "credits.h.daytime": "Daytime population by town",
+  "credits.daytime.source":
+    "Source: Statistics Division, Bureau of General Affairs, Tokyo Metropolitan Government, “Daytime population of Tokyo by the 2020 Population Census (population by place of work or school)”, Table 11, daytime population by town and block (estimate) ({url}), Tokyo Metropolitan Government Bureau of General Affairs, {license}, processed. The game uses this work modified (converted into each town's daytime population density).",
+  "credits.daytime.use":
+    "Used to set how many pedestrians there are, by the time and the weather: from the daytime population's density by day and the residents' density by night. The figures are the game's own conversion, not the Tokyo Metropolitan Government's.",
+  "credits.h.mpdVolume": "Bicycles by hour",
+  "credits.mpdVolume.source":
+    "Source: Metropolitan Police Department, “Traffic volume statistics (交通量統計表)”, 2024 survey (even-year survey), main intersections (wards) and main road sections ({url}), Metropolitan Police Department, {license}, processed. The game uses this work modified (aggregated into the ratio of bicycles to four-wheeled vehicles and the shape by hour).",
+  "credits.mpdVolume.use":
+    "A table of bicycles on the roadway and on the pavement by hour, aggregated from the 7:00–19:00 counts at 91 main intersections of the 23 wards, for setting how many bicycles ride at each hour. The figures are the game's own aggregation, not the Metropolitan Police Department's.",
+  "credits.h.streetTrees": "Street trees",
+  "credits.streetTrees.source":
+    "Source: Bureau of Construction, Tokyo Metropolitan Government, “Street trees of the metropolitan roads (都道の街路樹)”, 23 wards ({url}), Tokyo Metropolitan Government, Bureau of Construction, {license}, processed. The game uses this work modified (the tall trees alone, their positions, species, heights, spreads and girths converted to the game's format).",
+  "credits.streetTrees.use":
+    "Used for where the trees of the metropolitan roads in the 23 wards stand, their species and their sizes. Some are moved a few metres to fit the game's streets, and some are left out. The rows along national and ward roads, the colours of the leaves and when they fall are the game's own assumptions, not the Tokyo Metropolitan Government's.",
   "credits.h.geoid": "Geoid height",
   "credits.geoid":
     "EGM2008 (U.S. National Geospatial-Intelligence Agency, public domain). The Tokyo area is extracted from us_nga_egm08_25.tif in {proj} and used to convert elevations to ellipsoidal heights.",
   "credits.h.odpt": "Public transport (Toei buses and Toei transport)",
   "credits.odpt.credit":
-    "This game uses the following works, modified: Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation, “{location}”, “{stops}”{more}, Creative Commons Attribution 4.0 International ({deed}).",
+    "This game uses the following works, modified: Bureau of Transportation, Tokyo Metropolitan Government / Association for Open Data of Public Transportation, “{location}”{more}, Creative Commons Attribution 4.0 International ({deed}).",
   "credits.odpt.disclaimer":
     "The public transport data this game uses is provided by the Public Transportation Open Data Center. It is based on data from the operators but is not necessarily accurate or complete. Please do not contact the operators about what this game shows. Questions about this game: {issues}",
   "credits.h.water": "River water levels and tides",
@@ -1312,6 +1505,7 @@ export const en: Messages = {
   "talk.role.highSchool": "high school student",
   "talk.role.commuter": "on the way home from work",
   "talk.role.visitor": "visitor from abroad",
+  "talk.role.stroller": "out for a walk with a child in a stroller",
   "talk.quick.spots": "Anything worth seeing around here?",
   "talk.quick.ward": "What ward is this?",
   "talk.quick.weather": "How's the weather today?",

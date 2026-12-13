@@ -75,8 +75,11 @@ import { FrameWork } from "../game/frameWork";
 import { RoadInstances } from "./roadInstances";
 import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
-import { leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
+import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
 import type { Approach, LightState } from "./trafficControl";
+import { hasRoadside, isExpressway, structureOf } from "./roadClass";
+import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
+import { GIRDER_DEPTH, PARAPET_WIDTH } from "../expressway/assumptions";
 
 /**
  * 道路照明 (street lights) along the streamed road network, and the shading of the street surfaces
@@ -99,7 +102,7 @@ import type { Approach, LightState } from "./trafficControl";
 export type Arrangement = "one-side" | "staggered" | "opposite";
 
 export type LampSpec = {
-  name: "arterial" | "main" | "street" | "residential" | "lane";
+  name: "arterial" | "main" | "street" | "residential" | "lane" | "expressway";
   /** Mounting height H (m): ground to the luminaire. */
   height: number;
   /** Spacing S (m) between lamps on the same side of the street. */
@@ -116,10 +119,12 @@ export type LampSpec = {
  * 16 m, or the real width above 19.5 m). The continuous-lighting rules keep the spacing S ≤ 3.5 H
  * and choose the arrangement by width W: one side for W ≤ H, staggered for W ≤ 1.5 H, opposite
  * beyond. Streets under 5.5 m get 防犯灯 (small crime-prevention lights) instead, sparser.
- * 首都高 (elevated) has no deck in the game, so no lights.
+ * Roads without street furniture (hasRoadside: the expressway, decks) get none here: the decks'
+ * lamps stand on their 壁高欄 (deckLampSpec, placeDeckLampSteps).
  */
-export function lampSpecFor(width: number, kind: RoadLine["kind"]): LampSpec | null {
-  if (kind === "highway") return null;
+export function lampSpecFor(line: RoadLine): LampSpec | null {
+  if (!hasRoadside(line)) return null;
+  const width = line.width;
   if (width >= 19.5)
     return { name: "arterial", height: 12, spacing: 40, reach: 2.4, arrangement: "opposite", candela: 2400 };
   if (width >= 13)
@@ -149,7 +154,55 @@ export type LampSite = {
   sodium: boolean;
   /** Darkness at which its photocell switches it on (they do not all switch at once). */
   threshold: number;
+  /**
+   * The expressway surfaces over the pole's foot and over its luminaire (graph frame, m; empty
+   * where none passes over): a lamp under a viaduct is left out (isUnderDeck).
+   */
+  overhead: Overhead;
+  /**
+   * A lamp on the expressway's 壁高欄 (placeDeckLamps): the deck's road surface under its pole (graph
+   * frame, m), which stands for the ground. Absent on the streets' lamps.
+   */
+  deckY?: number;
 };
+
+/** The deck surfaces over a lamp's pole foot and over its luminaire (DeckOverhead.surfacesOver). */
+export type Overhead = { foot: number[]; head: number[] };
+const NO_DECK: Overhead = { foot: [], head: [] };
+
+/**
+ * Past the deck's carriageway (its `width`) for the pole's foot: the parapet and the slab's edge
+ * (DECK_REACH), and the pole's own radius with a little room, so a pole at the deck's edge counts.
+ */
+const FOOT_MARGIN = MAX_MARGIN;
+/**
+ * For the luminaire: the slab's edge only (DECK_REACH). Why not FOOT_MARGIN: a luminaire whose
+ * centre is outside the slab hangs beside the deck, not in it, and was left out for nothing.
+ */
+const HEAD_MARGIN = DECK_REACH;
+
+/**
+ * Whether a lamp `height` m tall standing on `ground` is one the viaduct over it leaves no room
+ * for (see LampSite.overhead):
+ *
+ * - a deck over its foot, at any height over the foot: under a viaduct the road is lit from the
+ *   girders, and a pole that stops under a deck put its luminaire in the box girder or just under
+ *   it (a deck only 1–2.2 m over the lamp's top). Tunnels and cuts below the foot do not count.
+ * - a deck over its luminaire (the pole beside the deck) lower than the lamp's top plus the girder's
+ *   depth (GIRDER_DEPTH): the arm and the luminaire reach into the girder or through the slab.
+ *
+ * Why not the open-ground test alone (StreetLightDeps.isOpen, a ray down onto the colliders): the
+ * decks' colliders are built only near the car and the lamps are settled every 2 s, so whether a
+ * lamp under a viaduct was hidden before the car on the deck reached its pole depended on the
+ * order the two streamed in. Its collider then stopped the car from 47 km/h in one step on
+ * 24402611:27 (knowledge/expressway-generation.md「床版の走行検査が 24402611:27 で一瞬止まる」).
+ */
+export function isUnderDeck(overhead: Overhead, ground: number, height: number): boolean {
+  const isFootCovered = overhead.foot.some((y) => y > ground - 0.5);
+  if (isFootCovered) return true;
+  const top = ground + height + GIRDER_DEPTH.value;
+  return overhead.head.some((y) => y > ground - 0.5 && y < top);
+}
 
 /** Pole foot behind the carriageway edge (on the pavement, clear of the kerb). */
 const SETBACK = 0.6;
@@ -206,7 +259,7 @@ function isSodium(seg: Segment): boolean {
   return hash2(lon / 0.004, lat / 0.004) < 0.25;
 }
 
-type PlaceGraph = Pick<RoadGraph, "segments" | "sample" | "carriagewaysAt">;
+type PlaceGraph = Pick<RoadGraph, "segments" | "sample" | "carriagewaysAt" | "nearestOn" | "surfaceY">;
 
 /**
  * Lamps for every surface street: stations per side by the lighting class, each pole just behind
@@ -239,9 +292,10 @@ export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> 
   };
   const probe = new Vector3();
   const out = new Vector3();
+  const decks = new DeckOverhead(graph);
   for (const seg of graph.segments) {
     yield;
-    const spec = lampSpecFor(seg.line.width, seg.line.kind);
+    const spec = lampSpecFor(seg.line);
     if (!spec) continue;
     const half = seg.line.width / 2;
     const middle = graph.sample(seg, seg.length / 2).dir.clone();
@@ -256,15 +310,25 @@ export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> 
         if (graph.carriagewaysAt(probe, 0.3).length > 0) continue;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
         const id = sites.length;
+        const ax = -out.x / (half + SETBACK);
+        const az = -out.z / (half + SETBACK);
+        // The pole and the luminaire at the end of its arm (over the street under the deck).
+        const overhead = decks.isEmpty
+          ? NO_DECK
+          : {
+              foot: decks.surfacesOver(x, z, FOOT_MARGIN),
+              head: decks.surfacesOver(x + ax * spec.reach, z + az * spec.reach, HEAD_MARGIN),
+            };
         sites.push({
           x,
           z,
-          ax: -out.x / (half + SETBACK),
-          az: -out.z / (half + SETBACK),
+          ax,
+          az,
           spec,
           sodium,
           // Photocells (自動点滅器) differ: switch-on spread over a darkness band.
           threshold: 0.2 + 0.12 * hash2(seg.line.coords[0] * 1e5 + s, seg.line.coords[1] * 1e5 + side),
+          overhead,
         });
         const k = key(x, z);
         const list = grid.get(k) ?? [];
@@ -274,6 +338,123 @@ export function* placeLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> 
     }
   }
   return sites;
+}
+
+// ---------- the expressway's lamps (on the decks' 壁高欄) ----------
+
+/**
+ * 道路照明 on the expressway's decks: poles on the 壁高欄 with the luminaire over the lanes, as the
+ * continuous lighting of a 自動車専用道路 (道路照明施設設置基準: 連続照明). H is from the road
+ * surface (the pole stands on the parapet, its foot hidden in it), S ≤ 3.5 H as the streets', and a
+ * little brighter than the main streets' (the standard asks a higher luminance of the expressway).
+ * Assumed, not checked against the operator's drawings: H 10 m, S 35 m, 2400 cd. The arrangement by
+ * width as the streets': one side (the left of the way the cars go: the shoulder's side) up to H,
+ * staggered up to 1.5 H, opposite beyond.
+ */
+export function deckLampSpec(line: RoadLine): LampSpec | null {
+  const isDeck = isExpressway(line) && line.xid !== undefined;
+  // A tunnel has its own ceiling lamps (expresswayDeck.ts tunnelExtras).
+  const isTunnel = structureOf(line) === "tunnel";
+  if (!isDeck || isTunnel) return null;
+  const height = 10;
+  const arrangement: Arrangement =
+    line.width <= height ? "one-side" : line.width <= height * 1.5 ? "staggered" : "opposite";
+  return { name: "expressway", height, spacing: 35, reach: 1.8, arrangement, candela: 2400 };
+}
+
+/** The pole's foot off the carriageway's edge: the middle of the 壁高欄 (PARAPET_WIDTH). */
+const PARAPET_MIDDLE = PARAPET_WIDTH.value / 2;
+/**
+ * A deck surface this far from the lamp's own (m) is another deck at the same level beside it (a
+ * merge, two decks side by side with no parapet between): the pole would stand in its lanes.
+ */
+const SAME_LEVEL = 1.5;
+/** A deck this far over the lamp's own surface is one over it (a ramp crossing, an upper deck). */
+const OVER_OWN = 1;
+
+/** Sides of a deck segment to light: the one-sided lamps on the left of the way the cars go. */
+function deckSides(spec: LampSpec, oneway: number): Array<{ side: 1 | -1; half: boolean }> {
+  // A one-way line against its points (oneway −1) has its left on the points' right.
+  const lit: 1 | -1 = oneway === -1 ? -1 : 1;
+  if (spec.arrangement === "opposite")
+    return [
+      { side: 1, half: false },
+      { side: -1, half: false },
+    ];
+  if (spec.arrangement === "one-side") return [{ side: lit, half: false }];
+  return [
+    { side: lit, half: false },
+    { side: -lit as 1 | -1, half: true },
+  ];
+}
+
+/**
+ * Lamps on every expressway deck of the graph (deckLampSpec): stations per side, each pole on the
+ * 壁高欄 with its arm over the lanes, skipped where another deck's lanes at the same level cover its
+ * foot (a merge's nose: no parapet there) or within 0.4 S of a lamp already placed. A deck over the
+ * lamp is in `overhead` (isUnderDeck leaves it out), the lamp's own deck not.
+ */
+export function* placeDeckLampSteps(graph: PlaceGraph): Generator<void, LampSite[]> {
+  const decks = new DeckOverhead(graph);
+  if (decks.isEmpty) return [];
+  const sites: LampSite[] = [];
+  const out = new Vector3();
+  const isCrowded = (x: number, z: number, y: number, r: number) =>
+    sites.some((l) => Math.hypot(l.x - x, l.z - z) < r && Math.abs((l.deckY ?? 0) - y) < SAME_LEVEL);
+  for (const seg of graph.segments) {
+    const spec = deckLampSpec(seg.line);
+    if (!spec || seg.closed) continue;
+    yield;
+    const offset = seg.line.width / 2 + PARAPET_MIDDLE;
+    for (const { side, half } of deckSides(spec, seg.oneway)) {
+      for (const s of stations(seg.length, spec.spacing, half)) {
+        const y = graph.surfaceY(seg, s);
+        if (y === null) continue;
+        const { pos, dir } = graph.sample(seg, s);
+        leftOf(dir, side * offset, out);
+        const x = pos.x + out.x;
+        const z = pos.z + out.z;
+        const isInLanes = decks.surfacesOver(x, z, 0).some((other) => Math.abs(other - y) < SAME_LEVEL);
+        if (isInLanes) continue;
+        if (isCrowded(x, z, y, spec.spacing * 0.4)) continue;
+        const ax = -out.x / offset;
+        const az = -out.z / offset;
+        const over = (px: number, pz: number, margin: number) =>
+          decks.surfacesOver(px, pz, margin).filter((other) => other > y + OVER_OWN);
+        sites.push({
+          x,
+          z,
+          ax,
+          az,
+          spec,
+          sodium: false,
+          threshold: 0.2 + 0.12 * hash2(seg.line.coords[0] * 1e5 + s, seg.line.coords[1] * 1e5 + side),
+          overhead: {
+            foot: over(x, z, FOOT_MARGIN),
+            head: over(x + ax * spec.reach, z + az * spec.reach, HEAD_MARGIN),
+          },
+          deckY: y,
+        });
+      }
+    }
+  }
+  return sites;
+}
+
+export function placeDeckLamps(graph: PlaceGraph): LampSite[] {
+  const steps = placeDeckLampSteps(graph);
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+/**
+ * How far below a deck lamp its light still reaches (m, under the luminaire): its own deck and no
+ * further. Why: the lamps light by a list in the street shader, with no shadows, and a deck lamp's
+ * pool showed on the street under the viaduct through the slab. 0 (the streets' lamps): no limit.
+ */
+export function lightDepth(lamp: Pick<LampSite, "deckY" | "spec">): number {
+  return lamp.deckY === undefined ? 0 : lamp.spec.height + SAME_LEVEL;
 }
 
 // ---------- photometry ----------
@@ -462,7 +643,7 @@ const colourSlots = Array.from({ length: MAX_LIGHTS }, () => new Vector4());
 /**
  * Shared by every street material, in the render uniform group: written once per frame, uploaded
  * once per render for all of them. stLight: xyz world position, w intensity (scene units × cd);
- * stColor: rgb linear colour; stState: x lamps, y glints (after the lamps), z wetness, w time (s);
+ * stColor: rgb linear colour, w how far below a lamp it lights (lightDepth, 0: no limit); stState: x lamps, y glints (after the lamps), z wetness, w time (s);
  * stRain: the share of ripple cells with a drop.
  */
 const UNIFORMS = {
@@ -472,7 +653,7 @@ const UNIFORMS = {
   stRain: uniform(0).setGroup(renderGroup),
 };
 
-export type SurfaceKind = "asphalt" | "paint" | "paving" | "concrete";
+export type SurfaceKind = "asphalt" | "porous" | "paint" | "paving" | "concrete";
 
 /**
  * How each surface takes the water (Lagarde 2013, "Water drop 2b"): porous asphalt and concrete
@@ -481,6 +662,9 @@ export type SurfaceKind = "asphalt" | "paint" | "paving" | "concrete";
  */
 const SURFACE: Record<SurfaceKind, { darken: number; wetRough: number; drain: number }> = {
   asphalt: { darken: 0.5, wetRough: 0.32, drain: 0 },
+  // 排水性舗装 (the expressway's surface course): the water runs down through its voids, so it
+  // darkens but holds little standing water and its film stays rough (deckSurface.ts).
+  porous: { darken: 0.55, wetRough: 0.5, drain: 0.38 },
   paint: { darken: 0.8, wetRough: 0.25, drain: 0.04 },
   paving: { darken: 0.62, wetRough: 0.42, drain: 0.32 },
   concrete: { darken: 0.62, wetRough: 0.45, drain: 0.45 },
@@ -566,6 +750,11 @@ export type StreetBase = {
   roughness?: Node<"float">;
   /** Shading normal in view space, read in the normal stage (default: the geometry's). */
   normal?: Node<"vec3">;
+  /**
+   * How much of the rain reaches this fragment, 0–1 (default 1): the deck's soffit and the piers
+   * under it stay dry while its road and 壁高欄 get wet (deckSurface.ts). Scales env.wetness.
+   */
+  exposure?: Node<"float">;
 };
 
 type StreetNodes = Pick<MeshStandardNodeMaterial, "colorNode" | "roughnessNode" | "normalNode">;
@@ -577,7 +766,11 @@ const graphs = new Map<string, StreetNodes>();
  * their own base share one graph (and so one pipeline per kind and setting).
  */
 function streetNodes(kind: SurfaceKind, hasStreet: boolean, mode: WetMode, base: StreetBase): StreetNodes {
-  const isShared = base.color === undefined && base.roughness === undefined && base.normal === undefined;
+  const isShared =
+    base.color === undefined &&
+    base.roughness === undefined &&
+    base.normal === undefined &&
+    base.exposure === undefined;
   const key = `${kind}:${hasStreet}:${mode}`;
   const shared = isShared ? graphs.get(key) : undefined;
   if (shared) return shared;
@@ -607,7 +800,7 @@ function buildStreetNodes(
     const up = normalWorldGeometry.y.toVar();
     stFilm.assign(0);
     stPuddle.assign(0);
-    const w = UNIFORMS.stState.z;
+    const w = base.exposure ? UNIFORMS.stState.z.mul(base.exposure).toVar() : UNIFORMS.stState.z;
     If(w.greaterThan(0), () => {
       if (mode === "simple") {
         stFilm.assign(smoothstepN(WET.filmLo, WET.filmHi, w));
@@ -728,7 +921,10 @@ function streetLights(light: LightAccumulators, hasGlints: boolean): void {
       const d2 = max(dot(toLight, toLight), 0.04).toVar();
       const L = toLight.mul(inverseSqrt(d2)).toVar();
       const NoL = dot(N, L).toVar();
-      If(NoL.greaterThan(0), () => {
+      // stColor.w: how far below the lamp it lights (lightDepth; 0: no limit).
+      const depth = UNIFORMS.stColor.element(i).w;
+      const isReached = depth.lessThanEqual(0).or(toLight.y.lessThan(depth));
+      If(NoL.greaterThan(0).and(isReached), () => {
         const shape = luminaireNode(L.y).toVar();
         const E = UNIFORMS.stColor.element(i).xyz.mul(source.w.mul(NoL).div(d2)).toVar();
         light.directDiffuse.addAssign(E.mul(shape).mul(albedo));
@@ -809,7 +1005,7 @@ export class StreetMaterial extends MeshStandardNodeMaterial {
   }
 
   override setupLightingModel(): PhysicalLightingModel {
-    const isCarriageway = this.surface === "asphalt" || this.surface === "paint";
+    const isCarriageway = this.surface === "asphalt" || this.surface === "porous" || this.surface === "paint";
     return new StreetLightingModel(isCarriageway);
   }
 
@@ -871,6 +1067,12 @@ export type StreetLightDeps = {
   groundAt: (x: number, z: number) => number | null;
   /** False where a building stands over (x, z) (GSI 幅員 wider than the street). */
   isOpen: (x: number, z: number, groundY: number) => boolean;
+  /**
+   * True inside the terrain's cut-outs over a cut or a tunnel portal (groundCuts.ts, P9): the
+   * ground there is the box's or the walls', so a street lamp on the ground would stand inside the
+   * tunnel (P2.7-5: one stood in 麻布台's box at night). Absent: none.
+   */
+  isCut?: (x: number, z: number) => boolean;
   control: { approaches: Approach[]; state(ap: Approach): LightState };
   traffic: { forEachCar(visit: (object: Object3D, speed: number, kind: string | null) => void): void };
   /** The player's car: its tail lamps glint behind it while its lights are on. */
@@ -882,10 +1084,15 @@ const SIGNAL_CANDELA = 400;
 const HEAD_CANDELA = 3000; // a pair of low beams, towards the road ahead
 const TAIL_CANDELA = 40;
 const LENS_GLOW = 10; // lens radiance (× colour) when on: well above 1 for the bloom
+// A flashing lamp glints steadily at its colour (the glint is a soft wash, not the lamp itself);
+// a dark signal adds nothing.
 const SIGNAL_COLOURS: Record<LightState, Color> = {
   green: new Color(0x19e6b4),
   yellow: new Color(0xffc21a),
   red: new Color(0xff2a1a),
+  flashingYellow: new Color(0xffc21a),
+  flashingRed: new Color(0xff2a1a),
+  off: new Color(0x000000),
 };
 const HEAD_COLOUR = new Color(0xfff2d6);
 const TAIL_COLOUR = new Color(0xff1a0d);
@@ -941,6 +1148,34 @@ export class StreetLights {
     return this.lamps.length;
   }
 
+  /**
+   * Hide every lamp inside a cut's hole now (a hole that arrived after the lamps: expressway.onBore),
+   * whatever its distance from the camera. Returns how many it hid.
+   */
+  hideInCuts(): number {
+    let hidden = 0;
+    this.lamps.forEach((lamp, i) => {
+      const isNewlyCut =
+        !lamp.hidden && lamp.deckY === undefined && (this.deps.isCut?.(lamp.x, lamp.z) ?? false);
+      if (!isNewlyCut) return;
+      lamp.hidden = true;
+      this.place(lamp, i);
+      hidden++;
+    });
+    return hidden;
+  }
+
+  /** The lamps' pole feet, for the street furniture that must keep clear of them (utilityPoles.ts). */
+  feet(): Array<{ x: number; z: number }> {
+    // A deck's lamps stand on the deck, out of the way of anything on the ground.
+    return this.lamps.filter((l) => l.deckY === undefined).map((l) => ({ x: l.x, z: l.z }));
+  }
+
+  /** Lamps hidden (inside a building or a cut's hole), for tests and the console. */
+  get hiddenCount(): number {
+    return this.lamps.filter((l) => l.hidden).length;
+  }
+
   update(dt: number, camera: Camera, env: EnvLike, now: number): void {
     if (now - this.lastSettle > 2000) {
       this.lastSettle = now;
@@ -982,10 +1217,15 @@ export class StreetLights {
       point.set(this.xs[i], ground + lamp.spec.height, this.zs[i]).applyMatrix4(matrix);
       this.xs[i] = point.x;
       this.zs[i] = point.z;
+      const moveY = (y: number) => point.set(lamp.x, y, lamp.z).applyMatrix4(matrix).y;
+      const hasDeck = lamp.overhead.foot.length > 0 || lamp.overhead.head.length > 0;
+      if (hasDeck)
+        lamp.overhead = { foot: lamp.overhead.foot.map(moveY), head: lamp.overhead.head.map(moveY) };
       point.set(lamp.x, ground, lamp.z).applyMatrix4(matrix);
       lamp.x = point.x;
       lamp.z = point.z;
       if (lamp.ground !== null) lamp.ground = point.y;
+      if (lamp.deckY !== undefined) lamp.deckY = lamp.ground ?? lamp.deckY;
       direction.set(lamp.ax, 0, lamp.az).applyQuaternion(rotation);
       lamp.ax = direction.x;
       lamp.az = direction.z;
@@ -1020,11 +1260,15 @@ export class StreetLights {
       return;
     }
     const t0 = performance.now();
-    const sites = yield* placeLampSteps(graph);
+    const streetSites = yield* placeLampSteps(graph);
+    const sites = [...streetSites, ...(yield* placeDeckLampSteps(graph))];
+    // A lamp in a cut's hole is hidden from the start, wherever the camera is (settle only looks
+    // within 220 m every 2 s: a view shot far off showed one standing in 麻布台's box, P2.7-5).
+    // A deck's lamp stands on its deck (deckY), whatever the ground or a cut's hole below it.
     this.lamps = sites.map((s) => ({
       ...s,
-      ground: this.deps.groundAt(s.x, s.z),
-      hidden: false,
+      ground: s.deckY ?? this.deps.groundAt(s.x, s.z),
+      hidden: s.deckY === undefined && (this.deps.isCut?.(s.x, s.z) ?? false),
       collider: null,
     }));
     const n = this.lamps.length;
@@ -1047,14 +1291,18 @@ export class StreetLights {
       yield true;
     }
     this.metal.castShadow = true;
-    this.heads = this.signalHeads(graph);
+    this.heads = this.signalHeads();
     this.lastDark = -1;
     this.instances.end();
     log("street_lights_placed", {
       lamps: n,
       sodium: this.lamps.filter((l) => l.sodium).length,
+      // Of the lamps whose ground is known: before the terrain has loaded a lamp's height is a guess.
+      underDeck: this.lamps.filter(
+        (l) => l.ground !== null && isUnderDeck(l.overhead, l.ground, l.spec.height),
+      ).length,
       byClass: Object.fromEntries(
-        ["arterial", "main", "street", "residential", "lane"].map((c) => [
+        ["arterial", "main", "street", "residential", "lane", "expressway"].map((c) => [
           c,
           this.lamps.filter((l) => l.spec.name === c).length,
         ]),
@@ -1082,10 +1330,11 @@ export class StreetLights {
   private place(lamp: Lamp, i: number): void {
     const scale = lamp.spec.height / MODEL_HEIGHT;
     const g = lamp.ground ?? 0;
+    const isGone = lamp.hidden || isUnderDeck(lamp.overhead, g, lamp.spec.height);
     const o = this.tmp;
     o.position.set(lamp.x, g, lamp.z);
     o.rotation.set(0, Math.atan2(lamp.ax, lamp.az), 0);
-    o.scale.setScalar(lamp.hidden ? 0 : scale);
+    o.scale.setScalar(isGone ? 0 : scale);
     o.updateMatrix();
     this.metal?.setMatrixAt(i, o.matrix);
     this.lens?.setMatrixAt(i, o.matrix);
@@ -1095,10 +1344,12 @@ export class StreetLights {
     const out = (MODEL_REACH + 0.2) * scale;
     this.xs[i] = lamp.x + lamp.ax * out;
     this.zs[i] = lamp.z + lamp.az * out;
-    this.live[i] = lamp.hidden || lamp.ground === null ? 0 : 1;
+    this.live[i] = isGone || lamp.ground === null ? 0 : 1;
     if (lamp.collider) this.world.removeCollider(lamp.collider, false);
     lamp.collider = null;
-    if (lamp.hidden || !this.body) return;
+    // A deck's pole stands in the 壁高欄, which keeps a car off it.
+    const isOnDeck = lamp.deckY !== undefined;
+    if (isGone || isOnDeck || !this.body) return;
     const h = lamp.spec.height - 0.3 * scale;
     lamp.collider = this.world.createCollider(
       RAPIER.ColliderDesc.cylinder(h / 2, 0.11 * scale)
@@ -1114,11 +1365,13 @@ export class StreetLights {
    */
   private settle(focus: Vector3): void {
     this.lamps.forEach((lamp, i) => {
-      if (lamp.hidden || Math.hypot(lamp.x - focus.x, lamp.z - focus.z) > 350) return;
+      const isOnDeck = lamp.deckY !== undefined;
+      if (isOnDeck || lamp.hidden || Math.hypot(lamp.x - focus.x, lamp.z - focus.z) > 350) return;
       const g = this.deps.groundAt(lamp.x, lamp.z);
       if (g === null) return;
-      const isInside =
-        Math.hypot(lamp.x - focus.x, lamp.z - focus.z) < 220 && !this.deps.isOpen(lamp.x, lamp.z, g);
+      const isNear = Math.hypot(lamp.x - focus.x, lamp.z - focus.z) < 220;
+      const isInCut = this.deps.isCut?.(lamp.x, lamp.z) ?? false;
+      const isInside = isNear && (isInCut || !this.deps.isOpen(lamp.x, lamp.z, g));
       const hasMoved = lamp.ground === null || Math.abs(g - lamp.ground) > 0.05;
       if (!isInside && !hasMoved) return;
       lamp.ground = g;
@@ -1143,22 +1396,16 @@ export class StreetLights {
     if (lens.instanceColor) lens.instanceColor.needsUpdate = true;
   }
 
-  /** Signal heads as trafficControl hangs them: beyond the junction, over the approach's lane. */
-  private signalHeads(graph: RoadGraph): Head[] {
+  /**
+   * Signal heads where trafficControl hangs them (Approach.head: beyond the junction, or just past
+   * a 単路 crossing's crosswalk, over the approach's lane). Why not work the place out here: a
+   * copy of the junction rule put a 単路 crossing's glow at the segment's end, the next junction.
+   */
+  private signalHeads(): Head[] {
     const heads: Head[] = [];
     for (const ap of this.deps.control.approaches) {
-      if (ap.kind !== "signal") continue;
-      const node = ap.dir === 1 ? ap.seg.to : ap.seg.from;
-      const ids = graph.nodes.get(node) ?? [];
-      const first = ids[0] === undefined ? null : graph.segments[ids[0]];
-      if (!first) continue;
-      const nodePos = first.from === node ? first.pts[0] : first.pts[first.pts.length - 1];
-      const widths = ids.filter((id) => id !== ap.seg.id).map((id) => graph.segments[id].line.width);
-      const far = (widths.length ? Math.max(...widths) : ap.seg.line.width) / 2 + 2.5;
-      const at = nodePos
-        .clone()
-        .addScaledVector(ap.travel, far)
-        .add(leftOf(ap.travel, (ap.seg.line.width / 2) * 0.35));
+      const at = ap.head;
+      if (ap.kind !== "signal" || !at) continue;
       const g = this.deps.groundAt(at.x, at.z) ?? 0;
       heads.push({
         x: at.x,
@@ -1181,10 +1428,10 @@ export class StreetLights {
     budget: { signals: number; cars: number },
   ): [number, number] {
     let n = 0;
-    const push = (x: number, y: number, z: number, intensity: number, c: Color) => {
+    const push = (x: number, y: number, z: number, intensity: number, c: Color, depth = 0) => {
       if (intensity <= 1e-4 || n >= MAX_LIGHTS) return;
       lightSlots[n].set(x, y, z, intensity);
-      colourSlots[n].set(c.r, c.g, c.b, 0);
+      colourSlots[n].set(c.r, c.g, c.b, depth);
       n++;
     };
     camera.getWorldDirection(this.forward);
@@ -1203,7 +1450,8 @@ export class StreetLights {
         const lamp = this.lamps[i];
         const on = lampOn(dark, lamp.threshold) * edgeFade(dist[k], cutoff);
         const y = (lamp.ground ?? 0) + lamp.spec.height - LENS_DROP * (lamp.spec.height / MODEL_HEIGHT);
-        push(this.xs[i], y, this.zs[i], lamp.spec.candela * LUX * on, lamp.sodium ? this.sodium : this.led);
+        const colour = lamp.sodium ? this.sodium : this.led;
+        push(this.xs[i], y, this.zs[i], lamp.spec.candela * LUX * on, colour, lightDepth(lamp));
       }
     }
     const lamps = n;

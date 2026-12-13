@@ -1,0 +1,3661 @@
+{
+  "name": "expressway",
+  "description": "?expressway の試験区間（浜崎橋〜芝公園、public/data/expressway）の視点。P1 の幾何、P3 の走行面（区画線・合流・分流・高架下・C1 の並走部）、P4 のテクスチャ（排水性舗装・型枠コンクリート・区画線の摩耗）を昼・夕・夜・雨の夜で、建物の切り抜き 3 か所と俯瞰は昼だけ。P7 のレインボーブリッジ（構造物上書き: 上層の 11 号台場線と下層の臨港道路の床版、橋のモデルの主塔・トラスとの合い）。P6 で汐留の入口・出口（合流の運転席・俯瞰、分流）を足した。 P2.7-5（縦断の目的 v2 の有効化）で台場側の取付け（daiba）・1 号羽田線（haneda）と、v2 で大きく動く run・台帳の事例の視点を足した。 R1-1b で先の無い端の壁（7 か所の運転席・斜め上、並んだ端の真上 2 つ）と、壁の立たない地面の端 45019020:start の比較を足した。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261110,
+    "params": {
+      "expressway": ""
+    },
+    "moment": "2026-11-10T11:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-11-10T11:00:00+09:00"
+      },
+      {
+        "id": "dusk",
+        "time": "evening",
+        "moment": "2026-11-10T16:40:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-11-10T20:00:00+09:00"
+      },
+      {
+        "id": "rain-night",
+        "time": "night",
+        "weather": "rain",
+        "moment": "2026-11-10T20:00:00+09:00"
+      }
+    ],
+    "hide": ["traffic"]
+  },
+  "sessions": [
+    {
+      "id": "hamazakibashi",
+      "start": [35.6537, 139.7508],
+      "views": [
+        {
+          "id": "deck-driver-40",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:21",
+            "share": 0.34
+          },
+          "distanceM": 40,
+          "fov": 55,
+          "expect": {
+            "deck": "片側 2 車線の床版、両側の壁高欄",
+            "grade": "折れや段差がない",
+            "markings": "外側線（白実線 0.20 m、路肩の内側）と車線境界線（白破線 8 m／12 m）が床版の上にある",
+            "texture": "排水性舗装の粗い目、4 m の繰り返し・継ぎ目・モアレが見えない。区画線はかすれが少しあり、舗装より明るい",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          },
+          "probes": [
+            {
+              "name": "road",
+              "rect": [0.38, 0.52, 0.52, 0.68]
+            }
+          ]
+        },
+        {
+          "id": "deck-chase",
+          "camera": "chase",
+          "target": {
+            "expressway": "24402611:21",
+            "share": 0.34
+          },
+          "distanceM": 25,
+          "fov": 55,
+          "probes": [
+            {
+              "name": "road",
+              "rect": [0.36, 0.58, 0.64, 0.68]
+            }
+          ],
+          "expect": {
+            "car": "自車が床版の車線の中にいる",
+            "night": "夜は前照灯が床版の舗装と区画線を照らす（床版の道路照明はまだ無い）"
+          }
+        },
+        {
+          "id": "deck-below",
+          "camera": "free",
+          "eye": {
+            "lat": 35.65335,
+            "lon": 139.75105,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.653642,
+            "lon": 139.751258,
+            "h": 19.2,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:21",
+            "share": 0.34
+          },
+          "fov": 60,
+          "expect": {
+            "deck": "高架下から見上げた桁と橋脚",
+            "piers": "脚が地面に立ち、車道の上に無い",
+            "texture": "桁と橋脚に型枠の目地・セパ穴・上端からの雨だれ。下面は濡れない（雨の夜）"
+          },
+          "probes": [
+            {
+              "name": "girder",
+              "rect": [0.3, 0.55, 0.6, 0.62]
+            }
+          ]
+        },
+        {
+          "id": "deck-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.65335,
+            "lon": 139.75105,
+            "h": 8,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.653642,
+            "lon": 139.751258,
+            "h": 14,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:21",
+            "share": 0.34
+          },
+          "fov": 55,
+          "probes": [
+            {
+              "name": "parapet",
+              "rect": [0.3, 0.47, 0.7, 0.53]
+            }
+          ],
+          "expect": {
+            "texture": "壁高欄と床版の側面のコンクリート（目地・雨だれ）、桁の側面。継ぎ目や伸びが無い",
+            "buildings": "建物が床版を貫いていない",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "deck-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:21",
+            "share": 0.34
+          },
+          "altitudeM": 120,
+          "pitchDeg": 35,
+          "angleDeg": 60,
+          "fov": 50,
+          "expect": {
+            "texture": "斜め上空から: 舗装の繰り返しが格子に見えない、明るさのむら（マクロの変化）が自然",
+            "buildings": "床版の上に建物の壁や屋根が出ていない"
+          }
+        },
+        {
+          "id": "merge-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "207111988:3",
+            "share": 0.663
+          },
+          "distanceM": 45,
+          "fov": 60,
+          "expect": {
+            "merge": "芝公園入口のランプが本線（C1 内回り）へ合流する。合流側の壁高欄は本線の車線域に立たない",
+            "markings": "本線側の外側線が分合流部の太い破線（幅 0.45 m・線長 3 m）になり、ランプ側に導流帯（ゼブラ）",
+            "surface": "ランプと本線の床版の段差が見えない",
+            "texture": "ランプと本線の舗装の模様が継ぎ目で揃う（ワールド座標）",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "diverge-outer",
+          "camera": "driver",
+          "target": {
+            "expressway": "4853798:0",
+            "share": 0.649
+          },
+          "distanceM": 45,
+          "fov": 60,
+          "expect": {
+            "diverge": "C1 外回りから芝公園出口が分かれる。分流側の壁高欄が本線の車線域に立たない",
+            "markings": "分流部の太い破線、ノーズ手前の導流帯",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "c1-parallel",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:18",
+            "share": 0.5
+          },
+          "altitudeM": 120,
+          "pitchDeg": 70,
+          "angleDeg": 30,
+          "fov": 55,
+          "expect": {
+            "parallel": "C1 内回りと外回りの並走部。向きの違う床版の間に壁（分離壁）が 1 本",
+            "markings": "それぞれの床版に外側線と車線境界線"
+          }
+        },
+        {
+          "id": "ramp-foot",
+          "camera": "free",
+          "eye": {
+            "lat": 35.65342,
+            "lon": 139.7497,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.65342,
+            "lon": 139.75005,
+            "h": 5.5,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0.05
+          },
+          "fov": 60,
+          "expect": {
+            "foot": "入口ランプの地表端。床版が地面に段差なく擦り付き、桁が地面に潜らない"
+          }
+        },
+        {
+          "id": "c1-outer-moved-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45021976:7",
+            "share": 0.2
+          },
+          "distanceM": 60,
+          "fov": 55,
+          "expect": {
+            "deck": "外回り 45021976 の v2 で最も動く所（s 671 m、v1 比 +5.1 m）へ向かう運転席",
+            "grade": "折れ・段差・短い起伏が無い",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "c1-outer-moved-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.655965,
+            "lon": 139.759341,
+            "h": 16.4,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.655966,
+            "lon": 139.760226,
+            "h": 14.4,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45021976:7",
+            "share": 0.44
+          },
+          "fov": 55,
+          "expect": {
+            "profile": "真横から: 外回りの床版が一定勾配で上り、橋脚が床版まで届き、桁下が地上の道路・建物と干渉しない",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "geometry",
+      "start": [35.6537, 139.7508],
+      "looks": [
+        {
+          "id": "day",
+          "time": "day",
+          "moment": "2026-11-10T11:00:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "deck-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:15",
+            "share": 0.5
+          },
+          "altitudeM": 220,
+          "pitchDeg": 75,
+          "angleDeg": 90,
+          "fov": 50,
+          "expect": {
+            "deck": "床版の幅と線形、橋脚の並び"
+          }
+        },
+        {
+          "id": "merge-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "207111988:3",
+            "share": 0.832
+          },
+          "altitudeM": 90,
+          "pitchDeg": 80,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "ランプの床版が本線の床版に重なる部分で壁高欄が切れ、外側を囲む壁高欄は続く",
+            "markings": "太い破線と導流帯の位置が床版の重なりと合う"
+          }
+        },
+        {
+          "id": "diverge-inner-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4853799:0",
+            "share": 0.103
+          },
+          "altitudeM": 90,
+          "pitchDeg": 80,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "diverge": "C1 内回りから出口ランプが分かれる。床版が一枚につながり、穴や重なった壁が無い"
+          }
+        },
+        {
+          "id": "diverge-outer-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4853798:1",
+            "share": 0.194
+          },
+          "altitudeM": 70,
+          "pitchDeg": 80,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "diverge": "C1 外回りから芝公園出口が分かれる（P3.5 の一体化）。床版が一枚で、本線の縁でランプの床版が切れ、継ぎ目に段差・隙間・ちらつきが無い",
+            "markings": "本線の外側線が分流の範囲で太い破線になり、導流帯がランプの車線端から本線の車線端まで。区画線が二重にならない",
+            "walls": "壁高欄は一枚の床版の外周だけ。本線とランプの間に壁が残らない"
+          }
+        },
+        {
+          "id": "crossing-ramp",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6529,
+            "lon": 139.74992,
+            "h": 55,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6535,
+            "lon": 139.75022,
+            "h": 15,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0.5
+          },
+          "fov": 55,
+          "expect": {
+            "buildings": "P3 で床版を貫いていた PLATEAU の建物が、床版の上で切り抜かれている（床版の下の部分は残る）"
+          }
+        },
+        {
+          "id": "crossing-c1-19",
+          "camera": "free",
+          "eye": {
+            "lat": 35.653459,
+            "lon": 139.752428,
+            "h": 45,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.65333,
+            "lon": 139.753187,
+            "h": 11.4,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:22",
+            "share": 0.1
+          },
+          "fov": 55,
+          "expect": {
+            "buildings": "P3 で床版を貫いていた PLATEAU の建物が、床版の上で切り抜かれている（床版の下の部分は残る）"
+          }
+        },
+        {
+          "id": "crossing-c1-24",
+          "camera": "free",
+          "eye": {
+            "lat": 35.65525,
+            "lon": 139.75978,
+            "h": 55,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.65585,
+            "lon": 139.76008,
+            "h": 15,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:27",
+            "share": 0.47
+          },
+          "fov": 55,
+          "expect": {
+            "buildings": "P3 で床版を貫いていた PLATEAU の建物が、床版の上で切り抜かれている（床版の下の部分は残る）"
+          }
+        },
+        {
+          "id": "changeover-c1-813455519",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:23",
+            "share": 0.89
+          },
+          "altitudeM": 150,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "changeover:24402611|813455519（2 測点・|Δz| 1.94–2.00 m）。内回りと 813455519 の床版が貫通せず、二層 ⇔ 並列の移り変わりで v1 に受けた形より悪くない"
+          }
+        },
+        {
+          "id": "changeover-1-4848762",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021972:3",
+            "share": 0.81
+          },
+          "altitudeM": 180,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "changeover:45021972|4848762（15 測点）。1 号羽田線上りと 4848762 の移り変わりで、床版の貫通・壁の切れ端が車線に無い"
+          }
+        },
+        {
+          "id": "changeover-c1outer-4848762",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021976:11",
+            "share": 0.87
+          },
+          "altitudeM": 150,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "changeover:45021976|4848762（4 測点・|Δz| 4.05–6.43 m）。外回りと 4848762 が上下に分かれる所で床版が貫通しない"
+          }
+        },
+        {
+          "id": "changeover-11-45554540",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45019020:40",
+            "share": 1
+          },
+          "altitudeM": 180,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "changeover:45019020|45554540（11 測点・0.08–6.39 m）。11 号台場線と 1 号羽田線の移り変わりで床版が貫通しない"
+          }
+        },
+        {
+          "id": "seam-45019020-40",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45019020:40",
+            "share": 0.88
+          },
+          "altitudeM": 60,
+          "pitchDeg": 60,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "seam": "seam_step:45019020:40|45554540（段 3.5 mm・内側 0.4 cm、open）と :41（段 2.9 mm、open）。一体化した 2 枚の床版の継ぎ目に段・隙間・壁の切れ端が見えない"
+          }
+        },
+        {
+          "id": "merge-45021976-11",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021976:12",
+            "share": 0.12
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:45021976:11|24402611。外回りと内回りの二層 ⇔ 並列の移り変わりの端（|Δz| 1.99 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        },
+        {
+          "id": "merge-45021976-14",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021976:15",
+            "share": 0.68
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:45021976:14|4853798。芝公園出口の分流のノーズの端（|Δz| 0.45 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        },
+        {
+          "id": "merge-45021976-16",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021976:17",
+            "share": 0.97
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:45021976:16|24402611。外回りと内回りの移り変わりの端（|Δz| 1.22 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        },
+        {
+          "id": "merge-45554540-32",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45554540:33",
+            "share": 0.2
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:45554540:32|813455519 と 813455519:0|45554540。1 号羽田線から 813455519 への分流のノーズの端（|Δz| 0.16–0.17 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        },
+        {
+          "id": "merge-45554540-33",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45554540:34",
+            "share": 0.22
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:45554540:33|24402611。1 号羽田線が内回りに合流するノーズの端（|Δz| 0.21 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        },
+        {
+          "id": "merge-4848762-1",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4848762:1",
+            "share": 1
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:4848762:1|45021972 と 4848762:2|45021972。4848762 と 1 号羽田線上りの移り変わり（|Δz| 2.06–2.18 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        },
+        {
+          "id": "merge-813455519-1",
+          "camera": "overhead",
+          "target": {
+            "expressway": "813455519:1",
+            "share": 0.97
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:813455519:1|24402611。813455519 が内回りの横で外回りへ合流する所（|Δz| 2.99 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rainbow",
+      "start": [35.6391198, 139.7560316],
+      "views": [
+        {
+          "id": "rb-upper-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4848762:21",
+            "share": 0.3
+          },
+          "distanceM": 60,
+          "fov": 60,
+          "expect": {
+            "deck": "上層（11 号台場線、芝浦→台場）。片側 2 車線（3.5 m）、外側の路肩と余裕幅、中央分離帯に背中合わせの壁高欄",
+            "structure": "主塔の脚とケーブルが壁高欄の外に立ち、車線に入らない。床版の下にトラスの上弦が見える（床版が浮かない）",
+            "grade": "縦断が凸の放物線で折れない",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "rb-lower-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45177681:7",
+            "share": 0.3
+          },
+          "distanceM": 60,
+          "fov": 60,
+          "expect": {
+            "deck": "下層の臨港道路（芝浦→台場）。片側 2 車線（3.25 m）、柵の位置の壁高欄",
+            "structure": "トラスの斜材・垂直材が床版の外（歩道の外）にあり、車線に入らない。上層の床版が頭上を覆う",
+            "aprons": "壁の外は軌道（中央）と遊歩道（外側）の床版で、穴が無い",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "rb-shibaura-ground",
+          "camera": "free",
+          "eye": {
+            "lat": 35.63912,
+            "lon": 139.75603,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.637512,
+            "lon": 139.76,
+            "h": 55,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4848762:21",
+            "share": 0.24
+          },
+          "fov": 60,
+          "expect": {
+            "approach": "芝浦側の取付け高架がアンカレイジへ上って橋につながり、段差や折れが無い",
+            "anchorage": "上層の床版がアンカレイジのケーブル室を貫いていない（OSM の線は芝浦側でアンカレイジの上を曲がる）"
+          }
+        },
+        {
+          "id": "rb-odaiba-beach",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6318,
+            "lon": 139.7738,
+            "h": 2.5,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.636573,
+            "lon": 139.76316,
+            "h": 50,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4848762:23",
+            "share": 0.5
+          },
+          "fov": 50,
+          "expect": {
+            "bridge": "台場の海浜公園から見た全景。2 層の床版がトラスの上弦の上（上層）と内側（下層）に収まる",
+            "piers": "径間とアンカレイジの範囲に道路側の橋脚が立たない"
+          }
+        },
+        {
+          "id": "rb-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.633387,
+            "lon": 139.761637,
+            "h": 30,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.636573,
+            "lon": 139.76316,
+            "h": 52,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4848762:22",
+            "share": 0.5
+          },
+          "fov": 55,
+          "expect": {
+            "profile": "真横から。上層・下層の床版の縦断がトラスの弦と平行な凸の放物線で、床版がトラスから浮く・めり込む所が無い",
+            "girder": "橋の範囲に道路側の箱桁が描かれない",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "rb-truss-close",
+          "camera": "free",
+          "eye": {
+            "lat": 35.636558,
+            "lon": 139.761372,
+            "h": 50,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.637061,
+            "lon": 139.761612,
+            "h": 55,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45177678:7",
+            "share": 0.1
+          },
+          "fov": 50,
+          "expect": {
+            "fit": "南西側の水面上からトラス越しに下層を見る。下層の床版・歩道の縁がトラスの主構（±14.5 m）の内側に収まり、上層の床版が上弦の上に載る"
+          }
+        },
+        {
+          "id": "rb-shibaura-anchorage",
+          "camera": "free",
+          "eye": {
+            "lat": 35.637512,
+            "lon": 139.757435,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.638015,
+            "lon": 139.758744,
+            "h": 55,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45019020:26",
+            "share": 0.5
+          },
+          "fov": 55,
+          "expect": {
+            "anchorage": "芝浦のアンカレイジの上で上層の床版が曲がり始める所。床版とケーブル室・桁受けの取り合い",
+            "taper": "橋の断面（13.3 m）から取付けの断面へ 4 段で戻る所の壁高欄の段"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shiodome",
+      "start": [35.6612, 139.7612],
+      "views": [
+        {
+          "id": "shiodome-merge-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068172:1",
+            "share": 0.78
+          },
+          "distanceM": 45,
+          "fov": 60,
+          "expect": {
+            "merge": "汐留入口のランプが本線（C1 外回り）へ左から合流する。ランプの車線が本線の左車線へ寄って一つになり、段差や壁の切れ端が車線に無い",
+            "markings": "合流部は太い破線、本線の外側線はランプの側で途切れる",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "shiodome-merge-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068172:1",
+            "share": 0.868
+          },
+          "altitudeM": 90,
+          "pitchDeg": 80,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "ランプの床版が本線の床版に並んで重なり（同一面）、加速の区間が本線の左車線に沿う",
+            "deck": "床版どうしの貫通（片方が斜めに潜る）は、許可した重なり（allowlist の汐留）の範囲だけ"
+          }
+        },
+        {
+          "id": "shiodome-diverge-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.1
+          },
+          "distanceM": 45,
+          "fov": 60,
+          "expect": {
+            "diverge": "内回りの左車線から汐留出口のランプが左へ分かれる。分流部の太い破線、ノーズの導流帯",
+            "walls": "分流部の車線上に壁高欄の切れ端が立たない",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "shiodome-diverge-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.3
+          },
+          "altitudeM": 110,
+          "pitchDeg": 80,
+          "angleDeg": 0,
+          "fov": 55,
+          "expect": {
+            "diverge": "出口のランプが本線から離れていく。本線は坑口（地表）へ下り、ランプは高架のまま",
+            "deck": "床版どうしの重なりは許可した範囲（allowlist の汐留、最大 |Δz| 6.6 m）"
+          }
+        },
+        {
+          "id": "seam-24402125-0",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.42
+          },
+          "altitudeM": 25,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 45,
+          "expect": {
+            "seam": "seam_step:24402125:0|24402611（段 160.4 mm・内側の面 3.3 mm、accepted: 手放しの点 s 82.66 の 3 cm 手前の 1 測点で、床版の弦とデータの差）。上から: 汐留出口の床版が内回りの縁で切れ、手放しの点で壁高欄が直角に戻り、内回りの車線に子の面・壁の切れ端・穴が無い"
+          }
+        },
+        {
+          "id": "merge-24402611-29",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:30",
+            "share": 0.91
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:24402611:29|24402125。汐留出口の分流のノーズの端（|Δz| 0.17 m）。描き分けた 2 枚の床版の間に、車線の中の段・穴・壁の切れ端が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "daiba",
+      "start": [35.6362, 139.7743],
+      "looks": [
+        {
+          "id": "day",
+          "time": "day",
+          "moment": "2026-11-10T11:00:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "daiba-exit-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4848889:2",
+            "share": 0.587
+          },
+          "distanceM": 60,
+          "fov": 55,
+          "expect": {
+            "deck": "台場出口 4848889（v2 で v1 比最大 +10.5 m、段が specialGrade>lowerSpeed → standard）の下り",
+            "grade": "折れ・段差・短い起伏が無い",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "daiba-exit-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.636866,
+            "lon": 139.77363,
+            "h": 22.9,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.636258,
+            "lon": 139.773831,
+            "h": 20.9,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4848889:2",
+            "share": 0.73
+          },
+          "fov": 55,
+          "expect": {
+            "profile": "真横から: 台場出口が上層から一定勾配で下り、臨港道路の取付けまで折れない。橋脚が床版まで届く",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "daiba-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4848755:2",
+            "share": 0.6
+          },
+          "altitudeM": 150,
+          "pitchDeg": 75,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "junction": "台場側の取付け（4848889・4848755・45177678・45177681）の俯瞰。床版どうしの貫通・ノーズの段が無い"
+          }
+        },
+        {
+          "id": "shibaura-entrance-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4848755:2",
+            "share": 0.342
+          },
+          "distanceM": 60,
+          "fov": 55,
+          "expect": {
+            "deck": "入口 4848755（v1 比 +4.9 m）の上り",
+            "grade": "折れ・段差・短い起伏が無い",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "shibaura-entrance-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.635355,
+            "lon": 139.774948,
+            "h": 14.6,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.635984,
+            "lon": 139.774977,
+            "h": 12.6,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4848755:2",
+            "share": 0.6
+          },
+          "fov": 55,
+          "expect": {
+            "profile": "真横から: 入口ランプが一定勾配で上り、上層への取付けで折れない",
+            "v2": "ランプは本線の面（ノーズ）と地表の端に縛られるので、短い区間で上り下りしてよい。折れ・段差が無く、縦断曲線でなめらかにつながる（縦断の目的 v2、P2.7-5）"
+          }
+        },
+        {
+          "id": "rinko-681-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45177681:12",
+            "share": 0.1
+          },
+          "distanceM": 60,
+          "fov": 55,
+          "expect": {
+            "deck": "臨港道路 45177681 の取付け（v1 比 +3.8 m）",
+            "grade": "折れ・段差・短い起伏が無い",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "rinko-681-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.636872,
+            "lon": 139.774314,
+            "h": 11.9,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.636248,
+            "lon": 139.774419,
+            "h": 9.9,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45177681:12",
+            "share": 0.4
+          },
+          "fov": 55,
+          "expect": {
+            "profile": "真横から: 下層の取付けが一定勾配で地上へ下りる",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "rinko-678-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.635478,
+            "lon": 139.774551,
+            "h": 12,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.636102,
+            "lon": 139.774444,
+            "h": 10,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45177678:1",
+            "share": 0.8
+          },
+          "fov": 55,
+          "expect": {
+            "profile": "真横から: 臨港道路 45177678 の取付け（v1 比 +3.7 m）が一定勾配で上る",
+            "v2": "短い起伏が無く、長い一定勾配でつながる（縦断の目的 v2、P2.7-5: 地表の凸凹をなぞらない）"
+          }
+        },
+        {
+          "id": "other-45177678-4848755",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45177678:0",
+            "share": 0.25
+          },
+          "altitudeM": 120,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "other:45177678|4848755（3 測点・0.05–0.06 m、分合流でつながらない同じ高さ）。2 枚の床版が段なく重なり、壁の切れ端が車線に無い"
+          }
+        },
+        {
+          "id": "changeover-11-4848762",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45019020:5",
+            "share": 1
+          },
+          "altitudeM": 180,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "changeover:45019020|4848762（9 測点・0.52–4.14 m）。上層の上り下りが二層 ⇔ 並列に移る所で床版が貫通しない"
+          }
+        },
+        {
+          "id": "seam-4848889-0",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4848889:0",
+            "share": 0.997
+          },
+          "altitudeM": 50,
+          "pitchDeg": 60,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "seam": "seam_step:4848889:0|4848762（段 2.8 mm、open）。台場出口の分流の継ぎ目に段が見えない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda",
+      "start": [35.6006, 139.7454],
+      "looks": [
+        {
+          "id": "day",
+          "time": "day",
+          "moment": "2026-11-10T11:00:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "id": "changeover-1-45554540",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021972:25",
+            "share": 0.44
+          },
+          "altitudeM": 200,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "overlap": "changeover:45021972|45554540（17 測点・0.05–6.63 m）。1 号羽田線の上り下りが二層 ⇔ 並列に移る所で床版が貫通しない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kasumigaseki",
+      "start": [35.671, 139.7429],
+      "views": [
+        {
+          "id": "kasumi-street-under-n",
+          "camera": "free",
+          "eye": {
+            "lat": 35.670779,
+            "lon": 139.743248,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.671182,
+            "lon": 139.742651,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "target": {
+            "expressway": "24402611:1",
+            "share": 0.108
+          },
+          "fov": 60,
+          "expect": {
+            "span": "霞が関の低い径間（24402611、窓の下面 2.61〜3.65 m）の下を街路でくぐる。街路が盛土の壁で切られず、桁の下に壁・柱が無い",
+            "girder": "桁は 1.7 m。乗用車は抜け、8 t トラック・バスは桁に当たる高さ（R で取付けを上げる不足、台帳の low-clearance）"
+          }
+        },
+        {
+          "id": "kasumi-street-under-s",
+          "camera": "free",
+          "eye": {
+            "lat": 35.671182,
+            "lon": 139.742651,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.670779,
+            "lon": 139.743248,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "target": {
+            "expressway": "24402611:1",
+            "share": 0.108
+          },
+          "fov": 60,
+          "expect": {
+            "span": "反対の向きから同じ径間をくぐる。橋台（盛土の端面）が街路の縁に立ち、車道に出ない"
+          }
+        },
+        {
+          "id": "kasumi-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.670849,
+            "lon": 139.743319,
+            "h": 4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6710496,
+            "lon": 139.7430197,
+            "h": 12.4,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:1",
+            "share": 0.055
+          },
+          "fov": 55,
+          "expect": {
+            "abutment": "盛土 → 高架（径間）の境の端面と橋台。端面が路面より上に出ず、宙に浮いた壁が無い",
+            "piers": "径間の窓の内に橋脚が無い（50.6 m の径間）"
+          }
+        },
+        {
+          "id": "kasumi-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:1",
+            "share": 0.108
+          },
+          "altitudeM": 90,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "span": "盛土が s 60 で終わり、街路 3 本の上を高架がまたぐ。桁 1.7 m → 2.2 m の段"
+          }
+        },
+        {
+          "id": "kasumi2-street-under",
+          "camera": "free",
+          "eye": {
+            "lat": 35.671193,
+            "lon": 139.742547,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.670791,
+            "lon": 139.743144,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "target": {
+            "expressway": "895902565:6",
+            "share": 0.914
+          },
+          "fov": 60,
+          "expect": {
+            "span": "895902565 の低い径間（窓の下面 2.83〜3.81 m）の下を街路でくぐる。内側の壁が車道に出ない"
+          }
+        },
+        {
+          "id": "kasumi2-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.671112,
+            "lon": 139.742464,
+            "h": 4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6709088,
+            "lon": 139.7427612,
+            "h": 13.7,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "895902565:6",
+            "share": 0.86
+          },
+          "fov": 55,
+          "expect": {
+            "abutment": "895902565 の盛土の端面（6.1 m のずれ）と径間の橋台",
+            "piers": "低い径間の窓（s 836.65〜876.27）の内に橋脚が無い。窓の手前の橋脚（s 834.64）は並走する幅 50 m の街路の中央帯に立つ（実物どおり。横断歩道から離すのは R1）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shiodome-approach",
+      "start": [35.6624, 139.762],
+      "views": [
+        {
+          "id": "shiodome-approach-in-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0.331
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "ground": "汐留の取付け 45068169（地平 run、坑口の外）。盛土と掘割の境で路面が波打たず、地形が車道に出ない",
+            "portal": "坑口の手前の掘割の擁壁と地形の穴の縁"
+          }
+        },
+        {
+          "id": "shiodome-approach-out-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068170:0",
+            "share": 0.772
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "ground": "45068170 を坑口へ下る。掘割の擁壁が両側に立ち、坑口の手前で地形が覆い被さらない"
+          }
+        },
+        {
+          "id": "shiodome-approach-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.662026,
+            "lon": 139.761965,
+            "h": 8.3,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6621165,
+            "lon": 139.7617994,
+            "h": 2.3,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0.551
+          },
+          "fov": 55,
+          "expect": {
+            "walls": "盛土の壁が地表から路面まで立ち、壁の外に地面のコライダーの帯（7b）",
+            "seam": "地平 run → 高架 45021976 の seam で段が無い"
+          }
+        },
+        {
+          "id": "shiodome-approach-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0.662
+          },
+          "altitudeM": 110,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "pairs": "45068169・45068170・45068172 の並びと、外す組 45068169|45068172 の床版の重なり（2.27〜6.05 m）",
+            "deck": "床版の食い込みが車線に無い"
+          }
+        },
+        {
+          "id": "low-viaduct-24402125",
+          "camera": "free",
+          "eye": {
+            "lat": 35.661014,
+            "lon": 139.760316,
+            "h": 2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.660874,
+            "lon": 139.7606,
+            "h": 8.1,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.472
+          },
+          "fov": 55,
+          "expect": {
+            "lowViaduct": "low-viaduct:24402125|0（s 75.6〜100.8、6.11 m）。桁下が見えて橋脚が立ち、宙に浮いた壁が無い"
+          }
+        },
+        {
+          "id": "shiodome-lane0-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.244
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "expect": {
+            "lane0": "内回りの車線 0（左）を run s 4940 から。手放しの点（run s 約 4951）から先、汐留出口 24402125 の右の壁高欄は車線の縁の間の分離壁 1 本になり（A1）、車線 0 に掛からない。7c で車に当たった壁高欄は無い",
+            "s7": "坑口は S7 まで行き止まり"
+          },
+          "lateralM": -1.625
+        },
+        {
+          "id": "shiodome-lane0-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.27
+          },
+          "altitudeM": 45,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "lane0": "汐留出口 24402125 が内回りの左を並走して離れる所。手放しの点から先、2 枚の床版の間に分離壁が 1 本だけ立ち、どちらの床版も相手の車線に掛からない（A1）"
+          }
+        },
+        {
+          "id": "nose-24402125-close",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6608685,
+            "lon": 139.7606412,
+            "h": 19.86,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6608693,
+            "lon": 139.7606418,
+            "h": 7.86,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "nose": "手放しの点（内回り s 約 4951）の真上 12 m から、分離壁の始まりを寄りで（ラウンド 1 から 5 m 先へ）"
+          }
+        },
+        {
+          "id": "foot-24402125-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402125:2",
+            "share": 0.929
+          },
+          "altitudeM": 45,
+          "pitchDeg": 60,
+          "angleDeg": 0,
+          "fov": 55,
+          "expect": {
+            "foot": "汐留出口の足（24402125 の地表端、7c2 で 45068171 を含めた）。足の先 20 m で connector が真っすぐ出て街路に取り付き、壁を横切らない"
+          }
+        },
+        {
+          "id": "foot-23705286-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "23705286:0",
+            "share": 0.114
+          },
+          "altitudeM": 45,
+          "pitchDeg": 60,
+          "angleDeg": 180,
+          "fov": 55,
+          "expect": {
+            "foot": "汐留入口の足（23705286 の地表端、街路の縁で切った）。connector が街路から足へ真っすぐ入り、壁を横切らない"
+          }
+        },
+        {
+          "id": "low-viaduct-45068172",
+          "camera": "free",
+          "eye": {
+            "lat": 35.660622,
+            "lon": 139.761083,
+            "h": 2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6607803,
+            "lon": 139.7608141,
+            "h": 8,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45068172:1",
+            "share": 0.614
+          },
+          "fov": 55,
+          "expect": {
+            "lowViaduct": "low-viaduct:45068172|0（s 266〜304、5.99 m）。桁下が見えて橋脚が立ち、宙に浮いた壁が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shiodome-approach-2",
+      "start": [35.6717, 139.7441],
+      "views": [
+        {
+          "id": "shiodome-24402609-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402609:0",
+            "share": 0.529
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "split": "24039751 と 24402609 の同一面（坑口側の割れ、既知・wontfix 予定: 見送ったトンネルの口、S7 で直す）。2 枚の路面の差が坑口へ向けて開く"
+          }
+        },
+        {
+          "id": "shiodome-24402609-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402609:0",
+            "share": 0.529
+          },
+          "altitudeM": 70,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "split": "坑口側で 2 枚の床版が最大 1.69 m 離れる（同一面の区間）。未許可の 3 組（0.07〜0.13 m）がある所"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda-ground",
+      "start": [35.5823, 139.7446],
+      "views": [
+        {
+          "id": "haneda-ground-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45554541:3",
+            "share": 0.763
+          },
+          "distanceM": 60,
+          "fov": 60,
+          "expect": {
+            "ground": "1 号羽田線の地平 run 45554541 の本線。路面が地表の凸凹に乗らず、運転席で波打たない",
+            "cut": "盛土と掘割の境・長い掘割の擁壁"
+          }
+        },
+        {
+          "id": "haneda-ground-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.584751,
+            "lon": 139.743196,
+            "h": 7.8,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.5847944,
+            "lon": 139.7433179,
+            "h": 4.8,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45554541:5",
+            "share": 0.098
+          },
+          "fov": 55,
+          "expect": {
+            "walls": "盛土・掘割の擁壁と地形の穴の縁。壁の天端の上から車道が見え、地形が車道に出ない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda-ground-2",
+      "start": [35.5872, 139.7412],
+      "views": [
+        {
+          "id": "haneda-ground-seam-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45554541:9",
+            "share": 0.695
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "seam": "地平 run 45554541 → 高架 45554540 の seam。段・折れが無く、壁高欄がつながる"
+          }
+        },
+        {
+          "id": "haneda-ground-down-seam",
+          "camera": "driver",
+          "target": {
+            "expressway": "5213324:0",
+            "share": 0.661
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "seam": "高架 45021972 → 地平 run 5213324 の seam"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda-ground-3",
+      "start": [35.5994, 139.7434],
+      "views": [
+        {
+          "id": "haneda-companions",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45554540:7",
+            "share": 0.784
+          },
+          "altitudeM": 90,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "companions": "並走の組 45021972|45554540 の高さがそろう（companions）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "haneda-ground-4",
+      "start": [35.652, 139.7598],
+      "views": [
+        {
+          "id": "merge-45554540-33-45021972",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45554540:33",
+            "share": 0.36
+          },
+          "altitudeM": 60,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "merge": "merge_skipped:45554540:33|45021972（1 号羽田線の上下線の二層 → 並列、s 7792.9〜7817.4）。companions on で最大 3.28 → 3.50 m。描き分けた 2 枚の床版の見え方と、下の床版の頭上（桁下）が前と変わらない"
+          }
+        },
+        {
+          "id": "haneda-lanes-2-4",
+          "camera": "driver",
+          "target": {
+            "expressway": "45554540:31",
+            "share": 0.95
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "seam": "2 → 4 車線の継ぎ目（45554540:30 → :31、s 7510.91）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "overlap-pairs",
+      "start": [35.6617, 139.7613],
+      "views": [
+        {
+          "id": "untied-24402125-45068170-a",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402125:1",
+            "share": 0.019
+          },
+          "altitudeM": 80,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "untied": "外す組 24402125|45068170（20 測点、0.16〜6.19 m、24402125 が上の区間 s 182.67〜373.25）。2 本が同じ場所へ降りる形に見え、床版の食い込みが車線に無い"
+          }
+        },
+        {
+          "id": "untied-24402125-45068170-b",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402125:1",
+            "share": 0.868
+          },
+          "altitudeM": 80,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "untied": "同じ組の先（|Δz| の大きい側）。上下に分かれた 2 枚の床版の間に、車線へ出る壁・面の切れ端が無い"
+          }
+        },
+        {
+          "id": "untied-24402125-45068170-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402125:1",
+            "share": 0.215
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "untied": "汐留出口 24402125 の運転席から。下の 45068170 の床版・壁が車線に食い込まない"
+          }
+        },
+        {
+          "id": "untied-45068170-under-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068170:0",
+            "share": 0.331
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "untied": "45068170 の運転席から。上の 24402125 の桁の下を通り、桁・橋脚が車線に無い"
+          }
+        },
+        {
+          "id": "untied-45068169-45068172-a",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0.221
+          },
+          "altitudeM": 80,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "untied": "外す組 45068169|45068172（15 測点、2.27〜6.05 m、45068169 が下の区間 s 0〜181.37）。2 本が同じ場所へ降りる形に見え、床版の食い込みが車線に無い"
+          }
+        },
+        {
+          "id": "untied-45068169-45068172-b",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0.772
+          },
+          "altitudeM": 80,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "untied": "同じ組の坑口寄り"
+          }
+        },
+        {
+          "id": "untied-45068172-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068172:1",
+            "share": 0.267
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "expect": {
+            "untied": "汐留入口 45068172 の運転席から。下の 45068169 の床版・壁が車線に食い込まない"
+          }
+        },
+        {
+          "id": "same-45068169-45068170",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068170:0",
+            "share": 0.496
+          },
+          "altitudeM": 50,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "same": "other:45068169|45068170（4 測点、0.06〜0.22 m、同一面 s 0〜181.37）。2 枚の路面の境に段・隙間が見えない"
+          }
+        },
+        {
+          "id": "touchdown-24402611-45068169",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.982
+          },
+          "altitudeM": 35,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "touchdown": "touchdown:24402611|45068169（2 測点、0.06 m、24402611 の s 5039.6〜5043.1）。継ぎ目に段・穴が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "overlap-pairs-2",
+      "start": [35.6716, 139.7435],
+      "views": [
+        {
+          "id": "touchdown-24039751-24402611",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24039751:0",
+            "share": 0.019
+          },
+          "altitudeM": 35,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "touchdown": "touchdown:24039751|24402611（2 測点、0.07 m、24039751 の s 0〜2.5）。継ぎ目に段・穴が無い"
+          }
+        },
+        {
+          "id": "same-24039751-24402609",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24039751:0",
+            "share": 0.569
+          },
+          "altitudeM": 50,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "same": "other:24039751|24402609（12 測点、0.07〜0.13 m、同一面 s 0〜107）。2 枚の路面の境に段・隙間が見えない"
+          }
+        },
+        {
+          "id": "touchdown-24402609-895902565",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402609:0",
+            "share": 0.97
+          },
+          "altitudeM": 35,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "touchdown": "touchdown:24402609|895902565（2 測点、0.07 m、24402609 の s 107.93〜113.41）。継ぎ目に段・穴が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "overlap-pairs-3",
+      "start": [35.6405, 139.7577],
+      "views": [
+        {
+          "id": "low-clearance-45177678",
+          "camera": "free",
+          "eye": {
+            "lat": 35.640547,
+            "lon": 139.757434,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.64055,
+            "lon": 139.757986,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "target": {
+            "expressway": "45177678:13",
+            "share": 0.619
+          },
+          "fov": 60,
+          "expect": {
+            "clearance": "low-clearance:45177678 × road 1030669187（下面 2.95 m、桁 2.2 m、幅 9 m）。もとからある高架の下。桁・橋脚が車道に出ない"
+          }
+        },
+        {
+          "id": "low-clearance-45177681",
+          "camera": "free",
+          "eye": {
+            "lat": 35.640559,
+            "lon": 139.758138,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.640553,
+            "lon": 139.757585,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "target": {
+            "expressway": "45177681:0",
+            "share": 0.347
+          },
+          "fov": 60,
+          "expect": {
+            "clearance": "low-clearance:45177681 × road 1030669187（下面 2.98 m）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "overlap-pairs-4",
+      "start": [35.6531, 139.747],
+      "views": [
+        {
+          "id": "ramp-radius-4853798-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4853798:2",
+            "share": 0.822
+          },
+          "distanceM": 20,
+          "fov": 60,
+          "expect": {
+            "radius": "ramp-radius:4853798（最小半径 13 m、芝公園出口の足。7c2 で 203873824 を含めた）。急な曲がりで壁高欄・路面が折れない",
+            "grade": "足の勾配 −11.35 % から平らな街路へ折れ目なく移る"
+          }
+        },
+        {
+          "id": "foot-4853798-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4853798:2",
+            "share": 0.97
+          },
+          "altitudeM": 45,
+          "pitchDeg": 60,
+          "angleDeg": 0,
+          "fov": 55,
+          "expect": {
+            "foot": "芝公園出口の足（4853798 の地表端、街路の縁）。足で壁高欄が回り込まず、connector が足の先へ真っすぐ出て街路につながる"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-embankments",
+      "start": [35.6713, 139.7433],
+      "views": [
+        {
+          "id": "emb-24402611",
+          "camera": "free",
+          "eye": {
+            "lat": 35.67117,
+            "lon": 139.743509,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6713237,
+            "lon": 139.74330619999998,
+            "h": 10.7,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:0",
+            "share": 0.504
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "24402611 の始まりの盛土（0〜60 m）。壁と端面、街路 9 m を切る所（行き止まり）"
+          }
+        },
+        {
+          "id": "street-cut-895902565-911",
+          "camera": "free",
+          "eye": {
+            "lat": 35.671548,
+            "lon": 139.742987,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.671179,
+            "lon": 139.743473,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "target": {
+            "expressway": "895902565:7",
+            "share": 0.519
+          },
+          "fov": 60,
+          "expect": {
+            "street": "盛土を横切る街路（9 m）が敷地の手前で切れ、行き止まりになる（7b）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-embankments-2",
+      "start": [35.6611, 139.7609],
+      "views": [
+        {
+          "id": "emb-45021976",
+          "camera": "free",
+          "eye": {
+            "lat": 35.660929,
+            "lon": 139.761177,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6610514,
+            "lon": 139.7609448,
+            "h": 6.7,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45021976:0",
+            "share": 0.511
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "45021976 の盛土と端面"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-embankments-3",
+      "start": [35.6647, 139.7387],
+      "views": [
+        {
+          "id": "emb-895902565",
+          "camera": "free",
+          "eye": {
+            "lat": 35.664728,
+            "lon": 139.738438,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6646838,
+            "lon": 139.7387096,
+            "h": 26,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "895902565:0",
+            "share": 0.694
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "895902565 の始まりの盛土と端面"
+          }
+        },
+        {
+          "id": "thin-girder-24402611-7",
+          "camera": "free",
+          "eye": {
+            "lat": 35.663926,
+            "lon": 139.738665,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.663765600000005,
+            "lon": 139.73852269999998,
+            "h": 33.8,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402611:7",
+            "share": 0.587
+          },
+          "fov": 60,
+          "expect": {
+            "girder": "薄い桁（1.72 m）の下の交差。桁下が見え、道の上に橋脚が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-embankments-4",
+      "start": [35.6337, 139.7783],
+      "views": [
+        {
+          "id": "emb-4848755",
+          "camera": "free",
+          "eye": {
+            "lat": 35.633574,
+            "lon": 139.778026,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.633700600000004,
+            "lon": 139.7782545,
+            "h": 4.8,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4848755:0",
+            "share": 0.251
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "4848755 の盛土と端面"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-embankments-5",
+      "start": [35.6535, 139.7502],
+      "views": [
+        {
+          "id": "emb-207111988",
+          "camera": "free",
+          "eye": {
+            "lat": 35.653695,
+            "lon": 139.750066,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.653517,
+            "lon": 139.7502373,
+            "h": 6.3,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "207111988:0",
+            "share": 0.551
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "207111988（芝公園の入口）の盛土と端面"
+          }
+        },
+        {
+          "id": "emb-4853798",
+          "camera": "free",
+          "eye": {
+            "lat": 35.652858,
+            "lon": 139.749776,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6530677,
+            "lon": 139.7496728,
+            "h": 12.4,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4853798:0",
+            "share": 0.496
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "4853798（芝公園の出口）の盛土と端面"
+          }
+        },
+        {
+          "id": "emb-4853799",
+          "camera": "free",
+          "eye": {
+            "lat": 35.654495,
+            "lon": 139.746303,
+            "h": 3,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6543287,
+            "lon": 139.7461166,
+            "h": 13.2,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "4853799:0",
+            "share": 0.193
+          },
+          "fov": 55,
+          "expect": {
+            "embankment": "4853799 の盛土と端面"
+          }
+        },
+        {
+          "id": "ground-crossing-861095931",
+          "camera": "free",
+          "eye": {
+            "lat": 35.653637,
+            "lon": 139.749927,
+            "h": 2,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6534111,
+            "lon": 139.7499265,
+            "h": 4.4,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "861095931:0",
+            "share": 0.966
+          },
+          "fov": 55,
+          "expect": {
+            "crossing": "芝公園入口の足（861095931、7c2 で街路の縁で切った）。横切る幅 25 m の街路の車線に盛土・壁高欄が無い"
+          }
+        },
+        {
+          "id": "foot-861095931-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "861095931:0",
+            "share": 0.483
+          },
+          "altitudeM": 45,
+          "pitchDeg": 60,
+          "angleDeg": 180,
+          "fov": 55,
+          "expect": {
+            "foot": "芝公園入口の足。connector が街路から足へ真っすぐ入り、103-A・104 が左折で入る向きの左の路端に立つ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main-embankments-6",
+      "start": [35.6551, 139.7416],
+      "views": [
+        {
+          "id": "companions-taper-24402611-45021976",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:17",
+            "share": 0.275
+          },
+          "altitudeM": 90,
+          "pitchDeg": 65,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "companions": "並走の組 24402611|45021976 の先細りの内"
+          }
+        }
+      ]
+    },
+    {
+      "id": "azabudai-hole",
+      "start": [35.6635, 139.7384],
+      "views": [
+        {
+          "id": "azabudai-hole-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.6634166,
+              "lon": 139.7383908,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "hole": "麻布台の南の坑口の北 20 m（737538573:2、s 492.7〜512.7）。S6 PR 7c で穴が 20 m 延びた（12 → 14 頂点、1,189 → 1,473 m²: s 492.7 の地表 − 路面が 6.721 → 6.650 m で閾値 6.7 m をまたいだ）。S7-4b で縁が測点の間に移り、s 490.8〜（16 頂点、1,499 m²: knowledge「S7-4b 穴の縁の補間」）。覆いが地形と段なく閉じ、穴の縁に地形の破片・隙間が無い"
+          }
+        },
+        {
+          "id": "azabudai-hole-ground",
+          "camera": "free",
+          "eye": {
+            "lat": 35.66325,
+            "lon": 139.73815,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6635,
+            "lon": 139.73841,
+            "h": 0,
+            "ref": "ground"
+          },
+          "fov": 60,
+          "expect": {
+            "hole": "地上の目線で同じ所を見る。穴の縁に段・隙間・地形の破片が無く、延びた 20 m の上に街路・建物が切られていない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "decided",
+      "start": [35.6649, 139.7388],
+      "views": [
+        {
+          "id": "decided-895902565-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.664949,
+              "lon": 139.73877,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "decided": "決定の表で高架に戻した 895902565 の s 57.6〜91.3。下を幅 40 m の街路の車線が通り、盛土の壁が車線を塞がない。高架と盛土（s 57.6 の手前）の境に壁・蓋の隙間が無い"
+          }
+        },
+        {
+          "id": "decided-895902565-pier",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6648605,
+            "lon": 139.7387639,
+            "h": 1.4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6649499,
+            "lon": 139.7387785,
+            "h": 2.0,
+            "ref": "ground"
+          },
+          "fov": 60,
+          "expect": {
+            "under": "径間の下に車線が見通せる（区間 815 の下り車線の中心、s 60 から）",
+            "joint": "端面（s 57.6）と径間の境に隙間が無い",
+            "pier": "s 70 の橋脚は車線の中心から 0.8 m"
+          }
+        },
+        {
+          "id": "decided-895902565-endface",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6650839,
+            "lon": 139.7387672,
+            "h": 1.4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6648394,
+            "lon": 139.7387455,
+            "h": 2.0,
+            "ref": "ground"
+          },
+          "fov": 60,
+          "expect": {
+            "under": "径間の下に車線が見通せる（区間 815 の下り車線の中心から西へ 3 m、s 85 から南へ。橋脚に隠れない位置）",
+            "joint": "盛土の端面（橋台）と径間の境に壁・蓋の隙間が無い",
+            "pier": "s 70 の橋脚は車線の中心から 0.8 m"
+          }
+        },
+        {
+          "id": "decided-895902565-side",
+          "camera": "free",
+          "eye": {
+            "lat": 35.66498,
+            "lon": 139.738612,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.66498,
+            "lon": 139.73878,
+            "h": 3.0,
+            "ref": "ground"
+          },
+          "fov": 70,
+          "expect": {
+            "under": "床版の中心線から西へ 15 m の脇から s 57.6〜91.3 の全体（端面、径間、橋脚、次の高架との継ぎ目）。径間の下に車線が見通せる",
+            "joint": "端面と径間の境に隙間が無い",
+            "pier": "s 70 の橋脚は車線の中心から 0.8 m"
+          }
+        }
+      ]
+    },
+    {
+      "id": "decided-2",
+      "start": [35.6582, 139.7364],
+      "views": [
+        {
+          "id": "decided-45021976-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.65821,
+              "lon": 139.736412,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "decided": "決定の表で高架に戻した 45021976 の s 3410.6〜3414（汐留の盛土の始まり）。区間 650 の車線が床版の下を通り、盛土の端面が車線に掛からない"
+          }
+        },
+        {
+          "id": "decided-45021976-street",
+          "camera": "free",
+          "eye": {
+            "lat": 35.658103,
+            "lon": 139.736415,
+            "h": 1.4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.65821,
+            "lon": 139.736412,
+            "h": 2.0,
+            "ref": "ground"
+          },
+          "fov": 60,
+          "expect": {
+            "decided": "街路の目線で同じ所。床版の下に車線が続き、壁・端面が車線に立たない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lane-in-site",
+      "start": [35.6712, 139.7432],
+      "views": [
+        {
+          "id": "lane-in-site-24402611",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.671223,
+              "lon": 139.743196,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "lane": "lane-in-site: 24402611:0 の盛土の脇の幅 50 m の街路（27 m、最短 2.76 m）。車線が盛土の壁に沿う（R1 で直す）"
+          }
+        },
+        {
+          "id": "lane-in-site-895902565-7",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.671242,
+              "lon": 139.743099,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "lane": "lane-in-site: 895902565:7 の盛土に沿う幅 50 m の街路（27 m）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lane-in-site-2",
+      "start": [35.6588, 139.7365],
+      "views": [
+        {
+          "id": "lane-in-site-45021976",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.658815,
+              "lon": 139.736516,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "lane": "lane-in-site: 45021976:23 の盛土の脇の幅 40 m の街路（43 m、最短 0.01 m）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lane-in-site-3",
+      "start": [35.6339, 139.7781],
+      "views": [
+        {
+          "id": "lane-in-site-4848755",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.633924,
+              "lon": 139.778069,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "lane": "lane-in-site: 4848755:0 の盛土に沿う幅 4.3・9 m の街路（最長 52 m、最短 0 m）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lane-in-site-4",
+      "start": [35.6646, 139.7387],
+      "views": [
+        {
+          "id": "lane-in-site-895902565-0",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.664596,
+              "lon": 139.738688,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 60,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "lane": "lane-in-site: 895902565:0 の盛土（s 57.6 の手前）に沿う幅 40 m の街路（35 m、最短 0 m）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a1-shiodome",
+      "start": [35.6611, 139.7609],
+      "views": [
+        {
+          "id": "a1-shiodome-lane0-4955",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.3731
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": -1.4,
+          "expect": {
+            "lane0": "内回り 24402611 の車線 0（左）を run s 4955 から。左に汐留出口 24402125 の分離壁が 1 本だけ立ち、壁の面は車線 0 の左の外側線より外（A1）。手放しの点（s 約 4951）の直後で、出口の床版が車線 0 の上に出ていない",
+            "edge": "車線 0 の左の外側線が分離壁の脇に残る"
+          }
+        },
+        {
+          "id": "a1-shiodome-lane0-4990",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.6732
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": -1.4,
+          "expect": {
+            "lane0": "内回りの車線 0 を s 4990 から。左の分離壁が出口の路面から下へ内回りの路面まで下り、壁と内回りの路面の間に隙間が無い（壁の外面の下端は内回りの面より下）"
+          }
+        },
+        {
+          "id": "a1-shiodome-lane0-5030",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.9734
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": -1.4,
+          "expect": {
+            "lane0": "内回りの車線 0 を s 5030 から。高さの差が 4〜5 m の所で、分離壁が高い壁として立つ（計画 9 節: 見た目はここで判断）"
+          }
+        },
+        {
+          "id": "a1-shiodome-exit-right-100",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.5833
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": 1.875,
+          "expect": {
+            "lane1": "汐留出口 24402125 の右の車線（分離壁の側）を s 100 から。右の壁は細い分離壁（幅 0.27〜0.5 m）で、壁の内面は車線の縁の外",
+            "edge": "右の外側線が壁の脇に残る"
+          }
+        },
+        {
+          "id": "a1-shiodome-exit-right-150",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.8369
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": 1.875,
+          "expect": {
+            "lane1": "出口の右の車線を s 150 から。分離壁の天端の高さは壁高欄と同じで、先で幅 0.5 m の壁になる"
+          }
+        },
+        {
+          "id": "a1-shiodome-top",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.5446
+          },
+          "altitudeM": 40,
+          "pitchDeg": 90,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "真上から: 出口と内回りの間に壁が 1 本。手放しの点から先で、どちらの床版も相手の車線に掛からない"
+          }
+        },
+        {
+          "id": "a1-shiodome-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:33",
+            "share": 0.5446
+          },
+          "altitudeM": 25,
+          "pitchDeg": 40,
+          "angleDeg": 60,
+          "fov": 55,
+          "expect": {
+            "divider": "斜めから: 分離壁の外面が内回りの路面まで下り、宙に浮いた壁・開いた端面・隙間が無い"
+          }
+        },
+        {
+          "id": "a1-shiodome-under",
+          "camera": "free",
+          "eye": {
+            "lat": 35.661303,
+            "lon": 139.760744,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.661218,
+            "lon": 139.760903,
+            "h": 7.9,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402125:0",
+            "share": 0.7101
+          },
+          "fov": 60,
+          "expect": {
+            "back": "出口の外（左）から桁の下をのぞく: 床版の下面と桁は分離壁の外面で止まり、内回りの側へ出ていない。壁の裏（外面）が内回りの床版まで下りている"
+          }
+        },
+        {
+          "id": "a1-45068172-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068172:1",
+            "share": 0.5727
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "expect": {
+            "divider": "汐留入口 45068172 と外回り 45021976 の分離壁（幅 0.5 m、s 266〜284）。壁の面は車線の縁の外"
+          }
+        },
+        {
+          "id": "a1-45068172-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068172:1",
+            "share": 0.5727
+          },
+          "altitudeM": 30,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "45068172 | 45021976 の分離壁を俯瞰で。開いた端面・隙間が無い"
+          }
+        },
+        {
+          "id": "a1-shiodome-exit-right-80",
+          "camera": "free",
+          "eye": {
+            "lat": 35.660765,
+            "lon": 139.7605439,
+            "h": 9.31,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6608884,
+            "lon": 139.7606348,
+            "h": 8.66,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "lane1": "出口 24402125 の右の車線の目 s 80 から手放しの点（s 93.8）へ。蹴上げ（約 0.15 m）と分離壁の始まり"
+          }
+        },
+        {
+          "id": "a1-shiodome-wall-end",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6614154,
+            "lon": 139.7611576,
+            "h": 14.54,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6615321,
+            "lon": 139.7611814,
+            "h": 4.95,
+            "ref": "tp"
+          },
+          "fov": 55,
+          "expect": {
+            "end": "内回り s 5040 の、汐留の分離壁の終わりへ寄せた斜め（divider-jog 0.5 m）。高い壁の面に暗いくさびが無く、端面が閉じている"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a1-haneda",
+      "start": [35.6486, 139.7581],
+      "views": [
+        {
+          "id": "a1-thin-45554540-lower-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6475156,
+            "lon": 139.7574502,
+            "h": 14.3,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6476651,
+            "lon": 139.7575263,
+            "h": 14.19,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "lane0": "45554540 の車線 0（下）の目 s 7262 から、45019020 の細い分離壁の本体の脇。壁の面が車線の縁のすぐ外、下端と路面の間に隙間が無い（落差 3.5 m）"
+          }
+        },
+        {
+          "id": "a1-thin-45019020-upper-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.647477,
+            "lon": 139.7573865,
+            "h": 16.6,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.647626,
+            "lon": 139.7574637,
+            "h": 14.89,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "lane1": "45019020 の右の車線（上）の目 s 4052 から、細い分離壁の脇"
+          }
+        },
+        {
+          "id": "a1-thin-45019020-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45019020:40",
+            "share": 0.7866
+          },
+          "altitudeM": 35,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "45019020 | 45554540 の細い分離壁を俯瞰で。壁が 1 本で、両方の車線に入らない"
+          }
+        },
+        {
+          "id": "a1-thin-45019020-under",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6475996,
+            "lon": 139.7572591,
+            "h": 2.85,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6475371,
+            "lon": 139.757438,
+            "h": 13.35,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "back": "45019020 の外（左）の地面から桁の下をのぞいて分離壁の裏へ。床版と桁が壁の外面の手前で止まり、壁の外面が 45554540 の路面まで下りる。暗いくさびが無い"
+          }
+        },
+        {
+          "id": "a1-step-45019020-lower-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6475987,
+            "lon": 139.7574923,
+            "h": 14.63,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6477481,
+            "lon": 139.7575688,
+            "h": 14.27,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "lane0": "45554540 の車線 0（下）の目 s 7272 から、45019020 との段（s 7287〜7289）の脇。上の壁（高さ 7 cm 以下）が車線の縁の外"
+          }
+        },
+        {
+          "id": "a1-step-45019020-upper-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6475929,
+            "lon": 139.7574464,
+            "h": 15.69,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6477418,
+            "lon": 139.7575244,
+            "h": 14.37,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "lane1": "45019020 の右の車線（上）の目 s 4066 から段（s 4080.8〜4082.8）へ。細い壁が低い壁になって一体の区間へ続く。端面が閉じている"
+          }
+        },
+        {
+          "id": "a1-step-45019020-top",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6477175,
+            "lon": 139.7575324,
+            "h": 33.83,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6477183,
+            "lon": 139.7575328,
+            "h": 13.83,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "step": "真上（s 4081.8）から 45019020 | 45554540 の段。車線の縁の間の低い壁、穴・針状の面が無い"
+          }
+        },
+        {
+          "id": "a1-step-45019020-oblique",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6476706,
+            "lon": 139.7573923,
+            "h": 21.19,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6477175,
+            "lon": 139.7575324,
+            "h": 13.83,
+            "ref": "tp"
+          },
+          "fov": 55,
+          "expect": {
+            "step": "斜めから 45019020 | 45554540 の段の低い壁と、細い壁から低い壁へ変わる所の端面"
+          }
+        },
+        {
+          "id": "a1-step-45021972-upper-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45021972:3",
+            "share": 0.8244
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": -1.4,
+          "expect": {
+            "lane0": "45021972 の車線 0。左の 4848762 との壁なしの段（nose-step、s 642〜650、段 0.16 m、前後は 1 枚の床版）。8 m の窓に壁が 1 本も立たない"
+          }
+        },
+        {
+          "id": "a1-step-45021972-lower-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4848762:2",
+            "share": 0.2629
+          },
+          "distanceM": 20,
+          "fov": 60,
+          "lateralM": 1.875,
+          "expect": {
+            "lane1": "4848762 の右の車線（段の下の側）で、45021972 との段の脇を通る。段が車線の縁の外"
+          }
+        },
+        {
+          "id": "a1-step-45021972-top",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6495057,
+            "lon": 139.7586383,
+            "h": 35.71,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6495049,
+            "lon": 139.7586379,
+            "h": 15.71,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "step": "真上（s 642）から 45021972 | 4848762 の段（8 m）。高さ 1 cm の低い壁、穴が無い"
+          }
+        },
+        {
+          "id": "a1-step-45021972-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45021972:3",
+            "share": 0.7732
+          },
+          "altitudeM": 12,
+          "pitchDeg": 40,
+          "angleDeg": -90,
+          "fov": 55,
+          "expect": {
+            "step": "斜めから 45021972 | 4848762 の段の蹴上げ（0.16 m）"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-lower-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45021972:3",
+            "share": 0.6255
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "lateralM": -1.4,
+          "expect": {
+            "lane0": "45021972 の車線 0（下の床版）。左に 4848762 の分離壁（細い所 s 504〜522、幅 0.32〜0.5 m）が車線の縁のすぐ外に立つ。壁の下端と路面の間に隙間が無い"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-upper-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6498641,
+            "lon": 139.7588407,
+            "h": 18.03,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6497146,
+            "lon": 139.7587646,
+            "h": 16.79,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "lane1": "4848762 の右の車線（上）の目 s 497 から、細い分離壁（s 504〜522）の脇"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4848762:2",
+            "share": 0.1006
+          },
+          "altitudeM": 35,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "4848762 | 45021972 の分離壁を俯瞰で"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-under",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6496759,
+            "lon": 139.7589351,
+            "h": 4.25,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6497372,
+            "lon": 139.7587555,
+            "h": 15.25,
+            "ref": "tp"
+          },
+          "fov": 60,
+          "expect": {
+            "back": "4848762 の外の地面から桁の下をのぞいて分離壁の裏へ。路面の色の三角が無い"
+          }
+        },
+        {
+          "id": "a1-thin-45019020-start-upper",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6473467,
+            "lon": 139.7573117,
+            "h": 18.01,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.647407,
+            "lon": 139.7573718,
+            "h": 16.43,
+            "ref": "tp"
+          },
+          "fov": 55,
+          "expect": {
+            "start": "上の床版から分離壁の始まり（s 4044.3）へ寄る。壁が 0.75 m 跳ぶ所（divider-jog）の端面が閉じている"
+          }
+        },
+        {
+          "id": "a1-thin-45019020-start-lower",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6473644,
+            "lon": 139.7573786,
+            "h": 13.66,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6474422,
+            "lon": 139.7573938,
+            "h": 13.66,
+            "ref": "tp"
+          },
+          "fov": 55,
+          "expect": {
+            "start": "下の床版（45554540）から分離壁の始まり（s 7252.5）へ寄る。上の床版の張り出しから分離壁へ変わる所"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-start",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6499861,
+            "lon": 139.7588832,
+            "h": 35.47,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6499853,
+            "lon": 139.7588828,
+            "h": 17.46,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "start": "分離壁の始まり（4848762:1 の s 482.4、divider-jog 0.75 m）の真上。端面が閉じている"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-start-upper",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6500886,
+            "lon": 139.7589544,
+            "h": 19.37,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6499602,
+            "lon": 139.7588736,
+            "h": 17.82,
+            "ref": "tp"
+          },
+          "fov": 55,
+          "expect": {
+            "start": "4848762 の右の車線（上）の目 s 470 から、分離壁の始まり（4848762:1 の s 482.4）へ寄る。壁が 0.75 m 跳ぶ所（divider-jog）の端面が閉じていて、跳んだ先の壁が外側線の外にある"
+          }
+        },
+        {
+          "id": "a1-thin-4848762-start-lower",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6501107,
+            "lon": 139.7589227,
+            "h": 16,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6499721,
+            "lon": 139.7588718,
+            "h": 16.31,
+            "ref": "tp"
+          },
+          "fov": 55,
+          "expect": {
+            "start": "45021972 の車線 0（下）の目 s 570 から、4848762 の分離壁の始まりへ。上の床版の張り出しから分離壁へ変わる所に隙間・針状の面が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a1-pairs",
+      "start": [35.6525, 139.7597],
+      "views": [
+        {
+          "id": "a1-24402611-25-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24402611:25",
+            "share": 0.8631
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "expect": {
+            "divider": "内回り 24402611 と 45554540 の分離壁（幅 0.5 m、s 4098.9〜4101.2 の短い区間）。壁の端面が閉じ、針状の面が無い"
+          }
+        },
+        {
+          "id": "a1-24402611-25-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402611:25",
+            "share": 0.8631
+          },
+          "altitudeM": 25,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "24402611 | 45554540 の短い分離壁を俯瞰で"
+          }
+        },
+        {
+          "id": "a1-overlap-45554540-813455519",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45554540:32",
+            "share": 0.9761
+          },
+          "altitudeM": 30,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "same": "45554540 | 813455519（s 7725、車線が重なる g < 0）: A1 は触らない。main と同じ絵"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a1-bay",
+      "start": [35.6349, 139.7705],
+      "views": [
+        {
+          "id": "a1-45019020-8-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45019020:8",
+            "share": 0.3249
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "expect": {
+            "divider": "45019020 と 4848755 の短い分離壁（幅 0.5 m、s 1820〜1822）"
+          }
+        },
+        {
+          "id": "a1-45019020-8-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45019020:8",
+            "share": 0.3249
+          },
+          "altitudeM": 25,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "45019020 | 4848755 の分離壁を俯瞰で"
+          }
+        },
+        {
+          "id": "a1-4848762-34-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4848762:34",
+            "share": 0.6377
+          },
+          "distanceM": 15,
+          "fov": 60,
+          "expect": {
+            "divider": "4848762 と 4848889 の短い分離壁（幅 0.5 m、s 2993〜2997）"
+          }
+        },
+        {
+          "id": "a1-4848762-34-overhead",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4848762:34",
+            "share": 0.6377
+          },
+          "altitudeM": 25,
+          "pitchDeg": 70,
+          "angleDeg": 0,
+          "fov": 50,
+          "expect": {
+            "divider": "4848762 | 4848889 の分離壁を俯瞰で"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-24039751",
+      "start": [35.671975, 139.744674],
+      "views": [
+        {
+          "id": "end-24039751-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "24039751:1",
+            "share": 1
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "lateralM": -1.6,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "霞が関の掘割の端（擁壁の天端まで立つ壁、高さ 3.43 m）へ車線 0 で向かう運転席、端の 40 m 手前から"
+          }
+        },
+        {
+          "id": "end-24039751-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24039751:1",
+            "share": 1
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 160,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "掘割の端: 壁の先に地形の穴の続きが見えないか（見えたら直さずに報告、R1-4a）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-24402609",
+      "start": [35.671894, 139.744697],
+      "views": [
+        {
+          "id": "end-24402609-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.671801,
+            "lon": 139.744258,
+            "h": 13.09,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.671894,
+            "lon": 139.744697,
+            "h": 14.69,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "24402609:0",
+            "share": 0
+          },
+          "fov": 60,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "霞が関の盛土の端を、端の 40 m 先から振り返る（端が run の始まり）"
+          }
+        },
+        {
+          "id": "end-24402609-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "24402609:0",
+            "share": 0
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 20,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "端の先の地形・街路とのつながりが不自然でない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-4848762",
+      "start": [35.628853, 139.780332],
+      "views": [
+        {
+          "id": "end-4848762-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "4848762:42",
+            "share": 1
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "lateralM": -1.6,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "台場の坑口の手前の高架の端（cut へ入る所）へ車線 0 で向かう運転席、端の 40 m 手前から"
+          }
+        },
+        {
+          "id": "end-4848762-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "4848762:42",
+            "share": 1
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 160,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "端の先の地形・街路とのつながりが不自然でない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-45068169",
+      "start": [35.66287, 139.762405],
+      "views": [
+        {
+          "id": "end-45068169-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.662413,
+            "lon": 139.762041,
+            "h": 3.74,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.66287,
+            "lon": 139.762405,
+            "h": 3.99,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0
+          },
+          "fov": 60,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "汐留の取付け（対向の組の片方）を、端の 40 m 先から振り返る（端が run の始まり）"
+          }
+        },
+        {
+          "id": "end-45068169-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068169:0",
+            "share": 0
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 20,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "端の先の地形・街路とのつながりが不自然でない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-45068170",
+      "start": [35.662904, 139.762332],
+      "views": [
+        {
+          "id": "end-45068170-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45068170:0",
+            "share": 1
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "lateralM": -1.6,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "汐留の取付け（対向の組の片方、坑口の手前）へ車線 0 で向かう運転席、端の 40 m 手前から"
+          }
+        },
+        {
+          "id": "end-45068170-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45068170:0",
+            "share": 1
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 160,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "端の先の地形・街路とのつながりが不自然でない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-45554541",
+      "start": [35.576499, 139.747581],
+      "views": [
+        {
+          "id": "end-45554541-driver",
+          "camera": "free",
+          "eye": {
+            "lat": 35.576832,
+            "lon": 139.747413,
+            "h": 5.78,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.576499,
+            "lon": 139.747581,
+            "h": 5.56,
+            "ref": "tp"
+          },
+          "target": {
+            "expressway": "45554541:0",
+            "share": 0
+          },
+          "fov": 60,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "1 号羽田線の地平 run の始まり（盛土）を、端の 40 m 先から振り返る（端が run の始まり）"
+          }
+        },
+        {
+          "id": "end-45554541-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45554541:0",
+            "share": 0
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 20,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "端の先の地形・街路とのつながりが不自然でない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-5213324",
+      "start": [35.576535, 139.747688],
+      "views": [
+        {
+          "id": "end-5213324-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "5213324:11",
+            "share": 1
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "lateralM": -1.6,
+          "expect": {
+            "wall": "端の壁（R1-1b）が車線の全幅に立ち、両側の壁高欄に隙間なく付く。天端は壁高欄と同じか高く、床版の端の先へ出ていない",
+            "what": "1 号羽田線の盛土の端へ車線 0 で向かう運転席、端の 40 m 手前から"
+          }
+        },
+        {
+          "id": "end-5213324-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "5213324:11",
+            "share": 1
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 160,
+          "fov": 50,
+          "expect": {
+            "back": "外から斜め上: 壁の裏の面（コンクリート）、桁・盛土・擁壁の端面が閉じ、桁の中・床版の下が見えない",
+            "beyond": "端の先の地形・街路とのつながりが不自然でない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-pairs",
+      "start": [35.671934, 139.744686],
+      "views": [
+        {
+          "id": "end-kasumigaseki-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.671934,
+              "lon": 139.744686,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 70,
+          "pitchDeg": 90,
+          "fov": 50,
+          "expect": {
+            "pair": "並んだ 2 つの端（24039751:end の掘割、24402609:start の盛土）を真上から。どちらも端の壁で閉じ、床版の端の先に何も出ていない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-end-pairs-2",
+      "start": [35.662887, 139.762368],
+      "views": [
+        {
+          "id": "end-shiodome-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.662887,
+              "lon": 139.762368,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 70,
+          "pitchDeg": 90,
+          "fov": 50,
+          "expect": {
+            "pair": "汐留の対向の組（45068169:start、45068170:end）の端を真上から。2 つの壁が真ん中の壁高欄に付き、隙間が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1b-ground-end",
+      "start": [35.629145, 139.7801],
+      "views": [
+        {
+          "id": "ground-end-45019020-driver",
+          "camera": "driver",
+          "target": {
+            "expressway": "45019020:0",
+            "share": 0.3
+          },
+          "distanceM": 40,
+          "fov": 60,
+          "lateralM": -1.6,
+          "expect": {
+            "ground": "地面で道が続く本線の端 45019020:start（比較用）: 壁が立たず、地面の道から床版へ段なく上がる"
+          }
+        },
+        {
+          "id": "ground-end-45019020-oblique",
+          "camera": "overhead",
+          "target": {
+            "expressway": "45019020:0",
+            "share": 0
+          },
+          "altitudeM": 30,
+          "pitchDeg": 35,
+          "angleDeg": 20,
+          "fov": 50,
+          "expect": {
+            "ground": "地面の端を外から斜め上: 壁が無く、路面が地面とつながる"
+          }
+        }
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "name": "deck-road-luma-day",
+      "from": {
+        "view": "deck-driver-40",
+        "probe": "road",
+        "stat": "mean",
+        "look": "day"
+      },
+      "min": 45,
+      "max": 170,
+      "unit": "luma",
+      "note": "クリップ検出用（白飛び・真っ黒の検出で、見た目の良し悪しではない）。下限 45 は sRGB の輝度で暗部が潰れ始める目安、上限 170 は舗装（アルベド 0.1 前後）が昼の露出で白飛びに近い目安。値 100 前後"
+    },
+    {
+      "name": "deck-road-night-over-day",
+      "from": {
+        "view": "deck-chase",
+        "probe": "road",
+        "stat": "mean",
+        "look": "night",
+        "over": "day"
+      },
+      "min": 0.03,
+      "max": 0.6,
+      "note": "クリップ検出用。後方追従（前照灯あり）の自車の前の舗装の夜 / 昼の平均輝度。下限 0.03 は前照灯が当たっていない（真っ黒）ことの検出で、0 周目の自車を隠した運転席の 0.025 を下回る値として置いた。上限 0.6 は夜が昼並みに明るい（照明の誤り）ことの検出。根拠は法令ではなく画素の目安"
+    },
+    {
+      "name": "deck-marking-contrast-day",
+      "from": {
+        "view": "deck-driver-40",
+        "probe": "road",
+        "stat": "contrast",
+        "look": "day"
+      },
+      "min": 0.25,
+      "note": "クリップ検出用。昼の運転席の路面の (p99 − p50) / p50。区画線が舗装に埋もれたこと（線が消えた・舗装が白飛び）の検出で、下限 0.25 は線と舗装の輝度差が 25 % を切ると目で線が拾いにくくなる目安"
+    },
+    {
+      "name": "deck-rain-night-over-day",
+      "from": {
+        "view": "deck-driver-40",
+        "probe": "road",
+        "stat": "mean",
+        "look": "rain-night",
+        "over": "day"
+      },
+      "min": 0.02,
+      "max": 0.35,
+      "note": "クリップ検出用。雨の夜の舗装（映り込みを含む）の昼に対する比。上限 0.35 は濡れの映り込みが白飛びして昼に近づくことの検出、下限 0.02 は真っ黒の検出"
+    },
+    {
+      "name": "girder-night-over-day",
+      "from": {
+        "view": "deck-below",
+        "probe": "girder",
+        "stat": "mean",
+        "look": "night",
+        "over": "day"
+      },
+      "min": 0.01,
+      "max": 0.7,
+      "note": "クリップ検出用。高架下の桁の夜 / 昼の輝度の比（0.01〜0.7: 真っ黒・昼並みの検出）"
+    },
+    {
+      "name": "parapet-luma-day",
+      "from": {
+        "view": "deck-side",
+        "probe": "parapet",
+        "stat": "mean",
+        "look": "day"
+      },
+      "min": 60,
+      "max": 230,
+      "unit": "luma",
+      "note": "クリップ検出用。昼の横から見た壁高欄・床版の側面の平均輝度（60〜230: 暗すぎ・白飛びの検出）。矩形の上に背景が少し入る"
+    }
+  ]
+}

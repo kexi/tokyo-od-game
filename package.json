@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "preinstall": "npx --yes only-allow@1.2.2 pnpm",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
@@ -14,8 +15,7 @@
     "fmt:check": "oxfmt --check",
     "test": "vitest run",
     "data": "tsx scripts/fetch-data.ts",
-    "regs": "tsx scripts/regulations.ts",
-    "preinstall": "npx only-allow pnpm"
+    "regs": "tsx scripts/regulations.ts"
   },
   "dependencies": {
     "3d-tiles-renderer": "^0.5.3",
@@ -32,7 +32,6 @@
     "@types/node": "^24.19.1",
     "@webgpu/types": "^0.1.74",
     "geotiff": "^3.0.5",
-    "only-allow": "1.2.1",
     "oxfmt": "^0.68.0",
     "oxlint": "^1.86.0",
     "tsx": "^4.23.15",
@@ -44,5 +43,5 @@
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@11.22.0"
+  "packageManager": "pnpm@12.26.0"
 }

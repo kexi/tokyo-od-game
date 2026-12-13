@@ -16,6 +16,8 @@ for (const [key, value] of Object.entries({
   start: "35.681236,139.767125",
   time: "night",
   weather: "rain",
+  // The cap's cars at any hour (main.ts ?traffic=full): the baselines were taken with a full road.
+  traffic: "full",
 }))
   url.searchParams.set(key, value);
 const report = {
@@ -172,7 +174,7 @@ try {
     Math.abs(report.warp.origin.lon - 139.7671) < 0.00001;
   if (!isLatestOrigin) throw new Error("obsolete warp changed the final origin");
   report.errors = await browser.evaluate(
-    "__game.debug.logs.query({event:/uncaught_error|road_worker_failed|road_network_failed|log_schema_invalid/})",
+    "__game.debug.logs.query({event:/uncaught_error|road_worker_failed|road_network_failed|pavements_failed|log_schema_invalid/})",
   );
   await browser.screenshot(join(out, "night-rain.png"));
   writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));

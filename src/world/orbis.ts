@@ -9,6 +9,7 @@ import {
   MeshStandardMaterial,
   OneFactor,
   Sprite,
+  type SpriteMaterial,
   SRGBColorSpace,
   Vector3,
   type BufferGeometry,
@@ -17,13 +18,13 @@ import {
   type Object3D,
   type Quaternion,
   type Scene,
-  type Node,
-  SpriteNodeMaterial,
-} from "../gpu";
+} from "three";
 import { RoadInstances } from "./roadInstances";
-import { materialColor, materialOpacity, sRGBTransferEOTF, sRGBTransferOETF, vec4 } from "../gpu/shader";
+import { laneLeftEdge, laneWidth as laneWidthOf } from "./laneChange";
+import { type Node, SpriteNodeMaterial } from "three/webgpu";
+import { materialColor, materialOpacity, sRGBTransferEOTF, sRGBTransferOETF, vec4 } from "three/tsl";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLTFLoader } from "../gpu/gltf";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
@@ -32,6 +33,9 @@ import { isExpresswayClass, parseOrbis, type OrbisEntry, type OrbisSign } from "
 import { dayKey, planPortable, type GameDay, type School } from "./portableOrbis";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import { sharedDraco } from "../render/draco";
+import { isExpressway as isExpresswayRoad } from "./roadClass";
+import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
+import { retireObject } from "../render/retire";
 
 /**
  * 速度違反自動取締装置 (オービス) on the streets: OSM speed cameras (public/data/police.json, built by
@@ -46,7 +50,6 @@ import { sharedDraco } from "../render/draco";
 const RANGE = 1300; // m from the frame origin: the road graph's reach
 const MATCH = 30; // a device further than this from any matching road is not placed
 const SIGN_MATCH = 25;
-const LANE_W = 3.25; // lane width when only the carriageway width is known
 const SPEED_OVER = 30; // 一般道: the 赤切符 range fixed cameras are set for
 const SPEED_OVER_EXPRESSWAY = 40;
 const COOLDOWN_MS = 15000;
@@ -66,8 +69,10 @@ export type OrbisSite = {
   /** Fixed gantry or pole (OSM), or a 可搬式 unit the game set up for the day. */
   kind: "gantry" | "pole" | "portable";
   lanes: number;
-  /** Lateral (left of travel) of the kerb the lanes are counted from, and their width. */
+  /** Lateral (left of travel) of the kerb, where the poles stand (the GSI 幅員's edge). */
   kerb: number;
+  /** Lateral of the left edge line the lanes are counted from, and their width (laneChange.ts). */
+  laneEdge: number;
   laneWidth: number;
   expressway: boolean;
   /** Limit and the excess that fires the camera (km/h). */
@@ -119,18 +124,19 @@ function matchRoad(
   return best;
 }
 
-/** Lanes the travel direction has on a segment: from OSM, JARTIC 車両通行帯, or the width. */
-export function lanesFor(seg: Segment, mapped: number): { lanes: number; span: number } {
-  const span = seg.oneway !== 0 ? seg.line.width : seg.line.width / 2;
-  // Never narrower than 2.5 m a lane, whatever the source says (GSI widths are coarse).
-  const fit = Math.max(1, Math.floor(span / 2.5));
-  const given = mapped > 0 ? mapped : seg.lanes > 1 ? seg.lanes : Math.round(span / LANE_W);
-  return { lanes: Math.min(Math.max(1, given), fit, 6), span };
+/**
+ * The lanes a device covers on a segment: the street's own (laneChange.ts resolveSection: JARTIC,
+ * OSM lanes, the width), so the gantry's lane boxes sit over the painted lanes. Why not the lanes
+ * OSM maps on the camera's way (OrbisEntry.lanes) any more: the segment's section already took
+ * OSM's lanes for the way, and a second count put a box over a painted line (road-model.md).
+ */
+export function lanesFor(seg: Segment): { lanes: number; laneEdge: number; laneWidth: number } {
+  return { lanes: seg.lanes, laneEdge: laneLeftEdge(seg), laneWidth: laneWidthOf(seg) };
 }
 
 /**
  * Where each device stands on the current road graph, and which way it looks. Elevated devices
- * (首都高 viaducts) and those with no matching road are left out; expressway devices only match
+ * (the 都市高速 viaducts) and those with no matching road are left out; expressway devices only match
  * expressway segments and street devices only streets. The enforced direction is OSM's when known,
  * else a JARTIC one-way, else the side of the road the device stands at (left-hand traffic), else
  * both directions.
@@ -147,7 +153,7 @@ export function planSites(
     const p = frame.toLocal(entry.lat, entry.lon, frame.origin.h).setY(0);
     if (Math.hypot(p.x, p.z) > range) continue;
     const isExpressway = isExpresswayClass(entry.road);
-    const accept = (seg: Segment) => (seg.line.kind === "highway") === isExpressway;
+    const accept = (seg: Segment) => isExpresswayRoad(seg.line) === isExpressway;
     const bearing = entry.bearing === null ? null : bearingVector(entry.bearing);
     const hit = matchRoad(graph, p, MATCH, accept, bearing);
     if (!hit) continue;
@@ -160,7 +166,7 @@ export function planSites(
           ? [hit.lateral > 0 ? 1 : -1]
           : [1, -1];
     for (const dir of dirs) {
-      const { lanes, span } = lanesFor(seg, entry.lanes);
+      const { lanes, laneEdge, laneWidth } = lanesFor(seg);
       const s = clearSpot(graph, seg, hit.s, dir);
       const { pos, dir: along } = graph.sample(seg, s);
       sites.push({
@@ -173,7 +179,8 @@ export function planSites(
         kind: lanes >= 2 ? "gantry" : "pole",
         lanes,
         kerb: seg.line.width / 2,
-        laneWidth: span / lanes,
+        laneEdge,
+        laneWidth,
         expressway: isExpressway,
         limit: speedLimit(seg),
         threshold: isExpressway ? SPEED_OVER_EXPRESSWAY : SPEED_OVER,
@@ -285,7 +292,7 @@ export function planWarnings(
     const points =
       own.length === 0 ? entry.signs : entry.signs.filter((sg) => own.some((site) => isFor(sg, site)));
     const isExpressway = isExpresswayClass(entry.road);
-    const accept = (seg: Segment) => (seg.line.kind === "highway") === isExpressway;
+    const accept = (seg: Segment) => isExpresswayRoad(seg.line) === isExpressway;
     for (const [lon, lat, bearing, before] of points) {
       const p = frame.toLocal(lat, lon, frame.origin.h).setY(0);
       if (Math.hypot(p.x, p.z) > range) continue;
@@ -321,7 +328,7 @@ export function crossing(site: OrbisSite, prev: Vector3, cur: Vector3): number |
   const qz = prev.z + mz * f - site.line.z;
   const left = leftOf(site.travel, 1);
   const lateral = qx * left.x + qz * left.z;
-  const fromKerb = site.kerb - lateral;
+  const fromKerb = site.laneEdge - lateral;
   const isCovered = fromKerb >= -0.5 && fromKerb <= site.lanes * site.laneWidth + 0.3;
   if (!isCovered) return null;
   return Math.min(site.lanes - 1, Math.max(0, Math.floor(fromKerb / site.laneWidth)));
@@ -338,7 +345,7 @@ export function photographs(site: OrbisSite, prev: Vector3, cur: Vector3, kmh: n
 }
 
 /** Lateral (left of travel) of lane k's centre. */
-const laneCentre = (site: OrbisSite, k: number) => site.kerb - (k + 0.5) * site.laneWidth;
+const laneCentre = (site: OrbisSite, k: number) => site.laneEdge - (k + 0.5) * site.laneWidth;
 
 type Part = Array<{ geometry: BufferGeometry; material: Material }>;
 type Kit = {
@@ -387,9 +394,11 @@ function glowTexture(): CanvasTexture {
  * The strobe's glow: an additive sprite (colour × the glow texture, faded by opacity) that shows as
  * the WebGL version's did over a dark scene, whatever the exposure. WebGL drew it untonemapped onto
  * the 8-bit canvas with the blend src·alpha + dst, adding the encoded colour × alpha; here the
- * sprite adds the radiance that the frame's ACES shows as that much over black
+ * sprite adds the radiance that the frame's tone map shows as that much over black
  * (render/untonemapped.ts). Over a lit scene it adds in radiance, so it brightens less than on the
- * canvas (ACES compresses the sum), as light does.
+ * canvas (the tone map compresses the sum), as light does. AgX's negative channels are clamped to 0
+ * here (NodeMaterial does), so its red core shows paler, (242, 120, 100) for (255, 48, 32): added
+ * signed, the light would take green and blue away from the scene behind it.
  * How the blend adds that radiance as it is: CustomBlending One + One for the colour (the
  * AdditiveBlending of an unpremultiplied material would multiply it by alpha again, and its
  * premultiplied form multiplies in the shader); the alpha adds as AdditiveBlending's does.
@@ -402,11 +411,14 @@ function glowMaterial(): SpriteNodeMaterial {
     // An additive layer mixed toward the haze would add the haze's colour; a 5 m glow needs no fog.
     fog: false,
   });
-  const base = materialColor;
+  // colour × map (three's materialColor is a vec4 with a map; the cast only quiets the vec3 in its
+  // type, as in streetLights.ts), and its alpha × the fading opacity.
+  const base = vec4(materialColor as unknown as Node<"vec4">);
   const alpha = base.a.mul(materialOpacity);
   const encoded = sRGBTransferOETF(base.rgb) as Node<"vec3">;
   const overBlack = sRGBTransferEOTF(encoded.mul(alpha)) as Node<"vec3">;
-  // The fragment shader applies opacity to the map alpha once.
+  // The map's alpha: three multiplies colorNode's alpha by the opacity (setupDiffuseColor), so the
+  // output alpha is `alpha`, as the sprite's was.
   material.colorNode = vec4(untonemapped(overBlack), base.a);
   material.blending = CustomBlending;
   material.blendEquation = AddEquation;
@@ -437,6 +449,8 @@ export class OrbisDevices {
   private flashes: Array<{ lens: LensRef; at: number; glow: Sprite; material: SpriteNodeMaterial }> = [];
   private fired = new Map<number, number>();
   private body: RAPIER.RigidBody | null = null;
+  /** The posts' feet as last stood up (x, z), for what hangs over the street (signboards.ts). */
+  feet: ReadonlyArray<{ x: number; z: number }> = [];
   // The lens shows its instance colour as it is (the WebGL `toneMapped: false`, which
   // WebGPURenderer ignores: render/untonemapped.ts).
   private readonly lensMaterial = new UntonemappedBasicMaterial();
@@ -564,13 +578,14 @@ export class OrbisDevices {
   }
 
   /** Fire a lane's strobe (also used to stage screenshots); portable sites follow the fixed ones. */
-  flash(siteIndex: number, lane: number, now = performance.now()): void {
+  flash(siteIndex: number, lane: number, now: number): void {
     const lens = this.lensOf[siteIndex]?.[lane];
     if (!lens) return;
     const m = new Matrix4();
     lens.mesh.getMatrixAt(lens.index, m);
     const material = this.glowMaterial.clone();
-    const glow = new Sprite(material);
+    // three's types take a SpriteMaterial only; WebGPURenderer draws a sprite with its node form.
+    const glow = new Sprite(material as unknown as SpriteMaterial);
     // Just in front of the window, so the burst is not hidden inside the housing.
     glow.position
       .copy(lens.centre)
@@ -594,7 +609,7 @@ export class OrbisDevices {
       touched.add(f.lens.mesh);
       if (isOver) {
         f.lens.mesh.setColorAt(f.lens.index, LENS_REST);
-        this.scene.remove(f.glow);
+        retireObject(f.glow);
         f.material.dispose();
         return false;
       }
@@ -643,7 +658,7 @@ export class OrbisDevices {
     for (const m of this.meshes) this.scene.remove(m);
     this.meshes = [];
     this.lensOf = [];
-    for (const f of this.flashes) this.scene.remove(f.glow);
+    for (const f of this.flashes) retireObject(f.glow);
     this.flashes = [];
     if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
@@ -684,7 +699,7 @@ export class OrbisDevices {
         poles.push({ pos: base, height: 7.1, radius: 0.2 });
         // Across to half a metre past the last lane; a second pole on a one-way carriageway's far
         // kerb when the span is long (on a two-way road the far side is the oncoming traffic).
-        const far = site.kerb - site.lanes * site.laneWidth - 0.5;
+        const far = site.laneEdge - site.lanes * site.laneWidth - 0.5;
         const length = site.kerb + 1 - far;
         const beamAt = base.clone().setY(base.y + k.beamY);
         lists.beam.push(basis(site.travel, beamAt, length));
@@ -750,10 +765,20 @@ export class OrbisDevices {
       for (let i = 0; i < lists.portable.length; i++)
         this.lensOf[this.sites.length + i] = [{ mesh: lenses, index: i, centre: pk.lensCentre, glow: 3 }];
     }
+    this.feet = poles.map(({ pos }) => ({ x: pos.x, z: pos.z }));
     // Poles are solid for cars and people (not for ground probes), as the signal poles are.
     if (poles.length === 0) return;
     this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const decks = this.last ? new DeckOverhead(this.last.graph) : null;
     for (const { pos, height, radius } of poles) {
+      // A pole whose top reaches an expressway deck over it gets no collider: a car on the deck
+      // would stop on it (deckOverhead.ts). Why only the collider: the camera and its 予告看板 are
+      // part of the law's record (orbis_placed) and keep their places.
+      const isIntoDeck =
+        decks !== null &&
+        !decks.isEmpty &&
+        poleReachesDeck(decks.surfacesOver(pos.x, pos.z, MAX_MARGIN), pos.y, pos.y + height);
+      if (isIntoDeck) continue;
       this.world.createCollider(
         RAPIER.ColliderDesc.cylinder(height / 2, radius)
           .setTranslation(pos.x, pos.y + height / 2, pos.z)

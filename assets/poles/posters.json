@@ -1,0 +1,667 @@
+{
+  "sheet": {
+    "paper": {
+      "face": [256, 384],
+      "columns": 4,
+      "rows": 4
+    },
+    "plate": {
+      "face": [128, 384],
+      "columns": 8,
+      "rows": 1
+    }
+  },
+  "paper": [
+    {
+      "id": "loan-yellow",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#f6e04c",
+      "lines": [
+        {
+          "text": "即日融資",
+          "size": 0.2,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "他社で断られた方",
+          "size": 0.075,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "ご相談ください",
+          "size": 0.075,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "審査なし・電話一本",
+          "size": 0.08,
+          "ink": "#fbfaf4",
+          "band": "#c81d1d"
+        },
+        {
+          "text": "TEL 03-0472-1186",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "loan-pink",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#f6b9cb",
+      "lines": [
+        {
+          "text": "お金",
+          "size": 0.17,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "貸します",
+          "size": 0.13,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "主婦・年金の方OK",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "即日 ご融資",
+          "size": 0.09,
+          "ink": "#fbfaf4",
+          "band": "#c81d1d"
+        },
+        {
+          "text": "TEL 03-0118-5520",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "house-buy",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#fbfaf4",
+      "lines": [
+        {
+          "text": "家・土地",
+          "size": 0.15,
+          "ink": "#1c4fa0"
+        },
+        {
+          "text": "買います",
+          "size": 0.15,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "現金・即決",
+          "size": 0.08,
+          "ink": "#fbfaf4",
+          "band": "#1c4fa0"
+        },
+        {
+          "text": "空き家・古家・相続",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "TEL 03-0623-4471",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": ["frame"]
+    },
+    {
+      "id": "junk",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#2f8a40",
+      "lines": [
+        {
+          "text": "不用品",
+          "size": 0.15,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "無料回収",
+          "size": 0.15,
+          "ink": "#f4d21a"
+        },
+        {
+          "text": "冷蔵庫・テレビ・自転車",
+          "size": 0.065,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "1点からOK",
+          "size": 0.08,
+          "ink": "#1b1a1a",
+          "band": "#f4d21a"
+        },
+        {
+          "text": "TEL 03-0915-3307",
+          "size": 0.07,
+          "ink": "#fbfaf4"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "lost-cat",
+      "form": "paper",
+      "kind": "notice",
+      "ground": "#fbfaf4",
+      "lines": [
+        {
+          "text": "探しています",
+          "size": 0.13,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "茶トラ・オス・7さい",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "見かけた方はご連絡を",
+          "size": 0.065,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "TEL 03-0251-7739",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": ["cat"]
+    },
+    {
+      "id": "job",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#f39a22",
+      "lines": [
+        {
+          "text": "高収入",
+          "size": 0.19,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "日払いOK",
+          "size": 0.11,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "寮完備・即入居",
+          "size": 0.08,
+          "ink": "#fbfaf4",
+          "band": "#1b1a1a"
+        },
+        {
+          "text": "未経験歓迎",
+          "size": 0.08,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "TEL 03-0388-6142",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "gold",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#18171a",
+      "lines": [
+        {
+          "text": "金・プラチナ",
+          "size": 0.13,
+          "ink": "#e2b84a"
+        },
+        {
+          "text": "高価買取",
+          "size": 0.16,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "切手・古銭・ブランド",
+          "size": 0.065,
+          "ink": "#e2b84a"
+        },
+        {
+          "text": "出張査定 無料",
+          "size": 0.08,
+          "ink": "#1b1a1a",
+          "band": "#e2b84a"
+        },
+        {
+          "text": "TEL 03-0764-2093",
+          "size": 0.07,
+          "ink": "#fbfaf4"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "piano",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#fbfaf4",
+      "lines": [
+        {
+          "text": "ピアノ",
+          "size": 0.18,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "買います",
+          "size": 0.14,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "古くても弾かなくてもOK",
+          "size": 0.06,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "TEL 03-0539-8814",
+          "size": 0.07,
+          "ink": "#c81d1d"
+        }
+      ],
+      "decor": ["frame"]
+    },
+    {
+      "id": "demolition",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#fbf3c4",
+      "lines": [
+        {
+          "text": "解体工事",
+          "size": 0.17,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "格安・見積無料",
+          "size": 0.09,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "ブロック塀・物置・空き家",
+          "size": 0.06,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "TEL 03-0846-1275",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": ["stripes"]
+    },
+    {
+      "id": "knee",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#e7dcf2",
+      "lines": [
+        {
+          "text": "ひざの痛みが",
+          "size": 0.1,
+          "ink": "#4b2a6e"
+        },
+        {
+          "text": "消えた!?",
+          "size": 0.17,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "体験談多数・薬を使わない",
+          "size": 0.06,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "お試し 500円",
+          "size": 0.09,
+          "ink": "#fbfaf4",
+          "band": "#4b2a6e"
+        },
+        {
+          "text": "TEL 03-0187-4426",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "water",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#1d74c6",
+      "lines": [
+        {
+          "text": "水のトラブル",
+          "size": 0.12,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "24時間365日",
+          "size": 0.11,
+          "ink": "#f4d21a"
+        },
+        {
+          "text": "トイレ・つまり・水もれ",
+          "size": 0.065,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "基本料金 980円〜",
+          "size": 0.08,
+          "ink": "#1b1a1a",
+          "band": "#f4d21a"
+        },
+        {
+          "text": "TEL 03-0420-9931",
+          "size": 0.07,
+          "ink": "#fbfaf4"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "psychic",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#2a1838",
+      "lines": [
+        {
+          "text": "霊視・お祓い",
+          "size": 0.13,
+          "ink": "#e8c6ff"
+        },
+        {
+          "text": "その悩み",
+          "size": 0.1,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "先祖の因縁かも",
+          "size": 0.09,
+          "ink": "#ffdf6b"
+        },
+        {
+          "text": "初回 鑑定無料",
+          "size": 0.08,
+          "ink": "#1b1a1a",
+          "band": "#e8c6ff"
+        },
+        {
+          "text": "TEL 03-0656-3318",
+          "size": 0.07,
+          "ink": "#fbfaf4"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "hoarder",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#fff36a",
+      "lines": [
+        {
+          "text": "ゴミ屋敷",
+          "size": 0.16,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "片付けます",
+          "size": 0.12,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "秘密厳守・即日対応",
+          "size": 0.075,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "TEL 03-0972-5104",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "phone-buy",
+      "form": "paper",
+      "kind": "ad",
+      "ground": "#fbfaf4",
+      "lines": [
+        {
+          "text": "スマホ・携帯",
+          "size": 0.12,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "買取",
+          "size": 0.2,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "画面割れ・水没OK",
+          "size": 0.075,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "TEL 03-0333-0812",
+          "size": 0.07,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "torn-loan",
+      "form": "paper",
+      "kind": "remnant",
+      "ground": "#f6e04c",
+      "lines": [
+        {
+          "text": "即日融資",
+          "size": 0.2,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "他社で断られた方",
+          "size": 0.075,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": ["torn"]
+    },
+    {
+      "id": "tape",
+      "form": "paper",
+      "kind": "remnant",
+      "ground": "#fbfaf4",
+      "lines": [],
+      "decor": ["tape"]
+    }
+  ],
+  "plate": [
+    {
+      "id": "repent",
+      "form": "plate",
+      "kind": "scripture",
+      "ground": "#141414",
+      "lines": [
+        {
+          "text": "悔い改めよ",
+          "size": 0.5,
+          "ink": "#f4d21a"
+        },
+        {
+          "text": "天国は近づいた",
+          "size": 0.32,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "聖書",
+          "size": 0.08,
+          "ink": "#fbfaf4"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "judgement",
+      "form": "plate",
+      "kind": "scripture",
+      "ground": "#f4d21a",
+      "lines": [
+        {
+          "text": "死後さばきにあう",
+          "size": 0.68,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "聖書",
+          "size": 0.08,
+          "ink": "#c81d1d"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "love",
+      "form": "plate",
+      "kind": "scripture",
+      "ground": "#141414",
+      "lines": [
+        {
+          "text": "神は愛である",
+          "size": 0.56,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "聖書",
+          "size": 0.08,
+          "ink": "#f4d21a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "return",
+      "form": "plate",
+      "kind": "scripture",
+      "ground": "#f4d21a",
+      "lines": [
+        {
+          "text": "キリストは",
+          "size": 0.36,
+          "ink": "#1b1a1a"
+        },
+        {
+          "text": "再び来る",
+          "size": 0.32,
+          "ink": "#c81d1d"
+        },
+        {
+          "text": "聖書",
+          "size": 0.08,
+          "ink": "#1b1a1a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "repent-rust",
+      "form": "plate",
+      "kind": "scripture",
+      "ground": "#141414",
+      "lines": [
+        {
+          "text": "悔い改めよ",
+          "size": 0.5,
+          "ink": "#f4d21a"
+        },
+        {
+          "text": "天国は近づいた",
+          "size": 0.32,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "聖書",
+          "size": 0.08,
+          "ink": "#fbfaf4"
+        }
+      ],
+      "decor": ["rust"]
+    },
+    {
+      "id": "land-sale",
+      "form": "plate",
+      "kind": "ad",
+      "ground": "#fbfaf4",
+      "lines": [
+        {
+          "text": "土地売ります",
+          "size": 0.56,
+          "ink": "#1c4fa0"
+        },
+        {
+          "text": "03-0213-5567",
+          "size": 0.3,
+          "ink": "#c81d1d"
+        }
+      ],
+      "decor": ["frame"]
+    },
+    {
+      "id": "gold-plate",
+      "form": "plate",
+      "kind": "ad",
+      "ground": "#c81d1d",
+      "lines": [
+        {
+          "text": "金買います",
+          "size": 0.6,
+          "ink": "#fbfaf4"
+        },
+        {
+          "text": "出張",
+          "size": 0.16,
+          "ink": "#f4d21a"
+        }
+      ],
+      "decor": []
+    },
+    {
+      "id": "dumping",
+      "form": "plate",
+      "kind": "notice",
+      "ground": "#fbfaf4",
+      "lines": [
+        {
+          "text": "不法投棄は犯罪です",
+          "size": 0.82,
+          "ink": "#c81d1d"
+        }
+      ],
+      "decor": ["frame"]
+    }
+  ]
+}

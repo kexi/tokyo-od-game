@@ -1,8 +1,11 @@
-import { GSI, TERRAIN_ZOOM } from "../config";
+import { GSI, TERRAIN_SEGMENTS, TERRAIN_ZOOM } from "../config";
 import type { Geoid } from "../geo/geoid";
 import { decodeGsiDem, latToTileY, lonToTileX } from "../geo/tiles";
+import { log, warn } from "../log";
 
 import { DemCompute } from "./demCompute";
+import { overrideGround } from "./groundOverrides";
+import type { TerrainInput } from "./terrainData";
 export { parseDemText, smoothGround } from "./demData";
 
 const SIZE = 256;
@@ -32,8 +35,10 @@ function decodeTile(rgba: Uint8ClampedArray): Float32Array {
 }
 
 /**
- * Orthometric elevation store backed by GSI DEM5A (5 m, z15) with DEM10B (z14) as the fallback
- * for tiles/pixels DEM5A lacks (water, gaps). Remaining holes are treated as sea level.
+ * Orthometric elevation store backed by GSI DEM5A (5 m, z15). The PNG edition's blanks (water, and
+ * land beside it) are filled from DEM5A's text edition where it reads land, the surveyed
+ * neighbours' heights carried in where it reads the water's surface or nothing, then DEM10B (z14),
+ * then sea level (demData.ts fillBlanks, as scripts/demTiles.ts builds the same ground).
  */
 export class DemStore {
   private readonly compute = new DemCompute();
@@ -42,6 +47,13 @@ export class DemStore {
   /** DEM5A's text edition (NaN where it has no value), for reading surveyed water surfaces. */
   private readonly surveyed = new Map<string, Promise<Float32Array | null>>();
   private readonly surveyedReady = new Map<string, Float32Array | null>();
+  /**
+   * The surveyed tile surveyedAt read last: a shore point's level reads ~113 samples, nearly all in
+   * one tile. Why not a key string and a Map lookup per sample: with isWater's they were a large
+   * share of the shore's CPU (knowledge/water-sample-performance.md). Forgotten whenever a tile
+   * arrives (loadSurveyed), so it never outlives what surveyedReady holds.
+   */
+  private surveyedTile: { x: number; y: number; data: Float32Array } | null = null;
   private readonly coarse = new Map<string, Promise<Float32Array | null>>();
 
   constructor(private readonly geoid: Geoid) {}
@@ -63,6 +75,22 @@ export class DemStore {
     return this.loaded.has(`${x}/${y}`);
   }
 
+  /**
+   * What a chunk's mesh is made from (terrainData.ts): its own tile and the east, south and
+   * south-east ones (the vertices at i, j = S read their pixel 0), the store's own arrays, and a copy
+   * of the geoid grid. Why the tiles and not this store: the mesh is made in a Worker, which has no
+   * store; terrainCompute.ts copies the tiles for it, so these stay for driving's height reads.
+   */
+  async loadTerrainInput(x: number, y: number): Promise<TerrainInput> {
+    const tiles = await Promise.all([
+      this.load(x, y),
+      this.load(x + 1, y),
+      this.load(x, y + 1),
+      this.load(x + 1, y + 1),
+    ]);
+    return { x, y, zoom: TERRAIN_ZOOM, segments: TERRAIN_SEGMENTS, tiles, geoid: this.geoid.snapshot() };
+  }
+
   /** Bilinear orthometric height at global z15 pixel coordinates (pixel-corner convention). */
   sampleGlobal(gx: number, gy: number): number {
     const x0 = Math.floor(gx);
@@ -76,6 +104,22 @@ export class DemStore {
     return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
   }
 
+  /**
+   * The drawn terrain's vertex (i, j) (terrainSurface.ts GridDem): the one smoothed pixel the chunk
+   * puts there (terrainData.ts terrainSteps samples loadTerrainInput's tiles as sampleGlobal does, at
+   * whole pixels, every 256 / S-th), T.P. m, or null when its tile is not loaded. How: one tile
+   * lookup by the integer indices. Why not sampleGlobal: it reads 4 pixels for the 1 it keeps, and
+   * gives 0 for a tile not loaded where the drawn ground must say "unknown".
+   */
+  vertex(i: number, j: number): number | null {
+    const tx = Math.floor(i / TERRAIN_SEGMENTS);
+    const ty = Math.floor(j / TERRAIN_SEGMENTS);
+    const tile = this.loaded.get(`${tx}/${ty}`);
+    if (!tile) return null;
+    const step = SIZE / TERRAIN_SEGMENTS;
+    return tile[(j - ty * TERRAIN_SEGMENTS) * step * SIZE + (i - tx * TERRAIN_SEGMENTS) * step];
+  }
+
   /** WGS84 ellipsoidal ground height, or null when the covering tile is not loaded yet. */
   heightAt(lat: number, lon: number): number | null {
     const gx = lonToTileX(lon, TERRAIN_ZOOM) * SIZE;
@@ -86,24 +130,38 @@ export class DemStore {
   }
 
   /**
-   * Load DEM5A's text edition of a z15 tile (CORS *, ~75 KB gzipped). Why not the PNG the ground is
-   * built from: its 2026 edition leaves water blank (日本橋川, 神田川 at 御茶ノ水), while the text
-   * edition (2025) still carries the water surface the laser survey measured.
+   * Load DEM5A's text edition of a z15 tile (CORS *, ~75 KB gzipped): the water's levels read it, and
+   * it fills the PNG's blanks. Why not the PNG the ground is built from: its 2026 edition leaves water
+   * blank (日本橋川, 神田川 at 御茶ノ水, the palace moat) and some land beside it, while the text
+   * edition (2025) still carries the water surface the laser survey measured and that land.
    */
   loadSurveyed(x: number, y: number): Promise<Float32Array | null> {
     const key = `${x}/${y}`;
-    let p = this.surveyed.get(key);
-    if (!p) {
-      p = fetch(GSI.dem5aText(TERRAIN_ZOOM, x, y))
-        .then((r) => (r.ok ? r.text() : null))
-        .then((text) => (text === null ? null : this.compute.parse(text)))
-        .catch(() => null)
-        .then((tile) => {
+    const known = this.surveyed.get(key);
+    if (known) return known;
+    const p = fetch(GSI.dem5aText(TERRAIN_ZOOM, x, y))
+      .then(async (r) => {
+        const isMissing = r.status === 404;
+        if (isMissing) return null;
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return this.compute.parse(await r.text());
+      })
+      .then(
+        (tile) => {
           this.surveyedReady.set(key, tile);
+          this.surveyedTile = null;
           return tile;
-        });
-      this.surveyed.set(key, p);
-    }
+        },
+        (error: unknown) => {
+          // Forgotten, so the next water read asks again; a terrain tile already filled from the
+          // neighbours keeps that fill until the page reloads. Why not keep the null as before: one
+          // failed fetch then left even the water's reads on the neighbours for the session.
+          this.surveyed.delete(key);
+          warn("dem_text_failed", { key, error: String(error) });
+          return null;
+        },
+      );
+    this.surveyed.set(key, p);
     return p;
   }
 
@@ -115,8 +173,16 @@ export class DemStore {
   surveyedAt(gx: number, gy: number): number {
     const x = Math.floor(gx);
     const y = Math.floor(gy);
-    const tile = this.surveyedReady.get(`${Math.floor(x / SIZE)}/${Math.floor(y / SIZE)}`);
-    if (!tile) return Number.NaN;
+    const tx = Math.floor(x / SIZE);
+    const ty = Math.floor(y / SIZE);
+    const last = this.surveyedTile;
+    const isLastTile = last != null && last.x === tx && last.y === ty;
+    const tile = isLastTile ? last.data : this.surveyedReady.get(`${tx}/${ty}`);
+    // A tile not loaded (or 404) is not remembered: its arrival must be seen on the next read.
+    const isMissing = !tile;
+    if (isMissing) return Number.NaN;
+    const isNewTile = !isLastTile;
+    if (isNewTile) this.surveyedTile = { x: tx, y: ty, data: tile };
     return tile[(((y % SIZE) + SIZE) % SIZE) * SIZE + (((x % SIZE) + SIZE) % SIZE)];
   }
 
@@ -133,7 +199,8 @@ export class DemStore {
   }
 
   private async fetchTile(x: number, y: number): Promise<Float32Array> {
-    return this.compute.smooth(await this.fetchRaw(x, y));
+    // Places the DEM surveyed mid-dig (groundOverrides.ts) set to their level before smoothing, as BuildDem does.
+    return this.compute.smooth(overrideGround(await this.fetchRaw(x, y), x, y));
   }
 
   private async fetchRaw(x: number, y: number): Promise<Float32Array> {
@@ -142,19 +209,28 @@ export class DemStore {
     const data = fine ? decodeTile(fine) : new Float32Array(SIZE * SIZE).fill(Number.NaN);
     const hasHoles = data.some((v) => Number.isNaN(v));
     if (!hasHoles) return data;
-
-    const coarse = await this.loadCoarse(x >> 1, y >> 1);
-    const ox = (x & 1) * (SIZE / 2);
-    const oy = (y & 1) * (SIZE / 2);
-    for (let j = 0; j < SIZE; j++) {
-      for (let i = 0; i < SIZE; i++) {
-        const idx = j * SIZE + i;
-        if (!Number.isNaN(data[idx])) continue;
-        const fallback = coarse ? coarse[(oy + (j >> 1)) * SIZE + ox + (i >> 1)] : Number.NaN;
-        data[idx] = Number.isNaN(fallback) ? 0 : fallback;
-      }
-    }
-    return data;
+    // Both at once: the chunk waits for the later of the two. The text edition is the water's
+    // (loadSurveyed), so a tile by the water costs no second fetch.
+    const started = performance.now();
+    const timed = <T>(p: Promise<T>) =>
+      p.then((value) => ({ value, ms: Math.round(performance.now() - started) }));
+    const [surveyed, coarse] = await Promise.all([
+      timed(this.loadSurveyed(x, y)),
+      timed(this.loadCoarse(x >> 1, y >> 1)),
+    ]);
+    const filled = await this.compute.fill(data, {
+      surveyed: surveyed.value,
+      coarse: coarse.value,
+      quarter: [x & 1, y & 1],
+    });
+    log("dem_blanks_filled", {
+      key: `${x}/${y}`,
+      pixels: filled.counts,
+      hasText: surveyed.value !== null,
+      textMs: surveyed.ms,
+      coarseMs: coarse.ms,
+    });
+    return filled.data;
   }
 
   private loadCoarse(x: number, y: number): Promise<Float32Array | null> {

@@ -7,15 +7,19 @@ import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../src/geo/tiles
 import type { DemStore } from "../src/world/dem";
 import type { Tide } from "../src/world/tide";
 import { WaterLayer } from "../src/world/water";
-import { WATER_ZOOM } from "../src/world/waterGeometry";
+import { WaterCompute } from "../src/world/waterCompute";
+import { WATER_ZOOM, type WaterPolygon } from "../src/world/waterGeometry";
 
 beforeAll(() => RAPIER.init());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function setup() {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ ok: false })),
+    vi.fn(async () => ({ ok: false, status: 404 })),
   );
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
   const scene = new Scene();
@@ -31,7 +35,7 @@ function setup() {
     x: Math.floor(gx),
     y: Math.floor(gy),
     version: 1,
-    polygons: [],
+    polygons: [] as WaterPolygon[],
     raster: new Uint8Array(0),
     cut: new Uint8Array(0),
     shores: [[{ pts, level: new Float32Array(4).fill(2), tide: new Float32Array(4) }]],
@@ -43,9 +47,12 @@ function setup() {
   const internal = water as unknown as {
     tiles: Map<string, typeof tile>;
     surfaceSteps(value: typeof tile): Generator<void>;
+    centre: { x: number; y: number };
+    fetchTile(x: number, y: number): Promise<void>;
   };
   const key = `${tile.x}/${tile.y}`;
   internal.tiles.set(key, tile);
+  internal.centre = { x: tile.x, y: tile.y };
   return { water, world, scene, frame, internal, tile, old, key, pts };
 }
 
@@ -76,6 +83,30 @@ it("keeps the old surface until publication and restarts in the new local frame"
   }
 });
 
+it.each(["move", "dispose"])("does not publish a mask reply after the tile's %s", async (action) => {
+  const { water, world, internal, tile, key } = setup();
+  let reply!: (masks: { raster: Uint8Array; cut: Uint8Array }) => void;
+  const compute = vi.spyOn(WaterCompute.prototype, "rasterize").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        reply = resolve;
+      }),
+  );
+  try {
+    const pending = internal.fetchTile(tile.x, tile.y);
+    await vi.waitFor(() => expect(compute).toHaveBeenCalledOnce());
+    const isMove = action === "move";
+    if (isMove) internal.centre = { x: tile.x + 10, y: tile.y + 10 };
+    else water.dispose();
+    reply({ raster: new Uint8Array(512 * 512), cut: new Uint8Array(512 * 512) });
+    await pending;
+    expect(internal.tiles.get(key)).toBe(isMove ? tile : undefined);
+  } finally {
+    water.dispose();
+    world.free();
+  }
+});
+
 it("does not publish an evicted tile after its geometry yielded", async () => {
   const { water, world, scene, internal, tile, old, key } = setup();
   try {
@@ -86,6 +117,51 @@ it("does not publish an evicted tile after its geometry yielded", async () => {
     expect(tile.surface).toBe(old);
   } finally {
     old.geometry.dispose();
+    water.dispose();
+    world.free();
+  }
+});
+
+// Reading the tile isWater found last keeps the raster's pixel edges (the last column clamps, the
+// next tile starts at x + 1) with one lookup, and a tile fetchTile registers replaces it.
+it("retains raster boundaries and sees a cached tile replaced by a newly loaded dry tile", async () => {
+  const { water, world, internal, tile } = setup();
+  tile.polygons = [[tile.shores![0][0].pts]];
+  tile.raster = new Uint8Array(512 * 512).fill(1);
+  tile.raster[0] = 0;
+  const get = vi.spyOn(internal.tiles, "get");
+  try {
+    expect(water.isWater(tile.x, tile.y)).toBe(false);
+    expect(water.isWater(tile.x + 1 / 512, tile.y)).toBe(true);
+    expect(water.isWater(tile.x + 1 - Number.EPSILON * tile.x, tile.y + 0.5)).toBe(true);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(water.isWater(tile.x + 1, tile.y)).toBe(false);
+    await internal.fetchTile(tile.x, tile.y);
+    expect(water.isWater(tile.x + 0.5, tile.y + 0.5)).toBe(false);
+  } finally {
+    water.dispose();
+    world.free();
+  }
+});
+
+// A tile around() evicts or dispose() clears is never read again, though isWater read it last.
+it("does not retain water from an evicted or disposed cached tile", async () => {
+  const { water, world, internal, tile } = setup();
+  tile.polygons = [[tile.shores![0][0].pts]];
+  tile.raster = new Uint8Array(512 * 512).fill(1);
+  const load = vi
+    .spyOn(internal as unknown as { load(x: number, y: number): Promise<void> }, "load")
+    .mockResolvedValue();
+  try {
+    expect(water.isWater(tile.x + 0.5, tile.y + 0.5)).toBe(true);
+    await water.around(tileYToLat(tile.y + 10.5, WATER_ZOOM), tileXToLon(tile.x + 10.5, WATER_ZOOM));
+    expect(load).toHaveBeenCalled();
+    expect(water.isWater(tile.x + 0.5, tile.y + 0.5)).toBe(false);
+    internal.tiles.set(`${tile.x}/${tile.y}`, tile);
+    expect(water.isWater(tile.x + 0.5, tile.y + 0.5)).toBe(true);
+    water.dispose();
+    expect(water.isWater(tile.x + 0.5, tile.y + 0.5)).toBe(false);
+  } finally {
     water.dispose();
     world.free();
   }

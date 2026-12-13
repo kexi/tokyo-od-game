@@ -213,6 +213,18 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "画面見ながら運転するとこうなる…{place}":
     "This is what happens when you drive looking at a screen… {place}",
 
+  // ---------- openers: signalFlashing ----------
+  "{place}、赤の点滅で一時停止しないで交差点に入る{car}。横から来た車がクラクション":
+    "{place}: a {car} rolled into the junction on a flashing red without stopping. The car from the side honked",
+  "{time}、{place}の赤点滅。止まらずに突っ込む{color}{car}が映ってた":
+    "{time}, flashing red at {place}. Caught a {color}{car} going straight through without stopping",
+  "{place}の点滅信号、赤の点滅なのに止まらずに入っていった車がいた":
+    "At {place} the light was flashing red and a car went straight in without stopping",
+  "赤の点滅は一時停止なんだけどな…{place}": "A flashing red means stop first, you know… {place}",
+  "夜の{place}、赤点滅の交差点を{color}{car}がそのまま通過していった":
+    "{place} at night: a {color}{car} sailed through the flashing-red junction",
+  "{place}で赤点滅を止まらずに通過する車。夜は気をつけて":
+    "A car went through the flashing red at {place} without stopping. Take care at night",
   // ---------- openers: signalOmission ----------
   "ウインカー出さずに曲がる車、多すぎ。{place}": "Way too many cars turning without signaling. {place}",
   "{place}、合図なしでいきなり左折。自転車の人が危なかった":
@@ -260,6 +272,188 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "{place}。シートベルト、近所への買い物でも締めようね":
     "{place}. Buckle up, even for a quick trip to the shops.",
 
+  // ---------- openers and tags: the expressway (expresswayLaw.ts) ----------
+  "高速の本線でUターンしようとしてる車がいた…正気？{place}":
+    "A car tried to U-turn on the expressway main line… seriously? {place}",
+  "高速道路でバックしてる車。後ろから来たらどうするの。{place}":
+    "A car reversing on the expressway. What if someone comes up behind? {place}",
+  "{place}の高架、本線で止まってバックし始めた{color}{car}。怖すぎ":
+    "On the elevated expressway at {place}, a {color} {car} stopped and started reversing. Terrifying.",
+  "高速で転回する車、ドラレコに映ってた。{place}":
+    "My dashcam caught a car turning round on the expressway. {place}",
+  "撮れなかったけど、高速の本線で向きを変えてる車がいた。{place}":
+    "Didn't get it on camera, but a car was turning round on the expressway main line. {place}",
+  "本線でバックして出口に戻ろうとしてる車…出口は次で降りようよ。{place}":
+    "A car reversing on the main line to get back to an exit… just take the next one. {place}",
+  "高速道路を逆走してくる車がいた。本当に怖い。{place}":
+    "A car was coming the wrong way on the expressway. Truly scary. {place}",
+  "{place}の高架で逆走車。ライトが正面から来た":
+    "A wrong-way driver on the elevated expressway at {place}. Headlights coming straight at us.",
+  "逆走車とすれ違った瞬間。{place}": "The moment a wrong-way car passed us. {place}",
+  "{color}{car}が高速を逆向きに走ってた。通報した。{place}":
+    "A {color} {car} was driving the wrong way on the expressway. Reported it. {place}",
+  "高速で逆走の車を見た。{place}を通る人は気をつけて":
+    "Saw a wrong-way driver on the expressway. Careful if you're passing {place}.",
+  "{time}、{place}の高速で逆走車。対向から来るライトが見えて血の気が引いた":
+    "{time}, a wrong-way driver on the expressway at {place}. Saw the headlights coming and went cold.",
+  "高速の本線で車が止まってる…故障でもなさそう。{place}":
+    "A car stopped on the expressway main line… doesn't even look broken down. {place}",
+  "{place}の高架で、渋滞でもないのに停車してる車。追突されるよ":
+    "A car stopped on the elevated expressway at {place}, and no jam either. It'll get rear-ended.",
+  "高速道路で止まるのは本当に危ない。{place}": "Stopping on an expressway is really dangerous. {place}",
+  "ハザードもつけずに高速で止まってる{color}{car}。{place}":
+    "A {color} {car} stopped on the expressway without even its hazards on. {place}",
+  "{place}の高速で停車してる車、ぶつかりそうになった":
+    "Nearly hit a car stopped on the expressway at {place}.",
+  "本線の左に寄せて止まってる車、路肩も狭いのに…{place}":
+    "A car stopped at the left of the main line, and the shoulder is so narrow… {place}",
+  "合流で無理やり入ってきた車、急ブレーキ踏まされた。{place}":
+    "A car forced its way in at the merge and I had to slam on the brakes. {place}",
+  "{place}の合流、本線の車が来てるのに突っ込んでくる{color}{car}":
+    "At the merge at {place}, a {color} {car} barged in with main-line traffic right there.",
+  "合流で割り込まれた瞬間。車間ほとんどなかった。{place}":
+    "The moment I got cut off at the merge. Hardly any gap. {place}",
+  "合流は本線優先ですよ…{place}": "At a merge the main line has priority… {place}",
+  "{place}の合流で強引に入ってきた車がいた。ヒヤッとした":
+    "A car pushed its way in at the merge at {place}. That was close.",
+  "{time}、{place}の合流。加速しないで本線に入ってきて後ろが詰まった":
+    "{time}, the merge at {place}. A car came onto the main line without speeding up and everyone behind bunched up.",
+  "{place}、導流帯をまたいでいきなり本線に入ってきた車":
+    "{place}: a car cut across the zebra area straight onto the main line.",
+  "出口の直前で車線をまたいで飛び込んでいく車。{place}":
+    "A car darting across the lanes right before the exit. {place}",
+  "加速車線を使わずに合流してくる{color}{car}。{place}":
+    "A {color} {car} merging without using the acceleration lane. {place}",
+  "出口はもっと手前から左に寄ろうね。{place}": "Move left well before the exit, please. {place}",
+  "{place}の出口で、急に車線を横切っていった車がいた":
+    "At the exit at {place}, a car suddenly cut across the lanes.",
+  "{color}{car}が出口に向かって2車線いっぺんに横切っていった。{place}":
+    "A {color} {car} cut across two lanes at once for the exit. {place}",
+  "#高速道路": "#Expressway",
+  "#停車": "#Stopped",
+  "#危険": "#Danger",
+  "#合流": "#Merge",
+  "#導流帯": "#ZebraArea",
+  "{place}、本線の真ん中で切り返してる車がいた":
+    "{place}: a car doing a three-point turn in the middle of the main line.",
+  "高速でバックする車、初めて見た。{place}":
+    "First time I've seen a car reversing on the expressway. {place}",
+  "逆走してきた{color}{car}、こっちの車線に来なくてよかった。{place}":
+    "A {color} {car} came the wrong way. Glad it didn't come into my lane. {place}",
+  "高速の逆走車、対向から。{place}": "A wrong-way car on the expressway, coming at us. {place}",
+  "{time}、{place}の高速で停車中の車。後続がみんな避けてた":
+    "{time}, a car standing on the expressway at {place}. Everyone behind had to swerve round it.",
+  "高速の本線で止まる車、ドラレコに映ってた。{place}":
+    "My dashcam caught a car stopping on the expressway main line. {place}",
+  "合流でウインカーと同時に入ってくる{color}{car}。{place}":
+    "A {color} {car} signalled and cut in at the merge at the same moment. {place}",
+  "合流で割り込んできた車。{place}": "A car that cut in at the merge. {place}",
+  "{time}、{place}。出口に直前で飛び込む車にブレーキ":
+    "{time}, {place}. Had to brake for a car diving into the exit at the last moment.",
+  "導流帯を横切って合流する車。{place}": "A car merging across the zebra area. {place}",
+  "本線でUターンなんて、後ろから来たら避けられない":
+    "A U-turn on the main line? Nobody coming up behind could avoid that.",
+  出口を過ぎたら次で降りればいいだけなのに: "Missed the exit? Just take the next one.",
+  "高速で止まってる車への追突、本当に多いらしい":
+    "Apparently rear-ending cars stopped on the expressway is really common.",
+  故障ならハザードと三角表示板だよね: "If it's broken down: hazards and the warning triangle.",
+  高架の上って逃げ場がないから怖い: "Up on the viaduct there's nowhere to escape to. Scary.",
+  "合流は本線優先、これ基本": "At a merge the main line has priority. Basics.",
+  加速車線で速度を合わせてから入ってほしい:
+    "Match the speed in the acceleration lane before you come in, please.",
+  "ファスナー合流でいいのに、急に割り込むから危ない":
+    "Zipper merging would be fine. Cutting in suddenly is what's dangerous.",
+  導流帯をまたぐのも危ないよね: "Crossing the zebra area is dangerous too.",
+  "出口は早めに左へ。ナビも言ってる": "Move left early for the exit. Even the navi says so.",
+  "都心の高架は合流も出口も急だから、余裕をもって走りたい":
+    "The elevated roads downtown have sudden merges and exits. Leave yourself some room.",
+  "高速の逆走、ニュースでもよく見る": "Wrong-way driving on expressways is always on the news.",
+  入口と出口を間違えたのかな: "Maybe they mixed up the entrance and the exit.",
+  "逆走に気づいたら、左に寄せて止まって助けを呼んでほしい":
+    "If you realise you're going the wrong way, pull over to the left, stop and call for help.",
+  "高速で止まる・戻るは命取り": "Stopping or backing up on the expressway can kill.",
+  合流と出口は余裕をもって: "Give yourself room at merges and exits.",
+  高速道路は特に気をつけよう: "Take extra care on the expressway.",
+  高速の逆走は正面衝突のもと: "Wrong-way driving on the expressway means head-on crashes.",
+  // ---------- openers: centreLine ----------
+  "黄色のセンターラインをはみ出して追い越していった車。{place}":
+    "A car crossed the yellow center line to overtake. {place}",
+  "{place}、はみ出し禁止なのに対向車線に出て追い越し":
+    "{place}: pulled into the oncoming lane to overtake where crossing the line is banned.",
+  "黄色い線は越えちゃダメなやつ。{place}で{color}{car}が追い越していった":
+    "You can't cross a yellow line. A {color} {car} overtook across it at {place}.",
+  "{time}、{place}。前の車を無理に追い越して対向車がパッシングしてた":
+    "{time}, {place}. Someone forced past the car ahead and the oncoming car flashed its lights.",
+  "{place}、見通しの悪いところで黄色い線を越えて追い越し。怖すぎ":
+    "{place}: overtook across the yellow line where you can't see what's coming. Way too scary.",
+  "前の車をはみ出して抜いていった{color}{car}。{place}は黄色線なのに":
+    "A {color} {car} swung out to pass the car ahead. It's a yellow line at {place}.",
+
+  // ---------- openers: overtake ----------
+  "追越し禁止の道で前の車を抜いていった車。{place}":
+    "A car overtook the one ahead on a no-overtaking road. {place}",
+  "{place}、追越し禁止の標識の先でいきなり追い越し": "{place}: overtook right past the no-overtaking sign.",
+  "標識に「追越し禁止」って書いてあるのにな。{place}の{color}{car}":
+    "The sign literally says no overtaking. The {color} {car} at {place}.",
+  "{place}で前の車を抜かしていった車。ここ追越し禁止なんだけど":
+    "A car passed the one ahead at {place}. Overtaking is banned here, though.",
+  "{time}、{place}。追越し禁止なのに前の車をぐいっと抜いていった":
+    "{time}, {place}. Shoved past the car ahead even though overtaking is banned.",
+  "{place}のカーブ手前で追い越し。ここ禁止区間なのに":
+    "Overtook right before the curve at {place}. This is a no-overtaking stretch.",
+
+  // ---------- openers: busLane ----------
+  "バス専用レーンを普通に走ってる車。{place}": "A car just driving along in the bus-only lane. {place}",
+  "{place}、朝のバス専用の時間なのに乗用車が走ってた":
+    "{place}: a car in the bus lane during the morning bus-only hours.",
+  "路面に「バス専用」って書いてあるのに…{place}": "It says BUS ONLY right there on the road… {place}",
+  "{place}のバスレーン、{color}{car}が居座っててバスが困ってた":
+    "At {place}, a {color} {car} sat in the bus lane and the bus was stuck behind it.",
+  "{time}、{place}。バスレーンをすいすい走っていく車がいた":
+    "{time}, {place}. A car breezing along in the bus lane.",
+  "バス専用の時間帯って知らないのかな。{place}": "Do they not know about the bus-only hours? {place}",
+
+  // ---------- openers: busPriority ----------
+  "後ろからバスが来てるのに優先レーンをどかない車。{place}":
+    "A car that wouldn't leave the bus priority lane with a bus right behind. {place}",
+  "{place}、バス優先レーンでバスの前を走り続ける車":
+    "{place}: a car kept driving in front of a bus in the bus priority lane.",
+  "バスが来たらよけるのが優先レーンのルール。{place}":
+    "When a bus comes, you move over. That's the rule for priority lanes. {place}",
+  "{place}の{color}{car}、バスにずっと詰められてたのに車線変えなかった":
+    "The {color} {car} at {place} had a bus on its tail the whole way and never changed lanes.",
+  "{time}、{place}。後ろのバスがずっと詰まってた":
+    "{time}, {place}. The bus behind was stuck the whole time.",
+  "優先レーンは走ってもいいけど、バスが来たらどかないと。{place}":
+    "You can drive in a priority lane, but you have to move over when a bus comes. {place}",
+
+  // ---------- openers: hornRequired ----------
+  "「警笛鳴らせ」の標識があるのに鳴らさずに入っていった車。{place}":
+    "A car went in without honking where the sign says to sound your horn. {place}",
+  "{place}の見通しの悪い所、クラクション鳴らさず突っ込んでいった":
+    "{place}: charged into the blind spot without a toot of the horn.",
+  "ここは鳴らさなきゃいけない場所なんですよ。{place}":
+    "This is one of the places where you have to sound your horn. {place}",
+  "{place}の警笛区間、{color}{car}は無音で通過":
+    "On the horn stretch at {place}, the {color} {car} went through in silence.",
+  "{time}、{place}。警笛鳴らせの標識の前を黙って通過":
+    "{time}, {place}. Went past the sound-your-horn sign without a peep.",
+  "{place}の見通しの悪いカーブ、鳴らしてくれないと向こうから来る人が気づけない":
+    "On the blind curve at {place}, nobody coming the other way knows you're there unless you honk.",
+
+  // ---------- openers: noCrossing ----------
+  "横断禁止の道で右に横切って入っていった車。{place}":
+    "A car cut across to the right where crossing is banned. {place}",
+  "{place}、対向車線を横切ってお店に入る車。ここ横断禁止です":
+    "{place}: a car crossed the oncoming lane into a shop. Crossing is banned here.",
+  "車両横断禁止の標識、見えてなかったのかな。{place}": "Did they not see the no-crossing sign? {place}",
+  "{place}で{color}{car}が道を横切って右の駐車場へ。対向車が急ブレーキ":
+    "At {place} a {color} {car} cut across the road into a parking lot on the right. The oncoming car slammed on its brakes.",
+  "{time}、{place}。横断禁止なのに右に横切って店に入っていった":
+    "{time}, {place}. Cut across to the right into a shop even though crossing is banned.",
+  "{place}、横切る車のせいで後ろが詰まってた。ここ横断禁止":
+    "{place}: traffic backed up because of a car cutting across. Crossing is banned here.",
+
   // ---------- openers: keepLeft ----------
   "対向車線にはみ出して走ってきた車、ぶつかるかと思った。{place}":
     "A car drifted into my lane coming the other way. Thought we were going to collide. {place}",
@@ -276,6 +470,29 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
     "{place}, {time}. It came down the oncoming lane like a wrong-way driver.",
   "{place}のカーブではみ出してくる車、見通し悪いから本当に危ない":
     "Cars drifting over on the curve at {place}. You can't see ahead there, so it's really dangerous.",
+
+  // ---------- openers: sidePassing ----------
+  "{place}、車道の左端を走ってる自転車のすぐ横を{color}{car}が速いまま抜いていった":
+    "{place}: a {color} {car} went right past a cyclist at the edge of the road without slowing down.",
+  "自転車の横をすれすれで抜いていく車。{place}":
+    "A car squeezing past a cyclist with inches to spare. {place}",
+  "{time}、{place}。自転車の真横をスピードを落とさずに通過する車が映ってた":
+    "{place}, {time}. Caught a car going right alongside a cyclist without easing off.",
+  "{place}で自転車を抜いていく{car}、間隔がほとんどなかった。見てて怖い":
+    "A {car} passing a cyclist at {place} with almost no gap. Scary to watch.",
+  "自転車で走ってたら、真横をすごい速さで抜かれた。風でふらついた。{place}":
+    "I was cycling and a car flew past right beside me. The draft made me wobble. {place}",
+  "自転車の横は、間を空けるかゆっくり通るか。それだけなのに…{place}":
+    "Next to a cyclist you either leave room or go slowly. That's all it takes… {place}",
+  "撮れなかったけど、{place}で自転車すれすれに抜いていく車がいた。自転車の人、大丈夫かな":
+    "Didn't get it on camera, but a car shaved past a cyclist at {place}. Hope the rider's okay.",
+  "自転車の横を抜くときは、間を空けるかゆっくり、って決まりができたよね":
+    "There's a rule now: give cyclists room when you pass, or slow down.",
+  "自転車側からすると、真横を速く抜かれるのが一番怖い":
+    "On a bike, being passed fast right beside you is the scariest thing.",
+  抜くなら対向が空くまで待てばいいのに: "If you want to pass, just wait until the other lane is clear.",
+  "自転車の横は、間を空けるかゆっくり": "Beside a cyclist: leave room, or go slow.",
+  自転車の人は転ばずに走っていきました: "The cyclist didn't fall and rode on.",
 
   // ---------- openers: safeDriving ----------
   "{place}で事故。車同士がぶつかった音がすごかった":
@@ -393,7 +610,38 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "写真はないけど、{place}の一時停止で止まらない車がいた。自転車の人がびっくりしてた":
     "No photo, but a car didn't stop at the stop sign at {place}. A cyclist got a real fright.",
 
+  // ---------- replies: the rules added for the signs (src/rules) ----------
+  "追い越すなら、追い越していい所まで待てばいいのに":
+    "If you want to overtake, just wait until you're somewhere you're allowed to.",
+  見通しの悪い道で追い越しは本当に危ない:
+    "Overtaking on a road where you can't see ahead is really dangerous.",
+  "黄色い線、ただの色だと思ってる人いるよね": "Some people seem to think a yellow line is just a color.",
+  "横切るなら、信号のある交差点まで行けばいいのに":
+    "If you need to get across, just go to the next junction with lights.",
+  "対向車線を横切る車、こっちからは本当に読めない":
+    "You really can't tell when a car is about to cut across the oncoming lane.",
+  お店に入りたい気持ちはわかるけど: "I get that they wanted to get into the shop, but still.",
+  "バスレーン、朝はバスのための車線なんだよね": "In the morning, the bus lane is for the buses.",
+  "路面のバス専用の文字、けっこう大きいのに": "The BUS ONLY lettering on the road is pretty big, too.",
+  バスが遅れるとみんな困るんだよな: "When the buses run late, everyone suffers.",
+  "優先レーンは走ってもいいけど、バスが来たら譲るのがルール":
+    "You can drive in a priority lane, but the rule is to give way when a bus comes.",
+  後ろのバスに気づいてなかったのかな: "Maybe they didn't notice the bus behind them.",
+  "警笛鳴らせの標識、初めて見たって人も多そう":
+    "I bet lots of people have never even seen a sound-your-horn sign.",
+  鳴らさなきゃいけない場所もあるんだよね: "There are places where you actually have to honk.",
+  "見通しの悪い角は、鳴らしてくれると助かる": "At a blind corner, a honk really helps.",
+
   // ---------- hashtags ----------
+  "#はみ出し禁止": "#NoCrossingTheLine",
+  "#追い越し": "#Overtaking",
+  "#追越し禁止": "#NoOvertaking",
+  "#バス専用レーン": "#BusOnlyLane",
+  "#バス優先レーン": "#BusPriorityLane",
+  "#路線バス": "#CityBus",
+  "#警笛鳴らせ": "#SoundYourHorn",
+  "#見通し悪い": "#BlindSpot",
+  "#横断禁止": "#NoCrossing",
   "#信号無視": "#RedLightRunning",
   "#危険運転": "#DangerousDriving",
   "#赤信号": "#RedLight",
@@ -435,6 +683,8 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "#交通安全": "#RoadSafety",
   "#はみ出し": "#CrossingTheLine",
   "#センターライン": "#CenterLine",
+  "#自転車": "#Cyclists",
+  "#追い抜き": "#Overtaking",
   "#前方不注意": "#EyesOnTheRoad",
   "#交通情報": "#TrafficInfo",
   "#拡散希望": "#PleaseShare",
@@ -448,6 +698,7 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "#放置車両": "#AbandonedCar",
   "#駐停車禁止": "#NoStopping",
   "#一時停止": "#StopSign",
+  "#赤点滅": "#FlashingRed",
   "#止まれ": "#Stop",
   "#ドラレコ": "#Dashcam",
   "#目撃情報": "#Eyewitness",
@@ -856,11 +1107,11 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "猫、こたつから出てこない": "The cat won't come out from under the kotatsu",
   夜の運動会が始まった: "The nightly zoomies have begun",
 
-  "首都高、今日もそこそこ混んでる": "The Shuto Expressway is fairly busy again today",
+  "都市高速、今日もそこそこ混んでる": "The city expressway is fairly busy again today",
   "車間距離をとるだけで、ブレーキを踏む回数がぜんぜん違う":
     "Just keeping a following distance makes a huge difference in how often you brake",
-  "雨の日の首都高、みんな車間とってて偉い":
-    "Shuto Expressway in the rain, and everyone's keeping their distance. Nice",
+  "雨の日の都市高速、みんな車間とってて偉い":
+    "The city expressway in the rain, and everyone's keeping their distance. Nice",
   "金曜の夕方はどこも混む。のんびり帰ります":
     "Friday evenings are busy everywhere. Taking it easy on the way home",
   月曜の朝はなぜか流れがいい気がする:
@@ -1155,7 +1406,7 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "夜の病棟は静か。ナースコールが鳴らない夜はありがたい":
     "The hospital is quiet tonight. Grateful for nights when the call button doesn't ring",
   "夜勤の休憩におにぎり。具は鮭": "Rice ball on my night-shift break. Salmon filling",
-  "見回り中。ビルの窓から見える首都高の明かりがきれい":
+  "見回り中。ビルの窓から見える都市高速の明かりがきれい":
     "On my rounds. The expressway lights through the building's windows are beautiful",
   "深夜は道が空いてる。でも飛ばさない": "Roads are empty late at night. Still not speeding",
   雨の深夜は特にお客さんが多い: "Rainy late nights bring especially many fares",
@@ -1461,8 +1712,8 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "東京の空を毎日撮っています。": "Photographing Tokyo's sky every day.",
   "年間300杯。都内のラーメン記録": "300 bowls a year. A Tokyo ramen log",
   猫との毎日: "Every day with my cat",
-  "首都高で通勤20年。渋滞情報と運転のこと":
-    "20 years commuting on the Shuto Expressway. Traffic updates and driving talk",
+  "都市高速で通勤20年。渋滞情報と運転のこと":
+    "20 years commuting on the city expressway. Traffic updates and driving talk",
   "教習指導員を30年。基本がいちばん大事": "30 years as a driving instructor. The basics matter most",
   朝のコーヒーが生きがい: "Morning coffee is what I live for",
   [`東京をドライブ中。${SOCIAL_APP_NAME}は見る専`]: `Driving around Tokyo. Just here to read ${SOCIAL_APP_NAME}`,

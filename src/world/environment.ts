@@ -1,4 +1,5 @@
 import {
+  AmbientLight,
   BufferAttribute,
   BufferGeometry,
   DirectionalLight,
@@ -9,17 +10,20 @@ import {
   MathUtils,
   Vector3,
   type Scene,
-  type Node,
-  type WebGPURenderer,
-} from "../gpu";
+  type Texture,
+} from "three";
+import { type Node, PMREMGenerator, type WebGPURenderer } from "three/webgpu";
 import { ATMOSPHERE, atmosphereFog, extinctionFor } from "./atmosphere";
 import { FAR_GROUND_REACH } from "./farGround";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GRAPHICS, QUALITY } from "../device";
 import { jstDateAt, jstHour, sunPosition } from "../geo/sun";
 import { spellMinutes, rainRateMmH } from "./weatherSpells";
 import { SkyEnvMap, type EnvState } from "./skyEnvMap";
 import { type SkyLook, TokyoSky } from "./skyShader";
 import { lightBalance, nightFactorAt, type LightBalance } from "./skyLight";
+import { useStableShadows } from "../render/stableShadow";
+import { TONE_MAP, TONE_MAPS } from "../render/toneMap";
 
 export type TimeMode = "real" | "morning" | "day" | "evening" | "night";
 export const TIME_MODES: TimeMode[] = ["real", "morning", "day", "evening", "night"];
@@ -65,7 +69,7 @@ const WEATHER_TURN_S = 25;
 /** Where the moonlight comes from (high in the south-east; its phase is not modelled). */
 const MOON_DIR = new Vector3(0.3, 0.8, 0.4).normalize();
 /** The game sky's numeric uniforms that the environment map's sky takes over (the clouds drift with
- * the renderer's clock in both, so no time is copied). */
+ * TSL's own clock in both, so no time is copied). */
 const SKY_COPIED = ["turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG", "cloudCoverage"] as const;
 /**
  * 画質 › 空の映り込み: the sky's environment map size (per cube face) and how far the sky moves
@@ -82,15 +86,28 @@ const REFLECTIONS = {
  * (e.g. "朝" = sun 9° above the eastern horizon) rather than fixed clock hours, so they look
  * right in every season.
  */
+/** Share of the sun, the sky light and the environment map a tunnel shuts out at full shelter. */
+const SHELTER_SKY_CUT = 0.92;
+/** The tunnel lamps' light at full shelter (AmbientLight intensity). */
+const TUNNEL_LIGHT = 1.1;
+
 export class Environment {
   readonly sun = new DirectionalLight(0xffffff, 2.5);
   private readonly hemi = new HemisphereLight(0xbfd9ff, 0x4a4036, 0.9);
-  /** Preetham's sky with clouds, with Tokyo's additions (skyShader.ts). */
+  /**
+   * A tunnel's lighting (P9): the warm, even light of its lamps, on while the camera is inside one
+   * (`shelter`). Why not a point light per lamp: dozens of lights per tunnel in a forward renderer.
+   */
+  private readonly tunnelLight = new AmbientLight(0xffe2b8, 0);
+  /** How far the camera is shut in from the sky, 0 (outside) – 1 (deep in a tunnel). */
+  private shelter = 0;
+  /** Preetham's sky with clouds, in TSL with Tokyo's additions (skyShader.ts). */
   private readonly sky = new TokyoSky();
   /** The night glow, stars, blue hour, rain deck and horizon haze added to the sky (skyShader.ts). */
   private readonly look: SkyLook = this.sky.look;
   /** scene.environment drawn from this sky (skyEnvMap.ts), or the studio for 空の映り込み なし. */
   envMap: SkyEnvMap | null = null;
+  private studio: Texture | null = null;
   private readonly fog = new Fog(0xbfd2e4, 400, 3200);
   private readonly rain: LineSegments;
   private readonly sunDir = new Vector3();
@@ -138,13 +155,14 @@ export class Environment {
     // camera, so the distance sort cannot be trusted to put it first).
     this.sky.renderOrder = -1000;
     scene.add(this.sky);
-    // The atmospheric fog (atmosphere.ts) for every node material with fog on. The Fog object stays
+    // The atmospheric fog (atmosphere.ts) for every node material with fog on. The three Fog stays
     // as the holder of its colour (a radiance, skyLight.ts) and of the linear floor's near and far,
     // which the fog node reads, and for the water, which reflects its colour as the horizon.
     scene.fog = this.fog;
     (scene as Scene & { fogNode: Node | null }).fogNode = atmosphereFog(this.fog);
 
     this.sun.castShadow = true;
+    useStableShadows(this.sun);
     this.sun.shadow.mapSize.set(QUALITY.shadowMapSize, QUALITY.shadowMapSize);
     const cam = this.sun.shadow.camera;
     cam.left = cam.bottom = -140;
@@ -153,7 +171,7 @@ export class Environment {
     cam.far = 1500;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.6;
-    scene.add(this.sun, this.sun.target, this.hemi);
+    scene.add(this.sun, this.sun.target, this.hemi, this.tunnelLight);
 
     const positions = new Float32Array(RAIN_DROPS * 6);
     for (let i = 0; i < RAIN_DROPS; i++) {
@@ -186,6 +204,19 @@ export class Environment {
   /** Game time now. */
   now(): Date {
     return new Date(this.gameMs);
+  }
+
+  /**
+   * The time the world is shown at: a shown moment's (a replay's, or a QA shot's) while one is set,
+   * else the game time. What follows the sky follows it too (the façades' lit windows and open shops).
+   */
+  shownNow(): Date {
+    return this.moment ? new Date(this.moment.ms) : this.now();
+  }
+
+  /** Game time now (ms since the epoch), for readers every frame that need no Date (traffic-ai.ts). */
+  nowMs(): number {
+    return this.gameMs;
   }
 
   /**
@@ -291,7 +322,7 @@ export class Environment {
     const cloudStep = (Math.sign(cloudTarget - this.overcast) * dt) / WEATHER_TURN_S;
     this.overcast = isFirstOrReplay ? cloudTarget : MathUtils.clamp(this.overcast + cloudStep, 0, 1);
     const cloud = MathUtils.smoothstep(this.overcast, 0, 1);
-    // The clouds drift with the renderer's clock (the GLSL Sky took a time uniform).
+    // The clouds drift with TSL's own clock (the GLSL Sky took a time uniform).
     const sky = this.sky;
     sky.sunPosition.value.copy(this.sunDir);
     sky.turbidity.value = MathUtils.lerp(4, 12, cloud);
@@ -347,7 +378,7 @@ export class Environment {
     ATMOSPHERE.fogSunColor.x = sunColor.r;
     ATMOSPHERE.fogSunColor.y = sunColor.g * 0.9;
     ATMOSPHERE.fogSunColor.z = sunColor.b * 0.75;
-    this.renderer.toneMappingExposure = light.exposure;
+    this.renderer.toneMappingExposure = light.exposure * TONE_MAPS[TONE_MAP].gain;
 
     const look = this.look;
     look.uSkyGain.value = light.skyGain;
@@ -365,8 +396,24 @@ export class Environment {
       ? MathUtils.lerp(0.06, MathUtils.lerp(0.5, 0.35, cloud), day) + golden * 0.1
       : light.envIntensity;
 
-    this.rain.visible = raining;
+    // In a tunnel (P9) neither the sun nor the sky reaches the road: they fade with the shelter
+    // and the lamps' light takes over, by day and by night. No rain falls there either.
+    const open = 1 - SHELTER_SKY_CUT * this.shelter;
+    this.sun.intensity *= open;
+    this.hemi.intensity *= open;
+    this.scene.environmentIntensity *= open;
+    this.tunnelLight.intensity = TUNNEL_LIGHT * this.shelter;
+
+    this.rain.visible = raining && this.shelter < 0.5;
     if (raining) this.animateRain(dt, camera);
+  }
+
+  /**
+   * How far the camera is shut in from the sky (P9): 0 outside, 1 deep in a tunnel (main.ts eases it
+   * in over the first metres from a portal, as the eye adapts at a tunnel's entrance zone).
+   */
+  setShelter(shelter: number): void {
+    this.shelter = MathUtils.clamp(shelter, 0, 1);
   }
 
   /**
@@ -378,7 +425,8 @@ export class Environment {
     if (mode === "off") {
       this.envMap?.dispose();
       this.envMap = null;
-      this.scene.environment = null;
+      this.studio ??= studioEnvironment(this.renderer);
+      this.scene.environment = this.studio;
       return true;
     }
     const { size, step, gapMs } = REFLECTIONS[mode];
@@ -428,6 +476,19 @@ export class Environment {
     pos.needsUpdate = true;
     this.rain.position.set(camera.x, camera.y - RAIN_BOX * 0.25, camera.z);
   }
+}
+
+/**
+ * The old image-based light: a procedural studio room (RoomEnvironment), drawn once (three/webgpu's
+ * PMREMGenerator: the one in "three" is WebGL's).
+ */
+function studioEnvironment(renderer: WebGPURenderer): Texture {
+  const pmrem = new PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const texture = pmrem.fromScene(room, 0.04).texture;
+  pmrem.dispose();
+  room.dispose();
+  return texture;
 }
 
 function computePresetHour(mode: TimeMode, lat: number, lon: number): number {

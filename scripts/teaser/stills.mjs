@@ -88,7 +88,7 @@ export async function openGame({
       document.querySelector('[data-weather="${weather}"]').click();
       window.__game.env.wetness = window.__game.env.overcast = ${weather === "rain" ? 1 : 0}`);
     await b.evaluate("window.__tz.hud('none')");
-    await b.evaluate(`(() => { const G = window.__game; G.field.beams.visible = false; G.field.gems.visible = false;
+    await b.evaluate(`(() => { const G = window.__game;
       G.ribbon.update = () => {}; G.ribbon.object.visible = false; })()`);
     await b.evaluate("window.__tz.key('KeyF')");
     await pump(settle);

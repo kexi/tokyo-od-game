@@ -1,0 +1,28 @@
+Expressway centrelines, lanes, ref and entrance/exit names in this folder are extracted from
+OpenStreetMap and altered (smoothed and resampled).
+© OpenStreetMap contributors — https://www.openstreetmap.org/copyright
+This database, including the road surface elevations, is made available under the Open Database
+License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik), replication timestamp 2026-10-03T20:20:50Z.
+Filters: way["highway"~"^(motorway|motorway_link)$"] within {"minLon":139.5,"minLat":35.45,"maxLon":139.98,"maxLat":35.87}, and the
+node["highway"="motorway_junction"] on them (name, name:en, ref), node["emergency"="phone"] /
+emergency bays beside them (placed as the signs 116の4・116の6), and the street ways a structure
+names (src/expressway/structures.ts: way 4848754, 4848879, 4848887, 4848895, 23681347, 45177678, 45177681, 316305911, 316305913, 333682057, the
+Rainbow Bridge's lower floor and its approaches). The operator's name is stripped off route names
+and anything still naming it is dropped. Roads and railways at ground level under the viaducts (way["highway"] / way["railway"]
+without bridge, tunnel or layer) are read as clearance constraints only and are not in this folder.
+Method: scripts/expressway.ts (plan smoothing within 1.5 m of the OSM line, vertical alignment
+within 道路構造令, chunks of at most 300 m).
+Elevations: 地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成
+(https://maps.gsi.go.jp/development/ichiran.html). They are a vertical alignment designed by this
+project with the ground elevation as a constraint — estimates, not surveyed values and not a
+product of GSI. The files also carry the ground elevation under each station and pier (the last
+value of a station, the second of a pier): 地理院の標高タイルを平滑化（5×5 中央値と 3×3 の重み付き平均）
+した値を加工して含む — processed (smoothed) GSI elevation-tile values, offered under the same ODbL,
+used by the game to stop girders and piers at the ground.
+Files: <x>-<y>.json are z14 tiles (the chunks, the summaries of their runs, the entrances whose
+street end lies in the tile); meta.json is the index of the tiles. report.json is the build's record
+(the full run summaries, the diagnostics, the closed runs, the solver's counts and a SHA-256 of each
+solved block's chunks) and ledger.json the project's ledger of accepted departures (each case counted
+from these files, with the review's decision and reason): both are derived from the same data, under
+the same licence, for the project's tests and tools; the game reads neither.

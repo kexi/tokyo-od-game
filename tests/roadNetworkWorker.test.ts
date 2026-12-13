@@ -30,6 +30,7 @@ const regs: RegulationData = {
   lanes: [[2, ...lines[0].coords]],
   laneArrows: [],
   turnlanes: [[139.761, 35.68, 90, "left;through|right"]],
+  roadlanes: [],
   signals: [[139.761, 35.68]],
   junctions: [[139.761, 35.68, "交差点", "Junction"]],
   closures: [],
@@ -41,6 +42,7 @@ describe("road network worker data", () => {
     const expected = new RoadGraph(lines, frame);
     const applied = applyRegulations(expected, regs, frame);
     const data = structuredClone(computeRoadNetwork({ lines, regs, origin: frame.origin }));
+    expect(data.graph.pieces?.size).toBeGreaterThan(0);
     const actual = restoreRoadNetwork(data, frame);
     expect(actual.graph).toBeInstanceOf(RoadGraph);
     expect(actual.graph.segments).toEqual(expected.segments);

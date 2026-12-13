@@ -22,8 +22,14 @@ const TIPS: Record<string, MessageKey> = {
   phone: "tips.phone",
   phoneDanger: "tips.phoneDanger",
   safeDriving: "tips.safeDriving",
+  sidePassing: "tips.sidePassing",
   injury: "tips.injury",
   parking: "tips.parking",
+  xwCrossing: "tips.xwCrossing",
+  xwWrongWay: "tips.xwWrongWay",
+  xwStopping: "tips.xwStopping",
+  xwMergeObstruct: "tips.xwMergeObstruct",
+  xwRampMethod: "tips.xwRampMethod",
 };
 
 export function tipFor(kind: string): string {

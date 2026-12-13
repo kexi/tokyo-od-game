@@ -1,14 +1,15 @@
-/// <reference lib="webworker" />
-import type { DemReply, DemRequest } from "./demCompute";
-import { parseDemText, smoothGround } from "./demData";
+import { serveJobs } from "../workers/serveJobs";
+import type { DemDone, DemRequest } from "./demCompute";
+import { fillBlanks, parseDemText, smoothGround } from "./demData";
 
-self.addEventListener("message", (event: MessageEvent<DemRequest>) => {
-  const request = event.data;
-  try {
-    const isSmooth = request.kind === "smooth";
-    const data = isSmooth ? smoothGround(request.data) : parseDemText(request.text);
-    postMessage({ id: request.id, data } satisfies DemReply, [data.buffer]);
-  } catch (error) {
-    postMessage({ id: request.id, error: String(error) } satisfies DemReply);
-  }
+function run(request: DemRequest): DemDone {
+  const isFill = request.kind === "fill";
+  if (isFill) return fillBlanks(request.data, request.sources);
+  const isSmooth = request.kind === "smooth";
+  return { data: isSmooth ? smoothGround(request.data) : parseDemText(request.text), counts: null };
+}
+
+serveJobs<DemRequest, DemDone>((request) => {
+  const done = run(request);
+  return { done, transfer: [done.data.buffer] };
 });

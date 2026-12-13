@@ -13,6 +13,13 @@ const square = (x0: number, y0: number, x1: number, y1: number, clockwise = true
   return clockwise ? pts : pts.reverse();
 };
 
+/**
+ * Ground with a low hump at the centre of the triangle (0, 0)–(40, 0)–(0, 40), off the ground by more
+ * than the 1 mm liftedHeights may stop at, and a high one at the middle of its first edge.
+ */
+const twoHumps = (x: number, z: number) =>
+  (Math.hypot(x - 40 / 3, z - 40 / 3) < 3 ? 0.01 : 0) + (Math.hypot(x - 20, z) < 3 ? 0.4 : 0);
+
 describe("PLATEAU pavement polygons from MVT", () => {
   it("groups holes with the outer ring before them", () => {
     const polys = polygonsOf(
@@ -34,5 +41,28 @@ describe("PLATEAU pavement polygons from MVT", () => {
     const h = liftedHeights(pts, [[0, 1, 2]], bump);
     const centre = (h[0] + h[1] + h[2]) / 3;
     expect(centre).toBeGreaterThanOrEqual(0.4 - 1e-9);
+  });
+
+  it("looks past the centre when the ground there is off the paving: a higher edge is covered too", () => {
+    const pts = [new Vector2(0, 0), new Vector2(40, 0), new Vector2(0, 40)];
+    const h = liftedHeights(pts, [[0, 1, 2]], twoHumps);
+    expect((h[0] + h[1]) / 2).toBeGreaterThanOrEqual(0.4 - 1e-9);
+  });
+
+  it("reads a plane once a vertex and once a triangle, leaving it as it is (paving cut to the mesh)", () => {
+    const pts = [new Vector2(0, 0), new Vector2(10, 0), new Vector2(0, 10), new Vector2(10, 10)];
+    const tris = [
+      [0, 1, 2],
+      [1, 3, 2],
+    ];
+    let reads = 0;
+    const plane = (x: number, z: number) => {
+      reads++;
+      return 2 + 0.3 * x - 0.1 * z;
+    };
+    const h = liftedHeights(pts, tris, plane);
+    expect(h).toEqual(pts.map((p) => 2 + 0.3 * p.x - 0.1 * p.y));
+    // Each vertex, then each triangle's centre: on the plane, so no edge probes and no second pass.
+    expect(reads).toBe(pts.length + tris.length);
   });
 });

@@ -1,5 +1,6 @@
 import { Quaternion, Vector3, type Object3D } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
+import type { BicycleVariant } from "../world/bicycleModel";
 import type { HumanColors } from "../world/human";
 import type { Frame } from "./replay";
 import type { VehicleKind } from "./vehicleModels";
@@ -18,7 +19,19 @@ import type { VehicleKind } from "./vehicleModels";
 export type ActorDesc =
   | { type: "vehicle"; kind: VehicleKind }
   | { type: "lowCar"; color: number; taxi?: boolean }
-  | { type: "human"; colors: HumanColors; height: number; variant: number };
+  /**
+   * A person; `stroller` when they were pushing one, `bicycle` (its variant) when they had a bicycle:
+   * a pavement one (Pedestrians.spawn) or a roadway rider (bicycles.ts, PR B1). main.ts buildActor
+   * puts them on the bike riding (PR B1); a pavement cyclist pushing theirs is drawn riding too.
+   */
+  | {
+      type: "human";
+      colors: HumanColors;
+      height: number;
+      variant: number;
+      stroller?: true;
+      bicycle?: BicycleVariant;
+    };
 
 export type ReplayClip = {
   /** Where the violation happened (the offsets' origin). */

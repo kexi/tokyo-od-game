@@ -1,0 +1,49 @@
+{
+  "height": 11.4,
+  "radiusTop": 0.095,
+  "radiusGround": 0.171,
+  "band": {
+    "from": 0.3,
+    "to": 2,
+    "stripe": 0.12,
+    "pad": 0.006
+  },
+  "steps": {
+    "from": 2.6,
+    "pitch": 0.45,
+    "length": 0.2,
+    "radius": 0.01
+  },
+  "high": {
+    "armY": 11.15,
+    "armLength": 1.8,
+    "armCentre": 0.1,
+    "insulator": 0.17,
+    "z": [-0.7, -0.2, 0.75]
+  },
+  "low": {
+    "y": [9.62, 9.25, 8.87],
+    "z": 0.3
+  },
+  "comm": {
+    "y": [6.4, 6.1],
+    "z": 0.32
+  },
+  "transformer": {
+    "y": 7.95,
+    "z": -0.45,
+    "radius": 0.24,
+    "height": 0.8
+  },
+  "closure": {
+    "y": 6.4,
+    "x": 0.7,
+    "size": [0.5, 0.22, 0.16]
+  },
+  "wireRadius": {
+    "high": 0.007,
+    "low": 0.008,
+    "comm": 0.011,
+    "drop": 0.005
+  }
+}

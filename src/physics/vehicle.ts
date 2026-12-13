@@ -1,7 +1,8 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Quaternion, Vector3, type Group, type SpotLight } from "../gpu";
 import { createCarModel, WHEEL_RADIUS, type CarModel, type CarStyle } from "../game/carModel";
-import { VEHICLE_SOLVER_GROUPS } from "./groups";
+import { CAR_HALF, CAR_RIDE_HEIGHT } from "./carBody";
+import { BUILDING_GROUPS, VEHICLE_SOLVER_GROUPS } from "./groups";
 import { massContactsFor } from "./massContacts";
 import { VEHICLE_SPECS, type MassClass, type VehicleSpec } from "./masses";
 
@@ -17,7 +18,7 @@ export type DriveInput = {
   brakeOnly?: boolean;
 };
 
-const HALF = { x: 0.92, y: 0.38, z: 2.15 };
+const HALF = CAR_HALF;
 const SUSPENSION_REST = 0.32;
 export const MAX_STEER = 0.55;
 export const WHEELBASE = 2.7;
@@ -26,7 +27,8 @@ export const WHEELBASE = 2.7;
 // up the damping, so the car accelerates by its power and the real air drag (see driveForce).
 const LINEAR_DAMPING = 0.12;
 const ROLLING = 0.77; // m/s², the light brake with no pedal
-const RIDE_HEIGHT = 0.86; // chassis centre above the road at rest
+/** The chassis centre above the road it is placed at (m): physics/carBody.ts CAR_RIDE_HEIGHT. */
+export const RIDE_HEIGHT = CAR_RIDE_HEIGHT;
 /** Steering lock at a speed (m/s): less at speed keeps highway driving stable. */
 export const steerLimit = (speed: number) => MAX_STEER / (1 + Math.abs(speed) / 18);
 const G = 9.81;
@@ -103,8 +105,9 @@ export class Vehicle {
   /** Curb weight plus everyone aboard (kg), as given to the chassis collider. */
   private kg: number;
   private yawI: number;
-  private readonly halfWidth: number;
-  private readonly halfLength: number;
+  /** Half the chassis collider's width and length (m): its body, as people on foot keep clear of it. */
+  readonly halfWidth: number;
+  readonly halfLength: number;
 
   constructor(
     private readonly world: RAPIER.World,
@@ -382,6 +385,50 @@ export class Vehicle {
     );
   }
 
+  /** Whether the chassis box overlaps a PLATEAU building's collider (groups.ts BUILDINGS). */
+  overlapsBuilding(): boolean {
+    let isOverlapping = false;
+    this.world.intersectionsWithShape(
+      this.body.translation(),
+      this.body.rotation(),
+      this.chassis.shape,
+      () => {
+        isOverlapping = true;
+        return false;
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (collider) => collider.collisionGroups() === BUILDING_GROUPS,
+    );
+    return isOverlapping;
+  }
+
+  /**
+   * What the chassis box overlaps right now, by kind (for a stalled car's log): PLATEAU buildings
+   * and every other collider but the car's own (decks, walls, terrain, props).
+   */
+  touching(): { buildings: number; other: number } {
+    const counts = { buildings: 0, other: 0 };
+    this.world.intersectionsWithShape(
+      this.body.translation(),
+      this.body.rotation(),
+      this.chassis.shape,
+      (collider) => {
+        const isBuilding = collider.collisionGroups() === BUILDING_GROUPS;
+        if (isBuilding) counts.buildings++;
+        else counts.other++;
+        return true;
+      },
+      undefined,
+      undefined,
+      undefined,
+      this.body,
+    );
+    return counts;
+  }
+
   syncVisuals(): void {
     const t = this.body.translation();
     const r = this.body.rotation();
@@ -454,6 +501,11 @@ export class Vehicle {
 
   setFrozen(frozen: boolean): void {
     this.body.setEnabled(!frozen);
+  }
+
+  /** Whether the body is disabled (setFrozen), whoever froze it. */
+  isFrozen(): boolean {
+    return !this.body.isEnabled();
   }
 
   dispose(): void {

@@ -1,11 +1,15 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, Mesh, MeshStandardMaterial, Vector3, type Scene } from "../gpu";
+import { BoxGeometry, Mesh, MeshStandardMaterial, Vector3, type Scene } from "three";
+import { CAR_RIDE_HEIGHT } from "../physics/carBody";
 import { OFFICER_KG, RIDER_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
 import { createVehicle, setBeacons, type VehicleInstance } from "./vehicleModels";
 import type { RoadGraph, Segment } from "../world/roads";
+import { laneCentreOffset } from "../world/laneChange";
 import { AutoDriver, type DriveWorld } from "./autoDriver";
 import type { ViolationRecord } from "./traffic";
+import { isPatrolStreet } from "../world/roadClass";
+import { retireObject } from "../render/retire";
 
 /**
  * 巡回中のパトカー. Violations only count once the police see them (現認): a patrol that sees one
@@ -39,7 +43,6 @@ const FIELD = Math.cos((75 * Math.PI) / 180);
 const LOST = 450; // m: the car got away (the plate was read, so a notice follows)
 const STOPPED = 2.5; // s the pursued car must stand still near the patrol
 const CALLOUT_EVERY = 9000; // ms between loudspeaker calls
-const RIDE_HEIGHT = 0.86;
 
 export class PolicePatrol {
   state: PatrolState = "cruising";
@@ -64,13 +67,22 @@ export class PolicePatrol {
    */
   managed = false;
   target: Vector3 | null = null;
-  /** performance.now() when it was sent off after a stop (null: not since it last engaged). */
+  /** The game's clock (ms) when it was sent off after a stop (null: not since it last engaged). */
   releasedAt: number | null = null;
+  /** A newly placed car with no legal route goes off duty after the asynchronous reply. */
+  routeUnavailable = false;
 
   constructor(
-    private readonly scene: Scene,
+    scene: Scene,
     world: RAPIER.World,
     private readonly groundAt: (x: number, z: number) => number | null,
+    /**
+     * The game's clock (ms, main.ts gameNow): the lights' tail, the callouts and the release are
+     * set here and compared in update() and main.ts against the frame's `now`, which is that clock.
+     * Why not performance.now() here (as before): the frame's `now` became the game's clock, and a
+     * time set on the wall clock and compared on the game's drifts apart on a slow page.
+     */
+    private readonly clock: () => number,
     readonly kind: PatrolKind = "patrol",
   ) {
     // The physics car drives; the police model (scripts/blender/police_*.py) is what is seen. Its
@@ -91,7 +103,7 @@ export class PolicePatrol {
     this.model = createVehicle(kind);
     if (this.model) {
       for (const child of this.car.object.children) child.visible = false;
-      this.model.object.position.y = -RIDE_HEIGHT;
+      this.model.object.position.y = -CAR_RIDE_HEIGHT;
       this.car.object.add(this.model.object);
     } else {
       this.bar.position.set(0, 0.86, -0.15);
@@ -121,7 +133,7 @@ export class PolicePatrol {
   /** Put the patrol on a street 250–450 m from `near`, cruising. */
   spawn(graph: RoadGraph, world: DriveWorld, near: Vector3): boolean {
     const streets = graph.segments.filter((seg) => {
-      if (seg.line.kind === "highway" || seg.line.width < 5.5 || seg.length < 40 || seg.closed) return false;
+      if (!isPatrolStreet(seg.line) || seg.line.width < 5.5 || seg.length < 40 || seg.closed) return false;
       const d = graph.sample(seg, seg.length / 2).pos.distanceTo(near);
       return d > 250 && d < 450;
     });
@@ -130,8 +142,9 @@ export class PolicePatrol {
     const dir: 1 | -1 = seg.oneway !== 0 ? (seg.oneway as 1 | -1) : Math.random() < 0.5 ? 1 : -1;
     const { pos, dir: d } = graph.sample(seg, seg.length / 2);
     const travel = d.multiplyScalar(dir);
-    const at = pos.add(new Vector3(travel.z, 0, -travel.x).multiplyScalar(seg.line.width * 0.25));
-    at.y = (this.groundAt(at.x, at.z) ?? at.y) + RIDE_HEIGHT;
+    // The left lane's centre (laneChange.ts), not a quarter of the GSI 幅員 (which may hold the pavement).
+    const at = pos.add(new Vector3(travel.z, 0, -travel.x).multiplyScalar(laneCentreOffset(seg, 0)));
+    at.y = (this.groundAt(at.x, at.z) ?? at.y) + CAR_RIDE_HEIGHT;
     this.car.setCoasting(true);
     this.car.teleport(at, Math.atan2(travel.x, travel.z));
     this.car.syncVisuals();
@@ -156,20 +169,21 @@ export class PolicePatrol {
   witness(record: ViolationRecord): PatrolEvent {
     this.seen.push(record);
     if (this.state === "pursuing") return null;
+    this.driver.cancelPlanning();
     this.state = "pursuing";
     this.stoppedFor = 0;
     this.releasedAt = null;
     // The pursuit's end (stopped, lost) is decided by pursuitDirector.ts, also during an unmarked
     // car's quiet tail: a stop then waits for its lights rather than opening a ticket at once.
     this.managed = true;
-    this.lightsAt = performance.now() + (this.kind === "unmarked" ? UNMARKED_TAIL_MS : 0);
+    this.lightsAt = this.clock() + (this.kind === "unmarked" ? UNMARKED_TAIL_MS : 0);
     return this.kind === "unmarked" ? null : "pursuit";
   }
 
   /** Red lights on (pursuing past the quiet tail, or ticketing). */
   get lightsOn(): boolean {
     const isPursuing = this.state === "pursuing" || this.state === "ticketing";
-    return isPursuing && performance.now() >= this.lightsAt;
+    return isPursuing && this.clock() >= this.lightsAt;
   }
 
   /**
@@ -177,25 +191,27 @@ export class PolicePatrol {
    * `target` (the scene moves it as the car goes).
    */
   join(target: Vector3): void {
+    this.driver.cancelPlanning();
     this.state = "pursuing";
     this.managed = true;
     this.releasedAt = null;
     this.target = target;
     this.stoppedFor = 0;
-    this.lightsAt = performance.now();
-    this.lastCallout = performance.now();
+    this.lightsAt = this.clock();
+    this.lastCallout = this.clock();
   }
 
   /** Stop where it is with the lights on (the car has stopped, or it is posted at a 検問). */
   hold(): void {
+    this.driver.cancelPlanning();
     this.state = "ticketing";
-    this.lightsAt = Math.min(this.lightsAt, performance.now());
+    this.lightsAt = Math.min(this.lightsAt, this.clock());
   }
 
   /** Put it at `at` facing `yaw` and hold it there (behind the stopped car, across a lane). */
   placeAt(at: Vector3, yaw: number): void {
     const p = at.clone();
-    p.y = (this.groundAt(p.x, p.z) ?? p.y) + RIDE_HEIGHT;
+    p.y = (this.groundAt(p.x, p.z) ?? p.y) + CAR_RIDE_HEIGHT;
     this.car.teleport(p, yaw);
     this.car.syncVisuals();
     this.driver.place(p, yaw);
@@ -216,9 +232,9 @@ export class PolicePatrol {
     this.seen.length = 0;
     this.managed = false;
     this.target = null;
-    this.releasedAt = performance.now();
+    this.releasedAt = this.clock();
     this.state = "leaving";
-    this.leaveUntil = performance.now() + 20000;
+    this.leaveUntil = this.clock() + 20000;
     this.cruise(world, near);
   }
 
@@ -227,7 +243,8 @@ export class PolicePatrol {
   }
 
   dispose(): void {
-    this.scene.remove(this.car.object);
+    this.driver.cancelPlanning();
+    retireObject(this.car.object);
     this.car.dispose();
   }
 
@@ -245,9 +262,17 @@ export class PolicePatrol {
     if (this.state === "pursuing") {
       // Follow the car: re-plan toward it as it moves (a managed unit toward where it was seen).
       const goal = this.managed && this.target ? this.target : player.position;
-      if (!this.driver.route || this.driver.remaining < 15 || now % 2000 < dt * 1000) {
-        this.driver.plan({ ...world, isEmergency: true }, goal);
-      }
+      const drive = { ...world, isEmergency: true };
+      // Within 15 m of the route's end it is planned again on every frame, at once, as before the
+      // route worker: each new route is that short again. Why not ask the worker there too: the car
+      // holds the brake until a reply, the next frame asks again, and it stood 15 m short of the car
+      // it chased, posting a request every few frames (tests/drivingRouteWorker.test.ts).
+      const isClosingIn = this.driver.route !== null && this.driver.remaining < 15;
+      const isDue = !this.driver.planning && (!this.driver.route || now % 2000 < dt * 1000);
+      const hasPlanner = world.planner !== undefined;
+      if (isClosingIn) this.driver.plan(drive, goal);
+      else if (isDue && hasPlanner) void this.driver.planAsync(drive, goal);
+      else if (isDue) this.driver.plan(drive, goal);
       // The unmarked car's beacon comes up when its tail is done: that is when the pursuit shows.
       const isLightsUp = now >= this.lightsAt;
       if (this.kind === "unmarked" && isLightsUp && this.lastCallout < this.lightsAt) event = "pursuit";
@@ -269,7 +294,7 @@ export class PolicePatrol {
       this.state = "cruising";
     }
     if (this.state === "cruising" || this.state === "leaving") {
-      const isArrived = !this.driver.route || this.driver.remaining < 20;
+      const isArrived = !this.driver.planning && (!this.driver.route || this.driver.remaining < 20);
       if (isArrived) this.cruise(world, player.position);
     }
     this.car.setCoasting(!ground.hasCollider);
@@ -302,7 +327,7 @@ export class PolicePatrol {
     const graph = world.graph;
     const here = this.car.position();
     const streets = graph.segments.filter((seg) => {
-      if (seg.line.kind === "highway" || seg.line.width < 5.5 || seg.closed) return false;
+      if (!isPatrolStreet(seg.line) || seg.line.width < 5.5 || seg.closed) return false;
       const p = graph.sample(seg, seg.length / 2).pos;
       const d = p.distanceTo(here);
       return d > 300 && d < 900 && p.distanceTo(near) < 900;
@@ -310,6 +335,15 @@ export class PolicePatrol {
     const seg = streets[Math.floor(Math.random() * streets.length)];
     if (!seg) return false;
     this.cruiseTarget = graph.sample(seg, seg.length / 2).pos.clone();
+    const hasPlanner = world.planner !== undefined;
+    if (hasPlanner) {
+      this.routeUnavailable = false;
+      void this.driver.planAsync(world, this.cruiseTarget).then((planned) => {
+        const failed = planned === false && this.driver.route === null;
+        if (failed) this.routeUnavailable = true;
+      });
+      return true;
+    }
     return this.driver.plan(world, this.cruiseTarget);
   }
 }

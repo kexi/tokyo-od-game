@@ -197,8 +197,8 @@ const findSignal = (range) => `(() => { const G = window.__game; const y = G.veh
   const a = G.control.ahead(G.vehicle.position(), fwd, ${range});
   window.__ap = a && a.approach.kind === 'signal' ? a.approach : null; return window.__ap ? a.dist : null; })()`;
 const lightIs = (state) => `window.__ap && window.__game.control.state(window.__ap) === '${state}'`;
-/** No light pillars over the spots and no route arrows on the road (for the cinematic shots). */
-const quietWorld = `(() => { const G = window.__game; G.field.beams.visible = false; G.field.gems.visible = false;
+/** No route arrows on the road (for the cinematic shots). */
+const quietWorld = `(() => { const G = window.__game;
   G.ribbon.update = () => {}; G.ribbon.object.visible = false; })()`;
 /** The autopilot's cruising speed held at most `ms` m/s (it otherwise drives at the limit). */
 const capAutopilot = (

@@ -168,6 +168,7 @@ world（主カメラ near 0.5 m、レイヤー 0）           ┐
 - ガラスのシェーダーの画面座標は screenUV（両バックエンドで左上原点）に揃え、投影から求める点も `(x·0.5+0.5, 0.5−y·0.5)` に直した。
 - 微分（dFdx・fwidth）とミップを暗黙に選ぶサンプルは分岐の外に置いた（WGSL は一様な制御フローを要求する）。フレームのコピーは `.level()` で明示。
 - コピーが線形 HDR になったので、夜に明るい部分を押し上げていた補正（`seen += max(seen − 0.55, 0)·2.5·glow`）は外した。全体のにじみ（halo）は調整した範囲に収めるため `h/(1+h)` で圧縮。
+- **2026-12-13 追記（訂正）**: ワイパーの膜の霞（`mix(seen, sky, 0.08)`）の空は圧縮し忘れていた。空はガラスの上端の 1 点をミップ 5 で読むので、晴れの昼に太陽が前にあると、その画素に太陽の光輪（円盤は ~6·10⁴）が入り、8 % でも拭いた扇形が白く飛んだ（露出 ~1 の道路は 0.2 前後）。halo と同じ `h/(1+h)` で圧縮した（夜と雨の空はほぼ 1 未満なので、霞の見た目はほぼ変わらない）。あわせて、乾いたガラスを拭いても膜を作っていた（`film = 1` を無条件に置いていた）のを、ブレードの下の細かい粒の水の量（`FILM_FULL` = MICRO_SCALE の 0.04 で満杯）に比例させた。雨が上がった後も拭き続けると、膜のビーズだけで次の膜が薄くなり、数往復で消える。確かめ方はガラスのシェーダーを実物の cockpit.glb・空（`Environment`）・箱の街で描く使い捨てのページ（コンテナの headless Chrome、SwiftShader の WebGL 2）で、テストは tests/rainGlass.test.ts の「the wiper's film」。
 - `premultipliedAlpha` のマテリアルは fragmentNode の出力も three が掛ける（setupOutput を通る）。粒は乗算前の色を返す。[^three-node-material]
 
 ## 通行人の写真（witnessShot.ts）
@@ -184,7 +185,7 @@ WebGPU に同期の読み戻しは無い。2026-10-05 からは、違反の次�
 
 ## キャンバスの画像（F12/0 のスクリーンショット、違反の記録の画面）
 
-present と同じタスクで `canvas.toBlob`（スクリーンショット）/ `createImageBitmap`（違反の記録の画面。2026-10-05 までは `drawImage` + `toDataURL`。JPEG にするのは暗室ワーカー: [違反の瞬間のカクつき](violation-hitch.md)）。WebGPU のキャンバスでも、提示前の現在のテクスチャが読める前提（実機で確認する項目）。
+present と同じタスクで `canvas.toBlob`（スクリーンショット）/ `createImageBitmap`（違反の記録の画面。2026-10-05 までは `drawImage` + `toDataURL`。JPEG にするのは暗室ワーカー: [違反の瞬間のカクつき](violation-hitch.md)）。WebGPU のキャンバスでも、提示前の現在のテクスチャが読める前提（実機で確認する項目）。スクリーンショットは描いたコマのタスクでだけ取る（2026-12、`src/game/screenshot.ts`。ダイアログで画面が覆われて描かないコマでは待つ。提示のあとの WebGPU のキャンバスは空で読める）。ボタンはどの画面幅でもツールバーに出し、保存したらシャッターの白い光とトーストを出す。
 
 ## socialAvatars.ts と assetsPage.ts の WebGLRenderer は残した
 
@@ -282,6 +283,8 @@ present と同じタスクで `canvas.toBlob`（スクリーンショット）/ 
 WebGL 版は信号のレンズ（signalModels.ts）とオービスのレンズ・光（orbis.ts）を `toneMapped: false` で描き、画面には材質の色がそのまま（sRGB で）出ていた。WebGPURenderer は `material.toneMapped` を読まない（three の renderers/common・nodes・materials/nodes に参照が無い）。1 枚の HDR フレームを最後に 1 回 ACES + sRGB するので、レンズは暗く、薄くなっていた。[^three-tonemapping]
 
 ## 方法: ACES を逆にたどる（render/untonemapped.ts）
+
+**2026-12-13**: 逆はトーンマップごとに持つようになった。既定の AgX では負のチャンネルを使うので、下の「ACES が出せない色」の緑もそのまま出る（[トーンマップと色調整](tone-mapping.md)）。この節は ACES（画質「色調整」が切のとき）の逆の説明。
 
 見せたい色 d（線形 sRGB、0〜1 に切る。8 bit のキャンバスと同じ）から、three r186 の TSL の `acesFilmicToneMapping`（露出 / 0.6 → ACESInputMat → RRTAndODTFit → ACESOutputMat → 0〜1 に切る）を逆にたどり、出力パスの ACES がちょうど d に戻す放射輝度を描く。
 
@@ -388,6 +391,12 @@ main の 7 コミット（案内標識・車と運転席の寸法・空と光と
 - **パイプラインは描き先のフォーマットとサンプル数ごと。** compileAsync は呼んだときのレンダーターゲットで作るので、フレームのターゲットを結んでから呼ぶ。ミラーと写真も同じ `sceneTarget` にして共有させた。
 - ついでに直した: 準備完了の後も毎フレーム「読み込み中… 100%」に戻っていた表示。
 
+# three を上げるときに見ること
+
+- 標識の面の配列テクスチャ（`src/render/layerUpload.ts`）は three の内部に触る: `renderer.backend.isWebGPUBackend`・`.device`・`.get(texture).texture`（`initTexture` の後の GPUTexture）、その usage（COPY_DST・TEXTURE_BINDING・RENDER_ATTACHMENT）・層の数・mip 段、`needsUpdate` を立てなければ `image.data` を読み直さないこと。合わなければ `sign_face_upload_fallback` が警告し、`sign_face_pool_ready` の backend が `three-fallback` になる（描けるが更新のたびに全層の mip を作り直して 20〜57 ms）。上げたら夜の多視点レビュー（`just shoot-views signs`）でこの 2 つのログが出ないことを見る。
+- 面の照明モデル（`src/world/signFaceMaterial.ts` `SignFaceLightingModel`）は `PhysicalLightingModel.direct` の入力の `lightNode.light` を読む（自車の前照灯の印）。名前が変わると前照灯の鏡面が戻り、ハイビームで板が白く飛ぶ。
+- 面の観測点の uniform は `onRenderUpdate` の `frame.camera` を読む。
+
 # 落とし穴
 
 - **`three` と `three/webgpu` の混在**: r186 では両方が `build/three.core.js` を import するので、コアのクラスは 1 つ（`three/addons` のローダーが `three` を読んでも問題ない）。ただし **同名で別物** がある: `PMREMGenerator`（`three` は WebGL 用）、`Sky`（GLSL）と `SkyMesh`（TSL）。レンダラー・node material・RenderTarget まわりは `three/webgpu`、TSL は `three/tsl` から。
@@ -398,6 +407,7 @@ main の 7 コミット（案内標識・車と運転席の寸法・空と光と
 - **WGSL の一様性**: 分岐（If・select の片側ではなく実際の if）の中で微分や暗黙ミップのサンプルを使うと検証エラー。
 - **NodeMaterial.fragmentNode も setupOutput を通る**: `fog` と `premultipliedAlpha` が効く。自前のマテリアルは `fog = false`。
 - **WebGPU のキャンバスへの出力**: `alpha: false`（WebGPURenderer の既定は true で、透明なマテリアルがキャンバスの透け穴になる）、出力ノードもアルファ 1。
+- **`renderOutput` は入力のアルファを色に掛ける**（2026-12-13）: r186 の RenderOutputNode は入力を乗算済みとして扱い、アルファで割る → トーンマップ → 色空間 → アルファを掛ける。結果の `.rgb` を取ってアルファを 1 にしても、色はもうフレームのアルファ倍になっている。フレームのアルファはレンズフレアの探りが 0 を書く所があるので、太陽の中心が黒い四角になった。出力パスは `renderOutput(vec4(input.rgb, 1), …)` と、アルファを 1 にしてから渡す（[空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) の訂正）。
 - **読み戻し**: `readRenderTargetPixels` は無く `readRenderTargetPixelsAsync` だけ。WebGPU は行が上から・256 バイト揃え、WebGL 2 バックエンドは下から・詰め。
 - **ノードフレーム**: FRAME 単位のノード（影の重複判定、BloomNode）はレンダラーのループで進む。`__game.advance()` は step() を直接呼ぶので、その間はフレームが進まない（影がそのフレームの主カメラ分しか描かれない）。
 - **ライトの数が変わると全マテリアルが組み直し**: WebGL と同じ（救急車・駐車監視の PointLight が出入りする）。WebGPU のシェーダー作成は WebGL より重い可能性があり、段階 B・C で計る。

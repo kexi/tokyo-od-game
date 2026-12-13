@@ -10,6 +10,7 @@ import type { ReplayClip } from "./replayClip";
  */
 export type ViolationKind =
   | "signal" // 信号無視（赤色等）
+  | "signalFlashing" // 信号無視（点滅）
   | "stopSign" // 指定場所一時不停止等
   | "noEntry" // 通行禁止違反（一方通行の逆走）
   | "turnBan" // 通行禁止違反（指定方向外進行禁止）
@@ -25,8 +26,20 @@ export type ViolationKind =
   | "hornMisuse" // 警音器使用制限違反
   | "seatBelt" // 座席ベルト装着義務違反
   | "keepLeft" // 通行区分違反（右側通行）
+  | "centreLine" // 通行区分違反（はみ出し禁止）
+  | "overtake" // 追越し違反（追越し禁止）
+  | "busLane" // 通行帯違反（路線バス等専用通行帯）
+  | "busPriority" // 路線バス等優先通行帯違反
+  | "hornRequired" // 警音器吹鳴義務違反（警笛鳴らせ）
+  | "noCrossing" // 指定横断等禁止違反（車両横断禁止）
   | "speed" // 速度超過
+  | "xwCrossing" // 本線車道横断等禁止違反（転回・後退）
+  | "xwWrongWay" // 通行区分違反（高速道路の逆走）
+  | "xwStopping" // 駐停車違反（高速道路）
+  | "xwMergeObstruct" // 本線車道通行車妨害
+  | "xwRampMethod" // 本線車道出入方法違反
   | "pedestrianCrossing" // 横断歩行者等妨害等
+  | "sidePassing" // 歩行者等側方安全通過義務違反（自転車の横）
   | "safeDriving" // 安全運転義務違反
   | "injury" // 人身事故の付加点数（軽傷・不注意の程度が重い場合の最小）
   | "hitAndRun" // 救護義務違反（ひき逃げ）
@@ -71,10 +84,27 @@ export const STATUTORY_SPEED = { major: 60, residential: 30 } as const;
 /** 違反点数 at which a driver without prior record has the licence suspended (前歴なし). */
 export const SUSPENSION_POINTS = 6;
 
-export function speedViolation(overKmh: number): Violation | null {
+/**
+ * 速度超過 by how far over the limit. On 高速自動車国道等 (the expressway, `onExpressway`) the bands
+ * from 30 km/h over differ (施行令 別表第二 備考・別表第六): 30–35 and 35–40 over are still 反則行為
+ * (3 点、普通車 25,000 円・35,000 円), and the 非反則 6 points start at 40 over instead of 30.
+ */
+export function speedViolation(overKmh: number, onExpressway = false): Violation | null {
   const over = Math.floor(overKmh);
   if (over < 1) return null;
   const article = "道路交通法 第22条（最高速度）";
+  const isExpresswayBand = onExpressway && over >= 30 && over < 40;
+  if (isExpresswayBand)
+    return {
+      kind: "speed",
+      label: `速度超過（${over}km/h超過）`,
+      article,
+      points: 3,
+      fine: over < 35 ? 25000 : 35000,
+    };
+  const nonPenaltyFrom = onExpressway ? 40 : 30;
+  if (over >= nonPenaltyFrom && over < 50)
+    return { kind: "speed", label: `速度超過（${over}km/h超過）`, article, points: 6, fine: null };
   if (over < 15)
     return { kind: "speed", label: `速度超過（${over}km/h超過）`, article, points: 1, fine: 9000 };
   if (over < 20)
@@ -90,6 +120,16 @@ export function speedViolation(overKmh: number): Violation | null {
 
 export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
   signal: { kind: "signal", label: "信号無視（赤色等）", article: "道路交通法 第7条", points: 2, fine: 9000 },
+  // 赤色の灯火の点滅で停止位置に一時停止しなかった（施行令第2条）。施行令 別表第六 備考 17 の
+  // 「信号無視（点滅）」（法第7条違反のうち赤色・黄色の灯火に係るもの以外）: 普通車 7,000 円（同表 十七）、
+  // 別表第二 の「信号無視」2 点（赤色等と同じ欄）。
+  signalFlashing: {
+    kind: "signalFlashing",
+    label: "信号無視（点滅）",
+    article: "道路交通法 第7条",
+    points: 2,
+    fine: 7000,
+  },
   // 「止まれ」の標識（JARTIC 一時停止）がある停止線の直前で停止しなかった。
   stopSign: {
     kind: "stopSign",
@@ -209,12 +249,121 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     points: 2,
     fine: 9000,
   },
+  // 点数と反則金（普通車）は警視庁の点数一覧・反則金一覧（どちらも 2026-04-01 更新、2026-12-09 に取得）。
+  // 違反名と条文の対応は src/rules の各ルールと knowledge/rule-engine.md「標識で足したルール」。
+  // 黄色の中央線（はみ出し禁止、JARTIC 17）を越えて、走っている車を追い越した。第17条第5項第4号の
+  // 「はみ出して通行することが禁止されている場合を除く」により第17条第4項（左側部分の通行）の違反。
+  centreLine: {
+    kind: "centreLine",
+    label: "通行区分違反（はみ出し禁止）",
+    article: "道路交通法 第17条第4項",
+    points: 2,
+    fine: 9000,
+  },
+  // 追越し禁止（JARTIC 53）の区間で、走っている車（軽車両を除く）を追い越した。
+  overtake: {
+    kind: "overtake",
+    label: "追越し違反",
+    article: "道路交通法 第30条",
+    points: 2,
+    fine: 9000,
+  },
+  // 路線バス等専用通行帯（JARTIC 1112）を、左折の準備でもなく通行した。施行令 別表第二 備考の
+  // 「通行帯違反」（第20条第1項・第2項と第20条の2第1項）の読み、1 点・普通車 6,000 円。
+  busLane: {
+    kind: "busLane",
+    label: "通行帯違反（路線バス等専用通行帯）",
+    article: "道路交通法 第20条の2第1項",
+    points: 1,
+    fine: 6000,
+  },
+  // 路線バス等優先通行帯（JARTIC 24）で、後ろから来た路線バス等に道を空けなかった。
+  busPriority: {
+    kind: "busPriority",
+    label: "路線バス等優先通行帯違反",
+    article: "道路交通法 第20条の2第2項",
+    points: 1,
+    fine: 6000,
+  },
+  // 警笛鳴らせ（JARTIC 77）の区間を、警音器を鳴らさずに通った。
+  hornRequired: {
+    kind: "hornRequired",
+    label: "警音器吹鳴義務違反",
+    article: "道路交通法 第54条第1項",
+    points: 1,
+    fine: 6000,
+  },
+  // 車両横断禁止（JARTIC 50）の区間で、道路の右側へ横切って道路外へ出た。
+  noCrossing: {
+    kind: "noCrossing",
+    label: "指定横断等禁止違反（横断禁止）",
+    article: "道路交通法 第25条の2第2項",
+    points: 1,
+    fine: 6000,
+  },
+  // 都市高速などの本線車道（ランプを除く）で U ターンした、またはバックした（第75条の5）。施行令 別表第二
+  // 「本線車道横断等禁止違反」2 点、別表第六 普通車 9,000 円。
+  xwCrossing: {
+    kind: "xwCrossing",
+    label: "本線車道横断等禁止違反",
+    article: "道路交通法 第75条の5",
+    points: 2,
+    fine: 9000,
+  },
+  // 高速道路を進行方向と逆に走った（逆走）。左側部分の通行（第17条第4項）の違反で「通行区分違反」、
+  // 別表第二 2 点、別表第六 普通車 9,000 円。
+  xwWrongWay: {
+    kind: "xwWrongWay",
+    label: "通行区分違反（逆走）",
+    article: "道路交通法 第17条第4項",
+    points: 2,
+    fine: 9000,
+  },
+  // 高速道路（本線・ランプ）で、渋滞・危険防止・故障で十分な幅の路肩に寄せた場合などのほかに止まった
+  // （第75条の8第1項）。別表第二 備考で駐停車禁止場所等違反行為に入り「駐停車違反（駐停車禁止場所等）」
+  // 2 点、別表第六 普通車 12,000 円（高齢運転者等専用場所等以外）。
+  xwStopping: {
+    kind: "xwStopping",
+    label: "駐停車違反（駐停車禁止場所等）",
+    article: "道路交通法 第75条の8第1項",
+    points: 2,
+    fine: 12000,
+  },
+  // 合流で本線の車の進行を妨げた（急ブレーキをかけさせた・直前に割り込んだ、第75条の6第1項）。
+  // 別表第二「本線車道通行車妨害」1 点、別表第六 普通車 6,000 円。
+  xwMergeObstruct: {
+    kind: "xwMergeObstruct",
+    label: "本線車道通行車妨害",
+    article: "道路交通法 第75条の6第1項",
+    points: 1,
+    fine: 6000,
+  },
+  // 加速車線を通らずに本線へ入った、または出口の手前から出口側の車線を走らずに出た（第75条の7）。
+  // 別表第二「本線車道出入方法違反」1 点、別表第六 普通車 4,000 円。
+  xwRampMethod: {
+    kind: "xwRampMethod",
+    label: "本線車道出入方法違反",
+    article: "道路交通法 第75条の7",
+    points: 1,
+    fine: 4000,
+  },
   pedestrianCrossing: {
     kind: "pedestrianCrossing",
     label: "横断歩行者等妨害等",
     article: "道路交通法 第38条",
     points: 2,
     fine: 9000,
+  },
+  // 同じ向きに車道を走る自転車の右側を、十分な間隔なく速いまま通過した（第18条第3項、令和8年4月1日施行。
+  // 判定は sidePassing.ts）。施行令 別表第二 備考の「歩行者等側方安全通過義務違反」2 点、別表第六 普通車
+  // 7,000 円（警視庁の点数一覧・反則金一覧、設計の調査担当が確認）。間隔 1.0 m 未満・30 km/h 超という線は
+  // 警察庁の目安（あくまで目安）の端を取ったゲームの閾値で、法令の値ではない（kerbPass.ts SIDE_PASS_OFFENCE）。
+  sidePassing: {
+    kind: "sidePassing",
+    label: "歩行者等側方安全通過義務違反",
+    article: "道路交通法 第18条第3項",
+    points: 2,
+    fine: 7000,
   },
   safeDriving: {
     kind: "safeDriving",

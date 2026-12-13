@@ -178,6 +178,11 @@ export function createCarModel(style: CarStyle | number = {}): CarModel {
   };
 }
 
+/** The low car's body as one tree (the templates' own meshes: read, never changed), null before car.glb has loaded. */
+export function lowCarTemplate(): Object3D | null {
+  return templates?.low.getObjectByName("BodyLow") ?? null;
+}
+
 /** One paint material per colour, shared by every traffic car of that colour (draw-call budget). */
 const lowPaint = new Map<number, Material>();
 

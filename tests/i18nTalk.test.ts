@@ -365,7 +365,7 @@ describe("出典・ライセンス", () => {
   const REQUIRED = [
     "このゲームは、以下の著作物を改変（緯度経度・名称の抽出および形式変換）して利用しています。",
     "文化財一覧、東京都・教育庁、クリエイティブ・コモンズ・ライセンス 表示4.0国際",
-    "出典：国土交通省 PLATEAUウェブサイト「3D都市モデル（Project PLATEAU）東京都」",
+    "出典：国土交通省 PLATEAUウェブサイト「3D都市モデル（Project PLATEAU）東京都・神奈川県・埼玉県・千葉県」（建築物 LOD1）、「3D都市モデル（Project PLATEAU）東京都」（道路 LOD2 の歩道部・島）を加工して作成",
     "出典：国土地理院「地理院タイル」",
     "出典 国土地理院ベクトルタイル提供実験",
     "出典：「交通規制情報」（公益財団法人日本道路交通情報センター）（https://www.jartic.or.jp/service/opendata/）（2026年10月4日に利用）を加工して作成。",
@@ -398,5 +398,20 @@ describe("出典・ライセンス", () => {
     const japanese = await render("ja");
     expect(japanese).not.toContain('lang="ja"');
     expect(japanese).toContain("<h3>交通規制（一方通行・規制速度・横断歩道・停止線・一時停止）</h3>");
+  });
+
+  it("lists each landmark with the sources its entry names, in their own wording", async () => {
+    const landmarks = [
+      { name: "塔", sources: ["© OpenStreetMap contributors (ODbL 1.0)", "出典：PLATEAU"] },
+      { name: "出典なし" },
+    ];
+    for (const locale of ["ja", "en", "zh"] as const) {
+      inLocale(locale);
+      vi.stubGlobal("location", { href: "https://example.test/game/" });
+      const { renderCredits } = await import("../src/game/credits");
+      const html = renderCredits(sources, regs, landmarks);
+      expect(html, locale).toContain("<li>塔 — © OpenStreetMap contributors (ODbL 1.0) / 出典：PLATEAU</li>");
+      expect(html, locale).not.toContain("出典なし");
+    }
   });
 });

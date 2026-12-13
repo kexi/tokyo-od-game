@@ -1,5 +1,6 @@
 import { WebGPURenderer, type RenderTarget } from "../gpu";
 import { log } from "../log";
+import { TONE_MAP, TONE_MAPS } from "./toneMap";
 
 /** In reversed depth the larger value wins. Paint must be biased towards 1. */
 export const towardEye = Math.abs;
@@ -17,9 +18,15 @@ export async function createRenderer(
   }
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = TONE_MAPS[TONE_MAP].three;
   renderer.shadowMap.enabled = quality.shadows;
   const info = { backend: "webgpu", depth: "reversed", label: "graphics.runningWebgpu" } as const;
-  log("renderer_ready", { backend: info.backend, depth: info.depth, samples: renderer.samples });
+  log("renderer_ready", {
+    backend: info.backend,
+    depth: info.depth,
+    samples: renderer.samples,
+    toneMap: TONE_MAP,
+  });
   return { renderer, info };
 }
 
