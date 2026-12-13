@@ -1199,14 +1199,7 @@ async function main(): Promise<void> {
     const plan = isSidewalkPlanOff ? null : await makeSidewalkPlan(graph, polys, roadAreas ?? [], work);
     streetPlan = plan && { load, plan };
     const drawn = new PolygonIndex([...polys, ...(plan?.polys ?? [])], frame);
-    const asphalt = new PolygonIndex(
-      (roadAreas ?? []).filter(({ kind }) => kind === "carriageway" || kind === "junction"),
-      frame,
-    );
-    return new KerbLine(
-      (x, z) => drawn.has(x, z),
-      (x, z) => asphalt.has(x, z),
-    );
+    return new KerbLine((x, z) => drawn.has(x, z));
   };
   /** How much of a long frame the paving may take (FrameWork's share): a quarter, up to 24 ms. */
   const PAVING_FRAME_SHARE = { frameShare: 0.25, maxBudgetMs: 24 };

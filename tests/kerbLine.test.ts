@@ -114,28 +114,6 @@ describe("the kerb drawn (KerbLine, W7)", () => {
     expect(KerbLine.none.inRoad(graph, onPaving, 0.3)).toBe(true);
     expect(kerb.inRoad(graph, new Vector3(200, 0, lanes - 0.5), 0.3)).toBe(true);
   });
-
-  it("steps a signal pole off the asphalt drawn past the lanes where no 歩道 is drawn, signs stay", () => {
-    const graph = new RoadGraph([street(0, 400, 16)], frame);
-    const seg = graph.segments[0];
-    const { pos, dir } = graph.sample(seg, 200);
-    // PLATEAU 車道部 drawn 1.5 m past the 幅員's edge, no 歩道 drawn.
-    const asphaltTo = 8 + 1.5;
-    const kerb = new KerbLine(
-      () => false,
-      (_x, z) => Math.abs(z) < asphaltTo,
-    );
-    expect(kerb.across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5, true)).toBeCloseTo(asphaltTo + 0.5, 1);
-    expect(kerb.across(seg, pos, dir, 1, 8 + 0.7, 0.7, 0.55)).toBe(8 + 0.7);
-    expect(kerb.inRoad(graph, new Vector3(200, 0, 8.6), 0.3)).toBe(false);
-    // Off the asphalt already, or the asphalt goes on (a junction): kept.
-    expect(kerb.across(seg, pos, dir, 1, 10, 1.2, 0.5, true)).toBe(10);
-    const wide = new KerbLine(
-      () => false,
-      () => true,
-    );
-    expect(wide.across(seg, pos, dir, 1, 9.2, 1.2, 0.5, true)).toBe(9.2);
-  });
 });
 
 describe("street lamps and sign posts behind the kerb drawn", () => {

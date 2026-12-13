@@ -434,8 +434,25 @@ export function* gatherPostSteps(
     const moved = kerb.moveFoot(graph, seg, s, at, SIGN_KERB.value, POST_KERB_LEAST);
     return moved !== at && kerb.inRoad(graph, moved, 0.3) ? at : moved;
   };
-  const isCrowded = (p: Vector3) =>
-    posts.some((q) => Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < POST_APART_M);
+  // Posts by POST_APART_M cell, so a new one is checked against its neighbours only (a scan over
+  // every post cost ~27 ms more at 丸の内).
+  const cells = new Map<string, PostPlan[]>();
+  const file = (post: PostPlan) => {
+    const key = `${Math.floor(post.pos.x / POST_APART_M)},${Math.floor(post.pos.z / POST_APART_M)}`;
+    const cell = cells.get(key);
+    if (cell) cell.push(post);
+    else cells.set(key, [post]);
+  };
+  for (const post of posts) file(post);
+  const isCrowded = (p: Vector3) => {
+    const i = Math.floor(p.x / POST_APART_M);
+    const j = Math.floor(p.z / POST_APART_M);
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++)
+        for (const q of cells.get(`${i + di},${j + dj}`) ?? [])
+          if (Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < POST_APART_M) return true;
+    return false;
+  };
   /**
    * A new post `pos` kept POST_APART_M from every other: plates facing the other way (the far
    * side's traffic, a one-way exit) would otherwise stand on nearly the same spot once both were
@@ -465,7 +482,9 @@ export function* gatherPostSteps(
     // Several plates for the same traffic at (nearly) the same spot share one post.
     const post = posts.find((p) => p.pos.distanceTo(pos) < 2 && p.travel.dot(travel) > 0.7);
     if (!post) {
-      posts.push({ pos: apart(pos, travel), travel, plates: [d], auxOf: [aux] });
+      const placed: PostPlan = { pos: apart(pos, travel), travel, plates: [d], auxOf: [aux] };
+      posts.push(placed);
+      file(placed);
       return;
     }
     const isNewPlate = !post.plates.some((x) => x.file === d.file) && post.plates.length < 3;
