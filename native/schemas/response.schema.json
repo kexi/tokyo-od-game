@@ -125,6 +125,10 @@
             },
             "deck": {
               "type": "boolean"
+            },
+            "crosswalkGapM": {
+              "type": "number",
+              "description": "Distance from vehicle centre to the painted crossing, clipped at 100 m. Negative inside."
             }
           },
           "required": ["name", "limitKmh", "posted", "deck"],

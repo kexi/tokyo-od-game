@@ -325,6 +325,55 @@ void checkPlay(const Catalog& catalog, City& city) {
     game.update(.034f);
     require(!game.automatic, "driver overrides automatic mode");
 }
+void checkWalkways(City& city) {
+    // The crosswalk survey stops short of the kerbs and spans two carriageways.
+    const Point origin{9500, 5000};
+    city.center = origin;
+    city.junctions = Grid(40);
+    city.obstacles = Grid(30);
+    city.surfaces = Grid(24);
+    auto road = [&](float x) {
+        Road r;
+        r.a = origin + Point{x, -40};
+        r.b = origin + Point{x, 40};
+        r.width = 10;
+        r.limit = 30;
+        return r;
+    };
+    auto add = [&](float from, float to, Feature::Kind kind) {
+        Ring ring{origin + Point{from, -10}, origin + Point{to, -10}, origin + Point{to, 10},
+                  origin + Point{from, 10}};
+        city.surfaces.add(int(city.polygons.size()), ring.front(), ring[2]);
+        city.polygons.push_back({kind, {std::move(ring)}});
+    };
+    city.graph.build({road(-9), road(9)}, {}, {});
+    city.graph.signals.push_back({origin, {0, 1}, 0});
+    add(-19, -15, Feature::Walk);
+    add(15, 19, Feature::Walk);
+    add(-15, 15, Feature::Carriageway);
+    city.crossings = {Crossing{origin + Point{-11, 0}, origin + Point{11, 0}, 0}};
+    city.buildWalkways();
+    require(city.walkLegs.empty(),
+            "an overlong crossing has no walkers stuck waiting for an impossible phase");
+    add(-2, 2, Feature::Island);
+    city.buildWalkways();
+    require(city.walkLegs.size() == 2 && city.walkLegs[0].b == city.walkLegs[1].a,
+            "a refuge splits the crossing into two usable legs");
+    for (const auto& leg : city.walkLegs) {
+        require(city.onSidewalk(leg.a) && city.onSidewalk(leg.b) && city.roadGap(leg.a) > .5f &&
+                    city.roadGap(leg.b) > .5f,
+                "waiting pedestrians clear both directions of traffic");
+        require(distance(leg.a, leg.b) / leg.minimumSpeed <
+                    city.graph.signals[0].walkDuration(unit(leg.a - leg.b)),
+                "the slowest walker has a phase long enough to finish");
+    }
+    Route r;
+    r.append(origin + Point{10, -32});
+    r.append(origin + Point{10, 0});
+    city.prepareArrival(r, origin + Point{10, 0});
+    require(!r.empty() && city.crossingGap(r.path.back()) > 3 && r.length() >= 21 && r.length() < 32,
+            "the approach stops short of the crossing within the arrival circle");
+}
 void checkCity(const Catalog& catalog, Survey survey) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -354,6 +403,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
                              {"length", route.length()},
                              {"remaining", distance(route.path.back(), catalog.starts[i].p)}});
     }
+    checkWalkways(city);
 }
 } // namespace
 int main(int argc, char** argv) try {

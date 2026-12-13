@@ -15,7 +15,7 @@ include(StreetRules.cmake)
 
 add_library(drive STATIC
     src/Benchmark.cpp src/City.cpp src/Game.cpp src/Driving.cpp src/Geometry.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
-    src/Navigation.cpp src/StreetFit.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Navigation.cpp src/Footpaths.cpp src/StreetFit.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
@@ -124,5 +124,7 @@ add_test(NAME schema-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOp
 
 add_test(NAME pilot-ginza COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ginza.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-logs")
-add_test(NAME pilot-trace COMMAND TokyoOpenDrive --check-schema log "${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl")
+add_test(NAME pilot-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
 set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)

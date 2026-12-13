@@ -156,6 +156,7 @@ struct SignalSite {
     int flags = 0;
 };
 struct Crossing {
+    static constexpr float halfBreadth = 1.85f;
     Point a, b;
     int signal = -1;
     Point center() const { return (a + b) * .5f; }
@@ -168,6 +169,7 @@ struct Signal {
     Lamp lamp(Point direction, double seconds) const;
     WalkLight walk(Point direction, double seconds) const;
     float walkLeft(Point direction, double seconds) const;
+    float walkDuration(Point direction) const;
     float cycle() const;
 };
 struct Match {
@@ -238,6 +240,11 @@ struct Barrier {
     Point a, b;
     float bottom, top;
 };
+struct WalkLeg {
+    Point a, b;
+    int signal;
+    float minimumSpeed;
+};
 struct City {
     static constexpr float radius = 1450;
     Point center;
@@ -246,6 +253,10 @@ struct City {
     vector<Polygon> polygons;
     vector<Tree> trees;
     vector<Crossing> crossings;
+    vector<WalkLeg> walkLegs;
+    void buildWalkways();
+    float crossingGap(Point p) const;
+    void prepareArrival(Route& route, Point goal) const;
     vector<Barrier> walls;
     vector<RailSpan> rails;
     vector<RailPier> piers;

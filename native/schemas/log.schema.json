@@ -590,6 +590,10 @@
     "goalGapM": {
       "type": "number",
       "minimum": 0
+    },
+    "crosswalkGapM": {
+      "type": "number",
+      "maximum": 100
     }
   },
   "additionalProperties": false,
@@ -691,7 +695,7 @@
           "const": "info"
         }
       },
-      "required": ["name", "bonus", "gameTime"]
+      "required": ["name", "bonus", "gameTime", "pilot", "speed", "crosswalkGapM", "distance"]
     },
     {
       "properties": {

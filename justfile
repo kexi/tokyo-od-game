@@ -20,6 +20,20 @@ test-mac: build-mac
     env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target drive-tests
     ctest --test-dir .cache/mac/build --output-on-failure
 
+# 東京駅・銀座間の往復に必要な地図タイルを取得して走行を記録する
+record-mac-route tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ginza.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/survey-live >.qa/mac/survey-live.jsonl
+    @out/drive --check-schema response .qa/mac/survey-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-live/latest.jsonl -P native/tests/CheckRoute.cmake
+
+# 保存済み地図で同じ往復を再生し、通信なしで到着・接触・違反を検査する
+check-mac-route tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ginza.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/survey-replay >.qa/mac/survey-replay.jsonl
+    @out/drive --check-schema response .qa/mac/survey-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-replay/latest.jsonl -P native/tests/CheckRoute.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'

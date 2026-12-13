@@ -590,7 +590,8 @@ class Builder {
             const int count = std::max(1, int(len / .9f));
             for (int i = 0; i < count; i++) {
                 const auto mid = p + across * ((i - (count - 1) * .5f) * .9f);
-                mesh.strip(mid - dir * 1.85f, mid + dir * 1.85f, h, h, .45f, rgb(0xe8e6de), PaintLine);
+                mesh.strip(mid - dir * Crossing::halfBreadth, mid + dir * Crossing::halfBreadth, h, h, .45f,
+                           rgb(0xe8e6de), PaintLine);
             }
         }
         for (size_t id = 0; id < city.graph.stops.size(); ++id) {

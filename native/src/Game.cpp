@@ -737,7 +737,13 @@ void Game::arrive() {
         mission->seconds > 0 ? int(std::round(200 + mission->distance / 5 + leftTime() * 8)) : 0;
     record.score += bonus;
     record.trips++;
-    log("arrival", {{"name", name}, {"bonus", bonus}, {"gameTime", seconds}});
+    log("arrival", {{"name", name},
+                    {"bonus", bonus},
+                    {"gameTime", seconds},
+                    {"pilot", automatic},
+                    {"speed", driver.speed},
+                    {"crosswalkGapM", city->crossingGap(position())},
+                    {"distance", distance(position(), mission->destination.p)}});
     if (automatic)
         driver.speed = 0;
     stopGuide();

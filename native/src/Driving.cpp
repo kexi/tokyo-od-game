@@ -199,9 +199,11 @@ void Game::environmentUpdate() {
 void Game::replan() {
     const auto p = position(), d = direction();
     Route route;
-    if (mission)
+    if (mission) {
         route = city->graph.plan(p, d, mission->destination.p, walking ? city->ground(p) : driver.car.height);
-    else if (automatic)
+        if (automatic)
+            city->prepareArrival(route, mission->destination.p);
+    } else if (automatic)
         route = city->graph.follow(p, d, 720, driver.car.height);
     guide.install(*city, std::move(route));
     if (automatic || mission) {
@@ -435,8 +437,10 @@ void Game::tick(float dt) {
         navigate();
         if (mission) {
             const float gap = distance(position(), mission->destination.p);
-            const bool done =
-                gap < 22 || (!mission->seconds && !guide.route.empty() && guide.remaining() < 3 && gap < 180);
+            const bool atEnd = !guide.route.empty() && guide.remaining() < 2;
+            const bool nearby = gap < 22 || (!mission->seconds && atEnd && gap < 180);
+            const bool stopped = std::abs(driver.speed) < .01f;
+            const bool done = nearby && (!automatic || (atEnd && stopped));
             if (done)
                 arrive();
             else if (mission->seconds > 0 && leftTime() <= 0) {

@@ -681,6 +681,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     architecture(catalog, *this);
     buildRailway();
+    buildWalkways();
     log("city_ready", {{"roads", graph.roads.size()},
                        {"signals", graph.signals.size()},
                        {"fittedRoads", graph.fit.matched},

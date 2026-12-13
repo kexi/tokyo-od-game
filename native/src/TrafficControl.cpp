@@ -22,13 +22,16 @@ constexpr Timing diagonal{rules::SCRAMBLE_main,     rules::SCRAMBLE_side,     ru
                           rules::SCRAMBLE_allRed,   rules::SCRAMBLE_pedFlash, rules::SCRAMBLE_walk,
                           rules::SCRAMBLE_clearance};
 
+bool majorPhase(const Signal& signal, Point dir) {
+    return std::abs(dot(dir, signal.axis)) >= std::numbers::sqrt2_v<float> * .5f;
+}
 float timeLeft(const Signal& signal, Point dir, double seconds, bool walking) {
     const auto& t = signal.scramble ? diagonal : regular;
     const auto phase = std::fmod(std::max(seconds, 0.) + signal.offset, t.period());
-    const bool major = std::abs(dot(dir, signal.axis)) >= std::numbers::sqrt2_v<float> * .5f;
+    const bool major = majorPhase(signal, dir);
     const bool scramble = signal.scramble && walking;
     const int start = scramble ? t.pedStart() : major ? 0 : t.sideStart();
-    const int duration = scramble ? t.walk : major ? t.main : t.side;
+    const int duration = walking ? int(signal.walkDuration(dir)) : major ? t.main : t.side;
     return phase < start ? -float(t.period()) : float(start + duration - phase);
 }
 
@@ -198,6 +201,9 @@ WalkLight Signal::walk(Point dir, double seconds) const {
         return WalkLight::Stop;
     const auto& t = scramble ? diagonal : regular;
     return remaining <= t.flash ? WalkLight::Flash : WalkLight::Go;
+}
+float Signal::walkDuration(Point dir) const {
+    return scramble ? diagonal.walk : majorPhase(*this, dir) ? regular.main : regular.side;
 }
 float Signal::walkLeft(Point dir, double seconds) const {
     return walk(dir, seconds) == WalkLight::Go ? timeLeft(*this, dir, seconds, true) : 0;

@@ -244,7 +244,7 @@ void Traffic::addBuses(const City& city, Point center, std::span<const BusLocati
             spawn(city, b.pos, heading(b.yaw), center, "bus", 22);
 }
 void Traffic::populate(const City& city, Point center) {
-    auto makePerson = [&](Point a, Point b, bool crossing, int signal) {
+    auto makePerson = [&](Point a, Point b, bool crossing, int signal, float minimumSpeed = 0.f) {
         const uint32_t seed = hash32(++sequence);
         if (distance(a, b) < 5 || distance(a, center) > 164 || distance(b, center) > 180)
             return;
@@ -260,7 +260,7 @@ void Traffic::populate(const City& city, Point center) {
         for (const auto& person : people)
             if (distance(p, person.pose.p) < 1.3f)
                 return;
-        const float speed = (bike ? 2.5f : 1.05f) + random01(seed + 1) * .61f;
+        const float speed = std::max(minimumSpeed, (bike ? 2.5f : 1.05f) + random01(seed + 1) * .61f);
         WalkerPose pose{p,
                         height,
                         yawOf(b - a),
@@ -271,11 +271,10 @@ void Traffic::populate(const City& city, Point center) {
             pose.model = "bicycle";
         people.push_back({pose, a, b, t, speed, signal, crossing, ++nextId});
     };
-    for (const auto& crossing : city.crossings) {
-        if (crossing.signal < 0 || distance(crossing.a, center) > 148 || people.size() >= 52)
-            continue;
-        const auto d = crossing.direction();
-        makePerson(crossing.a - d * 1.4f, crossing.b + d * 1.4f, true, crossing.signal);
+    for (const auto& leg : city.walkLegs) {
+        const bool nearby = distance(leg.a, center) <= 148 && people.size() < 52;
+        if (nearby)
+            makePerson(leg.a, leg.b, true, leg.signal, leg.minimumSpeed);
     }
     std::unordered_set<int> seen;
     city.graph.edges.visit(center, 160, [&](int id) {
