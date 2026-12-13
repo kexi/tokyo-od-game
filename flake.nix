@@ -59,6 +59,9 @@
                 actionlint
                 shellcheck
                 ruff
+                # Vitest invokes the bridge dimensions script directly. Without
+                # Python here, the macOS SDK proxy can wait indefinitely for xcrun.
+                python3
                 # The Python generators (scripts/textures/*.py, PEP 723) run through uv; the knowledge
                 # lint reads the frontmatter with yq (it skips the tag check without it); the teaser
                 # (`just make-teaser`) cuts its frames and soundtrack together with ffmpeg.
