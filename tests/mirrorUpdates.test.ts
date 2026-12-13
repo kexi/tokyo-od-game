@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Mesh, PerspectiveCamera, PlaneGeometry, WebGLCoordinateSystem, WebGPUCoordinateSystem } from "three";
+import { Mesh, PerspectiveCamera, PlaneGeometry } from "../src/gpu";
 import { MirrorUpdates } from "../src/game/mirrorUpdates";
 
 const mirror = (x = 0, z = -1) => {
@@ -50,21 +50,15 @@ describe("mirror update slots", () => {
     expect(scheduler.next(surfaces, camera)).toBe(2);
   });
 
-  for (const coordinateSystem of [WebGLCoordinateSystem, WebGPUCoordinateSystem]) {
-    for (const reversed of [false, true]) {
-      it(`uses the interior near plane and keeps partially visible mirrors (${coordinateSystem}, reversed=${reversed})`, () => {
-        const scheduler = new MirrorUpdates();
-        const camera = new PerspectiveCamera(90, 1, 0.02, 30);
-        camera.coordinateSystem = coordinateSystem;
-        Reflect.set(camera, "_reversedDepth", reversed);
-        camera.updateProjectionMatrix();
-        const surfaces = [mirror(0, -0.2), mirror(1.05), mirror(0, 1)];
-        expect(scheduler.next(surfaces, camera)).toBe(0);
-        expect(scheduler.next(surfaces, camera)).toBe(1);
-        expect(scheduler.next(surfaces, camera)).toBeNull();
-      });
-    }
-  }
+  it("uses the interior near plane and keeps partially visible mirrors with reversed depth", () => {
+    const scheduler = new MirrorUpdates();
+    const camera = new PerspectiveCamera(90, 1, 0.02, 30);
+    const surfaces = [mirror(0, -0.2), mirror(1.05), mirror(0, 1), mirror(0, -31)];
+    expect(scheduler.next(surfaces, camera)).toBe(0);
+    expect(scheduler.next(surfaces, camera)).toBe(1);
+    expect(scheduler.next(surfaces, camera)).toBeNull();
+    expect(scheduler.next(surfaces, camera)).toBeNull();
+  });
 
   it("does no work without mirrors or when looking away", () => {
     const scheduler = new MirrorUpdates();

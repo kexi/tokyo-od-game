@@ -1,4 +1,4 @@
-import { Scene, Vector3 } from "three";
+import { Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pedestrian } from "../src/world/pedestrians";
 

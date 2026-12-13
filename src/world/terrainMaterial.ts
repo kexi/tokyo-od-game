@@ -1,4 +1,4 @@
-import { context, materialColor, materialReference, uv, vec2, vec3, vec4 } from "three/tsl";
+import { context, materialColor, materialReference, uv, vec2, vec3, vec4 } from "../gpu/shader";
 import {
   DataTexture,
   LinearFilter,
@@ -6,8 +6,8 @@ import {
   RGBAFormat,
   SRGBColorSpace,
   type Texture,
-} from "three";
-import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
+} from "../gpu";
+import { MeshStandardNodeMaterial, type Node } from "../gpu";
 import { groundColour, groundWeights } from "./groundMaterials";
 
 /**

@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Matrix4, Ray, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Matrix4, Ray, Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { TerrainHeight } from "../src/world/terrainHeight";
 

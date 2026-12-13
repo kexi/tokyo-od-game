@@ -1,6 +1,6 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Scene, type BufferGeometry, type Mesh, type Texture } from "three";
-import type { MeshStandardNodeMaterial, WebGPURenderer } from "three/webgpu";
+import { Scene, type BufferGeometry, type Mesh, type Texture } from "../src/gpu";
+import type { MeshStandardNodeMaterial, WebGPURenderer } from "../src/gpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { Terrain } from "../src/world/terrain";

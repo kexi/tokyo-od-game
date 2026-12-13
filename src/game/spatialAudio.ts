@@ -1,4 +1,4 @@
-import { Vector3, type Object3D, type PerspectiveCamera } from "three";
+import { Vector3, type Object3D, type PerspectiveCamera } from "../gpu";
 import type { VoiceFrom, VoiceOutput } from "../ai/tts";
 import { QUALITY } from "../device";
 import {

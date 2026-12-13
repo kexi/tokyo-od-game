@@ -17,7 +17,7 @@
 // (<prefix>-pl.json / -ph.json / -joins.json / -sec.json: written by the probes and the dump).
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { ST, STATION_STRIDE, type XwChunk, type XwTileRun } from "../src/expressway/format.ts";
 import { haversine } from "../src/expressway/geo.ts";
 import { LocalFrame } from "../src/geo/frame.ts";

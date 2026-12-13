@@ -5,20 +5,11 @@ import {
   type DataArrayTexture,
   type InstancedMesh,
   type Object3D,
-} from "three";
-import {
-  MeshStandardNodeMaterial,
-  PhysicalLightingModel,
-  type LightingModelDirectInput,
-  type Node,
-  type NodeBuilder,
-} from "three/webgpu";
+} from "../gpu";
+import { Light, MeshStandardNodeMaterial, PhysicalLightingModel, type Node } from "../gpu";
 import {
   asin,
   atan,
-  BRDF_Lambert,
-  diffuseColor,
-  normalView,
   attribute,
   renderGroup,
   clamp,
@@ -40,7 +31,7 @@ import {
   uniform,
   uv,
   vec4,
-} from "three/tsl";
+} from "../gpu/shader";
 import { ENT_POWER, LAMP, OBS_FALLOFF, RETRO_HALF, RETRO_MAX } from "../signs/retroAssumptions";
 import { RA_PEAK } from "../signs/retroreflection";
 
@@ -92,6 +83,8 @@ export function attachFaceLayers(mesh: InstancedMesh): InstancedBufferAttribute 
 const HEADLAMP_TAG = "signFaceHeadlamp";
 export function markHeadlamp(light: Object3D): void {
   light.userData[HEADLAMP_TAG] = true;
+  // The renderer lights the faces (SignFaceLightingModel) with such a light diffusely only.
+  if (light instanceof Light) light.diffuseOnly = true;
 }
 
 const observerState: { camera: Camera | null; eye: Vector3 | null } = { camera: null, eye: null };
@@ -172,28 +165,16 @@ function fromLamp(lamp: Node<"vec3">, n: Node<"vec3">, view: Node<"vec3">): Node
 }
 
 /**
- * Three's physical lighting, but the player's headlamps (markHeadlamp) light the face diffusely
- * only. How: for those lights `direct` adds the Lambert term and leaves out the GGX lobe; any other
- * spot light (a police searchlight) keeps it.
+ * The physical lighting, but the player's headlamps (markHeadlamp) light the face diffusely
+ * only. How: the renderer's light loop leaves out the GGX lobe of a light marked diffuseOnly for a
+ * lighting model that asks for it; any other spot light (a police searchlight) keeps it.
  * Why: sheeting sends a lamp's light back along its path, which the face's emission already draws
  * (retroWhite). The glossy lobe of roughness 0.45 points the same way when the lamp sits by the eye,
  * and blew the plates out to white in the high beam (multi-view review, round 2). Why not a rougher
  * face: the sun's highlight by day would change, and the day look must not.
  */
 class SignFaceLightingModel extends PhysicalLightingModel {
-  override direct(input: LightingModelDirectInput, builder: NodeBuilder): void {
-    const light = (input.lightNode as { light?: Object3D }).light;
-    const isHeadlamp = light?.userData[HEADLAMP_TAG] === true;
-    if (!isHeadlamp) {
-      super.direct(input, builder);
-      return;
-    }
-    const dotNL = normalView.dot(input.lightDirection as Node<"vec3">).clamp();
-    const irradiance = dotNL.mul(input.lightColor as Node<"vec3">);
-    (input.reflectedLight.directDiffuse as Node<"vec3">).addAssign(
-      irradiance.mul(BRDF_Lambert({ diffuseColor: diffuseColor.rgb }) as unknown as Node<"vec3">),
-    );
-  }
+  override readonly diffuseOnlyForMarkedLights = true;
 }
 
 export type SignFaceOptions = {

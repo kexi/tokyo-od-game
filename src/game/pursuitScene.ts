@@ -15,8 +15,8 @@ import {
   type Object3D,
   type PerspectiveCamera,
   type Scene,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import * as i18n from "../i18n";
 import { warn } from "../log";
 import { animateHuman, disposeHuman, type HumanModel } from "../world/human";

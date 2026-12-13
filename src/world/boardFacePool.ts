@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu";
 import { FrameWork } from "../game/frameWork";
 import type { BoardLayout } from "../signs/board/boxes";
 import { BASE_GLOW } from "../signs/retroAssumptions";

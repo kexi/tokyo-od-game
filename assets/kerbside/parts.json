@@ -28,5 +28,71 @@
     "width": 1.84,
     "length": 4.3,
     "height": 1.46
+  },
+  "pot": {
+    "width": 0.36,
+    "depth": 0.36,
+    "height": 0.75
+  },
+  "planter": {
+    "width": 0.65,
+    "depth": 0.24,
+    "height": 0.55
+  },
+  "aircon": {
+    "width": 0.8,
+    "depth": 0.32,
+    "height": 1.6
+  },
+  "garbageNet": {
+    "width": 1.2,
+    "depth": 0.6,
+    "height": 0.22
+  },
+  "garbageBox": {
+    "width": 1.2,
+    "depth": 0.7,
+    "height": 0.95
+  },
+  "nobori": {
+    "width": 0.8,
+    "depth": 0.36,
+    "height": 2.5,
+    "flag": {
+      "width": 0.45,
+      "height": 1.8,
+      "bottom": 0.55
+    }
+  },
+  "standBoard": {
+    "width": 0.5,
+    "depth": 0.5,
+    "height": 0.95,
+    "face": {
+      "width": 0.44,
+      "height": 0.62,
+      "y": 0.55
+    }
+  },
+  "postbox": {
+    "width": 0.42,
+    "depth": 0.38,
+    "height": 1.28
+  },
+  "mirrorPole": {
+    "width": 0.1,
+    "depth": 0.1,
+    "height": 3.4
+  },
+  "mirrorFace": {
+    "width": 0.9,
+    "depth": 0.5,
+    "height": 3.45,
+    "mirror": {
+      "diameter": 0.8,
+      "bottom": 2.55,
+      "out": 0.14,
+      "aside": 0.4
+    }
   }
 }

@@ -15,7 +15,7 @@
 // is skipped and counted; exit code 1 when any is). --cases writes the places for the ledger tool's --site-lanes.
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Vector3 } from "three";
+import type { Vector3 } from "../src/gpu";
 import { PARAPET_WIDTH } from "../src/expressway/assumptions.ts";
 import { ST, STATION_STRIDE, type XwTileRun } from "../src/expressway/format.ts";
 import { haversine } from "../src/expressway/geo.ts";

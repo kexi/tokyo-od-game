@@ -10,8 +10,8 @@ import {
   type Camera,
   type Object3D,
   type SpotLight,
-} from "three";
-import type { WebGPURenderer } from "three/webgpu";
+} from "../gpu";
+import type { WebGPURenderer } from "../gpu";
 import { log, warn } from "../log";
 import { layerUploader, type LayerUploader } from "../render/layerUpload";
 import { DARK_ADAPT, DRIVER_EYE, NIGHT_BASE, WET_RETRO } from "../signs/retroAssumptions";

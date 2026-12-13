@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu";
 import type { Route } from "../game/navigation";
 import type { Violation, ViolationKind } from "../game/traffic";
 import type { AppliedRegulations } from "../world/regulations";

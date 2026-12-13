@@ -1,5 +1,5 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
-import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "three";
+import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "../../gpu";
 import type { LocalFrame } from "../../geo/frame";
 import type { DeckOverhead } from "../deckOverhead";
 import { buildingProbe, deckSlabs } from "./probes";

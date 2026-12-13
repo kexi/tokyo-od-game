@@ -1,6 +1,6 @@
-import { Matrix3 } from "three";
-import type { Node } from "three/webgpu";
-import { clamp, exp2, mat3, max, pow, vec3 } from "three/tsl";
+import { Matrix3 } from "../gpu";
+import type { Node } from "../gpu";
+import { clamp, exp2, mat3, max, pow, vec3 } from "../gpu/shader";
 
 /**
  * The inverse of three r186's AgXToneMapping (nodes/display/ToneMappingFunctions.js):

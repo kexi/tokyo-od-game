@@ -14,7 +14,7 @@ import { z } from "zod";
  * - the line's own keys (ts, level, event, traceId, spanId, parentId) are never event fields.
  *
  * Why not z.enum for kinds (violation kind, unit kind…): the schemas would have to import the game
- * modules that define them (three.js and the world among them) into the logger, which boot.ts and
+ * modules that define them (the renderer and the world among them) into the logger, which boot.ts and
  * the Node scripts load first; a string keeps the logger a leaf module. Strict objects still catch
  * a renamed or misspelt field, which is what goes wrong at call sites.
  */
@@ -166,6 +166,7 @@ export const LOG_EVENTS = {
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count, toneMap: z.string() }),
+  gpu_error: warning({ error }),
   /** src/render/grade.ts could not load the colour table: the picture is not graded. */
   grade_lut_failed: failedWith(),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),
@@ -579,13 +580,15 @@ export const LOG_EVENTS = {
   }),
   /**
    * src/world/kerbside.ts laid out the places of the road network: `frontage` places beside the
-   * streets, `kerb` places for a car on the carriageway, and why the carriageway's others take none
+   * streets (main and minor), `kerb` places for a car on the carriageway, `mirrors` カーブミラー at narrow
+   * junctions, and why the carriageway's others take none
    * (`skipped`: narrow, banned, corner, bend, crosswalk, hydrant, bridge).
    * `busStops`: the stops known by then (0: the bus network had not loaded).
    */
   kerbside_planned: info({
     frontage: count,
     kerb: count,
+    mirrors: count,
     busStops: count,
     skipped: counts,
     durationMs: z.number(),
@@ -593,7 +596,8 @@ export const LOG_EVENTS = {
   /**
    * src/world/kerbside.ts judged the places near the camera, once a road network when it first runs out
    * of them: `judged` places, the `things` standing by kind (vending, bin, bike, kei, sedan; `roadCars`
-   * of them on the carriageway) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
+   * of them on the carriageway; also pot, planter, aircon, garbageNet, garbageBox, noboriA/B, standBoard,
+   * postbox, mirrorPole, mirrorFace) and the empty ones by reason (`empty`: noWall, farWall, notDrawn,
    * noRoom, blocked, parked, tree, busStop, walkers, crowded). `cpuMs` / `maxSliceMs`: main thread, summed and the longest frame's.
    */
   kerbside_settled: info({

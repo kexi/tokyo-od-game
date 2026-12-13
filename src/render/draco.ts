@@ -1,8 +1,8 @@
-import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { DRACOLoader } from "../gpu/draco";
 
 /**
  * The one Draco decoder every glTF loader of the game shares (the cars, the city, the signs, the
- * PLATEAU tiles…). Why not one per loader as before: each DRACOLoader starts up to four workers,
+ * PLATEAU tiles…). Why not one per loader as before: each DRACOLoader starts its own workers,
  * each instantiating its own WebAssembly decoder, and sixteen of them reserved so much Wasm memory
  * in the page's process that later instances failed with "Out of memory" — the speech synthesizer,
  * a model loaded late (the portable speed camera never appeared) and, on a reload, the game itself.

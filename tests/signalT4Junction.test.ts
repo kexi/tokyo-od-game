@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from "three";
+import { BoxGeometry, BufferGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { AppliedRegulations, Crossing } from "../src/world/regulations";

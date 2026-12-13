@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "three";
+import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
 import { DeckOverhead } from "../src/world/deckOverhead";

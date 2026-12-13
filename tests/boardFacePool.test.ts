@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import type { BoardLayout } from "../src/signs/board/boxes";
 import { BoardFacePool, type BoardFace } from "../src/world/boardFacePool";

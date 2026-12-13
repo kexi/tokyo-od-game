@@ -1,5 +1,5 @@
-import { UnloadTilesPlugin } from "3d-tiles-renderer/plugins";
-import type { BufferGeometry, Object3D } from "three";
+import { UnloadTilesPlugin } from "../tiles";
+import type { BufferGeometry, Object3D } from "../gpu";
 
 /**
  * The near town's GPU unload: when a tile leaves the view, its vertex buffers go and its façade

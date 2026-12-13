@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../../gpu";
 import { VIOLATIONS } from "../../game/traffic";
 import { inJapanese } from "../../i18n/reverse";
 import { isInForce } from "../../world/regulations";

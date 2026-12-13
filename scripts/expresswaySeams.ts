@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../src/expressway/assumptions.ts";
 import { STATION_STRIDE, type XwChunk, type XwTileRun } from "../src/expressway/format.ts";
 import { carriagewayWidth } from "../src/expressway/section.ts";

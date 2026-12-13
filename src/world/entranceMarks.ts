@@ -10,9 +10,9 @@ import {
   type Scene,
   TextureLoader,
   Vector3,
-} from "three";
-import { attribute, color, texture, uv as uvNode } from "three/tsl";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+} from "../gpu";
+import { attribute, texture, uv as uvNode, vec3 } from "../gpu/shader";
+import { MeshStandardNodeMaterial } from "../gpu";
 import sheetUrl from "../../assets/expressway/entrance/entrance.png?url";
 import { PARAPET_HEIGHT, PARAPET_WIDTH } from "../expressway/assumptions";
 import { ST, type XwChunk, type XwEntrance } from "../expressway/format";
@@ -652,7 +652,10 @@ export class EntranceMarks {
     // The gate's own lights and the lamps at the mouth (which the game does not place) keep the
     // steel and posts from going black: all of it glows as the steel does, so the darker posts
     // (11 of 255 at night by their own colour, round 4) read as well as the beam.
-    this.structure.emissiveNode = color(new Color(STEEL)).mul(GLOW.structure).mul(facadeUniforms.uNight);
+    const steel = new Color(STEEL);
+    this.structure.emissiveNode = vec3(steel.r, steel.g, steel.b)
+      .mul(GLOW.structure)
+      .mul(facadeUniforms.uNight);
     new TextureLoader().loadAsync(sheetUrl).then(
       (t) => {
         t.colorSpace = SRGBColorSpace;

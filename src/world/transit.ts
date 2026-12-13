@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { ODPT } from "../config";
 import { QUALITY } from "../device";
 // As a namespace: `t` is a common local name here.

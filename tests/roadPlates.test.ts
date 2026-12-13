@@ -1,4 +1,4 @@
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from "three";
+import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { RoadPlates } from "../src/world/roadPlates";
 

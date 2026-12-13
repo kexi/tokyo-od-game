@@ -1,4 +1,4 @@
-import type { Scene } from "three";
+import type { Scene } from "../gpu";
 
 /** Draw synchronous views of the same pose with one scene-wide matrix update. */
 export function withSceneMatrices(scene: Scene, draw: () => void): void {

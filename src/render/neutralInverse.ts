@@ -1,5 +1,5 @@
-import type { Node } from "three/webgpu";
-import { float, max, min, select, sqrt, vec3 } from "three/tsl";
+import type { Node } from "../gpu";
+import { float, max, min, select, sqrt, vec3 } from "../gpu/shader";
 
 /**
  * The inverse of three r186's NeutralToneMapping (Khronos PBR Neutral,

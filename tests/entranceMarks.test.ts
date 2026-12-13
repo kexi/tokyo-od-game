@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { readExpresswayFiles } from "../scripts/expresswayFiles";
 import type { XwChunk, XwEntrance, XwTileRun } from "../src/expressway/format";

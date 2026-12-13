@@ -1,7 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Group, Object3D, Scene, Vector3 } from "three";
+import { Group, Object3D, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parseCsv } from "../scripts/csv";
 import {

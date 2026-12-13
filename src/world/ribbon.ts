@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { CREASES } from "./meshCreases";
 import type { GridOf } from "./terrainSurface";

@@ -1,7 +1,7 @@
 // #186: of two traffic cars standing face to face on a street too narrow to pass, one gives up after
 // FACING_GIVE_UP_S and leaves once out of view (no car backs up or makes way).
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene } from "three";
+import { Group, Scene } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";

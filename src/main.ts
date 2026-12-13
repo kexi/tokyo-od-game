@@ -5,7 +5,6 @@ import {
   Group,
   Matrix4,
   MathUtils,
-  type Material,
   type Object3D,
   Mesh,
   MeshBasicMaterial,
@@ -16,7 +15,7 @@ import {
   Sphere,
   Vector2,
   Vector3,
-} from "three";
+} from "./gpu";
 import type { z } from "zod";
 import { BUILDING_COLLIDER_RADIUS, RECENTER_DISTANCE, SPAWN, TERRAIN_ZOOM } from "./config";
 // As a namespace: main has its own `t`s (times, taxis) in inner scopes.
@@ -655,11 +654,10 @@ async function main(): Promise<void> {
   log("data_loaded", { pois: pois.length, geoid: geoidGrid !== null });
 
   setLoading(() => i18n.t("loading.renderer"), 0.14);
-  // WebGPU where the browser has it, WebGL 2 otherwise or when 画質 描画方式 asks (render/renderer.ts).
   const { renderer, info: renderInfo } = await createRenderer(
     $<HTMLCanvasElement>("#scene"),
-    GRAPHICS.settings,
     QUALITY,
+    i18n.t("graphics.gpuRequired"),
   );
   // The sign faces' array textures are written on the GPU directly (world/signFaces.ts).
   bindSignFaceRenderer(renderer);
@@ -1732,6 +1730,8 @@ async function main(): Promise<void> {
         ],
         hydrants: furniture.hydrants,
         crosswalks: applied?.crossings ?? [],
+        // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
+        junctions: control.approaches.filter((a) => a.site === "junction"),
       },
       work,
     );
@@ -1819,6 +1819,7 @@ async function main(): Promise<void> {
         // (銀座: 5,965 polygons, ~200 s on a 4x slower CPU) went in first and held the frame's switch,
         // and the car's landing with it, until it was laid. The landing needs the switch, not the paving.
         await warpFrameSettled();
+        await streetsBeforePaving(load);
         return roadUpdates.run(async () => {
           const isStale = load !== roadLoadSerial;
           if (isStale) return;
@@ -2216,6 +2217,22 @@ async function main(): Promise<void> {
   const warpFrameSettled = async () => {
     const work = new FrameWork();
     while (isWarpFrameMoving()) await work.yield();
+  };
+  /**
+   * While a car waits for its street, `load`'s paving goes into the road queue only after `load`'s
+   * streets are in (or their load ended without them, or was replaced). A 移動 from 丸の内 to 銀座 on a
+   * 4x slower CPU laid the place's paving first (243–267 s), and the car's 60 s street search gave up
+   * with no streets, 12 m off its place facing a shop wall. The car is put by its kerbs only 10 s
+   * after it began to wait (hasKerbs), so the paving's part waits less than the streets' did.
+   */
+  const streetsBeforePaving = async (load: number) => {
+    const work = new FrameWork();
+    const isWaiting = () =>
+      (needsStreetSpawn || warping !== null) &&
+      roadsLoading &&
+      load === roadLoadSerial &&
+      roadGraphLoad !== load;
+    while (isWaiting()) await work.yield();
   };
   const recenter = (force = false) => {
     const isPending = recentering !== null && !force;
@@ -2935,16 +2952,8 @@ async function main(): Promise<void> {
     const size = hasShadows ? Number(g.shadows) : env.sun.shadow.mapSize.x;
     const isShadowChanged = hasShadows !== renderer.shadowMap.enabled || env.sun.shadow.mapSize.x !== size;
     if (!isShadowChanged) return;
-    // The shadow node resizes its map to mapSize itself.
     env.sun.shadow.mapSize.set(size, size);
-    const isToggled = hasShadows !== renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = hasShadows;
-    if (!isToggled) return;
-    // Materials build the shadow lookups in or out: have them rebuilt.
-    scene.traverse((o) => {
-      const m = (o as Mesh).material as Material | Material[] | undefined;
-      for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true;
-    });
   };
   applyGraphics(GRAPHICS.settings);
   GRAPHICS.onChange(applyGraphics);
@@ -4241,6 +4250,12 @@ async function main(): Promise<void> {
       return;
     }
     stepArrival(wall);
+    // With no screen up, a car held for its street still gets the screen's longer slices: on a 4x
+    // slower CPU the place's install took 70.9 s at play's 4 ms, of which 2.6 s was work and the rest
+    // 505 frames handed back. The car is held there, so the frames it lets go are not driven in.
+    const isScreenUp = arriving !== null && arriving.lifted === null;
+    if (!isScreenUp)
+      FrameWork.coveredBudgetMs = needsStreetSpawn || warping !== null ? COVERED_SLICE_MS : null;
 
     // What the sign faces send back of the player's lamps, and the driver's eye the game camera
     // sees them from (world/signFaces.ts). Before the replay's branch, which returns early.
@@ -4545,7 +4560,7 @@ async function main(): Promise<void> {
 
     // The camera's view for open-world spawning (traffic and people appear and leave out of it).
     viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    viewFrustum.setFromProjectionMatrix(viewMatrix, camera.coordinateSystem, camera.reversedDepth);
+    viewFrustum.setFromProjectionMatrix(viewMatrix);
     const carPos = vehicle.position();
     const carRot = vehicle.quaternion();
     // Today's distance at the wheel (re-anchoring and respawns jump; ignore those).

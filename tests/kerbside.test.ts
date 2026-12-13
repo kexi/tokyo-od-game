@@ -14,7 +14,7 @@ import {
   Scene,
   Vector3,
   LinearFilter,
-} from "three";
+} from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";
@@ -24,11 +24,13 @@ import { BUILDING_GROUPS } from "../src/physics/groups";
 import { ALWAYS } from "../src/time/ruleTime";
 import { packFacade } from "../src/world/facadeData";
 import { S, USES } from "../src/world/districtRules";
-import { Kerbside, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
+import { Kerbside, SOLID, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
 import {
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
   KERBSIDE_ASSUMPTIONS,
+  MIRROR_RULE,
+  SMALL_SHARE,
   KERB_CAR_BUS_STOP,
   KERB_CAR_CORNER,
   LANE_CLEAR,
@@ -40,6 +42,7 @@ import {
   distanceTo,
   fitFrontage,
   fitKerb,
+  fitMirror,
   kindAt,
   outline,
   overlap,
@@ -96,8 +99,16 @@ const walkedTown = (graph: RoadGraph, options: WorldOptions): KerbWorld => {
   const world = town(options);
   return { ...world, pavementWalk: (seg, side) => pavementWalk(graph, world.isPaving, seg, side) };
 };
+/** What stands at the main places (a minor place's small things make way for these in kerbside.ts). */
 const standing = (graph: RoadGraph, plan: KerbsidePlan, world: KerbWorld): KerbItem[][] =>
   plan.frontage
+    .filter((slot) => !slot.minor)
+    .map((slot) => fitFrontage(slot, world, graph, plan.furniture))
+    .flatMap((fit) => ("items" in fit ? [fit.items] : []));
+/** …and at the minor places alone. */
+const smallStanding = (graph: RoadGraph, plan: KerbsidePlan, world: KerbWorld): KerbItem[][] =>
+  plan.frontage
+    .filter((slot) => slot.minor)
     .map((slot) => fitFrontage(slot, world, graph, plan.furniture))
     .flatMap((fit) => ("items" in fit ? [fit.items] : []));
 const kerbItems = (graph: RoadGraph, plan: KerbsidePlan, world: KerbWorld): KerbItem[] =>
@@ -123,6 +134,12 @@ describe("the values", () => {
         kindAt({ seed: i * 7919, isByCorner: true, isTidy: false }, front),
       );
       expect(kinds.filter((k) => k === null).length, front).toBeGreaterThan(400);
+      // The minor places: the small things alone, and never all of them.
+      const small = Array.from({ length: 4000 }, (_, i) =>
+        kindAt({ seed: i * 7919, isByCorner: true, isTidy: false, minor: true }, front),
+      );
+      expect(small.filter((k) => k === null).length, front).toBeGreaterThan(400);
+      for (const kind of small) if (kind) expect(Object.keys(SMALL_SHARE.value[front])).toContain(kind);
     }
   });
 });
@@ -150,6 +167,7 @@ describe("beside the road (自販機・自転車・家の前の車)", () => {
           }
       }
     expect([...kinds].toSorted()).toEqual(["bike", "bin", "kei", "sedan", "vending"]);
+    // (The minor places' small things: their own describe below.)
   }, 30_000);
 
   it("turns the machines' windows to the street", () => {
@@ -344,6 +362,206 @@ describe("beside the road (自販機・自転車・家の前の車)", () => {
     expect(first.length).toBeGreaterThan(40);
     expect(keys(new RoadGraph(lines.toReversed(), frame))).toEqual(first);
     expect(keys(new RoadGraph(lines, new LocalFrame(LAT0 + 0.004, LON0 - 0.006, 40)))).toEqual(first);
+  });
+});
+
+describe("the small things before the buildings (鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト)", () => {
+  const homes = ["pot", "planter", "aircon", "garbageNet", "garbageBox"];
+  const shops = ["noboriA", "noboriB", "standBoard", "postbox", "pot", "planter"];
+
+  it("stands between two main places, by what the building is, and leaves the main places as they were", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const plan = planKerbside(graph);
+    const main = plan.frontage.filter((slot) => !slot.minor);
+    const minor = plan.frontage.filter((slot) => slot.minor);
+    expect(minor.length).toBeGreaterThan(main.length * 0.8);
+    // Halfway between two main places of its street and side.
+    for (const slot of minor) {
+      const near = main.filter((m) => m.side === slot.side).map((m) => Math.abs(m.s - slot.s));
+      expect(Math.min(...near)).toBeCloseTo(4.5, 3);
+    }
+    // The keys of the main places are those they had before the minor places came.
+    for (const slot of main) expect(slot.key).toMatch(/:\d+:-?1$/);
+    const before = smallStanding(graph, plan, town({ d: 3, front: "house" })).flat();
+    const shop = smallStanding(graph, plan, town({ d: 3, front: "shop" })).flat();
+    expect(new Set(before.map((i) => i.kind)).size).toBeGreaterThan(2);
+    for (const item of before) expect(homes).toContain(item.kind);
+    for (const item of shop) expect(shops).toContain(item.kind);
+    expect(shop.some((i) => i.kind === "noboriA" || i.kind === "noboriB")).toBe(true);
+  });
+
+  it("stands wholly between the road's edge and the wall, the homes' things against the wall", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const plan = planKerbside(graph);
+    // The street runs 2 cm off z = 0 by its far end (a parallel is no straight line on the plane).
+    const [from, to] = [graph.segments[0].pts[0], graph.segments[0].pts.at(-1)!];
+    const fromMiddle = ({ x, z }: KerbItem) =>
+      Math.abs((to.x - from.x) * (z - from.z) - (to.z - from.z) * (x - from.x)) /
+      Math.hypot(to.x - from.x, to.z - from.z);
+    for (const front of FRONTS)
+      for (const d of [0.3, 0.6, 1, 2, 4]) {
+        const items = smallStanding(graph, plan, town({ d, front })).flat();
+        for (const item of items) {
+          for (const p of outline(item)) {
+            expect(Math.abs(p.z), `${item.kind} at ${d}`).toBeGreaterThan(4.3 / 2);
+            expect(Math.abs(p.z), `${item.kind} at ${d}`).toBeLessThanOrEqual(4.3 / 2 + d + 1e-6);
+          }
+          const isOnWall = homes.includes(item.kind);
+          // Its back 0.1 m off the wall (FRONTAGE_GAP).
+          const back = fromMiddle(item) + sizeOf(item.kind).length / 2;
+          if (isOnWall) expect(back, `${item.kind} at ${d}`).toBeCloseTo(4.3 / 2 + d - 0.1, 3);
+        }
+        for (const [i, a] of items.entries())
+          for (const b of items.slice(i + 1)) expect(overlap(a, b), `${a.kind} ${b.kind}`).toBe(false);
+      }
+  });
+
+  it("turns the のぼり's cloth towards the street, both ways along it", () => {
+    const graph = new RoadGraph([ew(4.3)], frame);
+    const flags = smallStanding(graph, planKerbside(graph), town({ d: 3, front: "shop" }))
+      .flat()
+      .filter((i) => i.kind === "noboriA" || i.kind === "noboriB");
+    expect(flags.length).toBeGreaterThan(5);
+    for (const flag of flags) {
+      const towards = -Math.sign(flag.z) * Math.cos(flag.yaw);
+      // About 55° from facing the street: seen from the road both ways.
+      expect(towards).toBeGreaterThan(0.4);
+      expect(towards).toBeLessThan(0.75);
+    }
+    const ways = new Set(flags.map((f) => Math.sign(Math.sin(f.yaw) * -Math.sign(f.z))));
+    expect(ways.size).toBe(2);
+  });
+});
+
+describe("カーブミラー", () => {
+  // A T: a 4.3 m street from the south ends at a 4.3 m street running east-west (z falls to the north).
+  const tee = (stemWidth = 4.3, crossWidth = 4.3) => [
+    street([[0, 0], [100, 0]], crossWidth),
+    street([[100, 0], [200, 0]], crossWidth),
+    street([[100, 0], [100, -120]], stemWidth),
+  ]; // prettier-ignore
+  const stemOf = (graph: RoadGraph) =>
+    graph.segments.find((seg) => seg.line.coords[0] === seg.line.coords[2])!;
+  const nodeOf = (graph: RoadGraph) => {
+    const stem = stemOf(graph);
+    return (graph.nodes.get(stem.from)?.length ?? 0) >= 3 ? stem.from : stem.to;
+  };
+  /** The junctions' approaches as TrafficControl gives them: arriving at the junction from the stem. */
+  const arriving = (graph: RoadGraph, kind: "signal" | "stop") => {
+    const stem = stemOf(graph);
+    return [{ seg: stem, dir: (stem.to === nodeOf(graph) ? 1 : -1) as 1 | -1, kind }];
+  };
+  const mirrorsOf = (lines: RoadLine[], junctions: "none" | "signal" | "stop" = "stop", f = frame) => {
+    const graph = new RoadGraph(lines, f);
+    const input = junctions === "none" ? {} : { junctions: arriving(graph, junctions) };
+    return { graph, plan: planKerbside(graph, input) };
+  };
+
+  it("stands across the crossed street from a narrow street's mouth, a mirror to each arm, turned to the driver", () => {
+    // Whether one stands is drawn: over many places on the earth, most T's with a 一時停止 have one.
+    let seen = 0;
+    for (let k = 0; k < 40; k++) {
+      const f = new LocalFrame(LAT0 + k * 0.01, LON0, 40);
+      const lines = tee().map((l) => ({ ...l, coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.01 : c)) }));
+      const { graph, plan } = mirrorsOf(lines, "stop", f);
+      if (plan.mirrors.length === 0) continue;
+      seen++;
+      expect(plan.mirrors).toHaveLength(1);
+      const [m] = plan.mirrors;
+      expect(m.why).toBe("stop");
+      const stem = stemOf(graph);
+      const node = stem.from === nodeOf(graph) ? stem.pts[0] : stem.pts[stem.pts.length - 1];
+      // North of the crossed street (the stem comes from the south, z > 0), beyond its edge.
+      expect(m.z - node.z).toBeCloseTo(-(4.3 / 2 + 0.35), 1);
+      expect(m.faces).toHaveLength(2);
+      // Each mirror faces back south, one turned east and one west.
+      for (const yaw of m.faces) expect(Math.cos(yaw)).toBeGreaterThan(0.3);
+      expect(Math.sign(Math.sin(m.faces[0]))).toBe(-Math.sign(Math.sin(m.faces[1])));
+    }
+    expect(seen).toBeGreaterThan(40 * MIRROR_RULE.value.stop - 12);
+    expect(seen).toBeLessThan(40);
+  });
+
+  it("stands at no signal's junction, and not where the stem or the crossed street is wide", () => {
+    const count = (lines: RoadLine[], junctions: "none" | "signal" | "stop") => {
+      let n = 0;
+      for (let k = 0; k < 30; k++) {
+        const moved = lines.map((l) => ({
+          ...l,
+          coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.01 : c)),
+        }));
+        n += mirrorsOf(moved, junctions, new LocalFrame(LAT0 + k * 0.01, LON0, 40)).plan.mirrors.length;
+      }
+      return n;
+    };
+    expect(count(tee(), "stop")).toBeGreaterThan(10);
+    expect(count(tee(), "none")).toBeGreaterThan(3);
+    expect(count(tee(), "signal")).toBe(0);
+    expect(count(tee(9), "stop")).toBe(0);
+    expect(count(tee(4.3, 19.5), "stop")).toBe(0);
+    // A street going straight on is not the stem: of a T, only the street ending at the other.
+    for (let k = 0; k < 30; k++) {
+      const { plan } = mirrorsOf(tee(), "none", new LocalFrame(LAT0, LON0 + k * 0.001, 40));
+      expect(plan.mirrors.length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("is the same from another origin and whatever order the streets come in", () => {
+    const xs = [0, 60, 100, 140, 180, 220, 260, 300, 400];
+    const lines = [
+      ...xs.slice(1).map((x, i) => street([[xs[i], 0], [x, 0]], 4.3)),
+      ...[60, 140, 220, 300].map((x) => street([[x, 0], [x, -100]], 4.3)),
+      ...[100, 180, 260].map((x) => street([[x, 0], [x, 100]], 4.3)),
+    ]; // prettier-ignore
+    const keys = (graph: RoadGraph) =>
+      planKerbside(graph)
+        .mirrors.map((m) => `${m.key} ${m.faces.length}`)
+        .toSorted();
+    const first = keys(new RoadGraph(lines, frame));
+    expect(first.length).toBeGreaterThan(0);
+    expect(keys(new RoadGraph(lines.toReversed(), frame))).toEqual(first);
+    expect(keys(new RoadGraph(lines, new LocalFrame(LAT0 + 0.004, LON0 - 0.006, 40)))).toEqual(first);
+  });
+
+  it("slides along the edge off a post or a building, never onto a carriageway, and gives up where nothing is open", () => {
+    let fitted = 0;
+    for (let k = 0; k < 40; k++) {
+      const { graph, plan } = mirrorsOf(tee(), "stop", new LocalFrame(LAT0, LON0 + k * 0.0005, 40));
+      for (const slot of plan.mirrors) {
+        const open = fitMirror(slot, town(), graph, plan.furniture);
+        if (!("items" in open)) throw new Error("no mirror on open ground");
+        fitted++;
+        const [pole, ...faces] = open.items;
+        expect(pole.kind).toBe("mirrorPole");
+        expect(faces.map((f) => f.kind)).toEqual(slot.faces.map(() => "mirrorFace"));
+        expect([pole.x, pole.z]).toEqual([slot.x, slot.z]);
+        // Side by side on the pole's bar, each turned outwards: the two discs do not meet.
+        const { diameter, out } = KERBSIDE_SPEC.mirrorFace.mirror;
+        const rim = diameter / 2 + 0.03;
+        const along = (v: { x: number; z: number }) => v.x * Math.cos(pole.yaw) - v.z * Math.sin(pole.yaw);
+        for (const face of faces) {
+          const turned = Math.sin(face.yaw - pole.yaw);
+          const centre = along(face.hang!) + turned * out;
+          expect(Math.sign(centre)).toBe(Math.sign(turned));
+          expect(Math.abs(centre)).toBeGreaterThan(rim * Math.cos(face.yaw - pole.yaw));
+        }
+        // A building on the first site: the pole moves along the edge.
+        const built = {
+          ...town(),
+          isOpen: (x: number, z: number) => Math.hypot(x - slot.x, z - slot.z) > 0.3,
+        };
+        const moved = fitMirror(slot, built, graph, plan.furniture);
+        if (!("items" in moved)) throw new Error("no mirror beside the building");
+        expect(Math.hypot(moved.items[0].x - slot.x, moved.items[0].z - slot.z)).toBeGreaterThan(0.3);
+        expect(graph.carriagewaysAt(new Vector3(moved.items[0].x, 0, moved.items[0].z), 0.05)).toHaveLength(
+          0,
+        );
+        expect(fitMirror(slot, { ...town(), isOpen: () => false }, graph, plan.furniture)).toEqual({
+          none: "blocked",
+        });
+      }
+    }
+    expect(fitted).toBeGreaterThan(10);
   });
 });
 
@@ -619,8 +837,25 @@ describe("in the world (Kerbside)", () => {
       part("RecycleBin", ["BinBody"]),
       part("ParkedBike", ["TintBike", "BikeMetal"]),
       part("KeiWagon", ["TintCar", "CarGlass"]),
+      part("PotPlant", ["TintPot", "Leaf"]),
+      part("Planter", ["TintPot"]),
+      part("AirCon", ["TintAircon"]),
+      part("GarbageNet", ["TintNet"]),
+      part("GarbageBox", ["TintNet", "NetFrame"]),
+      part("NoboriPole", ["NoboriMetal"]),
+      part("StandBoard", ["BoardFrame"]),
+      part("PostBox", ["PostRed"]),
+      part("MirrorPole", ["MirrorOrange"]),
+      part("MirrorHead", ["MirrorOrange"]),
     );
-    for (const name of ["VendingDisplayA", "VendingDisplayB"]) {
+    for (const name of [
+      "VendingDisplayA",
+      "VendingDisplayB",
+      "NoboriFlagA",
+      "NoboriFlagB",
+      "StandBoardFace",
+      "MirrorGlass",
+    ]) {
       const mesh = new Mesh(new BoxGeometry(1, 1, 0.01), new MeshStandardMaterial());
       mesh.name = name;
       kerbside.add(mesh);
@@ -685,7 +920,9 @@ describe("in the world (Kerbside)", () => {
       world.forEachCollider((c) => handles.push(c.handle));
       expect(before.length).toBeGreaterThan(5);
       expect(cars.length).toBeGreaterThan(0);
-      expect(handles).toHaveLength(before.length);
+      // The のぼり, the boards and the pots have none.
+      expect(handles).toHaveLength(before.filter((t) => SOLID.has(t.kind)).length);
+      expect(before.some((t) => !SOLID.has(t.kind))).toBe(true);
       await rebuild();
       expect(kerbside.things()).toHaveLength(before.length);
       run();
@@ -703,18 +940,19 @@ describe("in the world (Kerbside)", () => {
     as("full", async () => {
       const { world, kerbside, run } = await setUp(ew(4.3));
       const n = kerbside.things().length;
+      const solid = kerbside.things().filter((t) => SOLID.has(t.kind)).length;
       const count = () => {
         let k = 0;
         world.forEachCollider(() => k++);
         return k;
       };
-      expect(count()).toBe(n);
+      expect(count()).toBe(solid);
       GRAPHICS.settings.kerbside = "off";
       run(3);
       expect([kerbside.things().length, count(), kerbside.stats().drawCalls]).toEqual([0, 0, 0]);
       GRAPHICS.settings.kerbside = "simple";
       run();
-      expect([kerbside.things().length, count()]).toEqual([n, n]);
+      expect([kerbside.things().length, count()]).toEqual([n, solid]);
     }),
   );
 
@@ -897,8 +1135,8 @@ describe("in the world (Kerbside)", () => {
         scene.children.filter((o) => (o as InstancedMesh).isInstancedMesh && o.visible) as InstancedMesh[];
       expect(shown()).toHaveLength(0);
       await kerbside.prewarm();
-      // Two groups (near with shadows, far) of 9 kinds' parts and 2 windows, and the light on the ground.
-      expect(shown()).toHaveLength(2 * 11 + 1);
+      // Two groups (near with shadows, far) of 26 kinds' parts and 2 windows, and the light on the ground.
+      expect(shown()).toHaveLength(2 * 28 + 1);
       const at = new Matrix4();
       for (const mesh of shown()) {
         mesh.getMatrixAt(0, at);
@@ -928,6 +1166,44 @@ describe("in the world (Kerbside)", () => {
       kerbside.wallsCame(new Vector3(100, 10, 0), 60);
       run();
       expect(kerbside.things()).toHaveLength(0);
+    }),
+  );
+
+  it(
+    "lets a minor place's small things make way for what stands at a main place where the two meet",
+    as("full", async () => {
+      const homes = ["pot", "planter", "aircon", "garbageNet", "garbageBox"];
+      const { kerbside } = await setUp(ew(4.3), { wall: () => ({ d: 6.8, front: "house" }) });
+      const things = kerbside.things();
+      expect(things.some((t) => t.kind === "kei" || t.kind === "sedan")).toBe(true);
+      expect(things.some((t) => homes.includes(t.kind))).toBe(true);
+      for (const [i, a] of things.entries())
+        for (const b of things.slice(i + 1)) expect(overlap(a, b), `${a.kind} ${b.kind}`).toBe(false);
+    }),
+  );
+
+  it(
+    "stands a カーブミラー at a narrow T, before anything else there, its pole alone solid",
+    as("full", async () => {
+      const lines = [street([[0, 0], [100, 0]], 4.3), street([[100, 0], [200, 0]], 4.3), street([[100, 0], [100, -120]], 4.3)]; // prettier-ignore
+      let found = 0;
+      for (let k = 0; k < 12 && found === 0; k++) {
+        const moved = lines.map((l) => ({
+          ...l,
+          coords: l.coords.map((c, i) => (i % 2 ? c + k * 0.0003 : c)),
+        }));
+        const { world, kerbside } = await setUp(moved, {}, new Vector3(100, 12, -k * 33));
+        const things = kerbside.things();
+        const poles = things.filter((t) => t.kind === "mirrorPole");
+        const faces = things.filter((t) => t.kind === "mirrorFace");
+        found = poles.length;
+        if (poles.length === 0) continue;
+        expect(faces.length).toBe(2 * poles.length);
+        let solid = 0;
+        world.forEachCollider(() => solid++);
+        expect(solid).toBe(things.filter((t) => SOLID.has(t.kind)).length);
+      }
+      expect(found).toBeGreaterThan(0);
     }),
   );
 });
@@ -960,8 +1236,24 @@ describe("the models", () => {
     const code = script.slice(script.indexOf('"""', script.indexOf('"""') + 3) + 3).replace(/^\s*#.*$/gm, "");
     const words = [...code.matchAll(/"([^"]*[぀-ヿ一-鿿][^"]*)"/g)].map((m) => m[1]);
     expect([...new Set(words)].toSorted()).toEqual(["あたたかい", "つめたい", "ドリンク"]);
-    // One image in the glb: the windows.
-    expect(json.images).toHaveLength(1);
+    const signs = readFileSync(join(ROOT, "scripts/textures/streetside_textures.py"), "utf8");
+    const body = signs.replace(/"""[\s\S]*?"""/g, "").replace(/^\s*#.*$/gm, "");
+    const printed = [...body.matchAll(/"([^"]*[぀-ヿ一-鿿][^"]*)"/g)].map((m) => m[1]);
+    expect([...new Set(printed)].toSorted()).toEqual(
+      [
+        "400円",
+        "800円",
+        "900円",
+        "コーヒー",
+        "ランチ",
+        "営業中",
+        "大売出し",
+        "日替わり定食",
+        "本日のおすすめ",
+      ].toSorted(),
+    );
+    // Two images in the glb: the windows, and the のぼり and the board.
+    expect(json.images).toHaveLength(2);
   });
 });
 

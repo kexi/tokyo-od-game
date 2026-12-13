@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu/math";
 import { steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 import { isLaneChangeBanned, laneOfOffset, laneWidth } from "../world/laneChange";
 import type { LaneUse, TurnRule } from "../world/regulations";

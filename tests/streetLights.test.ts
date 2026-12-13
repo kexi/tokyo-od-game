@@ -1,4 +1,4 @@
-import { PhysicalLightingModel } from "three/webgpu";
+import { PhysicalLightingModel } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";

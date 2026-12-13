@@ -1,5 +1,5 @@
-import { Group, Mesh, PropertyBinding, type Material, type Object3D, type Scene } from "three";
-import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { Group, Mesh, type Material, type Object3D, type Scene } from "../gpu";
+import { GLTFLoader, type GLTF } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { haversineMeters } from "../geo/ellipsoid";
 import { warn } from "../log";
@@ -73,10 +73,10 @@ export function parseLandmarks(json: unknown): LandmarkEntry[] {
 
 /**
  * Leaves in `scene` only the node named `name` with its ancestors and descendants. Returns false (and
- * changes nothing) when there is no such node. GLTFLoader names objects after their nodes, sanitized.
+ * changes nothing) when there is no such node. GLTFLoader names objects after their nodes, as written.
  */
 export function keepOnlyNode(scene: Object3D, name: string): boolean {
-  const node = scene.getObjectByName(PropertyBinding.sanitizeNodeName(name));
+  const node = scene.getObjectByName(name);
   if (!node) return false;
   for (let child: Object3D = node; child !== scene && child.parent; child = child.parent) {
     const parent: Object3D = child.parent;
@@ -223,8 +223,7 @@ export class Landmarks {
   private async loadGltf(path: string, l: Loaded): Promise<GLTF | null> {
     try {
       const gltf = await this.loader.loadAsync(`${import.meta.env.BASE_URL}${path}`);
-      const materials = (await gltf.parser.getDependencies("material")) as Material[];
-      for (const m of materials) l.materials.set(`${path}|${m.name}`, m);
+      for (const m of gltf.materials) l.materials.set(`${path}|${m.name}`, m);
       gltf.scene.userData.path = path;
       gltf.scene.traverse((o) => {
         if (o instanceof Mesh) o.userData.dayMaterial = o.material;

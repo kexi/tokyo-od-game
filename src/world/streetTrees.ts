@@ -15,8 +15,8 @@ import {
   type Texture,
   Vector2,
   Vector3,
-} from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+} from "../gpu";
+import { GLTFLoader } from "../gpu/gltf";
 import {
   attribute,
   clamp,
@@ -32,9 +32,6 @@ import {
   select,
   sin,
   smoothstep,
-  specularColor,
-  specularColorBlended,
-  specularF90,
   step,
   texture,
   uniform,
@@ -42,8 +39,8 @@ import {
   varying,
   vec3,
   vec4,
-} from "three/tsl";
-import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
+} from "../gpu/shader";
+import { MeshStandardNodeMaterial, type Node } from "../gpu";
 import { GRAPHICS } from "../device";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
@@ -185,11 +182,7 @@ const glow = uniform(0);
  * whitened the crowns' tops.
  */
 class LeafMaterial extends MeshStandardNodeMaterial {
-  override setupSpecular(): void {
-    specularColor.assign(vec3(0, 0, 0));
-    specularColorBlended.assign(vec3(0, 0, 0));
-    specularF90.assign(0);
-  }
+  override specularLit = false;
 
   override customProgramCacheKey(): string {
     return `${super.customProgramCacheKey()}:leaf`;

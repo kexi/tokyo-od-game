@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu";
 import { LocalFrame } from "../src/geo/frame";
 import { isOnGround, usesGroundSurface } from "../src/world/roadClass";
 import { computeRoadNetwork } from "../src/world/roadNetworkData";

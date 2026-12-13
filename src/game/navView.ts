@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu/math";
 import { getLocale, t } from "../i18n";
 import { formatDistance as formatDistanceIn, spokenDistance as spokenDistanceIn } from "../i18n/format";
 import { signEnglish, type RouteInfo } from "../world/guidePlan";

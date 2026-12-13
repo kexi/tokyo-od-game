@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferGeometry } from "three";
+import { BoxGeometry, BufferGeometry } from "../src/gpu";
 import { describe, expect, it, vi } from "vitest";
 import { updateRoadGeometry } from "../src/world/roadGeometry";
 

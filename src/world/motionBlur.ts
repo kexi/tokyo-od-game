@@ -1,6 +1,5 @@
-import { Vector2 } from "three";
-import type { Node, TextureNode } from "three/webgpu";
-import { float, length, screenUV, smoothstep, uniform, vec2, vec4 } from "three/tsl";
+import { Vector2, type Node, type TextureNode } from "../gpu";
+import { float, length, screenUV, smoothstep, uniform, vec2, vec4 } from "../gpu/shader";
 import type { StreetPass } from "../render/frame";
 
 /**

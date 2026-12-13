@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import type { Vector3 } from "../gpu";
 import { kerbPass, RIDER_HALF_WIDTH, sideGap } from "../game/kerbPass";
 import { movementOf } from "../signals/movement";
 import type { Movement } from "../signals/plan";

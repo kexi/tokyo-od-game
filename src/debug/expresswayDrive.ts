@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { type DriveInput, RIDE_HEIGHT, type Vehicle } from "../physics/vehicle";
 import type { ExpresswayDecks } from "../world/expresswayDeck";
 import { laneCentreOffset } from "../world/laneChange";

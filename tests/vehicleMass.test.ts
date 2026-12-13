@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Vector3 } from "three";
+import { Group, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 // The real physics car, without its glTF body (loaded by the browser): wheels and lamps only.

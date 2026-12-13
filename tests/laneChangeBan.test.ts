@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Vector3 } from "three";
+import { Vector3 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import { AutoDriver, type DriveWorld } from "../src/game/autoDriver";

@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3 } from "../gpu";
 import { laneOfPoint } from "../world/laneChange";
 import { isInForce, type LaneUse, type TurnRule } from "../world/regulations";
 import { isDrivable as isRoutable } from "../world/roadClass";

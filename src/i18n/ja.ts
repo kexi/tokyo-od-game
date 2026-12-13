@@ -244,17 +244,13 @@ export const ja = {
   "graphics.traffic": "車と歩行者の数",
   "graphics.rooftops": "屋上の設備",
   "graphics.antialias": "アンチエイリアス",
-  "graphics.backend": "描画方式",
-  "graphics.backendAuto": "自動（WebGPU 優先）",
-  "graphics.backendWebgl": "WebGL 2",
   "graphics.shaderPrebuild": "シェーダーの事前作成",
   "graphics.shaderPrebuildOn": "先に作る（読み込みが少し長い）",
   "graphics.shaderPrebuildOff": "作らない（初めて出る物で一瞬止まる）",
-  // 設定 › 画質 の下: いま動いている描画方式（自動は WebGL 2 に落ちることがある）
   "graphics.running": "いまの描画方式: {backend}",
+  "graphics.gpuRequired":
+    "WebGPU を初期化できません。対応ブラウザでハードウェア アクセラレーションを有効にし、HTTPS または localhost で開いてください。",
   "graphics.runningWebgpu": "WebGPU",
-  "graphics.runningWebglAsked": "WebGL 2（設定で選択）",
-  "graphics.runningWebglFallback": "WebGL 2（この端末・ブラウザに WebGPU が無いため）",
   // The option words several items share.
   "graphics.ultra": "最高",
   "graphics.high": "高",

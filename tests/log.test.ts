@@ -71,6 +71,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   data_loaded: { pois: 2310, geoid: true },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4, toneMap: "agx" },
+  gpu_error: { error: "invalid shader" },
   grade_lut_failed: { error: "Error: x" },
   gpu_device_lost: { reason: null, error: "device lost" },
   pipelines_compiled: { durationMs: 1840 },
@@ -231,6 +232,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   kerbside_planned: {
     frontage: 9000,
     kerb: 60,
+    mirrors: 120,
     busStops: 40,
     skipped: { narrow: 5000, banned: 300, corner: 8 },
     durationMs: 60,

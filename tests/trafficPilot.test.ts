@@ -3,7 +3,7 @@
 // trimmed, despawned or turned round by the traffic, and a road barred to generic buses gets none.
 // The pilot here is a stub: the timetabled bus's own pilot is tested with it (pilot.ts).
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Group, Scene, Vector3 } from "three";
+import { Group, Scene, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { VehicleKind } from "../src/game/vehicleModels";
