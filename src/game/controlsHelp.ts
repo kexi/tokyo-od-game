@@ -21,6 +21,12 @@ export type ControlPrefs = {
   nav: boolean;
   /** The small map with north up (else the way ahead is up, as a car navi's default). */
   minimapNorthUp: boolean;
+  /**
+   * 緯度・経度: the HUD's line (#latlon) and `?start=` kept at the player's place in the address bar
+   * (game/positionLink.ts). Off unless chosen: the place you drive is not on screen or in a link you
+   * share by default. A `?start=` you open still starts there.
+   */
+  latlon: boolean;
   /** ミラーの飾り: what hangs from the rear-view mirror (game/mirrorCharm.ts). */
   charm: CharmChoice;
 };
@@ -46,6 +52,7 @@ export const DEFAULT_PREFS: ControlPrefs = {
   minimap: true,
   nav: true,
   minimapNorthUp: false,
+  latlon: false,
   // The bear: what the 飾り are for, and small (3.6 × 5.8 cm), hanging just under the mirror near
   // the left A-pillar as the driver sees it; なし is one choice away.
   charm: "plush",
@@ -85,6 +92,7 @@ export function loadPrefs(): ControlPrefs {
       minimap: saved?.minimap !== false,
       nav: saved?.nav !== false,
       minimapNorthUp: saved?.minimapNorthUp === true,
+      latlon: saved?.latlon === true,
       charm: charmOf(saved?.charm),
     };
   } catch {

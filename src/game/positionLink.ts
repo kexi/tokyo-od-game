@@ -9,6 +9,9 @@ import type { Home } from "./warp";
  * `?start=lat,lon`, kept at the current place with history.replaceState so a reload or a shared
  * link starts there (startPoint.ts readStart reads it back).
  *
+ * Both only while 設定 › 緯度・経度 is on (controlsHelp.ts ControlPrefs.latlon, off by default):
+ * otherwise the line is hidden and the address bar keeps the `?start=` it was opened with, if any.
+ *
  * The caller (main.ts) gives the place of the car, the walker or the taxi (focusPos) from the
  * playing branch of its frame loop only, so the title screen, a replay and the pause write nothing.
  */
@@ -39,6 +42,15 @@ export const formatLatLon = (lat: number, lon: number): string =>
 /** "35.68124,139.76712": the value of ?start= and of the copy, as readStart and map apps take it. */
 export const startValue = (lat: number, lon: number): string =>
   `${lat.toFixed(DECIMALS)},${lon.toFixed(DECIMALS)}`;
+
+/** `search` without its `start` pairs, every other pair byte for byte; "" when none is left. */
+export function withoutStart(search: string): string {
+  const pairs = search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter((pair) => pair !== "" && keyOf(pair) !== "start");
+  return pairs.length === 0 ? "" : `?${pairs.join("&")}`;
+}
 
 /** The name of one `key=value` pair of a query, decoded as URLSearchParams would. */
 const keyOf = (pair: string): string => {
@@ -146,6 +158,7 @@ export class PositionLink {
   private last: (LatLon & { at: number }) | null = null;
   private landed = false;
   private hasWarped = false;
+  private isOn = false;
 
   /**
    * `browserAt` is the browser's own position the tab holds (startPoint.ts sessionHere), whatever
@@ -157,6 +170,7 @@ export class PositionLink {
     private readonly toast: (text: string, color?: string) => void,
     private readonly browserAt: LatLon | null,
   ) {
+    line.hidden = true;
     line.addEventListener("click", () => {
       // The keys drive the car: a focused button would take Space and Enter as another click
       // (the toolbar's buttons let go of it the same way).
@@ -171,6 +185,7 @@ export class PositionLink {
    * `home` is main.ts's, as it stands now (the first drive and 「いまの場所を自宅にする」 change it).
    */
   update(lat: number, lon: number, now: number, canWrite: boolean, home: Home | null): void {
+    if (!this.isOn) return;
     const isHudDue = now - this.shownAt >= HUD_MIN_MS;
     if (isHudDue) {
       this.shownAt = now;
@@ -228,6 +243,23 @@ export class PositionLink {
     return { ...saved, nearHere: true };
   }
 
+  /**
+   * 設定 › 緯度・経度 on or off. Off hides the line and takes back the `?start=` this page wrote (a
+   * `?start=` it was opened with and never replaced stays); on shows the line at the next update
+   * and writes the place at once, as at the start.
+   */
+  setShown(isOn: boolean): void {
+    if (isOn === this.isOn) return;
+    this.isOn = isOn;
+    this.line.hidden = !isOn;
+    this.shownAt = -Infinity;
+    if (isOn) return;
+    this.shown = null;
+    if (this.last === null) return;
+    this.last = null;
+    this.replaceSearch(withoutStart(location.search));
+  }
+
   /** A warp has put the car down: the next place it is put on is written at once. */
   landedFromWarp(): void {
     this.landed = true;
@@ -247,7 +279,11 @@ export class PositionLink {
 
   /** Puts `start=<value>` in the address bar without a reload or a history entry. */
   private writeUrl(value: string): boolean {
-    const search = withStart(location.search, value);
+    return this.replaceSearch(withStart(location.search, value));
+  }
+
+  /** Puts `search` in the address bar without a reload or a history entry. */
+  private replaceSearch(search: string): boolean {
     if (search === location.search) return true;
     try {
       // Why not pushState: Back would step through every 20 m of the drive instead of leaving the page.

@@ -66,6 +66,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   },
   game_started: {},
   title_reload: {},
+  place_link_shared: { via: "clipboard", nearPrivate: false },
   data_loaded: { pois: 2310, geoid: true },
   data_load_failed: { file: "pois.json", error: "TypeError: Failed to fetch" },
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4 },
@@ -88,6 +89,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     minimap: true,
     minimapNorthUp: false,
     nav: true,
+    latlon: false,
     charm: "none",
   },
   pad_connected: {

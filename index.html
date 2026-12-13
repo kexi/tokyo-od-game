@@ -123,6 +123,7 @@
           <button
             id="latlon"
             type="button"
+            hidden
             class="sub"
             title="現在地の緯度・経度（WGS84）。クリック・タップでコピー"
             data-i18n-title="hud.latlonTitle"
@@ -592,6 +593,23 @@
       </div>
     </dialog>
 
+    <!-- 移動 › この場所を共有: the warning before the link is handed on (src/game/placeShare.ts). -->
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <h2 id="share-title" data-i18n="share.title">この場所のリンクを共有しますか？</h2>
+      <p data-i18n="share.body">
+        リンクには、いまいる場所の実際の緯度・経度（約 1 m
+        の精度）が入ります。開いた人は地図でその場所がわかります。自宅・職場・学校など、知られたくない場所の近くでは共有しないでください。
+      </p>
+      <p id="share-near" class="share-near" data-i18n="share.near" hidden>
+        ⚠ ここは自宅、またはこのブラウザの位置から 1 km 以内です。
+      </p>
+      <p class="sub"><code id="share-url"></code></p>
+      <div class="dialog-actions">
+        <button type="button" id="share-confirm" data-i18n="share.confirm">共有する</button>
+        <form method="dialog"><button data-i18n="share.cancel">やめる</button></form>
+      </div>
+    </dialog>
+
     <!-- The loading screen after 移動 or スタート (src/game/arrivalScreen.ts): opaque, over everything. -->
     <dialog id="arrival" aria-labelledby="arrival-title" aria-describedby="arrival-stage">
       <div class="arrival-card">
@@ -617,6 +635,7 @@
           🛣️ 都市高速へ（いちばん近い所）
         </button>
         <button type="button" id="warp-set-home" data-i18n="warp.setHome">いまの場所を自宅にする</button>
+        <button type="button" id="warp-share" data-i18n="warp.share">🔗 この場所を共有</button>
         <span id="warp-home-label" class="sub"></span>
       </div>
       <input
@@ -772,6 +791,10 @@
           <label class="check"
             ><input id="opt-nav" type="checkbox" />
             <span data-i18n="settings.nav">交差点の案内（ナビ）</span></label
+          >
+          <label class="check"
+            ><input id="opt-latlon" type="checkbox" />
+            <span data-i18n="settings.latlon">緯度・経度（画面とアドレスバー）</span></label
           >
         </div>
       </section>

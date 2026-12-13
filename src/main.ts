@@ -125,6 +125,7 @@ import {
 } from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
 import { initStartPicker, readStart, sessionHere } from "./game/startPoint";
+import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
 import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
@@ -2354,6 +2355,38 @@ async function main(): Promise<void> {
     showWarpResults();
     toast(i18n.t("toast.homeSet"), "#7dff9a");
   });
+  // この場所を共有: the link carries the real place, so a dialog says so before it goes anywhere
+  // (game/placeShare.ts), and in red near 自宅 or the browser's own position.
+  const shareDialog = $<HTMLDialogElement>("#share-dialog");
+  let sharing: { url: string; nearPrivate: boolean } | null = null;
+  $("#warp-share").addEventListener("click", () => {
+    const g = frame.toGeodetic(focusPos());
+    const pos = { lat: g.lat, lon: g.lon };
+    sharing = {
+      url: shareUrl(location.origin, location.pathname, pos),
+      nearPrivate: isNearPrivate(pos, spawn, sessionHere(), home),
+    };
+    $("#share-url").textContent = sharing.url;
+    $("#share-near").hidden = !sharing.nearPrivate;
+    shareDialog.showModal();
+  });
+  $("#share-confirm").addEventListener("click", () => {
+    const now = sharing;
+    if (!now) return;
+    void handOn(now.url, i18n.t("share.shareTitle")).then((result) => {
+      // Closed by the player in the share sheet: the dialog stays, to share or cancel again.
+      if (result === "cancelled") return;
+      // Refused: the dialog stays with the link on it, to be copied by hand.
+      if (result === "refused") return toast(i18n.t("toast.shareRefused"), "#ff6b6b");
+      shareDialog.close();
+      sharing = null;
+      log("place_link_shared", {
+        via: result === "shared" ? "share-sheet" : "clipboard",
+        nearPrivate: now.nearPrivate,
+      });
+      if (result === "copied") toast(i18n.t("toast.shareCopied"), "#7dff9a");
+    });
+  });
 
   // ---------- UI wiring ----------
   const timeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-time]")];
@@ -2941,6 +2974,8 @@ async function main(): Promise<void> {
     $<HTMLSelectElement>("#opt-minimap-north").value = prefs.minimapNorthUp ? "north" : "heading";
     navHidden = !prefs.nav;
     $<HTMLInputElement>("#opt-nav").checked = prefs.nav;
+    positionLink.setShown(prefs.latlon);
+    $<HTMLInputElement>("#opt-latlon").checked = prefs.latlon;
     controls.assist = prefs.assist;
     cockpit.setSeat(prefs.seatUp, prefs.seatBack);
     mirrorCharms.setChoice(prefs.charm);
@@ -2981,6 +3016,7 @@ async function main(): Promise<void> {
     "#opt-minimap",
     "#opt-minimap-north",
     "#opt-nav",
+    "#opt-latlon",
     "#opt-charm",
   ];
   // "input" too: the seat and the volume follow the slider while it is dragged.
@@ -3000,6 +3036,7 @@ async function main(): Promise<void> {
           minimap: $<HTMLInputElement>("#opt-minimap").checked,
           minimapNorthUp: $<HTMLSelectElement>("#opt-minimap-north").value === "north",
           nav: $<HTMLInputElement>("#opt-nav").checked,
+          latlon: $<HTMLInputElement>("#opt-latlon").checked,
           charm: charmOf($<HTMLSelectElement>("#opt-charm").value),
         };
         savePrefsAndApply(prefs);
@@ -3013,6 +3050,7 @@ async function main(): Promise<void> {
             minimap: prefs.minimap,
             minimapNorthUp: prefs.minimapNorthUp,
             nav: prefs.nav,
+            latlon: prefs.latlon,
             charm: prefs.charm,
           });
       });

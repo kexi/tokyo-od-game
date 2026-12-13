@@ -86,7 +86,15 @@ const parse = (value) => {
   return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
 };
 
-const browser = await launch(firstUrl, { port: Number(process.env.QA_CDP_PORT ?? 9373) });
+/**
+ * 設定 › 緯度・経度 turned on in every document (off by default since 2026-12-13): the rest of the
+ * settings as the page last saved them.
+ */
+const LATLON_ON = `(() => {
+  const saved = JSON.parse(localStorage.getItem("tod.controls") ?? "{}") ?? {};
+  localStorage.setItem("tod.controls", JSON.stringify({ ...saved, latlon: true }));
+})()`;
+const browser = await launch(firstUrl, { port: Number(process.env.QA_CDP_PORT ?? 9373), preload: LATLON_ON });
 const READ = `(() => {
   const G = window.__game;
   const geo = (p) => {
