@@ -492,6 +492,10 @@ make-og-image base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/og.mjs --base {{ base }} --out out/og
     uv run scripts/textures/og_image.py out/og/scene.png public/og.png
 
+# ブラウザのタブ・ホーム画面のアイコン（favicon.ico・icon-192.png・apple-touch-icon.png）を public に作り直す（赤い輪に青い「法」の丸い板）
+make-favicon:
+    uv run scripts/textures/favicon.py public
+
 # 東京駅・スカイツリー・東京タワーの写真 6 枚と、Y の炎上・違反切符・法令遵守の 3 枚を out/photos に撮り、カバーと同じ体裁で英語の作品名・見出しを入れる（最高画質・雨の夜・車内から・PNG。lang はゲームの言語、開発サーバーが必要）
 make-photos lang="en" base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/photos.mjs --base {{ base }} --lang {{ lang }} --out out/photos
