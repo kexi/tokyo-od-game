@@ -1,7 +1,8 @@
 /**
  * Values of 道路構造令 (政令 345CO0000000320, revision 2020-11-25 / 502CO0000000329) and of
  * 道路標識、区画線及び道路標示に関する命令 (標識令, 335M50004002003, revision 2026-09-01) that the
- * expressway compiler and its tests read. Only what the statute text says: assumptions the statute
+ * expressway compiler and its tests read, and of 移動等円滑化基準 (the 歩道 and its kerb, below
+ * PLANTING_STRIP) that the sidewalk and kerb rules read. Only what the statute text says: assumptions the statute
  * does not fix (girder depth, pier spacing, side friction…) live in src/expressway/assumptions.ts
  * so the two can never be mixed up. Every entry carries the article it was read from
  * (tests/expresswayAlignment.test.ts fails on a missing one); the text was read from the e-Gov API v2
@@ -170,6 +171,71 @@ export const PAVEMENT_WIDTH: Statute<{ busy: number; other: number }> = {
   source: "構造令 第11条第3項",
 };
 
+/**
+ * 第10条の2第2項: 自転車歩行者道 width, at least 4 m where pedestrian traffic is heavy and 3 m
+ * elsewhere (第1項: on a 第三種・第四種 road with much motor traffic, in place of the 歩道). The
+ * sidewalk plan (knowledge/sidewalk-rules.md, PR 2) gives it to streets with JARTIC 81
+ * (普通自転車歩道通行可).
+ */
+export const CYCLE_PAVEMENT_WIDTH: Statute<{ busy: number; other: number }> = {
+  value: { busy: 4, other: 3 },
+  source: "構造令 第10条の2第2項",
+};
+
+/**
+ * 第11条第4項 (第10条の2第3項 the same): what a 歩道's width gains for what stands on it: 横断歩道橋等
+ * 3 m, ベンチの上屋 2 m, 並木 1.5 m, ベンチ 1 m, その他 (電柱・標識など) 0.5 m.
+ */
+export const PAVEMENT_ADDITIONS: Statute<{
+  footbridge: number;
+  benchShelter: number;
+  trees: number;
+  bench: number;
+  other: number;
+}> = {
+  value: { footbridge: 3, benchShelter: 2, trees: 1.5, bench: 1, other: 0.5 },
+  source: "構造令 第11条第4項",
+};
+
+/** 第11条の4第2項: 植樹帯 width, 1.5 m as the standard (第1項: on 第四種第一級・第二級 roads). */
+export const PLANTING_STRIP: Statute<number> = { value: 1.5, source: "構造令 第11条の4第2項" };
+
+/*
+ * 移動等円滑化のために必要な道路の構造に関する基準を定める省令 (移動等円滑化基準, 平成18年国土交通省令
+ * 第116号): the 歩道's cross-section and kerb (each ward's 条例 copies it). Read from the 省令's text
+ * as 国土交通省 prints it (https://www.mlit.go.jp/road/ir/ir-council/universal-design/pdf01/10.pdf)
+ * and its guideline (https://www.mlit.go.jp/road/road/traffic/bf/kijun/pdf/02-1.pdf); e-Gov was not
+ * reachable from where this was written.
+ */
+
+/**
+ * 第4条 and its 経過措置 (附則): a 歩道's 有効幅員 is 構造令 第11条第3項's (PAVEMENT_WIDTH), cut to 1.5 m
+ * at least where it cannot be had for now. The sidewalk rule W2 judges against the 1.5 m.
+ */
+export const PAVEMENT_WIDTH_LEAST: Statute<number> = { value: 1.5, source: "移動等円滑化基準 第4条・附則" };
+
+/** 第6条: a 歩道's grade along (5 %, 8 % where unavoidable) and across (1 %, 2 %); fractions. */
+export const PAVEMENT_GRADE: Statute<{ along: Graded; across: Graded }> = {
+  value: { along: { standard: 0.05, special: 0.08 }, across: { standard: 0.01, special: 0.02 } },
+  source: "移動等円滑化基準 第6条",
+};
+
+/**
+ * 第7条第2項: a 歩道's kerb stands at least 15 cm over the carriageway (not at a crossing or a
+ * driveway). The guideline (02-1.pdf) lets it rise to 20 cm where traffic safety needs it and to
+ * 25 cm on a bridge or in a tunnel; the kerb rule K1 takes 25 cm as the most.
+ */
+export const KERB_HEIGHT: Statute<{ least: number; safety: number; bridge: number }> = {
+  value: { least: 0.15, safety: 0.2, bridge: 0.25 },
+  source: "移動等円滑化基準 第7条第2項（20・25 cm はガイドライン）",
+};
+
+/** 第8条: the 歩道's surface (kerb aside) stands 5 cm over the carriageway as the standard (セミフラット). */
+export const PAVEMENT_SURFACE_HEIGHT: Statute<number> = { value: 0.05, source: "移動等円滑化基準 第8条" };
+
+/** 第9条: where a 歩道 meets a 横断歩道 its edge stands over the carriageway by a 2 cm step, the standard. */
+export const CROSSWALK_KERB_STEP: Statute<number> = { value: 0.02, source: "移動等円滑化基準 第9条" };
+
 /** 第12条: clearance height H for 普通道路 (4.8 m on a 重要物流道路, not applied: not in the data). */
 export const CLEARANCE_HEIGHT: Statute<number> = { value: 4.5, source: "構造令 第12条" };
 
@@ -278,6 +344,14 @@ export const ROAD_STANDARDS: Readonly<Record<string, Statute<unknown>>> = {
   SHOULDER,
   PARKING_BAND,
   PAVEMENT_WIDTH,
+  CYCLE_PAVEMENT_WIDTH,
+  PAVEMENT_ADDITIONS,
+  PLANTING_STRIP,
+  PAVEMENT_WIDTH_LEAST,
+  PAVEMENT_GRADE,
+  KERB_HEIGHT,
+  PAVEMENT_SURFACE_HEIGHT,
+  CROSSWALK_KERB_STEP,
   CLEARANCE_HEIGHT,
   CLEARANCE_HEIGHT_REDUCED,
   RAMP_EXEMPTION,

@@ -726,7 +726,7 @@ export const en: Messages = {
   "toast.phoneTownReduced": "The page closed suddenly last time, so fewer buildings are shown",
   "toast.charmTip":
     "Keep mirror charms small. One that blocks your view or the mirror can be a violation (Road Traffic Act Art. 55(2); Tokyo Metropolitan Road Traffic Rules Art. 8(viii)). You can choose “None” in Settings",
-  "toast.welcome": "Pillars of light = real spots from Tokyo open data. Press {key} to choose a destination",
+  "toast.welcome": "Press {key} to choose a destination (real spots from Tokyo open data)",
   "toast.firstTrip": "First destination: {name} (about {km} km). Get there by the rules",
   "toast.beltBeforeStart": "Fasten your seatbelt with {key} before you set off (seatbelt duty, Art. 71-3)",
   "toast.autopilotOverride": "You took over: autopilot off",
@@ -759,7 +759,6 @@ export const en: Messages = {
   "hud.hintGetIn": "{key}: get in",
   "hud.hintTaxi": "{key}: get in the taxi",
   "hud.hintTaxiOut": "{key}: get out of the taxi",
-  "toast.found": "Found! {name} ({category}) +{points}",
   "toast.missionTimeout": "Out of time… {key} for the next destination",
   "toast.missionDone": "Mission complete! {name} +{points}",
   "mission.category.culture": "Tokyo cultural property",
@@ -943,8 +942,6 @@ export const en: Messages = {
   "hud.oneWay": "⬆ One way",
   "hud.licensePoints": "Penalty points {points} / 6",
   "hud.licenseFines": "Fines ¥{fines}",
-  "hud.collected": "Found {found} / {total}",
-  "hud.collectedWard": "Found {found} / {total} · {ward} {wardDone}/{wardTotal}",
   "hud.missionMeta": "{category} · {ward} · {left} to go · {clock}",
   "hud.missionTrip": "Get there by the rules",
   "hud.missionSeconds": "{s} s",
@@ -1125,7 +1122,7 @@ export const en: Messages = {
   "help.settingsBefore": "Open",
   "help.settingsAfter": "to change the key layout, easy mode, seat, blur and volume.",
   "help.spots":
-    "The pillars of light are real places from Tokyo's open data. Touch one with the car to “find” it. Your progress is saved in this browser.",
+    "Destinations are real places from Tokyo's open data (sights, cultural properties, stations and more). The dots on the minimap are the spots nearby.",
   "parking.title": "An unattended-vehicle sticker is on your car",
   "parking.body":
     "A parking enforcement officer found the car with no driver and put on the yellow sticker. Only the driver or the car's owner may remove it (Road Traffic Act Art. 51-4). What will you do?",

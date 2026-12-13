@@ -117,7 +117,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   procon_hid_disconnected: {},
   procon_hid_failed: { step: "open", error: "NotAllowedError: x" },
   perf_phase: { phase: "violation.total", durationMs: 3.4, blocking: true },
-  i18n_missing: { locale: "en", key: "toast.found" },
+  i18n_missing: { locale: "en", key: "toast.welcome" },
   speech_no_voice: { lang: "zh-CN", voices: 0 },
   avatar_studio_failed: { error: "Error: x" },
   checkpoint_model_failed: { error: "Error: x" },
@@ -369,6 +369,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   },
   car_respawned: { reason: "adrift", lat: 35.6555, lon: 139.7603, onDeck: false, kmh: 47.4 },
   car_put_back: { reason: "reset", lat: 35.6555, lon: 139.7603, onDeck: true, kmh: 0 },
+  street_spawn_gave_up: { reason: "no_street", waitedMs: 15016, graph: true, lat: 35.6812, lon: 139.7671 },
   expressway_car_stalled: {
     lat: 35.6536,
     lon: 139.7508,
@@ -484,7 +485,6 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   nav_spoken: { text: "およそ300メートル先、芝公園出口です。斜め左方向です。" },
   trip_started: { target: "東京タワー", distanceM: 2400 },
   destination_set: { name: "浅草寺", distanceKm: 5.1 },
-  poi_collected: { poiId: 12, category: "library", ward: "千代田区" },
   accident: {
     kind: "vehicle",
     speedKmh: 19,

@@ -28,19 +28,45 @@ import type { GridOf } from "../terrainSurface";
 import { usesGroundSurface } from "../roadClass";
 import { leftOf, type RoadGraph, type Segment } from "../roads";
 import { designSpeed, SHAPE_LIMITS, verticalCurveMinR } from "./limits";
+import {
+  crosswalkKerbs,
+  kerbHeights,
+  missingSidewalks,
+  narrowSidewalks,
+  sidewalkGaps,
+  steepSidewalks,
+} from "./sidewalkRules";
 
 /**
  * 道路の形のルール: what a street drawn in the game must look like, as one table that the check tool
  * (scripts/checkRoadShape.ts, `just check-road-shape`) and the test (tests/roadShape.test.ts) both
  * run, with the limits the generation keeps to (limits.ts; centreline.ts and ribbon.ts read them).
  * Not the traffic rules (src/rules/ judges driving): these judge the drawing. S1–S6 judge the
- * street's shape, L1–L3 its lanes and lines (knowledge/road-shape-rules.md).
+ * street's shape, L1–L5 its lanes and lines (knowledge/road-shape-rules.md), W2–W5 the 歩道 beside
+ * it and K1–K2 its kerb (sidewalkRules.ts, knowledge/sidewalk-rules.md; W1 is S4).
  *
  * Every rule looks at the streets whose asphalt the surface lays (usesGroundSurface) and returns
  * one violation per place, with where it is (lat / lon) and how far over the limit it goes.
  */
 
-export type ShapeRuleId = "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "L1" | "L2" | "L3" | "L4" | "L5";
+export type ShapeRuleId =
+  | "S1"
+  | "S2"
+  | "S3"
+  | "S4"
+  | "S5"
+  | "S6"
+  | "L1"
+  | "L2"
+  | "L3"
+  | "L4"
+  | "L5"
+  | "W2"
+  | "W3"
+  | "W4"
+  | "W5"
+  | "K1"
+  | "K2";
 
 export type ShapeViolation = {
   rule: ShapeRuleId;
@@ -84,12 +110,17 @@ export type ShapeInput = {
    * stop, as the surface does. Absent: no 横断歩道 (the lines stop only at junctions).
    */
   applied?: AppliedRegulations | null;
+  /**
+   * The kerb's height (m) over the carriageway at a 歩道's edge at a local (x, z) (K1, K2). Absent:
+   * every 歩道 stands KERB high, as pavements.ts draws it.
+   */
+  kerbAt?: (x: number, z: number) => number;
 };
 
 export type ShapeRule = {
   id: ShapeRuleId;
   title: string;
-  unit: "deg" | "m" | "m2" | "lanes" | "share";
+  unit: "deg" | "m" | "m2" | "lanes" | "share" | "percent";
   limit: number;
   measure: (input: ShapeInput) => ShapeViolation[];
 };
@@ -173,6 +204,48 @@ export const SHAPE_RULES: readonly ShapeRule[] = [
     limit: SHAPE_LIMITS.buriedLineM,
     measure: buriedLines,
   },
+  {
+    id: "W2",
+    title: "歩道の幅が足りる",
+    unit: "m",
+    limit: SHAPE_LIMITS.sidewalkLeastWidthM,
+    measure: narrowSidewalks,
+  },
+  {
+    id: "W3",
+    title: "歩道を設ける道に歩道がある",
+    unit: "share",
+    limit: SHAPE_LIMITS.sidewalkShareMin,
+    measure: missingSidewalks,
+  },
+  {
+    id: "W4",
+    title: "歩道が途切れない",
+    unit: "m",
+    limit: SHAPE_LIMITS.sidewalkGapM,
+    measure: sidewalkGaps,
+  },
+  {
+    id: "W5",
+    title: "歩道が急坂にならない",
+    unit: "percent",
+    limit: SHAPE_LIMITS.sidewalkGradePct,
+    measure: steepSidewalks,
+  },
+  {
+    id: "K1",
+    title: "縁石の高さが基準の範囲",
+    unit: "m",
+    limit: SHAPE_LIMITS.kerbLeastM,
+    measure: kerbHeights,
+  },
+  {
+    id: "K2",
+    title: "横断歩道の端は段差 2 cm",
+    unit: "m",
+    limit: SHAPE_LIMITS.crosswalkStepM,
+    measure: crosswalkKerbs,
+  },
 ];
 
 /** Every rule's violations, and their count per rule. */
@@ -192,6 +265,12 @@ export function checkShape(input: ShapeInput): {
     L3: 0,
     L4: 0,
     L5: 0,
+    W2: 0,
+    W3: 0,
+    W4: 0,
+    W5: 0,
+    K1: 0,
+    K2: 0,
   } satisfies Record<ShapeRuleId, number>;
   const violations: ShapeViolation[] = [];
   for (const rule of SHAPE_RULES) {

@@ -741,6 +741,19 @@ export const LOG_EVENTS = {
     kmh: z.number(),
   }),
   /**
+   * The car let go off a street after スタート or a 移動 (main.ts, src/game/streetSpawn.ts): no street
+   * within placeOnStreet's 1 km once the place's streets were in (`no_street`), or the streets still
+   * not in at the 60 s cap (`cap`). The car stays where the place itself was (`lat`, `lon`).
+   * `graph` whether a road network was there at all. A warning: the start was asked to be on a road.
+   */
+  street_spawn_gave_up: warning({
+    reason: z.enum(["no_street", "cap"]),
+    waitedMs: count,
+    graph: z.boolean(),
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  /**
    * The car put back on request: the reset key or a retraining. Info, not a warning: nothing went
    * wrong (PR #71 review). Same fields as car_respawned.
    */
@@ -1237,7 +1250,6 @@ export const LOG_EVENTS = {
   // ---------- driving ----------
   trip_started: info({ target: z.string(), distanceM: z.number() }),
   destination_set: info({ name: z.string(), distanceKm: z.number() }),
-  poi_collected: info({ poiId: z.number().int(), category: z.string(), ward: z.string() }),
   /**
    * A crash: the car's speed, and for a body with a mass the blow by both masses (Δv, energy).
    * `otherKind` who was hit (a traffic car, a kerbside parked car, the robotaxi, a patrol, a bus, a
@@ -2049,11 +2061,29 @@ export const LOG_EVENTS = {
    */
   road_shape_rule: info({
     label: z.string(),
-    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4", "L5"]),
+    rule: z.enum([
+      "S1",
+      "S2",
+      "S3",
+      "S4",
+      "S5",
+      "S6",
+      "L1",
+      "L2",
+      "L3",
+      "L4",
+      "L5",
+      "W2",
+      "W3",
+      "W4",
+      "W5",
+      "K1",
+      "K2",
+    ]),
     title: z.string(),
     count,
     limit: z.number(),
-    unit: z.enum(["deg", "m", "m2", "lanes", "share"]),
+    unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
   }),
   /**
    * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and
@@ -2077,6 +2107,11 @@ export const LOG_EVENTS = {
     segments: count,
     regulations: z.boolean(),
     counts,
+    /**
+     * Sides of the streets of 5.5 m and more (sidewalkRules.ts sidewalkCoverage): the length judged
+     * and the length with a 歩道 (km).
+     */
+    sidewalks: z.object({ judgedKm: z.number(), sidewalkKm: z.number() }).optional(),
     checkMs: milliseconds,
     file: z.string(),
   }),
