@@ -106,4 +106,23 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
     }
     route = std::move(corrected);
 }
+
+bool clearDeparture(const City& city, Route route, VehicleBody body) {
+    // A clear spawn pose alone can put the driver immediately in front of a
+    // facade. Use the same within-lane correction as the pilot before ranking it.
+    fitLaneClearance(city, route, body);
+    const float horizon = std::min(35.f, route.length());
+    for (float s = .5f; s < horizon; s += .5f) {
+        const auto step = route.stepAt(s);
+        if (!step)
+            continue;
+        const auto p = route.sample(s);
+        const auto dir = unit(route.sample(s + 1) - route.sample(s - 1));
+        const float y = city.graph.roads[step.edge].height(p) + .058f;
+        const bool obstructed = city.collision(p, dir, y, body.halfWidth, body.halfLength);
+        if (obstructed)
+            return false;
+    }
+    return true;
+}
 } // namespace tokyo

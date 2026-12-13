@@ -1538,6 +1538,12 @@ void checkLaneClearance(City& city) {
             "a curbside adjustment keeps the itinerary, endpoints and a bounded extra distance");
     require(city.collision(point(54), {0, 1}, 0) && route.sample(54).x < point(54).x - .3f,
             "a wall clipping the nominal lane produces a lateral correction on the path");
+    Route departure;
+    departure.steps.push_back(step);
+    departure.append(point(35), step);
+    departure.append(point(100), step);
+    require(clearDeparture(city, departure, playerBody),
+            "a departure that fits after the pilot's lateral adjustment remains available");
     for (int tick = 0; tick * .2f < route.length(); ++tick) {
         const float s = tick * .2f;
         const auto p = route.sample(s);
@@ -1556,12 +1562,15 @@ void checkLaneClearance(City& city) {
     fitLaneClearance(city, narrow, playerBody);
     require(narrow.path == original.path,
             "a passage narrower than the car cannot cause an adjacent lane excursion");
+    require(!clearDeparture(city, departure, playerBody),
+            "a clear starting point cannot hide a lane blocked fifteen metres ahead");
     city.obstacles = Grid(30);
     city.walls.clear();
     city.addWall(point(45), point(65), 5, 20);
     auto clear = original;
     fitLaneClearance(city, clear, playerBody);
     require(clear.path == original.path, "an overhead passage leaves a clear route byte-for-byte unchanged");
+    require(clearDeparture(city, departure, playerBody), "an overhead passage does not block a departure");
 }
 void checkRightTurn(City& city) {
     Route arc;

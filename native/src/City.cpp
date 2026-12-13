@@ -2,6 +2,8 @@
 #include "Closures.hpp"
 #include "Data.hpp"
 #include "Expressway.hpp"
+#include "LaneClearance.hpp"
+#include "Traffic.hpp"
 #include <ctime>
 #include <unordered_set>
 
@@ -891,14 +893,21 @@ Match City::spawn(Point p, Point dir, int layer, bool align) const {
                 if (!closest || graph.roads[closest.step.edge].layer() != layer ||
                     (closest.step.edge != id && closest.side < -.6f))
                     continue;
-                const auto route = graph.follow(q, d, 95, road.height(q), false, layer);
+                auto route = graph.follow(q, d, 95, road.height(q), false, layer);
                 const bool connected =
                     closest && bool(graph.through[closest.step.edge][closest.step.sign > 0 ? 0 : 1]);
                 const float rank =
                     cost + std::max(0.f, 58 - route.length()) * .52f + (connected ? 0.f : 62.f);
                 if (rank >= score)
                     continue;
-                score = rank;
+                // Keep an explicitly requested bearing exact. For a named place, a
+                // blocked lane is a last resort if no other street is nearby.
+                const bool blockedAhead =
+                    !align && layer == 0 && !clearDeparture(*this, std::move(route), playerBody);
+                const float departureRank = rank + (blockedAhead ? 90.f : 0.f);
+                if (departureRank >= score)
+                    continue;
+                score = departureRank;
                 result = {{id, sign}, q, distance(p, q), along, road.laneOffset(sign)};
             }
         });

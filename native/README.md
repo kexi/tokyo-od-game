@@ -122,6 +122,8 @@ just shoot-mac-views
 
 個別に走行を調べるには `record-mac-route`、`record-mac-streets`、`record-mac-underpass`、`record-mac-bridges` と、対応する `check-mac-…` を使います。麻布台は `out/drive --script native/tests/expressway.jsonl --live --tiles .qa/mac/tiles` で収録し、`just check-mac-expressway` で走り直せます。
 
+出発地点の検査では、9 地点で目的地を指定せず、夕方の交通がある状態で自動運転を 12 秒ずつ試します。初回は `out/drive --script native/tests/departures.jsonl --live --tiles .qa/mac/tiles` で記録し、次回から `just check-mac-departures` を実行します。接触と違反に加え、発進後に自動運転が解除されていないことも調べます。
+
 ### 描画性能を測る
 
 ```sh

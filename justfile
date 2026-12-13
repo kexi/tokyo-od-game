@@ -95,6 +95,13 @@ check-mac-streets tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
 
+# 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
+check-mac-departures tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/departures.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/departures >.qa/mac/departures.jsonl
+    @out/drive --check-schema response .qa/mac/departures.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
