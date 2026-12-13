@@ -324,10 +324,11 @@ const TURN_LINED_UP = 0.9;
  * TURN_CROSS_CLEAR of it within `horizon` s. Not one lined up with the path where it is and on it
  * (TURN_LINED_UP, IN_LANE): that is a car in front, followed by the front's band. Why its course
  * and not only the cars facing the car (AutoDriver.oncoming, heading within 45° of straight at it,
- * 第37条): at 三原橋 (2026-12) a car crossing from the street on the left went on through the
- * junction while the autopilot waited for the oncoming cars, and it moved off once they had gone
- * and met the crossing car at up to 14 km/h in the street both went into (how it came to be
- * crossing then, a red run or a light just changed, is the traffic's side). A car from the other
+ * 第37条): at 三原橋 (2026-12) a car came straight across from the narrow street on the left (out
+ * of its 一時停止 without yielding to the wide street, the traffic's side) while the autopilot
+ * waited for the oncoming cars; it moved off once they had gone and met the crossing car at up to
+ * 14 km/h in the street both went into. crossing() (第36条) lets it be: the wide street has
+ * priority. Defensive, as a driver keeps a look out for one who does not yield. A car from the other
  * way turning left faces across once into its turn, and is let by the same way. Why straight on
  * and not its curve: the look has its heading and speed only; a car turning sweeps its course
  * across the turn's path while it turns, which is when it has to be let by.

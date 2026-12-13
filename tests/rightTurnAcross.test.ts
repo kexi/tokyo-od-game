@@ -7,10 +7,11 @@ import { RoadGraph, type RoadLine } from "../src/world/roads";
 import { gameClock } from "../src/world/ruleTime";
 import type { TrafficControl } from "../src/world/trafficControl";
 
-// 三原橋 (2026-12): waiting to turn right, the autopilot let the cars coming straight at it by
-// (AutoDriver.oncoming: heading within 45° of straight at it), then moved off in front of a car
-// crossing the junction from the street on its left at 15 km/h and met it at up to 14 km/h in the
-// street both went into. The right turn now also lets by traffic whose course crosses the turn
+// 三原橋 (2026-12): waiting to turn right off the wide street into a narrow one, the autopilot let
+// the cars coming straight at it by (AutoDriver.oncoming: heading within 45° of straight at it),
+// then moved off in front of a car coming straight across from the narrow street on its left at
+// 15 km/h (out of its 一時停止 without yielding) and met it at up to 14 km/h in the street both went
+// into. The right turn now also lets by traffic whose course crosses the turn
 // still to drive (autoTraffic.ts crossesTurn, AutoDriver.acrossTurn). Places are east x, north y in
 // metres.
 
@@ -24,12 +25,16 @@ const road = (x0: number, y0: number, x1: number, y1: number, width: number): Ro
   oneway: 0,
   kind: "local",
 });
-/** A crossroads of two 9 m two-way streets at 100 m north, no signals. */
+/**
+ * As at 三原橋: a 20 m two-way street north through a crossroads at 100 m north, crossed by a 5 m
+ * street (no centre line: the wide street has priority, 第36条第2項, so AutoDriver.crossing() does
+ * not stop the car for it), no signals.
+ */
 const cross = [
-  road(0, -60, 0, 100, 9),
-  road(0, 100, 0, 300, 9),
-  road(-120, 100, 0, 100, 9),
-  road(0, 100, 120, 100, 9),
+  road(0, -60, 0, 100, 20),
+  road(0, 100, 0, 300, 20),
+  road(-120, 100, 0, 100, 5),
+  road(0, 100, 120, 100, 5),
 ];
 const noSignals = { nextStop: () => null, state: () => "green" } as unknown as TrafficControl;
 const DT = 1 / 30;
@@ -42,21 +47,21 @@ const yawAt = (x: number, y: number, dx: number, dy: number) => {
 type Mover = { x: number; y: number; dx: number; dy: number; speed: number };
 
 /**
- * The autopilot from 15 m short of the junction, standing, turning right to the east street, with
+ * The autopilot from 15 m short of the junction, standing, turning right into the east street, with
  * a car coming straight down the other way at 8 m/s (it stands at the turn for it) and a car from
- * the west street crossing straight on at 15 km/h (as at 三原橋), `lead` m west of the node when the
- * first is at the node. Returns where the crossing car was (east of the node, m) when the autopilot
- * moved off after standing at the turn, the nearest the two centres came, and whether it arrived.
+ * the west street crossing straight on at 15 km/h, `lead` m west of the node when the first is at
+ * the node. Returns where the crossing car was (east of the node, m) when the autopilot moved off
+ * after standing at the turn, the nearest the two centres came, and whether it arrived.
  */
 function rightTurn(lead: number) {
   const graph = new RoadGraph(cross, frame);
   const driver = new AutoDriver();
-  const p0 = at(-2.25, 85);
-  let yaw = yawAt(-2.25, 85, 0, 1);
+  const p0 = at(-2.5, 85);
+  let yaw = yawAt(-2.5, 85, 0, 1);
   const tNode = 6;
   const movers: Mover[] = [
-    { x: 2.25, y: 100 + 8 * tNode, dx: 0, dy: -1, speed: 8 },
-    { x: -lead - (15 / 3.6) * tNode, y: 102.25, dx: 1, dy: 0, speed: 15 / 3.6 },
+    { x: 2.5, y: 100 + 8 * tNode, dx: 0, dy: -1, speed: 8 },
+    { x: -lead - (15 / 3.6) * tNode, y: 101.25, dx: 1, dy: 0, speed: 15 / 3.6 },
   ];
   const vehicles = movers.map((m): DriveObstacle => ({
     position: at(m.x, m.y),
@@ -75,7 +80,7 @@ function rightTurn(lead: number) {
     vehicles,
   };
   driver.place(p0, yaw);
-  expect(driver.plan(world, at(90, 102))).toBe(true);
+  expect(driver.plan(world, at(90, 101))).toBe(true);
   const pos = p0.clone();
   let v = 0;
   let steer = 0;
@@ -143,8 +148,10 @@ describe("a course across the right turn still to drive (crossesTurn)", () => {
 });
 
 describe("turning right, lets by a car crossing from the street on the left (三原橋)", () => {
-  it("after the oncoming car, does not move off until the crossing car is past the node (on the way out ahead), and keeps clear of it", () => {
-    for (const lead of [2, 5, 8]) {
+  it("after the oncoming car, does not move off until the crossing car is past the node (ahead on the way out), and keeps clear of it", () => {
+    // Before: it moved off as soon as the oncoming car had gone, the crossing car 5–10 m short of
+    // the turn's path.
+    for (const lead of [10, 13, 16]) {
       const r = rightTurn(lead);
       expect(r.crosserAtMoveOff).not.toBeNull();
       expect(r.crosserAtMoveOff!).toBeGreaterThan(0);
