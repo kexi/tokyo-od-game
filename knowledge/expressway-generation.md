@@ -5326,7 +5326,7 @@ PR #145 の差分を main 0ae2f3e9 の上に載せ直した。衝突は 3 か所
 - **どの端か**: `expresswayEnds.ts deadEndPoints`（endsAhead が先無しと答えた端の、終わりの測点と外向きの向き）と `deadEndAhead`（車の前 maxM・横 8 m 以内で、向きの cos ≥ 0.7）。戻しと置き場所は、壁を実際に組んだ端（`Built.walls`）だけを使う。タイルだけで決めると、先へ続く run のタイルが入る前に先無しと読むことがあるため。
 - 値（120・200・30 m、2.5 s、3 m、路肩の柱の位置、縞の寸法）はどれも仮定で、法令や実測の値ではない。
 
-確かめ（trust signal）: `tests/expresswayEnds.test.ts` に 4 件（霞が関の端の点と向き、endsAhead と同じ端の集合、向き・距離・横の判定、301 の位置）。`just check-expressway-end-walls`（壁 7、wallMisses 0）。
+確かめ（trust signal）: `tests/expresswayEnds.test.ts` に 4 件（霞が関の端の点と向き、endsAhead と同じ端の集合、向き・距離・横の判定、301 の位置）。`just check-expressway-end-walls`（壁 7、wallMisses 0）。Mac の開発サーバー（vite :5352、内蔵ブラウザ、95ca397）で `?start=35.67195,139.74458`: 床版に置かず六本木通りへ（`car_kept_off_dead_end`、aheadM 9）。`debug.expressway.place("24039751:0", …)` で壁の手前に置くと、知らせのトーストが出て、縞と 301 が見え、壁から 23 m で止めたまま 2.5 s で六本木通りへ移った（`car_left_dead_end`、put true）。最初の版は 301 が擁壁に埋まり、15 m の判定が 1 台分手前で止まった車に届かなかった（直した）。
 
 [^r1-1b]: 指示は scratchpad の p27/s7r/r1-1b-instructions.md と r1-1b-review0.md（追記を含む、設計 Fable）。計測は `just check-expressway-ends`・`just check-expressway-end-walls`、`.cache/expressway-area/r1b-*`・`.qa/expressway/end-walls-*.json`・`ends-*.json`・`.qa/r1b/`（ローカル、git 管理外）。
 
