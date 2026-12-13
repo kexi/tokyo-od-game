@@ -166,6 +166,7 @@ class Builder {
     const Catalog& catalog;
     const Materials& tex;
     std::map<std::tuple<int, int, int>, int> cells;
+    static constexpr int terrainRange = 1700, surveyRange = 1350;
     int asphalt, paving;
     const Kerbs& kerbs;
     std::set<uint64_t> signs;
@@ -238,7 +239,7 @@ class Builder {
         RoadPaint surface;
         for (const auto& chunk : scene.chunks) {
             const bool local =
-                chunk.range == 1350 && distance(chunk.center, city.center) < 670 + chunk.radius;
+                chunk.range == surveyRange && distance(chunk.center, city.center) < 670 + chunk.radius;
             if (local)
                 surface.add(chunk.mesh, Pavement);
         }
@@ -268,7 +269,7 @@ class Builder {
                 const float gap = distance(origin, center);
                 if (gap > 1540)
                     continue;
-                auto& mesh = cell(origin, 1700);
+                auto& mesh = cell(origin, terrainRange);
                 const int cuts = divisions(x, z);
                 const float step = 144.f / cuts;
                 // A fine tile's boundary vertices must lie on the coarser tile's
@@ -321,7 +322,7 @@ class Builder {
             if (poly.rings.empty() || poly.rings[0].size() < 2)
                 continue;
             const auto p = bounds(poly.rings[0]).center();
-            auto& mesh = cell(p, 1350);
+            auto& mesh = cell(p, surveyRange);
             if (poly.kind == Feature::Water) {
                 auto sea = [&](Point a) { return std::min(1.f, city.ground(a)) - .045f; };
                 polygon(mesh, poly.rings, sea, rgb(0x487479), Water);
@@ -808,6 +809,11 @@ class Builder {
         for (const auto& chunk : scene.chunks)
             if (distance(chunk.center, city.center) < 670 + chunk.radius)
                 paint.add(chunk.mesh);
+        vector<Mesh*> terrain;
+        for (auto& chunk : scene.chunks)
+            if (chunk.range == terrainRange && distance(chunk.center, city.center) < 750 + chunk.radius)
+                terrain.push_back(&chunk.mesh);
+        paint.clearTerrain(terrain);
         for (const auto& crossing : city.crossings) {
             const auto a = crossing.a, b = crossing.b;
             const Point p = (a + b) * .5f;

@@ -21,6 +21,7 @@ class RoadPaint {
 
   public:
     void add(const Mesh& mesh, Surface surface = Asphalt);
+    void clearTerrain(std::span<Mesh*> terrain);
     bool stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface,
                 Surface material = PaintLine);
 };

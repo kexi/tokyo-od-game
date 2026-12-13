@@ -450,6 +450,24 @@ void checkRoadPaint() {
         area += std::abs(simd_cross(b - a, c - a).y) * .5f;
     }
     require(std::abs(area - 5 * .45f) < .001f, "no duplication or gaps between projected fragments");
+
+    Mesh terrain, border, reversed;
+    const F3 a{-5, 2.85f, -7}, b{38, 2.85f, -7}, c{8, 2.85f, 48};
+    terrain.tri(a, b, c, rgb(0x808080), Pavement);
+    reversed.tri(c, b, a, rgb(0x808080), Pavement);
+    border.tri(a, F3{-20, 2.85f, -6}, F3{-12, 2.85f, 5}, rgb(0x808080), Pavement);
+    std::array<Mesh*, 2> cells{&terrain, &border};
+    paint.clearTerrain(cells);
+    const auto expected = point(6, 7, -.045f).y;
+    for (const auto& vertex : terrain.vertices)
+        require(std::abs(vertex.p.y - expected) < .001f,
+                "an interior road cuts under the terrain even with all three grid corners outside");
+    require(border.vertices[0].p.y == terrain.vertices[0].p.y && border.vertices[1].p.y == 2.85f,
+            "a duplicated border vertex stays joined without moving unrelated ground");
+    cells = {&reversed, &terrain};
+    paint.clearTerrain(std::span(cells).first(1));
+    require(std::abs(reversed.vertices[0].p.y - expected) < .001f,
+            "reversing terrain winding preserves its road clearance");
 }
 void checkUnderpass(City& city) {
     constexpr Point origin{9200, 8200};

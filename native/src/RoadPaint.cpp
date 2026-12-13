@@ -62,6 +62,67 @@ void RoadPaint::add(const Mesh& mesh, Surface surface) {
         patches.push_back({a, b, c});
     }
 }
+void RoadPaint::clearTerrain(std::span<Mesh*> terrain) {
+    // A road can cross a coarse DEM triangle without touching any corner.
+    // Both elevations are affine, so their largest difference is at one
+    // of the vertices of their exact overlap in the xz plane.
+    const auto key = [](F3 p) { return packedKey(int(std::round(p.x * 100)), int(std::round(p.z * 100))); };
+    std::unordered_map<uint64_t, float> drops;
+    for (const auto* mesh : terrain) {
+        for (size_t k = 0; k + 2 < mesh->indices.size(); k += 3) {
+            const auto at = [&](int j) { return mesh->vertices[mesh->indices[k + j]].p; };
+            const auto a = at(0), b = at(1), c = at(2);
+            const auto normal = simd_cross(b - a, c - a);
+            const bool vertical = std::abs(normal.y) < .0001f;
+            if (vertical)
+                continue;
+            const auto grad = normal / normal.y;
+            const auto lo = simd_min(a, simd_min(b, c)), hi = simd_max(a, simd_max(b, c));
+            const float radius = .5f * std::max(hi.x - lo.x, hi.z - lo.z);
+            const auto mid = (hi + lo) * .5f;
+            const auto outer = [&](F3 d) { return F3{-d.z, 0, d.x} * (normal.y > 0 ? 1.f : -1.f); };
+            const auto ab = outer(b - a), bc = outer(c - b), ca = outer(a - c);
+            float drop = 0;
+            ++stamp;
+            index.visit({mid.x, mid.z}, radius, [&](int i) {
+                auto& road = patches[i];
+                if (road.visit == stamp)
+                    return;
+                road.visit = stamp;
+                const auto minimum = simd_min(road.a, simd_min(road.b, road.c));
+                const auto maximum = simd_max(road.a, simd_max(road.b, road.c));
+                const bool clear = minimum.y > hi.y + .05f || maximum.y < lo.y - 1.35f || maximum.x < lo.x ||
+                                   minimum.x > hi.x || maximum.z < lo.z || minimum.z > hi.z;
+                if (clear)
+                    return;
+                const Footprint tri{{road.a - a, road.b - a, road.c - a}, 3};
+                const auto overlap = tri.clip(ab, 0).clip(bc, simd_dot(bc, b - a)).clip(ca, 0);
+                for (size_t j = 0; j < overlap.size; ++j) {
+                    const float delta = -simd_dot(grad, overlap.points[j]) + .045f;
+                    const bool atGrade = delta > drop && delta < 1.35f;
+                    if (atGrade)
+                        drop = delta;
+                }
+            });
+            if (drop <= 0)
+                continue;
+            for (const auto p : {a, b, c}) {
+                auto& largest = drops[key(p)];
+                largest = std::max(largest, drop);
+            }
+        }
+    }
+    // Adjacent grid cells duplicate their border vertices. Lower them by
+    // the same amount or the correction itself opens a crack.
+    if (drops.empty())
+        return;
+    for (auto* mesh : terrain)
+        for (auto& v : mesh->vertices) {
+            const auto found = drops.find(key(v.p));
+            if (found != drops.end())
+                v.p.y -= found->second;
+        }
+}
 bool RoadPaint::stripe(Mesh& target, Point start, Point end, float width, F4 color, float surface,
                        Surface material) {
     const auto begin = target.vertices.size();
