@@ -3699,3 +3699,26 @@ html:lang(zh) [lang="ja"] {
   margin-top: 12px;
   font-weight: bold;
 }
+
+/* The screenshot's shutter (src/game/screenshot.ts): a short white flash, after the picture is taken */
+.shutter-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  background: #fff;
+  animation: shutter-flash 0.25s ease-out forwards;
+}
+@keyframes shutter-flash {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shutter-flash {
+    display: none;
+  }
+}

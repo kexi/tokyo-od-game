@@ -222,6 +222,7 @@ import { CarNavi } from "./game/carNavi";
 import { displayOffset, NaviTv } from "./game/naviTv";
 import type { TvInfo } from "./game/tvRules";
 import { buildToolbar, labelToolbar } from "./game/toolbar";
+import { flashShutter, saveScreenshot } from "./game/screenshot";
 import { mountPadSettings } from "./game/padSettings";
 import { MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
@@ -4933,15 +4934,17 @@ async function main(): Promise<void> {
     }
     // After the frame: a bystander's post that is due, and one off-screen render of the shots.
     afterViolations(now);
-    if (pendingScreenshot) {
+    // Only a frame drawn in this task: once presented, a WebGPU canvas reads back blank (a dialog
+    // covering the view holds the picture until it closes).
+    if (pendingScreenshot && isDrawn) {
       pendingScreenshot = false;
-      renderer.domElement.toBlob((blob) => {
-        if (!blob) return;
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `tokyo-open-drive-${Date.now()}.png`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      // The shutter after the copy: it is on the page, not in the canvas, so never in the picture.
+      void saveScreenshot(renderer.domElement).then((file) => {
+        if (file) flashShutter();
+        toast(
+          file ? i18n.t("toast.screenshot", { file }) : i18n.t("toast.screenshotFailed"),
+          file ? "#9ad7ff" : "#ff6b6b",
+        );
       });
     }
   };
