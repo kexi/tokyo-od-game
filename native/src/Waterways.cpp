@@ -127,6 +127,73 @@ void Waterways::build(const City& city) {
     }
     for (size_t i = 0; i < levels.size(); ++i)
         levels[i] = levels[root(int(i))];
+    // The nearest DEM pixel can be the channel bed. Sample the landward
+    // strip instead, without carrying an opposite bank across a narrow canal.
+    vector<float> crest;
+    for (const auto& bank : banks) {
+        const auto mid = (bank.a + bank.b) * .5f;
+        const float water = levels[bank.basin];
+        float h = water + .45f;
+        for (int d = 3; d <= BANK_REACH + SHORE_STEP; d += 3) {
+            const auto p = mid + bank.out * float(d);
+            if (basin(p) >= 0)
+                break;
+            // A high inland street is only an upper bound on the bank.
+            h = std::max(h, city.ground(p) - d * BANK_RAMP);
+        }
+        constexpr Point pad{BANK_REACH, BANK_REACH};
+        Box bounds;
+        bounds.add(bank.a);
+        bounds.add(bank.b);
+        shores.add(int(crest.size()), bounds.lo - pad, bounds.hi + pad);
+        crest.push_back(std::min(h, water + LOWLAND + .75f));
+    }
+    const auto smooth = [&](Point p, const Shore& bank) {
+        float total = 0, height = 0;
+        shores.visit(p, 0, [&](int i) {
+            const auto& other = banks[i];
+            const float d = distance(p, (other.a + other.b) * .5f);
+            if (d >= BANK_REACH || dot(bank.out, other.out) < .15f)
+                return;
+            const float weight = (BANK_REACH - d) * distance(other.a, other.b);
+            total += weight;
+            height += weight * crest[i];
+        });
+        return total > 0 ? height / total : levels[bank.basin] + .45f;
+    };
+    // Share the two ends of a panel, including the corner where its
+    // landward normal turns. A difference here leaves a visible slit.
+    const auto key = [](Point p) {
+        return packedKey(int(std::round(p.x * 100)), int(std::round(p.z * 100)));
+    };
+    std::unordered_map<uint64_t, float> corners;
+    for (const auto& bank : banks)
+        for (const auto end : {bank.a, bank.b}) {
+            const auto height = smooth(end, bank);
+            auto [it, fresh] = corners.try_emplace(key(end), height);
+            if (!fresh)
+                it->second = std::max(it->second, height);
+        }
+    for (auto& bank : banks) {
+        bank.topA = corners.at(key(bank.a));
+        bank.topB = corners.at(key(bank.b));
+    }
+}
+
+float Waterways::bankHeight(Point p, float source) const {
+    float height = source;
+    shores.visit(p, 0, [&](int i) {
+        const auto& bank = banks[i];
+        const float t = fraction(p, bank.a, bank.b);
+        const auto delta = p - mix(bank.a, bank.b, t);
+        const float d = length(delta);
+        if (d >= rules::BANK_REACH || dot(delta, bank.out) < -3.f)
+            return;
+        const float blend = saturate((rules::BANK_REACH - d) / 4.f);
+        const float y = mix(bank.topA, bank.topB, t);
+        height = std::max(height, mix(source, y, blend * blend * (3 - 2 * blend)));
+    });
+    return height;
 }
 
 bool Waterways::clip(const Footprint& tri, vector<Ring>& land) const {

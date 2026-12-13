@@ -535,7 +535,7 @@ bool City::nearCut(Point p, float margin) const {
     return hit;
 }
 float City::terrainHeight(Point p) const {
-    const float source = ground(p);
+    const float source = water.bankHeight(p, ground(p));
     float base = source;
     float nearestBank = 1e6f;
     float minimum = -1e6f;

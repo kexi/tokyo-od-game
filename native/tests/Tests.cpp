@@ -1590,6 +1590,14 @@ void checkWater(City& city) {
     for (const auto& edge : water.banks)
         perimeter += distance(edge.a, edge.b);
     require(std::abs(perimeter - 136) < .01f, "the island has banks and the shared tile boundary has none");
+    const auto lowBank = water.bankHeight(at(-11, 0), -1);
+    require(lowBank > rules::TK_MEAN && water.bankHeight(at(-11, 0), 8) == 8 &&
+                water.bankHeight(at(-30, 0), -1) == -1,
+            "a channel-bed pixel on land is raised without lowering a high bank or modifying inland terrain");
+    for (const auto& a : water.banks)
+        for (const auto& b : water.banks)
+            if (distance(a.b, b.a) < .001f)
+                require(a.topB == b.topA, "a joint between embankment panels shares one crest height");
     const auto landArea = [&](Waterways::Footprint triangle) {
         vector<Ring> faces;
         require(water.clip(triangle, faces), "terrain ends at the channel");

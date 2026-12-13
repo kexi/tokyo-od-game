@@ -13,14 +13,17 @@ struct Waterways {
     struct Shore {
         Point a, b, out;
         int basin;
+        float topA = 0, topB = 0;
     };
     Grid index{24};
+    Grid shores{16};
     vector<Patch> patches;
     vector<Shore> banks;
     vector<float> levels;
     void build(const City& city);
     int basin(Point p) const;
     std::optional<float> level(Point p) const;
+    float bankHeight(Point p, float source) const;
     bool clip(const Footprint& triangle, vector<Ring>& land) const;
 };
 float deckProfile(float bankA, float bankB, float water, float length, float along);

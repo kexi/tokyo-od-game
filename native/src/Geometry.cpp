@@ -328,12 +328,16 @@ class Builder {
             const auto a = shore.a, b = shore.b;
             const auto base = water - rules::WALL_DEPTH;
             auto& mesh = cell((a + b) * .5f, surveyRange);
-            const auto top = [&](Point p) {
-                return std::max(water + .08f, city.terrainHeight(p + shore.out * .7f) - .14f);
-            };
+            const auto top = [&](Point p) { return std::max(water + .08f, city.terrainHeight(p) - .14f); };
             const auto u = xyz(a, top(a)), v = xyz(b, top(b));
             const auto normal = -xyz(shore.out);
-            mesh.quad(xyz(a, base), xyz(b, base), v, u, rgb(0x777672), Concrete, normal);
+            const auto start = mesh.vertices.size();
+            mesh.quad(xyz(a, base), xyz(b, base), v, u, rgb(0x898884, -.5f), Concrete, normal);
+            const auto panels = std::max(1.f, std::round(distance(a, b) / 3.f));
+            mesh.vertices[start].uv = {0, base - water};
+            mesh.vertices[start + 1].uv = {panels * 4, base - water};
+            mesh.vertices[start + 2].uv = {panels * 4, v.y - water};
+            mesh.vertices[start + 3].uv = {0, u.y - water};
             const auto back = xyz(shore.out * .42f);
             mesh.quad(u, v, v + back, u + back, rgb(0xaaa89f), Concrete, up);
             mesh.quad(u + back, v + back, v + back - up, u + back - up, rgb(0x898983), Concrete, -normal);
