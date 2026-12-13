@@ -45,7 +45,6 @@ import {
 } from "../src/world/groundFit.ts";
 import { streetProfile } from "../src/world/shapeRules/rules.ts";
 import { planSidewalks, planSummary } from "../src/world/sidewalkPlan.ts";
-import { crosswalkCutDowns, KerbCutDowns } from "../src/world/kerbCutDowns.ts";
 import { BuildDem } from "./demTiles.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
@@ -213,8 +212,6 @@ const shapeInput: ShapeInput = {
   gridOf: drawnGridOf(frame),
   isOverWater,
   applied,
-  // The kerb the paving is drawn at: 15 cm, down to 2 cm at each 横断歩道 (kerbCutDowns.ts).
-  cutDowns: new KerbCutDowns(crosswalkCutDowns(graph, applied?.crossings ?? [])),
 };
 const { counts, violations } = checkShape(shapeInput);
 // The 歩道 the sidewalk rules found along the streets of 5.5 m and more (km).
