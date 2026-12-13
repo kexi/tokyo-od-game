@@ -2503,7 +2503,10 @@ export class TrafficAI {
     let edgeM = 0;
     for (const id of graph.nodes.get(endNode) ?? []) {
       const x = graph.segments[id];
-      const isOther = x !== undefined && x !== c.seg && x !== next.seg;
+      // Turning right, the road it turns into too: what comes along it from the right crosses its
+      // way to the far side (三原橋: carId 20 turned right out of the 4.3 m street across 晴海通り).
+      const isInto = x === next.seg && movement !== "right";
+      const isOther = x !== undefined && x !== c.seg && !isInto;
       if (!isOther) continue;
       const isWider = x.line.width >= ownWidth * widerBy - 1e-9;
       const isNarrower = ownWidth >= x.line.width * widerBy - 1e-9;

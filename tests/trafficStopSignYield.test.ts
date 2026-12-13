@@ -137,7 +137,14 @@ function wideRoad(way: "through" | "left" | "right") {
     kerbRider: null,
     route: [{ seg: next, dir: nextDir }],
   };
-  return { world, graph, ai, car, node };
+  /** A traffic car on the wide road `from` m east of the junction (west when negative), toward it. */
+  const comer = (from: number) => {
+    const seg = graph.segments.find((g) => touches(g, from > 0 ? 300 : -300, 100))!;
+    const dir: 1 | -1 = seg.pts[0].distanceTo(node) > 1 ? 1 : -1;
+    const s = seg.length - Math.abs(from);
+    return { alive: true, kerbRider: null, seg, dir, s, speed: 40 / 3.6, half: 2.25, route: [] };
+  };
+  return { world, graph, ai, car, node, comer };
 }
 
 describe("a traffic car coming out of a narrow street onto a clearly wider road (第36条第2項, 三原橋)", () => {
@@ -152,8 +159,24 @@ describe("a traffic car coming out of a narrow street onto a clearly wider road 
         const { world, graph, ai, car } = wideRoad(way);
         try {
           const gap = ai.entryWait(graph, car, playerAt(from), toward(from), 40 / 3.6);
-          // Its front at the road's edge (16.25 m short of the node), 20 m short now.
-          expect(gap, `${way} from ${from}`).toBeLessThan(20);
+          // Its front at the carriageway's edge (3.75 m short of the node, 16.25 m on from where it
+          // is), plus STOP_LINE_GAP.
+          expect(gap, `${way} from ${from}`).toBeCloseTo(20.75, 1);
+        } finally {
+          world.free();
+        }
+      }
+  });
+
+  it("going straight across or turning right, stops for a traffic car coming either way", () => {
+    for (const way of ["through", "right"] as const)
+      for (const from of [-40, 40]) {
+        const { world, graph, ai, car, comer } = wideRoad(way);
+        try {
+          ai.cars.push(comer(from));
+          const far = at(0, -500);
+          const gap = ai.entryWait(graph, car, far, toward(from), 0);
+          expect(gap, `${way} from ${from}`).toBeCloseTo(20.75, 1);
         } finally {
           world.free();
         }
@@ -163,7 +186,7 @@ describe("a traffic car coming out of a narrow street onto a clearly wider road 
   it("turning left, only for the player's car coming its new way (from its right)", () => {
     const { world, graph, ai, car } = wideRoad("left");
     try {
-      expect(ai.entryWait(graph, car, playerAt(40), toward(40), 40 / 3.6)).toBeLessThan(20);
+      expect(ai.entryWait(graph, car, playerAt(40), toward(40), 40 / 3.6)).toBeCloseTo(20.75, 1);
       expect(ai.entryWait(graph, car, playerAt(-40), toward(-40), 40 / 3.6)).toBe(Infinity);
     } finally {
       world.free();
