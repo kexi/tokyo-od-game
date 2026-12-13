@@ -22,10 +22,10 @@ verified:
   - { by: process:headless-chrome-cdp, at: 2026-12-06T20:45:14Z }
 sources:
   - id: code
-    resource: ../src/game/arrival.ts, ../src/game/arrivalScreen.ts, ../src/game/frameWork.ts, ../src/game/serialWork.ts, ../src/main.ts
+    resource: ../src/game/arrival.ts, ../src/game/arrivalScreen.ts, ../src/game/frameWork.ts, ../src/game/serialWork.ts, ../src/game/streetSpawn.ts, ../src/main.ts
     title: 到着の判定・覆い・急ぎモード・配線
   - id: tests
-    resource: ../tests/arrival.test.ts, ../tests/frameWork.test.ts, ../tests/log.test.ts, ../tests/i18n.test.ts
+    resource: ../tests/arrival.test.ts, ../tests/frameWork.test.ts, ../tests/log.test.ts, ../tests/i18n.test.ts, ../tests/streetSpawn.test.ts
     title: 解除の判定・急ぎモード・ログと辞書の回帰テスト
   - id: measure
     resource: ../scripts/qa/measure-arrival.mjs, ../.qa/realism-design/warp-arrival/before-4ad9eb7e.json, ../.qa/realism-design/warp-arrival/after-before-fix-r1.json, ../.qa/realism-design/warp-arrival/after.json, ../.qa/realism-design/warp-arrival/fix-r1/, ../.qa/realism-design/warp-arrival/fix-r3/, ../.qa/realism-design/warp-arrival/fix-r4/out/
@@ -42,12 +42,12 @@ sources:
 
 移動（`warpTo`）とスタートのクリックで、不透明なモーダルの `<dialog id="arrival">` を出す。行き先（「◯◯ へ移動中」、スタートは「出発の準備中」）、今の段階（道路データ・街並み %・道路の設置・車を道路へ）、進捗バー、compositor で回るスピナーを出す。`showModal()` なので、`input.ts` と `gamepad.ts` が `dialog:modal` の間はキーとパッドを捨て、HUD・タッチ操作・トーストも top layer の下になる。`cancel` は止め、頼んでいない `close` では開き直す（`requestClose` の無いブラウザではパッドが `close()` を直接呼ぶ）。[^code]
 
-解除の判定は `Arrival`（`src/game/arrival.ts`）にまとめた。世界の状態は読むだけで、`warping` と `needsStreetSpawn` の打ち切り（12 s・10 s・15 s）は変えていない。次がそろうと「仕上げ」に入る。[^code]
+解除の判定は `Arrival`（`src/game/arrival.ts`）にまとめた。世界の状態は読むだけで、`warping` と `needsStreetSpawn` の打ち切り（12 s・10 s、街路探しは下の「街路探しの打ち切り」）は変えていない。次がそろうと「仕上げ」に入る。[^code]
 
 1. 着地した（`warping === null`）。
 2. 300 m 内の街が 0.999 以上。到着の時計で 12 s たっても足りなければ（移動の着地と同じ 12 s）待たず、理由 `town_timeout` で解除する。
 3. 車のいる場所の道路データが届いている（道路データの中心が車から 300 m 内）。道路タイルの読み込み・読み直しの予約（`needsRoadReload`）・原点変更・道路キュー（`SerialWork.pending`）がどれも無く、今の読み込み（`refreshRoads` の load）の舗装が敷き終わっている（0 枚・取得失敗を含む）。舗装は車の縁石と同じく、要求から 10 s（`KERB_WAIT_MS`、`isPavingIn`）までしか待たない（レビュー r2、下の「設計から変えたこと」）。
-4. 車が街路にいる（`needsStreetSpawn` が下りた。15 s であきらめた場合を含む）。
+4. 車が街路にいる（`needsStreetSpawn` が下りた。街路探しをあきらめた場合を含む）。
 
 仕上げは、直近 8 フレームに「突出したフレーム」が無く、交通が目標台数の半分以上になるまで待つ。突出したフレームは、8 フレームの中央値の 2 倍以上で、かつ 50 ms を超えるもの、または 100 ms を超えるもの（`isCalm`）。上限は、街ごと着いた移動（`ready` になる移動）で 3 s、スタートと街を打ち切った移動で 1.5 s。全体の上限は到着の時計で 20 s で、20 s を越える前の最後のフレームで解除し、フェードせずにその場で閉じる。この時計は壁時計で、フレームの長さはそのまま数える。数えないのはタブが隠れていた間だけ（`visibilitychange` で `Arrival.skipHidden`。隠れたタブではフレームが回らず、戻った最初のフレームにその時間が全部乗るため）。途中で別の移動が選ばれたら、同じ覆いのまま行き先と時計を付け替える。進捗は戻らない。[^code] [^tests]
 
@@ -69,6 +69,15 @@ sources:
 - 段階の行は、段階の名前だけを `aria-live` で読み上げ、街の % は隣の `aria-hidden` の要素に出す。タイトルは `word-break: keep-all` と `text-wrap: balance` で、長い行き先でも語の途中で折れない（「Shibuya-Dogenzaka へ移／動中」になっていた）。
 - **main の #145（高速道路の床版への移動、`?expressway`）と合わせた**（`cfc845e4` へ rebase）: 床版の地点への移動では街路を先に置かず、#145 のとおり街と床版の chunk を待って床版に置く。床版に置いた車は #145 の `deckHold`（駐車の運動学的な体）のままで、覆いの下でもばねは回さない。`warp_landed` は床版でも `streetFirst: false` を持つ。#181 の `positionLink.landedFromWarp()` は `warping = null` の直後のままで、街路を先に置いた着地でも呼ばれ、街路が無くて行き先へ戻す時は呼ばれない。
 - ログ: `arrival_shown`、`arrival_lifted`（`durationMs`・`reason`・`gatesMs`）、`arrival_timeout`（warn、足りなかったゲート）。
+
+# 街路探しの打ち切り（2026-12-13）
+
+ユーザーの依頼「スタート地点は付近の道路に spawn するようにして」（2026-12-13）で、街路探し（`needsStreetSpawn` と `placeOnStreet`）の打ち切りを `src/game/streetSpawn.ts` の `streetSearchEnd` に移した。以前は、スタートや移動の 15 s 後に、道路の読み込みの途中でも探すのをやめ、車を場所そのもの（駅前広場・公園など、道路でない所）に残していた（下の r2 の計測の `base-7` が 15 s のあきらめ。同じ計測で、道路の install と舗装が終わるまでに 13.8 s、スタート全体で 16.3 s かかった回もある）。[^code]
+
+- 15 s（`STREET_SEARCH_MS`）を過ぎても、場所の道路が入りきるまで（`areStreetsIn(isPavingIn())`: 道路データの中心が原点から 300 m 内、道路の読み込み・原点変更・道路キューが空、舗装は縁石と同じく 10 s まで）は探し続ける。
+- 道路が入っていて 15 s を過ぎ、`placeOnStreet` の 1 km 内に街路が無ければ `no_street`、道路が入らないまま 60 s（`STREET_SEARCH_CAP_MS`、仮定）なら `cap` であきらめ、警告 `street_spawn_gave_up`（理由・待った ms・道路網の有無・緯度経度）を書く。
+- 覆いは今までどおり 20 s で解除する。その後に道路が入れば、保持していた車をその場で街路へ動かす（運転はまだできないので、走り出した車が跳ぶことはない）。
+- テストは `tests/streetSpawn.test.ts`。クラウドのコンテナでは地理院の道路を読めないので、実際のスタートでは確かめていない。
 
 # 設計から変えたこと
 

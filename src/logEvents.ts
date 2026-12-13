@@ -742,6 +742,19 @@ export const LOG_EVENTS = {
     kmh: z.number(),
   }),
   /**
+   * The car let go off a street after スタート or a 移動 (main.ts, src/game/streetSpawn.ts): no street
+   * within placeOnStreet's 1 km once the place's streets were in (`no_street`), or the streets still
+   * not in at the 60 s cap (`cap`). The car stays where the place itself was (`lat`, `lon`).
+   * `graph` whether a road network was there at all. A warning: the start was asked to be on a road.
+   */
+  street_spawn_gave_up: warning({
+    reason: z.enum(["no_street", "cap"]),
+    waitedMs: count,
+    graph: z.boolean(),
+    lat: z.number(),
+    lon: z.number(),
+  }),
+  /**
    * The car put back on request: the reset key or a retraining. Info, not a warning: nothing went
    * wrong (PR #71 review). Same fields as car_respawned.
    */
