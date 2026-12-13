@@ -18,7 +18,7 @@
  * the ECEF copy the landmark cut reads, and the colliders built from the triangles all see the slab.
  */
 
-import { type BufferGeometry, type Matrix4, Vector3 } from "three";
+import { type BufferGeometry, type Matrix4, Vector3 } from "../gpu";
 import type { Assumption } from "../expressway/assumptions";
 import { CLEARANCE_HEIGHT } from "../law/roadStandards";
 
