@@ -85,6 +85,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   street_tree_tiles_failed: { error: "Error: HTTP 404 meta.json" },
   utility_poles_model_failed: { error: "Error: x" },
   signboard_texture_failed: { error: "Error: x" },
+  chain_spots_texture_failed: { error: "Error: x" },
   pole_posters_texture_failed: { error: "Error: x" },
   entrance_marks_texture_failed: { error: "Error: x" },
   controls_changed: {
@@ -295,6 +296,13 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     signals: 80,
     durationMs: 22,
     swapMs: 1.4,
+  },
+  chain_spots_placed: {
+    spots: 42,
+    judged: 30,
+    built: { front: 12, pole: 9, canopy: 2 },
+    skipped: { "no-room": 5, covered: 2 },
+    durationMs: 6.4,
   },
   signboards_placed: {
     buildings: 7359,
@@ -978,6 +986,14 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   street_tree_spec_written: { file: "assets/trees/forms.json" },
   utility_pole_spec_written: { file: "assets/poles/pole.json" },
   signboard_shops_written: { file: "assets/signboards/shops.json", shops: 48 },
+  chain_art_written: { file: "assets/chainspots/chains.json", chains: 8 },
+  chain_spots_written: {
+    file: "public/data/chainspots.json",
+    items: 2400,
+    counts: { conv_green: 800, park_yellow: 600 },
+    withOutline: 700,
+    durationS: 60,
+  },
   pole_poster_art_written: { file: "assets/poles/posters.json", paper: 16, plate: 8 },
   sign_lanes_unrendered: { lanes: "l-t-t-t-t-t-t-r", count: 8 },
   sign_aux_undrawn: { sign: "502", lines: ["7:30-9", "土・日・休日を除く"] },

@@ -166,6 +166,7 @@ export function renderCredits(
   const odblUrl = new URL(`${import.meta.env.BASE_URL}data/signals/LICENSE.txt`, location.href).href;
   const routesOdblUrl = new URL(`${import.meta.env.BASE_URL}data/routes/LICENSE.txt`, location.href).href;
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
+  const chainOdblUrl = new URL(`${import.meta.env.BASE_URL}data/chainspots.LICENSE.txt`, location.href).href;
   const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
   const expresswayOdblUrl = new URL(`${import.meta.env.BASE_URL}data/expressway/LICENSE.txt`, location.href)
     .href;
@@ -261,6 +262,13 @@ export function renderCredits(
     geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
   })}
   ${odbl(destOdblUrl)}</p>
+
+  <h3>${text("credits.h.chainSpots")}</h3>
+  <p>${osm()}
+  ${text("credits.chainSpots.extract", {
+    geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
+  })}
+  ${odbl(chainOdblUrl)}</p>
 
   <h3>${text("credits.h.expressway")}</h3>
   <p>${osm()}
