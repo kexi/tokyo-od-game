@@ -71,17 +71,29 @@ export type GroundWeights = {
 };
 
 /**
- * Planted ground from the photo: excess green normalised by brightness ((2G − R − B) / (R + G + B),
- * the usual vegetation index for RGB aerial photos), on values close to the photo's sRGB (√ of the
- * decoded linear colour), so shaded lawns count as much as lit ones.
- * Why the thresholds: grey roofs and paving sit near 0 and the GSI photo's blue cast below it; lawns
- * and tree crowns are 0.1 and more. Trees count as lawn, which is the ground under them.
+ * Planted ground from the photo, 0–1, on values close to the photo's sRGB (√ of the decoded linear
+ * colour): green above red ((G − R) / (G + R), the green–red vegetation index, which a blue cast
+ * does not move) and not bluer than green ((G − B) / (G + B) above −0.1, which keeps out the bluish
+ * shadows of aerial photos, where red is low too).
+ * Why not the excess green (2G − R − B) / (R + G + B) of the first version: the GSI photo's tree
+ * crowns are a dark blue-green, green barely above red and blue about as high, which it put below
+ * its threshold, so most of 日比谷公園 came out as concrete (knowledge/ground-materials.md).
  */
 export function photoGreen(photo: Node<"vec3">): Node<"float"> {
   const c = photo.max(0).sqrt();
-  const sum = max(c.r.add(c.g).add(c.b), 0.05);
-  const exg = c.g.mul(2).sub(c.r).sub(c.b).div(sum);
-  return smoothstep(0.05, 0.14, exg);
+  const greenRed = c.g.sub(c.r).div(max(c.g.add(c.r), 0.05));
+  const greenBlue = c.g.sub(c.b).div(max(c.g.add(c.b), 0.05));
+  return smoothstep(0.01, 0.07, greenRed).mul(smoothstep(-0.1, -0.02, greenBlue));
+}
+
+/**
+ * The photo's green with a ragged edge: a 1 m value noise pushes the share either way before a
+ * steep step, so lawn ends in tufts rather than a blur (the photo is 0.6–2.4 m a pixel, which near
+ * the camera spread the green like a stain on the concrete).
+ */
+function raggedGreen(photo: Node<"vec3">): Node<"float"> {
+  const tufts = valueNoise(positionWorld.xz.mul(1.1)).sub(0.5).mul(0.6);
+  return smoothstep(0.35, 0.65, photoGreen(photo).add(tufts));
 }
 
 /**
@@ -94,7 +106,7 @@ export function photoGreen(photo: Node<"vec3">): Node<"float"> {
  * The mask is linearly filtered, so a boundary blends over a pixel (about 4 m).
  */
 export function groundWeights(photo: Node<"vec3">, mask: Node<"vec4">): GroundWeights {
-  const green = photoGreen(photo);
+  const green = raggedGreen(photo);
   const unknown = clamp(mask.r.add(mask.g).add(mask.b).add(mask.a), 0, 1).oneMinus();
   return {
     asphalt: mask.a,
@@ -108,20 +120,25 @@ const share = (w: Node<"float">) => clamp(w, 0, 1);
 
 /**
  * The ground's colour: the material mix near the camera, the photo far away.
- * Repetition: each tile is drawn with a slow brightness variation (40–250 m value noise) and the
- * lawn with a second, larger sample of itself, so the 4 m tile does not read as a grid.
+ * Repetition: each tile is drawn with a slow brightness variation (40–250 m value noise), and the
+ * lawn and the paving with a second, larger sample of themselves, so the 4 m tile does not read as
+ * a grid.
  */
 export function groundColour(photo: Node<"vec3">, weights: GroundWeights): Node<"vec3"> {
   const t = groundTiles();
   const uv = positionWorld.xz.div(TILE_M);
   const sample = (tex: Texture) => texture(tex, uv).rgb;
-  const grass = mix(sample(t.grass), texture(t.grass, uv.mul(0.23).add(0.37)).rgb, 0.4);
+  // Each tile again at 0.23 times (17 m) under itself: the 4 m grid of the joints and tufts fades.
+  const twice = (tex: Texture, part: number) =>
+    mix(sample(tex), texture(tex, uv.mul(0.23).add(0.37)).rgb, part);
+  const grass = twice(t.grass, 0.4);
+  const paving = twice(t.paving, 0.35);
   // A weighted sum: the shares add up to 1 with paving taking what the others leave.
   const others = share(weights.asphalt)
     .add(share(weights.gravel))
     .add(share(weights.soil))
     .add(share(weights.grass));
-  const ground = sample(t.paving)
+  const ground = paving
     .mul(clamp(others.oneMinus(), 0, 1))
     .add(sample(t.asphalt).mul(share(weights.asphalt)))
     .add(sample(t.gravel).mul(share(weights.gravel)))
