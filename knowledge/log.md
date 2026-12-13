@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **Update**: [ティザー動画の撮り方](teaser-movie.md) に日本語の紹介動画（`teaser.mjs --lang city` → out/teaser.city.mp4、98.3 秒、`just make-teaser-city`）を追加した。遊びを 1 つずつ見せる 28 区間、都市高速の自動運転、失敗したテイクを残さない仕組み、落とし穴 6 件（読み込み画面の間のキー、右折矢印の信号、オービスの車線、`NODE_ENV` など）。
 - **Update**: [計算 Worker の共通部分](compute-workers.md) と [歩道と縁石のルール](sidewalk-rules.md) に、歩道の舗装を Worker で作ること（`pavingCompute.ts`・`pavingJob.ts`・`tileDem.ts`）を追記した。
 - **Update**: [歩道と縁石のルール](sidewalk-rules.md) の「歩道に立つ物（W7）」に、#314・#316 の計測と、歩道の奥の端を細かく探すこと、渡り口の反対側も試すこと、5 枚未満の点字ブロックの端を敷かないことを追記した。
 - **Update**: [歩道と縁石のルール](sidewalk-rules.md) に「敷いた歩道を作り置く」を追記した。歩道 1 枚ずつの結果を残し、座標系・切り下げ・地面・床版が同じなら次に敷くときにそのまま使う条件と、使わない所。

@@ -142,7 +142,7 @@ export const SCENES = {
         ],
       },
     ],
-    events: [[3.03, "stamp", "en"]],
+    events: [[3.03, "stamp", ["en", "city"]]],
     duck: [[2.9, -0.01]],
   },
   // The gantry over 第一京浜 from the road past it: 98 km/h through it (the flash and the seal at
@@ -390,21 +390,148 @@ export const SCENES = {
     rain: 8,
     traffic: [oncoming(2.4, 8, "taxi", -6)],
   },
+
+  // ---- the city cut ----
+  // High over the city: nothing of the game is within earshot.
+  "c-open": { ear: "silent" },
+  "c-title": { ear: "silent" },
+  "c-end": { ear: "silent" },
+  // Behind the car up the entrance's ramp (the autopilot from 18 km/h to the ramp's speed).
+  "c-ramp": {
+    ear: "chase",
+    cam: [0.5, 2.3, -8],
+    car: {
+      kmh: [
+        [0, 18],
+        [4.5, 36],
+      ],
+      throttle: 0.4,
+    },
+  },
+  // Up to the main line's speed as it merges, a car going by on it.
+  "c-merge": {
+    ear: "chase",
+    cam: [0.5, 2.3, -8],
+    car: {
+      kmh: [
+        [0, 38],
+        [4.5, 47],
+      ],
+      throttle: 0.45,
+    },
+    traffic: [alongside(2.2, 16, "car", -3.5)],
+  },
+  // The main line at 48 km/h, then from over the median: the oncoming carriageway is beside it.
+  "c-main": {
+    ear: "chase",
+    cam: [0.5, 2.2, -8],
+    camTo: [0.5, 1.9, -6.8],
+    car: { kmh: 48, throttle: 0.3 },
+    traffic: [oncoming(1.8, 14, "car", -8)],
+  },
+  "c-side": {
+    ear: "chase",
+    cam: [-4.6, 0.9, -1.5],
+    camTo: [-4.6, 0.9, 1],
+    car: { kmh: 48, throttle: 0.3 },
+    traffic: [oncoming(1.6, 14, "truck8t", -9)],
+  },
+  // Over the bridge at its 40 km/h.
+  "c-bridge": {
+    ear: "chase",
+    cam: [0.5, 2.3, -8],
+    camTo: [0.5, 3, -10],
+    car: { kmh: 38, throttle: 0.3 },
+    traffic: [oncoming(2.6, 11, "car", -9)],
+  },
+  "c-bridge-side": {
+    ear: "chase",
+    cam: [4.6, 1, 1.2],
+    camTo: [4.6, 1, -0.5],
+    car: { kmh: 38, throttle: 0.3 },
+    traffic: [oncoming(2.4, 11, "car", -9)],
+  },
+  "c-night": {
+    ear: "chase",
+    cam: [0.5, 1.5, -8],
+    car: { kmh: 47, throttle: 0.3 },
+    traffic: [oncoming(1.5, 14, "taxi", -8), oncoming(4.1, 13, "car", -8)],
+  },
+  // On foot in the streets (the game stops the car's engine then): the cars that go by.
+  "c-signs": {
+    ear: "foot",
+    cam: [0, 1.6, 0],
+    look: [0, 3, 18],
+    car: { kmh: 0, throttle: 0, off: true, z0: -120 },
+    traffic: [{ kind: "taxi", x: 1.8, v: 5, pass: 1.6 }],
+  },
+  // Up the middle of the ginkgo avenue, the player's car left behind.
+  "c-trees": {
+    ear: "foot",
+    cam: [
+      [0, 0, 1.4, 0],
+      [5.5, 0, 1.4, 38],
+    ],
+    look: [
+      [0, 0, 3, 18],
+      [5.5, 0, 3, 56],
+    ],
+    car: { kmh: 0, throttle: 0, off: true, z0: -80 },
+    traffic: [oncoming(1.4, 10, "car", -5), oncoming(4.2, 10, "taxi", -5)],
+  },
+  // High over the crossing: the street's traffic below.
+  "c-crossing": {
+    ear: "fixed",
+    cam: [0, 55, 0],
+    look: [0, 0, 20],
+    inCar: false,
+    car: { kmh: 0, throttle: 0, off: true, z0: -300 },
+    traffic: [oncoming(1.2, 10, "car", -8), alongside(2.8, 10, "bus", 8)],
+  },
+  // 晴海通り in the rain from low behind the car, the wet road under the tyres.
+  "c-rain": {
+    ear: "chase",
+    cam: [-1.8, 0.7, -7.5],
+    car: { kmh: 45, throttle: 0.3 },
+    rain: 8,
+    traffic: [oncoming(1.6, 12), oncoming(3.8, 10, "bus", -9)],
+    duck: [[0, -0.01]],
+    gain: 4,
+  },
+};
+
+/** Where a cut's take of a shared section went otherwise in time than SCENES has it. */
+const OWN_SCENES = {
+  city: {
+    // Off 3 m further back: braking from ~2.0 s, standing ~3.0 s.
+    stopline: {
+      ...SCENES.stopline,
+      car: {
+        kmh: brake(25, 2, 3),
+        throttle: [
+          [0, 0.3],
+          [2, 0],
+        ],
+      },
+    },
+  },
 };
 
 /**
  * The sections of a filmed cut (WORK/done.json: when each starts) with their scenes, for the
- * language `lang` (events marked for one language only are dropped for the other).
+ * language `lang` (events marked for some languages only are dropped for the others).
  */
 export function timeline(done, edit, lang) {
   const ids = edit.filter((id) => id in done.starts);
   return ids.map((id, i) => {
     const start = done.starts[id];
     const end = i + 1 < ids.length ? done.starts[ids[i + 1]] : done.seconds;
-    const scene = SCENES[id] ?? { ear: "silent" };
+    const scene = OWN_SCENES[lang]?.[id] ?? SCENES[id] ?? { ear: "silent" };
     const seconds = end - start;
     const at = (t) => (t < 0 ? seconds + t : t);
-    const events = (scene.events ?? []).filter((e) => !e[2] || e[2] === lang).map((e) => [at(e[0]), e[1]]);
+    const events = (scene.events ?? [])
+      .filter((e) => !e[2] || e[2].includes(lang))
+      .map((e) => [at(e[0]), e[1]]);
     const duck = (scene.duck ?? []).map(([a, b]) => [start + at(a), start + at(b)]);
     return { id, start, seconds, scene: { ...scene, events }, duck, gain: scene.gain ?? 0 };
   });
