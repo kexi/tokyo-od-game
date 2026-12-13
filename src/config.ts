@@ -67,6 +67,12 @@ export const GSI = {
     `https://cyberjapandata.gsi.go.jp/xyz/dem_png/${z}/${x}/${y}.png`,
   photo: (z: number, x: number, y: number) =>
     `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${z}/${x}/${y}.jpg`,
+  /**
+   * 標準地図, only as the flat 2D map of the start screen (game/startMap.ts), read live with the
+   * source named on it: GSI's Q&A Q1-12 (https://www.gsi.go.jp/LAW/2930-qa.html) needs no
+   * application for that. Never draped on the 3D ground (see GroundStyle below).
+   */
+  std: (z: number, x: number, y: number) => `https://cyberjapandata.gsi.go.jp/xyz/std/${z}/${x}/${y}.png`,
 } as const;
 /** PLATEAU orthophoto (2023, ~30 cm). Optional ground style; same PDL1.0 terms as the 3D model. */
 export const PLATEAU_ORTHO = (z: number, x: number, y: number) =>

@@ -129,7 +129,17 @@ import {
   type RoadAreaPolygon,
 } from "./world/pavements";
 import { type PavingArrival, PavingOrder } from "./world/pavingOrder";
-import { initStartPicker, readStart, sessionHere, START_ENTRANCES } from "./game/startPoint";
+import {
+  askedStart,
+  inBounds,
+  initStartPicker,
+  readStart,
+  sessionHere,
+  START_ENTRANCES,
+  START_LANDMARKS,
+  startAt,
+} from "./game/startPoint";
+import { searchOnlySpots, StartMap, startSpots } from "./game/startMap";
 import { handOn, isNearPrivate, shareUrl } from "./game/placeShare";
 import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
@@ -560,8 +570,54 @@ async function main(): Promise<void> {
   // screen offers none of its entrances.
   const expresswayFlag = expresswayMode(location.search);
   const startEntrances = expresswayFlag === null ? [] : START_ENTRANCES;
-  const spawn = readStart(SPAWN_DEFAULT, stations, startEntrances);
-  initStartPicker($<HTMLSelectElement>("#opt-start"), $("#opt-start-note"), stations, spawn, startEntrances);
+  // A place picked on the start map is named by its ward and town (areas.json).
+  const nameAt = (lat: number, lon: number) => {
+    const hit = areas?.lookup(lat, lon);
+    return hit ? `${hit.ward}${hit.town}` : null;
+  };
+  const spawn = readStart(SPAWN_DEFAULT, stations, startEntrances, nameAt);
+  initStartPicker(
+    $<HTMLSelectElement>("#opt-start"),
+    $("#opt-start-note"),
+    stations,
+    spawn,
+    startEntrances,
+    nameAt,
+  );
+  // スタート地点を地図で選ぶ (game/startMap.ts).
+  const startMap = new StartMap({
+    dialog: $<HTMLDialogElement>("#start-map"),
+    canvas: $<HTMLCanvasElement>("#start-map-canvas"),
+    query: $<HTMLInputElement>("#start-map-query"),
+    results: $("#start-map-results"),
+    chosen: $("#start-map-chosen"),
+    go: $<HTMLButtonElement>("#start-map-go"),
+    zoomIn: $<HTMLButtonElement>("#start-map-in"),
+    zoomOut: $<HTMLButtonElement>("#start-map-out"),
+    spots: () => startSpots({ home: SPAWN, landmarks: START_LANDMARKS, entrances: startEntrances, stations }),
+    extra: () => {
+      const label = new Map(categories.map((c) => [c.id, categoryLabel(c.id, c.label)]));
+      const spots = pois
+        .filter((p) => p.category !== "station")
+        .map((p) => ({
+          name: p.name,
+          kind: label.get(p.category) ?? p.category,
+          ward: p.ward,
+          lat: p.lat,
+          lon: p.lon,
+        }));
+      return searchOnlySpots(spots, areas?.townPoints() ?? []);
+    },
+    areas,
+    nameAt,
+    // In a town of the 23 wards (on land); without the towns, the data's box.
+    canStart: (lat, lon) => (areas ? areas.lookup(lat, lon) !== null : inBounds(lat, lon)),
+    current: { lat: spawn.lat, lon: spawn.lon, value: askedStart(), label: spawn.label },
+    onStart: startAt,
+  });
+  const startMapButton = $<HTMLButtonElement>("#opt-start-map");
+  startMapButton.addEventListener("click", () => startMap.open());
+  startMapButton.disabled = false;
   // The HUD's latitude and longitude, and ?start= kept at the player's place (game/positionLink.ts).
   const positionLink = new PositionLink($("#latlon"), spawn, toast, sessionHere());
   // Where the day starts and ends (the street the game put the car on). Read and marked before the
