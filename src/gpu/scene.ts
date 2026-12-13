@@ -403,6 +403,8 @@ export class InstancedMesh extends Mesh {
   computeBoundingSphere(): void {
     const noSphere = this.geometry.boundingSphere === null;
     if (noSphere) this.geometry.computeBoundingSphere();
+    // No positions yet: no bound either (culling draws it), asked again next frame.
+    if (this.geometry.boundingSphere === null) return;
     const sphere = new Sphere(),
       combined = new Sphere(),
       matrix = new Matrix4();

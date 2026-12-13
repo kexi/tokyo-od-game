@@ -1,8 +1,14 @@
 import { expect, it } from "vitest";
-import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, PlaneGeometry } from "../src/gpu/geometry";
+import {
+  BoxGeometry,
+  BufferGeometry,
+  CylinderGeometry,
+  ExtrudeGeometry,
+  PlaneGeometry,
+} from "../src/gpu/geometry";
 import { MeshBasicMaterial } from "../src/gpu/material";
-import { Matrix4, Vector2, Vector3 } from "../src/gpu/math";
-import { Group, Mesh, PerspectiveCamera, Raycaster, Scene } from "../src/gpu/scene";
+import { Frustum, Matrix4, Vector2, Vector3 } from "../src/gpu/math";
+import { Group, InstancedMesh, Mesh, PerspectiveCamera, Raycaster, Scene } from "../src/gpu/scene";
 
 it("retains shared geometry but separates the pose, visibility and metadata of cloned model parts", () => {
   const scene = new Scene(),
@@ -98,4 +104,18 @@ it("winds the lamp housing, tapered pole and arrow triangles consistently with t
       expect(b.sub(a).cross(c.sub(a)).dot(expected)).toBeGreaterThan(0);
     }
   }
+});
+
+it("gives a geometry with no positions yet no bounds, and culling draws its mesh", () => {
+  // A mesh whose geometry is still being prepared (water.ts smallObjects met one every frame).
+  const empty = new BufferGeometry();
+  expect(() => empty.computeBoundingSphere()).not.toThrow();
+  expect(() => empty.computeBoundingBox()).not.toThrow();
+  expect(empty.boundingSphere).toBeNull();
+  expect(empty.boundingBox).toBeNull();
+  const frustum = new Frustum();
+  expect(frustum.intersectsObject(new Mesh(empty, new MeshBasicMaterial()))).toBe(true);
+  const instanced = new InstancedMesh(new BufferGeometry(), new MeshBasicMaterial(), 2);
+  expect(() => instanced.computeBoundingSphere()).not.toThrow();
+  expect(instanced.boundingSphere).toBeNull();
 });
