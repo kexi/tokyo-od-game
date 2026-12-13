@@ -17,6 +17,7 @@ import {
   streetProfile,
   type SidewalkPolygon,
 } from "../src/world/shapeRules/rules";
+import { planSidewalks } from "../src/world/sidewalkPlan";
 import { placeFrame, roadsOf, tileData } from "./roadFixtures";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "road-shape");
@@ -48,13 +49,14 @@ const noXw = { lines: [], ends: [] };
  *   (roadMarkings.ts hasRoadsideBands); before, these streets drew no line.
  * - L5 0: the fixture has no ground heights (no DEM in the repository), so L5 finds nothing here;
  *   its own test below and the 25 tiles judge it.
- * - W2–W5, K1, K2 (2026-12-13, sidewalkRules.ts): W2 0 (the 歩道 found narrower than 1.5 m all reach
- *   onto the lanes of a street placed off PLATEAU's paving, which W2 leaves to S4); W3 139 (sides of
- *   5.5 m streets with no 歩道: PLATEAU's 歩道部 covers only the 2 × 2 z16 tiles of the 4 × 4 the
- *   streets span, and the fixture's widths are by index; up from 125 when the sides of streets GSI
- *   draws twice over themselves stopped being dropped as facing their twin); W4 11; W5 0 (no
- *   heights); K1 0 (every 歩道 is drawn KERB high); K2 109 (every 横断歩道 end on a 歩道 steps up 15 cm: no cut-downs yet,
- *   a later PR of knowledge/sidewalk-rules.md brings it to 0).
+ * - W2–W5, K1, K2 (2026-12-13, sidewalkRules.ts), on the 歩道 the game draws: PLATEAU's and the
+ *   sidewalk plan's where PLATEAU draws none (sidewalkPlan.ts, 90 km of 2–3.5 m 歩道 here). W2 0;
+ *   W3 34 (139 on PLATEAU's alone: the plan gives a 5.5 m street not on PLATEAU's carriageway its
+ *   歩道; the 34 are sides where another street, a fold of the street, LOD2's road areas or
+ *   PLATEAU's own lie in the way); W4 45 (11 on PLATEAU's alone: the plan's 歩道 stops where another
+ *   carriageway is beside it); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high); K2 175 (109
+ *   on PLATEAU's alone: every 横断歩道 end on a 歩道 steps up 15 cm, no cut-downs yet, a later PR
+ *   brings it to 0). S4 57 with the plan (56 without): one 5 m² piece at a bend of a 4.9 km line.
  * Lower a budget when a change brings a count down; never raise one to pass.
  */
 describe("street shape rules on 丸の内 (frozen fixture)", () => {
@@ -78,7 +80,10 @@ describe("street shape rules on 丸の内 (frozen fixture)", () => {
     expect(sidewalks.length).toBeGreaterThan(500);
     expect(roads.length).toBeGreaterThan(300);
     expect(graph.segments.filter((seg) => seg.plateau).length).toBeGreaterThan(10);
-    const { counts } = checkShape({ graph, frame, sidewalks, roadAreas: roads, applied });
+    // The 歩道 the game draws: PLATEAU's and the plan's where PLATEAU draws none (sidewalkPlan.ts).
+    const plan = planSidewalks({ graph, frame, paving: sidewalks, roadAreas: roads });
+    const drawn = [...sidewalks, ...plan.polygons];
+    const { counts } = checkShape({ graph, frame, sidewalks: drawn, roadAreas: roads, applied });
     expect(counts.S4).toBeGreaterThan(0);
     for (const rule of SHAPE_RULES)
       expect(counts[rule.id], `${rule.id} ${rule.title}`).toBeLessThanOrEqual(budget[rule.id]);
