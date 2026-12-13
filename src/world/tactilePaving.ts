@@ -3,7 +3,7 @@ import { CROSSING_TACTILE, CUT_DOWN_FLAT } from "./streetAssumptions";
 
 /**
  * 視覚障害者誘導用ブロック at the 横断歩道's ends (knowledge/sidewalk-rules.md): on each side of a
- * crossing, where its 歩道 begins (the cut-down's flat less CUT_DOWN_FLAT, kerbCutDowns.ts), a row of
+ * crossing, where its 歩道 begins (KerbCutDown.begins, kerbCutDowns.ts), a row of
  * 点状ブロック (warning) parallel to the kerb, set back from it, and a short line of 線状ブロック (bars
  * pointing across the street) leading from its middle into the 歩道 (CROSSING_TACTILE). Blocks are
  * 30 cm squares (JIS T 9251), yellow (道路移動等円滑化基準 第34条). Pavements lays those wholly on its
@@ -23,13 +23,13 @@ export function crossingBlocks(c: KerbCutDown): TactileBlock[] {
   const { setBack, rows, halfWidth, guide } = CROSSING_TACTILE.value;
   const out: TactileBlock[] = [];
   const along = Math.floor((halfWidth + 1e-9) / TACTILE_BLOCK - 0.5);
-  for (const [side, flat] of [
-    [1, c.flat[0]],
-    [-1, c.flat[1]],
+  const begins = c.begins ?? [c.flat[0] - CUT_DOWN_FLAT.value, c.flat[1] - CUT_DOWN_FLAT.value];
+  for (const [side, begin] of [
+    [1, begins[0]],
+    [-1, begins[1]],
   ] as const) {
     // Into the 歩道, across the street: +(dz, −dx) on the first side.
     const [ax, az] = [side * c.dz, -side * c.dx];
-    const begin = flat - CUT_DOWN_FLAT.value;
     const at = (a: number, b: number, kind: TactileKind) =>
       out.push({ x: c.x + a * c.dx + b * ax, z: c.z + a * c.dz + b * az, ax, az, kind });
     for (let r = 0; r < rows; r++)

@@ -32,6 +32,12 @@ export type KerbCutDown = {
    * from the centre, and on the other.
    */
   flat: [number, number];
+  /**
+   * Where the 歩道 begins across the street (m from the centre, the same two sides), as the scan found
+   * it: the flat starts no nearer than the street's 歩道 edge, the paving may start up to SCAN_INSIDE
+   * before it. The 誘導用ブロック stand back from here (tactilePaving.ts). Absent: flat − CUT_DOWN_FLAT.
+   */
+  begins?: [number, number];
 };
 
 /**
@@ -72,19 +78,23 @@ export function crosswalkCutDowns(
     const len = Math.hypot(dir.x, dir.z) || 1;
     const [dx, dz] = [dir.x / len, dir.z / len];
     const edge = sidewalkEdge(c.seg);
-    const begins = (side: 1 | -1) => {
+    const beginsAt = (side: 1 | -1) => {
       if (!onPaving) return edge;
       // Where paving begins past the carriageway: a street drawn on a 歩道 (S4) starts on paving.
       let wasOn = true;
       for (let d = 0; d <= edge + SCAN_REACH; d += SCAN_STEP) {
         const isOn = onPaving(pos.x + side * dz * d, pos.z - side * dx * d);
-        if (isOn && !wasOn && d >= edge - SCAN_INSIDE) return Math.max(edge, d);
+        if (isOn && !wasOn && d >= edge - SCAN_INSIDE) return d;
         wasOn = isOn;
       }
       return edge;
     };
-    const flat: [number, number] = [begins(1) + CUT_DOWN_FLAT.value, begins(-1) + CUT_DOWN_FLAT.value];
-    out.push({ x: pos.x, z: pos.z, dx, dz, flat });
+    const begins: [number, number] = [beginsAt(1), beginsAt(-1)];
+    const flat: [number, number] = [
+      Math.max(edge, begins[0]) + CUT_DOWN_FLAT.value,
+      Math.max(edge, begins[1]) + CUT_DOWN_FLAT.value,
+    ];
+    out.push({ x: pos.x, z: pos.z, dx, dz, flat, begins });
   }
   return out;
 }

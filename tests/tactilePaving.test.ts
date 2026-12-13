@@ -46,6 +46,12 @@ describe("a crossing's 誘導用ブロック", () => {
     expect(far.every((b) => b.az === 1)).toBe(true);
   });
 
+  it("stands back from where the scan found the 歩道 beginning, where that is noted", () => {
+    const noted = crossingBlocks({ ...cut, begins: [4.2, 4] });
+    const near = noted.filter((b) => b.z < 0 && b.kind === "dots");
+    expect(Math.max(...near.map((b) => b.z))).toBeCloseTo(-(4.2 + setBack + TACTILE_BLOCK / 2), 9);
+  });
+
   it("is a 30 cm square round its centre", () => {
     const corners = blockCorners(blocks[0]);
     const xs = corners.map(([x]) => x);
@@ -78,6 +84,22 @@ describe("the 誘導用ブロック laid on the paving", () => {
       // y of (b − a) × (c − a)
       expect(uz * vx - ux * vz).toBeGreaterThan(0);
     }
+  });
+
+  it("are laid once where two crossings' blocks meet at a corner", () => {
+    // A second crossing at right angles, its blocks over the first's on the −z side.
+    const across: KerbCutDown = { x: 0, z: -5.6, dx: 0, dz: 1, flat: [-0.3 + CUT_DOWN_FLAT.value, 9] };
+    const both = new KerbCutDowns([cut, across], LAW_CUT_DOWN);
+    const quads = tactileQuads(both, () => true, ground);
+    const alone = crossingBlocks(cut).length + crossingBlocks(across).length;
+    expect(quads.blocks.length).toBeLessThan(alone);
+    // No two of different crossings (their ways differ) closer than a block's diagonal.
+    for (const [i, a] of quads.blocks.entries())
+      for (const b of quads.blocks.slice(i + 1)) {
+        const isOther = a.ax !== b.ax || a.az !== b.az;
+        if (isOther)
+          expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(TACTILE_BLOCK * Math.SQRT2 - 1e-9);
+      }
   });
 
   it("are none away from a cut-down or off the ground", () => {
