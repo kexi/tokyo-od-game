@@ -1,4 +1,5 @@
 #include "Schemas.hpp"
+#include "KerbsideRules.hpp"
 #include "Resolution.hpp"
 #include <map>
 #include <nlohmann/json-schema.hpp>
@@ -40,6 +41,17 @@ struct Schemas::Impl {
             if (!issue.empty())
                 throw std::runtime_error(name + " schema " + issue);
             validators.try_emplace(name, definition, nullptr, schema::default_string_format_check);
+            const auto verifyParts = [](const Json& values) {
+                auto expected = Json::array();
+                for (const auto* part : kerbside::catalog)
+                    expected.push_back(part->id);
+                if (values != expected)
+                    throw std::invalid_argument(
+                        "Kerbside schema enumeration disagrees with the asset catalog");
+            };
+            if (name == "response")
+                verifyParts(
+                    definition.at("definitions").at("streetItem").at("properties").at("kind").at("enum"));
             if (name != "request")
                 continue;
             // oneOf deliberately collapses detailed failures. Preserve the field path for agents.
@@ -47,6 +59,8 @@ struct Schemas::Impl {
                 branch["definitions"] = definition.at("definitions");
                 for (const auto& op : branch.at("properties").at("op").at("enum")) {
                     const auto key = op.get<string>();
+                    if (key == "inspect")
+                        verifyParts(branch.at("properties").at("furnitureKind").at("enum"));
                     if (key == "capture") {
                         const auto& args = branch.at("properties");
                         const bool documented = args.at("width").at("default") == fullHD.width &&
@@ -232,6 +246,9 @@ void Schemas::test() const {
     check("request", camera, true);
     camera["probes"][0]["point"]["lat"] = 91;
     check("request", camera, false);
+    check("request", {{"op", "inspect"}, {"furnitureKind", "mapBoard"}}, true);
+    check("request", {{"op", "inspect"}, {"streetAudit", false}, {"furnitureKind", "bike"}}, false);
+    check("request", {{"op", "inspect"}, {"furnitureKind", "bikeRackk"}}, false);
     check("request", {{"op", "inspect"}, {"streetAudit", true}}, true);
     check("request", {{"op", "inspect"}, {"streetAudit", "true"}}, false);
     check("request", {{"op", "warp"}, {"start", 0}}, true);

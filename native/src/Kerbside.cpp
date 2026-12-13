@@ -1,5 +1,4 @@
-#include "City.hpp"
-#include "KerbsideRules.hpp"
+#include "KerbLayout.hpp"
 #include <tuple>
 
 namespace tokyo::kerbside {
@@ -23,7 +22,6 @@ std::array<Point, 4> Item::corners() const {
 }
 
 namespace {
-constexpr float range = 590;
 float support(const Item& item, Point direction) {
     return .5f * (std::abs(dot(direction, item.front)) * item.part->depth +
                   std::abs(cross(direction, item.front)) * item.width());
@@ -61,78 +59,15 @@ struct Slot {
     float draw(unsigned n) const { return random01(seed + 0x9e3779b9u * n); }
 };
 
-class Planner {
+class Frontages {
     City& city;
-    Grid occupied{8}, crossings{16}, trees{10}, walking{14};
+    Layout& layout;
     vector<Slot> slots;
-    bool clear(Point p, float margin) const {
-        bool ok = true;
-        crossings.visit(p, margin + Crossing::halfBreadth, [&](int i) {
-            const auto& stripe = city.crossings[i];
-            ok &= distance(p, nearest(p, stripe.a, stripe.b)) >= margin + Crossing::halfBreadth;
-        });
-        if (!ok)
-            return false;
-        walking.visit(p, margin + WALKING_BAND_half, [&](int i) {
-            const auto& leg = city.walkLegs[i];
-            ok &= distance(p, nearest(p, leg.a, leg.b)) >= margin + WALKING_BAND_half;
-        });
-        trees.visit(p, margin + .5f, [&](int i) { ok &= distance(p, city.trees[i].p) >= margin + .42f; });
-        return ok;
-    }
-    bool fits(const Item& item) const {
-        const auto& part = *item.part;
-        const float radius = .5f * std::hypot(item.width(), part.depth);
-        const bool hanging = item.overhead();
-        const bool onWalk =
-            item.part == &fence || item.part == &bikeRack || item.part == &mapBoard || item.part == &taxiSign;
-        if (city.nearCut(item.p, radius) || !city.kerbs.clear(item.p, radius) || !clear(item.p, radius))
-            return false;
-        bool overlap = !city.street.free(item.p, radius + rules::POST_FOOT_M);
-        const float margin = hanging || item.part == &shutter ? .005f : .042f;
-        city.obstacles.visit(item.p, radius + margin,
-                             [&](int i) { overlap |= crosses(item, city.walls[i], margin); });
-        occupied.visit(item.p, radius + .05f, [&](int i) { overlap |= overlaps(item, city.furniture[i]); });
-        if (overlap)
-            return false;
-        const int across = 2 * std::max(1, int(std::ceil(item.width())));
-        const int along = 2 * std::max(1, int(std::ceil(part.depth)));
-        const auto corners = item.corners();
-        for (int i = 0; i <= across; ++i) {
-            const auto a = mix(corners[0], corners[1], float(i) / across);
-            const auto b = mix(corners[3], corners[2], float(i) / across);
-            for (int j = 0; j <= along; ++j) {
-                const auto p = mix(a, b, float(j) / along);
-                if (city.roadGap(p) < FRONTAGE_GAP_road || city.junctionGap(p) < .2f ||
-                    city.inBuilding(p, item.y))
-                    return false;
-                const auto surface = city.surfaceAt(p);
-                const bool pavement = surface == Feature::Walk;
-                const bool bicycle = item.part == &bike && city.roadGap(p) >= PAVEMENT_CLEAR;
-                const bool forbidden = surface && !(pavement && (onWalk || bicycle || hanging));
-                if (forbidden || (onWalk && !pavement))
-                    return false;
-                if (!hanging && item.part != &shutter &&
-                    std::abs(city.walkingHeight(p, false) - item.y) > .115f)
-                    return false;
-            }
-        }
-        return true;
-    }
-    void install(Item item) {
-        const auto c = item.corners();
-        Box box;
-        for (auto p : c)
-            box.add(p);
-        occupied.add(int(city.furniture.size()), box.lo, box.hi);
-        city.furniture.push_back(item);
-    }
     bool place(const Part& part, Point p, Point front, unsigned seed, float stretch = 1) {
-        const Item item{&part,  p, front, city.walkingHeight(p, false), part.tints[seed % part.tints.size()],
-                        stretch};
-        if (!fits(item))
+        const auto item = layout.object(part, p, front, seed, stretch);
+        if (!layout.fits(item))
             return false;
-        install(item);
+        layout.install(item);
         return true;
     }
     void frontage(const Building& building, Point wall, Point outward, float width) {
@@ -157,14 +92,14 @@ class Planner {
             best = &road;
             depth = gap;
         });
-        if (!best || !clear(wall, .65f))
+        if (!best || !layout.clear(wall, .65f))
             return;
         const auto seed = seedAt(wall) ^ hash32(seedAt(outward * 17));
         slots.push_back({wall, outward, width, depth, best, &building, seed});
     }
     void candidates() {
         for (const auto& b : city.buildings) {
-            if (b.open || b.canopy || b.box.gap(city.center) > range)
+            if (b.open || b.canopy || b.box.gap(city.center) > Layout::range)
                 continue;
             for (const auto& [a, c] : b.walls) {
                 const float span = distance(a, c);
@@ -183,7 +118,7 @@ class Planner {
                 const float width = std::min(float(FRONTAGE_SPACING), span / count) - .15f;
                 for (int i = 0; i < count; ++i) {
                     const auto p = middle + axis * (FRONTAGE_SPACING * (i - .5f * (count - 1)));
-                    if (distance(p, city.center) <= range)
+                    if (distance(p, city.center) <= Layout::range)
                         frontage(b, p, normal, width);
                 }
             }
@@ -303,19 +238,13 @@ class Planner {
                 single(flag, offset + (i - .5f * (n - 1)) * NOBORI_ROW_pitch, 38 + i, NOBORI_ROW_turn);
         } else if (select(weights.board))
             single(standBoard, offset, 37);
-        else if (small < weights.postbox * (corner ? SMALL_CORNER : 1))
+        else if (small < weights.postbox * (corner ? SMALL_CORNER : 1) *
+                             (layout.stationDistance(wall) < STATION_NEAR_within ? STATION_NEAR_postbox : 1))
             single(postbox, offset, 38);
     }
 
   public:
-    explicit Planner(City& c) : city(c) {
-        for (size_t i = 0; i < city.crossings.size(); ++i)
-            crossings.add(int(i), city.crossings[i].a, city.crossings[i].b);
-        for (size_t i = 0; i < city.trees.size(); ++i)
-            trees.add(int(i), city.trees[i].p, city.trees[i].p);
-        for (size_t i = 0; i < city.walkLegs.size(); ++i)
-            walking.add(int(i), city.walkLegs[i].a, city.walkLegs[i].b);
-    }
+    explicit Frontages(Layout& sites) : city(sites.city), layout(sites) {}
     void build() {
         candidates();
         Grid near(10);
@@ -332,18 +261,111 @@ class Planner {
             if (clearOfOthers)
                 row(at);
         }
-        for (const auto& item : city.furniture) {
-            if (!item.solid())
-                continue;
-            const auto c = item.corners();
-            for (size_t i = 0; i < c.size(); ++i)
-                city.addWall(c[i], c[(i + 1) % 4], item.y - .15f, item.y + item.part->height);
-        }
     }
 };
 } // namespace
 
-void furnish(City& city, const Catalog&) {
-    Planner(city).build();
+Layout::Layout(City& c, const Catalog& data) : city(c) {
+    for (size_t i = 0; i < city.crossings.size(); ++i)
+        crossings.add(int(i), city.crossings[i].a, city.crossings[i].b);
+    for (size_t i = 0; i < city.trees.size(); ++i)
+        trees.add(int(i), city.trees[i].p, city.trees[i].p);
+    for (size_t i = 0; i < city.walkLegs.size(); ++i)
+        walking.add(int(i), city.walkLegs[i].a, city.walkLegs[i].b);
+
+    std::set<string> seen;
+    for (const auto& place : data.places) {
+        const bool nearby =
+            place.category == "station" && distance(place.p, city.center) < range + BIKE_RACK_to + 20;
+        if (nearby && seen.insert(place.name).second)
+            stations.push_back(place.p);
+    }
+    for (const auto& [id, p] : data.busStops)
+        if (distance(city.center, p) < range + FENCE_busStop + 10)
+            stops.push_back(p);
+}
+Item Layout::object(const Part& part, Point p, Point front, unsigned seed, float stretch) const {
+    return {&part, p, front, city.walkingHeight(p, false), part.tints[seed % part.tints.size()], stretch};
+}
+float Layout::stationDistance(Point p) const {
+    float nearest = 1e9f;
+    for (const auto station : stations)
+        nearest = std::min(nearest, squared(station - p));
+    return std::sqrt(nearest);
+}
+bool Layout::clear(Point p, float margin) const {
+    bool ok = true;
+    crossings.visit(p, margin + Crossing::halfBreadth, [&](int i) {
+        const auto& stripe = city.crossings[i];
+        ok &= distance(p, nearest(p, stripe.a, stripe.b)) >= margin + Crossing::halfBreadth;
+    });
+    if (!ok)
+        return false;
+    walking.visit(p, margin + WALKING_BAND_half, [&](int i) {
+        const auto& leg = city.walkLegs[i];
+        ok &= distance(p, nearest(p, leg.a, leg.b)) >= margin + WALKING_BAND_half;
+    });
+    trees.visit(p, margin + .5f, [&](int i) { ok &= distance(p, city.trees[i].p) >= margin + .42f; });
+    return ok;
+}
+bool Layout::fits(const Item& item) const {
+    const auto& part = *item.part;
+    const float radius = .5f * std::hypot(item.width(), part.depth);
+    const bool hanging = item.overhead();
+    const bool onWalk =
+        item.part == &fence || item.part == &bikeRack || item.part == &mapBoard || item.part == &taxiSign;
+    if (city.nearCut(item.p, radius) || !city.kerbs.clear(item.p, radius) || !clear(item.p, radius))
+        return false;
+    bool overlap = !city.street.free(item.p, radius + rules::POST_FOOT_M);
+    const float margin = hanging || item.part == &shutter ? .005f : .042f;
+    city.obstacles.visit(item.p, radius + margin,
+                         [&](int i) { overlap |= crosses(item, city.walls[i], margin); });
+    occupied.visit(item.p, radius + .05f, [&](int i) { overlap |= overlaps(item, city.furniture[i]); });
+    if (overlap)
+        return false;
+    const int across = 2 * std::max(1, int(std::ceil(item.width())));
+    const int along = 2 * std::max(1, int(std::ceil(part.depth)));
+    const auto corners = item.corners();
+    for (int i = 0; i <= across; ++i) {
+        const auto a = mix(corners[0], corners[1], float(i) / across);
+        const auto b = mix(corners[3], corners[2], float(i) / across);
+        for (int j = 0; j <= along; ++j) {
+            const auto p = mix(a, b, float(j) / along);
+            if (city.roadGap(p) < FRONTAGE_GAP_road || city.junctionGap(p) < .2f ||
+                city.inBuilding(p, item.y))
+                return false;
+            const auto surface = city.surfaceAt(p);
+            const bool pavement = surface == Feature::Walk;
+            const bool bicycle = item.part == &bike && city.roadGap(p) >= PAVEMENT_CLEAR;
+            const bool forbidden = surface && !(pavement && (onWalk || bicycle || hanging));
+            if (forbidden || (onWalk && !pavement))
+                return false;
+            if (!hanging && item.part != &shutter && std::abs(city.walkingHeight(p, false) - item.y) > .115f)
+                return false;
+        }
+    }
+    return true;
+}
+void Layout::install(Item item) {
+    const auto c = item.corners();
+    Box box;
+    for (auto p : c)
+        box.add(p);
+    occupied.add(int(city.furniture.size()), box.lo, box.hi);
+    city.furniture.push_back(item);
+}
+
+void furnish(City& city, const Catalog& catalog) {
+    Layout layout(city, catalog);
+    layout.stationFacilities();
+    Frontages(layout).build();
+    layout.guardRails();
+    for (const auto& item : city.furniture) {
+        if (!item.solid())
+            continue;
+        const auto c = item.corners();
+        for (size_t i = 0; i < c.size(); ++i)
+            city.addWall(c[i], c[(i + 1) % 4], item.y - .15f, item.y + item.part->height);
+    }
 }
 } // namespace tokyo::kerbside

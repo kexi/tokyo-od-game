@@ -997,8 +997,32 @@
           "minimum": 0
         },
         "kind": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "vending",
+            "bin",
+            "bike",
+            "kei",
+            "sedan",
+            "pot",
+            "planter",
+            "aircon",
+            "garbageNet",
+            "garbageBox",
+            "noboriA",
+            "noboriB",
+            "standBoard",
+            "postbox",
+            "awningRed",
+            "awningGreen",
+            "awningPlain",
+            "shutter",
+            "goodsFruit",
+            "goodsWagon",
+            "fence",
+            "bikeRack",
+            "taxiSign",
+            "mapBoard"
+          ]
         },
         "distanceM": {
           "type": "number",

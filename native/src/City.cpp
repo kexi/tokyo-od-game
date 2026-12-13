@@ -599,6 +599,9 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         }
         towns.push_back(std::move(t));
     }
+    const auto buses = readJson(data / "toei-bus/network.json");
+    for (const auto& pole : buses.at("poles"))
+        busStops[pole.at(0).get<string>()] = project(pole.at(2), pole.at(1));
     const auto pois = readJson(data / "pois.json");
     std::unordered_map<string, int> scores;
     for (const auto& row : pois.at("categories"))

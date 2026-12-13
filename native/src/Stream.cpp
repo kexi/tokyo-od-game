@@ -383,10 +383,7 @@ Live Stream::live() {
     }
     try {
         const auto bus = Json::parse(cache->download(rules::toeiBus));
-        auto net = readJson(cache->catalog.root / "data/toei-bus/network.json");
-        std::map<string, Point> stops;
-        for (const auto& a : net.at("poles"))
-            stops[a[0].get<string>()] = project(a[2], a[1]);
+        const auto& stops = cache->catalog.busStops;
         for (const auto& item : bus) {
             auto lookup = [&](const char* key) -> std::optional<Point> {
                 if (!item.contains(key) || !item.at(key).is_string())

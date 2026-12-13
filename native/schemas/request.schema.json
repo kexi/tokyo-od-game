@@ -478,11 +478,49 @@
         },
         "streetAudit": {
           "type": "boolean",
-          "description": "Measure signal, sign and street-light posts built for the current region."
+          "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
+        },
+        "furnitureKind": {
+          "enum": [
+            "vending",
+            "bin",
+            "bike",
+            "kei",
+            "sedan",
+            "pot",
+            "planter",
+            "aircon",
+            "garbageNet",
+            "garbageBox",
+            "noboriA",
+            "noboriB",
+            "standBoard",
+            "postbox",
+            "awningRed",
+            "awningGreen",
+            "awningPlain",
+            "shutter",
+            "goodsFruit",
+            "goodsWagon",
+            "fence",
+            "bikeRack",
+            "taxiSign",
+            "mapBoard"
+          ],
+          "description": "Select streetAudit.furniture.items before applying limit. Counts cover the entire radius. Enables streetAudit."
         }
       },
       "required": ["op"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependencies": {
+        "furnitureKind": {
+          "properties": {
+            "streetAudit": {
+              "enum": [true]
+            }
+          }
+        }
+      }
     },
     {
       "type": "object",

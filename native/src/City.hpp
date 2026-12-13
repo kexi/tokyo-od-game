@@ -33,6 +33,7 @@ struct Catalog {
     fs::path root;
     StreetAssets street;
     vector<Place> places;
+    std::map<string, Point> busStops;
     vector<GuidePlace> guidePlaces;
     vector<Town> towns;
     vector<Landmark> landmarks;

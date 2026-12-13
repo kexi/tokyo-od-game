@@ -26,4 +26,5 @@
 {"op":"expect","path":"/driver/walking","eq":false}
 {"op":"search","query":"東京","limit":2,"stations":true}
 {"op":"inspect","limit":3,"radius":300,"streetAudit":true,"requestId":"street"}
+{"op":"inspect","radius":300,"limit":2,"furnitureKind":"vending","requestId":"vending"}
 {"op":"shutdown","requestId":"end"}

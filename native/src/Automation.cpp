@@ -172,13 +172,11 @@ Json auditGuides(const StreetPlan& street, Point origin, Point center, float rad
     }
     return list;
 }
-Json auditFurniture(const City& city, Point center, float radius, size_t limit) {
+Json auditFurniture(const City& city, Point center, float radius, size_t limit, const string& filter) {
     vector<std::pair<float, size_t>> nearby;
     std::map<string, int> kinds;
     int inLanes = 0, onRoad = 0, inBuilding = 0, inMouth = 0, byPost = 0;
-    Grid posts(6);
-    for (size_t i = 0; i < city.street.posts.size(); ++i)
-        posts.add(int(i), city.street.posts[i].p, city.street.posts[i].p);
+    const auto& posts = city.street.feet;
     for (size_t i = 0; i < city.furniture.size(); ++i) {
         const auto& item = city.furniture[i];
         const float gap = distance(center, item.p);
@@ -215,6 +213,8 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit) 
         if (items.size() >= limit)
             break;
         const auto& item = city.furniture[i];
+        if (!filter.empty() && filter != item.part->id)
+            continue;
         const float h = item.part->height;
         auto& row = items.emplace_back(Json{{"objectId", i},
                                             {"kind", item.part->id},
@@ -234,18 +234,20 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit) 
             const auto eye = item.p + dir * reach;
             if (distance(eye, city.center) >= 449)
                 continue;
-            const float cameraY = item.y + std::min(1.56f, .93f + h * .44f);
+            const float cameraY =
+                std::max(city.surfaceHeight(eye) + 1.32f, item.y + std::min(1.56f, .93f + h * .44f));
             const auto lateral = std::abs(cross(dir, item.front));
             const auto along = std::abs(dot(dir, item.front));
             const float edge = .5f * std::min(item.width() / std::max(lateral, .001f),
                                               item.part->depth / std::max(along, .001f));
-            bool visible = true;
+            bool visible = !city.nearCut(eye, .25f) && city.ceiling(eye, .15f) > cameraY;
             const int steps = int(std::ceil((reach - edge) / .12f));
             for (int sample = 0; sample + 1 < steps; ++sample) {
                 const auto offset = reach - sample * .12f;
                 const auto p = item.p + dir * offset;
                 const float y = mix(aim.y, cameraY, offset / reach);
-                const bool blocked = city.inBuilding(p, y) || city.blocked(p, y, .075f);
+                const bool blocked =
+                    y < city.surfaceHeight(p) + .04f || city.inBuilding(p, y) || city.blocked(p, y, .075f);
                 if (blocked) {
                     visible = false;
                     break;
@@ -264,7 +266,8 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit) 
             {"onRoad", onRoad},       {"inBuilding", inBuilding}, {"inMouth", inMouth},
             {"postClashes", byPost},  {"items", std::move(items)}};
 }
-Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit) {
+Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
+                 const string& filter) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
     vector<std::pair<float, size_t>> nearest;
@@ -344,7 +347,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"inBuilding", indoors},
             {"closePairs", close},
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
-            {"furniture", auditFurniture(city, center, radius, limit)},
+            {"furniture", auditFurniture(city, center, radius, limit, filter)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
@@ -1008,7 +1011,7 @@ Json Automation::execute(const Json& request) {
         auto result = surroundings(g, request);
         auto frame = g.frame();
         result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
-        const bool audit = request.value("streetAudit", false);
+        const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         if (!audit)
             return result;
         if (!scene) {
@@ -1019,7 +1022,7 @@ Json Automation::execute(const Json& request) {
             scene = std::make_unique<Scene>(*city, catalog, materials, Scene::Usage::Inspect);
         }
         result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
-                                            request.value("limit", 30u));
+                                            request.value("limit", 30u), request.value("furnitureKind", ""));
         return result;
     }
     if (op == "expect")
