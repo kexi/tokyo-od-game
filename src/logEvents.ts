@@ -152,6 +152,12 @@ export const LOG_EVENTS = {
   game_started: info({}),
   /** 終了: back to the title (the page reloads). */
   title_reload: info({}),
+  /**
+   * 移動 › この場所を共有: the link was handed on after the warning (game/placeShare.ts), by the
+   * share sheet or the clipboard; nearPrivate when the place was within 1 km of 自宅 or the browser's
+   * own position. The place itself is never logged.
+   */
+  place_link_shared: info({ via: z.string(), nearPrivate: z.boolean() }),
   data_loaded: info({ pois: count, geoid: z.boolean() }),
   data_load_failed: failedWith({ file: z.string() }),
   renderer_ready: info({ backend: z.string(), depth: z.string(), samples: count }),
@@ -185,6 +191,7 @@ export const LOG_EVENTS = {
     minimap: z.boolean(),
     minimapNorthUp: z.boolean(),
     nav: z.boolean(),
+    latlon: z.boolean(),
     charm: z.string(),
   }),
   // ---------- gamepads and the Pro Controller over WebHID (gamepad.ts, procon.ts) ----------
@@ -1999,7 +2006,7 @@ export const LOG_EVENTS = {
    */
   road_shape_rule: info({
     label: z.string(),
-    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4"]),
+    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4", "L5"]),
     title: z.string(),
     count,
     limit: z.number(),

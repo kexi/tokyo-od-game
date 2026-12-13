@@ -164,8 +164,10 @@ if (!isHeightsOff) {
   const corners: Array<[number, number]> = [];
   const [lon0, lon1] = [tileXToLon(Math.min(...xs), 16), tileXToLon(Math.max(...xs) + 1, 16)];
   const [lat1, lat0] = [tileYToLat(Math.min(...ys), 16), tileYToLat(Math.max(...ys) + 1, 16)];
-  for (let lon = lon0; lon <= lon1 + 0.005; lon += 0.004)
-    for (let lat = lat0; lat <= lat1 + 0.004; lat += 0.003) corners.push([lon, lat]);
+  // The same margin on every side: streets reach past the tiles, and the west and south ones
+  // were read with no DEM tile there (the check failed at 千駄ヶ谷 and お台場, 2026-12-13).
+  for (let lon = lon0 - 0.005; lon <= lon1 + 0.005; lon += 0.004)
+    for (let lat = lat0 - 0.004; lat <= lat1 + 0.004; lat += 0.003) corners.push([lon, lat]);
   await dem.prefetch(corners);
   const sampler = {
     sampleGlobal: (gx: number, gy: number) =>
@@ -193,6 +195,8 @@ const { counts, violations } = checkShape({
   sidewalks,
   roadAreas,
   heightAt,
+  // The surface bends its painted lines at the ground's creases (ribbon.ts rowsOnCreases).
+  gridOf: drawnGridOf(frame),
   isOverWater,
   applied,
 });
