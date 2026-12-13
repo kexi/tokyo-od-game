@@ -19,7 +19,7 @@ import { tileXToLon, tileYToLat } from "../src/geo/tiles.ts";
 import type { RegulationData } from "../src/world/regulations.ts";
 import type { RoadLine } from "../src/world/roads.ts";
 import { shapeInputOfTile } from "../src/world/shapeRules/plateau.ts";
-import { decodeLod1Tile, type RoadAreaPolygon } from "../src/world/pavements.ts";
+import { decodeLod1Tile, type RoadAreaPolygon, uniquePolygons } from "../src/world/pavements.ts";
 import {
   checkShape,
   SHAPE_RULES,
@@ -140,8 +140,8 @@ for (const t of gsiTiles) {
 const waterIndex = new PolygonIndex(water, frame);
 const isOverWater = (x: number, z: number) => waterIndex.has(x, z);
 
-const sidewalks: SidewalkPolygon[] = [];
-const roadAreas: RoadAreaPolygon[] = [];
+let sidewalks: SidewalkPolygon[] = [];
+let roadAreas: RoadAreaPolygon[] = [];
 const wards: string[] = [];
 for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-")).toSorted()) {
   wards.push(dir);
@@ -160,6 +160,9 @@ for (const dir of (await readdir(tilesDir)).filter((d) => d.startsWith("plateau-
     roadAreas.push(...decoded.roadAreas);
   }
 }
+// Each ward's tiles hold the roads of the wards beside it too: once each, as the game lays them.
+sidewalks = uniquePolygons(sidewalks);
+roadAreas = uniquePolygons(roadAreas);
 
 // The drawn ground, as scripts/expresswayTerrainProbe.ts reads it: the build's DEM through the
 // terrain mesh's own triangles (meshHeightAt), the one ground the asphalt is laid on.

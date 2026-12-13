@@ -1,6 +1,13 @@
 import { Vector2 } from "../src/gpu/math";
 import { describe, expect, it } from "vitest";
-import { densify, liftedHeights, polygonsOf, roadAreaLampWidth, roadAreaWidth } from "../src/world/pavements";
+import {
+  densify,
+  liftedHeights,
+  polygonsOf,
+  roadAreaLampWidth,
+  roadAreaWidth,
+  uniquePolygons,
+} from "../src/world/pavements";
 
 const square = (x0: number, y0: number, x1: number, y1: number, clockwise = true) => {
   // Tile space has y down, so "clockwise on screen" is the MVT outer-ring winding.
@@ -125,5 +132,24 @@ describe("roadAreaLampWidth (the GSI street a PLATEAU road area belongs to)", ()
     const far = rect(1000, 1000, 9, 120);
     expect(roadAreaLampWidth([far], "carriageway", widthAt)).toBe(roadAreaWidth([far], "carriageway"));
     expect(roadAreaLampWidth([far], "carriageway", null)).toBe(roadAreaWidth([far], "carriageway"));
+  });
+});
+
+describe("uniquePolygons (each ward's tiles repeat the roads of the wards beside it)", () => {
+  const square = [139.76, 35.68, 139.761, 35.68, 139.761, 35.681];
+  it("keeps one of each polygon on exactly the same points", () => {
+    const a = { kind: "sidewalk" as const, rings: [square] };
+    const polys = uniquePolygons([a, { kind: "sidewalk" as const, rings: [[...square]] }, a]);
+    expect(polys).toEqual([a]);
+  });
+  it("keeps polygons apart that differ in kind, a point or a hole", () => {
+    const moved = [...square.slice(0, -1), 35.6811];
+    const polys = uniquePolygons([
+      { kind: "sidewalk" as const, rings: [square] },
+      { kind: "island" as const, rings: [square] },
+      { kind: "sidewalk" as const, rings: [moved] },
+      { kind: "sidewalk" as const, rings: [square, moved] },
+    ]);
+    expect(polys).toHaveLength(4);
   });
 });
