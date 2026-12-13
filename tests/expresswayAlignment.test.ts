@@ -96,7 +96,7 @@ const byRun = (chunks: XwChunk[]) => {
 describe("法令値と仮定の集約（knowledge/road-redesign-plan.md 3.4）", () => {
   it("every statute value names its article, and every assumption says it is unverified and why", () => {
     for (const [name, entry] of Object.entries(ROAD_STANDARDS)) {
-      expect(entry.source, name).toMatch(/^(構造令|標識令) /);
+      expect(entry.source, name).toMatch(/^(構造令|標識令|移動等円滑化基準) /);
     }
     for (const [name, entry] of Object.entries(ASSUMPTIONS)) {
       expect(entry.verified, name).toBe(false);

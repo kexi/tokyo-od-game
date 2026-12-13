@@ -2046,11 +2046,29 @@ export const LOG_EVENTS = {
    */
   road_shape_rule: info({
     label: z.string(),
-    rule: z.enum(["S1", "S2", "S3", "S4", "S5", "S6", "L1", "L2", "L3", "L4", "L5"]),
+    rule: z.enum([
+      "S1",
+      "S2",
+      "S3",
+      "S4",
+      "S5",
+      "S6",
+      "L1",
+      "L2",
+      "L3",
+      "L4",
+      "L5",
+      "W2",
+      "W3",
+      "W4",
+      "W5",
+      "K1",
+      "K2",
+    ]),
     title: z.string(),
     count,
     limit: z.number(),
-    unit: z.enum(["deg", "m", "m2", "lanes", "share"]),
+    unit: z.enum(["deg", "m", "m2", "lanes", "share", "percent"]),
   }),
   /**
    * scripts/checkRoadShape.ts finished: the tiles it read (GSI z16 tiles, PLATEAU ward folders and
@@ -2074,6 +2092,11 @@ export const LOG_EVENTS = {
     segments: count,
     regulations: z.boolean(),
     counts,
+    /**
+     * Sides of the streets of 5.5 m and more (sidewalkRules.ts sidewalkCoverage): the length judged
+     * and the length with a 歩道 (km).
+     */
+    sidewalks: z.object({ judgedKm: z.number(), sidewalkKm: z.number() }).optional(),
     checkMs: milliseconds,
     file: z.string(),
   }),
