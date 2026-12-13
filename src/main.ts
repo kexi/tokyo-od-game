@@ -199,6 +199,8 @@ import {
 } from "./world/signFaces";
 import { GuideSigns } from "./world/guideSigns";
 import { ExpresswaySigns } from "./world/expresswaySigns";
+import { EntranceMarks } from "./world/entranceMarks";
+import type { XwEntrance } from "./expressway/format";
 import { boardNames } from "./signs/board/content";
 import { createHuman, disposeHuman, loadHumanModels } from "./world/human";
 import { loadFacadeTextures } from "./world/facade";
@@ -922,7 +924,13 @@ async function main(): Promise<void> {
     : null;
   const expresswaySigns = expressway && deckPlates ? new ExpresswaySigns(scene, deckPlates) : null;
   // The entrances come with the tiles (format 6): the plan of the 103・104 is redone as they do.
-  expressway?.onEntrances((list) => guideSigns.setEntrances(list));
+  // The marks on the ramps (立入防止カラー舗装, the boards at the mouth, the ETC gate) stand from them too.
+  const entranceMarks = expressway ? new EntranceMarks(scene) : null;
+  let entranceList: XwEntrance[] = [];
+  expressway?.onEntrances((list) => {
+    guideSigns.setEntrances(list);
+    entranceList = list;
+  });
   const speedometer = new Speedometer($("#hud-speed"));
   const nav = new NavGuide($("#nav"), () => audio.muted);
   const ribbon = new RouteArrows(scene, (x, z) => groundY(x, z));
@@ -2001,6 +2009,7 @@ async function main(): Promise<void> {
           signs.reanchor(m, q);
           deckPlates?.reanchor(m, q);
           expresswaySigns?.reanchor();
+          entranceMarks?.reanchor();
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
           utilityPoles.reanchor(m, q);
@@ -4344,6 +4353,16 @@ async function main(): Promise<void> {
         eyeLevel,
       );
       deckPlates?.update(focus, wall);
+      // The ETC gates' bars lift for the player's car and the traffic at them.
+      entranceMarks?.update(
+        entranceList,
+        (run, maxM) => expressway.rampFrom(run, maxM),
+        expressway.place(),
+        expressway.tileVersion,
+        geo,
+        isInCar ? [carPos, ...traffic.positions()] : traffic.positions(),
+        dt,
+      );
     }
     orbis.update(now);
     // カーナビ to the mission target, along legal streets.

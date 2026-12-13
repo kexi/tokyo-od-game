@@ -221,8 +221,13 @@ make-textures:
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
     just make-expressway-textures
+    just make-entrance-textures
     just make-signboard-textures
     just make-pole-poster-textures
+
+# 都市高速の入口の図柄（大型注意喚起看板・はいっちゃだめ看板・ETC専用板・路面の ETC・開閉バーの縞）を描き assets/expressway/entrance/entrance.png を書き出す
+make-entrance-textures:
+    uv run scripts/textures/entrance_textures.py
 
 # 首都高の床版の排水性舗装と、壁高欄・床版の側面・箱桁・橋脚の型枠コンクリートのテクスチャを手続き生成し直す（sheet に PNG のパスを渡すと 2×2 の継ぎ目の確認用シートも書く）
 make-expressway-textures sheet="":

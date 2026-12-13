@@ -86,6 +86,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   utility_poles_model_failed: { error: "Error: x" },
   signboard_texture_failed: { error: "Error: x" },
   pole_posters_texture_failed: { error: "Error: x" },
+  entrance_marks_texture_failed: { error: "Error: x" },
   controls_changed: {
     layout: "wasd",
     assist: "easy",

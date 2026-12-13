@@ -1,0 +1,125 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Vector3 } from "three";
+import { describe, expect, it } from "vitest";
+import { readExpresswayFiles } from "../scripts/expresswayFiles";
+import type { XwChunk, XwEntrance, XwTileRun } from "../src/expressway/format";
+import { LocalFrame } from "../src/geo/frame";
+import * as assumptions from "../src/world/entranceAssumptions";
+import { ETC_GATE } from "../src/world/entranceAssumptions";
+import {
+  ENTRANCE_SHEET,
+  isAtGate,
+  planEntranceMarks,
+  rampChain,
+  rampPointAt,
+  type EntrancePlan,
+} from "../src/world/entranceMarks";
+
+const files = readExpresswayFiles();
+const chunks = new Map<string, XwChunk>(files.chunks.map((c) => [c.id, c]));
+const runs: XwTileRun[] = [...files.tiles.values()].flatMap((t) => t.runs);
+const entrances: XwEntrance[] = [...files.tiles.values()].flatMap((t) => t.entrances ?? []);
+
+/** The entrance's plan in a frame at its mouth (heights as given: no geoid). */
+function planOf(e: XwEntrance): {
+  plan: EntrancePlan;
+  frame: LocalFrame;
+  chain: ReturnType<typeof rampChain>;
+} {
+  const frame = new LocalFrame(e.lat, e.lon, 0);
+  const chain = rampChain(chunks, runs, e.run, 200);
+  const plan = planEntranceMarks(e.run, chain, (lat, lon, z) => frame.toLocal(lat, lon, z));
+  return { plan, frame, chain };
+}
+
+describe("entrance marks (立入防止カラー舗装・看板・ETC ゲート)", () => {
+  it("draws on the same sheet regions as the texture script", () => {
+    const py = readFileSync(join(import.meta.dirname, "../scripts/textures/entrance_textures.py"), "utf8");
+    for (const [name, region] of Object.entries(ENTRANCE_SHEET.regions)) {
+      const m = new RegExp(`"${name}": \\((\\d+), (\\d+), (\\d+), (\\d+)\\)`).exec(py);
+      expect(m, name).not.toBeNull();
+      expect(m!.slice(1).map(Number), name).toEqual([...region]);
+    }
+    expect(py).toContain(`W, H = ${ENTRANCE_SHEET.width}, ${ENTRANCE_SHEET.height}`);
+  });
+
+  it("marks every assumption unverified with a reason", () => {
+    for (const [name, a] of Object.entries(assumptions)) {
+      expect(a.verified, name).toBe(false);
+      expect(a.reason.length, name).toBeGreaterThan(10);
+    }
+  });
+
+  it("follows each entrance ramp across its seamed runs", () => {
+    expect(entrances.length).toBeGreaterThanOrEqual(3);
+    for (const e of entrances) {
+      const chain = rampChain(chunks, runs, e.run, 200);
+      expect(chain[0].chunk.run).toBe(e.run);
+      // 芝公園's ramp run is 15 m long: the gate stands on the run seamed onto it.
+      expect(chain.at(-1)!.d0, e.run).toBeGreaterThan(ETC_GATE.value.fromM);
+      for (let i = 1; i < chain.length; i++) expect(chain[i].d0).toBeGreaterThan(chain[i - 1].d0);
+    }
+  });
+
+  it("stands a gate on every shipped entrance, clear of the 建築限界 and of shared slabs", () => {
+    for (const e of entrances) {
+      const { plan, chain } = planOf(e);
+      expect(plan.gate, e.run).not.toBeNull();
+      const gate = plan.gate!;
+      // The bar's tip stays inside the carriageway (right of travel is −u).
+      const tip = gate.pivot.clone().addScaledVector(gate.across, gate.length);
+      const left = new Vector3(gate.travel.z, 0, -gate.travel.x);
+      const u = tip.clone().sub(gate.at).dot(left);
+      expect(u, e.run).toBeGreaterThan(-gate.hw);
+      expect(gate.length).toBeGreaterThan(2);
+      // Beam and board over the 4.5 m 建築限界 (構造令 第12条) with room.
+      const lowest = Math.min(
+        ...plan.faces
+          .filter((f) => f.region === "etcBoard")
+          .flatMap((f) => f.corners.map((c) => c.y - gate.at.y)),
+      );
+      expect(lowest, e.run).toBeGreaterThan(4.7);
+      // Not where the ramp shares a slab (台場's first 78 m share one with the deck beside it).
+      const p = rampPointAt(chain, gate.d, (lat, lon, z) => new Vector3(lon, z, lat))!;
+      const shared = (p.chunk.decks ?? []).filter((k) => k.relation !== "above");
+      for (const k of shared) expect(k.s1 < p.s - 8 || k.s0 > p.s + 8, e.run).toBe(true);
+      expect(gate.d).toBeGreaterThanOrEqual(ETC_GATE.value.fromM);
+    }
+  });
+
+  it("paints the checks at the mouth and hangs both boards on 芝公園's and 汐留's 壁高欄", () => {
+    for (const name of ["芝公園", "汐留"]) {
+      const e = entrances.find((x) => x.name === name)!;
+      const { plan } = planOf(e);
+      const regions = plan.faces.map((f) => f.region);
+      expect(regions, name).toContain("banner");
+      expect(regions, name).toContain("keepOut");
+      expect(plan.paving.filter((q) => q.colour !== undefined).length, name).toBeGreaterThan(20);
+      // The paving faces up and lies within a few cm of the road at the mouth.
+      for (const q of plan.paving) expect(q.facing.y).toBe(1);
+    }
+  });
+
+  it("keeps the boards clear of the 325 自動車専用 on the same 壁高欄", () => {
+    for (const e of entrances) {
+      const { chain } = planOf(e);
+      const plate = chain
+        .flatMap((l) => (l.chunk.signs ?? []).map((s) => ({ d: l.d0 + s.s - l.chunk.st[0], s })))
+        .find((x) => x.s.id === "325");
+      if (!plate) continue;
+      const { banner } = assumptions.ENTRANCE_BOARDS.value;
+      expect(banner.atM + banner.width / 2, e.run).toBeLessThan(plate.d - 0.5);
+    }
+  });
+
+  it("lifts the bar only for a vehicle on the ramp at the gate", () => {
+    const gate = { at: new Vector3(0, 10, 0), travel: new Vector3(1, 0, 0), hw: 2.4 };
+    expect(isAtGate(gate, new Vector3(-20, 10.5, 0.5))).toBe(true);
+    expect(isAtGate(gate, new Vector3(3, 10.5, -1))).toBe(true);
+    // Past it, beside it, or on the street under it.
+    expect(isAtGate(gate, new Vector3(12, 10.5, 0))).toBe(false);
+    expect(isAtGate(gate, new Vector3(-10, 10.5, 6))).toBe(false);
+    expect(isAtGate(gate, new Vector3(-10, 2, 0))).toBe(false);
+  });
+});

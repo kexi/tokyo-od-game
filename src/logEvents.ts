@@ -193,6 +193,8 @@ export const LOG_EVENTS = {
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
   pole_posters_texture_failed: failedWith(),
+  /** The 都市高速 entrance marks' sheet (assets/expressway/entrance/entrance.png) did not load: no paving, boards or ETC gates. */
+  entrance_marks_texture_failed: failedWith(),
   /** src/world/signboards.ts could not load assets/signboards/textures/signboards.png: no 袖看板 are drawn. */
   signboard_texture_failed: failedWith(),
   controls_changed: info({
