@@ -24,7 +24,11 @@ export type RecordSource = "b3dm" | "glb" | "none";
  * readBuildingRecords' answer. `open`: 1 for each feature id whose bldg:class is a 無壁舎
  * (openStructures.ts), null or left out when the tile has none or no table.
  */
-export type RecordsRead = { records: BuildingRecords | null; source: RecordSource; open?: Uint8Array | null };
+export type RecordsRead = {
+  records: BuildingRecords | null;
+  source: RecordSource;
+  open?: Uint8Array | null;
+};
 
 /** PLATEAU's property names, the same in the b3dm batch tables and the 3D Tiles 1.1 property tables. */
 export const RECORD_KEYS = {
@@ -124,10 +128,7 @@ function fromPropertyTable(table: PropertyTableLike): TableRead {
  * library cannot read (a column of a type it does not know) is none too, with a warning: the tile
  * must still load (load-model's handlers and the façade preparation run after this).
  */
-export function readBuildingRecords(
-  scene: Object3D,
-  mesh: Mesh,
-): RecordsRead {
+export function readBuildingRecords(scene: Object3D, mesh: Mesh): RecordsRead {
   const batchTable = (scene as { batchTable?: unknown }).batchTable;
   if (isBatchTable(batchTable)) return guarded("b3dm", () => fromBatchTable(batchTable));
   const metadata = mesh.userData.structuralMetadata as StructuralMetadataLike | undefined;
