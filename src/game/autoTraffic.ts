@@ -313,6 +313,60 @@ export type JunctionAhead = {
 /** A junction's own stop line (not a 単路 crossing's in front of it). */
 const isJunctionLine = (ap: Approach): boolean => ap.site === "junction";
 
+/** How near (m, centre to the path) a vehicle's course may come to the turn still to drive. */
+export const TURN_CROSS_CLEAR = 3;
+/** Lined up with the turn's path (crossesTurn): the heading's dot with its direction over this. */
+const TURN_LINED_UP = 0.9;
+
+/**
+ * Whether a vehicle moving through a junction crosses the stretch of a right turn the car has still
+ * to drive: it is across the path now, or its course straight on at its speed comes within
+ * TURN_CROSS_CLEAR of it within `horizon` s. Not one lined up with the path where it is and on it
+ * (TURN_LINED_UP, IN_LANE): that is a car in front, followed by the front's band. Why its course
+ * and not only the cars facing the car (AutoDriver.oncoming, heading within 45° of straight at it,
+ * 第37条): at 三原橋 (2026-12) a car came straight across from the narrow street on the left (out
+ * of its 一時停止 without yielding to the wide street, the traffic's side) while the autopilot
+ * waited for the oncoming cars; it moved off once they had gone and met the crossing car at up to
+ * 14 km/h in the street both went into. crossing() (第36条) lets it be: the wide street has
+ * priority. Defensive, as a driver keeps a look out for one who does not yield. A car from the other
+ * way turning left faces across once into its turn, and is let by the same way. Why straight on
+ * and not its curve: the look has its heading and speed only; a car turning sweeps its course
+ * across the turn's path while it turns, which is when it has to be let by.
+ */
+export function crossesTurn(
+  path: readonly Vector3[],
+  o: { position: Vector3; heading: number; speed: number },
+  horizon: number,
+): boolean {
+  if (path.length < 2 || o.speed < 0.5) return false;
+  const hx = Math.sin(o.heading);
+  const hz = Math.cos(o.heading);
+  const nearest = (x: number, z: number) => {
+    let best = Infinity;
+    let at = 0;
+    path.forEach((p, i) => {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < best) {
+        best = d;
+        at = i;
+      }
+    });
+    return { d: best, i: at };
+  };
+  const now = nearest(o.position.x, o.position.z);
+  const a = path[Math.min(now.i, path.length - 2)];
+  const b = path[Math.min(now.i, path.length - 2) + 1];
+  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  const isLinedUp = (hx * (b.x - a.x) + hz * (b.z - a.z)) / len > TURN_LINED_UP;
+  if (isLinedUp && now.d < IN_LANE) return false;
+  if (now.d < TURN_CROSS_CLEAR) return true;
+  for (let t = 0.25; t <= horizon + 1e-9; t += 0.25) {
+    const reach = o.speed * t;
+    if (nearest(o.position.x + hx * reach, o.position.z + hz * reach).d < TURN_CROSS_CLEAR) return true;
+  }
+  return false;
+}
+
 /** Junctions (nodes of three or more streets) on the route between `from` and `to`. */
 export function junctionsAhead(
   route: Route,
