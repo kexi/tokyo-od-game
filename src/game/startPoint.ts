@@ -65,7 +65,7 @@ export const START_ENTRANCES: ReadonlyArray<{ name: string; lat: number; lon: nu
 // The game's data covers the 23 wards (same box as the data pipeline).
 const BOUNDS = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
 const HERE_KEY = "tokyo-od-game:start-here";
-const inBounds = (lat: number, lon: number) =>
+export const inBounds = (lat: number, lon: number) =>
   lat >= BOUNDS.minLat && lat <= BOUNDS.maxLat && lon >= BOUNDS.minLon && lon <= BOUNDS.maxLon;
 
 /**
@@ -122,7 +122,7 @@ export function takeStartOutOfUrl(): void {
  * The start asked for: the URL's ?start= (a link, a reproduction), else on a reload the one this
  * tab was opened with (taken out of the URL, takeStartOutOfUrl), else the one chosen last time.
  */
-function askedStart(): string {
+export function askedStart(): string {
   return new URLSearchParams(location.search).get("start") ?? linkStart() ?? savedStart() ?? "";
 }
 
@@ -149,10 +149,17 @@ export function sessionHere(): { lat: number; lon: number } | null {
 const isSamePoint = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
   Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
 
+/**
+ * Names a place that is no listed spot (one chosen on the start map, startMap.ts): its ward and town
+ * (areas.json), or null outside them or before they load.
+ */
+export type NameAt = (lat: number, lon: number) => string | null;
+
 export function readStart(
   fallback: StartPoint,
   stations: Station[],
   entrances: ReadonlyArray<{ name: string; lat: number; lon: number }> = [],
+  nameAt: NameAt = () => null,
 ): StartPoint {
   const raw = askedStart();
   if (!raw) return fallback;
@@ -169,8 +176,14 @@ export function readStart(
   const landmark = START_LANDMARKS.find(isAt);
   if (landmark) return { lat, lon, yaw: fallback.yaw, label: () => t(landmark.key) };
   const station = stations.find(isAt);
-  // Station names in the data already end in 駅.
-  const label = station ? () => station.name : () => t("start.picked");
+  // Station names in the data already end in 駅. Any other place: the town it is in (a place picked on
+  // the map), else 指定地点.
+  const near = station ? null : nameAt(lat, lon);
+  const label = station
+    ? () => station.name
+    : near
+      ? () => t("start.pickedNear", { place: near })
+      : () => t("start.picked");
   return { lat, lon, yaw: fallback.yaw, label };
 }
 
@@ -212,7 +225,7 @@ export function unlistedStart(
 const entrancesLabel = () => t("start.expresswayEntrances", { operator: t(OPERATOR_KEY) });
 
 /** Reload the page starting at `value` ("" = default, "here", or "lat,lon"). */
-function go(value: string): void {
+export function startAt(value: string): void {
   saveStart(value);
   // This tab's start from now on, for a reload too (linkStart): the link it was opened with is done.
   keepLinkStart(value);
@@ -229,6 +242,7 @@ export function initStartPicker(
   stations: Station[],
   current: StartPoint,
   entrances: ReadonlyArray<{ name: string; lat: number; lon: number }> = [],
+  nameAt: NameAt = () => null,
 ): void {
   const option = (value: string, text: string, parent: HTMLElement = select) => {
     const o = document.createElement("option");
@@ -265,7 +279,9 @@ export function initStartPicker(
   if (unlisted) {
     const o = document.createElement("option");
     o.value = param;
-    bindText(o, () => t("start.pickedOption", { place: formatLatLon(unlisted.lat, unlisted.lon) }));
+    // The town it is in when known (a place picked on the map), else its latitude and longitude.
+    const near = nameAt(unlisted.lat, unlisted.lon);
+    bindText(o, () => t("start.pickedOption", { place: near ?? formatLatLon(unlisted.lat, unlisted.lon) }));
     select.options[0].after(o);
   }
   // Put back when finding the browser's position fails (the param itself may name no entry).
@@ -275,7 +291,7 @@ export function initStartPicker(
 
   select.addEventListener("change", () => {
     if (select.value !== "here") {
-      go(select.value);
+      startAt(select.value);
       return;
     }
     if (!("geolocation" in navigator)) {
@@ -296,7 +312,7 @@ export function initStartPicker(
           bindText(note, () => t("start.noStorage"));
           return;
         }
-        go("here");
+        startAt("here");
       },
       (error) => {
         const isDenied = error.code === error.PERMISSION_DENIED;
