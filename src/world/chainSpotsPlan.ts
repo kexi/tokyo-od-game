@@ -35,6 +35,8 @@ export type ChainProbe = {
   /** On a street's 幅員 (any street): nothing of ours stands there. */
   isRoad(x: number, z: number): boolean;
   groundAt(x: number, z: number): number | null;
+  /** A pole already stands near (x, z): a street lamp, sign post, signal or utility pole. */
+  isCrowded(x: number, z: number): boolean;
   /** The first building wall from (x, y, z) along (dx, dz) within reach; "reading" while its tile's colliders come. */
   wall(x: number, y: number, z: number, dx: number, dz: number, reach: number): WallHit | null | "reading";
   /** A building over (x, z) higher than `above` (local y). */
@@ -78,6 +80,8 @@ export type SkipReason = "no-street" | "no-ground" | "far" | "no-room" | "covere
 
 /** How far a place may be from its street (m): beyond, it is not a roadside shop we can show. */
 export const STREET_REACH = 45;
+/** Along the street from level with the place, where a kerb pole sign is tried (m). */
+const KERB_SLIDE = [0, 2.5, -2.5] as const;
 /** A store's wall is looked for this far past the kerb (m). */
 const WALL_REACH = 30;
 /** The store band: from this high above the ground, this tall, this far out from the wall (m). */
@@ -325,9 +329,14 @@ function poleAtKerb(
 ): SpotPlan {
   if (s.dist - s.half > STREET_REACH - 10 && kind !== "park") return { built: null, reason: "far" };
   const inset = Math.min(0.8, Math.max(0.4, s.dist - s.half));
-  const px = s.x + s.nx * (s.half + inset);
-  const pz = s.z + s.nz * (s.half + inset);
-  return poleAt(chain, px, pz, s, probe, kind) ?? { built: null, reason: "no-room" };
+  // Level with the place, else a little along the street either way (a lamp or a post in the way).
+  for (const along of KERB_SLIDE) {
+    const px = s.x + s.tx * along + s.nx * (s.half + inset);
+    const pz = s.z + s.tz * along + s.nz * (s.half + inset);
+    const plan = poleAt(chain, px, pz, s, probe, kind);
+    if (plan) return plan;
+  }
+  return { built: null, reason: "no-room" };
 }
 
 function poleAt(
@@ -340,7 +349,7 @@ function poleAt(
 ): SpotPlan | null {
   const g = probe.groundAt(px, pz);
   if (g === null) return { built: null, reason: "no-ground" };
-  if (probe.isRoad(px, pz)) return null;
+  if (probe.isRoad(px, pz) || probe.isCrowded(px, pz)) return null;
   // Nothing built between the kerb and the pole (a wall flush with the street), level with the pole.
   const out = (px - s.x) * s.nx + (pz - s.z) * s.nz - Math.max(0, s.half - 1);
   const kx = px - s.nx * out;
@@ -534,8 +543,14 @@ function planStation(
   // The price sign at the kerb past the canopy's ends along the street, or level with the point.
   const mid = rect ? (rect.x - s.x) * s.tx + (rect.z - s.z) * s.tz : 0;
   const alongs = rect
-    ? [mid + rect.length / 2 + 1.5, mid - rect.length / 2 - 1.5, mid]
-    : [(ox - s.x) * s.tx + (oz - s.z) * s.tz];
+    ? [
+        mid + rect.length / 2 + 1.5,
+        mid - rect.length / 2 - 1.5,
+        mid + rect.length / 2 + 4,
+        mid - rect.length / 2 - 4,
+        mid,
+      ]
+    : KERB_SLIDE.map((d) => (ox - s.x) * s.tx + (oz - s.z) * s.tz + d);
   const inset = 0.8;
   let pole: SpotPlan | null = null;
   for (const along of alongs) {
