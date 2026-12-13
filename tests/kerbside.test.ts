@@ -13,6 +13,7 @@ import {
   Quaternion,
   Scene,
   Vector3,
+  LinearFilter,
 } from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
@@ -23,7 +24,7 @@ import { BUILDING_GROUPS } from "../src/physics/groups";
 import { ALWAYS } from "../src/time/ruleTime";
 import { packFacade } from "../src/world/facadeData";
 import { S, USES } from "../src/world/districtRules";
-import { Kerbside, frontOf, type KerbsideDeps } from "../src/world/kerbside";
+import { Kerbside, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
 import {
   FRONTAGE_REACH,
   FRONTAGE_SHARE,
@@ -897,6 +898,13 @@ describe("in the world (Kerbside)", () => {
       expect(kerbside.things()).toHaveLength(0);
     }),
   );
+});
+
+describe("the light a vending machine throws on the ground", () => {
+  it("is filtered: an unfiltered map drops the sampler from shaders three builds at the same time", () => {
+    const t = spotTexture();
+    expect([t.magFilter, t.minFilter]).toEqual([LinearFilter, LinearFilter]);
+  });
 });
 
 describe("the models", () => {
