@@ -284,6 +284,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   pavements_deck_check: { deckSpans: 64, onPaving: 410, rebuilt: true, outcome: "rebuild" },
   pavements_failed: { step: "deckCheck", error: "Error: x" },
   plateau_retry_scheduled: { load: 3, attempt: 1, inMs: 5000, missing: "lod2" },
+  signal_poles_rebuilt: { load: 3, inBuildings: 4 },
   pavements_dropped: { load: 3, step: "pavements", durationMs: 812.4, cpuMs: 640.2 },
   ground_cuts_relaid: { holes: 2, pavements: 812 },
   ground_cuts_relay_failed: { error: "Error: x" },

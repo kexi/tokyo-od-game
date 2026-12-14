@@ -407,6 +407,20 @@ export class TrafficControl {
       ],
     }));
   }
+  /**
+   * How many of the standing poles within one of `areas` (a building tile's sphere: Buildings.onWalls)
+   * stand in a building standing now. The poles keep out of the buildings that stood when they were
+   * placed; those that came after (a slow CDN: 銀座 6 → 19 poles in walls) are looked at here.
+   */
+  polesInBuildings(areas: ReadonlyArray<{ centre: Vector3; radius: number }>): number {
+    const near = this.standingPoles.filter(({ pos }) =>
+      areas.some(({ centre, radius }) => Math.hypot(pos.x - centre.x, pos.z - centre.z) < radius),
+    );
+    if (near.length === 0) return 0;
+    const inBuilding = buildingProbe(this.world, this.buildingColliders());
+    return near.filter(({ pos }) => POLE_PROBE_HEIGHTS_M.some((h) => inBuilding(pos.x, pos.y + h, pos.z)))
+      .length;
+  }
   /** Where each signalled approach's 車両用 pole stands (its name plate hangs on its arm). */
   private poleOf = new Map<Approach, Vector3>();
   private bySegment = new Map<number, Approach[]>();
