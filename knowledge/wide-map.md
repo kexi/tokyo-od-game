@@ -2,7 +2,7 @@
 type: Reference
 title: 広域地図（走行中に 23 区の地図を広く見る）
 description: 走行中に Shift+O かツールバーの「広域地図」で開く dialog#wide-map（src/game/wideMap.ts）。スタート画面と同じ地理院タイルの標準地図（src/game/tileMap.ts を共有）に、自車の位置と向き・カーナビの経路・目的地・自宅・駅・ランドマーク・都市高速の入口・拡大時のスポットを描く。開いている間はゲームを止める。タップか検索で選んだ場所を目的地にするか、そこへ移動する。
-tags: [ui, opendata, licensing, mobile]
+tags: [opendata, licensing, mobile]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-14T18:00:00+09:00 }
