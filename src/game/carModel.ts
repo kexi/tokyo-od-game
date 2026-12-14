@@ -1,5 +1,7 @@
 import { Group, Mesh, MeshStandardMaterial, SpotLight, type Material, type Object3D } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
+import { CAR_RIDE_HEIGHT, WHEEL_LAYOUT } from "../physics/carBody";
+import rules from "../physics/vehicleRules.json";
 import { sharedDraco } from "../render/draco";
 
 /**
@@ -10,7 +12,7 @@ import { sharedDraco } from "../render/draco";
  */
 export type CarModel = {
   root: Group;
-  wheels: Group[]; // FL, FR, RL, RR — matches the physics wheel order
+  wheels: Group[]; // FR, FL, RR, RL — matches the physics wheel order
   headlights: SpotLight[];
   setLights(state: {
     brake: boolean;
@@ -30,15 +32,8 @@ export type CarStyle = {
   halfLength?: number;
 };
 
-export const WHEEL_RADIUS = 0.36;
-// Same order and layout as WHEEL_POSITIONS in physics/vehicle.ts; −X is the driver's (right) side.
-const WHEEL_LAYOUT: Array<[number, number]> = [
-  [-0.82, 1.35],
-  [0.82, 1.35],
-  [-0.82, -1.35],
-  [0.82, -1.35],
-];
-const HUB_Y = -0.5;
+export const WHEEL_RADIUS = rules.wheelRadius;
+const HUB_Y = WHEEL_RADIUS - CAR_RIDE_HEIGHT;
 // Lamp and paint materials are cloned per car so each car's lights and colour are its own.
 const PER_CAR = new Set([
   "Paint",

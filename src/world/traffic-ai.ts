@@ -10,6 +10,7 @@ import {
   type VehicleKind,
 } from "../game/vehicleModels";
 import { MassiveBody, massContactsFor } from "../physics/massContacts";
+import vehicleRules from "../physics/vehicleRules.json";
 import { retireObject } from "../render/retire";
 import { laden, VEHICLE_SPECS, yawInertia, type MassClass } from "../physics/masses";
 import { log } from "../log";
@@ -567,10 +568,12 @@ type ParkedCar = { key: string; object: Group; body: RAPIER.RigidBody; mass: Mas
 
 // A shoved car: its driver stands on the brake, the tyres skid (about 0.7 g). A parked one holds
 // only by the parking brake or P on one axle (half that). Assumed, as the brakes in masses.ts.
-const SKID = 0.7 * 9.81;
-const PARKED_GRIP = 0.35 * 9.81;
+const impact = vehicleRules.impact;
+const SKID = impact.slideG * vehicleRules.gravity;
+const PARKED_GRIP = impact.parkedG * vehicleRules.gravity;
 /** Seconds a shoved car stands before driving on: 2 s, and 2 s more per m/s of the blow, at most 20. */
-const holdAfter = (dv: number) => Math.min(20, 2 + 2 * dv);
+const holdAfter = (dv: number) =>
+  Math.min(impact.maxHoldSeconds, impact.holdSeconds + impact.holdPerMps * dv);
 const UP = new Vector3(0, 1, 0);
 
 const PARKED_MAX = 16;

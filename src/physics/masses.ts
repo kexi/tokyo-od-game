@@ -1,3 +1,5 @@
+import rules from "./vehicleRules.json";
+
 /**
  * Masses of everything that moves in the game, from published figures (sources in
  * knowledge/vehicle-mass-and-collisions.md, which carries the same table). Vehicle masses are the
@@ -49,32 +51,26 @@ export type VehicleSpec = {
 // one system figure found for the same 2ZR-FXE drive (Noah R80: engine 73 kW, motor 60 kW, system
 // 100 kW) gives 0.75 of the sum, used for the other hybrids. Why not the engine alone: the motor
 // does most of the launching in these cars.
-const HYBRID_SHARE = 100 / (73 + 60);
-const hybrid = (engineKw: number, motorKw: number) => Math.round((engineKw + motorKw) * HYBRID_SHARE);
+// The shared figures in vehicleRules.json are rounded kW: (72 + 70) × 100/133 for the car and
+// sedan, (54 + 45) × 100/133 for the taxi. Keep the estimates identical in the two engines.
 
 // Full-brake decelerations (assumed): about 0.8 g for cars on dry asphalt with ABS, 0.7 g for a
 // motorcycle (both wheels, ABS), 0.55 g for buses and trucks on air brakes. The type-approval
 // minima they must beat (UN R13-H / R13 / R78, 細目告示 第15条) are lower.
-const BRAKE_CAR = 8;
+const BRAKE_CAR = rules.brakeCar;
 const BRAKE_BIKE = 7;
-const BRAKE_HEAVY = 5.4;
+const BRAKE_HEAVY = rules.brakeHeavy;
 
 export const VEHICLE_SPECS: Record<MassClass, VehicleSpec> = {
   playerCar: {
-    curbKg: 1390,
-    powerKw: hybrid(72, 70),
+    ...rules.playerCar,
     brake: BRAKE_CAR,
-    launchG: 0.45,
-    cdA: 0.65,
     source:
       "トヨタ カローラ スポーツ G“Z” 主要諸元表 2026-07（車両重量 1,390 kg、エンジン 72 kW・モーター 70 kW）",
   },
   jpnTaxi: {
-    curbKg: 1420,
-    powerKw: hybrid(54, 45),
+    ...rules.jpnTaxi,
     brake: BRAKE_CAR,
-    launchG: 0.45,
-    cdA: 0.85,
     seats: 5,
     source: "トヨタ JPN TAXI 匠 主要諸元表 2026-05（車両重量 1,420 kg、エンジン 54 kW・モーター 45 kW）",
   },
@@ -114,11 +110,8 @@ export const VEHICLE_SPECS: Record<MassClass, VehicleSpec> = {
       "Wikipedia「トヨタ・ハイメディック」版 110585047（3 代目 2WD 車両重量 2,580 kg。出力は未確認の仮定）",
   },
   sedan: {
-    curbKg: 1350,
-    powerKw: hybrid(72, 70),
+    ...rules.sedan,
     brake: BRAKE_CAR,
-    launchG: 0.45,
-    cdA: 0.62,
     source: "トヨタ カローラ（セダン）G 2WD 主要諸元表 2026-05（車両重量 1,350 kg）",
   },
   kei: {
@@ -139,22 +132,14 @@ export const VEHICLE_SPECS: Record<MassClass, VehicleSpec> = {
       "Wikipedia「トヨタ・ノア」版 110447722（4 代目 R90W: 1,600–1,710 kg の中央。出力は 3 代目ハイブリッドのシステム 100 kW）",
   },
   bus: {
-    curbKg: 9700,
-    powerKw: 177,
+    ...rules.bus,
     brake: BRAKE_HEAVY,
-    launchG: 0.3,
-    cdA: 6,
-    seats: 79,
     source:
       "環境省 低公害車ガイドブック 2017-2018 第2章7（日野ブルーリボン 2TG-KV290N2: 10,430 mm、車両重量 9,700 kg、定員 79 人、177 kW）",
   },
   truck10t: {
-    curbKg: 11340,
-    powerKw: 279,
+    ...rules.truck10t,
     brake: BRAKE_HEAVY,
-    launchG: 0.3,
-    cdA: 7,
-    payloadKg: 13500,
     source:
       "えびの興産「15トンウイング車」（車両重量 11.34 t、最大積載量 13.5 t）、出力は低公害車ガイドブックの いすゞギガ 2PG-CYL77C（279 kW）",
   },
@@ -210,7 +195,7 @@ export const BODY_BY_AGE: Record<string, { male: BodyRow; female: BodyRow }> = {
 };
 
 /** 20 歳以上の平均体重, men 67.4 kg and women 53.6 kg, averaged: a driver or passenger of either sex. */
-export const ADULT_KG = (67.4 + 53.6) / 2;
+export const ADULT_KG = rules.adultKg;
 /** A police officer: men of 30–49 (70.0, 72.8 kg) with the duty belt and vest (5 kg, assumed). */
 export const OFFICER_KG = (70.0 + 72.8) / 2 + 5;
 /** A 白バイ rider: the same man in helmet, boots, riding suit and vest (8 kg, assumed). */

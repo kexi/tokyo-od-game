@@ -810,6 +810,10 @@ async function main(): Promise<void> {
     landmarkEntries,
   );
   const env = new Environment(scene, renderer);
+  // Grip follows the surface under each car. The chase camera can still
+  // be in the rain while the car is already inside the tunnel.
+  const roadWetness = (car: Vehicle) =>
+    env.wetness > 0 ? env.wetness * (1 - tunnelShelter(car.position())) : 0;
   // The sun's shadow map is drawn for the main view; the other views reuse it.
   drawShadowsOf(env.sun);
   const vehicle = new Vehicle(world);
@@ -4713,8 +4717,9 @@ async function main(): Promise<void> {
     // A dev hook may drive (debug.expressway.cruise): steady speed over the decks for the checks.
     const pedals = debugDrive ? debugDrive(dt) : autopilot ? autopilot.input : manual;
     if (isInCar) controls.autoOperate(autoContext(manual.throttle), dt);
-    const isHeld = controls.autoHold && !autopilot && !debugDrive;
-    const powered = controls.engineOn || autopilot || debugDrive ? pedals : { ...pedals, throttle: 0 };
+    const isHeld = controls.autoHold && !autopilot && !debugDrive && manual.brake <= 0.1;
+    const powered =
+      controls.engineOn || autopilot || debugDrive ? pedals : { ...pedals, throttle: 0, brakeOnly: true };
     // Put on a deck standing (deckHold.ts): held still, as a kinematic body (the parked car's),
     // until the accelerator lets it go. Why: on a grade (the 11号台場線's approach) it rolled back
     // and was booked for 後退 5 s after landing (2026-11-28 QA). Why not the handbrake: it was on in
@@ -4754,6 +4759,7 @@ async function main(): Promise<void> {
     // blow left no record (vehicle.speedKmh() after the steps has the push in it).
     const v0 = vehicle.body.linvel();
     const ownKmhBeforeSteps = Math.hypot(v0.x, v0.z) * 3.6;
+    vehicle.wetness = roadWetness(vehicle);
     noteVelocitiesBeforeSteps();
     let steps = 0;
     while (accumulator >= world.timestep && steps < 4) {
@@ -6300,6 +6306,7 @@ async function main(): Promise<void> {
   ) => {
     tw.obstacles = tw.obstacles.filter((o) => o.distanceTo(p.position) > 1);
     const geo = frame.toGeodetic(p.position);
+    p.car.wetness = roadWetness(p.car);
     const ground = { hasCollider: terrain.hasColliderAt(geo.lat, geo.lon), night: env.nightFactor > 0.25 };
     const event = p.update(
       dt,
@@ -7195,6 +7202,7 @@ async function main(): Promise<void> {
     const tw = taxiWorld();
     if (!tw) return;
     const geo = frame.toGeodetic(t.position);
+    t.car.wetness = roadWetness(t.car);
     const ground = {
       hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
       night: env.nightFactor > 0.25 || env.isRaining(),
