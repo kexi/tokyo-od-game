@@ -183,8 +183,17 @@ function world(): World {
     setHazards: () => undefined,
     stopSite: () => ({ junction: false, crossing: false, noStopping: false, kerbGap: 0.3, rightLane: false }),
     law,
-    book: (v, detail) => {
-      const r = law.commit(v, performance.now(), 0, undefined);
+    book: (v, detail, incidentKmh) => {
+      const r = law.commit(v, performance.now(), 0, {
+        clock: "12:00",
+        place: host.place(),
+        lat: 35.68,
+        lon: 139.76,
+        kmh: incidentKmh ?? player.speedKmh,
+        limit: host.limit(),
+        limitKind: null,
+        detail,
+      });
       if (r) r.procedure = detail;
       if (r) w.director.witness(r);
       return r;
@@ -250,6 +259,13 @@ describe("the pursuit's director (pursuitDirector.ts)", () => {
   let w: World;
   beforeEach(() => {
     w = world();
+  });
+
+  it.each([32.5, 110.5])("keeps the accident reading of %s km/h on the ticket after stopping", (kmh) => {
+    pursue(w);
+    w.player.speedKmh = 0;
+    w.director.onInjury(kmh, null, []);
+    expect(w.law.state.log.at(-1)?.context?.kmh).toBe(kmh);
   });
 
   it("stops the patrol car on a clear spot behind the car, not on another unit", () => {

@@ -324,18 +324,26 @@ function frameStarts(
   car.body.setLinvel({ x: 0, y: 0, z: kmh / 3.6 }, true);
   let seen = 0;
   let firstHasRecord: boolean | null = null;
-  const onStart = (h1: number, h2: number) => {
+  const before: number[] = [];
+  const after: number[] = [];
+  const speeds: number[][] = [];
+  const onStart = (h1: number, h2: number, step: number) => {
     const isOurs = [h1, h2].includes(car.chassis.handle) && [h1, h2].includes(target.collider.handle);
     if (!isOurs) return;
     seen++;
+    speeds.push([before[step], after[step]]);
     firstHasRecord ??= contacts.recentImpact(target.collider.handle) !== null;
   };
   for (let frame = 0; frame < Math.ceil(120 / stepsPerFrame); frame++) {
     for (let s = 0; s < stepsPerFrame; s++) {
+      const velocity = car.body.linvel();
+      before[s] = Math.hypot(velocity.x, velocity.z) * 3.6;
       car.update(DT, { throttle: 0, brake: 0, steer: 0, handbrake: false });
-      if (read === "collisionStarts") starts.step(world);
-      else world.step(queue);
+      const keepStarts = read === "collisionStarts";
+      const began = keepStarts ? starts.step(world) : false;
+      if (!keepStarts) world.step(queue);
       contacts.afterStep(DT);
+      after[s] = began || !keepStarts ? Math.abs(car.speedKmh()) : NaN;
       const m = target.mass;
       if (!m.shoved) continue;
       const p = target.body.translation();
@@ -345,10 +353,10 @@ function frameStarts(
       m.z = p.z + m.vz * DT;
     }
     if (read === "collisionStarts") starts.drain(onStart);
-    else queue.drainCollisionEvents((h1, h2, started) => started && onStart(h1, h2));
+    else queue.drainCollisionEvents((h1, h2, started) => started && onStart(h1, h2, stepsPerFrame - 1));
   }
   world.free();
-  return { seen, firstHasRecord };
+  return { seen, firstHasRecord, speeds };
 }
 
 describe("collision starts over a frame of several physics steps (collisionStarts.ts)", () => {
@@ -365,9 +373,16 @@ describe("collision starts over a frame of several physics steps (collisionStart
       const phases = Array.from({ length: 16 }, (_phase, i) => i * 0.029);
       const oneStep = phases.map((phase) => frameStarts(20, target, 1, phase, "collisionStarts"));
       expect(Math.min(...oneStep.map((run) => run.seen))).toBeGreaterThan(0);
-      for (const stepsPerFrame of [2, 3]) {
+      for (const stepsPerFrame of [2, 3, 4]) {
         const kept = phases.map((phase) => frameStarts(20, target, stepsPerFrame, phase, "collisionStarts"));
         expect(kept.map((run) => run.seen)).toEqual(oneStep.map((run) => run.seen));
+        expect(kept.map((run) => run.speeds)).toEqual(oneStep.map((run) => run.speeds));
+        expect(
+          kept
+            .flatMap((run) => run.speeds)
+            .flat()
+            .every(Number.isFinite),
+        ).toBe(true);
         expect(kept.every((run) => run.firstHasRecord === true)).toBe(true);
         // The same blows read the way the game did: some starts are gone (the case is not one that
         // keeps them anyway).
@@ -388,6 +403,11 @@ describe("collision starts over a frame of several physics steps (collisionStart
       ],
       [[5, 6, true]],
       [],
+      [
+        [7, 8, true],
+        [9, 10, true],
+      ],
+      [[11, 12, true]],
     ];
     let pending: Event[] = [];
     const world = { step: () => (pending = script.shift() ?? []) } as unknown as RAPIER.World;
@@ -400,18 +420,24 @@ describe("collision starts over a frame of several physics steps (collisionStart
     const starts = new CollisionStarts(queue);
     const read = () => {
       const seen: number[][] = [];
-      starts.drain((h1, h2) => seen.push([h1, h2]));
+      starts.drain((h1, h2, step) => seen.push([h1, h2, step]));
       return seen;
     };
-    starts.step(world);
-    starts.step(world);
+    expect(starts.step(world)).toBe(true);
+    expect(starts.step(world)).toBe(true);
     expect(read()).toEqual([
-      [1, 2],
-      [5, 6],
+      [1, 2, 0],
+      [5, 6, 1],
     ]);
     expect(read()).toEqual([]);
-    starts.step(world);
-    expect(read()).toEqual([]);
+    expect(starts.step(world)).toBe(false);
+    expect(starts.step(world)).toBe(true);
+    expect(read()).toEqual([
+      [7, 8, 1],
+      [9, 10, 1],
+    ]);
+    expect(starts.step(world)).toBe(true);
+    expect(read()).toEqual([[11, 12, 0]]);
   });
 });
 
@@ -420,7 +446,9 @@ describe("main.ts reads the collision starts of every step (source check)", () =
 
   it("steps the world only through CollisionStarts, and reads its starts after the steps", () => {
     expect(main).toMatch(/collisionStarts\.step\(world\);\s*massContacts\.afterStep\(world\.timestep\);/);
-    expect(main).toMatch(/collisionStarts\.drain\(\(h1, h2\) => \{/);
+    expect(main).toMatch(/collisionStarts\.drain\(\(h1, h2, contactStep\) => \{/);
+    expect(main).toContain("const kmh = afterKmh[contactStep]");
+    expect(main).toContain("ownKmhIntoBlow(record, beforeKmh[contactStep])");
     // A step of its own, or a read of Rapier's queue, would drop the other steps' starts again.
     expect(main).not.toMatch(/world\.step\(/);
     expect(main).not.toMatch(/drainCollisionEvents\(/);
@@ -512,7 +540,7 @@ describe("the accident line of a contact that left no mass record", () => {
     // impactAgainstMass made a head-on blow at the car's speed: a bicycle only touched at 13 km/h got
     // 16.4 km/h of Δv on its accident line, as deltaVFrom "mass".
     const main = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
-    const start = main.indexOf("collisionStarts.drain((h1, h2) => {");
+    const start = main.indexOf("collisionStarts.drain((h1, h2, contactStep) => {");
     const loop = main.slice(start, main.indexOf("\n    });", start));
     expect(start).toBeGreaterThan(0);
     // The speed is the one the blow was judged by (vehicleBlow.ts blowKmh: against a post, going in).

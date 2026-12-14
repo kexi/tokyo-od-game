@@ -119,7 +119,7 @@ export type PursuitHost = {
   stopSite(): StopSite;
   law: TrafficLaw;
   /** Commits a violation the police see (main's book): the units' seen lists, the notice, Y. */
-  book(v: Violation, detail?: string): ViolationRecord | null;
+  book(v: Violation, detail?: string, incidentKmh?: number): ViolationRecord | null;
   notify(kind: NoticeKind, text: () => string): void;
   toast(text: string, color?: string): void;
   stamp(title: string, text: string, big?: boolean): void;
@@ -382,7 +382,11 @@ export class PursuitDirector {
     });
     const kmhText = Math.round(kmh);
     if (charge.kind === "negligent") {
-      this.host.book(VIOLATIONS.negligentInjury, inJapanese("violationDetail.chaseInjury", { kmh: kmhText }));
+      this.host.book(
+        VIOLATIONS.negligentInjury,
+        inJapanese("violationDetail.chaseInjury", { kmh: kmhText }),
+        kmh,
+      );
       return;
     }
     const v = dangerousInjuryViolation(charge.item, injury?.points ?? 3);
@@ -391,7 +395,7 @@ export class PursuitDirector {
       charge.item === 4
         ? inJapanese("violationDetail.dangerousSpeed", { kmh: kmhText, limit })
         : inJapanese("violationDetail.dangerousRed", { kmh: kmhText });
-    const record = this.host.book(v, detail);
+    const record = this.host.book(v, detail, kmh);
     if (!record) return;
     // The 特定違反行為 points stand for the accident's (and the red run or the speed it came from).
     const means = this.host.law.state.log.filter((r) => {
