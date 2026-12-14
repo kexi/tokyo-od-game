@@ -691,34 +691,36 @@
     </dialog>
 
     <!-- スタート地点を地図で選ぶ (src/game/startMap.ts): GSI's 標準地図, the 23 wards bright, a search. -->
-    <dialog id="start-map" aria-labelledby="start-map-title">
-      <div class="start-map-head">
+    <dialog id="start-map" class="map-dialog" aria-labelledby="start-map-title">
+      <div class="map-head">
         <h2 id="start-map-title" data-i18n="startMap.title">スタート地点を地図で選ぶ</h2>
         <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
       </div>
-      <p class="sub start-map-intro" data-i18n="startMap.intro">
+      <p class="sub map-intro" data-i18n="startMap.intro">
         地図をタップして場所を選びます。オレンジの線の内側（東京 23
         区）から始められます。着いたら近くの道路から走り出します。
       </p>
-      <div class="start-map-search">
+      <div class="map-search">
         <input
           id="start-map-query"
+          class="map-query"
           type="search"
           placeholder="駅・町名・スポットの名前"
           data-i18n-placeholder="startMap.placeholder"
           autocomplete="off"
           enterkeyhint="search"
         />
-        <ul id="start-map-results" hidden></ul>
+        <ul id="start-map-results" class="map-results" hidden></ul>
       </div>
-      <div class="start-map-view">
+      <div class="map-view">
         <canvas
           id="start-map-canvas"
+          class="map-canvas"
           tabindex="0"
           data-i18n-aria-label="startMap.canvas"
           aria-label="地図"
         ></canvas>
-        <div class="start-map-zoom">
+        <div class="map-zoom">
           <button type="button" id="start-map-in" data-i18n-aria-label="startMap.zoomIn" aria-label="拡大">
             ＋
           </button>
@@ -726,7 +728,7 @@
             －
           </button>
         </div>
-        <p class="start-map-credit">
+        <p class="map-credit">
           <a
             href="https://maps.gsi.go.jp/development/ichiran.html"
             target="_blank"
@@ -736,9 +738,76 @@
           >
         </p>
       </div>
-      <div class="start-map-foot">
-        <p id="start-map-chosen" aria-live="polite"></p>
-        <button type="button" id="start-map-go" data-i18n="startMap.go">ここからスタート</button>
+      <div class="map-foot">
+        <p id="start-map-chosen" class="map-chosen" aria-live="polite"></p>
+        <button type="button" id="start-map-go" class="map-go" data-i18n="startMap.go">
+          ここからスタート
+        </button>
+      </div>
+    </dialog>
+
+    <!-- 広域地図 (src/game/wideMap.ts): the car, its route and destination on GSI's 標準地図. -->
+    <dialog id="wide-map" class="map-dialog" aria-labelledby="wide-map-title">
+      <div class="map-head">
+        <h2 id="wide-map-title" data-i18n="wideMap.title">広域地図</h2>
+        <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
+      </div>
+      <div class="map-search">
+        <input
+          id="wide-map-query"
+          class="map-query"
+          type="search"
+          placeholder="駅・町名・スポットの名前"
+          data-i18n-placeholder="startMap.placeholder"
+          autocomplete="off"
+          enterkeyhint="search"
+        />
+        <ul id="wide-map-results" class="map-results" hidden></ul>
+      </div>
+      <div class="map-view">
+        <canvas
+          id="wide-map-canvas"
+          class="map-canvas"
+          tabindex="0"
+          data-i18n-aria-label="wideMap.canvas"
+          aria-label="広域地図"
+        ></canvas>
+        <div class="map-zoom">
+          <button type="button" id="wide-map-in" data-i18n-aria-label="startMap.zoomIn" aria-label="拡大">
+            ＋
+          </button>
+          <button type="button" id="wide-map-out" data-i18n-aria-label="startMap.zoomOut" aria-label="縮小">
+            －
+          </button>
+          <button
+            type="button"
+            id="wide-map-here"
+            data-i18n-aria-label="wideMap.here"
+            data-i18n-title="wideMap.here"
+            aria-label="現在地"
+            title="現在地"
+          >
+            ◎
+          </button>
+        </div>
+        <p class="map-credit">
+          <a
+            href="https://maps.gsi.go.jp/development/ichiran.html"
+            target="_blank"
+            rel="noopener"
+            data-i18n="wideMap.credit"
+            >地理院タイル（標準地図）に 23 区の範囲・経路・駅などを追記</a
+          >
+        </p>
+      </div>
+      <div class="map-foot">
+        <p id="wide-map-chosen" class="map-chosen" aria-live="polite"></p>
+        <div class="map-actions">
+          <button type="button" id="wide-map-dest" class="map-go" data-i18n="wideMap.setDestination">
+            🏁 ここを目的地にする
+          </button>
+          <button type="button" id="wide-map-warp" data-i18n="wideMap.warp">ここへ移動</button>
+        </div>
       </div>
     </dialog>
 

@@ -262,6 +262,7 @@ const CONTROL_LABEL: Record<PadControl, MessageKey> = {
   pause: "toolbar.pause",
   nav: "toolbar.nav",
   minimap: "toolbar.minimap",
+  wideMap: "toolbar.wideMap",
   screenshot: "toolbar.screenshot",
   replay: "toolbar.replay",
   warp: "toolbar.warp",

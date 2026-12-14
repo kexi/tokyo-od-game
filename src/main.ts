@@ -153,6 +153,7 @@ import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
+import { WideMap } from "./game/wideMap";
 import { Missions } from "./game/missions";
 import { PoiField } from "./game/pois";
 import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
@@ -3102,6 +3103,94 @@ async function main(): Promise<void> {
     showWarpResults();
     $<HTMLDialogElement>("#warp").showModal();
     $<HTMLInputElement>("#warp-query").focus();
+  });
+  // 広域地図 (Shift+O, game/wideMap.ts): the 23 wards on GSI's 標準地図, the game paused under it as
+  // under 設定; a place picked there becomes the destination (as 目的地) or is gone to (as 移動).
+  const wideMapDialog = $<HTMLDialogElement>("#wide-map");
+  let pausedBeforeWideMap = false;
+  const wideMap = new WideMap({
+    dialog: wideMapDialog,
+    canvas: $<HTMLCanvasElement>("#wide-map-canvas"),
+    query: $<HTMLInputElement>("#wide-map-query"),
+    results: $("#wide-map-results"),
+    chosen: $("#wide-map-chosen"),
+    here: $<HTMLButtonElement>("#wide-map-here"),
+    zoomIn: $<HTMLButtonElement>("#wide-map-in"),
+    zoomOut: $<HTMLButtonElement>("#wide-map-out"),
+    setDestination: $<HTMLButtonElement>("#wide-map-dest"),
+    warp: $<HTMLButtonElement>("#wide-map-warp"),
+    areas,
+    car: () => {
+      if (hudHere) return hudHere;
+      const g = frame.toGeodetic(focusPos());
+      return { lat: g.lat, lon: g.lon, heading: 0 };
+    },
+    route: () => (nav.route ? navGeo.points : []),
+    target: () => missions.current?.target ?? null,
+    home: () => home,
+    spots: () => {
+      const entrance = expresswayKind("entrance");
+      const colour = new Map(categories.map((c) => [c.id, c.color]));
+      const label = new Map(categories.map((c) => [c.id, categoryLabel(c.id, c.label)]));
+      return [
+        ...pois
+          .filter((p) => p.category !== "station")
+          .map((p) => ({
+            name: p.name,
+            kind: label.get(p.category) ?? p.category,
+            ward: p.ward,
+            lat: p.lat,
+            lon: p.lon,
+            color: colour.get(p.category) ?? "#868e96",
+            r: 4,
+            minZoom: 15,
+          })),
+        ...pois
+          .filter((p) => p.category === "station")
+          .map((p) => ({
+            name: p.name,
+            kind: label.get(p.category) ?? p.category,
+            ward: p.ward,
+            lat: p.lat,
+            lon: p.lon,
+            color: "#1c7ed6",
+            r: 4,
+            minZoom: 12,
+          })),
+        ...expresswayPlaces()
+          .filter((p) => p.kind === entrance)
+          .map((p) => ({ ...p, color: "#2f9e44", r: 5, minZoom: 12 })),
+        ...landmarkPlaces(landmarkEntries, i18n.t("warp.kind.landmark")).map((p) => ({
+          ...p,
+          color: "#e8590c",
+          r: 6,
+          minZoom: 10,
+        })),
+      ];
+    },
+    searchable: warpPlaces,
+    nameAt,
+    canGo: (lat, lon) => (areas ? areas.lookup(lat, lon) !== null : inBounds(lat, lon)),
+    onDestination: (place) => {
+      pausedBeforeWideMap = false;
+      chooseDestination(place);
+    },
+    onWarp: (place) => {
+      pausedBeforeWideMap = false;
+      warpTo(place);
+    },
+  });
+  input.on("wideMap", () => {
+    if (state !== "playing" || wideMap.isOpen) return;
+    // The entrances' dots: read once, for the next opening if not in yet.
+    loadExpresswaySpots();
+    pausedBeforeWideMap = paused;
+    paused = true;
+    document.exitPointerLock();
+    wideMap.open();
+  });
+  wideMapDialog.addEventListener("close", () => {
+    paused = pausedBeforeWideMap;
   });
   input.on("credits", () => {
     void regulationTiles.meta().then((regs) => {
@@ -7854,6 +7943,8 @@ async function main(): Promise<void> {
   };
 
   let wasRaining: boolean | null = null;
+  /** Where the HUD last put the player, heading radians clockwise from north (広域地図's car). */
+  let hudHere: { lat: number; lon: number; heading: number } | null = null;
   const updateHud = (lat: number, lon: number, yaw: number, now: number) => {
     $("#ward").textContent = wardName;
     $("#town").textContent = townName || " ";
@@ -7943,6 +8034,7 @@ async function main(): Promise<void> {
 
     // Heading clockwise from north; local yaw 0 faces +Z (= south).
     const heading = Math.PI - yaw;
+    hudHere = { lat, lon, heading };
     minimap.draw({
       lat,
       lon,

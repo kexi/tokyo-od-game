@@ -13,6 +13,7 @@ const ITEMS: Item[] = [
   { action: "mission", label: "toolbar.mission", title: "toolbarTitle.mission" },
   { action: "autopilot", label: "toolbar.autopilot" },
   { action: "warp", label: "toolbar.warp", title: "toolbarTitle.warp" },
+  { action: "wideMap", label: "toolbar.wideMap", title: "toolbarTitle.wideMap" },
   { action: "taxi", label: "toolbar.taxi", title: "toolbarTitle.taxi" },
   { action: "replay", label: "toolbar.replay" },
   { action: "weather", label: "toolbar.weather" },
