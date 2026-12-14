@@ -248,6 +248,10 @@ struct Game {
               std::optional<float> incidentMps = std::nullopt);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
+    float footHeight(Point p) const;
+    bool walkClear(Point from, Point to, float height) const;
+    std::optional<Point> exitPoint() const;
+    std::optional<Driver> availableTaxi() const;
     void door();
     void taxi();
     void visit();

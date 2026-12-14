@@ -37,9 +37,15 @@ struct Traffic {
         const Pose& car;
         float speed;
         const Pose* parked = nullptr;
-        Point focus() const { return car.p; }
+        struct Foot {
+            Point p;
+            float height;
+        };
+        std::optional<Foot> walker{};
+        Point focus() const { return walker ? walker->p : car.p; }
         BodySweep stoppingPath() const;
         bool occupied(const BodySweep& sweep) const;
+        bool blocksWalk(Point from, Point to, float height) const;
     };
     struct Driver {
         Pose pose;
@@ -69,6 +75,7 @@ struct Traffic {
         int signal = -1;
         bool crossing = false;
         int id = 0;
+        float blockedFor = 0;
     };
     vector<Driver> cars;
     vector<Pedestrian> people;
@@ -93,9 +100,11 @@ struct Traffic {
     };
     std::optional<Contact> firstContact(const BodySweep& sweep, const Pose* parked = nullptr) const;
     std::optional<Contact> collision(const Pose& car) const { return firstContact(BodySweep(car, car)); }
+    bool blocksWalker(Point from, Point to, float height) const;
 
   private:
     bool meetsWalker(const BodySweep& sweep) const;
+    void movePeople(const City& city, const Player& user, const Guidance* pilot, float seconds, float dt);
     void moveAfterImpact(Driver& agent, const City& city, const Player& user, float dt, float rain);
     bool spawn(const City& city, Point p, Point dir, const Player& user, const string& model,
                float clearance);

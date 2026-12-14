@@ -480,7 +480,8 @@ void Traffic::populate(const City& city, const Player& user) {
         const float t = crossing ? 0.f : random01(seed + 4);
         const Point p = mix(a, b, t);
         const float height = city.walkingHeight(p, crossing);
-        const bool occupied = path.pedestrian(p, height).has_value();
+        const bool occupied =
+            path.pedestrian(p, height) || user.blocksWalk(p, p, height) || blocksWalker(p, p, height);
         if (occupied)
             return;
         for (auto q : {a, b, p})
@@ -765,27 +766,7 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const float delta = angleDelta(pose.yaw, yawOf(guide.direction(11)));
         pose.lights.z = std::abs(delta) > .64f && std::fmod(seconds, .74f) < .38f ? (delta > 0 ? -1 : 1) : 0;
     }
-    for (auto& person : people) {
-        const Point dir = unit(person.end - person.start);
-        const float gap = distance(person.end, person.start);
-        const bool wait = person.signal >= 0 && person.progress == 0 &&
-                          city.graph.signals[person.signal].walkLeft(dir, seconds) < gap / person.speed;
-        if (wait) {
-            person.pose.stride = 0;
-            continue;
-        }
-        person.progress += dt * person.speed / gap;
-        if (person.progress >= 1) {
-            std::swap(person.start, person.end);
-            person.progress = 0;
-        }
-        const auto d = unit(person.end - person.start);
-        auto& pose = person.pose;
-        pose.p = mix(person.start, person.end, person.progress);
-        pose.height = city.walkingHeight(pose.p, person.crossing);
-        pose.stride = .48f * std::sin(5.15f * person.progress * gap);
-        pose.yaw += angleDelta(pose.yaw, yawOf(d)) * saturate(dt * 8);
-    }
+    movePeople(city, user, pilot, seconds, dt);
     replenish -= dt;
     if (replenish > 0)
         return;

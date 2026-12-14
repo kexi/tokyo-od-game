@@ -186,8 +186,15 @@ void Game::pauseAt(Screen next) {
         previous = screen;
     setScreen(next);
 }
+float Game::footHeight(Point p) const {
+    const bool onStreet = city->roadGap(p) <= 0 || city->junctionGap(p) <= 0;
+    return city->walkingHeight(p, onStreet);
+}
 Traffic::Player Game::trafficPlayer() const {
-    return {driver.car, driver.speed, parked ? &parked->car : nullptr};
+    Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
+    if (walking)
+        user.walker = Traffic::Player::Foot{foot, footHeight(foot)};
+    return user;
 }
 void Game::setLive(Live live) {
     environment.weather = live.weather;
@@ -609,6 +616,46 @@ void Game::action(Action a, int n) {
         break;
     }
 }
+bool Game::walkClear(Point from, Point to, float height) const {
+    const bool occupied =
+        city->nearCut(to, .29f) || city->blocked(to, height, .29f) || traffic.blocksWalker(from, to, height);
+    if (occupied)
+        return false;
+    const bool behindTaxi = parked && BodySweep(parked->car, parked->car).crossesWalk(from, to, height);
+    if (behindTaxi)
+        return false;
+    return std::none_of(traffic.people.begin(), traffic.people.end(), [&](const auto& who) {
+        const auto& p = who.pose;
+        return std::abs(height - p.height) < 1.7f &&
+               distance(p.p, nearest(p.p, from, to)) < 2 * pedestrianRadius;
+    });
+}
+std::optional<Point> Game::exitPoint() const {
+    const auto& car = driver.car;
+    const Point side = left(direction());
+    const float preferred = inTaxi() ? 1.8f : -1.65f;
+    for (float offset : {preferred, -preferred, -2.3f, 2.3f}) {
+        // A free endpoint alone could put a passenger across a guardrail
+        // or on the ground below a bridge. Check the path out of the door.
+        const auto door = car.p + side * std::copysign(playerBody.halfWidth, offset);
+        const auto end = car.p + side * offset;
+        bool clear = true;
+        Point from = door;
+        for (int i = 1; i <= 6; ++i) {
+            const auto to = mix(door, end, i / 6.f);
+            const auto height = footHeight(to);
+            const bool blocked = std::abs(height - car.height) > .65f || !walkClear(from, to, height);
+            if (blocked) {
+                clear = false;
+                break;
+            }
+            from = to;
+        }
+        if (clear)
+            return end;
+    }
+    return {};
+}
 void Game::door() {
     if (inTaxi()) {
         taxi();
@@ -637,23 +684,45 @@ void Game::door() {
         say("乗車しました　E でエンジン始動");
         return;
     }
-    for (float offset : {-1.65f, 1.65f, -2.3f, 2.3f}) {
-        const Point p = position() + left(direction()) * offset;
-        if (city->blocked(p, driver.car.height, .35f))
-            continue;
-        foot = p;
-        walkYaw = driver.car.yaw;
-        orbit = 0;
-        walking = true;
-        driver.engine = false;
-        driver.occupants = 0;
-        automatic = false;
-        driver.halt();
-        didMove = true;
-        say("徒歩　WASD で移動　E で話す　Q で乗車");
+    const auto exit = exitPoint();
+    if (!exit) {
+        say("ドアを開けられる場所へ移動してください", true);
         return;
     }
-    say("ドアを開けられる場所へ移動してください", true);
+    foot = *exit;
+    walkYaw = driver.car.yaw;
+    orbit = 0;
+    walking = true;
+    driver.occupants = 0;
+    driver.engine = false;
+    automatic = false;
+    driver.halt();
+    didMove = true;
+    say("徒歩　WASD で移動　E で話す　Q で乗車");
+}
+std::optional<Driver> Game::availableTaxi() const {
+    for (float offset : {8.f, 14.f, 20.f, -8.f, -14.f}) {
+        const auto m = city->spawn(foot + direction() * offset, direction());
+        const bool nearby = m && distance(m.p, foot) < 50;
+        if (!nearby)
+            continue;
+        Driver ride;
+        ride.occupants = 2;
+        ride.car.model = "taxi";
+        ride.car.tint = rgb(0x12151e);
+        ride.car.p = m.p;
+        const auto& road = city->graph.roads[m.step.edge];
+        ride.layer = road.layer();
+        ride.car.height = road.height(m.p) + road.pavementLift();
+        ride.car.yaw = yawOf(road.direction(m.step.sign));
+        ride.updateBody(*city, 0);
+        const BodySweep body(ride.car, ride.car);
+        const bool occupied =
+            body.vehicle(driver.car, playerBody) || body.walls(*city) || traffic.firstContact(body);
+        if (!occupied)
+            return ride;
+    }
+    return {};
 }
 void Game::taxi() {
     if (parked) {
@@ -663,8 +732,15 @@ void Game::taxi() {
             automatic = false;
             return;
         }
+        const auto exit = exitPoint();
+        if (!exit) {
+            driver.halt();
+            automatic = false;
+            say("安全な降車場所がありません。周囲を確認して再度お試しください", true);
+            return;
+        }
         const auto charge = fare();
-        foot = driver.car.p + left(direction()) * 1.8f;
+        foot = *exit;
         walkYaw = driver.car.yaw;
         driver = *parked;
         parked.reset();
@@ -682,19 +758,13 @@ void Game::taxi() {
         action(Action::Nav);
         return;
     }
-    const auto m = city->spawn(foot + direction() * 8, direction());
-    if (!m) {
-        say("配車できる道路がありません", true);
+    const auto ride = availableTaxi();
+    if (!ride) {
+        say("近くにタクシーを停められる場所がありません", true);
         return;
     }
     parked = driver;
-    driver = Driver{};
-    driver.car.model = "taxi";
-    driver.occupants = 2;
-    driver.car.tint = rgb(0x12151e);
-    driver.car.p = m.p;
-    driver.car.height = city->roadHeight(m.p, city->surfaceHeight(m.p)) + .06f;
-    driver.car.yaw = yawOf(city->graph.roads[m.step.edge].direction(m.step.sign));
+    driver = *ride;
     automatic = true;
     walking = false;
     taxiDistance = 0;
@@ -772,6 +842,9 @@ void Game::arrive() {
     stopGuide();
     if (parked)
         taxi();
+    const bool waitingToExit = inTaxi();
+    if (waitingToExit)
+        return;
     if (returning) {
         previous = Screen::Road;
         setScreen(Screen::Record);

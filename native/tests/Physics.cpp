@@ -403,6 +403,113 @@ void checkWidthChanges() {
     }
 }
 
+void checkWalking(const Catalog& catalog) {
+    auto city = straightRoad();
+    Game g(catalog, city);
+    g.prefs.traffic = g.prefs.rules = false;
+    g.traffic = {};
+    g.setScreen(Screen::Road);
+    g.driver = {};
+    city.addWall({-1.37f, -3}, {-1.37f, 3}, -1, 4);
+    auto& beside = g.traffic.cars.emplace_back();
+    beside.parked = true;
+    beside.pose.p = {2.4f, 0};
+    g.action(Action::Door);
+    require(!g.walking && g.driver.occupants == 1, "neither door can open across a wall or another car");
+    beside.pose.height = 5;
+    g.action(Action::Door);
+    require(g.walking && g.foot.x > 0, "the opposite door is free under an elevated vehicle");
+    g.keys.throttle = 1;
+    g.keys.run = true;
+    g.walkYaw = -pi / 2;
+    for (int i = 0; i < Game::frequency; ++i)
+        g.update(dt);
+    const float clearance = playerBody.halfWidth + pedestrianRadius;
+    require(g.foot.x >= clearance && g.foot.x < clearance + .05f,
+            "running towards the parked car stops at the nearest side");
+    beside.pose = {};
+    beside.pose.p = {4, 0};
+    g.walkYaw = pi / 2;
+    for (int i = 0; i < Game::frequency; ++i)
+        g.update(dt);
+    const float gap = 4 - g.foot.x - beside.dimensions().halfWidth;
+    require(gap >= pedestrianRadius && gap < pedestrianRadius + .05f,
+            "the same pedestrian radius applies beside a traffic car");
+}
+
+void checkTaxiSpace(const Catalog& catalog) {
+    const auto city = straightRoad();
+    Game g(catalog, city);
+    g.prefs.traffic = g.prefs.rules = false;
+    g.traffic = {};
+    g.setScreen(Screen::Road);
+    g.driver = {};
+    g.action(Action::Door);
+    auto destination = catalog.starts.front();
+    destination.p = {0, 180};
+    g.guideTo(destination);
+    const auto pickup = city.spawn(g.foot + g.direction() * 8, g.direction());
+    require(bool(pickup), "a taxi has a preferred pickup lane");
+    auto& waiting = g.traffic.cars.emplace_back();
+    waiting.parked = true;
+    waiting.pose.p = pickup.p;
+    g.action(Action::Taxi);
+    require(g.inTaxi() && distance(g.driver.car.p, pickup.p) > 4 && !g.traffic.collision(g.driver.car),
+            "dispatch picks another location when the preferred one is occupied");
+    const auto original = g.parked->car.p;
+    const auto stop = g.driver.car.p;
+    const auto side = left(g.direction());
+    waiting.pose.p = stop + side * 2.4f;
+    auto& other = g.traffic.cars.emplace_back();
+    other.parked = true;
+    other.pose.p = stop - side * 2.4f;
+    g.action(Action::Door);
+    require(g.inTaxi() && !g.walking && !g.automatic, "a passenger stays aboard until an exit is clear");
+    g.traffic.cars.pop_back();
+    g.action(Action::Door);
+    require(!g.inTaxi() && g.walking && dot(g.foot - stop, side) < 0 && g.driver.car.p == original,
+            "the passenger exits on the free side without moving the parked car");
+}
+
+void checkBoarding(const Catalog& catalog, const City& city) {
+    Game g(catalog, city);
+    g.prefs.traffic = g.prefs.rules = false;
+    g.traffic = {};
+    g.setScreen(Screen::Road);
+    auto& car = g.driver;
+    car = {};
+    car.lateralSpeed = 3;
+    g.action(Action::Door);
+    require(!g.walking, "sideways motion is not a safe stop for getting out");
+    car.halt();
+    car.steering = .45f;
+    car.car.steer = .45f * physics::maxSteer;
+    car.grade = .06f;
+    const auto position = car.car.p;
+    g.action(Action::Door);
+    require(g.walking && car.mass() == physics::playerCar.curbKg, "an unoccupied car has its curb mass");
+    auto destination = catalog.starts.front();
+    destination.p = {0, 200};
+    g.guideTo(destination);
+    g.action(Action::Taxi);
+    require(g.inTaxi() && !g.walking && car.mass() == physics::jpnTaxi.curbKg + 2 * physics::adultKg,
+            "the taxi carries a driver and a passenger");
+    car.speed = -2;
+    g.action(Action::Door);
+    require(g.inTaxi() && !g.walking && !g.automatic,
+            "a reversing taxi must stop before the passenger can exit");
+    car.halt();
+    car.steering = -.8f;
+    car.grade = -.14f;
+    g.action(Action::Door);
+    require(!g.inTaxi() && g.walking && car.car.p == position && car.steering == .45f && car.grade == .06f,
+            "the parked vehicle retains its own wheel position and grade");
+    g.foot = position;
+    g.action(Action::Door);
+    require(!g.walking && car.mass() == physics::playerCar.curbKg + physics::adultKg &&
+                car.groundSpeed() == 0 && car.yawRate == 0,
+            "getting back in restores the driver's mass and no previous momentum");
+}
 } // namespace
 
 City straightRoad(float width) {
@@ -430,6 +537,9 @@ void checkPhysics(const Catalog& catalog) {
     checkBends();
     checkRouteCursor();
     checkWidthChanges();
+    checkWalking(catalog);
+    checkTaxiSpace(catalog);
+    checkBoarding(catalog, city);
     checkPower();
     checkBraking();
     checkGrade(city);

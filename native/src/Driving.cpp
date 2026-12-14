@@ -327,8 +327,14 @@ void Game::movement(float dt) {
     if (walking) {
         walkYaw = std::remainder(walkYaw + keys.turn * dt * 2.35f, 2 * pi);
         const float stride = (keys.throttle - keys.brake) * dt * (keys.run ? 4.65f : 1.48f);
+        const bool standing = stride == 0;
+        if (standing)
+            return;
         const auto q = foot + heading(walkYaw) * stride;
-        if (!city->nearCut(q, .29f) && !city->blocked(q, city->surfaceHeight(q), .29f)) {
+        const auto y = footHeight(q);
+        const bool clear =
+            !BodySweep(driver.car, driver.car).crossesWalk(foot, q, y) && walkClear(foot, q, y);
+        if (clear) {
             foot = q;
             walkPhase += stride * 5.1f;
         }
@@ -527,8 +533,7 @@ Frame Game::frame() const {
     result.headlights = lights;
     result.car.lights.x = lights ? (driver.high ? 2.f : 1.f) : 0.f;
     const auto p = position();
-    const bool onStreet = walking && (city->roadGap(p) <= 0 || city->junctionGap(p) <= 0);
-    const float y = walking ? city->walkingHeight(p, onStreet) : result.car.height;
+    const float y = walking ? footHeight(p) : result.car.height;
     const bool title = screen == Screen::Title;
     const bool rear = keys.reverseView;
     const int mode = title ? 0 : camera;

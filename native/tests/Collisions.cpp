@@ -354,6 +354,12 @@ void checkPlayerSpace() {
 
     car.p = {15, 20};
     Pose parked;
+    const Traffic::Player taxi{car, 0, &parked};
+    const Traffic::Player walking{car, 0, nullptr, Traffic::Player::Foot{{}, 0}};
+    require(taxi.blocksWalk({-2, 0}, {2, 0}, 0) && !taxi.blocksWalk({-2, 0}, {2, 0}, 5),
+            "pedestrians walk around a car left behind by a taxi passenger on the same storey");
+    require(walking.blocksWalk({-.55f, 0}, {-.48f, 0}, 0), "a second walker yields to the player");
+
     Traffic empty;
     Pose from, to;
     from.p = {0, -6};
@@ -374,6 +380,19 @@ void checkStoppedPlayer(const City& city) {
     traffic.tick(city, {player, 0}, 0, 1.f / 30);
     require(!traffic.collision(player) && other.speed == 0,
             "a traffic tick cannot run through the bumper of a stationary player");
+    auto& who = traffic.people.emplace_back();
+    who.start = who.pose.p = {1.18f, 0};
+    who.end = {-4, 0};
+    who.speed = 1.5f;
+    traffic.tick(city, {player, 0}, 0, 1.f / 30);
+    require(!traffic.collision(player) && who.progress == 0,
+            "a pedestrian waits outside the body of a stopped car");
+    player.p = {0, 10};
+    traffic.tick(city, {player, 0}, 0, 1.f / 30);
+    require(who.progress > 0 && other.speed == 0, "the pedestrian resumes first while traffic yields");
+    for (int i = 0; i < 60; ++i)
+        traffic.tick(city, {player, 0}, 0, 1.f / 30);
+    require(other.speed > 0 && !traffic.collision(player), "traffic can move once the pedestrian is clear");
 }
 } // namespace
 
