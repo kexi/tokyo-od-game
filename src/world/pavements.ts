@@ -100,6 +100,19 @@ export const WARD_TILES_LOD1: Record<string, string> = {
 const ZOOM = 16;
 /** How long one PLATEAU tile may take before it counts as failed (ms). */
 const TILE_TIMEOUT_MS = 15_000;
+/**
+ * After a streets load whose PLATEAU tiles failed, how long (ms) before the same streets are loaded
+ * again: each try longer, as a CDN that is slow now may stay slow a while. A failed tile leaves the
+ * cache (PavementTiles.tile), so a reload asks again only for it. Past the last, it waits for the
+ * next load the car's moves bring.
+ */
+export const PLATEAU_RETRY_MS = [5_000, 20_000, 60_000] as const;
+
+/** The wait before the next reload after `tries` reloads for failed PLATEAU tiles; null to give up. */
+export function plateauRetryIn(tries: number): number | null {
+  return PLATEAU_RETRY_MS[tries] ?? null;
+}
+
 /** Kerb height (kerb.ts). PLATEAU LOD2 has no heights across the road. */
 export { KERB };
 const EDGE_STEP = 4; // m between vertices along a ring, so the paving follows the terrain

@@ -504,6 +504,16 @@ export const LOG_EVENTS = {
    * landed (`deckCheck`), or laid again with the sidewalk plan of streets installed after it (`plan`).
    */
   pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck", "plan"]) }),
+  /**
+   * PLATEAU's tiles failed for a streets load (a CDN slower than TILE_TIMEOUT_MS: the streets went up
+   * without PLATEAU's carriageway and 歩道): the same streets are loaded again after `inMs`.
+   */
+  plateau_retry_scheduled: info({
+    load: count,
+    attempt: count,
+    inMs: z.number(),
+    missing: z.enum(["lod2", "lod1"]),
+  }),
   /** Paving dropped part way because a 移動 started (main.ts layPaving): the place's own comes next. */
   pavements_dropped: info({
     load: count,
