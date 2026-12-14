@@ -420,6 +420,248 @@ void checkWidthChanges() {
     }
 }
 
+void checkEndOfRoad(const Catalog& catalog) {
+    auto city = straightRoad();
+    const auto& road = city.graph.roads.front();
+    const auto start = road.lanePoint(1, road.length() - 95);
+    const auto finish = road.lanePoint(1, road.length());
+    struct Stop {
+        float gap;
+        bool timed, arrival;
+    };
+    for (auto [gap, timed, arrival] :
+         {Stop{75, false, true}, Stop{250, false, false}, Stop{12, true, true}, Stop{35, true, false}}) {
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.traffic = {};
+        game.reset(start, road.direction());
+        game.setScreen(Screen::Road);
+        game.guideTo({finish + road.direction() * gap, "終点", "point", ""}, timed);
+        game.action(Action::Pilot);
+        require(game.automatic, "the approach to the last available road can be driven");
+        float peak = 0;
+        for (int tick = 0; tick < 45 * Game::frequency && game.automatic; ++tick) {
+            const float before = game.driver.groundSpeed();
+            game.update(dt);
+            peak = std::max(peak, game.driver.groundSpeed());
+            require(before - game.driver.groundSpeed() < .1f,
+                    "the pilot brakes progressively before handing control back");
+        }
+        require(peak > 8 && !game.automatic && distance(game.position(), finish) < 2 &&
+                    game.driver.groundSpeed() < .01f,
+                "a partial route ends at rest even when the next leg cannot be planned");
+        require(game.record.trips == int(arrival) && bool(game.mission) == !arrival,
+                "only an untimed trip accepts the longer walk from the last road");
+    }
+}
+
+void checkGridlock(const Catalog& catalog) {
+    auto city = straightRoad();
+    const auto& road = city.graph.roads.front();
+    Game game(catalog, city);
+    game.prefs.traffic = false;
+    game.reset(road.lanePoint(1, 200), road.direction());
+    game.traffic = {};
+    game.traffic.replenish = 1000;
+    game.prefs.traffic = true;
+    game.setScreen(Screen::Road);
+    game.guideTo({road.lanePoint(1, 500), "終点", "point", ""});
+    game.action(Action::Pilot);
+    auto& lead = game.traffic.cars.emplace_back();
+    lead.parked = true;
+    lead.pose = game.driver.car;
+    lead.pose.p += game.direction() * 5.5f;
+    const auto wait = [&](int cycles) {
+        for (int i = 0; i < cycles * Signal::longestCycle() * Game::frequency; ++i)
+            game.update(dt);
+    };
+    wait(2);
+    require(game.automatic && game.driver.groundSpeed() == 0,
+            "an ordinary queue can wait through more than one signal cycle");
+    game.action(Action::Pilot);
+    game.action(Action::Pilot);
+    wait(2);
+    require(game.automatic, "restarting the pilot starts a new wait");
+    game.traffic.cars.front().pose.p += game.direction() * 45;
+    for (int tick = 0; tick < Game::frequency / 2; ++tick)
+        game.update(dt);
+    require(game.driver.speed > .5f, "a clearing queue releases the brakes");
+    game.traffic.cars.front().pose.p = game.position() + game.direction() * 5.8f;
+    wait(2);
+    require(game.automatic && game.driver.groundSpeed() == 0,
+            "two shorter waits separated by driving do not trigger handover");
+    wait(2);
+    require(!game.automatic && game.driver.groundSpeed() == 0 && game.mission && game.record.trips == 0 &&
+                game.tickets.empty(),
+            "a persistent traffic block hands control back at rest without claiming arrival");
+    game.traffic.cars.clear();
+    game.action(Action::Pilot);
+    for (int i = 0; i < Game::frequency; ++i)
+        game.update(dt);
+    require(game.automatic && game.driver.speed > 1, "the driver can resume the same trip once clear");
+}
+
+void checkLostRoute(const Catalog& catalog) {
+    Mission timed;
+    timed.seconds = 90;
+    timed.destination.p = {0, 100};
+    Mission::Approach leg{{}, {0, 1}, {0, 65}, 0, 0};
+    require(!timed.repeats(leg), "a timed mission initially follows a partial approach");
+    leg.odometer = 400;
+    require(timed.repeats(leg), "the last 35 metres of a timed trip still require a new approach");
+    leg.end.z = 90;
+    require(!timed.repeats(leg), "a newly reachable destination ends the partial approach");
+    auto city = straightRoad();
+    const auto& road = city.graph.roads.front();
+    const auto start = road.lanePoint(1, 100);
+    const auto finish = road.lanePoint(1, road.length());
+    City unmapped;
+    for (bool lost : {false, true}) {
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.traffic = {};
+        game.reset(start, road.direction());
+        game.setScreen(Screen::Road);
+        game.guideTo({finish + road.direction() * 500, "終点", "point", ""});
+        game.action(Action::Pilot);
+        game.changeCity(city);
+        require(game.automatic && game.mission->approaches.size() == 1,
+                "repeated surveys at the same stop are one approach");
+        game.driver.speed = 15;
+        game.dayDistance += 1200;
+        game.changeCity(lost ? unmapped : city);
+        require(game.automatic && game.driver.speed == 15,
+                "losing a route or returning to the same approach does not cut power at speed");
+        for (int i = 0; i < 7 * Game::frequency && game.automatic; ++i) {
+            const float before = game.driver.speed;
+            game.update(dt);
+            require(before - game.driver.speed < .1f, "a pilot handover uses the normal braking envelope");
+        }
+        const auto travel = distance(game.position(), start);
+        require(!game.automatic && game.driver.groundSpeed() < .01f && travel > 13 && travel < 45 &&
+                    game.record.trips == 0,
+                "the car stops before returning control and cannot claim a distant destination");
+    }
+}
+
+void checkCurveReload() {
+    City city;
+    Road road;
+    road.a = {0, -25};
+    road.b = {0, 120};
+    road.width = 21;
+    road.limit = 50;
+    road.forward = road.backward = 3;
+    city.graph.build({road});
+    city.indexRoadSurfaces();
+    const Point lane = road.lanePoint(1, 25);
+    Pose car;
+    car.p = lane + Point{-3.f, 0};
+    car.yaw = .51f;
+    const auto reload = [&](bool diverge) {
+        Guidance g;
+        for (int z = 0; z <= 30; ++z) {
+            const float left = std::max(0.f, 1 - z / 10.f);
+            const float x = diverge ? -3.f + .55f * z : -3 * left * left;
+            g.route.append(lane + Point{x, float(z)}, {999, 1});
+        }
+        g.planDrive(city, car, 0, std::nullopt);
+        return g;
+    };
+    const auto joined = reload(false);
+    require(distance(joined.route.path.front(), car.p) < .01f &&
+                dot(joined.direction(), heading(car.yaw)) > .99f,
+            "the replanned route keeps the entry angle while the driver finishes the turn");
+    for (const auto step : joined.route.source)
+        require(step == Step{0, 1}, "a retained curve refers only to the fresh road graph");
+    require(distance(reload(true).route.path.front(), lane) < .01f,
+            "a turn towards a different street is not retained");
+    city.addWall(lane + Point{-3, 2}, lane + Point{-2, 2}, -1, 3);
+    require(distance(reload(false).route.path.front(), lane) < .01f,
+            "a wall found in the new survey disqualifies the old curve");
+}
+
+void checkParallelLanes(const Catalog& catalog) {
+    Road avenue;
+    avenue.a = {0, -100};
+    avenue.b = {0, 100};
+    avenue.width = 14;
+    avenue.forward = avenue.backward = 2;
+    avenue.limit = 50;
+    Road access;
+    access.a = {8, -100};
+    access.b = {8, 100};
+    access.width = 6.4f;
+    access.limit = 30;
+    const auto drive = [&](Point position, float height) {
+        City city;
+        avenue.y0 = avenue.y1 = height;
+        city.graph.build({avenue, access});
+        city.indexRoadSurfaces();
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.setScreen(Screen::Road);
+        g.driver = {};
+        g.driver.car.p = position;
+        g.driver.speed = 7;
+        for (int i = 0; i < 3 * Game::frequency; ++i)
+            g.update(dt);
+        return std::pair(g.limit, g.tickets.empty() ? string{} : g.tickets.front().name);
+    };
+    const auto outsideLane = avenue.lanePoint(1, 70);
+    require(drive(outsideLane, 0) == std::pair(50, string{}),
+            "the outer lane of a wide avenue keeps its own speed limit beside a parallel street");
+    require(drive(access.lanePoint(-1, 100), 0).second == "通行区分違反",
+            "the opposite lane of the side street still incurs a ticket");
+    require(drive(outsideLane, 6).second == "通行区分違反",
+            "a parallel road above the car cannot explain its position on the wrong side");
+}
+
+void checkStopLines(const Catalog& catalog) {
+    auto city = straightRoad(7.5f);
+    auto& graph = city.graph;
+    const Point line{1.625f, 0};
+    graph.stops.push_back({line, {0, 1}, 3.25f, -1, true, {}, 0, {0, 1}});
+    graph.stopGrid.add(0, line, line);
+    const auto plansStop = [&](Step lane) {
+        Route route;
+        route.append({3.2f, -15}, lane);
+        route.append({3.2f, 10}, lane);
+        Guidance guide;
+        guide.install(city, route);
+        return !guide.lines.empty();
+    };
+    require(plansStop({0, 1}), "a bend through the edge of the assigned paint is still a stop");
+    require(!plansStop({0, -1}), "the paint margin keeps a neighbouring lane out");
+
+    const auto violation = [&](Point waiting, float yaw, bool rotate = false) {
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.setScreen(Screen::Road);
+        auto& d = g.driver;
+        d = {};
+        d.car.p = waiting;
+        d.car.yaw = yaw;
+        for (int i = 0; i < Game::frequency; ++i)
+            g.update(dt);
+        d.car.yaw = rotate ? .55f : 0.f;
+        d.car.p = line - heading(d.car.yaw) * playerBody.halfLength - Point{0, rotate ? .006f : .01f};
+        d.speed = rotate ? .2f : 4.f;
+        d.yawRate = rotate ? -1.f : 0;
+        g.update(dt);
+        return g.tickets.size() == 1 && g.tickets.front().name == "一時不停止";
+    };
+    const Point waiting{6.05f, -2.88f};
+    require(!violation(waiting, -1.01f), "a bumper pointing into its stop on a bend earns the stop");
+    require(violation(waiting, 0), "stopping alongside the paint gives no credit on the next approach");
+    require(violation({line.x, -18}, 0), "a stop far from the line does not release the driver");
+    require(violation({line.x, -18}, 0, true), "the bumper can cross by rotating as the car creeps");
+}
+
 void checkWalking(const Catalog& catalog) {
     auto city = straightRoad();
     Game g(catalog, city);
@@ -554,6 +796,12 @@ void checkPhysics(const Catalog& catalog) {
     checkBends();
     checkRouteCursor();
     checkWidthChanges();
+    checkEndOfRoad(catalog);
+    checkLostRoute(catalog);
+    checkGridlock(catalog);
+    checkCurveReload();
+    checkParallelLanes(catalog);
+    checkStopLines(catalog);
     checkWalking(catalog);
     checkTaxiSpace(catalog);
     checkBoarding(catalog, city);

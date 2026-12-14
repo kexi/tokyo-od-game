@@ -108,7 +108,7 @@ float City::crossingGap(Point p) const {
 }
 
 void City::prepareArrival(Route& route, Point goal) const {
-    const bool local = !route.empty() && distance(route.path.back(), goal) < 22;
+    const bool local = !route.empty() && distance(route.path.back(), goal) < Route::arrivalRadius;
     if (!local)
         return;
     // The destination pin often sits at the middle of a junction. Stop on the
@@ -118,7 +118,8 @@ void City::prepareArrival(Route& route, Point goal) const {
         const float back = i * .5f;
         const float at = total - back;
         const auto p = route.sample(at);
-        const bool inside = distance(p, goal) <= 21.5f && junctionGap(p) > 2.45f && crossingGap(p) > 3.05f;
+        const bool inside = distance(p, goal) <= Route::arrivalRadius - .5f && junctionGap(p) > 2.45f &&
+                            crossingGap(p) > 3.05f;
         if (!inside)
             continue;
         const auto dir = unit(p - route.sample(at - 2));

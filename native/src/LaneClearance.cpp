@@ -153,6 +153,56 @@ std::optional<Barrier> firstBarrier(const City& city, const Route& route, Vehicl
     }
     return {};
 }
+
+// A new survey can arrive halfway around a turn. Its route starts at
+// the lane centre even when the car is still entering that lane. Keep
+// the end of the curve only if it rejoins this very first road. Indices
+// of the previous graph have no meaning after a survey replacement.
+void finishTurn(const City& city, Route& path, const Guidance& prior, const Pose& car) {
+    const bool missing = path.empty() || prior.route.empty();
+    if (missing)
+        return;
+    const float offset = distance(path.path.front(), car.p);
+    const auto step = path.stepAt(0);
+    const bool displaced = step && offset > .4f && offset < 4.5f;
+    if (!displaced)
+        return;
+    const auto& road = city.graph.roads[step.edge];
+    const auto& old = prior.route;
+    const float at = old.project(car.p, prior.along - 3, prior.along + 10);
+    const bool following = distance(car.p, old.sample(at)) < .4f &&
+                           dot(heading(car.yaw), old.tangent(at)) > .85f &&
+                           std::abs(road.height(car.p) - car.height) < 1.6f;
+    if (!following)
+        return;
+    Route joined;
+    const auto forward = road.direction(step.sign);
+    for (int i = 0; i <= 25; ++i) {
+        const float s = at + i * sampleSpacing;
+        const auto p = old.sample(s);
+        const float side = dot(p - road.a, left(forward));
+        const float margin = playerBody.reach(old.tangent(s), left(forward));
+        const bool same = s < old.length() && std::abs(side) + margin <= road.width * .5f &&
+                          (!road.lanes(-step.sign) || side >= margin) && dot(old.tangent(s), forward) > .6f;
+        if (!same)
+            return;
+        joined.append(p, step);
+        const float t = dot(p - path.path.front(), forward);
+        const bool meets = t >= 6 && t < path.length() && path.stepAt(t) == step &&
+                           distance(p, path.sample(t)) < .08f && dot(old.tangent(s), path.tangent(t)) > .997f;
+        if (!meets)
+            continue;
+        const bool blocked = firstBarrier(city, joined, playerBody, joined.length()).has_value();
+        if (blocked)
+            return;
+        joined.steps = std::move(path.steps);
+        const auto next = std::upper_bound(path.at.begin(), path.at.end(), t);
+        for (size_t j = next - path.at.begin(); j < path.at.size(); ++j)
+            joined.append(path.path[j], path.source[j]);
+        path = std::move(joined);
+        return;
+    }
+}
 } // namespace
 
 bool clearDeparture(const City& city, Route route, VehicleBody body) {
@@ -169,5 +219,44 @@ Step Guidance::checkBarriers(const City& city, VehicleBody body, const Pose* par
         return {};
     blockedAt = barrier->at;
     return barrier->step;
+}
+
+void Guidance::planDrive(const City& city, const Pose& car, int layer, std::optional<Point> goal,
+                         const Pose* parked) {
+    const Point d = heading(car.yaw);
+    const auto& graph = city.graph;
+    vector<Step> blocked;
+    // The graph can extend well beyond the loaded buildings. Recheck with
+    // fresh edge indices whenever the city is replaced.
+    constexpr int retries = 4;
+    float maxGap = 0;
+    for (int attempt = 0; attempt <= retries; ++attempt) {
+        auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked)
+                         : graph.follow(car.p, d, 720, car.height, false, layer);
+        if (goal)
+            city.prepareArrival(path, *goal);
+        const float gap = goal && !path.empty() ? distance(path.path.back(), *goal) : 0;
+        // A partial route ending before a wall is not a successful detour.
+        const bool first = attempt == 0;
+        if (first)
+            maxGap = std::max(Route::arrivalRadius, gap);
+        else if (path.empty() || gap > maxGap)
+            break;
+        if (first)
+            finishTurn(city, path, *this, car);
+        Guidance candidate;
+        candidate.install(city, std::move(path));
+        const auto step = candidate.checkBarriers(city, playerBody, parked);
+        if (!candidate.blockedAt) {
+            *this = std::move(candidate);
+            return;
+        }
+        if (first)
+            *this = std::move(candidate);
+        const bool fixedStart = !route.steps.empty() && step == route.steps.front();
+        if (!goal || !step || fixedStart)
+            break;
+        blocked.push_back(step);
+    }
 }
 } // namespace tokyo

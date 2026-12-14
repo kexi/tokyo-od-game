@@ -658,6 +658,15 @@ void checkRouteChoice() {
     require(route.length() > 500 && distance(route.path.back(), {40, 80}) < .1f,
             "a distant parallel street still needs the detour");
     require(g.plan({0, 10}, -south, {0, 90}).empty(), "a one-way route cannot start in reverse");
+
+    g.build({street({0, 0}, {0, 200}), street({0, 200}, {220, 200}), street({220, 200}, {220, 216}),
+             street({220, 216}, {0, 216})});
+    const auto partial = g.plan({0, 10}, south, {0, 1200});
+    require(partial.steps.size() == 1 && partial.length() == 190,
+            "an incomplete survey avoids a 456 m diversion for 16 m of apparent progress");
+    const auto final = g.plan({0, 10}, south, {0, 365});
+    require(final.steps.size() == 4 && distance(final.path.back(), {0, 365}) < 150,
+            "the same diversion is useful once the final approach is in reach");
 }
 void checkThroughRoads() {
     auto oneWay = [](Point a, Point b) {

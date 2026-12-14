@@ -413,6 +413,52 @@ void checkTurningClearance() {
     require(safe() == 0, "the nose of a longer vehicle actually occupies the same turn");
 }
 
+void checkBarriers(const Catalog& catalog) {
+    City city;
+    auto street = [](Point from, Point to) {
+        Road road;
+        road.a = from;
+        road.b = to;
+        road.width = 7;
+        road.limit = 50;
+        return road;
+    };
+    const auto first = street({0, 0}, {0, 40});
+    city.graph.build({first, street({0, 40}, {0, 130}), street({0, 130}, {0, 200}), street({0, 40}, {36, 40}),
+                      street({36, 40}, {36, 130}), street({36, 130}, {0, 130})});
+    city.indexRoadSurfaces();
+    Pose car;
+    car.p = first.lanePoint(1, 5);
+    const Point goal = first.lanePoint(1, 35) + Point{0, 150};
+    Guidance guide;
+    city.addWall({-7, 80}, {7, 80}, 5, 20);
+    guide.planDrive(city, car, 0, goal);
+    require(!guide.blockedAt && guide.route.steps.size() == 3,
+            "the route stays on the direct road under an overhead structure");
+    city.addWall({-7, 80}, {7, 80}, -1, 3);
+    guide.planDrive(city, car, 0, goal);
+    require(!guide.blockedAt && guide.route.steps.size() == 5 && distance(guide.route.path.back(), goal) < 22,
+            "the pilot takes the open side road without shortening the destination");
+    city.addWall({30, 80}, {43, 80}, -1, 3);
+    guide.planDrive(city, car, 0, goal);
+    require(guide.blockedAt && std::abs(*guide.blockedAt - (75.f - playerBody.halfLength)) < .01f &&
+                distance(guide.route.path.back(), goal) < 22,
+            "when both ways are blocked the stop is measured from the bumper on the original route");
+
+    Game game(catalog, city);
+    game.setScreen(Screen::Road);
+    game.prefs.traffic = false;
+    game.traffic = {};
+    game.driver.car = car;
+    game.driver.speed = 13;
+    game.action(Action::Pilot);
+    for (int tick = 0; tick < 15 * Game::frequency && game.automatic; ++tick)
+        game.update(dt);
+    const float clearance = 80 - game.position().z - playerBody.halfLength;
+    require(clearance > .5f && clearance < 2 && !game.automatic && game.driver.groundSpeed() == 0,
+            "cruising without a destination brakes before a wall and returns control at rest");
+}
+
 void checkPedestrianTurn() {
     Traffic traffic;
     auto& walker = traffic.people.emplace_back();
@@ -737,6 +783,7 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkMergingTraffic(city);
     checkYieldingVehicle();
     checkTurningClearance();
+    checkBarriers(catalog);
     checkPedestrianTurn();
     checkCrossings();
     checkTrafficObstacles();
