@@ -22,3 +22,20 @@ struct BendTrial {
     double totalError = 0;
 };
 BendTrial bendTrial(float radius, float speed, float arc, float rain);
+
+struct MergeTrial {
+    bool valid = false, overlap = false, cleared = false;
+    float maxSpeedLoss = 0;
+};
+MergeTrial mergeTrial(const tokyo::City& city, int degrees, float lead, float speed, float difference,
+                      float speedDifference, bool reversed);
+tokyo::City slopingBend();
+MergeTrial passingTrial(const tokyo::City& city, float leadA, float leadB, float speedA, float speedB,
+                        bool reversed);
+
+struct CrossingTrial {
+    bool valid = false, overlap = false, crossed = false, cleared = false, retreated = false;
+    float maxSpeedLoss = 0;
+};
+CrossingTrial crossingTrial(const tokyo::City& city, bool truck, float lead, float speed, float skew,
+                            float walkingSpeed, float progress, int side, float radius);

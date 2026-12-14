@@ -286,6 +286,21 @@ void checkHeightIntervals() {
     const BodySweep descending(to, from);
     require(!descending.pedestrian({0, 3}, 4),
             "leaving a higher level before a crossing works on the descent as well");
+
+    auto hill = straightRoad();
+    auto& road = hill.graph.roads.front();
+    road.y0 = -40;
+    road.y1 = 40;
+    Guidance guide;
+    guide.route.append({}, {0, 1});
+    guide.route.append({0, 40}, {0, 1});
+    hill.addWall({-6, 13.25f}, {6, 13.25f}, -1, 1.12f);
+    guide.checkBarriers(hill, playerBody);
+    require(!guide.blockedAt, "the route preview clears a low wall before the bumper reaches it");
+    hill.addWall({-6, 13.25f}, {6, 13.25f}, -1, 1.2f);
+    guide.checkBarriers(hill, playerBody);
+    require(guide.blockedAt && std::abs(*guide.blockedAt - (13.25f - playerBody.halfLength)) < .001f,
+            "a taller wall on the same slope still stops the car at its bumper");
 }
 
 void checkPlayerHeight(const Catalog& catalog) {
@@ -308,6 +323,223 @@ void checkPlayerHeight(const Catalog& catalog) {
             "the player resolves a contact in the tick that the suspension enters the other level");
 }
 
+void checkMergingTraffic(const City& city) {
+    Traffic flow;
+    Traffic::Driver follower;
+    follower.guide.route.append({});
+    follower.guide.route.append({0, 60});
+    auto& lead = flow.cars.emplace_back();
+    lead.id = 1;
+    lead.pose.yaw = 4.4f * rad;
+    const auto ahead = heading(lead.pose.yaw);
+    lead.pose.p = Point{0, 32} - ahead * 7;
+    lead.guide.route.append(lead.pose.p);
+    lead.guide.route.append(lead.pose.p + ahead * 60);
+    const float speed = flow.safeSpeed(follower.pose, 0, follower.dimensions().halfLength, &follower);
+    require(speed > 5 && speed < 15,
+            "a stopped leader 25 m ahead on a gentle bend leaves room to follow and brake");
+
+    for (bool reversed : {false, true}) {
+        const auto shallow = mergeTrial(city, 5, 30, 2, 0, 0, reversed);
+        require(shallow.valid && shallow.cleared && !shallow.overlap &&
+                    shallow.maxSpeedLoss < 6.8f / 30 + .001f,
+                "a shallow merge gives one driver room to yield before both cars accelerate");
+    }
+    for (int degrees : {10, 17, 30, 50, 77, 90}) {
+        for (bool reversed : {false, true}) {
+            const auto merge = mergeTrial(city, degrees, 25, 6, 0, 0, reversed);
+            require(merge.valid && !merge.overlap,
+                    "merging vehicles never share a footprint, even at a shallow angle");
+            require(merge.cleared, "both cars leave the merge in either update order");
+            const auto close = mergeTrial(city, degrees, 10, 10, 0, 2, reversed);
+            require(!close.valid || (!close.overlap && close.cleared),
+                    "two cars inside a merge agree on priority");
+        }
+    }
+}
+
+void checkYieldingVehicle() {
+    Traffic traffic;
+    auto& other = traffic.cars.emplace_back();
+    other.pose.p = {2.3f, 6.65f};
+    other.pose.yaw = -155 * rad;
+    other.guide.route.append(other.pose.p);
+    other.guide.route.append({-3, -5});
+    Guidance bend;
+    bend.route.append({});
+    bend.route.append({-.5f, 2});
+    bend.route.append({-2, 5});
+    bend.route.append({-7, 9});
+    const Pose car;
+    const auto speed = [&] { return traffic.safeSpeed(car, 0, playerBody.halfLength, nullptr, &bend); };
+    require(traffic.safeSpeed(car, 0, playerBody.halfLength) < 1 && speed() > 4,
+            "the priority driver can turn when the yielding car blocks only the straight extension");
+    other.pose.p = {-.25f, 4.9f};
+    require(speed() < 1, "a stopped vehicle physically covering the turn still blocks the driver");
+}
+
+void checkTurningClearance() {
+    Guidance turn;
+    for (const auto p : Ring{{0, -.18f},
+                             {-.75f, -.05f},
+                             {-1.47f, .14f},
+                             {-2.12f, .49f},
+                             {-2.42f, 1.13f},
+                             {-2.26f, 1.84f},
+                             {-1.17f, 3.81f},
+                             {-.56f, 6},
+                             {-1, 9},
+                             {-7, 16}})
+        turn.route.append(p);
+    Traffic traffic;
+    auto& waiting = traffic.cars.emplace_back();
+    for (const auto p : Ring{{-7.08f, -.54f},
+                             {-5.76f, .16f},
+                             {-3.91f, 1.44f},
+                             {-2.25f, 2.95f},
+                             {-.38f, 5.3f},
+                             {.68f, 6.34f},
+                             {2.63f, 7.45f},
+                             {8, 11.6f}})
+        waiting.guide.route.append(p);
+    waiting.pose.p = waiting.guide.route.path.front();
+    waiting.pose.yaw = 64.7f * rad;
+    Pose car;
+    car.yaw = -83.3f * rad;
+    const auto safe = [&] { return traffic.safeSpeed(car, 0, playerBody.halfLength, nullptr, &turn); };
+    const float allowed = safe();
+    require(allowed > 0 && allowed < 3, "the inner turn can creep clear of the waiting car's corner");
+    waiting.pose.model = "bus";
+    require(safe() == 0, "the nose of a longer vehicle actually occupies the same turn");
+}
+
+void checkPedestrianTurn() {
+    Traffic traffic;
+    auto& walker = traffic.people.emplace_back();
+    walker.pose.p = {1.91f, 2.4f};
+    walker.start = walker.pose.p - Point{-.76f, 2.6f};
+    walker.end = walker.pose.p + Point{-.38f, 1.3f};
+    walker.progress = 2.f / 3;
+    walker.speed = 1.35f;
+    Pose car;
+    const auto safe = [&] { return traffic.safeSpeed(car, 3.7f, playerBody.halfLength); };
+    car.steer = -.39f;
+    require(safe() > 3.7f, "a pedestrian outside a turn does not block the clear lane");
+    car.steer = .39f;
+    require(safe() < 3.7f, "the inside front corner yields before a pedestrian enters the straight path");
+    walker.pose.height = 6;
+    require(safe() > 3.7f, "turning traffic can pass a pedestrian on a footbridge");
+
+    Guidance bend;
+    bend.route.append({});
+    bend.route.append({0, 6});
+    bend.route.append({3, 9});
+    bend.route.append({12, 14});
+    car.steer = 0;
+    walker.crossing = true;
+    walker.progress = 0;
+    walker.pose.height = 0;
+    walker.start = walker.pose.p = {3, 9};
+    walker.end = {-7, 6};
+    const auto approach = [&] { return traffic.safeSpeed(car, 6, playerBody.halfLength, nullptr, &bend); };
+    require(approach() < 6, "the turn leaves space to cross even while a pedestrian waits on the far kerb");
+    walker.pose.p = walker.end;
+    require(approach() > 6, "traffic can turn once the crosswalk has cleared");
+}
+
+void checkPassingClearance() {
+    Traffic traffic;
+    Guidance pilot;
+    for (Point p : Ring{{0, 0}, {0, 6}, {2.4f, 18}, {6, 36}})
+        pilot.route.append(p, {0, 1});
+    auto& other = traffic.cars.emplace_back();
+    for (Point p : Ring{{.3f, 18.42f}, {-2.1f, 6.42f}, {-2.1f, -18}})
+        other.guide.route.append(p, {0, -1});
+    other.pose.p = other.guide.route.path.front();
+    other.pose.yaw = yawOf(other.guide.direction());
+    const Pose car;
+    const auto safe = [&] { return traffic.safeSpeed(car, 0, playerBody.halfLength, nullptr, &pilot); };
+    require(safe() > 1 && safe() < 4,
+            "on a narrow bend the two passenger cars can pass slowly in their opposing lanes");
+    other.pose.model = "bus";
+    require(safe() < 1, "a bus needs more space than the narrow bend provides");
+}
+
+void checkNarrowBends() {
+    auto city = straightRoad(4.3f);
+    city.graph.roads.front().limit = 30;
+    const Ring west{{-39, 24},      {-10, 7},       {-6, 4.3f},     {-3.5f, 1.55f}, {-2.1f, -.5f},
+                    {-1.4f, -2.8f}, {-1.5f, -5.1f}, {-2.3f, -7.2f}, {-3.1f, -8.4f}, {-38, -52}};
+    const Ring east{{-33, -51},    {-3, -13},  {-1, -10}, {-.1f, -7}, {.35f, -3}, {.17f, .7f},
+                    {-.17f, 5.5f}, {-.06f, 8}, {.6f, 10}, {1.8f, 12}, {30, 46}};
+    Pose observer;
+    observer.p = {100, 0};
+    const auto pass = [&](float separation, float lead, float second, bool reverse) {
+        Traffic traffic;
+        traffic.replenish = 60;
+        traffic.cars.resize(2);
+        auto& a = traffic.cars[reverse];
+        auto& b = traffic.cars[!reverse];
+        const auto enter = [&](Traffic::Driver& car, int sign, const Ring& lane, float at, float speed) {
+            car.id = sign == 1 ? 1 : 2;
+            car.limit = speed / 5;
+            car.speed = speed;
+            for (const auto p : lane)
+                car.guide.route.append({p.x * separation, p.z}, {0, sign});
+            car.guide.along = at;
+            car.pose.p = car.guide.route.sample(at);
+            car.pose.yaw = yawOf(car.guide.direction());
+        };
+        enter(a, -1, west, lead, 4);
+        enter(b, 1, east, second, 4.8f);
+        const auto cleared = [&] { return a.pose.p.z < -13 && b.pose.p.z > 13; };
+        for (int tick = 0; tick < 25 * 30 && !cleared(); ++tick) {
+            const float beforeA = a.speed, beforeB = b.speed;
+            traffic.tick(city, {observer, 0}, tick / 30.f, 1.f / 30);
+            const BodySweep body(a.pose, a.pose, a.dimensions());
+            require(!body.vehicle(b.pose, b.dimensions()), "opposing traffic leaves room for rear corners");
+            require(std::max(beforeA - a.speed, beforeB - b.speed) <= 6.8f / 30 + .001f,
+                    "the yielding driver can stop before the turn without emergency intervention");
+        }
+        require(cleared(), "both cars leave the narrow bend in either order");
+    };
+    for (float separation : {1.f, 1.05f, 1.12f, 1.25f, 1.32f})
+        for (float lead : {14.f, 17.f, 20.f, 23.f, 26.f})
+            for (float second : {16.f, 19.f, 22.f, 25.f, 28.f})
+                for (bool reverse : {false, true})
+                    pass(separation, lead, second, reverse);
+}
+
+void checkSlopedBend() {
+    const auto city = slopingBend();
+    for (bool reversed : {false, true}) {
+        const auto pass = passingTrial(city, 0, 0, 5, 4, reversed);
+        require(pass.valid && pass.cleared && !pass.overlap,
+                "opposing cars plan for the same bend even when they approach at different heights");
+        require(pass.maxSpeedLoss <= 6.8f / 30 + .001f, "neither driver has to stop abruptly at the crest");
+    }
+}
+
+void checkCrossings() {
+    auto city = straightRoad(14);
+    city.graph.roads.front().limit = 50;
+    for (int side : {-1, 1}) {
+        const auto secondLane = crossingTrial(city, true, 8, 5, 0, 1.6f, .4f, side, 0);
+        require(secondLane.valid && secondLane.cleared && secondLane.crossed && !secondLane.overlap &&
+                    secondLane.maxSpeedLoss < 6.8f / 30 + .001f,
+                "a walker already crossing can pause before stepping into a braking truck's lane");
+        const auto ample = crossingTrial(city, true, 20, 5, .35f, 1.55f, .2f, side, 7);
+        require(ample.valid && !ample.overlap && !ample.retreated && ample.crossed && ample.cleared,
+                "a turning truck keeps the whole remaining crossing clear");
+        const auto late = crossingTrial(city, false, 4, 8, 0, 1.2f, 0, side, 0);
+        require(late.valid && !late.overlap && !late.retreated && late.crossed && late.cleared,
+                "a walker stays on the kerb if a car can no longer stop before the crossing");
+        const auto blocked = crossingTrial(city, true, 4, 2, 0, 1.2f, .2f, side, 0);
+        require(blocked.valid && !blocked.overlap && blocked.retreated && blocked.crossed && blocked.cleared,
+                "a walker blocked mid-crossing by a truck reaches the original destination on retry");
+    }
+}
+
 void checkTrafficForces() {
     const auto city = straightRoad();
     const auto advance = [&](const string& model, float speed, float rain, bool braking, float yaw = 0.f) {
@@ -319,7 +551,9 @@ void checkTrafficForces() {
         car.id = 1;
         car.speed = speed;
         car.guide.route.append({0, 0});
-        car.guide.route.append({0, braking ? .25f : 200.f});
+        car.guide.route.append({0, 200});
+        if (braking)
+            car.guide.blockedAt = 0;
         Pose observer;
         observer.p = {80, 0};
         traffic.tick(city, {observer, 0}, 0, 1.f / 30, nullptr, rain);
@@ -339,7 +573,73 @@ void checkTrafficForces() {
             "braking traffic has less lateral grip for a turn in rain");
 }
 
+void checkTrafficObstacles() {
+    auto city = straightRoad();
+    Pose player;
+    player.p = {20, 0};
+    Traffic flow;
+    flow.replenish = 100;
+    auto& car = flow.cars.emplace_back();
+    car.speed = 6;
+    car.guide.route.append({0, 0});
+    car.guide.route.append({0, 100});
+    const auto advance = [&] { flow.tick(city, {player, 0}, 0, 1.f / 30); };
+    auto& walker = flow.people.emplace_back();
+    walker.start = walker.pose.p = {0, 2.5f};
+    walker.end = {0, 12};
+    walker.speed = 1.2f;
+    advance();
+    require(car.speed == 0 && car.pose.p == Point{} && walker.progress > 0,
+            "a traffic vehicle does not enter a pedestrian during a braking step");
+    car.parked = true;
+    walker.start = walker.pose.p = {1.21f, 0};
+    walker.end = {-5, 0};
+    walker.progress = 0;
+    advance();
+    require(walker.progress == 0, "a pedestrian cannot walk through a parked NPC");
+    car.pose.height = 5;
+    advance();
+    require(walker.progress > 0, "a pedestrian can walk under a parked vehicle on a bridge");
+    flow.people.clear();
+    car.parked = false;
+    car.pose.height = 0;
+    car.speed = 9;
+    city.addWall({-5, 2.3f}, {5, 2.3f}, -1, 4);
+    advance();
+    require(car.speed == 0 && car.pose.p == Point{} && car.pose.lights.y == 1,
+            "a vehicle that cannot brake in time stays on the approach side of the facade");
+}
+
+void checkClearTrafficRoutes() {
+    const auto lane = [](Point a, Point b) {
+        Road road;
+        road.a = a;
+        road.b = b;
+        road.width = 9;
+        road.limit = 50;
+        road.backward = 0;
+        return road;
+    };
+    City city;
+    city.graph.build({lane({0, -100}, {0, 520}), lane({0, 520}, {100, 520}), lane({100, 520}, {100, -100}),
+                      lane({100, -100}, {0, -100})});
+    city.indexRoadSurfaces();
+    Pose player;
+    player.p = {40, 0};
+    const std::array<BusLocation, 1> stops{{{{0, 0}, 0}}};
+    const auto buses = [&] {
+        Traffic traffic;
+        traffic.addBuses(city, {player, 0}, stops);
+        return traffic.cars.size();
+    };
+    city.addWall({-8, 80}, {8, 80}, 5, 12);
+    require(buses() == 1, "an overpass does not block the route of a new bus");
+    city.addWall({-8, 80}, {8, 80}, -1, 2);
+    require(buses() == 0, "a clear initial pose is insufficient when a wall blocks the lane 80 m ahead");
+}
+
 void checkPlayerSpace() {
+    auto city = straightRoad();
     Pose car;
     const Traffic::Player moving{car, 5};
     const auto path = moving.stoppingPath();
@@ -356,10 +656,35 @@ void checkPlayerSpace() {
     Pose parked;
     const Traffic::Player taxi{car, 0, &parked};
     const Traffic::Player walking{car, 0, nullptr, Traffic::Player::Foot{{}, 0}};
+    const auto held = [&](const Traffic::Player& user) {
+        Traffic traffic;
+        traffic.replenish = 60;
+        auto& d = traffic.cars.emplace_back();
+        d.pose.p = {0, -22};
+        d.speed = 8;
+        d.guide.route.append(d.pose.p);
+        d.guide.route.append({0, 70});
+        for (int tick = 0; tick < 20 * 30; ++tick) {
+            const auto before = d.speed;
+            traffic.tick(city, user, tick / 30.f, 1.f / 30);
+            require(!user.occupied(BodySweep(d.pose, d.pose, d.dimensions())),
+                    "traffic cannot enter the driver's space outside the active car");
+            require(before - d.speed <= 6.8f / 30 + .001f, "drivers see the obstacle before contact");
+        }
+        return d.speed < .05f && d.pose.p.z < 0;
+    };
+    require(held(taxi), "traffic stops for the passenger's parked vehicle");
+    require(held(walking), "traffic stops for the driver on foot");
     require(taxi.blocksWalk({-2, 0}, {2, 0}, 0) && !taxi.blocksWalk({-2, 0}, {2, 0}, 5),
             "pedestrians walk around a car left behind by a taxi passenger on the same storey");
     require(walking.blocksWalk({-.55f, 0}, {-.48f, 0}, 0), "a second walker yields to the player");
 
+    Guidance guide;
+    guide.route.append({0, -15}, {0, 1});
+    guide.route.append({0, 40}, {0, 1});
+    guide.checkBarriers(city, playerBody, &parked);
+    require(guide.blockedAt && std::abs(*guide.blockedAt - (15 - 2 * playerBody.halfLength)) < .01f,
+            "the taxi accounts for both bumpers when planning past the original car");
     Traffic empty;
     Pose from, to;
     from.p = {0, -6};
@@ -407,6 +732,16 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkHeightIntervals();
     checkPlayerHeight(catalog);
     checkStoppedPlayer(city);
+    checkClearTrafficRoutes();
     checkPlayerSpace();
+    checkMergingTraffic(city);
+    checkYieldingVehicle();
+    checkTurningClearance();
+    checkPedestrianTurn();
+    checkCrossings();
+    checkTrafficObstacles();
+    checkPassingClearance();
+    checkNarrowBends();
+    checkSlopedBend();
     checkTrafficForces();
 }

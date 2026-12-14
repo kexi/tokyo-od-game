@@ -114,23 +114,60 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
     route = std::move(corrected);
 }
 
+namespace {
+struct Barrier {
+    float at;
+    Step step;
+};
+std::optional<Barrier> firstBarrier(const City& city, const Route& route, VehicleBody body, float horizon,
+                                    const Pose* parked = nullptr) {
+    const float end = std::min(horizon, route.length());
+    if (end <= 0 || (city.walls.empty() && !parked))
+        return {};
+    BodySweep sweep(route.path.front(), route.tangent(0), 0, body);
+    const int count = int(std::ceil(end / sampleSpacing));
+    for (int i = 0; i < count; ++i) {
+        const float start = sampleSpacing * i, finish = std::min(end, sampleSpacing * (i + 1));
+        const auto step = route.stepAt((start + finish) * .5f);
+        sweep.destination = route.sample(finish);
+        sweep.finish = route.tangent(finish);
+        if (step) {
+            const auto& road = city.graph.roads[step.edge];
+            sweep.height = road.height(sweep.origin) + road.pavementLift();
+            sweep.rise = road.height(sweep.destination) + road.pavementLift() - sweep.height;
+            auto hit = sweep.walls(city);
+            if (parked) {
+                const auto vehicle = sweep.vehicle(*parked, playerBody);
+                const bool closer = vehicle && (!hit || vehicle->fraction < hit->fraction);
+                if (closer)
+                    hit = vehicle;
+            }
+            if (hit) {
+                const float at = mix(start, finish, hit->fraction);
+                const auto front = at + dot(hit->arm, route.tangent(at));
+                return Barrier{at, route.stepAt(front)};
+            }
+        }
+        sweep.origin = sweep.destination;
+        sweep.start = sweep.finish;
+    }
+    return {};
+}
+} // namespace
+
 bool clearDeparture(const City& city, Route route, VehicleBody body) {
     // A clear spawn pose alone can put the driver immediately in front of a
     // facade. Use the same within-lane correction as the pilot before ranking it.
     fitLaneClearance(city, route, body);
-    const float horizon = std::min(35.f, route.length());
-    for (int sample = 1; .5f * sample < horizon; ++sample) {
-        const float s = .5f * sample;
-        const auto step = route.stepAt(s);
-        if (!step)
-            continue;
-        const auto p = route.sample(s);
-        const auto dir = unit(route.sample(s + 1) - route.sample(s - 1));
-        const float y = city.graph.roads[step.edge].height(p) + .058f;
-        const bool obstructed = city.collision(p, dir, y, body.halfWidth, body.halfLength);
-        if (obstructed)
-            return false;
-    }
-    return true;
+    return !firstBarrier(city, route, body, 35.f);
+}
+
+Step Guidance::checkBarriers(const City& city, VehicleBody body, const Pose* parked) {
+    blockedAt.reset();
+    const auto barrier = firstBarrier(city, route, body, route.length(), parked);
+    if (!barrier)
+        return {};
+    blockedAt = barrier->at;
+    return barrier->step;
 }
 } // namespace tokyo

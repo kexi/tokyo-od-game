@@ -151,6 +151,23 @@ void checkImpactSpeeds() {
                 }
 }
 
+void checkMergeFromActualPosition() {
+    Traffic traffic;
+    auto& other = traffic.cars.emplace_back();
+    other.pose.p = {-5.25f, -.38f};
+    other.pose.yaw = yawOf({1, .05f});
+    Guidance guide;
+    guide.route.append({-2.8f, -.72f});
+    guide.route.append({-6.2f, 10});
+    guide.route.append({-12, 18});
+    Pose car;
+    car.yaw = -.113f;
+    const auto safe = [&] { return traffic.safeSpeed(car, 0, 2.16f, nullptr, &guide); };
+    require(safe() > 1, "a crossing vehicle yielding alongside is clear of the actual departure path");
+    other.pose.p = {-2.9f, 3.2f};
+    require(safe() == 0, "a crossing vehicle blocking the departure still prevents moving off");
+}
+
 void checkWheels() {
     for (int sign : {-1, 1}) {
         Pose car;
@@ -546,5 +563,6 @@ void checkPhysics(const Catalog& catalog) {
     checkGripRecovery();
     checkParking();
     checkImpactSpeeds();
+    checkMergeFromActualPosition();
     checkCollisions(catalog, city);
 }

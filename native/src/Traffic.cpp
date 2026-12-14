@@ -56,260 +56,7 @@ void addRoadEntry(Guidance& guide, const Graph& graph, size_t index) {
         path.project(node.p - approach * entry.edge, path.at[index - 1] - body::ENTRY_LOOK_M, path.at[index]);
     guide.entries.push_back(std::move(entry));
 }
-float speedBehind(const Pose& car, float speed, float nose, Point p, float y, float ahead, float radius,
-                  float width) {
-    const Point diff = p - car.p;
-    const Point dir = heading(car.yaw);
-    const float forward = dot(diff, dir);
-    const bool clear = forward <= 0 || forward > 60 || std::abs(y - car.height) > 2.25f ||
-                       std::abs(dot(diff, left(dir))) > width;
-    if (clear)
-        return 100;
-    const float gap = forward - radius - nose;
-    return std::max(0.f, std::min(stoppingSpeed(gap - 1.5f + ahead * ahead / 7.4f),
-                                  ahead + (gap - 2 - speed * .93f) * .66f));
-}
-std::optional<float> crossingSpeed(const Traffic::Driver& a, const Traffic::Driver& b) {
-    const Point u = heading(a.pose.yaw), v = heading(b.pose.yaw);
-    const float sine = cross(u, v);
-    const bool separate = std::abs(sine) < .6f || std::abs(a.pose.height - b.pose.height) > 2.25f;
-    if (separate)
-        return {};
-    const auto delta = b.pose.p - a.pose.p;
-    const float da = cross(delta, v) / sine, db = cross(delta, u) / sine;
-    const auto aBody = a.dimensions(), bBody = b.dimensions();
-    const float ra = aBody.halfLength + (bBody.halfWidth + .35f) / std::abs(sine);
-    const float rb = bBody.halfLength + (aBody.halfWidth + .35f) / std::abs(sine);
-    if (da < -ra || db < -rb || da > 40 || db > 40)
-        return {};
-    const Point conflict = a.pose.p + u * da;
-    const auto continues = [&](const Traffic::Driver& car, float ahead) {
-        return ahead < 3 || distance(conflict, car.guide.route.sample(car.guide.along + ahead)) < 1.8f;
-    };
-    if (!continues(a, da) || !continues(b, db))
-        return {};
-    // Once a nose has entered the conflict, let that car clear the crossing. For simultaneous
-    // arrivals the stable spawn identifier gives both observers the same tie-break.
-    const float ta = (da - ra) / std::max(3.f, a.speed), tb = (db - rb) / std::max(3.f, b.speed);
-    if (ta < tb || (ta == tb && a.id < b.id))
-        return 100;
-    const bool waiting = b.speed < .16f && db > rb + .3f;
-    const float leaves = (db + rb) / std::max(.1f, b.speed);
-    if (waiting || leaves + .65f < ta || tb > 3.2f)
-        return {};
-    return stoppingSpeed(da - ra - .85f, 4.2f);
-}
-struct TurnSpeeds {
-    float player = 100, other = 100;
-};
-bool goesFirst(const Traffic::Driver& a, const Traffic::Driver& b, float room, float otherRoom) {
-    // When braking has become impossible, reserve the shared part of the
-    // paths for the car already entering it. Neither observer owns the tie.
-    const auto committed = [](const Traffic::Driver& driver, float gap) {
-        return gap < .3f + driver.speed * driver.speed / 13.6f;
-    };
-    const bool entered = committed(a, room), otherEntered = committed(b, otherRoom);
-    if (entered != otherEntered)
-        return entered;
-    if (!entered && body::yieldToCars) {
-        const auto waiting = [](const Traffic::Driver& driver) {
-            return driver.speed < .5f && driver.guide.stoppingFor >= 0;
-        };
-        if (waiting(a) != waiting(b))
-            return waiting(b);
-        const auto turnsRight = [](const Traffic::Driver& driver, float gap) {
-            return cross(heading(driver.pose.yaw), driver.guide.direction(gap + body::turnClear)) > .32f;
-        };
-        const bool right = turnsRight(a, room), otherRight = turnsRight(b, otherRoom);
-        const auto approaching = [](float distance, float speed, float gap, float turningSpeed) {
-            const float clear = (gap + body::turnClear) / std::max(2.f, turningSpeed) + body::turnMargin;
-            return speed > .5f && distance < body::turnReach && distance < speed * clear;
-        };
-        if (right && !otherRight && approaching(otherRoom, b.speed, room, a.speed))
-            return false;
-        if (otherRight && !right && approaching(room, a.speed, otherRoom, b.speed))
-            return true;
-    }
-    return room < otherRoom || (room == otherRoom && a.id < b.id);
-}
-// Two opposing turning arcs can overlap even though neither driver's current
-// heading points at the other car. Both controllers must agree which one
-// clears the shared area first, including when one has come to a full stop.
-std::optional<TurnSpeeds> turnConflict(const Guidance& pilot, const Pose& car, float speed, float nose,
-                                       const Traffic::Driver& other, const Traffic::Driver* me = nullptr) {
-    const auto delta = other.pose.p - car.p;
-    const auto u = heading(car.yaw), v = heading(other.pose.yaw);
-    const bool separate = other.parked || other.guide.route.empty() || pilot.route.empty() ||
-                          squared(delta) > 42 * 42 || std::abs(other.pose.height - car.height) > 2.25f ||
-                          dot(u, v) > (me ? -.55f : -.2f) || dot(delta, u) < -nose ||
-                          dot(delta, v) > other.dimensions().halfLength;
-    if (separate)
-        return {};
-    constexpr int ahead = 28;
-    const auto clearance = std::abs(cross(u, v)) < .08f ? .10f : .45f;
-    const float width = me ? me->dimensions().halfWidth : playerBody.halfWidth;
-    const float clear = width + other.dimensions().halfWidth + clearance;
-    std::array<Point, ahead + 1> opposing;
-    const auto& guide = other.guide;
-    const int last = std::min(int(guide.remaining()), ahead);
-    for (int j = 0; j <= last; ++j)
-        opposing[j] = guide.route.sample(guide.along + j);
-    int a = ahead + 1, b = ahead + 1;
-    const int end = std::min(int(pilot.remaining()), ahead);
-    for (int i = 0; i <= end; ++i) {
-        const auto p = pilot.route.sample(pilot.along + i);
-        for (int j = 0; j <= last && j < b; ++j) {
-            if (squared(p - opposing[j]) > clear * clear)
-                continue;
-            a = std::min(i, a);
-            b = j;
-            break;
-        }
-    }
-    if (a > ahead)
-        return {};
-    const float room = a - nose, otherRoom = b - other.dimensions().halfLength;
-    const bool urgent = std::min(room, otherRoom) < 6 ||
-                        std::min(room / std::max(2.f, speed), otherRoom / std::max(2.f, other.speed)) < 3.5f;
-    if (!urgent)
-        return {};
-    // Leave the footprint free for the car closer to entering it. A fixed
-    // approach margin covers the metre sampling and the vehicle's overhang.
-    const bool first = me ? goesFirst(*me, other, room, otherRoom) : room <= otherRoom;
-    if (!first)
-        return TurnSpeeds{stoppingSpeed(room - 1.55f, 3.25f), 100};
-    return TurnSpeeds{100, stoppingSpeed(otherRoom - 1.55f, 3.25f)};
-}
-float yieldToPlayer(const Traffic::Driver& other, const Pose& car, float speed, const Guidance* pilot) {
-    const Point diff = car.p - other.pose.p;
-    const bool outside = squared(diff) > 55 * 55 || std::abs(car.height - other.pose.height) > 2.25f;
-    if (outside)
-        return 100;
-    const float angle = car.yaw - other.pose.yaw;
-    const float sin = std::abs(std::sin(angle));
-    const float projected = std::max(0.f, speed * std::cos(angle));
-    const float following =
-        speedBehind(other.pose, other.speed, other.dimensions().halfLength, car.p, car.height, projected,
-                    playerBody.reach(heading(car.yaw), heading(other.pose.yaw)),
-                    other.dimensions().halfWidth + .09f +
-                        playerBody.reach(heading(car.yaw), left(heading(other.pose.yaw))));
-    if (pilot) {
-        const auto turn = turnConflict(*pilot, car, speed, 2.16f, other);
-        if (turn)
-            return std::min(following, turn->other);
-    }
-    const bool alreadyAhead =
-        std::cos(angle) > .45f && dot(diff, heading(other.pose.yaw)) < -other.dimensions().halfLength;
-    if (alreadyAhead || sin < .28f || speed < .2f || other.speed < .2f)
-        return following;
-    // Long vehicles need to yield before their nose reaches the player's projected turning path.
-    const float yawRate = speed * std::tan(car.steer) / 2.7f;
-    const auto& guide = other.guide;
-    for (int i = 1; i <= 12; ++i) {
-        const float t = .25f * i;
-        const auto point = car.p + heading(car.yaw + yawRate * t * .5f) * (speed * t);
-        const auto direction = guide.direction(other.speed * t);
-        const auto separation = point - guide.route.sample(guide.along + other.speed * t);
-        const auto future = heading(car.yaw + yawRate * t);
-        const float width = other.dimensions().halfWidth + .11f + playerBody.reach(future, left(direction));
-        if (std::abs(dot(separation, left(direction))) > width)
-            continue;
-        if (std::abs(dot(separation, direction)) >
-            other.dimensions().halfLength + .3f + playerBody.reach(future, direction))
-            continue;
-        return std::min(following, stoppingSpeed(other.speed * t - 1.65f, 3.2f));
-    }
-    return following;
-}
-std::optional<float> rightTurnSpeed(const Guidance& guide, float nose, const Traffic::Driver& other) {
-    if (other.parked || other.speed <= .5f)
-        return {};
-    const auto p = other.pose.p, direction = heading(other.pose.yaw);
-    for (const auto& turn : guide.turns) {
-        const float room = turn.waitAt - guide.along - nose;
-        if (room > 55)
-            break;
-        if (room < -.5f)
-            continue;
-        const float alignment = dot(turn.approach, direction);
-        if (alignment > body::LINED_UP)
-            continue;
-        const auto delta = turn.node - p;
-        const float forward = dot(delta, direction);
-        const bool oncoming = alignment < -.7f && std::abs(cross(delta, direction)) < turn.halfWidth + 2 &&
-                              forward > -turn.halfWidth &&
-                              forward < turn.halfWidth + other.speed * body::YIELD_TIME;
-        const float reach = turn.halfWidth + body::TURN_LOOK_M;
-        const bool nearby = squared(delta) < reach * reach;
-        const float end = std::min(guide.route.length(), turn.at + body::TURN_EXIT_M);
-        if (oncoming || (nearby && crossesTurn(guide.route, guide.along, end, p, direction, other.speed)))
-            return stoppingSpeed(room - .55f, 3.25f);
-    }
-    return {};
-}
-float mergingSpeed(const Guidance& guide, float speed, float nose, const Traffic::Driver& other) {
-    if (guide.route.empty())
-        return 100;
-    // A queuing driver's rear corner can still be across the route. Use the
-    // observed pose at a standstill, including when no path is available.
-    const bool stationary = other.speed < .25f || other.guide.route.empty();
-    const Point observed = heading(other.pose.yaw);
-    const auto body = other.dimensions();
-    const float reach = std::max(4.f, speed);
-    // A car turning onto this road becomes the leader before its centre crosses our lane line.
-    // Compare the swept paths rather than waiting until it is already in the braking distance.
-    for (int i = 1; i <= 14; ++i) {
-        const float t = .25f * i;
-        const float travel = t * reach;
-        const Point mine = guide.route.sample(guide.along + travel);
-        const Point u = guide.direction(travel);
-        const float advance = other.speed * t;
-        const Point his = stationary ? other.pose.p : other.guide.route.sample(other.guide.along + advance);
-        const auto delta = his - mine;
-        if (squared(delta) > 144)
-            continue;
-        const Point v = stationary ? observed : other.guide.direction(advance);
-        const float forward = dot(delta, u);
-        const float width = playerBody.halfWidth + body.reach(v, left(u)) + .18f;
-        if (std::abs(dot(delta, left(u))) > width)
-            continue;
-        const float extent = body.reach(v, u);
-        if (forward < -nose - extent || forward > nose + extent + 2)
-            continue;
-        const float ahead = std::max(0.f, other.speed * dot(u, v));
-        const float room = travel + forward - nose - extent - 2.2f;
-        return stoppingSpeed(room + ahead * ahead / 7.4f, 3.4f);
-    }
-    return 100;
-}
 } // namespace
-
-bool crossesTurn(const Route& route, float begin, float end, Point p, Point direction, float speed) {
-    if (route.empty() || end <= begin || speed < .5f)
-        return false;
-    // The actual turn is curved. A straight projection of our own current
-    // heading misses a vehicle crossing the exit from a side street.
-    const auto finish = p + direction * (speed * body::YIELD_TIME);
-    float gap = 1e6f, closest = begin;
-    bool crosses = false;
-    const int count = int(std::ceil(end - begin));
-    for (int i = 0; i <= count; ++i) {
-        const float at = std::min(end, begin + i);
-        const auto point = route.sample(at);
-        const float current = squared(point - p);
-        if (current < gap) {
-            closest = at;
-            gap = current;
-        }
-        // Closest approach over the whole interval avoids gaps between
-        // successive quarter-second observations of a fast vehicle.
-        crosses |=
-            squared(point - nearest(point, p, finish)) < body::TURN_CROSS_CLEAR * body::TURN_CROSS_CLEAR;
-    }
-    const bool leader =
-        gap < body::IN_LANE * body::IN_LANE && dot(route.tangent(closest), direction) > body::TURN_LINED_UP;
-    return crosses && !leader;
-}
 
 void Guidance::install(const City& city, Route path, VehicleBody body) {
     *this = Guidance{};
@@ -350,7 +97,7 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
                 if (alignment < .64f || seen.contains(i))
                     return;
                 const float s = dot(stop.line - a, stop.dir) / alignment;
-                const bool crosses = s >= -.1f && s < len + .1f && stop.covers(a + d * s);
+                const bool crosses = s >= -.1f && s < len + .1f && stop.covers(a + d * s, step);
                 if (!crosses)
                     return;
                 seen.insert(i);
@@ -381,6 +128,8 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
             target = std::min(target, 5.f);
     }
     target = std::min(target, stoppingSpeed(remaining() - .25f));
+    if (blockedAt)
+        target = std::min(target, stoppingSpeed(*blockedAt - along - 1.2f, 3.25f));
     Point before = d;
     for (int offset = 4; offset < 44 && offset < remaining(); offset += 4) {
         const Point after = direction(offset);
@@ -451,6 +200,12 @@ bool Traffic::spawn(const City& city, Point p, Point dir, const Player& user, co
     const bool occupied = atStart.walls(city) || meetsWalker(atStart) || user.occupied(atStart) ||
                           user.stoppingPath().vehicle(pose, dimensions);
     if (occupied)
+        return false;
+    driver.guide.checkBarriers(city, dimensions);
+    // Ambient traffic has no destination to justify a dead end. A
+    // truck that fits the first few metres can block a whole junction
+    // when it reaches a narrower section of the same route.
+    if (driver.guide.blockedAt)
         return false;
     const uint32_t seed = seedAt(start);
     pose.tint = rgb(model == "taxi"       ? 0x151922
@@ -551,61 +306,6 @@ void Traffic::reset(const City& city, const Player& user, std::span<const BusLoc
     }
     populate(city, user);
 }
-float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver* me,
-                         const Guidance* pilot) const {
-    float limit = 100;
-    for (const auto& other : cars) {
-        if (&other == me || squared(other.pose.p - car.p) > 64 * 64)
-            continue;
-        if (pilot && std::abs(other.pose.height - car.height) < 2.25f) {
-            const auto across = rightTurnSpeed(*pilot, nose, other);
-            if (across)
-                limit = std::min(limit, *across);
-            const auto turn = turnConflict(*pilot, car, speed, nose, other);
-            const auto ahead = dot(other.pose.p - car.p, heading(car.yaw));
-            if (turn)
-                limit = std::min(limit, turn->player);
-            else if (ahead > 0)
-                limit = std::min(limit, mergingSpeed(*pilot, speed, nose, other));
-        }
-        if (me) {
-            const auto turn = turnConflict(me->guide, car, speed, nose, other, me);
-            if (turn) {
-                limit = std::min(limit, turn->player);
-                continue;
-            }
-            const auto crossing = crossingSpeed(*me, other);
-            if (crossing) {
-                limit = std::min(limit, *crossing);
-                continue;
-            }
-        }
-        // A shallow angle already puts the far corner into our path. The old
-        // 1 - cos approximation grew quadratically and missed turning buses.
-        const Point path = heading(car.yaw), vehicle = heading(other.pose.yaw);
-        const auto shape = other.dimensions();
-        const float angle = dot(path, vehicle);
-        const float radius = shape.reach(vehicle, path);
-        const float own = me ? me->dimensions().halfWidth : playerBody.halfWidth;
-        const float width =
-            std::max(body::IN_LANE, own + body::OTHER_WIDTH_HALF) + shape.widthBeyond(vehicle, path);
-        limit = std::min(limit, speedBehind(car, speed, nose, other.pose.p, other.pose.height,
-                                            std::max(0.f, other.speed * angle), radius, width));
-    }
-    for (const auto& person : people) {
-        const auto p = person.pose.p;
-        if (squared(p - car.p) > 52 * 52)
-            continue;
-        limit = std::min(limit, speedBehind(car, speed, nose, p, person.pose.height, 0, .48f, 1.55f));
-        if (!person.crossing || person.progress <= 0 || person.progress >= 1)
-            continue;
-        const auto prediction = clamp(distance(p, car.p) / std::max(2.f, speed), .2f, 2.5f);
-        const auto advance = std::min(distance(person.end, p), person.speed * prediction);
-        const auto future = p + unit(person.end - person.start) * advance;
-        limit = std::min(limit, speedBehind(car, speed, nose, future, person.pose.height, 0, .48f, 1.75f));
-    }
-    return limit;
-}
 float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pose& player,
                              float speed) const {
     const auto& guide = driver.guide;
@@ -681,7 +381,7 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
             continue;
         const float cruising =
             guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f) * agent.limit;
-        const float player = yieldToPlayer(agent, user.car, user.speed, pilot);
+        const float player = yieldToPlayer(agent, user, pilot);
         const float ahead = safeSpeed(agent.pose, agent.speed, agent.dimensions().halfLength, &agent);
         const float junction = junctionSpeed(city.graph, agent, user.car, user.speed);
         const float target = std::min({cruising, player, ahead, junction});
@@ -737,7 +437,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         }
         const bool occupied = std::any_of(cars.begin(), cars.end(), [&](const auto& other) {
             const bool nearby = &other != &agent && squared(other.pose.p - pose.p) < 15 * 15;
-            return nearby && sweep.vehicle(other.pose, other.dimensions());
+            return nearby &&
+                   (sweep.vehicle(other.pose, other.dimensions()) || blocksCrossing(agent, other, p, yaw));
         });
         const bool againstPlayer = user.occupied(sweep);
         const bool blocked = occupied || againstPlayer || meetsWalker(sweep) || sweep.walls(city);
@@ -784,6 +485,7 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
                                dot(route.tangent(0), dir) > .9f;
         if (continues) {
             guide.install(city, std::move(route), agent.dimensions());
+            guide.checkBarriers(city, agent.dimensions());
             guide.along = guide.route.project(pose.p, 0, 3);
             agent.routeOffset = pose.p - guide.route.sample(guide.along);
         }
