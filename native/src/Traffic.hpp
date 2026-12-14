@@ -1,23 +1,13 @@
 #pragma once
+#include "Collision.hpp"
 #include "Geometry.hpp"
 #include "Tiles.hpp"
-#include "VehicleRules.hpp"
 
 namespace tokyo {
 struct Approach {
     float at;
     int stop;
 };
-struct VehicleBody {
-    float halfLength, halfWidth;
-    float reach(Point forward, Point axis) const {
-        return std::abs(dot(forward, axis)) * halfLength + std::abs(cross(forward, axis)) * halfWidth;
-    }
-    float widthBeyond(Point forward, Point path) const {
-        return std::max(0.f, reach(forward, left(path)) - body::OTHER_WIDTH_HALF);
-    }
-};
-inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
 struct RightTurn {
     Point node, approach;
     float at, waitAt, halfWidth;
@@ -43,10 +33,18 @@ struct Guidance {
     float speedFor(const City& city, float seconds, float speed, float nose, float dt, float minimumStop = 1);
 };
 struct Traffic {
+    struct Player {
+        const Pose& car;
+        float speed;
+        const Pose* parked = nullptr;
+        Point focus() const { return car.p; }
+        BodySweep stoppingPath() const;
+        bool occupied(const BodySweep& sweep) const;
+    };
     struct Driver {
         Pose pose;
         Guidance guide;
-        float speed = 0, limit = 1, wait = 0;
+        float speed = 0, limit = 1, wait = 0, targetSpeed = 0;
         VehicleBody dimensions() const {
             const bool bus = pose.model == "bus", truck = pose.model == "truck10t";
             if (bus)
@@ -58,6 +56,11 @@ struct Traffic {
         bool parked = false;
         int id = 0;
         const char* constraint = "route";
+        Point slideVelocity, routeOffset;
+        float slideYaw = 0, hold = 0;
+        float mass() const;
+        ImpactBody bodyAtContact() const;
+        void applyImpact(const ImpactBody& body, float deltaSpeed);
     };
     struct Pedestrian {
         WalkerPose pose;
@@ -72,10 +75,10 @@ struct Traffic {
     uint32_t sequence = 0;
     int nextId = 0;
     float replenish = 0;
-    void reset(const City& city, const Pose& car, std::span<const BusLocation> buses = {});
-    void addBuses(const City& city, Point center, std::span<const BusLocation> buses);
-    void tick(const City& city, const Pose& car, float speed, float seconds, float dt,
-              const Guidance* pilot = nullptr);
+    void reset(const City& city, const Player& user, std::span<const BusLocation> buses = {});
+    void addBuses(const City& city, const Player& user, std::span<const BusLocation> buses);
+    void tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot = nullptr,
+              float rain = 0);
     void render(Frame& frame) const;
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr) const;
@@ -85,11 +88,17 @@ struct Traffic {
         bool person;
         Point position;
         float speed;
+        ContactPatch patch;
+        std::optional<size_t> index; // The passenger's own parked car is outside the traffic pool.
     };
-    std::optional<Contact> collision(const Pose& car) const;
+    std::optional<Contact> firstContact(const BodySweep& sweep, const Pose* parked = nullptr) const;
+    std::optional<Contact> collision(const Pose& car) const { return firstContact(BodySweep(car, car)); }
 
   private:
-    bool spawn(const City& city, Point p, Point dir, Point avoid, const string& model, float clearance);
-    void populate(const City& city, Point center);
+    bool meetsWalker(const BodySweep& sweep) const;
+    void moveAfterImpact(Driver& agent, const City& city, const Player& user, float dt, float rain);
+    bool spawn(const City& city, Point p, Point dir, const Player& user, const string& model,
+               float clearance);
+    void populate(const City& city, const Player& user);
 };
 } // namespace tokyo

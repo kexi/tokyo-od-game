@@ -730,6 +730,16 @@ Json Automation::state() const {
     const auto& keys = g.keys;
     const auto pos = g.position();
     const Geo geo = unproject(pos);
+    Json lastTicket = nullptr;
+    const bool issued = !g.tickets.empty();
+    if (issued) {
+        const auto& ticket = g.tickets.back();
+        lastTicket = {{"name", ticket.name},
+                      {"seconds", rounded(ticket.seconds)},
+                      {"speedKmh", rounded(ticket.speedKmh)},
+                      {"points", ticket.points},
+                      {"fine", ticket.fine}};
+    }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
     for (const auto& wheel : d.car.wheels)
@@ -829,7 +839,8 @@ Json Automation::state() const {
             {"points", g.record.points},
             {"fines", g.record.fines},
             {"violations", g.tickets.size()},
-            {"lastViolation", g.tickets.empty() ? "" : g.tickets.back().name},
+            {"lastViolation", issued ? g.tickets.back().name : ""},
+            {"lastTicket", std::move(lastTicket)},
             {"notice", g.noticeTime > 0 ? g.notice : ""}};
 }
 

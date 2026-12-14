@@ -41,4 +41,17 @@
 {"op":"until","path":"/tick","eq":197,"maxTicks":120,"requestId":"first-match"}
 {"op":"expect","path":"/tick","eq":197}
 {"op":"until","path":"/tick","gte":217,"lte":217,"maxTicks":20,"requestId":"at-limit"}
+{"op":"expect","path":"/violations","eq":0}
+{"op":"expect","path":"/driver/engine","eq":false}
+{"op":"action","name":"engine"}
+{"op":"action","name":"belt"}
+{"op":"step","seconds":1,"throttle":0.8,"requestId":"issue-ticket"}
+{"op":"expect","path":"/lastTicket/name","eq":"シートベルト未着用"}
+{"op":"expect","path":"/lastTicket/speedKmh","gte":7,"lte":8}
+{"op":"expect","path":"/lastTicket/points","eq":1}
+{"op":"expect","path":"/lastTicket/fine","eq":0}
+{"op":"step","seconds":1,"throttle":0,"handbrake":true}
+{"op":"expect","path":"/driver/physics/groundMps","eq":0}
+{"op":"expect","path":"/lastTicket/speedKmh","gte":7,"lte":8}
+{"op":"expect","path":"/violations","eq":1}
 {"op":"shutdown","requestId":"end"}

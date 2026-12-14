@@ -835,11 +835,7 @@ bool City::blocked(Point p, float height, float r) const {
     return hit;
 }
 bool City::collision(Point p, Point dir, float height, float halfWidth, float halfLength) const {
-    const float wheelbase = halfLength - halfWidth;
-    for (float offset : {-wheelbase, 0.f, wheelbase})
-        if (blocked(p + dir * offset, height, halfWidth))
-            return true;
-    return false;
+    return BodySweep(p, dir, height, {halfLength, halfWidth}).walls(*this).has_value();
 }
 const Road* City::supportingRoad(Point p, float last, std::optional<int> layer) const {
     const auto match = graph.locate(p, 22, {}, last, false, layer);

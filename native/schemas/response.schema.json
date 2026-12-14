@@ -417,6 +417,19 @@
         "lastViolation": {
           "type": "string"
         },
+        "lastTicket": {
+          "description": "Most recent ticket for this drive, with the ground speed before any impact impulse. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "name": { "type": "string" },
+            "seconds": { "type": "number", "minimum": 0 },
+            "speedKmh": { "type": "number", "minimum": 0 },
+            "points": { "type": "integer", "minimum": 0 },
+            "fine": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["name", "seconds", "speedKmh", "points", "fine"],
+          "additionalProperties": false
+        },
         "notice": {
           "type": "string"
         },

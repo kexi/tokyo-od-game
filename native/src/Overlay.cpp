@@ -546,6 +546,7 @@ struct Overlay::Painter {
             const float row = y + 288 + i * 38;
             paint.text(duration(t.seconds), x, row, 14, dim, Font::Mono);
             paint.text(t.name, x + 90, row, 15, white, Font::Strong);
+            paint.text(num(int(std::round(t.speedKmh))) + " km/h", x + 368, row, 14, dim, Font::Mono, End);
             paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
             paint.text(num(t.fine) + " 円", x + 635, row, 15, white, Font::Strong, End);
         }

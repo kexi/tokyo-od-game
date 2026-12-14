@@ -436,4 +436,5 @@ void checkPhysics(const Catalog& catalog) {
     checkGripRecovery();
     checkParking();
     checkImpactSpeeds();
+    checkCollisions(catalog, city);
 }

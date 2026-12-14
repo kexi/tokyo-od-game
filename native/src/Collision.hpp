@@ -1,0 +1,53 @@
+#pragma once
+#include "Core.hpp"
+#include "VehicleRules.hpp"
+
+namespace tokyo {
+struct City;
+struct Pose;
+
+struct VehicleBody {
+    float halfLength, halfWidth;
+    float reach(Point forward, Point axis) const {
+        return std::abs(dot(forward, axis)) * halfLength + std::abs(cross(forward, axis)) * halfWidth;
+    }
+    float widthBeyond(Point forward, Point path) const {
+        return std::max(0.f, reach(forward, left(path)) - body::OTHER_WIDTH_HALF);
+    }
+};
+inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
+inline constexpr float pedestrianRadius = .25f;
+
+struct ContactPatch {
+    Point normal; // from the obstacle towards the moving body
+    Point arm;    // relative to the moving body's centre at first contact
+    Point otherArm;
+    float fraction, depth;
+};
+
+struct ImpactBody {
+    Point velocity;
+    float yawRate = 0, inverseMass = 0, inverseInertia = 0;
+    ImpactBody() = default; // fixed wall
+    ImpactBody(Point v, float spin, float kg, float gyrationSquared)
+        : velocity(v), yawRate(spin), inverseMass(1 / kg), inverseInertia(1 / (kg * gyrationSquared)) {}
+};
+
+struct Impact {
+    float closing = 0, impulse = 0;
+};
+Impact resolveImpact(const ContactPatch& patch, ImpactBody& car, ImpactBody& other);
+
+struct BodySweep {
+    Point origin, destination, start, finish;
+    VehicleBody shape;
+    float height, rise = 0;
+    BodySweep(Point p, Point dir, float y, VehicleBody dimensions = playerBody)
+        : origin(p), destination(p), start(dir), finish(dir), shape(dimensions), height(y) {}
+    BodySweep(const Pose& from, const Pose& to, VehicleBody dimensions = playerBody);
+    std::optional<ContactPatch> walls(const City& city) const;
+    std::optional<ContactPatch> vehicle(const Pose& other, VehicleBody dimensions) const;
+    std::optional<ContactPatch> pedestrian(Point p, float y) const;
+    bool crossesWalk(Point from, Point to, float y) const;
+};
+} // namespace tokyo

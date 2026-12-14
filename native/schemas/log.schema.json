@@ -81,6 +81,16 @@
     "speed": {
       "type": "number"
     },
+    "closingMps": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Relative speed towards the contact plane before the impulse, in metres per second."
+    },
+    "impulseNs": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Magnitude of the impulse on the car in newton seconds."
+    },
     "distance": {
       "type": "number"
     },
@@ -657,6 +667,10 @@
         },
         "speed": {
           "type": "number"
+        },
+        "massKg": {
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       },
       "required": ["id", "x", "z", "speed"],
