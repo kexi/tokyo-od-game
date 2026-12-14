@@ -341,6 +341,9 @@ export class TileMapView {
     if (!load) return null;
     const img = new Image();
     img.decoding = "async";
+    // Ahead of the game's own streaming (roads, buildings): left at the default, a tile waited 5–25 s
+    // behind it and some never came in a minute; asked for first, all 15 came in 2–8 s (Mac, Chrome).
+    img.setAttribute("fetchpriority", "high");
     img.addEventListener("load", () => this.requestDraw());
     img.addEventListener("error", () => this.tiles.set(key, "failed"));
     img.src = GSI.std(z, x, y);

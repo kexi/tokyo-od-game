@@ -3171,10 +3171,8 @@ async function main(): Promise<void> {
     searchable: warpPlaces,
     nameAt,
     canGo: (lat, lon) => (areas ? areas.lookup(lat, lon) !== null : inBounds(lat, lon)),
-    onDestination: (place) => {
-      pausedBeforeWideMap = false;
-      chooseDestination(place);
-    },
+    // The pause (P) the map was opened in stays for a destination; a 移動 ends it (warpTo).
+    onDestination: (place) => chooseDestination(place),
     onWarp: (place) => {
       pausedBeforeWideMap = false;
       warpTo(place);

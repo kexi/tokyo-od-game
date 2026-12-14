@@ -1084,6 +1084,10 @@ pre.notice {
   font-size: 20px;
   background: rgba(16, 26, 43, 0.85);
 }
+/* The page's hover (a light wash) would leave white on the white map. */
+.map-zoom button:hover:not(:disabled) {
+  background: rgba(40, 60, 92, 0.95);
+}
 .map-credit {
   position: absolute;
   right: 0;
@@ -1116,6 +1120,10 @@ pre.notice {
   color: #111;
   border: none;
   font-weight: 700;
+}
+/* 広域地図's line beside two buttons: wrapped, not cut off. */
+#wide-map-chosen {
+  white-space: normal;
 }
 .map-actions {
   flex: none;
