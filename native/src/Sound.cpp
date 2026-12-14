@@ -107,13 +107,13 @@ struct Sound::Impl {
         const auto& d = game.driver;
         const bool listen = active && !game.prefs.muted && game.prefs.volume > 0;
         const bool sound = game.playing() && listen;
-        const float speed = std::abs(d.speed);
+        const float speed = d.groundSpeed();
         mix.rpm = d.rpm();
         mix.load = std::max(game.keys.throttle, saturate(d.acceleration / 4));
         mix.speed = saturate(speed / 32);
         mix.horn = game.keys.horn && !game.walking;
         mix.blink = d.blinking;
-        mix.skid = game.keys.handbrake ? saturate(speed / 14) : 0;
+        mix.skid = std::max(d.skid * saturate(speed / 9), game.keys.handbrake ? saturate(speed / 14) : 0.f);
         mix.gain = sound ? game.prefs.volume * .095f : 0;
         mix.rain = game.prefs.rain(game.environment.weather);
         float local = 0;

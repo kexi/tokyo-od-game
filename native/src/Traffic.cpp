@@ -671,7 +671,7 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
         const float wanted = yawOf(guide.direction());
         pose.yaw += angleDelta(pose.yaw, wanted) * saturate(dt * 11);
         pose.p = p;
-        pose.spin = std::remainder(pose.spin + agent.speed * dt / .36f, 2 * pi);
+        pose.rollWheels(agent.speed * dt, 0, 0);
         const auto edge = guide.route.stepAt(guide.along);
         const int layer = edge ? city.graph.roads[edge.edge].layer() : 0;
         pose.height = city.roadHeight(p, pose.height, layer) + .055f;

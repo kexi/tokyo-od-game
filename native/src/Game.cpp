@@ -211,10 +211,15 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
         return;
     }
     auto& car = driver.car;
-    const float previousHeight = car.height;
-    car.height = city->roadHeight(car.p, (deck || underpass) ? previousHeight : city->surfaceHeight(car.p),
-                                  driver.layer) +
-                 .058f;
+    // Recentring can happen mid-turn with the suspension under load.
+    // Re-seat the car only if the new survey actually changed its level.
+    const float reference = deck || underpass ? car.height : city->surfaceHeight(car.p);
+    const float ground = city->roadHeight(car.p, reference, driver.layer);
+    const bool levelChanged = std::abs(car.height - ground) > Wheel::supportRange;
+    if (levelChanged) {
+        car.height = ground;
+        driver.updateBody(*city, 0);
+    }
     if (prefs.traffic)
         traffic.reset(*city, car, environment.buses);
     replan();
@@ -235,7 +240,8 @@ void Game::resetOnRoad(const Match& spawn) {
     driver.layer = road.layer();
     car.p = spawn.p;
     car.yaw = yawOf(road.direction(spawn.step.sign));
-    car.height = road.height(car.p) + .058f;
+    car.height = road.height(car.p) + road.pavementLift();
+    driver.updateBody(*city, 0);
     car.tint = prefs.color();
     viewYaw = car.yaw;
     orbit = tilt = 0;
@@ -394,7 +400,7 @@ void Game::action(Action a, int n) {
             didMove = false;
             parked.reset();
             walking = false;
-            driver.speed = 0;
+            driver.halt();
             relocation = place;
             setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
             say(place.name + " から出発します");
@@ -428,7 +434,7 @@ void Game::action(Action a, int n) {
             door();
         break;
     case Phone:
-        if (playing() && prefs.rules && !automatic && std::abs(driver.speed) > 1)
+        if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
             book("携帯電話使用", 3, 18000);
         pauseAt(Screen::Phone);
         break;
@@ -591,6 +597,7 @@ void Game::action(Action a, int n) {
         penalty = 0;
         parkingTime = 0;
         walking = false;
+        driver.occupants = 1;
         setScreen(Screen::Road);
         break;
     }
@@ -603,7 +610,8 @@ void Game::door() {
         taxi();
         return;
     }
-    if (std::abs(driver.speed) > .32f) {
+    const bool moving = driver.groundSpeed() > .32f;
+    if (moving) {
         say("停車してから乗り降りしてください", true);
         return;
     }
@@ -617,6 +625,7 @@ void Game::door() {
             return;
         }
         walking = false;
+        driver.occupants = 1;
         viewYaw = driver.car.yaw;
         orbit = 0;
         parkingTime = 0;
@@ -633,8 +642,9 @@ void Game::door() {
         orbit = 0;
         walking = true;
         driver.engine = false;
+        driver.occupants = 0;
         automatic = false;
-        driver.speed = 0;
+        driver.halt();
         didMove = true;
         say("徒歩　WASD で移動　E で話す　Q で乗車");
         return;
@@ -652,8 +662,9 @@ void Game::taxi() {
         foot = driver.car.p + left(direction()) * 1.8f;
         walkYaw = driver.car.yaw;
         driver.car = *parked;
+        driver.occupants = 0;
         driver.engine = false;
-        driver.speed = 0;
+        driver.halt();
         parked.reset();
         walking = true;
         automatic = false;
@@ -677,6 +688,7 @@ void Game::taxi() {
     parked = driver.car;
     driver = Driver{};
     driver.car.model = "taxi";
+    driver.occupants = 2;
     driver.car.tint = rgb(0x12151e);
     driver.car.p = m.p;
     driver.car.height = city->roadHeight(m.p, city->surfaceHeight(m.p)) + .06f;
@@ -754,7 +766,7 @@ void Game::arrive() {
                     {"crosswalkGapM", city->crossingGap(position())},
                     {"distance", distance(position(), mission->destination.p)}});
     if (automatic)
-        driver.speed = 0;
+        driver.halt();
     stopGuide();
     if (parked)
         taxi();

@@ -1,4 +1,5 @@
 #include "BuildingRecords.hpp"
+#include "Checks.hpp"
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Expressway.hpp"
@@ -18,10 +19,6 @@
 
 using namespace tokyo;
 namespace {
-void require(bool condition, const char* what) {
-    if (!condition)
-        throw std::runtime_error(what);
-}
 void checkClosures() {
     require(std::size(rules::restrictions) == 4, "each restriction has a sign from the registry");
     Closures closures;
@@ -2017,6 +2014,7 @@ int main(int argc, char** argv) try {
         require(face == 4, "the board has one mapped face");
     }
     checkControls();
+    checkPhysics(catalog);
     checkThroughRoads();
     checkRoadHorizon();
     checkStreetBridges();

@@ -328,13 +328,12 @@ float reading(const string& name, const Frame& f) {
 }
 void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             std::span<const Joint> joints = {}) {
-    auto transform = pose(car.p, car.height + .86f, car.yaw);
-    const auto tilt = simd_mul(rotate(car.pitch, F3{1, 0, 0}), rotate(car.roll, F3{0, 0, 1}));
-    auto body = simd_mul(transform, tilt);
+    const auto tilt = car.tilt();
+    auto body = simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), tilt);
     const bool bus = car.model == "bus" || car.model == "truck10t" || car.model == "ambulance" ||
                      car.model == "police_patrol" || car.model == "motorbike";
     if (bus)
-        body = pose(car.p, car.height, car.yaw);
+        body = simd_mul(pose(car.p, car.height, car.yaw), tilt);
     if (interior) {
         F4 lamps = car.lights;
         lamps.w = interior->handbrake ? 1 : 0;
@@ -349,16 +348,18 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
     list[car.model].push_back({body, car.tint, car.lights});
     if (car.model != "car" && car.model != "taxiHi")
         return;
-    for (float x : {-.82f, .82f})
-        for (float z : {-1.35f, 1.35f}) {
-            Mat hub = simd_mul(body, translate(F3{x, -.5f, z}));
-            if (z > 0)
-                hub = simd_mul(hub, yaw(car.steer));
-            if (x < 0)
-                hub = resize(hub, -1, 1, 1);
-            list["caliper"].push_back({hub});
-            list["wheel"].push_back({simd_mul(hub, rotate(car.spin, F3{1, 0, 0}))});
-        }
+    for (size_t i = 0; i < car.wheels.size(); ++i) {
+        const auto& wheel = car.wheels[i];
+        Mat hub = simd_mul(body, translate(car.hub(i)));
+        const bool steered = wheel.steer != 0;
+        if (steered)
+            hub = simd_mul(hub, yaw(wheel.steer));
+        const bool mirror = Wheel::hubs[i].x < 0;
+        if (mirror)
+            hub = resize(hub, -1, 1, 1);
+        list["caliper"].push_back({hub});
+        list["wheel"].push_back({simd_mul(hub, rotate(wheel.spin, F3{1, 0, 0}))});
+    }
 }
 } // namespace
 

@@ -73,6 +73,12 @@ out/drive --cli --session demo shutdown
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 
+## 車両の物理
+
+手動運転では、ブレーキを踏んで停止し、そのまま 0.38 秒待つと後退に切り替わります。駐車ブレーキを使っている間は切り替わりません。雨や下り坂では停止までの距離が伸びます。
+
+`state.driver.physics` には乗員込みの質量 `massKg`、対地速度 `groundMps`、横速度 `lateralMps`、ヨー角速度 `yawRateRadS`、加速度・勾配・姿勢・制動と後退の状態が入ります。`wheels` は右前、左前、右後、左後の順で、各輪の舵角 `steerRad`、回転角 `spinRad`、ばねの縮み `compressionM` を返します。
+
 ## トレースと再現
 
 デスクトップは `~/Library/Logs/dev.kexi.tokyo-open-drive/`、テストは `.qa/logs/` に日付別の JSON Lines を保存します。`latest.jsonl` は新しく起動したプロセスで切り替わります。並列テストでは `--logs` を分けるか、応答の `log` にある実ファイルを開いてください。

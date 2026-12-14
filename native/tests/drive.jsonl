@@ -5,9 +5,16 @@
 {"op":"configure","traffic":false,"rules":true}
 {"op":"step","ticks":120,"throttle":0.8,"requestId":"accelerate"}
 {"op":"expect","path":"/speedKmh","gte":10,"lte":15}
+{"op":"expect","path":"/driver/physics/massKg","eq":1450.5}
+{"op":"expect","path":"/driver/physics/longitudinalMps2","gte":2}
+{"op":"expect","path":"/driver/physics/braking","eq":false}
+{"op":"expect","path":"/driver/physics/wheels/0/compressionM","gte":-0.16,"lte":0.16}
+{"op":"expect","path":"/driver/physics/wheels/3/steerRad","eq":0}
 {"op":"expect","path":"/tick","eq":120}
 {"op":"step","seconds":0.5,"throttle":0,"handbrake":true,"requestId":"stop"}
 {"op":"expect","path":"/speedKmh","eq":0}
+{"op":"expect","path":"/driver/physics/braking","eq":true}
+{"op":"expect","path":"/driver/physics/groundMps","eq":0}
 {"op":"expect","path":"/distanceM","gte":1}
 {"op":"action","name":"pause"}
 {"op":"step","ticks":12}
@@ -23,8 +30,10 @@
 {"op":"input","handbrake":false}
 {"op":"action","name":"door"}
 {"op":"expect","path":"/driver/walking","eq":true}
+{"op":"expect","path":"/driver/physics/massKg","eq":1390}
 {"op":"action","name":"door"}
 {"op":"expect","path":"/driver/walking","eq":false}
+{"op":"expect","path":"/driver/physics/massKg","eq":1450.5}
 {"op":"search","query":"東京","limit":2,"stations":true}
 {"op":"inspect","limit":3,"radius":300,"streetAudit":true,"requestId":"street"}
 {"op":"inspect","radius":300,"limit":2,"furnitureKind":"vending","requestId":"vending"}

@@ -1,6 +1,7 @@
 #pragma once
 #include "City.hpp"
 #include "Models.hpp"
+#include "PhysicsRules.hpp"
 #include "Surface.hpp"
 #include <deque>
 #include <map>
@@ -98,11 +99,30 @@ struct Scene {
     Scene(const City& city, const Catalog& catalog, const Materials& textures, Usage usage = Usage::Render);
     void prepareLighting(const City& city, const Catalog& catalog);
 };
+struct Wheel {
+    // Front right, front left, rear right, rear left, as in carBody.ts.
+    static constexpr float axle = physics::wheelbase * .5f;
+    static constexpr float rest = physics::wheelRadius - physics::rideHeight;
+    static constexpr float supportRange = .45f;
+    static constexpr std::array<Point, 4> hubs{{{-physics::halfTrack, axle},
+                                                {physics::halfTrack, axle},
+                                                {-physics::halfTrack, -axle},
+                                                {physics::halfTrack, -axle}}};
+    float steer = 0, spin = 0, compression = 0;
+    bool operator==(const Wheel&) const = default;
+};
 struct Pose {
     Point p{};
-    float height = 0, yaw = 0, steer = 0, roll = 0, pitch = 0, spin = 0;
+    float height = 0, yaw = 0, steer = 0, roll = 0, pitch = 0;
     F4 tint = rgb(0x1965db), lights{};
     string model = "car";
+    std::array<Wheel, 4> wheels{};
+    Mat tilt() const { return simd_mul(rotate(pitch, F3{1, 0, 0}), rotate(roll, F3{0, 0, 1})); }
+    F3 hub(size_t i) const {
+        const auto offset = Wheel::hubs[i];
+        return {offset.x, Wheel::rest + wheels[i].compression, offset.z};
+    }
+    void rollWheels(float along, float across, float turn, bool handbrake = false);
 };
 struct WalkerPose {
     Point p;

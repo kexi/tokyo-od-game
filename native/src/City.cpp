@@ -841,14 +841,16 @@ bool City::collision(Point p, Point dir, float height, float halfWidth, float ha
             return true;
     return false;
 }
-float City::roadHeight(Point p, float last, std::optional<int> layer) const {
+const Road* City::supportingRoad(Point p, float last, std::optional<int> layer) const {
     const auto match = graph.locate(p, 22, {}, last, false, layer);
     if (!match)
-        return surfaceHeight(p);
+        return nullptr;
     const auto& r = graph.roads[match.step.edge];
-    if (match.gap > r.width * .5f + .4f)
-        return surfaceHeight(p);
-    return r.height(p);
+    return match.gap <= r.width * .5f + .4f ? &r : nullptr;
+}
+float City::roadHeight(Point p, float last, std::optional<int> layer) const {
+    const auto* road = supportingRoad(p, last, layer);
+    return road ? road->height(p) : surfaceHeight(p);
 }
 Match City::spawn(Point p, Point dir, int layer, bool align) const {
     Match result;

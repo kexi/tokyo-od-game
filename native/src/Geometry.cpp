@@ -725,7 +725,7 @@ class Builder {
         const float len = r.length(), half = r.width * .5f;
         const auto base = rgb(0x838688);
         const auto white = rgb(0xe7e5da), yellow = rgb(0xf6a01c);
-        const float lift = r.deck ? .055f : .025f;
+        const float lift = r.pavementLift();
         const auto normal = simd_normalize(up - xyz(d) * ((r.y1 - r.y0) / len));
         const auto start = streetCorner(graph, r, r.from), finish = streetCorner(graph, r, r.to);
         const Point l0 = start.across, l1 = finish.across;
