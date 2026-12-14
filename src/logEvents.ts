@@ -505,6 +505,11 @@ export const LOG_EVENTS = {
    */
   pavements_failed: failedWith({ step: z.enum(["arrival", "released", "deckCheck", "plan"]) }),
   /**
+   * Signal poles stood in buildings that came after the streets were built (their tiles slower than
+   * the streets): the streets are built again once, now the buildings stand (main.ts checkPoleWalls).
+   */
+  signal_poles_rebuilt: info({ load: count, inBuildings: count }),
+  /**
    * PLATEAU's tiles failed for a streets load (a CDN slower than TILE_TIMEOUT_MS: the streets went up
    * without PLATEAU's carriageway and 歩道): the same streets are loaded again after `inMs`.
    */

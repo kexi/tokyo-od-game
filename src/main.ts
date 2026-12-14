@@ -1406,6 +1406,53 @@ async function main(): Promise<void> {
     for (const plan of under) plan.isStale = true;
     waitForWalls();
   };
+  /**
+   * Buildings that came since the signal poles were placed, looked at after the next physics step
+   * (a collider made now is hit by no ray before world.step).
+   */
+  const poleWallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
+  /** The streets load built again for poles in buildings: once a load, so it never loops. */
+  let polesRebuiltFor = -1;
+  let poleWallsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Poles found in buildings so far, while the rebuild waits for the buildings to stop coming. */
+  let polesInWalls = 0;
+  /**
+   * The wait (ms) for more buildings before the streets are built again for poles standing in
+   * them: the tiles come one by one, and each rebuild lays the streets (and their paving) again.
+   */
+  const POLE_WALLS_WAIT_MS = 5000;
+  const poleWallsCame = (centre: Vector3, radius: number) => {
+    poleWallsWaiting.push({ centre: centre.clone(), radius });
+    if (poleWallsTimer !== null) waitToRebuildPoles();
+  };
+  const waitToRebuildPoles = () => {
+    if (poleWallsTimer !== null) clearTimeout(poleWallsTimer);
+    const load = roadGraphLoad;
+    poleWallsTimer = setTimeout(() => {
+      poleWallsTimer = null;
+      // A streets load begun meanwhile places its poles round the buildings standing then.
+      const isSameLoad = load === roadGraphLoad && !roadsLoading && polesRebuiltFor !== load;
+      if (!isSameLoad) return;
+      polesRebuiltFor = load;
+      log("signal_poles_rebuilt", { load, inBuildings: polesInWalls });
+      polesInWalls = 0;
+      void buildRoadNetwork();
+    }, POLE_WALLS_WAIT_MS);
+  };
+  /**
+   * After a physics step with buildings waiting: if a signal pole stands in one of them (its head
+   * hanging from a wall), build the streets again once the buildings have stopped coming, so the
+   * poles are placed round them (the Mac: 銀座 15 → 4 車両用 poles in walls). Once a load.
+   */
+  const checkPoleWalls = () => {
+    const areas = poleWallsWaiting.splice(0);
+    const isDone = roadGraph === null || roadsLoading || polesRebuiltFor === roadGraphLoad;
+    if (isDone) return;
+    const inside = control.polesInBuildings(areas);
+    if (inside === 0) return;
+    polesInWalls += inside;
+    waitToRebuildPoles();
+  };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when
   // a hole lies in the area laid. While the streets are loading, their own install cuts the holes.
@@ -1677,6 +1724,7 @@ async function main(): Promise<void> {
     kerbside.wallsCame(centre, radius);
     chainSpots.wallsCame(centre, radius);
     planWallsCame(centre, radius);
+    poleWallsCame(centre, radius);
   };
   let places: Places | null = null;
   void fetch(`${import.meta.env.BASE_URL}data/places.json`)
@@ -4730,6 +4778,7 @@ async function main(): Promise<void> {
     }
     // Buildings that came over the sidewalk plan's 歩道 can be hit now that the world has stepped.
     if (steps > 0 && wallsWaiting.length > 0) checkWalls();
+    if (steps > 0 && poleWallsWaiting.length > 0) checkPoleWalls();
     vehicle.syncVisuals();
     // The charms feel the chassis' motion over the steps just taken (none: they stay as they are).
     mirrorCharms.update(vehicle.body, steps * world.timestep, cockpit.active);
