@@ -41,6 +41,10 @@ const EDGE_FOLLOW_MOST = 6;
 const SAME_PLACE = 3;
 /** Step (m) along which W4 finds where a break in the 歩道 begins and ends. */
 const GAP_STEP = 0.25;
+/** How far past the edge (m) W4 looks for a side street's carriageway across the 歩道's line. */
+const MOUTH_PROBE = 1;
+/** A street meeting at more than 30° to this one is a side street's mouth, not one alongside. */
+const MOUTH_SIN = Math.sin((30 * Math.PI) / 180);
 /** A side judged for fewer metres than this is too short to say a 歩道 is missing (W3). */
 const W3_JUDGED_LEAST = 10;
 
@@ -487,7 +491,9 @@ export function missingSidewalks(input: ShapeInput): ShapeViolation[] {
 /**
  * W4: a side that has a 歩道 (sidewalkShareMin of it) breaks off for more than sidewalkGapM away
  * from junctions and crossings: a run with no 歩道 between two runs with one (a run reaching the
- * judged part's end is a corner, not a gap). The value is the gap's length (m), at its middle.
+ * judged part's end is a corner, not a gap). A side street's mouth in the run is a junction too: what
+ * counts is the longest part of it on neither (holeIn). The value is that length (m), at the run's
+ * middle.
  */
 export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
   const out: ShapeViolation[] = [];
@@ -514,7 +520,7 @@ export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
       while (from - GAP_STEP > before.s && !isPaved(from - GAP_STEP)) from -= GAP_STEP;
       let to = (samples[b] as SideSample).s;
       while (to + GAP_STEP < after.s && !isPaved(to + GAP_STEP)) to += GAP_STEP;
-      const length = to - from + GAP_STEP;
+      const length = holeIn(input.graph, seg, side.side, half, from, to);
       if (round2(length) <= SHAPE_LIMITS.sidewalkGapM) continue;
       const mid = samples[Math.floor((a + b) / 2)] as SideSample;
       const at = outward(mid, side.side, half + 1);
@@ -526,6 +532,36 @@ export function sidewalkGaps(input: ShapeInput): ShapeViolation[] {
     }
   }
   return out;
+}
+
+/**
+ * The longest part (m) of a break from `from` to `to` along a side that is not another street's
+ * mouth: where a side street meets the street (often with no node between them on the lines), its
+ * carriageway crosses the 歩道's line, and the 歩道 rightly stops either side of it. What is left
+ * either side is the hole (a 歩道 stopping short of the corner). GAP_STEP to the step.
+ */
+function holeIn(
+  graph: RoadGraph,
+  seg: Segment,
+  side: 1 | -1,
+  half: number,
+  from: number,
+  to: number,
+): number {
+  const q = new Vector3();
+  const left = new Vector3();
+  let longest = 0;
+  let run = 0;
+  for (let s = from; s <= to + 1e-6; s += GAP_STEP) {
+    const { pos, dir } = graph.sample(seg, Math.min(seg.length, s));
+    q.copy(pos).add(leftOf(dir, side * (half + MOUTH_PROBE), left));
+    const isMouth = graph
+      .carriagewaysAt(q, 0, seg)
+      .some((o) => Math.abs(o.dir.x * dir.z - o.dir.z * dir.x) > MOUTH_SIN);
+    run = isMouth ? 0 : run + GAP_STEP;
+    longest = Math.max(longest, run);
+  }
+  return longest;
 }
 
 /**
