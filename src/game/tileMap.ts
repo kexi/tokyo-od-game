@@ -267,7 +267,8 @@ export class TileMapView {
       const press = this.press;
       this.press = null;
       const isQuick = press !== null && performance.now() - press.at < 800;
-      if (isTap && press && !press.moved && isQuick && this.pointers.size === 0) this.d.onTap(press.x, press.y);
+      if (isTap && press && !press.moved && isQuick && this.pointers.size === 0)
+        this.d.onTap(press.x, press.y);
     };
     canvas.addEventListener("pointerup", (e) => release(e, true));
     canvas.addEventListener("pointercancel", (e) => release(e, false));

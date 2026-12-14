@@ -226,7 +226,12 @@ export class WideMap {
 }
 
 /** A round badge with an emoji: 自宅, the destination. */
-function drawBadge(ctx: CanvasRenderingContext2D, p: { x: number; y: number }, mark: string, fill: string): void {
+function drawBadge(
+  ctx: CanvasRenderingContext2D,
+  p: { x: number; y: number },
+  mark: string,
+  fill: string,
+): void {
   ctx.save();
   ctx.beginPath();
   ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
