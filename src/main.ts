@@ -4176,6 +4176,9 @@ async function main(): Promise<void> {
   let appliedNight = -1;
   // Each step's collision starts, read once after the frame's steps (physics/collisionStarts.ts).
   const collisionStarts = new CollisionStarts(new RAPIER.EventQueue(true));
+  const maxPhysicsSteps = 4;
+  const beforeKmh = new Float64Array(maxPhysicsSteps);
+  const afterKmh = new Float64Array(maxPhysicsSteps);
   let lastLawCheck = 0;
   let lastDeckCheck = 0;
   /** Up on an expressway deck (over a river it is not adrift). */
@@ -4755,14 +4758,14 @@ async function main(): Promise<void> {
     input.onFoot = isOnFoot;
     const walk = input.readWalk();
     accumulator += dt;
-    // The car's own speed on the ground before this frame's steps, for traffic_contact where the
-    // blow left no record (vehicle.speedKmh() after the steps has the push in it).
-    const v0 = vehicle.body.linvel();
-    const ownKmhBeforeSteps = Math.hypot(v0.x, v0.z) * 3.6;
     vehicle.wetness = roadWetness(vehicle);
     noteVelocitiesBeforeSteps();
     let steps = 0;
-    while (accumulator >= world.timestep && steps < 4) {
+    while (accumulator >= world.timestep && steps < maxPhysicsSteps) {
+      // A frame can span several contacts. Its first and last velocities belong to
+      // different impacts, especially when the car stops or is pushed into a post.
+      const v0 = vehicle.body.linvel();
+      beforeKmh[steps] = Math.hypot(v0.x, v0.z) * 3.6;
       // Held while it is being put on its street after a start or a 移動, while it stands where a 移動
       // put it on a deck, and under the loading screen.
       const isHeldForStreet = needsStreetSpawn || isDeckHoldParked || arriving !== null;
@@ -4777,8 +4780,9 @@ async function main(): Promise<void> {
       taxi?.step(world.timestep);
       for (const unit of patrols) unit.step(world.timestep);
       if (isOnFoot && !frozen) walker.update(world.timestep, walk, env.isRaining());
-      collisionStarts.step(world);
+      const beganContact = collisionStarts.step(world);
       massContacts.afterStep(world.timestep);
+      if (beganContact) afterKmh[steps] = Math.abs(vehicle.speedKmh());
       accumulator -= world.timestep;
       steps++;
     }
@@ -4865,13 +4869,13 @@ async function main(): Promise<void> {
         ...(isRiding && { onBicycle: true as const }),
       });
     }
-    collisionStarts.drain((h1, h2) => {
+    collisionStarts.drain((h1, h2, contactStep) => {
       const other = h1 === vehicle.chassis.handle ? h2 : h2 === vehicle.chassis.handle ? h1 : null;
       if (other === null) return;
       const isCoolingDown = (contactCooldown.get(other) ?? 0) > now;
       if (isCoolingDown) return;
       contactCooldown.set(other, now + 3000);
-      const kmh = Math.abs(vehicle.speedKmh());
+      const kmh = afterKmh[contactStep];
       // A police unit: was it hit on purpose? (pursuitLaw.ts decides, conservatively.)
       const unit = patrols.find((u) => u.car.chassis.handle === other);
       // ゴッドモード: bumping a patrol car is not an offence the police take up.
@@ -4901,8 +4905,8 @@ async function main(): Promise<void> {
         what === "ground" ? kmh / 3.6 : (padImpact?.dvCar ?? kmh / 3.6),
       );
       // Kerbs and the ground are bumps, not accidents; nor is a blow the car took standing
-      // (vehicleBlow.ts: its own speed going in, from the mass contact's record or before the steps).
-      const own = ownKmhIntoBlow(record, ownKmhBeforeSteps);
+      // (vehicleBlow.ts: its own speed going in, from the mass contact's record or before this step).
+      const own = ownKmhIntoBlow(record, beforeKmh[contactStep]);
       const { isAccident, isStandingBump, blowKmh } = judgeVehicleBlow(what, kmh, own);
       if (isStandingBump)
         log("vehicle_bump", {
@@ -5239,8 +5243,7 @@ async function main(): Promise<void> {
             inJapanese(
               side === "left" ? "violationDetail.turnLeftNoSignal" : "violationDetail.turnRightNoSignal",
             ),
-            false,
-            signalRecord(indicatorSeen, now, watch, carPos),
+            { signal: signalRecord(indicatorSeen, now, watch, carPos) },
           );
       }
       // 合図 for changing lanes on a multi-lane road (the lane counted as laneCountedIn says), none
@@ -5253,14 +5256,9 @@ async function main(): Promise<void> {
           : null;
       const changedTo = counted ? laneChangeSide(laneHeld, counted) : null;
       if (isSignalOmitted(changedTo, now, indicatorSeen))
-        book(
-          VIOLATIONS.signalOmission,
-          now,
-          15000,
-          inJapanese("violationDetail.laneChangeNoSignal"),
-          false,
-          signalRecord(indicatorSeen, now),
-        );
+        book(VIOLATIONS.signalOmission, now, 15000, inJapanese("violationDetail.laneChangeNoSignal"), {
+          signal: signalRecord(indicatorSeen, now),
+        });
       laneHeld = counted;
       // 道路交通法 from the road and its signs (src/rules): 速度, 通行区分, 一方通行, 通行禁止, 徐行,
       // 転回禁止, 指定方向外進行禁止, 指定通行区分, 通行帯, 進路変更禁止, 信号と一時停止.
@@ -5777,7 +5775,7 @@ async function main(): Promise<void> {
       throttle,
     };
   };
-  const violationContext = (detail?: string): ViolationContext => {
+  const violationContext = (detail?: string, incidentKmh?: number): ViolationContext => {
     const p = vehicle.position();
     let junction = "";
     let best = 60;
@@ -5793,7 +5791,8 @@ async function main(): Promise<void> {
       place: [wardName, townName, junction && `（${junction}付近）`].filter(Boolean).join(" "),
       lat: lastGeo.lat,
       lon: lastGeo.lon,
-      kmh: Math.abs(mode === "foot" ? 0 : vehicle.speedKmh()),
+      // A pole can already have stopped the car by the time the ticket is issued.
+      kmh: incidentKmh ?? Math.abs(mode === "foot" ? 0 : vehicle.speedKmh()),
       limit: currentLimit,
       limitKind: currentLimitKind,
       detail,
@@ -5868,10 +5867,7 @@ async function main(): Promise<void> {
     now: number,
     cooldownMs?: number,
     detail?: string,
-    /** Seen by the units on the car rather than found at an accident (the chase's 安全運転義務違反). */
-    byPatrol = false,
-    /** A missed 合図: the indicators' record at the moment (violation_booked). */
-    signal?: SignalRecord,
+    evidence: { byPatrol?: boolean; signal?: SignalRecord; incidentKmh?: number } = {},
   ): ViolationRecord | null => {
     // ゴッドモード: waived, not booked (no record, points, stamp, police or post); the notice log
     // still names it once per offence.
@@ -5884,12 +5880,13 @@ async function main(): Promise<void> {
     }
     const started = performance.now();
     const booked = perf.time("violation.commit", () =>
-      law.commit(v, now, cooldownMs, violationContext(detail)),
+      law.commit(v, now, cooldownMs, violationContext(detail, evidence.incidentKmh)),
     );
     if (!booked) return null;
     pendingShots.push(booked);
     score = Math.max(0, score - booked.points * 50);
-    const isAccident = !byPatrol && (ACCIDENT_KINDS.has(booked.kind) || booked.kind.startsWith("injury"));
+    const isAccident =
+      !evidence.byPatrol && (ACCIDENT_KINDS.has(booked.kind) || booked.kind.startsWith("injury"));
     const carPos = vehicle.position();
     // Every violation is stamped as it happens, caught or not: the seal says what the driver did;
     // whether anyone saw it is the notice's line (and the ticket's, later).
@@ -5940,7 +5937,7 @@ async function main(): Promise<void> {
         speedKmh: c ? Math.round(c.kmh) : null,
         limitKmh: c?.limit,
         detail: c?.detail,
-        signal,
+        signal: evidence.signal,
       },
       span,
     );
@@ -6469,7 +6466,7 @@ async function main(): Promise<void> {
     setHazards: (on) => (controls.hazard = on),
     stopSite,
     law,
-    book: (v, detail) => book(v, gameNow(), 0, detail, true),
+    book: (v, detail, incidentKmh) => book(v, gameNow(), 0, detail, { byPatrol: true, incidentKmh }),
     notify: (kind, text) => notify(kind, text),
     toast,
     stamp: (title, text, big) => stamps.stamp(title, shortLabel(text), big),
@@ -7966,13 +7963,15 @@ async function main(): Promise<void> {
     if (autopilot) traceFrontPick("accident", autopilot.driver);
     const now = gameNow();
     lastCrashAt = now;
-    const careless = book(VIOLATIONS.safeDriving, now, 3000);
+    const bookAccident = (v: Violation, cooldownMs: number, detail?: string) =>
+      book(v, now, cooldownMs, detail, { incidentKmh: kmh });
+    const careless = bookAccident(VIOLATIONS.safeDriving, 3000);
     // A crash with the phone in hand is the 交通の危険 form of ながら運転 (6 points, no 反則金).
     if (phone.isInUse(now) && mode === "car")
-      book(VIOLATIONS.phoneDanger, now, 30000, inJapanese("violationDetail.phoneCrash"));
+      bookAccident(VIOLATIONS.phoneDanger, 30000, inJapanese("violationDetail.phoneCrash"));
     if (kind === "pedestrian") {
       // How badly they are hurt goes with the speed the blow gave them (Δv from both masses).
-      const injury = book(injuryViolation(impact ? impact.dvOther * 3.6 : kmh), now, 3000);
+      const injury = bookAccident(injuryViolation(impact ? impact.dvOther * 3.6 : kmh), 3000);
       // In a pursuit: 過失運転致傷 or 危険運転致傷 (自動車運転死傷処罰法), pursuitDirector.ts.
       pursuitDirector.onInjury(
         kmh,

@@ -1,7 +1,7 @@
 import type { Impact } from "../physics/massContacts";
 import { STANDING_KMH } from "./motion";
 
-/** Above this speed after the steps (km/h) a blow against anything but the ground is an accident. */
+/** Threshold for a blow (km/h), evaluated in the step in which contact begins. */
 export const ACCIDENT_KMH = 5;
 
 export type VehicleBlowJudgement = {
@@ -15,18 +15,17 @@ export type VehicleBlowJudgement = {
 
 /**
  * The player's car's own speed on the ground going into a blow (km/h): the mass contact's record
- * of the blow (its carSpeed, before the exchange), else the speed taken before this frame's steps.
- * Why not Vehicle.speedKmh(): it is read after the steps, so it holds the push the blow gave.
- * Why not impactAgainstMass's carSpeed: it is made from that same speed after the steps.
+ * of the blow (its carSpeed, before the exchange), else the speed before this physics step.
+ * Vehicle.speedKmh() and impactAgainstMass's carSpeed already include the push from the blow.
  */
-export function ownKmhIntoBlow(record: Pick<Impact, "carSpeed"> | null, kmhBeforeSteps: number): number {
-  return record ? record.carSpeed * 3.6 : kmhBeforeSteps;
+export function ownKmhIntoBlow(record: Pick<Impact, "carSpeed"> | null, kmhBeforeStep: number): number {
+  return record ? record.carSpeed * 3.6 : kmhBeforeStep;
 }
 
 /**
  * Whether a blow between the player's car and something (`what`: hitKind's "ground", "vehicle", a
  * wall, a post…) is the driver's accident: as before, not the ground and above ACCIDENT_KMH by the
- * speed after the steps (`kmhAfter`; against a post, the speed going in when higher); and now also the car moving by its own speed going into the
+ * speed after this step (`kmhAfter`, against a post the higher of entry and exit speeds) and the car moving into the
  * blow (`ownKmhBefore` above STANDING_KMH, motion.ts), from wherever it was hit.
  *
  * Why the car's own speed: a car standing at a red light, run into from behind and pushed to
