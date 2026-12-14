@@ -1,5 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { MASSIVE_SOLVER_GROUPS } from "./groups";
+import rules from "./vehicleRules.json";
 
 /**
  * Collisions between the dynamic cars (the player's, the robotaxi, the police: Vehicle) and the
@@ -113,8 +114,9 @@ export class MassiveBody {
  */
 export function restitution(closing: number, kind: MassiveBody["kind"]): number {
   if (kind === "person") return 0;
-  const kmh = closing * 3.6;
-  return Math.max(0.1, Math.min(0.4, 0.4 - ((kmh - 5) / 35) * 0.3));
+  const { lowKmh, highKmh, lowSpeedBounce, highSpeedBounce } = rules.impact;
+  const fraction = Math.min(1, Math.max(0, (closing * 3.6 - lowKmh) / (highKmh - lowKmh)));
+  return (1 - fraction) * lowSpeedBounce + fraction * highSpeedBounce;
 }
 
 /**
