@@ -55,8 +55,9 @@ const noXw = { lines: [], ends: [] };
  *   sidewalk plan's where PLATEAU draws none (sidewalkPlan.ts, 90 km of 2–3.5 m 歩道 here). W2 0;
  *   W3 34 (139 on PLATEAU's alone: the plan gives a 5.5 m street not on PLATEAU's carriageway its
  *   歩道; the 34 are sides where another street, a fold of the street, LOD2's road areas or
- *   PLATEAU's own lie in the way); W4 45 (11 on PLATEAU's alone: the plan's 歩道 stops where another
- *   carriageway is beside it); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high, lower only in
+ *   PLATEAU's own lie in the way); W4 34 (10 on PLATEAU's alone: the plan's 歩道 stops where another
+ *   carriageway is beside it; 45 before a side street's mouth stopped counting as a break and the
+ *   plan stopped cutting its 歩道 for a side street ending just past it, 2026-12-14); W5 0 (no heights); K1 0 (every 歩道 is drawn KERB high, lower only in
  *   a cut-down, which K1 does not judge); S4 57 with the plan (56 without): one 5 m² piece at a bend
  *   of a 4.9 km line.
  * - K2 1 (2026-12-13, kerbCutDowns.ts): each 横断歩道 lowers the paving to a 2 cm step out to 3 m

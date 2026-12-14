@@ -130,6 +130,7 @@ import {
   type PavementPolygon,
   Pavements,
   PavementTiles,
+  plateauRetryIn,
   type RoadAreaPolygon,
 } from "./world/pavements";
 import { PavingCompute } from "./world/pavingCompute";
@@ -1087,6 +1088,13 @@ async function main(): Promise<void> {
    * and a 移動 within 300 m of it read no streets (the screen waited out its 20 s, the car its kerbs' 10 s).
    */
   let needsRoadReload = false;
+  /**
+   * Reloads of the streets asked since PLATEAU's tiles last came whole or the car's moves brought a
+   * load of their own (plateauRetryIn).
+   */
+  let plateauRetries = 0;
+  /** The next streets load is a reload for PLATEAU's failed tiles (keeps plateauRetries). */
+  let isPlateauRetryNext = false;
   const roadBuilder = new RoadNetworkBuilder();
   const roadUpdates = new SerialWork();
   /** How far from the streets' load centre a new hole is taken to lie in the area laid (3 × 3 z16 tiles). */
@@ -1930,6 +1938,9 @@ async function main(): Promise<void> {
     if (roadsLoading) return;
     roadsLoading = true;
     needsRoadReload = false;
+    // A load of its own (not a reload for failed tiles): its tiles get their own tries.
+    if (!isPlateauRetryNext) plateauRetries = 0;
+    isPlateauRetryNext = false;
     const load = ++roadLoadSerial;
     roadRevision++;
     roadBuilder.invalidate();
@@ -1958,6 +1969,21 @@ async function main(): Promise<void> {
         roadAreas = plateauRoads?.areas ?? null;
         roadAreasLod1Failed = plateauRoads?.lod1Failed ?? false;
         roadPaving = plateauRoads ? plateauPaving : null;
+        // A PLATEAU tile that timed out (its CDN slow: 3–5 s a tile, past 15 s at times) leaves the
+        // streets without its carriageway and 歩道 here until the next load: load them again soon.
+        const missing = plateauRoads === null ? "lod2" : plateauRoads.lod1Failed ? "lod1" : null;
+        if (missing === null) plateauRetries = 0;
+        const inMs = missing === null ? null : plateauRetryIn(plateauRetries);
+        if (missing !== null && inMs !== null) {
+          plateauRetries++;
+          log("plateau_retry_scheduled", { load, attempt: plateauRetries, inMs, missing });
+          window.setTimeout(() => {
+            const isSameLoad = load === roadLoadSerial;
+            if (!isSameLoad) return;
+            isPlateauRetryNext = true;
+            needsRoadReload = true;
+          }, inMs);
+        }
         roadDataCenter = { lat, lon };
         roadDataLoad = load;
         return buildRoadNetwork();
