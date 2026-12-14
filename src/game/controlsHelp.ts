@@ -150,6 +150,7 @@ export function keyRows(prefs: Pick<ControlPrefs, "layout" | "assist">): Array<[
     [key("taxi"), t("help.taxi")],
     [key("phoneZoom"), t("help.phoneZoom")],
     [`${key("nav")} / ${key("minimap")}`, t("help.navMap")],
+    [key("wideMap"), t("help.wideMap")],
     [`${key("tv")} / ${key("tvChannel")}`, t(assist === "easy" ? "help.tvEasy" : "help.tvReal")],
     [key("pause"), t("help.pause")],
     [key("reset"), t("help.reset")],

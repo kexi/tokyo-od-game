@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AreaIndex, type AreaFile } from "../src/geo/areas";
+import { pointValue, searchOnlySpots, startSpots } from "../src/game/startMap";
 import {
   areaOutline,
   fromScreen,
@@ -9,16 +10,13 @@ import {
   lonAt,
   nearestSpot,
   panBy,
-  pointValue,
-  searchOnlySpots,
-  startSpots,
   tilesInView,
   toScreen,
   worldX,
   worldY,
   zoomAround,
   type View,
-} from "../src/game/startMap";
+} from "../src/game/tileMap";
 import { listedStart, readStart, START_ENTRANCES, START_LANDMARKS } from "../src/game/startPoint";
 import { searchPlaces } from "../src/game/warp";
 

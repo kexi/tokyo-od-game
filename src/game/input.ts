@@ -31,6 +31,7 @@ export type Action =
   | "pause"
   | "nav"
   | "minimap"
+  | "wideMap"
   | "screenshot"
   | "replay"
   | "warp"
@@ -49,7 +50,8 @@ export type KeyLayout = "wasd" | "ccd";
  * Ctrl look left/right, Z look back, F the phone, M the navigation, O the small map, P pause,
  * R reset, F12 screenshot. The game's own actions sit on keys City Car Driving leaves free:
  * A 自動運転, Q 乗降, N 目的地, T 時間帯, Y 天気, I 出典, Home 帰宅, F1 操作, F2 地面, F8 音,
- * U タクシー, 3 / 4 ナビのテレビ・チャンネル; Esc closes what is open, or opens 設定.
+ * U タクシー, 3 / 4 ナビのテレビ・チャンネル, Shift+F スマホ拡大, Shift+O 広域地図; Esc closes what is
+ * open, or opens 設定.
  */
 const CCD_ACTIONS: Record<string, Action> = {
   KeyR: "reset",
@@ -101,6 +103,8 @@ const WASD_ACTIONS: Record<string, Action> = Object.fromEntries([
 /** Shift + a key, in both layouts (Shift alone still runs on foot). */
 const SHIFT_ACTIONS: Record<string, Action> = {
   KeyF: "phoneZoom",
+  // 広域地図: the small map's key (O) with Shift.
+  KeyO: "wideMap",
 };
 
 /**
