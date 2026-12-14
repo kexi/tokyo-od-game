@@ -1,4 +1,5 @@
 #pragma once
+#include "PhysicsRules.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -109,16 +110,30 @@ struct Ticket {
 };
 struct Driver {
     Pose car;
-    int layer = 0;
-    float speed = 0, acceleration = 0, steering = 0, stopped = 0, brakeHeld = 0;
+    Point positionRemainder;
+    int layer = 0, occupants = 1;
+    float speed = 0, acceleration = 0, steering = 0, brakeHeld = 0;
+    float lateralSpeed = 0, yawRate = 0, grade = 0, skid = 0;
+    float longitudinalAccel = 0, lateralAccel = 0;
+    float bank = 0, verticalSpeed = 0, pitchRate = 0, rollRate = 0;
+    bool braking = false, reversing = false;
     bool engine = true, belt = true, high = false, hazards = false, blinking = false;
     int lights = 0, wipers = 0, indicator = 0;
     float indicatorTurn = 0, wiperPhase = 0;
     float rpm() const;
+    const physics::Spec& spec() const { return car.model == "taxi" ? physics::jpnTaxi : physics::playerCar; }
+    float mass() const { return spec().curbKg + occupants * physics::adultKg; }
+    float groundSpeed() const { return std::sqrt(speed * speed + lateralSpeed * lateralSpeed); }
+    Point velocity() const {
+        const auto d = heading(car.yaw);
+        return d * speed + left(d) * lateralSpeed;
+    }
+    void halt();
     void advance(const Controls& input, float dt, float rain);
     float steerTowards(const Guidance& guide) const;
     void follow(float targetSpeed, float turn, float dt, float rain);
     void updateBody(const City& city, float dt);
+    void refitWheels(const City& city);
     bool illuminated(float hour, float rain, bool tunnel) const;
     void updateLights(float seconds, float hour, float rain, bool onBrake, bool tunnel);
 };
@@ -169,8 +184,9 @@ struct Game {
     string address, street, notice, query, spoken, subtitle;
     uint64_t ticks = 0;
     static constexpr int frequency = 120;
-    float noticeTime = 0, seconds = 0, menuTime = 0, dayDistance = 0, zoom = 1, orbit = 0, tilt = 0,
-          walkYaw = 0, walkPhase = 0;
+    double dayDistance = 0;
+    float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
+          walkPhase = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0, stuck = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
     RoadForm form = RoadForm::Street;
@@ -207,9 +223,10 @@ struct Game {
 
   private:
     void resetOnRoad(const Match& spawn);
-    float viewYaw = 0, turnReset = 0, stepTime = 0, flowTime = 0, statusTime = 0, routeTime = 0,
-          historyTime = 0;
-    float lastImpact = -10, forget = 0, lastSpoken = 0, stationary = 0;
+    double pendingTicks = 0;
+    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    float lastImpact = -10;
+    float forget = 0, lastSpoken = 0, stationary = 0;
     float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
     Point lastSample{};
     std::map<int, float> stops;

@@ -243,6 +243,62 @@
             "steer": {
               "type": "number"
             },
+            "physics": {
+              "type": "object",
+              "description": "Motion of the driven car on the last 120 Hz step. Lateral motion and yaw are positive to the left. Grade is rise per horizontal metre, positive uphill.",
+              "properties": {
+                "massKg": { "type": "number", "exclusiveMinimum": 0 },
+                "occupants": { "type": "integer", "minimum": 0 },
+                "groundMps": { "type": "number", "minimum": 0 },
+                "reversing": { "type": "boolean" },
+                "lateralMps": { "type": "number" },
+                "yawRateRadS": { "type": "number" },
+                "longitudinalMps2": { "type": "number" },
+                "lateralMps2": { "type": "number" },
+                "grade": { "type": "number" },
+                "crossSlope": { "type": "number", "description": "Rise per metre to the left." },
+                "verticalMps": { "type": "number" },
+                "wheels": {
+                  "type": "array",
+                  "description": "Front right, front left, rear right, rear left. Compression is positive towards the chassis.",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "steerRad": { "type": "number" },
+                      "spinRad": { "type": "number" },
+                      "compressionM": { "type": "number" }
+                    },
+                    "required": ["steerRad", "spinRad", "compressionM"],
+                    "additionalProperties": false
+                  }
+                },
+                "steerRad": { "type": "number" },
+                "pitchRad": { "type": "number" },
+                "rollRad": { "type": "number" },
+                "braking": { "type": "boolean" }
+              },
+              "required": [
+                "massKg",
+                "occupants",
+                "groundMps",
+                "reversing",
+                "lateralMps",
+                "yawRateRadS",
+                "longitudinalMps2",
+                "lateralMps2",
+                "grade",
+                "crossSlope",
+                "verticalMps",
+                "wheels",
+                "steerRad",
+                "pitchRad",
+                "rollRad",
+                "braking"
+              ],
+              "additionalProperties": false
+            },
             "lights": {
               "type": "integer"
             },

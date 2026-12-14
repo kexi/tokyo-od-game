@@ -71,7 +71,7 @@ void drawUnderpass(Mesh& mesh, const City& city, const Road& r, int asphalt, flo
         mesh.quad(xyz(mix(a, b, u), r.y0 + y), xyz(mix(a, b, v), r.y0 + y), xyz(mix(d, c, v), r.y1 + y),
                   xyz(mix(d, c, u), r.y1 + y), color, kind, normal, kind == Asphalt ? asphalt : 0);
     };
-    strip(0, 1, .025f, rgb(r.underground ? 0x65686b : 0x808387), Asphalt);
+    strip(0, 1, r.pavementLift(), rgb(r.underground ? 0x65686b : 0x808387), Asphalt);
     const int lanes = std::max(1, r.forward + r.backward);
     for (int i = 0; i <= lanes; ++i) {
         const bool median = i == r.forward && r.backward && i > 0;

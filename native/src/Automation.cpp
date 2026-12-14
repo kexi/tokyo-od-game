@@ -731,6 +731,11 @@ Json Automation::state() const {
     const auto pos = g.position();
     const Geo geo = unproject(pos);
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
+    auto wheels = Json::array();
+    for (const auto& wheel : d.car.wheels)
+        wheels.push_back({{"steerRad", rounded(wheel.steer, 10000)},
+                          {"spinRad", rounded(wheel.spin, 10000)},
+                          {"compressionM", rounded(wheel.compression, 10000)}});
     const auto choice = g.typing() && g.rows()      ? g.item(g.selected).name
                         : g.screen == Screen::Title ? catalog.starts.at(g.start).name
                                                     : "";
@@ -764,6 +769,23 @@ Json Automation::state() const {
               {"autopilot", g.automatic},
               {"camera", cameras[g.camera]},
               {"steer", rounded(d.steering)},
+              {"physics",
+               {{"massKg", d.mass()},
+                {"occupants", d.occupants},
+                {"groundMps", rounded(d.groundSpeed())},
+                {"reversing", d.reversing},
+                {"lateralMps", rounded(d.lateralSpeed)},
+                {"yawRateRadS", rounded(d.yawRate, 10000)},
+                {"longitudinalMps2", rounded(d.longitudinalAccel)},
+                {"lateralMps2", rounded(d.lateralAccel)},
+                {"grade", rounded(d.grade, 10000)},
+                {"crossSlope", rounded(d.bank, 10000)},
+                {"verticalMps", rounded(d.verticalSpeed)},
+                {"wheels", std::move(wheels)},
+                {"steerRad", rounded(d.car.steer, 10000)},
+                {"pitchRad", rounded(d.car.pitch, 10000)},
+                {"rollRad", rounded(d.car.roll, 10000)},
+                {"braking", d.braking}}},
               {"lights", d.lights},
               {"highBeam", d.high},
               {"headlights", d.illuminated(g.prefs.hour(), g.prefs.rain(g.environment.weather),

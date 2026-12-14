@@ -1,81 +1,6 @@
 #include "Game.hpp"
 
 namespace tokyo {
-namespace {
-constexpr float wheelbase = 2.7f, playerMass = 1390 + 70, topSpeed = 110 / 3.6f;
-float steeringLock(float speed) {
-    return .55f / (1 + std::abs(speed) / 18);
-}
-float driveForce(float speed) {
-    const float v = std::max(0.f, speed);
-    const float grip = .45f * 9.81f * playerMass;
-    const float power = 107000 * .85f / std::max(v, 10.f);
-    const float drag = .5f * 1.2f * .65f * v * v;
-    return std::max(0.f, std::min(grip, power) - drag) * saturate((topSpeed - v) / (topSpeed * .15f));
-}
-float slow(float speed, float amount) {
-    return std::copysign(std::max(0.f, std::abs(speed) - amount), speed);
-}
-} // namespace
-void Driver::follow(float targetSpeed, float turn, float dt, float rain) {
-    Controls input;
-    input.turn = turn;
-    const float diff = targetSpeed - speed;
-    if (diff > .02f)
-        input.throttle = clamp(diff * .8f, .04f, .9f);
-    if (diff < -.19f)
-        input.brake = clamp(-diff * .67f, .07f, 1.f);
-    input.handbrake = targetSpeed < .08f && speed < .2f;
-    advance(input, dt, rain);
-}
-void Driver::advance(const Controls& input, float dt, float rain) {
-    const float before = speed;
-    const float grip = 1 - rain * .22f;
-    const float brakePower = 8.f * grip;
-    const bool reversing = input.brake > .1f && speed <= .01f && engine;
-    brakeHeld = reversing ? brakeHeld + dt : 0;
-    const bool braking =
-        input.handbrake || (input.brake > 0 && speed > 0) || (input.throttle > 0 && speed < 0);
-    if (braking) {
-        const float weight = input.handbrake ? 1.5f : std::max(input.throttle, input.brake);
-        speed = slow(speed, brakePower * weight * dt);
-    } else if (input.throttle > 0 && engine) {
-        speed += std::min(driveForce(speed) / playerMass, 4.6f * grip) * input.throttle * dt;
-    } else if (reversing && (speed < -.1f || brakeHeld > .38f)) {
-        speed = std::max(-6.f, speed - 2.5f * input.brake * dt);
-    } else {
-        speed = slow(speed, (.77f + std::abs(speed) * .12f) * dt);
-    }
-    acceleration = approach(acceleration, (speed - before) / dt, dt, 12);
-    steering = approach(steering, input.turn, dt, 8);
-    car.steer = steeringLock(speed) * steering;
-    const float requested = speed * std::tan(car.steer) / wheelbase;
-    const float maxYaw = 8.9f * grip / std::max(std::abs(speed), .1f);
-    const float rate = clamp(requested, -maxYaw, maxYaw);
-    car.p += heading(car.yaw + rate * dt * .5f) * (speed * dt);
-    car.yaw = std::remainder(car.yaw + rate * dt, 2 * pi);
-    car.roll = approach(car.roll, rate * speed * .007f, dt, 6);
-    car.spin = std::remainder(car.spin + speed * dt / .36f, 2 * pi);
-    if (indicator) {
-        indicatorTurn -= rate * dt * indicator;
-        if (indicatorTurn > .55f && std::abs(steering) < .08f)
-            indicator = 0;
-    }
-}
-void Driver::updateBody(const City& city, float dt) {
-    const Point d = heading(car.yaw);
-    const auto match = city.graph.locate(car.p, 22, {}, car.height, false, layer);
-    const bool supported = match && match.gap <= city.graph.roads[match.step.edge].width * .5f + .4f;
-    layer = supported ? city.graph.roads[match.step.edge].layer() : 0;
-    const float ground =
-        supported ? city.graph.roads[match.step.edge].height(car.p) : city.surfaceHeight(car.p);
-    const float front = city.roadHeight(car.p + d * 1.35f, ground, layer),
-                back = city.roadHeight(car.p - d * 1.35f, ground, layer);
-    const float slope = clamp((front - back) / wheelbase, -.22f, .22f);
-    const float target = ground + .062f;
-    car.height = std::max(target - .08f, approach(car.height, target, dt, 29));
-    car.pitch = approach(car.pitch, -std::atan(slope) - acceleration * .0036f, dt, 10);
-}
 float Driver::rpm() const {
     if (!engine)
         return 0;
@@ -91,7 +16,7 @@ void Driver::updateLights(float seconds, float hour, float rain, bool onBrake, b
     const bool active = illuminated(hour, rain, tunnel);
     blinking = std::fmod(seconds, .76f) < .38f && (hazards || indicator != 0);
     car.lights = F4{active ? (high ? 2.f : 1.f) : 0.f, onBrake ? 1.f : 0.f,
-                    blinking ? (hazards ? 2.f : float(indicator)) : 0.f, speed < -.03f ? 2.f : 0.f};
+                    blinking ? (hazards ? 2.f : float(indicator)) : 0.f, reversing ? 2.f : 0.f};
 }
 Ticket speedTicket(int excess, bool deck) {
     if (excess <= 0)
@@ -126,7 +51,7 @@ void Game::book(const string& name, int points, int fine, float cooldown) {
                       {"points", points},
                       {"fine", fine},
                       {"town", address},
-                      {"kmh", std::abs(driver.speed) * 3.6f},
+                      {"kmh", driver.groundSpeed() * 3.6f},
                       {"limit", limit},
                       {"pilot", automatic}});
 }
@@ -135,7 +60,7 @@ void Game::checkRules(Point before, float dt) {
         return;
     const auto& car = driver.car;
     const auto d = direction();
-    const float kmh = std::abs(driver.speed) * 3.6f;
+    const float kmh = driver.groundSpeed() * 3.6f;
     const auto& graph = city->graph;
     const auto m = graph.locate(car.p, 21, d, car.height, false, driver.layer);
     if (!m)
@@ -170,7 +95,7 @@ void Game::checkRules(Point before, float dt) {
     if (!driver.belt && kmh > 7)
         book("シートベルト未着用", 1, 0, 60);
     if (road.noUturn && moving && std::abs(driver.steering) > .36f) {
-        reverseTurn += driver.speed * std::tan(driver.car.steer) / wheelbase * dt;
+        reverseTurn += driver.yawRate * dt;
         if (std::abs(reverseTurn) > 2.7f) {
             book("転回禁止違反", 2, 7000);
             reverseTurn = 0;
@@ -293,15 +218,6 @@ void Game::navigate() {
         lastSpoken = seconds;
     }
 }
-float Driver::steerTowards(const Guidance& guide) const {
-    const float look = clamp(3.f + speed * .52f, 3.8f, 11.5f);
-    const Point target = guide.route.sample(guide.along + look);
-    const float bearing = angleDelta(car.yaw, yawOf(target - car.p));
-    const float wheel =
-        std::atan2(2 * wheelbase * std::sin(bearing), std::max(2.7f, distance(target, car.p)));
-    const float lock = steeringLock(speed);
-    return clamp(wheel / lock, -1.f, 1.f);
-}
 void Game::pilot(float dt) {
     if (guide.route.empty()) {
         automatic = false;
@@ -329,6 +245,7 @@ void Game::movement(float dt) {
     }
     auto& car = driver.car;
     const Pose before = car;
+    const auto previousRemainder = driver.positionRemainder;
     if (automatic && keys.manual() && !inTaxi()) {
         automatic = false;
         say("手動運転に切り替えました");
@@ -341,19 +258,19 @@ void Game::movement(float dt) {
         driver.advance(keys, dt, prefs.rain(environment.weather));
     if (squared(car.p - city->center) > 1100 * 1100 && !relocation) {
         car = before;
-        driver.speed = 0;
+        driver.halt();
         refresh = true;
         say("周辺の道路を読み込んでいます");
         return;
     }
-    const float displacement = distance(car.p, before.p);
+    const float displacement = length((car.p - before.p) + (driver.positionRemainder - previousRemainder));
     if (displacement > .00001f) {
         const auto dir = direction();
         const bool obstacle = city->collision(car.p, dir, car.height);
         const auto hit = traffic.collision(car);
         if (obstacle || hit) {
             const bool pilotAtImpact = automatic;
-            const float impact = std::abs(driver.speed);
+            const float impact = driver.groundSpeed();
             car = before;
             if (automatic && obstacle) {
                 automatic = false;
@@ -386,8 +303,7 @@ void Game::movement(float dt) {
                 } else
                     say("接触しました　後退または R で復帰", true);
             }
-            driver.speed = 0;
-            driver.acceleration = 0;
+            driver.halt();
             return;
         }
         didMove = true;
@@ -395,7 +311,7 @@ void Game::movement(float dt) {
         record.distance += displacement;
         taxiDistance += inTaxi() ? displacement : 0;
     }
-    if (inTaxi() && driver.speed < 10 / 3.6f)
+    if (inTaxi() && driver.groundSpeed() < 10 / 3.6f)
         taxiDistance += dt * 232 / 85;
     driver.updateBody(*city, dt);
     checkRules(before.p, dt);
@@ -413,9 +329,7 @@ void Game::tick(float dt) {
     } else
         movement(dt);
     driver.updateLights(seconds, prefs.hour(), prefs.rain(environment.weather),
-                        keys.brake > 0 || keys.handbrake || driver.acceleration < -1.55f ||
-                            std::abs(driver.speed) < .01f,
-                        form == RoadForm::Tunnel);
+                        driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     if (driver.wipers || driver.wiperPhase > 0) {
         driver.wiperPhase += dt * (driver.wipers == 2 ? 1.38f : .81f);
         if (driver.wiperPhase >= 1)
@@ -442,7 +356,7 @@ void Game::tick(float dt) {
             }
         }
     }
-    const bool idle = driver.engine && !walking && !automatic && !inTaxi() && std::abs(driver.speed) < .06f;
+    const bool idle = driver.engine && !walking && !automatic && !inTaxi() && driver.groundSpeed() < .06f;
     stationary = idle ? stationary + dt : 0;
     if (stationary >= 75) {
         say("停車中は E でエンジンを停止できます");
@@ -450,7 +364,7 @@ void Game::tick(float dt) {
     }
     viewYaw += angleDelta(viewYaw, driver.car.yaw) * (1 - std::exp(-dt * 7));
     turnReset -= dt;
-    if (turnReset < 0 && std::abs(driver.speed) > 1) {
+    if (turnReset < 0 && driver.groundSpeed() > 1) {
         orbit = approach(orbit, 0, dt, 2);
         tilt = approach(tilt, 0, dt, 2);
     }
@@ -466,7 +380,7 @@ void Game::tick(float dt) {
             const float gap = distance(position(), mission->destination.p);
             const bool atEnd = !guide.route.empty() && guide.remaining() < 2;
             const bool nearby = gap < 22 || (!mission->seconds && atEnd && gap < 180);
-            const bool stopped = std::abs(driver.speed) < .01f;
+            const bool stopped = driver.groundSpeed() < .01f;
             const bool done = nearby && (!automatic || (atEnd && stopped));
             if (done)
                 arrive();
@@ -514,11 +428,17 @@ void Game::update(float elapsed) {
     if (!playing() || relocation)
         return;
     constexpr float dt = 1.f / frequency;
-    stepTime += clamp(elapsed, 0.f, .1f);
-    while (stepTime >= dt && playing()) {
+    // Frame times arrive as floats. Snap within float roundoff at a tick boundary,
+    // otherwise 50 Hz can apply the next input to tick 120 instead of tick 121.
+    pendingTicks += double(clamp(elapsed, 0.f, .1f)) * frequency;
+    constexpr double tolerance = 1e-5;
+    while (pendingTicks >= 1 - tolerance && playing()) {
         tick(dt);
-        stepTime -= dt;
+        pendingTicks -= 1;
     }
+    const bool discard = pendingTicks < tolerance || !playing();
+    if (discard)
+        pendingTicks = 0;
 }
 float Game::replayProgress() const {
     return replay.empty() ? 0 : replayTime * 10 / replay.size();
@@ -528,6 +448,8 @@ Frame Game::frame() const {
         return replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
     Frame result;
     result.car = driver.car;
+    if (inTaxi())
+        result.car.model = "taxiHi";
     result.clock = seconds;
     result.speed = driver.speed;
     result.hour = prefs.hour();
@@ -571,7 +493,7 @@ Frame Game::frame() const {
     } else if (mode == 3) {
         result.camera = {xyz(p - d * 8, y + 46 * zoom), xyz(p + d * 4, y), 50};
     } else {
-        float range = zoom * (mode == 4 ? 13.5f : title ? 8.9f : 8.f) + std::abs(driver.speed) * .044f;
+        float range = zoom * (mode == 4 ? 13.5f : title ? 8.9f : 8.f) + driver.groundSpeed() * .044f;
         const float elevation = mode == 4 ? 6.2f : title ? 2.02f : 3.18f;
         Point eyePoint = p - d * range;
         const Point focus = p + d * (title ? 6.5f : 7.8f);
@@ -587,7 +509,7 @@ Frame Game::frame() const {
         if (const auto roof = city->tunnelRoof(eyePoint, y + 1))
             eyeY = std::min(eyeY, *roof - .42f);
         result.camera = {xyz(eyePoint, eyeY), xyz(focus, y + (title ? 1.44f : 1.04f)),
-                         title ? 48.f : 52.f + std::abs(driver.speed) * .21f};
+                         title ? 48.f : 52.f + driver.groundSpeed() * .21f};
     }
     const auto eye = result.camera.eye;
     result.sheltered = city->tunnelRoof({eye.x, eye.z}, eye.y).has_value();

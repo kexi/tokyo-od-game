@@ -222,7 +222,7 @@ struct Overlay::Painter {
     }
     void gauge() {
         const float x = w - 137, y = h - 143;
-        const auto speed = std::abs(game.driver.speed * 3.6f);
+        const auto speed = game.driver.groundSpeed() * 3.6f;
         const int limit = game.limit;
         const bool fast = limit && speed > limit;
         paint.circle(x, y + 4, 108, 0x03070c, .22f);
@@ -245,9 +245,9 @@ struct Overlay::Painter {
         }
         paint.text(num(int(std::round(speed))), x, y + 12, 62, fast ? red : white, Font::Number, Middle);
         paint.text("km/h", x, y + 33, 13, dim, Font::Mono, Middle);
-        paint.text(game.driver.engine ? (game.driver.speed < -.05f ? "R"
-                                         : game.keys.handbrake     ? "P"
-                                                                   : "D")
+        paint.text(game.driver.engine ? (game.driver.reversing ? "R"
+                                         : game.keys.handbrake ? "P"
+                                                               : "D")
                                       : "OFF",
                    x, y - 38, 16, accent, Font::Mono, Middle);
         if (limit) {
@@ -680,7 +680,7 @@ bool Overlay::activate(Game& game, float u, float v) const {
         game.relocation = place;
         game.stopGuide();
         game.didMove = false;
-        game.driver.speed = 0;
+        game.driver.halt();
         game.setScreen(game.previous == Screen::Title ? Screen::Title : Screen::Road);
     } else {
         game.guideTo(place);

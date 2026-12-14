@@ -12,6 +12,7 @@ set(DRIVE_OUTPUT_DIR "${ROOT}/out" CACHE PATH "Directory for the application and
 include(Dependencies.cmake)
 include(EventList.cmake)
 include(StreetRules.cmake)
+include(PhysicsRules.cmake)
 
 # Match the Web driver's length allowances (rounded for trucks) and actual model widths.
 read_rules(driving game/autoTraffic)
@@ -67,6 +68,7 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
     CONTENT "#pragma once\n#include <cstdint>\nnamespace tokyo { enum Surface : std::uint32_t { ${CMAKE_MATCH_1} }; }\n" @ONLY)
 
 add_library(drive STATIC
+    src/Vehicle.cpp src/Suspension.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/City.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Facade.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/StreetPlan.cpp src/Waterways.cpp src/RiverCrossings.cpp)
@@ -166,7 +168,7 @@ if(TARGET install-sky)
 endif()
 
 enable_testing()
-add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp)
+add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Physics.cpp tests/PhysicsSweep.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 add_test(NAME drive-tests COMMAND drive-tests "${resources}")
 add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")

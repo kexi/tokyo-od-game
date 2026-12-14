@@ -294,14 +294,28 @@ Step Route::stepAt(float s) const {
     return source[std::min(size_t(i - at.begin()), source.size() - 1)];
 }
 Point Route::sample(float s) const {
+    size_t next = 0;
+    return sample(s, next);
+}
+Point Route::sample(float s, size_t& next) const {
     if (path.empty())
         return {};
     if (s <= 0)
         return path.front();
     if (s >= length())
         return path.back();
-    const auto i = size_t(std::upper_bound(at.begin(), at.end(), s) - at.begin());
-    return mix(path[i - 1], path[i], (s - at[i - 1]) / (at[i] - at[i - 1]));
+    // A quarter-metre preview usually stays on the same segment. The
+    // cursor is only a hint, including after a jump or a route change.
+    const bool same = next > 0 && next < at.size() && at[next - 1] <= s && s < at[next];
+    if (!same) {
+        const bool adjacent = next < at.size() - 1 && at[next] <= s && s < at[next + 1];
+        next = adjacent ? next + 1 : size_t(std::upper_bound(at.begin(), at.end(), s) - at.begin());
+    }
+    return mix(path[next - 1], path[next], (s - at[next - 1]) / (at[next] - at[next - 1]));
+}
+Point Route::tangent(float s) const {
+    s = clamp(s, 0.f, length());
+    return unit(sample(s + tangentReach) - sample(s - tangentReach));
 }
 float Route::project(Point p, float lower, float upper) const {
     float best = 1e20f, result = 0;
@@ -359,7 +373,9 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     for (size_t i = 1; i < legs.size(); ++i) {
         const auto& a = legs[i - 1];
         const auto& b = legs[i];
-        const float turn = 1 - dot(a.dir, b.dir);
+        // A rounded unit vector can have a squared norm just above one.
+        // A NaN trim on a width change reverses the previous bend's interval.
+        const float turn = 1 - clamp(dot(a.dir, b.dir), -1.f, 1.f);
         const float shift = std::abs(a.offset - b.offset);
         if (turn < .013f && shift < .18f)
             continue;

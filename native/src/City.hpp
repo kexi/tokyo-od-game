@@ -174,6 +174,8 @@ struct Road {
         return start(sign) + direction(sign) * along + left(direction(sign)) * laneOffset(sign, lane);
     }
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
+    static constexpr float streetLift = .025f;
+    float pavementLift() const { return deck && !underpass ? .055f : streetLift; }
 };
 vector<Road> streetBridges(std::span<const Road> raised, std::span<const Road> atGrade,
                            const std::function<float(Point)>& height);
@@ -251,6 +253,9 @@ struct Route {
     vector<float> at;
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
+    Point sample(float s, size_t& next) const;
+    static constexpr float tangentReach = 1.65f;
+    Point tangent(float s) const;
     float project(Point p, float lower = 0, float upper = 1e9f) const;
     void append(Point p, Step edge = {});
     Step stepAt(float s) const;
@@ -362,8 +367,12 @@ struct City {
     Grid obstacles{30}, surfaces{24}, junctions{40};
     vector<Building> buildings;
     string district;
+    // A synthetic road needs an empty scene. Replacing just the graph
+    // would leave junctions and surface grids pointing at the old indices.
+    City() = default;
     City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = -1);
     float ground(Point p) const { return survey.height(p); }
+    const Road* supportingRoad(Point p, float last, std::optional<int> layer = {}) const;
     float roadHeight(Point p, float last, std::optional<int> layer = {}) const;
     bool onSidewalk(Point p) const;
     std::optional<Feature::Kind> surfaceAt(Point p) const;
