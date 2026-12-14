@@ -130,12 +130,22 @@ const KEEP_OFF = 0.25;
  * taken as the widest of the GSI 幅員, the lanes (carriagewayWidth: JARTIC's can be wider) and
  * PLATEAU's fit (sidewalkEdge). Not even a twin's or the next segment's: paving on lanes is S4's.
  */
-function isOnOtherLanes(graph: RoadGraph, seg: Segment, q: Vector3): boolean {
+function isOnOtherLanes(graph: RoadGraph, seg: Segment, q: Vector3, alongDir?: Vector3): boolean {
   return graph.carriagewaysAt(q, OTHER_LOOK, seg).some((o) => {
+    const isAcross =
+      alongDir !== undefined && Math.abs(o.dir.x * alongDir.z - o.dir.z * alongDir.x) > ALONG_SIN;
+    if (isAcross) return false;
     const half = Math.max(o.seg.line.width / 2, sidewalkEdge(o.seg));
     return graph.nearestOn(o.seg, q).dist < half + KEEP_OFF;
   });
 }
+
+/**
+ * A carriageway past a planned 歩道 makes it a 中央帯's or a road alongside's only when it runs
+ * along the street (within 30°): a side street's end just past the 歩道 is a junction's mouth, and
+ * cutting the 歩道 for it left 5–12 m holes (W4) where the side street does not reach the lanes.
+ */
+const ALONG_SIN = Math.sin((30 * Math.PI) / 180);
 
 /** Cell (m) of the fold check's centreline points: wider than any edge (half a carriageway). */
 const FOLD_CELL = 12;
@@ -211,7 +221,7 @@ export function* planSidewalkSteps(input: SidewalkPlanInput): Generator<void, Si
         }
         // Another carriageway just past it: the side faces a 中央帯 or a road alongside, not 民地.
         for (let off = edge + planned.width + 1; off <= edge + planned.width + FACING_GAP; off += 1)
-          if (isOnOtherLanes(graph, seg, at(pos, dir, off))) return false;
+          if (isOnOtherLanes(graph, seg, at(pos, dir, off), dir)) return false;
         return true;
       };
       // The piece between two samples' bounds is drawn whole: its bounds are checked too.

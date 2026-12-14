@@ -222,6 +222,29 @@ describe("sidewalk and kerb rules (W2–W5, K1, K2)", () => {
     expect(valuesOf(driveway, "W4")).toEqual([]);
   });
 
+  it("W4: does not take a side street's mouth for a break, only what is left beside it", () => {
+    // A 6 m side street meeting from the north with no node on the street (as JARTIC's lines do).
+    const side: RoadLine = {
+      coords: [...lonLat(0, half + 0.5), ...lonLat(0, 80)],
+      width: 6,
+      oneway: 0,
+      kind: "local",
+    };
+    const { graph: withSide } = gameStreetGraph([street, side], noXw, frame, null);
+    const main = withSide.segments.find((s) => s.length > 150);
+    expect(main).toBeDefined();
+    const at = (sidewalks: SidewalkPolygon[]) =>
+      checkShape({ graph: withSide, frame, sidewalks })
+        .violations.filter((v) => v.rule === "W4" && v.seg === main?.id)
+        .map((v) => v.value);
+    // Stopping 1.5 m short of the side street's carriageway either side: a corner, not a hole.
+    expect(at([walk(1, -110, -4.5), walk(1, 4.5, 110), walk(-1)])).toEqual([]);
+    // Stopping 6 m short on one side: that is the hole, not the 13 m across the mouth.
+    const [hole] = at([walk(1, -110, -9), walk(1, 4.5, 110), walk(-1)]);
+    expect(hole).toBeGreaterThan(5);
+    expect(hole).toBeLessThan(7);
+  });
+
   it("W5: finds a 歩道 steeper than 8 %, from the drawn ground", () => {
     expect(valuesOf(both, "W5", { heightAt: (x) => x * 0.1 })).toEqual([10, 10]);
     expect(valuesOf(both, "W5", { heightAt: (x) => x * 0.05 })).toEqual([]);
