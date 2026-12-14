@@ -15,10 +15,26 @@ build-mac:
 run-mac: build-mac
     open "out/Tokyo Open Drive.app"
 
-# macOS 版の道路・モデル・走行ロジックを GPU なしで検証する
-test-mac: build-mac
+# macOS 版の走行試験・計測に使う実行ファイルをビルドする
+build-mac-tests: build-mac
     env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target drive-tests
+
+# macOS 版の道路・モデル・走行ロジックを GPU なしで検証する
+test-mac: build-mac-tests
     ctest --test-dir .cache/mac/build --output-on-failure
+
+# 加減速・旋回・坂のすれ違い・衝突・合流・歩行者の横断を反復計測し、結果を JSON で出力する
+measure-physics:
+    @just build-mac-tests >&2
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --measure-physics 2>.qa/mac/physics.log || { tail -n 1 .qa/mac/physics.log >&2; exit 1; }
+
+# 同梱の道路だけで全出発地間を走り、到着、停車後の操作返却、未完了を分けて記録する
+measure-offline-routes:
+    @just build-mac-tests >&2
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --measure-offline-routes 2>.qa/mac/offline-routes.log || { tail -n 1 .qa/mac/offline-routes.log >&2; exit 1; }
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/offline-routes.log -DMIN_ARRIVALS=16 -P native/tests/CheckRoute.cmake >&2
 
 # 東京駅・銀座間の往復に必要な地図タイルを取得して走行を記録する
 record-mac-route tiles=".qa/mac/tiles": build-mac
@@ -47,6 +63,10 @@ check-mac-routes tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/city-routes.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/city-replay >.qa/mac/city-replay.jsonl
     @out/drive --check-schema response .qa/mac/city-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+
+# 小雨・雨の各10経路で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
+check-mac-weather tiles=".qa/mac/tiles": build-mac
+    @cmake -DAPP=out/drive -DTILES={{ quote(tiles) }} -P native/tests/CheckWeather.cmake
 
 # 芝公園の地下道の地形を記録して両方向に走る（保存後は live を付けずに再生できる）
 record-mac-underpass tiles=".qa/mac/tiles": build-mac
