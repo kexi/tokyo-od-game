@@ -787,7 +787,7 @@ void checkOpposingTraffic(const City& city) {
     Pose observer;
     observer.p = {100, 80};
     for (int tick = 0; tick < 120 * 9; ++tick) {
-        traffic.tick(city, observer, 0, tick / 120.f, 1.f / 120);
+        traffic.tick(city, {observer, 0}, tick / 120.f, 1.f / 120);
         const auto a = heading(turning.pose.yaw), b = heading(through.pose.yaw);
         const auto apart = [&](Point axis) {
             const auto space = turning.dimensions().reach(a, axis) + through.dimensions().reach(b, axis);
@@ -824,7 +824,7 @@ void checkOpposingTurns(const City& city) {
     guide.along = 3;
     require(safe(0) < .1f && !traffic.collision(player),
             "the player waits outside the arc even while both cars are stopped");
-    traffic.tick(city, player, 0, 0, 1.f / 30, &guide);
+    traffic.tick(city, {player, 0}, 0, 1.f / 30, &guide);
     require(car.speed > 0, "the car with priority can leave the shared area");
     car.pose.p = {5, .5f};
     car.pose.height = 0;
@@ -833,8 +833,11 @@ void checkOpposingTurns(const City& city) {
             "the contact log identifies the same vehicle as inspection");
 }
 void checkPlay(const Catalog& catalog, City& city) {
-    checkOpposingTraffic(city);
-    checkOpposingTurns(city);
+    // The synthetic intersection at (0, 20) cuts through a Tokyo Station
+    // wall in the survey. Only the two specified vehicles occupy this test.
+    const City intersection;
+    checkOpposingTraffic(intersection);
+    checkOpposingTurns(intersection);
     Game game(catalog, city);
     require(game.screen == Screen::Title, "title on launch");
     require(!game.traffic.cars.empty() && !game.traffic.people.empty(), "populated city");
@@ -1675,7 +1678,7 @@ void checkEntryYield(City& city) {
     traffic.replenish = 10;
     const auto incoming = crossCar(20);
     for (int i = 0; i < 75; ++i)
-        traffic.tick(city, incoming, 40 / 3.6f, i / 30.f, 1 / 30.f);
+        traffic.tick(city, {incoming, 40 / 3.6f}, i / 30.f, 1 / 30.f);
     require(driver.guide.along == 0 && driver.speed == 0,
             "the elapsed stop interval cannot release a car into crossing traffic");
     auto behind = incoming;
@@ -1683,7 +1686,7 @@ void checkEntryYield(City& city) {
     behind.yaw = driver.pose.yaw;
     require(limit(behind) == 100 && limit(incoming, 0) == 100,
             "a follower and a standing player do not extend the stop");
-    traffic.tick(city, away, 40 / 3.6f, 2.5f, 1 / 30.f);
+    traffic.tick(city, {away, 40 / 3.6f}, 2.5f, 1 / 30.f);
     require(driver.speed > 0, "the traffic car departs once the player has passed");
 }
 void checkRightTurn(City& city) {

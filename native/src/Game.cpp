@@ -186,11 +186,14 @@ void Game::pauseAt(Screen next) {
         previous = screen;
     setScreen(next);
 }
+Traffic::Player Game::trafficPlayer() const {
+    return {driver.car, driver.speed, parked ? &parked->car : nullptr};
+}
 void Game::setLive(Live live) {
     environment.weather = live.weather;
     environment.buses = std::move(live.buses);
     if (prefs.traffic)
-        traffic.addBuses(*city, position(), environment.buses);
+        traffic.addBuses(*city, trafficPlayer(), environment.buses);
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
@@ -221,7 +224,7 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
         driver.updateBody(*city, 0);
     }
     if (prefs.traffic)
-        traffic.reset(*city, car, environment.buses);
+        traffic.reset(*city, trafficPlayer(), environment.buses);
     replan();
     environmentUpdate();
 }
@@ -248,10 +251,11 @@ void Game::resetOnRoad(const Match& spawn) {
     automatic = walking = false;
     parked.reset();
     if (prefs.traffic)
-        traffic.reset(*city, car, environment.buses);
+        traffic.reset(*city, trafficPlayer(), environment.buses);
     stops.clear();
     guide = Guidance{};
     overspeed = wrongWay = illegalLane = reverseTurn = stuck = 0;
+    lastImpact = {};
     if (mission)
         replan();
     environmentUpdate();
@@ -569,7 +573,7 @@ void Game::action(Action a, int n) {
     case Traffic:
         prefs.traffic = !prefs.traffic;
         if (prefs.traffic)
-            traffic.reset(*city, driver.car, environment.buses);
+            traffic.reset(*city, trafficPlayer(), environment.buses);
         else
             traffic = tokyo::Traffic{};
         break;
@@ -653,7 +657,8 @@ void Game::door() {
 }
 void Game::taxi() {
     if (parked) {
-        if (driver.speed > .5f) {
+        const bool moving = driver.groundSpeed() > .5f;
+        if (moving) {
             say("降車できるように停車します");
             automatic = false;
             return;
@@ -661,10 +666,7 @@ void Game::taxi() {
         const auto charge = fare();
         foot = driver.car.p + left(direction()) * 1.8f;
         walkYaw = driver.car.yaw;
-        driver.car = *parked;
-        driver.occupants = 0;
-        driver.engine = false;
-        driver.halt();
+        driver = *parked;
         parked.reset();
         walking = true;
         automatic = false;
@@ -685,7 +687,7 @@ void Game::taxi() {
         say("配車できる道路がありません", true);
         return;
     }
-    parked = driver.car;
+    parked = driver;
     driver = Driver{};
     driver.car.model = "taxi";
     driver.occupants = 2;

@@ -118,6 +118,33 @@ void Driver::halt() {
     braking = reversing = false;
 }
 
+Impact Driver::collide(const ContactPatch& patch, Traffic::Driver* other) {
+    const auto n = patch.normal;
+    constexpr float margin = .00004f;
+    const Point shift = n * (patch.depth + margin);
+    car.p += shift;
+    // Rounding a projected point to a world coordinate can leave the
+    // bumper just inside the same wall on the next query.
+    car.p.x = std::nextafter(car.p.x, car.p.x + n.x);
+    car.p.z = std::nextafter(car.p.z, car.p.z + n.z);
+    positionRemainder += n * -dot(positionRemainder, n);
+    const auto forward = heading(car.yaw);
+    car.rollWheels(dot(shift, forward), dot(shift, left(forward)), 0);
+
+    ImpactBody self(velocity(), yawRate, mass(), axle * axle);
+    auto obstacle = other ? other->bodyAtContact() : ImpactBody{};
+    const Impact result = resolveImpact(patch, self, obstacle);
+    const bool contact = result.impulse > 0;
+    if (!contact)
+        return result;
+    speed = dot(forward, self.velocity);
+    lateralSpeed = dot(left(forward), self.velocity);
+    yawRate = self.yawRate;
+    if (other)
+        other->applyImpact(obstacle, result.impulse * obstacle.inverseMass);
+    return result;
+}
+
 void Driver::follow(float targetSpeed, float turn, float dt, float rain) {
     Controls input;
     input.turn = turn;

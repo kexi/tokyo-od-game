@@ -34,7 +34,7 @@ Ticket speedTicket(int excess, bool deck) {
         return {label, 3, excess < 35 ? 25000 : 35000};
     return {label, excess < 50 ? 6 : 12, 0};
 }
-void Game::book(const string& name, int points, int fine, float cooldown) {
+void Game::book(const string& name, int points, int fine, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi())
         return;
     const auto key = name.starts_with("速度超過") ? "速度超過" : name;
@@ -43,7 +43,10 @@ void Game::book(const string& name, int points, int fine, float cooldown) {
     violations[key] = seconds;
     record.points += points;
     record.fines += fine;
-    tickets.push_back({name, points, fine, seconds});
+    // Resolving an impact may already have stopped or deflected the car.
+    // Keep the speed at the event, even after the player drives away.
+    const float kmh = incidentMps.value_or(driver.groundSpeed()) * 3.6f;
+    tickets.push_back({name, points, fine, seconds, kmh});
     say(name + "　" + std::to_string(points) + " 点" + (fine ? "　" + std::to_string(fine) + " 円" : ""),
         true, 5);
     log("violation", {{"kind", name},
@@ -51,7 +54,7 @@ void Game::book(const string& name, int points, int fine, float cooldown) {
                       {"points", points},
                       {"fine", fine},
                       {"town", address},
-                      {"kmh", driver.groundSpeed() * 3.6f},
+                      {"kmh", kmh},
                       {"limit", limit},
                       {"pilot", automatic}});
 }
@@ -232,6 +235,94 @@ void Game::pilot(float dt) {
     driver.indicator = nav.distance < 30 ? nav.turn : 0;
     driver.follow(speed, turn, dt, prefs.rain(environment.weather));
 }
+void Game::reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit) {
+    const bool person = hit && hit->person;
+    // Suppress the repeated impulses of a scrape without masking a
+    // subsequent incident of a different kind. Charges have their own timer.
+    auto& last = person ? lastImpact.pedestrian : hit ? lastImpact.vehicle : lastImpact.wall;
+    const bool minor = (person ? speed : impact.closing) <= 1.5f;
+    const bool repeated = seconds - last <= 2;
+    if (minor || repeated)
+        return;
+    last = seconds;
+    const TraceSpan scope("impact");
+    const auto& car = driver.car;
+    Json row = {{"speed", speed},      {"person", person},   {"vehicle", hit && !person},
+                {"gameTime", seconds}, {"x", car.p.x},       {"z", car.p.z},
+                {"yaw", car.yaw},      {"pilot", automatic}, {"closingMps", impact.closing}};
+    const bool impulse = impact.impulse > 0;
+    if (impulse)
+        row["impulseNs"] = impact.impulse;
+    if (hit) {
+        row["participant"] = {
+            {"id", hit->id}, {"speed", hit->speed}, {"x", hit->position.x}, {"z", hit->position.z}};
+        if (!person)
+            row["participant"]["massKg"] = hit->index ? traffic.cars[*hit->index].mass() : parked->mass();
+    }
+    log("contact", std::move(row));
+    const bool violation = prefs.rules && hit && speed > 2.2f && !inTaxi();
+    if (!violation) {
+        say("接触しました　後退または R で復帰", true);
+        return;
+    }
+    book("安全運転義務違反", 2, 9000, 15, speed);
+    if (!person)
+        return;
+    book("人身事故", 3, 0, 15, speed);
+    accident = Call{false, false, 0, car.p};
+    automatic = false;
+    driver.hazards = true;
+    previous = Screen::Road;
+    setScreen(Screen::Report);
+}
+
+void Game::contacts(const Pose& before) {
+    auto& car = driver.car;
+    const auto* unattended = parked ? &parked->car : nullptr;
+    // Resolving a corner against one wall may put it against the next.
+    for (int i = 0; i < 4; ++i) {
+        const BodySweep sweep(before, car);
+        const auto wall = sweep.walls(*city);
+        const auto hit = traffic.firstContact(sweep, unattended);
+        const bool clear = !wall && !hit;
+        if (clear)
+            return;
+        const float speed = driver.groundSpeed();
+        const bool participant = hit && (!wall || hit->patch.fraction < wall->fraction);
+        if (participant && hit->person) {
+            // Pedestrians stop the simulation for the existing incident
+            // workflow. They are never projected away by the vehicle solver.
+            const auto& person = traffic.people[*hit->index];
+            const auto v = driver.velocity() + left(hit->patch.arm) * driver.yawRate;
+            const auto relative = v - unit(person.end - person.start) * hit->speed;
+            const auto closing = std::max(0.f, -dot(relative, hit->patch.normal));
+            car = before;
+            reportContact(speed, {closing}, hit);
+            driver.halt();
+            return;
+        }
+        const bool dynamic = participant && hit->index.has_value();
+        const Impact impact =
+            driver.collide(participant ? hit->patch : *wall, dynamic ? &traffic.cars[*hit->index] : nullptr);
+        reportContact(speed, impact, participant ? hit : std::nullopt);
+        const bool stopPilot = automatic && !dynamic;
+        if (stopPilot) {
+            automatic = false;
+            stuck = 0;
+            driver.halt();
+            say("障害物のため停車しました", true);
+        }
+    }
+    // In a tight wedge an impulse at one corner can close the opposite
+    // gap. Never accept unresolved travel when the iteration budget runs out.
+    const BodySweep last(before, car);
+    const bool blocked = last.walls(*city) || traffic.firstContact(last, unattended);
+    if (blocked) {
+        car = before;
+        driver.halt();
+    }
+}
+
 void Game::movement(float dt) {
     if (walking) {
         walkYaw = std::remainder(walkYaw + keys.turn * dt * 2.35f, 2 * pi);
@@ -263,49 +354,19 @@ void Game::movement(float dt) {
         say("周辺の道路を読み込んでいます");
         return;
     }
+    // Both ends of a sweep must include the suspension height for that
+    // instant. Updating it afterwards can put the bumper inside another car.
+    driver.updateBody(*city, dt);
+    const bool moved = before.p != car.p || before.yaw != car.yaw;
+    if (moved) {
+        const Point predicted = car.p;
+        contacts(before);
+        const bool corrected = car.p != predicted;
+        if (corrected)
+            driver.refitWheels(*city);
+    }
     const float displacement = length((car.p - before.p) + (driver.positionRemainder - previousRemainder));
     if (displacement > .00001f) {
-        const auto dir = direction();
-        const bool obstacle = city->collision(car.p, dir, car.height);
-        const auto hit = traffic.collision(car);
-        if (obstacle || hit) {
-            const bool pilotAtImpact = automatic;
-            const float impact = driver.groundSpeed();
-            car = before;
-            if (automatic && obstacle) {
-                automatic = false;
-                stuck = 0;
-                say("障害物のため停車しました", true);
-            }
-            if (impact > 1.5f && seconds - lastImpact > 2) {
-                lastImpact = seconds;
-                const TraceSpan scope("impact");
-                const bool person = hit && hit->person;
-                Json row = {{"speed", impact},     {"person", person},      {"vehicle", hit && !person},
-                            {"gameTime", seconds}, {"x", car.p.x},          {"z", car.p.z},
-                            {"yaw", car.yaw},      {"pilot", pilotAtImpact}};
-                if (hit)
-                    row["participant"] = {{"id", hit->id},
-                                          {"speed", hit->speed},
-                                          {"x", hit->position.x},
-                                          {"z", hit->position.z}};
-                log("contact", std::move(row));
-                if (prefs.rules && hit && impact > 2.2f && !inTaxi()) {
-                    book("安全運転義務違反", 2, 9000);
-                    if (person) {
-                        book("人身事故", 3, 0);
-                        accident = Call{false, false, 0, car.p};
-                        automatic = false;
-                        driver.hazards = true;
-                        previous = Screen::Road;
-                        setScreen(Screen::Report);
-                    }
-                } else
-                    say("接触しました　後退または R で復帰", true);
-            }
-            driver.halt();
-            return;
-        }
         didMove = true;
         dayDistance += displacement;
         record.distance += displacement;
@@ -313,7 +374,6 @@ void Game::movement(float dt) {
     }
     if (inTaxi() && driver.groundSpeed() < 10 / 3.6f)
         taxiDistance += dt * 232 / 85;
-    driver.updateBody(*city, dt);
     checkRules(before.p, dt);
 }
 void Game::tick(float dt) {
@@ -337,11 +397,12 @@ void Game::tick(float dt) {
     }
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
-        traffic.tick(*city, driver.car, driver.speed, seconds, flowTime, automatic ? &guide : nullptr);
+        traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
+                     prefs.rain(environment.weather));
         flowTime = 0;
     }
     if (parked || walking) {
-        const Pose& leftCar = parked ? *parked : driver.car;
+        const Pose& leftCar = parked ? parked->car : driver.car;
         if (distance(position(), leftCar.p) > 4 && prefs.rules && !penalty) {
             parkingTime += dt;
             if (parkingTime >= 18) {
@@ -516,7 +577,7 @@ Frame Game::frame() const {
     if (prefs.traffic)
         traffic.render(result);
     if (parked)
-        result.traffic.push_back(*parked);
+        result.traffic.push_back(parked->car);
     if (accident && accident->wait > 0) {
         for (int side : {-1, 1}) {
             Pose emergency;

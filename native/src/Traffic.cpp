@@ -1,5 +1,6 @@
 #include "Traffic.hpp"
 #include "LaneClearance.hpp"
+#include "Powertrain.hpp"
 #include <unordered_set>
 
 namespace tokyo {
@@ -9,13 +10,19 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
 constexpr float trafficAcceleration = 2.55f;
-float stoppingSpeed(float room, float deceleration = 3.7f) {
-    return std::sqrt(2 * deceleration * std::max(0.f, room));
+const physics::Spec& engine(const Traffic::Driver& car) {
+    const auto& model = car.pose.model;
+    if (model == "bus")
+        return physics::bus;
+    if (model == "truck10t")
+        return physics::truck10t;
+    return model == "taxi" ? physics::jpnTaxi : physics::sedan;
 }
-Point tangent(const Route& route, float at) {
-    at = clamp(at, 0.f, route.length());
-    return unit(route.sample(at + 1.65f) - route.sample(at - 1.65f));
+float launch(const Traffic::Driver& car, float grip) {
+    return std::min(trafficAcceleration,
+                    physics::driveAcceleration(engine(car), car.mass(), car.speed, grip));
 }
+using physics::stoppingSpeed;
 void addRoadEntry(Guidance& guide, const Graph& graph, size_t index) {
     const auto& path = guide.route;
     const auto before = path.source[index - 1], after = path.source[index];
@@ -300,7 +307,7 @@ bool crossesTurn(const Route& route, float begin, float end, Point p, Point dire
             squared(point - nearest(point, p, finish)) < body::TURN_CROSS_CLEAR * body::TURN_CROSS_CLEAR;
     }
     const bool leader =
-        gap < body::IN_LANE * body::IN_LANE && dot(tangent(route, closest), direction) > body::TURN_LINED_UP;
+        gap < body::IN_LANE * body::IN_LANE && dot(route.tangent(closest), direction) > body::TURN_LINED_UP;
     return crosses && !leader;
 }
 
@@ -354,7 +361,7 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
     std::sort(lines.begin(), lines.end(), [](auto a, auto b) { return a.at < b.at; });
 }
 Point Guidance::direction(float offset) const {
-    return tangent(route, along + offset);
+    return route.tangent(along + offset);
 }
 float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt,
                          float minimumStop) {
@@ -408,7 +415,8 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
     return std::max(0.f, target);
 }
 
-bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const string& model, float clearance) {
+bool Traffic::spawn(const City& city, Point p, Point dir, const Player& user, const string& model,
+                    float clearance) {
     const auto m = city.graph.locate(p, 18, dir);
     if (!m)
         return false;
@@ -417,7 +425,7 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
     if (r.width < (large ? 7 : 3.7f) || r.closed() || r.layer() != 0)
         return false;
     const Point start = r.lanePoint(m.step.sign, m.along);
-    if (distance(start, avoid) < clearance)
+    if (distance(start, user.focus()) < clearance)
         return false;
     Driver driver;
     driver.pose.model = model;
@@ -435,8 +443,15 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
     driver.guide.install(city, std::move(path), dimensions);
     auto& pose = driver.pose;
     pose.p = driver.guide.route.path.front();
-    pose.height = h + .056f;
+    pose.height = r.height(pose.p) + r.pavementLift();
     pose.yaw = yawOf(driver.guide.direction());
+    // Fitting the route can displace the first sample relative to the
+    // lane we queried. Test the actual spawn pose as well.
+    const BodySweep atStart(pose, pose, dimensions);
+    const bool occupied = atStart.walls(city) || meetsWalker(atStart) || user.occupied(atStart) ||
+                          user.stoppingPath().vehicle(pose, dimensions);
+    if (occupied)
+        return false;
     const uint32_t seed = seedAt(start);
     pose.tint = rgb(model == "taxi"       ? 0x151922
                     : model == "truck10t" ? 0xe3e9e7
@@ -447,12 +462,14 @@ bool Traffic::spawn(const City& city, Point p, Point dir, Point avoid, const str
     cars.push_back(std::move(driver));
     return true;
 }
-void Traffic::addBuses(const City& city, Point center, std::span<const BusLocation> buses) {
+void Traffic::addBuses(const City& city, const Player& user, std::span<const BusLocation> buses) {
     for (const auto& b : buses)
-        if (distance(b.pos, center) < 430)
-            spawn(city, b.pos, heading(b.yaw), center, "bus", 22);
+        if (distance(b.pos, user.focus()) < 430)
+            spawn(city, b.pos, heading(b.yaw), user, "bus", 22);
 }
-void Traffic::populate(const City& city, Point center) {
+void Traffic::populate(const City& city, const Player& user) {
+    const Point center = user.focus();
+    const BodySweep path = user.stoppingPath();
     auto makePerson = [&](Point a, Point b, bool crossing, int signal, float minimumSpeed = 0.f) {
         const uint32_t seed = hash32(++sequence);
         if (distance(a, b) < 5 || distance(a, center) > 164 || distance(b, center) > 180)
@@ -463,6 +480,9 @@ void Traffic::populate(const City& city, Point center) {
         const float t = crossing ? 0.f : random01(seed + 4);
         const Point p = mix(a, b, t);
         const float height = city.walkingHeight(p, crossing);
+        const bool occupied = path.pedestrian(p, height).has_value();
+        if (occupied)
+            return;
         for (auto q : {a, b, p})
             if (city.blocked(q, height, .39f))
                 return;
@@ -513,22 +533,22 @@ void Traffic::populate(const City& city, Point center) {
         }
     });
 }
-void Traffic::reset(const City& city, const Pose& car, std::span<const BusLocation> buses) {
+void Traffic::reset(const City& city, const Player& user, std::span<const BusLocation> buses) {
     *this = Traffic{};
     sequence = seedAt(city.center);
-    const Point d = heading(car.yaw);
-    addBuses(city, car.p, buses);
-    spawn(city, car.p + d * 31, -d, car.p, "traffic", 18);
-    spawn(city, car.p + d * 49, d, car.p, "taxi", 25);
-    spawn(city, car.p - d * 26, d, car.p, "traffic", 15);
+    const Point d = heading(user.car.yaw), center = user.focus();
+    addBuses(city, user, buses);
+    spawn(city, center + d * 31, -d, user, "traffic", 18);
+    spawn(city, center + d * 49, d, user, "taxi", 25);
+    spawn(city, center - d * 26, d, user, "traffic", 15);
     for (int i = 0; i < 480 && cars.size() < 62; ++i) {
         const auto seed = hash32(++sequence);
-        const Point p = car.p + heading(random01(seed) * 2 * pi) * (23 + random01(seed + 1) * 335);
+        const Point p = center + heading(random01(seed) * 2 * pi) * (23 + random01(seed + 1) * 335);
         const auto facing = heading(random01(seed + 2) * 2 * pi);
         const string kind = seed % 7 == 0 ? "taxi" : seed % 17 == 0 ? "truck10t" : "traffic";
-        spawn(city, p, facing, car.p, kind, 19);
+        spawn(city, p, facing, user, kind, 19);
     }
-    populate(city, car.p);
+    populate(city, user);
 }
 float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver* me,
                          const Guidance* pilot) const {
@@ -629,8 +649,9 @@ float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pos
             continue;
         const float run = front + (entry.leftTurn ? 1 : 2) * entry.edge + 2 * nose;
         const float v = driver.speed;
-        const float clear =
-            (std::sqrt(v * v + 2 * trafficAcceleration * run) - v) / trafficAcceleration + body::entryMargin;
+        const float acceleration = launch(driver, 1);
+        const float finalSpeed = std::sqrt(v * v + 2 * acceleration * run);
+        const float clear = 2 * run / std::max(.1f, v + finalSpeed) + body::entryMargin;
         const bool occupied = approaching(entry.node, [&](Point delta, Point dir, float, float velocity) {
             const bool crosses =
                 entry.leftTurn ? dot(dir, entry.exit) > .5f : std::abs(dot(dir, entry.approach)) < .7f;
@@ -647,34 +668,99 @@ float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pos
     }
     return limit;
 }
-void Traffic::tick(const City& city, const Pose& car, float speed, float seconds, float dt,
-                   const Guidance* pilot) {
+
+void Traffic::tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot,
+                   float rain) {
+    // Decide from a common set of positions and speeds. In particular,
+    // neither car in a merge gets to see the other one's next braking step.
     for (auto& agent : cars) {
-        auto& pose = agent.pose;
         auto& guide = agent.guide;
-        if (agent.parked)
+        const bool active = !agent.parked && agent.hold <= 0 && !guide.route.empty();
+        if (!active)
             continue;
         const float cruising =
             guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f) * agent.limit;
-        const float previous = agent.speed;
-        const auto player = yieldToPlayer(agent, car, speed, pilot);
-        const float ahead = safeSpeed(pose, agent.speed, agent.dimensions().halfLength, &agent);
-        const float junction = junctionSpeed(city.graph, agent, car, speed);
+        const float player = yieldToPlayer(agent, user.car, user.speed, pilot);
+        const float ahead = safeSpeed(agent.pose, agent.speed, agent.dimensions().halfLength, &agent);
+        const float junction = junctionSpeed(city.graph, agent, user.car, user.speed);
         const float target = std::min({cruising, player, ahead, junction});
         agent.constraint = target == cruising ? (guide.stoppingFor >= 0 ? "stop" : "route")
                            : target == player ? "player"
                                               : "traffic";
-        agent.speed = clamp(target, std::max(0.f, previous - 6.8f * dt), previous + trafficAcceleration * dt);
+        agent.targetSpeed = target;
+    }
+    for (auto& agent : cars) {
+        auto& pose = agent.pose;
+        auto& guide = agent.guide;
+        const bool recovering = agent.hold > 0;
+        if (recovering) {
+            moveAfterImpact(agent, city, user, dt, rain);
+            continue;
+        }
+        const bool stationary = agent.parked || guide.route.empty();
+        if (stationary)
+            continue;
+        const float previous = agent.speed, target = agent.targetSpeed;
+        const float grip = physics::surfaceGrip(rain);
+        const bool heavy = pose.model == "bus" || pose.model == "truck10t";
+        const float brake = std::min(6.8f, (heavy ? physics::brakeHeavy : physics::brakeCar) * grip);
+        agent.speed =
+            clamp(target, std::max(0.f, previous - brake * dt), previous + launch(agent, grip) * dt);
+        const float step = agent.speed * dt;
+        const float gap = length(agent.routeOffset);
+        const bool returning = gap > 0;
+        const auto offset = returning ? agent.routeOffset * std::max(0.f, 1 - .35f * step / gap) : Point{};
+        const auto p = guide.route.sample(guide.along + step) + offset;
+        const float wanted = yawOf(guide.direction(step));
+        const float change = angleDelta(pose.yaw, wanted) * saturate(dt * 11);
+        // The steering rack allows more yaw than the tyres can supply at
+        // speed. Longitudinal demand uses the same friction circle.
+        const float load = (agent.speed - previous) / dt;
+        const float traction = physics::dryGrip * grip;
+        const float lateral = std::sqrt(std::max(0.f, traction * traction - load * load));
+        const float lock = std::min(step * std::tan(physics::maxSteer) / physics::wheelbase,
+                                    dt * lateral / std::max(.1f, agent.speed));
+        const float yaw = pose.yaw + clamp(change, -lock, lock);
+        // The 30 Hz traffic step runs after the player's 120 Hz step.
+        // Waiting for the player's next move lets an NPC enter a parked car.
+        BodySweep sweep(pose.p, heading(pose.yaw), pose.height, agent.dimensions());
+        sweep.destination = p;
+        sweep.finish = heading(yaw);
+        // The height difference on a steep approach can cross the level
+        // threshold during a tick, after the horizontal bumpers overlap.
+        const auto edge = guide.route.stepAt(guide.along + step);
+        if (edge) {
+            const auto& road = city.graph.roads[edge.edge];
+            const float bed = road.height(p) + road.pavementLift();
+            sweep.rise = clamp(bed - pose.height, -4.f * dt, 4.f * dt);
+        }
+        const bool occupied = std::any_of(cars.begin(), cars.end(), [&](const auto& other) {
+            const bool nearby = &other != &agent && squared(other.pose.p - pose.p) < 15 * 15;
+            return nearby && sweep.vehicle(other.pose, other.dimensions());
+        });
+        const bool againstPlayer = user.occupied(sweep);
+        const bool blocked = occupied || againstPlayer || meetsWalker(sweep) || sweep.walls(city);
+        if (blocked) {
+            agent.constraint = againstPlayer ? "player" : "traffic";
+            agent.speed = 0;
+            agent.wait += dt;
+            pose.lights.y = 1;
+            continue;
+        }
         agent.wait = agent.speed < .12f ? agent.wait + dt : 0;
-        guide.along += agent.speed * dt;
-        const auto p = guide.route.sample(guide.along);
-        const float wanted = yawOf(guide.direction());
-        pose.yaw += angleDelta(pose.yaw, wanted) * saturate(dt * 11);
+        agent.routeOffset = offset;
+        guide.along += step;
+        const float turn = angleDelta(pose.yaw, yaw);
+        pose.yaw = yaw;
         pose.p = p;
-        pose.rollWheels(agent.speed * dt, 0, 0);
-        const auto edge = guide.route.stepAt(guide.along);
-        const int layer = edge ? city.graph.roads[edge.edge].layer() : 0;
-        pose.height = city.roadHeight(p, pose.height, layer) + .055f;
+        pose.steer = step > 0 ? std::atan(physics::wheelbase * turn / step) : pose.steer;
+        pose.rollWheels(step, 0, turn);
+        if (edge) {
+            const auto& road = city.graph.roads[edge.edge];
+            pose.height += sweep.rise;
+            const float grade = (road.y1 - road.y0) * edge.sign / std::max(.1f, road.length());
+            pose.pitch = approach(pose.pitch, -std::atan(clamp(grade, -.22f, .22f)), dt, 10);
+        }
         pose.lights.y = target < .2f || previous > agent.speed + .02f;
         const float delta = angleDelta(pose.yaw, yawOf(guide.direction(11)));
         pose.lights.z = std::abs(delta) > .64f && std::fmod(seconds, .74f) < .38f ? (delta > 0 ? -1 : 1) : 0;
@@ -707,28 +793,31 @@ void Traffic::tick(const City& city, const Pose& car, float speed, float seconds
     // Route buffers are finite even on a continuous avenue. Renew before braking for their ends.
     for (auto& agent : cars) {
         auto& guide = agent.guide;
-        if (agent.parked || guide.remaining() > 62)
+        if (agent.parked || agent.hold > 0 || agent.routeOffset != Point{} || guide.remaining() > 62)
             continue;
         const auto& pose = agent.pose;
         const Point dir = heading(pose.yaw);
         auto route = city.graph.follow(pose.p, dir, 450, pose.height, true);
         const bool continues = route.length() > guide.remaining() + 24 &&
                                distance(route.path.front(), pose.p) < .65f &&
-                               dot(tangent(route, 0), dir) > .9f;
-        if (continues)
+                               dot(route.tangent(0), dir) > .9f;
+        if (continues) {
             guide.install(city, std::move(route), agent.dimensions());
+            guide.along = guide.route.project(pose.p, 0, 3);
+            agent.routeOffset = pose.p - guide.route.sample(guide.along);
+        }
     }
     std::erase_if(cars, [&](const auto& other) {
-        const float gap = distance(other.pose.p, car.p);
+        const float gap = distance(other.pose.p, user.focus());
         return gap > 455 || ((other.guide.remaining() < .5f || other.wait > 70) && gap > 50);
     });
-    std::erase_if(people, [&](const auto& who) { return distance(who.pose.p, car.p) > 200; });
+    std::erase_if(people, [&](const auto& who) { return distance(who.pose.p, user.focus()) > 200; });
     if (people.size() < 65)
-        populate(city, car.p);
+        populate(city, user);
     for (int i = 0; i < 6 && cars.size() < 60; i++) {
         const auto seed = hash32(++sequence);
-        const Point p = car.p + heading(random01(seed) * 2 * pi) * (135 + random01(seed + 1) * 180);
-        spawn(city, p, heading(random01(seed + 2) * 2 * pi), car.p, seed % 6 == 0 ? "taxi" : "traffic", 98);
+        const Point p = user.focus() + heading(random01(seed) * 2 * pi) * (135 + random01(seed + 1) * 180);
+        spawn(city, p, heading(random01(seed + 2) * 2 * pi), user, seed % 6 == 0 ? "taxi" : "traffic", 98);
     }
 }
 void Traffic::render(Frame& frame) const {
@@ -738,34 +827,5 @@ void Traffic::render(Frame& frame) const {
     }
     for (const auto& person : people)
         frame.walkers.push_back(person.pose);
-}
-std::optional<Traffic::Contact> Traffic::collision(const Pose& car) const {
-    const auto d = heading(car.yaw);
-    auto overlaps = [&](Point p, float height, float radius) {
-        const bool separate = std::abs(car.height - height) > 1.7f || squared(car.p - p) > 64;
-        if (separate)
-            return false;
-        return distance(p, nearest(p, car.p - d * 1.25f, car.p + d * 1.25f)) < .9f + radius;
-    };
-    for (const auto& who : people) {
-        if (overlaps(who.pose.p, who.pose.height, .25f))
-            return Contact{who.id, true, who.pose.p, who.pose.stride == 0 ? 0.f : who.speed};
-    }
-    for (const auto& other : cars) {
-        const Point delta = other.pose.p - car.p;
-        const bool separate = std::abs(car.height - other.pose.height) > 1.7f || squared(delta) > 100;
-        if (separate)
-            continue;
-        const auto u = heading(other.pose.yaw);
-        const auto shape = other.dimensions();
-        const auto separated = [&](Point axis) {
-            return std::abs(dot(delta, axis)) >= playerBody.reach(d, axis) + shape.reach(u, axis);
-        };
-        // A chain of equal-radius discs misses a long vehicle's corners.
-        const bool contact = !separated(d) && !separated(left(d)) && !separated(u) && !separated(left(u));
-        if (contact)
-            return Contact{other.id, false, other.pose.p, other.speed};
-    }
-    return {};
 }
 } // namespace tokyo

@@ -12,6 +12,7 @@ inline void require(bool condition, const char* what) {
 }
 
 void checkPhysics(const tokyo::Catalog& catalog);
+void checkCollisions(const tokyo::Catalog& catalog, tokyo::City& city);
 tokyo::City straightRoad(float width = 12);
 
 struct BendTrial {

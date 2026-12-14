@@ -77,7 +77,9 @@ out/drive --cli --session demo shutdown
 
 手動運転では、ブレーキを踏んで停止し、そのまま 0.38 秒待つと後退に切り替わります。駐車ブレーキを使っている間は切り替わりません。雨や下り坂では停止までの距離が伸びます。
 
-`state.driver.physics` には乗員込みの質量 `massKg`、対地速度 `groundMps`、横速度 `lateralMps`、ヨー角速度 `yawRateRadS`、加速度・勾配・姿勢・制動と後退の状態が入ります。`wheels` は右前、左前、右後、左後の順で、各輪の舵角 `steerRad`、回転角 `spinRad`、ばねの縮み `compressionM` を返します。
+`state.driver.physics` には乗員込みの質量 `massKg`、対地速度 `groundMps`、横速度 `lateralMps`、ヨー角速度 `yawRateRadS`、加速度・勾配・姿勢・制動と後退の状態が入ります。`wheels` は右前、左前、右後、左後の順で、各輪の舵角 `steerRad`、回転角 `spinRad`、ばねの縮み `compressionM` を返します。接触ログには法線方向の接近速度 `closingMps` と、力積があれば `impulseNs` が入ります。
+
+違反の記録画面には発生時の速度も表示されます。API の `state.lastTicket` は違反前は `null`、違反後は直近の切符の `name`、`seconds`、`speedKmh`、`points`、`fine` を返します。接触による切符には、力積を加える直前の自車の対地速度を残します。接近速度 `closingMps` は相手の動きや接点での回転も含むので、切符の速度とは異なります。違反名だけを使う場合は引き続き `state.lastViolation` を参照できます。
 
 ## トレースと再現
 

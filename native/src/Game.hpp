@@ -106,7 +106,7 @@ struct Record {
 struct Ticket {
     string name;
     int points = 0, fine = 0;
-    float seconds = 0;
+    float seconds = 0, speedKmh = 0;
 };
 struct Driver {
     Pose car;
@@ -129,6 +129,7 @@ struct Driver {
         return d * speed + left(d) * lateralSpeed;
     }
     void halt();
+    Impact collide(const ContactPatch& patch, Traffic::Driver* other);
     void advance(const Controls& input, float dt, float rain);
     float steerTowards(const Guidance& guide) const;
     void follow(float targetSpeed, float turn, float dt, float rain);
@@ -173,7 +174,7 @@ struct Game {
     Guidance guide;
     std::optional<Mission> mission;
     std::optional<Call> accident;
-    std::optional<Pose> parked;
+    std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
     Navigation nav;
@@ -225,7 +226,9 @@ struct Game {
     void resetOnRoad(const Match& spawn);
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
-    float lastImpact = -10;
+    struct {
+        float wall = -10, vehicle = -10, pedestrian = -10;
+    } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
     Point lastSample{};
@@ -238,9 +241,13 @@ struct Game {
     void replan();
     void pilot(float dt);
     void movement(float dt);
+    void contacts(const Pose& before);
+    void reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit);
     void checkRules(Point before, float dt);
-    void book(const string& name, int points, int fine, float cooldown = 15);
+    void book(const string& name, int points, int fine, float cooldown = 15,
+              std::optional<float> incidentMps = std::nullopt);
     void startMission(bool trip);
+    Traffic::Player trafficPlayer() const;
     void door();
     void taxi();
     void visit();
