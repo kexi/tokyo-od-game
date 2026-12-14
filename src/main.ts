@@ -1087,8 +1087,13 @@ async function main(): Promise<void> {
    * and a 移動 within 300 m of it read no streets (the screen waited out its 20 s, the car its kerbs' 10 s).
    */
   let needsRoadReload = false;
-  /** Reloads of the streets asked since PLATEAU's tiles last came whole (plateauRetryIn). */
+  /**
+   * Reloads of the streets asked since PLATEAU's tiles last came whole or the car's moves brought a
+   * load of their own (plateauRetryIn).
+   */
   let plateauRetries = 0;
+  /** The next streets load is a reload for PLATEAU's failed tiles (keeps plateauRetries). */
+  let isPlateauRetryNext = false;
   const roadBuilder = new RoadNetworkBuilder();
   const roadUpdates = new SerialWork();
   /** How far from the streets' load centre a new hole is taken to lie in the area laid (3 × 3 z16 tiles). */
@@ -1932,6 +1937,9 @@ async function main(): Promise<void> {
     if (roadsLoading) return;
     roadsLoading = true;
     needsRoadReload = false;
+    // A load of its own (not a reload for failed tiles): its tiles get their own tries.
+    if (!isPlateauRetryNext) plateauRetries = 0;
+    isPlateauRetryNext = false;
     const load = ++roadLoadSerial;
     roadRevision++;
     roadBuilder.invalidate();
@@ -1970,7 +1978,9 @@ async function main(): Promise<void> {
           log("plateau_retry_scheduled", { load, attempt: plateauRetries, inMs, missing });
           window.setTimeout(() => {
             const isSameLoad = load === roadLoadSerial;
-            if (isSameLoad) needsRoadReload = true;
+            if (!isSameLoad) return;
+            isPlateauRetryNext = true;
+            needsRoadReload = true;
           }, inMs);
         }
         roadDataCenter = { lat, lon };
