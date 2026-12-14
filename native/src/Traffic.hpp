@@ -30,6 +30,8 @@ struct Guidance {
     int stoppingFor = -1;
     void install(const City& city, Route path, VehicleBody body = playerBody);
     Step checkBarriers(const City& city, VehicleBody body, const Pose* parked = nullptr);
+    void planDrive(const City& city, const Pose& car, int layer, std::optional<Point> goal,
+                   const Pose* parked = nullptr);
     Point direction(float offset = 0) const;
     float remaining() const { return std::max(0.f, route.length() - along); }
     float speedFor(const City& city, float seconds, float speed, float nose, float dt, float minimumStop = 1);

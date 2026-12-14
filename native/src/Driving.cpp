@@ -58,7 +58,7 @@ void Game::book(const string& name, int points, int fine, float cooldown, std::o
                       {"limit", limit},
                       {"pilot", automatic}});
 }
-void Game::checkRules(Point before, float dt) {
+void Game::checkRules(const Pose& before, float dt) {
     if (!prefs.rules || walking || inTaxi())
         return;
     const auto& car = driver.car;
@@ -69,7 +69,11 @@ void Game::checkRules(Point before, float dt) {
     if (!m)
         return;
     const auto& road = graph.roads[m.step.edge];
-    const bool onRoad = m.gap <= road.width * .5f + .75f;
+    const float reach = road.width * .5f + .75f;
+    const bool onRoad = m.gap <= reach;
+    const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
+    if (bumperInRange)
+        checkStopLines(before, m.step, onRoad);
     if (!onRoad)
         return;
     auto persistent = [&](bool bad, float& timer, float threshold) {
@@ -105,19 +109,38 @@ void Game::checkRules(Point before, float dt) {
         }
     } else
         reverseTurn = 0;
-    if (road.layer() != 0)
-        return;
-    const auto nose = d * 2.16f;
+}
+void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
+    const auto& graph = city->graph;
+    const auto& car = driver.car;
+    const auto d = direction();
+    const bool stationaryCar = driver.groundSpeed() < .1f;
+    const auto beforeFront = before.p + heading(before.yaw) * playerBody.halfLength;
+    const auto front = car.p + d * playerBody.halfLength;
     graph.stopGrid.visit(car.p, 11, [&](int index) {
         const auto& stop = graph.stops[index];
-        const auto now = car.p + nose - stop.line;
-        if (dot(stop.dir, d) < .64f || !stop.covers(car.p + nose))
+        const bool unrelated = !onRoad && stop.approach != lane;
+        if (unrelated)
             return;
-        const float s = dot(now, stop.dir);
-        if (stop.mandatory && s >= -4.5f && s <= .35f && kmh < .36f)
-            stops[index] = seconds;
-        const bool crossed = s > 0 && dot(before + nose - stop.line, stop.dir) <= 0 && driver.speed > 0;
+        const float alignment = dot(stop.dir, d);
+        const float s = dot(front - stop.line, stop.dir);
+        const bool stopped = stop.mandatory && stationaryCar && s >= -4.5f && s <= .35f;
+        if (stopped) {
+            // The bumper can be outside the painted width when stopped on a
+            // bend. Only project along the vehicle if this is its own approach.
+            const bool inside = alignment >= .64f && stop.covers(front);
+            const bool approaching = stop.approach == lane && alignment >= .5f && s <= 0 &&
+                                     -s <= 4.5f * alignment && stop.covers(front - d * (s / alignment));
+            if (inside || approaching)
+                stops[index] = seconds;
+        }
+        const float previous = dot(beforeFront - stop.line, stop.dir);
+        const bool crossed = alignment >= .64f && s > 0 && previous <= 0 && driver.speed > 0;
         if (!crossed)
+            return;
+        const Point intersection = mix(beforeFront, front, -previous / (s - previous));
+        const bool covered = stop.covers(intersection);
+        if (!covered)
             return;
         if (stop.signal >= 0 && graph.signals[stop.signal].lamp(stop.dir, seconds) == Lamp::Red)
             book("信号無視", 2, 9000, 5);
@@ -147,21 +170,49 @@ void Game::environmentUpdate() {
     limit = match.gap < road.width * .5f + 1 ? road.limit : 0;
     posted = road.posted;
 }
+bool Mission::reaches(Point p, bool atEnd) const {
+    const bool allowWalk = atEnd && seconds == 0;
+    return tokyo::distance(p, destination.p) < (allowWalk ? Route::approachRadius : Route::arrivalRadius);
+}
+bool Mission::repeats(const Approach& leg) {
+    // A new survey renumbers the edges. Recognise a lap by the position,
+    // direction and partial destination, ignoring reloads at a standstill.
+    const bool finalLeg = reaches(leg.end, true);
+    if (finalLeg) {
+        approaches.clear();
+        return false;
+    }
+    for (const auto& old : approaches) {
+        const bool same = old.layer == leg.layer && dot(leg.heading, old.heading) > .96f &&
+                          tokyo::distance(leg.from, old.from) < 12 &&
+                          tokyo::distance(leg.end, old.end) < Route::arrivalRadius;
+        if (same)
+            return leg.odometer - old.odometer > Route::approachRadius;
+    }
+    const bool full = approaches.size() >= 24;
+    if (full)
+        approaches.erase(approaches.begin());
+    approaches.push_back(leg);
+    return false;
+}
 void Game::replan() {
     const auto p = position(), d = direction();
-    Route route;
-    if (mission) {
-        route = city->graph.plan(p, d, mission->destination.p,
-                                 walking ? city->surfaceHeight(p) : driver.car.height,
-                                 walking ? 0 : driver.layer);
-        if (automatic)
-            city->prepareArrival(route, mission->destination.p);
-    } else if (automatic)
-        route = city->graph.follow(p, d, 720, driver.car.height, false, driver.layer);
-    guide.install(*city, std::move(route));
+    repeatedApproach = false;
+    if (automatic)
+        guide.planDrive(*city, driver.car, driver.layer,
+                        mission ? std::optional(mission->destination.p) : std::nullopt,
+                        parked ? &parked->car : nullptr);
+    else if (mission)
+        guide.install(*city, city->graph.plan(p, d, mission->destination.p,
+                                              walking ? city->surfaceHeight(p) : driver.car.height,
+                                              walking ? 0 : driver.layer));
+    else
+        guide = {};
     if (automatic || mission) {
         const auto& path = guide.route.path;
         const auto end = path.empty() ? p : path.back();
+        repeatedApproach =
+            automatic && mission && !path.empty() && mission->repeats({p, d, end, driver.layer, dayDistance});
         log("route_planned", {{"length", guide.route.length()},
                               {"steps", guide.route.steps.size()},
                               {"pilot", automatic},
@@ -176,7 +227,7 @@ void Game::replan() {
     }
     routeTime = 2;
     navigate();
-    if (automatic && guide.route.empty()) {
+    if (automatic && guide.route.empty() && driver.groundSpeed() < .01f) {
         automatic = false;
         say("経路が見つかりません。手動運転に戻ります", true);
     }
@@ -222,18 +273,38 @@ void Game::navigate() {
     }
 }
 void Game::pilot(float dt) {
-    if (guide.route.empty()) {
-        automatic = false;
-        return;
-    }
+    // A tile can disappear at speed. Keep braking until control can be
+    // handed back at rest, even if the next stretch is no longer mapped.
+    const bool mapped = !guide.route.empty();
+    const bool interrupted = !mapped || repeatedApproach;
     auto& car = driver.car;
-    guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
+    if (mapped)
+        guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
     const float turn = driver.steerTowards(guide);
-    const float desired = guide.speedFor(*city, seconds, driver.speed, 2.16f, dt);
-    const float safe = traffic.safeSpeed(car, driver.speed, 2.16f, nullptr, &guide);
-    const float speed = std::min({desired, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
+    const float braking = std::max(0.f, driver.speed - .8f);
+    const float desired = mapped ? guide.speedFor(*city, seconds, driver.speed, 2.16f, dt) : braking;
+    const float safe = traffic.safeSpeed(car, driver.speed, 2.16f, nullptr, mapped ? &guide : nullptr);
+    const float request = interrupted ? std::min(braking, desired) : desired;
+    const float speed = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
     driver.indicator = nav.distance < 30 ? nav.turn : 0;
     driver.follow(speed, turn, dt, prefs.rain(environment.weather));
+    const bool atWall = guide.blockedAt && *guide.blockedAt - guide.along < 1.6f;
+    // A blocked light can take a whole cycle to clear. Wait through
+    // several cycles, restarting the clock as soon as traffic can move.
+    const bool stopped = driver.groundSpeed() < .01f;
+    const bool waitingForTraffic = stopped && safe < .01f;
+    trafficWaitTicks = waitingForTraffic ? trafficWaitTicks + 1 : 0;
+    const bool gridlock = trafficWaitTicks >= 3 * Signal::longestCycle() * frequency;
+    const bool handover = (interrupted || atWall || gridlock) && stopped;
+    if (!handover)
+        return;
+    automatic = false;
+    driver.halt();
+    const auto reason = gridlock           ? "前方の渋滞が解消しないため自動運転を解除しました"
+                        : repeatedApproach ? "同じ経路を繰り返すため停車しました"
+                        : !mapped          ? "この先の経路が見つからないため停車しました"
+                                           : "前方の障害物のため停車しました";
+    say(reason, true);
 }
 void Game::reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit) {
     const bool person = hit && hit->person;
@@ -308,7 +379,6 @@ void Game::contacts(const Pose& before) {
         const bool stopPilot = automatic && !dynamic;
         if (stopPilot) {
             automatic = false;
-            stuck = 0;
             driver.halt();
             say("障害物のため停車しました", true);
         }
@@ -380,7 +450,7 @@ void Game::movement(float dt) {
     }
     if (inTaxi() && driver.groundSpeed() < 10 / 3.6f)
         taxiDistance += dt * 232 / 85;
-    checkRules(before.p, dt);
+    checkRules(before, dt);
 }
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
@@ -443,10 +513,9 @@ void Game::tick(float dt) {
         environmentUpdate();
         visit();
         navigate();
+        const bool atEnd = !guide.route.empty() && guide.remaining() < 2;
         if (mission) {
-            const float gap = distance(position(), mission->destination.p);
-            const bool atEnd = !guide.route.empty() && guide.remaining() < 2;
-            const bool nearby = gap < 22 || (!mission->seconds && atEnd && gap < 180);
+            const bool nearby = mission->reaches(position(), atEnd);
             const bool stopped = driver.groundSpeed() < .01f;
             const bool done = nearby && (!automatic || (atEnd && stopped));
             if (done)
@@ -459,8 +528,12 @@ void Game::tick(float dt) {
         if ((mission || automatic) && routeTime <= 0) {
             const bool leftRoute =
                 guide.route.empty() || distance(position(), guide.route.sample(guide.along)) > 11;
-            const bool needsMore =
-                guide.remaining() < 12 && (!mission || distance(position(), mission->destination.p) > 50);
+            // A destination off the network can leave no further road.
+            // Replacing the last metres with an empty route while moving
+            // hands the car back at speed before the pilot has braked.
+            const bool ready = !automatic || driver.groundSpeed() < .01f;
+            const bool extend = !mission || (ready && !mission->reaches(position(), atEnd));
+            const bool needsMore = guide.remaining() < 12 && extend;
             if (leftRoute || needsMore)
                 replan();
         }
@@ -559,7 +632,7 @@ Frame Game::frame() const {
     } else if (mode == 3) {
         result.camera = {xyz(p - d * 8, y + 46 * zoom), xyz(p + d * 4, y), 50};
     } else {
-        float range = zoom * (mode == 4 ? 13.5f : title ? 8.9f : 8.f) + driver.groundSpeed() * .044f;
+        float range = zoom * (mode == 4 ? 13.5f : title ? 8.9f : 8.f) + std::abs(driver.speed) * .044f;
         const float elevation = mode == 4 ? 6.2f : title ? 2.02f : 3.18f;
         Point eyePoint = p - d * range;
         const Point focus = p + d * (title ? 6.5f : 7.8f);
@@ -575,7 +648,7 @@ Frame Game::frame() const {
         if (const auto roof = city->tunnelRoof(eyePoint, y + 1))
             eyeY = std::min(eyeY, *roof - .42f);
         result.camera = {xyz(eyePoint, eyeY), xyz(focus, y + (title ? 1.44f : 1.04f)),
-                         title ? 48.f : 52.f + driver.groundSpeed() * .21f};
+                         title ? 48.f : 52.f + std::abs(driver.speed) * .21f};
     }
     const auto eye = result.camera.eye;
     result.sheltered = city->tunnelRoof({eye.x, eye.z}, eye.y).has_value();

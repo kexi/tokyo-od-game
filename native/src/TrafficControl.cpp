@@ -212,6 +212,10 @@ float Signal::cycle() const {
     return float((scramble ? diagonal : regular).period());
 }
 
+int Signal::longestCycle() {
+    return std::max(regular.period(), diagonal.period());
+}
+
 void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                      std::span<const Point> painted) {
     using namespace rules;

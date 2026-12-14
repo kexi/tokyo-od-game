@@ -227,6 +227,7 @@ struct Signal {
     float walkLeft(Point direction, double seconds) const;
     float walkDuration(Point direction) const;
     float cycle() const;
+    static int longestCycle();
 };
 struct Match {
     Step step;
@@ -286,7 +287,8 @@ struct Graph {
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
                  std::optional<int> layer = {}) const;
-    Route plan(Point p, Point dir, Point goal, float y = 0, std::optional<int> layer = {}) const;
+    Route plan(Point p, Point dir, Point goal, float y = 0, std::optional<int> layer = {},
+               std::span<const Step> blocked = {}) const;
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
                  std::optional<int> layer = {}) const;
     Route trace(const vector<Step>& steps, float start, float end) const;

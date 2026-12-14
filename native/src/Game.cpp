@@ -261,7 +261,8 @@ void Game::resetOnRoad(const Match& spawn) {
         traffic.reset(*city, trafficPlayer(), environment.buses);
     stops.clear();
     guide = Guidance{};
-    overspeed = wrongWay = illegalLane = reverseTurn = stuck = 0;
+    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
         replan();
@@ -469,10 +470,13 @@ void Game::action(Action a, int n) {
     case Pilot:
         if (walking || inTaxi() || !playing())
             break;
+        trafficWaitTicks = 0;
         automatic = !automatic;
         if (automatic) {
             driver.engine = true;
             driver.belt = true;
+            if (mission)
+                mission->approaches.clear();
             replan();
         }
         say(automatic ? "自動運転中　手動操作で解除" : "手動運転");
@@ -765,6 +769,7 @@ void Game::taxi() {
     }
     parked = driver;
     driver = *ride;
+    trafficWaitTicks = 0;
     automatic = true;
     walking = false;
     taxiDistance = 0;
@@ -791,6 +796,7 @@ void Game::talk() {
 }
 void Game::guideTo(const Place& place, bool timed, bool returning) {
     const auto d = distance(position(), place.p);
+    trafficWaitTicks = 0;
     mission = Mission{place, seconds, d, timed ? std::round(d / 9 + 40) : 0.f, returning};
     log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
     replan();

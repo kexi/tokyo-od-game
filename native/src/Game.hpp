@@ -142,6 +142,14 @@ struct Mission {
     Place destination;
     float started = 0, distance = 0, seconds = 0;
     bool home = false;
+    struct Approach {
+        Point from, heading, end;
+        int layer;
+        double odometer;
+    };
+    vector<Approach> approaches{};
+    bool reaches(Point p, bool atEnd) const;
+    bool repeats(const Approach& leg);
 };
 struct Navigation {
     string text;
@@ -188,7 +196,7 @@ struct Game {
     double dayDistance = 0;
     float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
           walkPhase = 0;
-    float mapScale = 1, parkingTime = 0, taxiDistance = 0, stuck = 0;
+    float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
@@ -226,6 +234,8 @@ struct Game {
     void resetOnRoad(const Match& spawn);
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    bool repeatedApproach = false;
+    int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
@@ -243,7 +253,8 @@ struct Game {
     void movement(float dt);
     void contacts(const Pose& before);
     void reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit);
-    void checkRules(Point before, float dt);
+    void checkRules(const Pose& before, float dt);
+    void checkStopLines(const Pose& before, Step lane, bool onRoad);
     void book(const string& name, int points, int fine, float cooldown = 15,
               std::optional<float> incidentMps = std::nullopt);
     void startMission(bool trip);

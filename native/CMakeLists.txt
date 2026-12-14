@@ -184,3 +184,8 @@ add_test(NAME pilot-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoO
     "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
 set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)
+
+# Without downloaded streets, the pilot must stop at a blocked road,
+# a repeated approach or a queue that cannot clear.
+add_test(NAME pilot-partial COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/partial-routes.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-partial-logs")

@@ -1,4 +1,5 @@
 #include "City.hpp"
+#include "Collision.hpp"
 #include <queue>
 #include <unordered_set>
 
@@ -276,6 +277,22 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
         supported = same;
         best = {{i, sign}, q, d, distance(q, r.start(sign)), dot(p - q, left(dir))};
     });
+    // Parallel roads can overlap in a coarse survey. The kerb lane
+    // of an avenue can then be nearer the centre of the side street.
+    // Require support from the whole lane, a matching level and heading.
+    const bool oppositeSide = best && layer && !preferGround && best.side < 0 && supported &&
+                              dot(facing, roads[best.step.edge].direction(best.step.sign)) > .94f;
+    if (!oppositeSide)
+        return best;
+    const auto lane = routeStart(*this, p, facing, y, reach, layer);
+    if (!lane || lane.step.edge == best.step.edge)
+        return best;
+    const auto& avenue = roads[lane.step.edge];
+    const auto axis = nearest(p, avenue.a, avenue.b);
+    const bool aligned = dot(facing, avenue.direction(lane.step.sign)) > .96f;
+    const bool fits = lane.gap + playerBody.halfWidth < .5f * avenue.laneWidth(lane.step.sign);
+    if (aligned && fits && supports(avenue, p, axis, std::abs(avenue.height(axis) - y), layer))
+        return {lane.step, axis, distance(p, axis), lane.along, lane.side};
     return best;
 }
 
@@ -424,7 +441,8 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     return route;
 }
 
-Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> layer) const {
+Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> layer,
+                  std::span<const Step> blocked) const {
     const auto start = routeStart(*this, p, dir, y, 60, layer);
     if (!start)
         return {};
@@ -443,7 +461,7 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
 
     // A few metres' gain at a shop entrance must not send a car around the
     // district again. Keep a margin for braking inside the 22 m arrival radius.
-    constexpr float arrivalRadius = 18;
+    constexpr float arrivalRadius = Route::arrivalRadius - 4;
     const float initialGap = distance(p, goal);
     float best = std::numeric_limits<float>::max(), end = 0;
     bool reached = false;
@@ -458,7 +476,12 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
         const float gap = distance(mix(a, b, t), goal) + (road.layer() != 0 ? 30.f : 0.f);
         const float travel = (length - begin) * rate;
         const bool near = gap <= arrivalRadius;
-        const float score = cost + t * travel + gap * (near ? 5.f : 50.f);
+        // Beyond the loaded road network the closest endpoint changes
+        // with each survey. Discount that uncertain distance so that a
+        // small gain at the edge cannot keep reversing the approach.
+        const float approach = std::min(gap, Route::approachRadius);
+        const float penalty = near ? 5 * gap : 50 * approach + 25 * (gap - approach);
+        const float score = cost + t * travel + penalty;
         const bool better = near != reached ? near : score < best;
         if (better && gap < initialGap - 1) {
             last = step;
@@ -493,7 +516,8 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
             const float alignment = dot(forward, r.direction(step.sign));
             const bool reverse =
                 step.edge == incoming.edge || (alignment < -.78f && (r.noUturn || road.noUturn));
-            if (reverse || !r.lanes(step.sign) || r.closed())
+            const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
+            if (reverse || !r.lanes(step.sign) || r.closed() || obstructed)
                 continue;
             const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
             visit(step, k, 0, cost + turn);
