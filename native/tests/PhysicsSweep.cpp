@@ -1,5 +1,6 @@
 #include "Checks.hpp"
 #include "Game.hpp"
+#include <iostream>
 
 using namespace tokyo;
 
@@ -195,4 +196,223 @@ BendTrial bendTrial(float radius, float speed, float arc, float rain) {
         ++result.ticks;
     }
     return result;
+}
+
+namespace {
+constexpr float dt = 1.f / Game::frequency;
+
+Json bends() {
+    int cases = 0, timeouts = 0, ticks = 0;
+    float peak = 0, steering = 0;
+    double total = 0;
+    for (float radius : {6.f, 8.f, 12.f, 18.f, 28.f, 50.f, 75.f, 100.f, 140.f, 200.f, 250.f, 350.f}) {
+        for (float speed : {1.75f, 3.f, 4.f, 6.f, 8.f, 10.f, 12.f, 14.f, 17.f, 20.f, 23.f, 26.f, 30.f}) {
+            const float lock = physics::maxSteer / (1 + speed / physics::steerSpeed);
+            const bool feasible =
+                speed * speed / radius <= 5.8f && physics::wheelbase / std::tan(lock) <= .95f * radius;
+            const bool longRun = radius / speed > 12;
+            if (!feasible || longRun)
+                continue;
+            for (float angle : {.6f, -pi / 2}) {
+                for (float rain : {0.f, 1.f}) {
+                    const auto test = bendTrial(radius, speed, angle, rain);
+                    ++cases;
+                    timeouts += !test.complete;
+                    peak = std::max(peak, test.peakError);
+                    steering = std::max(steering, test.peakSteerRate);
+                    total += test.totalError;
+                    ticks += test.ticks;
+                }
+            }
+        }
+    }
+    return {{"cases", cases},     {"timeouts", timeouts},        {"ticks", ticks},
+            {"peakErrorM", peak}, {"meanErrorM", total / ticks}, {"peakSteerRadS", steering}};
+}
+
+Json crossings() {
+    auto city = straightRoad(14);
+    city.graph.roads.front().limit = 50;
+    int total = 0, excluded = 0, overlaps = 0, blocked = 0, sudden = 0, returned = 0;
+    const auto test = [&](bool truck, float lead, float speed, float skew, float walk, float start) {
+        for (int side : {-1, 1}) {
+            for (float turn : {0.f, -7.f, 7.f, 14.f}) {
+                const auto trial = crossingTrial(city, truck, lead, speed, skew, walk, start, side, turn);
+                if (!trial.valid) {
+                    ++excluded;
+                    continue;
+                }
+                ++total;
+                overlaps += trial.overlap;
+                blocked += !trial.cleared || !trial.crossed;
+                returned += trial.retreated;
+                sudden += trial.maxSpeedLoss > 6.8f / 30 + .001f;
+            }
+        }
+    };
+    for (bool truck : {false, true})
+        for (float lead : {4.f, 8.f, 12.f, 16.f, 20.f, 28.f})
+            for (float speed : {2.f, 5.f, 8.f, 11.f})
+                for (float skew : {-.35f, 0.f, .35f})
+                    for (float walk : {1.2f, 1.6f})
+                        for (float start : {0.f, .2f, .4f, .6f, .8f})
+                            test(truck, lead, speed, skew, walk, start);
+    return {{"cases", total},       {"initialOverlapsExcluded", excluded},
+            {"overlaps", overlaps}, {"timeouts", blocked},
+            {"retreats", returned}, {"emergencyStops", sudden}};
+}
+
+Json merges(const City& city) {
+    int total = 0, excluded = 0, overlaps = 0, blocked = 0, sudden = 0;
+    const auto test = [&](int degrees, float lead, float speed, float difference) {
+        for (float offset : {-2.f, 0.f, 2.f}) {
+            for (bool reversed : {false, true}) {
+                const auto result = mergeTrial(city, degrees, lead, speed, difference, offset, reversed);
+                if (!result.valid) {
+                    ++excluded;
+                    continue;
+                }
+                ++total;
+                overlaps += result.overlap;
+                blocked += !result.cleared;
+                sudden += result.maxSpeedLoss > 6.8f / 30 + .001f;
+            }
+        }
+    };
+    for (int angle = 1; angle <= 90; ++angle)
+        for (float lead : {10.f, 15.f, 20.f, 25.f, 30.f, 35.f})
+            for (float speed : {2.f, 4.f, 6.f, 8.f, 10.f})
+                for (float difference : {-5.f, 0.f, 5.f, 10.f, 15.f, 20.f})
+                    test(angle, lead, speed, difference);
+    return {{"cases", total},
+            {"initialOverlapsExcluded", excluded},
+            {"overlaps", overlaps},
+            {"timeouts", blocked},
+            {"emergencyStops", sudden}};
+}
+
+Json oncoming() {
+    const auto city = slopingBend();
+    int total = 0, overlaps = 0, blocked = 0, sudden = 0;
+    const auto test = [&](float speedA, float speedB, float a, float b) {
+        for (bool reversed : {false, true}) {
+            const auto result = passingTrial(city, a, b, speedA, speedB, reversed);
+            require(result.valid, "the sloping bend starts with both lanes clear");
+            ++total;
+            overlaps += result.overlap;
+            blocked += !result.cleared;
+            sudden += result.maxSpeedLoss > 6.8f / 30 + .001f;
+        }
+    };
+    for (float speedA : {2.4f, 4.f, 5.f})
+        for (float speedB : {2.4f, 4.f, 5.f})
+            for (int a = 0; a <= 8; a += 2)
+                for (int b = 0; b <= 8; b += 2)
+                    test(speedA, speedB, a, b);
+    return {{"cases", total}, {"overlaps", overlaps}, {"timeouts", blocked}, {"emergencyStops", sudden}};
+}
+
+Json walls(const Catalog& catalog, City& city) {
+    Game g(catalog, city);
+    g.prefs.traffic = g.prefs.rules = false;
+    g.traffic = {};
+    g.setScreen(Screen::Road);
+    const auto energy = [](const Driver& d) {
+        const auto spin = d.yawRate * (physics::wheelbase * .5f);
+        return squared(d.velocity()) + spin * spin;
+    };
+    int cases = 0, ticks = 0, gains = 0, penetrations = 0;
+    const auto test = [&](Point centre, float ray) {
+        city.center = centre;
+        auto normal = left(heading(ray)), tangent = heading(ray);
+        const auto wall = centre + normal * 2;
+        city.walls.clear();
+        city.obstacles = Grid{30};
+        city.addWall(wall - tangent * 200, wall + tangent * 200, -1, 3);
+        for (float speed : {5.f, 15.f, 30.f, -5.f}) {
+            for (int angle = 1; angle <= 90; ++angle) {
+                ++cases;
+                g.driver = {};
+                auto& car = g.driver.car;
+                car.p = wall - normal * 2.5f;
+                car.yaw = ray + angle * rad + (speed < 0 ? pi : 0);
+                g.driver.speed = speed;
+                for (int i = 0; i < 2 * Game::frequency; ++i) {
+                    const auto before = energy(g.driver);
+                    g.update(dt);
+                    ++ticks;
+                    gains += energy(g.driver) - before > .001f;
+                    penetrations += city.collision(car.p, heading(car.yaw), car.height);
+                }
+            }
+        }
+    };
+    for (float x : {0.f, 10000.f, 18000.f, -5000.f})
+        for (float ray : {0.f, .3f, pi / 4, 2.541f})
+            test({x, x * .6f}, ray);
+    return {{"cases", cases}, {"ticks", ticks}, {"energyGains", gains}, {"penetrations", penetrations}};
+}
+
+Json braking(float rain, float grade, float turn) {
+    Driver d;
+    d.grade = grade;
+    d.speed = 80 / 3.6f;
+    float travel = 0, peak = 0;
+    int ticks = 0;
+    while (d.groundSpeed() > .001f && ticks < 10 * Game::frequency) {
+        const auto p = d.car.p, v = d.velocity();
+        d.advance({0, 1, turn}, dt, rain);
+        travel += distance(d.car.p, p);
+        peak = std::max(peak, length(d.velocity() - v) / dt);
+        ++ticks;
+    }
+    require(d.groundSpeed() <= .001f, "the car stops during the braking test");
+    return {{"rain", rain},        {"grade", grade},      {"turn", turn},
+            {"distanceM", travel}, {"timeS", ticks * dt}, {"peakMps2", peak}};
+}
+
+float launch(const string& model) {
+    Driver d;
+    d.car.model = model;
+    for (int i = 1; i <= Game::frequency * 30; ++i) {
+        d.advance({1}, dt, 0);
+        const bool reached = d.speed * 3.6f >= 100;
+        if (reached)
+            return i * dt;
+    }
+    throw std::runtime_error("did not reach 100 km/h");
+}
+} // namespace
+
+void measurePhysics(const Catalog& catalog) {
+    auto city = straightRoad();
+    auto stops = Json::array();
+    for (float rain : {0.f, 1.f})
+        for (float grade : {-.1f, 0.f, .1f})
+            for (float turn : {0.f, 1.f})
+                stops.push_back(braking(rain, grade, turn));
+    const auto junctions = merges(city);
+    const auto curves = bends();
+    const auto pedestrians = crossings();
+    const auto passing = oncoming();
+    const auto impacts = walls(catalog, city);
+    const Json report = {{"physicsHz", Game::frequency},
+                         {"secondsTo100Kmh", {{"car", launch("car")}, {"taxi", launch("taxi")}}},
+                         {"brakingFrom80Kmh", stops},
+                         {"bends", curves},
+                         {"walls", impacts},
+                         {"crossings", pedestrians},
+                         {"oncoming", passing},
+                         {"merges", junctions}};
+    std::cout << report.dump() << '\n';
+    require(curves.at("timeouts") == 0 && curves.at("peakErrorM") < .55f,
+            "the pilot stays within 55 cm of the path through both bends");
+    require(impacts.at("penetrations") == 0 && impacts.at("energyGains") == 0,
+            "no wall penetration or kinetic energy gain under coasting");
+    require(junctions.at("overlaps") == 0 && junctions.at("timeouts") == 0,
+            "non-overlapping merges complete without interpenetration");
+    require(passing.at("overlaps") == 0 && passing.at("timeouts") == 0 && passing.at("emergencyStops") == 0,
+            "oncoming cars negotiate the sloping bend without emergency intervention");
+    require(pedestrians.at("overlaps") == 0 && pedestrians.at("timeouts") == 0,
+            "both the vehicle and the walker reach the far side without overlapping");
 }

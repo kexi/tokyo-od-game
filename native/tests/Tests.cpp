@@ -1979,6 +1979,18 @@ int main(int argc, char** argv) try {
         return 1;
     const fs::path root = argv[1];
     const Catalog catalog(root);
+    const string option = argc == 3 ? argv[2] : "";
+    const bool sweep = option == "--measure-physics";
+    const bool offline = option == "--measure-offline-routes";
+    if (sweep || offline) {
+        Trace::begin({}, root, option.substr(2));
+        if (offline)
+            measureOfflineRoutes(catalog);
+        else
+            measurePhysics(catalog);
+        Trace::end(0);
+        return 0;
+    }
     require(catalog.town({}) != nullptr, "Tokyo Station has an address");
     require(catalog.places.size() > 6000, "open data and destinations");
     require(!catalog.search({}, "Tokyo", true).empty(), "search by English station name");

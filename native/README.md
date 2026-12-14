@@ -81,6 +81,8 @@ out/drive --cli --session demo shutdown
 
 違反の記録画面には発生時の速度も表示されます。API の `state.lastTicket` は違反前は `null`、違反後は直近の切符の `name`、`seconds`、`speedKmh`、`points`、`fine` を返します。接触による切符には、力積を加える直前の自車の対地速度を残します。接近速度 `closingMps` は相手の動きや接点での回転も含むので、切符の速度とは異なります。違反名だけを使う場合は引き続き `state.lastViolation` を参照できます。
 
+`just measure-physics` で加速、80 km/h からの制動、連続カーブの追従誤差、壁への接触、合流、坂のすれ違い、歩行者の横断を再現し、JSON で比較できます。試験条件や急停止の数え方は [車の旋回、制動、接地と衝突](../knowledge/vehicle-physics.md) を参照してください。
+
 ## トレースと再現
 
 デスクトップは `~/Library/Logs/dev.kexi.tokyo-open-drive/`、テストは `.qa/logs/` に日付別の JSON Lines を保存します。`latest.jsonl` は新しく起動したプロセスで切り替わります。並列テストでは `--logs` を分けるか、応答の `log` にある実ファイルを開いてください。
@@ -103,15 +105,18 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 ## 検査
 
-| コマンド               | 調べること                                                        |
-| ---------------------- | ----------------------------------------------------------------- |
-| `just test-mac`        | C++ の単体テスト、スキーマ、API の失敗と再生、銀座往復            |
-| `just lint-mac`        | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定         |
-| `just lint-schema`     | 要求・応答・ログの JSON Schema とシナリオ検査                     |
-| `just check-mac`       | 上記と実機での Metal 読み戻し                                     |
-| `just check-renderers` | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化 |
-| `just check-ane`       | Core ML の割り当て候補、CPU との最大誤差と所要時間                |
-| `out/drive --smoke`    | ウインドウを開いて入力、走行、リサイズを試し、自動で閉じる        |
+| コマンド                      | 調べること                                                               |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車 |
+| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                |
+| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                       |
+| `just measure-offline-routes` | 同梱道路での全 72 経路の到着・操作返却、未完了と違反の検査               |
+| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                             |
+| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                            |
+| `just check-mac`              | `test-mac`、`lint-mac`、実機での Metal 読み戻しとログ検査                |
+| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化        |
+| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                       |
+| `out/drive --smoke`           | ウインドウを開いて入力、走行、リサイズを試し、自動で閉じる               |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 
@@ -120,11 +125,22 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 通常の API テストはオフラインです。初回は `--live --tiles .qa/mac/tiles` で必要な公開データを記録し、以降は `--tiles .qa/mac/tiles` だけで同じデータを読みます。タイルを更新するときは保存先を分けます。再生でファイルが足りない場合は失敗します。
 
 ```sh
+just record-mac-route
 just record-mac-routes
+just check-mac-route
 just check-mac-routes
+just check-mac-weather
 just record-mac-views
 just shoot-mac-views
 ```
+
+`check-mac-weather` は銀座往復と市内 8 経路の出発時に天候を設定し、一般車と歩行者を有効にします。合格条件は各経路を 900 秒以内に完走し、接触・違反がなく、到着時に速さが 0.01 m/s 以下、横断歩道から 2.25 m 以上離れていることです。各回の入力と応答は `.qa/mac/weather/` に残ります。地図の保存先を変えた場合は `just check-mac-weather 保存先` で指定できます。
+
+自動運転では経路の終端で減速し、停車してから到着を判定します。時間制限のあるミッションでは目的地まで 22 m 未満、時間制限のない案内では 180 m 未満で到着です。先に進める道が見つからないときや、地図更新のたびに同じ区間を周回してしまうときは、車を止めて到着には数えません。自動運転を入れ直すと、それまでに通った区間の履歴を消して再探索します。
+
+`just test-mac` は同梱の道路だけを使った [渋谷と東京駅の往復](tests/partial-routes.jsonl) と東京駅発の西新宿方面も検査します。壁、同じ経路の周回、動かない車列のそれぞれで、未到着のまま停車し、操作を返すことを確かめます。前方の交通で速度の上限と対地速度がともに 0.01 m/s 未満の状態が最長信号周期の 3 回分（210 秒）続くと、自動運転を解除します。目的地は残り、車列が動き出したら再開できます。
+
+`just measure-offline-routes` は、追加タイルを使わずに全出発地間を走らせる長い検査です。標準出力の JSON に到着、停車後の操作返却、未完了を分けて記録し、各走行の所要時間や残りの直線距離を載せます。接触・違反・未完了、停止せずに終了した経路、到着が 16 件を下回る場合は検査が失敗します。ログは `.qa/mac/offline-routes.log` に残ります。
 
 `record-mac-views` と `shoot-mac-views` は [視点表](../scripts/qa/views/metal.json) と Web 版のレビュー手順を共有します。撮影にはアプリ、一覧作成には pnpm の開発依存と Chrome を使います。撮影後は `.qa/views/metal/round-NN/` の画像と JSON を照合し、[レビュー手順](../knowledge/review-loop.md) に沿って `just check-convergence metal` を実行します。視点を増やすと直前の周は新しい表の枚数に足りず、同じ番号で撮り直されます。
 

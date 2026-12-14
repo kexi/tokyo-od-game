@@ -168,7 +168,7 @@ if(TARGET install-sky)
 endif()
 
 enable_testing()
-add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Physics.cpp tests/Collisions.cpp tests/PhysicsSweep.cpp)
+add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Physics.cpp tests/Collisions.cpp tests/PhysicsSweep.cpp tests/OfflineRoutes.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 add_test(NAME drive-tests COMMAND drive-tests "${resources}")
 add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")
