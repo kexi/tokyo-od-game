@@ -26,8 +26,10 @@ struct Guidance {
     vector<RoadEntry> entries;
     float along = 0, held = 0;
     float clearedAt = -1;
+    std::optional<float> blockedAt;
     int stoppingFor = -1;
     void install(const City& city, Route path, VehicleBody body = playerBody);
+    Step checkBarriers(const City& city, VehicleBody body, const Pose* parked = nullptr);
     Point direction(float offset = 0) const;
     float remaining() const { return std::max(0.f, route.length() - along); }
     float speedFor(const City& city, float seconds, float speed, float nose, float dt, float minimumStop = 1);
@@ -103,6 +105,8 @@ struct Traffic {
     bool blocksWalker(Point from, Point to, float height) const;
 
   private:
+    static bool blocksCrossing(const Driver& agent, const Driver& other, Point destination, float yaw);
+    float yieldToPlayer(const Driver& other, const Player& user, const Guidance* pilot) const;
     bool meetsWalker(const BodySweep& sweep) const;
     void movePeople(const City& city, const Player& user, const Guidance* pilot, float seconds, float dt);
     void moveAfterImpact(Driver& agent, const City& city, const Player& user, float dt, float rain);

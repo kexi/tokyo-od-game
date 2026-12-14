@@ -242,13 +242,17 @@ struct Stop {
     Point junction{};
     float beyond = 0;
     Step approach;
-    bool covers(Point p) const {
-        // Slightly overlapping approach surveys can assign two unrelated lights to the same
-        // vehicle. Require its centre to lie inside the painted lane, including at a turn.
-        return std::abs(dot(p - line, left(dir))) <= width * .5f - std::min(.52f, width * .15f);
+    bool covers(Point p, Step lane = {}) const {
+        // Adjacent surveys can overlap. Only the assigned approach can
+        // use the full paint width when planning through a bend.
+        const bool assigned = approach && lane == approach;
+        const float inset = assigned ? 0 : std::min(.52f, width * .15f);
+        return std::abs(dot(p - line, left(dir))) <= width * .5f - inset;
     }
 };
 struct Route {
+    static constexpr float arrivalRadius = 22;
+    static constexpr float approachRadius = 180;
     vector<Step> steps, source;
     Ring path;
     vector<float> at;
