@@ -1,6 +1,15 @@
 #pragma once
 #include "City.hpp"
 namespace tokyo {
+enum class DesktopFrame { Idle, PaintOnly, Animate };
+constexpr DesktopFrame desktopFrame(bool visible, bool focused, bool pending) {
+    if (!visible)
+        return DesktopFrame::Idle;
+    if (focused)
+        return DesktopFrame::Animate;
+    return pending ? DesktopFrame::PaintOnly : DesktopFrame::Idle;
+}
+
 class Renderer;
 class TestWindow {
     struct Impl;

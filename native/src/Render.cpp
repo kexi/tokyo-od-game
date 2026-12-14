@@ -570,10 +570,12 @@ struct Renderer::Impl : gpu::Resources {
         }
         enc->endEncoding();
     }
-    Picture draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
-                 const Hud* overlay, bool readback) {
-        if (width < 1 || height < 1 || width > 8192 || height > 8192)
-            return {};
+    bool draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
+              const Hud* overlay, Picture* result) {
+        const bool invalidSize = width < 1 || height < 1 || width > 8192 || height > 8192;
+        if (invalidSize)
+            return false;
+        const bool readback = result != nullptr;
         resize(width, height);
         if (chunkCount != scene.chunks.size())
             throw std::runtime_error("Stale scene");
@@ -582,8 +584,9 @@ struct Renderer::Impl : gpu::Resources {
         const auto waiting = Clock::now();
         collect(index);
         auto* drawable = layer && !readback ? layer->nextDrawable() : nullptr;
-        if (layer && !readback && !drawable)
-            return {};
+        const bool unavailable = layer && !readback && !drawable;
+        if (unavailable)
+            return false;
         const auto start = Clock::now();
         counters = {};
         counters.frame = serial;
@@ -777,14 +780,15 @@ struct Renderer::Impl : gpu::Resources {
         slot.counters = counters;
         slot.busy = true;
         if (!readback)
-            return {};
+            return true;
         collect(index);
         captureMetrics = slot.counters;
         Picture capture{w, h, Bytes(size_t(w) * h * 4)};
         target->getBytes(capture.rgba.data(), w * 4, MTL::Region(0, 0, w, h), 0);
         for (size_t i = 0; i < capture.rgba.size(); i += 4)
             std::swap(capture.rgba[i], capture.rgba[i + 2]);
-        return capture;
+        *result = std::move(capture);
+        return true;
     }
 };
 
@@ -843,10 +847,17 @@ void Renderer::setScene(const Scene& scene) {
 Hud Renderer::hud(Overlay& ui, const Game& game, int width, int height, bool editing) {
     return impl->hud(ui, game, width, height, editing);
 }
+bool Renderer::present(const Scene& scene, const City& city, const Frame& frame, int width, int height,
+                       const Hud& overlay) {
+    const auto pool = autoreleasePool();
+    return impl->layer && impl->draw(scene, city, frame, width, height, &overlay, nullptr);
+}
 Picture Renderer::draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
                        const Hud* overlay, bool readback) {
     const auto pool = autoreleasePool();
-    return impl->draw(scene, city, frame, width, height, overlay, readback);
+    Picture image;
+    impl->draw(scene, city, frame, width, height, overlay, readback ? &image : nullptr);
+    return image;
 }
 string Renderer::deviceName() const {
     return impl->device->name()->utf8String();

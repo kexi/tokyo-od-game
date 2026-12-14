@@ -48,6 +48,8 @@ class Renderer {
     void setScene(const Scene& scene, Upload&& upload);
     void setScene(const Scene& scene);
     Hud hud(Overlay& ui, const Game& game, int width, int height, bool editing = false);
+    [[nodiscard]] bool present(const Scene& scene, const City& city, const Frame& frame, int width,
+                               int height, const Hud& overlay);
     Picture draw(const Scene& scene, const City& city, const Frame& frame, int width, int height,
                  const Hud* overlay = nullptr, bool readback = false);
     string deviceName() const;
