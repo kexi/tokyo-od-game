@@ -181,6 +181,12 @@ void checkSidewalkPlan() {
     require(std::abs(summary.metres - 200) < .5f && plain->onSidewalk({10, 5.5f}) &&
                 plain->onSidewalk({10, -5.5f}) && !plain->onSidewalk({10, 7}) && !plain->onSidewalk({10, 3}),
             "an unsurveyed carriageway of 5.5 m or more gets a 2 m sidewalk on both sides");
+    const Kerbs ends(*plain);
+    require(std::abs(ends.height({49, 5.5f}) - rules::CROSSWALK_STEP) < .001f &&
+                std::abs(ends.height({20, 5.5f}) - rules::KERB) < .001f && ends.blocks(*plain).empty(),
+            "a planned sidewalk's end drops to the crossing step without tactile blocks");
+    require(plain->sidewalkBack({10, 6.5f}, {12, 6.5f}) && !plain->sidewalkBack({10, 4.5f}, {12, 4.5f}),
+            "only the back of a planned sidewalk meets the ground without a kerb");
     auto narrow = city({street({-50, 0}, {50, 0}, 4.3f)});
     require(planSidewalks(*narrow, all).pieces == 0, "a back street under 5.5 m gets no sidewalk");
     auto national = city({street({-50, 0}, {50, 0}, 9, 0)});
@@ -212,6 +218,8 @@ void checkSidewalkPlan() {
     planSidewalks(*junction, all);
     require(!junction->onSidewalk({-5, 5.5f}) && junction->onSidewalk({-12, 5.5f}),
             "a planned sidewalk stops at the junction clearance");
+    require(std::abs(Kerbs(*junction).height({-7, 5.5f}) - rules::CROSSWALK_STEP) < .001f,
+            "its end at the junction is lowered like a crossing's");
     Box away;
     away.add({500, 500});
     away.add({600, 600});

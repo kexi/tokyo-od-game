@@ -75,7 +75,7 @@ Json auditPaving(const Scene& scene, const City& city, Point center, float radiu
     int dots = 0, bars = 0, offPaving = 0, inBuilding = 0, overlapping = 0, mouths = 0, raised = 0;
     const auto& cuts = city.kerbs;
     for (const auto& mouth : cuts.crossings()) {
-        if (distance(center, mouth.center) > radius)
+        if (!mouth.tactile || distance(center, mouth.center) > radius)
             continue;
         for (int side : {1, -1}) {
             const float d = mouth.begins[side > 0 ? 0 : 1] + rules::TACTILE_SETBACK;

@@ -5,6 +5,8 @@ namespace tokyo {
 bool CrossingMouth::contains(Point p, float radius) const {
     const auto delta = p - center;
     const float half = rules::CROSSWALK_DEPTH * .5f + rules::MOUTH_SIDE_M;
+    if (!tactile && dot(delta, across) < -radius)
+        return false;
     return std::abs(dot(delta, across)) < reach + radius &&
            std::abs(dot(delta, left(across))) < half + radius;
 }
@@ -29,6 +31,21 @@ Kerbs::Kerbs(const City& city) {
              reach,
              {right, left},
              {std::max(half, right) + rules::CUT_DOWN_FLAT, std::max(half, left) + rules::CUT_DOWN_FLAT}});
+    }
+    // The end of a planned sidewalk: where it stops at a junction, a side street or a building it
+    // drops to the crossing step like a crossing's end (第9条) instead of ending in a raised block.
+    // Only its own side is lowered.
+    constexpr float none = -100;
+    for (const auto& end : city.sidewalkEnds) {
+        if (squared(end.center - city.center) > 650 * 650)
+            continue;
+        const float reach = end.edge + end.width + rules::MOUTH_REACH_M;
+        const float maxRadius =
+            reach + rules::CUT_DOWN_FLAT + 2 * (rules::KERB - rules::CROSSWALK_STEP) / rules::PAVEMENT_GRADE;
+        const Point extent{maxRadius, maxRadius};
+        grid.add(int(mouths.size()), end.center - extent, end.center + extent);
+        mouths.push_back(
+            {end.center, end.out, reach, {end.edge, none}, {end.edge + rules::CUT_DOWN_FLAT, none}, false});
     }
 }
 float City::kerbAcross(Point start, Point out, float halfWidth, float laneEdge, float setback,
@@ -174,10 +191,10 @@ void lower(Face face, const Planes& cut, vector<Face>& out) {
             if (&plane == &other)
                 continue;
             auto lower = clip(part, other, plane);
-            const bool tied = lower.empty() && &other < &plane &&
-                              std::all_of(
-                                  part.begin(), part.end(),
-                                  [&](Point p) { return std::abs(plane.at(p) - other.at(p)) < .00001f; });
+            const bool tied =
+                lower.empty() && &other < &plane && std::all_of(part.begin(), part.end(), [&](Point p) {
+                    return std::abs(plane.at(p) - other.at(p)) < .00001f;
+                });
             if (tied) {
                 part.clear();
                 break;
@@ -251,6 +268,8 @@ vector<TactileBlock> Kerbs::blocks(const City& city) const {
     constexpr int along = int(rules::TACTILE_HALF_WIDTH / block - .5f + .0001f);
     vector<vector<TactileBlock>> ends;
     for (const auto& mouth : mouths) {
+        if (!mouth.tactile)
+            continue;
         for (int sign : {1, -1}) {
             const auto out = mouth.across * sign;
             const float from = mouth.begins[sign > 0 ? 0 : 1] + rules::TACTILE_SETBACK;

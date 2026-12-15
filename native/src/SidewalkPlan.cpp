@@ -161,6 +161,8 @@ class Planner {
 
     struct Result {
         vector<Polygon> pieces;
+        vector<SidewalkEnd> ends;
+        vector<std::array<Point, 2>> backs;
         float metres = 0;
     };
     Result plan(const Box& area) {
@@ -252,6 +254,11 @@ class Planner {
                 if (to - from < rules::SHORTEST_RUN)
                     continue;
                 result.metres += to - from;
+                for (float s : {from, to}) {
+                    const auto dir = chain.direction(s);
+                    result.ends.push_back({chain.sample(s), left(dir) * float(side),
+                                           dir * (s == from ? -1.f : 1.f), edge, width});
+                }
                 // In pieces of at most PLAN_PIECE m: a long strip's box holds many points to test.
                 const int pieces = int(std::ceil((to - from) / rules::PLAN_PIECE));
                 for (int k = 0; k < pieces; ++k) {
@@ -261,8 +268,11 @@ class Planner {
                     Ring ring;
                     for (int m = 0; m <= count; ++m)
                         ring.push_back(at(mix(a, b, float(m) / count), edge));
-                    for (int m = count; m >= 0; --m)
+                    for (int m = count; m >= 0; --m) {
                         ring.push_back(at(mix(a, b, float(m) / count), edge + width));
+                        if (m < count)
+                            result.backs.push_back({ring[ring.size() - 2], ring.back()});
+                    }
                     result.pieces.push_back({Feature::Walk, {std::move(ring)}});
                 }
             }
@@ -271,14 +281,34 @@ class Planner {
 };
 } // namespace
 
+bool City::sidewalkBack(Point a, Point b) const {
+    const auto mid = (a + b) * .5f;
+    bool found = false;
+    backGrid.visit(mid, 0, [&](int i) {
+        const auto& [p, q] = sidewalkBacks[i];
+        found |= distance(mid, nearest(mid, p, q)) < .02f && std::abs(cross(unit(b - a), unit(q - p))) < .02f;
+    });
+    return found;
+}
 SidewalkPlanSummary planSidewalks(City& city, const Box& area) {
-    auto [pieces, metres] = Planner(city).plan(area);
+    auto [pieces, ends, backs, metres] = Planner(city).plan(area);
+    for (const auto& back : backs) {
+        city.backGrid.add(int(city.sidewalkBacks.size()), back[0], back[1]);
+        city.sidewalkBacks.push_back(back);
+    }
+    const auto count = int(pieces.size());
     // Planned only from the survey: added after the whole plan so no street sees another's plan.
     for (auto& piece : pieces) {
         const auto box = bounds(piece.rings.front());
         city.surfaces.add(int(city.polygons.size()), box.lo, box.hi);
         city.polygons.push_back(std::move(piece));
     }
-    return {int(pieces.size()), metres};
+    // An end that runs on into other paving (the next street's plan, PLATEAU's 歩道) is no end.
+    for (const auto& end : ends) {
+        const auto beyond = end.center + end.out * (end.edge + end.width * .5f) + end.away * .6f;
+        if (!city.onSidewalk(beyond))
+            city.sidewalkEnds.push_back(end);
+    }
+    return {count, metres};
 }
 } // namespace tokyo

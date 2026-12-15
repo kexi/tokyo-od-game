@@ -242,6 +242,22 @@ class Builder {
     void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff)) {
         scene.props.push_back({name, {m, tint}, p, radius, range});
     }
+    // A planned sidewalk's back meets the land behind it (官民境界), not a carriageway: the paving
+    // slopes down to the ground there instead of standing on a kerb.
+    void backSlope(Mesh& mesh, Point a, Point b, Point inward) const {
+        constexpr float reach = 1.2f;
+        const auto top = [&](Point x) {
+            return xyz(x, city.surfaceHeight(x) + Kerbs::roadLift + kerbs.height(x));
+        };
+        const auto low = [&](Point x) {
+            const auto out = x - inward * reach;
+            return xyz(out, fillHeight(out) - (city.survey.terrain.empty() ? .036f : .27f));
+        };
+        const auto v = top(a), w = top(b);
+        const auto vo = low(a), wo = low(b);
+        const auto normal = simd_normalize(simd_cross(wo - w, v - w));
+        mesh.quad(w, v, vo, wo, rgb(0xb6b2a7), Pavement, normal.y < 0 ? -normal : normal, uint32_t(paving));
+    }
     void kerbstones(Mesh& mesh, const Ring& ring) const {
         float along = 0;
         for (size_t i = 0; i < ring.size(); ++i) {
@@ -261,6 +277,10 @@ class Builder {
                 continue;
             if (!plus)
                 normal = -normal;
+            if (city.sidewalkBack(a, b)) {
+                backSlope(mesh, a, b, normal);
+                continue;
+            }
             const float ya = city.surfaceHeight(a), yb = city.surfaceHeight(b);
             auto draw = [&](Point p, Point q) {
                 const float width = distance(p, q);
