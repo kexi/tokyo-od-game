@@ -1416,7 +1416,11 @@ async function main(): Promise<void> {
    */
   const poleWallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
   /** How often the poles of the streets load `load` were placed again (POLE_REPLACES_MOST). */
-  const poleReplaces = { load: -1, times: 0 };
+  /**
+   * `stuck`: the poles still in a building after the last re-placing (no room round it: the Mac, 8
+   * at 銀座). Not counted again, or each new building over a corner would spend a re-placing on them.
+   */
+  const poleReplaces: { load: number; times: number; stuck: Vector3[] } = { load: -1, times: 0, stuck: [] };
   let poleWallsTimer: ReturnType<typeof setTimeout> | null = null;
   /** Poles found in buildings so far, while the re-placing waits for the buildings to stop coming. */
   let polesInWalls = 0;
@@ -1465,6 +1469,7 @@ async function main(): Promise<void> {
       if (isStale) return;
       poleReplaces.times = (poleReplaces.load === load ? poleReplaces.times : 0) + 1;
       poleReplaces.load = load;
+      poleReplaces.stuck = [];
       const started = performance.now();
       const work = new FrameWork(4, undefined, LOAD_FRAME_SHARE);
       const kerbLine = control.kerb;
@@ -1481,9 +1486,11 @@ async function main(): Promise<void> {
         control.signalPoles,
         kerbLine,
       );
+      poleReplaces.stuck = control.polesInBuildings(null);
       log("signal_poles_replaced", {
         load,
         inBuildings,
+        stuck: poleReplaces.stuck.length,
         times: poleReplaces.times,
         durationMs: performance.now() - started,
         cpuMs: work.cpuMs,
@@ -1498,7 +1505,9 @@ async function main(): Promise<void> {
     const areas = poleWallsWaiting.splice(0);
     const isDone = roadGraph === null || roadsLoading || replacesLeft(roadGraphLoad) <= 0;
     if (isDone) return;
-    const inside = control.polesInBuildings(areas);
+    const stuck = poleReplaces.load === roadGraphLoad ? poleReplaces.stuck : [];
+    const isStuck = (p: Vector3) => stuck.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.05);
+    const inside = control.polesInBuildings(areas).filter((p) => !isStuck(p)).length;
     if (inside === 0) return;
     polesInWalls += inside;
     waitToReplacePoles();

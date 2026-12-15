@@ -512,6 +512,8 @@ export const LOG_EVENTS = {
   signal_poles_replaced: info({
     load: count,
     inBuildings: count,
+    /** Poles left in a building after it (no room round them): not counted again. */
+    stuck: count,
     times: count,
     durationMs: milliseconds,
     cpuMs: milliseconds,
