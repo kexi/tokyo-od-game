@@ -1474,7 +1474,8 @@ async function main(): Promise<void> {
       const work = new FrameWork(4, undefined, LOAD_FRAME_SHARE);
       const kerbLine = control.kerb;
       await work.run(control.rebuildModels(graph, applied));
-      await signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work, kerbLine);
+      // The old plates and boards stay up meanwhile too: gone for a second, every one went at once.
+      await signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work, kerbLine, true);
       await guideSigns.rebuild(
         graph,
         frame,
@@ -1485,6 +1486,7 @@ async function main(): Promise<void> {
         work,
         control.signalPoles,
         kerbLine,
+        true,
       );
       poleReplaces.stuck = control.polesInBuildings(null);
       log("signal_poles_replaced", {
