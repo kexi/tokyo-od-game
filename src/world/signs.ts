@@ -587,6 +587,8 @@ export class TrafficSigns {
 
   private posts: Post[] = [];
   private body: RAPIER.RigidBody | null = null;
+  /** The old posts' collider while a rebuild that keeps them drawn puts up the new ones. */
+  private leavingBody: RAPIER.RigidBody | null = null;
   private lastCheck = 0;
   /** The last building check ran out of its budget with columns left to judge. */
   private isBehind = false;
@@ -635,8 +637,9 @@ export class TrafficSigns {
     poles: readonly SignalPole[],
     work: FrameWork,
     kerb: KerbLine = KerbLine.none,
+    isKeepingDrawn = false,
   ): Promise<void> {
-    return work.run(this.rebuildSteps(graph, regs, approaches, poles, kerb));
+    return work.run(this.rebuildSteps(graph, regs, approaches, poles, kerb, isKeepingDrawn));
   }
 
   private *rebuildSteps(
@@ -645,10 +648,11 @@ export class TrafficSigns {
     approaches: Approach[],
     poles: readonly SignalPole[],
     kerb: KerbLine = KerbLine.none,
+    isKeepingDrawn = false,
   ): Generator<void | boolean> {
-    this.clear(true);
+    this.clear(true, isKeepingDrawn);
     if (!graph || !regs || !kit) {
-      this.instances.end();
+      this.endBuild();
       return;
     }
     const plans: PostPlan[] = [];
@@ -672,7 +676,7 @@ export class TrafficSigns {
     }
     yield* this.build(posts, kit);
     yield* this.hideIntoDecks(graph);
-    this.instances.end();
+    this.endBuild();
   }
 
   count(): number {
@@ -729,16 +733,32 @@ export class TrafficSigns {
     if (this.body) reanchorBody(this.body, matrix, rotation);
   }
 
-  clear(reuse = false): void {
-    if (reuse) this.instances.begin();
+  /** `isKeepingDrawn`: the old posts stay drawn and solid until the new ones are up (endBuild). */
+  clear(reuse = false, isKeepingDrawn = false): void {
+    if (reuse) this.instances.begin(!isKeepingDrawn);
     else this.instances.clear();
-    for (const m of this.meshes) this.scene.remove(m);
+    if (!isKeepingDrawn) for (const m of this.meshes) this.scene.remove(m);
     this.meshes = [];
-    if (this.body) this.world.removeRigidBody(this.body);
+    if (!isKeepingDrawn) this.dropLeavingBody();
+    const isLeaving = isKeepingDrawn && this.leavingBody === null;
+    if (this.body && isLeaving) this.leavingBody = this.body;
+    else if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
     this.posts = [];
-    this.faceMeshes = [];
+    // Kept drawn, their artworks stay wanted until build() names the new faces.
+    if (!isKeepingDrawn) this.faceMeshes = [];
     this.hiddenCounts = { single: 0, doubleFirst: 0, doubleSecond: 0, doubleWhole: 0 };
+  }
+
+  /** A build is up: what was kept drawn and not taken again goes (retired by the pool). */
+  private endBuild(): void {
+    this.instances.end();
+    this.dropLeavingBody();
+  }
+
+  private dropLeavingBody(): void {
+    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
+    this.leavingBody = null;
   }
 
   /**
