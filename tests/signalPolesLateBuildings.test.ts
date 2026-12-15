@@ -46,7 +46,7 @@ const at = (x: number, y: number) => frame.toLocal(35.68 + y * LAT, 139.76 + x *
 const MID_BLOCK: SignalTags = { ...UNTAGGED, midBlock: true, crossing: true, awayFromJunction: true };
 
 describe("signal poles in buildings that came after them (main.ts checkPoleWalls)", () => {
-  it("counts the poles near the new buildings that stand in one, and none away from them", () => {
+  it("counts the poles near the new buildings that stand in one, none away from them, and places them again round it", () => {
     const scene = new Scene();
     const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
     const walls: RAPIER.Collider[] = [];
@@ -88,6 +88,16 @@ describe("signal poles in buildings that came after them (main.ts checkPoleWalls
       // Not looked at where no building came.
       const far = [{ centre: pole.pos.clone().setX(pole.pos.x + 500), radius: 30 }];
       expect(control.polesInBuildings(far)).toBe(0);
+      // Placed again (main.ts replacePoles): round the building, for the same approaches and plans.
+      const approaches = control.approaches;
+      const poles = control.standingPoles.length;
+      for (const _ of control.rebuildModels(graph, regs)) {
+        /* run the steps */
+      }
+      world.step();
+      expect(control.approaches).toBe(approaches);
+      expect(control.standingPoles.length).toBe(poles);
+      expect(control.polesInBuildings(area)).toBe(0);
     } finally {
       world.free();
     }

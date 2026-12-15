@@ -1415,47 +1415,93 @@ async function main(): Promise<void> {
    * (a collider made now is hit by no ray before world.step).
    */
   const poleWallsWaiting: Array<{ centre: Vector3; radius: number }> = [];
-  /** The streets load built again for poles in buildings: once a load, so it never loops. */
-  let polesRebuiltFor = -1;
+  /** How often the poles of the streets load `load` were placed again (POLE_REPLACES_MOST). */
+  const poleReplaces = { load: -1, times: 0 };
   let poleWallsTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Poles found in buildings so far, while the rebuild waits for the buildings to stop coming. */
+  /** Poles found in buildings so far, while the re-placing waits for the buildings to stop coming. */
   let polesInWalls = 0;
   /**
-   * The wait (ms) for more buildings before the streets are built again for poles standing in
-   * them: the tiles come one by one, and each rebuild lays the streets (and their paving) again.
+   * The wait (ms) for more buildings before the poles standing in them are placed again: the tiles
+   * come one by one, and each time the signals and the signs on their poles go up again.
    */
   const POLE_WALLS_WAIT_MS = 5000;
+  /**
+   * The most times one streets load places its poles again: the buildings keep coming while the car
+   * drives (the Mac, 銀座: a pole in a building that came 160 s after the one rebuild of #337).
+   */
+  const POLE_REPLACES_MOST = 4;
+  const replacesLeft = (load: number) =>
+    POLE_REPLACES_MOST - (poleReplaces.load === load ? poleReplaces.times : 0);
   const poleWallsCame = (centre: Vector3, radius: number) => {
     poleWallsWaiting.push({ centre: centre.clone(), radius });
-    if (poleWallsTimer !== null) waitToRebuildPoles();
+    if (poleWallsTimer !== null) waitToReplacePoles();
   };
-  const waitToRebuildPoles = () => {
+  const waitToReplacePoles = () => {
     if (poleWallsTimer !== null) clearTimeout(poleWallsTimer);
     const load = roadGraphLoad;
     poleWallsTimer = setTimeout(() => {
       poleWallsTimer = null;
       // A streets load begun meanwhile places its poles round the buildings standing then.
-      const isSameLoad = load === roadGraphLoad && !roadsLoading && polesRebuiltFor !== load;
+      const isSameLoad = load === roadGraphLoad && !roadsLoading && replacesLeft(load) > 0;
       if (!isSameLoad) return;
-      polesRebuiltFor = load;
-      log("signal_poles_rebuilt", { load, inBuildings: polesInWalls });
+      const inBuildings = polesInWalls;
       polesInWalls = 0;
-      void buildRoadNetwork();
+      void replacePoles(load, inBuildings).catch((error: unknown) =>
+        warn("signal_poles_replace_failed", { error: String(error) }),
+      );
     }, POLE_WALLS_WAIT_MS);
   };
   /**
+   * The signals placed again round the buildings standing now, and the signs (their plates hang on
+   * the poles: signs.ts sharedPoles, guide boards keep clear of the arms). The streets, their paving
+   * and the rest of the roadside stay: those keep clear of a pole only by a step, and building them
+   * again cost the Mac 1–2 s of CPU a time.
+   */
+  const replacePoles = (load: number, inBuildings: number) =>
+    roadUpdates.run(async () => {
+      const graph = roadGraph;
+      const applied = roadApplied;
+      const isStale = graph === null || applied === null || load !== roadGraphLoad || roadsLoading;
+      if (isStale) return;
+      poleReplaces.times = (poleReplaces.load === load ? poleReplaces.times : 0) + 1;
+      poleReplaces.load = load;
+      const started = performance.now();
+      const work = new FrameWork(4, undefined, LOAD_FRAME_SHARE);
+      const kerbLine = control.kerb;
+      await work.run(control.rebuildModels(graph, applied));
+      await signs.rebuildAsync(graph, applied, control.approaches, control.signalPoles, work, kerbLine);
+      await guideSigns.rebuild(
+        graph,
+        frame,
+        control.approaches,
+        applied,
+        roadDataCenter,
+        signs.postPositions(),
+        work,
+        control.signalPoles,
+        kerbLine,
+      );
+      log("signal_poles_replaced", {
+        load,
+        inBuildings,
+        times: poleReplaces.times,
+        durationMs: performance.now() - started,
+        cpuMs: work.cpuMs,
+      });
+    });
+  /**
    * After a physics step with buildings waiting: if a signal pole stands in one of them (its head
-   * hanging from a wall), build the streets again once the buildings have stopped coming, so the
-   * poles are placed round them (the Mac: 銀座 15 → 4 車両用 poles in walls). Once a load.
+   * hanging from a wall), place the poles again once the buildings have stopped coming, so they
+   * stand round them (the Mac: 銀座 15 → 4 車両用 poles in walls). At most POLE_REPLACES_MOST a load.
    */
   const checkPoleWalls = () => {
     const areas = poleWallsWaiting.splice(0);
-    const isDone = roadGraph === null || roadsLoading || polesRebuiltFor === roadGraphLoad;
+    const isDone = roadGraph === null || roadsLoading || replacesLeft(roadGraphLoad) <= 0;
     if (isDone) return;
     const inside = control.polesInBuildings(areas);
     if (inside === 0) return;
     polesInWalls += inside;
-    waitToRebuildPoles();
+    waitToReplacePoles();
   };
   // A tunnel or cut read after the streets and pavements were laid (P9): lay them again round its
   // hole, once for every batch of chunks (the tiles read together arrive in one task), and only when

@@ -856,6 +856,14 @@ export class TrafficControl {
   }
 
   clear(reuse = false): void {
+    this.clearModels(reuse);
+    this.controllers = [];
+    this.approaches = [];
+    this.bySegment.clear();
+  }
+
+  /** The models (poles, heads, plates, their collider) only: the approaches and plans stay. */
+  private clearModels(reuse: boolean): void {
     if (reuse) this.platePool.begin();
     else this.platePool.clear();
     if (reuse) this.instances.begin();
@@ -869,7 +877,6 @@ export class TrafficControl {
     this.lampOwners = [];
     this.arrowLamps = null;
     this.arrowOwners = [];
-    this.controllers = [];
     this.pedLamps = null;
     this.pedOwners = [];
     this.signalPoles = [];
@@ -884,8 +891,16 @@ export class TrafficControl {
     this.plates = [];
     if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
-    this.approaches = [];
-    this.bySegment.clear();
+  }
+
+  /**
+   * The models again for the same network: its approaches, controllers and plans stay (so do the
+   * lights' phases), the poles are sited round the buildings standing now. For buildings that came
+   * over poles after the streets were built (main.ts), without building the streets again.
+   */
+  rebuildModels(graph: RoadGraph, regs: AppliedRegulations): Generator<void | boolean> {
+    this.clearModels(true);
+    return this.modelSteps(graph, regs);
   }
 
   // ---------- construction ----------
