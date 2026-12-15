@@ -191,10 +191,10 @@ void lower(Face face, const Planes& cut, vector<Face>& out) {
             if (&plane == &other)
                 continue;
             auto lower = clip(part, other, plane);
-            const bool tied =
-                lower.empty() && &other < &plane && std::all_of(part.begin(), part.end(), [&](Point p) {
-                    return std::abs(plane.at(p) - other.at(p)) < .00001f;
-                });
+            const bool tied = lower.empty() && &other < &plane &&
+                              std::all_of(
+                                  part.begin(), part.end(),
+                                  [&](Point p) { return std::abs(plane.at(p) - other.at(p)) < .00001f; });
             if (tied) {
                 part.clear();
                 break;
