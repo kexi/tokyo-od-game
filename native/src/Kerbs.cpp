@@ -34,14 +34,10 @@ Kerbs::Kerbs(const City& city) {
     }
     // The end of a planned sidewalk: where it stops at a junction, a side street or a building it
     // drops to the crossing step like a crossing's end (第9条) instead of ending in a raised block.
-    // Only its own side is lowered. An end that runs on into paving at kerb height (the next
-    // street's plan, PLATEAU's 歩道) is no end; paving a crossing has already lowered is.
+    // Only its own side is lowered.
     constexpr float none = -100;
     for (const auto& end : city.sidewalkEnds) {
         if (squared(end.center - city.center) > 650 * 650)
-            continue;
-        const auto beyond = end.center + end.out * (end.edge + end.width * .5f) + end.away * .6f;
-        if (city.onSidewalk(beyond) && height(beyond) > rules::KERB - .001f)
             continue;
         const float reach = end.edge + end.width + rules::MOUTH_REACH_M;
         const float maxRadius =

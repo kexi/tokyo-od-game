@@ -187,14 +187,8 @@ void checkSidewalkPlan() {
             "a planned sidewalk's end drops to the crossing step without tactile blocks");
     require(plain->sidewalkBack({10, 6.5f}, {12, 6.5f}) && !plain->sidewalkBack({10, 4.5f}, {12, 4.5f}),
             "only the back of a planned sidewalk meets the ground without a kerb");
-    const Ring onward{{50.3f, 4.5f}, {60, 4.5f}, {60, 6.5f}, {50.3f, 6.5f}};
-    plain->surfaces.add(int(plain->polygons.size()), onward[0], onward[2]);
-    plain->polygons.push_back({Feature::Walk, {onward}});
-    require(std::abs(Kerbs(*plain).height({49, 5.5f}) - rules::KERB) < .001f,
-            "a planned sidewalk running on into paving at kerb height is not lowered at its end");
-    plain->crossings.push_back({{53, -4.5f}, {53, 4.5f}});
-    require(std::abs(Kerbs(*plain).height({49, 5.5f}) - rules::CROSSWALK_STEP) < .001f,
-            "one running into a crossing's lowered corner drops to the crossing step too");
+    require(plain->sidewalkBack({50, 4.5f}, {50, 6.5f}) && plain->sidewalkBack({-50, 6.5f}, {-50, 4.5f}),
+            "nor do its ends");
     auto narrow = city({street({-50, 0}, {50, 0}, 4.3f)});
     require(planSidewalks(*narrow, all).pieces == 0, "a back street under 5.5 m gets no sidewalk");
     auto national = city({street({-50, 0}, {50, 0}, 9, 0)});

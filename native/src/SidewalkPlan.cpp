@@ -273,6 +273,12 @@ class Planner {
                         if (m < count)
                             result.backs.push_back({ring[ring.size() - 2], ring.back()});
                     }
+                    // The run's two ends meet the ground the same way: the paving the crossing
+                    // step lowers there slopes down to it instead of standing on a kerb.
+                    if (k == pieces - 1)
+                        result.backs.push_back({ring[count], ring[count + 1]});
+                    if (k == 0)
+                        result.backs.push_back({ring.back(), ring.front()});
                     result.pieces.push_back({Feature::Walk, {std::move(ring)}});
                 }
             }
@@ -303,7 +309,12 @@ SidewalkPlanSummary planSidewalks(City& city, const Box& area) {
         city.surfaces.add(int(city.polygons.size()), box.lo, box.hi);
         city.polygons.push_back(std::move(piece));
     }
-    city.sidewalkEnds.insert(city.sidewalkEnds.end(), ends.begin(), ends.end());
+    // An end that runs on into other paving (the next street's plan, PLATEAU's 歩道) is no end.
+    for (const auto& end : ends) {
+        const auto beyond = end.center + end.out * (end.edge + end.width * .5f) + end.away * .6f;
+        if (!city.onSidewalk(beyond))
+            city.sidewalkEnds.push_back(end);
+    }
     return {count, metres};
 }
 } // namespace tokyo
