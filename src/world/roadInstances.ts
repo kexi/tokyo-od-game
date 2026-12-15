@@ -5,10 +5,11 @@ import { retireObject } from "../render/retire";
 export class RoadInstances {
   private entries: Array<{ mesh: InstancedMesh; used: boolean }> = [];
 
-  begin(): void {
+  /** `isHiding` false: the meshes are drawn as they were until taken again, or until end() retires them. */
+  begin(isHiding = true): void {
     for (const entry of this.entries) {
       entry.used = false;
-      entry.mesh.visible = false;
+      if (isHiding) entry.mesh.visible = false;
     }
   }
 
