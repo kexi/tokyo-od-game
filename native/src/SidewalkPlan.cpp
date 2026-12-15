@@ -303,12 +303,7 @@ SidewalkPlanSummary planSidewalks(City& city, const Box& area) {
         city.surfaces.add(int(city.polygons.size()), box.lo, box.hi);
         city.polygons.push_back(std::move(piece));
     }
-    // An end that runs on into other paving (the next street's plan, PLATEAU's 歩道) is no end.
-    for (const auto& end : ends) {
-        const auto beyond = end.center + end.out * (end.edge + end.width * .5f) + end.away * .6f;
-        if (!city.onSidewalk(beyond))
-            city.sidewalkEnds.push_back(end);
-    }
+    city.sidewalkEnds.insert(city.sidewalkEnds.end(), ends.begin(), ends.end());
     return {count, metres};
 }
 } // namespace tokyo
