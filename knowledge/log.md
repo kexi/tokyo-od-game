@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-15
+
+- **Update**: [歩道と縁石のルール](sidewalk-rules.md) の「歩道の計画」に、Mac 版へ移した計画（SidewalkPlan.cpp）と、Mac 版に先に入っていた縁石・信号柱の対応を追記した。
+
 ## 2026-12-14
 
 - **Update**: [歩道と縁石のルール](sidewalk-rules.md) の「歩道に立つ物（W7）」に、遅れて届いた建物の中の信号柱を道の作り直しで置き直すことを追記した。

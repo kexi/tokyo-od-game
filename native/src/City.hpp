@@ -325,6 +325,13 @@ struct WalkLeg {
     int signal;
     float minimumSpeed;
 };
+struct SidewalkPlanSummary {
+    int pieces = 0;
+    float metres = 0;
+};
+struct City;
+// Rule-based 歩道 for the streets inside `area` that PLATEAU LOD2 does not survey (SidewalkPlan.cpp).
+SidewalkPlanSummary planSidewalks(City& city, const Box& area);
 struct City {
     bool dayOff = false;
     static constexpr float radius = 1450;
@@ -337,6 +344,7 @@ struct City {
     vector<Tree> trees;
     vector<Crossing> crossings;
     vector<WalkLeg> walkLegs;
+    SidewalkPlanSummary plannedSidewalks;
     StreetPlan street;
     vector<kerbside::Item> furniture;
     Grid aprons{8};

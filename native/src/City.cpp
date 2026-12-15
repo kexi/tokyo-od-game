@@ -712,6 +712,15 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     fitRiverCrossings(*this);
     indexRoadSurfaces();
     architecture(catalog, *this);
+    // PLATEAU's 歩道部 come with the inner nine road tiles (Stream::load). Beyond them, and offline,
+    // nothing tells a surveyed street from an unsurveyed one, so no 歩道 is planned there.
+    if (survey.online()) {
+        const auto middle = Tile::at(c);
+        Box area;
+        area.add(middle.offset(-1, -1).point());
+        area.add(middle.offset(2, 2).point());
+        plannedSidewalks = planSidewalks(*this, area);
+    }
     buildRailway();
     // Signals, painted crossings and waiting pedestrians must all see the
     // same alignment after the pavement fit, before any stop lines are set.
@@ -755,6 +764,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"surveyedCrossings", measured},
                        {"crossings", crossings.size()},
                        {"walkLegs", walkLegs.size()},
+                       {"plannedSidewalks", plannedSidewalks.pieces},
+                       {"plannedSidewalkM", std::round(plannedSidewalks.metres)},
                        {"furniture", furniture.size()},
                        {"bridgeSegments", raised},
                        {"fittedRoads", graph.fit.matched},
