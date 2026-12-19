@@ -4248,6 +4248,8 @@ async function main(): Promise<void> {
 
   // Dev-only hook so automated checks can frame the car from arbitrary angles.
   let debugCamera: ((cam: PerspectiveCamera, car: Vector3) => void) | null = null;
+  /** A view table's camera is placed (debug/viewHooks.ts onPlaced): the shadow box follows it. */
+  let isDebugCameraPlaced = false;
   let debugDrive: ((dt: number) => DriveInput) | null = null;
 
   // ---------- main loop ----------
@@ -5619,7 +5621,10 @@ async function main(): Promise<void> {
     // chase camera, does not switch the sky off in one frame.
     shelter += (tunnelShelter(camera.position) - shelter) * (1 - Math.exp(-dt / SHELTER_TAU_S));
     env.setShelter(shelter);
-    env.update(dt, focus, camera.position, geo.lat, geo.lon);
+    // The sun's shadow box (±140 m round the point given) follows a camera placed by the view tables
+    // (debug/viewHooks.ts): round the car, a view shot 300 m away had no shadow on the ground at all,
+    // and the review judged the light from frames without any.
+    env.update(dt, isDebugCameraPlaced ? camera.position : focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
     rooftops.update(camera, wall);
     streetLights.update(dt, camera, env, wall);
@@ -8404,7 +8409,10 @@ async function main(): Promise<void> {
       control,
       env,
       baseUrl: import.meta.env.BASE_URL,
-      onPlaced: (isPlaced) => (blur.level = isPlaced ? "off" : GRAPHICS.settings.motionBlur),
+      onPlaced: (isPlaced) => {
+        blur.level = isPlaced ? "off" : GRAPHICS.settings.motionBlur;
+        isDebugCameraPlaced = isPlaced;
+      },
       hiddenWhilePlaced: () => [ribbon.object],
       hideables: {
         traffic: () => traffic.objects(),

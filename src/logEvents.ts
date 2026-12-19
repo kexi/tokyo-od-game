@@ -405,6 +405,7 @@ export const LOG_EVENTS = {
       near: count,
       coarse: count,
       zero: count,
+      photo: count.optional(),
     }),
     hasText: z.boolean(),
     textMs: z.number().nonnegative(),
@@ -798,13 +799,16 @@ export const LOG_EVENTS = {
   expressway_graph_joined: info({ segments: count, chunks: count, rampEndsJoined: count }),
   /**
    * The railway viaducts round the streets were built (railViaducts.ts): how many tracks, columns and
-   * 電化柱, how long it took, and what the rules (railViaductPlan.ts RAIL_RULES) found.
+   * 電化柱 (and the monorail's tracks and piers), how long it took, and what the rules
+   * (railViaductPlan.ts RAIL_RULES) found.
    */
   rail_viaducts_built: info({
     tracks: count,
     samples: count,
     columns: count,
     poles: count,
+    /** Of the tracks, the 懸垂式 monorail's (railViaductStyles.ts), and its piers (rules M1–M3). */
+    monorailTracks: count,
     ms: z.number(),
     columnsOffStreets: count,
     lowOverStreet: count,
@@ -813,6 +817,12 @@ export const LOG_EVENTS = {
     crossings: count,
     crossingsRaised: count,
     crossingsClash: count,
+    piers: count,
+    portals: count,
+    piersOffStreets: count,
+    overRail: count,
+    underRoof: count,
+    crossingsGuessed: count,
   }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck

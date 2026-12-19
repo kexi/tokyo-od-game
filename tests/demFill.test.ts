@@ -34,13 +34,32 @@ const none = (quarter: readonly [number, number] = [0, 0]): BlankSources => ({
 const bits = (a: Float32Array) => Array.from(new Uint32Array(a.buffer, a.byteOffset, a.length));
 
 describe("filling the DEM5A PNG's blanks (fillBlanks)", () => {
+  it("takes DEM5B where both DEM5A editions are blank (千葉港's quays), and never over the text edition or where DEM5B is blank", () => {
+    // A 3.8 m quay blank in both DEM5A editions; DEM5B reads it 3.79 m, and leaves its west half blank (water).
+    const png = blanked(
+      new Float32Array(SIZE * SIZE).fill(3.8),
+      (i, j) => i >= 40 && i < 60 && j >= 100 && j < 110,
+    );
+    const surveyed = new Float32Array(SIZE * SIZE).fill(Number.NaN);
+    surveyed[at(59, 109)] = 4.2;
+    const photo = Float32Array.from({ length: SIZE * SIZE }, (_, k) => (k % SIZE < 50 ? Number.NaN : 3.79));
+    const { data, counts } = fillBlanks(png, { surveyed, coarse: null, photo, quarter: [0, 0] });
+    expect(data[at(55, 105)]).toBeCloseTo(3.79, 5);
+    // The text edition (the laser survey) stays first.
+    expect(data[at(59, 109)]).toBeCloseTo(4.2, 5);
+    // DEM5B blank: the banks carried in, as without DEM5B.
+    expect(data[at(45, 105)]).toBeCloseTo(3.8, 5);
+    expect(counts.photo).toBe(99);
+    expect(counts.surveyed).toBe(1);
+  });
+
   it("fills a blank from the text edition where it reads land (not SURFACE_DROP under the banks)", () => {
     const png = blanked(field(), (i, j) => i >= 40 && i < 60 && j >= 100 && j < 130);
     const surveyed = Float32Array.from({ length: SIZE * SIZE }, (_, k) => 7 + (k % 13) * 0.01);
     const { data, counts } = fillBlanks(png, { surveyed, coarse: null, quarter: [0, 0] });
     expect(data[at(40, 100)]).toBe(surveyed[at(40, 100)]);
     expect(data[at(59, 129)]).toBe(surveyed[at(59, 129)]);
-    expect(counts).toEqual({ blank: 600, surveyed: 600, bank: 0, near: 0, coarse: 0, zero: 0 });
+    expect(counts).toEqual({ blank: 600, surveyed: 600, bank: 0, near: 0, coarse: 0, zero: 0, photo: 0 });
   });
 
   it("takes the banks' heights carried in where the text edition reads the water's surface", () => {
@@ -62,6 +81,7 @@ describe("filling the DEM5A PNG's blanks (fillBlanks)", () => {
       near: 0,
       coarse: 0,
       zero: 0,
+      photo: 0,
     });
   });
 
@@ -88,6 +108,7 @@ describe("filling the DEM5A PNG's blanks (fillBlanks)", () => {
       near: 9 * 128,
       coarse: 0,
       zero: 0,
+      photo: 0,
     });
   });
 
@@ -157,7 +178,7 @@ describe("filling the DEM5A PNG's blanks (fillBlanks)", () => {
     const surveyed = new Float32Array(SIZE * SIZE).fill(Number.NaN);
     const { data, counts } = fillBlanks(png, { surveyed, coarse: null, quarter: [0, 0] });
     expect(data[at(120, 80)]).toBeCloseTo(6, 5);
-    expect(counts).toEqual({ blank: 1, surveyed: 0, bank: 0, near: 1, coarse: 0, zero: 0 });
+    expect(counts).toEqual({ blank: 1, surveyed: 0, bank: 0, near: 1, coarse: 0, zero: 0, photo: 0 });
   });
 
   it("spreads ring by ring from the edge where nothing lies behind it: a blank does not read a neighbour filled in the same ring", () => {
@@ -199,7 +220,7 @@ describe("filling the DEM5A PNG's blanks (fillBlanks)", () => {
     const { data, counts } = fillBlanks(png, sources);
     expect(bits(data)).toEqual(bits(png));
     expect(bits(smoothGround(data))).toEqual(bits(smoothGround(png)));
-    expect(counts).toEqual({ blank: 0, surveyed: 0, bank: 0, near: 0, coarse: 0, zero: 0 });
+    expect(counts).toEqual({ blank: 0, surveyed: 0, bank: 0, near: 0, coarse: 0, zero: 0, photo: 0 });
   });
 });
 
