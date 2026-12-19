@@ -122,6 +122,12 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
+# 同梱の地図の運転席で加速・制動・旋回を撮り、応答とログのスキーマと旋回中の画面の傾きを検査する
+check-mac-cabin: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/cabin.jsonl --logs .qa/mac/cabin >.qa/mac/cabin.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/cabin.jsonl -DLOG=.qa/mac/cabin/latest.jsonl -P native/tests/CheckCabin.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'

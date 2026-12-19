@@ -1,5 +1,6 @@
 #include "Automation.hpp"
 #include "BuildingRecords.hpp"
+#include "Cabin.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
 #include "Closures.hpp"
@@ -98,6 +99,17 @@ void checkProjection() {
     const auto north = plan.image({0, 0, -1});
     require(north.inFrame() && north.uv.x == .5f && north.uv.y < .5f && plan.image({1, 0, 0}).uv.x > .5f,
             "north is up and east is right under a vertical camera");
+    // Leaning the camera's up 10 degrees about the line of sight turns the picture of a point on
+    // the right by the same angle, measured in the image plane (the aspect ratio taken out).
+    const float lean = 10 * float(rad);
+    const F3 leaningUp = transform(rotate(lean, F3{0, 0, -1}), F3{0, 1, 0});
+    const Projection leaning(Camera{{0, 3, 0}, {0, 3, -1}, 90, leaningUp}, 1920, 1080);
+    const auto turned = leaning.image({1, 3, -1});
+    const float across = (turned.uv.x - .5f) / (.5f * leaning.sx),
+                up = (.5f - turned.uv.y) / (.5f * leaning.sy);
+    require(turned.inFrame() && std::abs(std::atan2(up, across) - lean) < 1e-5f &&
+                std::abs(std::hypot(across, up) - 1) < 1e-5f,
+            "a leaning up vector turns the picture about its centre by the same angle");
 }
 void checkView(const City& city) {
     Frame frame{};
@@ -122,6 +134,125 @@ void checkView(const City& city) {
         frame, city, 1920, 1080,
         {{"view", {{"eye", result["eye"]}, {"lookAt", result["lookAt"]}}}, {"probes", request["probes"]}});
     require(result == again, "reusing absolute camera coordinates reproduces the same projection");
+    // A hair off plumb Projection falls back to a fixed east axis, which leaves top pointing a hair
+    // south or north of the sight; either way the picture has north up and no lean.
+    for (const float south : {.0005f, -.0005f, 0.f}) {
+        Frame plumb{};
+        plumb.camera = {{0, 100, 0}, {0, 0, south}, 50};
+        require(frameView(plumb, city, 1920, 1080, Json::object())["rollDeg"] == 0,
+                "a camera looking straight down reads level, never a half turn");
+    }
+}
+void checkCabinLayout(const fs::path& root) {
+    const auto cabin = readCabin(root);
+    const auto bytes = readBytes(root / "models/cockpit.glb");
+    const Glb model(bytes);
+    const float ground =
+        model.doc.at("nodes").at(model.find("DriverEye")).at("extras").at("height_above_ground_m");
+    require(simd_distance(cabin.eye, F3{-.37f, .351f, -.073f}) < .001f &&
+                std::abs(physics::rideHeight + cabin.eye.y - ground) < .002f,
+            "the driver's eye is cockpit.glb's DriverEye, 1.211 m above the road at the ride height");
+    const auto& glass = cabin.glass;
+    require(std::abs(glass.size.x - 1.4719f) < 1e-4f && std::abs(glass.size.y - .837f) < 1e-4f &&
+                std::abs(simd_length(glass.normal) - 1) < .001f &&
+                std::abs(simd_dot(glass.u, glass.v)) < .001f,
+            "the windshield's frame comes from its extras");
+    // The numbers Drive.metal still writes out by hand, which 15-B swaps for this layout.
+    require(simd_distance(glass.origin, F3{.7359f, .1618f, .9465f}) < 1e-3f &&
+                simd_distance(glass.u, F3{-1, 0, 0}) < 1e-3f &&
+                simd_distance(glass.v, F3{0, .4525f, -.8917f}) < 1e-3f,
+            "the windshield's corner and axes match the glass the rain shader draws on");
+    const auto& right = cabin.blades[0];
+    require(std::abs(right.sweepDeg - 82) < 1e-4f && std::abs(right.parkDeg - 3.53f) < 1e-4f &&
+                std::abs(right.rIn - .145f) < 1e-4f && std::abs(right.rOut - .795f) < 1e-4f &&
+                cabin.blades[1].sweepDeg == 84,
+            "the wiper blades are read right then left, as rainGlass.ts lists them");
+    require(simd_distance(right.pivotUv * glass.size, F2{1.401f, -.0281f}) < 1e-3f &&
+                simd_distance(cabin.blades[1].pivotUv * glass.size, F2{.746f, -.024f}) < 1e-3f,
+            "the wiper pivots are fractions of the glass, metres only once scaled by its size");
+    require(std::abs(simd_length(cabin.mirrorNormal) - 1) < .01f && cabin.mirrorCentre.y > cabin.eye.y &&
+                simd_dot(cabin.mirrorNormal, cabin.eye - cabin.mirrorCentre) > 0,
+            "the rear-view mirror sits above the eye and faces it");
+}
+void checkCockpitCamera(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::Start);
+    game.camera = 1;
+    auto& car = game.driver.car;
+    // The spawn road's grade or bank would tilt the body; level it to compare with the old eye.
+    car.pitch = car.roll = 0;
+    const auto level = game.frame();
+    const Point ahead = heading(car.yaw);
+    const F3 fixedEye = xyz(car.p - left(ahead) * .37f - ahead * .07305f, car.height + 1.21125f);
+    const F3 sight = simd_normalize(level.camera.target - level.camera.eye);
+    require(
+        level.cockpit && simd_distance(level.camera.eye, fixedEye) < .001f &&
+            std::abs(sight.y + 1.55f / std::hypot(16.f, 1.55f)) < 1e-5f &&
+            simd_distance(level.camera.up, F3{0, 1, 0}) < 1e-6f,
+        "on a level body the seat keeps the old fixed eye, the 1.55 m in 16 m look-down and the world's up");
+    const auto body = [&] {
+        return simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), car.tilt());
+    };
+    // The seat's look-down, turned by the mouse or the rear glance about the body's own +Y and then
+    // carried by the body: the lean enters once, with no level-eye pitch nudge left over.
+    const F3 seated = simd_normalize(F3{0, -1.55f / 16, 1});
+    const auto expectedSight = [&](float turn) {
+        return xyz(simd_mul(simd_mul(body(), yaw(turn)), extend(seated, 0)));
+    };
+    struct Lean {
+        float roll, pitch, orbit;
+        bool rear;
+    };
+    for (const Lean lean : {Lean{.05f, .03f, 0, false}, Lean{0, -.03f, 0, false},
+                            Lean{.05f, .03f, .4f, false}, Lean{.05f, .03f, 0, true}}) {
+        car.roll = lean.roll;
+        car.pitch = lean.pitch;
+        game.orbit = lean.orbit;
+        game.keys.reverseView = lean.rear;
+        const auto leaning = game.frame();
+        const Mat tilted = body();
+        const F3 look = simd_normalize(leaning.camera.target - leaning.camera.eye);
+        require(simd_distance(leaning.camera.eye, transform(tilted, game.cabin.eye)) < 1e-4f &&
+                    simd_distance(leaning.camera.up, xyz(tilted.columns[1])) < 1e-6f,
+                "the eye and the picture's up ride the same body matrix as the cockpit model");
+        require(
+            simd_distance(look, expectedSight(lean.orbit + (lean.rear ? pi : 0))) < 1e-5f &&
+                std::abs(simd_dot(look, xyz(tilted.columns[1])) - seated.y) < 1e-5f,
+            "the line of sight is the seat's look-down, turned by the glance and carried once by the body");
+        require(leaning.cockpit == !lean.rear && leaning.showCar == !lean.rear,
+                "looking back hides the cockpit, as the old seat did");
+    }
+    game.orbit = 0;
+    game.keys.reverseView = false;
+    car.roll = 0;
+    car.pitch = -.03f;
+    const auto squat = game.frame();
+    require(simd_normalize(squat.camera.target - squat.camera.eye).y > sight.y + .02f,
+            "a nose-up body under acceleration lifts the view");
+    car.pitch = 0;
+    car.roll = .05f;
+    auto rolled = game.frame();
+    const auto view = frameView(rolled, city, 1920, 1080, Json::object());
+    const float degrees = view["rollDeg"];
+    require(degrees > 2.8f && degrees < 2.95f,
+            "rollDeg reports the body's roll in degrees, positive with the camera's left side up");
+    // With no pitch, turning the sight about the body's +Y mirrors the roll's lean exactly.
+    game.keys.reverseView = true;
+    auto behind = game.frame();
+    const float backwards = frameView(behind, city, 1920, 1080, Json::object())["rollDeg"];
+    require(backwards < 0 && std::abs(backwards + degrees) < 1e-3f,
+            "looking back from a rolled seat leans the picture the other way by the same angle");
+    game.keys.reverseView = false;
+    const Json survey = {{"view",
+                          {{"eye", {{"lon", startLon}, {"lat", startLat}, {"h", 10}}},
+                           {"lookAt", {{"lon", startLon + .0002}, {"lat", startLat}}}}}};
+    require(frameView(rolled, city, 1920, 1080, survey)["rollDeg"] == 0,
+            "a survey camera taken from a leaning seat is level again");
+    game.camera = 0;
+    auto chase = game.frame();
+    require(chase.camera.up.x == 0 && chase.camera.up.y == 1 && chase.camera.up.z == 0 &&
+                frameView(chase, city, 1920, 1080, Json::object())["rollDeg"] == 0,
+            "the chase camera keeps the world's up even while the body rolls");
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -2211,6 +2342,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     require(match.gap < 65, "spawn near Tokyo Station");
     require(!route.empty(), "connected lane at spawn");
     checkView(city);
+    checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
@@ -2269,6 +2401,7 @@ int main(int argc, char** argv) try {
     checkRoadFragments();
     checkRoadPaint();
     checkModels(root);
+    checkCabinLayout(root);
     {
         Assets assets(catalog);
         Placement display{};

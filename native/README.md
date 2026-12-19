@@ -97,6 +97,7 @@ out/drive --cli --session demo shutdown
 - 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday` で確かめられ、`action` の `newDay`（今日の運転を終える）で日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
+- 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 
 ## 車両の物理
 
