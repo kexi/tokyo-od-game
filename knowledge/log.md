@@ -5,7 +5,11 @@
 - **Update**: [鉄道の高架](rail-viaducts.md) に直しの後の確認（車道の柱 0、道路をふさぐ壁 0）を追記した。
 - **Update**: [鉄道の高架](rail-viaducts.md) に Mac での画面確認（4 か所、柱が車道に立つ・壁が街路をふさぐ所）を追記した。
 - [鉄道の高架](rail-viaducts.md) を追加。地理院の鉄道中心線の橋・高架を床版と柱で描くようにし、[無壁舎](open-structures.md) は高架の鉄道が通る駅の上屋も板にするようにした。
+- **Update**: [バージョン番号とリリース日の表示](release-version.md) に「リリースの手順」（バージョンを上げる PR → マージコミットにタグと GitHub Release）を足し、package.json のバージョンを 1.2.0 に上げた。
+- **Update**: [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) に「リンク（URL スキーム）で開く」を追記した。`tokyo-open-drive://` の受け方、リンクでできることを出発地・目的地・時刻・天気に絞った理由、ログに URL を残さないこと。
 - [バージョン番号とリリース日の表示](release-version.md) を追加。Web 版と Mac アプリのタイトル画面と出典にバージョン・コミット・リリース日を出すようにし（Mac のバージョンも package.json から読む）、package.json のバージョンを 1.0.0 のタグの後の 1.1.0 に上げた。
+- **Update**: [車の旋回、制動、接地と衝突を検証する](vehicle-physics.md) に「ハンドルの応答」を追記した。Web 版のキーボードのなましを 10 / 12 /s に速めた前後の計測、`steerResponse` を vehicleRules.json に一本化したこと、12 に上げると摩擦円のテストと Mac の pilot-partial が落ちたので 8 のままにした理由。
+- **Update**: [ゲームパッドと Pro コントローラー](gamepad-and-procon.md) のキーボードのハンドルの追従を 10 / 12 /s に直した。
 
 ## 2026-12-15
 

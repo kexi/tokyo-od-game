@@ -5,6 +5,7 @@
   "rideHeight": 0.86,
   "maxSteer": 0.55,
   "steerSpeed": 18,
+  "steerResponse": 8,
   "gravity": 9.81,
   "driveline": 0.85,
   "powerFrom": 10,

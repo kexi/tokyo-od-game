@@ -6,7 +6,6 @@ namespace {
 using namespace physics;
 constexpr float axle = wheelbase * .5f;
 constexpr float frontStiffness = 58, rearStiffness = 70; // m/s² per radian, game tuning
-constexpr float steerResponse = 8;
 
 float steeringLock(float speed) {
     return maxSteer / (1 + std::abs(speed) / steerSpeed);
