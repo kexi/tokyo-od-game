@@ -7,7 +7,8 @@
 
 // The 電柱 planner (UtilityPoles.cpp) against the rules of the Web edition's tests/utilityPoles.test.ts,
 // and the Mac edition's own promise: a City rebuilt round another centre, at another hour or with
-// another PLATEAU fit plans the same poles on the streets both hold.
+// another PLATEAU fit plans the same poles on the streets both hold, where both hold the same posts,
+// PLATEAU surfaces and buildings round them (a synthetic City has none of PLATEAU's tile edges).
 using namespace tokyo;
 namespace {
 // 高円寺の住宅街. The projection's origin (Tokyo Station) lies in 丸の内, where no street has poles.
