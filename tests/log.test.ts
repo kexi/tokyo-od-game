@@ -934,6 +934,15 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     midBlock: { nodes: 400 },
   },
   osm_layer_unchanged: { layer: "junctions", tiles: 380 },
+  region_tiles_written: {
+    dir: "public/data/regs",
+    region: "chiba-chuo",
+    tiles: 12,
+    removed: 0,
+    kept: 268,
+    leftOut: 3,
+  },
+  region_rows_written: { file: "police.json", region: "chiba-chuo", rows: 3, kept: 120 },
   landuse_written: {
     tiles: 320,
     areas: 21000,

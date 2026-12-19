@@ -60,8 +60,13 @@ const at = (place: CrowdTown, hour: number, more: Partial<CrowdInput> = {}) =>
 const jstMs = (h: number, m = 0) => Date.UTC(2026, 11, 3, h - 9, m);
 
 /** Towns with no extra witness at an hour on 「普通」 (crowdScale 1). */
+/**
+ * The 23 wards' towns: the counts below were weighed on them. 千葉市中央区's (the chiba-chuo play
+ * region, after them in areas.json) have the residents' density for the daytime one.
+ */
+const TOKYO_TOWNS = areas.towns.filter((t) => t.w < 23);
 const noneAt = (hour: number, raining: boolean) =>
-  areas.towns.filter(
+  TOKYO_TOWNS.filter(
     (t) => extraWitnesses(crowdAt({ density: t.d, dayDensity: t.dd, hour, raining, crowdScale: 1 })) === 0,
   ).length;
 
@@ -120,19 +125,24 @@ describe("the street crowd by the hour (crowdVolume.ts)", () => {
     }
   });
 
-  it("never asks for more people than the old formula could: every town, hour, weather and crowdScale", () => {
-    for (const crowdScale of SCALES) {
-      const oldTop = legacyCrowd(Infinity, crowdScale);
-      expect(crowdCap(crowdScale)).toBe(oldTop);
-      for (const t of areas.towns) {
-        for (let hour = 0; hour < 24; hour += 0.5) {
-          const n = crowdAt({ density: t.d, dayDensity: t.dd, hour, raining: false, crowdScale });
-          expect(n).toBeLessThanOrEqual(oldTop);
+  // 20 s: 3,287 towns × 48 hours × 3 scales, slower than the 5 s default on a machine busy with other runs.
+  it(
+    "never asks for more people than the old formula could: every town, hour, weather and crowdScale",
+    { timeout: 20_000 },
+    () => {
+      for (const crowdScale of SCALES) {
+        const oldTop = legacyCrowd(Infinity, crowdScale);
+        expect(crowdCap(crowdScale)).toBe(oldTop);
+        for (const t of areas.towns) {
+          for (let hour = 0; hour < 24; hour += 0.5) {
+            const n = crowdAt({ density: t.d, dayDensity: t.dd, hour, raining: false, crowdScale });
+            expect(n).toBeLessThanOrEqual(oldTop);
+          }
         }
       }
-    }
-    expect(crowdCap(1.4)).toBe(62);
-  });
+      expect(crowdCap(1.4)).toBe(62);
+    },
+  );
 
   it("the day's weight runs from 0 at the quietest hour (3時台) to 1 at the busiest (17時台)", () => {
     expect(dayWeight(3)).toBe(0);
@@ -193,7 +203,7 @@ describe("the witnesses beyond those drawn (extraWitnesses, main.ts witnessesAro
   });
 
   it("none in nearly every town at 3:00, and in most at 21:30 in the rain, on 「普通」 (as intended)", () => {
-    expect(areas.towns.length).toBe(3149);
+    expect(TOKYO_TOWNS.length).toBe(3149);
     // 3148 of 3149: the one left is the densest residents' town, whose crowd is 12 at 3:00.
     expect(noneAt(3, false)).toBe(3148);
     expect(noneAt(NIGHT_PRESET_H, true)).toBe(2305);

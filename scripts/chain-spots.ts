@@ -25,6 +25,7 @@ import {
   readWaysById,
 } from "./osm-pbf.ts";
 import { log } from "../src/log.ts";
+import { regionRun, writeItemsFile } from "./regionData.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const OUT = join(ROOT, "public", "data", "chainspots.json");
@@ -34,12 +35,14 @@ const ODBL_NOTICE = `The shop, car park and filling station places in chainspots
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the 23 wards:
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the play regions
+(the 23 wards and 千葉市中央区, src/geo/playArea.ts):
 shop=convenience, amenity=parking and amenity=fuel of the large chains (sorted by their brand, name and
 operator tags into the game's made-up chains) — see scripts/chain-spots.ts for the exact filters.
 `;
-// 23 wards with a margin (as scripts/destinations.ts); areas.json decides what is in.
-const BBOX = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
+// The play regions' boxes (src/geo/playArea.ts: the 23 wards, 千葉市中央区), or the one of --region
+// (scripts/regionData.ts); the wards' own outlines (e-Stat 町丁 in public/data/areas.json) decide what is in.
+const RUN = regionRun();
 const M_LAT = 110_950;
 const M_LON = M_LAT * Math.cos((35.68 * Math.PI) / 180);
 /** Two objects of one chain this close are one shop mapped twice (a node and its building). */
@@ -91,8 +94,7 @@ export function chainOf(t: Tags): ChainId | null {
 }
 
 const isCandidate = (t: Tags) => chainOf(t) !== null;
-const inBox = ([lon, lat]: LonLat) =>
-  lat >= BBOX.minLat && lat <= BBOX.maxLat && lon >= BBOX.minLon && lon <= BBOX.maxLon;
+const inBox = ([lon, lat]: LonLat) => RUN.isIn(lon, lat);
 
 /** Points off the chord a→b by less than `tol` (m) dropped, recursively. */
 function simplify(pts: Array<[number, number]>, tol: number): Array<[number, number]> {
@@ -205,6 +207,9 @@ export function buildRows(found: Found[]): Row[] {
 
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 
+/** The file's order of rows (as buildRows sorts them): chain, latitude, longitude. */
+const compareRows = (a: Row, b: Row) => a[0].localeCompare(b[0]) || a[1] - b[1] || a[2] - b[2];
+
 /** The candidates in the wards' box with their geometry. */
 function extract(file: Uint8Array): Feature[] {
   const nodes = readTaggedNodes(file, isCandidate);
@@ -257,12 +262,12 @@ async function main(): Promise<void> {
   const rows = buildRows(found);
   const body = {
     source:
-      "© OpenStreetMap contributors（ODbL 1.0）。Geofabrik の関東抽出（kanto-latest.osm.pbf）から 23 区内のコンビニ・コインパーキング・ガソリンスタンドの位置を抽出し、ゲームの架空のチェーンに振り分けた（scripts/chain-spots.ts）",
+      "© OpenStreetMap contributors（ODbL 1.0）。Geofabrik の関東抽出（kanto-latest.osm.pbf）から遊べる範囲（23 区・千葉市中央区）のコンビニ・コインパーキング・ガソリンスタンドの位置を抽出し、ゲームの架空のチェーンに振り分けた（scripts/chain-spots.ts）",
     generatedAt: readReplicationTimestamp(file) ?? "",
     items: rows,
   };
-  const head = JSON.stringify({ ...body, items: [] }).replace(/\[\]\}$/, "");
-  await writeFile(OUT, `${head}[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
+  // [chain, lat, lon, outline]: a --region run replaces that region's rows alone (regionData.ts).
+  await writeItemsFile(OUT, body, RUN, (r) => [r[2], r[1]], { generatedAt: body.generatedAt }, compareRows);
   await writeFile(LICENSE_OUT, ODBL_NOTICE);
   const counts: Record<string, number> = {};
   for (const r of rows) counts[r[0]] = (counts[r[0]] ?? 0) + 1;

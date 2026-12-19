@@ -15,6 +15,7 @@ import {
   type Source,
 } from "../src/data/schema.ts";
 import { AreaIndex, encodeRing, type AreaFile } from "../src/geo/areas.ts";
+import { CHIBA_CHUO_WARD, TOKYO23_BOX } from "../src/geo/playArea.ts";
 import { readDbf, readPolygons, simplifyRing, unzip } from "./shapefile.ts";
 import {
   addDaytimeDensity,
@@ -40,8 +41,9 @@ const DAYTIME_CACHE = join(import.meta.dirname, "..", ".cache", "tokyo-daytime-2
 const CKAN = "https://catalog.data.metro.tokyo.lg.jp/api/3/action";
 const ODPT = "https://api-public.odpt.org/api/v4";
 const ALLOWED_LICENSES = new Set(["CC-BY-4.0"]);
-// 23-ward bounding box (with a little margin) used to discard Tama/island rows early.
-const BBOX = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
+// 23-ward bounding box (with a little margin) used to discard Tama/island rows early. Only the 23
+// wards: the POIs are 東京都's open data (and 都営交通's stations), none of them in 千葉市.
+const BBOX = TOKYO23_BOX;
 
 type CsvSource = {
   kind: "csv";
@@ -261,7 +263,8 @@ async function loadToeiStations(sourceIndex: number, areas: AreaIndex): Promise<
 }
 
 /**
- * EGM2008 geoid undulation around the 23 wards, read with HTTP range requests from the
+ * EGM2008 geoid undulation around the play regions (the 23 wards, and east to 千葉市中央区 at
+ * 140.08–140.18°: src/geo/playArea.ts), read with HTTP range requests from the
  * PROJ-data 2.5' grid (NGA EGM2008, public domain). The GSI geoid API was used first, but
  * redistributing values derived from GSI's geoid model needs Survey Act (測量法) approval.
  */
@@ -273,7 +276,8 @@ async function buildGeoid(): Promise<void> {
   const [resLon, resLat] = image.getResolution(); // resLat < 0 (north-up raster)
   const col = (lon: number) => Math.floor((lon - originLon) / resLon);
   const row = (lat: number) => Math.floor((lat - originLat) / resLat);
-  const window = [col(139.45), row(35.95), col(140.0) + 1, row(35.4) + 1];
+  // West, north and south as for the 23 wards alone; east past 千葉市中央区 (140.19° and a margin).
+  const window = [col(139.45), row(35.95), col(140.25) + 1, row(35.4) + 1];
   const rasters = (await image.readRasters({ window })) as unknown as ArrayLike<number>[];
   const band = rasters[0];
   const nLon = window[2] - window[0];
@@ -299,29 +303,58 @@ async function buildGeoid(): Promise<void> {
   log("geoid_written", { points: values.length, minM: Math.min(...values), maxM: Math.max(...values) });
 }
 
-const ESTAT_AREAS =
-  "https://www.e-stat.go.jp/gis/statmap-search/data?dlserveyId=A002005212020&code=13&coordSys=1&format=shape&downloadType=5&datum=2011";
+/** e-Stat's download of one 都道府県's 2020 census small-area boundaries (shapefile, JGD2011). */
+const estatAreas = (pref: number) =>
+  `https://www.e-stat.go.jp/gis/statmap-search/data?dlserveyId=A002005212020&code=${pref}&coordSys=1&format=shape&downloadType=5&datum=2011`;
 
 /**
- * 23-ward 町丁 polygons from the 2020 census small-area boundaries (e-Stat, 政府標準利用規約 2.0).
- * Simplified to ~5 m; also carries population density for crowd sizing.
+ * The wards areas.json holds, by 都道府県: the 23 wards (東京都 13, CITY 101–123, in WARD_NAMES'
+ * order, so a ward's index + 101 is its code) and then 千葉市中央区 (千葉県 12, CITY 101, the
+ * chiba-chuo play region, src/geo/playArea.ts). Each ward's name is the dbf's CITY_NAME, checked
+ * against the one expected here, so 千葉市中央区 is never plain 中央区 (Tokyo's).
+ */
+const AREA_PREFECTURES: Array<{
+  pref: number;
+  label: string;
+  cities: Array<{ code: number; name: string }>;
+}> = [
+  { pref: 13, label: "東京都", cities: WARD_NAMES.map((name, i) => ({ code: 101 + i, name })) },
+  { pref: 12, label: "千葉県", cities: [{ code: 101, name: CHIBA_CHUO_WARD }] },
+];
+
+/**
+ * 町丁 polygons of the play regions' wards from the 2020 census small-area boundaries (e-Stat,
+ * 政府標準利用規約 2.0). Simplified to ~5 m; also carries population density for crowd sizing.
+ * The 23 wards come first and as before (their towns byte for byte the same), the other regions'
+ * wards after them.
  */
 async function buildAreas(): Promise<void> {
-  const files = unzip(Buffer.from(await fetchBytes(ESTAT_AREAS)));
+  const wards = AREA_PREFECTURES.flatMap((p) => p.cities.map((c) => c.name));
+  const file: AreaFile = {
+    source: `e-Stat 国勢調査 令和2年 小地域（町丁・字等別）境界データ ${AREA_PREFECTURES.map((p) => p.label).join("・")}（JGD2011）`,
+    wards,
+    towns: [],
+  };
+  for (const prefecture of AREA_PREFECTURES) await addAreaTowns(file, prefecture);
+  logDaytime(addDaytimeDensity(file, await loadDaytimeTable()));
+  await writeFile(join(OUT, "areas.json"), JSON.stringify(file));
+  log("areas_written", { towns: file.towns.length });
+}
+
+/** The land towns of one 都道府県's listed cities, appended to `file` under their ward's index. */
+async function addAreaTowns(file: AreaFile, prefecture: (typeof AREA_PREFECTURES)[number]): Promise<void> {
+  const files = unzip(Buffer.from(await fetchBytes(estatAreas(prefecture.pref))));
   const base = [...files.keys()].find((k) => k.endsWith(".dbf"))?.replace(/\.dbf$/, "");
   if (!base) throw new Error("e-Stat archive has no dbf");
   const rows = readDbf(files.get(`${base}.dbf`) as Buffer);
   const polys = readPolygons(files.get(`${base}.shp`) as Buffer);
-  const file: AreaFile = {
-    source: "e-Stat 国勢調査 令和2年 小地域（町丁・字等別）境界データ 東京都（JGD2011）",
-    wards: [...WARD_NAMES],
-    towns: [],
-  };
   rows.forEach((row, i) => {
-    const code = Number(row.CITY);
-    const isWard = code >= 101 && code <= 123;
+    const city = prefecture.cities.find((c) => c.code === Number(row.CITY));
     const isLand = row.HCODE === "8101";
-    if (!isWard || !isLand || !row.S_NAME) return;
+    if (!city || !isLand || !row.S_NAME) return;
+    const isOtherName = row.CITY_NAME !== undefined && row.CITY_NAME !== city.name;
+    if (isOtherName)
+      throw new Error(`e-Stat ${prefecture.label} CITY ${row.CITY} is ${row.CITY_NAME}, not ${city.name}`);
     const rings = polys[i].map((r) => simplifyRing(r, 0.00005)).filter((r) => r.length >= 8);
     if (rings.length === 0) return;
     let minX = Infinity;
@@ -338,17 +371,14 @@ async function buildAreas(): Promise<void> {
     }
     const areaKm2 = Number(row.AREA) / 1e6;
     file.towns.push({
-      w: code - 101,
+      w: file.wards.indexOf(city.name),
       n: row.S_NAME,
       d: areaKm2 > 0 ? Math.round(Number(row.JINKO) / areaKm2) : 0,
-      dd: 0, // set below from the daytime table (addDaytimeDensity)
+      dd: 0, // set by buildAreas from the daytime table (addDaytimeDensity)
       b: [minX, minY, maxX, maxY].map((v) => Math.round(v * 1e5)) as [number, number, number, number],
       r: rings.map(encodeRing),
     });
   });
-  logDaytime(addDaytimeDensity(file, await loadDaytimeTable()));
-  await writeFile(join(OUT, "areas.json"), JSON.stringify(file));
-  log("areas_written", { towns: file.towns.length });
 }
 
 /**
