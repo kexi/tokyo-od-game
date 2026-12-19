@@ -701,6 +701,9 @@ float brightest(float3 c) {
 }
 // bloom.ts buildPrefilter: four bilinear taps over a 4x4 box of the frame, each thresholded on what
 // the eye sees (exposed radiance, held below the cap, soft knee) and Karis-averaged against fireflies.
+// The light let through is scaled to the Web's lamps (o.scale, Optics.cpp) before the Karis weight,
+// so the weights see what the Web's do. Why not scale the exposure the threshold sees: a lamp far
+// above the threshold brings c·(1 − T/E) whatever E is, so only dim windows would drop out.
 fragment float4 bloomPrefilter(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
                                constant Optics& o [[buffer(2)]],texture2d<float> hdr [[texture(0)]]) {
     const float2 texel=1./float2(hdr.get_width(),hdr.get_height());
@@ -711,12 +714,12 @@ fragment float4 bloomPrefilter(Screen v [[stage_in]],constant Globals& g [[buffe
         const float2 offset=float2((i&1)?1.:-1.,(i&2)?1.:-1.);
         const float4 s=hdr.sample(screenSampler,v.uv+texel*offset);
         const float3 c=max(s.rgb,float3(0));
-        const float exposure=exposureAt(s.a,g)*o.scale;
+        const float exposure=exposureAt(s.a,g);
         const float bright=brightest(c*exposure);
         const float held=min(bright,o.cap);
         const float soft=min(max(held-o.knee.y,0.),o.knee.z);
         const float curve=max(soft*soft*o.knee.w,held-o.knee.x);
-        const float3 contribution=c*(curve/max(bright,1e-4))*street(s.a);
+        const float3 contribution=c*(curve/max(bright,1e-4))*o.scale*street(s.a);
         const float w=1./(brightest(contribution*exposure)+1.);
         sum+=contribution*w;
         weights+=w;

@@ -630,7 +630,6 @@ struct Renderer::Impl : gpu::Resources {
         const bool refresh = updateProbe(frame, readback);
         const auto lensArgs = opticsFor(frame);
         const auto& mode = optics::bloomMode(frame.effects.bloom);
-        counters.postPasses = uint64_t(optics::postPasses(mode));
         if (driven) {
             slot.hud = overlay ? overlay->storage : nullptr;
             const Destination destination{target, slot.hud ? slot.hud->texture.get() : clearHud.get(),
@@ -799,6 +798,8 @@ struct Renderer::Impl : gpu::Resources {
                 if (withOptics)
                     enc->setFragmentBytes(&lensArgs, sizeof(lensArgs), 2);
                 counters.bindings += inputs.size() + size_t(withGlobals) + size_t(withOptics);
+                // Counted as drawn, not from the mode, so check-renderers catches a pass one path drops.
+                ++counters.postPasses;
                 counters.copiedBytes +=
                     (withOptics ? sizeof(lensArgs) : 0) + (withGlobals ? sizeof(args) : 0);
                 enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));

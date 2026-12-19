@@ -1,6 +1,7 @@
 #pragma once
 #include "Geometry.hpp"
 #include "OpticsRules.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <string_view>
 
@@ -8,8 +9,45 @@ namespace tokyo {
 namespace optics {
 using rules::optics::BloomMode;
 inline constexpr int bloomModeCount = int(std::size(rules::optics::bloomModes));
-// The chain is allocated once from 1/2 down to 1/32 so a 画質 change never reallocates or rebinds it.
-inline constexpr int chainFirst = 2, chainLevels = 5;
+// The chain is allocated once for every 画質 (bloom.ts MODES: 1/2 down to 1/32 today) so a change
+// never reallocates or rebinds it. Its first divisor and length follow MODES, so a change there
+// resizes the textures and Metal 4's tables with it instead of reading past them.
+consteval int smallestFirst() {
+    int first = 0;
+    for (const auto& mode : rules::optics::bloomModes) {
+        const bool smaller = mode.levels > 0 && (first == 0 || mode.first < first);
+        first = smaller ? mode.first : first;
+    }
+    return first;
+}
+inline constexpr int chainFirst = smallestFirst();
+// The chain level a mode's prefilter writes: its MODES divisor in halvings from chainFirst.
+constexpr int levelOf(int divisor) {
+    int level = 0;
+    while ((chainFirst << level) < divisor)
+        ++level;
+    return level;
+}
+consteval int chainLength() {
+    int length = 0;
+    for (const auto& mode : rules::optics::bloomModes)
+        length = mode.levels > 0 ? std::max(length, levelOf(mode.first) + mode.levels) : length;
+    return length;
+}
+inline constexpr int chainLevels = chainLength();
+consteval bool modesShareTheChain() {
+    const bool chained = chainFirst > 0 && chainLevels > 0;
+    if (!chained)
+        return false;
+    for (const auto& mode : rules::optics::bloomModes) {
+        const bool stray = mode.levels > 0 && (chainFirst << levelOf(mode.first)) != mode.first;
+        if (stray)
+            return false;
+    }
+    return true;
+}
+static_assert(modesShareTheChain(),
+              "every chained 画質 must start a power of two below the smallest divisor");
 
 // How far the sun is above the horizon as the scene's light: 1 by day, 0 at night (Uniforms.sun.w).
 float daylight(float hour);
@@ -41,7 +79,7 @@ struct OpticsUniforms {
     float strength = 0; // 0 when 画質 › 光のにじみ is なし
     float cap = 0;      // bloom.ts CAP
     float halfMax = 0;  // shaderMath.ts HALF_MAX
-    float scale = 1;    // the Mac's radiance relative to the Web's for the threshold (Optics.cpp)
+    float scale = 1;    // the share of the light above the threshold the chain carries (Optics.cpp)
 };
 static_assert(sizeof(OpticsUniforms) == 32 && offsetof(OpticsUniforms, strength) == 16 &&
               offsetof(OpticsUniforms, cap) == 20 && offsetof(OpticsUniforms, halfMax) == 24 &&

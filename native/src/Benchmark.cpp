@@ -322,11 +322,12 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto error = compare(reference, image);
         const auto& cpu = direct.captureStats();
         const auto& gpu = metal.captureStats();
+        const auto expectedPasses = uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom)));
         const bool pipeline = cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
                               gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
                               gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible &&
-                              gpu.bindings < cpu.bindings && gpu.triangles > 0 && gpu.postPasses > 0 &&
-                              gpu.postPasses == cpu.postPasses;
+                              gpu.bindings < cpu.bindings && gpu.triangles > 0 &&
+                              gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses;
         // Lost traffic in a side mirror affects only a small part of a 1080p
         // frame. Keep the 8-level channel tolerance for subpixel edges.
         const bool visibleChange = error.mean > .2 || error.significant > .0001;

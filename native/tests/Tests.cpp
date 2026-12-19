@@ -106,7 +106,8 @@ void checkOptics(const fs::path& root) {
     for (const char* anchor :
          {"float3(1.13,1.13,1.09),g.sun.w)*(1.25", "1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu)",
           "horizon=mix(float3(.036,.048,.083)", "float3(1.,.96,.79)*(.07+v.lights.x*5.)",
-          "g.sky.y*(.91+.68*(1.-g.sun.w)"})
+          "float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8)", "g.sky.y*(.91+.68*(1.-g.sun.w)",
+          "c*(curve/max(bright,1e-4))*o.scale*street(s.a)"})
         require(shader.find(anchor) != string::npos,
                 "the bloom's calibration matches the shader's radiances");
     const float dayExposure = .91f, nightExposure = .91f + .68f;
@@ -157,6 +158,12 @@ void checkOptics(const fs::path& root) {
                 lit.cap == 40 && lit.halfMax == 65000,
             "the night's parameters reach the shader as the Web computes them");
     require(plain.strength == 0 && plain.knee.x == lit.knee.x, "off adds nothing but keeps the threshold");
+    // The calibration (Optics.cpp): a braking tail lamp, exposed at 7.03 on the Mac, brings into the
+    // chain about 1.3 above the threshold, near the Web's braking lamp (1.92 − 0.55 = 1.37), not 6.48.
+    const float brake = (.17f + .45f + 3.8f) * nightExposure;
+    const float carried = lit.scale * bloomShare(brake, night.threshold) * brake;
+    require(lit.scale > 0 && lit.scale < 1 && plain.scale == lit.scale && carried > 1 && carried < 1.5f,
+            "the chain carries a braking tail lamp's light above the threshold scaled to the Web's lamps");
 
     Picture picture{4, 2, Bytes(4 * 2 * 4, 0)};
     for (size_t i = 0; i < 4; ++i)

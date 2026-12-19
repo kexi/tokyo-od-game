@@ -3,14 +3,18 @@
 namespace tokyo {
 namespace {
 namespace r = rules::optics;
-// The Mac's lights against the Web's for the bloom's threshold. The Mac draws a headlamp at 5.07 and
-// exposes the night 1.59 times (Drive.metal), the Web at 1.4–2.2 and 0.8 (bloom.ts), so the same
-// thresholds could let more of the Mac's night spill. Measured at night with 光のにじみ なし
-// (knowledge/sky-light-and-bloom.md, "Mac 版"): 3.2 % of the picture reaches the night's knee, inside
-// the 0.05–6 % aimed at, so the Web's thresholds are used as they are. The scale is the one knob to
-// turn if that share leaves the range; the thresholds stay the Web's.
+// The share of the light above the threshold that the chain carries: the Web's lamps against the
+// Mac's. The Mac exposes the night 1.59 times and draws its lamps brighter (Drive.metal: a braking
+// tail lamp 4.42, a dipped headlamp 5.07, a signal's LED up to 4), so above the night's threshold
+// 0.55 a braking tail lamp brings 7.03 − 0.55 = 6.48 where the Web's (2.4 at the night's exposure
+// 0.8, carModel.ts) brings 1.92 − 0.55 = 1.37: 0.21. Headlamps (Web 1.4–2.2) and signals (Web
+// 1.0–1.8 under ACES) come to 0.11–0.22. The tail lamp sets it, rounded down to 0.2: its red spill
+// is what covered the car's whole back at night (knowledge/sky-light-and-bloom.md, "Mac 版", with
+// the share of each kind of light against the Web's). The thresholds and strengths stay the Web's.
 // Why not lower the lamps' radiance to the Web's: every night view would need reviewing again.
-constexpr float radianceScale = 1.f;
+// Why not one scale per kind of light: the street lamps (≈ the Web's) and the windows (dimmer than
+// the Web's) would need the lamps' kinds in the chain; one knob was what was decided.
+constexpr float radianceScale = .2f;
 
 float smoothstep(float x, float edge0, float edge1) {
     const float t = saturate((x - edge0) / (edge1 - edge0));
@@ -53,10 +57,7 @@ optics::Size optics::chainLevel(int width, int height, int level) {
     return {std::max(1, int(std::lround(width / divisor))), std::max(1, int(std::lround(height / divisor)))};
 }
 int optics::firstLevel(const BloomMode& mode) {
-    int level = 0;
-    while ((chainFirst << level) < mode.first)
-        ++level;
-    return level;
+    return levelOf(mode.first);
 }
 int optics::postPasses(const BloomMode& mode) {
     const bool chained = mode.levels > 0;

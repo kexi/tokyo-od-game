@@ -646,8 +646,9 @@ struct GpuDriven::Impl {
         enc->drawPrimitives(PrimitiveTypeTriangle, 0, 3);
         enc->endEncoding();
     }
-    void primary(FrameSlot& slot, const ActiveViews& active, const Destination& output,
-                 const optics::BloomMode& mode) const {
+    // Returns the full-screen passes drawn between the city and the resolve (FrameStats.postPasses).
+    uint64_t primary(FrameSlot& slot, const ActiveViews& active, const Destination& output,
+                     const optics::BloomMode& mode) const {
         auto* buffer = slot.recording[encodeColor].begin(slot.resident.get());
         if (output.drawable)
             buffer->useResidencySet(output.drawable->layer()->residencySet());
@@ -656,23 +657,27 @@ struct GpuDriven::Impl {
                       multisample ? r.color.get() : nullptr);
         render(buffer, p.get(), slot, active, mainView, "Atmosphere and city");
         slot.stamp(buffer, 5);
-        // The same passes in the same order as the direct path (Render.cpp).
+        // The same passes in the same order as the direct path (Render.cpp), counted as drawn.
+        uint64_t passes = 0;
+        auto post = [&](Texture* destination, RenderPipelineState* state, MTL4::ArgumentTable* arguments,
+                        const char* label, bool accumulate = false) {
+            fullscreen(buffer, destination, state, arguments, label, accumulate);
+            ++passes;
+        };
         const auto first = size_t(optics::firstLevel(mode));
         const auto last = first + size_t(mode.levels) - 1;
         if (mode.levels > 0) {
-            fullscreen(buffer, r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(),
-                       "Bloom prefilter");
+            post(r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(), "Bloom prefilter");
             for (size_t i = first; i < last; ++i)
-                fullscreen(buffer, r.bloom[i + 1].get(), r.bloomDown.get(), slot.levels[i].get(),
-                           "Bloom down");
+                post(r.bloom[i + 1].get(), r.bloomDown.get(), slot.levels[i].get(), "Bloom down");
             for (size_t i = last; i > first; --i)
-                fullscreen(buffer, r.bloom[i - 1].get(), r.bloomUp.get(), slot.levels[i].get(), "Bloom up",
-                           true);
+                post(r.bloom[i - 1].get(), r.bloomUp.get(), slot.levels[i].get(), "Bloom up", true);
         }
-        fullscreen(buffer, r.lit.get(), r.compose.get(), slot.compose[first].get(), "Bloom compose");
+        post(r.lit.get(), r.compose.get(), slot.compose[first].get(), "Bloom compose");
         fullscreen(buffer, output.color, r.post.get(), slot.resolve.get(), "Optics and instruments");
         slot.stamp(buffer, 6);
         buffer->endCommandBuffer();
+        return passes;
     }
 };
 
@@ -736,10 +741,11 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
 
     slot.startTimers(p.r.device.get(), stats.timestamps);
     stats.tableWrites = p.bind(slot, output);
+    uint64_t postPasses = 0;
     p.auxiliary.record([&] { p.secondary(slot, active); },
                        [&] {
                            p.cull(slot, active);
-                           p.primary(slot, active, output, mode);
+                           postPasses = p.primary(slot, active, output, mode);
                        });
     std::array<MTL4::CommandBuffer*, 3> commands{};
     for (size_t i = 0; i < commands.size(); ++i)
@@ -749,7 +755,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.workers = 2;
     stats.candidates = active.chunks + active.batches;
     stats.executions = active.count();
-    stats.bindings = active.count() + 2 + uint64_t(optics::postPasses(mode));
+    stats.postPasses = postPasses;
+    stats.bindings = active.count() + 2 + postPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }
 void GpuDriven::finish(size_t index, FrameStats& stats) {
