@@ -325,6 +325,8 @@ const OTHER_BRIDGE = 40;
 const SHARED_HEIGHT = 1;
 /** What a shared deck's half reaches past the middle between the tracks, so the two meet. */
 const SHARED_OVERLAP = 0.2;
+/** Rounds of raising at crossings (V4, M5): guessed ones are decided again on the raised heights. */
+const CROSSING_ROUNDS = 3;
 /** A crossing this close to a track's end is a switch, not a crossing. */
 const CROSSING_END_GAP = 3;
 /** Reach of the 1:25,000 line read for a track's level at a crossing. */
@@ -549,14 +551,18 @@ function* planGroup(
       rules.overRail++;
     }
   }
-  // M4: under a station roof the girder hangs from it.
+  // M4: under a station roof the girder hangs from it: the roof is its floor and (below) its ceiling.
+  // A roof under the girder's own level is not its station (a lower 無壁舎 the line passes over).
   const underRoof = new Uint8Array(total);
+  const roofLevel = new Float64Array(total);
   const roofAt = style.support === "piers" ? deps.stationRoofAt : undefined;
   for (let i = 0; i < total; i++) {
     if (!roofAt) break;
     const roof = roofAt(X[i], Z[i]);
-    if (roof === null) continue;
+    const isStation = roof !== null && roof >= target[i] - ROOF_BELOW_LEVEL;
+    if (!isStation) continue;
     underRoof[i] = 1;
+    roofLevel[i] = roof;
     floor[i] = Math.max(floor[i], roof);
     rules.underRoof++;
   }
@@ -583,23 +589,36 @@ function* planGroup(
   );
   const crossings = findCrossings(X, Z, trackOf, raws, offsets, segs);
   rules.crossings = crossings.length;
-  let isRaised = false;
-  for (const c of crossings) {
-    let la = levelAt(levels, c.px, c.pz, c.a, X, Z);
-    let lb = levelAt(levels, c.px, c.pz, c.b, X, Z);
-    if (la === lb) {
-      if (!style.guessCrossings) continue;
-      // No level tells which goes over: the higher there now (the first on a tie), assumed (M5).
-      rules.crossingsGuessed++;
-      const isAHigher = lerpAt(top, c.a) >= lerpAt(top, c.b);
-      [la, lb] = isAHigher ? [1, 0] : [0, 1];
+  // Guessed crossings (M5) are decided again on the raised heights: one track raised over a crossing
+  // can reach the other's height at a crossing next to it (栄町: one track of 2 号線 over both of
+  // 1 号線's, 13 m apart), and is then raised over that one too.
+  const isGap = (c: Crossing) => Math.abs(lerpAt(top, c.a) - lerpAt(top, c.b)) >= style.levelStep - 0.01;
+  for (let round = 0; round < CROSSING_ROUNDS; round++) {
+    let isRaised = false;
+    for (const c of crossings) {
+      let la = levelAt(levels, c.px, c.pz, c.a, X, Z);
+      let lb = levelAt(levels, c.px, c.pz, c.b, X, Z);
+      // Known levels are raised in the first round only (the railways' plan as before the styles).
+      if (round > 0 && la !== lb) continue;
+      if (la === lb) {
+        if (!style.guessCrossings || (round > 0 && isGap(c))) continue;
+        // No level tells which goes over: the higher there now (the first on a tie), assumed (M5).
+        if (round === 0) rules.crossingsGuessed++;
+        const isAHigher = lerpAt(top, c.a) >= lerpAt(top, c.b);
+        [la, lb] = isAHigher ? [1, 0] : [0, 1];
+      }
+      const [upper, lower] = la > lb ? [c.a, c.b] : [c.b, c.a];
+      const want = lerpAt(top, lower) + style.levelStep;
+      for (const i of [upper.i, upper.i + 1]) target[i] = Math.max(target[i], want);
+      isRaised = true;
     }
-    const [upper, lower] = la > lb ? [c.a, c.b] : [c.b, c.a];
-    const want = lerpAt(top, lower) + style.levelStep;
-    for (const i of [upper.i, upper.i + 1]) target[i] = Math.max(target[i], want);
-    isRaised = true;
+    if (!isRaised) break;
+    top = heights();
+    if (crossings.every(isGap)) break;
   }
-  if (isRaised) top = heights();
+  // M4: the grade envelope carries a higher roof's level a little way under a lower one: hold the
+  // girder at its own roof there, so it does not run into the slab (a step where two roofs meet).
+  for (let i = 0; i < total; i++) if (underRoof[i]) top[i] = roofLevel[i];
   for (const c of crossings) {
     const gap = Math.abs(lerpAt(top, c.a) - lerpAt(top, c.b));
     if (gap >= style.levelStep - 0.01) rules.crossingsRaised++;
@@ -810,6 +829,11 @@ const PAIR_HEIGHT = 1.5;
 const SIDE_REACH = 4;
 /** Step of the search for a leg place across the tracks. */
 const LEG_STEP = 0.5;
+/**
+ * A station roof's girder level may be this far under the girder's own level (MONORAIL_LEVEL over the
+ * smoothed ground) and still be its station (M4); a lower one is a 無壁舎 the line passes over.
+ */
+const ROOF_BELOW_LEVEL = 1;
 /** The samples along the track tried for a pier, in order (0 is the pier's place). */
 const PIER_SHIFTS = [0, 1, -1, 2, -2];
 

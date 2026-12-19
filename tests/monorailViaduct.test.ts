@@ -164,11 +164,29 @@ describe("the monorail over railways, at stations and at crossings (M3–M5)", (
     const stationRoofAt = (x: number) => (isUnder(x) ? roofTop : null);
     const plan = planViaducts(pair, [], flat(0, { stationRoofAt }));
     for (const t of plan.tracks)
-      for (let i = 0; i < t.n; i++)
-        if (isUnder(t.x[i])) expect(t.top[i]).toBeGreaterThanOrEqual(roofTop - 1e-6);
+      for (let i = 0; i < t.n; i++) if (isUnder(t.x[i])) expect(t.top[i]).toBeCloseTo(roofTop, 6);
     for (const p of plan.piers) for (const h of p.hangers) expect(isUnder(h.x)).toBe(false);
     expect(plan.rules.underRoof).toBeGreaterThan(0);
     expect(STATION_ROOF_GAP.value).toBeGreaterThan(0);
+  });
+
+  it("keeps the girder at each roof where two station roofs of different heights meet (M4)", () => {
+    const stationRoofAt = (x: number) => (x > 100 && x < 200 ? 18 : x >= 200 && x < 300 ? 19 : null);
+    const plan = planViaducts([mono(0, 400, 0)], [], flat(0, { stationRoofAt }));
+    const t = plan.tracks[0];
+    for (let i = 0; i < t.n; i++) {
+      const roof = stationRoofAt(t.x[i]);
+      if (roof !== null) expect(t.top[i]).toBeCloseTo(roof, 6);
+    }
+  });
+
+  it("does not take a 無壁舎 under the girder's level for its station: the piers stand there (M4)", () => {
+    const isUnder = (x: number) => x > 150 && x < 250;
+    const low = MONORAIL_LEVEL.value - 4;
+    const plan = planViaducts(pair, [], flat(0, { stationRoofAt: (x) => (isUnder(x) ? low : null) }));
+    expect(plan.rules.underRoof).toBe(0);
+    expect(plan.piers.some((p) => p.hangers.some((h) => isUnder(h.x)))).toBe(true);
+    for (const t of plan.tracks) expect(t.top[Math.floor(t.n / 2)]).toBeCloseTo(MONORAIL_LEVEL.value, 3);
   });
 
   it("raises one of two crossing monorail tracks when no level tells which goes over (M5)", () => {
@@ -178,6 +196,11 @@ describe("the monorail over railways, at stations and at crossings (M3–M5)", (
     expect(plan.rules.crossingsGuessed).toBe(1);
     expect(plan.rules.crossingsRaised).toBe(1);
     expect(plan.rules.crossingsClash).toBe(0);
+    // A track across both tracks of a pair: every crossing ends LEVEL_STEP apart (栄町).
+    const across = [...pair, { ...mono(0, 0, 0), xz: [100, -100, 300, 105] }];
+    const two = planViaducts(across, [], flat(0)).rules;
+    expect(two.crossingsGuessed).toBe(2);
+    expect(two.crossingsClash).toBe(0);
     // A railway's tie is left counted, as before the styles.
     const rails = lines.map((l) => ({ ...l, style: undefined }));
     expect(planViaducts(rails, [], flat(0)).rules.crossingsClash).toBe(1);
