@@ -94,7 +94,11 @@ export function railTileOf(tile: VectorTile, x: number, y: number, zoom: number)
 }
 
 /** The parts of a polyline inside the square [lo, hi]² (Liang–Barsky on each piece). */
-export function clipPolyline(points: ReadonlyArray<[number, number]>, lo: number, hi: number): Array<Array<[number, number]>> {
+export function clipPolyline(
+  points: ReadonlyArray<[number, number]>,
+  lo: number,
+  hi: number,
+): Array<Array<[number, number]>> {
   const out: Array<Array<[number, number]>> = [];
   let current: Array<[number, number]> = [];
   const flush = () => {
@@ -181,7 +185,15 @@ export type TrackPlan = {
 };
 
 /** A column or a 電化柱: a square post from `bottom` to `top`, turned along (ux, uz). */
-export type Post = { x: number; z: number; bottom: number; top: number; ux: number; uz: number; side: number };
+export type Post = {
+  x: number;
+  z: number;
+  bottom: number;
+  top: number;
+  ux: number;
+  uz: number;
+  side: number;
+};
 
 /** What the rules found (RAIL_RULES), logged with each build and checked by the tests. */
 export type RailRuleCounts = {
@@ -207,7 +219,10 @@ export type RailRuleCounts = {
  */
 export const RAIL_RULES = [
   { id: "V1", rule: "柱は街路（幅員）と水面に立てない。柱を抜いた所は桁が長く渡る" },
-  { id: "V2", rule: "街路の上の桁下は建築限界（構造令 第12条 4.5 m）を空ける。足りない所は桁を薄くし、それでも低い所は数える" },
+  {
+    id: "V2",
+    rule: "街路の上の桁下は建築限界（構造令 第12条 4.5 m）を空ける。足りない所は桁を薄くし、それでも低い所は数える",
+  },
   { id: "V3", rule: "線路の勾配は RAIL_GRADE を超えない（高架の端は地表へ、窪地は渡る）" },
   { id: "V4", rule: "交差する線路は LEVEL_STEP 以上離す。上を通る線は 1/25,000 の階層の高い方" },
 ] as const;
@@ -270,7 +285,8 @@ export function* planSteps(
       if (e.id === id && e.atStart === atStart) continue;
       const state = states[e.id];
       if (state === "viaduct") links.push(e);
-      else if ((state === "ground" || state === "tunnel") && lengths[e.id] >= MIN_GROUND_LINE) grounds.push(e);
+      else if ((state === "ground" || state === "tunnel") && lengths[e.id] >= MIN_GROUND_LINE)
+        grounds.push(e);
     }
     return { kind: grounds.length > 0 ? "ground" : links.length > 0 ? "link" : "open", links, grounds };
   };
@@ -364,7 +380,12 @@ export function* planSteps(
   yield;
 
   // --- Crossings (V4): the upper track by the 1:25,000 階層 goes LEVEL_STEP over the lower.
-  const segs = segmentIndex(X, Z, raws.map((r) => r.x.length), offsets);
+  const segs = segmentIndex(
+    X,
+    Z,
+    raws.map((r) => r.x.length),
+    offsets,
+  );
   const crossings = findCrossings(X, Z, trackOf, raws, offsets, segs);
   rules.crossings = crossings.length;
   let isRaised = false;
@@ -499,7 +520,15 @@ export function* planSteps(
       if (isCrowded(X[i], Z[i])) continue;
       const key = cell(X[i], Z[i]);
       placed.set(key, [...(placed.get(key) ?? []), [X[i], Z[i]]]);
-      columns.push({ x: X[i], z: Z[i], bottom: G[i] - 0.3, top: soffit[i] + 0.05, ux: ux[i], uz: uz[i], side: 0 });
+      columns.push({
+        x: X[i],
+        z: Z[i],
+        bottom: G[i] - 0.3,
+        top: soffit[i] + 0.05,
+        ux: ux[i],
+        uz: uz[i],
+        side: 0,
+      });
     }
     if (t % 16 === 0) yield;
   }
@@ -530,7 +559,11 @@ export function* planSteps(
 }
 
 /** Run planSteps to the end at once (tests, tools). */
-export function planViaducts(lines: readonly LocalLine[], levels: readonly LocalLevel[], deps: PlanDeps): ViaductPlan {
+export function planViaducts(
+  lines: readonly LocalLine[],
+  levels: readonly LocalLevel[],
+  deps: PlanDeps,
+): ViaductPlan {
   const steps = planSteps(lines, levels, deps);
   for (;;) {
     const r = steps.next();
@@ -602,7 +635,10 @@ function bridgedStates(
     ends.clusterOf(id, atStart).some((e) => e.id !== id && lines[e.id].state === "viaduct");
   return lines.map((line, id) => {
     const isBridge =
-      line.state === "other" && lengths[id] <= OTHER_BRIDGE && meetsViaduct(id, true) && meetsViaduct(id, false);
+      line.state === "other" &&
+      lengths[id] <= OTHER_BRIDGE &&
+      meetsViaduct(id, true) &&
+      meetsViaduct(id, false);
     return isBridge ? "viaduct" : line.state;
   });
 }
@@ -652,7 +688,8 @@ function lineLength(xz: readonly number[]): number {
 /** Points every ~SAMPLE_STEP m along a line (its ends included), with the distance along it. */
 export function resample(xz: readonly number[]): { x: number[]; z: number[]; s: number[] } | null {
   const cum = [0];
-  for (let k = 2; k < xz.length; k += 2) cum.push(cum[cum.length - 1] + Math.hypot(xz[k] - xz[k - 2], xz[k + 1] - xz[k - 1]));
+  for (let k = 2; k < xz.length; k += 2)
+    cum.push(cum[cum.length - 1] + Math.hypot(xz[k] - xz[k - 2], xz[k + 1] - xz[k - 1]));
   const length = cum[cum.length - 1];
   if (length < 1) return null;
   const n = Math.max(1, Math.ceil(length / SAMPLE_STEP));
@@ -788,7 +825,12 @@ type SegPoint = { i: number; u: number; d: number };
 const SEG_CELL = 16;
 
 /** Segments (first sample index of each, i → i + 1) by grid cell. */
-function segmentIndex(X: Float64Array, Z: Float64Array, counts: number[], offsets: number[]): Map<string, number[]> {
+function segmentIndex(
+  X: Float64Array,
+  Z: Float64Array,
+  counts: number[],
+  offsets: number[],
+): Map<string, number[]> {
   const grid = new Map<string, number[]>();
   counts.forEach((n, t) => {
     for (let k = 0; k + 1 < n; k++) {
@@ -931,8 +973,9 @@ function levelAt(
   const dz = Z[at.i + 1] - Z[at.i];
   const len = Math.hypot(dx, dz) || 1;
   let best = { d: LEVEL_REACH, level: 0 };
-  for (const line of levels) {
-    const c = line.xz;
+  // Not `line`: tests/roadClass.test.ts keeps `line.level` for the road lines' readers (roadClass.ts).
+  for (const rail of levels) {
+    const c = rail.xz;
     for (let k = 0; k + 3 < c.length; k += 2) {
       const sx = c[k + 2] - c[k];
       const sz = c[k + 3] - c[k + 1];
@@ -941,7 +984,7 @@ function levelAt(
       if (cos < Math.cos(Math.PI / 6)) continue;
       const u = Math.max(0, Math.min(1, ((px - c[k]) * sx + (pz - c[k + 1]) * sz) / (sl * sl)));
       const d = Math.hypot(px - c[k] - sx * u, pz - c[k + 1] - sz * u);
-      if (d < best.d) best = { d, level: line.level };
+      if (d < best.d) best = { d, level: rail.level };
     }
   }
   return best.level;
@@ -964,7 +1007,8 @@ export function edges(t: TrackPlan, i: number): { lx: number; lz: number; rx: nu
 // ---------- what the deck covers ----------
 
 const COVER_CELL = 8;
-export const coverKey = (x: number, z: number) => `${Math.floor(x / COVER_CELL)},${Math.floor(z / COVER_CELL)}`;
+export const coverKey = (x: number, z: number) =>
+  `${Math.floor(x / COVER_CELL)},${Math.floor(z / COVER_CELL)}`;
 
 /** Every deck quad by the cells its box touches. */
 export function coverIndex(tracks: readonly TrackPlan[]): Map<string, number[][]> {
@@ -976,8 +1020,16 @@ export function coverIndex(tracks: readonly TrackPlan[]): Map<string, number[][]
       const q = [e0.lx, e0.lz, e1.lx, e1.lz, e1.rx, e1.rz, e0.rx, e0.rz];
       const xs = [q[0], q[2], q[4], q[6]];
       const zs = [q[1], q[3], q[5], q[7]];
-      for (let cx = Math.floor(Math.min(...xs) / COVER_CELL); cx <= Math.floor(Math.max(...xs) / COVER_CELL); cx++)
-        for (let cz = Math.floor(Math.min(...zs) / COVER_CELL); cz <= Math.floor(Math.max(...zs) / COVER_CELL); cz++) {
+      for (
+        let cx = Math.floor(Math.min(...xs) / COVER_CELL);
+        cx <= Math.floor(Math.max(...xs) / COVER_CELL);
+        cx++
+      )
+        for (
+          let cz = Math.floor(Math.min(...zs) / COVER_CELL);
+          cz <= Math.floor(Math.max(...zs) / COVER_CELL);
+          cz++
+        ) {
           const key = `${cx},${cz}`;
           const list = grid.get(key);
           if (list) list.push(q);

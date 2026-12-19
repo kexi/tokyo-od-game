@@ -19,7 +19,6 @@ import {
   type TrackPlan,
 } from "../src/world/railViaductPlan";
 
-
 const flat = (h: number): PlanDeps => ({ groundAt: () => h, isWater: () => false, streetAt: () => false });
 /** A line along x from x0 to x1 at z. */
 const along = (x0: number, x1: number, z: number, state: LocalLine["state"]): LocalLine => ({
@@ -189,7 +188,16 @@ describe("pieces", () => {
         [50, 4096],
       ],
     ]);
-    expect(clipPolyline([[-5, -5], [-1, -9]], 0, 4096)).toEqual([]);
+    expect(
+      clipPolyline(
+        [
+          [-5, -5],
+          [-1, -9],
+        ],
+        0,
+        4096,
+      ),
+    ).toEqual([]);
   });
 
   it("tells a point under the deck from one beside it", () => {

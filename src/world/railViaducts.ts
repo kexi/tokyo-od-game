@@ -101,7 +101,7 @@ export class RailViaducts {
         keys.push(key);
         if (!this.tiles.has(key)) this.tiles.set(key, this.fetchTile(x, y, key));
       }
-    for (const key of [...this.tiles.keys()]) if (!keys.includes(key)) this.tiles.delete(key);
+    for (const key of this.tiles.keys()) if (!keys.includes(key)) this.tiles.delete(key);
     this.current = await Promise.all(keys.map((k) => this.tiles.get(k)!));
   }
 
@@ -133,7 +133,9 @@ export class RailViaducts {
       }
       return xz;
     };
-    const lines: LocalLine[] = this.current.flatMap((t) => t.lines.map((l) => ({ xz: toLocal(l.coords), state: l.state })));
+    const lines: LocalLine[] = this.current.flatMap((t) =>
+      t.lines.map((l) => ({ xz: toLocal(l.coords), state: l.state })),
+    );
     const levels: LocalLevel[] = this.current.flatMap((t) =>
       t.levels.map((l) => ({ xz: toLocal(l.coords), level: l.level })),
     );
@@ -175,9 +177,10 @@ export class RailViaducts {
     this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     if (columns.idx.length > 0)
       this.world.createCollider(
-        RAPIER.ColliderDesc.trimesh(new Float32Array(columns.pos), new Uint32Array(columns.idx)).setCollisionGroups(
-          PROP_GROUPS,
-        ),
+        RAPIER.ColliderDesc.trimesh(
+          new Float32Array(columns.pos),
+          new Uint32Array(columns.idx),
+        ).setCollisionGroups(PROP_GROUPS),
         this.body,
       );
     if (solid.idx.length > 0)
@@ -262,11 +265,24 @@ export function buildGeometry(plan: ViaductPlan): BufferGeometry | null {
       const [s0, s1] = [t.soffit[i], t.soffit[i + 1]];
       b.quad([e0.lx, y0, e0.lz], [e1.lx, y1, e1.lz], [e1.rx, y1, e1.rz], [e0.rx, y0, e0.rz], BALLAST);
       const isOpen = !t.solid[i] && !t.solid[i + 1];
-      if (isOpen) b.quad([e0.rx, s0, e0.rz], [e1.rx, s1, e1.rz], [e1.lx, s1, e1.lz], [e0.lx, s0, e0.lz], SOFFIT);
+      if (isOpen)
+        b.quad([e0.rx, s0, e0.rz], [e1.rx, s1, e1.rz], [e1.lx, s1, e1.lz], [e0.lx, s0, e0.lz], SOFFIT);
       if (t.outerL[i] && t.outerL[i + 1])
-        b.quad([e0.lx, s0, e0.lz], [e1.lx, s1, e1.lz], [e1.lx, y1 + parapet, e1.lz], [e0.lx, y0 + parapet, e0.lz], CONCRETE);
+        b.quad(
+          [e0.lx, s0, e0.lz],
+          [e1.lx, s1, e1.lz],
+          [e1.lx, y1 + parapet, e1.lz],
+          [e0.lx, y0 + parapet, e0.lz],
+          CONCRETE,
+        );
       if (t.outerR[i] && t.outerR[i + 1])
-        b.quad([e0.rx, y0 + parapet, e0.rz], [e1.rx, y1 + parapet, e1.rz], [e1.rx, s1, e1.rz], [e0.rx, s0, e0.rz], CONCRETE);
+        b.quad(
+          [e0.rx, y0 + parapet, e0.rz],
+          [e1.rx, y1 + parapet, e1.rz],
+          [e1.rx, s1, e1.rz],
+          [e0.rx, s0, e0.rz],
+          CONCRETE,
+        );
     }
     for (const [isCap, i] of [
       [t.capStart, 0],
@@ -274,7 +290,13 @@ export function buildGeometry(plan: ViaductPlan): BufferGeometry | null {
     ] as const) {
       if (!isCap) continue;
       const e = edges(t, i);
-      b.quad([e.lx, t.soffit[i], e.lz], [e.rx, t.soffit[i], e.rz], [e.rx, t.top[i], e.rz], [e.lx, t.top[i], e.lz], CONCRETE);
+      b.quad(
+        [e.lx, t.soffit[i], e.lz],
+        [e.rx, t.soffit[i], e.rz],
+        [e.rx, t.top[i], e.rz],
+        [e.lx, t.top[i], e.lz],
+        CONCRETE,
+      );
     }
   }
   addBoxes(b, plan.columns, COLUMN_SIDE.value / 2, CONCRETE);
@@ -343,8 +365,10 @@ function solidMesh(tracks: readonly TrackPlan[]): { pos: number[]; idx: number[]
       b.quad([e0.rx, y0, e0.rz], [e1.rx, y1, e1.rz], [e1.rx, s1, e1.rz], [e0.rx, s0, e0.rz], CONCRETE);
       const isStart = i === 0 || !t.solid[i - 1];
       const isEnd = i + 2 === t.n || !t.solid[i + 2];
-      if (isStart) b.quad([e0.lx, s0, e0.lz], [e0.rx, s0, e0.rz], [e0.rx, y0, e0.rz], [e0.lx, y0, e0.lz], CONCRETE);
-      if (isEnd) b.quad([e1.lx, s1, e1.lz], [e1.rx, s1, e1.rz], [e1.rx, y1, e1.rz], [e1.lx, y1, e1.lz], CONCRETE);
+      if (isStart)
+        b.quad([e0.lx, s0, e0.lz], [e0.rx, s0, e0.rz], [e0.rx, y0, e0.rz], [e0.lx, y0, e0.lz], CONCRETE);
+      if (isEnd)
+        b.quad([e1.lx, s1, e1.lz], [e1.rx, s1, e1.rz], [e1.rx, y1, e1.rz], [e1.lx, y1, e1.lz], CONCRETE);
     }
   }
   return { pos: b.pos, idx: b.idx };

@@ -1580,7 +1580,8 @@ async function main(): Promise<void> {
     groundAt: (x, z) => drawnGroundY(dem, frame, x, z),
     isWater: (x, z) => water.isWaterLocal(x, z) && water.deckAt(x, z) === null,
     streetAt: (x, z) => {
-      const hit = roadGraph?.nearest(railProbe.set(x, 0, z), 40, (seg) => usesGroundSurface(seg.line)) ?? null;
+      const hit =
+        roadGraph?.nearest(railProbe.set(x, 0, z), 40, (seg) => usesGroundSurface(seg.line)) ?? null;
       return hit !== null && Math.abs(hit.lateral) < hit.seg.line.width / 2 + COLUMN_SIDE.value;
     },
   });
