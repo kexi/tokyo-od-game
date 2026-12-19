@@ -2209,6 +2209,7 @@ int main(int argc, char** argv) try {
     checkBlankTerrain();
     checkJunctions();
     checkSidewalkPlan();
+    checkPoles();
     checkCity(catalog, {});
     if (argc >= 3) {
         const fs::path path = argv[2];

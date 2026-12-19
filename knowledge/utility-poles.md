@@ -9,6 +9,7 @@ generated: { by: claude-opus-5-5, at: 2026-12-10T05:00:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-10T04:40:00Z }
   - { by: process:headless-chrome-cdp, at: 2026-12-10T04:30:00Z }
+  - { by: process:drive-tests, at: 2026-12-19T02:45:00Z }
 sources:
   - id: research
     resource: "調査役のサブエージェントの報告（2026-12-10、Web 検索・e-Gov 法令 API・OSM API）。写しは .qa/poles/research.md（コミットしない作業用）"
@@ -45,6 +46,10 @@ sources:
   - id: headless
     resource: ".qa/poles/scripts/ の probe・crash・perf・reanchor2・autodrive・conn・junction・builds・prewarm（scripts/qa/browser.mjs で開発サーバー 5291 を読む、1280×720。.qa はコミットしない作業用）と just shoot-views poles（.qa/poles/after・before・contact-sheet.jpg）"
     title: ヘッドレスの確かめ
+    author: claude-opus-5-5
+  - id: native
+    resource: "native/PoleRules.cmake・native/src/UtilityPoles.cpp・native/src/StreetChains.cpp・native/tests/Poles.cpp（Mac 版の配置計画器と単体テスト、2026-12-19）"
+    title: Mac 版の配置計画
     author: claude-opus-5-5
 ---
 
@@ -167,6 +172,19 @@ OSM の power=pole はほぼ入っていない（高円寺 1 本、minor_line �
 | 浅草   | あり                 | 877 m      | 5              | 0                                      |
 
 止まる回数は電柱の有無より行き先と信号で揺れる（浅草は電柱なしの方が止まった）。電柱にぶつかる事故は 0。
+
+# Mac 版（native）の配置計画
+
+Mac 版は同じ規則を `native/src/UtilityPoles.cpp` の `poles::plan` で計画する。[^native] 値は C++ に写さず、`native/PoleRules.cmake` が polesAssumptions.ts・utilityPoles.ts（SHIFTS・足元の余裕・角の余裕・端の 0.5 m・横断歩道を同じ道とみなす 1 m・POLE_LOD.full）・streetLights.ts（SIDE_PICK・短い区間の 0.35）・assets/poles/pole.json をビルド時に読んで `PoleRules.hpp` にする。読めなければ cmake が止まる。Web と違うところと、その理由:
+
+- 道の単位: Mac 版の道路網は地理院の線を 18 m ごとの直線に切っている（City.cpp）。そこで 2 本だけが会う節点で、幅員の階級と種別（`envelope()`・`guideClass`）と橋・トンネルが同じ区間をつないだ「連なり」（`StreetChains.cpp`、歩道の計画と共有）を 1 本の道として測点を取る。つなぐ条件に描画上の幅・PLATEAU への合わせ（fit）・通行止めを入れない。fit は読めた PLATEAU の範囲で、通行止めは時刻で変わり、街を作り直すたびに同じ道の切れ目が動くため。
+- 向きと順序: 連なりの向きを「測った線の端の x（同じなら z）の小さい方が始点」に、連なりの順を始点の座標に揃える。グラフの番号は街の中心で変わるので、番号順のままだと作り直しで測点と柱どうしの譲り合いが変わる。
+- 測点と種: 測点・種・巻きは fit の前の節点（`Node::p - adjustment`）の線で決め、足元だけ描いた（fit 後の）線から GSI 幅員の半分 + 0.3 m に置く。種は中心線の測点の位置（`seedAt`）と側から作る。Web の種は地理院の線の先頭座標と測点から作るので、同じ柱に同じ装備・同じ巻きは付かない（割合と規則だけ同じ）。
+- 建物に入る柱: Web は路端 0.05 m へ寄せる（`MOVE_IN_SETBACK`）が、Mac 版は立てない（`Skip::Building`）。寄せると半径の分 0.12 m 路面に掛かり、自動運転と一般車の停車判定（LaneClearance）に効くため。建物・高架は計画のときに 1 回だけ調べ、Web の 2 秒ごとの再配置は無い。
+- 頭上の構造物: 足元の上に何か（高架の床版・鉄道の高架・無壁舎の屋根、`City::ceiling`）があれば高さに関わらず立てない。Web の高架の判定（足元に床版があれば隠す）と同じ考えで、Mac 版は鉄道と無壁舎も同じ表で引くのでそれも含む。腕金の先は柱の頂より低いものだけ。
+- 地理院の幅員の無い道: オフラインとタイル外の道は種別と幅が仮値なので立てない（`surveyWidth > 0` の道だけ）。
+
+`native/tests/Poles.cpp` が、片側・同じ側・約 30 m、幹線・地区・橋とトンネル・高架と掘割、標識柱・歩く人の線・横断歩道からのずれ、交差点の隅と車道、巻き（3 m 未満・角・30° の曲がり・残りの約 1 割）と変圧器・接続箱の割合、建物と高架、中心を 240 m ずらす・通行止め・幅と fit の印を変える・節点を fit でずらす作り直しで柱が変わらないことを確かめる。
 
 # 確かめ
 

@@ -1,0 +1,357 @@
+#include "UtilityPoles.hpp"
+#include "City.hpp"
+#include "Collision.hpp"
+#include "StreetChains.hpp"
+
+namespace tokyo::poles {
+namespace {
+constexpr uint32_t golden = 0x9e3779b9u;
+// The two sides of one street draw apart, so a pole and one facing it never share their equipment.
+constexpr std::array<uint32_t, 2> sideSalt{0x85ebca6bu, 0xc2b2ae35u};
+// City::ceiling's answer where nothing passes over a point.
+constexpr float openSky = 1e5f;
+
+// A street a line of poles can follow: at grade, not a deck, a cut, a raised span or an embankment.
+// Bridges and tunnels stay in, to be counted as skipped (utilityPoles.ts streetWithoutPoles). Why not
+// the streets without a GSI 幅員: offline and outside the vector tiles their kind and width are
+// placeholders (City.cpp streets()), so they would grow poles on what may be an arterial.
+bool poleStreet(const Road& r) {
+    const bool raised = r.layer() != 0 || r.deck || r.underpass || r.underground || r.elevation > 0 ||
+                        r.waterDeck || r.embankment;
+    return !raised && r.surveyWidth > 0;
+}
+// One street = one GSI width class and kind. Why not the drawn width, the fit or a closure as
+// SidewalkPlan.cpp joins them: the fit depends on which PLATEAU tiles are loaded and a closure on the
+// hour, so a City rebuilt round another centre would cut the same street elsewhere.
+bool sameLine(const Road& a, const Road& b) {
+    return std::abs(a.envelope() - b.envelope()) < .01f && a.guideClass == b.guideClass &&
+           a.bridge == b.bridge && a.tunnel == b.tunnel;
+}
+
+bool before(Point a, Point b) {
+    return a.x < b.x || (a.x == b.x && a.z < b.z);
+}
+// Where a node lay on the GSI line, before the PLATEAU fit moved it (Graph::fitStreets).
+Point surveyedAt(const Graph& graph, int node) {
+    return graph.nodes[node].p - graph.nodes[node].adjustment;
+}
+
+// The same street in the same order whatever the graph's numbering: from the end with the smaller x
+// (then z) of the surveyed line. A street that comes back to where it began starts there (at its
+// smallest node, on a ring of plain joins) and runs towards the smaller of its two neighbours.
+void orient(Chain& chain, const Graph& graph) {
+    auto& nodes = chain.nodes;
+    auto& roads = chain.roads;
+    const size_t n = roads.size();
+    const bool loop = chain.first == chain.last && n > 1;
+    const bool ring = loop && graph.nodes[chain.first].out.size() == 2;
+    if (ring) {
+        size_t k = 0;
+        for (size_t i = 1; i < n; ++i)
+            if (before(surveyedAt(graph, nodes[i]), surveyedAt(graph, nodes[k])))
+                k = i;
+        std::rotate(nodes.begin(), nodes.begin() + long(k), nodes.end() - 1);
+        nodes.back() = nodes.front();
+        std::rotate(roads.begin(), roads.begin() + long(k), roads.end());
+    }
+    const bool backwards = loop ? before(surveyedAt(graph, nodes[n - 1]), surveyedAt(graph, nodes[1]))
+                                : before(surveyedAt(graph, nodes.back()), surveyedAt(graph, nodes.front()));
+    if (backwards) {
+        std::reverse(nodes.begin(), nodes.end());
+        std::reverse(roads.begin(), roads.end());
+    }
+    chain.first = nodes.front();
+    chain.last = nodes.back();
+}
+Chain polyline(const Chain& chain, const Graph& graph, bool surveyed) {
+    Chain out = chain;
+    out.points.clear();
+    out.at.clear();
+    for (int node : chain.nodes) {
+        const auto p = surveyed ? surveyedAt(graph, node) : graph.nodes[node].p;
+        out.at.push_back(out.points.empty() ? 0.f : out.at.back() + distance(out.points.back(), p));
+        out.points.push_back(p);
+    }
+    return out;
+}
+// The same place on another drawing of the same nodes: the piece and the share along it.
+float carry(const vector<float>& from, const vector<float>& to, float s) {
+    const auto i = size_t(std::upper_bound(from.begin(), from.end(), s) - from.begin());
+    const size_t j = std::clamp<size_t>(i, 1, from.size() - 1);
+    const float t = (s - from[j - 1]) / std::max(from[j] - from[j - 1], 1e-6f);
+    return to[j - 1] + t * (to[j] - to[j - 1]);
+}
+
+// A street as the poles see it. Stations, seeds and bands come from the surveyed line, which stays put
+// when the PLATEAU fit or the City's centre changes; the poles' feet from the line as drawn.
+struct Line {
+    Chain surveyed, drawn;
+    float length() const { return surveyed.length(); }
+    Point point(float s) const { return surveyed.sample(s); }
+    float drawnAt(float s) const { return carry(surveyed.at, drawn.at, s); }
+    float surveyedAt(float d) const { return carry(drawn.at, surveyed.at, d); }
+};
+
+bool poleFree(Point p) {
+    const auto [lon, lat] = unproject(p);
+    return std::any_of(std::begin(districts), std::end(districts), [&](const District& d) {
+        return lat >= d.south && lat <= d.north && lon >= d.west && lon <= d.east;
+    });
+}
+
+// The room a junction's corner keeps: the widest other street's half GSI 幅員 plus the clearance.
+float cornerReach(const Graph& graph, int node, int own) {
+    const auto& n = graph.nodes[node];
+    if (!n.junction())
+        return 0;
+    float widest = 0;
+    for (const auto& step : n.out)
+        if (step.edge != own)
+            widest = std::max(widest, graph.roads[step.edge].envelope() * .5f);
+    return widest + CORNER_CLEARANCE + CORNER_MARGIN;
+}
+
+Band bandOf(const Line& line, float s, float fromReach, float toReach, float envelope, uint32_t seed) {
+    const bool byFrom = fromReach > 0 && s - fromReach <= BAND_RULE_cornerReach;
+    const bool byTo = toReach > 0 && line.length() - s - toReach <= BAND_RULE_cornerReach;
+    if (byFrom || byTo)
+        return Band::Corner;
+    if (envelope <= BAND_RULE_narrowWidth)
+        return Band::Narrow;
+    const auto back = line.surveyed.direction(std::max(0.f, s - BAND_RULE_bendSpan));
+    const auto ahead = line.surveyed.direction(std::min(line.length(), s + BAND_RULE_bendSpan));
+    const float turn = std::acos(clamp(dot(back, ahead), -1.f, 1.f)) * 180 / pi;
+    if (turn >= BAND_RULE_bendDeg)
+        return Band::Bend;
+    if (random01(seed + golden * 3) < BAND_RULE_otherShare)
+        return Band::Other;
+    return Band::None;
+}
+
+class Planner {
+    const City& city;
+    const StreetPlan& street;
+    const float radius;
+    Plan result;
+    Grid placed{8}, legs{16}, crosswalks{32};
+
+    bool reaches(const Chain& drawn) const {
+        for (size_t j = 1; j < drawn.points.size(); ++j)
+            if (distance(city.center, nearest(city.center, drawn.points[j - 1], drawn.points[j])) <= radius)
+                return true;
+        return false;
+    }
+    // The stations of the 横断歩道 on this street: their centres within the half 幅員 (and a metre) of
+    // its centreline (utilityPoles.ts: nearestOn(seg, crosswalk)).
+    vector<float> crossed(const Line& line, float half) const {
+        vector<float> found;
+        const float reach = half + CROSSWALK_ON_STREET;
+        const auto& points = line.drawn.points;
+        for (size_t j = 1; j < points.size(); ++j) {
+            const Point a = points[j - 1], b = points[j];
+            crosswalks.visit((a + b) * .5f, distance(a, b) * .5f + reach, [&](int i) {
+                const auto c = city.crossings[size_t(i)].center();
+                const float t = fraction(c, a, b);
+                const bool on = distance(c, mix(a, b, t)) < reach;
+                if (on)
+                    found.push_back(line.surveyedAt(mix(line.drawn.at[j - 1], line.drawn.at[j], t)));
+            });
+        }
+        return found;
+    }
+    // Why the foot at `p` (ground `y`, arm towards `toRoad`) cannot take a pole, in the Web planner's
+    // order, then the buildings and the decks.
+    std::optional<Skip> blocked(Point p, Point toRoad, float y, float s,
+                                std::span<const float> crossings) const {
+        const auto& graph = city.graph;
+        bool onCarriageway = false;
+        // 21 m: half the widest street the City draws (38 m) and the foot, the reach City::roadGap uses.
+        graph.edges.visit(p, 21, [&](int id) {
+            const auto& r = graph.roads[size_t(id)];
+            if (onCarriageway || r.layer() != 0 || r.underground)
+                return;
+            onCarriageway = distance(p, nearest(p, r.a, r.b)) < r.width * .5f + radiusGround + FOOT_MARGIN;
+        });
+        const auto surface = city.surfaceAt(p);
+        const bool paved =
+            surface == Feature::Carriageway || surface == Feature::Junction || surface == Feature::Water;
+        // The street audit counts a post nearer the lanes than LANE_CLEAR (Automation.cpp auditStreet).
+        if (onCarriageway || paved || city.roadGap(p) < rules::LANE_CLEAR)
+            return Skip::Carriageway;
+        const bool byCrosswalk =
+            std::any_of(crossings.begin(), crossings.end(),
+                        [&](float c) { return std::abs(c - s) < CROSSWALK_CLEARANCE; }) ||
+            city.crossingGap(p) < rules::MOUTH_SIDE_M || !city.kerbs.clear(p, rules::POST_FOOT_M);
+        if (byCrosswalk)
+            return Skip::Crosswalk;
+        bool crowded = !street.free(p, FURNITURE_CLEARANCE);
+        placed.visit(p, FURNITURE_CLEARANCE,
+                     [&](int i) { crowded |= distance(p, result.poles[size_t(i)].p) < FURNITURE_CLEARANCE; });
+        const float walker = radiusGround + pedestrianRadius;
+        legs.visit(p, walker, [&](int i) {
+            const auto& leg = city.walkLegs[size_t(i)];
+            crowded |= distance(p, nearest(p, leg.a, leg.b)) < walker;
+        });
+        if (crowded)
+            return Skip::Clearance;
+        // Why not move a built-on pole to the road edge as the Web edition does (MOVE_IN_SETBACK): its
+        // foot would then lie 0.12 m on the carriageway, where the cars' lane clearance stops for it.
+        const bool built =
+            city.inBuilding(p, y) || city.blocked(p, y, radiusGround) || city.nearCut(p, radiusGround);
+        if (built)
+            return Skip::Building;
+        // Any deck over the foot hides the pole, however high (utilityPoles.ts poleUnderDeck); over the
+        // arm's end only one lower than the pole's top.
+        const Point arm = p + toRoad * (high_armCentre + high_armLength * .5f);
+        const bool underDeck = city.ceiling(p, radiusGround) < openSky || city.ceiling(arm) < y + height;
+        if (underDeck)
+            return Skip::Deck;
+        return {};
+    }
+    void place(const Line& line) {
+        const auto& graph = city.graph;
+        const auto& road = graph.roads[size_t(line.drawn.roads.front())];
+        const float length = line.length();
+        const bool overWater = road.bridge || road.tunnel;
+        const bool arterial = road.guideClass <= 1 || road.envelope() >= ARTERIAL_FROM;
+        std::optional<Skip> whole;
+        if (overWater)
+            whole = Skip::Bridge;
+        else if (arterial)
+            whole = Skip::Arterial;
+        else if (poleFree(line.point(length * .5f)))
+            whole = Skip::District;
+        if (whole) {
+            result.skipped[size_t(*whole)] += int(stations(length, POLE_SPACING).size());
+            return;
+        }
+        const float half = road.envelope() * .5f;
+        const Point pick{SIDE_PICK_X, SIDE_PICK_Z};
+        const int lit = dot(left(line.surveyed.direction(length * .5f)), pick) >= 0 ? 1 : -1;
+        const int side = -lit;
+        const float fromReach = cornerReach(graph, line.drawn.first, line.drawn.roads.front());
+        const float toReach = cornerReach(graph, line.drawn.last, line.drawn.roads.back());
+        const int chain = int(result.ends.size());
+        result.ends.push_back({line.drawn.first, line.drawn.last});
+        const auto crossings = crossed(line, half);
+        for (float station : poleStations(length, POLE_SPACING, fromReach, toReach)) {
+            std::optional<Skip> first;
+            bool stood = false;
+            for (float shift : SHIFTS) {
+                const float s = station + shift;
+                const bool off = s < END_MARGIN || s > length - END_MARGIN;
+                if (off)
+                    continue;
+                const bool corner = s < fromReach - 1e-6f || length - s < toReach - 1e-6f;
+                const float d = line.drawnAt(s);
+                const Point out = left(line.drawn.direction(d)) * float(side);
+                const Point p = line.drawn.sample(d) + out * (half + POLE_SETBACK);
+                const float y = city.surfaceHeight(p);
+                const auto why =
+                    corner ? std::optional<Skip>(Skip::Corner) : blocked(p, -out, y, s, crossings);
+                if (why) {
+                    first = first.value_or(*why);
+                    continue;
+                }
+                // The centreline's station, not the foot: the foot moves with the PLATEAU fit.
+                const uint32_t seed = hash32(seedAt(line.point(s)) ^ sideSalt[side > 0 ? 0 : 1]);
+                Site site;
+                site.p = p;
+                site.toRoad = -out;
+                site.foot = y;
+                site.half = half;
+                site.s = s;
+                site.chain = chain;
+                site.side = side;
+                site.seed = seed;
+                site.transformer = random01(seed + golden) < TRANSFORMER_SHARE;
+                site.closure = random01(seed + golden * 2) < CLOSURE_SHARE;
+                site.band = bandOf(line, s, fromReach, toReach, road.envelope(), seed);
+                placed.add(int(result.poles.size()), p, p);
+                result.poles.push_back(site);
+                stood = true;
+                break;
+            }
+            if (!stood)
+                ++result.skipped[size_t(first.value_or(Skip::Clearance))];
+        }
+    }
+
+  public:
+    Planner(const City& c, const StreetPlan& s, float r) : city(c), street(s), radius(r) {
+        for (size_t i = 0; i < city.walkLegs.size(); ++i)
+            legs.add(int(i), city.walkLegs[i].a, city.walkLegs[i].b);
+        for (size_t i = 0; i < city.crossings.size(); ++i) {
+            const auto c = city.crossings[i].center();
+            crosswalks.add(int(i), c, c);
+        }
+    }
+    Plan build() {
+        const auto& graph = city.graph;
+        vector<Line> lines;
+        for (auto& chain : chains(graph, poleStreet, sameLine)) {
+            orient(chain, graph);
+            lines.push_back({polyline(chain, graph, true), polyline(chain, graph, false)});
+        }
+        // Streets planned earlier keep their spots against later ones: the order of the streets on the
+        // earth, not of the graph, so a rebuilt City settles a clash between two the same way.
+        std::sort(lines.begin(), lines.end(), [](const Line& a, const Line& b) {
+            const auto& p = a.surveyed.points;
+            const auto& q = b.surveyed.points;
+            if (p.front() != q.front())
+                return before(p.front(), q.front());
+            if (p.back() != q.back())
+                return before(p.back(), q.back());
+            return before(p[1], q[1]);
+        });
+        for (const auto& line : lines)
+            if (reaches(line.drawn))
+                place(line);
+        return std::move(result);
+    }
+};
+} // namespace
+
+vector<float> stations(float length, float spacing) {
+    const int n = int(std::round(length / spacing));
+    const bool isShort = n == 0;
+    if (isShort)
+        return length >= spacing * SHORT_SHARE ? vector<float>{length / 2} : vector<float>{};
+    const float gap = length / float(n);
+    vector<float> out;
+    out.reserve(size_t(n));
+    for (int k = 0; k < n; ++k)
+        out.push_back((float(k) + .5f) * gap);
+    return out;
+}
+
+vector<float> poleStations(float length, float spacing, float fromReach, float toReach) {
+    const float a = fromReach, b = length - toReach, room = b - a;
+    if (room < 0)
+        return {};
+    const bool isFromJunction = fromReach > 0, isToJunction = toReach > 0;
+    auto plain = stations(length, spacing);
+    const size_t count = plain.size();
+    if (count == 0) {
+        if (isFromJunction || isToJunction)
+            return {isFromJunction ? a : b};
+        return {};
+    }
+    if (!isFromJunction && !isToJunction)
+        return plain;
+    if (count == 1)
+        return {isFromJunction ? a : b};
+    const float freeEnds = (isFromJunction ? 0.f : .5f) + (isToJunction ? 0.f : .5f);
+    const float gap = room / (float(count) - 1 + freeEnds);
+    const float first = a + (isFromJunction ? 0.f : gap / 2);
+    vector<float> out;
+    out.reserve(count);
+    for (size_t k = 0; k < count; ++k)
+        out.push_back(first + float(k) * gap);
+    return out;
+}
+
+Plan plan(const City& city, const StreetPlan& street, float radius) {
+    return Planner(city, street, radius).build();
+}
+} // namespace tokyo::poles

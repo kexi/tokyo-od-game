@@ -1,0 +1,358 @@
+#include "Checks.hpp"
+#include "City.hpp"
+#include "Collision.hpp"
+#include "UtilityPoles.hpp"
+#include <memory>
+#include <numeric>
+
+// The 電柱 planner (UtilityPoles.cpp) against the rules of the Web edition's tests/utilityPoles.test.ts,
+// and the Mac edition's own promise: a City rebuilt round another centre, at another hour or with
+// another PLATEAU fit plans the same poles on the streets both hold.
+using namespace tokyo;
+namespace {
+// 高円寺の住宅街. The projection's origin (Tokyo Station) lies in 丸の内, where no street has poles.
+const Point koenji = project(139.65, 35.705);
+
+Road street(Point a, Point b, float width, int guideClass = 3, Point origin = koenji) {
+    Road r;
+    r.a = origin + a;
+    r.b = origin + b;
+    r.width = width;
+    r.surveyWidth = width;
+    r.guideClass = guideClass;
+    r.limit = 30;
+    return r;
+}
+std::unique_ptr<City> cityOf(vector<Road> roads, Point center = koenji) {
+    auto city = std::make_unique<City>();
+    city->center = center;
+    city->graph.build(std::move(roads));
+    return city;
+}
+poles::Plan planOf(const City& city, float radius = 2000) {
+    return poles::plan(city, city.street, radius);
+}
+vector<poles::Site> byPlace(vector<poles::Site> sites) {
+    std::sort(sites.begin(), sites.end(), [](const auto& a, const auto& b) {
+        return a.p.x < b.p.x || (a.p.x == b.p.x && a.p.z < b.p.z);
+    });
+    return sites;
+}
+bool sameSites(const vector<poles::Site>& a, const vector<poles::Site>& b, Point moved = {}) {
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const auto &x = a[i], &y = b[i];
+        const bool same = distance(x.p + moved, y.p) < 1e-3f && std::abs(x.s - y.s) < 1e-3f &&
+                          x.seed == y.seed && x.band == y.band && x.transformer == y.transformer &&
+                          x.closure == y.closure && x.side == y.side;
+        if (!same)
+            return false;
+    }
+    return true;
+}
+bool onAnyCarriageway(const City& city, Point p) {
+    return std::any_of(city.graph.roads.begin(), city.graph.roads.end(), [&](const Road& r) {
+        return distance(p, nearest(p, r.a, r.b)) < r.width * .5f + poles::radiusGround;
+    });
+}
+// The four arms of a crossroads at 高円寺: an east–west street `ew` m wide and a north–south one `ns`.
+vector<Road> crossroads(float arm, float ew, float ns) {
+    return {street({-arm, 0}, {0, 0}, ew), street({0, 0}, {arm, 0}, ew), street({0, arm}, {0, 0}, ns),
+            street({0, 0}, {0, -arm}, ns)};
+}
+
+void checkRules() {
+    require(poles::steps_from >= poles::ROAD_OCCUPANCY_stepFrom,
+            "the 足場ボルト start no lower than 道路法施行令 第12条 allows");
+    require(std::abs(poles::radiusGround - (poles::radiusTop + poles::height / 75 / 2)) < .001f,
+            "the pole's foot is its top widened by the 1/75 taper of JIS A 5373");
+    require(std::size(poles::districts) >= 1, "the undergrounded districts are read from the Web source");
+    require(std::abs(poles::poleStations(100, 30, 6, 0)[0] - 6) < 1e-4f,
+            "a junction end takes its pole right at the corner's edge");
+    const auto both = poles::poleStations(100, 30, 6, 6);
+    require(std::abs(both.front() - 6) < 1e-4f && std::abs(both.back() - 94) < 1e-4f,
+            "both junction ends take theirs at the corners' edges");
+    for (float length : {20.f, 40.f, 60.f, 100.f, 150.f})
+        require(poles::poleStations(length, 30, 6, 6).size() ==
+                    size_t(std::max(1.f, std::round(length / 30))),
+                "the corner poles add none to the ~30 m stations");
+    require(std::abs(poles::poleStations(120, 30, 0, 0)[0] - 15) < 1e-4f,
+            "a free end keeps half a spacing, as the street lamps do");
+}
+
+void checkStreets() {
+    const auto plain = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    const auto sites = byPlace(planOf(*plain).poles);
+    require(sites.size() == 10, "a 300 m back street gets a pole every ~30 m");
+    const float lateral = 4.3f / 2 + poles::POLE_SETBACK;
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const auto& site = sites[i];
+        require(std::abs(site.p.z - koenji.z - lateral) < .01f,
+                "every pole stands on the south side of an east–west street, just behind the road edge");
+        require(distance(site.toRoad, {0, -1}) < 1e-3f, "its arm points over the carriageway");
+        const bool spaced = i == 0 || std::abs(site.p.x - sites[i - 1].p.x - poles::POLE_SPACING) < .01f;
+        require(spaced, "the poles stand one spacing apart");
+    }
+    const auto reversed = cityOf({street({300, 0}, {0, 0}, 4.3f)});
+    require(sameSites(sites, byPlace(planOf(*reversed).poles)),
+            "a street whose points run the other way gets the same poles");
+    auto pieces = [](bool shuffled) {
+        vector<Road> roads{street({0, 0}, {100, 0}, 4.3f), street({100, 0}, {200, 0}, 4.3f),
+                           street({200, 0}, {300, 0}, 4.3f)};
+        if (shuffled) {
+            std::swap(roads[0].a, roads[0].b);
+            std::rotate(roads.begin(), roads.begin() + 2, roads.end());
+        }
+        return planOf(*cityOf(std::move(roads))).poles;
+    };
+    require(pieces(false).size() == 10 && sameSites(byPlace(pieces(false)), byPlace(pieces(true))),
+            "a street cut into pieces in any order and direction gets the same poles");
+    const auto northward = cityOf({street({0, 0}, {0, -300}, 4.3f)});
+    const auto west = planOf(*northward).poles;
+    require(west.size() == 10 &&
+                std::all_of(west.begin(), west.end(),
+                            [&](const auto& s) { return std::abs(s.p.x - koenji.x + lateral) < .01f; }),
+            "a north–south street has its poles on the west side");
+
+    for (const auto& [width, kind] : {std::pair{9.f, 0}, std::pair{9.f, 1}, std::pair{13.f, 3}}) {
+        const auto plan = planOf(*cityOf({street({0, 0}, {300, 0}, width, kind)}));
+        require(plan.poles.empty() && plan.count(poles::Skip::Arterial) == 10,
+                "国道・都道 and streets 13 m and wider stand without poles (their lines run underground)");
+    }
+    require(!planOf(*cityOf({street({0, 0}, {300, 0}, 12.9f)})).poles.empty(), "a 12.9 m street has poles");
+
+    const auto marunouchi = cityOf({street({0, 0}, {200, 0}, 6, 3, {})}, {});
+    const auto central = planOf(*marunouchi);
+    require(central.poles.empty() && central.count(poles::Skip::District) == 7,
+            "the narrow streets of 丸の内 stand without poles");
+    require(planOf(*cityOf({street({0, 0}, {200, 0}, 6)})).poles.size() == 7,
+            "while the same street in 高円寺 has them");
+
+    const auto without = [](void (*change)(Road&)) {
+        auto road = street({0, 0}, {300, 0}, 4.3f);
+        change(road);
+        return planOf(*cityOf({road}));
+    };
+    const auto bridge = without([](Road& r) { r.bridge = true; });
+    const auto tunnel = without([](Road& r) { r.tunnel = true; });
+    require(bridge.poles.empty() && bridge.count(poles::Skip::Bridge) == 10 && tunnel.poles.empty() &&
+                tunnel.count(poles::Skip::Bridge) == 10,
+            "a bridge or a tunnel has no poles");
+    for (auto change : {+[](Road& r) { r.deck = true; }, +[](Road& r) { r.underpass = true; },
+                        +[](Road& r) { r.elevation = 1; }, +[](Road& r) { r.embankment = true; },
+                        +[](Road& r) { r.waterDeck = true; }, +[](Road& r) { r.surveyWidth = 0; }}) {
+        const auto plan = without(change);
+        const int skipped = std::accumulate(plan.skipped.begin(), plan.skipped.end(), 0);
+        require(plan.poles.empty() && skipped == 0,
+                "a viaduct, a cut, a raised span and a street without a GSI 幅員 are not streets with poles");
+    }
+}
+
+void checkClearances() {
+    auto plain = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    const auto free = byPlace(planOf(*plain).poles);
+    const Point post = free[3].p;
+    StreetPlan posts;
+    posts.feet.add(0, post, post);
+    posts.posts.push_back({post, {0, -1}, 0, 3, "sign"});
+    const auto moved = poles::plan(*plain, posts, 2000).poles;
+    require(moved.size() == free.size(), "a pole moves along the street off a sign post instead of going");
+    require(std::all_of(moved.begin(), moved.end(),
+                        [&](const auto& s) { return distance(s.p, post) >= poles::FURNITURE_CLEARANCE; }),
+            "and keeps 2.5 m from it");
+    require(std::any_of(moved.begin(), moved.end(),
+                        [&](const auto& s) { return std::abs(std::abs(s.p.x - post.x) - 3) < .01f; }),
+            "the first shift is 3 m along the street");
+
+    const Point across = free[6].p;
+    plain->walkLegs.push_back({{across.x, koenji.z - 6}, {across.x, koenji.z + 6}, -1, 1});
+    const auto walked = planOf(*plain).poles;
+    const float walker = poles::radiusGround + pedestrianRadius;
+    require(walked.size() == free.size() &&
+                std::all_of(walked.begin(), walked.end(),
+                            [&](const auto& s) { return std::abs(s.p.x - across.x) >= walker; }),
+            "a pole keeps off the line pedestrians cross the street on");
+    plain->walkLegs.clear();
+
+    const Point centre = free[5].p;
+    plain->crossings.push_back({{centre.x, koenji.z - 2.15f}, {centre.x, koenji.z + 2.15f}});
+    const auto crossed = planOf(*plain).poles;
+    require(crossed.size() == free.size(), "a pole moves along the street off a 横断歩道 instead of going");
+    require(
+        std::all_of(crossed.begin(), crossed.end(),
+                    [&](const auto& s) { return std::abs(s.p.x - centre.x) >= poles::CROSSWALK_CLEARANCE; }),
+        "and keeps 4 m from its centre along the street");
+    plain->crossings.clear();
+
+    Building block;
+    const float x = free[2].p.x;
+    block.box.add({x - 10, koenji.z + 2.3f});
+    block.box.add({x + 10, koenji.z + 9});
+    const Ring outline{
+        {x - 10, koenji.z + 2.3f}, {x + 10, koenji.z + 2.3f}, {x + 10, koenji.z + 9}, {x - 10, koenji.z + 9}};
+    for (size_t i = 0; i < outline.size(); ++i)
+        block.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
+    block.top = 10;
+    plain->buildingGrid.add(0, block.box.lo, block.box.hi);
+    plain->buildings.push_back(block);
+    const auto built = planOf(*plain);
+    require(built.poles.size() == free.size() - 1 && built.count(poles::Skip::Building) == 1 &&
+                std::none_of(built.poles.begin(), built.poles.end(),
+                             [&](const auto& s) { return plain->inBuilding(s.p, 0); }),
+            "a station built on all along gets no pole (none is pushed onto the road edge)");
+
+    Road viaduct = street({free[4].p.x - koenji.x, -60}, {free[4].p.x - koenji.x, 60}, 16);
+    viaduct.deck = viaduct.bridge = true;
+    viaduct.y0 = viaduct.y1 = 9;
+    viaduct.girder = 2;
+    auto under = cityOf({street({0, 0}, {300, 0}, 4.3f), viaduct});
+    under->indexRoadSurfaces();
+    const auto decked = planOf(*under);
+    require(decked.poles.size() == free.size() - 1 && decked.count(poles::Skip::Deck) == 1,
+            "no pole stands under a viaduct");
+}
+
+void checkJunctions() {
+    const auto city = cityOf(crossroads(200, 6, 5));
+    const auto plan = planOf(*city);
+    require(plan.poles.size() == 4 * 7, "a crossroads adds no pole to the ~30 m stations of its arms");
+    std::array<float, 4> closest{1e9f, 1e9f, 1e9f, 1e9f};
+    for (const auto& site : plan.poles) {
+        const auto d = site.p - koenji;
+        const bool northSouth = std::abs(d.z) > std::abs(d.x);
+        const float along = std::max(std::abs(d.x), std::abs(d.z));
+        const float crossingHalf = northSouth ? 3.f : 2.5f;
+        require(along >= crossingHalf + poles::CORNER_CLEARANCE,
+                "no pole stands within the crossing street's half width plus 3 m of the junction");
+        require(!onAnyCarriageway(*city, site.p), "no pole stands on a carriageway");
+        const int arm = northSouth ? (d.z > 0 ? 0 : 1) : (d.x > 0 ? 2 : 3);
+        closest[size_t(arm)] = std::min(closest[size_t(arm)], along);
+    }
+    // The widest street at the node is the 6 m one: its half, the clearance and the margin.
+    const float corner = 3 + poles::CORNER_CLEARANCE + poles::CORNER_MARGIN;
+    require(std::all_of(closest.begin(), closest.end(), [&](float a) { return std::abs(a - corner) < .01f; }),
+            "each arm's end pole stands at the corner's edge");
+    const auto stubs = planOf(*cityOf(crossroads(24, 6, 5)));
+    require(!stubs.poles.empty(), "short arms still get a pole each");
+    for (const auto& site : stubs.poles) {
+        const auto d = site.p - koenji;
+        const float crossingHalf = std::abs(d.z) > std::abs(d.x) ? 3.f : 2.5f;
+        require(std::max(std::abs(d.x), std::abs(d.z)) >= crossingHalf + poles::CORNER_CLEARANCE,
+                "and keep the corners clear");
+    }
+}
+
+void checkBands() {
+    const auto narrow = planOf(*cityOf({street({0, 0}, {300, 0}, 2.5f)})).poles;
+    require(!narrow.empty() && std::all_of(narrow.begin(), narrow.end(),
+                                           [](const auto& s) { return s.band == poles::Band::Narrow; }),
+            "every pole on a street of the narrowest class (3 m 未満) carries the 電柱標識板");
+    const auto corners = planOf(*cityOf(crossroads(200, 6, 6))).poles;
+    int byCorner = 0;
+    for (const auto& site : corners) {
+        if (distance(site.p, koenji) >= 12)
+            continue;
+        ++byCorner;
+        require(site.band == poles::Band::Corner, "the poles at a junction's corners carry it");
+    }
+    require(byCorner == 4, "each arm has a corner pole");
+    const auto bend =
+        planOf(*cityOf({street({0, 0}, {135, 0}, 4.3f), street({135, 0}, {135, -165}, 4.3f)})).poles;
+    int bent = 0;
+    for (const auto& site : bend) {
+        const float fromBend = std::abs(site.s - 135);
+        if (fromBend <= poles::BAND_RULE_bendSpan)
+            bent += int(site.band == poles::Band::Bend);
+        else if (fromBend > poles::BAND_RULE_bendSpan + 1)
+            require(site.band != poles::Band::Bend,
+                    "the poles on the straights either side are not banded for it");
+    }
+    require(bent == 1, "the pole where the street turns 90° carries it");
+
+    vector<Road> parallel;
+    parallel.reserve(30);
+    for (int k = 0; k < 30; ++k)
+        parallel.push_back(street({0, 40.f * float(k)}, {3000, 40.f * float(k)}, 4.3f));
+    const auto many = planOf(*cityOf(std::move(parallel)), 1e5f).poles;
+    int other = 0, transformer = 0, closure = 0;
+    for (const auto& site : many) {
+        require(site.band == poles::Band::None || site.band == poles::Band::Other,
+                "a long straight 4.3 m street has no corner, narrow or bend poles");
+        other += int(site.band == poles::Band::Other);
+        transformer += int(site.transformer);
+        closure += int(site.closure);
+    }
+    const auto share = [&](int n) { return float(n) / float(many.size()); };
+    require(many.size() == 3000, "thirty 3 km streets get 100 poles each");
+    require(std::abs(share(other) - poles::BAND_RULE_otherShare) < .03f,
+            "about BAND_RULE.otherShare of the rest carry it, from the pole's seed");
+    require(std::abs(share(transformer) - poles::TRANSFORMER_SHARE) < .05f &&
+                std::abs(share(closure) - poles::CLOSURE_SHARE) < .05f,
+            "the 柱上変圧器 and the 接続箱 go on their shares of the poles");
+}
+
+void checkRebuilds() {
+    // Three streets: one near both centres, one only near the first, one only near the second.
+    const auto roads = [](bool rebuilt) {
+        vector<Road> list{street({0, 0}, {100, 0}, 4.3f),      street({100, 0}, {200, 0}, 4.3f),
+                          street({200, 0}, {300, 0}, 4.3f),    street({-600, 0}, {-600, -300}, 4.3f),
+                          street({900, 0}, {900, -150}, 4.3f), street({900, -150}, {900, -300}, 4.3f)};
+        if (!rebuilt)
+            return list;
+        std::swap(list[1].a, list[1].b);
+        list[0].closure = 2;
+        list[2].fitted = true;
+        list[2].width = 3.8f;
+        std::reverse(list.begin(), list.end());
+        return list;
+    };
+    const auto ownStreet = [](const poles::Plan& plan) {
+        vector<poles::Site> sites;
+        for (const auto& site : plan.poles)
+            if (std::abs(site.p.z - koenji.z) < 5)
+                sites.push_back(site);
+        return byPlace(std::move(sites));
+    };
+    const auto first = planOf(*cityOf(roads(false)), 710);
+    const auto second = planOf(*cityOf(roads(true), koenji + Point{240, 0}), 710);
+    const auto shared = ownStreet(first);
+    require(shared.size() == 10 && first.poles.size() == 20 && second.poles.size() == 20 &&
+                std::none_of(first.poles.begin(), first.poles.end(),
+                             [](const auto& s) { return s.p.x > koenji.x + 800; }) &&
+                std::none_of(second.poles.begin(), second.poles.end(),
+                             [](const auto& s) { return s.p.x < koenji.x - 500; }),
+            "each centre plans the streets within its radius");
+    require(sameSites(shared, ownStreet(second)),
+            "a City rebuilt 240 m on, at another hour and with another fit, keeps the poles of the streets "
+            "both hold: place, seed, band and equipment");
+
+    auto fitted = cityOf(roads(false));
+    auto& graph = fitted->graph;
+    const Point shift{0, .5f};
+    for (auto& node : graph.nodes)
+        if (std::abs(node.p.z - koenji.z) < 1 && node.p.x > koenji.x - 1 && node.p.x < koenji.x + 301) {
+            node.p += shift;
+            node.adjustment = shift;
+        }
+    graph.edges = Grid(48);
+    for (size_t i = 0; i < graph.roads.size(); ++i) {
+        auto& r = graph.roads[i];
+        r.a = graph.nodes[size_t(r.from)].p;
+        r.b = graph.nodes[size_t(r.to)].p;
+        graph.edges.add(int(i), r.a, r.b);
+    }
+    require(
+        sameSites(shared, ownStreet(planOf(*fitted, 710)), shift),
+        "a street the PLATEAU fit moves carries its poles along with the same seeds, bands and equipment");
+}
+} // namespace
+
+void checkPoles() {
+    checkRules();
+    checkStreets();
+    checkClearances();
+    checkJunctions();
+    checkBands();
+    checkRebuilds();
+}
