@@ -193,6 +193,18 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     // At the real place (秋葉原) no monorail is drawn: it stays solid.
     expect(await openOverStreets(geometry, matrix, open, onlyMonorail)).toBeNull();
   });
+
+  it("keeps solid one a drawn monorail only clips, a street under it or not (千葉駅's JR building, round 3)", async () => {
+    const { geometry, matrix } = tile(boxes);
+    // Across the deck's north end, east–west: about 21 m inside a deck about 95 m long.
+    const clip = street(20, -40, 10);
+    const withStreet: WaysOf = async () => ({
+      streets: [street(3, -182, 29)],
+      viaducts: [],
+      monorails: [{ coords: clip.coords }],
+    });
+    expect(await openOverStreets(geometry, matrix, open, withStreet, () => true)).toBeNull();
+  });
 });
 
 describe("the 無壁舎 read with the building records", () => {

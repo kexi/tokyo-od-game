@@ -200,6 +200,46 @@ function segmentsCross(a: LonLat, b: LonLat, c: LonLat, d: LonLat): boolean {
   return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 }
 
+/** Metres per degree, for the shares below (the regions' latitude: the hulls are tens of metres). */
+const M_PER_DEG_LAT = 110_950;
+const M_PER_DEG_LON = 90_400;
+
+/**
+ * How much of `hull` the `lines` run along: the length of them inside it over its longest extent
+ * (its diameter), both in metres, the lines sampled every metre or so.
+ */
+export function alongShare(hull: LonLat[], lines: readonly Polyline[]): number {
+  if (hull.length < 3) return 0;
+  let diameter = 0;
+  for (const a of hull)
+    for (const b of hull)
+      diameter = Math.max(diameter, Math.hypot((a[0] - b[0]) * M_PER_DEG_LON, (a[1] - b[1]) * M_PER_DEG_LAT));
+  if (diameter === 0) return 0;
+  let inside = 0;
+  for (const line of lines) {
+    const c = line.coords;
+    for (let k = 0; k + 3 < c.length; k += 2) {
+      const length = Math.hypot((c[k + 2] - c[k]) * M_PER_DEG_LON, (c[k + 3] - c[k + 1]) * M_PER_DEG_LAT);
+      const steps = Math.max(1, Math.ceil(length));
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const isIn = isInside(hull, c[k] + (c[k + 2] - c[k]) * t, c[k + 1] + (c[k + 3] - c[k + 1]) * t);
+        if (isIn) inside += length / steps;
+      }
+    }
+  }
+  return inside / diameter;
+}
+
+/**
+ * The share of a 無壁舎's diameter a drawn monorail must run along for the 無壁舎 to be its station's
+ * roof (lifted into a slab the girders hang from). A building the track only clips (千葉駅's JR
+ * station building, round 3 of scripts/qa/views/chiba.json: lifted, it floated as a slab over the
+ * plaza where nothing is drawn under it) stays solid. Assumed (unverified): a station roof runs along
+ * the track for most of its length; 0.5 tells the two apart at 千葉駅.
+ */
+const MONORAIL_ROOF_SHARE = 0.5;
+
 /** A line seen from above: [lon0, lat0, lon1, lat1, …], as RoadLine's coords. */
 export type Polyline = { coords: number[] };
 
@@ -346,13 +386,17 @@ export async function openOverStreets(
   for (const [id, hull] of hulls) {
     // A drawn monorail's track (the 千葉都市モノレール, railViaducts.ts's monorail style) runs through it
     // (千葉駅's monorail station): its slab is over the drawn girders, as a station's on a rail viaduct.
-    const isOverWay =
-      crossesLine(hull, streets) || crossesLine(hull, viaducts) || crossesLine(hull, drawnMonorails);
-    // An undrawn one's (Tokyo's 特殊鉄道): nothing carries a slab there, so it stays solid, standing in
-    // for the station, as the stations on rail viaducts did before railViaducts.ts drew them.
-    const isUnderMonorail = crossesLine(hull, undrawnMonorails);
+    // Only one the track runs along (MONORAIL_ROOF_SHARE): one it only clips stays solid, as below.
+    const isMonorailRoof =
+      crossesLine(hull, drawnMonorails) && alongShare(hull, drawnMonorails) >= MONORAIL_ROOF_SHARE;
+    const isOverWay = crossesLine(hull, streets) || crossesLine(hull, viaducts) || isMonorailRoof;
+    // An undrawn one's (Tokyo's 特殊鉄道), or a drawn one clipping it: nothing carries a slab there, so
+    // it stays solid, standing in for the station, as the stations on rail viaducts did before
+    // railViaducts.ts drew them.
+    const isUnderMonorail =
+      crossesLine(hull, undrawnMonorails) || (crossesLine(hull, drawnMonorails) && !isMonorailRoof);
     if (!isOverWay || isUnderMonorail) continue;
-    if (crossesLine(hull, drawnMonorails)) stations?.set(id, hull);
+    if (isMonorailRoof) stations?.set(id, hull);
     lift[id] = 1;
     count++;
   }
