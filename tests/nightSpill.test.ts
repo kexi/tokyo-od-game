@@ -65,7 +65,7 @@ describe("the lamps' light now", () => {
     expect(lampsOn(1)).toBe(1);
   });
 
-  it("never lets a white wall's foot bloom at night", () => {
+  it("keeps a white wall's foot under the night's bloom threshold (at most in its soft knee)", () => {
     // Exposed radiance of a perfectly white wall at its foot with every shop open, every lamp lit:
     // albedo / π × LUX × lx × the night exposure, under the night's bloom threshold.
     const night = lightBalance(-20, 0);
