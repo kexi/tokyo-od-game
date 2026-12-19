@@ -388,6 +388,21 @@ class Builder {
     this.col.push(...ca, ...cb, ...cc, ...cd);
     this.idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
+  /**
+   * Normals given per vertex (vertex index, x, y, z), put over the computed flat ones: a round column's
+   * sides face out from its axis, so its few flat sides shade as a cylinder.
+   */
+  readonly normals: number[] = [];
+  /** The last quad's four corners face out from the vertical axis through (x, z). */
+  radial(x: number, z: number): void {
+    const k = this.pos.length / 3 - 4;
+    for (let i = k; i < k + 4; i++) {
+      const dx = this.pos[i * 3] - x;
+      const dz = this.pos[i * 3 + 2] - z;
+      const len = Math.hypot(dx, dz) || 1;
+      this.normals.push(i, dx / len, 0, dz / len);
+    }
+  }
 }
 
 /** `rgb` times `k`. */
@@ -489,6 +504,9 @@ export function buildGeometry(
   g.setAttribute("color", new Float32BufferAttribute(b.col, 3));
   g.setIndex(b.idx);
   g.computeVertexNormals();
+  const normal = g.getAttribute("normal");
+  for (let k = 0; k < b.normals.length; k += 4)
+    normal.setXYZ(b.normals[k], b.normals[k + 1], b.normals[k + 2], b.normals[k + 3]);
   g.computeBoundingSphere();
   return g;
 }
@@ -616,7 +634,7 @@ const PIER_CAP = 0.6;
 const ARM_WIDTH = 1.3;
 const HANGER_LENGTH = 1.0;
 /** Sides of the polygon a round column is drawn with. */
-const COLUMN_SIDES = 10;
+const COLUMN_SIDES = 14;
 
 /** A pier leg as a post along the pier's arm (the collider's box, and the drawn column's place). */
 function legPost(p: Pier, leg: Pier["legs"][number]): Post {
@@ -647,9 +665,13 @@ function addPier(b: Builder, p: Pier, finish: ViaductFinish): void {
       const a1 = ((k + 1) / COLUMN_SIDES) * Math.PI * 2;
       const [x0, z0] = [leg.x + Math.cos(a0) * r, leg.z + Math.sin(a0) * r];
       const [x1, z1] = [leg.x + Math.cos(a1) * r, leg.z + Math.sin(a1) * r];
-      if (band > leg.bottom)
-        b.quad([x0, leg.bottom, z0], [x1, leg.bottom, z1], [x1, band, z1], [x0, band, z0], finish.pierBase);
-      b.quad([x0, band, z0], [x1, band, z1], [x1, top, z1], [x0, top, z0], finish.pier);
+      if (band > leg.bottom) {
+        b.quad([x0, leg.bottom, z0], [x0, band, z0], [x1, band, z1], [x1, leg.bottom, z1], finish.pierBase);
+        b.radial(leg.x, leg.z);
+      }
+      // Wound to face out (the material is two-sided and turns a back face's normal round).
+      b.quad([x0, band, z0], [x0, top, z0], [x1, top, z1], [x1, band, z1], finish.pier);
+      b.radial(leg.x, leg.z);
       // The cap: a low cone to the column's axis.
       b.quad(
         [x0, top, z0],
