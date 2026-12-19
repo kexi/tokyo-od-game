@@ -1,13 +1,15 @@
 ---
 type: Reference
 title: Mac 版の描画、走行テスト、トレースの再生
-description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、ログ破損時の検出を同じ入力で確かめる手順と限界。
+description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、運転席視点の傾き、ログ破損時の検出を同じ入力で確かめる手順と限界。
 tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: codex, at: 2026-12-14T20:36:03Z }
+updated: { by: claude, at: 2026-12-19T02:40:00Z }
 verified:
+  - { by: "process:drive-tests-cockpit-camera", at: 2026-12-19T02:27:00Z }
+  - { by: "process:cabin-jsonl-captures", at: 2026-12-19T02:22:00Z }
   - { by: "process:desktop-title-visible", at: 2026-12-14T20:35:17Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-14T20:34:34Z }
   - { by: "process:desktop-background-smoke", at: 2026-12-14T20:34:14Z }
@@ -25,6 +27,12 @@ sources:
   - { resource: native/src/Platform.cpp }
   - { resource: native/src/Platform.hpp }
   - { resource: native/src/Render.cpp }
+  - { resource: native/src/Cabin.cpp }
+  - { resource: native/src/Driving.cpp }
+  - { resource: native/src/FrameView.cpp }
+  - { resource: native/tests/cabin.jsonl }
+  - { resource: public/models/cockpit.glb }
+  - { resource: src/game/cockpit.ts }
   - { resource: native/schemas/log.schema.json }
   - { resource: native/src/GpuDriven.cpp }
   - { resource: native/src/Drive.metal }
@@ -89,6 +97,22 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - #330 の一時停止後と広い道路への進入待ちを交通車に反映。幅の比較には歩道を含む幅員、待つ位置には車道幅を使う。1.5 倍、余裕 3 秒、範囲 100 m は Web 版の `ROADWAY_ENTRY_YIELD` から読み取るゲームの仮定。C++ の `checkEntryYield` では幅員 32.5 m・車道幅 7.5 m に接続する最後の区間を 3 m とした。交差点中心の 3.75 m 手前が前の区間にあっても待ち、左折では合流先と同じ向きに来る車を待つことを確認。一時停止の試験は交差車がいる間の 2.5 秒は停止し、通過後に再発進する。信号のある交差点や別の高さの車は除く。
 - #331 の三原橋を模した `checkKerbAhead` では、直線の一方通行路で縁石と車線中心の距離が 24 m の間に 1.52 m から 0.46 m に縮まる。建物だけを見る旧処理では、時速 50 km で車体側面と縁石の間隔を 30 cm より大きく保つ試験に失敗した。経路を作る際に歩道と交通島も左右で探り、手前から走行位置を移すと通過した。単一車線の一方通行では車道幅、複数車線では自車線の幅で補正を制限する。
 - 押上で目的地を設定しないと、発進位置から 10.846 m、2.342 秒で壁に接触して自動運転が切れた。開始位置の車体が収まっても直後の道を通れるとは限らない。方角を指定しない街路では車線内の補正を掛けて先の 35 m の障害物を調べ、通れる候補を優先する。方角指定の定点と別の階層は対象外。`just check-mac-departures` で夕方の 9 地点を 12 秒ずつ走らせ、押上は 113.264 m、他の 8 地点は修正前と同じ距離。いずれも接触・違反なし。
+
+## 運転席視点と車体の傾き
+
+運転席のカメラは cockpit モデルと同じ行列（`pose(位置, 車高 + rideHeight, ヨー) × Pose::tilt()`、[Assets.cpp](../native/src/Assets.cpp) の `addCar`）に乗る。目は `cockpit.glb` の `DriverEye`（親の行列まで掛けた位置、(−0.370, 0.3513, −0.0730)）、画面の上は車体の +Y。Web 版も `DriverEye` のワールド行列にカメラを置くので（`src/game/cockpit.ts` の `placeCamera`）、加減速と旋回で計器盤と窓枠は画面に留まり、外の景色だけが傾く。以前の Mac 版は目を水平に固定し、ピッチ × 14 m だけ注視点を下げていたので、傾く車内モデルとカメラがずれ、ロールでは地平線が傾かなかった。
+
+- 車内の配置は [Cabin.cpp](../native/src/Cabin.cpp) の `readCabin` が `cockpit.glb` の JSON から読む（`DriverEye`、`Mirror_Rear`、`Windshield`、`WiperArm_R`・`WiperArm_L` の extras）。メッシュは展開しない。ノードか項目が無ければ例外で止め、直書きの値に戻さない。`DriverEye` の −Z が車の +Z を向かなくなった場合も止める。
+- Web 版との違い: Web 版は `DriverEye` の向き（水平）のまま見る。Mac 版は以前からの見下ろし（16 m 先で 1.55 m 下、約 5.5°）、画角 67°、マウスの上下を車体座標で足している。この構図は変えていない（Web に揃えるかは別に決める）。傾きの量（[Suspension.cpp](../native/src/Suspension.cpp) の係数）も Rapier に合わせていない。
+- API の撮影結果の `view.rollDeg` は視線まわりの傾き（度）。カメラの左側が上がる向きが正で、`state.driver.physics.rollRad` と同じ向き。正規化した基底から求め、0.0001° に丸める（水平な車体のピッチだけで出る 1e-7° 程度の誤差を 0 にするため）。
+
+検証（M2 Max、`claude/mac-15a-cabin`）:
+
+- `drive-tests` の `checkCockpitCamera`: 水平な車体では目が旧式（位置 − 左 × 0.37 − 前 × 0.07305、高さ + 1.21125）と 1 mm 以内、視線の y 成分が −1.55/√(16² + 1.55²)。ロール 0.05・ピッチ 0.03 rad で目が「車体行列 × DriverEye」と 0.1 mm 以内、上が車体の +Y。ピッチ −0.03（加速の前上がり）で視線が上がる。ロール 0.05 rad の `rollDeg` が 2.8〜2.95°。運転席から撮った調査カメラと追従カメラは 0。`checkProjection` で上を視線まわりに 10° 回すと像が同じ角度回ることも確かめる。
+- [cabin.jsonl](../native/tests/cabin.jsonl)（丸の内二丁目、昼、交通なし）: 加速 2 秒でピッチ −0.0158 rad、制動 40 tick で +0.0253 rad、旋回（舵 0.6 で 1 秒）でロール 0.0339 rad・`rollDeg` 1.9522。加速・制動のピッチは変更前と同じ値。加速と制動の 2 枚で、計器盤とハンドルの 2 領域（500×150+250+620、420×200+1100+880）は fuzz 6% で差 0 px（変更前は 15 px と 435 px）。地平線だけが制動で上がった。計画の 1.5 秒の旋回は変更前後とも店先に接触したので 1 秒にした。前の命令の入力は保持されるので、制動ではアクセル 0、旋回ではブレーキ 0 を明示する。
+- [night.jsonl](../native/tests/night.jsonl) の `marunouchi-rain`（水平な路面の運転席）: 目の高さの差は 3.8 µm（`DriverEye` の y 0.3512537 と旧直書き 0.35125 の差）。2,073,600 px のうち 3% を超えて違うのは 135 px（RMSE 0.26%）。夜の追従視点は画素一致。
+- 直接描画（`TOKYO_RENDERER=direct`）と Metal 4 の cabin 3 枚は fuzz 4% で一致。傾いた旋回の構図でも両経路の可視判定に差は無かった。
+- 残り: [Drive.metal](../native/src/Drive.metal) の `glassDrops` は視線をヨーだけの車体座標に直すので、車体が傾くと雨粒の格子がガラスに対してピッチ角だけずれる。ずれの量は測っておらず、式からの見積もり（制動 0.025 rad、ガラスまで約 1 m で約 2.5 cm。変更前もピッチ × 14 の補正で同じ程度ずれていたはず）。雨の昼に加速と制動で撮った 2 枚では目立たなかった（目視のみ）。ガラスとワイパーの直書きを外す 15-B で、`CabinLayout` と一緒に車体の基底を渡して直す。
 
 ## リンク（URL スキーム）で開く
 

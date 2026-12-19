@@ -123,7 +123,7 @@ F4 Preferences::color() const {
 }
 
 Game::Game(const Catalog& source, const City& initial)
-    : catalog(source), city(&initial), home(catalog.starts.front()) {
+    : catalog(source), city(&initial), cabin(readCabin(source.root)), home(catalog.starts.front()) {
     reset(initial.center);
 }
 float Game::leftTime() const {

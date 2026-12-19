@@ -60,11 +60,19 @@ Json frameView(Frame& frame, const City& city, int width, int height, const Json
         }
         probes.push_back(std::move(hit));
     }
-    return {{"eye", geodetic(frame.camera.eye)},
-            {"lookAt", geodetic(frame.camera.target)},
-            {"fov", frame.camera.fov},
-            {"showCar", frame.showCar},
-            {"custom", custom},
-            {"probes", std::move(probes)}};
+    // Lean about the line of sight, signed like the body's roll: the camera's left side up. Read
+    // from the squared basis rather than camera.up, which need not be square to the view.
+    // Rounded to 0.0001 degrees so that float noise on a pitched but level body reads as 0, and
+    // adding zero turns the remaining -0 into 0.
+    const float lean = float(std::atan2(-lens.right.y, lens.top.y) / rad);
+    const float rollDeg = std::round(lean * 1e4f) / 1e4f + 0.f;
+    Json result = {{"eye", geodetic(frame.camera.eye)},
+                   {"lookAt", geodetic(frame.camera.target)},
+                   {"fov", frame.camera.fov},
+                   {"showCar", frame.showCar},
+                   {"custom", custom},
+                   {"probes", std::move(probes)}};
+    result["rollDeg"] = rollDeg;
+    return result;
 }
 } // namespace tokyo

@@ -1,4 +1,5 @@
 #pragma once
+#include "Cabin.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "Traffic.hpp"
@@ -173,6 +174,8 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
+    // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
+    CabinLayout cabin;
     Environment environment;
     Preferences prefs;
     std::optional<bool> streamingOverride;

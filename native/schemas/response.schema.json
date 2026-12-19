@@ -886,6 +886,12 @@
           "minimum": 5,
           "maximum": 120
         },
+        "rollDeg": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180,
+          "description": "Lean of the picture about the line of sight in degrees, 0 when level. Positive when the camera's left side is up (the horizon rises to the right), the same sense as state.driver.physics.rollRad. The driver's seat follows the body's roll; every other view stays level."
+        },
         "showCar": {
           "type": "boolean"
         },
@@ -900,7 +906,7 @@
           "maxItems": 128
         }
       },
-      "required": ["eye", "lookAt", "fov", "showCar", "custom", "probes"],
+      "required": ["eye", "lookAt", "fov", "rollDeg", "showCar", "custom", "probes"],
       "additionalProperties": false
     },
     "pavingAudit": {
