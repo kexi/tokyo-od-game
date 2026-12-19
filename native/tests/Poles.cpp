@@ -51,6 +51,15 @@ bool sameSites(const vector<poles::Site>& a, const vector<poles::Site>& b, Point
     }
     return true;
 }
+// The same poles in any order: for streets whose poles share an x, where sorting by place would
+// follow the float noise of each plan.
+bool samePoles(const vector<poles::Site>& a, const vector<poles::Site>& b) {
+    if (a.size() != b.size())
+        return false;
+    return std::all_of(a.begin(), a.end(), [&](const poles::Site& x) {
+        return std::any_of(b.begin(), b.end(), [&](const poles::Site& y) { return sameSites({x}, {y}); });
+    });
+}
 bool onAnyCarriageway(const City& city, Point p) {
     return std::any_of(city.graph.roads.begin(), city.graph.roads.end(), [&](const Road& r) {
         return distance(p, nearest(p, r.a, r.b)) < r.width * .5f + poles::radiusGround;
@@ -108,6 +117,28 @@ void checkStreets() {
     };
     require(pieces(false).size() == 10 && sameSites(byPlace(pieces(false)), byPlace(pieces(true))),
             "a street cut into pieces in any order and direction gets the same poles");
+    // A street that comes back to where it began: a square block's ring of plain joins, and the same
+    // loop hung off a lane (a 投げ縄, its two ends at one junction). The graph numbers its pieces in the
+    // order they come, so the walk round it may start at any piece and run either way.
+    const auto loops = [](bool tail, int turn, bool flipped) {
+        vector<Road> roads{street({0, 0}, {100, 0}, 4.3f), street({100, 0}, {100, 100}, 4.3f),
+                           street({100, 100}, {0, 100}, 4.3f), street({0, 100}, {0, 0}, 4.3f)};
+        if (tail)
+            roads.push_back(street({0, -100}, {0, 0}, 4.3f));
+        for (size_t i = 0; flipped && i < roads.size(); i += 2)
+            std::swap(roads[i].a, roads[i].b);
+        std::rotate(roads.begin(), roads.begin() + turn, roads.end());
+        return planOf(*cityOf(std::move(roads))).poles;
+    };
+    for (const bool tail : {false, true}) {
+        const auto base = loops(tail, 0, false);
+        bool same = !base.empty();
+        for (int turn = 0; turn < 4; ++turn)
+            for (const bool flipped : {false, true})
+                same = same && samePoles(base, loops(tail, turn, flipped));
+        require(same, tail ? "a loop off a lane gets the same poles however its pieces are numbered"
+                           : "a ring of streets gets the same poles however its pieces are numbered");
+    }
     const auto northward = cityOf({street({0, 0}, {0, -300}, 4.3f)});
     const auto west = planOf(*northward).poles;
     require(west.size() == 10 &&
@@ -216,6 +247,28 @@ void checkClearances() {
     const auto decked = planOf(*under);
     require(decked.poles.size() == free.size() - 1 && decked.count(poles::Skip::Deck) == 1,
             "no pole stands under a viaduct");
+    viaduct.y0 = viaduct.y1 = 40;
+    auto high = cityOf({street({0, 0}, {300, 0}, 4.3f), viaduct});
+    high->indexRoadSurfaces();
+    const auto overhead = planOf(*high);
+    require(overhead.poles.size() == free.size() - 1 && overhead.count(poles::Skip::Deck) == 1,
+            "nor under one far above its top: a deck over the foot hides the pole at any height");
+
+    // PLATEAU's 車道部 where the GSI width puts the foot: the measured carriageway is wider than the
+    // class's figure, and the pole would stand in the road.
+    auto paved = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    const Point foot = free[7].p;
+    const Ring lanes{{foot.x - 7, foot.z - 1},
+                     {foot.x + 7, foot.z - 1},
+                     {foot.x + 7, foot.z + 1},
+                     {foot.x - 7, foot.z + 1}};
+    paved->surfaces.add(int(paved->polygons.size()), {foot.x - 7, foot.z - 1}, {foot.x + 7, foot.z + 1});
+    paved->polygons.push_back({Feature::Carriageway, {lanes}});
+    const auto onLanes = planOf(*paved);
+    require(onLanes.poles.size() == free.size() - 1 && onLanes.count(poles::Skip::Carriageway) == 1 &&
+                std::none_of(onLanes.poles.begin(), onLanes.poles.end(),
+                             [&](const auto& s) { return paved->surfaceAt(s.p).has_value(); }),
+            "no pole stands on PLATEAU's carriageway, however wide the GSI class says the street is");
 }
 
 void checkJunctions() {

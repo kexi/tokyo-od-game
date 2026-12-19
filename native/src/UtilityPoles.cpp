@@ -8,7 +8,7 @@ namespace {
 constexpr uint32_t golden = 0x9e3779b9u;
 // The two sides of one street draw apart, so a pole and one facing it never share their equipment.
 constexpr std::array<uint32_t, 2> sideSalt{0x85ebca6bu, 0xc2b2ae35u};
-// City::ceiling's answer where nothing passes over a point.
+// Below the 1e6 City::ceiling answers where nothing passes over a point, above any deck, rail or roof.
 constexpr float openSky = 1e5f;
 
 // A street a line of poles can follow: at grade, not a deck, a cut, a raised span or an embankment.
