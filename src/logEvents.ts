@@ -317,6 +317,8 @@ export const LOG_EVENTS = {
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
+  /** A GSI tile's railway lines could not be read: no viaducts from it until the next load. */
+  rail_tile_failed: failedWith({ key: z.string() }),
   /** public/data/expressway (meta.json or a tile) could not be loaded: no decks there. */
   expressway_tile_failed: failedWith({ key: z.string() }),
   /**
@@ -795,6 +797,24 @@ export const LOG_EVENTS = {
    * come from and the ramp ends joined to a street (expresswayRoads.ts).
    */
   expressway_graph_joined: info({ segments: count, chunks: count, rampEndsJoined: count }),
+  /**
+   * The railway viaducts round the streets were built (railViaducts.ts): how many tracks, columns and
+   * 電化柱, how long it took, and what the rules (railViaductPlan.ts RAIL_RULES) found.
+   */
+  rail_viaducts_built: info({
+    tracks: count,
+    samples: count,
+    columns: count,
+    poles: count,
+    ms: z.number(),
+    columnsOffStreets: count,
+    lowOverStreet: count,
+    blockedStreet: count,
+    steep: count,
+    crossings: count,
+    crossingsRaised: count,
+    crossingsClash: count,
+  }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck
    * until P4 cuts them out; this is that list). Once per ~20 m cell.
