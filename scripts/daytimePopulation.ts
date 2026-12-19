@@ -193,6 +193,13 @@ export type DaytimeStats = {
 };
 
 /**
+ * Whether a ward index of areas.json is one of the 23 wards: they are its first 23, in 市区町村コード order
+ * (index + 101 is the code, csv.ts WARD_NAMES). Wards after them are of other regions (千葉市中央区,
+ * src/geo/playArea.ts), whose codes would clash with Tokyo's (千葉市中央区 is 101 of 千葉県).
+ */
+const isTokyoWard = (w: number) => w < 23;
+
+/**
  * Sets every town's `dd` (people in the daytime per km², rounded): the table's 昼間人口 over the area of
  * its areas.json polygons (the table's own 面積 is rounded to 0.01 km², too coarse for a small town),
  * or, where the table has "-" (or no row at all), `d` × the ward's day/night ratio. A name with several polygons (四谷,
@@ -202,6 +209,7 @@ export type DaytimeStats = {
 export function addDaytimeDensity(file: AreaFile, table: DaytimeTable): DaytimeStats {
   const areaByKey = new Map<string, number>();
   for (const t of file.towns) {
+    if (!isTokyoWard(t.w)) continue;
     const key = townKey(t.w + 101, t.n);
     areaByKey.set(key, (areaByKey.get(key) ?? 0) + ringsAreaKm2(t.r));
   }
@@ -225,6 +233,9 @@ export function addDaytimeDensity(file: AreaFile, table: DaytimeTable): DaytimeS
     } else stats.joined++;
   }
   file.towns = file.towns.map((t) => {
+    // A town of another region (千葉市中央区): the table is 東京都's, so the residents' density stands
+    // for the daytime one (as a town the table has no row for, with no ward ratio).
+    if (!isTokyoWard(t.w)) return { w: t.w, n: t.n, d: t.d, dd: t.d, b: t.b, r: t.r };
     const key = townKey(t.w + 101, t.n);
     const row = rowFor(table, key);
     const area = areaByKey.get(key) ?? 0;

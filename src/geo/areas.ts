@@ -21,8 +21,20 @@ export type AreaFile = {
   }>;
 };
 
+/**
+ * The file with the towns of the 23 wards alone (the wards list kept whole, so `w` still indexes it):
+ * for what is defined over the 23 wards, as the 都市高速's scope (src/expressway/scope.ts). Why
+ * not by index: the other regions' wards are named in playArea.ts, the 23 wards nowhere in src.
+ */
+export function tokyo23Only(file: AreaFile): AreaFile {
+  const others = new Set(PLAY_REGIONS.flatMap((r) => r.wards));
+  return { ...file, towns: file.towns.filter((t) => !others.has(file.wards[t.w])) };
+}
+
 /** density: residents per km²; dayDensity: people there in the daytime per km². */
 export type AreaHit = { ward: string; town: string; density: number; dayDensity: number };
+
+import { PLAY_REGIONS } from "./playArea";
 
 const Q = 1e5;
 const CELL = 1000; // 0.01° grid cells in 1e-5° units

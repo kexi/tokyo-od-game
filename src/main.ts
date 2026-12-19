@@ -145,6 +145,7 @@ import {
   sessionHere,
   START_ENTRANCES,
   START_LANDMARKS,
+  START_STATIONS,
   startAt,
   takeStartOutOfUrl,
 } from "./game/startPoint";
@@ -600,9 +601,13 @@ async function main(): Promise<void> {
   const areas = areaFile ? new AreaIndex(areaFile) : null;
   const pois: Poi[] = poiFile ? expandPois(poiFile) : [];
   const categories: Category[] = poiFile?.categories ?? [];
-  const stations = pois
-    .filter((p) => p.category === "station")
-    .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
+  // 都営交通's stations (pois.json) and those of the other play regions (千葉駅, startPoint.ts).
+  const stations = [
+    ...pois
+      .filter((p) => p.category === "station")
+      .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon })),
+    ...START_STATIONS,
+  ];
   // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
   // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
   // superelevation. With them off nothing of it runs and the streets are as before, and the start
@@ -649,7 +654,7 @@ async function main(): Promise<void> {
     },
     areas,
     nameAt,
-    // In a town of the 23 wards (on land); without the towns, the data's box.
+    // In a town of areas.json (the 23 wards, 千葉市中央区; on land); without the towns, the regions' boxes.
     canStart: (lat, lon) => (areas ? areas.lookup(lat, lon) !== null : inBounds(lat, lon)),
     current: { lat: spawn.lat, lon: spawn.lon, value: askedStart(), label: spawn.label },
     onStart: startAt,
