@@ -306,6 +306,26 @@
             "compare": "ビル群の高さと密度、台地と低地、遠くの見え方（大気）"
           },
           "note": "参照写真: .qa/chiba/refs/view-from-chiba-castle.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "plaza-oblique",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61205,
+            "lon": 140.1172,
+            "h": 35.0,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6129,
+            "lon": 140.1145,
+            "h": 0.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉駅東口の駅前広場を斜め上から",
+            "terrain": "広場・バス乗り場・歩道が平らで、駅ビルの足元まで盛り上がらない"
+          }
         }
       ]
     }

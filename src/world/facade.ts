@@ -72,6 +72,7 @@ import { jstHour } from "../geo/sun";
 import type { GraphicsSettings } from "../graphics";
 import { byIndex, hash12 } from "../render/shaderMath";
 import { gameClock, tokyoDate } from "./ruleTime";
+import { lampSpill, wallSpillLuxNode } from "./nightSpill";
 
 /**
  * A flat roof's albedo (linear), from the darker to the lighter end by the building's tint: concrete,
@@ -405,6 +406,7 @@ const fShop = property("float", "facadeShop"); // 1 on a shop front's first stor
 const fShopOpen = property("float", "facadeShopOpen"); // that shop unit is open now
 const fShopK = property("float", "facadeShopK"); // its lamps' colour temperature (lampColour's k)
 const fSign = property("vec3", "facadeSign"); // its sign panel's backlight (night)
+const fSpill = property("float", "facadeSpill"); // the street lamps' illuminance (lx) on this wall (nightSpill.ts)
 
 // Use behind each style (office 0, home 1, mixed 2, shop 3, works 4) and how much its windows go by floor.
 const USE_INDEX = USE_OF_STYLE.map((u) => USES.indexOf(u));
@@ -799,6 +801,12 @@ function surface(isLit: boolean): Node<"vec4"> {
     // Less on a shop front: its glass and shutters face the lit street (the full 65 % made them mud).
     const shopContact = select(isBand, max(contact, 0.75), contact);
     fAO.assign(select(isWall, shopContact, float(1)));
+    // The street lamps' light on the wall, brightest at its foot; more on a shop front while the
+    // shops are open (the hour's share: the unit's own state is only known on its first storey).
+    // Roofs: none (the lamps are cut-off, below most roofs). Added after the contact shadow
+    // (FacadeLightingModel), which dims the sky's light, not the street's.
+    const shopsOpen = select(hasShopFront, litShareNode.element(int(SHOP)), float(0));
+    fSpill.assign(select(isWall, wallSpillLuxNode(h, shopsOpen), float(0)));
     colour.mulAssign(select(isWall, mix(0.82, 1, smoothstep(0, 1, h)), float(1)));
 
     // Rain streaks: water runs off each sill in 25 cm columns for 0.5–2 m; faint stains when dry.
@@ -918,13 +926,14 @@ function facadeNodes(mode: WindowsMode): FacadeNodes {
   return nodes;
 }
 
-/** Ground contact darkens the sky and bounce light (not the sun). */
+/** Ground contact darkens the sky and bounce light (not the sun); then the street lamps' spill. */
 class FacadeLightingModel extends PhysicalLightingModel {
   override ambientOcclusion(builder: NodeBuilder): void {
     super.ambientOcclusion(builder);
     const light = (builder.context as { reflectedLight: ReflectedLight }).reflectedLight;
     light.indirectDiffuse.mulAssign(fAO);
     light.indirectSpecular.mulAssign(mix(1, fAO, 0.6));
+    light.indirectDiffuse.addAssign(lampSpill(fSpill));
   }
 }
 type ReflectedLight = Record<"indirectDiffuse" | "indirectSpecular", Node<"vec3">>;
@@ -1028,7 +1037,11 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
     .mul(0.6);
   // As the near façade's far glow: 0.4 of the lamp through clear glass, on the window share.
   const windows = mix(lamp.mul(mean.a).mul(lit), shops, isShopStorey);
-  m.emissiveNode = windows.mul(0.4).mul(isWall).mul(facadeUniforms.uNight);
+  // The street lamps' light on the walls' feet, as near (nightSpill.ts): an emission of the lit
+  // albedo, as the far skyline has no lighting model of its own (diffuse is declared before it).
+  const shopsOpen = step(FACADE_SHOP_BIT - 0.5, code).mul(litShareNode.element(int(SHOP)));
+  const spill = lampSpill(wallSpillLuxNode(aFacade.y, shopsOpen)).mul(isWall);
+  m.emissiveNode = windows.mul(0.4).mul(isWall).mul(facadeUniforms.uNight).add(spill);
   m.vertexNode = cameraProjectionMatrix.mul(
     vec4(modelViewMatrix.mul(vec4(positionLocal, 1)).xyz.mul(FAR_DEPTH_PUSH), 1),
   );
