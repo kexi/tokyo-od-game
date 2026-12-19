@@ -191,7 +191,8 @@ void listenForLinks() {
                "setEventHandler:andSelector:forEventClass:andEventID:", handler,
                selector("receiveLink:reply:"), internetEventClass, getUrlEvent);
 }
-void openLinks(Game& game, Obj app, Obj window) {
+// Returns whether a link arrived, so the caller repaints even when the window stays unfocused.
+bool openLinks(Game& game, Obj app, Obj window) {
     auto inbox = std::exchange(linkInbox(), {});
     for (const auto& url : inbox) {
         const TraceSpan span("link");
@@ -207,11 +208,12 @@ void openLinks(Game& game, Obj app, Obj window) {
         log("link_opened", {{"kind", kinds[int(parsed.link->kind)]}, {"outcome", outcome}});
     }
     if (inbox.empty())
-        return;
+        return false;
     if (send<BOOL>(window, "isMiniaturized"))
         send<void>(window, "deminiaturize:", Obj{});
     send<void>(window, "makeKeyAndOrderFront:", Obj{});
     send<void>(app, "activateIgnoringOtherApps:", yes);
+    return true;
 }
 void menu(Obj app, Obj window) {
     Owned bar(send(type("NSMenu"), "new"));
@@ -793,8 +795,11 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         input.poll(window, game, ui, !smoke);
         if (game.quit || !window.open())
             break;
-        if (!smoke)
-            openLinks(game, window.app, window.window);
+        // macOS may refuse the activation a link asks for, and an unfocused window only paints
+        // a pending frame: without this the new start or route stays invisible until a click.
+        const bool linked = !smoke && openLinks(game, window.app, window.window);
+        if (linked)
+            pendingFrame = true;
         // Forcing focus on every smoke-test frame hides an empty window on background launch.
         const bool missingTitle = smoke && frame == 0 && now >= firstFrameDeadline;
         if (missingTitle)
