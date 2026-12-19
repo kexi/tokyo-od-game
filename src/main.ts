@@ -96,6 +96,8 @@ import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
+import { RailViaducts } from "./world/railViaducts";
+import { COLUMN_SIDE } from "./world/railViaductAssumptions";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { StreetTrees } from "./world/streetTrees";
@@ -1571,11 +1573,24 @@ async function main(): Promise<void> {
   };
   /** Graph + JARTIC/OSM regulations + signals + markings for the current frame. */
   const furniture = new StreetFurniture(scene, (x, z) => groundY(x, z));
+  // 鉄道の高架 (GSI 鉄道中心線 橋・高架) over the streets, built with them right after the bridge decks.
+  // Its columns keep off the streets (their 幅員) and off open water.
+  const railProbe = new Vector3();
+  const railViaducts = new RailViaducts(scene, world, {
+    groundAt: (x, z) => drawnGroundY(dem, frame, x, z),
+    isWater: (x, z) => water.isWaterLocal(x, z) && water.deckAt(x, z) === null,
+    streetAt: (x, z) => {
+      const hit = roadGraph?.nearest(railProbe.set(x, 0, z), 40, (seg) => usesGroundSurface(seg.line)) ?? null;
+      return hit !== null && Math.abs(hit.lateral) < hit.seg.line.width / 2 + COLUMN_SIDE.value;
+    },
+  });
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
+    // Not in the expressway's cuts, nor under a railway viaduct's deck (the pole would stand through it).
     isCut: (x, z) => {
+      if (railViaducts.isOver(x, z)) return true;
       const isNone = groundCuts.isEmpty();
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
@@ -1593,6 +1608,7 @@ async function main(): Promise<void> {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
+      if (railViaducts.isOver(x, z)) return true;
       const isNone = groundCuts.isEmpty();
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
@@ -1643,7 +1659,9 @@ async function main(): Promise<void> {
       return groundCuts.containsLonLat(g.lon, g.lat);
     },
     // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    // Or a railway viaduct's deck over it.
     isUnderDeck: (x, z, g) => {
+      if (railViaducts.isOver(x, z)) return true;
       const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
       return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
@@ -1856,6 +1874,8 @@ async function main(): Promise<void> {
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
+    // The railway viaducts next: the lamps, 電柱 and trees placed after this keep out from under them.
+    await measure("railViaducts", () => railViaducts.buildAsync(frame, work), true);
     // The paving of the load reads them too: what waited for them goes up after this install.
     pavingOnDecks(load);
     // Paving laid before these streets: laid again with their sidewalk plan (after the above).
@@ -2068,6 +2088,7 @@ async function main(): Promise<void> {
       pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
       pavementTiles.around(lat, lon, areaWards),
+      railViaducts.around(lat, lon),
     ])
       .then(([lines, regs, xw, plateauRoads, , plateauPaving]) => {
         const isStale = load !== roadLoadSerial;
@@ -2599,6 +2620,7 @@ async function main(): Promise<void> {
           anchorStage("terrain", () => terrain.setFrame(next));
           farLights.setFrame(next);
           anchorStage("water", () => water.setFrame(next));
+          anchorStage("railViaducts", () => railViaducts.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
           roadAreaSurface.reanchor(m);
