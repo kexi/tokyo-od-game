@@ -1,0 +1,14 @@
+{"op":"start","requestId":"drive"}
+{"op":"configure","time":"night","weather":"clear","traffic":false,"hud":false}
+{"op":"expect","path":"/options/bloom","eq":"high"}
+{"op":"expect","path":"/optics/bloom/threshold","lte":0.56}
+{"op":"capture","name":"bloom-high","requestId":"night-high","hud":false,"measure":[{"id":"frame","above":0.73}]}
+{"op":"configure","bloom":"off"}
+{"op":"expect","path":"/optics/bloom/strength","eq":0}
+{"op":"capture","name":"bloom-off","requestId":"night-off","hud":false,"measure":[{"id":"frame","above":0.73}]}
+{"op":"configure","time":"day","bloom":"high"}
+{"op":"expect","path":"/optics/bloom/threshold","gte":8.9}
+{"op":"capture","name":"day-high","requestId":"day-high","hud":false,"measure":[{"id":"frame","above":0.975}]}
+{"op":"configure","bloom":"off"}
+{"op":"capture","name":"day-off","requestId":"day-off","hud":false,"measure":[{"id":"frame","above":0.975}]}
+{"op":"shutdown"}

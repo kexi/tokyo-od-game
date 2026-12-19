@@ -1,4 +1,5 @@
 #include "Canvas.hpp"
+#include "Optics.hpp"
 #include <unordered_set>
 
 namespace tokyo {
@@ -441,36 +442,48 @@ struct Overlay::Painter {
         paint.text(num(int(game.environment.fps)) + " FPS", x + 418, y + 489, 14, dim, Font::Mono, End);
     }
     void settings() {
-        auto r = box(723, 657);
-        panel(r, "ドライブ設定", "設定と発見したスポットは、この Mac に保存されます。");
-        int i = 0;
-        auto option = [&](const string& name, const string& value, Action action) {
-            const Rect b = {r.x + 32 + i % 2 * 337.f, r.y + 122 + i / 2 * 67.f, 321, 55};
-            ++i;
-            const bool hot = region(b, action);
-            paint.rect(b, hot ? 0x194250 : muted, 1, 10);
-            paint.text(name, b.x + 17, b.midY() + 6, 15, white, Font::Strong);
-            paint.text(value, b.x + b.w - 17, b.midY() + 6, 14, accent, Font::Strong, End, 136);
+        struct Cell {
+            string name, value;
+            Action action;
         };
         const auto& prefs = game.prefs;
-        option("画質", quality[prefs.quality], Action::Quality);
-        option("ボディカラー", "変更  ›", Action::Paint);
-        const auto color = prefs.color();
-        paint.circle(r.x + 580, r.y + 149, 11,
-                     (int(color.x * 255) << 16) | (int(color.y * 255) << 8) | int(color.z * 255));
-        option("時間帯", times[prefs.moment], Action::Time);
-        option("天気", weather[prefs.weather], Action::Weather);
-        option("周辺データの通信", on(game.streaming()), Action::Online);
-        option("車・歩行者", on(prefs.traffic), Action::Traffic);
-        option("交通違反の判定", on(prefs.rules), Action::Rules);
-        option("キー配置", prefs.ccd ? "矢印キー" : "WASD", Action::Layout);
-        option("サウンド", on(!prefs.muted), Action::Sound);
-        option("音量", num(prefs.volume * 10) + " %", Action::Volume);
-        option("ナビ音声", on(prefs.speech), Action::Speech);
-        option("ミニマップ", on(prefs.map), Action::MiniMap);
+        const vector<Cell> cells = {
+            {"画質", quality[prefs.quality], Action::Quality},
+            {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
+            {"ボディカラー", "変更  ›", Action::Paint},
+            {"時間帯", times[prefs.moment], Action::Time},
+            {"天気", weather[prefs.weather], Action::Weather},
+            {"周辺データの通信", on(game.streaming()), Action::Online},
+            {"車・歩行者", on(prefs.traffic), Action::Traffic},
+            {"交通違反の判定", on(prefs.rules), Action::Rules},
+            {"キー配置", prefs.ccd ? "矢印キー" : "WASD", Action::Layout},
+            {"サウンド", on(!prefs.muted), Action::Sound},
+            {"音量", num(prefs.volume * 10) + " %", Action::Volume},
+            {"ナビ音声", on(prefs.speech), Action::Speech},
+            {"ミニマップ", on(prefs.map), Action::MiniMap},
+        };
+        // Two cells a row; the box grows with the rows. Why not a fixed height: each 画質 row added
+        // pushed the note and 完了 off the box. The virtual canvas is 860 high, so 8 rows still fit.
+        const float rows = float((cells.size() + 1) / 2);
+        const float cellsEnd = 110 + rows * 67;
+        auto r = box(723, cellsEnd + 145);
+        panel(r, "ドライブ設定", "設定と発見したスポットは、この Mac に保存されます。");
+        for (size_t i = 0; i < cells.size(); ++i) {
+            const auto& cell = cells[i];
+            const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + 122 + float(i / 2) * 67, 321, 55};
+            const bool hot = region(b, cell.action);
+            paint.rect(b, hot ? 0x194250 : muted, 1, 10);
+            paint.text(cell.name, b.x + 17, b.midY() + 6, 15, white, Font::Strong);
+            paint.text(cell.value, b.x + b.w - 17, b.midY() + 6, 14, accent, Font::Strong, End, 136);
+            if (cell.action != Action::Paint)
+                continue;
+            const auto color = prefs.color();
+            paint.circle(b.x + 211, b.midY(), 11,
+                         (int(color.x * 255) << 16) | (int(color.y * 255) << 8) | int(color.z * 255));
+        }
         paint.text("通信中は、走行地点周辺の地形や建物、東京の気象・バス情報を取得します。", r.x + 32,
-                   r.y + 551, 13, dim);
-        button({r.x + 32, r.y + 580, r.w - 64, 48}, "完了", Action::Back, "", true);
+                   r.y + cellsEnd + 39, 13, dim);
+        button({r.x + 32, r.y + cellsEnd + 68, r.w - 64, 48}, "完了", Action::Back, "", true);
     }
 
     void help() {

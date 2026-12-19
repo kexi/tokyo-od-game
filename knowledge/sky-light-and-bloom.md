@@ -1,12 +1,16 @@
 ---
 type: Reference
 title: 空・光・ブルーム・レンズフレア（空の環境マップ、太陽高度による光の配分、夜の光害、雨の雲、ブルーム、レンズフレア）
-description: Preetham の空（three の Sky、webgpu ブランチでは SkyMesh を写した TSL の空）に夜の光害・星・ブルーアワー・雨の雲・地平の霞を足したシェーダー、その空から作る環境マップ（PMREM 256、太陽 1° ごとに描き直し）、空気質量とレイリー散乱から決めた太陽の色と強さ・天空光・露出、霧の色を放射輝度にそろえた理由、ブルーム（main は LDR のキャンバスに擬似 HDR で、webgpu ブランチは HDR のフレームに放射輝度の閾値で）、webgpu ブランチのレンズフレア（太陽が見えているかをフレームのアルファで測る）。測った値と、測れなかった値（ブルームの GPU 時間、最終版の見た目）を分けて書く。
+description: Preetham の空（three の Sky、webgpu ブランチでは SkyMesh を写した TSL の空）に夜の光害・星・ブルーアワー・雨の雲・地平の霞を足したシェーダー、その空から作る環境マップ（PMREM 256、太陽 1° ごとに描き直し）、空気質量とレイリー散乱から決めた太陽の色と強さ・天空光・露出、霧の色を放射輝度にそろえた理由、ブルーム（main は LDR のキャンバスに擬似 HDR で、webgpu ブランチは HDR のフレームに放射輝度の閾値で）、webgpu ブランチのレンズフレア（太陽が見えているかをフレームのアルファで測る）。Mac 版（Metal）へのブルームの移植と、その校正・費用・テスト。測った値と、測れなかった値（ブルームの GPU 時間、最終版の見た目）を分けて書く。
 tags: [rendering, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T04:55:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-19T03:00:00Z }
 verified:
+  - { by: "process:optics-api", at: 2026-12-19T02:48:41Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-19T02:50:00Z }
+  - { by: "process:drive-check", at: 2026-12-19T02:46:23Z }
   - { by: process:vitest, at: 2026-10-05T04:55:00Z }
   - { by: claude-opus-5-5/1m, at: 2026-10-05T04:40:00Z }
   - { by: process:vitest, at: 2026-10-04T20:50:00Z }
@@ -29,6 +33,10 @@ sources:
     resource: webgpu ブランチで空・ブルーム 4 パス・レンズフレア 3 パスの WGSL を naga、GLSL を glslang に通した（three の node builder を Node で、2026-10-05。手順は webgpu-migration.md）
     title: webgpu ブランチのシェーダーの検証
     author: claude-opus-5-5/1m
+  - id: mac-optics
+    resource: native/OpticsRules.cmake、native/src/Optics.cpp、native/src/Drive.metal（bloomPrefilter・bloomDown・bloomUp・compose）、native/tests/optics.jsonl と CheckOptics.cmake、native/tests/Tests.cpp（checkOptics・checkSettings）
+    title: Mac 版のブルーム
+    author: claude-opus-5-5
   - id: kasten-young
     resource: Kasten, F. & Young, A. T. (1989) Revised optical air mass tables and approximation formula. Applied Optics 28(22)
     title: 空気質量の近似式
@@ -115,6 +123,50 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 - three の BloomNode を使わなかった理由: 5 段の分離ガウス（11 パス・最大 22 タップ）で Karis 平均が無い。
 - 落とし穴: 後で差し替えるテクスチャノードが組む時に同じ仮のテクスチャを持っていると、three は 1 つの binding にまとめる（足し合わせの段とゴーストの段が同じものを読んでいた）。ノードごとに別の仮のテクスチャにした。
 - テスト: tests/sky.test.ts（`bloomShare` で、昼の空と白い壁は 0、夜の信号・ロービーム・街灯は正、太陽は CAP で頭打ち、閾値は単調で等比）。[^webgpu-unit]
+
+## Mac 版（native/、Metal）
+
+2026-12-19 に Web の bloom.ts を移した（Mac の項目 ⑩ の 10a）。それまでの Mac 版は resolve の中で 12 タップの簡易グロー（表示前の値から 0.96 を引いた分を足すだけ）を描いていた。これを消して、Web と同じ 4 段の処理に置き換えた。
+
+- **値の出どころ**: しきい値・ニー・CAP・強さ・昼夜の補間（`DAY_THRESHOLD`、`NIGHT_THRESHOLD`、`NIGHT_FROM`、`NIGHT_FULL`、`DAY_STRENGTH`、`NIGHT_STRENGTH`、`WET_SPREAD`）、`MODES`、`HALF_MAX`、画質の行の順と既定（PRESETS.high）、ja.ts の「光のにじみ（ブルーム）」「高・低・なし」は、[OpticsRules.cmake](../native/OpticsRules.cmake) が構成時に TS から読んで `OpticsRules.hpp` に書く。C++ には写していない。式の中の数字だった 0.05・0.8・0.04・0.3・0.35 は、値を変えずに bloom.ts で名前を付けて export した。
+- **パス**: 「Atmosphere and city」の後に、prefilter（1/2。低は 1/4）→ down で 1/32 まで → up を加算で戻す → compose（`lit` に足す。HALF_MAX で頭打ち）→ resolve（入力を `lit` に替えた）。直接描画と Metal 4 で同じ順。なし のときは連鎖を飛ばし、compose だけ走らせる（強さ 0）。
+  - Why not resolve の入力をフレームごとに color と lit で切り替える: Metal 4 の argument table と residency をフレームごとに書き換えることになる。
+  - compose は連鎖を描いたフレームでだけ連鎖を読む。一度も書いていない段は NaN を含みうる。NaN × 0 は NaN になる。
+- **連鎖のテクスチャ**: 1/2 から 1/32 までの 5 段を、resize で両方の画質の分をまとめて確保する（低は 2 段目から使う）。画質を切り替えても作り直さず、Metal 4 の表と residency が古い ID を持たない。サンプルするので memoryless にしない。大きさは max(1, round(w / 2^(i+1)))。1920×1080 で 960×540〜60×34。
+- **露出と車内**: Web はフレーム全体で 1 つの露出（sceneExposure）を掛けるが、Mac の resolve は画素の α で露出を変える（夜の屋外 ×1.59、トンネル ×0.91）。prefilter の各タップは resolve と同じ `exposureAt(α)`（周辺減光は含めない）でしきい値を見る。Web は車内をブルームの後に描くので車内は光源にもならず覆われもしない。Mac は車内も同じフレームにあるので、α が 0（車内）の画素を `street(α) = smoothstep(0.1, 0.4, α)` で外す（prefilter の寄与と compose の足し込みの両方）。トンネルの壁（α 0.5）は街として扱う。
+- **Mac 固有の倍率** `radianceScale`（[Optics.cpp](../native/src/Optics.cpp)）: Mac の灯火は Web より明るい（ロービーム 5.07、夜の露出 ×1.59。Web は 1.4〜2.2 と 0.8）。しきい値を見るときだけ露出に掛ける倍率を 1 つ用意し、TS のしきい値は変えない。灯火の放射輝度は下げない（夜の見た目全体の見直しになるため。オーケストレーターの決定）。
+
+### 校正（2026-12-19、M2 Max、Metal 4、1920×1080、MSAA 4）
+
+丸の内の出発地（同梱の道路だけ、PLATEAU なし）、追従視点、車・歩行者なし、HUD なし。`native/tests/optics.jsonl` の capture の `measure`（8 bit の画像を CPU で数える）で測った。
+
+| 場面           | 測ったもの                                   | 値            | 目標        |
+| -------------- | -------------------------------------------- | ------------- | ----------- |
+| 夜 21:15、なし | 最も明るいチャンネルが表示値 0.73 以上の画素 | 3.24 %        | 0.05 %〜6 % |
+| 昼 13:00、なし | 同じく 0.975 以上                            | 0 %           | 0.2 % 以下  |
+| 夜、高 − なし  | 平均輝度（Rec. 709、表示値）の差             | +0.0112       | 0.002〜0.05 |
+| 昼、高 − なし  | 同上                                         | 0（同じ画像） | 0.004 以下  |
+
+表示値 0.73 は、露出後 0.36（夜のニーの下端）が film と γ を通った値。夜も昼も目標の内なので `radianceScale = 1`（Web のしきい値のまま）。車・歩行者ありの夜では、なしで 3.38 %、高で平均輝度 +0.025（対向車の前照灯とブレーキ灯のにじみ）。`out/drive --check`（同梱の道路、960×600）では夜 +0.0105、昼 0。
+
+- 運転席（雨の夜 21:15）で、計器の範囲（画面の u 0.38〜0.62、v 0.62〜0.82）の平均輝度は 高 と なし で同じ 0.07002。車内はにじまず、覆われもしない。
+- **夕方 17:45 にはにじまない**: Mac の 4 つの時刻のうち夕方は daylight が 1（Render.cpp の太陽高度の式）で、night = 0 → しきい値 9。Web の薄明（しきい値が等比で中間）は Mac では起きない。任意の時刻（F-clock）が入れば薄暮で中間になる。
+- 確かめていないこと: Web と並べた見た目の比較（Chrome を使わない約束のため）。`just shoot-mac-views` の夜と雨の視点の撮り直し（一覧作成に Chrome を使うため）。
+
+### 費用（Metal 4 の stages、`--benchmark --tiles .qa/mac/tiles --mode stages --frames 600 --bloom off|high`、各 2 回）
+
+| 場面           | GPU p50 なし → 高            | 「post」区間 p50 なし → 高   |
+| -------------- | ---------------------------- | ---------------------------- |
+| 昼の追従 drive | 2.78 / 2.73 → 3.53 / 2.74 ms | 0.09 / 0.09 → 0.26 / 0.19 ms |
+| 雨の夜 cabin   | 2.60 / 2.48 → 2.46 / 2.69 ms | 0.21 / 0.19 → 0.30 / 0.34 ms |
+
+連鎖の分は「post」区間で 0.09〜0.17 ms（フレームの GPU 時間の 3〜6 %）。GPU 全体の p50 は回ごとの揺れの方が大きい。CPU の描画時間は変わらない（0.3〜0.6 ms の揺れの内）。旧版（12 タップのグロー）との直接の比較はしていない（同じ機械で旧版を別にビルドしなかった）。なし は旧版より 1 パス多いが、resolve から 12 タップが消えている。
+
+### テスト
+
+- `drive-tests` の `checkOptics`: bloomSettings の昼・夜・雨・薄明（等比の中間）、Mac の実値でのしきい値の曲線（昼の雲 1.4×0.91 と夜空の地平 0.083×1.59 は 0、太陽の円盤 17.75×0.91 と前照灯 5.07×1.59 はにじむ。Drive.metal の該当の式が変わると落ちる）、連鎖の大きさ、各画質の段が 1 本の連鎖に収まること、OpticsUniforms の並び、measure の数え方。`checkSettings`: drive.json の往復（古い保存は既定）、高→低→なし の循環、設定画面のセルが重ならず仮想の高さ 860 に収まること。
+- ctest の `optics-api`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake)）: 上の表の 4 つの範囲と、postPasses が設定どおり（高 10、なし 1）。
+- `just check-renderers`: 10 ケースのうち夜を 低、歩道の地図を なし にして、両方の画質の分岐も 2 経路で画素一致（API とシェーダーの検証あり）。
 
 # レンズフレア（lensFlare.ts、webgpu ブランチ）
 

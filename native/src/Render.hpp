@@ -23,6 +23,9 @@ struct FrameStats {
     uint64_t draws = 0, executions = 0, bindings = 0, copiedBytes = 0, candidates = 0, visible = 0,
              triangles = 0;
     uint64_t workers = 0, indexedDraws = 0, tableWrites = 0, instanceBytes = 0;
+    // Full-screen passes between the city and the resolve (bloom chain and compose). Not draws:
+    // like the sky and the resolve, they are not counted in draws or executions.
+    uint64_t postPasses = 0;
 };
 class Renderer {
   public:
