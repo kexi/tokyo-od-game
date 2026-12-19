@@ -169,22 +169,23 @@ export class RailViaducts {
     const roofs = this.roofs.all();
     if (roofs.length === 0) return undefined;
     const p = new Vector3();
-    const local = roofs.map((roof) => ({
-      ring: roof.hull.map(([lon, lat]) => {
+    const gap = STATION_ROOF_GAP.value;
+    const local = roofs.map((roof) => {
+      const ring = roof.hull.map(([lon, lat]) => {
         frame.toLocal(lat, lon, frame.origin.h, p);
         return [p.x, p.z] as [number, number];
-      }),
-      rise: roof.rise,
-    }));
-    const gap = STATION_ROOF_GAP.value;
+      });
+      // The slab is flat: its underside's local height at the outline's middle.
+      const lon = roof.hull.reduce((sum, q) => sum + q[0], 0) / roof.hull.length;
+      const lat = roof.hull.reduce((sum, q) => sum + q[1], 0) / roof.hull.length;
+      frame.toLocal(lat, lon, roof.underside, p);
+      return { ring, top: p.y - gap };
+    });
     return (x, z) => {
       let best: number | null = null;
       for (const roof of local) {
         if (!inRing(roof.ring, x, z)) continue;
-        const ground = this.deps.groundAt(x, z);
-        if (ground === null) continue;
-        const top = ground + roof.rise - gap;
-        if (best === null || top > best) best = top;
+        if (best === null || roof.top > best) best = roof.top;
       }
       return best;
     };

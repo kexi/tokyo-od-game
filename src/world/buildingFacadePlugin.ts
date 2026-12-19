@@ -129,13 +129,13 @@ export class BuildingFacadePlugin {
         const lift = open
           ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open, undefined, undefined, stations)
           : null;
-        const rises = new Map<number, number>();
-        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift, rises);
+        const undersides = new Map<number, number>();
+        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift, undersides);
         // The drawn monorail's station roofs: its girders are hung from them (railViaducts.ts, M4).
         for (const [id, hull] of stations) {
-          const rise = rises.get(id);
-          if (rise !== undefined)
-            monorailStationRoofs.add(`${tile.content?.uri ?? "building"}#${id}`, { hull, rise });
+          const underside = undersides.get(id);
+          if (underside !== undefined)
+            monorailStationRoofs.add(`${tile.content?.uri ?? "building"}#${id}`, { hull, underside });
         }
         const data = await this.compute.prepare(
           mesh.geometry,

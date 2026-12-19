@@ -184,11 +184,12 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     const stations = new Map<number, Array<[number, number]>>();
     const lift = await openOverStreets(geometry, matrix, open, onlyMonorail, drawnHere, stations);
     expect(lift).toEqual(new Uint8Array([1, 0]));
-    // It is the monorail's station roof: its outline is handed on, and its slab's underside over its base.
+    // It is the monorail's station roof: its outline is handed on, and its slab's underside's height.
     expect([...stations.keys()]).toEqual([0]);
-    const rises = new Map<number, number>();
-    liftOpenStructures(geometry, matrix, lift!, rises);
-    expect(rises.get(0)).toBeCloseTo(12 - OPEN_SLAB.value - 3.3, 2);
+    const undersides = new Map<number, number>();
+    liftOpenStructures(geometry, matrix, lift!, undersides);
+    // The origin is on the ellipsoid: the underside is 12 m − OPEN_SLAB over it.
+    expect(undersides.get(0)).toBeCloseTo(12 - OPEN_SLAB.value, 2);
     // At the real place (秋葉原) no monorail is drawn: it stays solid.
     expect(await openOverStreets(geometry, matrix, open, onlyMonorail)).toBeNull();
   });

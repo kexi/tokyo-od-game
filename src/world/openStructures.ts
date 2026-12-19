@@ -77,7 +77,7 @@ export function liftOpenStructures(
   geometry: BufferGeometry,
   matrixWorld: Matrix4,
   open: Uint8Array,
-  rises?: Map<number, number>,
+  undersides?: Map<number, number>,
 ): number {
   const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
   const pos = geometry.getAttribute("position");
@@ -95,12 +95,15 @@ export function liftOpenStructures(
   const height = new Float64Array(n);
   const low = new Map<number, number>();
   const high = new Map<number, number>();
+  const highest = new Map<number, [number, number, number]>();
   for (let i = 0; i < n; i++) {
     const id = ids.getX(i);
     if (open[id] !== 1) continue;
     const h = world[i * 3] * up.x + world[i * 3 + 1] * up.y + world[i * 3 + 2] * up.z;
     height[i] = h;
     low.set(id, Math.min(low.get(id) ?? Infinity, h));
+    const isHighest = h > (high.get(id) ?? -Infinity);
+    if (isHighest) highest.set(id, [world[i * 3], world[i * 3 + 1], world[i * 3 + 2]]);
     high.set(id, Math.max(high.get(id) ?? -Infinity, h));
   }
   const floors = new Map<number, number>();
@@ -109,7 +112,11 @@ export function liftOpenStructures(
     const isClear = floor - low.get(id)! >= CLEARANCE_HEIGHT.value;
     if (!isClear) continue;
     floors.set(id, floor);
-    rises?.set(id, floor - low.get(id)!);
+    if (!undersides) continue;
+    // The slab's underside as a height over the ellipsoid (the local frame's): its highest point's
+    // height less OPEN_SLAB.
+    const top3 = highest.get(id)!;
+    undersides.set(id, ecefToGeodetic(top3[0], top3[1], top3[2]).h - OPEN_SLAB.value);
   }
   if (floors.size === 0) return 0;
   const back = matrixWorld.clone().invert();

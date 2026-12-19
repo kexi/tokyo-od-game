@@ -9,8 +9,12 @@
  */
 export type LonLat = [number, number];
 
-/** A station roof: its outline (lon, lat) and its slab's underside over the 無壁舎's own base (m). */
-export type StationRoof = { hull: LonLat[]; rise: number };
+/**
+ * A station roof: its outline (lon, lat) and its slab's underside as a height over the ellipsoid (m),
+ * the height the local frame takes (LocalFrame.toLocal). Why not over the ground: the 無壁舎's LOD1
+ * base and the drawn ground differ by up to a metre round 千葉駅, and the girder ran into the slab.
+ */
+export type StationRoof = { hull: LonLat[]; underside: number };
 
 type Listener = (roof: StationRoof) => void;
 

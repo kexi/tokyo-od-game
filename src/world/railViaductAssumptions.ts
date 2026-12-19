@@ -134,11 +134,13 @@ export const RAIL_GROUND_SMOOTH: Assumption<number> = {
 export type PublicValue<T> = { readonly value: T; readonly source: string; readonly readAt: string };
 
 /**
- * The 千葉都市モノレール's cars (mm). 0形: 車体の高さ 3,085・車体幅 2,580・最大幅 2,647. 1000形: 全高 4,757,
- * measured from the top of the bogie (inside the track girder) to the underside of the 振れ止め車輪, so
- * it is not the height the car hangs below the girder; it is the upper bound of it.
+ * The 千葉都市モノレール's cars (mm), from the articles' infoboxes (read raw, action=raw). 0形: 全高 3,085
+ * (no note of how it is measured; taken as the body's height)・車体幅 2,580・全幅 2,647 (車側灯間最大幅).
+ * 1000形: 全高 4,757, measured from the top of the bogie (inside the track girder) to the underside of
+ * the 振れ止め車輪, so it is not the height the car hangs below the girder; it is the upper bound of it.
  */
 export const MONORAIL_CAR: PublicValue<{
+  /** 0形 全高 (taken as the body's height: the infobox does not say how it is measured). */
   bodyHeight: number;
   bodyWidth: number;
   maxWidth: number;
@@ -146,19 +148,19 @@ export const MONORAIL_CAR: PublicValue<{
 }> = {
   value: { bodyHeight: 3.085, bodyWidth: 2.58, maxWidth: 2.647, fullHeight1000: 4.757 },
   source:
-    "ja.wikipedia.org「千葉都市モノレール0形電車」（全高 3,085 mm・車体幅 2,580 mm・最大幅 2,647 mm）、「千葉都市モノレール1000形電車」（全高 4,757 mm、台車最上部から振れ止め車輪下面）",
+    "ja.wikipedia.org「千葉都市モノレール0形電車」の基本情報（全高 3,085 mm、測り方の注記なし・車体幅 2,580 mm・全幅 車側灯間最大幅 2,647 mm）、「千葉都市モノレール1000形電車」（全高 4,757 mm、台車最上部から振れ止め車輪下面）",
   readAt: "2026-12-19",
 };
 
 /**
- * How far below the track girder's underside the car reaches (its lowest point): the 0形's body
- * height plus the suspension (the hanger from the bogie through the girder's slot).
+ * How far below the track girder's underside the car reaches (its lowest point): the 0形's 全高
+ * (taken as its body's height) plus the suspension (the hanger from the bogie through the girder's slot).
  */
 export const MONORAIL_HANG: Assumption<number> = {
   value: 3.6,
   verified: false,
   reason:
-    "未確認。0形の車体の高さ 3,085 mm（公表値、MONORAIL_CAR）に、軌道桁の下面から車体の屋根までの吊り下げ部を約 0.5 m と見て足した。1000形の全高 4,757 mm は台車の上（桁の中）から測るので、桁の中の約 1.2 m を引くと同じ程度になる。桁の中の寸法は確かめていない",
+    "未確認。0形の全高 3,085 mm（公表値、MONORAIL_CAR。測り方の注記が無いので車体の高さと見た）に、軌道桁の下面から車体の屋根までの吊り下げ部を約 0.5 m と見て足した。1000形の全高 4,757 mm は台車の上（桁の中）から測るので、桁の中の約 1.2 m を引くと同じ程度になる。桁の中の寸法は確かめていない",
 };
 
 /** Outer width and depth of the track girder (a steel box, open at the bottom for the hangers). */
