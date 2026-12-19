@@ -15,6 +15,10 @@ verified:
       at: 2026-12-19T03:06:00Z,
     }
   - { by: "process:vitest（main.ts・skyLight を読む 47 files）と tsc", at: 2026-12-19T02:48:00Z }
+  - {
+      by: "process:check-mac-expressway（13:00 の床版・トンネルの /driver/headlights）",
+      at: 2026-12-19T03:13:45Z,
+    }
 sources:
   - id: code
     resource: native/src/Clock.hpp・Clock.cpp、native/src/Game.cpp の Game::moment と nextDay、native/src/Automation.cpp の configure と state、native/src/Platform.cpp の Journey、native/SkyRules.cmake
@@ -75,7 +79,7 @@ Mac の 17.45 は春分の Web の夕方（17.50）とほぼ同じ。日付で�
 
 # API
 
-`configure` の `time` と `hour` は後から送った方が勝つ。同じ要求に両方は書けない（`invalid_value`）。JSON のキーの順番は残らない（nlohmann::json は std::map）ので、1 つの要求の中では「後」が決まらないため。`date` は YYYY-MM-DD（スキーマの pattern）で、暦に無い日（2026-02-30）は C++ で断る。`weekday` だけなら同じ日曜〜土曜の週のその曜日へ日付を動かす（月曜 1 は 2026-06-15 のまま、既存のシナリオは変わらない）。`date` と `weekday` を両方送って曜日が合わなければ断る。分か日付が変わったときだけ街を作り直し（規制と曜日は街に焼き込む）、失敗したら時計を元に戻す。`state` に `date` を足した（`hour`・`weekday` は前から）。ログは `clock_set`（reason: launch・configure・next_day）、`region_requested` と `drive_started` に `date`・`weekday` を足した。[^code]
+`configure` の `time` と `hour` は後から送った方が勝つ。同じ要求に両方は書けない（`invalid_value`）。JSON のキーの順番は残らない（nlohmann::json は std::map）ので、1 つの要求の中では「後」が決まらないため。`date` は YYYY-MM-DD（スキーマの pattern）で、暦に無い日（2026-02-30）は C++ で断る。`weekday` だけなら同じ日曜〜土曜の週のその曜日へ日付を動かす（月曜 1 は 2026-06-15 のまま、既存のシナリオは変わらない）。`date` と `weekday` を両方送ったら `weekday` は使わない（仕様の「date があれば曜日は日付から」。断ると、`weekday: 1` を書いた既存の行に後から `date` を足したシナリオが落ちる）。分か日付が変わったときだけ街を作り直し（規制と曜日は街に焼き込む）、失敗したら時計を元に戻す。`state` に `date` を足した（`hour`・`weekday` は前から）。ログは `clock_set`（reason: launch・configure・next_day）、`region_requested` と `drive_started` に `date`・`weekday` を足した。[^code]
 
 デスクトップの `Journey` は、作った街の moment（`built`）と今の moment を比べ、分（東京の現在時刻は 5 分単位）か日付が違えば作り直す。起動直後の街は固定日の 13:00 で作るので、起動した日の曜日やプリセットが違えば最初の更新で作り直す。前は通信なしで出発地が既定のとき、保存したプリセットの時刻と違う規制のまま走ることがあった。`out/drive --offline` を土曜（2026-12-19）に夜のプリセットで起動すると、`region_requested` が minutes 1275・weekday 6 で出て、通行止めの道路が 778 本（月曜 13:00 の街）から 761 本に変わった（`--smoke` は `Journey::update` を呼ばないので、この経路は通らない）。
 

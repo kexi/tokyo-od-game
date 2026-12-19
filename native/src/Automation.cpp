@@ -1005,14 +1005,13 @@ void Automation::configure(const Json& request) {
     const auto before = g.moment();
     const int preset =
         request.contains("time") ? indexOf(times, request.at("time").get<string>()) : prefs.moment;
+    // With a date the weekday comes from it and a weekday beside it is ignored, so a scenario
+    // that already pins weekday 1 can add a date without failing.
     std::optional<Date> day;
     if (request.contains("date")) {
         day = parseDate(request.at("date").get<string>());
         if (!day)
             throw Failure("invalid_value", "date must be a day of the calendar written YYYY-MM-DD");
-        const bool disagrees = request.contains("weekday") && request.at("weekday") != weekdayOf(*day);
-        if (disagrees)
-            throw Failure("invalid_value", "weekday disagrees with date");
     } else if (request.contains("weekday"))
         day = onWeekday(before.date, request.at("weekday").get<int>());
     const auto previous = std::tuple{prefs.moment, prefs.clock, g.firstDay, g.days};

@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- [Mac 版のゲームの時計と日付](mac-game-clock.md) を追加。Mac 版の「いまの日付と時刻」を Game::moment() にまとめ、API の configure に hour と date を足した。灯火の暗さを Web の nightFactor と LAMPS_NIGHT にそろえ、日付で季節が変わる Web の太陽位置を採らなかった理由を記録した。
 - **Update**: [バージョン番号とリリース日の表示](release-version.md) に「リリースの手順」（バージョンを上げる PR → マージコミットにタグと GitHub Release）を足し、package.json のバージョンを 1.2.0 に上げた。
 - **Update**: [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) に「リンク（URL スキーム）で開く」を追記した。`tokyo-open-drive://` の受け方、リンクでできることを出発地・目的地・時刻・天気に絞った理由、ログに URL を残さないこと。
 - [バージョン番号とリリース日の表示](release-version.md) を追加。Web 版と Mac アプリのタイトル画面と出典にバージョン・コミット・リリース日を出すようにし（Mac のバージョンも package.json から読む）、package.json のバージョンを 1.0.0 のタグの後の 1.1.0 に上げた。

@@ -1070,9 +1070,9 @@ void checkClockApi(const Catalog& catalog) {
     require(missing.at("ok") == false && missing.at("error").at("code") == "invalid_value" &&
                 now(missing).at("date") == "2026-12-26",
             "a day that is not in the calendar is refused and changes nothing");
-    const auto clash = send(R"({"op":"configure","date":"2026-06-15","weekday":3})");
-    require(clash.at("ok") == false && clash.at("error").at("code") == "invalid_value",
-            "a weekday contradicting the date is refused");
+    const auto dated = send(R"({"op":"configure","date":"2026-06-15","weekday":3})");
+    require(dated.at("ok") == true && now(dated).at("date") == "2026-06-15" && now(dated).at("weekday") == 1,
+            "beside a date the weekday comes from the date, whatever weekday says");
     const auto shape = send(R"({"op":"configure","date":"2026-6-15"})");
     require(shape.at("ok") == false && shape.at("error").at("code") == "invalid_request",
             "the schema asks for YYYY-MM-DD");
