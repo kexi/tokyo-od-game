@@ -8517,6 +8517,8 @@ async function main(): Promise<void> {
         terrainComplete: terrain.isSquareComplete(),
         farPending: buildings.farPendingCount,
         farProgress: buildings.farLoadProgress(),
+        // A view placed far from the last planting waits for its woods (woodsDue is false while planting).
+        woodsPending: isWoodsPlanting || woodsDue(camera.position),
       }),
     });
     // Steady-speed drives over the expressway decks (src/debug/expresswayDrive.ts), ?expressway only.

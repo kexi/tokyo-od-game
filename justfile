@@ -418,6 +418,7 @@ make-textures:
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
     uv run scripts/textures/port_tower_textures.py
+    uv run scripts/textures/chiba_castle_textures.py
     just make-expressway-textures
     just make-entrance-textures
     just make-signboard-textures

@@ -123,6 +123,69 @@
             "terrain": "台地と低地の段差（DEM）、坂道",
             "structures": "県庁・市街のビル"
           }
+        },
+        {
+          "id": "chiba-castle",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6044,
+            "lon": 140.12668,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.60458,
+            "lon": 140.12723,
+            "h": 14.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "亥鼻公園の広場（天守の西南西 50 m）から千葉城（千葉市立郷土博物館、4層5階の城郭建築、ランドマークの模型 chiba_castle）を見上げる",
+            "structures": "石垣の上の天守、灰色の瓦屋根 4 重、白壁、最上階の廻縁",
+            "trees": "林（OSM landuse=forest）の木が斜面を覆い、芝生と園路には立たない"
+          }
+        },
+        {
+          "id": "chiba-castle-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6043,
+            "lon": 140.12805,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.60458,
+            "lon": 140.12712,
+            "h": 14.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "郷土博物館の東の駐車場から天守の東面",
+            "compare": "石垣の高さ、1 重目の屋根の大きな千鳥破風、最上階の廻縁と赤い高欄、両脇の林"
+          },
+          "note": "参照写真: Wikimedia Commons File:Chiba_City_Folk_Museum_20111210.jpg（見比べ専用、ゲームには入れない）"
+        },
+        {
+          "id": "castle-top",
+          "camera": "free",
+          "eye": {
+            "lat": 35.60463,
+            "lon": 140.127176,
+            "h": 41.8,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6115,
+            "lon": 140.117,
+            "h": 20.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "ref-castle-view と同じ目（天守の廻縁の北西の角）を、道路網と近くの建物がこの丘の周りで読み込まれる inohana の始点から撮る（reference の始点は 1.3 km 離れている）",
+            "compare": "ビル群の高さと密度、台地と低地、遠くの見え方（大気）"
+          },
+          "note": "参照写真: .qa/chiba/refs/view-from-chiba-castle.jpg（Wikimedia Commons、見比べ専用）"
         }
       ]
     },
@@ -290,10 +353,10 @@
           "id": "ref-castle-view",
           "camera": "free",
           "eye": {
-            "lat": 35.604587,
-            "lon": 140.127128,
-            "h": 25.0,
-            "ref": "ground"
+            "lat": 35.60463,
+            "lon": 140.127176,
+            "h": 41.8,
+            "ref": "tp"
           },
           "lookAt": {
             "lat": 35.6115,
@@ -302,7 +365,7 @@
             "ref": "ground"
           },
           "expect": {
-            "place": "千葉城（郷土博物館）の上から中心市街（参照写真と同じ位置、高さは推定 25 m）",
+            "place": "千葉城（郷土博物館）の最上階の廻縁の北の縁のすぐ外から中心市街（参照写真と同じ方向。高さは模型の廻縁の床 T.P. 40.3 m + 目の高さ 1.5 m。参照写真は廻縁の金網越し、ここでは金網の外に目を置いた）",
             "compare": "ビル群の高さと密度、台地と低地、遠くの見え方（大気）"
           },
           "note": "参照写真: .qa/chiba/refs/view-from-chiba-castle.jpg（Wikimedia Commons、見比べ専用）"

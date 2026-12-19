@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+- [千葉城（千葉市立郷土博物館）を作る](chiba-castle-blender.md) を追加。亥鼻公園の郷土博物館を scripts/blender/chiba_castle.py で作り、PLATEAU の箱を隠した。4 層 5 階・SRC（依頼時の前提の訂正）、高さ 30.6 m（PLATEAU）、隠す輪の落とし穴を記録した。
+- [林の木](wood-trees.md) を追加。OSM の林の面（natural=wood・landuse=forest）にカメラの周りで木を植えるルール（scripts/woods.ts・woodTrees.ts）を足し、亥鼻公園と東京の公園で前後を撮った。
 - [千葉市中央区を写真に寄せる](chiba-lookdev.md) を追加。参照写真と同じ位置の視点で 3 周撮り、駅ビル・千葉港の浮き、撮影の影、雲、屋根を直し、残りを記録した。
 - [千葉ポートタワーを実寸で作る](chiba-port-tower-blender.md) を追加。千葉ポートタワーと足元の台座を scripts/blender/port_tower.py で作り、PLATEAU 千葉市 LOD1 の塔の箱と台座の小屋を隠した。平面が 60°/120° の菱形でガラスが 5,571 枚であること（依頼時の前提の訂正）、開館時間で切り替える夜を記録した。
 - **Update**: [鉄道の高架](rail-viaducts.md) に「千葉都市モノレール（懸垂式）」を追記した。地理院の特殊鉄道 2813 を千葉市中央区で懸垂式の箱桁と T 形・門形の支柱で描くスタイル、規則 M1〜M5、寸法の出典と仮定、千葉駅の駅の屋根から桁を吊る直し、画面の確認。[遊べる範囲](play-area.md) の足りないものからモノレールを外した。
