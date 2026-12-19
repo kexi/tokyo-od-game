@@ -292,7 +292,13 @@ export function buildGeometry(plan: ViaductPlan): BufferGeometry | null {
       const e = edges(t, i);
       // An end on the ground goes down into it (an abutment); one at the loaded tiles' edge stops at the soffit.
       const bottom = isAbut ? t.ground[i] - 0.5 : t.soffit[i];
-      b.quad([e.lx, bottom, e.lz], [e.rx, bottom, e.rz], [e.rx, t.top[i], e.rz], [e.lx, t.top[i], e.lz], CONCRETE);
+      b.quad(
+        [e.lx, bottom, e.lz],
+        [e.rx, bottom, e.rz],
+        [e.rx, t.top[i], e.rz],
+        [e.lx, t.top[i], e.lz],
+        CONCRETE,
+      );
     }
   }
   addBoxes(b, plan.columns, COLUMN_SIDE.value / 2, CONCRETE);
@@ -373,7 +379,13 @@ function solidMesh(tracks: readonly TrackPlan[]): { pos: number[]; idx: number[]
       if (!isAbut) continue;
       const e = edges(t, i);
       const bottom = t.ground[i] - 0.5;
-      b.quad([e.lx, bottom, e.lz], [e.rx, bottom, e.rz], [e.rx, t.top[i], e.rz], [e.lx, t.top[i], e.lz], CONCRETE);
+      b.quad(
+        [e.lx, bottom, e.lz],
+        [e.rx, bottom, e.rz],
+        [e.rx, t.top[i], e.rz],
+        [e.lx, t.top[i], e.lz],
+        CONCRETE,
+      );
     }
   }
   return { pos: b.pos, idx: b.idx };
