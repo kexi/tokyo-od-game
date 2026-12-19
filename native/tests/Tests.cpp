@@ -11,6 +11,7 @@
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
 #include "LaneClearance.hpp"
+#include "Link.hpp"
 #include "Models.hpp"
 #include "Platform.hpp"
 #include "Projection.hpp"
@@ -924,6 +925,72 @@ void checkOpposingTurns(const City& city) {
     const auto hit = traffic.collision(player);
     require(hit && hit->id == car.id && !hit->person && hit->position == car.pose.p,
             "the contact log identifies the same vehicle as inspection");
+}
+void checkLinkParsing() {
+    const auto ok = [](std::string_view url) {
+        const auto r = parseLink(url);
+        if (!r.link)
+            throw std::runtime_error("link refused: " + string(url) + " (" + r.error + ")");
+        return *r.link;
+    };
+    const auto refused = [](std::string_view url) { return parseLink(url).error; };
+    const auto open = ok("tokyo-open-drive://");
+    require(open.kind == Link::Kind::Open && !open.at && open.query.empty(),
+            "a bare link only opens the app");
+    require(ok("Tokyo-Open-Drive://open/").kind == Link::Kind::Open, "scheme and action ignore case");
+    const auto start = ok("tokyo-open-drive://start?lat=35.6717&lon=139.765&name=%E9%8A%80%E5%BA%A7");
+    require(start.kind == Link::Kind::Start && start.at && std::abs(start.at->lat - 35.6717) < 1e-9 &&
+                std::abs(start.at->lon - 139.765) < 1e-9 && start.name == "銀座",
+            "start at a lat/lon with a percent-encoded name");
+    const auto web = ok("tokyo-open-drive://?start=35.6717,139.765&seed=4&poles=off");
+    require(web.kind == Link::Kind::Start && web.at && web.at->lon == 139.765,
+            "the Web edition's ?start= share link works with the host swapped, other keys ignored");
+    require(ok("tokyo-open-drive://start?at=35.68,139.76").at->lat == 35.68, "at=lat,lon");
+    const auto route = ok("tokyo-open-drive://route?q=%E6%9D%B1%E4%BA%AC+%E9%A7%85&time=night&weather=rain");
+    require(route.kind == Link::Kind::Route && route.query == "東京 駅" && route.moment == 3 &&
+                route.weather == 2,
+            "route by search with time and weather");
+    require(ok("tokyo-open-drive://open?time=now").moment == 4, "time alone just changes the clock");
+    require(ok("tokyo-open-drive://open?q=銀座").kind == Link::Kind::Start, "a place on open means start");
+    require(refused("https://example.com/?start=35.68,139.76") == "scheme", "other schemes");
+    require(refused("tokyo-open-drive://capture?path=/tmp/x") == "action", "unknown actions are refused");
+    require(refused("tokyo-open-drive://start") == "no_place", "start needs a place");
+    require(refused("tokyo-open-drive://start?lat=35.68") == "half_position", "lat needs lon");
+    require(refused("tokyo-open-drive://start?lat=35.68&lon=139.76&q=x") == "two_places", "one place only");
+    require(refused("tokyo-open-drive://route?start=35.68,139.76") == "start_in_route",
+            "start is not a route");
+    require(refused("tokyo-open-drive://start?at=48.85,2.35") == "position", "far from Tokyo");
+    require(refused("tokyo-open-drive://start?at=nan,139.7") == "position" &&
+                refused("tokyo-open-drive://start?at=1e400,139.7") == "position" &&
+                refused("tokyo-open-drive://start?at=%2035.68,139.76") == "position",
+            "only plain finite numbers");
+    require(refused("tokyo-open-drive://start?q=%E9%8A") == "query", "broken UTF-8");
+    require(refused("tokyo-open-drive://start?q=a%0Ab") == "query", "control characters");
+    require(refused("tokyo-open-drive://start?q=%ZZ") == "bad_escape", "bad escapes");
+    require(refused("tokyo-open-drive://route?q=x&time=noon") == "time", "unknown time");
+    require(refused("tokyo-open-drive://start?q=" + string(linkMaxBytes, 'a')) == "too_long", "long links");
+}
+void checkLinks(const Catalog& catalog, City& city) {
+    checkLinkParsing();
+    const auto link = [](std::string_view url) { return *parseLink(url).link; };
+    Game game(catalog, city);
+    require(game.openLink(link("tokyo-open-drive://start?at=35.6717,139.765&name=Ginza")) == "start" &&
+                game.screen == Screen::Title && game.relocation && game.relocation->name == "Ginza" &&
+                distance(game.home.p, project(139.765, 35.6717)) < .01f,
+            "a start link on the title moves the start and stays on the title");
+    require(game.openLink(link("tokyo-open-drive://start?at=35.9,139.9")) == "outside" &&
+                game.home.name == "Ginza",
+            "a start outside the 23 wards is refused and keeps the last start");
+    require(game.openLink(link("tokyo-open-drive://route?q=Tokyo")) == "route" && game.playing() &&
+                game.mission,
+            "a route link from the title starts driving and guides");
+    require(game.openLink(link("tokyo-open-drive://route?q=zzzz-no-such-place")) == "no_match" &&
+                game.mission,
+            "an unknown place keeps the current guidance");
+    game.action(Action::Pause);
+    require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&time=night")) == "start" &&
+                game.playing() && !game.mission && game.prefs.moment == 3 && game.refresh,
+            "a start link while paused warps there, drops the route and sets the time");
 }
 void checkPlay(const Catalog& catalog, City& city) {
     // The synthetic intersection at (0, 20) cuts through a Tokyo Station
@@ -2033,6 +2100,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     require(!route.empty(), "connected lane at spawn");
     checkView(city);
     checkPlay(catalog, city);
+    checkLinks(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
