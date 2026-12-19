@@ -7,10 +7,10 @@ namespace r = rules::optics;
 // Mac's. The Mac exposes the night 1.59 times and draws its lamps brighter (Drive.metal: a braking
 // tail lamp 4.42, a dipped headlamp 5.07, a signal's LED up to 4), so above the night's threshold
 // 0.55 a braking tail lamp brings 7.03 − 0.55 = 6.48 where the Web's (2.4 at the night's exposure
-// 0.8, carModel.ts) brings 1.92 − 0.55 = 1.37: 0.21. Headlamps (Web 1.4–2.2) and signals (Web
-// 1.0–1.8 under ACES) come to 0.11–0.22. The tail lamp sets it, rounded down to 0.2: its red spill
-// is what covered the car's whole back at night (knowledge/sky-light-and-bloom.md, "Mac 版", with
-// the share of each kind of light against the Web's). The thresholds and strengths stay the Web's.
+// 0.8, carModel.ts) brings 1.92 − 0.55 = 1.37: 0.21. Headlamps (Web 1.4–2.2) come to 0.11–0.22 and
+// signals (Web 1.0–1.8 under ACES) to 0.08–0.22. The tail lamp sets it, rounded down to 0.2: its
+// red spill is what covered the car's whole back at night (knowledge/sky-light-and-bloom.md, "Mac 版",
+// with the share of each kind of light against the Web's). The thresholds and strengths stay the Web's.
 // Why not lower the lamps' radiance to the Web's: every night view would need reviewing again.
 // Why not one scale per kind of light: the street lamps (≈ the Web's) and the windows (dimmer than
 // the Web's) would need the lamps' kinds in the chain; one knob was what was decided.
