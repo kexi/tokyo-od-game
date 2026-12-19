@@ -318,6 +318,25 @@ void checkWrongWay(const Catalog& catalog) {
                                        [](const Ticket& t) { return t.kind == law::Kind::signalOmission; });
     require(countOmissions(g) == 1 && omission->detail == "左折の合図なし",
             "going the wrong way, the junction ahead is watched and a left turn there is judged");
+    // Against a one-way street of two lanes (its own way -z, so the car going +z has its left at +x),
+    // from the lane on the car's left to the one on its right at 30 km/h.
+    Road twoLanes = street({0, 400}, {0, -400}, 7, 2);
+    twoLanes.backward = 0;
+    const auto against = network({twoLanes});
+    const float offset = twoLanes.laneOffset(1, 0);
+    Route across;
+    for (int z = -300; z < 300; ++z) {
+        const float t = clamp((float(z) + 100) / 20, 0.f, 1.f);
+        across.append({mix(offset, -offset, t), float(z)});
+    }
+    const auto moveRight = [&](int indicator) {
+        auto game = std::make_unique<Game>(catalog, against);
+        prepare(*game);
+        driveAlong(*game, across, 0, across.length() - 1, 30, [&](float) { return indicator; });
+        return countOmissions(*game);
+    };
+    require(moveRight(1) == 0 && moveRight(0) == 1,
+            "going the wrong way, lanes count from the car's left: a move right needs the right indicator");
 }
 
 void checkRenumbering(const Catalog& catalog) {
