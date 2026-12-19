@@ -168,6 +168,23 @@ assets:
     inputs: [bus-textures]
     docs: [knowledge/large-vehicles-blender.md]
 
+  - id: monorail-car
+    name: 懸垂式モノレールの車
+    purpose: >-
+      千葉都市モノレールの軌道桁の下にぶら下がって走る車（2 両編成の 1 両。ゲームは同じ車を向きを変えて 2 両つなぐ）。丸い先頭と大きな前面窓、
+      桁のすき間を通る吊り下げ部。ゲームが車体とガラスをインスタンス描画する。
+    kind: model
+    files: [public/models/monorail_car.glb]
+    generator: { script: scripts/blender/monorail_car.py, recipe: make-monorail-car-model }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング。形は懸垂式（サフェージュ式）の車の一般的な形、寸法は 0形の公表値（全長 15,400 mm・車体長 14,800 mm・車体幅 2,580 mm・全高 3,085 mm、
+      ja.wikipedia.org「千葉都市モノレール0形電車」）と仮定（吊り下げ 3.6 m・台車中心間 9.0 m、src/world/railViaductAssumptions.ts）。塗装は架空（白・海緑の帯・黒い窓帯）で、
+      実在の事業者の塗装・シンボルマーク・社名・車両番号・行先の文字は入れていない。外部の 3D 素材・写真は使っていない）
+    license: repo
+    used_by: [src/world/monorailTrains.ts]
+    docs: [knowledge/rail-viaducts.md]
+
   - id: truck-10t
     name: 大型トラック（10t 級 3 軸ウイング車）
     purpose: 交通に混ざって走る 10t 級のアルミウイング車。

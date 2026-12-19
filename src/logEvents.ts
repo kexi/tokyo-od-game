@@ -182,6 +182,8 @@ export const LOG_EVENTS = {
   prewarm_failed: failedWith(),
   /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
   rooftop_model_failed: failedWith(),
+  /** src/world/monorailTrains.ts could not load public/models/monorail_car.glb: no monorail trains run. */
+  monorail_model_failed: failedWith(),
   /** src/world/rooftops.ts could not read a tile's roofs: they stay bare, the rest goes on. */
   rooftop_read_failed: failedWith(),
   /** src/world/streetTrees.ts could not load public/models/street_trees.glb: no trees are drawn. */
@@ -823,6 +825,19 @@ export const LOG_EVENTS = {
     overRail: count,
     underRoof: count,
     crossingsGuessed: count,
+  }),
+  /**
+   * The monorail's trains were put on a build's tracks (monorailTrains.ts): the joined routes, the
+   * trains carried over from the last build, those placed by the timetable on routes none was carried
+   * to, and the station stops on the routes; with ?monorailAt, how far (m) the held set's point was
+   * off the line it was put on.
+   */
+  monorail_trains_placed: info({
+    routes: count,
+    carried: count,
+    seeded: count,
+    stops: count,
+    heldOff: z.number().nullable(),
   }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck
