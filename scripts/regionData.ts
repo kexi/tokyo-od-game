@@ -5,8 +5,10 @@
 // `--region <id>` it builds that region alone and leaves the others' tiles as they are, byte for
 // byte: the committed layers are of mixed vintages (signals and landuse from one OSM extract, regs
 // from one JARTIC month), and rebuilding the 23 wards to add 千葉市中央区 would move every one of
-// them at once. The region's tiles, extract and month are recorded under `regions.<id>` of the
-// folder's meta.json; the game reads only `tiles` (src/world/regulations.ts), which lists them all.
+// them at once. Which region a tile is is told by where it is (tileRegion: the region whose box is
+// nearest), so a folder rebuilt whole needs no record to be added to later; the region's extract and
+// month are kept under `regions.<id>` of the folder's meta.json. The game reads only `tiles`
+// (src/world/regulations.ts), which lists them all.
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,6 +28,10 @@ export type RegionRun = {
 export function regionRun(argv: readonly string[] = process.argv.slice(2)): RegionRun {
   const at = argv.findIndex((a) => a === "--region" || a.startsWith("--region="));
   const id = at < 0 ? null : argv[at].includes("=") ? argv[at].split("=")[1] : argv[at + 1];
+  // A --region without its id must not fall back to every region: that run rewrites every folder.
+  const isMissingId = at >= 0 && (!id || id.startsWith("--"));
+  if (isMissingId)
+    throw new Error(`--region needs a region id (${PLAY_REGIONS.map((r) => r.id).join(", ")})`);
   const regions = id ? [playRegion(id as RegionId)] : PLAY_REGIONS;
   return {
     regions,
@@ -44,17 +50,40 @@ export function withoutRegionArgs(argv: readonly string[] = process.argv.slice(2
   return out;
 }
 
-type FolderMeta = {
-  tiles: string[];
-  regions?: Record<string, { tiles: string[] } & Record<string, unknown>>;
-};
+type FolderMeta = { tiles: string[]; zoom?: number; regions?: Record<string, Record<string, unknown>> };
+
+/** The latitude the degrees of longitude are shrunk at to compare distances (the regions' middle). */
+const COS_LAT = Math.cos((35.65 * Math.PI) / 180);
+
+/** How far (degrees of latitude) a point is from a box: 0 inside. */
+function boxDistance(box: PlayRegion["box"], lat: number, lon: number): number {
+  const dLat = Math.max(box.minLat - lat, 0, lat - box.maxLat);
+  const dLon = Math.max(box.minLon - lon, 0, lon - box.maxLon) * COS_LAT;
+  return Math.hypot(dLat, dLon);
+}
 
 /**
- * Writes one region's tiles into `dir`, whose other tiles stay: the tiles this region wrote last
- * time (meta.json `regions.<id>.tiles`) are removed, the new ones written, and meta.json's `tiles`
- * becomes the others' (in their order) followed by the region's. `provenance` (the extract's time,
- * the JARTIC month…) is kept beside the region's tiles. Refuses a tile another region already
- * has: the regions' boxes are apart, so one would mean a box drawn over another.
+ * The region a slippy-map tile `x-y` at `zoom` is of: the one whose box is nearest to the tile's
+ * middle. Why by place and not by a record of who wrote it: a folder rebuilt whole (no --region)
+ * keeps no such record, and the next --region run must still know which tiles are its own. The
+ * boxes are about 13 km apart, so the line between the 23 wards and 千葉市中央区 runs near 140.0°E.
+ */
+export function tileRegion(key: string, zoom: number): RegionId {
+  const [x, y] = key.split("-").map(Number);
+  const n = 2 ** zoom;
+  const lon = ((x + 0.5) / n) * 360 - 180;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n))) * 180) / Math.PI;
+  let best = PLAY_REGIONS[0];
+  for (const r of PLAY_REGIONS) if (boxDistance(r.box, lat, lon) < boxDistance(best.box, lat, lon)) best = r;
+  return best.id;
+}
+
+/**
+ * Writes one region's tiles into `dir`, whose other tiles stay byte for byte: the folder's tiles of
+ * this region (tileRegion) are removed, the new ones written, and meta.json's `tiles` becomes the
+ * others' (in their order) followed by the region's. A new tile nearer another region's box (a long
+ * regulation line or a park running off towards the 23 wards) is left out: it is that region's to
+ * write. `provenance` (the extract's time, the JARTIC month…) goes under `regions.<id>`.
  */
 export async function writeRegionTiles(
   dir: string,
@@ -66,35 +95,31 @@ export async function writeRegionTiles(
   if (!existsSync(metaPath))
     throw new Error(`${metaPath}: no folder to add ${region} to (build it whole first)`);
   const meta = JSON.parse(await readFile(metaPath, "utf8")) as FolderMeta & Record<string, unknown>;
-  const previous = new Set(meta.regions?.[region]?.tiles ?? []);
-  const others = meta.tiles.filter((k) => !previous.has(k));
-  const otherSet = new Set(others);
-  const clash = [...tiles.keys()].filter((k) => otherSet.has(k));
-  if (clash.length > 0)
-    throw new Error(`${dir}: ${region}'s tiles ${clash.slice(0, 5).join(", ")} are another region's`);
+  const zoom = meta.zoom ?? 14;
+  const isOwn = (key: string) => tileRegion(key, zoom) === region;
+  const previous = meta.tiles.filter(isOwn);
+  const others = meta.tiles.filter((k) => !isOwn(k));
+  const keys = [...tiles.keys()].filter(isOwn);
   for (const key of previous) await rm(join(dir, `${key}.json`), { force: true });
   await mkdir(dir, { recursive: true });
-  for (const [key, json] of tiles) await writeFile(join(dir, `${key}.json`), json);
-  const keys = [...tiles.keys()];
-  const next = {
-    ...meta,
-    tiles: [...others, ...keys],
-    regions: { ...meta.regions, [region]: { ...provenance, tiles: keys } },
-  };
+  for (const key of keys) await writeFile(join(dir, `${key}.json`), tiles.get(key) as string);
+  const next = { ...meta, tiles: [...others, ...keys], regions: { ...meta.regions, [region]: provenance } };
   await writeFile(metaPath, JSON.stringify(next));
   log("region_tiles_written", {
     dir,
     region,
     tiles: keys.length,
-    removed: previous.size,
+    removed: previous.length,
     kept: others.length,
+    leftOut: tiles.size - keys.length,
   });
 }
 
 /**
  * The rows of a one-file list with those of `region` replaced: the rows whose point is in the
- * region's box are dropped and those of `rows` in it appended after the others, which keep their order. Why by
- * the box: the files carry no region, and the regions' boxes are apart.
+ * region's box are dropped and those of `rows` in it appended after the others, which keep their
+ * order (a list kept sorted is sorted again by its writer). Why by the box: the files carry no
+ * region, and the regions' boxes are apart.
  */
 export function replaceRegionRows<T>(
   existing: readonly T[],

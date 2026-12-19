@@ -78,6 +78,9 @@ export function prefectureOf(ward: string): string {
 const regionOfWard = (ward: string): PlayRegion =>
   PLAY_REGIONS.find((r) => r.wards.includes(ward)) ?? PLAY_REGIONS[0];
 
+/** Whether a ward of areas.json is one of another region than the 23 wards (千葉市中央区). */
+export const isOtherRegionWard = (ward: string): boolean => regionOfWard(ward).id !== "tokyo23";
+
 /**
  * The region of a place named ward first ("千葉市中央区富士見二丁目", "千代田区丸の内一丁目", as main.ts
  * names the car's place): the one with a ward the name starts with, else the 23 wards' (an unknown

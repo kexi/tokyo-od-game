@@ -1939,7 +1939,7 @@ export const LOG_EVENTS = {
   osm_layer_unchanged: info({ layer: z.string(), tiles: count }),
   /**
    * One play region's tiles written into a folder that keeps the other regions' (scripts/regionData.ts,
-   * a pipeline run with --region): its tiles, those of its last run removed, the other regions' kept.
+   * a pipeline run with --region): its tiles, its old ones removed, the other regions' kept, and the new tiles left out as nearer another region's box.
    */
   region_tiles_written: info({
     dir: z.string(),
@@ -1947,6 +1947,7 @@ export const LOG_EVENTS = {
     tiles: count,
     removed: count,
     kept: count,
+    leftOut: count,
   }),
   /** One play region's rows of a one-file list replaced (police.json, places.json…, --region runs). */
   region_rows_written: info({ file: z.string(), region: z.string(), rows: count, kept: count }),

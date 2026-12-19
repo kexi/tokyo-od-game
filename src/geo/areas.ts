@@ -6,6 +6,8 @@
  * File format (public/data/areas.json): coordinates are integers in 1e-5° units, each ring
  * delta-encoded, to keep ~3,200 polygons around 1 MB before gzip.
  */
+import { isOtherRegionWard } from "./playArea";
+
 export type AreaFile = {
   source: string;
   wards: string[];
@@ -27,14 +29,11 @@ export type AreaFile = {
  * not by index: the other regions' wards are named in playArea.ts, the 23 wards nowhere in src.
  */
 export function tokyo23Only(file: AreaFile): AreaFile {
-  const others = new Set(PLAY_REGIONS.flatMap((r) => r.wards));
-  return { ...file, towns: file.towns.filter((t) => !others.has(file.wards[t.w])) };
+  return { ...file, towns: file.towns.filter((t) => !isOtherRegionWard(file.wards[t.w])) };
 }
 
 /** density: residents per km²; dayDensity: people there in the daytime per km². */
 export type AreaHit = { ward: string; town: string; density: number; dayDensity: number };
-
-import { PLAY_REGIONS } from "./playArea";
 
 const Q = 1e5;
 const CELL = 1000; // 0.01° grid cells in 1e-5° units

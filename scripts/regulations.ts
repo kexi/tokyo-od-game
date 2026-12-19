@@ -22,7 +22,7 @@ import type { OrbisEntry } from "../src/world/orbisData.ts";
 import { isAllDay as alwaysOn, writeTime, type RuleTime } from "../src/world/ruleTime.ts";
 import { unzip } from "./shapefile.ts";
 import { log, warn } from "../src/log.ts";
-import { inBox, type RegionId } from "../src/geo/playArea.ts";
+import { inBox, playRegion, type RegionId } from "../src/geo/playArea.ts";
 import { regionRun, replaceRegionRows, withoutRegionArgs, writeRegionTiles } from "./regionData.ts";
 
 const ROOT = join(import.meta.dirname, "..", "public", "data");
@@ -33,23 +33,35 @@ const JARTIC_BASE = "https://www.jartic.or.jp/d/opendata";
 const OSM_EXTRACT = "https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf";
 const OSM_CACHE = join(import.meta.dirname, "..", ".cache", "osm", "kanto-latest.osm.pbf");
 /**
- * Each play region's JARTIC file (typeD, by 都道府県): its target id in the index, its cache, and the
- * order its 一方通行 (11) coordinates run in, which the 都道府県 do not agree on (the 方向 column is
- * empty in both): 警視庁's run against the permitted direction (98 % of the 9,126 records matched to
- * an OSM one-way within 12 m), 千葉県警's along it (2026-12-19, typeD 2026年10月, 千葉市中央区's box:
- * of the 764 records, 523 have a parallel OSM one-way within 12 m; taken as they are, 466 = 89 % run
- * along OSM's direction and 57 against it; 240 have none near). The file's rows are kept within that region's box only.
+ * Each play region's JARTIC file (typeD, by 都道府県), its target id in the index and its cache, and
+ * where the 都道府県 write their records differently:
+ * - `onewayOrder`: the order a 一方通行 (11)'s coordinates run in when its 指定・禁止方向の別コード is
+ *   empty. The column says it per record (1 = the coordinates give the 禁止方向, 2 = the 指定方向),
+ *   and that is what is read; this is only the fallback. 警視庁's are all 1 (the 23 wards' box,
+ *   16,199) and run against the permitted direction (98 % of the 9,126 matched to an OSM one-way
+ *   within 12 m); 千葉県警's are all 2 (千葉市中央区's box, 764) and run along it (typeD 2026年10月:
+ *   523 have a parallel OSM one-way within 12 m, 466 = 89 % of them run its way, 57 against; 240
+ *   have none near, one is a single point).
+ * - `expresswayAbove`: the speed (km/h) above which a 最高速度 is taken as an expressway's, for a file
+ *   that does not name them 「最高速度（自動車道）」 as 警視庁 does (千葉県警's 京葉道路 is 80 km/h in
+ *   「最高速度(区間)」). null: by the name alone, so the 23 wards' rows do not depend on it.
+ * The file's rows are kept within that region's box only.
  */
-const JARTIC_TARGETS: Record<RegionId, { id: string; cache: string; onewayOrder: "against" | "along" }> = {
+const JARTIC_TARGETS: Record<
+  RegionId,
+  { id: string; cache: string; onewayOrder: "against" | "along"; expresswayAbove: number | null }
+> = {
   tokyo23: {
     id: "R13",
     cache: join(import.meta.dirname, "..", ".cache", "jartic", "typeD_tokyo.zip"),
     onewayOrder: "against",
+    expresswayAbove: null,
   },
   "chiba-chuo": {
     id: "R12",
     cache: join(import.meta.dirname, "..", ".cache", "jartic", "typeD_chiba.zip"),
     onewayOrder: "along",
+    expresswayAbove: 60,
   },
 };
 const CACHE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
@@ -143,7 +155,7 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
 
   const tiles = new Map<string, Tile>();
   /** The order the file being read gives its 一方通行 coordinates in (JARTIC_TARGETS). */
-  let onewayOrder: "against" | "along" = "against";
+  let target = JARTIC_TARGETS.tokyo23;
   const tile = (key: string) => {
     let t = tiles.get(key);
     if (!t) {
@@ -182,14 +194,17 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
       target: string;
       exempt: string;
       key: string;
+      /** 指定・禁止方向の別コード: 1 the coordinates give the 禁止方向, 2 the 指定方向, "" not said. */
+      direction: string;
     },
   ): boolean => {
     const at = (i: number) => tile(`${tx(coords[i])}-${ty(coords[i + 1])}`);
     if (code === "11") {
-      // Into travel order: 警視庁's coordinates run AGAINST the permitted direction, so they are
-      // reversed; 千葉県警's run along it (JARTIC_TARGETS, both checked against OSM).
+      // Into travel order: coordinates that give the 禁止方向 (警視庁's) are reversed, those that give
+      // the 指定方向 (千葉県警's) kept (JARTIC_TARGETS, both checked against OSM).
       const travel: number[] = [];
-      if (onewayOrder === "along") travel.push(...coords);
+      const isAlong = extra.direction === "2" || (extra.direction !== "1" && target.onewayOrder === "along");
+      if (isAlong) travel.push(...coords);
       else for (let i = coords.length - 2; i >= 0; i -= 2) travel.push(coords[i], coords[i + 1]);
       for (const key of tilesOf(travel)) tile(key).oneway.push([...writeTime(time), ...coarse(travel)]);
       return true;
@@ -220,7 +235,8 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
       // 千葉県警 names its expressway limits as any other (「最高速度(区間)」, 80 km/h on 京葉道路):
       // above 60 km/h is taken as one too. 警視庁's file has no such limit not named 自動車道 in the
       // 23 wards' box (typeD 2026年10月: 17 over 60, all 自動車道), so the 23 wards keep the same rows.
-      const isExpressway = name.includes("自動車道") || limit > 60;
+      const isFast = target.expresswayAbove !== null && limit > target.expresswayAbove;
+      const isExpressway = name.includes("自動車道") || isFast;
       if (!limit || isExpressway) return false;
       const isArea = code === "114" || shape === "3";
       for (const key of tilesOf(coords))
@@ -289,8 +305,7 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
   const skipped: Record<string, Record<string, number>> = {};
   const closureSkipped: Record<string, number> = {};
   for (const region of RUN.regions) {
-    const target = JARTIC_TARGETS[region.id];
-    onewayOrder = target.onewayOrder;
+    target = JARTIC_TARGETS[region.id];
     const entry = typeD.targetList.find((t) => t.id === target.id);
     if (!entry) throw new Error(`JARTIC typeD ${target.id} entry not found`);
     log("jartic_download", { month: typeD.targetMonth, link: entry.link, region: region.id });
@@ -358,6 +373,7 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
           target: use.target,
           exempt: ["A", "B", "C", "D"].map((c) => cell(`除外車両コード1_${c}`)).join("|"),
           key: cell("ユニークキー"),
+          direction: cell("指定・禁止方向の別コード"),
         },
       );
       if (kept) counts[code] = (counts[code] ?? 0) + 1;
@@ -727,16 +743,18 @@ async function writeRows<T extends Record<string, unknown[]>>(
       replaceRegionRows(existing[key] ?? [], rows, region, pointOf),
     ]),
   );
-  // The keys in the file's order (stations, centres, orbis), so its diff is the rows alone.
-  const ordered = Object.fromEntries(Object.keys(existing).map((k) => [k, merged[k] ?? existing[k]]));
+  // The keys in the file's order (stations, centres, orbis), so its diff is the rows alone; a key the
+  // file does not have yet goes after them.
+  const keys = [...Object.keys(existing), ...Object.keys(built).filter((k) => !(k in existing))];
+  const ordered = Object.fromEntries(keys.map((k) => [k, merged[k] ?? existing[k]]));
   await writeFile(path, JSON.stringify(ordered));
-  const rows = Object.values(built).reduce((n, list) => n + list.length, 0);
-  log("region_rows_written", {
-    file: name,
-    region,
-    rows,
-    kept: Object.values(ordered).reduce((n, l) => n + (l as unknown[]).length, 0) - rows,
-  });
+  const all = Object.values(ordered).flat() as unknown[];
+  const box = playRegion(region).box;
+  const rows = all.filter((row) => {
+    const [lon, lat] = pointOf(row);
+    return inBox(box, lat, lon);
+  }).length;
+  log("region_rows_written", { file: name, region, rows, kept: all.length - rows });
 }
 
 /** [lon, lat, …] rows (stations, hydrants, schools) and オービス entries (`lon`, `lat`). */
@@ -772,6 +790,15 @@ if (RUN.only && (!only || only === "jartic")) {
       fetchedAt: new Date().toISOString(),
       zoom: Z,
       tiles: [...tiles.keys()],
+      // The other regions' files, of the same edition here (the credits name 千葉県's from this).
+      regions: Object.fromEntries(
+        RUN.regions
+          .filter((r) => r.id !== "tokyo23")
+          .map((r) => [
+            r.id,
+            { targetMonth: month, releaseDay: release, fetchedAt: new Date().toISOString() },
+          ]),
+      ),
     }),
   );
 }

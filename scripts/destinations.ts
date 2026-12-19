@@ -841,8 +841,8 @@ async function main(): Promise<void> {
     items: rows,
   };
   // One item per line: still compact, and a re-run's diff shows which places changed. A --region
-  // run replaces that region's rows alone, after the others (regionData.ts): the ids (the index in
-  // the file) of the others stay.
+  // run replaces that region's rows alone and sorts the file again (regionData.ts), so the others'
+  // rows are the same but their index (a Destination's id, kept by no save) may move.
   await writeItemsFile(OUT, body, RUN, (r) => [r[2], r[1]], { generatedAt: body.generatedAt }, compareRows);
   await writeFile(LICENSE_OUT, ODBL_NOTICE);
   const counts: Record<string, number> = {};

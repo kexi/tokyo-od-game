@@ -24,6 +24,7 @@
 // for them: it is one more source to credit and pin for six towns, none of them a busy street.
 
 import type { AreaFile } from "../src/geo/areas.ts";
+import { isOtherRegionWard } from "../src/geo/playArea.ts";
 
 export const DAYTIME_CSV_URL = "https://www.toukei.metro.tokyo.lg.jp/tyukanj/2020/tj20zv1100.csv";
 /** The file of 2026-01-15 (last-modified), 813,425 bytes. */
@@ -193,13 +194,6 @@ export type DaytimeStats = {
 };
 
 /**
- * Whether a ward index of areas.json is one of the 23 wards: they are its first 23, in 市区町村コード order
- * (index + 101 is the code, csv.ts WARD_NAMES). Wards after them are of other regions (千葉市中央区,
- * src/geo/playArea.ts), whose codes would clash with Tokyo's (千葉市中央区 is 101 of 千葉県).
- */
-const isTokyoWard = (w: number) => w < 23;
-
-/**
  * Sets every town's `dd` (people in the daytime per km², rounded): the table's 昼間人口 over the area of
  * its areas.json polygons (the table's own 面積 is rounded to 0.01 km², too coarse for a small town),
  * or, where the table has "-" (or no row at all), `d` × the ward's day/night ratio. A name with several polygons (四谷,
@@ -207,6 +201,10 @@ const isTokyoWard = (w: number) => w < 23;
  * the keys, so the file's diff is the new field alone.
  */
 export function addDaytimeDensity(file: AreaFile, table: DaytimeTable): DaytimeStats {
+  // The 23 wards are areas.json's first 23, in 市区町村コード order (index + 101 is the code, csv.ts
+  // WARD_NAMES). The other regions' wards come after them (千葉市中央区, src/geo/playArea.ts), and
+  // their codes would clash with Tokyo's (千葉市中央区 is 101 of 千葉県): they are not in the table.
+  const isTokyoWard = (w: number) => !isOtherRegionWard(file.wards[w]);
   const areaByKey = new Map<string, number>();
   for (const t of file.towns) {
     if (!isTokyoWard(t.w)) continue;
