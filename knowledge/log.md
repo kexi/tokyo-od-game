@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- **Update**: [千葉ポートタワー](chiba-port-tower-blender.md) に「2 回目の見比べ」を追記。展望フロアの明暗が写真と逆だったのを直し、屋上の笠木を明るくし、金属度を下げても 2 面の差は出なかった（測った比）ことを記録した。
 - [千葉城（千葉市立郷土博物館）を作る](chiba-castle-blender.md) を追加。亥鼻公園の郷土博物館を scripts/blender/chiba_castle.py で作り、PLATEAU の箱を隠した。4 層 5 階・SRC（依頼時の前提の訂正）、高さ 30.6 m（PLATEAU）、隠す輪の落とし穴を記録した。
 - [林の木](wood-trees.md) を追加。OSM の林の面（natural=wood・landuse=forest）にカメラの周りで木を植えるルール（scripts/woods.ts・woodTrees.ts）を足し、亥鼻公園と東京の公園で前後を撮った。
 - [千葉市中央区を写真に寄せる](chiba-lookdev.md) を追加。参照写真と同じ位置の視点で 3 周撮り、駅ビル・千葉港の浮き、撮影の影、雲、屋根を直し、残りを記録した。

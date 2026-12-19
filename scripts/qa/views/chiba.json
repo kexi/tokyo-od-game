@@ -253,6 +253,47 @@
             "compare": "芝地と松、タワー（高さ 125 m、ハーフミラー、模型 chiba_port_tower）、空"
           },
           "note": "参照写真: .qa/chiba/refs/port-tower-park.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-port-tower-full",
+          "camera": "free",
+          "eye": {
+            "lat": 35.599405,
+            "lon": 140.099066,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6004131,
+            "lon": 140.0978539,
+            "h": 64.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "ref-port-tower と同じ位置から塔の全体（避雷針 137.25 m まで）",
+            "compare": "短い対角線の方から見た 120° の角と 2 面の明るさの差（日の当たる南の面が明るい）、展望フロアの帯が鏡のガラスより明るく透けて見えること、屋上の手すり・機械・マスト"
+          },
+          "note": "参照写真: .qa/chiba/refs/port-tower-park.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "port-tower-ne",
+          "camera": "free",
+          "eye": {
+            "lat": 35.60243,
+            "lon": 140.10082,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6004131,
+            "lon": 140.0978539,
+            "h": 60.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "塔の長い対角線の延長（方位 50°、北東 350 m）から",
+            "compare": "60° の鋭い角が手前に来て 2 面がどちらも細く見える。正方形の塔なら角の両側が同じ幅になる"
+          }
         }
       ]
     },
