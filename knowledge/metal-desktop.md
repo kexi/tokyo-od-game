@@ -6,7 +6,12 @@ tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
+updated: { by: codex, at: 2026-12-14T20:36:03Z }
 verified:
+  - { by: "process:desktop-title-visible", at: 2026-12-14T20:35:17Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-14T20:34:34Z }
+  - { by: "process:desktop-background-smoke", at: 2026-12-14T20:34:14Z }
+  - { by: "process:ctest-first-frame", at: 2026-12-14T20:34:11Z }
   - { by: "process:metal-views-4d63e2a8", at: 2026-12-13T21:00:40Z }
   - { by: "process:ctest-macos", at: 2026-12-13T21:05:12Z }
   - { by: "process:city-routes-replay", at: 2026-12-13T21:13:35Z }
@@ -17,6 +22,10 @@ verified:
   - { by: "process:vitest", at: 2026-12-13T21:02:23Z }
 sources:
   - { resource: native/README.md }
+  - { resource: native/src/Platform.cpp }
+  - { resource: native/src/Platform.hpp }
+  - { resource: native/src/Render.cpp }
+  - { resource: native/schemas/log.schema.json }
   - { resource: native/src/GpuDriven.cpp }
   - { resource: native/src/Drive.metal }
   - { resource: native/src/Cull.metal }
@@ -37,6 +46,16 @@ sources:
 ---
 
 [起動・操作・API の手順](../native/README.md) と [多視点レビュー](review-loop.md) を併せて使う。以下の実測は M2 Max、macOS 27.2.1、SDK 27.2 の 1 台。初回のオンライン取得と、保存済み地図の検証は分ける。
+
+## 起動直後にウインドウが黒いとき
+
+実際に起動したアプリのログで `scene_installed`、`drawable_resized`、`desktop_first_frame` の順に確認する。最後のイベントは Metal にウインドウへの初回描画を送った時点で、画面への表示完了時刻は測っていない。同名の検証用ビルドがある場合は、アプリのパスと `session_start.build` を照合する。ログの `latest.jsonl` は後から起動した別のビルドを指すことがある。
+
+ウインドウが表示されていてもフォーカスを得ていないことがある。修正前の通常起動では、街の準備が終わってから描画先の初回設定まで約 43 秒かかった。`out/drive --smoke` は以前は常にフォーカスありで動作した。初回だけフォーカスなしにすると、修正前のループでは 5 秒待っても描画されずに失敗した。
+
+表示中はフォーカスを待たずにタイトルを 1 回描く。描画先を取得できなければ次回に再試行する。最小化中や非表示中は待つ。走行中にフォーカスを失ったときは一時停止画面を描いてから待つ。
+
+修正後の `out/drive --smoke` は 5 回とも `focused=false` のまま 1920 × 1080 の初回描画を開始から 1.07〜1.22 秒で送った。最初の 1 枚でメニューの時間と走行の tick が進まないことも検査する。通常のアプリでも `focused=false` で約 1.06 秒後に送り、クリックする前に街並みとタイトルと開始ボタンが表示されたことを画面で確認した。
 
 ## 描画の比較
 

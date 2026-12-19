@@ -408,18 +408,21 @@ export class TrafficControl {
     }));
   }
   /**
-   * How many of the standing poles within one of `areas` (a building tile's sphere: Buildings.onWalls)
-   * stand in a building standing now. The poles keep out of the buildings that stood when they were
+   * The standing poles within one of `areas` (a building tile's sphere: Buildings.onWalls; null:
+   * all) that stand in a building standing now (their feet). The poles keep out of the buildings that stood when they were
    * placed; those that came after (a slow CDN: 銀座 6 → 19 poles in walls) are looked at here.
    */
-  polesInBuildings(areas: ReadonlyArray<{ centre: Vector3; radius: number }>): number {
-    const near = this.standingPoles.filter(({ pos }) =>
-      areas.some(({ centre, radius }) => Math.hypot(pos.x - centre.x, pos.z - centre.z) < radius),
+  polesInBuildings(areas: ReadonlyArray<{ centre: Vector3; radius: number }> | null): Vector3[] {
+    const near = this.standingPoles.filter(
+      ({ pos }) =>
+        areas === null ||
+        areas.some(({ centre, radius }) => Math.hypot(pos.x - centre.x, pos.z - centre.z) < radius),
     );
-    if (near.length === 0) return 0;
+    if (near.length === 0) return [];
     const inBuilding = buildingProbe(this.world, this.buildingColliders());
-    return near.filter(({ pos }) => POLE_PROBE_HEIGHTS_M.some((h) => inBuilding(pos.x, pos.y + h, pos.z)))
-      .length;
+    return near
+      .filter(({ pos }) => POLE_PROBE_HEIGHTS_M.some((h) => inBuilding(pos.x, pos.y + h, pos.z)))
+      .map(({ pos }) => pos);
   }
   /** Where each signalled approach's 車両用 pole stands (its name plate hangs on its arm). */
   private poleOf = new Map<Approach, Vector3>();
@@ -452,6 +455,8 @@ export class TrafficControl {
     for (const m of p.material as Material[]) if (m !== plateBack) m.dispose();
   });
   private body: RAPIER.RigidBody | null = null;
+  /** The old models' collider while rebuildModels puts up the new ones. */
+  private leavingBody: RAPIER.RigidBody | null = null;
   private time = 0;
   /** The game's time of day in minutes after midnight (night windows), or null: daytime. */
   private minute: number | null = null;
@@ -528,8 +533,11 @@ export class TrafficControl {
     yield* this.buildModels(graph, regs.crossings);
     yield* this.buildNamePlates(graph, regs.junctionNames);
     this.update(this.time);
+    // What was kept drawn and not taken again goes now (retired by the pools).
     this.instances.end();
     this.platePool.end();
+    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
+    this.leavingBody = null;
   }
 
   /**
@@ -856,20 +864,30 @@ export class TrafficControl {
   }
 
   clear(reuse = false): void {
-    if (reuse) this.platePool.begin();
+    this.clearModels(reuse);
+    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
+    this.leavingBody = null;
+    this.controllers = [];
+    this.approaches = [];
+    this.bySegment.clear();
+  }
+
+  /**
+   * The models (poles, heads, plates, their collider) only: the approaches and plans stay.
+   * `isKeepingDrawn`: the old ones stay drawn (and solid) until the new ones are up (modelSteps).
+   */
+  private clearModels(reuse: boolean, isKeepingDrawn = false): void {
+    if (reuse) this.platePool.begin(!isKeepingDrawn);
     else this.platePool.clear();
-    if (reuse) this.instances.begin();
+    if (reuse) this.instances.begin(!isKeepingDrawn);
     else this.instances.clear();
     // Geometry and materials belong to the shared signal kit: only the instances go.
-    for (const m of this.meshes) {
-      this.scene.remove(m);
-    }
+    if (!isKeepingDrawn) for (const m of this.meshes) this.scene.remove(m);
     this.meshes = [];
     this.lamps = null;
     this.lampOwners = [];
     this.arrowLamps = null;
     this.arrowOwners = [];
-    this.controllers = [];
     this.pedLamps = null;
     this.pedOwners = [];
     this.signalPoles = [];
@@ -878,14 +896,22 @@ export class TrafficControl {
     this.crosswalkMouths = CrosswalkMouths.none;
     this.buttons = [];
     this.waitLamps = null;
-    for (const p of this.plates) {
-      this.scene.remove(p);
-    }
+    if (!isKeepingDrawn) for (const p of this.plates) this.scene.remove(p);
     this.plates = [];
-    if (this.body) this.world.removeRigidBody(this.body);
+    if (this.body && isKeepingDrawn) this.leavingBody = this.body;
+    else if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
-    this.approaches = [];
-    this.bySegment.clear();
+  }
+
+  /**
+   * The models again for the same network: its approaches, controllers and plans stay (so do the
+   * lights' phases), the poles are sited round the buildings standing now. For buildings that came
+   * over poles after the streets were built (main.ts), without building the streets again.
+   */
+  rebuildModels(graph: RoadGraph, regs: AppliedRegulations): Generator<void | boolean> {
+    // Kept drawn meanwhile: the steps run over many frames, and the signals would be gone for them.
+    this.clearModels(true, true);
+    return this.modelSteps(graph, regs);
   }
 
   // ---------- construction ----------
@@ -1704,6 +1730,9 @@ export class TrafficControl {
       for (let i = 0; i < arrowLamps.length; i++) arrowMesh.setColorAt(i, LAMP_OFF);
       this.arrowLamps = arrowMesh;
     }
+    // Lit as now before the frame is drawn: made unlit, every light went dark for a frame (the
+    // Mac, each re-placing of the poles: main.ts replacePoles).
+    this.update(this.time, true);
     yield true;
     const stop = this.instanced(kit.pedLamp, kit.pedStop, pedStops, false);
     const go = this.instanced(kit.pedLamp, kit.pedGo, pedGos, false);
@@ -1712,12 +1741,14 @@ export class TrafficControl {
       go.setColorAt(i, LAMP_OFF);
     }
     this.pedLamps = { stop, go };
+    this.update(this.time, true);
     yield true;
     if (boxes.length === 0) return;
     yield* this.instancedPart(kit.buttonBox, boxes, true);
     const wait = this.instanced(kit.waitLamp, kit.waitLens, waitLamps, false);
     for (let i = 0; i < waitLamps.length; i++) wait.setColorAt(i, LAMP_OFF);
     this.waitLamps = wait;
+    this.update(this.time, true);
     yield true;
   }
 

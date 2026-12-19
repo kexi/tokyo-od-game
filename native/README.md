@@ -116,7 +116,7 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 | `just check-mac`              | `test-mac`、`lint-mac`、実機での Metal 読み戻しとログ検査                |
 | `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化        |
 | `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                       |
-| `out/drive --smoke`           | ウインドウを開いて入力、走行、リサイズを試し、自動で閉じる               |
+| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる         |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 

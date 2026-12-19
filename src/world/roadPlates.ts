@@ -7,10 +7,11 @@ export class RoadPlates {
 
   constructor(private readonly dispose: (mesh: Mesh) => void) {}
 
-  begin(): void {
+  /** `isHiding` false: the plates stay up until taken again, or until end() retires them. */
+  begin(isHiding = true): void {
     for (const entry of this.entries) {
       entry.used = false;
-      entry.mesh.removeFromParent();
+      if (isHiding) entry.mesh.removeFromParent();
     }
   }
 

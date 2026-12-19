@@ -145,6 +145,8 @@ export class GuideSigns {
   private faceGeometry: BufferGeometry | null = null;
   private layerVersion = -1;
   private body: RAPIER.RigidBody | null = null;
+  /** The old boards' collider while a rebuild that keeps them drawn puts up the new ones. */
+  private leavingBody: RAPIER.RigidBody | null = null;
   private readonly tiles = new Map<string, Promise<RouteTile | null>>();
   /**
    * The OSM route numbers and street names matched to the graph's segments and the junction names
@@ -281,11 +283,12 @@ export class GuideSigns {
     work = new FrameWork(),
     signalArms: SignalArm[] = [],
     kerb: KerbLine = KerbLine.none,
+    isKeepingDrawn = false,
   ): Promise<void> {
     const generation = ++this.generation;
-    this.clear(true);
+    this.clear(true, isKeepingDrawn);
     if (!graph) {
-      this.instances.end();
+      this.endBuild();
       return Promise.resolve();
     }
     const guideApproaches: GuideApproach[] = approaches
@@ -306,7 +309,7 @@ export class GuideSigns {
       // The nav panel reads them too, even when the boards' model or places failed to load.
       this.roadInfo = { graph, routes, names };
       if (!this.kit || !this.places) {
-        this.instances.end();
+        this.endBuild();
         return;
       }
       const places: GuidePlace[] = localPlaces(this.places, frame);
@@ -332,7 +335,7 @@ export class GuideSigns {
       await work.yield();
       await work.run(this.build(this.kit));
       await work.run(this.hideIntoDecks(graph));
-      this.instances.end();
+      this.endBuild();
       log("guide_signs_placed", {
         signs: this.plans.length,
         advance: junctionBoards.filter((p) => p.board.distance !== null).length,
@@ -451,19 +454,35 @@ export class GuideSigns {
     if (this.body) reanchorBody(this.body, matrix, rotation);
   }
 
-  clear(reuse = false): void {
+  /**
+   * `isKeepingDrawn`: the old boards stay drawn and solid, with their faces, until the new ones are
+   * up (endBuild).
+   */
+  clear(reuse = false, isKeepingDrawn = false): void {
     // Nothing stands until the next build: its faces may go to the deck boards meanwhile.
-    if (this.faces) faces().forget("guide");
-    if (reuse) this.instances.begin();
+    if (this.faces && !isKeepingDrawn) faces().forget("guide");
+    if (reuse) this.instances.begin(!isKeepingDrawn);
     else this.instances.clear();
-    for (const m of this.meshes) {
-      this.scene.remove(m);
-    }
+    if (!isKeepingDrawn) for (const m of this.meshes) this.scene.remove(m);
     this.meshes = [];
     this.faces = null;
     this.signs = [];
-    if (this.body) this.world.removeRigidBody(this.body);
+    if (!isKeepingDrawn) this.dropLeavingBody();
+    const isLeaving = isKeepingDrawn && this.leavingBody === null;
+    if (this.body && isLeaving) this.leavingBody = this.body;
+    else if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
+  }
+
+  /** A build is up (or given up): what was kept drawn and not taken again goes. */
+  private endBuild(): void {
+    this.instances.end();
+    this.dropLeavingBody();
+  }
+
+  private dropLeavingBody(): void {
+    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
+    this.leavingBody = null;
   }
 
   /**

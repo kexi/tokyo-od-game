@@ -12,6 +12,7 @@
 #include "KerbsideRules.hpp"
 #include "LaneClearance.hpp"
 #include "Models.hpp"
+#include "Platform.hpp"
 #include "Projection.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
@@ -58,6 +59,19 @@ void checkRoadFragments() {
     require(distance(clipped.front().back(), other.front().front()) < .001f &&
                 distance(clipped.back().front(), other.front().back()) < .001f,
             "buffered copies on adjacent tiles meet at the same projected points");
+}
+void checkDesktopFrames() {
+    require(desktopFrame(true, false, true) == DesktopFrame::PaintOnly,
+            "an unfocused launch paints the title without advancing the game");
+    require(desktopFrame(true, false, false) == DesktopFrame::Idle,
+            "a background window sleeps after its pending frame was submitted");
+    for (const bool pending : {false, true}) {
+        require(desktopFrame(true, true, pending) == DesktopFrame::Animate,
+                "a focused window advances and draws even if the title was already shown");
+        for (const bool focused : {false, true})
+            require(desktopFrame(false, focused, pending) == DesktopFrame::Idle,
+                    "hidden or minimized windows keep their pending frame until visible");
+    }
 }
 void checkSizes() {
     require(fitWindow(960, 540) == Resolution{1920, 1080} && fitWindow(1312, 738) == fullHD,
@@ -2066,6 +2080,7 @@ int main(int argc, char** argv) try {
     require(!catalog.search({}, "Tokyo", true).empty(), "search by English station name");
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
+    checkDesktopFrames();
     checkSizes();
     checkProjection();
     checkClosures();

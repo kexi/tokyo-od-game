@@ -145,6 +145,9 @@
     "height": {
       "type": "number"
     },
+    "focused": {
+      "type": "boolean"
+    },
     "kind": {
       "type": "string"
     },
@@ -1294,6 +1297,17 @@
         "indexedDraws",
         "directIndexedDraws"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["desktop_first_frame"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["width", "height", "focused"]
     },
     {
       "properties": {
