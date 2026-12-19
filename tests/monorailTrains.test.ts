@@ -6,9 +6,11 @@ import {
   carPoses,
   chainTracks,
   reseat,
+  MIN_RUN,
   seedTrains,
   setLength,
   stepTrain,
+  timetablePhase,
   trainPoint,
   type RouteTrack,
   type Train,
@@ -119,6 +121,26 @@ describe("trains on a route", () => {
       return t.d;
     });
     expect(later.map((d) => d.toFixed(3))).toEqual(stepped.map((d) => d.toFixed(3)));
+  });
+});
+
+describe("which routes carry trains, and when they enter", () => {
+  it("runs none on a piece shorter than MIN_RUN (a crossover, a seam's stub at a junction)", () => {
+    const [stub] = buildRoutes([track(0, 0, 5, 0)]);
+    expect(stub.runs).toBe(false);
+    expect(seedTrains(stub, 0, 100, svc, CAR)).toEqual([]);
+    const [line] = buildRoutes([track(0, 0, MIN_RUN + 10, 0)]);
+    expect(line.runs).toBe(true);
+  });
+
+  it("shifts each route's timetable by its length and way, the same on every build of the same tiles", () => {
+    // The two tracks of a line, the same length (as round 千葉駅): their sets do not enter together.
+    const pair = () => buildRoutes([track(0, -2.75, 640, -2.75), track(640, 2.75, 0, 2.75)]);
+    const routes = pair();
+    const phases = routes.map((r) => timetablePhase(r, 1000, svc));
+    expect(Math.abs(phases[0] - phases[1])).toBeGreaterThan(5);
+    const again = pair();
+    expect(again.map((r) => timetablePhase(r, 1000, svc))).toEqual(phases);
   });
 });
 

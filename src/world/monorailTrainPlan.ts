@@ -44,6 +44,10 @@ export type Route = {
   dir: 1 | -1;
   /** Where trains stop, as distance travelled from the route's entry end (ascending). */
   stops: number[];
+  /** Whether trains run on it: a route shorter than MIN_RUN (a crossover, a cut end) carries none. */
+  runs: boolean;
+  /** Seconds the route's timetable is shifted by, so the tracks' sets do not all enter at once. */
+  offset: number;
 };
 
 export type Train = {
@@ -65,6 +69,11 @@ export const JOIN = 1.5;
 const STRAIGHT_ENOUGH = 0.5;
 /** Station stretches shorter than this are not a stop (a roof's corner over the track). */
 const MIN_STATION = 20;
+/**
+ * Routes shorter than this carry no trains: the switches' crossovers and the 4–6 m pieces the tile
+ * seams leave at a junction (2 号線, 2026-12-19) would show a set appearing and gone at once.
+ */
+export const MIN_RUN = 120;
 /** Neighbouring tracks of one line are this far apart (GSI's 2813 lines round 千葉駅: 5–6 m). */
 const NEIGHBOUR_MIN = 2.5;
 const NEIGHBOUR_MAX = 9;
@@ -149,6 +158,10 @@ export function buildRoutes(
   const routes = chainTracks(tracks).map((chain) => joinChain(tracks, chain));
   for (const r of routes) r.dir = sideOfNeighbour(r, routes);
   for (const r of routes) r.stops = stopsOf(r, isStation);
+  // Keyed on the length (10 m steps) and the way it runs (which of the four quarters its entry → exit
+  // points to): the same tiles give the same shift on every build, and the two tracks of a line (often
+  // the same length, running opposite ways) do not have their sets side by side.
+  for (const r of routes) r.offset = hash01(Math.round(r.length / 10) * 4 + quarterOf(r));
   return routes;
 }
 
@@ -178,6 +191,8 @@ function joinChain(tracks: readonly RouteTrack[], chain: number[]): Route {
     length: s.at(-1) ?? 0,
     dir: 1,
     stops: [],
+    runs: (s.at(-1) ?? 0) >= MIN_RUN,
+    offset: 0,
   };
 }
 
@@ -270,6 +285,30 @@ function stopsOf(r: Route, isStation: (x: number, z: number) => boolean): number
   return travelled.toSorted((a, b) => a - b);
 }
 
+/** Which quarter (0–3: +x, −x, +z, −z) a route's entry → exit runs toward. */
+function quarterOf(r: Route): number {
+  const n = r.x.length - 1;
+  const dx = (r.x[n] - r.x[0]) * r.dir;
+  const dz = (r.z[n] - r.z[0]) * r.dir;
+  if (Math.abs(dx) >= Math.abs(dz)) return dx >= 0 ? 0 : 1;
+  return dz >= 0 ? 2 : 3;
+}
+
+/** A number in [0, 1) from an integer. */
+function hash01(n: number): number {
+  let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Seconds since the last set entered the route by its timetable (clock in s). */
+export function timetablePhase(r: Route, clock: number, svc: TrainService): number {
+  const t = clock + r.offset * svc.headway;
+  return ((t % svc.headway) + svc.headway) % svc.headway;
+}
+
 /** The distance along the route (from its first point) of a train's distance travelled. */
 export function alongOf(r: Route, d: number): number {
   return r.dir === 1 ? d : r.length - d;
@@ -342,7 +381,8 @@ export function seedTrains(
   carLength: number,
 ): Train[] {
   const trains: Train[] = [];
-  const phase = ((clock % svc.headway) + svc.headway) % svc.headway;
+  if (!r.runs) return trains;
+  const phase = timetablePhase(r, clock, svc);
   const out = r.length + setLength(carLength);
   for (let age = phase; ; age += svc.headway) {
     const t: Train = { route, d: 0, v: svc.cruise, dwell: 0, next: 0 };

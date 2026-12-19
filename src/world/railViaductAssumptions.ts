@@ -270,19 +270,19 @@ export const MONORAIL_PAINT: Assumption<{
   spanLength: number;
 }> = {
   value: {
-    side: [0.56, 0.565, 0.555],
-    top: [0.46, 0.46, 0.45],
-    soffit: [0.3, 0.295, 0.285],
-    pier: [0.56, 0.56, 0.55],
-    pierBase: [0.4, 0.395, 0.385],
+    side: [0.5, 0.505, 0.495],
+    top: [0.42, 0.42, 0.41],
+    soffit: [0.28, 0.275, 0.265],
+    pier: [0.5, 0.5, 0.49],
+    pierBase: [0.36, 0.355, 0.345],
     baseBand: 2.6,
     grime: 0.22,
-    variation: 0.04,
+    variation: 0.07,
     spanLength: 30,
   },
   verified: false,
   reason:
-    "仮定（見た目の規則）。参照写真（.qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg・ekimae-odori-1.jpg）で、桁と支柱は明るい灰白の塗装、桁の下面は日陰で一段暗く少し茶色がかり、側面の下の縁に汚れが溜まり、支柱の足元 2〜3 m は濃い灰の帯になっていた。値は前の 0.8（白く飛んだ）から、在来線のコンクリート（0.66）より少し暗い所へ下げ、画面の昼の日なたの画素で白く飛ばないことを見て決めた。スパンごとの濃淡は塗り替えの時期の違いの目安",
+    "仮定（見た目の規則）。参照写真（.qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg・ekimae-odori-1.jpg）で、桁と支柱は明るい灰白の塗装、桁の下面は日陰で一段暗く少し茶色がかり、側面の下の縁に汚れが溜まり、支柱の足元 2〜3 m は濃い灰の帯になっていた。値は前の 0.8（白く飛んだ）から、在来線のコンクリート（0.66）より暗い所へ下げた。画面の昼の日なたの支柱の画素を JPG で測り、0.56 では 225 前後で参照写真の日なたの柱（約 195）より明るかったので 0.5 にした。スパンごとの濃淡は塗り替えの時期の違いの目安",
 };
 
 /** Bogie centre to bogie centre of a monorail car (the car is posed on the track from these two points). */

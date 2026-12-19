@@ -5635,7 +5635,8 @@ async function main(): Promise<void> {
     env.update(dt, isDebugCameraPlaced ? camera.position : focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
     rooftops.update(camera, wall);
-    railViaducts.trains.update(camera, env.nowMs());
+    // Stepped by the frame's dt: the game clock runs 60× in the presets (GAME_TIME_SCALE).
+    railViaducts.trains.update(camera, dt);
     streetLights.update(dt, camera, env, wall);
     farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);

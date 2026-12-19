@@ -314,24 +314,6 @@
       "start": [35.6175, 140.1183],
       "views": [
         {
-          "id": "monorail-overhead",
-          "camera": "overhead",
-          "target": {
-            "point": {
-              "lat": 35.6168,
-              "lon": 140.1184,
-              "h": 0,
-              "ref": "ground"
-            }
-          },
-          "altitudeM": 70,
-          "pitchDeg": 40,
-          "bearingDeg": 200,
-          "expect": {
-            "geometry": "2 号線の 2 本の軌道桁と T 形の支柱、桁の下にぶら下がる車（2 両編成）"
-          }
-        },
-        {
           "id": "monorail-under",
           "camera": "free",
           "eye": {
@@ -372,6 +354,24 @@
             "compare": "車の形（丸い先頭・大きな前面窓・2 両編成）、屋根と桁の下面の間、吊り下げ部、架空の塗装（実在の塗装・ロゴ・文字なし）、桁と支柱の塗装の濃淡"
           },
           "note": "参照写真: .qa/chiba/refs/monorail-sakaecho.jpg（形と大きさの見比べ。塗装は架空）"
+        },
+        {
+          "id": "monorail-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.6168,
+              "lon": 140.1184,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 70,
+          "pitchDeg": 40,
+          "bearingDeg": 200,
+          "expect": {
+            "geometry": "2 号線の 2 本の軌道桁と T 形の支柱、桁の下にぶら下がる車（2 両編成）"
+          }
         }
       ],
       "params": {

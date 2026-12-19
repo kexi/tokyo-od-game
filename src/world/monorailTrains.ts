@@ -17,6 +17,7 @@ import {
 import { GLTFLoader } from "../gpu/gltf";
 import { log, warn } from "../log";
 import { sharedDraco } from "../render/draco";
+import { retireObject } from "../render/retire";
 import {
   buildRoutes,
   carPoses,
@@ -25,6 +26,7 @@ import {
   seedTrains,
   setLength,
   stepTrain,
+  timetablePhase,
   trainPoint,
   type Route,
   type RouteTrack,
@@ -92,7 +94,6 @@ export class MonorailTrains {
   private trains: Train[] = [];
   /** Seconds until the next set enters each route. */
   private untilNext: number[] = [];
-  private lastMs: number | null = null;
   private isPrewarming = false;
   /** Build frame → current frame (the group's transform), and back. */
   private readonly toCurrent = new Matrix4();
@@ -104,7 +105,7 @@ export class MonorailTrains {
   private readonly left = new Vector3();
 
   constructor(
-    private readonly scene: Scene,
+    scene: Scene,
     private readonly loadModel: () => Promise<Object3D> = loadCarModel,
   ) {
     this.group.name = "monorail-trains";
@@ -178,11 +179,10 @@ export class MonorailTrains {
     this.routes = buildRoutes(tracks, isStation);
     const carried = reseat(shown, this.routes, CAR);
     const clock = clockMs / 1000;
-    const phase = ((clock % svc.headway) + svc.headway) % svc.headway;
     const hasTrain = new Set(carried.map((t) => t.route));
     const seeded = this.routes.flatMap((r, k) => (hasTrain.has(k) ? [] : seedTrains(r, k, clock, svc, CAR)));
     this.trains = [...carried, ...seeded];
-    this.untilNext = this.routes.map(() => svc.headway - phase);
+    this.untilNext = this.routes.map((r) => svc.headway - timetablePhase(r, clock, svc));
     const heldOff = hold ? this.placeHeld(hold.x, hold.z) : null;
     log("monorail_trains_placed", {
       routes: this.routes.length,
@@ -232,11 +232,17 @@ export class MonorailTrains {
     this.group.applyMatrix4(matrix);
   }
 
-  update(camera: Camera, clockMs: number): void {
+  /**
+   * Move the trains on by the frame's dt (s) and draw them. Why the frame's dt and not the game
+   * clock's step: the clock runs GAME_TIME_SCALE (60×) in the presets, and the sets would run at
+   * 60 times their speed; the clock only sets the timetable's phase when trains are placed.
+   */
+  update(camera: Camera, dt: number): void {
     if (this.meshes.length === 0 || this.isPrewarming) return;
-    const dt = this.lastMs === null ? 0 : Math.max(0, Math.min(MOST_STEP, (clockMs - this.lastMs) / 1000));
-    this.lastMs = clockMs;
-    this.step(dt);
+    // No monorail loaded (all of Tokyo): nothing to step or upload.
+    const isEmpty = this.routes.length === 0 && this.meshes[0].count === 0;
+    if (isEmpty) return;
+    this.step(Math.max(0, Math.min(MOST_STEP, dt)));
     this.draw(camera);
   }
 
@@ -247,7 +253,7 @@ export class MonorailTrains {
     this.untilNext = this.untilNext.map((left, k) => {
       const next = left - dt;
       if (next > 0) return next;
-      this.trains.push({ route: k, d: 0, v: svc.cruise, dwell: 0, next: 0 });
+      if (this.routes[k].runs) this.trains.push({ route: k, d: 0, v: svc.cruise, dwell: 0, next: 0 });
       return next + svc.headway;
     });
   }
@@ -271,6 +277,8 @@ export class MonorailTrains {
         count++;
       }
     }
+    const wasEmpty = this.meshes[0].count === 0;
+    if (count === 0 && wasEmpty) return;
     for (const mesh of this.meshes) {
       mesh.count = count;
       mesh.visible = count > 0;
@@ -281,7 +289,7 @@ export class MonorailTrains {
   }
 
   dispose(): void {
-    this.scene.remove(this.group);
+    retireObject(this.group);
     for (const mesh of this.meshes) {
       mesh.geometry.dispose();
       (mesh.material as MeshStandardMaterial).dispose();
