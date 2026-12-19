@@ -145,7 +145,7 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height)
     const Projection lens(camera, width, height);
     const float t = (frame.hour - 6.f) / 12.f * pi;
     const float elevation = std::sin(t);
-    const float daylight = saturate((elevation + .13f) * 4.5f);
+    const float daylight = tokyo::daylight(frame.hour);
     const float lowSun = saturate(1 - std::abs(elevation) * 2.55f) * daylight;
     const F3 sun = simd_normalize(F3{std::cos(t), std::max(.16f, elevation * 1.42f), .5f + elevation * .26f});
     const F3 lightRight = simd_normalize(simd_cross(-sun, F3{0, 1, 0}));
