@@ -1,0 +1,33 @@
+---
+type: Reference
+title: バージョン番号とリリース日の表示
+description: タイトル画面の著作権表示の下と出典・クレジットの先頭に「バージョン 1.1.0（9e4e935）・2026-12-19 リリース」を出す。バージョンは package.json、コミットとリリース日はビルド時に git から読み（scripts/releaseInfo.ts → __RELEASE__）、リリース日はコミットの committer date を日本時間の日付にしたもの。
+tags: [i18n, testing]
+status: draft
+stale_after: 2027-06-01T00:00:00Z
+generated: { by: claude-opus-5-5, at: 2026-12-19T10:00:00+09:00 }
+sources:
+  - id: tests
+    resource: tests/release.test.ts（日本時間の日付、git からの読み取り、git が無いとき、3 言語の文言）
+    title: 純粋なロジックのテスト
+    author: claude-opus-5-5
+---
+
+# 何をするか
+
+利用者の依頼（2026-12-19）: 「バージョン番号、リリース日を表示」。
+
+- タイトル画面の「© 2026 Kei Nakayama (kexi)」の下と、出典・クレジット（dialog#credits）の見出しの下に、`[data-release]` の行を 1 行出す。
+  - 日本語「バージョン 1.1.0（9e4e935）・2026-12-19 リリース」、英語「Version 1.1.0 (9e4e935) · released 2026-12-19」、中国語「版本 1.1.0（9e4e935）· 2026-12-19 发布」。
+  - 日付が取れないビルド（git の無い所）は日付を省く（`title.releaseNoDate`）。
+- 言語を切り替えると追従する（`bindText`）。i18n/boot.ts から埋めるので、データ量のお知らせの前、ゲーム本体の読み込み前から出る。
+
+# 値の出どころ
+
+- バージョン: `package.json` の `version`。リリースの区切りで手で上げる（ログの `build` ラベルにも同じ値が入る）。
+- コミット: `git rev-parse --short HEAD`。
+- リリース日: `git log -1 --format=%cI HEAD`（committer date）を日本時間の暦日にしたもの（`src/release.ts` の `jstDay`）。
+  - main への push のたびに deploy.yml で GitHub Pages に出すので、main のマージコミットの日付がその版を出した日になる。
+  - Why not ビルドした時刻: 同じコミットを 2 回ビルドすると日付が食い違い、開発サーバーではいつも「今日」になる。
+  - deploy.yml の checkout は深さ 1 だが、HEAD の日付と短い SHA はそれで読める。
+- vite.config.ts の `releaseInfo()`（scripts/releaseInfo.ts）がビルドの開始時に 1 回読み、`__RELEASE__` として埋め込む。tsx などの define の無い所では `{ version: "0", commit: "nogit", date: "" }`。

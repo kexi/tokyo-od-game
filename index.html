@@ -125,6 +125,8 @@
         </p>
         <!-- The same in every language (a name), as LICENSE has it. -->
         <p class="title-copyright">© 2026 Kei Nakayama (kexi)</p>
+        <!-- Filled from the build (src/release.ts): version, commit, release date. -->
+        <p class="title-version" data-release></p>
         <p class="keys" data-i18n="title.keys">
           W/↑ アクセル・S/↓ ブレーキ/バック・A D/← → ハンドル・Space サイド・R 復帰
         </p>
@@ -1076,6 +1078,7 @@
 
     <dialog id="credits">
       <h2 data-i18n="credits.title">データ出典・クレジット</h2>
+      <p class="credits-version" data-release></p>
       <div id="credits-body"></div>
       <form method="dialog"><button data-i18n="settings.close">閉じる</button></form>
     </dialog>
