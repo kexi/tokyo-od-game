@@ -161,7 +161,7 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     expect(await openOverStreets(geometry, matrix, open, railwayOnly)).toEqual(new Uint8Array([1, 0]));
   });
 
-  it("keeps solid one a monorail's track runs through, a street under it or not (千葉駅, nothing draws the monorail)", async () => {
+  it("keeps solid one an undrawn monorail's track runs through, a street under it or not (Tokyo's 特殊鉄道)", async () => {
     const { geometry, matrix } = tile(boxes);
     const monorail = { coords: street(0, -13, -13).coords };
     monorail.coords[1] = 35.69954 - 60 / 110950;
@@ -172,6 +172,26 @@ describe("only a 無壁舎 a street runs under is raised", () => {
       monorails: [monorail],
     });
     expect(await openOverStreets(geometry, matrix, open, withStreet)).toBeNull();
+  });
+
+  it("raises one a drawn monorail's track runs through over its girders (千葉駅's monorail station)", async () => {
+    const { geometry, matrix } = tile(boxes);
+    const monorail = { coords: street(0, -13, -13).coords };
+    monorail.coords[1] = 35.69954 - 60 / 110950;
+    monorail.coords[3] = 35.69954 + 20 / 110950;
+    const onlyMonorail: WaysOf = async () => ({ streets: [], viaducts: [], monorails: [monorail] });
+    const drawnHere = () => true;
+    const stations = new Map<number, Array<[number, number]>>();
+    const lift = await openOverStreets(geometry, matrix, open, onlyMonorail, drawnHere, stations);
+    expect(lift).toEqual(new Uint8Array([1, 0]));
+    // It is the monorail's station roof: its outline is handed on, and its slab's underside's height.
+    expect([...stations.keys()]).toEqual([0]);
+    const undersides = new Map<number, number>();
+    liftOpenStructures(geometry, matrix, lift!, undersides);
+    // The origin is on the ellipsoid: the underside is 12 m − OPEN_SLAB over it.
+    expect(undersides.get(0)).toBeCloseTo(12 - OPEN_SLAB.value, 2);
+    // At the real place (秋葉原) no monorail is drawn: it stays solid.
+    expect(await openOverStreets(geometry, matrix, open, onlyMonorail)).toBeNull();
   });
 });
 
