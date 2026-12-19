@@ -1,0 +1,107 @@
+#include "Seasons.hpp"
+#include <cstdio>
+#include <regex>
+
+namespace tokyo::season {
+namespace {
+namespace trees = rules::trees;
+using trees::Key;
+double fraction(double v) {
+    // As the Web's `v % 1`: the sign stays with v.
+    return std::fmod(v, 1.0);
+}
+F3 colourOf(const Key& key, float look) {
+    const int count = std::max(key.count, 1);
+    const int index = ((int(std::floor(double(look) * count)) % count) + count) % count;
+    return linearOf(key.colours[index]);
+}
+// Why std::regex over the UTF-8 bytes: the patterns are literals and alternatives only, and a
+// UTF-8 sequence can only match at a character's start, as the Web's RegExp.test does.
+const vector<std::regex>& patterns() {
+    static const vector<std::regex> compiled = [] {
+        vector<std::regex> out;
+        for (const auto& row : trees::species)
+            out.emplace_back(row.pattern, std::regex::ECMAScript | std::regex::optimize);
+        return out;
+    }();
+    return compiled;
+}
+} // namespace
+
+Leaves leavesOn(Leaf kind, float day, float look) {
+    const auto keys = trees::seasons[size_t(kind)];
+    const double year = trees::year;
+    // Why not the same number for the colour (streetTreeSeason.ts): the early ones would all be
+    // of one colour.
+    const double own = (fraction(double(look) * trees::ownDaysStride) - .5) * 2 * trees::ownDays;
+    const double now = std::fmod(std::fmod(double(day) + own, year) + year, year);
+    const auto dayOf = [](const Key& key) { return double(dayOfYear(key.month, key.day)); };
+    // The keys begin in spring: the last of them may lie after the new year.
+    const auto since = [&](double from, double to) { return std::fmod(to - from + year, year); };
+    size_t from = keys.size() - 1;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const double a = dayOf(keys[i]), b = dayOf(keys[(i + 1) % keys.size()]);
+        const bool inside = since(a, now) < since(a, b);
+        if (inside)
+            from = i;
+    }
+    const auto& a = keys[from];
+    const auto& b = keys[(from + 1) % keys.size()];
+    const double between = since(dayOf(a), dayOf(b));
+    const double span = between > 0 ? between : year;
+    const double t = since(dayOf(a), now) / span;
+    const auto first = colourOf(a, look), second = colourOf(b, look);
+    return {first + (second - first) * float(t), float(a.leaves + (b.leaves - a.leaves) * t)};
+}
+KindOf treeKindOf(std::string_view species) {
+    const auto& compiled = patterns();
+    for (size_t i = 0; i < compiled.size(); ++i) {
+        const bool matches = std::regex_search(species.begin(), species.end(), compiled[i]);
+        if (!matches)
+            continue;
+        const auto& row = trees::species[i];
+        const bool modelled = row.leaf >= 0 && row.form >= 0;
+        if (!modelled)
+            return {std::nullopt, true};
+        return {TreeKind{Form(row.form), Leaf(row.leaf)}, true};
+    }
+    return {TreeKind{trees::otherForm, trees::otherLeaf}, false};
+}
+std::optional<TreeKind> addedKind(float draw) {
+    static const auto kinds = [] {
+        std::array<std::optional<TreeKind>, std::size(trees::addedSpecies)> out;
+        for (size_t i = 0; i < out.size(); ++i)
+            out[i] = treeKindOf(trees::addedSpecies[i].species).kind;
+        return out;
+    }();
+    double total = 0;
+    for (const auto& added : trees::addedSpecies)
+        total += added.weight;
+    double left = double(draw) * total;
+    for (size_t i = 0; i < kinds.size(); ++i) {
+        left -= trees::addedSpecies[i].weight;
+        if (left < 0)
+            return kinds[i];
+    }
+    return kinds.front();
+}
+const char* nameOf(Leaf leaf) {
+    return trees::leafNames[size_t(leaf)];
+}
+F3 linearOf(unsigned hex) {
+    const auto channel = [&](int shift) {
+        const double v = double((hex >> shift) & 255) / 255;
+        return float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
+    };
+    return {channel(16), channel(8), channel(0)};
+}
+string hexOf(F3 linear) {
+    const auto encode = [](float v) {
+        const double display = v <= .0031308f ? v * 12.92 : 1.055 * std::pow(double(v), 1 / 2.4) - .055;
+        return int(std::round(255 * std::clamp(display, 0.0, 1.0)));
+    };
+    char text[8];
+    std::snprintf(text, sizeof text, "#%02x%02x%02x", encode(linear.x), encode(linear.y), encode(linear.z));
+    return text;
+}
+} // namespace tokyo::season

@@ -156,6 +156,8 @@ export type Leaves = {
 
 /** A tree turns this many days before or after its kind's dates at most, by its own number. */
 export const OWN_DAYS = 5;
+/** What a tree's own number is multiplied by before its fraction gives its days (leavesOn). */
+export const OWN_DAYS_STRIDE = 7.31;
 
 const last = new Color();
 const pick = (colour: Key["colour"], look: number) =>
@@ -166,7 +168,7 @@ export function leavesOn(kind: LeafKind, day: number, look: number, into?: Leave
   const out = into ?? { share: 0, colour: new Color() };
   const keys = SEASONS[kind];
   // Why not the same number for the colour: the early ones would all be of one colour.
-  const own = (((look * 7.31) % 1) - 0.5) * 2 * OWN_DAYS;
+  const own = (((look * OWN_DAYS_STRIDE) % 1) - 0.5) * 2 * OWN_DAYS;
   const now = (((day + own) % YEAR) + YEAR) % YEAR;
   const dayOf = (key: Key) => dayOfYear(key.on[0], key.on[1]);
   // SEASONS begin in spring: the last of them may lie after the new year.

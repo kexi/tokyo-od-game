@@ -3,6 +3,7 @@
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
+#include "Seasons.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
 #include "VehicleRules.hpp"
@@ -43,6 +44,9 @@ struct Catalog {
     vector<Place> starts;
     vector<string> attribution;
     vector<string> operatorWords;
+    // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
+    // a species with no model (palms, bamboo).
+    vector<std::optional<season::TreeKind>> treeKinds;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
     string display(string text) const;
@@ -91,6 +95,8 @@ struct Tree {
     Point p;
     float height, crown;
     int species;
+    // None: the species has no model and the tree is not planted.
+    std::optional<season::TreeKind> kind;
 };
 struct Polygon {
     Feature::Kind kind;

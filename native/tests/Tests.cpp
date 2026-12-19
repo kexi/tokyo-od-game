@@ -18,6 +18,7 @@
 #include "Projection.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
+#include "Seasons.hpp"
 #include "Tiles.hpp"
 
 using namespace tokyo;
@@ -1016,11 +1017,107 @@ void checkClock() {
     require(lampsLit(5.9f, 0) && !lampsLit(5.95f, 0) && !lampsLit(18.05f, 0) && lampsLit(18.1f, 0),
             "the player's and the traffic's lamps share one edge at dawn and one at dusk");
 }
+// The same guarantees as the Web's tests/streetTrees.test.ts "the year" and "the species".
+void checkSeasons() {
+    using season::Leaf;
+    namespace phenology = rules::trees::phenology;
+    const auto on = [](Leaf kind, rules::trees::Day date, float look = 0) {
+        return season::leavesOn(kind, season::dayOfYear(date.month, date.day), look);
+    };
+    // The mean over many trees: each has its own days.
+    const auto mean = [&](Leaf kind, rules::trees::Day date) {
+        constexpr int n = 200;
+        season::Leaves sum{{0, 0, 0}, 0};
+        for (int i = 0; i < n; ++i) {
+            const auto leaves = on(kind, date, float(i) / n);
+            sum.share += leaves.share / n;
+            sum.colour += leaves.colour / float(n);
+        }
+        return sum;
+    };
+    require(season::dayOfYear(1, 1) == 0 && season::dayOfYear(12, 31) == 364 &&
+                season::dayOfYear(2, 29) == season::dayOfYear(3, 1) && season::dayOfYear(fixedDate) == 165,
+            "days of the year count from 1 January in a year without 29 February, which is 1 March");
+    const auto yellow = mean(Leaf::ginkgo, phenology::ginkgoYellow);
+    require(yellow.share > .75f && yellow.colour.x > yellow.colour.y && yellow.colour.y > yellow.colour.z * 4,
+            "いちょう is yellow and in leaf on the 気象庁's 黄葉日");
+    const float fallen = mean(Leaf::ginkgo, phenology::ginkgoFallen).share;
+    require(fallen > .1f && fallen < .35f, "いちょう has some 80 % of its leaves down on its 落葉日");
+    const auto red = mean(Leaf::red, phenology::mapleRed);
+    require(red.colour.x > red.colour.y * 2, "the maples' kin are red by かえで's 紅葉日");
+    require(std::abs(mean(Leaf::red, phenology::mapleFallen).share - .2f) < .05f,
+            "the maples' kin have some 80 % of their leaves down on its 落葉日");
+    const auto full = mean(Leaf::cherry, phenology::cherryFull);
+    require(mean(Leaf::cherry, phenology::cherryOpens).share < .4f && full.share > .75f &&
+                full.colour.x > .6f && full.colour.z > .5f,
+            "the cherries are hardly in flower on the 開花日 and in full pink flower on the 満開日");
+    const auto june = mean(Leaf::cherry, {6, 15});
+    require(june.colour.y > june.colour.x, "the cherries are green in June");
+    for (const auto kind : {Leaf::ginkgo, Leaf::zelkova, Leaf::plane, Leaf::red, Leaf::yellow, Leaf::dogwood,
+                            Leaf::cherry, Leaf::magnolia, Leaf::crape, Leaf::willow})
+        require(mean(kind, {1, 25}).share == 0, "every deciduous kind is bare in late January");
+    for (const auto kind : {Leaf::evergreen, Leaf::camphor, Leaf::conifer})
+        for (int month = 1; month <= 12; ++month)
+            require(mean(kind, {month, 15}).share > .8f, "the evergreen kinds are in leaf all year");
+    for (const auto kind : {Leaf::ginkgo, Leaf::plane, Leaf::evergreen, Leaf::cherry})
+        for (int day = 0; day < rules::trees::year; ++day) {
+            const auto a = season::leavesOn(kind, float(day), .4f);
+            const auto b = season::leavesOn(kind, float((day + 1) % rules::trees::year), .4f);
+            require(std::abs(a.share - b.share) < .15f,
+                    "the leaves go from day to day and over the new year without a jump");
+        }
+    std::set<float> shares;
+    for (const float look : {.1f, .3f, .5f, .7f, .9f})
+        shares.insert(on(Leaf::ginkgo, {11, 30}, look).share);
+    require(shares.size() > 2 && rules::trees::ownDays <= 7 &&
+                on(Leaf::ginkgo, {11, 30}, .3f).share == on(Leaf::ginkgo, {11, 30}, .3f).share,
+            "each tree turns on its own days, a few apart at most, and the same again for the same tree");
+    require(season::hexOf(season::linearOf(0xe8b51e)) == "#e8b51e" && season::hexOf({0, 0, 0}) == "#000000",
+            "a colour read as the Web's setHex is written back as its getHexString");
+}
+void checkTreeKinds(const Catalog& catalog) {
+    using season::Form;
+    using season::Leaf;
+    const auto of = [](const char* name) { return season::treeKindOf(name).kind; };
+    const auto leafOf = [&](const char* name) { return of(name).value_or(season::TreeKind{}).leaf; };
+    require(of("イチョウ") == season::TreeKind{Form::cone, Leaf::ginkgo} &&
+                of("ケヤキ") == season::TreeKind{Form::vase, Leaf::zelkova} &&
+                of("ハナミズキ") == season::TreeKind{Form::small, Leaf::dogwood} &&
+                leafOf("サクラ") == Leaf::cherry &&
+                of("シダレザクラ") == season::TreeKind{Form::weeping, Leaf::cherry},
+            "the usual street trees read for what they are, as the surveyors spell them");
+    require(leafOf("常緑ヤマボウシ") == Leaf::evergreen && leafOf("ナツツバキ") == Leaf::yellow &&
+                leafOf("ツバキ") == Leaf::evergreen && leafOf("シデコブシ") == Leaf::magnolia &&
+                leafOf("モミジバフウウ") == Leaf::red && leafOf("シラカシ") == Leaf::evergreen,
+            "a name that holds another species' name reads as its own row, the first that matches");
+    const auto palm = season::treeKindOf("シュロ");
+    const auto stranger = season::treeKindOf("見たことのない木");
+    require(!palm.kind && palm.known && !stranger.known && stranger.kind &&
+                stranger.kind->leaf == rules::trees::otherLeaf &&
+                stranger.kind->form == rules::trees::otherForm,
+            "a palm has no model, and a species without a row takes the table's OTHER");
+    const auto meta = readJson(catalog.root / "data/trees/meta.json").at("species");
+    require(!meta.empty() && catalog.treeKinds.size() == meta.size(),
+            "every species of the bundled survey has its kind, by its number in the tiles");
+    for (size_t i = 0; i < meta.size(); ++i)
+        require(catalog.treeKinds[i] == season::treeKindOf(meta[i].get<string>()).kind,
+                "the catalog keeps each species' kind as the table gives it");
+    double total = 0;
+    for (const auto& added : rules::trees::addedSpecies)
+        total += added.weight;
+    require(season::addedKind(0) == of(rules::trees::addedSpecies[0].species) &&
+                season::addedKind(.9999f) == of(std::rbegin(rules::trees::addedSpecies)->species) &&
+                season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
+                    of(rules::trees::addedSpecies[1].species),
+            "an added row's species is drawn by the survey's weights, in the table's order");
+}
 void checkGameClock(const Catalog& catalog, City& city) {
     Game game(catalog, city);
     const auto start = game.moment();
     require(start.date == fixedDate && start.weekday == 1 && start.hour == 13 && start.minutes() == 780,
             "a new game plays the 昼 preset of Monday 2026-06-15 unless the desktop sets today");
+    require(game.frame().day == 165,
+            "a new game's frame carries the fixed day, 15 June, to the street trees");
     game.prefs.clock = 3;
     require(game.moment().hour == 3 && game.moment().minutes() == 180,
             "an hour set through the API is the clock");
@@ -1034,6 +1131,7 @@ void checkGameClock(const Catalog& catalog, City& city) {
     const auto next = game.moment();
     require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
             "ending the day moves to the next date, across the year, and keeps the chosen hour");
+    require(game.frame().day == 0, "the frame's day of the year follows the game's date");
     require(City(catalog, {}, {}, 780, 0).dayOff && !City(catalog, {}, {}, 780, 1).dayOff,
             "the weekday the moment passes decides the city's day off");
 }
@@ -2263,6 +2361,8 @@ int main(int argc, char** argv) try {
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkDesktopFrames();
     checkClock();
+    checkSeasons();
+    checkTreeKinds(catalog);
     checkSizes();
     checkProjection();
     checkClosures();
