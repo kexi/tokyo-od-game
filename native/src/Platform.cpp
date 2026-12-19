@@ -252,6 +252,10 @@ struct Desktop {
         return send<BOOL>(app, "isActive") && send<BOOL>(window, "isKeyWindow") &&
                !send<BOOL>(window, "isMiniaturized");
     }
+    bool visible() const {
+        return send<BOOL>(window, "isVisible") && !send<BOOL>(window, "isMiniaturized") &&
+               !send<BOOL>(app, "isHidden");
+    }
     string query() const {
         auto editor = send(field, "currentEditor");
         auto text = editor ? send(editor, "string") : send(field, "stringValue");
@@ -568,7 +572,8 @@ struct Input {
             k.horn = keys[4];
             k.run = modifiers & shift;
         }
-        if (controllers)
+        const bool pollController = controllers && desk.active();
+        if (pollController)
             gamepad(game);
         send<void>(desk.app, "updateWindows");
     }
@@ -587,6 +592,12 @@ void testEvent(Desktop& desktop, unsigned short code, const char* key, bool down
 }
 void exercise(Desktop& desk, Game& game, int frame) {
     switch (frame) {
+    case 1: {
+        const bool advanced = game.menuTime != 0 || game.ticks != 0 || game.screen != Screen::Title;
+        if (advanced)
+            throw std::runtime_error("The unfocused title frame must not advance the game");
+        break;
+    }
     case 2:
         testEvent(desk, 36, "\r");
         break;
@@ -705,9 +716,11 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     Hud hud;
     std::unique_ptr<Sound> sound;
     bool active = false;
+    bool pendingFrame = true;
     int frame = 0, frames = 0;
     float time = 0, redraw = 0, save = 0;
     auto last = Clock::now();
+    const auto firstFrameDeadline = last + 5s;
     auto screen = game.screen;
     auto minute = int(game.prefs.hour() * 60);
     while (!game.quit && window.open()) {
@@ -720,31 +733,48 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         input.poll(window, game, ui, !smoke);
         if (game.quit || !window.open())
             break;
-        const bool focused = window.active() || smoke;
-        if (!focused && active) {
+        // Forcing focus on every smoke-test frame hides an empty window on background launch.
+        const bool missingTitle = smoke && frame == 0 && now >= firstFrameDeadline;
+        if (missingTitle)
+            throw std::runtime_error("No title frame submitted before activation");
+        const bool focused = smoke ? frame > 0 : window.active();
+        const bool lostFocus = !focused && active;
+        if (lostFocus) {
             input.clear();
             game.keys = {};
             if (game.playing())
                 game.action(Action::Pause);
             persist(game, savePath);
+            pendingFrame = true;
         }
         active = focused;
-        if (!active) {
+        // AppKit can show the window before it becomes key. Waiting for focus here
+        // would leave a visible Metal layer empty until the first click.
+        const auto mode = desktopFrame(window.visible(), active, pendingFrame);
+        const bool idle = mode == DesktopFrame::Idle;
+        if (idle) {
             if (sound)
                 sound->update(game, false);
             std::this_thread::sleep_for(40ms);
             continue;
         }
-        if (!smoke)
-            drive.update(dt);
-        game.update(smoke ? 1.f / 60 : dt);
-        if (!smoke && !sound && game.playing() && !game.prefs.muted)
-            sound = std::make_unique<Sound>();
+        const bool animate = mode == DesktopFrame::Animate;
+        if (animate) {
+            if (!smoke)
+                drive.update(dt);
+            game.update(smoke ? 1.f / 60 : dt);
+            const bool startSound = !smoke && !sound && game.playing() && !game.prefs.muted;
+            if (startSound)
+                sound = std::make_unique<Sound>();
+        }
         if (sound)
-            sound->update(game, active);
+            sound->update(game, animate);
         const auto size = window.bounds().size;
-        if (size.width < 5 || size.height < 5)
+        const bool tooSmall = size.width < 5 || size.height < 5;
+        if (tooSmall) {
+            std::this_thread::sleep_for(40ms);
             continue;
+        }
         const auto [width, height] = fitWindow(size.width, size.height, resolutions.at(game.prefs.quality));
         const bool unexpected = smoke && frame == 0 && Resolution{width, height} != fullHD;
         if (unexpected)
@@ -761,7 +791,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             redraw = 1.f / 30;
         }
         const auto view = game.frame();
-        if (game.photo) {
+        const bool capture = animate && game.photo;
+        if (capture) {
             game.photo = false;
             try {
                 screenshot(renderer, view, drive, fullHD.width, fullHD.height);
@@ -771,8 +802,18 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
                 log("photo_failed", {{"reason", e.what()}});
             }
         }
-        renderer.draw(drive.region->scene, *game.city, view, width, height, &hud);
+        const bool submitted = renderer.present(drive.region->scene, *game.city, view, width, height, hud);
+        if (!submitted) {
+            std::this_thread::sleep_for(40ms);
+            continue;
+        }
+        pendingFrame = false;
+        const bool first = frame == 0;
+        if (first)
+            log("desktop_first_frame", {{"width", width}, {"height", height}, {"focused", focused}});
         ++frame;
+        if (!animate)
+            continue;
         ++frames;
         time += dt;
         save += dt;
