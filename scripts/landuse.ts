@@ -22,12 +22,13 @@ import {
 import { LANDUSE_CLASSES, landuseClass, type LanduseClass } from "../src/world/landuseClasses.ts";
 import { LANDUSE_ZOOM } from "../src/world/landuseData.ts";
 import { log } from "../src/log.ts";
+import { regionRun, writeRegionTiles } from "./regionData.ts";
 
 const ROOT = join(import.meta.dirname, "..", "public", "data", "landuse");
 const OSM_CACHE = join(import.meta.dirname, "..", ".cache", "osm", "kanto-latest.osm.pbf");
 const OSM_EXTRACT = "https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf";
-/** The 23 wards with a margin (as scripts/regulations.ts). */
-const BBOX = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
+/** The play regions' boxes (as scripts/regulations.ts), or the one of --region (scripts/regionData.ts). */
+const RUN = regionRun();
 /** Areas under this (m²) are left out: about 4 pixels of the chunk's mask (3.9 m a pixel). */
 const MIN_AREA_M2 = 60;
 /** Points closer than this (m) to the line through their neighbours are dropped: a third of a pixel. */
@@ -57,7 +58,7 @@ function ringArea(ring: Ring): number {
   return (Math.abs(sum) / 2) * M_PER_DEG_LAT * M_PER_DEG_LON;
 }
 
-/** Whether the ring's box misses the wards. */
+/** Whether the ring's box misses every box of the run's regions. */
 function isOutside(ring: Ring): boolean {
   let minLon = Infinity,
     minLat = Infinity,
@@ -69,7 +70,9 @@ function isOutside(ring: Ring): boolean {
     minLat = Math.min(minLat, ring[i + 1]);
     maxLat = Math.max(maxLat, ring[i + 1]);
   }
-  return maxLon < BBOX.minLon || minLon > BBOX.maxLon || maxLat < BBOX.minLat || minLat > BBOX.maxLat;
+  return RUN.regions.every(
+    ({ box }) => maxLon < box.minLon || minLon > box.maxLon || maxLat < box.minLat || minLat > box.maxLat,
+  );
 }
 
 /** Whether the point lies inside the ring (even–odd). */
@@ -263,17 +266,30 @@ async function main(): Promise<void> {
     }
   }
 
-  await rm(ROOT, { recursive: true, force: true });
-  await mkdir(ROOT, { recursive: true });
   const byClass: Record<string, number> = {};
   for (const a of areas) byClass[a.cls] = (byClass[a.cls] ?? 0) + 1;
-  for (const [key, list] of tiles) {
-    const rows = list
-      .toSorted((p, q) => q.area - p.area)
-      .map((a) => [LANDUSE_CLASSES.indexOf(a.cls), a.rings]);
-    await writeFile(join(ROOT, `${key}.json`), JSON.stringify(rows));
-  }
+  const texts = new Map(
+    [...tiles].map(([key, list]) => {
+      const rows = list
+        .toSorted((p, q) => q.area - p.area)
+        .map((a) => [LANDUSE_CLASSES.indexOf(a.cls), a.rings]);
+      return [key, JSON.stringify(rows)] as const;
+    }),
+  );
   const fetchedAt = await stat(path).then((st) => st.mtime.toISOString());
+  if (RUN.only) {
+    // One region's tiles into the folder, the others' left as they are (scripts/regionData.ts).
+    await writeRegionTiles(ROOT, RUN.only, new Map([...texts].toSorted(([a], [b]) => a.localeCompare(b))), {
+      extract,
+      fetchedAt,
+    });
+    await writeFile(join(ROOT, "LICENSE.txt"), LICENSE);
+    log("landuse_written", { tiles: tiles.size, areas: areas.length, ...counts, byClass });
+    return;
+  }
+  await rm(ROOT, { recursive: true, force: true });
+  await mkdir(ROOT, { recursive: true });
+  for (const [key, text] of texts) await writeFile(join(ROOT, `${key}.json`), text);
   await writeFile(join(ROOT, "LICENSE.txt"), LICENSE);
   await writeFile(
     join(ROOT, "meta.json"),
@@ -292,7 +308,8 @@ const LICENSE = `The areas in this folder are extracted from OpenStreetMap.
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: ${OSM_EXTRACT} (Geofabrik). Within the 23 wards, the closed ways and multipolygon
+Source extract: ${OSM_EXTRACT} (Geofabrik). Within the play regions (the 23 wards and 千葉市中央区,
+src/geo/playArea.ts; each region's extract in meta.json "regions"), the closed ways and multipolygon
 relations whose tags src/world/landuseClasses.ts (landuseClass) puts in a class: leisure=park,
 garden, playground, dog_park, common, nature_reserve, pitch, track, golf_course; landuse=grass,
 meadow, village_green, recreation_ground, farmland, allotments, orchard, construction, brownfield,

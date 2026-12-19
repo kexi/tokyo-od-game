@@ -1,4 +1,5 @@
 import type { Category, Poi } from "../data/schema";
+import { prefectureOf } from "../geo/playArea";
 import { haversineMeters } from "../geo/ellipsoid";
 import { getLocale, t, type Locale, type MessageKey } from "../i18n";
 import { inJapanese, matchJapanese, translateWord } from "../i18n/reverse";
@@ -107,7 +108,7 @@ export function personaPrompt(profile: PedestrianProfile, s: Surroundings): stri
     ? "人を批判・攻撃すること、政治・宗教・思想への賛否を呼びかけること、刺激の強い表現は絶対にしないでください。英語やアルファベット、数字の羅列は避けてください。"
     : "人を批判・攻撃すること、政治・宗教・思想への賛否を呼びかけること、刺激の強い表現は絶対にしないでください。";
   const lines = [
-    `あなたは東京都${s.ward}${s.town}の路上にいる通行人「${profile.name}」（${profile.age}・${profile.role}・性格: ${profile.mood}）です。`,
+    `あなたは${prefectureOf(s.ward)}${s.ward}${s.town}の路上にいる通行人「${profile.name}」（${profile.age}・${profile.role}・性格: ${profile.mood}）です。`,
     answer,
     `今は${s.timeLabel}（${s.clock}頃）、天気は${s.weather}です。${s.busLine ? `近くを都営バス「${s.busLine}」が走っています。` : ""}`,
     "近くの実在スポット（東京都のオープンデータより。方角と距離は正確です）:",

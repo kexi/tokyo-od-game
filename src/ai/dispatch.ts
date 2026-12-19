@@ -1,4 +1,5 @@
 import { getLocale, t, type MessageKey, type Params } from "../i18n";
+import { regionOfPlace } from "../geo/playArea";
 import { inJapanese } from "../i18n/reverse";
 
 /**
@@ -55,7 +56,7 @@ export function operatorPrompt(line: Line, location: string): string {
   const lines = [
     answer,
     goal,
-    `参考: 通報者の携帯電話の位置情報は「東京都${location}付近」を示しています。`,
+    `参考: 通報者の携帯電話の位置情報は「${regionOfPlace(location).prefecture}${location}付近」を示しています。`,
     "出動の判断はシステムが行うので、あなたから「向かいます」とは言わないでください。人を責める言い方、政治・宗教の話、刺激の強い表現はしないでください。",
   ];
   if (!isJapanese) lines.push(t("call.replyLanguage"));

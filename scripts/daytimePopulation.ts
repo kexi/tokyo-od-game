@@ -24,6 +24,7 @@
 // for them: it is one more source to credit and pin for six towns, none of them a busy street.
 
 import type { AreaFile } from "../src/geo/areas.ts";
+import { isOtherRegionWard } from "../src/geo/playArea.ts";
 
 export const DAYTIME_CSV_URL = "https://www.toukei.metro.tokyo.lg.jp/tyukanj/2020/tj20zv1100.csv";
 /** The file of 2026-01-15 (last-modified), 813,425 bytes. */
@@ -200,8 +201,13 @@ export type DaytimeStats = {
  * the keys, so the file's diff is the new field alone.
  */
 export function addDaytimeDensity(file: AreaFile, table: DaytimeTable): DaytimeStats {
+  // The 23 wards are areas.json's first 23, in 市区町村コード order (index + 101 is the code, csv.ts
+  // WARD_NAMES). The other regions' wards come after them (千葉市中央区, src/geo/playArea.ts), and
+  // their codes would clash with Tokyo's (千葉市中央区 is 101 of 千葉県): they are not in the table.
+  const isTokyoWard = (w: number) => !isOtherRegionWard(file.wards[w]);
   const areaByKey = new Map<string, number>();
   for (const t of file.towns) {
+    if (!isTokyoWard(t.w)) continue;
     const key = townKey(t.w + 101, t.n);
     areaByKey.set(key, (areaByKey.get(key) ?? 0) + ringsAreaKm2(t.r));
   }
@@ -225,6 +231,9 @@ export function addDaytimeDensity(file: AreaFile, table: DaytimeTable): DaytimeS
     } else stats.joined++;
   }
   file.towns = file.towns.map((t) => {
+    // A town of another region (千葉市中央区): the table is 東京都's, so the residents' density stands
+    // for the daytime one (as a town the table has no row for, with no ward ratio).
+    if (!isTokyoWard(t.w)) return { w: t.w, n: t.n, d: t.d, dd: t.d, b: t.b, r: t.r };
     const key = townKey(t.w + 101, t.n);
     const row = rowFor(table, key);
     const area = areaByKey.get(key) ?? 0;
