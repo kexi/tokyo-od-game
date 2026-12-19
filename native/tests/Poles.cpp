@@ -272,6 +272,87 @@ void checkClearances() {
             "no pole stands on PLATEAU's carriageway, however wide the GSI class says the street is");
 }
 
+// The Mac edition's own reasons a foot cannot take a pole (UtilityPoles.cpp blocked()), each alone in
+// its city, so each holds without the others. The street audit (Automation.cpp auditStreet) counts a
+// post on the carriageway or in a crossing's mouth only once the poles stand in a City, and none in a
+// wall or over a cut: these keep the planner itself from putting one there.
+void checkFeet() {
+    const auto free = byPlace(planOf(*cityOf({street({0, 0}, {300, 0}, 4.3f)})).poles);
+    const Point foot = free[4].p;
+    const auto plainWith = [](auto change) {
+        auto city = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+        change(*city);
+        return city;
+    };
+
+    // A 塀 along the foot line, 16 m long: every shift lands in it.
+    const auto walled =
+        plainWith([&](City& c) { c.addWall({foot.x - 8, foot.z}, {foot.x + 8, foot.z}, 0, 2); });
+    const auto fenced = planOf(*walled);
+    require(
+        fenced.poles.size() == free.size() - 1 && fenced.count(poles::Skip::Building) == 1 &&
+            std::none_of(fenced.poles.begin(), fenced.poles.end(),
+                         [&](const auto& s) { return walled->blocked(s.p, s.foot, poles::radiusGround); }),
+        "no pole stands in a wall along its foot");
+
+    // An open cut (掘割) beside the street, 16 m of it under the foot line. It meets the street nowhere,
+    // has no side walls (its floor is level with the ground) and is no street with poles itself.
+    Road cut =
+        street({foot.x - koenji.x - 8, foot.z - koenji.z}, {foot.x - koenji.x + 8, foot.z - koenji.z}, 3);
+    cut.underpass = true;
+    auto dug = cityOf({street({0, 0}, {300, 0}, 4.3f), cut});
+    dug->indexRoadSurfaces();
+    const auto overCut = planOf(*dug);
+    require(overCut.poles.size() == free.size() - 1 && overCut.count(poles::Skip::Building) == 1 &&
+                std::none_of(overCut.poles.begin(), overCut.poles.end(),
+                             [&](const auto& s) { return dug->nearCut(s.p, poles::radiusGround); }),
+            "no pole stands over an open cut beside its street");
+
+    // Two back streets side by side that meet nowhere, so no corner keeps them apart: 4 m off, the first
+    // one's feet fall in the other's lanes; 4.65 m off, they miss its road edge by 5 cm and only the
+    // pole's girth would reach over its carriageway.
+    for (const float apart : {4.f, 4.65f}) {
+        const auto pair = cityOf({street({0, 0}, {300, 0}, 4.3f), street({0, apart}, {300, apart}, 4.3f)});
+        const auto beside = planOf(*pair);
+        require(beside.poles.size() == free.size() && beside.count(poles::Skip::Carriageway) == 10 &&
+                    std::none_of(beside.poles.begin(), beside.poles.end(),
+                                 [&](const auto& s) { return onAnyCarriageway(*pair, s.p); }),
+                "no pole stands on the carriageway of a street beside its own");
+        require(std::all_of(beside.poles.begin(), beside.poles.end(),
+                            [&](const auto& s) { return pair->roadGap(s.p) >= rules::LANE_CLEAR; }),
+                "every pole keeps the audit's LANE_CLEAR from the lanes");
+    }
+
+    // A side street's 横断歩道 whose centre lies off this street (so the 4 m along it does not apply).
+    // Its stripes come up to 1 m from the foot, where no kerb cut is made (Kerbs cuts them only within
+    // 650 m of the centre, the stripes count everywhere); or they stop 2.8 m off it, where its kerb cut
+    // still reaches.
+    for (const float off : {1.f, 2.8f}) {
+        const bool kerbCut = off > 2;
+        const auto crossed = plainWith([&](City& c) {
+            c.crossings.push_back({{foot.x, foot.z + off}, {foot.x, foot.z + off + 7}});
+            if (kerbCut)
+                c.kerbs = Kerbs(c);
+        });
+        const bool stripes = crossed->crossingGap(foot) < rules::MOUTH_SIDE_M;
+        const bool lowered = !crossed->kerbs.clear(foot, rules::POST_FOOT_M);
+        require(
+            stripes != kerbCut && lowered == kerbCut,
+            "the near crossing reaches the foot with its stripes alone, the far one with its kerb cut alone");
+        const auto moved = planOf(*crossed).poles;
+        require(moved.size() == free.size() &&
+                    std::all_of(moved.begin(), moved.end(),
+                                [&](const auto& s) {
+                                    return crossed->crossingGap(s.p) >= rules::MOUTH_SIDE_M &&
+                                           crossed->kerbs.clear(s.p, rules::POST_FOOT_M);
+                                }) &&
+                    std::any_of(moved.begin(), moved.end(),
+                                [&](const auto& s) { return std::abs(std::abs(s.p.x - foot.x) - 3) < .01f; }),
+                kerbCut ? "a pole moves along the street out of a side street's kerb cut"
+                        : "a pole moves along the street off the end of a side street's 横断歩道");
+    }
+}
+
 void checkJunctions() {
     const auto city = cityOf(crossroads(200, 6, 5));
     const auto plan = planOf(*city);
@@ -304,6 +385,40 @@ void checkJunctions() {
                                 [&](float a) { return std::abs(a - corner) < .01f; }),
                     "each arm's end pole stands at the corner's edge, at either end of its street");
         }
+    // A sign post on each arm's corner pole and another 3 m further out: the corner pole slides past
+    // both, away from the junction, and never into the corner. The arms that end their street at the
+    // junction try the corner with their first shift (+3), those that begin there with their second (-3).
+    StreetPlan posts;
+    for (const auto& site : plan.poles) {
+        const auto d = site.p - koenji;
+        const bool northSouth = std::abs(d.z) > std::abs(d.x);
+        const bool atCorner = std::max(std::abs(d.x), std::abs(d.z)) < 12;
+        if (!atCorner)
+            continue;
+        const Point out = northSouth ? Point{0, d.z > 0 ? 1.f : -1.f} : Point{d.x > 0 ? 1.f : -1.f, 0};
+        for (const Point p : {site.p, site.p + out * 3}) {
+            posts.feet.add(int(posts.posts.size()), p, p);
+            posts.posts.push_back({p, {0, -1}, 0, 3, "sign"});
+        }
+    }
+    const auto slid = poles::plan(*city, posts, 2000).poles;
+    require(posts.posts.size() == 8 && slid.size() == plan.poles.size(),
+            "a corner pole moves off two sign posts instead of going");
+    std::array<float, 4> nearest{1e9f, 1e9f, 1e9f, 1e9f};
+    for (const auto& site : slid) {
+        const auto d = site.p - koenji;
+        const bool northSouth = std::abs(d.z) > std::abs(d.x);
+        const float along = std::max(std::abs(d.x), std::abs(d.z));
+        require(along >= (northSouth ? 3.f : 2.5f) + poles::CORNER_CLEARANCE,
+                "a pole slid off a post never stands within the crossing street's half width plus 3 m");
+        const int arm = northSouth ? (d.z > 0 ? 0 : 1) : (d.x > 0 ? 2 : 3);
+        nearest[size_t(arm)] = std::min(nearest[size_t(arm)], along);
+    }
+    const float corner = 3 + poles::CORNER_CLEARANCE + poles::CORNER_MARGIN;
+    require(
+        std::all_of(nearest.begin(), nearest.end(), [&](float a) { return std::abs(a - corner - 6) < .01f; }),
+        "on every arm it slides 6 m away from the junction, past the corner's edge and both posts");
+
     const auto stubs = planOf(*cityOf(crossroads(24, 6, 5)));
     require(!stubs.poles.empty(), "short arms still get a pole each");
     for (const auto& site : stubs.poles) {
@@ -423,6 +538,7 @@ void checkPoles() {
     checkRules();
     checkStreets();
     checkClearances();
+    checkFeet();
     checkJunctions();
     checkBands();
     checkRebuilds();

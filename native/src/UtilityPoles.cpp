@@ -176,6 +176,9 @@ class Planner {
         const bool roadway =
             surface == Feature::Carriageway || surface == Feature::Junction || surface == Feature::Water;
         // The street audit counts a post nearer the lanes than LANE_CLEAR (Automation.cpp auditStreet).
+        // Today the carriageway's reach above holds it (laneSpan is 0.55 m or more narrower than the
+        // drawn width), so no foot trips this alone. Why not drop it: both figures come from the Web sources,
+        // and a wider LANE_CLEAR would let poles into the audit's count without a word.
         const bool inLanes = city.roadGap(p) < rules::LANE_CLEAR;
         if (onCarriageway || roadway || inLanes)
             return Skip::Carriageway;
