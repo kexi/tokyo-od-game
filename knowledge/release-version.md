@@ -39,4 +39,3 @@ sources:
 - コミットとリリース日は package-mac の段で `native/ReleaseInfo.cmake` が `Resources/release.txt`（バージョン・コミット・日付の 3 行）に書き、`Catalog` が起動時に読んで `release` にする。日付は `TZ=Asia/Tokyo git log -1 --date=format-local:%Y-%m-%d --format=%cd`（committer date の日本時間の日付）。
   - Why not 構成時のヘッダー: cmake の構成は毎コミット走らないので、古いコミットが残る。package-mac は毎回走る。
   - release.txt が無ければ行を出さない。git の無い所ではコミットが `archive`、日付なし。
-
