@@ -174,6 +174,7 @@ import {
   type TimeMode,
   type WeatherMode,
 } from "./world/environment";
+import { LAMPS_NIGHT } from "./world/skyLight";
 import { Terrain } from "./world/terrain";
 import { groundDetail } from "./world/groundMaterials";
 import { LanduseStore } from "./world/landuseData";
@@ -5640,7 +5641,7 @@ async function main(): Promise<void> {
     buildings.setFacadeClock(env.shownNow(), env.wetness);
     // After the clock: the signs are lit by the hour it set.
     signboards.update(camera, wall);
-    const isDark = env.nightFactor > 0.25 || env.isRaining();
+    const isDark = env.nightFactor > LAMPS_NIGHT || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
     // The indicator relay clicks, and the law checks remember when each side last blinked.
@@ -6394,7 +6395,10 @@ async function main(): Promise<void> {
     tw.obstacles = tw.obstacles.filter((o) => o.distanceTo(p.position) > 1);
     const geo = frame.toGeodetic(p.position);
     p.car.wetness = roadWetness(p.car);
-    const ground = { hasCollider: terrain.hasColliderAt(geo.lat, geo.lon), night: env.nightFactor > 0.25 };
+    const ground = {
+      hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
+      night: env.nightFactor > LAMPS_NIGHT,
+    };
     const event = p.update(
       dt,
       tw,
@@ -7292,7 +7296,7 @@ async function main(): Promise<void> {
     t.car.wetness = roadWetness(t.car);
     const ground = {
       hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
-      night: env.nightFactor > 0.25 || env.isRaining(),
+      night: env.nightFactor > LAMPS_NIGHT || env.isRaining(),
     };
     const done = t.update(dt, tw, ground);
     if (t.state === "coming" && !done && now - taxiStatusAt > 1000) {
