@@ -232,3 +232,41 @@ export const STATION_ROOF_GAP: Assumption<number> = {
   reason:
     "仮定。懸垂式の駅では軌道桁が駅の屋根の骨組みから吊られる。骨組みと吊り金具の分として MONORAIL_PIER の hanger より少し大きく置いた",
 };
+
+/**
+ * The paint of the monorail's girders and piers (railViaductStyles.ts MONORAIL_STYLE.finish), as vertex
+ * colours (linear 0–1): the faces each get their own tone, the girder's sides grade darker toward
+ * their lower edge, and each span is a little lighter or darker than the next.
+ */
+export const MONORAIL_PAINT: Assumption<{
+  /** The girder's sides at their upper edge, and its top (dust settles on it). */
+  side: readonly [number, number, number];
+  top: readonly [number, number, number];
+  /** The girder's underside either side of the slot, and the pier arm's underside. */
+  soffit: readonly [number, number, number];
+  /** The pier columns and the arm's sides. */
+  pier: readonly [number, number, number];
+  /** The pier columns' base, up to `baseBand` m over the ground (splash and grime). */
+  pierBase: readonly [number, number, number];
+  baseBand: number;
+  /** How much darker a side is at its lower edge than at its upper (0–1). */
+  grime: number;
+  /** ± share each span (`spanLength` m along the girder) is lighter or darker by. */
+  variation: number;
+  spanLength: number;
+}> = {
+  value: {
+    side: [0.56, 0.565, 0.555],
+    top: [0.46, 0.46, 0.45],
+    soffit: [0.3, 0.295, 0.285],
+    pier: [0.56, 0.56, 0.55],
+    pierBase: [0.4, 0.395, 0.385],
+    baseBand: 2.6,
+    grime: 0.22,
+    variation: 0.04,
+    spanLength: 30,
+  },
+  verified: false,
+  reason:
+    "仮定（見た目の規則）。参照写真（.qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg・ekimae-odori-1.jpg）で、桁と支柱は明るい灰白の塗装、桁の下面は日陰で一段暗く少し茶色がかり、側面の下の縁に汚れが溜まり、支柱の足元 2〜3 m は濃い灰の帯になっていた。値は前の 0.8（白く飛んだ）から、在来線のコンクリート（0.66）より少し暗い所へ下げ、画面の昼の日なたの画素で白く飛ばないことを見て決めた。スパンごとの濃淡は塗り替えの時期の違いの目安",
+};

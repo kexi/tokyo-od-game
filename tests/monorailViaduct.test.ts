@@ -5,6 +5,7 @@ import {
   MONORAIL_GIRDER,
   MONORAIL_HANG,
   MONORAIL_LEVEL,
+  MONORAIL_PAINT,
   RAIL_LEVEL,
   RAIL_OVERHEAD,
   STATION_ROOF_GAP,
@@ -17,6 +18,7 @@ import {
   type Pier,
 } from "../src/world/railViaductPlan";
 import { MONORAIL_PIER_SHAPE, MONORAIL_STYLE, RAIL_STYLE } from "../src/world/railViaductStyles";
+import { buildGeometry } from "../src/world/railViaducts";
 
 // The 懸垂式 monorail style (railViaductStyles.ts) and its rules M1–M5 (railViaductPlan.ts RAIL_RULES).
 
@@ -238,5 +240,40 @@ describe("reading the 特殊鉄道 (railTileOf)", () => {
   it("leaves out Tokyo's 特殊鉄道 (not 懸垂式) and reads 2803 as a railway", () => {
     expect(railTileOf(tileWith(2813), 58212, 25802, 16).lines).toHaveLength(0);
     expect(railTileOf(tileWith(2803), 58212, 25802, 16).lines[0]).toMatchObject({ style: "rail" });
+  });
+});
+
+describe("the monorail's paint (MONORAIL_STYLE.finish)", () => {
+  /** The vertex colours of the drawn plan, as luminance-ish means (r + g + b) / 3. */
+  const tones = (lines: LocalLine[]) => {
+    const geometry = buildGeometry(planViaducts(lines, [], flat(0)))!;
+    const col = geometry.getAttribute("color");
+    return Array.from({ length: col.count }, (_, i) => ({
+      v: (col.getX(i) + col.getY(i) + col.getZ(i)) / 3,
+    }));
+  };
+
+  it("paints only the steel style: the railway's concrete keeps its flat colours", () => {
+    expect(RAIL_STYLE.finish).toBeNull();
+    expect(MONORAIL_STYLE.finish).toBe(MONORAIL_PAINT.value);
+  });
+
+  it("is never white, shades the underside darker than the sides, and grades each side down", () => {
+    const paint = MONORAIL_PAINT.value;
+    const mean = (rgb: readonly number[]) => (rgb[0] + rgb[1] + rgb[2]) / 3;
+    expect(mean(paint.soffit)).toBeLessThan(mean(paint.side));
+    expect(mean(paint.pierBase)).toBeLessThan(mean(paint.pier));
+    expect(paint.grime).toBeGreaterThan(0);
+    const all = tones([mono(0, 400, 0)]);
+    // The brightest vertex (a sunlit side's upper edge on its lightest span) stays off white.
+    expect(Math.max(...all.map((t) => t.v))).toBeLessThan(0.7);
+    // Several shades along one girder: the spans differ.
+    const sides = new Set(all.map((t) => t.v.toFixed(3)));
+    expect(sides.size).toBeGreaterThan(8);
+  });
+
+  it("keys each span's shade on the distance along the track, not on where the frame's origin is", () => {
+    const at = (dx: number) => tones([mono(dx, dx + 400, 0)]).map((t) => t.v);
+    expect(at(1234.5)).toEqual(at(0));
   });
 });
