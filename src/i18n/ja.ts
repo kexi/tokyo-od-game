@@ -29,6 +29,8 @@ export const ja = {
   "title.credits": "出典・ライセンス",
   "title.source": "ソースコード",
   "title.keys": "W/↑ アクセル・S/↓ ブレーキ/バック・A D/← → ハンドル・Space サイド・R 復帰",
+  "title.release": "バージョン {version}（{commit}）・{date} リリース",
+  "title.releaseNoDate": "バージョン {version}（{commit}）",
   "title.rotate": "📱↻ 端末を横向きにしてください",
 
   // 会話 AI を使えない理由（NpcBrain.support）

@@ -110,6 +110,8 @@ struct Overlay::Painter {
         paint.circle(x + 4, h - 47, 4, game.environment.loading ? yellow : accent);
         paint.text(status, x + 19, h - 42, 13, dim, Font::Normal);
         paint.text("TOKYO  /  23 WARDS", w - 42, h - 42, 13, white, Font::Mono, End);
+        if (!game.catalog.release.empty())
+            paint.text(game.catalog.release, w - 42, h - 66, 12, dim, Font::Normal, End);
         if (region({w - 153, 30, 115, 42}, Action::Credits))
             paint.rect({w - 153, 30, 115, 42}, ink, .9f, 10);
         else
@@ -560,7 +562,7 @@ struct Overlay::Painter {
         auto b = box(std::min(w - 75, 1012.f), 725);
         panel(b, "出典・ライセンス",
               "↑ ↓ またはスクロールで移動できます。各データを加工してゲーム内で使用しています。");
-        const vector<string> sources = {
+        vector<string> sources = {
             "TOKYO OPEN DRIVE   © Kei Nakayama   /   MIT License",
             "国土地理院　地理院タイル（標高タイル・ベクトルタイル提供実験）　https://maps.gsi.go.jp/"
             "development/ichiran.html",
@@ -574,6 +576,8 @@ struct Overlay::Painter {
             "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
             "に各ライセンスを収録",
             "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
+        if (!game.catalog.release.empty())
+            sources.insert(sources.begin() + 1, game.catalog.release);
         const int total = int(sources.size() + game.catalog.attribution.size());
         const int first = std::min(game.selected, std::max(0, total - 12));
         for (int i = first; i < std::min(first + 12, total); i++) {

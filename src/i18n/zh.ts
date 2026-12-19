@@ -21,6 +21,8 @@ export const zh: Messages = {
   "title.credits": "数据来源与许可",
   "title.source": "源代码",
   "title.keys": "W/↑ 油门 · S/↓ 刹车/倒车 · A D/← → 转向 · Space 手刹 · R 复位",
+  "title.release": "版本 {version}（{commit}）· {date} 发布",
+  "title.releaseNoDate": "版本 {version}（{commit}）",
   "title.rotate": "📱↻ 请将设备横过来",
 
   "ai.reason.ios": "iOS 设备内存不足",
