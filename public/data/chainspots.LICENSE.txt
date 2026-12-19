@@ -2,6 +2,7 @@ The shop, car park and filling station places in chainspots.json are extracted f
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the 23 wards:
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the play regions
+(the 23 wards and 千葉市中央区, src/geo/playArea.ts):
 shop=convenience, amenity=parking and amenity=fuel of the large chains (sorted by their brand, name and
 operator tags into the game's made-up chains) — see scripts/chain-spots.ts for the exact filters.

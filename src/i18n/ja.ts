@@ -60,12 +60,12 @@ export const ja = {
   "startMap.open": "🗺 地図で選ぶ",
   "startMap.title": "スタート地点を地図で選ぶ",
   "startMap.intro":
-    "地図をタップして場所を選びます。オレンジの線の内側（東京 23 区）から始められます。着いたら近くの道路から走り出します。",
+    "地図をタップして場所を選びます。オレンジの線の内側（東京 23 区と千葉市中央区）から始められます。着いたら近くの道路から走り出します。",
   "startMap.placeholder": "駅・町名・スポットの名前",
   "startMap.canvas": "地図。ドラッグで移動、ピンチやホイールで拡大縮小、タップで場所を選ぶ",
   "startMap.zoomIn": "拡大",
   "startMap.zoomOut": "縮小",
-  "startMap.credit": "地理院タイル（標準地図）に 23 区の範囲と駅などを追記",
+  "startMap.credit": "地理院タイル（標準地図）に遊べる範囲と駅などを追記",
   "startMap.chosen": "選んだ場所: {place}",
   "startMap.hint": "地図をタップして場所を選んでください",
   "startMap.outside": "ここからは始められません。オレンジの線の内側の陸地を選んでください",
@@ -76,7 +76,7 @@ export const ja = {
   "wideMap.title": "広域地図",
   "wideMap.canvas": "広域地図。ドラッグで移動、ピンチやホイールで拡大縮小、タップで場所を選ぶ",
   "wideMap.here": "現在地",
-  "wideMap.credit": "地理院タイル（標準地図）に 23 区の範囲・経路・駅などを追記",
+  "wideMap.credit": "地理院タイル（標準地図）に遊べる範囲・経路・駅などを追記",
   "wideMap.hint": "地図をタップするか検索して場所を選ぶと、目的地にしたり、そこへ移動したりできます",
   "wideMap.chosen": "{place}（ここから {far}）",
   "wideMap.outside": "そこへは行けません。オレンジの線の内側の陸地を選んでください",
@@ -89,12 +89,14 @@ export const ja = {
   "start.current": "いまのスタート地点: {place}",
   "start.noGeolocation": "このブラウザでは位置情報が使えません",
   "start.locating": "位置情報を取得中…",
-  "start.outside": "現在地が東京 23 区の外のため、ここからは始められません",
+  "start.outside": "現在地が遊べる範囲（東京 23 区・千葉市中央区）の外のため、ここからは始められません",
   "start.noStorage": "ブラウザの設定で保存できないため、現在地から始められません",
   "start.denied": "位置情報の利用が許可されませんでした",
   "start.failed": "位置情報を取得できませんでした",
   "start.towerTokyo": "東京タワー",
   "start.towerSkytree": "東京スカイツリー",
+  "place.pref.tokyo": "東京都",
+  "place.pref.chiba": "千葉県",
   "start.expresswayEntrances": "{operator}の入口",
 
   // 設定
@@ -315,7 +317,7 @@ export const ja = {
   "toolbar.screenshot": "スクショ",
   "toolbarTitle.mission": "目的地を選ぶ（検索・ランドマーク・自宅・おまかせ）",
   "toolbarTitle.warp": "好きな場所へ移動",
-  "toolbarTitle.wideMap": "23 区の地図を広く見る（タップで目的地・移動）",
+  "toolbarTitle.wideMap": "地図を広く見る（タップで目的地・移動）",
   "toolbarTitle.taxi": "自動運転タクシーを呼ぶ",
   "toolbarTitle.ground": "地面: 地理院写真 / PLATEAU オルソ",
   "toolbarTitle.screenshot": "スクリーンショットを保存",
@@ -1355,6 +1357,7 @@ export const ja = {
   "credits.jartic.editionUnknown": "最新のデータ",
   "credits.jartic.extract":
     "{edition}の東京都（警視庁）分から 23 区周辺の一方通行・最高速度（区間・区域）・横断歩道・停止線・一時停止を抽出し、国土地理院の道路中心線に対応付けています。",
+  "credits.jartic.extractChiba": "千葉市中央区周辺は、{edition}の千葉県分から同じように抽出しています。",
   "credits.jartic.omitted":
     "期間・曜日指定の規制、都市高速（自動車専用道路）の規制、可変速度規制は省略しています。対応付けはゲーム側の推定を含み、実際の規制と異なる場合があります。",
   "credits.jartic.real": "実際の運転では現地の標識・標示に従ってください。",
@@ -1384,9 +1387,9 @@ export const ja = {
   "credits.landuse.extract":
     "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",
   "credits.destinations.extract":
-    "Geofabrik の関東抽出（{geofabrik}）から、23 区内の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
+    "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.chainSpots.extract":
-    "Geofabrik の関東抽出（{geofabrik}）から、23 区内の大手のコンビニ・コインパーキング・ガソリンスタンドの位置を取り出しています（data/chainspots.json）。看板の店名と図柄はこのゲームの架空のもので、実在の企業とは関係ありません。",
+    "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の大手のコンビニ・コインパーキング・ガソリンスタンドの位置を取り出しています（data/chainspots.json）。看板の店名と図柄はこのゲームの架空のもので、実在の企業とは関係ありません。",
   "credits.link.geofabrik": "Geofabrik の関東抽出",
   "credits.guide.extract":
     "国道・都道の路線番号と通称名、行き先（{tag}）、交差点名を OpenStreetMap（{geofabrik}）から取り出し、道路に対応付けて表示しています。",
@@ -1410,7 +1413,7 @@ export const ja = {
   "credits.link.estat": "政府統計の総合窓口（e-Stat）",
   "credits.link.terms": "利用規約",
   "credits.estat.source":
-    "出典：{estat}「国勢調査 令和2年 小地域（町丁・字等別）境界データ 東京都」を加工して作成（{terms}：政府標準利用規約 第2.0版準拠）。",
+    "出典：{estat}「国勢調査 令和2年 小地域（町丁・字等別）境界データ 東京都・千葉県」を加工して作成（{terms}：政府標準利用規約 第2.0版準拠）。",
   "credits.estat.use": "現在地の区・町丁名の表示、スポットの座標検証、歩行者の人数（夜の人口密度）に使用。",
   "credits.h.census": "時間帯ごとの交通量と大型車の割合",
   "credits.link.census": "全国道路・街路交通情勢調査（道路交通センサス）",
@@ -1590,7 +1593,7 @@ export const ja = {
   "call.quick.cannotMove": "倒れていて動けません",
   "call.quick.injury": "歩行者との人身事故です",
   "call.quick.calledAmbulance": "救急車はもう呼びました",
-  "call.location": "場所は東京都{location}付近です",
+  "call.location": "場所は{pref}{location}付近です",
   "call.placeholder": "話す内容を入力して Enter",
   "call.hangUp": "終話",
   "call.replyLanguage": "日本語で1〜2文、50文字以内で答えてください。",

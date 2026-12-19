@@ -1,9 +1,10 @@
 import { GSI } from "../config";
 import type { AreaIndex } from "../geo/areas";
+import { boxAround } from "../geo/playArea";
 import { fitCanvas } from "./navMap";
 
 /**
- * A flat map of GSI's 標準地図 on a canvas, with the game's area (東京 23 区, areas.json) left bright
+ * A flat map of GSI's 標準地図 on a canvas, with the game's area (東京 23 区 and 千葉市中央区, areas.json) left bright
  * and the rest dimmed behind the wards' orange outline: drag, pinch, wheel and arrow keys move and
  * zoom it, a tap is handed on. Shared by スタート地点を地図で選ぶ (startMap.ts) and 広域地図
  * (wideMap.ts), which draw their own marks over it.
@@ -19,8 +20,11 @@ export const MAX_ZOOM = 18;
 /** The level the wards' outline is built at, relative to ORIGIN: small numbers for Path2D's floats. */
 const REF_Z = 12;
 const ORIGIN = { lat: 35.68, lon: 139.76 };
-/** The map's middle is kept within this box (the 23 wards and a margin). */
-const PAN_BOX = { minLat: 35.45, maxLat: 35.87, minLon: 139.5, maxLon: 139.98 };
+/**
+ * The map's middle is kept within this box: the play regions (playArea.ts) and a margin, the same
+ * 0.03° / 0.05° the 23 wards' box had before 千葉市中央区 (35.45–35.87, 139.5–…).
+ */
+const PAN_BOX = boxAround(0.03, 0.05);
 /** A tap within this many CSS px of a dot picks that spot. */
 export const SNAP_PX = 18;
 /** A press that moves less than this is a tap. */
@@ -111,7 +115,7 @@ export function panBy(v: View, dx: number, dy: number): View {
   return clampView({ ...v, lat, lon });
 }
 
-/** The view with its middle kept over the 23 wards and a margin (PAN_BOX). */
+/** The view with its middle kept over the play regions and a margin (PAN_BOX). */
 export const clampView = (v: View): View => ({
   ...v,
   lat: Math.min(PAN_BOX.maxLat, Math.max(PAN_BOX.minLat, v.lat)),
@@ -378,7 +382,7 @@ export class TileMapView {
     return null;
   }
 
-  /** Outside the 23 wards dimmed, and their edge drawn. */
+  /** Outside the play area (the towns of areas.json) dimmed, and its edge drawn. */
   private drawArea(ctx: CanvasRenderingContext2D, v: View): void {
     const path = this.areaPath();
     if (!path) return;
