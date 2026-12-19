@@ -447,7 +447,7 @@ void Game::action(Action a, int n) {
         break;
     case Phone:
         if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book("携帯電話使用", 3, 18000);
+            book(charge(law::Kind::phone));
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -607,8 +607,15 @@ void Game::action(Action a, int n) {
         break;
     case Pay:
     case Appear: {
-        const int price = penalty == 3 ? 18000 : 15000;
-        book("放置駐車", a == Appear ? penalty : 0, price, 0);
+        auto ticket = charge(penalty == 3 ? law::Kind::parkingNoStop : law::Kind::parking);
+        if (a == Pay) {
+            // chargeOwner: the 放置違反金 is the owner's, without points.
+            const string act = "放置駐車違反";
+            const auto what = ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
+            ticket.name = "放置違反金（" + what + "）";
+            ticket.points = 0;
+        }
+        book(ticket, 0);
         penalty = 0;
         parkingTime = 0;
         walking = false;

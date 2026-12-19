@@ -425,7 +425,16 @@
             "seconds": { "type": "number", "minimum": 0 },
             "speedKmh": { "type": "number", "minimum": 0 },
             "points": { "type": "integer", "minimum": 0 },
-            "fine": { "type": "integer", "minimum": 0 }
+            "fine": { "type": "integer", "minimum": 0 },
+            "kind": {
+              "description": "VIOLATIONS key in src/game/traffic.ts, or speed. Older traces omit it.",
+              "type": "string"
+            },
+            "article": { "type": "string" },
+            "criminal": {
+              "description": "非反則行為: a criminal fine instead of a 反則金 (fine is then 0).",
+              "type": "boolean"
+            }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
           "additionalProperties": false
