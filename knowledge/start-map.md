@@ -58,7 +58,7 @@ Mac 版にこの地図と[広域地図](wide-map.md)を移す最初の段（画�
 - **遊べる範囲の箱は playArea.ts から読む**（2026-12-19、main の千葉市中央区を取り込んだとき）: 前は tileMap.ts の `PAN_BOX` と startPoint.ts の `BOUNDS` を数の直書きとして読んでいたが、main で `PAN_BOX = boxAround(0.03, 0.05)` になり `BOUNDS` が消えたので、取り込むと cmake が止まった（設計どおりの停止）。今は次のように読む。
   - `PLAY_REGIONS` の各行を読み、行の `box: 名前` から `export const 名前: Box = {…};` を引く。地域の名前を cmake に書かないので、3 つ目の地域が増えても読めるか止まるかのどちらかになる。
   - `PAN_BOX` は `boxAround(緯度の余白, 経度の余白)` の 2 つの数だけを読む。引数が式や名前なら止まる。
-  - 箱そのものは Atlas.hpp の constexpr `boxAround` が作る。cmake の math には小数が無いため。Web と同じ順（各辺の最小・最大を取ってから余白を足す）なので double はビット単位で同じになる。140.19 + 0.05 は 140.24 ちょうどにならないので、テストは値を書かず `PAN_BOX.maxLon` と比べる。
+  - 箱そのものは Atlas.hpp の constexpr `boxAround` が作る。cmake の math には小数が無いため。Web と同じ順（各辺の最小・最大を取ってから余白を足す）にした。C++ の `PAN_BOX` の 4 値と、Web の `panBy({zoom: 10}, ±1e6, ∓1e6)` が留まる緯度経度をビットで比べ、一致を確かめた（35.449999999999996・35.870000000000005・139.5・140.24000000000001）。140.19 + 0.05 は 140.24 ちょうどにならないので、テストは値を書かず `PAN_BOX.maxLon` と比べる。
   - `BOUNDS`（`inBounds`）は `inPlayRegions`（playArea.ts の `inBox` と同じく端を含む）に置き換えた。県や区の一覧（`prefecture`・`wards`）はこの段では読まない。
   - `START_STATIONS`（千葉駅）もこの段で読む。区は playArea.ts の定数 `CHIBA_CHUO_WARD` で書かれているので、cmake がその定数の文字列を引く（引けなければ止まる）。**06-2・06-3 の計画は「駅 = pois.json の station」のままなので、出発地の地図・広域地図の駅の点、検索、readStart の駅名には `START_STATIONS` を足すこと**（main.ts と同じ）。
 - 外周（`atlas::Outline`）は角を 32 bit の番号にし、辺は 2 つの番号を 64 bit に詰めて数える（生の角 2 つは 64 bit に入らない）。輪のつなぎ方は Web の Map の順（辺の初出順、"x,y" の文字列で小さい角が先）をそのまま再現し、Catalog::wardOutline() が初回だけ計算する。
