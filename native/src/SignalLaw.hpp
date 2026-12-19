@@ -64,7 +64,7 @@ class SignalLaw {
         Point in, node;
         float since;
     };
-    // laneHeld: the lane counted last, on an edge driven one way.
+    // laneHeld: the lane counted last, on an edge driven one way (sign: the way the car went along it).
     struct HeldLane {
         int edge, sign, lane;
     };

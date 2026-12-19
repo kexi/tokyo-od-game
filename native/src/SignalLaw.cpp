@@ -77,14 +77,19 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     const Road* road = m ? &graph.roads[m.step.edge] : nullptr;
     const Point along = road ? road->direction(m.step.sign) : Point{};
     const float align = dot(sample.facing, along);
+    // The way the car goes along the road (main.ts: dir from the sign of align). Why not m.step.sign
+    // alone: locate gives a one-way street its own direction whichever way the car faces, and going
+    // against it the junction behind was watched and judged a U-turn 25 m on.
+    const int dir = align > 0 ? 1 : -1;
+    const int travel = m.step.sign * dir;
     // A junction is watched from TURN_WATCH_M before its node, while the car runs along the street.
     const bool watching = road && std::abs(align) > law::turnWatchAlign;
     if (watching && !turnWatch) {
-        const int node = road->endNode(m.step.sign);
-        const float toNode = road->length() - m.along;
+        const int node = road->endNode(travel);
+        const float toNode = dir > 0 ? road->length() - m.along : m.along;
         const bool junction = graph.nodes[node].junction();
         if (junction && toNode < law::turnWatchM)
-            turnWatch = Watch{along, graph.nodes[node].p, sample.seconds};
+            turnWatch = Watch{along * float(dir), graph.nodes[node].p, sample.seconds};
     }
     const bool judged = turnWatch && distance(sample.p, turnWatch->node) > law::turnJudgedM;
     if (judged) {
@@ -95,14 +100,17 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     }
     // isInTurn: within TURN_JUDGED_M of the node on a street that leaves the approach other than
     // straight on (a slight bend to the right too), no lane is counted.
-    const Point travel = along * (align >= 0 ? 1.f : -1.f);
+    const Point roadAlong = along * (align >= 0 ? 1.f : -1.f);
     const bool turning = road && turnWatch && distance(sample.p, turnWatch->node) <= law::turnJudgedM &&
-                         turnClass(turnWatch->in, travel) != Turn::Straight;
+                         turnClass(turnWatch->in, roadAlong) != Turn::Straight;
     std::optional<HeldLane> counted;
     const bool counting = road && sample.kmh > law::laneCountKmh && !turning &&
                           road->lanes(m.step.sign) >= 2 && std::abs(align) > law::laneAlong;
+    // laneCountedIn: the road's own lanes, counted from the left of the way the car goes (lateral *
+    // sign(align)). Why not the lanes of `travel`: against a one-way street there are none, and the
+    // Web build counts that street's lanes mirrored.
     if (counting)
-        counted = HeldLane{m.step.edge, m.step.sign, laneOf(*road, m.step.sign, m.side)};
+        counted = HeldLane{m.step.edge, travel, laneOf(*road, m.step.sign, m.side * float(dir))};
     // laneChangeSide: on the same road the same way, from one of its lanes to another.
     const auto isLane = [&](int lane) { return lane >= 0 && lane < road->lanes(m.step.sign); };
     const bool changed = counted && laneHeld && laneHeld->edge == counted->edge &&

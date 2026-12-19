@@ -1,10 +1,35 @@
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "Schemas.hpp"
 #include <functional>
+#include <iostream>
+#include <sstream>
 
 using namespace tokyo;
 namespace {
 constexpr float dt = 1.f / Game::frequency;
+// The log rows written while it lives (log() writes each to std::clog).
+class LogCapture {
+    std::ostringstream text;
+    std::streambuf* previous;
+
+  public:
+    LogCapture() : previous(std::clog.rdbuf(text.rdbuf())) {}
+    ~LogCapture() { std::clog.rdbuf(previous); }
+    LogCapture(const LogCapture&) = delete;
+    LogCapture& operator=(const LogCapture&) = delete;
+    vector<Json> rows(const string& event) const {
+        vector<Json> found;
+        std::istringstream lines(text.str());
+        for (string line; std::getline(lines, line);) {
+            const auto row = Json::parse(line, nullptr, false);
+            const bool wanted = row.is_object() && row.value("event", "") == event;
+            if (wanted)
+                found.push_back(row);
+        }
+        return found;
+    }
+};
 
 Road street(Point a, Point b, float width, int lanes, int limit = 40) {
     Road road;
@@ -31,9 +56,10 @@ void prepare(Game& g) {
     g.setScreen(Screen::Road);
     g.driver = {};
 }
-// Drive by hand along `path` between two distances at `kmh`, with the indicator `indicator` gives.
+// Drive by hand along `path` between two distances at `kmh`, with the indicator `indicator` gives
+// (and the hazard lamps on with `hazards`).
 void driveAlong(Game& g, const Route& path, float from, float to, float kmh,
-                const std::function<int(float)>& indicator) {
+                const std::function<int(float)>& indicator, bool hazards = false) {
     auto& d = g.driver;
     const float v = kmh / 3.6f;
     const int ticks = int((to - from) / (v * dt));
@@ -45,8 +71,18 @@ void driveAlong(Game& g, const Route& path, float from, float to, float kmh,
         d.lateralSpeed = d.yawRate = 0;
         d.indicator = indicator(s);
         d.indicatorTurn = 0;
+        d.hazards = hazards;
         g.update(dt);
     }
+}
+const auto noIndicator = [](float) { return 0; };
+// Whether each violation row in `rows` passes schemas/log.schema.json and carries a signal record.
+bool signalRowsValid(const Catalog& catalog, const vector<Json>& rows) {
+    const Schemas schemas(catalog.root / "schemas");
+    return std::all_of(rows.begin(), rows.end(), [&](const Json& row) {
+        return schemas.error("log", row).empty() && row.contains("signal") &&
+               row.value("law", "") == "signalOmission";
+    });
 }
 int countOmissions(const Game& g) {
     return int(std::count_if(g.tickets.begin(), g.tickets.end(),
@@ -92,15 +128,22 @@ void checkManualTurn(const Catalog& catalog) {
     const auto route = city.graph.plan({1.75f, -150}, {0, 1}, {150, -1.75f});
     require(!route.empty(), "the crossing can be turned left at");
     const float node = route.project({0, 0});
-    const auto drive = [&](const std::function<int(float)>& indicator, float slowFrom = 1e9f) {
+    const auto drive = [&](const std::function<int(float)>& indicator, float slowFrom = 1e9f,
+                           bool hazards = false) {
         auto g = std::make_unique<Game>(catalog, city);
         prepare(*g);
-        driveAlong(*g, route, 0, std::min(slowFrom, route.length() - 5), 30, indicator);
+        driveAlong(*g, route, 0, std::min(slowFrom, route.length() - 5), 30, indicator, hazards);
         if (slowFrom < route.length())
-            driveAlong(*g, route, slowFrom, route.length() - 5, 5, indicator);
+            driveAlong(*g, route, slowFrom, route.length() - 5, 5, indicator, hazards);
         return g;
     };
-    const auto none = drive([](float) { return 0; });
+    std::unique_ptr<Game> none;
+    vector<Json> rows;
+    {
+        const LogCapture log;
+        none = drive(noIndicator);
+        rows = log.rows("violation");
+    }
     require(none->tickets.size() == 1 && countOmissions(*none) == 1,
             "a left turn with no indicator is booked once");
     const auto& ticket = none->tickets.front();
@@ -108,10 +151,14 @@ void checkManualTurn(const Catalog& catalog) {
                 *ticket.signal->turnDegrees > 50 && ticket.signal->fromNodeM &&
                 *ticket.signal->fromNodeM > 25 && ticket.signal->watchedS && !ticket.signal->leftAgoS,
             "the ticket says which turn missed its indicator and records the watch");
+    require(rows.size() == 1 && signalRowsValid(catalog, rows),
+            "the violation row of a turn passes the log schema with its signal record");
     const auto early = drive([&](float s) { return s > node - 40 && s < node + 2 ? -1 : 0; });
     require(early->tickets.empty(), "an indicator on before the watch began and through it is enough");
     const auto crawl = drive([&](float s) { return s > node - 30 && s < node + 3 ? -1 : 0; }, node + 3);
     require(crawl->tickets.empty(), "an indicator given during the watch still counts more than 6 s later");
+    const auto hazards = drive(noIndicator, 1e9f, true);
+    require(hazards->tickets.empty(), "the hazard lamps flash the left indicator too (carControls.ts lamps)");
 }
 
 void checkSlightRight(const Catalog& catalog) {
@@ -155,20 +202,122 @@ Route laneChangePath(const Road& road) {
 void checkManualLaneChange(const Catalog& catalog) {
     const auto city = network({street({0, -400}, {0, 400}, 14, 2, 60)});
     const auto path = laneChangePath(city.graph.roads.front());
-    const auto drive = [&](float kmh, int indicator) {
+    const auto drive = [&](float kmh, int indicator, bool hazards = false) {
         auto g = std::make_unique<Game>(catalog, city);
         prepare(*g);
-        driveAlong(*g, path, 0, path.length() - 1, kmh,
-                   [&](float s) { return s > 60 && s < 130 ? indicator : 0; });
+        driveAlong(
+            *g, path, 0, path.length() - 1, kmh, [&](float s) { return s > 60 && s < 130 ? indicator : 0; },
+            hazards);
         return g;
     };
-    const auto none = drive(30, 0);
+    std::unique_ptr<Game> none;
+    vector<Json> rows;
+    {
+        const LogCapture log;
+        none = drive(30, 0);
+        rows = log.rows("violation");
+    }
     const auto& tickets = none->tickets;
     require(tickets.size() == 1 && tickets.front().detail == "進路変更の合図なし" && tickets.front().signal &&
                 tickets.front().signal->laneFrom == 0 && tickets.front().signal->laneTo == 1,
             "a lane change at 30 km/h with no indicator is booked with the lanes it crossed");
+    require(rows.size() == 1 && signalRowsValid(catalog, rows),
+            "the violation row of a lane change passes the log schema with its signal record");
     require(drive(30, 1)->tickets.empty(), "the right indicator before moving right is enough");
     require(drive(10, 0)->tickets.empty(), "no lane is counted at 10 km/h");
+    require(drive(30, 0, true)->tickets.empty(), "the hazard lamps flash the right indicator too");
+}
+
+void checkCooldown(const Catalog& catalog) {
+    // Lane 0 to lane 1 at 200 m, and back to lane 0 `apart` seconds later at 30 km/h.
+    const auto city = network({street({0, -600}, {0, 600}, 14, 2, 60)});
+    const auto& road = city.graph.roads.front();
+    const float v = 30 / 3.6f;
+    const auto drive = [&](float apart) {
+        Route path;
+        const float back = 220 + apart * v;
+        for (int metre = 100; metre < 1000; ++metre) {
+            const float s = float(metre);
+            const float t = clamp((s - 200) / 20, 0.f, 1.f) - clamp((s - back) / 20, 0.f, 1.f);
+            path.append(road.lanePoint(1, s) +
+                        left(road.direction()) *
+                            (mix(road.laneOffset(1, 0), road.laneOffset(1, 1), t) - road.laneOffset(1, 0)));
+        }
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        driveAlong(*g, path, 0, path.length() - 1, 30, noIndicator);
+        return countOmissions(*g);
+    };
+    require(drive(10) == 1, "a second missed indicator within 15 s of the first is not booked again");
+    require(drive(20) == 2, "one 15 s after the first is");
+}
+
+void checkForgetting(const Catalog& catalog) {
+    // The left indicator is on until 10 m before the crossing; there the car is placed again, or a
+    // new day begins, and it turns left without it.
+    const auto city = crossing();
+    const auto route = city.graph.plan({1.75f, -150}, {0, 1}, {150, -1.75f});
+    const float node = route.project({0, 0});
+    const auto lamp = [&](float s) { return s < node - 10 ? -1 : 0; };
+    const auto drive = [&](const std::function<void(Game&)>& between) {
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        driveAlong(*g, route, 0, node - 10, 30, lamp);
+        between(*g);
+        driveAlong(*g, route, node - 10, route.length() - 5, 30, lamp);
+        return countOmissions(*g);
+    };
+    require(drive([](Game&) {}) == 0, "the indicator 10 m before the crossing covers the turn");
+    require(drive([&](Game& g) { g.reset(route.sample(node - 10), route.tangent(node - 10)); }) == 1,
+            "placed again on the road, the car has given no indicator yet");
+    require(drive([](Game& g) {
+                g.action(Action::NextDay);
+                g.relocation.reset();
+                g.setScreen(Screen::Road);
+            }) == 1,
+            "on a new day the indicator of the day before is forgotten");
+    // A jump (LAW_JUMP_M) from 10 m before the crossing onto the street to its left, heading along it.
+    Game g(catalog, city);
+    prepare(g);
+    driveAlong(g, route, 0, node - 10, 30, noIndicator);
+    Route east;
+    for (int x = 100; x < 190; ++x)
+        east.append({float(x), -1.75f});
+    driveAlong(g, east, 0, east.length() - 1, 30, noIndicator);
+    require(g.tickets.empty(),
+            "after a jump the junction being gone through is forgotten, not judged a turn");
+}
+
+void checkWrongWay(const Catalog& catalog) {
+    // Straight on through a junction of two nodes 12 m apart into a one-way street against its flow,
+    // then left at the crossing at its far end, with no indicator.
+    Road oneWay = street({0, 300}, {0, 12}, 7, 1);
+    oneWay.backward = 0;
+    const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, {200, 0}, 7, 1),
+                               street({0, 0}, {0, 12}, 7, 1), street({0, 12}, {-200, 12}, 7, 1), oneWay,
+                               street({0, 300}, {200, 300}, 7, 1), street({0, 300}, {-200, 300}, 7, 1),
+                               street({0, 300}, {0, 500}, 7, 1)});
+    Route path;
+    for (int z = -150; z <= 290; ++z)
+        path.append({1.75f, float(z)});
+    constexpr float radius = 8.25f;
+    for (int k = 1; k <= 12; ++k) {
+        const float a = float(k) / 12 * float(pi) * .5f;
+        path.append({1.75f + radius * (1 - std::cos(a)), 290 + radius * std::sin(a)});
+    }
+    for (int x = 11; x <= 150; ++x)
+        path.append({float(x), 290 + radius});
+    Game g(catalog, city);
+    prepare(g);
+    const float far = path.project({1.75f, 200});
+    driveAlong(g, path, 0, far, 30, noIndicator);
+    require(countOmissions(g) == 0,
+            "going the wrong way into a one-way, the junction behind is not judged a U-turn");
+    driveAlong(g, path, far, path.length() - 2, 30, noIndicator);
+    const auto omission = std::find_if(g.tickets.begin(), g.tickets.end(),
+                                       [](const Ticket& t) { return t.kind == law::Kind::signalOmission; });
+    require(countOmissions(g) == 1 && omission->detail == "左折の合図なし",
+            "going the wrong way, the junction ahead is watched and a left turn there is judged");
 }
 
 void checkRenumbering(const Catalog& catalog) {
@@ -215,13 +364,14 @@ PilotTrace pilotTo(Game& g, Point start, Point dir, Point goal, float seconds = 
 }
 // Whether the pilot showed `side` from SIGNAL_BEFORE before `node` until the turn is judged
 // TURN_JUDGED_M past it. The car is past the node once it has gone through the junction (within
-// 8 m of the node). A metre's margin each end for the 1 m preview step.
-bool signalledThrough(const PilotTrace& trace, Point node, int side) {
+// `through` m of the node; a sharp turn cuts the corner short of it). A metre's margin each end for
+// the 1 m preview step.
+bool signalledThrough(const PilotTrace& trace, Point node, int side, float through = 8) {
     bool past = false;
     for (size_t i = 0; i < trace.at.size(); ++i) {
         const Point p = trace.at[i];
         const float gap = distance(p, node);
-        past |= gap < 8;
+        past |= gap < through;
         const bool within = past ? gap < law::turnJudgedM - 1 : gap < law::signalBeforeM - 1;
         if (within && trace.signal[i] != side)
             return false;
@@ -264,6 +414,25 @@ void checkPilotTurns(const Catalog& catalog) {
                     signalledThrough(trace, {80, 0}, -1),
                 "both of two left turns 80 m apart are signalled");
     }
+    // Sharp left turns, as far as the car keeps to its path through them (knowledge/metal-desktop.md:
+    // beyond about 120° the path bends tighter than the car can turn, and the car's heading 25 m on
+    // is no longer the street's).
+    for (const int lanes : {1, 2})
+        for (const float degrees : {100.f, 115.f}) {
+            const Point out{std::sin(degrees * float(rad)), std::cos(degrees * float(rad))};
+            const float width = float(lanes) * 7;
+            const auto city =
+                network({street({0, -200}, {0, 0}, width, lanes), street({0, 0}, out * 200, width, lanes),
+                         street({0, 0}, {-200, 0}, 7, 1)});
+            const auto& in = roadAt(city, {0, -100});
+            const auto& on = roadAt(city, out * 100);
+            const int north = dot(in.direction(), {0, 1}) > 0 ? 1 : -1;
+            const int onward = dot(on.direction(), out) > 0 ? 1 : -1;
+            Game g(catalog, city);
+            const auto trace = pilotTo(g, in.lanePoint(north, 80), {0, 1}, on.lanePoint(onward, 150));
+            require(g.tickets.empty() && signalledThrough(trace, {0, 0}, -1, law::turnWatchM),
+                    "the pilot signals a sharp left turn of 100° and 115° on one or two lanes each way");
+        }
 }
 
 void checkPilotLaneChange(const Catalog& catalog) {
@@ -326,6 +495,39 @@ void checkMoveOff(const Catalog& catalog) {
         for (int tick = 0; tick < int(1.5f * Game::frequency); ++tick)
             g.update(dt);
         require(g.driver.speed > 1 && g.tickets.empty(), "then it moves off");
+    }
+    {
+        // Held where it stands by a car that pulls in ahead the moment the 3 s are over, it is given a
+        // route again (as a patrol re-plans its chase): once given, the 合図 is not given again there.
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.traffic = {};
+        g.reset(road.lanePoint(1, 200), road.direction());
+        g.setScreen(Screen::Road);
+        const Place goal{road.lanePoint(1, 500), "終点", "point", ""};
+        g.guideTo(goal);
+        g.action(Action::Pilot);
+        bool signalled = false;
+        for (int tick = 0; tick < 5 * Game::frequency && !(signalled && g.pilotSignal != 1); ++tick) {
+            g.update(dt);
+            signalled |= g.pilotSignal == 1;
+        }
+        auto& lead = g.traffic.cars.emplace_back();
+        lead.parked = true;
+        lead.pose = g.driver.car;
+        lead.pose.p += g.direction() * 5.5f;
+        for (int tick = 0; tick < Game::frequency; ++tick)
+            g.update(dt);
+        const bool standing = std::abs(g.driver.speed) < law::standingMps;
+        g.guideTo(goal);
+        g.traffic.cars.clear();
+        bool again = false;
+        for (int tick = 0; tick < Game::frequency; ++tick) {
+            g.update(dt);
+            again |= g.pilotSignal == 1;
+        }
+        require(signalled && standing && g.automatic && !again && g.driver.speed > .3f,
+                "a route set again at the same standstill does not give the 合図 of moving off twice");
     }
     {
         // A stop line 10 m ahead: it only goes on, as at a stop line or in a queue.
@@ -411,6 +613,9 @@ void checkSignals(const Catalog& catalog) {
     checkManualTurn(catalog);
     checkSlightRight(catalog);
     checkManualLaneChange(catalog);
+    checkCooldown(catalog);
+    checkForgetting(catalog);
+    checkWrongWay(catalog);
     checkRenumbering(catalog);
     checkPilotTurns(catalog);
     checkPilotLaneChange(catalog);

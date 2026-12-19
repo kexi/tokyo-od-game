@@ -201,10 +201,14 @@ void Game::checkHorn(float dt) {
 void Game::checkRules(const Pose& before, float dt) {
     if (!prefs.rules || walking || inTaxi())
         return;
-    // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal).
+    // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
+    // by hand the lamps, where the hazard lamps flash both sides (carControls.ts lamps()).
     const int shown = automatic ? pilotSignal : driver.indicator;
     if (shown)
         indicatorSeen[shown < 0 ? 0 : 1] = seconds;
+    const bool hazards = !automatic && driver.hazards;
+    if (hazards)
+        indicatorSeen = {seconds, seconds};
     const auto& car = driver.car;
     const bool jumped = !lawPrevious || distance(*lawPrevious, car.p) >= law::jumpM;
     lawPrevious = car.p;
@@ -363,10 +367,11 @@ void Game::replan(bool survey) {
         guide = {};
     if (automatic)
         guide.signals = previewSignals(city->graph, guide.route, signalLaw, guide.along);
-    // 発進 (autoDriver.ts setRoute): a route set while standing arms SIGNAL_LEAD of 合図 to the right,
-    // once per standstill; a re-plan while it runs keeps its count. Why not on a new survey too: that
-    // re-plans the same trip wherever the tiles change (at a light, in a right-turn wait), and the Web
-    // build arms the 3 s only where it sets a route, not as its map grows.
+    // 発進 (autoDriver.ts acceptRoute): a route set while standing arms SIGNAL_LEAD of 合図 to the right,
+    // once per standstill; a re-plan while it runs keeps its count. Why not on a new survey too, as the
+    // Web build does (a new road graph re-plans through acceptRoute): this build swaps its survey as the
+    // car goes, so wherever the tiles change at a light or in a right-turn wait the same trip would
+    // wait 3 s more (knowledge/metal-desktop.md).
     const bool arming = automatic && !survey;
     if (arming) {
         const bool standing = std::abs(driver.speed) < law::standingMps;
