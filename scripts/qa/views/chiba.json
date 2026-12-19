@@ -1,0 +1,202 @@
+{
+  "name": "chiba",
+  "description": "千葉市中央区（chiba-chuo の遊べる範囲）の固定視点。千葉駅東口の駅前、栄町・富士見の商店街、亥鼻の台地から市街、千葉港・ポートタワーの海側、京成千葉線の踏切を昼と夜で。走れること（道路・建物・地形・信号・規制）と、写真との見比べ（スケール・白飛び・黒つぶれ・浮き・CG らしさ・無い構造物）の両方に使う。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261219,
+    "moment": "2026-12-19T11:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-19T11:00:00+09:00"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "moment": "2026-12-19T19:30:00+09:00"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "id": "chiba-station",
+      "start": [35.613734, 140.112533],
+      "views": [
+        {
+          "id": "station-east-plaza",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61225,
+            "lon": 140.1165,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.613,
+            "lon": 140.114,
+            "h": 8.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉駅東口の駅前、駅前大通りから駅ビルの方を見る",
+            "structures": "駅ビル・駅前のビル群・千葉都市モノレールの軌道と駅（OSM railway=monorail、まだ描いていない）",
+            "roads": "信号・横断歩道・停止線（JARTIC 千葉県・OSM の信号）"
+          }
+        },
+        {
+          "id": "station-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.613,
+              "lon": 140.114,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 160,
+          "pitchDeg": 55,
+          "bearingDeg": 120,
+          "expect": {
+            "geometry": "駅前の道路網・駅ビル・ペデストリアンデッキ・建物の高さ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sakaecho",
+      "start": [35.611, 140.119],
+      "views": [
+        {
+          "id": "ekimae-odori-driver",
+          "camera": "driver",
+          "at": {
+            "lat": 35.61047,
+            "lon": 140.1199,
+            "headingDeg": 300,
+            "lookAheadM": 80
+          },
+          "expect": {
+            "place": "千葉駅前大通りを駅の方へ（OSM の通称名）",
+            "street": "中央分離・車線・信号・規制速度、両側のビル"
+          }
+        },
+        {
+          "id": "myoken-driver",
+          "camera": "driver",
+          "at": {
+            "lat": 35.61152,
+            "lon": 140.11929,
+            "headingDeg": 235,
+            "lookAheadM": 50
+          },
+          "expect": {
+            "place": "栄町・富士見の裏通り（妙見通り）",
+            "street": "狭い道・電柱・看板・一方通行"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inohana",
+      "start": [35.6035, 140.125],
+      "views": [
+        {
+          "id": "inohana-slope",
+          "camera": "free",
+          "eye": {
+            "lat": 35.603,
+            "lon": 140.1262,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6058,
+            "lon": 140.1185,
+            "h": -6.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "亥鼻の台地の縁から西の市街（県庁・中央区の中心）を見下ろす",
+            "terrain": "台地と低地の段差（DEM）、坂道",
+            "structures": "県庁・市街のビル"
+          }
+        }
+      ]
+    },
+    {
+      "id": "port",
+      "start": [35.604, 140.101],
+      "views": [
+        {
+          "id": "port-tower",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6043,
+            "lon": 140.1005,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6015,
+            "lon": 140.096,
+            "h": 30.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉港の海側、ポートタワー（高さ約 125 m のガラスの塔、ランドマークの模型はまだ無い）の方",
+            "water": "海・岸壁・水面の高さ"
+          }
+        },
+        {
+          "id": "port-overhead",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6058,
+            "lon": 140.103,
+            "h": 90,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.602,
+            "lon": 140.0975,
+            "h": 0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉港の岸壁を斜め上から",
+            "geometry": "建物が地面に立っている（宙に浮く箱・板が無い）、岸壁と海"
+          }
+        }
+      ]
+    },
+    {
+      "id": "keisei-crossing",
+      "start": [35.6128, 140.1085],
+      "views": [
+        {
+          "id": "crossing-close",
+          "camera": "free",
+          "eye": {
+            "lat": 35.613,
+            "lon": 140.1085,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.61258,
+            "lon": 140.10794,
+            "h": 1.5,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "新千葉駅近くの京成千葉線の踏切",
+            "structures": "踏切（遮断機・警報機、まだ描いていない）・線路"
+          }
+        }
+      ]
+    }
+  ]
+}

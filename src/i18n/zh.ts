@@ -1301,6 +1301,7 @@ export const zh: Messages = {
   "credits.jartic.editionUnknown": "最新数据",
   "credits.jartic.extract":
     "从{edition}的东京都（警视厅）部分中提取 23 区周边的单行道、最高限速（路段与区域）、人行横道、停止线与停车让行，并与国土地理院的道路中心线对应。",
+  "credits.jartic.extractChiba": "千叶市中央区周边同样从{edition}的千叶县部分中提取。",
   "credits.jartic.omitted":
     "省略了指定期间或星期的管制、都市高速（汽车专用道路）的管制以及可变限速。对应关系包含游戏的推测，可能与实际管制不同。",
   "credits.jartic.real": "实际驾驶时，请遵守现场的标志与标线。",
@@ -1327,9 +1328,9 @@ export const zh: Messages = {
   "credits.landuse.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出公园、草坪、运动场、停车场、墓地、铁路用地等范围（data/landuse），用来选择镜头附近地面的材质（泥土、草坪、砂石、沥青）。材质纹理由游戏制作，与实际地面不同。",
   "credits.destinations.extract":
-    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.chainSpots.extract":
-    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内大型连锁便利店、投币停车场和加油站的位置（data/chainspots.json）。招牌上的店名和图案是本游戏虚构的，与真实企业无关。",
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内大型连锁便利店、投币停车场和加油站的位置（data/chainspots.json）。招牌上的店名和图案是本游戏虚构的，与真实企业无关。",
   "credits.link.geofabrik": "Geofabrik 的关东提取数据",
   "credits.guide.extract":
     "从 OpenStreetMap（{geofabrik}）中提取国道与都道的路线编号和通称、目的地（{tag}）以及路口名称，与道路对应后显示。",

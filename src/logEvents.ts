@@ -1918,7 +1918,7 @@ export const LOG_EVENTS = {
   }),
   geoid_written: info({ points: count, minM: z.number(), maxM: z.number() }),
   toll_booths_written: info({ out: z.string(), booths: count, gantries: count }),
-  jartic_download: info({ month: z.string(), link: z.string() }),
+  jartic_download: info({ month: z.string(), link: z.string(), region: z.string().optional() }),
   jartic_parsed: info({
     counts,
     skipped: z.record(z.string(), counts),
@@ -1937,6 +1937,19 @@ export const LOG_EVENTS = {
   }),
   /** An OSM tile layer came out byte for byte as committed, so it was left alone (scripts/regulations.ts). */
   osm_layer_unchanged: info({ layer: z.string(), tiles: count }),
+  /**
+   * One play region's tiles written into a folder that keeps the other regions' (scripts/regionData.ts,
+   * a pipeline run with --region): its tiles, those of its last run removed, the other regions' kept.
+   */
+  region_tiles_written: info({
+    dir: z.string(),
+    region: z.string(),
+    tiles: count,
+    removed: count,
+    kept: count,
+  }),
+  /** One play region's rows of a one-file list replaced (police.json, places.json…, --region runs). */
+  region_rows_written: info({ file: z.string(), region: z.string(), rows: count, kept: count }),
   landuse_written: info({
     tiles: count,
     areas: count,

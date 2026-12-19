@@ -1368,6 +1368,8 @@ export const en: Messages = {
   "credits.jartic.editionUnknown": "the latest data",
   "credits.jartic.extract":
     "From the Tokyo (Metropolitan Police Department) part of {edition}, the one-way streets, speed limits (sections and zones), crosswalks, stop lines and stop signs around the 23 wards are extracted and matched to GSI's road center lines.",
+  "credits.jartic.extractChiba":
+    "Around Chiba's Chuo Ward, the same are extracted from the Chiba part of {edition}.",
   "credits.jartic.omitted":
     "Regulations for set periods or days of the week, those on the city expressway (a motorway), and variable speed limits are left out. The matching includes the game's own estimates and may differ from the actual regulations.",
   "credits.jartic.real": "When you really drive, follow the signs and road markings on site.",
@@ -1396,9 +1398,9 @@ export const en: Messages = {
   "credits.landuse.extract":
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.destinations.extract":
-    "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
+    "The railway stations and the places with a wikidata tag in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.chainSpots.extract":
-    "The places of the large chains’ convenience stores, coin car parks and filling stations in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/chainspots.json). The shop names and signs are made up for this game and have nothing to do with the real companies.",
+    "The places of the large chains’ convenience stores, coin car parks and filling stations in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/chainspots.json). The shop names and signs are made up for this game and have nothing to do with the real companies.",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",
   "credits.guide.extract":
     "The route numbers and common names of national and metropolitan roads, the destinations ({tag}) and the junction names are taken from OpenStreetMap ({geofabrik}), matched to the roads and shown.",

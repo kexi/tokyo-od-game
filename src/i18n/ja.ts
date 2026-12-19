@@ -1355,6 +1355,7 @@ export const ja = {
   "credits.jartic.editionUnknown": "最新のデータ",
   "credits.jartic.extract":
     "{edition}の東京都（警視庁）分から 23 区周辺の一方通行・最高速度（区間・区域）・横断歩道・停止線・一時停止を抽出し、国土地理院の道路中心線に対応付けています。",
+  "credits.jartic.extractChiba": "千葉市中央区周辺は、{edition}の千葉県分から同じように抽出しています。",
   "credits.jartic.omitted":
     "期間・曜日指定の規制、都市高速（自動車専用道路）の規制、可変速度規制は省略しています。対応付けはゲーム側の推定を含み、実際の規制と異なる場合があります。",
   "credits.jartic.real": "実際の運転では現地の標識・標示に従ってください。",
@@ -1384,9 +1385,9 @@ export const ja = {
   "credits.landuse.extract":
     "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",
   "credits.destinations.extract":
-    "Geofabrik の関東抽出（{geofabrik}）から、23 区内の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
+    "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.chainSpots.extract":
-    "Geofabrik の関東抽出（{geofabrik}）から、23 区内の大手のコンビニ・コインパーキング・ガソリンスタンドの位置を取り出しています（data/chainspots.json）。看板の店名と図柄はこのゲームの架空のもので、実在の企業とは関係ありません。",
+    "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の大手のコンビニ・コインパーキング・ガソリンスタンドの位置を取り出しています（data/chainspots.json）。看板の店名と図柄はこのゲームの架空のもので、実在の企業とは関係ありません。",
   "credits.link.geofabrik": "Geofabrik の関東抽出",
   "credits.guide.extract":
     "国道・都道の路線番号と通称名、行き先（{tag}）、交差点名を OpenStreetMap（{geofabrik}）から取り出し、道路に対応付けて表示しています。",

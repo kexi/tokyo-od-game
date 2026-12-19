@@ -22,6 +22,8 @@ import type { OrbisEntry } from "../src/world/orbisData.ts";
 import { isAllDay as alwaysOn, writeTime, type RuleTime } from "../src/world/ruleTime.ts";
 import { unzip } from "./shapefile.ts";
 import { log, warn } from "../src/log.ts";
+import { inBox, type RegionId } from "../src/geo/playArea.ts";
+import { regionRun, replaceRegionRows, withoutRegionArgs, writeRegionTiles } from "./regionData.ts";
 
 const ROOT = join(import.meta.dirname, "..", "public", "data");
 const JARTIC_INDEX = "https://www.jartic.or.jp/d/opendata/opendata.json";
@@ -30,11 +32,31 @@ const JARTIC_BASE = "https://www.jartic.or.jp/d/opendata";
 // northern and southern edges (~10% of the signals).
 const OSM_EXTRACT = "https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf";
 const OSM_CACHE = join(import.meta.dirname, "..", ".cache", "osm", "kanto-latest.osm.pbf");
-const JARTIC_CACHE = join(import.meta.dirname, "..", ".cache", "jartic", "typeD_tokyo.zip");
+/**
+ * Each play region's JARTIC file (typeD, by 都道府県): its target id in the index, its cache, and the
+ * order its 一方通行 (11) coordinates run in, which the 都道府県 do not agree on (the 方向 column is
+ * empty in both): 警視庁's run against the permitted direction (98 % of the 9,126 records matched to
+ * an OSM one-way within 12 m), 千葉県警's along it (2026-12-19, typeD 2026年10月, 千葉市中央区's box:
+ * of the 764 records, 523 have a parallel OSM one-way within 12 m; taken as they are, 466 = 89 % run
+ * along OSM's direction and 57 against it; 240 have none near). The file's rows are kept within that region's box only.
+ */
+const JARTIC_TARGETS: Record<RegionId, { id: string; cache: string; onewayOrder: "against" | "along" }> = {
+  tokyo23: {
+    id: "R13",
+    cache: join(import.meta.dirname, "..", ".cache", "jartic", "typeD_tokyo.zip"),
+    onewayOrder: "against",
+  },
+  "chiba-chuo": {
+    id: "R12",
+    cache: join(import.meta.dirname, "..", ".cache", "jartic", "typeD_chiba.zip"),
+    onewayOrder: "along",
+  },
+};
 const CACHE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const USER_AGENT = "tokyo-od-game-databuild/0.1 (+https://github.com/kexi/tokyo-od-game)";
-// 23 wards with a little margin (same box as the POI pipeline).
-const BBOX = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
+// The play regions' boxes (src/geo/playArea.ts): all of them, or the one of --region
+// (scripts/regionData.ts, which also says how such a run writes its tiles).
+const RUN = regionRun();
 const Z = 14;
 
 type Tile = {
@@ -81,8 +103,7 @@ const ty = (lat: number) => {
   const r = (lat * Math.PI) / 180;
   return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** Z);
 };
-const inBbox = (lon: number, lat: number) =>
-  lat >= BBOX.minLat && lat <= BBOX.maxLat && lon >= BBOX.minLon && lon <= BBOX.maxLon;
+const inBbox = RUN.isIn;
 
 function tilesOf(coords: number[]): string[] {
   const keys = new Set<string>();
@@ -118,14 +139,11 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
   };
   const index = (await (await fetchRetry(JARTIC_INDEX)).json()) as Entry[];
   const typeD = index.find((e) => e.type === "typeD");
-  const tokyo = typeD?.targetList.find((t) => t.id === "R13");
-  if (!typeD || !tokyo) throw new Error("JARTIC typeD Tokyo entry not found");
-  log("jartic_download", { month: typeD.targetMonth, link: tokyo.link });
-  const files = unzip(Buffer.from(await cachedDownload(`${JARTIC_BASE}${tokyo.link}`, JARTIC_CACHE)));
-  const csvName = [...files.keys()].find((k) => k.endsWith(".csv"));
-  if (!csvName) throw new Error("no CSV in JARTIC archive");
+  if (!typeD) throw new Error("JARTIC typeD entry not found");
 
   const tiles = new Map<string, Tile>();
+  /** The order the file being read gives its 一方通行 coordinates in (JARTIC_TARGETS). */
+  let onewayOrder: "against" | "along" = "against";
   const tile = (key: string) => {
     let t = tiles.get(key);
     if (!t) {
@@ -168,10 +186,11 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
   ): boolean => {
     const at = (i: number) => tile(`${tx(coords[i])}-${ty(coords[i + 1])}`);
     if (code === "11") {
-      // Verified against OSM (98 % of 9,126 matched records): coordinates run AGAINST the
-      // permitted direction, so reverse them into travel order.
+      // Into travel order: 警視庁's coordinates run AGAINST the permitted direction, so they are
+      // reversed; 千葉県警's run along it (JARTIC_TARGETS, both checked against OSM).
       const travel: number[] = [];
-      for (let i = coords.length - 2; i >= 0; i -= 2) travel.push(coords[i], coords[i + 1]);
+      if (onewayOrder === "along") travel.push(...coords);
+      else for (let i = coords.length - 2; i >= 0; i -= 2) travel.push(coords[i], coords[i + 1]);
       for (const key of tilesOf(travel)) tile(key).oneway.push([...writeTime(time), ...coarse(travel)]);
       return true;
     }
@@ -198,7 +217,10 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
     if (code === "112" || code === "114") {
       // 「最高速度（自動車道）」 is the elevated 首都高; the game only drives ground roads, and its
       // centreline often lies right above an arterial, which would inherit the wrong limit.
-      const isExpressway = name.includes("自動車道");
+      // 千葉県警 names its expressway limits as any other (「最高速度(区間)」, 80 km/h on 京葉道路):
+      // above 60 km/h is taken as one too. 警視庁's file has no such limit not named 自動車道 in the
+      // 23 wards' box (typeD 2026年10月: 17 over 60, all 自動車道), so the 23 wards keep the same rows.
+      const isExpressway = name.includes("自動車道") || limit > 60;
       if (!limit || isExpressway) return false;
       const isArea = code === "114" || shape === "3";
       for (const key of tilesOf(coords))
@@ -261,74 +283,86 @@ async function buildJartic(): Promise<{ tiles: Map<string, Tile>; month: string;
     else return false;
     return true;
   };
-  let header: string[] | null = null;
-  let col: Record<string, number> = {};
   const counts: Record<string, number> = {};
   // Why rows were not used: per code (no condition binds the car, or 対象期間), and per reason for
   // the 通行禁止 records that do bind it.
   const skipped: Record<string, Record<string, number>> = {};
   const closureSkipped: Record<string, number> = {};
-  streamCsv(files.get(csvName) as Buffer, (row) => {
-    if (!header) {
-      header = row;
-      col = Object.fromEntries(row.map((h, i) => [h.trim(), i]));
-      return;
-    }
-    const code = row[col["共通規制種別コード"]];
-    // 113 (可変速度) is skipped: its value depends on live variable-message signs.
-    const isWanted = [
-      ...SECTION_CODES,
-      "1",
-      "4",
-      "11",
-      "112",
-      "114",
-      "85",
-      "92",
-      "63",
-      "115",
-      "65",
-      "51",
-      "61",
-      "17",
-      "20",
-      "52",
-      "58",
-      "118",
-      "119",
-      "12",
-    ].includes(code);
-    if (!isWanted) return;
-    const cell = (h: string) => (col[h] === undefined ? "" : (row[col[h]] ?? "").trim());
-    const isAbolished = cell("意思決定廃止日") !== "";
-    if (isAbolished) return;
-    const use = ruleUse(cell, code);
-    if ("skip" in use) {
-      const reasons = (skipped[code] ??= {});
-      reasons[use.skip] = (reasons[use.skip] ?? 0) + 1;
-      return;
-    }
-    const coords = parseCoords(row[col["規制場所の経度緯度"]] ?? "");
-    if (coords.length < 2 || !inBbox(coords[0], coords[1])) return;
-    const kept = addRegulation(
-      code,
-      coords,
-      use.time,
-      Number(cell("速度")),
-      cell("県別規制種別名称"),
-      cell("点・線・面コード"),
-      {
-        side: cell("片側・両側コード"),
-        lanes: Number(cell("車両通行帯数")) || 0,
-        entry: parseCoords(cell("進入方向(座標)")),
-        exits: parseCoords(cell("指定する方向(座標)")),
-        target: use.target,
-        exempt: ["A", "B", "C", "D"].map((c) => cell(`除外車両コード1_${c}`)).join("|"),
-        key: cell("ユニークキー"),
-      },
-    );
-    if (kept) counts[code] = (counts[code] ?? 0) + 1;
-  });
+  for (const region of RUN.regions) {
+    const target = JARTIC_TARGETS[region.id];
+    onewayOrder = target.onewayOrder;
+    const entry = typeD.targetList.find((t) => t.id === target.id);
+    if (!entry) throw new Error(`JARTIC typeD ${target.id} entry not found`);
+    log("jartic_download", { month: typeD.targetMonth, link: entry.link, region: region.id });
+    const files = unzip(Buffer.from(await cachedDownload(`${JARTIC_BASE}${entry.link}`, target.cache)));
+    const csvName = [...files.keys()].find((k) => k.endsWith(".csv"));
+    if (!csvName) throw new Error("no CSV in JARTIC archive");
+    // This file's rows are kept in its own region's box (a 千葉県 row in the 23 wards' box is none of ours).
+    const isInRegion = (lon: number, lat: number) => inBox(region.box, lat, lon);
+    let header: string[] | null = null;
+    let col: Record<string, number> = {};
+    streamCsv(files.get(csvName) as Buffer, (row) => {
+      if (!header) {
+        header = row;
+        col = Object.fromEntries(row.map((h, i) => [h.trim(), i]));
+        return;
+      }
+      const code = row[col["共通規制種別コード"]];
+      // 113 (可変速度) is skipped: its value depends on live variable-message signs.
+      const isWanted = [
+        ...SECTION_CODES,
+        "1",
+        "4",
+        "11",
+        "112",
+        "114",
+        "85",
+        "92",
+        "63",
+        "115",
+        "65",
+        "51",
+        "61",
+        "17",
+        "20",
+        "52",
+        "58",
+        "118",
+        "119",
+        "12",
+      ].includes(code);
+      if (!isWanted) return;
+      const cell = (h: string) => (col[h] === undefined ? "" : (row[col[h]] ?? "").trim());
+      const isAbolished = cell("意思決定廃止日") !== "";
+      if (isAbolished) return;
+      const use = ruleUse(cell, code);
+      if ("skip" in use) {
+        const reasons = (skipped[code] ??= {});
+        reasons[use.skip] = (reasons[use.skip] ?? 0) + 1;
+        return;
+      }
+      const coords = parseCoords(row[col["規制場所の経度緯度"]] ?? "");
+      if (coords.length < 2 || !isInRegion(coords[0], coords[1])) return;
+      const kept = addRegulation(
+        code,
+        coords,
+        use.time,
+        Number(cell("速度")),
+        cell("県別規制種別名称"),
+        cell("点・線・面コード"),
+        {
+          side: cell("片側・両側コード"),
+          lanes: Number(cell("車両通行帯数")) || 0,
+          entry: parseCoords(cell("進入方向(座標)")),
+          exits: parseCoords(cell("指定する方向(座標)")),
+          target: use.target,
+          exempt: ["A", "B", "C", "D"].map((c) => cell(`除外車両コード1_${c}`)).join("|"),
+          key: cell("ユニークキー"),
+        },
+      );
+      if (kept) counts[code] = (counts[code] ?? 0) + 1;
+    });
+  }
   log("jartic_parsed", { counts, skipped, closureSkipped, tiles: tiles.size });
   return { tiles, month: typeD.targetMonth, release: typeD.releaseDay };
 }
@@ -615,7 +649,8 @@ const ODBL_NOTICE = `The data in this folder (traffic signals, junction names, f
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: ${OSM_EXTRACT} (Geofabrik). Filters within the 23 wards:
+Source extract: ${OSM_EXTRACT} (Geofabrik). Filters within the play regions (the 23 wards and
+千葉市中央区, with a margin: src/geo/playArea.ts; each region's extract in meta.json "regions"):
 - signals/: node["highway"="traffic_signals"], and node["crossing"="traffic_signals"] /
   node["crossing:signals"="yes"] on a car road that are more than 25 m from a road junction or
   carry "traffic_signals:sound"; with flags from "crossing", "button_operated",
@@ -637,6 +672,14 @@ async function writeOsmDir(
   extra: Record<string, unknown> = {},
 ): Promise<void> {
   const dir = join(ROOT, name);
+  if (RUN.only) {
+    await writeRegionTiles(dir, RUN.only, jsonTiles(tiles), {
+      extract: osmExtractTime,
+      fetchedAt: await stat(process.env.OSM_FILE ?? OSM_CACHE).then((st) => st.mtime.toISOString()),
+    });
+    await writeFile(join(dir, "LICENSE.txt"), ODBL_NOTICE);
+    return;
+  }
   // A layer whose tiles come out the same is left alone (meta and LICENSE too): a rebuild for
   // one layer should not touch the others.
   const isUnchanged = await holdsTiles(dir, tiles);
@@ -661,8 +704,59 @@ async function writeOsmDir(
 /** meta.json of roadlanes/: the row layout's version, so a stale tile set is told apart. */
 const ROAD_LANES_META = { schema: ROAD_LANES_SCHEMA, columns: Object.keys(ROAD_LANES_COLUMN) };
 
-const only = process.argv[2];
-if (!only || only === "jartic") {
+/** Tiles as the files' text (writeRegionTiles writes them as given). */
+const jsonTiles = (tiles: ReadonlyMap<string, unknown>) =>
+  new Map([...tiles].map(([key, t]) => [key, JSON.stringify(t)] as const));
+
+/** A one-file list (police.json, places.json) with this run's region's rows replaced, or whole. */
+async function writeRows<T extends Record<string, unknown[]>>(
+  name: string,
+  built: T,
+  pointOf: (row: unknown) => [number, number],
+): Promise<void> {
+  const path = join(ROOT, name);
+  if (!RUN.only) {
+    await writeFile(path, JSON.stringify(built));
+    return;
+  }
+  const region = RUN.only;
+  const existing = JSON.parse(await readFile(path, "utf8")) as T;
+  const merged = Object.fromEntries(
+    Object.entries(built).map(([key, rows]) => [
+      key,
+      replaceRegionRows(existing[key] ?? [], rows, region, pointOf),
+    ]),
+  );
+  // The keys in the file's order (stations, centres, orbis), so its diff is the rows alone.
+  const ordered = Object.fromEntries(Object.keys(existing).map((k) => [k, merged[k] ?? existing[k]]));
+  await writeFile(path, JSON.stringify(ordered));
+  const rows = Object.values(built).reduce((n, list) => n + list.length, 0);
+  log("region_rows_written", {
+    file: name,
+    region,
+    rows,
+    kept: Object.values(ordered).reduce((n, l) => n + (l as unknown[]).length, 0) - rows,
+  });
+}
+
+/** [lon, lat, …] rows (stations, hydrants, schools) and オービス entries (`lon`, `lat`). */
+const rowPoint = (row: unknown): [number, number] => {
+  if (Array.isArray(row)) return [row[0] as number, row[1] as number];
+  const o = row as { lon?: number; lat?: number };
+  if (typeof o.lon !== "number" || typeof o.lat !== "number")
+    throw new Error(`no point in ${JSON.stringify(row).slice(0, 80)}`);
+  return [o.lon, o.lat];
+};
+
+const only = withoutRegionArgs()[0];
+if (RUN.only && (!only || only === "jartic")) {
+  const { tiles, month, release } = await buildJartic();
+  await writeRegionTiles(join(ROOT, "regs"), RUN.only, jsonTiles(tiles), {
+    targetMonth: month,
+    releaseDay: release,
+    fetchedAt: new Date().toISOString(),
+  });
+} else if (!only || only === "jartic") {
   const { tiles, month, release } = await buildJartic();
   const dir = join(ROOT, "regs");
   await rm(dir, { recursive: true, force: true });
@@ -686,7 +780,7 @@ if (only === "roadlanes") await writeOsmDir("roadlanes", buildRoadLanes(await os
 // Only police.json (stations, 試験場, オービス), leaving the OSM tiles as they are.
 if (only === "police") {
   police = buildPolice(await osmExtract());
-  await writeFile(join(ROOT, "police.json"), JSON.stringify(police));
+  await writeRows("police.json", police, rowPoint);
   log("police_written", {
     stations: police.stations.length,
     orbis: police.orbis.length,
@@ -715,6 +809,6 @@ if (!only || only === "signals") {
   for (const [name, tiles] of Object.entries(osm) as Array<[string, Map<string, unknown[]>]>)
     await writeOsmDir(name, tiles, name === "roadlanes" ? ROAD_LANES_META : {});
   // From OpenStreetMap too (ODbL; the credit line in the game covers it).
-  if (police) await writeFile(join(ROOT, "police.json"), JSON.stringify(police));
-  if (places) await writeFile(join(ROOT, "places.json"), JSON.stringify(places));
+  if (police) await writeRows("police.json", police, rowPoint);
+  if (places) await writeRows("places.json", places, rowPoint);
 }
