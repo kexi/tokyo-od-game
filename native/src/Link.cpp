@@ -38,9 +38,10 @@ bool printableUtf8(std::string_view s) {
 }
 std::optional<double> number(std::string_view text) {
     const bool shaped =
-        !text.empty() && text.size() < 32 && std::all_of(text.begin(), text.end(), [](char c) {
-            return (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+';
-        });
+        !text.empty() && text.size() < 32 &&
+        std::all_of(
+            text.begin(), text.end(),
+            [](char c) { return (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+'; });
     if (!shaped)
         return std::nullopt;
     const string copy(text);
