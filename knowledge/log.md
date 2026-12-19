@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-19
+
+- **Update**: [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) に「リンク（URL スキーム）で開く」を追記した。`tokyo-open-drive://` の受け方、リンクでできることを出発地・目的地・時刻・天気に絞った理由、ログに URL を残さないこと。
+
 ## 2026-12-15
 
 - **Update**: [歩道と縁石のルール](sidewalk-rules.md) の「歩道の計画」に、Mac 版へ移した計画（SidewalkPlan.cpp）と、Mac 版に先に入っていた縁石・信号柱の対応を追記した。

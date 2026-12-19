@@ -849,6 +849,15 @@
     },
     {
       "properties": {
+        "event": { "enum": ["link_opened"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["open", "start", "route"] },
+        "outcome": { "enum": ["open", "start", "route", "busy", "outside", "no_match"] }
+      },
+      "required": ["kind", "outcome"]
+    },
+    {
+      "properties": {
         "event": {
           "enum": ["region_requested"]
         },
@@ -1202,7 +1211,8 @@
             "cpu_fallback",
             "api_disconnected",
             "log_disabled",
-            "trace_limit"
+            "trace_limit",
+            "link_rejected"
           ]
         },
         "level": {
