@@ -17,6 +17,7 @@ include(Dependencies.cmake)
 include(EventList.cmake)
 include(StreetRules.cmake)
 include(PhysicsRules.cmake)
+include(CabinRules.cmake)
 
 # Match the Web driver's length allowances (rounded for trucks) and actual model widths.
 read_rules(driving game/autoTraffic)

@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "CabinRules.hpp"
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -118,6 +119,15 @@ float Preferences::rain(const Weather& live) const {
         return live.valid ? saturate(live.rain * .65f) : 0;
     return weather == 2 ? 1.f : weather == 1 ? .36f : 0;
 }
+float Preferences::rainMmH(const Weather& live) const {
+    // AMeDAS reports a 10-minute total; six of them make the hourly rate, as in weatherSpells.ts.
+    const bool measured = weather == 3;
+    if (measured)
+        return live.valid ? std::max(0.f, live.rain * 6) : 0;
+    // 雨 is the Web's steady 本降り. 小雨 exists only here: the same share of it as the rain factor
+    // the Mac already uses for its spray and grip, not a figure of its own (knowledge/metal-desktop.md).
+    return cabin::STEADY_RAIN_MM_H * rain(live);
+}
 F4 Preferences::color() const {
     return rgb(paints[paint]);
 }
@@ -200,7 +210,7 @@ string Game::openLink(const Link& link) {
     }
     if (link.weather) {
         prefs.weather = *link.weather;
-        driver.wipers = prefs.rain(environment.weather) > 0 ? 1 : 0;
+        driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
     }
     if (link.kind == Link::Kind::Open)
         return "open";
@@ -559,13 +569,15 @@ void Game::action(Action a, int n) {
             driver.lights = 1;
         say(driver.high ? "ハイビーム" : "ロービーム");
         break;
-    case Wipers:
-        driver.wipers = (driver.wipers + 1) % 3;
-        say(driver.wipers == 2 ? "ワイパー 高速" : driver.wipers == 1 ? "ワイパー 低速" : "ワイパー OFF");
+    case Wipers: {
+        driver.wipers = (driver.wipers + 1) % Driver::wiperModes;
+        const std::array<string, Driver::wiperModes> modes{"OFF", cabin::wipersIntermittent, "LO", "HI"};
+        say(cabin::wipersBefore + modes[size_t(driver.wipers)] + cabin::wipersAfter);
         break;
+    }
     case Weather:
         prefs.weather = (prefs.weather + 1) % 4;
-        driver.wipers = prefs.rain(environment.weather) > 0 ? 1 : 0;
+        driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
         say(prefs.weather == 3 && !environment.weather.valid ? "アメダス未取得　晴れで走行"
                                                              : skies[prefs.weather]);
         break;

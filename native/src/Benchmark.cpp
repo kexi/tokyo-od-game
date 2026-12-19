@@ -97,7 +97,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     game.camera = cabin ? 1 : 0;
     game.prefs.moment = cabin ? 3 : 1;
     game.prefs.weather = cabin ? 2 : 0;
-    game.driver.wipers = cabin ? 1 : 0;
+    game.driver.wipers = cabin ? Driver::wiperLow : 0;
     // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
     // from rendering time without driving the camera through stationary vehicles.
     if (moving) {
@@ -259,7 +259,7 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         game.camera = shot.camera;
         game.prefs.moment = shot.hour;
         game.prefs.weather = shot.weather;
-        game.driver.wipers = shot.weather > 0 ? 1 : 0;
+        game.driver.wipers = shot.weather > 0 ? Driver::wiperLow : 0;
         game.keys.reverseView = shot.name == "back";
         for (int i = 0; i < 35; ++i)
             game.update(1.f / 60);

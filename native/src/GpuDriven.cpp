@@ -202,7 +202,7 @@ struct FrameSlot {
     std::array<Recording, 3> recording;
     std::array<View, viewCount> views;
     Ref<MTL4::ArgumentTable> culling, resolve;
-    Ref<Buffer> globals, lights, grid, stats, streams, batches, instances, visible, textures, counts;
+    Ref<Buffer> globals, glass, lights, grid, stats, streams, batches, instances, visible, textures, counts;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
     std::optional<Instances> groups;
     size_t instanceCapacity = 0, commandCapacity = 0;
@@ -262,11 +262,12 @@ struct FrameSlot {
         for (auto& rec : recording)
             rec.create(device);
         culling = table(device, 12, 0);
-        resolve = table(device, 2, 2);
+        resolve = table(device, 3, 2);
         for (auto& view : views)
             view.arguments = table(device, 8, 0);
         textures = shared(device, 5 * sizeof(ResourceID), "City texture handles");
         globals = shared(device, viewCount * sizeof(CullView), "View parameters");
+        glass = shared(device, sizeof(GlassUniforms), "Windshield and wipers");
         lights = shared(device, sizeof(Lighting), "Lights and contacts");
         grid = take(
             device->newBuffer(lightGridSide * lightGridSide * 2 * sizeof(UInt4), ResourceStorageModePrivate),
@@ -442,9 +443,9 @@ struct GpuDriven::Impl {
         slot.dirty = false;
         for (auto* buffer :
              {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
-              city.bounds.get(), slot.globals.get(), slot.lights.get(), slot.grid.get(), slot.stats.get(),
-              slot.streams.get(), slot.batches.get(), slot.instances.get(), slot.visible.get(),
-              slot.textures.get(), slot.counts.get()})
+              city.bounds.get(), slot.globals.get(), slot.glass.get(), slot.lights.get(), slot.grid.get(),
+              slot.stats.get(), slot.streams.get(), slot.batches.get(), slot.instances.get(),
+              slot.visible.get(), slot.textures.get(), slot.counts.get()})
             set->addAllocation(buffer);
         for (auto* texture :
              {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get(),
@@ -487,9 +488,10 @@ struct GpuDriven::Impl {
             args->setAddress(slot.lights->gpuAddress() + offsetof(Lighting, contacts), 4);
         }
         slot.resolve->setAddress(slot.globals->gpuAddress(), 1);
+        slot.resolve->setAddress(slot.glass->gpuAddress(), 2);
         slot.resolve->setTexture(r.color->gpuResourceID(), 0);
         set->commit();
-        return 12 + 5 * viewCount + 3 + 3;
+        return 12 + 5 * viewCount + 3 + 4;
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -678,6 +680,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
                            uint32_t(slot.instanceCapacity)};
         views[i] = {g, config, F4{globals.eye.x, globals.eye.z, probeCenter.x, probeCenter.z}};
     };
+    *mapped<GlassUniforms>(slot.glass.get()) = glassUniforms(frame, p.r.materials.cabin);
     writeView(mainView, globals, cityPass);
     writeView(shadowView, globals, active.shadow ? sunPass : 0);
     writeView(rearView, mirror(globals), active.rear ? rearPass : 0);

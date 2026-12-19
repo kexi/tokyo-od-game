@@ -96,6 +96,7 @@ out/drive --cli --session demo shutdown
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 - 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
+- ワイパー（Tab、`action` の `wiper`）は OFF → 間欠 → LO → HI の 4 段で、`state.driver.wipers` が 0〜3 を返します。周期は Web 版の `src/game/cockpit.ts` から読みます（LO は 1 分に 40 往復、HI は 60 往復、間欠は LO の 1 往復のあと 4 秒休む）。OFF にすると拭いている途中の 1 往復を 1 秒以内に終えて止まります。天気を切り替えると、雨が降っていれば LO、降っていなければ OFF になります（API の `configure` は晴れ以外なら LO）。`state.rainMmH` はフロントガラスに当たる雨量（mm/h）で、雨は 8、小雨は 2.88、アメダスは 10 分間降水量 × 6、晴れは 0 です。トンネルの中でも減らしません（Web 版と同じ）。ガラスの位置は `cockpit.glb`、寸法とワイパーの表は `src/game/rainGlass.ts` から読み、車体と一緒に傾きます。
 
 ## 車両の物理
 

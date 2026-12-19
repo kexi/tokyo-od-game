@@ -24,4 +24,24 @@ struct CabinLayout {
 // Reads the layout from the model's node data only; the meshes stay packed. A missing node or
 // field throws, so the seat, glass and wipers never fall back to copied numbers.
 CabinLayout readCabin(const fs::path& root);
+
+// Each blade's arm angle φ in radians (park + swing × sweep, rainGlass.ts's convention: the arm
+// points along (−cos φ, sin φ) on the glass), right then left, from CabinRules' WIPER_BLADES.
+std::array<float, 2> bladeAngles(float swing);
+
+// What the resolve shader needs of the windshield, in world directions. The corner is relative to
+// the camera's eye: subtracting two positions kilometres from the map origin in the shader would
+// leave millimetre steps that make the drops and the wiped edge shimmer as the car moves.
+struct GlassUniforms {
+    F4 origin, axisU, axisV, normal;
+    F4 size;   // GLASS_W, GLASS_H (metres along u and v)
+    F4 pivots; // the right blade's pivot (u, v), then the left's, in glass metres
+    F4 spans;  // the right blade's rIn, rOut, then the left's
+    F4 angles; // the right blade's park and current angle φ, then the left's (radians)
+};
+static_assert(sizeof(GlassUniforms) == 128);
+struct Frame;
+// The glass rides the cockpit model's body matrix (Pose::body), so it leans with the car as the
+// driver's eye does; the blades follow Frame::sweep.
+GlassUniforms glassUniforms(const Frame& frame, const CabinLayout& cabin);
 } // namespace tokyo
