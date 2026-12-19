@@ -55,7 +55,8 @@ import {
 import type { BuildingFacts } from "./districtRules";
 import type { DeckCutGeodetic } from "./deckCuts";
 import type { Tile } from "3d-tiles-renderer/core";
-import { BuildingFacadePlugin } from "./buildingFacadePlugin";
+import { BuildingFacadePlugin, type FeetSurveyRow } from "./buildingFacadePlugin";
+import type { FeetGround } from "./buildingFeet";
 import { BuildingFootprints } from "./buildingFootprints";
 import { roofShapeSteps, type RoofShape } from "./rooftopPlan";
 import { prepareBuildingShaders } from "./buildingShaders";
@@ -476,6 +477,13 @@ export class Buildings {
       compileAsync?(object: Object3D, camera: Camera, targetScene?: Scene | null): Promise<unknown>;
     },
     frame: LocalFrame,
+    /**
+     * The drawn ground the near town's walls are taken down to where it is lower than their base
+     * (buildingFeet.ts); null: the rule is off (?feet=off, the A/B of the pictures and the frames).
+     */
+    private readonly ground: FeetGround | null = null,
+    /** Keep every building the feet rule read, for scripts/qa/building-feet.ts (the dev build). */
+    private readonly feetSurveyOn = false,
   ) {
     this.frame = frame;
     this.facadeShaders = new FacadeShaderLayouts(camera, scene, renderer);
@@ -503,6 +511,12 @@ export class Buildings {
     return this.facadeShaders
       .prepare(again)
       .catch((error: unknown) => warn("facade_layouts_failed", { error: String(error) }));
+  }
+
+  /** Every building the feet rule read so far (null: not kept), scripts/qa/building-feet.ts. */
+  feetSurvey(): FeetSurveyRow[] | null {
+    const survey = this.preparation?.survey;
+    return survey ? [...survey.values()] : null;
   }
 
   /**
@@ -1025,8 +1039,11 @@ export class Buildings {
     // of scripts/qa/building-shader-parity.html). In play that was not seen (0 in the night-rain warps
     // before this change too): BuildingGpuUnloadPlugin keeps hidden tiles' façades, and the loading
     // screen's precompile likely builds the first ones.
-    const preparation = new BuildingFacadePlugin(undefined, (model, tile, signal) =>
-      this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
+    const preparation = new BuildingFacadePlugin(
+      undefined,
+      (model, tile, signal) => this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
+      this.ground,
+      { survey: this.feetSurveyOn },
     );
     this.preparation = preparation;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));

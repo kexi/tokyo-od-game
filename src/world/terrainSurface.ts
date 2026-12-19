@@ -36,8 +36,14 @@ export const gridJ = (lat: number): number => latToTileY(lat, TERRAIN_ZOOM) * S;
  * script run by tsx cannot load.
  */
 export function drawnHeightAt(dem: GridDem, lat: number, lon: number): number | null {
-  const gi = gridI(lon);
-  const gj = gridJ(lat);
+  return drawnHeightAtGrid(dem, gridI(lon), gridJ(lat));
+}
+
+/**
+ * drawnHeightAt at the grid coordinates (gridI, gridJ) of a point: for a caller that reads many
+ * points and has their grid coordinates already (buildingFeet.ts), without the Mercator again.
+ */
+export function drawnHeightAtGrid(dem: GridDem, gi: number, gj: number): number | null {
   const i0 = Math.floor(gi);
   const j0 = Math.floor(gj);
   const u = gi - i0;

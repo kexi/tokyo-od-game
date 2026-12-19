@@ -9,6 +9,7 @@ import { FrameWork } from "../game/frameWork";
 import { SerialWork } from "../game/serialWork";
 import { newSpan, type Span } from "../log";
 import { WorkerJobs, type WorkerReply } from "../workers/workerJobs";
+import type { FeetInput } from "./buildingFeet";
 import type { BuildingRecords, RecordCounts, RecordSource } from "./buildingRecords";
 import {
   buildingFacadeSteps,
@@ -99,12 +100,22 @@ function transferableInput(input: BuildingFacadeInput): BuildingFacadeInput {
     seed: input.records.seed.slice(),
   };
   const index = input.index ? input.index.slice() : null;
+  // The ground's grids are copied like the rest (64 KB a tile): a worker that fails after the send
+  // leaves the fallback the originals.
+  const feet = input.feet
+    ? {
+        ...input.feet,
+        tiles: input.feet.tiles.map((t) => ({ ...t, grid: t.grid.slice() })),
+        lift: input.feet.lift ? input.feet.lift.slice() : null,
+      }
+    : null;
   return {
     ...input,
     position: copy(input.position),
     ids: input.ids ? copy(input.ids) : null,
     records,
     index,
+    feet,
   };
 }
 
@@ -144,13 +155,16 @@ export class BuildingFacadeCompute {
 
   /**
    * `read`: the mesh's building records (read on this thread while its tile still holds its
-   * tables), handed over to the worker; the rest of it only goes to the log line.
+   * tables), handed over to the worker; the rest of it only goes to the log line. `feet`: the ground
+   * the feet rule takes the walls down to (buildingFeet.ts feetInput; null: off). The geometry is not
+   * changed here: the answer's `feet` says which vertices to move (applyFeet).
    */
   prepare(
     geometry: BufferGeometry,
     matrix: Matrix4,
     key: string,
     read: RecordRead = NO_RECORDS,
+    feet: FeetInput | null = null,
   ): Promise<BuildingFacadeData> {
     if (this.disposed) return Promise.reject(new Error("Building façade preparation disposed"));
     const started = performance.now();
@@ -162,6 +176,7 @@ export class BuildingFacadeCompute {
       matrix: matrix.elements.slice(),
       records: read.records,
       index: (geometry.getIndex()?.array ?? null) as Uint16Array | Uint32Array | null,
+      feet,
     };
     return new Promise((resolve, reject) => {
       const job: Job = {
@@ -194,6 +209,8 @@ export class BuildingFacadeCompute {
               transfer.position.array.buffer,
               transfer.ids?.array.buffer,
               transfer.index?.buffer,
+              ...(transfer.feet?.tiles.map((t) => t.grid.buffer) ?? []),
+              transfer.feet?.lift?.buffer,
               ...recordBuffers(transfer.records),
             ].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer),
           ),
