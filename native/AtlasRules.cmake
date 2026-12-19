@@ -5,6 +5,7 @@ read_rules(startMap game/startMap)
 read_rules(wideMap game/wideMap)
 read_rules(placeSearch game/warp)
 read_rules(startPoint game/startPoint)
+read_rules(playArea geo/playArea)
 read_rules(mapConfig config)
 read_rules(mapNames game/roadNames)
 read_rules(mapScript main)
@@ -18,6 +19,8 @@ string(APPEND header "struct LatLonBox { double minLat, maxLat, minLon, maxLon; 
     "struct Shade { int r, g, b; float a; };\n"
     "struct StartLandmark { const char* name; const char* label; const char* ward; double lat, lon; };\n"
     "struct StartEntrance { const char* name; double lat, lon; };\n"
+    "struct StartStation { const char* name; const char* ward; double lat, lon; };\n"
+    "struct PlayRegion { const char* id; LatLonBox box; };\n"
     "struct Label { const char* id; const char* text; };\n")
 
 # Latitudes and longitudes are compared to 1e-5° (startPoint.ts isSamePoint): a float would lose that.
@@ -52,15 +55,18 @@ function(atlas_rows out block row what)
     endif()
     set(${out} "${rows}" PARENT_SCOPE)
 endfunction()
-macro(atlas_box name source)
-    set(number "([0-9]+[.]?[0-9]*)")
-    string(REGEX MATCH "const ${name} = [{] minLat: ${number}, maxLat: ${number}, minLon: ${number}, maxLon: ${number} [}];"
+# A box as playArea.ts writes one (`const NAME: Box = { minLat: …, maxLat: …, minLon: …, maxLon: … };`),
+# as the C++ initialiser {minLat, maxLat, minLon, maxLon}.
+set(atlasNumber "([0-9]+[.]?[0-9]*)")
+function(atlas_box out name source)
+    string(REGEX MATCH
+        "const ${name}(: Box)? = [{] minLat: ${atlasNumber}, maxLat: ${atlasNumber}, minLon: ${atlasNumber}, maxLon: ${atlasNumber} [}];"
         found "${${source}}")
     if(NOT found)
-        message(FATAL_ERROR "Cannot read ${name} from ${source}")
+        message(FATAL_ERROR "Cannot read the box ${name} from ${source}")
     endif()
-    string(APPEND header "inline constexpr LatLonBox ${name}{${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}, ${CMAKE_MATCH_4}};\n")
-endmacro()
+    set(${out} "{${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}, ${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}}" PARENT_SCOPE)
+endfunction()
 
 foreach(key TILE MIN_ZOOM MAX_ZOOM SNAP_PX TAP_SLOP_PX TAP_MAX_MS TILE_CACHE KEY_PAN_PX PARENT_LEVELS SEARCH_LIMIT
         FOUND_ZOOM)
@@ -70,8 +76,29 @@ foreach(key WHEEL_MAX_STEP WHEEL_PER_PIXEL WHEEL_PER_LINE)
     real(${key} tileMap "const ${key} = ([0-9]+[.][0-9]+);")
 endforeach()
 decimal(OUTLINE_WIDTH tileMap "const OUTLINE_WIDTH = ([0-9]+[.][0-9]+);")
-atlas_box(PAN_BOX tileMap)
-atlas_box(BOUNDS startPoint)
+# Where the game can be played (playArea.ts PLAY_REGIONS): each region's box, found by the name its
+# row gives. Why not name the regions here: a third region would then be left off the Mac unseen.
+string(REGEX MATCH "export const PLAY_REGIONS[^=]*= [[]([^;]+)[]];" found "${playArea}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PLAY_REGIONS from playArea")
+endif()
+atlas_rows(regions "${CMAKE_MATCH_1}" "[{] id: \"[a-z0-9-]+\",[^{};]* box: [A-Z0-9_]+ [}]" "PLAY_REGIONS in playArea")
+string(APPEND header "inline constexpr PlayRegion PLAY_REGIONS[] = {\n")
+foreach(row IN LISTS regions)
+    string(REGEX MATCH "^[{] id: \"([a-z0-9-]+)\",.* box: ([A-Z0-9_]+) [}]$" found "${row}")
+    set(id "${CMAKE_MATCH_1}")
+    atlas_box(box "${CMAKE_MATCH_2}" playArea)
+    string(APPEND header "    {\"${id}\", ${box}},\n")
+endforeach()
+string(APPEND header "};\n")
+# The map's pan limit is boxAround(lat, lon) over those boxes: only the two margins are read, and
+# Atlas.hpp grows the boxes by them. Why not the box itself: cmake's math has no decimals.
+string(REGEX MATCH "const PAN_BOX = boxAround[(]${atlasNumber}, ${atlasNumber}[)];" found "${tileMap}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PAN_BOX from tileMap as boxAround(latMargin, lonMargin)")
+endif()
+string(APPEND header "inline constexpr double PAN_LAT_MARGIN = ${CMAKE_MATCH_1};\n"
+    "inline constexpr double PAN_LON_MARGIN = ${CMAKE_MATCH_2};\n")
 foreach(key BACKGROUND OUTLINE_COLOR PIN_COLOR)
     string(REGEX MATCH "const ${key} = \"(#[0-9a-fA-F]+)\";" found "${tileMap}")
     if(NOT found)
@@ -266,6 +293,35 @@ string(APPEND header "inline constexpr StartEntrance START_ENTRANCES[] = {\n")
 foreach(row IN LISTS entrances)
     string(REGEX MATCH "name: \"([^\"]+)\", lat: ([0-9.]+), lon: ([0-9.]+)" found "${row}")
     string(APPEND header "    {\"${CMAKE_MATCH_1}\", ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}},\n")
+endforeach()
+string(APPEND header "};\n")
+# The other regions' stations to start at (千葉駅), listed with pois.json's. A ward is written as
+# playArea.ts's constant (CHIBA_CHUO_WARD) or as text; the constant is resolved here.
+string(REGEX MATCH "export const START_STATIONS[^=]*= [[]([^]]+)[]];" found "${startPoint}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read START_STATIONS from startPoint")
+endif()
+atlas_rows(stations "${CMAKE_MATCH_1}"
+    "[{] name: \"[^\";]+\", ward: ([A-Z0-9_]+|\"[^\";]+\"), lat: [0-9.]+, lon: [0-9.]+ [}]"
+    "START_STATIONS in startPoint")
+string(APPEND header "inline constexpr StartStation START_STATIONS[] = {\n")
+foreach(row IN LISTS stations)
+    string(REGEX MATCH "name: \"([^\"]+)\", ward: ([A-Z0-9_]+|\"[^\"]+\"), lat: ([0-9.]+), lon: ([0-9.]+)" found
+        "${row}")
+    set(name "${CMAKE_MATCH_1}")
+    set(ward "${CMAKE_MATCH_2}")
+    set(lat "${CMAKE_MATCH_3}")
+    set(lon "${CMAKE_MATCH_4}")
+    if(ward MATCHES "^\"(.+)\"$")
+        set(ward "${CMAKE_MATCH_1}")
+    else()
+        string(REGEX MATCH "export const ${ward} = \"([^\";]+)\";" found "${playArea}")
+        if(NOT found)
+            message(FATAL_ERROR "Cannot read the ward ${ward} of START_STATIONS from playArea")
+        endif()
+        set(ward "${CMAKE_MATCH_1}")
+    endif()
+    string(APPEND header "    {\"${name}\", \"${ward}\", ${lat}, ${lon}},\n")
 endforeach()
 string(APPEND header "};\n}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/AtlasRules.in" "${header}")

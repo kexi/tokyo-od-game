@@ -24,8 +24,8 @@ struct Town {
     vector<Ring> rings;
     string name, ward;
     int density = 0;
-    // The rings as areas.json has them (1e-5° integers): the wards' outline needs corners that meet
-    // exactly, which the projected floats above no longer do.
+    // The rings as areas.json has them (1e-5° integers): the play area's outline needs corners
+    // that meet exactly, which the projected floats above no longer do.
     vector<atlas::IntRing> corners;
     // The town without its ward (芝公園四丁目), and a point in it to go to.
     string local;
@@ -63,7 +63,8 @@ struct Catalog {
     // places[0, poiCount) are pois.json's spots; destinations.json's follow.
     size_t poiCount = 0;
     string display(string text) const;
-    // The 23 wards' outline, chained on first use: every CLI start builds a catalog, few draw a map.
+    // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
+    // first use: every CLI start builds a catalog, few draw a map.
     const vector<atlas::IntRing>& wardOutline() const;
 
   private:

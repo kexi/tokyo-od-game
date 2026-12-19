@@ -1,18 +1,45 @@
 #pragma once
 #include "AtlasRules.hpp"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 // The flat 2D map of GSI's 標準地図 shared by スタート地点を地図で選ぶ and 広域地図: Web Mercator in
 // pixels of the whole world at a zoom (256-px tiles, fractional zooms allowed), the view's pan and
-// zoom, the wards' outline and the search over places. Ports src/game/tileMap.ts, warp.ts and the
-// pure parts of startMap.ts / placePicker.ts with the same formulas; the values are AtlasRules.hpp,
-// read from those files at build time. Named Atlas because Map, MiniMap and AreaMap (駅前案内図) are taken.
+// zoom, the outline of the play area (the towns of areas.json: the 23 wards, 千葉市中央区) and the
+// search over places. Ports src/game/tileMap.ts, warp.ts, geo/playArea.ts and the pure parts of
+// startMap.ts / placePicker.ts with the same formulas; the values are AtlasRules.hpp, read from those
+// files at build time. Named Atlas because Map, MiniMap and AreaMap (駅前案内図) are taken.
 namespace tokyo::atlas {
+// The box around every play region grown by the margins in degrees (playArea.ts boxAround): the
+// smallest and largest edges first, then the margin, as the Web does, so the doubles are the same.
+constexpr LatLonBox boxAround(double latMargin, double lonMargin) {
+    LatLonBox out = PLAY_REGIONS[0].box;
+    for (const auto& region : PLAY_REGIONS) {
+        out.minLat = std::min(out.minLat, region.box.minLat);
+        out.maxLat = std::max(out.maxLat, region.box.maxLat);
+        out.minLon = std::min(out.minLon, region.box.minLon);
+        out.maxLon = std::max(out.maxLon, region.box.maxLon);
+    }
+    return {out.minLat - latMargin, out.maxLat + latMargin, out.minLon - lonMargin, out.maxLon + lonMargin};
+}
+// The map's middle is kept within this box (tileMap.ts PAN_BOX).
+inline constexpr LatLonBox PAN_BOX = boxAround(PAN_LAT_MARGIN, PAN_LON_MARGIN);
+// Edges included, as playArea.ts inBox.
+constexpr bool inBox(const LatLonBox& box, double lat, double lon) {
+    return lat >= box.minLat && lat <= box.maxLat && lon >= box.minLon && lon <= box.maxLon;
+}
+// Whether a place is in any play region's box (startPoint.ts inBounds): the data's extent. Whether
+// it can be started at is decided by the towns (Catalog::town).
+constexpr bool inPlayRegions(double lat, double lon) {
+    return std::any_of(std::begin(PLAY_REGIONS), std::end(PLAY_REGIONS),
+                       [&](const PlayRegion& region) { return inBox(region.box, lat, lon); });
+}
 struct View {
     double lat = 0, lon = 0, zoom = 0;
     float w = 0, h = 0;
