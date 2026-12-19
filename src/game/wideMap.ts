@@ -53,7 +53,7 @@ export type WideMapDeps = {
   searchable: () => Place[];
   /** The ward and town of a place, for a tap on no spot. */
   nameAt: (lat: number, lon: number) => string | null;
-  /** Whether a tapped place can be gone to (a town of the 23 wards). */
+  /** Whether a tapped place can be gone to (a town of areas.json: the 23 wards, 千葉市中央区). */
   canGo: (lat: number, lon: number) => boolean;
   onDestination: (place: Place) => void;
   onWarp: (place: Place) => void;

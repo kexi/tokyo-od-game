@@ -96,6 +96,8 @@ import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
+import { RailViaducts } from "./world/railViaducts";
+import { COLUMN_SIDE } from "./world/railViaductAssumptions";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { StreetTrees } from "./world/streetTrees";
@@ -145,6 +147,7 @@ import {
   sessionHere,
   START_ENTRANCES,
   START_LANDMARKS,
+  START_STATIONS,
   startAt,
   takeStartOutOfUrl,
 } from "./game/startPoint";
@@ -171,6 +174,7 @@ import {
   type TimeMode,
   type WeatherMode,
 } from "./world/environment";
+import { LAMPS_NIGHT } from "./world/skyLight";
 import { Terrain } from "./world/terrain";
 import { groundDetail } from "./world/groundMaterials";
 import { LanduseStore } from "./world/landuseData";
@@ -600,9 +604,13 @@ async function main(): Promise<void> {
   const areas = areaFile ? new AreaIndex(areaFile) : null;
   const pois: Poi[] = poiFile ? expandPois(poiFile) : [];
   const categories: Category[] = poiFile?.categories ?? [];
-  const stations = pois
-    .filter((p) => p.category === "station")
-    .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
+  // 都営交通's stations (pois.json) and those of the other play regions (千葉駅, startPoint.ts).
+  const stations = [
+    ...pois
+      .filter((p) => p.category === "station")
+      .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon })),
+    ...START_STATIONS,
+  ];
   // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
   // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
   // superelevation. With them off nothing of it runs and the streets are as before, and the start
@@ -649,7 +657,7 @@ async function main(): Promise<void> {
     },
     areas,
     nameAt,
-    // In a town of the 23 wards (on land); without the towns, the data's box.
+    // In a town of areas.json (the 23 wards, 千葉市中央区; on land); without the towns, the regions' boxes.
     canStart: (lat, lon) => (areas ? areas.lookup(lat, lon) !== null : inBounds(lat, lon)),
     current: { lat: spawn.lat, lon: spawn.lon, value: askedStart(), label: spawn.label },
     onStart: startAt,
@@ -1571,11 +1579,25 @@ async function main(): Promise<void> {
   };
   /** Graph + JARTIC/OSM regulations + signals + markings for the current frame. */
   const furniture = new StreetFurniture(scene, (x, z) => groundY(x, z));
+  // 鉄道の高架 (GSI 鉄道中心線 橋・高架) over the streets, built with them right after the bridge decks.
+  // Its columns keep off the streets (their 幅員) and off open water.
+  const railProbe = new Vector3();
+  const railViaducts = new RailViaducts(scene, world, {
+    groundAt: (x, z) => drawnGroundY(dem, frame, x, z),
+    isWater: (x, z) => water.isWaterLocal(x, z) && water.deckAt(x, z) === null,
+    // Every street whose 幅員 (+ a column's side) covers the point. Why not the nearest centreline
+    // alone: under 晴海通り (32.5 m) and 中央通り (37.5 m) the nearest was a 4.3 m side street's, and
+    // columns stood in the avenues' lanes (Mac, 2026-12-19).
+    streetAt: (x, z) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+  });
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
+    // Not in the expressway's cuts, nor under a railway viaduct's deck (the pole would stand through it).
     isCut: (x, z) => {
+      if (railViaducts.isOver(x, z)) return true;
       const isNone = groundCuts.isEmpty();
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
@@ -1593,6 +1615,7 @@ async function main(): Promise<void> {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
+      if (railViaducts.isOver(x, z)) return true;
       const isNone = groundCuts.isEmpty();
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
@@ -1643,7 +1666,9 @@ async function main(): Promise<void> {
       return groundCuts.containsLonLat(g.lon, g.lat);
     },
     // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    // Or a railway viaduct's deck over it.
     isUnderDeck: (x, z, g) => {
+      if (railViaducts.isOver(x, z)) return true;
       const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
       return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
@@ -1856,6 +1881,8 @@ async function main(): Promise<void> {
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
+    // The railway viaducts next: the lamps, 電柱 and trees placed after this keep out from under them.
+    await measure("railViaducts", () => railViaducts.buildAsync(frame, work), true);
     // The paving of the load reads them too: what waited for them goes up after this install.
     pavingOnDecks(load);
     // Paving laid before these streets: laid again with their sidewalk plan (after the above).
@@ -2068,6 +2095,7 @@ async function main(): Promise<void> {
       pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
       pavementTiles.around(lat, lon, areaWards),
+      railViaducts.around(lat, lon),
     ])
       .then(([lines, regs, xw, plateauRoads, , plateauPaving]) => {
         const isStale = load !== roadLoadSerial;
@@ -2599,6 +2627,7 @@ async function main(): Promise<void> {
           anchorStage("terrain", () => terrain.setFrame(next));
           farLights.setFrame(next);
           anchorStage("water", () => water.setFrame(next));
+          anchorStage("railViaducts", () => railViaducts.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
           roadAreaSurface.reanchor(m);
@@ -5607,7 +5636,7 @@ async function main(): Promise<void> {
     buildings.setFacadeClock(env.shownNow(), env.wetness);
     // After the clock: the signs are lit by the hour it set.
     signboards.update(camera, wall);
-    const isDark = env.nightFactor > 0.25 || env.isRaining();
+    const isDark = env.nightFactor > LAMPS_NIGHT || env.isRaining();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
     // The indicator relay clicks, and the law checks remember when each side last blinked.
@@ -6361,7 +6390,10 @@ async function main(): Promise<void> {
     tw.obstacles = tw.obstacles.filter((o) => o.distanceTo(p.position) > 1);
     const geo = frame.toGeodetic(p.position);
     p.car.wetness = roadWetness(p.car);
-    const ground = { hasCollider: terrain.hasColliderAt(geo.lat, geo.lon), night: env.nightFactor > 0.25 };
+    const ground = {
+      hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
+      night: env.nightFactor > LAMPS_NIGHT,
+    };
     const event = p.update(
       dt,
       tw,
@@ -7259,7 +7291,7 @@ async function main(): Promise<void> {
     t.car.wetness = roadWetness(t.car);
     const ground = {
       hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
-      night: env.nightFactor > 0.25 || env.isRaining(),
+      night: env.nightFactor > LAMPS_NIGHT || env.isRaining(),
     };
     const done = t.update(dt, tw, ground);
     if (t.state === "coming" && !done && now - taxiStatusAt > 1000) {

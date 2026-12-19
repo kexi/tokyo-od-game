@@ -58,6 +58,7 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/VehicleRules.hpp" CONTENT "${header}"
 
 include(KerbsideRules.cmake)
 include(FacadeRules.cmake)
+include(SkyRules.cmake)
 
 # The shader may also be compiled from the app bundle at runtime. Generate the
 # CPU indices from that enum so adding a finish cannot shift instrument IDs.
@@ -73,7 +74,7 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
 
 add_library(drive STATIC
     src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
-    src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/City.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Facade.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
+    src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Facade.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetPlan.cpp src/Waterways.cpp src/RiverCrossings.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)

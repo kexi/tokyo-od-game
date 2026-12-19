@@ -601,6 +601,15 @@ make-landuse:
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+make-region-data region:
+    pnpm exec tsx scripts/regulations.ts --region {{ region }}
+    pnpm exec tsx scripts/landuse.ts --region {{ region }}
+    pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
+    pnpm exec tsx scripts/destinations.ts --region {{ region }}
+    pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
+    pnpm exec tsx scripts/far-roads.ts
+
 # 料金所（OSM の barrier=toll_booth・highway=toll_gantry、23 区の高速道路の上）を public/data/tollbooths に再生成する（data/expressway と同じ固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf から。入口の ETC ゲートの位置に使う）
 make-toll-booths:
     pnpm exec tsx scripts/expresswayTollBooths.ts

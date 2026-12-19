@@ -9,7 +9,7 @@ float Driver::rpm() const {
     return 780 + velocity * 427 / gear;
 }
 bool Driver::illuminated(float hour, float rain, bool tunnel) const {
-    const bool dim = hour < 6.45f || hour > 17.15f || rain > .15f || tunnel;
+    const bool dim = lampsLit(hour, rain) || tunnel;
     return lights == 1 || (lights == 0 && dim);
 }
 void Driver::updateLights(float seconds, float hour, float rain, bool onBrake, bool tunnel) {
@@ -464,7 +464,7 @@ void Game::tick(float dt) {
         }
     } else
         movement(dt);
-    driver.updateLights(seconds, prefs.hour(), prefs.rain(environment.weather),
+    driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     if (driver.wipers || driver.wiperPhase > 0) {
         driver.wiperPhase += dt * (driver.wipers == 2 ? 1.38f : .81f);
@@ -592,7 +592,7 @@ Frame Game::frame() const {
         result.car.model = "taxiHi";
     result.clock = seconds;
     result.speed = driver.speed;
-    result.hour = prefs.hour();
+    result.hour = moment().hour;
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.wipers = driver.wipers;

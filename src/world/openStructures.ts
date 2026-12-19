@@ -15,10 +15,11 @@
  * drives under it anyway, and a slab at knee height would only be a bar to hit.
  *
  * Only one that a street runs under (a GSI ground centreline, not an expressway's, crosses its
- * outline: openOverStreets) is raised. The others stay solid, as LOD1 draws them: a slab with nothing
- * under it floats in the air where LOD1 has no columns and no viaduct (the 料金所 roofs by the 汐留
- * and 浜崎橋 ramps, 2026-12-13, after the first version raised every 無壁舎), while a deck over a street
- * floating is what lets the street through.
+ * outline) or an elevated railway runs through (a station's platform roof up on the viaduct, which
+ * railViaducts.ts draws) is raised: openOverStreets. The others stay solid, as LOD1 draws them: a slab
+ * with nothing under it floats in the air where LOD1 has no columns and no viaduct (the 料金所 roofs by
+ * the 汐留 and 浜崎橋 ramps, 2026-12-13, after the first version raised every 無壁舎), while a deck over
+ * a street floating is what lets the street through.
  *
  * Run on the tile's geometry before the façade preparation (buildingFacadePlugin.ts), so the walls,
  * the ECEF copy the landmark cut reads, and the colliders built from the triangles all see the slab.
@@ -263,10 +264,11 @@ export const gsiWays: WaysOf = async (tiles) => {
 };
 
 /**
- * 1 for each 無壁舎 to raise (liftOpenStructures): a street runs under it and no elevated railway runs
- * through it; null for none. Why not one on a viaduct: it is a station's platform roof (南千住駅,
- * 総武線 秋葉原駅) up on the viaduct, and the game draws no viaducts, so its slab would float in the air
- * (2026-12-13, after #277). It stays solid, as LOD1 draws it, standing in for the viaduct.
+ * 1 for each 無壁舎 to raise (liftOpenStructures): a street runs under it, or an elevated railway runs
+ * through it; null for none. One on a viaduct is a station's platform roof (南千住駅, 総武線 秋葉原駅):
+ * from #288 until the viaducts were drawn (railViaducts.ts, 2026-12-19) it stayed solid, standing in
+ * for the viaduct (its slab would have floated over nothing), and blocked the streets under the
+ * viaduct; now its slab is over the drawn deck.
  */
 export async function openOverStreets(
   geometry: BufferGeometry,
@@ -287,8 +289,8 @@ export async function openOverStreets(
   const lift = new Uint8Array(open.length);
   let count = 0;
   for (const [id, hull] of hulls) {
-    const isOverStreet = crossesLine(hull, streets) && !crossesLine(hull, viaducts);
-    if (!isOverStreet) continue;
+    const isOverWay = crossesLine(hull, streets) || crossesLine(hull, viaducts);
+    if (!isOverWay) continue;
     lift[id] = 1;
     count++;
   }

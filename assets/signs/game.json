@@ -1106,6 +1106,18 @@
           "plate": "PlateRect120x90",
           "scale": 1.25
         },
+        "lt-r-hr-t": {
+          "id": "327の7-A",
+          "file": "327-7_lt-r-hr-t",
+          "plate": "PlateRect160x90",
+          "scale": 1.25
+        },
+        "t-t-hr": {
+          "id": "327の7-A",
+          "file": "327-7_t-t-hr",
+          "plate": "PlateRect120x90",
+          "scale": 1.25
+        },
         "lt": {
           "id": "327の7-B",
           "file": "327-7_lt",

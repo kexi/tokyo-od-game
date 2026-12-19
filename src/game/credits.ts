@@ -185,6 +185,8 @@ export function renderCredits(
         day: esc(localDate(regs.releaseDay)),
       })
     : text("credits.jartic.editionUnknown");
+  // 千葉市中央区's regulations come from 千葉県's file, of its own edition (regs/meta.json regions).
+  const chibaRegs = regs?.regions?.["chiba-chuo"] ?? null;
   const software =
     "Sky and tone mapping adapted from three.js (MIT) / Earcut (ISC) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
     "  Rapier (Apache License 2.0, Copyright 2020 Dimforge EURL) / Zod (MIT) / Draco (Apache License 2.0, Google) /\n" +
@@ -228,6 +230,7 @@ export function renderCredits(
   <h3>${text("credits.h.jartic")}</h3>
   <p>${jarticSource}
   ${text("credits.jartic.extract", { edition: jarticEdition })}
+  ${chibaRegs ? text("credits.jartic.extractChiba", { edition: text("credits.jartic.edition", { month: esc(localDate(chibaRegs.targetMonth)), day: esc(localDate(chibaRegs.releaseDay)) }) }) : ""}
   ${text("credits.jartic.omitted")}
   <strong>${text("credits.jartic.real")}</strong>
   ${text("credits.jartic.terms", {
