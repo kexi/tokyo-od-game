@@ -231,6 +231,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   road_tile_failed: { key: "14/14550/6450", error: "Error: x" },
   route_tile_failed: { key: "14/14550/6450", error: "Error: x" },
   water_tile_failed: { key: "14/14550/6450", error: "Error: x" },
+  rail_tile_failed: { key: "16/58210/25803", error: "Error: x" },
   kerbside_planned: {
     frontage: 9000,
     stores: 2000,
@@ -385,6 +386,20 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   },
   road_surface_unknown: { hits: 3, segments: 900 },
   expressway_graph_joined: { segments: 60, chunks: 58, rampEndsJoined: 3 },
+  rail_viaducts_built: {
+    tracks: 12,
+    samples: 940,
+    columns: 210,
+    poles: 96,
+    ms: 18,
+    columnsOffStreets: 14,
+    lowOverStreet: 3,
+    blockedStreet: 0,
+    steep: 1,
+    crossings: 2,
+    crossingsRaised: 1,
+    crossingsClash: 0,
+  },
   expressway_building_crossed: { lat: 35.65342, lon: 139.75022, xid: "207111988:0" },
   expressway_cuts_failed: { chunks: 4, error: "TypeError: x is undefined" },
   vehicle_hold_changed: {
