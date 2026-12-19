@@ -419,6 +419,24 @@ void checkJunctions() {
         std::all_of(nearest.begin(), nearest.end(), [&](float a) { return std::abs(a - corner - 6) < .01f; }),
         "on every arm it slides 6 m away from the junction, past the corner's edge and both posts");
 
+    // A 9 m loop hung off a 2.5 m lane (a 投げ縄): at its junction the loop's corner keeps the lane's
+    // half width, as in the Web planner, not that of the loop's own other end.
+    const auto hung = planOf(*cityOf({street({0, 0}, {100, 0}, 9), street({100, 0}, {100, 100}, 9),
+                                      street({100, 100}, {0, 100}, 9), street({0, 100}, {0, 0}, 9),
+                                      street({0, -100}, {0, 0}, 2.5f)}));
+    float first = 1e9f, last = 0;
+    for (const auto& site : hung.poles) {
+        const auto& ends = hung.ends[size_t(site.chain)];
+        const bool loop = ends[0] == ends[1];
+        if (!loop)
+            continue;
+        first = std::min(first, site.s);
+        last = std::max(last, site.s);
+    }
+    const float lane = 2.5f / 2 + poles::CORNER_CLEARANCE + poles::CORNER_MARGIN;
+    require(std::abs(first - lane) < .01f && std::abs(400 - last - lane) < .01f,
+            "a loop's end poles stand at the corner's edge the lane it hangs off sets");
+
     const auto stubs = planOf(*cityOf(crossroads(24, 6, 5)));
     require(!stubs.poles.empty(), "short arms still get a pole each");
     for (const auto& site : stubs.poles) {

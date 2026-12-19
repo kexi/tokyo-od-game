@@ -100,14 +100,20 @@ bool poleFree(Point p) {
 }
 
 // The room a junction's corner keeps: the widest other street's half GSI 幅員 plus the clearance.
-float cornerReach(const Graph& graph, int node, int own) {
+// A street meets the junction with its first or last piece, or both when it comes back there (a
+// 投げ縄); neither counts as another street, as the Web planner skips its whole segment by id. Why
+// not skip only the piece at this end: a loop wider than the lane it hangs off would then keep its
+// own half width at the corner and stand its end poles metres further off.
+float cornerReach(const Graph& graph, int node, const Chain& own) {
     const auto& n = graph.nodes[node];
     if (!n.junction())
         return 0;
     float widest = 0;
-    for (const auto& step : n.out)
-        if (step.edge != own)
+    for (const auto& step : n.out) {
+        const bool mine = step.edge == own.roads.front() || step.edge == own.roads.back();
+        if (!mine)
             widest = std::max(widest, graph.roads[step.edge].envelope() * .5f);
+    }
     return widest + CORNER_CLEARANCE + CORNER_MARGIN;
 }
 
@@ -233,8 +239,8 @@ class Planner {
         const Point pick{SIDE_PICK_X, SIDE_PICK_Z};
         const int lit = dot(left(line.surveyed.direction(length * .5f)), pick) >= 0 ? 1 : -1;
         const int side = -lit;
-        const float fromReach = cornerReach(graph, line.drawn.first, line.drawn.roads.front());
-        const float toReach = cornerReach(graph, line.drawn.last, line.drawn.roads.back());
+        const float fromReach = cornerReach(graph, line.drawn.first, line.drawn);
+        const float toReach = cornerReach(graph, line.drawn.last, line.drawn);
         const int chain = int(result.ends.size());
         result.ends.push_back({line.drawn.first, line.drawn.last});
         const auto crossings = crossed(line, half);
