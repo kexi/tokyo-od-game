@@ -79,6 +79,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   kerbside_model_failed: { error: "Error: x" },
   precompile_failed: { error: "Error: x" },
   rooftop_model_failed: { error: "Error: x" },
+  monorail_model_failed: { error: "Error: x" },
   rooftop_read_failed: { error: "Error: x" },
   prewarm_failed: { error: "Error: x" },
   street_trees_model_failed: { error: "Error: x" },
@@ -407,6 +408,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     underRoof: 6,
     crossingsGuessed: 1,
   },
+  monorail_trains_placed: { routes: 8, carried: 3, seeded: 2, stops: 4, heldOff: 1.2 },
   expressway_building_crossed: { lat: 35.65342, lon: 139.75022, xid: "207111988:0" },
   expressway_cuts_failed: { chunks: 4, error: "TypeError: x is undefined" },
   vehicle_hold_changed: {

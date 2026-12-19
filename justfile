@@ -467,6 +467,10 @@ fetch-sign-law-table:
 make-bus-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/bus.py -- public/models/bus.glb
 
+# 懸垂式モノレールの車（千葉都市モノレール 0形の形、架空の塗装）を Blender CLI でモデリングし public/models/monorail_car.glb を書き出す（preview を渡すと見本のレンダーも書く）
+make-monorail-car-model preview="":
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/monorail_car.py -- public/models/monorail_car.glb {{ preview }}
+
 # 10t 級 3 軸ウイング車と 8t 増トン平ボディ車を Blender CLI でモデリングし public/models/truck10t.glb・truck8t.glb を書き出す
 make-truck-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/truck.py -- 10t public/models/truck10t.glb

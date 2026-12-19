@@ -18,6 +18,7 @@ import { PROP_GROUPS } from "../physics/groups";
 import { retireObject } from "../render/retire";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import { monorailStationRoofs, type StationRoof, type StationRoofs } from "./monorailStations";
+import { MonorailTrains } from "./monorailTrains";
 import {
   COLUMN_SIDE,
   MONORAIL_GIRDER,
@@ -74,7 +75,10 @@ const POLE_SIDE = 0.35;
 /** The 3×3 tiles round the load centre, as the streets'. */
 const RING = 1;
 
-export type RailViaductDeps = PlanDeps;
+export type RailViaductDeps = PlanDeps & {
+  /** The game clock (epoch ms): the monorail's timetable runs on it. */
+  clock?: () => number;
+};
 
 export class RailViaducts {
   private readonly tiles = new Map<string, Promise<RailTile>>();
@@ -100,6 +104,10 @@ export class RailViaducts {
   private work: FrameWork | null = null;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly unsubscribe: () => void;
+  /** The monorail's trains under its girders (monorailTrains.ts), placed on each build's tracks. */
+  readonly trains: MonorailTrains;
+  /** Where a train is held still for a QA shot (?monorailAt=lat,lon). */
+  private hold: { lat: number; lon: number } | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -108,6 +116,12 @@ export class RailViaducts {
     private readonly roofs: StationRoofs = monorailStationRoofs,
   ) {
     this.unsubscribe = roofs.onAdd((roof) => this.roofArrived(roof));
+    this.trains = new MonorailTrains(scene);
+  }
+
+  /** Hold a monorail set still at the line nearest a point, from the next build on (a QA shot). */
+  holdTrainNear(lat: number, lon: number): void {
+    this.hold = { lat, lon };
   }
 
   /**
@@ -227,6 +241,15 @@ export class RailViaducts {
       this.scene.add(this.mesh);
     }
     this.addColliders(plan);
+    const hold = this.hold
+      ? frame.toLocal(this.hold.lat, this.hold.lon, frame.origin.h, new Vector3())
+      : null;
+    this.trains.setTracks(
+      plan.tracks.filter((t) => t.style === "monorail"),
+      (x, z) => (stationRoofAt?.(x, z) ?? null) !== null,
+      this.deps.clock?.() ?? Date.now(),
+      hold ? { x: hold.x, z: hold.z } : null,
+    );
     log("rail_viaducts_built", {
       tracks: plan.tracks.length,
       samples: plan.tracks.reduce((sum, t) => sum + t.n, 0),
@@ -273,6 +296,7 @@ export class RailViaducts {
     this.toCurrent.premultiply(matrix);
     this.fromCurrent.copy(this.toCurrent).invert();
     this.mesh?.applyMatrix4(matrix);
+    this.trains.setFrame(matrix);
     if (this.body) reanchorBody(this.body, matrix, rotation);
   }
 
@@ -310,6 +334,7 @@ export class RailViaducts {
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     this.clear();
     this.material.dispose();
+    this.trains.dispose();
   }
 }
 

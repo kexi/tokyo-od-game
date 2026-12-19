@@ -1589,7 +1589,13 @@ async function main(): Promise<void> {
     // columns stood in the avenues' lanes (Mac, 2026-12-19).
     streetAt: (x, z) =>
       (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+    // The monorail's timetable (railViaducts.trains) runs on the game clock.
+    clock: () => env.nowMs(),
   });
+  // ?monorailAt=lat,lon: a monorail set stands still on the line nearest there (the QA view tables).
+  const monorailAt = new URLSearchParams(location.search).get("monorailAt")?.split(",").map(Number);
+  const isMonorailHeld = monorailAt?.length === 2 && monorailAt.every(Number.isFinite);
+  if (isMonorailHeld) railViaducts.holdTrainNear(monorailAt[0], monorailAt[1]);
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {
     groundAt: footY,
@@ -4629,7 +4635,10 @@ async function main(): Promise<void> {
     signboards.setPrewarm(true);
     await streetTrees.ready();
     streetTrees.setPrewarm(!isTreesOff);
+    await railViaducts.trains.ready();
+    railViaducts.trains.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
+    railViaducts.trains.setPrewarm(false);
     rooftops.setPrewarm(false);
     utilityPoles.setPrewarm(false);
     signboards.setPrewarm(false);
@@ -5626,6 +5635,7 @@ async function main(): Promise<void> {
     env.update(dt, isDebugCameraPlaced ? camera.position : focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
     rooftops.update(camera, wall);
+    railViaducts.trains.update(camera, env.nowMs());
     streetLights.update(dt, camera, env, wall);
     farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);

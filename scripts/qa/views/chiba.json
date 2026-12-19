@@ -350,9 +350,33 @@
             "place": "千葉都市モノレール 2 号線の桁の下の道から線路に沿って見上げる",
             "compare": "桁の塗装の濃淡（下面が暗い・側面の下の縁の汚れ・スパンごとの差）、支柱の足元の帯、桁の下の車（屋根が桁の下面のすぐ下、街路の上の空き）"
           },
-          "note": "参照写真: .qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg（Wikimedia Commons、見比べ専用）"
+          "note": "参照写真: .qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg（Wikimedia Commons、見比べ専用）。セッションの monorailAt で 2 号線の車（2 両編成）を 1 本、視点の先の桁の下に止めて撮る（src/main.ts、monorailTrains.ts）"
+        },
+        {
+          "id": "monorail-train",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61695,
+            "lon": 140.11848,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.61735,
+            "lon": 140.11822,
+            "h": 9.5,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "2 号線の東の車道から、桁の下に止めた車（monorailAt）を見上げる",
+            "compare": "車の形（丸い先頭・大きな前面窓・2 両編成）、屋根と桁の下面の間、吊り下げ部、架空の塗装（実在の塗装・ロゴ・文字なし）、桁と支柱の塗装の濃淡"
+          },
+          "note": "参照写真: .qa/chiba/refs/monorail-sakaecho.jpg（形と大きさの見比べ。塗装は架空）"
         }
-      ]
+      ],
+      "params": {
+        "monorailAt": "35.6173,140.11822"
+      }
     }
   ]
 }
