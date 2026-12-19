@@ -20,6 +20,10 @@ verified:
       by: "process:vitest tests/streetTrees.test.ts・streetTreeData.test.ts と tsc",
       at: 2026-12-19T03:57:00Z,
     }
+  - {
+      by: "process:Web（tsx で TS を直接読む）と Mac（Seasons.cpp を単体でビルド）の突き合わせ。meta.json の 233 種の treeKindOf が全行一致、leavesOn が 13 種 × 730 点（0.5 日ごと）× look 6 通りで葉の量・色とも差 1e-5 以下",
+      at: 2026-12-19T04:40:00Z,
+    }
 sources:
   - id: web
     resource: src/world/streetTreeSeason.ts（TOKYO_PHENOLOGY・SEASONS・leavesOn）、src/world/streetTreeKinds.ts（TABLE・OTHER）、src/world/streetTreeAssumptions.ts（ADDED_SPECIES・BARK）、src/world/streetTreePlan.ts（addedRow）、src/world/streetTrees.ts（TWIGS_UNDER・葉の tint）、src/gpu/math/color.ts（setHex はリニアに直す）を読んだ（2026-12-19）
@@ -32,13 +36,17 @@ sources:
     resource: native/tests/Tests.cpp の checkSeasons・checkTreeKinds、native/tests/seasons.jsonl、native/tests/CheckSeasons.cmake
     title: 振る舞いの検査
     author: claude-opus-5-5
+  - id: parity
+    resource: scratchpad の web.mts・leaves.mts（tsx で src/world/streetTreeKinds.ts・streetTreeSeason.ts を読む）と native.cpp・leaves.cpp（native/src/Seasons.cpp と生成した TreeRules.hpp を clang++ で単体ビルド）の出力の diff（git 管理外）
+    title: Web と Mac の答えの突き合わせ
+    author: claude-opus-5-5
 ---
 
 # 何をしたか（12a）
 
 Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉）と色を決める（[street-trees.md](street-trees.md)）。Mac 版は樹種を読んでいたが使わず、葉は固定 3 色の緑だった。12a では表を Web から読み、木ごとの葉を決めるところまでを入れた。描画（葉の札の畳み、細枝、季節の色）は 12b で、見た目は変えていない。[^code]
 
-- 表はビルド時に native/TreeRules.cmake が TS から読み、`TreeRules.hpp`（`tokyo::rules::trees`）を作る。葉の暦の 13 種（LeafKind）、樹形 6 種（TREE_FORMS）、気象庁の平年日（TOKYO_PHENOLOGY）、季節のキー（SEASONS）、樹種の表 26 行（TABLE）と OTHER、補いの並木の 7 種（ADDED_SPECIES）、MONTH_STARTS・YEAR・OWN_DAYS、TWIGS_UNDER・TREE_MARKS・BARK.spread。C++ に値を写していない。
+- 表はビルド時に native/TreeRules.cmake が TS から読み、`TreeRules.hpp`（`tokyo::rules::trees`）を作る。葉の暦の 13 種（LeafKind）、樹形 6 種（TREE_FORMS）、気象庁の平年日（TOKYO_PHENOLOGY）、季節のキー（SEASONS）、樹種の表 27 行（TABLE）と OTHER、補いの並木の 7 種（ADDED_SPECIES）、MONTH_STARTS・YEAR・OWN_DAYS、TWIGS_UNDER・TREE_MARKS・BARK.spread。C++ に値を写していない。
 - `season::leavesOn(leaf, day, look)` は Web の leavesOn の移植。色は Web の `Color.setHex` と同じくリニア sRGB に直してから補間する（テストのしきい値が Web と同じになる）。API の `#rrggbb` は Web の getHexString と同じ式で sRGB に戻す。
 - 樹種は `Catalog` で一度だけ表に通す（data/trees/meta.json の 233 種）。街は出発地・時刻・日付が変わるたびに作り直すので、`City` では引かない。ログ `tree_species_read` に種の数と所要時間を出す。
 - 日付は時計の土台（[mac-game-clock.md](mac-game-clock.md)）の `Game::moment()` を読み、`Frame::day`（`season::dayOfYear`）で描画に渡す。API の既定の 2026-06-15 は 165 日目で、13 種すべてが満葉の緑（桜だけ 9 月 15 日へ 0.95 → 1 の途中で平均 0.967）。
@@ -46,16 +54,16 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 
 # Web と違う所
 
-| 項目               | Web                                                                     | Mac                                                                   | 理由                                                                                                                                    |
-| ------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| 樹形               | 樹種の表の形（cone・umbrella・weeping など 6 形 × 3 段）                | 今のまま樹高で Small・Vase・Round（形は `TreeKind::form` に持つだけ） | items-decisions で樹形も項目 12 に含めたが、12a は見た目を変えない。モデルの取り込みと配置の縮尺が変わるので描画のバッチで入れる        |
-| 木の番号 look      | 調査の木は `seedAt(lon, lat)`、補いは `textSeed(道/番号/側)`            | `random01(seedAt(p))`（幹の向きと同じ数）                             | Web も向きと look に同じ数を使う。Mac の seedAt はゲームの座標の別のハッシュなので、木ごとの値は Web と同じにならない（分布は同じ一様） |
-| 補いの並木の樹種   | 道ごとに PLATEAU の路線名、無ければ近所の格子のハッシュで重み付きに選ぶ | 道路名の FNV-1a、無ければ道の中点の seedAt で、同じ重みで選ぶ         | ネイティブの道路網は PLATEAU の路線を持たない。std::hash は実装で値が変わりうる                                                         |
-| 補いの並木の大きさ | 樹種の中央値 × 0.85〜1.15                                               | 今のまま 6〜10 m・枝張 3.7 m                                          | 12a は見た目を変えない                                                                                                                  |
-| モデルの無い種     | 立てない（シュロ・竹など）                                              | 立てない                                                              | 同じ。前の Mac は全種を立てていた。保存した地図の銀座四丁目で 1 本減った（props 4953 → 4952、画面の外）                                 |
-| 表に行の無い種     | OTHER（round・yellow）                                                  | 同じ。tile の種番号が meta.json の外なら名前の無い種として OTHER      | 同じ                                                                                                                                    |
-| 日付の進み         | ゲームの時計（60 倍）で日が進む                                         | `Game::moment()`。プリセットの時刻は止まり、日付は「次の日」で進む    | 時計の土台が進む時計を入れていない（items-decisions）                                                                                   |
-| 品質の段           | graphics.streetTrees（full・simple・off）と 3 段の LOD                  | 0 と 2 の 2 段のまま                                                  | 季節とは別（計画で外した）                                                                                                              |
+| 項目               | Web                                                                     | Mac                                                                                 | 理由                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 樹形               | 樹種の表の形（cone・umbrella・weeping など 6 形 × 3 段）                | 今のまま樹高で Small・Vase・Round（形は `TreeKind::form` に持つだけ）               | items-decisions で樹形も項目 12 に含めたが、12a は見た目を変えない。モデルの取り込みと配置の縮尺が変わるので描画のバッチで入れる              |
+| 木の番号 look      | 調査の木は `seedAt(lon, lat)`、補いは `textSeed(道/番号/側)`            | `random01(seedAt(p))`（幹の向きと同じ数）                                           | Web も向きと look に同じ数を使う。Mac の seedAt はゲームの座標の別のハッシュなので、木ごとの値は Web と同じにならない（分布は同じ一様）       |
+| 補いの並木の樹種   | 道ごとに PLATEAU の路線名、無ければ近所の格子のハッシュで重み付きに選ぶ | 道路名の FNV-1a、無ければ道の切れ端（交差点ごと）の中点の seedAt で、同じ重みで選ぶ | ネイティブの道路網は PLATEAU の路線を持たない。std::hash は実装で値が変わりうる。名前の無い道は交差点ごとに樹種が変わりうる（残っていること） |
+| 補いの並木の大きさ | 樹種の中央値 × 0.85〜1.15                                               | 今のまま 6〜10 m・枝張 3.7 m                                                        | 12a は見た目を変えない                                                                                                                        |
+| モデルの無い種     | 立てない（シュロ・竹など）                                              | 立てない                                                                            | 同じ。前の Mac は全種を立てていた。保存した地図の銀座四丁目で 1 本減った（props 4953 → 4952、画面の外）                                       |
+| 表に行の無い種     | OTHER（round・yellow）                                                  | 同じ。tile の種番号が meta.json の外なら名前の無い種として OTHER                    | 同じ                                                                                                                                          |
+| 日付の進み         | ゲームの時計（60 倍）で日が進む                                         | `Game::moment()`。プリセットの時刻は止まり、日付は「次の日」で進む                  | 時計の土台が進む時計を入れていない（items-decisions）                                                                                         |
+| 品質の段           | graphics.streetTrees（full・simple・off）と 3 段の LOD                  | 0 と 2 の 2 段のまま                                                                | 季節とは別（計画で外した）                                                                                                                    |
 
 # TS 側で名前を付けた数
 
@@ -66,13 +74,13 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 - SEASONS の種の切れ目を「括弧を `{}` に替えた後の `},` + 改行」で探すと、`{ on: P.ginkgoYellow, … },` のキーも同じ形で終わるので切れる位置を誤る。種は 1 段の字下げの行頭（`\n  ginkgo: `）で始まるので、そこを区切りにした。種の中は空白を全部除いてから `at(…)` と `{on:…}` を読み、書かれた `at(`・`on:` の数と読めた数が違えば FATAL_ERROR にする。oxfmt が 1 つのキーを複数行に折っても読める。
 - cmake のリストは、要素に閉じていない `[` があると次の `;` で区切らない。`": ["` を MATCHALL で数えると 6 件が 1 件になった（TOKYO_PHENOLOGY）。数えるのは括弧を含まない形（`名前:`）にする。
 - `string(REGEX MATCHALL "| \"…\"")` は TreeForm の行にも当たるので、LeafKind の型の宣言だけを切り出してから読む。
-- 樹種の表のパターンはリテラルと `|`・`$` だけなので、C++ は std::regex（ECMAScript）にそのまま渡し、UTF-8 のバイト列で探す。UTF-8 は文字の頭でしか一致しないので Web の RegExp.test と同じ答えになる（同梱の 233 種すべてで `checkTreeKinds` が確かめる）。
+- 樹種の表のパターンはリテラルと `|`・`$` だけなので、C++ は std::regex（ECMAScript）にそのまま渡し、UTF-8 のバイト列で探す。UTF-8 は文字の頭でしか一致しないので Web の RegExp.test と同じ答えになる。同梱の 233 種で Web の treeKindOf と形・葉の暦・known が全行一致した（表に行の無い種 31、モデルの無い種 9 も両方同じ）。[^parity]
 
 TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 0x9dbb4e)` にする）と、cmake は「Read 7 of the 8 keys of ginkgo in SEASONS」で止まった（確かめて戻した）。
 
 # 測った数
 
-- 樹種: 233 種のうち表に行の無い種 31（OTHER）、モデルの無い種 9。表に通すのは 1 回で約 10 ms（`tree_species_read` の durationUs 9,915〜10,690）。[^tests]
+- 樹種: 233 種のうち表に行の無い種 31（OTHER）、モデルの無い種 9（Web の treeKindOf も同じ数）。葉の暦は Web の leavesOn と 1e-5 まで同じ。表に通すのは 1 回で約 10 ms（`tree_species_read` の durationUs 9,915〜10,690）。[^tests]
 - 通信なしの既定の出発地（東京駅・丸の内）: 植えた木 1,308 本、モデルの無い種で外した木 0。半径 400 m の 653 本（いちょう 360）で、6 月 15 日は裸 0、1 月 25 日は裸 607 本・いちょうの葉 0、11 月 23 日（いちょうの黄葉日）はいちょうの葉 0.867・色 #e2b221。
 - 保存した地図（.qa/mac/tiles）: 銀座四丁目で植えた木 773 本・外した木 1 本、丸の内で 834 本・0 本。変更前後の撮影（遠景のカメラ、昼、交通なし）は画素まで同じだった。
 
@@ -80,9 +88,13 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 
 - 葉の色・落葉・細枝・影の畳みの描画（12b）。樹種ごとの樹形（6 形 × 段）の取り込みと配置の縮尺（items-decisions で項目 12 に含めた。12a は形を持つだけ）。
 - 補いの並木の大きさを樹種の中央値にすること。
+- 名前の無い道（HUD の「一般道」）の補いの並木は、道の切れ端（交差点で切れる）ごとに樹種を引くので、12b で色が付くと交差点ごとに樹種が変わりうる。Web は近所の格子（経度 0.008°・緯度 0.0065°）のハッシュで 1 本の道をそろえる。
+- 歩道の置き物（Kerbside.cpp）は `city.trees` を読むので、立てなくなったシュロなどの場所も今のまま避ける。
 
 [^code]: native/TreeRules.cmake ほか（sources の code）
 
 [^web]: src/world/streetTreeSeason.ts ほか（sources の web）
 
 [^tests]: native/tests/Tests.cpp ほか（sources の tests）
+
+[^parity]: Web と Mac の答えの突き合わせ（sources の parity）
