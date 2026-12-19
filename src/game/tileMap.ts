@@ -25,7 +25,28 @@ const PAN_BOX = { minLat: 35.45, maxLat: 35.87, minLon: 139.5, maxLon: 139.98 };
 export const SNAP_PX = 18;
 /** A press that moves less than this is a tap. */
 const TAP_SLOP_PX = 8;
+/** …and one let go sooner than this (ms): a longer hold is no tap. */
+const TAP_MAX_MS = 800;
 const TILE_CACHE = 400;
+/** A wheel step zooms by at most this much, and per pixel (deltaMode 0) or per line (1) by these. */
+const WHEEL_MAX_STEP = 0.5;
+const WHEEL_PER_PIXEL = 0.002;
+const WHEEL_PER_LINE = 0.05;
+/** An arrow key moves the focused map this many CSS px. */
+const KEY_PAN_PX = 80;
+/** Under the tiles: what shows before they come, and offline. */
+const BACKGROUND = "#e9e7e2";
+/** A tile not in yet is drawn from the part of a coarser one at most this many levels up. */
+const PARENT_LEVELS = 4;
+/** Outside the 23 wards: dimmed with this, behind their edge drawn this wide (CSS px) in this colour. */
+const OUTSIDE_SHADE = "rgba(20, 26, 38, 0.45)";
+const OUTLINE_WIDTH = 2.5;
+const OUTLINE_COLOR = "#e8590c";
+/** The chosen place's pin. */
+const PIN_COLOR = "#e03131";
+/** Places a search lists (the start map's and 広域地図's), and the zoom a found one is shown at at least. */
+export const SEARCH_LIMIT = 8;
+export const FOUND_ZOOM = 15;
 
 /** Web Mercator, in pixels of the whole world at zoom `z` (256-px tiles; fractional z allowed). */
 export const worldX = (lon: number, z: number): number => ((lon + 180) / 360) * TILE * 2 ** z;
@@ -266,7 +287,7 @@ export class TileMapView {
       if (!this.pointers.delete(e.pointerId)) return;
       const press = this.press;
       this.press = null;
-      const isQuick = press !== null && performance.now() - press.at < 800;
+      const isQuick = press !== null && performance.now() - press.at < TAP_MAX_MS;
       if (isTap && press && !press.moved && isQuick && this.pointers.size === 0)
         this.d.onTap(press.x, press.y);
     };
@@ -277,7 +298,8 @@ export class TileMapView {
       (e) => {
         e.preventDefault();
         const p = local(e);
-        const dz = Math.max(-0.5, Math.min(0.5, -e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.002)));
+        const perStep = e.deltaMode === 1 ? WHEEL_PER_LINE : WHEEL_PER_PIXEL;
+        const dz = Math.max(-WHEEL_MAX_STEP, Math.min(WHEEL_MAX_STEP, -e.deltaY * perStep));
         this.v = zoomAround(this.v, p.x, p.y, dz);
         this.requestDraw();
       },
@@ -285,7 +307,7 @@ export class TileMapView {
     );
     // Keys on the focused map: arrows move it, + and - zoom.
     canvas.addEventListener("keydown", (e) => {
-      const step = 80;
+      const step = KEY_PAN_PX;
       const moves: Record<string, [number, number]> = {
         ArrowLeft: [step, 0],
         ArrowRight: [-step, 0],
@@ -310,7 +332,7 @@ export class TileMapView {
     const { ctx, w, h } = fit;
     this.v = { ...this.v, w, h };
     const v = this.v;
-    ctx.fillStyle = "#e9e7e2";
+    ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, w, h);
     for (const tile of tilesInView(v)) this.drawTile(ctx, tile);
     this.drawArea(ctx, v);
@@ -321,7 +343,7 @@ export class TileMapView {
   private drawTile(ctx: CanvasRenderingContext2D, tile: TileDraw): void {
     const img = this.tile(tile.z, tile.x, tile.y, true);
     if (img) return ctx.drawImage(img, tile.dx, tile.dy, tile.size, tile.size);
-    for (let up = 1; up <= 4 && tile.z - up >= 0; up++) {
+    for (let up = 1; up <= PARENT_LEVELS && tile.z - up >= 0; up++) {
       const parent = this.tile(tile.z - up, tile.x >> up, tile.y >> up, false);
       if (!parent) continue;
       const part = TILE / 2 ** up;
@@ -371,12 +393,12 @@ export class TileMapView {
     const far = 1e5;
     outside.rect(-far, -far, 2 * far, 2 * far);
     outside.addPath(path);
-    ctx.fillStyle = "rgba(20, 26, 38, 0.45)";
+    ctx.fillStyle = OUTSIDE_SHADE;
     // Even-odd: the big rectangle less the wards (oxlint takes CanvasRenderingContext2D.fill for Array#fill).
     // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type
     ctx.fill(outside, "evenodd");
-    ctx.lineWidth = 2.5 / k;
-    ctx.strokeStyle = "#e8590c";
+    ctx.lineWidth = OUTLINE_WIDTH / k;
+    ctx.strokeStyle = OUTLINE_COLOR;
     ctx.stroke(path);
     ctx.restore();
   }
@@ -414,7 +436,7 @@ export function drawPin(ctx: CanvasRenderingContext2D, p: { x: number; y: number
   ctx.arc(0, -24, 11, Math.PI, 0);
   ctx.bezierCurveTo(11, -16, 4, -12, 0, 0);
   ctx.closePath();
-  ctx.fillStyle = "#e03131";
+  ctx.fillStyle = PIN_COLOR;
   ctx.fill();
   ctx.lineWidth = 2;
   ctx.strokeStyle = "#fff";

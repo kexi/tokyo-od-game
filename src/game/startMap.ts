@@ -2,7 +2,16 @@ import type { AreaIndex } from "../geo/areas";
 import { getLocale, t, type MessageKey } from "../i18n";
 import { OPERATOR_KEY } from "./roadNames";
 import { renderPlaceList } from "./placePicker";
-import { drawPin, fromScreen, nearestSpot, TileMapView, toScreen, type View } from "./tileMap";
+import {
+  drawPin,
+  FOUND_ZOOM,
+  fromScreen,
+  nearestSpot,
+  SEARCH_LIMIT,
+  TileMapView,
+  toScreen,
+  type View,
+} from "./tileMap";
 import { searchPlaces, type Place } from "./warp";
 
 /**
@@ -18,6 +27,9 @@ import { searchPlaces, type Place } from "./warp";
 /** A place the map can start at: `value` is what the start picker takes (startPoint.ts). */
 export type MapSpot = Place & { value: string; marker?: MarkerKind };
 export type MarkerKind = "default" | "landmark" | "entrance" | "station";
+
+/** The map opens this far in (about 10 m a pixel: the streets round the start). */
+const START_ZOOM = 14;
 
 /** The picker value of a place that is no listed spot: 5 decimals (about 1 m) as ?start= has it. */
 export const pointValue = (lat: number, lon: number): string => `${lat.toFixed(5)},${lon.toFixed(5)}`;
@@ -136,7 +148,7 @@ export class StartMap {
       canvas: d.canvas,
       areas: d.areas,
       isShown: () => d.dialog.open,
-      start: { lat: current.lat, lon: current.lon, zoom: 14 },
+      start: { lat: current.lat, lon: current.lon, zoom: START_ZOOM },
       overlay: (ctx, v) => this.drawMarks(ctx, v),
       onTap: (x, y) => this.tap(x, y),
     });
@@ -173,7 +185,7 @@ export class StartMap {
 
   private search(): void {
     const q = this.d.query.value;
-    this.showResults(q.trim() ? (searchPlaces(this.searchable, q, 8) as MapSpot[]) : []);
+    this.showResults(q.trim() ? (searchPlaces(this.searchable, q, SEARCH_LIMIT) as MapSpot[]) : []);
   }
 
   private showResults(found: MapSpot[]): void {
@@ -187,7 +199,7 @@ export class StartMap {
   private choose(spot: MapSpot, isFound: boolean): void {
     this.chosen = { lat: spot.lat, lon: spot.lon, value: spot.value, label: spot.name };
     if (isFound) {
-      this.map.centre(spot.lat, spot.lon, Math.max(this.map.view.zoom, 15));
+      this.map.centre(spot.lat, spot.lon, Math.max(this.map.view.zoom, FOUND_ZOOM));
       this.d.query.blur();
       this.showResults([]);
     }

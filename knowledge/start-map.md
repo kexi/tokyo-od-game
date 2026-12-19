@@ -10,6 +10,7 @@ verified:
   - { by: process:vitest, at: 2026-12-13T14:00:00+09:00 }
   - { by: process:tsc, at: 2026-12-13T14:00:00+09:00 }
   - { by: process:headless-chrome, at: 2026-12-13T14:00:00+09:00 }
+  - { by: process:drive-tests, at: 2026-12-19T11:40:00+09:00 }
 sources:
   - id: tests
     resource: tests/startMap.test.ts（Web メルカトル・タイルの範囲・ズームの中心・点への吸着・23 区の外周・検索・readStart の名前）
@@ -18,6 +19,10 @@ sources:
   - id: qa
     resource: scripts/qa/start-map.mjs（パソコン 1280×800 と横向きのスマホ 915×412 のタッチ、16 項目）
     title: ヘッドレス Chrome での操作の確認
+    author: claude-opus-5-5
+  - id: mac-tests
+    resource: native/tests/Atlas.cpp（Mac 版の地図の計算・23 区の外周・町丁の代表点・検索・距離の書式・生成した規則の関係）
+    title: Mac 版の地図の土台のテスト
     author: claude-opus-5-5
   - id: gsi-qa
     resource: https://www.gsi.go.jp/LAW/2930-qa.html
@@ -37,6 +42,23 @@ sources:
 - 「ここからスタート」で startPoint.ts の startAt（選択と同じ ?start= の読み込み直し）。駅でも点でもない場所は readStart が areas.json で区と町丁を引き、「港区芝公園四丁目 付近」と名乗る。選択の欄も「指定地点（港区芝公園四丁目）」（町丁が分からなければ従来どおり緯度経度）。
 
 地図の部分（タイル・範囲・操作）は 2026-12-14 に tileMap.ts の `TileMapView` へ出し、[広域地図](wide-map.md) と共有している。
+
+# Mac 版の土台（native/src/Atlas）
+
+Mac 版にこの地図と[広域地図](wide-map.md)を移す最初の段（画面はまだ無い）。名前が Map・MiniMap・AreaMap（駅前案内図）と重ならないよう Atlas と呼ぶ。
+
+- 値と文言は Web の TS から読む（native/AtlasRules.cmake → AtlasRules.hpp）。C++ に数値・色・文を書かない。そのために TS 側の直書きを名前つき定数にした（値は同じ）: tileMap.ts の `TAP_MAX_MS`・ホイールの 3 つ・`KEY_PAN_PX`・`BACKGROUND`・`PARENT_LEVELS`・`OUTSIDE_SHADE`・`OUTLINE_WIDTH`・`OUTLINE_COLOR`・`PIN_COLOR`・`SEARCH_LIMIT`・`FOUND_ZOOM`、startMap.ts の `START_ZOOM`、wideMap.ts の `WIDE_SPOT_STYLE`（main.ts の点の表をここへ移した）・`ROUTE_CASING`・`ROUTE_LINE`・`TARGET_BADGE`、warp.ts の `NOT_PREFIX`。検索件数と検索後のズームは 2 つの地図が共有するので tileMap.ts に置いた。
+- 文言は ja.ts の `startMap.*`・`wideMap.*`・`warp.kind.*`・`start.default` / `start.picked` / `start.pickedNear`・`toolbar.wideMap`・`help.wideMap` と、main.ts の `DEST_KIND_KEY` が指す `destKind.*`。`{operator}` は `guide.operator`（都市高速）に、タワーの名前は `start.tower*` に、cmake の時点で置き換える。
+- **Web と違う点**: 「🗺 地図で選ぶ」「🏁 ここを目的地にする」の先頭の絵文字は落とす（4 バイトの文字で始まり空白が続くときだけ。「東京駅 丸の内」は残る）。Mac の HUD は絵文字を使わず、家形・旗形は図形で描く方針（native/src に絵文字は無い）。
+- 外周（`atlas::Outline`）は角を 32 bit の番号にし、辺は 2 つの番号を 64 bit に詰めて数える（生の角 2 つは 64 bit に入らない）。輪のつなぎ方は Web の Map の順（辺の初出順、"x,y" の文字列で小さい角が先）をそのまま再現し、Catalog::wardOutline() が初回だけ計算する。
+- 検索（`atlas::Finder`）は名前を一度だけ畳む（CFStringNormalize の NFKC → CFStringLowercase → JS の \s を除く）。全角空白でも語を分け、点数は「前方一致でなければ +NOT_PREFIX」+ 畳んだ名前の UTF-16 の長さ、std::stable_sort で同点は元の順。
+- 町丁の代表点は areas.json の `b`（bbox）の中心を Math.round で丸め、町丁の外なら外輪の頂点の平均（areas.ts townPoints と同じ）。
+
+## 確かめたこと（2026-12-19）
+
+- Web の関数を実データ（areas.json・pois.json・destinations.json）で走らせた結果と、Mac 版の結果を一度だけ書き出して突き合わせた: 23 区の外周 40 輪は輪の順・始点・角の並びまで一致、町丁 3,149 の代表点はビット単位で一致、検索 12 語（「駅」「港区 公園」「ｔｏｋｙｏ」「新宿　駅」「ｽｶｲ」など、約 6,400 件の中から 20 件）の結果の並びも一致。比べた書き出しはコミットしていない（native/tests/Atlas.cpp には関係と小さな例だけを置く）。
+- M2 Max での所要時間（3 回）: Catalog の構築 44〜60 ms（全部込み）、外周の初回計算 24〜38 ms、検索の準備 9,528 件で 14〜22 ms、1 回の検索 0.2 ms。
+- まだ: 画面・タイルの取得・入力は次の段（06-2 以降）。`pointValue` は printf の %.5f で、toFixed と違うのは 2 進で丁度半分になる値（35.015625 など）だけ。
 
 # 出典の表示
 

@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- **Update**: [スタート地点を地図で選ぶ](start-map.md) に「Mac 版の土台（native/src/Atlas）」を追記した。地図の値と文言を TS から cmake で読むこと、Web と違う点（ボタンの絵文字を落とす）、外周・町丁の代表点・検索が実データで Web と一致したことと所要時間。
 - **Update**: [バージョン番号とリリース日の表示](release-version.md) に「リリースの手順」（バージョンを上げる PR → マージコミットにタグと GitHub Release）を足し、package.json のバージョンを 1.2.0 に上げた。
 - **Update**: [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) に「リンク（URL スキーム）で開く」を追記した。`tokyo-open-drive://` の受け方、リンクでできることを出発地・目的地・時刻・天気に絞った理由、ログに URL を残さないこと。
 - [バージョン番号とリリース日の表示](release-version.md) を追加。Web 版と Mac アプリのタイトル画面と出典にバージョン・コミット・リリース日を出すようにし（Mac のバージョンも package.json から読む）、package.json のバージョンを 1.0.0 のタグの後の 1.1.0 に上げた。

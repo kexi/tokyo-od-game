@@ -154,7 +154,7 @@ import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
-import { WideMap } from "./game/wideMap";
+import { WIDE_SPOT_STYLE, WideMap } from "./game/wideMap";
 import { Missions } from "./game/missions";
 import { PoiField } from "./game/pois";
 import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
@@ -3276,9 +3276,8 @@ async function main(): Promise<void> {
             ward: p.ward,
             lat: p.lat,
             lon: p.lon,
-            color: colour.get(p.category) ?? "#868e96",
-            r: 4,
-            minZoom: 15,
+            ...WIDE_SPOT_STYLE.other,
+            color: colour.get(p.category) ?? WIDE_SPOT_STYLE.other.color,
           })),
         ...pois
           .filter((p) => p.category === "station")
@@ -3288,18 +3287,14 @@ async function main(): Promise<void> {
             ward: p.ward,
             lat: p.lat,
             lon: p.lon,
-            color: "#1c7ed6",
-            r: 4,
-            minZoom: 12,
+            ...WIDE_SPOT_STYLE.station,
           })),
         ...expresswayPlaces()
           .filter((p) => p.kind === entrance)
-          .map((p) => ({ ...p, color: "#2f9e44", r: 5, minZoom: 12 })),
+          .map((p) => ({ ...p, ...WIDE_SPOT_STYLE.entrance })),
         ...landmarkPlaces(landmarkEntries, i18n.t("warp.kind.landmark")).map((p) => ({
           ...p,
-          color: "#e8590c",
-          r: 6,
-          minZoom: 10,
+          ...WIDE_SPOT_STYLE.landmark,
         })),
       ];
     },
