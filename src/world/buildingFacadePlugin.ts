@@ -3,7 +3,8 @@ import type { Tile } from "3d-tiles-renderer/core";
 import { log } from "../log";
 import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } from "./buildingFacadeCompute";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
-import { liftOpenStructures, openOverStreets } from "./openStructures";
+import { monorailStationRoofs } from "./monorailStations";
+import { liftOpenStructures, openOverStreets, type LonLat } from "./openStructures";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -124,8 +125,18 @@ export class BuildingFacadePlugin {
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
         // 無壁舎 a street runs under (decks, platform roofs) become slabs before anything reads the walls.
-        const lift = open ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open) : null;
-        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift);
+        const stations = new Map<number, LonLat[]>();
+        const lift = open
+          ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open, undefined, undefined, stations)
+          : null;
+        const rises = new Map<number, number>();
+        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift, rises);
+        // The drawn monorail's station roofs: its girders are hung from them (railViaducts.ts, M4).
+        for (const [id, hull] of stations) {
+          const rise = rises.get(id);
+          if (rise !== undefined)
+            monorailStationRoofs.add(`${tile.content?.uri ?? "building"}#${id}`, { hull, rise });
+        }
         const data = await this.compute.prepare(
           mesh.geometry,
           mesh.matrixWorld,

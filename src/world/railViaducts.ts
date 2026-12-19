@@ -17,7 +17,14 @@ import { reanchorBody } from "../physics/reanchor";
 import { PROP_GROUPS } from "../physics/groups";
 import { retireObject } from "../render/retire";
 import { gsiVectorTile } from "./gsiVectorTiles";
-import { COLUMN_SIDE, MONORAIL_GIRDER, MONORAIL_PIER, PARAPET_HEIGHT } from "./railViaductAssumptions";
+import { monorailStationRoofs, type StationRoof, type StationRoofs } from "./monorailStations";
+import {
+  COLUMN_SIDE,
+  MONORAIL_GIRDER,
+  MONORAIL_PIER,
+  PARAPET_HEIGHT,
+  STATION_ROOF_GAP,
+} from "./railViaductAssumptions";
 import {
   coverIndex,
   coverKey,
@@ -91,12 +98,37 @@ export class RailViaducts {
   });
   private disposed = false;
   private serial = 0;
+  /** The last build's work queue, for building again when a station roof arrives (M4). */
+  private work: FrameWork | null = null;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly unsubscribe: () => void;
 
   constructor(
     private readonly scene: Scene,
     private readonly world: RAPIER.World,
     private readonly deps: RailViaductDeps,
-  ) {}
+    private readonly roofs: StationRoofs = monorailStationRoofs,
+  ) {
+    this.unsubscribe = roofs.onAdd((roof) => this.roofArrived(roof));
+  }
+
+  /**
+   * A monorail station roof came with the building tiles (after the streets and this build): build
+   * again if a loaded monorail track runs under it, so its girders hang from it (M4). Why debounced:
+   * a station's roof comes as several features, often in one tile.
+   */
+  private roofArrived(roof: StationRoof): void {
+    const isUnderTrack = this.current.some((t) =>
+      t.lines.some((l) => l.style === "monorail" && overlapsBox(l.coords, roof.hull)),
+    );
+    if (!isUnderTrack || this.disposed) return;
+    if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
+    this.rebuildTimer = setTimeout(() => {
+      this.rebuildTimer = null;
+      const isReady = this.frame !== null && this.work !== null && !this.disposed;
+      if (isReady) void this.buildAsync(this.frame!, this.work!);
+    }, ROOF_REBUILD_DELAY_MS);
+  }
 
   /** The railway lines of the 3×3 tiles round a point (the streets' tiles, through the shared cache). */
   async around(lat: number, lon: number): Promise<void> {
@@ -128,7 +160,34 @@ export class RailViaducts {
 
   /** Build the viaducts of the loaded lines in `frame` (the streets' install calls it after the water). */
   buildAsync(frame: LocalFrame, work: FrameWork): Promise<void> {
+    this.work = work;
     return work.run(this.buildSteps(frame));
+  }
+
+  /** The station roofs (M4) in `frame`: the girder top under each, or null outside them. */
+  private roofsIn(frame: LocalFrame): ((x: number, z: number) => number | null) | undefined {
+    const roofs = this.roofs.all();
+    if (roofs.length === 0) return undefined;
+    const p = new Vector3();
+    const local = roofs.map((roof) => ({
+      ring: roof.hull.map(([lon, lat]) => {
+        frame.toLocal(lat, lon, frame.origin.h, p);
+        return [p.x, p.z] as [number, number];
+      }),
+      rise: roof.rise,
+    }));
+    const gap = STATION_ROOF_GAP.value;
+    return (x, z) => {
+      let best: number | null = null;
+      for (const roof of local) {
+        if (!inRing(roof.ring, x, z)) continue;
+        const ground = this.deps.groundAt(x, z);
+        if (ground === null) continue;
+        const top = ground + roof.rise - gap;
+        if (best === null || top > best) best = top;
+      }
+      return best;
+    };
   }
 
   private *buildSteps(frame: LocalFrame): Generator<void> {
@@ -150,7 +209,8 @@ export class RailViaducts {
       t.levels.map((l) => ({ xz: toLocal(l.coords), level: l.level })),
     );
     yield;
-    const plan: ViaductPlan = yield* planSteps(lines, levels, this.deps);
+    const stationRoofAt = this.roofsIn(frame);
+    const plan: ViaductPlan = yield* planSteps(lines, levels, { ...this.deps, stationRoofAt });
     if (serial !== this.serial || this.disposed) return;
     const geometry = buildGeometry(plan);
     yield;
@@ -247,9 +307,40 @@ export class RailViaducts {
 
   dispose(): void {
     this.disposed = true;
+    this.unsubscribe();
+    if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     this.clear();
     this.material.dispose();
   }
+}
+
+/** How long after the last station roof arrives the viaducts are built again. */
+const ROOF_REBUILD_DELAY_MS = 800;
+
+/** Whether a line's box (lon, lat pairs) overlaps a ring's box. */
+function overlapsBox(coords: readonly number[], ring: ReadonlyArray<[number, number]>): boolean {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let k = 0; k + 1 < coords.length; k += 2) {
+    x0 = Math.min(x0, coords[k]);
+    x1 = Math.max(x1, coords[k]);
+    y0 = Math.min(y0, coords[k + 1]);
+    y1 = Math.max(y1, coords[k + 1]);
+  }
+  const rx = ring.map((p) => p[0]);
+  const ry = ring.map((p) => p[1]);
+  return Math.max(...rx) >= x0 && Math.min(...rx) <= x1 && Math.max(...ry) >= y0 && Math.min(...ry) <= y1;
+}
+
+/** Even-odd test of (x, z) in a ring. */
+function inRing(ring: ReadonlyArray<[number, number]>, x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const crosses = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi;
+    if (crosses) inside = !inside;
+  }
+  return inside;
 }
 
 // ---------- geometry ----------

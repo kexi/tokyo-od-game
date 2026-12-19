@@ -63,6 +63,12 @@ export type ViaductStyle = {
   catenary: { spacing: number; height: number } | null;
   /** 高欄 on the outer edges. */
   parapet: boolean;
+  /**
+   * Where two crossing tracks have the same 1:25,000 level, raise one anyway (M5). Why only the
+   * monorail: its crossing at one height puts a girder through the other line's hanging car; a
+   * railway's is counted as before (crossingsClash).
+   */
+  guessCrossings: boolean;
 };
 
 export const RAIL_STYLE: ViaductStyle = {
@@ -81,6 +87,7 @@ export const RAIL_STYLE: ViaductStyle = {
   spacing: COLUMN_SPACING.value,
   catenary: CATENARY_POLE.value,
   parapet: true,
+  guessCrossings: false,
 };
 
 const girder = MONORAIL_GIRDER.value;
@@ -105,6 +112,7 @@ export const MONORAIL_STYLE: ViaductStyle = {
   spacing: MONORAIL_PIER_SPACING.value,
   catenary: null,
   parapet: false,
+  guessCrossings: true,
 };
 
 export const VIADUCT_STYLES: Readonly<Record<StyleId, ViaductStyle>> = {

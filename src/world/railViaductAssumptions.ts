@@ -219,3 +219,14 @@ export const RAIL_OVERHEAD: Assumption<number> = {
   verified: false,
   reason: "未確認。CATENARY_POLE の高さ（トロリ線約 5 m + 吊架線とはり）と同じ",
 };
+
+/**
+ * Between a monorail station's roof slab (the lifted 無壁舎, monorailStations.ts) and the top of the
+ * girder hung from it (M4).
+ */
+export const STATION_ROOF_GAP: Assumption<number> = {
+  value: 0.6,
+  verified: false,
+  reason:
+    "仮定。懸垂式の駅では軌道桁が駅の屋根の骨組みから吊られる。骨組みと吊り金具の分として MONORAIL_PIER の hanger より少し大きく置いた",
+};

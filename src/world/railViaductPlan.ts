@@ -171,6 +171,11 @@ export type PlanDeps = {
   isWater: (x: number, z: number) => boolean;
   /** A street (its 幅員 and a column's side) is there: no column stands on it (RAIL_RULES V1). */
   streetAt: (x: number, z: number) => boolean;
+  /**
+   * Under a monorail station's roof: the girder top it hangs at (local y), or null (M4). Absent: no
+   * station roofs.
+   */
+  stationRoofAt?: (x: number, z: number) => number | null;
 };
 
 /** One track on a viaduct, sampled every ~SAMPLE_STEP m. Left is the side of (−uz, ux). */
@@ -257,6 +262,10 @@ export type RailRuleCounts = {
   piersOffStreets: number;
   /** M3: monorail samples over a railway's deck (held up so the car clears its overhead line). */
   overRail: number;
+  /** M4: monorail samples under a station roof (hung from it, no pier there). */
+  underRoof: number;
+  /** M5: monorail crossings with no level to tell which goes over: the higher one was raised. */
+  crossingsGuessed: number;
 };
 
 /**
@@ -282,6 +291,14 @@ export const RAIL_RULES = [
   {
     id: "M3",
     rule: "モノレールが鉄道の高架の上を通る所は、車の下端を鉄道の架線（RAIL_OVERHEAD）より上にする",
+  },
+  {
+    id: "M4",
+    rule: "モノレールの駅（描いた軌道が通る無壁舎）では軌道桁を駅の屋根の板から吊る（板の下面 − STATION_ROOF_GAP）。そこには支柱を立てない",
+  },
+  {
+    id: "M5",
+    rule: "モノレールどうしが交差して 1/25,000 の階層が同じ所は、その場で高い方（同じなら先の方）を上にして MONORAIL の levelStep 離す（仮定。地理院のデータでは上下が分からない）",
   },
 ] as const;
 
@@ -334,6 +351,8 @@ const noRules = (): RailRuleCounts => ({
   portals: 0,
   piersOffStreets: 0,
   overRail: 0,
+  underRoof: 0,
+  crossingsGuessed: 0,
 });
 
 /**
@@ -530,6 +549,17 @@ function* planGroup(
       rules.overRail++;
     }
   }
+  // M4: under a station roof the girder hangs from it.
+  const underRoof = new Uint8Array(total);
+  const roofAt = style.support === "piers" ? deps.stationRoofAt : undefined;
+  for (let i = 0; i < total; i++) {
+    if (!roofAt) break;
+    const roof = roofAt(X[i], Z[i]);
+    if (roof === null) continue;
+    underRoof[i] = 1;
+    floor[i] = Math.max(floor[i], roof);
+    rules.underRoof++;
+  }
   const grade = style.grade;
   const lifted = envelope(floor, nb, nd, grade, "upper");
   const heights = (): Float64Array => {
@@ -555,9 +585,15 @@ function* planGroup(
   rules.crossings = crossings.length;
   let isRaised = false;
   for (const c of crossings) {
-    const la = levelAt(levels, c.px, c.pz, c.a, X, Z);
-    const lb = levelAt(levels, c.px, c.pz, c.b, X, Z);
-    if (la === lb) continue;
+    let la = levelAt(levels, c.px, c.pz, c.a, X, Z);
+    let lb = levelAt(levels, c.px, c.pz, c.b, X, Z);
+    if (la === lb) {
+      if (!style.guessCrossings) continue;
+      // No level tells which goes over: the higher there now (the first on a tie), assumed (M5).
+      rules.crossingsGuessed++;
+      const isAHigher = lerpAt(top, c.a) >= lerpAt(top, c.b);
+      [la, lb] = isAHigher ? [1, 0] : [0, 1];
+    }
     const [upper, lower] = la > lb ? [c.a, c.b] : [c.b, c.a];
     const want = lerpAt(top, lower) + style.levelStep;
     for (const i of [upper.i, upper.i + 1]) target[i] = Math.max(target[i], want);
@@ -627,13 +663,21 @@ function* planGroup(
   const poles: Post[] = [];
   const piers: Pier[] = [];
   if (style.support === "piers") {
-    const ctx: PierContext = { X, Z, ux, uz, top, G, trackOf, segs, deps, style, rules };
+    const ctx: PierContext = { X, Z, ux, uz, top, G, trackOf, segs, deps, style, rules, underRoof };
     raws.forEach((r, t) => {
       for (let at = style.spacing / 2; at <= r.s[r.s.length - 1]; at += style.spacing) {
         let k = 0;
         while (k + 1 < r.s.length && r.s[k + 1] <= at) k++;
-        const pier = pierAt(ctx, offsets[t] + k, piers);
-        if (pier) piers.push(pier);
+        // M1: where no leg place is found, the samples ±1–2 along (5–10 m) are tried before none.
+        let result: Pier | "near" | "none" = "none";
+        for (const shift of PIER_SHIFTS) {
+          const at2 = k + shift;
+          if (at2 < 0 || at2 >= r.s.length) continue;
+          result = pierAt(ctx, offsets[t] + at2, piers);
+          if (result !== "none") break;
+        }
+        if (result === "none") rules.piersOffStreets++;
+        else if (result !== "near") piers.push(result);
       }
     });
   }
@@ -652,7 +696,8 @@ function* planGroup(
   const catenary = style.catenary;
   const poleSpacing = catenary?.spacing ?? Infinity;
   const hasColumns = style.support === "columns";
-  for (let t = 0; hasColumns && t < raws.length; t++) {
+  for (let t = 0; t < raws.length; t++) {
+    if (!hasColumns) break;
     const o = offsets[t];
     const s = raws[t].s;
     let nextColumn = spacing / 2;
@@ -755,6 +800,7 @@ type PierContext = {
   deps: PlanDeps;
   style: ViaductStyle;
   rules: RailRuleCounts;
+  underRoof: Uint8Array;
 };
 
 /** Another track this close beside one at about its height shares its piers (the double track's pair). */
@@ -764,19 +810,23 @@ const PAIR_HEIGHT = 1.5;
 const SIDE_REACH = 4;
 /** Step of the search for a leg place across the tracks. */
 const LEG_STEP = 0.5;
+/** The samples along the track tried for a pier, in order (0 is the pier's place). */
+const PIER_SHIFTS = [0, 1, -1, 2, -2];
 
 /**
- * The pier for track sample i, or null where one stands near already (the other track of the pair
- * placed it) or no leg place is off the streets (counted). Order (M1): a T between the pair's tracks,
+ * The pier for track sample i: "near" where one stands near already (the other track of the pair
+ * placed it) or the girder hangs from a station roof (M4), "none" where no leg place is off the
+ * streets. Order (M1): a T between the pair's tracks,
  * a side pier just past a car's edge, a 門形 with legs either side of the street, none.
  */
-function pierAt(ctx: PierContext, i: number, placed: readonly Pier[]): Pier | null {
+function pierAt(ctx: PierContext, i: number, placed: readonly Pier[]): Pier | "near" | "none" {
   const { X, Z, ux, uz, top, G, deps, style, rules } = ctx;
   const shape = MONORAIL_PIER_SHAPE;
+  if (ctx.underRoof[i]) return "near";
   const isNear = placed.some((p) =>
     p.hangers.some((h) => Math.hypot(h.x - X[i], h.z - Z[i]) < style.spacing * 0.45),
   );
-  if (isNear) return null;
+  if (isNear) return "near";
   const nx = -uz[i];
   const nz = ux[i];
   // The pair: the nearest track beside, at about the same height.
@@ -862,8 +912,7 @@ function pierAt(ctx: PierContext, i: number, placed: readonly Pier[]): Pier | nu
   const left = search(outLo, -1, shape.portalReach);
   const right = search(outHi, 1, shape.portalReach);
   if (left !== null && right !== null) return make("portal", [left, right]);
-  rules.piersOffStreets++;
-  return null;
+  return "none";
 }
 
 /** Distance from (x, z) to the nearest track segment, or `reach` when none is nearer. */

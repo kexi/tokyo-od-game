@@ -404,6 +404,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     portals: 2,
     piersOffStreets: 1,
     overRail: 0,
+    underRoof: 6,
+    crossingsGuessed: 1,
   },
   expressway_building_crossed: { lat: 35.65342, lon: 139.75022, xid: "207111988:0" },
   expressway_cuts_failed: { chunks: 4, error: "TypeError: x is undefined" },

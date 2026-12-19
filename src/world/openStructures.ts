@@ -73,7 +73,12 @@ const B2 = 6356752.314245 ** 2;
  * Why one up for the whole mesh: a tile spans a few km at most, and over a 20 m height the
  * ellipsoid's up turns by less than a centimetre across it.
  */
-export function liftOpenStructures(geometry: BufferGeometry, matrixWorld: Matrix4, open: Uint8Array): number {
+export function liftOpenStructures(
+  geometry: BufferGeometry,
+  matrixWorld: Matrix4,
+  open: Uint8Array,
+  rises?: Map<number, number>,
+): number {
   const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
   const pos = geometry.getAttribute("position");
   if (!ids || !pos || pos.count === 0) return 0;
@@ -102,7 +107,9 @@ export function liftOpenStructures(geometry: BufferGeometry, matrixWorld: Matrix
   for (const [id, top] of high) {
     const floor = top - OPEN_SLAB.value;
     const isClear = floor - low.get(id)! >= CLEARANCE_HEIGHT.value;
-    if (isClear) floors.set(id, floor);
+    if (!isClear) continue;
+    floors.set(id, floor);
+    rises?.set(id, floor - low.get(id)!);
   }
   if (floors.size === 0) return 0;
   const back = matrixWorld.clone().invert();
@@ -302,7 +309,9 @@ export const gsiWays: WaysOf = async (tiles) => {
  * through it; null for none. One on a viaduct is a station's platform roof (南千住駅, 総武線 秋葉原駅):
  * from #288 until the viaducts were drawn (railViaducts.ts, 2026-12-19) it stayed solid, standing in
  * for the viaduct (its slab would have floated over nothing), and blocked the streets under the
- * viaduct; now its slab is over the drawn deck.
+ * viaduct; now its slab is over the drawn deck. `stations` (when given) gets the outline of each one a
+ * drawn monorail runs through: the monorail's station roofs, which its girders hang from
+ * (monorailStations.ts).
  */
 export async function openOverStreets(
   geometry: BufferGeometry,
@@ -310,6 +319,7 @@ export async function openOverStreets(
   open: Uint8Array,
   ways: WaysOf = gsiWays,
   drawsMonorailAt: (lat: number, lon: number) => boolean = isSuspendedMonorailAt,
+  stations?: Map<number, LonLat[]>,
 ): Promise<Uint8Array | null> {
   const hulls = openHulls(geometry, matrixWorld, open);
   if (hulls.size === 0) return null;
@@ -335,6 +345,7 @@ export async function openOverStreets(
     // for the station, as the stations on rail viaducts did before railViaducts.ts drew them.
     const isUnderMonorail = crossesLine(hull, undrawnMonorails);
     if (!isOverWay || isUnderMonorail) continue;
+    if (crossesLine(hull, drawnMonorails)) stations?.set(id, hull);
     lift[id] = 1;
     count++;
   }

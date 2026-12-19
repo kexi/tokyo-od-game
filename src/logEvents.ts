@@ -821,6 +821,8 @@ export const LOG_EVENTS = {
     portals: count,
     piersOffStreets: count,
     overRail: count,
+    underRoof: count,
+    crossingsGuessed: count,
   }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck
