@@ -692,6 +692,14 @@
       "type": "integer",
       "minimum": 0
     },
+    "plannedSidewalks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "plannedSidewalkM": {
+      "type": "number",
+      "minimum": 0
+    },
     "bridgeSegments": {
       "type": "integer",
       "minimum": 0

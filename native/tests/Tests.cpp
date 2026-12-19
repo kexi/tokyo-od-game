@@ -172,6 +172,76 @@ void checkControls() {
                     "scramble keeps vehicle traffic at red through the entire walk");
     }
 }
+void checkSidewalkPlan() {
+    const auto street = [](Point a, Point b, float width, int guideClass = 3) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = width;
+        r.guideClass = guideClass;
+        r.limit = 30;
+        return r;
+    };
+    const auto city = [](vector<Road> roads) {
+        auto out = std::make_unique<City>();
+        out->graph.build(std::move(roads));
+        return out;
+    };
+    Box all;
+    all.add({-1000, -1000});
+    all.add({1000, 1000});
+    auto plain = city({street({-50, 0}, {0, 0}, 9), street({0, 0}, {50, 0}, 9)});
+    const auto summary = planSidewalks(*plain, all);
+    require(std::abs(summary.metres - 200) < .5f && plain->onSidewalk({10, 5.5f}) &&
+                plain->onSidewalk({10, -5.5f}) && !plain->onSidewalk({10, 7}) && !plain->onSidewalk({10, 3}),
+            "an unsurveyed carriageway of 5.5 m or more gets a 2 m sidewalk on both sides");
+    const Kerbs ends(*plain);
+    require(std::abs(ends.height({49, 5.5f}) - rules::CROSSWALK_STEP) < .001f &&
+                std::abs(ends.height({20, 5.5f}) - rules::KERB) < .001f && ends.blocks(*plain).empty(),
+            "a planned sidewalk's end drops to the crossing step without tactile blocks");
+    require(plain->sidewalkBack({10, 6.5f}, {12, 6.5f}) && !plain->sidewalkBack({10, 4.5f}, {12, 4.5f}),
+            "only the back of a planned sidewalk meets the ground without a kerb");
+    require(plain->sidewalkBack({50, 4.5f}, {50, 6.5f}) && plain->sidewalkBack({-50, 6.5f}, {-50, 4.5f}),
+            "nor do its ends");
+    auto narrow = city({street({-50, 0}, {50, 0}, 4.3f)});
+    require(planSidewalks(*narrow, all).pieces == 0, "a back street under 5.5 m gets no sidewalk");
+    auto national = city({street({-50, 0}, {50, 0}, 9, 0)});
+    planSidewalks(*national, all);
+    require(national->onSidewalk({10, 7.5f}) && !national->onSidewalk({10, 8.2f}),
+            "a national or metropolitan road gets 3.5 m");
+    auto fittedRoad = street({-50, 0}, {50, 0}, 9);
+    fittedRoad.fitted = true;
+    auto fitted = city({fittedRoad});
+    require(planSidewalks(*fitted, all).pieces == 0,
+            "a street fitted to PLATEAU keeps only its surveyed sidewalks");
+    auto surveyed = city({street({-50, 0}, {50, 0}, 9)});
+    const Ring walk{{-60, 5}, {60, 5}, {60, 8}, {-60, 8}};
+    surveyed->surfaces.add(int(surveyed->polygons.size()), walk[0], walk[2]);
+    surveyed->polygons.push_back({Feature::Walk, {walk}});
+    require(std::abs(planSidewalks(*surveyed, all).metres - 100) < .5f && surveyed->onSidewalk({10, -5.5f}),
+            "the side with PLATEAU's sidewalk is left to PLATEAU");
+    auto divided = city({street({-50, 0}, {50, 0}, 9), street({-50, 14}, {50, 14}, 9)});
+    planSidewalks(*divided, all);
+    require(!divided->onSidewalk({10, 5.5f}) && !divided->onSidewalk({10, 8.5f}) &&
+                divided->onSidewalk({10, -5.5f}) && divided->onSidewalk({10, 19.5f}),
+            "a side facing another carriageway alongside is a median, not a sidewalk");
+    auto mouth = city({street({-50, 0}, {50, 0}, 9), street({0, 10}, {0, 60}, 6)});
+    planSidewalks(*mouth, all);
+    require(mouth->onSidewalk({0, 5.5f}) && mouth->onSidewalk({1, 5.5f}),
+            "a side street ending just past the sidewalk does not cut it");
+    auto junction =
+        city({street({-50, 0}, {0, 0}, 9), street({0, 0}, {50, 0}, 9), street({0, 0}, {0, 50}, 9)});
+    planSidewalks(*junction, all);
+    require(!junction->onSidewalk({-5, 5.5f}) && junction->onSidewalk({-12, 5.5f}),
+            "a planned sidewalk stops at the junction clearance");
+    require(std::abs(Kerbs(*junction).height({-7, 5.5f}) - rules::CROSSWALK_STEP) < .001f,
+            "its end at the junction is lowered like a crossing's");
+    Box away;
+    away.add({500, 500});
+    away.add({600, 600});
+    auto outside = city({street({-50, 0}, {50, 0}, 9)});
+    require(planSidewalks(*outside, away).pieces == 0, "no sidewalk is planned outside the surveyed tiles");
+}
 void checkJunctions() {
     auto avenue = [](Point a, Point b) {
         Road r;
@@ -2070,6 +2140,7 @@ int main(int argc, char** argv) try {
     checkShortFacades();
     checkBlankTerrain();
     checkJunctions();
+    checkSidewalkPlan();
     checkCity(catalog, {});
     if (argc >= 3) {
         const fs::path path = argv[2];
