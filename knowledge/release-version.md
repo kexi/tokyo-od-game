@@ -39,3 +39,11 @@ sources:
 - コミットとリリース日は package-mac の段で `native/ReleaseInfo.cmake` が `Resources/release.txt`（バージョン・コミット・日付の 3 行）に書き、`Catalog` が起動時に読んで `release` にする。日付は `TZ=Asia/Tokyo git log -1 --date=format-local:%Y-%m-%d --format=%cd`（committer date の日本時間の日付）。
   - Why not 構成時のヘッダー: cmake の構成は毎コミット走らないので、古いコミットが残る。package-mac は毎回走る。
   - release.txt が無ければ行を出さない。git の無い所ではコミットが `archive`、日付なし。
+
+# リリースの手順
+
+- 利用者の依頼（2026-12-19）: 「バージョンアップしてリリースしておいて」。1.1.0 は #349 で表示に出たがタグを打たなかったので、次の区切りを 1.2.0 にした。
+- 手順:
+  1. `package.json` の `version` を上げる PR を出し、main へマージする（Web 版は deploy.yml で Pages に出る。Mac アプリも同じ値を読む）。
+  2. そのマージコミットに `vX.Y.Z` のタグを打ち、GitHub Release を作る（前のタグからの主な変更を日本語・英語で書く。v1.0.0 はハッカソン提出版で、動画と写真を添付）。
+- タグ: v1.0.0（2026-10-05、ハッカソン提出）、v1.2.0（2026-12-19）。
