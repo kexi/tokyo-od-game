@@ -156,6 +156,65 @@ struct Journey {
         }
     }
 };
+// tokyo-open-drive:// links (Info.plist CFBundleURLTypes) arrive as a kAEGetURL Apple event,
+// both when a link launches the app and while it runs. AppKit dispatches it on the main thread
+// from nextEventMatchingMask:, so the handler only queues the text for the desktop loop.
+constexpr uint32_t internetEventClass = 0x4755524C, getUrlEvent = 0x4755524C; // 'GURL', 'GURL'
+constexpr uint32_t directObject = 0x2D2D2D2D;                                 // '----'
+vector<string>& linkInbox() {
+    static vector<string> inbox;
+    return inbox;
+}
+void receiveLink(Obj, SEL, Obj event, Obj) {
+    const auto descriptor = send(event, "paramDescriptorForKeyword:", directObject);
+    const auto text = descriptor ? send(descriptor, "stringValue") : nullptr;
+    const auto* url = text ? send<const char*>(text, "UTF8String") : nullptr;
+    if (url && linkInbox().size() < 8)
+        linkInbox().emplace_back(url);
+}
+void listenForLinks() {
+    const char* name = "TokyoOpenDriveLinks";
+    auto kind = reinterpret_cast<Class>(type(name));
+    if (!kind) {
+        kind = objc_allocateClassPair(reinterpret_cast<Class>(type("NSObject")), name, 0);
+        // Not a throw: the game still drives without links, so a failed registration only loses them.
+        if (!kind) {
+            log("link_listener_failed", {{"reason", "objc_allocateClassPair"}});
+            return;
+        }
+        class_addMethod(kind, selector("receiveLink:reply:"), reinterpret_cast<IMP>(&receiveLink), "v@:@@");
+        objc_registerClassPair(kind);
+    }
+    // Kept for the life of the process: the event manager does not retain its handler.
+    static const Obj handler = send(send(Obj(kind), "alloc"), "init");
+    send<void>(send(type("NSAppleEventManager"), "sharedAppleEventManager"),
+               "setEventHandler:andSelector:forEventClass:andEventID:", handler,
+               selector("receiveLink:reply:"), internetEventClass, getUrlEvent);
+}
+// Returns whether a link arrived, so the caller repaints even when the window stays unfocused.
+bool openLinks(Game& game, Obj app, Obj window) {
+    auto inbox = std::exchange(linkInbox(), {});
+    for (const auto& url : inbox) {
+        const TraceSpan span("link");
+        // The URL itself is never logged: a lat/lon link can be the player's own address.
+        const auto parsed = parseLink(url);
+        if (!parsed.link) {
+            log("link_rejected", {{"reason", parsed.error}});
+            game.say("このリンクは開けません", true);
+            continue;
+        }
+        constexpr const char* kinds[] = {"open", "start", "route"};
+        const auto outcome = game.openLink(*parsed.link);
+        log("link_opened", {{"kind", kinds[int(parsed.link->kind)]}, {"outcome", outcome}});
+    }
+    if (inbox.empty())
+        return false;
+    if (send<BOOL>(window, "isMiniaturized"))
+        send<void>(window, "deminiaturize:", Obj{});
+    send<void>(window, "makeKeyAndOrderFront:", Obj{});
+    send<void>(app, "activateIgnoringOtherApps:", yes);
+    return true;
+}
 void menu(Obj app, Obj window) {
     Owned bar(send(type("NSMenu"), "new"));
     auto group = [&](const char* title) {
@@ -234,6 +293,9 @@ struct Desktop {
         send<void>(view, "addSubview:", Obj(field));
         menu(app, window);
         send<void>(window, "center");
+        // Before finishLaunching, so a link that launched the app is not answered by AppKit alone.
+        if (!smoke)
+            listenForLinks();
         send<void>(app, "finishLaunching");
         if (smoke)
             send<void>(window, "orderBack:", Obj{});
@@ -733,6 +795,11 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         input.poll(window, game, ui, !smoke);
         if (game.quit || !window.open())
             break;
+        // macOS may refuse the activation a link asks for, and an unfocused window only paints
+        // a pending frame: without this the new start or route stays invisible until a click.
+        const bool linked = !smoke && openLinks(game, window.app, window.window);
+        if (linked)
+            pendingFrame = true;
         // Forcing focus on every smoke-test frame hides an empty window on background launch.
         const bool missingTitle = smoke && frame == 0 && now >= firstFrameDeadline;
         if (missingTitle)
