@@ -222,7 +222,6 @@ void checkJunctions() {
     const auto city = cityOf(crossroads(200, 6, 5));
     const auto plan = planOf(*city);
     require(plan.poles.size() == 4 * 7, "a crossroads adds no pole to the ~30 m stations of its arms");
-    std::array<float, 4> closest{1e9f, 1e9f, 1e9f, 1e9f};
     for (const auto& site : plan.poles) {
         const auto d = site.p - koenji;
         const bool northSouth = std::abs(d.z) > std::abs(d.x);
@@ -231,13 +230,26 @@ void checkJunctions() {
         require(along >= crossingHalf + poles::CORNER_CLEARANCE,
                 "no pole stands within the crossing street's half width plus 3 m of the junction");
         require(!onAnyCarriageway(*city, site.p), "no pole stands on a carriageway");
-        const int arm = northSouth ? (d.z > 0 ? 0 : 1) : (d.x > 0 ? 2 : 3);
-        closest[size_t(arm)] = std::min(closest[size_t(arm)], along);
     }
-    // The widest street at the node is the 6 m one: its half, the clearance and the margin.
-    const float corner = 3 + poles::CORNER_CLEARANCE + poles::CORNER_MARGIN;
-    require(std::all_of(closest.begin(), closest.end(), [&](float a) { return std::abs(a - corner) < .01f; }),
-            "each arm's end pole stands at the corner's edge");
+    // The arms run from the west and the north into the junction and from it to the east and the south,
+    // so two of them end their street at the corner and two begin there. Lengths a float cannot hold
+    // exactly, and arms a kilometre and more long, put the end station an ulp either side of the edge.
+    for (const auto& [ew, ns] : {std::pair{4.3f, 4.3f}, std::pair{6.f, 5.f}, std::pair{9.f, 2.5f}})
+        for (float arm : {40.f, 57.3f, 87.3f, 123.45f, 200.f, 251.7f, 333.3f, 399.9f, 1234.5f, 1987.6f}) {
+            std::array<float, 4> closest{1e9f, 1e9f, 1e9f, 1e9f};
+            for (const auto& site : planOf(*cityOf(crossroads(arm, ew, ns)), 1e5f).poles) {
+                const auto d = site.p - koenji;
+                const bool northSouth = std::abs(d.z) > std::abs(d.x);
+                const int index = northSouth ? (d.z > 0 ? 0 : 1) : (d.x > 0 ? 2 : 3);
+                closest[size_t(index)] =
+                    std::min(closest[size_t(index)], std::max(std::abs(d.x), std::abs(d.z)));
+            }
+            // The widest street at the node, its half, the clearance and the margin.
+            const float corner = std::max(ew, ns) / 2 + poles::CORNER_CLEARANCE + poles::CORNER_MARGIN;
+            require(std::all_of(closest.begin(), closest.end(),
+                                [&](float a) { return std::abs(a - corner) < .01f; }),
+                    "each arm's end pole stands at the corner's edge, at either end of its street");
+        }
     const auto stubs = planOf(*cityOf(crossroads(24, 6, 5)));
     require(!stubs.poles.empty(), "short arms still get a pole each");
     for (const auto& site : stubs.poles) {

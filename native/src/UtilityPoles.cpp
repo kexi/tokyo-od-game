@@ -243,7 +243,13 @@ class Planner {
                 const bool off = s < END_MARGIN || s > length - END_MARGIN;
                 if (off)
                     continue;
-                const bool corner = s < fromReach - 1e-6f || length - s < toReach - 1e-6f;
+                // poleStations keeps every station within the corners' edges, a junction end's right on
+                // it, so only a shifted spot can stray into a corner. Why not test the station itself
+                // against the reaches with the Web planner's 1e-6 m slack: that slack is a double's,
+                // and in float the end station lands an ulp past the edge (8e-6 m at 100 m, 1e-4 m at
+                // 2 km), which would push the corner pole 3 m back from the junction.
+                const bool unshifted = shift == 0;
+                const bool corner = !unshifted && (s < fromReach || length - s < toReach);
                 const float d = line.drawnAt(s);
                 const Point out = left(line.drawn.direction(d)) * float(side);
                 const Point p = line.drawn.sample(d) + out * (half + POLE_SETBACK);
