@@ -3703,6 +3703,19 @@ pre.notice {
   font-size: 12px;
   opacity: 0.6;
 }
+/* Version · commit · release date (src/release.ts), quieter still than the copyright. */
+.title-version,
+.credits-version {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 11px;
+  opacity: 0.5;
+  font-variant-numeric: tabular-nums;
+}
+.credits-version {
+  margin: -4px 0 8px;
+  text-align: left;
+}
 .title-links a {
   color: inherit;
   opacity: 0.8;

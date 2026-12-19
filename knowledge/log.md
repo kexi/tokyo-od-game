@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-19
+
+- [バージョン番号とリリース日の表示](release-version.md) を追加。Web 版と Mac アプリのタイトル画面と出典にバージョン・コミット・リリース日を出すようにし（Mac のバージョンも package.json から読む）、package.json のバージョンを 1.0.0 のタグの後の 1.1.0 に上げた。
+
 ## 2026-12-15
 
 - **Update**: [歩道と縁石のルール](sidewalk-rules.md) の「歩道の計画」に、Mac 版へ移した計画（SidewalkPlan.cpp）と、Mac 版に先に入っていた縁石・信号柱の対応を追記した。

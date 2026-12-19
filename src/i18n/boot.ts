@@ -1,5 +1,6 @@
 import { initI18n } from "./index";
 import { bindLanguagePickers } from "./picker";
+import { bindReleaseLabels } from "../releaseLabel";
 
 /**
  * Loaded by index.html before main.ts, as a script of its own: its few modules arrive long
@@ -8,3 +9,5 @@ import { bindLanguagePickers } from "./picker";
  */
 initI18n();
 bindLanguagePickers(document);
+// The version and release date under スタート and in the credits (release.ts).
+bindReleaseLabels(document);

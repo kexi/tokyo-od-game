@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(TokyoOpenDrive VERSION 0.1.0 LANGUAGES CXX)
+# One version for both editions: the Web game's package.json (also the app's CFBundleShortVersionString).
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../package.json" package_json)
+string(JSON package_version GET "${package_json}" version)
+project(TokyoOpenDrive VERSION ${package_version} LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../package.json")
 
 if(NOT APPLE)
     message(FATAL_ERROR "Tokyo Open Drive requires macOS and a Metal GPU")
@@ -157,6 +161,8 @@ add_custom_target(package-mac ALL
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/data/" "${resources}/data/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/models/" "${resources}/models/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/assets/" "${resources}/assets/"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/release.txt" "-DVERSION=${PROJECT_VERSION}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/ReleaseInfo.cmake"
     COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
