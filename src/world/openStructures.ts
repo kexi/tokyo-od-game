@@ -224,7 +224,10 @@ export type WaysOf = (tiles: ReadonlyArray<[number, number]>) => Promise<Ways>;
  * track is a 無壁舎 a street runs under too, and was raised into a slab floating where the
  * station stands (千葉駅東口).
  */
-const VIADUCT_CODES: ReadonlySet<unknown> = new Set([2803, 2813]);
+const VIADUCT_CODE = 2803;
+const SPECIAL_VIADUCT_CODE = 2813;
+// The Mac version reads both constants from this file (native/StreetRules.cmake): keep them literal.
+const VIADUCT_CODES: ReadonlySet<unknown> = new Set([VIADUCT_CODE, SPECIAL_VIADUCT_CODE]);
 
 /** The elevated railways of one decoded z16 tile (x, y). */
 export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
