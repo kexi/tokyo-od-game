@@ -3,6 +3,8 @@
 ## 2026-12-19
 
 - [バージョン番号とリリース日の表示](release-version.md) を追加。Web 版と Mac アプリのタイトル画面と出典にバージョン・コミット・リリース日を出すようにし（Mac のバージョンも package.json から読む）、package.json のバージョンを 1.0.0 のタグの後の 1.1.0 に上げた。
+- **Update**: [車の旋回、制動、接地と衝突を検証する](vehicle-physics.md) に「ハンドルの応答」を追記した。Web 版のキーボードのなましを 10 / 12 /s に速めた前後の計測、`steerResponse` を vehicleRules.json に一本化したこと、12 に上げると摩擦円のテストと Mac の pilot-partial が落ちたので 8 のままにした理由。
+- **Update**: [ゲームパッドと Pro コントローラー](gamepad-and-procon.md) のキーボードのハンドルの追従を 10 / 12 /s に直した。
 
 ## 2026-12-15
 
