@@ -217,8 +217,14 @@ export function crossesLine(hull: LonLat[], lines: readonly Polyline[]): boolean
 export type Ways = { streets: Polyline[]; viaducts: Polyline[] };
 export type WaysOf = (tiles: ReadonlyArray<[number, number]>) => Promise<Ways>;
 
-/** GSI 鉄道中心線 on a bridge or viaduct (railState 橋・高架), at 1:2,500. */
-const VIADUCT_CODE = 2803;
+/**
+ * GSI 鉄道中心線 on a bridge or viaduct (railState 橋・高架), at 1:2,500: 2803 of the ordinary
+ * railways, 2813 of the 特殊鉄道 (the 千葉都市モノレール's track at 千葉駅 and 千葉みなと is 2813,
+ * z16 58274–58275/25821–25822, read 2026-12-19). Why both: a station building under a monorail's
+ * track is a 無壁舎 a street runs under too, and was raised into a slab floating where the
+ * station stands (千葉駅東口).
+ */
+const VIADUCT_CODES: ReadonlySet<unknown> = new Set([2803, 2813]);
 
 /** The elevated railways of one decoded z16 tile (x, y). */
 export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
@@ -227,7 +233,7 @@ export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline
   const lines: Polyline[] = [];
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i);
-    const isViaduct = f.properties.ftCode === VIADUCT_CODE && f.type === 2;
+    const isViaduct = VIADUCT_CODES.has(f.properties.ftCode) && f.type === 2;
     if (!isViaduct) continue;
     for (const ring of f.loadGeometry()) {
       const coords: number[] = [];

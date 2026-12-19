@@ -403,6 +403,7 @@ export const LOG_EVENTS = {
       near: count,
       coarse: count,
       zero: count,
+      photo: count.optional(),
     }),
     hasText: z.boolean(),
     textMs: z.number().nonnegative(),

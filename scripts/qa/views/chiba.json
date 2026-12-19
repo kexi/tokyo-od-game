@@ -169,6 +169,27 @@
             "place": "千葉港の岸壁を斜め上から",
             "geometry": "建物が地面に立っている（宙に浮く箱・板が無い）、岸壁と海"
           }
+        },
+        {
+          "id": "ref-port-tower",
+          "camera": "free",
+          "eye": {
+            "lat": 35.599405,
+            "lon": 140.099066,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6009,
+            "lon": 140.0964,
+            "h": 40.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "ポートパークからポートタワーの方（参照写真と同じ位置）",
+            "compare": "芝地と松、タワー（高さ 125 m、ガラス張り、模型はまだ無い）、空"
+          },
+          "note": "参照写真: .qa/chiba/refs/port-tower-park.jpg（Wikimedia Commons、見比べ専用）"
         }
       ]
     },
@@ -195,6 +216,96 @@
             "place": "新千葉駅近くの京成千葉線の踏切",
             "structures": "踏切（遮断機・警報機、まだ描いていない）・線路"
           }
+        }
+      ]
+    },
+    {
+      "id": "reference",
+      "start": [35.6125, 140.116],
+      "views": [
+        {
+          "id": "ref-station-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.612585,
+            "lon": 140.1159,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6133,
+            "lon": 140.1128,
+            "h": 12.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "東口ロータリー越しの JR 千葉駅（参照写真と同じ位置）",
+            "compare": "駅ビルの高さ・横の長さ、右の千葉都市モノレールの軌道と駅、左のそごう・高層ビル、ロータリーの島と植え込み、街灯・案内標識"
+          },
+          "note": "参照写真: .qa/chiba/refs/station-east-2010.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-ekimae-odori",
+          "camera": "free",
+          "eye": {
+            "lat": 35.611227,
+            "lon": 140.11844,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.61225,
+            "lon": 140.1153,
+            "h": 5.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉駅前大通りを駅の方へ（参照写真と同じ位置）",
+            "compare": "中央分離帯の柵と植え込み、街路樹（夏は葉が茂る）、正面のモノレールの軌道と橋脚、両側のビルの高さ、車線と矢印"
+          },
+          "note": "参照写真: .qa/chiba/refs/ekimae-odori-1.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-fujimi",
+          "camera": "free",
+          "eye": {
+            "lat": 35.610069,
+            "lon": 140.116925,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.60975,
+            "lon": 140.1186,
+            "h": 3.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "富士見本通り（東向き、参照写真と同じ位置）",
+            "compare": "狭い商店街、看板の密度、建物の低さ・間口、歩行者"
+          },
+          "note": "参照写真: .qa/chiba/refs/fujimi-hondori.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-castle-view",
+          "camera": "free",
+          "eye": {
+            "lat": 35.604587,
+            "lon": 140.127128,
+            "h": 25.0,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6115,
+            "lon": 140.117,
+            "h": 20.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉城（郷土博物館）の上から中心市街（参照写真と同じ位置、高さは推定 25 m）",
+            "compare": "ビル群の高さと密度、台地と低地、遠くの見え方（大気）"
+          },
+          "note": "参照写真: .qa/chiba/refs/view-from-chiba-castle.jpg（Wikimedia Commons、見比べ専用）"
         }
       ]
     }
