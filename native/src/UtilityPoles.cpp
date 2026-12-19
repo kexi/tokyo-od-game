@@ -165,7 +165,7 @@ class Planner {
                                 std::span<const float> crossings) const {
         const auto& graph = city.graph;
         bool onCarriageway = false;
-        // 21 m: half the widest street the City draws (38 m) and the foot, the reach City::roadGap uses.
+        // 21 m: the reach City::roadGap searches for the lanes nearest a point.
         graph.edges.visit(p, 21, [&](int id) {
             const auto& r = graph.roads[size_t(id)];
             if (onCarriageway || r.layer() != 0 || r.underground)
@@ -173,10 +173,11 @@ class Planner {
             onCarriageway = distance(p, nearest(p, r.a, r.b)) < r.width * .5f + radiusGround + FOOT_MARGIN;
         });
         const auto surface = city.surfaceAt(p);
-        const bool paved =
+        const bool roadway =
             surface == Feature::Carriageway || surface == Feature::Junction || surface == Feature::Water;
         // The street audit counts a post nearer the lanes than LANE_CLEAR (Automation.cpp auditStreet).
-        if (onCarriageway || paved || city.roadGap(p) < rules::LANE_CLEAR)
+        const bool inLanes = city.roadGap(p) < rules::LANE_CLEAR;
+        if (onCarriageway || roadway || inLanes)
             return Skip::Carriageway;
         const bool byCrosswalk =
             std::any_of(crossings.begin(), crossings.end(),
@@ -253,8 +254,10 @@ class Planner {
                     first = first.value_or(*why);
                     continue;
                 }
-                // The centreline's station, not the foot: the foot moves with the PLATEAU fit.
-                const uint32_t seed = hash32(seedAt(line.point(s)) ^ sideSalt[side > 0 ? 0 : 1]);
+                // The centreline at the station before any shift. Why not the foot: it moves with the
+                // PLATEAU fit. Why not the shifted spot: the posts are planned only round the City's
+                // centre, so a rebuilt City can slide this pole 3 m and must not re-roll its equipment.
+                const uint32_t seed = hash32(seedAt(line.point(station)) ^ sideSalt[side > 0 ? 0 : 1]);
                 Site site;
                 site.p = p;
                 site.toRoad = -out;

@@ -57,8 +57,9 @@ vector<float> stations(float length, float spacing);
 vector<float> poleStations(float length, float spacing, float fromReach, float toReach);
 // The poles of every street that comes within `radius` of the City's centre, a whole street at a time.
 // `street` holds the signals, signs, lamps and guide boards already planned. Pure: a street gets the
-// same stations, seeds, sleeves and equipment whatever the centre, the closures or the PLATEAU fit of
-// the City it is planned in (the fit only carries the feet along with the drawn road).
+// same stations, seeds and equipment whatever the centre, the closures or the PLATEAU fit of the City
+// it is planned in. The fit carries the feet along with the drawn road, and the posts and crossings,
+// planned only round the centre, can still slide a pole along its street (its seed stays).
 Plan plan(const City& city, const StreetPlan& street, float radius);
 } // namespace poles
 } // namespace tokyo

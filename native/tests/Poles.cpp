@@ -161,9 +161,14 @@ void checkClearances() {
     require(std::all_of(moved.begin(), moved.end(),
                         [&](const auto& s) { return distance(s.p, post) >= poles::FURNITURE_CLEARANCE; }),
             "and keeps 2.5 m from it");
-    require(std::any_of(moved.begin(), moved.end(),
-                        [&](const auto& s) { return std::abs(std::abs(s.p.x - post.x) - 3) < .01f; }),
-            "the first shift is 3 m along the street");
+    const auto slid = std::find_if(moved.begin(), moved.end(), [&](const auto& s) {
+        return std::abs(std::abs(s.p.x - post.x) - 3) < .01f;
+    });
+    require(slid != moved.end(), "the first shift is 3 m along the street");
+    // The posts are planned only round the City's centre: a rebuilt City may have one where it had none.
+    require(slid->seed == free[3].seed && slid->transformer == free[3].transformer &&
+                slid->closure == free[3].closure && slid->band == free[3].band,
+            "a pole slid off a post keeps the seed, the sleeve and the equipment of its station");
 
     const Point across = free[6].p;
     plain->walkLegs.push_back({{across.x, koenji.z - 6}, {across.x, koenji.z + 6}, -1, 1});
