@@ -689,6 +689,35 @@ describe("the trees in the world", () => {
     expect(kerb.getW(0)).toBeCloseTo(site.ground!, 5);
   });
 
+  it("keeps a wood's trees through a new network, with no planting pit, out of what blocks them", async () => {
+    set("full");
+    const blocked = (x: number) => Math.abs(x - 140) < 1;
+    const { trees, step, graph } = await world({ isWoodBlocked: (x) => blocked(x) });
+    const [street] = trees.sites();
+    const site = (x: number, z: number) => ({
+      ...street,
+      x,
+      z,
+      isWood: true,
+      isSurveyed: false,
+      seg: null,
+      kerb: null,
+      lift: 0,
+      isOnStreet: false,
+      overhead: { foot: [], crown: [] },
+    });
+    await trees.setWoodsAsync([site(120, -40), site(130, -40), site(140, -40)], new FrameWork());
+    step(10_000);
+    // Two street trees and the two woods' trees not blocked, but pits for the street trees alone.
+    expect(trees.count).toBe(4);
+    expect(trees.stats().pits).toBe(2);
+    // A new network (the car went on) plants its street trees anew and leaves the woods' as they are.
+    await trees.rebuildAsync(graph, input(surveyOf(tree(100, 12))), new FrameWork());
+    step(20_000);
+    expect(trees.count).toBe(3);
+    expect(trees.sites().filter((t) => t.isWood)).toHaveLength(3);
+  });
+
   it("hides a tree at a bus stop once the bus network has loaded", async () => {
     set("full");
     let hasLoaded = false;

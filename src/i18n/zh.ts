@@ -1329,6 +1329,8 @@ export const zh: Messages = {
   "credits.h.landuse": "道路以外的地面（公园、草坪、校园操场、停车场等）",
   "credits.landuse.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出公园、草坪、运动场、停车场、墓地、铁路用地等范围（data/landuse），用来选择镜头附近地面的材质（泥土、草坪、砂石、沥青）。材质纹理由游戏制作，与实际地面不同。",
+  "credits.landuse.woods":
+    "树林（natural=wood、landuse=forest）及其中的园路也取自同一提取数据（data/woods），在镜头周围的树林里种上行道树模型的树。树的位置、树种和高度由游戏决定，与实际树林不同。",
   "credits.destinations.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.chainSpots.extract":

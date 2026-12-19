@@ -1,0 +1,10 @@
+The areas and paths in this folder are extracted from OpenStreetMap.
+© OpenStreetMap contributors — https://www.openstreetmap.org/copyright
+This database is made available under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik), the time in meta.json. Within the play regions (the 23
+wards and 千葉市中央区, src/geo/playArea.ts): the closed ways and multipolygon relations tagged
+natural=wood or landuse=forest (areas under 150 m² left out, outlines simplified to
+1.5 m), and the stretches of the ways tagged highway=footway/path/steps/pedestrian/cycleway/bridleway/service/track that run
+through one of them.
+Coordinates are rounded to 6 decimals.
