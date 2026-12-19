@@ -177,6 +177,11 @@ void listenForLinks() {
     auto kind = reinterpret_cast<Class>(type(name));
     if (!kind) {
         kind = objc_allocateClassPair(reinterpret_cast<Class>(type("NSObject")), name, 0);
+        // Not a throw: the game still drives without links, so a failed registration only loses them.
+        if (!kind) {
+            log("link_listener_failed", {{"reason", "objc_allocateClassPair"}});
+            return;
+        }
         class_addMethod(kind, selector("receiveLink:reply:"), reinterpret_cast<IMP>(&receiveLink), "v@:@@");
         objc_registerClassPair(kind);
     }

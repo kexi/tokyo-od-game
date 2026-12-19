@@ -48,7 +48,7 @@ open 'tokyo-open-drive://?start=35.6717,139.7650'
 
 - どのリンクにも `time=morning|day|dusk|night|now`（朝・昼・夕方・夜・東京の現在時刻）と `weather=clear|drizzle|rain|amedas` を付けられます。
 - どの Web ページからでも開けるため、リンクでできるのは出発地・目的地・時刻・天気の変更だけです。ファイルの書き出しや AI 操作のソケットは開きません。事故の通報中と駐車違反の対応中は開かずにその旨を表示します。
-- ログ（`link_opened`・`link_rejected`）には種類と理由だけを残し、URL と緯度経度は書きません。
+- ログ（`link_opened`・`link_rejected`、受け口を登録できなかったときの `link_listener_failed`）には種類と理由だけを残し、URL と緯度経度は書きません。
 
 ## AI からの操作
 

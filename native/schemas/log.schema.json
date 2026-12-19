@@ -1212,7 +1212,8 @@
             "api_disconnected",
             "log_disabled",
             "trace_limit",
-            "link_rejected"
+            "link_rejected",
+            "link_listener_failed"
           ]
         },
         "level": {
