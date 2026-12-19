@@ -1,13 +1,16 @@
 ---
 type: Reference
 title: Mac 版の描画、走行テスト、トレースの再生
-description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、ログ破損時の検出を同じ入力で確かめる手順と限界。
-tags: [rendering, roads, testing, logging, plateau, physics]
+description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、ログ破損時の検出を同じ入力で確かめる手順と限界。
+tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: codex, at: 2026-12-14T20:36:03Z }
+updated: { by: claude, at: 2026-12-19T02:02:47Z }
 verified:
+  - { by: "process:signals-ctest-b0", at: 2026-12-19T02:01:30Z }
+  - { by: "process:city-routes-replay-b0", at: 2026-12-19T01:58:00Z }
+  - { by: "process:expressway-move-off-b0", at: 2026-12-19T02:02:00Z }
   - { by: "process:desktop-title-visible", at: 2026-12-14T20:35:17Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-14T20:34:34Z }
   - { by: "process:desktop-background-smoke", at: 2026-12-14T20:34:14Z }
@@ -37,6 +40,12 @@ sources:
   - { resource: native/tests/departures.jsonl }
   - { resource: native/tests/CheckBuildId.cmake }
   - { resource: native/src/LaneClearance.cpp }
+  - { resource: native/src/SignalLaw.cpp }
+  - { resource: native/tests/Signals.cpp }
+  - { resource: native/LawRules.cmake }
+  - { resource: src/game/signalOmission.ts }
+  - { resource: src/game/autoDriver.ts }
+  - { resource: src/world/laneLinks.ts }
   - { resource: scripts/qa/views/metal.json }
   - { resource: tests/kerbAhead.test.ts }
   - { resource: tests/rightTurnAcross.test.ts }
@@ -89,6 +98,21 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - #330 の一時停止後と広い道路への進入待ちを交通車に反映。幅の比較には歩道を含む幅員、待つ位置には車道幅を使う。1.5 倍、余裕 3 秒、範囲 100 m は Web 版の `ROADWAY_ENTRY_YIELD` から読み取るゲームの仮定。C++ の `checkEntryYield` では幅員 32.5 m・車道幅 7.5 m に接続する最後の区間を 3 m とした。交差点中心の 3.75 m 手前が前の区間にあっても待ち、左折では合流先と同じ向きに来る車を待つことを確認。一時停止の試験は交差車がいる間の 2.5 秒は停止し、通過後に再発進する。信号のある交差点や別の高さの車は除く。
 - #331 の三原橋を模した `checkKerbAhead` では、直線の一方通行路で縁石と車線中心の距離が 24 m の間に 1.52 m から 0.46 m に縮まる。建物だけを見る旧処理では、時速 50 km で車体側面と縁石の間隔を 30 cm より大きく保つ試験に失敗した。経路を作る際に歩道と交通島も左右で探り、手前から走行位置を移すと通過した。単一車線の一方通行では車道幅、複数車線では自車線の幅で補正を制限する。
 - 押上で目的地を設定しないと、発進位置から 10.846 m、2.342 秒で壁に接触して自動運転が切れた。開始位置の車体が収まっても直後の道を通れるとは限らない。方角を指定しない街路では車線内の補正を掛けて先の 35 m の障害物を調べ、通れる候補を優先する。方角指定の定点と別の階層は対象外。`just check-mac-departures` で夕方の 9 地点を 12 秒ずつ走らせ、押上は 113.264 m、他の 8 地点は修正前と同じ距離。いずれも接触・違反なし。
+
+## 合図（第53条）の判定と自動運転の合図
+
+判定は Web 版の手順（main.ts の turnAt・laneHeld と `src/game/signalOmission.ts`）を `native/src/SignalLaw.cpp` に移した。6 秒、判定の 25 m、監視を始める 20 m、向き 0.7、車線を数える 15 km/h と向き 0.85、冷却 15 秒、classifyTurn の 22・50・150 度は `native/LawRules.cmake` が TS から読む。名前の無かった数値は TS 側で名前を付けて export した（値と振る舞いは同じ）。違反の行の `signal` に合図の記憶（何秒前か）、交差点からの距離、監視の長さ、角度、車線を残す。
+
+- Web 版との違い: 判定は毎 tick（120 Hz）で、Web 版は 200 ms ごと。高速の上の特例（`laneCountedIn` の `heldRun` と `isIntoMerged`、`src/world/laneLinks.ts`）は入れていない。native には合流リンク（LaneLink）が無いため。重なった別の run の床版や、ランプから本線へ入る所で、車線を変えたと数え得る（記録しすぎる側の違い）。
+- 測量のたびに辺の番号が振り直されるので、`changeCity` で保持した車線を捨てる。リセットと翌日では、監視・車線・前回の位置・合図の記憶・発進の状態を捨てる。
+- 自動運転中の合図の記憶は、自動運転が出した合図から取る。車の灯火は `Driver::advance` がハンドルが戻ると消すため。Web 版も `autopilot.driver.signal` を読む。
+- 自動運転の合図: 同じ判定を経路の上で先に走らせて（`previewSignals`。1 m 間隔、向きは経路の接線、速度は車線を数える側）区間を決める。曲がりは交差点の 30 m 手前から判定の位置まで、車線変更は max(30 m, 3 秒 × 制限速度) 手前から 35 m 先まで、合流は節点の 70 m 手前から 15 m 先まで。角度が境から 6 度以内でも出す。6 度は native の操舵の余裕で、規則の閾値ではない。
+- 節点ごとに分類しない理由: native は大きな交差点を短い辺に分ける。45 度の折れが 2 つ続く場合、節点ごとではどちらも斜め右で合図が要らない。一方、判定は進入の向きと 25 m 先の向きで右折と見る。`checkPilotTurns` で確かめた。
+- 再生だけでは足りなかった例: `ginza.jsonl` の 2 本目の八重洲二丁目。経路は長さ 9.8 m の辺の終わりの交差点の手前で曲がり始め、向きが 0.68 に落ちて監視が始まらなかった。代わりに交差する道の節点で監視し、曲がりと見なかった。車は経路より遅れて曲がるので進入路で監視が始まり、106 度の左折として記録された（左の記憶は無し）。そこで各交差点を「到着する辺の向き」と「節点から 25 m 先の経路の向き」で判定した区間も足した。重なって食い違う所は再生の区間を先に取る。
+- 発進: 止まった状態で経路を受けると、右の合図を 3 秒出してから動く。停止線か前の車が 15 m 以内なら出さずに進む。一度出したら 0.5 m/s を超えるまでもう出さない（autoDriver.ts の moveOff）。測量の差し替え（`changeCity`）による経路の作り直しでは構えない。同じ行程を作り直すだけで、新しい経路を設定したのではないため（Web 版も経路を設定した時にだけ構える）。そのぶん台本の時刻が遅れる。`checkGridlock` の再開の待ちを 1 秒から 4 秒にした。`expressway.jsonl` は 3 秒の発進の手順を足した（それが無いと距離が 1072.5 m で、下限 1100 m を割った）。
+- e3f35f5b（未ビルドの途中の版）では、同梱データの台本で合図不履行が 5 件出ていた。`pilot-ginza` の auto-8（有楽町二丁目、進路変更）と auto-28（銀座四丁目、右折）、`pilot-partial` の tokyo-repeated-approach（大手町二丁目の右折、丸の内二丁目の進路変更）と tokyo-queue-handover（九段南一丁目、進路変更）。この変更の後は同じ台本で 0 件。`pilot-ginza` の 2 件は、同じ台本を新しい版で走らせた判定の時刻と一致した。auto-8（327.058 秒）は辺 7417 の上の車線 1 → 0 の変更で、今は車線変更の区間の中にあり左の合図が出ている。auto-28（105.208 秒）は -91.4° の右折で、今は右の合図が出ている。`pilot-partial` の 3 件は当時の記録に `signal` が無く、原因を切り分けていない（九段南一丁目は測量の直後で、辺の振り直しに合うという推測にとどまる）。
+- `just check-mac-weather` は 4 本とも違反 0・接触 0 だが、雨の city-routes の akihabara-tokyo だけ到着しなかった（20 件中 19 件）。神田岩本町の右折待ちで、自車と一般車 2 台が互いに待ち、3 周期の後に手動へ戻った。発進の 3 秒を止めると同じ台本で到着するので、出発の時刻がずれて交通の巡り合わせが変わったと見ている。交差点の譲り合いの詰まりそのものは直していない。
+- 同じ版で保存した地図（.qa/mac/tiles）を使った確認: `just check-mac-routes` は 8 件到着、`just check-mac-route` は 2 件到着、`just check-mac-departures` の 9 地点、`just check-mac-expressway` は、いずれも違反 0・接触 0。
 
 ## ログの調べ方
 

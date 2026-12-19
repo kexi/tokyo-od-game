@@ -585,6 +585,10 @@ void checkExpressway(const fs::path& root) {
             loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers);
             require(piers.size() * PIER_STRIDE == chunk.at("piers").size(),
                     "each compiled pier has one location on the deck");
+            const auto run = std::stoll(chunk.at("run").get<string>());
+            require(
+                std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.run == run && run; }),
+                "every piece of a chunk keeps its expressway run, which tells a merge from a lane change");
             supported += piers.size();
             for (const auto& pier : piers)
                 require(pier.top > pier.bottom && pier.across > 0,
@@ -2124,6 +2128,7 @@ int main(int argc, char** argv) try {
     }
     checkControls();
     checkPhysics(catalog);
+    checkSignals(catalog);
     checkThroughRoads();
     checkRoadHorizon();
     checkStreetBridges();

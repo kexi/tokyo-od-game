@@ -117,6 +117,8 @@ struct Ticket {
     string article{}, detail{};
     // 非反則行為: settled by a criminal fine, not a 反則金 (fine stays 0).
     bool criminal = false;
+    // 合図不履行: the indicators and the move it was judged on (logged as `signal`).
+    std::optional<SignalRecord> signal{};
 };
 struct Driver {
     Pose car;
@@ -208,6 +210,9 @@ struct Game {
           walkPhase = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
+    // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
+    int pilotSignal = 0;
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
@@ -244,37 +249,40 @@ struct Game {
     void resetOnRoad(const Match& spawn);
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
-    bool repeatedApproach = false;
+    // signalledOff: the 発進 合図 (moveOff below) was given at this standstill.
+    bool repeatedApproach = false, signalledOff = false;
     int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
-    // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on, the junction being
-    // gone through and the lane held for a lane change.
-    struct TurnWatch {
-        Point in, node;
-        float since;
-    };
-    struct HeldLane {
-        int edge, lane;
-    };
-    std::array<float, 2> indicatorSeen{-1e9f, -1e9f};
-    std::optional<TurnWatch> turnWatch;
-    std::optional<HeldLane> laneHeld;
+    // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
+    // junction being gone through and the lane held, and where the law last looked.
+    static constexpr float neverSeen = -1e9f;
+    std::array<float, 2> indicatorSeen{neverSeen, neverSeen};
+    SignalLaw signalLaw;
     std::optional<Point> lawPrevious;
+    // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
+    // in Guidance, so a new route does not restart it.
+    float moveOff = 0;
     float hornHeld = 0;
-    void checkSignals(const Match& m, const Road& road, float kmh, bool jumped);
+    void checkSignals(const Match& m, float kmh, bool jumped);
+    SignalRecord signalRecord(const SignalSample& sample) const;
+    void forgetSignals();
+    int pilotIndicator(float dt, float request, bool& hold);
+    float frontGap() const;
+    float stopAhead() const;
     void checkHorn(float dt);
+    uint32_t serial = 0;
     Point lastSample{};
     std::map<int, float> stops;
     std::map<string, float> violations;
     std::deque<Frame> replay;
-    uint32_t serial = 0;
     void tick(float dt);
     void navigate();
-    void replan();
+    // survey: the same trip on a new survey (changeCity), not a route set afresh.
+    void replan(bool survey = false);
     void pilot(float dt);
     void movement(float dt);
     void contacts(const Pose& before);

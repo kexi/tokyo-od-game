@@ -496,7 +496,8 @@ void checkGridlock(const Catalog& catalog) {
             "a persistent traffic block hands control back at rest without claiming arrival");
     game.traffic.cars.clear();
     game.action(Action::Pilot);
-    for (int i = 0; i < Game::frequency; ++i)
+    // 発進 from the kerb: SIGNAL_LEAD of 合図 to the right before moving (autoDriver.ts moveOff).
+    for (int i = 0; i < int((law::signalLeadS + 1) * Game::frequency); ++i)
         game.update(dt);
     require(game.automatic && game.driver.speed > 1, "the driver can resume the same trip once clear");
 }

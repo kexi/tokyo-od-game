@@ -166,6 +166,31 @@
     "kmh": {
       "type": "number"
     },
+    "law": {
+      "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
+      "type": "string"
+    },
+    "detail": {
+      "description": "violation: what was missed, e.g. 左折の合図なし.",
+      "type": "string"
+    },
+    "signal": {
+      "description": "violation 合図不履行: the indicators and the move it was judged on (src/game/signalOmission.ts signalRecord).",
+      "type": "object",
+      "properties": {
+        "leftAgoS": { "type": ["number", "null"] },
+        "rightAgoS": { "type": ["number", "null"] },
+        "fromNodeM": { "type": ["number", "null"] },
+        "watchedS": { "type": ["number", "null"] },
+        "turnDegrees": { "type": ["number", "null"] },
+        "edge": { "type": "integer" },
+        "laneFrom": { "type": ["integer", "null"] },
+        "laneTo": { "type": ["integer", "null"] },
+        "sideM": { "type": "number" }
+      },
+      "required": ["leftAgoS", "rightAgoS", "fromNodeM", "watchedS", "edge", "sideM"],
+      "additionalProperties": false
+    },
     "person": {
       "type": "boolean"
     },

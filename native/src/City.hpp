@@ -112,6 +112,8 @@ struct Road {
     float girder = 0, station = 0, stationSpan = 0;
     bool embankment = false;
     int elevation = 0, guideClass = 3;
+    // The expressway run of a deck chunk (public/data/expressway, `run`); 0 off the expressway.
+    std::int64_t run = 0;
     bool landA = false, landB = false, waterDeck = false;
     bool raisedStreet() const { return waterDeck || elevation > 0; }
     float deckSpan() const {

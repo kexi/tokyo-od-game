@@ -206,6 +206,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     stops.clear();
     replay.clear();
+    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
+    signalLaw.forgetLane();
     if (relocate) {
         if (arrival)
             resetOnRoad(arrival);
@@ -232,7 +234,7 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     }
     if (prefs.traffic)
         traffic.reset(*city, trafficPlayer(), environment.buses);
-    replan();
+    replan(true);
     environmentUpdate();
 }
 void Game::reset(Point p, Point dir) {
@@ -261,6 +263,7 @@ void Game::resetOnRoad(const Match& spawn) {
         traffic.reset(*city, trafficPlayer(), environment.buses);
     stops.clear();
     guide = Guidance{};
+    forgetSignals();
     overspeed = wrongWay = illegalLane = reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
@@ -272,6 +275,7 @@ void Game::nextDay() {
     stopGuide();
     tickets.clear();
     violations.clear();
+    forgetSignals();
     record.points = record.fines = penalty = 0;
     dayDistance = parkingTime = 0;
     accident.reset();
@@ -611,7 +615,8 @@ void Game::action(Action a, int n) {
         if (a == Pay) {
             // chargeOwner: the 放置違反金 is the owner's, without points.
             const string act = "放置駐車違反";
-            const auto what = ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
+            const auto what =
+                ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
             ticket.name = "放置違反金（" + what + "）";
             ticket.points = 0;
         }
