@@ -574,6 +574,14 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
             operatorWords.push_back(word);
     if (operatorWords.empty())
         throw std::runtime_error("Missing road naming rules");
+    std::ifstream releaseFile(root / "release.txt");
+    string version, commit, day;
+    std::getline(releaseFile, version);
+    std::getline(releaseFile, commit);
+    std::getline(releaseFile, day);
+    if (!version.empty())
+        release =
+            "バージョン " + version + "（" + commit + "）" + (day.empty() ? "" : "・" + day + " リリース");
     const auto guide = readJson(data / "guide-places.json");
     for (const auto& a : guide.at("places"))
         guidePlaces.push_back(

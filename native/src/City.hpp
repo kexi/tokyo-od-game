@@ -43,6 +43,8 @@ struct Catalog {
     vector<Place> starts;
     vector<string> attribution;
     vector<string> operatorWords;
+    // The version line from release.txt (ReleaseInfo.cmake); empty without it.
+    string release;
     string display(string text) const;
 };
 
