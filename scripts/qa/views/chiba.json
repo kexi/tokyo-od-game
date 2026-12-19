@@ -146,7 +146,7 @@
             "ref": "ground"
           },
           "expect": {
-            "place": "千葉港の海側、ポートタワー（高さ約 125 m のガラスの塔、ランドマークの模型はまだ無い）の方",
+            "place": "千葉港の海側、ポートタワー（高さ 125 m のハーフミラーの塔、ランドマークの模型 chiba_port_tower）の方",
             "water": "海・岸壁・水面の高さ"
           }
         },
@@ -182,12 +182,12 @@
           "lookAt": {
             "lat": 35.6009,
             "lon": 140.0964,
-            "h": 40.0,
+            "h": 60.0,
             "ref": "ground"
           },
           "expect": {
             "place": "ポートパークからポートタワーの方（参照写真と同じ位置）",
-            "compare": "芝地と松、タワー（高さ 125 m、ガラス張り、模型はまだ無い）、空"
+            "compare": "芝地と松、タワー（高さ 125 m、ハーフミラー、模型 chiba_port_tower）、空"
           },
           "note": "参照写真: .qa/chiba/refs/port-tower-park.jpg（Wikimedia Commons、見比べ専用）"
         }
