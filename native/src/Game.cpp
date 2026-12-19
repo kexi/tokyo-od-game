@@ -109,9 +109,11 @@ string metres(float d) {
 }
 float Preferences::hour() const {
     constexpr float times[] = {7.f, 13.f, 17.45f, 21.25f};
+    if (clock)
+        return *clock;
     if (moment < 4)
         return times[moment];
-    return float((std::time(nullptr) + 9 * 3600) % 86400) / 3600;
+    return tokyoHour(std::time(nullptr));
 }
 float Preferences::rain(const Weather& live) const {
     if (weather == 3)
@@ -125,6 +127,15 @@ F4 Preferences::color() const {
 Game::Game(const Catalog& source, const City& initial)
     : catalog(source), city(&initial), home(catalog.starts.front()) {
     reset(initial.center);
+}
+Moment Game::moment() const {
+    const bool live = prefs.moment == 4 && !prefs.clock;
+    if (!live)
+        return momentOf(addDays(firstDay, days), prefs.hour());
+    // Read the wall clock once so that the date and the hour agree across midnight. Tokyo's
+    // current time is today's date, not the launch day's: the Web's real mode follows the wall too.
+    const auto now = std::time(nullptr);
+    return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
 }
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
@@ -194,8 +205,9 @@ string Game::openLink(const Link& link) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
-    if (link.moment && *link.moment != prefs.moment) {
+    if (link.moment && (*link.moment != prefs.moment || prefs.clock)) {
         prefs.moment = *link.moment;
+        prefs.clock.reset();
         refresh = true;
     }
     if (link.weather) {
@@ -327,6 +339,14 @@ void Game::resetOnRoad(const Match& spawn) {
     environmentUpdate();
 }
 void Game::nextDay() {
+    // Why not the Web's jump to 08:00 of the next day: without the running clock the hour is the
+    // player's saved preset, so the next day keeps it and only the date moves on.
+    ++days;
+    const auto now = moment();
+    log("clock_set", {{"date", formatDate(now.date)},
+                      {"weekday", now.weekday},
+                      {"hour", now.hour},
+                      {"reason", "next_day"}});
     stopGuide();
     tickets.clear();
     violations.clear();
@@ -422,12 +442,17 @@ void Game::action(Action a, int n) {
         return;
     }
     switch (a) {
-    case Start:
+    case Start: {
         setScreen(Screen::Road);
-        log("drive_started",
-            {{"hour", prefs.hour()}, {"weather", prefs.weather}, {"traffic", prefs.traffic}});
+        const auto now = moment();
+        log("drive_started", {{"hour", now.hour},
+                              {"date", formatDate(now.date)},
+                              {"weekday", now.weekday},
+                              {"weather", prefs.weather},
+                              {"traffic", prefs.traffic}});
         say("W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
+    }
     case Resume:
         setScreen(Screen::Road);
         break;
@@ -571,7 +596,8 @@ void Game::action(Action a, int n) {
         break;
     case Time:
         prefs.moment = (prefs.moment + 1) % 5;
-        say(moments[prefs.moment] + string("　") + timeLabel(prefs.hour()));
+        prefs.clock.reset();
+        say(moments[prefs.moment] + string("　") + timeLabel(moment().hour));
         refresh = true;
         break;
     case Camera:
