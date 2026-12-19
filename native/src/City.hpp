@@ -397,7 +397,9 @@ struct City {
     // A synthetic road needs an empty scene. Replacing just the graph
     // would leave junctions and surface grids pointing at the old indices.
     City() = default;
-    City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = -1);
+    // `weekday` 0 Sunday ... 6 Saturday comes from Game::moment(). The default Monday is the
+    // fixed API day's, so a City built without a game does not read the wall clock.
+    City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = 1);
     float ground(Point p) const { return survey.height(p); }
     const Road* supportingRoad(Point p, float last, std::optional<int> layer = {}) const;
     float roadHeight(Point p, float last, std::optional<int> layer = {}) const;

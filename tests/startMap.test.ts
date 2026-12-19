@@ -66,14 +66,18 @@ describe("start map: Web Mercator and the view", () => {
     expect(zoomAround(view, 0, 0, -20).zoom).toBe(10);
   });
 
-  it("moves with the finger and is not dragged far from the 23 wards", () => {
+  it("moves with the finger and is not dragged far from the play regions (the 23 wards, 千葉市中央区)", () => {
     const moved = panBy(view, 100, -40);
     const p = toScreen(moved, view.lat, view.lon);
     expect(p.x).toBeCloseTo(500, 6);
     expect(p.y).toBeCloseTo(210, 6);
     const far = panBy({ ...view, zoom: 10 }, -1e6, 1e6);
-    expect(far.lon).toBe(139.98);
-    expect(far.lat).toBe(35.87);
+    // East to 千葉市中央区's box (140.19°) and the 0.05° margin; north as for the 23 wards alone.
+    expect(far.lon).toBeCloseTo(140.24, 9);
+    expect(far.lat).toBeCloseTo(35.87, 9);
+    const west = panBy({ ...view, zoom: 10 }, 1e6, -1e6);
+    expect(west.lon).toBeCloseTo(139.5, 9);
+    expect(west.lat).toBeCloseTo(35.45, 9);
   });
 });
 

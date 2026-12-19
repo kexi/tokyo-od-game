@@ -1,4 +1,5 @@
 #include "Optics.hpp"
+#include "Clock.hpp"
 
 namespace tokyo {
 namespace {
@@ -26,8 +27,9 @@ float luma(const uint8_t* p) {
 } // namespace
 
 float optics::daylight(float hour) {
-    const float elevation = std::sin((hour - 6.f) / 12.f * pi);
-    return saturate((elevation + .13f) * 4.5f);
+    // Why not its own copy of the sun's curve: the scene's light (Uniforms.sun.w) comes from
+    // daylightAt, and the bloom's night has to follow the same sky.
+    return daylightAt(hour).day;
 }
 optics::BloomSettings optics::bloomSettings(float night, float overcast) {
     const float n = smoothstep(night, r::NIGHT_FROM, r::NIGHT_FULL);

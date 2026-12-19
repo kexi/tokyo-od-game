@@ -7,7 +7,7 @@ import { searchPlaces, type Place } from "./warp";
 
 /**
  * スタート地点を地図で選ぶ (the user asked for it, 2026-12-13): a flat map of GSI's 標準地図 on the
- * start screen, the area the game can be played in (東京 23 区, areas.json) left bright and the rest
+ * start screen, the area the game can be played in (東京 23 区 and 千葉市中央区, areas.json) left bright and the rest
  * dimmed with the wards' outline drawn, the spots of the start picker as dots, and a search over
  * them, the open-data spots and every town (町丁). A tap picks a place (a dot within reach of the
  * finger picks that spot); 「ここからスタート」 reloads at it as the picker does (startPoint.ts
@@ -116,7 +116,7 @@ export type StartMapDeps = {
   areas: AreaIndex | null;
   /** The ward and town of a place, for a tap that is on no spot. */
   nameAt: (lat: number, lon: number) => string | null;
-  /** Whether a place can be started at (in the 23 wards). */
+  /** Whether a place can be started at (in a town of areas.json: the 23 wards, 千葉市中央区). */
   canStart: (lat: number, lon: number) => boolean;
   /** Where the game starts now: the map opens there with it chosen. */
   current: { lat: number; lon: number; value: string; label: () => string };

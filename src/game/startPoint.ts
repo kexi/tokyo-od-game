@@ -1,3 +1,4 @@
+import { CHIBA_CHUO_WARD, inPlayRegions } from "../geo/playArea";
 import { bindText, onLocaleChange, setI18nText, t, type MessageKey } from "../i18n";
 import { OPERATOR_KEY } from "./roadNames";
 import { formatLatLon, withoutStart } from "./positionLink";
@@ -51,6 +52,16 @@ export const START_LANDMARKS: ReadonlyArray<Station & { key: MessageKey }> = [
 ];
 
 /**
+ * Stations of the other play regions (geo/playArea.ts) to start at, listed with the open-data ones:
+ * those are 都営交通's (pois.json), none outside the 23 wards. 千葉駅 (けいさん asked for 千葉駅 and
+ * 千葉市中央区, 2026-12-19): the JR station's node in OpenStreetMap (railway=station, name=千葉).
+ * The car is put on the nearest street, as at any station (main.ts placeOnStreet).
+ */
+export const START_STATIONS: ReadonlyArray<Station> = [
+  { name: "千葉駅", ward: CHIBA_CHUO_WARD, lat: 35.613734, lon: 140.112533 },
+];
+
+/**
  * The 都市高速's entrances to start at (the user asked for them, 2026-12-13): the ramp's foot as
  * the published decks record it (public/data/expressway, a tile's `entrances`), and the warp spot's
  * name (expresswayWarp.ts: the entrance's name with 入口). Only with the decks drawn (expresswayFlag.ts).
@@ -62,11 +73,9 @@ export const START_ENTRANCES: ReadonlyArray<{ name: string; lat: number; lon: nu
   { name: "芝公園入口", lat: 35.6534112, lon: 139.7498822 },
 ];
 
-// The game's data covers the 23 wards (same box as the data pipeline).
-const BOUNDS = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
 const HERE_KEY = "tokyo-od-game:start-here";
-export const inBounds = (lat: number, lon: number) =>
-  lat >= BOUNDS.minLat && lat <= BOUNDS.maxLat && lon >= BOUNDS.minLon && lon <= BOUNDS.maxLon;
+/** In the boxes of the play regions (the 23 wards, 千葉市中央区: geo/playArea.ts), as the data pipelines. */
+export const inBounds = inPlayRegions;
 
 /**
  * The `?start=lat,lon` this tab was opened with (a shared link, a reproduction, a pick on the start
@@ -127,7 +136,7 @@ export function askedStart(): string {
 }
 
 /**
- * The browser's own position this tab was given for `?start=here` (sessionStorage, in the 23 wards),
+ * The browser's own position this tab was given for `?start=here` (sessionStorage, in a play region),
  * whatever the page's ?start= is now; else null. The tab keeps it across reloads, so a page reloaded
  * at a written `?start=lat,lon` still knows which place never to write (positionLink.ts).
  */

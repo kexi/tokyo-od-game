@@ -863,6 +863,18 @@
         "size_mm": [1200.0, 900.0]
       },
       {
+        "lanes": "lt-r-hr-t",
+        "texture": "327-7_lt-r-hr-t.png",
+        "plate_node": "PlateRect160x90",
+        "size_mm": [1600.0, 900.0]
+      },
+      {
+        "lanes": "t-t-hr",
+        "texture": "327-7_t-t-hr.png",
+        "plate_node": "PlateRect120x90",
+        "size_mm": [1200.0, 900.0]
+      },
+      {
         "lanes": "lt~bus-t-r",
         "texture": "327-7_lt~bus-t-r.png",
         "plate_node": "PlateRect120x90",
@@ -4014,6 +4026,16 @@
         {
           "key": "lanes:hlt-t-r",
           "texture": "327-7_hlt-t-r.png"
+        },
+        {
+          "key": "lanes:lt-r-hr-t",
+          "texture": "327-7_lt-r-hr-t.png",
+          "plate_node": "PlateRect160x90",
+          "size_mm": [1600.0, 900.0]
+        },
+        {
+          "key": "lanes:t-t-hr",
+          "texture": "327-7_t-t-hr.png"
         }
       ]
     },

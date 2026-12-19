@@ -30,8 +30,18 @@ const WARD_EN: Readonly<Record<string, string>> = {
   江戸川区: "Edogawa",
 };
 
-/** 千代田区 → "Chiyoda City"; null outside the 23 wards (or for an unknown name). */
+/**
+ * Wards of a designated city (政令指定都市), whole as the city writes them in English: its 区 is a
+ * "Ward" of the city, not a "City" as Tokyo's special wards (千葉市: "Chuo Ward").
+ */
+const CITY_WARD_EN: Readonly<Record<string, string>> = {
+  千葉市中央区: "Chuo Ward, Chiba City",
+};
+
+/** 千代田区 → "Chiyoda City", 千葉市中央区 → "Chuo Ward, Chiba City"; null for an unknown name. */
 export function wardInEnglish(ward: string): string | null {
+  const cityWard = CITY_WARD_EN[ward.trim()];
+  if (cityWard) return cityWard;
   const name = WARD_EN[ward.trim()];
   return name ? `${name} City` : null;
 }

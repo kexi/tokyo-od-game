@@ -21,7 +21,7 @@ class Automation {
     std::optional<Materials> auditMaterials;
     std::unique_ptr<TestWindow> window;
     Overlay ui;
-    int width = fullHD.width, height = fullHD.height, weekday = 1;
+    int width = fullHD.width, height = fullHD.height;
     uint64_t requests = 0, shots = 0;
     bool done = false, dirty = true;
     Json execute(const Json& request);
@@ -31,7 +31,7 @@ class Automation {
     void sync();
     void reset();
     void configure(const Json& request);
-    std::unique_ptr<City> load(Point p, int minutes, bool requireGround = true);
+    std::unique_ptr<City> load(Point p, const Moment& when, bool requireGround = true);
     Place place(const Json& request) const;
 
   public:

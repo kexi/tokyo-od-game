@@ -8,7 +8,7 @@ struct Projection {
     float sx, sy;
     Projection(const Camera& camera, int width, int height)
         : eye(camera.eye), forward(simd_normalize(camera.target - camera.eye)) {
-        const auto horizontal = simd_cross(forward, F3{0, 1, 0});
+        const auto horizontal = simd_cross(forward, camera.up);
         // Directly above a crossing, face north at the top of the picture.
         right = simd_length_squared(horizontal) < 1e-10f ? F3{1, 0, 0} : simd_normalize(horizontal);
         top = simd_cross(right, forward);

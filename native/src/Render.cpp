@@ -143,11 +143,8 @@ struct Slot {
 Uniforms parameters(const Frame& frame, const City& city, int width, int height) {
     const auto& camera = frame.camera;
     const Projection lens(camera, width, height);
-    const float t = (frame.hour - 6.f) / 12.f * pi;
-    const float elevation = std::sin(t);
-    const float daylight = optics::daylight(frame.hour);
-    const float lowSun = saturate(1 - std::abs(elevation) * 2.55f) * daylight;
-    const F3 sun = simd_normalize(F3{std::cos(t), std::max(.16f, elevation * 1.42f), .5f + elevation * .26f});
+    const auto light = daylightAt(frame.hour);
+    const F3 sun = light.sun;
     const F3 lightRight = simd_normalize(simd_cross(-sun, F3{0, 1, 0}));
     const F3 lightUp = simd_cross(lightRight, -sun);
     F3 center = camera.eye + lens.forward * 41.f;
@@ -165,8 +162,8 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height)
             extend(lens.forward, lens.sy),
             extend(lens.right, lens.sx),
             extend(lens.top, frame.rain),
-            extend(sun, daylight),
-            F4{lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
+            extend(sun, light.day),
+            F4{light.lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
             extend(lightRight, shadowRange),
             extend(lightUp, 1.f / shadowSize),
             extend(center, frame.sheltered ? 1.f : -cover),

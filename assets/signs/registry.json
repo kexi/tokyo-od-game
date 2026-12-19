@@ -5568,6 +5568,18 @@
       "plate": "PlateRect120x90"
     },
     {
+      "lanes": "lt-r-hr-t",
+      "sign": "327の7-A",
+      "file": "327-7_lt-r-hr-t.png",
+      "plate": "PlateRect160x90"
+    },
+    {
+      "lanes": "t-t-hr",
+      "sign": "327の7-A",
+      "file": "327-7_t-t-hr.png",
+      "plate": "PlateRect120x90"
+    },
+    {
       "lanes": "lt~bus-t-r",
       "sign": "327の4",
       "file": "327-7_lt~bus-t-r.png",
