@@ -124,3 +124,98 @@ export const RAIL_GROUND_SMOOTH: Assumption<number> = {
   verified: false,
   reason: "仮定。地形の 15 m 格子の凸凹を床版の高さに拾わないため",
 };
+
+// ---------- 懸垂式モノレール（千葉都市モノレール）: the monorail style (railViaductStyles.ts) ----------
+
+/**
+ * A published figure (not a guess): where it was read and when. Kept apart from the Assumption values
+ * so a guess is never mistaken for a measurement.
+ */
+export type PublicValue<T> = { readonly value: T; readonly source: string; readonly readAt: string };
+
+/**
+ * The 千葉都市モノレール's cars (mm). 0形: 車体の高さ 3,085・車体幅 2,580・最大幅 2,647. 1000形: 全高 4,757,
+ * measured from the top of the bogie (inside the track girder) to the underside of the 振れ止め車輪, so
+ * it is not the height the car hangs below the girder; it is the upper bound of it.
+ */
+export const MONORAIL_CAR: PublicValue<{
+  bodyHeight: number;
+  bodyWidth: number;
+  maxWidth: number;
+  fullHeight1000: number;
+}> = {
+  value: { bodyHeight: 3.085, bodyWidth: 2.58, maxWidth: 2.647, fullHeight1000: 4.757 },
+  source:
+    "ja.wikipedia.org「千葉都市モノレール0形電車」（全高 3,085 mm・車体幅 2,580 mm・最大幅 2,647 mm）、「千葉都市モノレール1000形電車」（全高 4,757 mm、台車最上部から振れ止め車輪下面）",
+  readAt: "2026-12-19",
+};
+
+/**
+ * How far below the track girder's underside the car reaches (its lowest point): the 0形's body
+ * height plus the suspension (the hanger from the bogie through the girder's slot).
+ */
+export const MONORAIL_HANG: Assumption<number> = {
+  value: 3.6,
+  verified: false,
+  reason:
+    "未確認。0形の車体の高さ 3,085 mm（公表値、MONORAIL_CAR）に、軌道桁の下面から車体の屋根までの吊り下げ部を約 0.5 m と見て足した。1000形の全高 4,757 mm は台車の上（桁の中）から測るので、桁の中の約 1.2 m を引くと同じ程度になる。桁の中の寸法は確かめていない",
+};
+
+/** Outer width and depth of the track girder (a steel box, open at the bottom for the hangers). */
+export const MONORAIL_GIRDER: Assumption<{ width: number; depth: number; slot: number }> = {
+  value: { width: 2.0, depth: 1.8, slot: 0.5 },
+  verified: false,
+  reason:
+    "未確認。軌道桁の寸法の公表値は見つからなかった（2026-12-19、Wikipedia・技報を検索）。参照写真（.qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg）で車体幅 2.58 m と比べて、幅は車体より少し狭く、高さは幅とほぼ同じに見えたので置いた。下面の開口（吊り下げ部の通るすき間）の幅も写真からの目安",
+};
+
+/**
+ * Rail level of the monorail: the girder's top over the smoothed ground. Over a street the girder
+ * must be at least CLEARANCE_HEIGHT + MONORAIL_HANG + the girder's depth up (9.9 m); this is the
+ * height it runs at elsewhere too, so it does not hump over each street.
+ */
+export const MONORAIL_LEVEL: Assumption<number> = {
+  value: 12.5,
+  verified: false,
+  reason:
+    "未確認。参照写真（栄町駅の付近、千葉駅前大通り）で軌道桁の上面が 4 階建ての屋上ほどに見えた目安。街路の上で要る 9.9 m（建築限界 4.5 m + 車の吊り下げ 3.6 m + 桁 1.8 m）より少し上",
+};
+
+/** Distance between the monorail's piers along the line (the girder's span). */
+export const MONORAIL_PIER_SPACING: Assumption<number> = {
+  value: 30,
+  verified: false,
+  reason:
+    "未確認。参照写真（monorail-sakaecho.jpg・monorail-jr-side.jpg）で支柱の間が車 2 両分（約 30 m）ほどに見えた。鋼の軌道桁の支間は大阪モノレールで単純桁 最大 48 m（大阪府の資料）なので、その内に収まる",
+};
+
+/** The monorail pier: a round steel column and the cantilever arm (T 形) or beam (門形) on it. */
+export const MONORAIL_PIER: Assumption<{
+  column: number;
+  armDepth: number;
+  hanger: number;
+  portalReach: number;
+}> = {
+  value: { column: 1.4, armDepth: 1.5, hanger: 0.4, portalReach: 18 },
+  verified: false,
+  reason:
+    "未確認。参照写真で柱の太さは車体幅の半分ほど（約 1.4 m）、はりの高さは軌道桁と同じくらい、はりの下面と桁の上面の間に短い吊り金具。門形の脚は線路から 18 m まで（片側 2〜3 車線の街路をまたぐ）とした",
+};
+
+/** Steepest grade of the monorail (rubber tyres climb steeper than steel wheels). */
+export const MONORAIL_GRADE: Assumption<number> = {
+  value: 0.05,
+  verified: false,
+  reason:
+    "未確認。ゴムタイヤのモノレールは鉄輪の在来線（25‰）より急な勾配を上る。千葉都市モノレールの最急勾配は確かめていない",
+};
+
+/**
+ * How high over a railway's rail level its overhead line and poles reach: a monorail car passing over
+ * a railway viaduct keeps its lowest point above this.
+ */
+export const RAIL_OVERHEAD: Assumption<number> = {
+  value: 6.5,
+  verified: false,
+  reason: "未確認。CATENARY_POLE の高さ（トロリ線約 5 m + 吊架線とはり）と同じ",
+};

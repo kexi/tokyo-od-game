@@ -32,6 +32,7 @@ import { ecefToGeodetic } from "../geo/ellipsoid";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { CLEARANCE_HEIGHT } from "../law/roadStandards";
 import { gsiVectorTile } from "./gsiVectorTiles";
+import { isSuspendedMonorailAt } from "./railViaductStyles";
 import { OSM_EXPRESSWAY_KIND } from "./roadClass";
 import type { RoadLine } from "./roads";
 import { ROAD_TILE_ZOOM, roadLinesOfTile } from "./roadTiles";
@@ -218,7 +219,10 @@ export function crossesLine(hull: LonLat[], lines: readonly Polyline[]): boolean
 export type Ways = {
   streets: Polyline[];
   viaducts: Polyline[];
-  /** Monorails' elevated tracks (2813), which nothing draws: a 無壁舎 they run through stays solid. Absent: none. */
+  /**
+   * Monorails' elevated tracks (2813). Drawn ones (isSuspendedMonorailAt) count as viaducts; a 無壁舎
+   * an undrawn one runs through stays solid. Absent: none.
+   */
   monorails?: Polyline[];
 };
 export type WaysOf = (tiles: ReadonlyArray<[number, number]>) => Promise<Ways>;
@@ -226,7 +230,8 @@ export type WaysOf = (tiles: ReadonlyArray<[number, number]>) => Promise<Ways>;
 /**
  * GSI 鉄道中心線 on a bridge or viaduct (railState 橋・高架), at 1:2,500: 2803 of the ordinary
  * railways, which railViaducts.ts draws, and 2813 of the 特殊鉄道 (the 千葉都市モノレール's track at
- * 千葉駅 and 千葉みなと, z16 58274–58275/25821–25822, read 2026-12-19), which nothing draws yet.
+ * 千葉駅 and 千葉みなと, z16 58274–58275/25821–25822, read 2026-12-19), which railViaducts.ts draws
+ * in 千葉 (its monorail style) and nothing draws in Tokyo.
  * The Mac version reads both constants from this file (native/StreetRules.cmake): keep them literal.
  */
 const VIADUCT_CODE = 2803;
@@ -260,7 +265,7 @@ export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline
   return railwayLinesOfTile(tile, x, y, VIADUCT_CODE);
 }
 
-/** The 特殊鉄道's (monorails') elevated tracks of one decoded z16 tile, not drawn yet. */
+/** The 特殊鉄道's (monorails') elevated tracks of one decoded z16 tile (railViaducts.ts draws 千葉's). */
 export function monorailsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
   return railwayLinesOfTile(tile, x, y, SPECIAL_VIADUCT_CODE);
 }
@@ -304,6 +309,7 @@ export async function openOverStreets(
   matrixWorld: Matrix4,
   open: Uint8Array,
   ways: WaysOf = gsiWays,
+  drawsMonorailAt: (lat: number, lon: number) => boolean = isSuspendedMonorailAt,
 ): Promise<Uint8Array | null> {
   const hulls = openHulls(geometry, matrixWorld, open);
   if (hulls.size === 0) return null;
@@ -315,14 +321,19 @@ export async function openOverStreets(
       for (let y = Math.min(...ys); y <= Math.max(...ys); y++) tiles.set(`${x}/${y}`, [x, y]);
   }
   const { streets, viaducts, monorails = [] } = await ways([...tiles.values()]);
+  const isDrawn = (line: Polyline) => drawsMonorailAt(line.coords[1], line.coords[0]);
+  const drawnMonorails = monorails.filter(isDrawn);
+  const undrawnMonorails = monorails.filter((line) => !isDrawn(line));
   const lift = new Uint8Array(open.length);
   let count = 0;
   for (const [id, hull] of hulls) {
-    const isOverWay = crossesLine(hull, streets) || crossesLine(hull, viaducts);
-    // A monorail's track runs through it (千葉駅's building under the 千葉都市モノレール): nothing is
-    // drawn there to carry a slab, so it stays solid, standing in for the station, as the stations
-    // on rail viaducts did before railViaducts.ts drew them.
-    const isUnderMonorail = crossesLine(hull, monorails);
+    // A drawn monorail's track (the 千葉都市モノレール, railViaducts.ts's monorail style) runs through it
+    // (千葉駅's monorail station): its slab is over the drawn girders, as a station's on a rail viaduct.
+    const isOverWay =
+      crossesLine(hull, streets) || crossesLine(hull, viaducts) || crossesLine(hull, drawnMonorails);
+    // An undrawn one's (Tokyo's 特殊鉄道): nothing carries a slab there, so it stays solid, standing in
+    // for the station, as the stations on rail viaducts did before railViaducts.ts drew them.
+    const isUnderMonorail = crossesLine(hull, undrawnMonorails);
     if (!isOverWay || isUnderMonorail) continue;
     lift[id] = 1;
     count++;

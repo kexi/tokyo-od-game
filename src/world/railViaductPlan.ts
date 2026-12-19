@@ -1,20 +1,14 @@
 import type { VectorTile } from "@mapbox/vector-tile";
 import { tileXToLon, tileYToLat } from "../geo/tiles";
-import { CLEARANCE_HEIGHT } from "../law/roadStandards";
+import { OPEN_UNDER, RAIL_GROUND_SMOOTH, RAIL_OVERHEAD } from "./railViaductAssumptions";
 import {
-  CATENARY_POLE,
-  COLUMN_SPACING,
-  DECK_DEPTH,
-  DECK_SHOULDER,
-  LEVEL_STEP,
-  OPEN_UNDER,
-  RAIL_GRADE,
-  RAIL_GROUND_SMOOTH,
-  RAIL_LEVEL,
-  SHARED_DECK_REACH,
-  THIN_DECK_DEPTH,
-  TRACK_HALF,
-} from "./railViaductAssumptions";
+  isSuspendedMonorailAt,
+  MONORAIL_PIER_SHAPE,
+  RAIL_STYLE,
+  VIADUCT_STYLES,
+  type StyleId,
+  type ViaductStyle,
+} from "./railViaductStyles";
 
 /**
  * The railway viaducts' plan: where each track on a 橋・高架 runs, how high its deck is, how wide, where
@@ -44,8 +38,8 @@ import {
  */
 export type RailState = "ground" | "viaduct" | "tunnel" | "other";
 
-/** A track of the 1:2,500 鉄道中心線: [lon0, lat0, lon1, lat1, …]. */
-export type RailLine = { coords: number[]; state: RailState };
+/** A track of the 1:2,500 鉄道中心線: [lon0, lat0, lon1, lat1, …], and how it is built (its style). */
+export type RailLine = { coords: number[]; state: RailState; style: StyleId };
 
 /** A 1:25,000 railway line on a 橋・高架 (ftCode 8201, railState 1) and its 階層. */
 export type LevelLine = { coords: number[]; level: number };
@@ -57,6 +51,18 @@ const STATE_BY_CODE: Readonly<Record<number, RailState>> = {
   2802: "other",
   2803: "viaduct",
   2804: "tunnel",
+};
+/**
+ * The 特殊鉄道 (ftCode 2811–2814, the same states as 2801–2804; only 2813 橋・高架 was seen round 千葉駅,
+ * z16 58272–58276/25820–25823, 2026-12-19). One line is one track, as for the railways: the nearest
+ * other 2813 line is 5–6 m away along most of the line, and OSM's railway=monorail ways (their source
+ * GSI/KIBAN 2500) are as far apart.
+ */
+const SPECIAL_STATE_BY_CODE: Readonly<Record<number, RailState>> = {
+  2811: "ground",
+  2812: "other",
+  2813: "viaduct",
+  2814: "tunnel",
 };
 const LEVEL_CODE = 8201;
 const LEVEL_VIADUCT_STATE = 1;
@@ -78,15 +84,23 @@ export function railTileOf(tile: VectorTile, x: number, y: number, zoom: number)
     if (f.type !== 2) continue;
     const p = f.properties as Record<string, number | string>;
     const code = Number(p.ftCode);
-    const state = STATE_BY_CODE[code];
+    const special = SPECIAL_STATE_BY_CODE[code];
+    const state = STATE_BY_CODE[code] ?? special;
     const isLevel = code === LEVEL_CODE && Number(p.railState) === LEVEL_VIADUCT_STATE;
     if (!state && !isLevel) continue;
     for (const ring of f.loadGeometry()) {
       const points = ring.map((pt) => [pt.x, pt.y] as [number, number]);
       for (const piece of clipPolyline(points, 0, ext)) {
         const coords = toCoords(piece);
-        if (state) out.lines.push({ coords, state });
-        else out.levels.push({ coords, level: Number(p.lvOrder ?? 1) });
+        if (!state) {
+          out.levels.push({ coords, level: Number(p.lvOrder ?? 1) });
+          continue;
+        }
+        if (!special) {
+          out.lines.push({ coords, state, style: "rail" });
+          continue;
+        }
+        if (isSuspendedMonorailAt(coords[1], coords[0])) out.lines.push({ coords, state, style: "monorail" });
       }
     }
   }
@@ -146,8 +160,8 @@ export function clipPolyline(
   return out;
 }
 
-/** A line in the local frame: [x0, z0, x1, z1, …] (m). */
-export type LocalLine = { xz: number[]; state: RailState };
+/** A line in the local frame: [x0, z0, x1, z1, …] (m). No style is a railway's. */
+export type LocalLine = { xz: number[]; state: RailState; style?: StyleId };
 export type LocalLevel = { xz: number[]; level: number };
 
 export type PlanDeps = {
@@ -161,6 +175,7 @@ export type PlanDeps = {
 
 /** One track on a viaduct, sampled every ~SAMPLE_STEP m. Left is the side of (−uz, ux). */
 export type TrackPlan = {
+  style: StyleId;
   n: number;
   x: Float64Array;
   z: Float64Array;
@@ -201,6 +216,25 @@ export type Post = {
   side: number;
 };
 
+/**
+ * A pier of the monorail (M1): one leg between two tracks or beside one (T 形), or two legs either side
+ * of a street (門形), up to the arm (or beam) across the tracks; under the arm each girder hangs from a
+ * short hanger.
+ */
+export type Pier = {
+  kind: "tee" | "side" | "portal";
+  legs: Array<{ x: number; z: number; bottom: number }>;
+  /** The arm's ends (the line across the tracks) and its underside and top. */
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  armBottom: number;
+  armTop: number;
+  /** The tracks under the arm: where each girder hangs, its direction and its top. */
+  hangers: Array<{ x: number; z: number; ux: number; uz: number; top: number }>;
+};
+
 /** What the rules found (RAIL_RULES), logged with each build and checked by the tests. */
 export type RailRuleCounts = {
   /** V1: columns left out because a street is there. */
@@ -217,6 +251,12 @@ export type RailRuleCounts = {
   crossingsRaised: number;
   /** V4: of those, still less than LEVEL_STEP apart (no 1:25,000 level tells which goes over). */
   crossingsClash: number;
+  /** M1: monorail piers, of them 門形, and pier places left out (no leg place off the streets). */
+  piers: number;
+  portals: number;
+  piersOffStreets: number;
+  /** M3: monorail samples over a railway's deck (held up so the car clears its overhead line). */
+  overRail: number;
 };
 
 /**
@@ -231,9 +271,27 @@ export const RAIL_RULES = [
   },
   { id: "V3", rule: "線路の勾配は RAIL_GRADE を超えない（高架の端は地表へ、窪地は渡る）" },
   { id: "V4", rule: "交差する線路は LEVEL_STEP 以上離す。上を通る線は 1/25,000 の階層の高い方" },
+  {
+    id: "M1",
+    rule: "モノレールの支柱は車がぶら下がる軌道桁の下に立てない。2 本の線路の間（T 形）か脇に、街路と水面を避けて立てる。立てられなければ街路の外に脚を置く門形、それも無理なら抜いて数える",
+  },
+  {
+    id: "M2",
+    rule: "モノレールの街路の上の桁下は、建築限界（構造令 第12条 4.5 m）+ 車の吊り下げ（MONORAIL_HANG）を空ける",
+  },
+  {
+    id: "M3",
+    rule: "モノレールが鉄道の高架の上を通る所は、車の下端を鉄道の架線（RAIL_OVERHEAD）より上にする",
+  },
 ] as const;
 
-export type ViaductPlan = { tracks: TrackPlan[]; columns: Post[]; poles: Post[]; rules: RailRuleCounts };
+export type ViaductPlan = {
+  tracks: TrackPlan[];
+  columns: Post[];
+  poles: Post[];
+  piers: Pier[];
+  rules: RailRuleCounts;
+};
 
 /** Spacing of the samples along a track (m). */
 export const SAMPLE_STEP = 5;
@@ -264,22 +322,74 @@ const YIELD_EVERY = 400;
 
 type EndKind = "ground" | "link" | "open";
 
-/** The plan for the lines (local frame). A generator: it yields between pieces of work. */
+const noRules = (): RailRuleCounts => ({
+  columnsOffStreets: 0,
+  lowOverStreet: 0,
+  blockedStreet: 0,
+  steep: 0,
+  crossings: 0,
+  crossingsRaised: 0,
+  crossingsClash: 0,
+  piers: 0,
+  portals: 0,
+  piersOffStreets: 0,
+  overRail: 0,
+});
+
+/**
+ * The plan for the lines (local frame). A generator: it yields between pieces of work. Each style's
+ * tracks are planned apart (their ends join, and their decks are shared, only within the style): the
+ * railways first, then the monorail over them (M3).
+ */
 export function* planSteps(
   lines: readonly LocalLine[],
   levels: readonly LocalLevel[],
   deps: PlanDeps,
 ): Generator<void, ViaductPlan> {
-  const rules: RailRuleCounts = {
-    columnsOffStreets: 0,
-    lowOverStreet: 0,
-    blockedStreet: 0,
-    steep: 0,
-    crossings: 0,
-    crossingsRaised: 0,
-    crossingsClash: 0,
+  const styleOf = (line: LocalLine): StyleId => line.style ?? "rail";
+  const rail: ViaductPlan = yield* planGroup(
+    lines.filter((l) => styleOf(l) === "rail"),
+    levels,
+    deps,
+    RAIL_STYLE,
+    null,
+  );
+  const monorailLines = lines.filter((l) => styleOf(l) === "monorail");
+  if (monorailLines.length === 0) return rail;
+  const railTop = topIndex(rail.tracks);
+  const monorail = VIADUCT_STYLES.monorail;
+  // M3: the car's lowest point over the railway's overhead line.
+  const over = RAIL_OVERHEAD.value + monorail.streetClearance - RAIL_STYLE.streetClearance + monorail.depth;
+  const floorAt = (x: number, z: number) => {
+    const top = railTop(x, z);
+    return top === null ? null : top + over;
   };
-  const empty: ViaductPlan = { tracks: [], columns: [], poles: [], rules };
+  const mono: ViaductPlan = yield* planGroup(monorailLines, levels, deps, monorail, floorAt);
+  const rules = noRules();
+  for (const key of Object.keys(rules) as Array<keyof RailRuleCounts>)
+    rules[key] = rail.rules[key] + mono.rules[key];
+  return {
+    tracks: [...rail.tracks, ...mono.tracks],
+    columns: [...rail.columns, ...mono.columns],
+    poles: [...rail.poles, ...mono.poles],
+    piers: [...rail.piers, ...mono.piers],
+    rules,
+  };
+}
+
+/**
+ * The plan of one style's lines. `floorAt` (or null) gives the least rail level at a point (M3: over
+ * another style's deck).
+ */
+function* planGroup(
+  lines: readonly LocalLine[],
+  levels: readonly LocalLevel[],
+  deps: PlanDeps,
+  style: ViaductStyle,
+  floorAt: ((x: number, z: number) => number | null) | null,
+): Generator<void, ViaductPlan> {
+  const rules = noRules();
+  const empty: ViaductPlan = { tracks: [], columns: [], poles: [], piers: [], rules };
   const ends = endClusters(lines);
   const lengths = lines.map((line) => lineLength(line.xz));
   const states = bridgedStates(lines, lengths, ends);
@@ -391,12 +501,13 @@ export function* planSteps(
       uz[o + i] = (Z[b] - Z[a]) / len;
     }
   }
-  const outer = TRACK_HALF.value + DECK_SHOULDER.value;
-  /** A street under the deck at sample i: at the track or under either outer edge. */
+  const outer = style.trackHalf + style.shoulder;
+  const reach = style.underReach;
+  /** A street under the deck at sample i: at the track or under either outer edge (the car's, M2). */
   const isStreetUnder = (i: number) =>
     deps.streetAt(X[i], Z[i]) ||
-    deps.streetAt(X[i] - uz[i] * outer, Z[i] + ux[i] * outer) ||
-    deps.streetAt(X[i] + uz[i] * outer, Z[i] - ux[i] * outer);
+    deps.streetAt(X[i] - uz[i] * reach, Z[i] + ux[i] * reach) ||
+    deps.streetAt(X[i] + uz[i] * reach, Z[i] - ux[i] * reach);
   const overStreet = new Uint8Array(total);
   for (let i = 0; i < total; i++) {
     overStreet[i] = isStreetUnder(i) ? 1 : 0;
@@ -405,12 +516,21 @@ export function* planSteps(
 
   // --- Heights (V3): the target over the smoothed ground, bridged over hollows, brought down at ends,
   // and (V2) never so low over a street that it closes it: a street wins over a ground end.
-  const clearance = CLEARANCE_HEIGHT.value;
+  const clearance = style.streetClearance;
   const target = new Float64Array(total);
-  for (let i = 0; i < total; i++) target[i] = smooth[i] + RAIL_LEVEL.value;
+  for (let i = 0; i < total; i++) target[i] = smooth[i] + style.level;
   const floor = new Float64Array(total).fill(-Infinity);
-  for (let i = 0; i < total; i++) if (overStreet[i]) floor[i] = G[i] + clearance + THIN_DECK_DEPTH.value;
-  const grade = RAIL_GRADE.value;
+  for (let i = 0; i < total; i++) if (overStreet[i]) floor[i] = G[i] + clearance + style.thinDepth;
+  if (floorAt) {
+    for (let i = 0; i < total; i++) {
+      const sides = [0, reach, -reach].map((d) => floorAt(X[i] - uz[i] * d, Z[i] + ux[i] * d));
+      const known = sides.filter((h): h is number => h !== null);
+      if (known.length === 0) continue;
+      floor[i] = Math.max(floor[i], ...known);
+      rules.overRail++;
+    }
+  }
+  const grade = style.grade;
   const lifted = envelope(floor, nb, nd, grade, "upper");
   const heights = (): Float64Array => {
     const high = envelope(target, nb, nd, grade, "upper");
@@ -439,14 +559,14 @@ export function* planSteps(
     const lb = levelAt(levels, c.px, c.pz, c.b, X, Z);
     if (la === lb) continue;
     const [upper, lower] = la > lb ? [c.a, c.b] : [c.b, c.a];
-    const want = lerpAt(top, lower) + LEVEL_STEP.value;
+    const want = lerpAt(top, lower) + style.levelStep;
     for (const i of [upper.i, upper.i + 1]) target[i] = Math.max(target[i], want);
     isRaised = true;
   }
   if (isRaised) top = heights();
   for (const c of crossings) {
     const gap = Math.abs(lerpAt(top, c.a) - lerpAt(top, c.b));
-    if (gap >= LEVEL_STEP.value - 0.01) rules.crossingsRaised++;
+    if (gap >= style.levelStep - 0.01) rules.crossingsRaised++;
     else rules.crossingsClash++;
   }
   yield;
@@ -456,8 +576,8 @@ export function* planSteps(
   const solid = new Uint8Array(total);
   for (let i = 0; i < total; i++) {
     const room = top[i] - G[i];
-    let depth = DECK_DEPTH.value;
-    if (room - depth < clearance) depth = Math.max(THIN_DECK_DEPTH.value, room - clearance);
+    let depth = style.depth;
+    if (room - depth < clearance) depth = Math.max(style.thinDepth, room - clearance);
     const isSolid = room - depth < OPEN_UNDER.value;
     solid[i] = isSolid ? 1 : 0;
     soffit[i] = isSolid ? G[i] - 0.5 : top[i] - depth;
@@ -472,7 +592,10 @@ export function* planSteps(
     for (const side of [1, -1]) {
       const nx = -uz[i] * side;
       const nz = ux[i] * side;
-      const hit = rayToTrack(X[i], Z[i], nx, nz, SHARED_DECK_REACH.value, trackOf[i], X, Z, trackOf, segs);
+      const hit =
+        style.sharedReach > 0
+          ? rayToTrack(X[i], Z[i], nx, nz, style.sharedReach, trackOf[i], X, Z, trackOf, segs)
+          : null;
       const isShared = hit !== null && Math.abs(lerpAt(top, hit) - top[i]) <= SHARED_HEIGHT;
       const half = isShared ? Math.max(0.5, hit.d / 2 + SHARED_OVERLAP) : outer;
       if (side === 1) {
@@ -499,9 +622,21 @@ export function* planSteps(
   }
   yield;
 
-  // --- Columns (V1) and 電化柱.
+  // --- Columns (V1) and 電化柱, or the monorail's piers (M1).
   const columns: Post[] = [];
   const poles: Post[] = [];
+  const piers: Pier[] = [];
+  if (style.support === "piers") {
+    const ctx: PierContext = { X, Z, ux, uz, top, G, trackOf, segs, deps, style, rules };
+    raws.forEach((r, t) => {
+      for (let at = style.spacing / 2; at <= r.s[r.s.length - 1]; at += style.spacing) {
+        let k = 0;
+        while (k + 1 < r.s.length && r.s[k + 1] <= at) k++;
+        const pier = pierAt(ctx, offsets[t] + k, piers);
+        if (pier) piers.push(pier);
+      }
+    });
+  }
   const placed = new Map<string, Array<[number, number]>>();
   const cell = (x: number, z: number) => `${Math.floor(x / COLUMN_GAP)},${Math.floor(z / COLUMN_GAP)}`;
   const isCrowded = (x: number, z: number) => {
@@ -513,16 +648,18 @@ export function* planSteps(
           if (Math.hypot(px - x, pz - z) < COLUMN_GAP) return true;
     return false;
   };
-  const spacing = COLUMN_SPACING.value;
-  const poleSpacing = CATENARY_POLE.value.spacing;
-  for (let t = 0; t < raws.length; t++) {
+  const spacing = style.spacing;
+  const catenary = style.catenary;
+  const poleSpacing = catenary?.spacing ?? Infinity;
+  const hasColumns = style.support === "columns";
+  for (let t = 0; hasColumns && t < raws.length; t++) {
     const o = offsets[t];
     const s = raws[t].s;
     let nextColumn = spacing / 2;
     let nextPole = poleSpacing / 2;
     for (let k = 0; k < s.length; k++) {
       const i = o + k;
-      if (s[k] >= nextPole) {
+      if (catenary && s[k] >= nextPole) {
         nextPole += poleSpacing;
         for (const side of [1, -1]) {
           const isOuter = side === 1 ? outerL[i] : outerR[i];
@@ -532,7 +669,7 @@ export function* planSteps(
             x: X[i] - uz[i] * side * half,
             z: Z[i] + ux[i] * side * half,
             bottom: top[i],
-            top: top[i] + CATENARY_POLE.value.height,
+            top: top[i] + catenary.height,
             ux: ux[i],
             uz: uz[i],
             side,
@@ -568,6 +705,7 @@ export function* planSteps(
     const n = r.x.length;
     const cut = <T extends Float64Array | Uint8Array>(a: T): T => a.slice(o, o + n) as T;
     return {
+      style: style.id,
       n,
       x: cut(X),
       z: cut(Z),
@@ -587,7 +725,7 @@ export function* planSteps(
       abutEnd: caps[t].abutEnd,
     };
   });
-  return { tracks, columns, poles, rules };
+  return { tracks, columns, poles, piers, rules };
 }
 
 /** Run planSteps to the end at once (tests, tools). */
@@ -601,6 +739,189 @@ export function planViaducts(
     const r = steps.next();
     if (r.done) return r.value;
   }
+}
+
+// ---------- the monorail's piers (M1) ----------
+
+type PierContext = {
+  X: Float64Array;
+  Z: Float64Array;
+  ux: Float64Array;
+  uz: Float64Array;
+  top: Float64Array;
+  G: Float64Array;
+  trackOf: Int32Array;
+  segs: Map<string, number[]>;
+  deps: PlanDeps;
+  style: ViaductStyle;
+  rules: RailRuleCounts;
+};
+
+/** Another track this close beside one at about its height shares its piers (the double track's pair). */
+const PAIR_REACH = 10;
+const PAIR_HEIGHT = 1.5;
+/** A side pier's leg is looked for this far past the car's edge before a 門形 is tried. */
+const SIDE_REACH = 4;
+/** Step of the search for a leg place across the tracks. */
+const LEG_STEP = 0.5;
+
+/**
+ * The pier for track sample i, or null where one stands near already (the other track of the pair
+ * placed it) or no leg place is off the streets (counted). Order (M1): a T between the pair's tracks,
+ * a side pier just past a car's edge, a 門形 with legs either side of the street, none.
+ */
+function pierAt(ctx: PierContext, i: number, placed: readonly Pier[]): Pier | null {
+  const { X, Z, ux, uz, top, G, deps, style, rules } = ctx;
+  const shape = MONORAIL_PIER_SHAPE;
+  const isNear = placed.some((p) =>
+    p.hangers.some((h) => Math.hypot(h.x - X[i], h.z - Z[i]) < style.spacing * 0.45),
+  );
+  if (isNear) return null;
+  const nx = -uz[i];
+  const nz = ux[i];
+  // The pair: the nearest track beside, at about the same height.
+  let pair: { side: number; d: number; at: SegPoint } | null = null;
+  for (const side of [1, -1]) {
+    const hit = rayToTrack(
+      X[i],
+      Z[i],
+      nx * side,
+      nz * side,
+      PAIR_REACH,
+      ctx.trackOf[i],
+      X,
+      Z,
+      ctx.trackOf,
+      ctx.segs,
+    );
+    const isPair = hit !== null && Math.abs(lerpAt(top, hit) - top[i]) <= PAIR_HEIGHT;
+    if (isPair && (!pair || hit.d < pair.d)) pair = { side, d: hit.d, at: hit };
+  }
+  const hangers = [{ x: X[i], z: Z[i], ux: ux[i], uz: uz[i], top: top[i] }];
+  // Offsets across (along n) of the tracks under the arm.
+  const across = [0];
+  if (pair) {
+    const j = pair.at.i;
+    hangers.push({
+      x: X[i] + nx * pair.side * pair.d,
+      z: Z[i] + nz * pair.side * pair.d,
+      ux: ux[j],
+      uz: uz[j],
+      top: lerpAt(top, pair.at),
+    });
+    across.push(pair.side * pair.d);
+  }
+  const lo = Math.min(...across);
+  const hi = Math.max(...across);
+  const point = (o: number) => ({ x: X[i] + nx * o, z: Z[i] + nz * o });
+  const legClear = shape.carHalf + shape.column / 2 + 0.2;
+  /** A leg can stand at offset o: off the streets and water, and under no car (any track's). */
+  const isFree = (o: number) => {
+    const p = point(o);
+    if (deps.streetAt(p.x, p.z) || deps.isWater(p.x, p.z)) return false;
+    return nearestTrack(p.x, p.z, legClear, X, Z, ctx.segs) >= legClear;
+  };
+  const leg = (o: number) => {
+    const p = point(o);
+    return { ...p, bottom: (deps.groundAt(p.x, p.z) ?? G[i]) - 0.3 };
+  };
+  /** The first free offset going out from `from` by `dir`, within `reach`. */
+  const search = (from: number, dir: number, reach: number) => {
+    for (let d = 0; d <= reach; d += LEG_STEP) if (isFree(from + dir * d)) return from + dir * d;
+    return null;
+  };
+  const armBottom = Math.max(...hangers.map((h) => h.top)) + shape.hanger;
+  const make = (kind: Pier["kind"], legs: number[]): Pier => {
+    const ends = [
+      lo - style.trackHalf - 0.3,
+      hi + style.trackHalf + 0.3,
+      ...legs.map((o) => o + (o < lo ? -1 : 1) * 0.3),
+    ];
+    const a = point(Math.min(...ends));
+    const b = point(Math.max(...ends));
+    rules.piers++;
+    if (kind === "portal") rules.portals++;
+    return {
+      kind,
+      legs: legs.map(leg),
+      ax: a.x,
+      az: a.z,
+      bx: b.x,
+      bz: b.z,
+      armBottom,
+      armTop: armBottom + shape.armDepth,
+      hangers,
+    };
+  };
+  const mid = (lo + hi) / 2;
+  if (pair && isFree(mid)) return make("tee", [mid]);
+  const outLo = lo - legClear;
+  const outHi = hi + legClear;
+  const side = search(outLo, -1, SIDE_REACH) ?? search(outHi, 1, SIDE_REACH);
+  if (side !== null) return make("side", [side]);
+  const left = search(outLo, -1, shape.portalReach);
+  const right = search(outHi, 1, shape.portalReach);
+  if (left !== null && right !== null) return make("portal", [left, right]);
+  rules.piersOffStreets++;
+  return null;
+}
+
+/** Distance from (x, z) to the nearest track segment, or `reach` when none is nearer. */
+function nearestTrack(
+  x: number,
+  z: number,
+  reach: number,
+  X: Float64Array,
+  Z: Float64Array,
+  segs: Map<string, number[]>,
+): number {
+  let best = reach;
+  for (let cx = Math.floor((x - reach) / SEG_CELL); cx <= Math.floor((x + reach) / SEG_CELL); cx++)
+    for (let cz = Math.floor((z - reach) / SEG_CELL); cz <= Math.floor((z + reach) / SEG_CELL); cz++)
+      for (const i of segs.get(`${cx},${cz}`) ?? []) {
+        const dx = X[i + 1] - X[i];
+        const dz = Z[i + 1] - Z[i];
+        const len2 = dx * dx + dz * dz || 1;
+        const u = Math.max(0, Math.min(1, ((x - X[i]) * dx + (z - Z[i]) * dz) / len2));
+        best = Math.min(best, Math.hypot(x - X[i] - dx * u, z - Z[i] - dz * u));
+      }
+  return best;
+}
+
+/** The highest deck top over (x, z) among the tracks, or null where no deck is over it (M3). */
+function topIndex(tracks: readonly TrackPlan[]): (x: number, z: number) => number | null {
+  const grid = new Map<string, Array<{ q: number[]; top: number }>>();
+  for (const t of tracks) {
+    for (let i = 0; i + 1 < t.n; i++) {
+      const e0 = edges(t, i);
+      const e1 = edges(t, i + 1);
+      const q = [e0.lx, e0.lz, e1.lx, e1.lz, e1.rx, e1.rz, e0.rx, e0.rz];
+      const entry = { q, top: Math.max(t.top[i], t.top[i + 1]) };
+      const xs = [q[0], q[2], q[4], q[6]];
+      const zs = [q[1], q[3], q[5], q[7]];
+      for (
+        let cx = Math.floor(Math.min(...xs) / COVER_CELL);
+        cx <= Math.floor(Math.max(...xs) / COVER_CELL);
+        cx++
+      )
+        for (
+          let cz = Math.floor(Math.min(...zs) / COVER_CELL);
+          cz <= Math.floor(Math.max(...zs) / COVER_CELL);
+          cz++
+        ) {
+          const key = `${cx},${cz}`;
+          const list = grid.get(key);
+          if (list) list.push(entry);
+          else grid.set(key, [entry]);
+        }
+    }
+  }
+  return (x, z) => {
+    let best: number | null = null;
+    for (const { q, top } of grid.get(coverKey(x, z)) ?? [])
+      if (inQuad(q, x, z) && (best === null || top > best)) best = top;
+    return best;
+  };
 }
 
 // ---------- pieces ----------
