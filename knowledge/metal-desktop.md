@@ -6,8 +6,10 @@ tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-19T03:25:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-19T04:00:00Z }
 verified:
+  - { by: "process:compare-renderers-validation", at: 2026-12-19T02:50:00Z }
+  - { by: "process:optics-api", at: 2026-12-19T02:48:41Z }
   - { by: "process:drive-tests-cockpit-camera", at: 2026-12-19T03:29:00Z }
   - { by: "process:check-mac-cabin", at: 2026-12-19T03:31:00Z }
   - { by: "process:cabin-jsonl-captures", at: 2026-12-19T03:32:00Z }
@@ -37,6 +39,8 @@ sources:
   - { resource: src/game/cockpit.ts }
   - { resource: native/schemas/log.schema.json }
   - { resource: native/src/GpuDriven.cpp }
+  - { resource: native/src/Optics.cpp }
+  - { resource: native/tests/CheckOptics.cmake }
   - { resource: native/src/Drive.metal }
   - { resource: native/src/Cull.metal }
   - { resource: native/src/Sky.cpp }
@@ -81,6 +85,18 @@ Apple の metal-cpp は `native/Dependencies.cmake` でコミットと SHA-256 �
 ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed draw はそれぞれ平均 550.3、603.4。共有メモリで計測対象のフレーム内コピーは 0 バイト。GPU 時間は追従の初回が 5.182 → 6.602 ms で、CPU 負荷と同じ方向には動かなかった。負荷や計測順で変わるため、機器をまたぐ性能保証には使わない。
 
 夜の車体に見えた細かい汚れは、夜間の反射に局所的な輝度差が強く出たもの。反射用キューブマップの参照解像度を粗さに合わせた。初期の同じ構図で `+651+529` から 132 × 37 px を切り出し、左右に隣接する 4,847 組のうち RGB のどれかの差が 20/255 以上の数を比較。旧版 154、対照 27、修正後 32。これはその構図に限った比較で、別の時刻やカメラの画像を同じしきい値で判定しない。
+
+## ポスト処理（ブルーム）
+
+街のパス（MSAA の「Atmosphere and city」）と resolve の間に、ブルームの全画面パスを描く（Web の bloom.ts の移植。値と校正は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」）。
+
+- 順番は prefilter → down（1/32 まで）→ up（加算）→ compose → resolve。直接描画（Render.cpp）と Metal 4（GpuDriven.cpp）で同じ順。resolve の入力は常に compose の出力 `lit`。
+- `Uniforms`（224 バイト）と `CullView`（256 バイト）は Cull.metal も同じ並びで読むので増やさない。ブルームの値は別の `OpticsUniforms`（32 バイト、[Optics.hpp](../native/src/Optics.hpp) で static_assert）。Metal 4 は slot ごとの共有バッファに直接書く（`copiedBytes` は 0 のまま）。直接描画は `setFragmentBytes` で、その分を `copiedBytes` に数える。
+- Metal 4 の argument table は、連鎖を確保し直したとき（resize）にだけ書く。prefilter 用 1 つ、読む段ごとに 1 つ（down と up が共有）、compose 用に始まりの段ごとに 1 つ。どれもフレームごとには書き換えない。Metal 4 は表から読む描画先の依存を追わないので、各パスの先頭で `barrierAfterQueueStages(Fragment → Fragment)` を置く。連鎖の 5 段と `lit` は bind の作り直しで residency set に足す（抜けると `MTL_DEBUG_LAYER` 付きの check-renderers が落ちる）。
+- 統計: `FrameStats.postPasses`（連鎖と compose の数。高 10、低 8、なし 1）。画質から計算した値ではなく、各経路が全画面パスを描くところで数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中。resolve は含めない）。draws と executions には数えない（空と resolve も数えていない）。Metal 4 の `bindings` には表を設定した回数として足す。タイムスタンプは既存の「post」区間に全部入り、数は変えていない。
+- `just check-renderers` の 10 ケースは、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
+- `--benchmark` に `--bloom high|low|off` を足した（report の `bloom`）。測った費用は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」。
+- capture の `measure`（矩形ごとの平均輝度・最大輝度・平均 RGB・隣の画素との差 `detail`・表示値のしきい値以上の割合 `shareAbove`）は 8 bit の画像を CPU で数える。GPU のフレーム内では測らないので、後段の HUD も含む（測るときは `hud: false`）。
 
 ## 地図の差し替えと天空遮蔽
 

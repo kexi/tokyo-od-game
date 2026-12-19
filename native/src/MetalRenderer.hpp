@@ -1,5 +1,6 @@
 #pragma once
 #include "Apple.hpp"
+#include "Optics.hpp"
 #include "Render.hpp"
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
@@ -36,9 +37,14 @@ struct Resources {
     Ref<CA::MetalLayer> layer;
     Ref<MTL::Library> library;
     Ref<MTL::RenderPipelineState> sky, world, depth, post, probe, probeSky;
+    Ref<MTL::RenderPipelineState> bloomPrefilter, bloomDown, bloomUp, compose;
     Ref<MTL::DepthStencilState> nearDepth, sunDepth;
     Ref<MTL::Texture> atlas, guideLayers, shadow, color, msaa, z, output;
     Ref<MTL::Texture> environment, probeDepth, rear, rearDepth, coverage;
+    // The bloom chain from 1/2 to 1/32 of the frame, and the frame with the bloom added (the
+    // resolve's input). Both 画質 modes share the chain: low starts at its second level.
+    std::array<Ref<MTL::Texture>, optics::chainLevels> bloom;
+    Ref<MTL::Texture> lit;
     int samples = 1;
     Materials materials;
 };
@@ -61,7 +67,8 @@ class GpuDriven {
     bool boundedRange() const;
     void setScene(CityBuffers buffers);
     void encode(size_t slot, const Scene& scene, const City& city, const Frame& frame, Uniforms globals,
-                const Destination& output, bool refresh, F3 probeCenter, FrameStats& stats);
+                const OpticsUniforms& lens, const Destination& output, bool refresh, F3 probeCenter,
+                FrameStats& stats);
     void finish(size_t slot, FrameStats& stats);
 
   private:
