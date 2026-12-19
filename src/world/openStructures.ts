@@ -15,10 +15,11 @@
  * drives under it anyway, and a slab at knee height would only be a bar to hit.
  *
  * Only one that a street runs under (a GSI ground centreline, not an expressway's, crosses its
- * outline: openOverStreets) is raised. The others stay solid, as LOD1 draws them: a slab with nothing
- * under it floats in the air where LOD1 has no columns and no viaduct (the 料金所 roofs by the 汐留
- * and 浜崎橋 ramps, 2026-12-13, after the first version raised every 無壁舎), while a deck over a street
- * floating is what lets the street through.
+ * outline) or an elevated railway runs through (a station's platform roof up on the viaduct, which
+ * railViaducts.ts draws) is raised: openOverStreets. The others stay solid, as LOD1 draws them: a slab
+ * with nothing under it floats in the air where LOD1 has no columns and no viaduct (the 料金所 roofs by
+ * the 汐留 and 浜崎橋 ramps, 2026-12-13, after the first version raised every 無壁舎), while a deck over
+ * a street floating is what lets the street through.
  *
  * Run on the tile's geometry before the façade preparation (buildingFacadePlugin.ts), so the walls,
  * the ECEF copy the landmark cut reads, and the colliders built from the triangles all see the slab.
@@ -214,30 +215,32 @@ export function crossesLine(hull: LonLat[], lines: readonly Polyline[]): boolean
  * What runs round the 無壁舎 of a tile: `streets`, the GSI ground centrelines a slab may be raised over
  * (no expressway, no tunnel), and `viaducts`, the elevated railways (GSI 鉄道中心線 橋・高架).
  */
-export type Ways = { streets: Polyline[]; viaducts: Polyline[] };
+export type Ways = {
+  streets: Polyline[];
+  viaducts: Polyline[];
+  /** Monorails' elevated tracks (2813), which nothing draws: a 無壁舎 they run through stays solid. Absent: none. */
+  monorails?: Polyline[];
+};
 export type WaysOf = (tiles: ReadonlyArray<[number, number]>) => Promise<Ways>;
 
 /**
  * GSI 鉄道中心線 on a bridge or viaduct (railState 橋・高架), at 1:2,500: 2803 of the ordinary
- * railways, 2813 of the 特殊鉄道 (the 千葉都市モノレール's track at 千葉駅 and 千葉みなと is 2813,
- * z16 58274–58275/25821–25822, read 2026-12-19). Why both: a station building under a monorail's
- * track is a 無壁舎 a street runs under too, and was raised into a slab floating where the
- * station stands (千葉駅東口).
+ * railways, which railViaducts.ts draws, and 2813 of the 特殊鉄道 (the 千葉都市モノレール's track at
+ * 千葉駅 and 千葉みなと, z16 58274–58275/25821–25822, read 2026-12-19), which nothing draws yet.
+ * The Mac version reads both constants from this file (native/StreetRules.cmake): keep them literal.
  */
 const VIADUCT_CODE = 2803;
 const SPECIAL_VIADUCT_CODE = 2813;
-// The Mac version reads both constants from this file (native/StreetRules.cmake): keep them literal.
-const VIADUCT_CODES: ReadonlySet<unknown> = new Set([VIADUCT_CODE, SPECIAL_VIADUCT_CODE]);
 
-/** The elevated railways of one decoded z16 tile (x, y). */
-export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
+/** The lines of one decoded z16 tile (x, y) of the railway layer whose ftCode is `code`. */
+function railwayLinesOfTile(tile: VectorTile, x: number, y: number, code: number): Polyline[] {
   const layer = tile.layers.railway;
   if (!layer) return [];
   const lines: Polyline[] = [];
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i);
-    const isViaduct = VIADUCT_CODES.has(f.properties.ftCode) && f.type === 2;
-    if (!isViaduct) continue;
+    const isWanted = f.properties.ftCode === code && f.type === 2;
+    if (!isWanted) continue;
     for (const ring of f.loadGeometry()) {
       const coords: number[] = [];
       for (const pt of ring) {
@@ -252,6 +255,16 @@ export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline
   return lines;
 }
 
+/** The elevated railways of one decoded z16 tile (x, y), which railViaducts.ts draws. */
+export function viaductsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
+  return railwayLinesOfTile(tile, x, y, VIADUCT_CODE);
+}
+
+/** The 特殊鉄道's (monorails') elevated tracks of one decoded z16 tile, not drawn yet. */
+export function monorailsOfTile(tile: VectorTile, x: number, y: number): Polyline[] {
+  return railwayLinesOfTile(tile, x, y, SPECIAL_VIADUCT_CODE);
+}
+
 /**
  * The GSI ways of the tiles, through the cache the road layer fills (the tiles round the car are
  * there already). A tile that fails gives none: its 無壁舎 then stay solid, as before.
@@ -260,22 +273,31 @@ export const gsiWays: WaysOf = async (tiles) => {
   const read = async ([x, y]: [number, number]): Promise<Ways> => {
     try {
       const tile = await gsiVectorTile(ROAD_TILE_ZOOM, x, y);
-      if (!tile) return { streets: [], viaducts: [] };
+      if (!tile) return { streets: [], viaducts: [], monorails: [] };
       const isStreet = (line: RoadLine) => line.kind !== OSM_EXPRESSWAY_KIND && !line.tunnel;
-      return { streets: roadLinesOfTile(tile, x, y).filter(isStreet), viaducts: viaductsOfTile(tile, x, y) };
+      return {
+        streets: roadLinesOfTile(tile, x, y).filter(isStreet),
+        viaducts: viaductsOfTile(tile, x, y),
+        monorails: monorailsOfTile(tile, x, y),
+      };
     } catch {
-      return { streets: [], viaducts: [] };
+      return { streets: [], viaducts: [], monorails: [] };
     }
   };
   const all = await Promise.all(tiles.map(read));
-  return { streets: all.flatMap((w) => w.streets), viaducts: all.flatMap((w) => w.viaducts) };
+  return {
+    streets: all.flatMap((w) => w.streets),
+    viaducts: all.flatMap((w) => w.viaducts),
+    monorails: all.flatMap((w) => w.monorails ?? []),
+  };
 };
 
 /**
- * 1 for each 無壁舎 to raise (liftOpenStructures): a street runs under it and no elevated railway runs
- * through it; null for none. Why not one on a viaduct: it is a station's platform roof (南千住駅,
- * 総武線 秋葉原駅) up on the viaduct, and the game draws no viaducts, so its slab would float in the air
- * (2026-12-13, after #277). It stays solid, as LOD1 draws it, standing in for the viaduct.
+ * 1 for each 無壁舎 to raise (liftOpenStructures): a street runs under it, or an elevated railway runs
+ * through it; null for none. One on a viaduct is a station's platform roof (南千住駅, 総武線 秋葉原駅):
+ * from #288 until the viaducts were drawn (railViaducts.ts, 2026-12-19) it stayed solid, standing in
+ * for the viaduct (its slab would have floated over nothing), and blocked the streets under the
+ * viaduct; now its slab is over the drawn deck.
  */
 export async function openOverStreets(
   geometry: BufferGeometry,
@@ -292,12 +314,16 @@ export async function openOverStreets(
     for (let x = Math.min(...xs); x <= Math.max(...xs); x++)
       for (let y = Math.min(...ys); y <= Math.max(...ys); y++) tiles.set(`${x}/${y}`, [x, y]);
   }
-  const { streets, viaducts } = await ways([...tiles.values()]);
+  const { streets, viaducts, monorails = [] } = await ways([...tiles.values()]);
   const lift = new Uint8Array(open.length);
   let count = 0;
   for (const [id, hull] of hulls) {
-    const isOverStreet = crossesLine(hull, streets) && !crossesLine(hull, viaducts);
-    if (!isOverStreet) continue;
+    const isOverWay = crossesLine(hull, streets) || crossesLine(hull, viaducts);
+    // A monorail's track runs through it (千葉駅's building under the 千葉都市モノレール): nothing is
+    // drawn there to carry a slab, so it stays solid, standing in for the station, as the stations
+    // on rail viaducts did before railViaducts.ts drew them.
+    const isUnderMonorail = crossesLine(hull, monorails);
+    if (!isOverWay || isUnderMonorail) continue;
     lift[id] = 1;
     count++;
   }

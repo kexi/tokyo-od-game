@@ -149,14 +149,29 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     expect(passing).toBeNull();
   });
 
-  it("keeps a roof on a viaduct solid, though a street runs under it (南千住駅)", async () => {
+  it("raises a roof on a viaduct over the drawn deck, with a street under it or not (南千住駅)", async () => {
     const { geometry, matrix } = tile(boxes);
     // The elevated railway along the deck's length, as GSI's 鉄道中心線 橋・高架 would run.
     const railway = { coords: street(0, -13, -13).coords };
     railway.coords[1] = 35.69954 - 60 / 110950;
     railway.coords[3] = 35.69954 + 20 / 110950;
-    const ways: WaysOf = async () => ({ streets: [street(3, -182, 29)], viaducts: [railway] });
-    expect(await openOverStreets(geometry, matrix, open, ways)).toBeNull();
+    const withStreet: WaysOf = async () => ({ streets: [street(3, -182, 29)], viaducts: [railway] });
+    expect(await openOverStreets(geometry, matrix, open, withStreet)).toEqual(new Uint8Array([1, 0]));
+    const railwayOnly: WaysOf = async () => ({ streets: [], viaducts: [railway] });
+    expect(await openOverStreets(geometry, matrix, open, railwayOnly)).toEqual(new Uint8Array([1, 0]));
+  });
+
+  it("keeps solid one a monorail's track runs through, a street under it or not (千葉駅, nothing draws the monorail)", async () => {
+    const { geometry, matrix } = tile(boxes);
+    const monorail = { coords: street(0, -13, -13).coords };
+    monorail.coords[1] = 35.69954 - 60 / 110950;
+    monorail.coords[3] = 35.69954 + 20 / 110950;
+    const withStreet: WaysOf = async () => ({
+      streets: [street(3, -182, 29)],
+      viaducts: [],
+      monorails: [monorail],
+    });
+    expect(await openOverStreets(geometry, matrix, open, withStreet)).toBeNull();
   });
 });
 
