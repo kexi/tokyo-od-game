@@ -11,8 +11,8 @@ function(physics_number result)
     endif()
     set(${result} "float(${value})" PARENT_SCOPE)
 endfunction()
-foreach(key wheelbase halfTrack wheelRadius rideHeight maxSteer steerSpeed gravity driveline powerFrom
-        airDensity topSpeedKmh powerFade reverseAccel reverseSpeed reverseDelay dryGrip wetGripLoss
+foreach(key wheelbase halfTrack wheelRadius rideHeight maxSteer steerSpeed steerResponse gravity driveline
+        powerFrom airDensity topSpeedKmh powerFade reverseAccel reverseSpeed reverseDelay dryGrip wetGripLoss
         linearDamping rolling adultKg brakeCar brakeHeavy)
     physics_number(value ${key})
     string(APPEND physicsHeader "inline constexpr float ${key} = ${value};\n")

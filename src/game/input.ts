@@ -480,9 +480,12 @@ export class Input {
     if (isPadSteering) steerTarget = pad.steer as number;
     handbrake ||= pad.handbrake;
 
-    // Keyboard steering is digital; ease it so the car does not twitch. A stick or the gyro is
-    // already analog: followed closely (a little easing still hides the stick's own jitter).
-    const rate = isPadSteering ? 14 : steerTarget === 0 ? 6 : 3.5;
+    // Keyboard steering is digital; a short ease (about 0.1 s) keeps one frame's tap from jerking the
+    // car. Why not the old 3.5 / 6: on top of the wheels' own follow (vehicleRules steerResponse) a
+    // held key took 0.45 s to bring the yaw to 63 % and kept the car turning 13–15° after release, and
+    // the player found the steering slow to answer (2026-12-19). A stick or the gyro is already
+    // analog: followed closely (a little easing still hides the stick's own jitter).
+    const rate = isPadSteering ? 14 : steerTarget === 0 ? 12 : 10;
     this.steerSmoothed += (steerTarget - this.steerSmoothed) * Math.min(1, dt * rate);
     return { throttle, brake, steer: this.steerSmoothed, handbrake };
   }

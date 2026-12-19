@@ -6,8 +6,10 @@ tags: [physics, roads, testing, logging]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-14T14:42:30Z }
-updated: { by: codex, at: 2026-12-14T15:29:33Z }
+updated: { by: claude-opus-5-5/1m, at: 2026-12-19T01:20:00Z }
 verified:
+  - { by: "process:steer-probe-web", at: 2026-12-19T01:12:00Z }
+  - { by: "process:steer-probe-mac", at: 2026-12-19T00:58:00Z }
   - { by: "process:measure-offline-routes", at: 2026-12-14T15:29:23Z }
   - { by: "process:vitest", at: 2026-12-14T15:28:56Z }
   - { by: "process:check-renderers", at: 2026-12-14T15:26:24Z }
@@ -45,6 +47,7 @@ sources:
   - { resource: src/physics/driveControls.ts }
   - { resource: src/physics/vehicle.ts }
   - { resource: tests/vehicleControls.test.ts }
+  - { resource: src/game/input.ts }
   - { resource: native/PhysicsRules.cmake }
   - { resource: native/src/Vehicle.cpp }
   - { resource: native/src/Powertrain.hpp }
@@ -128,6 +131,15 @@ Web 版は切符に事故判定で使った速度を渡す。車と壁では接�
 初速 80 km/h、60 Hz、乗員 1 人の乾いた平地で、全舵・全制動の水平速度の変化を毎ステップの時間で割った最大値は、変更前の 24.01 m/s² から 9.34 m/s²。路面のばねと車体の動きも含むので、タイヤへの指令値と実測値は異なる。直進の制動距離は乾燥時 27.78 m、濡れ切ったとき 35.61 m。変更前は走行中の遠方車を移動させると後退速度が残った。停止中の後退灯、地面の読み込み境界での符号付き速度、移動直後の入力状態もテストで検査する。
 
 地面が読み込まれたときは車軸の速度、ヨー角速度、接地させるばねの長さ、各車輪の回転と舵角を引き継ぐ。地面の境界の試行は 30 / 60 / 120 Hz、初速 −4、5、15、22.22 m/s、直進・旋回の 24 組。簡易モデルから Rapier に切り替えたときの高さの変化は最大 74.16 mm から 3.14 mm、2 更新目の水平加速度は最大 47.92 m/s² から 8.90 m/s² になった。移行の回帰試験では平坦な地面へ復帰する最初の更新の高さの変化を 5 mm 未満に制限する。
+
+### ハンドルの応答（2026-12-19）
+
+「ハンドルが効きにくい」（Mac 版・Web 版とも）を受けて、平らな乾いた路面で速度を P 制御で保ち、`steer = 1` を入れ続けて測った（Web 60 Hz・Mac 120 Hz、測定用の一時テストとハーネスでコミットしていない）。t63 はヨーレートが定常値の 63 % に届くまでの時間。30 km/h 以上は舵角がグリップの上限で頭打ちになり定常値が小さいので、t63 が短くても反応が速いわけではない。
+
+- 鈍かったのは Web 版のキーボード。`input.ts` のなまし（押すとき 3.5 /s、戻すとき 6 /s）と、車側の舵の追従（`steerResponse` 8 /s）が重なり、20 km/h 以下で t63 が 0.45 s（なましなしの入力では 0.15 s）、離してから 13〜15° 余計に曲がっていた。
+- キーボードのなましを押すとき 10 /s・戻すとき 12 /s にした。t63 は 0.45 → 0.25 s、切り始め 0.5 s 後の向きの変化は 20 km/h で 9.1 → 14.5°、戻して落ち着くまで（|ヨーレート| < 0.01 rad/s）は 20 km/h で 0.90 → 0.65 s・13.2 → 9.1°、40 km/h で 0.97 → 0.68 s・15.5 → 10.0°。定常のヨーレートと半径（5 km/h で 5.1 m、20 km/h で 6.3 m、40 km/h で 15.4 m、横加速度は 7.4〜7.6 m/s² で頭打ち）は変わらない。パッドはスティックとジャイロを 14 /s で追い、変えていない。
+- 舵の追従の速さは `vehicleRules.json` の `steerResponse`（8 /s）に一本化した。Web は `driveControls.ts`、Mac は `PhysicsRules.hpp` 経由で `Vehicle.cpp` の追従と `steerTowards` の range が読む。Mac 版はキーボードもパッドも `keys.turn` に直接入り、なましはこの追従だけなので、今回の変更で Mac の操舵は変わらない（Mac の t63 は 5 km/h で 0.16 s、20 km/h で 0.20 s）。
+- `steerResponse` を上げなかった理由: 12 にすると `tests/vehicleControls.test.ts` の全制動・全舵の最大加速度が濡れた路面で 7.77 m/s²（上限 7.7、8 で 7.50、10 で 7.65）。止まる直前の 4〜5 m/s でグリップの舵角上限が開き、舵が速く付いていく分だけ横加速度が 3.17 → 3.51 m/s² に増える。Mac では 10 でも 12 でも `pilot-partial` の東京駅→西新宿の車列で 900 s 以内に操作を返さなくなった（8 は 821 s で返す。12 は 2 回とも 5,112.349 m で決定的）。経路の引き直しの時刻が数秒ずつ遅れ、動かない車列に出会うかどうかが変わったように見えるが、原因は確かめていない。Mac ではプレイヤーと自動運転が同じ追従の速さを使う。
 
 ## 地図を使う走行検証
 
