@@ -1579,11 +1579,11 @@ async function main(): Promise<void> {
   const railViaducts = new RailViaducts(scene, world, {
     groundAt: (x, z) => drawnGroundY(dem, frame, x, z),
     isWater: (x, z) => water.isWaterLocal(x, z) && water.deckAt(x, z) === null,
-    streetAt: (x, z) => {
-      const hit =
-        roadGraph?.nearest(railProbe.set(x, 0, z), 40, (seg) => usesGroundSurface(seg.line)) ?? null;
-      return hit !== null && Math.abs(hit.lateral) < hit.seg.line.width / 2 + COLUMN_SIDE.value;
-    },
+    // Every street whose 幅員 (+ a column's side) covers the point. Why not the nearest centreline
+    // alone: under 晴海通り (32.5 m) and 中央通り (37.5 m) the nearest was a 4.3 m side street's, and
+    // columns stood in the avenues' lanes (Mac, 2026-12-19).
+    streetAt: (x, z) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
   });
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {

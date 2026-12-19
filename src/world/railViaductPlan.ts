@@ -182,6 +182,12 @@ export type TrackPlan = {
   /** The track ends there without going on as another viaduct track: the end is closed. */
   capStart: boolean;
   capEnd: boolean;
+  /**
+   * The end goes on as a ground or tunnel line: its cap reaches down into the ground (an abutment),
+   * where V2 holds the deck up over a street near the end and it cannot come down to the ground.
+   */
+  abutStart: boolean;
+  abutEnd: boolean;
 };
 
 /** A column or a 電化柱: a square post from `bottom` to `top`, turned along (ux, uz). */
@@ -248,8 +254,12 @@ const SHARED_OVERLAP = 0.2;
 const CROSSING_END_GAP = 3;
 /** Reach of the 1:25,000 line read for a track's level at a crossing. */
 const LEVEL_REACH = 30;
-/** Columns of neighbouring tracks closer than this: only the first stands. */
-const COLUMN_GAP = 2.5;
+/**
+ * Columns of neighbouring tracks closer than this: only the first stands. About every other track of a
+ * bundle carries columns (tracks are ~4 m apart), as a double-track rigid-frame viaduct has two columns
+ * across; at 2.5 m the 有楽町 viaduct stood on a column under every track every 10 m (Mac, 2026-12-19).
+ */
+const COLUMN_GAP = 5.5;
 const YIELD_EVERY = 400;
 
 type EndKind = "ground" | "link" | "open";
@@ -339,14 +349,18 @@ export function* planSteps(
   const tByLine = new Map(raws.map((r, t) => [r.line, t]));
   const endSample = (t: number, atStart: boolean) => offsets[t] + (atStart ? 0 : raws[t].x.length - 1);
   const groundEnds: Array<{ at: number; height: number }> = [];
-  const caps: Array<{ start: boolean; end: boolean }> = [];
+  const caps: Array<{ start: boolean; end: boolean; abutStart: boolean; abutEnd: boolean }> = [];
   raws.forEach((r, t) => {
     for (let i = 1; i < r.x.length; i++) link(offsets[t] + i - 1, offsets[t] + i, r.s[i] - r.s[i - 1]);
-    const cap = { start: true, end: true };
+    const cap = { start: true, end: true, abutStart: false, abutEnd: false };
     for (const atStart of [true, false]) {
       const { kind, links, grounds } = endKind(r.line, atStart);
       const a = endSample(t, atStart);
-      if (kind === "ground") groundEnds.push({ at: a, height: groundEndHeight(G[a], grounds, lines, deps) });
+      if (kind === "ground") {
+        groundEnds.push({ at: a, height: groundEndHeight(G[a], grounds, lines, deps) });
+        if (atStart) cap.abutStart = true;
+        else cap.abutEnd = true;
+      }
       if (links.length > 0) {
         if (atStart) cap.start = false;
         else cap.end = false;
@@ -363,17 +377,48 @@ export function* planSteps(
   });
   yield;
 
-  // --- Heights (V3): the target over the smoothed ground, bridged over hollows, brought down at ends.
+  // --- Directions along the tracks.
+  const ux = new Float64Array(total);
+  const uz = new Float64Array(total);
+  for (let t = 0; t < raws.length; t++) {
+    const o = offsets[t];
+    const n = raws[t].x.length;
+    for (let i = 0; i < n; i++) {
+      const a = o + Math.max(0, i - 1);
+      const b = o + Math.min(n - 1, i + 1);
+      const len = Math.hypot(X[b] - X[a], Z[b] - Z[a]) || 1;
+      ux[o + i] = (X[b] - X[a]) / len;
+      uz[o + i] = (Z[b] - Z[a]) / len;
+    }
+  }
+  const outer = TRACK_HALF.value + DECK_SHOULDER.value;
+  /** A street under the deck at sample i: at the track or under either outer edge. */
+  const isStreetUnder = (i: number) =>
+    deps.streetAt(X[i], Z[i]) ||
+    deps.streetAt(X[i] - uz[i] * outer, Z[i] + ux[i] * outer) ||
+    deps.streetAt(X[i] + uz[i] * outer, Z[i] - ux[i] * outer);
+  const overStreet = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    overStreet[i] = isStreetUnder(i) ? 1 : 0;
+    if (i % YIELD_EVERY === 0) yield;
+  }
+
+  // --- Heights (V3): the target over the smoothed ground, bridged over hollows, brought down at ends,
+  // and (V2) never so low over a street that it closes it: a street wins over a ground end.
+  const clearance = CLEARANCE_HEIGHT.value;
   const target = new Float64Array(total);
   for (let i = 0; i < total; i++) target[i] = smooth[i] + RAIL_LEVEL.value;
+  const floor = new Float64Array(total).fill(-Infinity);
+  for (let i = 0; i < total; i++) if (overStreet[i]) floor[i] = G[i] + clearance + THIN_DECK_DEPTH.value;
   const grade = RAIL_GRADE.value;
+  const lifted = envelope(floor, nb, nd, grade, "upper");
   const heights = (): Float64Array => {
     const high = envelope(target, nb, nd, grade, "upper");
     const seed = new Float64Array(total).fill(Infinity);
     for (const { at, height } of groundEnds) seed[at] = Math.min(seed[at], height);
     const low = envelope(seed, nb, nd, grade, "lower");
     const top = new Float64Array(total);
-    for (let i = 0; i < total; i++) top[i] = Math.min(high[i], low[i]);
+    for (let i = 0; i < total; i++) top[i] = Math.max(Math.min(high[i], low[i]), lifted[i]);
     return top;
   };
   let top = heights();
@@ -409,7 +454,6 @@ export function* planSteps(
   // --- Deck depth, open or solid (V2).
   const soffit = new Float64Array(total);
   const solid = new Uint8Array(total);
-  const clearance = CLEARANCE_HEIGHT.value;
   for (let i = 0; i < total; i++) {
     const room = top[i] - G[i];
     let depth = DECK_DEPTH.value;
@@ -424,20 +468,6 @@ export function* planSteps(
   const right = new Float64Array(total);
   const outerL = new Uint8Array(total);
   const outerR = new Uint8Array(total);
-  const ux = new Float64Array(total);
-  const uz = new Float64Array(total);
-  const outer = TRACK_HALF.value + DECK_SHOULDER.value;
-  for (let t = 0; t < raws.length; t++) {
-    const o = offsets[t];
-    const n = raws[t].x.length;
-    for (let i = 0; i < n; i++) {
-      const a = o + Math.max(0, i - 1);
-      const b = o + Math.min(n - 1, i + 1);
-      const len = Math.hypot(X[b] - X[a], Z[b] - Z[a]) || 1;
-      ux[o + i] = (X[b] - X[a]) / len;
-      uz[o + i] = (Z[b] - Z[a]) / len;
-    }
-  }
   for (let i = 0; i < total; i++) {
     for (const side of [1, -1]) {
       const nx = -uz[i] * side;
@@ -458,7 +488,7 @@ export function* planSteps(
 
   // --- Rules V2/V3 counted on the samples.
   for (let i = 0; i < total; i++) {
-    const isStreet = deps.streetAt(X[i], Z[i]);
+    const isStreet = overStreet[i] === 1;
     if (isStreet && solid[i]) rules.blockedStreet++;
     else if (isStreet && soffit[i] - G[i] < clearance - 0.01) rules.lowOverStreet++;
     const isNext = i + 1 < total && trackOf[i + 1] === trackOf[i];
@@ -553,6 +583,8 @@ export function* planSteps(
       solid: cut(solid),
       capStart: caps[t].start,
       capEnd: caps[t].end,
+      abutStart: caps[t].abutStart,
+      abutEnd: caps[t].abutEnd,
     };
   });
   return { tracks, columns, poles, rules };

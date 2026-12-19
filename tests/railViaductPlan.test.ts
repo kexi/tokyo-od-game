@@ -210,3 +210,32 @@ describe("pieces", () => {
     expect(hits(50, 4)).toBe(false);
   });
 });
+
+describe("a street near a viaduct's ground end (V2)", () => {
+  // The viaduct comes down to the ground at x = 0; a 12 m street crosses it 40 m in (南千住駅の西).
+  const lines = [along(-200, 0, 0, "ground"), along(0, 600, 0, "viaduct")];
+  const deps: PlanDeps = { groundAt: () => 2, isWater: () => false, streetAt: (x) => Math.abs(x - 40) < 6 };
+
+  it("holds the deck up over the street instead of walling it off, and the end stands on an abutment", () => {
+    const plan = planViaducts(lines, [], deps);
+    const t = plan.tracks[0];
+    expect(plan.rules.blockedStreet).toBe(0);
+    expect(plan.rules.lowOverStreet).toBe(0);
+    expect(plan.rules.steep).toBe(0);
+    for (let i = 0; i < t.n; i++) {
+      if (Math.abs(t.x[i] - 40) >= 6) continue;
+      expect(t.solid[i]).toBe(0);
+      expect(t.soffit[i] - t.ground[i]).toBeGreaterThanOrEqual(CLEARANCE_HEIGHT.value - 0.01);
+    }
+    expect(t.abutStart).toBe(true);
+    // Held up by the street 34 m on, the end stays well over the ground (its cap goes down to it).
+    expect(t.top[0] - t.ground[0]).toBeGreaterThan(3);
+  });
+
+  it("a street under the deck's edge counts, not only under the track", () => {
+    const beside: PlanDeps = { ...deps, streetAt: (x, z) => Math.abs(x - 40) < 6 && z > 1.5 && z < 4 };
+    const t = planViaducts(lines, [], beside).tracks[0];
+    const i = t.x.findIndex((x) => Math.abs(x - 40) < 3);
+    expect(t.soffit[i] - t.ground[i]).toBeGreaterThanOrEqual(CLEARANCE_HEIGHT.value - 0.01);
+  });
+});

@@ -52,7 +52,7 @@ import { ROAD_TILE_ZOOM } from "./roadTiles";
 /** Colours (linear-ish sRGB 0–1) of the parts: ballast on top, concrete, the shaded underside. */
 const BALLAST = [0.34, 0.32, 0.3] as const;
 const CONCRETE = [0.66, 0.65, 0.61] as const;
-const SOFFIT = [0.5, 0.49, 0.46] as const;
+const SOFFIT = [0.5, 0.5, 0.5] as const;
 const STEEL = [0.42, 0.43, 0.44] as const;
 /** Side of a 電化柱's square. */
 const POLE_SIDE = 0.35;
@@ -284,19 +284,15 @@ export function buildGeometry(plan: ViaductPlan): BufferGeometry | null {
           CONCRETE,
         );
     }
-    for (const [isCap, i] of [
-      [t.capStart, 0],
-      [t.capEnd, t.n - 1],
+    for (const [isCap, isAbut, i] of [
+      [t.capStart, t.abutStart, 0],
+      [t.capEnd, t.abutEnd, t.n - 1],
     ] as const) {
       if (!isCap) continue;
       const e = edges(t, i);
-      b.quad(
-        [e.lx, t.soffit[i], e.lz],
-        [e.rx, t.soffit[i], e.rz],
-        [e.rx, t.top[i], e.rz],
-        [e.lx, t.top[i], e.lz],
-        CONCRETE,
-      );
+      // An end on the ground goes down into it (an abutment); one at the loaded tiles' edge stops at the soffit.
+      const bottom = isAbut ? t.ground[i] - 0.5 : t.soffit[i];
+      b.quad([e.lx, bottom, e.lz], [e.rx, bottom, e.rz], [e.rx, t.top[i], e.rz], [e.lx, t.top[i], e.lz], CONCRETE);
     }
   }
   addBoxes(b, plan.columns, COLUMN_SIDE.value / 2, CONCRETE);
@@ -369,6 +365,15 @@ function solidMesh(tracks: readonly TrackPlan[]): { pos: number[]; idx: number[]
         b.quad([e0.lx, s0, e0.lz], [e0.rx, s0, e0.rz], [e0.rx, y0, e0.rz], [e0.lx, y0, e0.lz], CONCRETE);
       if (isEnd)
         b.quad([e1.lx, s1, e1.lz], [e1.rx, s1, e1.rz], [e1.rx, y1, e1.rz], [e1.lx, y1, e1.lz], CONCRETE);
+    }
+    for (const [isAbut, i] of [
+      [t.capStart && t.abutStart, 0],
+      [t.capEnd && t.abutEnd, t.n - 1],
+    ] as const) {
+      if (!isAbut) continue;
+      const e = edges(t, i);
+      const bottom = t.ground[i] - 0.5;
+      b.quad([e.lx, bottom, e.lz], [e.rx, bottom, e.rz], [e.rx, t.top[i], e.rz], [e.lx, t.top[i], e.lz], CONCRETE);
     }
   }
   return { pos: b.pos, idx: b.idx };
