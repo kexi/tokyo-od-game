@@ -268,6 +268,10 @@ std::string fold(const std::string& text) {
     const auto folded = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, source);
     CFRelease(source);
     CFStringNormalize(folded, kCFStringNormalizationFormKC);
+    // Why not KC alone: CoreFoundation's KC turns a half-width voiced mark (ｶﾞ, ﾊﾟ) into the combining
+    // one but leaves it beside the kana (カ + U+3099), where String.normalize("NFKC") gives ガ, so a
+    // half-width query found nothing. Composing what KC decomposed is NFKC, and changes nothing else.
+    CFStringNormalize(folded, kCFStringNormalizationFormC);
     // No locale: the canonical mapping, as JavaScript's toLowerCase.
     CFStringLowercase(folded, nullptr);
     const auto all = CFRangeMake(0, CFStringGetLength(folded));

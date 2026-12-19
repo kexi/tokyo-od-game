@@ -90,6 +90,9 @@ void checkSpots() {
                 nearestSpot(tokyoStation, spots, 398, 250) == 0,
             "a tap picks the nearest dot within reach");
     require(nearestSpot(tokyoStation, spots, 400, 300) == -1, "a tap out of every dot's reach picks none");
+    const LatLon twins[] = {b, b};
+    require(nearestSpot(tokyoStation, twins, 410, 250) == 1,
+            "of two dots at one place the later one, drawn on top, is picked");
     require(pointValue(35.6581234567, 139.7454333) == "35.65812,139.74543",
             "a tapped place is written to 5 decimals");
     require(distanceText(354) == "350 m" && distanceText(1234) == "1.2 km" && distanceText(996) == "1.0 km" &&
@@ -135,19 +138,32 @@ void checkSearch() {
         {"Ｔｏｋｙｏ Ｇａｔｅ", "門", "港区", ""},
         {"港の見える丘", "公園", "中央区", "Minato Hill"},
     };
-    const auto names = [&](const std::vector<int>& found) {
-        std::vector<std::string> out;
+    using Names = std::vector<std::string>;
+    const auto namesIn = [](const std::vector<Spot>& list, const std::vector<int>& found) {
+        Names out;
         out.reserve(found.size());
         for (const int i : found)
-            out.push_back(spots[size_t(i)].name);
+            out.push_back(list[size_t(i)].name);
         return out;
     };
-    using Names = std::vector<std::string>;
+    const auto names = [&](const std::vector<int>& found) { return namesIn(spots, found); };
     require(names(searchPlaces(spots, "東京", 8)) == Names{"東京", "東京駅前広場", "新東京ビル"},
             "names starting with the query come first, shorter ones before longer");
     require(searchPlaces(spots, "ＴＯＫＹＯ", 8) == searchPlaces(spots, "tokyo", 8) &&
                 names(searchPlaces(spots, "tokyo", 8)) == Names{"Ｔｏｋｙｏ Ｇａｔｅ"},
             "full-width and half-width letters find the same names");
+    require(fold("ｶﾞｰﾃﾞﾝ") == "ガーデン" && fold("ﾌﾟｰﾙ") == "プール",
+            "half-width kana with a voiced mark fold to the one full-width kana, as NFKC has it");
+    const std::vector<Spot> kana = {{"港ガーデン", "庭園", "港区", ""}, {"芝プール", "プール", "港区", ""}};
+    require(namesIn(kana, searchPlaces(kana, "ｶﾞｰﾃﾞﾝ", 8)) == Names{"港ガーデン"} &&
+                namesIn(kana, searchPlaces(kana, "ﾌﾟｰﾙ", 8)) == Names{"芝プール"},
+            "a half-width query with voiced marks finds the full-width names");
+    // Listed against the expected order, so the stable sort cannot pass it for free; by UTF-8 bytes
+    // it would be abcd, 東京, 𠮷田, 東京都, by code points 𠮷田 before 東京.
+    const std::vector<Spot> mixed = {
+        {"abcd", "x", "", ""}, {"東京都", "x", "", ""}, {"𠮷田", "x", "", ""}, {"東京", "x", "", ""}};
+    require(namesIn(mixed, searchPlaces(mixed, "x", 8)) == Names{"東京", "東京都", "𠮷田", "abcd"},
+            "names rank by their length in UTF-16 units, as JavaScript's length counts");
     require(names(searchPlaces(spots, "港区 芝公園", 8)) == Names{"芝公園四丁目"} &&
                 searchPlaces(spots, "港区　芝公園", 8) == searchPlaces(spots, "港区 芝公園", 8),
             "a ward and a town parted by a space, a full-width one too, narrow the search");
@@ -186,6 +202,7 @@ void checkCatalog(const Catalog& catalog) {
     const auto hasEmoji = [](std::string_view text) {
         return !text.empty() && (static_cast<unsigned char>(text[0]) >> 3) == 30;
     };
+    // Any other 4-byte character left in a text stops the build (AtlasRules.cmake).
     require(!hasEmoji(text::startMap_open) && !hasEmoji(text::wideMap_setDestination),
             "the buttons' words drop the Web's emoji, which the HUD font does not draw");
     require(std::string_view(text::warp_kind_xwEntrance).find("{operator}") == std::string_view::npos,

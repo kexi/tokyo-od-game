@@ -97,7 +97,8 @@ struct Spot {
     std::string name, kind, ward, aka;
     double lat = 0, lon = 0;
 };
-// NFKC, lower case and no white space (ＪＲ → jr), as warp.ts folds both the query and the names.
+// NFKC, lower case and no white space (ＴＯＫＹＯ → tokyo, ｶﾞ → ガ), as warp.ts folds both the query
+// and the names.
 std::string fold(const std::string& text);
 // The searchable names folded once: a query on every keystroke then folds only itself.
 class Finder {
