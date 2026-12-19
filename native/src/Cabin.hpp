@@ -13,6 +13,8 @@ struct CabinLayout {
         F2 size{};
     } glass;
     struct Blade {
+        // A fraction of glass.size along u and v, as the model stores it, not metres. Not
+        // converted here so that it stays the fraction rainGlass.ts multiplies by GLASS_W/H.
         F2 pivotUv{};
         float parkDeg = 0, sweepDeg = 0, rIn = 0, rOut = 0;
     };

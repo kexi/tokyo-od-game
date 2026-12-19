@@ -6,10 +6,11 @@ tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-19T02:40:00Z }
+updated: { by: claude, at: 2026-12-19T03:25:00Z }
 verified:
-  - { by: "process:drive-tests-cockpit-camera", at: 2026-12-19T02:27:00Z }
-  - { by: "process:cabin-jsonl-captures", at: 2026-12-19T02:22:00Z }
+  - { by: "process:drive-tests-cockpit-camera", at: 2026-12-19T03:29:00Z }
+  - { by: "process:check-mac-cabin", at: 2026-12-19T03:31:00Z }
+  - { by: "process:cabin-jsonl-captures", at: 2026-12-19T03:32:00Z }
   - { by: "process:desktop-title-visible", at: 2026-12-14T20:35:17Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-14T20:34:34Z }
   - { by: "process:desktop-background-smoke", at: 2026-12-14T20:34:14Z }
@@ -28,6 +29,7 @@ sources:
   - { resource: native/src/Platform.hpp }
   - { resource: native/src/Render.cpp }
   - { resource: native/src/Cabin.cpp }
+  - { resource: native/tests/CheckCabin.cmake }
   - { resource: native/src/Driving.cpp }
   - { resource: native/src/FrameView.cpp }
   - { resource: native/tests/cabin.jsonl }
@@ -104,12 +106,13 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 
 - 車内の配置は [Cabin.cpp](../native/src/Cabin.cpp) の `readCabin` が `cockpit.glb` の JSON から読む（`DriverEye`、`Mirror_Rear`、`Windshield`、`WiperArm_R`・`WiperArm_L` の extras）。メッシュは展開しない。ノードか項目が無ければ例外で止め、直書きの値に戻さない。`DriverEye` の −Z が車の +Z を向かなくなった場合も止める。
 - Web 版との違い: Web 版は `DriverEye` の向き（水平）のまま見る。Mac 版は以前からの見下ろし（16 m 先で 1.55 m 下、約 5.5°）、画角 67°、マウスの上下を車体座標で足している。この構図は変えていない（Web に揃えるかは別に決める）。傾きの量（[Suspension.cpp](../native/src/Suspension.cpp) の係数）も Rapier に合わせていない。
-- API の撮影結果の `view.rollDeg` は視線まわりの傾き（度）。カメラの左側が上がる向きが正で、`state.driver.physics.rollRad` と同じ向き。正規化した基底から求め、0.0001° に丸める（水平な車体のピッチだけで出る 1e-7° 程度の誤差を 0 にするため）。
+- API の撮影結果の `view.rollDeg` は視線まわりの傾き（度）。カメラの左側が上がる向きが正で、`state.driver.physics.rollRad` と同じ向き。正規化した基底から求め、double で 0.0001° に丸める（水平な車体のピッチだけで出る 1e-7° 程度の誤差を 0 にするため。float で丸めると JSON に 1.9522000551223755 のような桁が残った）。画面の右の軸に高さが無い（|right.y| < 1e-6）ときは 0 を返す。真下に近い調査カメラでは `Projection` が東向きの固定軸に切り替え、注視点が目の真下からわずかに南へずれると上の軸が南を向くので、atan2 が同じ北が上の絵を −180 と読んでいた（高さ 100 m で 0.55 mm 南、レビューで見つかった）。
 
 検証（M2 Max、`claude/mac-15a-cabin`）:
 
-- `drive-tests` の `checkCockpitCamera`: 水平な車体では目が旧式（位置 − 左 × 0.37 − 前 × 0.07305、高さ + 1.21125）と 1 mm 以内、視線の y 成分が −1.55/√(16² + 1.55²)。ロール 0.05・ピッチ 0.03 rad で目が「車体行列 × DriverEye」と 0.1 mm 以内、上が車体の +Y。ピッチ −0.03（加速の前上がり）で視線が上がる。ロール 0.05 rad の `rollDeg` が 2.8〜2.95°。運転席から撮った調査カメラと追従カメラは 0。`checkProjection` で上を視線まわりに 10° 回すと像が同じ角度回ることも確かめる。
-- [cabin.jsonl](../native/tests/cabin.jsonl)（丸の内二丁目、昼、交通なし）: 加速 2 秒でピッチ −0.0158 rad、制動 40 tick で +0.0253 rad、旋回（舵 0.6 で 1 秒）でロール 0.0339 rad・`rollDeg` 1.9522。加速・制動のピッチは変更前と同じ値。加速と制動の 2 枚で、計器盤とハンドルの 2 領域（500×150+250+620、420×200+1100+880）は fuzz 6% で差 0 px（変更前は 15 px と 435 px）。地平線だけが制動で上がった。計画の 1.5 秒の旋回は変更前後とも店先に接触したので 1 秒にした。前の命令の入力は保持されるので、制動ではアクセル 0、旋回ではブレーキ 0 を明示する。
+- `drive-tests` の `checkCockpitCamera`: 水平な車体では目が旧式（位置 − 左 × 0.37 − 前 × 0.07305、高さ + 1.21125）と 1 mm 以内、視線の y 成分が −1.55/√(16² + 1.55²)。傾いた車体の 4 例（ロール 0.05・ピッチ 0.03、ピッチ −0.03、マウスの左右 0.4 rad、後方視点）で、目が「車体行列 × DriverEye」と 0.1 mm 以内、上が車体の +Y、視線が「車体行列 × yaw(左右 + 後方なら π) × 見下ろし」と 1e-5 以内、視線と車体の +Y の内積が見下ろしの y 成分と 1e-5 以内。後方視点では車内を描かない。ロール 0.05 rad の `rollDeg` が 2.8〜2.95°、同じロールの後方視点は符号だけ反転（ピッチ 0 なら式の上で対称、差 1e-3° 以内）。運転席から撮った調査カメラと追従カメラは 0。`checkView` で真下を向くカメラ（注視点が 0.5 mm 南・北・真下）も 0。`checkProjection` で上を視線まわりに 10° 回すと像が同じ角度回ることも確かめる。
+- この検査が効くことは、実装をわざと壊して確かめた（`Driving.cpp` を書き換えて `drive-tests` を流し、元に戻した）: 旧来の「注視点をピッチ × 14 m 下げる」補正を残す、ピッチを二重に掛ける、後方視点の π を落とす、の 3 通りとも視線の検査で落ちた。以前の検査（ピッチ −0.03 で視線が 0.02 以上上がる）は、ピッチが全く乗らない場合しか落とせなかった。
+- [cabin.jsonl](../native/tests/cabin.jsonl)（丸の内二丁目、昼、交通なし。`just check-mac-cabin` で実行し、応答とログのスキーマ、旋回の `rollDeg` > 1°、直進の ±0.5° 以内を [CheckCabin.cmake](../native/tests/CheckCabin.cmake) が検査する）: 加速 2 秒でピッチ −0.0158 rad、制動 40 tick で +0.0253 rad、旋回（舵 0.6 で 1 秒）でロール 0.0339 rad・`rollDeg` 1.9522。加速・制動のピッチは変更前と同じ値。加速と制動の 2 枚で、計器盤とハンドルの 2 領域（500×150+250+620、420×200+1100+880）は fuzz 6% で差 0 px（変更前は 15 px と 435 px）。地平線だけが制動で上がった。計画の 1.5 秒の旋回は変更前後とも店先に接触したので 1 秒にした。前の命令の入力は保持されるので、制動ではアクセル 0、旋回ではブレーキ 0 を明示する。
 - [night.jsonl](../native/tests/night.jsonl) の `marunouchi-rain`（水平な路面の運転席）: 目の高さの差は 3.8 µm（`DriverEye` の y 0.3512537 と旧直書き 0.35125 の差）。2,073,600 px のうち 3% を超えて違うのは 135 px（RMSE 0.26%）。夜の追従視点は画素一致。
 - 直接描画（`TOKYO_RENDERER=direct`）と Metal 4 の cabin 3 枚は fuzz 4% で一致。傾いた旋回の構図でも両経路の可視判定に差は無かった。
 - 残り: [Drive.metal](../native/src/Drive.metal) の `glassDrops` は視線をヨーだけの車体座標に直すので、車体が傾くと雨粒の格子がガラスに対してピッチ角だけずれる。ずれの量は測っておらず、式からの見積もり（制動 0.025 rad、ガラスまで約 1 m で約 2.5 cm。変更前もピッチ × 14 の補正で同じ程度ずれていたはず）。雨の昼に加速と制動で撮った 2 枚では目立たなかった（目視のみ）。ガラスとワイパーの直書きを外す 15-B で、`CabinLayout` と一緒に車体の基底を渡して直す。

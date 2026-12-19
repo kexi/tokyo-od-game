@@ -62,10 +62,15 @@ Json frameView(Frame& frame, const City& city, int width, int height, const Json
     }
     // Lean about the line of sight, signed like the body's roll: the camera's left side up. Read
     // from the squared basis rather than camera.up, which need not be square to the view.
-    // Rounded to 0.0001 degrees so that float noise on a pitched but level body reads as 0, and
+    // A right axis with no height leaves only 0 or a half turn, and no camera here turns upside
+    // down. Not left to atan2: Projection's fixed east axis for a camera a hair off plumb puts
+    // top a hair south of the sight, and atan2 then read the same north-up picture as -180.
+    // Rounded to 0.0001 degrees so that float noise on a pitched but level body reads as 0; in
+    // double, so the JSON carries the rounded digits rather than a float's widened tail, and
     // adding zero turns the remaining -0 into 0.
-    const float lean = float(std::atan2(-lens.right.y, lens.top.y) / rad);
-    const float rollDeg = std::round(lean * 1e4f) / 1e4f + 0.f;
+    const bool upright = std::abs(lens.right.y) < 1e-6f;
+    const double lean = upright ? 0 : std::atan2(double(-lens.right.y), double(lens.top.y)) / rad;
+    const double rollDeg = std::round(lean * 1e4) / 1e4 + 0.;
     Json result = {{"eye", geodetic(frame.camera.eye)},
                    {"lookAt", geodetic(frame.camera.target)},
                    {"fov", frame.camera.fov},
