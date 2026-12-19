@@ -109,7 +109,9 @@ export class DriveControls {
     const speed = Math.abs(v) + Math.max(0, longitudinal * dt);
     const lock = Math.atan2(corner * WHEELBASE, speed * speed);
     const target = Math.min(lock, Math.max(-lock, wheel));
-    const angle = this.steer + (target - this.steer) * (1 - Math.exp(-8 * dt));
+    // The road wheels follow the driver's wheel at steerResponse (/s): the same rule as the Mac
+    // version's Vehicle.cpp reads from vehicleRules.json.
+    const angle = this.steer + (target - this.steer) * (1 - Math.exp(-rules.steerResponse * dt));
     this.steer = Math.min(lock, Math.max(-lock, angle));
   }
 }

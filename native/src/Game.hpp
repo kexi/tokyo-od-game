@@ -1,4 +1,5 @@
 #pragma once
+#include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "Traffic.hpp"
 #include <deque>
@@ -220,6 +221,8 @@ struct Game {
     void reset(Point p, Point dir = {1, 0});
     void update(float elapsed);
     void guideTo(const Place& place, bool timed = false, bool returning = false);
+    // Applies a tokyo-open-drive:// link and says what it did; returns the outcome for the log.
+    string openLink(const Link& link);
     void stopGuide();
     void say(string text, bool alert = false, float duration = 3.3f);
     void setLive(Live live);
@@ -271,6 +274,7 @@ struct Game {
     void nextDay();
     void talk();
     void pauseAt(Screen next);
+    void departFrom(const Place& place, int startIndex = 0);
 };
 Ticket speedTicket(int excess, bool deck);
 string duration(float seconds);

@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(TokyoOpenDrive VERSION 0.1.0 LANGUAGES CXX)
+# One version for both editions: the Web game's package.json (also the app's CFBundleShortVersionString).
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../package.json" package_json)
+string(JSON package_version GET "${package_json}" version)
+project(TokyoOpenDrive VERSION ${package_version} LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../package.json")
 
 if(NOT APPLE)
     message(FATAL_ERROR "Tokyo Open Drive requires macOS and a Metal GPU")
@@ -70,7 +74,7 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
 add_library(drive STATIC
     src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/City.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Facade.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
-    src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetPlan.cpp src/Waterways.cpp src/RiverCrossings.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
@@ -157,6 +161,8 @@ add_custom_target(package-mac ALL
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/data/" "${resources}/data/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/public/models/" "${resources}/models/"
     COMMAND /usr/bin/rsync -a --delete "${ROOT}/assets/" "${resources}/assets/"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/release.txt" "-DVERSION=${PROJECT_VERSION}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/ReleaseInfo.cmake"
     COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"

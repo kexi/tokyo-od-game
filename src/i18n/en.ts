@@ -27,6 +27,8 @@ export const en: Messages = {
   "title.credits": "Credits & licenses",
   "title.source": "Source code",
   "title.keys": "W/↑ accelerate · S/↓ brake/reverse · A D/← → steer · Space parking brake · R reset",
+  "title.release": "Version {version} ({commit}) · released {date}",
+  "title.releaseNoDate": "Version {version} ({commit})",
   "title.rotate": "📱↻ Turn your device sideways",
 
   "ai.reason.ios": "not enough memory on iOS",

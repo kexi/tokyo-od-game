@@ -4,6 +4,7 @@ okf_version: "0.2"
 
 # ナレッジ索引
 
+- [バージョン番号とリリース日の表示](release-version.md) - Web 版と Mac アプリのタイトル画面と出典に、package.json のバージョン・ビルドしたコミット・リリース日（コミットの committer date を日本時間の日付にしたもの）を 1 行で出す。ビルド時に git から読む（scripts/releaseInfo.ts → `__RELEASE__`）
 - [車の旋回、制動、接地と衝突を検証する](vehicle-physics.md) - Mac 版と Web 版の走行モデル、勾配と雨の影響、4 輪の支持、壁・合流・後退の再現試験。
 
 - [広域地図（走行中に 23 区の地図を広く見る）](wide-map.md) - Shift+O かツールバーの「広域地図」で開く dialog#wide-map（src/game/wideMap.ts）。スタート画面と共有した標準地図（tileMap.ts）に自車・カーナビの経路・目的地・自宅・駅・ランドマーク・都市高速の入口・拡大時のスポットを描き、開いている間はゲームを止める。タップか検索で選んだ場所を目的地にするか、そこへ移動する

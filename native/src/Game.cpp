@@ -177,6 +177,64 @@ void Game::setScreen(Screen next) {
         setQuery("");
     }
 }
+void Game::departFrom(const Place& place, int startIndex) {
+    home = place;
+    start = startIndex;
+    stopGuide();
+    didMove = false;
+    parked.reset();
+    walking = false;
+    driver.halt();
+    relocation = place;
+    say(place.name + " から出発します");
+}
+string Game::openLink(const Link& link) {
+    // An accident report or the parking warden must be answered first, as with the keys.
+    if (screen == Screen::Report || screen == Screen::Parking) {
+        say("いまはリンクを開けません", true);
+        return "busy";
+    }
+    if (link.moment && *link.moment != prefs.moment) {
+        prefs.moment = *link.moment;
+        refresh = true;
+    }
+    if (link.weather) {
+        prefs.weather = *link.weather;
+        driver.wipers = prefs.rain(environment.weather) > 0 ? 1 : 0;
+    }
+    if (link.kind == Link::Kind::Open)
+        return "open";
+    Place place;
+    if (link.at) {
+        place.p = project(link.at->lon, link.at->lat);
+        const auto* town = catalog.town(place.p);
+        if (!town) {
+            say("23区の外の地点は開けません", true);
+            return "outside";
+        }
+        place.name = !link.name.empty() ? link.name : town->name;
+        place.category = "point";
+    } else {
+        const auto hits = catalog.search(position(), link.query);
+        if (hits.empty()) {
+            say("「" + link.query + "」が見つかりません", true);
+            return "no_match";
+        }
+        place = catalog.places.at(hits.front());
+    }
+    // From the title (or a page opened over it) a start stays on the title, as 移動 does there.
+    const bool onTitle = screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    if (link.kind == Link::Kind::Start) {
+        departFrom(place);
+        setScreen(onTitle ? Screen::Title : Screen::Road);
+        return "start";
+    }
+    if (onTitle)
+        action(Action::Start);
+    guideTo(place);
+    setScreen(Screen::Road);
+    return "route";
+}
 void Game::pauseAt(Screen next) {
     if (screen == next) {
         setScreen(previous);
@@ -405,17 +463,8 @@ void Game::action(Action a, int n) {
         if (!typing() || n < 0 || n >= rows())
             break;
         if (screen == Screen::Locations) {
-            const Place place = item(n);
-            home = place;
-            start = choices[n] < 0 ? -1 - choices[n] : 0;
-            stopGuide();
-            didMove = false;
-            parked.reset();
-            walking = false;
-            driver.halt();
-            relocation = place;
+            departFrom(item(n), choices[n] < 0 ? -1 - choices[n] : 0);
             setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
-            say(place.name + " から出発します");
         } else {
             guideTo(item(n));
             setScreen(Screen::Road);
