@@ -20,14 +20,24 @@ foreach(key POLE_SPACING MAX_SPAN POLE_SETBACK FURNITURE_CLEARANCE CROSSWALK_CLE
         SPAN_ROADSIDE TRANSFORMER_SHARE CLOSURE_SHARE DROP_SHARE SAG_RATIO ARTERIAL_FROM)
     pole_number(${key} poleAssumptions "const ${key}:[^=]*= [{][ \r\n]+value: ([0-9.]+),")
 endforeach()
+# Each entry of an object value is `name: number`. Why not take the fields the pattern finds and leave
+# the rest: an entry written as an expression (`1 / 10`), a negative or a name with a digit in it would
+# give its first number or a cut-off name without a word, and the Mac edition alone would plan with it.
+# Whatever is left once the fields and their separators are taken out stops the build instead.
 foreach(key BAND_RULE CROSSING_HEIGHT ROAD_OCCUPANCY WIRE_SEPARATION DROP_LINE)
     string(REGEX MATCH "const ${key}:[^=]*= [{][ \r\n]+value: [{]([^}]*)[}]" found "${poleAssumptions}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read ${key} from polesAssumptions")
     endif()
-    string(REGEX MATCHALL "[a-zA-Z]+: [0-9.]+" fields "${CMAKE_MATCH_1}")
+    set(body "${CMAKE_MATCH_1}")
+    string(REGEX MATCHALL "[a-zA-Z]+: [0-9.]+" fields "${body}")
     if(NOT fields)
         message(FATAL_ERROR "No fields in ${key}")
+    endif()
+    string(REGEX REPLACE "[a-zA-Z]+: [0-9.]+" "" rest "${body}")
+    string(REGEX REPLACE "[ \t\r\n,]" "" rest "${rest}")
+    if(NOT rest STREQUAL "")
+        message(FATAL_ERROR "Cannot read ${key} from polesAssumptions: '${rest}' is not `name: number`")
     endif()
     foreach(field IN LISTS fields)
         string(REGEX MATCH "([a-zA-Z]+): ([0-9.]+)" found "${field}")
