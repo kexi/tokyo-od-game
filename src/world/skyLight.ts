@@ -69,6 +69,12 @@ export const hex = (h: number): Rgb => ({
 export const nightFactorAt = (elevation: number): number => smoothstep(-elevation, -2, 8);
 
 /**
+ * How dark (nightFactorAt) it is when a car's automatic lamps come on: the sun about 1.3° below
+ * the horizon. Rain turns them on at any hour. The Mac app reads this value (native/SkyRules.cmake).
+ */
+export const LAMPS_NIGHT = 0.25;
+
+/**
  * Relative optical air mass towards the sun (Kasten & Young 1989): 1 overhead, ~5.6 at 10°, ~38 on
  * the horizon. Below −1° the sun is gone, so it is held there.
  */

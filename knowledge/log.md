@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- [Mac 版のゲームの時計と日付](mac-game-clock.md) を追加。Mac 版の「いまの日付と時刻」を Game::moment() にまとめ、API の configure に hour と date を足した。灯火の暗さを Web の nightFactor と LAMPS_NIGHT にそろえ、日付で季節が変わる Web の太陽位置を採らなかった理由を記録した。
 - [遊べる範囲（23 区と千葉市中央区）と、地域ごとのデータの作り方](play-area.md) を追加。千葉市中央区（千葉駅）を遊べる範囲に足し、範囲を playArea.ts にまとめ、データのスクリプトに --region を足した。千葉県警の JARTIC の一方通行の向きと自動車道の速度の書き方の違いを記録した。
 - **Update**: [鉄道の高架](rail-viaducts.md) に直しの後の確認（車道の柱 0、道路をふさぐ壁 0）を追記した。
 - **Update**: [鉄道の高架](rail-viaducts.md) に Mac での画面確認（4 か所、柱が車道に立つ・壁が街路をふさぐ所）を追記した。
