@@ -2067,6 +2067,13 @@ int main(int argc, char** argv) try {
         return 1;
     const fs::path root = argv[1];
     const Catalog catalog(root);
+    const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    if (trips) {
+        Trace::begin({}, root, "check-pilot-trips");
+        checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
+        Trace::end(0);
+        return 0;
+    }
     const string option = argc == 3 ? argv[2] : "";
     const bool sweep = option == "--measure-physics";
     const bool offline = option == "--measure-offline-routes";

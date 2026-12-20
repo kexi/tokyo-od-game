@@ -69,6 +69,54 @@ int laneOf(const Road& road, int sign, float side) {
     return best;
 }
 
+Step onward(const Graph& graph, Step step) {
+    const auto& node = graph.nodes[graph.roads[step.edge].endNode(step.sign)];
+    const bool through = node.out.size() == 2;
+    if (!through)
+        return {};
+    const Step next = node.out[0].edge == step.edge ? node.out[1] : node.out[0];
+    const bool loop = next.edge == step.edge;
+    return loop ? Step{} : next;
+}
+std::optional<JunctionAhead> junctionAhead(const Graph& graph, Step step, float toEnd, float reach) {
+    float metres = toEnd;
+    // Pieces are 0.5 m or longer (Navigation.cpp split), so this many reach any junction in range.
+    const int pieces = int(reach / .5f) + 2;
+    for (int k = 0; k < pieces && metres < reach; ++k) {
+        const int node = graph.roads[step.edge].endNode(step.sign);
+        if (graph.nodes[node].junction())
+            return JunctionAhead{node, metres};
+        step = onward(graph, step);
+        if (!step)
+            return std::nullopt;
+        metres += graph.roads[step.edge].length();
+    }
+    return std::nullopt;
+}
+
+namespace {
+// Counted lanes stay comparable from one piece to the next of a street where its lanes are laid out
+// alike: the same number, width and place. Where they change (a lane added or dropped, the street
+// widened) the lane is counted afresh, as main.ts counts afresh on a new segment. Why a tolerance:
+// the fitted widths of neighbouring pieces differ by centimetres, under which no car changes lanes.
+constexpr float sameLaneM = .05f;
+bool alike(const Road& a, int signA, const Road& b, int signB) {
+    const bool count = a.lanes(signA) == b.lanes(signB);
+    const bool width = std::abs(a.laneWidth(signA) - b.laneWidth(signB)) < sameLaneM;
+    const bool place = std::abs(a.laneOffset(signA, 0) - b.laneOffset(signB, 0)) < sameLaneM;
+    return count && width && place;
+}
+// laneChangeSide's "the same segment": the same piece the same way, or the next piece of the street
+// in the way the car goes, its lanes laid out alike.
+bool sameStreet(const Graph& graph, const SignalLaw::HeldLane& held, const SignalLaw::HeldLane& now) {
+    const bool samePiece = held.edge == now.edge && held.sign == now.sign;
+    if (samePiece)
+        return true;
+    const bool next = onward(graph, {held.edge, held.sign}) == Step{now.edge, now.sign};
+    return next && alike(graph.roads[held.edge], held.counting, graph.roads[now.edge], now.counting);
+}
+} // namespace
+
 SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     SignalEvents events;
     if (sample.jumped)
@@ -83,13 +131,15 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     const int dir = align > 0 ? 1 : -1;
     const int travel = m.step.sign * dir;
     // A junction is watched from TURN_WATCH_M before its node, while the car runs along the street.
+    // Why along the street to the junction, not to the end of the piece: on the last piece before a
+    // junction, 1 m long, the watch began only there, and a side street that met the main line at 45°
+    // just before it began it first (押上: straight on was judged a left turn 25 m on).
     const bool watching = road && std::abs(align) > law::turnWatchAlign;
     if (watching && !turnWatch) {
-        const int node = road->endNode(travel);
-        const float toNode = dir > 0 ? road->length() - m.along : m.along;
-        const bool junction = graph.nodes[node].junction();
-        if (junction && toNode < law::turnWatchM)
-            turnWatch = Watch{along * float(dir), graph.nodes[node].p, sample.seconds};
+        const float toEnd = dir > 0 ? road->length() - m.along : m.along;
+        const auto ahead = junctionAhead(graph, {m.step.edge, travel}, toEnd, law::turnWatchM);
+        if (ahead)
+            turnWatch = Watch{along * float(dir), graph.nodes[ahead->node].p, sample.seconds};
     }
     const bool judged = turnWatch && distance(sample.p, turnWatch->node) > law::turnJudgedM;
     if (judged) {
@@ -98,39 +148,64 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
                                  distance(sample.p, turnWatch->node)};
         turnWatch.reset();
     }
-    // isInTurn: within TURN_JUDGED_M of the node on a street that leaves the approach other than
-    // straight on (a slight bend to the right too), no lane is counted.
-    const Point roadAlong = along * (align >= 0 ? 1.f : -1.f);
-    const bool turning = road && turnWatch && distance(sample.p, turnWatch->node) <= law::turnJudgedM &&
-                         turnClass(turnWatch->in, roadAlong) != Turn::Straight;
-    std::optional<HeldLane> counted;
-    const bool counting = road && sample.kmh > law::laneCountKmh && !turning &&
-                          road->lanes(m.step.sign) >= 2 && std::abs(align) > law::laneAlong;
-    // laneCountedIn: the road's own lanes, counted from the left of the way the car goes (lateral *
-    // sign(align)). Why not the lanes of `travel`: against a one-way street there are none, and the
-    // Web build counts that street's lanes mirrored.
-    if (counting)
-        counted = HeldLane{m.step.edge, travel, laneOf(*road, m.step.sign, m.side * float(dir))};
-    // laneChangeSide: on the same road the same way, from one of its lanes to another.
-    const auto isLane = [&](int lane) { return lane >= 0 && lane < road->lanes(m.step.sign); };
-    const bool changed = counted && laneHeld && laneHeld->edge == counted->edge &&
-                         laneHeld->sign == counted->sign && laneHeld->lane != counted->lane &&
-                         isLane(laneHeld->lane) && isLane(counted->lane);
-    if (changed)
-        events.lane = LaneChanged{counted->lane < laneHeld->lane ? -1 : 1, laneHeld->lane, counted->lane,
-                                  counted->edge, m.side};
+    const auto counted = count(graph, sample);
+    if (counted)
+        events.lane = change(graph, *counted, m.side);
     laneHeld = counted;
     return events;
 }
 
-SignalSample routeSample(const Graph& graph, const Route& route, float at, float kmh, float seconds) {
-    const Point p = route.sample(at);
+std::optional<SignalLaw::HeldLane> SignalLaw::count(const Graph& graph, const SignalSample& sample) const {
+    const auto& m = sample.road;
+    if (!m)
+        return std::nullopt;
+    const auto& road = graph.roads[m.step.edge];
+    const Point along = road.direction(m.step.sign);
+    const float align = dot(sample.facing, along);
+    const int dir = align > 0 ? 1 : -1;
+    // isInTurn: within TURN_JUDGED_M of the node on a street that leaves the approach other than
+    // straight on (a slight bend to the right too), no lane is counted.
+    const Point roadAlong = along * (align >= 0 ? 1.f : -1.f);
+    const bool turning = turnWatch && distance(sample.p, turnWatch->node) <= law::turnJudgedM &&
+                         turnClass(turnWatch->in, roadAlong) != Turn::Straight;
+    const bool runsAlong = sample.route || std::abs(align) > law::laneAlong;
+    const bool counting =
+        sample.kmh > law::laneCountKmh && !turning && road.lanes(m.step.sign) >= 2 && runsAlong;
+    if (!counting)
+        return std::nullopt;
+    // laneCountedIn: the road's own lanes, counted from the left of the way the car goes (lateral *
+    // sign(align)). Why not the lanes of `travel`: against a one-way street there are none, and the
+    // Web build counts that street's lanes mirrored.
+    return HeldLane{m.step.edge, m.step.sign * dir, laneOf(road, m.step.sign, m.side * float(dir)),
+                    m.step.sign};
+}
+
+std::optional<LaneChanged> SignalLaw::change(const Graph& graph, const HeldLane& now, float side) const {
+    // laneChangeSide: on the same street the same way, from one of its lanes to another.
+    const int lanes = graph.roads[now.edge].lanes(now.counting);
+    const auto isLane = [&](int lane) { return lane >= 0 && lane < lanes; };
+    const bool changed = laneHeld && sameStreet(graph, *laneHeld, now) && laneHeld->lane != now.lane &&
+                         isLane(laneHeld->lane) && isLane(now.lane);
+    if (!changed)
+        return std::nullopt;
+    return LaneChanged{now.lane < laneHeld->lane ? -1 : 1, laneHeld->lane, now.lane, now.edge, side};
+}
+
+int SignalLaw::crossing(const Graph& graph, const SignalSample& sample) const {
+    const auto counted = count(graph, sample);
+    const auto changed = counted ? change(graph, *counted, sample.road.side) : std::nullopt;
+    return changed ? changed->side : 0;
+}
+
+SignalSample routeSample(const Graph& graph, const Route& route, float at, float kmh, float seconds,
+                         float aside) {
     const Point facing = route.tangent(at);
+    const Point p = route.sample(at) + left(facing) * aside;
     const auto step = route.stepAt(at);
     const Road* under = step ? &graph.roads[step.edge] : nullptr;
     const float y = under ? under->height(p) + under->pavementLift() : 0.f;
     const int layer = under ? under->layer() : 0;
-    SignalSample sample{p, facing, {}, kmh, seconds, false};
+    SignalSample sample{p, facing, {}, kmh, seconds, false, true};
     const auto m = graph.locate(p, lawLocateM, facing, y, false, layer);
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     if (onRoad)
@@ -213,18 +288,65 @@ void addMerges(const Graph& graph, const Route& route, float along, vector<Signa
 }
 } // namespace
 
+namespace {
+// The piece and the lane a sample lies in, as the check counts it (-1: no road).
+std::pair<int, int> laneUnder(const Graph& graph, const SignalSample& sample) {
+    const auto& m = sample.road;
+    if (!m)
+        return {-1, 0};
+    const auto& road = graph.roads[m.step.edge];
+    const float dir = dot(sample.facing, road.direction(m.step.sign)) > 0 ? 1.f : -1.f;
+    return {m.step.edge, laneOf(road, m.step.sign, m.side * dir)};
+}
+// The replay looks every metre of the route, and every 5 cm of a metre over which the piece or the
+// lane under the route changes. Why finer there: the check looks every tick (5–14 cm), and the path
+// eases across a seam where the lanes change within a metre of it (西新宿: a lane line crossed 0.3 m
+// before the seam was never looked at, and the car was booked there). Why not 5 cm everywhere: a
+// replay of a 5 km route would take tens of milliseconds at a survey swap.
+constexpr float replayStepM = 1, replayFineM = .05f;
+// The lanes are also counted MOVING_ACROSS_M to either side of the route: the car runs that close
+// to it before its offset is signalled as a move across (pilotIndicator), and where the route passes
+// a lane line by less (at a seam it may cross right on the seam) the car crosses or not by its own
+// error (a car 6 cm right of the route was in the other lane for 0.3 m and was booked).
+constexpr std::array<float, 3> replayAside{0, law::movingAcrossM, -law::movingAcrossM};
+} // namespace
+
 vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, SignalLaw law, float along) {
     vector<SignalSpan> spans;
     if (route.empty())
         return spans;
     // A speed that counts lanes: a lane change at any speed is signalled, as it may be counted.
     const float kmh = law::laneCountKmh + 1;
-    const float start = std::max(0.f, along);
-    const int count = int(route.length() - start);
-    for (int k = 0; k <= count; ++k) {
-        const float s = start + float(k);
-        const auto sample = routeSample(graph, route, s, kmh, s);
-        const auto events = law.step(graph, sample);
+    const float start = std::max(0.f, along), end = route.length();
+    // The check on the route itself judges turns and counts lanes; its copies to either side only
+    // count lanes.
+    std::array<SignalLaw, 3> laws{law, law, law};
+    using Samples = std::array<SignalSample, 3>;
+    const auto sampleAt = [&](float s) {
+        Samples samples;
+        for (size_t k = 0; k < laws.size(); ++k)
+            samples[k] = routeSample(graph, route, s, kmh, s, replayAside[k]);
+        return samples;
+    };
+    const auto changesLane = [&](const Samples& a, const Samples& b) {
+        bool changes = false;
+        for (size_t k = 0; k < a.size(); ++k)
+            changes |= laneUnder(graph, a[k]) != laneUnder(graph, b[k]);
+        return changes;
+    };
+    const auto addLane = [&](float s, const SignalSample& sample, const LaneChanged& lane) {
+        const auto& road = graph.roads[sample.road.step.edge];
+        const float lead = std::max(law::signalBeforeM, law::signalLeadS * float(road.limit) / 3.6f);
+        spans.push_back({s - lead, s + law::laneCrossingM, s, lane.side, SignalSpan::Changing});
+    };
+    const auto look = [&](float s, const Samples& samples) {
+        for (size_t k = 1; k < laws.size(); ++k) {
+            const auto aside = laws[k].step(graph, samples[k]);
+            if (aside.lane)
+                addLane(s, samples[k], *aside.lane);
+        }
+        const auto& sample = samples[0];
+        const auto events = laws[0].step(graph, sample);
         if (events.turn) {
             const int side = pilotTurnSide(events.turn->degrees);
             const float node =
@@ -232,11 +354,22 @@ vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, Signal
             if (side)
                 spans.push_back({node - law::signalBeforeM, s, node, side, SignalSpan::Turning});
         }
-        if (events.lane) {
-            const auto& road = graph.roads[sample.road.step.edge];
-            const float lead = std::max(law::signalBeforeM, law::signalLeadS * float(road.limit) / 3.6f);
-            spans.push_back({s - lead, s + law::laneCrossingM, s, events.lane->side, SignalSpan::Changing});
+        if (events.lane)
+            addLane(s, sample, *events.lane);
+    };
+    auto previous = sampleAt(start);
+    look(start, previous);
+    for (float s = start; s < end;) {
+        const float next = std::min(end, s + replayStepM);
+        const auto samples = sampleAt(next);
+        const int fine = changesLane(previous, samples) ? int((next - s) / replayFineM) : 0;
+        for (int k = 1; k < fine; ++k) {
+            const float f = s + float(k) * replayFineM;
+            look(f, sampleAt(f));
         }
+        look(next, samples);
+        previous = samples;
+        s = next;
     }
     // After the replay's: where the two disagree on a stretch, the replay measured as the check does.
     addJunctions(graph, route, along, spans);
@@ -244,15 +377,49 @@ vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, Signal
     return spans;
 }
 
+namespace {
+// Where the route crosses a lane line inside a turn's span, the lane change's side shows from this
+// far before the crossing to this far after it (metres along the route), the turn's before and after.
+// The route keeps the leftmost lane, so where a lane is added on the left before a right turn it moves
+// left, and the check counts that move against the left indicator while the right one was on
+// (check-mac-trips: booked 0.3 m into the wider piece). Why not leave the turn first, as autoDriver.ts
+// laneSignal does: the Web build's lane plan takes the turn's lane and never moves the other way before it.
+// Why these lengths: the car crosses where the route does within a few metres (the ease at a seam is 4–8 m
+// long), and the turn's side, shown over the rest of its span, is still seen while its junction is
+// watched. They are margins of this build's path, not thresholds of the rule.
+constexpr float crossingBeforeM = 10, crossingAfterM = 5;
+
+// Of two lane changes whose spans cover `at`, the one to signal (plannedLaneChange: the crossing
+// ahead first, then the one behind): the next crossing, else the last one passed. Why not the first
+// span: a street fitted 18 m, 11 m, then 18 m wide moves the route right at one seam and left at the
+// next 34 m on, and the right change's 35 m after its crossing hid the left one.
+bool comesFirst(const SignalSpan& span, const SignalSpan& than, float at) {
+    const bool ahead = span.at >= at, thanAhead = than.at >= at;
+    if (ahead != thanAhead)
+        return ahead;
+    return ahead ? span.at < than.at : span.at > than.at;
+}
+} // namespace
+
 int pilotSide(const vector<SignalSpan>& spans, float at, int drift) {
     std::array<const SignalSpan*, 3> covering{};
+    const SignalSpan* crossing = nullptr;
     for (const auto& span : spans) {
         const bool covers = span.from <= at && at <= span.to;
         auto& first = covering[span.cause];
-        if (covers && !first)
+        const bool laterChange =
+            covers && first && span.cause == SignalSpan::Changing && comesFirst(span, *first, at);
+        if ((covers && !first) || laterChange)
             first = &span;
+        const bool aroundCrossing = span.cause == SignalSpan::Changing && span.at - crossingBeforeM <= at &&
+                                    at <= span.at + crossingAfterM;
+        if (aroundCrossing && !crossing)
+            crossing = &span;
     }
     const auto* turn = covering[SignalSpan::Turning];
+    const bool crossingInTurn = turn && crossing && turn->from <= crossing->at && crossing->at <= turn->to;
+    if (crossingInTurn)
+        return crossing->side;
     if (turn)
         return turn->side;
     const auto* change = covering[SignalSpan::Changing];

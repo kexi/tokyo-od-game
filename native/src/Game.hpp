@@ -267,6 +267,8 @@ struct Game {
     // in Guidance, so a new route does not restart it.
     float moveOff = 0;
     float hornHeld = 0;
+    // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
+    Match lawRoad(Point p, Point d) const;
     void checkSignals(const Match& m, float kmh, bool jumped);
     SignalRecord signalRecord(const SignalSample& sample) const;
     void forgetSignals();

@@ -138,6 +138,12 @@ SignalRecord Game::signalRecord(const SignalSample& sample) const {
     record.sideM = sample.road.side;
     return record;
 }
+Match Game::lawRoad(Point p, Point d) const {
+    const auto& graph = city->graph;
+    const auto m = graph.locate(p, lawLocateM, d, driver.car.height, false, driver.layer);
+    const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
+    return onRoad ? m : Match{};
+}
 void Game::checkSignals(const Match& m, float kmh, bool jumped) {
     const SignalSample sample{driver.car.p, direction(), m, kmh, seconds, jumped};
     const auto events = signalLaw.step(city->graph, sample);
@@ -225,7 +231,7 @@ void Game::checkRules(const Pose& before, float dt) {
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
-    checkSignals(onRoad ? m : Match{}, kmh, jumped);
+    checkSignals(lawRoad(car.p, d), kmh, jumped);
     if (!m)
         return;
     const auto& road = graph.roads[m.step.edge];
@@ -493,6 +499,18 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
         moveOff = 0;
     if (movedOff)
         signalledOff = false;
+    // A lane line the car is about to cross on its own (still turning out of a junction close behind
+    // another, it ran 1.5 m wide of the route across a line the route never crossed): the side the
+    // check would count, from where the car will be in crossingLookS. Why not the route's spans
+    // alone: they are the route's, and the check judges the car. Why so short: it only has to be on
+    // when the check looks; the route's spans give the lead the rule asks for.
+    constexpr float crossingLookS = .5f;
+    const Point d = direction();
+    const Point next = driver.car.p + d * (driver.groundSpeed() * crossingLookS);
+    const SignalSample ahead{next, d, lawRoad(next, d), driver.groundSpeed() * 3.6f, seconds, false};
+    const int crossing = signalLaw.crossing(city->graph, ahead);
+    if (crossing)
+        return crossing;
     // laneSignal's move across: on a road of two lanes or more each way, the path's side once the car
     // is more than MOVING_ACROSS_M off it.
     int drift = 0;
