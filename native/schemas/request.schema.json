@@ -285,6 +285,12 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "description": "Day in Japan, YYYY-MM-DD; the weekday follows from it. Default 2026-06-15 (a Monday)"
         },
+        "tideM": {
+          "type": ["number", "null"],
+          "minimum": -1.5,
+          "maximum": 1.5,
+          "description": "Tide in metres above the mean water level, held until null. The API never downloads the JMA tide table, so without it the water is at the mean"
+        },
         "camera": {
           "enum": ["chase", "cockpit", "hood", "overhead", "far"]
         },
@@ -514,6 +520,10 @@
         "streetAudit": {
           "type": "boolean",
           "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
+        },
+        "poleSites": {
+          "type": "boolean",
+          "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
         },
         "trees": {
           "type": "boolean",

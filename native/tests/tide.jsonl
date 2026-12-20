@@ -1,0 +1,12 @@
+{"op":"start","requestId":"drive"}
+{"op":"expect","path":"/water/tideM","eq":0}
+{"op":"expect","path":"/water/source","eq":"mean"}
+{"op":"configure","tideM":0.9,"requestId":"high-water"}
+{"op":"expect","path":"/water/tideM","gte":0.89,"lte":0.91}
+{"op":"expect","path":"/water/source","eq":"fixed"}
+{"op":"step","ticks":30}
+{"op":"expect","path":"/water/tideM","gte":0.89,"lte":0.91}
+{"op":"configure","tideM":null,"requestId":"back-to-mean"}
+{"op":"expect","path":"/water/tideM","eq":0}
+{"op":"expect","path":"/water/source","eq":"mean"}
+{"op":"shutdown"}

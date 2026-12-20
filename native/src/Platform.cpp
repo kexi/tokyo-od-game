@@ -115,9 +115,12 @@ struct Journey {
         }
         waitLive -= dt;
         if (game.streaming() && !live.valid() && waitLive <= 0) {
-            live = std::async(std::launch::async, [this, origin = Trace::current()] {
+            // The tide table of the game's year rides the live cycle: asked for once a year, so the
+            // 90 s refresh fetches it at most once whether it loads or fails.
+            const int tideYear = game.tides.wanted(game.moment().date.year).value_or(0);
+            live = std::async(std::launch::async, [this, tideYear, origin = Trace::current()] {
                 const TraceSpan span("live", {}, origin);
-                return stream.live();
+                return stream.live(tideYear);
             });
             waitLive = 90;
         }
@@ -158,7 +161,7 @@ struct Journey {
             }
         }
         const auto loc = game.position();
-        const bool moving = distance(loc, game.city->center) > 238;
+        const bool moving = distance(loc, game.city->center) > recentreDistance;
         // Tokyo's current time rebuilds every 5 minutes; a preset or the start-up region at once.
         // A new day rebuilds too: the weekday's regulations are baked into the city.
         const auto now = game.moment();

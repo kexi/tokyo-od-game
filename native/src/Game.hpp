@@ -5,6 +5,7 @@
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
+#include "Tide.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -258,6 +259,12 @@ struct Game {
     Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
+    // The tide tables the desktop fetched (none through the API), and a tide set through the API
+    // (configure tideM) over them.
+    tide::Tides tides;
+    std::optional<float> tideOverride;
+    // The tide at moment(), in metres above the mean level the water is built at.
+    float tideNow() const;
     Driver driver;
     Traffic traffic;
     Guidance guide;

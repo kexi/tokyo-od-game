@@ -76,6 +76,8 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    // Drawn only from this far off: the far model of something whose near parts end there.
+    float from = 0;
     // A street tree's kind and its own number in [0, 1), for its leaves through the year.
     std::optional<season::TreeKind> tree = std::nullopt;
     float look = 0;
@@ -175,6 +177,8 @@ struct Frame {
     // copied into the replay's 240 frames, and 1000 drops and a 320 × 180 field each would not fit.
     // A replayed frame therefore shows the glass as it is now, which the replay does not step.
     const RainSim* glass = nullptr;
+    // The tide in metres above the mean water level (Game::tideNow), for the tidal water.
+    float tide = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
     int wipers = 0, indicator = 0;
     // The wiper arms' swing, 0 parked to 1 at the top of the sweep (Driver::wiperSwing).
