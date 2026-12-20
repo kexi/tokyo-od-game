@@ -1278,6 +1278,8 @@ export const zh: Messages = {
     "来源：国土交通省 {site}“3D 城市模型（Project PLATEAU）东京都・神奈川县・埼玉县・千叶县”（建筑物 LOD1）与“3D 城市模型（Project PLATEAU）东京都”（道路 LOD2 的人行道与安全岛），经加工制作",
   "credits.plateau.drawn":
     "（外墙的窗户与颜色、人行道铺装与路缘石高度由游戏绘制。路面与高架的纹理由游戏程序生成，仅参考了桥梁模型的颜色与尺寸。）",
+  "credits.plateau.zones":
+    "来源：国土交通省 PLATEAU 网站“3D 城市模型（Project PLATEAU）千叶市”（城市规划决定信息 用途地域），经加工制作（为记录中没有用途地域的千叶市建筑物补上，供街区规则表使用）",
   "credits.link.plateauPolicy": "PLATEAU 网站政策",
   "credits.plateau.terms":
     "著作权人：制作各数据的地方公共团体。使用条件：{policy}（《公共数据利用规约》第1.0版，与 CC BY 4.0 兼容）。",
