@@ -85,7 +85,7 @@ const PROBE_DISTANCE = 30000;
 export const PROBE_RADIUS = 0.0065;
 /** Where the reader samples: the disc's centre and a ring at this share of the probe's radius. */
 export const TAP_RING = 0.6;
-const TAP_COUNT = 6;
+export const TAP_COUNT = 6;
 /** Exposed radiance of the disc from which the sun counts as seen, and at which fully. */
 const DISC_DIM = 30;
 const DISC_BRIGHT = 300;
@@ -112,14 +112,21 @@ export function sunOnScreen(direction: Vector3, camera: Camera, into = new Vecto
   return { uv: into, isInView: isInFront && isInside };
 }
 
+/** The sun's elevation (degrees) at which its disc has sunk out of sight, and from which it is whole. */
+export const DISC_SET = -0.5;
+export const DISC_UP = 2;
+/** The cloud (0 fair – 1 raining) from which it starts to take the disc away, and has taken it. */
+export const CLOUD_FROM = 0.15;
+export const CLOUD_FULL = 0.6;
+
 /**
  * How strong the flare is, 0 – 1, from what the probe saw (0 – 1), the sun's elevation (degrees)
  * and the cloud (0 fair – 1 raining). The disc sinks between +2° and −0.5°; cloud takes the disc
  * away well before the deck closes.
  */
 export function flareStrength(visibility: number, elevation: number, overcast: number): number {
-  const isUp = smooth(elevation, -0.5, 2);
-  const clear = 1 - smooth(overcast, 0.15, 0.6);
+  const isUp = smooth(elevation, DISC_SET, DISC_UP);
+  const clear = 1 - smooth(overcast, CLOUD_FROM, CLOUD_FULL);
   return Math.max(0, Math.min(1, visibility)) * isUp * clear;
 }
 
@@ -145,14 +152,44 @@ export const GHOSTS: ReadonlyArray<{
 ];
 
 /** The halo's radius round the sun (share of the picture's height) and its width. */
-const HALO_RADIUS = 0.42;
-const HALO_WIDTH = 0.018;
+export const HALO_RADIUS = 0.42;
+export const HALO_WIDTH = 0.018;
+/** How far the halo's red ring lies outside it and its blue ring inside, as a share of its radius. */
+export const HALO_SPLIT = 0.02;
 /** Exposed radiance at the brightest part of a ghost of gain 1, of the halo and of the starburst. */
-const GHOST_GAIN = 0.55;
-const HALO_GAIN = 0.12;
-const BURST_GAIN = 0.9;
-/** The lamps' ghosts at night (bloom.ts), as a share of the bloom chain's level they mirror. */
-const LAMP_GHOSTS = 0.5;
+export const GHOST_GAIN = 0.55;
+export const HALO_GAIN = 0.12;
+export const BURST_GAIN = 0.9;
+/** The lamps' ghosts at night (bloom.ts), as a share of the bloom chain's level they mirror… */
+export const LAMP_GHOSTS = 0.5;
+/** …from this night factor, and whole at this one. */
+export const GHOST_NIGHT_FROM = 0.3;
+export const GHOST_NIGHT_FULL = 0.9;
+
+/** A ghost's shape, in its radii: soft from GHOST_SOFT out to 1, its rim brighter from GHOST_RIM_FROM… */
+export const GHOST_SOFT = 0.86;
+export const GHOST_RIM_FROM = 0.35;
+/** …the centre at this share of the rim. */
+export const GHOST_CENTRE = 0.5;
+/** The aperture's hexagon: cos 30° and sin 30°, as its edge distance uses them. */
+export const HEX_COS = 0.866;
+export const HEX_SIN = 0.5;
+
+/**
+ * The starburst: |cos(BURST_SPIKES·angle + BURST_PHASE)|^BURST_SHARPNESS makes the six long spikes,
+ * the fine ones between (BURST_FINE, BURST_FINE_PHASE, BURST_FINE_SHARPNESS) are BURST_FINE_SHARE as
+ * bright; both fall off as BURST_CORE / (r + BURST_CORE) · exp(−r / BURST_REACH), tinted BURST_TINT.
+ */
+export const BURST_SPIKES = 3;
+export const BURST_PHASE = 0.35;
+export const BURST_SHARPNESS = 60;
+export const BURST_FINE = 9;
+export const BURST_FINE_PHASE = 1.1;
+export const BURST_FINE_SHARPNESS = 120;
+export const BURST_FINE_SHARE = 0.35;
+export const BURST_CORE = 0.012;
+export const BURST_REACH = 0.35;
+export const BURST_TINT: readonly [number, number, number] = [1, 0.95, 0.88];
 
 type F = Node<"float">;
 type V2 = Node<"vec2">;
@@ -160,7 +197,7 @@ type V2 = Node<"vec2">;
 /** Distance to a regular hexagon's edge, 1 on it (p in its radii; flat sides top and bottom). */
 function hexDistance(p: V2): F {
   const q = abs(p);
-  return max(q.x.mul(0.866).add(q.y.mul(0.5)), q.y).div(0.866);
+  return max(q.x.mul(HEX_COS).add(q.y.mul(HEX_SIN)), q.y).div(HEX_COS);
 }
 
 export type FlareSun = {
@@ -252,7 +289,10 @@ export class LensFlare implements StreetPass {
     const dt = Math.min(0.1, (now - this.lastMs) / 1000);
     this.lastMs = now;
     const isOn = GRAPHICS.settings.lensFlare === "on";
-    if (this.bloom) this.bloom.ghosts.value = isOn ? LAMP_GHOSTS * smooth(sun.night, 0.3, 0.9) : 0;
+    if (this.bloom)
+      this.bloom.ghosts.value = isOn
+        ? LAMP_GHOSTS * smooth(sun.night, GHOST_NIGHT_FROM, GHOST_NIGHT_FULL)
+        : 0;
     const isUp = sun.elevation > -1;
     const { isInView } = sunOnScreen(sun.direction, camera, this.sun);
     this.isInView = isOn && isUp && isInView;
@@ -306,24 +346,36 @@ export class LensFlare implements StreetPass {
         const q = p.sub(s.mul(g.at)).div(g.radius);
         const d = g.hex ? hexDistance(q) : length(q);
         // A soft disc with a brighter rim, as a defocused aperture image.
-        const disc = smoothstep(1, 0.86, d).mul(smoothstep(0.35, 1, d).mul(0.5).add(0.5));
+        const disc = smoothstep(1, GHOST_SOFT, d).mul(
+          smoothstep(GHOST_RIM_FROM, 1, d)
+            .mul(1 - GHOST_CENTRE)
+            .add(GHOST_CENTRE),
+        );
         flare.addAssign(vec3(...g.tint).mul(disc.mul(g.gain * GHOST_GAIN)));
       }
       const toSun = p.sub(s).toVar();
       const r = length(toSun).toVar();
       // The halo: a thin ring round the sun, its colours split (red outside, blue inside).
       const ring = (radius: number) => exp(r.sub(radius).div(HALO_WIDTH).pow(2).negate());
-      const halo = vec3(ring(HALO_RADIUS * 1.02), ring(HALO_RADIUS), ring(HALO_RADIUS * 0.98));
+      const halo = vec3(
+        ring(HALO_RADIUS * (1 + HALO_SPLIT)),
+        ring(HALO_RADIUS),
+        ring(HALO_RADIUS * (1 - HALO_SPLIT)),
+      );
       flare.addAssign(halo.mul(HALO_GAIN));
       // The starburst: six long spikes and fainter ones between, falling off with distance.
       const angle = atan(toSun.y, toSun.x);
-      const spikes = pow(abs(cos(angle.mul(3).add(0.35))), 60)
-        .add(pow(abs(cos(angle.mul(9).add(1.1))), 120).mul(0.35))
+      const spikes = pow(abs(cos(angle.mul(BURST_SPIKES).add(BURST_PHASE))), BURST_SHARPNESS)
+        .add(
+          pow(abs(cos(angle.mul(BURST_FINE).add(BURST_FINE_PHASE))), BURST_FINE_SHARPNESS).mul(
+            BURST_FINE_SHARE,
+          ),
+        )
         .toVar();
-      const falloff = float(0.012)
-        .div(r.add(0.012))
-        .mul(exp(r.div(0.35).negate()));
-      flare.addAssign(vec3(1, 0.95, 0.88).mul(spikes.mul(falloff).mul(BURST_GAIN)));
+      const falloff = float(BURST_CORE)
+        .div(r.add(BURST_CORE))
+        .mul(exp(r.div(BURST_REACH).negate()));
+      flare.addAssign(vec3(...BURST_TINT).mul(spikes.mul(falloff).mul(BURST_GAIN)));
       // Within half float: at the sun's centre the starburst lands on the disc (shaderMath HALF_MAX).
       return vec4(min(base.rgb.add(flare.mul(this.tint)), vec3(HALF_MAX)), base.a);
     })();

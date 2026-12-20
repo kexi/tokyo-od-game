@@ -208,6 +208,8 @@ struct Renderer::Impl : gpu::Resources {
     FrameStats counters;
     std::optional<FrameStats> captureMetrics;
     optics::Blur captureBlur; // what the blur did in the last captured frame, as the API reports it
+    optics::Flare captureFlare;
+    float captureSunSeen = 0; // the sunProbe pass's reading of the last captured frame
     std::map<string, ModelBuffer> models;
     vector<ModelBuffer> chunks;
     int w = 0, h = 0;
@@ -251,6 +253,9 @@ struct Renderer::Impl : gpu::Resources {
         bloomPrefilter = pipeline("fullscreen", "bloomPrefilter", colorFormat, false, 1);
         bloomDown = pipeline("fullscreen", "bloomDown", colorFormat, false, 1);
         bloomUp = pipeline("fullscreen", "bloomUp", colorFormat, false, 1, true);
+        bloomIsolate = pipeline("fullscreen", "bloomIsolate", colorFormat, false, 1);
+        sunProbe = pipeline("fullscreen", "sunProbe", PixelFormatR16Float, false, 1);
+        sunSeen = texture(PixelFormatR16Float, 1, 1, 1, true, true);
         compose = pipeline("fullscreen", "compose", colorFormat, false, 1);
         auto desc = take(DepthStencilDescriptor::alloc()->init(), "depth state");
         desc->setDepthWriteEnabled(true);
@@ -448,6 +453,16 @@ struct Renderer::Impl : gpu::Resources {
             bloom[size_t(level)] = texture(colorFormat, size.width, size.height, 1, false, true);
         }
         lit = texture(colorFormat, w, h, 1, false, true);
+        // Each mode's ghost level at that level's size, for its lamps' ghosts (bloom.ts setSize).
+        for (auto& level : points)
+            level.reset();
+        for (const auto& mode : rules::optics::bloomModes) {
+            const int level = optics::ghostLevel(mode);
+            if (level < 0)
+                continue;
+            const auto size = optics::chainLevel(w, h, level);
+            points[size_t(level)] = texture(colorFormat, size.width, size.height, 1, false, true);
+        }
         log("optics_ready",
             {{"width", w},
              {"height", h},
@@ -806,6 +821,8 @@ struct Renderer::Impl : gpu::Resources {
             const int first = optics::firstLevel(mode);
             const int last = first + mode.levels - 1;
             auto* start = bloom[size_t(first)].get();
+            // Always: out of view it writes 0, so the compose never reads a reading of another frame.
+            fullscreen(sunSeen.get(), sunProbe.get(), "Sun probe", false, {color.get()}, true, false);
             if (mode.levels > 0) {
                 fullscreen(start, bloomPrefilter.get(), "Bloom prefilter", false, {color.get()}, true, true);
                 for (int i = first; i < last; ++i)
@@ -815,7 +832,14 @@ struct Renderer::Impl : gpu::Resources {
                     fullscreen(bloom[size_t(i - 1)].get(), bloomUp.get(), "Bloom up", true,
                                {bloom[size_t(i)].get()}, false, false);
             }
-            fullscreen(lit.get(), compose.get(), "Bloom compose", false, {color.get(), start}, true, false);
+            const bool ghosts = mode.levels > 0 && lensArgs.flare.z > 0;
+            if (ghosts) {
+                const auto level = size_t(optics::ghostLevel(mode));
+                fullscreen(points[level].get(), bloomIsolate.get(), "Bloom isolate", false,
+                           {bloom[level].get()}, true, false);
+            }
+            fullscreen(lit.get(), compose.get(), "Bloom compose", false,
+                       {color.get(), start, pointsFrom(first), sunSeen.get()}, true, true);
             {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
                 auto* c = pass->colorAttachments()->object(0);
@@ -861,6 +885,11 @@ struct Renderer::Impl : gpu::Resources {
         collect(index);
         captureMetrics = slot.counters;
         captureBlur = optics::blurFor(frame, w, h);
+        captureFlare = optics::flareFor(frame, w, h);
+        // The probe ran this frame (it always does) and the frame is complete: its reading is this frame's.
+        _Float16 seen = 0;
+        sunSeen->getBytes(&seen, sizeof(seen), MTL::Region(0, 0, 1, 1), 0);
+        captureSunSeen = captureFlare.inView ? std::clamp(float(seen), 0.f, 1.f) : 0.f;
         Picture capture{w, h, Bytes(size_t(w) * h * 4)};
         target->getBytes(capture.rgba.data(), w * 4, MTL::Region(0, 0, w, h), 0);
         for (size_t i = 0; i < capture.rgba.size(); i += 4)
@@ -986,7 +1015,13 @@ Json Renderer::captureReport() const {
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles},
-            {"optics", {{"blur", optics::describe(impl->captureBlur)}}}};
+            {"optics",
+             {{"blur", optics::describe(impl->captureBlur)},
+              {"flare", [&] {
+                   auto flare = optics::describe(impl->captureFlare);
+                   flare["sunSeen"] = std::round(double(impl->captureSunSeen) * 1e4) / 1e4;
+                   return flare;
+               }()}}}};
 }
 bool Renderer::unifiedMemory() const {
     return impl->device->hasUnifiedMemory();

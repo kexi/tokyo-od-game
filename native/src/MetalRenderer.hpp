@@ -37,7 +37,7 @@ struct Resources {
     Ref<CA::MetalLayer> layer;
     Ref<MTL::Library> library;
     Ref<MTL::RenderPipelineState> sky, world, depth, post, probe, probeSky;
-    Ref<MTL::RenderPipelineState> bloomPrefilter, bloomDown, bloomUp, compose;
+    Ref<MTL::RenderPipelineState> bloomPrefilter, bloomDown, bloomUp, bloomIsolate, sunProbe, compose;
     Ref<MTL::DepthStencilState> nearDepth, sunDepth;
     Ref<MTL::Texture> atlas, guideLayers, shadow, color, msaa, z, output;
     Ref<MTL::Texture> environment, probeDepth, rear, rearDepth, coverage;
@@ -45,6 +45,18 @@ struct Resources {
     // resolve's input). Both 画質 modes share the chain: low starts at its second level.
     std::array<Ref<MTL::Texture>, optics::chainLevels> bloom;
     Ref<MTL::Texture> lit;
+    // The point-like lights of the ghost level (bloom.ts points), at that level's size: allocated only
+    // at the levels a 画質 mode mirrors its lamps' ghosts from (optics::ghostLevel), null elsewhere.
+    std::array<Ref<MTL::Texture>, optics::chainLevels> points;
+    // The share of the sun's disc seen this frame (the sunProbe pass): 1 × 1, shared so a capture
+    // reads it back, and the compose reads it in the same frame.
+    Ref<MTL::Texture> sunSeen;
+    // The points the compose reads for a mode starting at a chain level, or sunSeen as a stand-in
+    // where no mode has ghosts (never read: the compose reads points only when the ghosts were drawn).
+    MTL::Texture* pointsFrom(int firstLevel) const {
+        const int level = optics::ghostLevelFrom(firstLevel);
+        return level >= 0 ? points[size_t(level)].get() : sunSeen.get();
+    }
     int samples = 1;
     Materials materials;
 };

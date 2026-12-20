@@ -153,6 +153,7 @@ struct Camera {
 struct Effects {
     int bloom = rules::optics::defaultBloom;     // index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // index into rules::optics::blurModes
+    int lensFlare = rules::optics::defaultFlare; // index into rules::optics::flareModes
 };
 struct Frame {
     Camera camera;

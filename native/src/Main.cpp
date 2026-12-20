@@ -1,5 +1,6 @@
 #include "Apple.hpp"
 #include "Automation.hpp"
+#include "FrameView.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
@@ -32,10 +33,15 @@ int verify(const Catalog& catalog) {
     const int high = optics::bloomIndex("high"), off = optics::bloomIndex("off");
     if (high < 0 || off < 0)
         throw std::runtime_error("The bloom row lost its high or off option");
+    const int flareOn = optics::flareIndex("on"), flareOff = optics::flareIndex("off");
+    if (flareOn < 0 || flareOff < 0)
+        throw std::runtime_error("The lens flare row lost its on or off option");
     auto picture = [&](int hour, bool sky, int bloom, const Hud* overlay) {
         auto frame = game.frame();
         frame.hour = hour;
         frame.effects.bloom = bloom;
+        // The bloom's own share: the lamps' ghosts are measured below, on their own.
+        frame.effects.lensFlare = flareOff;
         if (sky)
             frame.camera = {F3{0, 820, 0}, F3{0, 864, 9}, 60};
         return renderer.draw(scene, city, frame, 960, 600, overlay, true);
@@ -131,6 +137,115 @@ int verify(const Catalog& catalog) {
     // so the vanishing point itself loses detail while the instruments keep theirs.
     const double turnFocusRatio = smear(chaseStill, chaseTurn, {around});
     const double turnDashKept = 1 / smear(seatStill, seatTurn, {dash});
+    // The lens flare (lensFlare.ts), あり against なし on the same frame, without the HUD. In the
+    // morning (7:00, the sun 18° up in the east-southeast) from 150 m above the car with the sun at the
+    // upper left: the probe sees the disc whole and the ghost across the centre brightens the picture.
+    // From the foot of the tallest building near the car, looking at the sun through it: the probe sees
+    // nothing and nothing is drawn. With the sun behind the eye, nothing changes; from the driver's seat
+    // facing the sun the instruments do not change. At night the lamps' ghosts add light, by day none.
+    struct SunShot {
+        Picture image;
+        double seen = 0;
+        optics::Flare flare;
+    };
+    constexpr int fw = 960, fh = 600;
+    constexpr float morning = 7, flareFov = 50;
+    const F3 sun = daylightAt(morning).sun;
+    auto sunShot = [&](F3 eye, F3 look, int flare) {
+        auto frame = game.frame();
+        frame.hour = morning;
+        frame.effects.lensFlare = flare;
+        frameView(frame, city, fw, fh,
+                  {{"view",
+                    {{"eye", geodetic(eye)}, {"lookAt", geodetic(eye + look * 1000.f)}, {"fov", flareFov}}}});
+        SunShot shot{renderer.draw(scene, city, frame, fw, fh, nullptr, true), 0,
+                     optics::flareFor(frame, fw, fh)};
+        shot.seen = renderer.captureReport()["optics"]["flare"]["sunSeen"].get<double>();
+        return shot;
+    };
+    // The largest change of any channel between two pictures (1/255 steps), over a rectangle.
+    const auto change = [](const Picture& a, const Picture& b, std::array<double, 4> rect) {
+        const int x0 = int(rect[0] * a.width), x1 = int(rect[2] * a.width), y0 = int(rect[1] * a.height),
+                  y1 = int(rect[3] * a.height);
+        int largest = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    const size_t i = (size_t(y) * a.width + x) * 4 + c;
+                    largest = std::max(largest, std::abs(int(a.rgba[i]) - int(b.rgba[i])));
+                }
+        return largest;
+    };
+    const std::array<double, 4> whole{0, 0, 1, 1};
+    const tokyo::Point car = game.driver.car.p;
+    const F3 above = xyz(car, city.surfaceHeight(car) + 150);
+    const auto past = optics::facingSunAt(sun, {.3f, .3f}, flareFov, float(fw) / fh);
+    const auto openOn = sunShot(above, past, flareOn), openOff = sunShot(above, past, flareOff);
+    // The ghost at −0.55 of the way to the sun (the large hexagon), across the centre from it.
+    const auto ghostAt = [&](float at) {
+        const F2 s = *openOn.flare.sun - F2{.5f, .5f};
+        return F2{.5f, .5f} + s * at;
+    };
+    const F2 ghost = ghostAt(-.55f);
+    const std::array<double, 4> ghostRect{ghost.x - .03, ghost.y - .03, ghost.x + .03, ghost.y + .03};
+    const double flareGain =
+        measure(openOn.image, ghostRect, 0).meanLuma - measure(openOff.image, ghostRect, 0).meanLuma;
+    // The tallest building within 300 m of the car, the eye 25 m beyond it from the sun, 1.6 m up.
+    const Building* tower = nullptr;
+    for (const auto& building : city.buildings) {
+        const tokyo::Point middle = (building.box.lo + building.box.hi) * .5f;
+        const bool near = distance(middle, car) < 300;
+        const bool taller = !tower || building.top - building.bottom > tower->top - tower->bottom;
+        if (near && taller && !building.canopy && !building.open)
+            tower = &building;
+    }
+    if (!tower || tower->top - tower->bottom < 30)
+        throw std::runtime_error("No building of 30 m near the car to hide the sun behind");
+    const tokyo::Point middle = (tower->box.lo + tower->box.hi) * .5f;
+    const tokyo::Point away = unit(tokyo::Point{-sun.x, -sun.z});
+    const float reach = distance(tower->box.lo, tower->box.hi) * .5f + 25;
+    const tokyo::Point foot = middle + away * reach;
+    const F3 low = xyz(foot, city.surfaceHeight(foot) + 1.6f);
+    const auto toSun = optics::facingSunAt(sun, {.5f, .5f}, flareFov, float(fw) / fh);
+    const auto hiddenOn = sunShot(low, toSun, flareOn), hiddenOff = sunShot(low, toSun, flareOff);
+    const F3 backward = simd_normalize(F3{-sun.x, .1f, -sun.z});
+    const auto behindOn = sunShot(above, backward, flareOn), behindOff = sunShot(above, backward, flareOff);
+    // From the driver's seat, the car turned to face the sun and lifted 150 m with its eye, clear of
+    // the buildings: the sun is seen through the windscreen, so the flare is drawn on the street while
+    // the instruments stay as they are (the Web draws the interior after the flare).
+    const float yaw = game.driver.car.yaw;
+    game.driver.car.yaw = yawOf(tokyo::Point{sun.x, sun.z});
+    game.camera = 1;
+    auto seat = [&](int flare) {
+        auto frame = game.frame();
+        frame.hour = morning;
+        frame.effects.lensFlare = flare;
+        constexpr float lift = 150;
+        frame.car.height += lift;
+        frame.camera.eye.y += lift;
+        frame.camera.target.y += lift;
+        auto image = renderer.draw(scene, city, frame, fw, fh, nullptr, true);
+        return SunShot{std::move(image), renderer.captureReport()["optics"]["flare"]["sunSeen"].get<double>(),
+                       optics::flareFor(frame, fw, fh)};
+    };
+    const auto seatOn = seat(flareOn), seatOff = seat(flareOff);
+    game.camera = 0;
+    game.driver.car.yaw = yaw;
+    const int seatChange = change(seatOn.image, seatOff.image, dash);
+    const int seatStreetChange = change(seatOn.image, seatOff.image, whole);
+    // The lamps' ghosts: at night (21:15) from the chase view, by day (13:00) with the sun out of view.
+    auto lamps = [&](float hour, int flare) {
+        auto frame = game.frame();
+        frame.hour = hour;
+        frame.effects.lensFlare = flare;
+        return SunShot{renderer.draw(scene, city, frame, fw, fh, nullptr, true), 0,
+                       optics::flareFor(frame, fw, fh)};
+    };
+    const auto nightOn = lamps(21.25f, flareOn), nightOff = lamps(21.25f, flareOff);
+    const auto dayOn = lamps(13, flareOn), dayOff = lamps(13, flareOff);
+    const double ghostNightGain =
+        measure(nightOn.image, whole, 0).meanLuma - measure(nightOff.image, whole, 0).meanLuma;
+    const int ghostDayChange = change(dayOn.image, dayOff.image, whole);
     log("optics_verified", {{"nightGain", nightGain},
                             {"dayGain", dayGain},
                             {"blurEdgeRatio", edgeRatio},
@@ -139,6 +254,16 @@ int verify(const Catalog& catalog) {
                             {"blurDashKept", dashKept},
                             {"blurTurnFocusRatio", turnFocusRatio},
                             {"blurTurnDashKept", turnDashKept},
+                            {"flareSeen", openOn.seen},
+                            {"flareHidden", hiddenOn.seen},
+                            {"flareGain", flareGain},
+                            {"flareHiddenChange", change(hiddenOn.image, hiddenOff.image, whole)},
+                            {"flareBehindChange", change(behindOn.image, behindOff.image, whole)},
+                            {"flareSeatSeen", seatOn.seen},
+                            {"flareSeatChange", seatChange},
+                            {"flareSeatStreetChange", seatStreetChange},
+                            {"ghostNightGain", ghostNightGain},
+                            {"ghostDayChange", ghostDayChange},
                             {"backend", renderer.backend()}});
     const bool brightens = nightGain > 0 && nightGain < .05;
     const bool quietByDay = std::abs(dayGain) <= 1. / 255;
@@ -151,6 +276,21 @@ int verify(const Catalog& catalog) {
     if (!smearsEdges || !keepsFocus || !keepsInstruments || !smearsTurn)
         throw std::runtime_error("Motion blur out of range at the edges, the vanishing point, the "
                                  "instruments or in a turn");
+    const bool sunInView = openOn.flare.inView && hiddenOn.flare.inView && !behindOn.flare.inView;
+    if (!sunInView)
+        throw std::runtime_error("The flare's views lost the sun, or the view behind kept it");
+    const bool seesSun = openOn.seen >= .9 && flareGain >= .004;
+    const bool hidesSun = hiddenOn.seen <= .05 && change(hiddenOn.image, hiddenOff.image, whole) <= 1;
+    const bool quietBehind = change(behindOn.image, behindOff.image, whole) == 0;
+    if (!seesSun || !hidesSun || !quietBehind)
+        throw std::runtime_error("Lens flare out of range for an open sun, a sun behind a building or "
+                                 "a sun behind the eye");
+    const bool keepsCabin =
+        seatOn.flare.inView && seatOn.seen >= .5 && seatStreetChange > 1 && seatChange <= 1;
+    const bool ghostsAtNight =
+        nightOn.flare.ghosts > 0 && ghostNightGain > 0 && dayOn.flare.ghosts == 0 && ghostDayChange == 0;
+    if (!keepsCabin || !ghostsAtNight)
+        throw std::runtime_error("Lens flare drawn on the instruments, or the lamps' ghosts out of range");
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},

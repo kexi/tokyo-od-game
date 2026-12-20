@@ -164,6 +164,45 @@
       "required": ["active", "radial", "swing", "focus"],
       "additionalProperties": false
     },
+    "flare": {
+      "type": "object",
+      "description": "画質 › レンズフレア on this view (lensFlare.ts update), from the CPU's values: how much of the sun is seen is measured on the GPU",
+      "properties": {
+        "inView": {
+          "type": "boolean",
+          "description": "レンズフレア あり, the sun above −1° and on the picture, so the probe measures it"
+        },
+        "sunUv": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              },
+              "description": "The sun in screen uv from the top left"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The flare's strength for a sun seen whole (flareStrength of the elevation and the rain)"
+        },
+        "ghosts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The lamps' ghosts at night, a share of the bloom chain's level they mirror; 0 with the flare or the bloom off"
+        }
+      },
+      "required": ["inView", "sunUv", "cap", "ghosts"],
+      "additionalProperties": false
+    },
     "state": {
       "type": "object",
       "properties": {
@@ -607,9 +646,12 @@
             },
             "motionBlur": {
               "enum": ["strong", "light", "off"]
+            },
+            "lensFlare": {
+              "enum": ["on", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "bloom", "motionBlur"],
+          "required": ["rules", "traffic", "hud", "paint", "bloom", "motionBlur", "lensFlare"],
           "additionalProperties": false
         },
         "optics": {
@@ -644,9 +686,12 @@
             },
             "blur": {
               "$ref": "#/definitions/blur"
+            },
+            "flare": {
+              "$ref": "#/definitions/flare"
             }
           },
-          "required": ["bloom", "blur"],
+          "required": ["bloom", "blur", "flare"],
           "additionalProperties": false
         },
         "accident": {
@@ -791,9 +836,35 @@
           "properties": {
             "blur": {
               "$ref": "#/definitions/blur"
+            },
+            "flare": {
+              "type": "object",
+              "description": "The flare on this captured frame (the same fields as state.optics.flare) and what the GPU measured",
+              "properties": {
+                "inView": {
+                  "$ref": "#/definitions/flare/properties/inView"
+                },
+                "sunUv": {
+                  "$ref": "#/definitions/flare/properties/sunUv"
+                },
+                "cap": {
+                  "$ref": "#/definitions/flare/properties/cap"
+                },
+                "ghosts": {
+                  "$ref": "#/definitions/flare/properties/ghosts"
+                },
+                "sunSeen": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "The share of the sun's disc the GPU measured as seen in this frame (the sunProbe pass, read back with the capture); 0 when it is out of view"
+                }
+              },
+              "required": ["inView", "sunUv", "cap", "ghosts", "sunSeen"],
+              "additionalProperties": false
             }
           },
-          "required": ["blur"],
+          "required": ["blur", "flare"],
           "additionalProperties": false
         }
       },

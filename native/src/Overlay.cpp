@@ -485,6 +485,7 @@ struct Overlay::Painter {
             {"画質", quality[prefs.quality], Action::Quality},
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
+            {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
             {"ボディカラー", "変更  ›", Action::Paint},
             {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
             {"天気", weather[prefs.weather], Action::Weather},

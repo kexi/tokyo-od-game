@@ -8,9 +8,14 @@ cmake_minimum_required(VERSION 3.24)
 # side and leaves the vanishing point as sharp as it was (its detail, not its mean luma: a smear keeps
 # the mean), and the capture reports what it drew. Turning under 40 km/h with the strong blur, where
 # only the sideways smear is drawn, the vanishing point loses detail (that smear has no falloff).
+# The lens flare (あり, the default) in the morning from 150 m above the start with the sun at the
+# upper left: the capture places the sun where it was aimed, the probe sees the disc whole and the
+# large hexagonal ghost across the centre brightens the sky; with the sun behind the eye あり and なし
+# draw the same picture. At night the lamps' ghosts add light, and the bloom's checks above run with
+# the flare off so they measure the bloom alone.
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 # ctest checks only what does not hang on the GPU's picture: the schemas, the passes drawn and the
-# chain's allocation, and whether the blur was drawn. IMAGE=ON (just check-mac-optics) adds the pixel checks. Why not the pixels in
+# chain's allocation, whether the blur was drawn and where the sun is (the CPU's). IMAGE=ON (just check-mac-optics) adds the pixel checks. Why not the pixels in
 # ctest: CI's runner (Apple Paravirtual device, direct renderer) draws no tail lamps, no plates and
 # flat far buildings (knowledge/metal-desktop.md), so a picture measure there tests that GPU instead.
 if(NOT RESULTS)
@@ -88,6 +93,18 @@ foreach(row IN LISTS rows)
     string(JSON passes_${id} GET "${row}" result render postPasses)
     string(JSON levels_${id} GET "${row}" state optics bloom levels)
     string(JSON blurred_${id} GET "${row}" result render optics blur active)
+    string(JSON ghosts GET "${row}" state optics flare ghosts)
+    micro(ghosts_${id} "${ghosts}")
+    string(JSON inView_${id} GET "${row}" result render optics flare inView)
+    string(JSON seen GET "${row}" result render optics flare sunSeen)
+    micro(seen_${id} "${seen}")
+    string(JSON sunType TYPE "${row}" result render optics flare sunUv)
+    if(sunType STREQUAL "ARRAY")
+        string(JSON u GET "${row}" result render optics flare sunUv 0)
+        string(JSON v GET "${row}" result render optics flare sunUv 1)
+        micro(sunU_${id} "${u}")
+        micro(sunV_${id} "${v}")
+    endif()
 endforeach()
 foreach(id night-high night-low night-off cabin-high cabin-off day-high day-off)
     if(NOT DEFINED luma_${id}_frame)
@@ -95,17 +112,37 @@ foreach(id night-high night-low night-off cabin-high cabin-off day-high day-off)
     endif()
 endforeach()
 
-foreach(id night-high night-low cabin-high day-high)
-    math(EXPR expected "2 * ${levels_${id}}")
+# The sun's probe, the chain, the isolation of the lamps' ghosts when there are any, the compose.
+foreach(id night-high night-low cabin-high day-high flare-on behind-on ghosts-on ghosts-off)
+    math(EXPR expected "2 * ${levels_${id}} + 1")
+    if(ghosts_${id} GREATER 0)
+        math(EXPR expected "${expected} + 1")
+    endif()
     if(NOT passes_${id} EQUAL expected)
         message(FATAL_ERROR "${id}: expected ${expected} post passes, drew ${passes_${id}}")
     endif()
 endforeach()
 foreach(id night-off cabin-off day-off)
-    if(NOT passes_${id} EQUAL 1 OR NOT levels_${id} EQUAL 0)
-        message(FATAL_ERROR "${id}: with the bloom off only the compose may run")
+    if(NOT passes_${id} EQUAL 2 OR NOT levels_${id} EQUAL 0)
+        message(FATAL_ERROR "${id}: with the bloom off only the sun's probe and the compose may run")
     endif()
 endforeach()
+foreach(id flare-on flare-off behind-on behind-off ghosts-on ghosts-off)
+    if(NOT DEFINED luma_${id}_frame)
+        message(FATAL_ERROR "Missing capture ${id}")
+    endif()
+endforeach()
+# The morning sun aimed at uv (0.3, 0.3): within 0.03 of it (the view's two angles are taken apart).
+if(NOT "${inView_flare-on}" STREQUAL "ON" OR sunU_flare-on LESS 270000 OR sunU_flare-on GREATER 330000
+   OR sunV_flare-on LESS 270000 OR sunV_flare-on GREATER 330000)
+    message(FATAL_ERROR "The morning sun must be in view near uv (0.3, 0.3), was ${inView_flare-on} at (${sunU_flare-on}, ${sunV_flare-on}) millionths")
+endif()
+if(NOT "${inView_flare-off}" STREQUAL "OFF" OR NOT "${inView_behind-on}" STREQUAL "OFF")
+    message(FATAL_ERROR "With the flare off (${inView_flare-off}) or the sun behind the eye (${inView_behind-on}) the sun must not be measured")
+endif()
+if(ghosts_ghosts-on LESS 490000 OR NOT ghosts_ghosts-off EQUAL 0 OR NOT ghosts_flare-on EQUAL 0)
+    message(FATAL_ERROR "The lamps' ghosts must be 0.5 at night with the flare on (${ghosts_ghosts-on}), 0 with it off (${ghosts_ghosts-off}) and by day (${ghosts_flare-on})")
+endif()
 foreach(id blur-on blur-off turn-on turn-off)
     if(NOT DEFINED detail_${id}_centre)
         message(FATAL_ERROR "Missing capture ${id}")
@@ -168,6 +205,25 @@ if(edgeSharp LESS edgeBlurred)
 endif()
 if(centreKept LESS centreFloor)
     message(FATAL_ERROR "The blur must keep 97 % of the vanishing point's detail, kept ${detail_blur-on_centre} of ${detail_blur-off_centre} millionths")
+endif()
+math(EXPR flareGain "${luma_flare-on_ghost} - ${luma_flare-off_ghost}")
+math(EXPR behindChange "${luma_behind-on_frame} - ${luma_behind-off_frame}")
+math(EXPR behindDetail "${detail_behind-on_frame} - ${detail_behind-off_frame}")
+math(EXPR ghostGain "${luma_ghosts-on_frame} - ${luma_ghosts-off_frame}")
+message(STATUS "flare: sun seen ${seen_flare-on}, ghost +${flareGain}, behind the eye ${behindChange} "
+               "(detail ${behindDetail}), lamps' ghosts at night +${ghostGain} (millionths)")
+if(seen_flare-on LESS 900000)
+    message(FATAL_ERROR "From 150 m up the probe must see the morning sun (0.9 of its disc or more), saw ${seen_flare-on} millionths")
+endif()
+# 0.004 is about one 8-bit step on the bright morning sky, half of the 0.0082 measured.
+if(flareGain LESS 4000)
+    message(FATAL_ERROR "The large ghost across the centre must brighten the sky by 0.004 of luma, added ${flareGain} millionths")
+endif()
+if(NOT behindChange EQUAL 0 OR NOT behindDetail EQUAL 0)
+    message(FATAL_ERROR "With the sun behind the eye the flare must change nothing, changed luma ${behindChange} and detail ${behindDetail} millionths")
+endif()
+if(ghostGain LESS_EQUAL 0)
+    message(FATAL_ERROR "At night the lamps' ghosts must add light, added ${ghostGain} millionths")
 endif()
 math(EXPR turnSharp "${detail_turn-off_centre} * 100")
 math(EXPR turnBlurred "${detail_turn-on_centre} * 115")

@@ -108,7 +108,9 @@ void checkOptics(const fs::path& root) {
         return string(bytes.begin(), bytes.end());
     }();
     for (const char* anchor :
-         {"float3(1.13,1.13,1.09),g.sun.w)*(1.25", "1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu)",
+         {"float3(1.13,1.13,1.09),g.sun.w)*(1.25",
+          "sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))",
+          "constant float3 sunTint=float3(1,.76,.52);", "constant float sunDisc=16.;",
           "horizon=mix(float3(.036,.048,.083)", "float3(1.,.96,.79)*(.07+v.lights.x*5.)",
           "float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8)", "g.sky.y*(.91+.68*(1.-g.sun.w)",
           "c*(curve/max(bright,1e-4))*o.scale*street(s.a)"})
@@ -135,21 +137,33 @@ void checkOptics(const fs::path& root) {
         const auto& mode = bloomMode(i);
         const bool off = mode.levels == 0;
         if (off) {
-            require(postPasses(mode) == 1, "with the bloom off only the compose runs");
+            require(postPasses(mode, false) == 2 && postPasses(mode, true) == 2 && ghostLevel(mode) < 0,
+                    "with the bloom off only the sun's probe and the compose run, and no lamps' ghosts");
             continue;
         }
         ++chained;
         const int first = firstLevel(mode);
         require((chainFirst << first) == mode.first && first + mode.levels <= chainLevels,
                 "each mode's levels are a run of the one allocated chain");
-        require(postPasses(mode) == 2 * mode.levels,
-                "a prefilter, a down and an up per level pair, the compose");
+        require(postPasses(mode, false) == 2 * mode.levels + 1 &&
+                    postPasses(mode, true) == 2 * mode.levels + 2,
+                "the sun's probe, a prefilter, a down and an up per level pair, the isolation when there are "
+                "lamps' ghosts, the compose");
     }
     require(chained == 2 && bloomIndex("low") >= 0 && firstLevel(bloomMode(bloomIndex("low"))) == 1 &&
                 bloomMode(bloomIndex("low")).levels == 4,
             "low starts at a quarter with four levels");
     require(bloomMode(rules::optics::defaultBloom).name == string("high") && bloomIndex("ultra") < 0,
             "the Web's high preset is the default");
+    // bloom.ts levels[min(GHOST_LEVEL, levels − 1)] of each mode's own run: 1/8 for 高, 1/16 for 低.
+    const auto& highMode = bloomMode(bloomIndex("high"));
+    const auto& lowMode = bloomMode(bloomIndex("low"));
+    require(ghostLevel(highMode) == 2 && ghostLevel(lowMode) == 3 &&
+                chainFirst << ghostLevel(highMode) == 8 && chainFirst << ghostLevel(lowMode) == 16,
+            "the lamps' ghosts mirror the 1/8 level at 高 and the 1/16 level at 低");
+    require(ghostLevelFrom(firstLevel(highMode)) == 2 && ghostLevelFrom(firstLevel(lowMode)) == 3 &&
+                ghostLevelFrom(chainLevels) < 0,
+            "the compose finds the ghost level of the mode that starts at its first level");
 
     Frame frame;
     frame.hour = 21.25f;
@@ -258,6 +272,119 @@ void checkBlur() {
     const auto report = describe(full);
     require(report["active"] == true && report["focus"].size() == 2 && describe(aside)["focus"].is_null(),
             "the API reports the focus, or null when it is out of view");
+}
+// The lens flare (lensFlare.ts) and the lamps' ghosts (bloom.ts), as tests/lensFlare.test.ts and
+// tests/bloomGhosts.test.ts check them on the Web.
+void checkFlare() {
+    using namespace optics;
+    namespace fl = rules::optics::flare;
+    namespace gh = rules::optics::ghosts;
+    const auto close = [](float a, float b, float tolerance = 1e-5f) { return std::abs(a - b) <= tolerance; };
+    require(flareModeCount == 2 && flareIndex("on") >= 0 && flareIndex("off") >= 0 &&
+                flareIndex("high") < 0 && flareMode(rules::optics::defaultFlare).name == string("on") &&
+                flareOn(flareIndex("on")) && !flareOn(flareIndex("off")),
+            "the レンズフレア row is the Web's: あり and なし, あり by default (PRESETS.high)");
+
+    // Looking north (−z) from 2 m, as the Web's test camera, at 60° and 16:9.
+    const Camera north{{10, 2, -5}, {10, 2, -100}, 60};
+    const auto ahead = sunOnScreen(F3{0, 0, -1}, north, 1600, 900);
+    require(ahead.inView && close(ahead.uv.x, .5f) && close(ahead.uv.y, .5f),
+            "the sun straight ahead is at the centre of the picture");
+    const auto high = sunOnScreen(simd_normalize(F3{0, .3f, -1}), north, 1600, 900);
+    const auto right = sunOnScreen(simd_normalize(F3{.3f, 0, -1}), north, 1600, 900);
+    require(high.inView && high.uv.y < .5f && right.uv.x > .5f,
+            "a higher sun is above the centre (uv from the top left), one to the east right of it");
+    for (const F3 direction : {F3{0, 0, 1}, simd_normalize(F3{0, .2f, 1}), simd_normalize(F3{0, 1, -.2f}),
+                               simd_normalize(F3{1, 0, -.1f})})
+        require(!sunOnScreen(direction, north, 1600, 900).inView,
+                "a sun behind the eye or outside the picture is not in view");
+
+    require(flareStrength(0, 40, 0) == 0 && flareStrength(1, 40, 0) == 1 &&
+                close(flareStrength(.5f, 40, 0), .5f),
+            "the flare follows what the probe saw: none for a hidden sun, full for a clear one");
+    require(flareStrength(1, 2, 0) == 1 && flareStrength(1, -.5f, 0) == 0 && flareStrength(1, .5f, 0) > 0 &&
+                flareStrength(1, .5f, 0) < 1,
+            "the flare is whole from 2° up and gone as the disc sinks to −0.5°");
+    require(flareStrength(1, 40, .15f) == 1 && flareStrength(1, 40, .6f) == 0 && flareStrength(1, 40, 1) == 0,
+            "cloud takes the flare away from 0.15 and fully by 0.6, before the deck closes");
+
+    require(
+        std::any_of(std::begin(fl::GHOSTS), std::end(fl::GHOSTS), [](const auto& g) { return g.at > 0; }) &&
+            std::any_of(std::begin(fl::GHOSTS), std::end(fl::GHOSTS), [](const auto& g) { return g.at < 0; }),
+        "the ghosts lie on the line through the centre on both sides of it");
+    int hexes = 0;
+    for (const auto& ghost : fl::GHOSTS) {
+        require(std::abs(ghost.at - 1) > .2f && ghost.radius > 0 && ghost.radius < .3f && ghost.gain > 0,
+                "no ghost sits on the sun, each is smaller than a third of the picture and lit");
+        hexes += ghost.hex ? 1 : 0;
+    }
+    require(hexes == 3, "three of the seven ghosts are the aperture's hexagon (every row read whole)");
+
+    // The probe's ring is inside the Mac's disc where it is whole (Drive.metal sunDiscEdge): changing
+    // the disc in the sky shader without the probe fails here.
+    const float core = std::acos(rules::optics::sky::SUN_DISC_FULL_COS);
+    require(fl::PROBE_RADIUS * fl::TAP_RING < core && close(fl::PROBE_RADIUS * fl::TAP_RING, .0039f) &&
+                close(core, .00447f, 1e-4f),
+            "the probe's taps (0.0039 rad) fall inside the sky's whole disc (0.0045 rad)");
+    require(rules::optics::sky::SUN_DISC > 10.07f / .7f,
+            "the disc's dim threshold (0.7 of it) is above a high-beam headlamp (10.07)");
+
+    for (const auto& tap : gh::LAMP_GHOST_TAPS)
+        require(tap.scale < 0 && std::abs(tap.scale) <= 1.4f,
+                "a lamp's ghost is turned through the centre and at most 1.4 times as large");
+
+    // The morning sun (7:00) from a level camera facing it: in view, cap 1, no lamps' ghosts by day.
+    const auto morning = daylightAt(7);
+    const Camera facing{{0, 2, 0}, F3{0, 2, 0} + morning.sun, 50};
+    const auto clear =
+        flare(morning.sun, morning.elevation, 0, 1 - morning.day, facing, 1920, 1080, true, true);
+    require(clear.inView && clear.sun && close(clear.sun->x, .5f) && close(clear.sun->y, .5f) &&
+                clear.cap == 1 && clear.ghosts == 0,
+            "the morning sun ahead is in view at the centre, whole, with no lamps' ghosts");
+    const float ry = std::tan(fl::PROBE_RADIUS) / std::tan(25 * float(rad)) * .5f;
+    require(close(clear.ring.y, ry * fl::TAP_RING) && close(clear.ring.x, ry * fl::TAP_RING * 1080 / 1920),
+            "the probe's ring is TAP_RING of its radius, in the picture's height and width");
+    require(!flare(morning.sun, morning.elevation, 0, 0, facing, 1920, 1080, false, true).inView,
+            "with レンズフレア なし the sun is not measured");
+    require(!flare(morning.sun, -1.5f, 0, 0, facing, 1920, 1080, true, true).inView,
+            "a sun more than 1° below the horizon is not measured");
+    require(flare(morning.sun, morning.elevation, 1, 0, facing, 1920, 1080, true, true).cap == 0,
+            "rain takes the flare away");
+    const auto night = flare(morning.sun, -40, 0, 1, facing, 1920, 1080, true, true);
+    require(close(night.ghosts, fl::LAMP_GHOSTS) && night.cap == 0 && !night.inView,
+            "at night the lamps' ghosts are LAMP_GHOSTS and the sun gives no flare");
+    require(flare(morning.sun, -40, 0, 1, facing, 1920, 1080, true, false).ghosts == 0 &&
+                flare(morning.sun, -40, 0, 1, facing, 1920, 1080, false, true).ghosts == 0,
+            "no lamps' ghosts without the bloom's chain or with the flare off");
+    require(
+        close(flare(morning.sun, -40, 0, .6f, facing, 1920, 1080, true, true).ghosts, fl::LAMP_GHOSTS * .5f),
+        "the ghosts come in between the night factors 0.3 and 0.9 (half at 0.6)");
+
+    const auto look = facingSunAt(morning.sun, F2{.3f, .3f}, 50, 16 / 9.f);
+    const Camera past{{0, 150, 0}, F3{0, 150, 0} + look, 50};
+    const auto placed = flare(morning.sun, morning.elevation, 0, 0, past, 1920, 1080, true, true);
+    require(placed.inView && placed.sun && std::abs(placed.sun->x - .3f) < .02f &&
+                std::abs(placed.sun->y - .3f) < .02f,
+            "a view turned past the sun puts it near the uv it was aimed at");
+
+    Frame frame;
+    frame.hour = 7;
+    frame.camera = facing;
+    const auto lens = opticsFor(frame, 1920, 1080);
+    require(lens.flare.x == 1 && lens.flare.y == 1 && lens.flare.w == fl::TAP_COUNT &&
+                close(lens.sun.x, .5f) && lens.halo.x == fl::HALO_RADIUS && lens.burst.w == fl::BURST_GAIN &&
+                lens.shape.w == fl::GHOST_GAIN && lens.ghostPlace[3].x == fl::GHOSTS[3].at &&
+                lens.ghostPlace[3].z == fl::GHOSTS[3].gain && lens.ghostPlace[3].w == 1 &&
+                lens.ghostTint[6].y == fl::GHOSTS[6].tint[1] &&
+                lens.lampTaps[1].x == gh::LAMP_GHOST_TAPS[1].scale && lens.isolation.w == gh::GHOST_FADE,
+            "the flare's place, strength and tables reach the shader as lensFlare.ts and bloom.ts have them");
+    frame.effects.lensFlare = flareIndex("off");
+    const auto off = opticsFor(frame, 1920, 1080);
+    require(off.flare.x == 0 && off.flare.z == 0, "なし measures no sun and draws no lamps' ghosts");
+    const auto report = describe(clear);
+    require(report["inView"] == true && report["sunUv"].size() == 2 && report["cap"] == 1 &&
+                describe(night)["sunUv"].is_null(),
+            "the API reports the sun's place, or null when it is out of view");
 }
 void checkProjection() {
     const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
@@ -1748,6 +1875,30 @@ void checkSettings(const Catalog& catalog, City& city) {
         game.action(Action::Blur);
     require(game.prefs.motionBlur == rules::optics::defaultBlur,
             "the ブラー setting cycles through every option and back");
+    const auto flareFile =
+        fs::temp_directory_path() / ("tokyo-flare-" + std::to_string(::getpid()) + ".json");
+    for (int i = 0; i < optics::flareModeCount; ++i) {
+        game.prefs.lensFlare = i;
+        game.save(flareFile);
+        Game restored(catalog, city);
+        restored.prefs.lensFlare = (i + 1) % optics::flareModeCount;
+        restored.restore(flareFile);
+        require(restored.prefs.lensFlare == i, "each レンズフレア setting survives drive.json");
+    }
+    auto flareSaved = readJson(flareFile);
+    flareSaved.erase("lensFlare");
+    std::ofstream(flareFile) << flareSaved.dump();
+    Game olderFlare(catalog, city);
+    olderFlare.prefs.lensFlare = optics::flareIndex("off");
+    olderFlare.restore(flareFile);
+    require(olderFlare.prefs.lensFlare == rules::optics::defaultFlare,
+            "a save from before the レンズフレア setting gets the default");
+    fs::remove(flareFile);
+    game.prefs.lensFlare = rules::optics::defaultFlare;
+    for (int i = 0; i < optics::flareModeCount; ++i)
+        game.action(Action::Flare);
+    require(game.prefs.lensFlare == rules::optics::defaultFlare,
+            "the レンズフレア setting cycles through every option and back");
 
     game.setScreen(Screen::Settings);
     Overlay ui;
@@ -1761,6 +1912,9 @@ void checkSettings(const Catalog& catalog, City& city) {
         const bool blurListed = std::any_of(buttons.begin(), buttons.end(),
                                             [](const Button& b) { return b.action == Action::Blur; });
         require(blurListed, "the settings screen offers ブラー");
+        const bool flareListed = std::any_of(buttons.begin(), buttons.end(),
+                                             [](const Button& b) { return b.action == Action::Flare; });
+        require(flareListed, "the settings screen offers レンズフレア");
         for (size_t i = 0; i < buttons.size(); ++i) {
             const auto& a = buttons[i].bounds;
             require(a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h,
@@ -3060,6 +3214,7 @@ int main(int argc, char** argv) try {
     checkSizes();
     checkOptics(root);
     checkBlur();
+    checkFlare();
     checkProjection();
     checkClosures();
     checkRoadFragments();

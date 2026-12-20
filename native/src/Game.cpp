@@ -61,6 +61,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
+                                          {"flare", Action::Flare},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
@@ -721,6 +722,10 @@ void Game::action(Action a, int n) {
         // The row's own order: 強 → 弱 → なし → 強.
         prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
         break;
+    case Flare:
+        // The row's own order: あり → なし → あり.
+        prefs.lensFlare = (prefs.lensFlare + 1) % optics::flareModeCount;
+        break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
         prefs.muted = prefs.volume == 0;
@@ -1053,6 +1058,7 @@ void Game::save(const fs::path& path) const {
                  {"quality", prefs.quality},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
+                 {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1103,6 +1109,9 @@ void Game::restore(const fs::path& path) {
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
+        const auto flare = dict.value("lensFlare", string());
+        const bool knownFlare = optics::flareIndex(flare) >= 0;
+        p.lensFlare = knownFlare ? optics::flareIndex(flare) : rules::optics::defaultFlare;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);
