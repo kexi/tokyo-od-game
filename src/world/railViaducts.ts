@@ -18,6 +18,7 @@ import { PROP_GROUPS } from "../physics/groups";
 import { retireObject } from "../render/retire";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import { monorailStationRoofs, type StationRoof, type StationRoofs } from "./monorailStations";
+import { MonorailTrains } from "./monorailTrains";
 import {
   COLUMN_SIDE,
   MONORAIL_GIRDER,
@@ -42,7 +43,7 @@ import {
   type ViaductPlan,
 } from "./railViaductPlan";
 import { ROAD_TILE_ZOOM } from "./roadTiles";
-import { VIADUCT_STYLES, type StyleId, type ViaductStyle } from "./railViaductStyles";
+import { VIADUCT_STYLES, type StyleId, type ViaductFinish, type ViaductStyle } from "./railViaductStyles";
 
 /**
  * The railway viaducts (鉄道の高架) round the car: GSI's 鉄道中心線 on a 橋・高架 drawn as decks on
@@ -65,18 +66,19 @@ const CONCRETE = [0.66, 0.65, 0.61] as const;
 const SOFFIT = [0.5, 0.5, 0.5] as const;
 const STEEL = [0.42, 0.43, 0.44] as const;
 /**
- * The monorail's painted steel, white to light grey as the photos show it (.qa/chiba/refs
- * monorail-sakaecho.jpg, monorail-jr-side.jpg), and the dark inside of the girder seen up its slot.
+ * The dark inside of the monorail's girder seen up its slot. The paint of its girders and piers is the
+ * style's finish (railViaductStyles.ts, MONORAIL_PAINT).
  */
-const GIRDER = [0.8, 0.81, 0.8] as const;
-const PIER_PAINT = [0.82, 0.82, 0.8] as const;
 const GIRDER_INSIDE = [0.1, 0.1, 0.11] as const;
 /** Side of a 電化柱's square. */
 const POLE_SIDE = 0.35;
 /** The 3×3 tiles round the load centre, as the streets'. */
 const RING = 1;
 
-export type RailViaductDeps = PlanDeps;
+export type RailViaductDeps = PlanDeps & {
+  /** The game clock (epoch ms): the monorail's timetable runs on it. */
+  clock?: () => number;
+};
 
 export class RailViaducts {
   private readonly tiles = new Map<string, Promise<RailTile>>();
@@ -102,6 +104,10 @@ export class RailViaducts {
   private work: FrameWork | null = null;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly unsubscribe: () => void;
+  /** The monorail's trains under its girders (monorailTrains.ts), placed on each build's tracks. */
+  readonly trains: MonorailTrains;
+  /** Where a train is held still for a QA shot (?monorailAt=lat,lon). */
+  private hold: { lat: number; lon: number } | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -110,6 +116,12 @@ export class RailViaducts {
     private readonly roofs: StationRoofs = monorailStationRoofs,
   ) {
     this.unsubscribe = roofs.onAdd((roof) => this.roofArrived(roof));
+    this.trains = new MonorailTrains(scene);
+  }
+
+  /** Hold a monorail set still at the line nearest a point, from the next build on (a QA shot). */
+  holdTrainNear(lat: number, lon: number): void {
+    this.hold = { lat, lon };
   }
 
   /**
@@ -229,6 +241,15 @@ export class RailViaducts {
       this.scene.add(this.mesh);
     }
     this.addColliders(plan);
+    const hold = this.hold
+      ? frame.toLocal(this.hold.lat, this.hold.lon, frame.origin.h, new Vector3())
+      : null;
+    this.trains.setTracks(
+      plan.tracks.filter((t) => t.style === "monorail"),
+      (x, z) => (stationRoofAt?.(x, z) ?? null) !== null,
+      this.deps.clock?.() ?? Date.now(),
+      hold ? { x: hold.x, z: hold.z } : null,
+    );
     log("rail_viaducts_built", {
       tracks: plan.tracks.length,
       samples: plan.tracks.reduce((sum, t) => sum + t.n, 0),
@@ -275,6 +296,7 @@ export class RailViaducts {
     this.toCurrent.premultiply(matrix);
     this.fromCurrent.copy(this.toCurrent).invert();
     this.mesh?.applyMatrix4(matrix);
+    this.trains.setFrame(matrix);
     if (this.body) reanchorBody(this.body, matrix, rotation);
   }
 
@@ -312,6 +334,7 @@ export class RailViaducts {
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     this.clear();
     this.material.dispose();
+    this.trains.dispose();
   }
 }
 
@@ -358,6 +381,57 @@ class Builder {
     for (let i = 0; i < 4; i++) this.col.push(rgb[0], rgb[1], rgb[2]);
     this.idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
+  /** A quad with a colour at each corner (the monorail's graded paint). */
+  quad4(a: number[], b: number[], c: number[], d: number[], ca: Rgb, cb: Rgb, cc: Rgb, cd: Rgb): void {
+    const k = this.pos.length / 3;
+    this.pos.push(...a, ...b, ...c, ...d);
+    this.col.push(...ca, ...cb, ...cc, ...cd);
+    this.idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  }
+  /**
+   * Normals given per vertex (vertex index, x, y, z), put over the computed flat ones: a round column's
+   * sides face out from its axis, so its few flat sides shade as a cylinder.
+   */
+  readonly normals: number[] = [];
+  /** The last quad's four corners face out from the vertical axis through (x, z). */
+  radial(x: number, z: number): void {
+    const k = this.pos.length / 3 - 4;
+    for (let i = k; i < k + 4; i++) {
+      const dx = this.pos[i * 3] - x;
+      const dz = this.pos[i * 3 + 2] - z;
+      const len = Math.hypot(dx, dz) || 1;
+      this.normals.push(i, dx / len, 0, dz / len);
+    }
+  }
+}
+
+/** `rgb` times `k`. */
+const shade = (rgb: Rgb, k: number): Rgb => [rgb[0] * k, rgb[1] * k, rgb[2] * k];
+
+/** A number in [0, 1) from an integer (a span's index): the same span always gets the same. */
+function hash01(n: number): number {
+  let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * Each sample's tone along a girder (1 ± finish.variation, one value a span). Why by the distance
+ * along the track and not by x, z: the build frame's origin moves with the car (floating origin) and
+ * the girders are built again when a station roof arrives; a tone keyed on x, z would change each time.
+ * The seed is the track's sample count, so neighbouring girders of one line do not share the pattern.
+ */
+function spanTones(t: TrackPlan, finish: ViaductFinish): Float64Array {
+  const tones = new Float64Array(t.n);
+  let along = 0;
+  for (let i = 0; i < t.n; i++) {
+    if (i > 0) along += Math.hypot(t.x[i] - t.x[i - 1], t.z[i] - t.z[i - 1]);
+    const span = Math.floor(along / finish.spanLength);
+    tones[i] = 1 + finish.variation * (hash01(span * 7919 + t.n) * 2 - 1);
+  }
+  return tones;
 }
 
 /**
@@ -373,7 +447,7 @@ export function buildGeometry(
   for (const t of plan.tracks) {
     const style = styles[t.style];
     if (style.support === "piers") {
-      addBoxGirder(b, t);
+      addBoxGirder(b, t, style.finish ?? NO_FINISH);
       continue;
     }
     const wall = style.parapet ? parapet : 0;
@@ -422,23 +496,43 @@ export function buildGeometry(
   }
   addBoxes(b, plan.columns, COLUMN_SIDE.value / 2, CONCRETE);
   addBoxes(b, plan.poles, POLE_SIDE / 2, STEEL);
-  for (const pier of plan.piers) addPier(b, pier);
+  const pierFinish = styles.monorail.finish ?? NO_FINISH;
+  for (const pier of plan.piers) addPier(b, pier, pierFinish);
   if (b.idx.length === 0) return null;
   const g = new BufferGeometry();
   g.setAttribute("position", new Float32BufferAttribute(b.pos, 3));
   g.setAttribute("color", new Float32BufferAttribute(b.col, 3));
   g.setIndex(b.idx);
   g.computeVertexNormals();
+  const normal = g.getAttribute("normal");
+  for (let k = 0; k < b.normals.length; k += 4)
+    normal.setXYZ(b.normals[k], b.normals[k + 1], b.normals[k + 2], b.normals[k + 3]);
   g.computeBoundingSphere();
   return g;
 }
 
+/** A steel style without a finish: flat light grey, no grading. */
+const NO_FINISH: ViaductFinish = {
+  side: [0.6, 0.6, 0.6],
+  top: [0.6, 0.6, 0.6],
+  soffit: [0.6, 0.6, 0.6],
+  pier: [0.6, 0.6, 0.6],
+  pierBase: [0.6, 0.6, 0.6],
+  baseBand: 0,
+  grime: 0,
+  variation: 0,
+  spanLength: 30,
+};
+
 /**
  * A monorail track's girder: a box from its top down to its underside, with a slot along the middle of
- * the underside (the hangers of the car's bogies come through it) showing the dark inside.
+ * the underside (the hangers of the car's bogies come through it) showing the dark inside. Painted by
+ * the finish: the sides grade darker toward their lower edge, the top and the underside have their own
+ * tones, and each span its own shade.
  */
-function addBoxGirder(b: Builder, t: TrackPlan): void {
+function addBoxGirder(b: Builder, t: TrackPlan, finish: ViaductFinish): void {
   const slot = MONORAIL_GIRDER.value.slot / 2;
+  const tones = spanTones(t, finish);
   /** Points across the girder at sample i: the edges, and the slot's sides. */
   const across = (i: number) => {
     const e = edges(t, i);
@@ -452,17 +546,45 @@ function addBoxGirder(b: Builder, t: TrackPlan): void {
       srz: t.z[i] - nz * slot,
     };
   };
+  const low = 1 - finish.grime;
   for (let i = 0; i + 1 < t.n; i++) {
     const a = across(i);
     const c = across(i + 1);
     const [y0, y1, s0, s1] = [t.top[i], t.top[i + 1], t.soffit[i], t.soffit[i + 1]];
+    const [k0, k1] = [tones[i], tones[i + 1]];
+    const top0 = shade(finish.top, k0);
+    const top1 = shade(finish.top, k1);
+    const up0 = shade(finish.side, k0);
+    const up1 = shade(finish.side, k1);
+    const lo0 = shade(finish.side, k0 * low);
+    const lo1 = shade(finish.side, k1 * low);
+    const under0 = shade(finish.soffit, k0);
+    const under1 = shade(finish.soffit, k1);
     const inside0 = s0 + 0.35;
     const inside1 = s1 + 0.35;
-    b.quad([a.lx, y0, a.lz], [c.lx, y1, c.lz], [c.rx, y1, c.rz], [a.rx, y0, a.rz], GIRDER);
-    b.quad([a.lx, s0, a.lz], [c.lx, s1, c.lz], [c.lx, y1, c.lz], [a.lx, y0, a.lz], GIRDER);
-    b.quad([a.rx, y0, a.rz], [c.rx, y1, c.rz], [c.rx, s1, c.rz], [a.rx, s0, a.rz], GIRDER);
-    b.quad([a.lx, s0, a.lz], [a.slx, s0, a.slz], [c.slx, s1, c.slz], [c.lx, s1, c.lz], GIRDER);
-    b.quad([a.srx, s0, a.srz], [a.rx, s0, a.rz], [c.rx, s1, c.rz], [c.srx, s1, c.srz], GIRDER);
+    b.quad4([a.lx, y0, a.lz], [c.lx, y1, c.lz], [c.rx, y1, c.rz], [a.rx, y0, a.rz], top0, top1, top1, top0);
+    b.quad4([a.lx, s0, a.lz], [c.lx, s1, c.lz], [c.lx, y1, c.lz], [a.lx, y0, a.lz], lo0, lo1, up1, up0);
+    b.quad4([a.rx, y0, a.rz], [c.rx, y1, c.rz], [c.rx, s1, c.rz], [a.rx, s0, a.rz], up0, up1, lo1, lo0);
+    b.quad4(
+      [a.lx, s0, a.lz],
+      [a.slx, s0, a.slz],
+      [c.slx, s1, c.slz],
+      [c.lx, s1, c.lz],
+      under0,
+      under0,
+      under1,
+      under1,
+    );
+    b.quad4(
+      [a.srx, s0, a.srz],
+      [a.rx, s0, a.rz],
+      [c.rx, s1, c.rz],
+      [c.srx, s1, c.srz],
+      under0,
+      under0,
+      under1,
+      under1,
+    );
     b.quad(
       [a.slx, s0, a.slz],
       [a.slx, inside0, a.slz],
@@ -491,12 +613,17 @@ function addBoxGirder(b: Builder, t: TrackPlan): void {
   ] as const) {
     if (!isCap) continue;
     const e = edges(t, i);
-    b.quad(
+    const up = shade(finish.side, tones[i]);
+    const lo = shade(finish.side, tones[i] * low);
+    b.quad4(
       [e.lx, t.soffit[i], e.lz],
       [e.rx, t.soffit[i], e.rz],
       [e.rx, t.top[i], e.rz],
       [e.lx, t.top[i], e.lz],
-      GIRDER,
+      lo,
+      lo,
+      up,
+      up,
     );
   }
 }
@@ -507,7 +634,7 @@ const PIER_CAP = 0.6;
 const ARM_WIDTH = 1.3;
 const HANGER_LENGTH = 1.0;
 /** Sides of the polygon a round column is drawn with. */
-const COLUMN_SIDES = 10;
+const COLUMN_SIDES = 14;
 
 /** A pier leg as a post along the pier's arm (the collider's box, and the drawn column's place). */
 function legPost(p: Pier, leg: Pier["legs"][number]): Post {
@@ -524,42 +651,54 @@ function legPost(p: Pier, leg: Pier["legs"][number]): Post {
   };
 }
 
-/** A monorail pier: round columns, the arm (or 門形 beam) across the tracks, a hanger over each girder. */
-function addPier(b: Builder, p: Pier): void {
+/**
+ * A monorail pier: round columns (a darker band at the foot), the arm (or 門形 beam) across the tracks
+ * with its shaded underside, a hanger over each girder.
+ */
+function addPier(b: Builder, p: Pier, finish: ViaductFinish): void {
   const r = MONORAIL_PIER.value.column / 2;
   for (const leg of p.legs) {
     const top = p.armTop + PIER_CAP;
+    const band = Math.min(leg.bottom + finish.baseBand, top);
     for (let k = 0; k < COLUMN_SIDES; k++) {
       const a0 = (k / COLUMN_SIDES) * Math.PI * 2;
       const a1 = ((k + 1) / COLUMN_SIDES) * Math.PI * 2;
       const [x0, z0] = [leg.x + Math.cos(a0) * r, leg.z + Math.sin(a0) * r];
       const [x1, z1] = [leg.x + Math.cos(a1) * r, leg.z + Math.sin(a1) * r];
-      b.quad([x0, leg.bottom, z0], [x1, leg.bottom, z1], [x1, top, z1], [x0, top, z0], PIER_PAINT);
+      if (band > leg.bottom) {
+        b.quad([x0, leg.bottom, z0], [x0, band, z0], [x1, band, z1], [x1, leg.bottom, z1], finish.pierBase);
+        b.radial(leg.x, leg.z);
+      }
+      // Wound to face out (the material is two-sided and turns a back face's normal round).
+      b.quad([x0, band, z0], [x0, top, z0], [x1, top, z1], [x1, band, z1], finish.pier);
+      b.radial(leg.x, leg.z);
       // The cap: a low cone to the column's axis.
       b.quad(
         [x0, top, z0],
         [x1, top, z1],
         [leg.x, top + r * 0.6, leg.z],
         [leg.x, top + r * 0.6, leg.z],
-        PIER_PAINT,
+        finish.top,
       );
     }
   }
   const post = legPost(p, { x: (p.ax + p.bx) / 2, z: (p.az + p.bz) / 2, bottom: p.armBottom });
   const len = Math.hypot(p.bx - p.ax, p.bz - p.az);
-  addBeam(b, p.ax, p.az, p.bx, p.bz, post.ux, post.uz, ARM_WIDTH / 2, p.armBottom, p.armTop, PIER_PAINT);
+  const arm = { side: finish.pier, top: finish.top, bottom: finish.soffit };
+  addBeam(b, p.ax, p.az, p.bx, p.bz, post.ux, post.uz, ARM_WIDTH / 2, p.armBottom, p.armTop, arm);
   if (len === 0) return;
+  const hanger = { side: finish.pier, top: finish.pier, bottom: finish.soffit };
   for (const h of p.hangers) {
     const girder = MONORAIL_GIRDER.value.width / 2 - 0.15;
     const ax = h.x - h.ux * (HANGER_LENGTH / 2);
     const az = h.z - h.uz * (HANGER_LENGTH / 2);
     const bx = h.x + h.ux * (HANGER_LENGTH / 2);
     const bz = h.z + h.uz * (HANGER_LENGTH / 2);
-    addBeam(b, ax, az, bx, bz, -h.uz, h.ux, girder, h.top - 0.05, p.armBottom + 0.05, PIER_PAINT);
+    addBeam(b, ax, az, bx, bz, -h.uz, h.ux, girder, h.top - 0.05, p.armBottom + 0.05, hanger);
   }
 }
 
-/** A box along a → b, `half` to each side of it across (sx, sz), from `bottom` to `top`. */
+/** A box along a → b, `half` to each side of it across (sx, sz), from `bottom` to `top`, by face. */
 function addBeam(
   b: Builder,
   ax: number,
@@ -571,7 +710,7 @@ function addBeam(
   half: number,
   bottom: number,
   top: number,
-  rgb: Rgb,
+  paint: { side: Rgb; top: Rgb; bottom: Rgb },
 ): void {
   const c = [
     [ax - sx * half, az - sz * half],
@@ -582,21 +721,21 @@ function addBeam(
   for (let k = 0; k < 4; k++) {
     const [px, pz] = c[k];
     const [qx, qz] = c[(k + 1) % 4];
-    b.quad([px, bottom, pz], [qx, bottom, qz], [qx, top, qz], [px, top, pz], rgb);
+    b.quad([px, bottom, pz], [qx, bottom, qz], [qx, top, qz], [px, top, pz], paint.side);
   }
   b.quad(
     [c[0][0], top, c[0][1]],
     [c[1][0], top, c[1][1]],
     [c[2][0], top, c[2][1]],
     [c[3][0], top, c[3][1]],
-    rgb,
+    paint.top,
   );
   b.quad(
     [c[3][0], bottom, c[3][1]],
     [c[2][0], bottom, c[2][1]],
     [c[1][0], bottom, c[1][1]],
     [c[0][0], bottom, c[0][1]],
-    rgb,
+    paint.bottom,
   );
 }
 

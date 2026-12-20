@@ -168,6 +168,23 @@ assets:
     inputs: [bus-textures]
     docs: [knowledge/large-vehicles-blender.md]
 
+  - id: monorail-car
+    name: 懸垂式モノレールの車
+    purpose: >-
+      千葉都市モノレールの軌道桁の下にぶら下がって走る車（2 両編成の 1 両。ゲームは同じ車を向きを変えて 2 両つなぐ）。丸い先頭と大きな前面窓、
+      桁のすき間を通る吊り下げ部。ゲームが車体とガラスをインスタンス描画する。
+    kind: model
+    files: [public/models/monorail_car.glb]
+    generator: { script: scripts/blender/monorail_car.py, recipe: make-monorail-car-model }
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング。形は懸垂式（サフェージュ式）の車の一般的な形、寸法は 0形の公表値（全長 15,400 mm・車体長 14,800 mm・車体幅 2,580 mm・全高 3,085 mm、
+      ja.wikipedia.org「千葉都市モノレール0形電車」）と仮定（吊り下げ 3.6 m・台車中心間 9.0 m、src/world/railViaductAssumptions.ts）。塗装は架空（白・海緑の帯・黒い窓帯）で、
+      実在の事業者の塗装・シンボルマーク・社名・車両番号・行先の文字は入れていない。外部の 3D 素材・写真は使っていない）
+    license: repo
+    used_by: [src/world/monorailTrains.ts]
+    docs: [knowledge/rail-viaducts.md]
+
   - id: truck-10t
     name: 大型トラック（10t 級 3 軸ウイング車）
     purpose: 交通に混ざって走る 10t 級のアルミウイング車。
@@ -501,6 +518,27 @@ assets:
     inputs: [port-tower-textures]
     docs: [knowledge/chiba-port-tower-blender.md]
     notes: 配置と点灯時刻は landmark-placements（public/data/landmarks.json）。_far.glb は遠景だけの別ファイル。
+
+  - id: chiba-castle
+    name: 千葉城（千葉市立郷土博物館）
+    purpose: >-
+      亥鼻公園の丘の上の郷土博物館（1967 年の鉄骨鉄筋コンクリート造の城郭建築 4 層 5 階、史実の天守の復元ではない）。
+      石垣の台・白壁と連子窓・灰色の瓦屋根 4 重・千鳥破風・最上階の廻縁と赤い高欄・西の玄関棟の切妻。夜は公園の外灯の照り返し。
+    kind: model
+    files: [public/models/chiba_castle.glb, public/models/chiba_castle_far.glb]
+    generator:
+      script: [scripts/blender/landmarks.py, scripts/blender/chiba_castle.py]
+      recipe: make-all-landmark-models
+    made_by: blender-cli
+    source: >-
+      自作（bpy で手続きモデリング）。高さ（30.6 m）・平面と向きは PLATEAU LOD1（千葉市 2024）、構造・階数・床面積は
+      千葉市立郷土博物館「施設概要」、各層の高さの比は Wikimedia Commons の写真で測った。写真の画素は使っていない。
+      家紋・幟・文字は入れていない。
+    license: [repo, PDL-1.0]
+    used_by: [src/world/landmarks.ts]
+    inputs: [chiba-castle-textures]
+    docs: [knowledge/chiba-castle-blender.md]
+    notes: 配置と点灯は landmark-placements（public/data/landmarks.json）。_far.glb は遠景だけの別ファイル。
 
   - id: orbis
     name: オービス（速度違反自動取締装置）と予告看板
@@ -1038,6 +1076,17 @@ assets:
     used_by: []
     docs: [knowledge/major-buildings-blender.md]
 
+  - id: chiba-castle-textures
+    name: 千葉城のテクスチャ
+    purpose: 白壁と連子窓（4 m ごとに 1 つ）、本瓦葺の瓦の列、打込接ぎの石垣。
+    kind: texture
+    files: [assets/landmarks/textures/cc_*]
+    generator: { script: scripts/textures/chiba_castle_textures.py, recipe: make-textures }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真・フォント・家紋・文字なし）
+    license: repo
+    used_by: []
+
   - id: port-tower-textures
     name: 千葉ポートタワーのテクスチャ
     purpose: >-
@@ -1321,6 +1370,7 @@ assets:
           scripts/blender/tower_area.py,
           scripts/blender/major_buildings.py,
           scripts/blender/port_tower.py,
+          scripts/blender/chiba_castle.py,
         ]
       recipe: make-all-landmark-models
     made_by: blender-cli
