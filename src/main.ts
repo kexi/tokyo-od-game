@@ -610,6 +610,8 @@ async function main(): Promise<void> {
    */
   let gameMs = performance.now();
   const gameNow = () => gameMs;
+  /** Frames presented to the canvas (counted for the review: window.__game.presentedFrames). */
+  let presentedFrames = 0;
   startPhoneTownWatch();
   setLoading(() => i18n.t("loading.physics"), 0.04);
   await RAPIER.init();
@@ -5969,6 +5971,9 @@ async function main(): Promise<void> {
       // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
       cockpit.render(composer, renderer, scene, camera);
       composer.present();
+      // The review counts presented frames (scripts/qa/views.ts waitDrawn): WebGPU's renderer.info
+      // keeps no frame number, so the review could not tell a fresh frame from the title screen's.
+      presentedFrames++;
       // Same task as the present: the canvas still holds the frame for the grabs below.
       takeShots();
     }
@@ -8645,6 +8650,9 @@ async function main(): Promise<void> {
       : null;
     Object.assign(window, {
       __game: {
+        get presentedFrames() {
+          return presentedFrames;
+        },
         scene,
         camera,
         renderer,
