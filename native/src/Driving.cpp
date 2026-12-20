@@ -937,6 +937,7 @@ Frame Game::view() const {
     result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom;
     result.effects.motionBlur = prefs.motionBlur;
+    result.effects.lensFlare = prefs.lensFlare;
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
     result.rpm = driver.rpm();

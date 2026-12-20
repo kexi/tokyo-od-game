@@ -46,7 +46,8 @@ Json opticsState(const Game& game) {
               {"strength", rounded(chained ? bloom.strength : 0, 10000)},
               {"first", mode.first},
               {"levels", mode.levels}}},
-            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))}};
+            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))},
+            {"flare", optics::describe(optics::flareFor(game.view(), fullHD.width, fullHD.height))}};
 }
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
@@ -1040,7 +1041,8 @@ Json Automation::state() const {
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
-              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name}}},
+              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
+              {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
             {"optics", opticsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
@@ -1321,6 +1323,13 @@ void Automation::configure(const Json& request) {
         if (blur < 0)
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.motionBlur = blur;
+    }
+    if (request.contains("lensFlare")) {
+        const auto name = request.at("lensFlare").get<string>();
+        const int flare = optics::flareIndex(name);
+        if (flare < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.lensFlare = flare;
     }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);

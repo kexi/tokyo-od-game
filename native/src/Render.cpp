@@ -210,6 +210,8 @@ struct Renderer::Impl : gpu::Resources {
     FrameStats counters;
     std::optional<FrameStats> captureMetrics;
     optics::Blur captureBlur; // what the blur did in the last captured frame, as the API reports it
+    optics::Flare captureFlare;
+    float captureSunSeen = 0; // the sunProbe pass's reading of the last captured frame
     std::map<string, ModelBuffer> models;
     vector<ModelBuffer> chunks;
     int w = 0, h = 0;
@@ -252,7 +254,14 @@ struct Renderer::Impl : gpu::Resources {
         post = pipeline("fullscreen", "resolve", outputFormat, false, 1);
         bloomPrefilter = pipeline("fullscreen", "bloomPrefilter", colorFormat, false, 1);
         bloomDown = pipeline("fullscreen", "bloomDown", colorFormat, false, 1);
-        bloomUp = pipeline("fullscreen", "bloomUp", colorFormat, false, 1, true);
+        bloomUp = pipeline("fullscreen", "bloomUp", colorFormat, false, 1, Blend::add);
+        bloomIsolate = pipeline("fullscreen", "bloomIsolate", colorFormat, false, 1);
+        sunProbe = pipeline("fullscreen", "sunProbe", PixelFormatR16Float, false, 1, Blend::settle);
+        sunSeen = texture(PixelFormatR16Float, 1, 1, 1, true, true);
+        // The probe blends onto the last reading from its first frame: an undefined texel may be NaN,
+        // and NaN × 0 is NaN even where the frame writes the raw reading.
+        const _Float16 none = 0;
+        sunSeen->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &none, sizeof(none));
         compose = pipeline("fullscreen", "compose", colorFormat, false, 1);
         auto desc = take(DepthStencilDescriptor::alloc()->init(), "depth state");
         desc->setDepthWriteEnabled(true);
@@ -315,8 +324,9 @@ struct Renderer::Impl : gpu::Resources {
                             {"unifiedMemory", device->hasUnifiedMemory()},
                             {"backend", metal4 ? "metal4" : "direct"}});
     }
+    enum class Blend { none, add, settle };
     Ref<RenderPipelineState> pipeline(const char* vertex, const char* fragment, PixelFormat format,
-                                      bool withDepth, int count, bool additive = false) {
+                                      bool withDepth, int count, Blend mode = Blend::none) {
         auto d = take(RenderPipelineDescriptor::alloc()->init(), "pipeline descriptor");
         auto vs = take(library->newFunction(str(vertex)), vertex),
              fs = take(library->newFunction(str(fragment)), fragment);
@@ -326,6 +336,7 @@ struct Renderer::Impl : gpu::Resources {
         d->setFragmentFunction(fs.get());
         if (format != PixelFormatInvalid)
             d->colorAttachments()->object(0)->setPixelFormat(format);
+        const bool additive = mode == Blend::add;
         if (additive) {
             // The bloom's upsample adds onto the level the downsample left there.
             auto* blend = d->colorAttachments()->object(0);
@@ -336,6 +347,18 @@ struct Renderer::Impl : gpu::Resources {
             blend->setDestinationRGBBlendFactor(BlendFactorOne);
             blend->setSourceAlphaBlendFactor(BlendFactorOne);
             blend->setDestinationAlphaBlendFactor(BlendFactorOne);
+        }
+        const bool settles = mode == Blend::settle;
+        if (settles) {
+            // The sun's reading moves the shader's alpha of the way from the last one (sunProbe).
+            auto* blend = d->colorAttachments()->object(0);
+            blend->setBlendingEnabled(true);
+            blend->setRgbBlendOperation(BlendOperationAdd);
+            blend->setAlphaBlendOperation(BlendOperationAdd);
+            blend->setSourceRGBBlendFactor(BlendFactorSourceAlpha);
+            blend->setDestinationRGBBlendFactor(BlendFactorOneMinusSourceAlpha);
+            blend->setSourceAlphaBlendFactor(BlendFactorSourceAlpha);
+            blend->setDestinationAlphaBlendFactor(BlendFactorOneMinusSourceAlpha);
         }
         if (withDepth)
             d->setDepthAttachmentPixelFormat(depthFormat);
@@ -450,6 +473,16 @@ struct Renderer::Impl : gpu::Resources {
             bloom[size_t(level)] = texture(colorFormat, size.width, size.height, 1, false, true);
         }
         lit = texture(colorFormat, w, h, 1, false, true);
+        // Each mode's ghost level at that level's size, for its lamps' ghosts (bloom.ts setSize).
+        for (auto& level : points)
+            level.reset();
+        for (const auto& mode : rules::optics::bloomModes) {
+            const int level = optics::ghostLevel(mode);
+            if (level < 0)
+                continue;
+            const auto size = optics::chainLevel(w, h, level);
+            points[size_t(level)] = texture(colorFormat, size.width, size.height, 1, false, true);
+        }
         log("optics_ready",
             {{"width", w},
              {"height", h},
@@ -461,6 +494,10 @@ struct Renderer::Impl : gpu::Resources {
     void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
         probeHour = -1;
+        // The sun's reading (sunSeen) is kept. Why not zero it here: setScene also runs for the region
+        // swapped in every few hundred metres while driving, and a zeroed reading would dim the whole
+        // flare to a fifth and bring it back over 0.2 s each time; the Web never resets it and the
+        // last reading fades within SETTLE_S anyway.
         chunks.clear();
         constexpr int side = tokyo::sky::side;
         if (scene.coverage.size() != side * side)
@@ -808,6 +845,9 @@ struct Renderer::Impl : gpu::Resources {
             const int first = optics::firstLevel(mode);
             const int last = first + mode.levels - 1;
             auto* start = bloom[size_t(first)].get();
+            // Always, onto the last reading: out of view it settles towards 0 as the Web's does, so the
+            // sun coming back into view starts from what was seen lately, not from an old frame's view.
+            fullscreen(sunSeen.get(), sunProbe.get(), "Sun probe", true, {color.get()}, true, false);
             if (mode.levels > 0) {
                 fullscreen(start, bloomPrefilter.get(), "Bloom prefilter", false, {color.get()}, true, true);
                 for (int i = first; i < last; ++i)
@@ -817,7 +857,14 @@ struct Renderer::Impl : gpu::Resources {
                     fullscreen(bloom[size_t(i - 1)].get(), bloomUp.get(), "Bloom up", true,
                                {bloom[size_t(i)].get()}, false, false);
             }
-            fullscreen(lit.get(), compose.get(), "Bloom compose", false, {color.get(), start}, true, false);
+            const bool ghosts = mode.levels > 0 && lensArgs.flare.z > 0;
+            if (ghosts) {
+                const auto level = size_t(optics::ghostLevel(mode));
+                fullscreen(points[level].get(), bloomIsolate.get(), "Bloom isolate", false,
+                           {bloom[level].get()}, true, false);
+            }
+            fullscreen(lit.get(), compose.get(), "Bloom compose", false,
+                       {color.get(), start, pointsFrom(first), sunSeen.get()}, true, true);
             {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
                 auto* c = pass->colorAttachments()->object(0);
@@ -863,6 +910,12 @@ struct Renderer::Impl : gpu::Resources {
         collect(index);
         captureMetrics = slot.counters;
         captureBlur = optics::blurFor(frame, w, h);
+        captureFlare = optics::flareFor(frame, w, h);
+        // The probe ran this frame (it always does) and the frame is complete: its reading is this frame's,
+        // settled by frame.flareSettle (1 for a capture of its own: the raw reading).
+        _Float16 seen = 0;
+        sunSeen->getBytes(&seen, sizeof(seen), MTL::Region(0, 0, 1, 1), 0);
+        captureSunSeen = captureFlare.inView ? std::clamp(float(seen), 0.f, 1.f) : 0.f;
         Picture capture{w, h, Bytes(size_t(w) * h * 4)};
         target->getBytes(capture.rgba.data(), w * 4, MTL::Region(0, 0, w, h), 0);
         for (size_t i = 0; i < capture.rgba.size(); i += 4)
@@ -988,7 +1041,13 @@ Json Renderer::captureReport() const {
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles},
-            {"optics", {{"blur", optics::describe(impl->captureBlur)}}}};
+            {"optics",
+             {{"blur", optics::describe(impl->captureBlur)},
+              {"flare", [&] {
+                   auto flare = optics::describe(impl->captureFlare);
+                   flare["sunSeen"] = std::round(double(impl->captureSunSeen) * 1e4) / 1e4;
+                   return flare;
+               }()}}}};
 }
 bool Renderer::unifiedMemory() const {
     return impl->device->hasUnifiedMemory();
