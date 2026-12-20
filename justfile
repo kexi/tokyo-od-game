@@ -148,7 +148,7 @@ check-mac-cabin: build-mac
     @out/drive --script native/tests/cabin.jsonl --logs .qa/mac/cabin >.qa/mac/cabin.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/cabin.jsonl -DLOG=.qa/mac/cabin/latest.jsonl -P native/tests/CheckCabin.cmake
 
-# 同梱の地図で夜・運転席・昼のブルームを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないことを画素で検査する
+# 同梱の地図で夜・運転席・昼のブルームと走行・旋回のブラーを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないこと・ブラーの流れと消失点の鮮明さを画素で検査する
 check-mac-optics: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
