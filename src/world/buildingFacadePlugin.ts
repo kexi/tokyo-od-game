@@ -7,6 +7,7 @@ import { holdOverStreets, retryFeet } from "./buildingFeetMain";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
 import { monorailStationRoofs } from "./monorailStations";
 import { liftOpenStructures, openOverStreets, type LonLat } from "./openStructures";
+import { markElevatedStations } from "./stationBuildings";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -272,6 +273,9 @@ export class BuildingFacadePlugin {
         // The slabs it raised (their undersides), which the feet rule leaves alone (buildingFeet.ts).
         const raised = lift ? new Uint8Array(lift.length) : null;
         if (raised) for (const id of undersides.keys()) if (id < raised.length) raised[id] = 1;
+        // The unnamed stations on an elevated line read as stations too (stationBuildings.ts), before the
+        // façade (the worker) and the roofs and the kerbside (this.records) read the usage.
+        if (records) await markElevatedStations(mesh.geometry, mesh.matrixWorld, records, lift);
 
         // The ground the walls go down to where it is lower than the base (the worker moves them).
         const ground = this.ground

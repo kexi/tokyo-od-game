@@ -1,7 +1,8 @@
 import type { Mesh, Object3D } from "../gpu";
 import { warn } from "../log";
 import { USAGES, usageCode, zoneCode } from "./districtRules";
-import { openFeatures } from "./openStructures";
+import { isOpenClass, openFeatures } from "./openStructures";
+import { isStationName } from "./stationFacade";
 
 /**
  * What the district rules read of each building in a tile mesh, indexed by the mesh's feature id
@@ -37,7 +38,11 @@ export const RECORD_KEYS = {
   zone: "uro:BuildingDetailAttribute_uro:districtsAndZonesType",
   id: "gml_id",
   class: "bldg:class",
+  name: "gml:name",
 } as const;
+
+/** The usage byte of a station building (districtRules.ts USAGES' 駅舎). */
+const STATION_USAGE = USAGES.indexOf("駅舎");
 
 /** FNV-1a over the UTF-16 units: 0 is kept for "no id". */
 export function idSeed(id: unknown): number {
@@ -69,8 +74,12 @@ function fromColumns(count: number, column: Column): BuildingRecords {
   const zone = column(RECORD_KEYS.zone);
   const storeys = column(RECORD_KEYS.storeys);
   const ids = column(RECORD_KEYS.id);
+  const names = column(RECORD_KEYS.name);
+  const classes = column(RECORD_KEYS.class);
   for (let i = 0; i < count; i++) {
-    records.usage[i] = usageCode(usage?.[i]);
+    // A station by its name, unless it is a 無壁舎 (platform roofs: 東京駅's four, openStructures.ts).
+    const isStation = isStationName(names?.[i]) && !isOpenClass(classes?.[i]);
+    records.usage[i] = isStation ? STATION_USAGE : usageCode(usage?.[i]);
     records.zone[i] = zoneCode(zone?.[i]);
     records.storeys[i] = storeyCount(storeys?.[i]);
     records.seed[i] = idSeed(ids?.[i]);
