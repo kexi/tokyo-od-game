@@ -147,6 +147,8 @@ void layLanes(const LightPath& path, const vector<std::optional<Place>>& places,
 RoadRow encodeRoad(const Road& road) {
     RoadRow row{road.cls, road.oneway, {}, {}};
     vector<long long> units;
+    units.reserve(road.coords.size());
+    row.deltas.reserve(road.coords.size());
     for (const double v : road.coords)
         units.push_back(std::llround(v / rule::FAR_ROAD_UNIT));
     for (size_t i = 0; i < units.size(); ++i)
@@ -158,6 +160,8 @@ RoadRow encodeRoad(const Road& road) {
 Road decodeRoad(const RoadRow& row) {
     Road road{row.cls, row.oneway, {}, {}};
     vector<long long> units;
+    units.reserve(row.deltas.size());
+    road.coords.reserve(row.deltas.size());
     for (size_t i = 0; i < row.deltas.size(); ++i)
         units.push_back(i < 2 ? row.deltas[i] : row.deltas[i] + units[i - 2]);
     for (const long long u : units)
@@ -183,6 +187,7 @@ vector<LightPath> streetPaths(const vector<Road>& roads) {
     for (size_t i = 0; i < roads.size(); ++i) {
         const auto& r = roads[i];
         vector<PathSection> sections;
+        sections.reserve(r.sections.size());
         for (const auto& s : r.sections)
             sections.push_back({s.at, s.forward, s.backward, float(s.layer) * rule::LAYER_HEIGHT});
         paths.push_back(pathOf(int(i), Street, r.oneway, r.coords, {}, std::move(sections)));

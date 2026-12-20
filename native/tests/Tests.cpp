@@ -2188,8 +2188,10 @@ void checkFarLights(const Catalog& catalog) {
         int mostFull = 0, mostSimple = 0, droppedAny = 0;
         vector<float> out(size_t(rule::MAX_SLOTS_full) * 2 * rule::SLOT_FLOATS);
         const far::GroundAt flat = [](Point) { return std::optional(0.f); };
-        for (double lat = 35.56; lat <= 35.8; lat += .04)
-            for (double lon = 139.6; lon <= 139.88; lon += .04) {
+        // The Web's grid over the wards: 35.56–35.8 N and 139.6–139.88 E every 0.04°.
+        for (int row = 0; row < 7; ++row)
+            for (int column = 0; column < 8; ++column) {
+                const double lat = 35.56 + row * .04, lon = 139.6 + column * .04;
                 const auto full =
                     far::laySlots(paths, {lon, lat}, rule::REACH_M::full + rule::REBUILD_M, flat, out);
                 const auto simple =
