@@ -382,7 +382,44 @@ export const LOG_EVENTS = {
     /** Reading the records on the main thread (in mainMs too): the sum and the longest mesh. */
     readMs: milliseconds,
     maxReadMs: milliseconds,
+    /**
+     * The feet rule (src/world/buildingFeet.ts): the meshes it ran on, its time in the worker (sum,
+     * longest mesh; in computeMs too) and on this thread round it (the ground's grids, the moved
+     * vertices; not in mainMs), the buildings it read, took down, and left because their ground was
+     * not known, and the DEM tiles it waited for and how long (a wait, not CPU).
+     */
+    feetMeshes: count,
+    feetMs: milliseconds,
+    maxFeetMs: milliseconds,
+    feetMainMs: milliseconds,
+    maxFeetMainMs: milliseconds,
+    feetChecked: count,
+    feetLowered: count,
+    feetUnknown: count,
+    /** Buildings whose base stands CLEARANCE_HEIGHT or more over the ground (on a viaduct or a deck): left. */
+    feetHeld: count,
+    feetWaitedTiles: count,
+    feetWaitMs: milliseconds,
+    /**
+     * The street check (buildingFeetMain.ts holdOverStreets) on the meshes with a building lowered
+     * 1.5 m or more: how many meshes, its time with the wait for the GSI tiles (ms, a wait mostly),
+     * and the buildings held because a street or an elevated railway runs under them.
+     */
+    feetStreetChecks: count,
+    feetStreetMs: milliseconds,
+    feetStreetHeld: count,
+    /**
+     * The main thread's retries of buildings whose ground was not known when their tile was prepared
+     * (BuildingFacadePlugin.retryFeetStep): meshes tried, buildings whose ground was then known, of
+     * them taken down, and the time (ms).
+     */
+    feetRetries: count,
+    feetRetryKnown: count,
+    feetRetryLowered: count,
+    feetRetryMs: milliseconds,
   }),
+  /** A retry of the feet rule on a shown mesh failed (it is not tried again; its buildings stay as PLATEAU has them). */
+  building_feet_retry_failed: failedWith({ key: z.string() }),
   water_masks_prepared: info({
     backend: z.enum(["worker", "inline"]),
     x: z.number().int(),
@@ -3488,6 +3525,26 @@ export const LOG_EVENTS = {
   views_shot_failed: failedWith({ viewTable: z.string(), viewId: z.string() }),
   /** Every view of a table is shot; the contact sheet and the review template are written. */
   views_done: info({ viewTable: z.string(), round: count, shots: count, failed: count, outDir: z.string() }),
+  /**
+   * scripts/qa/building-feet.ts: one sample area's feet rule (src/world/buildingFeet.ts) — the
+   * buildings within the radius it read, took down (the gap closed, m: p50 / p90 / max; null: none),
+   * held (base 4.5 m or more over the ground) and left unknown, those the ground stands over, and how
+   * long the page took to settle (s).
+   */
+  building_feet_area: info({
+    area: z.string(),
+    settleS: z.number(),
+    buildings: count,
+    lowered: count,
+    held: count,
+    unknown: count,
+    buried: count,
+    gapP50: z.number().nullable(),
+    gapP90: z.number().nullable(),
+    gapMax: z.number().nullable(),
+  }),
+  /** scripts/qa/building-feet.ts: an area's page failed (it is left out of the file). */
+  building_feet_area_failed: failedWith({ area: z.string() }),
   /** scripts/qa/guideBoards.ts: one place's 案内標識 plans and drawn faces written. */
   guide_boards_dumped: info({
     place: z.string(),
