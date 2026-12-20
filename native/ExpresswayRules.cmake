@@ -1,0 +1,34 @@
+# 移動 to the expressway (ExpresswaySpots.cpp): where a named entrance, exit or route puts the car, and
+# how an entrance ramp's chunks are chained. The values belong to the Web's warp (game/expresswayWarp.ts),
+# its ramp chain (world/entranceRamp.ts) and its metres between two points (expressway/geo.ts). Read
+# them once at configure time so the two editions cannot put the car in different places.
+# Why a file of its own and not StreetRules.cmake: those rules plan the streets of every scene; these
+# are read by the expressway's list alone, and several branches edit StreetRules.cmake at once.
+read_rules(xwWarp game/expresswayWarp)
+read_rules(xwRamp world/entranceRamp)
+read_rules(xwGeo expressway/geo)
+set(header "#pragma once\nnamespace tokyo::rules {\n")
+# Every name must be found as `const NAME = <whole number>;` (exported or not). Why not a looser pattern
+# that takes the first number after the name: a value written as an expression (`2 * 50`) would give
+# its first factor without a word, and the Mac edition alone would put the car elsewhere.
+foreach(key MAX_CHAIN_HOPS MERGE_TRAIL_M EXIT_LEAD_M OPEN_END_REACH_M APPROACH_M APPROACH_REACH_M
+        MIN_APPROACH_M GROUND_END_REACH_M FOOT_REACH_M MAX_BACK_HOPS STRAIGHT_ON_DEG END_CLEARANCE_M TURN_DEG)
+    string(REGEX MATCH "\nexport const ${key} = ([0-9]+);|\nconst ${key} = ([0-9]+);" found "${xwWarp}")
+    set(value "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
+    if(NOT found OR value STREQUAL "")
+        message(FATAL_ERROR "Cannot read ${key} from game/expresswayWarp.ts")
+    endif()
+    string(APPEND header "inline constexpr int XW_${key} = ${value};\n")
+endforeach()
+string(REGEX MATCH "\nexport const SEAM_REACH_M = ([0-9]+);" found "${xwRamp}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read SEAM_REACH_M from world/entranceRamp.ts")
+endif()
+string(APPEND header "inline constexpr int XW_SEAM_REACH_M = ${CMAKE_MATCH_1};\n")
+string(REGEX MATCH "\nconst R = ([0-9]+[.][0-9]+);" found "${xwGeo}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the sphere's radius R from expressway/geo.ts")
+endif()
+string(APPEND header "// The sphere of expressway/geo.ts haversine (m).\n"
+    "inline constexpr double XW_EARTH_RADIUS_M = ${CMAKE_MATCH_1};\n}\n")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/ExpresswayRules.hpp" CONTENT "${header}" @ONLY)
