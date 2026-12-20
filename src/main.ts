@@ -94,7 +94,7 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
-import { StationPlazas, stationTier } from "./world/stationLight";
+import { loadStationPlazas, StationPlazas } from "./world/stationLight";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { RailViaducts } from "./world/railViaducts";
@@ -1854,18 +1854,18 @@ async function main(): Promise<void> {
     };
   /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
   const destinationsLoaded = loadDestinations();
-  /** The 駅前広場's light round the stations with one (stationLight.ts), from the same file. */
+  /** The 駅前広場's light over their areas (stationLight.ts, public/data/station-plazas.json). */
   const stationPlazas = new StationPlazas();
-  void destinationsLoaded.then((file) => {
-    const points = (file?.items ?? []).flatMap((d) => {
-      const tier = d.kind === "station" ? stationTier(d.note) : null;
-      return tier ? [{ lat: d.lat, lon: d.lon, tier }] : [];
-    });
-    stationPlazas.setStations(points);
+  void loadStationPlazas().then((rows) => {
+    stationPlazas.setAreas(rows);
+    const tierOf = new Map(rows.map((r) => [r.station, r.tier]));
+    const stationsOf = (tier: string) => [...tierOf.values()].filter((t) => t === tier).length;
     log("station_plazas_set", {
-      terminal: points.filter((p) => p.tier === "terminal").length,
-      major: points.filter((p) => p.tier === "major").length,
-      general: points.filter((p) => p.tier === "general").length,
+      areas: rows.length,
+      stations: tierOf.size,
+      terminal: stationsOf("terminal"),
+      major: stationsOf("major"),
+      general: stationsOf("general"),
     });
   });
   /** PLATEAU's road areas of the network installed, in its frame. */

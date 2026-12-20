@@ -1,0 +1,13 @@
+The plaza outlines in station-plazas.json are extracted from OpenStreetMap.
+© OpenStreetMap contributors — https://www.openstreetmap.org/copyright
+This database is made available under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik), the time in the file's "extract". Within the play regions
+(the 23 wards and 千葉市中央区, src/geo/playArea.ts), near the railway stations of destinations.json:
+the closed ways and multipolygon relations tagged amenity=bus_station, amenity=taxi, place=square,
+highway=pedestrian with area=yes, area:highway=pedestrian, public_transport=station or railway=station
+that are not below the street (layer, level, location, indoor, tunnel), cut to a circle round the
+station and simplified to 1 m (outer rings only), and the outlines of clusters of the
+station's bus stops (highway=bus_stop, public_transport=platform with bus=yes, named after the station).
+See scripts/station-plazas.ts and src/world/stationPlazaAreas.ts for the exact rules.
+Coordinates are rounded to 6 decimals.

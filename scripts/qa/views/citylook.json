@@ -77,6 +77,40 @@
           }
         }
       ]
+    },
+    {
+      "id": "hatchobori",
+      "start": [35.6745, 139.7779],
+      "views": [
+        {
+          "id": "hatchobori-crossing",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.674812, "lon": 139.777365, "h": 0, "ref": "ground" } },
+          "altitudeM": 110,
+          "pitchDeg": 50,
+          "bearingDeg": 150,
+          "note": "八丁堀駅（JR 京葉線は地下、日比谷線と乗換。駅の点 139.777365, 35.674812）を斜め上から見下ろす（250 m の円の内）。駅前広場は無い",
+          "expect": {
+            "night": "駅前広場が無いので、歩道・細い道・建物の 1 階は周りの通りと同じ明るさ（stationLight.ts は広場の面のある駅だけを照らす）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "suidobashi",
+      "start": [35.7024, 139.7556],
+      "views": [
+        {
+          "id": "suidobashi-hakusan",
+          "camera": "free",
+          "eye": { "lat": 35.7024, "lon": 139.7558, "h": 1.6, "ref": "ground" },
+          "lookAt": { "lat": 35.7028, "lon": 139.7543, "h": 3, "ref": "ground" },
+          "note": "水道橋駅（JR と都営三田線の乗換。駅の点 139.754446, 35.70278）の東約 120 m から駅の方を見る。駅前広場は無い",
+          "expect": {
+            "night": "駅前広場が無いので、歩道と建物の 1 階は周りの通りと同じ明るさ"
+          }
+        }
+      ]
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { Vector4, type Node } from "../gpu";
 import {
+  abs,
   exp,
   float,
   int,
@@ -11,7 +12,20 @@ import {
   uniformArray,
   vec2,
 } from "../gpu/shader";
-import type { Assumption } from "../expressway/assumptions";
+import { warn } from "../log";
+import {
+  boxDistance,
+  fitBox,
+  pickPlazaBoxes,
+  plazaEdgeShare,
+  PLAZA_EDGE_M,
+  PlazaFileSchema,
+  type PlazaBox,
+  type PlazaRow,
+} from "./stationPlazaAreas";
+
+export { SURFACE_OPERATORS, STATION_PLAZA, stationTier, type StationTier } from "./stationPlazaAreas";
+import { STATION_PLAZA } from "./stationPlazaAreas";
 
 /**
  * The 駅前広場's light at night: the plaza's high lights over the rotary, the lit canopies of the bus
@@ -19,97 +33,25 @@ import type { Assumption } from "../expressway/assumptions";
  * plazas are among the brightest places of a night street; with the street lamps alone 千葉駅東口
  * stayed as dark as any street (owner's review, 2026-12-20, knowledge/street-lighting-and-wet-roads.md).
  *
- * Rule, not lights: round each railway station's point (destinations.json, OSM railway=station /
- * public_transport=station, already loaded for the kerbside's 駅前) the ground and the walls are
- * lit to at least the plaza's level, falling off with distance; it tops the street lamps' light up
- * (max), it does not add to it, as the plaza's lighting standard is a level for the whole place and
- * the lamps along its roads are part of it. Lit by the street lamps' shared uniform (nightSpill.ts
+ * Rule, not lights: round each plaza's area (public/data/station-plazas.json, OSM's bus stations, taxi
+ * ranks, squares, pedestrian areas and station outlines near a station, or its bus bays' outline:
+ * stationPlazaAreas.ts) the ground and the walls are lit to at least the plaza's level, full out to
+ * PLAZA_EDGE_M.full past the area's edge and gone at .end; it tops the street lamps' light up (max),
+ * it does not add to it, as the plaza's lighting standard is a level for the whole place and the
+ * lamps along its roads are part of it. Lit by the street lamps' shared uniform (nightSpill.ts
  * lampLight), so it is 0 by day, comes on with the lamps' photocells and goes out with
  * `streetLights.enabled = false`.
- * How: the plazas of the nearest MAX_PLAZAS stations sit in one shared uniform array, written once a
- * frame (StationPlazas.update); a fragment reads at most four distances. No light list, no pass.
- * Why not OSM's plaza polygons (amenity=bus_station, highway=pedestrian areas, the taxi ranks): the
- * game loads none, and the extract is not cached here; the station's point is what is loaded.
+ * How: each area is lit over its box (fitBox, worked out in the current frame); the MAX_PLAZAS boxes
+ * nearest the camera sit in two shared uniform arrays, picked again when the camera has moved
+ * PICK_STEP_M or the frame changed; a fragment reads MAX_PLAZAS box distances. No light list, no pass.
+ * Why boxes in uniforms and not a mask texture of the rings round the camera: the materials that read
+ * the level (terrain, roads, façades near and far) share the render group's uniforms already, and no
+ * world-placed data texture is bound to all of them; a box is two vec4 and a few ops. An L-shaped
+ * plaza is lit over its box's empty corner too.
+ * Why not the first version's circle round the station's point: it lit transfer stations without a
+ * plaza (八丁堀, 水道橋) and the plain streets round a hub (stationPlazaAreas.ts).
  * Leaf module: nightSpill.ts, streetLights.ts and the tests read it without the street lights.
  */
-
-export type StationTier = "terminal" | "major" | "general";
-
-/**
- * Operators (destinations.json's note) that run on the surface, whose stations have a 駅前広場 with
- * buses and taxis. The others (東京メトロ, 都営, りんかい線, ゆりかもめ, the monorails, つくばエクスプレス
- * in the wards) are underground or elevated stops with entrances on the pavement and no plaza.
- */
-export const SURFACE_OPERATORS: Assumption<ReadonlyArray<string>> = {
-  value: [
-    "JR東日本",
-    "JR東海",
-    "京成",
-    "京急",
-    "京王",
-    "小田急",
-    "東急",
-    "東武",
-    "西武",
-    "北総鉄道",
-    "Tojoouter",
-  ],
-  verified: false,
-  reason:
-    "仮定。地上を走る JR と大手私鉄の駅には駅前広場（バス・タクシーの乗り場）がある、地下鉄・新交通・モノレールの駅は歩道の出入口だけ、という見立て。都営は地下鉄と都電・舎人ライナーをまとめた名前なので地上に数えない。Tojoouter は OSM の東武東上線の operator の書き損じ（池袋駅）",
-};
-
-/**
- * A station's plaza class, from its operators (the note, `・`-separated): `terminal` where three
- * or more operators meet (東京・新宿・渋谷・池袋・品川: platforms spread far, plazas on several
- * sides) and `major` where a JR line meets one other operator, both JIS Z 9110 の「駅前広場、
- * 空港広場（交通量大）」; `general` (「駅前広場（一般）」) for any other station with a surface operator, or with none known;
- * none (null) for subway, new-transit and monorail stops.
- */
-export function stationTier(note: string | null): StationTier | null {
-  const operators = (note ?? "")
-    .split("・")
-    .map((o) => o.trim())
-    .filter((o) => o.length > 0);
-  const isUnknown = operators.length === 0;
-  if (isUnknown) return "general";
-  const surface = SURFACE_OPERATORS.value;
-  const hasJr = operators.some((o) => o.startsWith("JR"));
-  const isTerminal = operators.length >= 3;
-  if (isTerminal) return "terminal";
-  const isHub = hasJr && operators.length >= 2;
-  if (isHub) return "major";
-  const hasSurface = operators.some((o) => surface.includes(o));
-  return hasSurface ? "general" : null;
-}
-
-/**
- * Each class's plaza: `radius` m from the station's point where its light ends, `lux` the
- * illuminance it tops the ground and the station's ground floor up to.
- *
- * Levels: JIS Z 9110-1979 付表9「交通関係広場」(as quoted in 環境省「地域照明環境計画策定マニュアル」表Ⅰ-2-1):
- * 駅前広場・空港広場（交通量大）10〜75 lx, 駅前広場（一般）2〜30 lx. The 1979 table is superseded (JIS Z
- * 9110:2010 no longer lists 屋外 plazas this way) and the pairing of rows and values is read from the
- * manual's text order; the picks within the ranges are ours. They are kept low in the ranges by the
- * night's bloom threshold (a white wall at 20 lx sits at 0.51 of the 0.55, tests/nightSpill.test.ts).
- * Radius: the point (OSM) lies in the middle of the platforms, not at the plaza. 千葉駅's east plaza
- * reaches 60–230 m east of it; 東京駅's 丸の内 plaza ends on 行幸通り 210 m west of its point (both
- * from the view tables' coordinates). A plaza is full out to half the radius (PLAZA_CORE) and fades
- * out to it; a local station's is a small square by its exit.
- */
-export const STATION_PLAZA: Assumption<Record<StationTier, { radius: number; lux: number }>> = {
-  value: {
-    terminal: { radius: 350, lux: 20 },
-    major: { radius: 250, lux: 20 },
-    general: { radius: 90, lux: 10 },
-  },
-  verified: false,
-  reason:
-    "仮定（値の範囲は出典つき）。JIS Z 9110-1979 付表9 の交通関係広場（環境省の地域照明環境計画策定マニュアル 表Ⅰ-2-1 の引用、行と値の対応は文の並びから読んだ。2010 年版で置き換わった版）: 交通量大 10〜75 lx、一般 2〜30 lx。範囲の中の 20・10 lx は選んだ値で、白い壁の足元がブルームの閾値の下に残る上限から低めにした。半径は駅の点（ホームの中ほど）から広場の端まで: 千葉駅東口は 60〜230 m（JR とモノレールの 2 社 → major 250 m）、東京駅丸の内は行幸通りの西の端が 210 m（3 社以上の大きな駅は広場が離れ、両側にあるので terminal 350 m）。どちらも視点表の座標から測った値で、他の駅は確かめていない",
-};
-
-/** Share of the radius out to which a plaza is fully lit; it fades out (smoothstep) beyond. */
-export const PLAZA_CORE = 0.5;
 
 /**
  * Metres over which the station's light on a wall falls by e: the canopies, the entrances and the
@@ -121,27 +63,14 @@ export const STATION_WALL_FALLOFF_M = 6;
 /**
  * The plaza's level (lx) from which the walls' ground storey is lit through the evening: the
  * station's concourse and entrances and the shops facing the plaza stay open late. **Assumed**: a
- * quarter of a hub's level, i.e. within about 290 m of a terminal's point, 210 m of a hub's and
- * 70 m of a local station's.
+ * quarter of a hub's level, i.e. out to about 21 m past a hub's plaza area and 17 m past a local
+ * station's (PLAZA_EDGE_M).
  */
 export const PLAZA_FLOOR_LIT_LUX = 5;
 
 /** Whether a wall's ground storey is lit by the plaza (PLAZA_FLOOR_LIT_LUX) where its level is `level` lx. */
 export function isPlazaFloorLit(level: number): boolean {
   return level >= PLAZA_FLOOR_LIT_LUX;
-}
-
-/** Share (0–1) of a plaza's level at `d` m from its station's point. */
-export function plazaShare(d: number, radius: number): number {
-  const inner = radius * PLAZA_CORE;
-  const t = Math.min(1, Math.max(0, (d - inner) / (radius - inner)));
-  return 1 - t * t * (3 - 2 * t);
-}
-
-/** The plaza's level (lx) at `d` m from a station of this class. */
-export function plazaLux(d: number, tier: StationTier): number {
-  const { radius, lux } = STATION_PLAZA.value[tier];
-  return lux * plazaShare(d, radius);
 }
 
 /** The station's light (lx) on a wall `h` m above its base where the plaza's level is `level` lx. */
@@ -151,22 +80,41 @@ export function stationWallLux(h: number, level: number): number {
 
 // ---------- the shader's plazas ----------
 
-/** The nearest plazas a fragment reads: a station's light seldom reaches another's (radius ≤ 250 m). */
-export const MAX_PLAZAS = 4;
-const slots = Array.from({ length: MAX_PLAZAS }, () => new Vector4(1e7, 1e7, 1, 0));
-/** x, z (world), radius (m), level (lx; 0 for an empty slot). Shared, uploaded once per render. */
-const plazaSlots = uniformArray<"vec4">(slots, "vec4").setGroup(renderGroup);
+/**
+ * The nearest plaza boxes a fragment reads. 東京駅 alone has 11 areas within its 350 m and 新宿駅
+ * 31; the camera sees the near ones, and a box leaving the slots has faded out (pickPlazaBoxes).
+ */
+export const MAX_PLAZAS = 12;
+/** m the camera moves before the boxes are picked again (they fade over PLAZA_PICK_FADE_M = 60 m). */
+const PICK_STEP_M = 8;
+const EMPTY_A = [1e7, 1e7, 1, 0] as const;
+const EMPTY_B = [0, 0, 0, 0] as const;
+const slotsA = Array.from({ length: MAX_PLAZAS }, () => new Vector4(...EMPTY_A));
+const slotsB = Array.from({ length: MAX_PLAZAS }, () => new Vector4(...EMPTY_B));
+/** cx, cz (world), cos, sin of the box's x axis. Shared, uploaded once per render. */
+const plazaAxes = uniformArray<"vec4">(slotsA, "vec4").setGroup(renderGroup);
+/** hx, hz (m), level (lx, the pick's fade applied; 0 for an empty slot), unused. */
+const plazaSizes = uniformArray<"vec4">(slotsB, "vec4").setGroup(renderGroup);
 
 let plazaNode: Node<"float"> | null = null;
-/** The plazas' level (lx) at this fragment: the brightest of the nearest plazas (plazaLux). */
+/** The plazas' level (lx) at this fragment: the brightest of the nearest boxes (plazaBoxLux). */
 export function plazaLuxNode(): Node<"float"> {
   if (plazaNode) return plazaNode;
+  const { full, end } = PLAZA_EDGE_M.value;
   let level: Node<"float"> = float(0);
   for (let i = 0; i < MAX_PLAZAS; i++) {
-    const slot = plazaSlots.element(int(i));
-    const d = length(positionWorld.xz.sub(vec2(slot.x, slot.y)));
-    const share = smoothstep(slot.z.mul(PLAZA_CORE), slot.z, d).oneMinus();
-    level = max(level, share.mul(slot.w));
+    const a = plazaAxes.element(int(i));
+    const b = plazaSizes.element(int(i));
+    const dx = positionWorld.x.sub(a.x);
+    const dz = positionWorld.z.sub(a.y);
+    const u = abs(dx.mul(a.z).add(dz.mul(a.w)))
+      .sub(b.x)
+      .max(0);
+    const v = abs(dz.mul(a.z).sub(dx.mul(a.w)))
+      .sub(b.y)
+      .max(0);
+    const share = smoothstep(full, end, length(vec2(u, v))).oneMinus();
+    level = max(level, share.mul(b.z));
   }
   plazaNode = level;
   return level;
@@ -177,35 +125,43 @@ export function stationWallLuxNode(h: Node<"float">, level: Node<"float">): Node
   return level.mul(exp(h.max(0).div(-STATION_WALL_FALLOFF_M)));
 }
 
-export type StationPoint = { lat: number; lon: number; tier: StationTier };
+/** public/data/station-plazas.json's rows, or [] when it is missing or malformed (no plaza is lit). */
+export async function loadStationPlazas(): Promise<PlazaRow[]> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}data/station-plazas.json`);
+    if (!res.ok) return [];
+    return PlazaFileSchema.parse(await res.json()).items;
+  } catch (error) {
+    warn("data_load_failed", { file: "station-plazas.json", error: String(error) });
+    return [];
+  }
+}
 
 /**
- * The stations with a plaza and the shader's slots: the nearest MAX_PLAZAS plazas to the camera
- * (by distance to their edge), in the current frame. The stations' local places are worked out
- * again whenever the frame changes (re-anchoring), so the pools never lag the world.
+ * The plazas' areas and the shader's slots: the MAX_PLAZAS boxes nearest the camera (by distance to
+ * their edge), in the current frame. The boxes are fitted again whenever the frame changes
+ * (re-anchoring), so the slots never lag the world.
  */
 export class StationPlazas {
-  private stations: StationPoint[] = [];
-  private xs = new Float64Array(0);
-  private zs = new Float64Array(0);
+  private rows: PlazaRow[] = [];
+  private boxes: PlazaBox[] = [];
   private frameKey: unknown = null;
-  private readonly order: number[] = [];
+  private pickedAt: { x: number; z: number } | null = null;
 
-  /** Keeps the stations that have a plaza (stationTier). */
-  setStations(points: ReadonlyArray<StationPoint>): void {
-    this.stations = [...points];
-    this.xs = new Float64Array(points.length);
-    this.zs = new Float64Array(points.length);
+  /** Keeps the plazas' areas (station-plazas.json). */
+  setAreas(rows: ReadonlyArray<PlazaRow>): void {
+    this.rows = [...rows];
+    this.boxes = [];
     this.frameKey = null;
   }
 
   get count(): number {
-    return this.stations.length;
+    return this.rows.length;
   }
 
   /**
    * Writes this frame's plazas round (x, z). `frameKey` names the frame `toLocal` places in: a new
-   * one recomputes every station's place.
+   * one fits every area's box again.
    */
   update(
     frameKey: unknown,
@@ -213,46 +169,56 @@ export class StationPlazas {
     x: number,
     z: number,
   ): void {
-    const n = this.stations.length;
-    if (frameKey !== this.frameKey) {
-      for (let i = 0; i < n; i++) {
-        const p = toLocal(this.stations[i].lat, this.stations[i].lon);
-        this.xs[i] = p.x;
-        this.zs[i] = p.z;
-      }
+    const isNewFrame = frameKey !== this.frameKey;
+    if (isNewFrame) {
+      this.boxes = this.rows.map((row) => {
+        const ring: number[] = [];
+        for (let i = 0; i + 1 < row.ring.length; i += 2) {
+          const p = toLocal(row.ring[i + 1], row.ring[i]);
+          ring.push(p.x, p.z);
+        }
+        return fitBox(ring);
+      });
       this.frameKey = frameKey;
     }
-    const picked = nearestPlazas(this.xs, this.zs, this.stations, x, z, this.order);
+    const last = this.pickedAt;
+    const isNear = !isNewFrame && last !== null && Math.hypot(x - last.x, z - last.z) < PICK_STEP_M;
+    if (isNear) return;
+    this.pickedAt = { x, z };
+    const picked = pickPlazaBoxes(this.boxes, x, z, MAX_PLAZAS);
     for (let k = 0; k < MAX_PLAZAS; k++) {
-      const i = picked[k];
-      if (i === undefined) {
-        slots[k].set(1e7, 1e7, 1, 0);
+      const p = picked[k];
+      if (!p) {
+        slotsA[k].set(...EMPTY_A);
+        slotsB[k].set(...EMPTY_B);
         continue;
       }
-      const { radius, lux } = STATION_PLAZA.value[this.stations[i].tier];
-      slots[k].set(this.xs[i], this.zs[i], radius, lux);
+      const b = this.boxes[p.index];
+      const lux = STATION_PLAZA.value[this.rows[p.index].tier].lux;
+      slotsA[k].set(b.cx, b.cz, b.cos, b.sin);
+      slotsB[k].set(b.hx, b.hz, lux * p.weight, 0);
     }
+  }
+
+  /** The level (lx) the slots give at (x, z): what plazaLuxNode reads there, for the tests. */
+  levelAt(x: number, z: number): number {
+    let best = 0;
+    for (let k = 0; k < MAX_PLAZAS; k++) {
+      const box: PlazaBox = {
+        cx: slotsA[k].x,
+        cz: slotsA[k].y,
+        cos: slotsA[k].z,
+        sin: slotsA[k].w,
+        hx: slotsB[k].x,
+        hz: slotsB[k].y,
+      };
+      best = Math.max(best, plazaBoxLux(box, slotsB[k].z, x, z));
+    }
+    return best;
   }
 }
 
-/** The indices of the MAX_PLAZAS plazas whose edges are nearest (x, z), nearest first. */
-export function nearestPlazas(
-  xs: ArrayLike<number>,
-  zs: ArrayLike<number>,
-  stations: ReadonlyArray<{ tier: StationTier }>,
-  x: number,
-  z: number,
-  out: number[] = [],
-): number[] {
-  out.length = 0;
-  const gap = (i: number) => Math.hypot(xs[i] - x, zs[i] - z) - STATION_PLAZA.value[stations[i].tier].radius;
-  for (let i = 0; i < stations.length; i++) {
-    const g = gap(i);
-    let at = out.length;
-    while (at > 0 && gap(out[at - 1]) > g) at--;
-    if (at >= MAX_PLAZAS) continue;
-    out.splice(at, 0, i);
-    if (out.length > MAX_PLAZAS) out.length = MAX_PLAZAS;
-  }
-  return out;
+/** A plaza box's level (lx) at (x, z), `lux` its level inside: plazaLuxNode on the CPU. */
+export function plazaBoxLux(box: PlazaBox, lux: number, x: number, z: number): number {
+  return lux * plazaEdgeShare(boxDistance(box, x, z));
 }
