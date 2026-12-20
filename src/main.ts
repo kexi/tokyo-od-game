@@ -273,7 +273,7 @@ import type { TvInfo } from "./game/tvRules";
 import { buildToolbar, labelToolbar } from "./game/toolbar";
 import { flashShutter, saveScreenshot } from "./game/screenshot";
 import { mountPadSettings } from "./game/padSettings";
-import { MotionBlur } from "./world/motionBlur";
+import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
 import { LensFlare } from "./world/lensFlare";
 import { createRenderer } from "./render/renderer";
@@ -5936,12 +5936,13 @@ async function main(): Promise<void> {
     lastViewYaw = viewYaw;
     const aheadWorld = carPos
       .clone()
-      .add(new Vector3(Math.sin(vehicle.yaw()) * 300, 1, Math.cos(vehicle.yaw()) * 300));
+      .add(new Vector3(Math.sin(vehicle.yaw()) * AHEAD_M, AHEAD_UP_M, Math.cos(vehicle.yaw()) * AHEAD_M));
     // In front of the eye in camera space. Why not the projected z: its range depends on the
     // depth convention (WebGPU's 0…1, reversed here), and a point behind the eye can land inside it.
     const isAheadInFront = aheadWorld.clone().applyMatrix4(camera.matrixWorldInverse).z < 0;
     const ahead = aheadWorld.project(camera);
-    const isAheadInView = isAheadInFront && Math.abs(ahead.x) < 1.2 && Math.abs(ahead.y) < 1.2;
+    const isAheadInView =
+      isAheadInFront && Math.abs(ahead.x) < IN_VIEW_NDC && Math.abs(ahead.y) < IN_VIEW_NDC;
     const size = renderer.getDrawingBufferSize(new Vector2());
     blur.update(
       {
