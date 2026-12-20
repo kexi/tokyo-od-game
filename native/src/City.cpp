@@ -331,7 +331,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        loadDecks(decks, source.center, source.segments, source.supports);
+        loadDecks(decks, source.center, source.segments, source.supports, city.decks);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -605,6 +605,28 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (lanes.at("schema") != 2 || lanes.at("zoom") != 14 ||
         readJson(data / "expressway/meta.json").at("version") != 6)
         throw std::runtime_error("Road data format changed");
+    {
+        // Every tile, as the Web's list (expresswayWarp.ts fetchExpresswayTiles): a spot's chain runs
+        // through tiles no city around the car has read. About 450 KB over the shipped range.
+        const auto read = std::chrono::steady_clock::now();
+        const auto xwMeta = readJson(data / "expressway/meta.json");
+        DeckIndex all;
+        int tiles = 0;
+        for (const auto& key : xwMeta.at("tiles")) {
+            const auto file = data / "expressway" / (key.get<string>() + ".json");
+            if (!fs::exists(file))
+                continue;
+            all.add(readJson(file));
+            ++tiles;
+        }
+        expressway = expresswaySpots(all, operatorWords);
+        const auto spent = std::chrono::steady_clock::now() - read;
+        log("expressway_spots_read",
+            {{"tiles", tiles},
+             {"chunks", all.chunks.size()},
+             {"spots", expressway.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+    }
     const auto areas = readJson(data / "areas.json");
     for (const auto& a : areas.at("towns")) {
         Town t;
@@ -648,16 +670,35 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         attribution.push_back(source.at("publisher").get<string>() + "「" + source.at("title").get<string>() +
                               "」 " + source.at("license").get<string>() + "  " +
                               source.at("url").get<string>());
+    const auto labelOf = [&](const string& id) {
+        const auto c =
+            std::find_if(categories.begin(), categories.end(), [&](const auto& k) { return k.id == id; });
+        return c != categories.end() ? c->label : id;
+    };
     for (const auto& row : pois.at("items")) {
         const auto id = present(row, 0);
         places.push_back(
             {project(row.at(2), row.at(1)), display(present(row, 3)), id, present(row, 4), scores[id]});
+        poiSpots.push_back({places.back().name, labelOf(id), present(row, 4), "", row.at(1), row.at(2)});
     }
     poiCount = places.size();
     const auto targets = readJson(data / "destinations.json");
-    for (const auto& row : targets.at("items"))
+    vector<atlas::Spot> destinations;
+    for (const auto& row : targets.at("items")) {
         places.push_back({project(row.at(2), row.at(1)), display(present(row, 3)), present(row, 0),
                           display(present(row, 4))});
+        const auto kind = present(row, 0);
+        const auto label = std::find_if(std::begin(atlas::destKinds), std::end(atlas::destKinds),
+                                        [&](const auto& k) { return kind == k.id; });
+        // aka: the Japanese and English names and the note, as main.ts destinationPlace joins them.
+        string aka;
+        for (const auto& part : {present(row, 3), present(row, 4), present(row, 7)})
+            if (!part.empty())
+                aka += (aka.empty() ? "" : " ") + part;
+        destinations.push_back({places.back().name,
+                                label != std::end(atlas::destKinds) ? string(label->text) : kind,
+                                present(row, 5), display(aka), row.at(1), row.at(2)});
+    }
     const auto monuments = readJson(data / "landmarks.json");
     for (const auto& m : monuments) {
         Landmark l;
@@ -670,7 +711,44 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         for (const auto& point : m.at("footprint"))
             l.footprint.push_back(pairAt(point));
         landmarks.push_back(std::move(l));
+        if (m.value("excludeFromWarp", false))
+            continue;
+        const auto& at = m.contains("warpAt") ? m.at("warpAt") : Json::array({m.at("lon"), m.at("lat")});
+        landmarkSpots.push_back({display(m.at("name").get<string>()), atlas::text::warp_kind_landmark, "", "",
+                                 at.at(1).get<double>(), at.at(0).get<double>()});
     }
+    // main.ts warpPlaces, in its order. A ward's point is the mean of its spots, the wards in the
+    // order their first spot comes.
+    warpPlaces = landmarkSpots;
+    struct Sum {
+        string ward;
+        double lat = 0, lon = 0;
+        int n = 0;
+    };
+    vector<Sum> wards;
+    for (const auto& spot : poiSpots) {
+        auto sum =
+            std::find_if(wards.begin(), wards.end(), [&](const Sum& w) { return w.ward == spot.ward; });
+        if (sum == wards.end()) {
+            wards.push_back(Sum{spot.ward});
+            sum = wards.end() - 1;
+        }
+        sum->lat += spot.lat;
+        sum->lon += spot.lon;
+        ++sum->n;
+    }
+    for (const auto& w : wards)
+        warpPlaces.push_back({w.ward, atlas::text::warp_kind_ward, "", "", w.lat / w.n, w.lon / w.n});
+    // police.json keeps the stations' real names (AGENTS.md): shown through display, as the Web's
+    // displayPlace.
+    const auto police = readJson(data / "police.json");
+    for (const auto& [list, kind] : {std::pair{"centres", atlas::text::warp_kind_licenseCenter},
+                                     std::pair{"stations", atlas::text::warp_kind_policeStation}})
+        for (const auto& row : police.at(list))
+            warpPlaces.push_back({display(row.at(2).get<string>()), kind, "", "", row.at(1).get<double>(),
+                                  row.at(0).get<double>()});
+    warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
+    warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
     starts = {{{}, "東京駅・丸の内", "station", "Tokyo Station"},
               {project(139.76759, 35.67039), "銀座四丁目", "landmark", "Ginza"},
               landmarks.at(0).location,
@@ -680,6 +758,9 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
               {project(139.7751, 35.6984), "秋葉原駅", "station", "Akihabara"},
               {project(139.7711, 35.6298), "お台場", "landmark", "Odaiba"},
               {project(139.7486, 35.6543), "芝公園", "landmark", "Shiba Park"}};
+}
+std::optional<string> Catalog::routeName(const string& text) const {
+    return tokyo::routeName(text, operatorWords);
 }
 string Catalog::display(string text) const {
     for (const auto& word : operatorWords) {

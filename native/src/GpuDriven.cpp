@@ -270,7 +270,7 @@ struct FrameSlot {
         for (auto& rec : recording)
             rec.create(device);
         culling = table(device, 12, 0);
-        resolve = table(device, 3, 2);
+        resolve = table(device, 4, 2); // globals 1, optics 2 (motion blur), windshield 3
         prefilter = table(device, 3, 1);
         for (auto& level : levels)
             level = table(device, 1, 1);
@@ -504,7 +504,9 @@ struct GpuDriven::Impl {
             args->setAddress(slot.lights->gpuAddress() + offsetof(Lighting, contacts), 4);
         }
         slot.resolve->setAddress(slot.globals->gpuAddress(), 1);
-        slot.resolve->setAddress(slot.glass->gpuAddress(), 2);
+        // The motion blur's parameters, from the same per-slot buffer the bloom reads.
+        slot.resolve->setAddress(slot.optics->gpuAddress(), 2);
+        slot.resolve->setAddress(slot.glass->gpuAddress(), 3);
         slot.resolve->setTexture(r.lit->gpuResourceID(), 0);
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);

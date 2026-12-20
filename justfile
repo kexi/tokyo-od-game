@@ -128,14 +128,14 @@ check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
     @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
 
-# 出発地の地図（地理院の標準地図・遊べる範囲・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
+# 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --live --tiles {{ quote(tiles) }} --out .qa/mac/maps-live --logs .qa/mac/maps-live >.qa/mac/maps-live.jsonl
     @out/drive --check-schema response .qa/mac/maps-live.jsonl
     @out/drive --check-schema log .qa/mac/maps-live/latest.jsonl
 
-# 保存済みの地図タイルだけで出発地の地図を撮り直し、見えるタイルに欠けが無いことを検査する
+# 保存済みの地図タイルだけで出発地の地図と広域地図を撮り直し、見えるタイルに欠けが無いことを検査する
 check-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/maps --logs .qa/mac/maps >.qa/mac/maps.jsonl
@@ -148,7 +148,7 @@ check-mac-cabin: build-mac
     @out/drive --script native/tests/cabin.jsonl --logs .qa/mac/cabin >.qa/mac/cabin.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/cabin.jsonl -DLOG=.qa/mac/cabin/latest.jsonl -P native/tests/CheckCabin.cmake
 
-# 同梱の地図で夜・運転席・昼のブルームを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないことを画素で検査する
+# 同梱の地図で夜・運転席・昼のブルームと走行・旋回のブラーを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないこと・ブラーの流れと消失点の鮮明さを画素で検査する
 check-mac-optics: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
@@ -639,16 +639,21 @@ make-landuse:
 make-woods *args:
     pnpm exec tsx scripts/woods.ts {{ args }}
 
+# 駅前広場の面（OSM のバスターミナル・タクシー乗り場・広場・歩行者の面・駅の輪郭と、駅のバス停のまとまり）を public/data/station-plazas.json に書き出す（夜の駅前広場の光 src/world/stationLight.ts 用。駅は public/data/destinations.json。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-station-plazas *args:
+    pnpm exec tsx scripts/station-plazas.ts {{ args }}
+
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
-# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
 make-region-data region:
     pnpm exec tsx scripts/regulations.ts --region {{ region }}
     pnpm exec tsx scripts/landuse.ts --region {{ region }}
     pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
     pnpm exec tsx scripts/destinations.ts --region {{ region }}
+    pnpm exec tsx scripts/station-plazas.ts --region {{ region }}
     pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
     pnpm exec tsx scripts/far-roads.ts
 

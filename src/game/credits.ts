@@ -166,6 +166,8 @@ export function renderCredits(
   const odblUrl = new URL(`${import.meta.env.BASE_URL}data/signals/LICENSE.txt`, location.href).href;
   const routesOdblUrl = new URL(`${import.meta.env.BASE_URL}data/routes/LICENSE.txt`, location.href).href;
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
+  const plazasOdblUrl = new URL(`${import.meta.env.BASE_URL}data/station-plazas.LICENSE.txt`, location.href)
+    .href;
   const chainOdblUrl = new URL(`${import.meta.env.BASE_URL}data/chainspots.LICENSE.txt`, location.href).href;
   const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
   const woodsOdblUrl = new URL(`${import.meta.env.BASE_URL}data/woods/LICENSE.txt`, location.href).href;
@@ -267,7 +269,9 @@ export function renderCredits(
   ${text("credits.destinations.extract", {
     geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
   })}
-  ${odbl(destOdblUrl)}</p>
+  ${odbl(destOdblUrl)}
+  ${text("credits.destinations.plazas")}
+  ${odbl(plazasOdblUrl)}</p>
 
   <h3>${text("credits.h.chainSpots")}</h3>
   <p>${osm()}

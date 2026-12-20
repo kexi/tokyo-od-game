@@ -190,18 +190,19 @@ async function settle(b: Browser, seconds: number, quietS = 0): Promise<Settled>
 }
 
 /**
- * Waits until the renderer has drawn new frames since now (renderer.info.render.frame moves on
+ * Waits until the game has presented new frames since now (__game.presentedFrames moves on
  * twice), so the screenshot is of the placed camera. Why: a shot of 千葉駅東口 (ref-station-east,
  * 2026-12-19/20) came out as the title screen's aerial view, with the world settled and the camera
  * placed: the canvas still held the last frame drawn before the game started drawing. Three
- * requestAnimationFrame in settle() did not catch it; the renderer's own count does. Throws after
+ * requestAnimationFrame in settle() did not catch it. Why not renderer.info.render.frame (round 5):
+ * WebGPU leaves it null, so the wait passed at once (r6 embankment shots). Throws after
  * 10 s, so the shot fails (and is shot again) instead of keeping a wrong picture.
  */
 async function waitDrawn(b: Browser): Promise<void> {
   const drawn = await evaluateWithin<boolean>(
     b,
     `(async () => {
-      const count = () => __game.renderer?.info?.render?.frame ?? null;
+      const count = () => __game.presentedFrames ?? null;
       const from = count();
       if (from === null) return true;
       const until = performance.now() + 10000;

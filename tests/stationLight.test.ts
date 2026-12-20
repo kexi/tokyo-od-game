@@ -2,16 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   isPlazaFloorLit,
   MAX_PLAZAS,
-  nearestPlazas,
-  PLAZA_CORE,
-  plazaLux,
-  plazaShare,
+  plazaBoxLux,
   STATION_PLAZA,
   STATION_WALL_FALLOFF_M,
+  StationPlazas,
   stationTier,
   stationWallLux,
-  type StationTier,
 } from "../src/world/stationLight";
+import { PLAZA_EDGE_M, type PlazaBox, type PlazaRow } from "../src/world/stationPlazaAreas";
 import {
   BUILT_GROUND_LUX,
   groundNightLux,
@@ -48,21 +46,17 @@ describe("which stations have a lit 駅前広場", () => {
   });
 });
 
-describe("a plaza's light", () => {
-  it("is full out to the core, fades smoothly to nothing at the radius", () => {
-    const R = 200;
-    expect(plazaShare(0, R)).toBe(1);
-    expect(plazaShare(R * PLAZA_CORE, R)).toBe(1);
-    expect(plazaShare(R * 0.75, R)).toBeCloseTo(0.5, 9);
-    expect(plazaShare(R, R)).toBe(0);
-    expect(plazaShare(R * 3, R)).toBe(0);
-    let last = 1;
-    for (let d = 0; d <= R; d += 5) {
-      expect(plazaShare(d, R)).toBeLessThanOrEqual(last);
-      last = plazaShare(d, R);
-    }
-  });
+/** An axis-aligned box of half extents hx, hz round (cx, cz). */
+const box = (cx: number, cz: number, hx: number, hz: number): PlazaBox => ({
+  cx,
+  cz,
+  hx,
+  hz,
+  cos: 1,
+  sin: 0,
+});
 
+describe("a plaza's light", () => {
   it("keeps the levels inside JIS Z 9110-1979's ranges for station plazas, a hub brighter and wider", () => {
     const { terminal, major, general } = STATION_PLAZA.value;
     // 駅前広場・空港広場（交通量大）10〜75 lx, 駅前広場（一般）2〜30 lx.
@@ -71,21 +65,21 @@ describe("a plaza's light", () => {
       expect(hub.lux).toBeLessThanOrEqual(75);
     }
     expect(terminal.radius).toBeGreaterThan(major.radius);
-    expect(major.lux).toBeGreaterThanOrEqual(10);
-    expect(major.lux).toBeLessThanOrEqual(75);
     expect(general.lux).toBeGreaterThanOrEqual(2);
     expect(general.lux).toBeLessThanOrEqual(30);
     expect(major.lux).toBeGreaterThan(general.lux);
     expect(major.radius).toBeGreaterThan(general.radius);
-    expect(plazaLux(0, "major")).toBe(major.lux);
-    expect(plazaLux(major.radius, "major")).toBe(0);
   });
 
-  it("reaches 千葉駅's east plaza (105 m east of its point) in full, 東京駅's 丸の内 plaza out to 行幸通り", () => {
-    expect(plazaLux(105, "major")).toBe(STATION_PLAZA.value.major.lux);
-    // The plaza's west end on 行幸通り is 212 m from 東京駅's point: still most of the level.
-    expect(plazaLux(212, "terminal")).toBeGreaterThan(STATION_PLAZA.value.terminal.lux * 0.8);
-    expect(plazaLux(120, "terminal")).toBe(STATION_PLAZA.value.terminal.lux);
+  it("is the plaza's level inside its box and out to the edge's band, nothing past it", () => {
+    const { full, end } = PLAZA_EDGE_M.value;
+    const b = box(0, 0, 40, 20);
+    expect(plazaBoxLux(b, 20, 0, 0)).toBe(20);
+    expect(plazaBoxLux(b, 20, 40 + full, 0)).toBe(20);
+    expect(plazaBoxLux(b, 20, 0, 20 + (full + end) / 2)).toBeCloseTo(10, 9);
+    expect(plazaBoxLux(b, 20, 40 + end, 0)).toBe(0);
+    // Past a corner, by the distance to the corner.
+    expect(plazaBoxLux(b, 20, 40 + end * 0.75, 20 + end * 0.75)).toBe(0);
   });
 
   it("lights the ground at least as the plaza's level, never less than the street lamps do", () => {
@@ -109,35 +103,73 @@ describe("a plaza's light", () => {
     expect(wallNightLux(5, 0.5, 0)).toBe(wallSpillLux(5, 0.5));
   });
 
-  it("lights the ground storey round a hub and a local station's exit, not the whole town", () => {
+  it("lights the ground storey facing the plaza (across a road from it too), not the next block", () => {
     const { major, general } = STATION_PLAZA.value;
-    expect(isPlazaFloorLit(plazaLux(150, "major"))).toBe(true);
-    expect(isPlazaFloorLit(plazaLux(major.radius * 0.95, "major"))).toBe(false);
-    expect(isPlazaFloorLit(plazaLux(40, "general"))).toBe(true);
-    expect(isPlazaFloorLit(plazaLux(general.radius * 0.95, "general"))).toBe(false);
+    const b = box(0, 0, 50, 50);
+    // A shop front 15 m past the area's edge (across the rotary's lanes) is lit, one 30 m off is not.
+    expect(isPlazaFloorLit(plazaBoxLux(b, major.lux, 65, 0))).toBe(true);
+    expect(isPlazaFloorLit(plazaBoxLux(b, major.lux, 80, 0))).toBe(false);
+    expect(isPlazaFloorLit(plazaBoxLux(b, general.lux, 55, 0))).toBe(true);
+    expect(isPlazaFloorLit(plazaBoxLux(b, general.lux, 75, 0))).toBe(false);
     expect(isPlazaFloorLit(0)).toBe(false);
   });
 });
 
-describe("the shader's nearest plazas", () => {
-  const tiers: StationTier[] = ["general", "major", "general", "general", "major", "general"];
-  const xs = [100, 400, 0, 2000, -900, 60];
-  const zs = [0, 0, 1000, 0, 0, 30];
-  const stations = tiers.map((tier) => ({ tier }));
+/** A square area of side 2·h m round (x, z) m east and north of (35.65, 139.9). */
+const square = (id: string, x: number, z: number, h: number, tier: PlazaRow["tier"] = "major"): PlazaRow => {
+  const ring: number[] = [];
+  for (const [dx, dz] of [
+    [-h, -h],
+    [h, -h],
+    [h, h],
+    [-h, h],
+  ])
+    ring.push(139.9 + (x + dx) / 90_400, 35.65 + (z + dz) / 110_950);
+  return {
+    id,
+    kind: "pedestrian",
+    station: "駅",
+    tier,
+    at: [139.9 + x / 90_400, 35.65 + z / 110_950],
+    ring,
+  };
+};
+/** The test's frame: x east, z south (as the game's), metres from `origin`. */
+const frame = (ox: number, oz: number) => (lat: number, lon: number) => ({
+  x: (lon - 139.9) * 90_400 - ox,
+  z: -((lat - 35.65) * 110_950) + oz,
+});
 
-  it("picks at most MAX_PLAZAS, nearest edge first (a hub's wide plaza before a nearer small one)", () => {
-    const picked = nearestPlazas(xs, zs, stations, 0, 0);
-    expect(picked.length).toBe(MAX_PLAZAS);
-    const gap = (i: number) => Math.hypot(xs[i], zs[i]) - STATION_PLAZA.value[tiers[i]].radius;
-    for (let k = 1; k < picked.length; k++) expect(gap(picked[k])).toBeGreaterThanOrEqual(gap(picked[k - 1]));
-    // The hub 400 m off (edge at 150 m) comes before the local station 1 km off.
-    expect(picked).toContain(1);
-    expect(picked).not.toContain(3);
-    expect(picked[0]).toBe(5);
+describe("the shader's plaza boxes", () => {
+  it("lights the plazas' boxes in the frame, a local station's dimmer, and nothing far from them", () => {
+    const plazas = new StationPlazas();
+    plazas.setAreas([square("a", 0, 0, 30), square("b", 300, 0, 20, "general")]);
+    expect(plazas.count).toBe(2);
+    plazas.update(1, frame(0, 0), 0, 0);
+    expect(plazas.levelAt(0, 0)).toBeCloseTo(STATION_PLAZA.value.major.lux, 6);
+    expect(plazas.levelAt(300, 0)).toBeCloseTo(STATION_PLAZA.value.general.lux, 6);
+    expect(plazas.levelAt(150, 0)).toBe(0);
   });
 
-  it("returns what there is when there are fewer stations", () => {
-    expect(nearestPlazas([5], [5], [{ tier: "major" }], 0, 0)).toEqual([0]);
-    expect(nearestPlazas([], [], [], 0, 0)).toEqual([]);
+  it("fits the boxes again when the frame moves (re-anchoring)", () => {
+    const plazas = new StationPlazas();
+    plazas.setAreas([square("a", 0, 0, 30)]);
+    plazas.update(1, frame(0, 0), 0, 0);
+    plazas.update(2, frame(1000, 0), -1000, 0);
+    expect(plazas.levelAt(-1000, 0)).toBeCloseTo(STATION_PLAZA.value.major.lux, 6);
+    expect(plazas.levelAt(0, 0)).toBe(0);
+  });
+
+  it("fills at most MAX_PLAZAS slots, the nearest, and empties them when there are none", () => {
+    const rows = Array.from({ length: MAX_PLAZAS + 4 }, (_, i) => square(`r${i}`, i * 200, 0, 20));
+    const plazas = new StationPlazas();
+    plazas.setAreas(rows);
+    plazas.update(1, frame(0, 0), 0, 0);
+    expect(plazas.levelAt(0, 0)).toBeCloseTo(STATION_PLAZA.value.major.lux, 6);
+    // The farthest areas are not in the slots.
+    expect(plazas.levelAt((MAX_PLAZAS + 3) * 200, 0)).toBe(0);
+    plazas.setAreas([]);
+    plazas.update(1, frame(0, 0), 0, 0);
+    expect(plazas.levelAt(0, 0)).toBe(0);
   });
 });

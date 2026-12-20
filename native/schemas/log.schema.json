@@ -176,6 +176,30 @@
       "enum": ["high", "low", "off"],
       "description": "画質 › 光のにじみ of the compared frame"
     },
+    "blur": {
+      "type": "object",
+      "description": "画質 › ブラー on the compared frame (optics::describe: radial and swing as the shader gets them)",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "radial": {
+          "type": "number",
+          "minimum": 0
+        },
+        "swing": {
+          "type": "number"
+        },
+        "focus": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": ["active", "radial", "swing", "focus"],
+      "additionalProperties": false
+    },
     "nightGain": {
       "type": "number",
       "description": "Mean display luma added by the bloom at night (high minus off)"
@@ -183,6 +207,36 @@
     "dayGain": {
       "type": "number",
       "description": "The same by day, with the sun out of the picture"
+    },
+    "blurEdgeRatio": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail at the picture's sides without the blur over with the strong blur, at 33 m/s"
+    },
+    "blurSeatEdgeRatio": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail of the street through the cabin's side windows without the blur over with the strong blur, at 33 m/s from the driver's seat"
+    },
+    "blurFocusKept": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail around the vanishing point with the strong blur over without it (1: as sharp as without)"
+    },
+    "blurDashKept": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail of the cabin's instruments with the strong blur over without it (1: as sharp as without)"
+    },
+    "blurTurnFocusRatio": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail around the vanishing point without the blur over with the strong blur, standing and turning at 2 rad/s (the sideways smear alone)"
+    },
+    "blurTurnDashKept": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail of the cabin's instruments with the strong blur over without it, standing and turning at 2 rad/s (1: as sharp as without)"
     },
     "height": {
       "type": "number"
@@ -470,6 +524,10 @@
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ during the run (--bloom; high when omitted)"
         },
+        "blur": {
+          "enum": ["strong", "light", "off"],
+          "description": "画質 › ブラー during the run (--blur; light when omitted)"
+        },
         "backend": {
           "enum": ["direct", "metal4"]
         },
@@ -523,6 +581,11 @@
         "displacementM": {
           "type": "number",
           "minimum": 0
+        },
+        "blurFrames": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Frames of the prepared trip (at most 600) on which the motion blur is drawn"
         },
         "metrics": {
           "type": "object",
@@ -632,6 +695,7 @@
         "seconds",
         "fps",
         "displacementM",
+        "blurFrames",
         "metrics"
       ],
       "additionalProperties": false,
@@ -870,6 +934,14 @@
     },
     {
       "properties": {
+        "event": { "enum": ["warp_requested"] },
+        "level": { "const": "info" },
+        "source": { "enum": ["wideMap"] }
+      },
+      "required": ["name", "lat", "lon", "source"]
+    },
+    {
+      "properties": {
         "event": { "enum": ["map_painted"] },
         "level": { "const": "info" },
         "kind": { "enum": ["start", "wide"] }
@@ -1098,6 +1170,17 @@
         }
       },
       "required": ["species", "unknown", "withoutModel", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["expressway_spots_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "chunks", "spots", "durationUs"]
     },
     {
       "properties": {
@@ -1529,7 +1612,17 @@
           "const": "info"
         }
       },
-      "required": ["nightGain", "dayGain", "backend"]
+      "required": [
+        "nightGain",
+        "dayGain",
+        "blurEdgeRatio",
+        "blurSeatEdgeRatio",
+        "blurFocusKept",
+        "blurDashKept",
+        "blurTurnFocusRatio",
+        "blurTurnDashKept",
+        "backend"
+      ]
     },
     {
       "properties": {

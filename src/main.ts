@@ -98,7 +98,7 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
-import { StationPlazas, stationTier } from "./world/stationLight";
+import { loadStationPlazas, StationPlazas } from "./world/stationLight";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { RailViaducts } from "./world/railViaducts";
@@ -273,7 +273,7 @@ import type { TvInfo } from "./game/tvRules";
 import { buildToolbar, labelToolbar } from "./game/toolbar";
 import { flashShutter, saveScreenshot } from "./game/screenshot";
 import { mountPadSettings } from "./game/padSettings";
-import { MotionBlur } from "./world/motionBlur";
+import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
 import { LensFlare } from "./world/lensFlare";
 import { createRenderer } from "./render/renderer";
@@ -610,6 +610,8 @@ async function main(): Promise<void> {
    */
   let gameMs = performance.now();
   const gameNow = () => gameMs;
+  /** Frames presented to the canvas (counted for the review: window.__game.presentedFrames). */
+  let presentedFrames = 0;
   startPhoneTownWatch();
   setLoading(() => i18n.t("loading.physics"), 0.04);
   await RAPIER.init();
@@ -1622,6 +1624,15 @@ async function main(): Promise<void> {
     // columns stood in the avenues' lanes (Mac, 2026-12-19).
     streetAt: (x, z) =>
       (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+    // The street an embankment is measured from (railEmbankmentPlan.ts E1): one running along the
+    // track (within 45°), on the ground. Why not every carriageway: a street crossing under the
+    // embankment is drawn over its hump (2704 トンネル, roads.ts), so its level there is the hump's.
+    streetAlongAt: (x, z, ux, uz) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), 0) ?? []).some(
+        ({ seg, dir }) => !seg.line.tunnel && Math.abs(dir.x * ux + dir.z * uz) >= Math.SQRT1_2,
+      ),
+    // ?embankments=off: ground tracks are not drawn on embankments (the before/after of the rule).
+    embankments: new URLSearchParams(location.search).get("embankments") !== "off",
     // The monorail's timetable (railViaducts.trains) runs on the game clock.
     clock: () => env.nowMs(),
   });
@@ -1858,18 +1869,18 @@ async function main(): Promise<void> {
     };
   /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
   const destinationsLoaded = loadDestinations();
-  /** The 駅前広場's light round the stations with one (stationLight.ts), from the same file. */
+  /** The 駅前広場's light over their areas (stationLight.ts, public/data/station-plazas.json). */
   const stationPlazas = new StationPlazas();
-  void destinationsLoaded.then((file) => {
-    const points = (file?.items ?? []).flatMap((d) => {
-      const tier = d.kind === "station" ? stationTier(d.note) : null;
-      return tier ? [{ lat: d.lat, lon: d.lon, tier }] : [];
-    });
-    stationPlazas.setStations(points);
+  void loadStationPlazas().then((rows) => {
+    stationPlazas.setAreas(rows);
+    const tierOf = new Map(rows.map((r) => [r.station, r.tier]));
+    const stationsOf = (tier: string) => [...tierOf.values()].filter((t) => t === tier).length;
     log("station_plazas_set", {
-      terminal: points.filter((p) => p.tier === "terminal").length,
-      major: points.filter((p) => p.tier === "major").length,
-      general: points.filter((p) => p.tier === "general").length,
+      areas: rows.length,
+      stations: tierOf.size,
+      terminal: stationsOf("terminal"),
+      major: stationsOf("major"),
+      general: stationsOf("general"),
     });
   });
   /** PLATEAU's road areas of the network installed, in its frame. */
@@ -5936,12 +5947,13 @@ async function main(): Promise<void> {
     lastViewYaw = viewYaw;
     const aheadWorld = carPos
       .clone()
-      .add(new Vector3(Math.sin(vehicle.yaw()) * 300, 1, Math.cos(vehicle.yaw()) * 300));
+      .add(new Vector3(Math.sin(vehicle.yaw()) * AHEAD_M, AHEAD_UP_M, Math.cos(vehicle.yaw()) * AHEAD_M));
     // In front of the eye in camera space. Why not the projected z: its range depends on the
     // depth convention (WebGPU's 0…1, reversed here), and a point behind the eye can land inside it.
     const isAheadInFront = aheadWorld.clone().applyMatrix4(camera.matrixWorldInverse).z < 0;
     const ahead = aheadWorld.project(camera);
-    const isAheadInView = isAheadInFront && Math.abs(ahead.x) < 1.2 && Math.abs(ahead.y) < 1.2;
+    const isAheadInView =
+      isAheadInFront && Math.abs(ahead.x) < IN_VIEW_NDC && Math.abs(ahead.y) < IN_VIEW_NDC;
     const size = renderer.getDrawingBufferSize(new Vector2());
     blur.update(
       {
@@ -5960,6 +5972,9 @@ async function main(): Promise<void> {
       // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
       cockpit.render(composer, renderer, scene, camera);
       composer.present();
+      // The review counts presented frames (scripts/qa/views.ts waitDrawn): WebGPU's renderer.info
+      // keeps no frame number, so the review could not tell a fresh frame from the title screen's.
+      presentedFrames++;
       // Same task as the present: the canvas still holds the frame for the grabs below.
       takeShots();
     }
@@ -8636,6 +8651,9 @@ async function main(): Promise<void> {
       : null;
     Object.assign(window, {
       __game: {
+        get presentedFrames() {
+          return presentedFrames;
+        },
         scene,
         camera,
         renderer,
@@ -8692,6 +8710,8 @@ async function main(): Promise<void> {
         rooftops,
         streetLights,
         utilityPoles,
+        // The railway viaducts and embankments (lastPlan / lastEmbankments: the QA's counts and probes).
+        railViaducts,
         signboards,
         streetTrees,
         orbis,

@@ -1,13 +1,22 @@
 ---
 type: Reference
 title: 空・光・ブルーム・レンズフレア（空の環境マップ、太陽高度による光の配分、夜の光害、雨の雲、ブルーム、レンズフレア）
-description: Preetham の空（three の Sky、webgpu ブランチでは SkyMesh を写した TSL の空）に夜の光害・星・ブルーアワー・雨の雲・地平の霞を足したシェーダー、その空から作る環境マップ（PMREM 256、太陽 1° ごとに描き直し）、空気質量とレイリー散乱から決めた太陽の色と強さ・天空光・露出、霧の色を放射輝度にそろえた理由、ブルーム（main は LDR のキャンバスに擬似 HDR で、webgpu ブランチは HDR のフレームに放射輝度の閾値で）、webgpu ブランチのレンズフレア（太陽が見えているかをフレームのアルファで測る）。Mac 版（Metal）へのブルームの移植と、その校正・費用・テスト。測った値と、測れなかった値（ブルームの GPU 時間、最終版の見た目）を分けて書く。
+description: Preetham の空（three の Sky、webgpu ブランチでは SkyMesh を写した TSL の空）に夜の光害・星・ブルーアワー・雨の雲・地平の霞を足したシェーダー、その空から作る環境マップ（PMREM 256、太陽 1° ごとに描き直し）、空気質量とレイリー散乱から決めた太陽の色と強さ・天空光・露出、霧の色を放射輝度にそろえた理由、ブルーム（main は LDR のキャンバスに擬似 HDR で、webgpu ブランチは HDR のフレームに放射輝度の閾値で）、webgpu ブランチのレンズフレア（太陽が見えているかをフレームのアルファで測る）。Mac 版（Metal）へのブルームとモーションブラーの移植と、その校正・費用・テスト。測った値と、測れなかった値（ブルームの GPU 時間、最終版の見た目）を分けて書く。
 tags: [rendering, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T04:55:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-20T03:40:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T05:30:00Z }
 verified:
+  - { by: "process:optics-api", at: 2026-12-20T05:26:45Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-20T05:28:04Z }
+  - { by: "process:drive-check", at: 2026-12-20T05:26:41Z }
+  - { by: "process:optics-api", at: 2026-12-20T04:11:01Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-20T04:11:42Z }
+  - { by: "process:drive-check", at: 2026-12-20T04:13:40Z }
+  - { by: "process:optics-api", at: 2026-12-20T02:31:30Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-20T02:36:22Z }
+  - { by: "process:drive-check", at: 2026-12-20T02:31:19Z }
   - { by: "process:optics-api", at: 2026-12-19T03:41:08Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-19T03:40:45Z }
   - { by: "process:drive-check", at: 2026-12-19T03:40:57Z }
@@ -37,8 +46,8 @@ sources:
     title: webgpu ブランチのシェーダーの検証
     author: claude-opus-5-5/1m
   - id: mac-optics
-    resource: native/OpticsRules.cmake、native/src/Optics.cpp、native/src/Drive.metal（bloomPrefilter・bloomDown・bloomUp・compose）、native/tests/optics.jsonl と CheckOptics.cmake、native/tests/Tests.cpp（checkOptics・checkSettings）
-    title: Mac 版のブルーム
+    resource: native/OpticsRules.cmake、native/src/Optics.cpp、native/src/Drive.metal（bloomPrefilter・bloomDown・bloomUp・compose、resolve の smeared）、native/src/Driving.cpp（Game::followView）、native/tests/optics.jsonl と CheckOptics.cmake、native/tests/Tests.cpp（checkOptics・checkBlur・checkViewSwing・checkSettings）
+    title: Mac 版のブルームとモーションブラー
     author: claude-opus-5-5
   - id: kasten-young
     resource: Kasten, F. & Young, A. T. (1989) Revised optical air mass tables and approximation formula. Applied Optics 28(22)
@@ -198,9 +207,36 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 
 - `drive-tests` の `checkOptics`: bloomSettings の昼・夜・雨・薄明（等比の中間）、Mac の実値でのしきい値の曲線（昼の雲 1.4×0.91 と夜空の地平 0.083×1.59 は 0、太陽の円盤 17.75×0.91 と前照灯 5.07×1.59 はにじむ。Drive.metal の該当の式が変わると落ちる）、倍率の校正（ブレーキ灯 7.03 が連鎖に入れる分が 1〜1.5 で、Web のブレーキ灯の 1.37 に近い。ブレーキ灯の式と prefilter の式も Drive.metal に残っているか調べる）、連鎖の大きさ、各画質の段が 1 本の連鎖に収まること、OpticsUniforms の並び、measure の数え方。`checkSettings`: drive.json の往復（古い保存は既定）、高→低→なし の循環、設定画面のセルが重ならず仮想の高さ 860 に収まること。
 - 連鎖の最初の除数と段の数（`chainFirst`、`chainLevels`）は、生成された `bloomModes` から constexpr で求める。MODES の除数が最小の除数の 2 のべき乗倍でなければ static_assert でビルドが止まる（TS 側で MODES を変えて連鎖の配列の外を読む事故を防ぐ）。
-- `just check-mac-optics`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake) を `IMAGE=ON` で）: 上の表の範囲（夜の 高・低、自車の後ろ、運転席の計器、昼）。ctest の `optics-api` は同じシナリオで、スキーマと描いたパスの数が設定どおり（高 10、低 8、なし 1）であること、連鎖を確保したことだけを調べる。CI の仮想 GPU はテールランプなどを描かず画素の値が違うため（[Mac 版の描画](metal-desktop.md) の「CI の仮想 GPU は画面が違う」）。
+- `just check-mac-optics`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake) を `IMAGE=ON` で）: 上の表の範囲（夜の 高・低、自車の後ろ、運転席の計器、昼）と、下の「Mac 版のモーションブラー」の detail の比（60 km/h の横の流れと消失点、旋回の消失点）。ctest の `optics-api` は同じシナリオで、スキーマと描いたパスの数が設定どおり（高 10、低 8、なし 1）であること、連鎖を確保したこと、ブラーを描いたか（`result.render.optics.blur.active`）だけを調べる。CI の仮想 GPU はテールランプなどを描かず画素の値が違うため（[Mac 版の描画](metal-desktop.md) の「CI の仮想 GPU は画面が違う」）。
 - `postPasses` は描いたパスを数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中で数える。resolve は含めない）。`just check-renderers` は 2 経路で等しいことと、画質から決まる数に等しいことを調べる。
-- `just check-renderers`: 10 ケースのうち夜を 低、歩道の地図を なし にして、両方の画質の分岐も 2 経路で画素一致（API とシェーダーの検証あり）。
+- `just check-renderers`: 11 ケース（10b で speed を足した）のうち夜を 低、歩道の地図を なし にして、両方の画質の分岐も 2 経路で画素一致（API とシェーダーの検証あり）。
+
+## Mac 版のモーションブラー（native/、10b）
+
+2026-12-20 に Web の motionBlur.ts を移した（Mac の項目 ⑩ の 10b）。それまでの Mac 版は速度を Uniforms.sky.z に渡していたが、どのシェーダーも読んでいなかった。式と値（STRENGTH・TAPS・update と build の係数、main.ts の消失点の 300 m・1 m・NDC 1.2）は motionBlur.ts から cmake で読む（[OpticsRules.cmake](../native/OpticsRules.cmake)。Web 側は値を変えずに定数に名前を付けて export しただけ）。画質の行「ブラー（速度と旋回）」は 強・弱・なし で、既定は PRESETS.high の 弱。
+
+- **平滑化の置き場所（Web との違い）**: Web は MotionBlur.update の中で視点の回る速さを時定数 1/8 秒でならす。Mac は同じ式（`optics::followSwing`）を Game::tick に置き、Frame の yawRate として渡す。Why not レンダラーの中: capture は 1 フレームしか描かず、check-renderers は同じ Frame を 2 つのレンダラーに渡すので、レンダラーでならすと再現しない。 main.ts は向きの差を `Math.max(dt, 1e-3)` で割るが、Mac の tick は 1/120 秒で固定（0 にならない）なので下限は写さず dt で割る（値を C++ に複製しないため）。
+- **視点の切り替え（Web との違い）**: Web は前のフレームとの向きの差をすべて回転として数えるので、後方視点に切り替えると π の飛びが横の流れとして 0.5 秒ほど残る。Mac はカメラ・後方視点・徒歩・タクシーの組み合わせ（`viewMode`）が変わったフレームと、API の configure で camera・yaw を置いたとき、reset・出発地の変更・API の action resetView（orbit を 0 に戻す。orbit は `viewMode` に入らないので、飛びを旋回と数えないように呼ぶ）で、前の向きをそろえて 0 から数え直す（`Game::settleView`）。マウスで orbit を回すのは本当の旋回として流す。メニューやキーで切り替えた直後、次の tick までに描くフレームも、`viewMode` が前の tick と違えば yawRate を 0 にする（`Game::view`。tick が 0 回のフレームでも新しい視点に前の旋回が載らない）。
+- **車内（Web との違い）**: Web は街をぼかしてからワイパーと車内を描く。Mac は車内も同じフレームにある（α 0）ので、車内に落ちたタップを `street(α)` で捨てて重みの和で割り、中心が車内の画素には掛けない。計器・ピラー・ミラーは鮮明なまま（`out/drive --check` の blurDashKept は 1.0: 計器の矩形の detail が 強 と なし で一致）。トンネルの壁（α 0.5）は街として流れる。
+- **車内の縁の画素（Web との違い）**: Web は「ぼけた街の上に車内の縁を重ねる」ので、ピラーの縁の画素は鮮明な車内とぼけた街の混ざりになる。Mac は MSAA を解いた後の α で街の割合を読むので、外の割合が約 6 割を超える縁の画素（`street(α)` = 1）は、ぼけた外の色で全部置き換わる。80 km/h・強 の運転席でピラーの縁を拡大して 強 と なし を比べても縁取りは見えなかったので、`mix` で車内の色を戻す補正は入れていない。Why not 車内を別のパスで描き直す: 車内とガラスを街の後に重ねるには、resolve の前に車内だけの MSAA の描画をもう 1 回足すことになり、見えない差のために費用が増える。
+- **横の流れの向き（Web との違い）**: Web は camera.getWorldDirection から向きの差を取る。Mac の `viewAngle` は運転席では車体のヨーに orbit を足した値（後方視点は π を足す）で、カメラの実際の向きではない。車体のロールやピッチで向きが変わっても横の流れには入らない。Why not カメラの行列から向きを取る: Frame の camera は tick の後に組むので、平滑化を tick に置いた（上の「平滑化の置き場所」）以上、同じ値を tick の中で組み直すことになる。ロール・ピッチが横の流れに入らないことでどれだけ違うかは測っていない。
+- **雨のガラスとの順**: Web は「街をぼかす → ガラスが屈折させる」。Mac の resolve は屈折で決まった座標のまわりでタップを取るので同じ順になる。露出と雨の判定は中心の α のまま。
+- **降る雨の筋（Web との違い）**: Web の雨は scene に入った LineSegments（environment.ts）なので、街の一部としてブラーで流れる。Mac は resolve で `smeared` の後に雨の筋を足すので、流れた街の上に鮮明な筋が載る（雨の夜・運転席・80 km/h・強 で 強 と なし の筋が同じ鮮明さ・同じ位置だった。レビューで確認）。Why not 筋も流す: 筋は画面の座標から作るので、流すにはタップごとの座標で筋を評価し直すことになり、全画面 9 タップに筋の計算が 9 回ずつ載る。筋は細く短いので流れなくても目立たない、として直していない。
+- **掛けない場面**: 歩行中・タクシー・リプレイ・`view` を付けた撮影（Web も写真とリプレイで止める）。Frame の blurOn が false。
+- **API の値**: `state.optics.blur` は運転者の視点を 1920 × 1080 で描いたとして CPU で計算した値。capture の `result.render.optics.blur` は撮った視点・大きさでの値。1920 × 1080 の capture では両者が一致する（80 km/h の 強 で radial 0.03959、焦点 (0.5, 0.484) はボンネット視点）。
+
+### 測った値（2026-12-20、M2 Max、Metal 4）
+
+下の `optics-api` の detail の値は、画素の検査がまだ ctest にあったときに測った。main の「画素の検査を ctest から just check-mac-optics に移す」を取り込んだ後は、同じ判定を `just check-mac-optics`（`IMAGE=ON`）が行う。
+
+- `out/drive --check`（960 × 600、昼、33 m/s、強 と なし）: 画面の左右の端の detail が なし / 強 で 2.28 倍（しきい値 1.15）。運転席の窓の外（左の窓と、ピラーより内側の右の街）も 2.49 倍（しきい値 1.15）。消失点のまわり ±0.04 と運転席の計器の矩形は、detail の 強 / なし が 1.0（しきい値 0.97 以上。smoothstep(0.12, 0.62) の内側と車内ではタップが動かない）。
+- 旋回だけ（`out/drive --check`、止まって yawRate 2 rad/s、強 と なし。swing 0.024）: 消失点のまわり ±0.04 の detail が なし / 強 で 3.19 倍（しきい値 1.15。横の流れは falloff を通らないので消失点も流れる）、計器の矩形は 強 / なし が 1.0（しきい値 0.97 以上）。`optics-api` の操舵した capture（ボンネット・強、24 km/h で steer 1 を 50 tick、radial 0・swing 0.00748）でも中央 [0.4, 0.6] の detail が なし 0.02851 / 強 0.00928（3.07 倍、しきい値 1.15）。
+  - **訂正（2026-12-20）**: それまでの検査はすべて直進（yawRate 0）か、2 経路の一致しか見ていなかったので、シェーダーの横の流れの項や opticsFor の swing を消しても全部通った（レビューで指摘）。上の旋回だけの判定と、`drive-tests` の checkBlur の「yawRate 1 で uniform の swing が SWING_PER_RAD × 強」、`optics-api` の操舵した capture を足した。壊して落ちることも確かめた: シェーダーの `+float2(o.blur.w,0.)` を消すと blurTurnFocusRatio 1.0 で `--check` が、中央の detail 0.02851 / 0.02851 で optics-api が失敗し、opticsFor で swing の代わりに 0 を渡すと checkBlur が失敗した。
+  - **訂正（2026-12-20）**: 最初の版は消失点と計器を平均輝度の差（0.02 以下と 1/255 以下）で判定していた。流れは光を動かすだけで平均をほとんど変えないので、計器の矩形に 40 px の流れを模擬して detail が 1.84 分の 1 になっても平均の差は 0.02/255 で、壊れても落ちなかった（レビューで実測）。detail の比に変え、シェーダーを壊して落ちることを確かめた: 車内のタップを捨てる処理を外すと blurDashKept 0.82、falloff を 1 にして消失点まで流すと blurFocusKept 0.68 で `--check` が失敗し、optics-api も中央の detail 0.0234 / 0.0285 で失敗した。
+- `optics-api` の 60 km/h・ボンネット・弱（radial 0.00885）: 左端 [0, 0.3, 0.15, 0.7] の detail が なし 0.01604 / 弱 0.01226（1.31 倍、しきい値 1.1）。中央 [0.4, 0.6] の detail は 弱 0.02846 / なし 0.02855（0.997、しきい値 0.97 以上）。
+- `just check-renderers` の「speed」（夜の運転席、30 m/s、yawRate 0.6、強: radial 0.0787、swing 0.0072）で 2 経路の画素が一致（平均誤差 0）。ボンネットと遠景のケースもパイロットの速度で弱く掛かる（radial 0.003）が一致。
+- 撮影（80 km/h の運転席・ボンネット・追従を 強・弱・なし、昼と夜、70 km/h からの左旋回）: 外は消失点に向かって流れ、車内とミラーは鮮明。夜の街灯と窓は HDR のまま平均されるので明るい筋になる。
+- 測っていないこと: GPU 時間の差。ベンチマークの drive プリセットは自動運転が街なかの速さ（240 フレームで 32.5 m、平均約 29 km/h）で、`--blur off` と `--blur strong` で書き出した 3 枚の画素が全部一致した（レビューで確認）。報告に `blurFrames`（用意した走行のうちブラーが掛かるフレームの数）を足して数えると、`--frames 240 --blur strong` で 240 のうち 30 だけだった。この差では全画面 9 タップの費用は読めないので、ブラーが大半のフレームで掛かる計測経路を用意して、他のビルドが走っていないときに測る必要がある。Web と並べた見た目の比較（Chrome を使わない約束のため）。
 
 # レンズフレア（lensFlare.ts、webgpu ブランチ）
 
