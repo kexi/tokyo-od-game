@@ -3,6 +3,7 @@ import {
   NO_PARKING_CODES,
   NO_PARKING_HYDRANT,
   NO_STOPPING_NEAR,
+  NO_STOPPING_LEVEL_CROSSING,
   ROOM_ON_THE_RIGHT,
 } from "../law/parkingStandards";
 import { PAVEMENT_LEFT } from "../law/bicycleParkingStandards";
@@ -253,6 +254,8 @@ export type KerbsideInput = {
   furniture?: readonly Obstacle[];
   hydrants?: readonly Obstacle[];
   crosswalks?: ReadonlyArray<{ seg: Segment; s: number }>;
+  /** The 踏切 (levelCrossingPlace.ts): the middle along its segment and half its length; no car stands near (第44条第1項第6号). */
+  levelCrossings?: ReadonlyArray<{ seg: Segment; s: number; half: number }>;
   /** The junctions' approaches (TrafficControl): a signal's junction has no mirror; a 一時停止 makes one likelier. */
   junctions?: ReadonlyArray<{ seg: Segment; dir: 1 | -1; kind: "signal" | "stop" | "rail" }>;
   /** The railway stations' points, with their places on the earth (destinations.json). */
@@ -352,6 +355,30 @@ function roadOn(
 type Crosswalks = ReadonlyMap<Segment, readonly number[]>;
 
 /** Whether a crosswalk's middle lies within `keep` m of (seg, s) along the road, either way. */
+/** Whether a 踏切 or its NO_STOPPING_LEVEL_CROSSING either side is within `reach` of (seg, s), along the road. */
+function isLevelCrossingWithin(
+  graph: PlaceGraph,
+  crossings: Grids["levelCrossings"],
+  seg: Segment,
+  s: number,
+  reach: number,
+): boolean {
+  if (crossings.size === 0) return false;
+  const most =
+    Math.max(...[...crossings.values()].flat().map((c) => c.half)) + NO_STOPPING_LEVEL_CROSSING.value + reach;
+  return ([1, -1] as const).some((way) =>
+    roadOn(graph, seg, s, way, most).stretches.some(({ seg: on, start, s0, way: w }) =>
+      (crossings.get(on) ?? []).some((c) => {
+        const ahead = start + (c.s - s0) * w;
+        return (
+          ahead >= -(c.half + NO_STOPPING_LEVEL_CROSSING.value + reach) &&
+          ahead < c.half + NO_STOPPING_LEVEL_CROSSING.value + reach
+        );
+      }),
+    ),
+  );
+}
+
 function isCrosswalkWithin(
   graph: PlaceGraph,
   crosswalks: Crosswalks,
@@ -438,6 +465,12 @@ export function* planKerbsideSteps(
     if (list) list.push(s);
     else crosswalks.set(seg, [s]);
   }
+  const levelCrossings = new Map<Segment, Array<{ s: number; half: number }>>();
+  for (const c of input.levelCrossings ?? []) {
+    const list = levelCrossings.get(c.seg) ?? [];
+    list.push({ s: c.s, half: c.half });
+    levelCrossings.set(c.seg, list);
+  }
   const skipped = Object.fromEntries(KERB_SKIPS.map((r) => [r, 0])) as Record<KerbSkip, number>;
   const found: FrontageSlot[] = [];
   const small: FrontageSlot[] = [];
@@ -456,8 +489,8 @@ export function* planKerbsideSteps(
       continue;
     }
     addFrontage(graph, seg, crosswalks, found, small);
-    addKerb(graph, seg, crosswalks, { hydrants }, kerb, skipped);
-    addWorks(graph, seg, crosswalks, { hydrants }, works);
+    addKerb(graph, seg, crosswalks, { hydrants, levelCrossings }, kerb, skipped);
+    addWorks(graph, seg, crosswalks, { hydrants, levelCrossings }, works);
     addFences(graph, seg, crosswalks, signalled, fences);
     if (stations.length > 0) addRacks(graph, seg, crosswalks, stations, racks);
   }
@@ -630,7 +663,14 @@ export function kerbCarFor(seg: Segment, edge: number, wantsSedan: boolean): "ke
   return fits("kei") ? "kei" : null;
 }
 
-type Grids = { hydrants: PointGrid };
+/**
+ * The grids of what keeps a car off the kerb: the hydrants, and the 踏切 by segment (the middle along
+ * it and half the crossing's length).
+ */
+type Grids = {
+  hydrants: PointGrid;
+  levelCrossings: ReadonlyMap<Segment, ReadonlyArray<{ s: number; half: number }>>;
+};
 
 function addKerb(
   graph: PlaceGraph,
@@ -715,6 +755,8 @@ function whyNotAtKerb(
   // A crosswalk is 4 m wide: its sides are 2 m either way of its middle.
   const keep = 2 + NO_STOPPING_NEAR.value.crosswalk + reach;
   if (isCrosswalkWithin(graph, crosswalks, seg, s, keep)) return "crosswalk";
+  // 第44条第1項第6号: none on a 踏切 nor within 10 m of either side (counted with the crosswalks).
+  if (isLevelCrossingWithin(graph, grids.levelCrossings, seg, s, reach)) return "crosswalk";
   if (grids.hydrants.near(at.x, at.z, NO_PARKING_HYDRANT.value + reach)) return "hydrant";
   const isOnOther = [-reach, 0, reach].some(
     (d) => graph.carriagewaysAt(new Vector3(at.x + dir.x * d, 0, at.z + dir.z * d), 0.3, seg).length > 0,

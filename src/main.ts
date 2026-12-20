@@ -2171,6 +2171,11 @@ async function main(): Promise<void> {
         ],
         hydrants: furniture.hydrants,
         crosswalks: applied?.crossings ?? [],
+        levelCrossings: control.levelCrossings.map((c) => ({
+          seg: c.seg,
+          s: c.s,
+          half: (c.barrierHi - c.barrierLo) / 2,
+        })),
         // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
         junctions: control.approaches.filter((a) => a.site === "junction"),
         stations,

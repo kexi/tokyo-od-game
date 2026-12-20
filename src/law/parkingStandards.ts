@@ -16,6 +16,12 @@ export const NO_STOPPING_NEAR: Statute<{ junction: number; crosswalk: number }> 
   source: "道路交通法 第44条第1項第2号・第3号",
 };
 
+/** 第44条第1項第6号: no stopping within this of either side of a 踏切 (from its edge, each way). */
+export const NO_STOPPING_LEVEL_CROSSING: Statute<number> = {
+  value: 10,
+  source: "道路交通法 第44条第1項第6号",
+};
+
 /** 第44条第1項第5号: within this of a bus stop's post, while its buses run. */
 export const NO_STOPPING_BUS_STOP: Statute<number> = {
   value: 10,
@@ -43,6 +49,7 @@ export const NO_PARKING_CODES: Statute<readonly number[]> = {
 
 export const PARKING_STANDARDS: Readonly<Record<string, Statute<unknown>>> = {
   NO_STOPPING_NEAR,
+  NO_STOPPING_LEVEL_CROSSING,
   NO_STOPPING_BUS_STOP,
   NO_PARKING_HYDRANT,
   ROOM_ON_THE_RIGHT,
