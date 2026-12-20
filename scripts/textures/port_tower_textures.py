@@ -134,12 +134,14 @@ def glass() -> Image.Image:
     return t.image()
 
 
-# How metallic a pane is. Why so high, though half-mirror glass is no metal: tried at 0.55 and 0.4 on
-# 2026-12-19 so that the sun would light the two faces seen from the park unlike (the review read
-# the tower as a square office tower), the diffuse it added was alike on both and the faces drew
-# closer (left / right brightness 1.46 at 0.85, 1.29 at 0.4, 2.2 on Commons'
-# Chiba_Port_Tower_20111028c.jpg): their difference is the sky each reflects.
-PANE_METALLIC = 0.85
+# How metallic a pane is: fully, so that a pane only reflects (its base colour is the half mirror's
+# reflectance) and takes no diffuse light. Half-mirror glass has no diffuse: what it does not
+# reflect goes through into the dim rooms. Why not less: the diffuse share (0.15 at the 0.85 used
+# until 2026-12-20) lit both faces with the sky's and the sun's light alike and filled in the face
+# that reflects the darker sky. From the reference photograph's spot (views/chiba.json
+# ref-port-tower-full) the left / right brightness went 1.73 → 2.24 (Commons' photograph: 1.89).
+# Lowering it (0.55, 0.4 on 2026-12-19) added more of that fill and drew the faces closer.
+PANE_METALLIC = 1.0
 
 
 def glass_mr() -> Image.Image:
