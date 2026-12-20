@@ -43,6 +43,9 @@ class Overlay {
     std::pair<float, float> atlasSize() const { return {atlas.w, atlas.h}; }
     // The 標準地図 tiles the map screens draw; none draws the play area alone.
     AtlasTiles* tiles = nullptr;
+    // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
+    const vector<Button>& regions() const { return buttons; }
+    Rect canvas() const { return {0, 0, w, h}; }
 
   private:
     float w = fullHD.width, h = fullHD.height;

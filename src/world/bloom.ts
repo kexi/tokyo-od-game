@@ -73,13 +73,22 @@ export const KNEE = 0.35;
 /** The brightest exposed radiance a pixel brings into the chain (the sun's disc, glints). */
 export const CAP = 40;
 /** The day's threshold: above the brightest sky (the horizon at noon, ~5.4) with its knee. */
-const DAY_THRESHOLD = 9;
+export const DAY_THRESHOLD = 9;
 /**
  * The night's: below a lit signal lens's LEDs (~1.7–3.8 under AgX, ~1.0–1.8 under ACES:
  * render/untonemapped.ts) and a headlamp (~1.4–2.2), above the sky's glow. AgX takes more radiance to
  * show a lamp's colour, so the same lens spills two to three times as much as under ACES.
  */
-const NIGHT_THRESHOLD = 0.55;
+export const NIGHT_THRESHOLD = 0.55;
+/** The night factor from which the threshold and strength start to move towards the night's… */
+export const NIGHT_FROM = 0.05;
+/** …and the one at which they are the night's. */
+export const NIGHT_FULL = 0.8;
+/** The share of the blurred light added onto the street by day and at night. */
+export const DAY_STRENGTH = 0.04;
+export const NIGHT_STRENGTH = 0.3;
+/** How much further wet air spreads the night's bloom: × (1 + WET_SPREAD · overcast · night). */
+export const WET_SPREAD = 0.35;
 
 /**
  * Night makes lights bloom: by day only what is far brighter than the sky spills (the sun and its
@@ -89,10 +98,10 @@ const NIGHT_THRESHOLD = 0.55;
  * night's further (rain at night).
  */
 export function bloomSettings(night: number, overcast: number): BloomSettings {
-  const n = smoothstep(night, 0.05, 0.8);
+  const n = smoothstep(night, NIGHT_FROM, NIGHT_FULL);
   return {
     threshold: DAY_THRESHOLD * Math.pow(NIGHT_THRESHOLD / DAY_THRESHOLD, n),
-    strength: (0.04 + (0.3 - 0.04) * n) * (1 + 0.35 * overcast * n),
+    strength: (DAY_STRENGTH + (NIGHT_STRENGTH - DAY_STRENGTH) * n) * (1 + WET_SPREAD * overcast * n),
   };
 }
 
