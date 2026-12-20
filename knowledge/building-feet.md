@@ -96,6 +96,7 @@ PLATEAU LOD1 は建物ごとに PLATEAU 自身の基礎の高さから計測高�
 | 千葉港 |   233 |      151 | 1.56 / 3.02 / 3.86        |    100 |     16 |      0 |     56 |
 
 - ほとんどは 0.1〜0.6 m（平滑化と三角形の差）。1 m を超えるのは坂（渋谷）と岸壁（千葉港）。
+- main の #361（千葉港の DEM の穴を DEM5B で埋める）を取り込んだ後（2026-12-20、merged.json）: 千葉港は 233 棟のうち 21 棟、隙間 0.22 / 0.39 / 1.31 m に減った（浮いていた大半は DEM の穴だった）。渋谷は変わらず（533 棟、最大 3.65 m）。上の表の千葉港は取り込む前。
 - 1.5 m 以上下ろした建物で街路・高架の鉄道が下を通るものは、この 6 地点（広場の行の無い時）で 0。下ろした建物で新しく道がふさがる所は無い。
 
 # 費用[^survey]
@@ -134,7 +135,7 @@ PLATEAU LOD1 は建物ごとに PLATEAU 自身の基礎の高さから計測高�
 - Mac 版（native/）は建物を別に組む（`Tiles.cpp`・`City.cpp architecture()`・`Facade.cpp` の高さ `top − bottom`）。同じ規則が要るが移していない。
 - DEM タイルとその格子は手放さない（DemStore の前からの性質）。
 
-[^survey]: scripts/qa/building-feet.ts の v2.json・try4.json（件数）、on.json・off.json・maru-*.json（費用、2026-12-19〜20）。
+[^survey]: scripts/qa/building-feet.ts の v2.json・try4.json・merged.json（件数）、on.json・off.json・maru-*.json（費用、2026-12-19〜20）。
 
 [^west]: 丸の内から 3 km 西への移動（2026-12-20）。
 
