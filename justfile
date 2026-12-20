@@ -402,7 +402,7 @@ list-logs n="10":
 check-assets:
     pnpm exec vitest run tests/assetManifest.test.ts
 
-# 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・首都高の床版のテクスチャを手続き生成し直す
+# 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
@@ -423,6 +423,7 @@ make-textures:
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
+    uv run scripts/textures/port_tower_textures.py
     just make-expressway-textures
     just make-entrance-textures
     just make-signboard-textures
@@ -599,6 +600,15 @@ make-landuse:
 
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
+    pnpm exec tsx scripts/far-roads.ts
+
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+make-region-data region:
+    pnpm exec tsx scripts/regulations.ts --region {{ region }}
+    pnpm exec tsx scripts/landuse.ts --region {{ region }}
+    pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
+    pnpm exec tsx scripts/destinations.ts --region {{ region }}
+    pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
     pnpm exec tsx scripts/far-roads.ts
 
 # 料金所（OSM の barrier=toll_booth・highway=toll_gantry、23 区の高速道路の上）を public/data/tollbooths に再生成する（data/expressway と同じ固定の抽出 .cache/osm/kanto-<時刻>.osm.pbf から。入口の ETC ゲートの位置に使う）

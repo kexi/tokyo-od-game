@@ -324,7 +324,9 @@ export class Environment {
     // More Rayleigh while the sun is low (the old step at 12°, smoothed over 8–16°).
     sky.rayleigh.value = MathUtils.lerp(1.4, 2.4, MathUtils.smoothstep(-elevation, -16, -8));
     sky.mieCoefficient.value = MathUtils.lerp(0.005, 0.02, cloud);
-    sky.cloudCoverage.value = MathUtils.lerp(0.35, 0.85, cloud);
+    // Clear skies nearly clear: at 0.35 a large soft cloud stood in every 晴れ frame, where clear
+    // winter and autumn photos of 千葉 show next to none (look-dev review 2026-12-19).
+    sky.cloudCoverage.value = MathUtils.lerp(0.15, 0.85, cloud);
     this.sky.position.copy(camera);
 
     // 1 at deep night, 0 in full daylight, smooth through civil twilight.

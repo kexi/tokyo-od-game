@@ -2,7 +2,8 @@ Road numbers, street names and destinations in this folder are extracted from Op
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Filters within the 23 wards:
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Filters within the play
+regions (the 23 wards and 千葉市中央区, src/geo/playArea.ts; each region's time in meta.json "regions"):
 - roads: way[highway~"trunk|primary|secondary"] with ref or name, and highway=tertiary named …通り/街道;
   ref, name and name:en, with the network of their route relation (JP:national / JP:prefectural)
 - dests: way[highway] for vehicles with destination, destination:forward/backward, their :en / :lang:en

@@ -1,3 +1,4 @@
+#include "Automation.hpp"
 #include "BuildingRecords.hpp"
 #include "Cabin.hpp"
 #include "CabinRules.hpp"
@@ -1245,6 +1246,117 @@ void checkLinkParsing() {
     require(refused("tokyo-open-drive://route?q=x&time=noon") == "time", "unknown time");
     require(refused("tokyo-open-drive://start?q=" + string(linkMaxBytes, 'a')) == "too_long", "long links");
 }
+void checkClock() {
+    require(parseDate("2026-06-15") == fixedDate && parseDate("2028-02-29") == Date{2028, 2, 29},
+            "a day written YYYY-MM-DD reads as that day, leap days included");
+    for (const auto* text :
+         {"2026-02-29", "2026-02-30", "2026-13-01", "2026-6-15", "2026-06-15T00", "abcd-ef-gh"})
+        require(!parseDate(text), "a day that is not in the calendar or not written YYYY-MM-DD is refused");
+    require(formatDate({2027, 1, 5}) == "2027-01-05", "dates are written back zero-padded");
+    require(weekdayOf(fixedDate) == 1 && weekdayOf({2026, 12, 19}) == 6 && weekdayOf({2026, 12, 25}) == 5,
+            "weekdays count from Sunday 0, and the fixed API day is a Monday");
+    require(addDays({2026, 12, 31}, 1) == Date{2027, 1, 1} &&
+                addDays({2028, 2, 28}, 1) == Date{2028, 2, 29} &&
+                addDays(fixedDate, -15) == Date{2026, 5, 31},
+            "adding days crosses months, years and leap days");
+    require(onWeekday(fixedDate, 0) == Date{2026, 6, 14} && onWeekday(fixedDate, 6) == Date{2026, 6, 20} &&
+                onWeekday(fixedDate, 1) == fixedDate,
+            "a weekday alone picks that day of the same Sunday-to-Saturday week");
+    const std::time_t midnight = 1781449200; // 2026-06-14T15:00:00Z
+    require(tokyoDate(midnight) == fixedDate && tokyoDate(midnight - 1) == Date{2026, 6, 14} &&
+                tokyoHour(midnight) == 0 && tokyoHour(midnight + 5400) == 1.5f,
+            "the desktop's day and hour are Japan's, which turn at 15:00 UTC");
+    require(momentOf(fixedDate, 24).hour == 0 && momentOf(fixedDate, -1).hour == 23 &&
+                momentOf(fixedDate, 23.9999f).minutes() == 1439 &&
+                momentOf(fixedDate, 18.2f).minutes() == 1092,
+            "an hour wraps into the day and its minute stays inside the regulation windows");
+
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    require(daylightAt(13).day == 1 && daylightAt(13).lowSun == 0 && daylightAt(21.25f).day == 0 &&
+                near(daylightAt(7).lowSun, .34f) && near(daylightAt(17.45f).lowSun, .634f),
+            "the four presets keep the light they were tuned with");
+    for (int quarter = 0; quarter < 96; ++quarter) {
+        const float h = quarter * .25f;
+        const auto a = daylightAt(h), b = daylightAt(h + .25f);
+        const float turn = std::acos(clamp(simd_dot(a.sun, b.sun), -1.f, 1.f)) / float(rad);
+        require(std::abs(a.day - b.day) <= .3f && std::abs(a.lowSun - b.lowSun) <= .35f && turn < 15,
+                "daylight, the low sun and the sun's direction change smoothly at any hour, never jumping");
+    }
+    require(std::abs(daylightAt(24).day - daylightAt(0).day) < 1e-4f &&
+                simd_distance(daylightAt(24).sun, daylightAt(0).sun) < 1e-4f,
+            "the sky at 24:00 is the sky at 0:00");
+    require(lampsLit(3, 0) && lampsLit(18.2f, 0) && !lampsLit(13, 0) && !lampsLit(17.45f, 0) &&
+                lampsLit(13, .36f),
+            "lamps come on when the sun is about 1.3 degrees down, as the Web judges, or in the rain");
+    require(lampsLit(5.9f, 0) && !lampsLit(5.95f, 0) && !lampsLit(18.05f, 0) && lampsLit(18.1f, 0),
+            "the player's and the traffic's lamps share one edge at dawn and one at dusk");
+}
+void checkGameClock(const Catalog& catalog, City& city) {
+    Game game(catalog, city);
+    const auto start = game.moment();
+    require(start.date == fixedDate && start.weekday == 1 && start.hour == 13 && start.minutes() == 780,
+            "a new game plays the 昼 preset of Monday 2026-06-15 unless the desktop sets today");
+    game.prefs.clock = 3;
+    require(game.moment().hour == 3 && game.moment().minutes() == 180,
+            "an hour set through the API is the clock");
+    game.prefs.clock = 24;
+    require(game.moment().hour == 0 && game.moment().date == fixedDate, "24:00 is midnight of the same day");
+    game.action(Action::Time);
+    require(!game.prefs.clock && game.prefs.moment == 2 && game.moment().hour == 17.45f,
+            "choosing a preset drops the set hour");
+    game.firstDay = {2026, 12, 31};
+    game.action(Action::NextDay);
+    const auto next = game.moment();
+    require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
+            "ending the day moves to the next date, across the year, and keeps the chosen hour");
+    require(City(catalog, {}, {}, 780, 0).dayOff && !City(catalog, {}, {}, 780, 1).dayOff,
+            "the weekday the moment passes decides the city's day off");
+}
+void checkClockApi(const Catalog& catalog) {
+    Automation app(catalog, {});
+    const auto send = [&](const char* line) { return app.process(line); };
+    const auto now = [](const Json& r) { return r.at("state"); };
+    const auto first = send(R"({"op":"state"})");
+    require(now(first).at("date") == "2026-06-15" && now(first).at("weekday") == 1 &&
+                now(first).at("hour") == 13,
+            "the API plays Monday 2026-06-15 at 13:00 unless told otherwise");
+    const auto night = send(R"({"op":"configure","hour":3})");
+    require(night.at("ok") == true && now(night).at("hour") == 3 && now(night).at("date") == "2026-06-15" &&
+                now(night).at("driver").at("headlights") == true,
+            "configure hour sets any hour of the same day, and the lamps follow it");
+    const auto dusk = send(R"({"op":"configure","time":"dusk"})");
+    require(now(dusk).at("hour") == 17.45, "a preset after an hour wins");
+    const auto late = send(R"({"op":"configure","hour":18.2})");
+    require(now(late).at("hour") == 18.2, "an hour after a preset wins");
+    const auto both = send(R"({"op":"configure","time":"day","hour":9})");
+    require(both.at("ok") == false && both.at("error").at("code") == "invalid_value" &&
+                now(both).at("hour") == 18.2,
+            "time and hour in one request are refused and change nothing");
+    const auto midnight = send(R"({"op":"configure","hour":24})");
+    require(now(midnight).at("hour") == 0 && now(midnight).at("date") == "2026-06-15",
+            "24 is midnight of the same day");
+    const auto christmas = send(R"({"op":"configure","date":"2026-12-25"})");
+    require(now(christmas).at("date") == "2026-12-25" && now(christmas).at("weekday") == 5,
+            "the weekday follows the configured date");
+    const auto saturday = send(R"({"op":"configure","weekday":6})");
+    require(now(saturday).at("date") == "2026-12-26" && now(saturday).at("weekday") == 6,
+            "a weekday alone moves the day within its week, so date and weekday never disagree");
+    const auto missing = send(R"({"op":"configure","date":"2026-02-30"})");
+    require(missing.at("ok") == false && missing.at("error").at("code") == "invalid_value" &&
+                now(missing).at("date") == "2026-12-26",
+            "a day that is not in the calendar is refused and changes nothing");
+    const auto dated = send(R"({"op":"configure","date":"2026-06-15","weekday":3})");
+    require(dated.at("ok") == true && now(dated).at("date") == "2026-06-15" && now(dated).at("weekday") == 1,
+            "beside a date the weekday comes from the date, whatever weekday says");
+    const auto shape = send(R"({"op":"configure","date":"2026-6-15"})");
+    require(shape.at("ok") == false && shape.at("error").at("code") == "invalid_request",
+            "the schema asks for YYYY-MM-DD");
+    send(R"({"op":"configure","date":"2026-12-31","hour":9.5})");
+    const auto next = send(R"({"op":"action","name":"newDay"})");
+    require(next.at("ok") == true && now(next).at("date") == "2027-01-01" && now(next).at("weekday") == 5 &&
+                now(next).at("hour") == 9.5,
+            "ending the day through the API moves to the next date across the year");
+}
 void checkLinks(const Catalog& catalog, City& city) {
     checkLinkParsing();
     const auto link = [](std::string_view url) { return *parseLink(url).link; };
@@ -2377,6 +2489,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
+    checkGameClock(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
@@ -2425,6 +2538,7 @@ int main(int argc, char** argv) try {
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkDesktopFrames();
+    checkClock();
     checkSizes();
     checkProjection();
     checkClosures();
@@ -2490,6 +2604,7 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkCity(catalog, {});
+    checkClockApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
         auto block = decodeVectorTile(Tile::at({}), readBytes(path / "station.pbf"));

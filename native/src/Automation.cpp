@@ -5,6 +5,7 @@
 #include "Platform.hpp"
 #include <cctype>
 #include <chrono>
+#include <tuple>
 #include <unordered_set>
 
 namespace tokyo {
@@ -730,6 +731,7 @@ Json Automation::state() const {
     const auto& keys = g.keys;
     const auto pos = g.position();
     const Geo geo = unproject(pos);
+    const auto now = g.moment();
     Json lastTicket = nullptr;
     const bool issued = !g.tickets.empty();
     if (issued) {
@@ -798,8 +800,8 @@ Json Automation::state() const {
                 {"braking", d.braking}}},
               {"lights", d.lights},
               {"highBeam", d.high},
-              {"headlights", d.illuminated(g.prefs.hour(), g.prefs.rain(g.environment.weather),
-                                           g.form == RoadForm::Tunnel)},
+              {"headlights",
+               d.illuminated(now.hour, g.prefs.rain(g.environment.weather), g.form == RoadForm::Tunnel)},
               {"indicator", d.indicator},
               {"hazards", d.hazards},
               {"wipers", d.wipers}}},
@@ -811,11 +813,12 @@ Json Automation::state() const {
               {"leftSeconds", rounded(g.leftTime())}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
-            {"weekday", weekday},
+            {"weekday", now.weekday},
+            {"date", formatDate(now.date)},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
-            {"hour", rounded(g.prefs.hour())},
+            {"hour", rounded(now.hour)},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
               {"count", g.rows()},
@@ -858,19 +861,19 @@ Automation::Automation(const Catalog& source, TestOptions settings)
     }
 }
 Automation::~Automation() = default;
-std::unique_ptr<City> Automation::load(Point p, int minutes, bool requireGround) {
+std::unique_ptr<City> Automation::load(Point p, const Moment& when, bool requireGround) {
     const TraceSpan region("region");
     Survey data;
     if (stream)
         data = stream->load(p);
-    auto next = std::make_unique<City>(catalog, p, std::move(data), minutes, weekday);
+    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday);
     if (requireGround && !next->spawn(p))
         throw Failure("no_road", "No driveable road at that location");
     return next;
 }
 void Automation::reset() {
-    weekday = 1;
-    auto next = load({}, 780);
+    // A new game's moment: the fixed day at the 昼 preset (13:00 on Monday 2026-06-15).
+    auto next = load({}, Moment{});
     auto initial = std::make_unique<Game>(catalog, *next);
     initial->streamingOverride = bool(stream);
     initial->prefs.muted = true;
@@ -894,7 +897,7 @@ void Automation::sync() {
     // otherwise change the set of PLATEAU tiles required to replay an identical camera.
     const auto p = relocate ? g.relocation->p : moving ? g.position() : city->center;
     try {
-        auto next = load(p, int(g.prefs.hour() * 60));
+        auto next = load(p, g.moment());
         g.changeCity(*next, relocate);
         city = std::move(next);
         scene.reset();
@@ -994,23 +997,55 @@ Place Automation::place(const Json& request) const {
 void Automation::configure(const Json& request) {
     auto& g = *game;
     auto& prefs = g.prefs;
-    const int moment =
+    // JSON objects do not keep their key order here, so "the later one wins" holds between
+    // requests only; one request naming both would be ambiguous.
+    const bool presetAndHour = request.contains("time") && request.contains("hour");
+    if (presetAndHour)
+        throw Failure("invalid_value",
+                      "time and hour set the same clock: send them in separate configure requests");
+    const auto before = g.moment();
+    const int preset =
         request.contains("time") ? indexOf(times, request.at("time").get<string>()) : prefs.moment;
-    const int day = request.value("weekday", weekday);
-    if (moment != prefs.moment || day != weekday) {
-        const int previous = prefs.moment, oldDay = weekday;
-        prefs.moment = moment;
-        weekday = day;
+    // With a date the weekday comes from it and a weekday beside it is ignored, so a scenario
+    // that already pins weekday 1 can add a date without failing.
+    std::optional<Date> day;
+    if (request.contains("date")) {
+        day = parseDate(request.at("date").get<string>());
+        if (!day)
+            throw Failure("invalid_value", "date must be a day of the calendar written YYYY-MM-DD");
+    } else if (request.contains("weekday"))
+        day = onWeekday(before.date, request.at("weekday").get<int>());
+    const auto previous = std::tuple{prefs.moment, prefs.clock, g.firstDay, g.days};
+    if (request.contains("time")) {
+        prefs.moment = preset;
+        prefs.clock.reset();
+    }
+    if (request.contains("hour"))
+        prefs.clock = momentOf(before.date, float(request.at("hour").get<double>())).hour;
+    if (day) {
+        g.firstDay = *day;
+        g.days = 0;
+    }
+    const auto after = g.moment();
+    // The city bakes in the minute's regulations and the weekday; a later hour in the same
+    // minute only changes the sky.
+    const bool rebuild = after.minutes() != before.minutes() || after.date != before.date;
+    if (rebuild) {
         g.refresh = true;
         try {
             sync();
         } catch (...) {
-            prefs.moment = previous;
-            weekday = oldDay;
+            std::tie(prefs.moment, prefs.clock, g.firstDay, g.days) = previous;
             g.refresh = false;
             throw;
         }
     }
+    const bool moved = after.hour != before.hour || after.date != before.date;
+    if (moved)
+        log("clock_set", {{"date", formatDate(after.date)},
+                          {"weekday", after.weekday},
+                          {"hour", after.hour},
+                          {"reason", "configure"}});
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
@@ -1124,7 +1159,7 @@ Json Automation::execute(const Json& request) {
         const bool align = request.contains("bearing");
         const auto direction =
             align ? heading(float((180. - request.at("bearing").get<double>()) * rad)) : Point{1, 0};
-        auto next = load(destination.p, int(g.prefs.hour() * 60), false);
+        auto next = load(destination.p, g.moment(), false);
         const auto choice = next->spawn(destination.p, direction, level, align);
         if (!choice)
             throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");

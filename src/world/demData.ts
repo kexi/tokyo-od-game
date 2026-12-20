@@ -62,6 +62,12 @@ export type BlankCounts = {
   coarse: number;
   /** None of them: sea level. */
   zero: number;
+  /**
+   * From DEM5B (5 m, photogrammetric), where both DEM5A editions are blank: land GSI has not laser-
+   * surveyed (千葉港's quays, 中央港 at 35.6043, 140.1005: DEM5B 3.79 m, DEM10B 0.40 m). Optional:
+   * counts from before it have none.
+   */
+  photo?: number;
 };
 
 /** What a tile's blanks are filled from, besides the tile's own surveyed pixels. */
@@ -70,6 +76,8 @@ export type BlankSources = {
   surveyed: Float32Array | null;
   /** DEM10B's z14 tile over it (NaN where blank), or null. */
   coarse: Float32Array | null;
+  /** DEM5B's z15 tile (NaN where blank: water, and land it has not), or null / absent. */
+  photo?: Float32Array | null;
   /** The z15 tile's quarter of the z14 tile: (x & 1, y & 1). */
   quarter: readonly [number, number];
 };
@@ -122,7 +130,7 @@ export function fillBlanks(png: Float32Array, sources: BlankSources): FilledTile
 
 /** The fallback fills identically while letting rendering run between rings. */
 export function* fillBlanksSteps(png: Float32Array, sources: BlankSources): Generator<void, FilledTile> {
-  const counts: BlankCounts = { blank: 0, surveyed: 0, bank: 0, near: 0, coarse: 0, zero: 0 };
+  const counts: BlankCounts = { blank: 0, surveyed: 0, bank: 0, near: 0, coarse: 0, zero: 0, photo: 0 };
   const blanks: number[] = [];
   for (let k = 0; k < png.length; k++) {
     const isBlank = Number.isNaN(png[k]);
@@ -155,6 +163,18 @@ export function* fillBlanksSteps(png: Float32Array, sources: BlankSources): Gene
       out[k] = survey;
       bed[k] = survey;
       counts.surveyed++;
+      continue;
+    }
+    // Blank in both DEM5A editions but in DEM5B: land surveyed from the air only (DEM5B leaves water
+    // blank, so a value is land). Why before the banks: the quays of 千葉港 have no DEM5A at all, and
+    // the banks carried in (or 0) put the ground 3 m under PLATEAU's buildings, which then float.
+    // Why not DEM5B before the text edition: DEM5A is the laser survey, the finer of the two.
+    const photo = !hasSurvey && sources.photo ? sources.photo[k] : Number.NaN;
+    const hasPhoto = !Number.isNaN(photo);
+    if (hasPhoto) {
+      out[k] = photo;
+      bed[k] = photo;
+      counts.photo = (counts.photo ?? 0) + 1;
       continue;
     }
     // Not land: the water's surveyed surface, or blank in both editions (the sea, 隅田川 at 駒形).

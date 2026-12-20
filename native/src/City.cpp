@@ -38,14 +38,7 @@ struct Sources {
     std::unordered_set<uint64_t> unique;
     Point center;
     int minutes, weekday;
-    explicit Sources(Point c, int minute, int day) : center(c), minutes(minute), weekday(day) {
-        if (weekday >= 0)
-            return;
-        std::time_t now = std::time(nullptr) + 9 * 3600;
-        std::tm time{};
-        gmtime_r(&now, &time);
-        weekday = time.tm_wday;
-    }
+    explicit Sources(Point c, int minute, int day) : center(c), minutes(minute), weekday(day) {}
     bool inRange(Point p) const {
         return std::abs(p.x - center.x) < City::radius + 240 && std::abs(p.z - center.z) < City::radius + 240;
     }
