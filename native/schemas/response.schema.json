@@ -317,7 +317,10 @@
               "type": "boolean"
             },
             "wipers": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3,
+              "description": "Wiper switch: 0 OFF, 1 intermittent (one LO sweep then a 4 s rest), 2 LO (40 a minute), 3 HI (60 a minute)."
             },
             "headlights": {
               "type": "boolean",
@@ -403,6 +406,11 @@
         },
         "weather": {
           "type": "string"
+        },
+        "rainMmH": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Rainfall on the windshield in mm/h: 8 for rain, 2.88 for drizzle, AMeDAS's 10-minute total × 6 for amedas, 0 when dry."
         },
         "hour": {
           "type": "number",
@@ -627,6 +635,7 @@
         "traffic",
         "online",
         "weather",
+        "rainMmH",
         "hour",
         "score",
         "points",

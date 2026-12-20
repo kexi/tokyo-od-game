@@ -145,7 +145,7 @@ sources:
 
 - ミラーを車体の太い位置へ移したので、ミラーを含む全幅は 2,025 → 2,137 mm になった（片側でボディから約 14 cm 出る）。
 - 出力: glb 413,712 バイト、自車 49,418 三角形、Body の材質 17（`Wiper` が増えた）。外から見た形は car-front34 / car-side のプレビューで確かめた。
-- **car.glb を作り直したら cockpit.glb も作り直し、src/game/rainGlass.ts のガラスの寸法・傾き・ワイパーのピボットを cockpit.py のログ（`hooks`）に合わせる。** 今回は GLASS_W 1.4706 → 1.4719、GLASS_H 0.8245 → 0.837、傾き 24.9° → 26.9° になった。
+- **car.glb を作り直したら cockpit.glb も作り直し、src/game/rainGlass.ts のガラスの寸法・傾き・ワイパーのピボット（`WIPER_SPECS`）を cockpit.py のログ（`hooks`）に合わせる。** Mac 版は同じ値を native/CabinRules.cmake で読み、`drive-tests` の `checkGlassRules` が cockpit.glb の extras との差を 1e-4 で検査するので、片方だけ直すと落ちる。 今回は GLASS_W 1.4706 → 1.4719、GLASS_H 0.8245 → 0.837、傾き 24.9° → 26.9° になった。
 
 [^blender]: Blender 5.2.2
 

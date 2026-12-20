@@ -1,4 +1,5 @@
 #pragma once
+#include "Cabin.hpp"
 #include "City.hpp"
 #include "Models.hpp"
 #include "OpticsRules.hpp"
@@ -54,6 +55,8 @@ struct Materials {
     Mesh panel, areaBoard;
     uint32_t firstGuide = 0;
     vector<Joint> joints;
+    // Read with the cockpit model so both renderers place the windshield where its mesh is drawn.
+    CabinLayout cabin;
     std::map<string, int> ids;
     int find(const string& file) const {
         auto it = ids.find(file);
@@ -124,6 +127,9 @@ struct Pose {
     string model = "car";
     std::array<Wheel, 4> wheels{};
     Mat tilt() const { return simd_mul(rotate(pitch, F3{1, 0, 0}), rotate(roll, F3{0, 0, 1})); }
+    // A car model's matrix at the ride height, as addCar draws it: the cockpit model, the driver's
+    // eye and the windshield all ride this one matrix.
+    Mat body() const { return simd_mul(pose(p, height + physics::rideHeight, yaw), tilt()); }
     F3 hub(size_t i) const {
         const auto offset = Wheel::hubs[i];
         return {offset.x, Wheel::rest + wheels[i].compression, offset.z};
@@ -155,8 +161,12 @@ struct Frame {
     float hour = 13.5f, rain = 0, clock = 0, speed = 0, exposure = 1;
     // The date's day of the year (season::dayOfYear), for the street trees' leaves.
     float day = season::dayOfYear(fixedDate);
+    // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
+    // rate, not the 0-1 factor above that the spray and the road sheen use.
+    float rainMmH = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
     int wipers = 0, indicator = 0;
+    // The wiper arms' swing, 0 parked to 1 at the top of the sweep (Driver::wiperSwing).
     float sweep = 0, rpm = 0, fuel = 1, temperature = 0;
     bool handbrake = false;
     vector<Mat> arrows;

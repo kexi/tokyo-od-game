@@ -1,6 +1,7 @@
 #include "Automation.hpp"
 #include "BuildingRecords.hpp"
 #include "Cabin.hpp"
+#include "CabinRules.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
 #include "Closures.hpp"
@@ -252,7 +253,8 @@ void checkCabinLayout(const fs::path& root) {
                 std::abs(simd_length(glass.normal) - 1) < .001f &&
                 std::abs(simd_dot(glass.u, glass.v)) < .001f,
             "the windshield's frame comes from its extras");
-    // The numbers Drive.metal still writes out by hand, which 15-B swaps for this layout.
+    // Where Drive.metal drew the glass by hand before it read the model: a re-export that moves the
+    // windshield shows here, not as drops floating off the pane.
     require(simd_distance(glass.origin, F3{.7359f, .1618f, .9465f}) < 1e-3f &&
                 simd_distance(glass.u, F3{-1, 0, 0}) < 1e-3f &&
                 simd_distance(glass.v, F3{0, .4525f, -.8917f}) < 1e-3f,
@@ -268,6 +270,180 @@ void checkCabinLayout(const fs::path& root) {
     require(std::abs(simd_length(cabin.mirrorNormal) - 1) < .01f && cabin.mirrorCentre.y > cabin.eye.y &&
                 simd_dot(cabin.mirrorNormal, cabin.eye - cabin.mirrorCentre) > 0,
             "the rear-view mirror sits above the eye and faces it");
+}
+// The swing of the arms over `seconds` from parked, one sample per 1/120 s tick.
+vector<float> wiperSwings(int mode, float seconds, Driver driver = {}) {
+    constexpr float dt = 1.f / Game::frequency;
+    driver.wipers = mode;
+    vector<float> swings;
+    for (int tick = 0; tick < int(seconds * Game::frequency); ++tick) {
+        driver.advanceWipers(dt);
+        swings.push_back(driver.wiperSwing());
+    }
+    return swings;
+}
+// A swing this small is parked: the sample at the phase's wrap lands a hair either side of 0.
+constexpr float wiperParked = 1e-3f;
+// After the first sweep's peak: the tick it comes back down (LO and HI go straight on, never
+// exactly 0) and the tick the next sweep leaves.
+struct Sweep {
+    int down = -1, next = -1;
+    float peak = 0;
+};
+Sweep firstSweep(const vector<float>& swings) {
+    constexpr float parked = wiperParked;
+    Sweep sweep;
+    for (size_t i = 0; i < swings.size(); ++i) {
+        sweep.peak = std::max(sweep.peak, swings[i]);
+        const bool pastTop = sweep.peak > .999f;
+        const bool comesDown = pastTop && sweep.down < 0 && swings[i] < parked;
+        if (comesDown)
+            sweep.down = int(i);
+        const bool leavesAgain = sweep.down >= 0 && swings[i] >= parked;
+        if (leavesAgain) {
+            sweep.next = int(i);
+            break;
+        }
+    }
+    return sweep;
+}
+void checkWipers() {
+    constexpr int hz = Game::frequency;
+    // The float phase may wrap a tick early or late, so the periods allow one tick either way.
+    const auto lo = firstSweep(wiperSwings(Driver::wiperLow, 3));
+    const auto hi = firstSweep(wiperSwings(3, 3));
+    require(std::abs(lo.next - hz * 3 / 2) <= 1 && std::abs(hi.next - hz) <= 1,
+            "LO sweeps up to the top and back in 1.5 s and HI in 1.0 s, then go straight on");
+    const auto intermittent = wiperSwings(Driver::wiperIntermittent, 12);
+    const auto sweep = firstSweep(intermittent);
+    // The sample at `down` ends the sweep a hair above 0 (t a few 1e-7 short of 1); the rest after it
+    // is exactly parked, as the clamped sin(π) gives.
+    const bool restsParked = sweep.next > sweep.down + 1 &&
+                             std::all_of(intermittent.begin() + sweep.down + 1,
+                                         intermittent.begin() + sweep.next, [](float s) { return s == 0; });
+    require(std::abs(sweep.down - hz * 3 / 2) <= 1 && restsParked && std::abs(sweep.next - hz * 11 / 2) <= 1,
+            "間欠 makes one 1.5 s LO sweep, rests parked for 4 s and starts again 5.5 s after the first");
+    Driver midway;
+    midway.wipers = Driver::wiperLow;
+    for (int tick = 0; tick < hz / 2; ++tick)
+        midway.advanceWipers(1.f / hz);
+    require(midway.wiperSwing() > .8f, "half a second into LO the arms are high on the glass");
+    const auto stopping = wiperSwings(0, 6, midway);
+    const auto parked = std::find(stopping.begin(), stopping.end(), 0.f);
+    const bool staysParked = std::all_of(parked, stopping.end(), [](float s) { return s == 0; });
+    require(parked - stopping.begin() < hz && staysParked,
+            "switched off mid-sweep, the arms finish the sweep within a second and then stay parked");
+    for (int mode = 0; mode < Driver::wiperModes; ++mode)
+        for (const float swing : wiperSwings(mode, 12))
+            require(swing >= 0 && swing <= 1, "the swing stays between parked (0) and the top (1)");
+}
+void checkGlassRules(const fs::path& root) {
+    const auto layout = readCabin(root);
+    const auto close = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+    require(close(layout.glass.size.x, cabin::GLASS_W) && close(layout.glass.size.y, cabin::GLASS_H),
+            "cockpit.glb's windshield is the size rainGlass.ts gives the glass");
+    for (size_t i = 0; i < layout.blades.size(); ++i) {
+        const auto& model = layout.blades[i];
+        const auto& rules = cabin::WIPER_BLADES[i];
+        require(close(model.pivotUv.x, rules.pivotU) && close(model.pivotUv.y, rules.pivotV) &&
+                    close(model.parkDeg, rules.parkDeg) && close(model.sweepDeg, rules.sweepDeg) &&
+                    close(model.rIn, rules.rIn) && close(model.rOut, rules.rOut),
+                "each wiper's pivot, park, sweep and blade span in the model match rainGlass.ts's table");
+    }
+    Frame frame{};
+    frame.car.p = {1840, -2630};
+    frame.car.height = 3.5f;
+    frame.car.yaw = .7f;
+    // The shader's intersection, done on the CPU: where the line from the eye towards a point lands.
+    const auto onGlass = [](const GlassUniforms& pane, F3 ray) {
+        const F3 corner = xyz(pane.origin), normal = xyz(pane.normal);
+        const F3 offset = ray * (simd_dot(normal, corner) / simd_dot(normal, ray)) - corner;
+        return F2{simd_dot(offset, xyz(pane.axisU)), simd_dot(offset, xyz(pane.axisV))};
+    };
+    const F3 middle =
+        layout.glass.origin + layout.glass.u * cabin::GLASS_W * .3f + layout.glass.v * cabin::GLASS_H * .6f;
+    std::array<GlassUniforms, 2> panes{};
+    for (size_t lean = 0; lean < panes.size(); ++lean) {
+        frame.car.pitch = lean ? .03f : 0;
+        const Mat body = frame.car.body();
+        frame.camera.eye = transform(body, layout.eye);
+        const auto pane = panes[lean] = glassUniforms(frame, layout);
+        const F3 u = xyz(pane.axisU), v = xyz(pane.axisV), n = xyz(pane.normal);
+        require(close(simd_length(u), 1) && close(simd_length(v), 1) && close(simd_length(n), 1) &&
+                    std::abs(simd_dot(u, v)) < 1e-3f && std::abs(simd_dot(u, n)) < 1e-3f &&
+                    std::abs(simd_dot(v, n)) < 1e-3f,
+                "the glass's u, v and outward normal reach the shader as unit, square axes");
+        require(simd_distance(xyz(pane.origin) + frame.camera.eye, transform(body, layout.glass.origin)) <
+                    2e-3f,
+                "the corner is passed from the eye, the windshield's corner on the leaning body");
+        const F3 ray = transform(body, middle) - frame.camera.eye;
+        require(simd_distance(onGlass(pane, ray), F2{cabin::GLASS_W * .3f, cabin::GLASS_H * .6f}) < 1e-3f,
+                "a line of sight through a point on the windshield lands on that point's glass coordinates");
+    }
+    const float turned = std::acos(std::min(1.f, simd_dot(xyz(panes[0].normal), xyz(panes[1].normal))));
+    require(std::abs(turned - .03f) < 1e-3f && panes[1].normal.y < panes[0].normal.y,
+            "a nose-down pitch of 0.03 rad leans the glass's normal by the same 0.03 rad");
+    const auto& right = cabin::WIPER_BLADES[0];
+    frame.sweep = 0;
+    const auto parked = glassUniforms(frame, layout);
+    frame.sweep = 1;
+    const auto top = glassUniforms(frame, layout);
+    require(close(parked.angles.x, right.parkDeg * float(rad)) && close(parked.angles.y, parked.angles.x) &&
+                close(top.angles.y - top.angles.x, right.sweepDeg * float(rad)) &&
+                close(top.pivots.x, right.pivotU * cabin::GLASS_W) && close(top.spans.y, right.rOut),
+            "the blades sit at their park angle at rest and one full sweep past it at the top");
+}
+void checkRainRate() {
+    Preferences prefs;
+    Weather live;
+    prefs.weather = 2;
+    const float steady = prefs.rainMmH(live);
+    prefs.weather = 1;
+    const float drizzle = prefs.rainMmH(live);
+    prefs.weather = 0;
+    const float clear = prefs.rainMmH(live);
+    require(steady == cabin::STEADY_RAIN_MM_H && steady == 8 && std::abs(drizzle - 2.88f) < 1e-5f &&
+                clear == 0,
+            "雨 is the Web's steady 8 mm/h, 小雨 0.36 of it (2.88 mm/h) and 晴れ dry");
+    prefs.weather = 3;
+    live = {.5f, 20, 0, true};
+    const float measured = prefs.rainMmH(live);
+    live.valid = false;
+    const float missing = prefs.rainMmH(live);
+    require(std::abs(measured - 3) < 1e-5f && missing == 0,
+            "アメダス turns a 0.5 mm ten-minute total into 3 mm/h and reads dry without a report");
+}
+// The stalk reaches the picture through the game, not only through Driver on its own: the tick
+// moves the arms, the frame hands their swing to both renderers (compare-renderers cannot see arms
+// that never move), and the weather key, reset and links set the stalk as the Mac does.
+void checkWiperWiring(Game& game) {
+    game.camera = 1;
+    const auto run = [&](float seconds) {
+        for (int step = 0; step < int(seconds * 60); ++step)
+            game.update(1.f / 60);
+    };
+    game.driver.wipers = Driver::wiperLow;
+    run(.75f);
+    const auto sweeping = game.frame();
+    require(sweeping.sweep > .99f && sweeping.wipers == Driver::wiperLow,
+            "0.75 s of play on LO puts the frame's arms at the top of the sweep, with the stalk at LO");
+    game.driver.wipers = 0;
+    run(1);
+    const auto stopped = game.frame();
+    require(stopped.sweep == 0 && stopped.wipers == 0,
+            "switched off in play, the frame's arms are parked again within a second");
+    game.prefs.weather = 0;
+    game.driver.wipers = 3;
+    game.action(Action::Weather);
+    require(game.prefs.weather == 1 && game.driver.wipers == Driver::wiperLow,
+            "the weather key turning 晴れ to 小雨 sets the wipers to LO, whatever they were");
+    while (game.prefs.weather != 0)
+        game.action(Action::Weather);
+    require(game.driver.wipers == 0, "the weather key coming back round to 晴れ switches the wipers off");
+    game.driver.wipers = 3;
+    game.action(Action::Reset);
+    require(game.driver.wipers == 3,
+            "going back to the road keeps the wiper stalk where it was, as the Web does");
 }
 void checkCockpitCamera(const Catalog& catalog, const City& city) {
     Game game(catalog, city);
@@ -319,6 +495,12 @@ void checkCockpitCamera(const Catalog& catalog, const City& city) {
     }
     game.orbit = 0;
     game.keys.reverseView = false;
+    game.prefs.weather = 1;
+    const auto drizzle = game.frame();
+    const float stated = game.prefs.rainMmH(game.environment.weather);
+    game.prefs.weather = 0;
+    require(std::abs(drizzle.rainMmH - stated) < 1e-6f && drizzle.rainMmH > 0 && game.frame().rainMmH == 0,
+            "the frame hands the glass the same mm/h as state.rainMmH, and none when it is dry");
     car.roll = 0;
     car.pitch = -.03f;
     const auto squat = game.frame();
@@ -348,6 +530,7 @@ void checkCockpitCamera(const Catalog& catalog, const City& city) {
     require(chase.camera.up.x == 0 && chase.camera.up.y == 1 && chase.camera.up.z == 0 &&
                 frameView(chase, city, 1920, 1080, Json::object())["rollDeg"] == 0,
             "the chase camera keeps the world's up even while the body rolls");
+    checkWiperWiring(game);
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -1426,6 +1609,12 @@ void checkLinks(const Catalog& catalog, City& city) {
     require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&time=night")) == "start" &&
                 game.playing() && !game.mission && game.prefs.moment == 3 && game.refresh,
             "a start link while paused warps there, drops the route and sets the time");
+    require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&weather=rain")) == "start" &&
+                game.prefs.weather == 2 && game.driver.wipers == Driver::wiperLow,
+            "a start link that says rain warps there with the wipers on LO, not switched off by the warp");
+    require(game.openLink(link("tokyo-open-drive://?weather=clear")) == "open" && game.prefs.weather == 0 &&
+                game.driver.wipers == 0,
+            "a link that says clear switches the wipers off");
 }
 void checkSettings(const Catalog& catalog, City& city) {
     Game game(catalog, city);
@@ -2710,6 +2899,9 @@ int main(int argc, char** argv) try {
     checkRoadPaint();
     checkModels(root);
     checkCabinLayout(root);
+    checkGlassRules(root);
+    checkWipers();
+    checkRainRate();
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
     {
