@@ -1569,6 +1569,9 @@ void checkSettings(const Catalog& catalog, City& city) {
         const bool listed = std::any_of(buttons.begin(), buttons.end(),
                                         [](const Button& b) { return b.action == Action::Bloom; });
         require(listed, "the settings screen offers 光のにじみ");
+        const bool drops = std::any_of(buttons.begin(), buttons.end(),
+                                       [](const Button& b) { return b.action == Action::RainGlass; });
+        require(drops, "the settings screen offers フロントガラスの雨粒");
         for (size_t i = 0; i < buttons.size(); ++i) {
             const auto& a = buttons[i].bounds;
             require(a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h,

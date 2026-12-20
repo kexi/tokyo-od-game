@@ -142,7 +142,8 @@
             "mapZoomIn",
             "mapZoomOut",
             "mapSearch",
-            "startHere"
+            "startHere",
+            "rainGlass"
           ]
         },
         "index": {

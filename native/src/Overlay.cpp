@@ -1,4 +1,5 @@
 #include "AtlasTiles.hpp"
+#include "CabinRules.hpp"
 #include "Canvas.hpp"
 #include "Optics.hpp"
 #include <unordered_set>
@@ -484,6 +485,7 @@ struct Overlay::Painter {
         const vector<Cell> cells = {
             {"画質", quality[prefs.quality], Action::Quality},
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
+            {cabin::rainGlassLabel, on(prefs.rainGlass), Action::RainGlass},
             {"ボディカラー", "変更  ›", Action::Paint},
             {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
             {"天気", weather[prefs.weather], Action::Weather},

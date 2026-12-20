@@ -77,7 +77,8 @@ enum class Action {
     MapZoomIn,
     MapZoomOut,
     MapSearch,
-    StartHere
+    StartHere,
+    RainGlass
 };
 extern const std::map<string, Action> actions;
 enum class Screen {

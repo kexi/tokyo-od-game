@@ -64,7 +64,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
                                           {"mapSearch", Action::MapSearch},
-                                          {"startHere", Action::StartHere}};
+                                          {"startHere", Action::StartHere},
+                                          {"rainGlass", Action::RainGlass}};
 
 namespace {
 string describeAction(Action action) {
@@ -707,6 +708,10 @@ void Game::action(Action a, int n) {
     case Bloom:
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        break;
+    case RainGlass:
+        // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
+        prefs.rainGlass = !prefs.rainGlass;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
