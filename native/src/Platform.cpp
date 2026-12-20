@@ -137,7 +137,7 @@ struct Journey {
                         game.say("この地点の周辺には走行できる道路がありません", true);
                         game.relocation.reset();
                         if (warping)
-                            game.dropStart();
+                            game.dropStart(request);
                         retry = 30;
                         return;
                     }
@@ -372,7 +372,9 @@ struct Desktop {
     }
 };
 
-Action keyAction(int key, bool ccd) {
+} // namespace
+
+Action keyAction(int key, bool ccd, bool shifted) {
     using enum Action;
     switch (key) {
     case 36:
@@ -431,7 +433,7 @@ Action keyAction(int key, bool ccd) {
     case 46:
         return Nav;
     case 31:
-        return MiniMap;
+        return shifted ? WideMap : MiniMap;
     case 7:
         return Warp;
     case 32:
@@ -462,6 +464,22 @@ Action keyAction(int key, bool ccd) {
         return None;
     }
 }
+bool keyPassed(const Game& game, Action act) {
+    // On a map only its own keys and the ones that leave it: a letter must not open another page over it.
+    const bool onMap = game.onAtlas() && !game.editing();
+    if (onMap)
+        return act == Action::Down || act == Action::Up || act == Action::Left || act == Action::Right ||
+               act == Action::Accept || act == Action::Back || act == Action::Pause || act == Action::Sound ||
+               act == Action::Capture;
+    const bool scroll = act == Action::Down || act == Action::Up;
+    return game.playing() || game.editing() || act == Action::Accept || act == Action::Back || scroll ||
+           act == Action::Left || act == Action::Right || act == Action::Help || act == Action::Sound ||
+           act == Action::Capture || act == Action::Credits || act == Action::Pause || act == Action::Warp ||
+           act == Action::Phone || act == Action::Nav || act == Action::Replay || act == Action::Weather ||
+           act == Action::Time || act == Action::WideMap;
+}
+
+namespace {
 struct Input {
     std::array<bool, 256> keys{};
     unsigned long modifiers = 0;
@@ -571,7 +589,7 @@ struct Input {
                 return true;
             }
         }
-        const auto act = keyAction(code, game.prefs.ccd);
+        const auto act = keyAction(code, game.prefs.ccd, (modifiers & shift) != 0);
         if (game.editing()) {
             if (desk.composing())
                 return false;
@@ -599,21 +617,7 @@ struct Input {
             return true;
         if (!game.playing() && act == Action::None)
             return !game.editing();
-        // On a map only its own keys and the ones that leave it: a letter must not open another page over it.
-        if (onMap) {
-            const bool mapKey = arrow || act == Action::Accept || act == Action::Back ||
-                                act == Action::Pause || act == Action::Sound || act == Action::Capture;
-            if (mapKey)
-                game.action(act);
-            return true;
-        }
-        const bool allowed = game.playing() || game.editing() || act == Action::Accept ||
-                             act == Action::Back || scroll || act == Action::Left || act == Action::Right ||
-                             act == Action::Help || act == Action::Sound || act == Action::Capture ||
-                             act == Action::Credits || act == Action::Pause || act == Action::Warp ||
-                             act == Action::Phone || act == Action::Nav || act == Action::Replay ||
-                             act == Action::Weather || act == Action::Time;
-        if (allowed)
+        if (keyPassed(game, act))
             game.action(act);
         return true;
     }

@@ -72,7 +72,8 @@ import { jstHour } from "../geo/sun";
 import type { GraphicsSettings } from "../graphics";
 import { byIndex, hash12 } from "../render/shaderMath";
 import { gameClock, tokyoDate } from "./ruleTime";
-import { lampSpill, wallSpillLuxNode } from "./nightSpill";
+import { lampLight, lampSpill, wallNightLuxNode } from "./nightSpill";
+import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
 
 /**
  * A flat roof's albedo (linear), from the darker to the lighter end by the building's tint: concrete,
@@ -676,7 +677,16 @@ function surface(isLit: boolean): Node<"vec4"> {
     // Blinds and curtains drawn in the texture (light-coloured; not on curtain walls, whose light
     // panes are reflections, nor in a show window): glass by day, a flat glow at night.
     const luma = dot(wallRgb, vec3(0.2126, 0.7152, 0.0722)).toVar();
-    const isUnblinded = fCurtain.greaterThan(0.5).or(isBand);
+    // Round a station's plaza the ground storey is lit through the evening (its concourse,
+    // entrances and the shops facing it, stationLight.ts PLAZA_FLOOR_LIT_LUX), as a show window.
+    const isPlazaFloor = isFirstStorey
+      .and(fWall.greaterThan(0.5))
+      .and(isBand.not())
+      .and(plazaLuxNode().greaterThanEqual(PLAZA_FLOOR_LIT_LUX))
+      // Only while the lamps are on (nothing by day, nothing with streetLights.enabled = false).
+      .and(lampLight.x.greaterThan(0))
+      .toVar();
+    const isUnblinded = fCurtain.greaterThan(0.5).or(isBand).or(isPlazaFloor);
     const baked = select(isUnblinded, float(0), smoothstep(0.16, 0.34, luma)).toVar();
     fClear.assign(baked.oneMinus());
     if (isLit) {
@@ -685,7 +695,7 @@ function surface(isLit: boolean): Node<"vec4"> {
         cell.y.add(tint.mul(977)).add(layer.mul(17)),
       );
       const building = hash12(vec2(tint.mul(531), layer.add(7))).toVar();
-      const kind = select(isBand, float(SHOP), use).toVar();
+      const kind = select(isBand.or(isPlazaFloor), float(SHOP), use).toVar();
       const isKind = (name: WindowUse) => kind.equal(USES.indexOf(name));
       // Busier and quieter buildings around the hour's share; a tenant lights a whole floor at once.
       const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
@@ -693,7 +703,9 @@ function surface(isLit: boolean): Node<"vec4"> {
       const pick = select(isFloorWide, hash12(vec2(cell.y.add(0.5), tint.mul(313).add(face))), hash12(wid));
       fFar.assign(smoothstep(0.25, 0.8, max(fw.x, fw.y)));
       // A shop is lit while it is open (its unit spans two bays: no sparkle to average away).
-      fLit.assign(select(isBand, fShopOpen, mix(step(pick, share), share, fFar)));
+      fLit.assign(
+        select(isBand, fShopOpen, select(isPlazaFloor, float(1), mix(step(pick, share), share, fFar))),
+      );
 
       // The room behind: open-plan offices span the tile, shops two bays, homes one.
       fRoomKind.assign(byIndex(kind, [1, 0, 0, 1, 0]));
@@ -786,7 +798,7 @@ function surface(isLit: boolean): Node<"vec4"> {
       fGlow.assign(mix(fBlindGlow, fLamp.mul(0.4), fClear));
     } else {
       const flatLit = step(0.6, hash12(cell.add(vec2(layer.mul(17), tint.mul(97)))));
-      fLit.assign(select(isBand, fShopOpen, flatLit));
+      fLit.assign(select(isBand, fShopOpen, select(isPlazaFloor, float(1), flatLit)));
     }
 
     const roof = mix(vec3(...ROOF_DARK), vec3(...ROOF_LIGHT), tint);
@@ -807,9 +819,10 @@ function surface(isLit: boolean): Node<"vec4"> {
     // The street lamps' light on the wall, brightest at its foot; more on a shop front while the
     // shops are open (the hour's share: the unit's own state is only known on its first storey).
     // Roofs: none (the lamps are cut-off, below most roofs). Added after the contact shadow
-    // (FacadeLightingModel), which dims the sky's light, not the street's.
+    // (FacadeLightingModel), which dims the sky's light, not the street's. Round a station, its
+    // plaza's light on the ground floor where that is brighter (stationLight.ts).
     const shopsOpen = select(hasShopFront, litShareNode.element(int(SHOP)), float(0));
-    fSpill.assign(select(isWall, wallSpillLuxNode(h, shopsOpen), float(0)));
+    fSpill.assign(select(isWall, wallNightLuxNode(h, shopsOpen), float(0)));
     colour.mulAssign(select(isWall, mix(0.82, 1, smoothstep(0, 1, h)), float(1)));
 
     // Rain streaks: water runs off each sill in 25 cm columns for 0.5–2 m; faint stains when dry.
@@ -1031,21 +1044,24 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   // A shop front's first storey: the shops' share of the hour, through glass on most of it (the
   // near façade's show windows are 2.4 m of a 3.5 m storey).
   // Not once storeys are under a pixel (the row would shimmer): the windows' average then.
-  const isShopStorey = step(FACADE_SHOP_BIT - 0.5, code)
+  const hasShopFront = step(FACADE_SHOP_BIT - 0.5, code);
+  // Round a station's plaza every ground storey, lit through the evening (as near).
+  const isPlazaFloor = step(PLAZA_FLOOR_LIT_LUX, plazaLuxNode()).mul(step(1e-6, lampLight.x));
+  const isShopStorey = max(hasShopFront, isPlazaFloor)
     .mul(step(storey, 1))
     // Not on the skirt under a lowered base (y < 0, buildingFeet.ts).
     .mul(step(0, storey))
     .mul(isFar.oneMinus());
   const shops = lampColour(float(0.7))
     .mul(3.6)
-    .mul(litShareNode.element(int(SHOP)))
+    .mul(max(litShareNode.element(int(SHOP)), isPlazaFloor))
     .mul(0.6);
   // As the near façade's far glow: 0.4 of the lamp through clear glass, on the window share.
   const windows = mix(lamp.mul(mean.a).mul(lit), shops, isShopStorey);
   // The street lamps' light on the walls' feet, as near (nightSpill.ts): an emission of the lit
   // albedo, as the far skyline has no lighting model of its own (diffuse is declared before it).
   const shopsOpen = step(FACADE_SHOP_BIT - 0.5, code).mul(litShareNode.element(int(SHOP)));
-  const spill = lampSpill(wallSpillLuxNode(aFacade.y, shopsOpen)).mul(isWall);
+  const spill = lampSpill(wallNightLuxNode(aFacade.y, shopsOpen)).mul(isWall);
   m.emissiveNode = windows.mul(0.4).mul(isWall).mul(facadeUniforms.uNight).add(spill);
   m.vertexNode = cameraProjectionMatrix.mul(
     vec4(modelViewMatrix.mul(vec4(positionLocal, 1)).xyz.mul(FAR_DEPTH_PUSH), 1),

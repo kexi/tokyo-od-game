@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import { bloomSettings } from "../src/world/bloom";
 import {
   BUILT_GROUND_LUX,
+  groundNightLux,
   groundSpillLux,
   OPEN_GROUND_LUX,
   SHOP_FOOT_LUX,
   wallSpillLux,
   WALL_FALLOFF_M,
   WALL_FOOT_LUX,
+  wallNightLux,
 } from "../src/world/nightSpill";
+import { STATION_PLAZA } from "../src/world/stationLight";
 import { lightBalance } from "../src/world/skyLight";
 import { FAR_LUX, lampsOn, LUX } from "../src/world/streetLights";
 
@@ -71,5 +74,16 @@ describe("the lamps' light now", () => {
     const night = lightBalance(-20, 0);
     const radiance = (1 / Math.PI) * LUX * wallSpillLux(0, 1) * night.exposure;
     expect(radiance).toBeLessThan(bloomSettings(1, 0).threshold);
+  });
+
+  it("keeps a white wall and white paint under the bloom threshold in a hub's plaza too", () => {
+    // The station's plaza tops the light up (max), it does not add: the foot of a white shop wall
+    // on the plaza, and white road paint or paving at the plaza's level, stay under the threshold.
+    const night = lightBalance(-20, 0);
+    const perLux = (1 / Math.PI) * LUX * night.exposure;
+    for (const { lux: level } of Object.values(STATION_PLAZA.value)) {
+      expect(perLux * wallNightLux(0, 1, level)).toBeLessThan(bloomSettings(1, 0).threshold);
+      expect(perLux * groundNightLux(1, level)).toBeLessThan(bloomSettings(1, 0).threshold);
+    }
   });
 });

@@ -32,6 +32,8 @@ Json frameView(Frame& frame, const City& city, int width, int height, const Json
         frame.sheltered = city.tunnelRoof({eye.x, eye.z}, eye.y).has_value();
         frame.showCar = view.value("showCar", false);
         frame.cockpit = false;
+        // A view of its own is a photo from a standing camera: the Web stops the blur for photos.
+        frame.blurOn = false;
         frame.headlights = frame.headlights && frame.showCar;
         frame.wipers = 0;
         frame.arrows.clear();

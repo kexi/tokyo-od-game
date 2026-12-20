@@ -134,14 +134,20 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
-# 出発地の地図（地理院の標準地図・遊べる範囲・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
+# 保存済み地図の全出発地で無作為な行程を自動運転し、合図不履行・進路変更禁止を自分で記録しないことを検査する
+check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
+    @tail -n 1 .qa/mac/pilot-trips.jsonl
+
+# 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --live --tiles {{ quote(tiles) }} --out .qa/mac/maps-live --logs .qa/mac/maps-live >.qa/mac/maps-live.jsonl
     @out/drive --check-schema response .qa/mac/maps-live.jsonl
     @out/drive --check-schema log .qa/mac/maps-live/latest.jsonl
 
-# 保存済みの地図タイルだけで出発地の地図を撮り直し、見えるタイルに欠けが無いことを検査する
+# 保存済みの地図タイルだけで出発地の地図と広域地図を撮り直し、見えるタイルに欠けが無いことを検査する
 check-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/maps --logs .qa/mac/maps >.qa/mac/maps.jsonl
@@ -154,7 +160,7 @@ check-mac-cabin: build-mac
     @out/drive --script native/tests/cabin.jsonl --logs .qa/mac/cabin >.qa/mac/cabin.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/cabin.jsonl -DLOG=.qa/mac/cabin/latest.jsonl -P native/tests/CheckCabin.cmake
 
-# 同梱の地図で夜・運転席・昼のブルームを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないことを画素で検査する
+# 同梱の地図で夜・運転席・昼のブルームと走行・旋回のブラーを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないこと・ブラーの流れと消失点の鮮明さを画素で検査する
 check-mac-optics: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl

@@ -1,6 +1,7 @@
 #include "Automation.hpp"
 #include "BuildingRecords.hpp"
 #include "Cabin.hpp"
+#include "CabinRules.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
 #include "Closures.hpp"
@@ -21,6 +22,7 @@
 #include "Projection.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
+#include "Seasons.hpp"
 #include "Tiles.hpp"
 #include <unistd.h>
 
@@ -152,9 +154,9 @@ void checkOptics(const fs::path& root) {
     Frame frame;
     frame.hour = 21.25f;
     frame.effects.bloom = bloomIndex("high");
-    const auto lit = opticsFor(frame);
+    const auto lit = opticsFor(frame, 1920, 1080);
     frame.effects.bloom = bloomIndex("off");
-    const auto plain = opticsFor(frame);
+    const auto plain = opticsFor(frame, 1920, 1080);
     require(close(lit.knee.x, .55f) && close(lit.knee.y, .55f * .65f) && close(lit.knee.z, .55f * .7f) &&
                 close(lit.knee.w, 1 / (4 * .55f * .35f), 1e-3f) && close(lit.strength, .3f) &&
                 lit.cap == 40 && lit.halfMax == 65000,
@@ -178,6 +180,84 @@ void checkOptics(const fs::path& root) {
             "a measure counts the bright half and the sharpness of alternating pixels");
     require(flat.pixels == 4 && flat.maxLuma == 0 && flat.detail == 0 && flat.shareAbove == 0,
             "a measure of a black row is dark and flat");
+}
+void checkBlur() {
+    using namespace optics;
+    namespace b = rules::optics::blur;
+    const auto close = [](float a, float c, float tolerance = 1e-5f) { return std::abs(a - c) <= tolerance; };
+    const float strong = blurMode(blurIndex("strong")).strength,
+                light = blurMode(blurIndex("light")).strength;
+    require(strong == 1 && close(light, .55f) && blurMode(blurIndex("off")).strength == 0 &&
+                blurMode(rules::optics::defaultBlur).name == string("light") && blurIndex("medium") < 0,
+            "the blur row is the Web's: strong, light and off, light by default (PRESETS.high)");
+    const F2 ahead{.5f, .52f};
+    const auto town = blur(40, 0, ahead, strong, true);
+    require(!town.active && town.radial == 0 && town.swing == 0, "at 40 km/h nothing smears");
+    const auto full = blur(140, 0, ahead, strong, true);
+    require(full.active && close(full.radial, .13f) && full.focus && close(full.focus->y, .52f),
+            "at 140 km/h the strong blur smears 0.13 of the way to the vanishing point");
+    const auto middle = blur(90, 0, ahead, light, true);
+    require(close(middle.radial, std::pow(.5f, 1.3f) * .13f * .55f) && close(middle.radial, .029f, 5e-4f),
+            "at 90 km/h the light blur smears 0.5^1.3 × 0.13 × 0.55 = 0.029");
+    require(close(blur(140, 100, ahead, strong, true).swing, .03f) &&
+                close(blur(140, -100, ahead, light, true).swing, -.03f * .55f),
+            "the sideways smear is held within 0.03 × the strength either way");
+    const auto turning = blur(20, .5f, ahead, strong, true);
+    require(turning.active && turning.radial == 0 && close(turning.swing, .5f * .012f),
+            "turning in town smears sideways only");
+    const auto aside = blur(140, 0, std::nullopt, strong, true);
+    require(aside.active && close(aside.radial, .13f * .4f) && !aside.focus,
+            "with the vanishing point out of view the smear is 0.4 of it, around the centre");
+    require(!blur(140, 1, ahead, strong, false).active && blur(140, 1, ahead, strong, false).radial == 0,
+            "nothing smears where the Web stops the blur");
+    require(!blur(140, 1, ahead, 0, true).active, "なし smears nothing");
+
+    float swing = 0, again = 0;
+    for (int i = 0; i < 120; ++i) {
+        swing = followSwing(swing, .5f, 1.f / 120);
+        again = followSwing(again, .5f, 1.f / 120);
+    }
+    require(std::abs(swing - .5f) <= .5f * 1e-3f && swing == again,
+            "the swing reaches a steady 0.5 rad/s turn within 0.1 % in a second, the same every time");
+
+    const Camera level{{0, 1.5f, 0}, {0, 1.5f, 10}, 60};
+    Pose car;
+    const auto point = vanishingPoint(level, car, 1920, 1080);
+    require(point && close(point->x, .5f) && point->y > .5f && point->y < .51f,
+            "300 m ahead and 1 m up is just below the centre of a level view from 1.5 m");
+    Pose back = car, side = car;
+    back.yaw = pi;
+    side.yaw = 1.2f;
+    require(!vanishingPoint(level, back, 1920, 1080) && !vanishingPoint(level, side, 1920, 1080),
+            "the vanishing point behind the eye or far off to the side is out of view");
+
+    Frame frame;
+    frame.camera = level;
+    frame.car = car;
+    frame.speed = 140 / 3.6f;
+    frame.blurOn = true;
+    frame.effects.motionBlur = blurIndex("strong");
+    const auto lens = opticsFor(frame, 1920, 1080);
+    require(lens.motion.y == b::TAPS && close(lens.motion.x, 16 / 9.f) && lens.motion.z == b::SHARP_WITHIN &&
+                lens.motion.w == b::FULL_FROM && close(lens.blur.z, .13f) && close(lens.blur.x, .5f),
+            "the blur's focus, strength, taps and falloff reach the shader as motionBlur.ts computes them");
+    frame.speed = 0;
+    frame.yawRate = 1;
+    const auto turn = opticsFor(frame, 1920, 1080);
+    require(turn.motion.y == b::TAPS && turn.blur.z == 0 && close(turn.blur.w, b::SWING_PER_RAD * strong),
+            "standing and turning at 1 rad/s the shader gets the sideways smear alone, SWING_PER_RAD × 強");
+    frame.effects.motionBlur = blurIndex("light");
+    require(close(opticsFor(frame, 1920, 1080).blur.w, b::SWING_PER_RAD * light),
+            "the sideways smear scales with the setting's strength");
+    frame.effects.motionBlur = blurIndex("strong");
+    frame.speed = 140 / 3.6f;
+    frame.blurOn = false;
+    const auto stopped = opticsFor(frame, 1920, 1080);
+    require(stopped.motion.y == 0 && stopped.blur.z == 0 && stopped.blur.w == 0,
+            "a frame that may not blur draws no taps");
+    const auto report = describe(full);
+    require(report["active"] == true && report["focus"].size() == 2 && describe(aside)["focus"].is_null(),
+            "the API reports the focus, or null when it is out of view");
 }
 void checkProjection() {
     const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
@@ -211,6 +291,7 @@ void checkView(const City& city) {
     frame.cockpit = frame.headlights = true;
     frame.destination = Point{7, 5};
     frame.car.lights = {1, 1, 1, 1};
+    frame.blurOn = true;
     const Json eye = {{"lon", startLon}, {"lat", startLat}, {"h", 10}};
     const Json target = {{"lon", startLon}, {"lat", startLat}};
     const Json request = {
@@ -220,6 +301,7 @@ void checkView(const City& city) {
     require(!frame.cockpit && !frame.headlights && !frame.showCar && !frame.wipers && !frame.destination &&
                 simd_length_squared(frame.car.lights) == 0,
             "a survey camera hides the driver and all attached lights");
+    require(!frame.blurOn, "a capture's own view does not blur, as the Web stops the blur for photos");
     require(result["eye"]["ref"] == "tp" && std::abs(frame.camera.eye.y - city.ground({}) - 10) < .001f &&
                 result["probes"][0]["pixel"] == Json::array({960, 540}) &&
                 result["probes"][1]["pixel"].is_null(),
@@ -251,7 +333,8 @@ void checkCabinLayout(const fs::path& root) {
                 std::abs(simd_length(glass.normal) - 1) < .001f &&
                 std::abs(simd_dot(glass.u, glass.v)) < .001f,
             "the windshield's frame comes from its extras");
-    // The numbers Drive.metal still writes out by hand, which 15-B swaps for this layout.
+    // Where Drive.metal drew the glass by hand before it read the model: a re-export that moves the
+    // windshield shows here, not as drops floating off the pane.
     require(simd_distance(glass.origin, F3{.7359f, .1618f, .9465f}) < 1e-3f &&
                 simd_distance(glass.u, F3{-1, 0, 0}) < 1e-3f &&
                 simd_distance(glass.v, F3{0, .4525f, -.8917f}) < 1e-3f,
@@ -267,6 +350,180 @@ void checkCabinLayout(const fs::path& root) {
     require(std::abs(simd_length(cabin.mirrorNormal) - 1) < .01f && cabin.mirrorCentre.y > cabin.eye.y &&
                 simd_dot(cabin.mirrorNormal, cabin.eye - cabin.mirrorCentre) > 0,
             "the rear-view mirror sits above the eye and faces it");
+}
+// The swing of the arms over `seconds` from parked, one sample per 1/120 s tick.
+vector<float> wiperSwings(int mode, float seconds, Driver driver = {}) {
+    constexpr float dt = 1.f / Game::frequency;
+    driver.wipers = mode;
+    vector<float> swings;
+    for (int tick = 0; tick < int(seconds * Game::frequency); ++tick) {
+        driver.advanceWipers(dt);
+        swings.push_back(driver.wiperSwing());
+    }
+    return swings;
+}
+// A swing this small is parked: the sample at the phase's wrap lands a hair either side of 0.
+constexpr float wiperParked = 1e-3f;
+// After the first sweep's peak: the tick it comes back down (LO and HI go straight on, never
+// exactly 0) and the tick the next sweep leaves.
+struct Sweep {
+    int down = -1, next = -1;
+    float peak = 0;
+};
+Sweep firstSweep(const vector<float>& swings) {
+    constexpr float parked = wiperParked;
+    Sweep sweep;
+    for (size_t i = 0; i < swings.size(); ++i) {
+        sweep.peak = std::max(sweep.peak, swings[i]);
+        const bool pastTop = sweep.peak > .999f;
+        const bool comesDown = pastTop && sweep.down < 0 && swings[i] < parked;
+        if (comesDown)
+            sweep.down = int(i);
+        const bool leavesAgain = sweep.down >= 0 && swings[i] >= parked;
+        if (leavesAgain) {
+            sweep.next = int(i);
+            break;
+        }
+    }
+    return sweep;
+}
+void checkWipers() {
+    constexpr int hz = Game::frequency;
+    // The float phase may wrap a tick early or late, so the periods allow one tick either way.
+    const auto lo = firstSweep(wiperSwings(Driver::wiperLow, 3));
+    const auto hi = firstSweep(wiperSwings(3, 3));
+    require(std::abs(lo.next - hz * 3 / 2) <= 1 && std::abs(hi.next - hz) <= 1,
+            "LO sweeps up to the top and back in 1.5 s and HI in 1.0 s, then go straight on");
+    const auto intermittent = wiperSwings(Driver::wiperIntermittent, 12);
+    const auto sweep = firstSweep(intermittent);
+    // The sample at `down` ends the sweep a hair above 0 (t a few 1e-7 short of 1); the rest after it
+    // is exactly parked, as the clamped sin(π) gives.
+    const bool restsParked = sweep.next > sweep.down + 1 &&
+                             std::all_of(intermittent.begin() + sweep.down + 1,
+                                         intermittent.begin() + sweep.next, [](float s) { return s == 0; });
+    require(std::abs(sweep.down - hz * 3 / 2) <= 1 && restsParked && std::abs(sweep.next - hz * 11 / 2) <= 1,
+            "間欠 makes one 1.5 s LO sweep, rests parked for 4 s and starts again 5.5 s after the first");
+    Driver midway;
+    midway.wipers = Driver::wiperLow;
+    for (int tick = 0; tick < hz / 2; ++tick)
+        midway.advanceWipers(1.f / hz);
+    require(midway.wiperSwing() > .8f, "half a second into LO the arms are high on the glass");
+    const auto stopping = wiperSwings(0, 6, midway);
+    const auto parked = std::find(stopping.begin(), stopping.end(), 0.f);
+    const bool staysParked = std::all_of(parked, stopping.end(), [](float s) { return s == 0; });
+    require(parked - stopping.begin() < hz && staysParked,
+            "switched off mid-sweep, the arms finish the sweep within a second and then stay parked");
+    for (int mode = 0; mode < Driver::wiperModes; ++mode)
+        for (const float swing : wiperSwings(mode, 12))
+            require(swing >= 0 && swing <= 1, "the swing stays between parked (0) and the top (1)");
+}
+void checkGlassRules(const fs::path& root) {
+    const auto layout = readCabin(root);
+    const auto close = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+    require(close(layout.glass.size.x, cabin::GLASS_W) && close(layout.glass.size.y, cabin::GLASS_H),
+            "cockpit.glb's windshield is the size rainGlass.ts gives the glass");
+    for (size_t i = 0; i < layout.blades.size(); ++i) {
+        const auto& model = layout.blades[i];
+        const auto& rules = cabin::WIPER_BLADES[i];
+        require(close(model.pivotUv.x, rules.pivotU) && close(model.pivotUv.y, rules.pivotV) &&
+                    close(model.parkDeg, rules.parkDeg) && close(model.sweepDeg, rules.sweepDeg) &&
+                    close(model.rIn, rules.rIn) && close(model.rOut, rules.rOut),
+                "each wiper's pivot, park, sweep and blade span in the model match rainGlass.ts's table");
+    }
+    Frame frame{};
+    frame.car.p = {1840, -2630};
+    frame.car.height = 3.5f;
+    frame.car.yaw = .7f;
+    // The shader's intersection, done on the CPU: where the line from the eye towards a point lands.
+    const auto onGlass = [](const GlassUniforms& pane, F3 ray) {
+        const F3 corner = xyz(pane.origin), normal = xyz(pane.normal);
+        const F3 offset = ray * (simd_dot(normal, corner) / simd_dot(normal, ray)) - corner;
+        return F2{simd_dot(offset, xyz(pane.axisU)), simd_dot(offset, xyz(pane.axisV))};
+    };
+    const F3 middle =
+        layout.glass.origin + layout.glass.u * cabin::GLASS_W * .3f + layout.glass.v * cabin::GLASS_H * .6f;
+    std::array<GlassUniforms, 2> panes{};
+    for (size_t lean = 0; lean < panes.size(); ++lean) {
+        frame.car.pitch = lean ? .03f : 0;
+        const Mat body = frame.car.body();
+        frame.camera.eye = transform(body, layout.eye);
+        const auto pane = panes[lean] = glassUniforms(frame, layout);
+        const F3 u = xyz(pane.axisU), v = xyz(pane.axisV), n = xyz(pane.normal);
+        require(close(simd_length(u), 1) && close(simd_length(v), 1) && close(simd_length(n), 1) &&
+                    std::abs(simd_dot(u, v)) < 1e-3f && std::abs(simd_dot(u, n)) < 1e-3f &&
+                    std::abs(simd_dot(v, n)) < 1e-3f,
+                "the glass's u, v and outward normal reach the shader as unit, square axes");
+        require(simd_distance(xyz(pane.origin) + frame.camera.eye, transform(body, layout.glass.origin)) <
+                    2e-3f,
+                "the corner is passed from the eye, the windshield's corner on the leaning body");
+        const F3 ray = transform(body, middle) - frame.camera.eye;
+        require(simd_distance(onGlass(pane, ray), F2{cabin::GLASS_W * .3f, cabin::GLASS_H * .6f}) < 1e-3f,
+                "a line of sight through a point on the windshield lands on that point's glass coordinates");
+    }
+    const float turned = std::acos(std::min(1.f, simd_dot(xyz(panes[0].normal), xyz(panes[1].normal))));
+    require(std::abs(turned - .03f) < 1e-3f && panes[1].normal.y < panes[0].normal.y,
+            "a nose-down pitch of 0.03 rad leans the glass's normal by the same 0.03 rad");
+    const auto& right = cabin::WIPER_BLADES[0];
+    frame.sweep = 0;
+    const auto parked = glassUniforms(frame, layout);
+    frame.sweep = 1;
+    const auto top = glassUniforms(frame, layout);
+    require(close(parked.angles.x, right.parkDeg * float(rad)) && close(parked.angles.y, parked.angles.x) &&
+                close(top.angles.y - top.angles.x, right.sweepDeg * float(rad)) &&
+                close(top.pivots.x, right.pivotU * cabin::GLASS_W) && close(top.spans.y, right.rOut),
+            "the blades sit at their park angle at rest and one full sweep past it at the top");
+}
+void checkRainRate() {
+    Preferences prefs;
+    Weather live;
+    prefs.weather = 2;
+    const float steady = prefs.rainMmH(live);
+    prefs.weather = 1;
+    const float drizzle = prefs.rainMmH(live);
+    prefs.weather = 0;
+    const float clear = prefs.rainMmH(live);
+    require(steady == cabin::STEADY_RAIN_MM_H && steady == 8 && std::abs(drizzle - 2.88f) < 1e-5f &&
+                clear == 0,
+            "雨 is the Web's steady 8 mm/h, 小雨 0.36 of it (2.88 mm/h) and 晴れ dry");
+    prefs.weather = 3;
+    live = {.5f, 20, 0, true};
+    const float measured = prefs.rainMmH(live);
+    live.valid = false;
+    const float missing = prefs.rainMmH(live);
+    require(std::abs(measured - 3) < 1e-5f && missing == 0,
+            "アメダス turns a 0.5 mm ten-minute total into 3 mm/h and reads dry without a report");
+}
+// The stalk reaches the picture through the game, not only through Driver on its own: the tick
+// moves the arms, the frame hands their swing to both renderers (compare-renderers cannot see arms
+// that never move), and the weather key, reset and links set the stalk as the Mac does.
+void checkWiperWiring(Game& game) {
+    game.camera = 1;
+    const auto run = [&](float seconds) {
+        for (int step = 0; step < int(seconds * 60); ++step)
+            game.update(1.f / 60);
+    };
+    game.driver.wipers = Driver::wiperLow;
+    run(.75f);
+    const auto sweeping = game.frame();
+    require(sweeping.sweep > .99f && sweeping.wipers == Driver::wiperLow,
+            "0.75 s of play on LO puts the frame's arms at the top of the sweep, with the stalk at LO");
+    game.driver.wipers = 0;
+    run(1);
+    const auto stopped = game.frame();
+    require(stopped.sweep == 0 && stopped.wipers == 0,
+            "switched off in play, the frame's arms are parked again within a second");
+    game.prefs.weather = 0;
+    game.driver.wipers = 3;
+    game.action(Action::Weather);
+    require(game.prefs.weather == 1 && game.driver.wipers == Driver::wiperLow,
+            "the weather key turning 晴れ to 小雨 sets the wipers to LO, whatever they were");
+    while (game.prefs.weather != 0)
+        game.action(Action::Weather);
+    require(game.driver.wipers == 0, "the weather key coming back round to 晴れ switches the wipers off");
+    game.driver.wipers = 3;
+    game.action(Action::Reset);
+    require(game.driver.wipers == 3,
+            "going back to the road keeps the wiper stalk where it was, as the Web does");
 }
 void checkCockpitCamera(const Catalog& catalog, const City& city) {
     Game game(catalog, city);
@@ -318,6 +575,12 @@ void checkCockpitCamera(const Catalog& catalog, const City& city) {
     }
     game.orbit = 0;
     game.keys.reverseView = false;
+    game.prefs.weather = 1;
+    const auto drizzle = game.frame();
+    const float stated = game.prefs.rainMmH(game.environment.weather);
+    game.prefs.weather = 0;
+    require(std::abs(drizzle.rainMmH - stated) < 1e-6f && drizzle.rainMmH > 0 && game.frame().rainMmH == 0,
+            "the frame hands the glass the same mm/h as state.rainMmH, and none when it is dry");
     car.roll = 0;
     car.pitch = -.03f;
     const auto squat = game.frame();
@@ -347,6 +610,7 @@ void checkCockpitCamera(const Catalog& catalog, const City& city) {
     require(chase.camera.up.x == 0 && chase.camera.up.y == 1 && chase.camera.up.z == 0 &&
                 frameView(chase, city, 1920, 1080, Json::object())["rollDeg"] == 0,
             "the chase camera keeps the world's up even while the body rolls");
+    checkWiperWiring(game);
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -812,6 +1076,10 @@ void checkExpressway(const fs::path& root) {
             loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers);
             require(piers.size() * PIER_STRIDE == chunk.at("piers").size(),
                     "each compiled pier has one location on the deck");
+            const auto run = std::stoll(chunk.at("run").get<string>());
+            require(
+                std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.run == run && run; }),
+                "every piece of a chunk keeps its expressway run, which tells a merge from a lane change");
             supported += piers.size();
             for (const auto& pier : piers)
                 require(pier.top > pier.bottom && pier.across > 0,
@@ -1241,11 +1509,107 @@ void checkClock() {
     require(lampsLit(5.9f, 0) && !lampsLit(5.95f, 0) && !lampsLit(18.05f, 0) && lampsLit(18.1f, 0),
             "the player's and the traffic's lamps share one edge at dawn and one at dusk");
 }
+// The same guarantees as the Web's tests/streetTrees.test.ts "the year" and "the species".
+void checkSeasons() {
+    using season::Leaf;
+    namespace phenology = rules::trees::phenology;
+    const auto on = [](Leaf kind, rules::trees::Day date, float look = 0) {
+        return season::leavesOn(kind, season::dayOfYear(date.month, date.day), look);
+    };
+    // The mean over many trees: each has its own days.
+    const auto mean = [&](Leaf kind, rules::trees::Day date) {
+        constexpr int n = 200;
+        season::Leaves sum{{0, 0, 0}, 0};
+        for (int i = 0; i < n; ++i) {
+            const auto leaves = on(kind, date, float(i) / n);
+            sum.share += leaves.share / n;
+            sum.colour += leaves.colour / float(n);
+        }
+        return sum;
+    };
+    require(season::dayOfYear(1, 1) == 0 && season::dayOfYear(12, 31) == 364 &&
+                season::dayOfYear(2, 29) == season::dayOfYear(3, 1) && season::dayOfYear(fixedDate) == 165,
+            "days of the year count from 1 January in a year without 29 February, which is 1 March");
+    const auto yellow = mean(Leaf::ginkgo, phenology::ginkgoYellow);
+    require(yellow.share > .75f && yellow.colour.x > yellow.colour.y && yellow.colour.y > yellow.colour.z * 4,
+            "いちょう is yellow and in leaf on the 気象庁's 黄葉日");
+    const float fallen = mean(Leaf::ginkgo, phenology::ginkgoFallen).share;
+    require(fallen > .1f && fallen < .35f, "いちょう has some 80 % of its leaves down on its 落葉日");
+    const auto red = mean(Leaf::red, phenology::mapleRed);
+    require(red.colour.x > red.colour.y * 2, "the maples' kin are red by かえで's 紅葉日");
+    require(std::abs(mean(Leaf::red, phenology::mapleFallen).share - .2f) < .05f,
+            "the maples' kin have some 80 % of their leaves down on its 落葉日");
+    const auto full = mean(Leaf::cherry, phenology::cherryFull);
+    require(mean(Leaf::cherry, phenology::cherryOpens).share < .4f && full.share > .75f &&
+                full.colour.x > .6f && full.colour.z > .5f,
+            "the cherries are hardly in flower on the 開花日 and in full pink flower on the 満開日");
+    const auto june = mean(Leaf::cherry, {6, 15});
+    require(june.colour.y > june.colour.x, "the cherries are green in June");
+    for (const auto kind : {Leaf::ginkgo, Leaf::zelkova, Leaf::plane, Leaf::red, Leaf::yellow, Leaf::dogwood,
+                            Leaf::cherry, Leaf::magnolia, Leaf::crape, Leaf::willow})
+        require(mean(kind, {1, 25}).share == 0, "every deciduous kind is bare in late January");
+    for (const auto kind : {Leaf::evergreen, Leaf::camphor, Leaf::conifer})
+        for (int month = 1; month <= 12; ++month)
+            require(mean(kind, {month, 15}).share > .8f, "the evergreen kinds are in leaf all year");
+    for (const auto kind : {Leaf::ginkgo, Leaf::plane, Leaf::evergreen, Leaf::cherry})
+        for (int day = 0; day < rules::trees::year; ++day) {
+            const auto a = season::leavesOn(kind, float(day), .4f);
+            const auto b = season::leavesOn(kind, float((day + 1) % rules::trees::year), .4f);
+            require(std::abs(a.share - b.share) < .15f,
+                    "the leaves go from day to day and over the new year without a jump");
+        }
+    std::set<float> shares;
+    for (const float look : {.1f, .3f, .5f, .7f, .9f})
+        shares.insert(on(Leaf::ginkgo, {11, 30}, look).share);
+    require(shares.size() > 2 && rules::trees::ownDays <= 7 &&
+                on(Leaf::ginkgo, {11, 30}, .3f).share == on(Leaf::ginkgo, {11, 30}, .3f).share,
+            "each tree turns on its own days, a few apart at most, and the same again for the same tree");
+    require(season::hexOf(season::linearOf(0xe8b51e)) == "#e8b51e" && season::hexOf({0, 0, 0}) == "#000000",
+            "a colour read as the Web's setHex is written back as its getHexString");
+}
+void checkTreeKinds(const Catalog& catalog) {
+    using season::Form;
+    using season::Leaf;
+    const auto of = [](const char* name) { return season::treeKindOf(name).kind; };
+    const auto leafOf = [&](const char* name) { return of(name).value_or(season::TreeKind{}).leaf; };
+    require(of("イチョウ") == season::TreeKind{Form::cone, Leaf::ginkgo} &&
+                of("ケヤキ") == season::TreeKind{Form::vase, Leaf::zelkova} &&
+                of("ハナミズキ") == season::TreeKind{Form::small, Leaf::dogwood} &&
+                leafOf("サクラ") == Leaf::cherry &&
+                of("シダレザクラ") == season::TreeKind{Form::weeping, Leaf::cherry},
+            "the usual street trees read for what they are, as the surveyors spell them");
+    require(leafOf("常緑ヤマボウシ") == Leaf::evergreen && leafOf("ナツツバキ") == Leaf::yellow &&
+                leafOf("ツバキ") == Leaf::evergreen && leafOf("シデコブシ") == Leaf::magnolia &&
+                leafOf("モミジバフウウ") == Leaf::red && leafOf("シラカシ") == Leaf::evergreen,
+            "a name that holds another species' name reads as its own row, the first that matches");
+    const auto palm = season::treeKindOf("シュロ");
+    const auto stranger = season::treeKindOf("見たことのない木");
+    require(!palm.kind && palm.known && !stranger.known && stranger.kind &&
+                stranger.kind->leaf == rules::trees::otherLeaf &&
+                stranger.kind->form == rules::trees::otherForm,
+            "a palm has no model, and a species without a row takes the table's OTHER");
+    const auto meta = readJson(catalog.root / "data/trees/meta.json").at("species");
+    require(!meta.empty() && catalog.treeKinds.size() == meta.size(),
+            "every species of the bundled survey has its kind, by its number in the tiles");
+    for (size_t i = 0; i < meta.size(); ++i)
+        require(catalog.treeKinds[i] == season::treeKindOf(meta[i].get<string>()).kind,
+                "the catalog keeps each species' kind as the table gives it");
+    double total = 0;
+    for (const auto& added : rules::trees::addedSpecies)
+        total += added.weight;
+    require(season::addedKind(0) == of(rules::trees::addedSpecies[0].species) &&
+                season::addedKind(.9999f) == of(std::rbegin(rules::trees::addedSpecies)->species) &&
+                season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
+                    of(rules::trees::addedSpecies[1].species),
+            "an added row's species is drawn by the survey's weights, in the table's order");
+}
 void checkGameClock(const Catalog& catalog, City& city) {
     Game game(catalog, city);
     const auto start = game.moment();
     require(start.date == fixedDate && start.weekday == 1 && start.hour == 13 && start.minutes() == 780,
             "a new game plays the 昼 preset of Monday 2026-06-15 unless the desktop sets today");
+    require(game.frame().day == 165,
+            "a new game's frame carries the fixed day, 15 June, to the street trees");
     game.prefs.clock = 3;
     require(game.moment().hour == 3 && game.moment().minutes() == 180,
             "an hour set through the API is the clock");
@@ -1259,6 +1623,7 @@ void checkGameClock(const Catalog& catalog, City& city) {
     const auto next = game.moment();
     require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
             "ending the day moves to the next date, across the year, and keeps the chosen hour");
+    require(game.frame().day == 0, "the frame's day of the year follows the game's date");
     require(City(catalog, {}, {}, 780, 0).dayOff && !City(catalog, {}, {}, 780, 1).dayOff,
             "the weekday the moment passes decides the city's day off");
 }
@@ -1328,6 +1693,12 @@ void checkLinks(const Catalog& catalog, City& city) {
     require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&time=night")) == "start" &&
                 game.playing() && !game.mission && game.prefs.moment == 3 && game.refresh,
             "a start link while paused warps there, drops the route and sets the time");
+    require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&weather=rain")) == "start" &&
+                game.prefs.weather == 2 && game.driver.wipers == Driver::wiperLow,
+            "a start link that says rain warps there with the wipers on LO, not switched off by the warp");
+    require(game.openLink(link("tokyo-open-drive://?weather=clear")) == "open" && game.prefs.weather == 0 &&
+                game.driver.wipers == 0,
+            "a link that says clear switches the wipers off");
 }
 void checkSettings(const Catalog& catalog, City& city) {
     Game game(catalog, city);
@@ -1354,6 +1725,29 @@ void checkSettings(const Catalog& catalog, City& city) {
         game.action(Action::Bloom);
     require(game.prefs.bloom == rules::optics::defaultBloom,
             "the setting cycles through every option and back");
+    const auto blurFile = fs::temp_directory_path() / ("tokyo-blur-" + std::to_string(::getpid()) + ".json");
+    for (int i = 0; i < optics::blurModeCount; ++i) {
+        game.prefs.motionBlur = i;
+        game.save(blurFile);
+        Game restored(catalog, city);
+        restored.prefs.motionBlur = (i + 1) % optics::blurModeCount;
+        restored.restore(blurFile);
+        require(restored.prefs.motionBlur == i, "each ブラー setting survives drive.json");
+    }
+    auto blurSaved = readJson(blurFile);
+    blurSaved.erase("motionBlur");
+    std::ofstream(blurFile) << blurSaved.dump();
+    Game olderBlur(catalog, city);
+    olderBlur.prefs.motionBlur = optics::blurIndex("off");
+    olderBlur.restore(blurFile);
+    require(olderBlur.prefs.motionBlur == rules::optics::defaultBlur,
+            "a save from before the ブラー setting gets the default");
+    fs::remove(blurFile);
+    game.prefs.motionBlur = rules::optics::defaultBlur;
+    for (int i = 0; i < optics::blurModeCount; ++i)
+        game.action(Action::Blur);
+    require(game.prefs.motionBlur == rules::optics::defaultBlur,
+            "the ブラー setting cycles through every option and back");
 
     game.setScreen(Screen::Settings);
     Overlay ui;
@@ -1364,6 +1758,9 @@ void checkSettings(const Catalog& catalog, City& city) {
         const bool listed = std::any_of(buttons.begin(), buttons.end(),
                                         [](const Button& b) { return b.action == Action::Bloom; });
         require(listed, "the settings screen offers 光のにじみ");
+        const bool blurListed = std::any_of(buttons.begin(), buttons.end(),
+                                            [](const Button& b) { return b.action == Action::Blur; });
+        require(blurListed, "the settings screen offers ブラー");
         for (size_t i = 0; i < buttons.size(); ++i) {
             const auto& a = buttons[i].bounds;
             require(a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h,
@@ -1375,6 +1772,54 @@ void checkSettings(const Catalog& catalog, City& city) {
             }
         }
     }
+}
+// The view's turn rate the blur's sideways smear reads (Game::followView).
+void checkViewSwing(const Catalog& catalog, City& city) {
+    constexpr float dt = 1.f / Game::frequency;
+    auto turning = [&](Game& game, int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            game.orbit += .5f * dt;
+            game.update(dt);
+        }
+    };
+    Game game(catalog, city), twin(catalog, city);
+    game.action(Action::Start);
+    twin.action(Action::Start);
+    turning(game, Game::frequency);
+    turning(twin, Game::frequency);
+    require(std::abs(game.viewSwing - .5f) <= .5f * 1e-3f,
+            "a view turning at 0.5 rad/s for a second reads 0.5 rad/s within 0.1 %");
+    require(game.viewSwing == twin.viewSwing, "the same ticks give the same turn rate");
+    const auto frame = game.frame();
+    require(frame.yawRate == game.viewSwing && frame.blurOn,
+            "at the wheel the frame carries the turn and may blur");
+    game.action(Action::Camera);
+    require(game.frame().yawRate == 0, "the frame drawn right after a camera switch carries no turn");
+    game.update(dt);
+    require(game.viewSwing == 0, "switching the camera is a cut, not a turn");
+    turning(game, Game::frequency / 2);
+    game.keys.reverseView = true;
+    require(game.frame().yawRate == 0, "the frame drawn right after turning to the rear carries no turn");
+    game.update(dt);
+    require(game.viewSwing == 0, "the rear view's half turn is a cut, not a turn");
+    game.keys.reverseView = false;
+    game.update(dt);
+    game.settleView();
+    turning(game, Game::frequency / 2);
+    require(game.viewSwing > .4f, "the turn rate builds again after a cut");
+    game.action(Action::ResetView);
+    game.update(dt);
+    require(game.viewSwing == 0, "putting the orbit back (resetView) is a cut, not a turn");
+    turning(game, Game::frequency / 2);
+    game.reset(game.position(), game.direction());
+    require(game.viewSwing == 0, "a reset starts the turn rate afresh");
+    for (int i = 0; i < 40; ++i)
+        game.update(dt * 4);
+    game.action(Action::Replay);
+    require(game.screen == Screen::Replay && !game.frame().blurOn, "a replay does not blur");
+    game.setScreen(Screen::Road);
+    game.action(Action::Door);
+    require(game.walking && !game.frame().blurOn, "on foot the view does not blur");
 }
 void checkPlay(const Catalog& catalog, City& city) {
     // The synthetic intersection at (0, 20) cuts through a Tokyo Station
@@ -2464,7 +2909,69 @@ void checkWater(City& city) {
     require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
             "deck camber leaves both bank heights intact");
 }
-void checkCity(const Catalog& catalog, Survey survey) {
+// The survey's species reach the planted trees through City::trees, and a species with no model is
+// left out where the same tree would otherwise stand (Builder::trees).
+void checkTreePlanting(City& city, const Catalog& catalog, const Materials& materials) {
+    const auto unnamed = season::treeKindOf("").kind;
+    for (const auto& tree : city.trees) {
+        const bool named = size_t(tree.species) < catalog.treeKinds.size();
+        require(tree.kind == (named ? catalog.treeKinds[size_t(tree.species)] : unnamed),
+                "each surveyed tree takes the kind of its species' number in the tiles");
+    }
+    // Any prop, not only a tree's: a tree planted without its kind must still count as standing.
+    const auto propAt = [](const Scene& scene, Point p) -> const Placement* {
+        for (const auto& prop : scene.props) {
+            const bool there = distance(prop.p, p) < .01f;
+            if (there)
+                return &prop;
+        }
+        return nullptr;
+    };
+    // Why only trees with no other surveyed tree within 3 m: a neighbour left out as too close
+    // could otherwise stand where the tree under test was.
+    const auto alone = [&](size_t i) {
+        for (size_t j = 0; j < city.trees.size(); ++j) {
+            const bool near = j != i && distance(city.trees[j].p, city.trees[i].p) < 3;
+            if (near)
+                return false;
+        }
+        return true;
+    };
+    const auto ginkgo = season::treeKindOf("イチョウ").kind;
+    const Scene before(city, catalog, materials, Scene::Usage::Inspect);
+    std::optional<size_t> palm, turned;
+    int planted = 0;
+    float lowestLook = 1, highestLook = 0;
+    for (size_t i = 0; i < city.trees.size(); ++i) {
+        const auto* placed = propAt(before, city.trees[i].p);
+        if (!placed || !placed->tree || !alone(i))
+            continue;
+        ++planted;
+        require(placed->tree == city.trees[i].kind,
+                "a planted surveyed tree carries its own species' kind into the scene");
+        require(placed->look == random01(seedAt(city.trees[i].p)),
+                "a planted tree's own number (look) is the one its place gives, as its yaw is");
+        lowestLook = std::min(lowestLook, placed->look);
+        highestLook = std::max(highestLook, placed->look);
+        if (!palm)
+            palm = i;
+        else if (!turned && city.trees[i].kind != ginkgo)
+            turned = i;
+    }
+    require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    require(highestLook - lowestLook > .5f, "the planted trees' own numbers differ from tree to tree");
+    const auto saved = city.trees;
+    city.trees[*palm].kind = std::nullopt;
+    city.trees[*turned].kind = ginkgo;
+    const Scene after(city, catalog, materials, Scene::Usage::Inspect);
+    city.trees = saved;
+    require(after.treesWithoutModel == before.treesWithoutModel + 1 && !propAt(after, saved[*palm].p),
+            "a tree of a species with no model is left out where it was planted before, and counted");
+    const auto* changed = propAt(after, saved[*turned].p);
+    require(changed && changed->tree == ginkgo,
+            "a tree's kind in City::trees is the kind its Placement carries");
+}
+void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
     require(bool(match), "car starts on a road");
@@ -2482,13 +2989,16 @@ void checkCity(const Catalog& catalog, Survey survey) {
     require(!city.collision(match.p, dir, road.height(match.p)), "spawn avoids walls");
     require(match.gap < 65, "spawn near Tokyo Station");
     require(!route.empty(), "connected lane at spawn");
+    checkTreePlanting(city, catalog, materials);
     checkView(city);
     checkSettings(catalog, city);
+    checkViewSwing(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkStartMap(catalog, city);
+    checkWideMap(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
@@ -2519,6 +3029,13 @@ int main(int argc, char** argv) try {
         return 1;
     const fs::path root = argv[1];
     const Catalog catalog(root);
+    const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    if (trips) {
+        Trace::begin({}, root, "check-pilot-trips");
+        checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
+        Trace::end(0);
+        return 0;
+    }
     const string option = argc == 3 ? argv[2] : "";
     const bool sweep = option == "--measure-physics";
     const bool offline = option == "--measure-offline-routes";
@@ -2539,16 +3056,23 @@ int main(int argc, char** argv) try {
     checkAtlas(catalog);
     checkDesktopFrames();
     checkClock();
+    checkSeasons();
+    checkTreeKinds(catalog);
     checkSizes();
     checkOptics(root);
+    checkBlur();
     checkProjection();
     checkClosures();
     checkRoadFragments();
     checkRoadPaint();
     checkModels(root);
     checkCabinLayout(root);
+    checkGlassRules(root);
+    checkWipers();
+    checkRainRate();
+    // Once for the run: the street-tree check builds scenes of the city further down.
+    const Assets assets(catalog);
     {
-        Assets assets(catalog);
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {
             display.model = model;
@@ -2584,6 +3108,7 @@ int main(int argc, char** argv) try {
     }
     checkControls();
     checkPhysics(catalog);
+    checkSignals(catalog);
     checkThroughRoads();
     checkRoadHorizon();
     checkStreetBridges();
@@ -2603,7 +3128,7 @@ int main(int argc, char** argv) try {
     checkSidewalkPlan();
     checkPoles();
     checkPoleCity(catalog);
-    checkCity(catalog, {});
+    checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
@@ -2632,7 +3157,7 @@ int main(int argc, char** argv) try {
             Stream stream(catalog, path / "tiles");
             auto world = stream.load({}, true);
             require(world.buildingCount() > 100 && world.online() && !world.terrain.empty(), "live 3D data");
-            checkCity(catalog, std::move(world));
+            checkCity(catalog, std::move(world), assets.textures);
             if (argc >= 5) {
                 Stream feeds(catalog);
                 const auto data = feeds.live();

@@ -138,11 +138,16 @@
             "rules",
             "layout",
             "bloom",
+            "blur",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
             "mapSearch",
-            "startHere"
+            "startHere",
+            "wideMap",
+            "mapHere",
+            "setDestination",
+            "warpHere"
           ]
         },
         "index": {
@@ -315,6 +320,10 @@
         "bloom": {
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
+        },
+        "motionBlur": {
+          "enum": ["strong", "light", "off"],
+          "description": "画質 › ブラー（速度と旋回） (the Web's graphics.ts row). The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],
@@ -505,6 +514,10 @@
         "poleSites": {
           "type": "boolean",
           "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
+        },
+        "trees": {
+          "type": "boolean",
+          "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."
         },
         "furnitureKind": {
           "enum": [

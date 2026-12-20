@@ -34,15 +34,19 @@ double rounded(double value, double scale = 1000) {
     return std::round(value * scale) / scale;
 }
 // What the settings make of the light, from the CPU's values only: replays compare state as it is.
-Json opticsState(const Preferences& prefs, const Weather& weather) {
+// The blur is the driver's view at 1920 × 1080, from the frame's camera without its traffic.
+Json opticsState(const Game& game) {
+    const auto& prefs = game.prefs;
     const auto& mode = optics::bloomMode(prefs.bloom);
-    const auto bloom = optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(weather));
+    const auto bloom =
+        optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(game.environment.weather));
     const bool chained = mode.levels > 0;
     return {{"bloom",
              {{"threshold", rounded(bloom.threshold, 10000)},
               {"strength", rounded(chained ? bloom.strength : 0, 10000)},
               {"first", mode.first},
-              {"levels", mode.levels}}}};
+              {"levels", mode.levels}}},
+            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))}};
 }
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
@@ -435,6 +439,41 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit, bool
     out["sites"] = std::move(sites);
     out["bare"] = std::move(bare);
     return out;
+}
+// The street trees within `radius` and their leaves on `day`, by the way they go through the year.
+Json auditTrees(const Scene& scene, Point center, float radius, float day) {
+    struct Sum {
+        int count = 0;
+        double share = 0;
+        F3 colour{};
+    };
+    std::map<string, Sum> kinds;
+    Sum all;
+    int bare = 0, thin = 0;
+    for (const auto& prop : scene.props) {
+        const bool near = prop.tree && distance(prop.p, center) <= radius;
+        if (!near)
+            continue;
+        const auto leaves = season::leavesOn(prop.tree->leaf, day, prop.look);
+        bare += leaves.share <= 0;
+        thin += leaves.share < rules::trees::twigsUnder;
+        for (auto* sum : {&all, &kinds[season::nameOf(prop.tree->leaf)]}) {
+            ++sum->count;
+            sum->share += leaves.share;
+            sum->colour += leaves.colour;
+        }
+    }
+    const auto mean = [](const Sum& sum) { return sum.count ? sum.share / sum.count : 0.0; };
+    Json byKind = Json::object();
+    for (const auto& [name, sum] : kinds)
+        byKind[name] = {{"count", sum.count},
+                        {"meanShare", rounded(mean(sum))},
+                        {"colour", season::hexOf(sum.colour / float(sum.count))}};
+    return {{"count", all.count},
+            {"bare", bare},
+            {"thin", thin},
+            {"meanShare", rounded(mean(all))},
+            {"kinds", std::move(byKind)}};
 }
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
                  const string& filter, bool poleSites) {
@@ -902,7 +941,10 @@ Json Automation::state() const {
                       {"seconds", rounded(ticket.seconds)},
                       {"speedKmh", rounded(ticket.speedKmh)},
                       {"points", ticket.points},
-                      {"fine", ticket.fine}};
+                      {"fine", ticket.fine},
+                      {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
+                      {"article", ticket.article},
+                      {"criminal", ticket.criminal}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -977,8 +1019,10 @@ Json Automation::state() const {
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
             {"weekday", now.weekday},
             {"date", formatDate(now.date)},
+            {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
@@ -990,8 +1034,9 @@ Json Automation::state() const {
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
-              {"bloom", optics::bloomMode(g.prefs.bloom).name}}},
-            {"optics", opticsState(g.prefs, g.environment.weather)},
+              {"bloom", optics::bloomMode(g.prefs.bloom).name},
+              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name}}},
+            {"optics", opticsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -1097,7 +1142,7 @@ void Automation::sync() {
     } catch (...) {
         g.relocation.reset();
         if (relocate)
-            g.dropStart();
+            g.dropStart(p);
         throw;
     }
 }
@@ -1248,7 +1293,7 @@ void Automation::configure(const Json& request) {
                           {"reason", "configure"}});
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
-        g.driver.wipers = prefs.weather ? 1 : 0;
+        g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
@@ -1260,6 +1305,13 @@ void Automation::configure(const Json& request) {
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.bloom = bloom;
     }
+    if (request.contains("motionBlur")) {
+        const auto name = request.at("motionBlur").get<string>();
+        const int blur = optics::blurIndex(name);
+        if (blur < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.motionBlur = blur;
+    }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     g.driver.car.tint = prefs.color();
@@ -1270,6 +1322,10 @@ void Automation::configure(const Json& request) {
     if (request.contains("tilt"))
         g.tilt = float(request.at("tilt").get<double>() * rad);
     g.zoom = request.value("zoom", g.zoom);
+    // A view set at once is a cut, not a turn of the view: no sideways smear on the next tick.
+    const bool cut = request.contains("camera") || request.contains("yaw");
+    if (cut)
+        g.settleView();
 }
 
 Json Automation::execute(const Json& request) {
@@ -1303,7 +1359,8 @@ Json Automation::execute(const Json& request) {
         auto frame = g.frame();
         result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
-        if (!audit)
+        const bool trees = request.value("trees", false);
+        if (!audit && !trees)
             return result;
         if (!scene) {
             // Headless CI needs the same sites and dimensions, without a Metal device.
@@ -1312,6 +1369,10 @@ Json Automation::execute(const Json& request) {
             const auto& materials = renderer ? renderer->materials() : *auditMaterials;
             scene = std::make_unique<Scene>(*city, catalog, materials, Scene::Usage::Inspect);
         }
+        if (trees)
+            result["trees"] = auditTrees(*scene, g.position(), request.value("radius", 80.f), frame.day);
+        if (!audit)
+            return result;
         result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
                                             request.value("limit", 30u), request.value("furnitureKind", ""),
                                             request.value("poleSites", false));

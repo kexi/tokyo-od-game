@@ -170,28 +170,32 @@ const DEPOSIT_A = 1.3e-3;
 const COVER_LUT = Uint8Array.from({ length: 257 }, (_, k) => 255 * (1 - Math.exp(-k / 32)));
 
 /**
- * The wiper blades on the glass (knowledge/cockpit-blender.md): pivot in glass metres, the arm's
- * park angle φ (from the car's left, arm direction (−cos φ, sin φ)), the sweep of rotation.z,
- * and the blade's span from the pivot.
+ * The wiper blades as cockpit.glb's extras give them (knowledge/cockpit-blender.md): the pivot as a
+ * fraction of the glass (pivot_uv), the park angle and sweep in degrees, the blade's span from the
+ * pivot in metres. Plain numbers so that the Mac build reads the same table (native/CabinRules.cmake).
  */
-export const WIPER_BLADES = [
-  {
-    name: "WiperArm_R",
-    pivot: [0.9518 * GLASS_W, -0.0336 * GLASS_H],
-    park: 3.53 * DEG,
-    sweep: 82 * DEG,
-    rIn: 0.145,
-    rOut: 0.795,
-  },
-  {
-    name: "WiperArm_L",
-    pivot: [0.5068 * GLASS_W, -0.0287 * GLASS_H],
-    park: 4.06 * DEG,
-    sweep: 84 * DEG,
-    rIn: 0.19,
-    rOut: 0.59,
-  },
-] as const;
+export const WIPER_SPECS = {
+  WiperArm_R: { pivotUv: [0.9518, -0.0336], parkDeg: 3.53, sweepDeg: 82, rIn: 0.145, rOut: 0.795 },
+  WiperArm_L: { pivotUv: [0.5068, -0.0287], parkDeg: 4.06, sweepDeg: 84, rIn: 0.19, rOut: 0.59 },
+} as const;
+
+const wiperBlade = (name: keyof typeof WIPER_SPECS) => {
+  const spec = WIPER_SPECS[name];
+  return {
+    name,
+    pivot: [spec.pivotUv[0] * GLASS_W, spec.pivotUv[1] * GLASS_H] as const,
+    park: spec.parkDeg * DEG,
+    sweep: spec.sweepDeg * DEG,
+    rIn: spec.rIn,
+    rOut: spec.rOut,
+  };
+};
+
+/**
+ * The wiper blades on the glass: pivot in glass metres, the arm's park angle φ (from the car's left,
+ * arm direction (−cos φ, sin φ)), the sweep of rotation.z, and the blade's span from the pivot.
+ */
+export const WIPER_BLADES = [wiperBlade("WiperArm_R"), wiperBlade("WiperArm_L")] as const;
 
 export type RainEnv = {
   /** Rainfall in mm/h (0 = not raining). */

@@ -207,7 +207,8 @@ struct FrameSlot {
     // Why not rebind one table per pass each frame: that is ten table writes a frame for bindings
     // that change only on a resize.
     std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, compose;
-    Ref<Buffer> globals, lights, grid, stats, streams, batches, instances, visible, textures, counts, optics;
+    Ref<Buffer> globals, glass, lights, grid, stats, streams, batches, instances, visible, textures, counts,
+        optics;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
     std::optional<Instances> groups;
     size_t instanceCapacity = 0, commandCapacity = 0;
@@ -267,7 +268,7 @@ struct FrameSlot {
         for (auto& rec : recording)
             rec.create(device);
         culling = table(device, 12, 0);
-        resolve = table(device, 2, 2);
+        resolve = table(device, 4, 2); // globals 1, optics 2 (motion blur), windshield 3
         prefilter = table(device, 3, 1);
         for (auto& level : levels)
             level = table(device, 1, 1);
@@ -278,6 +279,7 @@ struct FrameSlot {
             view.arguments = table(device, 8, 0);
         textures = shared(device, 5 * sizeof(ResourceID), "City texture handles");
         globals = shared(device, viewCount * sizeof(CullView), "View parameters");
+        glass = shared(device, sizeof(GlassUniforms), "Windshield and wipers");
         lights = shared(device, sizeof(Lighting), "Lights and contacts");
         grid = take(
             device->newBuffer(lightGridSide * lightGridSide * 2 * sizeof(UInt4), ResourceStorageModePrivate),
@@ -454,9 +456,9 @@ struct GpuDriven::Impl {
         slot.dirty = false;
         for (auto* buffer :
              {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
-              city.bounds.get(), slot.globals.get(), slot.lights.get(), slot.grid.get(), slot.stats.get(),
-              slot.streams.get(), slot.batches.get(), slot.instances.get(), slot.visible.get(),
-              slot.textures.get(), slot.counts.get(), slot.optics.get()})
+              city.bounds.get(), slot.globals.get(), slot.glass.get(), slot.lights.get(), slot.grid.get(),
+              slot.stats.get(), slot.streams.get(), slot.batches.get(), slot.instances.get(),
+              slot.visible.get(), slot.textures.get(), slot.counts.get(), slot.optics.get()})
             set->addAllocation(buffer);
         for (auto* texture :
              {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get(),
@@ -501,6 +503,9 @@ struct GpuDriven::Impl {
             args->setAddress(slot.lights->gpuAddress() + offsetof(Lighting, contacts), 4);
         }
         slot.resolve->setAddress(slot.globals->gpuAddress(), 1);
+        // The motion blur's parameters, from the same per-slot buffer the bloom reads.
+        slot.resolve->setAddress(slot.optics->gpuAddress(), 2);
+        slot.resolve->setAddress(slot.glass->gpuAddress(), 3);
         slot.resolve->setTexture(r.lit->gpuResourceID(), 0);
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
@@ -512,7 +517,7 @@ struct GpuDriven::Impl {
             slot.compose[i]->setTexture(r.bloom[i]->gpuResourceID(), 1);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 3 + 3 + 4 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 4 * r.bloom.size();
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -729,6 +734,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
                            uint32_t(slot.instanceCapacity)};
         views[i] = {g, config, F4{globals.eye.x, globals.eye.z, probeCenter.x, probeCenter.z}};
     };
+    *mapped<GlassUniforms>(slot.glass.get()) = glassUniforms(frame, p.r.materials.cabin);
     writeView(mainView, globals, cityPass);
     writeView(shadowView, globals, active.shadow ? sunPass : 0);
     writeView(rearView, mirror(globals), active.rear ? rearPass : 0);

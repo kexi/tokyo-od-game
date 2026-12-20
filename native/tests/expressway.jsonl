@@ -6,6 +6,10 @@
 {"op":"expect","path":"/road/structure","eq":"viaduct"}
 {"op":"expect","path":"/driver/headlights","eq":false}
 {"op":"expect","path":"/position/y","gte":14,"lte":16}
+{"op":"step","seconds":2,"requestId":"azabudai-move-off"}
+{"op":"expect","path":"/driver/indicator","eq":1}
+{"op":"expect","path":"/speedKmh","eq":0}
+{"op":"step","seconds":1,"requestId":"azabudai-3"}
 {"op":"step","seconds":24,"requestId":"azabudai-24"}
 {"op":"expect","path":"/road/deck","eq":true}
 {"op":"expect","path":"/road/structure","eq":"embankment"}

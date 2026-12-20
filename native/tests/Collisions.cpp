@@ -185,7 +185,7 @@ void checkImpactTickets(const Catalog& catalog) {
     rearEndWithRules(game);
     require(game.tickets.size() == 1 && game.driver.groundSpeed() < 5, "one ticket for the first impact");
     const auto& ticket = game.tickets.front();
-    require(ticket.name == "安全運転義務違反" && ticket.seconds == game.seconds &&
+    require(ticket.kind == law::Kind::safeDriving && ticket.seconds == game.seconds &&
                 ticket.points == game.record.points && ticket.fine == game.record.fines &&
                 ticket.speedKmh > 35.9f && ticket.speedKmh <= 36,
             "the ticket records the speed before momentum is transferred");
@@ -218,7 +218,7 @@ void checkConsecutiveContacts(const Catalog& catalog) {
     }
     require(game.accident && game.screen == Screen::Report && game.driver.groundSpeed() == 0,
             "a prior vehicle contact cannot suppress the pedestrian incident workflow");
-    require(game.tickets.size() == 2 && game.tickets.back().name == "人身事故" &&
+    require(game.tickets.size() == 2 && game.tickets.back().kind == law::Kind::injury &&
                 std::abs(game.tickets.back().speedKmh - 3.6f * remaining) < .1f && game.record.points == 5 &&
                 game.record.fines == 9000,
             "the incident uses its own speed without duplicating the unsafe driving charge");

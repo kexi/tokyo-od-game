@@ -219,6 +219,7 @@ Assets::Assets(const Catalog& catalog) {
     }
     for (const auto& [key, path] : catalog.street.faces)
         load(key, path);
+    textures.cabin = readCabin(root);
     Import car(*this, root, "models/car.glb");
     car.part("car", "CarHi");
     car.part("taxiHi", "CarHi", true);
@@ -337,12 +338,11 @@ float reading(const string& name, const Frame& f) {
 }
 void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             std::span<const Joint> joints = {}) {
-    const auto tilt = car.tilt();
-    auto body = simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), tilt);
+    auto body = car.body();
     const bool bus = car.model == "bus" || car.model == "truck10t" || car.model == "ambulance" ||
                      car.model == "police_patrol" || car.model == "motorbike";
     if (bus)
-        body = simd_mul(pose(car.p, car.height, car.yaw), tilt);
+        body = simd_mul(pose(car.p, car.height, car.yaw), car.tilt());
     if (interior) {
         F4 lamps = car.lights;
         lamps.w = interior->handbrake ? 1 : 0;

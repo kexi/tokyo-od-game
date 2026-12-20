@@ -682,6 +682,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 struct Optics {
     float4 knee; // threshold, threshold - knee, 2*knee, 1/(4*knee)
     float strength, cap, halfMax, scale;
+    float4 blur;   // focus u, v (screen uv, top left), radial, swing (screen uv)
+    float4 motion; // aspect, taps (0: no blur), sharp within, full from
 };
 // The resolved alpha is 0 in the cabin, 0.5 on a tunnel's bore and 1 outside.
 float interior(float alpha,constant Globals& g) {
@@ -765,20 +767,20 @@ float bladeSweep(float2 glass,float2 pivot,float2 radii,float park,float sweep) 
     float arc=smoothstep(park-.02,park+.01,a)*(1.-smoothstep(park+sweep-.02,park+sweep+.03,a));
     return smoothstep(radii.x-.012,radii.x,r)*(1.-smoothstep(radii.y,radii.y+.012,r))*arc;
 }
-float2 glassDrops(float2 uv,constant Globals& g) {
-    // Intersect the view ray with the model's sloped windshield in car space (metres).
+// The windshield and wipers in world directions (GlassUniforms in Cabin.hpp): the corner relative
+// to the eye, the glass's u and v axes and outward normal, its size and the blades.
+struct Windshield {
+    float4 origin, axisU, axisV, normal, size, pivots, spans, angles;
+};
+float2 glassDrops(float2 uv,constant Globals& g,constant Windshield& pane) {
+    // Intersect the view ray with the windshield's plane, which leans with the car's body.
     float2 xy=uv*float2(2.,-2.)+float2(-1.,1.);
     float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
-    float3 f=g.travel.xyz,left=cross(float3(0.,1.,0.),f);
-    float3 d=float3(dot(ray,left),ray.y,dot(ray,f));
-    float3 eye=float3(-.37,.35125,-.07305);
-    float3 origin=float3(.7359,.1618,.9465);
-    float3 n=float3(0.,.8917,.4525);
-    float denominator=dot(n,d);
+    float denominator=dot(pane.normal.xyz,ray);
     if(denominator<=.04)return float2(0.);
-    float3 offset=eye-origin+d*(dot(n,origin-eye)/denominator);
-    float2 glass=float2(-offset.x,dot(offset.yz,float2(.4525,-.8917)));
-    if(any(glass<0.)||any(glass>float2(1.4719,.837)))return float2(0.);
+    float3 offset=ray*(dot(pane.normal.xyz,pane.origin.xyz)/denominator)-pane.origin.xyz;
+    float2 glass=float2(dot(offset,pane.axisU.xyz),dot(offset,pane.axisV.xyz));
+    if(any(glass<0.)||any(glass>pane.size.xy))return float2(0.);
     float2 smear=0.;
     for(int i=0;i<2;i++){
         float2 q=glass*(i==0?42.:87.);
@@ -789,23 +791,48 @@ float2 glassDrops(float2 uv,constant Globals& g) {
         float lens=(1.-smoothstep(.055,.22,length(relative*float2(1.2,1.))))*smoothstep(.68,.86,seed);
         smear+=lens*relative*float2(.018,-.024);
     }
-    const float phase=g.controls.w;
-    float clean=bladeSweep(glass,float2(1.401,-.0281),float2(.145,.795),.0616,phase*1.4312);
-    clean=max(clean,bladeSweep(glass,float2(.746,-.024),float2(.19,.59),.0709,phase*1.4661));
+    float clean=bladeSweep(glass,pane.pivots.xy,pane.spans.xy,pane.angles.x,pane.angles.y-pane.angles.x);
+    clean=max(clean,bladeSweep(glass,pane.pivots.zw,pane.spans.zw,pane.angles.z,pane.angles.w-pane.angles.z));
     return smear*(1.-.97*clean);
 }
-fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
+// motionBlur.ts build: the street averaged along the line to the vanishing point (more the farther
+// from it) and sideways with the view's turn, nearer taps weighted more. The frame is linear HDR, so a
+// street lamp smears into a bright streak. Taps that land in the cabin are dropped and the rest
+// renormalised: the Web smears the street before it draws the interior, which the Mac has in the
+// same frame (alpha 0). A pixel of the cabin itself stays sharp, so the instruments and pillars do.
+float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hdr) {
+    const float taps=o.motion.y;
+    if(taps<1.||street(centre.a)<=0.)return centre.rgb;
+    const float2 toFocus=o.blur.xy-coord;
+    const float far=smoothstep(o.motion.z,o.motion.w,length(toFocus*float2(o.motion.x,1.)));
+    const float2 step=(toFocus*o.blur.z*far+float2(o.blur.w,0.))/taps;
+    float3 sum=centre.rgb*street(centre.a);
+    float weights=street(centre.a);
+    for(int i=1;i<int(taps);++i){
+        const float4 s=hdr.sample(screenSampler,coord+step*float(i));
+        const float w=(1.-float(i)/taps)*street(s.a);
+        sum+=s.rgb*w;
+        weights+=w;
+    }
+    return sum/weights;
+}
+fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
+                        constant Windshield& pane [[buffer(3)]],
                         texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
     const float2 uv=v.uv;
     float t=g.eye.w,rain=g.up.w;
-    float4 primary=hdr.sample(screenSampler,uv);
+    float2 coord=uv;
+    float4 primary=hdr.sample(screenSampler,coord);
     float outside=smoothstep(.55,.995,primary.a);
     if(rain>0.&&g.sky.w>.5&&outside>.99){
-        const float2 distorted=uv+glassDrops(uv,g)*rain;
+        const float2 distorted=uv+glassDrops(uv,g,pane)*rain;
         float4 throughGlass=hdr.sample(screenSampler,distorted);
-        if(throughGlass.a>=.99)primary=throughGlass;
+        if(throughGlass.a>=.99){coord=distorted;primary=throughGlass;}
     }
-    float3 col=primary.rgb;
+    // After the glass has chosen where this pixel looks: the Web blurs the street, then the glass
+    // refracts it, so tapping around the refracted point keeps that order. The alpha stays the
+    // centre's, which the exposure and the rain below read.
+    float3 col=smeared(coord,primary,o,hdr);
     const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
     if(nearbyRain>0.){
         float drops=0;
