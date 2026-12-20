@@ -450,6 +450,9 @@ export const en: Messages = {
   "violation.label.signal": "Running a red light",
   "violation.label.signalFlashing": "Not stopping at a flashing red light",
   "violation.label.stopSign": "Failing to stop at a stop sign",
+  "violation.label.railNoRoom": "Entering a level crossing with no room beyond",
+  "violation.label.railBarred": "Entering a level crossing with the barrier down",
+  "violation.label.railStop": "Failing to stop at a level crossing",
   "violation.label.noEntry": "Wrong way down a one-way street",
   "violation.label.turnBan": "Prohibited turn (against the direction sign)",
   "violation.label.closedRoad": "Entering a closed road",
@@ -609,6 +612,12 @@ export const en: Messages = {
     "You caused an injury accident. At crosswalks and blind spots, slow down as if someone is about to step out.",
   "tips.parking":
     "Don't leave your car on a no-parking street. Use a coin-operated lot or a metered parking bay.",
+  "tips.railStop":
+    "Always stop before a level crossing (at its stop line if there is one), open the window, and look and listen both ways for trains before you cross.",
+  "tips.railBarred":
+    "Once the alarm starts, do not go onto the crossing until the barriers are fully up. Wait for the train, however late you are.",
+  "tips.railNoRoom":
+    "Cross only when there is room for your car beyond the crossing. If the road is backed up, wait before it.",
   "tips.default":
     "Check the signs and road markings well ahead, and drive at a speed that leaves you room to react.",
   // 免許停止の画面（#suspended）
@@ -985,6 +994,7 @@ export const en: Messages = {
   "hud.signal.off": "Dark",
   "hud.signalAhead": "🚦 {light} · {m} m",
   "hud.stopAhead": "🛑 Stop · {m} m",
+  "hud.railAhead": "🚃 Level crossing · {m} m",
   "hud.oneWay": "⬆ One way",
   "hud.licensePoints": "Penalty points {points} / 6",
   "hud.licenseFines": "Fines ¥{fines}",

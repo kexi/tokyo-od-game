@@ -29,6 +29,7 @@ const ALLOWED: Array<{ file: string; code: string; why: string }> = [
     ["src/world/orbis.ts", "for (const m of this.meshes) this.scene.remove(m);"],
     ["src/world/expresswaySigns.ts", "for (const m of this.meshes) this.scene.remove(m);"],
     ["src/world/trafficControl.ts", "this.scene.remove(m);"],
+    ["src/world/levelCrossings.ts", "for (const m of this.meshes) this.scene.remove(m);"],
   ].map(([file, code]) => ({
     file,
     code,

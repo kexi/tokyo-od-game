@@ -460,6 +460,9 @@ export const ja = {
   "violation.label.signal": "信号無視（赤色等）",
   "violation.label.signalFlashing": "信号無視（点滅）",
   "violation.label.stopSign": "指定場所一時不停止等",
+  "violation.label.railNoRoom": "交差点等進入禁止違反（踏切）",
+  "violation.label.railBarred": "遮断踏切立入り",
+  "violation.label.railStop": "踏切不停止等",
   "violation.label.noEntry": "通行禁止違反（一方通行）",
   "violation.label.turnBan": "通行禁止違反（指定方向外進行禁止）",
   "violation.label.closedRoad": "通行禁止違反",
@@ -616,6 +619,12 @@ export const ja = {
     "人身事故を起こしてしまいました。横断歩道や見通しの悪い場所では、歩行者がいる前提で速度を落としましょう。",
   "tips.parking":
     "駐車禁止の道では車を離れないこと。コインパーキングや時間制限駐車区間（パーキングメーター）を使いましょう。",
+  "tips.railStop":
+    "踏切の手前（停止線があればその手前）では必ず一度止まり、窓を開けて左右の列車と音を確かめてから渡りましょう。",
+  "tips.railBarred":
+    "警報機が鳴り始めたら、遮断機が上がりきるまで踏切に入ってはいけません。急いでいても次の列車を待ちましょう。",
+  "tips.railNoRoom":
+    "踏切の先に自分の車が入る空きがあるのを確かめてから渡りましょう。詰まっていたら踏切の手前で待ちます。",
   "tips.default": "標識と路面の表示を手前から確かめ、余裕を持った速度で運転しましょう。",
   // 免許停止の画面（#suspended）
   "sanction.suspendedTitle": "免許停止",
@@ -982,6 +991,7 @@ export const ja = {
   "hud.signal.off": "消灯",
   "hud.signalAhead": "🚦 {light}・{m}m",
   "hud.stopAhead": "🛑 止まれ・{m}m",
+  "hud.railAhead": "🚃 踏切・{m}m",
   "hud.oneWay": "⬆ 一方通行",
   "hud.licensePoints": "違反点数 {points} / 6",
   "hud.licenseFines": "反則金 {fines}円",

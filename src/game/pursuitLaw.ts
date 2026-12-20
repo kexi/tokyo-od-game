@@ -72,6 +72,10 @@ const DANGEROUS_KINDS: ReadonlySet<ViolationKind> = new Set([
   // 第18条第3項: a cyclist passed close at speed is put in danger, as a pedestrian at a crossing is.
   "sidePassing",
   "stopSign",
+  // 第33条: a train may be coming.
+  "railStop",
+  "railBarred",
+  "railNoRoom",
   "uturn",
   "turnBan",
   "closedRoad",

@@ -438,6 +438,9 @@ export const zh: Messages = {
   "violation.label.signal": "闯红灯",
   "violation.label.signalFlashing": "红灯闪烁时未停车",
   "violation.label.stopSign": "未在停车让行处停车",
+  "violation.label.railNoRoom": "前方无空位仍驶入道口",
+  "violation.label.railBarred": "道口栏杆放下时闯入",
+  "violation.label.railStop": "道口前未停车",
   "violation.label.noEntry": "单行道逆行",
   "violation.label.turnBan": "违反指定行驶方向（禁止转向）",
   "violation.label.closedRoad": "驶入禁止通行道路",
@@ -580,6 +583,10 @@ export const zh: Messages = {
   "tips.safeDriving": "与前车保持足够的车距；接近路口和人行横道时，要保持随时能停下的车速。",
   "tips.injury": "你造成了人身伤害事故。在人行横道和视线不好的地方，要假设有行人并减速。",
   "tips.parking": "在禁止停车的道路上不要离开车辆。请使用投币停车场或限时停车区（咪表车位）。",
+  "tips.railStop":
+    "过铁路道口前（有停止线时在停止线前）一定要先停车，打开车窗，左右确认有没有火车和声音后再通过。",
+  "tips.railBarred": "道口警报一响，在栏杆完全升起之前都不能进入道口。再急也要等火车过去。",
+  "tips.railNoRoom": "确认道口对面有容纳自己车辆的空位后再通过。前方堵车时，在道口前等待。",
   "tips.default": "提前确认标志和路面标线，以留有余地的速度驾驶。",
   // 免許停止の画面（#suspended）
   "sanction.suspendedTitle": "驾照暂扣",
@@ -935,6 +942,7 @@ export const zh: Messages = {
   "hud.signal.off": "熄灭",
   "hud.signalAhead": "🚦 {light}·{m}米",
   "hud.stopAhead": "🛑 停车·{m}米",
+  "hud.railAhead": "🚃 铁路道口·{m}米",
   "hud.oneWay": "⬆ 单行道",
   "hud.licensePoints": "违章记分 {points} / 6",
   "hud.licenseFines": "罚款 {fines} 日元",

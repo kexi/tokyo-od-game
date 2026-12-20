@@ -324,6 +324,16 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     mapped: 40,
     durationMs: 18,
   },
+  level_crossings_built: {
+    crossings: 3,
+    signalled: 0,
+    posts: 6,
+    arms: 6,
+    tracks: 6,
+    noStreet: 0,
+    noTrack: 0,
+    noStop: 0,
+  },
   station_plazas_set: { areas: 161, stations: 93, terminal: 16, major: 17, general: 60 },
   street_lights_placed: {
     lamps: 600,

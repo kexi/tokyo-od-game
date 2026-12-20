@@ -254,7 +254,7 @@ export type KerbsideInput = {
   hydrants?: readonly Obstacle[];
   crosswalks?: ReadonlyArray<{ seg: Segment; s: number }>;
   /** The junctions' approaches (TrafficControl): a signal's junction has no mirror; a 一時停止 makes one likelier. */
-  junctions?: ReadonlyArray<{ seg: Segment; dir: 1 | -1; kind: "signal" | "stop" }>;
+  junctions?: ReadonlyArray<{ seg: Segment; dir: 1 | -1; kind: "signal" | "stop" | "rail" }>;
   /** The railway stations' points, with their places on the earth (destinations.json). */
   stations?: ReadonlyArray<StationPoint>;
 };
