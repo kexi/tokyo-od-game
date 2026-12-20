@@ -4,10 +4,13 @@
 #include "City.hpp"
 #include "Data.hpp"
 #include "Game.hpp"
+#include "Overlay.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <set>
 #include <string_view>
 #include <unistd.h>
 
@@ -236,7 +239,48 @@ void checkRegions(const Catalog& catalog) {
         const auto* town = catalog.town(project(station.lon, station.lat));
         require(inPlayRegions(station.lat, station.lon) && town && town->ward == station.ward,
                 "a station of another region to start at is in a town of its ward");
+        // The departure list (X, the API's warp start) holds it too, at the Web's point.
+        const auto listed = std::find_if(catalog.starts.begin(), catalog.starts.end(),
+                                         [&](const Place& p) { return p.name == station.name; });
+        require(listed != catalog.starts.end() && listed->category == "station" &&
+                    distance(listed->p, project(station.lon, station.lat)) < .01f &&
+                    listed->alias == station.ward,
+                "a station of another region to start at is in the departure list at the Web's point");
     }
+    // The first nine keep their numbers (the save's start, the scenarios' warp start).
+    require(catalog.starts.size() == 9 + std::size(START_STATIONS) && catalog.starts[8].name == "芝公園",
+            "the other regions' stations come after the nine listed departures");
+    // request.schema.json's `start` (warp, route) reaches the last departure and no further.
+    const auto request = readJson(catalog.root / "schemas" / "request.schema.json");
+    int bounds = 0, points = 0;
+    const std::function<void(const Json&)> visit = [&](const Json& node) {
+        if (node.is_object()) {
+            const auto start = node.find("start");
+            const bool isStart = start != node.end() && start->is_object() && start->contains("maximum");
+            if (isStart) {
+                require(start->at("maximum").get<int>() == int(catalog.starts.size()) - 1,
+                        "the request schema's start index stops at the last departure");
+                ++bounds;
+            }
+            // Its lat and lon (warp, route) reach wherever the start map can pan: every play region.
+            const auto lat = node.find("lat"), lon = node.find("lon");
+            const bool isPoint = isStart && lat != node.end() && lon != node.end() && lat->is_object() &&
+                                 lon->is_object() && lat->contains("maximum") && lon->contains("maximum");
+            if (isPoint) {
+                require(lat->at("minimum").get<double>() <= PAN_BOX.minLat &&
+                            lat->at("maximum").get<double>() >= PAN_BOX.maxLat &&
+                            lon->at("minimum").get<double>() <= PAN_BOX.minLon &&
+                            lon->at("maximum").get<double>() >= PAN_BOX.maxLon,
+                        "the request schema's lat and lon hold the start map's pan box");
+                ++points;
+            }
+        }
+        if (node.is_structured())
+            for (const auto& child : node)
+                visit(child);
+    };
+    visit(request);
+    require(bounds == 2 && points == 2, "the request schema bounds start and the point in warp and route");
 }
 
 void checkSearch() {
@@ -491,7 +535,7 @@ void checkUntouchedStart(const Catalog& catalog, const City& city) {
     require(saved.startPoint && saved.startPoint->lat == 35.65494 &&
                 saved.home.name == "港区芝公園四丁目 付近",
             "starting again at a map start keeps it to be saved");
-    saved.dropStart();
+    saved.dropStart(saved.home.p);
     require(!saved.startPoint && saved.home.name == catalog.starts.front().name,
             "a map start with no road nearby falls back to the listed start");
 }
@@ -557,4 +601,234 @@ void checkStartMap(const Catalog& catalog, const City& city) {
     checkUntouchedStart(catalog, city);
     checkStartSaving(catalog, city);
     checkDeparture(catalog, city);
+}
+
+// 06-3: 広域地図 (wideMap.ts) on the Game.
+namespace {
+Spot wideSpot(const char* name, double lat, double lon) {
+    return {name, "test", "", "", lat, lon};
+}
+void checkWideSpots() {
+    // tests/wideMap.test.ts: a station from z12, a café from z15, a tower from z10.
+    const std::array spots{wideSpot("東京", 35.68124, 139.76712), wideSpot("喫茶店", 35.6813, 139.7672),
+                           wideSpot("東京タワー", 35.65858, 139.74543)};
+    const std::array<SpotStyle, 3> styles{SpotStyle{0, 4, 12}, SpotStyle{0, 4, 15}, SpotStyle{0, 4, 10}};
+    const auto drawn = [&](double zoom) {
+        string names;
+        for (size_t i = 0; i < spots.size(); ++i)
+            if (drawnAt(styles[i], zoom))
+                names += spots[i].name + ",";
+        return names;
+    };
+    require(
+        drawn(10) == "東京タワー," && drawn(13) == "東京,東京タワー," &&
+            drawn(15) == "東京,喫茶店,東京タワー,",
+        "the open-data spots are drawn only zoomed in, the stations from z12, the landmarks from the widest");
+    const View far{35.68, 139.76, 13, 800, 600};
+    const auto cafe = toScreen(far, spots[1].lat, spots[1].lon);
+    require(spotAt(far, spots, styles, cafe.x, cafe.y) == 0,
+            "a tap on a dot not drawn at the zoom picks the drawn station beside it");
+    View zoomed = far;
+    zoomed.lat = spots[1].lat;
+    zoomed.lon = spots[1].lon;
+    zoomed.zoom = 18;
+    const auto close = toScreen(zoomed, spots[1].lat, spots[1].lon);
+    require(spotAt(zoomed, spots, styles, close.x, close.y) == 1, "zoomed in, the café's own dot is picked");
+    require(spotAt(far, spots, styles, 5, 5) == -1, "a tap nowhere near a drawn dot picks nothing");
+    for (const bool ccd : {false, true})
+        require(keyAction(31, ccd, true) == Action::WideMap && keyAction(31, ccd) == Action::MiniMap,
+                "Shift+O opens 広域地図 and O alone the small map, in both layouts");
+    // The lists' distance is the Web's sphere: 東京 to 東京タワー as haversineMeters gives it.
+    const double metres = haversineMeters(35.68124, 139.76712, 35.65858, 139.74543);
+    require(near(metres, 3191.8333036362287, 1e-6) && distanceText(metres) == "3.2 km",
+            "a place's distance is the great circle on the mean sphere, written as the lists write it");
+}
+void checkWideOpening(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::WideMap);
+    require(game.screen == Screen::Title, "広域地図 does not open from the title");
+    game.action(Action::Start);
+    game.action(Action::WideMap);
+    const auto& m = game.mapScreen;
+    const auto car = unproject(game.position());
+    require(game.screen == Screen::WideMap && game.previous == Screen::Road && m.wide &&
+                m.view.zoom == OPEN_ZOOM && near(m.view.lat, car.lat, 1e-9) &&
+                near(m.view.lon, car.lon, 1e-9) && !m.chosen && game.query.empty() && !game.playing(),
+            "it opens on the car at the opening zoom, nothing chosen, the game held under it");
+    game.layMap(800, 500);
+    game.mapZoom(-OPEN_ZOOM + MIN_ZOOM);
+    int landmarks = 0;
+    for (const auto& l : catalog.landmarkSpots) {
+        const auto p = toScreen(m.view, l.lat, l.lon);
+        landmarks += int(p.x >= 0 && p.y >= 0 && p.x <= 800 && p.y <= 500);
+    }
+    require(game.mapSpotsShown() == landmarks && landmarks > 0, "at z10 the landmarks alone are drawn");
+    game.action(Action::Back);
+    require(game.screen == Screen::Road, "Back from the map goes back to the road");
+    game.action(Action::Pause);
+    game.action(Action::StartMap);
+    require(game.mapScreen.view.zoom == START_ZOOM, "the start map keeps its own zoom");
+    game.action(Action::Back);
+    game.action(Action::WideMap);
+    require(game.screen == Screen::WideMap && game.previous == Screen::Paused && m.view.zoom == MIN_ZOOM,
+            "reopened (from the pause), it is at the zoom it was left at, whatever the start map did");
+    game.action(Action::Back);
+    require(game.screen == Screen::Paused, "Back goes back to the pause it was opened from");
+}
+void checkWideChoices(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::Start);
+    game.action(Action::Pause);
+    game.action(Action::WideMap);
+    game.layMap(800, 500);
+    auto& m = game.mapScreen;
+    const auto& tower = catalog.landmarkSpots.front();
+    game.action(Action::SetDestination);
+    require(game.screen == Screen::WideMap && !game.mission,
+            "with nothing chosen the destination does nothing");
+    game.mapCentre(tower.lat, tower.lon, 16);
+    game.mapTap(400, 250);
+    require(m.chosen && m.chosen->name == tower.name, "a tap on a landmark's dot chooses it");
+    game.action(Action::SetDestination);
+    require(game.screen == Screen::Paused && game.mission && game.mission->destination.name == tower.name &&
+                game.mission->seconds == 0 &&
+                distance(game.mission->destination.p, project(tower.lon, tower.lat)) < .1f,
+            "the destination is the place chosen, untimed, and a pause it was opened from stays");
+    // ここへ移動: the car goes, 自宅 and the guidance stay; walking and the pilot end.
+    game.action(Action::Resume);
+    game.walking = true;
+    game.automatic = true;
+    const auto homeName = game.home.name;
+    const auto homeAt = game.home.p;
+    game.action(Action::WideMap);
+    game.mapCentre(35.6713, 139.7661, MAX_ZOOM);
+    game.mapTap(400, 250);
+    require(m.chosen && m.chosen->kind == text::wideMap_kind_point && m.chosen->name == "中央区銀座四丁目",
+            "a tap in a town picks the point, named by its ward and town");
+    game.action(Action::WarpHere);
+    require(game.screen == Screen::Road && game.relocation && game.relocation->name == "中央区銀座四丁目" &&
+                game.home.name == homeName && game.home.p == homeAt && !game.walking && !game.automatic &&
+                game.mission && game.mission->destination.name == tower.name,
+            "ここへ移動 relocates the car and keeps 自宅 and the guidance, ending the walk and the pilot");
+    // In a taxi nothing moves.
+    Game riding(catalog, city);
+    riding.action(Action::Start);
+    riding.parked = riding.driver;
+    riding.warpTo({project(139.7661, 35.6713), "銀座", "point", ""});
+    require(!riding.relocation && riding.parked && riding.notice == text::toast_warpInTaxi,
+            "in a taxi ここへ移動 only says it cannot");
+    // A relocation elsewhere that finds no road leaves a map start as it is.
+    Game started(catalog, city);
+    started.departFrom({project(139.74798, 35.65494), "港区芝公園四丁目 付近", "point", ""}, 0,
+                       LatLon{35.65494, 139.74798});
+    started.dropStart(project(139.7661, 35.6713));
+    require(started.startPoint && started.home.name == "港区芝公園四丁目 付近",
+            "a failed ここへ移動 does not drop the start chosen on the map");
+    // The sea: nothing chosen and the Web's sentence.
+    game.action(Action::WideMap);
+    game.mapCentre(35.62, 139.80, 16);
+    game.mapTap(400, 250);
+    require(!m.chosen && m.message == text::wideMap_outside, "a tap on the sea chooses nothing and says why");
+}
+void checkWidePlaces(const Catalog& catalog) {
+    const auto& list = catalog.warpPlaces;
+    const auto count = [&](const char* kind) {
+        return std::count_if(list.begin(), list.end(), [&](const Spot& s) { return s.kind == kind; });
+    };
+    const auto police = readJson(catalog.root / "data" / "police.json");
+    require(count(text::warp_kind_policeStation) == std::ptrdiff_t(police.at("stations").size()) &&
+                count(text::warp_kind_licenseCenter) == std::ptrdiff_t(police.at("centres").size()),
+            "every police station and licence centre of police.json can be searched");
+    std::set<string> wards;
+    for (const auto& s : list)
+        if (s.kind == text::warp_kind_ward)
+            wards.insert(s.name);
+    require(wards.size() == 23 && wards.contains("千代田区") && wards.contains("江戸川区"),
+            "the 23 wards can be searched, each at its spots' middle");
+    for (const auto& s : list)
+        for (const auto& word : catalog.operatorWords)
+            require(s.name.find(word) == string::npos && s.aka.find(word) == string::npos,
+                    "no place's name keeps an operator's real name (AGENTS.md)");
+    require(std::count_if(list.begin(), list.end(),
+                          [](const Spot& s) { return s.kind == text::warp_kind_landmark; }) ==
+                std::ptrdiff_t(catalog.landmarkSpots.size()),
+            "the landmarks are searched as the 移動 list has them");
+    const auto bridge = std::find_if(catalog.landmarkSpots.begin(), catalog.landmarkSpots.end(),
+                                     [](const Spot& s) { return s.name == "レインボーブリッジ"; });
+    require(bridge != catalog.landmarkSpots.end() && near(bridge->lat, 35.6391198, 1e-9),
+            "a landmark with warpAt is gone to there, not at its model");
+    Finder finder(list);
+    const auto found = finder.find("丸の内 警察署", SEARCH_LIMIT);
+    require(!found.empty() && list[found.front()].name == "丸の内警察署",
+            "a police station is found by its name");
+}
+bool offers(const Overlay& ui, Action action) {
+    return std::any_of(ui.regions().begin(), ui.regions().end(),
+                       [&](const Button& b) { return b.action == action; });
+}
+void checkWideScreen(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::Start);
+    game.action(Action::Pause);
+    require(keyPassed(game, keyAction(31, game.prefs.ccd, true)),
+            "the desktop passes Shift+O on from the pause, so it opens 広域地図 there too");
+    Overlay ui;
+    ui.draw(game, 1920, 1080);
+    require(offers(ui, Action::WideMap), "the pause offers 広域地図");
+    // As the desktop does: a click on the pause's button opens it.
+    const auto& buttons = ui.regions();
+    const auto button = std::find_if(buttons.begin(), buttons.end(),
+                                     [](const Button& b) { return b.action == Action::WideMap; });
+    const auto canvas = ui.canvas();
+    ui.activate(game, button->bounds.midX() / canvas.w, button->bounds.midY() / canvas.h);
+    require(game.screen == Screen::WideMap && game.previous == Screen::Paused,
+            "the pause's button opens the map");
+    require(!keyPassed(game, Action::WideMap) && !keyPassed(game, Action::Warp) &&
+                keyPassed(game, Action::Back),
+            "on the map the desktop swallows the keys of other pages and passes the ones that leave it");
+    ui.draw(game, 1920, 1080);
+    require(offers(ui, Action::MapHere) && !offers(ui, Action::SetDestination) &&
+                !offers(ui, Action::WarpHere),
+            "◎ is always there; the two ways on cannot be pressed until a place is chosen");
+    const auto [w, h] = ui.atlasSize();
+    game.layMap(w, h);
+    const auto& tower = catalog.landmarkSpots.front();
+    game.mapCentre(tower.lat, tower.lon, 16);
+    game.mapTap(w / 2, h / 2);
+    ui.draw(game, 1920, 1080);
+    require(offers(ui, Action::SetDestination) && offers(ui, Action::WarpHere),
+            "a chosen place enables both");
+    for (const auto& b : ui.regions())
+        require(b.bounds.x >= 0 && b.bounds.y >= 0 && b.bounds.x + b.bounds.w <= canvas.w &&
+                    b.bounds.y + b.bounds.h <= canvas.h,
+                "every control of the map fits the virtual canvas");
+    const auto go = std::find_if(ui.regions().begin(), ui.regions().end(),
+                                 [](const Button& b) { return b.action == Action::SetDestination; });
+    ui.activate(game, go->bounds.midX() / canvas.w, go->bounds.midY() / canvas.h);
+    require(game.mission && game.mission->destination.name == tower.name && game.screen == Screen::Paused,
+            "a click on ここを目的地にする sets the destination and goes back to the pause");
+    // Characters, each as wide as the type at most (full-width kana and kanji), so the hint's width
+    // here is the most it can take.
+    const auto glyphs = [](std::string_view text) {
+        return std::count_if(text.begin(), text.end(), [](char c) { return (c & 0xc0) != 0x80; });
+    };
+    const float hintWidth = glyphs(text::wideMap_hint) * 14.f;
+    for (const auto [width, height] : {std::pair{1920, 1080}, {1512, 982}, {1440, 1080}, {1100, 860}}) {
+        const auto size = logicalSize(width, height);
+        const auto layout = atlasLayout(size.w, size.h, true);
+        require(layout.chosen.w >= hintWidth,
+                "広域地図's chosen line holds the whole hint unsqueezed on 16:9, 16:10 and 4:3 windows");
+        require(layout.chosen.y >= layout.go.y + layout.go.h &&
+                    layout.chosen.y + layout.chosen.h <= layout.map.y,
+                "the line lies between the toolbar and the map, over neither");
+    }
+}
+} // namespace
+
+void checkWideMap(const Catalog& catalog, const City& city) {
+    checkWideScreen(catalog, city);
+    checkWideSpots();
+    checkWideOpening(catalog, city);
+    checkWideChoices(catalog, city);
+    checkWidePlaces(catalog);
 }

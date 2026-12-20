@@ -1,6 +1,7 @@
 #pragma once
 #include "Atlas.hpp"
 #include "Core.hpp"
+#include "ExpresswaySpots.hpp"
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
@@ -52,6 +53,11 @@ struct Catalog {
     vector<Place> starts;
     vector<string> attribution;
     vector<string> operatorWords;
+    // The named places of the expressway to move to (入口・出口・路線), from every tile of
+    // data/expressway as the Web's list reads them (expresswayWarp.ts fetchExpresswayTiles).
+    vector<DeckSpot> expressway;
+    // roadNames.ts routeName over operatorWords.
+    std::optional<string> routeName(const string& text) const;
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
     // a species with no model (palms, bamboo).
     vector<std::optional<season::TreeKind>> treeKinds;
@@ -66,6 +72,14 @@ struct Catalog {
     vector<Category> categories;
     // places[0, poiCount) are pois.json's spots; destinations.json's follow.
     size_t poiCount = 0;
+    // 広域地図's places in the data's own degrees (a projected float would move them by centimetres):
+    // the landmarks to go to (landmarkEntry.ts landmarkPlaces: warpAt for the model's place, without
+    // excludeFromWarp), pois.json's spots (poiSpots[i] is places[i]), and what 移動 searches
+    // (main.ts warpPlaces): landmarks, wards, 運転免許試験場, 警察署, spots and destinations.
+    vector<atlas::Spot> landmarkSpots, poiSpots, warpPlaces;
+    // The 都市高速's entrances as 広域地図 dots: none until its 移動 spots (expresswayPlaces) are
+    // ported, when they fill this and the map draws them in green from z12.
+    vector<atlas::Spot> entrances;
     string display(string text) const;
     // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
     // first use: every CLI start builds a catalog, few draw a map.
@@ -109,6 +123,10 @@ struct DEM {
 };
 struct Survey {
     vector<std::shared_ptr<const Block>> blocks;
+    // PLATEAU's road tiles over the inner 5×5 (Stream::load), the inner nine of them also in `blocks`:
+    // what the 電柱 read the 車道部 from, so a City rebuilt round a centre up to recentreDistance off
+    // reads the same 車道部 under every pole it draws (UtilityPoles.cpp offRoadway).
+    vector<std::shared_ptr<const Block>> poleRoads;
     vector<std::shared_ptr<const DEM>> terrain;
     vector<std::shared_ptr<const vector<Building>>> models;
     float height(Point p) const;
@@ -173,6 +191,8 @@ struct Road {
     bool stopForward = false, stopBack = false, posted = false;
     bool parking = false, stopping = false, noUturn = false, slow = false;
     int closure = 0;
+    // The chunk of City::decks a deck piece was cut from; -1 off the expressway.
+    int chunk = -1;
     bool closed() const { return closure != 0; }
     float length() const { return distance(a, b); }
     Point direction(int sign = 1) const { return unit(b - a) * sign; }
@@ -422,6 +442,8 @@ struct City {
     vector<RailSpan> rails;
     vector<RailPier> piers;
     vector<DeckPier> deckPiers;
+    // The chunks, runs and entrances of the expressway tiles read for this city (Road::chunk).
+    DeckIndex decks;
     void buildDeckPiers(std::span<const DeckPier> candidates);
     Grid spans{24}, roofs{32}, buildingGrid{35}, viaducts{32};
     bool inBuilding(Point p, float y) const;
@@ -439,6 +461,9 @@ struct City {
     float terrainHeight(Point p) const;
     float surfaceHeight(Point p) const;
     Grid obstacles{30}, surfaces{24}, junctions{40};
+    // survey.poleRoads' road areas, for surveyedRoadway().
+    vector<Polygon> surveyedRoads;
+    Grid surveyedRoadGrid{24};
     vector<Building> buildings;
     string district;
     // A synthetic road needs an empty scene. Replacing just the graph
@@ -452,6 +477,10 @@ struct City {
     float roadHeight(Point p, float last, std::optional<int> layer = {}) const;
     bool onSidewalk(Point p) const;
     std::optional<Feature::Kind> surfaceAt(Point p) const;
+    // Within PLATEAU's 車道部 or 車道交差部 and outside its 歩道部 and 島, as survey.poleRoads draw them
+    // (not the City's polygons, which hold the inner nine tiles alone, the planned sidewalks and the
+    // signal islands).
+    bool surveyedRoadway(Point p) const;
     float junctionGap(Point p) const;
     float roadGap(Point p) const;
     bool blocked(Point p, float height, float r) const;

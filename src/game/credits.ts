@@ -166,6 +166,12 @@ export function renderCredits(
   const odblUrl = new URL(`${import.meta.env.BASE_URL}data/signals/LICENSE.txt`, location.href).href;
   const routesOdblUrl = new URL(`${import.meta.env.BASE_URL}data/routes/LICENSE.txt`, location.href).href;
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
+  const plazasOdblUrl = new URL(`${import.meta.env.BASE_URL}data/station-plazas.LICENSE.txt`, location.href)
+    .href;
+  const crossingsOdblUrl = new URL(
+    `${import.meta.env.BASE_URL}data/level-crossings.LICENSE.txt`,
+    location.href,
+  ).href;
   const chainOdblUrl = new URL(`${import.meta.env.BASE_URL}data/chainspots.LICENSE.txt`, location.href).href;
   const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
   const woodsOdblUrl = new URL(`${import.meta.env.BASE_URL}data/woods/LICENSE.txt`, location.href).href;
@@ -191,7 +197,8 @@ export function renderCredits(
   const software =
     "Sky and tone mapping adapted from three.js (MIT) / Earcut (ISC) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
     "  Rapier (Apache License 2.0, Copyright 2020 Dimforge EURL) / Zod (MIT) / Draco (Apache License 2.0, Google) /\n" +
-    "  LiteRT-LM (Apache License 2.0, Google) / sanoTTS-jp (MIT) / sanoTTS Web (GPL-3.0-or-later)";
+    "  LiteRT-LM (Apache License 2.0, Google) / chibi-runtime, chibi-tts, chibi-yomi (Apache License 2.0, Simulacra) /\n" +
+    "  sanoTTS-jp (MIT) / sanoTTS Web (GPL-3.0-or-later)";
   const isJapanese = getLocale() === "ja";
   // The licence asks for its notice as written; in English and Chinese, say why it stays Japanese.
   const ttsVerbatim = isJapanese ? "" : `<p class="sub">${text("credits.tts.verbatim")}</p>`;
@@ -210,6 +217,7 @@ export function renderCredits(
     })),
     text("credits.plateau.drawn"),
   )}
+  ${required("credits.plateau.zones")}
   ${text("credits.plateau.terms", {
     policy: link("https://www.mlit.go.jp/plateau/site-policy/", t("credits.link.plateauPolicy")),
   })}
@@ -267,7 +275,11 @@ export function renderCredits(
   ${text("credits.destinations.extract", {
     geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
   })}
-  ${odbl(destOdblUrl)}</p>
+  ${odbl(destOdblUrl)}
+  ${text("credits.destinations.plazas")}
+  ${odbl(plazasOdblUrl)}
+  ${text("credits.destinations.levelCrossings")}
+  ${odbl(crossingsOdblUrl)}</p>
 
   <h3>${text("credits.h.chainSpots")}</h3>
   <p>${osm()}
@@ -388,7 +400,12 @@ export function renderCredits(
   <p>${text("credits.rules")}</p>
 
   <h3>${text("credits.h.tts")}</h3>
-  <p>${text("credits.tts.intro", { sano: link("https://github.com/ayutaz/sanoTTS-jp", "sanoTTS-jp"), sanoOther: link("https://github.com/Ampixa/sanoTTS", "sanoTTS") })}
+  <p>${text("credits.tts.intro", {
+    chibi: link("https://github.com/simulacra-inc/chibi-tts", "chibi-tts"),
+    yomi: link("https://github.com/simulacra-inc/chibi-yomi", "chibi-yomi"),
+    sano: link("https://github.com/ayutaz/sanoTTS-jp", "sanoTTS-jp"),
+    sanoOther: link("https://github.com/Ampixa/sanoTTS", "sanoTTS"),
+  })}
   ${text("credits.tts.files", {
     model: link(ttsUrl("LICENSE-MODEL.md"), t("credits.link.modelLicense")),
     notice: link(ttsUrl("NOTICE.txt"), "NOTICE"),

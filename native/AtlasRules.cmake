@@ -10,6 +10,7 @@ read_rules(mapConfig config)
 read_rules(mapNames game/roadNames)
 read_rules(mapScript main)
 read_rules(words i18n/ja)
+read_rules(ellipsoid geo/ellipsoid)
 
 set(header "#pragma once\nnamespace tokyo::atlas {\n")
 string(APPEND header "struct LatLonBox { double minLat, maxLat, minLon, maxLon; };\n"
@@ -21,7 +22,9 @@ string(APPEND header "struct LatLonBox { double minLat, maxLat, minLon, maxLon; 
     "struct StartEntrance { const char* name; double lat, lon; };\n"
     "struct StartStation { const char* name; const char* ward; double lat, lon; };\n"
     "struct PlayRegion { const char* id; LatLonBox box; };\n"
-    "struct Label { const char* id; const char* text; };\n")
+    "struct Label { const char* id; const char* text; };\n"
+    "struct Badge { float r; unsigned ring; float width; };\n"
+    "struct CarMark { float r; unsigned fill; float fillAlpha; unsigned color; float width; };\n")
 
 # Latitudes and longitudes are compared to 1e-5° (startPoint.ts isSamePoint): a float would lose that.
 macro(real name source pattern)
@@ -183,6 +186,42 @@ if(NOT found)
 endif()
 atlas_colour(colour "${CMAKE_MATCH_1}")
 string(APPEND header "inline constexpr unsigned TARGET_BADGE = ${colour};\n")
+string(REGEX MATCH "const HOME_BADGE = \"(#[0-9a-fA-F]+)\";" found "${wideMap}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read HOME_BADGE from wideMap")
+endif()
+atlas_colour(colour "${CMAKE_MATCH_1}")
+string(APPEND header "inline constexpr unsigned HOME_BADGE = ${colour};\n")
+string(REGEX MATCH "const BADGE = [{] r: ([0-9]+), ring: \"(#[0-9a-fA-F]+)\", width: ([0-9.]+) [}] as const;" found
+    "${wideMap}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read BADGE from wideMap")
+endif()
+set(radius "${CMAKE_MATCH_1}")
+set(width "${CMAKE_MATCH_3}")
+atlas_colour(colour "${CMAKE_MATCH_2}")
+string(APPEND header "inline constexpr Badge BADGE{${radius}, ${colour}, ${width}};\n")
+string(REGEX MATCH "const SPOT_RING = [{] color: \"(#[0-9a-fA-F]+)\", width: ([0-9.]+) [}] as const;" found
+    "${wideMap}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read SPOT_RING from wideMap")
+endif()
+set(width "${CMAKE_MATCH_2}")
+atlas_colour(colour "${CMAKE_MATCH_1}")
+string(APPEND header "inline constexpr Stroke SPOT_RING{${colour}, ${width}f};\n")
+string(REGEX MATCH
+    "const CAR_MARK = [{] r: ([0-9]+), fill: \"(#[0-9a-fA-F]+)\", fillAlpha: ([0-9.]+), color: \"(#[0-9a-fA-F]+)\", width: ([0-9.]+) [}] as const;"
+    found "${wideMap}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read CAR_MARK from wideMap")
+endif()
+set(radius "${CMAKE_MATCH_1}")
+set(alpha "${CMAKE_MATCH_3}")
+set(width "${CMAKE_MATCH_5}")
+atlas_colour(fill "${CMAKE_MATCH_2}")
+atlas_colour(colour "${CMAKE_MATCH_4}")
+string(APPEND header "inline constexpr CarMark CAR_MARK{${radius}, ${fill}, ${alpha}f, ${colour}, ${width}};\n")
+real(MEAN_EARTH_M ellipsoid "export const MEAN_EARTH_M = ([0-9]+[.]?[0-9]*);")
 extract(NOT_PREFIX placeSearch "const NOT_PREFIX = ([0-9]+);")
 
 # Only the tile address: the request itself (User-Agent, timeouts) is the app's own.
@@ -231,7 +270,7 @@ if(NOT found)
 endif()
 atlas_text(operatorName "${CMAKE_MATCH_1}")
 string(APPEND header "namespace text {\n")
-set(keys start.default start.picked start.pickedNear toolbar.wideMap help.wideMap)
+set(keys start.default start.picked start.pickedNear toolbar.wideMap help.wideMap toast.warpInTaxi)
 # Any key of the group, then a stop for one that is no C++ name: matching only the names that are
 # would drop a key with a hyphen unseen.
 foreach(group startMap wideMap warp[.]kind)
@@ -304,22 +343,23 @@ foreach(row IN LISTS entrances)
 endforeach()
 string(APPEND header "};\n")
 # The other regions' stations to start at (千葉駅), listed with pois.json's. A ward is written as
-# playArea.ts's constant (CHIBA_CHUO_WARD) or as text; the constant is resolved here.
+# playArea.ts's constant (CHIBA_CHUO_WARD) or as text; the constant is resolved here. The Web's
+# `key` (its label's message key for the top-level entry) is skipped: the app labels it by name.
 string(REGEX MATCH "export const START_STATIONS[^=]*= [[]([^]]+)[]];" found "${startPoint}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read START_STATIONS from startPoint")
 endif()
 atlas_rows(stations "${CMAKE_MATCH_1}"
-    "[{] name: \"[^\";]+\", ward: ([A-Z0-9_]+|\"[^\";]+\"), lat: [0-9.]+, lon: [0-9.]+ [}]"
+    "[{] name: \"[^\";]+\",( key: \"[^\";]+\",)? ward: ([A-Z0-9_]+|\"[^\";]+\"), lat: [0-9.]+, lon: [0-9.]+ [}]"
     "START_STATIONS in startPoint")
 string(APPEND header "inline constexpr StartStation START_STATIONS[] = {\n")
 foreach(row IN LISTS stations)
-    string(REGEX MATCH "name: \"([^\"]+)\", ward: ([A-Z0-9_]+|\"[^\"]+\"), lat: ([0-9.]+), lon: ([0-9.]+)" found
-        "${row}")
+    string(REGEX MATCH "name: \"([^\"]+)\",( key: \"[^\"]+\",)? ward: ([A-Z0-9_]+|\"[^\"]+\"), lat: ([0-9.]+), lon: ([0-9.]+)"
+        found "${row}")
     set(name "${CMAKE_MATCH_1}")
-    set(ward "${CMAKE_MATCH_2}")
-    set(lat "${CMAKE_MATCH_3}")
-    set(lon "${CMAKE_MATCH_4}")
+    set(ward "${CMAKE_MATCH_3}")
+    set(lat "${CMAKE_MATCH_4}")
+    set(lon "${CMAKE_MATCH_5}")
     if(ward MATCHES "^\"(.+)\"$")
         set(ward "${CMAKE_MATCH_1}")
     else()

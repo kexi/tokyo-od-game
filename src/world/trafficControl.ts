@@ -62,6 +62,8 @@ import {
   SIGNAL_SNAP_M,
 } from "../signals/siting";
 import { log } from "../log";
+import { crossingState, type CrossingState } from "./levelCrossingCycle";
+import type { PlacedCrossing } from "./levelCrossingPlace";
 import {
   OnDemandRun,
   crossedBy,
@@ -97,12 +99,15 @@ export type Approach = {
   seg: Segment;
   dir: 1 | -1; // travel direction (1 = from → to), the TrafficAI convention
   at: number; // stop position along that travel direction
-  kind: "signal" | "stop";
+  /** A signal, a 一時停止 (止まれ, 第43条), or the stop before a 踏切 (第33条第1項, `rail`). */
+  kind: "signal" | "stop" | "rail";
   /**
    * What the stop line is short of: a junction (the node at the segment's end; 一時停止 too), or
    * a 単路 crossing's crosswalk in the segment's middle (`node` is then the crosswalk's middle).
    */
-  site: "junction" | "crossing";
+  site: "junction" | "crossing" | "rail";
+  /** The 踏切 a `rail` approach stops short of (levelCrossingPlace.ts), null for the others. */
+  rail: PlacedCrossing | null;
   controller: Controller | null;
   axis: 0 | 1;
   /** The plan's signal group the approach's heads belong to (the plan's choice, assign.ts). */
@@ -173,6 +178,17 @@ type Controller = {
   /** 音響式 by OSM traffic_signals:sound on the controller's own nodes: on, off, or not tagged. */
   sound: boolean | null;
 };
+
+/** A signal's stop line this near (m) a 踏切's on the same street and way runs the crossing. */
+const RAIL_SIGNAL_M = 30;
+
+const OPEN_CROSSING: CrossingState = crossingState("", 0, { hasArms: false, hasAlarm: false });
+
+/** A 踏切's state at game time `seconds`: open where a signal runs it, else its cycle. */
+export function railCrossingState(c: PlacedCrossing | null, seconds: number): CrossingState {
+  if (!c || c.signalled) return OPEN_CROSSING;
+  return crossingState(c.id, seconds, c.gear);
+}
 
 /** The default plan (src/signals/plan.ts twoPhase), the compiled one assign.ts shares. */
 const TWO_PHASE = planForJunction([]).plan;
@@ -447,6 +463,11 @@ export class TrafficControl {
    * The one place controller state outlives a rebuild.
    */
   private readonly runs = new Map<string, OnDemandRun | ScheduledRun>();
+  /**
+   * The 踏切 placed on the next network's graph (main.ts, levelCrossingPlace.ts): setNetwork gives
+   * each a stop (buildRailCrossings). Set before setNetwork; [] where none are near.
+   */
+  levelCrossings: PlacedCrossing[] = [];
   /** Right-turn arrows the junctions' templates dropped (scramble, 時差式), for the summary log. */
   private droppedArrows = 0;
   private plates: Mesh[] = [];
@@ -520,6 +541,7 @@ export class TrafficControl {
     const signalled = this.buildSignals(graph, regs, tagged, crossings.byCrossing);
     this.buildCrossingSignals(graph, crossings.plans, crossings.skipped);
     this.buildStops(graph, regs, signalled);
+    this.buildRailCrossings(graph);
     for (const ap of this.approaches) {
       const list = this.bySegment.get(ap.seg.id) ?? [];
       list.push(ap);
@@ -1361,6 +1383,51 @@ export class TrafficControl {
     }
   }
 
+  /**
+   * The stop before each 踏切 (levelCrossings, placed by main.ts on this graph): a `rail` approach at
+   * each of its stop lines, aimed at the crossing's middle. Where a signal's stop line for the same
+   * street and way stands within RAIL_SIGNAL_M of it, road traffic there obeys the signal (第33条第1項
+   * ただし書, 東急世田谷線 at 若林): the crossing is `signalled`, takes no stop and shows no cycle.
+   */
+  private buildRailCrossings(graph: RoadGraph): void {
+    for (const c of this.levelCrossings) {
+      const isUnderSignal = c.stops.some((st) =>
+        this.approaches.some(
+          (ap) =>
+            ap.kind === "signal" &&
+            ap.seg === st.seg &&
+            ap.dir === st.dir &&
+            Math.abs(ap.at - st.at) < RAIL_SIGNAL_M,
+        ),
+      );
+      c.signalled = isUnderSignal;
+      if (isUnderSignal) continue;
+      for (const st of c.stops) {
+        const ap = this.approach(graph, st.seg, st.dir, st.at, "rail", null, 0);
+        const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5);
+        ap.site = "rail";
+        ap.rail = c;
+        ap.node = c.centre.clone();
+        ap.toNodeM = Math.hypot(c.centre.x - mid.x, c.centre.z - mid.z);
+        ap.exitM = ap.toNodeM + (c.barrierHi - c.barrierLo) / 2 + 10;
+        this.approaches.push(ap);
+      }
+    }
+  }
+
+  /**
+   * The 踏切 `c`'s state now (the controllers' clock, update): its cycle (levelCrossingCycle.ts), or
+   * always open where a signal runs it.
+   */
+  crossingStateOf(c: PlacedCrossing): CrossingState {
+    return railCrossingState(c, this.time);
+  }
+
+  /** The state of the 踏切 a `rail` approach stops short of (open for any other approach). */
+  railState(ap: Approach): CrossingState {
+    return railCrossingState(ap.rail, this.time);
+  }
+
   private approach(
     graph: RoadGraph,
     seg: Segment,
@@ -1386,6 +1453,7 @@ export class TrafficControl {
       axis,
       group,
       site: "junction",
+      rail: null,
       node,
       exitM: 25,
       toNodeM: seg.length - at,

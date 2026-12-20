@@ -112,6 +112,10 @@ describe("which streets carry poles (幹線と無電柱化の地区は除く)", 
       [35.681, 139.764],
     );
     expect(inPoleFreeDistrict(139.764, 35.681)?.name).toContain("丸の内");
+    // 千葉駅東口's shopping streets (富士見本通り・栄町仲通り・千葉銀座), undergrounded since 1986.
+    expect(inPoleFreeDistrict(140.1176, 35.61001)?.name).toContain("千葉駅");
+    expect(inPoleFreeDistrict(140.11965, 35.61322)?.name).toContain("千葉駅");
+    expect(inPoleFreeDistrict(140.12148, 35.6096)?.name).toContain("千葉駅");
     const plan = planPoles(new RoadGraph([line], marunouchi));
     expect(plan.poles).toHaveLength(0);
     expect(plan.skipped.district).toBeGreaterThan(0);

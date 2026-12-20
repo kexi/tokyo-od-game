@@ -284,7 +284,7 @@ std::string fold(const std::string& text) {
     return withoutSpaces(out);
 }
 
-Finder::Finder(const std::vector<Spot>& spots) {
+Finder::Finder(std::span<const Spot> spots) {
     folded.reserve(spots.size());
     for (const auto& s : spots) {
         Folded f;
@@ -341,6 +341,13 @@ std::vector<int> searchPlaces(const std::vector<Spot>& spots, const std::string&
     return Finder(spots).find(query, limit);
 }
 
+double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
+    constexpr double deg = pi / 180;
+    const double dLat = (lat2 - lat1) * deg, dLon = (lon2 - lon1) * deg;
+    const double a = std::pow(std::sin(dLat / 2), 2) +
+                     std::cos(lat1 * deg) * std::cos(lat2 * deg) * std::pow(std::sin(dLon / 2), 2);
+    return 2 * MEAN_EARTH_M * std::asin(std::min(1., std::sqrt(a)));
+}
 std::string distanceText(double metres) {
     const double tens = jsRound(metres / 10) * 10;
     std::array<char, 32> text{};
