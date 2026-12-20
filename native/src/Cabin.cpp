@@ -1,4 +1,6 @@
 #include "Cabin.hpp"
+#include "CabinRules.hpp"
+#include "Game.hpp"
 
 namespace tokyo {
 namespace {
@@ -92,5 +94,59 @@ CabinLayout readCabin(const fs::path& root) {
         blade.rOut = radii.y;
     }
     return cabin;
+}
+
+std::array<float, 2> bladeAngles(float swing) {
+    std::array<float, 2> angles{};
+    for (size_t i = 0; i < angles.size(); ++i) {
+        const auto& blade = cabin::WIPER_BLADES[i];
+        angles[i] = (blade.parkDeg + swing * blade.sweepDeg) * float(rad);
+    }
+    return angles;
+}
+
+GlassUniforms glassUniforms(const Frame& frame, const CabinLayout& cabin) {
+    const Mat body = frame.car.body();
+    const auto direction = [&](F3 v) { return extend(simd_normalize(xyz(simd_mul(body, extend(v, 0)))), 0); };
+    // The corner from the eye, turned by the body. The glass is drawn only from the driver's seat
+    // (frame.cockpit), where the camera's eye is the cabin eye on this body, so no seat offset is
+    // added. Not transform(body, origin) − camera.eye: both are kilometres out.
+    const F3 corner = xyz(simd_mul(body, extend(cabin.glass.origin - cabin.eye, 0)));
+    const auto& right = cabin::WIPER_BLADES[0];
+    const auto& left = cabin::WIPER_BLADES[1];
+    const float w = cabin::GLASS_W, h = cabin::GLASS_H;
+    const auto angles = bladeAngles(frame.sweep);
+    return {extend(corner, 0),
+            direction(cabin.glass.u),
+            direction(cabin.glass.v),
+            direction(cabin.glass.normal),
+            F4{w, h, 0, 0},
+            F4{right.pivotU * w, right.pivotV * h, left.pivotU * w, left.pivotV * h},
+            F4{right.rIn, right.rOut, left.rIn, left.rOut},
+            F4{right.parkDeg * float(rad), angles[0], left.parkDeg * float(rad), angles[1]}};
+}
+
+// Seconds of one 間欠 cycle as cockpit.ts counts it: one LO sweep and then a rest.
+constexpr float intermittentCycle = 1 / cabin::WIPER_LO + cabin::WIPER_REST;
+void Driver::advanceWipers(float dt) {
+    constexpr std::array<float, wiperModes> cycles{0, 1 / intermittentCycle, cabin::WIPER_LO,
+                                                   cabin::WIPER_HI};
+    const bool known = wipers >= 0 && wipers < wiperModes;
+    const bool running = wipers > 0;
+    if (running) {
+        wiperPhase = std::fmod(wiperPhase + dt * (known ? cycles[size_t(wipers)] : 0), 1.f);
+        return;
+    }
+    // Switched off: the sweep under way finishes at a cycle a second, then the arms stay parked.
+    wiperPhase = wiperPhase > 0 ? std::fmod(std::min(1.f, wiperPhase + dt), 1.f) : 0;
+}
+float Driver::wiperSwing() const {
+    // 間欠 rests at the bottom between sweeps. Switching into or out of 間欠 mid-cycle jumps the
+    // arms, as the Web cockpit does; not smoothed here, so both editions sweep alike.
+    const bool intermittent = wipers == wiperIntermittent;
+    const float t =
+        intermittent ? std::min(1.f, wiperPhase * intermittentCycle * cabin::WIPER_LO) : wiperPhase;
+    // sin(π) in float is −8.7e-8: clamped so a parked arm reads exactly 0, never a hair below.
+    return std::max(0.f, std::sin(t * pi));
 }
 } // namespace tokyo

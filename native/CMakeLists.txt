@@ -18,6 +18,7 @@ include(EventList.cmake)
 include(StreetRules.cmake)
 include(AtlasRules.cmake)
 include(PhysicsRules.cmake)
+include(CabinRules.cmake)
 include(OpticsRules.cmake)
 
 # Match the Web driver's length allowances (rounded for trucks) and actual model widths.
