@@ -414,8 +414,7 @@
             "drops": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 1000,
-              "description": "Simulated drops (1.6 mm and up when they land), at most 1000"
+              "description": "Simulated drops (1.6 mm and up when they land), at most rainGlass.ts's MAX_DROPS"
             },
             "dropVolumeMm3": {
               "type": "number",

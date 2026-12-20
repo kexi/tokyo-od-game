@@ -16,9 +16,14 @@ const std::array<double, 2> parked{rain::WIPER_BLADES[0].parkDeg * degree,
 RainEnv still(double speed = 0) {
     return {0, speed, parked};
 }
+// Frames dt apart while the summed time is short of `seconds`, as the vitest's float loop counts
+// them. A while loop, not a for over a double: the static analyser rejects float loop counters.
 void run(RainSim& sim, double seconds, const RainEnv& env, double dt = 1. / 60) {
-    for (double t = 0; t < seconds - 1e-9; t += dt)
+    double t = 0;
+    while (t < seconds - 1e-9) {
         sim.step(dt, env);
+        t += dt;
+    }
 }
 // Where a 4 mm drop has slid to after a second of frames dt apart.
 double slidAfterOneSecond(double dt) {
@@ -46,12 +51,14 @@ bool anyNear(const RainSim& sim, std::array<double, 2> p) {
 // The blades through whole strokes (up and back), LO speed, for this long.
 void wipe(RainSim& sim, double seconds, double rainMmH) {
     constexpr double period = 1.5;
-    for (double t = 0; t < seconds - 1e-9; t += 1. / 60) {
+    double t = 0;
+    while (t < seconds - 1e-9) {
         const double swing = std::sin((std::fmod(t, period) / period) * std::numbers::pi);
         RainEnv env{rainMmH, 0, {}};
         for (size_t b = 0; b < env.blades.size(); ++b)
             env.blades[b] = parked[b] + swing * rain::WIPER_BLADES[b].sweepDeg * degree;
         sim.step(1. / 60, env);
+        t += 1. / 60;
     }
 }
 
@@ -124,11 +131,14 @@ void checkDropPhysics() {
     {
         RainSim sim(300, 9);
         int most = 0;
-        for (const double speed : {0., 30.})
-            for (double t = 0; t < 10; t += 1. / 60) {
+        for (const double speed : {0., 30.}) {
+            double t = 0;
+            while (t < 10) {
                 sim.step(1. / 60, {50, speed, parked});
                 most = std::max(most, sim.count);
+                t += 1. / 60;
             }
+        }
         require(most == 300, "a 50 mm/h downpour fills the glass to its cap of drops and never past it");
     }
     {
