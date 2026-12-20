@@ -190,8 +190,9 @@ def build_chiba_port_tower(L):
     pal = L.Palette(modes)
     lamp = {"emission": (1.0, 0.02, 0.01, 1.0), "strength": 20.0}
     obs_light = {"emission": (1.0, 1.0, 1.0, 1.0), "strength": 0.9, "emit_tex": "pt_obs_night.png"}
-    # Half-mirror glass: mostly metallic, so its colour is the tint of the sky it reflects; the
-    # metallicRoughness map makes the frames duller and varies the panes a little.
+    # Half-mirror glass: fully metallic panes (pt_glass_mr.png, PANE_METALLIC), so a face is only the
+    # sky it reflects, tinted by the base colour, and takes no diffuse light; the two faces seen at
+    # once differ as the skies they reflect do. The map makes the frames duller and varies the panes.
     pal.add("PT_Glass", color=0xFFFFFF, tex="pt_glass.jpg", rough_tex="pt_glass_mr.png", roughness=1.0, metallic=1.0)
     pal.add("PT_Obs", {"observation": obs_light}, color=0xFFFFFF, tex="pt_obs.jpg", roughness=0.18, metallic=0.25)
     pal.add("PT_Frame", color=0x4E555C, metallic=0.6, roughness=0.4)
@@ -271,7 +272,7 @@ def build_chiba_port_tower(L):
         near.prism(o, DECK - 0.2, PAVILION_TOP, "PT_Wall", uv_side=(4.0, 0.0, 4.0), cap_top="PT_Roof")
 
     # far: the shaft in three parts and the podium as a block
-    pal.add("PT_FarGlass", color=0x7096C0, metallic=0.75, roughness=0.12)  # pt_glass.jpg's tint
+    pal.add("PT_FarGlass", color=0x7096C0, metallic=1.0, roughness=0.12)  # pt_glass.jpg's tint, PANE_METALLIC
     pal.add("PT_FarObs", {"observation": lit((0.55, 0.47, 0.36))}, color=0x404C58, roughness=0.3)
     pal.add("PT_FarLamp", {m: lamp for m in modes}, color=0x601010, roughness=0.3)
     pal.add("PT_FarPodium", color=0xB8B4AA, roughness=0.9)
@@ -355,7 +356,7 @@ BUILDERS = {
 
 # Review views (eye, target, lens mm, resolution): from the park (the reference photograph's spot,
 # SE), from the north car park, the top, and far away (the far LOD).
-_PARK = to_model(140.099066, 35.599405)  # where the reference photograph was taken (views/chiba.json)
+_PARK = to_model(140.09861, 35.598713)  # where the reference photograph was taken (views/chiba.json, 160° / 200 m)
 _NORTH = to_model(140.0978, 35.6016)  # the car park north of the podium
 _EAST = to_model(140.0992, 35.6003)  # the plaza east of it
 PREVIEW_VIEWS = {
