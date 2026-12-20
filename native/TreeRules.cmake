@@ -252,6 +252,42 @@ string(APPEND header "// An added row's neighbourhood (degrees) and the kinds' n
     "inline constexpr double streetGridLon = ${gridLon}, streetGridLat = ${gridLat};\n"
     "inline constexpr const char* roadKinds[] = {\"${CMAKE_MATCH_1}\", \"${CMAKE_MATCH_2}\", \"${CMAKE_MATCH_3}\"};\n")
 
+# TREE_SPEC: the size each crown's model is made to, in TREE_FORMS order; STRETCH: how far a model is
+# stretched across against its height (treeScale), and the spread of a tree the survey gives none.
+tree_capture(specBlock treeSpec "export const TREE_SPEC: Record<TreeForm, FormSpec> = [{]([^;]*)[}];")
+string(REGEX REPLACE "//[^\n]*" "" specBlock "${specBlock}")
+set(specPattern "([a-z]+): [{] height: ([0-9.]+), spread: ([0-9.]+), crownBase: ([0-9.]+), trunk: ([0-9.]+),? [}]")
+string(REGEX MATCHALL "${specPattern}" specRows "${specBlock}")
+string(REGEX REPLACE "${specPattern}" "" rest "${specBlock}")
+string(REGEX REPLACE "[ \t\r\n,]+" "" leftover "${rest}")
+if(NOT leftover STREQUAL "")
+    message(FATAL_ERROR "Cannot read these rows of TREE_SPEC in streetTreeSpec: ${leftover}")
+endif()
+foreach(row IN LISTS specRows)
+    string(REGEX MATCH "${specPattern}" parsed "${row}")
+    set(spec_${CMAKE_MATCH_1} "{${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}, ${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}}")
+endforeach()
+set(specList "")
+foreach(form IN LISTS forms)
+    if(NOT DEFINED spec_${form})
+        message(FATAL_ERROR "TREE_SPEC in streetTreeSpec has no size for the form ${form}")
+    endif()
+    list(APPEND specList "${spec_${form}}")
+endforeach()
+list(LENGTH specRows specCount)
+list(LENGTH forms formCount)
+if(NOT specCount EQUAL formCount)
+    message(FATAL_ERROR "TREE_SPEC has ${specCount} rows for ${formCount} forms")
+endif()
+list(JOIN specList ", " specList)
+tree_capture(stretch treeAssumptions
+    "export const STRETCH: [^=]*= [{][ \t\r\n]+value: [{] (least: [0-9.]+, most: [0-9.]+, spreadPerHeight: [0-9.]+) [}]")
+string(REGEX MATCH "least: ([0-9.]+), most: ([0-9.]+), spreadPerHeight: ([0-9.]+)" parsed "${stretch}")
+string(APPEND header "// m: ground to the crown's top, the crown's diameter, ground to the lowest leaves, the trunk's radius.\n"
+    "struct FormSpec { double height, spread, crownBase, trunk; };\n"
+    "// In Form order.\ninline constexpr FormSpec formSpecs[] = {${specList}};\n"
+    "inline constexpr double stretchLeast = ${CMAKE_MATCH_1}, stretchMost = ${CMAKE_MATCH_2}, spreadPerHeight = ${CMAKE_MATCH_3};\n")
+
 # The drawing's marks and shares (streetTrees.ts, streetTreeSpec.ts, BARK in streetTreeAssumptions.ts).
 tree_capture(twigsUnder treeDrawing "const TWIGS_UNDER = ([0-9.]+);")
 tree_capture(ownShadeStride treeDrawing "const OWN_SHADE_STRIDE = ([0-9.]+);")

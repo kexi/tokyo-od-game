@@ -36,9 +36,24 @@ struct KindOf {
     bool known;
 };
 KindOf treeKindOf(std::string_view species);
-// The species of a street the survey does not cover, drawn by weight with `draw` in [0, 1); none
-// where that species has no model.
-std::optional<TreeKind> addedKind(double draw);
+// The species of a street the survey does not cover, drawn by weight with `draw` in [0, 1): its kind
+// (none where it has no model) and the survey's median height and spread of it (m).
+struct AddedRow {
+    std::optional<TreeKind> kind;
+    float height, spread;
+};
+AddedRow addedRow(double draw);
+inline std::optional<TreeKind> addedKind(double draw) {
+    return addedRow(draw).kind;
+}
+// How a crown's model (TREE_SPEC) is scaled to a tree's height and spread, as the Web's treeScale:
+// up by the height, across by the spread, kept within STRETCH of up.
+struct Scale {
+    float across, up;
+};
+Scale treeScale(Form form, float height, float spread);
+// The model of a crown at a level of detail, as the Web's treeNode: Cone0 near ... Cone2 far.
+string treeNode(Form form, int level);
 // The street an added row belongs to where it has no name: the Web's addedRow key for a street with
 // no PLATEAU route, its GSI kind (City's guideClass 0, 1, else) and the neighbourhood's cell round
 // the piece's middle, e.g. "local:17461,5466".

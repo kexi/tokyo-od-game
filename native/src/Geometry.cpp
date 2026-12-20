@@ -965,10 +965,9 @@ class Builder {
             if (overhead || road.layer() != 0 || match.gap < road.width * .5f + .13f ||
                 city.blocked(p, city.surfaceHeight(p), .25f) || !city.street.free(p, 1.85f))
                 return;
-            const bool small = height < 5;
-            const bool vase = height >= 9;
-            const float spread = small ? 2.6f : vase ? 7.f : 3.8f;
-            const float s = clamp(crown / spread, .6f, 1.85f);
+            // The species' crown, scaled to the tree's own height and spread as the Web does.
+            const auto [across, up] = season::treeScale(kind->form, height, crown);
+            const float drawn = float(rules::trees::formSpecs[size_t(kind->form)].spread) * across;
             // A crown can cover the outer edge even if the trunk leaves the
             // centre clear. The visible width narrows towards the driver.
             for (const auto& board : city.street.guides) {
@@ -976,7 +975,7 @@ class Builder {
                 const auto eye = target - board.travel * 36;
                 const auto closest = nearest(p, target, eye);
                 const float cone = mix(board.width * .5f, .75f, fraction(p, target, eye));
-                const bool hides = distance(p, closest) < spread * s * .6f + cone;
+                const bool hides = distance(p, closest) < drawn * .6f + cone;
                 if (hides)
                     return;
             }
@@ -986,11 +985,8 @@ class Builder {
                 return;
             seen.add(int(planted.size()), p, p);
             planted.push_back(p);
-            // Why not the species' crown (TreeKind::form) yet: the models load by height only.
-            const string form = small ? "Small" : (vase ? "Vase" : "Round");
-            const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
-            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
-            prop(form + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
+            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), across, up, across);
+            prop(season::treeNode(kind->form, distance(p, city.center) < 345 ? 0 : 2), m, p, height, 560,
                  rgb(key % 3 == 0   ? 0x4b7042
                      : key % 3 == 1 ? 0x667d42
                                     : 0x4f7651));
@@ -1000,8 +996,11 @@ class Builder {
             scene.props.back().row = row;
             ++scene.trees;
         };
-        for (const auto& tree : city.trees)
-            place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4, tree.kind);
+        for (const auto& tree : city.trees) {
+            const float height = tree.height > 0 ? tree.height : 8;
+            const float spread = tree.crown > 0 ? tree.crown : height * float(rules::trees::spreadPerHeight);
+            place(tree.p, height, spread, tree.kind);
+        }
         for (size_t id = 0; id < city.graph.roads.size(); ++id) {
             const auto& road = city.graph.roads[id];
             if (road.layer() != 0 || road.width < 6.0f || distance(road.a, city.center) > 590 ||
@@ -1016,15 +1015,16 @@ class Builder {
             const auto middle = (road.a + road.b) * .5f;
             const string street =
                 road.name.empty() ? season::addedStreet(middle, road.guideClass) : road.name;
-            const double draw = season::textSeed(street + ":species");
-            const auto kind = season::addedKind(draw);
-            if (!kind)
+            const auto added = season::addedRow(season::textSeed(street + ":species"));
+            if (!added.kind)
                 continue;
             for (int side : {-1, 1}) {
                 const auto p = middle + left(road.direction()) * (side * (road.width * .5f + 1.38f));
                 if (seedAt(p) % 3 == 0)
                     continue;
-                place(p, 6 + random01(seedAt(p)) * 4, 3.7f, kind, int(id));
+                // The species' median size, a tree 0.85 to 1.15 of it (streetTreePlan.ts).
+                const float size = .85f + .3f * random01(seedAt(p));
+                place(p, added.height * size, added.spread * size, added.kind, int(id));
             }
         }
     }

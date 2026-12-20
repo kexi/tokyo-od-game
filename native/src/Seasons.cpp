@@ -1,4 +1,5 @@
 #include "Seasons.hpp"
+#include <cctype>
 #include <cstdio>
 #include <regex>
 
@@ -67,7 +68,7 @@ KindOf treeKindOf(std::string_view species) {
     }
     return {TreeKind{trees::otherForm, trees::otherLeaf}, false};
 }
-std::optional<TreeKind> addedKind(double draw) {
+AddedRow addedRow(double draw) {
     static const auto kinds = [] {
         std::array<std::optional<TreeKind>, std::size(trees::addedSpecies)> out;
         for (size_t i = 0; i < out.size(); ++i)
@@ -78,12 +79,28 @@ std::optional<TreeKind> addedKind(double draw) {
     for (const auto& added : trees::addedSpecies)
         total += added.weight;
     double left = draw * total;
+    size_t chosen = 0;
     for (size_t i = 0; i < kinds.size(); ++i) {
         left -= trees::addedSpecies[i].weight;
-        if (left < 0)
-            return kinds[i];
+        if (left < 0) {
+            chosen = i;
+            break;
+        }
     }
-    return kinds.front();
+    const auto& row = trees::addedSpecies[chosen];
+    return {kinds[chosen], float(row.height), float(row.spread)};
+}
+Scale treeScale(Form form, float height, float spread) {
+    const auto& spec = trees::formSpecs[size_t(form)];
+    const float up = height / float(spec.height);
+    const float across = std::min(up * float(trees::stretchMost),
+                                  std::max(up * float(trees::stretchLeast), spread / float(spec.spread)));
+    return {across, up};
+}
+string treeNode(Form form, int level) {
+    string name = trees::formNames[size_t(form)];
+    name.front() = char(std::toupper(uint8_t(name.front())));
+    return name + std::to_string(level);
 }
 string addedStreet(Point middle, int guideClass) {
     const auto [lon, lat] = unproject(middle);

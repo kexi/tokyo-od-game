@@ -229,8 +229,13 @@ Assets::Assets(const Catalog& catalog) {
     for (const auto& l : catalog.landmarks)
         Import(*this, root, l.model).part(l.model, l.node);
     Import trees(*this, root, "models/street_trees.glb");
-    for (const string tree : {"Round0", "Vase0", "Umbrella0", "Cone0", "Small0", "Round2", "Vase2", "Small2"})
-        trees.part(tree, tree);
+    // Every crown at the near and the far level. Why not the Web's middle level too: the Mac picks a
+    // level once, when the scene is built (Builder::trees), by the distance from the city's centre.
+    for (size_t form = 0; form < std::size(rules::trees::formNames); ++form)
+        for (const int level : {0, 2}) {
+            const auto node = season::treeNode(season::Form(form), level);
+            trees.part(node, node);
+        }
     Import signals(*this, root, "models/signals.glb");
     signals.part("signal", "SignalHead");
     signals.part("lamp", "SignalLamp");
@@ -380,8 +385,7 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     for (const auto& prop : scene.props) {
         if (squared(eye - prop.p) > prop.range * prop.range)
             continue;
-        const bool tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
-                          prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");
+        const bool tree = prop.tree.has_value();
         if (tree && frame.showCar && !frame.cockpit &&
             frame.camera.eye.y < prop.object.transform.columns[3].y + prop.radius + 3) {
             const auto line = nearest(prop.p, eye, frame.car.p);

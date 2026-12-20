@@ -1241,6 +1241,17 @@ void checkTreeKinds(const Catalog& catalog) {
                 season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
                     of(rules::trees::addedSpecies[1].species),
             "an added row's species is drawn by the survey's weights, in the table's order");
+    const auto scale = [](Form form, float height, float spread) {
+        const auto [across, up] = season::treeScale(form, height, spread);
+        return std::pair{across, up};
+    };
+    require(scale(Form::cone, 10, 3.6f) == std::pair{1.f, 1.f} &&
+                scale(Form::vase, 6, 3.5f) == std::pair{.5f, .5f} &&
+                scale(Form::cone, 10, 50) == std::pair{float(rules::trees::stretchMost), 1.f} &&
+                scale(Form::cone, 10, .1f) == std::pair{float(rules::trees::stretchLeast), 1.f},
+            "a crown is scaled up by the tree's height and across by its spread, within STRETCH of up");
+    require(season::treeNode(Form::cone, 0) == "Cone0" && season::treeNode(Form::weeping, 2) == "Weeping2",
+            "a crown's model is named as the Web's treeNode names the glb's nodes");
     // The Web's textSeed of the same texts (node, streetTreePlan.ts's formula), a surrogate pair too.
     const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
     require(near(season::textSeed("local:17461,5466:species"), 0.66158804600127041) &&
@@ -2473,6 +2484,9 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
         ++planted;
         require(placed->tree == city.trees[i].kind,
                 "a planted surveyed tree carries its own species' kind into the scene");
+        require(placed->model == season::treeNode(placed->tree->form, 0) ||
+                    placed->model == season::treeNode(placed->tree->form, 2),
+                "a planted tree stands in its species' crown, near or far");
         require(placed->look == random01(seedAt(city.trees[i].p)),
                 "a planted tree's own number (look) is the one its place gives, as its yaw is");
         lowestLook = std::min(lowestLook, placed->look);
