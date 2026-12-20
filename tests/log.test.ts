@@ -249,6 +249,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   pavement_tile_failed: { key: "13101", error: "Error: x" },
   regulation_tile_failed: { path: "regs/14550-6450.json", error: "Error: x" },
   landuse_tile_failed: { path: "14550-6450.json", error: "Error: x" },
+  use_districts_tile_failed: { path: "14568-6455.json", error: "Error: x" },
   road_tile_failed: { key: "14/14550/6450", error: "Error: x" },
   route_tile_failed: { key: "14/14550/6450", error: "Error: x" },
   water_tile_failed: { key: "14/14550/6450", error: "Error: x" },
@@ -990,6 +991,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     broken: 6,
     paths: 6648,
   },
+  use_districts_written: { tiles: 42, polygons: { 商業地域: 36 }, unknown: {} },
   landuse_written: {
     tiles: 320,
     areas: 21000,

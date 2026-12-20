@@ -629,6 +629,10 @@ make-guide-data:
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
 
+# 建物の記録に用途地域の無い地域（千葉市）の用途地域を PLATEAU 都市計画決定情報（urf:UseDistrict のベクトルタイル）から public/data/zones に書き出す（地区ルール表が店・袖看板を決めるのに読む。約 40 枚を取得）
+make-use-districts:
+    pnpm exec tsx scripts/useDistricts.ts
+
 # 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
 make-woods *args:
     pnpm exec tsx scripts/woods.ts {{ args }}
