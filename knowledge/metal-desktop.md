@@ -152,6 +152,10 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 - #331 の三原橋を模した `checkKerbAhead` では、直線の一方通行路で縁石と車線中心の距離が 24 m の間に 1.52 m から 0.46 m に縮まる。建物だけを見る旧処理では、時速 50 km で車体側面と縁石の間隔を 30 cm より大きく保つ試験に失敗した。経路を作る際に歩道と交通島も左右で探り、手前から走行位置を移すと通過した。単一車線の一方通行では車道幅、複数車線では自車線の幅で補正を制限する。
 - 押上で目的地を設定しないと、発進位置から 10.846 m、2.342 秒で壁に接触して自動運転が切れた。開始位置の車体が収まっても直後の道を通れるとは限らない。方角を指定しない街路では車線内の補正を掛けて先の 35 m の障害物を調べ、通れる候補を優先する。方角指定の定点と別の階層は対象外。`just check-mac-departures` で夕方の 9 地点を 12 秒ずつ走らせ、押上は 113.264 m、他の 8 地点は修正前と同じ距離。いずれも接触・違反なし。
 
+## 街路樹の季節の撮影
+
+`just check-mac-seasons` は native/tests/seasons-capture.jsonl を同梱の地図で流し、1 月 25 日・3 月 31 日・6 月 15 日・11 月 23 日・11 月 28 日・12 月 10 日を chase・far・見下ろし（標高 60 m から西へ）の 3 視点、1 月 25 日の夕方を 2 視点、丸の内のいちょうの並木を 3 日付で撮る（23 枚、応答は .qa/mac/seasons.jsonl、`result.path` が PNG）。並木の 3 枚は `measure` の矩形で落葉・影の畳み・季節の色を画素で検査する（CheckSeasonsCapture.cmake）。Metal で撮影するので ctest の seasons-api（数だけ）とは分け、ブルームと同じく `just check-mac` に含めた。畳みが 2 経路で同じことは `just check-renderers` の bare-trees（1 月 25 日）で見る。確かめた点と数は [Mac 版の街路樹の季節](mac-street-tree-seasons.md)。
+
 ## 合図（第53条）の判定と自動運転の合図
 
 判定は Web 版の手順（main.ts の turnAt・laneHeld と `src/game/signalOmission.ts`）を `native/src/SignalLaw.cpp` に移した。6 秒、判定の 25 m、監視を始める 20 m、向き 0.7、車線を数える 15 km/h と向き 0.85、冷却 15 秒、classifyTurn の 22・50・150 度は `native/LawRules.cmake` が TS から読む。名前の無かった数値は TS 側で名前を付けて export した（値と振る舞いは同じ）。違反の行の `signal` に合図の記憶（何秒前か）、交差点からの距離、監視の長さ、角度、車線を残す。
