@@ -2097,6 +2097,8 @@ async function main(): Promise<void> {
           ),
         ],
         [...utilityPoles.wireLines(), ...guides.spans],
+        // A wall at the back of a 歩道 drawn faces the street though the 幅員 stops short of it.
+        kerbLine.isPaving,
       );
     });
     log("road_network_built", {
