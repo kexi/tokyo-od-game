@@ -42,6 +42,18 @@ export function isSignalOmitted(side: SignalSide | null, now: number, memory: In
 /** A turn at a junction is judged this far past the junction's node (main.ts). */
 export const TURN_JUDGED_M = 25;
 
+/** A junction is watched (TurnWatch) from this far before its node, along the street (m, main.ts). */
+export const TURN_WATCH_M = 20;
+
+/** The watch starts only while the car runs along the street: |forward · street| above this (main.ts). */
+export const TURN_WATCH_ALIGN = 0.7;
+
+/** A lane is counted for the 合図 of a lane change only above this speed (km/h, main.ts). */
+export const LANE_COUNT_KMH = 15;
+
+/** One 合図不履行 is booked at most once in this long (game ms, main.ts). */
+export const SIGNAL_COOLDOWN_MS = 15000;
+
 /**
  * A junction the car is going through (main.ts turnAt): the approach's direction, the node, and
  * when the watch began (game ms, 20 m before the node).

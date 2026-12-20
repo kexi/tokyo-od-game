@@ -79,6 +79,7 @@ import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
 import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
 import { lampLight } from "./nightSpill";
+import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
@@ -1066,20 +1067,69 @@ function farLuxNode(surface: SurfaceKind, hasStreet: boolean): Node<"float"> {
 }
 
 /**
+ * The plaza's level (lx) from which it, not the street's own lamps beyond the list, sets the far
+ * light of a road on it (plazaRoadLux). **Assumed**: the level a plaza's ground storey is lit from
+ * (PLAZA_FLOOR_LIT_LUX, a quarter of a hub's level): inside it, the place counts as the plaza.
+ */
+export const PLAZA_OWNS_FAR_LUX = PLAZA_FLOOR_LIT_LUX;
+
+/** How far (0–1) the plaza's level replaces the street's average beyond the listed lamps. */
+export function plazaOwnsFar(plaza: number): number {
+  return Math.min(Math.max(plaza / PLAZA_OWNS_FAR_LUX, 0), 1);
+}
+
+/**
+ * A road surface's light (lx) from the station plazas' level (stationLight.ts) and the lamps: the
+ * listed lamps' pools at this point, the average of the lamps beyond them (`average` × `share`,
+ * farLight), topped up to the plaza's level where they fall short (a max, not a sum). Inside a
+ * plaza (plazaOwnsFar) the plaza's level stands for the average beyond the list. What farLight
+ * draws, on the CPU for the tests.
+ * Why nothing here goes by the street's average inside a plaza: the GSI ribbons of two streets
+ * overlap at the same height at a junction (roadSurface.ts lays each to its full width, 1 mm
+ * apart) and the average goes by each ribbon's own width (farLuxNode). The r6 rule (plaza −
+ * average) topped a 16 m ribbon (main 25 lx) up by 0 and the 9 m one under it by 7.6 lx, so
+ * whichever ribbon won the depth test pixel by pixel showed as blotches metres across in 千葉駅東口's
+ * plaza at night (2026-12-20); with the pools in its place, 街灯の光 なし (every street on the
+ * average) still showed 25 against 20 lx. The pools and the plaza's level are the same for every
+ * ribbon at a point.
+ */
+export function plazaRoadLux(pools: number, average: number, share: number, plaza: number): number {
+  const far = average * share * (1 - plazaOwnsFar(plaza));
+  return far + Math.max(plaza - pools - far, 0);
+}
+
+/**
  * The streets beyond the listed lamps: lit by the average of their lamps (farLuxNode) instead of
  * pools, fading in as the listed lamps fade out (farShare), on up-facing surfaces. Why: only the
  * nearest 8–32 lamps make pools, so past them (often under 100 m ahead) the streets went black at
  * night while the far ground glows (farGround.ts CITY_GLOW). Diffuse only, at every distance (no
- * 300 m cut: it is a few instructions and the haze takes it over).
+ * 300 m cut: it is a few instructions and the haze takes it over). Round a station, topped up to
+ * its plaza's level (plazaRoadLux); `pools` is the listed lamps' light here (streetLights).
  */
-function farLight(light: LightAccumulators, surface: SurfaceKind, hasStreet: boolean): void {
+function farLight(
+  light: LightAccumulators,
+  surface: SurfaceKind,
+  hasStreet: boolean,
+  pools: Node<"vec3">,
+): void {
   const far = UNIFORMS.stFar;
   const d = length(positionWorld.xz.sub(far.xy));
   const share = smoothstepN(far.z, far.w, d);
   const up = clampN(normalize(normalWorld).y, 0, 1);
   const albedo = diffuseContribution.mul(1 / Math.PI);
-  const E = UNIFORMS.stFarLight.xyz.mul(farLuxNode(surface, hasStreet).mul(share).mul(up));
-  light.directDiffuse.addAssign(E.mul(albedo));
+  const lit = UNIFORMS.stFarLight.xyz;
+  const streetAverage = farLuxNode(surface, hasStreet).mul(share).mul(up);
+  // Not on the expressway's deck: it is above the plaza, not of it.
+  if (surface === "porous") {
+    light.directDiffuse.addAssign(lit.mul(streetAverage).mul(albedo));
+    return;
+  }
+  const level = plazaLuxNode();
+  const average = lit.mul(streetAverage.mul(clampN(level.div(PLAZA_OWNS_FAR_LUX), 0, 1).oneMinus()));
+  // Per channel: the pools of a sodium lamp are another colour than the LED level.
+  const plaza = lit.mul(level.mul(up));
+  const topUp = max(plaza.sub(pools).sub(average), vec3(0));
+  light.directDiffuse.addAssign(average.add(topUp).mul(albedo));
 }
 
 /**
@@ -1088,8 +1138,10 @@ function farLight(light: LightAccumulators, surface: SurfaceKind, hasStreet: boo
  * it narrow across: anisotropic GGX in a frame with B along the view direction laid on the surface
  * and T across it, alpha_B / alpha_T growing with the water film.
  */
-function streetLights(light: LightAccumulators, hasGlints: boolean): void {
+function streetLights(light: LightAccumulators, hasGlints: boolean): Node<"vec3"> {
   const lamps = int(UNIFORMS.stState.x).toVar();
+  // The pools' irradiance here (scene units, before the albedo): what farLight tops up.
+  const pools = vec3(0).toVar();
   const glints = int(UNIFORMS.stState.y).toVar();
   // How: everything the loops read is fixed before the branch, so no shared value is first
   // computed inside it.
@@ -1128,6 +1180,7 @@ function streetLights(light: LightAccumulators, hasGlints: boolean): void {
       If(NoL.greaterThan(0).and(isReached), () => {
         const shape = luminaireNode(L.y).toVar();
         const E = UNIFORMS.stColor.element(i).xyz.mul(source.w.mul(NoL).div(d2)).toVar();
+        pools.addAssign(E.mul(shape));
         light.directDiffuse.addAssign(E.mul(shape).mul(albedo));
         light.directSpecular.addAssign(E.mul(max(shape, GLARE_FLOOR).mul(lobe(L, NoL, frame))));
       });
@@ -1151,6 +1204,7 @@ function streetLights(light: LightAccumulators, hasGlints: boolean): void {
       });
     });
   });
+  return pools;
 }
 
 /** Three's physical lighting plus the street lamps' light (Why not PointLights: see the top). */
@@ -1167,8 +1221,8 @@ class StreetLightingModel extends PhysicalLightingModel {
     const { reflectedLight } = builder.context as { reflectedLight: LightAccumulators };
     const surface = this.surface;
     const isCarriageway = surface === "asphalt" || surface === "porous" || surface === "paint";
-    streetLights(reflectedLight, isCarriageway);
-    farLight(reflectedLight, surface, this.hasStreet);
+    const pools = streetLights(reflectedLight, isCarriageway);
+    farLight(reflectedLight, surface, this.hasStreet, pools);
   }
 }
 

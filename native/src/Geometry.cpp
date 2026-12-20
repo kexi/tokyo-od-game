@@ -13,6 +13,16 @@
 namespace tokyo {
 namespace {
 constexpr F3 up{0, 1, 0};
+// A number in [0, 1) for a name (FNV-1a). Why not std::hash: its value may change with the library,
+// and a street's species with it.
+float textSeed(std::string_view text) {
+    uint32_t h = 2166136261u;
+    for (const char c : text) {
+        h ^= uint8_t(c);
+        h *= 16777619u;
+    }
+    return random01(h);
+}
 F3 normalOf(F3 a, F3 b, F3 c, F3 n) {
     if (simd_length_squared(n) > 0)
         return n;
@@ -942,10 +952,15 @@ class Builder {
     void trees() {
         Grid seen(10);
         Ring planted;
-        auto place = [&](Point p, float height, float crown) {
+        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind) {
             const auto key = seedAt(p);
             if (distance(p, city.center) > 710)
                 return;
+            // Palms and bamboo have no model; the Web leaves them out too (streetTreeKinds.ts).
+            if (!kind) {
+                ++scene.treesWithoutModel;
+                return;
+            }
             auto match = city.graph.locate(p, 22);
             if (!match)
                 return;
@@ -980,28 +995,42 @@ class Builder {
                 return;
             seen.add(int(planted.size()), p, p);
             planted.push_back(p);
-            const string kind = small ? "Small" : (vase ? "Vase" : "Round");
+            // Why not the species' crown (TreeKind::form) yet: the models load by height only.
+            const string form = small ? "Small" : (vase ? "Vase" : "Round");
             const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
             auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
-            prop(kind + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
+            prop(form + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
                  rgb(key % 3 == 0   ? 0x4b7042
                      : key % 3 == 1 ? 0x667d42
                                     : 0x4f7651));
+            // The Web turns a tree's yaw and its own days on one number (streetTrees.ts).
+            scene.props.back().tree = kind;
+            scene.props.back().look = random01(key);
+            ++scene.trees;
         };
         for (const auto& tree : city.trees)
-            place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4);
+            place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4, tree.kind);
         for (const auto& road : city.graph.roads) {
             if (road.layer() != 0 || road.width < 6.0f || distance(road.a, city.center) > 590 ||
                 road.length() < 8)
                 continue;
             if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
                 continue;
+            // One species a street, as the Web's addedRow: by its name where it has one, else by its
+            // middle. Why not by the Web's PLATEAU route: the native graph does not keep it. Why not
+            // yet by the Web's other key, the neighbourhood's grid and the road's kind: it needs the
+            // grid named in the TS and a longitude, latitude and kind for the piece, so an unnamed
+            // street can still change species at a junction (knowledge/mac-street-tree-seasons.md).
+            const auto middle = (road.a + road.b) * .5f;
+            const float draw = road.name.empty() ? random01(seedAt(middle)) : textSeed(road.name);
+            const auto kind = season::addedKind(draw);
+            if (!kind)
+                continue;
             for (int side : {-1, 1}) {
-                const auto p =
-                    (road.a + road.b) * .5f + left(road.direction()) * (side * (road.width * .5f + 1.38f));
+                const auto p = middle + left(road.direction()) * (side * (road.width * .5f + 1.38f));
                 if (seedAt(p) % 3 == 0)
                     continue;
-                place(p, 6 + random01(seedAt(p)) * 4, 3.7f);
+                place(p, 6 + random01(seedAt(p)) * 4, 3.7f, kind);
             }
         }
     }
@@ -1066,6 +1095,8 @@ Scene::Scene(const City& city, const Catalog& catalog, const Materials& material
     log("scene_ready", {{"chunks", chunks.size()},
                         {"triangles", triangles},
                         {"props", props.size()},
+                        {"treesPlanted", trees},
+                        {"treesWithoutModel", treesWithoutModel},
                         {"guideBoards", city.street.guides.size()}});
 }
 } // namespace tokyo

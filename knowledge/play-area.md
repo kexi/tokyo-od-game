@@ -45,14 +45,14 @@ sources:
 
 そこで、データのスクリプトに `--region <id>` を足した（`scripts/regionData.ts`）。
 
-- まとめて掛けるレシピ: `just make-region-data chiba-chuo`（regulations → landuse → chain-spots → destinations → guide-signs → far-roads）。字や車線の版が増えたら `just make-guide-fonts` と `just rebuild-sign-assets`。
+- まとめて掛けるレシピ: `just make-region-data chiba-chuo`（regulations → landuse → chain-spots → destinations → station-plazas → guide-signs → far-roads）。字や車線の版が増えたら `just make-guide-fonts` と `just rebuild-sign-assets`。
 - `--region` 無し: 全地域を作り、前と同じようにフォルダーを書き直す。JARTIC は地域ごとの県のファイル（tokyo23 は R13、chiba-chuo は R12）を、その地域の箱の中だけ読む。regs/meta.json の `regions` にほかの地域の版も書く（出典の千葉県分の行はこれを読む）。
 - `--region chiba-chuo`: その地域だけを作る。`--region` の後に地域が無いと止まる（全地域の作り直しにならないように）。
   - タイルがどの地域のものかは、タイルの中心にいちばん近い箱で決める（`tileRegion`。境は東経 140.0° あたり）。記録で決めないので、`--region` 無しで作り直したフォルダーにも後から足せる。
   - フォルダーのその地域のタイルを消して新しいタイルを書き、`tiles` は「ほかの地域のタイル（順番そのまま）＋その地域のタイル」にする。新しいタイルのうちほかの地域の箱に近いもの（23 区の方へ延びる長い規制の線・公園）は書かない（`leftOut`）。抽出の時刻・JARTIC の月は `regions.<id>` に残す。ゲームは `tiles` だけを読む（src/world/regulations.ts）。
-  - 1 ファイルの一覧（police.json・places.json・destinations.json・chainspots.json・guide-places.json）は、その地域の箱の中の行を入れ替え、ほかの行の中身は残す。新しい行も箱の中のものだけを足す（police.json の 府中・江東・鮫洲の試験場は箱の外なので、千葉の回で二重にならない）。並びを保つ一覧（destinations.json・chainspots.json）は全体を並べ直すので、千葉の行が間に入り 23 区の行の番号はずれる（番号はどこにも保存されていない）。guide-places.json では千葉の箱の中にある「千葉」の行が末尾へ移る。
+  - 1 ファイルの一覧（police.json・places.json・destinations.json・chainspots.json・guide-places.json・station-plazas.json）は、その地域の箱の中の行を入れ替え、ほかの行の中身は残す。新しい行も箱の中のものだけを足す（police.json の 府中・江東・鮫洲の試験場は箱の外なので、千葉の回で二重にならない）。並びを保つ一覧（destinations.json・chainspots.json）は全体を並べ直すので、千葉の行が間に入り 23 区の行の番号はずれる（番号はどこにも保存されていない）。guide-places.json では千葉の箱の中にある「千葉」の行が末尾へ移る。
   - `tests/regionData.test.ts`: 2 回掛けても同じ、作り直したフォルダーへの追加、箱に近い方への割り振り、引数。
-- 対応したスクリプト: regulations.ts（regs・signals・junctions・footbridges・turnlanes・roadlanes・police.json・places.json）、landuse.ts、chain-spots.ts、destinations.ts、guide-signs.ts（routes・guide-places.json・字形の charset.txt は前の文字に足す）。far-roads.ts は routes・roadlanes の全タイルから作るので、そのまま掛け直した（前の 915 本は全部そのまま、56 本が増えた）。
+- 対応したスクリプト: regulations.ts（regs・signals・junctions・footbridges・turnlanes・roadlanes・police.json・places.json）、landuse.ts、chain-spots.ts、destinations.ts、station-plazas.ts（station-plazas.json、2026-12-20 に足した）、guide-signs.ts（routes・guide-places.json・字形の charset.txt は前の文字に足す）。far-roads.ts は routes・roadlanes の全タイルから作るので、そのまま掛け直した（前の 915 本は全部そのまま、56 本が増えた）。
 - 確かめ: `git status public/data` で 23 区のタイルの変更が 0（変わったのは meta.json と LICENSE.txt の文言だけ）。police.json・places.json・farlights/roads.json は前の行が先頭からそのまま並ぶ（police.json の stations 60 → 63 など）。areas.json は東京都の町丁 3,149 件がバイト一致、geoid.json は東京の格子点の値が一致（格子を東へ 140.25° まで延長、15 → 21 列）。
 
 ## 23 区だけで決めるもの

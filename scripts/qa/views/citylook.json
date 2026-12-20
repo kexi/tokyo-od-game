@@ -32,6 +32,22 @@
       ]
     },
     {
+      "id": "tokyo-station",
+      "start": [35.6803, 139.7647],
+      "views": [
+        {
+          "id": "marunouchi-plaza",
+          "camera": "free",
+          "eye": { "lat": 35.6805, "lon": 139.7641, "h": 1.6, "ref": "ground" },
+          "lookAt": { "lat": 35.681, "lon": 139.7662, "h": 6.0, "ref": "ground" },
+          "note": "東京駅丸の内駅前広場の西の端から駅舎を見る（駅の点 139.766441, 35.680611）",
+          "expect": {
+            "night": "奥の駅前広場（OSM の歩行者の面、駅の点の西 135〜182 m）の地面と広場に面した建物の 1 階が周りの通りより明るい（stationLight.ts）。手前の歩道（行幸通りの端、点から 212 m）は広場の面の外で街灯の明るさ。駅舎はランドマークのモデルで受けない。白飛びしない"
+          }
+        }
+      ]
+    },
+    {
       "id": "shinjuku",
       "start": [35.6917, 139.703],
       "views": [
@@ -48,6 +64,25 @@
       ]
     },
     {
+      "id": "shinjuku-station",
+      "start": [35.6893, 139.7028],
+      "views": [
+        {
+          "id": "shinjuku-south-station",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68963, "lon": 139.70064, "h": 10, "ref": "ground" } },
+          "altitudeM": 60,
+          "pitchDeg": 22,
+          "bearingDeg": 115,
+          "note": "新宿駅南口の駅ビル（PLATEAU の gml:name「新宿駅」、商業施設 20.7 m、139.70064, 35.68963）を東南東の上から見る",
+          "expect": {
+            "facade": "駅ビルの様式（ガラスの帯・パネル・看板帯・1 階のコンコース）。周りの商業施設は雑居・タイルのまま",
+            "night": "コンコースとガラスの帯が点く。看板は文字・ロゴの無い面だけ"
+          }
+        }
+      ]
+    },
+    {
       "id": "koenji",
       "start": [35.7045, 139.6497],
       "views": [
@@ -58,6 +93,40 @@
           "expect": {
             "facade": "店舗等併用住宅・共同住宅・住宅は低層のアパートと雑居ビル",
             "shops": "店舗等併用住宅の 1 階は店、住宅・共同住宅の 1 階は店にならない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hatchobori",
+      "start": [35.6745, 139.7779],
+      "views": [
+        {
+          "id": "hatchobori-crossing",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.674812, "lon": 139.777365, "h": 0, "ref": "ground" } },
+          "altitudeM": 110,
+          "pitchDeg": 50,
+          "bearingDeg": 150,
+          "note": "八丁堀駅（JR 京葉線は地下、日比谷線と乗換。駅の点 139.777365, 35.674812）を斜め上から見下ろす（250 m の円の内）。駅前広場は無い",
+          "expect": {
+            "night": "駅前広場が無いので、歩道・細い道・建物の 1 階は周りの通りと同じ明るさ（stationLight.ts は広場の面のある駅だけを照らす）"
+          }
+        }
+      ]
+    },
+    {
+      "id": "suidobashi",
+      "start": [35.7024, 139.7556],
+      "views": [
+        {
+          "id": "suidobashi-hakusan",
+          "camera": "free",
+          "eye": { "lat": 35.7024, "lon": 139.7558, "h": 1.6, "ref": "ground" },
+          "lookAt": { "lat": 35.7028, "lon": 139.7543, "h": 3, "ref": "ground" },
+          "note": "水道橋駅（JR と都営三田線の乗換。駅の点 139.754446, 35.70278）の東約 120 m から駅の方を見る。駅前広場は無い",
+          "expect": {
+            "night": "駅前広場が無いので、歩道と建物の 1 階は周りの通りと同じ明るさ"
           }
         }
       ]

@@ -72,7 +72,22 @@ import { jstHour } from "../geo/sun";
 import type { GraphicsSettings } from "../graphics";
 import { byIndex, hash12 } from "../render/shaderMath";
 import { gameClock, tokyoDate } from "./ruleTime";
-import { lampSpill, wallSpillLuxNode } from "./nightSpill";
+import { lampLight, lampSpill, wallNightLuxNode } from "./nightSpill";
+import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
+import {
+  STATION_BANDS,
+  STATION_COLUMN_BAYS,
+  STATION_COLUMN_SHARE,
+  STATION_FASCIA,
+  STATION_GLASS,
+  STATION_GLASS_SHARE,
+  STATION_HOURS,
+  STATION_PANEL,
+  STATION_SIGN,
+  STATION_SIGN_BAR,
+  STATION_SIGN_BAYS,
+  STATION_SIGN_SPAN,
+} from "./stationFacade";
 
 /**
  * A flat roof's albedo (linear), from the darker to the lighter end by the building's tint: concrete,
@@ -142,9 +157,22 @@ const LIT_BY_HOUR: Record<WindowUse, number[]> = {
     0.05, 0.05, 0.05, 0.05, 0.05, 0.06, 0.1, 0.3, 0.7, 0.8, 0.8, 0.8, 0.75, 0.8, 0.8, 0.8, 0.78, 0.6, 0.36,
     0.2, 0.12, 0.08, 0.06, 0.05,
   ],
+  // A station building's floors above the concourse: the station mall (駅ナカ・駅ビル, about 10–21 h,
+  // restaurant floors to 23 h), its offices and back rooms lit from the first train, a few all night.
+  station: [
+    0.28, 0.12, 0.08, 0.08, 0.1, 0.25, 0.45, 0.6, 0.7, 0.78, 0.82, 0.82, 0.82, 0.82, 0.82, 0.82, 0.82, 0.8,
+    0.78, 0.76, 0.72, 0.66, 0.55, 0.4,
+  ],
 };
 /** Saturdays, Sundays and 祝日: a few offices and works still have people in. */
-const DAY_OFF_FACTOR: Record<WindowUse, number> = { office: 0.3, home: 1, mixed: 1, shop: 1, works: 0.4 };
+const DAY_OFF_FACTOR: Record<WindowUse, number> = {
+  office: 0.3,
+  home: 1,
+  mixed: 1,
+  shop: 1,
+  works: 0.4,
+  station: 1,
+};
 /**
  * Chance a window follows its whole floor rather than itself: an office tenant lights a floor
  * at once; a block of flats is one household per window.
@@ -155,6 +183,7 @@ export const FLOOR_CORRELATION: Record<WindowUse, number> = {
   mixed: 0.5,
   shop: 0.7,
   works: 0.8,
+  station: 0.8,
 };
 
 /** Share (0–1) of a use's windows lit at a JST hour (0–24, fractional). */
@@ -412,6 +441,15 @@ const fSpill = property("float", "facadeSpill"); // the street lamps' illuminanc
 const USE_INDEX = USE_OF_STYLE.map((u) => USES.indexOf(u));
 const CORRELATION = USES.map((u) => FLOOR_CORRELATION[u]);
 const SHOP = USES.indexOf("shop");
+const STATION = USES.indexOf("station");
+
+/**
+ * Each use's mean lamp colour (lampColour's k) and its windows' radiance before exposure (USES
+ * order): above 1 so the bloom picks up lit windows, shops brightest. A station's floors: the mall's
+ * and offices' white light, a little under a shop's show window.
+ */
+const USE_K_MEAN = [0.81, 0.45, 0.55, 0.82, 0.9, 0.8];
+const USE_POWER = [2.4, 1.7, 2.0, 3.6, 2.0, 1.4];
 
 /** Bays (3.2 m) a shop unit spans: 6.4 m frontages, a pillar between neighbours. */
 const SHOP_BAYS = 2;
@@ -544,6 +582,138 @@ function shopFront(
   };
 }
 
+const SB = STATION_BANDS.value;
+/** A station concourse's lamps against a shop window's (USE_POWER's shop). */
+const STATION_CONCOURSE_LAMP = 0.6;
+const linear = (c: readonly [number, number, number]) => vec3(c[0], c[1], c[2]);
+/** Metres of a panel joint, of a mullion, of the storey's transom (the panels: 1.6 m × 0.875 m). */
+const PANEL_W_BAYS = 0.5;
+const PANEL_H_M = TILE_H / 16;
+const JOINT_M = 0.025;
+const MULLION_M = 0.06;
+const TRANSOM_M = 0.1;
+
+/**
+ * A station building's wall (its use is `station`, districtRules.ts): from its foot, the glazed
+ * concourse with columns every 9.6 m and a transom at the doors' head, the canopy's dark fascia, a
+ * solid panel band with a sign every 64 m (a dark panel and a light bar, no lettering or mark), then
+ * curtain-wall glass bands between aluminium panels, two storeys a module (stationFacade.ts, all
+ * assumed). The concourse is open from the first train to the last (STATION_HOURS): it is lit as a
+ * show window (fShop, fShopOpen, fShopK) and its sign glows (fSign) while it is open.
+ * Returns the colour, the glass share (fWindow), whether the glass is the mirror curtain wall and
+ * whether this is the concourse's glass (lit by the hours rather than the floors' share).
+ * How: straight-line code like shopFront, no texture read; `h` is metres (the station rule draws
+ * the texture's 3.5 m storeys); the joints, mullions and columns go as they fall under a pixel and
+ * the bands average to the wall's mean once a storey is a few pixels tall.
+ * Why not a ninth texture layer: the façade code holds eight styles (facadeData.ts), and the bands
+ * hang from the building's foot (the concourse, the sign) where the texture's 14 m tile repeats.
+ */
+function stationFront(
+  isStation: Node<"bool">,
+  h: Node<"float">,
+  cellF: Node<"vec2">,
+  fw: Node<"vec2">,
+  tint: Node<"float">,
+): { colour: Node<"vec3">; glass: Node<"float">; curtain: Node<"float">; concourse: Node<"bool"> } {
+  const fwM = fw.y.mul(TILE_H / 4).toVar(); // metres a pixel, up the wall
+  const fwBays = fw.x.toVar(); // bays (3.2 m) a pixel, along it
+  const r = hash12(vec2(tint.mul(733), 5.3));
+  const glassShare = mix(float(STATION_GLASS_SHARE[0]), float(STATION_GLASS_SHARE[1]), r).toVar();
+  const panel = linear(STATION_PANEL).mul(tint.mul(0.16).add(0.92)).toVar();
+  const glassRgb = linear(STATION_GLASS);
+  const frame = vec3(0.28, 0.29, 0.3);
+
+  // Panel joints (1.6 m × 0.875 m), dropped under a pixel.
+  const ux = fract(cellF.x.div(PANEL_W_BAYS));
+  const uy = fract(h.div(PANEL_H_M));
+  const jointX = float(JOINT_M / ((PANEL_W_BAYS * TILE_W) / 4)).mul(
+    smoothstep(0.004, 0.012, fwBays).oneMinus(),
+  );
+  const jointY = float(JOINT_M / PANEL_H_M).mul(smoothstep(0.015, 0.04, fwM).oneMinus());
+  const isJoint = max(step(ux, jointX), step(uy, jointY));
+  const panelled = mix(panel, panel.mul(0.74), isJoint);
+
+  // The concourse: glass between columns, mullions every 1.6 m, the doors' transom.
+  const isConcourse = step(0, h).mul(step(h, SB.concourseTop)).toVar();
+  const column = float(STATION_COLUMN_SHARE).mul(smoothstep(0.08, 0.25, fwBays).oneMinus());
+  const isColumn = step(fract(cellF.x.div(STATION_COLUMN_BAYS)), column);
+  const mullionShare = float(MULLION_M / ((PANEL_W_BAYS * TILE_W) / 4)).mul(
+    smoothstep(0.006, 0.02, fwBays).oneMinus(),
+  );
+  const isMullion = max(step(ux, mullionShare), step(mullionShare.oneMinus(), ux));
+  const transom = float(TRANSOM_M / 2).mul(smoothstep(0.03, 0.08, fwM).oneMinus());
+  const isTransom = step(abs(h.sub(SB.transom)), transom);
+  const isPlinth = step(h, SB.plinth);
+  const concourseGlass = isConcourse
+    .mul(isPlinth.oneMinus())
+    .mul(isColumn.oneMinus())
+    .mul(max(isMullion, isTransom).oneMinus())
+    .toVar();
+
+  // The canopy's fascia and the sign band over it.
+  const isFascia = step(SB.concourseTop, h).mul(step(h, SB.fasciaTop));
+  const isSignBand = step(SB.fasciaTop, h).mul(step(h, SB.signTop));
+  const us = fract(cellF.x.div(STATION_SIGN_BAYS));
+  const isSign = isSignBand
+    .mul(step(STATION_SIGN_SPAN[0], us))
+    .mul(step(us, STATION_SIGN_SPAN[1]))
+    .mul(step(SB.sign[0], h))
+    .mul(step(h, SB.sign[1]))
+    .toVar();
+  const isBar = isSign
+    .mul(step(STATION_SIGN_SPAN[0] + 0.04, us))
+    .mul(step(us, STATION_SIGN_SPAN[1] - 0.04))
+    .mul(step(SB.signBar[0], h))
+    .mul(step(h, SB.signBar[1]))
+    .toVar();
+
+  // Above: two storeys a module, glass from its foot for the building's share, panels the rest.
+  const m = fract(h.sub(SB.signTop).div(SB.module));
+  const foot = SB.glassFoot / SB.module;
+  const isAbove = step(SB.signTop, h);
+  const isGlassBand = isAbove.mul(step(foot, m)).mul(step(m, glassShare.add(foot)));
+  const isStoreyLine = step(abs(fract(h.div(TILE_H / 4).add(0.5)).sub(0.5)), transom.div(TILE_H / 4));
+  const upperGlass = isGlassBand.mul(max(isMullion, isStoreyLine).oneMinus()).toVar();
+
+  let colour: Node<"vec3"> = panelled;
+  colour = select(isConcourse.mul(isPlinth).greaterThan(0.5), linear(STATION_FASCIA), colour);
+  colour = select(isConcourse.mul(isColumn).greaterThan(0.5), panel, colour);
+  colour = select(
+    isConcourse.mul(isColumn.oneMinus()).mul(isPlinth.oneMinus()).greaterThan(0.5),
+    frame,
+    colour,
+  );
+  colour = select(concourseGlass.greaterThan(0.5), vec3(0.16, 0.17, 0.18), colour);
+  colour = select(isFascia.greaterThan(0.5), linear(STATION_FASCIA), colour);
+  colour = select(isSign.greaterThan(0.5), linear(STATION_SIGN), colour);
+  colour = select(isBar.greaterThan(0.5), linear(STATION_SIGN_BAR), colour);
+  colour = select(isGlassBand.greaterThan(0.5), frame, colour);
+  colour = select(upperGlass.greaterThan(0.5), glassRgb, colour);
+
+  // Far: the wall's mean (panels and the building's glass share), the glass as a share.
+  const far = smoothstep(0.25, 0.6, fw.y).toVar();
+  const mean = mix(panel, glassRgb, glassShare.mul(0.85));
+  const glass = mix(concourseGlass.add(upperGlass), glassShare.mul(0.85), far);
+
+  // Open from the first train to the last (the same arithmetic as stationFacade.ts isStationOpen).
+  const hour = facadeUniforms.uHour;
+  const { opens, closes } = STATION_HOURS.value;
+  const hh = select(hour.lessThan(opens), hour.add(24), hour);
+  const open = step(opens, hh).mul(step(closes, hh).oneMinus()).toVar();
+  const isLobby = isStation.and(concourseGlass.greaterThan(0.5)).and(far.lessThan(0.5));
+  fShop.assign(select(isLobby, float(1), fShop));
+  fShopOpen.assign(select(isLobby, open, fShopOpen));
+  fShopK.assign(select(isLobby, float(0.78), fShopK));
+  const signGlow = linear(STATION_SIGN_BAR).mul(isBar).mul(open).mul(1.5);
+  fSign.assign(select(isStation, mix(signGlow, vec3(0, 0, 0), far), fSign));
+  return {
+    colour: mix(colour, mean, far),
+    glass,
+    curtain: max(upperGlass, far),
+    concourse: isLobby,
+  };
+}
+
 /**
  * Lamp colour by colour temperature, k: 0 = 2700 K, .25 = 3500 K, .5 = 4000 K, .75 = 5000 K,
  * 1 = 6500 K. Blackbody in linear sRGB, white-balanced a third of the way to 4000 K (as the eye
@@ -669,14 +839,42 @@ function surface(isLit: boolean): Node<"vec4"> {
     const isFirstStorey = cell.y.lessThan(0.5).and(cell.y.greaterThan(-0.5));
     const isBand = hasShopFront.and(isFirstStorey).and(fWall.greaterThan(0.5));
     const shop = shopFront(isBand, cellF, fw, face, tint, layer, tex.rgb);
-    const wallRgb = shop.colour.toVar();
-    fWindow.assign(select(isBand, shop.glass, fWall.mul(smoothstep(0.4, 0.6, tex.a))));
-    // Curtain walls (office_glass) are mirror glass; a shop window is not.
-    fCurtain.assign(select(layer.lessThan(0.5).and(isBand.not()), float(1), float(0)));
+    // A station building's walls: its own bands over the texture (stationFront; never a shop front).
+    const isStationWall = use.equal(STATION).and(fWall.greaterThan(0.5)).toVar();
+    const station = stationFront(isStationWall, aFacade.y, cellF, fw, tint);
+    const wallRgb = select(isStationWall, station.colour, shop.colour).toVar();
+    fWindow.assign(
+      select(
+        isStationWall,
+        station.glass,
+        select(isBand, shop.glass, fWall.mul(smoothstep(0.4, 0.6, tex.a))),
+      ),
+    );
+    // Curtain walls (office_glass, a station's glass bands) are mirror glass; a shop window is not.
+    fCurtain.assign(
+      select(
+        isStationWall,
+        station.curtain,
+        select(layer.lessThan(0.5).and(isBand.not()), float(1), float(0)),
+      ),
+    );
+    // What is lit as a shop's window: a shop front's first storey, a station's concourse.
+    const isLitBand = isBand.or(station.concourse).toVar();
     // Blinds and curtains drawn in the texture (light-coloured; not on curtain walls, whose light
     // panes are reflections, nor in a show window): glass by day, a flat glow at night.
     const luma = dot(wallRgb, vec3(0.2126, 0.7152, 0.0722)).toVar();
-    const isUnblinded = fCurtain.greaterThan(0.5).or(isBand);
+    // Round a station's plaza the ground storey is lit through the evening (its concourse,
+    // entrances and the shops facing it, stationLight.ts PLAZA_FLOOR_LIT_LUX), as a show window.
+    const isPlazaFloor = isFirstStorey
+      .and(fWall.greaterThan(0.5))
+      .and(isBand.not())
+      // A station's concourse is lit by the station's hours (stationFront), its sign band is not a window.
+      .and(isStationWall.not())
+      .and(plazaLuxNode().greaterThanEqual(PLAZA_FLOOR_LIT_LUX))
+      // Only while the lamps are on (nothing by day, nothing with streetLights.enabled = false).
+      .and(lampLight.x.greaterThan(0))
+      .toVar();
+    const isUnblinded = fCurtain.greaterThan(0.5).or(isLitBand).or(isPlazaFloor).or(isStationWall);
     const baked = select(isUnblinded, float(0), smoothstep(0.16, 0.34, luma)).toVar();
     fClear.assign(baked.oneMinus());
     if (isLit) {
@@ -685,7 +883,7 @@ function surface(isLit: boolean): Node<"vec4"> {
         cell.y.add(tint.mul(977)).add(layer.mul(17)),
       );
       const building = hash12(vec2(tint.mul(531), layer.add(7))).toVar();
-      const kind = select(isBand, float(SHOP), use).toVar();
+      const kind = select(isLitBand.or(isPlazaFloor), float(SHOP), use).toVar();
       const isKind = (name: WindowUse) => kind.equal(USES.indexOf(name));
       // Busier and quieter buildings around the hour's share; a tenant lights a whole floor at once.
       const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
@@ -693,11 +891,13 @@ function surface(isLit: boolean): Node<"vec4"> {
       const pick = select(isFloorWide, hash12(vec2(cell.y.add(0.5), tint.mul(313).add(face))), hash12(wid));
       fFar.assign(smoothstep(0.25, 0.8, max(fw.x, fw.y)));
       // A shop is lit while it is open (its unit spans two bays: no sparkle to average away).
-      fLit.assign(select(isBand, fShopOpen, mix(step(pick, share), share, fFar)));
+      fLit.assign(
+        select(isLitBand, fShopOpen, select(isPlazaFloor, float(1), mix(step(pick, share), share, fFar))),
+      );
 
       // The room behind: open-plan offices span the tile, shops two bays, homes one.
-      fRoomKind.assign(byIndex(kind, [1, 0, 0, 1, 0]));
-      fRoomCells.assign(byIndex(kind, [4, 1, 1, 2, 1]));
+      fRoomKind.assign(byIndex(kind, [1, 0, 0, 1, 0, 1]));
+      fRoomCells.assign(byIndex(kind, [4, 1, 1, 2, 1, 4]));
       fRoomDepth.assign(
         select(
           isKind("office"),
@@ -735,15 +935,22 @@ function surface(isLit: boolean): Node<"vec4"> {
           select(
             isKind("shop"),
             fShopK.add(hk.sub(0.5).mul(0.12)),
-            select(isKind("works"), hk.mul(0.2).add(0.8), hk.mul(0.8).add(0.15)),
+            select(
+              isKind("works"),
+              hk.mul(0.2).add(0.8),
+              select(isKind("station"), hk.mul(0.25).add(0.65), hk.mul(0.8).add(0.15)),
+            ),
           ),
         ),
       );
-      const kMean = byIndex(kind, [0.81, 0.45, 0.55, 0.82, 0.9]);
+      const kMean = byIndex(kind, USE_K_MEAN);
       // Linear radiance before exposure: above 1 so the bloom picks up lit windows, shops brightest.
-      const power = byIndex(kind, [2.4, 1.7, 2.0, 3.6, 2.0]);
+      const power = byIndex(kind, USE_POWER);
+      // A station's concourse: a whole storey of glass along the plaza, a little under a shop's window
+      // (at a shop's 3.6 it was one white band at night, 2026-12-20).
       const lamp = lampColour(mix(k, kMean, fFar))
         .mul(power)
+        .mul(select(station.concourse, float(STATION_CONCOURSE_LAMP), float(1)))
         .mul(mix(hb.mul(0.8).add(0.6), 1, fFar));
       // A few homes are lit only by a television: blue, cutting between shots a few times a second.
       const isTv = isKind("home").and(hc.lessThan(0.07)).and(fFar.lessThan(0.5));
@@ -786,13 +993,14 @@ function surface(isLit: boolean): Node<"vec4"> {
       fGlow.assign(mix(fBlindGlow, fLamp.mul(0.4), fClear));
     } else {
       const flatLit = step(0.6, hash12(cell.add(vec2(layer.mul(17), tint.mul(97)))));
-      fLit.assign(select(isBand, fShopOpen, flatLit));
+      fLit.assign(select(isLitBand, fShopOpen, select(isPlazaFloor, float(1), flatLit)));
     }
 
     const roof = mix(vec3(...ROOF_DARK), vec3(...ROOF_LIGHT), tint);
     const isWall = fWall.greaterThan(0.5);
     // The building's brightness tint on its walls (not on its shops' glass, shutters and signs).
-    const tinted = select(isBand, float(1), tint.mul(0.24).add(0.88));
+    // A station's panels carry the tint already (stationFront).
+    const tinted = select(isBand.or(isStationWall), float(1), tint.mul(0.24).add(0.88));
     const colour = select(isWall, wallRgb.mul(tinted), roof).toVar();
     // Clear glass is dark by day (the room behind); its brightness comes from the reflection.
     colour.mulAssign(fWindow.mul(fClear).mul(0.45).oneMinus());
@@ -802,14 +1010,15 @@ function surface(isLit: boolean): Node<"vec4"> {
     const h = aFacade.y;
     const contact = mix(0.35, 1, smoothstep(0, 2.6, h)).mul(mix(0.8, 1, smoothstep(0, 30, h)));
     // Less on a shop front: its glass and shutters face the lit street (the full 65 % made them mud).
-    const shopContact = select(isBand, max(contact, 0.75), contact);
+    const shopContact = select(isLitBand, max(contact, 0.75), contact);
     fAO.assign(select(isWall, shopContact, float(1)));
     // The street lamps' light on the wall, brightest at its foot; more on a shop front while the
     // shops are open (the hour's share: the unit's own state is only known on its first storey).
     // Roofs: none (the lamps are cut-off, below most roofs). Added after the contact shadow
-    // (FacadeLightingModel), which dims the sky's light, not the street's.
+    // (FacadeLightingModel), which dims the sky's light, not the street's. Round a station, its
+    // plaza's light on the ground floor where that is brighter (stationLight.ts).
     const shopsOpen = select(hasShopFront, litShareNode.element(int(SHOP)), float(0));
-    fSpill.assign(select(isWall, wallSpillLuxNode(h, shopsOpen), float(0)));
+    fSpill.assign(select(isWall, wallNightLuxNode(h, shopsOpen), float(0)));
     colour.mulAssign(select(isWall, mix(0.82, 1, smoothstep(0, 1, h)), float(1)));
 
     // Rain streaks: water runs off each sill in 25 cm columns for 0.5–2 m; faint stains when dry.
@@ -1017,7 +1226,17 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   // How: the smallest mip of the style's tile is its average (colour, and the window mask in A).
   const mean = facadeTexture().sample(vec2(0.5, 0.5)).level(float(12)).depth(layer);
   const roof = mix(vec3(...ROOF_DARK), vec3(...ROOF_LIGHT), tint);
-  m.colorNode = mix(roof, mean.rgb.mul(tint.mul(0.24).add(0.88)), isWall);
+  // A station building: the near walls' mean (stationFront's far colour at the middle glass share).
+  const isStation = step(abs(kind.sub(STATION)), 0.5);
+  const stationShare = (STATION_GLASS_SHARE[0] + STATION_GLASS_SHARE[1]) * 0.5 * 0.85;
+  const stationMean = mix(
+    linear(STATION_PANEL).mul(tint.mul(0.16).add(0.92)),
+    linear(STATION_GLASS),
+    stationShare,
+  );
+  const wallMean = mix(mean.rgb.mul(tint.mul(0.24).add(0.88)), stationMean, isStation);
+  const windowShare = mix(mean.a, float(stationShare), isStation);
+  m.colorNode = mix(roof, wallMean, isWall);
   const storey = aFacade.y.div(FAR_STOREY);
   const building = hash12(vec2(tint.mul(531), layer.add(7)));
   const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
@@ -1025,27 +1244,28 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   // Storeys under a pixel: the share itself (no sparkle on towers 10 km off).
   const isFar = smoothstep(0.3, 0.8, fwidth(storey));
   const lit = mix(step(pick, share), share, isFar);
-  const lamp = lampColour(byIndex(kind, [0.81, 0.45, 0.55, 0.82, 0.9])).mul(
-    byIndex(kind, [2.4, 1.7, 2.0, 3.6, 2.0]),
-  );
+  const lamp = lampColour(byIndex(kind, USE_K_MEAN)).mul(byIndex(kind, USE_POWER));
   // A shop front's first storey: the shops' share of the hour, through glass on most of it (the
   // near façade's show windows are 2.4 m of a 3.5 m storey).
   // Not once storeys are under a pixel (the row would shimmer): the windows' average then.
-  const isShopStorey = step(FACADE_SHOP_BIT - 0.5, code)
+  const hasShopFront = step(FACADE_SHOP_BIT - 0.5, code);
+  // Round a station's plaza every ground storey, lit through the evening (as near).
+  const isPlazaFloor = step(PLAZA_FLOOR_LIT_LUX, plazaLuxNode()).mul(step(1e-6, lampLight.x));
+  const isShopStorey = max(hasShopFront, isPlazaFloor)
     .mul(step(storey, 1))
     // Not on the skirt under a lowered base (y < 0, buildingFeet.ts).
     .mul(step(0, storey))
     .mul(isFar.oneMinus());
   const shops = lampColour(float(0.7))
     .mul(3.6)
-    .mul(litShareNode.element(int(SHOP)))
+    .mul(max(litShareNode.element(int(SHOP)), isPlazaFloor))
     .mul(0.6);
   // As the near façade's far glow: 0.4 of the lamp through clear glass, on the window share.
-  const windows = mix(lamp.mul(mean.a).mul(lit), shops, isShopStorey);
+  const windows = mix(lamp.mul(windowShare).mul(lit), shops, isShopStorey);
   // The street lamps' light on the walls' feet, as near (nightSpill.ts): an emission of the lit
   // albedo, as the far skyline has no lighting model of its own (diffuse is declared before it).
   const shopsOpen = step(FACADE_SHOP_BIT - 0.5, code).mul(litShareNode.element(int(SHOP)));
-  const spill = lampSpill(wallSpillLuxNode(aFacade.y, shopsOpen)).mul(isWall);
+  const spill = lampSpill(wallNightLuxNode(aFacade.y, shopsOpen)).mul(isWall);
   m.emissiveNode = windows.mul(0.4).mul(isWall).mul(facadeUniforms.uNight).add(spill);
   m.vertexNode = cameraProjectionMatrix.mul(
     vec4(modelViewMatrix.mul(vec4(positionLocal, 1)).xyz.mul(FAR_DEPTH_PUSH), 1),

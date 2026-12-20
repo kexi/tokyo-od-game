@@ -189,6 +189,33 @@ async function settle(b: Browser, seconds: number, quietS = 0): Promise<Settled>
   return { ...state, isSettled: isTwice === true && isQuietEnough, ...(quiet ? { quiet } : {}) };
 }
 
+/**
+ * Waits until the game has presented new frames since now (__game.presentedFrames moves on
+ * twice), so the screenshot is of the placed camera. Why: a shot of 千葉駅東口 (ref-station-east,
+ * 2026-12-19/20) came out as the title screen's aerial view, with the world settled and the camera
+ * placed: the canvas still held the last frame drawn before the game started drawing. Three
+ * requestAnimationFrame in settle() did not catch it. Why not renderer.info.render.frame (round 5):
+ * WebGPU leaves it null, so the wait passed at once (r6 embankment shots). Throws after
+ * 10 s, so the shot fails (and is shot again) instead of keeping a wrong picture.
+ */
+async function waitDrawn(b: Browser): Promise<void> {
+  const drawn = await evaluateWithin<boolean>(
+    b,
+    `(async () => {
+      const count = () => __game.presentedFrames ?? null;
+      const from = count();
+      if (from === null) return true;
+      const until = performance.now() + 10000;
+      while (performance.now() < until) {
+        await new Promise((r) => requestAnimationFrame(r));
+        if (count() >= from + 2) return true;
+      }
+      return false;
+    })()`,
+  );
+  if (!drawn) throw new Error("the renderer drew no frame after the camera was placed (10 s)");
+}
+
 // The HUD, the phone and the POI beams are not what is reviewed (the route arrows: the hook). Nor
 // is a violation's stamp shaking the scene (stamp.ts, .stamp-shake on #scene, 0.22 s up to 4 px):
 // a shot taken during it was off by pixels (signs, night, lamps-low-60: 1 px right, 3 px up). Why
@@ -527,6 +554,7 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
   // Read the target again: lamps change, a plate may have been rebuilt meanwhile.
   const aim = spec ? await findTarget(b, spec, start) : null;
   const image = `${key}.${extension}`;
+  await waitDrawn(b);
   await b.screenshot(join(out, image), 85);
   const probes = view.probes?.length ? await measureProbes(b, join(out, image), view.probes) : null;
   if (probes) probeRecords.push({ shot: key, view: view.id, look: look.look, probes });

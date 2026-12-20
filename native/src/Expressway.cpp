@@ -30,6 +30,11 @@ Road section(const Json& chunk) {
     r.underground = structure == "tunnel" || structure == "cut";
     r.tunnel = structure == "tunnel";
     r.girder = chunk.at("girder");
+    // The run tells a merge from a lane change (SignalLaw.cpp addMerges).
+    const auto run = chunk.find("run");
+    const bool hasRun = run != chunk.end() && run->is_string();
+    if (hasRun)
+        r.run = std::stoll(run->get<string>());
     return r;
 }
 } // namespace
@@ -75,14 +80,19 @@ int DeckProfile::pieces() const {
         ++count;
     return count;
 }
-void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckPier>& piers) {
+void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckPier>& piers,
+               DeckIndex& index) {
+    const auto registered = index.add(tile);
+    size_t order = 0;
     for (const auto& chunk : tile.at("chunks")) {
+        const int indexed = registered.at(order++);
         const auto& points = chunk.at("st");
         const auto& supports = chunk.at("piers");
         const bool invalid = points.size() % STATION_STRIDE || supports.size() % PIER_STRIDE;
         if (invalid)
             throw std::runtime_error("Invalid expressway station or pier record");
-        const auto base = section(chunk);
+        auto base = section(chunk);
+        base.chunk = indexed;
         const float across = (base.width + 2 * PARAPET_WIDTH) * GIRDER_BOTTOM_SHARE * 2 * PIER_ACROSS_SHARE;
         for (size_t i = STATION_STRIDE; i < points.size(); i += STATION_STRIDE) {
             const auto a = readStation(points, i - STATION_STRIDE), b = readStation(points, i);

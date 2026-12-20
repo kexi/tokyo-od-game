@@ -3,6 +3,7 @@
 #include "OpticsRules.hpp"
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 
 namespace tokyo {
@@ -71,20 +72,49 @@ Size chainLevel(int width, int height, int level);
 int firstLevel(const BloomMode& mode);
 // The full-screen passes between the city and the resolve: the chain and the compose, which always runs.
 int postPasses(const BloomMode& mode);
+
+using rules::optics::BlurMode;
+inline constexpr int blurModeCount = int(std::size(rules::optics::blurModes));
+const BlurMode& blurMode(int index);
+// The option's index in the 画質 row, or -1 if no option has that name.
+int blurIndex(std::string_view name);
+// motionBlur.ts update's swingSmoothed: one step of the view's turn rate towards yawRate (rad/s).
+float followSwing(float swing, float yawRate, float dt);
+// What the blur does this frame (motionBlur.ts update). radial and swing are what the shader gets:
+// 0 when inactive, radial already × OFF_VIEW_RADIAL when the vanishing point is out of the view.
+struct Blur {
+    bool active = false;
+    float radial = 0;        // the share of the way to the focus each pixel is smeared over
+    float swing = 0;         // the sideways smear in screen uv
+    std::optional<F2> focus; // the vanishing point in screen uv (origin top left); none when out of view
+};
+// From the car's speed (km/h), the smoothed turn of the view (rad/s), the vanishing point and the
+// 画質 row's strength. on is false where the Web stops the blur (on foot, in a taxi, replays, photos).
+Blur blur(float kmh, float yawRate, std::optional<F2> focus, float strength, bool on);
+// The point AHEAD_M ahead of the car and AHEAD_UP_M above it in screen uv, if it is in front of the
+// eye and within IN_VIEW_NDC of the centre (main.ts).
+std::optional<F2> vanishingPoint(const Camera& camera, const Pose& car, int width, int height);
+Blur blurFor(const Frame& frame, int width, int height);
+// {active, radial, swing, focus: [u, v] or null} as the API reports it (state.optics, capture).
+Json describe(const Blur& blur);
 } // namespace optics
 
-// The compose and chain passes' parameters: the MSL struct Optics in Drive.metal, field for field.
+// The compose, chain and resolve passes' parameters: the MSL struct Optics in Drive.metal, field for field.
 struct OpticsUniforms {
-    F4 knee{};          // threshold, threshold − knee, 2·knee, 1 / (4·knee)
-    float strength = 0; // 0 when 画質 › 光のにじみ is なし
-    float cap = 0;      // bloom.ts CAP
-    float halfMax = 0;  // shaderMath.ts HALF_MAX
-    float scale = 1;    // the share of the light above the threshold the chain carries (Optics.cpp)
+    F4 knee{};               // threshold, threshold − knee, 2·knee, 1 / (4·knee)
+    float strength = 0;      // 0 when 画質 › 光のにじみ is なし
+    float cap = 0;           // bloom.ts CAP
+    float halfMax = 0;       // shaderMath.ts HALF_MAX
+    float scale = 1;         // the share of the light above the threshold the chain carries (Optics.cpp)
+    F4 blur{.5f, .5f, 0, 0}; // the blur's focus u, v (screen uv, top left), radial, swing (optics::Blur)
+    F4 motion{1, 0, 0, 0};   // aspect (w / h), taps (0: no blur), sharp within, full from (motionBlur.ts)
 };
-static_assert(sizeof(OpticsUniforms) == 32 && offsetof(OpticsUniforms, strength) == 16 &&
+static_assert(sizeof(OpticsUniforms) == 64 && offsetof(OpticsUniforms, strength) == 16 &&
               offsetof(OpticsUniforms, cap) == 20 && offsetof(OpticsUniforms, halfMax) == 24 &&
-              offsetof(OpticsUniforms, scale) == 28);
-OpticsUniforms opticsFor(const Frame& frame);
+              offsetof(OpticsUniforms, scale) == 28 && offsetof(OpticsUniforms, blur) == 32 &&
+              offsetof(OpticsUniforms, motion) == 48);
+// The frame's parameters at the size it is drawn: the blur's focus and aspect depend on it.
+OpticsUniforms opticsFor(const Frame& frame, int width, int height);
 
 // Statistics of a rectangle of an 8-bit picture (display values), for the capture's measure.
 struct Measure {

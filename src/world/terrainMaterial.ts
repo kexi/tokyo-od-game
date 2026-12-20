@@ -21,7 +21,7 @@ import {
 } from "../gpu";
 import { MeshStandardNodeMaterial, type Node } from "../gpu";
 import { groundColour, groundWeights, type GroundWeights } from "./groundMaterials";
-import { groundSpillLuxNode, lampSpill } from "./nightSpill";
+import { groundNightLuxNode, lampSpill } from "./nightSpill";
 
 /**
  * The map a chunk draws with until its photo arrives: one white texel, which times the grey colour
@@ -128,12 +128,13 @@ let nightNode: Node<"vec3"> | null = null;
 /**
  * The street lamps' light on the ground off the roads (nightSpill.ts): the built-up average on hard
  * ground, a park's on lawn and soil, on up-facing ground only; 0 by day. Every distance: the ground
- * gets no pools near the camera, so the plaza beside a lit carriageway is not black.
+ * gets no pools near the camera, so the plaza beside a lit carriageway is not black. Round a
+ * station, topped up to its plaza's level (stationLight.ts).
  * Why the emission: the terrain has no lighting model of its own, and the lighting declares the
  * albedo (`diffuse`) before the emission, so the colour graph is not built twice.
  */
 function terrainNight(): Node<"vec3"> {
-  nightNode ??= lampSpill(groundSpillLuxNode(terrainHard)).mul(clamp(normalWorld.y, 0, 1));
+  nightNode ??= lampSpill(groundNightLuxNode(terrainHard)).mul(clamp(normalWorld.y, 0, 1));
   return nightNode;
 }
 
