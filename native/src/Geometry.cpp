@@ -1017,7 +1017,10 @@ class Builder {
             if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
                 continue;
             // One species a street, as the Web's addedRow: by its name where it has one, else by its
-            // middle. Why not by the Web's PLATEAU route: the native graph does not keep it.
+            // middle. Why not by the Web's PLATEAU route: the native graph does not keep it. Why not
+            // yet by the Web's other key, the neighbourhood's grid and the road's kind: it needs the
+            // grid named in the TS and a longitude, latitude and kind for the piece, so an unnamed
+            // street can still change species at a junction (knowledge/mac-street-tree-seasons.md).
             const auto middle = (road.a + road.b) * .5f;
             const float draw = road.name.empty() ? random01(seedAt(middle)) : textSeed(road.name);
             const auto kind = season::addedKind(draw);

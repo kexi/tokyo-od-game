@@ -1,5 +1,6 @@
 # The street trees' year and species: the Web's tables, read at build time (the app has no JS runtime).
-# A table the expressions below cannot read in full stops the build and names the species or row.
+# A table the expressions below cannot read in full stops the build and names the species or row:
+# each table is read, what was read is taken out, and anything left but its separators is an error.
 read_rules(treeSeason world/streetTreeSeason)
 read_rules(treeKinds world/streetTreeKinds)
 read_rules(treeAssumptions world/streetTreeAssumptions)
@@ -44,13 +45,16 @@ string(APPEND header "enum class Leaf : std::int8_t { ${leafEnum} };\n"
 
 # TOKYO_PHENOLOGY: the 気象庁 normals the seasons are tied to, [month, day].
 tree_capture(phenology treeSeason "export const TOKYO_PHENOLOGY = [{]([^}]*)[}]")
-string(REGEX MATCHALL "[a-zA-Z]+: \\[[0-9]+, [0-9]+\\]" days "${phenology}")
-# Why not count ": [": a list item holding an unmatched bracket keeps the next separator.
-string(REGEX MATCHALL "[a-zA-Z]+:" declared "${phenology}")
+string(REGEX REPLACE "//[^\n]*" "" phenology "${phenology}")
+set(dayPattern "[a-zA-Z]+: \\[[0-9]+, [0-9]+\\]")
+string(REGEX MATCHALL "${dayPattern}" days "${phenology}")
+# Why not count the names written ("name:") against the days read: a day written another way
+# (a spread, a quoted name) is in neither count. Why strings, not a list: the rest keeps its "[".
+string(REGEX REPLACE "${dayPattern}" "" rest "${phenology}")
+string(REGEX REPLACE "[ \t\r\n,]+" "" leftover "${rest}")
 list(LENGTH days dayCount)
-list(LENGTH declared declaredCount)
-if(NOT dayCount EQUAL declaredCount OR dayCount EQUAL 0)
-    message(FATAL_ERROR "Read ${dayCount} of the ${declaredCount} days in TOKYO_PHENOLOGY")
+if(NOT leftover STREQUAL "" OR dayCount EQUAL 0)
+    message(FATAL_ERROR "Cannot read these days of TOKYO_PHENOLOGY in streetTreeSeason: ${leftover}")
 endif()
 string(APPEND header "struct Day { int month, day; };\nnamespace phenology {\n")
 foreach(item IN LISTS days)
@@ -77,6 +81,7 @@ string(APPEND header "inline constexpr int monthStarts[] = {${monthStarts}};\n"
 # Why not split the species on "}," after swapping the brackets: a { on: … } key ends the same way.
 # Each species begins on its own line, indented once, so that line start is the separator.
 tree_capture(seasons treeSeason "const SEASONS: [^=]*= [{]([^;]*)\n[}];")
+string(REGEX REPLACE "//[^\n]*" "" seasons "${seasons}")
 string(REPLACE "[" "{" seasons "${seasons}")
 string(REPLACE "]" "}" seasons "${seasons}")
 string(REGEX REPLACE "\n  ([a-z]+): " ";\\1=" seasons "${seasons}")
@@ -100,11 +105,12 @@ foreach(item IN LISTS seasons)
     endif()
     list(APPEND seasonNames "${name}")
     string(REGEX MATCHALL "${atPattern}|${onPattern}" keys "${body}")
-    string(REGEX MATCHALL "at[(]|on:" written "${body}")
+    # Why not count "at(" and "on:" against the keys read: a key written another way (a helper such
+    # as bare(…), a spread) is in neither count. A species glued to the one before is left over too.
+    string(REGEX REPLACE "${atPattern}|${onPattern}" "" rest "${body}")
     list(LENGTH keys keyCount)
-    list(LENGTH written writtenCount)
-    if(NOT keyCount EQUAL writtenCount OR keyCount LESS 2)
-        message(FATAL_ERROR "Read ${keyCount} of the ${writtenCount} keys of ${name} in SEASONS: ${body}")
+    if(NOT rest MATCHES "^[{],*[}],?$" OR keyCount LESS 2)
+        message(FATAL_ERROR "Cannot read the keys of ${name} in SEASONS ([] shown as {}), left: ${rest}")
     endif()
     set(rows "")
     foreach(key IN LISTS keys)
@@ -202,14 +208,18 @@ string(APPEND header "// A species the table has no row for.\n"
     "inline constexpr Form otherForm = Form::${CMAKE_MATCH_1};\ninline constexpr Leaf otherLeaf = Leaf::${CMAKE_MATCH_2};\n")
 
 # ADDED_SPECIES: the rows added where the survey has none, one species a street, by weight.
-tree_capture(added treeAssumptions "export const ADDED_SPECIES: [^=]*= [{][ \t\r\n]+value: \\[([^]]*)\\]")
+# Why up to "], verified:", not the first "]": a list carried on ("].concat(…)") would be dropped.
+tree_capture(added treeAssumptions
+    "export const ADDED_SPECIES: [^=]*= [{][ \t\r\n]+value: \\[([^]]*)\\],[ \t\r\n]+verified:")
+string(REGEX REPLACE "//[^\n]*" "" added "${added}")
 set(addedPattern "[{] species: \"([^\"]+)\", weight: ([0-9.]+), height: ([0-9.]+), spread: ([0-9.]+), girth: ([0-9.]+),? [}]")
 string(REGEX MATCHALL "${addedPattern}" addedRows "${added}")
-string(REGEX MATCHALL "species:" declared "${added}")
+# Why not count "species:" against the rows read: a row written another way (a spread) is in neither.
+string(REGEX REPLACE "${addedPattern}" "" rest "${added}")
+string(REGEX REPLACE "[ \t\r\n,]+" "" leftover "${rest}")
 list(LENGTH addedRows addedCount)
-list(LENGTH declared declaredCount)
-if(NOT addedCount EQUAL declaredCount OR addedCount EQUAL 0)
-    message(FATAL_ERROR "Read ${addedCount} of the ${declaredCount} rows of ADDED_SPECIES: ${added}")
+if(NOT leftover STREQUAL "" OR addedCount EQUAL 0)
+    message(FATAL_ERROR "Cannot read these rows of ADDED_SPECIES in streetTreeAssumptions: ${leftover}")
 endif()
 string(APPEND header "struct Added { const char* species; double weight, height, spread, girth; };\n"
     "inline constexpr Added addedSpecies[] = {\n")

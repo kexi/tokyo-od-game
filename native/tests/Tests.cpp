@@ -2322,6 +2322,7 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
     const Scene before(city, catalog, materials, Scene::Usage::Inspect);
     std::optional<size_t> palm, turned;
     int planted = 0;
+    float lowestLook = 1, highestLook = 0;
     for (size_t i = 0; i < city.trees.size(); ++i) {
         const auto* placed = propAt(before, city.trees[i].p);
         if (!placed || !placed->tree || !alone(i))
@@ -2329,12 +2330,17 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
         ++planted;
         require(placed->tree == city.trees[i].kind,
                 "a planted surveyed tree carries its own species' kind into the scene");
+        require(placed->look == random01(seedAt(city.trees[i].p)),
+                "a planted tree's own number (look) is the one its place gives, as its yaw is");
+        lowestLook = std::min(lowestLook, placed->look);
+        highestLook = std::max(highestLook, placed->look);
         if (!palm)
             palm = i;
         else if (!turned && city.trees[i].kind != ginkgo)
             turned = i;
     }
     require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    require(highestLook - lowestLook > .5f, "the planted trees' own numbers differ from tree to tree");
     const auto saved = city.trees;
     city.trees[*palm].kind = std::nullopt;
     city.trees[*turned].kind = ginkgo;

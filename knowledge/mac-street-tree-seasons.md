@@ -36,6 +36,14 @@ verified:
       by: "process:seasons-api を meta.json の樹種名を全部未知にしたアプリの写しで回し、evergreen が無いことで落ちることを確かめた",
       at: 2026-12-19T05:08:00Z,
     }
+  - {
+      by: "process:TreeRules.cmake に壊した TS の写しを読ませる 25 通り（SEASONS・TOKYO_PHENOLOGY・ADDED_SPECIES のヘルパー・スプレッド・続けた配列 7 通りを含む）。壊す 22 通りはすべて FATAL_ERROR、コメントを足す 3 通りは出力がビルドの TreeRules.hpp とバイトまで同じ。同じ 25 通りを前の TreeRules.cmake に読ませると 7 通りが黙って通った",
+      at: 2026-12-20T02:40:00Z,
+    }
+  - {
+      by: "process:drive-tests checkTreePlanting の look の検査。Geometry.cpp の look の代入を消すと落ちることを確かめて戻した",
+      at: 2026-12-20T02:43:00Z,
+    }
 sources:
   - id: web
     resource: src/world/streetTreeSeason.ts（TOKYO_PHENOLOGY・SEASONS・leavesOn）、src/world/streetTreeKinds.ts（TABLE・OTHER）、src/world/streetTreeAssumptions.ts（ADDED_SPECIES・BARK）、src/world/streetTreePlan.ts（addedRow）、src/world/streetTrees.ts（TWIGS_UNDER・葉の tint）、src/gpu/math/color.ts（setHex はリニアに直す）を読んだ（2026-12-19）
@@ -53,7 +61,7 @@ sources:
     title: Web と Mac の答えの突き合わせ
     author: claude-opus-5-5
   - id: harness
-    resource: scratchpad の driver.cmake（read_rules を写しの TS に向けて native/TreeRules.cmake を include する）と mutate.py（TS の 1 か所を置き換える）。フラグ・エスケープ・4 要素・new RegExp・文字クラス・`.`・`?`・SEASONS のキー欠けの 9 通り（git 管理外）
+    resource: scratchpad の driver.cmake（read_rules を写しの TS に向けて native/TreeRules.cmake を include する）と mutate.py（TS の 1 か所を置き換え、置き換えがちょうど 1 か所に当たったことを確かめ、cmake 自身の終了コードと出力のヘッダーを見る）。TABLE のフラグ・エスケープ・4 要素・new RegExp・文字クラス・`.`・`?` の 8 通り、SEASONS のキー欠け・ヘルパー（`bare(…)`・`full(…)`）・キーのスプレッド・P. を使わない日付のキー・`0.7 * 1`・`7e-1`・種の名前の引用符と字下げ・種の段のスプレッドの 10 通り、TOKYO_PHENOLOGY のスプレッド・引用符の 2 通り、ADDED_SPECIES のスプレッドと `].concat(…)` の 2 通り、3 つの表にコメントを足す 3 通り（git 管理外）
     title: TreeRules.cmake に壊した TS を読ませる検査
     author: claude-opus-5-5
 ---
@@ -87,18 +95,21 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 
 # cmake で表を読むときの落とし穴
 
-- SEASONS の種の切れ目を「括弧を `{}` に替えた後の `},` + 改行」で探すと、`{ on: P.ginkgoYellow, … },` のキーも同じ形で終わるので切れる位置を誤る。種は 1 段の字下げの行頭（`\n  ginkgo: `）で始まるので、そこを区切りにした。種の中は空白を全部除いてから `at(…)` と `{on:…}` を読み、書かれた `at(`・`on:` の数と読めた数が違えば FATAL_ERROR にする。oxfmt が 1 つのキーを複数行に折っても読める。
-- cmake のリストは、要素に閉じていない `[` があると次の `;` で区切らない。`": ["` を MATCHALL で数えると 6 件が 1 件になった（TOKYO_PHENOLOGY）。数えるのは括弧を含まない形（`名前:`）にする。
+- SEASONS の種の切れ目を「括弧を `{}` に替えた後の `},` + 改行」で探すと、`{ on: P.ginkgoYellow, … },` のキーも同じ形で終わるので切れる位置を誤る。種は 1 段の字下げの行頭（`\n  ginkgo: `）で始まるので、そこを区切りにした。種の中は空白を全部除いてから `at(…)` と `{on:…}` を読み、読めたキーを消した残りが `{` `,` `}` だけでなければ、種の名前と残りを示して FATAL_ERROR にする。oxfmt が 1 つのキーを複数行に折っても読める。
+- 書かれた `at(`・`on:` の数と読めた数を比べるだけだと、別の書き方のキーはどちらの数にも現れず、黙って消える。ginkgo の最後のキーを `bare(12, 14, 0xd39a1c)` や `...WINTER` に、willow の `at(4, 20, …)` を `full(4, 20, …)` にしても通り、willow の満葉が 4/20 から 10/30 にずれた（12a の 2 回目のレビューで見つかった。willow を見る検査は 1 月の裸だけなので気づかない）。種の段のスプレッド（`...EXTRA,`）も前の種の中身に付いたまま通った。どの表も「読んだものを消した残り」で守る。コメントは読む前に除く（前は SEASONS と TOKYO_PHENOLOGY にコメントの行を足すとビルドが止まった）。
+- cmake のリストは、要素に閉じていない `[` があると次の `;` で区切らない。`": ["` を MATCHALL で数えると 6 件が 1 件になった（TOKYO_PHENOLOGY）。TOKYO_PHENOLOGY の残りは `[` を含んだままなので、リストにせず文字列のまま残りを調べる（前は `名前:` の数と比べていたが、スプレッドや引用符の名前はどちらの数にも現れない）。
+- ADDED_SPECIES は `value: [` から最初の `]` までを読むと、`].concat(…)` で続けた行を黙って落とす。`], verified:` までを読み、読んだ行を消した残りがカンマと空白だけであることを確かめる（前は `species:` の数と比べていて、`...EVERGREEN_ROWS,` のスプレッドが通り、重みがずれた）。
 - `string(REGEX MATCHALL "| \"…\"")` は TreeForm の行にも当たるので、LeafKind の型の宣言だけを切り出してから読む。
 - 樹種の表（TABLE）の行を「パターンの後ろの `/,`」で探し、同じ `/,` の数と比べると、TS の書き方が変わったときに黙って誤る。シュロの行に `/u` を付けると行の数も `/,` の数も 1 つ減って一致したまま行が消え、`/サルスベリ|a\/b/` は `b/,` から読まれてパターンが `b` に化けた（12a のレビューで見つかった）。今は括弧を `{}` に替えてから、行を自分の括弧ごと（`[/…/, "形", "暦"]` か `[/…/, null]`、oxfmt の折り返しと末尾のカンマも可）で読み、読んだ行を消した残りにカンマと空白以外があれば FATAL_ERROR にする。
 - C++ は std::regex（ECMAScript）で UTF-8 のバイト列を探す。`.`・`[…]`・`?`・`*` などはバイト 1 つに掛かり、Web の RegExp（UTF-16 の 1 文字）と答えが変わる（単体の C++ で `メタセ.イア`・`[イい]チョウ`・`サク?ラ` が一致しなかった）。そこで cmake は、パターンが名前と `|` と選択肢の終わりの `$`（`アカシア$`）だけで書かれていることを確かめ、他の記号（`\ . [ ] ( ) { } * + ? ^ $ "`）があれば行を示して止める。名前だけなら UTF-8 は文字の頭でしか一致しないので Web の RegExp.test と同じ答えになる。同梱の 233 種で Web の treeKindOf と形・葉の暦・known が全行一致した（表に行の無い種 31、モデルの無い種 9 も両方同じ）。[^parity]
 
-TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 0x9dbb4e)` にする）と、cmake は「Read 7 of the 8 keys of ginkgo in SEASONS」で止まった。TABLE は、フラグ（`/ケヤキ/i`・シュロの行の `/u`）、エスケープした `\/`、要素が 4 つの行、`new RegExp(…)` の行で「Cannot read these rows of TABLE」、`[イい]チョウ`・`メタセ.イア`・`サク?ラ` で「uses more of RegExp than names」で止まった。どれも scratchpad に写した TS に TreeRules.cmake を `cmake -P` で読ませて確かめ、変えていない写しからの出力はビルドの TreeRules.hpp とバイトまで同じだった。[^harness]
+TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 0x9dbb4e)` にする、`bare(…)`・`full(…)`・`...WINTER` に替える、`{ on: [12, 14] }`・`0.7 * 1`・`7e-1` と書く、種の名前に引用符を付ける・字下げを変える、種の段にスプレッドを入れる）と、cmake は「Cannot read the keys of ginkgo in SEASONS ([] shown as {}), left: …」で止まり、残りを示した。TOKYO_PHENOLOGY のスプレッドと引用符の名前は「Cannot read these days of TOKYO_PHENOLOGY」、ADDED_SPECIES のスプレッドは「Cannot read these rows of ADDED_SPECIES」、`].concat(…)` は「Cannot read added from treeAssumptions」で止まった。3 つの表にコメントの行を足しても出力は変わらない。TABLE は、フラグ（`/ケヤキ/i`・シュロの行の `/u`）、エスケープした `\/`、要素が 4 つの行、`new RegExp(…)` の行で「Cannot read these rows of TABLE」、`[イい]チョウ`・`メタセ.イア`・`サク?ラ` で「uses more of RegExp than names」で止まった。どれも scratchpad に写した TS に TreeRules.cmake を `cmake -P` で読ませて確かめ、変えていない写しからの出力はビルドの TreeRules.hpp とバイトまで同じだった。[^harness]
 
 # 検査が守っていること
 
 - 調査の木の樹種がタイルの番号から `Placement::tree` まで届くこと: seasons-api は葉の暦 evergreen の木が半径内にあることを必須にし、1 月 25 日に葉の量 > 0.8 を条件なしで見る。補いの並木の 7 種（ADDED_SPECIES）に evergreen は無いので、evergreen は調査の樹種からしか植わらない。いちょうは補いの並木からも出るので、いちょうの本数だけでは守れなかった（12a のレビューで、meta.json の樹種名を全部未知にしたアプリが通った）。
 - モデルの無い種を立てないこと: drive-tests の checkTreePlanting が、通信なしの既定の街で植わった調査の木を 1 本シュロ（kind なし）に、別の 1 本をいちょうに替えて Scene（Usage::Inspect）を作り直し、`treesWithoutModel` が 1 増えること、元の場所に何も立たないこと、いちょうにした木の `Placement::tree` がいちょうであることを見る。替える前に植わっていた木を選ぶので、立てられない場所の木で空振りしない。既定の出発地は `treesWithoutModel` が 0 なので、この分岐を ctest で通すのはこの検査だけ。
+- 木ごとの番号 `Placement::look`（auditTrees と 12b の描画が読む）: 同じ checkTreePlanting が、植わった調査の木の look が `random01(seedAt(p))`（幹の向きと同じ数）であること、木ごとに違う（最小と最大の差が 0.5 より大きい）ことを見る。Geometry.cpp の look の代入を消すと落ちる。
 
 # 測った数
 
@@ -111,7 +122,8 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 - 葉の色・落葉・細枝・影の畳みの描画（12b）。
 - 樹種ごとの樹形（6 形 × 段）の取り込みと配置の縮尺。items-decisions で項目 12 に含めたが、計画（item-12.json）の 12b〜12e にはこれを描くバッチが無く、どのバッチで入れるかはオーケストレーターがまだ決めていない。12a は形（`TreeKind::form`）を `Placement::tree` まで運ぶだけで、モデルは今も樹高で Small・Vase・Round を選ぶ。
 - 補いの並木の大きさを樹種の中央値にすること。
-- 名前の無い道（HUD の「一般道」）の補いの並木は、道の切れ端（交差点で切れる）ごとに樹種を引くので、12b で色が付くと交差点ごとに樹種が変わりうる。Web は近所の格子（経度 0.008°・緯度 0.0065°）のハッシュで 1 本の道をそろえる。
+- 名前の無い道（HUD の「一般道」）の補いの並木は、道の切れ端（交差点で切れる）ごとに樹種を引くので、12b で色が付くと交差点ごとに樹種が変わりうる。Web は PLATEAU の路線が無いとき、近所の格子（経度 0.008°・緯度 0.0065°、`addedRow` の式の中のリテラル）と道の種別のハッシュで 1 本の道をそろえる。この鍵は Mac でも作れるが、格子の幅に TS で名前を付けて cmake で読むこと、道の切れ端の経度・緯度と Web の種別（national・prefectural など）が要り、植わる樹種も変わるので 12a では入れていない。通信なしの既定の街では、補いの並木の条件に合う道の切れ端 845 本のうち 149 本（18 %）が名前の無い道（12a のレビューの計測）。計画（item-12.json）の 12b にこの項目を足すかはオーケストレーターが決める。「同じ名前の道の脇の補いの並木は同じ樹種」を見る検査も、この鍵を替えるときに一緒に入れる（今は addedKind の単体の検査だけ）。
+- Web の TABLE の並びで、調査の樹種「ニセアカシア」「モリシマアカシア」は、前の行の「カシ」に先に当たって round・evergreen になる（後ろの「アカシア$」の行に届かない）。Mac は Web をそのまま写しているので同じ答えで、直すなら Web 側の表（12a のレビューの補足）。
 - 歩道の置き物（Kerbside.cpp）は `city.trees` を読むので、立てなくなったシュロなどの場所も今のまま避ける。
 
 [^code]: native/TreeRules.cmake ほか（sources の code）
