@@ -797,8 +797,10 @@ describe("the roofs of a near tile (Buildings.roofsOf)", () => {
       storeys: Uint8Array.of(7),
       seed: Uint32Array.of(99),
     };
+    // The feet rule's drop by feature id (buildingFeet.ts): none at first.
+    let feet: Float32Array | null = null;
     const host = {
-      preparation: { recordsOf: () => records },
+      preparation: { recordsOf: () => records, feetOf: () => feet },
       localMatrix: (o: Object3D, into: Matrix4) => into.multiplyMatrices(frame.ecefToLocal, o.matrixWorld),
     };
     const read = (isWanted: (usage: number) => boolean) => {
@@ -813,6 +815,11 @@ describe("the roofs of a near tile (Buildings.roofsOf)", () => {
     expect(roof.shape.y).toBeCloseTo(27.25, 3);
     expect(roof.facts.tallM).toBeCloseTo(24.25, 3);
     expect(roof.shape.area).toBeCloseTo(108, 2);
+    // The drop the feet rule recorded for the building comes off its measured height (its walls are that much longer than PLATEAU's).
+    feet = Float32Array.of(2);
+    const [lowered] = read(() => true);
+    expect(lowered.facts.tallM).toBeCloseTo(24.25 - 2, 3);
+    feet = null;
     expect(read(() => false)).toEqual([]);
     records.seed[0] = 0; // no gml:id: nothing that could not be the same on the next load
     expect(read(() => true)).toEqual([]);
