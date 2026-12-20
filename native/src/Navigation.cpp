@@ -12,17 +12,17 @@ namespace {
 // full lock), the car runs wide of the path and comes out of the junction on a heading 15–40° off
 // the street's, so the 合図 it gives for a left turn is judged against a U-turn or the other way
 // round (knowledge/metal-desktop.md). Why not forbid it: a junction reached only that way (a
-// dead end, a one-way) would have no route. Why not swing the path out wide instead: on streets of
-// one lane each way a turn past about 140° does not fit in one sweep at that radius, only with a
-// reverse. It is a limit of this build's car and path, not a threshold of the rule, so it is not
-// read from TS.
+// dead end, a one-way) would have no route. Why not only swing the path out wide instead: on streets
+// of one lane each way a turn past about 140° does not fit in one sweep at that radius, only with a
+// reverse, so those would still be booked. It is a limit of this build's car and path, not a
+// threshold of the rule, so it is not read from TS.
 constexpr float sharpLeftDegrees = 120;
 // What such a turn costs, in the planner's units (a metre at 50 km/h): a detour of a few blocks.
 // Why this much: on the saved surveys of the nine departures, random trips of 300 m to 1.2 km that
 // make one fall from 7.0% to 3.6%, 2.6% and 2.3% at 300, 600 and 1200 (1,160 m to 1,174 m long on
 // average); at 600 a start on a 4.3 m street (東京タワーの街) still took a hairpin rather than a
 // way round 540 m longer and was booked, at 1200 none of the 360 trips of check-mac-trips is. What
-// is left is mostly a street that curves back on itself, which the car follows.
+// is left includes streets that curve back on themselves, which the car follows.
 constexpr float sharpLeftCost = 1200;
 // How far back along a route a junction can lie and still be judged on the piece being added: the
 // path folds back on itself in a hairpin, so the straight TURN_JUDGED_M can be longer along it.

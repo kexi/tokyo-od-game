@@ -686,6 +686,24 @@ void checkPieceJoint(const Catalog& catalog) {
     require(drive(-1 * -1)->tickets.empty(), "with the right indicator it is not booked");
 }
 
+void checkLaneRecount(const Catalog& catalog) {
+    // Two lanes each way widening to three at a joint, the kerb moving out by a lane: a car that
+    // drives straight on keeps its place, in lane 0 of the first piece and lane 1 of the second.
+    const auto city = network(
+        joined({pieces({0, -400}, {0, 0}, 14, 2, 400, 60), pieces({0, 0}, {0, 400}, 21, 3, 400, 60)}));
+    const auto& first = roadAt(city, {0, -100});
+    const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+    Route path;
+    for (int z = -200; z < 200; ++z)
+        path.append({first.laneOffset(north, 0), float(z)});
+    Game g(catalog, city);
+    prepare(g);
+    driveAlong(g, path, 0, path.length() - 2, 30, noIndicator);
+    require(g.tickets.empty(), "straight on across a joint where the street widens is no lane change: its "
+                               "lanes are counted afresh, as on a "
+                               "new segment");
+}
+
 void checkLaneEnds(const Catalog& catalog) {
     // A one-way street of five lanes narrows to three, both centred on one line, so its kerb lane
     // ends at the joint: the route's kerb lane moves a lane to the right across the first piece's
@@ -838,6 +856,7 @@ void checkSignals(const Catalog& catalog) {
     checkMerge(catalog);
     checkSideStreetAhead(catalog);
     checkPieceJoint(catalog);
+    checkLaneRecount(catalog);
     checkLaneEnds(catalog);
     checkSegmentedPreview(catalog);
     checkSharpLeftPlan(catalog);
