@@ -664,7 +664,10 @@ function surface(isLit: boolean): Node<"vec4"> {
     // How: the derivative is taken here, in uniform control flow (WGSL requires it).
     const fw = fwidth(cellF).toVar();
     // The first storey of a shop front: show windows, sign band, shutters (every 夜の窓 setting).
-    const isBand = hasShopFront.and(cell.y.lessThan(0.5)).and(fWall.greaterThan(0.5));
+    // Only storey 0: the skirt the feet rule adds under a building (buildingFeet.ts) reads as storeys
+    // below it (y < 0), and repeating the shop band there put a fascia at pavement level.
+    const isFirstStorey = cell.y.lessThan(0.5).and(cell.y.greaterThan(-0.5));
+    const isBand = hasShopFront.and(isFirstStorey).and(fWall.greaterThan(0.5));
     const shop = shopFront(isBand, cellF, fw, face, tint, layer, tex.rgb);
     const wallRgb = shop.colour.toVar();
     fWindow.assign(select(isBand, shop.glass, fWall.mul(smoothstep(0.4, 0.6, tex.a))));
@@ -1030,6 +1033,8 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   // Not once storeys are under a pixel (the row would shimmer): the windows' average then.
   const isShopStorey = step(FACADE_SHOP_BIT - 0.5, code)
     .mul(step(storey, 1))
+    // Not on the skirt under a lowered base (y < 0, buildingFeet.ts).
+    .mul(step(0, storey))
     .mul(isFar.oneMinus());
   const shops = lampColour(float(0.7))
     .mul(3.6)

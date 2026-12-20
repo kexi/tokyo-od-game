@@ -1,0 +1,187 @@
+{
+  "name": "building-feet",
+  "description": "建物の足（壁を描いた地面まで下ろす規則、knowledge/building-feet.md）の前後比較。千葉駅東口（駅前の地面を街路の高さにそろえた所、groundOverrides.ts chiba-station-east-plaza、knowledge/chiba-station-plaza.md）と、規則が建物を 3.65 m 下ろす渋谷三丁目の坂。*-feet-off の session は ?feet=off（規則なし）で同じ視点を撮る。千葉港は chiba.json の port.port-tower。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261219,
+    "moment": "2026-12-19T11:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-19T11:00:00+09:00"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "id": "chiba-station",
+      "start": [35.6125, 140.116],
+      "views": [
+        {
+          "id": "ref-station-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.612585,
+            "lon": 140.1159,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6133,
+            "lon": 140.1128,
+            "h": 12.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "東口ロータリー越しの JR 千葉駅（scripts/qa/views/chiba.json の reference.ref-station-east と同じ視点、#357）",
+            "compare": "駅前の広場とバス乗り場が街路と同じ高さで平ら、駅ビルの 1 階が広場に開く、駅ビルが浮かない"
+          }
+        },
+        {
+          "id": "station-front-low",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61285,
+            "lon": 140.11585,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6131,
+            "lon": 140.1148,
+            "h": 4.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "駅前広場から駅ビルの東面の足元",
+            "geometry": "駅ビルの壁が広場の地面まで届く（隙間・段差の崖が見えない）"
+          }
+        },
+        {
+          "id": "plaza-viaduct-sw",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61245,
+            "lon": 140.1155,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6118,
+            "lon": 140.11455,
+            "h": 6.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "東口の広場から南西、外房線の高架とその下（地面を下げた所の高架の床版）",
+            "geometry": "高架の床版が地面に合わせて垂れ下がらない、高架の下の地面に段が無い"
+          }
+        }
+      ]
+    },
+    {
+      "id": "chiba-station-feet-off",
+      "start": [35.6125, 140.116],
+      "views": [
+        {
+          "id": "ref-station-east-off",
+          "camera": "free",
+          "eye": {
+            "lat": 35.612585,
+            "lon": 140.1159,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6133,
+            "lon": 140.1128,
+            "h": 12.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "東口ロータリー越しの JR 千葉駅（scripts/qa/views/chiba.json の reference.ref-station-east と同じ視点、#357）",
+            "compare": "規則なし（?feet=off）: 地面をそろえただけだと駅とその北の建物が広場の上に浮く"
+          }
+        },
+        {
+          "id": "station-front-low-off",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61285,
+            "lon": 140.11585,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6131,
+            "lon": 140.1148,
+            "h": 4.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "駅前広場から駅ビルの東面の足元",
+            "compare": "規則なし（?feet=off）: 地面をそろえただけだと駅とその北の建物が広場の上に浮く"
+          }
+        }
+      ],
+      "params": {
+        "feet": "off"
+      }
+    },
+    {
+      "id": "shibuya-3chome",
+      "start": [35.655626, 139.702705],
+      "views": [
+        {
+          "id": "slope-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.655626,
+              "lon": 139.702705,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 14,
+          "pitchDeg": 16,
+          "bearingDeg": 0,
+          "expect": {
+            "place": "渋谷三丁目の坂（規則が 3.65 m 下ろす建物、35.6556, 139.7027: building-feet.ts の渋谷で一番大きい隙間）",
+            "geometry": "建物の壁が手前の低い地面まで届く"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shibuya-3chome-feet-off",
+      "start": [35.655626, 139.702705],
+      "views": [
+        {
+          "id": "slope-overhead-off",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.655626,
+              "lon": 139.702705,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 14,
+          "pitchDeg": 16,
+          "bearingDeg": 0,
+          "expect": {
+            "place": "渋谷三丁目の坂（規則が 3.65 m 下ろす建物、35.6556, 139.7027: building-feet.ts の渋谷で一番大きい隙間）",
+            "compare": "規則なし（?feet=off）: 手前の低い側で建物の下に地面が見える"
+          }
+        }
+      ],
+      "params": {
+        "feet": "off"
+      }
+    }
+  ]
+}
