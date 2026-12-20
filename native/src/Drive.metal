@@ -767,20 +767,20 @@ float bladeSweep(float2 glass,float2 pivot,float2 radii,float park,float sweep) 
     float arc=smoothstep(park-.02,park+.01,a)*(1.-smoothstep(park+sweep-.02,park+sweep+.03,a));
     return smoothstep(radii.x-.012,radii.x,r)*(1.-smoothstep(radii.y,radii.y+.012,r))*arc;
 }
-float2 glassDrops(float2 uv,constant Globals& g) {
-    // Intersect the view ray with the model's sloped windshield in car space (metres).
+// The windshield and wipers in world directions (GlassUniforms in Cabin.hpp): the corner relative
+// to the eye, the glass's u and v axes and outward normal, its size and the blades.
+struct Windshield {
+    float4 origin, axisU, axisV, normal, size, pivots, spans, angles;
+};
+float2 glassDrops(float2 uv,constant Globals& g,constant Windshield& pane) {
+    // Intersect the view ray with the windshield's plane, which leans with the car's body.
     float2 xy=uv*float2(2.,-2.)+float2(-1.,1.);
     float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
-    float3 f=g.travel.xyz,left=cross(float3(0.,1.,0.),f);
-    float3 d=float3(dot(ray,left),ray.y,dot(ray,f));
-    float3 eye=float3(-.37,.35125,-.07305);
-    float3 origin=float3(.7359,.1618,.9465);
-    float3 n=float3(0.,.8917,.4525);
-    float denominator=dot(n,d);
+    float denominator=dot(pane.normal.xyz,ray);
     if(denominator<=.04)return float2(0.);
-    float3 offset=eye-origin+d*(dot(n,origin-eye)/denominator);
-    float2 glass=float2(-offset.x,dot(offset.yz,float2(.4525,-.8917)));
-    if(any(glass<0.)||any(glass>float2(1.4719,.837)))return float2(0.);
+    float3 offset=ray*(dot(pane.normal.xyz,pane.origin.xyz)/denominator)-pane.origin.xyz;
+    float2 glass=float2(dot(offset,pane.axisU.xyz),dot(offset,pane.axisV.xyz));
+    if(any(glass<0.)||any(glass>pane.size.xy))return float2(0.);
     float2 smear=0.;
     for(int i=0;i<2;i++){
         float2 q=glass*(i==0?42.:87.);
@@ -791,9 +791,8 @@ float2 glassDrops(float2 uv,constant Globals& g) {
         float lens=(1.-smoothstep(.055,.22,length(relative*float2(1.2,1.))))*smoothstep(.68,.86,seed);
         smear+=lens*relative*float2(.018,-.024);
     }
-    const float phase=g.controls.w;
-    float clean=bladeSweep(glass,float2(1.401,-.0281),float2(.145,.795),.0616,phase*1.4312);
-    clean=max(clean,bladeSweep(glass,float2(.746,-.024),float2(.19,.59),.0709,phase*1.4661));
+    float clean=bladeSweep(glass,pane.pivots.xy,pane.spans.xy,pane.angles.x,pane.angles.y-pane.angles.x);
+    clean=max(clean,bladeSweep(glass,pane.pivots.zw,pane.spans.zw,pane.angles.z,pane.angles.w-pane.angles.z));
     return smear*(1.-.97*clean);
 }
 // motionBlur.ts build: the street averaged along the line to the vanishing point (more the farther
@@ -818,6 +817,7 @@ float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hd
     return sum/weights;
 }
 fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
+                        constant Windshield& pane [[buffer(3)]],
                         texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
     const float2 uv=v.uv;
     float t=g.eye.w,rain=g.up.w;
@@ -825,7 +825,7 @@ fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
     float4 primary=hdr.sample(screenSampler,coord);
     float outside=smoothstep(.55,.995,primary.a);
     if(rain>0.&&g.sky.w>.5&&outside>.99){
-        const float2 distorted=uv+glassDrops(uv,g)*rain;
+        const float2 distorted=uv+glassDrops(uv,g,pane)*rain;
         float4 throughGlass=hdr.sample(screenSampler,distorted);
         if(throughGlass.a>=.99){coord=distorted;primary=throughGlass;}
     }

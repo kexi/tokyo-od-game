@@ -171,7 +171,7 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height)
             illumination.windows,
             extend(xyz(frame.car.p, frame.car.height + 1.f), frame.headlights ? 1.f : 0.f),
             extend(xyz(heading(frame.car.yaw)), frame.car.lights.x),
-            F4{illumination.shops, 0, 0, frame.sweep},
+            F4{illumination.shops, 0, 0, 0},
             {}};
 }
 } // namespace
@@ -711,9 +711,9 @@ struct Renderer::Impl : gpu::Resources {
                 reflectCity(command, scene, args, slot.instances.get());
             if (frame.cockpit)
                 rearView(command, args, slot.instances.get(), draws);
-            counters.bindings += 8 + 7 + 3;
-            counters.copiedBytes +=
-                6 * sizeof(Uniforms) + (std::max<size_t>(1, count) + std::max<size_t>(1, used)) * sizeof(F4);
+            counters.bindings += 8 + 7 + 4;
+            counters.copiedBytes += 6 * sizeof(Uniforms) + sizeof(GlassUniforms) +
+                                    (std::max<size_t>(1, count) + std::max<size_t>(1, used)) * sizeof(F4);
             auto drawList = [&](RenderCommandEncoder* enc, bool casting) {
                 enc->setVertexBytes(&args, sizeof(args), 1);
                 enc->setFragmentBytes(&args, sizeof(args), 1);
@@ -839,6 +839,8 @@ struct Renderer::Impl : gpu::Resources {
                 // The motion blur's focus and strength (resolve's smeared).
                 enc->setFragmentBytes(&lensArgs, sizeof(lensArgs), 2);
                 counters.copiedBytes += sizeof(lensArgs);
+                const auto glass = glassUniforms(frame, materials.cabin);
+                enc->setFragmentBytes(&glass, sizeof(glass), 3);
                 enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
                 enc->endEncoding();
             }
