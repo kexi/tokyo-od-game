@@ -101,8 +101,8 @@ std::optional<size_t> wordAt(const string& text, size_t i, const string& word) {
     return i;
 }
 // roadNames.ts hasOperatorWord. Why the vocabulary and not OPERATOR_PATTERNS: the patterns are
-// JavaScript regular expressions (a lookaround-free word edge for "Shuto"), and the names here are the
-// data's Japanese facility names, where a word found anywhere names the operator just the same.
+// JavaScript regular expressions (a word edge for the romaji word), and the names here are the data's
+// Japanese facility names, where a word found anywhere names the operator just the same.
 bool hasOperatorWord(const string& text, std::span<const string> words) {
     for (size_t i = 0; i < text.size(); ++i)
         for (const auto& word : words)
