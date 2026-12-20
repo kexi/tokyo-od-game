@@ -39,7 +39,7 @@ Leaves leavesOn(Leaf kind, float day, float look) {
     const auto dayOf = [](const Key& key) { return double(dayOfYear(key.month, key.day)); };
     // The keys begin in spring: the last of them may lie after the new year. Why not std::fmod as
     // the Web's %: to - from + year lies in [0, 2 years), where taking a year off once is exact
-    // (Sterbenz), and fmod was most of the time objectsFor spends on every tree each frame.
+    // (Sterbenz), and fmod was most of the time spent working out every tree's leaves for a new day.
     const auto since = [&](double from, double to) {
         const double v = to - from + year;
         return v >= year ? v - year : v;
@@ -145,7 +145,7 @@ const char* nameOf(Leaf leaf) {
     return trees::leafNames[size_t(leaf)];
 }
 F3 linearOf(unsigned hex) {
-    // Per byte, once: objectsFor colours every tree in reach each frame, two keys apiece, and the
+    // Per byte, once: a new day colours every tree in the scene (TreeDresses), two keys apiece, and the
     // pow of each channel was most of its time.
     static const auto table = [] {
         std::array<float, 256> out{};

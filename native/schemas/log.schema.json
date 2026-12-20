@@ -264,9 +264,9 @@
       "description": "Street trees whose leaves of the day were worked out for a renderer's frame slot (tree_dresses)."
     },
     "dayOfYear": {
-      "type": "number",
+      "type": "integer",
       "minimum": 0,
-      "maximum": 366,
+      "maximum": 364,
       "description": "Days since 1 January, 29 February counting as 1 March (season::dayOfYear)."
     },
     "unknown": {

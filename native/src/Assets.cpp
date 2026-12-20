@@ -392,7 +392,8 @@ const string& Placement::modelAt(float hour) const {
 }
 
 Object dressed(const Placement& tree, float day) {
-    // Every frame, for the trees in reach only. Why not baked into the scene: a new date would build
+    // For every tree when TreeDresses::refresh sees another scene or day (the renderers), else on each
+    // call without dresses (the checks, inspect). Why not baked into the scene: a new date would build
     // the whole scene again; a tree's leaves are a dozen keys at most (knowledge/street-trees.md).
     const auto leaves = season::leavesOn(tree.tree->leaf, day, tree.look);
     const float own = season::ownShade(tree.look);
@@ -423,7 +424,7 @@ void TreeDresses::refresh(const Scene& next, float today) {
         ++trees;
     }
     log("tree_dresses", {{"treesDressed", trees},
-                         {"dayOfYear", today},
+                         {"dayOfYear", int(today)},
                          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                             std::chrono::steady_clock::now() - started)
                                             .count()}});
