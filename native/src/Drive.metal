@@ -772,7 +772,10 @@ struct Windshield {
 // street lamp smears into a bright streak. Taps that land in the cabin are dropped and the rest
 // renormalised: the Web smears the street before it draws the interior, which the Mac has in the
 // same frame (alpha 0). A pixel of the cabin itself stays sharp, so the instruments and pillars do.
-float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hdr) {
+// The taps read mip level `lod` (an explicit level, so the windshield's film may call it on some
+// pixels only): 0 for the street, the film's own level where the film shows it. `centre` is the
+// sample at coord from that level.
+float3 smeared(float2 coord,float4 centre,float lod,constant Optics& o,texture2d<float> hdr) {
     const float taps=o.motion.y;
     if(taps<1.||street(centre.a)<=0.)return centre.rgb;
     const float2 toFocus=o.blur.xy-coord;
@@ -781,7 +784,7 @@ float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hd
     float3 sum=centre.rgb*street(centre.a);
     float weights=street(centre.a);
     for(int i=1;i<int(taps);++i){
-        const float4 s=hdr.sample(screenSampler,coord+step*float(i));
+        const float4 s=hdr.sample(glossSampler,coord+step*float(i),level(lod));
         const float w=(1.-float(i)/taps)*street(s.a);
         sum+=s.rgb*w;
         weights+=w;
@@ -995,11 +998,15 @@ float3 rainGlass(float2 uv,float4 primary,constant Globals& g,constant Windshiel
     if(!onGlass||total<.002)return base;
     // The film shows the street almost 1:1 (a level and a half down), so it shows the motion blur
     // too, which the drops' minified images do not: blurred around where the film bends the view,
-    // as the Web blurs the street before the glass refracts it. Here, past every derivative, and
-    // with level-0 samples only, so the branch may differ per pixel.
+    // as the Web blurs the street before the glass refracts it. The taps keep the film's level: the
+    // Web reads its blurred frame through the film's lod, so both soften it. Why not level 0 as the
+    // street's own smear: the film then lost its softening whenever the blur was on, and its bent
+    // streaks stood out as steps (sharper than at a standstill). Past every derivative, with explicit
+    // levels only, so the branch may differ per pixel. Pulled toward the cabin as `seen` is, so a blur
+    // of no length gives `seen` back.
     float3 filmView=seen;
     const bool blurred=o.motion.y>=1.&&smear*(1.-wet)>.002;
-    if(blurred)filmView=smeared(uvR,frame.sample(screenSampler,uvR),o,frame);
+    if(blurred)filmView=mix(cabin,smeared(uvR,behind,lod,o,frame),streetShare(behind.a));
     const float3 hazed=mix(filmView,hdrSky/(hdrSky+1.),.08);
     return mix(mix(base,hazed,smear*(1.-wet)),water,wet);
 }
@@ -1016,7 +1023,7 @@ fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
     // minified into a drop, the smear would not show. The alpha stays the centre's, which the
     // exposure and the rain below read. A uniform branch: the water is drawn on the whole frame
     // or not at all.
-    float3 col=smeared(uv,primary,o,hdr);
+    float3 col=smeared(uv,primary,0.,o,hdr);
     if(pane.size.z>.5)col=rainGlass(uv,float4(col,primary.a),g,pane,o,hdr,caps,field);
     const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
     if(nearbyRain>0.){

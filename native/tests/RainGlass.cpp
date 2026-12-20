@@ -226,6 +226,28 @@ void checkPackedDrops() {
             "a slower running drop's tail grows with its speed over TAIL_SPEED");
 }
 
+// A field's version names that field alone in the process: the renderer's per-frame slots upload
+// the field only when the version they hold differs, so two glasses must never share one.
+void checkFieldVersions() {
+    RainSim first = windshieldRain();
+    RainSim second = windshieldRain();
+    require(first.fieldVersion != second.fieldVersion,
+            "two new glasses do not start at the same field version");
+    const RainEnv shower{8, 0, parked};
+    const auto beforeStep = first.fieldVersion;
+    run(first, 1, shower);
+    require(first.fieldVersion != beforeStep, "a field that changed has a new version");
+    // The setting off and on again (Game::rainOnGlass) or a new Game makes the glass again and steps
+    // it as long: the old glass's versions at the same step must not come back.
+    const auto old = first.fieldVersion;
+    first = windshieldRain();
+    run(first, 1, shower);
+    run(second, 1, shower);
+    require(first.fieldVersion != old && second.fieldVersion != old &&
+                first.fieldVersion != second.fieldVersion,
+            "a glass made again and stepped as long never reaches a version another glass has had");
+}
+
 // The glass shader's constants reach Drive.metal as rainGlass.ts writes them.
 void checkShaderConstants() {
     const std::string_view prefix = rain::glassShaderPrefix;
@@ -270,6 +292,7 @@ void checkRainGlass() {
     checkDropPhysics();
     checkWiperFilm();
     checkPackedDrops();
+    checkFieldVersions();
     checkShaderConstants();
     measureRainGlass();
 }
