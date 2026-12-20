@@ -228,20 +228,17 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    Record record;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
-    // day through the API. `days` counts the days ended since; neither is saved, as the Web also
-    // starts each visit on today's date.
+    // day through the API. `days` (with the counters below) counts the days ended since; neither is
+    // saved, as the Web also starts each visit on today's date. Before record: its 12 bytes fill out
+    // Preferences' 44 to the 8 that record and startPoint align to.
     Date firstDay = fixedDate;
-    int days = 0;
+    Record record;
     // A start chosen on the map, kept across launches (titlePrefs.ts tod.start); none for a listed start.
     std::optional<atlas::LatLon> startPoint;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
     Driver driver;
-    // The drops on the windshield, stepped every tick whatever the camera, as the Web steps them
-    // whatever the view; the frame lends it to the renderers.
-    RainSim glassRain = windshieldRain();
     Traffic traffic;
     Guidance guide;
     std::optional<Mission> mission;
@@ -263,6 +260,9 @@ struct Game {
           walkPhase = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The days ended since firstDay. Among the counters, not beside firstDay: Preferences' 44 bytes
+    // (with rainGlass) and it there left the driver 16 bytes off its alignment.
+    int days = 0;
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
@@ -271,6 +271,10 @@ struct Game {
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Point foot{};
+    // The drops on the windshield, stepped every tick whatever the camera, as the Web steps them
+    // whatever the view; the frame lends it to the renderers. Here after the 16-byte aligned members,
+    // not beside the driver: its 392 bytes there put each of them 8 bytes off their alignment.
+    RainSim glassRain = windshieldRain();
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
