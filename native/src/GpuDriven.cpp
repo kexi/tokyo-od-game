@@ -211,6 +211,8 @@ struct FrameSlot {
         optics;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
     std::optional<Instances> groups;
+    // This slot's street trees of the day (objectsFor).
+    TreeDresses dresses;
     size_t instanceCapacity = 0, commandCapacity = 0;
     std::future<Completion> completion;
     Ref<MTL4::CounterHeap> timers;
@@ -300,7 +302,7 @@ struct FrameSlot {
                 dirty = true;
             }
             try {
-                objectsFor(*groups, scene, city, frame, r.materials);
+                objectsFor(*groups, scene, city, frame, r.materials, &dresses);
                 return *groups;
             } catch (const std::bad_alloc&) {
                 // Do not fall back to system memory. The compute shader addresses

@@ -1612,6 +1612,29 @@ void checkTreeKinds(const Catalog& catalog) {
                 season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
                     of(rules::trees::addedSpecies[1].species),
             "an added row's species is drawn by the survey's weights, in the table's order");
+    const auto scale = [](Form form, float height, float spread) {
+        const auto [across, up] = season::treeScale(form, height, spread);
+        return std::pair{across, up};
+    };
+    require(scale(Form::cone, 10, 3.6f) == std::pair{1.f, 1.f} &&
+                scale(Form::vase, 6, 3.5f) == std::pair{.5f, .5f} &&
+                scale(Form::cone, 10, 50) == std::pair{float(rules::trees::stretchMost), 1.f} &&
+                scale(Form::cone, 10, .1f) == std::pair{float(rules::trees::stretchLeast), 1.f},
+            "a crown is scaled up by the tree's height and across by its spread, within STRETCH of up");
+    require(season::treeNode(Form::cone, 0) == "Cone0" && season::treeNode(Form::weeping, 2) == "Weeping2",
+            "a crown's model is named as the Web's treeNode names the glb's nodes");
+    // The Web's textSeed of the same texts (node, streetTreePlan.ts's formula), a surrogate pair too.
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+    require(near(season::textSeed("local:17461,5466:species"), 0.66158804600127041) &&
+                near(season::textSeed("national:17457,5467:species"), 0.35444066138006747) &&
+                near(season::textSeed("晴海通り:species"), 0.70920340390875936) &&
+                near(season::textSeed("𠮷野:species"), 0.63941815099678934),
+            "a street's key hashes to the Web's number, Japanese and past the basic plane included");
+    const auto station = project(139.7671, 35.6812);
+    require(season::addedStreet(station, 3) == "local:17471,5489" &&
+                season::addedStreet(station, 0) == "national:17471,5489" &&
+                season::addedStreet(station, 1) == "prefectural:17471,5489",
+            "an unnamed street is keyed by its GSI kind and the Web's neighbourhood cell");
 }
 void checkGameClock(const Catalog& catalog, City& city) {
     Game game(catalog, city);
@@ -2919,6 +2942,92 @@ void checkWater(City& city) {
     require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
             "deck camber leaves both bank heights intact");
 }
+// The street trees' vertices carry what Drive.metal folds by (Assets.cpp treeMark): a leaf card's turn
+// to fall, wood and the fine twigs apart, and a grey the season colours, near and far alike.
+void checkTreeModels(const Assets& assets) {
+    for (size_t form = 0; form < std::size(rules::trees::formNames); ++form)
+        for (const int level : {0, 2}) {
+            int leaves = 0, wood = 0, twigs = 0;
+            bool grey = true;
+            for (const auto& vertex :
+                 assets.models.at(season::treeNode(season::Form(form), level)).vertices) {
+                if (vertex.kind != Foliage)
+                    continue;
+                const float w = vertex.color.w;
+                const bool leaf = w >= .02f && w <= 1;
+                leaves += leaf;
+                wood += w == -1;
+                twigs += w == -2;
+                if (leaf)
+                    grey &= vertex.color.x == vertex.color.y && vertex.color.y == vertex.color.z;
+            }
+            require(leaves > 0 && wood > 0 && twigs > 0,
+                    "every crown, near and far, has leaf cards, wood and fine twigs told apart");
+            require(grey, "a leaf card's ground is a grey, so the season's colour is not muddied");
+        }
+}
+// A tree's instance carries its leaves of the day (objectsFor): bare いちょう with its fine twigs in late
+// January, full and green in June, yellow on its 黄葉日; other things are drawn as they were placed.
+void checkTreeDress(const Scene& scene, const City& city, const Materials& materials) {
+    const auto ginkgo = season::treeKindOf("イチョウ").kind;
+    const Placement* tree = nullptr;
+    for (const auto& prop : scene.props)
+        if (!tree && prop.tree == ginkgo)
+            tree = &prop;
+    require(tree, "the start has a planted いちょう");
+    const Placement* other = nullptr;
+    for (const auto& prop : scene.props) {
+        const bool near = !prop.tree && distance(prop.p, tree->p) < 60 && prop.range > 80;
+        if (!other && near)
+            other = &prop;
+    }
+    require(other, "the start has something other than a tree by the いちょう");
+    Frame frame;
+    frame.showCar = false;
+    frame.camera.eye = xyz(tree->p, 1.6f);
+    const auto find = [](const Instances& objects, const string& model,
+                         const Placement& prop) -> const Object* {
+        for (const auto& [key, group] : objects) {
+            if (key != model)
+                continue;
+            for (const auto& object : group)
+                if (simd_equal(object.transform, prop.object.transform))
+                    return &object;
+        }
+        return nullptr;
+    };
+    // One renderer slot's dresses, kept from day to day as a slot keeps them.
+    TreeDresses kept;
+    const auto on = [&](int month, int day) {
+        frame.day = season::dayOfYear(month, day);
+        Instances objects, cached;
+        objectsFor(objects, scene, city, frame, materials);
+        objectsFor(cached, scene, city, frame, materials, &kept);
+        const auto* dressedTree = find(objects, tree->model, *tree);
+        const auto* plain = find(objects, other->modelAt(frame.hour), *other);
+        require(dressedTree && plain, "the いちょう and its neighbour are drawn");
+        const auto* keptTree = find(cached, tree->model, *tree);
+        require(keptTree && simd_equal(keptTree->tint, dressedTree->tint) &&
+                    simd_equal(keptTree->lights, dressedTree->lights),
+                "a renderer's kept dresses follow the day as a tree dressed afresh does");
+        require(simd_equal(plain->tint, other->object.tint) &&
+                    simd_equal(plain->lights, other->object.lights),
+                "what is not a tree keeps the tint and the lights it was placed with");
+        return *dressedTree;
+    };
+    const auto january = on(1, 25);
+    require(january.tint.w == 0 && january.lights.x == 0,
+            "いちょう is bare in late January and shows its fine twigs");
+    const auto june = on(6, 15);
+    require(june.tint.w >= .95f && june.lights.x == 1,
+            "いちょう is in full leaf in June, its fine twigs hidden");
+    const auto yellow = on(11, 23);
+    require(yellow.tint.x > yellow.tint.y && yellow.tint.y > yellow.tint.z,
+            "いちょう is yellow on its 黄葉日");
+    const auto again = on(11, 23);
+    require(simd_equal(again.tint, yellow.tint) && simd_equal(again.lights, yellow.lights),
+            "the same scene and day dress a tree the same each time");
+}
 // The survey's species reach the planted trees through City::trees, and a species with no model is
 // left out where the same tree would otherwise stand (Builder::trees).
 void checkTreePlanting(City& city, const Catalog& catalog, const Materials& materials) {
@@ -2959,6 +3068,9 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
         ++planted;
         require(placed->tree == city.trees[i].kind,
                 "a planted surveyed tree carries its own species' kind into the scene");
+        require(placed->model == season::treeNode(placed->tree->form, 0) ||
+                    placed->model == season::treeNode(placed->tree->form, 2),
+                "a planted tree stands in its species' crown, near or far");
         require(placed->look == random01(seedAt(city.trees[i].p)),
                 "a planted tree's own number (look) is the one its place gives, as its yaw is");
         lowestLook = std::min(lowestLook, placed->look);
@@ -2969,6 +3081,35 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
             turned = i;
     }
     require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    checkTreeDress(before, city, materials);
+    // An added row takes one species a street: every piece of a street of one name, or with none of
+    // one GSI kind in one neighbourhood (the Web's addedRow key), plants the same kind.
+    struct Street {
+        std::set<std::pair<int, int>> kinds;
+        std::set<int> pieces;
+    };
+    std::map<string, Street> streets;
+    for (const auto& prop : before.props) {
+        if (prop.row < 0)
+            continue;
+        const auto& road = city.graph.roads[size_t(prop.row)];
+        const string key = road.name.empty()
+                               ? "unnamed " + season::addedStreet((road.a + road.b) * .5f, road.guideClass)
+                               : road.name;
+        streets[key].kinds.insert({int(prop.tree->form), int(prop.tree->leaf)});
+        streets[key].pieces.insert(prop.row);
+    }
+    int namedStreets = 0, unnamedStreets = 0;
+    for (const auto& [key, street] : streets) {
+        if (street.kinds.size() != 1)
+            std::fprintf(stderr, "added row of several species: %s\n", key.c_str());
+        require(street.kinds.size() == 1, "every piece of one street's added row is of one species");
+        const bool several = street.pieces.size() >= 2;
+        if (several)
+            ++(key.starts_with("unnamed ") ? unnamedStreets : namedStreets);
+    }
+    require(namedStreets >= 3 && unnamedStreets >= 1,
+            "the start has added rows on several pieces of named and of unnamed streets to compare");
     require(highestLook - lowestLook > .5f, "the planted trees' own numbers differ from tree to tree");
     const auto saved = city.trees;
     city.trees[*palm].kind = std::nullopt;
@@ -3087,6 +3228,7 @@ int main(int argc, char** argv) try {
     checkRainRate();
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
+    checkTreeModels(assets);
     {
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {
