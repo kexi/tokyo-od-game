@@ -128,6 +128,12 @@ check-mac-cabin: build-mac
     @out/drive --script native/tests/cabin.jsonl --logs .qa/mac/cabin >.qa/mac/cabin.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/cabin.jsonl -DLOG=.qa/mac/cabin/latest.jsonl -P native/tests/CheckCabin.cmake
 
+# 同梱の地図で夜・運転席・昼のブルームを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないことを画素で検査する
+check-mac-optics: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/optics.jsonl -DLOG=.qa/mac/optics/latest.jsonl -DIMAGE=ON -P native/tests/CheckOptics.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
@@ -182,7 +188,7 @@ measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
     @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac
+check-mac: test-mac lint-mac check-mac-optics
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 
