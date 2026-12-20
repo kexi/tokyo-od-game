@@ -1,6 +1,7 @@
 #include "City.hpp"
 #include "Collision.hpp"
 #include "LawRules.hpp"
+#include "SignalLaw.hpp"
 #include <queue>
 #include <unordered_set>
 
@@ -18,10 +19,10 @@ namespace {
 constexpr float sharpLeftDegrees = 120;
 // What such a turn costs, in the planner's units (a metre at 50 km/h): a detour of a few blocks.
 // Why this much: on the saved surveys of the nine departures, random trips of 300 m to 1.2 km that
-// make one fall from 7.0% to 3.2%, 2.3% and 2.0% at 300, 600 and 1200; at 600 a start on a 4.3 m
-// street (東京タワーの街) still took a hairpin rather than a way round 540 m longer and was booked, at 1200
-// none of the 360 trips of check-mac-trips is. What is left is mostly a street that curves back on
-// itself, which the car follows.
+// make one fall from 7.0% to 3.6%, 2.6% and 2.3% at 300, 600 and 1200 (1,160 m to 1,174 m long on
+// average); at 600 a start on a 4.3 m street (東京タワーの街) still took a hairpin rather than a
+// way round 540 m longer and was booked, at 1200 none of the 360 trips of check-mac-trips is. What
+// is left is mostly a street that curves back on itself, which the car follows.
 constexpr float sharpLeftCost = 1200;
 // How far back along a route a junction can lie and still be judged on the piece being added: the
 // path folds back on itself in a hairpin, so the straight TURN_JUDGED_M can be longer along it.
@@ -521,29 +522,35 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
             queue.emplace(total, k);
         }
     };
-    // The way the route arrives at the junction the piece `k` ends at: the direction of the piece
-    // TURN_WATCH_M back along it, where the 合図 check starts watching that junction.
-    const auto arriving = [&](int k) {
-        Point dir{};
-        float back = 0;
+    const auto along = [&](int k) {
+        const Step s = stepAt(k);
+        return roads[s.edge].direction(s.sign);
+    };
+    // How far the route turns from the way in to the junction the piece `k` ends at (the piece
+    // TURN_WATCH_M back along it, where the 合図 check starts watching that junction) to `k`, in
+    // degrees, + left. Summed piece by piece so that a U-turn past 180° keeps its side: measured
+    // from end to end, a right U-turn of 186° read as a left hairpin of 174° (芝公園 → 銀座).
+    const auto turnedIn = [&](int k) {
+        float turned = 0, back = 0;
         for (int at = k; at >= 0 && back < law::turnWatchM; at = arrivals[at].via) {
+            const int parent = arrivals[at].via;
             const Step s = stepAt(at);
-            dir = roads[s.edge].direction(s.sign);
             back += roads[s.edge].length();
+            const bool further = parent >= 0 && back < law::turnWatchM;
+            turned += further ? turnDegrees(along(parent), along(at)) : 0.f;
         }
-        return dir;
+        return turned;
     };
     // Whether the piece `piece` may carry the heading the 合図 check judges the junction `node` on,
-    // and that heading is a left turn sharper than sharpLeftDegrees from `in`. The check judges a
-    // junction on the car's heading where it first gets TURN_JUDGED_M from the node; trace() starts
-    // bending into a piece up to bendTrimM before it, so a piece that begins that much further out
-    // can still set that heading.
-    const auto sharpOn = [&](Step piece, Point node, Point in) {
+    // and the route has turned left by more than sharpLeftDegrees from the way in by then. The check
+    // judges a junction on the car's heading where it first gets TURN_JUDGED_M from the node;
+    // trace() starts bending into a piece up to bendTrimM before it, so a piece that begins that
+    // much further out can still set that heading.
+    const auto sharpOn = [&](Step piece, Point node, float turned) {
         const auto& r = roads[piece.edge];
         const bool judged = distance(node, r.start(piece.sign)) <= law::turnJudgedM + bendTrimM &&
                             distance(node, r.end(piece.sign)) > law::turnJudgedM;
-        const Point out = r.direction(piece.sign);
-        return judged && dot(in, out) < std::cos(sharpLeftDegrees * float(rad)) && dot(left(in), out) > 0;
+        return judged && turned > sharpLeftDegrees;
     };
     // The detours charged for adding `out` after `k`: one for each junction behind it whose judged
     // turn `out` makes a hairpin and `k` did not yet. Why the check's measure, not the turn at each
@@ -551,16 +558,21 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
     // some 70° at each node), and a second left turn close after a first is judged with it as one
     // turn back on the way in, whose side the car's heading decides.
     const auto sharpTurns = [&](int k, Step out) {
-        float charged = 0, back = 0;
+        const Point onward = roads[out.edge].direction(out.sign);
+        // From the piece `at` to `k`, and on to `out`.
+        float toK = 0, charged = 0, back = 0;
         for (int at = k; at >= 0 && back < reachBackM; at = arrivals[at].via) {
             const Step s = stepAt(at);
             const auto& piece = roads[s.edge];
             const auto& junction = nodes[piece.endNode(s.sign)];
             back += piece.length();
+            const int parent = arrivals[at].via;
+            const float before = turnedIn(at) + toK;
+            toK += parent >= 0 ? turnDegrees(along(parent), along(at)) : 0.f;
             if (!junction.junction())
                 continue;
-            const Point in = arriving(at);
-            const bool fresh = sharpOn(out, junction.p, in) && !sharpOn(stepAt(k), junction.p, in);
+            const float after = before + turnDegrees(along(k), onward);
+            const bool fresh = sharpOn(out, junction.p, after) && !sharpOn(stepAt(k), junction.p, before);
             charged += fresh ? sharpLeftCost : 0.f;
         }
         return charged;

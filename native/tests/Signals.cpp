@@ -630,6 +630,7 @@ void checkMerge(const Catalog& catalog) {
 vector<Road> pieces(Point a, Point b, float width, int lanes, float piece = 19.5f, int limit = 40) {
     vector<Road> roads;
     const int count = int(std::ceil(distance(a, b) / piece));
+    roads.reserve(size_t(count));
     for (int k = 0; k < count; ++k)
         roads.push_back(street(mix(a, b, float(k) / float(count)), mix(a, b, float(k + 1) / float(count)),
                                width, lanes, limit));
@@ -731,7 +732,9 @@ void checkSegmentedPreview(const Catalog& catalog) {
     SignalLaw law;
     int events = 0;
     bool covered = true;
-    for (float s = 0; s < route.length(); s += .05f) {
+    const int looks = int(route.length() / .05f);
+    for (int look = 0; look < looks; ++look) {
+        const float s = float(look) * .05f;
         const auto found = law.step(city.graph, routeSample(city.graph, route, s, law::laneCountKmh + 1, s));
         const int turnSide = found.turn ? signalSide(turnClass(found.turn->degrees)) : 0;
         for (const int side : {turnSide, found.lane ? found.lane->side : 0}) {
