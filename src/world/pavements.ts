@@ -95,6 +95,9 @@ export const WARD_TILES_LOD1: Record<string, string> = {
   足立区: "85/2ba103-1eb7-42b1-9556-06802cc0e170/13121_adachi-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
   葛飾区: "cc/92b4a9-4ac7-49e5-8e9c-c47aa13048b5/13122_katsushika-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
   江戸川区: "ac/c3df1e-b5a3-4523-8a13-e9170cb578cb/13123_edogawa-ku_pref_2025_citygml_1_op_tran_mvt_lod1",
+  // 千葉市 publishes one file for the whole city (2024, LOD1 only: no 歩道部), under the chiba-chuo
+  // play region's ward name (geo/playArea.ts; plain 中央区 is Tokyo's).
+  千葉市中央区: "5f/304745-ea76-437d-a06c-3c5ab6693c20/12100_chiba-shi_city_2024_citygml_1_op_tran_mvt_lod1",
 };
 
 const ZOOM = 16;

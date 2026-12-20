@@ -74,6 +74,16 @@ import { byIndex, hash12 } from "../render/shaderMath";
 import { gameClock, tokyoDate } from "./ruleTime";
 
 /**
+ * A flat roof's albedo (linear), from the darker to the lighter end by the building's tint: concrete,
+ * waterproofing sheet and gravel, mid to dark grey. Why not 0.46–0.58 as before: from above (the
+ * overhead views, a castle's top floor) the roofs were the brightest surfaces in the frame, as light
+ * as the white walls, where photos of 千葉 and 東京 show them darker than the streets' buildings
+ * (look-dev review 2026-12-19, round 1 of scripts/qa/views/chiba.json).
+ */
+const ROOF_DARK = [0.24, 0.245, 0.25] as const;
+const ROOF_LIGHT = [0.4, 0.395, 0.38] as const;
+
+/**
  * Textured façades for untextured PLATEAU LOD1 buildings. Eight wall styles drawn by
  * scripts/textures/building_textures.py (each tile = 12.8 m × 14 m: four 3.2 m bays × four
  * 3.5 m storeys) are packed into one texture array, colour in RGB and the window mask in A.
@@ -774,7 +784,7 @@ function surface(isLit: boolean): Node<"vec4"> {
       fLit.assign(select(isBand, fShopOpen, flatLit));
     }
 
-    const roof = mix(vec3(0.46, 0.47, 0.48), vec3(0.58, 0.57, 0.55), tint);
+    const roof = mix(vec3(...ROOF_DARK), vec3(...ROOF_LIGHT), tint);
     const isWall = fWall.greaterThan(0.5);
     // The building's brightness tint on its walls (not on its shops' glass, shutters and signs).
     const tinted = select(isBand, float(1), tint.mul(0.24).add(0.88));
@@ -994,7 +1004,7 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   const isWall = step(0.6, abs(normalWorldGeometry.y)).oneMinus();
   // How: the smallest mip of the style's tile is its average (colour, and the window mask in A).
   const mean = facadeTexture().sample(vec2(0.5, 0.5)).level(float(12)).depth(layer);
-  const roof = mix(vec3(0.46, 0.47, 0.48), vec3(0.58, 0.57, 0.55), tint);
+  const roof = mix(vec3(...ROOF_DARK), vec3(...ROOF_LIGHT), tint);
   m.colorNode = mix(roof, mean.rgb.mul(tint.mul(0.24).add(0.88)), isWall);
   const storey = aFacade.y.div(FAR_STOREY);
   const building = hash12(vec2(tint.mul(531), layer.add(7)));
