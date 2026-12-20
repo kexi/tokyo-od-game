@@ -139,6 +139,7 @@
             "layout",
             "bloom",
             "blur",
+            "flare",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
@@ -334,6 +335,10 @@
         "motionBlur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー（速度と旋回） (the Web's graphics.ts row). The desktop default is the Web's high preset"
+        },
+        "lensFlare": {
+          "enum": ["on", "off"],
+          "description": "画質 › レンズフレア (the Web's graphics.ts row): the sun's ghosts, halo and starburst, and the lamps' ghosts at night. The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],

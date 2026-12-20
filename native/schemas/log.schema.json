@@ -208,9 +208,135 @@
       "required": ["active", "radial", "swing", "focus"],
       "additionalProperties": false
     },
+    "flare": {
+      "type": "object",
+      "description": "画質 › レンズフレア on the compared frame (optics::describe, from the CPU's values)",
+      "properties": {
+        "inView": {
+          "type": "boolean"
+        },
+        "sunUv": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "number"
+          }
+        },
+        "cap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ghosts": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["inView", "sunUv", "cap", "ghosts"],
+      "additionalProperties": false
+    },
+    "sunSeen": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "description": "The share of the sun's disc the sunProbe pass measured, direct and Metal 4"
+    },
     "nightGain": {
       "type": "number",
-      "description": "Mean display luma added by the bloom at night (high minus off)"
+      "description": "Mean display luma added by the bloom at night (high minus off, the lens flare off)"
+    },
+    "flareSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The share of the morning sun's disc measured from 150 m above the car with the sun at the upper left"
+    },
+    "flareHidden": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The same from the foot of the tallest building near the car, looking at the sun through it"
+    },
+    "flareGain": {
+      "type": "number",
+      "description": "Mean display luma the lens flare adds where its large hexagonal ghost lies, across the centre from the sun"
+    },
+    "flareHiddenChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the lens flare makes with the sun behind the building"
+    },
+    "flareBehindChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same with the sun behind the eye"
+    },
+    "flareBlinkSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the sun behind the building, after the open sun was read whole"
+    },
+    "flareBlinkExpected": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "That reading as lensFlare.ts settles it: the open reading moved flareSettle(1/60) of the way to the hidden one"
+    },
+    "flareBlinkChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the settled flare makes on that frame: it is still drawn"
+    },
+    "flareSwapSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the open sun right after the same scene was set again: setScene keeps the reading"
+    },
+    "flareSeatSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The share of the sun's disc measured from the driver's seat facing the morning sun, the car lifted 150 m clear of the buildings"
+    },
+    "flareSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes on the instruments from the driver's seat facing the sun"
+    },
+    "flareSeatStreetChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes anywhere in that view (the street through the glass)"
+    },
+    "ghostNightGain": {
+      "type": "number",
+      "description": "Mean display luma the lamps' ghosts add at night (the lens flare on minus off)"
+    },
+    "ghostNightChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make at night from the chase view"
+    },
+    "ghostSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make on the instruments from the driver's seat at night"
+    },
+    "ghostWallChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make facing the lit wall of the tallest building near the car at night"
+    },
+    "ghostDayChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes by day with the sun out of view"
     },
     "dayGain": {
       "type": "number",
@@ -1772,6 +1898,23 @@
         "blurDashKept",
         "blurTurnFocusRatio",
         "blurTurnDashKept",
+        "flareSeen",
+        "flareHidden",
+        "flareGain",
+        "flareHiddenChange",
+        "flareBehindChange",
+        "flareBlinkSeen",
+        "flareBlinkExpected",
+        "flareBlinkChange",
+        "flareSwapSeen",
+        "flareSeatSeen",
+        "flareSeatChange",
+        "flareSeatStreetChange",
+        "ghostNightGain",
+        "ghostDayChange",
+        "ghostNightChange",
+        "ghostSeatChange",
+        "ghostWallChange",
         "backend"
       ]
     },

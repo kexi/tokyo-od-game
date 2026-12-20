@@ -1,5 +1,6 @@
 #include "Platform.hpp"
 #include "AtlasTiles.hpp"
+#include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
@@ -1000,7 +1001,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             window.edit(game, ui);
             redraw = 1.f / 30;
         }
-        const auto view = game.frame();
+        auto view = game.frame();
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;
@@ -1012,6 +1013,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
                 log("photo_failed", {{"reason", e.what()}});
             }
         }
+        // The sun's reading settles over the time since the last frame shown (lensFlare.ts update), the
+        // photo above having taken its own raw reading. Why the window's time and not the game's: the
+        // Web settles over performance.now(), so a paused game still catches up with what the view sees.
+        view.flareSettle = optics::flareSettle(smoke ? 1.f / 60 : dt);
         const bool submitted = renderer.present(drive.region->scene, *game.city, view, width, height, hud);
         if (!submitted) {
             std::this_thread::sleep_for(40ms);

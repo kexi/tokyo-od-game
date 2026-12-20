@@ -76,6 +76,7 @@ enum class Action {
     Layout,
     Bloom,
     Blur,
+    Flare,
     StartMap,
     MapZoomIn,
     MapZoomOut,
@@ -121,6 +122,8 @@ struct Preferences {
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
+    int lensFlare =
+        rules::optics::defaultFlare; // 画質 › レンズフレア, an index into rules::optics::flareModes
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
     // chosen again. Not saved: the desktop only offers the presets.
     std::optional<float> clock;
