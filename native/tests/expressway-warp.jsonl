@@ -89,3 +89,9 @@
 {"op":"expect","path":"/road/deck","eq":false}
 {"op":"expect","path":"/driver/deckHold","eq":null}
 {"op":"expect","path":"/arrival/landing","eq":"street"}
+{"op":"start","requestId":"map-tap-drive"}
+{"op":"action","name":"warp","requestId":"map-tap-list"}
+{"op":"click","x":0.8,"y":0.55,"requestId":"map-tap-point"}
+{"op":"expect","path":"/screen","eq":"road"}
+{"op":"expect","path":"/arrival/landing","eq":"street"}
+{"op":"expect","path":"/driver/deckHold","eq":null}

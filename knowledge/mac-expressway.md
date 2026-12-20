@@ -28,6 +28,10 @@ verified:
       by: "process:ctest expressway-warp に足したタイトルの再読み込み（時刻を変えてもランプに保持）・新しい日（床版に保持）・タイトルの →（街路へ、保持なし）。タイトルの再着地を元の reset(home.p) に戻すと /road/xid の行で落ちることを確かめた",
       at: 2026-12-20T11:40:00Z,
     }
+  - {
+      by: "process:ctest expressway-warp に足した X の一覧の右の地図のタップ（click op）。ログで warp_start（source locations）と warp_landed が同じ spanId で出て、log スキーマの違反 0 を確かめた",
+      at: 2026-12-20T12:50:00Z,
+    }
 ---
 
 # Mac 版の都市高速の構造データと名前付き地点
