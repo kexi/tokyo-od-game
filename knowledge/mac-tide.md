@@ -10,7 +10,7 @@ verified:
   - { by: "process:drive-tests checkTide・checkGameTide・checkTideApi", at: 2026-12-20T09:00:00Z }
   - { by: "process:ctest tide-api（native/tests/tide.jsonl）と schema-api", at: 2026-12-20T09:00:00Z }
   - {
-      by: "process:デスクトップ起動（ネットワークあり）で tide_table_loaded {year 2026, hours 8760} が 1 回、ログはスキーマどおり",
+      by: "process:デスクトップ起動（ネットワークあり、23 秒で live の周回 1 回分）で tide_table_loaded {year 2026, hours 8760}、ログはスキーマどおり。2 周目に取り直さないことは checkGameTide（setLive の後 wanted が空）で確かめた",
       at: 2026-12-20T09:05:15Z,
     }
   - {
