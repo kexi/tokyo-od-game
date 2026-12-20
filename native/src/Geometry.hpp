@@ -149,6 +149,9 @@ struct Frame {
     vector<Pose> traffic;
     vector<WalkerPose> walkers;
     float hour = 13.5f, rain = 0, clock = 0, speed = 0, exposure = 1;
+    // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
+    // rate, not the 0-1 factor above that the spray and the road sheen use.
+    float rainMmH = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
     int wipers = 0, indicator = 0;
     // The wiper arms' swing, 0 parked to 1 at the top of the sweep (Driver::wiperSwing).

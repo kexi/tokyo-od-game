@@ -368,6 +368,12 @@ void checkCockpitCamera(const Catalog& catalog, const City& city) {
     }
     game.orbit = 0;
     game.keys.reverseView = false;
+    game.prefs.weather = 1;
+    const auto drizzle = game.frame();
+    const float stated = game.prefs.rainMmH(game.environment.weather);
+    game.prefs.weather = 0;
+    require(std::abs(drizzle.rainMmH - stated) < 1e-6f && drizzle.rainMmH > 0 && game.frame().rainMmH == 0,
+            "the frame hands the glass the same mm/h as state.rainMmH, and none when it is dry");
     car.roll = 0;
     car.pitch = -.03f;
     const auto squat = game.frame();
