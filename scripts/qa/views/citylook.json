@@ -32,6 +32,22 @@
       ]
     },
     {
+      "id": "tokyo-station",
+      "start": [35.6803, 139.7647],
+      "views": [
+        {
+          "id": "marunouchi-plaza",
+          "camera": "free",
+          "eye": { "lat": 35.6805, "lon": 139.7641, "h": 1.6, "ref": "ground" },
+          "lookAt": { "lat": 35.681, "lon": 139.7662, "h": 6.0, "ref": "ground" },
+          "note": "東京駅丸の内駅前広場の西の端から駅舎を見る（駅の点 139.766441, 35.680611）",
+          "expect": {
+            "night": "駅前広場の地面と広場に面した建物の 1 階が周りの通りより明るい（stationLight.ts）。駅舎はランドマークのモデルで受けない。白飛びしない"
+          }
+        }
+      ]
+    },
+    {
       "id": "shinjuku",
       "start": [35.6917, 139.703],
       "views": [

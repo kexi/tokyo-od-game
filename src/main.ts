@@ -94,6 +94,7 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
+import { StationPlazas, stationTier } from "./world/stationLight";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { RailViaducts } from "./world/railViaducts";
@@ -1853,6 +1854,20 @@ async function main(): Promise<void> {
     };
   /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
   const destinationsLoaded = loadDestinations();
+  /** The 駅前広場's light round the stations with one (stationLight.ts), from the same file. */
+  const stationPlazas = new StationPlazas();
+  void destinationsLoaded.then((file) => {
+    const points = (file?.items ?? []).flatMap((d) => {
+      const tier = d.kind === "station" ? stationTier(d.note) : null;
+      return tier ? [{ lat: d.lat, lon: d.lon, tier }] : [];
+    });
+    stationPlazas.setStations(points);
+    log("station_plazas_set", {
+      terminal: points.filter((p) => p.tier === "terminal").length,
+      major: points.filter((p) => p.tier === "major").length,
+      general: points.filter((p) => p.tier === "general").length,
+    });
+  });
   /** PLATEAU's road areas of the network installed, in its frame. */
   let kerbRoads: PolygonIndex<RoadAreaPolygon["kind"], RoadAreaPolygon> | null = null;
   const kerbside = new Kerbside(scene, world, {
@@ -5724,6 +5739,12 @@ async function main(): Promise<void> {
     // Stepped by the frame's dt: the game clock runs 60× in the presets (GAME_TIME_SCALE).
     railViaducts.trains.update(camera, dt);
     streetLights.update(dt, camera, env, wall);
+    stationPlazas.update(
+      frame,
+      (lat, lon) => frame.toLocal(lat, lon, frame.origin.h),
+      camera.position.x,
+      camera.position.z,
+    );
     farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);
     streetTrees.update(camera, wall, env.getObservation()?.wind ?? 3, env.nightFactor);

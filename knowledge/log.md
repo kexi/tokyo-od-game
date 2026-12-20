@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-20
+
+- **Update**: [道路照明と濡れた路面](street-lighting-and-wet-roads.md) に「駅前広場の光」を追記した。駅の点（destinations.json）のまわりで、地面・道路・壁を JIS Z 9110-1979 の交通関係広場の照度（20・10 lx、仮定）まで持ち上げ（足さない）、広場に面した 1 階の窓を夜の間点ける（stationLight.ts）。千葉駅東口と東京駅丸の内の前後、残る課題（千葉駅ビルのカーテンウォール、東京駅舎のランドマーク、OSM の広場の面）。
+
 ## 2026-12-19
 
 - [千葉駅東口の駅前広場を街路の高さにそろえる](chiba-station-plaza.md) を追加。groundOverrides.ts に千葉駅東口の広場の行を足した（けいさんの確認待ち）。
