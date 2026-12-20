@@ -146,7 +146,9 @@ export class BuildDem {
     if (!hasHoles) return { data, bed: null };
     const surveyed = await this.loadSurveyed(x, y);
     const coarse = await this.loadCoarse(x >> 1, y >> 1);
-    const filled = fillBlanks(data, { surveyed, coarse, quarter: [x & 1, y & 1] });
+    const photoPng = await cachedTile(GSI.dem5b(z, x, y), `dem5b-${z}-${x}-${y}.png`);
+    const photo = photoPng ? decodeTile(photoPng) : null;
+    const filled = fillBlanks(data, { surveyed, coarse, photo, quarter: [x & 1, y & 1] });
     return { data: filled.data, bed: filled.bed };
   }
 

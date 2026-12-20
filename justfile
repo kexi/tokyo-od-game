@@ -122,6 +122,18 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
+# 同梱の地図の運転席で加速・制動・旋回を撮り、応答とログのスキーマと旋回中の画面の傾きを検査する
+check-mac-cabin: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/cabin.jsonl --logs .qa/mac/cabin >.qa/mac/cabin.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/cabin.jsonl -DLOG=.qa/mac/cabin/latest.jsonl -P native/tests/CheckCabin.cmake
+
+# 同梱の地図で夜・運転席・昼のブルームを撮り、明るさの増分・ブレーキ灯のにじみ・計器を覆わないことを画素で検査する
+check-mac-optics: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/optics.jsonl -DLOG=.qa/mac/optics/latest.jsonl -DIMAGE=ON -P native/tests/CheckOptics.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
@@ -176,7 +188,7 @@ measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
     @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac
+check-mac: test-mac lint-mac check-mac-optics
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 
@@ -396,7 +408,7 @@ list-logs n="10":
 check-assets:
     pnpm exec vitest run tests/assetManifest.test.ts
 
-# 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・首都高の床版のテクスチャを手続き生成し直す
+# 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
@@ -417,6 +429,8 @@ make-textures:
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
+    uv run scripts/textures/port_tower_textures.py
+    uv run scripts/textures/chiba_castle_textures.py
     just make-expressway-textures
     just make-entrance-textures
     just make-signboard-textures
@@ -465,6 +479,10 @@ fetch-sign-law-table:
 # 大型路線バス（ノンステップ）を Blender CLI でモデリングし public/models/bus.glb を書き出す
 make-bus-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/bus.py -- public/models/bus.glb
+
+# 懸垂式モノレールの車（千葉都市モノレール 0形の形、架空の塗装）を Blender CLI でモデリングし public/models/monorail_car.glb を書き出す（preview を渡すと見本のレンダーも書く）
+make-monorail-car-model preview="":
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/monorail_car.py -- public/models/monorail_car.glb {{ preview }}
 
 # 10t 級 3 軸ウイング車と 8t 増トン平ボディ車を Blender CLI でモデリングし public/models/truck10t.glb・truck8t.glb を書き出す
 make-truck-model:
@@ -590,6 +608,10 @@ make-guide-data:
 # 道路以外の地面の素材を選ぶ OSM の土地利用（公園・芝生・運動場・駐車場・墓地・鉄道用地など）を public/data/landuse に書き出す（just fetch-regs のキャッシュ .cache/osm/kanto-latest.osm.pbf を読むだけで取得しない。OSM_FILE=<pbf> で別の抽出）
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
+
+# 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-woods *args:
+    pnpm exec tsx scripts/woods.ts {{ args }}
 
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:

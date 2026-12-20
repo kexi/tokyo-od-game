@@ -198,15 +198,18 @@ describe("建物の足: walls down to the drawn ground where it is lower than th
     expect(bases.size).toBe(1);
   });
 
-  it("leaves a 無壁舎 liftOpenStructures raised into a slab (however big), and lowers one it was asked to raise but left solid", () => {
+  it("leaves a 無壁舎 liftOpenStructures raised into a slab (however big, by its record, not its thickness), and lowers one it was asked to raise but left solid", () => {
     // Feature 0: a 400 m deck 6–15 m (raised to a slab at 14–15 m); feature 1: a 3 m canopy at 9–12 m (too low to raise).
     const boxes: Box[] = [
       [0, 0, 0, 400, 20, 6, 15],
       [1, 440, 0, 460, 20, 9, 12],
     ];
     const { geometry, matrix } = tile(boxes);
+    // As BuildingFacadePlugin does: the raised slabs are those liftOpenStructures gave an underside.
+    const undersides = new Map<number, number>();
+    liftOpenStructures(geometry, matrix, new Uint8Array([1, 1]), undersides);
     const raised = new Uint8Array(2);
-    liftOpenStructures(geometry, matrix, new Uint8Array([1, 1]), raised);
+    for (const id of undersides.keys()) raised[id] = 1;
     expect([...raised]).toEqual([1, 0]);
     const { world, ids } = worldOf(geometry, matrix);
     const plan = planFeet(world, ids, geometry.getIndex()!.array, raised)!;

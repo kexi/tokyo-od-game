@@ -318,7 +318,8 @@ void decodeLayer(Wire layer, Block& tile) {
             line.elevation = level;
             line.tunnel = code == rules::ROAD_TUNNEL_CODE;
             line.roadClass = kind;
-        } else if (name == "railway" && type == 2 && code == rules::VIADUCT_CODE)
+        } else if (name == "railway" && type == 2 &&
+                   (code == rules::VIADUCT_CODE || code == rules::SPECIAL_VIADUCT_CODE))
             line.kind = Feature::Track;
         else if (type == 3 && name == "building")
             line.kind = Feature::Footprint;

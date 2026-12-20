@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "Optics.hpp"
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -56,7 +57,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"paint", Action::Paint},
                                           {"traffic", Action::Traffic},
                                           {"rules", Action::Rules},
-                                          {"layout", Action::Layout}};
+                                          {"layout", Action::Layout},
+                                          {"bloom", Action::Bloom}};
 
 namespace {
 string describeAction(Action action) {
@@ -109,9 +111,11 @@ string metres(float d) {
 }
 float Preferences::hour() const {
     constexpr float times[] = {7.f, 13.f, 17.45f, 21.25f};
+    if (clock)
+        return *clock;
     if (moment < 4)
         return times[moment];
-    return float((std::time(nullptr) + 9 * 3600) % 86400) / 3600;
+    return tokyoHour(std::time(nullptr));
 }
 float Preferences::rain(const Weather& live) const {
     if (weather == 3)
@@ -123,8 +127,17 @@ F4 Preferences::color() const {
 }
 
 Game::Game(const Catalog& source, const City& initial)
-    : catalog(source), city(&initial), home(catalog.starts.front()) {
+    : catalog(source), city(&initial), cabin(readCabin(source.root)), home(catalog.starts.front()) {
     reset(initial.center);
+}
+Moment Game::moment() const {
+    const bool live = prefs.moment == 4 && !prefs.clock;
+    if (!live)
+        return momentOf(addDays(firstDay, days), prefs.hour());
+    // Read the wall clock once so that the date and the hour agree across midnight. Tokyo's
+    // current time is today's date, not the launch day's: the Web's real mode follows the wall too.
+    const auto now = std::time(nullptr);
+    return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
 }
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
@@ -194,8 +207,9 @@ string Game::openLink(const Link& link) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
-    if (link.moment && *link.moment != prefs.moment) {
+    if (link.moment && (*link.moment != prefs.moment || prefs.clock)) {
         prefs.moment = *link.moment;
+        prefs.clock.reset();
         refresh = true;
     }
     if (link.weather) {
@@ -327,6 +341,14 @@ void Game::resetOnRoad(const Match& spawn) {
     environmentUpdate();
 }
 void Game::nextDay() {
+    // Why not the Web's jump to 08:00 of the next day: without the running clock the hour is the
+    // player's saved preset, so the next day keeps it and only the date moves on.
+    ++days;
+    const auto now = moment();
+    log("clock_set", {{"date", formatDate(now.date)},
+                      {"weekday", now.weekday},
+                      {"hour", now.hour},
+                      {"reason", "next_day"}});
     stopGuide();
     tickets.clear();
     violations.clear();
@@ -422,12 +444,17 @@ void Game::action(Action a, int n) {
         return;
     }
     switch (a) {
-    case Start:
+    case Start: {
         setScreen(Screen::Road);
-        log("drive_started",
-            {{"hour", prefs.hour()}, {"weather", prefs.weather}, {"traffic", prefs.traffic}});
+        const auto now = moment();
+        log("drive_started", {{"hour", now.hour},
+                              {"date", formatDate(now.date)},
+                              {"weekday", now.weekday},
+                              {"weather", prefs.weather},
+                              {"traffic", prefs.traffic}});
         say("W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
+    }
     case Resume:
         setScreen(Screen::Road);
         break;
@@ -571,7 +598,8 @@ void Game::action(Action a, int n) {
         break;
     case Time:
         prefs.moment = (prefs.moment + 1) % 5;
-        say(moments[prefs.moment] + string("　") + timeLabel(prefs.hour()));
+        prefs.clock.reset();
+        say(moments[prefs.moment] + string("　") + timeLabel(moment().hour));
         refresh = true;
         break;
     case Camera:
@@ -619,6 +647,10 @@ void Game::action(Action a, int n) {
         break;
     case Quality:
         prefs.quality = (prefs.quality + 1) % 3;
+        break;
+    case Bloom:
+        // The row's own order: 高 → 低 → なし → 高.
+        prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
@@ -942,6 +974,7 @@ void Game::save(const fs::path& path) const {
                  {"volume", prefs.volume},
                  {"muted", prefs.muted},
                  {"quality", prefs.quality},
+                 {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -982,6 +1015,10 @@ void Game::restore(const fs::path& path) {
         p.muted = dict.value("muted", false);
         p.volume = number("volume", 10, 6);
         p.quality = number("quality", 2, 1);
+        // A name rather than an index, so reordering the row keeps the choice. Older saves have none.
+        const auto bloom = dict.value("bloom", string());
+        const bool knownBloom = optics::bloomIndex(bloom) >= 0;
+        p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);

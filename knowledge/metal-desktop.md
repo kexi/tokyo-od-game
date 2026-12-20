@@ -1,13 +1,19 @@
 ---
 type: Reference
 title: Mac 版の描画、走行テスト、トレースの再生
-description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、ログ破損時の検出を同じ入力で確かめる手順と限界。
+description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、運転席視点の傾き、ログ破損時の検出を同じ入力で確かめる手順と限界。
 tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: codex, at: 2026-12-14T20:36:03Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T03:40:00Z }
 verified:
+  - { by: "process:ci-optics-captures-50571830482", at: 2026-12-20T03:10:00Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-19T02:50:00Z }
+  - { by: "process:optics-api", at: 2026-12-19T02:48:41Z }
+  - { by: "process:drive-tests-cockpit-camera", at: 2026-12-19T03:29:00Z }
+  - { by: "process:check-mac-cabin", at: 2026-12-19T03:31:00Z }
+  - { by: "process:cabin-jsonl-captures", at: 2026-12-19T03:32:00Z }
   - { by: "process:desktop-title-visible", at: 2026-12-14T20:35:17Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-14T20:34:34Z }
   - { by: "process:desktop-background-smoke", at: 2026-12-14T20:34:14Z }
@@ -25,8 +31,17 @@ sources:
   - { resource: native/src/Platform.cpp }
   - { resource: native/src/Platform.hpp }
   - { resource: native/src/Render.cpp }
+  - { resource: native/src/Cabin.cpp }
+  - { resource: native/tests/CheckCabin.cmake }
+  - { resource: native/src/Driving.cpp }
+  - { resource: native/src/FrameView.cpp }
+  - { resource: native/tests/cabin.jsonl }
+  - { resource: public/models/cockpit.glb }
+  - { resource: src/game/cockpit.ts }
   - { resource: native/schemas/log.schema.json }
   - { resource: native/src/GpuDriven.cpp }
+  - { resource: native/src/Optics.cpp }
+  - { resource: native/tests/CheckOptics.cmake }
   - { resource: native/src/Drive.metal }
   - { resource: native/src/Cull.metal }
   - { resource: native/src/Sky.cpp }
@@ -72,6 +87,27 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 
 夜の車体に見えた細かい汚れは、夜間の反射に局所的な輝度差が強く出たもの。反射用キューブマップの参照解像度を粗さに合わせた。初期の同じ構図で `+651+529` から 132 × 37 px を切り出し、左右に隣接する 4,847 組のうち RGB のどれかの差が 20/255 以上の数を比較。旧版 154、対照 27、修正後 32。これはその構図に限った比較で、別の時刻やカメラの画像を同じしきい値で判定しない。
 
+## ポスト処理（ブルーム）
+
+街のパス（MSAA の「Atmosphere and city」）と resolve の間に、ブルームの全画面パスを描く（Web の bloom.ts の移植。値と校正は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」）。
+
+- 順番は prefilter → down（1/32 まで）→ up（加算）→ compose → resolve。直接描画（Render.cpp）と Metal 4（GpuDriven.cpp）で同じ順。resolve の入力は常に compose の出力 `lit`。
+- `Uniforms`（224 バイト）と `CullView`（256 バイト）は Cull.metal も同じ並びで読むので増やさない。ブルームの値は別の `OpticsUniforms`（32 バイト、[Optics.hpp](../native/src/Optics.hpp) で static_assert）。Metal 4 は slot ごとの共有バッファに直接書く（`copiedBytes` は 0 のまま）。直接描画は `setFragmentBytes` で、その分を `copiedBytes` に数える。
+- Metal 4 の argument table は、連鎖を確保し直したとき（resize）にだけ書く。prefilter 用 1 つ、読む段ごとに 1 つ（down と up が共有）、compose 用に始まりの段ごとに 1 つ。どれもフレームごとには書き換えない。Metal 4 は表から読む描画先の依存を追わないので、各パスの先頭で `barrierAfterQueueStages(Fragment → Fragment)` を置く。連鎖の 5 段と `lit` は bind の作り直しで residency set に足す（抜けると `MTL_DEBUG_LAYER` 付きの check-renderers が落ちる）。
+- 統計: `FrameStats.postPasses`（連鎖と compose の数。高 10、低 8、なし 1）。画質から計算した値ではなく、各経路が全画面パスを描くところで数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中。resolve は含めない）。draws と executions には数えない（空と resolve も数えていない）。Metal 4 の `bindings` には表を設定した回数として足す。タイムスタンプは既存の「post」区間に全部入り、数は変えていない。
+- `just check-renderers` の 10 ケースは、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
+- `--benchmark` に `--bloom high|low|off` を足した（report の `bloom`）。測った費用は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」。
+- capture の `measure`（矩形ごとの平均輝度・最大輝度・平均 RGB・隣の画素との差 `detail`・表示値のしきい値以上の割合 `shareAbove`）は 8 bit の画像を CPU で数える。GPU のフレーム内では測らないので、後段の HUD も含む（測るときは `hud: false`）。
+
+### CI の仮想 GPU は画面が違う（既知の差）
+
+GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual device`（`metal_ready` の `device`、`metal4: false` なので直接描画）。同じ optics.jsonl を撮ると、手元の M2 Max（Metal 4・直接描画のどちらでも同じ値）と画面そのものが違う（2026-12-20、PR #358 の run 50571830482 で撮影の PNG をアーティファクトに残して見た。50573331974 も同じ値）。
+
+- 自車のテールランプとナンバープレートが描かれない。遠くの建物は模様のない暗い箱で、遠くの地面は白い。近くの建物・街灯・木・自車の車体は描かれる。
+- 地図・模型・テクスチャの数（`city_ready`、`scene_ready` の chunks・triangles、`models_ready` の models 86・textures 118）は手元と同じなので、データではなく描画の差。
+- このためブルームの画素の検査は CI では成り立たない。夜の後ろの矩形の R の増分は手元 +0.088 に対し CI +0.0057、運転席の計器の変化は手元 0 に対し CI 0.000558。夜（なし）の膝超えは手元 3.24 %、CI 2.05 %。
+- 対処: 画素の検査は `just check-mac-optics`（`CheckOptics.cmake` に `IMAGE=ON`）に移し、ctest の optics-api はスキーマ・描いたパスの数・連鎖の確保だけを調べる（`check-mac-cabin` と同じく、Metal で撮るものは ctest に入れない）。仮想 GPU の描き方の原因は調べていない。
+
 ## 地図の差し替えと天空遮蔽
 
 - Web 版の道路の組み立て時間を抑える変更（#327）を受け、Mac 版では新しい地図のバッファー準備をワーカー側へ移した。 `scene_installed` の `prepareUs` は準備、`durationUs` は交換、`geometryBytes` は形状の量。デスクトップでは渡し終わった CPU 側の形状を解放する。
@@ -89,6 +125,23 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - #330 の一時停止後と広い道路への進入待ちを交通車に反映。幅の比較には歩道を含む幅員、待つ位置には車道幅を使う。1.5 倍、余裕 3 秒、範囲 100 m は Web 版の `ROADWAY_ENTRY_YIELD` から読み取るゲームの仮定。C++ の `checkEntryYield` では幅員 32.5 m・車道幅 7.5 m に接続する最後の区間を 3 m とした。交差点中心の 3.75 m 手前が前の区間にあっても待ち、左折では合流先と同じ向きに来る車を待つことを確認。一時停止の試験は交差車がいる間の 2.5 秒は停止し、通過後に再発進する。信号のある交差点や別の高さの車は除く。
 - #331 の三原橋を模した `checkKerbAhead` では、直線の一方通行路で縁石と車線中心の距離が 24 m の間に 1.52 m から 0.46 m に縮まる。建物だけを見る旧処理では、時速 50 km で車体側面と縁石の間隔を 30 cm より大きく保つ試験に失敗した。経路を作る際に歩道と交通島も左右で探り、手前から走行位置を移すと通過した。単一車線の一方通行では車道幅、複数車線では自車線の幅で補正を制限する。
 - 押上で目的地を設定しないと、発進位置から 10.846 m、2.342 秒で壁に接触して自動運転が切れた。開始位置の車体が収まっても直後の道を通れるとは限らない。方角を指定しない街路では車線内の補正を掛けて先の 35 m の障害物を調べ、通れる候補を優先する。方角指定の定点と別の階層は対象外。`just check-mac-departures` で夕方の 9 地点を 12 秒ずつ走らせ、押上は 113.264 m、他の 8 地点は修正前と同じ距離。いずれも接触・違反なし。
+
+## 運転席視点と車体の傾き
+
+運転席のカメラは cockpit モデルと同じ行列（`pose(位置, 車高 + rideHeight, ヨー) × Pose::tilt()`、[Assets.cpp](../native/src/Assets.cpp) の `addCar`）に乗る。目は `cockpit.glb` の `DriverEye`（親の行列まで掛けた位置、(−0.370, 0.3513, −0.0730)）、画面の上は車体の +Y。Web 版も `DriverEye` のワールド行列にカメラを置くので（`src/game/cockpit.ts` の `placeCamera`）、加減速と旋回で計器盤と窓枠は画面に留まり、外の景色だけが傾く。以前の Mac 版は目を水平に固定し、ピッチ × 14 m だけ注視点を下げていたので、傾く車内モデルとカメラがずれ、ロールでは地平線が傾かなかった。
+
+- 車内の配置は [Cabin.cpp](../native/src/Cabin.cpp) の `readCabin` が `cockpit.glb` の JSON から読む（`DriverEye`、`Mirror_Rear`、`Windshield`、`WiperArm_R`・`WiperArm_L` の extras）。メッシュは展開しない。ノードか項目が無ければ例外で止め、直書きの値に戻さない。`DriverEye` の −Z が車の +Z を向かなくなった場合も止める。
+- Web 版との違い: Web 版は `DriverEye` の向き（水平）のまま見る。Mac 版は以前からの見下ろし（16 m 先で 1.55 m 下、約 5.5°）、画角 67°、マウスの上下を車体座標で足している。この構図は変えていない（Web に揃えるかは別に決める）。傾きの量（[Suspension.cpp](../native/src/Suspension.cpp) の係数）も Rapier に合わせていない。
+- API の撮影結果の `view.rollDeg` は視線まわりの傾き（度）。カメラの左側が上がる向きが正で、`state.driver.physics.rollRad` と同じ向き。正規化した基底から求め、double で 0.0001° に丸める（水平な車体のピッチだけで出る 1e-7° 程度の誤差を 0 にするため。float で丸めると JSON に 1.9522000551223755 のような桁が残った）。画面の右の軸に高さが無い（|right.y| < 1e-6）ときは 0 を返す。真下に近い調査カメラでは `Projection` が東向きの固定軸に切り替え、注視点が目の真下からわずかに南へずれると上の軸が南を向くので、atan2 が同じ北が上の絵を −180 と読んでいた（高さ 100 m で 0.55 mm 南、レビューで見つかった）。
+
+検証（M2 Max、`claude/mac-15a-cabin`）:
+
+- `drive-tests` の `checkCockpitCamera`: 水平な車体では目が旧式（位置 − 左 × 0.37 − 前 × 0.07305、高さ + 1.21125）と 1 mm 以内、視線の y 成分が −1.55/√(16² + 1.55²)。傾いた車体の 4 例（ロール 0.05・ピッチ 0.03、ピッチ −0.03、マウスの左右 0.4 rad、後方視点）で、目が「車体行列 × DriverEye」と 0.1 mm 以内、上が車体の +Y、視線が「車体行列 × yaw(左右 + 後方なら π) × 見下ろし」と 1e-5 以内、視線と車体の +Y の内積が見下ろしの y 成分と 1e-5 以内。後方視点では車内を描かない。ロール 0.05 rad の `rollDeg` が 2.8〜2.95°、同じロールの後方視点は符号だけ反転（ピッチ 0 なら式の上で対称、差 1e-3° 以内）。運転席から撮った調査カメラと追従カメラは 0。`checkView` で真下を向くカメラ（注視点が 0.5 mm 南・北・真下）も 0。`checkProjection` で上を視線まわりに 10° 回すと像が同じ角度回ることも確かめる。
+- この検査が効くことは、実装をわざと壊して確かめた（`Driving.cpp` を書き換えて `drive-tests` を流し、元に戻した）: 旧来の「注視点をピッチ × 14 m 下げる」補正を残す、ピッチを二重に掛ける、後方視点の π を落とす、の 3 通りとも視線の検査で落ちた。以前の検査（ピッチ −0.03 で視線が 0.02 以上上がる）は、ピッチが全く乗らない場合しか落とせなかった。
+- [cabin.jsonl](../native/tests/cabin.jsonl)（丸の内二丁目、昼、交通なし。`just check-mac-cabin` で実行し、応答とログのスキーマ、旋回の `rollDeg` > 1°、直進の ±0.5° 以内を [CheckCabin.cmake](../native/tests/CheckCabin.cmake) が検査する）: 加速 2 秒でピッチ −0.0158 rad、制動 40 tick で +0.0253 rad、旋回（舵 0.6 で 1 秒）でロール 0.0339 rad・`rollDeg` 1.9522。加速・制動のピッチは変更前と同じ値。加速と制動の 2 枚で、計器盤とハンドルの 2 領域（500×150+250+620、420×200+1100+880）は fuzz 6% で差 0 px（変更前は 15 px と 435 px）。地平線だけが制動で上がった。計画の 1.5 秒の旋回は変更前後とも店先に接触したので 1 秒にした。前の命令の入力は保持されるので、制動ではアクセル 0、旋回ではブレーキ 0 を明示する。
+- [night.jsonl](../native/tests/night.jsonl) の `marunouchi-rain`（水平な路面の運転席）: 目の高さの差は 3.8 µm（`DriverEye` の y 0.3512537 と旧直書き 0.35125 の差）。2,073,600 px のうち 3% を超えて違うのは 135 px（RMSE 0.26%）。夜の追従視点は画素一致。
+- 直接描画（`TOKYO_RENDERER=direct`）と Metal 4 の cabin 3 枚は fuzz 4% で一致。傾いた旋回の構図でも両経路の可視判定に差は無かった。
+- 残り: [Drive.metal](../native/src/Drive.metal) の `glassDrops` は視線をヨーだけの車体座標に直すので、車体が傾くと雨粒の格子がガラスに対してピッチ角だけずれる。ずれの量は測っておらず、式からの見積もり（制動 0.025 rad、ガラスまで約 1 m で約 2.5 cm。変更前もピッチ × 14 の補正で同じ程度ずれていたはず）。雨の昼に加速と制動で撮った 2 枚では目立たなかった（目視のみ）。ガラスとワイパーの直書きを外す 15-B で、`CabinLayout` と一緒に車体の基底を渡して直す。
 
 ## リンク（URL スキーム）で開く
 

@@ -1,0 +1,12 @@
+{"op":"start","requestId":"drive"}
+{"op":"configure","traffic":false,"time":"day","weather":"clear","camera":"cockpit"}
+{"op":"step","seconds":2,"throttle":1,"requestId":"accelerate"}
+{"op":"expect","path":"/driver/physics/pitchRad","lte":-0.005}
+{"op":"capture","name":"cabin-accel","requestId":"accel"}
+{"op":"step","ticks":40,"throttle":0,"brake":1,"requestId":"brake"}
+{"op":"expect","path":"/driver/physics/pitchRad","gte":0.01}
+{"op":"capture","name":"cabin-brake","requestId":"brake-frame"}
+{"op":"step","seconds":1,"throttle":0.6,"brake":0,"steer":0.6,"requestId":"turn"}
+{"op":"expect","path":"/driver/physics/rollRad","gte":0.02}
+{"op":"capture","name":"cabin-turn","requestId":"turn-frame"}
+{"op":"shutdown"}

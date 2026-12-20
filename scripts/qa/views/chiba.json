@@ -123,6 +123,69 @@
             "terrain": "台地と低地の段差（DEM）、坂道",
             "structures": "県庁・市街のビル"
           }
+        },
+        {
+          "id": "chiba-castle",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6044,
+            "lon": 140.12668,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.60458,
+            "lon": 140.12723,
+            "h": 14.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "亥鼻公園の広場（天守の西南西 50 m）から千葉城（千葉市立郷土博物館、4層5階の城郭建築、ランドマークの模型 chiba_castle）を見上げる",
+            "structures": "石垣の上の天守、灰色の瓦屋根 4 重、白壁、最上階の廻縁",
+            "trees": "林（OSM landuse=forest）の木が斜面を覆い、芝生と園路には立たない"
+          }
+        },
+        {
+          "id": "chiba-castle-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6043,
+            "lon": 140.12805,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.60458,
+            "lon": 140.12712,
+            "h": 14.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "郷土博物館の東の駐車場から天守の東面",
+            "compare": "石垣の高さ、1 重目の屋根の大きな千鳥破風、最上階の廻縁と赤い高欄、両脇の林"
+          },
+          "note": "参照写真: Wikimedia Commons File:Chiba_City_Folk_Museum_20111210.jpg（見比べ専用、ゲームには入れない）"
+        },
+        {
+          "id": "castle-top",
+          "camera": "free",
+          "eye": {
+            "lat": 35.604626,
+            "lon": 140.127227,
+            "h": 42.3,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6115,
+            "lon": 140.117,
+            "h": 20.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "ref-castle-view と同じ目（天守の廻縁の北西の角）を、道路網と近くの建物がこの丘の周りで読み込まれる inohana の始点から撮る（reference の始点は 1.3 km 離れている）",
+            "compare": "ビル群の高さと密度、台地と低地、遠くの見え方（大気）"
+          },
+          "note": "参照写真: .qa/chiba/refs/view-from-chiba-castle.jpg（Wikimedia Commons、見比べ専用）"
         }
       ]
     },
@@ -146,7 +209,7 @@
             "ref": "ground"
           },
           "expect": {
-            "place": "千葉港の海側、ポートタワー（高さ約 125 m のガラスの塔、ランドマークの模型はまだ無い）の方",
+            "place": "千葉港の海側、ポートタワー（高さ 125 m のハーフミラーの塔、ランドマークの模型 chiba_port_tower）の方",
             "water": "海・岸壁・水面の高さ"
           }
         },
@@ -168,6 +231,68 @@
           "expect": {
             "place": "千葉港の岸壁を斜め上から",
             "geometry": "建物が地面に立っている（宙に浮く箱・板が無い）、岸壁と海"
+          }
+        },
+        {
+          "id": "ref-port-tower",
+          "camera": "free",
+          "eye": {
+            "lat": 35.599405,
+            "lon": 140.099066,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6009,
+            "lon": 140.0964,
+            "h": 60.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "ポートパークからポートタワーの方（参照写真と同じ位置）",
+            "compare": "芝地と松、タワー（高さ 125 m、ハーフミラー、模型 chiba_port_tower）、空"
+          },
+          "note": "参照写真: .qa/chiba/refs/port-tower-park.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-port-tower-full",
+          "camera": "free",
+          "eye": {
+            "lat": 35.599405,
+            "lon": 140.099066,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6004131,
+            "lon": 140.0978539,
+            "h": 64.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "ref-port-tower と同じ位置から塔の全体（避雷針 137.25 m まで）",
+            "compare": "短い対角線の方から見た 120° の角と 2 面の明るさの差（日の当たる南の面が明るい）、展望フロアの帯が鏡のガラスより明るく透けて見えること、屋上の手すり・機械・マスト"
+          },
+          "note": "参照写真: .qa/chiba/refs/port-tower-park.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "port-tower-ne",
+          "camera": "free",
+          "eye": {
+            "lat": 35.60243,
+            "lon": 140.10082,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6004131,
+            "lon": 140.0978539,
+            "h": 60.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "塔の長い対角線の延長（方位 50°、北東 350 m）から",
+            "compare": "60° の鋭い角が手前に来て 2 面がどちらも細く見える。正方形の塔なら角の両側が同じ幅になる"
           }
         }
       ]
@@ -197,6 +322,185 @@
           }
         }
       ]
+    },
+    {
+      "id": "reference",
+      "start": [35.6125, 140.116],
+      "views": [
+        {
+          "id": "ref-station-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.612585,
+            "lon": 140.1159,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6133,
+            "lon": 140.1128,
+            "h": 12.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "東口ロータリー越しの JR 千葉駅（参照写真と同じ位置）",
+            "compare": "駅ビルの高さ・横の長さ、右の千葉都市モノレールの軌道と駅、左のそごう・高層ビル、ロータリーの島と植え込み、街灯・案内標識"
+          },
+          "note": "参照写真: .qa/chiba/refs/station-east-2010.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-ekimae-odori",
+          "camera": "free",
+          "eye": {
+            "lat": 35.611227,
+            "lon": 140.11844,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.61225,
+            "lon": 140.1153,
+            "h": 5.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉駅前大通りを駅の方へ（参照写真と同じ位置）",
+            "compare": "中央分離帯の柵と植え込み、街路樹（夏は葉が茂る）、正面のモノレールの軌道と橋脚、両側のビルの高さ、車線と矢印"
+          },
+          "note": "参照写真: .qa/chiba/refs/ekimae-odori-1.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-fujimi",
+          "camera": "free",
+          "eye": {
+            "lat": 35.610069,
+            "lon": 140.116925,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.60975,
+            "lon": 140.1186,
+            "h": 3.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "富士見本通り（東向き、参照写真と同じ位置）",
+            "compare": "狭い商店街、看板の密度、建物の低さ・間口、歩行者"
+          },
+          "note": "参照写真: .qa/chiba/refs/fujimi-hondori.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "ref-castle-view",
+          "camera": "free",
+          "eye": {
+            "lat": 35.604626,
+            "lon": 140.127227,
+            "h": 42.3,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.6115,
+            "lon": 140.117,
+            "h": 20.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉城（郷土博物館）の最上階の廻縁の北の縁の 1 m 外から中心市街（参照写真と同じ方向。高さは模型の廻縁の床 T.P. 40.3 m + 2 m。参照写真は廻縁の金網越し、ここでは金網の外に目を置いた）",
+            "compare": "ビル群の高さと密度、台地と低地、遠くの見え方（大気）"
+          },
+          "note": "参照写真: .qa/chiba/refs/view-from-chiba-castle.jpg（Wikimedia Commons、見比べ専用）"
+        },
+        {
+          "id": "plaza-oblique",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61205,
+            "lon": 140.1172,
+            "h": 35.0,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6129,
+            "lon": 140.1145,
+            "h": 0.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉駅東口の駅前広場を斜め上から",
+            "terrain": "広場・バス乗り場・歩道が平らで、駅ビルの足元まで盛り上がらない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "monorail",
+      "start": [35.6175, 140.1183],
+      "views": [
+        {
+          "id": "monorail-under",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61655,
+            "lon": 140.11828,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6182,
+            "lon": 140.1181,
+            "h": 10.0,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "千葉都市モノレール 2 号線の桁の下の道から線路に沿って見上げる",
+            "compare": "桁の塗装の濃淡（下面が暗い・側面の下の縁の汚れ・スパンごとの差）、支柱の足元の帯、桁の下の車（屋根が桁の下面のすぐ下、街路の上の空き）"
+          },
+          "note": "参照写真: .qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg（Wikimedia Commons、見比べ専用）。セッションの monorailAt で 2 号線の車（2 両編成）を 1 本、視点の先の桁の下に止めて撮る（src/main.ts、monorailTrains.ts）"
+        },
+        {
+          "id": "monorail-train",
+          "camera": "free",
+          "eye": {
+            "lat": 35.61695,
+            "lon": 140.11848,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.61735,
+            "lon": 140.11822,
+            "h": 9.5,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "2 号線の東の車道から、桁の下に止めた車（monorailAt）を見上げる",
+            "compare": "車の形（丸い先頭・大きな前面窓・2 両編成）、屋根と桁の下面の間、吊り下げ部、架空の塗装（実在の塗装・ロゴ・文字なし）、桁と支柱の塗装の濃淡"
+          },
+          "note": "参照写真: .qa/chiba/refs/monorail-sakaecho.jpg（形と大きさの見比べ。塗装は架空）"
+        },
+        {
+          "id": "monorail-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.6168,
+              "lon": 140.1184,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 70,
+          "pitchDeg": 40,
+          "bearingDeg": 200,
+          "expect": {
+            "geometry": "2 号線の 2 本の軌道桁と T 形の支柱、桁の下にぶら下がる車（2 両編成）"
+          }
+        }
+      ],
+      "params": {
+        "monorailAt": "35.6173,140.11822"
+      }
     }
   ]
 }

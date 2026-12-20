@@ -182,6 +182,8 @@ export const LOG_EVENTS = {
   prewarm_failed: failedWith(),
   /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
   rooftop_model_failed: failedWith(),
+  /** src/world/monorailTrains.ts could not load public/models/monorail_car.glb: no monorail trains run. */
+  monorail_model_failed: failedWith(),
   /** src/world/rooftops.ts could not read a tile's roofs: they stay bare, the rest goes on. */
   rooftop_read_failed: failedWith(),
   /** src/world/streetTrees.ts could not load public/models/street_trees.glb: no trees are drawn. */
@@ -190,6 +192,8 @@ export const LOG_EVENTS = {
   street_trees_failed: failedWith(),
   /** src/world/streetTreeData.ts could not read public/data/trees: the network goes without trees. */
   street_tree_tiles_failed: failedWith(),
+  /** public/data/woods (src/world/woodsData.ts) could not be read: the woods' trees stay as they are. */
+  woods_tiles_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
@@ -442,6 +446,7 @@ export const LOG_EVENTS = {
       near: count,
       coarse: count,
       zero: count,
+      photo: count.optional(),
     }),
     hasText: z.boolean(),
     textMs: z.number().nonnegative(),
@@ -698,6 +703,14 @@ export const LOG_EVENTS = {
    * noModel, carriageway, corner, post, signal, parked, crosswalk, near, sight), and `underDeck` left
    * out for a viaduct.
    */
+  /** The woods' trees round the camera were planned and stood (src/world/woodTrees.ts, streetTrees.ts setWoods). */
+  wood_trees_placed: info({
+    areas: count,
+    planted: count,
+    paths: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
   street_trees_placed: info({
     surveyed: count,
     added: count,
@@ -835,13 +848,16 @@ export const LOG_EVENTS = {
   expressway_graph_joined: info({ segments: count, chunks: count, rampEndsJoined: count }),
   /**
    * The railway viaducts round the streets were built (railViaducts.ts): how many tracks, columns and
-   * 電化柱, how long it took, and what the rules (railViaductPlan.ts RAIL_RULES) found.
+   * 電化柱 (and the monorail's tracks and piers), how long it took, and what the rules
+   * (railViaductPlan.ts RAIL_RULES) found.
    */
   rail_viaducts_built: info({
     tracks: count,
     samples: count,
     columns: count,
     poles: count,
+    /** Of the tracks, the 懸垂式 monorail's (railViaductStyles.ts), and its piers (rules M1–M3). */
+    monorailTracks: count,
     ms: z.number(),
     columnsOffStreets: count,
     lowOverStreet: count,
@@ -850,6 +866,25 @@ export const LOG_EVENTS = {
     crossings: count,
     crossingsRaised: count,
     crossingsClash: count,
+    piers: count,
+    portals: count,
+    piersOffStreets: count,
+    overRail: count,
+    underRoof: count,
+    crossingsGuessed: count,
+  }),
+  /**
+   * The monorail's trains were put on a build's tracks (monorailTrains.ts): the joined routes, the
+   * trains carried over from the last build, those placed by the timetable on routes none was carried
+   * to, and the station stops on the routes; with ?monorailAt, how far (m) the held set's point was
+   * off the line it was put on.
+   */
+  monorail_trains_placed: info({
+    routes: count,
+    carried: count,
+    seeded: count,
+    stops: count,
+    heldOff: z.number().nullable(),
   }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck
@@ -2008,6 +2043,17 @@ export const LOG_EVENTS = {
   }),
   /** One play region's rows of a one-file list replaced (police.json, places.json…, --region runs). */
   region_rows_written: info({ file: z.string(), region: z.string(), rows: count, kept: count }),
+  /** scripts/woods.ts wrote public/data/woods. */
+  woods_written: info({
+    tiles: count,
+    areas: count,
+    ways: count,
+    relations: count,
+    small: count,
+    outside: count,
+    broken: count,
+    paths: count,
+  }),
   landuse_written: info({
     tiles: count,
     areas: count,

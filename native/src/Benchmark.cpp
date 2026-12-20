@@ -1,5 +1,6 @@
 #include "FrameView.hpp"
 #include "KerbsideRules.hpp"
+#include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Schemas.hpp"
@@ -16,6 +17,7 @@ struct Options {
     fs::path tiles, output;
     string preset = "drive", modeName = "throughput";
     RenderMode mode = RenderMode::Auto;
+    int bloom = rules::optics::defaultBloom;
 };
 int number(std::string_view text, int lower, int upper) {
     int result = 0;
@@ -51,6 +53,8 @@ Options options(std::span<char*> args, int locations) {
             opt.output = value;
         else if (key == "--preset" && (value == "drive" || value == "parked" || value == "cabin"))
             opt.preset = value;
+        else if (key == "--bloom" && optics::bloomIndex(value) >= 0)
+            opt.bloom = optics::bloomIndex(value);
         else
             throw std::invalid_argument("Unknown benchmark option " + key + " " + value);
     }
@@ -98,6 +102,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     game.prefs.moment = cabin ? 3 : 1;
     game.prefs.weather = cabin ? 2 : 0;
     game.driver.wipers = cabin ? 1 : 0;
+    game.prefs.bloom = opt.bloom;
     // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
     // from rendering time without driving the camera through stationary vehicles.
     if (moving) {
@@ -153,6 +158,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     Json result = {{"traceId", Trace::id()},
                    {"build", Trace::build()},
                    {"preset", opt.preset},
+                   {"bloom", optics::bloomMode(opt.bloom).name},
                    {"backend", renderer.backend()},
                    {"device", renderer.deviceName()},
                    {"unifiedMemory", renderer.unifiedMemory()},
@@ -247,18 +253,24 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         string name;
         int camera, hour, weather;
         bool hud;
+        string bloom = "high";
     };
-    const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false},
+    // The night chase at 1001 × 607 and the rainy dusk view of a street map also cover the 画質
+    // modes that start the chain at a quarter and that skip it.
+    const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
                           {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
                           {"far", 4, 0, 1, true},      {"back", 0, 3, 2, true},
-                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false}};
+                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false, "off"}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
         game.camera = shot.camera;
         game.prefs.moment = shot.hour;
         game.prefs.weather = shot.weather;
+        game.prefs.bloom = optics::bloomIndex(shot.bloom);
+        if (game.prefs.bloom < 0)
+            throw std::runtime_error("Unknown bloom mode " + shot.bloom);
         game.driver.wipers = shot.weather > 0 ? 1 : 0;
         game.keys.reverseView = shot.name == "back";
         for (int i = 0; i < 35; ++i)
@@ -310,14 +322,17 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto error = compare(reference, image);
         const auto& cpu = direct.captureStats();
         const auto& gpu = metal.captureStats();
+        const auto expectedPasses = uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom)));
         const bool pipeline = cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
                               gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
                               gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible &&
-                              gpu.bindings < cpu.bindings && gpu.triangles > 0;
+                              gpu.bindings < cpu.bindings && gpu.triangles > 0 &&
+                              gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses;
         // Lost traffic in a side mirror affects only a small part of a 1080p
         // frame. Keep the 8-level channel tolerance for subpixel edges.
         const bool visibleChange = error.mean > .2 || error.significant > .0001;
         Json entry = {{"view", shot.name},
+                      {"bloom", shot.bloom},
                       {"width", width},
                       {"height", height},
                       {"meanRgbError", error.mean},

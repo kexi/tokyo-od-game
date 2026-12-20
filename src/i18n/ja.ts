@@ -1386,6 +1386,8 @@ export const ja = {
   "credits.h.landuse": "道路以外の地面（公園・芝生・校庭・駐車場など）",
   "credits.landuse.extract":
     "Geofabrik の関東抽出（{geofabrik}）から公園・芝生・運動場・駐車場・墓地・鉄道用地などの範囲を取り出し（data/landuse）、カメラの近くの地面の素材（土・芝生・砂利・アスファルト）を選んでいます。素材の模様はゲームが作ったもので、実際の地面とは異なります。",
+  "credits.landuse.woods":
+    "林（natural=wood・landuse=forest）とその中の園路も同じ抽出から取り出し（data/woods）、カメラの周りの林に街路樹のモデルの木を植えています。木の位置・樹種・高さはゲームが決めたもので、実際の林とは異なります。",
   "credits.destinations.extract":
     "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.chainSpots.extract":

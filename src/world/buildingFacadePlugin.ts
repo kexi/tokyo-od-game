@@ -5,7 +5,8 @@ import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } fr
 import { type FeetGround, type FeetOutput, applyFeet, feetInput } from "./buildingFeet";
 import { holdOverStreets, retryFeet } from "./buildingFeetMain";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
-import { liftOpenStructures, openOverStreets } from "./openStructures";
+import { monorailStationRoofs } from "./monorailStations";
+import { liftOpenStructures, openOverStreets, type LonLat } from "./openStructures";
 import type { SignWalls } from "./signWalls";
 
 /**
@@ -256,9 +257,21 @@ export class BuildingFacadePlugin {
         const counts = countRecords(records);
         const readMs = performance.now() - readStart;
         // 無壁舎 a street runs under (decks, platform roofs) become slabs before anything reads the walls.
-        const lift = open ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open) : null;
+        const stations = new Map<number, LonLat[]>();
+        const lift = open
+          ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open, undefined, undefined, stations)
+          : null;
+        const undersides = new Map<number, number>();
+        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift, undersides);
+        // The drawn monorail's station roofs: its girders are hung from them (railViaducts.ts, M4).
+        for (const [id, hull] of stations) {
+          const underside = undersides.get(id);
+          if (underside !== undefined)
+            monorailStationRoofs.add(`${tile.content?.uri ?? "building"}#${id}`, { hull, underside });
+        }
+        // The slabs it raised (their undersides), which the feet rule leaves alone (buildingFeet.ts).
         const raised = lift ? new Uint8Array(lift.length) : null;
-        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift, raised);
+        if (raised) for (const id of undersides.keys()) if (id < raised.length) raised[id] = 1;
 
         // The ground the walls go down to where it is lower than the base (the worker moves them).
         const ground = this.ground
