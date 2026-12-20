@@ -14,12 +14,13 @@ struct Logical {
     float w = 0, h = 0, ratio = 1;
 };
 Logical logicalSize(int width, int height);
-// Where the parts of スタート地点を地図で選ぶ go on a logical w × h: shared by the Overlay, the API
-// (which lays the map out before a tap or a capture) and the tests.
+// Where the parts of スタート地点を地図で選ぶ and 広域地図 go on a logical w × h: shared by the Overlay,
+// the API (which lays the map out before a tap or a capture) and the tests. The map is the same on
+// both; 広域地図 has ここへ移動 (warp) beside its ここを目的地にする (go) and ◎ (here) under − .
 struct AtlasLayout {
-    Rect box, back, search, chosen, go, map, zoomIn, zoomOut, credit;
+    Rect box, back, search, chosen, go, map, zoomIn, zoomOut, credit, warp, here;
 };
-AtlasLayout atlasLayout(float w, float h);
+AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
 struct Button {
     Rect bounds;

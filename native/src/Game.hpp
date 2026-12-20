@@ -78,9 +78,16 @@ enum class Action {
     MapZoomIn,
     MapZoomOut,
     MapSearch,
-    StartHere
+    StartHere,
+    WideMap,
+    MapHere,
+    SetDestination,
+    WarpHere
 };
 extern const std::map<string, Action> actions;
+// The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
+// alone is the small map (input.ts: Shift+O). Platform.cpp.
+Action keyAction(int key, bool ccd, bool shifted = false);
 enum class Screen {
     Title,
     Road,
@@ -218,6 +225,11 @@ struct MapScreen {
     // The dots first (one Mark each), then the places only the search finds.
     vector<atlas::Spot> places;
     vector<Mark> marks;
+    // 広域地図 (wideMap.ts): each dot's colour, radius and the zoom it is drawn (and tapped) from, and
+    // where the search's places begin (it looks through 移動's list, not the dots).
+    bool wide = false;
+    vector<atlas::SpotStyle> styles;
+    size_t searchFrom = 0;
     vector<int> results;
     std::optional<Chosen> chosen;
     string message;
@@ -263,6 +275,9 @@ struct Game {
     uint64_t ticks = 0;
     static constexpr int frequency = 120;
     double dayDistance = 0;
+    // 広域地図's zoom as last left, apart from the start map's; not saved, as the Web keeps it in memory.
+    // Beside the other double: after startPoint it padded the Driver that follows by 8 bytes.
+    double wideZoom = atlas::OPEN_ZOOM;
     float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
           walkPhase = 0;
     // How fast the view turns (rad/s), smoothed every tick as motionBlur.ts does (Frame::yawRate).
@@ -314,11 +329,15 @@ struct Game {
     void orbitBy(float dx, float dy);
     void zoomBy(float delta);
     void departFrom(const Place& place, int startIndex = 0, std::optional<atlas::LatLon> point = {});
-    // A start from the map where no road could be found: back to the listed start, so the title, the
-    // save and the car agree (and the next launch does not try the same place again).
-    void dropStart();
-    // スタート地点を地図で選ぶ (AtlasGame.cpp).
+    // A start from the map where no road could be found (a relocation to `failed`): back to the listed
+    // start, so the title, the save and the car agree (and the next launch does not try the same place
+    // again). A relocation elsewhere (広域地図's ここへ移動) leaves the start as it is.
+    void dropStart(Point failed);
+    // 広域地図's ここへ移動 (main.ts warpTo): the car to a place, the start, 自宅 and the guidance kept.
+    void warpTo(const Place& place);
+    // スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp).
     void openStartMap();
+    void openWideMap();
     void layMap(float width, float height);
     // A tap at (x, y) px from the map's top left: a dot within reach, else the place under it.
     void mapTap(double x, double y);
@@ -410,8 +429,13 @@ struct Game {
     void talk();
     void pauseAt(Screen next);
     bool mapAction(Action action, int parameter);
+    void wideTap(double x, double y);
     void searchMap();
 };
+// Whether the desktop passes a key's action (keyAction) on to the game now: on a map only its own keys
+// and the ones that leave it, out of play the ones the pages answer (Shift+O among them, from the
+// pause). Platform.cpp.
+bool keyPassed(const Game& game, Action act);
 // The Web build's VIOLATIONS table (src/game/traffic.ts), read into LawRules.hpp at build time.
 const law::Spec& lawSpec(law::Kind kind);
 Ticket charge(law::Kind kind, string detail = {});

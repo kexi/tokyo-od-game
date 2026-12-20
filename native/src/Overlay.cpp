@@ -26,7 +26,7 @@ Logical logicalSize(int width, int height) {
     const float ratio = std::min(width / 1100.f, height / 860.f);
     return {width / ratio, height / ratio, ratio};
 }
-AtlasLayout atlasLayout(float w, float h) {
+AtlasLayout atlasLayout(float w, float h, bool wide) {
     AtlasLayout out;
     out.box = {24, 22, w - 48, h - 44};
     const auto& b = out.box;
@@ -34,12 +34,19 @@ AtlasLayout atlasLayout(float w, float h) {
     out.back = {b.x + b.w - 115, b.y + 22, 89, 39};
     out.search = {x, row, std::min(420.f, b.w * .34f), 46};
     out.go = {right - 230, row, 230, 46};
+    out.warp = {out.go.x - 12 - 150, row, 150, 46};
     const float after = out.search.x + out.search.w + 22;
     out.chosen = {after, row, out.go.x - 22 - after, 46};
+    // 広域地図 gives the toolbar's middle to ここへ移動, so its line takes the row under the toolbar,
+    // where the start map writes its intro, at the full width. Why not beside the buttons as the start
+    // map's: on a 16:10 full screen that left about 60 % of the hint's width, and on 4:3 under 40 %.
+    if (wide)
+        out.chosen = {x, b.y + 128, right - x, 30};
     out.map = {x, b.y + 162, right - x, b.y + b.h - 32 - (b.y + 162)};
     const auto& m = out.map;
     out.zoomIn = {m.x + m.w - 54, m.y + 14, 40, 40};
     out.zoomOut = {m.x + m.w - 54, m.y + 60, 40, 40};
+    out.here = {m.x + m.w - 54, m.y + 106, 40, 40};
     out.credit = {m.x + m.w - 340, m.y + m.h - 30, 330, 22};
     return out;
 }
@@ -469,7 +476,9 @@ struct Overlay::Painter {
         button({x + 216, y + 186, 202, 48}, "リプレイ", Action::Replay, "5");
         button({x, y + 246, 202, 48}, "帰宅", Action::Home, "9");
         button({x + 216, y + 246, 202, 48}, "出典", Action::Credits, "I");
-        button({x, y + 306, 418, 48}, "タイトルへ戻る", Action::Title);
+        // 広域地図 sits beside タイトルへ戻る rather than in a row of its own: the panel keeps its height.
+        button({x, y + 306, 202, 48}, atlas::text::toolbar_wideMap, Action::WideMap, "⇧ O");
+        button({x + 216, y + 306, 202, 48}, "タイトルへ戻る", Action::Title);
         button({x, y + 366, 418, 48}, "ゲームを終了", Action::Quit, "⌘ Q");
         paint.text(game.environment.hardware, x, y + 459, 14, dim, Font::Mono);
         paint.text("走行距離   " + metres(game.dayDistance), x, y + 489, 14, white, Font::Normal);
@@ -522,7 +531,9 @@ struct Overlay::Painter {
     }
 
     void help() {
-        const auto r = box(898, 680);
+        // Twelve rows a column since SHIFT + O joined: the box grows by one row (860 high fits it).
+        constexpr int perColumn = 12;
+        const auto r = box(898, 680 + 47);
         panel(r, "操作方法", "マウスをドラッグして視点を回転。スクロールで拡大・縮小できます。");
         using Row = std::pair<string, string>;
         const vector<Row> fields = {
@@ -538,6 +549,7 @@ struct Overlay::Painter {
             {"C   V   Z", "カメラ切替・後方確認"},
             {"Q   SHIFT", "乗降・徒歩で走る"},
             {"M   O", "目的地検索・ミニマップ"},
+            {"SHIFT + O", atlas::text::help_wideMap},
             {"N   9", "ミッション・帰宅"},
             {game.prefs.ccd ? "A" : "J", "自動運転"},
             {"F   U", "スマホ・タクシー"},
@@ -550,8 +562,8 @@ struct Overlay::Painter {
             {"⌃ ⌘ F", "フルスクリーン"}};
         int i = 0;
         for (const auto& [key, value] : fields) {
-            const float x = r.x + 31 + (i / 11) * 428.f;
-            const float y = r.y + 123 + (i % 11) * 47.f;
+            const float x = r.x + 31 + float(i / perColumn) * 428.f;
+            const float y = r.y + 123 + float(i % perColumn) * 47.f;
             paint.rect({x, y, 134, 33}, muted, 1, 7);
             paint.text(key, x + 67, y + 22, 14, accent, Font::Strong, Middle, 123);
             paint.text(value, x + 150, y + 23, 15, white, Font::Normal, Start, 248);
@@ -644,15 +656,28 @@ struct Overlay::Painter {
             button({x + 272, y + 237, 251, 60}, "放置違反金を納める", Action::Pay);
         }
     }
-    void startMap() {
-        const auto layout = atlasLayout(w, h);
-        const auto& b = layout.box;
+    // How far a place is from the car, as 広域地図's lists and chosen line say it (placePicker.ts).
+    string far(const atlas::Spot& place) const {
+        const auto car = unproject(game.position());
+        return atlas::distanceText(atlas::haversineMeters(car.lat, car.lon, place.lat, place.lon));
+    }
+    // A button that cannot be pressed now: drawn dim, with no region (wideMap.ts disables both ways on
+    // until a place is chosen).
+    void idle(Rect r, const string& text) {
+        paint.rect(r, muted, .6f, 9);
+        paint.text(text, r.midX(), r.midY() + 5, 15, dim, Font::Strong, Middle, r.w - 18);
+    }
+    // スタート地点を地図で選ぶ and 広域地図: the same map, search and zoom; the words and the ways on differ.
+    void atlasScreen() {
         const auto& m = game.mapScreen;
+        const bool wide = m.wide;
+        const auto layout = atlasLayout(w, h, wide);
+        const auto& b = layout.box;
         paint.rect({0, 0, w, h}, 0x020a13, .52f);
         plate(b, 22, .975f);
         paint.rect({b.x + 32, b.y + 30, 4, 25}, accent, 1, 2);
-        paint.text(atlas::text::startMap_title, b.x + 50, b.y + 53, 25, white, Font::Strong, Start,
-                   layout.back.x - b.x - 70);
+        paint.text(wide ? atlas::text::wideMap_title : atlas::text::startMap_title, b.x + 50, b.y + 53, 25,
+                   white, Font::Strong, Start, layout.back.x - b.x - 70);
         // The map first: hit() searches backwards, so the controls drawn over it are found first.
         paintAtlas(paint, layout.map, game, ui.tiles);
         ui.atlas = layout.map;
@@ -665,12 +690,17 @@ struct Overlay::Painter {
         }
         button(layout.zoomIn, "+", Action::MapZoomIn);
         button(layout.zoomOut, "−", Action::MapZoomOut);
+        if (wide)
+            button(layout.here, "◎", Action::MapHere);
         paint.rect(layout.credit, 0xffffff, .82f, 5);
-        paint.text(atlas::text::startMap_credit, layout.credit.x + layout.credit.w - 8, layout.credit.y + 15,
-                   11, 0x1d2733, Font::Normal, End, layout.credit.w - 16);
-        paint.text(atlas::text::startMap_canvas, layout.map.x, layout.map.y + layout.map.h + 20, 12, dim,
-                   Font::Normal, Start, layout.map.w);
-        paint.text(atlas::text::startMap_intro, b.x + 33, b.y + 148, 13, dim, Font::Normal, Start, b.w - 66);
+        paint.text(wide ? atlas::text::wideMap_credit : atlas::text::startMap_credit,
+                   layout.credit.x + layout.credit.w - 8, layout.credit.y + 15, 11, 0x1d2733, Font::Normal,
+                   End, layout.credit.w - 16);
+        paint.text(wide ? atlas::text::wideMap_canvas : atlas::text::startMap_canvas, layout.map.x,
+                   layout.map.y + layout.map.h + 20, 12, dim, Font::Normal, Start, layout.map.w);
+        if (!wide)
+            paint.text(atlas::text::startMap_intro, b.x + 33, b.y + 148, 13, dim, Font::Normal, Start,
+                       b.w - 66);
         button(layout.back, "戻る", Action::Back, "ESC");
         const auto& field = layout.search;
         const bool hot = region(field, Action::MapSearch);
@@ -689,18 +719,32 @@ struct Overlay::Painter {
             }
         }
         const auto& said = layout.chosen;
-        const string line = !m.message.empty() ? m.message
-                            : m.chosen ? filled(atlas::text::startMap_chosen, "{place}", m.chosen->name)
-                                       : string(atlas::text::startMap_hint);
-        paint.text(line, said.x, said.midY() + 5, 15, !m.message.empty() ? yellow : white, Font::Strong,
-                   Start, said.w);
+        string line;
+        if (!m.message.empty())
+            line = m.message;
+        else if (!m.chosen)
+            line = wide ? atlas::text::wideMap_hint : atlas::text::startMap_hint;
+        else if (wide)
+            line = filled(filled(atlas::text::wideMap_chosen, "{place}", m.chosen->name), "{far}",
+                          far({.lat = m.chosen->lat, .lon = m.chosen->lon}));
+        else
+            line = filled(atlas::text::startMap_chosen, "{place}", m.chosen->name);
+        // On 広域地図 the results open over the line's row: a tail of it showing past the list reads as
+        // noise, so the line waits until the list is closed.
+        const bool underList = wide && !m.results.empty();
+        if (!underList)
+            paint.text(line, said.x, said.midY() + 5, wide ? 14 : 15, !m.message.empty() ? yellow : white,
+                       Font::Strong, Start, said.w);
+        const auto go = wide ? atlas::text::wideMap_setDestination : atlas::text::startMap_go;
         if (m.chosen)
-            button(layout.go, atlas::text::startMap_go, Action::StartHere, "ENTER", true);
-        else {
-            paint.rect(layout.go, muted, .6f, 9);
-            paint.text(atlas::text::startMap_go, layout.go.midX(), layout.go.midY() + 5, 15, dim,
-                       Font::Strong, Middle, layout.go.w - 18);
-        }
+            button(layout.go, go, wide ? Action::SetDestination : Action::StartHere, wide ? "" : "ENTER",
+                   true);
+        else
+            idle(layout.go, go);
+        if (wide && m.chosen)
+            button(layout.warp, atlas::text::wideMap_warp, Action::WarpHere);
+        else if (wide)
+            idle(layout.warp, atlas::text::wideMap_warp);
         const float rowW = std::max(field.w, 470.f);
         for (size_t i = 0; i < m.results.size(); ++i) {
             const auto& p = m.places[m.results[i]];
@@ -709,11 +753,14 @@ struct Overlay::Painter {
             paint.rect(r, over ? 0x19474f : 0x0d1b2c, 1, 8);
             paint.border(r, over ? accent : white, over ? .6f : .14f, 1, 8);
             paint.text(p.name, r.x + 14, r.y + 27, 15, over ? accent : white, Font::Strong, Start,
-                       rowW * .55f);
+                       rowW * (wide ? .5f : .55f));
+            // kind・ward, and on 広域地図 how far from the car (renderPlaceList's `from`).
             string about = p.kind;
-            if (!p.ward.empty())
-                about += (about.empty() ? "" : "・") + p.ward;
-            paint.text(about, r.x + r.w - 14, r.y + 27, 12, dim, Font::Normal, End, rowW * .38f);
+            for (const auto& part : {p.ward, wide ? far(p) : string()})
+                if (!part.empty())
+                    about += (about.empty() ? "" : "・") + part;
+            paint.text(about, r.x + r.w - 14, r.y + 27, 12, dim, Font::Normal, End,
+                       rowW * (wide ? .45f : .38f));
         }
     }
     void render() {
@@ -752,9 +799,8 @@ struct Overlay::Painter {
             ticket();
             break;
         case Screen::StartMap:
-            startMap();
-            break;
         case Screen::WideMap:
+            atlasScreen();
             break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);
