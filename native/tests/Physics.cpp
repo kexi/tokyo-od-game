@@ -620,6 +620,93 @@ void checkParallelLanes(const Catalog& catalog) {
             "a parallel road above the car cannot explain its position on the wrong side");
 }
 
+// Leaving the carriageway stops every street rule's condition, as the Web rules see no road there.
+void checkStreetRulesOffRoad(const Catalog& catalog) {
+    Road road;
+    road.a = {0, -200};
+    road.b = {0, 200};
+    road.width = 9;
+    road.limit = 10;
+    City city;
+    city.graph.build({road});
+    city.indexRoadSurfaces();
+    for (const bool leaves : {false, true}) {
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.setScreen(Screen::Road);
+        g.driver = {};
+        g.driver.car.p = road.lanePoint(1, 20);
+        g.driver.speed = 9;
+        const auto drive = [&](float seconds) {
+            for (int i = 0; i < int(seconds * Game::frequency); ++i) {
+                g.driver.speed = 9;
+                g.update(dt);
+            }
+        };
+        drive(2);
+        if (leaves) {
+            g.driver.car.p += Point{60, 0};
+            drive(.5f);
+            g.driver.car.p += Point{-60, 0};
+        }
+        drive(2);
+        const bool booked = !g.tickets.empty();
+        require(booked == !leaves, leaves ? "2 s over the limit, off the road, then 2 s again is not 3 s held"
+                                          : "4 s over the limit on the road is booked");
+    }
+}
+
+// Straight through a crossroads whose cross street is closed: not 通行禁止違反.
+void checkClosedCrossStreet(const Catalog& catalog) {
+    Road arm;
+    arm.width = 9;
+    arm.limit = 30;
+    vector<Road> roads;
+    for (const Point end : {Point{0, -150}, Point{0, 150}, Point{-150, 0}, Point{150, 0}}) {
+        arm.a = {0, 0};
+        arm.b = end;
+        arm.closure = end.z == 0 ? 1 : 0;
+        roads.push_back(arm);
+    }
+    City city;
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    for (const float mps : {3.f, 5.f}) {
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.setScreen(Screen::Road);
+        g.driver = {};
+        // The south arm runs from the junction south; its lane for driving north (sign -1).
+        g.driver.car.p = roads[0].lanePoint(-1, 110);
+        for (int i = 0; i < int(80 / mps * Game::frequency); ++i) {
+            g.driver.speed = mps;
+            g.update(dt);
+        }
+        require(g.driver.car.p.z > 30, "the car goes straight through the crossroads");
+        require(g.tickets.empty(),
+                "going straight through a junction with a closed cross street is not booked");
+    }
+    // The same closed arm driven along is booked, so the crossing above did meet a closed street.
+    Game g(catalog, city);
+    g.prefs.traffic = false;
+    g.prefs.rules = true;
+    g.traffic = {};
+    g.setScreen(Screen::Road);
+    g.driver = {};
+    g.driver.car.p = roads[3].lanePoint(1, 40);
+    g.driver.car.yaw = yawOf(roads[3].direction());
+    for (int i = 0; i < 3 * Game::frequency; ++i) {
+        g.driver.speed = 5;
+        g.update(dt);
+    }
+    require(!g.tickets.empty() && g.tickets.front().kind == law::Kind::closedRoad,
+            "driving along the closed cross street is 通行禁止違反");
+}
+
 // The street rules booked once held (src/rules/street) at the Web build's thresholds, frame by frame.
 void checkHeldStreetRules() {
     // Whether `pick` is reported at any look while `sample` holds for `seconds`.
@@ -966,6 +1053,8 @@ void checkPhysics(const Catalog& catalog) {
     checkCurveReload();
     checkParallelLanes(catalog);
     checkHeldStreetRules();
+    checkStreetRulesOffRoad(catalog);
+    checkClosedCrossStreet(catalog);
     checkPilotSlowsAhead(catalog);
     checkStopLines(catalog);
     checkWalking(catalog);

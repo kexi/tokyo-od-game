@@ -216,8 +216,10 @@ void Game::checkHorn(float dt) {
         book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
 }
 void Game::checkRules(const Pose& before, float dt) {
-    if (!prefs.rules || walking || inTaxi())
+    if (!prefs.rules || walking || inTaxi()) {
+        streetLaw.reset();
         return;
+    }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
     // by hand the lamps, where the hazard lamps flash both sides (carControls.ts lamps()).
     const int shown = automatic ? pilotSignal : driver.indicator;
@@ -245,21 +247,18 @@ void Game::checkRules(const Pose& before, float dt) {
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
     checkSignals(lawRoad(car.p, d), kmh, jumped);
-    if (!m)
-        return;
-    const auto& road = graph.roads[m.step.edge];
-    const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
-    if (bumperInRange)
-        checkStopLines(before, m.step, onRoad);
-    if (!onRoad)
-        return;
     // The street rules on the road under the car's centre, at the speed along its forward axis (main.ts
     // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
-    // street is no 逆走).
-    const auto street = streetLaw.step(streetSample(graph, m, d, driver.speed * 3.6f, seconds));
-    if (street.speed)
-        book(speedTicket(int(std::floor(driver.speed * 3.6f - float(road.limit))), road.deck),
+    // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
+    // and starts afresh on the road again, as the Web rules do with road null.
+    const auto street =
+        streetLaw.step(streetSample(graph, onRoad ? m : Match{}, d, driver.speed * 3.6f, seconds));
+    if (street.speed) {
+        const int limitKmh = graph.roads[m.step.edge].limit;
+        book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),
+                         graph.roads[m.step.edge].deck),
              law::speedCooldownMs / 1000);
+    }
     if (street.noEntry)
         book(charge(law::Kind::noEntry), law::onewayCooldownMs / 1000);
     if (street.closedRoad)
@@ -268,6 +267,14 @@ void Game::checkRules(const Pose& before, float dt) {
         book(charge(law::Kind::keepLeft), law::keepLeftCooldownMs / 1000);
     if (street.slow)
         book(charge(law::Kind::slow), law::slowCooldownMs / 1000);
+    if (!m)
+        return;
+    const auto& road = graph.roads[m.step.edge];
+    const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
+    if (bumperInRange)
+        checkStopLines(before, m.step, onRoad);
+    if (!onRoad)
+        return;
     if (!driver.belt && kmh > 7)
         book(charge(law::Kind::seatBelt), 60);
     const bool moving = driver.speed > 1.5f;
