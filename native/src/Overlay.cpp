@@ -74,7 +74,7 @@ struct Overlay::Painter {
                 paint.circle(x + i * 5, y - 2 + std::abs(i) * 2, 5, dim);
                 paint.line({x + i * 5, y + 7}, {x + i * 5 - 2, y + 11}, blue, 1.75f);
             }
-        } else if (game.prefs.hour() > 18 || game.prefs.hour() < 6) {
+        } else if (daylightAt(game.moment().hour).elevation < 0) {
             paint.circle(x, y, 8, white);
             paint.circle(x + 4, y - 3, 7, 0x102031);
         } else {
@@ -294,7 +294,7 @@ struct Overlay::Painter {
         plate({w - 245, 26, 217, 46});
         weatherIcon(w - 219, 48);
         paint.text(weather[game.prefs.weather], w - 198, 54, 14, white, Font::Strong);
-        paint.text(timeLabel(game.prefs.hour()), w - 138, 56, 24, white, Font::Number, Middle, 56);
+        paint.text(timeLabel(game.moment().hour), w - 138, 56, 24, white, Font::Number, Middle, 56);
         paint.line({w - 94, 38}, {w - 94, 60}, dim, .8f, .44f);
         paint.rect({w - 69, 42, 4, 14}, white, 1, 1);
         paint.rect({w - 60, 42, 4, 14}, white, 1, 1);
@@ -452,7 +452,7 @@ struct Overlay::Painter {
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {"ボディカラー", "変更  ›", Action::Paint},
-            {"時間帯", times[prefs.moment], Action::Time},
+            {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
             {"天気", weather[prefs.weather], Action::Weather},
             {"周辺データの通信", on(game.streaming()), Action::Online},
             {"車・歩行者", on(prefs.traffic), Action::Traffic},

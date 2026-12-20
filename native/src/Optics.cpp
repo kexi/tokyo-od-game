@@ -1,4 +1,5 @@
 #include "Optics.hpp"
+#include "Clock.hpp"
 #include "Projection.hpp"
 
 namespace tokyo {
@@ -28,8 +29,8 @@ float luma(const uint8_t* p) {
 } // namespace
 
 float optics::daylight(float hour) {
-    const float elevation = std::sin((hour - 6.f) / 12.f * pi);
-    return saturate((elevation + .13f) * 4.5f);
+    // The scene's own daylight (Clock.cpp), so the bloom turns to night with the sky it blooms.
+    return daylightAt(hour).day;
 }
 optics::BloomSettings optics::bloomSettings(float night, float overcast) {
     const float n = smoothstep(night, r::NIGHT_FROM, r::NIGHT_FULL);

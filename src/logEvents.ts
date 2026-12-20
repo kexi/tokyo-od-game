@@ -317,6 +317,8 @@ export const LOG_EVENTS = {
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
+  /** A GSI tile's railway lines could not be read: no viaducts from it until the next load. */
+  rail_tile_failed: failedWith({ key: z.string() }),
   /** public/data/expressway (meta.json or a tile) could not be loaded: no decks there. */
   expressway_tile_failed: failedWith({ key: z.string() }),
   /**
@@ -403,6 +405,7 @@ export const LOG_EVENTS = {
       near: count,
       coarse: count,
       zero: count,
+      photo: count.optional(),
     }),
     hasText: z.boolean(),
     textMs: z.number().nonnegative(),
@@ -794,6 +797,33 @@ export const LOG_EVENTS = {
    * come from and the ramp ends joined to a street (expresswayRoads.ts).
    */
   expressway_graph_joined: info({ segments: count, chunks: count, rampEndsJoined: count }),
+  /**
+   * The railway viaducts round the streets were built (railViaducts.ts): how many tracks, columns and
+   * 電化柱 (and the monorail's tracks and piers), how long it took, and what the rules
+   * (railViaductPlan.ts RAIL_RULES) found.
+   */
+  rail_viaducts_built: info({
+    tracks: count,
+    samples: count,
+    columns: count,
+    poles: count,
+    /** Of the tracks, the 懸垂式 monorail's (railViaductStyles.ts), and its piers (rules M1–M3). */
+    monorailTracks: count,
+    ms: z.number(),
+    columnsOffStreets: count,
+    lowOverStreet: count,
+    blockedStreet: count,
+    steep: count,
+    crossings: count,
+    crossingsRaised: count,
+    crossingsClash: count,
+    piers: count,
+    portals: count,
+    piersOffStreets: count,
+    overRail: count,
+    underRoof: count,
+    crossingsGuessed: count,
+  }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck
    * until P4 cuts them out; this is that list). Once per ~20 m cell.
@@ -1918,7 +1948,7 @@ export const LOG_EVENTS = {
   }),
   geoid_written: info({ points: count, minM: z.number(), maxM: z.number() }),
   toll_booths_written: info({ out: z.string(), booths: count, gantries: count }),
-  jartic_download: info({ month: z.string(), link: z.string() }),
+  jartic_download: info({ month: z.string(), link: z.string(), region: z.string().optional() }),
   jartic_parsed: info({
     counts,
     skipped: z.record(z.string(), counts),
@@ -1937,6 +1967,20 @@ export const LOG_EVENTS = {
   }),
   /** An OSM tile layer came out byte for byte as committed, so it was left alone (scripts/regulations.ts). */
   osm_layer_unchanged: info({ layer: z.string(), tiles: count }),
+  /**
+   * One play region's tiles written into a folder that keeps the other regions' (scripts/regionData.ts,
+   * a pipeline run with --region): its tiles, its old ones removed, the other regions' kept, and the new tiles left out as nearer another region's box.
+   */
+  region_tiles_written: info({
+    dir: z.string(),
+    region: z.string(),
+    tiles: count,
+    removed: count,
+    kept: count,
+    leftOut: count,
+  }),
+  /** One play region's rows of a one-file list replaced (police.json, places.json…, --region runs). */
+  region_rows_written: info({ file: z.string(), region: z.string(), rows: count, kept: count }),
   landuse_written: info({
     tiles: count,
     areas: count,

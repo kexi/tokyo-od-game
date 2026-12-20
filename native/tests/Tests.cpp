@@ -1,4 +1,6 @@
+#include "Automation.hpp"
 #include "BuildingRecords.hpp"
+#include "Cabin.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
 #include "Closures.hpp"
@@ -259,6 +261,17 @@ void checkProjection() {
     const auto north = plan.image({0, 0, -1});
     require(north.inFrame() && north.uv.x == .5f && north.uv.y < .5f && plan.image({1, 0, 0}).uv.x > .5f,
             "north is up and east is right under a vertical camera");
+    // Leaning the camera's up 10 degrees about the line of sight turns the picture of a point on
+    // the right by the same angle, measured in the image plane (the aspect ratio taken out).
+    const float lean = 10 * float(rad);
+    const F3 leaningUp = transform(rotate(lean, F3{0, 0, -1}), F3{0, 1, 0});
+    const Projection leaning(Camera{{0, 3, 0}, {0, 3, -1}, 90, leaningUp}, 1920, 1080);
+    const auto turned = leaning.image({1, 3, -1});
+    const float across = (turned.uv.x - .5f) / (.5f * leaning.sx),
+                up = (.5f - turned.uv.y) / (.5f * leaning.sy);
+    require(turned.inFrame() && std::abs(std::atan2(up, across) - lean) < 1e-5f &&
+                std::abs(std::hypot(across, up) - 1) < 1e-5f,
+            "a leaning up vector turns the picture about its centre by the same angle");
 }
 void checkView(const City& city) {
     Frame frame{};
@@ -285,6 +298,125 @@ void checkView(const City& city) {
         frame, city, 1920, 1080,
         {{"view", {{"eye", result["eye"]}, {"lookAt", result["lookAt"]}}}, {"probes", request["probes"]}});
     require(result == again, "reusing absolute camera coordinates reproduces the same projection");
+    // A hair off plumb Projection falls back to a fixed east axis, which leaves top pointing a hair
+    // south or north of the sight; either way the picture has north up and no lean.
+    for (const float south : {.0005f, -.0005f, 0.f}) {
+        Frame plumb{};
+        plumb.camera = {{0, 100, 0}, {0, 0, south}, 50};
+        require(frameView(plumb, city, 1920, 1080, Json::object())["rollDeg"] == 0,
+                "a camera looking straight down reads level, never a half turn");
+    }
+}
+void checkCabinLayout(const fs::path& root) {
+    const auto cabin = readCabin(root);
+    const auto bytes = readBytes(root / "models/cockpit.glb");
+    const Glb model(bytes);
+    const float ground =
+        model.doc.at("nodes").at(model.find("DriverEye")).at("extras").at("height_above_ground_m");
+    require(simd_distance(cabin.eye, F3{-.37f, .351f, -.073f}) < .001f &&
+                std::abs(physics::rideHeight + cabin.eye.y - ground) < .002f,
+            "the driver's eye is cockpit.glb's DriverEye, 1.211 m above the road at the ride height");
+    const auto& glass = cabin.glass;
+    require(std::abs(glass.size.x - 1.4719f) < 1e-4f && std::abs(glass.size.y - .837f) < 1e-4f &&
+                std::abs(simd_length(glass.normal) - 1) < .001f &&
+                std::abs(simd_dot(glass.u, glass.v)) < .001f,
+            "the windshield's frame comes from its extras");
+    // The numbers Drive.metal still writes out by hand, which 15-B swaps for this layout.
+    require(simd_distance(glass.origin, F3{.7359f, .1618f, .9465f}) < 1e-3f &&
+                simd_distance(glass.u, F3{-1, 0, 0}) < 1e-3f &&
+                simd_distance(glass.v, F3{0, .4525f, -.8917f}) < 1e-3f,
+            "the windshield's corner and axes match the glass the rain shader draws on");
+    const auto& right = cabin.blades[0];
+    require(std::abs(right.sweepDeg - 82) < 1e-4f && std::abs(right.parkDeg - 3.53f) < 1e-4f &&
+                std::abs(right.rIn - .145f) < 1e-4f && std::abs(right.rOut - .795f) < 1e-4f &&
+                cabin.blades[1].sweepDeg == 84,
+            "the wiper blades are read right then left, as rainGlass.ts lists them");
+    require(simd_distance(right.pivotUv * glass.size, F2{1.401f, -.0281f}) < 1e-3f &&
+                simd_distance(cabin.blades[1].pivotUv * glass.size, F2{.746f, -.024f}) < 1e-3f,
+            "the wiper pivots are fractions of the glass, metres only once scaled by its size");
+    require(std::abs(simd_length(cabin.mirrorNormal) - 1) < .01f && cabin.mirrorCentre.y > cabin.eye.y &&
+                simd_dot(cabin.mirrorNormal, cabin.eye - cabin.mirrorCentre) > 0,
+            "the rear-view mirror sits above the eye and faces it");
+}
+void checkCockpitCamera(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::Start);
+    game.camera = 1;
+    auto& car = game.driver.car;
+    // The spawn road's grade or bank would tilt the body; level it to compare with the old eye.
+    car.pitch = car.roll = 0;
+    const auto level = game.frame();
+    const Point ahead = heading(car.yaw);
+    const F3 fixedEye = xyz(car.p - left(ahead) * .37f - ahead * .07305f, car.height + 1.21125f);
+    const F3 sight = simd_normalize(level.camera.target - level.camera.eye);
+    require(
+        level.cockpit && simd_distance(level.camera.eye, fixedEye) < .001f &&
+            std::abs(sight.y + 1.55f / std::hypot(16.f, 1.55f)) < 1e-5f &&
+            simd_distance(level.camera.up, F3{0, 1, 0}) < 1e-6f,
+        "on a level body the seat keeps the old fixed eye, the 1.55 m in 16 m look-down and the world's up");
+    const auto body = [&] {
+        return simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), car.tilt());
+    };
+    // The seat's look-down, turned by the mouse or the rear glance about the body's own +Y and then
+    // carried by the body: the lean enters once, with no level-eye pitch nudge left over.
+    const F3 seated = simd_normalize(F3{0, -1.55f / 16, 1});
+    const auto expectedSight = [&](float turn) {
+        return xyz(simd_mul(simd_mul(body(), yaw(turn)), extend(seated, 0)));
+    };
+    struct Lean {
+        float roll, pitch, orbit;
+        bool rear;
+    };
+    for (const Lean lean : {Lean{.05f, .03f, 0, false}, Lean{0, -.03f, 0, false},
+                            Lean{.05f, .03f, .4f, false}, Lean{.05f, .03f, 0, true}}) {
+        car.roll = lean.roll;
+        car.pitch = lean.pitch;
+        game.orbit = lean.orbit;
+        game.keys.reverseView = lean.rear;
+        const auto leaning = game.frame();
+        const Mat tilted = body();
+        const F3 look = simd_normalize(leaning.camera.target - leaning.camera.eye);
+        require(simd_distance(leaning.camera.eye, transform(tilted, game.cabin.eye)) < 1e-4f &&
+                    simd_distance(leaning.camera.up, xyz(tilted.columns[1])) < 1e-6f,
+                "the eye and the picture's up ride the same body matrix as the cockpit model");
+        require(
+            simd_distance(look, expectedSight(lean.orbit + (lean.rear ? pi : 0))) < 1e-5f &&
+                std::abs(simd_dot(look, xyz(tilted.columns[1])) - seated.y) < 1e-5f,
+            "the line of sight is the seat's look-down, turned by the glance and carried once by the body");
+        require(leaning.cockpit == !lean.rear && leaning.showCar == !lean.rear,
+                "looking back hides the cockpit, as the old seat did");
+    }
+    game.orbit = 0;
+    game.keys.reverseView = false;
+    car.roll = 0;
+    car.pitch = -.03f;
+    const auto squat = game.frame();
+    require(simd_normalize(squat.camera.target - squat.camera.eye).y > sight.y + .02f,
+            "a nose-up body under acceleration lifts the view");
+    car.pitch = 0;
+    car.roll = .05f;
+    auto rolled = game.frame();
+    const auto view = frameView(rolled, city, 1920, 1080, Json::object());
+    const float degrees = view["rollDeg"];
+    require(degrees > 2.8f && degrees < 2.95f,
+            "rollDeg reports the body's roll in degrees, positive with the camera's left side up");
+    // With no pitch, turning the sight about the body's +Y mirrors the roll's lean exactly.
+    game.keys.reverseView = true;
+    auto behind = game.frame();
+    const float backwards = frameView(behind, city, 1920, 1080, Json::object())["rollDeg"];
+    require(backwards < 0 && std::abs(backwards + degrees) < 1e-3f,
+            "looking back from a rolled seat leans the picture the other way by the same angle");
+    game.keys.reverseView = false;
+    const Json survey = {{"view",
+                          {{"eye", {{"lon", startLon}, {"lat", startLat}, {"h", 10}}},
+                           {"lookAt", {{"lon", startLon + .0002}, {"lat", startLat}}}}}};
+    require(frameView(rolled, city, 1920, 1080, survey)["rollDeg"] == 0,
+            "a survey camera taken from a leaning seat is level again");
+    game.camera = 0;
+    auto chase = game.frame();
+    require(chase.camera.up.x == 0 && chase.camera.up.y == 1 && chase.camera.up.z == 0 &&
+                frameView(chase, city, 1920, 1080, Json::object())["rollDeg"] == 0,
+            "the chase camera keeps the world's up even while the body rolls");
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -1133,6 +1265,117 @@ void checkLinkParsing() {
     require(refused("tokyo-open-drive://start?q=%ZZ") == "bad_escape", "bad escapes");
     require(refused("tokyo-open-drive://route?q=x&time=noon") == "time", "unknown time");
     require(refused("tokyo-open-drive://start?q=" + string(linkMaxBytes, 'a')) == "too_long", "long links");
+}
+void checkClock() {
+    require(parseDate("2026-06-15") == fixedDate && parseDate("2028-02-29") == Date{2028, 2, 29},
+            "a day written YYYY-MM-DD reads as that day, leap days included");
+    for (const auto* text :
+         {"2026-02-29", "2026-02-30", "2026-13-01", "2026-6-15", "2026-06-15T00", "abcd-ef-gh"})
+        require(!parseDate(text), "a day that is not in the calendar or not written YYYY-MM-DD is refused");
+    require(formatDate({2027, 1, 5}) == "2027-01-05", "dates are written back zero-padded");
+    require(weekdayOf(fixedDate) == 1 && weekdayOf({2026, 12, 19}) == 6 && weekdayOf({2026, 12, 25}) == 5,
+            "weekdays count from Sunday 0, and the fixed API day is a Monday");
+    require(addDays({2026, 12, 31}, 1) == Date{2027, 1, 1} &&
+                addDays({2028, 2, 28}, 1) == Date{2028, 2, 29} &&
+                addDays(fixedDate, -15) == Date{2026, 5, 31},
+            "adding days crosses months, years and leap days");
+    require(onWeekday(fixedDate, 0) == Date{2026, 6, 14} && onWeekday(fixedDate, 6) == Date{2026, 6, 20} &&
+                onWeekday(fixedDate, 1) == fixedDate,
+            "a weekday alone picks that day of the same Sunday-to-Saturday week");
+    const std::time_t midnight = 1781449200; // 2026-06-14T15:00:00Z
+    require(tokyoDate(midnight) == fixedDate && tokyoDate(midnight - 1) == Date{2026, 6, 14} &&
+                tokyoHour(midnight) == 0 && tokyoHour(midnight + 5400) == 1.5f,
+            "the desktop's day and hour are Japan's, which turn at 15:00 UTC");
+    require(momentOf(fixedDate, 24).hour == 0 && momentOf(fixedDate, -1).hour == 23 &&
+                momentOf(fixedDate, 23.9999f).minutes() == 1439 &&
+                momentOf(fixedDate, 18.2f).minutes() == 1092,
+            "an hour wraps into the day and its minute stays inside the regulation windows");
+
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    require(daylightAt(13).day == 1 && daylightAt(13).lowSun == 0 && daylightAt(21.25f).day == 0 &&
+                near(daylightAt(7).lowSun, .34f) && near(daylightAt(17.45f).lowSun, .634f),
+            "the four presets keep the light they were tuned with");
+    for (int quarter = 0; quarter < 96; ++quarter) {
+        const float h = quarter * .25f;
+        const auto a = daylightAt(h), b = daylightAt(h + .25f);
+        const float turn = std::acos(clamp(simd_dot(a.sun, b.sun), -1.f, 1.f)) / float(rad);
+        require(std::abs(a.day - b.day) <= .3f && std::abs(a.lowSun - b.lowSun) <= .35f && turn < 15,
+                "daylight, the low sun and the sun's direction change smoothly at any hour, never jumping");
+    }
+    require(std::abs(daylightAt(24).day - daylightAt(0).day) < 1e-4f &&
+                simd_distance(daylightAt(24).sun, daylightAt(0).sun) < 1e-4f,
+            "the sky at 24:00 is the sky at 0:00");
+    require(lampsLit(3, 0) && lampsLit(18.2f, 0) && !lampsLit(13, 0) && !lampsLit(17.45f, 0) &&
+                lampsLit(13, .36f),
+            "lamps come on when the sun is about 1.3 degrees down, as the Web judges, or in the rain");
+    require(lampsLit(5.9f, 0) && !lampsLit(5.95f, 0) && !lampsLit(18.05f, 0) && lampsLit(18.1f, 0),
+            "the player's and the traffic's lamps share one edge at dawn and one at dusk");
+}
+void checkGameClock(const Catalog& catalog, City& city) {
+    Game game(catalog, city);
+    const auto start = game.moment();
+    require(start.date == fixedDate && start.weekday == 1 && start.hour == 13 && start.minutes() == 780,
+            "a new game plays the 昼 preset of Monday 2026-06-15 unless the desktop sets today");
+    game.prefs.clock = 3;
+    require(game.moment().hour == 3 && game.moment().minutes() == 180,
+            "an hour set through the API is the clock");
+    game.prefs.clock = 24;
+    require(game.moment().hour == 0 && game.moment().date == fixedDate, "24:00 is midnight of the same day");
+    game.action(Action::Time);
+    require(!game.prefs.clock && game.prefs.moment == 2 && game.moment().hour == 17.45f,
+            "choosing a preset drops the set hour");
+    game.firstDay = {2026, 12, 31};
+    game.action(Action::NextDay);
+    const auto next = game.moment();
+    require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
+            "ending the day moves to the next date, across the year, and keeps the chosen hour");
+    require(City(catalog, {}, {}, 780, 0).dayOff && !City(catalog, {}, {}, 780, 1).dayOff,
+            "the weekday the moment passes decides the city's day off");
+}
+void checkClockApi(const Catalog& catalog) {
+    Automation app(catalog, {});
+    const auto send = [&](const char* line) { return app.process(line); };
+    const auto now = [](const Json& r) { return r.at("state"); };
+    const auto first = send(R"({"op":"state"})");
+    require(now(first).at("date") == "2026-06-15" && now(first).at("weekday") == 1 &&
+                now(first).at("hour") == 13,
+            "the API plays Monday 2026-06-15 at 13:00 unless told otherwise");
+    const auto night = send(R"({"op":"configure","hour":3})");
+    require(night.at("ok") == true && now(night).at("hour") == 3 && now(night).at("date") == "2026-06-15" &&
+                now(night).at("driver").at("headlights") == true,
+            "configure hour sets any hour of the same day, and the lamps follow it");
+    const auto dusk = send(R"({"op":"configure","time":"dusk"})");
+    require(now(dusk).at("hour") == 17.45, "a preset after an hour wins");
+    const auto late = send(R"({"op":"configure","hour":18.2})");
+    require(now(late).at("hour") == 18.2, "an hour after a preset wins");
+    const auto both = send(R"({"op":"configure","time":"day","hour":9})");
+    require(both.at("ok") == false && both.at("error").at("code") == "invalid_value" &&
+                now(both).at("hour") == 18.2,
+            "time and hour in one request are refused and change nothing");
+    const auto midnight = send(R"({"op":"configure","hour":24})");
+    require(now(midnight).at("hour") == 0 && now(midnight).at("date") == "2026-06-15",
+            "24 is midnight of the same day");
+    const auto christmas = send(R"({"op":"configure","date":"2026-12-25"})");
+    require(now(christmas).at("date") == "2026-12-25" && now(christmas).at("weekday") == 5,
+            "the weekday follows the configured date");
+    const auto saturday = send(R"({"op":"configure","weekday":6})");
+    require(now(saturday).at("date") == "2026-12-26" && now(saturday).at("weekday") == 6,
+            "a weekday alone moves the day within its week, so date and weekday never disagree");
+    const auto missing = send(R"({"op":"configure","date":"2026-02-30"})");
+    require(missing.at("ok") == false && missing.at("error").at("code") == "invalid_value" &&
+                now(missing).at("date") == "2026-12-26",
+            "a day that is not in the calendar is refused and changes nothing");
+    const auto dated = send(R"({"op":"configure","date":"2026-06-15","weekday":3})");
+    require(dated.at("ok") == true && now(dated).at("date") == "2026-06-15" && now(dated).at("weekday") == 1,
+            "beside a date the weekday comes from the date, whatever weekday says");
+    const auto shape = send(R"({"op":"configure","date":"2026-6-15"})");
+    require(shape.at("ok") == false && shape.at("error").at("code") == "invalid_request",
+            "the schema asks for YYYY-MM-DD");
+    send(R"({"op":"configure","date":"2026-12-31","hour":9.5})");
+    const auto next = send(R"({"op":"action","name":"newDay"})");
+    require(next.at("ok") == true && now(next).at("date") == "2027-01-01" && now(next).at("weekday") == 5 &&
+                now(next).at("hour") == 9.5,
+            "ending the day through the API moves to the next date across the year");
 }
 void checkLinks(const Catalog& catalog, City& city) {
     checkLinkParsing();
@@ -2380,8 +2623,10 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkView(city);
     checkSettings(catalog, city);
     checkViewSwing(catalog, city);
+    checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
+    checkGameClock(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
@@ -2430,6 +2675,7 @@ int main(int argc, char** argv) try {
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
     checkDesktopFrames();
+    checkClock();
     checkSizes();
     checkOptics(root);
     checkBlur();
@@ -2438,6 +2684,7 @@ int main(int argc, char** argv) try {
     checkRoadFragments();
     checkRoadPaint();
     checkModels(root);
+    checkCabinLayout(root);
     {
         Assets assets(catalog);
         Placement display{};
@@ -2493,6 +2740,7 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkCity(catalog, {});
+    checkClockApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
         auto block = decodeVectorTile(Tile::at({}), readBytes(path / "station.pbf"));

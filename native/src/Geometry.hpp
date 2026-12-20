@@ -134,6 +134,9 @@ struct WalkerPose {
 struct Camera {
     F3 eye{}, target{};
     float fov = 56;
+    // Not always the world's +Y: the driver's seat passes the body's +Y so the horizon leans
+    // with the car. Projection squares it to the line of sight, so it need not be exact.
+    F3 up{0, 1, 0};
 };
 // 画質 rows the drawing reads per frame, so a replay keeps the ones it was recorded with.
 struct Effects {

@@ -1,4 +1,6 @@
 #pragma once
+#include "Cabin.hpp"
+#include "Clock.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "Traffic.hpp"
@@ -97,8 +99,12 @@ struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
+    // An hour set through the API (configure hour), over the preset in `moment` until a preset is
+    // chosen again. Not saved: the desktop only offers the presets.
+    std::optional<float> clock;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
+    // The hour of the clock or the preset, before Game::moment wraps it into the day.
     float hour() const;
     float rain(const Weather& live) const;
     F4 color() const;
@@ -177,9 +183,18 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
+    // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
+    CabinLayout cabin;
     Environment environment;
     Preferences prefs;
     Record record;
+    // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
+    // day through the API. `days` counts the days ended since; neither is saved, as the Web also
+    // starts each visit on today's date.
+    Date firstDay = fixedDate;
+    int days = 0;
+    // The one place that says what day and hour it is in the game.
+    Moment moment() const;
     Driver driver;
     Traffic traffic;
     Guidance guide;

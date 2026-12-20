@@ -1,3 +1,4 @@
+import { regionOfPlace } from "../geo/playArea";
 import {
   alreadyDispatched,
   dispatched,
@@ -211,7 +212,10 @@ export class Phone {
         // Shown and said in the language in force (the operators understand all three).
         bindText(b, () => t(q.key));
         b.addEventListener("click", () => {
-          const text = q.location ? t("call.location", { location: this.context().location }) : t(q.key);
+          const location = this.context().location;
+          // The 都道府県 of the car's place (千葉県 in 千葉市中央区), in the language in force.
+          const pref = t(`place.pref.${regionOfPlace(location).prefKey}`);
+          const text = q.location ? t("call.location", { location, pref }) : t(q.key);
           void this.say(text);
         });
         return b;

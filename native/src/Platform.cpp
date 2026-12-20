@@ -39,9 +39,9 @@ struct Region {
     City city;
     Scene scene;
     Renderer::Upload upload;
-    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, int minutes)
-        : city(catalog, center, std::move(survey), minutes), scene(city, catalog, renderer.materials()),
-          upload(renderer.prepareScene(scene)) {
+    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, Moment when)
+        : city(catalog, center, std::move(survey), when.minutes(), when.weekday),
+          scene(city, catalog, renderer.materials()), upload(renderer.prepareScene(scene)) {
         // This desktop region will only be installed once. Retain the bounds,
         // not a second CPU copy of all vertices, while the GPU uses the city.
         for (auto& chunk : scene.chunks)
@@ -59,10 +59,11 @@ struct Journey {
     Point request{};
     float waitLive = 0, retry = 0;
     bool online = false, warping = false;
-    int minute = -1;
+    // The moment the installed or pending region was built for: its timed regulations and weekday.
+    Moment built{};
     Journey(const Catalog& catalog, Renderer& renderer)
         : catalog(catalog), renderer(renderer), stream(catalog),
-          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, 780)),
+          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, Moment{})),
           game(catalog, region->city) {
         renderer.setScene(region->scene, std::move(region->upload));
     }
@@ -76,13 +77,17 @@ struct Journey {
     void start(Point p, bool load) {
         request = p;
         online = load;
-        minute = int(game.prefs.hour() * 60);
+        built = game.moment();
         warping = bool(game.relocation);
         game.refresh = false;
         game.environment.loading = true;
         const TraceSpan loading("load");
-        log("region_requested", {{"streaming", load}, {"warp", warping}, {"minutes", minute}});
-        pending = std::async(std::launch::async, [this, p, load, time = minute, origin = Trace::current()] {
+        log("region_requested", {{"streaming", load},
+                                 {"warp", warping},
+                                 {"minutes", built.minutes()},
+                                 {"date", formatDate(built.date)},
+                                 {"weekday", built.weekday}});
+        pending = std::async(std::launch::async, [this, p, load, time = built, origin = Trace::current()] {
             const auto pool = autoreleasePool();
             const TraceSpan span("region", {}, origin);
             Survey next;
@@ -147,7 +152,13 @@ struct Journey {
         }
         const auto loc = game.position();
         const bool moving = distance(loc, game.city->center) > 238;
-        const bool changeTime = game.prefs.moment == 4 && int(game.prefs.hour() * 60) / 5 != minute / 5;
+        // Tokyo's current time rebuilds every 5 minutes; a preset or the start-up region at once.
+        // A new day rebuilds too: the weekday's regulations are baked into the city.
+        const auto now = game.moment();
+        const bool live = game.prefs.moment == 4 && !game.prefs.clock;
+        const bool changeMinute =
+            live ? now.minutes() / 5 != built.minutes() / 5 : now.minutes() != built.minutes();
+        const bool changeTime = changeMinute || now.date != built.date;
         const bool needStream = game.streaming() && !game.city->survey.online() && retry <= 0;
         if (game.relocation || game.refresh || moving || needStream || changeTime) {
             const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, 84.f);
@@ -770,6 +781,13 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     const string gpu = renderer.deviceName();
     if (!smoke)
         game.restore(savePath);
+    // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
+    game.firstDay = tokyoDate(std::time(nullptr));
+    const auto today = game.moment();
+    log("clock_set", {{"date", formatDate(today.date)},
+                      {"weekday", today.weekday},
+                      {"hour", today.hour},
+                      {"reason", "launch"}});
     if (smoke || offline)
         game.streamingOverride = false;
     game.environment.hardware = gpu + "  /  " + (renderer.backend() == "metal4" ? "Metal 4" : "Metal");
@@ -784,7 +802,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     auto last = Clock::now();
     const auto firstFrameDeadline = last + 5s;
     auto screen = game.screen;
-    auto minute = int(game.prefs.hour() * 60);
+    auto minute = game.moment().minutes();
     while (!game.quit && window.open()) {
         const auto pool = autoreleasePool();
         const auto now = Clock::now();
@@ -846,7 +864,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         const bool unexpected = smoke && frame == 0 && Resolution{width, height} != fullHD;
         if (unexpected)
             throw std::runtime_error("Initial desktop drawable must be 1920 x 1080");
-        const int clock = int(game.prefs.hour() * 60);
+        const int clock = game.moment().minutes();
         const int ow = std::min(width, fullHD.width), oh = int(std::round(float(height) * ow / width));
         redraw -= dt;
         const bool changed = game.screen != screen || hud.width != ow || hud.height != oh || minute != clock;
