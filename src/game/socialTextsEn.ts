@@ -1868,4 +1868,53 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
     "Looks like the chase ended at {place}. Hope nobody got hurt",
   "#取り締まり": "#TrafficStop",
   "{place}でパトカーが車を止めてる": "The police have pulled a car over at {place}",
+
+  // ---------- openers: 踏切 (railStop, railBarred, railNoRoom) ----------
+  "{place}の踏切、止まらずにそのまま渡っていった車":
+    "A car went straight over the level crossing at {place} without stopping",
+  "踏切の前は一時停止って教習所で習ったはず…{place}":
+    "Pretty sure driving school taught you to stop before a level crossing… {place}",
+  "{place}、{color}{car}が踏切をノンストップで通過":
+    "{place}: a {color} {car} went over the crossing without stopping",
+  "{time}、{place}の踏切。止まって左右を見るのは自分だけ？":
+    "Level crossing at {place}, {time}. Am I the only one who stops and looks?",
+  "{place}、警報が鳴ってるのに踏切に突っ込んでいった車がいた":
+    "At {place} a car charged onto the crossing with the alarm going",
+  "遮断機が下りてくる中をくぐり抜けていった{color}{car}。{place}":
+    "A {color} {car} squeezed under the barrier as it came down. {place}",
+  "カンカン鳴ってる踏切に入るの、本当にやめて。{place}":
+    "Please stop driving onto a crossing while it's ringing. {place}",
+  "{time}、{place}の踏切。電車が来る直前に車が渡ってった。見てて心臓止まるかと":
+    "Crossing at {place}, {time}. A car went over just before the train. My heart nearly stopped",
+  "{place}、先が詰まってるのに踏切に入って、線路の上で止まってる車":
+    "At {place} a car went onto the crossing with the road ahead jammed and stopped on the tracks",
+  "踏切の先が空いてないなら入っちゃだめ。{place}":
+    "If there's no room past the crossing, don't go onto it. {place}",
+  "{color}{car}が踏切の中で立ち往生。渋滞の最後尾だった。{place}":
+    "A {color} {car} stuck on the crossing at the back of a queue. {place}",
+  "#踏切": "#LevelCrossing",
+  "#遮断機": "#CrossingBarrier",
+  "#渋滞": "#TrafficJam",
+  "{place}の踏切で一時停止しない車。電車が来てたらと思うとぞっとする":
+    "A car didn't stop at the crossing at {place}. Chilling to think if a train had been coming",
+  "減速しただけで踏切を渡っていった{color}{car}。{place}":
+    "A {color} {car} just slowed down and went over the crossing. {place}",
+  "{place}の踏切、警報機が鳴り始めてから加速して渡っていった{color}{car}":
+    "At the crossing at {place}, a {color} {car} sped up and went over after the alarm started",
+  "電車の運転士さん、きっと肝を冷やしたと思う。{place}の踏切":
+    "The train driver must have got a real scare. The crossing at {place}",
+  "{time}、{place}。踏切の上で止まってる車がいて、警報が鳴り出した時は本当に焦った":
+    "{place}, {time}. A car was stopped on the crossing when the alarm started. Seriously scary",
+  "渋滞の列が踏切まで伸びてるのに、続いて入っていく{color}{car}。{place}":
+    "The queue reached back over the crossing and a {color} {car} followed it on anyway. {place}",
+  "{place}の踏切、出口が詰まってるのに入る車。遮断機の内側に閉じ込められるよ":
+    "At the crossing at {place}, a car went in with the far side jammed. You get trapped inside the barriers",
+  "踏切は電車が止まれないから、こっちが止まるしかない": "Trains can't stop at a crossing, so we have to",
+  "警報が鳴り出したら、もう渡っちゃだめなんだよね":
+    "Once the alarm starts, you're not allowed to cross anymore",
+  "踏切の中で立ち往生したら非常ボタン。場所、覚えておきたい":
+    "If you get stuck on a crossing, press the emergency button. Worth knowing where it is",
+  "踏切の手前で一度止まる、それだけ": "Stop once before the crossing. That's all",
+  "電車は急に止まれないので、本当に気をつけてほしい":
+    "Trains can't stop suddenly, so please be really careful",
 };

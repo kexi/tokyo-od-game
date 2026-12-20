@@ -303,6 +303,37 @@ const redAt100 = (graph: RoadGraph) => {
   } as unknown as TrafficControl;
 };
 
+/** A 踏切's stop line at 100 m north on the first street (a `rail` approach), barred or open for good. */
+const crossingAt100 = (isBarred: boolean) => (graph: RoadGraph) => {
+  const seg: Segment = graph.segments[0];
+  const stopAt = graph.nearestOn(seg, at(0, 100)).s;
+  const travel = at(0, 101).sub(at(0, 100)).normalize();
+  const approach = {
+    id: 7,
+    seg,
+    dir: 1,
+    at: stopAt,
+    kind: "rail",
+    rail: null,
+    travel,
+    exitM: 25,
+  } as unknown as Approach;
+  const state = {
+    phase: isBarred ? "closed" : "open",
+    isBarred,
+    isAlarm: isBarred,
+    armDown: isBarred ? 1 : 0,
+    train: null,
+    untilAlarm: isBarred ? 0 : 120,
+  };
+  return {
+    nextStop: (s: Segment, dir: 1 | -1, travel: number) =>
+      s === seg && dir === 1 && stopAt - travel > -0.5 ? { approach, dist: stopAt - travel } : null,
+    permits: () => "go",
+    railState: () => state,
+  } as unknown as TrafficControl;
+};
+
 /** Where the car was `t` seconds in (or at the end). */
 const when = (r: ReturnType<typeof run>, t: number) => r.frames.find((f) => f.t >= t) ?? r.last;
 
@@ -315,6 +346,28 @@ const gapFor = (kmh: number) => {
 
 beforeAll(async () => {
   await RAPIER.init();
+});
+
+describe("a 踏切 ahead (道路交通法第33条)", () => {
+  const lines = [road(0, -50, 0, 400, 8)];
+  const start = { x: -2, y: 40, heading: 0 };
+  const target = { x: 0, y: 300 };
+
+  it("waits before the stop line while the crossing is barred, however long", () => {
+    // What it guarantees: with the alarm on and the arms down the car stands short of the line (第2項).
+    const r = run({ lines, start, target, control: crossingAt100(true) }, 40);
+    expect(r.last.y).toBeLessThan(100);
+    expect(r.last.y).toBeGreaterThan(90);
+    expect(Math.abs(r.last.speed)).toBeLessThan(0.2);
+  });
+
+  it("stops at the line of an open crossing, then goes over it (第1項)", () => {
+    // What it guarantees: the full stop just short of the line, then on past it.
+    const r = run({ lines, start, target, control: crossingAt100(false) }, 40, (f) => f.y > 140);
+    const stood = r.frames.find((f) => f.y > 90 && f.y < 100 && Math.abs(f.speed) < 0.1);
+    expect(stood).toBeDefined();
+    expect(r.last.y).toBeGreaterThan(140);
+  });
 });
 
 describe("getting onto the road from anywhere (autoRecovery.ts)", () => {

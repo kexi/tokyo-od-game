@@ -45,7 +45,7 @@ sources:
 
 そこで、データのスクリプトに `--region <id>` を足した（`scripts/regionData.ts`）。
 
-- まとめて掛けるレシピ: `just make-region-data chiba-chuo`（regulations → landuse → chain-spots → destinations → station-plazas → guide-signs → far-roads）。字や車線の版が増えたら `just make-guide-fonts` と `just rebuild-sign-assets`。
+- まとめて掛けるレシピ: `just make-region-data chiba-chuo`（regulations → landuse → chain-spots → destinations → station-plazas → level-crossings → guide-signs → far-roads）。字や車線の版が増えたら `just make-guide-fonts` と `just rebuild-sign-assets`。
 - `--region` 無し: 全地域を作り、前と同じようにフォルダーを書き直す。JARTIC は地域ごとの県のファイル（tokyo23 は R13、chiba-chuo は R12）を、その地域の箱の中だけ読む。regs/meta.json の `regions` にほかの地域の版も書く（出典の千葉県分の行はこれを読む）。
 - `--region chiba-chuo`: その地域だけを作る。`--region` の後に地域が無いと止まる（全地域の作り直しにならないように）。
   - タイルがどの地域のものかは、タイルの中心にいちばん近い箱で決める（`tileRegion`。境は東経 140.0° あたり）。記録で決めないので、`--region` 無しで作り直したフォルダーにも後から足せる。
@@ -84,12 +84,12 @@ sources:
 - 千葉駅から始めると、HUD が「千葉市中央区 弁天一丁目」、建物（PLATEAU LOD1 千葉県）、道路、交通が出る。新しいエラー 0（`just show-errors`、アメダスの取得失敗だけ）。[^qa]
 - 千葉駅前大通り（35.61047, 140.1199）: 規制速度 40 km/h（標識）、信号 2 基、指定方向外進行禁止・一方通行・駐車禁止の標識、自動運転が走る。
 - スタート画面の地図に千葉市中央区の外周が出て、「千葉駅」で検索できる。駅の一覧に「千葉市中央区」の組。
-- 視点表 `scripts/qa/views/chiba.json`（`just shoot-views chiba`）: 千葉駅東口、千葉駅前大通り、妙見通り、亥鼻、千葉港、京成千葉線の踏切を昼と夜で。
+- 視点表 `scripts/qa/views/chiba.json`（`just shoot-views chiba`）: 千葉駅東口、千葉駅前大通り、妙見通り、亥鼻、千葉港、京成千葉線の踏切（開いた時と遮断中）を昼と夜で。踏切の視点は前は目が 70 m 離れた建物の陰だったので、2026-12-20 に道路の上 28 m 手前へ移した（[踏切](level-crossings.md)）。
 
 # 足りないもの（この時点）
 
 - 千葉港（中央港）で、PLATEAU の無壁舎が板になって宙に浮く（下を地理院の街路が通るため。open-structures.md の南千住と同じ形）。
-- 踏切・千葉ポートタワーは描いていない。千葉都市モノレールは懸垂式のスタイルで描くようにした（2026-12-19、[鉄道の高架](rail-viaducts.md)「千葉都市モノレール（懸垂式）」）。
+- 千葉ポートタワーは描いていない。千葉都市モノレールは懸垂式のスタイルで描くようにした（2026-12-19、[鉄道の高架](rail-viaducts.md)「千葉都市モノレール（懸垂式）」）。踏切は 2026-12-20 に両地域の規則として足した（[踏切](level-crossings.md)、千葉市中央区の箱 49 か所・京成千葉線を含む）。
 - 都市高速（京葉道路・東関東道）の床版は 23 区だけ。地理院の高速道路の中心線はほかの 23 区外の高速と同じ扱い（src/world/roadClass.ts）で、千葉での見え方は確かめていない。
 - 東京の範囲だけのデータ: 都営バス、都道の街路樹、東京都オープンデータのスポット、昼間人口、水位、PLATEAU 道路モデル（12101 千葉市の tran は未確認で pavements.ts に足していない）。
 - 法令の名前（東京都道路交通規則・東京都環境確保条例）、タクシー運賃（特別区・武三地区）、案内標識の「都道」の言い方、千葉県の表示地名（MLIT の一覧の千葉県分）は東京のまま。
