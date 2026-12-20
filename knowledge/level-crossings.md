@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: 踏切（OSM の踏切を街路に置き、警報・遮断の周期と道路交通法第33条の判定）
-description: OSM の railway=level_crossing を踏切ごとにまとめて public/data/level-crossings.json に書き（scripts/level-crossings.ts、--region 対応、23 区の箱 676・千葉市中央区の箱 49 か所）、ゲームでは規則 P1〜P6 で街路に置く。路面の踏切板・レール、道路の端から先の線路、警報機（踏切警標の X・赤の閃光灯）と遮断機を描き、警報 → 遮断 → 列車 → 開放の周期を踏切の id とゲームの時計だけで回す（周期・時間は仮定）。停止線は "rail" の進入として信号・一時停止と同じ仕組みに入れ、交通と自動運転は遮断中に待ち、開いたら一時停止して先の空きを見て渡る。法令は第33条第1項（踏切不停止等）・第2項（遮断踏切立入り）・第50条第2項（交差点等進入禁止違反）。点数・反則金と条文は一次資料と照合できていない。
+description: OSM の railway=level_crossing を踏切ごとにまとめて public/data/level-crossings.json に書き（scripts/level-crossings.ts、--region 対応、23 区の箱 676・千葉市中央区の箱 49 か所）、ゲームでは規則 P1〜P6 で街路に置く。路面の踏切板・レール、道路の端から先の線路、警報機（踏切警標の X・赤の閃光灯）と遮断機を描き、警報 → 遮断 → 列車 → 開放の周期を踏切の id とゲームの時計だけで回す（周期・時間は仮定）。停止線は "rail" の進入として信号・一時停止と同じ仕組みに入れ、交通と自動運転は遮断中に待ち、開いたら一時停止して先の空きを見て渡る。法令は第33条第1項（踏切不停止等）・第2項（遮断踏切立入り）・第50条第2項（交差点等進入禁止違反）。点数・反則金（普通車）は警視庁の一覧表（更新日 2026-04-01）と照合済み。条文の要旨は e-Gov で照らしていない。
 tags: [roads, traffic-law, opendata, rendering, audio]
 status: draft
 stale_after: 2027-06-20T00:00:00Z
@@ -10,6 +10,7 @@ verified:
   - { by: process:vitest, at: 2026-12-20T21:30:00+09:00 }
   - { by: process:tsc, at: 2026-12-20T21:30:00+09:00 }
   - { by: process:headless-chrome, at: 2026-12-20T21:30:00+09:00 }
+  - { by: process:web-fetch, at: 2026-12-21T05:45:00+09:00 }
 sources:
   - id: osm
     resource: Geofabrik の関東抽出 kanto-latest.osm.pbf（レプリケーション時刻 2026-12-18T21:21:19Z、tokyo-od-game-chiba の .cache/osm の写しを読んだ）
@@ -17,6 +18,9 @@ sources:
   - id: law
     resource: 道路交通法 第33条・第50条第2項（https://laws.e-gov.go.jp/law/335AC0000000105）。この作業の環境からは e-Gov に繋がらず（curl・取得とも不可、2026-12-20）、条文の要旨は記憶から書いた
     title: 道路交通法
+  - id: penalties
+    resource: 警視庁「交通違反の点数一覧表」https://www.keishicho.metro.tokyo.lg.jp/menkyo/torishimari/gyosei/seido/tensu.html と「反則行為の種別及び反則金一覧表」https://www.keishicho.metro.tokyo.lg.jp/menkyo/torishimari/tetsuzuki/hansoku.html（どちらも更新日 2026-04-01、2026-12-21 に読んだ）
+    title: 点数と反則金
   - id: tests
     resource: tests/levelCrossingData.test.ts（まとめ方・路面電車・分離帯・tracks=2・種別）、tests/levelCrossings.test.ts（周期・配置 P1〜P6・第33条と第50条第2項の判定・先の空き）
     title: テスト
@@ -101,7 +105,7 @@ QA: `__game.debug.crossings.force("closed")` で全踏切をその相の真ん�
 - 「先が詰まっていたら入らない」は第33条ではなく第50条第2項（踏切を名指しする）。第33条第3項は踏切で動けなくなった時の措置。
 - 第2項の「閉じようとし、若しくは閉じている間又は警報機が警報している間」に、腕が上がる間（警報は止まっている）は入れなかった。交通と自動運転は上がりきるまで待つ（物理的に待つのと、違反として記録するのを分けた）。
 - 第1項の「安全であることを確認した後」は判定しない（どこを見たかはゲームに分からない）。
-- **未照合**: 点数・反則金は施行令 別表第二・第六の値を記憶から書いた。この作業の環境から警視庁・e-Gov・Wikipedia のどれにも繋がらず照合できなかった（2026-12-20）。traffic.ts の注記にも書いた。ほかの違反の値（2026-10-04 に照合済み）と並びは合っている（指定場所一時不停止等 2 点・7,000 円、信号無視 2 点・9,000 円）。繋がる環境で一覧と照らし、違っていたら traffic.ts とこの表を直す。
+- **照合済み（2026-12-21）**: 点数・反則金（普通車）を警視庁の「交通違反の点数一覧表」（https://www.keishicho.metro.tokyo.lg.jp/menkyo/torishimari/gyosei/seido/tensu.html）と「反則行為の種別及び反則金一覧表」（https://www.keishicho.metro.tokyo.lg.jp/menkyo/torishimari/tetsuzuki/hansoku.html、どちらも更新日 2026-04-01）で照らした。遮断踏切立入り 2 点・12,000 円、踏切不停止等 2 点・9,000 円、交差点等進入禁止違反 1 点・6,000 円で、traffic.ts の値と一致した。最初（2026-12-20）はこの作業の環境から一次資料に繋がらず、記憶から書いて未照合としていた。
 - 違反名・助言・SNS の投稿（各 6〜7 件、返信・引用・答えは止まれと分けた）を日英中で足した。反則切符はその他の欄に入る。
 
 警報音: 空間音響のサイレンに `crossing` を足し（spatialAudio.ts）、鳴っている踏切のうちカメラに近い 2 か所（250 m 内）の真ん中から鳴らす。750 Hz の三角波を毎秒 2 回打ち、0.35 秒で減衰（仮定 CROSSING_BELL、警報音発生器の規格は見ていない）。

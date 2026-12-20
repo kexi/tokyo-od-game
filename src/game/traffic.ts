@@ -142,8 +142,8 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     fine: 7000,
   },
   // 踏切の直前（停止線があればその直前）で停止せずに踏切を通過した（第33条第1項、src/rules/street/
-  // railCrossing.ts）。点数と反則金（普通車）は施行令 別表第二・第六の「踏切不停止等」として記憶から
-  // 書いた値で、一次資料と照合できていない（2026-12-20、取得できなかった。knowledge/level-crossings.md）。
+  // railCrossing.ts）。点数と反則金（普通車）は「踏切不停止等」: 警視庁の点数一覧表・反則金一覧表
+  // （更新日 2026-04-01）と照合済み（2026-12-21、knowledge/level-crossings.md）。
   railStop: {
     kind: "railStop",
     label: "踏切不停止等",
@@ -152,7 +152,7 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     fine: 9000,
   },
   // 警報機が鳴っている間・遮断機が閉じようとし又は閉じている間に踏切に入った（第33条第2項）。
-  // 「遮断踏切立入り」。点数・反則金は railStop と同じく未照合。
+  // 「遮断踏切立入り」。点数・反則金は railStop と同じく照合済み。
   railBarred: {
     kind: "railBarred",
     label: "遮断踏切立入り",
@@ -161,7 +161,7 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     fine: 12000,
   },
   // 先の車が詰まっていて踏切の中で止まるおそれがあるのに踏切に入った（第50条第2項）。「交差点等進入
-  // 禁止違反」。点数・反則金は railStop と同じく未照合。
+  // 禁止違反」。点数・反則金は railStop と同じく照合済み。
   railNoRoom: {
     kind: "railNoRoom",
     label: "交差点等進入禁止違反（踏切）",
