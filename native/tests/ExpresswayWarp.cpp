@@ -167,9 +167,21 @@ void checkWarpList(const Catalog& catalog) {
     require(first.spot >= 0 && first.name == catalog.expressway[size_t(first.spot)].name && !first.direct,
             "a spot's row is that spot");
     g.setQuery("入口");
-    require(g.item(0).spot >= 0 && g.item(1).spot >= 0 && g.item(2).spot < 0 &&
-                catalog.expressway[size_t(g.item(0).spot)].role == DeckSpot::Role::Entrance,
-            "a query finds the entrances first, by their names and kind");
+    bool allEntrances = g.rows() >= 2;
+    for (int row = 0; allEntrances && row < g.rows(); ++row) {
+        const int spot = g.item(row).spot;
+        allEntrances = spot >= 0 && catalog.expressway[size_t(spot)].role == DeckSpot::Role::Entrance;
+    }
+    require(allEntrances, "入口 finds the entrances by their names and kind, and nothing else");
+    // 芝公園 is two spots (its entrance and exit) and places too (the park, the station): the spots come
+    // first, then the places, as main.ts warpPlaces lists them.
+    g.setQuery("芝公園");
+    const bool spotsThenPlaces = g.rows() > 2 && g.item(0).spot >= 0 && g.item(1).spot >= 0 &&
+                                 g.choices[2] >= 0 && g.choices[2] < Game::spotBase;
+    require(spotsThenPlaces, "a query finds the spots before the places");
+    g.setQuery("入口　汐留");
+    require(g.rows() == 1 && g.item(0).name == "汐留入口",
+            "an IME's full-width space parts the words as an ASCII one does (warp.ts searchPlaces)");
     g.setQuery("expressway");
     int found = 0;
     for (int row = 0; row < g.rows(); ++row)

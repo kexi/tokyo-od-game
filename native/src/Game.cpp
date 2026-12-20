@@ -5,6 +5,7 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 namespace tokyo {
 const std::map<string, Action> actions = {{"start", Action::Start},
@@ -104,11 +105,9 @@ string describeAction(Action action) {
 // Why not catalog.search's lower-case match: the spots are 移動's own (main.ts expresswayPlaces), found
 // by their kind and 高速 / 都市高速 / expressway as on the Web.
 vector<int> spotsFound(const Catalog& catalog, Point here, const string& query) {
-    vector<string> words;
-    std::istringstream split(query);
-    for (string word; split >> word;)
-        if (auto folded = atlas::fold(word); !folded.empty())
-            words.push_back(std::move(folded));
+    // Why not an istringstream's words: it parts them at ASCII spaces only, and a query typed with an
+    // IME's full-width space found nothing here while 広域地図 (atlas::Finder) found it.
+    const auto words = atlas::searchWords(query);
     vector<std::pair<float, int>> found;
     for (size_t i = 0; i < catalog.expressway.size(); ++i) {
         const auto& spot = catalog.expressway[i];
@@ -418,7 +417,7 @@ Arrival Game::arrivalFor(const City& next, const Place& place) const {
 }
 void Game::beginWarp(const Place& place, const char* source) {
     const TraceSpan span("warp");
-    warpSpan = Trace::current();
+    warpSpan = WarpSpan{Trace::current(), place.p, place.name};
     const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
     const auto geo = unproject(place.p);
     Json values = {{"place", place.name},
@@ -445,10 +444,11 @@ void Game::land(const Place& place, const Arrival& arrival, bool hold) {
     const bool onDeck = arrival.landing != Landing::Street;
     deckHold = hold && onDeck ? DeckHold::Warp : DeckHold::None;
     arrived = Arrived{place.name, arrival.landing, arrival.rightLane};
-    if (!warpSpan)
+    const auto warp = std::exchange(warpSpan, std::nullopt);
+    const bool isThisWarp = warp && warp->p == place.p && warp->place == place.name;
+    if (!isThisWarp)
         return;
-    const TraceResume span(*warpSpan);
-    warpSpan.reset();
+    const TraceResume span(warp->trace);
     const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
     if (isSpot) {
         const auto& spot = catalog.expressway[size_t(place.spot)];
@@ -476,10 +476,11 @@ void Game::land(const Place& place, const Arrival& arrival, bool hold) {
 void Game::replaceOnRoad() {
     const bool onDeck = !walking && driver.layer == 1;
     if (onDeck) {
-        // The deck under the car within 10 m (main.ts placeOnStreet nearestOnSurface), whichever way the
-        // car faces. Why not City::spawn with the car's bearing: a car spun round on the deck would find
-        // no lane within 60° of it and drop to the street below.
-        const auto under = city->graph.locate(driver.car.p, 10, direction(), driver.car.height, false, 1);
+        // The deck under the car within DECK_REPLACE_REACH_M (main.ts placeOnStreet nearestOnSurface),
+        // whichever way the car faces. Why not City::spawn with the car's bearing: a car spun round on the
+        // deck would find no lane within 60° of it and drop to the street below.
+        const auto under = city->graph.locate(driver.car.p, float(rules::XW_DECK_REPLACE_REACH_M),
+                                              direction(), driver.car.height, false, 1);
         const bool isDeck = under && city->graph.roads[size_t(under.step.edge)].deck;
         const auto lane = isDeck ? deckLaneAt(*city, under.step.edge, driver.car.p) : Match{};
         if (lane) {
@@ -551,6 +552,7 @@ void Game::nextDay() {
     setScreen(Screen::Title);
     didMove = false;
     relocation = home;
+    warpSpan.reset();
 }
 void Game::action(Action a, int n) {
     using enum Action;
@@ -636,6 +638,7 @@ void Game::action(Action a, int n) {
             startPoint.reset();
             didMove = false;
             relocation = home;
+            warpSpan.reset();
         } else if (screen == Screen::Replay)
             replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
         else if (typing() || screen == Screen::Credits || screen == Screen::Record)

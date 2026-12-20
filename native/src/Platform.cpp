@@ -157,6 +157,7 @@ struct Journey {
                 log("region_skipped", {{"reason", e.what()}});
                 game.say("データの読み込みに失敗しました", true);
                 game.relocation.reset();
+                game.warpSpan.reset();
                 retry = 40;
                 return;
             }

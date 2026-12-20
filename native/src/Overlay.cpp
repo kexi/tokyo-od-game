@@ -862,6 +862,8 @@ bool Overlay::activate(Game& game, float u, float v) const {
     const auto town = game.catalog.town(point);
     Place place{point, town ? town->name : "地図上の地点", "point", ""};
     if (game.screen == Screen::Locations) {
+        // A tap on 移動's map is a 移動 as its rows are (main.ts warpTo logs warp_start for every one).
+        game.beginWarp(place, "locations");
         game.departFrom(place);
         game.setScreen(game.previous == Screen::Title ? Screen::Title : Screen::Road);
     } else {

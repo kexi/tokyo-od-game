@@ -38,6 +38,12 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read PEDAL_RELEASE from game/deckHold.ts")
 endif()
 string(APPEND header "inline constexpr float XW_PEDAL_RELEASE = ${CMAKE_MATCH_1}f;\n")
+# How far under the car R looks for the deck it puts the car back on (deckHold.ts, Game::replaceOnRoad).
+string(REGEX MATCH "\nexport const DECK_REPLACE_REACH_M = ([0-9]+);" found "${xwHold}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read DECK_REPLACE_REACH_M from game/deckHold.ts")
+endif()
+string(APPEND header "inline constexpr int XW_DECK_REPLACE_REACH_M = ${CMAKE_MATCH_1};\n")
 # The other names a spot is found by in 移動's search (expresswayWarp.ts EXPRESSWAY_AKA).
 string(REGEX MATCH "\nexport const EXPRESSWAY_AKA = \"([^\";\\\\]+)\";" found "${xwWarp}")
 if(NOT found)

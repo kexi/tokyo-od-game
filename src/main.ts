@@ -293,7 +293,14 @@ import {
   fetchExpresswayTiles,
   type XwWarpSpot,
 } from "./game/expresswayWarp";
-import { type DeckHold, deckWarpStep, isStallMuted, isStopExcused, stepDeckHold } from "./game/deckHold";
+import {
+  DECK_REPLACE_REACH_M,
+  type DeckHold,
+  deckWarpStep,
+  isStallMuted,
+  isStopExcused,
+  stepDeckHold,
+} from "./game/deckHold";
 import { OPERATOR_KEY } from "./game/roadNames";
 import { loadDestinations, type Destination } from "./game/destinations";
 import {
@@ -2498,7 +2505,7 @@ async function main(): Promise<void> {
     // way it runs: the street under it is another level (RoadGraph.locate).
     const isDeck = (seg: Segment) =>
       seg.line.xid !== undefined && isCarSurface(seg) && isDrivable(seg.line, "spawn") && !seg.closed;
-    const deckHit = graph.nearestOnSurface(car, 10, isDeck);
+    const deckHit = graph.nearestOnSurface(car, DECK_REPLACE_REACH_M, isDeck);
     // Not facing an end wall a few car lengths on (the expressway's data stops there): a start or an
     // R there left the car standing before the wall with no way on (霞が関, 35.67195,139.74458). It
     // goes to the nearest street instead.

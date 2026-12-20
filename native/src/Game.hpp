@@ -271,8 +271,15 @@ struct Game {
         bool rightLane = false;
     };
     std::optional<Arrived> arrived;
-    // The span of the 移動 under way: its warp_start and warp_landed share it (TraceResume).
-    std::optional<Trace> warpSpan;
+    // The span of the 移動 under way and where it goes: its warp_start and warp_landed share the span
+    // (TraceResume). Why the place too: a landing elsewhere (a title ←/→ or a new day while the region
+    // loads) must not log warp_landed under the span of a 移動 that never landed.
+    struct WarpSpan {
+        Trace trace;
+        Point p;
+        string place;
+    };
+    std::optional<WarpSpan> warpSpan;
     // The chunk id of the deck under the car (`<run>:<k>`), empty off the expressway.
     string deckId;
     MapScreen mapScreen;
