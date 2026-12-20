@@ -8,7 +8,9 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AreaIndex, type AreaFile } from "../src/geo/areas.ts";
+import { AreaIndex, tokyo23Only, type AreaFile } from "../src/geo/areas.ts";
+import { TOKYO23_BOX } from "../src/geo/playArea.ts";
+import { regionRun, replaceRegionRows, writeRegionTiles } from "./regionData.ts";
 import { readNodeCoords, readRelations, readTaggedNodes, readWays, type OsmWay } from "./osm-pbf.ts";
 import { log } from "../src/log.ts";
 
@@ -16,10 +18,13 @@ const ROOT = join(import.meta.dirname, "..");
 const OUT = join(ROOT, "public", "data");
 const OSM_CACHE = join(ROOT, ".cache", "osm", "kanto-latest.osm.pbf");
 const CHARSET = join(ROOT, "assets", "signs", "guide", "charset.txt");
-// 23 wards with a margin (the box of scripts/regulations.ts), and a wider one for the places the
-// streets lead to (横浜, さいたま, 千葉 …).
-const BBOX = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
+// The play regions' boxes (as scripts/regulations.ts), or the one of --region (scripts/regionData.ts),
+// and a wider box for the places the streets lead to (横浜, さいたま, 千葉 …).
+const RUN = regionRun();
+// The 23 wards' box: where the border bridges of the list are looked for (locate "border").
+const BBOX = TOKYO23_BOX;
 const WIDE = { minLat: 35.3, maxLat: 36.0, minLon: 139.2, maxLon: 140.3 };
+const inRun = (lon: number, lat: number) => RUN.isIn(lon, lat);
 const Z = 14;
 const NEAR_ROUTE = 300; // m: a place "is on" a route whose centreline passes this close
 
@@ -248,8 +253,13 @@ async function main(): Promise<void> {
   if (!existsSync(OSM_CACHE))
     throw new Error(`${OSM_CACHE} missing: run node scripts/regulations.ts signals`);
   const file = new Uint8Array(await readFile(OSM_CACHE));
-  const areas = new AreaIndex(JSON.parse(await readFile(join(OUT, "areas.json"), "utf8")) as AreaFile);
-  const inWards = (lon: number, lat: number) => areas.lookup(lat, lon) !== null;
+  const areaFile = JSON.parse(await readFile(join(OUT, "areas.json"), "utf8")) as AreaFile;
+  // The 23 wards' towns for the list's 23-ward names (栄町 or 中央区 elsewhere are not theirs), every
+  // play region's for the JR stations of 一般地 (千葉駅 too).
+  const wards23 = new AreaIndex(tokyo23Only(areaFile));
+  const areas = new AreaIndex(areaFile);
+  const inWards = (lon: number, lat: number) => wards23.lookup(lat, lon) !== null;
+  const inPlayTowns = (lon: number, lat: number) => areas.lookup(lat, lon) !== null && inRun(lon, lat);
   log("osm_loaded", { bytes: file.length });
 
   // Which national / prefectural route a way belongs to (route relations), so a trunk-tagged
@@ -299,7 +309,7 @@ async function main(): Promise<void> {
   let roadCount = 0;
   for (const w of roadWays) {
     const line = lineOf(w);
-    if (line.length < 2 || !line.some(([lon, lat]) => inBox(BBOX, lon, lat))) continue;
+    if (line.length < 2 || !line.some(([lon, lat]) => inRun(lon, lat))) continue;
     const highway = w.tags.highway ?? "";
     const rel = routeOf.get(w.id);
     // Without a relation, OSM Japan's convention: trunk = 一般国道, primary = 主要地方道,
@@ -328,7 +338,7 @@ async function main(): Promise<void> {
       const dest = w.tags[key];
       // Some ways carry lane notes in destination (「左寄り2車線」「柱の右側」): not places.
       const isLaneNote = !!dest && /(車線|寄り|柱の|右側|左側)/.test(dest);
-      if (!dest || isLaneNote || !inBox(BBOX, pts[0][0], pts[0][1])) return;
+      if (!dest || isLaneNote || !inRun(pts[0][0], pts[0][1])) return;
       const ref =
         w.tags[`${key.replace("destination", "destination:ref")}`] ?? w.tags["destination:ref"] ?? "";
       const entry: DestEntry = [
@@ -362,8 +372,7 @@ async function main(): Promise<void> {
     const list = signalNames.get(name) ?? [];
     list.push([n.lon, n.lat]);
     signalNames.set(name, list);
-    const isExtra =
-      n.tags.junction === "yes" && n.tags.highway !== "traffic_signals" && inBox(BBOX, n.lon, n.lat);
+    const isExtra = n.tags.junction === "yes" && n.tags.highway !== "traffic_signals" && inRun(n.lon, n.lat);
     if (isExtra) {
       tile(`${tx(n.lon)}-${ty(n.lat)}`).names.push([
         round5(n.lon),
@@ -486,12 +495,13 @@ async function main(): Promise<void> {
     places.push([ja, en, 4, round5(at[0]), round5(at[1]), near(at)]);
     addChars(ja);
   }
-  // 一般地 that are 公共施設 (備考一(一)6): the JR stations of the 23 wards, as 「〇〇駅 〇〇 Sta.」.
+  // 一般地 that are 公共施設 (備考一(一)6): the JR stations of the play regions (the 23 wards,
+  // 千葉市中央区), as 「〇〇駅 〇〇 Sta.」.
   const jr = new Map<string, { pts: Array<[number, number]>; en: string }>();
   for (const n of placeNodes) {
     const isJr = n.tags.railway === "station" && /東日本旅客鉄道|JR東日本/.test(n.tags.operator ?? "");
     const name = (n.tags.name ?? "").replace(/駅$/, "");
-    if (!isJr || !name || !inWards(n.lon, n.lat)) continue;
+    if (!isJr || !name || !inPlayTowns(n.lon, n.lat)) continue;
     const e = jr.get(name) ?? { pts: [], en: n.tags["name:en"] ?? "" };
     e.pts.push([n.lon, n.lat]);
     e.en ||= n.tags["name:en"] ?? "";
@@ -521,21 +531,34 @@ async function main(): Promise<void> {
   }
 
   const dir = join(OUT, "routes");
-  await rm(dir, { recursive: true, force: true });
-  await mkdir(dir, { recursive: true });
-  for (const [key, t] of tiles) await writeFile(join(dir, `${key}.json`), JSON.stringify(t));
-  await writeFile(
-    join(dir, "meta.json"),
-    JSON.stringify({ zoom: Z, tiles: [...tiles.keys()], fetchedAt: new Date().toISOString() }),
-  );
+  const fetchedAt = new Date().toISOString();
+  const placesPath = join(OUT, "guide-places.json");
+  let shipped = places;
+  if (RUN.only) {
+    // One region's tiles and places, the others' left as they are (scripts/regionData.ts). A place of
+    // the list located in the region (千葉) is placed again with the region's routes near it.
+    const region = RUN.only;
+    await writeRegionTiles(dir, region, new Map([...tiles].map(([k, t]) => [k, JSON.stringify(t)])), {
+      fetchedAt,
+    });
+    const existing = JSON.parse(await readFile(placesPath, "utf8")) as { places: PlaceEntry[] };
+    shipped = replaceRegionRows(existing.places, places, region, (p) => [p[3], p[4]]);
+    // The characters of the other regions' boards stay: they were not read again.
+    for (const c of await readFile(CHARSET, "utf8")) chars.add(c);
+  } else {
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    for (const [key, t] of tiles) await writeFile(join(dir, `${key}.json`), JSON.stringify(t));
+    await writeFile(join(dir, "meta.json"), JSON.stringify({ zoom: Z, tiles: [...tiles.keys()], fetchedAt }));
+  }
   await writeFile(join(dir, "LICENSE.txt"), ODBL_NOTICE);
   await writeFile(
-    join(OUT, "guide-places.json"),
+    placesPath,
     JSON.stringify({
       source:
         "国土交通省「各都道府県において表示される基準地・重要地・主要地一覧表」（平成30年6月末時点）の地名を、OpenStreetMap（© OpenStreetMap contributors, ODbL 1.0）の交差点名・地名・駅・区役所の位置に置いたもの",
       url: "https://www.mlit.go.jp/road/sign/sign/annai/6-hyou-timei.htm",
-      places,
+      places: shipped,
     }),
   );
   // Characters every board may need: digits, Latin for "m", the kana of この先, then the data.
@@ -559,7 +582,8 @@ const ODBL_NOTICE = `Road numbers, street names and destinations in this folder 
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Filters within the 23 wards:
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Filters within the play
+regions (the 23 wards and 千葉市中央区, src/geo/playArea.ts; each region's time in meta.json "regions"):
 - roads: way[highway~"trunk|primary|secondary"] with ref or name, and highway=tertiary named …通り/街道;
   ref, name and name:en, with the network of their route relation (JP:national / JP:prefectural)
 - dests: way[highway] for vehicles with destination, destination:forward/backward, their :en / :lang:en

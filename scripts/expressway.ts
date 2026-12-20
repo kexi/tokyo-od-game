@@ -57,7 +57,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { AreaIndex, type AreaFile } from "../src/geo/areas.ts";
+import { AreaIndex, tokyo23Only, type AreaFile } from "../src/geo/areas.ts";
 import {
   checkExtract,
   EXPECTED_EXTRACT_SHA256,
@@ -408,11 +408,15 @@ endStage("osm");
 // the whole plan; the 23 wards are the e-Stat town polygons the game uses (public/data/areas.json).
 const isShip = scope === "ship";
 const hasWards = isShip || reportPath !== undefined;
+// The 23 wards alone: 千葉市中央区's towns (areas.json since the chiba-chuo play region) are not
+// the 都市高速's scope, and would take 京葉道路 into it.
 const areas = hasWards
   ? new AreaIndex(
-      JSON.parse(
-        await readFile(join(import.meta.dirname, "..", "public", "data", "areas.json"), "utf8"),
-      ) as AreaFile,
+      tokyo23Only(
+        JSON.parse(
+          await readFile(join(import.meta.dirname, "..", "public", "data", "areas.json"), "utf8"),
+        ) as AreaFile,
+      ),
     )
   : null;
 const inWards = (lon: number, lat: number) => areas?.lookup(lat, lon) != null;

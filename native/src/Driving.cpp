@@ -9,7 +9,7 @@ float Driver::rpm() const {
     return 780 + velocity * 427 / gear;
 }
 bool Driver::illuminated(float hour, float rain, bool tunnel) const {
-    const bool dim = hour < 6.45f || hour > 17.15f || rain > .15f || tunnel;
+    const bool dim = lampsLit(hour, rain) || tunnel;
     return lights == 1 || (lights == 0 && dim);
 }
 void Driver::updateLights(float seconds, float hour, float rain, bool onBrake, bool tunnel) {
@@ -464,7 +464,7 @@ void Game::tick(float dt) {
         }
     } else
         movement(dt);
-    driver.updateLights(seconds, prefs.hour(), prefs.rain(environment.weather),
+    driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     if (driver.wipers || driver.wiperPhase > 0) {
         driver.wiperPhase += dt * (driver.wipers == 2 ? 1.38f : .81f);
@@ -592,7 +592,7 @@ Frame Game::frame() const {
         result.car.model = "taxiHi";
     result.clock = seconds;
     result.speed = driver.speed;
-    result.hour = prefs.hour();
+    result.hour = moment().hour;
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.wipers = driver.wipers;
@@ -622,10 +622,15 @@ Frame Game::frame() const {
     } else if (mode == 1 && !inTaxi()) {
         result.cockpit = !rear;
         result.showCar = !rear;
-        const auto point = p - left(direction()) * .37f - direction() * .07305f;
-        const float eye = y + 1.21125f;
-        result.camera = {xyz(point, eye), xyz(point + d * 16, eye - 1.55f - tilt * 6 - result.car.pitch * 14),
-                         67};
+        // The eye rides the cockpit model's own matrix (addCar), as the Web camera rides DriverEye.
+        // Not a level eye nudged down by pitch: the dashboard then swam against the camera and a
+        // roll never leaned the horizon.
+        const auto& car = result.car;
+        const Mat body = simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), car.tilt());
+        const F3 eye = transform(body, cabin.eye);
+        const F3 seated = simd_normalize(F3{0, -(1.55f + tilt * 6) / 16, 1});
+        const F3 look = xyz(simd_mul(simd_mul(body, yaw(orbit + (rear ? pi : 0))), extend(seated, 0)));
+        result.camera = {eye, eye + look * 16, 67, xyz(body.columns[1])};
     } else if (mode == 2) {
         result.showCar = false;
         result.camera = {xyz(p + d * 1.15f, y + 1.24f), xyz(p + d * 19, y + .89f - tilt * 7), 62};

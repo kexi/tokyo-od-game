@@ -6,6 +6,8 @@
  * File format (public/data/areas.json): coordinates are integers in 1e-5° units, each ring
  * delta-encoded, to keep ~3,200 polygons around 1 MB before gzip.
  */
+import { isOtherRegionWard } from "./playArea";
+
 export type AreaFile = {
   source: string;
   wards: string[];
@@ -20,6 +22,15 @@ export type AreaFile = {
     r: number[][]; // rings, delta-encoded [x0,y0,dx,dy,…] (1e-5°)
   }>;
 };
+
+/**
+ * The file with the towns of the 23 wards alone (the wards list kept whole, so `w` still indexes it):
+ * for what is defined over the 23 wards, as the 都市高速's scope (src/expressway/scope.ts). Why
+ * not by index: the other regions' wards are named in playArea.ts, the 23 wards nowhere in src.
+ */
+export function tokyo23Only(file: AreaFile): AreaFile {
+  return { ...file, towns: file.towns.filter((t) => !isOtherRegionWard(file.wards[t.w])) };
+}
 
 /** density: residents per km²; dayDensity: people there in the daytime per km². */
 export type AreaHit = { ward: string; town: string; density: number; dayDensity: number };

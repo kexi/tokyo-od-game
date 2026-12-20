@@ -13,7 +13,7 @@ import { packTiles } from "../src/expressway/files.ts";
 import { STATION_STRIDE } from "../src/expressway/format.ts";
 import { haversine } from "../src/expressway/geo.ts";
 import { nearWards } from "../src/expressway/scope.ts";
-import { AreaIndex, type AreaFile } from "../src/geo/areas.ts";
+import { AreaIndex, tokyo23Only, type AreaFile } from "../src/geo/areas.ts";
 import { log } from "../src/log.ts";
 import { districtsOfFiles, readExpresswayFiles } from "./expresswayFiles.ts";
 
@@ -42,8 +42,9 @@ function sizesOf(ids: ReadonlySet<string>) {
 }
 
 const root = join(import.meta.dirname, "..");
+// The 23 wards alone, as scripts/expressway.ts (the 都市高速's scope).
 const areas = new AreaIndex(
-  JSON.parse(readFileSync(join(root, "public", "data", "areas.json"), "utf8")) as AreaFile,
+  tokyo23Only(JSON.parse(readFileSync(join(root, "public", "data", "areas.json"), "utf8")) as AreaFile),
 );
 const inWards = (lon: number, lat: number) => areas.lookup(lat, lon) != null;
 

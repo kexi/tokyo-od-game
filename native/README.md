@@ -85,6 +85,7 @@ out/drive --cli --session demo shutdown
 ```jsonl
 {"op":"start","requestId":"begin"}
 {"op":"configure","traffic":false,"time":"day","weekday":1}
+{"op":"configure","hour":18.2,"date":"2026-12-24"}
 {"op":"step","ticks":120,"throttle":0.8,"requestId":"accel"}
 {"op":"expect","path":"/speedKmh","gte":10,"lte":15}
 {"op":"inspect","streetAudit":true,"radius":200,"limit":20}
@@ -93,8 +94,10 @@ out/drive --cli --session demo shutdown
 ```
 
 - 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[8 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
+- 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday` で確かめられ、`action` の `newDay`（今日の運転を終える）で日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
+- 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 
 ## 車両の物理
 
@@ -124,7 +127,7 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 `--replay` は開始から終了までのログを検査し、通過した記録の `api_request` を順に実行します。途中で切れた記録、連番の欠落、応答の取り違えは最初の命令を実行する前に検出します。再生側の `replay_validated` に元の `sourceTraceId`、`sourceBuild`、`commandCount` が残ります。標準エラーには macOS の診断が混ざることがあるため、機械処理には `--logs` の保存先を使います。ファイルの上限 24 MiB を超えると `trace_limit` 以降は標準エラーだけに出ます。長いシナリオでは `2>full.stderr` も保存し、`grep '^{' full.stderr > full.jsonl` で抽出した記録を `--check-schema log full.jsonl` で検証してください。
 
-再現性が必要なら時刻、曜日、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
+再現性が必要なら時刻、日付、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
 
 ## 検査
 

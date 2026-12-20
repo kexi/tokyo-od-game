@@ -102,7 +102,17 @@ const empty = (): RegulationData => ({
   roadlanes: [],
 });
 
-export type RegulationMeta = { targetMonth: string; releaseDay: string; fetchedAt: string; url: string };
+/**
+ * regs/meta.json: the JARTIC edition of the 23 wards' tiles, and under `regions` that of each play
+ * region built on its own (scripts/regionData.ts: 千葉市中央区 from 千葉県's file).
+ */
+export type RegulationMeta = {
+  targetMonth: string;
+  releaseDay: string;
+  fetchedAt: string;
+  url: string;
+  regions?: Record<string, { targetMonth: string; releaseDay: string; fetchedAt: string }>;
+};
 
 export class RegulationTiles {
   private readonly base = `${import.meta.env.BASE_URL}data/`;

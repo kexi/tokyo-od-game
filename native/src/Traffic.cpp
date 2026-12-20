@@ -1,4 +1,5 @@
 #include "Traffic.hpp"
+#include "Clock.hpp"
 #include "LaneClearance.hpp"
 #include "Powertrain.hpp"
 #include <unordered_set>
@@ -506,7 +507,7 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
 void Traffic::render(Frame& frame) const {
     for (const auto& agent : cars) {
         auto& pose = frame.traffic.emplace_back(agent.pose);
-        pose.lights.x = frame.hour < 6.5f || frame.hour > 17.35f || frame.rain > .15f;
+        pose.lights.x = lampsLit(frame.hour, frame.rain);
     }
     for (const auto& person : people)
         frame.walkers.push_back(person.pose);
