@@ -33,12 +33,15 @@ struct StreetSample {
     // its lanes.
     float lineWidth = 0;
     bool oneWay = false, twoWay = false, closed = false, slow = false;
-    // Within a junction's reach. Why the native checks of 逆走 and 右側通行 leave it out and the Web
+    // Within a junction's reach: the car within its radius + 3 m of the node, or the found road's
+    // own end that near. Why the native checks of 逆走, 通行止め and 右側通行 leave it out and the Web
     // build's do not: this build cuts the streets at a junction into short roads, and the one
-    // located there while turning is often the crossing street, run across or against.
+    // located there while crossing or turning is often a crossing or neighbouring street, run
+    // across, against or beside. The junction itself is no part of a closed street either.
     bool nearJunction = false;
 };
-StreetSample streetSample(const Graph& graph, const Match& m, Point facing, float kmh, float now);
+// `p` is the car's centre, where the junctions' reach is measured.
+StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point facing, float kmh, float now);
 
 struct StreetEvents {
     bool speed = false, noEntry = false, closedRoad = false, keepLeft = false, slow = false;

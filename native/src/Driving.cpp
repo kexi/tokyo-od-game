@@ -253,7 +253,7 @@ void Game::checkRules(const Pose& before, float dt) {
     // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
     // and starts afresh on the road again, as the Web rules do with road null.
     const auto street =
-        streetLaw.step(streetSample(graph, onRoad ? m : Match{}, d, driver.speed * 3.6f, seconds));
+        streetLaw.step(streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds));
     if (street.speed) {
         const int limitKmh = graph.roads[m.step.edge].limit;
         book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),

@@ -12,11 +12,11 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
 constexpr float trafficAcceleration = 2.55f;
-// Guidance::speedFor's look along the route for a slower road: how far, how firmly it slows for one
-// (the Web autopilot's 2.5 m/s² before a turn, autoDriver.ts cruise), and how far before the road
+// Guidance::speedFor's look along the route for a slower road: how far, and how far before the road
 // it is down to the road's speed (the law locates the car's centre, and near a node the next road
-// can be the nearer one first).
-constexpr float lookAheadM = 70, slowingMps2 = 2.5f, enterMarginM = 3;
+// can be the nearer one first). This build's own values; how firmly it slows is the Web autopilot's
+// (law::slowingMps2, autoDriver.ts SLOWING_MPS2).
+constexpr float lookAheadM = 70, enterMarginM = 3;
 const physics::Spec& engine(const Traffic::Driver& car) {
     const auto& model = car.pose.model;
     if (model == "bus")
@@ -157,7 +157,7 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
         lastEdge = step.edge;
         const float v = roadTarget(g.roads[step.edge]);
         const float room = std::max(0.f, ahead - enterMarginM);
-        target = std::min(target, std::sqrt(v * v + 2 * slowingMps2 * room));
+        target = std::min(target, std::sqrt(v * v + 2 * law::slowingMps2 * room));
     }
     target = std::min(target, stoppingSpeed(remaining() - .25f));
     if (blockedAt)

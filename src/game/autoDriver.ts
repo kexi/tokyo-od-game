@@ -166,6 +166,8 @@ export type DriveWorld = {
 
 const ACCEL = 1.8; // m/s², gentle for passengers
 const BRAKE = 4.5;
+/** m/s²: how firmly the speed is planned down before a corner, a turn or a junction it yields at. */
+const SLOWING_MPS2 = 2.5;
 const TURN_SPEED = 4.2; // m/s (15 km/h) through left/right turns
 /** On a street, the curvature windows bendSpeedAhead reads start this far behind the car (m). */
 const STREET_BEND_BEHIND = 15;
@@ -996,7 +998,7 @@ export class AutoDriver {
       const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
       const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
-      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * 2.5 * Math.max(0, c.from - this.at)));
+      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * SLOWING_MPS2 * Math.max(0, c.from - this.at)));
     }
     // Curves of the driven path, the expressway's and the streets' (both bend in many small kinks,
     // no corner of drivePath's: the chunks, and GSI's centrelines since they are drawn as a curve,
@@ -1018,7 +1020,7 @@ export class AutoDriver {
     if (next && !isRounded) {
       const d = Math.max(0, next.at - this.at - 6);
       const vTurn = next.turn === "slightLeft" || next.turn === "slightRight" ? 7 : TURN_SPEED;
-      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * 2.5 * d));
+      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * SLOWING_MPS2 * d));
     }
     return v;
   }
@@ -1842,7 +1844,10 @@ export class AutoDriver {
       if (isEntered) continue;
       const yieldTo = this.crossing(j, world, false);
       if (yieldTo.priority)
-        cap = Math.min(cap, Math.sqrt(SLOW * SLOW + 2 * 2.5 * Math.max(0, j.at - j.half - front - 1)));
+        cap = Math.min(
+          cap,
+          Math.sqrt(SLOW * SLOW + 2 * SLOWING_MPS2 * Math.max(0, j.at - j.half - front - 1)),
+        );
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
     return cap;

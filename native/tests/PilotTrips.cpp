@@ -2,6 +2,7 @@
 #include "Game.hpp"
 #include "Tiles.hpp"
 #include <iostream>
+#include <map>
 #include <random>
 
 using namespace tokyo;
@@ -103,6 +104,9 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart) {
     Stream stream(catalog, tiles, true);
     int trips = 0, arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0, missing = 0;
+    // The street rules booked once held (StreetLaw), each counted on its own.
+    std::map<string, int> street{
+        {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
     for (size_t si = 0; si < catalog.starts.size(); ++si) {
         const auto& place = catalog.starts[si];
         Survey data = stream.load(place.p);
@@ -145,7 +149,10 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 const string id = booking.at("law");
                 omissions += id == "signalOmission";
                 laneChanges += id == "laneChange";
-                others += id != "signalOmission" && id != "laneChange";
+                const bool streetRule = street.contains(id);
+                if (streetRule)
+                    ++street[id];
+                others += id != "signalOmission" && id != "laneChange" && !streetRule;
             }
             if (run.bookings.empty())
                 continue;
@@ -177,7 +184,8 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
     std::cout << Json{{"event", "pilot_trips"},    {"trips", trips},
                       {"arrivals", arrivals},      {"signalOmission", omissions},
                       {"laneChange", laneChanges}, {"laneChangeWaived", waived},
-                      {"otherBookings", others},   {"missingStarts", missing}}
+                      {"otherBookings", others},   {"streetBookings", street},
+                      {"missingStarts", missing}}
                      .dump()
               << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
@@ -185,4 +193,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
     // The crossings waived for the autopilot (checkSignals) are reported, not required to be none:
     // its path keeps the leftmost lane into a right turn until this build plans lanes.
     require(laneChanges == 0, "the autopilot is not booked for 進路変更禁止");
+    // Its route runs on open streets the right way at their speed, so none of the street rules books it:
+    // a booking here is the rules reading the car on a road it is not on (有楽町一丁目's closed one-way
+    // pieces inside a wide junction, a fork beside a right turn).
+    for (const auto& [id, count] : street)
+        require(count == 0, ("the autopilot is not booked for the street rule " + id).c_str());
 }
