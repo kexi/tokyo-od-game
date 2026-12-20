@@ -41,7 +41,12 @@ function(micro out value)
             string(SUBSTRING "${digits}" 0 ${keep} digits)
         endif()
     endif()
-    string(REGEX REPLACE "^0+([0-9])" "\\1" digits "${digits}")
+    # Why not "^0+([0-9])" → "\\1": REGEX REPLACE tries "^" again after each match, so the zero after
+    # the first digit went too (0.0204707 read as 2470).
+    string(REGEX REPLACE "^0+" "" digits "${digits}")
+    if(digits STREQUAL "")
+        set(digits "0")
+    endif()
     set(${out} "${sign}${digits}" PARENT_SCOPE)
 endfunction()
 
