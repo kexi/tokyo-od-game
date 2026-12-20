@@ -280,6 +280,10 @@
         "hud": {
           "type": "boolean"
         },
+        "rainGlass": {
+          "type": "boolean",
+          "description": "Raindrops on the windshield (the Web's フロントガラスの雨粒). Switching it off dries the glass on the next tick"
+        },
         "paint": {
           "type": "integer",
           "minimum": 0,

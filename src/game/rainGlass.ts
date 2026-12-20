@@ -104,7 +104,8 @@ const GAMMA = 0.072; // surface tension of water, N/m
 const MU = 1.0e-3; // viscosity of water, Pa·s
 const N_WATER = 1.333;
 // Road-dirty, untreated glass: about 60° static contact angle, Δcosθ ≈ 0.2 of hysteresis.
-const CONTACT = 60 * DEG;
+const CONTACT_DEG = 60;
+const CONTACT = CONTACT_DEG * DEG;
 const SIN_C = Math.sin(CONTACT);
 const COS_C = Math.cos(CONTACT);
 const HYSTERESIS = 0.2;
@@ -160,7 +161,8 @@ const FILM_DEPTH = 3e-6; // m of water a fresh film holds; it beads up into fine
  * MICRO_SCALE after a 1.5 s stroke) so that a film alone lays a thinner one each stroke, and the
  * streaks die out a few strokes after the glass has dried.
  */
-const FILM_FULL = 0.04 * MICRO_SCALE;
+const FILM_FULL_SHARE = 0.04;
+const FILM_FULL = FILM_FULL_SHARE * MICRO_SCALE;
 const RESIDUAL = 0.04; // share of fine droplets a blade leaves behind
 const DEPOSIT_KEEP = 0.2; // share of the pushed water left at the top of the stroke
 const DEPOSIT_BEADS = 16; // beads along the blade there, of about DEPOSIT_A contact radius
@@ -255,6 +257,12 @@ function noise(x: number, y: number): number {
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
+// Marshall–Palmer's slope Λ = 4.1·R^−0.21 per mm, and mm/h over m/s (1000 mm × 3600 s). Named so
+// that the Mac build reads them (native/CabinRules.cmake) instead of matching inside the formula.
+const MP_SLOPE = 4.1;
+const MP_EXPONENT = -0.21;
+const MM_H_PER_M_S = 3.6e6;
+
 /**
  * Raindrops reaching the glass: simulated drops per second (D ≥ D_SIM) and the depth rate (m/s)
  * of the finer ones. Marshall–Palmer N(D) = N₀·e^(−ΛD), Λ = 4.1·R^−0.21 /mm; the glass meets
@@ -262,8 +270,8 @@ function noise(x: number, y: number): number {
  */
 export function rainFlux(mmH: number, speed: number): { drops: number; microRate: number; slope: number } {
   if (mmH <= 0) return { drops: 0, microRate: 0, slope: 1 };
-  const slope = 4.1 * Math.pow(mmH, -0.21) * 1000; // Λ, 1/m
-  const depthRate = (mmH / 3.6e6) * (COS_RAKE + (SIN_RAKE * Math.max(0, speed)) / FALL_SPEED);
+  const slope = MP_SLOPE * Math.pow(mmH, MP_EXPONENT) * 1000; // Λ, 1/m
+  const depthRate = (mmH / MM_H_PER_M_S) * (COS_RAKE + (SIN_RAKE * Math.max(0, speed)) / FALL_SPEED);
   const x = slope * D_SIM;
   // Share of the water in drops ≥ D_SIM, and their mean volume (E[D³ | D ≥ d] of an exponential).
   const share = Math.exp(-x) * (1 + x + (x * x) / 2 + (x * x * x) / 6);
@@ -278,6 +286,11 @@ export function rainFlux(mmH: number, speed: number): { drops: number; microRate
 
 /** Contact radius at which a drop starts to slide down a standing car's glass (no airflow). */
 export const SLIDE_RADIUS = Math.sqrt((2 * GAMMA * HYSTERESIS) / (RHO * KAPPA * G * SIN_RAKE));
+
+/** Simulated drops on the glass at most, by default. */
+export const MAX_DROPS = 1000;
+/** The windscreen's seed, so a drive's drops replay the same. */
+export const GLASS_SEED = 20261005;
 
 /** Drops on the glass: positions, contact radii and velocities as parallel arrays. */
 export class RainSim {
@@ -314,7 +327,7 @@ export class RainSim {
   private readonly head = new Int32Array(GRID_W * GRID_H);
   private readonly link: Int32Array;
 
-  constructor({ maxDrops = 1000, seed = 1 }: { maxDrops?: number; seed?: number } = {}) {
+  constructor({ maxDrops = MAX_DROPS, seed = 1 }: { maxDrops?: number; seed?: number } = {}) {
     this.maxDrops = maxDrops;
     this.x = new Float64Array(maxDrops);
     this.y = new Float64Array(maxDrops);
@@ -875,6 +888,11 @@ function throughCap(q: V2, entering: V3): V4 {
 const DRAW_SCALE = 2.5;
 /** Smallest drawn radius, so trail droplets still read as dots on screen. */
 const MIN_DRAWN = 0.6e-3;
+/** A drop running faster than this (m/s) is drawn with a tail, longer the faster it runs. */
+const RUNNING_SPEED = 2e-3;
+/** The tail grows by its speed over TAIL_SPEED (m/s), up to TAIL_MAX radii behind the round front. */
+const TAIL_SPEED = 0.15;
+const TAIL_MAX = 1.6;
 
 /**
  * The windscreen's water: owns the simulation and draws it. Each frame the glass is wet, the drops
@@ -910,8 +928,8 @@ export class RainGlass {
   /** 0 by day, 1 at night: how strongly drops gather nearby lights. */
   glow = 0;
 
-  constructor({ isMobile = false, maxDrops = 1000 }: { isMobile?: boolean; maxDrops?: number } = {}) {
-    this.sim = new RainSim({ maxDrops, seed: 20261005 });
+  constructor({ isMobile = false, maxDrops = MAX_DROPS }: { isMobile?: boolean; maxDrops?: number } = {}) {
+    this.sim = new RainSim({ maxDrops, seed: GLASS_SEED });
     // Glass texels about 1 mm (0.7 mm on desktop): finer than the drops, near the screen's density.
     const [w, h] = isMobile ? [1024, 576] : [2048, 1152];
     this.dropsTarget = new RenderTarget(w, h, {
@@ -964,12 +982,12 @@ export class RainGlass {
     const dir = this.dirAttr.array as Float32Array;
     for (let i = 0; i < sim.count; i++) {
       const speed = Math.hypot(sim.vx[i], sim.vy[i]);
-      const isRunning = speed > 2e-3;
+      const isRunning = speed > RUNNING_SPEED;
       d[i * 4] = sim.x[i];
       d[i * 4 + 1] = sim.y[i];
       d[i * 4 + 2] = Math.max(MIN_DRAWN, sim.a[i] * DRAW_SCALE);
       // A running drop: round front, tail drawn out behind it (more the faster it runs).
-      d[i * 4 + 3] = isRunning ? 1 + Math.min(1.6, speed / 0.15) : 1;
+      d[i * 4 + 3] = isRunning ? 1 + Math.min(TAIL_MAX, speed / TAIL_SPEED) : 1;
       dir[i * 2] = isRunning ? sim.vx[i] / speed : 0;
       dir[i * 2 + 1] = isRunning ? sim.vy[i] / speed : 0;
     }

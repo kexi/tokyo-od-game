@@ -452,6 +452,22 @@ void Game::movement(float dt) {
         taxiDistance += dt * 232 / 85;
     checkRules(before, dt);
 }
+void Game::rainOnGlass() {
+    if (!prefs.rainGlass) {
+        // Switched off: a fresh glass, as the Web builds a new RainGlass. Here in the tick rather than
+        // in each place that sets the preference (configure, the settings row, a restored save).
+        if (glassStepped)
+            glassRain = windshieldRain();
+        glassStepped = false;
+        return;
+    }
+    // Stepped dry as well, so the blades' last angles stay current for the first wipe in rain.
+    // The tick's 1/120 in double: the float dt would gain a step every 44 hours of play.
+    const auto angles = bladeAngles(driver.wiperSwing());
+    glassRain.step(1. / frequency,
+                   {prefs.rainMmH(environment.weather), driver.speed, {angles[0], angles[1]}});
+    glassStepped = true;
+}
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
@@ -467,6 +483,7 @@ void Game::tick(float dt) {
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
+    rainOnGlass();
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
         traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
@@ -594,6 +611,7 @@ Frame Game::frame() const {
     result.rainMmH = prefs.rainMmH(environment.weather);
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
+    result.glass = prefs.rainGlass ? &glassRain : nullptr;
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;

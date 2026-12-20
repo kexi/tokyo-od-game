@@ -100,6 +100,14 @@
     "steps": {
       "type": "integer"
     },
+    "drops": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rainMmH": {
+      "type": "number",
+      "minimum": 0
+    },
     "pilot": {
       "type": "boolean"
     },
@@ -1078,6 +1086,18 @@
         }
       },
       "required": ["features", "buildings", "min", "max", "nearest"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["rain_glass_measured"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "durationUs": { "minimum": 0 }
+      },
+      "required": ["steps", "rainMmH", "speed", "drops", "durationUs"]
     },
     {
       "properties": {

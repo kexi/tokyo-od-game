@@ -2595,6 +2595,8 @@ int main(int argc, char** argv) try {
     checkGlassRules(root);
     checkWipers();
     checkRainRate();
+    checkRainGlass();
+    checkGlassWiring(catalog);
     {
         Assets assets(catalog);
         Placement display{};

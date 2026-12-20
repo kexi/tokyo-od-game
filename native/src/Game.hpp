@@ -3,6 +3,7 @@
 #include "Clock.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
+#include "RainGlass.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -96,6 +97,9 @@ struct Controls {
 struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
+    // The Web's graphics setting フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the
+    // windshield. Its own switch, not a quality step: the Mac's quality is the resolution only.
+    bool rainGlass = true;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
     // chosen again. Not saved: the desktop only offers the presets.
@@ -200,6 +204,9 @@ struct Game {
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
     Driver driver;
+    // The drops on the windshield, stepped every tick whatever the camera, as the Web steps them
+    // whatever the view; the frame lends it to the renderers.
+    RainSim glassRain = windshieldRain();
     Traffic traffic;
     Guidance guide;
     std::optional<Mission> mission;
@@ -259,6 +266,8 @@ struct Game {
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
     bool repeatedApproach = false;
+    // The glass has been stepped since it was last fresh, so switching the drops off dries it.
+    bool glassStepped = false;
     int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
@@ -271,6 +280,7 @@ struct Game {
     std::deque<Frame> replay;
     uint32_t serial = 0;
     void tick(float dt);
+    void rainOnGlass();
     void navigate();
     void replan();
     void pilot(float dt);
