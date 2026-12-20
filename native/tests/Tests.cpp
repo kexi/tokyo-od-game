@@ -2488,6 +2488,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkPlay(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
+    checkStartMap(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
@@ -2600,6 +2601,7 @@ int main(int argc, char** argv) try {
     checkBlankTerrain();
     checkJunctions();
     checkSidewalkPlan();
+    checkPoles();
     checkCity(catalog, {});
     checkClockApi(catalog);
     if (argc >= 3) {

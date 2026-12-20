@@ -12,11 +12,13 @@ inline void require(bool condition, const char* what) {
 }
 
 void checkAtlas(const tokyo::Catalog& catalog);
+void checkStartMap(const tokyo::Catalog& catalog, const tokyo::City& city);
 void checkPhysics(const tokyo::Catalog& catalog);
 void checkCollisions(const tokyo::Catalog& catalog, tokyo::City& city);
 tokyo::City straightRoad(float width = 12);
 void measurePhysics(const tokyo::Catalog& catalog);
 void measureOfflineRoutes(const tokyo::Catalog& catalog);
+void checkPoles();
 
 struct BendTrial {
     bool complete = false;

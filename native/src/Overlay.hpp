@@ -9,6 +9,18 @@ struct Rect {
     float midX() const { return x + w * .5f; }
     float midY() const { return y + h * .5f; }
 };
+// The HUD's size in its own units: the bitmap scaled so 1100 × 860 fits (Overlay::draw).
+struct Logical {
+    float w = 0, h = 0, ratio = 1;
+};
+Logical logicalSize(int width, int height);
+// Where the parts of スタート地点を地図で選ぶ go on a logical w × h: shared by the Overlay, the API
+// (which lays the map out before a tap or a capture) and the tests.
+struct AtlasLayout {
+    Rect box, back, search, chosen, go, map, zoomIn, zoomOut, credit;
+};
+AtlasLayout atlasLayout(float w, float h);
+class AtlasTiles;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -21,8 +33,16 @@ class Overlay {
     bool activate(Game& game, float u, float v) const;
     Button hit(float u, float v) const;
     void hover(float u, float v) { mouse = {u, v}; }
+    Point pointer() const { return mouse; }
     Rect textField() const;
     Point mapTarget(float u, float v) const;
+    // The flat map of a map screen as last drawn: whether (u, v) presses on the map itself (not a
+    // control over it), the point there in px from the map's top left, and the map's size.
+    bool onAtlas(float u, float v) const;
+    atlas::Pixel atlasPoint(float u, float v) const;
+    std::pair<float, float> atlasSize() const { return {atlas.w, atlas.h}; }
+    // The 標準地図 tiles the map screens draw; none draws the play area alone.
+    AtlasTiles* tiles = nullptr;
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
     Rect canvas() const { return {0, 0, w, h}; }
@@ -31,7 +51,7 @@ class Overlay {
     float w = fullHD.width, h = fullHD.height;
     Point mouse{-1, -1};
     vector<Button> buttons;
-    Rect field{}, map{};
+    Rect field{}, map{}, atlas{};
     Point center{};
     float scale = 1;
     struct Painter;
