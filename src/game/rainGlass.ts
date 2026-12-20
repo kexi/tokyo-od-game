@@ -167,9 +167,40 @@ const RESIDUAL = 0.04; // share of fine droplets a blade leaves behind
 const DEPOSIT_KEEP = 0.2; // share of the pushed water left at the top of the stroke
 const DEPOSIT_BEADS = 16; // beads along the blade there, of about DEPOSIT_A contact radius
 const DEPOSIT_A = 1.3e-3;
+const DEPOSIT_SIZE_MIN = 0.6; // × DEPOSIT_A: a bead's radius, from this up by DEPOSIT_SIZE_SPAN
+const DEPOSIT_SIZE_SPAN = 0.6;
+const DEPOSIT_LEAD_DEG = 2; // degrees past the stroke's end where the beads are left
+const DEPOSIT_MIST = 16; // points along the blade sharing the water the beads did not take
+// The tuned shapes of the drops' behaviour below, named so that the Mac build reads them
+// (native/CabinRules.cmake) rather than keeping copies that a retune here would leave behind.
+const THRESHOLD_MIN = 0.7; // × COARSEN: each cell's coalescence threshold, scattered by THRESHOLD_SPAN
+const THRESHOLD_SPAN = 0.6;
+const EVICT_TRIES = 6; // random drops looked at for a smaller one to give up its place at the cap
+const SPLASH_STEP = 4; // m/s of impact speed above SPLASH_SPEED per extra splash piece
+const SPLASH_PIECES_MAX = 3; // extra pieces at most
+const SPLASH_SPREAD = 2.5; // × the drop's contact radius: how far its pieces land apart
+const SPLASH_SHARE_MIN = 0.5; // a piece's share of the water, from this over the pieces up by one
+const AIR_BASE = 0.55; // share of the airflow at the glass's bottom edge, up by AIR_GAIN at the top
+const AIR_GAIN = 0.6;
+const HOLD_BASE = 0.6; // share of the hysteresis hold on the cleanest glass, up by HOLD_GAIN
+const HOLD_GAIN = 0.8;
+const WANDER_SCALE = 7e-3; // m, size of the surface flaws that steer a running drop
+const WANDER_OFFSET = 31.7; // its noise shifted off the dirt's (PIN_SCALE) so the two do not line up
+const TRAIL_SHARE_MIN = 0.16; // a trail droplet's radius over its drop's, up by TRAIL_SHARE_SPAN
+const TRAIL_SHARE_SPAN = 0.12;
+const TRAIL_BACK = 1.15; // × the two radii: how far behind the drop its trail droplet is left
+const SPLIT_GAP = 1.05; // × the halves' radius: how far apart a split drop's halves sit
+const COARSEN_KEEP = 0.5; // × MICRO_SCALE × threshold: the fine droplets a coalescence leaves
+const FILM_CUTOFF = 0.004; // a film thinner than this counts as gone
+const TRACE_DIVISOR = 64; // once the rain stops, MICRO_SCALE over this counts as dry glass
+const COVER_STEPS = 32; // coverage table entries per MICRO_SCALE of water depth
+const COVER_RANGE = 8; // MICRO_SCALEs the table covers (it is full beyond)
 
 /** Fine-droplet coverage 1 − e^(−w / MICRO_SCALE) as a byte, by w / MICRO_SCALE in 1/32 steps. */
-const COVER_LUT = Uint8Array.from({ length: 257 }, (_, k) => 255 * (1 - Math.exp(-k / 32)));
+const COVER_LUT = Uint8Array.from(
+  { length: COVER_RANGE * COVER_STEPS + 1 },
+  (_, k) => 255 * (1 - Math.exp(-k / COVER_STEPS)),
+);
 
 /**
  * The wiper blades as cockpit.glb's extras give them (knowledge/cockpit-blender.md): the pivot as a
@@ -350,7 +381,8 @@ export class RainSim {
       inSpan.sort((p, q) => p.phi - q.phi);
       return { cells: Int32Array.from(inSpan, (e) => e.c), phi: Float32Array.from(inSpan, (e) => e.phi) };
     });
-    for (let c = 0; c < this.cellThreshold.length; c++) this.cellThreshold[c] = 0.7 + 0.6 * this.rng();
+    for (let c = 0; c < this.cellThreshold.length; c++)
+      this.cellThreshold[c] = THRESHOLD_MIN + THRESHOLD_SPAN * this.rng();
     for (let b = 0; b < WIPER_BLADES.length; b++) {
       this.prevBlade.push(WIPER_BLADES[b].park);
       this.bladeDir.push(0);
@@ -415,7 +447,7 @@ export class RainSim {
   private evictSmallerThan(a: number): boolean {
     let pick = -1;
     let smallest = a;
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < EVICT_TRIES; k++) {
       const i = Math.floor(this.rng() * this.count);
       if (this.a[i] > 0 && this.a[i] < smallest) {
         smallest = this.a[i];
@@ -453,17 +485,18 @@ export class RainSim {
   private rain(h: number, rate: number, slope: number, speed: number): void {
     this.spawnDebt += rate * h;
     const impact = FALL_SPEED * COS_RAKE + Math.max(0, speed) * SIN_RAKE;
-    const pieces = 1 + Math.min(3, Math.max(0, Math.floor((impact - SPLASH_SPEED) / 4)));
+    const pieces =
+      1 + Math.min(SPLASH_PIECES_MAX, Math.max(0, Math.floor((impact - SPLASH_SPEED) / SPLASH_STEP)));
     while (this.spawnDebt >= 1) {
       this.spawnDebt -= 1;
       const d = Math.min(D_MAX, D_SIM - Math.log(1 - this.rng()) / slope);
       const volume = (Math.PI / 6) * d ** 3;
       const x = this.rng() * GLASS_W;
       const y = this.rng() * GLASS_H;
-      const spread = Math.cbrt(volume / KAPPA) * 2.5;
+      const spread = Math.cbrt(volume / KAPPA) * SPLASH_SPREAD;
       for (let p = 0; p < pieces; p++) {
         // Splash pieces fly up the glass with the airflow.
-        const share = pieces === 1 ? 1 : (0.5 + this.rng()) / pieces;
+        const share = pieces === 1 ? 1 : (SPLASH_SHARE_MIN + this.rng()) / pieces;
         const px = x + (this.rng() - 0.5) * spread * (pieces - 1);
         const py = y + this.rng() * spread * (pieces - 1);
         this.add(px, py, Math.cbrt((volume * share) / KAPPA));
@@ -488,7 +521,7 @@ export class RainSim {
       const py = this.y[i];
       const mass = RHO * KAPPA * a * a * a;
       // The air runs up the glass, faster towards the roof, fanning out towards the pillars.
-      const u = air * (0.55 + (0.6 * py) / GLASS_H);
+      const u = air * (AIR_BASE + (AIR_GAIN * py) / GLASS_H);
       const drag = 0.5 * RHO_AIR * DRAG_CD * FRONTAL * a * a * u * u;
       const sx = FLOW_SPREAD * (px / GLASS_W - 0.5);
       const sl = Math.hypot(sx, 1);
@@ -496,7 +529,8 @@ export class RainSim {
       const fy = drag / sl - mass * G * SIN_RAKE;
       const force = Math.hypot(fx, fy);
       // Hysteresis holds the drop up to 2γ·a·Δcosθ, more or less where the glass is dirtier.
-      const hold = 2 * GAMMA * HYSTERESIS * a * (0.6 + 0.8 * noise(px / PIN_SCALE, py / PIN_SCALE));
+      const hold =
+        2 * GAMMA * HYSTERESIS * a * (HOLD_BASE + HOLD_GAIN * noise(px / PIN_SCALE, py / PIN_SCALE));
       let tx = 0;
       let ty = 0;
       const isSliding = force > hold;
@@ -505,7 +539,7 @@ export class RainSim {
         const free = (force - hold) / (CONTACT_FRICTION * MU * a);
         const run = free / (1 + free / MAX_RUN);
         // Surface flaws steer a running drop from side to side.
-        const turn = WANDER * 2 * (noise(px / 7e-3 + 31.7, py / 7e-3) - 0.5);
+        const turn = WANDER * 2 * (noise(px / WANDER_SCALE + WANDER_OFFSET, py / WANDER_SCALE) - 0.5);
         const c = Math.cos(turn);
         const s = Math.sin(turn);
         const dx = fx / force;
@@ -552,9 +586,9 @@ export class RainSim {
     if (this.trail[i] < TRAIL_EVERY * a) return;
     this.trail[i] = this.rng() * a;
     if (this.count >= this.maxDrops * TRAIL_ROOM) return;
-    const t = a * (0.16 + 0.12 * this.rng());
+    const t = a * (TRAIL_SHARE_MIN + TRAIL_SHARE_SPAN * this.rng());
     const v = Math.hypot(this.vx[i], this.vy[i]);
-    const back = (a + t) * 1.15;
+    const back = (a + t) * TRAIL_BACK;
     const tx = this.x[i] - (this.vx[i] / v) * back;
     const ty = this.y[i] - (this.vy[i] / v) * back;
     this.a[i] = Math.cbrt(a ** 3 - t ** 3);
@@ -568,8 +602,8 @@ export class RainSim {
   private split(i: number): void {
     const a = this.a[i] / Math.cbrt(2);
     const v = Math.hypot(this.vx[i], this.vy[i]) || 1;
-    const sx = (-this.vy[i] / v) * a * 1.05;
-    const sy = (this.vx[i] / v) * a * 1.05;
+    const sx = (-this.vy[i] / v) * a * SPLIT_GAP;
+    const sy = (this.vx[i] / v) * a * SPLIT_GAP;
     this.a[i] = a;
     const x = this.x[i];
     const y = this.y[i];
@@ -709,13 +743,13 @@ export class RainSim {
     const blade = WIPER_BLADES[b];
     let volume = this.bladeLoad[b] * DEPOSIT_KEEP;
     this.bladeLoad[b] = 0;
-    const phi = angle + 2 * DEG;
+    const phi = angle + DEPOSIT_LEAD_DEG * DEG;
     const at = (t: number): [number, number] => {
       const r = blade.rIn + (blade.rOut - blade.rIn) * t;
       return [blade.pivot[0] - Math.cos(phi) * r, blade.pivot[1] + Math.sin(phi) * r];
     };
     for (let k = 0; k < DEPOSIT_BEADS && volume > 0; k++) {
-      const a = DEPOSIT_A * (0.6 + 0.6 * this.rng());
+      const a = DEPOSIT_A * (DEPOSIT_SIZE_MIN + DEPOSIT_SIZE_SPAN * this.rng());
       const v = Math.min(volume, KAPPA * a ** 3);
       const [x, y] = at((k + this.rng()) / DEPOSIT_BEADS);
       if (!isOnGlass(x, y)) continue;
@@ -723,9 +757,9 @@ export class RainSim {
       volume -= v;
     }
     if (volume <= 0) return;
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < DEPOSIT_MIST; k++) {
       const [x, y] = at(this.rng());
-      if (isOnGlass(x, y)) this.addWater(x, y, volume / 16);
+      if (isOnGlass(x, y)) this.addWater(x, y, volume / DEPOSIT_MIST);
     }
   }
 
@@ -745,14 +779,14 @@ export class RainSim {
       let w = this.water[c] * dry + add;
       const f = this.film[c];
       if (f > 0) {
-        const next = f * filmKeep < 0.004 ? 0 : f * filmKeep;
+        const next = f * filmKeep < FILM_CUTOFF ? 0 : f * filmKeep;
         w += (f - next) * FILM_DEPTH;
         this.film[c] = next;
       }
       const isCrowded = w > COARSEN * MICRO_SCALE * this.cellThreshold[c];
       if (isCrowded && budget > 0 && this.count < this.maxDrops * COARSEN_ROOM) {
         budget--;
-        const excess = w - 0.5 * MICRO_SCALE * this.cellThreshold[c];
+        const excess = w - COARSEN_KEEP * MICRO_SCALE * this.cellThreshold[c];
         const i = c % FIELD_W;
         const j = (c - i) / FIELD_W;
         this.add(
@@ -764,11 +798,12 @@ export class RainSim {
       }
       // Once the rain stops, droplets too sparse to show count as gone (else the glass would
       // stay "wet", and drawn, for most of an hour of exponential drying).
-      const isTrace = w < (isRaining ? 1e-9 : MICRO_SCALE / 64);
+      const isTrace = w < (isRaining ? 1e-9 : MICRO_SCALE / TRACE_DIVISOR);
       if (isTrace) w = 0;
       this.water[c] = w;
       isWet ||= w > 0 || this.film[c] > 0;
-      this.fieldBytes[c * 2] = COVER_LUT[Math.min(COVER_LUT.length - 1, ((w / MICRO_SCALE) * 32) | 0)];
+      this.fieldBytes[c * 2] =
+        COVER_LUT[Math.min(COVER_LUT.length - 1, ((w / MICRO_SCALE) * COVER_STEPS) | 0)];
       this.fieldBytes[c * 2 + 1] = 255 * Math.min(1, this.film[c]);
     }
     this.isWet = isWet;

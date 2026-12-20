@@ -207,3 +207,8 @@ add_test(NAME pilot-partial COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOU
 # スタート地点を地図で選ぶ without tiles (offline): open, tap a dot and the sea, search, zoom limits, start.
 add_test(NAME map-start COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/start-map.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/map-start-logs")
+
+# The windshield's drops through the API (no GPU): wipers reach the simulation through the Game,
+# configure's rainGlass dries the glass, and only the driver's seat steps it.
+add_test(NAME cabin-rain COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/cabin-rain.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/cabin-rain-logs")

@@ -1537,6 +1537,22 @@ void checkSettings(const Catalog& catalog, City& city) {
     older.restore(file);
     require(older.prefs.bloom == rules::optics::defaultBloom,
             "a save from before the setting gets the default");
+    // フロントガラスの雨粒 (rainGlass): both settings come back, and an older save gets it on.
+    for (const bool on : {false, true}) {
+        game.prefs.rainGlass = on;
+        game.save(file);
+        Game restored(catalog, city);
+        restored.prefs.rainGlass = !on;
+        restored.restore(file);
+        require(restored.prefs.rainGlass == on, "the windshield drops setting survives drive.json");
+    }
+    saved = readJson(file);
+    saved.erase("rainGlass");
+    std::ofstream(file) << saved.dump();
+    Game beforeDrops(catalog, city);
+    beforeDrops.prefs.rainGlass = false;
+    beforeDrops.restore(file);
+    require(beforeDrops.prefs.rainGlass, "a save from before the drops setting gets them on");
     fs::remove(file);
     game.prefs.bloom = rules::optics::defaultBloom;
     for (int i = 0; i < optics::bloomModeCount; ++i)

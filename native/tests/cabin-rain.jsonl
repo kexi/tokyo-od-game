@@ -17,4 +17,12 @@
 {"op":"expect","path":"/glass/dry","eq":true}
 {"op":"expect","path":"/glass/drops","eq":0}
 {"op":"expect","path":"/options/rainGlass","eq":false}
+{"op":"configure","rainGlass":true,"camera":"chase","requestId":"glass-on-chase"}
+{"op":"step","seconds":3,"requestId":"chase-rain"}
+{"op":"expect","path":"/glass/dry","eq":true}
+{"op":"expect","path":"/glass/drops","eq":0}
+{"op":"configure","camera":"cockpit","requestId":"back-in-seat"}
+{"op":"step","seconds":1,"requestId":"seat-rain"}
+{"op":"expect","path":"/glass/dry","eq":false}
+{"op":"expect","path":"/glass/drops","gte":50}
 {"op":"shutdown"}

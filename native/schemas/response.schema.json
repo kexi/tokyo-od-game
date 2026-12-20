@@ -411,7 +411,7 @@
         },
         "glass": {
           "type": "object",
-          "description": "Water on the windshield, simulated every tick whatever the camera while options.rainGlass is on (rainGlass.ts's RainSim)",
+          "description": "Water on the windshield (rainGlass.ts's RainSim), stepped each tick from the driver's seat while options.rainGlass is on, as the Web steps it in its cockpit only; other views leave it as it was",
           "properties": {
             "drops": {
               "type": "integer",

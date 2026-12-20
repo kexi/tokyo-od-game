@@ -271,12 +271,16 @@ struct Game {
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Point foot{};
-    // The drops on the windshield, stepped every tick whatever the camera, as the Web steps them
-    // whatever the view; the frame lends it to the renderers. Here after the 16-byte aligned members,
-    // not beside the driver: its 392 bytes there put each of them 8 bytes off their alignment.
+    // The drops on the windshield, stepped each tick from the driver's seat only, as the Web steps
+    // them in its cockpit's update (cockpit.ts returns early elsewhere); the frame lends it to the
+    // renderers. Here after the 16-byte aligned members, not beside the driver: its 392 bytes there
+    // put each of them 8 bytes off their alignment.
     RainSim glassRain = windshieldRain();
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }
+    // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
+    // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
+    bool driverSeat() const { return camera == 1 && !walking && !inTaxi() && screen != Screen::Title; }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
     bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
     // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.

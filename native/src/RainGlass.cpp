@@ -25,11 +25,13 @@ constexpr int CELLS = FIELD_W * FIELD_H;
 
 // Fine-droplet coverage 1 − e^(−w / MICRO_SCALE) as a byte, by w / MICRO_SCALE in 1/32 steps.
 // Truncated as Uint8Array.from stores it, not rounded.
-const std::array<uint8_t, 257>& coverTable() {
+constexpr int COVER_SIZE = COVER_RANGE * COVER_STEPS + 1;
+using CoverTable = std::array<uint8_t, size_t(COVER_SIZE)>;
+const CoverTable& coverTable() {
     static const auto table = [] {
-        std::array<uint8_t, 257> bytes{};
+        CoverTable bytes{};
         for (size_t k = 0; k < bytes.size(); ++k)
-            bytes[k] = uint8_t(255 * (1 - std::exp(-double(k) / 32)));
+            bytes[k] = uint8_t(255 * (1 - std::exp(-double(k) / COVER_STEPS)));
         return bytes;
     }();
     return table;
@@ -178,7 +180,7 @@ RainSim::RainSim(int drops, uint32_t seed)
       rng(seed), cellThreshold(CELLS), head(size_t(GRID_W * GRID_H)), link(size_t(drops)) {
     // The Web builds its blade table here before the thresholds; it draws no random numbers.
     for (auto& threshold : cellThreshold)
-        threshold = float(.7 + .6 * rng());
+        threshold = float(THRESHOLD_MIN + THRESHOLD_SPAN * rng());
     for (size_t b = 0; b < blades().size(); ++b)
         prevBlade[b] = blades()[b].park;
 }
@@ -244,7 +246,7 @@ void RainSim::step(double dt, const RainEnv& env) {
 bool RainSim::evictSmallerThan(double radius) {
     int pick = -1;
     double smallest = radius;
-    for (int k = 0; k < 6; ++k) {
+    for (int k = 0; k < EVICT_TRIES; ++k) {
         const auto i = size_t(rng() * count);
         const bool smaller = a[i] > 0 && a[i] < smallest;
         if (smaller) {
@@ -292,18 +294,19 @@ void RainSim::addWater(double px, double py, double volume) {
 void RainSim::rain(double h, double rate, double slope, double speed) {
     spawnDebt += rate * h;
     const double impact = FALL_SPEED * COS_RAKE + std::max(0., speed) * SIN_RAKE;
-    const int pieces = 1 + int(std::min(3., std::max(0., std::floor((impact - SPLASH_SPEED) / 4))));
+    const int pieces =
+        1 + int(std::min(SPLASH_PIECES_MAX, std::max(0., std::floor((impact - SPLASH_SPEED) / SPLASH_STEP))));
     while (spawnDebt >= 1) {
         spawnDebt -= 1;
         const double d = std::min(D_MAX, D_SIM - std::log(1 - rng()) / slope);
         const double volume = (pi / 6) * d * d * d;
         const double px = rng() * GLASS_W;
         const double py = rng() * GLASS_H;
-        const double spread = std::cbrt(volume / KAPPA) * 2.5;
+        const double spread = std::cbrt(volume / KAPPA) * SPLASH_SPREAD;
         for (int p = 0; p < pieces; ++p) {
             // Splash pieces fly up the glass with the airflow. One random number per line, in the
             // Web's order: arguments in one call would be drawn in an unspecified order.
-            const double share = pieces == 1 ? 1 : (.5 + rng()) / pieces;
+            const double share = pieces == 1 ? 1 : (SPLASH_SHARE_MIN + rng()) / pieces;
             const double offsetX = (rng() - .5) * spread * (pieces - 1);
             const double offsetY = rng() * spread * (pieces - 1);
             add(px + offsetX, py + offsetY, std::cbrt((volume * share) / KAPPA));
@@ -332,7 +335,7 @@ void RainSim::move(double h, double speed, bool raining) {
         const double py = y[i];
         const double mass = RHO * KAPPA * r * r * r;
         // The air runs up the glass, faster towards the roof, fanning out towards the pillars.
-        const double u = air * (.55 + (.6 * py) / GLASS_H);
+        const double u = air * (AIR_BASE + (AIR_GAIN * py) / GLASS_H);
         const double drag = .5 * RHO_AIR * DRAG_CD * FRONTAL * r * r * u * u;
         const double sx = FLOW_SPREAD * (px / GLASS_W - .5);
         const double sl = std::hypot(sx, 1.);
@@ -340,7 +343,8 @@ void RainSim::move(double h, double speed, bool raining) {
         const double fy = drag / sl - mass * G * SIN_RAKE;
         const double force = std::hypot(fx, fy);
         // Hysteresis holds the drop up to 2γ·a·Δcosθ, more or less where the glass is dirtier.
-        const double hold = 2 * GAMMA * HYSTERESIS * r * (.6 + .8 * noise(px / PIN_SCALE, py / PIN_SCALE));
+        const double hold =
+            2 * GAMMA * HYSTERESIS * r * (HOLD_BASE + HOLD_GAIN * noise(px / PIN_SCALE, py / PIN_SCALE));
         double tx = 0, ty = 0;
         const bool sliding = force > hold;
         if (sliding) {
@@ -348,7 +352,8 @@ void RainSim::move(double h, double speed, bool raining) {
             const double free = (force - hold) / (CONTACT_FRICTION * MU * r);
             const double run = free / (1 + free / MAX_RUN);
             // Surface flaws steer a running drop from side to side.
-            const double turn = WANDER * 2 * (noise(px / 7e-3 + 31.7, py / 7e-3) - .5);
+            const double turn =
+                WANDER * 2 * (noise(px / WANDER_SCALE + WANDER_OFFSET, py / WANDER_SCALE) - .5);
             const double c = std::cos(turn);
             const double s = std::sin(turn);
             const double dx = fx / force;
@@ -403,9 +408,9 @@ void RainSim::leaveTrail(int n, double dist) {
     trail[i] = rng() * r;
     if (count >= maxDrops * TRAIL_ROOM)
         return;
-    const double t = r * (.16 + .12 * rng());
+    const double t = r * (TRAIL_SHARE_MIN + TRAIL_SHARE_SPAN * rng());
     const double v = std::hypot(vx[i], vy[i]);
-    const double back = (r + t) * 1.15;
+    const double back = (r + t) * TRAIL_BACK;
     const double tx = x[i] - (vx[i] / v) * back;
     const double ty = y[i] - (vy[i] / v) * back;
     a[i] = std::cbrt(r * r * r - t * t * t);
@@ -419,8 +424,8 @@ void RainSim::split(int n) {
     const double r = a[i] / std::cbrt(2.);
     const double speed = std::hypot(vx[i], vy[i]);
     const double v = speed != 0 ? speed : 1;
-    const double sx = (-vy[i] / v) * r * 1.05;
-    const double sy = (vx[i] / v) * r * 1.05;
+    const double sx = (-vy[i] / v) * r * SPLIT_GAP;
+    const double sy = (vx[i] / v) * r * SPLIT_GAP;
     a[i] = r;
     const double px = x[i];
     const double py = y[i];
@@ -561,13 +566,13 @@ void RainSim::deposit(size_t b, double angle) {
     const auto& blade = blades()[b];
     double volume = bladeLoad[b] * DEPOSIT_KEEP;
     bladeLoad[b] = 0;
-    const double phi = angle + 2 * DEG;
+    const double phi = angle + DEPOSIT_LEAD_DEG * DEG;
     const auto at = [&](double t) {
         const double r = blade.rIn + (blade.rOut - blade.rIn) * t;
         return std::array<double, 2>{blade.pivotX - std::cos(phi) * r, blade.pivotY + std::sin(phi) * r};
     };
     for (int k = 0; k < DEPOSIT_BEADS && volume > 0; ++k) {
-        const double r = DEPOSIT_A * (.6 + .6 * rng());
+        const double r = DEPOSIT_A * (DEPOSIT_SIZE_MIN + DEPOSIT_SIZE_SPAN * rng());
         const double v = std::min(volume, KAPPA * r * r * r);
         const auto p = at((k + rng()) / DEPOSIT_BEADS);
         if (!isOnGlass(p[0], p[1]))
@@ -577,10 +582,10 @@ void RainSim::deposit(size_t b, double angle) {
     }
     if (volume <= 0)
         return;
-    for (int k = 0; k < 16; ++k) {
+    for (int k = 0; k < DEPOSIT_MIST; ++k) {
         const auto p = at(rng());
         if (isOnGlass(p[0], p[1]))
-            addWater(p[0], p[1], volume / 16);
+            addWater(p[0], p[1], volume / DEPOSIT_MIST);
     }
 }
 
@@ -603,14 +608,14 @@ void RainSim::updateField(double dt, double microRate) {
         double w = water[c] * dry + added;
         const double f = film[c];
         if (f > 0) {
-            const double next = f * filmKeep < .004 ? 0 : f * filmKeep;
+            const double next = f * filmKeep < FILM_CUTOFF ? 0 : f * filmKeep;
             w += (f - next) * FILM_DEPTH;
             film[c] = float(next);
         }
         const bool crowded = w > COARSEN * MICRO_SCALE * cellThreshold[c];
         if (crowded && budget > 0 && count < maxDrops * COARSEN_ROOM) {
             --budget;
-            const double excess = w - .5 * MICRO_SCALE * cellThreshold[c];
+            const double excess = w - COARSEN_KEEP * MICRO_SCALE * cellThreshold[c];
             const int i = n % FIELD_W;
             const int j = (n - i) / FIELD_W;
             const double alongX = rng();
@@ -620,14 +625,14 @@ void RainSim::updateField(double dt, double microRate) {
         }
         // Once the rain stops, droplets too sparse to show count as gone (else the glass would stay
         // "wet", and drawn, for most of an hour of exponential drying).
-        const bool trace = w < (raining ? 1e-9 : MICRO_SCALE / 64);
+        const bool trace = w < (raining ? 1e-9 : MICRO_SCALE / TRACE_DIVISOR);
         if (trace)
             w = 0;
         water[c] = float(w);
         anyWet = anyWet || w > 0 || film[c] > 0;
         // Clamped before the cast: the Web's `| 0` wraps out of range, a double cast here would be
         // undefined; the table ends at 256 either way.
-        const auto index = size_t(std::min(double(cover.size() - 1), (w / MICRO_SCALE) * 32));
+        const auto index = size_t(std::min(double(cover.size() - 1), (w / MICRO_SCALE) * COVER_STEPS));
         fieldBytes[c * 2] = cover[index];
         fieldBytes[c * 2 + 1] = uint8_t(255 * std::min(1., double(film[c])));
     }

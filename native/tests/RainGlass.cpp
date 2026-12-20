@@ -260,24 +260,36 @@ void checkRainGlass() {
 
 void checkGlassWiring(const Catalog& catalog) {
     const City city = straightRoad();
-    const auto rainyRun = [&](Game& game) {
+    // Ten seconds of play in the rain, seen from `camera` (1 is the driver's seat) with `wipers` on.
+    const auto rainyRun = [&](Game& game, int camera = 1, int wipers = 0) {
         game.setScreen(Screen::Road);
         game.prefs.traffic = false;
         game.prefs.weather = 2;
-        game.driver.wipers = 0;
+        game.camera = camera;
+        game.driver.wipers = wipers;
         for (int frame = 0; frame < 600; ++frame)
             game.update(1.f / 60);
     };
     Game game(catalog, city);
     rainyRun(game);
-    require(game.glassRain.count > 0 && !game.glassRain.isDry() && game.frame().glass == &game.glassRain,
-            "ten seconds of play in the rain put drops on the glass, lent to the frame");
+    require(
+        game.glassRain.count > 0 && !game.glassRain.isDry() && game.frame().glass == &game.glassRain,
+        "ten seconds of play in the rain from the driver's seat put drops on the glass, lent to the frame");
+    require(game.glassRain.mostFilm() == 0, "with the wipers off no blade lays a film");
     Game again(catalog, city);
     rainyRun(again);
     require(again.glassRain.count == game.glassRain.count &&
                 again.glassRain.dropVolume() == game.glassRain.dropVolume() &&
                 again.glassRain.fieldBytes == game.glassRain.fieldBytes,
             "the same ten seconds played twice leave the same drops and field (replays match)");
+    Game wiping(catalog, city);
+    rainyRun(wiping, 1, Driver::wiperLow);
+    require(wiping.glassRain.mostFilm() > .5,
+            "the wiper switch reaches the glass through the game: LO in the rain lays a film where it wipes");
+    Game chase(catalog, city);
+    rainyRun(chase, 0);
+    require(chase.glassRain.isDry() && chase.glassRain.count == 0,
+            "outside the driver's seat the glass is not stepped, as the Web's cockpit steps it only there");
     game.prefs.rainGlass = false;
     game.update(1.f / Game::frequency);
     require(game.glassRain.isDry() && game.glassRain.count == 0 && game.frame().glass == nullptr,
