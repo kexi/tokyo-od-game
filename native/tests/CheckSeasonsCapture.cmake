@@ -79,7 +79,7 @@ if(junGreenOverRed LESS 60000 OR junGreenOverBlue LESS 15000)
     message(FATAL_ERROR "On 15 June the leaves must be the day's green: green over red ${junGreenOverRed} "
                         "(at least 60000), over blue ${junGreenOverBlue} (at least 15000)")
 endif()
-# Intact: 156000. Without the tint: -61000.
+# Intact: 154622. Without the tint: -60558.
 if(novYellow LESS 50000)
     message(FATAL_ERROR "On 23 November the いちょう must be yellow: red and green over blue ${novYellow} (at least 50000)")
 endif()
