@@ -187,6 +187,12 @@ const ATTEMPT_PROGRESS = 25;
 const BLOCKED_GIVE_UP = 30;
 const UNSURE_GIVE_UP = 60;
 const SIGNAL_LEAD = 3; // s of 合図 before moving across (施行令 第21条: 3 秒前)
+/** 発進: slower than this (m/s) the car is standing, and a new route arms the SIGNAL_LEAD of 合図. */
+export const STANDING_MPS = 0.3;
+/** 発進: wanting more than this, or moving faster than this (m/s), is moving off. */
+export const MOVING_MPS = 0.5;
+/** 発進: a stop to wait at or a car ahead within this (m) means it only goes on, without the 合図. */
+export const MOVE_OFF_CLEAR_M = 15;
 const PASS_TOP = 20 / 3.6; // m/s beside a parked car
 const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priority (第36条第3項)
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
@@ -369,6 +375,10 @@ const SIGNAL_BEFORE = 30; // 右左折の合図は 30 m 手前から (施行令 
 const LANE_CROSSING_M = 35;
 /** 合流の合図: this far before the merge node (the taper starts ~25 m before it; 3 s at 50 km/h more). */
 const MERGE_SIGNAL_M = 70;
+/** 合流の合図 goes on until this far past the merge node (m). */
+export const MERGE_SIGNAL_PAST_M = 15;
+/** The car is moving across to its target lane while the gap to it is above this (m): 合図 that way. */
+export const MOVING_ACROSS_M = 0.3;
 const LATERAL_ACCEL = 2.5; // m/s² round the bends of a street
 
 const KERB_CLEARANCE = 1.4; // car centre from the kerb: half the width plus a margin
@@ -761,7 +771,7 @@ export class AutoDriver {
     // Standing (at the kerb, a taxi with its passenger in): 発進 is moving out to the right. A
     // re-plan while the 合図 runs keeps its count, and once given it is not given again at the same
     // standstill: a patrol re-plans its chase every 2 s, which restarted the 3 s count for good.
-    const isStanding = Math.abs(this.speed) < 0.3;
+    const isStanding = Math.abs(this.speed) < STANDING_MPS;
     if (!isStanding) this.moveOff = 0;
     else if (this.moveOff <= 0 && !this.hasSignalledOff) this.moveOff = SIGNAL_LEAD;
     this.route = route;
@@ -931,16 +941,17 @@ export class AutoDriver {
     const steer = this.steerFor(route, dt, world);
     // 発進: from a standstill out into the traffic, 合図 3 s first (進路を右方に変える, 施行令
     // 第21条) — not where it waits at a stop line or in a queue, where it only goes on.
-    const isMovingOff = this.moveOff > 0 && want > 0.5 && Math.abs(this.speed) < 0.3;
-    if (isMovingOff && block > 15 && this.frontGap > 15) {
+    const isMovingOff = this.moveOff > 0 && want > MOVING_MPS && Math.abs(this.speed) < STANDING_MPS;
+    if (isMovingOff && block > MOVE_OFF_CLEAR_M && this.frontGap > MOVE_OFF_CLEAR_M) {
       if (this.why) this.why.signallingOff = true;
       this.moveOff -= dt;
       if (this.moveOff <= 0) this.hasSignalledOff = true;
       this.signal = "right";
       return out({ ...HOLD, steer });
     }
-    if (Math.abs(this.speed) > 0.5 || block <= 15 || this.frontGap <= 15) this.moveOff = 0;
-    if (Math.abs(this.speed) > 0.5) this.hasSignalledOff = false;
+    const isMovedOff = Math.abs(this.speed) > MOVING_MPS;
+    if (isMovedOff || block <= MOVE_OFF_CLEAR_M || this.frontGap <= MOVE_OFF_CLEAR_M) this.moveOff = 0;
+    if (isMovedOff) this.hasSignalledOff = false;
     const input = this.pedals(want, steer);
     if (this.gaveUp) return out(HOLD);
     // Pressing on and not moving (a wall, a kerb, a pole, a car it did not know of): back off.
@@ -1981,7 +1992,7 @@ export class AutoDriver {
     const next = route.maneuvers.find((m) => m.at > this.at);
     const isTurnAhead = next !== undefined && next.at - this.at < SIGNAL_BEFORE && next.turn !== "straight";
     if (isTurnAhead) return next.turn === "left" || next.turn === "slightLeft" ? "left" : "right";
-    const isMovingAcross = Math.abs(gap) > 0.3;
+    const isMovingAcross = Math.abs(gap) > MOVING_ACROSS_M;
     if (isMovingAcross) return gap > 0 ? "left" : "right";
     return this.plannedLaneChange(route, world);
   }
@@ -2102,7 +2113,7 @@ export class AutoDriver {
     // 合流 is a 進路変更 (第53条): the indicator toward the main line from MERGE_SIGNAL_M before the
     // node (a ramp on the main line's left moves right into it) until past it.
     const merging = route.links?.find(
-      (l) => l.kind === "merge" && l.at - this.at < MERGE_SIGNAL_M && this.at - l.at < 15,
+      (l) => l.kind === "merge" && l.at - this.at < MERGE_SIGNAL_M && this.at - l.at < MERGE_SIGNAL_PAST_M,
     );
     // Past the node, a move across that is still under way shows its own side: where the ramp's
     // lane runs on as another lane of a wider main line (2 → 4 at 浜崎橋 JCT) the path moves the

@@ -138,11 +138,16 @@
             "rules",
             "layout",
             "bloom",
+            "blur",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
             "mapSearch",
             "startHere",
+            "wideMap",
+            "mapHere",
+            "setDestination",
+            "warpHere",
             "rainGlass"
           ]
         },
@@ -320,6 +325,10 @@
         "bloom": {
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
+        },
+        "motionBlur": {
+          "enum": ["strong", "light", "off"],
+          "description": "画質 › ブラー（速度と旋回） (the Web's graphics.ts row). The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],
@@ -506,6 +515,10 @@
         "streetAudit": {
           "type": "boolean",
           "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
+        },
+        "trees": {
+          "type": "boolean",
+          "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."
         },
         "furnitureKind": {
           "enum": [

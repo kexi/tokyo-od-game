@@ -46,7 +46,7 @@
 {"op":"action","name":"engine"}
 {"op":"action","name":"belt"}
 {"op":"step","seconds":1,"throttle":0.8,"requestId":"issue-ticket"}
-{"op":"expect","path":"/lastTicket/name","eq":"シートベルト未着用"}
+{"op":"expect","path":"/lastTicket/kind","eq":"seatBelt"}
 {"op":"expect","path":"/lastTicket/speedKmh","gte":7,"lte":8}
 {"op":"expect","path":"/lastTicket/points","eq":1}
 {"op":"expect","path":"/lastTicket/fine","eq":0}

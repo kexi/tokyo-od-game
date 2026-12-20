@@ -4,6 +4,7 @@
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
+#include "Seasons.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
 #include "VehicleRules.hpp"
@@ -51,6 +52,9 @@ struct Catalog {
     vector<Place> starts;
     vector<string> attribution;
     vector<string> operatorWords;
+    // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
+    // a species with no model (palms, bamboo).
+    vector<std::optional<season::TreeKind>> treeKinds;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
     // pois.json's categories: their names, dot colours (0xRRGGBB) and points.
@@ -62,6 +66,14 @@ struct Catalog {
     vector<Category> categories;
     // places[0, poiCount) are pois.json's spots; destinations.json's follow.
     size_t poiCount = 0;
+    // 広域地図's places in the data's own degrees (a projected float would move them by centimetres):
+    // the landmarks to go to (landmarkEntry.ts landmarkPlaces: warpAt for the model's place, without
+    // excludeFromWarp), pois.json's spots (poiSpots[i] is places[i]), and what 移動 searches
+    // (main.ts warpPlaces): landmarks, wards, 運転免許試験場, 警察署, spots and destinations.
+    vector<atlas::Spot> landmarkSpots, poiSpots, warpPlaces;
+    // The 都市高速's entrances as 広域地図 dots: none until its 移動 spots (expresswayPlaces) are
+    // ported, when they fill this and the map draws them in green from z12.
+    vector<atlas::Spot> entrances;
     string display(string text) const;
     // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
     // first use: every CLI start builds a catalog, few draw a map.
@@ -115,6 +127,8 @@ struct Tree {
     Point p;
     float height, crown;
     int species;
+    // None: the species has no model and the tree is not planted.
+    std::optional<season::TreeKind> kind;
 };
 struct Polygon {
     Feature::Kind kind;
@@ -136,6 +150,8 @@ struct Road {
     float girder = 0, station = 0, stationSpan = 0;
     bool embankment = false;
     int elevation = 0, guideClass = 3;
+    // The expressway run of a deck chunk (public/data/expressway, `run`); 0 off the expressway.
+    std::int64_t run = 0;
     bool landA = false, landB = false, waterDeck = false;
     bool raisedStreet() const { return waterDeck || elevation > 0; }
     float deckSpan() const {

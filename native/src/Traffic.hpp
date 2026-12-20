@@ -1,6 +1,7 @@
 #pragma once
 #include "Collision.hpp"
 #include "Geometry.hpp"
+#include "SignalLaw.hpp"
 #include "Tiles.hpp"
 
 namespace tokyo {
@@ -24,6 +25,8 @@ struct Guidance {
     vector<Approach> lines;
     vector<RightTurn> turns;
     vector<RoadEntry> entries;
+    // Where the player's autopilot signals on this route (Game::replan, previewSignals).
+    vector<SignalSpan> signals;
     float along = 0, held = 0;
     float clearedAt = -1;
     std::optional<float> blockedAt;

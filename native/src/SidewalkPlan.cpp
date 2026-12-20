@@ -1,4 +1,5 @@
 #include "City.hpp"
+#include "StreetChains.hpp"
 
 // 歩道の計画 (knowledge/sidewalk-rules.md, Web: src/world/sidewalkPlan.ts). PLATEAU LOD2 draws the
 // 歩道部 of the roads it surveys. A street it does not survey (most of the 23 wards' side streets)
@@ -23,72 +24,6 @@ bool groundStreet(const Road& r) {
 bool sameStreet(const Road& a, const Road& b) {
     return groundStreet(b) && std::abs(a.width - b.width) < .01f && a.guideClass == b.guideClass &&
            a.fitted == b.fitted;
-}
-
-struct Chain {
-    vector<int> roads;
-    Ring points;
-    vector<float> at;
-    int first = -1, last = -1;
-    float length() const { return at.back(); }
-    Point sample(float s) const {
-        s = clamp(s, 0.f, length());
-        const auto i = size_t(std::upper_bound(at.begin(), at.end(), s) - at.begin());
-        const size_t j = std::clamp<size_t>(i, 1, points.size() - 1);
-        const float span = std::max(at[j] - at[j - 1], 1e-6f);
-        return mix(points[j - 1], points[j], (s - at[j - 1]) / span);
-    }
-    // A central difference keeps the strip's two edges smooth through the bends between pieces.
-    Point direction(float s) const {
-        const float a = std::max(0.f, s - 1), b = std::min(length(), s + 1);
-        return unit(sample(b) - sample(a));
-    }
-};
-
-vector<Chain> chains(const Graph& graph) {
-    vector<Chain> out;
-    vector<char> taken(graph.roads.size(), 0);
-    const auto onward = [&](int node, int road) {
-        const auto& n = graph.nodes[node];
-        if (n.out.size() != 2)
-            return -1;
-        const int next = n.out[0].edge == road ? n.out[1].edge : n.out[0].edge;
-        const bool joins = next != road && !taken[next] && sameStreet(graph.roads[road], graph.roads[next]);
-        return joins ? next : -1;
-    };
-    const auto across = [&](int road, int node) {
-        const auto& r = graph.roads[road];
-        return r.from == node ? r.to : r.from;
-    };
-    for (int start = 0; start < int(graph.roads.size()); ++start) {
-        if (taken[start] || !groundStreet(graph.roads[start]))
-            continue;
-        int road = start, node = graph.roads[start].from;
-        for (size_t guard = 0; guard < graph.roads.size(); ++guard) {
-            const int next = onward(node, road);
-            if (next < 0 || next == start)
-                break;
-            node = across(next, node);
-            road = next;
-        }
-        Chain chain;
-        chain.first = node;
-        chain.points.push_back(graph.nodes[node].p);
-        chain.at.push_back(0);
-        while (road >= 0) {
-            taken[road] = 1;
-            chain.roads.push_back(road);
-            node = across(road, node);
-            const auto p = graph.nodes[node].p;
-            chain.at.push_back(chain.at.back() + distance(chain.points.back(), p));
-            chain.points.push_back(p);
-            road = onward(node, road);
-        }
-        chain.last = node;
-        if (chain.length() > .5f)
-            out.push_back(std::move(chain));
-    }
-    return out;
 }
 
 // The kerb of the widest street crossing at a junction, the straight-on continuation left out
@@ -167,7 +102,7 @@ class Planner {
     };
     Result plan(const Box& area) {
         Result result;
-        auto list = chains(graph);
+        auto list = chains(graph, groundStreet, sameStreet);
         for (size_t c = 0; c < list.size(); ++c)
             for (int id : list[c].roads)
                 owner[id] = int(c);

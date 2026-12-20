@@ -79,6 +79,7 @@ import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
 import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
 import { lampLight } from "./nightSpill";
+import { plazaLuxNode } from "./stationLight";
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
@@ -1078,7 +1079,12 @@ function farLight(light: LightAccumulators, surface: SurfaceKind, hasStreet: boo
   const share = smoothstepN(far.z, far.w, d);
   const up = clampN(normalize(normalWorld).y, 0, 1);
   const albedo = diffuseContribution.mul(1 / Math.PI);
-  const E = UNIFORMS.stFarLight.xyz.mul(farLuxNode(surface, hasStreet).mul(share).mul(up));
+  const average = farLuxNode(surface, hasStreet);
+  // Round a station: what its plaza's level (stationLight.ts) lacks over the street's own average,
+  // at every distance and on top of the pools, which give about the average near the camera. Not
+  // on the expressway's deck: it is above the plaza, not of it.
+  const plaza = surface === "porous" ? float(0) : plazaLuxNode().sub(average).max(0);
+  const E = UNIFORMS.stFarLight.xyz.mul(average.mul(share).add(plaza).mul(up));
   light.directDiffuse.addAssign(E.mul(albedo));
 }
 

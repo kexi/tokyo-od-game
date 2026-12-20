@@ -36,6 +36,9 @@
         "streetAudit": {
           "$ref": "#/definitions/streetAudit"
         },
+        "trees": {
+          "$ref": "#/definitions/treeAudit"
+        },
         "view": {
           "$ref": "#/definitions/view"
         },
@@ -124,6 +127,43 @@
   "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
   "additionalProperties": false,
   "definitions": {
+    "blur": {
+      "type": "object",
+      "description": "画質 › ブラー on this view (motionBlur.ts update): radial and swing as the shader gets them, 0 when inactive",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "At the wheel on the road and fast or turning enough to smear"
+        },
+        "radial": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The share of the way to the vanishing point each pixel is smeared over (× 0.4 when it is out of the view)"
+        },
+        "swing": {
+          "type": "number",
+          "description": "The sideways smear in screen uv, with the view's turn"
+        },
+        "focus": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              },
+              "description": "The vanishing point 300 m ahead in screen uv from the top left"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["active", "radial", "swing", "focus"],
+      "additionalProperties": false
+    },
     "state": {
       "type": "object",
       "properties": {
@@ -472,7 +512,16 @@
             "seconds": { "type": "number", "minimum": 0 },
             "speedKmh": { "type": "number", "minimum": 0 },
             "points": { "type": "integer", "minimum": 0 },
-            "fine": { "type": "integer", "minimum": 0 }
+            "fine": { "type": "integer", "minimum": 0 },
+            "kind": {
+              "description": "VIOLATIONS key in src/game/traffic.ts, or speed. Older traces omit it.",
+              "type": "string"
+            },
+            "article": { "type": "string" },
+            "criminal": {
+              "description": "非反則行為: a criminal fine instead of a 反則金 (fine is then 0).",
+              "type": "boolean"
+            }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
           "additionalProperties": false
@@ -592,9 +641,12 @@
             },
             "bloom": {
               "enum": ["high", "low", "off"]
+            },
+            "motionBlur": {
+              "enum": ["strong", "light", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "rainGlass", "bloom"],
+          "required": ["rules", "traffic", "hud", "paint", "rainGlass", "bloom", "motionBlur"],
           "additionalProperties": false
         },
         "optics": {
@@ -626,9 +678,12 @@
               },
               "required": ["threshold", "strength", "first", "levels"],
               "additionalProperties": false
+            },
+            "blur": {
+              "$ref": "#/definitions/blur"
             }
           },
-          "required": ["bloom"],
+          "required": ["bloom", "blur"],
           "additionalProperties": false
         },
         "accident": {
@@ -647,6 +702,12 @@
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "description": "Day in Japan the game plays, YYYY-MM-DD; default 2026-06-15"
+        },
+        "dayOfYear": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 364,
+          "description": "Days since 1 January of date, in a year without 29 February (which counts as 1 March), as the street trees read it"
         }
       },
       "required": [
@@ -680,7 +741,8 @@
         "accident",
         "tripCount",
         "weekday",
-        "date"
+        "date",
+        "dayOfYear"
       ],
       "additionalProperties": false
     },
@@ -766,6 +828,17 @@
           "minimum": 0,
           "maximum": 1,
           "description": "The windshield's drop pass (with the frame's mipmaps): 1 on a frame from the driver's seat with options.rainGlass on and something on the glass, else 0"
+        },
+        "optics": {
+          "type": "object",
+          "description": "What the post-processing did in this captured frame, at its size and from its camera",
+          "properties": {
+            "blur": {
+              "$ref": "#/definitions/blur"
+            }
+          },
+          "required": ["blur"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -788,7 +861,8 @@
         "tableWrites",
         "instanceBytes",
         "postPasses",
-        "glassPasses"
+        "glassPasses",
+        "optics"
       ],
       "additionalProperties": false
     },
@@ -859,6 +933,58 @@
         "laneGapM",
         "crossingGapM"
       ],
+      "additionalProperties": false
+    },
+    "treeAudit": {
+      "description": "Street trees within radius of the player and their leaves on the game's date (inspect trees).",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bare": {
+          "description": "Trees with none of their leaves.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "thin": {
+          "description": "Trees with less than the share of leaves under which the Web draws the fine twigs.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "meanShare": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "kinds": {
+          "description": "By the way the leaves go through the year (LeafKind of streetTreeKinds.ts).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "meanShare": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "colour": {
+                "description": "Mean colour of the leaves, sRGB.",
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "required": ["count", "meanShare", "colour"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["count", "bare", "thin", "meanShare", "kinds"],
       "additionalProperties": false
     },
     "postCounts": {

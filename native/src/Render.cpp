@@ -211,6 +211,7 @@ struct Renderer::Impl : gpu::Resources {
     vector<FrameStats> history;
     FrameStats counters;
     std::optional<FrameStats> captureMetrics;
+    optics::Blur captureBlur; // what the blur did in the last captured frame, as the API reports it
     std::map<string, ModelBuffer> models;
     vector<ModelBuffer> chunks;
     int w = 0, h = 0;
@@ -643,7 +644,7 @@ struct Renderer::Impl : gpu::Resources {
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
         const bool refresh = updateProbe(frame, readback);
-        const auto lensArgs = opticsFor(frame);
+        const auto lensArgs = opticsFor(frame, w, h);
         const auto& mode = optics::bloomMode(frame.effects.bloom);
         if (driven) {
             slot.hud = overlay ? overlay->storage : nullptr;
@@ -880,8 +881,11 @@ struct Renderer::Impl : gpu::Resources {
                 slot.overlay->replaceRegion(MTL::Region(0, 0, ow, oh), 0, pixels, ow * 4);
                 enc->setFragmentTexture(slot.overlay.get(), 1);
                 enc->setFragmentBytes(&args, sizeof(args), 1);
+                // The motion blur's focus and strength (resolve's smeared).
+                enc->setFragmentBytes(&lensArgs, sizeof(lensArgs), 2);
+                counters.copiedBytes += sizeof(lensArgs);
                 const auto glass = glassUniforms(frame, materials.cabin);
-                enc->setFragmentBytes(&glass, sizeof(glass), 2);
+                enc->setFragmentBytes(&glass, sizeof(glass), 3);
                 enc->setFragmentTexture(glassCaps.get(), 2);
                 enc->setFragmentTexture(slot.glass.field.get(), 3);
                 enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
@@ -903,6 +907,7 @@ struct Renderer::Impl : gpu::Resources {
             return true;
         collect(index);
         captureMetrics = slot.counters;
+        captureBlur = optics::blurFor(frame, w, h);
         Picture capture{w, h, Bytes(size_t(w) * h * 4)};
         target->getBytes(capture.rgba.data(), w * 4, MTL::Region(0, 0, w, h), 0);
         for (size_t i = 0; i < capture.rgba.size(); i += 4)
@@ -1058,7 +1063,8 @@ Json Renderer::captureReport() const {
             {"glassPasses", stats.glassPasses},
             {"candidates", stats.candidates},
             {"visible", stats.visible},
-            {"triangles", stats.triangles}};
+            {"triangles", stats.triangles},
+            {"optics", {{"blur", optics::describe(impl->captureBlur)}}}};
 }
 bool Renderer::unifiedMemory() const {
     return impl->device->hasUnifiedMemory();

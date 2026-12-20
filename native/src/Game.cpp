@@ -60,11 +60,16 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
+                                          {"blur", Action::Blur},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
                                           {"mapSearch", Action::MapSearch},
                                           {"startHere", Action::StartHere},
+                                          {"wideMap", Action::WideMap},
+                                          {"mapHere", Action::MapHere},
+                                          {"setDestination", Action::SetDestination},
+                                          {"warpHere", Action::WarpHere},
                                           {"rainGlass", Action::RainGlass}};
 
 namespace {
@@ -219,6 +224,10 @@ void Game::say(string text, bool alert, float duration) {
     warn = alert;
 }
 void Game::setScreen(Screen next) {
+    // 広域地図 reopens at the zoom it was left at, a search's zoom-in included (wideMap.ts keeps its view).
+    const bool leavesWideMap = screen == Screen::WideMap && next != Screen::WideMap;
+    if (leavesWideMap)
+        wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
@@ -320,6 +329,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     stops.clear();
     replay.clear();
+    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
+    signalLaw.forgetLane();
     if (relocate) {
         if (arrival)
             resetOnRoad(arrival);
@@ -346,7 +357,7 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     }
     if (prefs.traffic)
         traffic.reset(*city, trafficPlayer(), environment.buses);
-    replan();
+    replan(true);
     environmentUpdate();
 }
 void Game::reset(Point p, Point dir) {
@@ -379,12 +390,14 @@ void Game::resetOnRoad(const Match& spawn) {
         traffic.reset(*city, trafficPlayer(), environment.buses);
     stops.clear();
     guide = Guidance{};
+    forgetSignals();
     overspeed = wrongWay = illegalLane = reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
         replan();
     environmentUpdate();
+    settleView();
 }
 void Game::nextDay() {
     // Why not the Web's jump to 08:00 of the next day: without the running clock the hour is the
@@ -398,6 +411,7 @@ void Game::nextDay() {
     stopGuide();
     tickets.clear();
     violations.clear();
+    forgetSignals();
     record.points = record.fines = penalty = 0;
     dayDistance = parkingTime = 0;
     accident.reset();
@@ -537,6 +551,9 @@ void Game::action(Action a, int n) {
     case StartMap:
         openStartMap();
         break;
+    case WideMap:
+        openWideMap();
+        break;
     case Stations:
         stations = !stations;
         setQuery(query);
@@ -578,7 +595,7 @@ void Game::action(Action a, int n) {
         break;
     case Phone:
         if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book("携帯電話使用", 3, 18000);
+            book(charge(law::Kind::phone));
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -689,6 +706,9 @@ void Game::action(Action a, int n) {
     case ResetView:
         orbit = tilt = 0;
         zoom = 1;
+        // The orbit is not part of viewMode, so the jump back would read as a turn and smear the
+        // street sideways for half a second; a view put back at once is a cut, as a camera switch is.
+        settleView();
         break;
     case Paint:
         prefs.paint = (prefs.paint + 1) % int(std::size(paints));
@@ -712,6 +732,10 @@ void Game::action(Action a, int n) {
     case RainGlass:
         // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
         prefs.rainGlass = !prefs.rainGlass;
+        break;
+    case Blur:
+        // The row's own order: 強 → 弱 → なし → 強.
+        prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
@@ -749,8 +773,16 @@ void Game::action(Action a, int n) {
         break;
     case Pay:
     case Appear: {
-        const int price = penalty == 3 ? 18000 : 15000;
-        book("放置駐車", a == Appear ? penalty : 0, price, 0);
+        auto ticket = charge(penalty == 3 ? law::Kind::parkingNoStop : law::Kind::parking);
+        if (a == Pay) {
+            // chargeOwner: the 放置違反金 is the owner's, without points.
+            const string act = "放置駐車違反";
+            const auto what =
+                ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
+            ticket.name = "放置違反金（" + what + "）";
+            ticket.points = 0;
+        }
+        book(ticket, 0);
         penalty = 0;
         parkingTime = 0;
         walking = false;
@@ -1036,6 +1068,7 @@ void Game::save(const fs::path& path) const {
                  {"muted", prefs.muted},
                  {"quality", prefs.quality},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
+                 {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1084,6 +1117,9 @@ void Game::restore(const fs::path& path) {
         const auto bloom = dict.value("bloom", string());
         const bool knownBloom = optics::bloomIndex(bloom) >= 0;
         p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
+        const auto blur = dict.value("motionBlur", string());
+        const bool knownBlur = optics::blurIndex(blur) >= 0;
+        p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);

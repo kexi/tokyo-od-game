@@ -1,0 +1,14 @@
+{"op":"start","requestId":"start"}
+{"op":"configure","traffic":false,"time":"day","weather":"clear"}
+{"op":"expect","path":"/date","eq":"2026-06-15"}
+{"op":"expect","path":"/dayOfYear","eq":165}
+{"op":"inspect","trees":true,"radius":400,"requestId":"june"}
+{"op":"configure","date":"2026-01-25","requestId":"to-january"}
+{"op":"expect","path":"/dayOfYear","eq":24}
+{"op":"inspect","trees":true,"radius":400,"requestId":"january"}
+{"op":"configure","date":"2026-11-23","requestId":"to-ginkgo-yellow"}
+{"op":"expect","path":"/dayOfYear","eq":326}
+{"op":"inspect","trees":true,"radius":400,"requestId":"november"}
+{"op":"configure","date":"2028-02-29","requestId":"to-leap-day"}
+{"op":"expect","path":"/dayOfYear","eq":59}
+{"op":"shutdown"}
