@@ -138,6 +138,7 @@ export type PublicValue<T> = { readonly value: T; readonly source: string; reado
  * (no note of how it is measured; taken as the body's height)・車体幅 2,580・全幅 2,647 (車側灯間最大幅).
  * 1000形: 全高 4,757, measured from the top of the bogie (inside the track girder) to the underside of
  * the 振れ止め車輪, so it is not the height the car hangs below the girder; it is the upper bound of it.
+ * 0形: 全長 15,400 (a car's share of the coupled set) and 車体長 14,800; 最高運転速度 65 km/h.
  */
 export const MONORAIL_CAR: PublicValue<{
   /** 0形 全高 (taken as the body's height: the infobox does not say how it is measured). */
@@ -145,10 +146,23 @@ export const MONORAIL_CAR: PublicValue<{
   bodyWidth: number;
   maxWidth: number;
   fullHeight1000: number;
+  /** 0形 全長 (a car of the 2-car set, coupled end to coupled end) and 車体長. */
+  length: number;
+  bodyLength: number;
+  /** 0形 最高運転速度 (m/s). */
+  maxSpeed: number;
 }> = {
-  value: { bodyHeight: 3.085, bodyWidth: 2.58, maxWidth: 2.647, fullHeight1000: 4.757 },
+  value: {
+    bodyHeight: 3.085,
+    bodyWidth: 2.58,
+    maxWidth: 2.647,
+    fullHeight1000: 4.757,
+    length: 15.4,
+    bodyLength: 14.8,
+    maxSpeed: 65 / 3.6,
+  },
   source:
-    "ja.wikipedia.org「千葉都市モノレール0形電車」の基本情報（全高 3,085 mm、測り方の注記なし・車体幅 2,580 mm・全幅 車側灯間最大幅 2,647 mm）、「千葉都市モノレール1000形電車」（全高 4,757 mm、台車最上部から振れ止め車輪下面）",
+    "ja.wikipedia.org「千葉都市モノレール0形電車」の基本情報（全高 3,085 mm、測り方の注記なし・車体幅 2,580 mm・全幅 車側灯間最大幅 2,647 mm・全長 15,400 mm・車体長 14,800 mm・2両編成・最高運転速度 65 km/h）、「千葉都市モノレール1000形電車」（全高 4,757 mm、台車最上部から振れ止め車輪下面）",
   readAt: "2026-12-19",
 };
 
@@ -231,4 +245,69 @@ export const STATION_ROOF_GAP: Assumption<number> = {
   verified: false,
   reason:
     "仮定。懸垂式の駅では軌道桁が駅の屋根の骨組みから吊られる。骨組みと吊り金具の分として MONORAIL_PIER の hanger より少し大きく置いた",
+};
+
+/**
+ * The paint of the monorail's girders and piers (railViaductStyles.ts MONORAIL_STYLE.finish), as vertex
+ * colours (linear 0–1): the faces each get their own tone, the girder's sides grade darker toward
+ * their lower edge, and each span is a little lighter or darker than the next.
+ */
+export const MONORAIL_PAINT: Assumption<{
+  /** The girder's sides at their upper edge, and its top (dust settles on it). */
+  side: readonly [number, number, number];
+  top: readonly [number, number, number];
+  /** The girder's underside either side of the slot, and the pier arm's underside. */
+  soffit: readonly [number, number, number];
+  /** The pier columns and the arm's sides. */
+  pier: readonly [number, number, number];
+  /** The pier columns' base, up to `baseBand` m over the ground (splash and grime). */
+  pierBase: readonly [number, number, number];
+  baseBand: number;
+  /** How much darker a side is at its lower edge than at its upper (0–1). */
+  grime: number;
+  /** ± share each span (`spanLength` m along the girder) is lighter or darker by. */
+  variation: number;
+  spanLength: number;
+}> = {
+  value: {
+    side: [0.5, 0.505, 0.495],
+    top: [0.42, 0.42, 0.41],
+    soffit: [0.28, 0.275, 0.265],
+    pier: [0.5, 0.5, 0.49],
+    pierBase: [0.36, 0.355, 0.345],
+    baseBand: 2.6,
+    grime: 0.22,
+    variation: 0.07,
+    spanLength: 30,
+  },
+  verified: false,
+  reason:
+    "仮定（見た目の規則）。参照写真（.qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg・ekimae-odori-1.jpg）で、桁と支柱は明るい灰白の塗装、桁の下面は日陰で一段暗く少し茶色がかり、側面の下の縁に汚れが溜まり、支柱の足元 2〜3 m は濃い灰の帯になっていた。値は前の 0.8（白く飛んだ）から、在来線のコンクリート（0.66）より暗い所へ下げた。画面の昼の日なたの支柱の画素を JPG で測り、0.56 では 225 前後で参照写真の日なたの柱（約 195）より明るかったので 0.5 にした。スパンごとの濃淡は塗り替えの時期の違いの目安",
+};
+
+/** Bogie centre to bogie centre of a monorail car (the car is posed on the track from these two points). */
+export const MONORAIL_BOGIE: Assumption<number> = {
+  value: 9.0,
+  verified: false,
+  reason:
+    "未確認。0形の台車中心間距離は記事に無かった（2026-12-19）。車体長 14.8 m（公表値）の約 6 割として置いた。曲線で車体が軌道桁からはみ出す量（弦の中点のずれ）だけに効く",
+};
+
+/**
+ * How the monorail's trains run in the game (monorailTrainPlan.ts): a 2-car set every `headway` s on
+ * each track, `cruise` between stations, `accel` / `decel`, a `dwell` at each station (the drawn
+ * station roofs, M4), and drawn only within `near` m of the camera.
+ */
+export const MONORAIL_SERVICE: Assumption<{
+  headway: number;
+  cruise: number;
+  accel: number;
+  decel: number;
+  dwell: number;
+  near: number;
+}> = {
+  value: { headway: 150, cruise: 12.5, accel: 0.9, decel: 1.0, dwell: 25, near: 1200 },
+  verified: false,
+  reason:
+    "仮定（ゲームの見せ方）。実際の運転間隔は確かめていない（昼間は 10 分前後の目安）。それでは読み込む 3×3 タイル（約 1.5 km）にほとんど車がいないので、2 分半おきに縮めた。巡航 45 km/h は最高運転速度 65 km/h（公表値、MONORAIL_CAR）より下、加減速は鉄道の常用（約 3.3〜3.6 km/h/s）の目安、停車 25 秒も目安",
 };

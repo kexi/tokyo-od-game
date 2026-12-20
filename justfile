@@ -444,6 +444,7 @@ make-textures:
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
     uv run scripts/textures/port_tower_textures.py
+    uv run scripts/textures/chiba_castle_textures.py
     just make-expressway-textures
     just make-entrance-textures
     just make-signboard-textures
@@ -492,6 +493,10 @@ fetch-sign-law-table:
 # 大型路線バス（ノンステップ）を Blender CLI でモデリングし public/models/bus.glb を書き出す
 make-bus-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/bus.py -- public/models/bus.glb
+
+# 懸垂式モノレールの車（千葉都市モノレール 0形の形、架空の塗装）を Blender CLI でモデリングし public/models/monorail_car.glb を書き出す（preview を渡すと見本のレンダーも書く）
+make-monorail-car-model preview="":
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/monorail_car.py -- public/models/monorail_car.glb {{ preview }}
 
 # 10t 級 3 軸ウイング車と 8t 増トン平ボディ車を Blender CLI でモデリングし public/models/truck10t.glb・truck8t.glb を書き出す
 make-truck-model:
@@ -617,6 +622,10 @@ make-guide-data:
 # 道路以外の地面の素材を選ぶ OSM の土地利用（公園・芝生・運動場・駐車場・墓地・鉄道用地など）を public/data/landuse に書き出す（just fetch-regs のキャッシュ .cache/osm/kanto-latest.osm.pbf を読むだけで取得しない。OSM_FILE=<pbf> で別の抽出）
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
+
+# 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-woods *args:
+    pnpm exec tsx scripts/woods.ts {{ args }}
 
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
