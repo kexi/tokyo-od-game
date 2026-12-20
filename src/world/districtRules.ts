@@ -6,6 +6,7 @@
 //
 // Everything below the PLATEAU code lists is an assumption of this game (what a Tokyo street looks
 // like), not a survey: see knowledge/district-rules.md.
+import { STATION_MIN_HEIGHT_M } from "./stationFacade";
 import {
   SECOND_COLUMN_SHARE,
   SIGNBOARD_MAX_HEIGHT,
@@ -29,10 +30,13 @@ export const STYLES = [
 export type Style = (typeof STYLES)[number];
 export const S = Object.fromEntries(STYLES.map((name, i) => [name, i])) as Record<Style, number>;
 
-/** What goes on behind a window, which decides when it is lit and how. */
-export type WindowUse = "office" | "home" | "mixed" | "shop" | "works";
+/**
+ * What goes on behind a window, which decides when it is lit and how. `station`: a station building
+ * (駅ビル), whose walls the shader draws in its own bands (facade.ts stationFront, stationFacade.ts).
+ */
+export type WindowUse = "office" | "home" | "mixed" | "shop" | "works" | "station";
 /** Index order of the uses in the shader (and in the lit-share uniform). */
-export const USES: readonly WindowUse[] = ["office", "home", "mixed", "shop", "works"];
+export const USES: readonly WindowUse[] = ["office", "home", "mixed", "shop", "works", "station"];
 /** Use behind each style's windows, in STYLES order (brick: low-rise flats): a building without a record. */
 export const USE_OF_STYLE: readonly WindowUse[] = [
   "office",
@@ -49,6 +53,11 @@ export const USE_OF_STYLE: readonly WindowUse[] = [
  * bldg:usage as the tiles spell it (PLATEAU's code list Building_usage, decoded to its names in the
  * b3dm batch tables and the 3D Tiles 1.1 property tables alike). Index 0: no value. A label not in
  * the list reads as 0 too (usageCode), so a new label falls back to the height rule, not to a guess.
+ * The last, 駅舎, is not PLATEAU's: buildingRecords.ts puts it in place of the usage when the
+ * building's gml:name names a station (stationFacade.ts isStationName), as a station building's
+ * usage is 業務施設 (千葉駅), 商業施設 (新宿駅) or 運輸倉庫施設 (渋谷駅) and none of them says "station".
+ * Why in the usage byte and not a column of its own: the records cross to the façade worker by
+ * their arrays (buildingFacadeCompute.ts), and the roofs, signs and kerbside read the same byte.
  */
 export const USAGES = [
   "",
@@ -70,6 +79,7 @@ export const USAGES = [
   "防衛施設",
   "その他",
   "不明",
+  "駅舎",
 ] as const;
 export type Usage = (typeof USAGES)[number];
 const USAGE_CODE = new Map<string, number>(USAGES.map((name, i) => [name, i]));
@@ -394,6 +404,17 @@ export function storeyHeight(tallM: number, storeys: number): number {
  * deterministic random numbers (0 ≤ r < 1), so the same building looks the same in every tile.
  */
 export function facadeRule(facts: BuildingFacts, rStyle: number, rShop: number): FacadeRule {
+  // A station building: its own bands in metres (the texture's storeys), no shop front (its
+  // concourse is the first storey), the curtain wall's layer for the far skyline's glass.
+  // Why below STATION_MIN_HEIGHT_M by height: a low named feature is a roof or an entrance.
+  const isStation = USAGES[facts.usage] === "駅舎" && facts.tallM >= STATION_MIN_HEIGHT_M;
+  if (isStation)
+    return {
+      style: S.office_glass,
+      use: USES.indexOf("station"),
+      shopFront: false,
+      storeyM: TEXTURE_STOREY_M,
+    };
   const storeyM = storeyHeight(facts.tallM, facts.storeys);
   const isTallEnough = facts.tallM >= SHOP_MIN_HEIGHT_M;
   const isQuietZone = QUIET_ZONES.has(facts.zone);
