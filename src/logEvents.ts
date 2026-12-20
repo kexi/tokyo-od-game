@@ -648,11 +648,12 @@ export const LOG_EVENTS = {
     durationMs: z.number(),
   }),
   /**
-   * The stations whose 駅前広場 is lit at night (src/world/stationLight.ts stationTier): terminals
-   * of three operators or more and JR hubs (`terminal`, `major`, JIS 交通量大) and the other surface
-   * stations (`general`); subway stops have none.
+   * The 駅前広場 lit at night (src/world/stationLight.ts, public/data/station-plazas.json): the areas,
+   * the stations they belong to, and those stations by class (stationTier: terminals of three
+   * operators or more and JR hubs, `terminal`, `major`, JIS 交通量大; the other surface stations,
+   * `general`).
    */
-  station_plazas_set: info({ terminal: count, major: count, general: count }),
+  station_plazas_set: info({ areas: count, stations: count, terminal: count, major: count, general: count }),
   street_lights_placed: info({
     lamps: count,
     sodium: count,
@@ -2260,6 +2261,29 @@ export const LOG_EVENTS = {
     rssMb: z.number(),
   }),
   /** scripts/chain-spots.ts wrote public/data/chainspots.json: rows by made-up chain, those with an outline. */
+  /**
+   * scripts/station-plazas.ts wrote public/data/station-plazas.json: the rows by kind, the areas left
+   * out (below the street, too small, no station's radius holding enough of them, broken rings), the
+   * bus-bay outlines, the pieces merged into another (mergeCloseAreas), and the terminals and JR
+   * hubs left with no plaza.
+   */
+  station_plazas_written: info({
+    file: z.string(),
+    regions: z.array(z.string()),
+    rows: count,
+    stations: count,
+    stationsLit: count,
+    kinds: z.record(z.string(), count),
+    areas: count,
+    belowStreet: count,
+    small: count,
+    unplaced: count,
+    broken: count,
+    busBays: count,
+    merged: count,
+    hubsDark: z.array(z.string()),
+    durationS: z.number(),
+  }),
   chain_spots_written: info({
     file: z.string(),
     items: count,
