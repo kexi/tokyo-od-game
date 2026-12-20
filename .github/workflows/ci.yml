@@ -50,6 +50,18 @@ jobs:
         run: nix flake check
       - name: Build the app and check driving, JSON schemas and replay
         run: nix develop .#mac --command just test-mac
+      # A capture check that fails on the runner but passes on a Mac is read from these frames.
+      - name: Keep the optics captures when the checks fail
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: optics-test
+          path: |
+            .cache/mac/build/optics-test
+            .cache/mac/build/.qa/mac/api/**/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Analyze native code
         run: nix develop .#mac --command just lint-mac
       - name: Verify the packaged application
