@@ -9,6 +9,14 @@ generated: { by: claude-opus-5-5, at: 2026-12-13T06:00:00+09:00 }
 verified:
   - { by: process:vitest, at: 2026-12-13T07:12:00+09:00 }
   - { by: process:headless-chrome-cdp, at: 2026-12-13T07:05:00+09:00 }
+  - {
+      by: "process:drive-tests checkFarLights・checkFarStream（Mac 版の計画）",
+      at: 2026-12-20T21:55:00+09:00,
+    }
+  - {
+      by: "process:out/drive --script native/tests/farlights.jsonl + CheckFarLights.cmake",
+      at: 2026-12-20T21:57:00+09:00,
+    }
 sources:
   - id: code
     resource: "src/world/farLights.ts・farLightsPlan.ts・farLightsRoads.ts・farLightsData.ts・farLightsAssumptions.ts、scripts/far-roads.ts、tests/farLights.test.ts（2026-12-13）"
@@ -29,6 +37,10 @@ sources:
   - id: perf
     resource: "ヘッドレス Chrome（M2 Max、1920×1080、最高、--disable-frame-rate-limit）で、レインボーブリッジの上から北の同じ構図を 3 秒ずつ入・切の順を入れ替えて比べた（2026-12-13、コミットしていない計測スクリプト）"
     title: フレーム時間
+    author: claude-opus-5-5
+  - id: mac
+    resource: "native/FarLightRules.cmake・native/src/FarLights.hpp・FarLights.cpp、Catalog::farPaths（City.cpp）、Scene::prepareLighting（Geometry.cpp）、Game::farLights と tick（Driving.cpp）、native/tests/Tests.cpp の checkFarLights・checkFarStream、native/tests/farlights.jsonl（2026-12-20）"
+    title: Mac 版の計画（GPU なし）
     author: claude-opus-5-5
   - id: views
     resource: "just shoot-views farlights（scripts/qa/views/farlights.json）"
@@ -123,6 +135,24 @@ Why not:
 - 一般道の橋の高さは OSM の layer × 6 m。
 - 灯火の大きさ（半径 1.1 m・0.8 m）と明るさ（9・4）、1.3 px と 0.1 の下限、道路から目の方へ寄せる量は、画面で見て選んだ。出始めの 600 m は AI の車の `FAR` から、850 m は仮定。
 
+# Mac 版（計画まで）
+
+Mac 版は枠の計画と流れの位相までを C++ に移した（描画は次の段）。値はすべて Web の TS から configure 時に読む（`native/FarLightRules.cmake` → `FarLightRules.hpp`）。[^mac]
+
+| 項目     | Web                                                    | Mac                                                                               | 違う理由                                                                                                                                                       |
+| -------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 置き直し | 600 m 動くか地面が変わって 1.5 秒で、2 ms ずつ         | 街（`Scene`）を作るたびに 1 回、中心から 8,600 m（REACH_M.full + REBUILD_M）      | Mac は 238 m（デスクトップ）・300 m（API）で街と `Scene` を作り直すので、プレイヤーは常に中心から 600 m の余白の内。`Scene` はワーカーで作るので分割も要らない |
+| 置く場所 | `FarLights` が持つ                                     | `Scene::prepareLighting`（`Scene::farLights`）                                    | API は先に Inspect の `Scene` を作り、撮る時に照明を足すことがある。どちらの道もここを 1 回通る。2 経路の比較と verify も `Scene` を直接作る                   |
+| 都市高速 | `?expressway` の時だけ                                 | 常に読む（`data/expressway` の番号のタイル全部）                                  | Mac は床版を常に描く                                                                                                                                           |
+| 高さ     | 描かれている地面（遠くは持ち上げた遠い地面）、楕円体高 | `City::ground`（読み込んだ DEM。外は端の値、オフラインは 0）、床版は station の z | Mac の高さは T.P. のまま。遠い地面はまだ無いので持ち上げ（`raise`・`kind` の端数）は 0                                                                         |
+| 位置     | `LocalFrame.toLocal`                                   | `project(lon, lat)`                                                               | 街と同じメートル。道のり・到達・左の向きは Web と同じ式（LAT_M と LON_M·cos）で数えるので、枠の番号は Web と一致する。東西の長さは Mac の方が 0.1 % 長い       |
+| 暗さ     | `darkness(nightFactor, isRaining)`                     | `Daylight::night` + 雨なら `RAIN_DARKNESS`                                        | 雨は `isRaining`（雨量の係数 0.15 超え、自動の灯火と同じ）。Mac の雨は量なので、ごく弱い観測値では空に任せる                                                   |
+| 位相     | `FarLights` が毎フレーム足す                           | `Game::farGone`（double）を tick で足す                                           | 撮影 1 枚・2 経路の比較で同じ車にするため。float だと 4096 近くで 1 ulp が 1 tick の進み（夜の一般道）の約 7 分の 1 になり、進みが丸まる                       |
+
+- 光っていない時（昼、雨の昼）は Web と同じく流れを止める。
+- 枠: 東京駅の街で 65,211（3.1〜3.8 ms、ログ `far_lights_laid`）。23 区を 0.04° おき（7 × 8 か所）に数えた最大は 66,967（上限 72,000）、簡易の到達で 25,798（上限 30,000）。`roads.json` は千葉市中央区を足して 971 本、都市高速のタイルは 11 枚。
+- API の `state.farLights` は `lit`・`reachM`・`fill`（CPU の値）。
+
 # 残る課題
 
 - **都市高速は、ゲームにデータのある区間だけ**（1 号羽田線・都心環状線の南側・11 号台場線・橋の下層）。湾岸線、3〜7 号線、中央環状線は、道路そのものがこのリポジトリのデータに無い。OSM の抽出（`.cache/osm`）から中心線だけを同じ形のファイルに足せば光らせられるが、床版の無い所に光だけが浮くので、距離で分けるかを決める必要がある。
@@ -146,3 +176,5 @@ Why not:
 [^three-attributes]: 頂点バッファを送り直す条件
 
 [^perf]: フレーム時間
+
+[^mac]: Mac 版の計画（GPU なし）

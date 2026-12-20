@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.24)
+# What the far lights' plan guarantees on a real start (farlights.jsonl): the state says lit at night and
+# out by day (in the rain too: the rain's darkness stays under DARK_BAND.from), with 21:15's fill; the
+# scene the capture lights lays at least 5,000 slots round Tokyo Station and drops none (MAX_SLOTS.full
+# holds the busiest place in the wards). Both the requests' answers and the log follow their schemas.
+# Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
+if(NOT RESULTS)
+    set(dir "${CMAKE_CURRENT_BINARY_DIR}/farlights-test")
+    file(MAKE_DIRECTORY "${dir}")
+    execute_process(COMMAND "${APP}" --script "${CMAKE_CURRENT_LIST_DIR}/farlights.jsonl" --logs "${dir}/logs"
+        OUTPUT_FILE "${dir}/results.jsonl" ERROR_FILE "${dir}/events.stderr" COMMAND_ERROR_IS_FATAL ANY)
+    set(RESULTS "${dir}/results.jsonl")
+    set(LOG "${dir}/logs/latest.jsonl")
+endif()
+execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FATAL ANY)
+
+file(STRINGS "${RESULTS}" rows ENCODING UTF-8)
+set(captured OFF)
+foreach(row IN LISTS rows)
+    string(JSON ok GET "${row}" ok)
+    string(JSON op GET "${row}" op)
+    if(NOT ok)
+        message(FATAL_ERROR "Failed ${op}: ${row}")
+    endif()
+    if(op STREQUAL "capture")
+        set(captured ON)
+    endif()
+endforeach()
+if(NOT captured)
+    message(FATAL_ERROR "The scenario never captured, so no scene laid the lights")
+endif()
+
+file(STRINGS "${LOG}" laid REGEX "\"event\":\"far_lights_laid\"")
+if(NOT laid)
+    message(FATAL_ERROR "No scene laid the far lights (far_lights_laid)")
+endif()
+foreach(line IN LISTS laid)
+    string(JSON slots GET "${line}" slots)
+    string(JSON dropped GET "${line}" dropped)
+    if(slots LESS 5000 OR NOT dropped EQUAL 0)
+        message(FATAL_ERROR "The far lights must lay 5,000 slots or more round the start and drop none: ${line}")
+    endif()
+endforeach()
+file(STRINGS "${LOG}" failed REGEX "\"event\":\"far_lights_failed\"")
+if(failed)
+    message(FATAL_ERROR "The far lights' roads must read: ${failed}")
+endif()

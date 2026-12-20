@@ -61,7 +61,9 @@ export type LightPath = {
 
 const DEG = Math.PI / 180;
 const LAT_M = 110_950;
-const lonMetres = (lat: number) => 111_320 * Math.cos(lat * DEG);
+/** Metres per degree of longitude on the equator (lonMetres scales it by the latitude's cosine). */
+const LON_M = 111_320;
+const lonMetres = (lat: number) => LON_M * Math.cos(lat * DEG);
 
 function pathOf(
   id: number,

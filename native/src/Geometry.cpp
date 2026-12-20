@@ -1084,6 +1084,10 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     for (const auto site : mapSites)
         guideImages.push_back(paintAreaMap(city, catalog, site));
     coverage = sky::coverage(city, catalog, skyCenter);
+    // Here, not in the constructor: the API may build an Inspect scene first and light it for a capture
+    // later, and both ways end here once.
+    farLights = far::layAround(catalog.farPaths(), city.center,
+                               [&](Point p) { return std::optional(city.ground(p)); });
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
     Builder(*this, city, catalog, materials).build();

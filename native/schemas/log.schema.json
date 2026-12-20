@@ -576,6 +576,31 @@
     "durationUs": {
       "type": "integer"
     },
+    "slots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots laid out (one quad each)."
+    },
+    "dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots that did not fit the buffer (MAX_SLOTS)."
+    },
+    "unplaced": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' places within reach without known ground."
+    },
+    "reachM": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Metres from the player the far lights are drawn to (the slots reach REBUILD_M beyond)."
+    },
+    "paths": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' roads and decks whose box comes within reach."
+    },
     "geometryBytes": { "type": "integer", "minimum": 0 },
     "prepareUs": { "type": "integer", "minimum": 0 },
     "layers": {
@@ -1267,6 +1292,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["far_lights_laid"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["slots", "dropped", "unplaced", "paths", "reachM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["tree_species_read"]
         },
         "level": {
@@ -1554,6 +1590,7 @@
         "event": {
           "enum": [
             "tile_skipped",
+            "far_lights_failed",
             "ward_failed",
             "plateau_failed",
             "amedas_failed",

@@ -694,6 +694,36 @@
           "required": ["bloom", "blur", "flare"],
           "additionalProperties": false
         },
+        "farLights": {
+          "type": "object",
+          "description": "The far traffic's lights the hour and the weather give, from the CPU (farLights.ts update)",
+          "properties": {
+            "lit": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How far on the lights are: the night factor (rain adds RAIN_DARKNESS) over DARK_BAND"
+            },
+            "reachM": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Metres from the player the lights are drawn to (REACH_M)"
+            },
+            "fill": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Share of a lane's slots holding a car at the hour: [streets, expressways] (streamAt)"
+            }
+          },
+          "required": ["lit", "reachM", "fill"],
+          "additionalProperties": false
+        },
         "accident": {
           "type": "boolean"
         },
@@ -745,6 +775,7 @@
         "inputs",
         "options",
         "optics",
+        "farLights",
         "accident",
         "tripCount",
         "weekday",

@@ -6,6 +6,7 @@
 #include "Traffic.hpp"
 #include <chrono>
 #include <ctime>
+#include <regex>
 #include <unordered_set>
 
 namespace tokyo {
@@ -756,6 +757,50 @@ const vector<atlas::IntRing>& Catalog::wardOutline() const {
         outline = edges.rings();
     });
     return outline;
+}
+const vector<far::LightPath>& Catalog::farPaths() const {
+    std::call_once(farRead, [this] {
+        vector<far::LightPath> streets;
+        try {
+            const auto file = readJson(root / "data/farlights/roads.json");
+            vector<far::RoadRow> rows;
+            for (const auto& r : file.at("roads"))
+                rows.push_back({r.at(0).get<int>(), r.at(1).get<int>() == 1, r.at(2).get<vector<long long>>(),
+                                r.at(3).get<vector<int>>()});
+            const auto roads = far::readRoads(file.at("version").get<int>(), rows);
+            if (roads)
+                streets = far::streetPaths(*roads);
+            else
+                log("far_lights_failed", {{"reason", "another version of data/farlights/roads.json"}});
+        } catch (const std::exception& e) {
+            // The decks still carry lights: the Web, too, goes on without the file.
+            log("far_lights_failed", {{"reason", e.what()}});
+        }
+        // Every tile, sorted, as the Web's tests read them; meta.json, ledger.json and report.json
+        // share the folder.
+        vector<fs::path> tiles;
+        for (const auto& entry : fs::directory_iterator(root / "data/expressway")) {
+            const auto name = entry.path().filename().string();
+            const bool tile = std::regex_match(name, std::regex(R"(\d+-\d+\.json)"));
+            if (tile)
+                tiles.push_back(entry.path());
+        }
+        std::sort(tiles.begin(), tiles.end());
+        vector<far::DeckChunk> chunks;
+        for (const auto& path : tiles) {
+            // Why a named copy: a range over a member of a temporary would outlive it (before C++23).
+            const auto tile = readJson(path);
+            for (const auto& c : tile.at("chunks"))
+                chunks.push_back({c.at("run").get<string>(), c.at("cls").get<string>(),
+                                  c.at("structure").get<string>(), c.at("k").get<int>(),
+                                  c.at("lanes").get<int>(), c.at("st").get<vector<double>>()});
+        }
+        // Why the decks always, where the Web lights them only with ?expressway: the Mac always draws them.
+        farLightPaths = far::deckPaths(chunks, int(streets.size()));
+        farLightPaths.insert(farLightPaths.end(), std::make_move_iterator(streets.begin()),
+                             std::make_move_iterator(streets.end()));
+    });
+    return farLightPaths;
 }
 const Town* Catalog::town(Point p) const {
     for (const auto& t : towns)
