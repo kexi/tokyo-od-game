@@ -2613,6 +2613,7 @@ int main(int argc, char** argv) try {
     checkBlankTerrain();
     checkJunctions();
     checkSidewalkPlan();
+    checkPoles();
     checkCity(catalog, {});
     checkClockApi(catalog);
     if (argc >= 3) {
