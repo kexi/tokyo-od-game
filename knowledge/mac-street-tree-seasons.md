@@ -60,6 +60,14 @@ verified:
       by: "process:影のパスだけ畳みを外した写しとの 1 月 25 日の昼の画素の差（Pillow、差 8 以上の画素を数え、差の画像を目で確かめた）",
       at: 2026-12-20T06:00:00Z,
     }
+  - {
+      by: "process:just check-mac-seasons（CheckSeasonsCapture.cmake）。Drive.metal の folded() を常に false・prepare の葉の tint を外す・cast から placed() を外す 3 通りのビルドで、それぞれ落葉・6 月の緑・木の脇の日当たりの検査で落ちることを確かめて戻した",
+      at: 2026-12-20T07:30:00Z,
+    }
+  - {
+      by: "process:TreeRules.cmake が ADDED_SIZE と textSeed の本体を読む（ビルドの TreeRules.hpp に addedSizeLeast 0.85・addedSizeRange 0.3）。vitest tests/streetTrees・streetTreeData と tsc",
+      at: 2026-12-20T07:30:00Z,
+    }
 sources:
   - id: web
     resource: src/world/streetTreeSeason.ts（TOKYO_PHENOLOGY・SEASONS・leavesOn）、src/world/streetTreeKinds.ts（TABLE・OTHER）、src/world/streetTreeAssumptions.ts（ADDED_SPECIES・BARK）、src/world/streetTreePlan.ts（addedRow）、src/world/streetTrees.ts（TWIGS_UNDER・葉の tint）、src/gpu/math/color.ts（setHex はリニアに直す）を読んだ（2026-12-19）
@@ -77,7 +85,7 @@ sources:
     title: Web と Mac の答えの突き合わせ
     author: claude-opus-5-5
   - id: capture
-    resource: native/tests/seasons-capture.jsonl（GPU が要るので ctest の外。保存した地図 .qa/mac/tiles で 6 日付と夕方を撮る）
+    resource: native/tests/seasons-capture.jsonl と native/tests/CheckSeasonsCapture.cmake（GPU が要るので ctest の外で just check-mac-seasons。同梱の地図で 6 日付と夕方を撮り、丸の内のいちょうの並木の 3 日付を measure で測る。12b の 1 回目の撮影は保存した地図 .qa/mac/tiles）
     title: 季節の撮影
     author: claude-opus-5-5
   - id: harness
@@ -127,7 +135,13 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 
 # TS 側で名前を付けた数
 
-式の中のリテラルを cmake の正規表現で読むより名前付きの定数にする方針（items-decisions）で、値を変えずに 2 つ名前を付けた。`streetTreeSeason.ts` の `OWN_DAYS_STRIDE = 7.31`（木の番号から自分の日のずれを出す倍率）と、`streetTrees.ts` の `OWN_SHADE_STRIDE = 13.7`（葉と樹皮の濃さのずれの倍率、BARK.spread と組む）。vitest（streetTrees・streetTreeData の 69 件）と tsc を通した。[^web]
+式の中のリテラルを cmake の正規表現で読むより名前付きの定数にする方針（items-decisions）で、値を変えずに名前を付けた。
+
+- 12a: `streetTreeSeason.ts` の `OWN_DAYS_STRIDE = 7.31`（木の番号から自分の日のずれを出す倍率）と、`streetTrees.ts` の `OWN_SHADE_STRIDE = 13.7`（葉と樹皮の濃さのずれの倍率、BARK.spread と組む）。
+- 12b: `streetTreePlan.ts` の `ADDED_STREET_GRID = { lon: 0.008, lat: 0.0065 }`（名前の無い道の近所の格子）、`streetTrees.ts` の `LEAF_LIGHT = { least: 0.2, range: 0.8, gain: 1.3 }`（葉の札の明るさ）、`streetTreePlan.ts` の `ADDED_SIZE = { least: 0.85, range: 0.3 }`（補いの並木の大きさ、樹種の中央値 × 0.85〜1.15。12b のレビューで Geometry.cpp にリテラルを写していたのが見つかった）。ADDED_SIZE は値に加えて `const size = ADDED_SIZE.least + ADDED_SIZE.range * seed;` の使い方も cmake が一字一句確かめる（名前が残って式から外れても黙らないため）。
+- 名前を付けられない式: Mac は Web の textSeed（FNV-1a を UTF-16 の符号単位に掛けて 1 回畳む）と同じ式を Seasons.cpp に持つ。値の表ではないので、cmake が streetTreePlan.ts の textSeed の本体の 3 行（初期値 `0x811c9dc5`、`Math.imul(h ^ text.charCodeAt(i), 0x01000193)`、`((h ^ (h >>> 15)) >>> 0) / 4294967296`）を一字一句確かめ、変わればビルドを止める。Tests.cpp の固定値 4 つ（node で出した値）は、Web 側が変わっても落ちないため。
+
+vitest（streetTrees・streetTreeData）と tsc を通した。[^web]
 
 # cmake で表を読むときの落とし穴
 
@@ -158,6 +172,18 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 - 12b の露出: 6 月 15 日の遠景のカメラで、近くの樹冠の葉らしい画素（緑が赤と青以上）の平均の輝度は、前の緑の地色 × 1.37 が 52.9、灰色の地色で Mac の倍率なしが 37.6、× 1.25 で 48.5。少し奥の木は 97.6・86.5・99.6。
 - 12b の 2 経路の比較: check-renderers の 11 視点（1 月 25 日の bare-trees を足した）すべてで changedFraction 0、最大の画素差 1。シェーダー検証つきも同じ。
 - 12b の影の畳みの A/B: 影のパス（cast）だけ畳みを外したアプリの写しで 1 月 25 日の昼を撮ると、遠景のカメラで 42,869 画素、行幸通りの見下ろしで 19,199 画素が変わり（差 8 以上）、どれも外した方が暗い。差は裸木の下の歩道の影と樹冠の中の自分の影だけ。2 経路は同じ `placed()` を通るので、check-renderers の一致はこれを確かめない。
+- 12b の画素の検査（`just check-mac-seasons`、同梱の地図、丸の内の中央分離帯にいちょうが並ぶ通りを東から見下ろす。目は 35.6814, 139.765, 50 m、見る先は 35.6821, 139.763）: 並木の矩形 [0.45, 0.56, 0.505, 0.83] の平均（百万分の一）と、木の脇の車道の矩形 [0.396, 0.778, 0.4375, 0.815] の輝度。しきい値は壊していないビルドと壊したビルドのほぼ中間に置いた。
+
+  | 検査                            | 壊していない   | 壊したビルド                      | しきい値            |
+  | ------------------------------- | -------------- | --------------------------------- | ------------------- |
+  | 1/25 の青 − 緑（葉が無い）      | +18,231        | folded() が常に false: −131,050   | −50,000 以上        |
+  | 6/15 から 1/25 に失った緑       | 54,751         | folded() が常に false: −65,911    | 25,000 以上         |
+  | 6/15 の緑 − 赤、緑 − 青         | 89,817、59,648 | 葉の tint を外す: 29,409、−31,032 | 60,000、15,000 以上 |
+  | 11/23 の min(赤, 緑) − 青（黄） | 154,622        | 葉の tint を外す: 約 −61,000      | 50,000 以上         |
+  | 1/25 の車道の輝度 − 6/15        | 51,460         | cast から placed() を外す: 0      | 26,000 以上         |
+
+  日付で日の向きは変わらない（6/15 と 11/23 の車道の輝度が同じ 369,240）。撮影 23 枚と検査で約 7 秒。保存した地図ではなく同梱の地図にしたのは、check-mac-optics と同じく `just check-mac` から .qa/mac/tiles なしで回すため。
+
 - 12b の撮影（[^capture]、保存した地図）: 1 月 25 日は落葉樹が裸で細枝が見え、常緑樹だけ緑。3 月 31 日は桜が白〜桃で、いちょうなどは芽吹きの薄い緑。6 月 15 日は全部緑で、細枝が樹冠から突き出ない。11 月 23 日は行幸通りのいちょうが円錐形で黄、ケヤキが橙。12 月 10 日は散りかけ。1 月 25 日の夕方は日が低く、影は目では確かめられない。
 
 # 残っていること
@@ -167,6 +193,7 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 - Web が main で足した公園・緑地の木（woodTrees.ts、同じモデルと材質を使う）は Mac に無い。
 - 補いの並木の間引き（ADDED_SHARE の `has`）、幅員の下限（ADDED_FROM_WIDTH）、調査のある都道を外す条件は Web と違う（Mac は幅 6 m 以上で交差点に触れない切れ端）。
 - Web と並べた色の比較はしていない（このワークツリーでは Chrome を開かない）。
+- 近景の裸木で、細枝の札が細い枝ではなく枝の筋の入った茶色の板に見える（1 月 25 日の遠景のカメラの手前のケヤキ、11 月の見下ろしで葉が 0.72 未満の木の暗い塊）。Web は距離でアルファの切り方を変える（streetTrees.ts の cover）が、Mac は一律 0.46。Web と並べていないので差かどうかは未確定。並べられる環境で比べ、差があれば細枝だけアルファの閾値を上げるか cover の式を読む（12b のレビューの nit）。
 - 名前の無い道の補いの並木は 12b で Web の鍵にそろえた。「同じ名前の道・同じ鍵の名前の無い道の切れ端に植わった補いの並木は 1 種」を drive-tests の checkTreePlanting が見る（通信なしの既定の出発地で、2 本以上の切れ端を持つ名前のある道 12・名前の無い鍵 4。鍵を切れ端ごとにすると落ちる）。
 - Web の TABLE の並びで、調査の樹種「ニセアカシア」「モリシマアカシア」は、前の行の「カシ」に先に当たって round・evergreen になる（後ろの「アカシア$」の行に届かない）。Mac は Web をそのまま写しているので同じ答えで、直すなら Web 側の表（12a のレビューの補足）。
 - 歩道の置き物（Kerbside.cpp）は `city.trees` を読むので、立てなくなったシュロなどの場所も今のまま避ける。
