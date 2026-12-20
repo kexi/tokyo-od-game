@@ -90,6 +90,11 @@ StreetEvents StreetLaw::step(const StreetSample& s) {
     return events;
 }
 
+StreetHolds StreetLaw::holds(float now) const {
+    return {over.heldFor(now), against.heldFor(now), closed.heldFor(now), right.heldFor(now),
+            fast.heldFor(now)};
+}
+
 void StreetLaw::reset() {
     over.reset();
     against.reset();

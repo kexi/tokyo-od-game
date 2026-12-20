@@ -12,6 +12,8 @@ class HeldTimer {
   public:
     bool held(bool isOn, float now, float seconds);
     void reset() { since.reset(); }
+    // How long the condition has held at `now`; 0 while it does not.
+    float heldFor(float now) const { return since ? now - *since : 0.f; }
 
   private:
     std::optional<float> since;
@@ -46,6 +48,10 @@ StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point fac
 struct StreetEvents {
     bool speed = false, noEntry = false, closedRoad = false, keepLeft = false, slow = false;
 };
+// How long each of the five conditions has held so far, in seconds.
+struct StreetHolds {
+    float speed = 0, noEntry = 0, closedRoad = 0, keepLeft = 0, slow = 0;
+};
 
 // The five rules' timers. Each reports every look while its condition has held past its time, as
 // the Web rules do; Game::book keeps one per cooldown.
@@ -53,6 +59,9 @@ class StreetLaw {
   public:
     StreetEvents step(const StreetSample& sample);
     void reset();
+    // Why not read the conditions again outside (a check of how near the autopilot comes to a
+    // booking): that would be a second copy of the rules.
+    StreetHolds holds(float now) const;
 
   private:
     HeldTimer over, against, closed, right, fast;

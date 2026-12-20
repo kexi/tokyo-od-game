@@ -277,6 +277,8 @@ struct Game {
     int pilotSignal = 0;
     // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
     int laneChangesWaived = 0;
+    // How long each street rule's condition has held at this look (checkRules).
+    StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;

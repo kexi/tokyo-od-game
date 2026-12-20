@@ -1,6 +1,7 @@
 #include "Checks.hpp"
 #include "Game.hpp"
 #include "Tiles.hpp"
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <random>
@@ -42,16 +43,44 @@ Json roadAt(const Graph& graph, const Game& game) {
     return row;
 }
 
+// How much of a street rule's time (StreetLaw) the autopilot may hold its condition on any trip.
+constexpr float heldShare = .75f;
+float heldTime(const string& id) {
+    if (id == "speed")
+        return law::speedHeldMs / 1000;
+    if (id == "noEntry")
+        return law::onewayHeldMs / 1000;
+    if (id == "closedRoad")
+        return law::closedRoadHeldMs / 1000;
+    if (id == "keepLeft")
+        return law::keepLeftHeldS;
+    return law::slowHeldMs / 1000;
+}
+
+// The weathers each trip is driven in (Preferences::weather): clear, and the rain that grips least and
+// carries the car widest out of a turn.
+struct Weather {
+    int setting;
+    const char* name;
+};
+constexpr Weather weathers[] = {{0, "clear"}, {2, "rain"}};
+
 struct Outcome {
     bool started = false, arrived = false;
     float seconds = 0;
     int laneChangesWaived = 0;
     Json bookings = Json::array();
+    // The longest each street rule's condition held (Game::streetHolds), and where.
+    std::map<string, float> longest;
+    std::map<string, Point> longestAt;
+    // Whether the route runs on a 徐行 road at all.
+    bool slowRoad = false;
 };
 
-Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
     Outcome result;
     Game game(catalog, city);
+    game.prefs.weather = weather;
     game.prefs.traffic = false;
     game.prefs.rules = true;
     game.prefs.muted = true;
@@ -66,9 +95,27 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     if (!planned)
         return result;
     result.started = true;
+    const auto& source = game.guide.route.source;
+    result.slowRoad = std::any_of(source.begin(), source.end(), [&](Step step) {
+        return step.edge >= 0 && size_t(step.edge) < city.graph.roads.size() &&
+               city.graph.roads[step.edge].slow;
+    });
     size_t seen = 0;
     for (int tick = 0; tick < int(tripSeconds * Game::frequency) && game.automatic; ++tick) {
         game.update(dt);
+        const auto holds = game.streetHolds();
+        const std::pair<const char*, float> held[] = {{"speed", holds.speed},
+                                                      {"noEntry", holds.noEntry},
+                                                      {"closedRoad", holds.closedRoad},
+                                                      {"keepLeft", holds.keepLeft},
+                                                      {"slow", holds.slow}};
+        for (const auto& [id, s] : held) {
+            const bool longer = s > 0 && s > result.longest[id];
+            if (!longer)
+                continue;
+            result.longest[id] = s;
+            result.longestAt[id] = game.driver.car.p;
+        }
         for (; seen < game.tickets.size(); ++seen) {
             const auto& ticket = game.tickets[seen];
             Json row = {{"law", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
@@ -97,16 +144,25 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 } // namespace
 
 // The autopilot over random trips on the recorded streets of every departure (no other traffic, the
-// city loaded once): what it books against itself for 合図 (第53条) and 進路変更禁止 must be none.
-// Why random trips: the bundled scripts drive a few fixed routes, and the bookings this check found
-// (a lane line crossed for under a metre at a seam, a side street met just before a junction, a
-// sharp left) lay on none of them. The seeds are fixed, so a run is repeatable.
+// city loaded once), each driven in clear weather and in rain: what it books against itself for 合図
+// (第53条), 進路変更禁止 and the street rules must be none, and no street rule's condition may come
+// near its time. Why random trips: the bundled scripts drive a few fixed routes, and the bookings this
+// check found (a lane line crossed for under a metre at a seam, a side street met just before a
+// junction, a sharp left, a jog run wide in rain) lay on none of them. The seeds are fixed, so a run
+// is repeatable. slowRoadTrips counts the trips whose route runs on a 徐行 road: on the saved surveys
+// none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
 void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart) {
     Stream stream(catalog, tiles, true);
-    int trips = 0, arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0, missing = 0;
-    // The street rules booked once held (StreetLaw), each counted on its own.
-    std::map<string, int> street{
-        {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
+    // Per weather: the counts, the street rules booked once held (StreetLaw) each on its own, and the
+    // longest each one's condition held over every trip, with where.
+    struct Tally {
+        int arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0;
+        std::map<string, int> street{
+            {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
+        std::map<string, Json> longest;
+    };
+    std::map<string, Tally> tallies;
+    int trips = 0, missing = 0, slowRoadTrips = 0;
     for (size_t si = 0; si < catalog.starts.size(); ++si) {
         const auto& place = catalog.starts[si];
         Survey data = stream.load(place.p);
@@ -138,41 +194,60 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             if (!fits)
                 continue;
             const Point dir = from.direction(sign);
-            const auto run = drive(catalog, city, p, dir, goal);
-            if (!run.started)
-                continue;
-            ++done;
-            ++trips;
-            arrivals += run.arrived;
-            waived += run.laneChangesWaived;
-            for (const auto& booking : run.bookings) {
-                const string id = booking.at("law");
-                omissions += id == "signalOmission";
-                laneChanges += id == "laneChange";
-                const bool streetRule = street.contains(id);
-                if (streetRule)
-                    ++street[id];
-                others += id != "signalOmission" && id != "laneChange" && !streetRule;
+            bool counted = false;
+            for (const auto& weather : weathers) {
+                const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                if (!run.started)
+                    break;
+                if (!counted) {
+                    counted = true;
+                    ++done;
+                    ++trips;
+                    slowRoadTrips += run.slowRoad;
+                }
+                auto& tally = tallies[weather.name];
+                tally.arrivals += run.arrived;
+                tally.waived += run.laneChangesWaived;
+                for (const auto& [id, s] : run.longest) {
+                    const bool held = run.longestAt.contains(id);
+                    const bool longer =
+                        held && (!tally.longest.contains(id) || s > float(tally.longest[id].at("seconds")));
+                    if (!longer)
+                        continue;
+                    const auto at = run.longestAt.at(id);
+                    tally.longest[id] = {
+                        {"seconds", s}, {"start", si}, {"trip", done}, {"x", at.x}, {"z", at.z}};
+                }
+                for (const auto& booking : run.bookings) {
+                    const string id = booking.at("law");
+                    tally.omissions += id == "signalOmission";
+                    tally.laneChanges += id == "laneChange";
+                    const bool streetRule = tally.street.contains(id);
+                    if (streetRule)
+                        ++tally.street[id];
+                    tally.others += id != "signalOmission" && id != "laneChange" && !streetRule;
+                }
+                if (run.bookings.empty())
+                    continue;
+                // The same trip for out/drive --script, with the other traffic of the game.
+                const auto a = unproject(p), b = unproject(goal);
+                const double bearing = std::fmod(540. - yawOf(dir) / rad, 360.);
+                std::cout << Json{{"event", "pilot_trip_booked"},
+                                  {"start", si},
+                                  {"trip", done},
+                                  {"weather", weather.name},
+                                  {"from", {p.x, p.z}},
+                                  {"dir", {dir.x, dir.z}},
+                                  {"goal", {goal.x, goal.z}},
+                                  {"arrived", run.arrived},
+                                  {"seconds", run.seconds},
+                                  {"warp",
+                                   {{"op", "warp"}, {"lat", a.lat}, {"lon", a.lon}, {"bearing", bearing}}},
+                                  {"route", {{"op", "route"}, {"lat", b.lat}, {"lon", b.lon}}},
+                                  {"bookings", run.bookings}}
+                                 .dump()
+                          << '\n';
             }
-            if (run.bookings.empty())
-                continue;
-            // The same trip for out/drive --script, with the other traffic of the game.
-            const auto a = unproject(p), b = unproject(goal);
-            const double bearing = std::fmod(540. - yawOf(dir) / rad, 360.);
-            std::cout << Json{{"event", "pilot_trip_booked"},
-                              {"start", si},
-                              {"trip", done},
-                              {"from", {p.x, p.z}},
-                              {"dir", {dir.x, dir.z}},
-                              {"goal", {goal.x, goal.z}},
-                              {"arrived", run.arrived},
-                              {"seconds", run.seconds},
-                              {"warp",
-                               {{"op", "warp"}, {"lat", a.lat}, {"lon", a.lon}, {"bearing", bearing}}},
-                              {"route", {{"op", "route"}, {"lat", b.lat}, {"lon", b.lon}}},
-                              {"bookings", run.bookings}}
-                             .dump()
-                      << '\n';
         }
         std::cout << Json{{"event", "pilot_trips_start"},
                           {"start", si},
@@ -181,21 +256,40 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                          .dump()
                   << '\n';
     }
-    std::cout << Json{{"event", "pilot_trips"},    {"trips", trips},
-                      {"arrivals", arrivals},      {"signalOmission", omissions},
-                      {"laneChange", laneChanges}, {"laneChangeWaived", waived},
-                      {"otherBookings", others},   {"streetBookings", street},
-                      {"missingStarts", missing}}
-                     .dump()
-              << '\n';
+    Json summary = {{"event", "pilot_trips"},
+                    {"trips", trips},
+                    {"slowRoadTrips", slowRoadTrips},
+                    {"missingStarts", missing}};
+    for (const auto& weather : weathers) {
+        const auto& tally = tallies[weather.name];
+        summary[weather.name] = {{"arrivals", tally.arrivals},      {"signalOmission", tally.omissions},
+                                 {"laneChange", tally.laneChanges}, {"laneChangeWaived", tally.waived},
+                                 {"otherBookings", tally.others},   {"streetBookings", tally.street},
+                                 {"longestHeldS", tally.longest}};
+    }
+    std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
-    require(omissions == 0, "the autopilot gives every 合図 the check asks of it");
-    // The crossings waived for the autopilot (checkSignals) are reported, not required to be none:
-    // its path keeps the leftmost lane into a right turn until this build plans lanes.
-    require(laneChanges == 0, "the autopilot is not booked for 進路変更禁止");
-    // Its route runs on open streets the right way at their speed, so none of the street rules books it:
-    // a booking here is the rules reading the car on a road it is not on (有楽町一丁目's closed one-way
-    // pieces inside a wide junction, a fork beside a right turn).
-    for (const auto& [id, count] : street)
-        require(count == 0, ("the autopilot is not booked for the street rule " + id).c_str());
+    for (const auto& weather : weathers) {
+        const auto& tally = tallies[weather.name];
+        require(tally.omissions == 0,
+                "the autopilot gives every 合図 the check asks of it, in clear weather and rain");
+        // The crossings waived for the autopilot (checkSignals) are reported, not required to be none:
+        // its path keeps the leftmost lane into a right turn until this build plans lanes.
+        require(tally.laneChanges == 0,
+                "the autopilot is not booked for 進路変更禁止, in clear weather and rain");
+        // Its route runs on open streets the right way at their speed, so none of the street rules books
+        // it: a booking here is the rules reading the car on a road it is not on (有楽町一丁目's closed
+        // one-way pieces inside a wide junction, a fork beside a right turn), or the car truly off its
+        // side (a jog across 靖国通り drawn as a curve tighter than the car turns, run 6 m wide in rain).
+        for (const auto& [id, count] : tally.street)
+            require(count == 0, ("the autopilot is not booked for the street rule " + id).c_str());
+        // Nor does it come near: each condition holds for under heldShare of its time. Why not the
+        // bookings alone: the jog across 靖国通り (checkJogAcrossAvenue) held 右側通行 for 1.82 s of 2.0 s in
+        // clear weather, unbooked, and 2.02 s in rain.
+        for (const auto& [id, row] : tally.longest) {
+            const float seconds = row.at("seconds");
+            require(seconds < heldShare * heldTime(id),
+                    ("the autopilot holds the street rule " + id + " for under 3/4 of its time").c_str());
+        }
+    }
 }

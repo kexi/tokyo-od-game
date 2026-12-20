@@ -856,6 +856,8 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
+    streetLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;

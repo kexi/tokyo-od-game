@@ -836,10 +836,85 @@ void checkTurnBesideFork(const Catalog& catalog) {
     require(keptLeft, "the pilot turning in beside a fork is not booked for 右側通行");
 }
 
+// A jog across a wide street (the roads around 35.6958 N 139.7700 E, 秋葉原, as the recorded survey
+// builds them): north up a 4.3 m one-way street, right onto 靖国通り (3+3, a median) and left off it
+// 8 m on onto a 1+1 street of 9 m. The route is one curve that never turns back on itself, and in
+// clear weather and in rain the autopilot keeps so far left of the street ahead that the 右側通行
+// condition holds for under half of its time, and nothing is booked.
+void checkJogAcrossAvenue(const Catalog& catalog) {
+    struct Piece {
+        Point a, b;
+        float width, survey;
+        int forward, backward, limit;
+        float median;
+    };
+    const Piece pieces[] = {
+        {{-32.67f, 2.95f}, {-16.71f, 3.97f}, 24.00f, 35.00f, 3, 3, 60, 2.80f}, // 靖国通り
+        {{-16.71f, 3.97f}, {-4.09f, 4.60f}, 23.45f, 35.00f, 3, 3, 60, 2.95f},
+        {{-4.09f, 4.60f}, {4.10f, 4.98f}, 23.40f, 35.00f, 3, 3, 60, 2.90f},
+        {{4.10f, 4.98f}, {21.68f, 5.64f}, 23.88f, 35.00f, 3, 3, 60, 3.38f},
+        {{21.68f, 5.64f}, {39.26f, 6.30f}, 23.88f, 35.00f, 3, 3, 60, 3.38f},
+        {{-4.09f, 4.60f}, {1.63f, 20.79f}, 4.25f, 4.30f, 0, 1, 30, 0.00f}, // the one-way street from
+        {{1.63f, 20.79f}, {7.34f, 36.99f}, 4.25f, 4.30f, 0, 1, 30, 0.00f},
+        {{7.34f, 36.99f}, {13.25f, 53.11f}, 4.25f, 4.30f, 0, 1, 30, 0.00f},
+        {{4.10f, 4.98f}, {-0.45f, -9.15f}, 7.50f, 9.00f, 1, 1, 40, 0.00f}, // the street ahead
+        {{-0.45f, -9.15f}, {-5.03f, -23.26f}, 9.00f, 9.00f, 1, 1, 40, 0.00f},
+        {{-5.03f, -23.26f}, {-9.61f, -37.37f}, 9.00f, 9.00f, 1, 1, 40, 0.00f},
+        {{-9.61f, -37.37f}, {-14.18f, -51.47f}, 9.00f, 9.00f, 1, 1, 40, 0.00f},
+        {{-14.18f, -51.47f}, {-18.75f, -65.57f}, 9.00f, 9.00f, 1, 1, 40, 0.00f},
+    };
+    vector<Road> roads;
+    for (const auto& piece : pieces) {
+        Road road;
+        road.a = piece.a;
+        road.b = piece.b;
+        road.width = piece.width;
+        road.surveyWidth = piece.survey;
+        road.forward = piece.forward;
+        road.backward = piece.backward;
+        road.limit = piece.limit;
+        road.median = piece.median;
+        roads.push_back(road);
+    }
+    City city;
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    for (const int weather : {0, 2}) {
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.prefs.rules = true;
+        game.prefs.weather = weather;
+        game.traffic = {};
+        game.reset(roads[7].lanePoint(-1, 8), roads[7].direction(-1));
+        game.setScreen(Screen::Road);
+        game.driver.belt = true;
+        game.guideTo({mix(roads[12].a, roads[12].b, .5f), "終点", "point", ""});
+        game.action(Action::Pilot);
+        require(game.automatic, "the pilot takes the jog across 靖国通り");
+        const auto& path = game.guide.route.path;
+        bool forward = true;
+        for (size_t i = 2; i < path.size(); ++i)
+            forward &= dot(path[i] - path[i - 1], path[i - 1] - path[i - 2]) > 0;
+        require(forward, "the route through a jog across a wide street never turns back on itself");
+        float longest = 0;
+        for (int tick = 0; tick < 120 * Game::frequency && game.automatic; ++tick) {
+            game.update(dt);
+            longest = std::max(longest, game.streetHolds().keepLeft);
+        }
+        require(game.record.trips == 1, "the pilot arrives on the street beyond the jog");
+        require(longest < law::keepLeftHeldS * .5f, "through the jog the 右側通行 condition holds for under "
+                                                    "half of its time, in clear weather and rain");
+        const bool keptLeft = std::none_of(game.tickets.begin(), game.tickets.end(),
+                                           [](const Ticket& t) { return t.kind == law::Kind::keepLeft; });
+        require(keptLeft, "the pilot through the jog is not booked for 右側通行");
+    }
+}
+
 // A held rule through Game: the ticket is of its kind, and the same kind held on is booked once within
 // its cooldown and again after it (Game::book), as the Web build's law.commit does.
 void checkStreetRuleBookings(const Catalog& catalog) {
-    const auto drive = [&](const Road& road, float mps, float seconds) {
+    // Northward from 10 m along `road`, in its own lane or (rightSide) in the lane of the other way.
+    const auto drive = [&](const Road& road, float mps, float seconds, bool rightSide = false) {
         City city;
         city.graph.build({road});
         city.indexRoadSurfaces();
@@ -849,7 +924,7 @@ void checkStreetRuleBookings(const Catalog& catalog) {
         g.traffic = {};
         g.setScreen(Screen::Road);
         g.driver = {};
-        g.driver.car.p = road.lanePoint(1, 10);
+        g.driver.car.p = rightSide ? road.lanePoint(-1, road.length() - 10) : road.lanePoint(1, 10);
         g.driver.car.yaw = yawOf(road.direction());
         vector<size_t> counts;
         for (int i = 0; i < int(seconds * Game::frequency); ++i) {
@@ -887,6 +962,27 @@ void checkStreetRuleBookings(const Catalog& catalog) {
     const auto [slowTickets, slowCounts] = drive(slowStreet, 4, 3);
     require(slowTickets.size() == 1 && slowTickets.front().kind == law::Kind::slow,
             "above 10 km/h on a 徐行 street through Game is 徐行場所違反 alone");
+    // 14.4 km/h in the lane of the other way on a 7 m two-way street, for 19 s: 右側通行 once held, and
+    // again once its own 15 s cooldown has passed (the other rules wait 20 s).
+    Road twoWay = slowStreet;
+    twoWay.slow = false;
+    const auto [rightTickets, rightCounts] = drive(twoWay, 4, 19, true);
+    const bool allKeepLeft = std::all_of(rightTickets.begin(), rightTickets.end(),
+                                         [](const Ticket& t) { return t.kind == law::Kind::keepLeft; });
+    require(!rightTickets.empty() && allKeepLeft,
+            "right of a two-way street's centre through Game is 通行区分違反");
+    const float rightCooldown = law::keepLeftCooldownMs / 1000;
+    require(rightCounts[size_t(rightCooldown) - 2] == 1,
+            "右側通行 held on is booked once within its cooldown");
+    require(rightCounts.back() == 2,
+            "右側通行 still held after its 15 s cooldown is booked again within 19 s");
+    // 52.5 km/h on a 40 km/h street: 速度超過 by the whole km/h over, 12, alone.
+    Road posted = twoWay;
+    posted.limit = 40;
+    const auto [speedTickets, speedCounts] = drive(posted, 52.5f / 3.6f, 4);
+    require(speedTickets.size() == 1 && speedTickets.front().kind == law::Kind::speed &&
+                speedTickets.front().name == law::speedLabelBefore + std::string("12") + law::speedLabelAfter,
+            "12.5 km/h over a 40 km/h limit through Game is 速度超過 by 12 km/h");
 }
 
 // The street rules booked once held (src/rules/street) at the Web build's thresholds, frame by frame.
@@ -1251,6 +1347,7 @@ void checkPhysics(const Catalog& catalog) {
     checkClosedCrossStreet(catalog);
     checkWideJunctionPieces(catalog);
     checkTurnBesideFork(catalog);
+    checkJogAcrossAvenue(catalog);
     checkStreetRuleBookings(catalog);
     checkPilotSlowsAhead(catalog);
     checkStopLines(catalog);
