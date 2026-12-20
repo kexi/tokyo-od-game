@@ -720,9 +720,9 @@ struct Renderer::Impl : gpu::Resources {
                     key == "cockpit" || std::any_of(materials.joints.begin(), materials.joints.end(),
                                                     [&](const Joint& part) { return key == part.name; });
                 const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
+                const bool shadowless = cabin || lens || key == "arrow" || key == poles::farModel;
                 if (count)
-                    draws.push_back({&model, start, count, !cabin && !lens && key != "arrow", true,
-                                     !cabin && key != "arrow"});
+                    draws.push_back({&model, start, count, !shadowless, true, !cabin && key != "arrow"});
             }
             const size_t bytes = instances.size() * sizeof(Object);
             if (!slot.instances || slot.instances->length() < bytes)

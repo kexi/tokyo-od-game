@@ -125,6 +125,7 @@ vector<string> creditLines(const Catalog& catalog) {
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+        tide::credit,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
         rules::trees::surveyCredit,
@@ -182,6 +183,11 @@ Moment Game::moment() const {
     // current time is today's date, not the launch day's: the Web's real mode follows the wall too.
     const auto now = std::time(nullptr);
     return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
+}
+float Game::tideNow() const {
+    if (tideOverride)
+        return *tideOverride;
+    return tides.at(tide::hourOfYear(moment()));
 }
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
@@ -323,6 +329,8 @@ Traffic::Player Game::trafficPlayer() const {
     return user;
 }
 void Game::setLive(Live live) {
+    if (live.tideYear)
+        tides.set(live.tideYear, std::move(live.tide));
     environment.weather = live.weather;
     environment.buses = std::move(live.buses);
     if (prefs.traffic)

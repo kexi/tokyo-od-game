@@ -1857,6 +1857,130 @@ void checkClockApi(const Catalog& catalog) {
                 now(next).at("hour") == 9.5,
             "ending the day through the API moves to the next date across the year");
 }
+// One day of a JMA tide table as the Web's tests/water.test.ts writes it: 24 heights of 3 columns,
+// the year, month and day of 2 columns, the station, then 14 high and low waters of 4.
+string tideLine(int yy, int mm, int dd, const std::array<int, 24>& cm) {
+    string line;
+    char cell[8];
+    for (const int v : cm) {
+        std::snprintf(cell, sizeof cell, "%3d", v);
+        line += cell;
+    }
+    std::snprintf(cell, sizeof cell, "%2d%2d%2d", yy, mm, dd);
+    line += cell;
+    line += "TK";
+    for (int i = 0; i < 14; ++i)
+        line += "9999";
+    return line;
+}
+string tideText(int days, int yy = 26, std::function<int(int, int)> height = {}) {
+    string text;
+    for (int d = 0; d < days; ++d) {
+        std::array<int, 24> cm{};
+        for (int h = 0; h < 24; ++h)
+            cm[h] = height ? height(d, h) : 100 + h;
+        text += tideLine(yy, 1, 1 + d % 28, cm) + "\n";
+    }
+    return text;
+}
+void checkTide() {
+    using namespace tide;
+    require(std::abs(DATUM - -1.141f) < 1e-6f && std::abs(AMPLITUDE - .911f) < 1e-5f,
+            "the datum and the spring high water above the mean come from tide.ts");
+    require(tableUrl(2026) == "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/txt/2026/TK.txt",
+            "a year's table is fetched from tide.ts's URL with that year in it");
+    const auto table = parseTable(tideText(365));
+    require(table && table->year == 2026 && table->hourly.size() == 365 * 24 &&
+                std::abs(table->hourly[5] - (1.05f + DATUM)) < 1e-5f,
+            "a year of lines reads as T.P. metres per hour, cm above the datum, and the year");
+    require(parseTable(tideText(366, 28)) && parseTable(tideText(366, 28))->hourly.size() == 366 * 24,
+            "a leap year's 366 days are all read");
+    require(!parseTable(tideText(364)), "fewer than 365 days is not a year's table");
+    string shortLines;
+    for (int d = 0; d < 365; ++d)
+        shortLines += tideText(1).substr(0, 79) + "\n";
+    require(!parseTable(shortLines), "lines shorter than a day's 80 columns are not days");
+    auto letters = tideText(365);
+    const size_t lineBytes = tideText(1).size();
+    letters[lineBytes * 2 + 10] = 'x';
+    require(!parseTable(letters), "a column that is not a number refuses the table");
+    auto blank = tideText(365);
+    blank.replace(3, 3, "   ");
+    require(!parseTable(blank), "a blank column is a hole in the table, not a height at the datum");
+    const auto signs = parseTable(tideText(365, 26, [](int, int h) { return h == 0 ? -5 : 100; }));
+    require(signs && std::abs(signs->hourly[0] - (-.05f + DATUM)) < 1e-5f,
+            "a height below the datum reads with its sign, as Number() reads it");
+    const auto empty = readTable("", 2026);
+    const auto other = readTable(tideText(365, 27), 2026);
+    const auto broken = readTable("not a table", 2026);
+    const auto good = readTable(tideText(365), 2026);
+    require(std::get_if<string>(&empty) && std::get<string>(empty) == "not published" &&
+                std::get_if<string>(&other) && std::get<string>(other) == "table of 2027" &&
+                std::get_if<string>(&broken) && std::get<string>(broken) == "unreadable table" &&
+                std::get_if<Table>(&good),
+            "a 404's empty body, another year's table and unreadable text are failures with a reason");
+    // 2026-01-01 00:30 JST is 2025-12-31 15:30 UTC.
+    require(hourOfYear(std::time_t(1767195000)) == HourOfYear{2026, .5},
+            "the hours of the year are counted from 1 January 00:00 in Japan");
+    require(hourOfYear(momentOf({2026, 3, 1}, 6.5f)) == HourOfYear{2026, (31 + 28) * 24 + 6.5},
+            "the game's moment is already the day and hour in Japan");
+    Tides tides;
+    require(tides.at({2026, 100}) == 0 && tides.wanted(2026) == 2026 && !tides.has(2026),
+            "without the year's table the tide is the mean, and that year is wanted");
+    tides.set(2025, std::nullopt);
+    require(tides.at({2025, 100}) == 0 && !tides.wanted(2025) && !tides.has(2025),
+            "a year that failed stays at the mean and is not asked for again");
+    const int hoursInYear = 365 * 24;
+    Table ramp{2026, {}};
+    for (int i = 0; i < hoursInYear; ++i)
+        ramp.hourly.push_back(float(i % 2));
+    tides.set(2026, std::move(ramp));
+    require(!tides.wanted(2026) && tides.has(2026), "a loaded year is not asked for again");
+    require(std::abs(tides.at({2026, 2.25}) - (.25f - rules::TK_MEAN)) < 1e-5f &&
+                std::abs(tides.at({2026, 3.25}) - (.75f - rules::TK_MEAN)) < 1e-5f,
+            "between two hours the tide is their linear blend, above the mean level");
+    require(std::abs(tides.at({2026, hoursInYear - .5}) - (1 - rules::TK_MEAN)) < 1e-5f &&
+                std::abs(tides.at({2026, hoursInYear + 30.}) - (1 - rules::TK_MEAN)) < 1e-5f &&
+                std::abs(tides.at({2026, -3.}) - (0 - rules::TK_MEAN)) < 1e-5f,
+            "past the last hour the tide holds the final sample and never reads outside the table");
+}
+void checkGameTide(const Catalog& catalog, City& city) {
+    Game game(catalog, city);
+    require(game.tideNow() == 0 && game.frame().tide == 0,
+            "without a table or a set tide the water is at the mean level");
+    const auto year = game.moment().date.year;
+    tide::Table flood{year, vector<float>(366 * 24, rules::TK_MEAN + .5f)};
+    Live live;
+    live.tideYear = year;
+    live.tide = std::move(flood);
+    game.setLive(std::move(live));
+    require(std::abs(game.tideNow() - .5f) < 1e-5f && !game.tides.wanted(year),
+            "the desktop's fetched table gives the tide at the game's moment and is kept");
+    game.tideOverride = .9f;
+    require(game.tideNow() == .9f && game.frame().tide == .9f, "a set tide is the frame's tide");
+}
+void checkTideApi(const Catalog& catalog) {
+    Automation app(catalog, {});
+    const auto send = [&](const char* line) { return app.process(line); };
+    const auto water = [](const Json& r) { return r.at("state").at("water"); };
+    const auto first = send(R"({"op":"state"})");
+    require(water(first).at("tideM") == 0 && water(first).at("source") == "mean",
+            "the API never downloads the tide table, so its water is at the mean level");
+    const auto high = send(R"({"op":"configure","tideM":0.9})");
+    require(high.at("ok") == true && water(high).at("tideM") == .9 && water(high).at("source") == "fixed",
+            "configure tideM holds the tide");
+    const auto beyond = send(R"({"op":"configure","tideM":2})");
+    require(beyond.at("ok") == false && beyond.at("error").at("code") == "invalid_request" &&
+                water(beyond).at("tideM") == .9,
+            "a tide beyond 1.5 m is refused by the schema and changes nothing");
+    const auto mean = send(R"({"op":"configure","tideM":null})");
+    require(water(mean).at("tideM") == 0 && water(mean).at("source") == "mean", "null hands the tide back");
+    send(R"({"op":"configure","tideM":-0.6})");
+    const auto again = send(R"({"op":"reset"})");
+    const auto fresh = send(R"({"op":"state"})");
+    require(again.at("ok") == true && water(fresh).at("tideM") == 0 && water(fresh).at("source") == "mean",
+            "reset drops a set tide");
+}
 void checkLinks(const Catalog& catalog, City& city) {
     checkLinkParsing();
     const auto link = [](std::string_view url) { return *parseLink(url).link; };
@@ -2935,6 +3059,16 @@ void checkSignalBases(City& city, const Catalog& catalog) {
     const auto curb = planStreet(city, catalog);
     require(curb.signalIslands.empty() && curb.heads.size() == 1 && city.onSidewalk(curb.heads[0].base),
             "an available pavement on either side takes priority over building a signal island");
+    // The 電柱 are planned first, from what the hour leaves alone; a post keeps off them (City.cpp).
+    poles::Plan utility;
+    poles::Site pole;
+    pole.p = curb.heads[0].base;
+    utility.poles.push_back(pole);
+    const auto aside = planStreet(city, catalog, utility);
+    require(aside.heads.size() == 1 &&
+                distance(aside.heads[0].base, pole.p) >= poles::FURNITURE_CLEARANCE - 1e-3f &&
+                aside.utility.poles.size() == 1 && aside.utility.poles[0].p == pole.p,
+            "a signal pole keeps FURNITURE_CLEARANCE off a 電柱 on its spot, which the plan carries on");
 }
 void checkKerbside(City& city, const Catalog& catalog) {
     const Point origin{22000, 4000};
@@ -3678,6 +3812,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkPlay(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
+    checkGameTide(catalog, city);
     checkStartMap(catalog, city);
     checkWideMap(catalog, city);
     for (const auto& step : route.steps)
@@ -3738,6 +3873,7 @@ int main(int argc, char** argv) try {
     checkDesktopFrames();
     checkClock();
     checkSeasons();
+    checkTide();
     checkTreeKinds(catalog);
     checkSizes();
     checkOptics(root);
@@ -3811,9 +3947,11 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkPoles();
+    checkPoleCity(catalog);
     checkExpresswaySpots(catalog);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
+    checkTideApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
         auto block = decodeVectorTile(Tile::at({}), readBytes(path / "station.pbf"));

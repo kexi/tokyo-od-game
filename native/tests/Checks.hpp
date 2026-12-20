@@ -24,6 +24,7 @@ void measureOfflineRoutes(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
 void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart);
 void checkPoles();
+void checkPoleCity(const tokyo::Catalog& catalog);
 // The expressway's named places and ramp chains from the shipped tiles (ExpresswaySpots.cpp).
 void checkExpresswaySpots(const tokyo::Catalog& catalog);
 

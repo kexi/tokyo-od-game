@@ -763,6 +763,21 @@
           "minimum": 0,
           "maximum": 364,
           "description": "Days since 1 January of date, in a year without 29 February (which counts as 1 March), as the street trees read it"
+        },
+        "water": {
+          "type": "object",
+          "properties": {
+            "tideM": {
+              "type": "number",
+              "description": "Tide at the game's moment in metres above the mean water level, rounded to 0.001"
+            },
+            "source": {
+              "enum": ["mean", "table", "fixed"],
+              "description": "mean: no tide table for the year (always through the API unless fixed); table: the JMA prediction the desktop fetched; fixed: configure tideM"
+            }
+          },
+          "required": ["tideM", "source"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -797,7 +812,8 @@
         "tripCount",
         "weekday",
         "date",
-        "dayOfYear"
+        "dayOfYear",
+        "water"
       ],
       "additionalProperties": false
     },
@@ -1146,6 +1162,9 @@
         },
         "furniture": {
           "$ref": "#/definitions/furnitureAudit"
+        },
+        "poles": {
+          "$ref": "#/definitions/poleAudit"
         }
       },
       "required": [
@@ -1527,6 +1546,263 @@
         "heightM",
         "solid",
         "bearing"
+      ],
+      "additionalProperties": false
+    },
+    "poleAudit": {
+      "type": "object",
+      "description": "電柱 within the radius (counts and nearest items), the reasons the whole plan left stations bare, and with poleSites every planned pole and every bare station on the fixed frame.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "banded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bandReasons": {
+          "type": "object",
+          "properties": {
+            "corner": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "narrow": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bend": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "other": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["corner", "narrow", "bend", "other"],
+          "additionalProperties": false
+        },
+        "transformers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "closures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "planned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "object",
+          "properties": {
+            "arterial": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "district": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bridge": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "carriageway": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "corner": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clearance": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "crosswalk": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "building": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deck": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "arterial",
+            "district",
+            "bridge",
+            "carriageway",
+            "corner",
+            "clearance",
+            "crosswalk",
+            "building",
+            "deck"
+          ],
+          "additionalProperties": false
+        },
+        "inDistrict": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onArterial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onWalkLeg": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 150,
+          "items": {
+            "$ref": "#/definitions/poleItem"
+          }
+        },
+        "center": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "sites": {
+          "type": "array",
+          "description": "Every planned pole as [x cm, z cm, seed, cm PLATEAU's 車道部 moved the foot out, index of the shift along the street].",
+          "items": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "bare": {
+          "type": "array",
+          "description": "Every station of the streets walked one by one that took no pole, as [x cm, z cm, seed, reason, cm PLATEAU's 車道部 moved the foot that met the reason], the reason one of the keys of skipped.",
+          "items": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "items": [
+              { "type": "integer" },
+              { "type": "integer" },
+              { "type": "integer", "minimum": 0 },
+              {
+                "enum": [
+                  "arterial",
+                  "district",
+                  "bridge",
+                  "carriageway",
+                  "corner",
+                  "clearance",
+                  "crosswalk",
+                  "building",
+                  "deck"
+                ]
+              },
+              { "type": "integer" }
+            ]
+          }
+        }
+      },
+      "required": [
+        "total",
+        "banded",
+        "bandReasons",
+        "transformers",
+        "closures",
+        "planned",
+        "skipped",
+        "inDistrict",
+        "onArterial",
+        "onWalkLeg",
+        "items",
+        "center"
+      ],
+      "additionalProperties": false
+    },
+    "poleItem": {
+      "type": "object",
+      "properties": {
+        "poleId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "postId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "baseM": {
+          "type": "number"
+        },
+        "side": {
+          "enum": [-1, 1]
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 360,
+          "description": "Where the arm points over the carriageway, as the posts' bearing."
+        },
+        "band": {
+          "enum": ["none", "corner", "narrow", "bend", "other"]
+        },
+        "transformer": {
+          "type": "boolean"
+        },
+        "closure": {
+          "type": "boolean"
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": [
+        "poleId",
+        "postId",
+        "distanceM",
+        "lat",
+        "lon",
+        "x",
+        "z",
+        "baseM",
+        "side",
+        "bearing",
+        "band",
+        "transformer",
+        "closure"
       ],
       "additionalProperties": false
     },
