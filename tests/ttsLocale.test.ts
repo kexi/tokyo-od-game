@@ -126,7 +126,8 @@ describe("delayed model speech", () => {
       setLocale("ja");
       response.resolve("The station is nearby.");
       await pending;
-      expect(voice.speak).toHaveBeenCalledWith("The station is nearby.", undefined, "en");
+      // The fourth argument is the Japanese speaker (a person in the street speaks by their sex).
+      expect(voice.speak.mock.calls.at(-1)?.slice(0, 3)).toEqual(["The station is nearby.", undefined, "en"]);
     },
   );
 });

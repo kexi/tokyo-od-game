@@ -1495,9 +1495,9 @@ export const en: Messages = {
   "credits.h.rules": "Traffic rules",
   "credits.rules":
     "Penalty points and fines are in-game reference values based on the Road Traffic Act, its Enforcement Order and the Metropolitan Police Department's published material (ordinary cars, checked 2026-10-04). Speed limits are JARTIC's posted limits (sections and zones) on the roads matched to them, and elsewhere the Enforcement Order Art. 11 (amended 2026-09-01: 60 km/h on roads with a center line or similar, 30 km/h otherwise) estimated from the road width. Calls to the ambulance and the police are an in-game simulation and never reach the real 119 or 110.",
-  "credits.h.tts": "Speech synthesis (sanoTTS-jp / sanoTTS)",
+  "credits.h.tts": "Speech synthesis (chibi-tts / sanoTTS-jp / sanoTTS)",
   "credits.tts.intro":
-    "Japanese uses {sano} (code: MIT; model: LicenseRef-sanoTTS-jp-Model-1.0). English and Chinese use {sanoOther} (web distribution: GPL-3.0-or-later). All voices run in a Worker in your browser.",
+    "Japanese uses {chibi}, reading with {yomi} (code and models: Apache License 2.0; voices mio and yamato), or {sano} where those cannot load (code: MIT; model: LicenseRef-sanoTTS-jp-Model-1.0). English and Chinese use {sanoOther} (web distribution: GPL-3.0-or-later). All voices run in a Worker in your browser; the chibi-tts and chibi-yomi models are fetched from Hugging Face the first time.",
   "credits.link.modelLicense": "Model license",
   "credits.link.dictNotice": "Dictionary NOTICE",
   "credits.link.apacheFull": "Apache License 2.0 (full text)",

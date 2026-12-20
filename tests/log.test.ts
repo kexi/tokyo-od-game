@@ -240,6 +240,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   llm_enable_failed: { error: "Error: x" },
   llm_reply_failed: { error: "Error: x" },
   tts_init_failed: { error: "wasm" },
+  tts_chibi_unavailable: { error: "Error: WebAssembly SIMD" },
+  tts_ready: { locale: "ja", engine: "chibi-tts" },
   tts_synth_failed: { locale: "en", id: 1, error: "synthesis failed" },
   amedas_fetch_failed: { error: "Error: x" },
   odpt_poll_failed: { error: "Error: x" },
