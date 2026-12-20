@@ -62,6 +62,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
+                                          {"flare", Action::Flare},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
@@ -124,6 +125,7 @@ vector<string> creditLines(const Catalog& catalog) {
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+        tide::credit,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
         rules::trees::surveyCredit,
@@ -181,6 +183,11 @@ Moment Game::moment() const {
     // current time is today's date, not the launch day's: the Web's real mode follows the wall too.
     const auto now = std::time(nullptr);
     return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
+}
+float Game::tideNow() const {
+    if (tideOverride)
+        return *tideOverride;
+    return tides.at(tide::hourOfYear(moment()));
 }
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
@@ -322,6 +329,8 @@ Traffic::Player Game::trafficPlayer() const {
     return user;
 }
 void Game::setLive(Live live) {
+    if (live.tideYear)
+        tides.set(live.tideYear, std::move(live.tide));
     environment.weather = live.weather;
     environment.buses = std::move(live.buses);
     if (prefs.traffic)
@@ -735,6 +744,10 @@ void Game::action(Action a, int n) {
         // The row's own order: 強 → 弱 → なし → 強.
         prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
         break;
+    case Flare:
+        // The row's own order: あり → なし → あり.
+        prefs.lensFlare = (prefs.lensFlare + 1) % optics::flareModeCount;
+        break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
         prefs.muted = prefs.volume == 0;
@@ -1067,6 +1080,7 @@ void Game::save(const fs::path& path) const {
                  {"quality", prefs.quality},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
+                 {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1117,6 +1131,9 @@ void Game::restore(const fs::path& path) {
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
+        const auto flare = dict.value("lensFlare", string());
+        const bool knownFlare = optics::flareIndex(flare) >= 0;
+        p.lensFlare = knownFlare ? optics::flareIndex(flare) : rules::optics::defaultFlare;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);
