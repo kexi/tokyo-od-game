@@ -284,6 +284,12 @@
       "minimum": 0,
       "description": "The largest channel change (1/255 steps) the settled flare makes on that frame: it is still drawn"
     },
+    "flareSwapSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the open sun right after the same scene was set again: setScene keeps the reading"
+    },
     "flareSeatSeen": {
       "type": "number",
       "minimum": 0,
@@ -1716,6 +1722,7 @@
         "flareBlinkSeen",
         "flareBlinkExpected",
         "flareBlinkChange",
+        "flareSwapSeen",
         "flareSeatSeen",
         "flareSeatChange",
         "flareSeatStreetChange",

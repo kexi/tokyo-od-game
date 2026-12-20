@@ -492,9 +492,10 @@ struct Renderer::Impl : gpu::Resources {
     void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
         probeHour = -1;
-        // A new city starts the sun's reading afresh: the last one was of another street.
-        const _Float16 none = 0;
-        sunSeen->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &none, sizeof(none));
+        // The sun's reading (sunSeen) is kept. Why not zero it here: setScene also runs for the region
+        // swapped in every few hundred metres while driving, and a zeroed reading would dim the whole
+        // flare to a fifth and bring it back over 0.2 s each time; the Web never resets it and the
+        // last reading fades within SETTLE_S anyway.
         chunks.clear();
         constexpr int side = tokyo::sky::side;
         if (scene.coverage.size() != side * side)

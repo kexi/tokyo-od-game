@@ -220,6 +220,12 @@ int verify(const Catalog& catalog) {
     const auto blinkOn = sunShot(low, toSun, flareOn, blinkStep);
     const double blinkExpected = reopened.seen * (1 - blinkStep) + hiddenOn.seen * blinkStep;
     const int blinkChange = change(blinkOn.image, hiddenOff.image, whole);
+    // Swapping the scene in (the region rebuilt every few hundred metres while driving) keeps the
+    // reading: after the open sun read whole, the same scene set again and one 60 Hz frame of the same
+    // open sun still reads it whole, so the flare does not dim at each swap.
+    (void)sunShot(above, past, flareOn);
+    renderer.setScene(scene);
+    const auto swapped = sunShot(above, past, flareOn, blinkStep);
     // From the driver's seat, the car turned to face the sun and lifted 150 m with its eye, clear of
     // the buildings: the sun is seen through the windscreen, so the flare is drawn on the street while
     // the instruments stay as they are (the Web draws the interior after the flare).
@@ -291,6 +297,7 @@ int verify(const Catalog& catalog) {
                             {"flareBlinkSeen", blinkOn.seen},
                             {"flareBlinkExpected", blinkExpected},
                             {"flareBlinkChange", blinkChange},
+                            {"flareSwapSeen", swapped.seen},
                             {"flareSeatSeen", seatOn.seen},
                             {"flareSeatChange", seatChange},
                             {"flareSeatStreetChange", seatStreetChange},
@@ -325,6 +332,10 @@ int verify(const Catalog& catalog) {
     if (!settles)
         throw std::runtime_error("The sun's reading did not settle over frames: a frame of a hidden sun "
                                  "took the flare away or the blend lost the last reading");
+    const bool keptAcrossSwap = swapped.seen >= .9;
+    if (!keptAcrossSwap)
+        throw std::runtime_error("Setting the scene again dropped the sun's reading: the flare would dim "
+                                 "at every region swapped in while driving");
     const bool keepsCabin =
         seatOn.flare.inView && seatOn.seen >= .5 && seatStreetChange > 1 && seatChange <= 1;
     // Measured 12 steps at night, 0 on the instruments and 2 before the wall (a window's corner); with
