@@ -13,16 +13,6 @@
 namespace tokyo {
 namespace {
 constexpr F3 up{0, 1, 0};
-// A number in [0, 1) for a name (FNV-1a). Why not std::hash: its value may change with the library,
-// and a street's species with it.
-float textSeed(std::string_view text) {
-    uint32_t h = 2166136261u;
-    for (const char c : text) {
-        h ^= uint8_t(c);
-        h *= 16777619u;
-    }
-    return random01(h);
-}
 F3 normalOf(F3 a, F3 b, F3 c, F3 n) {
     if (simd_length_squared(n) > 0)
         return n;
@@ -952,7 +942,8 @@ class Builder {
     void trees() {
         Grid seen(10);
         Ring planted;
-        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind) {
+        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind,
+                         int row = -1) {
             const auto key = seedAt(p);
             if (distance(p, city.center) > 710)
                 return;
@@ -1006,23 +997,26 @@ class Builder {
             // The Web turns a tree's yaw and its own days on one number (streetTrees.ts).
             scene.props.back().tree = kind;
             scene.props.back().look = random01(key);
+            scene.props.back().row = row;
             ++scene.trees;
         };
         for (const auto& tree : city.trees)
             place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4, tree.kind);
-        for (const auto& road : city.graph.roads) {
+        for (size_t id = 0; id < city.graph.roads.size(); ++id) {
+            const auto& road = city.graph.roads[id];
             if (road.layer() != 0 || road.width < 6.0f || distance(road.a, city.center) > 590 ||
                 road.length() < 8)
                 continue;
             if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
                 continue;
-            // One species a street, as the Web's addedRow: by its name where it has one, else by its
-            // middle. Why not by the Web's PLATEAU route: the native graph does not keep it. Why not
-            // yet by the Web's other key, the neighbourhood's grid and the road's kind: it needs the
-            // grid named in the TS and a longitude, latitude and kind for the piece, so an unnamed
-            // street can still change species at a junction (knowledge/mac-street-tree-seasons.md).
+            // One species a street, as the Web's addedRow: by its name where it has one, else by
+            // its kind and the neighbourhood, for an unnamed street is cut at every junction. Why
+            // not by the Web's PLATEAU route: the native graph does not keep it; the name stands
+            // in for it in the same key.
             const auto middle = (road.a + road.b) * .5f;
-            const float draw = road.name.empty() ? random01(seedAt(middle)) : textSeed(road.name);
+            const string street =
+                road.name.empty() ? season::addedStreet(middle, road.guideClass) : road.name;
+            const double draw = season::textSeed(street + ":species");
             const auto kind = season::addedKind(draw);
             if (!kind)
                 continue;
@@ -1030,7 +1024,7 @@ class Builder {
                 const auto p = middle + left(road.direction()) * (side * (road.width * .5f + 1.38f));
                 if (seedAt(p) % 3 == 0)
                     continue;
-                place(p, 6 + random01(seedAt(p)) * 4, 3.7f, kind);
+                place(p, 6 + random01(seedAt(p)) * 4, 3.7f, kind, int(id));
             }
         }
     }

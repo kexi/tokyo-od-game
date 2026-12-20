@@ -74,6 +74,8 @@ struct Placement {
     // A street tree's kind and its own number in [0, 1), for its leaves through the year.
     std::optional<season::TreeKind> tree = std::nullopt;
     float look = 0;
+    // The road an added row was planted beside (City::graph.roads), -1 for a surveyed tree.
+    int row = -1;
     const string& modelAt(float hour) const;
 };
 struct Chunk {

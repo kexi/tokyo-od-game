@@ -1241,6 +1241,18 @@ void checkTreeKinds(const Catalog& catalog) {
                 season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
                     of(rules::trees::addedSpecies[1].species),
             "an added row's species is drawn by the survey's weights, in the table's order");
+    // The Web's textSeed of the same texts (node, streetTreePlan.ts's formula), a surrogate pair too.
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+    require(near(season::textSeed("local:17461,5466:species"), 0.66158804600127041) &&
+                near(season::textSeed("national:17457,5467:species"), 0.35444066138006747) &&
+                near(season::textSeed("晴海通り:species"), 0.70920340390875936) &&
+                near(season::textSeed("𠮷野:species"), 0.63941815099678934),
+            "a street's key hashes to the Web's number, Japanese and past the basic plane included");
+    const auto station = project(139.7671, 35.6812);
+    require(season::addedStreet(station, 3) == "local:17471,5489" &&
+                season::addedStreet(station, 0) == "national:17471,5489" &&
+                season::addedStreet(station, 1) == "prefectural:17471,5489",
+            "an unnamed street is keyed by its GSI kind and the Web's neighbourhood cell");
 }
 void checkGameClock(const Catalog& catalog, City& city) {
     Game game(catalog, city);
@@ -2471,6 +2483,34 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
             turned = i;
     }
     require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    // An added row takes one species a street: every piece of a street of one name, or with none of
+    // one GSI kind in one neighbourhood (the Web's addedRow key), plants the same kind.
+    struct Street {
+        std::set<std::pair<int, int>> kinds;
+        std::set<int> pieces;
+    };
+    std::map<string, Street> streets;
+    for (const auto& prop : before.props) {
+        if (prop.row < 0)
+            continue;
+        const auto& road = city.graph.roads[size_t(prop.row)];
+        const string key = road.name.empty()
+                               ? "unnamed " + season::addedStreet((road.a + road.b) * .5f, road.guideClass)
+                               : road.name;
+        streets[key].kinds.insert({int(prop.tree->form), int(prop.tree->leaf)});
+        streets[key].pieces.insert(prop.row);
+    }
+    int namedStreets = 0, unnamedStreets = 0;
+    for (const auto& [key, street] : streets) {
+        if (street.kinds.size() != 1)
+            std::fprintf(stderr, "added row of several species: %s\n", key.c_str());
+        require(street.kinds.size() == 1, "every piece of one street's added row is of one species");
+        const bool several = street.pieces.size() >= 2;
+        if (several)
+            ++(key.starts_with("unnamed ") ? unnamedStreets : namedStreets);
+    }
+    require(namedStreets >= 3 && unnamedStreets >= 1,
+            "the start has added rows on several pieces of named and of unnamed streets to compare");
     require(highestLook - lowestLook > .5f, "the planted trees' own numbers differ from tree to tree");
     const auto saved = city.trees;
     city.trees[*palm].kind = std::nullopt;

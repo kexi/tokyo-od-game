@@ -38,7 +38,14 @@ struct KindOf {
 KindOf treeKindOf(std::string_view species);
 // The species of a street the survey does not cover, drawn by weight with `draw` in [0, 1); none
 // where that species has no model.
-std::optional<TreeKind> addedKind(float draw);
+std::optional<TreeKind> addedKind(double draw);
+// The street an added row belongs to where it has no name: the Web's addedRow key for a street with
+// no PLATEAU route, its GSI kind (City's guideClass 0, 1, else) and the neighbourhood's cell round
+// the piece's middle, e.g. "local:17461,5466".
+string addedStreet(Point middle, int guideClass);
+// A number in [0, 1) for a text, as the Web's textSeed (streetTreePlan.ts): FNV-1a over its UTF-16
+// code units, so that the same key gives the Web's number.
+double textSeed(std::string_view utf8);
 const char* nameOf(Leaf leaf);
 F3 linearOf(unsigned hex);
 // #rrggbb of a linear colour, as the Web's Color.getHexString.

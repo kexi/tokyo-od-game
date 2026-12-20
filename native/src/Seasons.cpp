@@ -67,7 +67,7 @@ KindOf treeKindOf(std::string_view species) {
     }
     return {TreeKind{trees::otherForm, trees::otherLeaf}, false};
 }
-std::optional<TreeKind> addedKind(float draw) {
+std::optional<TreeKind> addedKind(double draw) {
     static const auto kinds = [] {
         std::array<std::optional<TreeKind>, std::size(trees::addedSpecies)> out;
         for (size_t i = 0; i < out.size(); ++i)
@@ -77,13 +77,44 @@ std::optional<TreeKind> addedKind(float draw) {
     double total = 0;
     for (const auto& added : trees::addedSpecies)
         total += added.weight;
-    double left = double(draw) * total;
+    double left = draw * total;
     for (size_t i = 0; i < kinds.size(); ++i) {
         left -= trees::addedSpecies[i].weight;
         if (left < 0)
             return kinds[i];
     }
     return kinds.front();
+}
+string addedStreet(Point middle, int guideClass) {
+    const auto [lon, lat] = unproject(middle);
+    const size_t kind = guideClass == 0 || guideClass == 1 ? size_t(guideClass) : 2;
+    // As Math.round: a half goes up. Why not std::round: it takes a negative half away from zero.
+    const auto cell = [](double v, double width) { return (long long)std::floor(v / width + .5); };
+    char text[64];
+    std::snprintf(text, sizeof text, "%s:%lld,%lld", trees::roadKinds[kind], cell(lon, trees::streetGridLon),
+                  cell(lat, trees::streetGridLat));
+    return text;
+}
+double textSeed(std::string_view utf8) {
+    uint32_t h = 0x811c9dc5u;
+    const auto mix = [&](uint32_t unit) { h = (h ^ unit) * 0x01000193u; };
+    for (size_t i = 0; i < utf8.size();) {
+        const auto lead = uint8_t(utf8[i]);
+        const int extra = lead < 0x80 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        uint32_t code = extra == 0 ? lead : lead & (0x3fu >> extra);
+        for (int k = 1; k <= extra && i + size_t(k) < utf8.size(); ++k)
+            code = (code << 6) | (uint8_t(utf8[i + size_t(k)]) & 0x3fu);
+        i += size_t(extra) + 1;
+        // Past the basic plane JS strings hold a surrogate pair, and charCodeAt reads its halves.
+        const bool paired = code >= 0x10000;
+        if (!paired) {
+            mix(code);
+            continue;
+        }
+        mix(0xd800 + ((code - 0x10000) >> 10));
+        mix(0xdc00 + ((code - 0x10000) & 0x3ff));
+    }
+    return double(h ^ (h >> 15)) / 4294967296.0;
 }
 const char* nameOf(Leaf leaf) {
     return trees::leafNames[size_t(leaf)];

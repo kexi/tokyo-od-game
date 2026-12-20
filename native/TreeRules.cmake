@@ -6,6 +6,8 @@ read_rules(treeKinds world/streetTreeKinds)
 read_rules(treeAssumptions world/streetTreeAssumptions)
 read_rules(treeSpec world/streetTreeSpec)
 read_rules(treeDrawing world/streetTrees)
+read_rules(treePlan world/streetTreePlan)
+read_rules(roadKinds world/roadClass)
 set(header "#pragma once\n#include <cstdint>\n#include <span>\nnamespace tokyo::rules::trees {\n")
 function(tree_capture out source pattern)
     string(REGEX MATCH "${pattern}" match "${${source}}")
@@ -228,6 +230,27 @@ foreach(row IN LISTS addedRows)
     string(APPEND header "{\"${CMAKE_MATCH_1}\", ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}, ${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}},\n")
 endforeach()
 string(APPEND header "};\n")
+
+# An added row's street with no route of its own (addedRow): the neighbourhood's cell and the GSI kind,
+# spelt as roadClass.ts's kindFromGsi spells rdCtg 0, 1 and the rest.
+tree_capture(gridLon treePlan "export const ADDED_STREET_GRID = [{] lon: ([0-9.]+), lat: [0-9.]+ [}] as const;")
+tree_capture(gridLat treePlan "export const ADDED_STREET_GRID = [{] lon: [0-9.]+, lat: ([0-9.]+) [}] as const;")
+# Why check the Web's key word for word: the Mac writes the same text and hashes it, so a key the Web
+# spells another way would silently plant other species than the Web's.
+foreach(spelling "`\${line.kind}:\${Math.round(lon / ADDED_STREET_GRID.lon)},\${Math.round(lat / ADDED_STREET_GRID.lat)}`"
+        "textSeed(`\${street}:species`)")
+    string(FIND "${treePlan}" "${spelling}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "streetTreePlan's addedRow no longer keys a street as ${spelling}")
+    endif()
+endforeach()
+tree_capture(gsiKinds roadKinds "export function kindFromGsi[^{]*[{]([^}]*)[}]")
+if(NOT gsiKinds MATCHES "if [(]rdCtg === 0[)] return \"([a-z]+)\";[ \t\r\n]+if [(]rdCtg === 1[)] return \"([a-z]+)\";[ \t\r\n]+return \"([a-z]+)\";[ \t\r\n]*$")
+    message(FATAL_ERROR "Cannot read the kinds of rdCtg 0, 1 and the rest from roadClass's kindFromGsi")
+endif()
+string(APPEND header "// An added row's neighbourhood (degrees) and the kinds' names, by GSI rdCtg 0, 1 and the rest.\n"
+    "inline constexpr double streetGridLon = ${gridLon}, streetGridLat = ${gridLat};\n"
+    "inline constexpr const char* roadKinds[] = {\"${CMAKE_MATCH_1}\", \"${CMAKE_MATCH_2}\", \"${CMAKE_MATCH_3}\"};\n")
 
 # The drawing's marks and shares (streetTrees.ts, streetTreeSpec.ts, BARK in streetTreeAssumptions.ts).
 tree_capture(twigsUnder treeDrawing "const TWIGS_UNDER = ([0-9.]+);")

@@ -561,6 +561,12 @@ function movedOut(
 
 type Added = (typeof ADDED_SPECIES.value)[number];
 
+/**
+ * The neighbourhood a street with no PLATEAU route is keyed by (degrees of longitude and latitude, some
+ * 720 m each way): its pieces, cut at every junction, fall in the same cell and so take one species.
+ */
+export const ADDED_STREET_GRID = { lon: 0.008, lat: 0.0065 } as const;
+
 /** The species a street the survey does not cover is planted with, or null where it has no trees. */
 export function addedRow(
   seg: Segment,
@@ -576,7 +582,9 @@ export function addedRow(
   const [lon, lat] = [(line.coords[0] + line.coords[n - 2]) / 2, (line.coords[1] + line.coords[n - 1]) / 2];
   // The survey is the 都道's of the 23 wards: what it leaves out there has no trees.
   if (line.kind === "prefectural" && isSurveyed(lat, lon)) return null;
-  const street = seg.plateauRoute ?? `${line.kind}:${Math.round(lon / 0.008)},${Math.round(lat / 0.0065)}`;
+  const street =
+    seg.plateauRoute ??
+    `${line.kind}:${Math.round(lon / ADDED_STREET_GRID.lon)},${Math.round(lat / ADDED_STREET_GRID.lat)}`;
   const has = textSeed(`${street}:has`) < ADDED_SHARE.value[isNational ? "national" : "other"];
   if (!has) return null;
   const all = ADDED_SPECIES.value;
