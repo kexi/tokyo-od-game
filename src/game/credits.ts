@@ -216,6 +216,7 @@ export function renderCredits(
     })),
     text("credits.plateau.drawn"),
   )}
+  ${required("credits.plateau.zones")}
   ${text("credits.plateau.terms", {
     policy: link("https://www.mlit.go.jp/plateau/site-policy/", t("credits.link.plateauPolicy")),
   })}

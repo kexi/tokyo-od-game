@@ -33,6 +33,7 @@ import {
 } from "./facade";
 import { sharedDraco } from "../render/draco";
 import { readBuildingRecords, type BuildingRecords } from "./buildingRecords";
+import { fillUseDistrictsNow } from "./useDistricts";
 import { startLoad, stepLoad, type LoadCounts, type LoadState } from "./loadProgress";
 import { TOWN_AHEAD_RADIUS_M } from "./lookahead";
 import {
@@ -314,7 +315,10 @@ export function prepareFarTile(scene: Object3D, host: FarTileHost): void {
       ecef.set([v.x, v.y, v.z], i * 3);
     }
     const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
-    addFacadeAttribute(geometry, ecef, ids ? (i) => ids.getX(i) : null, host.records?.(o) ?? null);
+    const records = host.records?.(o) ?? null;
+    // 用途地域 where the records carry none (千葉市), from the zone tiles the near town fetched.
+    if (records && ids) fillUseDistrictsNow(ecef, (i) => ids.getX(i), records);
+    addFacadeAttribute(geometry, ecef, ids ? (i) => ids.getX(i) : null, records);
     host.cut(geometry, ecef);
     host.cutDecks?.(geometry, o);
     o.castShadow = false;
