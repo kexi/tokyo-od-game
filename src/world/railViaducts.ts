@@ -5,10 +5,11 @@ import {
   Float32BufferAttribute,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
+  MeshStandardNodeMaterial,
   Vector3,
   type Scene,
 } from "../gpu";
+import { float } from "../gpu/shader";
 import type { FrameWork } from "../game/frameWork";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";
@@ -19,6 +20,7 @@ import { retireObject } from "../render/retire";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import { monorailStationRoofs, type StationRoof, type StationRoofs } from "./monorailStations";
 import { MonorailTrains } from "./monorailTrains";
+import { groundNightLuxNode, lampSpill } from "./nightSpill";
 import {
   COLUMN_SIDE,
   EMBANKMENT,
@@ -119,6 +121,31 @@ export type RailViaductDeps = PlanDeps &
     embankments?: boolean;
   };
 
+/**
+ * The share of the ground's lamp light that the viaducts' concrete gets. **Assumed**: the walls'
+ * falloff (nightSpill.ts WALL_FALLOFF_M 12 m) at ~8 m, the middle of a 0–15 m structure; with the
+ * full share a pale girder 12 m up shone like the lit pavement (r6 night shots, monorail-under).
+ */
+const VIADUCT_LAMP_SHARE = 0.5;
+
+/**
+ * The concrete of the viaducts, girders and embankment walls. How at night: the street lamps' light
+ * of built-up ground (nightSpill.ts, ~6 lx, topped up round station plazas) on every face, at
+ * VIADUCT_LAMP_SHARE of what the ground beside it gets, so a retaining wall or a pier is not a black void between lit pavements.
+ * Why not the wall's foot-to-top falloff (wallNightLuxNode): it needs the height above the street,
+ * which the mesh does not carry, and a pier stands in the lamps' light from both sides anyway.
+ */
+function viaductMaterial(): MeshStandardNodeMaterial {
+  const m = new MeshStandardNodeMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.92,
+    side: DoubleSide,
+  });
+  m.emissiveNode = lampSpill(groundNightLuxNode(float(1)).mul(VIADUCT_LAMP_SHARE));
+  return m;
+}
+
 export class RailViaducts {
   private readonly tiles = new Map<string, Promise<RailTile>>();
   private current: RailTile[] = [];
@@ -132,12 +159,7 @@ export class RailViaducts {
   private cover = new Map<string, number[][]>();
   private plan: ViaductPlan | null = null;
   private banks: EmbankmentPlan | null = null;
-  private readonly material = new MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.92,
-    side: DoubleSide,
-  });
+  private readonly material = viaductMaterial();
   private disposed = false;
   private serial = 0;
   /** The last build's work queue, for building again when a station roof arrives (M4). */
