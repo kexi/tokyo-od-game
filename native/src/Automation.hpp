@@ -1,4 +1,5 @@
 #pragma once
+#include "AtlasTiles.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Schemas.hpp"
@@ -14,6 +15,9 @@ class Automation {
     TestOptions options;
     Schemas schemas;
     std::unique_ptr<Stream> stream;
+    // The maps' 標準地図 tiles: only with a stream (online or replaying --tiles), as the survey.
+    std::unique_ptr<AtlasTiles> tiles;
+    AtlasTiles::Counts mapTiles;
     std::unique_ptr<City> city;
     std::unique_ptr<Game> game;
     std::unique_ptr<Renderer> renderer;
@@ -26,8 +30,11 @@ class Automation {
     bool done = false, dirty = true;
     Json execute(const Json& request);
     Json state() const;
+    Json mapState() const;
     Json capture(const Json& request);
     void prepareRenderer();
+    void layMap(int w, int h);
+    void mapCommand(const Json& request);
     void sync();
     void reset();
     void configure(const Json& request);

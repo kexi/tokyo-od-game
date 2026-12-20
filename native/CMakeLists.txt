@@ -76,9 +76,9 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
     CONTENT "#pragma once\n#include <cstdint>\nnamespace tokyo { enum Surface : std::uint32_t { ${CMAKE_MATCH_1} }; }\n" @ONLY)
 
 add_library(drive STATIC
-    src/Atlas.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
+    src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Driving.cpp src/Facade.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
-    src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
+    src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/ExpresswayMesh.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetPlan.cpp src/Waterways.cpp src/RiverCrossings.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
@@ -203,3 +203,7 @@ set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)
 # a repeated approach or a queue that cannot clear.
 add_test(NAME pilot-partial COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/partial-routes.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-partial-logs")
+
+# スタート地点を地図で選ぶ without tiles (offline): open, tap a dot and the sea, search, zoom limits, start.
+add_test(NAME map-start COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/start-map.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/map-start-logs")

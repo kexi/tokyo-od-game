@@ -72,7 +72,12 @@ enum class Action {
     Stats,
     Traffic,
     Layout,
-    Bloom
+    Bloom,
+    StartMap,
+    MapZoomIn,
+    MapZoomOut,
+    MapSearch,
+    StartHere
 };
 extern const std::map<string, Action> actions;
 enum class Screen {
@@ -88,7 +93,9 @@ enum class Screen {
     Parking,
     Report,
     Record,
-    Replay
+    Replay,
+    StartMap,
+    WideMap
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -187,6 +194,32 @@ struct Environment {
     string hardware;
     float fps = 0;
 };
+// スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp): the view of the flat map, the places on it and
+// the one chosen. The map's size on screen is laid out by the Overlay and handed over by layMap.
+struct MapScreen {
+    enum class Mark { None, Default, Landmark, Entrance, Station };
+    struct Chosen {
+        string name, kind;
+        // What the start picker would take (startMap.ts MapSpot.value): empty for the default start,
+        // the spot's own coordinates, or a point's with 5 decimals.
+        string value;
+        double lat = 0, lon = 0;
+        // The listed start (catalog.starts) it is, else -1.
+        int start = -1;
+        // The start in force when the map opened, not chosen again since.
+        bool current = false;
+    };
+    atlas::View view;
+    // The dots first (one Mark each), then the places only the search finds.
+    vector<atlas::Spot> places;
+    vector<Mark> marks;
+    vector<int> results;
+    std::optional<Chosen> chosen;
+    string message;
+    bool searching = false;
+    // Folding ~10,000 names takes ~20 ms, so the search is prepared on its first query.
+    std::shared_ptr<const atlas::Finder> finder;
+};
 struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
@@ -201,6 +234,8 @@ struct Game {
     // starts each visit on today's date.
     Date firstDay = fixedDate;
     int days = 0;
+    // A start chosen on the map, kept across launches (titlePrefs.ts tod.start); none for a listed start.
+    std::optional<atlas::LatLon> startPoint;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
     Driver driver;
@@ -214,6 +249,7 @@ struct Game {
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
+    MapScreen mapScreen;
     Navigation nav;
     Screen screen = Screen::Title, previous = Screen::Road;
     Controls keys;
@@ -238,6 +274,11 @@ struct Game {
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
+    bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
+    // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.
+    // Why not add the maps to typing(): its screens keep the field focused all the time, and a map
+    // takes its arrows, + and - until the search is clicked (wideMap.ts focuses the map on opening).
+    bool editing() const { return typing() || (onAtlas() && mapScreen.searching); }
     Point position() const { return walking ? foot : driver.car.p; }
     Point direction() const { return heading(walking ? walkYaw : driver.car.yaw); }
     float leftTime() const;
@@ -259,6 +300,23 @@ struct Game {
     void setLive(Live live);
     void orbitBy(float dx, float dy);
     void zoomBy(float delta);
+    void departFrom(const Place& place, int startIndex = 0, std::optional<atlas::LatLon> point = {});
+    // A start from the map where no road could be found: back to the listed start, so the title, the
+    // save and the car agree (and the next launch does not try the same place again).
+    void dropStart();
+    // スタート地点を地図で選ぶ (AtlasGame.cpp).
+    void openStartMap();
+    void layMap(float width, float height);
+    // A tap at (x, y) px from the map's top left: a dot within reach, else the place under it.
+    void mapTap(double x, double y);
+    void mapPan(double dx, double dy);
+    void mapZoom(double dz, std::optional<atlas::Pixel> around = {});
+    void mapCentre(double lat, double lon, std::optional<double> zoom = {});
+    void mapChoose(int place);
+    int mapSpotsShown() const;
+    // The name of a start at a place (startPoint.ts readStart): an entrance, a tower, a station, else
+    // 「{town} 付近」, else 指定地点.
+    string startName(double lat, double lon) const;
     void save(const fs::path& path) const;
     void restore(const fs::path& path);
     Frame frame() const;
@@ -308,10 +366,13 @@ struct Game {
     void nextDay();
     void talk();
     void pauseAt(Screen next);
-    void departFrom(const Place& place, int startIndex = 0);
+    bool mapAction(Action action, int parameter);
+    void searchMap();
 };
 Ticket speedTicket(int excess, bool deck);
 string duration(float seconds);
 string metres(float length);
 string timeLabel(float hour);
+// The lines of 出典・ライセンス: Game::rows counts what the Overlay draws.
+vector<string> creditLines(const Catalog& catalog);
 } // namespace tokyo
