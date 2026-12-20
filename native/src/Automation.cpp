@@ -3,6 +3,7 @@
 #include "Collision.hpp"
 #include "FrameView.hpp"
 #include "Kerbs.hpp"
+#include "Optics.hpp"
 #include "Platform.hpp"
 #include <cctype>
 #include <chrono>
@@ -30,6 +31,39 @@ int indexOf(std::span<const char* const> list, const string& name) {
 }
 double rounded(double value, double scale = 1000) {
     return std::round(value * scale) / scale;
+}
+// What the settings make of the light, from the CPU's values only: replays compare state as it is.
+Json opticsState(const Preferences& prefs, const Weather& weather) {
+    const auto& mode = optics::bloomMode(prefs.bloom);
+    const auto bloom = optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(weather));
+    const bool chained = mode.levels > 0;
+    return {{"bloom",
+             {{"threshold", rounded(bloom.threshold, 10000)},
+              {"strength", rounded(chained ? bloom.strength : 0, 10000)},
+              {"first", mode.first},
+              {"levels", mode.levels}}}};
+}
+Json measures(const Picture& image, const Json& request) {
+    auto result = Json::array();
+    for (const auto& item : request.value("measure", Json::array())) {
+        const auto rect = item.value("rect", Json::array({0, 0, 1, 1}));
+        const std::array<double, 4> bounds{rect.at(0).get<double>(), rect.at(1).get<double>(),
+                                           rect.at(2).get<double>(), rect.at(3).get<double>()};
+        const double above = item.value("above", 0.);
+        const auto stats = measure(image, bounds, above);
+        Json entry = {{"id", item.at("id")},
+                      {"pixels", stats.pixels},
+                      {"meanLuma", rounded(stats.meanLuma, 1e6)},
+                      {"maxLuma", rounded(stats.maxLuma, 1e6)},
+                      {"meanRgb",
+                       {rounded(stats.meanRgb[0], 1e6), rounded(stats.meanRgb[1], 1e6),
+                        rounded(stats.meanRgb[2], 1e6)}},
+                      {"detail", rounded(stats.detail, 1e6)}};
+        if (item.contains("above"))
+            entry["shareAbove"] = rounded(stats.shareAbove, 1e7);
+        result.push_back(std::move(entry));
+    }
+    return result;
 }
 Json describePlace(const Place& item, int id, Point p) {
     const auto geo = unproject(item.p);
@@ -944,7 +978,9 @@ Json Automation::state() const {
              {{"rules", g.prefs.rules},
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
-              {"paint", g.prefs.paint}}},
+              {"paint", g.prefs.paint},
+              {"bloom", optics::bloomMode(g.prefs.bloom).name}}},
+            {"optics", opticsState(g.prefs, g.environment.weather)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -1082,14 +1118,17 @@ Json Automation::capture(const Json& request) {
                      {"backend", renderer->backend()},
                      {"gpuMs", stats.gpuMs},
                      {"triangles", stats.triangles}});
-    return {{"path", path.string()},
-            {"metadata", metadata.string()},
-            {"width", w},
-            {"height", h},
-            {"gpu", renderer->deviceName()},
-            {"render", renderer->captureReport()},
-            {"view", std::move(view)},
-            {"captureSpanId", Trace::current().spanId}};
+    Json result = {{"path", path.string()},
+                   {"metadata", metadata.string()},
+                   {"width", w},
+                   {"height", h},
+                   {"gpu", renderer->deviceName()},
+                   {"render", renderer->captureReport()},
+                   {"view", std::move(view)},
+                   {"captureSpanId", Trace::current().spanId}};
+    if (request.contains("measure"))
+        result["measures"] = measures(image, request);
+    return result;
 }
 Place Automation::place(const Json& request) const {
     if (request.contains("query")) {
@@ -1169,6 +1208,13 @@ void Automation::configure(const Json& request) {
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
     prefs.hud = request.value("hud", prefs.hud);
+    if (request.contains("bloom")) {
+        const auto name = request.at("bloom").get<string>();
+        const int bloom = optics::bloomIndex(name);
+        if (bloom < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.bloom = bloom;
+    }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     g.driver.car.tint = prefs.color();

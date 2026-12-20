@@ -247,6 +247,10 @@ struct Renderer::Impl : gpu::Resources {
         probeSky = pipeline("fullscreen", "atmosphere", colorFormat, true, 1);
         depth = pipeline("cast", "mask", PixelFormatInvalid, true, 1);
         post = pipeline("fullscreen", "resolve", outputFormat, false, 1);
+        bloomPrefilter = pipeline("fullscreen", "bloomPrefilter", colorFormat, false, 1);
+        bloomDown = pipeline("fullscreen", "bloomDown", colorFormat, false, 1);
+        bloomUp = pipeline("fullscreen", "bloomUp", colorFormat, false, 1, true);
+        compose = pipeline("fullscreen", "compose", colorFormat, false, 1);
         auto desc = take(DepthStencilDescriptor::alloc()->init(), "depth state");
         desc->setDepthWriteEnabled(true);
         desc->setDepthCompareFunction(CompareFunctionGreaterEqual);
@@ -309,7 +313,7 @@ struct Renderer::Impl : gpu::Resources {
                             {"backend", metal4 ? "metal4" : "direct"}});
     }
     Ref<RenderPipelineState> pipeline(const char* vertex, const char* fragment, PixelFormat format,
-                                      bool withDepth, int count) {
+                                      bool withDepth, int count, bool additive = false) {
         auto d = take(RenderPipelineDescriptor::alloc()->init(), "pipeline descriptor");
         auto vs = take(library->newFunction(str(vertex)), vertex),
              fs = take(library->newFunction(str(fragment)), fragment);
@@ -319,6 +323,17 @@ struct Renderer::Impl : gpu::Resources {
         d->setFragmentFunction(fs.get());
         if (format != PixelFormatInvalid)
             d->colorAttachments()->object(0)->setPixelFormat(format);
+        if (additive) {
+            // The bloom's upsample adds onto the level the downsample left there.
+            auto* blend = d->colorAttachments()->object(0);
+            blend->setBlendingEnabled(true);
+            blend->setRgbBlendOperation(BlendOperationAdd);
+            blend->setAlphaBlendOperation(BlendOperationAdd);
+            blend->setSourceRGBBlendFactor(BlendFactorOne);
+            blend->setDestinationRGBBlendFactor(BlendFactorOne);
+            blend->setSourceAlphaBlendFactor(BlendFactorOne);
+            blend->setDestinationAlphaBlendFactor(BlendFactorOne);
+        }
         if (withDepth)
             d->setDepthAttachmentPixelFormat(depthFormat);
         d->setRasterSampleCount(count);
@@ -424,6 +439,21 @@ struct Renderer::Impl : gpu::Resources {
             msaa = texture(colorFormat, w, h, samples, false, false);
         z = texture(depthFormat, w, h, samples, false, false);
         output = texture(outputFormat, w, h, 1, true, false);
+        const auto begin = Clock::now();
+        // Both modes' levels at once: switching 画質 must not leave a Metal 4 table or residency set
+        // holding a texture that was released. Sampled, so never memoryless.
+        for (int level = 0; level < optics::chainLevels; ++level) {
+            const auto size = optics::chainLevel(w, h, level);
+            bloom[size_t(level)] = texture(colorFormat, size.width, size.height, 1, false, true);
+        }
+        lit = texture(colorFormat, w, h, 1, false, true);
+        log("optics_ready",
+            {{"width", w},
+             {"height", h},
+             {"first", optics::chainFirst},
+             {"levels", optics::chainLevels},
+             {"durationUs",
+              std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count()}});
     }
     void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
@@ -595,11 +625,14 @@ struct Renderer::Impl : gpu::Resources {
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
         const bool refresh = updateProbe(frame, readback);
+        const auto lensArgs = opticsFor(frame);
+        const auto& mode = optics::bloomMode(frame.effects.bloom);
         if (driven) {
             slot.hud = overlay ? overlay->storage : nullptr;
             const Destination destination{target, slot.hud ? slot.hud->texture.get() : clearHud.get(),
                                           drawable};
-            driven->encode(index, scene, city, frame, args, destination, refresh, probePosition, counters);
+            driven->encode(index, scene, city, frame, args, lensArgs, destination, refresh, probePosition,
+                           counters);
         } else {
             vector<Draw> draws;
             vector<Object> instances(1);
@@ -741,6 +774,47 @@ struct Renderer::Impl : gpu::Resources {
                 enc->setFragmentBytes(contacts.data(), std::max<size_t>(1, used) * sizeof(F4), 4);
                 drawList(enc, false);
             }
+            // The bloom (bloom.ts): prefilter into the mode's first level, down to 1/32, back up
+            // adding each level onto the next larger one, then the compose into lit.
+            auto fullscreen = [&](Texture* destination, RenderPipelineState* state, const char* label,
+                                  bool accumulate, std::initializer_list<Texture*> inputs, bool withOptics,
+                                  bool withGlobals) {
+                auto* pass = RenderPassDescriptor::renderPassDescriptor();
+                auto* c = pass->colorAttachments()->object(0);
+                c->setTexture(destination);
+                c->setLoadAction(accumulate ? LoadActionLoad : LoadActionDontCare);
+                c->setStoreAction(StoreActionStore);
+                auto* enc = command->renderCommandEncoder(pass);
+                enc->setLabel(str(label));
+                enc->setRenderPipelineState(state);
+                NS::UInteger at = 0;
+                for (auto* input : inputs)
+                    enc->setFragmentTexture(input, at++);
+                if (withGlobals)
+                    enc->setFragmentBytes(&args, sizeof(args), 1);
+                if (withOptics)
+                    enc->setFragmentBytes(&lensArgs, sizeof(lensArgs), 2);
+                counters.bindings += inputs.size() + size_t(withGlobals) + size_t(withOptics);
+                // Counted as drawn, not from the mode, so check-renderers catches a pass one path drops.
+                ++counters.postPasses;
+                counters.copiedBytes +=
+                    (withOptics ? sizeof(lensArgs) : 0) + (withGlobals ? sizeof(args) : 0);
+                enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
+                enc->endEncoding();
+            };
+            const int first = optics::firstLevel(mode);
+            const int last = first + mode.levels - 1;
+            auto* start = bloom[size_t(first)].get();
+            if (mode.levels > 0) {
+                fullscreen(start, bloomPrefilter.get(), "Bloom prefilter", false, {color.get()}, true, true);
+                for (int i = first; i < last; ++i)
+                    fullscreen(bloom[size_t(i + 1)].get(), bloomDown.get(), "Bloom down", false,
+                               {bloom[size_t(i)].get()}, false, false);
+                for (int i = last; i > first; --i)
+                    fullscreen(bloom[size_t(i - 1)].get(), bloomUp.get(), "Bloom up", true,
+                               {bloom[size_t(i)].get()}, false, false);
+            }
+            fullscreen(lit.get(), compose.get(), "Bloom compose", false, {color.get(), start}, true, false);
             {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
                 auto* c = pass->colorAttachments()->object(0);
@@ -750,7 +824,7 @@ struct Renderer::Impl : gpu::Resources {
                 auto* enc = command->renderCommandEncoder(pass);
                 enc->setLabel(str("Optics and instruments"));
                 enc->setRenderPipelineState(post.get());
-                enc->setFragmentTexture(color.get(), 0);
+                enc->setFragmentTexture(lit.get(), 0);
                 const int ow = overlay ? overlay->width : 1, oh = overlay ? overlay->height : 1;
                 if (!slot.overlay || slot.overlay->width() != size_t(ow) ||
                     slot.overlay->height() != size_t(oh))
@@ -901,6 +975,7 @@ Json Renderer::captureReport() const {
             {"tableWrites", stats.tableWrites},
             {"copiedBytes", stats.copiedBytes},
             {"instanceBytes", stats.instanceBytes},
+            {"postPasses", stats.postPasses},
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles}};

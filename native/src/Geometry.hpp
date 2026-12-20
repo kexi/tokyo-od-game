@@ -1,6 +1,7 @@
 #pragma once
 #include "City.hpp"
 #include "Models.hpp"
+#include "OpticsRules.hpp"
 #include "PhysicsRules.hpp"
 #include "Surface.hpp"
 #include <deque>
@@ -139,6 +140,10 @@ struct Camera {
     // with the car. Projection squares it to the line of sight, so it need not be exact.
     F3 up{0, 1, 0};
 };
+// 画質 rows the drawing reads per frame, so a replay keeps the ones it was recorded with.
+struct Effects {
+    int bloom = rules::optics::defaultBloom; // index into rules::optics::bloomModes
+};
 struct Frame {
     Camera camera;
     Pose car;
@@ -151,6 +156,7 @@ struct Frame {
     bool handbrake = false;
     vector<Mat> arrows;
     std::optional<Point> destination;
+    Effects effects;
 };
 class Instances {
     std::pmr::memory_resource* memory;

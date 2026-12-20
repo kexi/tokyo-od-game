@@ -23,6 +23,9 @@ class Overlay {
     void hover(float u, float v) { mouse = {u, v}; }
     Rect textField() const;
     Point mapTarget(float u, float v) const;
+    // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
+    const vector<Button>& regions() const { return buttons; }
+    Rect canvas() const { return {0, 0, w, h}; }
 
   private:
     float w = fullHD.width, h = fullHD.height;
