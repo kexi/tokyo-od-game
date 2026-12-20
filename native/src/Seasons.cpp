@@ -15,8 +15,8 @@ F3 colourOf(const Key& key, float look) {
     const int index = ((int(std::floor(double(look) * count)) % count) + count) % count;
     return linearOf(key.colours[index]);
 }
-// Why std::regex over the UTF-8 bytes: the patterns are literals and alternatives only, and a
-// UTF-8 sequence can only match at a character's start, as the Web's RegExp.test does.
+// Why std::regex over the UTF-8 bytes: TreeRules.cmake lets through names, "|" and a closing "$"
+// only, and a UTF-8 sequence can only match at a character's start, as the Web's RegExp.test does.
 const vector<std::regex>& patterns() {
     static const vector<std::regex> compiled = [] {
         vector<std::regex> out;

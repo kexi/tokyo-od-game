@@ -2290,7 +2290,63 @@ void checkWater(City& city) {
     require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
             "deck camber leaves both bank heights intact");
 }
-void checkCity(const Catalog& catalog, Survey survey) {
+// The survey's species reach the planted trees through City::trees, and a species with no model is
+// left out where the same tree would otherwise stand (Builder::trees).
+void checkTreePlanting(City& city, const Catalog& catalog, const Materials& materials) {
+    const auto unnamed = season::treeKindOf("").kind;
+    for (const auto& tree : city.trees) {
+        const bool named = size_t(tree.species) < catalog.treeKinds.size();
+        require(tree.kind == (named ? catalog.treeKinds[size_t(tree.species)] : unnamed),
+                "each surveyed tree takes the kind of its species' number in the tiles");
+    }
+    // Any prop, not only a tree's: a tree planted without its kind must still count as standing.
+    const auto propAt = [](const Scene& scene, Point p) -> const Placement* {
+        for (const auto& prop : scene.props) {
+            const bool there = distance(prop.p, p) < .01f;
+            if (there)
+                return &prop;
+        }
+        return nullptr;
+    };
+    // Why only trees with no other surveyed tree within 3 m: a neighbour left out as too close
+    // could otherwise stand where the tree under test was.
+    const auto alone = [&](size_t i) {
+        for (size_t j = 0; j < city.trees.size(); ++j) {
+            const bool near = j != i && distance(city.trees[j].p, city.trees[i].p) < 3;
+            if (near)
+                return false;
+        }
+        return true;
+    };
+    const auto ginkgo = season::treeKindOf("イチョウ").kind;
+    const Scene before(city, catalog, materials, Scene::Usage::Inspect);
+    std::optional<size_t> palm, turned;
+    int planted = 0;
+    for (size_t i = 0; i < city.trees.size(); ++i) {
+        const auto* placed = propAt(before, city.trees[i].p);
+        if (!placed || !placed->tree || !alone(i))
+            continue;
+        ++planted;
+        require(placed->tree == city.trees[i].kind,
+                "a planted surveyed tree carries its own species' kind into the scene");
+        if (!palm)
+            palm = i;
+        else if (!turned && city.trees[i].kind != ginkgo)
+            turned = i;
+    }
+    require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    const auto saved = city.trees;
+    city.trees[*palm].kind = std::nullopt;
+    city.trees[*turned].kind = ginkgo;
+    const Scene after(city, catalog, materials, Scene::Usage::Inspect);
+    city.trees = saved;
+    require(after.treesWithoutModel == before.treesWithoutModel + 1 && !propAt(after, saved[*palm].p),
+            "a tree of a species with no model is left out where it was planted before, and counted");
+    const auto* changed = propAt(after, saved[*turned].p);
+    require(changed && changed->tree == ginkgo,
+            "a tree's kind in City::trees is the kind its Placement carries");
+}
+void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
     require(bool(match), "car starts on a road");
@@ -2308,6 +2364,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     require(!city.collision(match.p, dir, road.height(match.p)), "spawn avoids walls");
     require(match.gap < 65, "spawn near Tokyo Station");
     require(!route.empty(), "connected lane at spawn");
+    checkTreePlanting(city, catalog, materials);
     checkView(city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
@@ -2369,8 +2426,9 @@ int main(int argc, char** argv) try {
     checkRoadFragments();
     checkRoadPaint();
     checkModels(root);
+    // Once for the run: the street-tree check builds scenes of the city further down.
+    const Assets assets(catalog);
     {
-        Assets assets(catalog);
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {
             display.model = model;
@@ -2423,7 +2481,7 @@ int main(int argc, char** argv) try {
     checkBlankTerrain();
     checkJunctions();
     checkSidewalkPlan();
-    checkCity(catalog, {});
+    checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
@@ -2452,7 +2510,7 @@ int main(int argc, char** argv) try {
             Stream stream(catalog, path / "tiles");
             auto world = stream.load({}, true);
             require(world.buildingCount() > 100 && world.online() && !world.terrain.empty(), "live 3D data");
-            checkCity(catalog, std::move(world));
+            checkCity(catalog, std::move(world), assets.textures);
             if (argc >= 5) {
                 Stream feeds(catalog);
                 const auto data = feeds.live();

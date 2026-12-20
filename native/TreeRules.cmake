@@ -150,29 +150,44 @@ list(JOIN years ", " yearList)
 string(APPEND header "// In Leaf order.\ninline constexpr std::span<const Key> seasons[] = {${yearList}};\n")
 
 # TABLE: the survey's species to a crown and a year, the first pattern that matches wins.
+# A row is [/pattern/, "form", "leaf"] or [/pattern/, null], on one line or folded by oxfmt.
 tree_capture(table treeKinds "const TABLE: [^=]*= \\[([^;]*)\n\\];")
 string(REGEX REPLACE "//[^\n]*" "" table "${table}")
-string(REGEX MATCHALL "/[^/\n]+/,[ \t\r\n]+(null|\"[a-z]+\",[ \t\r\n]+\"[a-z]+\")" rows "${table}")
-string(REGEX MATCHALL "/," written "${table}")
+# Why swap the brackets: a cmake list does not split after an element holding an unclosed "[".
+string(REPLACE "[" "{" table "${table}")
+string(REPLACE "]" "}" table "${table}")
+# Why each row by its own brackets, not by the "/," after a pattern: an escaped "\/" or a flag
+# would cut a pattern short or drop its row and still be counted as read.
+set(rowPattern "[{][ \t\r\n]*/([^/\n]+)/,[ \t\r\n]*(null|\"([a-z]+)\",[ \t\r\n]*\"([a-z]+)\"),?[ \t\r\n]*[}]")
+string(REGEX MATCHALL "${rowPattern}" rows "${table}")
+string(REGEX REPLACE "${rowPattern}" "" rest "${table}")
+string(REGEX REPLACE "[ \t\r\n,]+" "" leftover "${rest}")
 list(LENGTH rows rowCount)
-list(LENGTH written writtenCount)
-if(NOT rowCount EQUAL writtenCount OR rowCount EQUAL 0)
-    message(FATAL_ERROR "Read ${rowCount} of the ${writtenCount} rows of TABLE in streetTreeKinds: ${table}")
+if(NOT leftover STREQUAL "" OR rowCount EQUAL 0)
+    string(REGEX REPLACE "[ \t\r\n]*,([ \t\r\n]*,)*[ \t\r\n]*" ", " rest "${rest}")
+    message(FATAL_ERROR "Cannot read these rows of TABLE in streetTreeKinds ([] shown as {}): ${rest}")
 endif()
 string(APPEND header "// form and leaf -1: no model (palms, bamboo), left out.\n"
     "struct Species { const char* pattern; std::int8_t form, leaf; };\n"
     "inline constexpr Species species[] = {\n")
 foreach(row IN LISTS rows)
-    if(NOT row MATCHES "^/([^/\n]+)/,[ \t\r\n]+(null|\"([a-z]+)\",[ \t\r\n]+\"([a-z]+)\")$")
+    if(NOT row MATCHES "^${rowPattern}$")
         message(FATAL_ERROR "Cannot read the TABLE row ${row}")
     endif()
     set(pattern "${CMAKE_MATCH_1}")
-    if(CMAKE_MATCH_2 STREQUAL "null")
+    set(kind "${CMAKE_MATCH_2}")
+    set(form "${CMAKE_MATCH_3}")
+    set(leaf "${CMAKE_MATCH_4}")
+    # Why only names, "|" and a closing "$": std::regex searches the UTF-8 bytes, where ".", "[…]",
+    # "?" and the like take one byte of a character, not the whole of it as the Web's RegExp does.
+    string(REGEX REPLACE "\\$($|[|])" "\\1" names "${pattern}")
+    if(names MATCHES "[][\\.(){}*+?^$\"]")
+        message(FATAL_ERROR "The TABLE row ${row} uses more of RegExp than names, | and a closing $")
+    endif()
+    if(kind STREQUAL "null")
         string(APPEND header "{R\"re(${pattern})re\", -1, -1},\n")
         continue()
     endif()
-    set(form "${CMAKE_MATCH_3}")
-    set(leaf "${CMAKE_MATCH_4}")
     if(NOT form IN_LIST forms OR NOT leaf IN_LIST leaves)
         message(FATAL_ERROR "The TABLE row ${row} names an unknown form or leaf")
     endif()

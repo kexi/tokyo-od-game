@@ -24,6 +24,18 @@ verified:
       by: "process:Web（tsx で TS を直接読む）と Mac（Seasons.cpp を単体でビルド）の突き合わせ。meta.json の 233 種の treeKindOf が全行一致、leavesOn が 13 種 × 730 点（0.5 日ごと）× look 6 通りで葉の量・色とも差 1e-5 以下",
       at: 2026-12-19T04:40:00Z,
     }
+  - {
+      by: "process:TreeRules.cmake に壊した TS の写しを cmake -P で読ませる 9 通り（すべて FATAL_ERROR）と、変えていない写しの出力がビルドの TreeRules.hpp とバイトまで同じこと",
+      at: 2026-12-19T04:55:00Z,
+    }
+  - {
+      by: "process:drive-tests checkTreePlanting。Geometry.cpp のモデルの無い種を外す分岐を消す・数えるだけにする 2 通りで落ちることを確かめて戻した",
+      at: 2026-12-19T05:05:00Z,
+    }
+  - {
+      by: "process:seasons-api を meta.json の樹種名を全部未知にしたアプリの写しで回し、evergreen が無いことで落ちることを確かめた",
+      at: 2026-12-19T05:08:00Z,
+    }
 sources:
   - id: web
     resource: src/world/streetTreeSeason.ts（TOKYO_PHENOLOGY・SEASONS・leavesOn）、src/world/streetTreeKinds.ts（TABLE・OTHER）、src/world/streetTreeAssumptions.ts（ADDED_SPECIES・BARK）、src/world/streetTreePlan.ts（addedRow）、src/world/streetTrees.ts（TWIGS_UNDER・葉の tint）、src/gpu/math/color.ts（setHex はリニアに直す）を読んだ（2026-12-19）
@@ -33,12 +45,16 @@ sources:
     title: Mac 版の実装
     author: claude-opus-5-5
   - id: tests
-    resource: native/tests/Tests.cpp の checkSeasons・checkTreeKinds、native/tests/seasons.jsonl、native/tests/CheckSeasons.cmake
+    resource: native/tests/Tests.cpp の checkSeasons・checkTreeKinds・checkTreePlanting、native/tests/seasons.jsonl、native/tests/CheckSeasons.cmake
     title: 振る舞いの検査
     author: claude-opus-5-5
   - id: parity
     resource: scratchpad の web.mts・leaves.mts（tsx で src/world/streetTreeKinds.ts・streetTreeSeason.ts を読む）と native.cpp・leaves.cpp（native/src/Seasons.cpp と生成した TreeRules.hpp を clang++ で単体ビルド）の出力の diff（git 管理外）
     title: Web と Mac の答えの突き合わせ
+    author: claude-opus-5-5
+  - id: harness
+    resource: scratchpad の driver.cmake（read_rules を写しの TS に向けて native/TreeRules.cmake を include する）と mutate.py（TS の 1 か所を置き換える）。フラグ・エスケープ・4 要素・new RegExp・文字クラス・`.`・`?`・SEASONS のキー欠けの 9 通り（git 管理外）
+    title: TreeRules.cmake に壊した TS を読ませる検査
     author: claude-opus-5-5
 ---
 
@@ -50,7 +66,7 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 - `season::leavesOn(leaf, day, look)` は Web の leavesOn の移植。色は Web の `Color.setHex` と同じくリニア sRGB に直してから補間する（テストのしきい値が Web と同じになる）。API の `#rrggbb` は Web の getHexString と同じ式で sRGB に戻す。
 - 樹種は `Catalog` で一度だけ表に通す（data/trees/meta.json の 233 種）。街は出発地・時刻・日付が変わるたびに作り直すので、`City` では引かない。ログ `tree_species_read` に種の数と所要時間を出す。
 - 日付は時計の土台（[mac-game-clock.md](mac-game-clock.md)）の `Game::moment()` を読み、`Frame::day`（`season::dayOfYear`）で描画に渡す。API の既定の 2026-06-15 は 165 日目で、13 種すべてが満葉の緑（桜だけ 9 月 15 日へ 0.95 → 1 の途中で平均 0.967）。
-- API: `state.dayOfYear`、`inspect` の `trees: true`（半径内の本数・裸・細枝の見える薄さ・葉の量の平均・葉の暦ごとの本数と平均の色）。ログ `scene_ready` に植えた本数 `trees` とモデルの無い種で外した本数 `treesWithoutModel`。
+- API: `state.dayOfYear`、`inspect` の `trees: true`（半径内の本数・裸・細枝の見える薄さ・葉の量の平均・葉の暦ごとの本数と平均の色）。ログ `scene_ready` に植えた本数 `treesPlanted` とモデルの無い種で外した本数 `treesWithoutModel`（`city_ready` の `trees` は街が読んだ調査の木の数で、意味が違うので名前を分けた）。
 
 # Web と違う所
 
@@ -74,9 +90,15 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 - SEASONS の種の切れ目を「括弧を `{}` に替えた後の `},` + 改行」で探すと、`{ on: P.ginkgoYellow, … },` のキーも同じ形で終わるので切れる位置を誤る。種は 1 段の字下げの行頭（`\n  ginkgo: `）で始まるので、そこを区切りにした。種の中は空白を全部除いてから `at(…)` と `{on:…}` を読み、書かれた `at(`・`on:` の数と読めた数が違えば FATAL_ERROR にする。oxfmt が 1 つのキーを複数行に折っても読める。
 - cmake のリストは、要素に閉じていない `[` があると次の `;` で区切らない。`": ["` を MATCHALL で数えると 6 件が 1 件になった（TOKYO_PHENOLOGY）。数えるのは括弧を含まない形（`名前:`）にする。
 - `string(REGEX MATCHALL "| \"…\"")` は TreeForm の行にも当たるので、LeafKind の型の宣言だけを切り出してから読む。
-- 樹種の表のパターンはリテラルと `|`・`$` だけなので、C++ は std::regex（ECMAScript）にそのまま渡し、UTF-8 のバイト列で探す。UTF-8 は文字の頭でしか一致しないので Web の RegExp.test と同じ答えになる。同梱の 233 種で Web の treeKindOf と形・葉の暦・known が全行一致した（表に行の無い種 31、モデルの無い種 9 も両方同じ）。[^parity]
+- 樹種の表（TABLE）の行を「パターンの後ろの `/,`」で探し、同じ `/,` の数と比べると、TS の書き方が変わったときに黙って誤る。シュロの行に `/u` を付けると行の数も `/,` の数も 1 つ減って一致したまま行が消え、`/サルスベリ|a\/b/` は `b/,` から読まれてパターンが `b` に化けた（12a のレビューで見つかった）。今は括弧を `{}` に替えてから、行を自分の括弧ごと（`[/…/, "形", "暦"]` か `[/…/, null]`、oxfmt の折り返しと末尾のカンマも可）で読み、読んだ行を消した残りにカンマと空白以外があれば FATAL_ERROR にする。
+- C++ は std::regex（ECMAScript）で UTF-8 のバイト列を探す。`.`・`[…]`・`?`・`*` などはバイト 1 つに掛かり、Web の RegExp（UTF-16 の 1 文字）と答えが変わる（単体の C++ で `メタセ.イア`・`[イい]チョウ`・`サク?ラ` が一致しなかった）。そこで cmake は、パターンが名前と `|` と選択肢の終わりの `$`（`アカシア$`）だけで書かれていることを確かめ、他の記号（`\ . [ ] ( ) { } * + ? ^ $ "`）があれば行を示して止める。名前だけなら UTF-8 は文字の頭でしか一致しないので Web の RegExp.test と同じ答えになる。同梱の 233 種で Web の treeKindOf と形・葉の暦・known が全行一致した（表に行の無い種 31、モデルの無い種 9 も両方同じ）。[^parity]
 
-TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 0x9dbb4e)` にする）と、cmake は「Read 7 of the 8 keys of ginkgo in SEASONS」で止まった（確かめて戻した）。
+TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 0x9dbb4e)` にする）と、cmake は「Read 7 of the 8 keys of ginkgo in SEASONS」で止まった。TABLE は、フラグ（`/ケヤキ/i`・シュロの行の `/u`）、エスケープした `\/`、要素が 4 つの行、`new RegExp(…)` の行で「Cannot read these rows of TABLE」、`[イい]チョウ`・`メタセ.イア`・`サク?ラ` で「uses more of RegExp than names」で止まった。どれも scratchpad に写した TS に TreeRules.cmake を `cmake -P` で読ませて確かめ、変えていない写しからの出力はビルドの TreeRules.hpp とバイトまで同じだった。[^harness]
+
+# 検査が守っていること
+
+- 調査の木の樹種がタイルの番号から `Placement::tree` まで届くこと: seasons-api は葉の暦 evergreen の木が半径内にあることを必須にし、1 月 25 日に葉の量 > 0.8 を条件なしで見る。補いの並木の 7 種（ADDED_SPECIES）に evergreen は無いので、evergreen は調査の樹種からしか植わらない。いちょうは補いの並木からも出るので、いちょうの本数だけでは守れなかった（12a のレビューで、meta.json の樹種名を全部未知にしたアプリが通った）。
+- モデルの無い種を立てないこと: drive-tests の checkTreePlanting が、通信なしの既定の街で植わった調査の木を 1 本シュロ（kind なし）に、別の 1 本をいちょうに替えて Scene（Usage::Inspect）を作り直し、`treesWithoutModel` が 1 増えること、元の場所に何も立たないこと、いちょうにした木の `Placement::tree` がいちょうであることを見る。替える前に植わっていた木を選ぶので、立てられない場所の木で空振りしない。既定の出発地は `treesWithoutModel` が 0 なので、この分岐を ctest で通すのはこの検査だけ。
 
 # 測った数
 
@@ -86,7 +108,8 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 
 # 残っていること
 
-- 葉の色・落葉・細枝・影の畳みの描画（12b）。樹種ごとの樹形（6 形 × 段）の取り込みと配置の縮尺（items-decisions で項目 12 に含めた。12a は形を持つだけ）。
+- 葉の色・落葉・細枝・影の畳みの描画（12b）。
+- 樹種ごとの樹形（6 形 × 段）の取り込みと配置の縮尺。items-decisions で項目 12 に含めたが、計画（item-12.json）の 12b〜12e にはこれを描くバッチが無く、どのバッチで入れるかはオーケストレーターがまだ決めていない。12a は形（`TreeKind::form`）を `Placement::tree` まで運ぶだけで、モデルは今も樹高で Small・Vase・Round を選ぶ。
 - 補いの並木の大きさを樹種の中央値にすること。
 - 名前の無い道（HUD の「一般道」）の補いの並木は、道の切れ端（交差点で切れる）ごとに樹種を引くので、12b で色が付くと交差点ごとに樹種が変わりうる。Web は近所の格子（経度 0.008°・緯度 0.0065°）のハッシュで 1 本の道をそろえる。
 - 歩道の置き物（Kerbside.cpp）は `city.trees` を読むので、立てなくなったシュロなどの場所も今のまま避ける。
@@ -98,3 +121,5 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 [^tests]: native/tests/Tests.cpp ほか（sources の tests）
 
 [^parity]: Web と Mac の答えの突き合わせ（sources の parity）
+
+[^harness]: TreeRules.cmake に壊した TS を読ませる検査（sources の harness）

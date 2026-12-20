@@ -209,7 +209,13 @@
       "type": "integer"
     },
     "trees": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Surveyed street trees the city read within its range (city_ready)."
+    },
+    "treesPlanted": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Street trees planted in the scene: the surveyed ones that fit and the added rows."
     },
     "treesWithoutModel": {
       "type": "integer",
@@ -965,7 +971,7 @@
           "const": "info"
         }
       },
-      "required": ["chunks", "triangles", "props", "trees", "treesWithoutModel"]
+      "required": ["chunks", "triangles", "props", "treesPlanted", "treesWithoutModel"]
     },
     {
       "properties": {

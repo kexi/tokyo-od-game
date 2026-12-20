@@ -1092,7 +1092,7 @@ Scene::Scene(const City& city, const Catalog& catalog, const Materials& material
     log("scene_ready", {{"chunks", chunks.size()},
                         {"triangles", triangles},
                         {"props", props.size()},
-                        {"trees", trees},
+                        {"treesPlanted", trees},
                         {"treesWithoutModel", treesWithoutModel},
                         {"guideBoards", city.street.guides.size()}});
 }
