@@ -150,6 +150,8 @@ class Canvas {
         CGContextStrokePath(ctx);
     }
     void translate(float x, float y) { CGContextTranslateCTM(ctx, x, y); }
+    // Inside save()/restore(): the HUD rounds its joins, a canvas mitres them.
+    void roundJoins(bool round) { CGContextSetLineJoin(ctx, round ? kCGLineJoinRound : kCGLineJoinMiter); }
     // The part `from` (image px) of an image drawn into `to`. The CTM is flipped (y down), and
     // CGContextDrawImage draws upright only for y up, so it is flipped back locally. Why clip rather
     // than CGImageCreateWithImageInRect: no image object per coarser tile's part on every frame.

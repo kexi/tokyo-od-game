@@ -145,6 +145,21 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 
+### スタート地点を地図で選ぶ
+
+タイトルの「地図で選ぶ」（出発地を選ぶ画面にも同じボタン）で、地理院の標準地図に遊べる範囲（東京 23 区と千葉市中央区）を重ねた地図が開きます。ドラッグで移動、スクロールとピンチで拡大縮小、矢印キーで 80 px 移動、`+` / `-` で 1 段、`/` か検索欄のクリックで検索です。タップした点（18 px 以内）、町丁、検索結果を選び、「ここからスタート」で出発地を変えます。選んだ地点は記録の `startPoint` に残り、次の起動で同じ名前（駅・タワー・入口・「{町丁} 付近」）に戻ります。地図タイルは周辺データの通信が ON のときだけ取得し、OFF では範囲と点だけを描きます。
+
+API では `action` の `startMap` で開き、`map` で動かして選びます。`centre`・`zoom`・`pan`・`tap` の順に適用し、`tap` は緯度経度をその時の画面の位置に直してクリックと同じ吸着を通します（画面外は `off_map`）。`query` は地図の検索に入り、`accept` で先頭を選び、`startHere` で出発します。状態は `state.map`（`chosenName`・`results`・`tiles` など）で読めます。
+
+```jsonl
+{"op":"action","name":"startMap"}
+{"op":"map","centre":{"lat":35.658581,"lon":139.745433},"tap":{"lat":35.6587,"lon":139.7455}}
+{"op":"expect","path":"/map/chosenName","eq":"東京タワー"}
+{"op":"action","name":"startHere"}
+```
+
+撮影は `just record-mac-maps`（`--live --tiles` で地図タイルも保存）と `just check-mac-maps`（保存済みタイルだけで撮り、見えるタイルの欠けが 0 件であることを確かめる）です。画像は `.qa/mac/maps/` に出ます。オフラインの操作は `just test-mac` の [start-map.jsonl](tests/start-map.jsonl) が確かめます。
+
 ### 実際の地図を使う回帰テスト
 
 通常の API テストはオフラインです。初回は `--live --tiles .qa/mac/tiles` で必要な公開データを記録し、以降は `--tiles .qa/mac/tiles` だけで同じデータを読みます。タイルを更新するときは保存先を分けます。再生でファイルが足りない場合は失敗します。

@@ -13,32 +13,54 @@ const atlas::LatLon origin{atlas::PAN_BOX.maxLat, atlas::PAN_BOX.minLon};
 struct Outline {
     CGPathRef edge = nullptr, outside = nullptr;
 };
-// The play area's edge and, for the even-odd fill, a far rectangle with it: built on the first map
-// drawn (Catalog::wardOutline chains the rings then too) and kept, as the Web keeps its Path2D.
-const Outline& outlineOf(const Catalog& catalog) {
-    static const Outline built = [&] {
+constexpr int levels = atlas::MAX_ZOOM - atlas::MIN_ZOOM + 1;
+// The play area's edge and, for the even-odd fill, a far rectangle with it, one per whole zoom: a
+// corner closer than half a pixel of that zoom to the last one kept is left out. Why not the Web's
+// one full path: CoreGraphics strokes and fills on the CPU, and the ~9,300 corners all in view at
+// zoom 10 took ~190 ms a frame; the corners left out move the edge by under half a pixel. Built on
+// the first map drawn (Catalog::wardOutline chains the rings then too) and kept, as the Web keeps
+// its Path2D.
+const Outline& outlineOf(const Catalog& catalog, double zoom) {
+    static const std::array<Outline, levels> built = [&] {
         const double ox = atlas::worldX(origin.lon, referenceZoom),
                      oy = atlas::worldY(origin.lat, referenceZoom);
-        auto edge = CGPathCreateMutable();
+        vector<vector<atlas::Pixel>> rings;
         for (const auto& ring : catalog.wardOutline()) {
-            for (size_t i = 0; i < ring.size(); ++i) {
-                const double x = atlas::worldX(ring[i].x * 1e-5, referenceZoom) - ox;
-                const double y = atlas::worldY(ring[i].y * 1e-5, referenceZoom) - oy;
-                if (i == 0)
-                    CGPathMoveToPoint(edge, nullptr, x, y);
-                else
-                    CGPathAddLineToPoint(edge, nullptr, x, y);
-            }
-            CGPathCloseSubpath(edge);
+            auto& out = rings.emplace_back();
+            for (const auto& corner : ring)
+                out.push_back({atlas::worldX(corner.x * 1e-5, referenceZoom) - ox,
+                               atlas::worldY(corner.y * 1e-5, referenceZoom) - oy});
         }
-        auto outside = CGPathCreateMutable();
-        // Far beyond any view at the lowest zoom (the Web's 1e5 at its level 12).
-        constexpr double far = 1e5;
-        CGPathAddRect(outside, nullptr, CGRectMake(-far, -far, 2 * far, 2 * far));
-        CGPathAddPath(outside, nullptr, edge);
-        return Outline{edge, outside};
+        std::array<Outline, levels> paths;
+        for (int level = 0; level < levels; ++level) {
+            const double reach = .5 / std::exp2(level);
+            auto edge = CGPathCreateMutable();
+            for (const auto& ring : rings) {
+                vector<atlas::Pixel> kept;
+                for (const auto& p : ring) {
+                    const bool isApart =
+                        kept.empty() || std::hypot(p.x - kept.back().x, p.y - kept.back().y) >= reach;
+                    if (isApart)
+                        kept.push_back(p);
+                }
+                if (kept.size() < 3)
+                    continue;
+                CGPathMoveToPoint(edge, nullptr, kept[0].x, kept[0].y);
+                for (size_t i = 1; i < kept.size(); ++i)
+                    CGPathAddLineToPoint(edge, nullptr, kept[i].x, kept[i].y);
+                CGPathCloseSubpath(edge);
+            }
+            auto outside = CGPathCreateMutable();
+            // Far beyond any view at the lowest zoom (the Web's 1e5 at its level 12).
+            constexpr double far = 1e5;
+            CGPathAddRect(outside, nullptr, CGRectMake(-far, -far, 2 * far, 2 * far));
+            CGPathAddPath(outside, nullptr, edge);
+            paths[level] = {edge, outside};
+        }
+        return paths;
     }();
-    return built;
+    const int level = std::clamp(int(std::floor(zoom)) - atlas::MIN_ZOOM, 0, levels - 1);
+    return built[level];
 }
 constexpr unsigned rgbOf(const atlas::Shade& s) {
     return (unsigned(s.r) << 16) | (unsigned(s.g) << 8) | unsigned(s.b);
@@ -75,7 +97,7 @@ void paintTiles(Canvas& paint, std::span<const atlas::TileDraw> list, AtlasTiles
     }
 }
 void paintArea(Canvas& paint, const atlas::View& v, const Catalog& catalog) {
-    const auto& outline = outlineOf(catalog);
+    const auto& outline = outlineOf(catalog, v.zoom);
     const double k = std::exp2(v.zoom - referenceZoom);
     paint.save();
     paint.translate(
@@ -84,6 +106,8 @@ void paintArea(Canvas& paint, const atlas::View& v, const Catalog& catalog) {
               (atlas::worldY(v.lat, referenceZoom) - atlas::worldY(origin.lat, referenceZoom)) * k));
     paint.scale(float(k), float(k));
     paint.fillPath(outline.outside, rgbOf(atlas::OUTSIDE_SHADE), atlas::OUTSIDE_SHADE.a, true);
+    // Mitred as a canvas joins by default; the HUD's own lines are rounded.
+    paint.roundJoins(false);
     paint.strokePath(outline.edge, atlas::OUTLINE_COLOR, float(atlas::OUTLINE_WIDTH / k));
     paint.restore();
 }

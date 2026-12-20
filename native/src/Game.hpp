@@ -219,6 +219,8 @@ struct Game {
     // starts each visit on today's date.
     Date firstDay = fixedDate;
     int days = 0;
+    // A start chosen on the map, kept across launches (titlePrefs.ts tod.start); none for a listed start.
+    std::optional<atlas::LatLon> startPoint;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
     Driver driver;
@@ -229,6 +231,7 @@ struct Game {
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
+    MapScreen mapScreen;
     Navigation nav;
     Screen screen = Screen::Title, previous = Screen::Road;
     Controls keys;
@@ -247,9 +250,6 @@ struct Game {
          walking = false, stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
     Point foot{};
-    MapScreen mapScreen;
-    // A start chosen on the map, kept across launches (titlePrefs.ts tod.start); none for a listed start.
-    std::optional<atlas::LatLon> startPoint;
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
