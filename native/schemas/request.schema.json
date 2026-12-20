@@ -137,7 +137,12 @@
             "traffic",
             "rules",
             "layout",
-            "bloom"
+            "bloom",
+            "startMap",
+            "mapZoomIn",
+            "mapZoomOut",
+            "mapSearch",
+            "startHere"
           ]
         },
         "index": {
@@ -723,6 +728,76 @@
         }
       },
       "required": ["op", "kind"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Moves the open map (スタート地点を地図で選ぶ) and taps it, in this order: centre, zoom, pan, tap. A tap is turned into the place's pixel in the current view and goes through the same reach to the dots as a click; a place outside the view fails with off_map.",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["map"]
+        },
+        "centre": {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "lon": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            },
+            "zoom": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            }
+          },
+          "required": ["lat", "lon"],
+          "additionalProperties": false
+        },
+        "pan": {
+          "description": "Logical pixels the map follows a drag by.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "zoom": {
+          "description": "Levels to zoom in (negative: out) about the middle.",
+          "type": "number",
+          "minimum": -24,
+          "maximum": 24
+        },
+        "tap": {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "lon": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          "required": ["lat", "lon"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["op"],
       "additionalProperties": false
     }
   ]
