@@ -2543,6 +2543,7 @@ int main(int argc, char** argv) try {
     require(!catalog.search({}, "Tokyo", true).empty(), "search by English station name");
     require(catalog.landmarks.size() >= 13, "all landmarks");
     require(Tile::at({}) == Tile{58211, 25806, 16}, "GSI tile at Tokyo Station");
+    checkAtlas(catalog);
     checkDesktopFrames();
     checkClock();
     checkSizes();
