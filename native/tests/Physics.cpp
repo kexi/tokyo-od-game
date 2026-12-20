@@ -496,7 +496,8 @@ void checkGridlock(const Catalog& catalog) {
             "a persistent traffic block hands control back at rest without claiming arrival");
     game.traffic.cars.clear();
     game.action(Action::Pilot);
-    for (int i = 0; i < Game::frequency; ++i)
+    // 発進 from the kerb: SIGNAL_LEAD of 合図 to the right before moving (autoDriver.ts moveOff).
+    for (int i = 0; i < int((law::signalLeadS + 1) * Game::frequency); ++i)
         game.update(dt);
     require(game.automatic && game.driver.speed > 1, "the driver can resume the same trip once clear");
 }
@@ -613,9 +614,9 @@ void checkParallelLanes(const Catalog& catalog) {
     const auto outsideLane = avenue.lanePoint(1, 70);
     require(drive(outsideLane, 0) == std::pair(50, string{}),
             "the outer lane of a wide avenue keeps its own speed limit beside a parallel street");
-    require(drive(access.lanePoint(-1, 100), 0).second == "通行区分違反",
+    require(drive(access.lanePoint(-1, 100), 0).second == charge(law::Kind::keepLeft).name,
             "the opposite lane of the side street still incurs a ticket");
-    require(drive(outsideLane, 6).second == "通行区分違反",
+    require(drive(outsideLane, 6).second == charge(law::Kind::keepLeft).name,
             "a parallel road above the car cannot explain its position on the wrong side");
 }
 
@@ -653,7 +654,7 @@ void checkStopLines(const Catalog& catalog) {
         d.speed = rotate ? .2f : 4.f;
         d.yawRate = rotate ? -1.f : 0;
         g.update(dt);
-        return g.tickets.size() == 1 && g.tickets.front().name == "一時不停止";
+        return g.tickets.size() == 1 && g.tickets.front().kind == law::Kind::stopSign;
     };
     const Point waiting{6.05f, -2.88f};
     require(!violation(waiting, -1.01f), "a bumper pointing into its stop on a bend earns the stop");

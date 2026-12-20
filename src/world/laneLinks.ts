@@ -311,6 +311,9 @@ export function reachesStreets(graph: RoadGraph): Set<number> {
 /** The lane a car was counted in (the 合図 check of a lane change). */
 export type HeldLane = { seg: Segment; lane: number };
 
+/** A lane is counted only while the car runs along the road: |forward · road| above this. */
+export const LANE_ALONG = 0.85;
+
 /**
  * The lane a car is in for the 合図 check of a lane change (第53条, main.ts): on `onRoad`, the road
  * under it, as painted, counted from the left edge line; null where no lanes are counted (one lane,
@@ -346,7 +349,7 @@ export function laneCountedIn(
   const road = isWithinHeldDeck ? onHeldRun : onRoad;
   if (!road || road.seg.lanes < 2) return null;
   const align = forward.dot(road.dir);
-  const isAlong = Math.abs(align) > 0.85;
+  const isAlong = Math.abs(align) > LANE_ALONG;
   if (!isAlong) return null;
   return { seg: road.seg, lane: laneOfOffset(road.seg, road.lateral * Math.sign(align)) };
 }

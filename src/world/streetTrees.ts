@@ -123,6 +123,8 @@ const PIT_CAPACITY = 1024;
 const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 /** The fine twigs are drawn while a tree has less than this share of its leaves. */
 const TWIGS_UNDER = 0.72;
+/** What a tree's own number is multiplied by before its fraction gives its shade (BARK.spread). */
+const OWN_SHADE_STRIDE = 13.7;
 /** Where the cards of fallen leaves are folded to: one point, nothing to fill. */
 const FOLDED = vec3(0, -60, 0);
 
@@ -816,7 +818,7 @@ export class StreetTrees {
       matrix.setPosition(tree.x, ground, tree.z);
       level.mesh.setMatrixAt(i, matrix);
       leavesOn(tree.kind.leaf, day, tree.seed, leaves);
-      const own = 1 + (((tree.seed * 13.7) % 1) - 0.5) * 2 * BARK.value.spread;
+      const own = 1 + (((tree.seed * OWN_SHADE_STRIDE) % 1) - 0.5) * 2 * BARK.value.spread;
       const { r, g, b } = leaves.colour;
       level.own.treeLeaves.setXYZW(i, r * own, g * own, b * own, leaves.share);
       bark.setHex(BARK.value[BARK_OF[tree.kind.leaf] ?? "plain"]);
