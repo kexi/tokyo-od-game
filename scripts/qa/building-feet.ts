@@ -17,6 +17,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { log, warn } from "../../src/log";
+import { FEET_HOLD } from "../../src/world/buildingFeet";
 import { launch } from "./browser.mjs";
 import { freePort } from "./ports.ts";
 import { waitQuiet } from "./quietWatch.ts";
@@ -47,7 +48,7 @@ const POINTS = [
 const only = flag("points")?.split(",");
 const points = only ? POINTS.filter((p) => only.some((o) => p.id.startsWith(o))) : POINTS;
 
-type Row = { lat: number; lon: number; gap: number | null; drop: number };
+type Row = { lat: number; lon: number; gap: number | null; drop: number; held?: boolean };
 type Prepared = Record<string, number | string>;
 
 const metres = (lat0: number, lon0: number, lat: number, lon: number) => {
@@ -79,7 +80,11 @@ function summarise(rows: Row[], lat0: number, lon0: number) {
     gapMax: quantile(gaps, 1),
     over1m: gaps.filter((g) => g > 1).length,
     over3m: gaps.filter((g) => g > 3).length,
-    held: known.filter((r) => r.gap >= 4.5).length,
+    held: known.filter((r) => r.gap >= FEET_HOLD.value).length,
+    // Held because a street or an elevated railway runs under them (buildingFeetMain.ts holdOverStreets).
+    heldOverStreets: known
+      .filter((r) => r.held && r.gap < FEET_HOLD.value)
+      .map((r) => ({ lat: +r.lat.toFixed(6), lon: +r.lon.toFixed(6), gap: +r.gap.toFixed(2) })),
     buried: buried.length,
     buriedP50: quantile(buried, 0.5),
     buriedP90: quantile(buried, 0.9),
@@ -120,6 +125,13 @@ function sumPrepared(logs: string[]) {
     "feetLowered",
     "feetUnknown",
     "feetHeld",
+    "feetStreetChecks",
+    "feetStreetMs",
+    "feetStreetHeld",
+    "feetRetries",
+    "feetRetryKnown",
+    "feetRetryLowered",
+    "feetRetryMs",
     "feetWaitedTiles",
     "feetWaitMs",
   ];
@@ -167,10 +179,10 @@ for (const point of points) {
         return all.filter(near);
       })()`)) ?? [];
     const area = summarise(rows, point.start[0], point.start[1]);
-    // The held ones (base 4.5 m or more over the ground) of the whole near town, to look at: is each
+    // The held ones (base FEET_HOLD or more over the ground) of the whole near town, to look at: is each
     // up on a viaduct or a deck, or a box the hold leaves floating?
     const held = await b.evaluate<Row[]>(`(__game.debug.buildingFeet() ?? [])
-      .filter((r) => r.gap !== null && r.gap >= 4.5)
+      .filter((r) => r.gap !== null && r.gap >= ${FEET_HOLD.value})
       .sort((a, b) => b.gap - a.gap)
       .slice(0, 40)
       .map((r) => ({ lat: +r.lat.toFixed(6), lon: +r.lon.toFixed(6), gap: +r.gap.toFixed(2) }))`);

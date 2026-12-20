@@ -106,7 +106,7 @@ function transferableInput(input: BuildingFacadeInput): BuildingFacadeInput {
     ? {
         ...input.feet,
         tiles: input.feet.tiles.map((t) => ({ ...t, grid: t.grid.slice() })),
-        lift: input.feet.lift ? input.feet.lift.slice() : null,
+        raised: input.feet.raised ? input.feet.raised.slice() : null,
       }
     : null;
   return {
@@ -210,7 +210,7 @@ export class BuildingFacadeCompute {
               transfer.ids?.array.buffer,
               transfer.index?.buffer,
               ...(transfer.feet?.tiles.map((t) => t.grid.buffer) ?? []),
-              transfer.feet?.lift?.buffer,
+              transfer.feet?.raised?.buffer,
               ...recordBuffers(transfer.records),
             ].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer),
           ),

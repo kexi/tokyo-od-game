@@ -396,7 +396,26 @@ export const LOG_EVENTS = {
     feetHeld: count,
     feetWaitedTiles: count,
     feetWaitMs: milliseconds,
+    /**
+     * The street check (buildingFeetMain.ts holdOverStreets) on the meshes with a building lowered
+     * 1.5 m or more: how many meshes, its time with the wait for the GSI tiles (ms, a wait mostly),
+     * and the buildings held because a street or an elevated railway runs under them.
+     */
+    feetStreetChecks: count,
+    feetStreetMs: milliseconds,
+    feetStreetHeld: count,
+    /**
+     * The main thread's retries of buildings whose ground was not known when their tile was prepared
+     * (BuildingFacadePlugin.retryFeetStep): meshes tried, buildings whose ground was then known, of
+     * them taken down, and the time (ms).
+     */
+    feetRetries: count,
+    feetRetryKnown: count,
+    feetRetryLowered: count,
+    feetRetryMs: milliseconds,
   }),
+  /** A retry of the feet rule on a shown mesh failed (it is not tried again; its buildings stay as PLATEAU has them). */
+  building_feet_retry_failed: failedWith({ key: z.string() }),
   water_masks_prepared: info({
     backend: z.enum(["worker", "inline"]),
     x: z.number().int(),

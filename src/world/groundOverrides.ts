@@ -40,26 +40,6 @@ export const GROUND_OVERRIDES: readonly GroundOverride[] = [
     decidedBy: "けいさん (thread 道路の凸凹を滑らかにする, card 小さい直しを先に)",
     decidedAt: "2026-12-10",
   },
-  {
-    id: "chiba-station-east-plaza",
-    // 千葉駅東口の駅前広場 (centre ≈ 35.6125, 140.1152): the bus and taxi rotary between the elevated
-    // station building OSM way 204659198 (building=train_station, layer 3, unnamed: taken to be the monorail's 千葉駅), the long building north of it (way 1548525461), 千葉駅前大通り and
-    // マインズ千葉, with the ground under the 外房線 viaduct at its south-west corner.
-    ring: [
-      [140.11455, 35.61295],
-      [140.1158, 35.61295],
-      [140.11582, 35.6125],
-      [140.11565, 35.61224],
-      [140.1153, 35.61182],
-      [140.11505, 35.6116],
-      [140.11445, 35.61205],
-    ],
-    level: 5.87,
-    reason:
-      "DEM5A reads the plaza's west and north edges and the ground under the 外房線 viaduct at 9–10.8 m (the deck, the viaduct and the station fronts taken as ground), so the drawn ground rose 4–5 m in a ramp 20–40 m wide across the rotary (scripts/qa/views/building-feet.json station-front-low, 2026-12-19), where the reference photos show the plaza and the bus terminal flat at street level with the stations' ground floors opening onto it. The level is the median of the drawn ground along the streets at its east and south edge (千葉駅前大通り ways 387956242 / 336139763 / 400100601, the rotary's east side, ways 1239096557 / 143031569: 5.82–5.95 m) = 5.87 m. The west edge runs 2–4 m west of the service road along the monorail station's east side (way 265042172, which first ended on the blend at 6.6–6.9 m, a 9.8 % bump) and inside that station, the north edge inside the building north of the plaza (the step to the 10.5 m 台地 and the rail embankment hides in them, and their walls reach down to the plaza: buildingFeet.ts); the 台地 west and north of the stations is left. Why a row, not a rule (AGENTS.md): OSM has no surface area for this plaza (its pedestrian area 289213910 is the underground mall, layer −1; the taxi area 336139762 is a strip), and a rule levelling every station front to its streets would move the DEM round every station in the region and in the build (scripts/demTiles.ts) on one place's evidence.",
-    decidedBy: "coordinator session for けいさん, 2026-12-19 (plaza flat per reference photos)",
-    decidedAt: "2026-12-19",
-  },
 ];
 
 /** Global pixel coordinates at TERRAIN_ZOOM of a ring, and its bounding box. */

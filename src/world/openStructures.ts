@@ -72,7 +72,13 @@ const B2 = 6356752.314245 ** 2;
  * Why one up for the whole mesh: a tile spans a few km at most, and over a 20 m height the
  * ellipsoid's up turns by less than a centimetre across it.
  */
-export function liftOpenStructures(geometry: BufferGeometry, matrixWorld: Matrix4, open: Uint8Array): number {
+export function liftOpenStructures(
+  geometry: BufferGeometry,
+  matrixWorld: Matrix4,
+  open: Uint8Array,
+  /** Set to 1 for each feature id raised (the feet rule leaves those slabs alone: buildingFeet.ts). */
+  raised: Uint8Array | null = null,
+): number {
   const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
   const pos = geometry.getAttribute("position");
   if (!ids || !pos || pos.count === 0) return 0;
@@ -102,6 +108,7 @@ export function liftOpenStructures(geometry: BufferGeometry, matrixWorld: Matrix
     const floor = top - OPEN_SLAB.value;
     const isClear = floor - low.get(id)! >= CLEARANCE_HEIGHT.value;
     if (isClear) floors.set(id, floor);
+    if (isClear && raised && id < raised.length) raised[id] = 1;
   }
   if (floors.size === 0) return 0;
   const back = matrixWorld.clone().invert();

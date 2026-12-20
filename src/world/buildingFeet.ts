@@ -50,6 +50,7 @@ import type { Assumption } from "../expressway/assumptions";
 import { CLEARANCE_HEIGHT } from "../law/roadStandards";
 import { WGS84_A, WGS84_E2, ecefToGeodetic, geodeticToEcef } from "../geo/ellipsoid";
 import { type GridDem, drawnHeightAtGrid, gridI, gridJ } from "./terrainSurface";
+import { BASE_BAND } from "./signWalls";
 import { vertexOfTile } from "./tileDem";
 
 /**
@@ -67,6 +68,18 @@ export const FEET: Assumption<{ min: number; sink: number }> = {
 };
 
 /**
+ * The longest a near tile waits for the DEM tiles its buildings read (ms). A building whose tile is
+ * still out then is left as PLATEAU has it, and the main thread lowers it when the tile comes
+ * (BuildingFacadePlugin.retryFeet).
+ */
+export const FEET_WAIT: Assumption<number> = {
+  value: 3000,
+  verified: false,
+  reason:
+    "未確認。DEM タイル 1 枚（PNG と、穴があれば文字版と DEM10B）は普段 0.1〜1 s で来る。それより長い待ちで街のタイルの読み込みの枠を持ち続けないよう、後からの直し（retryFeet）に回す長さとして置いた",
+};
+
+/**
  * A building whose base stands this much or more over the drawn ground is held (left as it is): the
  * height a street needs under it (CLEARANCE_HEIGHT, 構造令 第12条 4.5 m), so it is taken to stand on
  * something (a viaduct, a deck, a bridge). A heuristic borrowing the statute's value, not its use.
@@ -78,14 +91,8 @@ export const FEET_HOLD: Assumption<number> = {
     "未確認。道路が下を通れる高さ（構造令 第12条の建築限界 4.5 m）で浮く建物は高架・床・橋の上に立つと見る。2026-12-19 に残した側を見て、東京駅・神田・浅草橋の高架の上の建物（10〜14 m）と粗い親タイルの壁の無い写し（50〜190 m）だった。飯田橋の 5.0 m の 2 棟（川・濠の縁か）は確かめていない。浮いた箱で下ろしたかったものは 4.4 m 以下（千葉駅東口 4.37 m、千葉港 3.86 m）",
 };
 
-/** Height (m) over a building's lowest vertex within which a vertex is on its base (as signWalls.ts BASE_BAND). */
-const BASE_BAND = 0.3;
-
 /** The longest step (m) between ground reads along a wall's bottom edge: under half a grid cell (~7.8 m). */
 export const SAMPLE_STEP_M = 3;
-
-/** How close (m) a 無壁舎's height must be to the slab's for it to be the slab openStructures raised. */
-const SLAB_MATCH_M = 0.01;
 
 const S = TERRAIN_SEGMENTS;
 // WGS84, for the ellipsoid's up at a vertex.
@@ -114,7 +121,7 @@ export type FeetGround = {
  * What the worker reads the ground from: the drawn grid's vertices of the z15 tiles round the mesh
  * (S × S each, vertex (i, j) of tile (x, y) at grid[(j − S·y)·S + (i − S·x)]), the geoid at the
  * corners of the box they cover (bilinear between: the geoid bends by millimetres over a few km),
- * and openStructures' mask of the 無壁舎 it was asked to raise with the slab's height (null: none).
+ * and openStructures' mask of the 無壁舎 it raised into slabs (liftOpenStructures' `raised`; null: none).
  */
 export type FeetInput = {
   tiles: Array<{ x: number; y: number; grid: Float32Array }>;
@@ -128,8 +135,7 @@ export type FeetInput = {
     n10: number;
     n11: number;
   };
-  lift: Uint8Array | null;
-  slab: number;
+  raised: Uint8Array | null;
 };
 
 /**
@@ -143,6 +149,8 @@ export type FootReads = {
   lon: Float64Array;
   gap: Float32Array;
   drop: Float32Array;
+  /** 1 where it was held (FEET_HOLD, or a street runs under it: buildingFeetStreets.ts). */
+  held: Uint8Array;
 };
 
 /** What the rule did in a mesh, from the worker. */
@@ -185,8 +193,10 @@ export type FeetPlan = {
 
 /**
  * Plans the rule for a mesh: `world` its vertices in ECEF (doubles, 3 a vertex), `ids` their feature
- * ids, `index` its triangles (null: each three vertices in turn). A 無壁舎 of `lift` whose height is
- * `slab` was raised into a slab by openStructures and is left out. Null when no vertex has an id.
+ * ids, `index` its triangles (null: each three vertices in turn). A 無壁舎 openStructures raised into a
+ * slab (`raised`) is left out, and so is a feature with no height over its base band (a flat piece:
+ * all of it would go down). `only`, when given, limits the rule to those feature ids (the main thread's
+ * retry of the buildings whose ground was not known). Null when no vertex has an id.
  * How it stays cheap: one pass for each building's up, lowest and highest vertex, then for each
  * building one exact geodetic conversion at its first base vertex and from there a linear map from
  * ECEF to the drawn grid's coordinates (over a building the Mercator's bend is a few millimetres).
@@ -195,8 +205,8 @@ export function planFeet(
   world: Float64Array,
   ids: Int32Array,
   index: ArrayLike<number> | null,
-  lift: Uint8Array | null,
-  slab: number,
+  raised: Uint8Array | null,
+  only: Uint8Array | null = null,
 ): FeetPlan | null {
   const n = ids.length;
   let maxId = -1;
@@ -210,7 +220,8 @@ export function planFeet(
   const high = new Float64Array(features).fill(-Infinity);
   for (let i = 0; i < n; i++) {
     const id = ids[i];
-    if (id < 0) continue;
+    const isOut = id < 0 || (only !== null && only[id] !== 1);
+    if (isOut) continue;
     const x = world[i * 3];
     const y = world[i * 3 + 1];
     const z = world[i * 3 + 2];
@@ -235,8 +246,10 @@ export function planFeet(
   const looked = new Uint8Array(features);
   for (let id = 0; id < features; id++) {
     if (hasUp[id] === 0) continue;
-    const isRaisedSlab = lift?.[id] === 1 && Math.abs(high[id] - low[id] - slab) < SLAB_MATCH_M;
-    if (isRaisedSlab) continue;
+    const isRaisedSlab = raised?.[id] === 1;
+    const isFlat = high[id] - low[id] <= BASE_BAND;
+    const isLeftOut = only !== null && only[id] !== 1;
+    if (isRaisedSlab || isFlat || isLeftOut) continue;
     looked[id] = 1;
   }
   const base = new Float64Array(features).fill(Number.NaN);
@@ -397,6 +410,7 @@ export function footReads(plan: FeetPlan, ground: FeetGrid): FootReads {
     lon: new Float64Array(list.length),
     gap: new Float32Array(list.length),
     drop: new Float32Array(list.length),
+    held: new Uint8Array(list.length),
   };
   const { min, sink } = FEET.value;
   for (const [k, id] of list.entries()) {
@@ -415,6 +429,7 @@ export function footReads(plan: FeetPlan, ground: FeetGrid): FootReads {
     const isFloating = gap > min;
     // Room for a street under it: it stands on something (see the top of the file).
     const isHeld = gap >= FEET_HOLD.value;
+    reads.held[k] = isHeld ? 1 : 0;
     reads.drop[k] = isFloating && !isHeld ? gap + sink : 0;
   }
   return reads;
@@ -467,7 +482,7 @@ export function runFeet(
   input: FeetInput,
 ): FeetOutput | null {
   const started = performance.now();
-  const plan = planFeet(world, ids, index, input.lift, input.slab);
+  const plan = planFeet(world, ids, index, input.raised);
   if (!plan) return null;
   const reads = footReads(plan, feetGrid(input));
   const lowered = lowerFeet(world, plan, reads);
@@ -486,7 +501,7 @@ export function runFeet(
   for (let k = 0; k < reads.id.length; k++) {
     if (reads.drop[k] > 0) lowCount++;
     if (Number.isNaN(reads.gap[k])) unknown++;
-    if (reads.gap[k] >= FEET_HOLD.value) held++;
+    held += reads.held[k];
   }
   return {
     feet: lowered?.feet ?? null,
@@ -505,7 +520,7 @@ export function runFeet(
 export function feetBuffers(output: FeetOutput | null | undefined): ArrayBuffer[] {
   if (!output) return [];
   const { feet, moved, to, reads } = output;
-  return [feet, moved, to, reads.base, reads.id, reads.lat, reads.lon, reads.gap, reads.drop]
+  return [feet, moved, to, reads.base, reads.id, reads.lat, reads.lon, reads.gap, reads.drop, reads.held]
     .filter((a) => a !== null)
     .map((a) => a.buffer as ArrayBuffer);
 }
@@ -526,10 +541,11 @@ function tilesOfBox(box: {
   lon0: number;
   lon1: number;
 }): Array<[number, number]> | null {
-  const x0 = Math.floor(gridI(box.lon0) / S);
-  const x1 = Math.floor((Math.floor(gridI(box.lon1)) + 1) / S);
-  const y0 = Math.floor(gridJ(box.lat1) / S);
-  const y1 = Math.floor((Math.floor(gridJ(box.lat0)) + 1) / S);
+  // One cell of margin all round (a vertex on the region's edge in float32, the +1 vertex read).
+  const x0 = Math.floor((gridI(box.lon0) - 1) / S);
+  const x1 = Math.floor((Math.floor(gridI(box.lon1)) + 2) / S);
+  const y0 = Math.floor((gridJ(box.lat1) - 1) / S);
+  const y1 = Math.floor((Math.floor(gridJ(box.lat0)) + 2) / S);
   const isLarge = (x1 - x0 + 1) * (y1 - y0 + 1) > BOX_TILES_MAX;
   if (isLarge) return null;
   const tiles: Array<[number, number]> = [];
@@ -660,13 +676,19 @@ export async function feetInput(
   geometry: BufferGeometry,
   matrixWorld: Matrix4,
   ground: FeetGround,
-  lift: Uint8Array | null,
-  slab: number,
+  raised: Uint8Array | null,
   /** The grids made so far by tile (x · 65536 + y): a DEM tile does not change once loaded. */
   grids: Map<number, Float32Array> = new Map(),
   /** The 3D Tiles tile's boundingVolume.region (radians), when it has one. */
   region: ArrayLike<number> | null = null,
-): Promise<{ input: FeetInput; waitedTiles: number; waitMs: number; mainMs: number } | null> {
+): Promise<{
+  input: FeetInput;
+  /** Every z15 tile the mesh reads (the retry waits for those not loaded). */
+  tiles: Array<[number, number]>;
+  waitedTiles: number;
+  waitMs: number;
+  mainMs: number;
+} | null> {
   const started = performance.now();
   const area = feetTiles(geometry, matrixWorld, region);
   if (!area) return null;
@@ -676,7 +698,10 @@ export async function feetInput(
   let waitMs = 0;
   if (missing.length > 0) {
     const waitStart = performance.now();
-    await Promise.all(missing.map(([x, y]) => ground.load(x, y).catch(() => null)));
+    // At most FEET_WAIT: a DEM tile that is slow leaves its buildings to the retry when it comes
+    // (BuildingFacadePlugin.retryFeet), not the tile waiting on it.
+    const loads = Promise.all(missing.map(([x, y]) => ground.load(x, y).catch(() => null)));
+    await Promise.race([loads, new Promise((resolve) => setTimeout(resolve, FEET_WAIT.value))]);
     waitMs = performance.now() - waitStart;
   }
   const gridStart = performance.now();
@@ -704,7 +729,7 @@ export async function feetInput(
     n11: n(lat1, lon1),
   };
   mainMs += performance.now() - gridStart;
-  return { input: { tiles, geoid, lift, slab }, waitedTiles: missing.length, waitMs, mainMs };
+  return { input: { tiles, geoid, raised }, tiles: area.tiles, waitedTiles: missing.length, waitMs, mainMs };
 }
 
 /**

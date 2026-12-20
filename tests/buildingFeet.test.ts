@@ -18,7 +18,10 @@ import {
   tileGrid,
 } from "../src/world/buildingFeet";
 import { facadeAttributeSteps } from "../src/world/facadeData";
-import { OPEN_SLAB } from "../src/world/openStructures";
+import { OPEN_SLAB, liftOpenStructures } from "../src/world/openStructures";
+import { holdOverStreets, retryFeet } from "../src/world/buildingFeetMain";
+import { roofShapeSteps } from "../src/world/rooftopPlan";
+import { gridJ } from "../src/world/terrainSurface";
 import { gridI } from "../src/world/terrainSurface";
 import { tileVertex } from "../src/world/tileDem";
 
@@ -114,11 +117,16 @@ function spans(world: Float64Array, ids: Int32Array): Map<number, [number, numbe
   return out;
 }
 
-function run(boxes: Box[], at: (eastM: number) => number | null, lift: Uint8Array | null = null) {
+function run(
+  boxes: Box[],
+  at: (eastM: number) => number | null,
+  raised: Uint8Array | null = null,
+  undulation = 0,
+) {
   const { geometry, matrix } = tile(boxes);
   const { world, ids } = worldOf(geometry, matrix);
-  const plan = planFeet(world, ids, geometry.getIndex()!.array, lift, OPEN_SLAB.value)!;
-  const reads = footReads(plan, ground(at));
+  const plan = planFeet(world, ids, geometry.getIndex()!.array, raised)!;
+  const reads = footReads(plan, { ...ground(at), undulation: () => undulation });
   const lowered = lowerFeet(world, plan, reads);
   const byId = new Map([...reads.id].map((id, k) => [id, { gap: reads.gap[k], drop: reads.drop[k] }]));
   return { geometry, matrix, world, ids, reads, byId, lowered };
@@ -126,10 +134,10 @@ function run(boxes: Box[], at: (eastM: number) => number | null, lift: Uint8Arra
 
 describe("建物の足: walls down to the drawn ground where it is lower than the base", () => {
   it("takes a floating building's base down to the ground under it, plus the sink, and leaves its roof", () => {
-    // Base 10.5 m (the deck's level in DEM5A at 千葉駅), drawn ground 6 m (the plaza).
-    const { byId, world, ids } = run([[0, 0, 0, 30, 20, 10.5, 30]], () => 6);
-    expect(byId.get(0)!.gap).toBeCloseTo(4.5, 2);
-    expect(byId.get(0)!.drop).toBeCloseTo(4.5 + FEET.value.sink, 2);
+    // Base 10.4 m, drawn ground 6 m (千葉駅東口's plaza): a 4.4 m gap, just under FEET_HOLD.
+    const { byId, world, ids } = run([[0, 0, 0, 30, 20, 10.4, 30]], () => 6);
+    expect(byId.get(0)!.gap).toBeCloseTo(4.4, 2);
+    expect(byId.get(0)!.drop).toBeCloseTo(4.4 + FEET.value.sink, 2);
     const [lo, hi] = spans(world, ids).get(0)!;
     expect(lo).toBeCloseTo(6 - FEET.value.sink, 2);
     expect(hi).toBeCloseTo(30, 3);
@@ -190,19 +198,36 @@ describe("建物の足: walls down to the drawn ground where it is lower than th
     expect(bases.size).toBe(1);
   });
 
-  it("leaves a 無壁舎 openStructures raised into a slab, and lowers one it was asked to raise but left solid", () => {
-    // Feature 0: a slab (OPEN_SLAB thick) up at 14–15 m; feature 1: a 3 m canopy at 9–12 m (too low to raise).
-    const lift = new Uint8Array([1, 1]);
-    const { byId } = run(
-      [
-        [0, 0, 0, 20, 20, 15 - OPEN_SLAB.value, 15],
-        [1, 40, 0, 60, 20, 9, 12],
-      ],
-      () => 6,
-      lift,
+  it("leaves a 無壁舎 liftOpenStructures raised into a slab (however big), and lowers one it was asked to raise but left solid", () => {
+    // Feature 0: a 400 m deck 6–15 m (raised to a slab at 14–15 m); feature 1: a 3 m canopy at 9–12 m (too low to raise).
+    const boxes: Box[] = [
+      [0, 0, 0, 400, 20, 6, 15],
+      [1, 440, 0, 460, 20, 9, 12],
+    ];
+    const { geometry, matrix } = tile(boxes);
+    const raised = new Uint8Array(2);
+    liftOpenStructures(geometry, matrix, new Uint8Array([1, 1]), raised);
+    expect([...raised]).toEqual([1, 0]);
+    const { world, ids } = worldOf(geometry, matrix);
+    const plan = planFeet(world, ids, geometry.getIndex()!.array, raised)!;
+    const reads = footReads(
+      plan,
+      ground(() => 6),
     );
+    expect([...reads.id]).toEqual([1]);
+    expect(reads.drop[0]).toBeGreaterThan(0);
+    expect(OPEN_SLAB.value).toBeGreaterThan(0);
+  });
+
+  it("leaves a flat piece with no height over its base band (it would sink whole)", () => {
+    const { byId } = run([[0, 0, 0, 20, 20, 10, 10.2]], () => 6);
     expect(byId.has(0)).toBe(false);
-    expect(byId.get(1)!.drop).toBeGreaterThan(0);
+  });
+
+  it("compares the ellipsoidal base with the orthometric ground through the geoid", () => {
+    // Base 46.5 m over the ellipsoid, ground 6 m T.P., geoid 36.9 m: a 3.6 m gap, not 40.5.
+    const { byId } = run([[0, 0, 0, 20, 20, 46.5, 60]], () => 6, null, 36.9);
+    expect(byId.get(0)!.gap).toBeCloseTo(3.6, 2);
   });
 
   it("leaves a building whose ground is not known (a DEM tile not there) as it is", () => {
@@ -232,12 +257,19 @@ describe("建物の足: walls down to the drawn ground where it is lower than th
     expect(grid.undulation(0.5, 0.5)).toBeCloseTo(37.5, 6);
   });
 
-  it("asks for the tiles of the tile's region, and the next ones east and south its edge reads", () => {
+  it("asks for the tiles of the tile's region, with a cell of margin on every side", () => {
     const { geometry, matrix } = tile([[0, 0, 0, 20, 20, 10, 20]]);
-    const area = feetTiles(geometry, matrix)!;
-    const x = Math.floor(gridI(LON) / TERRAIN_SEGMENTS);
-    expect(area.tiles.some(([tx]) => tx === x)).toBe(true);
-    expect(area.tiles.length).toBeLessThanOrEqual(4);
+    const S = TERRAIN_SEGMENTS;
+    // A region whose west edge sits on a z15 tile's west edge: the tile west of it is asked for too.
+    const x = Math.floor(gridI(LON) / S);
+    const y = Math.floor(gridJ(LAT) / S);
+    const west = ((x / 32768) * 360 - 180) * (Math.PI / 180);
+    const deg = Math.PI / 180;
+    const region = [west, (LAT - 0.001) * deg, west + 0.002 * deg, (LAT + 0.001) * deg];
+    const area = feetTiles(geometry, matrix, region)!;
+    expect(area.tiles.some(([tx, ty]) => tx === x - 1 && ty === y)).toBe(true);
+    expect(area.tiles.some(([tx, ty]) => tx === x && ty === y)).toBe(true);
+    expect(area.tiles.length).toBeLessThanOrEqual(9);
   });
 });
 
@@ -255,7 +287,7 @@ describe("建物の足: which DEM tiles are waited for", () => {
       tile: (x: number, y: number) => (x === near[0] && y === near[1] ? flat : null),
       ellipsoidal: (_lat: number, _lon: number, h: number) => h,
     };
-    const result = await feetInput(geometry, matrix, ground, null, OPEN_SLAB.value);
+    const result = await feetInput(geometry, matrix, ground, null);
     expect(loads).toEqual([`${near[0]}/${near[1]}`]);
     expect(result!.waitedTiles).toBe(1);
     expect(result!.input.tiles.map((t) => [t.x, t.y])).toEqual([near]);
@@ -265,7 +297,7 @@ describe("建物の足: which DEM tiles are waited for", () => {
 
 describe("建物の足 in the façade worker: the skirt restyles nothing", () => {
   const boxes: Box[] = [
-    [0, 0, 0, 30, 20, 10.5, 30],
+    [0, 0, 0, 30, 20, 10.4, 30],
     [1, 50, 0, 70, 20, 6, 18],
   ];
   const records = {
@@ -331,8 +363,7 @@ describe("建物の足 in the façade worker: the skirt restyles nothing", () =>
     const input: FeetInput = {
       tiles: tiles.map(([x, y]) => ({ x, y, grid: flat })),
       geoid: { lat0: LAT, lat1: LAT, lon0: LON, lon1: LON, n00: 0, n01: 0, n10: 0, n11: 0 },
-      lift: null,
-      slab: OPEN_SLAB.value,
+      raised: null,
     };
     expect(tiles.some(([x]) => x === tx)).toBe(true);
     const snapshot = (g: BufferGeometry) => {
@@ -367,5 +398,145 @@ describe("建物の足 in the façade worker: the skirt restyles nothing", () =>
     const after = spans(worldOf(geometry, matrix).world, worldOf(geometry, matrix).ids);
     expect(after.get(0)![0]).toBeCloseTo(6 - FEET.value.sink, 1);
     expect(after.get(1)![0]).toBeCloseTo(6, 3);
+  });
+});
+
+/** The façade worker's answer for `boxes` over flat 6 m ground (and its geometry, still PLATEAU's). */
+function workerAnswer(boxes: Box[]) {
+  const { geometry, matrix } = tile(boxes);
+  const S = TERRAIN_SEGMENTS;
+  const flat = Float32Array.from({ length: S * S }, () => 6);
+  const { tiles } = feetTiles(geometry, matrix)!;
+  const p = geometry.getAttribute("position") as BufferAttribute;
+  const ids = geometry.getAttribute("_batchid") as BufferAttribute;
+  const attr = (a: BufferAttribute) => ({
+    array: a.array,
+    itemSize: a.itemSize,
+    normalized: false,
+    count: a.count,
+    stride: a.itemSize,
+    offset: 0,
+    interleaved: false,
+    halfFloat: false,
+  });
+  const data = computeBuildingFacade({
+    position: attr(p),
+    ids: attr(ids),
+    matrix: matrix.elements.slice(),
+    records: null,
+    index: geometry.getIndex()!.array as Uint32Array,
+    feet: {
+      tiles: tiles.map(([x, y]) => ({ x, y, grid: flat })),
+      geoid: { lat0: LAT, lat1: LAT, lon0: LON, lon1: LON, n00: 0, n01: 0, n10: 0, n11: 0 },
+      raised: null,
+    },
+  });
+  return { geometry, matrix, data };
+}
+
+/** East / north metres from the origin to [lon, lat]. */
+const lonLatAt = (eastM: number, northM: number): [number, number] => [
+  LON + eastM / ((Math.PI / 180) * 6378137 * Math.cos(phi)),
+  LAT + northM / ((Math.PI / 180) * 6356752 * 1.0007),
+];
+
+describe("建物の足 on the main thread: streets under, late DEM, the roofs", () => {
+  it("holds a building lowered 1.5 m or more that a street runs under, and puts its façade back", async () => {
+    // Feature 0 (4.4 m gap) has a street across it; feature 1 (4.4 m too) has none.
+    const { geometry, matrix, data } = workerAnswer([
+      [0, 0, 0, 30, 20, 10.4, 30],
+      [1, 60, 0, 90, 20, 10.4, 30],
+    ]);
+    const feet = data.feet!;
+    expect(feet.lowered).toBe(2);
+    const plainY = new Map<number, number>();
+    const idsAttr = geometry.getAttribute("_batchid");
+    for (const i of feet.moved) if (idsAttr.getX(i) === 0) plainY.set(i, data.facade[i * 2 + 1]);
+    const street = { coords: [...lonLatAt(-10, 10), ...lonLatAt(40, 10)] };
+    const ways = async () => ({ streets: [street], viaducts: [] });
+    const held = await holdOverStreets(geometry, matrix, feet, data.facade, ways);
+    expect(held).toEqual({ held: 1 });
+    expect(feet.lowered).toBe(1);
+    expect(feet.feet![0]).toBe(0);
+    expect(feet.feet![1]).toBeGreaterThan(4);
+    expect([...feet.moved].every((i) => idsAttr.getX(i) === 1)).toBe(true);
+    // Its base's façade y back to PLATEAU's (about 0 at the base), from the sunk −4.6 m × scale.
+    for (const [i, y] of plainY) {
+      expect(y).toBeLessThan(0);
+      // Within the façade's Float32 ECEF steps (0.25 m at 6,370 km) of 0.
+      expect(Math.abs(data.facade[i * 2 + 1])).toBeLessThan(0.3);
+    }
+  });
+
+  it("lowers a shown mesh's buildings whose ground was not known once their DEM comes", async () => {
+    const { geometry, matrix } = tile([[0, 0, 0, 30, 20, 9, 30]]);
+    const count = geometry.getAttribute("position").count;
+    geometry.setAttribute("facade", new BufferAttribute(new Float32Array(count * 2), 2));
+    const facade = geometry.getAttribute("facade") as BufferAttribute;
+    // The façade as PLATEAU's base gives it: y = height over the base (scale 1).
+    const before = worldOf(geometry, matrix);
+    const v = new Vector3();
+    for (let i = 0; i < count; i++)
+      facade.setY(
+        i,
+        v
+          .fromArray(before.world, i * 3)
+          .sub(origin)
+          .dot(up) - 9,
+      );
+    geometry.computeBoundingSphere();
+    const radius = geometry.boundingSphere!.radius;
+    let isIn = false;
+    const flat = new Float32Array(256 * 256).fill(6);
+    const ground = {
+      isLoaded: () => isIn,
+      load: async () => undefined,
+      tile: () => (isIn ? flat : null),
+      ellipsoidal: (_lat: number, _lon: number, h: number) => h,
+    };
+    const noWays = async () => ({ streets: [], viaducts: [] });
+    const unknown = new Uint8Array([1]);
+    const first = await retryFeet(geometry, matrix, null, unknown, ground, noWays);
+    expect(Number.isNaN(first!.reads.gap[0])).toBe(true);
+    expect(first!.feet).toBeNull();
+    isIn = true;
+    const second = await retryFeet(geometry, matrix, null, unknown, ground, noWays);
+    expect(second!.reads.gap[0]).toBeCloseTo(3, 2);
+    const after = worldOf(geometry, matrix);
+    expect(spans(after.world, after.ids).get(0)![0]).toBeCloseTo(6 - FEET.value.sink, 2);
+    let lowest = Infinity;
+    for (let i = 0; i < count; i++) lowest = Math.min(lowest, facade.getY(i));
+    expect(lowest).toBeCloseTo(-(3 + FEET.value.sink), 1);
+    expect(geometry.boundingSphere!.radius).toBeGreaterThan(radius + 3);
+  });
+
+  it("gives the roofs PLATEAU's height back: the roof's y less its foot less the drop", () => {
+    const { geometry, matrix, data } = workerAnswer([[0, 0, 0, 30, 20, 9, 30]]);
+    const tallOf = (g: BufferGeometry, drop: number) => {
+      const p = g.getAttribute("position");
+      const ids = g.getAttribute("_batchid");
+      const steps = roofShapeSteps(
+        {
+          count: p.count,
+          at: (i, into) => {
+            into[0] = p.getX(i);
+            into[1] = p.getY(i);
+            into[2] = p.getZ(i);
+          },
+          idAt: (i) => ids.getX(i),
+          index: g.getIndex()!.array,
+        },
+        () => true,
+      );
+      for (;;) {
+        const r = steps.next();
+        if (r.done) return r.value[0].y - r.value[0].base - drop;
+      }
+    };
+    const plain = tallOf(geometry, 0);
+    applyFeet(geometry, data.feet!);
+    expect(tallOf(geometry, 0)).toBeGreaterThan(plain + 3);
+    expect(tallOf(geometry, data.feet!.feet![0])).toBeCloseTo(plain, 2);
+    expect(matrix).toBeDefined();
   });
 });
