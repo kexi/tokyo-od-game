@@ -2,9 +2,9 @@
 #include <charconv>
 #include <chrono>
 
-// スタート地点を地図で選ぶ (src/game/startMap.ts) on the Game: the spots, the search, a tap and the
-// start. The view's maths is Atlas.cpp; drawing is AtlasPaint.cpp; the map's size comes from the
-// Overlay's layout through layMap.
+// スタート地点を地図で選ぶ (src/game/startMap.ts) and 広域地図 (wideMap.ts) on the Game: the spots, the
+// search, a tap, the start, the destination and ここへ移動. The view's maths is Atlas.cpp; drawing is
+// AtlasPaint.cpp; the map's size comes from the Overlay's layout through layMap.
 namespace tokyo {
 namespace {
 using Dot = MapScreen::Mark;
@@ -24,6 +24,9 @@ string replaced(string text, const string& key, const string& value) {
 }
 bool samePoint(double lat, double lon, double otherLat, double otherLon) {
     return std::abs(lat - otherLat) < 1e-5 && std::abs(lon - otherLon) < 1e-5;
+}
+long long sinceUs(Clock::time_point began) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count();
 }
 std::optional<atlas::LatLon> parseValue(const string& value) {
     const auto comma = value.find(',');
@@ -105,11 +108,76 @@ void Game::openStartMap() {
          {"durationUs",
           std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count()}});
 }
-void Game::dropStart() {
-    if (!startPoint)
+void Game::dropStart(Point failed) {
+    const bool wasStart = startPoint && distance(home.p, failed) < 1;
+    if (!wasStart)
         return;
     startPoint.reset();
     home = catalog.starts.at(std::clamp(start, 0, int(catalog.starts.size()) - 1));
+}
+void Game::openWideMap() {
+    // In play only (main.ts opens it while playing): from the road or its pause, never the title.
+    const bool canOpen = screen == Screen::Road || screen == Screen::Paused;
+    if (!canOpen)
+        return;
+    const auto began = Clock::now();
+    pauseAt(Screen::WideMap);
+    query.clear();
+    auto& m = mapScreen;
+    const auto car = unproject(position());
+    m = MapScreen{.view = {car.lat, car.lon, wideZoom, m.view.w, m.view.h}, .wide = true};
+    mapCentre(car.lat, car.lon);
+    auto dot = [&](const atlas::Spot& spot, Dot mark, atlas::SpotStyle style) {
+        m.places.push_back(spot);
+        m.marks.push_back(mark);
+        m.styles.push_back(style);
+    };
+    // The Web's order (main.ts spots): the other open-data spots, the stations, the entrances, then
+    // the landmarks, so a later kind is drawn over and wins a tie.
+    for (size_t i = 0; i < catalog.poiCount; ++i) {
+        const auto& place = catalog.places[i];
+        if (place.category == "station")
+            continue;
+        const auto category = std::find_if(catalog.categories.begin(), catalog.categories.end(),
+                                           [&](const auto& c) { return c.id == place.category; });
+        auto style = atlas::WIDE_OTHER;
+        // A category without a colour reads as 0 (Catalog): `other.color` then, as the Web's `??`.
+        const bool isColoured = category != catalog.categories.end() && category->color != 0;
+        if (isColoured)
+            style.color = category->color;
+        dot(catalog.poiSpots[i], Dot::None, style);
+    }
+    for (size_t i = 0; i < catalog.poiCount; ++i)
+        if (catalog.places[i].category == "station")
+            dot(catalog.poiSpots[i], Dot::Station, atlas::WIDE_STATION);
+    for (const auto& entrance : catalog.entrances)
+        dot(entrance, Dot::Entrance, atlas::WIDE_ENTRANCE);
+    for (const auto& landmark : catalog.landmarkSpots)
+        dot(landmark, Dot::Landmark, atlas::WIDE_LANDMARK);
+    m.searchFrom = m.places.size();
+    m.places.insert(m.places.end(), catalog.warpPlaces.begin(), catalog.warpPlaces.end());
+    log("map_opened", {{"kind", "wide"},
+                       {"lat", m.view.lat},
+                       {"lon", m.view.lon},
+                       {"zoom", m.view.zoom},
+                       {"spots", m.marks.size()},
+                       {"durationUs", sinceUs(began)}});
+}
+void Game::warpTo(const Place& place) {
+    // Why not the Web's refusal while being stopped (enforcing): the Mac has no police stop yet; the
+    // law port adds it here.
+    if (inTaxi()) {
+        say(atlas::text::toast_warpInTaxi);
+        return;
+    }
+    // The walk ends with the car brought along (the Web's walker.leave and setParked(false)); `parked`
+    // is the car left behind for a taxi, which never gets here.
+    automatic = false;
+    walking = false;
+    driver.halt();
+    relocation = place;
+    const auto geo = unproject(place.p);
+    log("warp_requested", {{"name", place.name}, {"lat", geo.lat}, {"lon", geo.lon}, {"source", "wideMap"}});
 }
 void Game::layMap(float width, float height) {
     mapScreen.view.w = width;
@@ -132,7 +200,9 @@ bool Game::mapAction(Action a, int n) {
                 mapChoose(m.results.front());
             return true;
         }
-        action(StartHere);
+        // 広域地図 has two ways on and no default (wideMap.ts takes Enter in the search only).
+        if (!m.wide)
+            action(StartHere);
         return true;
     case Left:
     case Right:
@@ -155,6 +225,32 @@ bool Game::mapAction(Action a, int n) {
     case MapSearch:
         m.searching = true;
         return true;
+    case MapHere: {
+        if (!m.wide)
+            return true;
+        const auto car = unproject(position());
+        mapCentre(car.lat, car.lon);
+        return true;
+    }
+    case SetDestination: {
+        if (!m.wide || !m.chosen)
+            return true;
+        const auto chosen = *m.chosen;
+        // Back to the road or the pause it was opened from (a P pause stays, as on the Web), then an
+        // untimed guide there, as 目的地's chooseDestination.
+        setScreen(previous);
+        guideTo({project(chosen.lon, chosen.lat), chosen.name, "point", ""});
+        return true;
+    }
+    case WarpHere: {
+        if (!m.wide || !m.chosen)
+            return true;
+        const auto chosen = *m.chosen;
+        // The map closes and the game runs on first (the Web closes the dialog, and warpTo ends a pause).
+        setScreen(Screen::Road);
+        warpTo({project(chosen.lon, chosen.lat), chosen.name, "point", ""});
+        return true;
+    }
     case StartHere: {
         if (screen != Screen::StartMap || !m.chosen)
             return true;
@@ -188,6 +284,10 @@ bool Game::mapAction(Action a, int n) {
 void Game::mapTap(double x, double y) {
     auto& m = mapScreen;
     const std::span<const atlas::Spot> dots(m.places.data(), m.marks.size());
+    if (m.wide) {
+        wideTap(x, y);
+        return;
+    }
     const int spot = atlas::nearestSpot(m.view, dots, x, y);
     if (spot >= 0) {
         const auto& p = m.places[spot];
@@ -210,6 +310,32 @@ void Game::mapTap(double x, double y) {
     m.message.clear();
     log("map_picked", {{"kind", "start"}, {"source", "point"}, {"name", town->name}});
 }
+void Game::wideTap(double x, double y) {
+    auto& m = mapScreen;
+    const std::span<const atlas::Spot> dots(m.places.data(), m.marks.size());
+    const int spot = atlas::spotAt(m.view, dots, m.styles, x, y);
+    if (spot >= 0) {
+        const auto& p = m.places[spot];
+        m.chosen = MapScreen::Chosen{p.name, p.kind, shortest(p.lat) + "," + shortest(p.lon), p.lat, p.lon};
+        m.message.clear();
+        log("map_picked", {{"kind", "wide"}, {"source", "spot"}, {"name", p.name}});
+        return;
+    }
+    const auto at = atlas::fromScreen(m.view, x, y);
+    const auto* town = catalog.town(project(at.lon, at.lat));
+    if (!town) {
+        m.chosen.reset();
+        m.message = atlas::text::wideMap_outside;
+        log("map_picked", {{"kind", "wide"}, {"source", "outside"}, {"name", ""}});
+        return;
+    }
+    // Named by its ward and town (main.ts nameAt); the value keeps the place, so a second tap in the
+    // same town still redraws the pin (Platform's mapLook compares it).
+    m.chosen = MapScreen::Chosen{town->name, atlas::text::wideMap_kind_point,
+                                 atlas::pointValue(at.lat, at.lon), at.lat, at.lon};
+    m.message.clear();
+    log("map_picked", {{"kind", "wide"}, {"source", "point"}, {"name", town->name}});
+}
 void Game::mapChoose(int place) {
     auto& m = mapScreen;
     if (place < 0 || place >= int(m.places.size()))
@@ -225,16 +351,20 @@ void Game::mapChoose(int place) {
     mapCentre(p.lat, p.lon, std::max(m.view.zoom, double(atlas::FOUND_ZOOM)));
     m.searching = false;
     m.results.clear();
-    log("map_picked", {{"kind", "start"}, {"source", "search"}, {"name", p.name}});
+    log("map_picked", {{"kind", m.wide ? "wide" : "start"}, {"source", "search"}, {"name", p.name}});
 }
 void Game::searchMap() {
     auto& m = mapScreen;
     m.results.clear();
     if (atlas::fold(query).empty())
         return;
+    const std::span<const atlas::Spot> searchable(m.places.data() + m.searchFrom,
+                                                  m.places.size() - m.searchFrom);
     if (!m.finder)
-        m.finder = std::make_shared<const atlas::Finder>(m.places);
+        m.finder = std::make_shared<const atlas::Finder>(searchable);
     m.results = m.finder->find(query, atlas::SEARCH_LIMIT);
+    for (auto& found : m.results)
+        found += int(m.searchFrom);
 }
 void Game::mapPan(double dx, double dy) {
     mapScreen.view = atlas::panBy(mapScreen.view, dx, dy);
@@ -253,6 +383,9 @@ int Game::mapSpotsShown() const {
     const auto& m = mapScreen;
     int shown = 0;
     for (size_t i = 0; i < m.marks.size(); ++i) {
+        const bool isLeftOut = m.wide && !atlas::drawnAt(m.styles[i], m.view.zoom);
+        if (isLeftOut)
+            continue;
         const auto p = atlas::toScreen(m.view, m.places[i].lat, m.places[i].lon);
         const bool isInView = p.x >= 0 && p.y >= 0 && p.x <= m.view.w && p.y <= m.view.h;
         shown += int(isInView);
