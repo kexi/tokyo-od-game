@@ -506,6 +506,10 @@
           "type": "boolean",
           "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
         },
+        "trees": {
+          "type": "boolean",
+          "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."
+        },
         "furnitureKind": {
           "enum": [
             "vending",

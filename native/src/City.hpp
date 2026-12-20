@@ -4,6 +4,7 @@
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
+#include "Seasons.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
 #include "VehicleRules.hpp"
@@ -51,6 +52,9 @@ struct Catalog {
     vector<Place> starts;
     vector<string> attribution;
     vector<string> operatorWords;
+    // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
+    // a species with no model (palms, bamboo).
+    vector<std::optional<season::TreeKind>> treeKinds;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
     // pois.json's categories: their names, dot colours (0xRRGGBB) and points.
@@ -123,6 +127,8 @@ struct Tree {
     Point p;
     float height, crown;
     int species;
+    // None: the species has no model and the tree is not planted.
+    std::optional<season::TreeKind> kind;
 };
 struct Polygon {
     Feature::Kind kind;
@@ -144,6 +150,8 @@ struct Road {
     float girder = 0, station = 0, stationSpan = 0;
     bool embankment = false;
     int elevation = 0, guideClass = 3;
+    // The expressway run of a deck chunk (public/data/expressway, `run`); 0 off the expressway.
+    std::int64_t run = 0;
     bool landA = false, landB = false, waterDeck = false;
     bool raisedStreet() const { return waterDeck || elevation > 0; }
     float deckSpan() const {

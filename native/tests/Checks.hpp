@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <stdexcept>
 
 namespace tokyo {
@@ -16,9 +17,13 @@ void checkStartMap(const tokyo::Catalog& catalog, const tokyo::City& city);
 void checkWideMap(const tokyo::Catalog& catalog, const tokyo::City& city);
 void checkPhysics(const tokyo::Catalog& catalog);
 void checkCollisions(const tokyo::Catalog& catalog, tokyo::City& city);
+void checkSignals(const tokyo::Catalog& catalog);
 tokyo::City straightRoad(float width = 12);
 void measurePhysics(const tokyo::Catalog& catalog);
 void measureOfflineRoutes(const tokyo::Catalog& catalog);
+// Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
+void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart);
+void checkPoles();
 
 struct BendTrial {
     bool complete = false;

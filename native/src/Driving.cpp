@@ -18,59 +18,236 @@ void Driver::updateLights(float seconds, float hour, float rain, bool onBrake, b
     car.lights = F4{active ? (high ? 2.f : 1.f) : 0.f, onBrake ? 1.f : 0.f,
                     blinking ? (hazards ? 2.f : float(indicator)) : 0.f, reversing ? 2.f : 0.f};
 }
-Ticket speedTicket(int excess, bool deck) {
+const law::Spec& lawSpec(law::Kind kind) {
+    for (const auto& spec : law::table)
+        if (spec.kind == kind)
+            return spec;
+    throw std::out_of_range("No violation in the law table");
+}
+Ticket charge(law::Kind kind, string detail) {
+    const auto& spec = lawSpec(kind);
+    Ticket ticket{spec.label, spec.points, std::max(spec.fine, 0)};
+    ticket.kind = kind;
+    ticket.article = spec.article;
+    ticket.detail = std::move(detail);
+    ticket.criminal = spec.fine < 0;
+    return ticket;
+}
+// speedViolation (src/game/traffic.ts): on the expressway the 30–40 km/h band is still 反則行為.
+Ticket speedTicket(int excess, bool expressway) {
     if (excess <= 0)
         return {};
-    const string label = "速度超過　+" + std::to_string(excess) + " km/h";
-    if (excess < 15)
-        return {label, 1, 9000};
-    if (excess < 20)
-        return {label, 1, 12000};
-    if (excess < 25)
-        return {label, 2, 15000};
-    if (excess < 30)
-        return {label, 3, 18000};
-    if (deck && excess < 40)
-        return {label, 3, excess < 35 ? 25000 : 35000};
-    return {label, excess < 50 ? 6 : 12, 0};
+    Ticket ticket{law::speedLabelBefore + std::to_string(excess) + law::speedLabelAfter};
+    ticket.kind = law::Kind::speed;
+    ticket.article = law::speedArticle;
+    const bool band = expressway && excess >= law::expresswayBandFrom && excess < law::expresswayBandTo;
+    if (band) {
+        ticket.points = law::expresswayBandPoints;
+        ticket.fine = excess < law::expresswayFineSplit ? law::expresswayFineLow : law::expresswayFineHigh;
+        return ticket;
+    }
+    const int nonPenalty = expressway ? law::nonPenaltyFromExpressway : law::nonPenaltyFrom;
+    const bool criminal = excess >= nonPenalty;
+    if (!criminal)
+        for (const auto& b : law::speedBands)
+            if (excess < b.below) {
+                ticket.points = b.points;
+                ticket.fine = b.fine;
+                return ticket;
+            }
+    ticket.points = excess < law::nonPenaltyTo ? law::nonPenaltyPoints : law::topSpeedPoints;
+    ticket.criminal = true;
+    return ticket;
 }
-void Game::book(const string& name, int points, int fine, float cooldown, std::optional<float> incidentMps) {
-    if (!prefs.rules || inTaxi())
+// injuryViolation: the 付加点数 by how fast the person was struck.
+Ticket injuryTicket(float victimKmh) {
+    for (const auto& band : law::injuries)
+        if (victimKmh >= float(band.fromKmh)) {
+            Ticket ticket{string(law::injuryLabelBefore) + band.label + law::injuryLabelAfter, band.points};
+            ticket.kind = law::Kind::injury;
+            ticket.article = law::injuryArticle;
+            ticket.criminal = true;
+            return ticket;
+        }
+    return charge(law::Kind::injury);
+}
+string fineText(const Ticket& ticket) {
+    if (ticket.criminal)
+        return "罰金（刑事手続）";
+    if (!ticket.fine)
+        return "反則金なし";
+    return std::to_string(ticket.fine) + " 円";
+}
+namespace {
+string lawSpecKey(law::Kind kind) {
+    return kind == law::Kind::speed ? "speed" : lawSpec(kind).id;
+}
+} // namespace
+void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
+    if (!prefs.rules || inTaxi() || ticket.name.empty())
         return;
-    const auto key = name.starts_with("速度超過") ? "速度超過" : name;
+    const string key = lawSpecKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
         return;
     violations[key] = seconds;
-    record.points += points;
-    record.fines += fine;
+    record.points += ticket.points;
+    record.fines += ticket.fine;
     // Resolving an impact may already have stopped or deflected the car.
     // Keep the speed at the event, even after the player drives away.
     const float kmh = incidentMps.value_or(driver.groundSpeed()) * 3.6f;
-    tickets.push_back({name, points, fine, seconds, kmh});
-    say(name + "　" + std::to_string(points) + " 点" + (fine ? "　" + std::to_string(fine) + " 円" : ""),
+    auto booked = ticket;
+    booked.seconds = seconds;
+    booked.speedKmh = kmh;
+    tickets.push_back(booked);
+    say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
+            (ticket.criminal ? "　" + fineText(ticket)
+             : ticket.fine   ? "　" + fineText(ticket)
+                             : ""),
         true, 5);
-    log("violation", {{"kind", name},
-                      {"at", seconds},
-                      {"points", points},
-                      {"fine", fine},
-                      {"town", address},
-                      {"kmh", kmh},
-                      {"limit", limit},
-                      {"pilot", automatic}});
+    Json row = {{"kind", ticket.name}, {"law", key},      {"at", seconds}, {"points", ticket.points},
+                {"fine", ticket.fine}, {"town", address}, {"kmh", kmh},    {"limit", limit},
+                {"pilot", automatic}};
+    if (!ticket.detail.empty())
+        row["detail"] = ticket.detail;
+    if (ticket.signal) {
+        const auto& record = *ticket.signal;
+        const auto value = [](const auto& v) { return v ? Json(*v) : Json(nullptr); };
+        row["signal"] = {{"leftAgoS", value(record.leftAgoS)},
+                         {"rightAgoS", value(record.rightAgoS)},
+                         {"fromNodeM", value(record.fromNodeM)},
+                         {"watchedS", value(record.watchedS)},
+                         {"turnDegrees", value(record.turnDegrees)},
+                         {"edge", record.edge},
+                         {"laneFrom", value(record.laneFrom)},
+                         {"laneTo", value(record.laneTo)},
+                         {"sideM", record.sideM}};
+    }
+    log("violation", std::move(row));
+}
+SignalRecord Game::signalRecord(const SignalSample& sample) const {
+    SignalRecord record;
+    const auto ago = [&](float seen) -> std::optional<float> {
+        const bool never = seen <= neverSeen;
+        if (never)
+            return std::nullopt;
+        return seconds - seen;
+    };
+    record.leftAgoS = ago(indicatorSeen[0]);
+    record.rightAgoS = ago(indicatorSeen[1]);
+    record.edge = sample.road.step.edge;
+    record.sideM = sample.road.side;
+    return record;
+}
+Match Game::lawRoad(Point p, Point d) const {
+    const auto& graph = city->graph;
+    const auto m = graph.locate(p, lawLocateM, d, driver.car.height, false, driver.layer);
+    const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
+    return onRoad ? m : Match{};
+}
+void Game::checkSignals(const Match& m, float kmh, bool jumped) {
+    const SignalSample sample{driver.car.p, direction(), m, kmh, seconds, jumped};
+    const auto events = signalLaw.step(city->graph, sample);
+    // isTurnSignalOmitted: none of that side in the last SIGNAL_RECENT_MS, nor since the watch began
+    // (for a lane change: now, which leaves isSignalOmitted).
+    const auto omitted = [&](int side, float since) {
+        if (!side)
+            return false;
+        const float seen = indicatorSeen[side < 0 ? 0 : 1];
+        return seconds - seen > law::signalRecentS && seen < since;
+    };
+    const bool turnOmitted = events.turn && omitted(events.turn->side, events.turn->since);
+    if (turnOmitted) {
+        const auto& turn = *events.turn;
+        auto ticket = charge(law::Kind::signalOmission, turn.side < 0 ? "左折の合図なし" : "右折の合図なし");
+        auto record = signalRecord(sample);
+        record.fromNodeM = turn.fromNodeM;
+        record.watchedS = seconds - turn.since;
+        record.turnDegrees = turn.degrees;
+        ticket.signal = record;
+        book(ticket, law::signalCooldownS);
+    }
+    if (!events.lane)
+        return;
+    const auto& lane = *events.lane;
+    const bool laneOmitted = omitted(lane.side, seconds);
+    if (laneOmitted) {
+        auto ticket = charge(law::Kind::signalOmission, "進路変更の合図なし");
+        auto record = signalRecord(sample);
+        record.laneFrom = lane.from;
+        record.laneTo = lane.to;
+        ticket.signal = record;
+        book(ticket, law::signalCooldownS);
+    }
+    // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
+    const bool yellow = city->graph.roads[lane.edge].noChange;
+    if (!yellow)
+        return;
+    // Why not against the autopilot: its path keeps the leftmost lane into a right turn (this build
+    // plans no lanes yet), and on a one-way street of several lanes marked yellow the turn's curve
+    // starts across them 10 m or more before the junction (check-mac-trips: 5 of 360 trips). The
+    // Web build's lane plan has the car in the right lane before the yellow lines begin. The
+    // crossing is the path's, not a driver's, so it is counted and not booked.
+    if (automatic) {
+        ++laneChangesWaived;
+        return;
+    }
+    book(charge(law::Kind::laneChange), 15);
+}
+void Game::forgetSignals() {
+    signalLaw.reset();
+    lawPrevious.reset();
+    indicatorSeen = {neverSeen, neverSeen};
+    moveOff = 0;
+    signalledOff = false;
+    pilotSignal = 0;
+}
+void Game::checkHorn(float dt) {
+    hornHeld = keys.horn ? hornHeld + dt : 0;
+    if (hornHeld <= .4f)
+        return;
+    // 警音器 (第54条第2項): only to prevent danger. Nobody close ahead means it was not needed.
+    const auto p = driver.car.p, d = direction();
+    bool danger = false;
+    for (const auto& person : traffic.people)
+        danger |= distance(person.pose.p, p) < 20 && dot(person.pose.p - p, d) > 0;
+    for (const auto& other : traffic.cars)
+        danger |= distance(other.pose.p, p) < 12;
+    if (!danger)
+        book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
 }
 void Game::checkRules(const Pose& before, float dt) {
     if (!prefs.rules || walking || inTaxi())
         return;
+    // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
+    // by hand the lamps, where the hazard lamps flash both sides (carControls.ts lamps()).
+    const int shown = automatic ? pilotSignal : driver.indicator;
+    if (shown)
+        indicatorSeen[shown < 0 ? 0 : 1] = seconds;
+    const bool hazards = !automatic && driver.hazards;
+    if (hazards)
+        indicatorSeen = {seconds, seconds};
     const auto& car = driver.car;
+    const bool jumped = !lawPrevious || distance(*lawPrevious, car.p) >= law::jumpM;
+    lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
+    checkHorn(dt);
+    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor > 0.5).
+    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
+    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
+    const bool dark = daylightAt(prefs.hour()).night > .5f;
+    if (dark && kmh > 5 && !automatic &&
+        !driver.illuminated(prefs.hour(), prefs.rain(environment.weather), form == RoadForm::Tunnel))
+        book(charge(law::Kind::noLights, "夜間に前照灯を消して走行"), 300);
     const auto& graph = city->graph;
-    const auto m = graph.locate(car.p, 21, d, car.height, false, driver.layer);
+    const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
+    const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
+    const bool onRoad = m && m.gap <= reach;
+    // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
+    checkSignals(lawRoad(car.p, d), kmh, jumped);
     if (!m)
         return;
     const auto& road = graph.roads[m.step.edge];
-    const float reach = road.width * .5f + .75f;
-    const bool onRoad = m.gap <= reach;
     const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
     if (bumperInRange)
         checkStopLines(before, m.step, onRoad);
@@ -81,8 +258,7 @@ void Game::checkRules(const Pose& before, float dt) {
         return timer >= threshold;
     };
     if (persistent(kmh >= road.limit + 1, overspeed, 3)) {
-        const auto charge = speedTicket(int(kmh) - road.limit, road.deck);
-        book(charge.name, charge.points, charge.fine, 20);
+        book(speedTicket(int(kmh) - road.limit, road.deck), 20);
         overspeed = 0;
     }
     const auto alignment = dot(d, road.direction(m.step.sign));
@@ -92,19 +268,19 @@ void Game::checkRules(const Pose& before, float dt) {
         (next.junction() && road.length() - m.along < next.radius + 3) ||
         (graph.nodes[road.endNode(-m.step.sign)].junction() && m.along < road.width * .5f + 3);
     if (persistent(!junction && moving && (alignment < -.8f || road.closed()), wrongWay, 1.55f))
-        book("通行禁止違反", 2, 7000);
+        book(charge(road.closed() ? law::Kind::closedRoad : law::Kind::noEntry));
     if (persistent(!junction && moving && road.forward && road.backward && m.side < -1.15f &&
                        road.width >= 6 && alignment > .94f,
                    illegalLane, 2.2f))
-        book("通行区分違反", 2, 9000);
+        book(charge(law::Kind::keepLeft));
     if (road.slow && kmh > 15 && moving)
-        book("徐行場所違反", 2, 7000);
+        book(charge(law::Kind::slow));
     if (!driver.belt && kmh > 7)
-        book("シートベルト未着用", 1, 0, 60);
+        book(charge(law::Kind::seatBelt), 60);
     if (road.noUturn && moving && std::abs(driver.steering) > .36f) {
         reverseTurn += driver.yawRate * dt;
         if (std::abs(reverseTurn) > 2.7f) {
-            book("転回禁止違反", 2, 7000);
+            book(charge(law::Kind::uturn));
             reverseTurn = 0;
         }
     } else
@@ -143,9 +319,9 @@ void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
         if (!covered)
             return;
         if (stop.signal >= 0 && graph.signals[stop.signal].lamp(stop.dir, seconds) == Lamp::Red)
-            book("信号無視", 2, 9000, 5);
+            book(charge(law::Kind::signal), 5);
         if (stop.mandatory && (!stops.contains(index) || seconds - stops.at(index) > 12))
-            book("一時不停止", 2, 7000, 5);
+            book(charge(law::Kind::stopSign), 5);
     });
 }
 void Game::environmentUpdate() {
@@ -195,7 +371,7 @@ bool Mission::repeats(const Approach& leg) {
     approaches.push_back(leg);
     return false;
 }
-void Game::replan() {
+void Game::replan(bool survey) {
     const auto p = position(), d = direction();
     repeatedApproach = false;
     if (automatic)
@@ -208,6 +384,21 @@ void Game::replan() {
                                               walking ? 0 : driver.layer));
     else
         guide = {};
+    if (automatic)
+        guide.signals = previewSignals(city->graph, guide.route, signalLaw, guide.along);
+    // 発進 (autoDriver.ts acceptRoute): a route set while standing arms SIGNAL_LEAD of 合図 to the right,
+    // once per standstill; a re-plan while it runs keeps its count. Why not on a new survey too, as the
+    // Web build does (a new road graph re-plans through acceptRoute): this build swaps its survey as the
+    // car goes, so wherever the tiles change at a light or in a right-turn wait the same trip would
+    // wait 3 s more (knowledge/metal-desktop.md).
+    const bool arming = automatic && !survey;
+    if (arming) {
+        const bool standing = std::abs(driver.speed) < law::standingMps;
+        if (!standing)
+            moveOff = 0;
+        else if (moveOff <= 0 && !signalledOff)
+            moveOff = law::signalLeadS;
+    }
     if (automatic || mission) {
         const auto& path = guide.route.path;
         const auto end = path.empty() ? p : path.back();
@@ -272,6 +463,79 @@ void Game::navigate() {
         lastSpoken = seconds;
     }
 }
+namespace {
+// The front of the car from its centre, where the pilot measures stops from.
+constexpr float pilotNose = 2.16f;
+} // namespace
+float Game::stopAhead() const {
+    for (const auto& entry : guide.lines) {
+        const float gap = entry.at - guide.along - pilotNose;
+        const bool passed = gap < -.16f;
+        if (!passed)
+            return gap;
+    }
+    return std::numeric_limits<float>::infinity();
+}
+float Game::frontGap() const {
+    float gap = std::numeric_limits<float>::infinity();
+    const auto& route = guide.route;
+    if (route.empty())
+        return gap;
+    const auto& car = driver.car;
+    for (const auto& other : traffic.cars) {
+        const bool near =
+            squared(other.pose.p - car.p) < 50 * 50 && std::abs(other.pose.height - car.height) < 2.25f;
+        if (!near)
+            continue;
+        const float at = route.project(other.pose.p, guide.along, guide.along + 50);
+        const bool ahead = at > guide.along && distance(other.pose.p, route.sample(at)) < body::IN_LANE;
+        if (ahead)
+            gap = std::min(gap, at - guide.along - playerBody.halfLength - other.dimensions().halfLength);
+    }
+    return gap;
+}
+// The autopilot's 合図 (autoDriver.ts): 発進 first, holding the car (`hold`) while it is given; then
+// the route's spans, and a move across to the path where the car has drifted off it.
+int Game::pilotIndicator(float dt, float request, bool& hold) {
+    const bool standing = std::abs(driver.speed) < law::standingMps;
+    const bool clear = stopAhead() > law::moveOffClearM && frontGap() > law::moveOffClearM;
+    const bool movingOff = moveOff > 0 && request > law::movingMps && standing;
+    if (movingOff && clear) {
+        moveOff -= dt;
+        if (moveOff <= 0)
+            signalledOff = true;
+        hold = true;
+        return 1;
+    }
+    const bool movedOff = std::abs(driver.speed) > law::movingMps;
+    if (movedOff || !clear)
+        moveOff = 0;
+    if (movedOff)
+        signalledOff = false;
+    // A lane line the car is about to cross on its own (still turning out of a junction close behind
+    // another, it ran 1.5 m wide of the route across a line the route never crossed): the side the
+    // check would count, from where the car will be in crossingLookS. Why not the route's spans
+    // alone: they are the route's, and the check judges the car. Why so short: it only has to be on
+    // when the check looks; the route's spans give the lead the rule asks for.
+    constexpr float crossingLookS = .5f;
+    const Point d = direction();
+    const Point next = driver.car.p + d * (driver.groundSpeed() * crossingLookS);
+    const SignalSample ahead{next, d, lawRoad(next, d), driver.groundSpeed() * 3.6f, seconds, false};
+    const int crossing = signalLaw.crossing(city->graph, ahead);
+    if (crossing)
+        return crossing;
+    // laneSignal's move across: on a road of two lanes or more each way, the path's side once the car
+    // is more than MOVING_ACROSS_M off it.
+    int drift = 0;
+    const auto step = guide.route.stepAt(guide.along);
+    const bool lanes = step && city->graph.roads[step.edge].lanes(step.sign) >= 2;
+    if (lanes) {
+        const float gap = dot(guide.route.sample(guide.along) - driver.car.p, left(guide.direction()));
+        const bool across = std::abs(gap) > law::movingAcrossM;
+        drift = across ? (gap > 0 ? -1 : 1) : 0;
+    }
+    return pilotSide(guide.signals, guide.along, drift);
+}
 void Game::pilot(float dt) {
     // A tile can disappear at speed. Keep braking until control can be
     // handed back at rest, even if the next stretch is no longer mapped.
@@ -282,12 +546,20 @@ void Game::pilot(float dt) {
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
     const float turn = driver.steerTowards(guide);
     const float braking = std::max(0.f, driver.speed - .8f);
-    const float desired = mapped ? guide.speedFor(*city, seconds, driver.speed, 2.16f, dt) : braking;
-    const float safe = traffic.safeSpeed(car, driver.speed, 2.16f, nullptr, mapped ? &guide : nullptr);
+    const float desired = mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt) : braking;
+    const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
     const float speed = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
-    driver.indicator = nav.distance < 30 ? nav.turn : 0;
-    driver.follow(speed, turn, dt, prefs.rain(environment.weather));
+    bool hold = false;
+    const int signal = pilotIndicator(dt, speed, hold);
+    driver.follow(hold ? 0.f : speed, turn, dt, prefs.rain(environment.weather));
+    // Set after the move: Driver::advance cancels a lamp as the wheel comes back, and a new signal
+    // starts its own count of the wheel's turn.
+    const bool changed = signal != pilotSignal;
+    if (changed)
+        driver.indicatorTurn = 0;
+    pilotSignal = signal;
+    driver.indicator = signal;
     const bool atWall = guide.blockedAt && *guide.blockedAt - guide.along < 1.6f;
     // A blocked light can take a whole cycle to clear. Wait through
     // several cycles, restarting the clock as soon as traffic can move.
@@ -336,10 +608,10 @@ void Game::reportContact(float speed, Impact impact, const std::optional<Traffic
         say("接触しました　後退または R で復帰", true);
         return;
     }
-    book("安全運転義務違反", 2, 9000, 15, speed);
+    book(charge(law::Kind::safeDriving), 15, speed);
     if (!person)
         return;
-    book("人身事故", 3, 0, 15, speed);
+    book(injuryTicket(speed * 3.6f), 15, speed);
     accident = Call{false, false, 0, car.p};
     automatic = false;
     driver.hazards = true;
@@ -466,11 +738,7 @@ void Game::tick(float dt) {
         movement(dt);
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
-    if (driver.wipers || driver.wiperPhase > 0) {
-        driver.wiperPhase += dt * (driver.wipers == 2 ? 1.38f : .81f);
-        if (driver.wiperPhase >= 1)
-            driver.wiperPhase = driver.wipers ? driver.wiperPhase - 1 : 0;
-    }
+    driver.advanceWipers(dt);
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
         traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
@@ -592,12 +860,15 @@ Frame Game::frame() const {
         result.car.model = "taxiHi";
     result.clock = seconds;
     result.speed = driver.speed;
-    result.hour = moment().hour;
+    const auto now = moment();
+    result.hour = now.hour;
+    result.day = season::dayOfYear(now.date);
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
+    result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom;
     result.wipers = driver.wipers;
-    result.sweep = .5f - .5f * std::cos(driver.wiperPhase * 2 * pi);
+    result.sweep = driver.wiperSwing();
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;
@@ -626,8 +897,7 @@ Frame Game::frame() const {
         // The eye rides the cockpit model's own matrix (addCar), as the Web camera rides DriverEye.
         // Not a level eye nudged down by pitch: the dashboard then swam against the camera and a
         // roll never leaned the horizon.
-        const auto& car = result.car;
-        const Mat body = simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), car.tilt());
+        const Mat body = result.car.body();
         const F3 eye = transform(body, cabin.eye);
         const F3 seated = simd_normalize(F3{0, -(1.55f + tilt * 6) / 16, 1});
         const F3 look = xyz(simd_mul(simd_mul(body, yaw(orbit + (rear ? pi : 0))), extend(seated, 0)));

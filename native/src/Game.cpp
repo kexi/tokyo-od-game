@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "CabinRules.hpp"
 #include "Optics.hpp"
 #include <ctime>
 #include <iomanip>
@@ -151,6 +152,15 @@ float Preferences::rain(const Weather& live) const {
         return live.valid ? saturate(live.rain * .65f) : 0;
     return weather == 2 ? 1.f : weather == 1 ? .36f : 0;
 }
+float Preferences::rainMmH(const Weather& live) const {
+    // AMeDAS reports a 10-minute total; six of them make the hourly rate, as in weatherSpells.ts.
+    const bool measured = weather == 3;
+    if (measured)
+        return live.valid ? std::max(0.f, live.rain * 6) : 0;
+    // 雨 is the Web's steady 本降り. 小雨 exists only here: the same share of it as the rain factor
+    // the Mac already uses for its spray and grip, not a figure of its own (knowledge/metal-desktop.md).
+    return cabin::STEADY_RAIN_MM_H * rain(live);
+}
 F4 Preferences::color() const {
     return rgb(paints[paint]);
 }
@@ -253,7 +263,7 @@ string Game::openLink(const Link& link) {
     }
     if (link.weather) {
         prefs.weather = *link.weather;
-        driver.wipers = prefs.rain(environment.weather) > 0 ? 1 : 0;
+        driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
     }
     if (link.kind == Link::Kind::Open)
         return "open";
@@ -317,6 +327,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     stops.clear();
     replay.clear();
+    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
+    signalLaw.forgetLane();
     if (relocate) {
         if (arrival)
             resetOnRoad(arrival);
@@ -343,7 +355,7 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     }
     if (prefs.traffic)
         traffic.reset(*city, trafficPlayer(), environment.buses);
-    replan();
+    replan(true);
     environmentUpdate();
 }
 void Game::reset(Point p, Point dir) {
@@ -356,7 +368,11 @@ void Game::reset(Point p, Point dir) {
 }
 void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
+    // The wiper stalk stays where the driver left it, as the Web's controls.wipers does across a
+    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain.
+    const int wipers = driver.wipers;
     driver = Driver{};
+    driver.wipers = wipers;
     auto& car = driver.car;
     driver.layer = road.layer();
     car.p = spawn.p;
@@ -372,6 +388,7 @@ void Game::resetOnRoad(const Match& spawn) {
         traffic.reset(*city, trafficPlayer(), environment.buses);
     stops.clear();
     guide = Guidance{};
+    forgetSignals();
     overspeed = wrongWay = illegalLane = reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
@@ -391,6 +408,7 @@ void Game::nextDay() {
     stopGuide();
     tickets.clear();
     violations.clear();
+    forgetSignals();
     record.points = record.fines = penalty = 0;
     dayDistance = parkingTime = 0;
     accident.reset();
@@ -574,7 +592,7 @@ void Game::action(Action a, int n) {
         break;
     case Phone:
         if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book("携帯電話使用", 3, 18000);
+            book(charge(law::Kind::phone));
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -637,13 +655,15 @@ void Game::action(Action a, int n) {
             driver.lights = 1;
         say(driver.high ? "ハイビーム" : "ロービーム");
         break;
-    case Wipers:
-        driver.wipers = (driver.wipers + 1) % 3;
-        say(driver.wipers == 2 ? "ワイパー 高速" : driver.wipers == 1 ? "ワイパー 低速" : "ワイパー OFF");
+    case Wipers: {
+        driver.wipers = (driver.wipers + 1) % Driver::wiperModes;
+        const std::array<string, Driver::wiperModes> modes{"OFF", cabin::wipersIntermittent, "LO", "HI"};
+        say(cabin::wipersBefore + modes[size_t(driver.wipers)] + cabin::wipersAfter);
         break;
+    }
     case Weather:
         prefs.weather = (prefs.weather + 1) % 4;
-        driver.wipers = prefs.rain(environment.weather) > 0 ? 1 : 0;
+        driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
         say(prefs.weather == 3 && !environment.weather.valid ? "アメダス未取得　晴れで走行"
                                                              : skies[prefs.weather]);
         break;
@@ -739,8 +759,16 @@ void Game::action(Action a, int n) {
         break;
     case Pay:
     case Appear: {
-        const int price = penalty == 3 ? 18000 : 15000;
-        book("放置駐車", a == Appear ? penalty : 0, price, 0);
+        auto ticket = charge(penalty == 3 ? law::Kind::parkingNoStop : law::Kind::parking);
+        if (a == Pay) {
+            // chargeOwner: the 放置違反金 is the owner's, without points.
+            const string act = "放置駐車違反";
+            const auto what =
+                ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
+            ticket.name = "放置違反金（" + what + "）";
+            ticket.points = 0;
+        }
+        book(ticket, 0);
         penalty = 0;
         parkingTime = 0;
         walking = false;

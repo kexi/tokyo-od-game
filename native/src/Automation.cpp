@@ -310,6 +310,41 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit, 
             {"onRoad", onRoad},       {"inBuilding", inBuilding}, {"inMouth", inMouth},
             {"postClashes", byPost},  {"raised", raised},         {"items", std::move(items)}};
 }
+// The street trees within `radius` and their leaves on `day`, by the way they go through the year.
+Json auditTrees(const Scene& scene, Point center, float radius, float day) {
+    struct Sum {
+        int count = 0;
+        double share = 0;
+        F3 colour{};
+    };
+    std::map<string, Sum> kinds;
+    Sum all;
+    int bare = 0, thin = 0;
+    for (const auto& prop : scene.props) {
+        const bool near = prop.tree && distance(prop.p, center) <= radius;
+        if (!near)
+            continue;
+        const auto leaves = season::leavesOn(prop.tree->leaf, day, prop.look);
+        bare += leaves.share <= 0;
+        thin += leaves.share < rules::trees::twigsUnder;
+        for (auto* sum : {&all, &kinds[season::nameOf(prop.tree->leaf)]}) {
+            ++sum->count;
+            sum->share += leaves.share;
+            sum->colour += leaves.colour;
+        }
+    }
+    const auto mean = [](const Sum& sum) { return sum.count ? sum.share / sum.count : 0.0; };
+    Json byKind = Json::object();
+    for (const auto& [name, sum] : kinds)
+        byKind[name] = {{"count", sum.count},
+                        {"meanShare", rounded(mean(sum))},
+                        {"colour", season::hexOf(sum.colour / float(sum.count))}};
+    return {{"count", all.count},
+            {"bare", bare},
+            {"thin", thin},
+            {"meanShare", rounded(mean(all))},
+            {"kinds", std::move(byKind)}};
+}
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
                  const string& filter) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
@@ -775,7 +810,10 @@ Json Automation::state() const {
                       {"seconds", rounded(ticket.seconds)},
                       {"speedKmh", rounded(ticket.speedKmh)},
                       {"points", ticket.points},
-                      {"fine", ticket.fine}};
+                      {"fine", ticket.fine},
+                      {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
+                      {"article", ticket.article},
+                      {"criminal", ticket.criminal}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -850,8 +888,10 @@ Json Automation::state() const {
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
             {"weekday", now.weekday},
             {"date", formatDate(now.date)},
+            {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
@@ -1121,7 +1161,7 @@ void Automation::configure(const Json& request) {
                           {"reason", "configure"}});
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
-        g.driver.wipers = prefs.weather ? 1 : 0;
+        g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
@@ -1176,7 +1216,8 @@ Json Automation::execute(const Json& request) {
         auto frame = g.frame();
         result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
-        if (!audit)
+        const bool trees = request.value("trees", false);
+        if (!audit && !trees)
             return result;
         if (!scene) {
             // Headless CI needs the same sites and dimensions, without a Metal device.
@@ -1185,6 +1226,10 @@ Json Automation::execute(const Json& request) {
             const auto& materials = renderer ? renderer->materials() : *auditMaterials;
             scene = std::make_unique<Scene>(*city, catalog, materials, Scene::Usage::Inspect);
         }
+        if (trees)
+            result["trees"] = auditTrees(*scene, g.position(), request.value("radius", 80.f), frame.day);
+        if (!audit)
+            return result;
         result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
                                             request.value("limit", 30u), request.value("furnitureKind", ""));
         return result;

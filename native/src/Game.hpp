@@ -1,6 +1,7 @@
 #pragma once
 #include "Cabin.hpp"
 #include "Clock.hpp"
+#include "LawRules.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "Traffic.hpp"
@@ -119,6 +120,8 @@ struct Preferences {
     // The hour of the clock or the preset, before Game::moment wraps it into the day.
     float hour() const;
     float rain(const Weather& live) const;
+    // How hard it rains in mm/h for the windshield, as weatherSpells.ts's rainRateMmH gives it.
+    float rainMmH(const Weather& live) const;
     F4 color() const;
 };
 struct Record {
@@ -130,6 +133,12 @@ struct Ticket {
     string name;
     int points = 0, fine = 0;
     float seconds = 0, speedKmh = 0;
+    law::Kind kind = law::Kind::speed;
+    string article{}, detail{};
+    // 非反則行為: settled by a criminal fine, not a 反則金 (fine stays 0).
+    bool criminal = false;
+    // 合図不履行: the indicators and the move it was judged on (logged as `signal`).
+    std::optional<SignalRecord> signal{};
 };
 struct Driver {
     Pose car;
@@ -141,9 +150,13 @@ struct Driver {
     float bank = 0, verticalSpeed = 0, pitchRate = 0, rollRate = 0;
     bool braking = false, reversing = false;
     bool engine = true, belt = true, high = false, hazards = false, blinking = false;
+    // The wiper switch: OFF, 間欠, LO and HI, the Web cockpit's steps (and the stalk's INT/LO/HI).
+    static constexpr int wiperIntermittent = 1, wiperLow = 2, wiperModes = 4;
     int lights = 0, wipers = 0, indicator = 0;
     float indicatorTurn = 0, wiperPhase = 0;
     float rpm() const;
+    void advanceWipers(float dt);
+    float wiperSwing() const;
     const physics::Spec& spec() const { return car.model == "taxi" ? physics::jpnTaxi : physics::playerCar; }
     float mass() const { return spec().curbKg + occupants * physics::adultKg; }
     float groundSpeed() const { return std::sqrt(speed * speed + lateralSpeed * lateralSpeed); }
@@ -265,6 +278,11 @@ struct Game {
           walkPhase = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
+    // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
+    int pilotSignal = 0;
+    // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
+    int laneChangesWaived = 0;
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
@@ -332,29 +350,49 @@ struct Game {
     void resetOnRoad(const Match& spawn);
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
-    bool repeatedApproach = false;
+    // signalledOff: the 発進 合図 (moveOff below) was given at this standstill.
+    bool repeatedApproach = false, signalledOff = false;
     int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
+    // junction being gone through and the lane held, and where the law last looked.
+    static constexpr float neverSeen = -1e9f;
+    std::array<float, 2> indicatorSeen{neverSeen, neverSeen};
+    SignalLaw signalLaw;
+    std::optional<Point> lawPrevious;
+    // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
+    // in Guidance, so a new route does not restart it.
+    float moveOff = 0;
+    float hornHeld = 0;
+    // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
+    Match lawRoad(Point p, Point d) const;
+    void checkSignals(const Match& m, float kmh, bool jumped);
+    SignalRecord signalRecord(const SignalSample& sample) const;
+    void forgetSignals();
+    int pilotIndicator(float dt, float request, bool& hold);
+    float frontGap() const;
+    float stopAhead() const;
+    void checkHorn(float dt);
+    uint32_t serial = 0;
     Point lastSample{};
     std::map<int, float> stops;
     std::map<string, float> violations;
     std::deque<Frame> replay;
-    uint32_t serial = 0;
     void tick(float dt);
     void navigate();
-    void replan();
+    // survey: the same trip on a new survey (changeCity), not a route set afresh.
+    void replan(bool survey = false);
     void pilot(float dt);
     void movement(float dt);
     void contacts(const Pose& before);
     void reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit);
     void checkRules(const Pose& before, float dt);
     void checkStopLines(const Pose& before, Step lane, bool onRoad);
-    void book(const string& name, int points, int fine, float cooldown = 15,
-              std::optional<float> incidentMps = std::nullopt);
+    void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
     float footHeight(Point p) const;
@@ -377,7 +415,12 @@ struct Game {
 // and the ones that leave it, out of play the ones the pages answer (Shift+O among them, from the
 // pause). Platform.cpp.
 bool keyPassed(const Game& game, Action act);
-Ticket speedTicket(int excess, bool deck);
+// The Web build's VIOLATIONS table (src/game/traffic.ts), read into LawRules.hpp at build time.
+const law::Spec& lawSpec(law::Kind kind);
+Ticket charge(law::Kind kind, string detail = {});
+Ticket speedTicket(int excess, bool expressway);
+Ticket injuryTicket(float victimKmh);
+string fineText(const Ticket& ticket);
 string duration(float seconds);
 string metres(float length);
 string timeLabel(float hour);

@@ -30,6 +30,11 @@ Road section(const Json& chunk) {
     r.underground = structure == "tunnel" || structure == "cut";
     r.tunnel = structure == "tunnel";
     r.girder = chunk.at("girder");
+    // The run tells a merge from a lane change (SignalLaw.cpp addMerges).
+    const auto run = chunk.find("run");
+    const bool hasRun = run != chunk.end() && run->is_string();
+    if (hasRun)
+        r.run = std::stoll(run->get<string>());
     return r;
 }
 } // namespace
