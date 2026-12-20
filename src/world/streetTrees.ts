@@ -123,6 +123,11 @@ const PIT_CAPACITY = 1024;
 const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 /** The fine twigs are drawn while a tree has less than this share of its leaves. */
 const TWIGS_UNDER = 0.72;
+/**
+ * A leaf card's light: the model's shade (its second UV's y, 0 deep in the crown … 1 outside) from `least`
+ * over `range`, and the leaves' colour gained by `gain` (linear).
+ */
+export const LEAF_LIGHT = { least: 0.2, range: 0.8, gain: 1.3 } as const;
 /** What a tree's own number is multiplied by before its fraction gives its shade (BARK.spread). */
 const OWN_SHADE_STRIDE = 13.7;
 /** Where the cards of fallen leaves are folded to: one point, nothing to fill. */
@@ -261,7 +266,13 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   // lower the cut. Why not in the texture: three builds the mipmaps of a glTF's image itself.
   const distance = varying(lengthOf(eye.sub(pruned)));
   const cover = texel.a.mul(clamp(distance.sub(12).div(90), 0, 1).mul(0.9).add(1));
-  const tint = varying(mix(wood.rgb.mul(1.15), leaves.rgb.mul(shade.mul(0.8).add(0.2)).mul(1.3), isLeaf));
+  const tint = varying(
+    mix(
+      wood.rgb.mul(1.15),
+      leaves.rgb.mul(shade.mul(LEAF_LIGHT.range).add(LEAF_LIGHT.least)).mul(LEAF_LIGHT.gain),
+      isLeaf,
+    ),
+  );
   const colour = texel.rgb.mul(select(isPit.greaterThan(0.5), vec3(1, 1, 1), tint));
   // The alpha in the colour: the shadow pass reads it from there (Renderer._getShadowNodes).
   // Trunks and pits are whole: near the tile's edge their mipmaps mix in the next tile's gaps.

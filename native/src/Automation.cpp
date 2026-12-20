@@ -1,5 +1,6 @@
 #include "Automation.hpp"
 #include "Apple.hpp"
+#include "Collision.hpp"
 #include "FrameView.hpp"
 #include "Kerbs.hpp"
 #include "Optics.hpp"
@@ -45,7 +46,8 @@ Json opticsState(const Game& game) {
               {"strength", rounded(chained ? bloom.strength : 0, 10000)},
               {"first", mode.first},
               {"levels", mode.levels}}},
-            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))}};
+            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))},
+            {"flare", optics::describe(optics::flareFor(game.view(), fullHD.width, fullHD.height))}};
 }
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
@@ -314,6 +316,131 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit, 
             {"onRoad", onRoad},       {"inBuilding", inBuilding}, {"inMouth", inMouth},
             {"postClashes", byPost},  {"raised", raised},         {"items", std::move(items)}};
 }
+// A sightline to a pole from the pavement or the road beside it, at eye height, clear of buildings and
+// walls (the pole's own octagon aside), within the area the City has drawn.
+// The eye keeps 1.2 m off any wall, as the balconies stand out of the facades beyond their walls.
+std::optional<Json> poleView(const City& city, const poles::Site& site) {
+    constexpr float reach = 7;
+    const auto aim = xyz(site.p, site.foot + 2.4f);
+    for (const float turn : {.5f, -.5f, .9f, -.9f, 0.f, pi - .5f, pi + .5f}) {
+        const auto dir = heading(yawOf(site.toRoad) + turn);
+        const auto eye = site.p + dir * reach;
+        if (distance(eye, city.center) >= 449)
+            continue;
+        const float cameraY = city.surfaceHeight(eye) + 1.5f;
+        bool visible = !city.nearCut(eye, .25f) && city.ceiling(eye, .15f) > cameraY &&
+                       !city.blocked(eye, cameraY, 1.2f);
+        for (float offset = reach; visible && offset > poles::radiusGround + .4f; offset -= .12f) {
+            const auto p = site.p + dir * offset;
+            const float y = mix(aim.y, cameraY, offset / reach);
+            visible =
+                y >= city.surfaceHeight(p) + .04f && !city.inBuilding(p, y) && !city.blocked(p, y, .075f);
+        }
+        if (visible)
+            return Json{{"eye", geodetic(xyz(eye, cameraY))},
+                        {"lookAt", geodetic(aim)},
+                        {"fov", 49},
+                        {"showCar", false}};
+    }
+    return std::nullopt;
+}
+// The 電柱 round `center`: how many, their bands and equipment, the reasons the plan left stations
+// bare (over the whole plan), and three counts the Web rules keep at zero (a pole in a district whose
+// wires went underground, beside an arterial, on a signalled crossing's walking line). With `withSites`,
+// `sites` lists every planned pole and `bare` every station left without one on the earth's fixed
+// frame, so two Cities built round different centres can be compared pole by pole round their
+// `center`s (cm, as the sites). Why not always: 1,800 rows at 高円寺 that only that comparison reads.
+Json auditPoles(const City& city, Point center, float radius, size_t limit, bool withSites) {
+    const auto& street = city.street;
+    const auto& plan = street.utility;
+    int total = 0, transformers = 0, closures = 0, inDistrict = 0, onArterial = 0, onWalkLeg = 0;
+    std::array<int, 5> bands{};
+    vector<std::pair<float, size_t>> nearby;
+    const float walker = poles::radiusGround + pedestrianRadius;
+    for (size_t i = 0; i < plan.poles.size(); ++i) {
+        const auto& site = plan.poles[i];
+        const float gap = distance(site.p, center);
+        if (gap > radius)
+            continue;
+        ++total;
+        ++bands[size_t(site.band)];
+        transformers += int(site.transformer);
+        closures += int(site.closure);
+        inDistrict += int(poles::inDistrict(site.p));
+        // The street whose edge the pole stands nearest is the one it stands beside.
+        float edge = 1e6f;
+        bool beside = false;
+        city.graph.edges.visit(site.p, 21, [&](int id) {
+            const auto& r = city.graph.roads[size_t(id)];
+            if (r.layer() != 0 || r.underground)
+                return;
+            const float d = distance(site.p, nearest(site.p, r.a, r.b)) - r.width * .5f;
+            if (d < edge) {
+                edge = d;
+                beside = poles::arterial(r);
+            }
+        });
+        onArterial += int(beside);
+        bool walked = false;
+        for (const auto& leg : city.walkLegs)
+            walked |= distance(site.p, nearest(site.p, leg.a, leg.b)) < walker;
+        onWalkLeg += int(walked);
+        nearby.emplace_back(gap, i);
+    }
+    std::sort(nearby.begin(), nearby.end());
+    auto items = Json::array();
+    for (const auto& [gap, i] : nearby) {
+        if (items.size() >= limit)
+            break;
+        const auto& site = plan.poles[i];
+        const auto geo = unproject(site.p);
+        auto& row =
+            items.emplace_back(Json{{"poleId", i},
+                                    {"postId", street.utilityFrom + i},
+                                    {"distanceM", rounded(gap)},
+                                    {"lat", geo.lat},
+                                    {"lon", geo.lon},
+                                    {"x", rounded(site.p.x)},
+                                    {"z", rounded(site.p.z)},
+                                    {"baseM", rounded(site.foot)},
+                                    {"side", site.side},
+                                    {"bearing", std::fmod(rounded(540. - yawOf(site.toRoad) / rad), 360.)},
+                                    {"band", poles::name(site.band)},
+                                    {"transformer", site.transformer},
+                                    {"closure", site.closure}});
+        if (auto view = poleView(city, site))
+            row["view"] = std::move(*view);
+    }
+    Json banded = Json::object(), skipped = Json::object();
+    for (const auto band : {poles::Band::Corner, poles::Band::Narrow, poles::Band::Bend, poles::Band::Other})
+        banded[poles::name(band)] = bands[size_t(band)];
+    for (size_t i = 0; i < size_t(poles::Skip::Count); ++i)
+        skipped[poles::name(poles::Skip(i))] = plan.skipped[i];
+    const auto cm = [](float v) { return std::lround(v * 100); };
+    Json out{{"total", total},
+             {"banded", total - bands[size_t(poles::Band::None)]},
+             {"bandReasons", banded},
+             {"transformers", transformers},
+             {"closures", closures},
+             {"planned", plan.poles.size()},
+             {"skipped", skipped},
+             {"inDistrict", inDistrict},
+             {"onArterial", onArterial},
+             {"onWalkLeg", onWalkLeg},
+             {"items", std::move(items)},
+             {"center", {cm(city.center.x), cm(city.center.z)}}};
+    if (!withSites)
+        return out;
+    auto sites = Json::array(), bare = Json::array();
+    for (const auto& site : plan.poles)
+        sites.push_back({cm(site.p.x), cm(site.p.z), site.seed, cm(site.pushed), site.shift});
+    for (const auto& station : plan.bare)
+        bare.push_back(
+            {cm(station.p.x), cm(station.p.z), station.seed, poles::name(station.why), cm(station.pushed)});
+    out["sites"] = std::move(sites);
+    out["bare"] = std::move(bare);
+    return out;
+}
 // The street trees within `radius` and their leaves on `day`, by the way they go through the year.
 Json auditTrees(const Scene& scene, Point center, float radius, float day) {
     struct Sum {
@@ -350,7 +477,7 @@ Json auditTrees(const Scene& scene, Point center, float radius, float day) {
             {"kinds", std::move(byKind)}};
 }
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
-                 const string& filter) {
+                 const string& filter, bool poleSites) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
     vector<std::pair<float, size_t>> nearest;
@@ -435,6 +562,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"closePairs", close},
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
             {"furniture", auditFurniture(city, center, radius, limit, filter)},
+            {"poles", auditPoles(city, center, radius, limit, poleSites)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
@@ -897,6 +1025,11 @@ Json Automation::state() const {
             {"weather", skies[g.prefs.weather]},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
+            {"water",
+             {{"tideM", rounded(g.tideNow())},
+              {"source", g.tideOverride               ? "fixed"
+                         : g.tides.has(now.date.year) ? "table"
+                                                      : "mean"}}},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
               {"count", g.rows()},
@@ -908,7 +1041,8 @@ Json Automation::state() const {
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
-              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name}}},
+              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
+              {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
             {"optics", opticsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
@@ -1164,6 +1298,11 @@ void Automation::configure(const Json& request) {
                           {"weekday", after.weekday},
                           {"hour", after.hour},
                           {"reason", "configure"}});
+    if (request.contains("tideM")) {
+        // null hands the tide back to the tables, which the API never downloads: the mean level.
+        const auto& tide = request.at("tideM");
+        g.tideOverride = tide.is_null() ? std::nullopt : std::optional{float(tide.get<double>())};
+    }
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
@@ -1184,6 +1323,13 @@ void Automation::configure(const Json& request) {
         if (blur < 0)
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.motionBlur = blur;
+    }
+    if (request.contains("lensFlare")) {
+        const auto name = request.at("lensFlare").get<string>();
+        const int flare = optics::flareIndex(name);
+        if (flare < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.lensFlare = flare;
     }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
@@ -1258,7 +1404,8 @@ Json Automation::execute(const Json& request) {
         if (!audit)
             return result;
         result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
-                                            request.value("limit", 30u), request.value("furnitureKind", ""));
+                                            request.value("limit", 30u), request.value("furnitureKind", ""),
+                                            request.value("poleSites", false));
         return result;
     }
     if (op == "expect" || op == "until") {

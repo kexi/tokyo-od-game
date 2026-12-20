@@ -255,10 +255,13 @@ Survey Stream::load(Point center, bool buildings) {
                     file.url, [&] { return decodePlateau(c.download(file.url), file.matrix); });
             });
         }
+        const size_t firstRoad = out.blocks.size();
+        vector<std::shared_ptr<const Block>> ring;
+        vector<Job> ringJobs;
         for (const auto& block : vector(out.blocks)) {
             const auto t = block->tile;
-            const bool outer = std::abs(t.x - middle.x) > 1 || std::abs(t.y - middle.y) > 1;
-            if (outer)
+            const int reach = std::max(std::abs(t.x - middle.x), std::abs(t.y - middle.y));
+            if (reach > 2)
                 continue;
             std::set<string> wards;
             for (float x : {.12f, .5f, .88f})
@@ -267,24 +270,70 @@ Survey Stream::load(Point center, bool buildings) {
                     if (town && c.streets.contains(town->ward))
                         wards.insert(town->ward);
                 }
-            for (const auto& ward : wards)
-                addBlock(t, string(plateau) + c.streets.at(ward) + "/" + t.url() + ".mvt");
+            for (const auto& ward : wards) {
+                const auto url = string(plateau) + c.streets.at(ward) + "/" + t.url() + ".mvt";
+                if (reach <= 1) {
+                    addBlock(t, url);
+                    continue;
+                }
+                // The ring the poles alone read. Why not mark a snapshot recorded before it incomplete:
+                // every QA recipe's saved tiles would stop loading; without it the outer poles stand
+                // where the City's own surfaces put them, as before (knowledge/utility-poles.md).
+                const bool unsaved = c.fetch.readOnly && !fs::exists(c.fetch.snapshot(url));
+                if (unsaved)
+                    continue;
+                const size_t i = ring.size();
+                ring.emplace_back();
+                ringJobs.push_back([&, i, t, url] {
+                    ring[i] = c.blocks.get(url, [&] { return decodeVectorTile(t, c.download(url)); });
+                });
+            }
         }
+        for (auto& job : ringJobs)
+            jobs.push_back(std::move(job));
         process(jobs, c.stop);
+        for (size_t i = firstRoad; i < out.blocks.size(); ++i)
+            if (out.blocks[i] && !out.blocks[i]->features.empty())
+                out.poleRoads.push_back(out.blocks[i]);
+        for (const auto& block : ring)
+            if (block && !block->features.empty())
+                out.poleRoads.push_back(block);
         std::erase(out.models, nullptr);
         std::erase_if(out.blocks, [](const auto& ptr) { return !ptr || ptr->features.empty(); });
     }
     if (c.missing)
         throw std::runtime_error("Incomplete --tiles snapshot. Record with --live --tiles first.");
     log("survey_loaded", {{"vectors", out.blocks.size()},
+                          {"poleRoads", out.poleRoads.size()},
                           {"dem", out.terrain.size()},
                           {"models", out.models.size()},
                           {"buildings", out.buildingCount()}});
     return out;
 }
 
-Live Stream::live() {
+Live Stream::live(int tideYear) {
     Live out;
+    // First and on its own: a failed table must neither stop the weather and the buses nor be
+    // retried every 90 s, so whatever happens the year comes back with the answer.
+    if (tideYear) {
+        out.tideYear = tideYear;
+        string reason;
+        try {
+            const auto bytes = cache->download(tide::tableUrl(tideYear));
+            auto read =
+                tide::readTable({reinterpret_cast<const char*>(bytes.data()), bytes.size()}, tideYear);
+            if (auto* table = std::get_if<tide::Table>(&read))
+                out.tide = std::move(*table);
+            else
+                reason = std::get<string>(read);
+        } catch (const std::exception& e) {
+            reason = e.what();
+        }
+        if (out.tide)
+            log("tide_table_loaded", {{"year", tideYear}, {"hours", out.tide->hourly.size()}});
+        else
+            log("tide_table_failed", {{"year", tideYear}, {"reason", reason}});
+    }
     try {
         const auto data = cache->download(rules::latestTime);
         string stamp;
