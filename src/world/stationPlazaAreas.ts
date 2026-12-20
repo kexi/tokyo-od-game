@@ -149,6 +149,14 @@ export const BUS_BAYS: Assumption<{ linkM: number; minStops: number; padM: numbe
     "仮定。駅前広場のバス乗り場はのりばごとに標柱が立ち、4 本以上がまとまる（千葉駅東口は駅の点から 250 m の内に「千葉駅」が 17 本、東京駅八重洲口は 16 本）。通りの駅は上下 1〜2 本（八丁堀駅 1、水道橋駅前 2）。60 m は乗り場の島の間隔、25 m は乗り場の縁石から待合・駅ビルの前の歩道と車路まで（15 m では千葉駅東口の駅ビルの前 35.6128, 140.1143 が 8 lx にとどまった）。調べた駅は千葉・東京・八丁堀・水道橋の 4 つ",
 };
 
+/** ケ・ヶ・ヵ・が of place names (市ケ谷・市ヶ谷・市が谷) as one letter, so a stop's name matches its station's either way. */
+const sameKe = (name: string) => name.replace(/[ケヶヵが]/g, "ケ");
+
+/** Whether a bus stop is the station's own (its name starts with the station's: 千葉駅 → 千葉駅西口). */
+export function isStationStop(stopName: string, stationName: string): boolean {
+  return sameKe(stopName).startsWith(sameKe(stationName));
+}
+
 /** A flat [x, z, x, z, …] ring or point list in metres. */
 export type FlatXZ = number[];
 
@@ -200,9 +208,29 @@ export function linkClusters(points: FlatXZ, linkM: number): number[][] {
   return out;
 }
 
+/**
+ * m within which two stop nodes are one pole: OSM often maps a pole twice (a highway=bus_stop and a
+ * public_transport=platform node side by side, or under two spellings: 市ケ谷駅 and 市ヶ谷駅前 at
+ * the same place), which would count a street's two poles as four.
+ */
+export const SAME_STOP_M = 8;
+
+/** Flat x/z stops with those within SAME_STOP_M of one kept before dropped. */
+export function distinctStops(stops: FlatXZ): FlatXZ {
+  const out: FlatXZ = [];
+  for (let i = 0; i + 1 < stops.length; i += 2) {
+    let isSeen = false;
+    for (let k = 0; k < out.length && !isSeen; k += 2)
+      isSeen = Math.hypot(out[k] - stops[i], out[k + 1] - stops[i + 1]) < SAME_STOP_M;
+    if (!isSeen) out.push(stops[i], stops[i + 1]);
+  }
+  return out;
+}
+
 /** The outlines (flat x/z hulls) of the bus-bay clusters among `stops` (flat x/z), BUS_BAYS. */
-export function busBayOutlines(stops: FlatXZ): FlatXZ[] {
+export function busBayOutlines(all: FlatXZ): FlatXZ[] {
   const { linkM, minStops, padM } = BUS_BAYS.value;
+  const stops = distinctStops(all);
   const out: FlatXZ[] = [];
   for (const cluster of linkClusters(stops, linkM)) {
     if (cluster.length < minStops) continue;
@@ -325,6 +353,46 @@ export function fitBox(ring: FlatXZ): PlazaBox {
     };
   }
   return best;
+}
+
+/**
+ * How much a box may grow when two of a station's areas are lit as one: the merged box's area over
+ * the two boxes' areas. **Assumed**: a quarter more of lit ground (mostly the band between two
+ * pieces of one plaza, which the edge's light half fills already) buys a slot. Why merge at all: the
+ * shader reads MAX_PLAZAS boxes, and a hub's plaza mapped as many pieces (中野駅 23, 新宿駅 31)
+ * left part of it dark round the camera (0.74 of the level on average at 中野 before merging).
+ */
+export const MERGE_GROWTH = 1.25;
+
+const boxArea = (b: PlazaBox) => 4 * b.hx * b.hz;
+
+/**
+ * A station's areas (flat x/z rings) merged greedily, the cheapest pair first, while the box of the
+ * pair's hull is at most MERGE_GROWTH times their two boxes' areas. Returns the groups (indices of
+ * the input) and each group's ring (the hull of its rings; a lone ring is kept as it is).
+ */
+export function mergeCloseAreas(rings: readonly FlatXZ[]): Array<{ members: number[]; ring: FlatXZ }> {
+  const groups = rings.map((ring, i) => ({ members: [i], ring, area: boxArea(fitBox(ring)) }));
+  for (;;) {
+    let best: { a: number; b: number; ring: FlatXZ; area: number; growth: number } | null = null;
+    for (let a = 0; a < groups.length; a++)
+      for (let b = a + 1; b < groups.length; b++) {
+        const ring = convexHull([...groups[a].ring, ...groups[b].ring]);
+        const area = boxArea(fitBox(ring));
+        const growth = area / Math.max(groups[a].area + groups[b].area, 1e-6);
+        const isCheaper = growth <= MERGE_GROWTH && (!best || growth < best.growth);
+        if (isCheaper) best = { a, b, ring, area, growth };
+      }
+    if (!best) break;
+    const merged = {
+      members: [...groups[best.a].members, ...groups[best.b].members],
+      ring: best.ring,
+      area: best.area,
+    };
+    groups.splice(best.b, 1);
+    groups.splice(best.a, 1, merged);
+  }
+  return groups.map(({ members, ring }) => ({ members: members.toSorted((p, q) => p - q), ring }));
 }
 
 /** How far (m) a point is from a box: 0 inside. */

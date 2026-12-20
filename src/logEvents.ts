@@ -2264,7 +2264,8 @@ export const LOG_EVENTS = {
   /**
    * scripts/station-plazas.ts wrote public/data/station-plazas.json: the rows by kind, the areas left
    * out (below the street, too small, no station's radius holding enough of them, broken rings), the
-   * bus-bay outlines, and the terminals and JR hubs left with no plaza.
+   * bus-bay outlines, the pieces merged into another (mergeCloseAreas), and the terminals and JR
+   * hubs left with no plaza.
    */
   station_plazas_written: info({
     file: z.string(),
@@ -2279,6 +2280,7 @@ export const LOG_EVENTS = {
     unplaced: count,
     broken: count,
     busBays: count,
+    merged: count,
     hubsDark: z.array(z.string()),
     durationS: z.number(),
   }),

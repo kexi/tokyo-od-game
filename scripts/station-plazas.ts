@@ -28,6 +28,8 @@ import {
   busBayOutlines,
   clipToCircle,
   isBelowStreet,
+  isStationStop,
+  mergeCloseAreas,
   MIN_PLAZA_AREA_M2,
   plazaKind,
   ringAreaXZ,
@@ -162,7 +164,7 @@ async function main(): Promise<void> {
   };
 
   // unplaced: no station's radius holds MIN_PLAZA_AREA_M2 of it (most of the region's areas, far from any station).
-  const counts = { areas: 0, belowStreet: 0, small: 0, unplaced: 0, broken: 0, busBays: 0 };
+  const counts = { areas: 0, belowStreet: 0, small: 0, unplaced: 0, broken: 0, busBays: 0, merged: 0 };
   const rows: PlazaRow[] = [];
   const keep = (id: string, kind: PlazaKind, ring: number[]) => {
     const simple = simplify(ring, SIMPLIFY_M);
@@ -219,7 +221,7 @@ async function main(): Promise<void> {
     const r = STATION_PLAZA.value[s.tier].radius;
     const own: FlatXZ = [];
     for (const n of streetStops) {
-      const isOwn = n.tags.name.startsWith(s.name);
+      const isOwn = isStationStop(n.tags.name, s.name);
       if (!isOwn) continue;
       const [x, z] = toXY(s, n.lon, n.lat);
       if (Math.hypot(x, z) <= r) own.push(x, z);
@@ -241,6 +243,39 @@ async function main(): Promise<void> {
     });
   }
 
+  // A station's pieces lit as one where their box grows little (mergeCloseAreas): the shader reads
+  // the nearest MAX_PLAZAS boxes, and a plaza mapped as many pieces would leave part of it dark.
+  const byStation = new Map<string, PlazaRow[]>();
+  for (const row of rows) byStation.set(row.station, [...(byStation.get(row.station) ?? []), row]);
+  const merged: PlazaRow[] = [];
+  for (const own of byStation.values()) {
+    const s = stations.find((st) => st.name === own[0].station) as Station;
+    const rings = own.map((row) => {
+      const xy: FlatXZ = [];
+      for (let i = 0; i < row.ring.length; i += 2) xy.push(...toXY(s, row.ring[i], row.ring[i + 1]));
+      return xy;
+    });
+    for (const { members: group, ring } of mergeCloseAreas(rings)) {
+      if (group.length === 1) {
+        merged.push(own[group[0]]);
+        continue;
+      }
+      const largest = group.reduce((a, b) => (ringAreaXZ(rings[b]) > ringAreaXZ(rings[a]) ? b : a));
+      const ll: number[] = [];
+      for (let i = 0; i < ring.length; i += 2) ll.push(...toLL(s, ring[i], ring[i + 1]));
+      merged.push({
+        id: group.map((m) => own[m].id).join("+"),
+        kind: own[largest].kind,
+        station: s.name,
+        tier: s.tier,
+        at: middle(ll),
+        ring: ll,
+      });
+      counts.merged += group.length - 1;
+    }
+  }
+  rows.length = 0;
+  rows.push(...merged);
   rows.sort(compareRows);
   const fetchedAt = await stat(path).then((st) => st.mtime.toISOString());
   const body = {

@@ -81,8 +81,9 @@ export function stationWallLux(h: number, level: number): number {
 // ---------- the shader's plazas ----------
 
 /**
- * The nearest plaza boxes a fragment reads. 東京駅 alone has 11 areas within its 350 m and 新宿駅
- * 31; the camera sees the near ones, and a box leaving the slots has faded out (pickPlazaBoxes).
+ * The nearest plaza boxes a fragment reads. 新宿駅's 31 areas are 15 boxes once its pieces are
+ * merged (stationPlazaAreas.ts mergeCloseAreas), 東京駅's 11 are 7; the camera sees the near ones,
+ * and a box leaving the slots has faded out (pickPlazaBoxes).
  */
 export const MAX_PLAZAS = 12;
 /** m the camera moves before the boxes are picked again (they fade over PLAZA_PICK_FADE_M = 60 m). */

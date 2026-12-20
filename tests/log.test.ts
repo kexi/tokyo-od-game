@@ -324,7 +324,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     mapped: 40,
     durationMs: 18,
   },
-  station_plazas_set: { areas: 256, stations: 93, terminal: 18, major: 15, general: 60 },
+  station_plazas_set: { areas: 161, stations: 93, terminal: 16, major: 17, general: 60 },
   street_lights_placed: {
     lamps: 600,
     sodium: 40,
@@ -1076,7 +1076,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   station_plazas_written: {
     file: "public/data/station-plazas.json",
     regions: ["tokyo23", "chiba-chuo"],
-    rows: 256,
+    rows: 161,
     stations: 277,
     stationsLit: 93,
     kinds: { pedestrian: 161, bus_bays: 50 },
@@ -1086,6 +1086,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     unplaced: 7302,
     broken: 1,
     busBays: 50,
+    merged: 94,
     hubsDark: ["八丁堀駅", "水道橋駅"],
     durationS: 70,
   },

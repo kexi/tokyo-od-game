@@ -9,7 +9,10 @@ import {
   convexHull,
   fitBox,
   isBelowStreet,
+  isStationStop,
   linkClusters,
+  MERGE_GROWTH,
+  mergeCloseAreas,
   MIN_PLAZA_AREA_M2,
   pickPlazaBoxes,
   PLAZA_EDGE_M,
@@ -120,6 +123,34 @@ describe("the rings' geometry", () => {
   });
 });
 
+describe("a station's pieces lit as one", () => {
+  it("merges pieces of one plaza whose box grows little, keeps apart the ones far from each other", () => {
+    // Two halves of one 100 × 40 square side by side, and a piece 300 m off.
+    const groups = mergeCloseAreas([rect(0, 0, 50, 40), rect(50, 0, 100, 40), rect(400, 0, 440, 40)]);
+    expect(groups.map((g) => g.members)).toEqual([[0, 1], [2]]);
+    expect(ringAreaXZ(groups[0].ring)).toBeCloseTo(4000, 6);
+    // The far piece is kept as it was.
+    expect(groups[1].ring).toEqual(rect(400, 0, 440, 40));
+  });
+
+  it("does not merge where the box would grow more than MERGE_GROWTH (an L of two strips)", () => {
+    // Two 100 × 10 strips meeting at a corner: their box is 100 × 100, five times the two strips.
+    const groups = mergeCloseAreas([rect(0, 0, 100, 10), rect(0, 10, 10, 100)]);
+    expect(groups.length).toBe(2);
+    expect(MERGE_GROWTH).toBeLessThan(5);
+  });
+});
+
+describe("a station's own bus stops", () => {
+  it("are the stops named after it, ケ and ヶ alike", () => {
+    expect(isStationStop("千葉駅西口", "千葉駅")).toBe(true);
+    expect(isStationStop("東京駅八重洲口", "東京駅")).toBe(true);
+    expect(isStationStop("市ヶ谷駅前", "市ケ谷駅")).toBe(true);
+    expect(isStationStop("千葉みなと駅", "千葉駅")).toBe(false);
+    expect(isStationStop("八丁堀", "八丁堀駅")).toBe(false);
+  });
+});
+
 describe("the bus bays where OSM maps no plaza", () => {
   const { minStops, padM, linkM } = BUS_BAYS.value;
 
@@ -138,6 +169,8 @@ describe("the bus bays where OSM maps no plaza", () => {
     expect(busBayOutlines([0, 0])).toEqual([]);
     expect(busBayOutlines([0, 0, 25, 5])).toEqual([]);
     expect(busBayOutlines([0, 0, 25, 5, 30, 0])).toEqual([]);
+    // A street's two poles, each mapped twice (bus_stop and platform, 市ケ谷駅 and 市ヶ谷駅前): still two.
+    expect(busBayOutlines([0, 0, 2, 1, 25, 5, 26, 7])).toEqual([]);
     // Four stops, but strung out farther apart than the link: no cluster of four.
     expect(busBayOutlines([0, 0, linkM * 2, 0, linkM * 4, 0, linkM * 6, 0])).toEqual([]);
   });
