@@ -1231,8 +1231,19 @@ Json Automation::execute(const Json& request) {
         for (const auto& variant : definition.at("oneOf"))
             for (const auto& name : variant.at("properties").at("op").at("enum"))
                 operations.push_back(name);
+        // The expressway's named places (入口・出口・路線, expresswayWarp.ts expresswaySpots).
+        Json spots = Json::array();
+        for (const auto& spot : catalog.expressway)
+            spots.push_back({{"name", spot.name},
+                             {"role", roleName(spot.role)},
+                             {"lat", spot.lat},
+                             {"lon", spot.lon},
+                             {"xid", spot.xid},
+                             {"runS", rounded(spot.runS, 100)},
+                             {"hasApproach", spot.approach.has_value()}});
         return {{"operations", operations},
                 {"starts", starts},
+                {"expresswaySpots", spots},
                 {"tickHz", Game::frequency},
                 {"schemaVersion", 1}};
     }

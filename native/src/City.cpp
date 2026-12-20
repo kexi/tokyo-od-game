@@ -332,7 +332,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        loadDecks(decks, source.center, source.segments, source.supports);
+        loadDecks(decks, source.center, source.segments, source.supports, city.decks);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -606,6 +606,28 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (lanes.at("schema") != 2 || lanes.at("zoom") != 14 ||
         readJson(data / "expressway/meta.json").at("version") != 6)
         throw std::runtime_error("Road data format changed");
+    {
+        // Every tile, as the Web's list (expresswayWarp.ts fetchExpresswayTiles): a spot's chain runs
+        // through tiles no city around the car has read. About 450 KB over the shipped range.
+        const auto read = std::chrono::steady_clock::now();
+        const auto xwMeta = readJson(data / "expressway/meta.json");
+        DeckIndex all;
+        int tiles = 0;
+        for (const auto& key : xwMeta.at("tiles")) {
+            const auto file = data / "expressway" / (key.get<string>() + ".json");
+            if (!fs::exists(file))
+                continue;
+            all.add(readJson(file));
+            ++tiles;
+        }
+        expressway = expresswaySpots(all, operatorWords);
+        const auto spent = std::chrono::steady_clock::now() - read;
+        log("expressway_spots_read",
+            {{"tiles", tiles},
+             {"chunks", all.chunks.size()},
+             {"spots", expressway.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+    }
     const auto areas = readJson(data / "areas.json");
     for (const auto& a : areas.at("towns")) {
         Town t;
@@ -737,6 +759,9 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
               {project(139.7751, 35.6984), "秋葉原駅", "station", "Akihabara"},
               {project(139.7711, 35.6298), "お台場", "landmark", "Odaiba"},
               {project(139.7486, 35.6543), "芝公園", "landmark", "Shiba Park"}};
+}
+std::optional<string> Catalog::routeName(const string& text) const {
+    return tokyo::routeName(text, operatorWords);
 }
 string Catalog::display(string text) const {
     for (const auto& word : operatorWords) {

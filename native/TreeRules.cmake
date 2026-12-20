@@ -6,6 +6,9 @@ read_rules(treeKinds world/streetTreeKinds)
 read_rules(treeAssumptions world/streetTreeAssumptions)
 read_rules(treeSpec world/streetTreeSpec)
 read_rules(treeDrawing world/streetTrees)
+read_rules(treePlan world/streetTreePlan)
+read_rules(roadKinds world/roadClass)
+read_rules(credits game/credits)
 set(header "#pragma once\n#include <cstdint>\n#include <span>\nnamespace tokyo::rules::trees {\n")
 function(tree_capture out source pattern)
     string(REGEX MATCH "${pattern}" match "${${source}}")
@@ -228,6 +231,111 @@ foreach(row IN LISTS addedRows)
     string(APPEND header "{\"${CMAKE_MATCH_1}\", ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}, ${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}},\n")
 endforeach()
 string(APPEND header "};\n")
+
+# An added row's street with no route of its own (addedRow): the neighbourhood's cell and the GSI kind,
+# spelt as roadClass.ts's kindFromGsi spells rdCtg 0, 1 and the rest.
+tree_capture(gridLon treePlan "export const ADDED_STREET_GRID = [{] lon: ([0-9.]+), lat: [0-9.]+ [}] as const;")
+tree_capture(gridLat treePlan "export const ADDED_STREET_GRID = [{] lon: [0-9.]+, lat: ([0-9.]+) [}] as const;")
+# Why check the Web's key word for word: the Mac writes the same text and hashes it, so a key the Web
+# spells another way would silently plant other species than the Web's.
+foreach(spelling "`\${line.kind}:\${Math.round(lon / ADDED_STREET_GRID.lon)},\${Math.round(lat / ADDED_STREET_GRID.lat)}`"
+        "textSeed(`\${street}:species`)")
+    string(FIND "${treePlan}" "${spelling}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "streetTreePlan's addedRow no longer keys a street as ${spelling}")
+    endif()
+endforeach()
+tree_capture(gsiKinds roadKinds "export function kindFromGsi[^{]*[{]([^}]*)[}]")
+if(NOT gsiKinds MATCHES "if [(]rdCtg === 0[)] return \"([a-z]+)\";[ \t\r\n]+if [(]rdCtg === 1[)] return \"([a-z]+)\";[ \t\r\n]+return \"([a-z]+)\";[ \t\r\n]*$")
+    message(FATAL_ERROR "Cannot read the kinds of rdCtg 0, 1 and the rest from roadClass's kindFromGsi")
+endif()
+string(APPEND header "// An added row's neighbourhood (degrees) and the kinds' names, by GSI rdCtg 0, 1 and the rest.\n"
+    "inline constexpr double streetGridLon = ${gridLon}, streetGridLat = ${gridLat};\n"
+    "inline constexpr const char* roadKinds[] = {\"${CMAKE_MATCH_1}\", \"${CMAKE_MATCH_2}\", \"${CMAKE_MATCH_3}\"};\n")
+# The Mac hashes the same key text as the Web's textSeed (Seasons.cpp): FNV-1a over the UTF-16 code
+# units, folded once. Why check its body word for word: a changed hash would plant other species than
+# the Web's without a value here to differ, and Tests.cpp's fixed seeds were worked out from this body.
+foreach(spelling "let h = 0x811c9dc5;"
+        "h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);"
+        "return ((h ^ (h >>> 15)) >>> 0) / 4294967296;")
+    string(FIND "${treePlan}" "${spelling}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "streetTreePlan's textSeed no longer reads ${spelling}; Seasons.cpp's textSeed copies it")
+    endif()
+endforeach()
+# An added tree's size against its species' median; why check the use too: the name could stay while
+# the formula drops it.
+tree_capture(sizeLeast treePlan "export const ADDED_SIZE = [{] least: ([0-9.]+), range: [0-9.]+ [}] as const;")
+tree_capture(sizeRange treePlan "export const ADDED_SIZE = [{] least: [0-9.]+, range: ([0-9.]+) [}] as const;")
+string(FIND "${treePlan}" "const size = ADDED_SIZE.least + ADDED_SIZE.range * seed;" at)
+if(at LESS 0)
+    message(FATAL_ERROR "streetTreePlan no longer sizes an added tree as ADDED_SIZE.least + ADDED_SIZE.range * seed")
+endif()
+string(APPEND header "// An added tree's size against its species' median: least + range × a number in [0, 1).\n"
+    "inline constexpr double addedSizeLeast = ${sizeLeast}, addedSizeRange = ${sizeRange};\n")
+
+# TREE_SPEC: the size each crown's model is made to, in TREE_FORMS order; STRETCH: how far a model is
+# stretched across against its height (treeScale), and the spread of a tree the survey gives none.
+tree_capture(specBlock treeSpec "export const TREE_SPEC: Record<TreeForm, FormSpec> = [{]([^;]*)[}];")
+string(REGEX REPLACE "//[^\n]*" "" specBlock "${specBlock}")
+set(specPattern "([a-z]+): [{] height: ([0-9.]+), spread: ([0-9.]+), crownBase: ([0-9.]+), trunk: ([0-9.]+),? [}]")
+string(REGEX MATCHALL "${specPattern}" specRows "${specBlock}")
+string(REGEX REPLACE "${specPattern}" "" rest "${specBlock}")
+string(REGEX REPLACE "[ \t\r\n,]+" "" leftover "${rest}")
+if(NOT leftover STREQUAL "")
+    message(FATAL_ERROR "Cannot read these rows of TREE_SPEC in streetTreeSpec: ${leftover}")
+endif()
+foreach(row IN LISTS specRows)
+    string(REGEX MATCH "${specPattern}" parsed "${row}")
+    set(spec_${CMAKE_MATCH_1} "{${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}, ${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}}")
+endforeach()
+set(specList "")
+foreach(form IN LISTS forms)
+    if(NOT DEFINED spec_${form})
+        message(FATAL_ERROR "TREE_SPEC in streetTreeSpec has no size for the form ${form}")
+    endif()
+    list(APPEND specList "${spec_${form}}")
+endforeach()
+list(LENGTH specRows specCount)
+list(LENGTH forms formCount)
+if(NOT specCount EQUAL formCount)
+    message(FATAL_ERROR "TREE_SPEC has ${specCount} rows for ${formCount} forms")
+endif()
+list(JOIN specList ", " specList)
+tree_capture(stretch treeAssumptions
+    "export const STRETCH: [^=]*= [{][ \t\r\n]+value: [{] (least: [0-9.]+, most: [0-9.]+, spreadPerHeight: [0-9.]+) [}]")
+string(REGEX MATCH "least: ([0-9.]+), most: ([0-9.]+), spreadPerHeight: ([0-9.]+)" parsed "${stretch}")
+string(APPEND header "// m: ground to the crown's top, the crown's diameter, ground to the lowest leaves, the trunk's radius.\n"
+    "struct FormSpec { double height, spread, crownBase, trunk; };\n"
+    "// In Form order.\ninline constexpr FormSpec formSpecs[] = {${specList}};\n"
+    "inline constexpr double stretchLeast = ${CMAKE_MATCH_1}, stretchMost = ${CMAKE_MATCH_2}, spreadPerHeight = ${CMAKE_MATCH_3};\n")
+
+# A leaf card's light (LEAF_LIGHT in streetTrees.ts): least + shade × range, the colour × gain (linear).
+tree_capture(leafLight treeDrawing "export const LEAF_LIGHT = [{] (least: [0-9.]+, range: [0-9.]+, gain: [0-9.]+) [}] as const;")
+string(REGEX MATCH "least: ([0-9.]+), range: ([0-9.]+), gain: ([0-9.]+)" parsed "${leafLight}")
+string(APPEND header "inline constexpr double leafLeast = ${CMAKE_MATCH_1}, leafRange = ${CMAKE_MATCH_2}, leafGain = ${CMAKE_MATCH_3};\n")
+
+# The survey's credit as the Web's credits page gives it: credits.streetTrees.source in ja.ts (the
+# 東京都's form, "…を加工して作成。" and "この著作物を改変…して利用しています。"), with the URL and licence
+# credits.ts puts in it, a sentence a row of the Mac's credits.
+atlas_text(treeSource credits.streetTrees.source)
+tree_capture(treeUrl credits "const STREET_TREES_URL = \"([^\"]+)\";")
+tree_capture(treeLicence credits
+    "required[(]\"credits[.]streetTrees[.]source\", [(][)] => [(][{][^}]*license: link[(][A-Z_]+, \"([^\"]+)\"[)]")
+string(REPLACE "{url}" "${treeUrl}" treeSource "${treeSource}")
+string(REPLACE "{license}" "${treeLicence}" treeSource "${treeSource}")
+# Why FIND, not a regex: cmake's regex reads bytes, and "[^。]" would refuse the kana that share its lead byte.
+string(FIND "${treeSource}" "。" stop)
+math(EXPR stop "${stop} + 3")
+string(SUBSTRING "${treeSource}" 0 ${stop} treeCredit)
+string(SUBSTRING "${treeSource}" ${stop} -1 treeUse)
+string(FIND "${treeCredit}" "${treeUrl}" hasUrl)
+string(FIND "${treeUse}" "利用しています。" usedAt)
+if(NOT treeCredit MATCHES "^出典：" OR hasUrl LESS 0 OR usedAt LESS 0 OR treeSource MATCHES "[{}]")
+    message(FATAL_ERROR "credits.streetTrees.source is not the 出典 and 改変 sentences read here: ${treeSource}")
+endif()
+string(APPEND header "inline constexpr char surveyCredit[] = \"${treeCredit}\";\n"
+    "inline constexpr char surveyChanges[] = \"${treeUse}\";\n")
 
 # The drawing's marks and shares (streetTrees.ts, streetTreeSpec.ts, BARK in streetTreeAssumptions.ts).
 tree_capture(twigsUnder treeDrawing "const TWIGS_UNDER = ([0-9.]+);")
