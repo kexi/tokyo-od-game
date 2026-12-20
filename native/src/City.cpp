@@ -4,6 +4,7 @@
 #include "Expressway.hpp"
 #include "LaneClearance.hpp"
 #include "Traffic.hpp"
+#include <chrono>
 #include <ctime>
 #include <unordered_set>
 
@@ -339,9 +340,13 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
         for (size_t i = 0; i < bytes.size(); i += 9) {
             const auto p =
                 tile.point(readLE<uint16_t>(bytes, i) / 65536., readLE<uint16_t>(bytes, i + 2) / 65536.);
-            if (source.inRange(p))
-                city.trees.push_back(
-                    {p, bytes[i + 6] * .2f, bytes[i + 7] * .1f, readLE<uint16_t>(bytes, i + 4)});
+            if (!source.inRange(p))
+                continue;
+            const int species = readLE<uint16_t>(bytes, i + 4);
+            // The Web reads a number beyond the species list as an unnamed species, which takes OTHER.
+            const bool named = size_t(species) < catalog.treeKinds.size();
+            const auto kind = named ? catalog.treeKinds[species] : season::treeKindOf("").kind;
+            city.trees.push_back({p, bytes[i + 6] * .2f, bytes[i + 7] * .1f, species, kind});
         }
     }
     const auto land = read("landuse");
@@ -575,6 +580,23 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (!version.empty())
         release =
             "バージョン " + version + "（" + commit + "）" + (day.empty() ? "" : "・" + day + " リリース");
+    // Once a run: the city is rebuilt on every change of start, hour or date.
+    const auto began = std::chrono::steady_clock::now();
+    int unknown = 0, withoutModel = 0;
+    // Why a named copy: a range over a member of a temporary would outlive it (before C++23).
+    const auto treeMeta = readJson(data / "trees/meta.json");
+    for (const auto& name : treeMeta.at("species")) {
+        const auto [kind, known] = season::treeKindOf(name.get<string>());
+        unknown += !known;
+        withoutModel += !kind;
+        treeKinds.push_back(kind);
+    }
+    const auto elapsed = std::chrono::steady_clock::now() - began;
+    log("tree_species_read",
+        {{"species", treeKinds.size()},
+         {"unknown", unknown},
+         {"withoutModel", withoutModel},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
     const auto guide = readJson(data / "guide-places.json");
     for (const auto& a : guide.at("places"))
         guidePlaces.push_back(

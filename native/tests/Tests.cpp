@@ -22,6 +22,7 @@
 #include "Projection.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
+#include "Seasons.hpp"
 #include "Tiles.hpp"
 #include <unistd.h>
 
@@ -1424,11 +1425,107 @@ void checkClock() {
     require(lampsLit(5.9f, 0) && !lampsLit(5.95f, 0) && !lampsLit(18.05f, 0) && lampsLit(18.1f, 0),
             "the player's and the traffic's lamps share one edge at dawn and one at dusk");
 }
+// The same guarantees as the Web's tests/streetTrees.test.ts "the year" and "the species".
+void checkSeasons() {
+    using season::Leaf;
+    namespace phenology = rules::trees::phenology;
+    const auto on = [](Leaf kind, rules::trees::Day date, float look = 0) {
+        return season::leavesOn(kind, season::dayOfYear(date.month, date.day), look);
+    };
+    // The mean over many trees: each has its own days.
+    const auto mean = [&](Leaf kind, rules::trees::Day date) {
+        constexpr int n = 200;
+        season::Leaves sum{{0, 0, 0}, 0};
+        for (int i = 0; i < n; ++i) {
+            const auto leaves = on(kind, date, float(i) / n);
+            sum.share += leaves.share / n;
+            sum.colour += leaves.colour / float(n);
+        }
+        return sum;
+    };
+    require(season::dayOfYear(1, 1) == 0 && season::dayOfYear(12, 31) == 364 &&
+                season::dayOfYear(2, 29) == season::dayOfYear(3, 1) && season::dayOfYear(fixedDate) == 165,
+            "days of the year count from 1 January in a year without 29 February, which is 1 March");
+    const auto yellow = mean(Leaf::ginkgo, phenology::ginkgoYellow);
+    require(yellow.share > .75f && yellow.colour.x > yellow.colour.y && yellow.colour.y > yellow.colour.z * 4,
+            "いちょう is yellow and in leaf on the 気象庁's 黄葉日");
+    const float fallen = mean(Leaf::ginkgo, phenology::ginkgoFallen).share;
+    require(fallen > .1f && fallen < .35f, "いちょう has some 80 % of its leaves down on its 落葉日");
+    const auto red = mean(Leaf::red, phenology::mapleRed);
+    require(red.colour.x > red.colour.y * 2, "the maples' kin are red by かえで's 紅葉日");
+    require(std::abs(mean(Leaf::red, phenology::mapleFallen).share - .2f) < .05f,
+            "the maples' kin have some 80 % of their leaves down on its 落葉日");
+    const auto full = mean(Leaf::cherry, phenology::cherryFull);
+    require(mean(Leaf::cherry, phenology::cherryOpens).share < .4f && full.share > .75f &&
+                full.colour.x > .6f && full.colour.z > .5f,
+            "the cherries are hardly in flower on the 開花日 and in full pink flower on the 満開日");
+    const auto june = mean(Leaf::cherry, {6, 15});
+    require(june.colour.y > june.colour.x, "the cherries are green in June");
+    for (const auto kind : {Leaf::ginkgo, Leaf::zelkova, Leaf::plane, Leaf::red, Leaf::yellow, Leaf::dogwood,
+                            Leaf::cherry, Leaf::magnolia, Leaf::crape, Leaf::willow})
+        require(mean(kind, {1, 25}).share == 0, "every deciduous kind is bare in late January");
+    for (const auto kind : {Leaf::evergreen, Leaf::camphor, Leaf::conifer})
+        for (int month = 1; month <= 12; ++month)
+            require(mean(kind, {month, 15}).share > .8f, "the evergreen kinds are in leaf all year");
+    for (const auto kind : {Leaf::ginkgo, Leaf::plane, Leaf::evergreen, Leaf::cherry})
+        for (int day = 0; day < rules::trees::year; ++day) {
+            const auto a = season::leavesOn(kind, float(day), .4f);
+            const auto b = season::leavesOn(kind, float((day + 1) % rules::trees::year), .4f);
+            require(std::abs(a.share - b.share) < .15f,
+                    "the leaves go from day to day and over the new year without a jump");
+        }
+    std::set<float> shares;
+    for (const float look : {.1f, .3f, .5f, .7f, .9f})
+        shares.insert(on(Leaf::ginkgo, {11, 30}, look).share);
+    require(shares.size() > 2 && rules::trees::ownDays <= 7 &&
+                on(Leaf::ginkgo, {11, 30}, .3f).share == on(Leaf::ginkgo, {11, 30}, .3f).share,
+            "each tree turns on its own days, a few apart at most, and the same again for the same tree");
+    require(season::hexOf(season::linearOf(0xe8b51e)) == "#e8b51e" && season::hexOf({0, 0, 0}) == "#000000",
+            "a colour read as the Web's setHex is written back as its getHexString");
+}
+void checkTreeKinds(const Catalog& catalog) {
+    using season::Form;
+    using season::Leaf;
+    const auto of = [](const char* name) { return season::treeKindOf(name).kind; };
+    const auto leafOf = [&](const char* name) { return of(name).value_or(season::TreeKind{}).leaf; };
+    require(of("イチョウ") == season::TreeKind{Form::cone, Leaf::ginkgo} &&
+                of("ケヤキ") == season::TreeKind{Form::vase, Leaf::zelkova} &&
+                of("ハナミズキ") == season::TreeKind{Form::small, Leaf::dogwood} &&
+                leafOf("サクラ") == Leaf::cherry &&
+                of("シダレザクラ") == season::TreeKind{Form::weeping, Leaf::cherry},
+            "the usual street trees read for what they are, as the surveyors spell them");
+    require(leafOf("常緑ヤマボウシ") == Leaf::evergreen && leafOf("ナツツバキ") == Leaf::yellow &&
+                leafOf("ツバキ") == Leaf::evergreen && leafOf("シデコブシ") == Leaf::magnolia &&
+                leafOf("モミジバフウウ") == Leaf::red && leafOf("シラカシ") == Leaf::evergreen,
+            "a name that holds another species' name reads as its own row, the first that matches");
+    const auto palm = season::treeKindOf("シュロ");
+    const auto stranger = season::treeKindOf("見たことのない木");
+    require(!palm.kind && palm.known && !stranger.known && stranger.kind &&
+                stranger.kind->leaf == rules::trees::otherLeaf &&
+                stranger.kind->form == rules::trees::otherForm,
+            "a palm has no model, and a species without a row takes the table's OTHER");
+    const auto meta = readJson(catalog.root / "data/trees/meta.json").at("species");
+    require(!meta.empty() && catalog.treeKinds.size() == meta.size(),
+            "every species of the bundled survey has its kind, by its number in the tiles");
+    for (size_t i = 0; i < meta.size(); ++i)
+        require(catalog.treeKinds[i] == season::treeKindOf(meta[i].get<string>()).kind,
+                "the catalog keeps each species' kind as the table gives it");
+    double total = 0;
+    for (const auto& added : rules::trees::addedSpecies)
+        total += added.weight;
+    require(season::addedKind(0) == of(rules::trees::addedSpecies[0].species) &&
+                season::addedKind(.9999f) == of(std::rbegin(rules::trees::addedSpecies)->species) &&
+                season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
+                    of(rules::trees::addedSpecies[1].species),
+            "an added row's species is drawn by the survey's weights, in the table's order");
+}
 void checkGameClock(const Catalog& catalog, City& city) {
     Game game(catalog, city);
     const auto start = game.moment();
     require(start.date == fixedDate && start.weekday == 1 && start.hour == 13 && start.minutes() == 780,
             "a new game plays the 昼 preset of Monday 2026-06-15 unless the desktop sets today");
+    require(game.frame().day == 165,
+            "a new game's frame carries the fixed day, 15 June, to the street trees");
     game.prefs.clock = 3;
     require(game.moment().hour == 3 && game.moment().minutes() == 180,
             "an hour set through the API is the clock");
@@ -1442,6 +1539,7 @@ void checkGameClock(const Catalog& catalog, City& city) {
     const auto next = game.moment();
     require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
             "ending the day moves to the next date, across the year, and keeps the chosen hour");
+    require(game.frame().day == 0, "the frame's day of the year follows the game's date");
     require(City(catalog, {}, {}, 780, 0).dayOff && !City(catalog, {}, {}, 780, 1).dayOff,
             "the weekday the moment passes decides the city's day off");
 }
@@ -2653,7 +2751,69 @@ void checkWater(City& city) {
     require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
             "deck camber leaves both bank heights intact");
 }
-void checkCity(const Catalog& catalog, Survey survey) {
+// The survey's species reach the planted trees through City::trees, and a species with no model is
+// left out where the same tree would otherwise stand (Builder::trees).
+void checkTreePlanting(City& city, const Catalog& catalog, const Materials& materials) {
+    const auto unnamed = season::treeKindOf("").kind;
+    for (const auto& tree : city.trees) {
+        const bool named = size_t(tree.species) < catalog.treeKinds.size();
+        require(tree.kind == (named ? catalog.treeKinds[size_t(tree.species)] : unnamed),
+                "each surveyed tree takes the kind of its species' number in the tiles");
+    }
+    // Any prop, not only a tree's: a tree planted without its kind must still count as standing.
+    const auto propAt = [](const Scene& scene, Point p) -> const Placement* {
+        for (const auto& prop : scene.props) {
+            const bool there = distance(prop.p, p) < .01f;
+            if (there)
+                return &prop;
+        }
+        return nullptr;
+    };
+    // Why only trees with no other surveyed tree within 3 m: a neighbour left out as too close
+    // could otherwise stand where the tree under test was.
+    const auto alone = [&](size_t i) {
+        for (size_t j = 0; j < city.trees.size(); ++j) {
+            const bool near = j != i && distance(city.trees[j].p, city.trees[i].p) < 3;
+            if (near)
+                return false;
+        }
+        return true;
+    };
+    const auto ginkgo = season::treeKindOf("イチョウ").kind;
+    const Scene before(city, catalog, materials, Scene::Usage::Inspect);
+    std::optional<size_t> palm, turned;
+    int planted = 0;
+    float lowestLook = 1, highestLook = 0;
+    for (size_t i = 0; i < city.trees.size(); ++i) {
+        const auto* placed = propAt(before, city.trees[i].p);
+        if (!placed || !placed->tree || !alone(i))
+            continue;
+        ++planted;
+        require(placed->tree == city.trees[i].kind,
+                "a planted surveyed tree carries its own species' kind into the scene");
+        require(placed->look == random01(seedAt(city.trees[i].p)),
+                "a planted tree's own number (look) is the one its place gives, as its yaw is");
+        lowestLook = std::min(lowestLook, placed->look);
+        highestLook = std::max(highestLook, placed->look);
+        if (!palm)
+            palm = i;
+        else if (!turned && city.trees[i].kind != ginkgo)
+            turned = i;
+    }
+    require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    require(highestLook - lowestLook > .5f, "the planted trees' own numbers differ from tree to tree");
+    const auto saved = city.trees;
+    city.trees[*palm].kind = std::nullopt;
+    city.trees[*turned].kind = ginkgo;
+    const Scene after(city, catalog, materials, Scene::Usage::Inspect);
+    city.trees = saved;
+    require(after.treesWithoutModel == before.treesWithoutModel + 1 && !propAt(after, saved[*palm].p),
+            "a tree of a species with no model is left out where it was planted before, and counted");
+    const auto* changed = propAt(after, saved[*turned].p);
+    require(changed && changed->tree == ginkgo,
+            "a tree's kind in City::trees is the kind its Placement carries");
+}
+void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
     require(bool(match), "car starts on a road");
@@ -2671,6 +2831,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     require(!city.collision(match.p, dir, road.height(match.p)), "spawn avoids walls");
     require(match.gap < 65, "spawn near Tokyo Station");
     require(!route.empty(), "connected lane at spawn");
+    checkTreePlanting(city, catalog, materials);
     checkView(city);
     checkSettings(catalog, city);
     checkCockpitCamera(catalog, city);
@@ -2728,6 +2889,8 @@ int main(int argc, char** argv) try {
     checkAtlas(catalog);
     checkDesktopFrames();
     checkClock();
+    checkSeasons();
+    checkTreeKinds(catalog);
     checkSizes();
     checkOptics(root);
     checkProjection();
@@ -2739,8 +2902,9 @@ int main(int argc, char** argv) try {
     checkGlassRules(root);
     checkWipers();
     checkRainRate();
+    // Once for the run: the street-tree check builds scenes of the city further down.
+    const Assets assets(catalog);
     {
-        Assets assets(catalog);
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {
             display.model = model;
@@ -2794,7 +2958,7 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkPoles();
-    checkCity(catalog, {});
+    checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
@@ -2823,7 +2987,7 @@ int main(int argc, char** argv) try {
             Stream stream(catalog, path / "tiles");
             auto world = stream.load({}, true);
             require(world.buildingCount() > 100 && world.online() && !world.terrain.empty(), "live 3D data");
-            checkCity(catalog, std::move(world));
+            checkCity(catalog, std::move(world), assets.textures);
             if (argc >= 5) {
                 Stream feeds(catalog);
                 const auto data = feeds.live();

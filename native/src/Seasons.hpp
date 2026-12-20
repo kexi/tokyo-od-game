@@ -1,0 +1,46 @@
+#pragma once
+#include "Clock.hpp"
+#include "TreeRules.hpp"
+#include <string_view>
+
+// The street trees through the year and by species, as the Web's streetTreeSeason.ts and
+// streetTreeKinds.ts; their tables come from those files through TreeRules.cmake.
+namespace tokyo::season {
+using rules::trees::Form;
+using rules::trees::Leaf;
+// Days since 1 January (0 ...) of a year without 29 February, which counts as 1 March.
+constexpr float dayOfYear(int month, int day) {
+    return float(rules::trees::monthStarts[clamp(month, 1, 12) - 1] + day - 1);
+}
+constexpr float dayOfYear(Date date) {
+    return dayOfYear(date.month, date.day);
+}
+// The leaves of a tree on a day: their colour in linear RGB (the Web's Color after setHex) and
+// the share of the model's leaves it has, 0 bare ... 1 in full leaf.
+struct Leaves {
+    F3 colour;
+    float share;
+};
+// `look` in [0, 1) is the tree's own number: its days a little before or after its kind's, and
+// which of several colours it keeps.
+Leaves leavesOn(Leaf kind, float day, float look);
+struct TreeKind {
+    Form form;
+    Leaf leaf;
+    bool operator==(const TreeKind&) const = default;
+};
+// No kind for what has no model (palms, bamboo). `known` is false where the table has no row of
+// its own and the species takes the table's OTHER.
+struct KindOf {
+    std::optional<TreeKind> kind;
+    bool known;
+};
+KindOf treeKindOf(std::string_view species);
+// The species of a street the survey does not cover, drawn by weight with `draw` in [0, 1); none
+// where that species has no model.
+std::optional<TreeKind> addedKind(float draw);
+const char* nameOf(Leaf leaf);
+F3 linearOf(unsigned hex);
+// #rrggbb of a linear colour, as the Web's Color.getHexString.
+string hexOf(F3 linear);
+} // namespace tokyo::season

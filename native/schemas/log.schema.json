@@ -240,7 +240,33 @@
       "type": "integer"
     },
     "trees": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Surveyed street trees the city read within its range (city_ready)."
+    },
+    "treesPlanted": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Street trees planted in the scene: the surveyed ones that fit and the added rows."
+    },
+    "treesWithoutModel": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Surveyed trees in reach left out because their species has no model (palms, bamboo)."
+    },
+    "species": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Species named in data/trees/meta.json."
+    },
+    "unknown": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Species the Web's table (streetTreeKinds.ts) has no row for; they take its OTHER kind."
+    },
+    "withoutModel": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Species with no model, whose trees are not planted."
     },
     "online": {
       "type": "boolean"
@@ -1013,7 +1039,18 @@
           "const": "info"
         }
       },
-      "required": ["chunks", "triangles", "props"]
+      "required": ["chunks", "triangles", "props", "treesPlanted", "treesWithoutModel"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["tree_species_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["species", "unknown", "withoutModel", "durationUs"]
     },
     {
       "properties": {

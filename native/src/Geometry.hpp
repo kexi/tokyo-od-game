@@ -75,6 +75,9 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    // A street tree's kind and its own number in [0, 1), for its leaves through the year.
+    std::optional<season::TreeKind> tree = std::nullopt;
+    float look = 0;
     const string& modelAt(float hour) const;
 };
 struct Chunk {
@@ -97,6 +100,8 @@ struct Scene {
     std::deque<Chunk> chunks;
     vector<Placement> props;
     vector<F4> lamps;
+    // Street trees planted, and surveyed ones in reach left out for want of a model.
+    int trees = 0, treesWithoutModel = 0;
     Point skyCenter;
     Bytes coverage;
     enum class Usage { Render, Inspect };
@@ -154,6 +159,8 @@ struct Frame {
     vector<Pose> traffic;
     vector<WalkerPose> walkers;
     float hour = 13.5f, rain = 0, clock = 0, speed = 0, exposure = 1;
+    // The date's day of the year (season::dayOfYear), for the street trees' leaves.
+    float day = season::dayOfYear(fixedDate);
     // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
     // rate, not the 0-1 factor above that the spray and the road sheen use.
     float rainMmH = 0;

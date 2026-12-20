@@ -588,7 +588,9 @@ Frame Game::frame() const {
         result.car.model = "taxiHi";
     result.clock = seconds;
     result.speed = driver.speed;
-    result.hour = moment().hour;
+    const auto now = moment();
+    result.hour = now.hour;
+    result.day = season::dayOfYear(now.date);
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);

@@ -36,6 +36,9 @@
         "streetAudit": {
           "$ref": "#/definitions/streetAudit"
         },
+        "trees": {
+          "$ref": "#/definitions/treeAudit"
+        },
         "view": {
           "$ref": "#/definitions/view"
         },
@@ -610,6 +613,12 @@
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "description": "Day in Japan the game plays, YYYY-MM-DD; default 2026-06-15"
+        },
+        "dayOfYear": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 364,
+          "description": "Days since 1 January of date, in a year without 29 February (which counts as 1 March), as the street trees read it"
         }
       },
       "required": [
@@ -642,7 +651,8 @@
         "accident",
         "tripCount",
         "weekday",
-        "date"
+        "date",
+        "dayOfYear"
       ],
       "additionalProperties": false
     },
@@ -814,6 +824,58 @@
         "laneGapM",
         "crossingGapM"
       ],
+      "additionalProperties": false
+    },
+    "treeAudit": {
+      "description": "Street trees within radius of the player and their leaves on the game's date (inspect trees).",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bare": {
+          "description": "Trees with none of their leaves.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "thin": {
+          "description": "Trees with less than the share of leaves under which the Web draws the fine twigs.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "meanShare": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "kinds": {
+          "description": "By the way the leaves go through the year (LeafKind of streetTreeKinds.ts).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "meanShare": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "colour": {
+                "description": "Mean colour of the leaves, sRGB.",
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "required": ["count", "meanShare", "colour"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["count", "bare", "thin", "meanShare", "kinds"],
       "additionalProperties": false
     },
     "postCounts": {
