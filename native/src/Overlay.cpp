@@ -36,8 +36,12 @@ AtlasLayout atlasLayout(float w, float h, bool wide) {
     out.go = {right - 230, row, 230, 46};
     out.warp = {out.go.x - 12 - 150, row, 150, 46};
     const float after = out.search.x + out.search.w + 22;
-    const float before = wide ? out.warp.x : out.go.x;
-    out.chosen = {after, row, before - 22 - after, 46};
+    out.chosen = {after, row, out.go.x - 22 - after, 46};
+    // 広域地図 gives the toolbar's middle to ここへ移動, so its line takes the row under the toolbar,
+    // where the start map writes its intro, at the full width. Why not beside the buttons as the start
+    // map's: on a 16:10 full screen that left about 60 % of the hint's width, and on 4:3 under 40 %.
+    if (wide)
+        out.chosen = {x, b.y + 128, right - x, 30};
     out.map = {x, b.y + 162, right - x, b.y + b.h - 32 - (b.y + 162)};
     const auto& m = out.map;
     out.zoomIn = {m.x + m.w - 54, m.y + 14, 40, 40};
@@ -724,8 +728,12 @@ struct Overlay::Painter {
                           far({.lat = m.chosen->lat, .lon = m.chosen->lon}));
         else
             line = filled(atlas::text::startMap_chosen, "{place}", m.chosen->name);
-        paint.text(line, said.x, said.midY() + 5, wide ? 14 : 15, !m.message.empty() ? yellow : white,
-                   Font::Strong, Start, said.w);
+        // On 広域地図 the results open over the line's row: a tail of it showing past the list reads as
+        // noise, so the line waits until the list is closed.
+        const bool underList = wide && !m.results.empty();
+        if (!underList)
+            paint.text(line, said.x, said.midY() + 5, wide ? 14 : 15, !m.message.empty() ? yellow : white,
+                       Font::Strong, Start, said.w);
         const auto go = wide ? atlas::text::wideMap_setDestination : atlas::text::startMap_go;
         if (m.chosen)
             button(layout.go, go, wide ? Action::SetDestination : Action::StartHere, wide ? "" : "ENTER",

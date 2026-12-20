@@ -728,6 +728,8 @@ void checkWideScreen(const Catalog& catalog, const City& city) {
     Game game(catalog, city);
     game.action(Action::Start);
     game.action(Action::Pause);
+    require(keyPassed(game, keyAction(31, game.prefs.ccd, true)),
+            "the desktop passes Shift+O on from the pause, so it opens 広域地図 there too");
     Overlay ui;
     ui.draw(game, 1920, 1080);
     require(offers(ui, Action::WideMap), "the pause offers 広域地図");
@@ -739,6 +741,9 @@ void checkWideScreen(const Catalog& catalog, const City& city) {
     ui.activate(game, button->bounds.midX() / canvas.w, button->bounds.midY() / canvas.h);
     require(game.screen == Screen::WideMap && game.previous == Screen::Paused,
             "the pause's button opens the map");
+    require(!keyPassed(game, Action::WideMap) && !keyPassed(game, Action::Warp) &&
+                keyPassed(game, Action::Back),
+            "on the map the desktop swallows the keys of other pages and passes the ones that leave it");
     ui.draw(game, 1920, 1080);
     require(offers(ui, Action::MapHere) && !offers(ui, Action::SetDestination) &&
                 !offers(ui, Action::WarpHere),
@@ -760,6 +765,21 @@ void checkWideScreen(const Catalog& catalog, const City& city) {
     ui.activate(game, go->bounds.midX() / canvas.w, go->bounds.midY() / canvas.h);
     require(game.mission && game.mission->destination.name == tower.name && game.screen == Screen::Paused,
             "a click on ここを目的地にする sets the destination and goes back to the pause");
+    // Characters, each as wide as the type at most (full-width kana and kanji), so the hint's width
+    // here is the most it can take.
+    const auto glyphs = [](std::string_view text) {
+        return std::count_if(text.begin(), text.end(), [](char c) { return (c & 0xc0) != 0x80; });
+    };
+    const float hintWidth = glyphs(text::wideMap_hint) * 14.f;
+    for (const auto [width, height] : {std::pair{1920, 1080}, {1512, 982}, {1440, 1080}, {1100, 860}}) {
+        const auto size = logicalSize(width, height);
+        const auto layout = atlasLayout(size.w, size.h, true);
+        require(layout.chosen.w >= hintWidth,
+                "広域地図's chosen line holds the whole hint unsqueezed on 16:9, 16:10 and 4:3 windows");
+        require(layout.chosen.y >= layout.go.y + layout.go.h &&
+                    layout.chosen.y + layout.chosen.h <= layout.map.y,
+                "the line lies between the toolbar and the map, over neither");
+    }
 }
 } // namespace
 

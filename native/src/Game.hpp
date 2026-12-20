@@ -373,6 +373,10 @@ struct Game {
     void wideTap(double x, double y);
     void searchMap();
 };
+// Whether the desktop passes a key's action (keyAction) on to the game now: on a map only its own keys
+// and the ones that leave it, out of play the ones the pages answer (Shift+O among them, from the
+// pause). Platform.cpp.
+bool keyPassed(const Game& game, Action act);
 Ticket speedTicket(int excess, bool deck);
 string duration(float seconds);
 string metres(float length);
