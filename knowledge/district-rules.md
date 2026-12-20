@@ -9,6 +9,8 @@ generated: { by: claude-opus-5-5/1m, at: 2026-12-09T18:40:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-09T18:36:00Z }
   - { by: process:headless-chrome, at: 2026-12-09T18:33:00Z }
+  - { by: process:vitest, at: 2026-12-21T05:40:00+09:00 }
+  - { by: process:headless-chrome, at: 2026-12-21T05:50:00+09:00 }
 sources:
   - id: tile-survey
     resource: 2026-12-10 02:27 JST に 13-bldg-lod1-latest を丸の内（35.6812, 139.7671）・新宿（35.6905, 139.7003）・高円寺（35.7055, 139.6497）で葉まで下り、b3dm 30 枚の batch table と台東区の 3D Tiles 1.1 の glb 1 枚の EXT_structural_metadata を Node で読んだ（scratchpad の probe.mjs・parse.mjs・bin.mjs・taito.mjs）
@@ -29,6 +31,17 @@ sources:
     resource: scripts/qa/views/citylook.json を変更前後に撮った .qa/citylook/before・.qa/citylook/after（0f4860e9、9 枚・失敗 0、WebGPU）と .qa/citylook/webgl-flat（WebGL 2・夜の窓 単色）、遠景の facade の値を数えた .qa/citylook/far-check.ts（ヘッドレス Chrome、1280×720、2026-12-10 03:2x JST）
     title: 丸の内・新宿・高円寺の昼・夜・深夜の地上の画
     author: claude-opus-5-5/1m
+  - id: chiba-tiles
+    resource: 2026-12-20 に 12-bldg-lod1-latest（12100_chiba-shi_city_2024 の 12101 中央区）を富士見・栄町・千葉銀座の 3 点で葉まで下り、data64.b3dm・data68.b3dm の batch table（911 棟）を Node で読んだ（.qa/r7b-probe/probe.py）
+    title: 千葉市の実タイルの属性
+    author: claude-opus-5-5
+  - id: chiba-urf
+    resource: PLATEAU 配信サービスのカタログ（api.plateauview.mlit.go.jp/datacatalog/plateau-datasets）の 12100_chiba-shi_city_2024_citygml_1_op_urf_UseDistrict_mvt。scripts/useDistricts.ts で chiba-chuo の箱の z14 42 枚を public/data/zones に書いた（2026-12-20）
+    title: 千葉市の都市計画決定情報（用途地域）
+  - id: chiba-shots
+    resource: scripts/qa/views/chiba.json の shops（fujimi-walk・sakae-nakadori-walk）・reference.ref-fujimi・sakaecho の前後（.qa/views/chiba/r7b-before・r7b-after）、東京の回帰に signboards.json の koenji-lane・koenji-station の前後（.qa/views/signboards/r7b-before・r7b-after、10 % を超えて違う画素 0）、富士見本通りの看板の候補を数えた .qa/r7b-probe/sites.ts
+    title: 千葉駅東口の商店街の前後
+    author: claude-opus-5-5
 ---
 
 # 何を変えたか
@@ -74,6 +87,21 @@ sources:
 遠景にも記録が届いていることは、新宿で 60 秒後の遠景の外壁の `facade` を 285 点数えて確かめた: 使い方が型の使い方と違う（記録からしか出ない組）6 点、店舗 9 点。[^shots]
 
 変更前の夜・深夜の画（.qa/citylook/before）は、外壁の時計が空の時刻ではなくゲームの時計（time=night の既定の時刻）で描かれていた。上の階の窓の点き方の前後の違いには、時計の直しとルールの変更の両方が混ざっている。
+
+# 用途地域の無い地域（千葉市、2026-12-21）
+
+千葉市の LOD1 は、調べた 911 棟のどれにも `uro:…districtsAndZonesType` と `bldg:storeysAboveGround` が無い（用途は 不明 226・業務施設 224・商業施設 180・住宅 99 …）。[^chiba-tiles] 用途地域が空だと、千葉駅東口の商業地域の建物が「それ以外」の店の割合（業務施設 0.25）・袖看板の `unknown` の係数（0.5）になり、屋上広告（rooftopRules.ts）も出ない。富士見本通りを歩行者の目で撮ると、1 階は店でない壁が多く、袖看板は 1 本も無かった。
+
+PLATEAU の同じ配信サービスにある千葉市の都市計画決定情報（`urf:UseDistrict`、2024）のベクトルタイルを、`just make-use-districts`（scripts/useDistricts.ts）が chiba-chuo の箱の z14 42 枚だけ取って public/data/zones に JSON で書く（`[ZONES の番号, 輪]`、5 桁に丸め、1.4 MB）。[^chiba-urf] 12 種の名前はすべて `ZONES` にあった。
+
+- 埋める場所は 1 か所: 近景は `BuildingFacadePlugin.processTileModel`（`markElevatedStations` の後、外壁の計算に送る前）、遠景は `prepareFarTile`（同期なので、近景が取ったタイルからだけ）。記録の配列をその場で書き換えるので、外壁・袖看板・屋上・路上の小物が同じ用途地域を見る（src/world/useDistricts.ts）。
+- 記録に用途地域のある建物は書き換えない。東京には zones のタイルが無く、メッシュの最初の頂点の z14 タイルの近く（近景 1 枚・遠景 3 枚）に無ければ頂点を回さずに戻る。高円寺の 2 視点は前後で 10 % を超えて違う画素が 0（ImageMagick の compare、RMSE 0.45 % は JPEG と撮影の揺れ）。[^chiba-shots]
+- 建物の位置は頂点の平均（ECEF）。境の上の建物は真ん中で決まる。
+- Why not 用途地域が空なら商業地域とみなす: 郊外の住宅地にも店が並ぶ。Why not 国土数値情報 A29: 2019 年と古く、PLATEAU の建物と同じ出典で揃えられるため。
+
+同じ開発サーバーで zones の meta.json を外した版と比べると、富士見本通りの起点から 80 m 以内で袖看板を出す建物（枚数のある候補）は 1 棟（柱 2）から 9 棟（全部 商業地域、柱 5）になった。ただし 5 棟が `no-street` で出ない。地理院の幅員が 4.3 m（実際は壁から壁まで 14 m ほどで、両側が広い歩道）で、壁が幅員の縁から 4.2〜4.7 m 離れ、`SIGNBOARD_WALL.maxSetback`（3 m）を超える。その後、描いた歩道の外の縁から測るように直した（[袖看板](signboards.md) の「掛ける壁」）。
+
+千葉駅東口の商業地域の中心は、電柱も置かない（[住宅街の電柱と電線](utility-poles.md) の `POLE_FREE_DISTRICTS`）。
 
 # ルール表（仮定）
 
@@ -149,6 +177,10 @@ sources:
 - 用途「不明」が多い地区（丸の内のタイルで 53 %）は、高さの選び方のまま。用途地域だけで決める表を足す余地がある。
 - 看板の色・営業時間・店の割合は仮定。直すなら商業統計や経済センサスの業種構成から。
 - 電柱は [住宅街の電柱と電線](utility-poles.md)、突き出しの看板は [袖看板](signboards.md) で入れた。自販機などの街路の小物は次の PR（ユーザーの選んだ順）。
+- 千葉市の地上階数は無いまま（高さと階高から数える）。
+- 遠景のタイルを、近景が zones のタイルを取る前に用意すると、その建物は用途地域 0 のまま残る（近景の同じ建物と 1 階の店が違いうる）。
+- Mac 版（native）は zones を読まない。無電柱化の箱（`POLE_FREE_DISTRICTS`）だけ PoleRules.cmake 経由で効く。
+- 昼 11:00 の土曜でも 1 階はシャッターが多い。東京（高円寺）も同じで、千葉に固有ではない（`SHOP_KINDS` の営業時間と `SHUTTER_SHARE`）。
 - 計時はしていない。足した計算は店舗帯の hash 3 回と select 数十（全部の壁の画素で走る）。前の計測と同じく、混んだマシンのヘッドレスでは差が測れないため。
 
 [^tile-survey]: 実タイルの属性の調査
@@ -160,3 +192,9 @@ sources:
 [^rule-tests]: ルール表・抜き出し・属性の詰め方のテスト
 
 [^shots]: 丸の内・新宿・高円寺の昼・夜・深夜の地上の画
+
+[^chiba-tiles]: 千葉市の実タイルの属性
+
+[^chiba-urf]: 千葉市の都市計画決定情報（用途地域）
+
+[^chiba-shots]: 千葉駅東口の商店街の前後

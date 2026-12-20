@@ -12,6 +12,9 @@ export type ViolationKind =
   | "signal" // 信号無視（赤色等）
   | "signalFlashing" // 信号無視（点滅）
   | "stopSign" // 指定場所一時不停止等
+  | "railStop" // 踏切不停止等（第33条第1項）
+  | "railBarred" // 遮断踏切立入り（第33条第2項）
+  | "railNoRoom" // 交差点等進入禁止違反（踏切、第50条第2項）
   | "noEntry" // 通行禁止違反（一方通行の逆走）
   | "turnBan" // 通行禁止違反（指定方向外進行禁止）
   | "closedRoad" // 通行禁止違反（車両通行止め・歩行者用道路）
@@ -137,6 +140,34 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     article: "道路交通法 第43条",
     points: 2,
     fine: 7000,
+  },
+  // 踏切の直前（停止線があればその直前）で停止せずに踏切を通過した（第33条第1項、src/rules/street/
+  // railCrossing.ts）。点数と反則金（普通車）は「踏切不停止等」: 警視庁の点数一覧表・反則金一覧表
+  // （更新日 2026-04-01）と照合済み（2026-12-21、knowledge/level-crossings.md）。
+  railStop: {
+    kind: "railStop",
+    label: "踏切不停止等",
+    article: "道路交通法 第33条第1項",
+    points: 2,
+    fine: 9000,
+  },
+  // 警報機が鳴っている間・遮断機が閉じようとし又は閉じている間に踏切に入った（第33条第2項）。
+  // 「遮断踏切立入り」。点数・反則金は railStop と同じく照合済み。
+  railBarred: {
+    kind: "railBarred",
+    label: "遮断踏切立入り",
+    article: "道路交通法 第33条第2項",
+    points: 2,
+    fine: 12000,
+  },
+  // 先の車が詰まっていて踏切の中で止まるおそれがあるのに踏切に入った（第50条第2項）。「交差点等進入
+  // 禁止違反」。点数・反則金は railStop と同じく照合済み。
+  railNoRoom: {
+    kind: "railNoRoom",
+    label: "交差点等進入禁止違反（踏切）",
+    article: "道路交通法 第50条第2項",
+    points: 1,
+    fine: 6000,
   },
   // 一方通行（JARTIC）を指定方向と逆に通行した。一方通行は逆方向の通行禁止として扱われる。
   noEntry: {

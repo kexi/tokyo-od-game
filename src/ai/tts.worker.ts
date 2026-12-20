@@ -1,7 +1,13 @@
 /// <reference lib="webworker" />
+import { load as loadChibi, type Speaker } from "chibi-runtime/tts";
 import { SanoTts, type Synthesizer } from "./sanoTts";
+import { normalizeForTts } from "./ttsText";
 
 // The Japanese and multilingual WASM engines stay in a Worker; a synthesis must not block driving.
+// Japanese is chibi-tts read by chibi-yomi (chibi-runtime, Apache-2.0), whose model files come from
+// Hugging Face at the revision the package pins (size and SHA-256 checked, kept in Cache Storage).
+// Where that cannot load (no WebAssembly SIMD, Hugging Face unreachable), the bundled sanoTTS-jp
+// speaks instead, in its one voice.
 
 type SaanModule = {
   HEAPU8: Uint8Array;
@@ -19,11 +25,13 @@ type SaanModule = {
 };
 
 type Locale = "ja" | "en" | "zh";
+type JapaneseVoice = "mio" | "yamato";
 type TtsRequest =
   | { type: "init"; base: string; sanoBase: string; locale: Locale }
-  | { type: "synth"; id: number; text: string; locale: Locale };
+  | { type: "synth"; id: number; text: string; locale: Locale; voice?: JapaneseVoice };
+type Render = (text: string, voice?: JapaneseVoice) => { pcm: Float32Array; sampleRate: number };
 
-const voices = new Map<Locale, Synthesizer>();
+const voices = new Map<Locale, Render>();
 let sano: SanoTts | null = null;
 let jobs = Promise.resolve();
 
@@ -57,6 +65,12 @@ async function initialise(data: Extract<TtsRequest, { type: "init" }>): Promise<
     }
     const isJapanese = data.locale === "ja";
     if (isJapanese) {
+      const chibi = await loadChibiSpeaker();
+      if (chibi) {
+        voices.set("ja", chibi);
+        postMessage({ type: "ready", locale: data.locale, ok: true, engine: "chibi-tts" });
+        return;
+      }
       const factory = (await import(/* @vite-ignore */ `${data.base}saan_web_w8a32.mjs`))
         .default as () => Promise<SaanModule>;
       const [model, dict] = await Promise.all([
@@ -68,16 +82,31 @@ async function initialise(data: Extract<TtsRequest, { type: "init" }>): Promise<
       const hasFailed = rc < 0;
       if (hasFailed) throw new Error(module.UTF8ToString(module._saan_web_message()));
       mod = module;
-      voices.set("ja", japanese);
+      voices.set("ja", (text) => japanese(normalizeForTts(text)));
     } else {
       sano ??= new SanoTts(data.sanoBase);
       const language = data.locale === "en" ? "en" : "zh";
-      voices.set(data.locale, await sano.load(language));
+      const synth: Synthesizer = await sano.load(language);
+      voices.set(data.locale, (text) => synth(text));
     }
     postMessage({ type: "ready", locale: data.locale, ok: true });
   } catch (error) {
     sano = null;
     postMessage({ type: "ready", locale: data.locale, ok: false, message: String(error) });
+  }
+}
+
+/** chibi-tts with chibi-yomi, or null (and why, for the log) where it cannot load here. */
+async function loadChibiSpeaker(): Promise<Render | null> {
+  try {
+    const speaker: Speaker = await loadChibi("chibi-tts");
+    return (text, voice = "mio") => {
+      const { audio, sampleRate } = speaker.speak(text, { voice });
+      return { pcm: audio, sampleRate };
+    };
+  } catch (error) {
+    postMessage({ type: "fallback", locale: "ja", message: String(error) });
+    return null;
   }
 }
 
@@ -109,7 +138,7 @@ async function run(data: TtsRequest): Promise<void> {
   try {
     const synth = voices.get(data.locale);
     if (!synth) throw new Error(`${data.locale} voice not initialised`);
-    const { pcm, sampleRate } = synth(data.text);
+    const { pcm, sampleRate } = synth(data.text, data.voice);
     postMessage({ type: "pcm", id: data.id, pcm, sampleRate }, [pcm.buffer]);
   } catch (error) {
     postMessage({ type: "error", id: data.id, message: String(error) });

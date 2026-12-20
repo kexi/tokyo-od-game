@@ -758,6 +758,13 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
               {project(139.7751, 35.6984), "秋葉原駅", "station", "Akihabara"},
               {project(139.7711, 35.6298), "お台場", "landmark", "Odaiba"},
               {project(139.7486, 35.6543), "芝公園", "landmark", "Shiba Park"}};
+    // The other regions' stations (startPoint.ts START_STATIONS: 千葉駅), read from the Web's table
+    // by AtlasRules.cmake; the ward stands as the alias, as on the start map's dot. Why after the
+    // listed ones and not where the Web lists it (after the towers): a start is kept as its index
+    // (the save's `start`, the API's `warp`/`route` start, the scenarios), so the first nine
+    // keep their numbers.
+    for (const auto& station : atlas::START_STATIONS)
+        starts.push_back({project(station.lon, station.lat), station.name, "station", station.ward});
 }
 std::optional<string> Catalog::routeName(const string& text) const {
     return tokyo::routeName(text, operatorWords);
