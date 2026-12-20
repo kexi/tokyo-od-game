@@ -45,11 +45,21 @@ Turn turnClass(float degrees) {
     return Turn::Straight;
 }
 int signalSide(Turn turn) {
-    const bool leftward = turn == Turn::Left || turn == Turn::SlightLeft;
-    if (leftward)
-        return -1;
-    const bool rightward = turn == Turn::Right || turn == Turn::Uturn;
-    return rightward ? 1 : 0;
+    switch (turn) {
+    case Turn::Straight:
+        return law::straightSide;
+    case Turn::SlightLeft:
+        return law::slightLeftSide;
+    case Turn::Left:
+        return law::leftSide;
+    case Turn::SlightRight:
+        return law::slightRightSide;
+    case Turn::Right:
+        return law::rightSide;
+    case Turn::Uturn:
+        return law::uturnSide;
+    }
+    return 0;
 }
 int laneOf(const Road& road, int sign, float side) {
     const int n = road.lanes(sign);
