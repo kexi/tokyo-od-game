@@ -14,6 +14,8 @@ struct Arrival {
     // The entrance's ramp foot gave no place (warp_approach_missed); the spot's deck gave none
     // (warp_deck_missed), so a street was taken.
     bool missedApproach = false, missedDeck = false;
+    // How long the landing took to plan (µs), for warp_landed's durationUs.
+    std::int64_t durationUs = 0;
 };
 // The car on chunk `chunk` (City::decks) for a spot at `p`: the chunk's piece nearest p that is open
 // and clear of walls, kept END_CLEARANCE_M off the chunk's ends, in the left lane facing the way the

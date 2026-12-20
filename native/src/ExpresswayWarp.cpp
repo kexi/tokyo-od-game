@@ -1,6 +1,7 @@
 #include "ExpresswayWarp.hpp"
 #include "ExpresswayRules.hpp"
 #include <algorithm>
+#include <chrono>
 
 namespace tokyo {
 namespace {
@@ -118,7 +119,8 @@ Match rampLanding(const City& city, const string& run, Point foot) {
         m.gap = distance(m.p, foot);
     return m;
 }
-Arrival arrivalFor(const Catalog& catalog, const City& city, const Place& place) {
+namespace {
+Arrival planArrival(const Catalog& catalog, const City& city, const Place& place) {
     const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
     if (!isSpot)
         return {city.spawn(place.p)};
@@ -144,6 +146,15 @@ Arrival arrivalFor(const Catalog& catalog, const City& city, const Place& place)
     out.missedDeck = true;
     out.landing = Landing::Street;
     out.match = city.spawn(place.p);
+    return out;
+}
+} // namespace
+Arrival arrivalFor(const Catalog& catalog, const City& city, const Place& place) {
+    const auto began = std::chrono::steady_clock::now();
+    auto out = planArrival(catalog, city, place);
+    out.durationUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
     return out;
 }
 } // namespace tokyo

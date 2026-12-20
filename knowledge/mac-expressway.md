@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の都市高速の構造データと名前付き地点（DeckIndex・expresswaySpots・rampChain）と、地点への移動・床版上の保持
-description: Mac 版が都市高速のタイルから床版の面だけでなく chunk の id・run・k・next・decks・車線と路肩、run の両端、入口の記録を持つようにした（DeckIndex）。Web 版の expresswaySpots（入口・出口・路線の名前付き地点）と rampChain（入口ランプの chunk の連なり）を C++ に移し、API の help に地点を出す。Web と同じ地点になることの確かめ方と、Mac で変えた所（id を文字列のまま持つ、事業者名の判定を語彙で行う、空白の範囲、起動時に全タイルを読む）。
+description: Mac 版が都市高速のタイルから床版の面だけでなく chunk の id・run・k・next・decks・車線と路肩、run の両端、入口の記録を持つようにした（DeckIndex）。Web 版の expresswaySpots（入口・出口・路線の名前付き地点）と rampChain（入口ランプの chunk の連なり）を C++ に移し、API の help に地点を出す。Web と同じ地点になることの確かめ方と、Mac で変えた所（id を文字列のまま持つ、事業者名の判定を語彙で行う、空白の範囲、起動時に全タイルを読む）。 07-2a で、X の一覧・広域地図・API の spot から地点へ移って床版（出口・路線）や入口のランプへ着地し、アクセルを踏むまでその場に保つ（arrivalFor・DeckHold）ようにした。その Web との違い（待ち時間なし、本線へ同じ地域で置く、chunk の端から 2 m、駐車ブレーキでの保持、R は向きを問わない、API の layer warp は保持しない）。
 tags: [roads, testing, logging]
 status: draft
 stale_after: 2027-06-20T00:00:00Z

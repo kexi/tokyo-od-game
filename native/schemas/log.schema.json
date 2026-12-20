@@ -957,7 +957,7 @@
         "level": { "const": "info" },
         "kind": { "enum": ["street", "expressway"] }
       },
-      "required": ["place", "kind", "landing", "lane", "lat", "lon", "y", "yaw"]
+      "required": ["place", "kind", "landing", "lane", "lat", "lon", "y", "yaw", "durationUs"]
     },
     {
       "properties": { "event": { "enum": ["warp_approach_missed"] }, "level": { "const": "warn" } },

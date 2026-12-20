@@ -1,6 +1,7 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
 #include "Optics.hpp"
+#include <chrono>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -435,7 +436,12 @@ void Game::beginWarp(const Place& place, const char* source) {
     log("warp_start", std::move(values));
 }
 void Game::land(const Place& place, const Arrival& arrival, bool hold) {
+    const auto began = std::chrono::steady_clock::now();
     resetOnRoad(arrival.match);
+    // The planning of the landing (arrivalFor) and the putting of the car with its traffic round it.
+    const auto spentUs = arrival.durationUs + std::chrono::duration_cast<std::chrono::microseconds>(
+                                                  std::chrono::steady_clock::now() - began)
+                                                  .count();
     const bool onDeck = arrival.landing != Landing::Street;
     deckHold = hold && onDeck ? DeckHold::Warp : DeckHold::None;
     arrived = Arrived{place.name, arrival.landing, arrival.rightLane};
@@ -460,7 +466,8 @@ void Game::land(const Place& place, const Arrival& arrival, bool hold) {
                    {"lat", geo.lat},
                    {"lon", geo.lon},
                    {"y", driver.car.height},
-                   {"yaw", driver.car.yaw}};
+                   {"yaw", driver.car.yaw},
+                   {"durationUs", spentUs}};
     const bool hasChunk = road.chunk >= 0 && road.chunk < int(city->decks.chunks.size());
     if (hasChunk)
         values["xid"] = city->decks.chunks[size_t(road.chunk)].id;

@@ -52,5 +52,14 @@
 {"op":"expect","path":"/screen","eq":"road"}
 {"op":"expect","path":"/arrival/landing","eq":"deck"}
 {"op":"expect","path":"/driver/deckHold","eq":"warp"}
+{"op":"action","name":"wideMap","requestId":"wide-map"}
+{"op":"query","text":"汐留入口","requestId":"wide-search"}
+{"op":"action","name":"accept"}
+{"op":"expect","path":"/map/chosenName","eq":"汐留入口"}
+{"op":"action","name":"warpHere","requestId":"wide-warp-to-entrance"}
+{"op":"expect","path":"/screen","eq":"road"}
+{"op":"expect","path":"/arrival/landing","eq":"ramp"}
+{"op":"expect","path":"/road/xid","eq":"23705286:0"}
+{"op":"expect","path":"/driver/deckHold","eq":"warp"}
 {"op":"expect","path":"/violations","eq":0}
 {"op":"expect","path":"/accident","eq":false}

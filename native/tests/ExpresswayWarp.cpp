@@ -200,6 +200,36 @@ void checkWarpList(const Catalog& catalog) {
         listed += place.aka == rules::XW_AKA;
     require(listed == spots, "広域地図's search finds every spot, as 移動's list");
 }
+void checkArrivalFallbacks(const Catalog& catalog) {
+    // 芝公園入口's main line alone round its spot, no ramp: the entrance is put on the main line.
+    const int entrance = catalog.spotNamed("芝公園入口");
+    const auto& spot = catalog.expressway.at(size_t(entrance));
+    City main;
+    main.decks.add({{"chunks", {chunkRecord(spot.xid, spot.xid.substr(0, spot.xid.find(':')), 0, 80)}}});
+    const int chunk = main.decks.chunk(spot.xid);
+    main.graph.build({deckPiece(spot.p - Point{0, 40}, spot.p + Point{0, 40}, chunk, 0, 2)});
+    main.indexRoadSurfaces();
+    const auto place = catalog.spotPlace(entrance);
+    const auto onMain = arrivalFor(catalog, main, place);
+    require(onMain.match && onMain.landing == Landing::Main && onMain.missedApproach && !onMain.missedDeck &&
+                roadOf(main, onMain.match).chunk == chunk,
+            "an entrance whose ramp is not there lands on its main line, the approach marked as missed");
+    Game g(catalog, main);
+    g.relocation = place;
+    g.beginWarp(place, "api");
+    g.changeCity(main, true);
+    require(g.arrived && g.arrived->landing == Landing::Main && g.deckHold == DeckHold::Warp && g.deck &&
+                !g.warpSpan,
+            "the game lands there as arrivalFor says, held, and the 移動's span is closed");
+    // An exit where the city has none of its deck: no deck landing, a street is looked for instead.
+    const auto street = straightRoad();
+    const auto missed = arrivalFor(catalog, street, catalog.spotPlace(catalog.spotNamed("芝公園出口")));
+    require(missed.landing == Landing::Street && missed.missedDeck && !missed.missedApproach,
+            "a spot whose deck is not in the city falls back to a street, the deck marked as missed");
+    const auto plain = arrivalFor(catalog, street, Place{{0, 10}, "", "", ""});
+    require(plain.match && plain.landing == Landing::Street && !plain.missedDeck,
+            "any other place lands on the nearest street as before");
+}
 } // namespace
 
 void checkExpresswayWarp(const Catalog& catalog) {
@@ -207,4 +237,5 @@ void checkExpresswayWarp(const Catalog& catalog) {
     checkDeckLanding();
     checkHoldAndReplace(catalog);
     checkWarpList(catalog);
+    checkArrivalFallbacks(catalog);
 }
