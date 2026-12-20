@@ -124,8 +124,8 @@ bool sameSegment(const Graph& graph, Step held, int heldCounting, Step now, int 
         return true;
     const bool sameChain = graph.chainOf(held.edge).chain == graph.chainOf(now.edge).chain;
     const bool sameWay = graph.chainWay(held.edge, held.sign) == graph.chainWay(now.edge, now.sign);
-    // Why not only the next piece (as this check compared before the chains): the route's replay looks
-    // every metre and steps over a piece of 0.5 m, and a lane line crossed on it went uncounted.
+    // Why the chain rather than only the next piece (as b0 compared): it is the Web build's unit, the
+    // segment, and it holds without assuming that two looks fall on neighbouring pieces.
     return sameChain && sameWay &&
            alike(graph.roads[held.edge], heldCounting, graph.roads[now.edge], nowCounting);
 }

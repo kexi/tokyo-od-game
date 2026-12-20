@@ -1005,6 +1005,48 @@ void checkUturnRule(const Catalog& catalog) {
             "going round the block and back along the street the other way is no U-turn");
 }
 
+void checkSegmentMemory() {
+    // A street of one lane each way marked 転回禁止 up to a T junction at the origin, on north of it,
+    // a side street to the left; and a yellow street of two lanes each way.
+    auto south = pieces({0, -200}, {0, 0}, 7, 1);
+    for (auto& road : south)
+        road.noUturn = true;
+    const auto city =
+        network(joined({south, pieces({0, 0}, {0, 200}, 7, 1), pieces({0, 0}, {200, 0}, 7, 1)}));
+    const auto& graph = city.graph;
+    const auto look = [&](Point p, Point facing, float kmh, float t, bool jumped = false) {
+        return SegmentSample{graph.locate(p, lawLocateM, facing), facing, kmh, t, false, jumped};
+    };
+    const auto turnsBack = [&](float apart, bool elsewhere) {
+        SegmentLaw law;
+        bool booked = law.step(graph, look({1.75f, -100}, {0, 1}, 20, 0)).uturn;
+        if (elsewhere)
+            booked |= law.step(graph, look({50, -1.75f}, {1, 0}, 0, 1)).uturn;
+        booked |= law.step(graph, look({-1.75f, -100}, {0, -1}, 20, apart)).uturn;
+        return booked;
+    };
+    require(turnsBack(2, false), "north, then south on the same street 2 s later is a U-turn");
+    require(!turnsBack(2, true),
+            "a look on another street between them, even one read at no speed, forgets the heading");
+    require(turnsBack(19, false) && !turnsBack(21, false),
+            "the heading is compared for 20 s (UTURN_WITHIN_MS)");
+    // 進路変更禁止: lane 0, then lane 1 at the next look.
+    const auto yellow = yellowStreet();
+    const auto& first = roadAt(yellow, {0, -100});
+    const float lane0 = first.laneOffset(1, 0), lane1 = first.laneOffset(1, 1);
+    const auto changes = [&](bool jumped) {
+        SegmentLaw law;
+        const auto at = [&](float x, float t, bool jump) {
+            return SegmentSample{
+                yellow.graph.locate({x, -100}, lawLocateM, {0, 1}), {0, 1}, 20, t, false, jump};
+        };
+        law.step(yellow.graph, at(lane0, 0, false));
+        return law.step(yellow.graph, at(lane1, .1f, jumped)).laneChange;
+    };
+    require(changes(false) && !changes(true),
+            "a move between lanes across a jump (LAW_JUMP_M) is not counted");
+}
+
 void checkPilotYellowStreet(const Catalog& catalog) {
     // The pilot along a yellow street of two lanes each way, through a crossing, to a point 600 m on.
     auto roads =
@@ -1049,5 +1091,6 @@ void checkSignals(const Catalog& catalog) {
     checkLaneChangeRule(catalog);
     checkLaneChangeInTurn(catalog);
     checkUturnRule(catalog);
+    checkSegmentMemory();
     checkPilotYellowStreet(catalog);
 }

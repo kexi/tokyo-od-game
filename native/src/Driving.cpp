@@ -204,6 +204,7 @@ void Game::checkSegments(const Match& m, bool turning, bool jumped) {
 }
 void Game::forgetSignals() {
     signalLaw.reset();
+    segmentLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -227,6 +228,8 @@ void Game::checkHorn(float dt) {
 void Game::checkRules(const Pose& before, float dt) {
     if (!prefs.rules || walking || inTaxi()) {
         streetLaw.reset();
+        // A lane or heading read before the checks stopped would be compared with one read after.
+        segmentLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);

@@ -405,7 +405,6 @@ void Game::resetOnRoad(const Match& spawn) {
     guide = Guidance{};
     forgetSignals();
     streetLaw.reset();
-    segmentLaw.reset();
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
