@@ -122,7 +122,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     trip.reserve(duration);
     // How many of the trip's frames the blur actually draws: the autopilot keeps to town speeds, so a
     // --blur comparison that reads 0 here compared two sharp trips. Why not force a speed into the
-    // frames: the speedometer needle and the rain read it too, and the trip would stop being a drive.
+    // frames: the speedometer needle reads it too, and the trip would stop being the drive it records.
     int blurFrames = 0;
     for (int i = 0; i < duration; ++i) {
         trip.push_back(game.frame());

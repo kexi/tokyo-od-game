@@ -6,11 +6,11 @@ tags: [rendering, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T04:55:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-20T04:30:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T04:15:36Z }
 verified:
-  - { by: "process:optics-api", at: 2026-12-20T04:11:02Z }
-  - { by: "process:compare-renderers-validation", at: 2026-12-20T04:20:00Z }
-  - { by: "process:drive-check", at: 2026-12-20T04:10:30Z }
+  - { by: "process:optics-api", at: 2026-12-20T04:11:01Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-20T04:11:42Z }
+  - { by: "process:drive-check", at: 2026-12-20T04:13:40Z }
   - { by: "process:optics-api", at: 2026-12-20T02:31:30Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-20T02:36:22Z }
   - { by: "process:drive-check", at: 2026-12-20T02:31:19Z }
