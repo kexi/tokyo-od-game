@@ -1478,9 +1478,9 @@ export const ja = {
   "credits.h.rules": "交通ルール",
   "credits.rules":
     "違反点数・反則金は道路交通法・同施行令と警視庁の公表資料（普通車、2026-10-04 確認）に基づくゲーム内の参考値です。制限速度は JARTIC の規制速度（区間・区域）が対応付いた道路ではその値を、それ以外の道路では施行令第11条（2026-09-01 改正：中央線等のある道路 60km/h、それ以外 30km/h）を道路幅員から推定した値を使います。救急・警察への通報はゲーム内のシミュレーションで、実際の 119・110 にはつながりません。",
-  "credits.h.tts": "音声合成（sanoTTS-jp / sanoTTS）",
+  "credits.h.tts": "音声合成（chibi-tts / sanoTTS-jp / sanoTTS）",
   "credits.tts.intro":
-    "日本語は {sano}（コード: MIT、モデル: LicenseRef-sanoTTS-jp-Model-1.0）、英語・中国語は {sanoOther}（Web配布物: GPL-3.0-or-later）をブラウザ内のWorkerで動かして合成しています。",
+    "日本語は {chibi}（読みは {yomi}、コード・モデルとも Apache License 2.0、声は mio と yamato）を、読み込めない環境では {sano}（コード: MIT、モデル: LicenseRef-sanoTTS-jp-Model-1.0）を、英語・中国語は {sanoOther}（Web配布物: GPL-3.0-or-later）をブラウザ内のWorkerで動かして合成しています。chibi-tts と chibi-yomi のモデルは初回に Hugging Face から取得します。",
   "credits.link.modelLicense": "モデルライセンス",
   "credits.link.dictNotice": "辞書 NOTICE",
   "credits.link.apacheFull": "Apache License 2.0 全文",

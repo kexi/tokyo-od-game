@@ -1418,9 +1418,9 @@ export const zh: Messages = {
   "credits.h.rules": "交通规则",
   "credits.rules":
     "违章记分与罚款是依据《道路交通法》及其施行令和警视厅公开资料（普通车，2026-10-04 确认）的游戏内参考值。限速方面，已对应 JARTIC 管制限速（路段、区域）的道路使用该值，其他道路则根据道路宽度按施行令第11条（2026-09-01 修订：有中心线等的道路 60km/h，其他 30km/h）推定。呼叫急救与警察是游戏内的模拟，不会接通真实的 119、110。",
-  "credits.h.tts": "语音合成（sanoTTS-jp / sanoTTS）",
+  "credits.h.tts": "语音合成（chibi-tts / sanoTTS-jp / sanoTTS）",
   "credits.tts.intro":
-    "日语使用 {sano}（代码：MIT；模型：LicenseRef-sanoTTS-jp-Model-1.0），英语和中文使用 {sanoOther}（网页发行版：GPL-3.0-or-later）。所有语音都在浏览器的Worker内合成。",
+    "日语使用 {chibi}，读音由 {yomi} 生成（代码和模型：Apache License 2.0；声音为 mio 和 yamato），无法加载时使用 {sano}（代码：MIT；模型：LicenseRef-sanoTTS-jp-Model-1.0）。英语和中文使用 {sanoOther}（网页发行版：GPL-3.0-or-later）。所有语音都在浏览器的Worker内合成；chibi-tts 和 chibi-yomi 的模型在首次使用时从 Hugging Face 获取。",
   "credits.link.modelLicense": "模型许可",
   "credits.link.dictNotice": "词典 NOTICE",
   "credits.link.apacheFull": "Apache License 2.0 全文",

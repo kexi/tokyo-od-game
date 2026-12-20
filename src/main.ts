@@ -6453,7 +6453,7 @@ async function main(): Promise<void> {
   ) => {
     const hasSpatialVoice = voice.enabled && from !== null;
     if (hasSpatialVoice) {
-      voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(from, style));
+      voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(from, style), i18n.getLocale(), "yamato");
       const isJapanese = i18n.getLocale() === "ja";
       const isShownElsewhere = style === "voice";
       if (!isJapanese && !isShownElsewhere)
@@ -6746,7 +6746,12 @@ async function main(): Promise<void> {
     radioVoice: (key, params) => {
       if (audio.muted) return;
       if (voice.enabled) {
-        voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(vehicle.object, "loudspeaker"));
+        voice.speak(
+          i18n.t(key, params),
+          audio.spatial.voiceFrom(vehicle.object, "loudspeaker"),
+          i18n.getLocale(),
+          "yamato",
+        );
         return;
       }
       const u = localUtterance(i18n.t(key, params));

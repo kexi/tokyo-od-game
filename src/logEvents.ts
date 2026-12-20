@@ -287,6 +287,10 @@ export const LOG_EVENTS = {
   llm_enable_failed: failedWith(),
   llm_reply_failed: failedWith(),
   tts_init_failed: failedWith(),
+  /** chibi-tts did not load (no WebAssembly SIMD, Hugging Face unreachable): sanoTTS-jp speaks Japanese. */
+  tts_chibi_unavailable: failedWith(),
+  /** An on-device voice is ready: which language, and which engine speaks it (chibi-tts, sanotts). */
+  tts_ready: info({ locale: z.enum(["ja", "en", "zh"]), engine: z.string() }),
   tts_synth_failed: failedWith({ locale: z.enum(["ja", "en", "zh"]), id: count }),
   amedas_fetch_failed: failedWith(),
   odpt_poll_failed: failedWith(),
