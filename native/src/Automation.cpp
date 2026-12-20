@@ -888,6 +888,7 @@ Json Automation::state() const {
             {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
@@ -1157,7 +1158,7 @@ void Automation::configure(const Json& request) {
                           {"reason", "configure"}});
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
-        g.driver.wipers = prefs.weather ? 1 : 0;
+        g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
