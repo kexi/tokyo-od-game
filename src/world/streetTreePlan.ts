@@ -62,6 +62,8 @@ export type TreeSite = Point & {
   seed: number;
   /** One of the survey's; else added. */
   isSurveyed: boolean;
+  /** One of a wood's (woodTrees.ts), not a street's: no planting pit, stood apart from the street trees. */
+  isWood?: boolean;
   /** The street it stands by and the side of it (+1 left of the points' order); null off every street. */
   seg: Segment | null;
   side: 1 | -1;

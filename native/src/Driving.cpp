@@ -597,6 +597,7 @@ Frame Game::frame() const {
     result.day = season::dayOfYear(now.date);
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
+    result.effects.bloom = prefs.bloom;
     result.wipers = driver.wipers;
     result.sweep = .5f - .5f * std::cos(driver.wiperPhase * 2 * pi);
     result.rpm = driver.rpm();

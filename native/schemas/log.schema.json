@@ -153,6 +153,27 @@
     "width": {
       "type": "number"
     },
+    "first": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The bloom chain's first level as a divisor of the frame"
+    },
+    "levels": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "bloom": {
+      "enum": ["high", "low", "off"],
+      "description": "画質 › 光のにじみ of the compared frame"
+    },
+    "nightGain": {
+      "type": "number",
+      "description": "Mean display luma added by the bloom at night (high minus off)"
+    },
+    "dayGain": {
+      "type": "number",
+      "description": "The same by day, with the sun out of the picture"
+    },
     "height": {
       "type": "number"
     },
@@ -409,6 +430,10 @@
         },
         "preset": {
           "enum": ["drive", "cabin", "parked"]
+        },
+        "bloom": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 光のにじみ during the run (--bloom; high when omitted)"
         },
         "backend": {
           "enum": ["direct", "metal4"]
@@ -1414,6 +1439,28 @@
         }
       },
       "required": ["width", "height"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["optics_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["width", "height", "first", "levels", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["optics_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["nightGain", "dayGain", "backend"]
     },
     {
       "properties": {

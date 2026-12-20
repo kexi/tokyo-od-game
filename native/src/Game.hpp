@@ -70,7 +70,8 @@ enum class Action {
     MapPoint,
     Stats,
     Traffic,
-    Layout
+    Layout,
+    Bloom
 };
 extern const std::map<string, Action> actions;
 enum class Screen {
@@ -97,6 +98,7 @@ struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
+    int bloom = rules::optics::defaultBloom; // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
     // chosen again. Not saved: the desktop only offers the presets.
     std::optional<float> clock;
@@ -183,8 +185,6 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    std::optional<bool> streamingOverride;
-    bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Record record;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
     // day through the API. `days` counts the days ended since; neither is saved, as the Web also
@@ -218,6 +218,9 @@ struct Game {
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
+    // Among the flags rather than beside prefs: there its two bytes cost eight of padding.
+    std::optional<bool> streamingOverride;
+    bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Point foot{};
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }

@@ -1,4 +1,16 @@
-import { context, materialColor, materialReference, uv, vec2, vec3, vec4 } from "../gpu/shader";
+import {
+  clamp,
+  context,
+  Fn,
+  materialColor,
+  materialReference,
+  normalWorld,
+  property,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from "../gpu/shader";
 import {
   DataTexture,
   LinearFilter,
@@ -8,7 +20,8 @@ import {
   type Texture,
 } from "../gpu";
 import { MeshStandardNodeMaterial, type Node } from "../gpu";
-import { groundColour, groundWeights } from "./groundMaterials";
+import { groundColour, groundWeights, type GroundWeights } from "./groundMaterials";
+import { groundSpillLuxNode, lampSpill } from "./nightSpill";
 
 /**
  * The map a chunk draws with until its photo arrives: one white texel, which times the grey colour
@@ -79,17 +92,49 @@ export function bindTerrainLanduse(material: MeshStandardNodeMaterial, mask: Dat
   Object.assign(material, { terrainGroundMap: mask ?? NO_LANDUSE });
 }
 
+/** The ground's hard-surface share (paving and asphalt), set by the colour stage for the lamps' light. */
+const terrainHard = property("float", "terrainHard");
+
+/**
+ * Paving and asphalt: what groundColour leaves to the paving plus the car parks' asphalt, i.e. not
+ * lawn, soil or gravel. The built-up ground of nightSpill.ts groundSpillLux.
+ */
+function hardShare(weights: GroundWeights): Node<"float"> {
+  const soft = clamp(weights.gravel, 0, 1)
+    .add(clamp(weights.soil, 0, 1))
+    .add(clamp(weights.grass, 0, 1));
+  return clamp(soft.oneMinus(), 0, 1);
+}
+
 let groundNode: Node<"vec4"> | null = null;
 /**
  * The colour every chunk draws with: the ground materials near the camera, the photo (three's
- * colour times map, so the grey before it comes) far away (groundMaterials.ts).
+ * colour times map, so the grey before it comes) far away (groundMaterials.ts). It also leaves the
+ * hard-surface share for the lamps' light (terrainNight).
  * Why one node for every chunk: as with the water mask, a node per chunk would give each chunk its
  * own program key; the photo is read through the material's own `map`, which varies by value only.
  */
 function terrainColour(): Node<"vec4"> {
-  const photo = vec3(materialColor as unknown as Node<"vec3">);
-  groundNode ??= vec4(groundColour(photo, groundWeights(photo, landuseMask)), 1);
+  groundNode ??= Fn(() => {
+    const photo = vec3(materialColor as unknown as Node<"vec3">);
+    const weights = groundWeights(photo, landuseMask);
+    terrainHard.assign(hardShare(weights));
+    return vec4(groundColour(photo, weights), 1);
+  })();
   return groundNode;
+}
+
+let nightNode: Node<"vec3"> | null = null;
+/**
+ * The street lamps' light on the ground off the roads (nightSpill.ts): the built-up average on hard
+ * ground, a park's on lawn and soil, on up-facing ground only; 0 by day. Every distance: the ground
+ * gets no pools near the camera, so the plaza beside a lit carriageway is not black.
+ * Why the emission: the terrain has no lighting model of its own, and the lighting declares the
+ * albedo (`diffuse`) before the emission, so the colour graph is not built twice.
+ */
+function terrainNight(): Node<"vec3"> {
+  nightNode ??= lampSpill(groundSpillLuxNode(terrainHard)).mul(clamp(normalWorld.y, 0, 1));
+  return nightNode;
 }
 
 /**
@@ -107,6 +152,7 @@ export function createTerrainMaterial(dry: Texture): MeshStandardNodeMaterial {
     map: WHITE_MAP,
   });
   material.colorNode = terrainColour();
+  material.emissiveNode = terrainNight();
   bindTerrainLanduse(material, null);
   bindTerrainMask(material, dry);
   return material;

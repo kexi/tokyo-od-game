@@ -134,13 +134,21 @@ def glass() -> Image.Image:
     return t.image()
 
 
+# How metallic a pane is. Why so high, though half-mirror glass is no metal: tried at 0.55 and 0.4 on
+# 2026-12-19 so that the sun would light the two faces seen from the park unlike (the review read
+# the tower as a square office tower), the diffuse it added was alike on both and the faces drew
+# closer (left / right brightness 1.46 at 0.85, 1.29 at 0.4, 2.2 on Commons'
+# Chiba_Port_Tower_20111028c.jpg): their difference is the sky each reflects.
+PANE_METALLIC = 0.85
+
+
 def glass_mr() -> Image.Image:
     rows = 32
     t = Tile(512, 1024, TILES["pt_glass_mr.png"], (0, 0, 0))
     rng = np.random.default_rng(SEED + 2)
     for _c, _r, u0, v0, u1, v1 in panes(rows):
         rough = float(np.clip(rng.normal(0.06, 0.015), 0.02, 0.12))
-        t.rect(u0, v0, u1, v1, (0, rough * 255, 0.85 * 255))
+        t.rect(u0, v0, u1, v1, (0, rough * 255, PANE_METALLIC * 255))
     frame = (0, 0.45 * 255, 0.6 * 255)
     for c in range(12):
         t.rect(c * PANE_W - 0.03, 0, c * PANE_W + 0.03, TILES["pt_glass_mr.png"][1], frame)
@@ -152,13 +160,17 @@ def glass_mr() -> Image.Image:
 
 
 # ----------------------------------------------------------------------------- observation floors
-# Three floors of 3.5 m: the slab edge (0.45 m, dark), the clear glass in mullions every 1.375 m
-# with a transom, and behind it the room with a lighter ceiling. The floors are glazed all round,
-# so the photographs see the sky through the far side: the room is a mid blue-grey, not black.
-OBS_ROOM = (74, 92, 112)
-OBS_CEILING = (136, 142, 148)
-OBS_SLAB = (40, 44, 50)
-OBS_FRAME = (88, 94, 100)
+# Three floors of 3.5 m behind clear glass, as Commons' Chiba_Port_Tower_20111028c.jpg shows them up
+# close: the room is dark, each floor's slab edge a light grey line, and here and there a pane shows
+# the sky through the far side or something white inside. Until 2026-12-19 the slab was drawn dark
+# and the room a mid blue-grey, the other way round, and the floors read as three dark stripes like
+# an office tower's.
+OBS_ROOM = (44, 52, 62)
+OBS_SKY = (100, 126, 156)  # a pane that shows the sky through the far side
+OBS_THING = (150, 156, 160)  # something light inside (seats, a counter, people)
+OBS_SLAB = (170, 176, 182)  # the slab's edge, lit
+OBS_CEILING = (64, 72, 82)
+OBS_FRAME = (86, 92, 100)
 
 
 def obs() -> Image.Image:
@@ -166,14 +178,17 @@ def obs() -> Image.Image:
     rng = np.random.default_rng(SEED + 5)
     for f in range(3):
         v = f * OBS_FLOOR
-        t.rect(0, v + 2.65, FACE, v + 3.0, OBS_CEILING)  # ceiling seen through the glass
-        for c in range(11):  # furniture and people as soft dark blocks low in the room
-            if rng.random() < 0.35:
-                u = c * PANE_W + rng.uniform(0.1, 0.7)
-                t.rect(u, v + 0.45, u + rng.uniform(0.3, 0.6), v + rng.uniform(1.3, 1.8), (60, 70, 80))
-        t.rect(0, v, FACE, v + 0.45, OBS_SLAB)
-        t.rect(0, v + 1.4, FACE, v + 1.46, OBS_FRAME)  # transom
-        t.rect(0, v + 3.0, FACE, v + OBS_FLOOR, OBS_SLAB)  # spandrel up to the next slab
+        for c in range(11):
+            u = c * PANE_W
+            if rng.random() < 0.35:  # the sky through the far side, above whatever stands in the room
+                top = v + rng.uniform(2.4, 3.0)
+                t.rect(u + 0.05, v + rng.uniform(1.4, 2.0), u + PANE_W - 0.05, top, OBS_SKY)
+            if rng.random() < 0.3:
+                x = u + rng.uniform(0.1, 0.8)
+                t.rect(x, v + 0.4, x + rng.uniform(0.25, 0.5), v + rng.uniform(1.0, 1.6), OBS_THING)
+        t.rect(0, v + 3.0, FACE, v + OBS_FLOOR, OBS_CEILING)
+        t.rect(0, v, FACE, v + 0.35, OBS_SLAB)
+        t.rect(0, v + 1.1, FACE, v + 1.15, OBS_FRAME)  # the handrail behind the glass
     for c in range(12):
         t.rect(c * PANE_W - 0.04, 0, c * PANE_W + 0.04, 3 * OBS_FLOOR, OBS_FRAME)
     n = noise(t.w, t.h, 10.0, SEED + 6)
