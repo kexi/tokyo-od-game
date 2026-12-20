@@ -18,6 +18,7 @@ struct Options {
     string preset = "drive", modeName = "throughput";
     RenderMode mode = RenderMode::Auto;
     int bloom = rules::optics::defaultBloom;
+    int blur = rules::optics::defaultBlur;
 };
 int number(std::string_view text, int lower, int upper) {
     int result = 0;
@@ -55,6 +56,8 @@ Options options(std::span<char*> args, int locations) {
             opt.preset = value;
         else if (key == "--bloom" && optics::bloomIndex(value) >= 0)
             opt.bloom = optics::bloomIndex(value);
+        else if (key == "--blur" && optics::blurIndex(value) >= 0)
+            opt.blur = optics::blurIndex(value);
         else
             throw std::invalid_argument("Unknown benchmark option " + key + " " + value);
     }
@@ -103,6 +106,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     game.prefs.weather = cabin ? 2 : 0;
     game.driver.wipers = cabin ? 1 : 0;
     game.prefs.bloom = opt.bloom;
+    game.prefs.motionBlur = opt.blur;
     // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
     // from rendering time without driving the camera through stationary vehicles.
     if (moving) {
@@ -159,6 +163,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                    {"build", Trace::build()},
                    {"preset", opt.preset},
                    {"bloom", optics::bloomMode(opt.bloom).name},
+                   {"blur", optics::blurMode(opt.blur).name},
                    {"backend", renderer.backend()},
                    {"device", renderer.deviceName()},
                    {"unifiedMemory", renderer.unifiedMemory()},
@@ -256,12 +261,15 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         string bloom = "high";
     };
     // The night chase at 1001 × 607 and the rainy dusk view of a street map also cover the 画質
-    // modes that start the chain at a quarter and that skip it.
+    // modes that start the chain at a quarter and that skip it. "speed" is the night cabin at
+    // 30 m/s turning at 0.6 rad/s with the strong blur: both paths smear the street alike and keep
+    // the instruments sharp. Last, so the sizes and the scene swap (by index) stay where they were.
     const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
                           {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
                           {"far", 4, 0, 1, true},      {"back", 0, 3, 2, true},
-                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false, "off"}};
+                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false, "off"},
+                          {"speed", 1, 3, 0, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -276,6 +284,13 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         for (int i = 0; i < 35; ++i)
             game.update(1.f / 60);
         auto frame = game.frame();
+        const bool fast = shot.name == "speed";
+        if (fast) {
+            frame.speed = 30;
+            frame.yawRate = .6f;
+            frame.blurOn = true;
+            frame.effects.motionBlur = optics::blurIndex("strong");
+        }
         const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
         if (shot.name == "sidewalk") {
             // Keep the vehicle where it was. The probe must follow the camera
@@ -331,8 +346,12 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         // Lost traffic in a side mirror affects only a small part of a 1080p
         // frame. Keep the 8-level channel tolerance for subpixel edges.
         const bool visibleChange = error.mean > .2 || error.significant > .0001;
+        const auto blur = optics::blurFor(frame, width, height);
+        // The case that sets the speed must blur, or it would compare two sharp pictures.
+        const bool blurred = !fast || (blur.active && blur.radial > .05f);
         Json entry = {{"view", shot.name},
                       {"bloom", shot.bloom},
+                      {"blur", optics::describe(blur)},
                       {"width", width},
                       {"height", height},
                       {"meanRgbError", error.mean},
@@ -343,11 +362,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {"directIndexedDraws", cpu.draws}};
         log("renderer_comparison", entry);
         entry["traceId"] = Trace::id();
-        entry["ok"] = pipeline && !visibleChange;
+        entry["ok"] = pipeline && !visibleChange && blurred;
         entry["direct"] = direct.captureReport();
         entry["metal4"] = metal.captureReport();
         std::cout << entry.dump() << '\n';
-        failed |= !pipeline || visibleChange;
+        failed |= !pipeline || visibleChange || !blurred;
         if (!opt.output.empty()) {
             writeImage(opt.output / (shot.name + "-direct.png"), reference);
             writeImage(opt.output / (shot.name + "-metal4.png"), image);

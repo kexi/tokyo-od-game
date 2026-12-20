@@ -267,7 +267,7 @@ struct FrameSlot {
         for (auto& rec : recording)
             rec.create(device);
         culling = table(device, 12, 0);
-        resolve = table(device, 2, 2);
+        resolve = table(device, 3, 2);
         prefilter = table(device, 3, 1);
         for (auto& level : levels)
             level = table(device, 1, 1);
@@ -500,6 +500,8 @@ struct GpuDriven::Impl {
             args->setAddress(slot.lights->gpuAddress() + offsetof(Lighting, contacts), 4);
         }
         slot.resolve->setAddress(slot.globals->gpuAddress(), 1);
+        // The motion blur's parameters, from the same per-slot buffer the bloom reads.
+        slot.resolve->setAddress(slot.optics->gpuAddress(), 2);
         slot.resolve->setTexture(r.lit->gpuResourceID(), 0);
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
@@ -511,7 +513,7 @@ struct GpuDriven::Impl {
             slot.compose[i]->setTexture(r.bloom[i]->gpuResourceID(), 1);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 3 + 3 + 4 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 4 * r.bloom.size();
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());

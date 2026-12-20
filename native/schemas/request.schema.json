@@ -137,7 +137,8 @@
             "traffic",
             "rules",
             "layout",
-            "bloom"
+            "bloom",
+            "blur"
           ]
         },
         "index": {
@@ -298,6 +299,10 @@
         "bloom": {
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
+        },
+        "motionBlur": {
+          "enum": ["strong", "light", "off"],
+          "description": "画質 › ブラー（速度と旋回） (the Web's graphics.ts row). The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],

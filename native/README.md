@@ -95,6 +95,7 @@ out/drive --cli --session demo shutdown
 - 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[8 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例で、`just test-mac` の `optics-api` がその結果を検査します。
+- `configure` の `motionBlur`（`strong`・`light`・`off`、既定は `light`）は設定画面の「ブラー（速度と旋回）」と同じです。40 km/h を超えると消失点（車の 300 m 先・1 m 上）へ向かって流れ、視点が回ると横に流れます。`state.optics.blur` は運転者の視点を 1920 × 1080 で描いたときの `{active, radial, swing, focus}`（`focus` は左上からの u, v、視界の外なら `null`）で、`capture` の `result.render.optics.blur` は撮った視点・大きさでの同じ値です。歩行中・タクシー・リプレイ・`view` を付けた撮影では掛かりません。運転席の計器とピラーはぼけません。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 
 ## 車両の物理
@@ -179,7 +180,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみを変えて比べられます（既定は `high`）。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--blur strong|light|off` でブラーを変えて比べられます（既定は `high` と `light`）。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 

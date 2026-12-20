@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "Optics.hpp"
 
 namespace tokyo {
 float Driver::rpm() const {
@@ -505,6 +506,7 @@ void Game::tick(float dt) {
         orbit = approach(orbit, 0, dt, 2);
         tilt = approach(tilt, 0, dt, 2);
     }
+    followView(dt);
     statusTime -= dt;
     routeTime -= dt;
     historyTime -= dt;
@@ -583,9 +585,72 @@ void Game::update(float elapsed) {
 float Game::replayProgress() const {
     return replay.empty() ? 0 : replayTime * 10 / replay.size();
 }
+float Game::viewAngle() const {
+    const int mode = screen == Screen::Title ? 0 : camera;
+    const float base = walking ? walkYaw : mode == 1 || mode == 2 ? driver.car.yaw : viewYaw;
+    return base + orbit + (keys.reverseView ? pi : 0);
+}
+int Game::viewMode() const {
+    const int mode = screen == Screen::Title ? 0 : camera;
+    return mode | (keys.reverseView ? 8 : 0) | (walking ? 16 : 0) | (inTaxi() ? 32 : 0);
+}
+void Game::settleView() {
+    lastViewMode = viewMode();
+    lastViewAngle = viewAngle();
+    viewSwing = 0;
+}
+// main.ts: the view's yaw rate from one step to the next, smoothed by MotionBlur.update. Every
+// writer of the camera, the rear view and the orbit (the menu, the API, the window's keys, the
+// benchmarks) shows here as a change of viewMode, so a cut is caught without hooking each of them.
+// Why not the Web's way, any jump counted as a turn: the rear view is a jump of π, and the swing
+// would smear the street sideways for half a second.
+void Game::followView(float dt) {
+    const bool cut = viewMode() != lastViewMode;
+    if (cut)
+        settleView();
+    const float angle = viewAngle();
+    const float rate = angleDelta(lastViewAngle, angle) / std::max(dt, 1e-3f);
+    viewSwing = optics::followSwing(viewSwing, rate, dt);
+    lastViewAngle = angle;
+}
 Frame Game::frame() const {
-    if (screen == Screen::Replay && !replay.empty())
-        return replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
+    if (screen == Screen::Replay && !replay.empty()) {
+        // As recorded, but still: the Web stops the blur in a replay.
+        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
+        recorded.blurOn = false;
+        return recorded;
+    }
+    Frame result = view();
+    if (prefs.traffic)
+        traffic.render(result);
+    if (parked)
+        result.traffic.push_back(parked->car);
+    const float y = walking ? footHeight(position()) : result.car.height;
+    if (accident && accident->wait > 0) {
+        for (int side : {-1, 1}) {
+            Pose emergency;
+            emergency.model = side == 1 ? "ambulance" : "police_patrol";
+            emergency.p = accident->location + direction() * (side * (9.f + accident->wait * 1.8f));
+            emergency.yaw = driver.car.yaw + (side > 0 ? pi : 0);
+            emergency.height = city->roadHeight(emergency.p, y);
+            emergency.lights.x = 1;
+            result.traffic.push_back(emergency);
+        }
+    }
+    if (mission) {
+        result.destination = mission->destination.p;
+        for (int i = 9; i <= 65 && i < guide.remaining(); i += 9) {
+            const auto step = guide.route.stepAt(guide.along + i);
+            if (!step)
+                continue;
+            const auto& road = city->graph.roads[step.edge];
+            const auto point = guide.route.sample(guide.along + i);
+            result.arrows.push_back(pose(point, road.height(point) + .12f, yawOf(guide.direction(i))));
+        }
+    }
+    return result;
+}
+Frame Game::view() const {
     Frame result;
     result.car = driver.car;
     if (inTaxi())
@@ -596,6 +661,7 @@ Frame Game::frame() const {
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.effects.bloom = prefs.bloom;
+    result.effects.motionBlur = prefs.motionBlur;
     result.wipers = driver.wipers;
     result.sweep = .5f - .5f * std::cos(driver.wiperPhase * 2 * pi);
     result.rpm = driver.rpm();
@@ -611,11 +677,9 @@ Frame Game::frame() const {
     const bool title = screen == Screen::Title;
     const bool rear = keys.reverseView;
     const int mode = title ? 0 : camera;
-    const float angle = (walking                  ? walkYaw
-                         : mode == 1 || mode == 2 ? driver.car.yaw
-                                                  : viewYaw) +
-                        orbit + (rear ? pi : 0);
-    const auto d = heading(angle);
+    const auto d = heading(viewAngle());
+    result.yawRate = viewSwing;
+    result.blurOn = playing() && !walking && !inTaxi();
     if (walking) {
         const float stride = std::sin(walkPhase) * .52f;
         result.walkers.push_back({foot, y, walkYaw, stride, 1, rgb(0x295a83)});
@@ -653,32 +717,6 @@ Frame Game::frame() const {
     }
     const auto eye = result.camera.eye;
     result.sheltered = city->tunnelRoof({eye.x, eye.z}, eye.y).has_value();
-    if (prefs.traffic)
-        traffic.render(result);
-    if (parked)
-        result.traffic.push_back(parked->car);
-    if (accident && accident->wait > 0) {
-        for (int side : {-1, 1}) {
-            Pose emergency;
-            emergency.model = side == 1 ? "ambulance" : "police_patrol";
-            emergency.p = accident->location + direction() * (side * (9.f + accident->wait * 1.8f));
-            emergency.yaw = driver.car.yaw + (side > 0 ? pi : 0);
-            emergency.height = city->roadHeight(emergency.p, y);
-            emergency.lights.x = 1;
-            result.traffic.push_back(emergency);
-        }
-    }
-    if (mission) {
-        result.destination = mission->destination.p;
-        for (int i = 9; i <= 65 && i < guide.remaining(); i += 9) {
-            const auto step = guide.route.stepAt(guide.along + i);
-            if (!step)
-                continue;
-            const auto& road = city->graph.roads[step.edge];
-            const auto point = guide.route.sample(guide.along + i);
-            result.arrows.push_back(pose(point, road.height(point) + .12f, yawOf(guide.direction(i))));
-        }
-    }
     return result;
 }
 } // namespace tokyo

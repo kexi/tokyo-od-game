@@ -69,7 +69,8 @@ enum class Action {
     Stats,
     Traffic,
     Layout,
-    Bloom
+    Bloom,
+    Blur
 };
 extern const std::map<string, Action> actions;
 enum class Screen {
@@ -96,7 +97,8 @@ struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
-    int bloom = rules::optics::defaultBloom; // 画質 › 光のにじみ, an index into rules::optics::bloomModes
+    int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
+    int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
     float hour() const;
     float rain(const Weather& live) const;
     F4 color() const;
@@ -197,6 +199,10 @@ struct Game {
     double dayDistance = 0;
     float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
           walkPhase = 0;
+    // How fast the view turns (rad/s), smoothed every tick as motionBlur.ts does (Frame::yawRate).
+    // Why here rather than in the renderer: a capture draws one frame and check-renderers gives one
+    // frame to two renderers, so a rate the renderer smoothed would not repeat.
+    float viewSwing = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
     RoadForm form = RoadForm::Street;
@@ -234,12 +240,25 @@ struct Game {
     void save(const fs::path& path) const;
     void restore(const fs::path& path);
     Frame frame() const;
+    // The frame's camera, car, settings and blur without the traffic, arrows and mission marks: what
+    // the API's state reads every tick of an until.
+    Frame view() const;
+    // Starts the view's turn rate afresh from where the view looks now (no swing): after a jump of
+    // the view that is not a turn, such as the API setting the orbit.
+    void settleView();
     float replayProgress() const;
 
   private:
     void resetOnRoad(const Match& spawn);
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    float lastViewAngle = 0;
+    int lastViewMode = -1;
+    // The direction the camera looks along (heading), as frame() places it.
+    float viewAngle() const;
+    // What makes the view jump rather than turn: the camera, the rear view, on foot, in a taxi.
+    int viewMode() const;
+    void followView(float dt);
     bool repeatedApproach = false;
     int trafficWaitTicks = 0;
     struct {

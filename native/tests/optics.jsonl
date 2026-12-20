@@ -21,4 +21,14 @@
 {"op":"capture","name":"day-high","requestId":"day-high","hud":false,"measure":[{"id":"frame","above":0.975}]}
 {"op":"configure","bloom":"off"}
 {"op":"capture","name":"day-off","requestId":"day-off","hud":false,"measure":[{"id":"frame","above":0.975}]}
+{"op":"configure","camera":"hood","traffic":false,"rules":false,"bloom":"high"}
+{"op":"input","throttle":1,"handbrake":false}
+{"op":"until","path":"/speedKmh","gte":60,"maxTicks":3600}
+{"op":"expect","path":"/options/motionBlur","eq":"light"}
+{"op":"expect","path":"/optics/blur/active","eq":true}
+{"op":"expect","path":"/optics/blur/radial","gte":0.005}
+{"op":"capture","name":"blur-on","requestId":"blur-on","hud":false,"measure":[{"id":"left","rect":[0,0.3,0.15,0.7]},{"id":"centre","rect":[0.4,0.4,0.6,0.6]}]}
+{"op":"configure","motionBlur":"off"}
+{"op":"expect","path":"/optics/blur/active","eq":false}
+{"op":"capture","name":"blur-off","requestId":"blur-off","hud":false,"measure":[{"id":"left","rect":[0,0.3,0.15,0.7]},{"id":"centre","rect":[0.4,0.4,0.6,0.6]}]}
 {"op":"shutdown"}

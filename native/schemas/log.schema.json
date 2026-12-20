@@ -155,6 +155,30 @@
       "enum": ["high", "low", "off"],
       "description": "画質 › 光のにじみ of the compared frame"
     },
+    "blur": {
+      "type": "object",
+      "description": "画質 › ブラー on the compared frame (optics::describe: radial and swing as the shader gets them)",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "radial": {
+          "type": "number",
+          "minimum": 0
+        },
+        "swing": {
+          "type": "number"
+        },
+        "focus": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": ["active", "radial", "swing", "focus"],
+      "additionalProperties": false
+    },
     "nightGain": {
       "type": "number",
       "description": "Mean display luma added by the bloom at night (high minus off)"
@@ -162,6 +186,21 @@
     "dayGain": {
       "type": "number",
       "description": "The same by day, with the sun out of the picture"
+    },
+    "blurEdgeRatio": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail at the picture's sides without the blur over with the strong blur, at 33 m/s"
+    },
+    "blurFocusChange": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Mean display luma the strong blur changes around the vanishing point"
+    },
+    "blurDashChange": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Mean display luma the strong blur changes on the cabin's instruments"
     },
     "height": {
       "type": "number"
@@ -386,6 +425,10 @@
         "bloom": {
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ during the run (--bloom; high when omitted)"
+        },
+        "blur": {
+          "enum": ["strong", "light", "off"],
+          "description": "画質 › ブラー during the run (--blur; light when omitted)"
         },
         "backend": {
           "enum": ["direct", "metal4"]
@@ -1376,7 +1419,7 @@
           "const": "info"
         }
       },
-      "required": ["nightGain", "dayGain", "backend"]
+      "required": ["nightGain", "dayGain", "blurEdgeRatio", "blurFocusChange", "blurDashChange", "backend"]
     },
     {
       "properties": {

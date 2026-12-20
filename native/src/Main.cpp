@@ -70,11 +70,62 @@ int verify(const Catalog& catalog) {
         return measure(lit, {0, 0, 1, 1}, 0).meanLuma - measure(plain, {0, 0, 1, 1}, 0).meanLuma;
     };
     const double nightGain = gain(23), dayGain = gain(13);
-    log("optics_verified", {{"nightGain", nightGain}, {"dayGain", dayGain}, {"backend", renderer.backend()}});
+    // The blur (motionBlur.ts) on one frame at 33 m/s, strong against off: the picture's edges lose
+    // detail while the vanishing point keeps its brightness, and from the driver's seat the
+    // instruments stay as they are. By day, so the edges have texture to lose.
+    const int strong = optics::blurIndex("strong"), still = optics::blurIndex("off");
+    if (strong < 0 || still < 0)
+        throw std::runtime_error("The blur row lost its strong or off option");
+    struct Moving {
+        Picture image;
+        std::optional<F2> focus;
+    };
+    auto moving = [&](int camera, int blur) {
+        game.camera = camera;
+        auto frame = game.frame();
+        frame.hour = 13;
+        frame.speed = 33;
+        frame.yawRate = 0;
+        frame.blurOn = true;
+        frame.effects.motionBlur = blur;
+        return Moving{renderer.draw(scene, city, frame, 960, 600, nullptr, true),
+                      optics::blurFor(frame, 960, 600).focus};
+    };
+    const auto chaseBlur = moving(0, strong), chaseSharp = moving(0, still);
+    const auto seatBlur = moving(1, strong), seatSharp = moving(1, still);
+    game.camera = 0;
+    if (!chaseBlur.focus)
+        throw std::runtime_error("The vanishing point ahead is out of the chase view");
+    const auto detail = [](const Picture& image, std::array<double, 4> rect) {
+        return measure(image, rect, 0).detail;
+    };
+    const std::array<double, 4> left{0, .3, .15, .7}, right{.85, .3, 1, .7};
+    const double sharpEdges = detail(chaseSharp.image, left) + detail(chaseSharp.image, right);
+    const double blurredEdges = detail(chaseBlur.image, left) + detail(chaseBlur.image, right);
+    const double edgeRatio = sharpEdges / std::max(blurredEdges, 1e-6);
+    const auto f = *chaseBlur.focus;
+    const std::array<double, 4> around{f.x - .04, f.y - .04, f.x + .04, f.y + .04};
+    const double focusChange = std::abs(measure(chaseBlur.image, around, 0).meanLuma -
+                                        measure(chaseSharp.image, around, 0).meanLuma);
+    const std::array<double, 4> dash{.38, .62, .62, .82};
+    const double dashChange =
+        std::abs(measure(seatBlur.image, dash, 0).meanLuma - measure(seatSharp.image, dash, 0).meanLuma);
+    log("optics_verified", {{"nightGain", nightGain},
+                            {"dayGain", dayGain},
+                            {"blurEdgeRatio", edgeRatio},
+                            {"blurFocusChange", focusChange},
+                            {"blurDashChange", dashChange},
+                            {"backend", renderer.backend()}});
     const bool brightens = nightGain > 0 && nightGain < .05;
     const bool quietByDay = std::abs(dayGain) <= 1. / 255;
     if (!brightens || !quietByDay)
         throw std::runtime_error("Bloom out of range at night or by day");
+    const bool smearsEdges = edgeRatio >= 1.15;
+    const bool keepsFocus = focusChange <= .02;
+    const bool keepsInstruments = dashChange <= 1. / 255;
+    if (!smearsEdges || !keepsFocus || !keepsInstruments)
+        throw std::runtime_error(
+            "Motion blur out of range at the edges, the vanishing point or the instruments");
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},
