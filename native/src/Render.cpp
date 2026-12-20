@@ -492,6 +492,9 @@ struct Renderer::Impl : gpu::Resources {
     void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
         probeHour = -1;
+        // A new city starts the sun's reading afresh: the last one was of another street.
+        const _Float16 none = 0;
+        sunSeen->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &none, sizeof(none));
         chunks.clear();
         constexpr int side = tokyo::sky::side;
         if (scene.coverage.size() != side * side)

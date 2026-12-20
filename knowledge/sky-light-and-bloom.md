@@ -6,11 +6,11 @@ tags: [rendering, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T04:55:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-20T10:21:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T10:41:00Z }
 verified:
-  - { by: "process:optics-api", at: 2026-12-20T10:20:18Z }
-  - { by: "process:compare-renderers-validation", at: 2026-12-20T10:19:28Z }
-  - { by: "process:drive-check", at: 2026-12-20T10:14:48Z }
+  - { by: "process:optics-api", at: 2026-12-20T10:39:27Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-20T10:40:43Z }
+  - { by: "process:drive-check", at: 2026-12-20T10:39:15Z }
   - { by: "process:optics-api", at: 2026-12-20T09:26:20Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-20T09:25:47Z }
   - { by: "process:drive-check", at: 2026-12-20T09:26:15Z }
@@ -252,7 +252,7 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
   - 探りは画面の外でも毎フレーム走らせ、0 に向けてならす（Web の measured = 0 と同じ。太陽が画面に戻ったとき、しばらく前の別の視点の値から始めない）。そのため postPasses は 1 つ増えた（高 11、低 9、なし 2。夜の灯りのゴーストがあると isolate でさらに 1）。Why not 画面にあるときだけ描く（レビューの提案）: 画面の外で 0 へ減らす処理が無くなり、戻ったときに古い値を読む。1 画素のパス 1 つなので残した。
   - dim と bright は Mac 固有の 0.7・0.94 × 空の円盤の項（Drive.metal の `sunDisc` = 16）で 11.2・15。円盤の芯の放射輝度は約 18。ハイビームの前照灯 10.07 より上なので、路上の灯りを太陽と読まない。Web の 30・300 は円盤が約 6·10⁴ の空のための値で使えない。雲と雨は空のシェーダーが円盤を暗くするので、測った値に入る。
   - 探りの輪 PROBE_RADIUS × TAP_RING = 0.0039 rad は、Mac の円盤が最大になる acos(0.99999) = 0.0045 rad の内側。`sunDisc` と `sunDiscEdge` は cmake が Drive.metal から読み、drive-tests の checkFlare が比べる（円盤を変えると落ちる）。
-  - **平滑化**: Web と同じく、測った値を `min(1, dt / SETTLE_S)`（SETTLE_S = 0.08 s、cmake で lensFlare.ts から読む）ずつ寄せる。1 × 1 を LoadActionLoad で開き、sunProbe がアルファにその割合を出して、パイプラインの混合（src·α + dst·(1 − α)）が前のフレームまでの値を残す。割合は Frame::flareSettle で、デスクトップの描画ループが前に見せたフレームからの時間（Web と同じく 0.1 s で頭打ちの実時間）から決める。capture・check-renderers・写真・ベンチマークは 1 フレームで描くので 1（生の値）。テクスチャは作ったときに 0 を書く（未定義の画素の NaN × 0 は NaN）。視点の切り替えや街の切り替えで値を戻すことはしない（Web も戻さない。街の切り替えは時間が掛かるので dt が SETTLE_S を超え、生の値になる）。Why not 混合の定数色: 両方のエンコーダーで設定が要る。アルファなら OpticsUniforms と一緒に両方の経路へ同じ値が届く。
+  - **平滑化**: Web と同じく、測った値を `min(1, dt / SETTLE_S)`（SETTLE_S = 0.08 s、cmake で lensFlare.ts から読む）ずつ寄せる。1 × 1 を LoadActionLoad で開き、sunProbe がアルファにその割合を出して、パイプラインの混合（src·α + dst·(1 − α)）が前のフレームまでの値を残す。割合は Frame::flareSettle で、デスクトップの描画ループの 1 周の時間（Web と同じく 0.1 s で頭打ちの実時間。描けなかった周や待機の周の時間は数えない）から決める。capture・check-renderers・写真・ベンチマークは Frame の既定の 1 で、どのフレームも生の値を書く。テクスチャは作ったときに 0 を書く（未定義の画素の NaN × 0 は NaN）。視点の切り替えで値を戻すことはしない（Web も戻さない）。街の切り替え（Renderer の setScene）では 0 に戻す（前の街の通りで測った値なので）。Why not 混合の定数色: 両方のエンコーダーで設定が要る。アルファなら OpticsUniforms と一緒に両方の経路へ同じ値が届く。
   - **訂正（2026-12-20、レビュー）**: 最初の版は平滑化が無く、「目立つかは見ていない」と書いていた。レビューで、保存済みタイルの 9 つの出発地から朝 7:00 に自動運転で 12 秒ずつ走った経路（計 6480 フレーム、1/60 s 間隔）に、地上 1.2 m で太陽を画面の中央に向けた合成の視点を置いて撮ると、押上の 549〜552 フレーム目で sunSeen が 0.985 → 0 → 0.571 → 1.0 と変わった（960 × 600。街灯の柱が太陽に重なった 1 フレームだけフレアが全部消える）。1 フレームで 0.4 以上変わる箇所はほかに 10 回あった。Web のならし方なら同じ 1 フレームの遮蔽で約 21% しか下がらない。平滑化を入れ、`out/drive --check` に「開けた太陽を読んだ後、建物に隠れた太陽を 60 Hz の 1 フレームだけ描くと sunSeen が 0.79（1 − 1/60/0.08）で、フレアはまだ描かれる」を足した。混合を外す（アルファを 1 にする）と sunSeen 0 で落ちることも確かめた。
 - **フレアの色と露出**: Web の tint は DirectionalLight の色 × 強さ ÷ 露出。Mac は空の円盤の色 `sunTint` (1, 0.76, 0.52) を MSL の定数に切り出して空とフレアで共有し、compose が `exposureAt(α)` で割る（resolve が掛ける露出と同じ）。CPU は cap（flareStrength(1, 標高, rain)）だけを渡す。Why not CPU で露出を割る: resolve の露出の式（0.91 + 0.68 × (1 − 昼)）を C++ に写すことになる。
 - **標高**: daylightAt の elevation（asin(sin t)）。Uniforms.sun の y は 0.16 で下を切ってあるので、それから求めると太陽が沈まない。標高 MEASURE_FROM（−1°）以下では測らない（Web と同じ）。描く強さの下限 DRAW_FROM（0.002）、露出の下限 EXPOSURE_FLOOR（0.001）、太陽の位置を投影する距離 SUN_POINT_DISTANCE（1000 m）も lensFlare.ts で名前を付けて export し、cmake で読む（最初の版は C++ と MSL に手で写していた。レビューで指摘）。
