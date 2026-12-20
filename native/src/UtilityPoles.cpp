@@ -278,9 +278,15 @@ class Planner {
         result.ends.push_back({line.drawn.first, line.drawn.last});
         const auto crossings = crossed(line, half);
         for (float station : poleStations(length, POLE_SPACING, fromReach, toReach)) {
+            // The centreline at the station before any shift. Why not the foot: it moves with the
+            // PLATEAU fit. Why not the shifted spot: the posts are planned only round the City's
+            // centre, so a rebuilt City can slide this pole 3 m and must not re-roll its equipment.
+            const uint32_t seed = hash32(seedAt(line.point(station)) ^ sideSalt[side > 0 ? 0 : 1]);
             std::optional<Skip> first;
+            float firstPushed = 0;
             bool stood = false;
-            for (float shift : SHIFTS) {
+            for (size_t k = 0; k < std::size(SHIFTS); ++k) {
+                const float shift = SHIFTS[k];
                 const float s = station + shift;
                 const bool off = s < END_MARGIN || s > length - END_MARGIN;
                 if (off)
@@ -299,22 +305,22 @@ class Planner {
                 const Point p = centre + out * across.value_or(lateral);
                 const float y = city.surfaceHeight(p);
                 // A street whose middle lies outside an undergrounded district still keeps the poles
-                // that would stand inside it off. Why not the Web planner's middle alone: a street here is
-                // cut at every junction (StreetChains.cpp), not where GSI's line ends, so which of its
-                // poles fall in a district would follow how the street happens to be cut.
+                // that would stand inside it off. Why not the Web planner's middle alone: a street here
+                // also joins the GSI lines that meet end to end (StreetChains.cpp), so it runs longer than
+                // the Web planner's pieces (GSI's lines cut at every junction, roads.ts splitAtJunctions),
+                // and its middle alone would leave more of its poles inside a district's box. The Web
+                // edition can leave a few there too, on a piece that crosses the box's edge.
                 const bool undergrounded = inDistrict(p);
                 const auto why = corner          ? std::optional<Skip>(Skip::Corner)
                                  : undergrounded ? std::optional<Skip>(Skip::District)
                                  : !across       ? std::optional<Skip>(Skip::Carriageway)
                                                  : blocked(p, -out, y, s, crossings);
                 if (why) {
+                    if (!first)
+                        firstPushed = across.value_or(lateral) - lateral;
                     first = first.value_or(*why);
                     continue;
                 }
-                // The centreline at the station before any shift. Why not the foot: it moves with the
-                // PLATEAU fit. Why not the shifted spot: the posts are planned only round the City's
-                // centre, so a rebuilt City can slide this pole 3 m and must not re-roll its equipment.
-                const uint32_t seed = hash32(seedAt(line.point(station)) ^ sideSalt[side > 0 ? 0 : 1]);
                 Site site;
                 site.p = p;
                 site.toRoad = -out;
@@ -327,13 +333,20 @@ class Planner {
                 site.transformer = random01(seed + golden) < TRANSFORMER_SHARE;
                 site.closure = random01(seed + golden * 2) < CLOSURE_SHARE;
                 site.band = bandOf(line, s, fromReach, toReach, road.envelope(), seed);
+                site.pushed = across.value_or(lateral) - lateral;
+                site.shift = int(k);
                 placed.add(int(result.poles.size()), p, p);
                 result.poles.push_back(site);
                 stood = true;
                 break;
             }
-            if (!stood)
-                ++result.skipped[size_t(first.value_or(Skip::Clearance))];
+            if (stood)
+                continue;
+            const auto why = first.value_or(Skip::Clearance);
+            ++result.skipped[size_t(why)];
+            const float d = line.drawnAt(station);
+            const Point foot = line.drawn.sample(d) + left(line.drawn.direction(d)) * (float(side) * lateral);
+            result.bare.push_back({foot, seed, why, firstPushed});
         }
     }
 
@@ -452,7 +465,7 @@ void install(City& city, float radius) {
         for (int k = 0; k < 8; ++k) {
             const Point a = site.p + heading(pi / 8 + float(k) * pi / 4) * corner;
             const Point b = site.p + heading(pi / 8 + float(k + 1) * pi / 4) * corner;
-            city.addWall(a, b, site.foot - .3f, site.foot + height);
+            city.addWall(a, b, site.foot - SUNK, site.foot + height);
         }
         transformers += int(site.transformer);
         closures += int(site.closure);

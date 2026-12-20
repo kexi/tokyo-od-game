@@ -341,20 +341,19 @@ std::optional<Json> poleView(const City& city, const poles::Site& site) {
 }
 // The 電柱 round `center`: how many, their bands and equipment, the reasons the plan left stations
 // bare (over the whole plan), and three counts the Web rules keep at zero (a pole in a district whose
-// wires went underground, beside an arterial, on a signalled crossing's walking line). `sites` lists
-// every planned pole on the earth's fixed frame, so two Cities built round different centres can be
-// compared pole by pole round their `center`s (cm, as the sites).
-Json auditPoles(const City& city, Point center, float radius, size_t limit) {
+// wires went underground, beside an arterial, on a signalled crossing's walking line). With `withSites`,
+// `sites` lists every planned pole and `bare` every station left without one on the earth's fixed
+// frame, so two Cities built round different centres can be compared pole by pole round their
+// `center`s (cm, as the sites). Why not always: 1,800 rows at 高円寺 that only that comparison reads.
+Json auditPoles(const City& city, Point center, float radius, size_t limit, bool withSites) {
     const auto& street = city.street;
     const auto& plan = street.utility;
     int total = 0, transformers = 0, closures = 0, inDistrict = 0, onArterial = 0, onWalkLeg = 0;
     std::array<int, 5> bands{};
     vector<std::pair<float, size_t>> nearby;
     const float walker = poles::radiusGround + pedestrianRadius;
-    auto sites = Json::array();
     for (size_t i = 0; i < plan.poles.size(); ++i) {
         const auto& site = plan.poles[i];
-        sites.push_back({std::lround(site.p.x * 100), std::lround(site.p.z * 100), site.seed});
         const float gap = distance(site.p, center);
         if (gap > radius)
             continue;
@@ -412,22 +411,33 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit) {
         banded[poles::name(band)] = bands[size_t(band)];
     for (size_t i = 0; i < size_t(poles::Skip::Count); ++i)
         skipped[poles::name(poles::Skip(i))] = plan.skipped[i];
-    return {{"total", total},
-            {"banded", total - bands[size_t(poles::Band::None)]},
-            {"bandReasons", banded},
-            {"transformers", transformers},
-            {"closures", closures},
-            {"planned", plan.poles.size()},
-            {"skipped", skipped},
-            {"inDistrict", inDistrict},
-            {"onArterial", onArterial},
-            {"onWalkLeg", onWalkLeg},
-            {"items", std::move(items)},
-            {"center", {std::lround(city.center.x * 100), std::lround(city.center.z * 100)}},
-            {"sites", std::move(sites)}};
+    const auto cm = [](float v) { return std::lround(v * 100); };
+    Json out{{"total", total},
+             {"banded", total - bands[size_t(poles::Band::None)]},
+             {"bandReasons", banded},
+             {"transformers", transformers},
+             {"closures", closures},
+             {"planned", plan.poles.size()},
+             {"skipped", skipped},
+             {"inDistrict", inDistrict},
+             {"onArterial", onArterial},
+             {"onWalkLeg", onWalkLeg},
+             {"items", std::move(items)},
+             {"center", {cm(city.center.x), cm(city.center.z)}}};
+    if (!withSites)
+        return out;
+    auto sites = Json::array(), bare = Json::array();
+    for (const auto& site : plan.poles)
+        sites.push_back({cm(site.p.x), cm(site.p.z), site.seed, cm(site.pushed), site.shift});
+    for (const auto& station : plan.bare)
+        bare.push_back(
+            {cm(station.p.x), cm(station.p.z), station.seed, int(station.why), cm(station.pushed)});
+    out["sites"] = std::move(sites);
+    out["bare"] = std::move(bare);
+    return out;
 }
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
-                 const string& filter) {
+                 const string& filter, bool poleSites) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
     vector<std::pair<float, size_t>> nearest;
@@ -512,7 +522,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"closePairs", close},
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
             {"furniture", auditFurniture(city, center, radius, limit, filter)},
-            {"poles", auditPoles(city, center, radius, limit)},
+            {"poles", auditPoles(city, center, radius, limit, poleSites)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
@@ -1303,7 +1313,8 @@ Json Automation::execute(const Json& request) {
             scene = std::make_unique<Scene>(*city, catalog, materials, Scene::Usage::Inspect);
         }
         result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
-                                            request.value("limit", 30u), request.value("furnitureKind", ""));
+                                            request.value("limit", 30u), request.value("furnitureKind", ""),
+                                            request.value("poleSites", false));
         return result;
     }
     if (op == "expect" || op == "until") {

@@ -402,7 +402,8 @@ struct GpuDriven::Impl {
                                                 [&](const Joint& part) { return key == part.name; });
             const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
             const bool faceCamera = cabin || key == "arrow";
-            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (faceCamera || lens ? 0 : sunPass);
+            const bool shadowless = faceCamera || lens || key == poles::farModel;
+            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (shadowless ? 0 : sunPass);
             meshTable.emplace(key, models.append(mesh, mask));
         }
         for (auto& slot : slots)

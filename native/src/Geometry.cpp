@@ -691,22 +691,26 @@ class Builder {
     // and closure where it carries them, beyond it the far model alone, with no band (POLE_LOD.full).
     // Why not bake the far poles into the chunks: they would overlap the near parts at every distance
     // and lose their arms. The far ones reach the planned radius plus the recentring, so a pole planned
-    // at the edge still shows from the last centre before the next.
+    // at the edge still shows from the last centre before the next. One model at a time, all the poles
+    // through: objectsFor finds a model's group once per run of props. Why not each pole's parts
+    // together: every prop would then start a new run and search the map again.
     void utilityPoles() {
         using namespace poles;
-        // Platform.cpp rebuilds the City once the car is 238 m from its centre.
-        constexpr float recentre = 240;
-        for (const auto& site : city.street.utility.poles) {
-            const auto m = pose(site.p, site.foot, yawOf(site.toRoad));
-            prop("utilityPoleFar", m, site.p, height, PLAN_RADIUS + recentre, rgb(0xffffff), LOD_near);
-            prop("utilityPole", m, site.p, height, LOD_near);
-            if (site.band != Band::None)
-                prop("utilityPoleBand", m, site.p, height, LOD_near);
-            if (site.transformer)
-                prop("utilityPoleTransformer", m, site.p, height, LOD_near);
-            if (site.closure)
-                prop("utilityPoleClosure", m, site.p, height, LOD_near);
-        }
+        const auto& sites = city.street.utility.poles;
+        vector<Mat> poses;
+        poses.reserve(sites.size());
+        for (const auto& site : sites)
+            poses.push_back(pose(site.p, site.foot, yawOf(site.toRoad)));
+        const auto each = [&](const string& model, float range, float from, auto carries) {
+            for (size_t i = 0; i < sites.size(); ++i)
+                if (carries(sites[i]))
+                    prop(model, poses[i], sites[i].p, height, range, rgb(0xffffff), from);
+        };
+        each(farModel, PLAN_RADIUS + recentreDistance, LOD_near, [](const Site&) { return true; });
+        each("utilityPole", LOD_near, 0, [](const Site&) { return true; });
+        each("utilityPoleBand", LOD_near, 0, [](const Site& s) { return s.band != Band::None; });
+        each("utilityPoleTransformer", LOD_near, 0, [](const Site& s) { return s.transformer; });
+        each("utilityPoleClosure", LOD_near, 0, [](const Site& s) { return s.closure; });
     }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
         const float half = r.deckSpan() * .5f;
@@ -966,7 +970,7 @@ class Builder {
         Ring planted;
         auto place = [&](Point p, float height, float crown) {
             const auto key = seedAt(p);
-            if (distance(p, city.center) > 710)
+            if (distance(p, city.center) > furnitureRadius)
                 return;
             auto match = city.graph.locate(p, 22);
             if (!match)

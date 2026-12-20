@@ -33,7 +33,13 @@ enum class Band { None, Corner, Narrow, Bend, Other };
 // How far round the City's centre the poles are planned (m): the street trees' reach (Geometry.cpp),
 // the farthest any street furniture is planned. Why not the Web edition's far poles to 1,400 m: the Mac
 // edition builds the whole City at once (City.cpp), and the near poles end at LOD_near anyway.
-inline constexpr float PLAN_RADIUS = 710;
+inline constexpr float PLAN_RADIUS = furnitureRadius;
+// The far model: drawn beyond LOD_near alone, and like the Web edition's far poles casting no shadow
+// (utilityPoles.ts makeMeshes), so the renderers leave it out of the sun's pass.
+inline constexpr const char* farModel = "utilityPoleFar";
+// How deep the shaft goes on into the ground (scripts/blender/utility_pole.py), so a sloping pavement
+// never shows its end; the wall round it starts as deep (install()).
+inline constexpr float SUNK = .3f;
 
 struct Site {
     // The pole's axis on the ground, and the unit vector from it towards the carriageway (the 腕金).
@@ -46,10 +52,25 @@ struct Site {
     uint32_t seed = 0;
     bool transformer = false, closure = false;
     Band band = Band::None;
+    // How far behind the GSI-based edge PLATEAU's 車道部 moved the foot (m, offRoadway), and which of
+    // SHIFTS along the street it took: what a City rebuilt round another centre may undo.
+    float pushed = 0;
+    int shift = 0;
+};
+// A station that took no pole: where its unshifted foot would stand on the GSI-based edge, its seed,
+// why (the first reason over the shifts), and how far PLATEAU's 車道部 had moved the foot that met it.
+struct Bare {
+    Point p;
+    uint32_t seed = 0;
+    Skip why = Skip::Clearance;
+    float pushed = 0;
 };
 
 struct Plan {
     vector<Site> poles;
+    // The stations of the streets walked one by one that took no pole. A street dropped whole (an
+    // arterial, a district's, a bridge) counts in `skipped` alone.
+    vector<Bare> bare;
     // The graph nodes at the start and the end of each street the poles stand along.
     vector<std::array<int, 2>> ends;
     std::array<int, size_t(Skip::Count)> skipped{};
@@ -75,7 +96,8 @@ vector<float> poleStations(float length, float spacing, float fromReach, float t
 // the centre, moves a foot out behind its edge rather than taking it away. Whether a station takes a
 // pole still follows what the City has planned round its centre: the posts and crossings slide a pole
 // along its street (its seed stays), and the buildings and kerb cuts decide whether a foot is free, so a
-// City rebuilt round another centre can gain or lose the odd pole (knowledge/utility-poles.md).
+// City rebuilt round another centre can gain or lose the odd pole, most of them where it first reads
+// PLATEAU's 車道部 and the foot moved out behind it meets a building (knowledge/utility-poles.md).
 Plan plan(const City& city, const StreetPlan& street, float radius);
 // Plans the poles of `city` into city.street, each a post of kind "utilityPole" (so the kerbside and
 // the street trees keep off it and the street audit sees it) and a wall round its foot, and logs

@@ -1281,7 +1281,7 @@
     },
     "poleAudit": {
       "type": "object",
-      "description": "電柱 within the radius (counts and nearest items), the reasons the whole plan left stations bare, and every planned pole as [x cm, z cm, seed] on the fixed frame.",
+      "description": "電柱 within the radius (counts and nearest items), the reasons the whole plan left stations bare, and with poleSites every planned pole and every bare station on the fixed frame.",
       "properties": {
         "total": {
           "type": "integer",
@@ -1408,10 +1408,23 @@
         },
         "sites": {
           "type": "array",
+          "description": "Every planned pole as [x cm, z cm, seed, cm PLATEAU's 車道部 moved the foot out, index of the shift along the street].",
           "items": {
             "type": "array",
-            "minItems": 3,
-            "maxItems": 3,
+            "minItems": 5,
+            "maxItems": 5,
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "bare": {
+          "type": "array",
+          "description": "Every station of the streets walked one by one that took no pole, as [x cm, z cm, seed, reason, cm PLATEAU's 車道部 moved the foot that met the reason], the reason indexing the keys of skipped in their order.",
+          "items": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
             "items": {
               "type": "integer"
             }
@@ -1430,8 +1443,7 @@
         "onArterial",
         "onWalkLeg",
         "items",
-        "center",
-        "sites"
+        "center"
       ],
       "additionalProperties": false
     },

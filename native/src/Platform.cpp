@@ -158,7 +158,7 @@ struct Journey {
             }
         }
         const auto loc = game.position();
-        const bool moving = distance(loc, game.city->center) > 238;
+        const bool moving = distance(loc, game.city->center) > recentreDistance;
         // Tokyo's current time rebuilds every 5 minutes; a preset or the start-up region at once.
         // A new day rebuilds too: the weekday's regulations are baked into the city.
         const auto now = game.moment();

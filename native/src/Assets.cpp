@@ -258,7 +258,7 @@ Assets::Assets(const Catalog& catalog) {
     utility.part("utilityPoleBand", "PoleBand");
     utility.part("utilityPoleTransformer", "PoleTransformer");
     utility.part("utilityPoleClosure", "PoleClosure");
-    utility.part("utilityPoleFar", "PoleFar");
+    utility.part(poles::farModel, "PoleFar");
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
@@ -386,20 +386,33 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
                 const Materials& materials) {
     objects.clear();
     const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
+    // The group and the tree test of the model the previous prop drew. Props of one model come in runs
+    // (Geometry.cpp lays the 電柱 out a model at a time), so most props reuse them. Why not look every
+    // prop up in the map: with the far 電柱 that was 1,300 and more string-keyed searches a frame, most
+    // of what the poles added to the CPU's frame (knowledge/utility-poles.md).
+    const string* runModel = nullptr;
+    std::pmr::vector<Object>* group = nullptr;
+    bool tree = false;
     for (const auto& prop : scene.props) {
         const float gap = squared(eye - prop.p);
         const bool outside = gap > prop.range * prop.range || gap < prop.from * prop.from;
         if (outside)
             continue;
-        const bool tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
-                          prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");
+        const bool sameRun = runModel && prop.model == *runModel;
+        if (!sameRun) {
+            runModel = &prop.model;
+            tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
+                   prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");
+            // Placement::modelAt depends on the model and the hour alone, both fixed for the run.
+            group = &objects[prop.modelAt(frame.hour)];
+        }
         if (tree && frame.showCar && !frame.cockpit &&
             frame.camera.eye.y < prop.object.transform.columns[3].y + prop.radius + 3) {
             const auto line = nearest(prop.p, eye, frame.car.p);
             if (distance(prop.p, line) < clamp(prop.radius * .29f, 1.35f, 4.f))
                 continue;
         }
-        objects[prop.modelAt(frame.hour)].push_back(prop.object);
+        group->push_back(prop.object);
     }
     if (frame.showCar)
         addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);

@@ -502,6 +502,10 @@
           "type": "boolean",
           "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
         },
+        "poleSites": {
+          "type": "boolean",
+          "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
+        },
         "furnitureKind": {
           "enum": [
             "vending",

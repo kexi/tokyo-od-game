@@ -248,6 +248,9 @@ void checkClearances() {
                 std::none_of(built.poles.begin(), built.poles.end(),
                              [&](const auto& s) { return plain->inBuilding(s.p, 0); }),
             "a station built on all along gets no pole (none is pushed onto the road edge)");
+    require(built.bare.size() == 1 && built.bare[0].why == poles::Skip::Building &&
+                built.bare[0].seed == free[2].seed && distance(built.bare[0].p, free[2].p) < .01f,
+            "the bare station is listed with its seed, its unshifted foot and why it took no pole");
 
     Road viaduct = street({free[4].p.x - koenji.x, -60}, {free[4].p.x - koenji.x, 60}, 16);
     viaduct.deck = viaduct.bridge = true;
@@ -293,12 +296,19 @@ void checkClearances() {
                                    (&s == &pushed[7] || std::abs(offset(s) - lateral) < .01f);
                         }),
         "a pole on PLATEAU's carriageway moves out behind its edge, keeping its seed, and the others stay");
+    require(std::abs(pushed[7].pushed - (1 + poles::POLE_SETBACK)) < .05f &&
+                std::all_of(pushed.begin(), pushed.end(),
+                            [&](const auto& s) { return &s == &pushed[7] || s.pushed == 0; }),
+            "the plan tells how far PLATEAU's carriageway moved each foot out");
     const auto wide = paved(float(rules::REACH_OUT) + 1);
     const auto beyond = planOf(*wide);
     require(beyond.poles.size() == free.size() - 1 && beyond.count(poles::Skip::Carriageway) == 1 &&
                 std::none_of(beyond.poles.begin(), beyond.poles.end(),
                              [&](const auto& s) { return wide->surfaceAt(s.p).has_value(); }),
             "no pole stands on PLATEAU's carriageway reaching more than REACH_OUT past the foot");
+    require(beyond.bare.size() == 1 && beyond.bare[0].why == poles::Skip::Carriageway &&
+                beyond.bare[0].seed == free[7].seed,
+            "the station PLATEAU's carriageway took is listed bare with the carriageway as its reason");
 }
 
 // The Mac edition's own reasons a foot cannot take a pole (UtilityPoles.cpp blocked()), each alone in
@@ -653,6 +663,11 @@ void checkPoleCity(const Catalog& catalog) {
                     city->blocked(p, foot + poles::height - .1f, r + .01f) &&
                     !city->blocked(p, foot + poles::height + .1f, r + .01f),
                 "a wall stands round the pole's foot, touching it, from the ground to its top");
+        const auto round = std::count_if(city->walls.begin(), city->walls.end(), [&](const auto& wall) {
+            return distance(p, nearest(p, wall.a, wall.b)) < r + .01f &&
+                   std::abs(wall.bottom - (foot - poles::SUNK)) < 1e-4f;
+        });
+        require(round == 8, "its eight walls start as deep as the shaft goes into the ground");
     }
 
     // A car heading at the pole across the pavement stops at it; one along the street does not, on the
@@ -695,12 +710,12 @@ void checkPoleCity(const Catalog& catalog) {
     const auto [bottom, top] = span("utilityPole");
     const auto [far0, far1] = span("utilityPoleFar");
     const auto [band0, band1] = span("utilityPoleBand");
-    // The shaft goes on 0.3 m into the ground, so a sloping pavement never shows its end; the wall round
+    // The shaft goes on SUNK into the ground, so a sloping pavement never shows its end; the wall round
     // it (install()) starts as deep.
-    const auto sunk = [](float y) { return y <= 0 && y >= -.31f; };
+    const auto sunk = [](float y) { return std::abs(y + poles::SUNK) < .01f; };
     require(sunk(bottom) && sunk(far0) && std::abs(top - poles::height) < .1f &&
                 std::abs(far1 - poles::height) < .1f,
-            "the glb's pole stands from the ground to pole.json's height, near and far alike");
+            "the glb's pole stands from SUNK under the ground to pole.json's height, near and far alike");
     require(band0 >= poles::band_from - .01f && band1 <= poles::band_to + .01f,
             "the band lies between pole.json's band.from and band.to");
 
@@ -734,5 +749,17 @@ void checkPoleCity(const Catalog& catalog) {
                         placed("utilityPoleClosure", site.p) == int(near && site.closure),
                     "the band and the equipment show only near, on the poles that carry them");
         }
+        // The model's +Z is the 腕金's long side and the closure: towards the carriageway, the
+        // transformer behind it over the pavement.
+        for (const auto& [key, group] : objects)
+            for (const auto& object : group) {
+                const Point at{object.transform.columns[3].x, object.transform.columns[3].z};
+                const auto site = std::find_if(sites.begin(), sites.end(),
+                                               [&](const auto& s) { return distance(s.p, at) < .01f; });
+                if (site == sites.end())
+                    continue;
+                const auto z = unit(Point{object.transform.columns[2].x, object.transform.columns[2].z});
+                require(distance(z, site->toRoad) < 1e-3f, "every pole part faces its arm towards the road");
+            }
     }
 }
