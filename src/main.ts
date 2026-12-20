@@ -1622,6 +1622,15 @@ async function main(): Promise<void> {
     // columns stood in the avenues' lanes (Mac, 2026-12-19).
     streetAt: (x, z) =>
       (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+    // The street an embankment is measured from (railEmbankmentPlan.ts E1): one running along the
+    // track (within 45°), on the ground. Why not every carriageway: a street crossing under the
+    // embankment is drawn over its hump (2704 トンネル, roads.ts), so its level there is the hump's.
+    streetAlongAt: (x, z, ux, uz) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), 0) ?? []).some(
+        ({ seg, dir }) => !seg.line.tunnel && Math.abs(dir.x * ux + dir.z * uz) >= Math.SQRT1_2,
+      ),
+    // ?embankments=off: ground tracks are not drawn on embankments (the before/after of the rule).
+    embankments: new URLSearchParams(location.search).get("embankments") !== "off",
     // The monorail's timetable (railViaducts.trains) runs on the game clock.
     clock: () => env.nowMs(),
   });
@@ -8692,6 +8701,8 @@ async function main(): Promise<void> {
         rooftops,
         streetLights,
         utilityPoles,
+        // The railway viaducts and embankments (lastPlan / lastEmbankments: the QA's counts and probes).
+        railViaducts,
         signboards,
         streetTrees,
         orbis,

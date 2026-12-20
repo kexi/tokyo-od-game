@@ -879,6 +879,19 @@ export const LOG_EVENTS = {
     overRail: count,
     underRoof: count,
     crossingsGuessed: count,
+    /**
+     * The embankments (railEmbankmentPlan.ts, rules E1–E3): ground tracks drawn on one, their drawn
+     * samples, those with a retaining wall, outer sides with no room for a wall off the street, places
+     * a street crossing the track broke one, and the planning's ms. Absent under ?embankments=off.
+     */
+    embankmentTracks: count.optional(),
+    embankmentSamples: count.optional(),
+    wallSamples: count.optional(),
+    wallsOffStreets: count.optional(),
+    streetGaps: count.optional(),
+    /** Samples over the rise left out because ground within reach is over the formation (a cliff's foot). */
+    overtopped: count.optional(),
+    embankmentMs: z.number().optional(),
   }),
   /**
    * The monorail's trains were put on a build's tracks (monorailTrains.ts): the joined routes, the
