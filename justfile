@@ -154,6 +154,12 @@ check-mac-optics: build-mac
     @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/optics.jsonl -DLOG=.qa/mac/optics/latest.jsonl -DIMAGE=ON -P native/tests/CheckOptics.cmake
 
+# 同梱の地図で街路樹を 6 日付撮り、1 月の落葉（影ごと畳む）・6 月の緑・11 月のいちょうの黄を画素で検査する
+check-mac-seasons: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
@@ -208,7 +214,7 @@ measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
     @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac check-mac-optics
+check-mac: test-mac lint-mac check-mac-optics check-mac-seasons
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 

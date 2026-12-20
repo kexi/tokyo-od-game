@@ -345,6 +345,17 @@
       "minimum": 0,
       "description": "Species named in data/trees/meta.json."
     },
+    "treesDressed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Street trees whose leaves of the day were worked out for a renderer's frame slot (tree_dresses)."
+    },
+    "dayOfYear": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 364,
+      "description": "Days since 1 January, 29 February counting as 1 March (season::dayOfYear)."
+    },
     "unknown": {
       "type": "integer",
       "minimum": 0,
@@ -1145,6 +1156,17 @@
         }
       },
       "required": ["chunks", "triangles", "props", "treesPlanted", "treesWithoutModel"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["tree_dresses"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["treesDressed", "dayOfYear", "durationUs"]
     },
     {
       "properties": {

@@ -1,6 +1,7 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
 #include "Optics.hpp"
+#include "TreeRules.hpp"
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -125,6 +126,8 @@ vector<string> creditLines(const Catalog& catalog) {
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
+        rules::trees::surveyCredit,
+        rules::trees::surveyChanges,
         "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
         "に各ライセンスを収録",
         "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
