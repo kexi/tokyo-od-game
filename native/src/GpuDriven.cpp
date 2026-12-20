@@ -201,8 +201,13 @@ struct FrameSlot {
     Ref<ResidencySet> resident;
     std::array<Recording, 3> recording;
     std::array<View, viewCount> views;
-    Ref<MTL4::ArgumentTable> culling, resolve;
-    Ref<Buffer> globals, lights, grid, stats, streams, batches, instances, visible, textures, counts;
+    Ref<MTL4::ArgumentTable> culling, resolve, prefilter;
+    // One table per bloom level it reads, written only when the chain is reallocated: the down
+    // and up passes read level i, the compose reads the mode's first level beside the frame.
+    // Why not rebind one table per pass each frame: that is ten table writes a frame for bindings
+    // that change only on a resize.
+    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, compose;
+    Ref<Buffer> globals, lights, grid, stats, streams, batches, instances, visible, textures, counts, optics;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
     std::optional<Instances> groups;
     size_t instanceCapacity = 0, commandCapacity = 0;
@@ -263,6 +268,12 @@ struct FrameSlot {
             rec.create(device);
         culling = table(device, 12, 0);
         resolve = table(device, 2, 2);
+        prefilter = table(device, 3, 1);
+        for (auto& level : levels)
+            level = table(device, 1, 1);
+        for (auto& sum : compose)
+            sum = table(device, 3, 2);
+        optics = shared(device, sizeof(OpticsUniforms), "Optics parameters");
         for (auto& view : views)
             view.arguments = table(device, 8, 0);
         textures = shared(device, 5 * sizeof(ResourceID), "City texture handles");
@@ -444,13 +455,15 @@ struct GpuDriven::Impl {
              {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
               city.bounds.get(), slot.globals.get(), slot.lights.get(), slot.grid.get(), slot.stats.get(),
               slot.streams.get(), slot.batches.get(), slot.instances.get(), slot.visible.get(),
-              slot.textures.get(), slot.counts.get()})
+              slot.textures.get(), slot.counts.get(), slot.optics.get()})
             set->addAllocation(buffer);
         for (auto* texture :
              {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get(),
-              r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(), r.rearDepth.get()})
+              r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(), r.rearDepth.get(), r.lit.get()})
             if (texture && texture->storageMode() != StorageModeMemoryless)
                 set->addAllocation(texture);
+        for (const auto& level : r.bloom)
+            set->addAllocation(level.get());
         set->addAllocation(r.output.get());
 
         auto* textures = mapped<ResourceID>(slot.textures.get());
@@ -487,9 +500,18 @@ struct GpuDriven::Impl {
             args->setAddress(slot.lights->gpuAddress() + offsetof(Lighting, contacts), 4);
         }
         slot.resolve->setAddress(slot.globals->gpuAddress(), 1);
-        slot.resolve->setTexture(r.color->gpuResourceID(), 0);
+        slot.resolve->setTexture(r.lit->gpuResourceID(), 0);
+        slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
+        slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
+        slot.prefilter->setTexture(r.color->gpuResourceID(), 0);
+        for (size_t i = 0; i < r.bloom.size(); ++i) {
+            slot.levels[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.compose[i]->setAddress(slot.optics->gpuAddress(), 2);
+            slot.compose[i]->setTexture(r.color->gpuResourceID(), 0);
+            slot.compose[i]->setTexture(r.bloom[i]->gpuResourceID(), 1);
+        }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 3;
+        return 12 + 5 * viewCount + 3 + 3 + 3 + 4 * r.bloom.size();
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -609,7 +631,24 @@ struct GpuDriven::Impl {
         slot.stamp(buffer, 4);
         buffer->endCommandBuffer();
     }
-    void primary(FrameSlot& slot, const ActiveViews& active, const Destination& output) const {
+    // A full-screen pass reading the previous one's output. Metal 4 does not track the render
+    // targets sampled through argument tables, so each pass waits for the fragments before it.
+    static void fullscreen(MTL4::CommandBuffer* buffer, Texture* destination, RenderPipelineState* state,
+                           MTL4::ArgumentTable* arguments, const char* label, bool accumulate = false) {
+        auto desc = pass(destination);
+        if (accumulate)
+            desc->colorAttachments()->object(0)->setLoadAction(LoadActionLoad);
+        auto* enc = buffer->renderCommandEncoder(desc.get());
+        enc->setLabel(str(label));
+        enc->barrierAfterQueueStages(StageFragment, StageFragment, MTL4::VisibilityOptionDevice);
+        enc->setRenderPipelineState(state);
+        enc->setArgumentTable(arguments, RenderStageFragment);
+        enc->drawPrimitives(PrimitiveTypeTriangle, 0, 3);
+        enc->endEncoding();
+    }
+    // Returns the full-screen passes drawn between the city and the resolve (FrameStats.postPasses).
+    uint64_t primary(FrameSlot& slot, const ActiveViews& active, const Destination& output,
+                     const optics::BloomMode& mode) const {
         auto* buffer = slot.recording[encodeColor].begin(slot.resident.get());
         if (output.drawable)
             buffer->useResidencySet(output.drawable->layer()->residencySet());
@@ -618,16 +657,27 @@ struct GpuDriven::Impl {
                       multisample ? r.color.get() : nullptr);
         render(buffer, p.get(), slot, active, mainView, "Atmosphere and city");
         slot.stamp(buffer, 5);
-        auto final = pass(output.color);
-        auto* enc = buffer->renderCommandEncoder(final.get());
-        enc->setLabel(str("Optics and instruments"));
-        enc->barrierAfterQueueStages(StageFragment, StageFragment, MTL4::VisibilityOptionDevice);
-        enc->setRenderPipelineState(r.post.get());
-        enc->setArgumentTable(slot.resolve.get(), RenderStageFragment);
-        enc->drawPrimitives(PrimitiveTypeTriangle, 0, 3);
-        enc->endEncoding();
+        // The same passes in the same order as the direct path (Render.cpp), counted as drawn.
+        uint64_t passes = 0;
+        auto post = [&](Texture* destination, RenderPipelineState* state, MTL4::ArgumentTable* arguments,
+                        const char* label, bool accumulate = false) {
+            fullscreen(buffer, destination, state, arguments, label, accumulate);
+            ++passes;
+        };
+        const auto first = size_t(optics::firstLevel(mode));
+        const auto last = first + size_t(mode.levels) - 1;
+        if (mode.levels > 0) {
+            post(r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(), "Bloom prefilter");
+            for (size_t i = first; i < last; ++i)
+                post(r.bloom[i + 1].get(), r.bloomDown.get(), slot.levels[i].get(), "Bloom down");
+            for (size_t i = last; i > first; --i)
+                post(r.bloom[i - 1].get(), r.bloomUp.get(), slot.levels[i].get(), "Bloom up", true);
+        }
+        post(r.lit.get(), r.compose.get(), slot.compose[first].get(), "Bloom compose");
+        fullscreen(buffer, output.color, r.post.get(), slot.resolve.get(), "Optics and instruments");
         slot.stamp(buffer, 6);
         buffer->endCommandBuffer();
+        return passes;
     }
 };
 
@@ -642,8 +692,8 @@ void GpuDriven::setScene(CityBuffers buffers) {
     impl->setScene(std::move(buffers));
 }
 void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const Frame& frame,
-                       Uniforms globals, const Destination& output, bool refresh, F3 probeCenter,
-                       FrameStats& stats) {
+                       Uniforms globals, const OpticsUniforms& lens, const Destination& output, bool refresh,
+                       F3 probeCenter, FrameStats& stats) {
     auto& p = *impl;
     auto& slot = p.slots.at(index);
     const auto& objects = slot.prepare(p.r, scene, city, frame);
@@ -685,12 +735,17 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
         for (size_t face = 0; face < 6; ++face)
             writeView(firstFace + face, reflection(globals, probeCenter, int(face)), cubePass);
 
+    // Written in place in this slot's shared buffer, which no frame in flight reads.
+    *mapped<OpticsUniforms>(slot.optics.get()) = lens;
+    const auto& mode = optics::bloomMode(frame.effects.bloom);
+
     slot.startTimers(p.r.device.get(), stats.timestamps);
     stats.tableWrites = p.bind(slot, output);
+    uint64_t postPasses = 0;
     p.auxiliary.record([&] { p.secondary(slot, active); },
                        [&] {
                            p.cull(slot, active);
-                           p.primary(slot, active, output);
+                           postPasses = p.primary(slot, active, output, mode);
                        });
     std::array<MTL4::CommandBuffer*, 3> commands{};
     for (size_t i = 0; i < commands.size(); ++i)
@@ -700,7 +755,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.workers = 2;
     stats.candidates = active.chunks + active.batches;
     stats.executions = active.count();
-    stats.bindings = active.count() + 2;
+    stats.postPasses = postPasses;
+    stats.bindings = active.count() + 2 + postPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }
 void GpuDriven::finish(size_t index, FrameStats& stats) {

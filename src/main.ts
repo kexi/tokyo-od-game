@@ -101,6 +101,8 @@ import { COLUMN_SIDE } from "./world/railViaductAssumptions";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { StreetTrees } from "./world/streetTrees";
+import { WoodsTiles } from "./world/woodsData";
+import { planWoodTreesSteps, WOOD_REACH } from "./world/woodTrees";
 import { StreetTreeTiles } from "./world/streetTreeData";
 import { sightLines } from "./world/streetTreePlan";
 import { dayOfYear } from "./world/streetTreeSeason";
@@ -157,7 +159,7 @@ import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
-import { WideMap } from "./game/wideMap";
+import { WIDE_SPOT_STYLE, WideMap } from "./game/wideMap";
 import { Missions } from "./game/missions";
 import { PoiField } from "./game/pois";
 import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
@@ -497,6 +499,20 @@ const DEAD_END_WARN_M = 200;
 const DEAD_END_STOP_REACH_M = 30;
 /** How long the car stands at an end wall before it is put on a street (ms, assumed). */
 const DEAD_END_STOP_MS = 2500;
+/** A wood's tree keeps this off a street's carriageway (m): an OSM wood drawn over the road's edge. */
+const WOOD_STREET_CLEAR_M = 1.5;
+
+/** Whether (x, z) is inside the ring of [x, z] points (even–odd). */
+function isInRing(ring: ReadonlyArray<readonly [number, number]>, x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+    const [xi, zi] = ring[i];
+    const [xk, zk] = ring[k];
+    const isCrossing = zi > z !== zk > z && x < ((xk - xi) * (z - zi)) / (zk - zi) + xi;
+    if (isCrossing) inside = !inside;
+  }
+  return inside;
+}
 
 /** A speed in m/s as km/h to 0.1 (the accident line's Δv). */
 const kmh1 = (ms: number) => Math.round(ms * 36) / 10;
@@ -767,7 +783,18 @@ async function main(): Promise<void> {
     const hit = expressway.tunnelAt(g.lat, g.lon, g.h);
     return hit ? Math.min(1, hit.depthM / 40) : 0;
   };
-  const buildings = new Buildings(scene, world, camera, renderer, frame);
+  // The near town's walls reach down to the drawn ground where it is lower than their base
+  // (buildingFeet.ts). ?feet=off leaves the boxes at PLATEAU's base: the A/B of the pictures and the frames.
+  const isFeetOff = new URLSearchParams(location.search).get("feet") === "off";
+  const buildings = new Buildings(
+    scene,
+    world,
+    camera,
+    renderer,
+    frame,
+    isFeetOff ? null : dem,
+    import.meta.env.DEV,
+  );
   // A phone opened with `?phoneTown=…` reads its own run off the screen (no logs reach a published
   // build). Why not on every phone: the readout is for a trial, not for play.
   if (PHONE_TOWN_PARAM) startPhoneTownHud(PHONE_TOWN_PARAM, () => buildings.tiles);
@@ -1590,7 +1617,13 @@ async function main(): Promise<void> {
     // columns stood in the avenues' lanes (Mac, 2026-12-19).
     streetAt: (x, z) =>
       (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+    // The monorail's timetable (railViaducts.trains) runs on the game clock.
+    clock: () => env.nowMs(),
   });
+  // ?monorailAt=lat,lon: a monorail set stands still on the line nearest there (the QA view tables).
+  const monorailAt = new URLSearchParams(location.search).get("monorailAt")?.split(",").map(Number);
+  const isMonorailHeld = monorailAt?.length === 2 && monorailAt.every(Number.isFinite);
+  if (isMonorailHeld) railViaducts.holdTrainNear(monorailAt[0], monorailAt[1]);
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {
     groundAt: footY,
@@ -1676,6 +1709,11 @@ async function main(): Promise<void> {
     pavingCount: () => pavements.count,
     isByBusStop: (x, z, reach) => treeStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
     onChange: (centre, radius) => kerbside.wallsCame(centre, radius),
+    isWoodBlocked: (x, z) => {
+      const isOnStreet =
+        (roadGraph?.carriagewaysAt(new Vector3(x, 0, z), WOOD_STREET_CLEAR_M).length ?? 0) > 0;
+      return isOnStreet || woodWallsLocal().some((ring) => isInRing(ring, x, z));
+    },
     // The shown moment's date (a replay, a QA shot), as the sky's.
     day: () => {
       const { m, d } = tokyoDate(env.shownNow());
@@ -1733,6 +1771,64 @@ async function main(): Promise<void> {
         isCurrent,
       );
     });
+  };
+  /**
+   * The woods' trees (woodTrees.ts): planted round the camera, not with the road network, so that a wood a
+   * view looks at from afar (亥鼻公園 from the keep) has them too. Planted again when the camera has gone
+   * WOOD_REACH.replan from where they were, or the frame moved. ?woods=off leaves them out (the A/B).
+   */
+  const isWoodsOff = isTreesOff || new URLSearchParams(location.search).get("woods") === "off";
+  const woodsTiles = new WoodsTiles();
+  let woodsPlanted: { x: number; z: number; frame: LocalFrame } | null = null;
+  let isWoodsPlanting = false;
+  const plantWoods = async (at: Vector3) => {
+    isWoodsPlanting = true;
+    const planted = frame;
+    woodsPlanted = { x: at.x, z: at.z, frame: planted };
+    try {
+      const geo = planted.toGeodetic(at);
+      const woods = await woodsTiles.around(geo.lat, geo.lon, WOOD_REACH.value.radius);
+      if (!woods || frame !== planted) return;
+      const t0 = performance.now();
+      const work = new FrameWork();
+      const plan = await work.run(
+        planWoodTreesSteps({
+          woods,
+          centre: geo,
+          toLocal: (lat, lon) => planted.toLocal(lat, lon, planted.origin.h),
+        }),
+      );
+      await streetTrees.setWoodsAsync(plan.trees, work, () => frame === planted);
+      log("wood_trees_placed", {
+        areas: plan.areas,
+        planted: plan.trees.length,
+        paths: plan.paths,
+        skipped: plan.skipped,
+        durationMs: Math.round(performance.now() - t0),
+      });
+    } finally {
+      isWoodsPlanting = false;
+    }
+  };
+  const woodsDue = (at: Vector3): boolean => {
+    if (isWoodsOff || isWoodsPlanting) return false;
+    const last = woodsPlanted;
+    if (!last || last.frame !== frame) return true;
+    return Math.hypot(at.x - last.x, at.z - last.z) > WOOD_REACH.value.replan;
+  };
+  /** The landmarks' walled footprints in the frame (their PLATEAU boxes are hidden: nothing else keeps a tree out). */
+  let woodWalls: { frame: LocalFrame; rings: Array<Array<[number, number]>> } | null = null;
+  const woodWallsLocal = (): Array<Array<[number, number]>> => {
+    if (woodWalls?.frame !== frame) {
+      const rings = landmarkWalls.map((ring) =>
+        ring.map(([lon, lat]): [number, number] => {
+          const p = frame.toLocal(lat, lon, frame.origin.h);
+          return [p.x, p.z];
+        }),
+      );
+      woodWalls = { frame, rings };
+    }
+    return woodWalls.rings;
   };
   // オービス and their 予告看板 (loads its own model and police.json).
   // 可搬式 units move with the game's date and favour streets by a 小学校 (places.json).
@@ -3305,9 +3401,8 @@ async function main(): Promise<void> {
             ward: p.ward,
             lat: p.lat,
             lon: p.lon,
-            color: colour.get(p.category) ?? "#868e96",
-            r: 4,
-            minZoom: 15,
+            ...WIDE_SPOT_STYLE.other,
+            color: colour.get(p.category) ?? WIDE_SPOT_STYLE.other.color,
           })),
         ...pois
           .filter((p) => p.category === "station")
@@ -3317,18 +3412,14 @@ async function main(): Promise<void> {
             ward: p.ward,
             lat: p.lat,
             lon: p.lon,
-            color: "#1c7ed6",
-            r: 4,
-            minZoom: 12,
+            ...WIDE_SPOT_STYLE.station,
           })),
         ...expresswayPlaces()
           .filter((p) => p.kind === entrance)
-          .map((p) => ({ ...p, color: "#2f9e44", r: 5, minZoom: 12 })),
+          .map((p) => ({ ...p, ...WIDE_SPOT_STYLE.entrance })),
         ...landmarkPlaces(landmarkEntries, i18n.t("warp.kind.landmark")).map((p) => ({
           ...p,
-          color: "#e8590c",
-          r: 6,
-          minZoom: 10,
+          ...WIDE_SPOT_STYLE.landmark,
         })),
       ];
     },
@@ -4630,7 +4721,10 @@ async function main(): Promise<void> {
     signboards.setPrewarm(true);
     await streetTrees.ready();
     streetTrees.setPrewarm(!isTreesOff);
+    await railViaducts.trains.ready();
+    railViaducts.trains.setPrewarm(true);
     await precompile().catch((error: unknown) => warn("precompile_failed", { error: String(error) }));
+    railViaducts.trains.setPrewarm(false);
     rooftops.setPrewarm(false);
     utilityPoles.setPrewarm(false);
     signboards.setPrewarm(false);
@@ -5627,10 +5721,16 @@ async function main(): Promise<void> {
     env.update(dt, isDebugCameraPlaced ? camera.position : focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
     rooftops.update(camera, wall);
+    // Stepped by the frame's dt: the game clock runs 60× in the presets (GAME_TIME_SCALE).
+    railViaducts.trains.update(camera, dt);
     streetLights.update(dt, camera, env, wall);
     farLights.update(dt, focus, geo.lat, geo.lon, env);
     utilityPoles.update(camera, wall);
     streetTrees.update(camera, wall, env.getObservation()?.wind ?? 3, env.nightFactor);
+    if (woodsDue(camera.position))
+      void plantWoods(camera.position.clone()).catch((error: unknown) =>
+        warn("woods_tiles_failed", { error: String(error) }),
+      );
     if (Math.abs(env.nightFactor - appliedNight) > 0.02) {
       appliedNight = env.nightFactor;
       buildings.setNightFactor(appliedNight);
@@ -8438,6 +8538,8 @@ async function main(): Promise<void> {
         terrainComplete: terrain.isSquareComplete(),
         farPending: buildings.farPendingCount,
         farProgress: buildings.farLoadProgress(),
+        // A view placed far from the last planting waits for its woods (woodsDue is false while planting).
+        woodsPending: isWoodsPlanting || woodsDue(camera.position),
       }),
     });
     // Steady-speed drives over the expressway decks (src/debug/expresswayDrive.ts), ?expressway only.
@@ -8593,6 +8695,8 @@ async function main(): Promise<void> {
               pavingLaid,
               pavingWaitedMs: Math.round(performance.now() - pavingWantedAt),
             },
+          // Every building the feet rule read since the start (scripts/qa/building-feet.ts).
+          buildingFeet: () => buildings.feetSurvey(),
           openTicket,
           endDay,
           flashScreen,

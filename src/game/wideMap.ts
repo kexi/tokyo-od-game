@@ -2,7 +2,16 @@ import type { AreaIndex } from "../geo/areas";
 import { haversineMeters } from "../geo/ellipsoid";
 import { getLocale, t } from "../i18n";
 import { distanceText, renderPlaceList } from "./placePicker";
-import { drawPin, fromScreen, nearestSpot, TileMapView, toScreen, type View } from "./tileMap";
+import {
+  drawPin,
+  FOUND_ZOOM,
+  fromScreen,
+  nearestSpot,
+  SEARCH_LIMIT,
+  TileMapView,
+  toScreen,
+  type View,
+} from "./tileMap";
 import { searchPlaces, type Place } from "./warp";
 
 /**
@@ -19,6 +28,24 @@ export type WideSpot = Place & { color: string; r: number; minZoom: number };
 
 /** Opens this far out the first time (z13: about 20 m a pixel, a ward or two on a laptop screen). */
 const OPEN_ZOOM = 13;
+
+/**
+ * The dots' colour, radius (CSS px) and the zoom they are drawn from: the landmarks from the widest
+ * view, the stations and the 都市高速's entrances from z12, the open-data spots only zoomed in, in
+ * their category's colour (`other.color` for a category without one).
+ */
+export const WIDE_SPOT_STYLE = {
+  landmark: { color: "#e8590c", r: 6, minZoom: 10 },
+  station: { color: "#1c7ed6", r: 4, minZoom: 12 },
+  entrance: { color: "#2f9e44", r: 5, minZoom: 12 },
+  other: { color: "#868e96", r: 4, minZoom: 15 },
+} as const;
+
+/** The カーナビ route: a white casing under the blue line, widths in CSS px. */
+const ROUTE_CASING = { color: "#fff", width: 8 } as const;
+const ROUTE_LINE = { color: "#3d8bff", width: 5 } as const;
+/** The destination's badge. */
+const TARGET_BADGE = "#ffe14d";
 
 /** The spots drawn (and so tappable) at the view's zoom. */
 export const spotsAtZoom = (spots: readonly WideSpot[], zoom: number): WideSpot[] =>
@@ -130,7 +157,7 @@ export class WideMap {
 
   private search(): void {
     const q = this.d.query.value;
-    this.showResults(q.trim() ? searchPlaces(this.searchable, q, 8) : []);
+    this.showResults(q.trim() ? searchPlaces(this.searchable, q, SEARCH_LIMIT) : []);
   }
 
   private showResults(found: Place[]): void {
@@ -144,7 +171,7 @@ export class WideMap {
   private choose(place: Place, isFound: boolean): void {
     this.chosen = place;
     if (isFound) {
-      this.map.centre(place.lat, place.lon, Math.max(this.map.view.zoom, 15));
+      this.map.centre(place.lat, place.lon, Math.max(this.map.view.zoom, FOUND_ZOOM));
       this.d.query.blur();
       this.showResults([]);
     }
@@ -196,11 +223,11 @@ export class WideMap {
         if (i === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       });
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 8;
+      ctx.strokeStyle = ROUTE_CASING.color;
+      ctx.lineWidth = ROUTE_CASING.width;
       ctx.stroke();
-      ctx.strokeStyle = "#3d8bff";
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = ROUTE_LINE.color;
+      ctx.lineWidth = ROUTE_LINE.width;
       ctx.stroke();
       ctx.restore();
     }
@@ -218,7 +245,7 @@ export class WideMap {
     const home = this.d.home();
     if (home) drawBadge(ctx, toScreen(v, home.lat, home.lon), "🏠", "#fff");
     const target = this.d.target();
-    if (target) drawBadge(ctx, toScreen(v, target.lat, target.lon), "🏁", "#ffe14d");
+    if (target) drawBadge(ctx, toScreen(v, target.lat, target.lon), "🏁", TARGET_BADGE);
     if (this.chosen) drawPin(ctx, toScreen(v, this.chosen.lat, this.chosen.lon));
     const car = this.d.car();
     drawCar(ctx, toScreen(v, car.lat, car.lon), car.heading);
