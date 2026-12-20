@@ -1073,7 +1073,17 @@ void checkExpressway(const fs::path& root) {
             const auto& st = chunk.at("st");
             vector<DeckPier> piers;
             vector<Road> roads;
-            loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers);
+            DeckIndex index;
+            loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers, index);
+            require(index.chunks.size() == 1 && index.chunks[0].id == chunk.at("id").get<string>(),
+                    "a chunk is registered once by its id");
+            const auto& indexed = index.chunks[0];
+            require(std::all_of(roads.begin(), roads.end(),
+                                [&](const Road& r) {
+                                    return r.chunk == 0 && r.station >= indexed.s0 - .01 &&
+                                           r.station + r.stationSpan <= indexed.s1 + .01;
+                                }),
+                    "every deck piece names its chunk and lies within the chunk's stations");
             require(piers.size() * PIER_STRIDE == chunk.at("piers").size(),
                     "each compiled pier has one location on the deck");
             const auto run = std::stoll(chunk.at("run").get<string>());
@@ -3138,6 +3148,7 @@ int main(int argc, char** argv) try {
     checkSidewalkPlan();
     checkPoles();
     checkPoleCity(catalog);
+    checkExpresswaySpots(catalog);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     if (argc >= 3) {

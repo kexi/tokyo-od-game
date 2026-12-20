@@ -1251,6 +1251,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["expressway_spots_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "chunks", "spots", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["city_ready"]
         },
         "level": {

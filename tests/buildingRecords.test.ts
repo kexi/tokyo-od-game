@@ -121,3 +121,25 @@ describe("value parsing", () => {
     expect(idSeed("bldg_a")).not.toBe(idSeed("bldg_b"));
   });
 });
+
+describe("station buildings by gml:name", () => {
+  it("reads a building named as a station as 駅舎 whatever its usage, but not a 無壁舎 or a name beside a station", () => {
+    const table = batchTable(
+      {
+        [RECORD_KEYS.usage]: ["業務施設", "運輸倉庫施設", "不明", "商業施設"],
+        [RECORD_KEYS.class]: ["堅ろう建物", "普通無壁舎", "不明", "堅ろう建物"],
+        [RECORD_KEYS.name]: ["千葉駅", "東京駅", "渋谷警察署渋谷駅前交番", null],
+        [RECORD_KEYS.id]: ["bldg_a", "bldg_b", "bldg_c", "bldg_d"],
+      },
+      new Uint8Array(0),
+      4,
+    );
+    const { records } = readBuildingRecords(scene(table), new Mesh());
+    expect([...records!.usage]).toEqual([
+      usageCode("駅舎"),
+      usageCode("運輸倉庫施設"),
+      usageCode("不明"),
+      usageCode("商業施設"),
+    ]);
+  });
+});
