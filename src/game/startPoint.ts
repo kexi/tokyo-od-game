@@ -55,10 +55,13 @@ export const START_LANDMARKS: ReadonlyArray<Station & { key: MessageKey }> = [
  * Stations of the other play regions (geo/playArea.ts) to start at, listed with the open-data ones:
  * those are 都営交通's (pois.json), none outside the 23 wards. 千葉駅 (けいさん asked for 千葉駅 and
  * 千葉市中央区, 2026-12-19): the JR station's node in OpenStreetMap (railway=station, name=千葉).
- * The car is put on the nearest street, as at any station (main.ts placeOnStreet).
+ * The car is put on the nearest street, as at any station (main.ts placeOnStreet). The start menu
+ * lists them at the top level after the towers (`key`: the name shown, in the language in force),
+ * not in a ward's group among the 23 wards' (けいさん could not find 千葉 there, 2026-12-21); the
+ * start map's search still finds them with the stations.
  */
-export const START_STATIONS: ReadonlyArray<Station> = [
-  { name: "千葉駅", ward: CHIBA_CHUO_WARD, lat: 35.613734, lon: 140.112533 },
+export const START_STATIONS: ReadonlyArray<Station & { key: MessageKey }> = [
+  { name: "千葉駅", key: "start.chibaStation", ward: CHIBA_CHUO_WARD, lat: 35.613734, lon: 140.112533 },
 ];
 
 /**
@@ -244,6 +247,25 @@ export function startAt(value: string): void {
   location.assign(url);
 }
 
+/**
+ * The start menu's ward groups: the stations by ward (wards in Japanese order, stations by name),
+ * without those listed at the top level (START_STATIONS: 千葉駅).
+ */
+export function wardGroups(stations: ReadonlyArray<Station>): Array<{ ward: string; list: Station[] }> {
+  const isTopLevel = (st: Station) => START_STATIONS.some((r) => r.lat === st.lat && r.lon === st.lon);
+  const byWard = new Map<string, Station[]>();
+  for (const st of stations) {
+    if (isTopLevel(st)) continue;
+    byWard.set(st.ward, [...(byWard.get(st.ward) ?? []), st]);
+  }
+  return [...byWard.keys()]
+    .toSorted((a, b) => a.localeCompare(b, "ja"))
+    .map((ward) => ({
+      ward,
+      list: (byWard.get(ward) ?? []).toSorted((a, b) => a.name.localeCompare(b.name, "ja")),
+    }));
+}
+
 /** Fills the start-screen picker; choosing an entry reloads the page at that place. */
 export function initStartPicker(
   select: HTMLSelectElement,
@@ -263,6 +285,7 @@ export function initStartPicker(
   setI18nText(option("", ""), "start.defaultOption");
   setI18nText(option("here", ""), "start.hereOption");
   for (const l of START_LANDMARKS) setI18nText(option(`${l.lat},${l.lon}`, ""), l.key);
+  for (const r of START_STATIONS) setI18nText(option(`${r.lat},${r.lon}`, ""), r.key);
   if (entrances.length > 0) {
     const group = document.createElement("optgroup");
     group.label = entrancesLabel();
@@ -270,13 +293,10 @@ export function initStartPicker(
     for (const e of entrances) option(`${e.lat},${e.lon}`, e.name, group);
     select.append(group);
   }
-  const byWard = new Map<string, Station[]>();
-  for (const s of stations) byWard.set(s.ward, [...(byWard.get(s.ward) ?? []), s]);
-  for (const ward of [...byWard.keys()].toSorted((a, b) => a.localeCompare(b, "ja"))) {
+  for (const { ward, list } of wardGroups(stations)) {
     const group = document.createElement("optgroup");
     group.label = ward;
-    for (const s of (byWard.get(ward) ?? []).toSorted((a, b) => a.name.localeCompare(b.name, "ja")))
-      option(`${s.lat},${s.lon}`, s.name, group);
+    for (const s of list) option(`${s.lat},${s.lon}`, s.name, group);
     select.append(group);
   }
   const param = askedStart();
