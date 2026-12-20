@@ -6,6 +6,7 @@
 #include "KerbsideRules.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
+#include <atomic>
 #include <earcut.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,16 +14,6 @@
 namespace tokyo {
 namespace {
 constexpr F3 up{0, 1, 0};
-// A number in [0, 1) for a name (FNV-1a). Why not std::hash: its value may change with the library,
-// and a street's species with it.
-float textSeed(std::string_view text) {
-    uint32_t h = 2166136261u;
-    for (const char c : text) {
-        h ^= uint8_t(c);
-        h *= 16777619u;
-    }
-    return random01(h);
-}
 F3 normalOf(F3 a, F3 b, F3 c, F3 n) {
     if (simd_length_squared(n) > 0)
         return n;
@@ -952,7 +943,8 @@ class Builder {
     void trees() {
         Grid seen(10);
         Ring planted;
-        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind) {
+        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind,
+                         int row = -1) {
             const auto key = seedAt(p);
             if (distance(p, city.center) > 710)
                 return;
@@ -974,10 +966,9 @@ class Builder {
             if (overhead || road.layer() != 0 || match.gap < road.width * .5f + .13f ||
                 city.blocked(p, city.surfaceHeight(p), .25f) || !city.street.free(p, 1.85f))
                 return;
-            const bool small = height < 5;
-            const bool vase = height >= 9;
-            const float spread = small ? 2.6f : vase ? 7.f : 3.8f;
-            const float s = clamp(crown / spread, .6f, 1.85f);
+            // The species' crown, scaled to the tree's own height and spread as the Web does.
+            const auto [across, up] = season::treeScale(kind->form, height, crown);
+            const float drawn = float(rules::trees::formSpecs[size_t(kind->form)].spread) * across;
             // A crown can cover the outer edge even if the trunk leaves the
             // centre clear. The visible width narrows towards the driver.
             for (const auto& board : city.street.guides) {
@@ -985,7 +976,7 @@ class Builder {
                 const auto eye = target - board.travel * 36;
                 const auto closest = nearest(p, target, eye);
                 const float cone = mix(board.width * .5f, .75f, fraction(p, target, eye));
-                const bool hides = distance(p, closest) < spread * s * .6f + cone;
+                const bool hides = distance(p, closest) < drawn * .6f + cone;
                 if (hides)
                     return;
             }
@@ -995,42 +986,46 @@ class Builder {
                 return;
             seen.add(int(planted.size()), p, p);
             planted.push_back(p);
-            // Why not the species' crown (TreeKind::form) yet: the models load by height only.
-            const string form = small ? "Small" : (vase ? "Vase" : "Round");
-            const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
-            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
-            prop(form + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
-                 rgb(key % 3 == 0   ? 0x4b7042
-                     : key % 3 == 1 ? 0x667d42
-                                    : 0x4f7651));
+            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), across, up, across);
+            // White: objectsFor dresses each tree in its leaves of the day.
+            prop(season::treeNode(kind->form, distance(p, city.center) < 345 ? 0 : 2), m, p, height, 560);
             // The Web turns a tree's yaw and its own days on one number (streetTrees.ts).
             scene.props.back().tree = kind;
             scene.props.back().look = random01(key);
+            scene.props.back().row = row;
             ++scene.trees;
         };
-        for (const auto& tree : city.trees)
-            place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4, tree.kind);
-        for (const auto& road : city.graph.roads) {
+        for (const auto& tree : city.trees) {
+            const float height = tree.height > 0 ? tree.height : 8;
+            const float spread = tree.crown > 0 ? tree.crown : height * float(rules::trees::spreadPerHeight);
+            place(tree.p, height, spread, tree.kind);
+        }
+        for (size_t id = 0; id < city.graph.roads.size(); ++id) {
+            const auto& road = city.graph.roads[id];
             if (road.layer() != 0 || road.width < 6.0f || distance(road.a, city.center) > 590 ||
                 road.length() < 8)
                 continue;
             if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
                 continue;
-            // One species a street, as the Web's addedRow: by its name where it has one, else by its
-            // middle. Why not by the Web's PLATEAU route: the native graph does not keep it. Why not
-            // yet by the Web's other key, the neighbourhood's grid and the road's kind: it needs the
-            // grid named in the TS and a longitude, latitude and kind for the piece, so an unnamed
-            // street can still change species at a junction (knowledge/mac-street-tree-seasons.md).
+            // One species a street, as the Web's addedRow: by its name where it has one, else by
+            // its kind and the neighbourhood, for an unnamed street is cut at every junction. Why
+            // not by the Web's PLATEAU route: the native graph does not keep it; the name stands
+            // in for it in the same key.
             const auto middle = (road.a + road.b) * .5f;
-            const float draw = road.name.empty() ? random01(seedAt(middle)) : textSeed(road.name);
-            const auto kind = season::addedKind(draw);
-            if (!kind)
+            const string street =
+                road.name.empty() ? season::addedStreet(middle, road.guideClass) : road.name;
+            const auto added = season::addedRow(season::textSeed(street + ":species"));
+            if (!added.kind)
                 continue;
             for (int side : {-1, 1}) {
                 const auto p = middle + left(road.direction()) * (side * (road.width * .5f + 1.38f));
                 if (seedAt(p) % 3 == 0)
                     continue;
-                place(p, 6 + random01(seedAt(p)) * 4, 3.7f, kind);
+                // The species' median size, a tree ADDED_SIZE of it (streetTreePlan.ts). Why not the
+                // Web's seed of the street and its station: the native graph numbers stations otherwise.
+                const float size = float(rules::trees::addedSizeLeast) +
+                                   float(rules::trees::addedSizeRange) * random01(seedAt(p));
+                place(p, added.height * size, added.spread * size, added.kind, int(id));
             }
         }
     }
@@ -1086,6 +1081,8 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     coverage = sky::coverage(city, catalog, skyCenter);
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
+    static std::atomic<uint64_t> built{0};
+    serial = ++built;
     Builder(*this, city, catalog, materials).build();
     if (usage == Usage::Render)
         prepareLighting(city, catalog);

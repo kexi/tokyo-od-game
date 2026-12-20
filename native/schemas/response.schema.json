@@ -33,6 +33,23 @@
     "result": {
       "type": "object",
       "properties": {
+        "expresswaySpots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "role": { "enum": ["entrance", "exit", "route"] },
+              "lat": { "type": "number" },
+              "lon": { "type": "number" },
+              "xid": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" },
+              "runS": { "type": "number", "minimum": 0 },
+              "hasApproach": { "type": "boolean" }
+            },
+            "required": ["name", "role", "lat", "lon", "xid", "runS", "hasApproach"],
+            "additionalProperties": false
+          }
+        },
         "streetAudit": {
           "$ref": "#/definitions/streetAudit"
         },

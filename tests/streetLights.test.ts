@@ -18,6 +18,8 @@ import {
   luminaire,
   nearestLamps,
   placeLamps,
+  plazaRoadLux,
+  PLAZA_OWNS_FAR_LUX,
   puddleCover,
   puddleLevel,
   rippleAmount,
@@ -280,6 +282,51 @@ describe("the average light of the streets beyond the listed lamps", () => {
     expect(lampsOn(0.26)).toBeLessThan(0.7);
     expect(lampsOn(0.36)).toBe(1);
     expect(lampsOn(0.3)).toBeGreaterThan(lampsOn(0.25));
+  });
+});
+
+describe("a station plaza's level on the road (plazaRoadLux)", () => {
+  const PLAZA = 20;
+  const widths = [FAR_LUX.arterial, FAR_LUX.main, FAR_LUX.street, FAR_LUX.residential, FAR_LUX.lane];
+
+  it("gives every street's ribbon the same light at one point among the listed lamps (overlapping ribbons do not show)", () => {
+    // Two GSI ribbons of different widths overlap at a junction, 1 mm apart: which one is drawn
+    // must not change the light (千葉駅東口, 2026-12-20: 0 lx on the 16 m one, 7.6 lx on the 9 m).
+    for (const pools of [0, 5, 12, 19, 30]) {
+      const lit = widths.map((average) => plazaRoadLux(pools, average, 0, PLAZA));
+      for (const l of lit) expect(l).toBeCloseTo(lit[0]);
+    }
+  });
+
+  it("gives every ribbon the same light beyond the listed lamps inside a plaza too (街灯の光 なし)", () => {
+    for (const plaza of [PLAZA, 10, PLAZA_OWNS_FAR_LUX])
+      for (const share of [0.5, 1]) {
+        const lit = widths.map((average) => plazaRoadLux(0, average, share, plaza));
+        for (const l of lit) expect(l).toBeCloseTo(plaza);
+      }
+  });
+
+  it("hands the far light back to the street's average across the plaza's edge, without a step", () => {
+    const at = (plaza: number) => plazaRoadLux(0, FAR_LUX.main, 1, plaza);
+    expect(at(0)).toBeCloseTo(FAR_LUX.main);
+    for (let p = 0; p < PLAZA; p += 0.25) expect(Math.abs(at(p + 0.25) - at(p))).toBeLessThan(1.5);
+  });
+
+  it("lights the road to the plaza's level and no further where the pools fall short", () => {
+    expect(plazaRoadLux(4, FAR_LUX.main, 0, PLAZA) + 4).toBeCloseTo(PLAZA);
+    expect(plazaRoadLux(4, FAR_LUX.street, 1, PLAZA) + 4).toBeCloseTo(PLAZA);
+  });
+
+  it("adds nothing under a lamp's pool brighter than the plaza (a max, not a sum)", () => {
+    expect(plazaRoadLux(30, FAR_LUX.street, 0, PLAZA)).toBe(0);
+    expect(plazaRoadLux(30, FAR_LUX.street, 1, PLAZA)).toBe(0);
+  });
+
+  it("leaves the average beyond the listed lamps as it was outside a plaza", () => {
+    for (const average of widths) {
+      expect(plazaRoadLux(0, average, 1, 0)).toBeCloseTo(average);
+      expect(plazaRoadLux(0, average, 0.4, 0)).toBeCloseTo(average * 0.4);
+    }
   });
 });
 

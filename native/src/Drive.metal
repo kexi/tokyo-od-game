@@ -99,9 +99,22 @@ float4 lightPosition(float3 p,constant Globals& g) {
     return float4(dot(q,g.lightRight.xyz)/g.lightRight.w,dot(q,g.lightUp.xyz)/g.lightRight.w,
                   .56-dot(q,g.sun.xyz)/620.,1);
 }
+// A street tree's vertex colour w (Assets.cpp treeMark): a leaf card's turn to fall (> 0), -1 wood,
+// -2 the fine twigs. A card whose turn has come (tint.a is the tree's share of leaves, objectsFor)
+// and the twigs among full leaves (lights.x) fold into the tree's foot: three corners on one point
+// fill nothing, in the colour and the shadow passes alike, as the Web's isFallen and isCovered.
+bool folded(Vertex a,Instance model) {
+    if(a.kind!=Foliage)return false;
+    const bool fallen=a.color.w>0&&a.color.w>=model.tint.a;
+    const bool covered=a.color.w<-1.5&&model.lights.x>.5;
+    return fallen||covered;
+}
+float3 placed(Vertex a,Instance model) {
+    return folded(a,model)?model.transform[3].xyz:(model.transform*float4(a.point,1)).xyz;
+}
 Varying prepare(Vertex a,Instance model) {
     Varying v;
-    v.point=(model.transform*float4(a.point,1)).xyz;
+    v.point=placed(a,model);
     v.normal=normalize((model.transform*float4(a.normal,0)).xyz);
     v.color=a.color;
     if(a.kind==BodyPaint||a.kind==Light||a.kind==Clothing)v.color=model.tint;
@@ -151,10 +164,10 @@ vertex ShadowVertex cast(uint id [[vertex_id]],uint instance [[instance_id]],
                     ) {
 #if GPU_DRIVEN
     const Vertex a=instance==0 ? mesh[id] : models[id];
-    const float3 p=instance==0 ? a.point : (objects[instance].transform*float4(a.point,1)).xyz;
+    const float3 p=instance==0 ? a.point : placed(a,objects[instance]);
 #else
     const Vertex a=mesh[id];
-    const float3 p=(objects[instance].transform*float4(a.point,1)).xyz;
+    const float3 p=placed(a,objects[instance]);
 #endif
     return {lightPosition(p,g),a.uv,a.kind,a.tex};
 }
@@ -524,7 +537,9 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         gloss=.08+rain*.25;
     }
     if(k==Foliage) {
-        albedo*=v.color.a<0?1.04:1.37;
+        // The leaves' gain is in their grey (treeMark), as the Web's LEAF_LIGHT; 1.25 is the Mac's
+        // own exposure of the crowns, as bright on 15 June as the former green ground was.
+        albedo*=v.color.a<0?1.04:1.25;
         ao=.62+.37*saturate(n.y+.45);
     }
     if(k==Water){
