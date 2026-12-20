@@ -139,7 +139,7 @@ def glass() -> Image.Image:
 # reflect goes through into the dim rooms. Why not less: the diffuse share (0.15 at the 0.85 used
 # until 2026-12-20) lit both faces with the sky's and the sun's light alike and filled in the face
 # that reflects the darker sky. From the reference photograph's spot (views/chiba.json
-# ref-port-tower-full) the left / right brightness went 1.73 → 2.24 (Commons' photograph: 1.89).
+# ref-port-tower-full) the left / right brightness went 1.73 → 1.98 (Commons' photograph: 1.89).
 # Lowering it (0.55, 0.4 on 2026-12-19) added more of that fill and drew the faces closer.
 PANE_METALLIC = 1.0
 
