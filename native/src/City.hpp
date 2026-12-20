@@ -1,4 +1,5 @@
 #pragma once
+#include "Atlas.hpp"
 #include "Core.hpp"
 #include "Facade.hpp"
 #include "Kerbs.hpp"
@@ -10,6 +11,7 @@
 #include "Waterways.hpp"
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <set>
 
 namespace tokyo {
@@ -23,6 +25,12 @@ struct Town {
     vector<Ring> rings;
     string name, ward;
     int density = 0;
+    // The rings as areas.json has them (1e-5° integers): the play area's outline needs corners
+    // that meet exactly, which the projected floats above no longer do.
+    vector<atlas::IntRing> corners;
+    // The town without its ward (芝公園四丁目), and a point in it to go to.
+    string local;
+    atlas::LatLon point;
 };
 struct Landmark {
     Place location;
@@ -49,7 +57,23 @@ struct Catalog {
     vector<std::optional<season::TreeKind>> treeKinds;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
+    // pois.json's categories: their names, dot colours (0xRRGGBB) and points.
+    struct Category {
+        string id, label;
+        unsigned color = 0;
+        int points = 0;
+    };
+    vector<Category> categories;
+    // places[0, poiCount) are pois.json's spots; destinations.json's follow.
+    size_t poiCount = 0;
     string display(string text) const;
+    // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
+    // first use: every CLI start builds a catalog, few draw a map.
+    const vector<atlas::IntRing>& wardOutline() const;
+
+  private:
+    mutable std::once_flag outlined;
+    mutable vector<atlas::IntRing> outline;
 };
 
 struct Triangle {

@@ -98,6 +98,7 @@ out/drive --cli --session demo shutdown
 - 街路樹の葉は日付で決まります（Web 版の streetTreeSeason.ts と同じ表と気象庁の東京の平年値）。`inspect` に `"trees":true` を付けると、半径 `radius` の中の木の本数、葉が無い本数 `bare`、細枝が見える薄さの本数 `thin`、葉の量の平均 `meanShare` と、葉の暦の種類（`ginkgo`・`cherry` など）ごとの本数・葉の量・平均の色 `#rrggbb` を返します。[seasons.jsonl](tests/seasons.jsonl) は 6 月 15 日・1 月 25 日・11 月 23 日（いちょうの黄葉日）を数えます。描画はまだ葉の色と量を使いません。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
+- 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 
 ## 車両の物理
 

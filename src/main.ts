@@ -96,6 +96,8 @@ import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
+import { RailViaducts } from "./world/railViaducts";
+import { COLUMN_SIDE } from "./world/railViaductAssumptions";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { StreetTrees } from "./world/streetTrees";
@@ -145,6 +147,7 @@ import {
   sessionHere,
   START_ENTRANCES,
   START_LANDMARKS,
+  START_STATIONS,
   startAt,
   takeStartOutOfUrl,
 } from "./game/startPoint";
@@ -154,7 +157,7 @@ import { PositionLink } from "./game/positionLink";
 import { renderCredits } from "./game/credits";
 import { Input, keyFor, LOOK_KEYS } from "./game/input";
 import { Minimap } from "./game/minimap";
-import { WideMap } from "./game/wideMap";
+import { WIDE_SPOT_STYLE, WideMap } from "./game/wideMap";
 import { Missions } from "./game/missions";
 import { PoiField } from "./game/pois";
 import { captureFailure, loadSeed, reproUrl, setDiagnosticsState } from "./diagnostics";
@@ -601,9 +604,13 @@ async function main(): Promise<void> {
   const areas = areaFile ? new AreaIndex(areaFile) : null;
   const pois: Poi[] = poiFile ? expandPois(poiFile) : [];
   const categories: Category[] = poiFile?.categories ?? [];
-  const stations = pois
-    .filter((p) => p.category === "station")
-    .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon }));
+  // 都営交通's stations (pois.json) and those of the other play regions (千葉駅, startPoint.ts).
+  const stations = [
+    ...pois
+      .filter((p) => p.category === "station")
+      .map((p) => ({ name: p.name, ward: p.ward, lat: p.lat, lon: p.lon })),
+    ...START_STATIONS,
+  ];
   // Expressway decks (P3: drivable, with colliders near the car and their chunks in the road graph),
   // on unless ?expressway=off (expresswayFlag.ts); ?expressway=bank also tilts them by the compiled
   // superelevation. With them off nothing of it runs and the streets are as before, and the start
@@ -650,7 +657,7 @@ async function main(): Promise<void> {
     },
     areas,
     nameAt,
-    // In a town of the 23 wards (on land); without the towns, the data's box.
+    // In a town of areas.json (the 23 wards, 千葉市中央区; on land); without the towns, the regions' boxes.
     canStart: (lat, lon) => (areas ? areas.lookup(lat, lon) !== null : inBounds(lat, lon)),
     current: { lat: spawn.lat, lon: spawn.lon, value: askedStart(), label: spawn.label },
     onStart: startAt,
@@ -1572,11 +1579,25 @@ async function main(): Promise<void> {
   };
   /** Graph + JARTIC/OSM regulations + signals + markings for the current frame. */
   const furniture = new StreetFurniture(scene, (x, z) => groundY(x, z));
+  // 鉄道の高架 (GSI 鉄道中心線 橋・高架) over the streets, built with them right after the bridge decks.
+  // Its columns keep off the streets (their 幅員) and off open water.
+  const railProbe = new Vector3();
+  const railViaducts = new RailViaducts(scene, world, {
+    groundAt: (x, z) => drawnGroundY(dem, frame, x, z),
+    isWater: (x, z) => water.isWaterLocal(x, z) && water.deckAt(x, z) === null,
+    // Every street whose 幅員 (+ a column's side) covers the point. Why not the nearest centreline
+    // alone: under 晴海通り (32.5 m) and 中央通り (37.5 m) the nearest was a 4.3 m side street's, and
+    // columns stood in the avenues' lanes (Mac, 2026-12-19).
+    streetAt: (x, z) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+  });
   // 道路照明 along the road graph (rebuilt with it), and the wet street shading.
   const streetLights = new StreetLights(scene, world, {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
+    // Not in the expressway's cuts, nor under a railway viaduct's deck (the pole would stand through it).
     isCut: (x, z) => {
+      if (railViaducts.isOver(x, z)) return true;
       const isNone = groundCuts.isEmpty();
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
@@ -1594,6 +1615,7 @@ async function main(): Promise<void> {
     groundAt: footY,
     isOpen: (x, z, g) => isOpenGround(x, z, g),
     isCut: (x, z) => {
+      if (railViaducts.isOver(x, z)) return true;
       const isNone = groundCuts.isEmpty();
       if (isNone) return false;
       const g = frame.toGeodetic(new Vector3(x, 0, z));
@@ -1644,7 +1666,9 @@ async function main(): Promise<void> {
       return groundCuts.containsLonLat(g.lon, g.lat);
     },
     // A deck collider over the trunk, or a ramp's mouth on the ground (its surface within TREE_DECK_GROUND_M under it).
+    // Or a railway viaduct's deck over it.
     isUnderDeck: (x, z, g) => {
+      if (railViaducts.isOver(x, z)) return true;
       const deck = expressway?.surfaceBelow(x, g + 60, z) ?? null;
       return deck !== null && deck > g - TREE_DECK_GROUND_M;
     },
@@ -1857,6 +1881,8 @@ async function main(): Promise<void> {
     await measure("control", () => work.run(models), true);
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
+    // The railway viaducts next: the lamps, 電柱 and trees placed after this keep out from under them.
+    await measure("railViaducts", () => railViaducts.buildAsync(frame, work), true);
     // The paving of the load reads them too: what waited for them goes up after this install.
     pavingOnDecks(load);
     // Paving laid before these streets: laid again with their sidewalk plan (after the above).
@@ -2069,6 +2095,7 @@ async function main(): Promise<void> {
       pavementTiles.roadAreasAround(lat, lon, areaWards, true),
       water.around(lat, lon),
       pavementTiles.around(lat, lon, areaWards),
+      railViaducts.around(lat, lon),
     ])
       .then(([lines, regs, xw, plateauRoads, , plateauPaving]) => {
         const isStale = load !== roadLoadSerial;
@@ -2600,6 +2627,7 @@ async function main(): Promise<void> {
           anchorStage("terrain", () => terrain.setFrame(next));
           farLights.setFrame(next);
           anchorStage("water", () => water.setFrame(next));
+          anchorStage("railViaducts", () => railViaducts.setFrame(next));
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
           roadAreaSurface.reanchor(m);
@@ -3277,9 +3305,8 @@ async function main(): Promise<void> {
             ward: p.ward,
             lat: p.lat,
             lon: p.lon,
-            color: colour.get(p.category) ?? "#868e96",
-            r: 4,
-            minZoom: 15,
+            ...WIDE_SPOT_STYLE.other,
+            color: colour.get(p.category) ?? WIDE_SPOT_STYLE.other.color,
           })),
         ...pois
           .filter((p) => p.category === "station")
@@ -3289,18 +3316,14 @@ async function main(): Promise<void> {
             ward: p.ward,
             lat: p.lat,
             lon: p.lon,
-            color: "#1c7ed6",
-            r: 4,
-            minZoom: 12,
+            ...WIDE_SPOT_STYLE.station,
           })),
         ...expresswayPlaces()
           .filter((p) => p.kind === entrance)
-          .map((p) => ({ ...p, color: "#2f9e44", r: 5, minZoom: 12 })),
+          .map((p) => ({ ...p, ...WIDE_SPOT_STYLE.entrance })),
         ...landmarkPlaces(landmarkEntries, i18n.t("warp.kind.landmark")).map((p) => ({
           ...p,
-          color: "#e8590c",
-          r: 6,
-          minZoom: 10,
+          ...WIDE_SPOT_STYLE.landmark,
         })),
       ];
     },
@@ -4220,6 +4243,8 @@ async function main(): Promise<void> {
 
   // Dev-only hook so automated checks can frame the car from arbitrary angles.
   let debugCamera: ((cam: PerspectiveCamera, car: Vector3) => void) | null = null;
+  /** A view table's camera is placed (debug/viewHooks.ts onPlaced): the shadow box follows it. */
+  let isDebugCameraPlaced = false;
   let debugDrive: ((dt: number) => DriveInput) | null = null;
 
   // ---------- main loop ----------
@@ -5591,7 +5616,10 @@ async function main(): Promise<void> {
     // chase camera, does not switch the sky off in one frame.
     shelter += (tunnelShelter(camera.position) - shelter) * (1 - Math.exp(-dt / SHELTER_TAU_S));
     env.setShelter(shelter);
-    env.update(dt, focus, camera.position, geo.lat, geo.lon);
+    // The sun's shadow box (±140 m round the point given) follows a camera placed by the view tables
+    // (debug/viewHooks.ts): round the car, a view shot 300 m away had no shadow on the ground at all,
+    // and the review judged the light from frames without any.
+    env.update(dt, isDebugCameraPlaced ? camera.position : focus, camera.position, geo.lat, geo.lon);
     water.update(dt, env);
     rooftops.update(camera, wall);
     streetLights.update(dt, camera, env, wall);
@@ -8376,7 +8404,10 @@ async function main(): Promise<void> {
       control,
       env,
       baseUrl: import.meta.env.BASE_URL,
-      onPlaced: (isPlaced) => (blur.level = isPlaced ? "off" : GRAPHICS.settings.motionBlur),
+      onPlaced: (isPlaced) => {
+        blur.level = isPlaced ? "off" : GRAPHICS.settings.motionBlur;
+        isDebugCameraPlaced = isPlaced;
+      },
       hiddenWhilePlaced: () => [ribbon.object],
       hideables: {
         traffic: () => traffic.objects(),

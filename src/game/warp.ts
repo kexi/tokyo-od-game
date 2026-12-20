@@ -29,6 +29,9 @@ export type Place = {
 /** Fold widths and case (ＪＲ → jr) so typing on a phone keyboard or a PC finds the same names. */
 const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 
+/** Added to a name not starting with the first word: it goes after every one that does. */
+const NOT_PREFIX = 1000;
+
 /**
  * Places whose name (or ward) contains every word of the query: names starting with it first,
  * then shorter names (the station rather than the shop named after it).
@@ -43,7 +46,7 @@ export function searchPlaces(places: readonly Place[], query: string, limit = 20
     const isMatch = words.every((w) => hay.includes(w));
     if (!isMatch) continue;
     const isPrefix = name.startsWith(words[0]);
-    scored.push({ p, score: (isPrefix ? 0 : 1000) + name.length });
+    scored.push({ p, score: (isPrefix ? 0 : NOT_PREFIX) + name.length });
   }
   return scored
     .sort((a, b) => a.score - b.score)

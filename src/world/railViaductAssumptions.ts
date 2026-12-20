@@ -1,0 +1,234 @@
+import type { Assumption } from "../expressway/assumptions";
+
+/**
+ * Values the railway viaducts (railViaducts.ts, railViaductPlan.ts) need that neither the GSI data nor
+ * a statute gives. GSI's 鉄道中心線 says where a track is on a 橋・高架 (ftCode 2803), not how high it
+ * is or how the viaduct is built, so every height and size here is a guess: `verified: false` and why.
+ * When a real figure is found (a survey, the operator's drawings), change the value, cite it and flip
+ * `verified`.
+ */
+
+/**
+ * Rail level (the deck's top) over the ground under it where nothing holds it lower: the height a long
+ * viaduct climbs to. Smoothed ground (RAIL_GROUND_SMOOTH) + this.
+ */
+export const RAIL_LEVEL: Assumption<number> = {
+  value: 8,
+  verified: false,
+  reason:
+    "未確認。都市部の鉄筋コンクリートラーメン高架橋の施工基面が地表から 7〜10 m 程度という一般的な目安から置いた。中央線（高円寺）・山手線（有楽町〜新橋）の実測は見ていない",
+};
+
+/** Depth of the deck (slab + beams) from rail level to its underside, where the clearance allows. */
+export const DECK_DEPTH: Assumption<number> = {
+  value: 1.6,
+  verified: false,
+  reason: "未確認。RC ラーメン高架橋の上層梁・床版の厚さ 1.2〜2 m 程度の目安から置いた",
+};
+
+/**
+ * The thinnest deck: a short girder bridge over a street (跨道橋) between embankments, where the full
+ * depth would leave less than CLEARANCE_HEIGHT (構造令 第12条) under it.
+ */
+export const THIN_DECK_DEPTH: Assumption<number> = {
+  value: 0.8,
+  verified: false,
+  reason: "未確認。短い鋼桁・下路桁の跨道橋の桁高の目安。実際の桁は見ていない",
+};
+
+/**
+ * Under this much open height (soffit to ground) the viaduct is drawn solid down into the ground: the
+ * end of a viaduct where it meets the embankment or the ground. Above it, the space under is open.
+ */
+export const OPEN_UNDER: Assumption<number> = {
+  value: 2.4,
+  verified: false,
+  reason: "仮定。人と乗用車がくぐれる高さの目安。これより低い隙間は壁として描き、ぶつかるようにした",
+};
+
+/**
+ * Steepest grade a track climbs at (rise per metre): how fast a viaduct rises from the ground at its
+ * end, and how a track crossing over another climbs to it.
+ */
+export const RAIL_GRADE: Assumption<number> = {
+  value: 0.025,
+  verified: false,
+  reason:
+    "未確認。在来線の本線の勾配の上限として一般に言われる 25‰ を置いた。鉄道に関する技術上の基準を定める省令とその解釈基準の条文は確かめていない",
+};
+
+/** Half the width a track takes on the deck (track centres are about twice this apart). */
+export const TRACK_HALF: Assumption<number> = {
+  value: 2,
+  verified: false,
+  reason:
+    "仮定。在来線の線路中心間隔が約 4 m なので、その半分。地理院の 1/2,500 の鉄道中心線（線路 1 本ずつ）の隣の線との距離の分布も 3〜5 m が多い（銀座・丸の内 25 タイル、2026-12-19）",
+};
+
+/** What the deck reaches past an outer track's half: the 側道（保守通路）and the 高欄. */
+export const DECK_SHOULDER: Assumption<number> = {
+  value: 0.9,
+  verified: false,
+  reason: "仮定。複線の高架橋の幅 9〜10 m 程度になるように置いた",
+};
+
+/**
+ * Tracks this far apart (or less) share one deck: the space between them is filled (the island
+ * platforms of a station, about 8–10 m between the tracks).
+ */
+export const SHARED_DECK_REACH: Assumption<number> = {
+  value: 16,
+  verified: false,
+  reason:
+    "仮定。島式ホームを挟む線路の中心の間隔（在来線 約 9〜12 m、東京駅の新幹線ホーム 約 14〜16 m）を覆う距離",
+};
+
+/** Height of the 高欄（防音壁）on an outer edge, over rail level. */
+export const PARAPET_HEIGHT: Assumption<number> = {
+  value: 1.4,
+  verified: false,
+  reason: "未確認。高架の側壁・防音壁 1〜2 m の目安",
+};
+
+/** Distance between the columns along a track (the span of a rigid-frame viaduct). */
+export const COLUMN_SPACING: Assumption<number> = {
+  value: 10,
+  verified: false,
+  reason: "未確認。RC ラーメン高架橋の 1 径間 8〜12 m の目安",
+};
+
+/** Side of a column's square. */
+export const COLUMN_SIDE: Assumption<number> = {
+  value: 0.9,
+  verified: false,
+  reason: "未確認。高架橋の柱 0.8〜1 m 角の目安",
+};
+
+/** Distance between the 電化柱 along an outer edge, and their height over rail level. */
+export const CATENARY_POLE: Assumption<{ spacing: number; height: number }> = {
+  value: { spacing: 50, height: 6.5 },
+  verified: false,
+  reason: "未確認。架線柱の間隔 40〜60 m、トロリ線の高さ約 5 m に吊架線とはりの分を足した高さの目安",
+};
+
+/** How high a track that crosses over another goes over it (rail level to rail level). */
+export const LEVEL_STEP: Assumption<number> = {
+  value: 6,
+  verified: false,
+  reason: "未確認。下の線路の建築限界（架線を含め約 5〜6 m）と桁の分。秋葉原の総武線の高さは測っていない",
+};
+
+/** Along-track window (m, each way) the ground is averaged over before RAIL_LEVEL is added. */
+export const RAIL_GROUND_SMOOTH: Assumption<number> = {
+  value: 20,
+  verified: false,
+  reason: "仮定。地形の 15 m 格子の凸凹を床版の高さに拾わないため",
+};
+
+// ---------- 懸垂式モノレール（千葉都市モノレール）: the monorail style (railViaductStyles.ts) ----------
+
+/**
+ * A published figure (not a guess): where it was read and when. Kept apart from the Assumption values
+ * so a guess is never mistaken for a measurement.
+ */
+export type PublicValue<T> = { readonly value: T; readonly source: string; readonly readAt: string };
+
+/**
+ * The 千葉都市モノレール's cars (mm), from the articles' infoboxes (read raw, action=raw). 0形: 全高 3,085
+ * (no note of how it is measured; taken as the body's height)・車体幅 2,580・全幅 2,647 (車側灯間最大幅).
+ * 1000形: 全高 4,757, measured from the top of the bogie (inside the track girder) to the underside of
+ * the 振れ止め車輪, so it is not the height the car hangs below the girder; it is the upper bound of it.
+ */
+export const MONORAIL_CAR: PublicValue<{
+  /** 0形 全高 (taken as the body's height: the infobox does not say how it is measured). */
+  bodyHeight: number;
+  bodyWidth: number;
+  maxWidth: number;
+  fullHeight1000: number;
+}> = {
+  value: { bodyHeight: 3.085, bodyWidth: 2.58, maxWidth: 2.647, fullHeight1000: 4.757 },
+  source:
+    "ja.wikipedia.org「千葉都市モノレール0形電車」の基本情報（全高 3,085 mm、測り方の注記なし・車体幅 2,580 mm・全幅 車側灯間最大幅 2,647 mm）、「千葉都市モノレール1000形電車」（全高 4,757 mm、台車最上部から振れ止め車輪下面）",
+  readAt: "2026-12-19",
+};
+
+/**
+ * How far below the track girder's underside the car reaches (its lowest point): the 0形's 全高
+ * (taken as its body's height) plus the suspension (the hanger from the bogie through the girder's slot).
+ */
+export const MONORAIL_HANG: Assumption<number> = {
+  value: 3.6,
+  verified: false,
+  reason:
+    "未確認。0形の全高 3,085 mm（公表値、MONORAIL_CAR。測り方の注記が無いので車体の高さと見た）に、軌道桁の下面から車体の屋根までの吊り下げ部を約 0.5 m と見て足した。1000形の全高 4,757 mm は台車の上（桁の中）から測るので、桁の中の約 1.2 m を引くと同じ程度になる。桁の中の寸法は確かめていない",
+};
+
+/** Outer width and depth of the track girder (a steel box, open at the bottom for the hangers). */
+export const MONORAIL_GIRDER: Assumption<{ width: number; depth: number; slot: number }> = {
+  value: { width: 2.0, depth: 1.8, slot: 0.5 },
+  verified: false,
+  reason:
+    "未確認。軌道桁の寸法の公表値は見つからなかった（2026-12-19、Wikipedia・技報を検索）。参照写真（.qa/chiba/refs/monorail-sakaecho.jpg・monorail-jr-side.jpg）で車体幅 2.58 m と比べて、幅は車体より少し狭く、高さは幅とほぼ同じに見えたので置いた。下面の開口（吊り下げ部の通るすき間）の幅も写真からの目安",
+};
+
+/**
+ * Rail level of the monorail: the girder's top over the smoothed ground. Over a street the girder
+ * must be at least CLEARANCE_HEIGHT + MONORAIL_HANG + the girder's depth up (9.9 m); this is the
+ * height it runs at elsewhere too, so it does not hump over each street.
+ */
+export const MONORAIL_LEVEL: Assumption<number> = {
+  value: 12.5,
+  verified: false,
+  reason:
+    "未確認。参照写真（栄町駅の付近、千葉駅前大通り）で軌道桁の上面が 4 階建ての屋上ほどに見えた目安。街路の上で要る 9.9 m（建築限界 4.5 m + 車の吊り下げ 3.6 m + 桁 1.8 m）より少し上",
+};
+
+/** Distance between the monorail's piers along the line (the girder's span). */
+export const MONORAIL_PIER_SPACING: Assumption<number> = {
+  value: 30,
+  verified: false,
+  reason:
+    "未確認。参照写真（monorail-sakaecho.jpg・monorail-jr-side.jpg）で支柱の間が車 2 両分（約 30 m）ほどに見えた。鋼の軌道桁の支間は大阪モノレールで単純桁 最大 48 m（大阪府の資料）なので、その内に収まる",
+};
+
+/** The monorail pier: a round steel column and the cantilever arm (T 形) or beam (門形) on it. */
+export const MONORAIL_PIER: Assumption<{
+  column: number;
+  armDepth: number;
+  hanger: number;
+  portalReach: number;
+}> = {
+  value: { column: 1.4, armDepth: 1.5, hanger: 0.4, portalReach: 18 },
+  verified: false,
+  reason:
+    "未確認。参照写真で柱の太さは車体幅の半分ほど（約 1.4 m）、はりの高さは軌道桁と同じくらい、はりの下面と桁の上面の間に短い吊り金具。門形の脚は線路から 18 m まで（片側 2〜3 車線の街路をまたぐ）とした",
+};
+
+/** Steepest grade of the monorail (rubber tyres climb steeper than steel wheels). */
+export const MONORAIL_GRADE: Assumption<number> = {
+  value: 0.05,
+  verified: false,
+  reason:
+    "未確認。ゴムタイヤのモノレールは鉄輪の在来線（25‰）より急な勾配を上る。千葉都市モノレールの最急勾配は確かめていない",
+};
+
+/**
+ * How high over a railway's rail level its overhead line and poles reach: a monorail car passing over
+ * a railway viaduct keeps its lowest point above this.
+ */
+export const RAIL_OVERHEAD: Assumption<number> = {
+  value: 6.5,
+  verified: false,
+  reason: "未確認。CATENARY_POLE の高さ（トロリ線約 5 m + 吊架線とはり）と同じ",
+};
+
+/**
+ * Between a monorail station's roof slab (the lifted 無壁舎, monorailStations.ts) and the top of the
+ * girder hung from it (M4).
+ */
+export const STATION_ROOF_GAP: Assumption<number> = {
+  value: 0.6,
+  verified: false,
+  reason:
+    "仮定。懸垂式の駅では軌道桁が駅の屋根の骨組みから吊られる。骨組みと吊り金具の分として MONORAIL_PIER の hanger より少し大きく置いた",
+};

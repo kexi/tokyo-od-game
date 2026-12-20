@@ -18,6 +18,7 @@ import {
   readWaysById,
 } from "./osm-pbf.ts";
 import { log } from "../src/log.ts";
+import { regionRun, writeItemsFile } from "./regionData.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const OUT = join(ROOT, "public", "data", "destinations.json");
@@ -27,15 +28,16 @@ const ODBL_NOTICE = `The stations and places in destinations.json are extracted 
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the 23 wards:
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the play regions
+(the 23 wards and 千葉市中央区, src/geo/playArea.ts):
 railway stations (railway=station / public_transport=station, merged per name and place) and notable
 places with a wikidata tag (tourism, historic, places of worship, parks, stadiums, towers, bridges,
 the airport, government buildings, markets) — see scripts/destinations.ts for the exact filters.
 `;
 const OSM_CACHE = join(ROOT, ".cache", "osm", "kanto-latest.osm.pbf");
-// 23 wards with a margin (the box of scripts/regulations.ts); the wards' own outline (e-Stat 町丁
-// boundaries in public/data/areas.json) decides what is in.
-const BBOX = { minLat: 35.48, maxLat: 35.84, minLon: 139.55, maxLon: 139.93 };
+// The play regions' boxes (src/geo/playArea.ts: the 23 wards, 千葉市中央区), or the one of --region
+// (scripts/regionData.ts); the wards' own outlines (e-Stat 町丁 in public/data/areas.json) decide what is in.
+const RUN = regionRun();
 // Station objects of one name closer than this (single linkage) are one station: 浅草's four
 // operators spread 640 m, 早稲田's 都電 stop and Metro station 690 m; no two different stations of
 // one name in the wards are nearer than several kilometres.
@@ -422,6 +424,10 @@ const elementRank = (osm: string) => "rwn".indexOf(osm[0]);
 const idOf = (osm: string) => Number(osm.slice(1));
 const cmpRank = (a: Rank, b: Rank) => a.reduce((d, v, i) => d || v - b[i], 0);
 const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The file's order of rows (as buildDestinations sorts them): kind, name, latitude, longitude. */
+const compareRows = (a: Row, b: Row) =>
+  kindRank(a[0] as Kind) - kindRank(b[0] as Kind) || cmpText(a[3], b[3]) || a[1] - b[1] || a[2] - b[2];
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 const qidOf = (t: Tags, kind: Kind) =>
   (kind === "bridge" ? t["bridge:wikidata"] : undefined) ??
@@ -778,8 +784,7 @@ function placeItem(rep: Part, group: Located[]): Item {
 
 // ---------------------------------------------------------------- extract
 
-const inBox = ([lon, lat]: LonLat) =>
-  lat >= BBOX.minLat && lat <= BBOX.maxLat && lon >= BBOX.minLon && lon <= BBOX.maxLon;
+const inBox = ([lon, lat]: LonLat) => RUN.isIn(lon, lat);
 
 // Multipolygons and sites (豊洲市場 is a site of its blocks); not routes or stop areas, whose
 // members are lines and platforms rather than the outline of a place.
@@ -830,14 +835,15 @@ async function main(): Promise<void> {
   const asOf = readReplicationTimestamp(file);
   const body = {
     source:
-      "© OpenStreetMap contributors（ODbL 1.0）。Geofabrik の関東抽出（kanto-latest.osm.pbf）から 23 区内の鉄道駅と名所を抽出（scripts/destinations.ts）",
+      "© OpenStreetMap contributors（ODbL 1.0）。Geofabrik の関東抽出（kanto-latest.osm.pbf）から遊べる範囲（23 区・千葉市中央区）の鉄道駅と名所を抽出（scripts/destinations.ts）",
     generatedAt: asOf ?? "",
     kinds: KINDS,
     items: rows,
   };
-  // One item per line: still compact, and a re-run's diff shows which places changed.
-  const head = JSON.stringify({ ...body, items: [] }).replace(/\[\]\}$/, "");
-  await writeFile(OUT, `${head}[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
+  // One item per line: still compact, and a re-run's diff shows which places changed. A --region
+  // run replaces that region's rows alone and sorts the file again (regionData.ts), so the others'
+  // rows are the same but their index (a Destination's id, kept by no save) may move.
+  await writeItemsFile(OUT, body, RUN, (r) => [r[2], r[1]], { generatedAt: body.generatedAt }, compareRows);
   await writeFile(LICENSE_OUT, ODBL_NOTICE);
   const counts: Record<string, number> = {};
   for (const r of rows) counts[r[0]] = (counts[r[0]] ?? 0) + 1;

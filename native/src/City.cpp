@@ -609,19 +609,25 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     for (const auto& a : areas.at("towns")) {
         Town t;
         t.ward = areas.at("wards").at(a.at("w").get<int>());
-        t.name = t.ward + a.at("n").get<string>();
+        t.local = a.at("n").get<string>();
+        t.name = t.ward + t.local;
         t.density = a.value("dd", 0);
         for (const auto& ring : a.at("r")) {
             auto& points = t.rings.emplace_back();
+            auto& corners = t.corners.emplace_back();
             int x = 0, y = 0;
             for (size_t i = 0; i + 1 < ring.size(); i += 2) {
                 x += ring[i].get<int>();
                 y += ring[i + 1].get<int>();
+                corners.push_back({x, y});
                 auto p = project(x * 1e-5, y * 1e-5);
                 points.push_back(p);
                 t.box.add(p);
             }
         }
+        const auto& b = a.at("b");
+        t.point = atlas::townPoint(
+            {b.at(0).get<int>(), b.at(1).get<int>(), b.at(2).get<int>(), b.at(3).get<int>()}, t.corners);
         towns.push_back(std::move(t));
     }
     const auto buses = readJson(data / "toei-bus/network.json");
@@ -629,8 +635,15 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         busStops[pole.at(0).get<string>()] = project(pole.at(2), pole.at(1));
     const auto pois = readJson(data / "pois.json");
     std::unordered_map<string, int> scores;
-    for (const auto& row : pois.at("categories"))
-        scores[row.at("id").get<string>()] = row.at("points");
+    for (const auto& row : pois.at("categories")) {
+        Category c{row.at("id"), row.at("label"), 0, row.at("points")};
+        const auto colour = row.value("color", string());
+        const bool isHex = colour.size() == 7 && colour.front() == '#';
+        if (isHex)
+            c.color = unsigned(std::stoul(colour.substr(1), nullptr, 16));
+        scores[c.id] = c.points;
+        categories.push_back(std::move(c));
+    }
     for (const auto& source : pois.at("sources"))
         attribution.push_back(source.at("publisher").get<string>() + "「" + source.at("title").get<string>() +
                               "」 " + source.at("license").get<string>() + "  " +
@@ -640,6 +653,7 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         places.push_back(
             {project(row.at(2), row.at(1)), display(present(row, 3)), id, present(row, 4), scores[id]});
     }
+    poiCount = places.size();
     const auto targets = readJson(data / "destinations.json");
     for (const auto& row : targets.at("items"))
         places.push_back({project(row.at(2), row.at(1)), display(present(row, 3)), present(row, 0),
@@ -676,6 +690,16 @@ string Catalog::display(string text) const {
         }
     }
     return text;
+}
+const vector<atlas::IntRing>& Catalog::wardOutline() const {
+    std::call_once(outlined, [this] {
+        atlas::Outline edges;
+        for (const auto& t : towns)
+            for (const auto& ring : t.corners)
+                edges.add(ring);
+        outline = edges.rings();
+    });
+    return outline;
 }
 const Town* Catalog::town(Point p) const {
     for (const auto& t : towns)

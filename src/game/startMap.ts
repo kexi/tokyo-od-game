@@ -2,12 +2,21 @@ import type { AreaIndex } from "../geo/areas";
 import { getLocale, t, type MessageKey } from "../i18n";
 import { OPERATOR_KEY } from "./roadNames";
 import { renderPlaceList } from "./placePicker";
-import { drawPin, fromScreen, nearestSpot, TileMapView, toScreen, type View } from "./tileMap";
+import {
+  drawPin,
+  FOUND_ZOOM,
+  fromScreen,
+  nearestSpot,
+  SEARCH_LIMIT,
+  TileMapView,
+  toScreen,
+  type View,
+} from "./tileMap";
 import { searchPlaces, type Place } from "./warp";
 
 /**
  * スタート地点を地図で選ぶ (the user asked for it, 2026-12-13): a flat map of GSI's 標準地図 on the
- * start screen, the area the game can be played in (東京 23 区, areas.json) left bright and the rest
+ * start screen, the area the game can be played in (東京 23 区 and 千葉市中央区, areas.json) left bright and the rest
  * dimmed with the wards' outline drawn, the spots of the start picker as dots, and a search over
  * them, the open-data spots and every town (町丁). A tap picks a place (a dot within reach of the
  * finger picks that spot); 「ここからスタート」 reloads at it as the picker does (startPoint.ts
@@ -18,6 +27,9 @@ import { searchPlaces, type Place } from "./warp";
 /** A place the map can start at: `value` is what the start picker takes (startPoint.ts). */
 export type MapSpot = Place & { value: string; marker?: MarkerKind };
 export type MarkerKind = "default" | "landmark" | "entrance" | "station";
+
+/** The map opens this far in (about 10 m a pixel: the streets round the start). */
+const START_ZOOM = 14;
 
 /** The picker value of a place that is no listed spot: 5 decimals (about 1 m) as ?start= has it. */
 export const pointValue = (lat: number, lon: number): string => `${lat.toFixed(5)},${lon.toFixed(5)}`;
@@ -116,7 +128,7 @@ export type StartMapDeps = {
   areas: AreaIndex | null;
   /** The ward and town of a place, for a tap that is on no spot. */
   nameAt: (lat: number, lon: number) => string | null;
-  /** Whether a place can be started at (in the 23 wards). */
+  /** Whether a place can be started at (in a town of areas.json: the 23 wards, 千葉市中央区). */
   canStart: (lat: number, lon: number) => boolean;
   /** Where the game starts now: the map opens there with it chosen. */
   current: { lat: number; lon: number; value: string; label: () => string };
@@ -136,7 +148,7 @@ export class StartMap {
       canvas: d.canvas,
       areas: d.areas,
       isShown: () => d.dialog.open,
-      start: { lat: current.lat, lon: current.lon, zoom: 14 },
+      start: { lat: current.lat, lon: current.lon, zoom: START_ZOOM },
       overlay: (ctx, v) => this.drawMarks(ctx, v),
       onTap: (x, y) => this.tap(x, y),
     });
@@ -173,7 +185,7 @@ export class StartMap {
 
   private search(): void {
     const q = this.d.query.value;
-    this.showResults(q.trim() ? (searchPlaces(this.searchable, q, 8) as MapSpot[]) : []);
+    this.showResults(q.trim() ? (searchPlaces(this.searchable, q, SEARCH_LIMIT) as MapSpot[]) : []);
   }
 
   private showResults(found: MapSpot[]): void {
@@ -187,7 +199,7 @@ export class StartMap {
   private choose(spot: MapSpot, isFound: boolean): void {
     this.chosen = { lat: spot.lat, lon: spot.lon, value: spot.value, label: spot.name };
     if (isFound) {
-      this.map.centre(spot.lat, spot.lon, Math.max(this.map.view.zoom, 15));
+      this.map.centre(spot.lat, spot.lon, Math.max(this.map.view.zoom, FOUND_ZOOM));
       this.d.query.blur();
       this.showResults([]);
     }
