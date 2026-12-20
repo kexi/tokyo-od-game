@@ -117,6 +117,14 @@ export class DemStore {
   }
 
   /**
+   * The loaded z15 tile (x, y) as the drawn ground reads it (null: not loaded), for a reader of many
+   * vertices that keeps the tile it read last (buildingFeet.ts) rather than a key string a vertex.
+   */
+  tile(x: number, y: number): Float32Array | null {
+    return this.loaded.get(demTileKey(x, y)) ?? null;
+  }
+
+  /**
    * Copies of the loaded tiles x0…x1, y0…y1 (z15) and of the geoid grid: the ground the paving Worker
    * reads (tileDem.ts), the same as this store's drawn ground where they are loaded.
    */

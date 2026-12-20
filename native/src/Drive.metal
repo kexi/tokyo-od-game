@@ -678,6 +678,83 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     return float4(max(col,float3(0)),bore?.5:1.);
 }
 
+// The post-processing passes' parameters (OpticsUniforms in Optics.hpp, field for field).
+struct Optics {
+    float4 knee; // threshold, threshold - knee, 2*knee, 1/(4*knee)
+    float strength, cap, halfMax, scale;
+};
+// The resolved alpha is 0 in the cabin, 0.5 on a tunnel's bore and 1 outside.
+float interior(float alpha,constant Globals& g) {
+    return g.shadowCenter.w>.5?1.:1.-smoothstep(0.,.27,abs(alpha-.5));
+}
+// What the resolve multiplies the frame by before the film curve, without the vignette: the
+// eye's adaptation (the Web's sceneExposure). The night outside a tunnel is exposed brighter.
+float exposureAt(float alpha,constant Globals& g) {
+    return g.sky.y*(.91+.68*(1.-g.sun.w)*(1.-interior(alpha,g)));
+}
+// The street, without the cabin: the bloom neither starts on the instruments nor covers them.
+float street(float alpha) {
+    return smoothstep(.1,.4,alpha);
+}
+float brightest(float3 c) {
+    return max(c.x,max(c.y,c.z));
+}
+// bloom.ts buildPrefilter: four bilinear taps over a 4x4 box of the frame, each thresholded on what
+// the eye sees (exposed radiance, held below the cap, soft knee) and Karis-averaged against fireflies.
+// The light let through is scaled to the Web's lamps (o.scale, Optics.cpp) before the Karis weight,
+// so the weights see what the Web's do. Why not scale the exposure the threshold sees: a lamp far
+// above the threshold brings c·(1 − T/E) whatever E is, so only dim windows would drop out.
+fragment float4 bloomPrefilter(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
+                               constant Optics& o [[buffer(2)]],texture2d<float> hdr [[texture(0)]]) {
+    const float2 texel=1./float2(hdr.get_width(),hdr.get_height());
+    float3 sum=0;
+    float weights=0;
+    #pragma clang loop unroll(full)
+    for(int i=0;i<4;++i){
+        const float2 offset=float2((i&1)?1.:-1.,(i&2)?1.:-1.);
+        const float4 s=hdr.sample(screenSampler,v.uv+texel*offset);
+        const float3 c=max(s.rgb,float3(0));
+        const float exposure=exposureAt(s.a,g);
+        const float bright=brightest(c*exposure);
+        const float held=min(bright,o.cap);
+        const float soft=min(max(held-o.knee.y,0.),o.knee.z);
+        const float curve=max(soft*soft*o.knee.w,held-o.knee.x);
+        const float3 contribution=c*(curve/max(bright,1e-4))*o.scale*street(s.a);
+        const float w=1./(brightest(contribution*exposure)+1.);
+        sum+=contribution*w;
+        weights+=w;
+    }
+    return float4(sum/max(weights,1e-4),1);
+}
+// bloom.ts buildDown: the dual filter's downsample (centre and four diagonal taps of the larger level).
+fragment float4 bloomDown(Screen v [[stage_in]],texture2d<float> source [[texture(0)]]) {
+    const float2 t=1./float2(source.get_width(),source.get_height());
+    float3 s=source.sample(screenSampler,v.uv).rgb*4.;
+    s+=source.sample(screenSampler,v.uv+t*float2(-1,-1)).rgb+source.sample(screenSampler,v.uv+t*float2(1,1)).rgb;
+    s+=source.sample(screenSampler,v.uv+t*float2(1,-1)).rgb+source.sample(screenSampler,v.uv+t*float2(-1,1)).rgb;
+    return float4(s*.125,1);
+}
+// bloom.ts buildUp: the dual filter's upsample (four edge and four corner taps of the smaller level),
+// blended additively onto the next larger one.
+fragment float4 bloomUp(Screen v [[stage_in]],texture2d<float> source [[texture(0)]]) {
+    const float2 t=1./float2(source.get_width(),source.get_height());
+    float3 edges=source.sample(screenSampler,v.uv+t*float2(-2,0)).rgb+source.sample(screenSampler,v.uv+t*float2(2,0)).rgb;
+    edges+=source.sample(screenSampler,v.uv+t*float2(0,-2)).rgb+source.sample(screenSampler,v.uv+t*float2(0,2)).rgb;
+    float3 corners=source.sample(screenSampler,v.uv+t*float2(1,1)).rgb+source.sample(screenSampler,v.uv+t*float2(-1,-1)).rgb;
+    corners+=source.sample(screenSampler,v.uv+t*float2(1,-1)).rgb+source.sample(screenSampler,v.uv+t*float2(-1,1)).rgb;
+    return float4((edges+corners*2.)/12.,1);
+}
+// bloom.ts build: the street with the blurred light added (it brightens, never darkens), held within
+// half float. Always drawn, so the resolve reads one texture whatever the setting. The chain is only
+// read when it was drawn this frame: a stale or never-written level may hold NaN, and NaN * 0 is NaN.
+fragment float4 compose(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
+                        texture2d<float> hdr [[texture(0)]],texture2d<float> bloom [[texture(1)]]) {
+    const float4 base=hdr.read(uint2(v.position.xy));
+    float3 lit=base.rgb;
+    if(o.strength>0.)lit+=bloom.sample(screenSampler,v.uv).rgb*o.strength*street(base.a);
+    return float4(min(lit,float3(o.halfMax)),base.a);
+}
+
 float3 film(float3 x) {
     return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));
 }
@@ -719,26 +796,15 @@ float2 glassDrops(float2 uv,constant Globals& g,constant Windshield& pane) {
 fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Windshield& pane [[buffer(2)]],
                         texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
     const float2 uv=v.uv;
-    const float2 px=1./g.display;
-    float2 coord=uv;
     float t=g.eye.w,rain=g.up.w;
-    float4 primary=hdr.sample(screenSampler,coord);
+    float4 primary=hdr.sample(screenSampler,uv);
     float outside=smoothstep(.55,.995,primary.a);
     if(rain>0.&&g.sky.w>.5&&outside>.99){
         const float2 distorted=uv+glassDrops(uv,g,pane)*rain;
         float4 throughGlass=hdr.sample(screenSampler,distorted);
-        if(throughGlass.a>=.99){coord=distorted;primary=throughGlass;}
+        if(throughGlass.a>=.99)primary=throughGlass;
     }
     float3 col=primary.rgb;
-    float3 glow=0;
-    #pragma clang loop unroll(full)
-    for(int i=0;i<12;++i){
-        float a=i*2.399963;
-        float2 samplePos=coord+float2(cos(a),sin(a))*px*(1.6+float(i)*.72);
-        float3 s=hdr.sample(screenSampler,samplePos).rgb;
-        glow+=max(s-.96,0.)*.012;
-    }
-    col+=glow;
     const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
     if(nearbyRain>0.){
         float drops=0;
@@ -751,8 +817,7 @@ fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
         col+=drops*nearbyRain*.12*outside;
     }
     const float2 c=uv-.5;
-    const float interior=g.shadowCenter.w>.5?1.:1.-smoothstep(0.,.27,abs(primary.a-.5));
-    col*=g.sky.y*(.91+.68*(1.-g.sun.w)*(1.-interior))*(1.-dot(c,c)*.32);
+    col*=exposureAt(primary.a,g)*(1.-dot(c,c)*.32);
     float3 rgb=pow(film(col),float3(1./2.2));
     rgb+=float3(.003,.006,.012)+.003*(hash(uv*g.display.xy)-.5);
     const float4 ink=hud.sample(screenSampler,uv);

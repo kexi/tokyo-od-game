@@ -592,6 +592,7 @@ Frame Game::frame() const {
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
+    result.effects.bloom = prefs.bloom;
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
     result.rpm = driver.rpm();

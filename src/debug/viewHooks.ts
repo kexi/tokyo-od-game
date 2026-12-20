@@ -151,6 +151,8 @@ export type ViewHookDeps = {
     farPending?: number;
     /** 0..1 progress of the far skyline's tile requests (absent: not asked). */
     farProgress?: number;
+    /** The woods' trees round the camera are being planted, or are due (absent: not asked). */
+    woodsPending?: boolean;
   };
 };
 
@@ -193,7 +195,8 @@ export function isWorldSettled(s: ReturnType<ViewHookDeps["loadState"]>): boolea
     s.buildingsProgress >= 0.999 &&
     (s.terrainComplete ?? true) &&
     (s.farPending ?? 0) === 0 &&
-    (s.farProgress ?? 1) >= 0.999
+    (s.farProgress ?? 1) >= 0.999 &&
+    !(s.woodsPending ?? false)
   );
 }
 
