@@ -14,7 +14,7 @@ constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
   --benchmark [--renderer auto|metal4|direct] [--preset drive|cabin|parked]
               [--mode throughput|latency|stages] [--frames N] [--width W] [--height H]
               [--start N] [--tiles DIR] [--out DIR] [--bloom high|low|off]
-                                             描画計測と比較用画像の出力
+              [--blur strong|light|off]      描画計測と比較用画像の出力
   --check                                    Metal 実機テスト
   --compare-renderers [--tiles DIR] [--out DIR]   従来版と Metal 4 の画素・描画命令を検証
   --check-ane                                Core ML の実行計画、誤差、処理時間

@@ -154,9 +154,9 @@ void checkOptics(const fs::path& root) {
     Frame frame;
     frame.hour = 21.25f;
     frame.effects.bloom = bloomIndex("high");
-    const auto lit = opticsFor(frame);
+    const auto lit = opticsFor(frame, 1920, 1080);
     frame.effects.bloom = bloomIndex("off");
-    const auto plain = opticsFor(frame);
+    const auto plain = opticsFor(frame, 1920, 1080);
     require(close(lit.knee.x, .55f) && close(lit.knee.y, .55f * .65f) && close(lit.knee.z, .55f * .7f) &&
                 close(lit.knee.w, 1 / (4 * .55f * .35f), 1e-3f) && close(lit.strength, .3f) &&
                 lit.cap == 40 && lit.halfMax == 65000,
@@ -180,6 +180,84 @@ void checkOptics(const fs::path& root) {
             "a measure counts the bright half and the sharpness of alternating pixels");
     require(flat.pixels == 4 && flat.maxLuma == 0 && flat.detail == 0 && flat.shareAbove == 0,
             "a measure of a black row is dark and flat");
+}
+void checkBlur() {
+    using namespace optics;
+    namespace b = rules::optics::blur;
+    const auto close = [](float a, float c, float tolerance = 1e-5f) { return std::abs(a - c) <= tolerance; };
+    const float strong = blurMode(blurIndex("strong")).strength,
+                light = blurMode(blurIndex("light")).strength;
+    require(strong == 1 && close(light, .55f) && blurMode(blurIndex("off")).strength == 0 &&
+                blurMode(rules::optics::defaultBlur).name == string("light") && blurIndex("medium") < 0,
+            "the blur row is the Web's: strong, light and off, light by default (PRESETS.high)");
+    const F2 ahead{.5f, .52f};
+    const auto town = blur(40, 0, ahead, strong, true);
+    require(!town.active && town.radial == 0 && town.swing == 0, "at 40 km/h nothing smears");
+    const auto full = blur(140, 0, ahead, strong, true);
+    require(full.active && close(full.radial, .13f) && full.focus && close(full.focus->y, .52f),
+            "at 140 km/h the strong blur smears 0.13 of the way to the vanishing point");
+    const auto middle = blur(90, 0, ahead, light, true);
+    require(close(middle.radial, std::pow(.5f, 1.3f) * .13f * .55f) && close(middle.radial, .029f, 5e-4f),
+            "at 90 km/h the light blur smears 0.5^1.3 × 0.13 × 0.55 = 0.029");
+    require(close(blur(140, 100, ahead, strong, true).swing, .03f) &&
+                close(blur(140, -100, ahead, light, true).swing, -.03f * .55f),
+            "the sideways smear is held within 0.03 × the strength either way");
+    const auto turning = blur(20, .5f, ahead, strong, true);
+    require(turning.active && turning.radial == 0 && close(turning.swing, .5f * .012f),
+            "turning in town smears sideways only");
+    const auto aside = blur(140, 0, std::nullopt, strong, true);
+    require(aside.active && close(aside.radial, .13f * .4f) && !aside.focus,
+            "with the vanishing point out of view the smear is 0.4 of it, around the centre");
+    require(!blur(140, 1, ahead, strong, false).active && blur(140, 1, ahead, strong, false).radial == 0,
+            "nothing smears where the Web stops the blur");
+    require(!blur(140, 1, ahead, 0, true).active, "なし smears nothing");
+
+    float swing = 0, again = 0;
+    for (int i = 0; i < 120; ++i) {
+        swing = followSwing(swing, .5f, 1.f / 120);
+        again = followSwing(again, .5f, 1.f / 120);
+    }
+    require(std::abs(swing - .5f) <= .5f * 1e-3f && swing == again,
+            "the swing reaches a steady 0.5 rad/s turn within 0.1 % in a second, the same every time");
+
+    const Camera level{{0, 1.5f, 0}, {0, 1.5f, 10}, 60};
+    Pose car;
+    const auto point = vanishingPoint(level, car, 1920, 1080);
+    require(point && close(point->x, .5f) && point->y > .5f && point->y < .51f,
+            "300 m ahead and 1 m up is just below the centre of a level view from 1.5 m");
+    Pose back = car, side = car;
+    back.yaw = pi;
+    side.yaw = 1.2f;
+    require(!vanishingPoint(level, back, 1920, 1080) && !vanishingPoint(level, side, 1920, 1080),
+            "the vanishing point behind the eye or far off to the side is out of view");
+
+    Frame frame;
+    frame.camera = level;
+    frame.car = car;
+    frame.speed = 140 / 3.6f;
+    frame.blurOn = true;
+    frame.effects.motionBlur = blurIndex("strong");
+    const auto lens = opticsFor(frame, 1920, 1080);
+    require(lens.motion.y == b::TAPS && close(lens.motion.x, 16 / 9.f) && lens.motion.z == b::SHARP_WITHIN &&
+                lens.motion.w == b::FULL_FROM && close(lens.blur.z, .13f) && close(lens.blur.x, .5f),
+            "the blur's focus, strength, taps and falloff reach the shader as motionBlur.ts computes them");
+    frame.speed = 0;
+    frame.yawRate = 1;
+    const auto turn = opticsFor(frame, 1920, 1080);
+    require(turn.motion.y == b::TAPS && turn.blur.z == 0 && close(turn.blur.w, b::SWING_PER_RAD * strong),
+            "standing and turning at 1 rad/s the shader gets the sideways smear alone, SWING_PER_RAD × 強");
+    frame.effects.motionBlur = blurIndex("light");
+    require(close(opticsFor(frame, 1920, 1080).blur.w, b::SWING_PER_RAD * light),
+            "the sideways smear scales with the setting's strength");
+    frame.effects.motionBlur = blurIndex("strong");
+    frame.speed = 140 / 3.6f;
+    frame.blurOn = false;
+    const auto stopped = opticsFor(frame, 1920, 1080);
+    require(stopped.motion.y == 0 && stopped.blur.z == 0 && stopped.blur.w == 0,
+            "a frame that may not blur draws no taps");
+    const auto report = describe(full);
+    require(report["active"] == true && report["focus"].size() == 2 && describe(aside)["focus"].is_null(),
+            "the API reports the focus, or null when it is out of view");
 }
 void checkProjection() {
     const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
@@ -213,6 +291,7 @@ void checkView(const City& city) {
     frame.cockpit = frame.headlights = true;
     frame.destination = Point{7, 5};
     frame.car.lights = {1, 1, 1, 1};
+    frame.blurOn = true;
     const Json eye = {{"lon", startLon}, {"lat", startLat}, {"h", 10}};
     const Json target = {{"lon", startLon}, {"lat", startLat}};
     const Json request = {
@@ -222,6 +301,7 @@ void checkView(const City& city) {
     require(!frame.cockpit && !frame.headlights && !frame.showCar && !frame.wipers && !frame.destination &&
                 simd_length_squared(frame.car.lights) == 0,
             "a survey camera hides the driver and all attached lights");
+    require(!frame.blurOn, "a capture's own view does not blur, as the Web stops the blur for photos");
     require(result["eye"]["ref"] == "tp" && std::abs(frame.camera.eye.y - city.ground({}) - 10) < .001f &&
                 result["probes"][0]["pixel"] == Json::array({960, 540}) &&
                 result["probes"][1]["pixel"].is_null(),
@@ -1657,6 +1737,29 @@ void checkSettings(const Catalog& catalog, City& city) {
         game.action(Action::Bloom);
     require(game.prefs.bloom == rules::optics::defaultBloom,
             "the setting cycles through every option and back");
+    const auto blurFile = fs::temp_directory_path() / ("tokyo-blur-" + std::to_string(::getpid()) + ".json");
+    for (int i = 0; i < optics::blurModeCount; ++i) {
+        game.prefs.motionBlur = i;
+        game.save(blurFile);
+        Game restored(catalog, city);
+        restored.prefs.motionBlur = (i + 1) % optics::blurModeCount;
+        restored.restore(blurFile);
+        require(restored.prefs.motionBlur == i, "each ブラー setting survives drive.json");
+    }
+    auto blurSaved = readJson(blurFile);
+    blurSaved.erase("motionBlur");
+    std::ofstream(blurFile) << blurSaved.dump();
+    Game olderBlur(catalog, city);
+    olderBlur.prefs.motionBlur = optics::blurIndex("off");
+    olderBlur.restore(blurFile);
+    require(olderBlur.prefs.motionBlur == rules::optics::defaultBlur,
+            "a save from before the ブラー setting gets the default");
+    fs::remove(blurFile);
+    game.prefs.motionBlur = rules::optics::defaultBlur;
+    for (int i = 0; i < optics::blurModeCount; ++i)
+        game.action(Action::Blur);
+    require(game.prefs.motionBlur == rules::optics::defaultBlur,
+            "the ブラー setting cycles through every option and back");
 
     game.setScreen(Screen::Settings);
     Overlay ui;
@@ -1667,6 +1770,9 @@ void checkSettings(const Catalog& catalog, City& city) {
         const bool listed = std::any_of(buttons.begin(), buttons.end(),
                                         [](const Button& b) { return b.action == Action::Bloom; });
         require(listed, "the settings screen offers 光のにじみ");
+        const bool blurListed = std::any_of(buttons.begin(), buttons.end(),
+                                            [](const Button& b) { return b.action == Action::Blur; });
+        require(blurListed, "the settings screen offers ブラー");
         for (size_t i = 0; i < buttons.size(); ++i) {
             const auto& a = buttons[i].bounds;
             require(a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h,
@@ -1678,6 +1784,54 @@ void checkSettings(const Catalog& catalog, City& city) {
             }
         }
     }
+}
+// The view's turn rate the blur's sideways smear reads (Game::followView).
+void checkViewSwing(const Catalog& catalog, City& city) {
+    constexpr float dt = 1.f / Game::frequency;
+    auto turning = [&](Game& game, int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            game.orbit += .5f * dt;
+            game.update(dt);
+        }
+    };
+    Game game(catalog, city), twin(catalog, city);
+    game.action(Action::Start);
+    twin.action(Action::Start);
+    turning(game, Game::frequency);
+    turning(twin, Game::frequency);
+    require(std::abs(game.viewSwing - .5f) <= .5f * 1e-3f,
+            "a view turning at 0.5 rad/s for a second reads 0.5 rad/s within 0.1 %");
+    require(game.viewSwing == twin.viewSwing, "the same ticks give the same turn rate");
+    const auto frame = game.frame();
+    require(frame.yawRate == game.viewSwing && frame.blurOn,
+            "at the wheel the frame carries the turn and may blur");
+    game.action(Action::Camera);
+    require(game.frame().yawRate == 0, "the frame drawn right after a camera switch carries no turn");
+    game.update(dt);
+    require(game.viewSwing == 0, "switching the camera is a cut, not a turn");
+    turning(game, Game::frequency / 2);
+    game.keys.reverseView = true;
+    require(game.frame().yawRate == 0, "the frame drawn right after turning to the rear carries no turn");
+    game.update(dt);
+    require(game.viewSwing == 0, "the rear view's half turn is a cut, not a turn");
+    game.keys.reverseView = false;
+    game.update(dt);
+    game.settleView();
+    turning(game, Game::frequency / 2);
+    require(game.viewSwing > .4f, "the turn rate builds again after a cut");
+    game.action(Action::ResetView);
+    game.update(dt);
+    require(game.viewSwing == 0, "putting the orbit back (resetView) is a cut, not a turn");
+    turning(game, Game::frequency / 2);
+    game.reset(game.position(), game.direction());
+    require(game.viewSwing == 0, "a reset starts the turn rate afresh");
+    for (int i = 0; i < 40; ++i)
+        game.update(dt * 4);
+    game.action(Action::Replay);
+    require(game.screen == Screen::Replay && !game.frame().blurOn, "a replay does not blur");
+    game.setScreen(Screen::Road);
+    game.action(Action::Door);
+    require(game.walking && !game.frame().blurOn, "on foot the view does not blur");
 }
 void checkPlay(const Catalog& catalog, City& city) {
     // The synthetic intersection at (0, 20) cuts through a Tokyo Station
@@ -2850,6 +3004,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkTreePlanting(city, catalog, materials);
     checkView(city);
     checkSettings(catalog, city);
+    checkViewSwing(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
@@ -2916,6 +3071,7 @@ int main(int argc, char** argv) try {
     checkTreeKinds(catalog);
     checkSizes();
     checkOptics(root);
+    checkBlur();
     checkProjection();
     checkClosures();
     checkRoadFragments();
