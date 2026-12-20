@@ -6,11 +6,11 @@ tags: [rendering, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T04:55:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-20T09:06:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T09:27:00Z }
 verified:
-  - { by: "process:optics-api", at: 2026-12-20T09:04:46Z }
-  - { by: "process:compare-renderers-validation", at: 2026-12-20T09:02:00Z }
-  - { by: "process:drive-check", at: 2026-12-20T09:03:39Z }
+  - { by: "process:optics-api", at: 2026-12-20T09:26:20Z }
+  - { by: "process:compare-renderers-validation", at: 2026-12-20T09:25:47Z }
+  - { by: "process:drive-check", at: 2026-12-20T09:26:15Z }
   - { by: "process:optics-api", at: 2026-12-20T05:26:45Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-20T05:28:04Z }
   - { by: "process:drive-check", at: 2026-12-20T05:26:41Z }
@@ -210,9 +210,9 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 
 - `drive-tests` の `checkOptics`: bloomSettings の昼・夜・雨・薄明（等比の中間）、Mac の実値でのしきい値の曲線（昼の雲 1.4×0.91 と夜空の地平 0.083×1.59 は 0、太陽の円盤 17.75×0.91 と前照灯 5.07×1.59 はにじむ。Drive.metal の該当の式が変わると落ちる）、倍率の校正（ブレーキ灯 7.03 が連鎖に入れる分が 1〜1.5 で、Web のブレーキ灯の 1.37 に近い。ブレーキ灯の式と prefilter の式も Drive.metal に残っているか調べる）、連鎖の大きさ、各画質の段が 1 本の連鎖に収まること、OpticsUniforms の並び、measure の数え方。`checkSettings`: drive.json の往復（古い保存は既定）、高→低→なし の循環、設定画面のセルが重ならず仮想の高さ 860 に収まること。
 - 連鎖の最初の除数と段の数（`chainFirst`、`chainLevels`）は、生成された `bloomModes` から constexpr で求める。MODES の除数が最小の除数の 2 のべき乗倍でなければ static_assert でビルドが止まる（TS 側で MODES を変えて連鎖の配列の外を読む事故を防ぐ）。
-- `just check-mac-optics`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake) を `IMAGE=ON` で）: 上の表の範囲（夜の 高・低、自車の後ろ、運転席の計器、昼）と、下の「Mac 版のモーションブラー」の detail の比（60 km/h の横の流れと消失点、旋回の消失点）。ctest の `optics-api` は同じシナリオで、スキーマと描いたパスの数が設定どおり（高 10、低 8、なし 1）であること、連鎖を確保したこと、ブラーを描いたか（`result.render.optics.blur.active`）だけを調べる。CI の仮想 GPU はテールランプなどを描かず画素の値が違うため（[Mac 版の描画](metal-desktop.md) の「CI の仮想 GPU は画面が違う」）。
+- `just check-mac-optics`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake) を `IMAGE=ON` で）: 上の表の範囲（夜の 高・低、自車の後ろ、運転席の計器、昼）と、下の「Mac 版のモーションブラー」の detail の比（60 km/h の横の流れと消失点、旋回の消失点）。ctest の `optics-api` は同じシナリオで、スキーマと描いたパスの数が設定どおり（10b までは 高 10、低 8、なし 1。10c で太陽の探りと灯りのゴーストの isolate が入り 高 11、低 9、なし 2、夜のゴーストで +1）であること、連鎖を確保したこと、ブラーを描いたか（`result.render.optics.blur.active`）、太陽の位置（CPU の値）だけを調べる。CI の仮想 GPU はテールランプなどを描かず画素の値が違うため（[Mac 版の描画](metal-desktop.md) の「CI の仮想 GPU は画面が違う」）。
 - `postPasses` は描いたパスを数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中で数える。resolve は含めない）。10c で太陽の探りと灯りのゴーストの isolate が入り、数は「Mac 版のレンズフレア」のとおりになった。`just check-renderers` は 2 経路で等しいことと、画質から決まる数に等しいことを調べる。
-- `just check-renderers`: 11 ケース（10b で speed を足した）のうち夜を 低、歩道の地図を なし にして、両方の画質の分岐も 2 経路で画素一致（API とシェーダーの検証あり）。
+- `just check-renderers`: 12 ケース（10b で speed、10c で flare を足した）のうち夜を 低、歩道の地図を なし にして、両方の画質の分岐も 2 経路で画素一致（API とシェーダーの検証あり）。
 
 ## Mac 版のモーションブラー（native/、10b）
 
@@ -252,6 +252,7 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
   - 平滑化は無い。電柱が太陽を横切ると強さが 1/7 刻みで変わる（計画の未決事項 5。目立つかは見ていない）。
 - **フレアの色と露出**: Web の tint は DirectionalLight の色 × 強さ ÷ 露出。Mac は空の円盤の色 `sunTint` (1, 0.76, 0.52) を MSL の定数に切り出して空とフレアで共有し、compose が `exposureAt(α)` で割る（resolve が掛ける露出と同じ）。CPU は cap（flareStrength(1, 標高, rain)）だけを渡す。Why not CPU で露出を割る: resolve の露出の式（0.91 + 0.68 × (1 − 昼)）を C++ に写すことになる。
 - **標高**: daylightAt の elevation（asin(sin t)）。Uniforms.sun の y は 0.16 で下を切ってあるので、それから求めると太陽が沈まない。標高 −1° 以下では測らない（Web と同じ）。
+- **雲の量（Web との違い）**: flareStrength の overcast には Frame の rain をそのまま渡す（ブルームと同じ。「雨の広がり」を参照）。Web は雨なら overcast 1 で cap 0 になるが、Mac の小雨（0.36）は cap 0.55 になる。Mac の小雨の空は円盤を 0.7 倍にしか暗くせず（Drive.metal の skyColor の rain × 0.83）、太陽がはっきり見えるので、朝の 150 m 上の視点で sunSeen 0.40、強さ 0.22 の薄いフレアが出る（ゴーストはほとんど見えない）。雨（1.0）では cap 0・sunSeen 0。Why not 雨なら 1: Mac の空が見せている太陽とフレアが食い違う。ブルームも同じ rain を渡している。
 - **夜の灯りのゴーストの夜の係数（Web との違い）**: Web は nightFactor（ブルームと同じ値）。Mac はブルームが使う 1 − daylight を使う（ブルームの連鎖が夜になるのと同時にゴーストが入る）。Daylight.night（Web の nightFactor の式）とは薄暮で少し違う。
 - **パスの順**: Sun probe → prefilter → down → up → isolate（夜でゴーストがあるとき。up の後なので、その段は下の段を足し込んだ値。Web と同じ）→ compose（ブルーム、灯りのゴースト、太陽のフレア。どれも `street(α)` を掛けるので車内とピラーには描かない。HALF_MAX で頭打ち）→ resolve（ブラー。フレアも流れる。Web もブラーの前）。ゴーストの段は高で 1/8、低で 1/16（levels[min(GHOST_LEVEL, 段数 − 1)]）。`points` は両方の大きさを resize で確保する。
 - **Metal 4**: sunProbe の表 1 つ、isolate の表を段ごとに 1 つ（optics を読むので down/up の表と分けた）、compose の表はテクスチャを 4 つ（フレーム、段、points、1 × 1）と globals に広げた。1 × 1 と points は residency に足す。どれも resize のときだけ書く。
@@ -260,11 +261,12 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 ### 測った値（2026-12-20、M2 Max、Metal 4）
 
 - `optics-api`（`just check-mac-optics`、1920 × 1080）: 朝 7:00、丸の内の出発地の 150 m 上から太陽を左上（uv (0.309, 0.283)）に入れた視点で sunSeen 1.0、中心の向こうの六角のゴースト（−0.55）の矩形 [0.58, 0.59, 0.63, 0.65] の平均輝度が あり 0.8858 / なし 0.8776（+0.0082。しきい値 0.004）。太陽を背にした視点は あり と なし で平均輝度も detail も同じ。夜の追従視点で灯りのゴーストは全面の平均輝度に +0.000003（小さな点の光だけ。差分の最大は 4/255）。
+- `out/drive --check`（960 × 600）の夜の灯りのゴースト: 追従視点で最大 12/255 変わる（しきい値 4 以上）、運転席の計器の矩形は 0（しきい値 1 以下）、最も高い建物の点灯した壁に向かうと最大 2/255（窓の角。しきい値 4 以下）で、夜の平均輝度の増分は +0.00006（上限 0.0003）。壊して落ちることを確かめた: isolate を外すと壁の前で 13/255・平均の増分 0.00076、灯りのゴーストの `street(α)` を外すと計器で 7/255、ゴーストを消すと追従で 0。太陽のフレアの `street(α)` を外すと、持ち上げた運転席の計器で 135/255。
 - `out/drive --check`（960 × 600）: 開けた視点 sunSeen 1.0・ゴースト +0.0083。出発地から最も高い建物の向こう 25 m・1.6 m の目から太陽を見ると sunSeen 0、あり と なし の差 0。太陽を背にすると差 0。運転席で太陽を向き車と目を 150 m 持ち上げた（建物に隠れない）視点で sunSeen 1.0、フロントガラスの向こうは最大 62/255 変わり、計器の矩形は変わらない。夜は灯りのゴーストで平均輝度 +0.00006、昼（太陽が画面の外）は差 0。
 - `just check-renderers` の「flare」（朝、150 m 上、太陽を左上）: sunSeen が両経路で 1.0、画素も一致。
-- 撮影: 朝と夕方の 150 m 上の視点（ゴースト 7 つ・輪・光条が Web の並びで出る）、お台場のボンネット視点で建物の陰に入った朝の太陽（sunSeen 0、何も描かない）、夜の追従視点（対向車の前照灯の小さなゴースト。逆さの柱は出ない）。
+- 撮影: 朝と夕方の 150 m 上の視点（ゴースト 7 つ・輪・光条が Web の並びで出る）、芝公園三丁目の出発地の朝のボンネット視点と運転席（sunSeen 1.0。運転席では輪とゴーストがダッシュボードとピラーの縁で切れ、計器には載らない）、お台場のボンネット視点で建物の陰に入った朝の太陽（sunSeen 0、何も描かない）、夜の追従視点（対向車の前照灯の小さなゴースト。逆さの柱は出ない）。保存済みタイルの 9 つの出発地でボンネット視点を太陽に向けると、朝は 4 つ（芝公園三丁目・押上・神田佐久間町・芝公園四丁目）で sunSeen 1.0、夕方（17:27、標高 3.7°・空の方向で 10°）はどれも建物に隠れて 0 だった。
 - **訂正（2026-12-20、作業中）**: 最初の版は GHOSTS の gain と hex がすべて 0 で、ゴーストが描かれていなかった（輪と光条だけ）。CMake の正規表現は 9 個目より後のグループを残さないため、1 行を一度に読むと 11 番目の gain と 13 番目の hex が空になっていた。項目ごとに読むようにし、checkFlare に「ゴーストはどれも gain > 0、六角は 3 つ」を足した。
-- 測っていないこと: GPU 時間（ベンチマークに `--flare` は足していない。sunProbe は 1 画素、isolate は 1/8 の段なので、費用の大半は compose の 7 ゴースト・輪・光条の分岐）。街の地面の高さ（ボンネット・運転席）で太陽が見える視点は、保存済みタイルの出発地ではどれも建物に隠れていて撮れていない。点灯した壁の前でゴーストが出ないこと（isolate）は Mac では検査していない（Web の tests/bloomGhosts.test.ts の CPU 版が守る）。Web と並べた見た目の比較（Chrome を使わない約束のため）。
+- 測っていないこと: GPU 時間（ベンチマークに `--flare` は足していない。sunProbe は 1 画素、isolate は 1/8 の段なので、費用の大半は compose の 7 ゴースト・輪・光条の分岐）。夕方の太陽を街の地面の高さで入れた視点（保存済みタイルの出発地ではどれも建物に隠れる）。Web と並べた見た目の比較（Chrome を使わない約束のため）。
 
 # レンズフレア（lensFlare.ts、webgpu ブランチ）
 

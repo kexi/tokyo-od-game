@@ -287,6 +287,21 @@
       "type": "number",
       "description": "Mean display luma the lamps' ghosts add at night (the lens flare on minus off)"
     },
+    "ghostNightChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make at night from the chase view"
+    },
+    "ghostSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make on the instruments from the driver's seat at night"
+    },
+    "ghostWallChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make facing the lit wall of the tallest building near the car at night"
+    },
     "ghostDayChange": {
       "type": "integer",
       "minimum": 0,
@@ -1686,6 +1701,9 @@
         "flareSeatStreetChange",
         "ghostNightGain",
         "ghostDayChange",
+        "ghostNightChange",
+        "ghostSeatChange",
+        "ghostWallChange",
         "backend"
       ]
     },

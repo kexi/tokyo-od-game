@@ -246,6 +246,25 @@ int verify(const Catalog& catalog) {
     const double ghostNightGain =
         measure(nightOn.image, whole, 0).meanLuma - measure(nightOff.image, whole, 0).meanLuma;
     const int ghostDayChange = change(dayOn.image, dayOff.image, whole);
+    const int ghostNightChange = change(nightOn.image, nightOff.image, whole);
+    // The lamps' ghosts from the driver's seat at night: on the street, never on the instruments.
+    game.camera = 1;
+    const auto nightSeatOn = lamps(21.25f, flareOn), nightSeatOff = lamps(21.25f, flareOff);
+    game.camera = 0;
+    const int ghostSeatChange = change(nightSeatOn.image, nightSeatOff.image, dash);
+    // Facing the lit wall of the tower at night from across the street: a wall is no point of light,
+    // so it makes no ghost (bloom.ts isolate).
+    auto wallShot = [&](int flare) {
+        auto frame = game.frame();
+        frame.hour = 21.25f;
+        frame.effects.lensFlare = flare;
+        const F3 eye = xyz(foot, city.surfaceHeight(foot) + 1.6f);
+        const F3 at = xyz(middle, city.surfaceHeight(middle) + (tower->top - tower->bottom) * .4f);
+        frameView(frame, city, fw, fh,
+                  {{"view", {{"eye", geodetic(eye)}, {"lookAt", geodetic(at)}, {"fov", flareFov}}}});
+        return renderer.draw(scene, city, frame, fw, fh, nullptr, true);
+    };
+    const int ghostWallChange = change(wallShot(flareOn), wallShot(flareOff), whole);
     log("optics_verified", {{"nightGain", nightGain},
                             {"dayGain", dayGain},
                             {"blurEdgeRatio", edgeRatio},
@@ -264,6 +283,9 @@ int verify(const Catalog& catalog) {
                             {"flareSeatStreetChange", seatStreetChange},
                             {"ghostNightGain", ghostNightGain},
                             {"ghostDayChange", ghostDayChange},
+                            {"ghostNightChange", ghostNightChange},
+                            {"ghostSeatChange", ghostSeatChange},
+                            {"ghostWallChange", ghostWallChange},
                             {"backend", renderer.backend()}});
     const bool brightens = nightGain > 0 && nightGain < .05;
     const bool quietByDay = std::abs(dayGain) <= 1. / 255;
@@ -287,10 +309,17 @@ int verify(const Catalog& catalog) {
                                  "a sun behind the eye");
     const bool keepsCabin =
         seatOn.flare.inView && seatOn.seen >= .5 && seatStreetChange > 1 && seatChange <= 1;
+    // Measured 12 steps at night, 0 on the instruments and 2 before the wall (a window's corner); with
+    // the isolation bypassed the wall's ghost reached 13 and the night's mean gain 13 times as much,
+    // and without the street mask the ghosts reached the instruments by 7.
     const bool ghostsAtNight =
-        nightOn.flare.ghosts > 0 && ghostNightGain > 0 && dayOn.flare.ghosts == 0 && ghostDayChange == 0;
-    if (!keepsCabin || !ghostsAtNight)
-        throw std::runtime_error("Lens flare drawn on the instruments, or the lamps' ghosts out of range");
+        nightOn.flare.ghosts > 0 && ghostNightChange >= 4 && dayOn.flare.ghosts == 0 && ghostDayChange == 0;
+    const bool ghostsOnlyFromPoints = ghostWallChange <= 4 && ghostNightGain < 3e-4;
+    const bool ghostsOffCabin = nightSeatOn.flare.ghosts > 0 && ghostSeatChange <= 1;
+    if (!keepsCabin || !ghostsAtNight || !ghostsOnlyFromPoints || !ghostsOffCabin)
+        throw std::runtime_error(
+            "Lens flare drawn on the instruments, or the lamps' ghosts missing, drawn for "
+            "a lit wall or on the instruments");
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},
