@@ -718,6 +718,30 @@ describe("the trees in the world", () => {
     expect(trees.sites().filter((t) => t.isWood)).toHaveLength(3);
   });
 
+  it("stands the street trees again before the woods' many trees round the camera", async () => {
+    set("full");
+    let hasLoaded = false;
+    const { trees, step } = await world({ isByBusStop: (x) => hasLoaded && Math.abs(x - 100) < 4 });
+    const [street] = trees.sites();
+    const woods = Array.from({ length: 4000 }, (_, i) => ({
+      ...street,
+      x: 60 + (i % 80),
+      z: -30 - Math.floor(i / 80),
+      isWood: true,
+      seg: null,
+      kerb: null,
+      lift: 0,
+      isOnStreet: false,
+      overhead: { foot: [], crown: [] },
+    }));
+    await trees.setWoodsAsync(woods, new FrameWork());
+    step(10_000);
+    hasLoaded = true;
+    // One frame's slice: the bus stop's tree is hidden in it though 4,000 woods' trees wait their turn.
+    step(20_000);
+    expect(trees.sites().filter((t) => !t.isWood && t.isHidden)).toHaveLength(1);
+  });
+
   it("hides a tree at a bus stop once the bus network has loaded", async () => {
     set("full");
     let hasLoaded = false;

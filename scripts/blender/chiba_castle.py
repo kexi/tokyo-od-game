@@ -50,6 +50,7 @@ HALF_Z = 14.55  # the rectangle, 29.1 m along the heading
 HALF_X = 12.04  # and 24.1 m across
 WING = (-4.78, 5.89, HALF_Z, 24.0)  # x0, x1, z0, z1 of the entrance wing (PLATEAU: x −4.78…5.89, to z 24.0)
 PODIUM = 4.0  # top of the stone base (石垣) above the origin
+WING_HALF = 3.8  # the entrance block's half width on the wing's base (assumed from a photograph, see below)
 
 # The keep's tiers: (half along Z, half along X, wall foot, eave, overhang of the eave). Plans from
 # the floor areas: 1F 517 m² ≈ 22.6 x 22.8 m; the 2nd 469 m²; the 3rd 299 m²; the 5th 128 m²
@@ -369,44 +370,49 @@ def build_chiba_castle(L):
         for h, part, size in ((1.0, "CC_Rail", 0.14), (0.45, "CC_Rail", 0.08), (2.4, "CC_Fence", 0.05)):
             near.beam(a + Vector((0, h, 0)), c + Vector((0, h, 0)), size, size, part, normal=(0, 1, 0))
 
-    # the entrance wing: walls on its base, a 唐破風 (curved gable) facing +Z
+    # the entrance wing: a one-storey block on the wing's stone base, narrower than PLATEAU's wing
+    # (the photograph from the 県庁 shows the block about a third of the keep's face wide, and the
+    # 施設概要 gives the entrance block 52 m² a floor), under a gable roof facing +Z with a white
+    # gable (the photograph: a 切妻 front with concave slopes, drawn here with straight ones)
     wy0, wy1 = PODIUM - 0.6, PODIUM + 3.4
-    near.prism(wing, wy0, wy1, "CC_Wall", uv_side=(4.0, wy0, 4.0))
-    door = [(-1.3, wy0, z1 + 0.03), (1.3, wy0, z1 + 0.03), (1.3, wy0 + 2.6, z1 + 0.03), (-1.3, wy0 + 2.6, z1 + 0.03)]
-    face_toward(near, door, "CC_Door", (0, 0, 1))
-    cx, hw = (x0 + x1) / 2, (x1 - x0) / 2 + 0.9
-    steps = 12
-    rows = []
-    for zz in (z0, z1 + 1.1):
-        row = []
-        for k in range(steps + 1):
-            t = -1 + 2 * k / steps
-            # the bell of a 唐破風: highest in the middle, falling away, the ends turned out
-            y = wy1 + 2.6 * (1 - t * t) ** 0.8 + 0.35 * max(0.0, abs(t) - 0.85) / 0.15
-            row.append((cx + t * hw, y, zz))
-        rows.append(row)
-    # Up: the tiles (flip: the grid's own faces point down). Down: its plastered underside.
-    near.grid(rows, "CC_Roof", uv=lambda i, j: (j * 0.5, i * 3.0), smooth=True, flip=True)
-    near.grid([[(x, y - 0.25, z) for x, y, z in row] for row in rows], "CC_Plaster", smooth=True)
-    front = rows[1]
-    for a, c in zip(front, front[1:], strict=False):
+    cx, half = (x0 + x1) / 2, WING_HALF
+    block = wind_up([(cx + half, z1), (cx - half, z1), (cx - half, z0), (cx + half, z0)])
+    near.prism(block, wy0, wy1, "CC_Wall", uv_side=(4.0, wy0, 4.0))
+    near.face([(x, PODIUM - 0.6, z) for x, z in wing], "CC_Deck")
+    eave_x, ridge_y, front_z = half + 0.9, wy1 + 2.6, z1 + 0.9
+    for sx in (1, -1):
+        pts = [
+            (cx + sx * eave_x, wy1 - 0.1, front_z),
+            (cx + sx * eave_x, wy1 - 0.1, z0 - 0.5),
+            (cx, ridge_y, z0 - 0.5),
+            (cx, ridge_y, front_z),
+        ]
+        along = Vector((0, 0, 1))
+        up_slope = (Vector(pts[3]) - Vector(pts[0])).normalized()
+        face_toward(near, pts, "CC_Roof", (sx, 1.2, 0), [roof_uv(p, pts[0], along, up_slope) for p in pts])
+        face_toward(near, pts, "CC_Plaster", (-sx, -1.2, 0))  # its underside
         near.beam(
-            Vector(a) + Vector((0, -0.1, 0.05)),
-            Vector(c) + Vector((0, -0.1, 0.05)),
-            0.5,
+            Vector((cx + sx * eave_x, wy1 - 0.2, front_z + 0.05)),
+            Vector((cx, ridge_y + 0.15, front_z + 0.05)),
+            0.45,
             0.3,
             "CC_RoofEdge",
             normal=(0, 0, 1),
         )
-    # the curved gable's face: plaster under the bell, above the wing's wall
-    for a, c in zip(front[1:-2], front[2:-1], strict=False):
-        pts = [
-            (a[0], wy1, z1 + 0.6),
-            (c[0], wy1, z1 + 0.6),
-            (c[0], c[1] - 0.25, z1 + 0.6),
-            (a[0], a[1] - 0.25, z1 + 0.6),
-        ]
-        face_toward(near, pts, "CC_Plaster", (0, 0, 1))
+    face_toward(
+        near,
+        [(cx + half, wy1, z1 + 0.3), (cx - half, wy1, z1 + 0.3), (cx, ridge_y - 0.3, z1 + 0.3)],
+        "CC_Plaster",
+        (0, 0, 1),
+    )
+    near.beam(Vector((cx, ridge_y + 0.2, z0 - 0.5)), Vector((cx, ridge_y + 0.2, front_z)), 0.5, 0.45, "CC_Ridge")
+    door = [
+        (cx - 1.2, wy0, z1 + 0.03),
+        (cx + 1.2, wy0, z1 + 0.03),
+        (cx + 1.2, wy0 + 2.5, z1 + 0.03),
+        (cx - 1.2, wy0 + 2.5, z1 + 0.03),
+    ]
+    face_toward(near, door, "CC_Door", (0, 0, 1))
 
     # far: the base, the four tiers as boxes with sloped roofs, the gable roof on top
     pal.add("CC_FarWall", glow(0.8), color=0xE6E6E0, roughness=0.85)
@@ -446,7 +452,8 @@ def build_chiba_castle(L):
             "CC_FarWall",
             (0, 0, s),
         )
-    far.prism(wing, -3.0, wy1, "CC_FarWall", cap_top="CC_FarRoof")
+    far.prism(wing, -3.0, PODIUM - 0.6, "CC_FarStone", cap_top="CC_FarStone")
+    far.prism(block, PODIUM - 0.6, wy1, "CC_FarWall", cap_top="CC_FarRoof")
 
     root = L.bpy.data.objects.new("ChibaCastle", None)
     L.SCENE.collection.objects.link(root)

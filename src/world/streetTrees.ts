@@ -601,7 +601,11 @@ export class StreetTrees {
       this.pavingSeen = paving;
       this.network?.walks.clear();
     }
-    this.queue = this.all().filter((tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS);
+    // The woods' first: the queue is taken from its end, a slice of 0.8 ms a frame, and it is made anew every
+    // SETTLE_MS. With the street trees first, a few thousand woods' trees by 明治神宮 would have used up every
+    // slice before a street tree (by the walkers, a bus stop, a new pavement) was stood again.
+    const isNear = (tree: Tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS;
+    this.queue = [...this.woods.filter(isNear), ...this.trees.filter(isNear)];
   }
 
   private settleSome(at: Vector3): void {
