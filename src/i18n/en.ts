@@ -1403,6 +1403,8 @@ export const en: Messages = {
     "The woods (natural=wood, landuse=forest) and the paths through them are taken from the same extract (data/woods) to plant the street trees’ models in the woods round the camera. Where each tree stands, its species and its height are the game’s own and differ from the real woods.",
   "credits.destinations.plazas":
     "The station plazas’ areas (bus stations, taxi ranks, squares, pedestrian areas and station outlines) and the clusters of the stations’ bus stops are taken from the same extract (data/station-plazas.json) for where the plazas are lit at night.",
+  "credits.destinations.levelCrossings":
+    "The level crossings (railway=level_crossing), with the lines of the tracks and roads through them and their barrier, light and bell tags, are taken from the same extract (data/level-crossings.json) for drawing the crossings and judging Article 33 of the Road Traffic Act.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.chainSpots.extract":

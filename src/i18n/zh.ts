@@ -1333,6 +1333,8 @@ export const zh: Messages = {
     "树林（natural=wood、landuse=forest）及其中的园路也取自同一提取数据（data/woods），在镜头周围的树林里种上行道树模型的树。树的位置、树种和高度由游戏决定，与实际树林不同。",
   "credits.destinations.plazas":
     "站前广场的范围（公交总站、出租车乘车处、广场、步行区域和车站轮廓）以及车站公交站的聚集也取自同一提取数据（data/station-plazas.json），用于夜间站前广场的照明范围。",
+  "credits.destinations.levelCrossings":
+    "铁路道口（railway=level_crossing）及经过的轨道和道路线、栏杆・警示灯・警铃标签也取自同一提取数据（data/level-crossings.json），用于绘制道口和判定《道路交通法》第33条。",
   "credits.destinations.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.chainSpots.extract":

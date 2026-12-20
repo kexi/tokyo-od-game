@@ -1390,6 +1390,8 @@ export const ja = {
     "林（natural=wood・landuse=forest）とその中の園路も同じ抽出から取り出し（data/woods）、カメラの周りの林に街路樹のモデルの木を植えています。木の位置・樹種・高さはゲームが決めたもので、実際の林とは異なります。",
   "credits.destinations.plazas":
     "駅前広場の面（バスターミナル・タクシー乗り場・広場・歩行者の面・駅の輪郭）と駅のバス停のまとまりも同じ抽出から取り出し（data/station-plazas.json）、夜の駅前広場を明るくする範囲に使っています。",
+  "credits.destinations.levelCrossings":
+    "踏切（railway=level_crossing）と、そこを通る線路・道路の線、遮断機・警報灯・警報音のタグも同じ抽出から取り出し（data/level-crossings.json）、踏切の描画と道路交通法第33条の判定に使っています。",
   "credits.destinations.extract":
     "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.chainSpots.extract":

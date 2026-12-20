@@ -168,6 +168,10 @@ export function renderCredits(
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
   const plazasOdblUrl = new URL(`${import.meta.env.BASE_URL}data/station-plazas.LICENSE.txt`, location.href)
     .href;
+  const crossingsOdblUrl = new URL(
+    `${import.meta.env.BASE_URL}data/level-crossings.LICENSE.txt`,
+    location.href,
+  ).href;
   const chainOdblUrl = new URL(`${import.meta.env.BASE_URL}data/chainspots.LICENSE.txt`, location.href).href;
   const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
   const woodsOdblUrl = new URL(`${import.meta.env.BASE_URL}data/woods/LICENSE.txt`, location.href).href;
@@ -271,7 +275,9 @@ export function renderCredits(
   })}
   ${odbl(destOdblUrl)}
   ${text("credits.destinations.plazas")}
-  ${odbl(plazasOdblUrl)}</p>
+  ${odbl(plazasOdblUrl)}
+  ${text("credits.destinations.levelCrossings")}
+  ${odbl(crossingsOdblUrl)}</p>
 
   <h3>${text("credits.h.chainSpots")}</h3>
   <p>${osm()}

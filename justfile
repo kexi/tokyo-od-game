@@ -637,17 +637,22 @@ make-woods *args:
 make-station-plazas *args:
     pnpm exec tsx scripts/station-plazas.ts {{ args }}
 
+# 踏切（OSM の railway=level_crossing、通る線路の線と道路の線、遮断機・警報灯・警報音のタグ）を public/data/level-crossings.json に書き出す（踏切の描画と道路交通法第33条の判定 src/world/levelCrossings.ts・src/rules/street/railCrossing.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-level-crossings *args:
+    pnpm exec tsx scripts/level-crossings.ts {{ args }}
+
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
-# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・踏切・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
 make-region-data region:
     pnpm exec tsx scripts/regulations.ts --region {{ region }}
     pnpm exec tsx scripts/landuse.ts --region {{ region }}
     pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
     pnpm exec tsx scripts/destinations.ts --region {{ region }}
     pnpm exec tsx scripts/station-plazas.ts --region {{ region }}
+    pnpm exec tsx scripts/level-crossings.ts --region {{ region }}
     pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
     pnpm exec tsx scripts/far-roads.ts
 
