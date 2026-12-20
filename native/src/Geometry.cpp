@@ -239,8 +239,9 @@ class Builder {
             scene.chunks.push_back({{}, Point{x * 144.f + 72, z * 144.f + 72}, 170.f, float(range)});
         return scene.chunks[it->second].mesh;
     }
-    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff)) {
-        scene.props.push_back({name, {m, tint}, p, radius, range});
+    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff),
+              float from = 0) {
+        scene.props.push_back({name, {m, tint}, p, radius, range, from});
     }
     // A planned sidewalk's back meets the land behind it (官民境界), not a carriageway: the paving
     // slopes down to the ground there instead of standing on a kerb.
@@ -686,6 +687,27 @@ class Builder {
             mountGuide(cell(board.center(), 510), scene, tex, board, i);
         }
     }
+    // 電柱 (src/world/utilityPoles.ts): within LOD_near of the eye the pole with its band, transformer
+    // and closure where it carries them, beyond it the far model alone, with no band (POLE_LOD.full).
+    // Why not bake the far poles into the chunks: they would overlap the near parts at every distance
+    // and lose their arms. The far ones reach the planned radius plus the recentring, so a pole planned
+    // at the edge still shows from the last centre before the next.
+    void utilityPoles() {
+        using namespace poles;
+        // Platform.cpp rebuilds the City once the car is 238 m from its centre.
+        constexpr float recentre = 240;
+        for (const auto& site : city.street.utility.poles) {
+            const auto m = pose(site.p, site.foot, yawOf(site.toRoad));
+            prop("utilityPoleFar", m, site.p, height, PLAN_RADIUS + recentre, rgb(0xffffff), LOD_near);
+            prop("utilityPole", m, site.p, height, LOD_near);
+            if (site.band != Band::None)
+                prop("utilityPoleBand", m, site.p, height, LOD_near);
+            if (site.transformer)
+                prop("utilityPoleTransformer", m, site.p, height, LOD_near);
+            if (site.closure)
+                prop("utilityPoleClosure", m, site.p, height, LOD_near);
+        }
+    }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
         const float half = r.deckSpan() * .5f;
         const auto steel = rgb(0x667480), stone = rgb(0xa4a49e);
@@ -1021,6 +1043,7 @@ class Builder {
         for (const auto& b : city.buildings)
             building(b);
         streetFixtures();
+        utilityPoles();
         for (const auto& r : city.graph.roads)
             roadway(r);
         junctions();

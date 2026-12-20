@@ -746,6 +746,101 @@
     "furniture": {
       "type": "integer",
       "minimum": 0
+    },
+    "poles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "電柱 planned round the City's centre (UtilityPoles.cpp)."
+    },
+    "transformers": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "closures": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bands": {
+      "type": "object",
+      "properties": {
+        "corner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bend": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["corner", "narrow", "bend", "other"],
+      "additionalProperties": false,
+      "description": "Poles with the yellow-and-black 電柱標識板, by the rule that gave it."
+    },
+    "skipped": {
+      "type": "object",
+      "properties": {
+        "arterial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "district": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bridge": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "carriageway": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "corner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clearance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crosswalk": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "building": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deck": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "arterial",
+        "district",
+        "bridge",
+        "carriageway",
+        "corner",
+        "clearance",
+        "crosswalk",
+        "building",
+        "deck"
+      ],
+      "additionalProperties": false,
+      "description": "Pole stations left without a pole, by the first reason found."
+    },
+    "utilityPoles": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false,
@@ -1388,6 +1483,17 @@
         }
       },
       "required": ["profiles", "pieces", "piers", "maxErrorM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["utility_poles_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["poles", "transformers", "closures", "bands", "skipped", "durationUs"]
     }
   ],
   "definitions": {

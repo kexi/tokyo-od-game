@@ -1,0 +1,16 @@
+{"op":"start"}
+{"op":"configure","time":"day","traffic":false,"weekday":1}
+{"op":"warp","lat":35.7068,"lon":139.647}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"koenji","limit":150}
+{"op":"capture","name":"koenji","requestId":"koenji-view"}
+{"op":"warp","lat":35.7068,"lon":139.649655}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"koenji-east","limit":20}
+{"op":"warp","lat":35.7172,"lon":139.7918}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"asakusa","limit":150}
+{"op":"configure","time":"night"}
+{"op":"capture","name":"asakusa-night","requestId":"asakusa-view"}
+{"op":"configure","time":"day"}
+{"op":"warp","lat":35.68,"lon":139.764}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"marunouchi","limit":20}
+{"op":"capture","name":"marunouchi","requestId":"marunouchi-view"}
+{"op":"shutdown"}

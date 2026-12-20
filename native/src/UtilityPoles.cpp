@@ -2,6 +2,7 @@
 #include "City.hpp"
 #include "Collision.hpp"
 #include "StreetChains.hpp"
+#include <chrono>
 
 namespace tokyo::poles {
 namespace {
@@ -26,6 +27,19 @@ bool poleStreet(const Road& r) {
 bool sameLine(const Road& a, const Road& b) {
     return std::abs(a.envelope() - b.envelope()) < .01f && a.guideClass == b.guideClass &&
            a.bridge == b.bridge && a.tunnel == b.tunnel;
+}
+
+// The carriageway as the poles measure it, for their feet and for the roads they keep off alike: the
+// GSI 幅員 as in the Web planner, or the drawn road where that is wider (lane evidence widens a narrow
+// class, City.cpp streets()). Why not the drawn width alone: the PLATEAU fit narrows it only where the
+// tiles were read, so a City rebuilt round another centre would move the feet across the street and
+// let the own street's carriageway swallow them where its drawing came out wider than the GSI figure.
+float poleWidth(const Road& r) {
+    return std::max(r.envelope(), r.fitted ? r.originalWidth : r.width);
+}
+bool roadwayAt(const City& city, Point p) {
+    const auto surface = city.surfaceAt(p);
+    return surface == Feature::Carriageway || surface == Feature::Junction;
 }
 
 bool before(Point a, Point b) {
@@ -91,13 +105,6 @@ struct Line {
     float drawnAt(float s) const { return carry(surveyed.at, drawn.at, s); }
     float surveyedAt(float d) const { return carry(drawn.at, surveyed.at, d); }
 };
-
-bool poleFree(Point p) {
-    const auto [lon, lat] = unproject(p);
-    return std::any_of(std::begin(districts), std::end(districts), [&](const District& d) {
-        return lat >= d.south && lat <= d.north && lon >= d.west && lon <= d.east;
-    });
-}
 
 // The room a junction's corner keeps: the widest other street's half GSI 幅員 plus the clearance.
 // A street meets the junction with its first or last piece, or both when it comes back there (a
@@ -176,17 +183,18 @@ class Planner {
             const auto& r = graph.roads[size_t(id)];
             if (onCarriageway || r.layer() != 0 || r.underground)
                 return;
-            onCarriageway = distance(p, nearest(p, r.a, r.b)) < r.width * .5f + radiusGround + FOOT_MARGIN;
+            onCarriageway =
+                distance(p, nearest(p, r.a, r.b)) < poleWidth(r) * .5f + radiusGround + FOOT_MARGIN;
         });
-        const auto surface = city.surfaceAt(p);
-        const bool roadway =
-            surface == Feature::Carriageway || surface == Feature::Junction || surface == Feature::Water;
+        // PLATEAU's 車道部 is no reason here: the foot has already been moved off it (offRoadway). Water
+        // comes with GSI's own tiles, which reach far beyond any pole.
+        const bool water = city.surfaceAt(p) == Feature::Water;
         // The street audit counts a post nearer the lanes than LANE_CLEAR (Automation.cpp auditStreet).
         // Today the carriageway's reach above holds it (laneSpan is 0.55 m or more narrower than the
         // drawn width), so no foot trips this alone. Why not drop it: both figures come from the Web sources,
         // and a wider LANE_CLEAR would let poles into the audit's count without a word.
         const bool inLanes = city.roadGap(p) < rules::LANE_CLEAR;
-        if (onCarriageway || roadway || inLanes)
+        if (onCarriageway || water || inLanes)
             return Skip::Carriageway;
         const bool byCrosswalk =
             std::any_of(crossings.begin(), crossings.end(),
@@ -218,24 +226,49 @@ class Planner {
             return Skip::Deck;
         return {};
     }
+    // How far out of the street's centre the foot stands: POLE_SETBACK behind the edge of the
+    // carriageway the GSI 幅員 gives, or behind PLATEAU's 車道部 where that reaches farther (the way the
+    // Web edition's lamps and sign posts move out onto a 歩道 within REACH_OUT, kerbLine.ts), or no foot
+    // if it reaches farther still. Why not skip a foot PLATEAU puts on the carriageway: PLATEAU's road
+    // tiles are read only round the City's centre (Stream::load, as the Web edition reads them), so a
+    // rebuilt City would drop or raise whole rows of poles where its tiles begin; moved, they stay.
+    std::optional<float> offRoadway(Point centre, Point out, float lateral) const {
+        const auto roadway = [&](float d) { return roadwayAt(city, centre + out * d); };
+        if (!roadway(lateral))
+            return lateral;
+        const int steps = int(std::round(float(rules::REACH_OUT) / rules::SCAN_STEP));
+        for (int i = 1; i <= steps; ++i) {
+            float hi = lateral + float(i) * rules::SCAN_STEP;
+            if (roadway(hi))
+                continue;
+            float lo = hi - rules::SCAN_STEP;
+            for (int k = 0; k < 4; ++k) {
+                const float mid = (lo + hi) * .5f;
+                (roadway(mid) ? lo : hi) = mid;
+            }
+            const float at = hi + POLE_SETBACK;
+            return roadway(at) ? std::nullopt : std::optional<float>(at);
+        }
+        return std::nullopt;
+    }
     void place(const Line& line) {
         const auto& graph = city.graph;
         const auto& road = graph.roads[size_t(line.drawn.roads.front())];
         const float length = line.length();
         const bool overWater = road.bridge || road.tunnel;
-        const bool arterial = road.guideClass <= 1 || road.envelope() >= ARTERIAL_FROM;
         std::optional<Skip> whole;
         if (overWater)
             whole = Skip::Bridge;
-        else if (arterial)
+        else if (arterial(road))
             whole = Skip::Arterial;
-        else if (poleFree(line.point(length * .5f)))
+        else if (inDistrict(line.point(length * .5f)))
             whole = Skip::District;
         if (whole) {
             result.skipped[size_t(*whole)] += int(stations(length, POLE_SPACING).size());
             return;
         }
         const float half = road.envelope() * .5f;
+        const float lateral = poleWidth(road) * .5f + POLE_SETBACK;
         const Point pick{SIDE_PICK_X, SIDE_PICK_Z};
         const int lit = dot(left(line.surveyed.direction(length * .5f)), pick) >= 0 ? 1 : -1;
         const int side = -lit;
@@ -261,10 +294,13 @@ class Planner {
                 const bool corner = !unshifted && (s < fromReach || length - s < toReach);
                 const float d = line.drawnAt(s);
                 const Point out = left(line.drawn.direction(d)) * float(side);
-                const Point p = line.drawn.sample(d) + out * (half + POLE_SETBACK);
+                const Point centre = line.drawn.sample(d);
+                const auto across = corner ? std::nullopt : offRoadway(centre, out, lateral);
+                const Point p = centre + out * across.value_or(lateral);
                 const float y = city.surfaceHeight(p);
-                const auto why =
-                    corner ? std::optional<Skip>(Skip::Corner) : blocked(p, -out, y, s, crossings);
+                const auto why = corner    ? std::optional<Skip>(Skip::Corner)
+                                 : !across ? std::optional<Skip>(Skip::Carriageway)
+                                           : blocked(p, -out, y, s, crossings);
                 if (why) {
                     first = first.value_or(*why);
                     continue;
@@ -330,6 +366,26 @@ class Planner {
 };
 } // namespace
 
+bool inDistrict(Point p) {
+    const auto [lon, lat] = unproject(p);
+    return std::any_of(std::begin(districts), std::end(districts), [&](const District& d) {
+        return lat >= d.south && lat <= d.north && lon >= d.west && lon <= d.east;
+    });
+}
+bool arterial(const Road& road) {
+    return road.guideClass <= 1 || road.envelope() >= ARTERIAL_FROM;
+}
+const char* name(Band band) {
+    constexpr std::array<const char*, 5> names{"none", "corner", "narrow", "bend", "other"};
+    return names[size_t(band)];
+}
+const char* name(Skip why) {
+    constexpr std::array<const char*, size_t(Skip::Count)> names{"arterial",    "district", "bridge",
+                                                                 "carriageway", "corner",   "clearance",
+                                                                 "crosswalk",   "building", "deck"};
+    return names[size_t(why)];
+}
+
 vector<float> stations(float length, float spacing) {
     const int n = int(std::round(length / spacing));
     const bool isShort = n == 0;
@@ -371,5 +427,44 @@ vector<float> poleStations(float length, float spacing, float fromReach, float t
 
 Plan plan(const City& city, const StreetPlan& street, float radius) {
     return Planner(city, street, radius).build();
+}
+
+void install(City& city, float radius) {
+    const auto began = std::chrono::steady_clock::now();
+    auto& street = city.street;
+    street.utility = plan(city, street, radius);
+    street.utilityFrom = street.posts.size();
+    // An octagon whose sides touch the pole at the ground: no gap a car's corner slips through, and the
+    // walls stay 8 per pole. Why not a round Barrier: the walls already stop every car and walker
+    // (Collision.cpp), and a contact with them is told, not ticketed, as with any other post.
+    const float corner = radiusGround / std::cos(pi / 8);
+    int transformers = 0, closures = 0;
+    std::array<int, 5> bands{};
+    for (const auto& site : street.utility.poles) {
+        street.feet.add(int(street.posts.size()), site.p, site.p);
+        street.posts.push_back({site.p, site.toRoad, site.foot, site.foot + height, "utilityPole"});
+        for (int k = 0; k < 8; ++k) {
+            const Point a = site.p + heading(pi / 8 + float(k) * pi / 4) * corner;
+            const Point b = site.p + heading(pi / 8 + float(k + 1) * pi / 4) * corner;
+            city.addWall(a, b, site.foot - .3f, site.foot + height);
+        }
+        transformers += int(site.transformer);
+        closures += int(site.closure);
+        ++bands[size_t(site.band)];
+    }
+    Json banded = Json::object(), skipped = Json::object();
+    for (const auto band : {Band::Corner, Band::Narrow, Band::Bend, Band::Other})
+        banded[name(band)] = bands[size_t(band)];
+    for (size_t i = 0; i < size_t(Skip::Count); ++i)
+        skipped[name(Skip(i))] = street.utility.skipped[i];
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    log("utility_poles_placed", {{"poles", street.utility.poles.size()},
+                                 {"transformers", transformers},
+                                 {"closures", closures},
+                                 {"bands", banded},
+                                 {"skipped", skipped},
+                                 {"durationUs", elapsed}});
 }
 } // namespace tokyo::poles

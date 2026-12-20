@@ -1,5 +1,6 @@
 #pragma once
 #include "GuidePlan.hpp"
+#include "UtilityPoles.hpp"
 #include <map>
 
 namespace tokyo {
@@ -39,6 +40,10 @@ struct StreetPlan {
     vector<StreetSign> signs;
     vector<SignalSitePlan> heads;
     vector<GuideBoard> guides;
+    // The 電柱, planned after every post above and before the kerbside (City.cpp). Pole i stands as
+    // posts[utilityFrom + i].
+    poles::Plan utility;
+    size_t utilityFrom = 0;
     Grid feet{8};
     bool free(Point p, float radius) const;
 };

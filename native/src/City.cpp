@@ -742,6 +742,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         surfaces.add(int(polygons.size()), box.lo, box.hi);
         polygons.push_back({Feature::Island, {std::move(ring)}});
     }
+    // After the signals, signs, lamps and guide boards keep their sites, before the kerbside fills in
+    // round them.
+    poles::install(*this, poles::PLAN_RADIUS);
     kerbside::furnish(*this, catalog);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
@@ -768,6 +771,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"plannedSidewalks", plannedSidewalks.pieces},
                        {"plannedSidewalkM", std::round(plannedSidewalks.metres)},
                        {"furniture", furniture.size()},
+                       {"utilityPoles", street.utility.poles.size()},
                        {"bridgeSegments", raised},
                        {"fittedRoads", graph.fit.matched},
                        {"shiftedRoads", graph.fit.shifted},

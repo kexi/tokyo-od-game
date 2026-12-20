@@ -1,6 +1,7 @@
 #include "Checks.hpp"
 #include "City.hpp"
 #include "Collision.hpp"
+#include "Geometry.hpp"
 #include "UtilityPoles.hpp"
 #include <memory>
 #include <numeric>
@@ -256,20 +257,39 @@ void checkClearances() {
             "nor under one far above its top: a deck over the foot hides the pole at any height");
 
     // PLATEAU's 車道部 where the GSI width puts the foot: the measured carriageway is wider than the
-    // class's figure, and the pole would stand in the road.
-    auto paved = cityOf({street({0, 0}, {300, 0}, 4.3f)});
-    const Point foot = free[7].p;
-    const Ring lanes{{foot.x - 7, foot.z - 1},
-                     {foot.x + 7, foot.z - 1},
-                     {foot.x + 7, foot.z + 1},
-                     {foot.x - 7, foot.z + 1}};
-    paved->surfaces.add(int(paved->polygons.size()), {foot.x - 7, foot.z - 1}, {foot.x + 7, foot.z + 1});
-    paved->polygons.push_back({Feature::Carriageway, {lanes}});
-    const auto onLanes = planOf(*paved);
-    require(onLanes.poles.size() == free.size() - 1 && onLanes.count(poles::Skip::Carriageway) == 1 &&
-                std::none_of(onLanes.poles.begin(), onLanes.poles.end(),
-                             [&](const auto& s) { return paved->surfaceAt(s.p).has_value(); }),
-            "no pole stands on PLATEAU's carriageway, however wide the GSI class says the street is");
+    // class's figure. Its edge `reach` m past the foot moves that foot out behind it by POLE_SETBACK,
+    // as the Web edition's lamps move out onto a 歩道 (REACH_OUT); one reaching farther takes it away.
+    const auto paved = [&](float reach) {
+        auto city = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+        const Point foot = free[7].p;
+        const Ring lanes{{foot.x - 7, foot.z - 1},
+                         {foot.x + 7, foot.z - 1},
+                         {foot.x + 7, foot.z + reach},
+                         {foot.x - 7, foot.z + reach}};
+        city->surfaces.add(int(city->polygons.size()), {foot.x - 7, foot.z - 1},
+                           {foot.x + 7, foot.z + reach});
+        city->polygons.push_back({Feature::Carriageway, {lanes}});
+        return city;
+    };
+    const float lateral = 4.3f / 2 + poles::POLE_SETBACK;
+    const auto widened = paved(1);
+    const auto pushed = byPlace(planOf(*widened).poles);
+    const auto offset = [&](const poles::Site& site) { return site.p.z - koenji.z; };
+    require(
+        pushed.size() == free.size() &&
+            std::abs(offset(pushed[7]) - (lateral + 1 + poles::POLE_SETBACK)) < .05f &&
+            std::all_of(pushed.begin(), pushed.end(),
+                        [&](const auto& s) {
+                            return !widened->surfaceAt(s.p) && pushed[7].seed == free[7].seed &&
+                                   (&s == &pushed[7] || std::abs(offset(s) - lateral) < .01f);
+                        }),
+        "a pole on PLATEAU's carriageway moves out behind its edge, keeping its seed, and the others stay");
+    const auto wide = paved(float(rules::REACH_OUT) + 1);
+    const auto beyond = planOf(*wide);
+    require(beyond.poles.size() == free.size() - 1 && beyond.count(poles::Skip::Carriageway) == 1 &&
+                std::none_of(beyond.poles.begin(), beyond.poles.end(),
+                             [&](const auto& s) { return wide->surfaceAt(s.p).has_value(); }),
+            "no pole stands on PLATEAU's carriageway reaching more than REACH_OUT past the foot");
 }
 
 // The Mac edition's own reasons a foot cannot take a pole (UtilityPoles.cpp blocked()), each alone in
@@ -496,6 +516,26 @@ void checkBands() {
             "the 柱上変圧器 and the 接続箱 go on their shares of the poles");
 }
 
+// The drawn road comes out wider than the GSI class where lane evidence widens it (City.cpp
+// streets()). The feet keep off the drawn carriageway by the same measure the planner keeps them off
+// any carriageway, so the own street never swallows its own poles.
+void checkDrawnWidths() {
+    for (const float drawn : {3.8f, 4.3f, 4.4f, 4.5f, 5.f, 6.f}) {
+        auto road = street({0, 0}, {300, 0}, 4.3f);
+        road.width = drawn;
+        const auto city = cityOf({road});
+        const auto sites = planOf(*city).poles;
+        const float lateral = std::max(4.3f, drawn) / 2 + poles::POLE_SETBACK;
+        require(
+            sites.size() == 10 && std::all_of(sites.begin(), sites.end(),
+                                              [&](const auto& s) {
+                                                  return std::abs(s.p.z - koenji.z - lateral) < .01f &&
+                                                         !onAnyCarriageway(*city, s.p);
+                                              }),
+            "a GSI 4.3 m street drawn at any width keeps its ten poles POLE_SETBACK behind the wider edge");
+    }
+}
+
 void checkRebuilds() {
     // Three streets: one near both centres, one only near the first, one only near the second.
     const auto roads = [](bool rebuilt) {
@@ -507,6 +547,7 @@ void checkRebuilds() {
         std::swap(list[1].a, list[1].b);
         list[0].closure = 2;
         list[2].fitted = true;
+        list[2].originalWidth = list[2].width;
         list[2].width = 3.8f;
         std::reverse(list.begin(), list.end());
         return list;
@@ -549,6 +590,25 @@ void checkRebuilds() {
     require(
         sameSites(shared, ownStreet(planOf(*fitted, 710)), shift),
         "a street the PLATEAU fit moves carries its poles along with the same seeds, bands and equipment");
+
+    // PLATEAU's road tiles reach the street in one City and not in the other (they are read only round
+    // the centre): there its 車道部 runs a metre past the GSI foot line, all along.
+    auto read = cityOf(roads(false));
+    const float foot = 4.3f / 2 + poles::POLE_SETBACK;
+    const Point lo{koenji.x - 1, koenji.z - 3}, hi{koenji.x + 301, koenji.z + foot + 1};
+    read->surfaces.add(int(read->polygons.size()), lo, hi);
+    read->polygons.push_back({Feature::Carriageway, {{lo, {hi.x, lo.z}, hi, {lo.x, hi.z}}}});
+    const auto onPlateau = ownStreet(planOf(*read, 710));
+    bool kept = onPlateau.size() == shared.size();
+    for (size_t i = 0; kept && i < shared.size(); ++i) {
+        const auto &a = shared[i], &b = onPlateau[i];
+        const float out = b.p.z - a.p.z;
+        kept = std::abs(a.p.x - b.p.x) < 1e-3f && std::abs(out - 1 - poles::POLE_SETBACK) < .05f &&
+               a.seed == b.seed && a.band == b.band && a.transformer == b.transformer &&
+               a.closure == b.closure;
+    }
+    require(kept,
+            "a street PLATEAU's tiles reach keeps every pole, seed and equipment, moved out off its 車道部");
 }
 } // namespace
 
@@ -557,7 +617,113 @@ void checkPoles() {
     checkStreets();
     checkClearances();
     checkFeet();
+    checkDrawnWidths();
     checkJunctions();
     checkBands();
     checkRebuilds();
+}
+
+// The poles standing in a City (UtilityPoles.cpp install()): posts the rest of the street keeps off,
+// walls a car stops at, and the models drawn near and far (Geometry.cpp utilityPoles()).
+void checkPoleCity(const Catalog& catalog) {
+    auto city = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    city->indexRoadSurfaces();
+    poles::install(*city, poles::PLAN_RADIUS);
+    const auto& posts = city->street;
+    const auto& sites = posts.utility.poles;
+    require(sites.size() == 10 && posts.posts.size() == posts.utilityFrom + sites.size(),
+            "every planned pole stands in the City");
+    for (size_t i = 0; i < sites.size(); ++i) {
+        const auto& post = posts.posts[posts.utilityFrom + i];
+        require(post.kind == "utilityPole" && post.p == sites[i].p &&
+                    std::abs(post.top - post.foot - poles::height) < 1e-3f && !posts.free(sites[i].p, .5f),
+                "each pole is a utilityPole post whose foot the kerbside and the street trees keep off");
+        const auto& p = sites[i].p;
+        const float foot = sites[i].foot, r = poles::radiusGround;
+        require(city->blocked(p, foot + 1, r + .01f) && !city->blocked(p, foot + 1, r - .01f) &&
+                    city->blocked(p, foot + poles::height - .1f, r + .01f) &&
+                    !city->blocked(p, foot + poles::height + .1f, r + .01f),
+                "a wall stands round the pole's foot, touching it, from the ground to its top");
+    }
+
+    // A car heading at the pole across the pavement stops at it; one along the street does not, on the
+    // centreline or a metre to either side, on this 4.3 m street or a 2.5 m one.
+    Pose from, to;
+    from.p = sites[4].p - Point{0, 6};
+    to.p = sites[4].p + Point{0, 1};
+    require(BodySweep(from, to).walls(*city).has_value(), "a car driven at a pole meets it");
+    for (const float width : {4.3f, 2.5f}) {
+        auto narrow = cityOf({street({0, 0}, {300, 0}, width)});
+        narrow->indexRoadSurfaces();
+        poles::install(*narrow, poles::PLAN_RADIUS);
+        require(narrow->street.utility.poles.size() == 10, "both streets get their ten poles");
+        for (const float off : {-1.f, 0.f, 1.f}) {
+            if (width < 3 && off != 0)
+                continue;
+            Pose a, b;
+            a.yaw = b.yaw = pi / 2;
+            a.p = koenji + Point{-20, off};
+            b.p = koenji + Point{320, off};
+            require(!BodySweep(a, b).walls(*narrow), "a car along the street passes its poles");
+        }
+    }
+
+    // The model: the parts every pole carries, the band, the equipment and the far pole, as tall as the
+    // pole the planner reads from pole.json, with the band between band.from and band.to.
+    Assets assets(catalog);
+    for (const string model :
+         {"utilityPole", "utilityPoleBand", "utilityPoleTransformer", "utilityPoleClosure", "utilityPoleFar"})
+        require(assets.models.contains(model) && !assets.models.at(model).empty(),
+                "every pole part is imported");
+    const auto span = [&](const string& model) {
+        float lo = 1e6f, hi = -1e6f;
+        for (const auto& v : assets.models.at(model).vertices) {
+            lo = std::min(lo, v.p.y);
+            hi = std::max(hi, v.p.y);
+        }
+        return std::pair{lo, hi};
+    };
+    const auto [bottom, top] = span("utilityPole");
+    const auto [far0, far1] = span("utilityPoleFar");
+    const auto [band0, band1] = span("utilityPoleBand");
+    // The shaft goes on 0.3 m into the ground, so a sloping pavement never shows its end; the wall round
+    // it (install()) starts as deep.
+    const auto sunk = [](float y) { return y <= 0 && y >= -.31f; };
+    require(sunk(bottom) && sunk(far0) && std::abs(top - poles::height) < .1f &&
+                std::abs(far1 - poles::height) < .1f,
+            "the glb's pole stands from the ground to pole.json's height, near and far alike");
+    require(band0 >= poles::band_from - .01f && band1 <= poles::band_to + .01f,
+            "the band lies between pole.json's band.from and band.to");
+
+    // Near and far: within LOD_near of the eye every pole shows its near parts and no far model,
+    // beyond it the far model alone, and only a banded pole carries the band.
+    const Scene scene(*city, catalog, assets.textures, Scene::Usage::Inspect);
+    Instances objects;
+    Frame frame;
+    frame.showCar = false;
+    const auto placed = [&](const string& model, Point p) {
+        int found = 0;
+        for (const auto& [key, group] : objects)
+            if (key == model)
+                for (const auto& object : group)
+                    found += int(distance(Point{object.transform.columns[3].x, object.transform.columns[3].z},
+                                          p) < .01f);
+        return found;
+    };
+    for (const float gap : {poles::LOD_near - .5f, poles::LOD_near + .5f}) {
+        const Point eye = sites[0].p + Point{0, gap};
+        frame.camera.eye = xyz(eye, sites[0].foot + 1.5f);
+        objectsFor(objects, scene, *city, frame, assets.textures);
+        for (const auto& site : sites) {
+            const bool near = distance(site.p, eye) < poles::LOD_near;
+            const bool banded = site.band != poles::Band::None;
+            require(placed("utilityPole", site.p) == int(near) &&
+                        placed("utilityPoleFar", site.p) == int(!near),
+                    "a pole shows its near parts within LOD_near of the eye and its far model beyond");
+            require(placed("utilityPoleBand", site.p) == int(near && banded) &&
+                        placed("utilityPoleTransformer", site.p) == int(near && site.transformer) &&
+                        placed("utilityPoleClosure", site.p) == int(near && site.closure),
+                    "the band and the equipment show only near, on the poles that carry them");
+        }
+    }
 }

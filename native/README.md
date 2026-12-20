@@ -172,6 +172,8 @@ just shoot-mac-views
 
 個別に走行を調べるには `record-mac-route`、`record-mac-streets`、`record-mac-underpass`、`record-mac-bridges` と、対応する `check-mac-…` を使います。麻布台は `out/drive --script native/tests/expressway.jsonl --live --tiles .qa/mac/tiles` で収録し、`just check-mac-expressway` で走り直せます。
 
+電柱は `just record-mac-poles`（初回、ネットワークが要る）と `just check-mac-poles` で調べます。[poles.jsonl](tests/poles.jsonl) で高円寺・浅草・丸の内へ移り、`inspect` の `streetAudit.poles` で本数・巻き・装備・外した理由と、無電柱化の地区・幹線・信号のある横断歩道を渡る人の線に立つ柱が 0 本であることを確かめ、昼と夜を撮影します。高円寺から東へ 240 m ずらして作り直した街とも比べ、両方の中心から 470 m 内の柱を種（`sites` の 3 番目）で突き合わせて、消えた柱と現れた柱が 3 % を超えないことを調べます。柱は地理院の幅員のある道にしか立たないので、オフライン起動とタイル外の道には出ません。規則と Web 版との違いは [電柱と電線](../knowledge/utility-poles.md) にあります。
+
 出発地点の検査では、9 地点で目的地を指定せず、夕方の交通がある状態で自動運転を 12 秒ずつ試します。初回は `out/drive --script native/tests/departures.jsonl --live --tiles .qa/mac/tiles` で記録し、次回から `just check-mac-departures` を実行します。接触と違反に加え、発進後に自動運転が解除されていないことも調べます。
 
 ### 描画性能を測る

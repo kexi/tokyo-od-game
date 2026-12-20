@@ -17,6 +17,7 @@ tokyo::City straightRoad(float width = 12);
 void measurePhysics(const tokyo::Catalog& catalog);
 void measureOfflineRoutes(const tokyo::Catalog& catalog);
 void checkPoles();
+void checkPoleCity(const tokyo::Catalog& catalog);
 
 struct BendTrial {
     bool complete = false;

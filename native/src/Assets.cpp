@@ -250,6 +250,15 @@ Assets::Assets(const Catalog& catalog) {
     lens("pedGo", "ped_go");
     textures.vehicle = catalog.street.vehicle;
     textures.walking = catalog.street.walking;
+    // 電柱: the near parts by what every pole carries and what only some do, and the far one alone
+    // (UtilityPoles.cpp, src/world/utilityPoles.ts). Why not "pole": the signal post holds that name.
+    Import utility(*this, root, "models/utility_pole.glb");
+    for (const string part : {"PoleBody", "PoleHardware", "PoleInsulators"})
+        utility.part("utilityPole", part);
+    utility.part("utilityPoleBand", "PoleBand");
+    utility.part("utilityPoleTransformer", "PoleTransformer");
+    utility.part("utilityPoleClosure", "PoleClosure");
+    utility.part("utilityPoleFar", "PoleFar");
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
@@ -378,7 +387,9 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     objects.clear();
     const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
     for (const auto& prop : scene.props) {
-        if (squared(eye - prop.p) > prop.range * prop.range)
+        const float gap = squared(eye - prop.p);
+        const bool outside = gap > prop.range * prop.range || gap < prop.from * prop.from;
+        if (outside)
             continue;
         const bool tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
                           prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");

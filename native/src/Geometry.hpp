@@ -71,6 +71,8 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    // Drawn only from this far off: the far model of something whose near parts end there.
+    float from = 0;
     const string& modelAt(float hour) const;
 };
 struct Chunk {

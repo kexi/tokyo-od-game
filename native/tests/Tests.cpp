@@ -2457,6 +2457,7 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkPoles();
+    checkPoleCity(catalog);
     checkCity(catalog, {});
     checkClockApi(catalog);
     if (argc >= 3) {
