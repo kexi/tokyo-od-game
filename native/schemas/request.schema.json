@@ -357,7 +357,7 @@
         "start": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 8
+          "maximum": 9
         },
         "query": {
           "type": "string",
@@ -372,7 +372,7 @@
         "lon": {
           "type": "number",
           "minimum": 139.45,
-          "maximum": 140.05
+          "maximum": 140.25
         },
         "bearing": {
           "type": "number",
@@ -424,7 +424,7 @@
         "start": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 8
+          "maximum": 9
         },
         "query": {
           "type": "string",
@@ -439,7 +439,7 @@
         "lon": {
           "type": "number",
           "minimum": 139.45,
-          "maximum": 140.05
+          "maximum": 140.25
         }
       },
       "required": ["op"],

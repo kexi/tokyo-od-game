@@ -300,6 +300,8 @@ export const LOG_EVENTS = {
   pavement_tile_failed: failedWith({ key: z.string() }),
   regulation_tile_failed: failedWith({ path: z.string() }),
   landuse_tile_failed: failedWith({ path: z.string() }),
+  /** A 用途地域 tile (public/data/zones, src/world/useDistricts.ts) could not be read: its buildings keep no zone. */
+  use_districts_tile_failed: failedWith({ path: z.string() }),
   road_tile_failed: failedWith({ key: z.string() }),
   road_worker_failed: failedWith(),
   dem_worker_failed: failedWith(),
@@ -2088,6 +2090,8 @@ export const LOG_EVENTS = {
     broken: count,
     paths: count,
   }),
+  /** scripts/useDistricts.ts: the 用途地域 tiles written, polygons by zone, names not in ZONES. */
+  use_districts_written: info({ tiles: count, polygons: counts, unknown: counts }),
   landuse_written: info({
     tiles: count,
     areas: count,

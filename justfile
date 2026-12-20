@@ -134,6 +134,20 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
+# 千葉駅から千葉県庁まで自動運転し、千葉駅前大通りの規制を確かめて、使った地図を保存する（check-mac-departures の千葉駅もこの地図で走る）
+record-mac-chiba tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/chiba.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/chiba-live >.qa/mac/chiba-live.jsonl
+    @out/drive --check-schema response .qa/mac/chiba-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-live/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
+
+# 保存した地図だけで千葉駅からの同じ走行を再生し、到着・接触・違反と千葉駅前大通りの規制を検査する
+check-mac-chiba tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/chiba.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/chiba-replay >.qa/mac/chiba-replay.jsonl
+    @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
+
 # 保存済み地図の全出発地で無作為な行程を自動運転し、合図不履行・進路変更禁止を自分で記録しないことを検査する
 check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
     @mkdir -p .qa/mac
@@ -646,6 +660,10 @@ make-guide-data:
 # 道路以外の地面の素材を選ぶ OSM の土地利用（公園・芝生・運動場・駐車場・墓地・鉄道用地など）を public/data/landuse に書き出す（just fetch-regs のキャッシュ .cache/osm/kanto-latest.osm.pbf を読むだけで取得しない。OSM_FILE=<pbf> で別の抽出）
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
+
+# 建物の記録に用途地域の無い地域（千葉市）の用途地域を PLATEAU 都市計画決定情報（urf:UseDistrict のベクトルタイル）から public/data/zones に書き出す（地区ルール表が店・袖看板を決めるのに読む。約 40 枚を取得）
+make-use-districts:
+    pnpm exec tsx scripts/useDistricts.ts
 
 # 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
 make-woods *args:

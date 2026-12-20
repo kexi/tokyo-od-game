@@ -345,7 +345,7 @@ void decodeLayer(Wire layer, Block& tile) {
 
 struct Ecef {
     double x, y, z;
-    std::pair<Point, float> local() const {
+    std::pair<Point, float> local(const Geoid& geoid) const {
         constexpr double a = 6378137., e = 0.00669437999014;
         const double r = std::hypot(x, y);
         double phi = std::atan2(z, r * (1 - e)), n = 0;
@@ -353,8 +353,9 @@ struct Ecef {
             n = a / std::sqrt(1 - e * std::pow(std::sin(phi), 2));
             phi = std::atan2(z + e * n * std::sin(phi), r);
         }
-        const float height = float(r / std::cos(phi) - n - 36.9);
-        return {project(std::atan2(y, x) / rad, phi / rad), height};
+        const double lat = phi / rad, lon = std::atan2(y, x) / rad;
+        const float height = float(r / std::cos(phi) - n - geoid.undulation(lat, lon));
+        return {project(lon, lat), height};
     }
 };
 
@@ -377,7 +378,7 @@ struct MatrixD {
     }
 };
 
-vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
+vector<Building> unpack(Span bytes, const MatrixD& tileMatrix, const Geoid& geoid) {
     Json records;
     std::array<double, 3> center{};
     if (readLE<uint32_t>(bytes, 0) == 0x6d643362) {
@@ -438,7 +439,7 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
                 const double px = a.x + center[0], py = -a.z + center[1], pz = a.y + center[2];
                 const auto& t = tileMatrix.a;
                 auto component = [&](int i) { return px * t[i] + py * t[i + 4] + pz * t[i + 8] + t[i + 12]; };
-                geo.push_back(Ecef{component(0), component(1), component(2)}.local());
+                geo.push_back(Ecef{component(0), component(1), component(2)}.local(geoid));
             }
             for (size_t i = 0; i < src.indices.size(); i += 3) {
                 const auto id = src.vertices[src.indices[i]].feature;
@@ -501,11 +502,42 @@ Block decodeVectorTile(Tile tile, Span bytes) {
     }
     return out;
 }
-vector<Building> decodePlateau(Span bytes) {
-    return unpack(bytes, {});
+Geoid Geoid::read(const fs::path& file) {
+    Geoid g;
+    if (!fs::exists(file))
+        return g;
+    const auto grid = readJson(file);
+    g.lat0 = grid.at("lat0");
+    g.lon0 = grid.at("lon0");
+    g.dLat = grid.at("dLat");
+    g.dLon = grid.at("dLon");
+    g.nLat = grid.at("nLat");
+    g.nLon = grid.at("nLon");
+    g.values = grid.at("values").get<vector<double>>();
+    const bool isWhole = g.nLat >= 2 && g.nLon >= 2 && g.values.size() == size_t(g.nLat) * size_t(g.nLon);
+    if (!isWhole)
+        throw std::runtime_error("Invalid geoid grid");
+    return g;
 }
-vector<Building> decodePlateau(Span bytes, const std::array<double, 16>& matrix) {
-    return unpack(bytes, MatrixD{matrix});
+double Geoid::undulation(double lat, double lon) const {
+    // Without a grid, the Web's GEOID_FALLBACK (config.ts), which the Mac used everywhere before
+    // 千葉市中央区 came into the play area: 34.3–34.9 m there, so its buildings sank 2 m.
+    if (values.empty())
+        return rules::GEOID_FALLBACK;
+    const double fy = clamp((lat - lat0) / dLat, 0., double(nLat - 1));
+    const double fx = clamp((lon - lon0) / dLon, 0., double(nLon - 1));
+    const int y0 = std::min(int(fy), nLat - 2), x0 = std::min(int(fx), nLon - 2);
+    const double ty = fy - y0, tx = fx - x0;
+    const auto v = [&](int iy, int ix) { return values[size_t(iy) * size_t(nLon) + size_t(ix)]; };
+    const double top = v(y0, x0) * (1 - tx) + v(y0, x0 + 1) * tx;
+    const double bottom = v(y0 + 1, x0) * (1 - tx) + v(y0 + 1, x0 + 1) * tx;
+    return top * (1 - ty) + bottom * ty;
+}
+vector<Building> decodePlateau(Span bytes) {
+    return unpack(bytes, {}, Geoid{});
+}
+vector<Building> decodePlateau(Span bytes, const std::array<double, 16>& matrix, const Geoid& geoid) {
+    return unpack(bytes, MatrixD{matrix}, geoid);
 }
 DEM decodeTerrain(Tile tile, Span bytes) {
     auto image = decodeImage(bytes);

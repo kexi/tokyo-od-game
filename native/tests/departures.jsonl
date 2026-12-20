@@ -79,4 +79,13 @@
 {"op":"expect","path":"/driver/autopilot","eq":true}
 {"op":"expect","path":"/violations","eq":0}
 {"op":"expect","path":"/accident","eq":false}
+{"op":"reset"}
+{"op":"configure","time":"dusk","weekday":1,"traffic":true}
+{"op":"warp","start":9}
+{"op":"action","name":"pilot"}
+{"op":"step","seconds":12,"requestId":"from-9"}
+{"op":"expect","path":"/distanceM","gte":12}
+{"op":"expect","path":"/driver/autopilot","eq":true}
+{"op":"expect","path":"/violations","eq":0}
+{"op":"expect","path":"/accident","eq":false}
 {"op":"shutdown"}

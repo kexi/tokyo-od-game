@@ -134,6 +134,15 @@ Varying cityVertex(Vertex a) {
     return v;
 }
 #endif
+// A model's vertex from the eye: the model's place less the eye first, then the turned vertex.
+// Why not v.point-eye: v.point is rounded at the world's float step (2 mm past 16 km from the origin
+// at 東京駅, 4 mm past 32 km, as in 千葉市中央区), and so is the eye, apart, every frame: the cabin
+// round the driver's eye then shook by up to two steps (several pixels at 4 mm). Both places are
+// near each other, so their difference is exact and only the eye's own rounding is left.
+float3 fromEye(Vertex a,Instance model,constant Globals& g) {
+    const float3 offset=model.transform[3].xyz-g.eye.xyz;
+    return folded(a,model)?offset:offset+(model.transform*float4(a.point,0)).xyz;
+}
 vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                         const device Vertex* mesh [[buffer(0)]],constant Globals& g [[buffer(1)]],
                         const device Instance* objects [[buffer(2)]]
@@ -143,10 +152,11 @@ vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                     ) {
 #if GPU_DRIVEN
     Varying v=instance==0 ? cityVertex(mesh[id]) : prepare(models[id],objects[instance]);
+    const float3 q=instance==0 ? v.point-g.eye.xyz : fromEye(models[id],objects[instance],g);
 #else
     Varying v=prepare(mesh[id],objects[instance]);
+    const float3 q=fromEye(mesh[id],objects[instance],g);
 #endif
-    float3 q=v.point-g.eye.xyz;
     v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
     return v;
 }
