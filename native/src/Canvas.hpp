@@ -149,6 +149,48 @@ class Canvas {
         }
         CGContextStrokePath(ctx);
     }
+    void translate(float x, float y) { CGContextTranslateCTM(ctx, x, y); }
+    // The part `from` (image px) of an image drawn into `to`. The CTM is flipped (y down), and
+    // CGContextDrawImage draws upright only for y up, so it is flipped back locally. Why clip rather
+    // than CGImageCreateWithImageInRect: no image object per coarser tile's part on every frame.
+    void image(CGImageRef picture, Rect from, Rect to) {
+        if (!picture || from.w <= 0 || from.h <= 0)
+            return;
+        const float sx = to.w / from.w, sy = to.h / from.h;
+        const float width = float(CGImageGetWidth(picture)) * sx,
+                    height = float(CGImageGetHeight(picture)) * sy;
+        save();
+        CGContextClipToRect(ctx, bounds(to));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
+        CGContextTranslateCTM(ctx, to.x - from.x * sx, to.y - from.y * sy + height);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), picture);
+        restore();
+    }
+    void fillPath(CGPathRef shape, unsigned c, float opacity = 1, bool evenOdd = false) {
+        fill(c, opacity);
+        CGContextAddPath(ctx, shape);
+        if (evenOdd)
+            CGContextEOFillPath(ctx);
+        else
+            CGContextFillPath(ctx);
+    }
+    void strokePath(CGPathRef shape, unsigned c, float width, float opacity = 1) {
+        stroke(c, opacity, width);
+        CGContextAddPath(ctx, shape);
+        CGContextStrokePath(ctx);
+    }
+    // One joined line through the points (a route), not separate segments with a cap at each joint.
+    void polyline(std::span<const Point> points, unsigned c, float width, float opacity = 1) {
+        if (points.size() < 2)
+            return;
+        stroke(c, opacity, width);
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, points[0].x, points[0].z);
+        for (size_t i = 1; i < points.size(); i++)
+            CGContextAddLineToPoint(ctx, points[i].x, points[i].z);
+        CGContextStrokePath(ctx);
+    }
     void shade(Point from, Point to, unsigned c, float alpha, float end = 0) {
         const CGFloat r = ((c >> 16) & 255) / 255., g = ((c >> 8) & 255) / 255., b = (c & 255) / 255.;
         const CGFloat values[] = {r, g, b, alpha, r, g, b, end};

@@ -1,4 +1,5 @@
 #include "Platform.hpp"
+#include "AtlasTiles.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
@@ -6,6 +7,7 @@
 #include <QuartzCore/QuartzCore.hpp>
 #include <chrono>
 #include <cstdlib>
+#include <sstream>
 #include <thread>
 
 namespace tokyo {
@@ -52,6 +54,9 @@ struct Journey {
     const Catalog& catalog;
     Renderer& renderer;
     Stream stream;
+    // The maps' 標準地図 tiles beside the survey stream, with their own fetch: a tile missing never
+    // fails a survey. Asked for only while streaming.
+    AtlasTiles tiles{fs::path{}, false};
     std::unique_ptr<Region> region;
     Game game;
     std::future<std::unique_ptr<Region>> pending;
@@ -340,7 +345,7 @@ struct Desktop {
         return editor && send<BOOL>(editor, "hasMarkedText");
     }
     void edit(const Game& game, const Overlay& ui) {
-        if (!game.typing()) {
+        if (!game.editing()) {
             if (!editing)
                 return;
             send<BOOL>(window, "makeFirstResponder:", Obj(window));
@@ -356,6 +361,9 @@ struct Desktop {
         if (editing)
             return;
         send<void>(field, "setStringValue:", cocoa::string(game.query));
+        send<void>(
+            field, "setPlaceholderString:",
+            cocoa::string(game.onAtlas() ? atlas::text::startMap_placeholder : "駅名・スポット名を入力"));
         send<void>(field, "setHidden:", no);
         send<BOOL>(window, "makeFirstResponder:", Obj(field));
         editing = true;
@@ -456,12 +464,69 @@ struct Input {
     std::array<bool, 256> keys{};
     unsigned long modifiers = 0;
     bool dragging = false;
+    // A button down on a map: a tap when let go if it never moved far (atlas::Press), else a pan.
+    std::optional<atlas::Press> press;
+    atlas::Pixel pressedAt{}, lastAt{};
+    Clock::time_point pressTime{};
     Screen last = Screen::Title;
     int padFlags = 0;
     void clear() {
         keys.fill(false);
         modifiers = 0;
         dragging = false;
+        press.reset();
+    }
+    // Returns whether the event was the map's.
+    bool mapMouse(Game& game, Overlay& ui, unsigned long kind, float u, float v, bool inside, Obj event) {
+        if (!game.onAtlas())
+            return false;
+        const auto at = ui.atlasPoint(u, v);
+        const auto [w, h] = ui.atlasSize();
+        game.layMap(w, h);
+        if (kind == 1 && inside && ui.onAtlas(u, v)) {
+            // Pressing the map leaves the search, as the Web's canvas takes the focus from the field.
+            game.mapScreen.searching = false;
+            press = atlas::Press{at.x, at.y, 0};
+            pressedAt = lastAt = {u, v};
+            pressTime = Clock::now();
+            return true;
+        }
+        if (kind == 6 && press) {
+            if (press->move(at.x, at.y)) {
+                const auto before = ui.atlasPoint(float(lastAt.x), float(lastAt.y));
+                game.mapPan(at.x - before.x, at.y - before.y);
+            }
+            lastAt = {u, v};
+            return true;
+        }
+        if (kind == 2 && press) {
+            const double heldMs = std::chrono::duration<double, std::milli>(Clock::now() - pressTime).count();
+            const bool isTap = press->tap(heldMs);
+            press.reset();
+            if (isTap)
+                ui.activate(game, float(pressedAt.x), float(pressedAt.y));
+            return true;
+        }
+        const bool overMap = inside && ui.onAtlas(u, v);
+        if (kind == 22 && overMap) {
+            // The Web's wheel step (WHEEL_PER_PIXEL, WHEEL_PER_LINE), about the cursor. NSEvent's delta
+            // is the DOM's with the sign turned: positive when the content is pushed down.
+            const bool precise = send<BOOL>(event, "hasPreciseScrollingDeltas");
+            const double perStep = precise ? atlas::WHEEL_PER_PIXEL : atlas::WHEEL_PER_LINE;
+            const double dz = std::clamp(send<double>(event, "scrollingDeltaY") * perStep,
+                                         -atlas::WHEEL_MAX_STEP, atlas::WHEEL_MAX_STEP);
+            game.mapZoom(dz, at);
+            return true;
+        }
+        if (kind == 30 && overMap) {
+            // A trackpad pinch: magnification m scales the distance between the fingers by 1 + m, the
+            // Web's log2(d1 / d0).
+            const double m = send<double>(event, "magnification");
+            if (m > -1)
+                game.mapZoom(std::log2(1 + m), at);
+            return true;
+        }
+        return false;
     }
     void tap(Game& game, const Overlay& ui, float u, float v) {
         if (!ui.activate(game, u, v))
@@ -477,10 +542,10 @@ struct Input {
             log("input", {{"key", code}, {"down", down}, {"gameTime", game.seconds}, {"tick", game.ticks}});
         };
         if (!down) {
-            if (keys[code] && !game.typing())
+            if (keys[code] && !game.editing())
                 record();
             keys[code] = false;
-            return !game.typing();
+            return !game.editing();
         }
         if (modifiers & command) {
             if (code == 12 || code == 13) {
@@ -489,8 +554,19 @@ struct Input {
             }
             return false;
         }
+        // A map's own keys while its search is not focused (tileMap.ts keydown): + / = and - zoom, and
+        // / opens the search, swallowed so it is not typed into the field it opens.
+        const bool onMap = game.onAtlas() && !game.editing();
+        if (onMap) {
+            const bool zoomIn = code == 24 || code == 69, zoomOut = code == 27 || code == 78,
+                       find = code == 44;
+            if (zoomIn || zoomOut || find) {
+                game.action(zoomIn ? Action::MapZoomIn : zoomOut ? Action::MapZoomOut : Action::MapSearch);
+                return true;
+            }
+        }
         const auto act = keyAction(code, game.prefs.ccd);
-        if (game.typing()) {
+        if (game.editing()) {
             if (desk.composing())
                 return false;
             const bool option =
@@ -506,16 +582,26 @@ struct Input {
                                (!game.prefs.ccd && (code == 0 || code == 1 || code == 2 || code == 13)));
         const bool binding = act != Action::None || driving;
         const TraceSpan input("keyboard");
-        if (!repeat && binding && !game.typing()) {
+        if (!repeat && binding && !game.editing()) {
             keys[code] = true;
             record();
         }
         const bool scroll = act == Action::Down || act == Action::Up;
-        if (repeat && !(scroll && game.typing()))
+        const bool arrow = scroll || act == Action::Left || act == Action::Right;
+        const bool held = (scroll && game.editing()) || (onMap && arrow);
+        if (repeat && !held)
             return true;
         if (!game.playing() && act == Action::None)
-            return !game.typing();
-        const bool allowed = game.playing() || game.typing() || act == Action::Accept ||
+            return !game.editing();
+        // On a map only its own keys and the ones that leave it: a letter must not open another page over it.
+        if (onMap) {
+            const bool mapKey = arrow || act == Action::Accept || act == Action::Back ||
+                                act == Action::Pause || act == Action::Sound || act == Action::Capture;
+            if (mapKey)
+                game.action(act);
+            return true;
+        }
+        const bool allowed = game.playing() || game.editing() || act == Action::Accept ||
                              act == Action::Back || scroll || act == Action::Left || act == Action::Right ||
                              act == Action::Help || act == Action::Sound || act == Action::Capture ||
                              act == Action::Credits || act == Action::Pause || act == Action::Warp ||
@@ -592,7 +678,7 @@ struct Input {
                 used = key(game, desk, event, kind == 10);
             if (own && kind == 12)
                 modifiers = send<unsigned long>(event, "modifierFlags");
-            if (own && ((kind >= 1 && kind <= 7) || kind == 22)) {
+            if (own && ((kind >= 1 && kind <= 7) || kind == 22 || kind == 30)) {
                 const auto location = send<CGPoint>(event, "locationInWindow");
                 const auto size = desk.bounds().size;
                 const float u = location.x / std::max(1., size.width),
@@ -602,7 +688,10 @@ struct Input {
                     ui.hover(u, v);
                 if (kind == 2 || kind == 4)
                     dragging = false;
-                if (inside && kind == 1 && !ui.textField().contains(u, v)) {
+                const bool onField = ui.textField().contains(u, v);
+                if (!onField && mapMouse(game, ui, kind, u, v, inside, event))
+                    used = true;
+                else if (inside && kind == 1 && !onField) {
                     tap(game, ui, u, v);
                     used = true;
                 } else if (inside && kind == 3) {
@@ -629,7 +718,7 @@ struct Input {
                 clear();
             }
         }
-        if (desk.editing && game.typing() && !desk.composing()) {
+        if (desk.editing && game.editing() && !desk.composing()) {
             const auto current = desk.query();
             if (game.query != current)
                 game.setQuery(current);
@@ -741,6 +830,17 @@ void screenshot(Renderer& renderer, const Frame& frame, const Journey& drive, in
     log("captured",
         {{"path", path.string()}, {"width", width}, {"height", height}, {"gameTime", drive.game.seconds}});
 }
+// What a map screen shows, as one value to compare between frames.
+string mapLook(const Game& game, const AtlasTiles& tiles, const Overlay& ui) {
+    const auto& m = game.mapScreen;
+    const auto mouse = ui.pointer();
+    std::ostringstream out;
+    out << m.view.lat << ',' << m.view.lon << ',' << m.view.zoom << ',' << tiles.generation() << ','
+        << mouse.x << ',' << mouse.z << ',' << (m.chosen ? m.chosen->name + m.chosen->value : "-") << ','
+        << m.message << ',' << m.results.size() << ',' << game.query << ',' << m.searching << ','
+        << game.streaming();
+    return out.str();
+}
 } // namespace
 
 struct TestWindow::Impl : Desktop {
@@ -803,6 +903,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     const auto firstFrameDeadline = last + 5s;
     auto screen = game.screen;
     auto minute = game.moment().minutes();
+    string shownLook;
+    ui.tiles = &drive.tiles;
     while (!game.quit && window.open()) {
         const auto pool = autoreleasePool();
         const auto now = Clock::now();
@@ -868,10 +970,20 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         const int ow = std::min(width, fullHD.width), oh = int(std::round(float(height) * ow / width));
         redraw -= dt;
         const bool changed = game.screen != screen || hud.width != ow || hud.height != oh || minute != clock;
-        if (redraw <= 0 || changed || game.typing()) {
+        // A map is drawn again only when something on it changed: its CPU drawing of ~30 tiles and the
+        // play area's edge is not repeated 30 times a second for nothing.
+        const auto look = game.onAtlas() ? mapLook(game, drive.tiles, ui) : string{};
+        const bool mapChanged = game.onAtlas() && look != shownLook;
+        const bool due = game.onAtlas() ? mapChanged : redraw <= 0 || game.typing();
+        if (due || changed) {
             screen = game.screen;
             minute = clock;
+            shownLook = look;
             hud = renderer.hud(ui, game, ow, oh, true);
+            if (game.onAtlas()) {
+                const auto [mapW, mapH] = ui.atlasSize();
+                game.layMap(mapW, mapH);
+            }
             window.edit(game, ui);
             redraw = 1.f / 30;
         }
