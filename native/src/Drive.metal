@@ -117,6 +117,13 @@ Varying prepare(Vertex a,Instance model) {
     v.uv=a.uv;v.kind=a.kind;v.tex=a.tex;v.lights=model.lights;
     return v;
 }
+// The tidal water rides the tide (g.sky.z, metres over the mean it was built at) by its basin's share
+// in the colour's w (Geometry.cpp waterways), as the Web's waterMaterial adds uTide * aTidal to y. In
+// the vertex stages of the colour and the shadow passes alike, so the surface and its depth agree.
+float3 tidal(uint kind,float4 color,float3 p,constant Globals& g) {
+    if(kind==Water)p.y+=color.w*g.sky.z;
+    return p;
+}
 #if GPU_DRIVEN
 // Static city vertices are already in world space. A zero instance ID is the
 // reserved marker for this stream, including in shadow and reflection passes.
@@ -140,6 +147,7 @@ vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
 #else
     Varying v=prepare(mesh[id],objects[instance]);
 #endif
+    v.point=tidal(v.kind,v.color,v.point,g);
     float3 q=v.point-g.eye.xyz;
     v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
     return v;
@@ -163,7 +171,7 @@ vertex ShadowVertex cast(uint id [[vertex_id]],uint instance [[instance_id]],
     const Vertex a=mesh[id];
     const float3 p=placed(a,objects[instance]);
 #endif
-    return {lightPosition(p,g),a.uv,a.kind,a.tex};
+    return {lightPosition(tidal(a.kind,a.color,p,g),g),a.uv,a.kind,a.tex};
 }
 #if GPU_DRIVEN
 // The ICB inherits buffer arguments. All texture handles travel together in a

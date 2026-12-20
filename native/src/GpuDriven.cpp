@@ -94,8 +94,12 @@ struct MeshStream {
         indexCount += mesh.indices.size();
         auto low = mesh.vertices.front().p, high = low;
         for (const auto& v : mesh.vertices) {
-            low = simd_min(low, v.p);
-            high = simd_max(high, v.p);
+            // The tide moves the tidal water in the vertex stage (Drive.metal tidal()), and a chunk of
+            // bay alone is flat: let it reach as far as the shore walls go down, which the water
+            // never leaves (the Web pads the surface's culling sphere the same way).
+            const F3 reach{0, v.kind == Water ? v.color.w * rules::WALL_DEPTH : 0.f, 0};
+            low = simd_min(low, v.p - reach);
+            high = simd_max(high, v.p + reach);
         }
         return {extend((high + low) * .5f, 0), extend((high - low) * .5f + .04f, 0), cell, draw};
     }

@@ -11,6 +11,18 @@ verified:
   - { by: claude-opus-5-5/1m, at: 2026-10-05T04:00:00Z }
   - { by: process:vitest, at: 2026-10-05T03:50:00Z }
   - { by: process:vitest, at: 2026-10-04T20:50:00Z }
+  - {
+      by: "process:drive-tests checkTidalWater（Mac 版の潮の係数・護岸・水の頂点）",
+      at: 2026-12-20T10:30:00Z,
+    }
+  - {
+      by: "process:just check-mac-tide（保存済みの地図、出発地の水で +0.9 m・−1.2 m）と ctest tide-api",
+      at: 2026-12-20T10:30:00Z,
+    }
+  - {
+      by: "process:compare-renderers --tiles .qa/mac/tiles の high-tide（水を見下ろす視点、2 経路の画素が一致、シェーダー検証つき）",
+      at: 2026-12-20T10:30:00Z,
+    }
 sources:
   - id: sources-agent
     resource: 水域データ調査エージェント（2026-10-05）。z16 タイルのデコード、地理院・OSM（BBBike 東京抽出）・PLATEAU wtr・国土数値情報の比較。作業ファイルは scratchpad/water/sources
@@ -37,6 +49,10 @@ sources:
   - id: game-run
     resource: ヘッドレス Chrome（1280×720、開発ビルド、M2 Max）で駒形・両国・日本橋・御茶ノ水を昼と夜に撮影し、水位・床版・描画呼び出し数を計測（2026-10-05）
     title: ゲーム内での確認
+  - id: mac-tide
+    resource: native/src/Waterways.cpp（tides・high・face・nearby）、native/src/Geometry.cpp の waterways()、native/src/Drive.metal の tidal()、native/src/GpuDriven.cpp の MeshStream::append、native/src/Automation.cpp の inspectWater、native/tests/Tests.cpp の checkTidalWater、native/tests/CheckTide.cmake、.qa/mac/tiles での API の撮影（芝の古川、+0.9 m・0・−1.2 m、昼と夕方。2026-12-20）
+    title: Mac 版の潮で上下する水面と護岸（12d）
+    author: claude-opus-5-5
 ---
 
 # 水域データの比較
@@ -132,6 +148,19 @@ sources:
 - 画質「空の映り込み」なし（低）でも反射を描かず空だけにした（main はスマホだけ）。
 - 見た目と費用は webgpu ブランチではまだ実機で確かめていない（シェーダーは naga と glslang で検証した。手順は [WebGPU への移行](webgpu-migration.md)）。
 
+# Mac 版（native）の潮と護岸
+
+Web の「感潮の水面をシェーダーで潮位だけ上下させ、護岸を満潮線まで立てる」を移した（12d）。潮位そのものの取り方は [Mac 版の潮位](mac-tide.md)。[^mac-tide]
+
+- **潮の係数は 2 値**: 流域ごとに 1（岸の 10% 点が 0〜4 m の低地、または陸の見えない開けた水 = 海）か 0（それ以外 = 岸の 1.5 m 下に保った水）。Web は観測所（`water-levels.json`）の日較差の比で川を遡るほど係数を減らすが、Mac にはその観測所データの移植が無いので入れていない（Web でファイルが読めないときと同じ扱い）。タイルの境目でつながった流域は水位と同じく根の値にそろえる。
+- **皇居の濠も感潮になる（Web と違う）**: Mac の地形は DEM5A の PNG 版だけで、測量時の水面（テキスト版）を読んでいない。そのため Web が「測量値が潮の範囲の外 → 保たれた水」と判断する濠も、岸が低地なら平均水位・係数 1 になる（12d の前から水位は平均で、12d から潮で上下もする）。保存済みの地図の東京駅の出発地で最寄りの水（約 170 m、馬場先濠の方）は `tidal: 1` だった。テキスト版の水面を読む移植をするまでの既知の差。
+- **水面の上下**: 水の三角形の頂点色の w に流域の係数を入れ（感潮でない流域は 0 を明示。`rgb()` の既定は 1）、`Drive.metal` の `tidal()` が `geometry` と `cast` の両方で y に `w × 潮位` を足す。潮位は Uniforms の `sky.z`（シェーダーが読んでいなかった速度の枠）で渡し、Uniforms 224 バイト・CullView 256 バイトを保つ。反射の環境マップは潮で撮り直さない（Web も最寄りの水位 1 枚）。
+- **カリング**: GPU 駆動の境界箱は静的な頂点から作るので、水の頂点は y を上下に係数 × `WALL_DEPTH`（3 m、護岸の下端まで）広げる。湾だけのチャンクは高さの幅が 0 で、満潮で水面が箱の外に出るため。直接描画のカリングは水平の距離だけなので変えていない。
+- **護岸**: 上端は `max(満潮 + WALL_CLEAR, 描いた地面 − 0.14)`。満潮 = 水位 + 係数 × 潮位表の最高の上がり幅（`TK_AMPLITUDE`、0.911 m）。`WALL_CLEAR`（0.2）・濡れ線の `WET_LINE`（0.3）・濡れ色 `0x3c4038` は `water.ts` の式から cmake で読む。壁面は満潮 + 0.3 m（上端を超えない）で 2 枚に割り、下は濡れ色、上は濡れ色から上端のコンクリート色（Mac の `0x898884` のまま）へ移る（Web の 2 枚の四角形と同じ頂点の色の持ち方）。uv.y はどちらも平均水位からの高さなので型枠の目地は境目で途切れない。下端は水位 − 3 m のまま（干潮 −1.35 m より下）。前の「水位 + 0.08 m」の下限は満潮の余裕が常に上回るので外した。感潮でない流域も満潮 = 水位で同じ式（Web の `max(crest + 0.03, high + 0.2)` と同じく全流域に掛かる）。
+- **変えていないもの**: 水位（`levels`）・岸の天端（`topA`・`topB`）・`bankHeight`・地形と路面。走れる形状が変わらないので記録済みの経路の結果は同じ。橋の床版はまだ平均水位 + 1.2 m で決まるので、低い橋の下では満潮の護岸の上端（1.17 m）が床版の下面に食い込みうる（床版を満潮で決めるのは 12e）。Web は床版の下で護岸を止めるが、Mac の護岸はもともと床版を見ていない。
+- **確かめ方**: `drive-tests` の `checkTidalWater`（低地の流域は係数 1 で満潮 = 平均 + 0.911、10 m の DEM の岸では係数 0 で満潮 = 水位、Scene の水の頂点の w が流域の係数、護岸の頂点が下端・濡れ線（濡れ色）・上端（コンクリート）にあること、最寄りの水の距離）。API は `inspect` の `water`（`levelM`・`tidal`・`highM`・`surfaceM`）を `just check-mac-tide` が +0.9 m・−1.2 m で検査する（同梱の地図の出発地には水が無いので ctest の `tide-api` では値を飛ばす）。`--compare-renderers` の `high-tide` は潮位 0.9 m で最寄りの水を見下ろし、`--tiles` を付けると 2 経路の画素の一致を水の上で確かめられる（付けないと水が無く、潮は何も動かさない）。
+- **撮影**（芝の古川、首都高の下、昼）: +0.9 m で水面は護岸の上端の下に収まり、−1.2 m で水面が下がって濡れ色の帯が水面の上に見え、壁の下端は水面より下。夕方の +0.9 m と −1.2 m の撮影でも水面と護岸に破綻は無かったが、影の位置が水面の高さに合っているかは目視で見分けきれていない（影の深度は `cast` で同じ `tidal()` を通している）。
+
 # 利用条件
 
 - 地理院ベクトルタイル・標高タイル: リアルタイム読み込み、出典表示（[データ・ソフトウェアの利用条件](licensing-decisions.md)）。
@@ -152,3 +181,5 @@ sources:
 [^jma-tide]: 気象庁 潮位表の形式
 
 [^game-run]: ゲーム内での確認
+
+[^mac-tide]: Mac 版の潮で上下する水面と護岸（12d）

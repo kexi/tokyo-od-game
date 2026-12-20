@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の潮位（気象庁の潮位表の取得・読み方・その時刻の潮位、API の tideM）
-description: Web の src/world/tide.ts を Mac に移した（12c）。気象庁の潮位表 東京（TK.txt）の URL・書式の数・基準面・満潮の高さを native/TideRules.cmake でビルド時に TS から読み、固定幅の本文を C++ で読んで、Game::moment() の日付と時刻の潮位（平均水位からの高さ）を Frame と state.water に出す。取得はデスクトップの live の周回に乗せて年ごとに 1 回（成功も失敗も打ち切る）。API はダウンロードせず configure の tideM で与える。Web と違う所（API で取らない理由、プリセットで潮が止まる、空欄を 0 と読まない、ログの項目名 reason）と、水面はまだ動かさないこと（12d）。
+description: Web の src/world/tide.ts を Mac に移した（12c）。気象庁の潮位表 東京（TK.txt）の URL・書式の数・基準面・満潮の高さを native/TideRules.cmake でビルド時に TS から読み、固定幅の本文を C++ で読んで、Game::moment() の日付と時刻の潮位（平均水位からの高さ）を Frame と state.water に出す。取得はデスクトップの live の周回に乗せて年ごとに 1 回（成功も失敗も打ち切る）。API はダウンロードせず configure の tideM で与える。Web と違う所（API で取らない理由、プリセットで潮が止まる、空欄を 0 と読まない、ログの項目名 reason）。水面をこの潮位で上下させ護岸を満潮まで立てる描画は 12d（[川・運河・海の水面](rivers-and-water.md) の「Mac 版の潮と護岸」）。
 tags: [water, testing, logging, licensing]
 status: draft
 stale_after: 2027-06-20T00:00:00Z
@@ -37,7 +37,7 @@ sources:
 Web の `TokyoTide` と同じく、気象庁の潮位表（東京・晴海、地点 TK）の毎時の推算潮位を 1 年分ずつ取り、その時刻の潮位を「水面を作った平均水位 `TK_MEAN` からの高さ」で返す。[^web]
 
 - 値は TS から読む（`native/TideRules.cmake` → `TideRules.hpp` の `tokyo::tide`）: 潮位表基準面 `TK_DATUM`（−1.141 m）、`TK_AMPLITUDE` の式 `0.97 - TK_MEAN` の 0.97（`tide::HIGH`。`AMPLITUDE = HIGH - rules::TK_MEAN` は C++ で同じ式にする）、URL のテンプレートの `${year}` の前後、本文の書式の数（行の最小長 80、最小行数 365、年の桁 72〜74 と 2000、1 時間 3 桁 × 24、cm を m にする 100）。`TK_MEAN` は水路の他の高さと並べて `StreetRules.cmake` で読んだまま。[^code]
-- 出典の行も TS から作る: `credits.tide.source` の `{tide}` に `credits.link.jmaTide`、続けて `credits.jma.responsibility`、`credits.ts` のリンク先 URL。出典画面ではアメダスの行の次に置いた。`credits.tide.use`（「水面を上げ下げしています」）は水面が動く 12d で足す（今は事実でないため）。
+- 出典の行も TS から作る: `credits.tide.source` の `{tide}` に `credits.link.jmaTide`、続けて `credits.jma.responsibility`、`credits.ts` のリンク先 URL。出典画面ではアメダスの行の次に置いた。`credits.tide.use`（「水面を上げ下げしています」）は水面が動くようになった 12d で、街路樹の使い方の行と同じく次の 1 行に足した。
 - 読み方は `parseTideTable` と同じ: 80 文字以上の行を日とみなし、365 行未満なら表ではない。年は 1 行目の 72〜74 桁目。うるう年の 366 日も読む。
 - 補間は `TokyoTide.at` と同じ: i = clamp(floor(h), 0, n−2)、t = clamp(h − i, 0, 1)。年末の最後の 1 時間（とその先）は最後の値に張り付き、表の外を読まない。
 - 失敗の扱いも同じ: 年ごとに 1 回だけ試し、表が無い・読めない・別の年の表・通信の失敗は、その年を平均水位のまま覚えて二度と取りに行かない。
@@ -61,8 +61,8 @@ Web の `TokyoTide` と同じく、気象庁の潮位表（東京・晴海、地
 
 # まだしていないこと
 
-- 水面を上下させる（12d）。今は `Frame::tide` と `state.water` に値があるだけで、描画は平均水位のまま。
-- 河川を遡るほど潮の係数を減らす処理（Web の gauges）は移さない（項目の計画どおり、感潮 1・それ以外 0 の 2 値にする）。
+- 水面の上下と護岸は 12d で入れた（[川・運河・海の水面](rivers-and-water.md) の「Mac 版の潮と護岸」）。`Frame::tide` が Uniforms の `sky.z` でシェーダーに渡る。
+- 河川を遡るほど潮の係数を減らす処理（Web の gauges）は移さない（項目の計画どおり、感潮 1・それ以外 0 の 2 値）。
 
 [^web]: Web 版の潮位
 

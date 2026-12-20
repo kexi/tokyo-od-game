@@ -125,6 +125,7 @@ vector<string> creditLines(const Catalog& catalog) {
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
         tide::credit,
+        tide::use,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
         rules::trees::surveyCredit,

@@ -197,9 +197,11 @@ add_test(NAME seasons-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoO
     "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/seasons.jsonl" "-DDIR=${CMAKE_CURRENT_BINARY_DIR}/seasons-api"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSeasons.cmake")
 
-# The tide through the API without the JMA table: the mean water, a held tide and back (tide.jsonl).
-add_test(NAME tide-api COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/tide.jsonl"
-    --logs "${CMAKE_CURRENT_BINARY_DIR}/tide-logs")
+# The tide through the API without the JMA table: the mean water, a held tide and back, and the
+# surface of the water near the start at each (tide.jsonl; none near offline, see just check-mac-tide).
+add_test(NAME tide-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/tide.jsonl" "-DDIR=${CMAKE_CURRENT_BINARY_DIR}/tide-api"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckTide.cmake")
 
 # The bloom on real Metal frames: night and day, high and off (needs a GPU, like the API captures).
 add_test(NAME optics-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
