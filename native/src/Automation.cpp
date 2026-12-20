@@ -969,6 +969,8 @@ void Automation::sync() {
         g.refresh = false;
     } catch (...) {
         g.relocation.reset();
+        if (relocate)
+            g.dropStart();
         throw;
     }
 }

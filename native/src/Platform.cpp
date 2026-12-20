@@ -136,6 +136,8 @@ struct Journey {
                     if (missing) {
                         game.say("この地点の周辺には走行できる道路がありません", true);
                         game.relocation.reset();
+                        if (warping)
+                            game.dropStart();
                         retry = 30;
                         return;
                     }
@@ -558,8 +560,12 @@ struct Input {
         // / opens the search, swallowed so it is not typed into the field it opens.
         const bool onMap = game.onAtlas() && !game.editing();
         if (onMap) {
-            const bool zoomIn = code == 24 || code == 69, zoomOut = code == 27 || code == 78,
-                       find = code == 44;
+            // By the character typed, as the Web reads e.key: on a JIS keyboard + is Shift+; and the
+            // US = key is ^.
+            const auto typed = send(event, "characters");
+            const auto* text = typed ? send<const char*>(typed, "UTF8String") : nullptr;
+            const string key = text ? text : "";
+            const bool zoomIn = key == "+" || key == "=", zoomOut = key == "-", find = key == "/";
             if (zoomIn || zoomOut || find) {
                 game.action(zoomIn ? Action::MapZoomIn : zoomOut ? Action::MapZoomOut : Action::MapSearch);
                 return true;

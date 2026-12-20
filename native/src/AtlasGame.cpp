@@ -90,11 +90,12 @@ void Game::openStartMap() {
     for (const auto& town : catalog.towns)
         m.places.push_back(
             {town.local, atlas::text::startMap_kind_town, town.ward, "", town.point.lat, town.point.lon});
-    // Opened on the start in force, chosen (startMap.ts: current).
-    const bool isListed = !startPoint;
-    m.chosen = MapScreen::Chosen{
-        home.name, "",       isListed && start == 0 ? "" : shortest(here.lat) + "," + shortest(here.lon),
-        here.lat,  here.lon, isListed ? start : -1};
+    // Opened on the start in force, chosen (startMap.ts: current). Why not take it as a listed start
+    // by `start` alone: a place from the search list, a map click, a link or the API leaves start 0
+    // with another home, and starting there must not move the car to 東京駅.
+    m.chosen =
+        MapScreen::Chosen{home.name, "", shortest(here.lat) + "," + shortest(here.lon), here.lat, here.lon};
+    m.chosen->current = true;
     log("map_opened",
         {{"kind", "start"},
          {"lat", here.lat},
@@ -103,6 +104,12 @@ void Game::openStartMap() {
          {"spots", m.marks.size()},
          {"durationUs",
           std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count()}});
+}
+void Game::dropStart() {
+    if (!startPoint)
+        return;
+    startPoint.reset();
+    home = catalog.starts.at(std::clamp(start, 0, int(catalog.starts.size()) - 1));
 }
 void Game::layMap(float width, float height) {
     mapScreen.view.w = width;
@@ -154,7 +161,12 @@ bool Game::mapAction(Action a, int n) {
         const auto chosen = *m.chosen;
         const auto point = parseValue(chosen.value);
         const bool isListed = chosen.start >= 0 || !point;
-        if (isListed) {
+        if (chosen.current) {
+            // The start in force, untouched: start there again as it is (the Web reloads at the same value).
+            const auto again = home;
+            const auto kept = startPoint;
+            departFrom(again, start, kept);
+        } else if (isListed) {
             const int index = std::max(0, chosen.start);
             departFrom(catalog.starts.at(index), index);
         } else

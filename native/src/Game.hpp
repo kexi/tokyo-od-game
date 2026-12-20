@@ -196,6 +196,8 @@ struct MapScreen {
         double lat = 0, lon = 0;
         // The listed start (catalog.starts) it is, else -1.
         int start = -1;
+        // The start in force when the map opened, not chosen again since.
+        bool current = false;
     };
     atlas::View view;
     // The dots first (one Mark each), then the places only the search finds.
@@ -286,6 +288,9 @@ struct Game {
     void orbitBy(float dx, float dy);
     void zoomBy(float delta);
     void departFrom(const Place& place, int startIndex = 0, std::optional<atlas::LatLon> point = {});
+    // A start from the map where no road could be found: back to the listed start, so the title, the
+    // save and the car agree (and the next launch does not try the same place again).
+    void dropStart();
     // スタート地点を地図で選ぶ (AtlasGame.cpp).
     void openStartMap();
     void layMap(float width, float height);

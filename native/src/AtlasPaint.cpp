@@ -81,7 +81,9 @@ void paintTiles(Canvas& paint, std::span<const atlas::TileDraw> list, AtlasTiles
     tiles.request(list);
     constexpr float side = atlas::TILE;
     for (const auto& t : list) {
-        const Rect to{t.dx, t.dy, t.size, t.size};
+        // Half a pixel over the next tile: CoreGraphics antialiases each tile's clipped edge on its own,
+        // which left a faint light line between tiles at fractional positions.
+        const Rect to{t.dx, t.dy, t.size + .5f, t.size + .5f};
         if (const auto here = tiles.image(t.z, t.x, t.y)) {
             paint.image(here.get(), {0, 0, side, side}, to);
             continue;

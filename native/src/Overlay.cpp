@@ -126,7 +126,8 @@ struct Overlay::Painter {
         const float by = y + size * 1.9f + 60;
         paint.text("出発地", x, by, 14, dim, Font::Strong);
         const float span = std::min(338.f, w * .31f);
-        const Rect pick = {x + span - 126, by - 19, 126, 26};
+        // Ends above 変更's row (from by + 4), so neither covers the other.
+        const Rect pick = {x + span - 126, by - 20, 126, 23};
         const bool pickHot = region(pick, Action::StartMap);
         paint.text(atlas::text::startMap_open, x + span, by, 14, pickHot ? white : accent, Font::Strong, End);
         paint.text(game.home.name, x, by + 38, 24, white, Font::Strong, Start, span - 65);

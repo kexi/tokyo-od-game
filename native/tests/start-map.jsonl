@@ -26,3 +26,10 @@
 {"op":"start","requestId":"drive"}
 {"op":"expect","path":"/position/lat","gte":35.65,"lte":35.659}
 {"op":"expect","path":"/position/lon","gte":139.744,"lte":139.753}
+{"op":"warp","lat":35.65949,"lon":139.70045,"requestId":"shibuya"}
+{"op":"action","name":"startMap","requestId":"reopen"}
+{"op":"expect","path":"/map/chosenLat","gte":35.655,"lte":35.664}
+{"op":"action","name":"startHere","requestId":"again"}
+{"op":"expect","path":"/screen","eq":"road"}
+{"op":"expect","path":"/position/lat","gte":35.655,"lte":35.664}
+{"op":"expect","path":"/position/lon","gte":139.695,"lte":139.706}

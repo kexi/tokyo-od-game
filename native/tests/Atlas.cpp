@@ -413,7 +413,7 @@ void checkStartPicking(const Catalog& catalog, const City& city) {
     game.action(Action::StartMap);
     const auto& m = game.mapScreen;
     require(game.screen == Screen::StartMap && game.previous == Screen::Title && m.view.zoom == START_ZOOM &&
-                m.chosen && m.chosen->name == catalog.starts.front().name && m.chosen->start == 0,
+                m.chosen && m.chosen->name == catalog.starts.front().name && m.chosen->current,
             "the map opens on the start in force, chosen, at the start zoom");
     require(!game.editing(), "keys go to the map, not to a text field, until the search is clicked");
     game.layMap(800, 500);
@@ -469,6 +469,31 @@ void checkStartPicking(const Catalog& catalog, const City& city) {
     require(game.screen == Screen::Title && game.home.name == START_LANDMARKS[0].label && game.relocation &&
                 game.startPoint && game.startPoint->lat == START_LANDMARKS[0].lat,
             "starting there from the title moves the start and stays on the title");
+}
+void checkUntouchedStart(const Catalog& catalog, const City& city) {
+    // A place picked from the search list (start 0, another home): opening the map and starting
+    // without choosing again keeps that place, not the listed start 0 (東京駅).
+    Game game(catalog, city);
+    const auto& elsewhere = catalog.places.at(catalog.poiCount);
+    game.departFrom(elsewhere);
+    game.action(Action::StartMap);
+    require(game.mapScreen.chosen && game.mapScreen.chosen->name == elsewhere.name,
+            "the map opens on the start in force, whatever list it came from");
+    game.action(Action::StartHere);
+    require(game.home.name == elsewhere.name && game.start == 0 && !game.startPoint && game.relocation &&
+                distance(game.relocation->p, elsewhere.p) < .01f,
+            "starting at the untouched choice starts at the start in force again");
+    Game saved(catalog, city);
+    saved.departFrom({project(139.74798, 35.65494), "港区芝公園四丁目 付近", "point", ""}, 0,
+                     LatLon{35.65494, 139.74798});
+    saved.action(Action::StartMap);
+    saved.action(Action::StartHere);
+    require(saved.startPoint && saved.startPoint->lat == 35.65494 &&
+                saved.home.name == "港区芝公園四丁目 付近",
+            "starting again at a map start keeps it to be saved");
+    saved.dropStart();
+    require(!saved.startPoint && saved.home.name == catalog.starts.front().name,
+            "a map start with no road nearby falls back to the listed start");
 }
 void checkStartSaving(const Catalog& catalog, const City& city) {
     const auto folder = scratchFolder("save");
@@ -529,6 +554,7 @@ void checkStartMap(const Catalog& catalog, const City& city) {
     checkTileStore();
     checkPress();
     checkStartPicking(catalog, city);
+    checkUntouchedStart(catalog, city);
     checkStartSaving(catalog, city);
     checkDeparture(catalog, city);
 }
