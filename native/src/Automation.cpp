@@ -1024,6 +1024,11 @@ Json Automation::state() const {
             {"weather", skies[g.prefs.weather]},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
+            {"water",
+             {{"tideM", rounded(g.tideNow())},
+              {"source", g.tideOverride               ? "fixed"
+                         : g.tides.has(now.date.year) ? "table"
+                                                      : "mean"}}},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
               {"count", g.rows()},
@@ -1291,6 +1296,11 @@ void Automation::configure(const Json& request) {
                           {"weekday", after.weekday},
                           {"hour", after.hour},
                           {"reason", "configure"}});
+    if (request.contains("tideM")) {
+        // null hands the tide back to the tables, which the API never downloads: the mean level.
+        const auto& tide = request.at("tideM");
+        g.tideOverride = tide.is_null() ? std::nullopt : std::optional{float(tide.get<double>())};
+    }
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;

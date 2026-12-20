@@ -311,8 +311,29 @@ Survey Stream::load(Point center, bool buildings) {
     return out;
 }
 
-Live Stream::live() {
+Live Stream::live(int tideYear) {
     Live out;
+    // First and on its own: a failed table must neither stop the weather and the buses nor be
+    // retried every 90 s, so whatever happens the year comes back with the answer.
+    if (tideYear) {
+        out.tideYear = tideYear;
+        string reason;
+        try {
+            const auto bytes = cache->download(tide::tableUrl(tideYear));
+            auto read =
+                tide::readTable({reinterpret_cast<const char*>(bytes.data()), bytes.size()}, tideYear);
+            if (auto* table = std::get_if<tide::Table>(&read))
+                out.tide = std::move(*table);
+            else
+                reason = std::get<string>(read);
+        } catch (const std::exception& e) {
+            reason = e.what();
+        }
+        if (out.tide)
+            log("tide_table_loaded", {{"year", tideYear}, {"hours", out.tide->hourly.size()}});
+        else
+            log("tide_table_failed", {{"year", tideYear}, {"reason", reason}});
+    }
     try {
         const auto data = cache->download(rules::latestTime);
         string stamp;

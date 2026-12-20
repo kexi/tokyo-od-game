@@ -688,6 +688,21 @@
           "minimum": 0,
           "maximum": 364,
           "description": "Days since 1 January of date, in a year without 29 February (which counts as 1 March), as the street trees read it"
+        },
+        "water": {
+          "type": "object",
+          "properties": {
+            "tideM": {
+              "type": "number",
+              "description": "Tide at the game's moment in metres above the mean water level, rounded to 0.001"
+            },
+            "source": {
+              "enum": ["mean", "table", "fixed"],
+              "description": "mean: no tide table for the year (always through the API unless fixed); table: the JMA prediction the desktop fetched; fixed: configure tideM"
+            }
+          },
+          "required": ["tideM", "source"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -721,7 +736,8 @@
         "tripCount",
         "weekday",
         "date",
-        "dayOfYear"
+        "dayOfYear",
+        "water"
       ],
       "additionalProperties": false
     },

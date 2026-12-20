@@ -172,6 +172,8 @@ struct Frame {
     // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
     // rate, not the 0-1 factor above that the spray and the road sheen use.
     float rainMmH = 0;
+    // The tide in metres above the mean water level (Game::tideNow), for the tidal water.
+    float tide = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
     int wipers = 0, indicator = 0;
     // The wiper arms' swing, 0 parked to 1 at the top of the sweep (Driver::wiperSwing).

@@ -494,6 +494,15 @@
     "reason": {
       "type": "string"
     },
+    "year": {
+      "type": "integer",
+      "description": "Calendar year (the JMA tide table's, for tide_table_loaded and tide_table_failed)"
+    },
+    "hours": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hourly predictions read from a tide table"
+    },
     "message": {
       "type": "string"
     },
@@ -1335,6 +1344,29 @@
         }
       },
       "required": ["buses", "weather"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["tide_table_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["year", "hours"]
+    },
+    {
+      "description": "A year's JMA tide table that could not be used (not published, unreadable, another year's, or a network error); that year stays at the mean water level. The field is reason, as the other warnings, not the Web's error.",
+      "properties": {
+        "event": {
+          "enum": ["tide_table_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["year", "reason"]
     },
     {
       "properties": {
