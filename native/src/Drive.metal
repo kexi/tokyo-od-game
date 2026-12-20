@@ -703,6 +703,7 @@ struct Optics {
     float4 ghostPlace[7]; // at, radius, gain, hexagon
     float4 ghostTint[7];
     float4 lampTaps[4];   // scale, tint
+    float4 settle;        // the share of the way to this frame's reading, the strength drawn from, the exposure's floor
 };
 // The resolved alpha is 0 in the cabin, 0.5 on a tunnel's bore and 1 outside.
 float interior(float alpha,constant Globals& g) {
@@ -788,9 +789,14 @@ constant float discDim=.7*sunDisc,discBright=.94*sunDisc;
 // probe in the alpha: the alpha is the cabin's mask here. Clouds and rain darken the disc in the sky
 // shader, and anything in front of the sun covers it, so both show in the reading. Why not an
 // occlusion query or a read-back: either is a frame late, and a capture draws one frame.
+// Settled as the Web settles its read-back (SETTLE_S): the alpha is the share of the way from the
+// last frames' reading, which the pipeline's blend keeps (src·α + dst·(1 − α)), so a pole crossing
+// the sun for a frame dims the flare instead of taking it away. Out of view it settles towards 0, as
+// the Web's measured = 0. Why not the blend's constant colour: both encoders would have to set it, and
+// the alpha carries the share with the frame's other parameters (OpticsUniforms) to both paths alike.
 fragment float4 sunProbe(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
                          texture2d<float> hdr [[texture(0)]]) {
-    if(o.flare.x<.5)return float4(0);
+    if(o.flare.x<.5)return float4(0,0,0,o.settle.x);
     const int count=int(o.flare.w);
     float seen=0;
     for(int i=0;i<=count;++i){
@@ -802,7 +808,7 @@ fragment float4 sunProbe(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
         const float4 c=hdr.sample(screenSampler,at);
         seen+=street(c.a)*smoothstep(discDim,discBright,brightest(max(c.rgb,float3(0))));
     }
-    return float4(seen/float(count+1),0,0,1);
+    return float4(seen/float(count+1),0,0,o.settle.x);
 }
 // Distance to a regular hexagon's edge, 1 on it (p in its radii; flat sides top and bottom).
 float hexDistance(float2 p,constant Optics& o) {
@@ -869,7 +875,7 @@ fragment float4 compose(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(o.flare.z>0.)lit+=lampGhosts(v.uv,o,points)*o.flare.z*outside;
     if(o.flare.x>.5){
         const float strength=saturate(probe.read(uint2(0)).r)*o.flare.y;
-        if(strength>.002)lit+=sunFlare(v.uv,o)*sunTint*(strength/max(exposureAt(base.a,g),1e-3))*outside;
+        if(strength>o.settle.y)lit+=sunFlare(v.uv,o)*sunTint*(strength/max(exposureAt(base.a,g),o.settle.z))*outside;
     }
     return float4(min(lit,float3(o.halfMax)),base.a);
 }

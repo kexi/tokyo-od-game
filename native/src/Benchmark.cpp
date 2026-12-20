@@ -7,6 +7,7 @@
 #include "Tiles.hpp"
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <future>
 
@@ -271,7 +272,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // 30 m/s turning at 0.6 rad/s with the strong blur: both paths smear the street alike and keep
     // the instruments sharp. "flare" is the morning sun at the upper left of a view 150 m above the
     // car, looking past the sun: both paths measure the same share of the disc (sunSeen) and draw the
-    // same ghosts. Last, so the sizes and the scene swap (by index) stay where they were.
+    // same ghosts, its five frames settling at 60 Hz from none (the flare off) as lensFlare.ts settles
+    // them, so both paths blend the reading across frames alike. Last, so the sizes and the scene swap
+    // (by index) stay where they were.
     const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
                           {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
@@ -340,7 +343,17 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             metal.setScene(scene, next.get());
             direct.setScene(scene, std::move(fallback));
         }
+        // The sunward case's frames settle from 0: first a frame without the flare, written raw.
+        const float settle = optics::flareSettle(1.f / 60);
+        if (sunward)
+            frame.flareSettle = settle;
         auto render = [&](Renderer& renderer) {
+            if (sunward) {
+                auto unlit = frame;
+                unlit.effects.lensFlare = optics::flareIndex("off");
+                unlit.flareSettle = 1;
+                renderer.draw(scene, city, unlit, width, height);
+            }
             for (int i = 0; i < 4; ++i) {
                 auto pending = renderer.hud(ui, game, width, height);
                 renderer.draw(scene, city, frame, width, height, &pending);
@@ -374,7 +387,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             return renderer.captureReport()["optics"]["flare"]["sunSeen"].get<double>();
         };
         const double directSeen = seen(direct), metalSeen = seen(metal);
-        const bool sunAgrees = std::abs(directSeen - metalSeen) <= .02 && (!sunward || directSeen >= .5);
+        // Five frames of the sun seen whole from none: 1 − (1 − settle)⁵ of it (0.69 at 60 Hz).
+        const double settled = 1 - std::pow(1. - settle, 5.);
+        const bool settledAlike =
+            !sunward || (directSeen >= .9 * settled - .02 && directSeen <= settled + .02);
+        const bool sunAgrees = std::abs(directSeen - metalSeen) <= .02 && settledAlike;
         Json entry = {{"view", shot.name},
                       {"bloom", shot.bloom},
                       {"blur", optics::describe(blur)},

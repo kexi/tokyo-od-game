@@ -134,7 +134,8 @@ string(APPEND header "namespace flare {\n")
 foreach(key PROBE_RADIUS TAP_RING TAP_COUNT DISC_SET DISC_UP CLOUD_FROM CLOUD_FULL HALO_RADIUS HALO_WIDTH
             HALO_SPLIT GHOST_GAIN HALO_GAIN BURST_GAIN LAMP_GHOSTS GHOST_NIGHT_FROM GHOST_NIGHT_FULL GHOST_SOFT
             GHOST_RIM_FROM GHOST_CENTRE HEX_COS HEX_SIN BURST_SPIKES BURST_PHASE BURST_SHARPNESS BURST_FINE
-            BURST_FINE_PHASE BURST_FINE_SHARPNESS BURST_FINE_SHARE BURST_CORE BURST_REACH)
+            BURST_FINE_PHASE BURST_FINE_SHARPNESS BURST_FINE_SHARE BURST_CORE BURST_REACH SETTLE_S MEASURE_FROM
+            DRAW_FROM EXPOSURE_FLOOR SUN_POINT_DISTANCE)
     optics_number(${key} lensFlareTs "export const ${key} = (-?[0-9]+([.][0-9]+)?);")
 endforeach()
 set(number "(-?[0-9]+([.][0-9]+)?)")
@@ -204,6 +205,13 @@ if(NOT edge)
     message(FATAL_ERROR "Cannot read sunDiscEdge from Drive.metal")
 endif()
 string(APPEND header "inline constexpr float SUN_DISC_FROM_COS = float(${CMAKE_MATCH_1});\n")
-string(APPEND header "inline constexpr float SUN_DISC_FULL_COS = float(${CMAKE_MATCH_2});\n} // namespace sky\n}\n")
+string(APPEND header "inline constexpr float SUN_DISC_FULL_COS = float(${CMAKE_MATCH_2});\n")
+# The probe's thresholds as shares of that disc (Drive.metal discDim, discBright).
+string(REGEX MATCH "constant float discDim=([.0-9]+)[*]sunDisc,discBright=([.0-9]+)[*]sunDisc;" shares "${driveMsl}")
+if(NOT shares)
+    message(FATAL_ERROR "Cannot read discDim and discBright from Drive.metal")
+endif()
+string(APPEND header "inline constexpr float DISC_DIM_SHARE = float(${CMAKE_MATCH_1});\n")
+string(APPEND header "inline constexpr float DISC_BRIGHT_SHARE = float(${CMAKE_MATCH_2});\n} // namespace sky\n}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/OpticsRules.in" "${header}")
 configure_file("${CMAKE_BINARY_DIR}/OpticsRules.in" "${CMAKE_BINARY_DIR}/OpticsRules.hpp" COPYONLY)

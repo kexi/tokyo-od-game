@@ -48,8 +48,8 @@ struct Resources {
     // The point-like lights of the ghost level (bloom.ts points), at that level's size: allocated only
     // at the levels a 画質 mode mirrors its lamps' ghosts from (optics::ghostLevel), null elsewhere.
     std::array<Ref<MTL::Texture>, optics::chainLevels> points;
-    // The share of the sun's disc seen this frame (the sunProbe pass): 1 × 1, shared so a capture
-    // reads it back, and the compose reads it in the same frame.
+    // The share of the sun's disc seen, settled over the last frames (the sunProbe pass): 1 × 1, shared
+    // so a capture reads it back, and the compose reads it in the same frame.
     Ref<MTL::Texture> sunSeen;
     // The points the compose reads for a mode starting at a chain level, or sunSeen as a stand-in
     // where no mode has ghosts (never read: the compose reads points only when the ghosts were drawn).

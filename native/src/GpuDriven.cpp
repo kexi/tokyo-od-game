@@ -686,7 +686,7 @@ struct GpuDriven::Impl {
         };
         const auto first = size_t(optics::firstLevel(mode));
         const auto last = first + size_t(mode.levels) - 1;
-        post(r.sunSeen.get(), r.sunProbe.get(), slot.probe.get(), "Sun probe");
+        post(r.sunSeen.get(), r.sunProbe.get(), slot.probe.get(), "Sun probe", true);
         if (mode.levels > 0) {
             post(r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(), "Bloom prefilter");
             for (size_t i = first; i < last; ++i)

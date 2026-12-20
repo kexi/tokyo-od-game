@@ -177,6 +177,9 @@ struct Frame {
     // Whether this frame may blur at all: at the wheel on the road, not on foot, in a taxi, a replay
     // or a capture's own view (Web: isInCar, and blur.stop() for replays and photos).
     bool blurOn = false;
+    // The share of the way the sun's reading moves towards this frame's measurement (optics::flareSettle,
+    // lensFlare.ts's visibility). 1 writes the raw reading: a capture, a check, a frame of its own.
+    float flareSettle = 1;
     vector<Mat> arrows;
     std::optional<Point> destination;
     Effects effects;

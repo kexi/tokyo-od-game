@@ -267,6 +267,23 @@
       "minimum": 0,
       "description": "The same with the sun behind the eye"
     },
+    "flareBlinkSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the sun behind the building, after the open sun was read whole"
+    },
+    "flareBlinkExpected": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "That reading as lensFlare.ts settles it: the open reading moved flareSettle(1/60) of the way to the hidden one"
+    },
+    "flareBlinkChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the settled flare makes on that frame: it is still drawn"
+    },
     "flareSeatSeen": {
       "type": "number",
       "minimum": 0,
@@ -1696,6 +1713,9 @@
         "flareGain",
         "flareHiddenChange",
         "flareBehindChange",
+        "flareBlinkSeen",
+        "flareBlinkExpected",
+        "flareBlinkChange",
         "flareSeatSeen",
         "flareSeatChange",
         "flareSeatStreetChange",

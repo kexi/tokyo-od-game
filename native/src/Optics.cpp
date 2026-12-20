@@ -160,6 +160,9 @@ int optics::flareIndex(std::string_view name) {
 bool optics::flareOn(int index) {
     return std::string_view(flareMode(index).name) == "on";
 }
+float optics::flareSettle(float dt) {
+    return std::clamp(dt / fl::SETTLE_S, 0.f, 1.f);
+}
 float optics::flareStrength(float visibility, float elevation, float overcast) {
     const float up = smoothstep(elevation, fl::DISC_SET, fl::DISC_UP);
     const float clear = 1 - smoothstep(overcast, fl::CLOUD_FROM, fl::CLOUD_FULL);
@@ -167,7 +170,8 @@ float optics::flareStrength(float visibility, float elevation, float overcast) {
 }
 optics::SunOnScreen optics::sunOnScreen(F3 direction, const Camera& camera, int width, int height) {
     // A point along it well past the near plane, as lensFlare.ts projects it.
-    const auto point = Projection(camera, width, height).image(camera.eye + direction * 1000.f);
+    const auto point =
+        Projection(camera, width, height).image(camera.eye + direction * fl::SUN_POINT_DISTANCE);
     const bool inFront = point.depth >= Projection::nearM;
     if (!inFront)
         return {};
@@ -181,7 +185,7 @@ optics::Flare optics::flare(F3 sun, float elevation, float rain, float night, co
     result.ghosts =
         on && bloomOn ? fl::LAMP_GHOSTS * smoothstep(night, fl::GHOST_NIGHT_FROM, fl::GHOST_NIGHT_FULL) : 0.f;
     result.cap = flareStrength(1, elevation, rain);
-    const bool up = elevation > -1;
+    const bool up = elevation > fl::MEASURE_FROM;
     const auto place = sunOnScreen(sun, camera, width, height);
     result.inView = on && up && place.inView;
     if (!result.inView)
@@ -255,6 +259,7 @@ OpticsUniforms opticsFor(const Frame& frame, int width, int height) {
         const auto& tap = gh::LAMP_GHOST_TAPS[i];
         result.lampTaps[i] = F4{tap.scale, tap.tint[0], tap.tint[1], tap.tint[2]};
     }
+    result.settle = F4{std::clamp(frame.flareSettle, 0.f, 1.f), fl::DRAW_FROM, fl::EXPOSURE_FLOOR, 0};
     return result;
 }
 

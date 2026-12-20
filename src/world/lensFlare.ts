@@ -90,7 +90,15 @@ export const TAP_COUNT = 6;
 const DISC_DIM = 30;
 const DISC_BRIGHT = 300;
 /** Seconds for the measured visibility to settle (the read-back is a frame or two late). */
-const SETTLE_S = 0.08;
+export const SETTLE_S = 0.08;
+/** The sun's elevation (degrees) above which its visibility is measured at all. */
+export const MEASURE_FROM = -1;
+/** The flare's strength from which it is drawn. */
+export const DRAW_FROM = 0.002;
+/** The floor under the exposure the flare is divided by. */
+export const EXPOSURE_FLOOR = 0.001;
+/** How far along the sun's direction (m) the point projected onto the picture lies: past the near plane. */
+export const SUN_POINT_DISTANCE = 1000;
 
 /** The sun on the screen: uv with the origin top left, as the frame's passes sample it. */
 export type SunOnScreen = { uv: Vector2; isInView: boolean };
@@ -106,7 +114,7 @@ export function sunOnScreen(direction: Vector3, camera: Camera, into = new Vecto
   camera.updateMatrixWorld();
   const isInFront = tmp.copy(direction).transformDirection(camera.matrixWorldInverse).z < 0;
   // A point along it well past the near plane, projected.
-  const ndc = camera.getWorldPosition(tmp).addScaledVector(direction, 1000).project(camera);
+  const ndc = camera.getWorldPosition(tmp).addScaledVector(direction, SUN_POINT_DISTANCE).project(camera);
   into.set((ndc.x + 1) / 2, (1 - ndc.y) / 2);
   const isInside = into.x >= 0 && into.x <= 1 && into.y >= 0 && into.y <= 1;
   return { uv: into, isInView: isInFront && isInside };
@@ -293,7 +301,7 @@ export class LensFlare implements StreetPass {
       this.bloom.ghosts.value = isOn
         ? LAMP_GHOSTS * smooth(sun.night, GHOST_NIGHT_FROM, GHOST_NIGHT_FULL)
         : 0;
-    const isUp = sun.elevation > -1;
+    const isUp = sun.elevation > MEASURE_FROM;
     const { isInView } = sunOnScreen(sun.direction, camera, this.sun);
     this.isInView = isOn && isUp && isInView;
     // Out of view nothing is read; coming back in, the old reading is not to be trusted.
@@ -320,7 +328,7 @@ export class LensFlare implements StreetPass {
     this.tapRadius.value.set(ry / this.aspect.value, ry);
     this.exposure.value = exposure;
     // In exposed units: the flare looks the same however the eye is adapted.
-    this.tint.value.copy(sun.color).multiplyScalar(this.strength / Math.max(exposure, 1e-3));
+    this.tint.value.copy(sun.color).multiplyScalar(this.strength / Math.max(exposure, EXPOSURE_FLOOR));
   }
 
   /** What the last frames measured (0 – 1), smoothed: for the console. */
@@ -331,7 +339,7 @@ export class LensFlare implements StreetPass {
   // ---- StreetPass ----
 
   isActive(): boolean {
-    return this.isInView && this.strength > 0.002;
+    return this.isInView && this.strength > DRAW_FROM;
   }
 
   build(street: TextureNode): Node<"vec4"> {

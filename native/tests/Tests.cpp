@@ -326,8 +326,28 @@ void checkFlare() {
     require(fl::PROBE_RADIUS * fl::TAP_RING < core && close(fl::PROBE_RADIUS * fl::TAP_RING, .0039f) &&
                 close(core, .00447f, 1e-4f),
             "the probe's taps (0.0039 rad) fall inside the sky's whole disc (0.0045 rad)");
-    require(rules::optics::sky::SUN_DISC > 10.07f / .7f,
-            "the disc's dim threshold (0.7 of it) is above a high-beam headlamp (10.07)");
+    // 10.07: a high-beam headlamp, .07 + 2 × 5 in Drive.metal (the anchor in checkOptics holds it).
+    require(rules::optics::sky::SUN_DISC * rules::optics::sky::DISC_DIM_SHARE > 10.07f &&
+                rules::optics::sky::DISC_DIM_SHARE < rules::optics::sky::DISC_BRIGHT_SHARE &&
+                rules::optics::sky::DISC_BRIGHT_SHARE < 1,
+            "the probe's dim threshold (a share of Drive.metal's disc) is above a high-beam headlamp, "
+            "and its bright one within the disc");
+
+    // The reading settles as lensFlare.ts's visibility does (min(1, dt / SETTLE_S)).
+    require(flareSettle(0) == 0 && flareSettle(fl::SETTLE_S) == 1 && flareSettle(1) == 1 &&
+                close(flareSettle(1.f / 60), 1.f / 60 / fl::SETTLE_S),
+            "no time keeps the reading, SETTLE_S or more takes the raw one, a frame moves dt / SETTLE_S");
+    const auto settled = [](float hz, float seconds, float from, float to) {
+        float value = from;
+        for (int i = 0; i < int(std::lround(seconds * hz)); ++i)
+            value += (to - value) * flareSettle(1 / hz);
+        return value;
+    };
+    require(settled(60, 1.f / 60, 1, 0) >= .75f && settled(60, 1.f / 60, 1, 0) < .85f,
+            "a pole hiding the sun for one frame at 60 Hz dims the flare by about a fifth, not away");
+    require(std::abs(settled(60, .25f, 0, 1) - settled(120, .25f, 0, 1)) < .01f &&
+                settled(60, .25f, 0, 1) > .95f && settled(144, .25f, 0, 1) > .95f,
+            "the sun coming out settles alike at 60, 120 and 144 Hz, nearly whole in a quarter second");
 
     for (const auto& tap : gh::LAMP_GHOST_TAPS)
         require(tap.scale < 0 && std::abs(tap.scale) <= 1.4f,
@@ -346,8 +366,9 @@ void checkFlare() {
             "the probe's ring is TAP_RING of its radius, in the picture's height and width");
     require(!flare(morning.sun, morning.elevation, 0, 0, facing, 1920, 1080, false, true).inView,
             "with レンズフレア なし the sun is not measured");
-    require(!flare(morning.sun, -1.5f, 0, 0, facing, 1920, 1080, true, true).inView,
-            "a sun more than 1° below the horizon is not measured");
+    require(!flare(morning.sun, fl::MEASURE_FROM - .5f, 0, 0, facing, 1920, 1080, true, true).inView &&
+                flare(morning.sun, fl::MEASURE_FROM + .5f, 0, 0, facing, 1920, 1080, true, true).inView,
+            "the sun is measured only above MEASURE_FROM (lensFlare.ts)");
     require(flare(morning.sun, morning.elevation, 1, 0, facing, 1920, 1080, true, true).cap == 0,
             "rain takes the flare away");
     const auto night = flare(morning.sun, -40, 0, 1, facing, 1920, 1080, true, true);
@@ -378,6 +399,10 @@ void checkFlare() {
                 lens.ghostTint[6].y == fl::GHOSTS[6].tint[1] &&
                 lens.lampTaps[1].x == gh::LAMP_GHOST_TAPS[1].scale && lens.isolation.w == gh::GHOST_FADE,
             "the flare's place, strength and tables reach the shader as lensFlare.ts and bloom.ts have them");
+    require(lens.settle.x == 1 && lens.settle.y == fl::DRAW_FROM && lens.settle.z == fl::EXPOSURE_FLOOR,
+            "a frame of its own takes the raw reading, drawn from DRAW_FROM over EXPOSURE_FLOOR");
+    frame.flareSettle = .25f;
+    require(opticsFor(frame, 1920, 1080).settle.x == .25f, "the frame's settling reaches the shader");
     frame.effects.lensFlare = flareIndex("off");
     const auto off = opticsFor(frame, 1920, 1080);
     require(off.flare.x == 0 && off.flare.z == 0, "なし measures no sun and draws no lamps' ghosts");

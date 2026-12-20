@@ -151,10 +151,11 @@ int verify(const Catalog& catalog) {
     constexpr int fw = 960, fh = 600;
     constexpr float morning = 7, flareFov = 50;
     const F3 sun = daylightAt(morning).sun;
-    auto sunShot = [&](F3 eye, F3 look, int flare) {
+    auto sunShot = [&](F3 eye, F3 look, int flare, float settle = 1) {
         auto frame = game.frame();
         frame.hour = morning;
         frame.effects.lensFlare = flare;
+        frame.flareSettle = settle;
         frameView(frame, city, fw, fh,
                   {{"view",
                     {{"eye", geodetic(eye)}, {"lookAt", geodetic(eye + look * 1000.f)}, {"fov", flareFov}}}});
@@ -210,6 +211,15 @@ int verify(const Catalog& catalog) {
     const auto hiddenOn = sunShot(low, toSun, flareOn), hiddenOff = sunShot(low, toSun, flareOff);
     const F3 backward = simd_normalize(F3{-sun.x, .1f, -sun.z});
     const auto behindOn = sunShot(above, backward, flareOn), behindOff = sunShot(above, backward, flareOff);
+    // The reading settles over frames (lensFlare.ts SETTLE_S): after the open sun read whole, one frame
+    // at 60 Hz of the sun behind the tower (a pole crossing it) keeps most of the reading and still
+    // draws the flare. Both readings come from the GPU's 1 × 1, so the blend and its order across
+    // command buffers are what this checks.
+    const auto reopened = sunShot(above, past, flareOn);
+    const float blinkStep = optics::flareSettle(1.f / 60);
+    const auto blinkOn = sunShot(low, toSun, flareOn, blinkStep);
+    const double blinkExpected = reopened.seen * (1 - blinkStep) + hiddenOn.seen * blinkStep;
+    const int blinkChange = change(blinkOn.image, hiddenOff.image, whole);
     // From the driver's seat, the car turned to face the sun and lifted 150 m with its eye, clear of
     // the buildings: the sun is seen through the windscreen, so the flare is drawn on the street while
     // the instruments stay as they are (the Web draws the interior after the flare).
@@ -278,6 +288,9 @@ int verify(const Catalog& catalog) {
                             {"flareGain", flareGain},
                             {"flareHiddenChange", change(hiddenOn.image, hiddenOff.image, whole)},
                             {"flareBehindChange", change(behindOn.image, behindOff.image, whole)},
+                            {"flareBlinkSeen", blinkOn.seen},
+                            {"flareBlinkExpected", blinkExpected},
+                            {"flareBlinkChange", blinkChange},
                             {"flareSeatSeen", seatOn.seen},
                             {"flareSeatChange", seatChange},
                             {"flareSeatStreetChange", seatStreetChange},
@@ -307,6 +320,11 @@ int verify(const Catalog& catalog) {
     if (!seesSun || !hidesSun || !quietBehind)
         throw std::runtime_error("Lens flare out of range for an open sun, a sun behind a building or "
                                  "a sun behind the eye");
+    const bool settles =
+        reopened.seen >= .9 && std::abs(blinkOn.seen - blinkExpected) <= .03 && blinkChange > 1;
+    if (!settles)
+        throw std::runtime_error("The sun's reading did not settle over frames: a frame of a hidden sun "
+                                 "took the flare away or the blend lost the last reading");
     const bool keepsCabin =
         seatOn.flare.inView && seatOn.seen >= .5 && seatStreetChange > 1 && seatChange <= 1;
     // Measured 12 steps at night, 0 on the instruments and 2 before the wall (a window's corner); with

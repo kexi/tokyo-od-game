@@ -111,6 +111,9 @@ const FlareMode& flareMode(int index);
 // The option's index in the 画質 row, or -1 if no option has that name.
 int flareIndex(std::string_view name);
 bool flareOn(int index);
+// lensFlare.ts update: the share of the way the measured visibility moves towards this frame's reading
+// after dt seconds, min(1, dt / SETTLE_S). 0 for no time, 1 from SETTLE_S on.
+float flareSettle(float dt);
 // lensFlare.ts flareStrength: 0–1 from what the probe saw, the sun's elevation (degrees) and the rain.
 float flareStrength(float visibility, float elevation, float overcast);
 // lensFlare.ts sunOnScreen: where a direction lands on the picture (uv from the top left), and whether
@@ -164,16 +167,18 @@ struct OpticsUniforms {
     F4 ghostPlace[7]{};     // GHOSTS: at, radius, gain, hex (0 / 1)
     F4 ghostTint[7]{};      // GHOSTS: tint
     F4 lampTaps[4]{};       // LAMP_GHOST_TAPS: scale, tint
+    F4 settle{1, 0, 0, 0};  // Frame::flareSettle, DRAW_FROM, EXPOSURE_FLOOR
 };
 static_assert(std::size(rules::optics::flare::GHOSTS) == 7 &&
                   std::size(rules::optics::ghosts::LAMP_GHOST_TAPS) == 4,
               "Drive.metal's struct Optics holds 7 ghosts and 4 lamp ghost taps");
-static_assert(sizeof(OpticsUniforms) == 496 && offsetof(OpticsUniforms, strength) == 16 &&
+static_assert(sizeof(OpticsUniforms) == 512 && offsetof(OpticsUniforms, strength) == 16 &&
               offsetof(OpticsUniforms, cap) == 20 && offsetof(OpticsUniforms, halfMax) == 24 &&
               offsetof(OpticsUniforms, scale) == 28 && offsetof(OpticsUniforms, blur) == 32 &&
               offsetof(OpticsUniforms, motion) == 48 && offsetof(OpticsUniforms, sun) == 64 &&
               offsetof(OpticsUniforms, isolation) == 192 && offsetof(OpticsUniforms, ghostPlace) == 208 &&
-              offsetof(OpticsUniforms, ghostTint) == 320 && offsetof(OpticsUniforms, lampTaps) == 432);
+              offsetof(OpticsUniforms, ghostTint) == 320 && offsetof(OpticsUniforms, lampTaps) == 432 &&
+              offsetof(OpticsUniforms, settle) == 496);
 // The frame's parameters at the size it is drawn: the blur's focus and aspect depend on it.
 OpticsUniforms opticsFor(const Frame& frame, int width, int height);
 
