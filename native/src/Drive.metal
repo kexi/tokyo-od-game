@@ -767,6 +767,27 @@ struct Windshield {
     float4 origin, axisU, axisV, normal, size, pivots, spans, angles;
 };
 
+// motionBlur.ts build: the street averaged along the line to the vanishing point (more the farther
+// from it) and sideways with the view's turn, nearer taps weighted more. The frame is linear HDR, so a
+// street lamp smears into a bright streak. Taps that land in the cabin are dropped and the rest
+// renormalised: the Web smears the street before it draws the interior, which the Mac has in the
+// same frame (alpha 0). A pixel of the cabin itself stays sharp, so the instruments and pillars do.
+float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hdr) {
+    const float taps=o.motion.y;
+    if(taps<1.||street(centre.a)<=0.)return centre.rgb;
+    const float2 toFocus=o.blur.xy-coord;
+    const float far=smoothstep(o.motion.z,o.motion.w,length(toFocus*float2(o.motion.x,1.)));
+    const float2 step=(toFocus*o.blur.z*far+float2(o.blur.w,0.))/taps;
+    float3 sum=centre.rgb*street(centre.a);
+    float weights=street(centre.a);
+    for(int i=1;i<int(taps);++i){
+        const float4 s=hdr.sample(screenSampler,coord+step*float(i));
+        const float w=(1.-float(i)/taps)*street(s.a);
+        sum+=s.rgb*w;
+        weights+=w;
+    }
+    return sum/weights;
+}
 // ---- The windshield's water: src/game/rainGlass.ts's optics (makePaneMaterial, dropMaterial) ----
 // N_WATER, CONTACT_DEG, MICRO_CELL, GLASS_W and GLASS_H are #defined before this source from the
 // TypeScript (CabinRules.cmake's glassShaderPrefix).
@@ -890,8 +911,8 @@ float2 toScreen(float3 p,constant Globals& g) {
 // with mipmaps): makePaneMaterial's shade(), with the glass found by the view ray instead of drawn
 // as a mesh. Everything with a derivative or an implicit level is evaluated for every pixel before
 // the result is chosen (the Web's rule for WGSL holds for MSL's dfdx in divergent flow too).
-float3 rainGlass(float2 uv,float4 primary,constant Globals& g,constant Windshield& pane,texture2d<float> frame,
-                 texture2d<float> caps,texture2d<float> field) {
+float3 rainGlass(float2 uv,float4 primary,constant Globals& g,constant Windshield& pane,constant Optics& o,
+                 texture2d<float> frame,texture2d<float> caps,texture2d<float> field) {
     const float3 origin=pane.origin.xyz,axisU=pane.axisU.xyz,axisV=pane.axisV.xyz,normal=pane.normal.xyz;
     const float2 glass=pane.size.xy;
     const float2 xy=uv*float2(2,-2)+float2(-1,1);
@@ -970,31 +991,17 @@ float3 rainGlass(float2 uv,float4 primary,constant Globals& g,constant Windshiel
     // The film also scatters a little light: a faint haze over the smear.
     const float3 hdrSky=max(sky,0.);
     const float smear=film*.9;
-    const float3 smeared=mix(seen,hdrSky/(hdrSky+1.),.08);
     const float total=max(wet,smear);
     if(!onGlass||total<.002)return base;
-    return mix(mix(base,smeared,smear*(1.-wet)),water,wet);
-}
-// motionBlur.ts build: the street averaged along the line to the vanishing point (more the farther
-// from it) and sideways with the view's turn, nearer taps weighted more. The frame is linear HDR, so a
-// street lamp smears into a bright streak. Taps that land in the cabin are dropped and the rest
-// renormalised: the Web smears the street before it draws the interior, which the Mac has in the
-// same frame (alpha 0). A pixel of the cabin itself stays sharp, so the instruments and pillars do.
-float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hdr) {
-    const float taps=o.motion.y;
-    if(taps<1.||street(centre.a)<=0.)return centre.rgb;
-    const float2 toFocus=o.blur.xy-coord;
-    const float far=smoothstep(o.motion.z,o.motion.w,length(toFocus*float2(o.motion.x,1.)));
-    const float2 step=(toFocus*o.blur.z*far+float2(o.blur.w,0.))/taps;
-    float3 sum=centre.rgb*street(centre.a);
-    float weights=street(centre.a);
-    for(int i=1;i<int(taps);++i){
-        const float4 s=hdr.sample(screenSampler,coord+step*float(i));
-        const float w=(1.-float(i)/taps)*street(s.a);
-        sum+=s.rgb*w;
-        weights+=w;
-    }
-    return sum/weights;
+    // The film shows the street almost 1:1 (a level and a half down), so it shows the motion blur
+    // too, which the drops' minified images do not: blurred around where the film bends the view,
+    // as the Web blurs the street before the glass refracts it. Here, past every derivative, and
+    // with level-0 samples only, so the branch may differ per pixel.
+    float3 filmView=seen;
+    const bool blurred=o.motion.y>=1.&&smear*(1.-wet)>.002;
+    if(blurred)filmView=smeared(uvR,frame.sample(screenSampler,uvR),o,frame);
+    const float3 hazed=mix(filmView,hdrSky/(hdrSky+1.),.08);
+    return mix(mix(base,hazed,smear*(1.-wet)),water,wet);
 }
 fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
                         constant Windshield& pane [[buffer(3)]],
@@ -1010,7 +1017,7 @@ fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
     // exposure and the rain below read. A uniform branch: the water is drawn on the whole frame
     // or not at all.
     float3 col=smeared(uv,primary,o,hdr);
-    if(pane.size.z>.5)col=rainGlass(uv,float4(col,primary.a),g,pane,hdr,caps,field);
+    if(pane.size.z>.5)col=rainGlass(uv,float4(col,primary.a),g,pane,o,hdr,caps,field);
     const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
     if(nearbyRain>0.){
         float drops=0;
