@@ -75,6 +75,8 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    // Drawn only from this far off: the far model of something whose near parts end there.
+    float from = 0;
     // A street tree's kind and its own number in [0, 1), for its leaves through the year.
     std::optional<season::TreeKind> tree = std::nullopt;
     float look = 0;

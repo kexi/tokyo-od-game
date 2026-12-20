@@ -2406,6 +2406,16 @@ void checkSignalBases(City& city, const Catalog& catalog) {
     const auto curb = planStreet(city, catalog);
     require(curb.signalIslands.empty() && curb.heads.size() == 1 && city.onSidewalk(curb.heads[0].base),
             "an available pavement on either side takes priority over building a signal island");
+    // The 電柱 are planned first, from what the hour leaves alone; a post keeps off them (City.cpp).
+    poles::Plan utility;
+    poles::Site pole;
+    pole.p = curb.heads[0].base;
+    utility.poles.push_back(pole);
+    const auto aside = planStreet(city, catalog, utility);
+    require(aside.heads.size() == 1 &&
+                distance(aside.heads[0].base, pole.p) >= poles::FURNITURE_CLEARANCE - 1e-3f &&
+                aside.utility.poles.size() == 1 && aside.utility.poles[0].p == pole.p,
+            "a signal pole keeps FURNITURE_CLEARANCE off a 電柱 on its spot, which the plan carries on");
 }
 void checkKerbside(City& city, const Catalog& catalog) {
     const Point origin{22000, 4000};
@@ -3279,6 +3289,7 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkPoles();
+    checkPoleCity(catalog);
     checkExpresswaySpots(catalog);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
