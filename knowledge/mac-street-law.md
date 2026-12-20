@@ -94,4 +94,6 @@ Web の自動運転（autoDriver.ts `cruise`）は今の区間の制限速度 �
   - `checkExpressway`: 全 chunk の床版の制限速度が posted → maxspeed → 60 の順になり、posted だけの chunk があること。
 - `nix develop -c just check-mac-routes .qa/mac/tiles`: 8 経路が着き、違反 0 件（変更前も 8 件・0 件）。
 - `nix develop -c just check-mac-expressway .qa/mac/tiles`: 違反 0 件。床版の上の制限速度は 50 km/h（前は 60）。この recipe は違反を数えないので、ログの violation の行を数えた。
+- `just check-mac-route`（2 件到着）と `just check-mac-departures`（9 地点）も違反 0 件。
+- `just check-mac-weather` は 4 本とも違反 0 件だが、雨の city-routes の akihabara-tokyo だけ 900 s で着かない（20 件中 19 件）。神田岩本町の右折待ちで、自車・一般車・トラックが互いに待つ詰まりで、b0 の版でも同じ所・同じ結果だった（metal-desktop.md）。この変更で生じたものではない。
 - `pnpm exec vitest run tests/streetRules.test.ts tests/traffic.test.ts tests/laneChangeBan.test.ts`（59 件）と `just check-types` が通る。
