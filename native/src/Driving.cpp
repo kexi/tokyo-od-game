@@ -678,7 +678,11 @@ Frame Game::view() const {
     const bool rear = keys.reverseView;
     const int mode = title ? 0 : camera;
     const auto d = heading(viewAngle());
-    result.yawRate = viewSwing;
+    // A cut made since the last tick (the camera action, the rear view key) is not followView's yet:
+    // the new view must not carry the old one's turn for that frame. Why not settle in each action:
+    // every writer of the camera would need the hook, which followView's viewMode check exists to avoid.
+    const bool cutSinceTick = viewMode() != lastViewMode;
+    result.yawRate = cutSinceTick ? 0 : viewSwing;
     result.blurOn = playing() && !walking && !inTaxi();
     if (walking) {
         const float stride = std::sin(walkPhase) * .52f;

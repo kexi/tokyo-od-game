@@ -183,7 +183,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--blur strong|light|off` でブラーを変えて比べられます（既定は `high` と `light`）。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--blur strong|light|off` でブラーを変えて比べられます（既定は `high` と `light`）。報告の `blurFrames` は、用意した走行のうちブラーが実際に掛かるフレームの数です。自動運転は街なかの速さで走るので 0 になることがあり、そのときの `--blur` の比較はどちらもブラーなしです。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 

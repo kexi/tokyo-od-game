@@ -1493,10 +1493,12 @@ void checkViewSwing(const Catalog& catalog, City& city) {
     require(frame.yawRate == game.viewSwing && frame.blurOn,
             "at the wheel the frame carries the turn and may blur");
     game.action(Action::Camera);
+    require(game.frame().yawRate == 0, "the frame drawn right after a camera switch carries no turn");
     game.update(dt);
     require(game.viewSwing == 0, "switching the camera is a cut, not a turn");
     turning(game, Game::frequency / 2);
     game.keys.reverseView = true;
+    require(game.frame().yawRate == 0, "the frame drawn right after turning to the rear carries no turn");
     game.update(dt);
     require(game.viewSwing == 0, "the rear view's half turn is a cut, not a turn");
     game.keys.reverseView = false;

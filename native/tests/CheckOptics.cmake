@@ -5,7 +5,8 @@ cmake_minimum_required(VERSION 3.24)
 # neither bloom nor are covered; by day with the sun out of the picture it changes next to nothing;
 # the night's lights stay a small share of the picture; and the passes drawn follow the setting.
 # The motion blur (the light setting, the default) at 60 km/h from the bonnet smears the picture's
-# side and leaves the vanishing point as it is, and the capture reports what it drew.
+# side and leaves the vanishing point as sharp as it was (its detail, not its mean luma: a smear keeps
+# the mean), and the capture reports what it drew.
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 if(NOT RESULTS)
     set(dir "${CMAKE_CURRENT_BINARY_DIR}/optics-test")
@@ -157,17 +158,18 @@ foreach(id blur-on blur-off)
 endforeach()
 math(EXPR edgeSharp "${detail_blur-off_left} * 100")
 math(EXPR edgeBlurred "${detail_blur-on_left} * 110")
-math(EXPR focusChange "${luma_blur-on_centre} - ${luma_blur-off_centre}")
+math(EXPR centreKept "${detail_blur-on_centre} * 100")
+math(EXPR centreFloor "${detail_blur-off_centre} * 97")
 message(STATUS "blur: left side detail ${detail_blur-on_left} with, ${detail_blur-off_left} without; "
-               "centre luma change ${focusChange} (millionths)")
+               "centre detail ${detail_blur-on_centre} with, ${detail_blur-off_centre} without (millionths)")
 if(NOT "${blurred_blur-on}" STREQUAL "ON" OR NOT "${blurred_blur-off}" STREQUAL "OFF")
     message(FATAL_ERROR "The capture must report the blur drawn at 60 km/h (${blurred_blur-on}) and not with it off (${blurred_blur-off})")
 endif()
 if(edgeSharp LESS edgeBlurred)
     message(FATAL_ERROR "Without the blur the picture's side must hold 1.1 times the detail, held ${detail_blur-off_left} against ${detail_blur-on_left} millionths")
 endif()
-if(focusChange LESS -10000 OR focusChange GREATER 10000)
-    message(FATAL_ERROR "The blur must leave the vanishing point's brightness within 0.01, changed ${focusChange} millionths")
+if(centreKept LESS centreFloor)
+    message(FATAL_ERROR "The blur must keep 97 % of the vanishing point's detail, kept ${detail_blur-on_centre} of ${detail_blur-off_centre} millionths")
 endif()
 file(STRINGS "${LOG}" ready REGEX "\"event\":\"optics_ready\"")
 if(NOT ready)

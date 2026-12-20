@@ -120,8 +120,13 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     vector<Frame> trip;
     const int duration = std::min(600, std::max(20, opt.frames));
     trip.reserve(duration);
+    // How many of the trip's frames the blur actually draws: the autopilot keeps to town speeds, so a
+    // --blur comparison that reads 0 here compared two sharp trips. Why not force a speed into the
+    // frames: the speedometer needle and the rain read it too, and the trip would stop being a drive.
+    int blurFrames = 0;
     for (int i = 0; i < duration; ++i) {
         trip.push_back(game.frame());
+        blurFrames += optics::blurFor(trip.back(), opt.width, opt.height).active ? 1 : 0;
         game.update(1.f / 60);
     }
     const bool timing = opt.modeName == "stages";
@@ -178,7 +183,8 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                    {"seconds", rounded(seconds)},
                    {"fps", rounded(opt.frames / seconds)},
                    {"metrics", stats},
-                   {"displacementM", rounded(distance(trip.front().car.p, trip.back().car.p))}};
+                   {"displacementM", rounded(distance(trip.front().car.p, trip.back().car.p))},
+                   {"blurFrames", blurFrames}};
     if (timing) {
         for (size_t i = 0; i < gpuPasses.size(); ++i)
             result["passIntervalsMs"][gpuPasses[i]] =
