@@ -243,11 +243,17 @@ class Planner {
     }
 
     void sign(Point origin, Point dir, float half, float laneEdge, const string& face, float size = .68f) {
-        beside([&] {
-            const auto foot = mount(origin, dir, half, laneEdge, false);
-            if (foot)
-                postFace(*foot, dir, city.surfaceHeight(*foot), face, size, false);
-        });
+        // Relaxed only when no foot was found at all. Why not beside(): a foot whose 5 m cell already
+        // holds a sign is dropped on purpose (postFace), and a second try could find one in the next
+        // cell, nearer a pole, and stand a sign the rule had left out.
+        auto foot = mount(origin, dir, half, laneEdge, false);
+        if (!foot) {
+            spaced = false;
+            foot = mount(origin, dir, half, laneEdge, false);
+            spaced = true;
+        }
+        if (foot)
+            postFace(*foot, dir, city.surfaceHeight(*foot), face, size, false);
     }
     void postFace(Point p, Point dir, float y, const string& face, float size, bool lower) {
         if (!catalog.street.faces.contains(face))
