@@ -190,3 +190,37 @@ describe("shop hours", () => {
     for (let h = 0; h < 24; h += 0.5) expect(isShopOpen(0, h, true, 0.3)).toBe(true);
   });
 });
+
+describe("station buildings (usage 駅舎, from gml:name)", () => {
+  const station = usageCode("駅舎");
+
+  it("draws a station building in its own bands: the station use, metres, no shop front", () => {
+    for (const r of grid) {
+      const rule = facadeRule(facts({ usage: station, tallM: 44.9, storeys: 0 }), r, r);
+      expect(rule).toEqual({
+        style: S.office_glass,
+        use: use("station"),
+        shopFront: false,
+        storeyM: TEXTURE_STOREY_M,
+      });
+    }
+  });
+
+  it("ignores a station's 地上階数 (the bands are in metres)", () => {
+    expect(facadeRule(facts({ usage: station, tallM: 41.9, storeys: 14 }), 0.5, 0.5).storeyM).toBe(
+      TEXTURE_STOREY_M,
+    );
+  });
+
+  it("leaves a low named feature (a roof, an entrance) to the height rule", () => {
+    const low = facadeRule(facts({ usage: station, tallM: 6.4 }), 0.5, 0.5);
+    expect(low.use).not.toBe(use("station"));
+  });
+
+  it("gives no other usage the station use", () => {
+    for (let usage = 0; usage < station; usage++)
+      for (const tallM of [6, 20, 45, 120])
+        for (const r of [0.1, 0.5, 0.9])
+          expect(facadeRule(facts({ usage, tallM }), r, r).use).not.toBe(use("station"));
+  });
+});

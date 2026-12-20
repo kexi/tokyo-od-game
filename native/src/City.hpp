@@ -1,6 +1,7 @@
 #pragma once
 #include "Atlas.hpp"
 #include "Core.hpp"
+#include "ExpresswaySpots.hpp"
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
@@ -52,6 +53,11 @@ struct Catalog {
     vector<Place> starts;
     vector<string> attribution;
     vector<string> operatorWords;
+    // The named places of the expressway to move to (入口・出口・路線), from every tile of
+    // data/expressway as the Web's list reads them (expresswayWarp.ts fetchExpresswayTiles).
+    vector<DeckSpot> expressway;
+    // roadNames.ts routeName over operatorWords.
+    std::optional<string> routeName(const string& text) const;
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
     // a species with no model (palms, bamboo).
     vector<std::optional<season::TreeKind>> treeKinds;
@@ -181,6 +187,8 @@ struct Road {
     bool stopForward = false, stopBack = false, posted = false;
     bool parking = false, stopping = false, noUturn = false, slow = false;
     int closure = 0;
+    // The chunk of City::decks a deck piece was cut from; -1 off the expressway.
+    int chunk = -1;
     bool closed() const { return closure != 0; }
     float length() const { return distance(a, b); }
     Point direction(int sign = 1) const { return unit(b - a) * sign; }
@@ -415,6 +423,8 @@ struct City {
     vector<RailSpan> rails;
     vector<RailPier> piers;
     vector<DeckPier> deckPiers;
+    // The chunks, runs and entrances of the expressway tiles read for this city (Road::chunk).
+    DeckIndex decks;
     void buildDeckPiers(std::span<const DeckPier> candidates);
     Grid spans{24}, roofs{32}, buildingGrid{35}, viaducts{32};
     bool inBuilding(Point p, float y) const;
