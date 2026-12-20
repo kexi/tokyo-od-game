@@ -625,6 +625,161 @@ void checkMerge(const Catalog& catalog) {
     require(reached && signalled && g.tickets.empty(), "the pilot signals from 70 m before the merge node");
 }
 
+// The street from `a` to `b` cut into pieces of at most `piece` metres, as the surveys cut theirs
+// (on the nine departures' saved streets 354 of 166,168 pieces are longer than 20 m).
+vector<Road> pieces(Point a, Point b, float width, int lanes, float piece = 19.5f, int limit = 40) {
+    vector<Road> roads;
+    const int count = int(std::ceil(distance(a, b) / piece));
+    for (int k = 0; k < count; ++k)
+        roads.push_back(street(mix(a, b, float(k) / float(count)), mix(a, b, float(k + 1) / float(count)),
+                               width, lanes, limit));
+    return roads;
+}
+vector<Road> joined(std::initializer_list<vector<Road>> parts) {
+    vector<Road> roads;
+    for (const auto& part : parts)
+        roads.insert(roads.end(), part.begin(), part.end());
+    return roads;
+}
+
+void checkSideStreetAhead(const Catalog& catalog) {
+    // Straight on at 57 km/h through a junction whose last piece before it is 2 m long (the piece
+    // before ends where the street only goes on), where a narrow side street meets the main line at
+    // 40° from behind on the left: 2–4 m before the node the car is nearer the side street's
+    // centreline than its own street's (押上: a 0.7 m piece, booked as a 46° left turn).
+    const Point side{std::sin(40 * float(rad)), -std::cos(40 * float(rad))};
+    const auto city = network(joined({pieces({0, -200}, {0, -2}, 7, 1, 20, 60),
+                                      {street({0, -2}, {0, 0}, 7, 1, 60)},
+                                      pieces({0, 0}, {0, 200}, 7, 1, 19.5f, 60),
+                                      {street(side * 60, {0, 0}, 4.3f, 1)}}));
+    Route path;
+    for (int z = -150; z < 150; ++z)
+        path.append({1.75f, float(z)});
+    Game g(catalog, city);
+    prepare(g);
+    driveAlong(g, path, 0, path.length() - 2, 57, noIndicator);
+    require(g.tickets.empty(),
+            "straight on past a side street that meets the main line just before a junction is no turn");
+}
+
+void checkPieceJoint(const Catalog& catalog) {
+    // Two lanes each way in two pieces laid out alike: the path crosses the lane line at the joint,
+    // in lane 0 of the first piece and lane 1 of the second.
+    const auto city = network(
+        joined({pieces({0, -400}, {0, 0}, 14, 2, 400, 60), pieces({0, 0}, {0, 400}, 14, 2, 400, 60)}));
+    const auto& first = roadAt(city, {0, -100});
+    const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float lane0 = first.laneOffset(north, 0), lane1 = first.laneOffset(north, 1);
+    Route path;
+    for (int z = -200; z < 200; ++z)
+        path.append({mix(lane0, lane1, clamp((float(z) + 10) / 20, 0.f, 1.f)), float(z)});
+    const auto drive = [&](int indicator) {
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        driveAlong(*g, path, 0, path.length() - 2, 30, [&](float) { return indicator; });
+        return g;
+    };
+    const auto none = drive(0);
+    require(none->tickets.size() == 1 && none->tickets.front().detail == "進路変更の合図なし",
+            "a lane change made across the joint of two pieces laid out alike is counted, as on one segment");
+    require(drive(-1 * -1)->tickets.empty(), "with the right indicator it is not booked");
+}
+
+void checkLaneEnds(const Catalog& catalog) {
+    // A one-way street of five lanes narrows to three, both centred on one line, so its kerb lane
+    // ends at the joint: the route's kerb lane moves a lane to the right across the first piece's
+    // lane line just before the joint (西新宿二丁目, edge 1747 into 1756).
+    auto oneWay = [](vector<Road> roads) {
+        for (auto& r : roads)
+            r.backward = 0;
+        return roads;
+    };
+    const auto city = network(joined({oneWay(pieces({0, -300}, {0, 0}, 17.25f, 5, 19.5f, 50)),
+                                      oneWay(pieces({0, 0}, {0, 300}, 10.5f, 3, 19.5f, 50))}));
+    const auto route = city.graph.plan({6.9f, -150}, {0, 1}, {3.5f, 200});
+    require(!route.empty(), "the narrowing street can be planned along");
+    {
+        Game g(catalog, city);
+        prepare(g);
+        driveAlong(g, route, 0, route.length() - 5, 22, noIndicator);
+        require(
+            g.tickets.size() == 1 && g.tickets.front().detail == "進路変更の合図なし",
+            "following the kerb lane out of a lane that ends with no indicator is a lane change (第53条)");
+    }
+    Game g(catalog, city);
+    pilotTo(g, {6.9f, -150}, {0, 1}, {3.5f, 200}, 60);
+    require(g.tickets.empty(), "the pilot signals the move out of the lane that ends");
+}
+
+void checkSegmentedPreview(const Catalog& catalog) {
+    // A two-lane-each-way street in pieces of 20 m or less with a 1 m piece before a junction where a
+    // side street meets it at 45° from behind, a left turn 150 m on into a street of three lanes each
+    // way that narrows to two, its kerb lane ending at the joint.
+    const Point side{std::sin(45 * float(rad)), -std::cos(45 * float(rad))};
+    const auto city = network(joined({pieces({0, -300}, {0, -1}, 14, 2),
+                                      {street({0, -1}, {0, 0}, 14, 2)},
+                                      pieces({0, 0}, {0, 150}, 14, 2),
+                                      pieces({0, 150}, {0, 300}, 14, 2),
+                                      {street(side * 60, {0, 0}, 5, 1)},
+                                      pieces({0, 150}, {-200, 150}, 7, 1),
+                                      pieces({0, 150}, {150, 150}, 21, 3),
+                                      pieces({150, 150}, {350, 150}, 14, 2)}));
+    const auto route = city.graph.plan({5.25f, -250}, {0, 1}, {300, 148});
+    require(!route.empty(), "the segmented streets can be planned along");
+    const auto spans = previewSignals(city.graph, route, SignalLaw{}, 0);
+    // The check, looking along the route every 5 cm (as the car is looked at each tick).
+    SignalLaw law;
+    int events = 0;
+    bool covered = true;
+    for (float s = 0; s < route.length(); s += .05f) {
+        const auto found = law.step(city.graph, routeSample(city.graph, route, s, law::laneCountKmh + 1, s));
+        const int turnSide = found.turn ? signalSide(turnClass(found.turn->degrees)) : 0;
+        for (const int side : {turnSide, found.lane ? found.lane->side : 0}) {
+            if (!side)
+                continue;
+            ++events;
+            covered &= std::any_of(spans.begin(), spans.end(), [&](const SignalSpan& span) {
+                return span.from <= s && s <= span.to && span.side == side;
+            });
+        }
+    }
+    require(events >= 2 && covered,
+            "on pieces of 20 m or less the preview signals every turn and lane change the check finds");
+    Game g(catalog, city);
+    pilotTo(g, {5.25f, -250}, {0, 1}, {300, 148}, 90);
+    require(g.tickets.empty(), "and the pilot that follows it is not booked");
+}
+
+void checkSharpLeftPlan(const Catalog& catalog) {
+    // From the south through a junction whose street on goes back 140° to the left (and a side street
+    // to the right), as in the table of knowledge/metal-desktop.md.
+    const Point back{std::sin(140 * float(rad)), std::cos(140 * float(rad))};
+    const Point join = back * 100;
+    const vector<Road> hairpin{street({0, -300}, {0, 0}, 7, 1), street({0, 0}, join, 7, 1),
+                               street(join, back * 300, 7, 1), street({0, 0}, {-200, 0}, 7, 1)};
+    const Point goal = back * 150 + left(back) * 1.75f;
+    {
+        const auto city = network(hairpin);
+        const auto route = city.graph.plan({1.75f, -150}, {0, 1}, goal);
+        require(!route.empty() && route.length() < 300,
+                "a hairpin left that is the only way is still planned (charged, not forbidden)");
+    }
+    // Round the block instead: on 60 m, left, left again and down to the street on, about 160 m more.
+    auto around = hairpin;
+    around.push_back(street({0, 0}, {0, 60}, 7, 1));
+    around.push_back(street({0, 60}, {0, 200}, 7, 1));
+    around.push_back(street({0, 60}, {join.x, 60}, 7, 1));
+    around.push_back(street({join.x, 60}, {200, 60}, 7, 1));
+    around.push_back(street({join.x, 60}, join, 7, 1));
+    const auto city = network(around);
+    const auto route = city.graph.plan({1.75f, -150}, {0, 1}, goal);
+    require(!route.empty() && route.length() > 400,
+            "where a block round is at hand, the planner takes it over a hairpin left");
+    Game g(catalog, city);
+    pilotTo(g, {1.75f, -150}, {0, 1}, goal, 120);
+    require(g.tickets.empty(), "and the pilot is not booked going round");
+}
+
 void checkLaneChangeBan(const Catalog& catalog) {
     // The same move across a lane line as checkPilotLaneChange, on a street marked yellow between its
     // lanes (進路変更禁止).
@@ -678,5 +833,10 @@ void checkSignals(const Catalog& catalog) {
     checkPilotLaneChange(catalog);
     checkMoveOff(catalog);
     checkMerge(catalog);
+    checkSideStreetAhead(catalog);
+    checkPieceJoint(catalog);
+    checkLaneEnds(catalog);
+    checkSegmentedPreview(catalog);
+    checkSharpLeftPlan(catalog);
     checkLaneChangeBan(catalog);
 }
