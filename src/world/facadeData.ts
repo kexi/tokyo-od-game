@@ -47,6 +47,10 @@ const NO_FACTS = { usage: 0, zone: 0, storeys: 0 } as const;
  * `records`: the tile's building records by feature id (buildingRecords.ts), or null (the height
  * rule for every building, as before the records were read). `signs`, when given, collects the
  * buildings that carry 袖看板 (districtRules.ts signboardRule), judged by the façade they get here.
+ * `sunk`: how far each vertex was taken down after `ecef` was read (buildingFeet.ts, m; null: none).
+ * Everything is decided from `ecef` as PLATEAU has it (the base, the height rule, the storeys, the
+ * tile's seed), and a sunk vertex only reads that much lower: the skirt under a building is storeys
+ * below its first (y < 0), and the building is not restyled.
  */
 export function* facadeAttributeSteps(
   count: number,
@@ -54,6 +58,7 @@ export function* facadeAttributeSteps(
   idAt: ((vertex: number) => number) | null,
   records: BuildingRecords | null = null,
   signs: SignCandidate[] | null = null,
+  sunk: ArrayLike<number> | null = null,
 ): Generator<void, Float32Array> {
   // Local "up" for the tile: the radial direction at its centre (≤0.2° from the ellipsoid normal).
   let cx = 0;
@@ -119,7 +124,8 @@ export function* facadeAttributeSteps(
     if (isChunkStart) yield;
     const id = idAt ? Math.round(idAt(i)) : 0;
     attr[i * 2] = packed.get(id) ?? fallback;
-    attr[i * 2 + 1] = (heights[i] - (low.get(id) ?? heights[i])) * (storeyScale.get(id) ?? 1);
+    const h = sunk ? heights[i] - sunk[i] : heights[i];
+    attr[i * 2 + 1] = (h - (low.get(id) ?? heights[i])) * (storeyScale.get(id) ?? 1);
   }
   return attr;
 }

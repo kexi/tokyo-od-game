@@ -19,8 +19,9 @@ import {
   type Object3D,
   type Scene,
 } from "../gpu";
-import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET } from "../config";
+import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET, TERRAIN_ZOOM } from "../config";
 import { QUALITY } from "../device";
+import { latToTileY, lonToTileX } from "../geo/tiles";
 import type { LocalFrame } from "../geo/frame";
 import {
   addFacadeAttribute,
@@ -55,7 +56,8 @@ import {
 import type { BuildingFacts } from "./districtRules";
 import type { DeckCutGeodetic } from "./deckCuts";
 import type { Tile } from "3d-tiles-renderer/core";
-import { BuildingFacadePlugin } from "./buildingFacadePlugin";
+import { BuildingFacadePlugin, type FeetSurveyRow } from "./buildingFacadePlugin";
+import type { FeetGround } from "./buildingFeet";
 import { BuildingFootprints } from "./buildingFootprints";
 import { roofShapeSteps, type RoofShape } from "./rooftopPlan";
 import { prepareBuildingShaders } from "./buildingShaders";
@@ -75,6 +77,8 @@ type Model = {
 // the Tokyo-wide tileset would otherwise fill the LRU with coarse tiles of distant wards and
 // starve nearby detail.
 const LOAD_RADIUS = QUALITY.buildingLoadRadius;
+/** How often a shown mesh's buildings whose DEM came late are lowered (ms; one mesh a time). */
+const FEET_STEP_MS = 250;
 // Full detail in every direction around the car so colliders exist behind/beside it too.
 const DETAIL_RADIUS = 250;
 /** Colliders go only this far beyond their radius, so one is not rebuilt at the edge every tick. */
@@ -476,6 +480,13 @@ export class Buildings {
       compileAsync?(object: Object3D, camera: Camera, targetScene?: Scene | null): Promise<unknown>;
     },
     frame: LocalFrame,
+    /**
+     * The drawn ground the near town's walls are taken down to where it is lower than their base
+     * (buildingFeet.ts); null: the rule is off (?feet=off, the A/B of the pictures and the frames).
+     */
+    private readonly ground: FeetGround | null = null,
+    /** Keep every building the feet rule read, for scripts/qa/building-feet.ts (the dev build). */
+    private readonly feetSurveyOn = false,
   ) {
     this.frame = frame;
     this.facadeShaders = new FacadeShaderLayouts(camera, scene, renderer);
@@ -503,6 +514,72 @@ export class Buildings {
     return this.facadeShaders
       .prepare(again)
       .catch((error: unknown) => warn("facade_layouts_failed", { error: String(error) }));
+  }
+
+  /** The centre the near terrain's square is round (update's player), for isNearTerrain. */
+  private readonly feetCentre = new Vector3();
+  /** Whether a retry of the feet rule is running, and when the last one started (update's clock). */
+  private isFeetStepping = false;
+  private lastFeetStep = 0;
+
+  /**
+   * Every FEET_STEP_MS, lowers the buildings of one shown mesh whose DEM came since
+   * (BuildingFacadePlugin.retryFeetStep), and has its collider, sphere and roofs made again.
+   */
+  private stepFeet(now: number): void {
+    const preparation = this.preparation;
+    const isDue = preparation !== null && !this.isFeetStepping && now - this.lastFeetStep >= FEET_STEP_MS;
+    if (!isDue) return;
+    this.lastFeetStep = now;
+    this.isFeetStepping = true;
+    void preparation
+      .retryFeetStep()
+      .then((scene) => {
+        const model = scene ? this.models.get(scene) : undefined;
+        if (!scene || !model) return;
+        model.sphere = null;
+        if (model.collider) this.removeCollider(model);
+        this.noteReshaped(scene);
+      })
+      .finally(() => {
+        this.isFeetStepping = false;
+      });
+  }
+
+  /** The feet rule's ground: the DEM store's, waiting only for the near terrain's tiles. */
+  private nearGround(): FeetGround | null {
+    const ground = this.ground;
+    if (!ground) return null;
+    return {
+      isNear: (x, y) => this.isNearTerrain(x, y),
+      isLoaded: (x, y) => ground.isLoaded(x, y),
+      load: (x, y) => ground.load(x, y),
+      tile: (x, y) => ground.tile(x, y),
+      ellipsoidal: (lat, lon, h) => ground.ellipsoidal(lat, lon, h),
+    };
+  }
+
+  /**
+   * Whether the z15 tile (x, y) is within the near terrain's square round the camera
+   * (QUALITY.terrainRadius chunks, and the tiles east and south their edges read): the DEM the feet rule waits
+   * for. Why not every tile a building reads: a coarse parent tile's buildings spread over a ward, and
+   * waiting for their DEM (150–190 tiles at 丸の内, while the tile held its parse slot) made the town
+   * settle 4.8 s later; beyond the square the ground drawn is the far ground anyway.
+   */
+  private isNearTerrain(x: number, y: number): boolean {
+    // The centre update() was given (the car), as the terrain's own square follows it, not the camera.
+    const g = this.frame.toGeodetic(this.feetCentre);
+    const cx = Math.floor(lonToTileX(g.lon, TERRAIN_ZOOM));
+    const cy = Math.floor(latToTileY(g.lat, TERRAIN_ZOOM));
+    // Chunk (i, j) reads tiles i … i + 1, j … j + 1 (DemStore.loadTerrainInput).
+    const r = QUALITY.terrainRadius;
+    return x >= cx - r && x <= cx + r + 1 && y >= cy - r && y <= cy + r + 1;
+  }
+
+  /** Every building the feet rule read so far (null: not kept), scripts/qa/building-feet.ts. */
+  feetSurvey(): FeetSurveyRow[] | null {
+    const survey = this.preparation?.survey;
+    return survey ? [...survey.values()] : null;
   }
 
   /**
@@ -867,9 +944,12 @@ export class Buildings {
         { count: position.count, at, idAt, index },
         (id) => (records.seed[id] ?? 0) !== 0 && isUsageWanted(records.usage[id]),
       );
+      // The height PLATEAU gives: the feet rule's skirt (buildingFeet.ts) is not the building's.
+      const feet = this.preparation?.feetOf(mesh) ?? null;
       for (const shape of shapes) {
         const { id } = shape;
-        const tallM = shape.y - shape.base;
+        const drop = feet && id < feet.length ? feet[id] : 0;
+        const tallM = shape.y - shape.base - drop;
         const facts = {
           usage: records.usage[id],
           zone: records.zone[id],
@@ -925,6 +1005,8 @@ export class Buildings {
     this.camera.updateMatrixWorld();
     // Regions live in the tileset's (ECEF) frame.
     const centerEcef = player.clone().applyMatrix4(this.frame.localToEcef);
+    this.feetCentre.copy(player);
+    this.stepFeet(now);
     this.maskRegion.sphere.set(centerEcef, LOAD_RADIUS);
     this.detailRegion.sphere.set(centerEcef, DETAIL_RADIUS);
     const aheadEcef = ahead ? ahead.clone().applyMatrix4(this.frame.localToEcef) : centerEcef;
@@ -1025,8 +1107,11 @@ export class Buildings {
     // of scripts/qa/building-shader-parity.html). In play that was not seen (0 in the night-rain warps
     // before this change too): BuildingGpuUnloadPlugin keeps hidden tiles' façades, and the loading
     // screen's precompile likely builds the first ones.
-    const preparation = new BuildingFacadePlugin(undefined, (model, tile, signal) =>
-      this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
+    const preparation = new BuildingFacadePlugin(
+      undefined,
+      (model, tile, signal) => this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
+      this.nearGround(),
+      { survey: this.feetSurveyOn },
     );
     this.preparation = preparation;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));
@@ -1109,6 +1194,7 @@ export class Buildings {
       const model = this.models.get(scene);
       if (model) this.removeCollider(model);
       this.models.delete(scene);
+      preparation.forgetFeet(scene);
       if (this.signTiles.delete(scene)) this.signTilesVersion++;
       this.unshown.delete(scene);
       // Each mesh has a façade material of its own (facadeMaterial() makes one a call), so disposing

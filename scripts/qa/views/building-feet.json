@@ -1,0 +1,72 @@
+{
+  "name": "building-feet",
+  "description": "建物の足（壁を描いた地面まで下ろす規則、knowledge/building-feet.md）の前後比較。規則が建物を 3.65 m 下ろす渋谷三丁目の坂。*-feet-off の session は ?feet=off（規則なし）で同じ視点を撮る。千葉港は chiba.json の port.port-tower。",
+  "defaults": {
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261219,
+    "moment": "2026-12-19T11:00:00+09:00",
+    "looks": [
+      {
+        "id": "day",
+        "time": "day",
+        "moment": "2026-12-19T11:00:00+09:00"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "id": "shibuya-3chome",
+      "start": [35.655626, 139.702705],
+      "views": [
+        {
+          "id": "slope-overhead",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.655626,
+              "lon": 139.702705,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 14,
+          "pitchDeg": 16,
+          "bearingDeg": 0,
+          "expect": {
+            "place": "渋谷三丁目の坂（規則が 3.65 m 下ろす建物、35.6556, 139.7027: building-feet.ts の渋谷で一番大きい隙間）",
+            "geometry": "建物の壁が手前の低い地面まで届く"
+          }
+        }
+      ]
+    },
+    {
+      "id": "shibuya-3chome-feet-off",
+      "start": [35.655626, 139.702705],
+      "views": [
+        {
+          "id": "slope-overhead-off",
+          "camera": "overhead",
+          "target": {
+            "point": {
+              "lat": 35.655626,
+              "lon": 139.702705,
+              "h": 0,
+              "ref": "ground"
+            }
+          },
+          "altitudeM": 14,
+          "pitchDeg": 16,
+          "bearingDeg": 0,
+          "expect": {
+            "place": "渋谷三丁目の坂（規則が 3.65 m 下ろす建物、35.6556, 139.7027: building-feet.ts の渋谷で一番大きい隙間）",
+            "compare": "規則なし（?feet=off）: 手前の低い側で建物の下に地面が見える"
+          }
+        }
+      ],
+      "params": {
+        "feet": "off"
+      }
+    }
+  ]
+}
