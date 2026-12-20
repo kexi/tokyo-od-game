@@ -6,8 +6,12 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-19T03:33:00Z }
+updated: { by: claude, at: 2026-12-20T04:12:00Z }
 verified:
+  - { by: "process:pilot-trips-b0-review2", at: 2026-12-20T04:08:00Z }
+  - { by: "process:review-scripts-b0-review2", at: 2026-12-20T03:58:00Z }
+  - { by: "process:city-routes-replay-b0-review2", at: 2026-12-20T04:00:00Z }
+  - { by: "process:signals-mutations-b0-review2", at: 2026-12-20T03:05:00Z }
   - { by: "process:signals-ctest-b0-review", at: 2026-12-19T03:29:00Z }
   - { by: "process:sharp-left-sweep-b0", at: 2026-12-19T03:27:00Z }
   - { by: "process:city-routes-replay-b0-review", at: 2026-12-19T03:31:00Z }
@@ -164,7 +168,20 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - 発進: 止まった状態で経路を受けると、右の合図を 3 秒出してから動く。停止線か前の車が 15 m 以内なら出さずに進む。一度出したら 0.5 m/s を超えるまでもう出さない（autoDriver.ts の moveOff）。測量の差し替え（`changeCity`）による経路の作り直しでは構えない（Web 版との違い。上を参照）。同じ停止で経路を設定し直しても、もう一度は出さない（`checkMoveOff`）。発進の 3 秒のぶん台本の時刻が遅れる。`checkGridlock` の再開の待ちを 1 秒から 4 秒にした。`expressway.jsonl` は 3 秒の発進の手順を足した（それが無いと距離が 1072.5 m で、下限 1100 m を割った）。
 - e3f35f5b（未ビルドの途中の版）では、同梱データの台本で合図不履行が 5 件出ていた。`pilot-ginza` の auto-8（有楽町二丁目、進路変更）と auto-28（銀座四丁目、右折）、`pilot-partial` の tokyo-repeated-approach（大手町二丁目の右折、丸の内二丁目の進路変更）と tokyo-queue-handover（九段南一丁目、進路変更）。この変更の後は同じ台本で 0 件。`pilot-ginza` の 2 件は、同じ台本を新しい版で走らせた判定の時刻と一致した。auto-8（327.058 秒）は辺 7417 の上の車線 1 → 0 の変更で、今は車線変更の区間の中にあり左の合図が出ている。auto-28（105.208 秒）は -91.4° の右折で、今は右の合図が出ている。`pilot-partial` の 3 件は当時の記録に `signal` が無く、原因を切り分けていない（九段南一丁目は測量の直後で、辺の振り直しに合うという推測にとどまる）。
 - `just check-mac-weather` は 4 本とも違反 0・接触 0 だが、雨の city-routes の akihabara-tokyo だけ到着しなかった（20 件中 19 件）。神田岩本町の右折待ちで、自車と一般車 2 台が互いに待ち、3 周期の後に手動へ戻った。発進の 3 秒を止めると同じ台本で到着するので、出発の時刻がずれて交通の巡り合わせが変わったと見ている。交差点の譲り合いの詰まりそのものは直していない。逆走と非常点滅の扱いを直した後の版でも同じ結果（雨の akihabara-tokyo が 900 秒で着かず、20 件中 19 件、違反 0・接触 0）。
-- 同じ版で保存した地図（.qa/mac/tiles）を使った確認: `just check-mac-routes` は 8 件到着、`just check-mac-route` は 2 件到着、`just check-mac-departures` の 9 地点、`just check-mac-expressway` は、いずれも違反 0・接触 0。
+- 01e2dbd8 で保存した地図（.qa/mac/tiles）を使った確認:
+  - `just check-mac-routes` は 8 件到着、`just check-mac-route` は 2 件到着。`just check-mac-departures` の 9 地点と `just check-mac-expressway`（1,121.183 m）も含め、いずれも違反 0・接触 0。
+  - 経路の計画の比較（af67fb2c の版で録ったログの `route_planned` と比べた）: 違ったのは city-routes の akihabara-tokyo の出発時の計画だけ（2,449 m → 2,466 m）。その後の作り直しは同じ長さ。ginza・departures・expressway は同じ。
+  - `just check-mac-trips`（9 地点 × 40 行程、交通なし）の結果:
+    - 合図不履行は 0 件（af67fb2c では 29 件）。
+    - 進路変更禁止の記録は 0 件（af67fb2c では 5 件）。数えただけのものは 5 件。
+    - 到着は 360 件中 293 件。
+    - 合図と関係の無い記録が 10 件ある（信号無視 4、一時不停止 3、通行禁止 3）。af67fb2c でも 11 件で、変わっていない。
+  - レビューの 4 本の台本（交通あり、`out/drive`）では、どれも違反 0 件。直す前は 4 本とも記録していた。
+    - 銀座一丁目行きは到着した。直す前は 68.9 秒に記録していた。
+    - 西新宿二丁目行きは 148 秒まで 0 件。直す前は 74.6 秒に記録していた。
+    - 岩本町三丁目行きは 306 秒まで 0 件。直す前は 266.6 秒に記録していた。
+    - 日本橋本石町二丁目行きは 572 秒まで 0 件。直す前は 376.8 秒に記録していた。
+    - 着かなかった 3 本は、そこで保存した地図の外へ出て止まった（Incomplete --tiles snapshot）。
 
 ## ログの調べ方
 
