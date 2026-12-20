@@ -151,7 +151,9 @@
             "parking",
             "report",
             "record",
-            "replay"
+            "replay",
+            "startMap",
+            "wideMap"
           ]
         },
         "speedKmh": {
@@ -439,6 +441,51 @@
         "notice": {
           "type": "string"
         },
+        "map": {
+          "description": "The open map (スタート地点を地図で選ぶ; 広域地図 later). kind is empty on every other screen.",
+          "type": "object",
+          "properties": {
+            "kind": { "enum": ["", "start", "wide"] },
+            "lat": { "type": "number" },
+            "lon": { "type": "number" },
+            "zoom": { "type": "number", "minimum": 0 },
+            "chosenName": { "type": "string" },
+            "chosenKind": { "type": "string" },
+            "chosenLat": { "type": "number" },
+            "chosenLon": { "type": "number" },
+            "message": { "type": "string" },
+            "results": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
+            "spots": { "description": "Dots drawn in the view.", "type": "integer", "minimum": 0 },
+            "tiles": {
+              "description": "標準地図 tiles in the view, those in and those that failed. None loaded offline.",
+              "type": "object",
+              "properties": {
+                "visible": { "type": "integer", "minimum": 0 },
+                "loaded": { "type": "integer", "minimum": 0 },
+                "failed": { "type": "integer", "minimum": 0 }
+              },
+              "required": ["visible", "loaded", "failed"],
+              "additionalProperties": false
+            },
+            "searching": { "type": "boolean" }
+          },
+          "required": [
+            "kind",
+            "lat",
+            "lon",
+            "zoom",
+            "chosenName",
+            "chosenKind",
+            "chosenLat",
+            "chosenLon",
+            "message",
+            "results",
+            "spots",
+            "tiles",
+            "searching"
+          ],
+          "additionalProperties": false
+        },
         "menu": {
           "type": "object",
           "properties": {
@@ -587,6 +634,7 @@
         "violations",
         "lastViolation",
         "notice",
+        "map",
         "menu",
         "inputs",
         "options",

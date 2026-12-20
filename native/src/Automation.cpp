@@ -16,8 +16,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title", "road",    "paused",  "settings", "map",    "locations", "phone",
-                                   "help",  "credits", "parking", "report",   "record", "replay"};
+constexpr const char* screens[] = {"title",     "road",   "paused", "settings", "map",
+                                   "locations", "phone",  "help",   "credits",  "parking",
+                                   "report",    "record", "replay", "startMap", "wideMap"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -916,14 +917,43 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
-            {"notice", g.noticeTime > 0 ? g.notice : ""}};
+            {"notice", g.noticeTime > 0 ? g.notice : ""},
+            {"map", mapState()}};
+}
+Json Automation::mapState() const {
+    const auto& g = *game;
+    const auto& m = g.mapScreen;
+    const bool shown = g.onAtlas();
+    auto results = Json::array();
+    for (const int i : m.results)
+        results.push_back(m.places.at(i).name);
+    const auto* chosen = shown && m.chosen ? &*m.chosen : nullptr;
+    return {
+        {"kind", !shown                         ? ""
+                 : g.screen == Screen::StartMap ? "start"
+                                                : "wide"},
+        {"lat", shown ? m.view.lat : 0.},
+        {"lon", shown ? m.view.lon : 0.},
+        {"zoom", shown ? rounded(m.view.zoom, 1e6) : 0.},
+        {"chosenName", chosen ? chosen->name : ""},
+        {"chosenKind", chosen ? chosen->kind : ""},
+        {"chosenLat", chosen ? chosen->lat : 0.},
+        {"chosenLon", chosen ? chosen->lon : 0.},
+        {"message", shown ? m.message : ""},
+        {"results", std::move(results)},
+        {"spots", shown ? g.mapSpotsShown() : 0},
+        {"tiles", {{"visible", mapTiles.visible}, {"loaded", mapTiles.loaded}, {"failed", mapTiles.failed}}},
+        {"searching", shown && m.searching}};
 }
 
 Automation::Automation(const Catalog& source, TestOptions settings)
     : catalog(source), options(std::move(settings)), schemas(catalog.root / "schemas") {
     options.output = fs::absolute(options.output).lexically_normal() / Trace::id();
-    if (options.online || !options.tiles.empty())
+    if (options.online || !options.tiles.empty()) {
         stream = std::make_unique<Stream>(catalog, options.tiles, !options.online);
+        tiles = std::make_unique<AtlasTiles>(options.tiles, !options.online);
+        ui.tiles = tiles.get();
+    }
     reset();
     if (options.window) {
         prepareRenderer();
@@ -975,6 +1005,8 @@ void Automation::sync() {
         g.refresh = false;
     } catch (...) {
         g.relocation.reset();
+        if (relocate)
+            g.dropStart();
         throw;
     }
 }
@@ -1019,6 +1051,9 @@ Json Automation::capture(const Json& request) {
         throw Failure("invalid_view", e.what());
     }
     prepareRenderer();
+    // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
+    // replay draws what the recording drew.
+    layMap(w, h);
     const bool show = request.value("hud", !request.contains("view"));
     Hud hud;
     if (show)
@@ -1251,6 +1286,7 @@ Json Automation::execute(const Json& request) {
             throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");
         g.home = destination;
         g.start = request.value("start", 0);
+        g.startPoint.reset();
         g.stopGuide();
         g.relocation = destination;
         g.didMove = false;
@@ -1268,13 +1304,20 @@ Json Automation::execute(const Json& request) {
     else if (op == "action") {
         const auto name = request.at("name").get<string>();
         const int index = request.value("index", 0);
-        if (name == "select" && (!g.typing() || index >= g.rows()))
+        const bool rowMissing =
+            g.onAtlas() ? index >= int(g.mapScreen.results.size()) : !g.typing() || index >= g.rows();
+        if (name == "select" && rowMissing)
             throw Failure("unknown_row", "No such menu item");
         g.action(actions.at(name), index);
     } else if (op == "query") {
-        if (!g.typing())
+        if (!g.typing() && !g.onAtlas())
             throw Failure("wrong_screen", "Open the map or location picker first");
+        // Typing into a map's search focuses it, so accept then takes the first place found.
+        if (g.onAtlas())
+            g.mapScreen.searching = true;
         g.setQuery(request.at("text").get<string>());
+    } else if (op == "map") {
+        mapCommand(request);
     } else if (op == "click") {
         ui.draw(g, width, height);
         if (!ui.activate(g, request.at("x").get<float>(), request.at("y").get<float>()))
@@ -1299,7 +1342,59 @@ Json Automation::execute(const Json& request) {
         return capture(request);
     }
     sync();
+    layMap(width, height);
     return Json::object();
+}
+void Automation::layMap(int w, int h) {
+    auto& g = *game;
+    mapTiles = {};
+    if (!g.onAtlas())
+        return;
+    const auto size = logicalSize(w, h);
+    const auto area = atlasLayout(size.w, size.h).map;
+    g.layMap(area.w, area.h);
+    const auto list = atlas::tilesInView(g.mapScreen.view);
+    const bool fetching = tiles && g.streaming();
+    if (!fetching) {
+        mapTiles.visible = int(list.size());
+        return;
+    }
+    // Why wait here: `until` cannot advance off the road, so a scenario could not wait for the
+    // workers; replaying --tiles only reads files.
+    const auto began = Clock::now();
+    tiles->wait(list, began + std::chrono::seconds(40));
+    mapTiles = tiles->counts(list);
+    log("map_tiles_ready",
+        {{"visible", mapTiles.visible},
+         {"loaded", mapTiles.loaded},
+         {"failed", mapTiles.failed},
+         {"durationUs",
+          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count()}});
+}
+void Automation::mapCommand(const Json& request) {
+    auto& g = *game;
+    if (!g.onAtlas())
+        throw Failure("wrong_screen", "Open スタート地点を地図で選ぶ first");
+    layMap(width, height);
+    if (request.contains("centre")) {
+        const auto& c = request.at("centre");
+        const auto zoom = c.contains("zoom") ? std::optional(c.at("zoom").get<double>()) : std::nullopt;
+        g.mapCentre(c.at("lat").get<double>(), c.at("lon").get<double>(), zoom);
+    }
+    if (request.contains("zoom"))
+        g.mapZoom(request.at("zoom").get<double>());
+    if (request.contains("pan"))
+        g.mapPan(request.at("pan").at(0).get<double>(), request.at("pan").at(1).get<double>());
+    if (!request.contains("tap"))
+        return;
+    // A tap goes through the same reach to the dots as a click, at the place's pixel in this view.
+    const auto& at = request.at("tap");
+    const auto& v = g.mapScreen.view;
+    const auto p = atlas::toScreen(v, at.at("lat").get<double>(), at.at("lon").get<double>());
+    const bool isOnMap = p.x >= 0 && p.y >= 0 && p.x <= v.w && p.y <= v.h;
+    if (!isOnMap)
+        throw Failure("off_map", "That place is outside the map's view: centre it first");
+    g.mapTap(p.x, p.y);
 }
 Json Automation::process(std::string_view line) {
     const auto pool = autoreleasePool();

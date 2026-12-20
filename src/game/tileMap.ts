@@ -48,6 +48,8 @@ const OUTLINE_WIDTH = 2.5;
 const OUTLINE_COLOR = "#e8590c";
 /** The chosen place's pin. */
 const PIN_COLOR = "#e03131";
+/** The white ring round the pin and the spots' dots (and the pin's eye). */
+export const MARK_RING = { color: "#fff", width: 2 } as const;
 /** Places a search lists (the start map's and 広域地図's), and the zoom a found one is shown at at least. */
 export const SEARCH_LIMIT = 8;
 export const FOUND_ZOOM = 15;
@@ -442,12 +444,12 @@ export function drawPin(ctx: CanvasRenderingContext2D, p: { x: number; y: number
   ctx.closePath();
   ctx.fillStyle = PIN_COLOR;
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = MARK_RING.width;
+  ctx.strokeStyle = MARK_RING.color;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(0, -24, 4, 0, Math.PI * 2);
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = MARK_RING.color;
   ctx.fill();
   ctx.restore();
 }

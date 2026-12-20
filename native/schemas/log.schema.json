@@ -124,6 +124,16 @@
     "name": {
       "type": "string"
     },
+    "lat": { "type": "number" },
+    "lon": { "type": "number" },
+    "zoom": { "type": "number" },
+    "spots": { "type": "integer", "minimum": 0 },
+    "source": { "type": "string" },
+    "tiles": { "type": "integer", "minimum": 0 },
+    "loaded": { "type": "integer", "minimum": 0 },
+    "visible": { "type": "integer", "minimum": 0 },
+    "failed": { "type": "integer", "minimum": 0 },
+    "tile": { "type": "string", "description": "A map tile as z/x/y." },
     "bonus": {
       "type": "number"
     },
@@ -814,6 +824,39 @@
   "oneOf": [
     {
       "properties": {
+        "event": { "enum": ["map_opened"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["start", "wide"] }
+      },
+      "required": ["kind", "lat", "lon", "zoom", "spots", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["map_picked"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["start", "wide"] },
+        "source": { "enum": ["spot", "point", "search", "outside"] }
+      },
+      "required": ["kind", "source", "name"]
+    },
+    {
+      "properties": { "event": { "enum": ["start_chosen"] }, "level": { "const": "info" } },
+      "required": ["name", "lat", "lon"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["map_painted"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["start", "wide"] }
+      },
+      "required": ["kind", "tiles", "loaded", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["map_tiles_ready"] }, "level": { "const": "info" } },
+      "required": ["visible", "loaded", "failed", "durationUs"]
+    },
+    {
+      "properties": {
         "event": {
           "enum": ["session_start"]
         },
@@ -1322,7 +1365,8 @@
             "log_disabled",
             "trace_limit",
             "link_rejected",
-            "link_listener_failed"
+            "link_listener_failed",
+            "map_tile_skipped"
           ]
         },
         "level": {

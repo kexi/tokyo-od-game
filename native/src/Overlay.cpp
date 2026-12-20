@@ -1,6 +1,6 @@
+#include "AtlasTiles.hpp"
 #include "Canvas.hpp"
 #include "Optics.hpp"
-#include "TreeRules.hpp"
 #include <unordered_set>
 
 namespace tokyo {
@@ -15,7 +15,34 @@ string num(int n) {
 string on(bool enabled) {
     return enabled ? "ON" : "OFF";
 }
+string filled(string text, const string& key, const string& value) {
+    const auto at = text.find(key);
+    if (at != string::npos)
+        text.replace(at, key.size(), value);
+    return text;
+}
 } // namespace
+Logical logicalSize(int width, int height) {
+    const float ratio = std::min(width / 1100.f, height / 860.f);
+    return {width / ratio, height / ratio, ratio};
+}
+AtlasLayout atlasLayout(float w, float h) {
+    AtlasLayout out;
+    out.box = {24, 22, w - 48, h - 44};
+    const auto& b = out.box;
+    const float x = b.x + 32, right = b.x + b.w - 32, row = b.y + 78;
+    out.back = {b.x + b.w - 115, b.y + 22, 89, 39};
+    out.search = {x, row, std::min(420.f, b.w * .34f), 46};
+    out.go = {right - 230, row, 230, 46};
+    const float after = out.search.x + out.search.w + 22;
+    out.chosen = {after, row, out.go.x - 22 - after, 46};
+    out.map = {x, b.y + 162, right - x, b.y + b.h - 32 - (b.y + 162)};
+    const auto& m = out.map;
+    out.zoomIn = {m.x + m.w - 54, m.y + 14, 40, 40};
+    out.zoomOut = {m.x + m.w - 54, m.y + 60, 40, 40};
+    out.credit = {m.x + m.w - 340, m.y + m.h - 30, 330, 22};
+    return out;
+}
 struct Overlay::Painter {
     Overlay& ui;
     const Game& game;
@@ -99,6 +126,10 @@ struct Overlay::Painter {
         const float by = y + size * 1.9f + 60;
         paint.text("出発地", x, by, 14, dim, Font::Strong);
         const float span = std::min(338.f, w * .31f);
+        // Ends above 変更's row (from by + 4), so neither covers the other.
+        const Rect pick = {x + span - 126, by - 20, 126, 23};
+        const bool pickHot = region(pick, Action::StartMap);
+        paint.text(atlas::text::startMap_open, x + span, by, 14, pickHot ? white : accent, Font::Strong, End);
         paint.text(game.home.name, x, by + 38, 24, white, Font::Strong, Start, span - 65);
         if (region({x, by + 4, span, 48}, Action::Warp))
             paint.rect({x, by + 45, span, 1.5f}, accent);
@@ -412,6 +443,8 @@ struct Overlay::Painter {
         map(area, true);
         paint.text(warp ? "地図をクリックして出発地点を指定" : "地図をクリックして任意の地点へ案内", rx,
                    y + 625, 13, dim);
+        if (warp)
+            button({rx + rw - 170, y + 604, 170, 32}, atlas::text::startMap_open, Action::StartMap);
         paint.text("↑  ↓  選択    /    ENTER  決定", x, y + 625, 13, dim, Font::Strong);
         if (!warp && game.mission)
             button({x, y + 648, width * .5f - 6, 51}, "案内を終了", Action::CancelRoute);
@@ -576,29 +609,11 @@ struct Overlay::Painter {
         auto b = box(std::min(w - 75, 1012.f), 725);
         panel(b, "出典・ライセンス",
               "↑ ↓ またはスクロールで移動できます。各データを加工してゲーム内で使用しています。");
-        vector<string> sources = {
-            "TOKYO OPEN DRIVE   © Kei Nakayama   /   MIT License",
-            "国土地理院　地理院タイル（標高タイル・ベクトルタイル提供実験）　https://maps.gsi.go.jp/"
-            "development/ichiran.html",
-            "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
-            "LOD2　https://www.mlit.go.jp/plateau/",
-            "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
-            "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
-            "気象庁　アメダス（東京）　https://www.jma.go.jp/",
-            "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
-            "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
-            rules::trees::surveyCredit,
-            rules::trees::surveyChanges,
-            "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
-            "に各ライセンスを収録",
-            "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
-        if (!game.catalog.release.empty())
-            sources.insert(sources.begin() + 1, game.catalog.release);
-        const int total = int(sources.size() + game.catalog.attribution.size());
+        const auto lines = creditLines(game.catalog);
+        const int total = int(lines.size());
         const int first = std::min(game.selected, std::max(0, total - 12));
         for (int i = first; i < std::min(first + 12, total); i++) {
-            const auto& value =
-                i < int(sources.size()) ? sources[i] : game.catalog.attribution[i - sources.size()];
+            const auto& value = lines[i];
             const auto y = b.y + 137 + (i - first) * 45.f;
             paint.text(value, b.x + 34, y, 14, white, Font::Normal, Start, b.w - 68);
             paint.rect({b.x + 34, y + 16, b.w - 68, .6f}, white, .15f);
@@ -626,6 +641,78 @@ struct Overlay::Painter {
                        dim);
             button({x, y + 237, 251, 60}, "出頭する", Action::Appear);
             button({x + 272, y + 237, 251, 60}, "放置違反金を納める", Action::Pay);
+        }
+    }
+    void startMap() {
+        const auto layout = atlasLayout(w, h);
+        const auto& b = layout.box;
+        const auto& m = game.mapScreen;
+        paint.rect({0, 0, w, h}, 0x020a13, .52f);
+        plate(b, 22, .975f);
+        paint.rect({b.x + 32, b.y + 30, 4, 25}, accent, 1, 2);
+        paint.text(atlas::text::startMap_title, b.x + 50, b.y + 53, 25, white, Font::Strong, Start,
+                   layout.back.x - b.x - 70);
+        // The map first: hit() searches backwards, so the controls drawn over it are found first.
+        paintAtlas(paint, layout.map, game, ui.tiles);
+        ui.atlas = layout.map;
+        region(layout.map, Action::MapPoint);
+        if (!game.streaming()) {
+            const Rect note = {layout.map.midX() - 150, layout.map.y + 14, 300, 30};
+            paint.rect(note, ink, .82f, 8);
+            paint.text("オフラインのため地図画像なし", note.midX(), note.y + 20, 13, white, Font::Strong,
+                       Middle, note.w - 16);
+        }
+        button(layout.zoomIn, "+", Action::MapZoomIn);
+        button(layout.zoomOut, "−", Action::MapZoomOut);
+        paint.rect(layout.credit, 0xffffff, .82f, 5);
+        paint.text(atlas::text::startMap_credit, layout.credit.x + layout.credit.w - 8, layout.credit.y + 15,
+                   11, 0x1d2733, Font::Normal, End, layout.credit.w - 16);
+        paint.text(atlas::text::startMap_canvas, layout.map.x, layout.map.y + layout.map.h + 20, 12, dim,
+                   Font::Normal, Start, layout.map.w);
+        paint.text(atlas::text::startMap_intro, b.x + 33, b.y + 148, 13, dim, Font::Normal, Start, b.w - 66);
+        button(layout.back, "戻る", Action::Back, "ESC");
+        const auto& field = layout.search;
+        const bool hot = region(field, Action::MapSearch);
+        paint.rect(field, muted, 1, 10);
+        paint.border(field, m.searching || hot ? accent : white, m.searching ? .8f : .25f, 1, 10);
+        if (m.searching)
+            ui.field = {field.x + 12, field.y + 8, field.w - 24, field.h - 16};
+        if (!(editing && m.searching)) {
+            const bool empty = game.query.empty();
+            paint.text(empty ? atlas::text::startMap_placeholder : game.query, field.x + 15, field.y + 29, 15,
+                       empty ? dim : white, Font::Normal, Start, field.w - 62);
+            if (!m.searching) {
+                const Rect key = {field.x + field.w - 36, field.midY() - 11, 24, 22};
+                paint.border(key, dim, .5f, .8f, 4);
+                paint.text("/", key.midX(), field.midY() + 4.5f, 12, dim, Font::Mono, Middle);
+            }
+        }
+        const auto& said = layout.chosen;
+        const string line = !m.message.empty() ? m.message
+                            : m.chosen ? filled(atlas::text::startMap_chosen, "{place}", m.chosen->name)
+                                       : string(atlas::text::startMap_hint);
+        paint.text(line, said.x, said.midY() + 5, 15, !m.message.empty() ? yellow : white, Font::Strong,
+                   Start, said.w);
+        if (m.chosen)
+            button(layout.go, atlas::text::startMap_go, Action::StartHere, "ENTER", true);
+        else {
+            paint.rect(layout.go, muted, .6f, 9);
+            paint.text(atlas::text::startMap_go, layout.go.midX(), layout.go.midY() + 5, 15, dim,
+                       Font::Strong, Middle, layout.go.w - 18);
+        }
+        const float rowW = std::max(field.w, 470.f);
+        for (size_t i = 0; i < m.results.size(); ++i) {
+            const auto& p = m.places[m.results[i]];
+            const Rect r = {field.x, field.y + field.h + 6 + i * 44.f, rowW, 42};
+            const bool over = region(r, Action::Click, int(i));
+            paint.rect(r, over ? 0x19474f : 0x0d1b2c, 1, 8);
+            paint.border(r, over ? accent : white, over ? .6f : .14f, 1, 8);
+            paint.text(p.name, r.x + 14, r.y + 27, 15, over ? accent : white, Font::Strong, Start,
+                       rowW * .55f);
+            string about = p.kind;
+            if (!p.ward.empty())
+                about += (about.empty() ? "" : "・") + p.ward;
+            paint.text(about, r.x + r.w - 14, r.y + 27, 12, dim, Font::Normal, End, rowW * .38f);
         }
     }
     void render() {
@@ -663,6 +750,11 @@ struct Overlay::Painter {
         case Screen::Parking:
             ticket();
             break;
+        case Screen::StartMap:
+            startMap();
+            break;
+        case Screen::WideMap:
+            break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);
             paint.text("REPLAY", w * .5f - 217, h - 70, 16, accent, Font::Mono);
@@ -678,10 +770,11 @@ void Overlay::draw(const Game& game, int width, int height, bool editing, uint8_
     buttons.clear();
     field = {};
     map = {};
-    const float ratio = std::min(width / 1100.f, height / 860.f);
-    w = width / ratio;
-    h = height / ratio;
-    Canvas paint(width, height, ratio, pixels, pitch);
+    atlas = {};
+    const auto size = logicalSize(width, height);
+    w = size.w;
+    h = size.h;
+    Canvas paint(width, height, size.ratio, pixels, pitch);
     Painter context{*this, game, paint, w, h, editing};
     context.render();
 }
@@ -693,15 +786,17 @@ bool Overlay::activate(Game& game, float u, float v) const {
         game.action(button.action, button.option);
         return true;
     }
+    if (game.onAtlas()) {
+        game.layMap(atlas.w, atlas.h);
+        const auto at = atlasPoint(u, v);
+        game.mapTap(at.x, at.y);
+        return true;
+    }
     const auto point = mapTarget(u, v);
     const auto town = game.catalog.town(point);
     Place place{point, town ? town->name : "地図上の地点", "point", ""};
     if (game.screen == Screen::Locations) {
-        game.home = place;
-        game.relocation = place;
-        game.stopGuide();
-        game.didMove = false;
-        game.driver.halt();
+        game.departFrom(place);
         game.setScreen(game.previous == Screen::Title ? Screen::Title : Screen::Road);
     } else {
         game.guideTo(place);
@@ -720,5 +815,11 @@ Rect Overlay::textField() const {
 }
 Point Overlay::mapTarget(float u, float v) const {
     return center + Point{u * w - map.midX(), v * h - map.midY()} / scale;
+}
+bool Overlay::onAtlas(float u, float v) const {
+    return atlas.w > 0 && hit(u, v).action == Action::MapPoint;
+}
+atlas::Pixel Overlay::atlasPoint(float u, float v) const {
+    return {u * w - atlas.x, v * h - atlas.y};
 }
 } // namespace tokyo
