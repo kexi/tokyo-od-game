@@ -1,5 +1,6 @@
 import { Vector4, type Node } from "../gpu";
-import { clamp, diffuseContribution, exp, renderGroup, uniform } from "../gpu/shader";
+import { clamp, diffuseContribution, exp, max, renderGroup, uniform } from "../gpu/shader";
+import { plazaLuxNode, stationWallLux, stationWallLuxNode } from "./stationLight";
 
 /**
  * The street lamps' light on what is not a road: the foot of the walls along the streets and the
@@ -16,7 +17,8 @@ import { clamp, diffuseContribution, exp, renderGroup, uniform } from "../gpu/sh
  * distance, which is what the eye sees of a lit street once the pools are behind it.
  * Leaf module (no imports from streetLights.ts): the terrain and façade materials and their tests
  * read it without the street lights' physics; tests/nightSpill.test.ts checks these numbers against
- * streetLights.ts FAR_LUX.
+ * streetLights.ts FAR_LUX. Round the stations the plazas' light tops it up (stationLight.ts,
+ * wallNightLux / groundNightLux).
  */
 
 /**
@@ -84,6 +86,22 @@ export function groundSpillLux(hard: number): number {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
+/**
+ * A wall's light with a station's plaza round it (stationLight.ts): the brighter of the street's
+ * (wallSpillLux) and the station's ground floor (stationWallLux at the plaza's level `plaza` lx).
+ * Why the brighter and not the sum: a shop front facing the plaza is lit by its own windows or the
+ * plaza's canopies, not twice; and the sum would take a white shop wall's foot over the night's bloom
+ * threshold (tests/nightSpill.test.ts).
+ */
+export function wallNightLux(h: number, shopsOpen: number, plaza: number): number {
+  return Math.max(wallSpillLux(h, shopsOpen), stationWallLux(h, plaza));
+}
+
+/** The ground's light with a plaza round it: the street lamps' (groundSpillLux) topped up to the plaza's level `plaza` lx. */
+export function groundNightLux(hard: number, plaza: number): number {
+  return Math.max(groundSpillLux(hard), plaza);
+}
+
 /** wallSpillLux as a node: `h` metres above the base, `shopsOpen` the shops' lit share (0 without a shop front). */
 export function wallSpillLuxNode(h: Node<"float">, shopsOpen: Node<"float">): Node<"float"> {
   const height = h.max(0);
@@ -99,6 +117,16 @@ export function groundSpillLuxNode(hard: Node<"float">): Node<"float"> {
   return clamp(hard, 0, 1)
     .mul(BUILT_GROUND_LUX - OPEN_GROUND_LUX)
     .add(OPEN_GROUND_LUX);
+}
+
+/** wallNightLux as a node, the plaza's level read at the fragment (stationLight.ts plazaLuxNode). */
+export function wallNightLuxNode(h: Node<"float">, shopsOpen: Node<"float">): Node<"float"> {
+  return max(wallSpillLuxNode(h, shopsOpen), stationWallLuxNode(h, plazaLuxNode()));
+}
+
+/** groundNightLux as a node, the plaza's level read at the fragment. */
+export function groundNightLuxNode(hard: Node<"float">): Node<"float"> {
+  return max(groundSpillLuxNode(hard), plazaLuxNode());
 }
 
 /**

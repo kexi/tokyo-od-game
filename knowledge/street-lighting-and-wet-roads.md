@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: 道路照明と濡れた路面（街灯の配置・光だまり・水たまり・映り込みの筋）
-description: 道路照明施設設置基準・JIS Z 9111 に沿った街灯の配置（幅員で片側・千鳥・向き合わせ、S ≤ 3.5H）、灯具の配光と照度の計算値、env.wetness から作る濡れ色・艶・水たまり・波紋、雨の夜の路面に伸びる街灯・信号・車の灯りの筋を、実ライト無しのシェーダーで描いた方法と、計測できた範囲・できなかった範囲。
+description: 道路照明施設設置基準・JIS Z 9111 に沿った街灯の配置（幅員で片側・千鳥・向き合わせ、S ≤ 3.5H）、灯具の配光と照度の計算値、env.wetness から作る濡れ色・艶・水たまり・波紋、雨の夜の路面に伸びる街灯・信号・車の灯りの筋を、実ライト無しのシェーダーで描いた方法と、計測できた範囲・できなかった範囲。 駅前広場の夜の光（駅の点のまわりで地面・壁・1 階の灯りを JIS Z 9110 の交通関係広場の照度まで持ち上げる、stationLight.ts）も。
 tags: [rendering, roads, testing]
 status: draft
 generated: { by: claude-opus-5-5/1m, at: 2026-10-04T19:30:00Z }
@@ -14,6 +14,8 @@ verified:
   - { by: claude-opus-5-5/1m, at: 2026-12-13T06:11:00Z }
   - { by: process:vitest, at: 2026-12-19T04:17:00Z }
   - { by: process:headless-chrome, at: 2026-12-19T04:21:00Z }
+  - { by: process:vitest, at: 2026-12-20T05:10:00Z }
+  - { by: process:headless-chrome, at: 2026-12-20T05:30:00Z }
 sources:
   - id: road-lighting-standard
     resource: 道路照明施設設置基準・同解説（日本道路協会、2007 年改訂。国土交通省 通達「道路照明施設設置基準」平成 19 年 9 月）
@@ -54,6 +56,14 @@ sources:
   - id: spill-run
     resource: scripts/qa/views.ts で千葉（chiba.json の ref-station-east・ref-fujimi・ref-ekimae-odori・port-overhead・myoken-driver の夜 19:30、ref-station-east の昼）と東京（tonemap.json の marunouchi-3chome・shinjuku-lane・shinjuku-shinjuku-dori の夜）を前後で撮り、ImageMagick で決めた箱の sRGB 平均を読んだ（2026-12-19、ヘッドレス Chrome for Testing、開発ビルド :5294。.qa/views/chiba/night-before・night-after・night-before-sakaecho・night-after-sakaecho（前は origin/claude/chiba-look の別の checkout を :5297 で）、.qa/views/tonemap/night-before・night-a1、写しは .qa/chiba/r4-night-*.jpg）
     title: 壁と地面に街灯の光を足した前後
+    author: claude-opus-5-5
+  - id: jis-z9110-plaza
+    resource: 環境省「地域照明環境計画策定マニュアル」表Ⅰ-2-1 通路、広場、公園の照度基準値（出典 JIS Z9110-1979 付表9）https://www.env.go.jp/content/900400139.pdf
+    title: 交通関係広場の照度（駅前広場・空港広場（交通量大）10〜75 lx、駅前広場（一般）2〜30 lx）
+    author: team:env
+  - id: plaza-run
+    resource: scripts/qa/views.ts で千葉（chiba.json の chiba-station.night--station-east-plaza・plaza-foot（新設）、reference.night--plaza-oblique）と東京（citylook.json の tokyo-station.night--marunouchi-plaza（新設）、marunouchi.night--marunouchi-3chome）を前後で撮り、決めた箱の sRGB 平均を読んだ（2026-12-20、ヘッドレス Chrome for Testing。前は origin/main dbfa99d5 の別の checkout を :5297、後はこの変更を :5290。.qa/views/chiba/plaza-night-before-*・plaza-night-after-*、写しは本体の .qa/chiba/r5-plaza-night-*.jpg）
+    title: 駅前広場の光の前後
     author: claude-opus-5-5
 ---
 
@@ -150,6 +160,7 @@ sources:
 - 夜の水たまりは建物の灯りを映さない（SSR 無し）。
 - 千鳥配列の S の取り方、配列を決める W と H の比、ナトリウム灯の割合は未確認（上記）。
 - 街灯の柱は歩道の上でも車道端から一律 0.6 m。広い歩道では車道寄りに見える。
+- 駅前広場は駅の点からの距離の円で照らす（「駅前広場の光」）。広場の面・上屋・高所照明の柱は無い。
 
 ## 目で確かめること
 
@@ -229,3 +240,41 @@ sources:
 - 残る課題: 店の前の歩道の光（地形は店の位置を知らない。PLATEAU の歩道は光だまりだけ）、壁の向き（通りに面しているか）を見ていない、駅・大きな建物の入口の灯、地形の濡れと光だまり。撮影の落とし穴: 千葉の視点 sakaecho.night--myoken-driver を `--only` で 1 枚だけ撮ると、JSON は夜・目の高さ 1.3 m なのに画像は昼の俯瞰になる（前後とも）。同じ session の ekimae-odori-driver と一緒に撮ると正しく撮れる（原因は調べていない）。
 
 [^spill-run]: 壁と地面に街灯の光を足した前後
+
+## 駅前広場の光（2026-12-20）
+
+けいさんのレビュー（「夜の千葉駅東口がまだ暗い」）。実際の駅前広場は夜の街でいちばん明るい所の一つ（駅ビルの 1 階と入口、バス・タクシー乗り場の上屋、ロータリーの高所照明、広場に面した店）なのに、街灯の規則だけでは普通の通りと同じ暗さだった。写真（駅東口 2016 年）では駅の白いタイルの壁の足元が路面の 4 倍ほど。
+
+- **規則**（`src/world/stationLight.ts`、葉のモジュール）: 鉄道駅の点（`destinations.json`、OSM の railway=station / public_transport=station。キャブサイドの駅前のためにもう読み込んでいる）のまわりで、地面と壁を**広場の照度まで持ち上げる**（足さない。max）。広場の照明の基準は場所全体の照度で、広場の道路の街灯もその一部だから。光は街灯と同じ uniform（`lampLight`）なので、昼は 0、自動点滅器と一緒に点き、`streetLights.enabled = false` で消える。色も同じ LED 4,000 K（温白色寄り）。
+  - 駅の種類（`stationTier`、operators の数と種類から）: 3 社以上 `terminal`（17 駅: 東京・新宿・渋谷・池袋・品川…）、JR と他 1 社 `major`（21 駅: 千葉・有楽町・上野…）、ほかの地上の鉄道（JR・大手私鉄、operator 不明を含む）`general`（239）、地下鉄・新交通・モノレールだけの駅は無し（231）。地上の会社の一覧は `SURFACE_OPERATORS`（仮定）。
+  - 照度と半径（`STATION_PLAZA`、仮定。値の範囲は出典つき）: terminal 20 lx・350 m、major 20 lx・250 m、general 10 lx・90 m。半径の半分（`PLAZA_CORE`）まで全部、そこから半径まで smoothstep で 0。範囲は JIS Z 9110-1979 付表9 の交通関係広場（環境省のマニュアルの表の引用。行と値の対応は抽出した文の並びから読んだ。1979 年版は置き換わっている）: 交通量大 10〜75 lx、一般 2〜30 lx。20・10 lx は範囲の低め。白い壁・白い区画線がブルームの閾値の下に残る上限（下）から決めた。[^jis-z9110-plaza]
+  - 半径の根拠: 駅の点（OSM）はホームの中ほどで、広場ではない。千葉駅東口の広場は点の東 60〜230 m、東京駅丸の内の広場の西の端（行幸通り）は点から 210 m（どちらも視点表の座標から測った）。他の駅は確かめていない。
+- **地面**（`terrainMaterial.ts`）: `max(groundSpillLux(硬さ), 広場の照度)`。**道路の面**（`streetLights.ts farLight`）: 広場の照度がその道路の平均（`FAR_LUX`）に足りない分だけを、どの距離でも足す（灯の近くは光だまりが平均くらいを受け持つので、合わせて広場の照度くらい）。幹線（23〜25 lx）は変わらず、歩道（7.4 lx）・細い道・広場の地形が上がる。首都高の床版（porous）には足さない。
+- **壁**（`facade.ts`、近くと遠景）: `max(街灯と店の光, 広場の照度 × exp(−h / 6 m))`（`STATION_WALL_FALLOFF_M`、仮定: 上屋・入口・店の窓が照らすのは 1 階 4〜6 m）。和ではなく大きい方にしたのは、広場に面した店の壁は自分の窓か上屋で照らされ二重にはならないのと、和だと白い店の壁の足元が閾値を超えるため。
+- **1 階の灯り**: 広場の照度が `PLAZA_FLOOR_LIT_LUX` 5 lx 以上（点から terminal 約 290 m・major 約 210 m・general 約 70 m まで）の建物の 1 階（足の規則の下駄 y < 0 は除く）は、夜の間ずっと店と同じ白い灯りで窓が点く（駅のコンコース・入口・広場に面した店は遅くまで開いている、という仮定）。灯が点いている間だけ（`lampLight` が 0 の昼と `streetLights.enabled = false` では点けず、昼のガラスも前と同じ）。店の営業時間（`litShare`）は見ないので、深夜 1:30 でも点いたまま（仮定）。
+- 費用: シェーダーの uniform 配列 1 つ（近い 4 つの広場、x・z・半径・照度）を 1 フレーム 1 回書き（`StationPlazas.update`、駅の点の地元座標はフレームが変わった時だけ計算し直すので再アンカーで遅れない）、断片ごとに距離 4 つと max。ライトの一覧もパスも増やしていない。オフラインのデータも足していない。
+- ブルーム（`tests/nightSpill.test.ts`）: 夜の露出で、白い壁（店も全部点灯）の足元と、白い面の地面を広場の照度で照らしても、どの種類でも閾値 0.55 の下（0.51、柔らかい膝 0.36 からの中）。道路の面では、持ち上げは平均を広場の照度にするだけで、灯の真下の光だまりの山にはその差（20 − 平均、幹線は 0）が乗る。白い区画線は前から灯の真下で閾値を超えうる（幹線の平均 25 lx で 0.57）ので、そこは確かめていない。前後の画面で灰色 97 % 以上の画素の割合は 5 枚とも同じ（0.001〜0.30 %）。
+- テスト: `tests/stationLight.test.ts`（駅の種類、JIS の範囲の中、広場の形、千葉の 105 m と東京の 212 m、地面は街灯より暗くならない、壁は大きい方、1 階が点く範囲、近い 4 つの選び方）、`tests/nightSpill.test.ts` の閾値、`tests/log.test.ts`（ログ `station_plazas_set`）。
+- 前後（sRGB の箱の平均、夜 19:30、[^plaza-run]）:
+
+| 視点                                                                | 場所                                 | 前                      | 後                      |
+| ------------------------------------------------------------------- | ------------------------------------ | ----------------------- | ----------------------- |
+| chiba-station.night--plaza-foot（新設）                             | 手前の広場の地面（地形）             | 39, 36, 33              | 81, 74, 64              |
+|                                                                     | 奥の広場の地面                       | 47, 41, 37              | 103, 91, 79             |
+|                                                                     | 駅ビル（カーテンウォール）の 1〜2 階 | 10, 11, 11              | 26, 26, 27              |
+|                                                                     | 右の車道                             | 51, 46, 43              | 57, 52, 48              |
+| chiba-station.night--station-east-plaza                             | 駅ビルの足元                         | 21, 19, 19              | 46, 43, 41              |
+|                                                                     | 奥の広場の地面 / 手前の車道（幹線）  | 51, 46, 42 / 51, 46, 43 | 90, 81, 73 / 50, 45, 42 |
+| reference.night--plaza-oblique                                      | ロータリーのまわり                   | 43, 39, 37              | 65, 59, 54              |
+| tokyo-station.night--marunouchi-plaza（新設、東京駅の点から 212 m） | 手前の歩道                           | 127, 113, 100           | 158, 142, 126           |
+|                                                                     | 広場の奥の建物の 1 階                | 23, 21, 19              | 42, 39, 37              |
+|                                                                     | 車道（幹線）                         | 59, 52, 46              | 同じ                    |
+| marunouchi.night--marunouchi-3chome（駅から外れた通り）             | 画面全体                             | 68, 62, 58              | 同じ                    |
+
+千葉の広場の地面は 2 倍前後になり、幹線の車道は変わらない（持ち上げるだけなので）。丸の内三丁目（有楽町の点から約 200 m・東京駅から約 480 m、駅と反対を向く）は画面全体で同じ。これは「半径の外と、街灯がもう広場の照度に近い所は変わらない」ことを示すだけで、東京駅の 350 m の内の広場でない通りは明るくなる（その視点表の夜の画面は変わる）。昼（chiba-station.day--plaza-foot・tokyo-station.day--marunouchi-plaza）は前後で雲と雑音の他は同じ（画面全体 124,132,141 → 121,132,142、128,142,156 → 128,143,157。1 階の灯りを灯に結ぶ前の版では昼の 1 階のガラスが変わりうると、助言のレビューで指摘を受けて直した後に撮った）。夜の後の画面は灯に結ぶ前の版で撮った（夜は灯が点いているので同じ式）。
+
+- 残る課題: 千葉駅ビルはカーテンウォール（金属 0.65・ガラス）で拡散をほとんど受けず、1 階もピロティ（モノレールの駅の下）で、壁は 10 → 26 にしかならない。写真の白いタイルの壁の 4 倍には遠い（照度を上げても他の白い壁が飛ぶだけなので上げていない）。東京駅の丸の内駅舎はランドマークのモデルで、この規則の壁の光も 1 階の灯りも受けない（ランドマークのマテリアルは触っていない）。広場の形は OSM の面（amenity=bus_station、highway=pedestrian の面、タクシー乗り場）を読めば正確になるが、ゲームはそれを読み込んでおらず、抽出もこの checkout に無い。上屋・高所照明の柱や灯具そのものは描いていない（光だけ）。壁の向き（広場に面しているか）は見ていない。広場の無い乗換駅（八丁堀・水道橋など、JR と地下鉄）や operator 不明の駅（地下鉄の駅も混じる）も円で照らす。station-east-plaza の視点は広場の外（点から約 300 m）から見るのでほとんど変わらない。見るなら plaza-foot と plaza-oblique。撮影の落とし穴: マシンが混んでいる（load average 50 前後）と、千葉の視点が昼の雨の俯瞰（タイトル画面）で撮れることがある（同じ JSON は夜・置いたカメラと書く）。上 40 px の明るさで見分けて撮り直した（chiba-station は 3〜4 回目で撮れた）。
+
+[^jis-z9110-plaza]: 交通関係広場の照度（駅前広場・空港広場（交通量大）10〜75 lx、駅前広場（一般）2〜30 lx）
+
+[^plaza-run]: 駅前広場の光の前後
