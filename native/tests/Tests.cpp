@@ -23,6 +23,7 @@
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Seasons.hpp"
+#include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include <unistd.h>
 
@@ -3451,6 +3452,21 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
     require(changed && changed->tree == ginkgo,
             "a tree's kind in City::trees is the kind its Placement carries");
 }
+// PLATEAU's ellipsoidal heights come down by the geoid of data/geoid.json, as the Web's geoid.ts:
+// 東京駅 36.6 m, 千葉駅 34.8 m (EGM2008, the grid's bilinear mean), not one Tokyo constant (36.9 m)
+// that sank 千葉市中央区's buildings 2 m into the DEM.
+void checkGeoid(const fs::path& root) {
+    const auto geoid = Geoid::read(root / "data" / "geoid.json");
+    const double tokyo = geoid.undulation(35.681236, 139.767125);
+    const double chiba = geoid.undulation(35.613734, 140.112533);
+    require(std::abs(tokyo - 36.61) < .05 && std::abs(chiba - 34.83) < .05,
+            "the geoid grid gives 東京駅 36.6 m and 千葉駅 34.8 m");
+    require(std::abs(Geoid{}.undulation(35.6, 140.1) - rules::GEOID_FALLBACK) < 1e-6,
+            "without the grid the undulation is the Web's GEOID_FALLBACK");
+    const double edge = geoid.undulation(geoid.lat0 + geoid.dLat * (geoid.nLat - 1) + 1, geoid.lon0 - 1);
+    require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
+            "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
+}
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -3540,6 +3556,7 @@ int main(int argc, char** argv) try {
     checkSeasons();
     checkTide();
     checkTreeKinds(catalog);
+    checkGeoid(root);
     checkSizes();
     checkOptics(root);
     checkBlur();

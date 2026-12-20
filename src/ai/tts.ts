@@ -1,7 +1,13 @@
-import { warn } from "../log";
+import { log, warn } from "../log";
 import { getLocale, type Locale } from "../i18n";
+import { readableJapanese, splitForTts } from "./ttsText";
 
-/** Japanese uses sanoTTS-jp; English and Mandarin use sanoTTS, all in the same Worker. */
+export { normalizeForTts, numberToKanji, readableJapanese, splitForTts } from "./ttsText";
+
+/**
+ * Japanese uses chibi-tts (sanoTTS-jp where it cannot load); English and Mandarin use sanoTTS, all
+ * in the same Worker.
+ */
 type Pcm = { pcm: Float32Array; sampleRate: number };
 
 /**
@@ -15,6 +21,13 @@ export type VoiceOutput = {
 };
 /** Asked when the line starts playing (it may wait in the queue), so the speaker is free then. */
 export type VoiceFrom = () => VoiceOutput | null;
+
+/**
+ * Who speaks a Japanese line, as chibi-tts's two voices: mio (a woman: the navi, the TV, the
+ * operator, women in the street) or yamato (a man: the police, men in the street). The sanoTTS-jp
+ * fallback and the English and Mandarin voices have one voice each and ignore it.
+ */
+export type Speaker = "mio" | "yamato";
 
 export class Voice {
   private worker: Worker | null = null;
@@ -49,7 +62,13 @@ export class Voice {
             message?: string;
             pcm?: Float32Array;
             sampleRate?: number;
+            engine?: string;
           };
+          const isFallback = msg.type === "fallback";
+          if (isFallback) {
+            warn("tts_chibi_unavailable", { error: msg.message ?? "" });
+            return;
+          }
           const isReady = msg.type === "ready" && msg.locale !== undefined;
           if (isReady && msg.locale) {
             const resolve = this.initialising.get(msg.locale);
@@ -59,6 +78,7 @@ export class Voice {
               this.ready.delete(msg.locale);
               warn("tts_init_failed", { error: msg.message ?? "" });
             }
+            if (msg.ok) log("tts_ready", { locale: msg.locale, engine: msg.engine ?? "sanotts" });
             resolve?.(Boolean(msg.ok));
             return;
           }
@@ -124,14 +144,14 @@ export class Voice {
     this.queue = Promise.resolve();
   }
 
-  /** Speak a line (queued after anything already speaking), from `from` when given. */
-  speak(text: string, from?: VoiceFrom, locale: Locale = getLocale()): void {
+  /** Speak a line (queued after anything already speaking), from `from` when given, by `speaker`. */
+  speak(text: string, from?: VoiceFrom, locale: Locale = getLocale(), speaker: Speaker = "mio"): void {
     const isDisabled = !this.enabled;
     if (isDisabled) return;
     const generation = this.generation;
     const sentences = speechChunks(text, locale);
     for (const s of sentences) {
-      const synth = this.synth(s, locale);
+      const synth = this.synth(s, locale, speaker);
       this.queue = this.queue.then(async () => {
         const pcm = await synth;
         const isCurrent = generation === this.generation && this.enabled;
@@ -140,13 +160,13 @@ export class Voice {
     }
   }
 
-  private async synth(text: string, locale: Locale): Promise<Pcm | null> {
+  private async synth(text: string, locale: Locale, speaker: Speaker): Promise<Pcm | null> {
     const isReady = await this.enable(locale);
     if (!isReady) return null;
     const id = ++this.seq;
     return new Promise((resolve) => {
       this.pending.set(id, { locale, resolve });
-      this.worker?.postMessage({ type: "synth", id, text, locale });
+      this.worker?.postMessage({ type: "synth", id, text, locale, voice: speaker });
     });
   }
 
@@ -174,12 +194,10 @@ export class Voice {
   }
 }
 
-const DIGITS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-
 /** Limits each multilingual synthesis to a short sentence, keeping decimals and words intact. */
 export function speechChunks(text: string, locale: Locale): string[] {
   const isJapanese = locale === "ja";
-  if (isJapanese) return splitForTts(normalizeForTts(text));
+  if (isJapanese) return splitForTts(readableJapanese(text));
   const sentences = text.normalize("NFKC").match(/(?:[^.!?。！？]|(?<=\d)\.(?=\d))+[.!?。！？]*/gu) ?? [];
   const chunks: string[] = [];
   const limit = 100;
@@ -195,72 +213,4 @@ export function speechChunks(text: string, locale: Locale): string[] {
     if (hasText) chunks.push(sentence);
   }
   return chunks;
-}
-
-/** 0 ≤ n < 1e12 → kanji numerals (e.g. 1250 → 千二百五十). */
-export function numberToKanji(n: number): string {
-  if (n === 0) return "零";
-  const small = (v: number) => {
-    let out = "";
-    for (const [unit, value] of [
-      ["千", 1000],
-      ["百", 100],
-      ["十", 10],
-    ] as const) {
-      const d = Math.floor(v / value) % 10;
-      if (d > 0) out += (d === 1 ? "" : DIGITS[d]) + unit;
-    }
-    return out + DIGITS[v % 10];
-  };
-  let out = "";
-  for (const [unit, value] of [
-    ["億", 1e8],
-    ["万", 1e4],
-  ] as const) {
-    const part = Math.floor(n / value) % 10000;
-    if (part > 0) out += small(part) + unit;
-  }
-  return out + small(n % 10000);
-}
-
-const UNIT_READINGS: Array<[RegExp, string]> = [
-  [/km\/h/gi, "キロ"],
-  [/km/gi, "キロメートル"],
-  [/(\d)\s*m(?![a-z])/gi, "$1メートル"],
-  [/°C|℃/g, "度"], // NFKC turns ℃ into °C
-  [/%/g, "パーセント"],
-  [/〜|~/g, "から"],
-];
-
-/** Make text pronounceable by sanoTTS-jp: kanji numerals, unit words, no Latin/emoji. */
-export function normalizeForTts(text: string): string {
-  let s = text.normalize("NFKC");
-  for (const [re, rep] of UNIT_READINGS) s = s.replace(re, rep);
-  s = s.replace(
-    /(\d+)\.(\d+)/g,
-    (_, a: string, b: string) =>
-      `${numberToKanji(Number(a))}点${[...b].map((d) => (d === "0" ? "零" : DIGITS[Number(d)])).join("")}`,
-  );
-  s = s.replace(/\d+/g, (d) => numberToKanji(Number(d)));
-  // Latin words and symbols are dropped silently by the engine; remove them explicitly.
-  s = s
-    .replace(/[A-Za-z]+/g, "")
-    .replace(/[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、。！？!?「」\s]/gu, "");
-  return s.replace(/\s+/g, " ").trim();
-}
-
-/** Sentence chunks below the engine's 512-byte input limit. */
-export function splitForTts(text: string): string[] {
-  const parts = text.match(/[^。！？!?]+[。！？!?]?/g) ?? [];
-  const out: string[] = [];
-  const encoder = new TextEncoder();
-  for (const p of parts.map((x) => x.trim()).filter(Boolean)) {
-    let rest = p;
-    while (encoder.encode(rest).length > 480) {
-      out.push(rest.slice(0, 150));
-      rest = rest.slice(150);
-    }
-    out.push(rest);
-  }
-  return out;
 }

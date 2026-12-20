@@ -1,3 +1,4 @@
+#include "Atlas.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
 #include <iostream>
@@ -6,6 +7,15 @@ using namespace tokyo;
 
 namespace {
 constexpr int timeLimit = 3000;
+
+// Which play region (playArea.ts PLAY_REGIONS) a departure lies in.
+int regionOf(const Place& place) {
+    const auto geo = unproject(place.p);
+    for (size_t i = 0; i < std::size(atlas::PLAY_REGIONS); ++i)
+        if (atlas::inBox(atlas::PLAY_REGIONS[i].box, geo.lat, geo.lon))
+            return int(i);
+    return -1;
+}
 
 struct Trip {
     double distance;
@@ -68,11 +78,16 @@ void measureOfflineRoutes(const Catalog& catalog) {
     Json rows = Json::array();
     int arrivals = 0, handovers = 0, violations = 0;
     const int places = int(catalog.starts.size());
+    int pairs = 0;
     for (int from = 0; from < places; ++from) {
         for (int to = 0; to < places; ++to) {
+            // Why within one region: 千葉駅 is 30 km from 東京駅, past the time limit, and no road
+            // between the regions is bundled (the boxes leave out 浦安 … 習志野, playArea.ts).
             const bool same = from == to;
-            if (same)
+            const bool apart = regionOf(catalog.starts[from]) != regionOf(catalog.starts[to]);
+            if (same || apart)
                 continue;
+            ++pairs;
             const auto t = travel(catalog, from, to);
             arrivals += t.arrived;
             handovers += t.handedBack;
@@ -95,7 +110,7 @@ void measureOfflineRoutes(const Catalog& catalog) {
                          {"handovers", handovers},  {"unfinished", unfinished},  {"tickets", violations},
                          {"trips", std::move(rows)}};
     std::cout << report.dump() << '\n';
-    require(count > 0 && count == places * (places - 1), "all distinct pairs are covered");
+    require(count > 0 && count == pairs, "all distinct pairs within a region are covered");
     require(unfinished == 0 && violations == 0, "a trip must arrive or hand back without a violation");
     for (const auto& t : report.at("trips"))
         require(t.at("speedMps") < .01f, "every trip ends at rest");

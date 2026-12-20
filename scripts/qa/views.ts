@@ -489,6 +489,11 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
     );
     if (held.error) throw new Error(held.error);
   } else await evaluateWithin(b, "__game.debug.signals.release()");
+  // The 踏切 held in a phase (state.crossingPhase), or running on the game's clock.
+  await evaluateWithin(
+    b,
+    `__game.debug.crossings?.force(${JSON.stringify(view.state?.crossingPhase ?? null)}) ?? null`,
+  );
   const car = await evaluateWithin<Vec3>(
     b,
     "(() => { const p = __game.vehicle.position(); return { x: p.x, y: p.y, z: p.z }; })()",

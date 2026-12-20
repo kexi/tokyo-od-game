@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <set>
 #include <string_view>
@@ -238,7 +239,48 @@ void checkRegions(const Catalog& catalog) {
         const auto* town = catalog.town(project(station.lon, station.lat));
         require(inPlayRegions(station.lat, station.lon) && town && town->ward == station.ward,
                 "a station of another region to start at is in a town of its ward");
+        // The departure list (X, the API's warp start) holds it too, at the Web's point.
+        const auto listed = std::find_if(catalog.starts.begin(), catalog.starts.end(),
+                                         [&](const Place& p) { return p.name == station.name; });
+        require(listed != catalog.starts.end() && listed->category == "station" &&
+                    distance(listed->p, project(station.lon, station.lat)) < .01f &&
+                    listed->alias == station.ward,
+                "a station of another region to start at is in the departure list at the Web's point");
     }
+    // The first nine keep their numbers (the save's start, the scenarios' warp start).
+    require(catalog.starts.size() == 9 + std::size(START_STATIONS) && catalog.starts[8].name == "芝公園",
+            "the other regions' stations come after the nine listed departures");
+    // request.schema.json's `start` (warp, route) reaches the last departure and no further.
+    const auto request = readJson(catalog.root / "schemas" / "request.schema.json");
+    int bounds = 0, points = 0;
+    const std::function<void(const Json&)> visit = [&](const Json& node) {
+        if (node.is_object()) {
+            const auto start = node.find("start");
+            const bool isStart = start != node.end() && start->is_object() && start->contains("maximum");
+            if (isStart) {
+                require(start->at("maximum").get<int>() == int(catalog.starts.size()) - 1,
+                        "the request schema's start index stops at the last departure");
+                ++bounds;
+            }
+            // Its lat and lon (warp, route) reach wherever the start map can pan: every play region.
+            const auto lat = node.find("lat"), lon = node.find("lon");
+            const bool isPoint = isStart && lat != node.end() && lon != node.end() && lat->is_object() &&
+                                 lon->is_object() && lat->contains("maximum") && lon->contains("maximum");
+            if (isPoint) {
+                require(lat->at("minimum").get<double>() <= PAN_BOX.minLat &&
+                            lat->at("maximum").get<double>() >= PAN_BOX.maxLat &&
+                            lon->at("minimum").get<double>() <= PAN_BOX.minLon &&
+                            lon->at("maximum").get<double>() >= PAN_BOX.maxLon,
+                        "the request schema's lat and lon hold the start map's pan box");
+                ++points;
+            }
+        }
+        if (node.is_structured())
+            for (const auto& child : node)
+                visit(child);
+    };
+    visit(request);
+    require(bounds == 2 && points == 2, "the request schema bounds start and the point in warp and route");
 }
 
 void checkSearch() {

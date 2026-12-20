@@ -261,6 +261,8 @@ endforeach()
 foreach(key DECK_SIDEWALK DECK_DEPTH BANK_TOL)
     decimal(${key} shores "const ${key} = ([0-9]+[.][0-9]+);")
 endforeach()
+# The geoid undulation without data/geoid.json (Tiles.cpp Geoid), the Tokyo-area mean.
+decimal(GEOID_FALLBACK config "export const GEOID_FALLBACK = ([0-9]+[.][0-9]+);")
 # Use the same public endpoints and station ID. No alternate credentials or proxy.
 foreach(item latestTime toeiBus tokyoStation)
     string(REGEX MATCH "${item}: \"([a-zA-Z0-9_.:/?-]+[a-zA-Z0-9_.:/?=-]*)\"" found "${config}")

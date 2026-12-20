@@ -283,7 +283,7 @@ string Game::openLink(const Link& link) {
         place.p = project(link.at->lon, link.at->lat);
         const auto* town = catalog.town(place.p);
         if (!town) {
-            say("23区の外の地点は開けません", true);
+            say("遊べる範囲の外の地点は開けません", true);
             return "outside";
         }
         place.name = !link.name.empty() ? link.name : town->name;

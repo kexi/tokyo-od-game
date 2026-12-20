@@ -38,13 +38,13 @@ open 'tokyo-open-drive://route?q=東京駅&time=night&weather=rain'
 open 'tokyo-open-drive://?start=35.6717,139.7650'
 ```
 
-| リンク                                    | 動き                                                                                                   |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `start?q=名前`                            | 検索の最初の候補（今いる所から近い順）から出発します。タイトル画面ではタイトルのまま出発地だけ変えます |
-| `start?lat=…&lon=…`、`start?at=緯度,経度` | その地点から出発します。`name=` で表示名を付けられます。23 区の外は開きません                          |
-| `route?q=名前`、`route?lat=…&lon=…`       | 目的地にして案内します。タイトル画面なら走り始めます                                                   |
-| `?start=緯度,経度`                        | Web 版の共有リンク（`?start=`）の `https://…/tokyo-od-game/` を `tokyo-open-drive://` に替えた形       |
-| `open`                                    | アプリを前に出すだけです                                                                               |
+| リンク                                    | 動き                                                                                                      |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `start?q=名前`                            | 検索の最初の候補（今いる所から近い順）から出発します。タイトル画面ではタイトルのまま出発地だけ変えます    |
+| `start?lat=…&lon=…`、`start?at=緯度,経度` | その地点から出発します。`name=` で表示名を付けられます。遊べる範囲（23 区・千葉市中央区）の外は開きません |
+| `route?q=名前`、`route?lat=…&lon=…`       | 目的地にして案内します。タイトル画面なら走り始めます                                                      |
+| `?start=緯度,経度`                        | Web 版の共有リンク（`?start=`）の `https://…/tokyo-od-game/` を `tokyo-open-drive://` に替えた形          |
+| `open`                                    | アプリを前に出すだけです                                                                                  |
 
 - どのリンクにも `time=morning|day|dusk|night|now`（朝・昼・夕方・夜・東京の現在時刻）と `weather=clear|drizzle|rain|amedas` を付けられます。
 - どの Web ページからでも開けるため、リンクでできるのは出発地・目的地・時刻・天気の変更だけです。ファイルの書き出しや AI 操作のソケットは開きません。事故の通報中と駐車違反の対応中は開かずにその旨を表示します。
@@ -139,19 +139,19 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 ## 検査
 
-| コマンド                      | 調べること                                                               |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車 |
-| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                |
-| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                       |
-| `just measure-offline-routes` | 同梱道路での全 72 経路の到着・操作返却、未完了と違反の検査               |
-| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                             |
-| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                            |
-| `just check-mac-optics`       | 夜・運転席・昼のブルームの画素（Metal で撮るので ctest の外）            |
-| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査     |
-| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化        |
-| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                       |
-| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる         |
+| コマンド                      | 調べること                                                                        |
+| ----------------------------- | --------------------------------------------------------------------------------- |
+| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車          |
+| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                         |
+| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                                |
+| `just measure-offline-routes` | 同梱道路で同じ地域の全経路（23 区の 72 経路）の到着・操作返却、未完了と違反の検査 |
+| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                                      |
+| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                                     |
+| `just check-mac-optics`       | 夜・運転席・昼のブルームの画素（Metal で撮るので ctest の外）                     |
+| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査              |
+| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化                 |
+| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                                |
+| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる                  |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 
@@ -198,7 +198,11 @@ just check-mac-routes
 just check-mac-weather
 just record-mac-views
 just shoot-mac-views
+just record-mac-chiba
+just check-mac-chiba
 ```
+
+`record-mac-chiba` / `check-mac-chiba` は千葉駅（出発地の 10 番目、`warp` の `start: 9`）から千葉県庁まで自動運転し、千葉駅前大通りの規制速度 40 km/h と道路名を確かめます（[chiba.jsonl](tests/chiba.jsonl)）。`check-mac-departures` の千葉駅もこの地図で走ります。
 
 `check-mac-weather` は銀座往復と市内 8 経路の出発時に天候を設定し、一般車と歩行者を有効にします。合格条件は各経路を 900 秒以内に完走し、接触・違反がなく、到着時に速さが 0.01 m/s 以下、横断歩道から 2.25 m 以上離れていることです。各回の入力と応答は `.qa/mac/weather/` に残ります。地図の保存先を変えた場合は `just check-mac-weather 保存先` で指定できます。
 
