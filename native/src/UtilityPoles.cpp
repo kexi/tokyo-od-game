@@ -298,9 +298,15 @@ class Planner {
                 const auto across = corner ? std::nullopt : offRoadway(centre, out, lateral);
                 const Point p = centre + out * across.value_or(lateral);
                 const float y = city.surfaceHeight(p);
-                const auto why = corner    ? std::optional<Skip>(Skip::Corner)
-                                 : !across ? std::optional<Skip>(Skip::Carriageway)
-                                           : blocked(p, -out, y, s, crossings);
+                // A street whose middle lies outside an undergrounded district still keeps the poles
+                // that would stand inside it off. Why not the Web planner's middle alone: a street here is
+                // cut at every junction (StreetChains.cpp), not where GSI's line ends, so which of its
+                // poles fall in a district would follow how the street happens to be cut.
+                const bool undergrounded = inDistrict(p);
+                const auto why = corner          ? std::optional<Skip>(Skip::Corner)
+                                 : undergrounded ? std::optional<Skip>(Skip::District)
+                                 : !across       ? std::optional<Skip>(Skip::Carriageway)
+                                                 : blocked(p, -out, y, s, crossings);
                 if (why) {
                     first = first.value_or(*why);
                     continue;

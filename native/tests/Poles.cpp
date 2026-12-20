@@ -161,6 +161,15 @@ void checkStreets() {
             "the narrow streets of 丸の内 stand without poles");
     require(planOf(*cityOf({street({0, 0}, {200, 0}, 6)})).poles.size() == 7,
             "while the same street in 高円寺 has them");
+    // A street running north into 丸の内's box from south of it, its middle still outside: the poles
+    // south of the box stand, none inside it.
+    const Point yurakucho = project(139.765, 35.6705);
+    const auto edge = planOf(*cityOf({street({0, 0}, {0, -300}, 4.3f, 3, yurakucho)}, yurakucho));
+    require(!edge.poles.empty() && edge.count(poles::Skip::District) > 0 &&
+                edge.poles.size() + size_t(edge.count(poles::Skip::District)) == 10 &&
+                std::none_of(edge.poles.begin(), edge.poles.end(),
+                             [](const auto& s) { return poles::inDistrict(s.p); }),
+            "a street whose middle lies outside a district keeps no pole inside it");
 
     const auto without = [](void (*change)(Road&)) {
         auto road = street({0, 0}, {300, 0}, 4.3f);
