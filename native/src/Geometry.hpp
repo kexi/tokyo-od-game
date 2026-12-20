@@ -75,9 +75,14 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    // Drawn only from this far off: the far model of something whose near parts end there.
+    float from = 0;
     // A street tree's kind and its own number in [0, 1), for its leaves through the year.
     std::optional<season::TreeKind> tree = std::nullopt;
     float look = 0;
+    // The road an added row was planted beside (City::graph.roads), -1 for a surveyed tree. Read only
+    // by the checks (one species a street); why kept on the prop: the road is known only while planting.
+    int row = -1;
     const string& modelAt(float hour) const;
 };
 struct Chunk {
@@ -104,6 +109,8 @@ struct Scene {
     int trees = 0, treesWithoutModel = 0;
     Point skyCenter;
     Bytes coverage;
+    // Tells one scene from the next, even one built where an old one was freed (TreeDresses).
+    uint64_t serial;
     enum class Usage { Render, Inspect };
     Scene(const City& city, const Catalog& catalog, const Materials& textures, Usage usage = Usage::Render);
     void prepareLighting(const City& city, const Catalog& catalog);
@@ -153,6 +160,7 @@ struct Camera {
 struct Effects {
     int bloom = rules::optics::defaultBloom;     // index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // index into rules::optics::blurModes
+    int lensFlare = rules::optics::defaultFlare; // index into rules::optics::flareModes
 };
 struct Frame {
     Camera camera;
@@ -165,6 +173,8 @@ struct Frame {
     // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
     // rate, not the 0-1 factor above that the spray and the road sheen use.
     float rainMmH = 0;
+    // The tide in metres above the mean water level (Game::tideNow), for the tidal water.
+    float tide = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
     int wipers = 0, indicator = 0;
     // The wiper arms' swing, 0 parked to 1 at the top of the sweep (Driver::wiperSwing).
@@ -176,6 +186,9 @@ struct Frame {
     // Whether this frame may blur at all: at the wheel on the road, not on foot, in a taxi, a replay
     // or a capture's own view (Web: isInCar, and blur.stop() for replays and photos).
     bool blurOn = false;
+    // The share of the way the sun's reading moves towards this frame's measurement (optics::flareSettle,
+    // lensFlare.ts's visibility). 1 writes the raw reading: a capture, a check, a frame of its own.
+    float flareSettle = 1;
     vector<Mat> arrows;
     std::optional<Point> destination;
     Effects effects;
@@ -198,6 +211,22 @@ class Instances {
         return std::count_if(begin(), end(), [](const auto& item) { return !item.second.empty(); });
     }
 };
+// A street tree's instance in its leaves of `day`: tint = (season's colour × its own shade, share of
+// leaves), lights.x = 1 while the leaves hide the fine twigs.
+Object dressed(const Placement& tree, float day);
+// Every street tree's tint and lights for one scene and day, kept by a renderer's frame slot and
+// worked out again only when either changes: colouring each tree in reach every frame cost some
+// 0.2 ms (knowledge/mac-street-tree-seasons.md). Why not in the Scene: it is shared and const, and
+// both renderers' slots read it.
+class TreeDresses {
+    uint64_t scene = 0;
+    float day = -1;
+    vector<std::pair<F4, F4>> dress;
+
+  public:
+    void refresh(const Scene& scene, float day);
+    Object of(size_t prop, const Placement& tree) const;
+};
 void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
-                const Materials& materials);
+                const Materials& materials, TreeDresses* dresses = nullptr);
 } // namespace tokyo

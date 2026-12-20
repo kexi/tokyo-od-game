@@ -931,11 +931,13 @@ Frame Game::view() const {
     const auto now = moment();
     result.hour = now.hour;
     result.day = season::dayOfYear(now.date);
+    result.tide = tideNow();
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom;
     result.effects.motionBlur = prefs.motionBlur;
+    result.effects.lensFlare = prefs.lensFlare;
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
     result.rpm = driver.rpm();

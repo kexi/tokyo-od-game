@@ -1,5 +1,6 @@
 #pragma once
 #include "City.hpp"
+#include "Tide.hpp"
 #include <functional>
 #include <future>
 #include <stop_token>
@@ -25,6 +26,10 @@ struct BusLocation {
 struct Live {
     Weather weather;
     vector<BusLocation> buses;
+    // The tide table's year that was asked for (0 for none) and what came of it: nothing for a
+    // failure, which is kept too so the year is not asked for again (tide.ts tries a year once).
+    int tideYear = 0;
+    std::optional<tide::Table> tide;
 };
 
 class Stream {
@@ -34,7 +39,9 @@ class Stream {
     Stream(const Stream&) = delete;
     Stream& operator=(const Stream&) = delete;
     Survey load(Point center, bool buildings = true);
-    Live live();
+    // The live feeds: AMeDAS and the Toei buses, and the tide table of tideYear unless 0. The
+    // desktop alone calls it; the API never downloads the tide (see knowledge/mac-tide.md).
+    Live live(int tideYear = 0);
     void cancel();
 
   private:

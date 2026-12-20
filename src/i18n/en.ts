@@ -91,6 +91,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.chibaStation": "Chiba Station",
   "place.pref.tokyo": "Tokyo",
   "place.pref.chiba": "Chiba",
   "start.expresswayEntrances": "{operator} entrances",
