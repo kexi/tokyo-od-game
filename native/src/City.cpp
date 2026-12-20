@@ -790,6 +790,16 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         district = t->name;
     Sources source(c, minutes, weekday);
     dayOff = source.weekday == 0 || source.weekday == 6;
+    for (const auto& block : survey.poleRoads)
+        for (const auto& f : block->features) {
+            const bool area = f.kind == Feature::Carriageway || f.kind == Feature::Junction ||
+                              f.kind == Feature::Walk || f.kind == Feature::Island;
+            if (!area || f.rings.empty())
+                continue;
+            const auto box = bounds(f.rings.front());
+            surveyedRoadGrid.add(int(surveyedRoads.size()), box.lo, box.hi);
+            surveyedRoads.push_back({f.kind, f.rings});
+        }
     const auto tile = Tile::at(c, 14);
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)
@@ -833,8 +843,12 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     buildDeckPiers(source.supports);
     buildWalkways();
     buildRetainingWalls();
+    // The 電柱 come before the posts, from what the hour leaves alone: the posts follow the hour's
+    // closures and one-way, and this City is rebuilt round the same centre every 5 minutes. They are
+    // planned against no posts (an empty StreetPlan); the posts keep off them instead (StreetPlan.cpp).
+    auto utility = poles::plan(*this, StreetPlan{}, poles::PLAN_RADIUS);
     // Traffic controls must keep their sites when optional shopfronts change.
-    street = planStreet(*this, catalog);
+    street = planStreet(*this, catalog, std::move(utility));
     for (const auto p : street.signalIslands) {
         Ring ring;
         constexpr int sides = 16;
@@ -844,9 +858,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         surfaces.add(int(polygons.size()), box.lo, box.hi);
         polygons.push_back({Feature::Island, {std::move(ring)}});
     }
-    // After the signals, signs, lamps and guide boards keep their sites, before the kerbside fills in
-    // round them.
-    poles::install(*this, poles::PLAN_RADIUS);
+    // Stood after the posts took their sites round them, before the kerbside fills in round both.
+    poles::install(*this);
     kerbside::furnish(*this, catalog);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
@@ -904,6 +917,20 @@ std::optional<Feature::Kind> City::surfaceAt(Point p) const {
             hit = area.kind;
     });
     return hit;
+}
+bool City::surveyedRoadway(Point p) const {
+    bool road = false, walk = false;
+    surveyedRoadGrid.visit(p, 0, [&](int i) {
+        const auto& area = surveyedRoads[size_t(i)];
+        bool contained = false;
+        for (const auto& ring : area.rings)
+            contained ^= inside(p, ring);
+        if (!contained)
+            return;
+        const bool paved = area.kind == Feature::Walk || area.kind == Feature::Island;
+        (paved ? walk : road) = true;
+    });
+    return road && !walk;
 }
 bool City::onSidewalk(Point p) const {
     const auto area = surfaceAt(p);

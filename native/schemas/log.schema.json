@@ -353,6 +353,10 @@
     "vectors": {
       "type": "integer"
     },
+    "poleRoads": {
+      "type": "integer",
+      "description": "PLATEAU road tiles over the inner 5x5 the utility poles read the carriageway from (survey_loaded)."
+    },
     "dem": {
       "type": "integer"
     },

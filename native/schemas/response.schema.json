@@ -1555,14 +1555,30 @@
         },
         "bare": {
           "type": "array",
-          "description": "Every station of the streets walked one by one that took no pole, as [x cm, z cm, seed, reason, cm PLATEAU's 車道部 moved the foot that met the reason], the reason indexing the keys of skipped in their order.",
+          "description": "Every station of the streets walked one by one that took no pole, as [x cm, z cm, seed, reason, cm PLATEAU's 車道部 moved the foot that met the reason], the reason one of the keys of skipped.",
           "items": {
             "type": "array",
             "minItems": 5,
             "maxItems": 5,
-            "items": {
-              "type": "integer"
-            }
+            "items": [
+              { "type": "integer" },
+              { "type": "integer" },
+              { "type": "integer", "minimum": 0 },
+              {
+                "enum": [
+                  "arterial",
+                  "district",
+                  "bridge",
+                  "carriageway",
+                  "corner",
+                  "clearance",
+                  "crosswalk",
+                  "building",
+                  "deck"
+                ]
+              },
+              { "type": "integer" }
+            ]
           }
         }
       },

@@ -37,10 +37,6 @@ bool sameLine(const Road& a, const Road& b) {
 float poleWidth(const Road& r) {
     return std::max(r.envelope(), r.fitted ? r.originalWidth : r.width);
 }
-bool roadwayAt(const City& city, Point p) {
-    const auto surface = city.surfaceAt(p);
-    return surface == Feature::Carriageway || surface == Feature::Junction;
-}
 
 bool before(Point a, Point b) {
     return a.x < b.x || (a.x == b.x && a.z < b.z);
@@ -229,11 +225,15 @@ class Planner {
     // How far out of the street's centre the foot stands: POLE_SETBACK behind the edge of the
     // carriageway the GSI 幅員 gives, or behind PLATEAU's 車道部 where that reaches farther (the way the
     // Web edition's lamps and sign posts move out onto a 歩道 within REACH_OUT, kerbLine.ts), or no foot
-    // if it reaches farther still. Why not skip a foot PLATEAU puts on the carriageway: PLATEAU's road
-    // tiles are read only round the City's centre (Stream::load, as the Web edition reads them), so a
-    // rebuilt City would drop or raise whole rows of poles where its tiles begin; moved, they stay.
+    // if it reaches farther still. The 車道部 is read from the inner 5×5 road tiles (survey.poleRoads),
+    // which reach 992 m or more round the centre, past every pole drawn (PLAN_RADIUS + recentreDistance),
+    // so a City rebuilt round a centre the car reached reads the same under each of them. Why not the
+    // City's own surfaces: they hold the inner nine tiles alone (497 m), and the feet beyond would move
+    // out where a rebuilt City first reads them. Why not the GSI 幅員 alone, as the Web planner (which
+    // never reads PLATEAU for its poles): 4 of 10 poles at 浅草 and 6 of 10 at 銀座 would stand on the
+    // 車道部 PLATEAU draws.
     std::optional<float> offRoadway(Point centre, Point out, float lateral) const {
-        const auto roadway = [&](float d) { return roadwayAt(city, centre + out * d); };
+        const auto roadway = [&](float d) { return city.surveyedRoadway(centre + out * d); };
         if (!roadway(lateral))
             return lateral;
         const int steps = int(std::round(float(rules::REACH_OUT) / rules::SCAN_STEP));
@@ -445,13 +445,17 @@ vector<float> poleStations(float length, float spacing, float fromReach, float t
 }
 
 Plan plan(const City& city, const StreetPlan& street, float radius) {
-    return Planner(city, street, radius).build();
+    const auto began = std::chrono::steady_clock::now();
+    auto out = Planner(city, street, radius).build();
+    out.durationUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    return out;
 }
 
-void install(City& city, float radius) {
+void install(City& city) {
     const auto began = std::chrono::steady_clock::now();
     auto& street = city.street;
-    street.utility = plan(city, street, radius);
     street.utilityFrom = street.posts.size();
     // An octagon whose sides touch the pole at the ground: no gap a car's corner slips through, and the
     // walls stay 8 per pole. Why not a round Barrier: the walls already stop every car and walker
@@ -478,7 +482,8 @@ void install(City& city, float radius) {
         skipped[name(Skip(i))] = street.utility.skipped[i];
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
-            .count();
+            .count() +
+        street.utility.durationUs;
     log("utility_poles_placed", {{"poles", street.utility.poles.size()},
                                  {"transformers", transformers},
                                  {"closures", closures},

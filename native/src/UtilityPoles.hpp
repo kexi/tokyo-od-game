@@ -74,6 +74,8 @@ struct Plan {
     // The graph nodes at the start and the end of each street the poles stand along.
     vector<std::array<int, 2>> ends;
     std::array<int, size_t(Skip::Count)> skipped{};
+    // How long plan() took, for utility_poles_placed.
+    int64_t durationUs = 0;
     int count(Skip why) const { return skipped[size_t(why)]; }
 };
 
@@ -90,18 +92,20 @@ vector<float> stations(float length, float spacing);
 // (utilityPoles.ts poleStations()).
 vector<float> poleStations(float length, float spacing, float fromReach, float toReach);
 // The poles of every street that comes within `radius` of the City's centre, a whole street at a time.
-// `street` holds the signals, signs, lamps and guide boards already planned. A street gets the same
-// stations, seeds and equipment whatever the centre, the closures or the PLATEAU fit of the City it is
-// planned in; the fit carries the feet along with the drawn road, and PLATEAU's 車道部, read only round
-// the centre, moves a foot out behind its edge rather than taking it away. Whether a station takes a
-// pole still follows what the City has planned round its centre: the posts and crossings slide a pole
-// along its street (its seed stays), and the buildings and kerb cuts decide whether a foot is free, so a
-// City rebuilt round another centre can gain or lose the odd pole, most of them where it first reads
-// PLATEAU's 車道部 and the foot moved out behind it meets a building (knowledge/utility-poles.md).
+// `street` holds the posts a pole keeps FURNITURE_CLEARANCE off, as the Web planner's `furniture`. The
+// City passes none: its posts follow the hour (closures, one-way and stops), so they are planned after
+// the poles and keep off them instead (StreetPlan.cpp freePost, knowledge/utility-poles.md). A street
+// gets the same stations, seeds and equipment whatever the centre, the hour or the PLATEAU fit of the
+// City it is planned in; the fit carries the feet along with the drawn road, and PLATEAU's 車道部, read
+// from the 5×5 road tiles round the centre (City::surveyedRoadway), moves a foot out behind its edge
+// rather than taking it away. Whether a station takes a pole still follows what the City has round its
+// centre: the buildings, kerb cuts and crossings decide whether a foot is free, so a City rebuilt round
+// another centre can gain or lose the odd pole, and its fit, made over the inner nine tiles alone, can
+// carry a foot a few decimetres along with the road it draws (knowledge/utility-poles.md).
 Plan plan(const City& city, const StreetPlan& street, float radius);
-// Plans the poles of `city` into city.street, each a post of kind "utilityPole" (so the kerbside and
-// the street trees keep off it and the street audit sees it) and a wall round its foot, and logs
-// utility_poles_placed.
-void install(City& city, float radius);
+// Stands the poles planStreet() took into city.street (its `utility`): each a post of kind "utilityPole"
+// (so the kerbside and the street trees keep off it and the street audit sees it) and a wall round its
+// foot, and logs utility_poles_placed.
+void install(City& city);
 } // namespace poles
 } // namespace tokyo

@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-# 電柱 at 高円寺 and 浅草 (residential streets) and 丸の内 (undergrounded): the responses and the log
-# match their schemas, the poles keep the street audit's zero conditions, and a City rebuilt 240 m east
-# of 高円寺 (few PLATEAU roads) or of 銀座 (PLATEAU's roads all round) keeps the poles both plan.
+# 電柱 at 高円寺, 銀座 and 浅草 (residential streets) and 丸の内 (undergrounded): the responses and the
+# log match their schemas, the poles keep the street audit's zero conditions, a City rebuilt round the
+# same centre at another hour or weekday (other closures, one-way and stops) plans every pole where it
+# stood, and a City rebuilt 240 m east of 高円寺 (few PLATEAU roads) or of 銀座 (PLATEAU's roads all
+# round) keeps the poles both plan.
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FATAL ANY)
 # The fewest poles each residential site had within 400 m when first recorded, less a margin for the
@@ -9,19 +11,22 @@ execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FA
 set(MIN_koenji 420)
 set(MIN_asakusa 420)
 # Poles within NEAR (cm) of both centres stand where both Cities read the same PLATEAU road tiles
-# (the inner 3×3 reach 497 m) and the same posts: none may change. Within FAR, still planned by both
-# (the plan's 710 m), one City may read PLATEAU's 車道部 where the other does not: a foot moves out
-# behind it, or finds a building there. AHEAD is the band the car drives into: within NEAR of the new
-# centre and FAR of the old, where the new City reads PLATEAU tiles the old one did not. MOVED, LOST
-# and GAINED bound each comparison, in % of the poles both hold (knowledge/utility-poles.md).
+# (the inner 3×3 reach 497 m): none may change. Within FAR, still planned by both (the plan's 710 m),
+# both read the same 車道部 under every pole (the poles' 5×5 road tiles reach 992 m), but only one City
+# fits its streets to PLATEAU there (the inner 3×3) and carries the feet along with the fitted road,
+# mostly by under a metre; the buildings (the nearest 24 files) and the crossings can still take a
+# station or slide a pole. AHEAD is the band the car drives into: within NEAR of the new centre and FAR
+# of the old. MOVED, LOST and GAINED bound each comparison, in % of the poles both hold, with room over
+# what 銀座 measured when the 5×5 came in (moved 17 % / 15 %, lost 0 % / 0.9 %, gained 0.3 % / 1.1 %),
+# knowledge/utility-poles.md.
 set(NEAR 47000)
 set(FAR 70000)
-set(FAR_MOVED 30)
-set(FAR_LOST 6)
-set(FAR_GAINED 6)
-set(AHEAD_MOVED 30)
-set(AHEAD_LOST 5)
-set(AHEAD_GAINED 5)
+set(FAR_MOVED 20)
+set(FAR_LOST 2)
+set(FAR_GAINED 2)
+set(AHEAD_MOVED 20)
+set(AHEAD_LOST 1)
+set(AHEAD_GAINED 1)
 file(STRINGS "${RESULTS}" rows ENCODING UTF-8)
 set(seen "")
 foreach(row IN LISTS rows)
@@ -67,10 +72,23 @@ foreach(row IN LISTS rows)
     set(center_${site} ${cx} ${cz})
     list(APPEND seen ${site})
 endforeach()
-foreach(site koenji koenji-east ginza ginza-east asakusa marunouchi)
+foreach(site koenji koenji-8 koenji-sun-22 koenji-13 koenji-east ginza ginza-tue-8 ginza-east asakusa marunouchi)
     if(NOT site IN_LIST seen)
         message(FATAL_ERROR "No street audit for ${site}")
     endif()
+endforeach()
+
+# The hour: the City is rebuilt round the same centre every 5 minutes (Platform.cpp), so every pole of
+# the whole plan, not only those near the centre, stands where it stood, with the same seed.
+foreach(pair koenji:koenji-8 koenji:koenji-sun-22 koenji:koenji-13 ginza:ginza-tue-8)
+    string(REPLACE ":" ";" pair "${pair}")
+    list(GET pair 0 first)
+    list(GET pair 1 second)
+    list(LENGTH sites_${first} count)
+    if(NOT sites_${first} STREQUAL sites_${second})
+        message(FATAL_ERROR "A City rebuilt at ${first}'s centre at another hour (${second}) moves utility poles")
+    endif()
+    message(STATUS "${second} against ${first}: all ${count} utility poles where they stood")
 endforeach()
 
 file(STRINGS "${LOG}" placed REGEX "\"event\":\"utility_poles_placed\"")

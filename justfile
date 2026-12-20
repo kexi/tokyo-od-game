@@ -115,13 +115,13 @@ check-mac-streets tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
 
-# 電柱の検査（高円寺・浅草・丸の内）に必要な公開地図を取得し、配置結果と撮影を記録する
+# 電柱の検査（高円寺・銀座・浅草・丸の内）に必要な公開地図（柱が読む 5×5 の PLATEAU 道路タイルを含む）を取得し、配置結果と撮影を記録する
 record-mac-poles tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/poles.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/poles-live >.qa/mac/poles-live.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles-live.jsonl -DLOG=.qa/mac/poles-live/latest.jsonl -P native/tests/CheckPoles.cmake
 
-# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直しの不変を検査し、撮影する
+# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査し、撮影する
 check-mac-poles tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/poles.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles >.qa/mac/poles.jsonl

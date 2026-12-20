@@ -31,6 +31,19 @@ std::unique_ptr<City> cityOf(vector<Road> roads, Point center = koenji) {
     city->graph.build(std::move(roads));
     return city;
 }
+// PLATEAU's 車道部 over `lanes`, as the City draws it (its surfaces) and as the poles read it (the
+// survey's 5×5 road tiles, City::surveyedRoadway), or as one of the two alone.
+void pave(City& city, const Ring& lanes, bool drawn = true, bool surveyed = true) {
+    const auto box = bounds(lanes);
+    if (drawn) {
+        city.surfaces.add(int(city.polygons.size()), box.lo, box.hi);
+        city.polygons.push_back({Feature::Carriageway, {lanes}});
+    }
+    if (surveyed) {
+        city.surveyedRoadGrid.add(int(city.surveyedRoads.size()), box.lo, box.hi);
+        city.surveyedRoads.push_back({Feature::Carriageway, {lanes}});
+    }
+}
 poles::Plan planOf(const City& city, float radius = 2000) {
     return poles::plan(city, city.street, radius);
 }
@@ -278,9 +291,7 @@ void checkClearances() {
                          {foot.x + 7, foot.z - 1},
                          {foot.x + 7, foot.z + reach},
                          {foot.x - 7, foot.z + reach}};
-        city->surfaces.add(int(city->polygons.size()), {foot.x - 7, foot.z - 1},
-                           {foot.x + 7, foot.z + reach});
-        city->polygons.push_back({Feature::Carriageway, {lanes}});
+        pave(*city, lanes);
         return city;
     };
     const float lateral = 4.3f / 2 + poles::POLE_SETBACK;
@@ -300,6 +311,19 @@ void checkClearances() {
                 std::all_of(pushed.begin(), pushed.end(),
                             [&](const auto& s) { return &s == &pushed[7] || s.pushed == 0; }),
             "the plan tells how far PLATEAU's carriageway moved each foot out");
+    // The poles read the 車道部 from the survey's 5×5 road tiles alone: one the City draws but the
+    // survey lacks moves no foot, one the survey holds beyond the City's drawn nine tiles does.
+    const Ring lanes{{free[7].p.x - 7, free[7].p.z - 1},
+                     {free[7].p.x + 7, free[7].p.z - 1},
+                     {free[7].p.x + 7, free[7].p.z + 1},
+                     {free[7].p.x - 7, free[7].p.z + 1}};
+    auto drawnOnly = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    pave(*drawnOnly, lanes, true, false);
+    auto surveyedOnly = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    pave(*surveyedOnly, lanes, false, true);
+    require(sameSites(byPlace(planOf(*drawnOnly).poles), free) &&
+                sameSites(byPlace(planOf(*surveyedOnly).poles), pushed),
+            "a foot moves out off the 車道部 of the survey's road tiles, not off the City's own surfaces");
     const auto wide = paved(float(rules::REACH_OUT) + 1);
     const auto beyond = planOf(*wide);
     require(beyond.poles.size() == free.size() - 1 && beyond.count(poles::Skip::Carriageway) == 1 &&
@@ -610,13 +634,13 @@ void checkRebuilds() {
         sameSites(shared, ownStreet(planOf(*fitted, 710)), shift),
         "a street the PLATEAU fit moves carries its poles along with the same seeds, bands and equipment");
 
-    // PLATEAU's road tiles reach the street in one City and not in the other (they are read only round
-    // the centre): there its 車道部 runs a metre past the GSI foot line, all along.
+    // PLATEAU's road tiles reach the street in one City and not in the other (the 5×5 are read round
+    // the centre, so a street 992 m off may lie past them): there its 車道部 runs a metre past the GSI
+    // foot line, all along.
     auto read = cityOf(roads(false));
     const float foot = 4.3f / 2 + poles::POLE_SETBACK;
     const Point lo{koenji.x - 1, koenji.z - 3}, hi{koenji.x + 301, koenji.z + foot + 1};
-    read->surfaces.add(int(read->polygons.size()), lo, hi);
-    read->polygons.push_back({Feature::Carriageway, {{lo, {hi.x, lo.z}, hi, {lo.x, hi.z}}}});
+    pave(*read, {lo, {hi.x, lo.z}, hi, {lo.x, hi.z}});
     const auto onPlateau = ownStreet(planOf(*read, 710));
     bool kept = onPlateau.size() == shared.size();
     for (size_t i = 0; kept && i < shared.size(); ++i) {
@@ -647,7 +671,8 @@ void checkPoles() {
 void checkPoleCity(const Catalog& catalog) {
     auto city = cityOf({street({0, 0}, {300, 0}, 4.3f)});
     city->indexRoadSurfaces();
-    poles::install(*city, poles::PLAN_RADIUS);
+    city->street.utility = poles::plan(*city, StreetPlan{}, poles::PLAN_RADIUS);
+    poles::install(*city);
     const auto& posts = city->street;
     const auto& sites = posts.utility.poles;
     require(sites.size() == 10 && posts.posts.size() == posts.utilityFrom + sites.size(),
@@ -679,7 +704,8 @@ void checkPoleCity(const Catalog& catalog) {
     for (const float width : {4.3f, 2.5f}) {
         auto narrow = cityOf({street({0, 0}, {300, 0}, width)});
         narrow->indexRoadSurfaces();
-        poles::install(*narrow, poles::PLAN_RADIUS);
+        narrow->street.utility = poles::plan(*narrow, StreetPlan{}, poles::PLAN_RADIUS);
+        poles::install(*narrow);
         require(narrow->street.utility.poles.size() == 10, "both streets get their ten poles");
         for (const float off : {-1.f, 0.f, 1.f}) {
             if (width < 3 && off != 0)

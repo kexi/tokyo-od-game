@@ -435,7 +435,7 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit, bool
         sites.push_back({cm(site.p.x), cm(site.p.z), site.seed, cm(site.pushed), site.shift});
     for (const auto& station : plan.bare)
         bare.push_back(
-            {cm(station.p.x), cm(station.p.z), station.seed, int(station.why), cm(station.pushed)});
+            {cm(station.p.x), cm(station.p.z), station.seed, poles::name(station.why), cm(station.pushed)});
     out["sites"] = std::move(sites);
     out["bare"] = std::move(bare);
     return out;
