@@ -985,6 +985,88 @@ void checkStreetRuleBookings(const Catalog& catalog) {
             "12.5 km/h over a 40 km/h limit through Game is 速度超過 by 12 km/h");
 }
 
+// Against a one-way street crossed by two-way streets every 40–60 m, as back streets run: the junctions
+// the street rules leave out (StreetLaw withinJunction) do not hide the blocks between them, so the
+// driver is booked for 逆走, and again once its cooldown has passed.
+void checkOneWayAcrossJunctions(const Catalog& catalog) {
+    vector<Road> roads;
+    const float junctions[] = {-150, -110, -50, -5, 50, 100, 150};
+    for (size_t i = 1; i < std::size(junctions); ++i) {
+        Road piece;
+        piece.a = {0, junctions[i - 1]};
+        piece.b = {0, junctions[i]};
+        piece.width = 4.3f;
+        piece.limit = 30;
+        piece.forward = 0;
+        piece.backward = 1;
+        roads.push_back(piece);
+    }
+    for (const float z : junctions)
+        for (const float side : {-1.f, 1.f}) {
+            Road cross;
+            cross.a = {0, z};
+            cross.b = {side * 40, z};
+            cross.width = 9;
+            cross.limit = 30;
+            roads.push_back(cross);
+        }
+    City city;
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    Game g(catalog, city);
+    g.prefs.traffic = false;
+    g.prefs.rules = true;
+    g.traffic = {};
+    g.setScreen(Screen::Road);
+    g.driver = {};
+    g.driver.car.p = roads.front().lanePoint(1, 5);
+    g.driver.car.yaw = yawOf(roads.front().direction());
+    // 18 km/h northward for 55 s: about 275 m, past five of the junctions.
+    for (int i = 0; i < 55 * Game::frequency; ++i) {
+        g.driver.speed = 5;
+        g.update(dt);
+    }
+    const auto against = std::count_if(g.tickets.begin(), g.tickets.end(),
+                                       [](const Ticket& t) { return t.kind == law::Kind::noEntry; });
+    require(against >= 2, "against a one-way street with junctions every 40–60 m is booked for 逆走, and "
+                          "again after its cooldown");
+}
+
+// The statutory limit (roads.ts estimatedLimit) follows the width surveyed, through the path a recorded
+// street takes into the city (City.cpp match): a 4.3 m street, which match widens to 5.55 m to fit its
+// two lanes before it sets the limit, keeps 30 km/h, and a 5.5 m street has the centre line of 60 km/h.
+void checkStatutoryLimitBySurvey(const Catalog& catalog) {
+    // Why so far from the centre: no bundled tile lies there, so only these two streets are read.
+    const Point centre{60000, 60000};
+    auto block = std::make_shared<Block>();
+    block->tile = Tile::at(centre);
+    const auto street = [&](float z, float width) {
+        Feature f;
+        f.kind = Feature::Road;
+        f.width = width;
+        f.roadClass = 3;
+        f.rings = {{centre + Point{-120, z}, centre + Point{120, z}}};
+        block->features.push_back(f);
+    };
+    street(-40, 4.3f);
+    street(40, law::centreLineWidthM);
+    Survey survey;
+    survey.blocks.push_back(block);
+    const City city(catalog, centre, survey);
+    const auto limitAt = [&](float z) {
+        const auto& roads = city.graph.roads;
+        const auto hit = std::find_if(roads.begin(), roads.end(), [&](const Road& r) {
+            return std::abs((r.a + r.b).z * .5f - (centre.z + z)) < 1;
+        });
+        require(hit != roads.end(), "a surveyed street is in the city");
+        return hit->limit;
+    };
+    const int narrowLimit = limitAt(-40), wideLimit = limitAt(40);
+    require(narrowLimit == int(law::narrowLimitKmh),
+            "a street surveyed under 5.5 m keeps 30 km/h, widened or not");
+    require(wideLimit == int(law::statutoryLimitKmh), "a street surveyed at 5.5 m takes 60 km/h");
+}
+
 // The street rules booked once held (src/rules/street) at the Web build's thresholds, frame by frame.
 void checkHeldStreetRules() {
     // Whether `pick` is reported at any look while `sample` holds for `seconds`.
@@ -1349,6 +1431,8 @@ void checkPhysics(const Catalog& catalog) {
     checkTurnBesideFork(catalog);
     checkJogAcrossAvenue(catalog);
     checkStreetRuleBookings(catalog);
+    checkOneWayAcrossJunctions(catalog);
+    checkStatutoryLimitBySurvey(catalog);
     checkPilotSlowsAhead(catalog);
     checkStopLines(catalog);
     checkWalking(catalog);
