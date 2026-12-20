@@ -97,6 +97,21 @@ int nearestSpot(const View& v, const Spots& spots, double x, double y, double re
     return best;
 }
 
+// One finger or button down on a map (tileMap.ts pointerdown/move/up): it pans once it has moved
+// more than TAP_SLOP_PX from where it went down, and is a tap only if it never did and is let go
+// within TAP_MAX_MS.
+struct Press {
+    double x = 0, y = 0, atMs = 0;
+    bool moved = false;
+    // Whether this move pans the map.
+    bool move(double toX, double toY) {
+        const bool isFar = (toX - x) * (toX - x) + (toY - y) * (toY - y) > double(TAP_SLOP_PX) * TAP_SLOP_PX;
+        moved = moved || isFar;
+        return moved;
+    }
+    bool tap(double nowMs) const { return !moved && nowMs - atMs < TAP_MAX_MS; }
+};
+
 // The outline of the union of the towns' rings: the edges an odd number of rings have, chained into
 // closed rings (a border two towns share is in both and drops out: ~200,000 corners to ~10,000).
 // Rings are added one by one, as the Web walks them, and chained once.

@@ -11,6 +11,7 @@ import {
   MONORAIL_GRADE,
   MONORAIL_HANG,
   MONORAIL_LEVEL,
+  MONORAIL_PAINT,
   MONORAIL_PIER,
   MONORAIL_PIER_SPACING,
   RAIL_GRADE,
@@ -69,7 +70,14 @@ export type ViaductStyle = {
    * railway's is counted as before (crossingsClash).
    */
   guessCrossings: boolean;
+  /**
+   * The paint of a style drawn in steel (its faces' tones, the grime toward a side's lower edge, the
+   * span-to-span variation), or null for the railway's concrete, drawn in the flat colours it had.
+   */
+  finish: ViaductFinish | null;
 };
+
+export type ViaductFinish = (typeof MONORAIL_PAINT)["value"];
 
 export const RAIL_STYLE: ViaductStyle = {
   id: "rail",
@@ -88,6 +96,7 @@ export const RAIL_STYLE: ViaductStyle = {
   catenary: CATENARY_POLE.value,
   parapet: true,
   guessCrossings: false,
+  finish: null,
 };
 
 const girder = MONORAIL_GIRDER.value;
@@ -113,6 +122,7 @@ export const MONORAIL_STYLE: ViaductStyle = {
   catenary: null,
   parapet: false,
   guessCrossings: true,
+  finish: MONORAIL_PAINT.value,
 };
 
 export const VIADUCT_STYLES: Readonly<Record<StyleId, ViaductStyle>> = {

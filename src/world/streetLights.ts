@@ -78,6 +78,7 @@ import { RoadInstances } from "./roadInstances";
 import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
 import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
+import { lampLight } from "./nightSpill";
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
@@ -624,7 +625,7 @@ export function lampsOn(dark: number): number {
  */
 const GLARE_FLOOR = 0.3;
 /** Scene units per lux: the scene's sun is ~3, so a 15 lx street reads as an overcast day. */
-const LUX = 0.1;
+export const LUX = 0.1;
 
 /** Darkness the photocells see: the night factor, a little earlier under rain clouds. */
 export function darkness(nightFactor: number, raining: boolean): number {
@@ -794,8 +795,11 @@ const UNIFORMS = {
   stRain: uniform(0).setGroup(renderGroup),
   /** The lamps' ranking point (x, z) and the distances over which the average light takes over (farShare). */
   stFar: uniform(new Vector4(0, 0, 1e7, 2e7)).setGroup(renderGroup),
-  /** The average light's colour × scene units per lux × the share of lamps lit (rgb). */
-  stFarLight: uniform(new Vector4()).setGroup(renderGroup),
+  /**
+   * The average light's colour × scene units per lux × the share of lamps lit (rgb). The same
+   * uniform lights the walls' feet and the ground off the roads (nightSpill.ts lampLight).
+   */
+  stFarLight: lampLight,
 };
 
 export type SurfaceKind = "asphalt" | "porous" | "paint" | "paving" | "concrete";

@@ -59,7 +59,12 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
-                                          {"blur", Action::Blur}};
+                                          {"blur", Action::Blur},
+                                          {"startMap", Action::StartMap},
+                                          {"mapZoomIn", Action::MapZoomIn},
+                                          {"mapZoomOut", Action::MapZoomOut},
+                                          {"mapSearch", Action::MapSearch},
+                                          {"startHere", Action::StartHere}};
 
 namespace {
 string describeAction(Action action) {
@@ -102,6 +107,26 @@ string duration(float seconds) {
 string timeLabel(float hour) {
     const int n = int(std::round(hour * 60)) % 1440;
     return padded(n / 60) + ":" + padded(n % 60);
+}
+vector<string> creditLines(const Catalog& catalog) {
+    vector<string> sources = {
+        "TOKYO OPEN DRIVE   © Kei Nakayama   /   MIT License",
+        "国土地理院　地理院タイル（標高タイル・ベクトルタイル提供実験、出発地の地図と広域地図の標準地図）　"
+        "https://maps.gsi.go.jp/development/ichiran.html",
+        "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
+        "LOD2　https://www.mlit.go.jp/plateau/",
+        "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
+        "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
+        "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+        "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
+        "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
+        "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
+        "に各ライセンスを収録",
+        "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
+    if (!catalog.release.empty())
+        sources.insert(sources.begin() + 1, catalog.release);
+    sources.insert(sources.end(), catalog.attribution.begin(), catalog.attribution.end());
+    return sources;
 }
 string metres(float d) {
     if (d < 1000)
@@ -152,7 +177,7 @@ int Game::rows() const {
     if (typing())
         return int(choices.size());
     if (screen == Screen::Credits)
-        return int(catalog.attribution.size()) + 10;
+        return int(creditLines(catalog).size());
     if (screen == Screen::Record)
         return int(tickets.size());
     return int(catalog.starts.size());
@@ -169,6 +194,10 @@ int Game::selectionStart() const {
 void Game::setQuery(const string& search) {
     query = search;
     selected = 0;
+    if (onAtlas()) {
+        searchMap();
+        return;
+    }
     choices = catalog.search(position(), query, stations);
     if (screen == Screen::Locations && query.empty() && !stations)
         for (int i = int(catalog.starts.size()); i > 0; --i)
@@ -186,14 +215,16 @@ void Game::setScreen(Screen next) {
     }
     screen = next;
     selected = 0;
+    mapScreen.searching = false;
     if (typing()) {
         stations = false;
         setQuery("");
     }
 }
-void Game::departFrom(const Place& place, int startIndex) {
+void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
     home = place;
     start = startIndex;
+    startPoint = point;
     stopGuide();
     didMove = false;
     parked.reset();
@@ -384,6 +415,8 @@ void Game::action(Action a, int n) {
         prefs.hud = !prefs.hud;
         return;
     }
+    if (onAtlas() && mapAction(a, n))
+        return;
     if (a == Accept) {
         switch (screen) {
         case Screen::Locations:
@@ -414,6 +447,9 @@ void Game::action(Action a, int n) {
             if (walking)
                 talk();
             return;
+        case Screen::StartMap:
+        case Screen::WideMap:
+            return;
         }
     }
     if (screen == Screen::Report && a != Emergency && a != Police)
@@ -437,6 +473,7 @@ void Game::action(Action a, int n) {
             const int count = int(catalog.starts.size());
             start = (start + delta + count) % count;
             home = catalog.starts[start];
+            startPoint.reset();
             didMove = false;
             relocation = home;
         } else if (screen == Screen::Replay)
@@ -483,6 +520,9 @@ void Game::action(Action a, int n) {
         break;
     case Warp:
         pauseAt(Screen::Locations);
+        break;
+    case StartMap:
+        openStartMap();
         break;
     case Stations:
         stations = !stations;
@@ -1001,6 +1041,9 @@ void Game::save(const fs::path& path) const {
                  {"fines", record.fines},
                  {"trips", record.trips},
                  {"visited", record.visited}};
+    // Version 1 still: an older build ignores the key and keeps the listed start.
+    if (startPoint)
+        dict["startPoint"] = {{"lat", startPoint->lat}, {"lon", startPoint->lon}};
     fs::create_directories(path.parent_path());
     fs::path tmp = path;
     tmp += ".tmp";
@@ -1055,7 +1098,18 @@ void Game::restore(const fs::path& path) {
         record = std::move(stats);
         home = catalog.starts[start];
         driver.car.tint = prefs.color();
-        if (start)
+        startPoint.reset();
+        if (dict.contains("startPoint")) {
+            const auto& saved = dict.at("startPoint");
+            const double lat = saved.value("lat", 0.), lon = saved.value("lon", 0.);
+            // In a play region's box, as readStart's inBounds: an entrance over a river is in no town.
+            const bool isStartable = atlas::inPlayRegions(lat, lon);
+            if (isStartable) {
+                home = {project(lon, lat), startName(lat, lon), "point", ""};
+                startPoint = atlas::LatLon{lat, lon};
+            }
+        }
+        if (start || startPoint)
             relocation = home;
         if (!prefs.traffic)
             traffic = tokyo::Traffic{};

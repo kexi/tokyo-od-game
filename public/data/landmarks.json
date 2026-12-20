@@ -4254,5 +4254,84 @@
       "near": "ChibaPortTower_Near",
       "far": "ChibaPortTower_Far"
     }
+  },
+  {
+    "id": "chiba_castle",
+    "name": "千葉城（千葉市立郷土博物館）",
+    "model": "models/chiba_castle.glb",
+    "farModel": "models/chiba_castle_far.glb",
+    "lon": 140.1272328,
+    "lat": 35.6045508,
+    "heading": 284.3,
+    "baseHeight": 19.1,
+    "height": 30.6,
+    "farDistance": 900,
+    "footprint": [
+      [
+        140.1270386,
+        35.6044737
+      ],
+      [
+        140.1273625,
+        35.6044058
+      ],
+      [
+        140.127432,
+        35.6046272
+      ],
+      [
+        140.1270981,
+        35.6046965
+      ]
+    ],
+    "extraFootprints": [
+      [
+        [
+          140.1270682,
+          35.6045255
+        ],
+        [
+          140.1271,
+          35.6046278
+        ],
+        [
+          140.1269849,
+          35.6046518
+        ],
+        [
+          140.1269531,
+          35.6045495
+        ]
+      ]
+    ],
+    "solid": true,
+    "plateau": [
+      {
+        "gmlId": "bldg_6e6b8b68-673c-4174-832f-44b55d1b8763",
+        "hide": true,
+        "note": "PLATEAU 千葉市 2024 LOD1 の郷土博物館（measuredHeight 30.6 m、箱は 18.1 m）。西の玄関棟の張り出しは extraFootprints の輪で隠し、模型が描く"
+      }
+    ],
+    "sources": [
+      "© OpenStreetMap contributors (ODbL 1.0)",
+      "出典：国土交通省 PLATEAU 3D都市モデル（2024 年度 千葉市 LOD1）を加工して作成（PDL1.0）",
+      "出典：千葉市立郷土博物館「施設概要」（構造・階数・面積）"
+    ],
+    "lightModes": [
+      {
+        "id": "nightGlow",
+        "name": "公園の外灯の照り返し（定時のライトアップは確認できず）"
+      }
+    ],
+    "lightSchedule": {
+      "source": "仮定（郷土博物館の天守の定時のライトアップは一次情報で見つからない）",
+      "on": "sunset",
+      "off": "24:00",
+      "after": "nightGlow"
+    },
+    "nodes": {
+      "near": "ChibaCastle_Near",
+      "far": "ChibaCastle_Far"
+    }
   }
 ]

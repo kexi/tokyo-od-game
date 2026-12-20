@@ -195,6 +195,8 @@ def build_chiba_port_tower(L):
     pal.add("PT_Glass", color=0xFFFFFF, tex="pt_glass.jpg", rough_tex="pt_glass_mr.png", roughness=1.0, metallic=1.0)
     pal.add("PT_Obs", {"observation": obs_light}, color=0xFFFFFF, tex="pt_obs.jpg", roughness=0.18, metallic=0.25)
     pal.add("PT_Frame", color=0x4E555C, metallic=0.6, roughness=0.4)
+    # the coping round the roof: a light line against the sky in the photographs (Commons 20111028c)
+    pal.add("PT_Coping", color=0xC4C8CC, metallic=0.5, roughness=0.35)
     pal.add("PT_Roof", color=0x8C8C8A, roughness=0.85)
     pal.add("PT_Mast", color=0xB4B8BC, metallic=0.5, roughness=0.45)
     pal.add("PT_AviationLamp", {m: lamp for m in modes}, color=0x601010, roughness=0.3)
@@ -214,7 +216,7 @@ def build_chiba_port_tower(L):
     # the corner mullions (dark, as the photographs) and the coping round the roof
     for x, z in outline:
         near.beam(Vector((x, -1.0, z)), Vector((x, HEIGHT, z)), 0.22, 0.22, "PT_Frame", normal=(x, 0, z))
-    near.prism(rhombus(0.08), HEIGHT - 0.35, HEIGHT + 0.25, "PT_Frame", cap_top="PT_Frame")
+    near.prism(rhombus(0.08), HEIGHT - 0.35, HEIGHT + 0.25, "PT_Coping", cap_top="PT_Coping")
     near.prism(rhombus(-0.6), HEIGHT + 0.25, HEIGHT + 0.3, "PT_Roof", cap_top="PT_Roof")
     # roof: handrail, two equipment boxes, the lattice-less mast and its lightning rod
     rail = rhombus(-0.5)
