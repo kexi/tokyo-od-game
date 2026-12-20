@@ -192,6 +192,7 @@ add_test(NAME schema-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOp
 add_test(NAME seasons-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
     "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/seasons.jsonl" "-DDIR=${CMAKE_CURRENT_BINARY_DIR}/seasons-api"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSeasons.cmake")
+
 # The bloom on real Metal frames: night and day, high and off (needs a GPU, like the API captures).
 add_test(NAME optics-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckOptics.cmake")
