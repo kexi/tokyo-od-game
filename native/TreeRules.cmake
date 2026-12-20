@@ -294,28 +294,27 @@ tree_capture(leafLight treeDrawing "export const LEAF_LIGHT = [{] (least: [0-9.]
 string(REGEX MATCH "least: ([0-9.]+), range: ([0-9.]+), gain: ([0-9.]+)" parsed "${leafLight}")
 string(APPEND header "inline constexpr double leafLeast = ${CMAKE_MATCH_1}, leafRange = ${CMAKE_MATCH_2}, leafGain = ${CMAKE_MATCH_3};\n")
 
-# The survey's credit as the Web's credits page gives it: the first sentence of credits.streetTrees.source
-# in ja.ts (the 東京都's form, "…を加工して作成"), with the URL and licence credits.ts puts in it, on the one
-# line the Mac's credits give a source.
+# The survey's credit as the Web's credits page gives it: credits.streetTrees.source in ja.ts (the
+# 東京都's form, "…を加工して作成。" and "この著作物を改変…して利用しています。"), with the URL and licence
+# credits.ts puts in it, a sentence a row of the Mac's credits.
 atlas_text(treeSource credits.streetTrees.source)
-# Why FIND, not a regex: cmake's regex reads bytes, and "[^。]" would refuse the kana that share its lead byte.
-string(FIND "${treeSource}" "。" stop)
-if(stop LESS 0)
-    message(FATAL_ERROR "credits.streetTrees.source in i18n/ja has no sentence to end")
-endif()
-math(EXPR stop "${stop} + 3")
-string(SUBSTRING "${treeSource}" 0 ${stop} treeCredit)
-string(FIND "${treeCredit}" "{url}" hasUrl)
-string(FIND "${treeCredit}" "{license}" hasLicence)
-if(NOT treeCredit MATCHES "^出典：" OR hasUrl LESS 0 OR hasLicence LESS 0)
-    message(FATAL_ERROR "The first sentence of credits.streetTrees.source is no 出典 with {url} and {license}: ${treeCredit}")
-endif()
 tree_capture(treeUrl credits "const STREET_TREES_URL = \"([^\"]+)\";")
 tree_capture(treeLicence credits
     "required[(]\"credits[.]streetTrees[.]source\", [(][)] => [(][{][^}]*license: link[(][A-Z_]+, \"([^\"]+)\"[)]")
-string(REPLACE "{url}" "${treeUrl}" treeCredit "${treeCredit}")
-string(REPLACE "{license}" "${treeLicence}" treeCredit "${treeCredit}")
-string(APPEND header "inline constexpr char surveyCredit[] = \"${treeCredit}\";\n")
+string(REPLACE "{url}" "${treeUrl}" treeSource "${treeSource}")
+string(REPLACE "{license}" "${treeLicence}" treeSource "${treeSource}")
+# Why FIND, not a regex: cmake's regex reads bytes, and "[^。]" would refuse the kana that share its lead byte.
+string(FIND "${treeSource}" "。" stop)
+math(EXPR stop "${stop} + 3")
+string(SUBSTRING "${treeSource}" 0 ${stop} treeCredit)
+string(SUBSTRING "${treeSource}" ${stop} -1 treeUse)
+string(FIND "${treeCredit}" "${treeUrl}" hasUrl)
+string(FIND "${treeUse}" "利用しています。" usedAt)
+if(NOT treeCredit MATCHES "^出典：" OR hasUrl LESS 0 OR usedAt LESS 0 OR treeSource MATCHES "[{}]")
+    message(FATAL_ERROR "credits.streetTrees.source is not the 出典 and 改変 sentences read here: ${treeSource}")
+endif()
+string(APPEND header "inline constexpr char surveyCredit[] = \"${treeCredit}\";\n"
+    "inline constexpr char surveyChanges[] = \"${treeUse}\";\n")
 
 # The drawing's marks and shares (streetTrees.ts, streetTreeSpec.ts, BARK in streetTreeAssumptions.ts).
 tree_capture(twigsUnder treeDrawing "const TWIGS_UNDER = ([0-9.]+);")

@@ -56,6 +56,10 @@ verified:
       by: "process:out/drive --script native/tests/seasons-capture.jsonl --tiles .qa/mac/tiles の 20 枚を目で確かめた（6 日付 × chase・far・行幸通りの見下ろし、1 月 25 日の夕方）",
       at: 2026-12-20T05:00:00Z,
     }
+  - {
+      by: "process:影のパスだけ畳みを外した写しとの 1 月 25 日の昼の画素の差（Pillow、差 8 以上の画素を数え、差の画像を目で確かめた）",
+      at: 2026-12-20T06:00:00Z,
+    }
 sources:
   - id: web
     resource: src/world/streetTreeSeason.ts（TOKYO_PHENOLOGY・SEASONS・leavesOn）、src/world/streetTreeKinds.ts（TABLE・OTHER）、src/world/streetTreeAssumptions.ts（ADDED_SPECIES・BARK）、src/world/streetTreePlan.ts（addedRow）、src/world/streetTrees.ts（TWIGS_UNDER・葉の tint）、src/gpu/math/color.ts（setHex はリニアに直す）を読んだ（2026-12-19）
@@ -103,7 +107,7 @@ Web の街路樹は、日付から木ごとに葉の量（0 = 裸 〜 1 = 満葉
 - **露出**: Web の gain（1.3）は葉の灰色に入れた。Mac の lit は three.js の MeshStandard と式が違うので、Mac の絶対値を 1 つだけ持つ（葉の albedo × 1.25、幹と細枝は前のまま 1.04）。前の緑の地色 × 1.37 と、6 月 15 日の撮影で樹冠の明るさが近くなる値（下の測った数）。
 - **控え**（TreeDresses）: 葉の色は毎フレーム、範囲内の木ごとに求めていた（leavesOn は鍵を最大 8 つ走査し、fmod と pow を含む）。描画のスロットごとに「シーンの通し番号と日付」が変わったときだけ全部の木を求め直し、毎フレームは控えを写す。Scene は共有の const なので控えを持たせない（`Scene::serial` は解放したシーンの跡に作ったシーンを見分けるため）。求め直しをログ `tree_dresses`（treesDressed・dayOfYear・durationUs）に出す。
 - **名前の無い道の補いの並木**: Web の addedRow と同じ鍵 `種別:round(経度/0.008),round(緯度/0.0065)` に `:species` を付けて Web と同じ textSeed（UTF-16 の符号単位の FNV-1a と最後の `h ^ h>>>15`）で引く。格子の幅は streetTreePlan.ts の ADDED_STREET_GRID、種別の綴りは roadClass.ts の kindFromGsi から読む。Mac の guideClass（地理院の rdCtg 0・1・その他）を national・prefectural・local に写す。名前のある道は路線の代わりに名前を同じ鍵の形に入れる。Web の鍵の書き方（テンプレート文字列）が変わったら cmake が止まる。
-- **出典**: 出典画面に Web の credits.streetTrees.source の最初の文（「出典：東京都建設局「都道の街路樹」…を加工して作成。」）を、credits.ts の URL とライセンスを入れて 1 行で出す。
+- **出典**: 出典画面に Web の credits.streetTrees.source（「出典：東京都建設局「都道の街路樹」…を加工して作成。」と「この著作物を改変（…）して利用しています。」）を、credits.ts の URL とライセンスを入れて 1 文 1 行の 2 行で出す（licensing-decisions の都の書式）。1 行目は横に縮めて描かれるが読める（出典画面の撮影で確かめた）。
 
 # Web と違う所
 
@@ -153,12 +157,16 @@ TS の SEASONS のキーを 1 つ壊す（`at(4, 3, 0x9dbb4e, 0)` を `at(4, 3, 
 - 12b の measure-renderer（drive プリセット 600 フレーム、ロードアベレージ 250 超の中で 3 回ずつ）: Metal 4 の cpuMs の中央値は前 0.64〜2.60 ms、後 0.41〜0.57 ms、直接描画は前 2.33〜3.19 ms、後 1.91〜2.69 ms。揺れの中で悪化は見えない。[^tests]
 - 12b の露出: 6 月 15 日の遠景のカメラで、近くの樹冠の葉らしい画素（緑が赤と青以上）の平均の輝度は、前の緑の地色 × 1.37 が 52.9、灰色の地色で Mac の倍率なしが 37.6、× 1.25 で 48.5。少し奥の木は 97.6・86.5・99.6。
 - 12b の 2 経路の比較: check-renderers の 11 視点（1 月 25 日の bare-trees を足した）すべてで changedFraction 0、最大の画素差 1。シェーダー検証つきも同じ。
-- 12b の撮影（[^capture]、保存した地図）: 1 月 25 日は落葉樹が裸で細枝が見え、常緑樹だけ緑。3 月 31 日は桜が白〜桃で、いちょうなどは芽吹きの薄い緑。6 月 15 日は全部緑で、細枝が樹冠から突き出ない。11 月 23 日は行幸通りのいちょうが円錐形で黄、ケヤキが橙。12 月 10 日は散りかけ。1 月 25 日の夕方は裸木の影に葉の影が残らない。
+- 12b の影の畳みの A/B: 影のパス（cast）だけ畳みを外したアプリの写しで 1 月 25 日の昼を撮ると、遠景のカメラで 42,869 画素、行幸通りの見下ろしで 19,199 画素が変わり（差 8 以上）、どれも外した方が暗い。差は裸木の下の歩道の影と樹冠の中の自分の影だけ。2 経路は同じ `placed()` を通るので、check-renderers の一致はこれを確かめない。
+- 12b の撮影（[^capture]、保存した地図）: 1 月 25 日は落葉樹が裸で細枝が見え、常緑樹だけ緑。3 月 31 日は桜が白〜桃で、いちょうなどは芽吹きの薄い緑。6 月 15 日は全部緑で、細枝が樹冠から突き出ない。11 月 23 日は行幸通りのいちょうが円錐形で黄、ケヤキが橙。12 月 10 日は散りかけ。1 月 25 日の夕方は日が低く、影は目では確かめられない。
 
 # 残っていること
 
 - 樹皮の色（BARK_OF）、風の揺れ、夜の照り返し、車道上の枝払い、植樹桝（計画で外した）。幹と細枝は今も 0x675244 の 1 色。
 - 木の向きは今も幹の番号の乱数（Web は道の向き）。
+- Web が main で足した公園・緑地の木（woodTrees.ts、同じモデルと材質を使う）は Mac に無い。
+- 補いの並木の間引き（ADDED_SHARE の `has`）、幅員の下限（ADDED_FROM_WIDTH）、調査のある都道を外す条件は Web と違う（Mac は幅 6 m 以上で交差点に触れない切れ端）。
+- Web と並べた色の比較はしていない（このワークツリーでは Chrome を開かない）。
 - 名前の無い道の補いの並木は 12b で Web の鍵にそろえた。「同じ名前の道・同じ鍵の名前の無い道の切れ端に植わった補いの並木は 1 種」を drive-tests の checkTreePlanting が見る（通信なしの既定の出発地で、2 本以上の切れ端を持つ名前のある道 12・名前の無い鍵 4。鍵を切れ端ごとにすると落ちる）。
 - Web の TABLE の並びで、調査の樹種「ニセアカシア」「モリシマアカシア」は、前の行の「カシ」に先に当たって round・evergreen になる（後ろの「アカシア$」の行に届かない）。Mac は Web をそのまま写しているので同じ答えで、直すなら Web 側の表（12a のレビューの補足）。
 - 歩道の置き物（Kerbside.cpp）は `city.trees` を読むので、立てなくなったシュロなどの場所も今のまま避ける。
