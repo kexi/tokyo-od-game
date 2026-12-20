@@ -15,7 +15,8 @@ cmake_minimum_required(VERSION 3.24)
 # own softening stays).
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 # ctest checks only what does not hang on the GPU's picture: the schemas, the passes drawn and the
-# chain's allocation, and whether the blur was drawn. IMAGE=ON (just check-mac-optics) adds the pixel checks. Why not the pixels in
+# chain's allocation, whether the blur and the glass were drawn, and whether four captures of one
+# state agree with each other. IMAGE=ON (just check-mac-optics) adds the pixel checks. Why not the pixels in
 # ctest: CI's runner (Apple Paravirtual device, direct renderer) draws no tail lamps, no plates and
 # flat far buildings (knowledge/metal-desktop.md), so a picture measure there tests that GPU instead.
 if(NOT RESULTS)
@@ -137,7 +138,8 @@ if(NOT glass_glass-dry EQUAL 0)
     message(FATAL_ERROR "glass-dry: with フロントガラスの雨粒 off the glass must not be drawn, drew ${glass_glass-dry} passes")
 endif()
 # Nothing steps between the four: whichever frame-in-flight slot draws it, the same glass looks the
-# same. Before the field versions were unique, the slot that had drawn glass-wet at the same version
+# same. Checked in ctest too, unlike the other pixel measures: it compares four pictures of one state
+# from the same GPU with each other, so what that GPU draws (CI's draws less) does not matter. Before the field versions were unique, the slot that had drawn glass-wet at the same version
 # drew its field again (no film) in one of them.
 foreach(n 2 3 4)
     foreach(mid fan frame)
