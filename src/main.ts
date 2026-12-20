@@ -783,7 +783,18 @@ async function main(): Promise<void> {
     const hit = expressway.tunnelAt(g.lat, g.lon, g.h);
     return hit ? Math.min(1, hit.depthM / 40) : 0;
   };
-  const buildings = new Buildings(scene, world, camera, renderer, frame);
+  // The near town's walls reach down to the drawn ground where it is lower than their base
+  // (buildingFeet.ts). ?feet=off leaves the boxes at PLATEAU's base: the A/B of the pictures and the frames.
+  const isFeetOff = new URLSearchParams(location.search).get("feet") === "off";
+  const buildings = new Buildings(
+    scene,
+    world,
+    camera,
+    renderer,
+    frame,
+    isFeetOff ? null : dem,
+    import.meta.env.DEV,
+  );
   // A phone opened with `?phoneTown=…` reads its own run off the screen (no logs reach a published
   // build). Why not on every phone: the readout is for a trial, not for play.
   if (PHONE_TOWN_PARAM) startPhoneTownHud(PHONE_TOWN_PARAM, () => buildings.tiles);
@@ -8684,6 +8695,8 @@ async function main(): Promise<void> {
               pavingLaid,
               pavingWaitedMs: Math.round(performance.now() - pavingWantedAt),
             },
+          // Every building the feet rule read since the start (scripts/qa/building-feet.ts).
+          buildingFeet: () => buildings.feetSurvey(),
           openTicket,
           endDay,
           flashScreen,
