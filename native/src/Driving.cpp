@@ -738,11 +738,7 @@ void Game::tick(float dt) {
         movement(dt);
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
-    if (driver.wipers || driver.wiperPhase > 0) {
-        driver.wiperPhase += dt * (driver.wipers == 2 ? 1.38f : .81f);
-        if (driver.wiperPhase >= 1)
-            driver.wiperPhase = driver.wipers ? driver.wiperPhase - 1 : 0;
-    }
+    driver.advanceWipers(dt);
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
         traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
@@ -867,9 +863,10 @@ Frame Game::frame() const {
     result.hour = moment().hour;
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
+    result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom;
     result.wipers = driver.wipers;
-    result.sweep = .5f - .5f * std::cos(driver.wiperPhase * 2 * pi);
+    result.sweep = driver.wiperSwing();
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;
@@ -898,8 +895,7 @@ Frame Game::frame() const {
         // The eye rides the cockpit model's own matrix (addCar), as the Web camera rides DriverEye.
         // Not a level eye nudged down by pitch: the dashboard then swam against the camera and a
         // roll never leaned the horizon.
-        const auto& car = result.car;
-        const Mat body = simd_mul(pose(car.p, car.height + physics::rideHeight, car.yaw), car.tilt());
+        const Mat body = result.car.body();
         const F3 eye = transform(body, cabin.eye);
         const F3 seated = simd_normalize(F3{0, -(1.55f + tilt * 6) / 16, 1});
         const F3 look = xyz(simd_mul(simd_mul(body, yaw(orbit + (rear ? pi : 0))), extend(seated, 0)));

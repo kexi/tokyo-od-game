@@ -18,6 +18,7 @@ include(EventList.cmake)
 include(StreetRules.cmake)
 include(AtlasRules.cmake)
 include(PhysicsRules.cmake)
+include(CabinRules.cmake)
 include(LawRules.cmake)
 include(OpticsRules.cmake)
 

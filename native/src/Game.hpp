@@ -113,6 +113,8 @@ struct Preferences {
     // The hour of the clock or the preset, before Game::moment wraps it into the day.
     float hour() const;
     float rain(const Weather& live) const;
+    // How hard it rains in mm/h for the windshield, as weatherSpells.ts's rainRateMmH gives it.
+    float rainMmH(const Weather& live) const;
     F4 color() const;
 };
 struct Record {
@@ -141,9 +143,13 @@ struct Driver {
     float bank = 0, verticalSpeed = 0, pitchRate = 0, rollRate = 0;
     bool braking = false, reversing = false;
     bool engine = true, belt = true, high = false, hazards = false, blinking = false;
+    // The wiper switch: OFF, 間欠, LO and HI, the Web cockpit's steps (and the stalk's INT/LO/HI).
+    static constexpr int wiperIntermittent = 1, wiperLow = 2, wiperModes = 4;
     int lights = 0, wipers = 0, indicator = 0;
     float indicatorTurn = 0, wiperPhase = 0;
     float rpm() const;
+    void advanceWipers(float dt);
+    float wiperSwing() const;
     const physics::Spec& spec() const { return car.model == "taxi" ? physics::jpnTaxi : physics::playerCar; }
     float mass() const { return spec().curbKg + occupants * physics::adultKg; }
     float groundSpeed() const { return std::sqrt(speed * speed + lateralSpeed * lateralSpeed); }
