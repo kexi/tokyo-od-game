@@ -2907,6 +2907,7 @@ int main(int argc, char** argv) try {
     checkBlankTerrain();
     checkJunctions();
     checkSidewalkPlan();
+    checkPoles();
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     if (argc >= 3) {
