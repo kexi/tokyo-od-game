@@ -33,15 +33,19 @@ double rounded(double value, double scale = 1000) {
     return std::round(value * scale) / scale;
 }
 // What the settings make of the light, from the CPU's values only: replays compare state as it is.
-Json opticsState(const Preferences& prefs, const Weather& weather) {
+// The blur is the driver's view at 1920 × 1080, from the frame's camera without its traffic.
+Json opticsState(const Game& game) {
+    const auto& prefs = game.prefs;
     const auto& mode = optics::bloomMode(prefs.bloom);
-    const auto bloom = optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(weather));
+    const auto bloom =
+        optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(game.environment.weather));
     const bool chained = mode.levels > 0;
     return {{"bloom",
              {{"threshold", rounded(bloom.threshold, 10000)},
               {"strength", rounded(chained ? bloom.strength : 0, 10000)},
               {"first", mode.first},
-              {"levels", mode.levels}}}};
+              {"levels", mode.levels}}},
+            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))}};
 }
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
@@ -903,8 +907,9 @@ Json Automation::state() const {
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
-              {"bloom", optics::bloomMode(g.prefs.bloom).name}}},
-            {"optics", opticsState(g.prefs, g.environment.weather)},
+              {"bloom", optics::bloomMode(g.prefs.bloom).name},
+              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name}}},
+            {"optics", opticsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -1010,7 +1015,7 @@ void Automation::sync() {
     } catch (...) {
         g.relocation.reset();
         if (relocate)
-            g.dropStart();
+            g.dropStart(p);
         throw;
     }
 }
@@ -1173,6 +1178,13 @@ void Automation::configure(const Json& request) {
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.bloom = bloom;
     }
+    if (request.contains("motionBlur")) {
+        const auto name = request.at("motionBlur").get<string>();
+        const int blur = optics::blurIndex(name);
+        if (blur < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.motionBlur = blur;
+    }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     g.driver.car.tint = prefs.color();
@@ -1183,6 +1195,10 @@ void Automation::configure(const Json& request) {
     if (request.contains("tilt"))
         g.tilt = float(request.at("tilt").get<double>() * rad);
     g.zoom = request.value("zoom", g.zoom);
+    // A view set at once is a cut, not a turn of the view: no sideways smear on the next tick.
+    const bool cut = request.contains("camera") || request.contains("yaw");
+    if (cut)
+        g.settleView();
 }
 
 Json Automation::execute(const Json& request) {

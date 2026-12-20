@@ -97,7 +97,8 @@ out/drive --cli --session demo shutdown
 - 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday`・`dayOfYear`（1 月 1 日を 0 とする日数。2 月 29 日は 3 月 1 日と同じ）で確かめられ、`action` の `newDay`（今日の運転を終える）で日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
 - 街路樹の葉は日付で決まります（Web 版の streetTreeSeason.ts と同じ表と気象庁の東京の平年値）。`inspect` に `"trees":true` を付けると、半径 `radius` の中の木の本数、葉が無い本数 `bare`、細枝が見える薄さの本数 `thin`、葉の量の平均 `meanShare` と、葉の暦の種類（`ginkgo`・`cherry` など）ごとの本数・葉の量・平均の色 `#rrggbb` を返します。[seasons.jsonl](tests/seasons.jsonl) は 6 月 15 日・1 月 25 日・11 月 23 日（いちょうの黄葉日）を数えます。描画はまだ葉の色と量を使いません。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
-- `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数を、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
+- `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数、ブラーを描いたかを、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと、ブラーの横の流れと消失点の鮮明さ）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
+- `configure` の `motionBlur`（`strong`・`light`・`off`、既定は `light`）は設定画面の「ブラー（速度と旋回）」と同じです。40 km/h を超えると消失点（車の 300 m 先・1 m 上）へ向かって流れ、視点が回ると横に流れます。`state.optics.blur` は運転者の視点を 1920 × 1080 で描いたときの `{active, radial, swing, focus}`（`focus` は左上からの u, v、視界の外なら `null`）で、`capture` の `result.render.optics.blur` は撮った視点・大きさでの同じ値です。歩行中・タクシー・リプレイ・`view` を付けた撮影では掛かりません。運転席の計器とピラーはぼけません。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 - 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 - ワイパー（Tab、`action` の `wiper`）は OFF → 間欠 → LO → HI の 4 段で、`state.driver.wipers` が 0〜3 を返します。周期は Web 版の `src/game/cockpit.ts` から読みます（LO は 1 分に 40 往復、HI は 60 往復、間欠は LO の 1 往復のあと 4 秒休む）。OFF にすると拭いている途中の 1 往復を 1 秒以内に終えて止まります。天気を切り替えると、雨が降っていれば LO、降っていなければ OFF になります（API の `configure` は晴れ以外なら LO）。`state.rainMmH` はフロントガラスに当たる雨量（mm/h）で、雨は 8、小雨は 2.88、アメダスは 10 分間降水量 × 6、晴れは 0 です。トンネルの中でも減らしません（Web 版と同じ）。ガラスの位置は `cockpit.glb`、寸法とワイパーの表は `src/game/rainGlass.ts` から読み、車体と一緒に傾きます。
@@ -163,7 +164,23 @@ API では `action` の `startMap` で開き、`map` で動かして選びます
 {"op":"action","name":"startHere"}
 ```
 
-撮影は `just record-mac-maps`（`--live --tiles` で地図タイルも保存）と `just check-mac-maps`（保存済みタイルだけで撮り、見えるタイルの欠けが 0 件であることを確かめる）です。画像は `.qa/mac/maps/` に出ます。オフラインの操作は `just test-mac` の [start-map.jsonl](tests/start-map.jsonl) が確かめます。
+撮影は `just record-mac-maps`（`--live --tiles` で地図タイルも保存）と `just check-mac-maps`（保存済みタイルだけで撮り、見えるタイルの欠けが 0 件であることを確かめる）です。出発地の地図と広域地図の両方を撮り、画像は `.qa/mac/maps/` に出ます。オフラインの操作は `just test-mac` の [start-map.jsonl](tests/start-map.jsonl) と [wide-map.jsonl](tests/wide-map.jsonl) が確かめます。
+
+### 広域地図
+
+走行中か一時停止中に `Shift` + `O`（一時停止の「広域地図」でも）で、同じ標準地図に自車の位置と向き・カーナビの経路・目的地・自宅・ランドマーク（z10〜）・駅（z12〜）・スポット（z15〜、分類の色）を描いた地図が開きます。開いている間はゲームが止まり、中心は自車、ズームは前に閉じた時のままです。操作は出発地の地図と同じで、右上の ◎ で自車へ戻ります。タップした点・町丁、または検索（ランドマーク・区・警察署・運転免許試験場・スポット・目的地）で選び、「ここを目的地にする」で時間制限のない案内を始めるか、「ここへ移動」でそこへ移ります。移動しても自宅・出発地・案内中の目的地は変わりません。タクシー乗車中は移動できません。
+
+API では `action` の `wideMap` で開き（タイトルでは開かない）、`map`・`query`・`accept` は出発地の地図と同じです。`mapHere` が ◎、`setDestination` と `warpHere` が 2 つのボタンです。`state.map.kind` は `wide` になり、移動はログの `warp_requested` に残ります。
+
+```jsonl
+{"op":"start"}
+{"op":"action","name":"wideMap"}
+{"op":"map","centre":{"lat":35.658581,"lon":139.745433,"zoom":16},"tap":{"lat":35.6587,"lon":139.7455}}
+{"op":"action","name":"setDestination"}
+{"op":"expect","path":"/navigation/target","eq":"東京タワー"}
+```
+
+単発の確認は、`just start-mac-session maps` を起動しておき、別の端末で `out/drive --cli --session maps start`、`out/drive --cli --session maps action name=wideMap`、`out/drive --cli --session maps capture name=wide-map` の順に実行します。
 
 ### 実際の地図を使う回帰テスト
 
@@ -200,7 +217,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみを変えて比べられます（既定は `high`）。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--blur strong|light|off` でブラーを変えて比べられます（既定は `high` と `light`）。報告の `blurFrames` は、用意した走行のうちブラーが実際に掛かるフレームの数です。自動運転は街なかの速さで走るので 0 になることがあり、そのときの `--blur` の比較はどちらもブラーなしです。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 
