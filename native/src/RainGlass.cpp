@@ -326,7 +326,7 @@ void RainSim::move(double h, double speed, bool raining) {
         if (!raining) {
             // Once the rain stops the drops slowly evaporate (negligible while it rains).
             const double r2 = r * r - 2 * EVAPORATION * h;
-            r = r2 > 1e-8 ? std::sqrt(r2) : 0;
+            r = r2 > DRIED_A2 ? std::sqrt(r2) : 0;
             a[i] = r;
             if (r == 0)
                 continue;

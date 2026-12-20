@@ -133,6 +133,7 @@ const TRAIL_MIN = 1.4e-3; // drops smaller than this slide without leaving a tra
 const TRAIL_EVERY = 2.4; // contact radii run per trail droplet
 const A_SPLIT = 5e-3; // m: a running drop bigger than this breaks in two
 const EVAPORATION = 1e-9; // m²/s (a² shrinks at 2× this once the rain stops: ~8 min for 1 mm)
+const DRIED_A2 = 1e-8; // m²: a drying drop whose a² falls to this (0.1 mm) is gone
 const STEP = 1 / 120; // s, the fixed physics step
 const FIELD_STEP = 1 / 30; // s, the fine-droplet field's update interval
 const GRID = 12e-3; // m: merge-grid cells, twice the largest drop that merges reliably
@@ -513,7 +514,7 @@ export class RainSim {
       if (!isRaining) {
         // Once the rain stops the drops slowly evaporate (negligible while it rains).
         const a2 = a * a - 2 * EVAPORATION * h;
-        a = a2 > 1e-8 ? Math.sqrt(a2) : 0;
+        a = a2 > DRIED_A2 ? Math.sqrt(a2) : 0;
         this.a[i] = a;
         if (a === 0) continue;
       }
