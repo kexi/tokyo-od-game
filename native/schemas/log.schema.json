@@ -218,6 +218,16 @@
       "minimum": 0,
       "description": "Detail of the cabin's instruments with the strong blur over without it (1: as sharp as without)"
     },
+    "blurTurnFocusRatio": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail around the vanishing point without the blur over with the strong blur, standing and turning at 2 rad/s (the sideways smear alone)"
+    },
+    "blurTurnDashKept": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Detail of the cabin's instruments with the strong blur over without it, standing and turning at 2 rad/s (1: as sharp as without)"
+    },
     "height": {
       "type": "number"
     },
@@ -1462,6 +1472,8 @@
         "blurSeatEdgeRatio",
         "blurFocusKept",
         "blurDashKept",
+        "blurTurnFocusRatio",
+        "blurTurnDashKept",
         "backend"
       ]
     },

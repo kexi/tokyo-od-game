@@ -600,16 +600,19 @@ void Game::settleView() {
     viewSwing = 0;
 }
 // main.ts: the view's yaw rate from one step to the next, smoothed by MotionBlur.update. Every
-// writer of the camera, the rear view and the orbit (the menu, the API, the window's keys, the
-// benchmarks) shows here as a change of viewMode, so a cut is caught without hooking each of them.
+// writer of the camera and the rear view (the menu, the API, the window's keys, the benchmarks)
+// shows here as a change of viewMode, so a cut is caught without hooking each of them. The orbit is
+// not in viewMode: the writers that set it at once (configure's yaw, resetView) call settleView,
+// and the mouse's drag is a real turn.
 // Why not the Web's way, any jump counted as a turn: the rear view is a jump of π, and the swing
 // would smear the street sideways for half a second.
+// Why no floor under dt as main.ts has (1e-3): the tick is fixed at 1/frequency, never 0.
 void Game::followView(float dt) {
     const bool cut = viewMode() != lastViewMode;
     if (cut)
         settleView();
     const float angle = viewAngle();
-    const float rate = angleDelta(lastViewAngle, angle) / std::max(dt, 1e-3f);
+    const float rate = angleDelta(lastViewAngle, angle) / dt;
     viewSwing = optics::followSwing(viewSwing, rate, dt);
     lastViewAngle = angle;
 }

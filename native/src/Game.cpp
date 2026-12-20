@@ -634,6 +634,9 @@ void Game::action(Action a, int n) {
     case ResetView:
         orbit = tilt = 0;
         zoom = 1;
+        // The orbit is not part of viewMode, so the jump back would read as a turn and smear the
+        // street sideways for half a second; a view put back at once is a cut, as a camera switch is.
+        settleView();
         break;
     case Paint:
         prefs.paint = (prefs.paint + 1) % int(std::size(paints));

@@ -31,4 +31,16 @@
 {"op":"configure","motionBlur":"off"}
 {"op":"expect","path":"/optics/blur/active","eq":false}
 {"op":"capture","name":"blur-off","requestId":"blur-off","hud":false,"measure":[{"id":"left","rect":[0,0.3,0.15,0.7]},{"id":"centre","rect":[0.4,0.4,0.6,0.6]}]}
+{"op":"configure","motionBlur":"strong"}
+{"op":"input","throttle":0,"brake":1}
+{"op":"until","path":"/speedKmh","lte":28,"maxTicks":3600}
+{"op":"input","brake":0,"steer":1}
+{"op":"step","ticks":50}
+{"op":"expect","path":"/speedKmh","lte":40}
+{"op":"expect","path":"/optics/blur/radial","eq":0}
+{"op":"expect","path":"/optics/blur/swing","gte":0.003}
+{"op":"capture","name":"turn-on","requestId":"turn-on","hud":false,"measure":[{"id":"centre","rect":[0.4,0.4,0.6,0.6]}]}
+{"op":"configure","motionBlur":"off"}
+{"op":"expect","path":"/optics/blur/active","eq":false}
+{"op":"capture","name":"turn-off","requestId":"turn-off","hud":false,"measure":[{"id":"centre","rect":[0.4,0.4,0.6,0.6]}]}
 {"op":"shutdown"}

@@ -6,7 +6,8 @@ cmake_minimum_required(VERSION 3.24)
 # the night's lights stay a small share of the picture; and the passes drawn follow the setting.
 # The motion blur (the light setting, the default) at 60 km/h from the bonnet smears the picture's
 # side and leaves the vanishing point as sharp as it was (its detail, not its mean luma: a smear keeps
-# the mean), and the capture reports what it drew.
+# the mean), and the capture reports what it drew. Turning under 40 km/h with the strong blur, where
+# only the sideways smear is drawn, the vanishing point loses detail (that smear has no falloff).
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 if(NOT RESULTS)
     set(dir "${CMAKE_CURRENT_BINARY_DIR}/optics-test")
@@ -170,6 +171,20 @@ if(edgeSharp LESS edgeBlurred)
 endif()
 if(centreKept LESS centreFloor)
     message(FATAL_ERROR "The blur must keep 97 % of the vanishing point's detail, kept ${detail_blur-on_centre} of ${detail_blur-off_centre} millionths")
+endif()
+foreach(id turn-on turn-off)
+    if(NOT DEFINED detail_${id}_centre)
+        message(FATAL_ERROR "Missing capture ${id}")
+    endif()
+endforeach()
+math(EXPR turnSharp "${detail_turn-off_centre} * 100")
+math(EXPR turnBlurred "${detail_turn-on_centre} * 115")
+message(STATUS "turn: centre detail ${detail_turn-on_centre} with, ${detail_turn-off_centre} without (millionths)")
+if(NOT "${blurred_turn-on}" STREQUAL "ON" OR NOT "${blurred_turn-off}" STREQUAL "OFF")
+    message(FATAL_ERROR "The capture must report the blur drawn in the turn (${blurred_turn-on}) and not with it off (${blurred_turn-off})")
+endif()
+if(turnSharp LESS turnBlurred)
+    message(FATAL_ERROR "Turning, the sideways smear must take the vanishing point's detail to 1/1.15 or less, kept ${detail_turn-on_centre} of ${detail_turn-off_centre} millionths")
 endif()
 file(STRINGS "${LOG}" ready REGEX "\"event\":\"optics_ready\"")
 if(NOT ready)

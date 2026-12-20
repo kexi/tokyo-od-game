@@ -239,6 +239,16 @@ void checkBlur() {
     require(lens.motion.y == b::TAPS && close(lens.motion.x, 16 / 9.f) && lens.motion.z == b::SHARP_WITHIN &&
                 lens.motion.w == b::FULL_FROM && close(lens.blur.z, .13f) && close(lens.blur.x, .5f),
             "the blur's focus, strength, taps and falloff reach the shader as motionBlur.ts computes them");
+    frame.speed = 0;
+    frame.yawRate = 1;
+    const auto turn = opticsFor(frame, 1920, 1080);
+    require(turn.motion.y == b::TAPS && turn.blur.z == 0 && close(turn.blur.w, b::SWING_PER_RAD * strong),
+            "standing and turning at 1 rad/s the shader gets the sideways smear alone, SWING_PER_RAD × 強");
+    frame.effects.motionBlur = blurIndex("light");
+    require(close(opticsFor(frame, 1920, 1080).blur.w, b::SWING_PER_RAD * light),
+            "the sideways smear scales with the setting's strength");
+    frame.effects.motionBlur = blurIndex("strong");
+    frame.speed = 140 / 3.6f;
     frame.blurOn = false;
     const auto stopped = opticsFor(frame, 1920, 1080);
     require(stopped.motion.y == 0 && stopped.blur.z == 0 && stopped.blur.w == 0,
@@ -1506,6 +1516,10 @@ void checkViewSwing(const Catalog& catalog, City& city) {
     game.settleView();
     turning(game, Game::frequency / 2);
     require(game.viewSwing > .4f, "the turn rate builds again after a cut");
+    game.action(Action::ResetView);
+    game.update(dt);
+    require(game.viewSwing == 0, "putting the orbit back (resetView) is a cut, not a turn");
+    turning(game, Game::frequency / 2);
     game.reset(game.position(), game.direction());
     require(game.viewSwing == 0, "a reset starts the turn rate afresh");
     for (int i = 0; i < 40; ++i)
