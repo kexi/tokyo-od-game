@@ -1,0 +1,93 @@
+---
+type: Reference
+title: Mac 版の街路の規則（速度超過・逆走・通行止め・右側通行・徐行）
+description: 続いたら記録する 5 つの街路の規則（src/rules/street の speed・oneway・closedRoad・keepLeft・slow）を、Web の閾値・続く時間・冷却で Mac 版に移した記録（b1）。閾値は TS で名前を付けて export し、native/LawRules.cmake がビルド時に読む。計時は lawTimers.ts と同じ「始まった時刻から閾値を超えたら」。法定速度は測量の幅 5.5 m で 60/30、高速の制限速度は posted を先に読む。自動運転は経路の先の遅い道の手前で落とす（Web の自動運転は徐行区間でも落とさない）。Web と違う所（交差点の近くで逆走・右側通行を判定しない、毎フレーム判定、徐行の時間帯を見ない、他の車は先読みしない）と、確かめた結果。
+tags: [traffic-law, roads, testing]
+status: draft
+stale_after: 2027-06-01T00:00:00Z
+generated: { by: claude-opus-5-5, at: 2026-12-20T08:30:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T08:30:00Z }
+verified:
+  - { by: "process:drive-tests-b1", at: 2026-12-20T08:10:00Z }
+  - { by: "process:city-routes-replay-b1", at: 2026-12-20T07:46:00Z }
+  - { by: "process:expressway-replay-b1", at: 2026-12-20T07:51:00Z }
+  - { by: "process:pilot-slows-ahead-mutation-b1", at: 2026-12-20T07:43:00Z }
+  - { by: "process:vitest-street-rules-b1", at: 2026-12-20T08:04:00Z }
+sources:
+  - { resource: src/rules/street/speed.ts }
+  - { resource: src/rules/street/oneway.ts }
+  - { resource: src/rules/street/closedRoad.ts }
+  - { resource: src/rules/street/keepLeft.ts }
+  - { resource: src/rules/street/slow.ts }
+  - { resource: src/game/lawTimers.ts }
+  - { resource: src/world/roads.ts }
+  - { resource: src/world/expresswayRoads.ts }
+  - { resource: src/game/autoDriver.ts }
+  - { resource: native/LawRules.cmake }
+  - { resource: native/src/StreetLaw.hpp }
+  - { resource: native/src/StreetLaw.cpp }
+  - { resource: native/src/Driving.cpp }
+  - { resource: native/src/Traffic.cpp }
+  - { resource: native/src/City.cpp }
+  - { resource: native/src/Expressway.cpp }
+  - { resource: native/tests/Physics.cpp }
+  - { resource: native/tests/Tests.cpp }
+---
+
+# Mac 版の街路の規則（速度超過・逆走・通行止め・右側通行・徐行）
+
+違反判定の移植の b1。条件が一定の時間続いたら記録する 5 つの規則を、Web 版の値と計時で Mac 版に揃えた。
+
+## 値の出どころ
+
+閾値は TS の側で名前を付けて export し（値と振る舞いは変えていない）、`native/LawRules.cmake` の `law_number` がビルド時に `law::` へ読む。名前が見つからなければビルドが止まる。C++ に値は写していない。
+
+| 規則                                | TS の名前                                                                                                               | 値                                                                              |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 速度超過（speed.ts）                | `SPEED_OVER_KMH` / `SPEED_HELD_MS` / `SPEED_COOLDOWN_MS`                                                                | 制限 + 1 km/h 超が 3 s を超えたら、冷却 20 s                                    |
+| 逆走（oneway.ts）                   | `ONEWAY_MIN_KMH` / `ONEWAY_AGAINST_ALIGN` / `ONEWAY_HELD_MS` / `ONEWAY_COOLDOWN_MS`                                     | 5 km/h 超、向き < −0.7、1.5 s、20 s                                             |
+| 通行止め（closedRoad.ts）           | `CLOSED_ROAD_MIN_KMH` / `CLOSED_ROAD_HELD_MS` / `CLOSED_ROAD_COOLDOWN_MS`                                               | 5 km/h 超、1.5 s、20 s                                                          |
+| 右側通行（keepLeft.ts）             | `KEEP_LEFT`（OVER_M・HELD_MS）/ `KEEP_LEFT_WIDTH_M` / `KEEP_LEFT_MIN_KMH` / `KEEP_LEFT_ALIGN` / `KEEP_LEFT_COOLDOWN_MS` | 幅 5.5 m 以上の対面、10 km/h 超、向き 0.8 超、中央から右へ 0.8 m 超が 2 s、15 s |
+| 徐行（slow.ts）                     | `SLOW_OVER_KMH` / `SLOW_HELD_MS` / `SLOW_COOLDOWN_MS`                                                                   | 10 km/h 超が 1.5 s、20 s                                                        |
+| 法定速度（roads.ts estimatedLimit） | `STATUTORY_LIMIT_KMH` / `NARROW_LIMIT_KMH` / `CENTRE_LINE_WIDTH_M`                                                      | 幅 5.5 m 以上 60、ほか 30、都市高速 60                                          |
+
+`law_number` は負の数を読まないので、逆走の向きは正の 0.7 を名前にし、TS で `< -ONEWAY_AGAINST_ALIGN` と書いた。
+
+## 計時
+
+`HeldTimer`（native/src/StreetLaw.hpp）は lawTimers.ts の `heldSince` / `hasHeldOver` と同じく、条件が始まった時刻を持ち、`now - since > 閾値` で成立とする。記録した後も計時は戻さず、同じ種類は `Game::book` の冷却が 1 回にまとめる（Web の `law.commit` と同じ）。
+
+前の native は毎フレーム dt を足して `>=` で比べ、最初のフレームで既に dt を数えていたため、閾値を 1.55 s・2.2 s と水増ししていた。記録した後に計時を 0 に戻してもいた。
+
+## Web と違う所
+
+- **交差点の近くでは逆走・右側通行を判定しない**（native だけ。決定 7 で残した）。native は交差点で街路を短い道に切るので、曲がる間に車の中心の下で見つかる道が交わる街路になり、それを横切る・逆に走ると読まれるため。範囲は先の交差点の半径 + 3 m、後ろの交差点の道の半幅 + 3 m。見落とす側の違い。通行止め・速度超過・徐行は Web と同じく交差点の近くでも判定する。
+- **毎フレーム判定する**。Web は 200 ms ごとに判定するので、成立は閾値を少し過ぎた次の判定の時。差は 1 判定の間隔（0.2 s）以内。
+- **徐行の区間は時間帯・曜日を見ない**。Web の `ruleInForce` は時間帯を見るが、native の `road.slow` は持たない。区間の規制に時刻を持たせる b7 で扱う。
+- **速さは車の前向きの速さ**（main.ts の `vehicle.speedKmh()` と同じく後退は負）。一方通行を許された向きへ後退しても逆走にしない。前の native は横すべりを含む地面の速さで、後退にも数えていた。
+- **右側通行の幅は測量の幅**（`Road::envelope()`、Web の `line.width`）。車線に合わせて広げた車道の幅ではない。
+- **法定速度も測量の幅で決める**（City.cpp `match`）。前の native は車線に合わせて広げた後の幅で「6 m 以上は 60」としていた。広げる式（2 車線なら 6 m まで、最大 + 1.25 m）で GSI の 4.3 m の道は 5.55 m になり、5.5 m に揃えるだけでは 60 km/h と右側通行の対象になってしまう。
+- **高速の上の逆走は今は noEntry に入る**。Web は OSM の高速を一方通行の規則から外し、expresswayWatch で通行区分違反にする。b14 で分ける。
+- **記録の詳しい文**（速度超過の「規制 40 km/h を 52 km/h」、通行止めの種類と時間帯）は付けていない。
+
+## 高速の制限速度
+
+`native/src/Expressway.cpp` は chunk の `posted` を先に、無ければ `maxspeed`、どちらも無ければ法定の 60 km/h を読む（expresswayRoads.ts `limitOf` と同じ）。前は `maxspeed` か 60 で、配った高速のデータ 312 chunk のうち posted 40/50 で maxspeed の無い 160 chunk が 60 km/h になっていた（数えた: posted 40・maxspeed なし 115、posted 50・maxspeed なし 45）。
+
+## 自動運転
+
+`Guidance::speedFor` は、今いる道の目標速度に加えて、経路の 70 m 先までの道ごとに、その道の目標速度へ道の始まりの 3 m 手前で届く速さ（√(v² + 2·2.5·d)）を上限にする（`roadsAhead`、自動運転だけ）。徐行の道の目標は `SLOW_OVER_KMH` から 0.23 m/s 下（9.2 km/h）。前は今いる道だけを見ていたので、60 km/h の道から徐行の道へ速いまま入り、落とす間に 1.5 s を超えて記録された。
+
+Web の自動運転（autoDriver.ts `cruise`）は今の区間の制限速度 − 1.5 m/s を狙い、先の道の遅い制限も徐行の区間も見ない。Web でも同じ所で記録され得る（直していない）。
+
+一般の車には先読みを掛けていない。誰も記録しない上、Web の交通も先読みしない。掛けると交通の並びが変わり、`partial-routes.jsonl` の tokyo-queue-handover で自動運転が止まっている車に 2.2 m/s で追突した（安全運転義務違反）。追突そのものは自動運転の車間の潜在的な問題として残る。
+
+## 確かめたこと（2026-12-20）
+
+- `nix develop -c just test-mac`: 10 件すべて通る。drive-tests に足した検査:
+  - `checkHeldStreetRules`: 5 規則の境目（制限 + 1 km/h ちょうどは記録しない、閾値の時間ちょうどは記録しない、4 km/h・後退・向き −0.6・交差点の近くの逆走、0.7 m の右、5.4 m の道、10 km/h、向き 0.75、9 km/h の徐行は記録しない）と、逆走 1 s の後に通行止め 1 s では両方とも記録しないこと（計時が別）。`streetSample` が一方通行を逆に向いた車を逆走の向きに読むこと。
+  - `checkPilotSlowsAhead`: 60 km/h の道から徐行の道、30 km/h の道へ入る経路を自動運転で走り、50 km/h を超えてから違反 0 件で着く。先読みを外す（`roadsAhead` を false にする）と徐行の側で落ちることを確かめた。
+  - `checkExpressway`: 全 chunk の床版の制限速度が posted → maxspeed → 60 の順になり、posted だけの chunk があること。
+- `nix develop -c just check-mac-routes .qa/mac/tiles`: 8 経路が着き、違反 0 件（変更前も 8 件・0 件）。
+- `nix develop -c just check-mac-expressway .qa/mac/tiles`: 違反 0 件。床版の上の制限速度は 50 km/h（前は 60）。この recipe は違反を数えないので、ログの violation の行を数えた。
+- `pnpm exec vitest run tests/streetRules.test.ts tests/traffic.test.ts tests/laneChangeBan.test.ts`（59 件）と `just check-types` が通る。

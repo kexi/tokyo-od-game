@@ -381,7 +381,8 @@ void Game::resetOnRoad(const Match& spawn) {
     stops.clear();
     guide = Guidance{};
     forgetSignals();
-    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    streetLaw.reset();
+    reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)

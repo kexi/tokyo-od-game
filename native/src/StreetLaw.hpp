@@ -1,0 +1,57 @@
+#pragma once
+#include "City.hpp"
+#include "LawRules.hpp"
+#include <optional>
+
+namespace tokyo {
+// heldSince / hasHeldOver (src/game/lawTimers.ts): when a condition began, kept while it holds and
+// dropped once it stops; it has held once more than `seconds` have passed since. Why not add the
+// frame's dt and test >= (as checkRules did): the first frame then already counted one dt, and the
+// thresholds were padded (1.55 s for 1.5 s) to make up for it.
+class HeldTimer {
+  public:
+    bool held(bool isOn, float now, float seconds);
+    void reset() { since.reset(); }
+
+  private:
+    std::optional<float> since;
+};
+
+// One look of the street rules that book once their condition has held (src/rules/street: speed,
+// oneway, closedRoad, keepLeft, slow): the road under the car's centre as checkRules locates it.
+struct StreetSample {
+    // Along the car's forward axis (vehicle.ts speedKmh: negative when reversing), game seconds.
+    float kmh = 0, now = 0;
+    int limit = 0;
+    // forward · the direction of the located step. On a one-way road the step runs the permitted
+    // way (Graph::locate), so this is the Web build's `align * oneway`; on a two-way road the step
+    // is the side being driven, so it is |align|.
+    float alignment = 0;
+    // Sideways from the centre line, + left of the step's direction (the Web build's lateral × sign).
+    float side = 0;
+    // The street's surveyed width (the Web build's line.width), not the carriageway widened to fit
+    // its lanes.
+    float lineWidth = 0;
+    bool oneWay = false, twoWay = false, closed = false, slow = false;
+    // Within a junction's reach. Why the native checks of 逆走 and 右側通行 leave it out and the Web
+    // build's do not: this build cuts the streets at a junction into short roads, and the one
+    // located there while turning is often the crossing street, run across or against.
+    bool nearJunction = false;
+};
+StreetSample streetSample(const Graph& graph, const Match& m, Point facing, float kmh, float now);
+
+struct StreetEvents {
+    bool speed = false, noEntry = false, closedRoad = false, keepLeft = false, slow = false;
+};
+
+// The five rules' timers. Each reports every look while its condition has held past its time, as
+// the Web rules do; Game::book keeps one per cooldown.
+class StreetLaw {
+  public:
+    StreetEvents step(const StreetSample& sample);
+    void reset();
+
+  private:
+    HeldTimer over, against, closed, right, fast;
+};
+} // namespace tokyo

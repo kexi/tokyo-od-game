@@ -620,6 +620,169 @@ void checkParallelLanes(const Catalog& catalog) {
             "a parallel road above the car cannot explain its position on the wrong side");
 }
 
+// The street rules booked once held (src/rules/street) at the Web build's thresholds, frame by frame.
+void checkHeldStreetRules() {
+    // Whether `pick` is reported at any look while `sample` holds for `seconds`.
+    const auto holds = [](StreetSample sample, float seconds, auto pick) {
+        StreetLaw law;
+        bool reported = false;
+        for (int i = 0; i * dt <= seconds; ++i) {
+            sample.now = i * dt;
+            reported |= pick(law.step(sample));
+        }
+        return reported;
+    };
+    const auto speed = [](StreetEvents e) { return e.speed; };
+    const auto noEntry = [](StreetEvents e) { return e.noEntry; };
+    const auto closedRoad = [](StreetEvents e) { return e.closedRoad; };
+    const auto keepLeft = [](StreetEvents e) { return e.keepLeft; };
+    const auto slow = [](StreetEvents e) { return e.slow; };
+    const float speedHeld = law::speedHeldMs / 1000, onewayHeld = law::onewayHeldMs / 1000;
+    const float closedHeld = law::closedRoadHeldMs / 1000, slowHeld = law::slowHeldMs / 1000;
+
+    StreetSample street;
+    street.limit = 40;
+    street.twoWay = true;
+    street.lineWidth = 9;
+    street.alignment = 1;
+    street.side = 1.5f;
+    street.kmh = 40 + law::speedOverKmh;
+    require(!holds(street, 30, speed), "速度超過: exactly 1 km/h over the limit is never booked");
+    street.kmh = 41.5f;
+    require(!holds(street, speedHeld - dt, speed), "速度超過: over the limit for 3 s or less is not booked");
+    require(holds(street, speedHeld + 2 * dt, speed),
+            "速度超過: over by more than 1 km/h past 3 s is booked");
+
+    StreetSample oneway;
+    oneway.limit = 30;
+    oneway.oneWay = true;
+    oneway.lineWidth = 4.3f;
+    oneway.alignment = -1;
+    oneway.kmh = 6;
+    require(holds(oneway, onewayHeld + 2 * dt, noEntry),
+            "逆走: against a one-way street above 5 km/h past 1.5 s");
+    require(!holds(oneway, onewayHeld - dt, noEntry), "逆走: 1.5 s or less against it is not booked");
+    oneway.kmh = 4;
+    require(!holds(oneway, 30, noEntry), "逆走: at 4 km/h against a one-way street it is not booked");
+    oneway.kmh = -6;
+    require(!holds(oneway, 30, noEntry), "逆走: backing out the permitted way is not booked");
+    oneway.kmh = 6;
+    oneway.alignment = -.6f;
+    require(!holds(oneway, 30, noEntry), "逆走: across the street (forward · direction -0.6) is not booked");
+    oneway.alignment = -1;
+    oneway.nearJunction = true;
+    require(!holds(oneway, 30, noEntry),
+            "逆走: within a junction's reach it is not booked (this build's cut)");
+
+    StreetSample closed = street;
+    closed.closed = true;
+    closed.kmh = 6;
+    require(holds(closed, closedHeld + 2 * dt, closedRoad) && !holds(closed, 30, noEntry),
+            "通行止め: on a closed two-way street above 5 km/h past 1.5 s is closedRoad, not noEntry");
+    closed.nearJunction = true;
+    require(holds(closed, closedHeld + 2 * dt, closedRoad),
+            "通行止め: near a junction too, as the Web build has no such exception for it");
+    closed.kmh = 5;
+    require(!holds(closed, 30, closedRoad), "通行止め: at 5 km/h it is not booked");
+    {
+        // One second against a one-way street, then one second on a closed street: 2 s of wrong
+        // driving, but neither condition has held for 1.5 s.
+        StreetLaw law;
+        StreetSample closedOneWay = oneway;
+        closedOneWay.alignment = 1;
+        closedOneWay.closed = true;
+        bool reported = false;
+        for (int i = 0; i * dt <= 2; ++i) {
+            auto sample = i * dt <= 1 ? oneway : closedOneWay;
+            sample.now = i * dt;
+            const auto events = law.step(sample);
+            reported |= events.noEntry || events.closedRoad;
+        }
+        require(!reported, "通行止め and 逆走 keep their own timers");
+    }
+
+    StreetSample right = street;
+    right.lineWidth = law::keepLeftWidthM;
+    right.kmh = 30;
+    right.side = -.9f;
+    require(holds(right, law::keepLeftHeldS + 2 * dt, keepLeft),
+            "右側通行: 0.9 m right of the centre of a 5.5 m two-way street past 2 s is booked");
+    require(!holds(right, law::keepLeftHeldS - dt, keepLeft),
+            "右側通行: 2 s or less right of it is not booked");
+    right.side = -.7f;
+    require(!holds(right, 30, keepLeft), "右側通行: 0.7 m right of the centre is not booked");
+    right.side = -.9f;
+    right.lineWidth = law::keepLeftWidthM - .1f;
+    require(!holds(right, 30, keepLeft), "右側通行: a street narrower than 5.5 m is not judged");
+    right.lineWidth = law::keepLeftWidthM;
+    right.kmh = 10;
+    require(!holds(right, 30, keepLeft), "右側通行: at 10 km/h it is not booked");
+    right.kmh = 30;
+    right.alignment = .75f;
+    require(!holds(right, 30, keepLeft), "右側通行: not running along the street (0.75) is not judged");
+
+    StreetSample slowRoad = street;
+    slowRoad.slow = true;
+    slowRoad.kmh = 12;
+    require(holds(slowRoad, slowHeld + 2 * dt, slow), "徐行: 12 km/h on a 徐行 road past 1.5 s is booked");
+    require(!holds(slowRoad, slowHeld - dt, slow), "徐行: 1.5 s or less above 10 km/h is not booked");
+    slowRoad.kmh = 9;
+    require(!holds(slowRoad, 30, slow), "徐行: 9 km/h on a 徐行 road is not booked");
+
+    // streetSample reads the located road the way the Web rules read the segment.
+    Road one;
+    one.a = {0, -100};
+    one.b = {0, 100};
+    one.width = 4.3f;
+    one.forward = 0;
+    one.backward = 1;
+    one.limit = 30;
+    Graph graph;
+    graph.build({one});
+    const Point north{0, 1};
+    const auto against = streetSample(graph, graph.locate({0, 0}, 5, north), north, 20, 0);
+    require(against.oneWay && !against.twoWay && against.alignment < -law::onewayAgainstAlign,
+            "a car facing against a one-way street reads as going against its permitted direction");
+}
+
+// The autopilot slows before a slower road on its route, not on it.
+void checkPilotSlowsAhead(const Catalog& catalog) {
+    for (const bool slowSection : {true, false}) {
+        Road fast;
+        fast.a = {0, -300};
+        fast.b = {0, 0};
+        fast.width = 12;
+        fast.limit = 60;
+        Road slower = fast;
+        slower.a = {0, 0};
+        slower.b = {0, 300};
+        slower.limit = slowSection ? 60 : 30;
+        slower.slow = slowSection;
+        City city;
+        city.graph.build({fast, slower});
+        city.indexRoadSurfaces();
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.prefs.rules = true;
+        game.traffic = {};
+        game.reset(fast.lanePoint(1, 20), fast.direction());
+        game.setScreen(Screen::Road);
+        game.guideTo({slower.lanePoint(1, 290), "終点", "point", ""});
+        game.action(Action::Pilot);
+        require(game.automatic, "the pilot takes the two-road route");
+        float peak = 0;
+        for (int tick = 0; tick < 300 * Game::frequency && game.automatic; ++tick) {
+            game.update(dt);
+            peak = std::max(peak, game.driver.groundSpeed());
+        }
+        require(peak * 3.6f > 50, "the pilot comes up to speed on the 60 km/h road before the slower one");
+        require(game.tickets.empty(), slowSection
+                                          ? "the pilot enters a 徐行 road from a 60 km/h road unbooked"
+                                          : "the pilot enters a 30 km/h road from a 60 km/h road unbooked");
+        require(game.record.trips == 1, "the pilot still arrives after slowing for the slower road");
+    }
+}
+
 void checkStopLines(const Catalog& catalog) {
     auto city = straightRoad(7.5f);
     auto& graph = city.graph;
@@ -802,6 +965,8 @@ void checkPhysics(const Catalog& catalog) {
     checkGridlock(catalog);
     checkCurveReload();
     checkParallelLanes(catalog);
+    checkHeldStreetRules();
+    checkPilotSlowsAhead(catalog);
     checkStopLines(catalog);
     checkWalking(catalog);
     checkTaxiSpace(catalog);
