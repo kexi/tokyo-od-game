@@ -83,7 +83,7 @@ describe("buildCrossings: the 踏切 of the OSM extract", () => {
     expect(counts.tram).toBe(2);
   });
 
-  it("keeps crossings on different road ways (a dual carriageway) apart", () => {
+  it("makes one crossing of a road split between the tracks (two road ways, one street)", () => {
     const { nodes, rails } = doubleTrack();
     const roadA: OsmLikeWay = { id: 100, refs: [1, 2, 3], tags: { highway: "primary" } };
     const roadB: OsmLikeWay = { id: 101, refs: [3, 4, 5], tags: { highway: "primary" } };
@@ -93,7 +93,36 @@ describe("buildCrossings: the 踏切 of the OSM extract", () => {
       [roadA, roadB],
       coordsOf(nodes),
     );
-    expect(rows.map((r) => r.id)).toEqual(["node/2", "node/4"]);
+    expect(rows.map((r) => r.id)).toEqual(["node/2"]);
+    expect(rows[0].tracks).toHaveLength(2);
+  });
+
+  it("makes one crossing of a divided road's two carriageways, and keeps two streets 40 m apart two", () => {
+    // One track east–west at y 0; carriageways at x 0 and x 8 (one crossing), a street at x 48.
+    const nodes = [
+      node(1, 0, -30),
+      node(2, 0, 0, LX),
+      node(3, 0, 30),
+      node(4, 8, 30),
+      node(5, 8, 0, LX),
+      node(6, 8, -30),
+      node(7, 48, -30),
+      node(8, 48, 0, LX),
+      node(9, 48, 30),
+      node(10, -40, 0),
+      node(11, 90, 0),
+    ];
+    const north: OsmLikeWay = { id: 100, refs: [1, 2, 3], tags: { highway: "primary", oneway: "yes" } };
+    const south: OsmLikeWay = { id: 101, refs: [4, 5, 6], tags: { highway: "primary", oneway: "yes" } };
+    const other: OsmLikeWay = { id: 102, refs: [7, 8, 9], tags: { highway: "residential" } };
+    const rail: OsmLikeWay = { id: 200, refs: [10, 2, 5, 8, 11], tags: { railway: "rail" } };
+    const { rows } = buildCrossings(
+      nodes.filter((n) => n.tags.railway),
+      [rail],
+      [north, south, other],
+      coordsOf(nodes),
+    );
+    expect(rows.map((r) => r.id)).toEqual(["node/2", "node/8"]);
   });
 
   it("counts one track where its way is split at the crossing, and two for tracks=2", () => {

@@ -5,11 +5,16 @@
  * How (pure, shared by the pipeline and the tests): the nodes tagged railway=level_crossing (a road
  * over the rails; railway=crossing is a footpath's and is only counted) are grouped per crossing:
  * nodes on one road way within CLUSTER_M of each other are one 踏切, whatever number of tracks it
- * has (OSM draws a double track as two ways, each crossing the road at its own node). Each track
- * keeps its own short centreline through its node (TRACK_REACH_M either way along the railway way),
- * so the game draws the rails where they are and at the angle they cross. Tram-only crossings
- * (railway=tram) are left out: 都電荒川線 and 東急世田谷線 run in the street or on their own way,
- * and their crossings are not the railway kind the rules below are written for.
+ * has (OSM draws a double track as two ways, each crossing the road at its own node), and so are
+ * nodes on two road ways within PAIR_M that run within PAIR_DEG of each other: a road split between
+ * the tracks, or the two carriageways of a divided road (OSM draws them as two one-way ways 6–12 m
+ * apart; the game's GSI centreline is often one line between them). Each track keeps its own short
+ * centreline through its node (TRACK_REACH_M either way along the railway way), so the game draws
+ * the rails where they are and at the angle they cross. Tram-only crossings (railway=tram, 都電荒川線)
+ * are left out: the tram runs on its own way and its crossings are not the railway kind the rules
+ * are written for. light_rail (東急世田谷線) is kept: where its crossings are run by a road traffic
+ * signal (若林, 環七), the game's signal stands there and the crossing takes no stop of its own
+ * (trafficControl.ts buildRailCrossings).
  *
  * What is kept of the tags: crossing:barrier (遮断機), crossing:light (警報灯), crossing:bell (警報音),
  * crossing:supervision / supervised (踏切保安係). Not the railway's operator or name: the game draws
@@ -59,6 +64,10 @@ export type LevelCrossingFile = {
 
 /** Nodes of one crossing are this close (m) along the same road way. */
 export const CLUSTER_M = 30;
+/** Nodes on two road ways this close (m)… */
+export const PAIR_M = 15;
+/** …whose ways run within this many degrees of each other are one crossing too. */
+export const PAIR_DEG = 25;
 /** How far (m) a track's line runs either side of its node. */
 export const TRACK_REACH_M = 15;
 /** How far (m) the road's line runs either side of the crossing's middle. */
@@ -237,6 +246,27 @@ export function buildCrossings(
         if (metres(a, b) <= CLUSTER_M) parent.set(find(a.id), find(b.id));
       }
   }
+  // Nodes on two parallel road ways close by: a road split between the tracks, a divided road.
+  const roadDir = new Map<number, [number, number]>();
+  for (const n of kept) {
+    const way = (roadsAt.get(n.id) as OsmLikeWay[])[0];
+    const line = lineThrough(way.refs, way.refs.indexOf(n.id), ROAD_REACH_M, coords);
+    if (line) roadDir.set(n.id, directionOf(line));
+  }
+  const cosPair = Math.cos((PAIR_DEG * Math.PI) / 180);
+  const sorted = kept.toSorted((a, b) => a.lat - b.lat);
+  const pairLat = PAIR_M / M_PER_DEG_LAT;
+  for (let i = 0; i < sorted.length; i++)
+    for (let k = i + 1; k < sorted.length && sorted[k].lat - sorted[i].lat <= pairLat; k++) {
+      const a = sorted[i];
+      const b = sorted[k];
+      if (metres(a, b) > PAIR_M) continue;
+      const da = roadDir.get(a.id);
+      const db = roadDir.get(b.id);
+      const isParallel =
+        da !== undefined && db !== undefined && Math.abs(da[0] * db[0] + da[1] * db[1]) > cosPair;
+      if (isParallel) parent.set(find(a.id), find(b.id));
+    }
   const groups = new Map<number, OsmLikeNode[]>();
   for (const n of kept) groups.set(find(n.id), [...(groups.get(find(n.id)) ?? []), n]);
   const rows: LevelCrossingRow[] = [];
@@ -307,3 +337,24 @@ export function buildCrossings(
 /** The file's order: by id, numerically. */
 export const compareCrossings = (a: LevelCrossingRow, b: LevelCrossingRow) =>
   a.id.localeCompare(b.id, "en", { numeric: true });
+
+/**
+ * public/data/level-crossings.json's rows, or [] when it is missing or malformed (no crossing is
+ * placed). Checked loosely: a row needs its id, middle, road line and tracks.
+ */
+export async function loadLevelCrossings(): Promise<LevelCrossingRow[]> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}data/level-crossings.json`);
+    if (!res.ok) return [];
+    const file = (await res.json()) as Partial<LevelCrossingFile>;
+    const items = Array.isArray(file.items) ? file.items : [];
+    return items.filter(
+      (r) =>
+        typeof r?.id === "string" && r.at?.length === 2 && r.road?.length === 4 && Array.isArray(r.tracks),
+    );
+  } catch (error) {
+    const { warn } = await import("../log");
+    warn("data_load_failed", { file: "level-crossings.json", error: String(error) });
+    return [];
+  }
+}
