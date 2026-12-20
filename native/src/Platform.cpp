@@ -131,11 +131,15 @@ struct Journey {
                 const bool cancelled = game.relocation && (!warping || game.relocation->p != request);
                 const bool outdated = online != game.streaming() || cancelled;
                 if (!outdated) {
-                    const bool missing =
-                        ready->city.graph.roads.empty() || (warping && !ready->city.spawn(request));
+                    // The landing the game will make (a spot's deck or ramp, else a street), not only a
+                    // street.
+                    const auto place = game.relocation ? *game.relocation : Place{request, "", "", ""};
+                    const bool missing = ready->city.graph.roads.empty() ||
+                                         (warping && !game.arrivalFor(ready->city, place).match);
                     if (missing) {
                         game.say("この地点の周辺には走行できる道路がありません", true);
                         game.relocation.reset();
+                        game.warpSpan.reset();
                         if (warping)
                             game.dropStart(request);
                         retry = 30;

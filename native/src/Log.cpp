@@ -92,6 +92,12 @@ TraceSpan::TraceSpan(const string& name, const string& request, Trace parent) : 
 TraceSpan::~TraceSpan() {
     current = std::move(previous);
 }
+TraceResume::TraceResume(Trace span) : previous(current) {
+    current = std::move(span);
+}
+TraceResume::~TraceResume() {
+    current = std::move(previous);
+}
 void log(Event event, Json values) {
     auto& state = logger();
     const auto context = Trace::current();

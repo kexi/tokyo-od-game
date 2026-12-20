@@ -288,6 +288,7 @@ import {
   entranceLanding,
   type EntranceEnd,
   type EntranceLanding,
+  EXPRESSWAY_AKA,
   expresswaySpots,
   fetchExpresswayTiles,
   type XwWarpSpot,
@@ -3102,7 +3103,7 @@ async function main(): Promise<void> {
       xid: spot.xid,
       ...(spot.approach ? { approach: spot.approach } : {}),
       // Found by 高速 / 都市高速 / expressway too, whatever the language in force.
-      aka: "高速道路 都市高速 expressway",
+      aka: EXPRESSWAY_AKA,
     }));
   /**
    * The place's streets are laid and their kerbs too (hasKerbs's), with nothing left in the road work:

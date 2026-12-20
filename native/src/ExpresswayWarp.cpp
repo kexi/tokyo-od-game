@@ -1,0 +1,149 @@
+#include "ExpresswayWarp.hpp"
+#include "ExpresswayRules.hpp"
+#include <algorithm>
+
+namespace tokyo {
+namespace {
+using namespace rules;
+// A deck piece of chunk `chunk` a car may be put on: open, and with a lane its way.
+bool isLandable(const Road& road, int chunk) {
+    return road.deck && road.chunk == chunk && !road.closed() && road.forward > 0;
+}
+// s along the chunk kept END_CLEARANCE_M off its ends, its middle when it is shorter than twice that
+// (expresswayWarp.ts keptOffEnds). Why the chunk's ends and not the piece's: the Web's segment is the
+// chunk, and the Mac cuts it into pieces at every station; 2 m off a piece's end would be anywhere.
+double keptOffEnds(const DeckChunk& chunk, double s) {
+    const bool isShort = chunk.s1 - chunk.s0 < 2. * XW_END_CLEARANCE_M;
+    if (isShort)
+        return (chunk.s0 + chunk.s1) * .5;
+    return std::clamp(s, chunk.s0 + XW_END_CLEARANCE_M, chunk.s1 - XW_END_CLEARANCE_M);
+}
+// The car at run distance `s` on chunk `chunk`, in the left lane facing the way the chunk runs: on the
+// piece that holds s, or empty when that piece is not in the city or a wall stands there.
+Match laneAt(const City& city, int chunk, double s) {
+    const auto& roads = city.graph.roads;
+    for (size_t id = 0; id < roads.size(); ++id) {
+        const auto& road = roads[id];
+        // A centimetre either way: the stations are floats on the piece and doubles on the chunk.
+        const bool holds = isLandable(road, chunk) && s >= road.station - .01 &&
+                           s <= double(road.station) + road.stationSpan + .01;
+        if (!holds)
+            continue;
+        const float share = road.stationSpan > 0 ? float((s - road.station) / road.stationSpan) : .5f;
+        const float along = saturate(share) * road.length();
+        const auto q = road.lanePoint(1, along, 0);
+        const auto d = road.direction(1);
+        if (city.collision(q, d, road.height(q)))
+            return {};
+        return {{int(id), 1}, q, 0, along, road.laneOffset(1, 0)};
+    }
+    return {};
+}
+// The chunk's run distance at the point of piece `road` nearest `p`.
+double runDistance(const Road& road, Point p) {
+    return road.station + double(fraction(p, road.a, road.b)) * road.stationSpan;
+}
+} // namespace
+const char* landingName(Landing landing) {
+    switch (landing) {
+    case Landing::Deck:
+        return "deck";
+    case Landing::Ramp:
+        return "ramp";
+    case Landing::Main:
+        return "main";
+    case Landing::Street:
+        break;
+    }
+    return "street";
+}
+Match deckLaneAt(const City& city, int road, Point p) {
+    const auto& piece = city.graph.roads.at(size_t(road));
+    if (piece.chunk < 0 || piece.chunk >= int(city.decks.chunks.size()))
+        return {};
+    const auto& chunk = city.decks.chunks[size_t(piece.chunk)];
+    auto m = laneAt(city, piece.chunk, keptOffEnds(chunk, runDistance(piece, p)));
+    if (m)
+        m.gap = distance(m.p, p);
+    return m;
+}
+Match deckLanding(const City& city, int chunk, Point p) {
+    if (chunk < 0 || chunk >= int(city.decks.chunks.size()))
+        return {};
+    // Nearest first, and the next one where a wall stands at the first (a parapet's end, a toll booth).
+    vector<std::pair<float, int>> pieces;
+    const auto& roads = city.graph.roads;
+    for (size_t id = 0; id < roads.size(); ++id)
+        if (isLandable(roads[id], chunk))
+            pieces.emplace_back(distance(p, nearest(p, roads[id].a, roads[id].b)), int(id));
+    std::sort(pieces.begin(), pieces.end());
+    for (const auto& [gap, id] : pieces) {
+        auto m = deckLaneAt(city, id, p);
+        if (!m)
+            continue;
+        return m;
+    }
+    return {};
+}
+Match rampLanding(const City& city, const string& run, Point foot) {
+    // The run's chunk ends within reach of the entrance's point: an up end (the chunk's first station)
+    // puts the car on, a down end (its last) means the ramp is not climbed from there.
+    float best = XW_GROUND_END_REACH_M;
+    int chunk = -1;
+    bool isUp = false;
+    const auto& roads = city.graph.roads;
+    for (const auto& road : roads) {
+        const bool isOwn = road.deck && road.chunk >= 0 && road.chunk < int(city.decks.chunks.size()) &&
+                           city.decks.chunks[size_t(road.chunk)].run == run;
+        if (!isOwn)
+            continue;
+        const auto& c = city.decks.chunks[size_t(road.chunk)];
+        const bool startsChunk = std::abs(road.station - c.s0) < .01;
+        const bool endsChunk = std::abs(double(road.station) + road.stationSpan - c.s1) < .01;
+        for (const auto& [end, up] : {std::pair{road.a, true}, std::pair{road.b, false}}) {
+            const bool isChunkEnd = up ? startsChunk : endsChunk;
+            const float d = distance(end, foot);
+            if (!isChunkEnd || d >= best)
+                continue;
+            best = d;
+            chunk = road.chunk;
+            isUp = up;
+        }
+    }
+    if (chunk < 0 || !isUp)
+        return {};
+    const auto& c = city.decks.chunks[size_t(chunk)];
+    auto m = laneAt(city, chunk, keptOffEnds(c, c.s0 + XW_END_CLEARANCE_M));
+    if (m)
+        m.gap = distance(m.p, foot);
+    return m;
+}
+Arrival arrivalFor(const Catalog& catalog, const City& city, const Place& place) {
+    const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
+    if (!isSpot)
+        return {city.spawn(place.p)};
+    const auto& spot = catalog.expressway[size_t(place.spot)];
+    const auto onDeck = [&] { return deckLanding(city, city.decks.chunk(spot.xid), spot.p); };
+    Arrival out;
+    const bool viaRamp = spot.role == DeckSpot::Role::Entrance && !place.direct && spot.approach;
+    if (viaRamp) {
+        out.match = rampLanding(city, spot.approach->run, spot.approach->p);
+        out.landing = Landing::Ramp;
+        if (out.match)
+            return out;
+        // Why the main line here and not a second 移動 as the Web: the Web's car waits at the ramp's foot
+        // with only 400 m of colliders round it, and the main line's point can be 470 m on (汐留入口);
+        // the Mac's city reaches City::radius round the foot, so the deck is already there.
+        out.missedApproach = true;
+        out.landing = Landing::Main;
+    } else
+        out.landing = Landing::Deck;
+    out.match = onDeck();
+    if (out.match)
+        return out;
+    out.missedDeck = true;
+    out.landing = Landing::Street;
+    out.match = city.spawn(place.p);
+    return out;
+}
+} // namespace tokyo

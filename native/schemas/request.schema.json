@@ -147,7 +147,8 @@
             "wideMap",
             "mapHere",
             "setDestination",
-            "warpHere"
+            "warpHere",
+            "expressway"
           ]
         },
         "index": {
@@ -373,6 +374,17 @@
           "enum": ["ground", "underpass", "expressway"],
           "default": "ground",
           "description": "Select the ground road, a lower road or an expressway when several roads overlap."
+        },
+        "spot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "A named place of the expressway (help expresswaySpots): an exit or a route lands on its deck, an entrance on its ramp near the street. layer and bearing are not used."
+        },
+        "direct": {
+          "type": "boolean",
+          "default": false,
+          "description": "With spot: onto the deck itself, an entrance's too (都市高速へ)."
         }
       },
       "required": ["op"],
@@ -380,6 +392,9 @@
       "oneOf": [
         {
           "required": ["placeId"]
+        },
+        {
+          "required": ["spot"]
         },
         {
           "required": ["start"]
@@ -393,7 +408,8 @@
       ],
       "dependencies": {
         "lat": ["lon"],
-        "lon": ["lat"]
+        "lon": ["lat"],
+        "direct": ["spot"]
       }
     },
     {

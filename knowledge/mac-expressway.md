@@ -1,6 +1,6 @@
 ---
 type: Reference
-title: Mac 版の都市高速の構造データと名前付き地点（DeckIndex・expresswaySpots・rampChain）
+title: Mac 版の都市高速の構造データと名前付き地点（DeckIndex・expresswaySpots・rampChain）と、地点への移動・床版上の保持
 description: Mac 版が都市高速のタイルから床版の面だけでなく chunk の id・run・k・next・decks・車線と路肩、run の両端、入口の記録を持つようにした（DeckIndex）。Web 版の expresswaySpots（入口・出口・路線の名前付き地点）と rampChain（入口ランプの chunk の連なり）を C++ に移し、API の help に地点を出す。Web と同じ地点になることの確かめ方と、Mac で変えた所（id を文字列のまま持つ、事業者名の判定を語彙で行う、空白の範囲、起動時に全タイルを読む）。
 tags: [roads, testing, logging]
 status: draft
@@ -15,6 +15,14 @@ verified:
   - {
       by: "process:vitest tests/entranceMarks.test.ts・tests/expresswayWarp.test.ts（SEAM_REACH_M の括り出し後）",
       at: 2026-12-20T08:25:20Z,
+    }
+  - {
+      by: "process:ctest expressway-warp（native/tests/expressway-warp.jsonl、オフライン）と drive-tests checkExpresswayWarp。保持の分岐を外すと「the brake at a standstill does not back a held car」で落ちることも確かめた",
+      at: 2026-12-20T09:50:00Z,
+    }
+  - {
+      by: "process:out/drive --script で 7 地点すべてに warp（出口・路線・direct は deck、芝公園入口と汐留入口は ramp、warp_approach_missed / warp_deck_missed は 0 件）",
+      at: 2026-12-20T09:44:00Z,
     }
 ---
 
@@ -38,4 +46,22 @@ verified:
 - 事業者名の判定（roadNames.ts hasOperatorWord）は OPERATOR_PATTERNS の正規表現ではなく、既存の語彙 names.txt（OPERATOR_WORDS）を「どこかに含むか」で見る。JavaScript の正規表現（ローマ字の語の境界、英語名の `[\s_-]*` 区切り）を std::regex に移すより、語彙で十分なため: 地点の名前はデータの日本語の施設名で、語が含まれれば事業者を指すことに変わりない。Web より狭い所: 英語の語の中の空白は 1 つ以上の空白とだけ照合し、`_`・`-` 区切りは見ない。Web より広い所: ローマ字の語が長い語の一部に現れても事業者名とみなす（Web はローマ字の別の語を通すために語の境界を見る）。どちらも出荷データの日本語の名前では結果が変わらない。
 - 名前の前後の空白（JavaScript の `\s` と `trim()`）は ASCII の空白、ノーブレークスペース、全角空白、BOM だけを空白とする。std::regex に Unicode の文字クラスが無いため。出荷データの名前（8 種）には空白そのものが無い（2026-12-20、python で Zs と制御空白を数えて 0）。
 - 距離は Web と同じ haversine（球の半径も同じ値）で測る。Mac の投影（project）は楕円体の係数を含み Web の球の距離とわずかに違うので、OPEN_END_REACH_M の境目で結果が変わりうるため。
-- 地点への移動（X の一覧、床版への着地、R の床版復帰、保持）はまだ無い。help に出すだけ。
+
+## 地点への移動と床版上の保持（07-2a）
+
+- 着地は `arrivalFor`（native/src/ExpresswayWarp.cpp）1 か所で決める。出口・路線・`direct` の入口は chunk（`City::decks` の添字）の Road のうち地点に最も近いものへ、入口はランプの chunk の始点（入口の点から GROUND_END_REACH_M 以内）から END_CLEARANCE_M 上へ置く。ランプが無ければ本線の床版（`main`、warn `warp_approach_missed`）、床版も無ければ街路（warn `warp_deck_missed`）。地域の読み込み前の「道路が無い」判定（Platform・Automation の sync / warp）と、着地そのもの（`Game::changeCity`、タイトルでの再着地）が同じ関数を通るので、判定と着地が食い違わない。
+- 保持（`DeckHold.hpp`）は deckHold.ts の stepDeckHold / isStopExcused をそのまま写した純関数。PEDAL_RELEASE は cmake で deckHold.ts から読む。保持中は Driving.cpp の分岐でタクシー同乗と同じ「駐車ブレーキだけ」の入力を与える。75条の8 の停止検査は違反の移植側が `Game::stopExcused()` を読む（ここでは入れない）。
+- 移動の一覧（X）は出発地の後ろに 7 地点を並べ、検索語があれば地点を先に出す。地点の照合だけは warp.ts searchPlaces と同じく、名前・種別・別名（expresswayWarp.ts `EXPRESSWAY_AKA`、cmake で読むために TS 側で名前付きの export にした）を NFKC で畳んで語ごとに含むかで見る。広域地図は入口を緑の点にし、検索にも全地点を足す（main.ts warpPlaces の末尾）。
+
+## 移動で Mac が Web と違う所
+
+- 待ち時間（WARP_WAIT_MS・WARP_DECK_WAIT_MS・deckWarpStep）と `warp_landed` の `durationMs`・`streetFirst` は写さない。Mac は地域を裏で組んでから 1 度に差し替えるので、床版の collider を待つ段が無い。
+- 入口のランプが見つからないとき、Web は本線の点へもう 1 度移動する（足の周り 400 m にしか collider が無いため）。Mac の City は足から City::radius まで床版を持つので、同じ地域のまま本線へ置く。
+- 床版への着地の「端から 2 m」は chunk の端から測る。Mac は chunk を測点ごとの短い Road に切るので、Road の端から 2 m では意味がない。壁（City::collision）に当たる Road は飛ばして次に近い Road へ置く（Web は collider の有無だけを見る）。
+- 保持は Web の運動学的な車体（駐車中の車と同じ）ではなく、駐車ブレーキだけの入力で行う。Mac の車輪は既に坂で転がらない（Vehicle.cpp longitudinal）ので、止めるべきは停止中のブレーキが後退に切り替わることだけ。
+- R の床版復帰は車の下 10 m 以内の床版（Graph::locate、layer 1）へ、車の向きに関係なく床版の進行向きで置く。City::spawn に車の向きを渡すと 60° を超えて回った車が下の街路へ落ちるため。Web の行き止まり壁の判定（DEAD_END_SPAWN_M）は、Mac に端の壁が無いので写さない。事故の救護後の復帰も同じ経路を通る（Web の placeOnStreet と同じ）。
+- API の `warp` に `layer` と `bearing` で選んだ車線は、床版でも保持しない。Web に相当する置き方が無く、既存のシナリオ（麻布台の expressway.jsonl）は置いた直後に自動運転で走り出すため。`spot` で移ったときだけ移動と同じく保持する。
+- 入口の街路側の着地（approach：足の手前の街路、右折なら右車線）は 07-2b。それまでは一覧から選んだ入口もランプの床版に置く。connector（OSM の平面の都市高速の線）は Mac の街路に無いので、Web の `connector` 着地も無い。
+- タイトルの左右の出発地（START_ENTRANCES）には入口を足さない。出発地の番号は保存・スキーマ・ベンチマークに結び付いており、タイトルからも X の一覧で同じ入口を選べるため。
+- Mac だけの追加: X の一覧の右の地図にも地点を緑の点で描く（Web の移動の画面には地図が無い）。
+- ログの行き先のキーは `place`（共有の `to` は数値のため）。

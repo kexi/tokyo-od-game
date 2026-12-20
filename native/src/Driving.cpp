@@ -336,11 +336,14 @@ void Game::environmentUpdate() {
         street = "";
         form = RoadForm::Street;
         posted = deck = underpass = streetBridge = false;
+        deckId.clear();
         return;
     }
     const auto& road = city->graph.roads[match.step.edge];
     form = road.form();
     deck = road.deck;
+    const bool hasChunk = road.deck && road.chunk >= 0 && road.chunk < int(city->decks.chunks.size());
+    deckId = hasChunk ? city->decks.chunks[size_t(road.chunk)].id : string();
     underpass = road.underpass;
     streetBridge = road.raisedStreet() && match.gap <= road.deckSpan() * .5f;
     street = road.name;
@@ -667,6 +670,12 @@ void Game::contacts(const Pose& before) {
 }
 
 void Game::movement(float dt) {
+    if (automatic && keys.manual() && !inTaxi() && !walking) {
+        automatic = false;
+        say("手動運転に切り替えました");
+    }
+    // Before the walk's return: getting out forgets the hold, as do the autopilot and a taxi.
+    deckHold = stepDeckHold(deckHold, {keys.throttle, driver.engine, !walking && !inTaxi(), automatic});
     if (walking) {
         walkYaw = std::remainder(walkYaw + keys.turn * dt * 2.35f, 2 * pi);
         const float stride = (keys.throttle - keys.brake) * dt * (keys.run ? 4.65f : 1.48f);
@@ -686,14 +695,15 @@ void Game::movement(float dt) {
     auto& car = driver.car;
     const Pose before = car;
     const auto previousRemainder = driver.positionRemainder;
-    if (automatic && keys.manual() && !inTaxi()) {
-        automatic = false;
-        say("手動運転に切り替えました");
-    }
     if (automatic)
         pilot(dt);
     else if (inTaxi())
         driver.advance({0, 0, 0, true}, dt, 0);
+    else if (deckHold != DeckHold::None)
+        // Held as the taxi's car is, on the handbrake with no pedal: neither rolling nor backing. Why not
+        // the Web's kinematic body: the Mac's wheels already hold on a grade (Vehicle.cpp longitudinal);
+        // what a held car must not do is take the brake at a standstill as reverse.
+        driver.advance({0, 0, 0, true}, dt, prefs.rain(environment.weather));
     else
         driver.advance(keys, dt, prefs.rain(environment.weather));
     if (squared(car.p - city->center) > 1100 * 1100 && !relocation) {
@@ -733,7 +743,7 @@ void Game::tick(float dt) {
         if (accident->wait <= 0) {
             accident.reset();
             say("救護が完了しました");
-            reset(position(), direction());
+            replaceOnRoad();
         }
     } else
         movement(dt);

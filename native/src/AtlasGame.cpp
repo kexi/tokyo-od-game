@@ -178,6 +178,7 @@ void Game::warpTo(const Place& place) {
     relocation = place;
     const auto geo = unproject(place.p);
     log("warp_requested", {{"name", place.name}, {"lat", geo.lat}, {"lon", geo.lon}, {"source", "wideMap"}});
+    beginWarp(place, "wideMap");
 }
 void Game::layMap(float width, float height) {
     mapScreen.view.w = width;
@@ -248,6 +249,16 @@ bool Game::mapAction(Action a, int n) {
         const auto chosen = *m.chosen;
         // The map closes and the game runs on first (the Web closes the dialog, and warpTo ends a pause).
         setScreen(Screen::Road);
+        // An expressway spot (an entrance's green dot, or one the search found) goes as from 移動's list,
+        // its ramp's foot or its deck (main.ts onWarp: the place keeps its xid and approach).
+        const bool isSpotKind = chosen.kind == atlas::text::warp_kind_xwEntrance ||
+                                chosen.kind == atlas::text::warp_kind_xwExit ||
+                                chosen.kind == atlas::text::warp_kind_xwRoute;
+        const int spot = isSpotKind ? catalog.spotNamed(chosen.name) : -1;
+        if (spot >= 0) {
+            warpTo(catalog.spotPlace(spot));
+            return true;
+        }
         warpTo({project(chosen.lon, chosen.lat), chosen.name, "point", ""});
         return true;
     }

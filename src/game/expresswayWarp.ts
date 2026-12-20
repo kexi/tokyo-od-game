@@ -71,6 +71,13 @@ export const EXIT_LEAD_M = 200;
  */
 export const OPEN_END_REACH_M = 100;
 
+/**
+ * The other names a spot is found by in 移動's search (warp.ts searchPlaces reads `aka`): 高速 / 都市高速 /
+ * expressway, whatever the language in force. Why named here: the Mac edition's list reads the same
+ * words at build time (native/ExpresswayRules.cmake).
+ */
+export const EXPRESSWAY_AKA = "高速道路 都市高速 expressway";
+
 type Station = { chunk: XwChunk; s: number; lon: number; lat: number };
 
 /** Metres between two points. */
