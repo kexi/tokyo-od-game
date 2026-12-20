@@ -19,8 +19,9 @@ import {
   type Object3D,
   type Scene,
 } from "../gpu";
-import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET } from "../config";
+import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET, TERRAIN_ZOOM } from "../config";
 import { QUALITY } from "../device";
+import { latToTileY, lonToTileX } from "../geo/tiles";
 import type { LocalFrame } from "../geo/frame";
 import {
   addFacadeAttribute,
@@ -511,6 +512,35 @@ export class Buildings {
     return this.facadeShaders
       .prepare(again)
       .catch((error: unknown) => warn("facade_layouts_failed", { error: String(error) }));
+  }
+
+  /** The feet rule's ground: the DEM store's, waiting only for the near terrain's tiles. */
+  private nearGround(): FeetGround | null {
+    const ground = this.ground;
+    if (!ground) return null;
+    return {
+      isNear: (x, y) => this.isNearTerrain(x, y),
+      isLoaded: (x, y) => ground.isLoaded(x, y),
+      load: (x, y) => ground.load(x, y),
+      tile: (x, y) => ground.tile(x, y),
+      ellipsoidal: (lat, lon, h) => ground.ellipsoidal(lat, lon, h),
+    };
+  }
+
+  /**
+   * Whether the z15 tile (x, y) is within the near terrain's square round the camera
+   * (QUALITY.terrainRadius chunks, and the tiles east and south their edges read): the DEM the feet rule waits
+   * for. Why not every tile a building reads: a coarse parent tile's buildings spread over a ward, and
+   * waiting for their DEM (150–190 tiles at 丸の内, while the tile held its parse slot) made the town
+   * settle 4.8 s later; beyond the square the ground drawn is the far ground anyway.
+   */
+  private isNearTerrain(x: number, y: number): boolean {
+    const g = this.frame.toGeodetic(this.camera.position);
+    const cx = Math.floor(lonToTileX(g.lon, TERRAIN_ZOOM));
+    const cy = Math.floor(latToTileY(g.lat, TERRAIN_ZOOM));
+    // Chunk (i, j) reads tiles i … i + 1, j … j + 1 (DemStore.loadTerrainInput).
+    const r = QUALITY.terrainRadius;
+    return x >= cx - r && x <= cx + r + 1 && y >= cy - r && y <= cy + r + 1;
   }
 
   /** Every building the feet rule read so far (null: not kept), scripts/qa/building-feet.ts. */
@@ -1042,7 +1072,7 @@ export class Buildings {
     const preparation = new BuildingFacadePlugin(
       undefined,
       (model, tile, signal) => this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
-      this.ground,
+      this.nearGround(),
       { survey: this.feetSurveyOn },
     );
     this.preparation = preparation;

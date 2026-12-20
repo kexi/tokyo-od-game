@@ -10,6 +10,7 @@ import {
   SAMPLE_STEP_M,
   applyFeet,
   feetGrid,
+  feetInput,
   feetTiles,
   footReads,
   lowerFeet,
@@ -237,6 +238,28 @@ describe("建物の足: walls down to the drawn ground where it is lower than th
     const x = Math.floor(gridI(LON) / TERRAIN_SEGMENTS);
     expect(area.tiles.some(([tx]) => tx === x)).toBe(true);
     expect(area.tiles.length).toBeLessThanOrEqual(4);
+  });
+});
+
+describe("建物の足: which DEM tiles are waited for", () => {
+  it("waits for the near terrain's tiles only, reads a far one if loaded, and leaves the rest out", async () => {
+    const { geometry, matrix } = tile([[0, 0, 0, 20, 20, 10, 20]]);
+    const { tiles } = feetTiles(geometry, matrix)!;
+    const [near, ...far] = tiles;
+    const loads: string[] = [];
+    const flat = new Float32Array(256 * 256).fill(6);
+    const ground = {
+      isNear: (x: number, y: number) => x === near[0] && y === near[1],
+      isLoaded: () => false,
+      load: async (x: number, y: number) => void loads.push(`${x}/${y}`),
+      tile: (x: number, y: number) => (x === near[0] && y === near[1] ? flat : null),
+      ellipsoidal: (_lat: number, _lon: number, h: number) => h,
+    };
+    const result = await feetInput(geometry, matrix, ground, null, OPEN_SLAB.value);
+    expect(loads).toEqual([`${near[0]}/${near[1]}`]);
+    expect(result!.waitedTiles).toBe(1);
+    expect(result!.input.tiles.map((t) => [t.x, t.y])).toEqual([near]);
+    expect(far.length + 1).toBe(tiles.length);
   });
 });
 

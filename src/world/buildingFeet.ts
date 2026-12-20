@@ -66,6 +66,18 @@ export const FEET: Assumption<{ min: number; sink: number }> = {
     "未確認。min は舗装・歩道が描いた地面から 0.1 m 以上（STREET_LIFT_M）上に立ち、それより小さい隙間は通りから見えないとして置いた。sink は 3 m 刻みの読みの間で地面がまだ下がる分（7.8 m の三角形の中で数 cm）より十分深く、地下に隠れる長さとして置いた",
 };
 
+/**
+ * A building whose base stands this much or more over the drawn ground is held (left as it is): the
+ * height a street needs under it (CLEARANCE_HEIGHT, 構造令 第12条 4.5 m), so it is taken to stand on
+ * something (a viaduct, a deck, a bridge). A heuristic borrowing the statute's value, not its use.
+ */
+export const FEET_HOLD: Assumption<number> = {
+  value: CLEARANCE_HEIGHT.value,
+  verified: false,
+  reason:
+    "未確認。道路が下を通れる高さ（構造令 第12条の建築限界 4.5 m）で浮く建物は高架・床・橋の上に立つと見る。2026-12-19 に残した側を見て、東京駅・神田・浅草橋の高架の上の建物（10〜14 m）と粗い親タイルの壁の無い写し（50〜190 m）だった。飯田橋の 5.0 m の 2 棟（川・濠の縁か）は確かめていない。浮いた箱で下ろしたかったものは 4.4 m 以下（千葉駅東口 4.37 m、千葉港 3.86 m）",
+};
+
 /** Height (m) over a building's lowest vertex within which a vertex is on its base (as signWalls.ts BASE_BAND). */
 const BASE_BAND = 0.3;
 
@@ -87,6 +99,11 @@ const GRID_WORLD = 2 ** TERRAIN_ZOOM * S;
  * in, and the geoid (ellipsoidal).
  */
 export type FeetGround = {
+  /**
+   * Whether a z15 tile is one the near terrain draws now (absent: every tile): only those are waited
+   * for (feetInput); a tile beyond is read if it is loaded already.
+   */
+  isNear?(x: number, y: number): boolean;
   isLoaded(x: number, y: number): boolean;
   load(x: number, y: number): Promise<unknown>;
   tile(x: number, y: number): Float32Array | null;
@@ -397,7 +414,7 @@ export function footReads(plan: FeetPlan, ground: FeetGrid): FootReads {
     reads.gap[k] = gap;
     const isFloating = gap > min;
     // Room for a street under it: it stands on something (see the top of the file).
-    const isHeld = gap >= CLEARANCE_HEIGHT.value;
+    const isHeld = gap >= FEET_HOLD.value;
     reads.drop[k] = isFloating && !isHeld ? gap + sink : 0;
   }
   return reads;
@@ -469,7 +486,7 @@ export function runFeet(
   for (let k = 0; k < reads.id.length; k++) {
     if (reads.drop[k] > 0) lowCount++;
     if (Number.isNaN(reads.gap[k])) unknown++;
-    if (reads.gap[k] >= CLEARANCE_HEIGHT.value) held++;
+    if (reads.gap[k] >= FEET_HOLD.value) held++;
   }
   return {
     feet: lowered?.feet ?? null,
@@ -497,6 +514,28 @@ export function feetBuffers(output: FeetOutput | null | undefined): ArrayBuffer[
 const BOX_TILES_MAX = 9;
 /** Grid cells round a vertex whose tiles are taken (feetTiles): the +1 vertex read and the linear map's error. */
 const TILE_MARGIN = 2;
+
+/**
+ * The z15 tiles under a lat/lon box and those east and south its edge reads take (drawnHeightAtGrid
+ * reads the vertices ⌊gi⌋ … ⌊gi⌋ + 1, ⌊gj⌋ … ⌊gj⌋ + 1; gridJ grows southward), or null past
+ * BOX_TILES_MAX (a coarse parent tile's box).
+ */
+function tilesOfBox(box: {
+  lat0: number;
+  lat1: number;
+  lon0: number;
+  lon1: number;
+}): Array<[number, number]> | null {
+  const x0 = Math.floor(gridI(box.lon0) / S);
+  const x1 = Math.floor((Math.floor(gridI(box.lon1)) + 1) / S);
+  const y0 = Math.floor(gridJ(box.lat1) / S);
+  const y1 = Math.floor((Math.floor(gridJ(box.lat0)) + 1) / S);
+  const isLarge = (x1 - x0 + 1) * (y1 - y0 + 1) > BOX_TILES_MAX;
+  if (isLarge) return null;
+  const tiles: Array<[number, number]> = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) tiles.push([x, y]);
+  return tiles;
+}
 
 /**
  * The z15 tiles a mesh's reads can fall in, and its lat/lon box (the geoid's corners).
@@ -548,17 +587,8 @@ export function feetTiles(
     }
   }
   const box = { lat0, lat1, lon0, lon1 };
-  // drawnHeightAtGrid reads the vertices ⌊gi⌋ … ⌊gi⌋ + 1, ⌊gj⌋ … ⌊gj⌋ + 1 (gridJ grows southward).
-  const x0 = Math.floor(gridI(lon0) / S);
-  const x1 = Math.floor((Math.floor(gridI(lon1)) + 1) / S);
-  const y0 = Math.floor(gridJ(lat1) / S);
-  const y1 = Math.floor((Math.floor(gridJ(lat0)) + 1) / S);
-  const isSmall = (x1 - x0 + 1) * (y1 - y0 + 1) <= BOX_TILES_MAX;
-  if (isSmall) {
-    const tiles: Array<[number, number]> = [];
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) tiles.push([x, y]);
-    return { tiles, box };
-  }
+  const boxTiles = tilesOfBox(box);
+  if (boxTiles) return { tiles: boxTiles, box };
   // The linear map at the box's centre: east and north metres, then grid steps.
   const centre = { lat: (lat0 + lat1) / 2, lon: (lon0 + lon1) / 2 };
   const { x: cx, y: cy, z: cz } = geodeticToEcef(centre.lat, centre.lon, 0);
@@ -615,14 +645,16 @@ export function tileGrid(tile: Float32Array, x: number, y: number): Float32Array
 
 /**
  * What the worker needs for a mesh (FeetInput), once the DEM tiles it reads are in: waits for those
- * not loaded yet (DemStore.load is shared with the terrain, so a tile the terrain also wants is
- * fetched once). `waited`: how many were waited for and how long (ms). Null when the mesh has no
- * bounds.
- * Why wait rather than skip a tile not loaded and mend the building later: the façade, the ECEF copy,
+ * the near terrain draws (ground.isNear) and not loaded yet (DemStore.load is shared with the terrain,
+ * so such a tile is fetched once); a tile beyond is read if it is loaded already, and the buildings
+ * on one that is not stay as PLATEAU has them (counted as unknown). `waited`: how many were waited for
+ * and how long (ms). Null when the mesh has no bounds.
+ * Why wait for the near ones rather than skip and mend the building later: the façade, the ECEF copy,
  * the colliders and the sign walls are all made from these vertices right after, and redoing them for
- * a tile already shown would cost more than the wait, which in play is mostly none (the terrain loads
- * the DEM round the car before the town's tiles arrive). A tile that fails leaves the buildings
- * reading it as PLATEAU has them (counted as unknown).
+ * a tile already shown would cost more than the wait, mostly none in play (the terrain loads the DEM
+ * round the car first). Why not wait for every tile: a coarse parent tile's buildings spread over a
+ * ward, and their DEM (150–190 tiles at 丸の内, the tile holding its parse slot meanwhile) made the
+ * town settle 4.8 s later (2026-12-19); beyond the terrain's square the ground drawn is the far ground.
  */
 export async function feetInput(
   geometry: BufferGeometry,
@@ -638,7 +670,8 @@ export async function feetInput(
   const started = performance.now();
   const area = feetTiles(geometry, matrixWorld, region);
   if (!area) return null;
-  const missing = area.tiles.filter(([x, y]) => !ground.isLoaded(x, y));
+  const isNear = (x: number, y: number) => ground.isNear?.(x, y) ?? true;
+  const missing = area.tiles.filter(([x, y]) => !ground.isLoaded(x, y) && isNear(x, y));
   let mainMs = performance.now() - started;
   let waitMs = 0;
   if (missing.length > 0) {

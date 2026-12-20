@@ -167,6 +167,13 @@ for (const point of points) {
         return all.filter(near);
       })()`)) ?? [];
     const area = summarise(rows, point.start[0], point.start[1]);
+    // The held ones (base 4.5 m or more over the ground) of the whole near town, to look at: is each
+    // up on a viaduct or a deck, or a box the hold leaves floating?
+    const held = await b.evaluate<Row[]>(`(__game.debug.buildingFeet() ?? [])
+      .filter((r) => r.gap !== null && r.gap >= 4.5)
+      .sort((a, b) => b.gap - a.gap)
+      .slice(0, 40)
+      .map((r) => ({ lat: +r.lat.toFixed(6), lon: +r.lon.toFixed(6), gap: +r.gap.toFixed(2) }))`);
     const cost = sumPrepared(b.logs);
     const result = {
       id: point.id,
@@ -179,6 +186,7 @@ for (const point of points) {
       quietWaitS: waitedS,
       surveyed: rows.length,
       area,
+      held,
       cost,
     };
     results.push(result);
