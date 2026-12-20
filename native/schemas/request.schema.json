@@ -136,7 +136,13 @@
             "paint",
             "traffic",
             "rules",
-            "layout"
+            "layout",
+            "bloom",
+            "startMap",
+            "mapZoomIn",
+            "mapZoomOut",
+            "mapSearch",
+            "startHere"
           ]
         },
         "index": {
@@ -305,6 +311,10 @@
           "minimum": 0,
           "maximum": 6,
           "description": "0 Sunday ... 6 Saturday, default Monday. Without date, moves the day within its Sunday-to-Saturday week; ignored beside date"
+        },
+        "bloom": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],
@@ -585,6 +595,38 @@
             "required": ["id", "point"],
             "additionalProperties": false
           }
+        },
+        "measure": {
+          "type": "array",
+          "maxItems": 16,
+          "description": "Statistics of rectangles of the 8-bit capture, returned as result.measures",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/id"
+              },
+              "rect": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "u0, v0, u1, v1 from the top left; the whole picture by default"
+              },
+              "above": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "description": "Also count the share of pixels whose brightest channel is at least this display value"
+              }
+            },
+            "required": ["id"],
+            "additionalProperties": false
+          }
         }
       },
       "required": ["op"],
@@ -690,6 +732,76 @@
         }
       },
       "required": ["op", "kind"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "Moves the open map (スタート地点を地図で選ぶ) and taps it, in this order: centre, zoom, pan, tap. A tap is turned into the place's pixel in the current view and goes through the same reach to the dots as a click; a place outside the view fails with off_map.",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["map"]
+        },
+        "centre": {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "lon": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            },
+            "zoom": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            }
+          },
+          "required": ["lat", "lon"],
+          "additionalProperties": false
+        },
+        "pan": {
+          "description": "Logical pixels the map follows a drag by.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "zoom": {
+          "description": "Levels to zoom in (negative: out) about the middle.",
+          "type": "number",
+          "minimum": -24,
+          "maximum": 24
+        },
+        "tap": {
+          "type": "object",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "lon": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          "required": ["lat", "lon"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["op"],
       "additionalProperties": false
     }
   ]

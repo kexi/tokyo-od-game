@@ -114,9 +114,11 @@ const TRUNK_SOLID = 3;
 /**
  * Room for instances of a form at each level, and for the pits. Enough for every place measured
  * (knowledge/street-trees.md), for a mesh made anew builds its pipelines anew: it grows only as a
- * network is planted (`ensureRoom`), never while driving.
+ * network is planted (`ensureRoom`), never while driving. The far level has room for the woods' trees
+ * too (woodTrees.ts WOOD_REACH, most of them round evergreens): at 2,048 the woods round 日比谷 grew it
+ * as the camera came, and the frame stood still while the new mesh was built.
  */
-const CAPACITY: readonly [number, number, number] = [96, 512, 2048];
+const CAPACITY: readonly [number, number, number] = [96, 512, 4096];
 const PIT_CAPACITY = 1024;
 const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 /** The fine twigs are drawn while a tree has less than this share of its leaves. */
@@ -145,6 +147,11 @@ export type StreetTreeDeps = {
   isByBusStop: (x: number, z: number, reach: number) => boolean;
   /** The day of the year shown (dayOfYear) with its part of the day. */
   day: () => number;
+  /**
+   * Whether a wood's tree may not stand at (x, z) though the ground is open there: a landmark's footprint
+   * (its PLATEAU box is hidden, so nothing else says so), a street's carriageway. Absent: none.
+   */
+  isWoodBlocked?: (x: number, z: number) => boolean;
   /** Trees within `radius` of `centre` were planted, moved or hidden (the kerbside's things make way for them). */
   onChange?: (centre: Vector3, radius: number) => void;
   /** The model's scene (the tests' stand-in; the game loads the glb). */
@@ -304,6 +311,11 @@ export class StreetTrees {
   /** The network the trees were planned on, in its frame; null from a move of the origin to the next plan. */
   private network: Network | null = null;
   private trees: Tree[] = [];
+  /**
+   * The woods' trees round the camera (woodTrees.ts, setWoodsAsync): kept apart from the street trees,
+   * for they are planned round the camera and not with a road network, and a new network must not drop them.
+   */
+  private woods: Tree[] = [];
   private readonly body: RAPIER.RigidBody;
   private pavingSeen = -1;
   private queue: Tree[] = [];
@@ -357,8 +369,13 @@ export class StreetTrees {
     this.pitShape = meshOf(PIT_NODE).geometry as BufferGeometry;
     this.pits = this.level(this.pitShape, PIT_CAPACITY);
     this.ensureRoom();
-    for (const tree of this.trees) this.placeCollider(tree);
+    for (const tree of this.all()) this.placeCollider(tree);
     this.isDirty = true;
+  }
+
+  /** The street trees and the woods' trees. */
+  private all(): Tree[] {
+    return this.woods.length > 0 ? [...this.trees, ...this.woods] : this.trees;
   }
 
   private level(shape: BufferGeometry, capacity: number): Level {
@@ -386,7 +403,7 @@ export class StreetTrees {
     const { levels, geometries } = this;
     if (!levels || !geometries) return;
     for (const form of TREE_FORMS) {
-      const count = this.trees.filter((t) => t.kind.form === form).length;
+      const count = this.all().filter((t) => t.kind.form === form).length;
       const far = levels[form][2];
       if (count <= far.mesh.instanceMatrix.count) continue;
       levels[form][2] = this.level(geometries[form][2], 2 ** Math.ceil(Math.log2(count)));
@@ -400,24 +417,26 @@ export class StreetTrees {
 
   /** Trees standing (not hidden), for the tests and the console. */
   get count(): number {
-    return this.trees.filter((t) => this.isStanding(t)).length;
+    return this.all().filter((t) => this.isStanding(t)).length;
   }
 
   /** The trunks' feet, for what must not stand on them. */
   feet(): Array<{ x: number; z: number }> {
-    return this.trees.filter((t) => this.isStanding(t)).map(({ x, z }) => ({ x, z }));
+    return this.all()
+      .filter((t) => this.isStanding(t))
+      .map(({ x, z }) => ({ x, z }));
   }
 
   /** The trunks within `reach` of (x, z); none while the trees are off. */
   trunksNear(x: number, z: number, reach: number): Array<{ x: number; z: number; radius: number }> {
     const isOff = this.quality === "off" || this.levels === null;
     if (isOff) return [];
-    return this.trees.filter((t) => Math.hypot(t.x - x, t.z - z) < reach && this.isStanding(t));
+    return this.all().filter((t) => Math.hypot(t.x - x, t.z - z) < reach && this.isStanding(t));
   }
 
   /** Everything planned, read-only, for the checks. */
   sites(): ReadonlyArray<Readonly<Tree>> {
-    return this.trees;
+    return this.all();
   }
 
   /** Hide the trees for the next `ms` (the review views' hide, called every frame while a view is placed). */
@@ -535,7 +554,7 @@ export class StreetTrees {
       this.quality = quality;
       this.isDirty = true;
       this.lastFill = -Infinity;
-      if (isTurned) for (const tree of this.trees) this.placeCollider(tree);
+      if (isTurned) for (const tree of this.all()) this.placeCollider(tree);
       this.hasChanged = true;
     }
     if (this.hasFailed || !this.levels) return;
@@ -584,17 +603,24 @@ export class StreetTrees {
       this.pavingSeen = paving;
       this.network?.walks.clear();
     }
-    this.queue = this.trees.filter((tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS);
+    // The woods' first: the queue is taken from its end, a slice of 0.8 ms a frame, and it is made anew every
+    // SETTLE_MS. With the street trees first, a few thousand woods' trees by 明治神宮 would have used up every
+    // slice before a street tree (by the walkers, a bus stop, a new pavement) was stood again.
+    const isNear = (tree: Tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS;
+    this.queue = [...this.woods.filter(isNear), ...this.trees.filter(isNear)];
   }
 
   private settleSome(at: Vector3): void {
     const { network, deps } = this;
-    if (!network) return;
+    const hasNothing = !network && this.woods.length === 0;
+    if (hasNothing) return;
     const t0 = performance.now();
     for (let n = 0; this.queue.length > 0; n++) {
       if (n >= SETTLE_LEAST && performance.now() - t0 > SETTLE_SLICE_MS) return;
       const tree = this.queue.pop()!;
-      if (!this.settle(network, tree)) continue;
+      // A street tree waits for its network (the frame moved); a wood's needs none.
+      const hasChanged = tree.isWood ? this.settleWood(tree) : network ? this.settle(network, tree) : false;
+      if (!hasChanged) continue;
       this.placeCollider(tree);
       this.isDirty = true;
       this.hasChanged = true;
@@ -631,6 +657,72 @@ export class StreetTrees {
     tree.isHidden = isHidden;
     tree.stands = heightUnderDecks(tree, ground);
     return true;
+  }
+
+  /**
+   * A wood's tree on the ground as it has come in, out of the buildings, the water and the streets. It is not
+   * moved: the wood has room enough, and the grid's spot is where it is the same each time.
+   */
+  private settleWood(tree: Tree): boolean {
+    const { deps } = this;
+    const x = tree.planned.x;
+    const z = tree.planned.y;
+    const ground = this.footAt(tree, x, z);
+    if (ground === null) return false;
+    const isHidden =
+      deps.isCut(x, z) ||
+      (deps.isUnderDeck?.(x, z, ground) ?? false) ||
+      (deps.isWoodBlocked?.(x, z) ?? false) ||
+      !deps.isOpen(x, z, ground);
+    const hasRisen = tree.ground === null || Math.abs(ground - tree.ground) > 0.03;
+    const isSame = !hasRisen && isHidden === tree.isHidden;
+    if (isSame) return false;
+    tree.ground = ground;
+    tree.isHidden = isHidden;
+    tree.stands = heightUnderDecks(tree, ground);
+    return true;
+  }
+
+  /**
+   * The woods' trees round the camera, in place of the last ones (main.ts plants them as the camera moves).
+   * Those near the camera are stood before they are shown, as a new network's street trees.
+   */
+  setWoodsAsync(
+    sites: readonly TreeSite[],
+    work: FrameWork,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    return work.run(this.woodSteps(sites, isCurrent));
+  }
+
+  private *woodSteps(sites: readonly TreeSite[], isCurrent: () => boolean): Generator<void> {
+    const woods: Tree[] = [];
+    for (const [i, site] of sites.entries()) {
+      if (i % 64 === 0) yield;
+      const ground = this.footAt(site, site.x, site.z);
+      woods.push({
+        ...site,
+        planned: new Vector2(site.x, site.z),
+        ground,
+        isHidden: this.deps.isCut(site.x, site.z) || (this.deps.isWoodBlocked?.(site.x, site.z) ?? false),
+        stands: ground === null ? site.height : heightUnderDecks(site, ground),
+        collider: null,
+      });
+    }
+    for (const [i, tree] of woods.entries()) {
+      const isFar = Math.hypot(tree.x - this.filledAt.x, tree.z - this.filledAt.z) > SETTLE_RADIUS;
+      if (isFar) continue;
+      if (i % 8 === 0) yield;
+      if (!isCurrent()) return;
+      this.settleWood(tree);
+    }
+    if (!isCurrent()) return;
+    for (const tree of this.woods) this.dropCollider(tree);
+    this.woods = woods;
+    this.ensureRoom();
+    for (const tree of woods) this.placeCollider(tree);
+    this.isDirty = true;
+    this.hasChanged = true;
   }
 
   /**
@@ -707,7 +799,7 @@ export class StreetTrees {
     const size = new Vector3();
     const leaves: Leaves = { share: 0, colour: new Color() };
     const bark = new Color();
-    for (const tree of lod ? this.trees : []) {
+    for (const tree of lod ? this.all() : []) {
       if (!lod || !this.isStanding(tree)) continue;
       const ground = tree.ground ?? 0;
       const d = Math.hypot(tree.x - at.x, tree.z - at.z);
@@ -737,7 +829,8 @@ export class StreetTrees {
         const edge = tree.planned.x * kerb.x + tree.planned.y * kerb.z + kerb.d;
         level.own.treeKerb.setXYZW(i, kerb.x, kerb.z, edge, ground);
       } else level.own.treeKerb.setXYZW(i, 0, 0, 1, ground);
-      const n = d < lod.pits ? take(pits) : null;
+      // A wood's tree has no 植樹桝.
+      const n = d < lod.pits && !tree.isWood ? take(pits) : null;
       if (n === null) continue;
       // Wider round a trunk that fills it.
       const wide = Math.max(1, (tree.radius * 2 + 0.5) / TREE_PIT.side);
@@ -797,7 +890,7 @@ export class StreetTrees {
     const p = new Vector3();
     const way = new Vector3(0, 0, 1).applyQuaternion(rotation);
     const yaw = Math.atan2(way.x, way.z);
-    for (const tree of this.trees) {
+    for (const tree of this.all()) {
       p.set(tree.planned.x, 0, tree.planned.y).applyMatrix4(matrix);
       tree.planned.set(p.x, p.z);
       p.set(tree.x, tree.ground ?? 0, tree.z).applyMatrix4(matrix);

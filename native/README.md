@@ -97,6 +97,7 @@ out/drive --cli --session demo shutdown
 - 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday`・`dayOfYear`（1 月 1 日を 0 とする日数。2 月 29 日は 3 月 1 日と同じ）で確かめられ、`action` の `newDay`（今日の運転を終える）で日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
 - 街路樹の葉は日付で決まります（Web 版の streetTreeSeason.ts と同じ表と気象庁の東京の平年値）。`inspect` に `"trees":true` を付けると、半径 `radius` の中の木の本数、葉が無い本数 `bare`、細枝が見える薄さの本数 `thin`、葉の量の平均 `meanShare` と、葉の暦の種類（`ginkgo`・`cherry` など）ごとの本数・葉の量・平均の色 `#rrggbb` を返します。[seasons.jsonl](tests/seasons.jsonl) は 6 月 15 日・1 月 25 日・11 月 23 日（いちょうの黄葉日）を数えます。描画はまだ葉の色と量を使いません。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
+- `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数を、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 - 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 
@@ -140,12 +141,28 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 | `just measure-offline-routes` | 同梱道路での全 72 経路の到着・操作返却、未完了と違反の検査               |
 | `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                             |
 | `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                            |
-| `just check-mac`              | `test-mac`、`lint-mac`、実機での Metal 読み戻しとログ検査                |
+| `just check-mac-optics`       | 夜・運転席・昼のブルームの画素（Metal で撮るので ctest の外）            |
+| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査     |
 | `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化        |
 | `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                       |
 | `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる         |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
+
+### スタート地点を地図で選ぶ
+
+タイトルの「地図で選ぶ」（出発地を選ぶ画面にも同じボタン）で、地理院の標準地図に遊べる範囲（東京 23 区と千葉市中央区）を重ねた地図が開きます。ドラッグで移動、スクロールとピンチで拡大縮小、矢印キーで 80 px 移動、`+` / `-` で 1 段、`/` か検索欄のクリックで検索です。タップした点（18 px 以内）、町丁、検索結果を選び、「ここからスタート」で出発地を変えます。選んだ地点は記録の `startPoint` に残り、次の起動で同じ名前（駅・タワー・入口・「{町丁} 付近」）に戻ります。地図タイルは周辺データの通信が ON のときだけ取得し、OFF では範囲と点だけを描きます。
+
+API では `action` の `startMap` で開き、`map` で動かして選びます。`centre`・`zoom`・`pan`・`tap` の順に適用し、`tap` は緯度経度をその時の画面の位置に直してクリックと同じ吸着を通します（画面外は `off_map`）。`query` は地図の検索に入り、`accept` で先頭を選び、`startHere` で出発します。状態は `state.map`（`chosenName`・`results`・`tiles` など）で読めます。
+
+```jsonl
+{"op":"action","name":"startMap"}
+{"op":"map","centre":{"lat":35.658581,"lon":139.745433},"tap":{"lat":35.6587,"lon":139.7455}}
+{"op":"expect","path":"/map/chosenName","eq":"東京タワー"}
+{"op":"action","name":"startHere"}
+```
+
+撮影は `just record-mac-maps`（`--live --tiles` で地図タイルも保存）と `just check-mac-maps`（保存済みタイルだけで撮り、見えるタイルの欠けが 0 件であることを確かめる）です。画像は `.qa/mac/maps/` に出ます。オフラインの操作は `just test-mac` の [start-map.jsonl](tests/start-map.jsonl) が確かめます。
 
 ### 実際の地図を使う回帰テスト
 
@@ -182,7 +199,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみを変えて比べられます（既定は `high`）。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 

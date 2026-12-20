@@ -1399,6 +1399,8 @@ export const en: Messages = {
   "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
   "credits.landuse.extract":
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
+  "credits.landuse.woods":
+    "The woods (natural=wood, landuse=forest) and the paths through them are taken from the same extract (data/woods) to plant the street trees’ models in the woods round the camera. Where each tree stands, its species and its height are the game’s own and differ from the real woods.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.chainSpots.extract":

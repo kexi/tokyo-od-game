@@ -2,6 +2,7 @@
 #include "Apple.hpp"
 #include "FrameView.hpp"
 #include "Kerbs.hpp"
+#include "Optics.hpp"
 #include "Platform.hpp"
 #include <cctype>
 #include <chrono>
@@ -15,8 +16,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title", "road",    "paused",  "settings", "map",    "locations", "phone",
-                                   "help",  "credits", "parking", "report",   "record", "replay"};
+constexpr const char* screens[] = {"title",     "road",   "paused", "settings", "map",
+                                   "locations", "phone",  "help",   "credits",  "parking",
+                                   "report",    "record", "replay", "startMap", "wideMap"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -29,6 +31,39 @@ int indexOf(std::span<const char* const> list, const string& name) {
 }
 double rounded(double value, double scale = 1000) {
     return std::round(value * scale) / scale;
+}
+// What the settings make of the light, from the CPU's values only: replays compare state as it is.
+Json opticsState(const Preferences& prefs, const Weather& weather) {
+    const auto& mode = optics::bloomMode(prefs.bloom);
+    const auto bloom = optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(weather));
+    const bool chained = mode.levels > 0;
+    return {{"bloom",
+             {{"threshold", rounded(bloom.threshold, 10000)},
+              {"strength", rounded(chained ? bloom.strength : 0, 10000)},
+              {"first", mode.first},
+              {"levels", mode.levels}}}};
+}
+Json measures(const Picture& image, const Json& request) {
+    auto result = Json::array();
+    for (const auto& item : request.value("measure", Json::array())) {
+        const auto rect = item.value("rect", Json::array({0, 0, 1, 1}));
+        const std::array<double, 4> bounds{rect.at(0).get<double>(), rect.at(1).get<double>(),
+                                           rect.at(2).get<double>(), rect.at(3).get<double>()};
+        const double above = item.value("above", 0.);
+        const auto stats = measure(image, bounds, above);
+        Json entry = {{"id", item.at("id")},
+                      {"pixels", stats.pixels},
+                      {"meanLuma", rounded(stats.meanLuma, 1e6)},
+                      {"maxLuma", rounded(stats.maxLuma, 1e6)},
+                      {"meanRgb",
+                       {rounded(stats.meanRgb[0], 1e6), rounded(stats.meanRgb[1], 1e6),
+                        rounded(stats.meanRgb[2], 1e6)}},
+                      {"detail", rounded(stats.detail, 1e6)}};
+        if (item.contains("above"))
+            entry["shareAbove"] = rounded(stats.shareAbove, 1e7);
+        result.push_back(std::move(entry));
+    }
+    return result;
 }
 Json describePlace(const Place& item, int id, Point p) {
     const auto geo = unproject(item.p);
@@ -863,7 +898,9 @@ Json Automation::state() const {
              {{"rules", g.prefs.rules},
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
-              {"paint", g.prefs.paint}}},
+              {"paint", g.prefs.paint},
+              {"bloom", optics::bloomMode(g.prefs.bloom).name}}},
+            {"optics", opticsState(g.prefs, g.environment.weather)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -880,14 +917,43 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
-            {"notice", g.noticeTime > 0 ? g.notice : ""}};
+            {"notice", g.noticeTime > 0 ? g.notice : ""},
+            {"map", mapState()}};
+}
+Json Automation::mapState() const {
+    const auto& g = *game;
+    const auto& m = g.mapScreen;
+    const bool shown = g.onAtlas();
+    auto results = Json::array();
+    for (const int i : m.results)
+        results.push_back(m.places.at(i).name);
+    const auto* chosen = shown && m.chosen ? &*m.chosen : nullptr;
+    return {
+        {"kind", !shown                         ? ""
+                 : g.screen == Screen::StartMap ? "start"
+                                                : "wide"},
+        {"lat", shown ? m.view.lat : 0.},
+        {"lon", shown ? m.view.lon : 0.},
+        {"zoom", shown ? rounded(m.view.zoom, 1e6) : 0.},
+        {"chosenName", chosen ? chosen->name : ""},
+        {"chosenKind", chosen ? chosen->kind : ""},
+        {"chosenLat", chosen ? chosen->lat : 0.},
+        {"chosenLon", chosen ? chosen->lon : 0.},
+        {"message", shown ? m.message : ""},
+        {"results", std::move(results)},
+        {"spots", shown ? g.mapSpotsShown() : 0},
+        {"tiles", {{"visible", mapTiles.visible}, {"loaded", mapTiles.loaded}, {"failed", mapTiles.failed}}},
+        {"searching", shown && m.searching}};
 }
 
 Automation::Automation(const Catalog& source, TestOptions settings)
     : catalog(source), options(std::move(settings)), schemas(catalog.root / "schemas") {
     options.output = fs::absolute(options.output).lexically_normal() / Trace::id();
-    if (options.online || !options.tiles.empty())
+    if (options.online || !options.tiles.empty()) {
         stream = std::make_unique<Stream>(catalog, options.tiles, !options.online);
+        tiles = std::make_unique<AtlasTiles>(options.tiles, !options.online);
+        ui.tiles = tiles.get();
+    }
     reset();
     if (options.window) {
         prepareRenderer();
@@ -939,6 +1005,8 @@ void Automation::sync() {
         g.refresh = false;
     } catch (...) {
         g.relocation.reset();
+        if (relocate)
+            g.dropStart();
         throw;
     }
 }
@@ -983,6 +1051,9 @@ Json Automation::capture(const Json& request) {
         throw Failure("invalid_view", e.what());
     }
     prepareRenderer();
+    // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
+    // replay draws what the recording drew.
+    layMap(w, h);
     const bool show = request.value("hud", !request.contains("view"));
     Hud hud;
     if (show)
@@ -1001,14 +1072,17 @@ Json Automation::capture(const Json& request) {
                      {"backend", renderer->backend()},
                      {"gpuMs", stats.gpuMs},
                      {"triangles", stats.triangles}});
-    return {{"path", path.string()},
-            {"metadata", metadata.string()},
-            {"width", w},
-            {"height", h},
-            {"gpu", renderer->deviceName()},
-            {"render", renderer->captureReport()},
-            {"view", std::move(view)},
-            {"captureSpanId", Trace::current().spanId}};
+    Json result = {{"path", path.string()},
+                   {"metadata", metadata.string()},
+                   {"width", w},
+                   {"height", h},
+                   {"gpu", renderer->deviceName()},
+                   {"render", renderer->captureReport()},
+                   {"view", std::move(view)},
+                   {"captureSpanId", Trace::current().spanId}};
+    if (request.contains("measure"))
+        result["measures"] = measures(image, request);
+    return result;
 }
 Place Automation::place(const Json& request) const {
     if (request.contains("query")) {
@@ -1088,6 +1162,13 @@ void Automation::configure(const Json& request) {
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
     prefs.hud = request.value("hud", prefs.hud);
+    if (request.contains("bloom")) {
+        const auto name = request.at("bloom").get<string>();
+        const int bloom = optics::bloomIndex(name);
+        if (bloom < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.bloom = bloom;
+    }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     g.driver.car.tint = prefs.color();
@@ -1205,6 +1286,7 @@ Json Automation::execute(const Json& request) {
             throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");
         g.home = destination;
         g.start = request.value("start", 0);
+        g.startPoint.reset();
         g.stopGuide();
         g.relocation = destination;
         g.didMove = false;
@@ -1222,13 +1304,20 @@ Json Automation::execute(const Json& request) {
     else if (op == "action") {
         const auto name = request.at("name").get<string>();
         const int index = request.value("index", 0);
-        if (name == "select" && (!g.typing() || index >= g.rows()))
+        const bool rowMissing =
+            g.onAtlas() ? index >= int(g.mapScreen.results.size()) : !g.typing() || index >= g.rows();
+        if (name == "select" && rowMissing)
             throw Failure("unknown_row", "No such menu item");
         g.action(actions.at(name), index);
     } else if (op == "query") {
-        if (!g.typing())
+        if (!g.typing() && !g.onAtlas())
             throw Failure("wrong_screen", "Open the map or location picker first");
+        // Typing into a map's search focuses it, so accept then takes the first place found.
+        if (g.onAtlas())
+            g.mapScreen.searching = true;
         g.setQuery(request.at("text").get<string>());
+    } else if (op == "map") {
+        mapCommand(request);
     } else if (op == "click") {
         ui.draw(g, width, height);
         if (!ui.activate(g, request.at("x").get<float>(), request.at("y").get<float>()))
@@ -1253,7 +1342,59 @@ Json Automation::execute(const Json& request) {
         return capture(request);
     }
     sync();
+    layMap(width, height);
     return Json::object();
+}
+void Automation::layMap(int w, int h) {
+    auto& g = *game;
+    mapTiles = {};
+    if (!g.onAtlas())
+        return;
+    const auto size = logicalSize(w, h);
+    const auto area = atlasLayout(size.w, size.h).map;
+    g.layMap(area.w, area.h);
+    const auto list = atlas::tilesInView(g.mapScreen.view);
+    const bool fetching = tiles && g.streaming();
+    if (!fetching) {
+        mapTiles.visible = int(list.size());
+        return;
+    }
+    // Why wait here: `until` cannot advance off the road, so a scenario could not wait for the
+    // workers; replaying --tiles only reads files.
+    const auto began = Clock::now();
+    tiles->wait(list, began + std::chrono::seconds(40));
+    mapTiles = tiles->counts(list);
+    log("map_tiles_ready",
+        {{"visible", mapTiles.visible},
+         {"loaded", mapTiles.loaded},
+         {"failed", mapTiles.failed},
+         {"durationUs",
+          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count()}});
+}
+void Automation::mapCommand(const Json& request) {
+    auto& g = *game;
+    if (!g.onAtlas())
+        throw Failure("wrong_screen", "Open スタート地点を地図で選ぶ first");
+    layMap(width, height);
+    if (request.contains("centre")) {
+        const auto& c = request.at("centre");
+        const auto zoom = c.contains("zoom") ? std::optional(c.at("zoom").get<double>()) : std::nullopt;
+        g.mapCentre(c.at("lat").get<double>(), c.at("lon").get<double>(), zoom);
+    }
+    if (request.contains("zoom"))
+        g.mapZoom(request.at("zoom").get<double>());
+    if (request.contains("pan"))
+        g.mapPan(request.at("pan").at(0).get<double>(), request.at("pan").at(1).get<double>());
+    if (!request.contains("tap"))
+        return;
+    // A tap goes through the same reach to the dots as a click, at the place's pixel in this view.
+    const auto& at = request.at("tap");
+    const auto& v = g.mapScreen.view;
+    const auto p = atlas::toScreen(v, at.at("lat").get<double>(), at.at("lon").get<double>());
+    const bool isOnMap = p.x >= 0 && p.y >= 0 && p.x <= v.w && p.y <= v.h;
+    if (!isOnMap)
+        throw Failure("off_map", "That place is outside the map's view: centre it first");
+    g.mapTap(p.x, p.y);
 }
 Json Automation::process(std::string_view line) {
     const auto pool = autoreleasePool();

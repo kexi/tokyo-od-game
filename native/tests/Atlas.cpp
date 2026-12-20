@@ -1,11 +1,15 @@
 #include "Atlas.hpp"
+#include "AtlasTiles.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
 #include "Data.hpp"
+#include "Game.hpp"
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iterator>
 #include <string_view>
+#include <unistd.h>
 
 using namespace tokyo;
 using namespace tokyo::atlas;
@@ -327,4 +331,230 @@ void checkAtlas(const Catalog& catalog) {
     checkRegions(catalog);
     checkSearch();
     checkCatalog(catalog);
+}
+
+// 06-2: the fetch split, the tile store, the tap judgement and スタート地点を地図で選ぶ on the Game.
+namespace {
+fs::path scratchFolder(const char* name) {
+    auto folder = fs::temp_directory_path() / ("tod-atlas-" + std::to_string(::getpid()) + "-" + name);
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    return folder;
+}
+void checkFetch() {
+    const auto folder = scratchFolder("fetch");
+    const string kept = "https://example.invalid/kept", lost = "https://example.invalid/lost";
+    {
+        Fetch writer(folder);
+        std::ofstream(writer.snapshot(kept), std::ios::binary) << "saved";
+    }
+    Fetch survey(folder, true), map(folder, true);
+    const auto bytes = survey.get(kept);
+    require(string(bytes.begin(), bytes.end()) == "saved" && !survey.missing,
+            "a replay returns the response frozen under the URL's name");
+    bool threw = false;
+    try {
+        map.get(lost);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    require(threw && map.missing, "a replay without the response fails and says the snapshot is incomplete");
+    require(!survey.missing,
+            "a map tile missing from a replay does not mark the survey's snapshot incomplete");
+    fs::remove_all(folder);
+}
+void checkTileStore() {
+    const auto folder = scratchFolder("tiles");
+    const TileDraw a{14, 14552, 6451, 0, 0, 256}, b{14, 14553, 6451, 256, 0, 256},
+        c{14, 14552, 6452, 0, 256, 256}, missing{14, 14553, 6452, 256, 256, 256};
+    {
+        Fetch writer(folder);
+        Picture square{2, 2, Bytes(16, 200)};
+        for (const auto& t : {a, b, c})
+            writeImage(writer.snapshot(tileUrl(t.z, t.x, t.y)), square);
+    }
+    using Clock = AtlasTiles::Clock;
+    AtlasTiles tiles(folder, true, 3, 1);
+    const auto soon = [] { return Clock::now() + std::chrono::seconds(10); };
+    require(tiles.wait(std::array{a}, soon()) && tiles.image(a.z, a.x, a.y) != nullptr &&
+                tiles.counts(std::array{a}).loaded == 1,
+            "a tile asked for and waited on is drawn");
+    require(tiles.wait(std::array{missing}, soon()) && tiles.counts(std::array{missing}).failed == 1 &&
+                !tiles.image(missing.z, missing.x, missing.y),
+            "a tile that cannot be had counts as failed and draws nothing");
+    const auto before = tiles.generation();
+    tiles.request(std::array{missing});
+    tiles.wait(std::array{missing}, Clock::now() + std::chrono::milliseconds(300));
+    require(tiles.generation() == before, "a failed tile is not asked for again while it is held");
+    require(tiles.wait(std::array{b}, soon()) && tiles.held() == 3, "the store holds up to its limit");
+    require(tiles.wait(std::array{c}, soon()) && tiles.held() == 3 && !tiles.image(a.z, a.x, a.y) &&
+                tiles.image(b.z, b.x, b.y) && tiles.image(c.z, c.x, c.y),
+            "over the limit the tile asked for first goes, whether or not it is drawn now");
+    fs::remove_all(folder);
+}
+void checkPress() {
+    Press still{100, 100, 0};
+    require(!still.move(106, 105) && still.tap(799),
+            "a press that stays within 8 px and lets go in time is a tap");
+    require(!still.tap(800), "a press held 800 ms or longer is no tap");
+    Press drag{100, 100, 0};
+    require(!drag.move(108, 100) && drag.move(109, 100) && drag.move(100, 100) && !drag.tap(10),
+            "past 8 px it pans from then on and is never a tap, even back where it began");
+}
+int dotAt(const Game& game, double lat, double lon) {
+    const auto& m = game.mapScreen;
+    for (size_t i = 0; i < m.marks.size(); ++i)
+        if (m.places[i].lat == lat && m.places[i].lon == lon)
+            return int(i);
+    return -1;
+}
+void checkStartPicking(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::StartMap);
+    const auto& m = game.mapScreen;
+    require(game.screen == Screen::StartMap && game.previous == Screen::Title && m.view.zoom == START_ZOOM &&
+                m.chosen && m.chosen->name == catalog.starts.front().name && m.chosen->current,
+            "the map opens on the start in force, chosen, at the start zoom");
+    require(!game.editing(), "keys go to the map, not to a text field, until the search is clicked");
+    game.layMap(800, 500);
+    // A station's dot: within 18 px it is the station, at its own coordinates; just beyond, it is not.
+    size_t station = 0;
+    while (station < catalog.poiCount && catalog.places[station].category != "station")
+        ++station;
+    require(station < catalog.poiCount, "the open data has stations");
+    const auto geo = unproject(catalog.places[station].p);
+    const int dot = dotAt(game, geo.lat, geo.lon);
+    require(dot >= 0 && m.marks[dot] == MapScreen::Mark::Station, "every open-data station is a dot");
+    game.mapCentre(geo.lat, geo.lon, MAX_ZOOM);
+    game.mapTap(400 + 12, 250 + 12);
+    require(m.chosen && m.chosen->name == catalog.places[station].name && m.chosen->lat == geo.lat &&
+                m.chosen->lon == geo.lon && m.message.empty(),
+            "a tap within reach of a station's dot chooses the station at the dot's place");
+    game.mapTap(400 + 13, 250 + 13);
+    require(m.chosen && m.chosen->name != catalog.places[station].name, "a tap beyond 18 px is not the dot");
+    // The sea off 13 号地: no town, so nothing is chosen and the player is told why.
+    game.mapCentre(35.62, 139.80, 14);
+    game.mapTap(400, 250);
+    require(!m.chosen && m.message == text::startMap_outside,
+            "a tap on the sea chooses nothing and says why");
+    // A town's own point, away from every dot: named by its ward and town, at 5 decimals.
+    const Town* picked = nullptr;
+    for (const auto& town : catalog.towns) {
+        if (catalog.town(project(town.point.lon, town.point.lat)) != &town)
+            continue;
+        game.mapCentre(town.point.lat, town.point.lon, MAX_ZOOM);
+        const std::span<const Spot> dots(m.places.data(), m.marks.size());
+        if (nearestSpot(m.view, dots, 400, 250) >= 0)
+            continue;
+        picked = &town;
+        break;
+    }
+    require(picked != nullptr, "some town's point is clear of the dots");
+    game.mapTap(400, 250);
+    const auto at = fromScreen(m.view, 400, 250);
+    require(m.chosen && m.chosen->name == picked->ward + picked->local &&
+                m.chosen->value == pointValue(at.lat, at.lon),
+            "a tap in a town names the ward and the town and keeps the place to 5 decimals");
+    // Search: the first place found is chosen, the map goes there and zooms in to at least 15.
+    game.mapScreen.searching = true;
+    game.setQuery("東京タワー");
+    require(!m.results.empty() && m.places[m.results.front()].name == START_LANDMARKS[0].label,
+            "the search finds the tower first");
+    game.mapZoom(-6);
+    game.action(Action::Accept);
+    require(m.chosen && m.chosen->name == START_LANDMARKS[0].label && m.view.zoom >= FOUND_ZOOM &&
+                near(m.view.lat, START_LANDMARKS[0].lat, 1e-9) && !m.searching && m.results.empty(),
+            "choosing the first found moves the map there, zoomed to at least 15, and closes the search");
+    game.action(Action::StartHere);
+    require(game.screen == Screen::Title && game.home.name == START_LANDMARKS[0].label && game.relocation &&
+                game.startPoint && game.startPoint->lat == START_LANDMARKS[0].lat,
+            "starting there from the title moves the start and stays on the title");
+}
+void checkUntouchedStart(const Catalog& catalog, const City& city) {
+    // A place picked from the search list (start 0, another home): opening the map and starting
+    // without choosing again keeps that place, not the listed start 0 (東京駅).
+    Game game(catalog, city);
+    const auto& elsewhere = catalog.places.at(catalog.poiCount);
+    game.departFrom(elsewhere);
+    game.action(Action::StartMap);
+    require(game.mapScreen.chosen && game.mapScreen.chosen->name == elsewhere.name,
+            "the map opens on the start in force, whatever list it came from");
+    game.action(Action::StartHere);
+    require(game.home.name == elsewhere.name && game.start == 0 && !game.startPoint && game.relocation &&
+                distance(game.relocation->p, elsewhere.p) < .01f,
+            "starting at the untouched choice starts at the start in force again");
+    Game saved(catalog, city);
+    saved.departFrom({project(139.74798, 35.65494), "港区芝公園四丁目 付近", "point", ""}, 0,
+                     LatLon{35.65494, 139.74798});
+    saved.action(Action::StartMap);
+    saved.action(Action::StartHere);
+    require(saved.startPoint && saved.startPoint->lat == 35.65494 &&
+                saved.home.name == "港区芝公園四丁目 付近",
+            "starting again at a map start keeps it to be saved");
+    saved.dropStart();
+    require(!saved.startPoint && saved.home.name == catalog.starts.front().name,
+            "a map start with no road nearby falls back to the listed start");
+}
+void checkStartSaving(const Catalog& catalog, const City& city) {
+    const auto folder = scratchFolder("save");
+    const auto path = folder / "drive.json";
+    const auto savedAs = [&](std::optional<LatLon> point) {
+        Game before(catalog, city);
+        before.startPoint = point;
+        before.save(path);
+        Game after(catalog, city);
+        after.restore(path);
+        return after;
+    };
+    size_t station = 0;
+    while (catalog.places[station].category != "station")
+        ++station;
+    const auto geo = unproject(catalog.places[station].p);
+    require(savedAs(LatLon{geo.lat, geo.lon}).home.name == catalog.places[station].name,
+            "a start saved at a station comes back as the station");
+    const auto& tower = START_LANDMARKS[1];
+    const auto atTower = savedAs(LatLon{tower.lat, tower.lon});
+    require(atTower.home.name == tower.label && atTower.relocation,
+            "a start saved at a tower comes back as the tower");
+    const auto& entrance = START_ENTRANCES[0];
+    require(savedAs(LatLon{entrance.lat, entrance.lon}).home.name == entrance.name,
+            "a start saved at an entrance comes back as the entrance");
+    const auto point = savedAs(LatLon{35.65494, 139.74798});
+    const string near = point.home.name;
+    require(near.size() > 6 && near.ends_with("付近") && point.startPoint,
+            "any other place comes back as near its town");
+    const auto outside = savedAs(LatLon{35.2, 139.2});
+    require(outside.home.name == catalog.starts.front().name && !outside.startPoint,
+            "a start outside the play area falls back to the default");
+    std::ofstream(path) << R"({"version": 1, "start": 2})";
+    Game old(catalog, city);
+    old.restore(path);
+    require(old.start == 2 && old.home.name == catalog.starts[2].name && !old.startPoint,
+            "a save from before the map keeps its listed start");
+    fs::remove_all(folder);
+}
+void checkDeparture(const Catalog& catalog, const City& city) {
+    Game listed(catalog, city), direct(catalog, city);
+    listed.action(Action::Warp);
+    listed.action(Action::Click, 1);
+    direct.departFrom(catalog.starts[1], 1);
+    require(listed.home.name == direct.home.name && listed.start == direct.start && listed.relocation &&
+                direct.relocation && listed.relocation->name == direct.relocation->name &&
+                !listed.startPoint && !listed.mission && !listed.walking && !listed.parked &&
+                listed.screen == Screen::Title,
+            "starting from the list and from the map's listed spot leave the same game");
+    listed.screen = Screen::Credits;
+    require(listed.rows() == int(creditLines(catalog).size()),
+            "the credits scroll over as many lines as drawn");
+}
+} // namespace
+
+void checkStartMap(const Catalog& catalog, const City& city) {
+    checkFetch();
+    checkTileStore();
+    checkPress();
+    checkStartPicking(catalog, city);
+    checkUntouchedStart(catalog, city);
+    checkStartSaving(catalog, city);
+    checkDeparture(catalog, city);
 }

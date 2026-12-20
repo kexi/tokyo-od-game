@@ -6,6 +6,7 @@ import {
   drawPin,
   FOUND_ZOOM,
   fromScreen,
+  MARK_RING,
   nearestSpot,
   SEARCH_LIMIT,
   TileMapView,
@@ -241,8 +242,8 @@ export class StartMap {
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fillStyle = fill;
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = MARK_RING.width;
+      ctx.strokeStyle = MARK_RING.color;
       ctx.stroke();
     }
     if (this.chosen) drawPin(ctx, toScreen(v, this.chosen.lat, this.chosen.lon));

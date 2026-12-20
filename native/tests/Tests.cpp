@@ -15,12 +15,15 @@
 #include "LaneClearance.hpp"
 #include "Link.hpp"
 #include "Models.hpp"
+#include "Optics.hpp"
+#include "Overlay.hpp"
 #include "Platform.hpp"
 #include "Projection.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Seasons.hpp"
 #include "Tiles.hpp"
+#include <unistd.h>
 
 using namespace tokyo;
 namespace {
@@ -85,6 +88,97 @@ void checkSizes() {
     require(fitWindow(1280, 720, resolutions.front()) == Resolution{1280, 720} &&
                 fitWindow(1280, 720, resolutions.back()) == Resolution{2880, 1620},
             "the quality setting can override the default pixel budget");
+}
+void checkOptics(const fs::path& root) {
+    using namespace optics;
+    const auto close = [](float a, float b, float tolerance = 1e-4f) { return std::abs(a - b) <= tolerance; };
+    const auto day = bloomSettings(0, 0), night = bloomSettings(1, 0), wet = bloomSettings(1, 1);
+    require(close(day.threshold, 9) && close(day.strength, .04f),
+            "by day only light far above the sky blooms, and faintly");
+    require(close(night.threshold, .55f) && close(night.strength, .3f),
+            "at night the threshold drops below lamps, signals and headlamps");
+    require(close(wet.strength, .405f), "wet air spreads the night's bloom further");
+    require(close(bloomSettings(.425f, 0).threshold, std::sqrt(9.f * .55f), 1e-3f),
+            "dusk is halfway between day and night in stops, not in radiance");
+    // The Mac's own radiances, exposed as the resolve exposes them. If the shader changes one of
+    // these, the calibration in knowledge/sky-light-and-bloom.md no longer holds: measure again.
+    const string shader = [&] {
+        const auto bytes = readBytes(root / "Drive.metal");
+        return string(bytes.begin(), bytes.end());
+    }();
+    for (const char* anchor :
+         {"float3(1.13,1.13,1.09),g.sun.w)*(1.25", "1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu)",
+          "horizon=mix(float3(.036,.048,.083)", "float3(1.,.96,.79)*(.07+v.lights.x*5.)",
+          "float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8)", "g.sky.y*(.91+.68*(1.-g.sun.w)",
+          "c*(curve/max(bright,1e-4))*o.scale*street(s.a)"})
+        require(shader.find(anchor) != string::npos,
+                "the bloom's calibration matches the shader's radiances");
+    const float dayExposure = .91f, nightExposure = .91f + .68f;
+    require(bloomShare(1.4f * dayExposure, day.threshold) == 0, "the brightest day cloud does not bloom");
+    require(bloomShare(17.75f * dayExposure, day.threshold) > .3f, "the sun's disc blooms by day");
+    require(bloomShare(.083f * nightExposure, night.threshold) == 0,
+            "the night sky's horizon does not bloom");
+    require(bloomShare(5.07f * nightExposure, night.threshold) > .5f, "a dipped headlamp blooms at night");
+    require(bloomShare(1e5f, day.threshold) < bloomShare(40, day.threshold),
+            "the sun's disc brings no more than the cap into the chain");
+
+    require(chainLevel(1920, 1080, 0) == Size{960, 540} && chainLevel(1920, 1080, 4) == Size{60, 34},
+            "the chain runs from half the frame to 1/32");
+    for (int level = 0; level < chainLevels; ++level) {
+        const auto odd = chainLevel(1001, 607, level), tiny = chainLevel(1, 1, level);
+        require(odd.width >= 1 && odd.height >= 1 && tiny == Size{1, 1},
+                "every level keeps at least a texel");
+    }
+    int chained = 0;
+    for (int i = 0; i < bloomModeCount; ++i) {
+        const auto& mode = bloomMode(i);
+        const bool off = mode.levels == 0;
+        if (off) {
+            require(postPasses(mode) == 1, "with the bloom off only the compose runs");
+            continue;
+        }
+        ++chained;
+        const int first = firstLevel(mode);
+        require((chainFirst << first) == mode.first && first + mode.levels <= chainLevels,
+                "each mode's levels are a run of the one allocated chain");
+        require(postPasses(mode) == 2 * mode.levels,
+                "a prefilter, a down and an up per level pair, the compose");
+    }
+    require(chained == 2 && bloomIndex("low") >= 0 && firstLevel(bloomMode(bloomIndex("low"))) == 1 &&
+                bloomMode(bloomIndex("low")).levels == 4,
+            "low starts at a quarter with four levels");
+    require(bloomMode(rules::optics::defaultBloom).name == string("high") && bloomIndex("ultra") < 0,
+            "the Web's high preset is the default");
+
+    Frame frame;
+    frame.hour = 21.25f;
+    frame.effects.bloom = bloomIndex("high");
+    const auto lit = opticsFor(frame);
+    frame.effects.bloom = bloomIndex("off");
+    const auto plain = opticsFor(frame);
+    require(close(lit.knee.x, .55f) && close(lit.knee.y, .55f * .65f) && close(lit.knee.z, .55f * .7f) &&
+                close(lit.knee.w, 1 / (4 * .55f * .35f), 1e-3f) && close(lit.strength, .3f) &&
+                lit.cap == 40 && lit.halfMax == 65000,
+            "the night's parameters reach the shader as the Web computes them");
+    require(plain.strength == 0 && plain.knee.x == lit.knee.x, "off adds nothing but keeps the threshold");
+    // The calibration (Optics.cpp): a braking tail lamp, exposed at 7.03 on the Mac, brings into the
+    // chain about 1.3 above the threshold, near the Web's braking lamp (1.92 − 0.55 = 1.37), not 6.48.
+    const float brake = (.17f + .45f + 3.8f) * nightExposure;
+    const float carried = lit.scale * bloomShare(brake, night.threshold) * brake;
+    require(lit.scale > 0 && lit.scale < 1 && plain.scale == lit.scale && carried > 1 && carried < 1.5f,
+            "the chain carries a braking tail lamp's light above the threshold scaled to the Web's lamps");
+
+    Picture picture{4, 2, Bytes(4 * 2 * 4, 0)};
+    for (size_t i = 0; i < 4; ++i)
+        for (size_t c = 0; c < 3; ++c)
+            picture.rgba[i * 4 + c] = i % 2 ? 255 : 0;
+    const auto stripes = measure(picture, {0, 0, 1, .5}, .5);
+    const auto flat = measure(picture, {0, .5, 1, 1}, .5);
+    require(stripes.pixels == 4 && close(float(stripes.meanLuma), .5f) && close(float(stripes.detail), 1) &&
+                close(float(stripes.shareAbove), .5f),
+            "a measure counts the bright half and the sharpness of alternating pixels");
+    require(flat.pixels == 4 && flat.maxLuma == 0 && flat.detail == 0 && flat.shareAbove == 0,
+            "a measure of a black row is dark and flat");
 }
 void checkProjection() {
     const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
@@ -1333,6 +1427,53 @@ void checkLinks(const Catalog& catalog, City& city) {
                 game.playing() && !game.mission && game.prefs.moment == 3 && game.refresh,
             "a start link while paused warps there, drops the route and sets the time");
 }
+void checkSettings(const Catalog& catalog, City& city) {
+    Game game(catalog, city);
+    const auto file = fs::temp_directory_path() / ("tokyo-bloom-" + std::to_string(::getpid()) + ".json");
+    for (int i = 0; i < optics::bloomModeCount; ++i) {
+        game.prefs.bloom = i;
+        game.save(file);
+        Game restored(catalog, city);
+        restored.prefs.bloom = (i + 1) % optics::bloomModeCount;
+        restored.restore(file);
+        require(restored.prefs.bloom == i, "each 光のにじみ setting survives drive.json");
+    }
+    auto saved = readJson(file);
+    saved.erase("bloom");
+    std::ofstream(file) << saved.dump();
+    Game older(catalog, city);
+    older.prefs.bloom = optics::bloomIndex("off");
+    older.restore(file);
+    require(older.prefs.bloom == rules::optics::defaultBloom,
+            "a save from before the setting gets the default");
+    fs::remove(file);
+    game.prefs.bloom = rules::optics::defaultBloom;
+    for (int i = 0; i < optics::bloomModeCount; ++i)
+        game.action(Action::Bloom);
+    require(game.prefs.bloom == rules::optics::defaultBloom,
+            "the setting cycles through every option and back");
+
+    game.setScreen(Screen::Settings);
+    Overlay ui;
+    for (const auto& [width, height] : {std::pair{1920, 1080}, std::pair{1100, 860}, std::pair{2560, 1080}}) {
+        ui.draw(game, width, height);
+        const auto& buttons = ui.regions();
+        const auto canvas = ui.canvas();
+        const bool listed = std::any_of(buttons.begin(), buttons.end(),
+                                        [](const Button& b) { return b.action == Action::Bloom; });
+        require(listed, "the settings screen offers 光のにじみ");
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            const auto& a = buttons[i].bounds;
+            require(a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h,
+                    "every settings cell fits the 860-high virtual canvas");
+            for (size_t j = i + 1; j < buttons.size(); ++j) {
+                const auto& b = buttons[j].bounds;
+                const bool overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+                require(!overlap, "no two settings cells overlap");
+            }
+        }
+    }
+}
 void checkPlay(const Catalog& catalog, City& city) {
     // The synthetic intersection at (0, 20) cuts through a Tokyo Station
     // wall in the survey. Only the two specified vehicles occupy this test.
@@ -2503,10 +2644,12 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     require(!route.empty(), "connected lane at spawn");
     checkTreePlanting(city, catalog, materials);
     checkView(city);
+    checkSettings(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
+    checkStartMap(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
@@ -2560,6 +2703,7 @@ int main(int argc, char** argv) try {
     checkSeasons();
     checkTreeKinds(catalog);
     checkSizes();
+    checkOptics(root);
     checkProjection();
     checkClosures();
     checkRoadFragments();
