@@ -213,6 +213,8 @@ struct Game {
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
+    // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
+    int laneChangesWaived = 0;
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;

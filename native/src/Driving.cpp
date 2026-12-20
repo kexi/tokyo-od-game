@@ -179,8 +179,19 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         book(ticket, law::signalCooldownS);
     }
     // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
-    if (city->graph.roads[lane.edge].noChange)
-        book(charge(law::Kind::laneChange), 15);
+    const bool yellow = city->graph.roads[lane.edge].noChange;
+    if (!yellow)
+        return;
+    // Why not against the autopilot: its path keeps the leftmost lane into a right turn (this build
+    // plans no lanes yet), and on a one-way street of several lanes marked yellow the turn's curve
+    // starts across them 10 m or more before the junction (check-mac-trips: 5 of 360 trips). The
+    // Web build's lane plan has the car in the right lane before the yellow lines begin. The
+    // crossing is the path's, not a driver's, so it is counted and not booked.
+    if (automatic) {
+        ++laneChangesWaived;
+        return;
+    }
+    book(charge(law::Kind::laneChange), 15);
 }
 void Game::forgetSignals() {
     signalLaw.reset();

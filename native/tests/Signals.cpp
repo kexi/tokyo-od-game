@@ -624,6 +624,44 @@ void checkMerge(const Catalog& catalog) {
     }
     require(reached && signalled && g.tickets.empty(), "the pilot signals from 70 m before the merge node");
 }
+
+void checkLaneChangeBan(const Catalog& catalog) {
+    // The same move across a lane line as checkPilotLaneChange, on a street marked yellow between its
+    // lanes (進路変更禁止).
+    auto road = street({0, -400}, {0, 400}, 14, 2, 60);
+    road.noChange = true;
+    const auto city = network({road});
+    const auto& built = city.graph.roads.front();
+    {
+        Game g(catalog, city);
+        prepare(g);
+        driveAlong(g, laneChangePath(built), 0, 250, 30, [](float) { return 1; });
+        const bool booked = g.tickets.size() == 1 && g.tickets.front().kind == law::Kind::laneChange;
+        require(booked && g.laneChangesWaived == 0,
+                "by hand, crossing a yellow lane line is booked even with the indicator");
+    }
+    Route path;
+    for (int metre = 50; metre < 450; ++metre) {
+        const float s = float(metre);
+        const float t = clamp((s - 200) / 40, 0.f, 1.f);
+        path.append(built.start(1) + built.direction() * s +
+                        left(built.direction()) * mix(built.laneOffset(1, 0), built.laneOffset(1, 1), t),
+                    {0, 1});
+    }
+    Game g(catalog, city);
+    g.prefs.traffic = false;
+    g.traffic = {};
+    g.reset(path.path.front(), built.direction());
+    g.setScreen(Screen::Road);
+    g.guideTo({path.path.back(), "終点", "point", ""});
+    g.action(Action::Pilot);
+    g.guide.install(city, path);
+    g.guide.signals = previewSignals(city.graph, g.guide.route, SignalLaw{}, 0);
+    for (int tick = 0; tick < 40 * Game::frequency && g.automatic; ++tick)
+        g.update(dt);
+    require(g.tickets.empty() && g.laneChangesWaived == 1,
+            "the pilot's own crossing of a yellow lane line is counted, not booked (it plans no lanes yet)");
+}
 } // namespace
 
 void checkSignals(const Catalog& catalog) {
@@ -640,4 +678,5 @@ void checkSignals(const Catalog& catalog) {
     checkPilotLaneChange(catalog);
     checkMoveOff(catalog);
     checkMerge(catalog);
+    checkLaneChangeBan(catalog);
 }
