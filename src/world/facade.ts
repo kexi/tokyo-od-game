@@ -449,7 +449,7 @@ const STATION = USES.indexOf("station");
  * and offices' white light, a little under a shop's show window.
  */
 const USE_K_MEAN = [0.81, 0.45, 0.55, 0.82, 0.9, 0.8];
-const USE_POWER = [2.4, 1.7, 2.0, 3.6, 2.0, 1.8];
+const USE_POWER = [2.4, 1.7, 2.0, 3.6, 2.0, 1.4];
 
 /** Bays (3.2 m) a shop unit spans: 6.4 m frontages, a pillar between neighbours. */
 const SHOP_BAYS = 2;
@@ -583,6 +583,8 @@ function shopFront(
 }
 
 const SB = STATION_BANDS.value;
+/** A station concourse's lamps against a shop window's (USE_POWER's shop). */
+const STATION_CONCOURSE_LAMP = 0.6;
 const linear = (c: readonly [number, number, number]) => vec3(c[0], c[1], c[2]);
 /** Metres of a panel joint, of a mullion, of the storey's transom (the panels: 1.6 m × 0.875 m). */
 const PANEL_W_BAYS = 0.5;
@@ -944,8 +946,11 @@ function surface(isLit: boolean): Node<"vec4"> {
       const kMean = byIndex(kind, USE_K_MEAN);
       // Linear radiance before exposure: above 1 so the bloom picks up lit windows, shops brightest.
       const power = byIndex(kind, USE_POWER);
+      // A station's concourse: a whole storey of glass along the plaza, a little under a shop's window
+      // (at a shop's 3.6 it was one white band at night, 2026-12-20).
       const lamp = lampColour(mix(k, kMean, fFar))
         .mul(power)
+        .mul(select(station.concourse, float(STATION_CONCOURSE_LAMP), float(1)))
         .mul(mix(hb.mul(0.8).add(0.6), 1, fFar));
       // A few homes are lit only by a television: blue, cutting between shots a few times a second.
       const isTv = isKind("home").and(hc.lessThan(0.07)).and(fFar.lessThan(0.5));

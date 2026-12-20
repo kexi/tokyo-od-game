@@ -69,12 +69,17 @@ function heightsOf(geometry: BufferGeometry, matrixWorld: Matrix4, mask: Uint8Ar
 
 /**
  * Marks the tile's unnamed elevated stations as 駅舎 in `records` (in place) and returns how many.
- * `slabs`: the tile's 無壁舎 raised to slabs (openOverStreets; never a station here: a roof).
+ * `open`: the tile's 無壁舎; `slabs`: those raised to slabs (openOverStreets; never a station here: a
+ * roof). A 無壁舎 left solid that an elevated line crosses at all is one openStructures.ts kept
+ * standing in for its station (a monorail clips it or an undrawn one runs through it): it needs no
+ * share along it. 千葉駅's 100 × 123 m one (26 m, the monorail's tracks clip it) stood beside the
+ * monorail's station as a metal-panelled warehouse.
  */
 export async function markElevatedStations(
   geometry: BufferGeometry,
   matrixWorld: Matrix4,
   records: BuildingRecords,
+  open: Uint8Array | null | undefined,
   slabs: Uint8Array | null | undefined,
   ways: WaysOf = gsiWays,
 ): Promise<number> {
@@ -102,7 +107,9 @@ export async function markElevatedStations(
   const lines = [...viaducts, ...monorails];
   let marked = 0;
   for (const [id, hull] of hulls) {
-    const isStation = crossesLine(hull, lines) && alongShare(hull, lines) >= ELEVATED_STATION_ALONG;
+    const isStandIn = open?.[id] === 1;
+    const isCrossed = crossesLine(hull, lines);
+    const isStation = isCrossed && (isStandIn || alongShare(hull, lines) >= ELEVATED_STATION_ALONG);
     if (!isStation) continue;
     records.usage[id] = STATION;
     marked++;

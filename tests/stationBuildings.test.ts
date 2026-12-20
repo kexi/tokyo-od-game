@@ -79,7 +79,7 @@ describe("markElevatedStations", () => {
   it("reads a 運輸倉庫施設 an elevated line runs along through as a station, and nothing else", async () => {
     const { geometry, matrix } = tile(boxes);
     const read = records(usages);
-    const marked = await markElevatedStations(geometry, matrix, read, null, monorailOnly(...tracks));
+    const marked = await markElevatedStations(geometry, matrix, read, null, null, monorailOnly(...tracks));
     expect(marked).toBe(1);
     expect([...read.usage]).toEqual([
       usageCode("駅舎"),
@@ -92,13 +92,28 @@ describe("markElevatedStations", () => {
 
   it("leaves one the line only clips at a corner, and a 無壁舎 raised to a slab (a roof)", async () => {
     const { geometry, matrix } = tile(boxes);
-    const clip = line(15, 35, 35, 15);
+    const clip = line(5, 35, 35, 5);
     const clipped = records(usages);
-    expect(await markElevatedStations(geometry, matrix, clipped, null, monorailOnly(clip))).toBe(0);
+    expect(await markElevatedStations(geometry, matrix, clipped, null, null, monorailOnly(clip))).toBe(0);
     const roofed = records(usages);
     const slabs = new Uint8Array([1, 0, 0, 0]);
-    expect(await markElevatedStations(geometry, matrix, roofed, slabs, monorailOnly(...tracks))).toBe(0);
+    expect(await markElevatedStations(geometry, matrix, roofed, slabs, slabs, monorailOnly(...tracks))).toBe(
+      0,
+    );
     expect(roofed.usage[0]).toBe(usageCode("運輸倉庫施設"));
+  });
+
+  it("reads a solid 無壁舎 a line only clips as a station: it stands in for one (千葉駅's 100 × 123 m)", async () => {
+    const { geometry, matrix } = tile(boxes);
+    const clip = line(5, 35, 35, 5);
+    const open = new Uint8Array([1, 0, 0, 0]);
+    const standIn = records(usages);
+    expect(await markElevatedStations(geometry, matrix, standIn, open, null, monorailOnly(clip))).toBe(1);
+    expect(standIn.usage[0]).toBe(usageCode("駅舎"));
+    // Not one no line crosses.
+    const away = records(usages);
+    const far = line(300, 300, 400, 400);
+    expect(await markElevatedStations(geometry, matrix, away, open, null, monorailOnly(far))).toBe(0);
   });
 
   it("asks for no ways when the tile has no tall 運輸倉庫施設", async () => {
@@ -108,7 +123,7 @@ describe("markElevatedStations", () => {
       asked = true;
       return { streets: [], viaducts: [] };
     };
-    expect(await markElevatedStations(geometry, matrix, records(["業務施設"]), null, ways)).toBe(0);
+    expect(await markElevatedStations(geometry, matrix, records(["業務施設"]), null, null, ways)).toBe(0);
     expect(asked).toBe(false);
   });
 });
