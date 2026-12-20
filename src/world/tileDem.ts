@@ -17,6 +17,11 @@ export function tileVertex(tiles: ReadonlyMap<string, Float32Array>, i: number, 
   const ty = Math.floor(j / TERRAIN_SEGMENTS);
   const tile = tiles.get(demTileKey(tx, ty));
   if (!tile) return null;
+  return vertexOfTile(tile, tx, ty, i, j);
+}
+
+/** The drawn terrain's vertex (i, j) in its tile (tx, ty) = (⌊i / S⌋, ⌊j / S⌋): tileVertex's pixel. */
+export function vertexOfTile(tile: Float32Array, tx: number, ty: number, i: number, j: number): number {
   const step = DEM_SIZE / TERRAIN_SEGMENTS;
   return tile[(j - ty * TERRAIN_SEGMENTS) * step * DEM_SIZE + (i - tx * TERRAIN_SEGMENTS) * step];
 }

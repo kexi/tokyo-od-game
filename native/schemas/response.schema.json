@@ -543,9 +543,46 @@
             },
             "rainGlass": {
               "type": "boolean"
+            },
+            "bloom": {
+              "enum": ["high", "low", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "rainGlass"],
+          "required": ["rules", "traffic", "hud", "paint", "rainGlass", "bloom"],
+          "additionalProperties": false
+        },
+        "optics": {
+          "type": "object",
+          "description": "The light the settings and the time give, from the CPU (the same on every backend)",
+          "properties": {
+            "bloom": {
+              "type": "object",
+              "properties": {
+                "threshold": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Exposed radiance from which light blooms (bloom.ts bloomSettings)"
+                },
+                "strength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Share of the blurred light added onto the street; 0 when off"
+                },
+                "first": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The prefilter's resolution divisor (bloom.ts MODES), 0 when off"
+                },
+                "levels": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": ["threshold", "strength", "first", "levels"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["bloom"],
           "additionalProperties": false
         },
         "accident": {
@@ -592,6 +629,7 @@
         "menu",
         "inputs",
         "options",
+        "optics",
         "accident",
         "tripCount",
         "weekday",
@@ -670,6 +708,11 @@
         "instanceBytes": {
           "type": "integer",
           "minimum": 0
+        },
+        "postPasses": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Full-screen passes between the city and the resolve (bloom chain and compose)"
         }
       },
       "required": [
@@ -690,7 +733,8 @@
         "encoderThreads",
         "indexedDraws",
         "tableWrites",
-        "instanceBytes"
+        "instanceBytes",
+        "postPasses"
       ],
       "additionalProperties": false
     },
@@ -1365,6 +1409,56 @@
           },
           "view": {
             "$ref": "#/definitions/view"
+          },
+          "measures": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "pixels": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "meanLuma": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Rec. 709 weights on the display values"
+                },
+                "maxLuma": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "meanRgb": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "detail": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Mean luma difference between horizontally adjacent pixels (sharpness)"
+                },
+                "shareAbove": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Share of pixels whose brightest channel reaches the request's above"
+                }
+              },
+              "required": ["id", "pixels", "meanLuma", "maxLuma", "meanRgb", "detail"],
+              "additionalProperties": false
+            }
           }
         },
         "required": ["path", "metadata", "width", "height", "gpu", "captureSpanId", "render"],

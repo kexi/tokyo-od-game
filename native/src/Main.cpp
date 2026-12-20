@@ -1,6 +1,7 @@
 #include "Apple.hpp"
 #include "Automation.hpp"
 #include "Game.hpp"
+#include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Platform.hpp"
 #include "Render.hpp"
@@ -28,12 +29,19 @@ int verify(const Catalog& catalog) {
     Overlay ui;
     game.action(Action::Start);
     const auto hud = renderer.hud(ui, game, 960, 600);
-    auto capture = [&](int hour, bool sky) {
+    const int high = optics::bloomIndex("high"), off = optics::bloomIndex("off");
+    if (high < 0 || off < 0)
+        throw std::runtime_error("The bloom row lost its high or off option");
+    auto picture = [&](int hour, bool sky, int bloom, const Hud* overlay) {
         auto frame = game.frame();
         frame.hour = hour;
+        frame.effects.bloom = bloom;
         if (sky)
             frame.camera = {F3{0, 820, 0}, F3{0, 864, 9}, 60};
-        auto image = renderer.draw(scene, city, frame, 960, 600, &hud, true);
+        return renderer.draw(scene, city, frame, 960, 600, overlay, true);
+    };
+    auto capture = [&](int hour, bool sky) {
+        auto image = picture(hour, sky, game.prefs.bloom, &hud);
         if (!image)
             throw std::runtime_error("Empty Metal frame");
         int64_t sum = 0;
@@ -55,6 +63,18 @@ int verify(const Catalog& catalog) {
     log("frame_metrics", {{"noon", noon}, {"night", night}, {"skyNoon", skyNoon}, {"skyNight", skyNight}});
     if (noon - night < 4 || skyNoon - skyNight < 65)
         throw std::runtime_error("Day/night contrast missing");
+    // The bloom only brightens, and only where light is far above the sky: something at night, next
+    // to nothing by day with the sun out of the picture. Without the HUD, which would hide the change.
+    auto gain = [&](int hour) {
+        const auto lit = picture(hour, false, high, nullptr), plain = picture(hour, false, off, nullptr);
+        return measure(lit, {0, 0, 1, 1}, 0).meanLuma - measure(plain, {0, 0, 1, 1}, 0).meanLuma;
+    };
+    const double nightGain = gain(23), dayGain = gain(13);
+    log("optics_verified", {{"nightGain", nightGain}, {"dayGain", dayGain}, {"backend", renderer.backend()}});
+    const bool brightens = nightGain > 0 && nightGain < .05;
+    const bool quietByDay = std::abs(dayGain) <= 1. / 255;
+    if (!brightens || !quietByDay)
+        throw std::runtime_error("Bloom out of range at night or by day");
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},

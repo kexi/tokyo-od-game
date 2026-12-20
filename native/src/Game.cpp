@@ -1,5 +1,6 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
+#include "Optics.hpp"
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -57,7 +58,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"paint", Action::Paint},
                                           {"traffic", Action::Traffic},
                                           {"rules", Action::Rules},
-                                          {"layout", Action::Layout}};
+                                          {"layout", Action::Layout},
+                                          {"bloom", Action::Bloom}};
 
 namespace {
 string describeAction(Action action) {
@@ -662,6 +664,10 @@ void Game::action(Action a, int n) {
     case Quality:
         prefs.quality = (prefs.quality + 1) % 3;
         break;
+    case Bloom:
+        // The row's own order: 高 → 低 → なし → 高.
+        prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
         prefs.muted = prefs.volume == 0;
@@ -984,6 +990,7 @@ void Game::save(const fs::path& path) const {
                  {"volume", prefs.volume},
                  {"muted", prefs.muted},
                  {"quality", prefs.quality},
+                 {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1025,6 +1032,10 @@ void Game::restore(const fs::path& path) {
         p.muted = dict.value("muted", false);
         p.volume = number("volume", 10, 6);
         p.quality = number("quality", 2, 1);
+        // A name rather than an index, so reordering the row keeps the choice. Older saves have none.
+        const auto bloom = dict.value("bloom", string());
+        const bool knownBloom = optics::bloomIndex(bloom) >= 0;
+        p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);
