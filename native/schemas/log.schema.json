@@ -1011,6 +1011,14 @@
     },
     {
       "properties": {
+        "event": { "enum": ["warp_requested"] },
+        "level": { "const": "info" },
+        "source": { "enum": ["wideMap"] }
+      },
+      "required": ["name", "lat", "lon", "source"]
+    },
+    {
+      "properties": {
         "event": { "enum": ["map_painted"] },
         "level": { "const": "info" },
         "kind": { "enum": ["start", "wide"] }

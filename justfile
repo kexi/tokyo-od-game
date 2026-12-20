@@ -128,14 +128,14 @@ check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
     @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
 
-# 出発地の地図（地理院の標準地図・遊べる範囲・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
+# 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --live --tiles {{ quote(tiles) }} --out .qa/mac/maps-live --logs .qa/mac/maps-live >.qa/mac/maps-live.jsonl
     @out/drive --check-schema response .qa/mac/maps-live.jsonl
     @out/drive --check-schema log .qa/mac/maps-live/latest.jsonl
 
-# 保存済みの地図タイルだけで出発地の地図を撮り直し、見えるタイルに欠けが無いことを検査する
+# 保存済みの地図タイルだけで出発地の地図と広域地図を撮り直し、見えるタイルに欠けが無いことを検査する
 check-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/maps --logs .qa/mac/maps >.qa/mac/maps.jsonl

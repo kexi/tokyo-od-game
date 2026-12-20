@@ -66,6 +66,14 @@ struct Catalog {
     vector<Category> categories;
     // places[0, poiCount) are pois.json's spots; destinations.json's follow.
     size_t poiCount = 0;
+    // 広域地図's places in the data's own degrees (a projected float would move them by centimetres):
+    // the landmarks to go to (landmarkEntry.ts landmarkPlaces: warpAt for the model's place, without
+    // excludeFromWarp), pois.json's spots (poiSpots[i] is places[i]), and what 移動 searches
+    // (main.ts warpPlaces): landmarks, wards, 運転免許試験場, 警察署, spots and destinations.
+    vector<atlas::Spot> landmarkSpots, poiSpots, warpPlaces;
+    // The 都市高速's entrances as 広域地図 dots: none until its 移動 spots (expresswayPlaces) are
+    // ported, when they fill this and the map draws them in green from z12.
+    vector<atlas::Spot> entrances;
     string display(string text) const;
     // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
     // first use: every CLI start builds a catalog, few draw a map.

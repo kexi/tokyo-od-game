@@ -129,6 +129,85 @@ void paintPin(Canvas& paint, atlas::Pixel at) {
     paint.restore();
     CGPathRelease(pin);
 }
+// A place of the game's local metres where the view draws it.
+Point onScreen(const atlas::View& v, Point p) {
+    const auto geo = unproject(p);
+    const auto at = atlas::toScreen(v, geo.lat, geo.lon);
+    return {float(at.x), float(at.y)};
+}
+// The カーナビ route ahead (the part the small map draws, Overlay::map): white casing, blue line.
+void paintRoute(Canvas& paint, const atlas::View& v, const Game& game) {
+    const Route& path = game.guide.route;
+    const float along = game.guide.along;
+    vector<Point> line;
+    for (size_t i = 1; i < path.path.size(); i++) {
+        if (path.at[i] < along)
+            continue;
+        if (line.empty())
+            line.push_back(onScreen(v, path.sample(std::max(path.at[i - 1], along))));
+        line.push_back(onScreen(v, path.path[i]));
+    }
+    paint.polyline(line, atlas::ROUTE_CASING.color, atlas::ROUTE_CASING.width);
+    paint.polyline(line, atlas::ROUTE_LINE.color, atlas::ROUTE_LINE.width);
+}
+// A round badge (wideMap.ts drawBadge). Why shapes and not the Web's 🏠 and 🏁: the HUD's Hiragino
+// draws no emoji (AtlasRules.cmake stops on one), so a house and a flag are drawn in the ring's colour.
+void paintBadge(Canvas& paint, Point at, unsigned fill, bool isHome) {
+    const auto& b = atlas::BADGE;
+    paint.circle(at.x, at.z, b.r, fill);
+    paint.arc(at.x, at.z, b.r, 0, 2 * pi, b.ring, b.width);
+    if (isHome) {
+        const std::array<Point, 3> roof{Point{at.x - 7, at.z - 1}, Point{at.x, at.z - 7.5f},
+                                        Point{at.x + 7, at.z - 1}};
+        paint.polygon(roof, b.ring);
+        paint.rect({at.x - 4.5f, at.z - 1.5f, 9, 7.5f}, b.ring);
+        paint.rect({at.x - 1.5f, at.z + 2, 3, 4}, fill);
+        return;
+    }
+    paint.line({at.x - 4.5f, at.z - 7.5f}, {at.x - 4.5f, at.z + 7.5f}, b.ring, 1.8f);
+    const std::array<Point, 3> flag{Point{at.x - 4.5f, at.z - 7.5f}, Point{at.x + 6.5f, at.z - 4},
+                                    Point{at.x - 4.5f, at.z - .5f}};
+    paint.polygon(flag, b.ring);
+}
+// The car (wideMap.ts drawCar): a red arrow the way it heads in a white ring. The heading is the
+// game's direction drawn onto the map, so it stays true wherever the map's north is.
+void paintCar(Canvas& paint, const atlas::View& v, const Game& game) {
+    const auto& c = atlas::CAR_MARK;
+    const auto at = onScreen(v, game.position());
+    const auto ahead = onScreen(v, game.position() + game.direction() * 10);
+    const float heading = std::atan2(ahead.x - at.x, -(ahead.z - at.z));
+    paint.circle(at.x, at.z, c.r, c.fill, c.fillAlpha);
+    paint.arc(at.x, at.z, c.r, 0, 2 * pi, c.color, c.width);
+    // The arrow's corners (drawCar's path), turned clockwise from north by the heading.
+    const float cs = std::cos(heading), sn = std::sin(heading);
+    std::array<Point, 4> arrow{Point{0, -11}, Point{8, 8}, Point{0, 3}, Point{-8, 8}};
+    for (auto& p : arrow)
+        p = {at.x + p.x * cs - p.z * sn, at.z + p.x * sn + p.z * cs};
+    paint.polygon(arrow, c.color);
+}
+// 広域地図's marks in wideMap.ts drawMarks' order: the route, the dots drawn at this zoom, 自宅, the
+// destination, the chosen place and the car.
+void paintWide(Canvas& paint, const atlas::View& v, const Game& game) {
+    const auto& m = game.mapScreen;
+    paintRoute(paint, v, game);
+    for (size_t i = 0; i < m.marks.size(); ++i) {
+        const auto& style = m.styles[i];
+        if (!atlas::drawnAt(style, v.zoom))
+            continue;
+        const auto p = atlas::toScreen(v, m.places[i].lat, m.places[i].lon);
+        const bool isOff = p.x < -style.r || p.y < -style.r || p.x > v.w + style.r || p.y > v.h + style.r;
+        if (isOff)
+            continue;
+        paint.circle(float(p.x), float(p.y), style.r, style.color);
+        paint.arc(float(p.x), float(p.y), style.r, 0, 2 * pi, atlas::SPOT_RING.color, atlas::SPOT_RING.width);
+    }
+    paintBadge(paint, onScreen(v, game.home.p), atlas::HOME_BADGE, true);
+    if (game.mission)
+        paintBadge(paint, onScreen(v, game.mission->destination.p), atlas::TARGET_BADGE, false);
+    if (m.chosen)
+        paintPin(paint, atlas::toScreen(v, m.chosen->lat, m.chosen->lon));
+    paintCar(paint, v, game);
+}
 void paintMarks(Canvas& paint, const atlas::View& v, const MapScreen& m) {
     for (size_t i = 0; i < m.marks.size(); ++i) {
         const auto style = styleOf(m.marks[i]);
@@ -158,7 +237,10 @@ void paintAtlas(Canvas& paint, const Rect& area, const Game& game, AtlasTiles* t
     if (online)
         paintTiles(paint, list, *tiles);
     paintArea(paint, v, game.catalog);
-    paintMarks(paint, v, game.mapScreen);
+    if (game.mapScreen.wide)
+        paintWide(paint, v, game);
+    else
+        paintMarks(paint, v, game.mapScreen);
     paint.restore();
     // Once in a while, not every frame of a drag: how long a whole map takes to draw.
     static Clock::time_point logged{};

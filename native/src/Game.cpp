@@ -66,7 +66,11 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
                                           {"mapSearch", Action::MapSearch},
-                                          {"startHere", Action::StartHere}};
+                                          {"startHere", Action::StartHere},
+                                          {"wideMap", Action::WideMap},
+                                          {"mapHere", Action::MapHere},
+                                          {"setDestination", Action::SetDestination},
+                                          {"warpHere", Action::WarpHere}};
 
 namespace {
 string describeAction(Action action) {
@@ -220,6 +224,10 @@ void Game::say(string text, bool alert, float duration) {
     warn = alert;
 }
 void Game::setScreen(Screen next) {
+    // 広域地図 reopens at the zoom it was left at, a search's zoom-in included (wideMap.ts keeps its view).
+    const bool leavesWideMap = screen == Screen::WideMap && next != Screen::WideMap;
+    if (leavesWideMap)
+        wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
@@ -542,6 +550,9 @@ void Game::action(Action a, int n) {
         break;
     case StartMap:
         openStartMap();
+        break;
+    case WideMap:
+        openWideMap();
         break;
     case Stations:
         stations = !stations;
