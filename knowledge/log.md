@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-21
+
+- [Mac 版の同じ道の上で比べる規則（進路変更禁止・転回禁止）](mac-segment-law.md) を追加。Graph に列（Web の Segment に当たる単位）を持たせ、進路変更禁止と転回禁止を Web の形と値で移し、合図の車線数えの「同じ道」も列で比べるようにした（b2）。Web と違う所と、単体テスト・変異・走行の確認を書いた。
+
 ## 2026-12-20
 
 - **Update**: [Mac 版の街路の規則](mac-street-law.md) に `checkOneWayAcrossJunctions`（交差点が 40〜60 m ごとにある一方通行を逆に走れば記録される）と `checkStatutoryLimitBySurvey`（測量の幅で法定速度を分ける）を書き足し、`checkStreetRuleBookings` に足した右側通行の冷却と速度超過の名前を書いた。

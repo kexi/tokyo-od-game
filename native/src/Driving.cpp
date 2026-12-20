@@ -145,9 +145,10 @@ Match Game::lawRoad(Point p, Point d) const {
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     return onRoad ? m : Match{};
 }
-void Game::checkSignals(const Match& m, float kmh, bool jumped) {
+bool Game::checkSignals(const Match& m, float kmh, bool jumped) {
     const SignalSample sample{driver.car.p, direction(), m, kmh, seconds, jumped};
     const auto events = signalLaw.step(city->graph, sample);
+    const bool turning = signalLaw.turning(city->graph, sample);
     // isTurnSignalOmitted: none of that side in the last SIGNAL_RECENT_MS, nor since the watch began
     // (for a lane change: now, which leaves isSignalOmitted).
     const auto omitted = [&](int side, float since) {
@@ -168,7 +169,7 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         book(ticket, law::signalCooldownS);
     }
     if (!events.lane)
-        return;
+        return turning;
     const auto& lane = *events.lane;
     const bool laneOmitted = omitted(lane.side, seconds);
     if (laneOmitted) {
@@ -179,20 +180,27 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         ticket.signal = record;
         book(ticket, law::signalCooldownS);
     }
-    // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
-    const bool yellow = city->graph.roads[lane.edge].noChange;
-    if (!yellow)
+    return turning;
+}
+void Game::checkSegments(const Match& m, bool turning, bool jumped) {
+    const auto& graph = city->graph;
+    const SegmentSample sample{m, direction(), driver.speed * 3.6f, seconds, turning, jumped};
+    const auto events = segmentLaw.step(graph, sample);
+    if (events.uturn)
+        book(charge(law::Kind::uturn), law::uturnCooldownMs / 1000);
+    if (!events.laneChange)
         return;
-    // Why not against the autopilot: its path keeps the leftmost lane into a right turn (this build
-    // plans no lanes yet), and on a one-way street of several lanes marked yellow the turn's curve
-    // starts across them 10 m or more before the junction (check-mac-trips: 5 of 360 trips). The
-    // Web build's lane plan has the car in the right lane before the yellow lines begin. The
-    // crossing is the path's, not a driver's, so it is counted and not booked.
+    // 進路変更禁止 (第26条の2第3項). Why not against the autopilot: its path keeps the leftmost lane
+    // into a right turn (this build plans no lanes yet), and on a one-way street of several lanes
+    // marked yellow the turn's curve starts across them 10 m or more before the junction
+    // (check-mac-trips: 5 of 360 trips). The Web build's lane plan has the car in the right lane
+    // before the yellow lines begin. The crossing is the path's, not a driver's, so it is counted
+    // and not booked (until b9 plans the lanes).
     if (automatic) {
         ++laneChangesWaived;
         return;
     }
-    book(charge(law::Kind::laneChange), 15);
+    book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
 }
 void Game::forgetSignals() {
     signalLaw.reset();
@@ -247,7 +255,9 @@ void Game::checkRules(const Pose& before, float dt) {
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
-    checkSignals(lawRoad(car.p, d), kmh, jumped);
+    const auto lawMatch = lawRoad(car.p, d);
+    const bool turning = checkSignals(lawMatch, kmh, jumped);
+    checkSegments(lawMatch, turning, jumped);
     // The street rules on the road under the car's centre, at the speed along its forward axis (main.ts
     // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
     // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
@@ -278,15 +288,6 @@ void Game::checkRules(const Pose& before, float dt) {
         return;
     if (!driver.belt && kmh > 7)
         book(charge(law::Kind::seatBelt), 60);
-    const bool moving = driver.speed > 1.5f;
-    if (road.noUturn && moving && std::abs(driver.steering) > .36f) {
-        reverseTurn += driver.yawRate * dt;
-        if (std::abs(reverseTurn) > 2.7f) {
-            book(charge(law::Kind::uturn));
-            reverseTurn = 0;
-        }
-    } else
-        reverseTurn = 0;
 }
 void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
     const auto& graph = city->graph;
