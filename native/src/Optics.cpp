@@ -29,7 +29,8 @@ float luma(const uint8_t* p) {
 } // namespace
 
 float optics::daylight(float hour) {
-    // The scene's own daylight (Clock.cpp), so the bloom turns to night with the sky it blooms.
+    // Why not its own copy of the sun's curve: the scene's light (Uniforms.sun.w) comes from
+    // daylightAt, and the bloom's night has to follow the same sky.
     return daylightAt(hour).day;
 }
 optics::BloomSettings optics::bloomSettings(float night, float overcast) {
