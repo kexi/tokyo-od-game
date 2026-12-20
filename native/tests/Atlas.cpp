@@ -4,6 +4,7 @@
 #include "City.hpp"
 #include "Data.hpp"
 #include "Game.hpp"
+#include "Overlay.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -665,7 +666,7 @@ void checkWideChoices(const Catalog& catalog, const City& city) {
     game.action(Action::WarpHere);
     require(game.screen == Screen::Road && game.relocation && game.relocation->name == "中央区銀座四丁目" &&
                 game.home.name == homeName && game.home.p == homeAt && !game.walking && !game.automatic &&
-                !game.parked && game.mission && game.mission->destination.name == tower.name,
+                game.mission && game.mission->destination.name == tower.name,
             "ここへ移動 relocates the car and keeps 自宅 and the guidance, ending the walk and the pilot");
     // In a taxi nothing moves.
     Game riding(catalog, city);
@@ -719,9 +720,51 @@ void checkWidePlaces(const Catalog& catalog) {
     require(!found.empty() && list[found.front()].name == "丸の内警察署",
             "a police station is found by its name");
 }
+bool offers(const Overlay& ui, Action action) {
+    return std::any_of(ui.regions().begin(), ui.regions().end(),
+                       [&](const Button& b) { return b.action == action; });
+}
+void checkWideScreen(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    game.action(Action::Start);
+    game.action(Action::Pause);
+    Overlay ui;
+    ui.draw(game, 1920, 1080);
+    require(offers(ui, Action::WideMap), "the pause offers 広域地図");
+    // As the desktop does: a click on the pause's button opens it.
+    const auto& buttons = ui.regions();
+    const auto button = std::find_if(buttons.begin(), buttons.end(),
+                                     [](const Button& b) { return b.action == Action::WideMap; });
+    const auto canvas = ui.canvas();
+    ui.activate(game, button->bounds.midX() / canvas.w, button->bounds.midY() / canvas.h);
+    require(game.screen == Screen::WideMap && game.previous == Screen::Paused,
+            "the pause's button opens the map");
+    ui.draw(game, 1920, 1080);
+    require(offers(ui, Action::MapHere) && !offers(ui, Action::SetDestination) &&
+                !offers(ui, Action::WarpHere),
+            "◎ is always there; the two ways on cannot be pressed until a place is chosen");
+    const auto [w, h] = ui.atlasSize();
+    game.layMap(w, h);
+    const auto& tower = catalog.landmarkSpots.front();
+    game.mapCentre(tower.lat, tower.lon, 16);
+    game.mapTap(w / 2, h / 2);
+    ui.draw(game, 1920, 1080);
+    require(offers(ui, Action::SetDestination) && offers(ui, Action::WarpHere),
+            "a chosen place enables both");
+    for (const auto& b : ui.regions())
+        require(b.bounds.x >= 0 && b.bounds.y >= 0 && b.bounds.x + b.bounds.w <= canvas.w &&
+                    b.bounds.y + b.bounds.h <= canvas.h,
+                "every control of the map fits the virtual canvas");
+    const auto go = std::find_if(ui.regions().begin(), ui.regions().end(),
+                                 [](const Button& b) { return b.action == Action::SetDestination; });
+    ui.activate(game, go->bounds.midX() / canvas.w, go->bounds.midY() / canvas.h);
+    require(game.mission && game.mission->destination.name == tower.name && game.screen == Screen::Paused,
+            "a click on ここを目的地にする sets the destination and goes back to the pause");
+}
 } // namespace
 
 void checkWideMap(const Catalog& catalog, const City& city) {
+    checkWideScreen(catalog, city);
     checkWideSpots();
     checkWideOpening(catalog, city);
     checkWideChoices(catalog, city);

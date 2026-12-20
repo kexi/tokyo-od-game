@@ -170,9 +170,10 @@ void Game::warpTo(const Place& place) {
         say(atlas::text::toast_warpInTaxi);
         return;
     }
+    // The walk ends with the car brought along (the Web's walker.leave and setParked(false)); `parked`
+    // is the car left behind for a taxi, which never gets here.
     automatic = false;
     walking = false;
-    parked.reset();
     driver.halt();
     relocation = place;
     const auto geo = unproject(place.p);

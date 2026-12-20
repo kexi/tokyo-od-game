@@ -73,7 +73,7 @@ sources:
 
 ## Web と違う点（理由）
 
-- **🏠 と 🏁 は図形**（白丸に家形、黄丸に旗形。色と丸の大きさ・縁は wideMap.ts の `HOME_BADGE`・`TARGET_BADGE`・`BADGE` を読む）。HUD のヒラギノは絵文字を描かず、AtlasRules.cmake は絵文字の残った文でビルドを止めるため。家と旗の形（座標）は paintPin と同じく形そのものなので C++ にある。
+- **🏠 と 🏁 は図形**（白丸に家形、黄丸に旗形。色と丸の大きさ・縁は wideMap.ts の `HOME_BADGE`・`TARGET_BADGE`・`BADGE` を読む）。HUD のヒラギノは絵文字を描かず、AtlasRules.cmake は絵文字の残った文でビルドを止めるため。家と旗の形（座標）と自車の矢印の 4 隅（drawCar の path）は、paintPin と同じく形そのものなので C++ にある。Web の形を変えたら AtlasPaint.cpp も直す。
 - **描画の値に名前を付けた**（Web 側、値は同じ）: `HOME_BADGE`・`BADGE`・`SPOT_RING`（点の白い縁 1.5 px）・`CAR_MARK`（自車の白丸 r15・不透明度 0.9・赤）。自車の白丸は `rgba(255,255,255,0.9)` を `globalAlpha` と白に分けた（合成結果は同じ）。Mac はこれを cmake で読む。
 - **都市高速の入口の点と、入口・床版への移動は無い**。Web は `expresswayPlaces` の入口すべてを緑の点にし、都市高速の場所は床版へ移動する。Mac には都市高速の移動スポットの一覧がまだ無いので `Catalog::entrances` を空で置き、そこが埋まれば z12 から緑で出る。出発地の地図の暫定 2 点（`START_ENTRANCES`）は Web の出し方と食い違うので使っていない。都市高速の場所は検索にも入れていない。
 - **取締り中の移動拒否（main.ts の `enforcing()`）は無い**。Mac にまだ取締りの状態が無い。違反の移植で取締りを入れる時に `Game::warpTo` へ条件を足す。
@@ -86,4 +86,4 @@ sources:
 
 - 単体テスト（native/tests/Atlas.cpp `checkWideMap`）: Web の tests/wideMap.test.ts と同じ 3 件（z10 はランドマークだけ・z13 は駅も・z15 は全部、描いていない点はタップで拾わず隣の描いた点を拾う、何も無い所は無し）、Shift+O、タイトルから開かない・走行と一時停止から開いて戻る、開くと自車が中心、ズームの記憶と出発地の地図からの独立、目的地（制限時間 0、一時停止に戻る）、ここへ移動（自宅・案内を残し徒歩と自動運転を解く、タクシー中は何もしない、失敗しても出発地を戻さない）、検索の対象（police.json の全件、23 区、事業者の実名が残らない、warpAt）。
 - API シナリオ（native/tests/wide-map.jsonl、ctest `map-wide`、オフライン）: 東京タワーを目的地にし、海を拒否し、銀座四丁目へ移動しても目的地が残り、丸の内警察署が見つかり、◎で自車へ戻る。z10 のタップは 18 px が約 2 km になり隣の点に吸着するので、タップの前に高いズームで `centre` する。
-- 撮影（`just check-mac-maps` の wide-map・wide-map-wards・wide-map-spots・wide-map-search・wide-map-outside）を見て、自車の矢印・経路の青線・旗・家、23 区と千葉市中央区の外周、z15 の分類色の点、距離つきの結果、拒否の文を確かめた。記録（`just record-mac-maps`）では地理院への接続が 3 s で切れるタイルが続いた回があり、同じ版で別に取得したタイルを保存先へ足してから保存済みだけで撮り直した。
+- 撮影（`just check-mac-maps` の wide-map・wide-map-wards・wide-map-spots・wide-map-search・wide-map-outside）を見て、自車の矢印・経路の青線・旗・家、23 区と千葉市中央区の外周、z15 の分類色の点、距離つきの結果、拒否の文を確かめた。記録（`nix develop -c just record-mac-maps`）では、z13 の同じ 12 枚が毎回 3 s の接続待ちで切れ（`map_tile_skipped` の Timeout was reached）、4 回とも通らなかった。同じ時に nix の外から `out/drive --live --tiles` で同じ地点を開くと 28 枚が 2.5 s でそろったので、その 12 枚を保存先へ足し、保存済みだけで `just check-mac-maps` を撮り直した（欠け 0）。nix の環境のどこで接続が止まるのかは確かめていない。

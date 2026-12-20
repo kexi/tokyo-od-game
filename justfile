@@ -122,14 +122,14 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
-# 出発地の地図（地理院の標準地図・遊べる範囲・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
+# 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --live --tiles {{ quote(tiles) }} --out .qa/mac/maps-live --logs .qa/mac/maps-live >.qa/mac/maps-live.jsonl
     @out/drive --check-schema response .qa/mac/maps-live.jsonl
     @out/drive --check-schema log .qa/mac/maps-live/latest.jsonl
 
-# 保存済みの地図タイルだけで出発地の地図を撮り直し、見えるタイルに欠けが無いことを検査する
+# 保存済みの地図タイルだけで出発地の地図と広域地図を撮り直し、見えるタイルに欠けが無いことを検査する
 check-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/maps.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/maps --logs .qa/mac/maps >.qa/mac/maps.jsonl
