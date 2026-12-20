@@ -70,11 +70,87 @@ int verify(const Catalog& catalog) {
         return measure(lit, {0, 0, 1, 1}, 0).meanLuma - measure(plain, {0, 0, 1, 1}, 0).meanLuma;
     };
     const double nightGain = gain(23), dayGain = gain(13);
-    log("optics_verified", {{"nightGain", nightGain}, {"dayGain", dayGain}, {"backend", renderer.backend()}});
+    // The blur (motionBlur.ts) on one frame at 33 m/s, strong against off: the picture's edges lose
+    // detail while the vanishing point keeps its own, and from the driver's seat the street through
+    // the side windows smears while the instruments keep every edge. By day, so there is texture.
+    // Why detail and not mean luma: a smear moves light about without changing its mean, so a blur
+    // that reached the vanishing point or the instruments kept their mean within 1/255 (a 40 px
+    // smear over the instruments halved their detail and moved the mean by 0.02/255).
+    const int strong = optics::blurIndex("strong"), still = optics::blurIndex("off");
+    if (strong < 0 || still < 0)
+        throw std::runtime_error("The blur row lost its strong or off option");
+    struct Moving {
+        Picture image;
+        std::optional<F2> focus;
+    };
+    auto moving = [&](int camera, int blur, float speed = 33, float yawRate = 0) {
+        game.camera = camera;
+        auto frame = game.frame();
+        frame.hour = 13;
+        frame.speed = speed;
+        frame.yawRate = yawRate;
+        frame.blurOn = true;
+        frame.effects.motionBlur = blur;
+        return Moving{renderer.draw(scene, city, frame, 960, 600, nullptr, true),
+                      optics::blurFor(frame, 960, 600).focus};
+    };
+    const auto chaseBlur = moving(0, strong), chaseSharp = moving(0, still);
+    const auto seatBlur = moving(1, strong), seatSharp = moving(1, still);
+    // Standing and turning at 2 rad/s (0.024 of the width, under SWING_MAX): only the sideways
+    // smear is drawn, so a lost swing (in opticsFor or the shader) shows here and nowhere else.
+    constexpr float turn = 2;
+    const auto chaseTurn = moving(0, strong, 0, turn), chaseStill = moving(0, still, 0, turn);
+    const auto seatTurn = moving(1, strong, 0, turn), seatStill = moving(1, still, 0, turn);
+    game.camera = 0;
+    if (!chaseBlur.focus || !seatBlur.focus)
+        throw std::runtime_error("The vanishing point ahead is out of the chase or seat view");
+    const auto detail = [](const Picture& image, std::array<double, 4> rect) {
+        return measure(image, rect, 0).detail;
+    };
+    using Rect = std::array<double, 4>;
+    // Detail without the blur over detail with it, summed over the rectangles.
+    const auto smear = [&](const Moving& sharp, const Moving& blurred, std::initializer_list<Rect> rects) {
+        double before = 0, after = 0;
+        for (const auto& rect : rects) {
+            before += detail(sharp.image, rect);
+            after += detail(blurred.image, rect);
+        }
+        return before / std::max(after, 1e-6);
+    };
+    const Rect left{0, .3, .15, .7}, right{.85, .3, 1, .7};
+    const double edgeRatio = smear(chaseSharp, chaseBlur, {left, right});
+    const auto f = *chaseBlur.focus;
+    const Rect around{f.x - .04, f.y - .04, f.x + .04, f.y + .04};
+    const double focusKept = 1 / smear(chaseSharp, chaseBlur, {around});
+    const Rect dash{.38, .62, .62, .82};
+    const double dashKept = 1 / smear(seatSharp, seatBlur, {dash});
+    // The street through the glass on either side, clear of the pillar, the mirrors and the wipers.
+    const Rect leftWindow{.02, .3, .14, .45}, rightWindow{.64, .08, .8, .35};
+    const double seatEdgeRatio = smear(seatSharp, seatBlur, {leftWindow, rightWindow});
+    // The sideways smear is the same across the picture (motionBlur.ts adds it without the falloff),
+    // so the vanishing point itself loses detail while the instruments keep theirs.
+    const double turnFocusRatio = smear(chaseStill, chaseTurn, {around});
+    const double turnDashKept = 1 / smear(seatStill, seatTurn, {dash});
+    log("optics_verified", {{"nightGain", nightGain},
+                            {"dayGain", dayGain},
+                            {"blurEdgeRatio", edgeRatio},
+                            {"blurSeatEdgeRatio", seatEdgeRatio},
+                            {"blurFocusKept", focusKept},
+                            {"blurDashKept", dashKept},
+                            {"blurTurnFocusRatio", turnFocusRatio},
+                            {"blurTurnDashKept", turnDashKept},
+                            {"backend", renderer.backend()}});
     const bool brightens = nightGain > 0 && nightGain < .05;
     const bool quietByDay = std::abs(dayGain) <= 1. / 255;
     if (!brightens || !quietByDay)
         throw std::runtime_error("Bloom out of range at night or by day");
+    const bool smearsEdges = edgeRatio >= 1.15 && seatEdgeRatio >= 1.15;
+    const bool keepsFocus = focusKept >= .97;
+    const bool keepsInstruments = dashKept >= .97 && turnDashKept >= .97;
+    const bool smearsTurn = turnFocusRatio >= 1.15;
+    if (!smearsEdges || !keepsFocus || !keepsInstruments || !smearsTurn)
+        throw std::runtime_error("Motion blur out of range at the edges, the vanishing point, the "
+                                 "instruments or in a turn");
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},

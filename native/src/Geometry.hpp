@@ -156,7 +156,8 @@ struct Camera {
 };
 // 画質 rows the drawing reads per frame, so a replay keeps the ones it was recorded with.
 struct Effects {
-    int bloom = rules::optics::defaultBloom; // index into rules::optics::bloomModes
+    int bloom = rules::optics::defaultBloom;     // index into rules::optics::bloomModes
+    int motionBlur = rules::optics::defaultBlur; // index into rules::optics::blurModes
 };
 struct Frame {
     Camera camera;
@@ -175,7 +176,13 @@ struct Frame {
     int wipers = 0, indicator = 0;
     // The wiper arms' swing, 0 parked to 1 at the top of the sweep (Driver::wiperSwing).
     float sweep = 0, rpm = 0, fuel = 1, temperature = 0;
+    // How fast the view turns (rad/s), smoothed as motionBlur.ts smooths it (Game::tick), for the
+    // blur's sideways smear. Kept in the frame so a capture and both renderers see the same value.
+    float yawRate = 0;
     bool handbrake = false;
+    // Whether this frame may blur at all: at the wheel on the road, not on foot, in a taxi, a replay
+    // or a capture's own view (Web: isInCar, and blur.stop() for replays and photos).
+    bool blurOn = false;
     vector<Mat> arrows;
     std::optional<Point> destination;
     Effects effects;

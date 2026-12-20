@@ -61,11 +61,16 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
+                                          {"blur", Action::Blur},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
                                           {"mapSearch", Action::MapSearch},
-                                          {"startHere", Action::StartHere}};
+                                          {"startHere", Action::StartHere},
+                                          {"wideMap", Action::WideMap},
+                                          {"mapHere", Action::MapHere},
+                                          {"setDestination", Action::SetDestination},
+                                          {"warpHere", Action::WarpHere}};
 
 namespace {
 string describeAction(Action action) {
@@ -227,6 +232,10 @@ void Game::say(string text, bool alert, float duration) {
     warn = alert;
 }
 void Game::setScreen(Screen next) {
+    // 広域地図 reopens at the zoom it was left at, a search's zoom-in included (wideMap.ts keeps its view).
+    const bool leavesWideMap = screen == Screen::WideMap && next != Screen::WideMap;
+    if (leavesWideMap)
+        wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
@@ -398,6 +407,7 @@ void Game::resetOnRoad(const Match& spawn) {
     if (mission)
         replan();
     environmentUpdate();
+    settleView();
 }
 void Game::nextDay() {
     // Why not the Web's jump to 08:00 of the next day: without the running clock the hour is the
@@ -551,6 +561,9 @@ void Game::action(Action a, int n) {
     case StartMap:
         openStartMap();
         break;
+    case WideMap:
+        openWideMap();
+        break;
     case Stations:
         stations = !stations;
         setQuery(query);
@@ -703,6 +716,9 @@ void Game::action(Action a, int n) {
     case ResetView:
         orbit = tilt = 0;
         zoom = 1;
+        // The orbit is not part of viewMode, so the jump back would read as a turn and smear the
+        // street sideways for half a second; a view put back at once is a cut, as a camera switch is.
+        settleView();
         break;
     case Paint:
         prefs.paint = (prefs.paint + 1) % int(std::size(paints));
@@ -722,6 +738,10 @@ void Game::action(Action a, int n) {
     case Bloom:
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        break;
+    case Blur:
+        // The row's own order: 強 → 弱 → なし → 強.
+        prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
@@ -1054,6 +1074,7 @@ void Game::save(const fs::path& path) const {
                  {"muted", prefs.muted},
                  {"quality", prefs.quality},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
+                 {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1101,6 +1122,9 @@ void Game::restore(const fs::path& path) {
         const auto bloom = dict.value("bloom", string());
         const bool knownBloom = optics::bloomIndex(bloom) >= 0;
         p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
+        const auto blur = dict.value("motionBlur", string());
+        const bool knownBlur = optics::blurIndex(blur) >= 0;
+        p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);

@@ -127,6 +127,43 @@
   "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
   "additionalProperties": false,
   "definitions": {
+    "blur": {
+      "type": "object",
+      "description": "画質 › ブラー on this view (motionBlur.ts update): radial and swing as the shader gets them, 0 when inactive",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "At the wheel on the road and fast or turning enough to smear"
+        },
+        "radial": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The share of the way to the vanishing point each pixel is smeared over (× 0.4 when it is out of the view)"
+        },
+        "swing": {
+          "type": "number",
+          "description": "The sideways smear in screen uv, with the view's turn"
+        },
+        "focus": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              },
+              "description": "The vanishing point 300 m ahead in screen uv from the top left"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["active", "radial", "swing", "focus"],
+      "additionalProperties": false
+    },
     "state": {
       "type": "object",
       "properties": {
@@ -567,9 +604,12 @@
             },
             "bloom": {
               "enum": ["high", "low", "off"]
+            },
+            "motionBlur": {
+              "enum": ["strong", "light", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "bloom"],
+          "required": ["rules", "traffic", "hud", "paint", "bloom", "motionBlur"],
           "additionalProperties": false
         },
         "optics": {
@@ -601,9 +641,12 @@
               },
               "required": ["threshold", "strength", "first", "levels"],
               "additionalProperties": false
+            },
+            "blur": {
+              "$ref": "#/definitions/blur"
             }
           },
-          "required": ["bloom"],
+          "required": ["bloom", "blur"],
           "additionalProperties": false
         },
         "accident": {
@@ -757,6 +800,17 @@
           "type": "integer",
           "minimum": 1,
           "description": "Full-screen passes between the city and the resolve (bloom chain and compose)"
+        },
+        "optics": {
+          "type": "object",
+          "description": "What the post-processing did in this captured frame, at its size and from its camera",
+          "properties": {
+            "blur": {
+              "$ref": "#/definitions/blur"
+            }
+          },
+          "required": ["blur"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -778,7 +832,8 @@
         "indexedDraws",
         "tableWrites",
         "instanceBytes",
-        "postPasses"
+        "postPasses",
+        "optics"
       ],
       "additionalProperties": false
     },
