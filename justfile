@@ -115,6 +115,18 @@ check-mac-streets tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
 
+# 電柱の検査（高円寺・銀座・浅草・丸の内）に必要な公開地図（柱が読む 5×5 の PLATEAU 道路タイルを含む）を取得し、配置結果と撮影を記録する
+record-mac-poles tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/poles.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/poles-live >.qa/mac/poles-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles-live.jsonl -DLOG=.qa/mac/poles-live/latest.jsonl -P native/tests/CheckPoles.cmake
+
+# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査し、撮影する
+check-mac-poles tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/poles.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles >.qa/mac/poles.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles.jsonl -DLOG=.qa/mac/poles/latest.jsonl -P native/tests/CheckPoles.cmake
+
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
@@ -153,6 +165,12 @@ check-mac-optics: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/optics.jsonl -DLOG=.qa/mac/optics/latest.jsonl -DIMAGE=ON -P native/tests/CheckOptics.cmake
+
+# 同梱の地図で街路樹を 6 日付撮り、1 月の落葉（影ごと畳む）・6 月の緑・11 月のいちょうの黄を画素で検査する
+check-mac-seasons: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
 
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
@@ -208,7 +226,7 @@ measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
     @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac check-mac-optics
+check-mac: test-mac lint-mac check-mac-optics check-mac-seasons
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 
@@ -641,17 +659,22 @@ make-woods *args:
 make-station-plazas *args:
     pnpm exec tsx scripts/station-plazas.ts {{ args }}
 
+# 踏切（OSM の railway=level_crossing、通る線路の線と道路の線、遮断機・警報灯・警報音のタグ）を public/data/level-crossings.json に書き出す（踏切の描画と道路交通法第33条の判定 src/world/levelCrossings.ts・src/rules/street/railCrossing.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-level-crossings *args:
+    pnpm exec tsx scripts/level-crossings.ts {{ args }}
+
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
-# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・踏切・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
 make-region-data region:
     pnpm exec tsx scripts/regulations.ts --region {{ region }}
     pnpm exec tsx scripts/landuse.ts --region {{ region }}
     pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
     pnpm exec tsx scripts/destinations.ts --region {{ region }}
     pnpm exec tsx scripts/station-plazas.ts --region {{ region }}
+    pnpm exec tsx scripts/level-crossings.ts --region {{ region }}
     pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
     pnpm exec tsx scripts/far-roads.ts
 

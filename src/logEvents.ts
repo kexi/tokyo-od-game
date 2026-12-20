@@ -655,6 +655,16 @@ export const LOG_EVENTS = {
    * operators or more and JR hubs, `terminal`, `major`, JIS 交通量大; the other surface stations,
    * `general`).
    */
+  level_crossings_built: info({
+    crossings: count,
+    signalled: count,
+    posts: count,
+    arms: count,
+    tracks: count,
+    noStreet: count,
+    noTrack: count,
+    noStop: count,
+  }),
   station_plazas_set: info({ areas: count, stations: count, terminal: count, major: count, general: count }),
   street_lights_placed: info({
     lamps: count,
@@ -2299,6 +2309,22 @@ export const LOG_EVENTS = {
     busBays: count,
     merged: count,
     hubsDark: z.array(z.string()),
+    durationS: z.number(),
+  }),
+  level_crossings_written: info({
+    file: z.string(),
+    regions: z.array(z.string()),
+    rows: count,
+    inFile: count,
+    nodes: count,
+    noRailway: count,
+    noRoad: count,
+    tram: count,
+    crossings: count,
+    tracks: count,
+    footCrossings: count,
+    classes: z.record(z.string(), count),
+    barriers: z.record(z.string(), count),
     durationS: z.number(),
   }),
   chain_spots_written: info({

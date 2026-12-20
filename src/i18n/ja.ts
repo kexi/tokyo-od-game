@@ -95,6 +95,7 @@ export const ja = {
   "start.failed": "位置情報を取得できませんでした",
   "start.towerTokyo": "東京タワー",
   "start.towerSkytree": "東京スカイツリー",
+  "start.chibaStation": "千葉駅",
   "place.pref.tokyo": "東京都",
   "place.pref.chiba": "千葉県",
   "start.expresswayEntrances": "{operator}の入口",
@@ -460,6 +461,9 @@ export const ja = {
   "violation.label.signal": "信号無視（赤色等）",
   "violation.label.signalFlashing": "信号無視（点滅）",
   "violation.label.stopSign": "指定場所一時不停止等",
+  "violation.label.railNoRoom": "交差点等進入禁止違反（踏切）",
+  "violation.label.railBarred": "遮断踏切立入り",
+  "violation.label.railStop": "踏切不停止等",
   "violation.label.noEntry": "通行禁止違反（一方通行）",
   "violation.label.turnBan": "通行禁止違反（指定方向外進行禁止）",
   "violation.label.closedRoad": "通行禁止違反",
@@ -616,6 +620,12 @@ export const ja = {
     "人身事故を起こしてしまいました。横断歩道や見通しの悪い場所では、歩行者がいる前提で速度を落としましょう。",
   "tips.parking":
     "駐車禁止の道では車を離れないこと。コインパーキングや時間制限駐車区間（パーキングメーター）を使いましょう。",
+  "tips.railStop":
+    "踏切の手前（停止線があればその手前）では必ず一度止まり、窓を開けて左右の列車と音を確かめてから渡りましょう。",
+  "tips.railBarred":
+    "警報機が鳴り始めたら、遮断機が上がりきるまで踏切に入ってはいけません。急いでいても次の列車を待ちましょう。",
+  "tips.railNoRoom":
+    "踏切の先に自分の車が入る空きがあるのを確かめてから渡りましょう。詰まっていたら踏切の手前で待ちます。",
   "tips.default": "標識と路面の表示を手前から確かめ、余裕を持った速度で運転しましょう。",
   // 免許停止の画面（#suspended）
   "sanction.suspendedTitle": "免許停止",
@@ -982,6 +992,7 @@ export const ja = {
   "hud.signal.off": "消灯",
   "hud.signalAhead": "🚦 {light}・{m}m",
   "hud.stopAhead": "🛑 止まれ・{m}m",
+  "hud.railAhead": "🚃 踏切・{m}m",
   "hud.oneWay": "⬆ 一方通行",
   "hud.licensePoints": "違反点数 {points} / 6",
   "hud.licenseFines": "反則金 {fines}円",
@@ -1392,6 +1403,8 @@ export const ja = {
     "林（natural=wood・landuse=forest）とその中の園路も同じ抽出から取り出し（data/woods）、カメラの周りの林に街路樹のモデルの木を植えています。木の位置・樹種・高さはゲームが決めたもので、実際の林とは異なります。",
   "credits.destinations.plazas":
     "駅前広場の面（バスターミナル・タクシー乗り場・広場・歩行者の面・駅の輪郭）と駅のバス停のまとまりも同じ抽出から取り出し（data/station-plazas.json）、夜の駅前広場を明るくする範囲に使っています。",
+  "credits.destinations.levelCrossings":
+    "踏切（railway=level_crossing）と、そこを通る線路・道路の線、遮断機・警報灯・警報音のタグも同じ抽出から取り出し（data/level-crossings.json）、踏切の描画と道路交通法第33条の判定に使っています。",
   "credits.destinations.extract":
     "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.chainSpots.extract":

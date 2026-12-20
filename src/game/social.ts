@@ -264,6 +264,10 @@ const SEVERITY: Record<string, number> = {
   xwMergeObstruct: 0.35,
   xwStopping: 0.3,
   stopSign: 0.35,
+  // A car going under a closing barrier: people film it (the news shows these).
+  railBarred: 0.8,
+  railStop: 0.3,
+  railNoRoom: 0.5,
   closedRoad: 0.3,
   phone: 0.3,
   uturn: 0.3,

@@ -19,7 +19,7 @@ import { jstDateAt, jstHour, sunPosition } from "../geo/sun";
 import { spellMinutes, rainRateMmH } from "./weatherSpells";
 import { SkyEnvMap, type EnvState } from "./skyEnvMap";
 import { type SkyLook, TokyoSky } from "./skyShader";
-import { lightBalance, nightFactorAt, type LightBalance } from "./skyLight";
+import { DAYLIGHT_BALANCE, lightBalance, nightFactorAt, type LightBalance } from "./skyLight";
 import { TONE_MAP, TONE_MAPS } from "../render/toneMap";
 
 export type TimeMode = "real" | "morning" | "day" | "evening" | "night";
@@ -389,8 +389,10 @@ export class Environment {
     // After the sky's uniforms: the environment map copies this frame's.
     const isStudio = this.updateReflections({ elevation, azimuth, overcast: cloud }, light);
     // The studio is a bright room whatever the hour (the old balance); the sky's map dims by itself.
+    // Its clear day takes the same cut as the sky's (DAYLIGHT_BALANCE.sky), so the sun-to-shade
+    // contrast does not hang on 画質 › 空の映り込み.
     this.scene.environmentIntensity = isStudio
-      ? MathUtils.lerp(0.06, MathUtils.lerp(0.5, 0.35, cloud), day) + golden * 0.1
+      ? MathUtils.lerp(0.06, MathUtils.lerp(0.5 * DAYLIGHT_BALANCE.sky, 0.35, cloud), day) + golden * 0.1
       : light.envIntensity;
 
     // In a tunnel (P9) neither the sun nor the sky reaches the road: they fade with the shelter
