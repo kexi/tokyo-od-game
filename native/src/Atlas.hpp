@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -97,6 +98,32 @@ int nearestSpot(const View& v, const Spots& spots, double x, double y, double re
     return best;
 }
 
+// Whether a dot of this style is drawn at the zoom (wideMap.ts spotsAtZoom).
+constexpr bool drawnAt(const SpotStyle& style, double zoom) {
+    return zoom >= style.minZoom;
+}
+// The dot drawn nearest a tap (wideMap.ts spotAt): only those drawn at the view's zoom, so a dot left
+// out there is never picked and a drawn one beside it is. `styles[i]` is spot i's.
+template <class Spots>
+int spotAt(const View& v, const Spots& spots, std::span<const SpotStyle> styles, double x, double y,
+           double reach = SNAP_PX) {
+    int best = -1, index = 0;
+    double bestD = reach * reach;
+    for (const auto& s : spots) {
+        const bool isDrawn = index < int(styles.size()) && drawnAt(styles[index], v.zoom);
+        if (isDrawn) {
+            const auto p = toScreen(v, s.lat, s.lon);
+            const double d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+            if (d <= bestD) {
+                best = index;
+                bestD = d;
+            }
+        }
+        ++index;
+    }
+    return best;
+}
+
 // One finger or button down on a map (tileMap.ts pointerdown/move/up): it pans once it has moved
 // more than TAP_SLOP_PX from where it went down, and is a tap only if it never did and is let go
 // within TAP_MAX_MS.
@@ -145,7 +172,7 @@ std::string fold(const std::string& text);
 // The searchable names folded once: a query on every keystroke then folds only itself.
 class Finder {
   public:
-    explicit Finder(const std::vector<Spot>& spots);
+    explicit Finder(std::span<const Spot> spots);
     // Indices of the spots whose name, ward, kind or other names hold every word: names starting with
     // the first word first, then shorter names; equal ones keep the list's order.
     std::vector<int> find(const std::string& query, std::size_t limit) const;
@@ -158,6 +185,8 @@ class Finder {
     std::vector<Folded> folded;
 };
 std::vector<int> searchPlaces(const std::vector<Spot>& spots, const std::string& query, std::size_t limit);
+// The great-circle distance on the mean sphere (ellipsoid.ts haversineMeters), as the lists show it.
+double haversineMeters(double lat1, double lon1, double lat2, double lon2);
 // "350 m" under a kilometre, "1.2 km" from there (rounded first, so never "1000 m").
 std::string distanceText(double metres);
 // A place that is no listed spot as the start picker takes it: 5 decimals (about 1 m).

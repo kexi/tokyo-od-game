@@ -142,7 +142,11 @@
             "mapZoomIn",
             "mapZoomOut",
             "mapSearch",
-            "startHere"
+            "startHere",
+            "wideMap",
+            "mapHere",
+            "setDestination",
+            "warpHere"
           ]
         },
         "index": {

@@ -970,7 +970,7 @@ void Automation::sync() {
     } catch (...) {
         g.relocation.reset();
         if (relocate)
-            g.dropStart();
+            g.dropStart(p);
         throw;
     }
 }

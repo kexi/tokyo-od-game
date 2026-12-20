@@ -161,7 +161,23 @@ API では `action` の `startMap` で開き、`map` で動かして選びます
 {"op":"action","name":"startHere"}
 ```
 
-撮影は `just record-mac-maps`（`--live --tiles` で地図タイルも保存）と `just check-mac-maps`（保存済みタイルだけで撮り、見えるタイルの欠けが 0 件であることを確かめる）です。画像は `.qa/mac/maps/` に出ます。オフラインの操作は `just test-mac` の [start-map.jsonl](tests/start-map.jsonl) が確かめます。
+撮影は `just record-mac-maps`（`--live --tiles` で地図タイルも保存）と `just check-mac-maps`（保存済みタイルだけで撮り、見えるタイルの欠けが 0 件であることを確かめる）です。出発地の地図と広域地図の両方を撮り、画像は `.qa/mac/maps/` に出ます。オフラインの操作は `just test-mac` の [start-map.jsonl](tests/start-map.jsonl) と [wide-map.jsonl](tests/wide-map.jsonl) が確かめます。
+
+### 広域地図
+
+走行中か一時停止中に `Shift` + `O`（一時停止の「広域地図」でも）で、同じ標準地図に自車の位置と向き・カーナビの経路・目的地・自宅・ランドマーク（z10〜）・駅（z12〜）・スポット（z15〜、分類の色）を描いた地図が開きます。開いている間はゲームが止まり、中心は自車、ズームは前に閉じた時のままです。操作は出発地の地図と同じで、右上の ◎ で自車へ戻ります。タップした点・町丁、または検索（ランドマーク・区・警察署・運転免許試験場・スポット・目的地）で選び、「ここを目的地にする」で時間制限のない案内を始めるか、「ここへ移動」でそこへ移ります。移動しても自宅・出発地・案内中の目的地は変わりません。タクシー乗車中は移動できません。
+
+API では `action` の `wideMap` で開き（タイトルでは開かない）、`map`・`query`・`accept` は出発地の地図と同じです。`mapHere` が ◎、`setDestination` と `warpHere` が 2 つのボタンです。`state.map.kind` は `wide` になり、移動はログの `warp_requested` に残ります。
+
+```jsonl
+{"op":"start"}
+{"op":"action","name":"wideMap"}
+{"op":"map","centre":{"lat":35.658581,"lon":139.745433,"zoom":16},"tap":{"lat":35.6587,"lon":139.7455}}
+{"op":"action","name":"setDestination"}
+{"op":"expect","path":"/navigation/target","eq":"東京タワー"}
+```
+
+単発の確認は、`just start-mac-session maps` を起動しておき、別の端末で `out/drive --cli --session maps start`、`out/drive --cli --session maps action name=wideMap`、`out/drive --cli --session maps capture name=wide-map` の順に実行します。
 
 ### 実際の地図を使う回帰テスト
 

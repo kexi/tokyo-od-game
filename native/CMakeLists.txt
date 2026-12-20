@@ -206,3 +206,8 @@ add_test(NAME pilot-partial COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOU
 # スタート地点を地図で選ぶ without tiles (offline): open, tap a dot and the sea, search, zoom limits, start.
 add_test(NAME map-start COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/start-map.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/map-start-logs")
+
+# 広域地図 without tiles (offline): not from the title, the remembered zoom, a tower as the destination,
+# the sea refused, ここへ移動 to 銀座 keeping the guidance, a police station found, ◎ back to the car.
+add_test(NAME map-wide COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/wide-map.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/map-wide-logs")

@@ -46,6 +46,14 @@ const ROUTE_CASING = { color: "#fff", width: 8 } as const;
 const ROUTE_LINE = { color: "#3d8bff", width: 5 } as const;
 /** The destination's badge. */
 const TARGET_BADGE = "#ffe14d";
+/** 自宅's badge. */
+const HOME_BADGE = "#fff";
+/** A badge's size and its dark ring (CSS px). */
+const BADGE = { r: 13, ring: "#222", width: 2 } as const;
+/** The white ring round each spot's dot (CSS px). */
+const SPOT_RING = { color: "#fff", width: 1.5 } as const;
+/** The car's mark: a white disc (`fill` at `fillAlpha`) ringed in red, a red arrow inside. */
+const CAR_MARK = { r: 15, fill: "#fff", fillAlpha: 0.9, color: "#e03131", width: 2 } as const;
 
 /** The spots drawn (and so tappable) at the view's zoom. */
 export const spotsAtZoom = (spots: readonly WideSpot[], zoom: number): WideSpot[] =>
@@ -238,12 +246,12 @@ export class WideMap {
       ctx.arc(p.x, p.y, s.r, 0, Math.PI * 2);
       ctx.fillStyle = s.color;
       ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = SPOT_RING.width;
+      ctx.strokeStyle = SPOT_RING.color;
       ctx.stroke();
     }
     const home = this.d.home();
-    if (home) drawBadge(ctx, toScreen(v, home.lat, home.lon), "🏠", "#fff");
+    if (home) drawBadge(ctx, toScreen(v, home.lat, home.lon), "🏠", HOME_BADGE);
     const target = this.d.target();
     if (target) drawBadge(ctx, toScreen(v, target.lat, target.lon), "🏁", TARGET_BADGE);
     if (this.chosen) drawPin(ctx, toScreen(v, this.chosen.lat, this.chosen.lon));
@@ -261,11 +269,11 @@ function drawBadge(
 ): void {
   ctx.save();
   ctx.beginPath();
-  ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, BADGE.r, 0, Math.PI * 2);
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#222";
+  ctx.lineWidth = BADGE.width;
+  ctx.strokeStyle = BADGE.ring;
   ctx.stroke();
   ctx.font = "15px sans-serif";
   ctx.textAlign = "center";
@@ -279,11 +287,14 @@ function drawCar(ctx: CanvasRenderingContext2D, p: { x: number; y: number }, hea
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.beginPath();
-  ctx.arc(0, 0, 15, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.arc(0, 0, CAR_MARK.r, 0, Math.PI * 2);
+  // White at fillAlpha, as rgba(255,255,255,0.9) was: the alpha is named for the Mac to read.
+  ctx.globalAlpha = CAR_MARK.fillAlpha;
+  ctx.fillStyle = CAR_MARK.fill;
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#e03131";
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = CAR_MARK.width;
+  ctx.strokeStyle = CAR_MARK.color;
   ctx.stroke();
   ctx.rotate(heading);
   ctx.beginPath();
@@ -292,7 +303,7 @@ function drawCar(ctx: CanvasRenderingContext2D, p: { x: number; y: number }, hea
   ctx.lineTo(0, 3);
   ctx.lineTo(-8, 8);
   ctx.closePath();
-  ctx.fillStyle = "#e03131";
+  ctx.fillStyle = CAR_MARK.color;
   ctx.fill();
   ctx.restore();
 }

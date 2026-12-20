@@ -2489,6 +2489,7 @@ void checkCity(const Catalog& catalog, Survey survey) {
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkStartMap(catalog, city);
+    checkWideMap(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
     for (int i = 1; i < 5; ++i) {
