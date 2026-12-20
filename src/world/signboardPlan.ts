@@ -81,10 +81,15 @@ export class SignSurroundings {
   private readonly wires = new Map<string, WireLine[]>();
   readonly decks: DeckOverhead;
 
+  /**
+   * @param isPaving whether (x, z) is on paving drawn (KerbLine.isPaving): a 歩道 between a wall and the
+   * 幅員's edge counts as the road (streetWalls). None known: the 幅員's edge alone, as before.
+   */
   constructor(
     readonly graph: SignStreet,
     obstacles: readonly SignObstacle[] = [],
     wires: readonly WireLine[] = [],
+    readonly isPaving: (x: number, z: number) => boolean = () => false,
   ) {
     this.decks = new DeckOverhead(graph);
     const cell = (v: number) => Math.floor(v / SignSurroundings.CELL);
@@ -169,7 +174,16 @@ function isSignStreet(seg: Segment): boolean {
 }
 
 /** A wall that faces a street: how far it stands back from the road's edge, and how wide the road is. */
-type StreetWall = { wall: Wall; length: number; ox: number; oz: number; setback: number; road: number };
+type StreetWall = {
+  wall: Wall;
+  length: number;
+  ox: number;
+  oz: number;
+  setback: number;
+  road: number;
+  /** Found across a 歩道 drawn, past maxSetback from the 幅員's edge (pavedSetback). */
+  paved: boolean;
+};
 
 /** The wall faces a street it looks at within this angle (cosine: 37°). */
 const FACING = 0.8;
@@ -224,8 +238,12 @@ export function wholeWalls(walls: readonly Wall[]): Wall[] {
  * The walls that face a street within SIGNBOARD_WALL.maxSetback of its edge, the widest road first,
  * then the longest wall.
  */
-export function streetWalls(walls: readonly Wall[], graph: SignStreet): StreetWall[] {
-  const { minLength, maxSetback } = SIGNBOARD_WALL.value;
+export function streetWalls(
+  walls: readonly Wall[],
+  graph: SignStreet,
+  isPaving: (x: number, z: number) => boolean = () => false,
+): StreetWall[] {
+  const { minLength, maxSetback, pavedReach } = SIGNBOARD_WALL.value;
   const found: StreetWall[] = [];
   for (const wall of walls) {
     const dx = wall.bx - wall.ax;
@@ -236,8 +254,11 @@ export function streetWalls(walls: readonly Wall[], graph: SignStreet): StreetWa
     const ox = -dz / length;
     const oz = dx / length;
     probe.set((wall.ax + wall.bx) / 2, 0, (wall.az + wall.bz) / 2);
+    // The streets within maxSetback of the 幅員's edge first, as before the 歩道 drawn was read: a wall
+    // that faces one keeps it (and its signs). Only a wall that faces none looks across a 歩道 drawn.
     let best: StreetWall | null = null;
-    for (const { seg } of graph.carriagewaysAt(probe, maxSetback)) {
+    let paved: StreetWall | null = null;
+    for (const { seg } of graph.carriagewaysAt(probe, maxSetback + pavedReach)) {
       if (!isSignStreet(seg)) continue;
       const on = graph.nearestOn(seg, probe);
       graph.sample(seg, on.s, onRoad);
@@ -245,12 +266,68 @@ export function streetWalls(walls: readonly Wall[], graph: SignStreet): StreetWa
       const facing = ((onRoad.x - probe.x) * ox + (onRoad.z - probe.z) * oz) / toRoad;
       if (facing < FACING) continue;
       const road = seg.line.width;
-      const isWider = best === null || road > best.road;
-      if (isWider) best = { wall, length, ox, oz, setback: on.dist - road / 2, road };
+      const setback = on.dist - road / 2;
+      // Strictly inside, as carriagewaysAt(probe, maxSetback) found them.
+      const isNear = setback < maxSetback;
+      if (isNear) {
+        const isWider = best === null || road > best.road;
+        if (isWider) best = { wall, length, ox, oz, setback, road, paved: false };
+        continue;
+      }
+      // Past the 幅員's edge: a wall at the back of a 歩道 drawn still faces the street.
+      const isWiderPaved = paved === null || road > paved.road;
+      const isBehindPaving =
+        isWiderPaved && pavedSetback(probe, onRoad, toRoad, setback, isPaving) <= maxSetback;
+      if (isBehindPaving) paved = { wall, length, ox, oz, setback, road, paved: true };
     }
-    if (best) found.push(best);
+    const chosen = best ?? paved;
+    if (chosen) found.push(chosen);
   }
-  return found.toSorted((a, b) => b.road - a.road || b.length - a.length);
+  // The walls found across a 歩道 drawn come after the rest: a building's columns go where they went before.
+  return found.toSorted(
+    (a, b) => Number(a.paved) - Number(b.paved) || b.road - a.road || b.length - a.length,
+  );
+}
+
+/** The step (m) of the walk from a wall across the 歩道 drawn, and the longest unpaved gap it steps over. */
+const PAVED_STEP = 0.25;
+const PAVED_HOLE = 0.5;
+/** The walk starts this far (m) off the wall: the wall's own line is the building's, not the paving's. */
+const OFF_WALL = 0.2;
+
+/**
+ * How far a wall at `wallAt` stands back from the outer edge of the 歩道 drawn in front of it: walking from
+ * the wall towards `roadAt` (its street's centreline, `toRoad` m away), the unpaved strip before the
+ * paving begins. Infinity where no paving begins within SIGNBOARD_WALL.maxSetback of the wall, or where
+ * the paving stops more than maxSetback short of the 幅員's edge (`byWidth` m from the wall): that paving
+ * is a plaza's or another street's, not this street's 歩道.
+ * Why walk from the wall and not out from the kerb (kerbsidePlan.ts kerbLineAt): the kerb is the 歩道's
+ * inner edge; the 道路境界 a wall stands on is its outer edge, which only the walk from the wall meets.
+ */
+export function pavedSetback(
+  wallAt: { x: number; z: number },
+  roadAt: { x: number; z: number },
+  toRoad: number,
+  byWidth: number,
+  isPaving: (x: number, z: number) => boolean,
+): number {
+  const { maxSetback } = SIGNBOARD_WALL.value;
+  const ux = (roadAt.x - wallAt.x) / toRoad;
+  const uz = (roadAt.z - wallAt.z) / toRoad;
+  const isPavedAt = (l: number) => isPaving(wallAt.x + ux * l, wallAt.z + uz * l);
+  let l = OFF_WALL;
+  while (l <= maxSetback && !isPavedAt(l)) l += PAVED_STEP;
+  const isPavingNear = l <= maxSetback;
+  if (!isPavingNear) return Infinity;
+  const gap = l - OFF_WALL;
+  let lastPaved = l;
+  while (l < byWidth && l - lastPaved <= PAVED_HOLE) {
+    l += PAVED_STEP;
+    if (isPavedAt(l)) lastPaved = l;
+  }
+  const isShortOfStreet = byWidth - lastPaved > maxSetback;
+  if (isShortOfStreet) return Infinity;
+  return gap;
 }
 
 /** Columns on one building keep this far apart (m). */
@@ -269,7 +346,7 @@ export function planColumns(
   const isCutDown =
     !decks.isEmpty && building.walls.some((w) => decks.surfacesOver(w.ax, w.az, MAX_MARGIN).length > 0);
   if (isCutDown) return { columns: [], skip: "deck" };
-  const walls = streetWalls(wholeWalls(building.walls), graph);
+  const walls = streetWalls(wholeWalls(building.walls), graph, around.isPaving);
   const columns: SignColumn[] = [];
   let skip: SignSkip | null = walls.length === 0 ? "no-street" : null;
   const wanted = size.width * (0.85 + 0.3 * hash(building.seed, 0x71d7));

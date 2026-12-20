@@ -61,27 +61,60 @@ struct File {
     string url;
     Transform matrix = identity;
 };
-float gapToTile(const Json& node, Point p) {
-    if (!node.contains("boundingVolume"))
-        return 0;
-    const auto& region = arrayOf(node.at("boundingVolume"), "region");
-    if (region.size() < 4)
-        return 0;
-    Box box;
-    box.add(project(region[0].get<double>() / rad, region[1].get<double>() / rad));
-    box.add(project(region[2].get<double>() / rad, region[3].get<double>() / rad));
-    return box.gap(p);
-}
 string link(const Json& node) {
     if (!node.contains("content"))
         return "";
     const auto& item = node.at("content");
     return item.value("uri", item.value("url", ""));
 }
+// A 3D Tiles region (west, south, east, north in radians) as a box of the game's metres.
+Box regionBox(const Json& region) {
+    Box box;
+    box.add(project(region[0].get<double>() / rad, region[1].get<double>() / rad));
+    box.add(project(region[2].get<double>() / rad, region[3].get<double>() / rad));
+    return box;
+}
+float gapToTile(const Json& node, Point p) {
+    if (!node.contains("boundingVolume"))
+        return 0;
+    const auto& region = arrayOf(node.at("boundingVolume"), "region");
+    if (region.size() < 4)
+        return 0;
+    return regionBox(region).gap(p);
+}
+// How near a municipality or a prefecture's gate the car must be for its buildings (m).
+constexpr float buildingReach = 1420;
+// One prefecture's PLATEAU LOD1 root, as the Web's joined root lists it (public/data/plateau/
+// tileset.json, config.ts PLATEAU_SOURCES): Tokyo always, the others only near one of their
+// municipalities (the root's `extras.gate`, the Web's GatedSphereRegion).
+struct Prefecture {
+    string url;
+    vector<Box> gates;
+    bool gated = false;
+};
+vector<Prefecture> prefectures(const fs::path& file) {
+    vector<Prefecture> out;
+    const auto root = readJson(file);
+    for (const auto& child : arrayOf(root.at("root"), "children")) {
+        Prefecture p{link(child), {}, false};
+        if (!p.url.ends_with(".json"))
+            continue;
+        if (child.contains("extras") && child.at("extras").contains("gate")) {
+            p.gated = true;
+            for (const auto& region : child.at("extras").at("gate"))
+                if (region.size() >= 4)
+                    p.gates.push_back(regionBox(region));
+        }
+        out.push_back(std::move(p));
+    }
+    if (out.empty())
+        throw std::runtime_error("No PLATEAU prefecture in data/plateau/tileset.json");
+    return out;
+}
 void leaves(const Json& node, const string& base, Point p, Transform parent, vector<File>& out,
             int depth = 0) {
     const auto dist = gapToTile(node, p);
-    if (dist > 1420 || depth > 32)
+    if (dist > buildingReach || depth > 32)
         return;
     const auto transform = combined(parent, node);
     const auto& children = arrayOf(node, "children");
@@ -133,8 +166,12 @@ struct Stream::Cache {
     Memory<DEM> terrain{32};
     Memory<vector<Building>> buildings{52};
     std::map<string, string> streets;
+    vector<Prefecture> roots;
+    Geoid geoid;
     Cache(const Catalog& source, fs::path folder, bool readOnly)
-        : catalog(source), fetch(std::move(folder), readOnly) {
+        : catalog(source), fetch(std::move(folder), readOnly),
+          roots(prefectures(catalog.root / "data/plateau/tileset.json")),
+          geoid(Geoid::read(catalog.root / "data/geoid.json")) {
         auto areas = readJson(catalog.root / "data/areas.json");
         std::ifstream file(catalog.root / "pavements.txt");
         for (const auto& ward : areas.at("wards")) {
@@ -146,21 +183,41 @@ struct Stream::Cache {
     }
     Bytes download(const string& url) { return fetch.get(url); }
     vector<File> nearby(Point p) {
-        vector<File> roots, files;
-        const string url =
-            "https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13-bldg-lod1-latest/tileset.json";
-        auto tokyo = indexes.get(url, [&] { return Json::parse(download(url)); });
-        for (const auto& ward : tokyo->at("root").at("children")) {
-            const auto gap = gapToTile(ward, p);
-            auto path = link(ward);
-            if (gap < 1420 && path.starts_with(plateau) && path.ends_with(".json"))
-                roots.push_back({gap, path});
+        vector<File> wards, files;
+        for (const auto& prefecture : this->roots) {
+            const bool isNear = !prefecture.gated ||
+                                std::any_of(prefecture.gates.begin(), prefecture.gates.end(),
+                                            [&](const Box& gate) { return gate.gap(p) < buildingReach; });
+            if (!isNear)
+                continue;
+            // A replay recorded before the Mac read the other prefectures has no root of theirs: they
+            // are left out there, as the pole ring's unsaved tiles are, so such a recording still loads.
+            const bool unsaved =
+                prefecture.gated && fetch.readOnly && !fs::exists(fetch.snapshot(prefecture.url));
+            if (unsaved)
+                continue;
+            try {
+                const auto root =
+                    indexes.get(prefecture.url, [&] { return Json::parse(download(prefecture.url)); });
+                for (const auto& ward : root->at("root").at("children")) {
+                    const auto gap = gapToTile(ward, p);
+                    auto path = link(ward);
+                    if (gap < buildingReach && path.starts_with(plateau) && path.ends_with(".json"))
+                        wards.push_back({gap, path});
+                }
+            } catch (const std::exception& e) {
+                // Why Tokyo's failure still ends the load: it was the only root before, and its
+                // failure has always meant plateau_failed for the whole survey.
+                if (!prefecture.gated)
+                    throw;
+                log("ward_failed", {{"reason", e.what()}});
+            }
         }
         auto byDistance = [](const File& a, const File& b) {
             return std::tie(a.distance, a.url) < std::tie(b.distance, b.url);
         };
-        std::sort(roots.begin(), roots.end(), byDistance);
-        for (const auto& root : roots) {
+        std::sort(wards.begin(), wards.end(), byDistance);
+        for (const auto& root : wards) {
             if (stop)
                 break;
             try {
@@ -252,13 +309,16 @@ Survey Stream::load(Point center, bool buildings) {
             out.models.emplace_back();
             jobs.push_back([&, i, file] {
                 out.models[i] = c.buildings.get(
-                    file.url, [&] { return decodePlateau(c.download(file.url), file.matrix); });
+                    file.url, [&] { return decodePlateau(c.download(file.url), file.matrix, c.geoid); });
             });
         }
+        const size_t firstRoad = out.blocks.size();
+        vector<std::shared_ptr<const Block>> ring;
+        vector<Job> ringJobs;
         for (const auto& block : vector(out.blocks)) {
             const auto t = block->tile;
-            const bool outer = std::abs(t.x - middle.x) > 1 || std::abs(t.y - middle.y) > 1;
-            if (outer)
+            const int reach = std::max(std::abs(t.x - middle.x), std::abs(t.y - middle.y));
+            if (reach > 2)
                 continue;
             std::set<string> wards;
             for (float x : {.12f, .5f, .88f})
@@ -267,16 +327,41 @@ Survey Stream::load(Point center, bool buildings) {
                     if (town && c.streets.contains(town->ward))
                         wards.insert(town->ward);
                 }
-            for (const auto& ward : wards)
-                addBlock(t, string(plateau) + c.streets.at(ward) + "/" + t.url() + ".mvt");
+            for (const auto& ward : wards) {
+                const auto url = string(plateau) + c.streets.at(ward) + "/" + t.url() + ".mvt";
+                if (reach <= 1) {
+                    addBlock(t, url);
+                    continue;
+                }
+                // The ring the poles alone read. Why not mark a snapshot recorded before it incomplete:
+                // every QA recipe's saved tiles would stop loading; without it the outer poles stand
+                // where the City's own surfaces put them, as before (knowledge/utility-poles.md).
+                const bool unsaved = c.fetch.readOnly && !fs::exists(c.fetch.snapshot(url));
+                if (unsaved)
+                    continue;
+                const size_t i = ring.size();
+                ring.emplace_back();
+                ringJobs.push_back([&, i, t, url] {
+                    ring[i] = c.blocks.get(url, [&] { return decodeVectorTile(t, c.download(url)); });
+                });
+            }
         }
+        for (auto& job : ringJobs)
+            jobs.push_back(std::move(job));
         process(jobs, c.stop);
+        for (size_t i = firstRoad; i < out.blocks.size(); ++i)
+            if (out.blocks[i] && !out.blocks[i]->features.empty())
+                out.poleRoads.push_back(out.blocks[i]);
+        for (const auto& block : ring)
+            if (block && !block->features.empty())
+                out.poleRoads.push_back(block);
         std::erase(out.models, nullptr);
         std::erase_if(out.blocks, [](const auto& ptr) { return !ptr || ptr->features.empty(); });
     }
     if (c.missing)
         throw std::runtime_error("Incomplete --tiles snapshot. Record with --live --tiles first.");
     log("survey_loaded", {{"vectors", out.blocks.size()},
+                          {"poleRoads", out.poleRoads.size()},
                           {"dem", out.terrain.size()},
                           {"models", out.models.size()},
                           {"buildings", out.buildingCount()}});

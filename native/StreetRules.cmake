@@ -271,6 +271,8 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read the wet shore wall colour WALL_WET from world/water")
 endif()
 string(APPEND header "inline constexpr unsigned WALL_WET = 0x${CMAKE_MATCH_1};\n")
+# The geoid undulation without data/geoid.json (Tiles.cpp Geoid), the Tokyo-area mean.
+decimal(GEOID_FALLBACK config "export const GEOID_FALLBACK = ([0-9]+[.][0-9]+);")
 # Use the same public endpoints and station ID. No alternate credentials or proxy.
 foreach(item latestTime toeiBus tokyoStation)
     string(REGEX MATCH "${item}: \"([a-zA-Z0-9_.:/?-]+[a-zA-Z0-9_.:/?=-]*)\"" found "${config}")

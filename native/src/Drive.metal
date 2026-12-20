@@ -61,6 +61,12 @@ float noise(float2 p) {
 float clouds(float2 uv) {
     return .52*noise(uv)+.28*noise(uv*2.05)+.13*noise(uv*4.17)+.07*noise(uv*8.3);
 }
+// The sun's disc in the sky: its colour (also the lens flare's), its radiance over the sky, and the
+// cosines of the angle where it starts and where it is whole. OpticsRules.cmake reads sunDisc and
+// sunDiscEdge for the flare's probe (the thresholds and the taps' reach follow this disc).
+constant float3 sunTint=float3(1,.76,.52);
+constant float sunDisc=16.;
+constant float2 sunDiscEdge=float2(.99991,.99999);
 float3 skyColor(float3 ray,constant Globals& g) {
     float day=g.sun.w, dusk=g.sky.x, rain=g.up.w;
     float h=pow(saturate(ray.y),.6);
@@ -69,7 +75,7 @@ float3 skyColor(float3 ray,constant Globals& g) {
     horizon=mix(horizon,float3(1.7,.66,.24),dusk*(.4+.6*mu));
     const float3 zenith=mix(float3(.002,.006,.024),float3(.075,.275,.63),day);
     float3 col=mix(horizon,zenith,saturate(h*1.27));
-    col+=float3(1,.76,.52)*(.15*pow(mu,6.)+1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu))*day;
+    col+=sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))*day;
     return mix(col,mix(float3(.019,.027,.05),float3(.50,.58,.69),day)*(.95-.45*h),rain*.83);
 }
 vertex Screen fullscreen(uint id [[vertex_id]]) {
@@ -120,8 +126,11 @@ Varying prepare(Vertex a,Instance model) {
 // The tidal water rides the tide (g.sky.z, metres over the mean it was built at) by its basin's share
 // in the colour's w (Geometry.cpp waterways), as the Web's waterMaterial adds uTide * aTidal to y. In
 // the vertex stages of the colour and the shadow passes alike, so the surface and its depth agree.
+float tideLift(uint kind,float4 color,constant Globals& g) {
+    return kind==Water ? color.w*g.sky.z : 0;
+}
 float3 tidal(uint kind,float4 color,float3 p,constant Globals& g) {
-    if(kind==Water)p.y+=color.w*g.sky.z;
+    p.y+=tideLift(kind,color,g);
     return p;
 }
 #if GPU_DRIVEN
@@ -135,6 +144,15 @@ Varying cityVertex(Vertex a) {
     return v;
 }
 #endif
+// A model's vertex from the eye: the model's place less the eye first, then the turned vertex.
+// Why not v.point-eye: v.point is rounded at the world's float step (2 mm past 16 km from the origin
+// at 東京駅, 4 mm past 32 km, as in 千葉市中央区), and so is the eye, apart, every frame: the cabin
+// round the driver's eye then shook by up to two steps (several pixels at 4 mm). Both places are
+// near each other, so their difference is exact and only the eye's own rounding is left.
+float3 fromEye(Vertex a,Instance model,constant Globals& g) {
+    const float3 offset=model.transform[3].xyz-g.eye.xyz;
+    return folded(a,model)?offset:offset+(model.transform*float4(a.point,0)).xyz;
+}
 vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                         const device Vertex* mesh [[buffer(0)]],constant Globals& g [[buffer(1)]],
                         const device Instance* objects [[buffer(2)]]
@@ -144,11 +162,15 @@ vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                     ) {
 #if GPU_DRIVEN
     Varying v=instance==0 ? cityVertex(mesh[id]) : prepare(models[id],objects[instance]);
+    float3 q=instance==0 ? v.point-g.eye.xyz : fromEye(models[id],objects[instance],g);
 #else
     Varying v=prepare(mesh[id],objects[instance]);
+    float3 q=fromEye(mesh[id],objects[instance],g);
 #endif
-    v.point=tidal(v.kind,v.color,v.point,g);
-    float3 q=v.point-g.eye.xyz;
+    // The lift goes on q as well as v.point: q comes from the vertex as built (fromEye), not from v.point.
+    const float lift=tideLift(v.kind,v.color,g);
+    v.point.y+=lift;
+    q.y+=lift;
     v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
     return v;
 }
@@ -707,6 +729,20 @@ struct Optics {
     float strength, cap, halfMax, scale;
     float4 blur;   // focus u, v (screen uv, top left), radial, swing (screen uv)
     float4 motion; // aspect, taps (0: no blur), sharp within, full from
+    // The lens flare (lensFlare.ts) and the lamps' ghosts (bloom.ts).
+    float4 sun;       // the sun's u, v (screen uv, top left), the probe's ring of taps in uv x, y
+    float4 flare;     // in view (0 / 1), cap, the lamps' ghosts, the ring's taps
+    float4 halo;      // radius, width, split, gain
+    float4 burst;     // spikes, phase, sharpness, gain
+    float4 fine;      // the fine spikes, phase, sharpness, share
+    float4 reach;     // the starburst's core and reach, the hexagon's cos 30° and sin 30°
+    float4 burstTint;
+    float4 shape;     // a ghost soft from, rim from, centre, gain of a ghost of gain 1
+    float4 isolation; // texels to the neighbours, ratio from, ratio full, fade towards the edges
+    float4 ghostPlace[7]; // at, radius, gain, hexagon
+    float4 ghostTint[7];
+    float4 lampTaps[4];   // scale, tint
+    float4 settle;        // the share of the way to this frame's reading, the strength drawn from, the exposure's floor
 };
 // The resolved alpha is 0 in the cabin, 0.5 on a tunnel's bore and 1 outside.
 float interior(float alpha,constant Globals& g) {
@@ -769,14 +805,117 @@ fragment float4 bloomUp(Screen v [[stage_in]],texture2d<float> source [[texture(
     corners+=source.sample(screenSampler,v.uv+t*float2(1,-1)).rgb+source.sample(screenSampler,v.uv+t*float2(-1,1)).rgb;
     return float4((edges+corners*2.)/12.,1);
 }
-// bloom.ts build: the street with the blurred light added (it brightens, never darkens), held within
-// half float. Always drawn, so the resolve reads one texture whatever the setting. The chain is only
-// read when it was drawn this frame: a stale or never-written level may hold NaN, and NaN * 0 is NaN.
-fragment float4 compose(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
-                        texture2d<float> hdr [[texture(0)]],texture2d<float> bloom [[texture(1)]]) {
+// bloom.ts buildIsolate: the ghost level kept only where a light is a point, brighter than each of its
+// four neighbours a few texels away by the ratio (ghostIsolation). After the chain's up passes, as the
+// Web reads it: the level then holds its own blur and the levels below.
+fragment float4 bloomIsolate(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
+                             texture2d<float> source [[texture(0)]]) {
+    const float2 t=o.isolation.x/float2(source.get_width(),source.get_height());
+    const float3 light=source.sample(screenSampler,v.uv).rgb;
+    const float neighbour=max(max(brightest(source.sample(screenSampler,v.uv+t*float2(1,0)).rgb),
+                                  brightest(source.sample(screenSampler,v.uv+t*float2(-1,0)).rgb)),
+                              max(brightest(source.sample(screenSampler,v.uv+t*float2(0,1)).rgb),
+                                  brightest(source.sample(screenSampler,v.uv+t*float2(0,-1)).rgb)));
+    const float ratio=brightest(light)/(neighbour+1e-4);
+    return float4(light*smoothstep(o.isolation.y,o.isolation.z,ratio),1);
+}
+// The frame radiance (brightest channel) from which the sun's disc counts as seen, and fully. The
+// Mac's own: its disc is sunDisc over the sky (about 18 at its core), where the Web's 30 / 300 are
+// for a disc of ~6·10⁴. Above a high-beam headlamp (10.07), so no lamp on the street reads as the sun.
+constant float discDim=.7*sunDisc,discBright=.94*sunDisc;
+// lensFlare.ts buildReader, in the same frame: the share of the sun's disc seen, at its centre and a
+// ring of taps over it, on the frame before the bloom. Why the disc's own brightness and not the Web's
+// probe in the alpha: the alpha is the cabin's mask here. Clouds and rain darken the disc in the sky
+// shader, and anything in front of the sun covers it, so both show in the reading. Why not an
+// occlusion query or a read-back: either is a frame late, and a capture draws one frame.
+// Settled as the Web settles its read-back (SETTLE_S): the alpha is the share of the way from the
+// last frames' reading, which the pipeline's blend keeps (src·α + dst·(1 − α)), so a pole crossing
+// the sun for a frame dims the flare instead of taking it away. Out of view it settles towards 0, as
+// the Web's measured = 0. Why not the blend's constant colour: both encoders would have to set it, and
+// the alpha carries the share with the frame's other parameters (OpticsUniforms) to both paths alike.
+fragment float4 sunProbe(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
+                         texture2d<float> hdr [[texture(0)]]) {
+    if(o.flare.x<.5)return float4(0,0,0,o.settle.x);
+    const int count=int(o.flare.w);
+    float seen=0;
+    for(int i=0;i<=count;++i){
+        const float a=float(i-1)/float(count)*2.*M_PI_F;
+        const float2 offset=i==0?float2(0):float2(cos(a),sin(a));
+        const float2 at=o.sun.xy+o.sun.zw*offset;
+        const bool inside=all(at>=0.)&&all(at<=1.);
+        if(!inside)continue;
+        const float4 c=hdr.sample(screenSampler,at);
+        seen+=street(c.a)*smoothstep(discDim,discBright,brightest(max(c.rgb,float3(0))));
+    }
+    return float4(seen/float(count+1),0,0,o.settle.x);
+}
+// Distance to a regular hexagon's edge, 1 on it (p in its radii; flat sides top and bottom).
+float hexDistance(float2 p,constant Optics& o) {
+    const float2 q=abs(p);
+    return max(q.x*o.reach.z+q.y*o.reach.w,q.y)/o.reach.z;
+}
+float haloRing(float r,float radius,float width) {
+    const float d=(r-radius)/width;
+    return exp(-d*d);
+}
+// lensFlare.ts build: the ghosts along the line from the sun through the centre, the halo round the
+// sun and the starburst, in exposed radiance for a flare of strength 1. Picture coordinates in heights.
+float3 sunFlare(float2 uv,constant Optics& o) {
+    const float2 aspect=float2(o.motion.x,1.);
+    const float2 p=(uv-.5)*aspect,s=(o.sun.xy-.5)*aspect;
+    float3 flare=0;
+    for(int i=0;i<7;++i){
+        const float4 ghost=o.ghostPlace[i];
+        const float2 q=(p-s*ghost.x)/ghost.y;
+        const float d=ghost.w>.5?hexDistance(q,o):length(q);
+        // A soft disc with a brighter rim, as a defocused aperture image. Why not smoothstep(1, soft, d)
+        // as the Web writes it: MSL leaves smoothstep undefined for falling edges.
+        const float disc=(1.-smoothstep(o.shape.x,1.,d))*(smoothstep(o.shape.y,1.,d)*(1.-o.shape.z)+o.shape.z);
+        flare+=o.ghostTint[i].rgb*disc*ghost.z*o.shape.w;
+    }
+    const float2 toSun=p-s;
+    const float r=length(toSun);
+    // The halo: a thin ring round the sun, its colours split (red outside, blue inside).
+    const float radius=o.halo.x,width=o.halo.y,split=o.halo.z;
+    flare+=float3(haloRing(r,radius*(1.+split),width),haloRing(r,radius,width),
+                  haloRing(r,radius*(1.-split),width))*o.halo.w;
+    // The starburst: six long spikes and fainter ones between, falling off with distance.
+    const float angle=atan2(toSun.y,toSun.x);
+    const float spikes=pow(abs(cos(angle*o.burst.x+o.burst.y)),o.burst.z)+
+                       pow(abs(cos(angle*o.fine.x+o.fine.y)),o.fine.z)*o.fine.w;
+    const float falloff=o.reach.x/(r+o.reach.x)*exp(-r/o.reach.y);
+    return flare+o.burstTint.rgb*spikes*falloff*o.burst.w;
+}
+// bloom.ts lampGhosts: the point-like lights of the ghost level mirrored and scaled through the centre,
+// fainter towards the picture's edges and tinted as a lens coating tints its reflections.
+float3 lampGhosts(float2 uv,constant Optics& o,texture2d<float> points) {
+    float3 sum=0;
+    for(int i=0;i<4;++i){
+        const float4 tap=o.lampTaps[i];
+        const float2 at=(uv-.5)/tap.x+.5;
+        const float fade=pow(max(1.-distance(at,float2(.5))/M_SQRT1_2_F,0.),o.isolation.w);
+        sum+=points.sample(screenSampler,at).rgb*tap.yzw*fade;
+    }
+    return sum;
+}
+// bloom.ts build and lensFlare.ts build in one pass: the street with the blurred light, the lamps'
+// ghosts and the sun's flare added (it brightens, never darkens), held within half float, and none of
+// it on the cabin (the Web draws the interior after these passes). Always drawn, so the resolve reads
+// one texture whatever the setting. A texture is only read when it was drawn this frame: a stale or
+// never-written one may hold NaN, and NaN * 0 is NaN. The flare is divided by the exposure the resolve
+// will multiply it by, so it looks the same however the eye is adapted (lensFlare.ts tint).
+fragment float4 compose(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
+                        texture2d<float> hdr [[texture(0)]],texture2d<float> bloom [[texture(1)]],
+                        texture2d<float> points [[texture(2)]],texture2d<float> probe [[texture(3)]]) {
     const float4 base=hdr.read(uint2(v.position.xy));
+    const float outside=street(base.a);
     float3 lit=base.rgb;
-    if(o.strength>0.)lit+=bloom.sample(screenSampler,v.uv).rgb*o.strength*street(base.a);
+    if(o.strength>0.)lit+=bloom.sample(screenSampler,v.uv).rgb*o.strength*outside;
+    if(o.flare.z>0.)lit+=lampGhosts(v.uv,o,points)*o.flare.z*outside;
+    if(o.flare.x>.5){
+        const float strength=saturate(probe.read(uint2(0)).r)*o.flare.y;
+        if(strength>o.settle.y)lit+=sunFlare(v.uv,o)*sunTint*(strength/max(exposureAt(base.a,g),o.settle.z))*outside;
+    }
     return float4(min(lit,float3(o.halfMax)),base.a);
 }
 

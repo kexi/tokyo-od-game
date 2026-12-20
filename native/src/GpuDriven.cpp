@@ -205,12 +205,13 @@ struct FrameSlot {
     Ref<ResidencySet> resident;
     std::array<Recording, 3> recording;
     std::array<View, viewCount> views;
-    Ref<MTL4::ArgumentTable> culling, resolve, prefilter;
+    Ref<MTL4::ArgumentTable> culling, resolve, prefilter, probe;
     // One table per bloom level it reads, written only when the chain is reallocated: the down
-    // and up passes read level i, the compose reads the mode's first level beside the frame.
-    // Why not rebind one table per pass each frame: that is ten table writes a frame for bindings
-    // that change only on a resize.
-    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, compose;
+    // and up passes read level i, the isolation of the lamps' ghosts reads level i with the optics,
+    // the compose reads the mode's first level and its ghost points beside the frame and the sun's
+    // reading. Why not rebind one table per pass each frame: that is ten table writes a frame for
+    // bindings that change only on a resize.
+    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, isolate, compose;
     Ref<Buffer> globals, glass, lights, grid, stats, streams, batches, instances, visible, textures, counts,
         optics;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
@@ -276,10 +277,13 @@ struct FrameSlot {
         culling = table(device, 12, 0);
         resolve = table(device, 4, 2); // globals 1, optics 2 (motion blur), windshield 3
         prefilter = table(device, 3, 1);
+        probe = table(device, 3, 1); // optics 2, the frame
         for (auto& level : levels)
             level = table(device, 1, 1);
+        for (auto& level : isolate)
+            level = table(device, 3, 1); // optics 2, the level
         for (auto& sum : compose)
-            sum = table(device, 3, 2);
+            sum = table(device, 3, 4); // globals 1, optics 2; the frame, the level, the points, the sun
         optics = shared(device, sizeof(OpticsUniforms), "Optics parameters");
         for (auto& view : views)
             view.arguments = table(device, 8, 0);
@@ -410,7 +414,8 @@ struct GpuDriven::Impl {
                                                 [&](const Joint& part) { return key == part.name; });
             const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
             const bool faceCamera = cabin || key == "arrow";
-            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (faceCamera || lens ? 0 : sunPass);
+            const bool shadowless = faceCamera || lens || key == poles::farModel;
+            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (shadowless ? 0 : sunPass);
             meshTable.emplace(key, models.append(mesh, mask));
         }
         for (auto& slot : slots)
@@ -472,6 +477,10 @@ struct GpuDriven::Impl {
                 set->addAllocation(texture);
         for (const auto& level : r.bloom)
             set->addAllocation(level.get());
+        for (const auto& level : r.points)
+            if (level)
+                set->addAllocation(level.get());
+        set->addAllocation(r.sunSeen.get());
         set->addAllocation(r.output.get());
 
         auto* textures = mapped<ResourceID>(slot.textures.get());
@@ -515,14 +524,21 @@ struct GpuDriven::Impl {
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
         slot.prefilter->setTexture(r.color->gpuResourceID(), 0);
+        slot.probe->setAddress(slot.optics->gpuAddress(), 2);
+        slot.probe->setTexture(r.color->gpuResourceID(), 0);
         for (size_t i = 0; i < r.bloom.size(); ++i) {
             slot.levels[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.isolate[i]->setAddress(slot.optics->gpuAddress(), 2);
+            slot.isolate[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.compose[i]->setAddress(slot.globals->gpuAddress(), 1);
             slot.compose[i]->setAddress(slot.optics->gpuAddress(), 2);
             slot.compose[i]->setTexture(r.color->gpuResourceID(), 0);
             slot.compose[i]->setTexture(r.bloom[i]->gpuResourceID(), 1);
+            slot.compose[i]->setTexture(r.pointsFrom(int(i))->gpuResourceID(), 2);
+            slot.compose[i]->setTexture(r.sunSeen->gpuResourceID(), 3);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 4 + 3 + 4 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 2 + 9 * r.bloom.size();
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -659,7 +675,7 @@ struct GpuDriven::Impl {
     }
     // Returns the full-screen passes drawn between the city and the resolve (FrameStats.postPasses).
     uint64_t primary(FrameSlot& slot, const ActiveViews& active, const Destination& output,
-                     const optics::BloomMode& mode) const {
+                     const optics::BloomMode& mode, bool ghosts) const {
         auto* buffer = slot.recording[encodeColor].begin(slot.resident.get());
         if (output.drawable)
             buffer->useResidencySet(output.drawable->layer()->residencySet());
@@ -677,12 +693,17 @@ struct GpuDriven::Impl {
         };
         const auto first = size_t(optics::firstLevel(mode));
         const auto last = first + size_t(mode.levels) - 1;
+        post(r.sunSeen.get(), r.sunProbe.get(), slot.probe.get(), "Sun probe", true);
         if (mode.levels > 0) {
             post(r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(), "Bloom prefilter");
             for (size_t i = first; i < last; ++i)
                 post(r.bloom[i + 1].get(), r.bloomDown.get(), slot.levels[i].get(), "Bloom down");
             for (size_t i = last; i > first; --i)
                 post(r.bloom[i - 1].get(), r.bloomUp.get(), slot.levels[i].get(), "Bloom up", true);
+        }
+        if (mode.levels > 0 && ghosts) {
+            const auto level = size_t(optics::ghostLevel(mode));
+            post(r.points[level].get(), r.bloomIsolate.get(), slot.isolate[level].get(), "Bloom isolate");
         }
         post(r.lit.get(), r.compose.get(), slot.compose[first].get(), "Bloom compose");
         fullscreen(buffer, output.color, r.post.get(), slot.resolve.get(), "Optics and instruments");
@@ -750,6 +771,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     // Written in place in this slot's shared buffer, which no frame in flight reads.
     *mapped<OpticsUniforms>(slot.optics.get()) = lens;
     const auto& mode = optics::bloomMode(frame.effects.bloom);
+    const bool ghosts = lens.flare.z > 0;
 
     slot.startTimers(p.r.device.get(), stats.timestamps);
     stats.tableWrites = p.bind(slot, output);
@@ -757,7 +779,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     p.auxiliary.record([&] { p.secondary(slot, active); },
                        [&] {
                            p.cull(slot, active);
-                           postPasses = p.primary(slot, active, output, mode);
+                           postPasses = p.primary(slot, active, output, mode, ghosts);
                        });
     std::array<MTL4::CommandBuffer*, 3> commands{};
     for (size_t i = 0; i < commands.size(); ++i)

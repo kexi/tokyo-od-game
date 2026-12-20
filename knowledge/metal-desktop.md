@@ -6,8 +6,10 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-20T04:12:00Z }
+updated: { by: claude, at: 2026-12-20T11:40:00Z }
 verified:
+  - { by: "process:measure-offline-routes-log-session", at: 2026-12-20T11:40:00Z }
+  - { by: "process:drive-tests-begin-guard-mutation", at: 2026-12-20T11:10:00Z }
   - { by: "process:pilot-trips-b0-review2", at: 2026-12-20T04:08:00Z }
   - { by: "process:review-scripts-b0-review2", at: 2026-12-20T03:58:00Z }
   - { by: "process:city-routes-replay-b0-review2", at: 2026-12-20T04:00:00Z }
@@ -118,10 +120,11 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 街のパス（MSAA の「Atmosphere and city」）と resolve の間に、ブルームの全画面パスを描く（Web の bloom.ts の移植。値と校正は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」）。
 
 - 順番は prefilter → down（1/32 まで）→ up（加算）→ compose → resolve。直接描画（Render.cpp）と Metal 4（GpuDriven.cpp）で同じ順。resolve の入力は常に compose の出力 `lit`。
-- `Uniforms`（224 バイト）と `CullView`（256 バイト）は Cull.metal も同じ並びで読むので増やさない。ブルームの値は別の `OpticsUniforms`（32 バイト、[Optics.hpp](../native/src/Optics.hpp) で static_assert）。Metal 4 は slot ごとの共有バッファに直接書く（`copiedBytes` は 0 のまま）。直接描画は `setFragmentBytes` で、その分を `copiedBytes` に数える。
+- `Uniforms`（224 バイト）と `CullView`（256 バイト）は Cull.metal も同じ並びで読むので増やさない。ブルーム・ブラー・レンズフレアの値は別の `OpticsUniforms`（512 バイト、レンズフレアの表を含む。[Optics.hpp](../native/src/Optics.hpp) で static_assert）。Metal 4 は slot ごとの共有バッファに直接書く（`copiedBytes` は 0 のまま）。直接描画は `setFragmentBytes` で、その分を `copiedBytes` に数える。
 - Metal 4 の argument table は、連鎖を確保し直したとき（resize）にだけ書く。prefilter 用 1 つ、読む段ごとに 1 つ（down と up が共有）、compose 用に始まりの段ごとに 1 つ。どれもフレームごとには書き換えない。Metal 4 は表から読む描画先の依存を追わないので、各パスの先頭で `barrierAfterQueueStages(Fragment → Fragment)` を置く。連鎖の 5 段と `lit` は bind の作り直しで residency set に足す（抜けると `MTL_DEBUG_LAYER` 付きの check-renderers が落ちる）。
-- 統計: `FrameStats.postPasses`（連鎖と compose の数。高 10、低 8、なし 1）。画質から計算した値ではなく、各経路が全画面パスを描くところで数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中。resolve は含めない）。draws と executions には数えない（空と resolve も数えていない）。Metal 4 の `bindings` には表を設定した回数として足す。タイムスタンプは既存の「post」区間に全部入り、数は変えていない。
-- `just check-renderers` の 10 ケースは、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
+- 10c で連鎖の前に太陽の探り（1 × 1）、up の後に夜の灯りのゴーストの isolate を足した（[空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版のレンズフレア」）。
+- 統計: `FrameStats.postPasses`（探り・連鎖・isolate・compose の数。高 11、低 9、なし 2、夜に灯りのゴーストがあると +1）。画質から計算した値ではなく、各経路が全画面パスを描くところで数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中。resolve は含めない）。draws と executions には数えない（空と resolve も数えていない）。Metal 4 の `bindings` には表を設定した回数として足す。タイムスタンプは既存の「post」区間に全部入り、数は変えていない。
+- `just check-renderers` の 10 ケース（10b で speed、10c で flare を足して 12）は、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
 - `--benchmark` に `--bloom high|low|off` を足した（report の `bloom`）。測った費用は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」。
 - capture の `measure`（矩形ごとの平均輝度・最大輝度・平均 RGB・隣の画素との差 `detail`・表示値のしきい値以上の割合 `shareAbove`）は 8 bit の画像を CPU で数える。GPU のフレーム内では測らないので、後段の HUD も含む（測るときは `hud: false`）。
 
@@ -288,3 +291,5 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 [macOS CI の初回実行](https://github.com/kexi/tokyo-od-game/actions/runs/49172348247) では標準エラーの 79 行目が `I` で始まり、JSON として読めなかった。出力元は未特定。`schema-api` は `--logs` の全行を検証してから、標準エラーに出た JSON オブジェクトの並びと照合する。標準エラーに診断文を 1 行足した試験は通り、保存記録にない JSON オブジェクトを 1 行足すと不一致を検出した。
 
 `--check-schema log` と `--replay` は各行とセッション全体を検査する。途中で欠けたログの再生で、以前は終了を確認する前に 35 命令を実行した。現在は実行前に全行の順番・トレース・要求と応答の対応・終了を調べる。末尾の欠落、応答の取り違え、連番の変更を [API テスト](../native/tests/CheckApi.cmake) で検査する。再生時は `replay_validated` の `sourceTraceId`、`sourceBuild` を元ログと突き合わせる。8 行程の 65 命令を再生して、各応答から `jq -cS '[.op,.requestId,.state]'` を取り出し、記録時と一致することを `cmp` で確認した。同梱データと生成したルールはビルド識別子に含む。外部の地図のタイルや日時に依存する操作は入力も合わせる。
+
+`Trace::begin` はそれより前にログが 1 行でも出ていると例外で止まる。セッションは必ず `session_start` から始まり、全行が同じ `traceId` と `build` を持つ（log.schema.json）。2026-12-20 には `just measure-offline-routes` が "Changed traceId or build"（その前の 2 行は "Expected session_start"）で落ちた。drive-tests が `Trace::begin` の前に `Catalog` を読み込み、その中の `tree_species_read`（街路樹の暦の PR）と `expressway_spots_read`（都市高速の PR）が仮の build `native-tests` のまま先頭に出ていた。アプリ本体（Main.cpp・Commands.cpp）は先にセッションを開いているので起きない。drive-tests も同じ順にし、通常のテスト実行もセッション `native-tests` の中で行う。これで CI の ctest が順番の崩れを例外で検出する。`Catalog` を読み込む前に `Trace::begin` を戻すと、ctest の drive-tests が "Events were logged before session_start" で落ちることを確かめた。直した後の `measure-offline-routes` は schema の検査と到着数の検査を通った。

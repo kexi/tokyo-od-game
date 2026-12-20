@@ -240,8 +240,13 @@ class Builder {
             scene.chunks.push_back({{}, Point{x * 144.f + 72, z * 144.f + 72}, 170.f, float(range)});
         return scene.chunks[it->second].mesh;
     }
-    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff)) {
-        scene.props.push_back({name, {m, tint}, p, radius, range});
+    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff),
+              float from = 0) {
+        // Why not `from` by position: Placement's members after `range` grow with other items (the
+        // trees' season), and a brace list would hand `from` to whichever comes next.
+        auto& placed = scene.props.emplace_back(
+            Placement{.model = name, .object = {m, tint}, .p = p, .radius = radius, .range = range});
+        placed.from = from;
     }
     // A planned sidewalk's back meets the land behind it (官民境界), not a carriageway: the paving
     // slopes down to the ground there instead of standing on a kerb.
@@ -698,6 +703,31 @@ class Builder {
             mountGuide(cell(board.center(), 510), scene, tex, board, i);
         }
     }
+    // 電柱 (src/world/utilityPoles.ts): within LOD_near of the eye the pole with its band, transformer
+    // and closure where it carries them, beyond it the far model alone, with no band (POLE_LOD.full).
+    // Why not bake the far poles into the chunks: they would overlap the near parts at every distance
+    // and lose their arms. The far ones reach the planned radius plus the recentring, so a pole planned
+    // at the edge still shows from the last centre before the next. One model at a time, all the poles
+    // through: objectsFor finds a model's group once per run of props. Why not each pole's parts
+    // together: every prop would then start a new run and search the map again.
+    void utilityPoles() {
+        using namespace poles;
+        const auto& sites = city.street.utility.poles;
+        vector<Mat> poses;
+        poses.reserve(sites.size());
+        for (const auto& site : sites)
+            poses.push_back(pose(site.p, site.foot, yawOf(site.toRoad)));
+        const auto each = [&](const string& model, float range, float from, auto carries) {
+            for (size_t i = 0; i < sites.size(); ++i)
+                if (carries(sites[i]))
+                    prop(model, poses[i], sites[i].p, height, range, rgb(0xffffff), from);
+        };
+        each(farModel, PLAN_RADIUS + recentreDistance, LOD_near, [](const Site&) { return true; });
+        each("utilityPole", LOD_near, 0, [](const Site&) { return true; });
+        each("utilityPoleBand", LOD_near, 0, [](const Site& s) { return s.band != Band::None; });
+        each("utilityPoleTransformer", LOD_near, 0, [](const Site& s) { return s.transformer; });
+        each("utilityPoleClosure", LOD_near, 0, [](const Site& s) { return s.closure; });
+    }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
         const float half = r.deckSpan() * .5f;
         const auto steel = rgb(0x667480), stone = rgb(0xa4a49e);
@@ -957,7 +987,7 @@ class Builder {
         auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind,
                          int row = -1) {
             const auto key = seedAt(p);
-            if (distance(p, city.center) > 710)
+            if (distance(p, city.center) > furnitureRadius)
                 return;
             // Palms and bamboo have no model; the Web leaves them out too (streetTreeKinds.ts).
             if (!kind) {
@@ -1056,6 +1086,7 @@ class Builder {
         for (const auto& b : city.buildings)
             building(b);
         streetFixtures();
+        utilityPoles();
         for (const auto& r : city.graph.roads)
             roadway(r);
         junctions();

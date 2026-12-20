@@ -107,6 +107,57 @@
           }
         }
       ]
+    },
+    {
+      "id": "jiyugaoka-crossing",
+      "start": [35.6083, 139.6707],
+      "views": [
+        {
+          "id": "jiyugaoka-crossing",
+          "camera": "free",
+          "eye": {
+            "lat": 35.608283,
+            "lon": 139.670686,
+            "h": 1.4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.608035,
+            "lon": 139.670745,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "自由が丘駅の東、東急大井町線の踏切（OSM node/307662130、2 車線の道路は南南東へ）を北北西 28 m の車道から",
+            "structures": "線路 2 本（レールと踏切板が路面と同じ高さ）・道路の端から先の線路・左右の警報機（踏切警標の X、赤の閃光灯）・遮断機・手前の停止線。道路交通法第33条の停止位置"
+          },
+          "fov": 32
+        },
+        {
+          "id": "jiyugaoka-crossing-closed",
+          "camera": "free",
+          "eye": {
+            "lat": 35.608283,
+            "lon": 139.670686,
+            "h": 1.4,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.608035,
+            "lon": 139.670745,
+            "h": 1.2,
+            "ref": "ground"
+          },
+          "expect": {
+            "place": "同じ踏切を同じ位置から、遮断中",
+            "structures": "遮断桿が下りて道路を横切る（2 車線の道路では手前の車線側の半分、出口側は開く）・赤の閃光灯が交互に点く"
+          },
+          "state": {
+            "crossingPhase": "closed"
+          },
+          "fov": 32
+        }
+      ]
     }
   ],
   "metrics": [
