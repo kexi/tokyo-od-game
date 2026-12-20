@@ -1021,8 +1021,10 @@ class Builder {
                 const auto p = middle + left(road.direction()) * (side * (road.width * .5f + 1.38f));
                 if (seedAt(p) % 3 == 0)
                     continue;
-                // The species' median size, a tree 0.85 to 1.15 of it (streetTreePlan.ts).
-                const float size = .85f + .3f * random01(seedAt(p));
+                // The species' median size, a tree ADDED_SIZE of it (streetTreePlan.ts). Why not the
+                // Web's seed of the street and its station: the native graph numbers stations otherwise.
+                const float size = float(rules::trees::addedSizeLeast) +
+                                   float(rules::trees::addedSizeRange) * random01(seedAt(p));
                 place(p, added.height * size, added.spread * size, added.kind, int(id));
             }
         }

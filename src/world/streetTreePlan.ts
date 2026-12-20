@@ -181,6 +181,9 @@ export function seedAt(lon: number, lat: number): number {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
 
+/** An added tree's size against its species' median: least + range × its own seed (0.85–1.15). */
+export const ADDED_SIZE = { least: 0.85, range: 0.3 } as const;
+
 const textSeed = (text: string) => {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -398,7 +401,7 @@ export function* planStreetTreeSteps(graph: PlaceGraph, input: TreeInput): Gener
         }
         // By its street and its number along it: its place, rounded, could fall either way as the origin moves.
         const seed = textSeed(`${street}/${k}/${side}`);
-        const size = 0.85 + 0.3 * seed;
+        const size = ADDED_SIZE.least + ADDED_SIZE.range * seed;
         const height = species.height * size;
         const spread = species.spread * size;
         const radius = trunkRadius(kind, species.girth * size, height, spread);

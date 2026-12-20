@@ -252,6 +252,27 @@ endif()
 string(APPEND header "// An added row's neighbourhood (degrees) and the kinds' names, by GSI rdCtg 0, 1 and the rest.\n"
     "inline constexpr double streetGridLon = ${gridLon}, streetGridLat = ${gridLat};\n"
     "inline constexpr const char* roadKinds[] = {\"${CMAKE_MATCH_1}\", \"${CMAKE_MATCH_2}\", \"${CMAKE_MATCH_3}\"};\n")
+# The Mac hashes the same key text as the Web's textSeed (Seasons.cpp): FNV-1a over the UTF-16 code
+# units, folded once. Why check its body word for word: a changed hash would plant other species than
+# the Web's without a value here to differ, and Tests.cpp's fixed seeds were worked out from this body.
+foreach(spelling "let h = 0x811c9dc5;"
+        "h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);"
+        "return ((h ^ (h >>> 15)) >>> 0) / 4294967296;")
+    string(FIND "${treePlan}" "${spelling}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "streetTreePlan's textSeed no longer reads ${spelling}; Seasons.cpp's textSeed copies it")
+    endif()
+endforeach()
+# An added tree's size against its species' median; why check the use too: the name could stay while
+# the formula drops it.
+tree_capture(sizeLeast treePlan "export const ADDED_SIZE = [{] least: ([0-9.]+), range: [0-9.]+ [}] as const;")
+tree_capture(sizeRange treePlan "export const ADDED_SIZE = [{] least: [0-9.]+, range: ([0-9.]+) [}] as const;")
+string(FIND "${treePlan}" "const size = ADDED_SIZE.least + ADDED_SIZE.range * seed;" at)
+if(at LESS 0)
+    message(FATAL_ERROR "streetTreePlan no longer sizes an added tree as ADDED_SIZE.least + ADDED_SIZE.range * seed")
+endif()
+string(APPEND header "// An added tree's size against its species' median: least + range × a number in [0, 1).\n"
+    "inline constexpr double addedSizeLeast = ${sizeLeast}, addedSizeRange = ${sizeRange};\n")
 
 # TREE_SPEC: the size each crown's model is made to, in TREE_FORMS order; STRETCH: how far a model is
 # stretched across against its height (treeScale), and the spread of a tree the survey gives none.
