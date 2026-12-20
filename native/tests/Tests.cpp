@@ -318,6 +318,38 @@ void checkRainRate() {
     require(std::abs(measured - 3) < 1e-5f && missing == 0,
             "アメダス turns a 0.5 mm ten-minute total into 3 mm/h and reads dry without a report");
 }
+// The stalk reaches the picture through the game, not only through Driver on its own: the tick
+// moves the arms, the frame hands their swing to both renderers (compare-renderers cannot see arms
+// that never move), and the weather key, reset and links set the stalk as the Mac does.
+void checkWiperWiring(Game& game) {
+    game.camera = 1;
+    const auto run = [&](float seconds) {
+        for (int step = 0; step < int(seconds * 60); ++step)
+            game.update(1.f / 60);
+    };
+    game.driver.wipers = Driver::wiperLow;
+    run(.75f);
+    const auto sweeping = game.frame();
+    require(sweeping.sweep > .99f && sweeping.wipers == Driver::wiperLow,
+            "0.75 s of play on LO puts the frame's arms at the top of the sweep, with the stalk at LO");
+    game.driver.wipers = 0;
+    run(1);
+    const auto stopped = game.frame();
+    require(stopped.sweep == 0 && stopped.wipers == 0,
+            "switched off in play, the frame's arms are parked again within a second");
+    game.prefs.weather = 0;
+    game.driver.wipers = 3;
+    game.action(Action::Weather);
+    require(game.prefs.weather == 1 && game.driver.wipers == Driver::wiperLow,
+            "the weather key turning 晴れ to 小雨 sets the wipers to LO, whatever they were");
+    while (game.prefs.weather != 0)
+        game.action(Action::Weather);
+    require(game.driver.wipers == 0, "the weather key coming back round to 晴れ switches the wipers off");
+    game.driver.wipers = 3;
+    game.action(Action::Reset);
+    require(game.driver.wipers == 3,
+            "going back to the road keeps the wiper stalk where it was, as the Web does");
+}
 void checkCockpitCamera(const Catalog& catalog, const City& city) {
     Game game(catalog, city);
     game.action(Action::Start);
@@ -403,6 +435,7 @@ void checkCockpitCamera(const Catalog& catalog, const City& city) {
     require(chase.camera.up.x == 0 && chase.camera.up.y == 1 && chase.camera.up.z == 0 &&
                 frameView(chase, city, 1920, 1080, Json::object())["rollDeg"] == 0,
             "the chase camera keeps the world's up even while the body rolls");
+    checkWiperWiring(game);
 }
 void checkModels(const fs::path& root) {
     size_t total = 0;
@@ -1384,6 +1417,12 @@ void checkLinks(const Catalog& catalog, City& city) {
     require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&time=night")) == "start" &&
                 game.playing() && !game.mission && game.prefs.moment == 3 && game.refresh,
             "a start link while paused warps there, drops the route and sets the time");
+    require(game.openLink(link("tokyo-open-drive://?start=35.6812,139.7671&weather=rain")) == "start" &&
+                game.prefs.weather == 2 && game.driver.wipers == Driver::wiperLow,
+            "a start link that says rain warps there with the wipers on LO, not switched off by the warp");
+    require(game.openLink(link("tokyo-open-drive://?weather=clear")) == "open" && game.prefs.weather == 0 &&
+                game.driver.wipers == 0,
+            "a link that says clear switches the wipers off");
 }
 void checkPlay(const Catalog& catalog, City& city) {
     // The synthetic intersection at (0, 20) cuts through a Tokyo Station

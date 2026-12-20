@@ -108,10 +108,10 @@ std::array<float, 2> bladeAngles(float swing) {
 GlassUniforms glassUniforms(const Frame& frame, const CabinLayout& cabin) {
     const Mat body = frame.car.body();
     const auto direction = [&](F3 v) { return extend(simd_normalize(xyz(simd_mul(body, extend(v, 0)))), 0); };
-    // The corner from the eye turned by the body, plus the camera's offset from the seat (zero in
-    // the driver's seat). Not transform(body, origin) − camera.eye: both are kilometres out.
-    const F3 seat = transform(body, cabin.eye) - frame.camera.eye;
-    const F3 corner = xyz(simd_mul(body, extend(cabin.glass.origin - cabin.eye, 0))) + seat;
+    // The corner from the eye, turned by the body. The glass is drawn only from the driver's seat
+    // (frame.cockpit), where the camera's eye is the cabin eye on this body, so no seat offset is
+    // added. Not transform(body, origin) − camera.eye: both are kilometres out.
+    const F3 corner = xyz(simd_mul(body, extend(cabin.glass.origin - cabin.eye, 0)));
     const auto& right = cabin::WIPER_BLADES[0];
     const auto& left = cabin::WIPER_BLADES[1];
     const float w = cabin::GLASS_W, h = cabin::GLASS_H;

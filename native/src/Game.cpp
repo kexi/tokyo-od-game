@@ -325,7 +325,11 @@ void Game::reset(Point p, Point dir) {
 }
 void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
+    // The wiper stalk stays where the driver left it, as the Web's controls.wipers does across a
+    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain.
+    const int wipers = driver.wipers;
     driver = Driver{};
+    driver.wipers = wipers;
     auto& car = driver.car;
     driver.layer = road.layer();
     car.p = spawn.p;

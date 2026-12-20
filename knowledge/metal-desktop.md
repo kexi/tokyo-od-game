@@ -6,8 +6,9 @@ tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-19T04:40:00Z }
+updated: { by: claude, at: 2026-12-20T03:45:00Z }
 verified:
+  - { by: "process:drive-tests-wiper-wiring", at: 2026-12-20T03:38:00Z }
   - { by: "process:drive-tests-wipers-glass", at: 2026-12-19T04:30:00Z }
   - { by: "process:cabin-jsonl-wipers", at: 2026-12-19T04:32:47Z }
   - { by: "process:glass-debug-captures", at: 2026-12-19T04:24:00Z }
@@ -131,6 +132,7 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - ワイパーは Web 版と同じ 4 段（`state.driver.wipers` の 0 OFF、1 間欠、2 LO、3 HI）。`src/game/cockpit.ts` の `updateWipers` を [Cabin.cpp](../native/src/Cabin.cpp) の `Driver::advanceWipers`・`Driver::wiperSwing` に移した。LO は毎秒 40/60 往復、HI は 60/60 往復、間欠は LO の 1 往復（1.5 秒）と 4 秒の休み（周期 5.5 秒）、腕の振れは sin(πt)。OFF にすると拭いている途中の 1 往復を毎秒 1 往復の速さで終えて止まる。値は [CabinRules.cmake](../native/CabinRules.cmake) が TS から読む（`40 / 60` を C++ の整数除算にしないよう `float(40) / float(60)` で出す）。以前の Mac 版は 3 段（低速 0.81・高速 1.38 往復/秒、1 − cos の曲線）だった。
 - 間欠の途中で別の段に切り替えると腕が跳ぶ（間欠だけ位相を休みつきで読むため）。Web 版も同じなので揃えたままにした。直すなら両方で直す。float の sin(π) は −8.7e-8 なので、振れは 0 で下を切る。
 - Mac 版だけの挙動: 天気を切り替えると、雨が降っていれば LO（以前は低速 1）、降っていなければ OFF にする（API の `configure` は晴れ以外なら、雨の報告の無いアメダスでも LO）。Web 版の通常操作ではワイパーは手動で、簡単操作の雨量感知（`src/game/carControls.ts`）は移していない。
+- 走り直し（`resetOnRoad`。出発地の選び直し・道路に戻る・リンクの start など）でもワイパーの段は保つ。Web の `controls.wipers` はリセットで戻らないため。以前は `Driver{}` で OFF に戻り、`weather=rain` 付きの start リンクで LO にした直後に止まっていた。結線（`Game::tick` が腕を進め、`Game::frame` が `sweep` を渡す）と天気キー・リセット・リンクの段は `drive-tests` の `checkWiperWiring` と `checkLinks` が守る。
 - 雨量 `state.rainMmH`（`Preferences::rainMmH`）: 雨は `weatherSpells.ts` の `STEADY_RAIN_MM_H`（8）、アメダスは 10 分間降水量 × 6（`rainRateMmH` と同じ、未取得は 0）。小雨は Mac 版だけの天気で Web に値が無いので、Mac が飛沫やグリップに使っている雨の係数 0.36 を掛けて 2.88 mm/h にした（オーケストレーターの決定）。トンネルの中でも減らさない（Web 版 `src/main.ts` と同じ）。今は状態に出すだけで、使うのは雨粒のシミュレーション（15-C）。
 - ガラスの位置と軸は `cockpit.glb` の `Windshield` の extras、寸法とワイパーの表は `src/game/rainGlass.ts` の `GLASS_W`・`GLASS_H`・`WIPER_SPECS` から読む。`checkGlassRules` が両者の一致を守る。表は式の中のリテラル（`0.9518 * GLASS_W`、`3.53 * DEG`）だったので、Web 側で値を変えずに割合と度の `WIPER_SPECS` に括り出し、`WIPER_BLADES` はそこから同じ式で作るようにした（`tests/rainGlass.test.ts` と `tsc --noEmit` を通した）。
 - [Drive.metal](../native/src/Drive.metal) の `glassDrops` を、世界の向きの視線とガラス平面の交点で書き直し、ガラスとワイパーの直書き（原点・法線・寸法・目の位置・ピボット・半径・角度）を全部消した。`GlassUniforms`（128 バイト、[Cabin.hpp](../native/src/Cabin.hpp) の `glassUniforms`）を、直接描画は `setFragmentBytes(…, 2)`、Metal 4 はスロットごとの共有バッファを resolve の Argument Table の 2 番（表は 3 本に拡張）に束ねる。`Uniforms` の 224 バイトは変えていない（空いた `controls.w` は 0）。
@@ -142,7 +144,7 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - `drive-tests` の `checkWipers`: LO は 180 tick（1.5 秒）、HI は 120 tick で上まで振れて戻る。間欠は 1.5 秒の往復のあと 4 秒止まり、660 tick（5.5 秒）で次が動く（いずれも ±1 tick。float の位相が 1 tick 前後で折り返すため）。LO の 0.5 秒目で OFF にすると 1 秒以内に 0 で止まり、以後 6 秒動かない。全段で振れは 0〜1。`checkGlassRules`: glb と `rainGlass.ts` の寸法と 2 本 × 6 項目が 1e-4 以内。u・v・法線が直交する単位ベクトル。ガラス上の点への視線をシェーダーと同じ式に通すと、地図の原点から約 3.2 km の位置で水平・ピッチ 0.03 rad とも 1 mm 以内でその点のガラス座標に戻る。ピッチ 0.03 rad で法線が 0.03 rad 傾く。`checkRainRate`: 雨 8、小雨 2.88、晴れ 0、アメダスの 10 分 0.5 mm で 3、未取得で 0。
 - [cabin.jsonl](../native/tests/cabin.jsonl): `wiper` 4 回で 1→2→3→0、`configure` の雨で `rainMmH` 8・`wipers` 2、小雨 2.88、晴れ 0。
 - 変更前後の撮影（丸の内二丁目、夕方・雨・運転席・ワイパー OFF・水平、トーストを黒で隠す）: 両レンダラーとも fuzz 3% で 0.12 px（実質一致）。水平な車体では世界の向きの式が旧来の車体座標の式と同じ絵になる。加速（ピッチ −0.0124 rad）と制動（+0.0197 rad）では 850〜920 px 違い、差はガラスの範囲の粒の格子だけ（ピッチだけずれていた格子が車体に乗った）。`night.jsonl` の `marunouchi-rain` は腕の位置が変わった分の 11,335 px、夜の追従視点は画素一致。
-- ガラスの矩形を青、右と左の拭き跡の扇形を緑と赤で塗る一時的なシェーダー（コミットしない）で、0.4 秒おきの 4 枚と加速・制動・旋回を両レンダラーで撮った。扇形の縁は腕のメッシュに沿い、ガラスの下端はどの傾きでもカウルと同じ画面位置に留まった。
+- ガラスの矩形を青、右と左の拭き跡の扇形を緑と赤で塗る一時的なシェーダー（コミットしない）で、0.4 秒おきの 4 枚と加速・制動・旋回を両レンダラーで撮った。右（運転席側）の扇形の縁は腕のメッシュに沿う。左（助手席側）は、腕のメッシュがガラス面から 2〜3 cm 外にあり視線がガラスに浅く当たるため、縁が見えている腕より約 5°（1920×1080 で約 48 px）手前（下）に見える。CPU で求めた「ガラス面上のブレード先端」の画面位置は扇形の角と一致するので、シェーダーの誤りではなく視差。表も glb も Web と共有なので Web でも同じ。ブレードの接地線で拭くか腕の見かけに合わせるかは 15-D で Web と一緒に決める。ガラスの下端はどの傾きでもカウルと同じ画面位置に留まった。
 - 直接描画と Metal 4 は、ワイパー 4 枚と傾き 3 枚で fuzz 4% の差 0 px。`just check-renderers`（Metal の API 検証とシェーダー検証あり）は 10 視点 × 2 回とも `changedFraction` 0。
 - 性能: 足したのはフレームごとの 128 バイトの uniform と、もともとあった交点計算の定数を uniform の読み出しに替えたことだけ。`out/drive --benchmark --tiles .qa/mac/tiles --preset cabin --mode throughput --frames 2400` を変更前（`1aa71d28`）と変更後で 2 回ずつ測った（同じ作業ツリーで入れ替えてビルド。別の作業ツリーのビルドが同時に走っていたので揺れが大きい）。フレームの中央値は、直接描画の CPU が 3.48 / 3.10 ms → 2.22 / 2.90 ms、GPU が 3.37 / 3.37 ms → 3.71 / 3.22 ms、Metal 4 の CPU が 0.78 / 0.50 ms → 0.70 / 0.41 ms、GPU が 4.24 / 5.71 ms → 4.53 / 5.81 ms。同じ版の 2 回の間の揺れ（Metal 4 の GPU で 4.24 と 5.71 ms）の中に収まり、変更による差は読み取れない。
 
