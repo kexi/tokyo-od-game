@@ -6,8 +6,9 @@ tags: [rendering, roads, testing, logging, plateau, physics]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-19T04:00:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T03:40:00Z }
 verified:
+  - { by: "process:ci-optics-captures-50571830482", at: 2026-12-20T03:10:00Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-19T02:50:00Z }
   - { by: "process:optics-api", at: 2026-12-19T02:48:41Z }
   - { by: "process:drive-tests-cockpit-camera", at: 2026-12-19T03:29:00Z }
@@ -97,6 +98,15 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - `just check-renderers` の 10 ケースは、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
 - `--benchmark` に `--bloom high|low|off` を足した（report の `bloom`）。測った費用は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」。
 - capture の `measure`（矩形ごとの平均輝度・最大輝度・平均 RGB・隣の画素との差 `detail`・表示値のしきい値以上の割合 `shareAbove`）は 8 bit の画像を CPU で数える。GPU のフレーム内では測らないので、後段の HUD も含む（測るときは `hud: false`）。
+
+### CI の仮想 GPU は画面が違う（既知の差）
+
+GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual device`（`metal_ready` の `device`、`metal4: false` なので直接描画）。同じ optics.jsonl を撮ると、手元の M2 Max（Metal 4・直接描画のどちらでも同じ値）と画面そのものが違う（2026-12-20、PR #358 の run 50571830482 で撮影の PNG をアーティファクトに残して見た。50573331974 も同じ値）。
+
+- 自車のテールランプとナンバープレートが描かれない。遠くの建物は模様のない暗い箱で、遠くの地面は白い。近くの建物・街灯・木・自車の車体は描かれる。
+- 地図・模型・テクスチャの数（`city_ready`、`scene_ready` の chunks・triangles、`models_ready` の models 86・textures 118）は手元と同じなので、データではなく描画の差。
+- このためブルームの画素の検査は CI では成り立たない。夜の後ろの矩形の R の増分は手元 +0.088 に対し CI +0.0057、運転席の計器の変化は手元 0 に対し CI 0.000558。夜（なし）の膝超えは手元 3.24 %、CI 2.05 %。
+- 対処: 画素の検査は `just check-mac-optics`（`CheckOptics.cmake` に `IMAGE=ON`）に移し、ctest の optics-api はスキーマ・描いたパスの数・連鎖の確保だけを調べる（`check-mac-cabin` と同じく、Metal で撮るものは ctest に入れない）。仮想 GPU の描き方の原因は調べていない。
 
 ## 地図の差し替えと天空遮蔽
 

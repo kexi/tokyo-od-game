@@ -6,7 +6,7 @@ tags: [rendering, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T04:55:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-19T04:00:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-20T03:40:00Z }
 verified:
   - { by: "process:optics-api", at: 2026-12-19T03:41:08Z }
   - { by: "process:compare-renderers-validation", at: 2026-12-19T03:40:45Z }
@@ -155,7 +155,7 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 
 ### 校正（2026-12-19、M2 Max、Metal 4、1920×1080、MSAA 4）
 
-`native/tests/optics.jsonl`（ctest の optics-api と同じ）の capture の `measure`（8 bit の画像を CPU で数える）で測った。丸の内の出発地（同梱の道路だけ、PLATEAU なし）、追従視点、交通なし、HUD なし。自車はサイドブレーキで止め、ブレーキ灯を点けている。「後ろ」は自車の後部が入る矩形（u 0.40〜0.60、v 0.55〜0.85）。
+`native/tests/optics.jsonl`（`just check-mac-optics` と同じ）の capture の `measure`（8 bit の画像を CPU で数える）で測った。丸の内の出発地（同梱の道路だけ、PLATEAU なし）、追従視点、交通なし、HUD なし。自車はサイドブレーキで止め、ブレーキ灯を点けている。「後ろ」は自車の後部が入る矩形（u 0.40〜0.60、v 0.55〜0.85）。
 
 | 場面                       | 測ったもの                                    | s = 1（訂正前） | s = 0.2 | 目標（CheckOptics）      |
 | -------------------------- | --------------------------------------------- | --------------- | ------- | ------------------------ |
@@ -180,7 +180,7 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 | 停止中、全面           | 平均輝度の差（高 − なし） | +0.0245                 | +0.0077       |
 | 23 km/h で走行中、後ろ | 平均の R（なし → 高）     | 0.219 → 0.272           | 0.218 → 0.231 |
 
-- 車内はにじまず、覆われもしない（計器の範囲は 高 と なし で同じ値。optics-api が検査する）。
+- 車内はにじまず、覆われもしない（計器の範囲は 高 と なし で同じ値。check-mac-optics が検査する）。
 - **昼は太陽が画面にあっても実質変わらない**: 朝 7:00、太陽を画面の中に入れた視点（高さ 250 m、画角 50°）で、平均輝度は なし・高・低 とも 0.830368、表示値 0.975 以上の画素は 0.0330 % → 0.0331 %。昼の強さ 0.04 に加え、Mac の太陽の円盤は露出後 17.75 × 0.91 = 16.2 で Web（CAP 40 で頭打ち）より暗く、そこに倍率 0.2 が掛かる。drive-tests の「the sun's disc blooms by day」は式の上の保証で、見た目の保証ではない（倍率を入れる前の s = 1 でも 0.830368 → 0.830371 だった）。
 - **夕方（17.45 時 = 17:27）にはにじまない**: Mac の 4 つの時刻のうち夕方は daylight が 1（Render.cpp の太陽高度の式）で、night = 0 → しきい値 9。ただし時間帯の 5 つ目「東京の現在時刻」（Game.cpp の Preferences::hour）では、実時刻の夕方 17:39〜18:30 と朝 5:30〜6:21 に daylight が 0 と 1 の間になり、しきい値と強さが Web と同じく等比で中間になる。API の configure の時刻は 4 つのプリセットだけなので、薄暮の撮影は任意の時刻（F-clock）が入ってから。
 - 確かめていないこと: Web と並べた見た目の比較（Chrome を使わない約束のため）。`just shoot-mac-views` の夜と雨の視点の撮り直し（一覧作成に Chrome を使うため）。倍率 0.2 の最終の見た目はオーナーのレビュー待ち。
@@ -198,7 +198,7 @@ three の fog チャンクはトーンマップと sRGB 変換の**後**に霧�
 
 - `drive-tests` の `checkOptics`: bloomSettings の昼・夜・雨・薄明（等比の中間）、Mac の実値でのしきい値の曲線（昼の雲 1.4×0.91 と夜空の地平 0.083×1.59 は 0、太陽の円盤 17.75×0.91 と前照灯 5.07×1.59 はにじむ。Drive.metal の該当の式が変わると落ちる）、倍率の校正（ブレーキ灯 7.03 が連鎖に入れる分が 1〜1.5 で、Web のブレーキ灯の 1.37 に近い。ブレーキ灯の式と prefilter の式も Drive.metal に残っているか調べる）、連鎖の大きさ、各画質の段が 1 本の連鎖に収まること、OpticsUniforms の並び、measure の数え方。`checkSettings`: drive.json の往復（古い保存は既定）、高→低→なし の循環、設定画面のセルが重ならず仮想の高さ 860 に収まること。
 - 連鎖の最初の除数と段の数（`chainFirst`、`chainLevels`）は、生成された `bloomModes` から constexpr で求める。MODES の除数が最小の除数の 2 のべき乗倍でなければ static_assert でビルドが止まる（TS 側で MODES を変えて連鎖の配列の外を読む事故を防ぐ）。
-- ctest の `optics-api`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake)）: 上の表の範囲（夜の 高・低、自車の後ろ、運転席の計器、昼）と、描いたパスの数が設定どおり（高 10、低 8、なし 1）。
+- `just check-mac-optics`（[CheckOptics.cmake](../native/tests/CheckOptics.cmake) を `IMAGE=ON` で）: 上の表の範囲（夜の 高・低、自車の後ろ、運転席の計器、昼）。ctest の `optics-api` は同じシナリオで、スキーマと描いたパスの数が設定どおり（高 10、低 8、なし 1）であること、連鎖を確保したことだけを調べる。CI の仮想 GPU はテールランプなどを描かず画素の値が違うため（[Mac 版の描画](metal-desktop.md) の「CI の仮想 GPU は画面が違う」）。
 - `postPasses` は描いたパスを数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中で数える。resolve は含めない）。`just check-renderers` は 2 経路で等しいことと、画質から決まる数に等しいことを調べる。
 - `just check-renderers`: 10 ケースのうち夜を 低、歩道の地図を なし にして、両方の画質の分岐も 2 経路で画素一致（API とシェーダーの検証あり）。
 
