@@ -424,6 +424,7 @@ make-textures:
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
     uv run scripts/textures/port_tower_textures.py
+    uv run scripts/textures/chiba_castle_textures.py
     just make-expressway-textures
     just make-entrance-textures
     just make-signboard-textures
@@ -601,6 +602,10 @@ make-guide-data:
 # 道路以外の地面の素材を選ぶ OSM の土地利用（公園・芝生・運動場・駐車場・墓地・鉄道用地など）を public/data/landuse に書き出す（just fetch-regs のキャッシュ .cache/osm/kanto-latest.osm.pbf を読むだけで取得しない。OSM_FILE=<pbf> で別の抽出）
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
+
+# 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-woods *args:
+    pnpm exec tsx scripts/woods.ts {{ args }}
 
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:

@@ -192,6 +192,8 @@ export const LOG_EVENTS = {
   street_trees_failed: failedWith(),
   /** src/world/streetTreeData.ts could not read public/data/trees: the network goes without trees. */
   street_tree_tiles_failed: failedWith(),
+  /** public/data/woods (src/world/woodsData.ts) could not be read: the woods' trees stay as they are. */
+  woods_tiles_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
@@ -664,6 +666,14 @@ export const LOG_EVENTS = {
    * noModel, carriageway, corner, post, signal, parked, crosswalk, near, sight), and `underDeck` left
    * out for a viaduct.
    */
+  /** The woods' trees round the camera were planned and stood (src/world/woodTrees.ts, streetTrees.ts setWoods). */
+  wood_trees_placed: info({
+    areas: count,
+    planted: count,
+    paths: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
   street_trees_placed: info({
     surveyed: count,
     added: count,
@@ -1996,6 +2006,17 @@ export const LOG_EVENTS = {
   }),
   /** One play region's rows of a one-file list replaced (police.json, places.json…, --region runs). */
   region_rows_written: info({ file: z.string(), region: z.string(), rows: count, kept: count }),
+  /** scripts/woods.ts wrote public/data/woods. */
+  woods_written: info({
+    tiles: count,
+    areas: count,
+    ways: count,
+    relations: count,
+    small: count,
+    outside: count,
+    broken: count,
+    paths: count,
+  }),
   landuse_written: info({
     tiles: count,
     areas: count,

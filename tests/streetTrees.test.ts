@@ -689,6 +689,59 @@ describe("the trees in the world", () => {
     expect(kerb.getW(0)).toBeCloseTo(site.ground!, 5);
   });
 
+  it("keeps a wood's trees through a new network, with no planting pit, out of what blocks them", async () => {
+    set("full");
+    const blocked = (x: number) => Math.abs(x - 140) < 1;
+    const { trees, step, graph } = await world({ isWoodBlocked: (x) => blocked(x) });
+    const [street] = trees.sites();
+    const site = (x: number, z: number) => ({
+      ...street,
+      x,
+      z,
+      isWood: true,
+      isSurveyed: false,
+      seg: null,
+      kerb: null,
+      lift: 0,
+      isOnStreet: false,
+      overhead: { foot: [], crown: [] },
+    });
+    await trees.setWoodsAsync([site(120, -40), site(130, -40), site(140, -40)], new FrameWork());
+    step(10_000);
+    // Two street trees and the two woods' trees not blocked, but pits for the street trees alone.
+    expect(trees.count).toBe(4);
+    expect(trees.stats().pits).toBe(2);
+    // A new network (the car went on) plants its street trees anew and leaves the woods' as they are.
+    await trees.rebuildAsync(graph, input(surveyOf(tree(100, 12))), new FrameWork());
+    step(20_000);
+    expect(trees.count).toBe(3);
+    expect(trees.sites().filter((t) => t.isWood)).toHaveLength(3);
+  });
+
+  it("stands the street trees again before the woods' many trees round the camera", async () => {
+    set("full");
+    let hasLoaded = false;
+    const { trees, step } = await world({ isByBusStop: (x) => hasLoaded && Math.abs(x - 100) < 4 });
+    const [street] = trees.sites();
+    const woods = Array.from({ length: 4000 }, (_, i) => ({
+      ...street,
+      x: 60 + (i % 80),
+      z: -30 - Math.floor(i / 80),
+      isWood: true,
+      seg: null,
+      kerb: null,
+      lift: 0,
+      isOnStreet: false,
+      overhead: { foot: [], crown: [] },
+    }));
+    await trees.setWoodsAsync(woods, new FrameWork());
+    step(10_000);
+    hasLoaded = true;
+    // One frame's slice: the bus stop's tree is hidden in it though 4,000 woods' trees wait their turn.
+    step(20_000);
+    expect(trees.sites().filter((t) => !t.isWood && t.isHidden)).toHaveLength(1);
+  });
+
   it("hides a tree at a bus stop once the bus network has loaded", async () => {
     set("full");
     let hasLoaded = false;

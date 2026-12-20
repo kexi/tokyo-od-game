@@ -85,6 +85,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   street_trees_model_failed: { error: "Error: x" },
   street_trees_failed: { error: "Error: x" },
   street_tree_tiles_failed: { error: "Error: HTTP 404 meta.json" },
+  woods_tiles_failed: { error: "Error: HTTP 404 meta.json" },
   utility_poles_model_failed: { error: "Error: x" },
   signboard_texture_failed: { error: "Error: x" },
   chain_spots_texture_failed: { error: "Error: x" },
@@ -327,6 +328,13 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     panels: 916,
     skipped: { "no-street": 63, wires: 18 },
     durationMs: 33,
+  },
+  wood_trees_placed: {
+    areas: 6,
+    planted: 412,
+    paths: 9,
+    skipped: { outside: 300, edge: 80, path: 20, far: 0, most: 0, noModel: 0 },
+    durationMs: 40,
   },
   street_trees_placed: {
     surveyed: 616,
@@ -952,6 +960,16 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     leftOut: 3,
   },
   region_rows_written: { file: "police.json", region: "chiba-chuo", rows: 3, kept: 120 },
+  woods_written: {
+    tiles: 360,
+    areas: 6347,
+    ways: 6130,
+    relations: 177,
+    small: 3742,
+    outside: 55791,
+    broken: 6,
+    paths: 6648,
+  },
   landuse_written: {
     tiles: 320,
     areas: 21000,

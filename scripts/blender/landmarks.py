@@ -1268,6 +1268,7 @@ LANDMARK_MODULES = [
     "rainbow_bridge",
     "major_buildings",
     "port_tower",
+    "chiba_castle",
 ]
 
 # The landmarks whose near file also carries the far node (the game shows only nodes.near). Every
