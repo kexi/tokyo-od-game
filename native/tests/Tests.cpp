@@ -3038,19 +3038,24 @@ int main(int argc, char** argv) try {
     if (argc < 2)
         return 1;
     const fs::path root = argv[1];
-    const Catalog catalog(root);
     const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    const string option = argc == 3 ? argv[2] : "";
+    const bool sweep = option == "--measure-physics";
+    const bool offline = option == "--measure-offline-routes";
+    // The session opens before the catalog, as in Main.cpp: loading it already logs (tree_species_read,
+    // expressway_spots_read), and a log that a later step checks must start with session_start under the
+    // bundle's build. Why not keep the plain test run out of the session: Trace::begin refuses earlier
+    // events, and only this run reaches CI, so it is what holds the order in place.
+    const bool measuring = sweep || offline;
+    const string mode = trips ? "check-pilot-trips" : measuring ? option.substr(2) : "native-tests";
+    Trace::begin({}, root, mode);
+    const Catalog catalog(root);
     if (trips) {
-        Trace::begin({}, root, "check-pilot-trips");
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
         Trace::end(0);
         return 0;
     }
-    const string option = argc == 3 ? argv[2] : "";
-    const bool sweep = option == "--measure-physics";
-    const bool offline = option == "--measure-offline-routes";
-    if (sweep || offline) {
-        Trace::begin({}, root, option.substr(2));
+    if (measuring) {
         if (offline)
             measureOfflineRoutes(catalog);
         else
@@ -3177,8 +3182,10 @@ int main(int argc, char** argv) try {
         }
     }
     log("native_tests_passed");
+    Trace::end(0);
     return 0;
 } catch (const std::exception& e) {
     log("native_test_failed", {{"message", e.what()}});
+    Trace::end(1);
     return 1;
 }

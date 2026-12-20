@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+- **Update**: [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) の「ログの調べ方」に、drive-tests が `session_start` より前に `Catalog` の読み込みのログを出していて measure-offline-routes の schema 検査が落ちた件と、`Trace::begin` が先行する行を拒むことで CI の ctest が順番を守るようにしたことを書いた。
 - **Update**: [空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) の「Mac 版のモーションブラー」を訂正した。旋回の横の流れを守る検査が無く、シェーダーの横の項を消しても全部通っていたので、止まって旋回するフレームの判定（`--check`）と操舵した capture（optics-api）、uniform の swing の単体テストを足した。API の resetView を視点の切り替えとして扱うこと、降る雨の筋が流れないこと（Web との違い）、dt の下限を写さない理由を書いた。
 - **Update**: [空・光・ブルーム・レンズフレア](sky-light-and-bloom.md) に「Mac 版のモーションブラー（10b）」を足した。motionBlur.ts の式と値を cmake で読むこと、平滑化を tick に置いた理由、視点の切り替えと車内のタップの扱い、車内の縁の画素と横の流れの向きが Web と違うこと、測った値。消失点と計器を平均輝度で判定していた最初の検査は流れが壊れても落ちなかったので、detail の比に変えたことを訂正として書いた。
 - [駅ビルの外壁](station-facade.md) を追加。名前（gml:name「…駅」）と高架の線（地理院 2803・2813）で駅ビルを見つけ、地区ルール表の「駅舎」と外壁シェーダーの stationFront で駅の様式に描いた。千葉駅東口・新宿駅南口の前後を撮った。
