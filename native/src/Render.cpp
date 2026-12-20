@@ -199,6 +199,8 @@ struct Renderer::Impl : gpu::Resources {
     size_t chunkCount = 0;
     F3 probePosition{};
     float probeHour = -1, probeRain = -1;
+    // The direct path's street trees of the day (the GPU-driven slots keep their own).
+    TreeDresses dresses;
     bool probeDayOff = false;
     bool pendingGuides = false;
     std::array<Slot, framesInFlight> slots;
@@ -625,7 +627,7 @@ struct Renderer::Impl : gpu::Resources {
                     draws.push_back({&chunks[i], 0, 1, cast, show, mirror});
             }
             Instances objects;
-            objectsFor(objects, scene, city, frame, materials);
+            objectsFor(objects, scene, city, frame, materials, &dresses);
             for (const auto& [key, group] : objects) {
                 const auto& model = models.at(key);
                 const auto start = instances.size();

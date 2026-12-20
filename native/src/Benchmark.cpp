@@ -248,11 +248,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         int camera, hour, weather;
         bool hud;
     };
-    const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false},
-                          {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
-                          {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
-                          {"far", 4, 0, 1, true},      {"back", 0, 3, 2, true},
-                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false}};
+    const Shot cases[] = {
+        {"day", 0, 1, 0, true},        {"night", 0, 3, 0, false},     {"cabin", 1, 3, 2, true},
+        {"cabin-day", 1, 1, 0, false}, {"overhead", 3, 1, 0, true},   {"bonnet", 2, 2, 1, false},
+        {"far", 4, 0, 1, true},        {"back", 0, 3, 2, true},       {"restore", 0, 1, 0, true},
+        {"sidewalk", 0, 2, 2, false},  {"bare-trees", 4, 1, 0, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -264,6 +264,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         for (int i = 0; i < 35; ++i)
             game.update(1.f / 60);
         auto frame = game.frame();
+        // Late January: the street trees' fallen leaf cards and their shadows fold in both renderers.
+        if (shot.name == "bare-trees")
+            frame.day = season::dayOfYear(1, 25);
         const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
         if (shot.name == "sidewalk") {
             // Keep the vehicle where it was. The probe must follow the camera

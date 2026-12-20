@@ -37,8 +37,13 @@ Leaves leavesOn(Leaf kind, float day, float look) {
     const double own = (fraction(double(look) * trees::ownDaysStride) - .5) * 2 * trees::ownDays;
     const double now = std::fmod(std::fmod(double(day) + own, year) + year, year);
     const auto dayOf = [](const Key& key) { return double(dayOfYear(key.month, key.day)); };
-    // The keys begin in spring: the last of them may lie after the new year.
-    const auto since = [&](double from, double to) { return std::fmod(to - from + year, year); };
+    // The keys begin in spring: the last of them may lie after the new year. Why not std::fmod as
+    // the Web's %: to - from + year lies in [0, 2 years), where taking a year off once is exact
+    // (Sterbenz), and fmod was most of the time objectsFor spends on every tree each frame.
+    const auto since = [&](double from, double to) {
+        const double v = to - from + year;
+        return v >= year ? v - year : v;
+    };
     size_t from = keys.size() - 1;
     for (size_t i = 0; i < keys.size(); ++i) {
         const double a = dayOf(keys[i]), b = dayOf(keys[(i + 1) % keys.size()]);
@@ -53,6 +58,9 @@ Leaves leavesOn(Leaf kind, float day, float look) {
     const double t = since(dayOf(a), now) / span;
     const auto first = colourOf(a, look), second = colourOf(b, look);
     return {first + (second - first) * float(t), float(a.leaves + (b.leaves - a.leaves) * t)};
+}
+float ownShade(float look) {
+    return float(1 + (fraction(double(look) * trees::ownShadeStride) - .5) * 2 * trees::barkSpread);
 }
 KindOf treeKindOf(std::string_view species) {
     const auto& compiled = patterns();
@@ -137,11 +145,17 @@ const char* nameOf(Leaf leaf) {
     return trees::leafNames[size_t(leaf)];
 }
 F3 linearOf(unsigned hex) {
-    const auto channel = [&](int shift) {
-        const double v = double((hex >> shift) & 255) / 255;
-        return float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
-    };
-    return {channel(16), channel(8), channel(0)};
+    // Per byte, once: objectsFor colours every tree in reach each frame, two keys apiece, and the
+    // pow of each channel was most of its time.
+    static const auto table = [] {
+        std::array<float, 256> out{};
+        for (size_t i = 0; i < out.size(); ++i) {
+            const double v = double(i) / 255;
+            out[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
+        }
+        return out;
+    }();
+    return {table[(hex >> 16) & 255], table[(hex >> 8) & 255], table[hex & 255]};
 }
 string hexOf(F3 linear) {
     const auto encode = [](float v) {

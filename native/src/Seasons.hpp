@@ -24,6 +24,9 @@ struct Leaves {
 // `look` in [0, 1) is the tree's own number: its days a little before or after its kind's, and
 // which of several colours it keeps.
 Leaves leavesOn(Leaf kind, float day, float look);
+// How much one tree's leaves (and bark) are lighter or darker than the next, by its own number, as
+// the Web's `own` (streetTrees.ts): 1 ± BARK.spread.
+float ownShade(float look);
 struct TreeKind {
     Form form;
     Leaf leaf;

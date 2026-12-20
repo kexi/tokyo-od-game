@@ -6,6 +6,7 @@
 #include "KerbsideRules.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
+#include <atomic>
 #include <earcut.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -986,10 +987,8 @@ class Builder {
             seen.add(int(planted.size()), p, p);
             planted.push_back(p);
             auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), across, up, across);
-            prop(season::treeNode(kind->form, distance(p, city.center) < 345 ? 0 : 2), m, p, height, 560,
-                 rgb(key % 3 == 0   ? 0x4b7042
-                     : key % 3 == 1 ? 0x667d42
-                                    : 0x4f7651));
+            // White: objectsFor dresses each tree in its leaves of the day.
+            prop(season::treeNode(kind->form, distance(p, city.center) < 345 ? 0 : 2), m, p, height, 560);
             // The Web turns a tree's yaw and its own days on one number (streetTrees.ts).
             scene.props.back().tree = kind;
             scene.props.back().look = random01(key);
@@ -1080,6 +1079,8 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     coverage = sky::coverage(city, catalog, skyCenter);
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
+    static std::atomic<uint64_t> built{0};
+    serial = ++built;
     Builder(*this, city, catalog, materials).build();
     if (usage == Usage::Render)
         prepareLighting(city, catalog);

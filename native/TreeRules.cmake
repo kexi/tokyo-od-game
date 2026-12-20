@@ -8,6 +8,7 @@ read_rules(treeSpec world/streetTreeSpec)
 read_rules(treeDrawing world/streetTrees)
 read_rules(treePlan world/streetTreePlan)
 read_rules(roadKinds world/roadClass)
+read_rules(credits game/credits)
 set(header "#pragma once\n#include <cstdint>\n#include <span>\nnamespace tokyo::rules::trees {\n")
 function(tree_capture out source pattern)
     string(REGEX MATCH "${pattern}" match "${${source}}")
@@ -287,6 +288,34 @@ string(APPEND header "// m: ground to the crown's top, the crown's diameter, gro
     "struct FormSpec { double height, spread, crownBase, trunk; };\n"
     "// In Form order.\ninline constexpr FormSpec formSpecs[] = {${specList}};\n"
     "inline constexpr double stretchLeast = ${CMAKE_MATCH_1}, stretchMost = ${CMAKE_MATCH_2}, spreadPerHeight = ${CMAKE_MATCH_3};\n")
+
+# A leaf card's light (LEAF_LIGHT in streetTrees.ts): least + shade × range, the colour × gain (linear).
+tree_capture(leafLight treeDrawing "export const LEAF_LIGHT = [{] (least: [0-9.]+, range: [0-9.]+, gain: [0-9.]+) [}] as const;")
+string(REGEX MATCH "least: ([0-9.]+), range: ([0-9.]+), gain: ([0-9.]+)" parsed "${leafLight}")
+string(APPEND header "inline constexpr double leafLeast = ${CMAKE_MATCH_1}, leafRange = ${CMAKE_MATCH_2}, leafGain = ${CMAKE_MATCH_3};\n")
+
+# The survey's credit as the Web's credits page gives it: the first sentence of credits.streetTrees.source
+# in ja.ts (the 東京都's form, "…を加工して作成"), with the URL and licence credits.ts puts in it, on the one
+# line the Mac's credits give a source.
+atlas_text(treeSource credits.streetTrees.source)
+# Why FIND, not a regex: cmake's regex reads bytes, and "[^。]" would refuse the kana that share its lead byte.
+string(FIND "${treeSource}" "。" stop)
+if(stop LESS 0)
+    message(FATAL_ERROR "credits.streetTrees.source in i18n/ja has no sentence to end")
+endif()
+math(EXPR stop "${stop} + 3")
+string(SUBSTRING "${treeSource}" 0 ${stop} treeCredit)
+string(FIND "${treeCredit}" "{url}" hasUrl)
+string(FIND "${treeCredit}" "{license}" hasLicence)
+if(NOT treeCredit MATCHES "^出典：" OR hasUrl LESS 0 OR hasLicence LESS 0)
+    message(FATAL_ERROR "The first sentence of credits.streetTrees.source is no 出典 with {url} and {license}: ${treeCredit}")
+endif()
+tree_capture(treeUrl credits "const STREET_TREES_URL = \"([^\"]+)\";")
+tree_capture(treeLicence credits
+    "required[(]\"credits[.]streetTrees[.]source\", [(][)] => [(][{][^}]*license: link[(][A-Z_]+, \"([^\"]+)\"[)]")
+string(REPLACE "{url}" "${treeUrl}" treeCredit "${treeCredit}")
+string(REPLACE "{license}" "${treeLicence}" treeCredit "${treeCredit}")
+string(APPEND header "inline constexpr char surveyCredit[] = \"${treeCredit}\";\n")
 
 # The drawing's marks and shares (streetTrees.ts, streetTreeSpec.ts, BARK in streetTreeAssumptions.ts).
 tree_capture(twigsUnder treeDrawing "const TWIGS_UNDER = ([0-9.]+);")
