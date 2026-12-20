@@ -996,6 +996,10 @@ void checkExpressway(const fs::path& root) {
             loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers);
             require(piers.size() * PIER_STRIDE == chunk.at("piers").size(),
                     "each compiled pier has one location on the deck");
+            const auto run = std::stoll(chunk.at("run").get<string>());
+            require(
+                std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.run == run && run; }),
+                "every piece of a chunk keeps its expressway run, which tells a merge from a lane change");
             supported += piers.size();
             for (const auto& pier : piers)
                 require(pier.top > pier.bottom && pier.across > 0,
@@ -3010,6 +3014,13 @@ int main(int argc, char** argv) try {
         return 1;
     const fs::path root = argv[1];
     const Catalog catalog(root);
+    const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    if (trips) {
+        Trace::begin({}, root, "check-pilot-trips");
+        checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
+        Trace::end(0);
+        return 0;
+    }
     const string option = argc == 3 ? argv[2] : "";
     const bool sweep = option == "--measure-physics";
     const bool offline = option == "--measure-offline-routes";
@@ -3082,6 +3093,7 @@ int main(int argc, char** argv) try {
     }
     checkControls();
     checkPhysics(catalog);
+    checkSignals(catalog);
     checkThroughRoads();
     checkRoadHorizon();
     checkStreetBridges();

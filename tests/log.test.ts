@@ -324,6 +324,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     mapped: 40,
     durationMs: 18,
   },
+  station_plazas_set: { terminal: 17, major: 21, general: 239 },
   street_lights_placed: {
     lamps: 600,
     sodium: 40,

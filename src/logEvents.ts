@@ -647,6 +647,12 @@ export const LOG_EVENTS = {
     mapped: count,
     durationMs: z.number(),
   }),
+  /**
+   * The stations whose 駅前広場 is lit at night (src/world/stationLight.ts stationTier): terminals
+   * of three operators or more and JR hubs (`terminal`, `major`, JIS 交通量大) and the other surface
+   * stations (`general`); subway stops have none.
+   */
+  station_plazas_set: info({ terminal: count, major: count, general: count }),
   street_lights_placed: info({
     lamps: count,
     sodium: count,
