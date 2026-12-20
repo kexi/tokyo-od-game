@@ -1,4 +1,5 @@
 import { Box3, Vector3, type Object3D } from "../gpu";
+import { isOtherRegionWard } from "../geo/playArea";
 import type { Voice, VoiceOutput } from "../ai/tts";
 import type { AreaIndex } from "../geo/areas";
 // A namespace: TvSound calls its time `t`.
@@ -582,7 +583,13 @@ export class NaviTv {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    areas.forEachRing((_, ring) => {
+    // The 23 wards alone, as the programme is named (いまの23区, with 東京's observations): the towns
+    // of the other play regions (千葉市中央区, geo/playArea.ts) would shrink them to two thirds.
+    const forEachRing = (fn: (name: string, ring: Int32Array) => void) =>
+      areas.forEachRing((name, ring) => {
+        if (!isOtherRegionWard(name)) fn(name, ring);
+      });
+    forEachRing((_, ring) => {
       for (let i = 0; i < ring.length; i += 2) {
         minX = Math.min(minX, ring[i]);
         maxX = Math.max(maxX, ring[i]);
@@ -602,7 +609,7 @@ export class NaviTv {
     g.clearRect(0, 0, MAP_W, MAP_H);
     g.lineJoin = "round";
     const index = new Map<string, number>();
-    areas.forEachRing((name, ring) => {
+    forEachRing((name, ring) => {
       if (!index.has(name)) index.set(name, index.size);
       const isHere = name === ward;
       // Neighbouring ward codes are mostly neighbours on the map: four tints keep them apart.

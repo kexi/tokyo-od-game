@@ -2,9 +2,11 @@
 #include "Apple.hpp"
 #include "FrameView.hpp"
 #include "Kerbs.hpp"
+#include "Optics.hpp"
 #include "Platform.hpp"
 #include <cctype>
 #include <chrono>
+#include <tuple>
 #include <unordered_set>
 
 namespace tokyo {
@@ -28,6 +30,39 @@ int indexOf(std::span<const char* const> list, const string& name) {
 }
 double rounded(double value, double scale = 1000) {
     return std::round(value * scale) / scale;
+}
+// What the settings make of the light, from the CPU's values only: replays compare state as it is.
+Json opticsState(const Preferences& prefs, const Weather& weather) {
+    const auto& mode = optics::bloomMode(prefs.bloom);
+    const auto bloom = optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(weather));
+    const bool chained = mode.levels > 0;
+    return {{"bloom",
+             {{"threshold", rounded(bloom.threshold, 10000)},
+              {"strength", rounded(chained ? bloom.strength : 0, 10000)},
+              {"first", mode.first},
+              {"levels", mode.levels}}}};
+}
+Json measures(const Picture& image, const Json& request) {
+    auto result = Json::array();
+    for (const auto& item : request.value("measure", Json::array())) {
+        const auto rect = item.value("rect", Json::array({0, 0, 1, 1}));
+        const std::array<double, 4> bounds{rect.at(0).get<double>(), rect.at(1).get<double>(),
+                                           rect.at(2).get<double>(), rect.at(3).get<double>()};
+        const double above = item.value("above", 0.);
+        const auto stats = measure(image, bounds, above);
+        Json entry = {{"id", item.at("id")},
+                      {"pixels", stats.pixels},
+                      {"meanLuma", rounded(stats.meanLuma, 1e6)},
+                      {"maxLuma", rounded(stats.maxLuma, 1e6)},
+                      {"meanRgb",
+                       {rounded(stats.meanRgb[0], 1e6), rounded(stats.meanRgb[1], 1e6),
+                        rounded(stats.meanRgb[2], 1e6)}},
+                      {"detail", rounded(stats.detail, 1e6)}};
+        if (item.contains("above"))
+            entry["shareAbove"] = rounded(stats.shareAbove, 1e7);
+        result.push_back(std::move(entry));
+    }
+    return result;
 }
 Json describePlace(const Place& item, int id, Point p) {
     const auto geo = unproject(item.p);
@@ -730,6 +765,7 @@ Json Automation::state() const {
     const auto& keys = g.keys;
     const auto pos = g.position();
     const Geo geo = unproject(pos);
+    const auto now = g.moment();
     Json lastTicket = nullptr;
     const bool issued = !g.tickets.empty();
     if (issued) {
@@ -801,8 +837,8 @@ Json Automation::state() const {
                 {"braking", d.braking}}},
               {"lights", d.lights},
               {"highBeam", d.high},
-              {"headlights", d.illuminated(g.prefs.hour(), g.prefs.rain(g.environment.weather),
-                                           g.form == RoadForm::Tunnel)},
+              {"headlights",
+               d.illuminated(now.hour, g.prefs.rain(g.environment.weather), g.form == RoadForm::Tunnel)},
               {"indicator", d.indicator},
               {"hazards", d.hazards},
               {"wipers", d.wipers}}},
@@ -814,10 +850,11 @@ Json Automation::state() const {
               {"leftSeconds", rounded(g.leftTime())}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
-            {"weekday", weekday},
+            {"weekday", now.weekday},
+            {"date", formatDate(now.date)},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
-            {"hour", rounded(g.prefs.hour())},
+            {"hour", rounded(now.hour)},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
               {"count", g.rows()},
@@ -827,7 +864,9 @@ Json Automation::state() const {
              {{"rules", g.prefs.rules},
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
-              {"paint", g.prefs.paint}}},
+              {"paint", g.prefs.paint},
+              {"bloom", optics::bloomMode(g.prefs.bloom).name}}},
+            {"optics", opticsState(g.prefs, g.environment.weather)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -860,19 +899,19 @@ Automation::Automation(const Catalog& source, TestOptions settings)
     }
 }
 Automation::~Automation() = default;
-std::unique_ptr<City> Automation::load(Point p, int minutes, bool requireGround) {
+std::unique_ptr<City> Automation::load(Point p, const Moment& when, bool requireGround) {
     const TraceSpan region("region");
     Survey data;
     if (stream)
         data = stream->load(p);
-    auto next = std::make_unique<City>(catalog, p, std::move(data), minutes, weekday);
+    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday);
     if (requireGround && !next->spawn(p))
         throw Failure("no_road", "No driveable road at that location");
     return next;
 }
 void Automation::reset() {
-    weekday = 1;
-    auto next = load({}, 780);
+    // A new game's moment: the fixed day at the 昼 preset (13:00 on Monday 2026-06-15).
+    auto next = load({}, Moment{});
     auto initial = std::make_unique<Game>(catalog, *next);
     initial->streamingOverride = bool(stream);
     initial->prefs.muted = true;
@@ -896,7 +935,7 @@ void Automation::sync() {
     // otherwise change the set of PLATEAU tiles required to replay an identical camera.
     const auto p = relocate ? g.relocation->p : moving ? g.position() : city->center;
     try {
-        auto next = load(p, int(g.prefs.hour() * 60));
+        auto next = load(p, g.moment());
         g.changeCity(*next, relocate);
         city = std::move(next);
         scene.reset();
@@ -965,14 +1004,17 @@ Json Automation::capture(const Json& request) {
                      {"backend", renderer->backend()},
                      {"gpuMs", stats.gpuMs},
                      {"triangles", stats.triangles}});
-    return {{"path", path.string()},
-            {"metadata", metadata.string()},
-            {"width", w},
-            {"height", h},
-            {"gpu", renderer->deviceName()},
-            {"render", renderer->captureReport()},
-            {"view", std::move(view)},
-            {"captureSpanId", Trace::current().spanId}};
+    Json result = {{"path", path.string()},
+                   {"metadata", metadata.string()},
+                   {"width", w},
+                   {"height", h},
+                   {"gpu", renderer->deviceName()},
+                   {"render", renderer->captureReport()},
+                   {"view", std::move(view)},
+                   {"captureSpanId", Trace::current().spanId}};
+    if (request.contains("measure"))
+        result["measures"] = measures(image, request);
+    return result;
 }
 Place Automation::place(const Json& request) const {
     if (request.contains("query")) {
@@ -996,23 +1038,55 @@ Place Automation::place(const Json& request) const {
 void Automation::configure(const Json& request) {
     auto& g = *game;
     auto& prefs = g.prefs;
-    const int moment =
+    // JSON objects do not keep their key order here, so "the later one wins" holds between
+    // requests only; one request naming both would be ambiguous.
+    const bool presetAndHour = request.contains("time") && request.contains("hour");
+    if (presetAndHour)
+        throw Failure("invalid_value",
+                      "time and hour set the same clock: send them in separate configure requests");
+    const auto before = g.moment();
+    const int preset =
         request.contains("time") ? indexOf(times, request.at("time").get<string>()) : prefs.moment;
-    const int day = request.value("weekday", weekday);
-    if (moment != prefs.moment || day != weekday) {
-        const int previous = prefs.moment, oldDay = weekday;
-        prefs.moment = moment;
-        weekday = day;
+    // With a date the weekday comes from it and a weekday beside it is ignored, so a scenario
+    // that already pins weekday 1 can add a date without failing.
+    std::optional<Date> day;
+    if (request.contains("date")) {
+        day = parseDate(request.at("date").get<string>());
+        if (!day)
+            throw Failure("invalid_value", "date must be a day of the calendar written YYYY-MM-DD");
+    } else if (request.contains("weekday"))
+        day = onWeekday(before.date, request.at("weekday").get<int>());
+    const auto previous = std::tuple{prefs.moment, prefs.clock, g.firstDay, g.days};
+    if (request.contains("time")) {
+        prefs.moment = preset;
+        prefs.clock.reset();
+    }
+    if (request.contains("hour"))
+        prefs.clock = momentOf(before.date, float(request.at("hour").get<double>())).hour;
+    if (day) {
+        g.firstDay = *day;
+        g.days = 0;
+    }
+    const auto after = g.moment();
+    // The city bakes in the minute's regulations and the weekday; a later hour in the same
+    // minute only changes the sky.
+    const bool rebuild = after.minutes() != before.minutes() || after.date != before.date;
+    if (rebuild) {
         g.refresh = true;
         try {
             sync();
         } catch (...) {
-            prefs.moment = previous;
-            weekday = oldDay;
+            std::tie(prefs.moment, prefs.clock, g.firstDay, g.days) = previous;
             g.refresh = false;
             throw;
         }
     }
+    const bool moved = after.hour != before.hour || after.date != before.date;
+    if (moved)
+        log("clock_set", {{"date", formatDate(after.date)},
+                          {"weekday", after.weekday},
+                          {"hour", after.hour},
+                          {"reason", "configure"}});
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? 1 : 0;
@@ -1020,6 +1094,13 @@ void Automation::configure(const Json& request) {
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
     prefs.hud = request.value("hud", prefs.hud);
+    if (request.contains("bloom")) {
+        const auto name = request.at("bloom").get<string>();
+        const int bloom = optics::bloomIndex(name);
+        if (bloom < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.bloom = bloom;
+    }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     g.driver.car.tint = prefs.color();
@@ -1126,7 +1207,7 @@ Json Automation::execute(const Json& request) {
         const bool align = request.contains("bearing");
         const auto direction =
             align ? heading(float((180. - request.at("bearing").get<double>()) * rad)) : Point{1, 0};
-        auto next = load(destination.p, int(g.prefs.hour() * 60), false);
+        auto next = load(destination.p, g.moment(), false);
         const auto choice = next->spawn(destination.p, direction, level, align);
         if (!choice)
             throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");

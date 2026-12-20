@@ -63,6 +63,9 @@ export const GSI = {
     `https://cyberjapandata.gsi.go.jp/xyz/dem5a_png/${z}/${x}/${y}.png`,
   dem5aText: (z: number, x: number, y: number) =>
     `https://cyberjapandata.gsi.go.jp/xyz/dem5a/${z}/${x}/${y}.txt`,
+  /** DEM5B (5 m, photogrammetric): where DEM5A has no survey (demData.ts fillBlanks). */
+  dem5b: (z: number, x: number, y: number) =>
+    `https://cyberjapandata.gsi.go.jp/xyz/dem5b_png/${z}/${x}/${y}.png`,
   dem10: (z: number, x: number, y: number) =>
     `https://cyberjapandata.gsi.go.jp/xyz/dem_png/${z}/${x}/${y}.png`,
   photo: (z: number, x: number, y: number) =>

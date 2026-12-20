@@ -55,12 +55,12 @@ export const en: Messages = {
   "startMap.open": "🗺 Pick on map",
   "startMap.title": "Pick where to start on the map",
   "startMap.intro":
-    "Tap the map to choose a place. You can start anywhere inside the orange line (Tokyo's 23 wards); the car is put on the nearest street.",
+    "Tap the map to choose a place. You can start anywhere inside the orange line (Tokyo's 23 wards and Chiba's Chuo Ward); the car is put on the nearest street.",
   "startMap.placeholder": "Station, town or spot name",
   "startMap.canvas": "Map. Drag to move, pinch or scroll to zoom, tap to choose a place",
   "startMap.zoomIn": "Zoom in",
   "startMap.zoomOut": "Zoom out",
-  "startMap.credit": "GSI Tiles (standard map), with the 23 wards and stations added",
+  "startMap.credit": "GSI Tiles (standard map), with the playable area and stations added",
   "startMap.chosen": "Chosen: {place}",
   "startMap.hint": "Tap the map to choose a place",
   "startMap.outside": "You can't start here. Choose land inside the orange line",
@@ -71,7 +71,7 @@ export const en: Messages = {
   "wideMap.title": "Map",
   "wideMap.canvas": "Map. Drag to move, pinch or scroll to zoom, tap to pick a place",
   "wideMap.here": "My location",
-  "wideMap.credit": "GSI Tiles (Standard map) with the 23 wards, the route, stations and more added",
+  "wideMap.credit": "GSI Tiles (Standard map) with the playable area, the route, stations and more added",
   "wideMap.hint": "Tap the map or search to pick a place, then make it your destination or travel there",
   "wideMap.chosen": "{place} ({far} from here)",
   "wideMap.outside": "You can't go there. Pick land inside the orange line",
@@ -84,12 +84,15 @@ export const en: Messages = {
   "start.current": "Starting from: {place}",
   "start.noGeolocation": "This browser can't share your location",
   "start.locating": "Finding your location…",
-  "start.outside": "You're outside Tokyo's 23 wards, so the drive can't start there",
+  "start.outside":
+    "You're outside the playable area (Tokyo's 23 wards and Chiba's Chuo Ward), so the drive can't start there",
   "start.noStorage": "Your browser settings block saving, so the drive can't start from your location",
   "start.denied": "Location access wasn't allowed",
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "place.pref.tokyo": "Tokyo",
+  "place.pref.chiba": "Chiba",
   "start.expresswayEntrances": "{operator} entrances",
 
   "settings.title": "Settings",
@@ -1224,7 +1227,7 @@ export const en: Messages = {
   "help.taxi": "Call a self-driving taxi (the phone's taxi app)",
   "help.phoneZoom": "Enlarge the phone / back to normal (that counts as using it: not while driving)",
   "help.navMap": "Show the navi / the minimap",
-  "help.wideMap": "Map of the 23 wards (tap to set a destination or travel)",
+  "help.wideMap": "Wide map (tap to set a destination or travel)",
   "help.tvEasy":
     "Navi TV / channel (picture only when stopped, sound only while moving; in Easy mode it goes back to the map when you drive off on a route)",
   "help.tvReal":
@@ -1367,6 +1370,8 @@ export const en: Messages = {
   "credits.jartic.editionUnknown": "the latest data",
   "credits.jartic.extract":
     "From the Tokyo (Metropolitan Police Department) part of {edition}, the one-way streets, speed limits (sections and zones), crosswalks, stop lines and stop signs around the 23 wards are extracted and matched to GSI's road center lines.",
+  "credits.jartic.extractChiba":
+    "Around Chiba's Chuo Ward, the same are extracted from the Chiba part of {edition}.",
   "credits.jartic.omitted":
     "Regulations for set periods or days of the week, those on the city expressway (a motorway), and variable speed limits are left out. The matching includes the game's own estimates and may differ from the actual regulations.",
   "credits.jartic.real": "When you really drive, follow the signs and road markings on site.",
@@ -1394,10 +1399,12 @@ export const en: Messages = {
   "credits.h.landuse": "Ground off the road (parks, lawns, school grounds, car parks)",
   "credits.landuse.extract":
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
+  "credits.landuse.woods":
+    "The woods (natural=wood, landuse=forest) and the paths through them are taken from the same extract (data/woods) to plant the street trees’ models in the woods round the camera. Where each tree stands, its species and its height are the game’s own and differ from the real woods.",
   "credits.destinations.extract":
-    "The railway stations and the places with a wikidata tag in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
+    "The railway stations and the places with a wikidata tag in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.chainSpots.extract":
-    "The places of the large chains’ convenience stores, coin car parks and filling stations in the 23 wards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/chainspots.json). The shop names and signs are made up for this game and have nothing to do with the real companies.",
+    "The places of the large chains’ convenience stores, coin car parks and filling stations in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/chainspots.json). The shop names and signs are made up for this game and have nothing to do with the real companies.",
   "credits.link.geofabrik": "Geofabrik's Kanto extract",
   "credits.guide.extract":
     "The route numbers and common names of national and metropolitan roads, the destinations ({tag}) and the junction names are taken from OpenStreetMap ({geofabrik}), matched to the roads and shown.",
@@ -1421,7 +1428,7 @@ export const en: Messages = {
   "credits.link.estat": "Portal Site of Official Statistics of Japan (e-Stat)",
   "credits.link.terms": "terms of use",
   "credits.estat.source":
-    "Source: {estat}, “2020 Population Census, small area (town and block) boundary data, Tokyo”, processed by the game ({terms}: based on the Government Standard Terms of Use 2.0).",
+    "Source: {estat}, “2020 Population Census, small area (town and block) boundary data, Tokyo and Chiba”, processed by the game ({terms}: based on the Government Standard Terms of Use 2.0).",
   "credits.estat.use":
     "Used for the ward and town names of where you are, to check the spots' coordinates, and for how many pedestrians there are (the population density at night).",
   "credits.h.census": "Traffic and the share of heavy vehicles by hour",
@@ -1606,7 +1613,7 @@ export const en: Messages = {
   "call.quick.cannotMove": "They're down and can't move",
   "call.quick.injury": "A pedestrian was hurt in an accident",
   "call.quick.calledAmbulance": "I've already called an ambulance",
-  "call.location": "I'm near {location}, Tokyo",
+  "call.location": "I'm near {location}, {pref}",
   "call.placeholder": "Type what to say, then Enter",
   "call.hangUp": "End call",
   "call.replyLanguage": "Reply in English only, in one or two short sentences.",

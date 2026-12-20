@@ -2,7 +2,8 @@ The areas in this folder are extracted from OpenStreetMap.
 © OpenStreetMap contributors — https://www.openstreetmap.org/copyright
 This database is made available under the Open Database License (ODbL) 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
-Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the 23 wards, the closed ways and multipolygon
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik). Within the play regions (the 23 wards and 千葉市中央区,
+src/geo/playArea.ts; each region's extract in meta.json "regions"), the closed ways and multipolygon
 relations whose tags src/world/landuseClasses.ts (landuseClass) puts in a class: leisure=park,
 garden, playground, dog_park, common, nature_reserve, pitch, track, golf_course; landuse=grass,
 meadow, village_green, recreation_ground, farmland, allotments, orchard, construction, brownfield,

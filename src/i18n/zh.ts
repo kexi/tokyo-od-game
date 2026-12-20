@@ -48,12 +48,13 @@ export const zh: Messages = {
   "start.pickedNear": "{place}附近",
   "startMap.open": "🗺 在地图上选择",
   "startMap.title": "在地图上选择出发地点",
-  "startMap.intro": "点击地图选择地点。可从橙色线内（东京 23 区）出发，到达后从附近的道路开始行驶。",
+  "startMap.intro":
+    "点击地图选择地点。可从橙色线内（东京 23 区和千叶市中央区）出发，到达后从附近的道路开始行驶。",
   "startMap.placeholder": "车站、町名或景点名称",
   "startMap.canvas": "地图。拖动移动，双指或滚轮缩放，点击选择地点",
   "startMap.zoomIn": "放大",
   "startMap.zoomOut": "缩小",
-  "startMap.credit": "地理院瓦片（标准地图），并添加了 23 区范围和车站等",
+  "startMap.credit": "地理院瓦片（标准地图），并添加了可游玩范围和车站等",
   "startMap.chosen": "已选择：{place}",
   "startMap.hint": "请点击地图选择地点",
   "startMap.outside": "无法从这里出发。请选择橙色线内的陆地",
@@ -64,7 +65,7 @@ export const zh: Messages = {
   "wideMap.title": "大地图",
   "wideMap.canvas": "大地图。拖动移动，双指或滚轮缩放，点击选择地点",
   "wideMap.here": "当前位置",
-  "wideMap.credit": "在地理院地图（标准地图）上添加了 23 区范围、路线和车站等",
+  "wideMap.credit": "在地理院地图（标准地图）上添加了可游玩范围、路线和车站等",
   "wideMap.hint": "点击地图或搜索选择地点，可设为目的地或传送过去",
   "wideMap.chosen": "{place}（距此 {far}）",
   "wideMap.outside": "无法前往。请选择橙色线内的陆地",
@@ -77,12 +78,14 @@ export const zh: Messages = {
   "start.current": "当前出发地点：{place}",
   "start.noGeolocation": "此浏览器无法使用定位",
   "start.locating": "正在获取位置…",
-  "start.outside": "当前位置不在东京 23 区内，无法从这里出发",
+  "start.outside": "当前位置不在可游玩范围（东京 23 区、千叶市中央区）内，无法从这里出发",
   "start.noStorage": "浏览器设置禁止保存数据，无法从当前位置出发",
   "start.denied": "未获得定位权限",
   "start.failed": "无法获取位置",
   "start.towerTokyo": "东京塔",
   "start.towerSkytree": "东京晴空塔",
+  "place.pref.tokyo": "东京都",
+  "place.pref.chiba": "千叶县",
   "start.expresswayEntrances": "{operator}入口",
 
   "settings.title": "设置",
@@ -292,7 +295,7 @@ export const zh: Messages = {
   "toolbar.screenshot": "截图",
   "toolbarTitle.mission": "选择目的地（搜索・地标・回家・随机）",
   "toolbarTitle.warp": "移动到任意地点",
-  "toolbarTitle.wideMap": "查看 23 区大范围地图（点击设目的地或传送）",
+  "toolbarTitle.wideMap": "查看大范围地图（点击设目的地或传送）",
   "toolbarTitle.taxi": "呼叫自动驾驶出租车",
   "toolbarTitle.ground": "地面：国土地理院航拍 / PLATEAU 正射影像",
   "toolbarTitle.screenshot": "保存截图",
@@ -1300,6 +1303,7 @@ export const zh: Messages = {
   "credits.jartic.editionUnknown": "最新数据",
   "credits.jartic.extract":
     "从{edition}的东京都（警视厅）部分中提取 23 区周边的单行道、最高限速（路段与区域）、人行横道、停止线与停车让行，并与国土地理院的道路中心线对应。",
+  "credits.jartic.extractChiba": "千叶市中央区周边同样从{edition}的千叶县部分中提取。",
   "credits.jartic.omitted":
     "省略了指定期间或星期的管制、都市高速（汽车专用道路）的管制以及可变限速。对应关系包含游戏的推测，可能与实际管制不同。",
   "credits.jartic.real": "实际驾驶时，请遵守现场的标志与标线。",
@@ -1325,10 +1329,12 @@ export const zh: Messages = {
   "credits.h.landuse": "道路以外的地面（公园、草坪、校园操场、停车场等）",
   "credits.landuse.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出公园、草坪、运动场、停车场、墓地、铁路用地等范围（data/landuse），用来选择镜头附近地面的材质（泥土、草坪、砂石、沥青）。材质纹理由游戏制作，与实际地面不同。",
+  "credits.landuse.woods":
+    "树林（natural=wood、landuse=forest）及其中的园路也取自同一提取数据（data/woods），在镜头周围的树林里种上行道树模型的树。树的位置、树种和高度由游戏决定，与实际树林不同。",
   "credits.destinations.extract":
-    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.chainSpots.extract":
-    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出 23 区内大型连锁便利店、投币停车场和加油站的位置（data/chainspots.json）。招牌上的店名和图案是本游戏虚构的，与真实企业无关。",
+    "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内大型连锁便利店、投币停车场和加油站的位置（data/chainspots.json）。招牌上的店名和图案是本游戏虚构的，与真实企业无关。",
   "credits.link.geofabrik": "Geofabrik 的关东提取数据",
   "credits.guide.extract":
     "从 OpenStreetMap（{geofabrik}）中提取国道与都道的路线编号和通称、目的地（{tag}）以及路口名称，与道路对应后显示。",
@@ -1351,7 +1357,7 @@ export const zh: Messages = {
   "credits.link.estat": "政府统计综合窗口（e-Stat）",
   "credits.link.terms": "使用条款",
   "credits.estat.source":
-    "来源：{estat}“2020 年国势调查 小地域（町丁、字等）边界数据 东京都”，经加工制作（{terms}：依据《政府标准利用规约》第2.0版）。",
+    "来源：{estat}“2020 年国势调查 小地域（町丁、字等）边界数据 东京都、千叶县”，经加工制作（{terms}：依据《政府标准利用规约》第2.0版）。",
   "credits.estat.use": "用于显示当前位置的区与町丁名称、校验地点坐标，以及决定行人数量（夜间的人口密度）。",
   "credits.h.census": "各时段的交通量与大型车比例",
   "credits.link.census": "道路交通普查",
@@ -1530,7 +1536,7 @@ export const zh: Messages = {
   "call.quick.cannotMove": "伤者倒在地上动不了",
   "call.quick.injury": "是与行人的人身事故",
   "call.quick.calledAmbulance": "救护车已经叫了",
-  "call.location": "地点在东京都{location}附近",
+  "call.location": "地点在{pref}{location}附近",
   "call.placeholder": "输入要说的话，按 Enter",
   "call.hangUp": "挂断",
   "call.replyLanguage": "请只用简体中文回答，一到两句，简短。",

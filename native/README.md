@@ -27,6 +27,29 @@ just run-mac
 | 撮影、操作一覧、出典         | 0、1、I                                              |
 | 一時停止、戻る               | P、Esc                                               |
 
+## リンクで開く（URL スキーム）
+
+アプリは `tokyo-open-drive://` のリンクで開けます。ブラウザ、メモ、ターミナルの `open` などから開くと、起動していなければ起動し、起動中ならそのウインドウで反映します。macOS がスキームを覚えるのはアプリを一度開いたときです（`just run-mac` か Finder で開く）。
+
+```sh
+open 'tokyo-open-drive://start?q=銀座'
+open 'tokyo-open-drive://start?lat=35.6717&lon=139.7650&name=銀座四丁目'
+open 'tokyo-open-drive://route?q=東京駅&time=night&weather=rain'
+open 'tokyo-open-drive://?start=35.6717,139.7650'
+```
+
+| リンク                                    | 動き                                                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `start?q=名前`                            | 検索の最初の候補（今いる所から近い順）から出発します。タイトル画面ではタイトルのまま出発地だけ変えます |
+| `start?lat=…&lon=…`、`start?at=緯度,経度` | その地点から出発します。`name=` で表示名を付けられます。23 区の外は開きません                          |
+| `route?q=名前`、`route?lat=…&lon=…`       | 目的地にして案内します。タイトル画面なら走り始めます                                                   |
+| `?start=緯度,経度`                        | Web 版の共有リンク（`?start=`）の `https://…/tokyo-od-game/` を `tokyo-open-drive://` に替えた形       |
+| `open`                                    | アプリを前に出すだけです                                                                               |
+
+- どのリンクにも `time=morning|day|dusk|night|now`（朝・昼・夕方・夜・東京の現在時刻）と `weather=clear|drizzle|rain|amedas` を付けられます。
+- どの Web ページからでも開けるため、リンクでできるのは出発地・目的地・時刻・天気の変更だけです。ファイルの書き出しや AI 操作のソケットは開きません。事故の通報中と駐車違反の対応中は開かずにその旨を表示します。
+- ログ（`link_opened`・`link_rejected`、受け口を登録できなかったときの `link_listener_failed`）には種類と理由だけを残し、URL と緯度経度は書きません。
+
 ## AI からの操作
 
 ### まず 1 回走らせる
@@ -62,6 +85,7 @@ out/drive --cli --session demo shutdown
 ```jsonl
 {"op":"start","requestId":"begin"}
 {"op":"configure","traffic":false,"time":"day","weekday":1}
+{"op":"configure","hour":18.2,"date":"2026-12-24"}
 {"op":"step","ticks":120,"throttle":0.8,"requestId":"accel"}
 {"op":"expect","path":"/speedKmh","gte":10,"lte":15}
 {"op":"inspect","streetAudit":true,"radius":200,"limit":20}
@@ -70,8 +94,11 @@ out/drive --cli --session demo shutdown
 ```
 
 - 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[8 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
+- 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday` で確かめられ、`action` の `newDay`（今日の運転を終える）で日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
+- `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数を、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
+- 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 
 ## 車両の物理
 
@@ -101,7 +128,7 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 `--replay` は開始から終了までのログを検査し、通過した記録の `api_request` を順に実行します。途中で切れた記録、連番の欠落、応答の取り違えは最初の命令を実行する前に検出します。再生側の `replay_validated` に元の `sourceTraceId`、`sourceBuild`、`commandCount` が残ります。標準エラーには macOS の診断が混ざることがあるため、機械処理には `--logs` の保存先を使います。ファイルの上限 24 MiB を超えると `trace_limit` 以降は標準エラーだけに出ます。長いシナリオでは `2>full.stderr` も保存し、`grep '^{' full.stderr > full.jsonl` で抽出した記録を `--check-schema log full.jsonl` で検証してください。
 
-再現性が必要なら時刻、曜日、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
+再現性が必要なら時刻、日付、天候を明示し、記録と再生の両方で同じ `--tiles` を指定します。カメラを含む画像は描画環境に依存します。
 
 ## 検査
 
@@ -113,7 +140,8 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 | `just measure-offline-routes` | 同梱道路での全 72 経路の到着・操作返却、未完了と違反の検査               |
 | `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                             |
 | `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                            |
-| `just check-mac`              | `test-mac`、`lint-mac`、実機での Metal 読み戻しとログ検査                |
+| `just check-mac-optics`       | 夜・運転席・昼のブルームの画素（Metal で撮るので ctest の外）            |
+| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査     |
 | `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化        |
 | `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                       |
 | `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる         |
@@ -155,7 +183,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみを変えて比べられます（既定は `high`）。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 

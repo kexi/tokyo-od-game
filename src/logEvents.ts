@@ -182,6 +182,8 @@ export const LOG_EVENTS = {
   prewarm_failed: failedWith(),
   /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
   rooftop_model_failed: failedWith(),
+  /** src/world/monorailTrains.ts could not load public/models/monorail_car.glb: no monorail trains run. */
+  monorail_model_failed: failedWith(),
   /** src/world/rooftops.ts could not read a tile's roofs: they stay bare, the rest goes on. */
   rooftop_read_failed: failedWith(),
   /** src/world/streetTrees.ts could not load public/models/street_trees.glb: no trees are drawn. */
@@ -190,6 +192,8 @@ export const LOG_EVENTS = {
   street_trees_failed: failedWith(),
   /** src/world/streetTreeData.ts could not read public/data/trees: the network goes without trees. */
   street_tree_tiles_failed: failedWith(),
+  /** public/data/woods (src/world/woodsData.ts) could not be read: the woods' trees stay as they are. */
+  woods_tiles_failed: failedWith(),
   /** src/world/utilityPoles.ts could not load public/models/utility_pole.glb: no poles are drawn. */
   utility_poles_model_failed: failedWith(),
   /** The 電柱's 貼り紙 artwork (assets/poles/textures/posters.png) did not load: no posters. */
@@ -317,6 +321,8 @@ export const LOG_EVENTS = {
   road_network_failed: failedWith(),
   route_tile_failed: failedWith({ key: z.string() }),
   water_tile_failed: failedWith({ key: z.string() }),
+  /** A GSI tile's railway lines could not be read: no viaducts from it until the next load. */
+  rail_tile_failed: failedWith({ key: z.string() }),
   /** public/data/expressway (meta.json or a tile) could not be loaded: no decks there. */
   expressway_tile_failed: failedWith({ key: z.string() }),
   /**
@@ -376,7 +382,44 @@ export const LOG_EVENTS = {
     /** Reading the records on the main thread (in mainMs too): the sum and the longest mesh. */
     readMs: milliseconds,
     maxReadMs: milliseconds,
+    /**
+     * The feet rule (src/world/buildingFeet.ts): the meshes it ran on, its time in the worker (sum,
+     * longest mesh; in computeMs too) and on this thread round it (the ground's grids, the moved
+     * vertices; not in mainMs), the buildings it read, took down, and left because their ground was
+     * not known, and the DEM tiles it waited for and how long (a wait, not CPU).
+     */
+    feetMeshes: count,
+    feetMs: milliseconds,
+    maxFeetMs: milliseconds,
+    feetMainMs: milliseconds,
+    maxFeetMainMs: milliseconds,
+    feetChecked: count,
+    feetLowered: count,
+    feetUnknown: count,
+    /** Buildings whose base stands CLEARANCE_HEIGHT or more over the ground (on a viaduct or a deck): left. */
+    feetHeld: count,
+    feetWaitedTiles: count,
+    feetWaitMs: milliseconds,
+    /**
+     * The street check (buildingFeetMain.ts holdOverStreets) on the meshes with a building lowered
+     * 1.5 m or more: how many meshes, its time with the wait for the GSI tiles (ms, a wait mostly),
+     * and the buildings held because a street or an elevated railway runs under them.
+     */
+    feetStreetChecks: count,
+    feetStreetMs: milliseconds,
+    feetStreetHeld: count,
+    /**
+     * The main thread's retries of buildings whose ground was not known when their tile was prepared
+     * (BuildingFacadePlugin.retryFeetStep): meshes tried, buildings whose ground was then known, of
+     * them taken down, and the time (ms).
+     */
+    feetRetries: count,
+    feetRetryKnown: count,
+    feetRetryLowered: count,
+    feetRetryMs: milliseconds,
   }),
+  /** A retry of the feet rule on a shown mesh failed (it is not tried again; its buildings stay as PLATEAU has them). */
+  building_feet_retry_failed: failedWith({ key: z.string() }),
   water_masks_prepared: info({
     backend: z.enum(["worker", "inline"]),
     x: z.number().int(),
@@ -403,6 +446,7 @@ export const LOG_EVENTS = {
       near: count,
       coarse: count,
       zero: count,
+      photo: count.optional(),
     }),
     hasText: z.boolean(),
     textMs: z.number().nonnegative(),
@@ -659,6 +703,14 @@ export const LOG_EVENTS = {
    * noModel, carriageway, corner, post, signal, parked, crosswalk, near, sight), and `underDeck` left
    * out for a viaduct.
    */
+  /** The woods' trees round the camera were planned and stood (src/world/woodTrees.ts, streetTrees.ts setWoods). */
+  wood_trees_placed: info({
+    areas: count,
+    planted: count,
+    paths: count,
+    skipped: counts,
+    durationMs: z.number(),
+  }),
   street_trees_placed: info({
     surveyed: count,
     added: count,
@@ -794,6 +846,46 @@ export const LOG_EVENTS = {
    * come from and the ramp ends joined to a street (expresswayRoads.ts).
    */
   expressway_graph_joined: info({ segments: count, chunks: count, rampEndsJoined: count }),
+  /**
+   * The railway viaducts round the streets were built (railViaducts.ts): how many tracks, columns and
+   * 電化柱 (and the monorail's tracks and piers), how long it took, and what the rules
+   * (railViaductPlan.ts RAIL_RULES) found.
+   */
+  rail_viaducts_built: info({
+    tracks: count,
+    samples: count,
+    columns: count,
+    poles: count,
+    /** Of the tracks, the 懸垂式 monorail's (railViaductStyles.ts), and its piers (rules M1–M3). */
+    monorailTracks: count,
+    ms: z.number(),
+    columnsOffStreets: count,
+    lowOverStreet: count,
+    blockedStreet: count,
+    steep: count,
+    crossings: count,
+    crossingsRaised: count,
+    crossingsClash: count,
+    piers: count,
+    portals: count,
+    piersOffStreets: count,
+    overRail: count,
+    underRoof: count,
+    crossingsGuessed: count,
+  }),
+  /**
+   * The monorail's trains were put on a build's tracks (monorailTrains.ts): the joined routes, the
+   * trains carried over from the last build, those placed by the timetable on routes none was carried
+   * to, and the station stops on the routes; with ?monorailAt, how far (m) the held set's point was
+   * off the line it was put on.
+   */
+  monorail_trains_placed: info({
+    routes: count,
+    carried: count,
+    seeded: count,
+    stops: count,
+    heldOff: z.number().nullable(),
+  }),
   /**
    * The car on a deck passed through a PLATEAU building there (buildings are not solid on a deck
    * until P4 cuts them out; this is that list). Once per ~20 m cell.
@@ -1918,7 +2010,7 @@ export const LOG_EVENTS = {
   }),
   geoid_written: info({ points: count, minM: z.number(), maxM: z.number() }),
   toll_booths_written: info({ out: z.string(), booths: count, gantries: count }),
-  jartic_download: info({ month: z.string(), link: z.string() }),
+  jartic_download: info({ month: z.string(), link: z.string(), region: z.string().optional() }),
   jartic_parsed: info({
     counts,
     skipped: z.record(z.string(), counts),
@@ -1937,6 +2029,31 @@ export const LOG_EVENTS = {
   }),
   /** An OSM tile layer came out byte for byte as committed, so it was left alone (scripts/regulations.ts). */
   osm_layer_unchanged: info({ layer: z.string(), tiles: count }),
+  /**
+   * One play region's tiles written into a folder that keeps the other regions' (scripts/regionData.ts,
+   * a pipeline run with --region): its tiles, its old ones removed, the other regions' kept, and the new tiles left out as nearer another region's box.
+   */
+  region_tiles_written: info({
+    dir: z.string(),
+    region: z.string(),
+    tiles: count,
+    removed: count,
+    kept: count,
+    leftOut: count,
+  }),
+  /** One play region's rows of a one-file list replaced (police.json, places.json…, --region runs). */
+  region_rows_written: info({ file: z.string(), region: z.string(), rows: count, kept: count }),
+  /** scripts/woods.ts wrote public/data/woods. */
+  woods_written: info({
+    tiles: count,
+    areas: count,
+    ways: count,
+    relations: count,
+    small: count,
+    outside: count,
+    broken: count,
+    paths: count,
+  }),
   landuse_written: info({
     tiles: count,
     areas: count,
@@ -3408,6 +3525,26 @@ export const LOG_EVENTS = {
   views_shot_failed: failedWith({ viewTable: z.string(), viewId: z.string() }),
   /** Every view of a table is shot; the contact sheet and the review template are written. */
   views_done: info({ viewTable: z.string(), round: count, shots: count, failed: count, outDir: z.string() }),
+  /**
+   * scripts/qa/building-feet.ts: one sample area's feet rule (src/world/buildingFeet.ts) — the
+   * buildings within the radius it read, took down (the gap closed, m: p50 / p90 / max; null: none),
+   * held (base 4.5 m or more over the ground) and left unknown, those the ground stands over, and how
+   * long the page took to settle (s).
+   */
+  building_feet_area: info({
+    area: z.string(),
+    settleS: z.number(),
+    buildings: count,
+    lowered: count,
+    held: count,
+    unknown: count,
+    buried: count,
+    gapP50: z.number().nullable(),
+    gapP90: z.number().nullable(),
+    gapMax: z.number().nullable(),
+  }),
+  /** scripts/qa/building-feet.ts: an area's page failed (it is left out of the file). */
+  building_feet_area_failed: failedWith({ area: z.string() }),
   /** scripts/qa/guideBoards.ts: one place's 案内標識 plans and drawn faces written. */
   guide_boards_dumped: info({
     place: z.string(),

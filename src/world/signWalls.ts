@@ -39,7 +39,7 @@ export type SignCandidate = {
 /** A wall's triangle leans at most this (the normal's share along up). */
 const MAX_LEAN = 0.3;
 /** Height (m) over the building's lowest vertex within which a vertex is on its base. */
-const BASE_BAND = 0.3;
+export const BASE_BAND = 0.3;
 
 /** The buffers to transfer with a worker's reply. */
 export function signWallBuffers(walls: SignWalls): ArrayBuffer[] {

@@ -12,6 +12,7 @@ inline void require(bool condition, const char* what) {
         throw std::runtime_error(what);
 }
 
+void checkAtlas(const tokyo::Catalog& catalog);
 void checkPhysics(const tokyo::Catalog& catalog);
 void checkCollisions(const tokyo::Catalog& catalog, tokyo::City& city);
 void checkSignals(const tokyo::Catalog& catalog);

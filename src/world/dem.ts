@@ -38,8 +38,8 @@ function decodeTile(rgba: Uint8ClampedArray): Float32Array {
 /**
  * Orthometric elevation store backed by GSI DEM5A (5 m, z15). The PNG edition's blanks (water, and
  * land beside it) are filled from DEM5A's text edition where it reads land, the surveyed
- * neighbours' heights carried in where it reads the water's surface or nothing, then DEM10B (z14),
- * then sea level (demData.ts fillBlanks, as scripts/demTiles.ts builds the same ground).
+ * neighbours' heights carried in where it reads the water's surface or nothing — DEM5B (z15) before
+ * them where DEM5A has no survey at all — then DEM10B (z14), then sea level (demData.ts fillBlanks, as scripts/demTiles.ts builds the same ground).
  */
 export class DemStore {
   private readonly compute = new DemCompute();
@@ -114,6 +114,14 @@ export class DemStore {
    */
   vertex(i: number, j: number): number | null {
     return tileVertex(this.loaded, i, j);
+  }
+
+  /**
+   * The loaded z15 tile (x, y) as the drawn ground reads it (null: not loaded), for a reader of many
+   * vertices that keeps the tile it read last (buildingFeet.ts) rather than a key string a vertex.
+   */
+  tile(x: number, y: number): Float32Array | null {
+    return this.loaded.get(demTileKey(x, y)) ?? null;
   }
 
   /**
@@ -229,13 +237,17 @@ export class DemStore {
     const started = performance.now();
     const timed = <T>(p: Promise<T>) =>
       p.then((value) => ({ value, ms: Math.round(performance.now() - started) }));
-    const [surveyed, coarse] = await Promise.all([
+    const [surveyed, coarse, photo] = await Promise.all([
       timed(this.loadSurveyed(x, y)),
       timed(this.loadCoarse(x >> 1, y >> 1)),
+      fetchPixels(GSI.dem5b(z, x, y))
+        .then((rgba) => (rgba ? decodeTile(rgba) : null))
+        .catch(() => null),
     ]);
     const filled = await this.compute.fill(data, {
       surveyed: surveyed.value,
       coarse: coarse.value,
+      photo,
       quarter: [x & 1, y & 1],
     });
     log("dem_blanks_filled", {

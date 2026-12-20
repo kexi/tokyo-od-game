@@ -136,7 +136,8 @@
             "paint",
             "traffic",
             "rules",
-            "layout"
+            "layout",
+            "bloom"
           ]
         },
         "index": {
@@ -260,7 +261,19 @@
           "enum": ["clear", "drizzle", "rain"]
         },
         "time": {
-          "enum": ["morning", "day", "dusk", "night"]
+          "enum": ["morning", "day", "dusk", "night"],
+          "description": "Preset hour: 7:00, 13:00, 17:27 or 21:15. Replaces an earlier hour; not with hour in one request"
+        },
+        "hour": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 24,
+          "description": "Any hour of the day, e.g. 18.2 for 18:12; 24 is midnight (0). Replaces an earlier time; not with time in one request"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Day in Japan, YYYY-MM-DD; the weekday follows from it. Default 2026-06-15 (a Monday)"
         },
         "camera": {
           "enum": ["chase", "cockpit", "hood", "overhead", "far"]
@@ -292,7 +305,11 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 6,
-          "description": "0 Sunday ... 6 Saturday, default Monday"
+          "description": "0 Sunday ... 6 Saturday, default Monday. Without date, moves the day within its Sunday-to-Saturday week; ignored beside date"
+        },
+        "bloom": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],
@@ -567,6 +584,38 @@
               }
             },
             "required": ["id", "point"],
+            "additionalProperties": false
+          }
+        },
+        "measure": {
+          "type": "array",
+          "maxItems": 16,
+          "description": "Statistics of rectangles of the 8-bit capture, returned as result.measures",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/id"
+              },
+              "rect": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "u0, v0, u1, v1 from the top left; the whole picture by default"
+              },
+              "above": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "description": "Also count the share of pixels whose brightest channel is at least this display value"
+              }
+            },
+            "required": ["id"],
             "additionalProperties": false
           }
         }

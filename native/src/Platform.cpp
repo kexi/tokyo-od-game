@@ -39,9 +39,9 @@ struct Region {
     City city;
     Scene scene;
     Renderer::Upload upload;
-    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, int minutes)
-        : city(catalog, center, std::move(survey), minutes), scene(city, catalog, renderer.materials()),
-          upload(renderer.prepareScene(scene)) {
+    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, Moment when)
+        : city(catalog, center, std::move(survey), when.minutes(), when.weekday),
+          scene(city, catalog, renderer.materials()), upload(renderer.prepareScene(scene)) {
         // This desktop region will only be installed once. Retain the bounds,
         // not a second CPU copy of all vertices, while the GPU uses the city.
         for (auto& chunk : scene.chunks)
@@ -59,10 +59,11 @@ struct Journey {
     Point request{};
     float waitLive = 0, retry = 0;
     bool online = false, warping = false;
-    int minute = -1;
+    // The moment the installed or pending region was built for: its timed regulations and weekday.
+    Moment built{};
     Journey(const Catalog& catalog, Renderer& renderer)
         : catalog(catalog), renderer(renderer), stream(catalog),
-          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, 780)),
+          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, Moment{})),
           game(catalog, region->city) {
         renderer.setScene(region->scene, std::move(region->upload));
     }
@@ -76,13 +77,17 @@ struct Journey {
     void start(Point p, bool load) {
         request = p;
         online = load;
-        minute = int(game.prefs.hour() * 60);
+        built = game.moment();
         warping = bool(game.relocation);
         game.refresh = false;
         game.environment.loading = true;
         const TraceSpan loading("load");
-        log("region_requested", {{"streaming", load}, {"warp", warping}, {"minutes", minute}});
-        pending = std::async(std::launch::async, [this, p, load, time = minute, origin = Trace::current()] {
+        log("region_requested", {{"streaming", load},
+                                 {"warp", warping},
+                                 {"minutes", built.minutes()},
+                                 {"date", formatDate(built.date)},
+                                 {"weekday", built.weekday}});
+        pending = std::async(std::launch::async, [this, p, load, time = built, origin = Trace::current()] {
             const auto pool = autoreleasePool();
             const TraceSpan span("region", {}, origin);
             Survey next;
@@ -147,7 +152,13 @@ struct Journey {
         }
         const auto loc = game.position();
         const bool moving = distance(loc, game.city->center) > 238;
-        const bool changeTime = game.prefs.moment == 4 && int(game.prefs.hour() * 60) / 5 != minute / 5;
+        // Tokyo's current time rebuilds every 5 minutes; a preset or the start-up region at once.
+        // A new day rebuilds too: the weekday's regulations are baked into the city.
+        const auto now = game.moment();
+        const bool live = game.prefs.moment == 4 && !game.prefs.clock;
+        const bool changeMinute =
+            live ? now.minutes() / 5 != built.minutes() / 5 : now.minutes() != built.minutes();
+        const bool changeTime = changeMinute || now.date != built.date;
         const bool needStream = game.streaming() && !game.city->survey.online() && retry <= 0;
         if (game.relocation || game.refresh || moving || needStream || changeTime) {
             const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, 84.f);
@@ -156,6 +167,65 @@ struct Journey {
         }
     }
 };
+// tokyo-open-drive:// links (Info.plist CFBundleURLTypes) arrive as a kAEGetURL Apple event,
+// both when a link launches the app and while it runs. AppKit dispatches it on the main thread
+// from nextEventMatchingMask:, so the handler only queues the text for the desktop loop.
+constexpr uint32_t internetEventClass = 0x4755524C, getUrlEvent = 0x4755524C; // 'GURL', 'GURL'
+constexpr uint32_t directObject = 0x2D2D2D2D;                                 // '----'
+vector<string>& linkInbox() {
+    static vector<string> inbox;
+    return inbox;
+}
+void receiveLink(Obj, SEL, Obj event, Obj) {
+    const auto descriptor = send(event, "paramDescriptorForKeyword:", directObject);
+    const auto text = descriptor ? send(descriptor, "stringValue") : nullptr;
+    const auto* url = text ? send<const char*>(text, "UTF8String") : nullptr;
+    if (url && linkInbox().size() < 8)
+        linkInbox().emplace_back(url);
+}
+void listenForLinks() {
+    const char* name = "TokyoOpenDriveLinks";
+    auto kind = reinterpret_cast<Class>(type(name));
+    if (!kind) {
+        kind = objc_allocateClassPair(reinterpret_cast<Class>(type("NSObject")), name, 0);
+        // Not a throw: the game still drives without links, so a failed registration only loses them.
+        if (!kind) {
+            log("link_listener_failed", {{"reason", "objc_allocateClassPair"}});
+            return;
+        }
+        class_addMethod(kind, selector("receiveLink:reply:"), reinterpret_cast<IMP>(&receiveLink), "v@:@@");
+        objc_registerClassPair(kind);
+    }
+    // Kept for the life of the process: the event manager does not retain its handler.
+    static const Obj handler = send(send(Obj(kind), "alloc"), "init");
+    send<void>(send(type("NSAppleEventManager"), "sharedAppleEventManager"),
+               "setEventHandler:andSelector:forEventClass:andEventID:", handler,
+               selector("receiveLink:reply:"), internetEventClass, getUrlEvent);
+}
+// Returns whether a link arrived, so the caller repaints even when the window stays unfocused.
+bool openLinks(Game& game, Obj app, Obj window) {
+    auto inbox = std::exchange(linkInbox(), {});
+    for (const auto& url : inbox) {
+        const TraceSpan span("link");
+        // The URL itself is never logged: a lat/lon link can be the player's own address.
+        const auto parsed = parseLink(url);
+        if (!parsed.link) {
+            log("link_rejected", {{"reason", parsed.error}});
+            game.say("このリンクは開けません", true);
+            continue;
+        }
+        constexpr const char* kinds[] = {"open", "start", "route"};
+        const auto outcome = game.openLink(*parsed.link);
+        log("link_opened", {{"kind", kinds[int(parsed.link->kind)]}, {"outcome", outcome}});
+    }
+    if (inbox.empty())
+        return false;
+    if (send<BOOL>(window, "isMiniaturized"))
+        send<void>(window, "deminiaturize:", Obj{});
+    send<void>(window, "makeKeyAndOrderFront:", Obj{});
+    send<void>(app, "activateIgnoringOtherApps:", yes);
+    return true;
+}
 void menu(Obj app, Obj window) {
     Owned bar(send(type("NSMenu"), "new"));
     auto group = [&](const char* title) {
@@ -234,6 +304,9 @@ struct Desktop {
         send<void>(view, "addSubview:", Obj(field));
         menu(app, window);
         send<void>(window, "center");
+        // Before finishLaunching, so a link that launched the app is not answered by AppKit alone.
+        if (!smoke)
+            listenForLinks();
         send<void>(app, "finishLaunching");
         if (smoke)
             send<void>(window, "orderBack:", Obj{});
@@ -708,6 +781,13 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     const string gpu = renderer.deviceName();
     if (!smoke)
         game.restore(savePath);
+    // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
+    game.firstDay = tokyoDate(std::time(nullptr));
+    const auto today = game.moment();
+    log("clock_set", {{"date", formatDate(today.date)},
+                      {"weekday", today.weekday},
+                      {"hour", today.hour},
+                      {"reason", "launch"}});
     if (smoke || offline)
         game.streamingOverride = false;
     game.environment.hardware = gpu + "  /  " + (renderer.backend() == "metal4" ? "Metal 4" : "Metal");
@@ -722,7 +802,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     auto last = Clock::now();
     const auto firstFrameDeadline = last + 5s;
     auto screen = game.screen;
-    auto minute = int(game.prefs.hour() * 60);
+    auto minute = game.moment().minutes();
     while (!game.quit && window.open()) {
         const auto pool = autoreleasePool();
         const auto now = Clock::now();
@@ -733,6 +813,11 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         input.poll(window, game, ui, !smoke);
         if (game.quit || !window.open())
             break;
+        // macOS may refuse the activation a link asks for, and an unfocused window only paints
+        // a pending frame: without this the new start or route stays invisible until a click.
+        const bool linked = !smoke && openLinks(game, window.app, window.window);
+        if (linked)
+            pendingFrame = true;
         // Forcing focus on every smoke-test frame hides an empty window on background launch.
         const bool missingTitle = smoke && frame == 0 && now >= firstFrameDeadline;
         if (missingTitle)
@@ -779,7 +864,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         const bool unexpected = smoke && frame == 0 && Resolution{width, height} != fullHD;
         if (unexpected)
             throw std::runtime_error("Initial desktop drawable must be 1920 x 1080");
-        const int clock = int(game.prefs.hour() * 60);
+        const int clock = game.moment().minutes();
         const int ow = std::min(width, fullHD.width), oh = int(std::round(float(height) * ow / width));
         redraw -= dt;
         const bool changed = game.screen != screen || hud.width != ow || hud.height != oh || minute != clock;

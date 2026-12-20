@@ -136,11 +136,43 @@
     "minutes": {
       "type": "number"
     },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "Day in Japan the game plays (Game::moment)."
+    },
+    "weekday": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 6,
+      "description": "0 Sunday ... 6 Saturday, from date."
+    },
     "path": {
       "type": "string"
     },
     "width": {
       "type": "number"
+    },
+    "first": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The bloom chain's first level as a divisor of the frame"
+    },
+    "levels": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "bloom": {
+      "enum": ["high", "low", "off"],
+      "description": "画質 › 光のにじみ of the compared frame"
+    },
+    "nightGain": {
+      "type": "number",
+      "description": "Mean display luma added by the bloom at night (high minus off)"
+    },
+    "dayGain": {
+      "type": "number",
+      "description": "The same by day, with the sun out of the picture"
     },
     "height": {
       "type": "number"
@@ -386,6 +418,10 @@
         },
         "preset": {
           "enum": ["drive", "cabin", "parked"]
+        },
+        "bloom": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 光のにじみ during the run (--bloom; high when omitted)"
         },
         "backend": {
           "enum": ["direct", "metal4"]
@@ -874,6 +910,15 @@
     },
     {
       "properties": {
+        "event": { "enum": ["link_opened"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["open", "start", "route"] },
+        "outcome": { "enum": ["open", "start", "route", "busy", "outside", "no_match"] }
+      },
+      "required": ["kind", "outcome"]
+    },
+    {
+      "properties": {
         "event": {
           "enum": ["region_requested"]
         },
@@ -882,6 +927,20 @@
         }
       },
       "required": ["streaming", "warp", "minutes"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["clock_set"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "enum": ["launch", "configure", "next_day"]
+        }
+      },
+      "required": ["date", "weekday", "hour", "reason"]
     },
     {
       "properties": {
@@ -1227,7 +1286,9 @@
             "cpu_fallback",
             "api_disconnected",
             "log_disabled",
-            "trace_limit"
+            "trace_limit",
+            "link_rejected",
+            "link_listener_failed"
           ]
         },
         "level": {
@@ -1344,6 +1405,28 @@
         }
       },
       "required": ["width", "height"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["optics_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["width", "height", "first", "levels", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["optics_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["nightGain", "dayGain", "backend"]
     },
     {
       "properties": {

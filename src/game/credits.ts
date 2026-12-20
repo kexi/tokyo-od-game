@@ -168,6 +168,7 @@ export function renderCredits(
   const destOdblUrl = new URL(`${import.meta.env.BASE_URL}data/destinations.LICENSE.txt`, location.href).href;
   const chainOdblUrl = new URL(`${import.meta.env.BASE_URL}data/chainspots.LICENSE.txt`, location.href).href;
   const landuseOdblUrl = new URL(`${import.meta.env.BASE_URL}data/landuse/LICENSE.txt`, location.href).href;
+  const woodsOdblUrl = new URL(`${import.meta.env.BASE_URL}data/woods/LICENSE.txt`, location.href).href;
   const expresswayOdblUrl = new URL(`${import.meta.env.BASE_URL}data/expressway/LICENSE.txt`, location.href)
     .href;
   const tollBoothsOdblUrl = new URL(`${import.meta.env.BASE_URL}data/tollbooths/LICENSE.txt`, location.href)
@@ -185,6 +186,8 @@ export function renderCredits(
         day: esc(localDate(regs.releaseDay)),
       })
     : text("credits.jartic.editionUnknown");
+  // 千葉市中央区's regulations come from 千葉県's file, of its own edition (regs/meta.json regions).
+  const chibaRegs = regs?.regions?.["chiba-chuo"] ?? null;
   const software =
     "Sky and tone mapping adapted from three.js (MIT) / Earcut (ISC) / 3DTilesRendererJS (Apache License 2.0, Copyright 2020 California Institute of Technology) /\n" +
     "  Rapier (Apache License 2.0, Copyright 2020 Dimforge EURL) / Zod (MIT) / Draco (Apache License 2.0, Google) /\n" +
@@ -228,6 +231,7 @@ export function renderCredits(
   <h3>${text("credits.h.jartic")}</h3>
   <p>${jarticSource}
   ${text("credits.jartic.extract", { edition: jarticEdition })}
+  ${chibaRegs ? text("credits.jartic.extractChiba", { edition: text("credits.jartic.edition", { month: esc(localDate(chibaRegs.targetMonth)), day: esc(localDate(chibaRegs.releaseDay)) }) }) : ""}
   ${text("credits.jartic.omitted")}
   <strong>${text("credits.jartic.real")}</strong>
   ${text("credits.jartic.terms", {
@@ -286,7 +290,9 @@ export function renderCredits(
   ${text("credits.landuse.extract", {
     geofabrik: link("https://download.geofabrik.de/asia/japan/kanto.html", t("credits.link.geofabrik")),
   })}
-  ${odbl(landuseOdblUrl)}</p>
+  ${odbl(landuseOdblUrl)}
+  ${text("credits.landuse.woods")}
+  ${odbl(woodsOdblUrl)}</p>
 
   <h3>${text("credits.h.models")}</h3>
   <p>${text("credits.models", {
