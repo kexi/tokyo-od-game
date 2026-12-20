@@ -269,14 +269,14 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // The night chase at 1001 × 607 and the rainy dusk view of a street map also cover the 画質
     // modes that start the chain at a quarter and that skip it. "speed" is the night cabin at
     // 30 m/s turning at 0.6 rad/s with the strong blur: both paths smear the street alike and keep
-    // the instruments sharp. "bare-trees" comes after it, so the speed case keeps the size and the
-    // scene swap (by index) it was tuned with.
-    const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false, "low"},
-                          {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
-                          {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
-                          {"far", 4, 0, 1, true},      {"back", 0, 3, 2, true},
-                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false, "off"},
-                          {"speed", 1, 3, 0, false},   {"bare-trees", 4, 1, 0, false}};
+    // the instruments sharp. The added views go last, so the sizes and the scene swap (by index)
+    // stay where they were.
+    const Shot cases[] = {{"day", 0, 1, 0, true},         {"night", 0, 3, 0, false, "low"},
+                          {"cabin", 1, 3, 2, true},       {"cabin-day", 1, 1, 0, false},
+                          {"overhead", 3, 1, 0, true},    {"bonnet", 2, 2, 1, false},
+                          {"far", 4, 0, 1, true},         {"back", 0, 3, 2, true},
+                          {"restore", 0, 1, 0, true},     {"sidewalk", 0, 2, 2, false, "off"},
+                          {"bare-trees", 4, 1, 0, false}, {"speed", 1, 3, 0, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
