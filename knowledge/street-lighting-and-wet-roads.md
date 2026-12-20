@@ -18,6 +18,8 @@ verified:
   - { by: process:headless-chrome, at: 2026-12-20T05:30:00Z }
   - { by: process:vitest, at: 2026-12-20T07:50:00Z }
   - { by: process:headless-chrome, at: 2026-12-20T07:45:00Z }
+  - { by: process:headless-chrome, at: 2026-12-20T09:53:00Z }
+  - { by: process:vitest, at: 2026-12-20T09:54:00Z }
 sources:
   - id: road-lighting-standard
     resource: 道路照明施設設置基準・同解説（日本道路協会、2007 年改訂。国土交通省 通達「道路照明施設設置基準」平成 19 年 9 月）
@@ -74,6 +76,10 @@ sources:
   - id: plaza-areas-run
     resource: scripts/qa/views.ts で chiba.json の chiba-station.night--plaza-foot・reference.night--plaza-oblique、citylook.json の tokyo-station.night--marunouchi-plaza・hatchobori.night--hatchobori-crossing（新設）・suidobashi.night--suidobashi-hakusan（新設）を前後で撮り、決めた箱の sRGB 平均を読んだ（2026-12-20、ヘッドレス Chrome for Testing、開発ビルド :5286、同じ worktree で前は変更前の src、load average 190〜270。.qa/views/{chiba,citylook}/r6c-before・r6c-after、写しは本体の .qa/chiba/r6-plaza-light-*.jpg）
     title: 駅前広場の面に限った前後
+    author: claude-opus-5-5
+  - id: night-road-run
+    resource: scripts/qa/views.ts で chiba.json の reference.night--ref-station-east・reference.day--ref-station-east・sakaecho.night--myoken-driver、citylook.json の tokyo-station.night--marunouchi-plaza を前後で撮り、箱の sRGB 平均と標準偏差を magick で読んだ。切り分けは同じ視点で、ページ内の JS で広場の照度を 0 にした 1 枚と、road-surface の aStreet.y を全部 ±4.5 にした 1 枚。点の下の三角形はページ内で scene を走査して数えた（views.ts --pick は src/gpu に移ってから three を import できず止まる）。東京の確かめは roads.json の marunouchi-junction.night--junction-driver・-overhead と citylook.json の koenji.night--koenji-south・suidobashi.night--suidobashi-hakusan を 街灯の光 0（--graphics）で（2026-12-20、ヘッドレス Chrome for Testing、開発ビルド :5284、load average 16〜80。.qa/views/{chiba,citylook}/r6e-before・r6e-after2（最後の式。r6e-after は最初の直し）・r6e-after2-lamps0・-lamps8・r6e-after-lamps0、citylook の後も r6e-after2、roads/r6e-nolamps-before、citylook/r6e-nolamps、写しは本体の .qa/chiba/r6-night-road-*.jpg）
+    title: 駅前広場の夜の車道の斑の前後
     author: claude-opus-5-5
 ---
 
@@ -259,7 +265,7 @@ sources:
   - 駅の種類（`stationTier`、operators の数と種類から）: 3 社以上 `terminal`（17 駅: 東京・新宿・渋谷・池袋・品川…）、JR と他 1 社 `major`（21 駅: 千葉・有楽町・上野…）、ほかの地上の鉄道（JR・大手私鉄、operator 不明を含む）`general`（239）、地下鉄・新交通・モノレールだけの駅は無し（231）。地上の会社の一覧は `SURFACE_OPERATORS`（仮定）。
   - 照度と半径（`STATION_PLAZA`、仮定。値の範囲は出典つき）: terminal 20 lx・350 m、major 20 lx・250 m、general 10 lx・90 m。半径の半分（`PLAZA_CORE`）まで全部、そこから半径まで smoothstep で 0（r6 で廃止。半径は広場の面を探して切る範囲として残る）。範囲は JIS Z 9110-1979 付表9 の交通関係広場（環境省のマニュアルの表の引用。行と値の対応は抽出した文の並びから読んだ。1979 年版は置き換わっている）: 交通量大 10〜75 lx、一般 2〜30 lx。20・10 lx は範囲の低め。白い壁・白い区画線がブルームの閾値の下に残る上限（下）から決めた。[^jis-z9110-plaza]
   - 半径の根拠: 駅の点（OSM）はホームの中ほどで、広場ではない。千葉駅東口の広場は点の東 60〜230 m、東京駅丸の内の広場の西の端（行幸通り）は点から 210 m（どちらも視点表の座標から測った）。他の駅は確かめていない。
-- **地面**（`terrainMaterial.ts`）: `max(groundSpillLux(硬さ), 広場の照度)`。**道路の面**（`streetLights.ts farLight`）: 広場の照度がその道路の平均（`FAR_LUX`）に足りない分だけを、どの距離でも足す（灯の近くは光だまりが平均くらいを受け持つので、合わせて広場の照度くらい）。幹線（23〜25 lx）は変わらず、歩道（7.4 lx）・細い道・広場の地形が上がる。首都高の床版（porous）には足さない。
+- **地面**（`terrainMaterial.ts`）: `max(groundSpillLux(硬さ), 広場の照度)`。**道路の面**（`streetLights.ts farLight`）: **2026-12-20 訂正**: 今はその点の光だまりと遠くの平均に足りない分（下の「交差点の帯の重なりで斑が出た」）。最初の版は、広場の照度がその道路の平均（`FAR_LUX`）に足りない分だけを、どの距離でも足す（灯の近くは光だまりが平均くらいを受け持つので、合わせて広場の照度くらい）。幹線（23〜25 lx）は変わらず、歩道（7.4 lx）・細い道・広場の地形が上がる。首都高の床版（porous）には足さない。
 - **壁**（`facade.ts`、近くと遠景）: `max(街灯と店の光, 広場の照度 × exp(−h / 6 m))`（`STATION_WALL_FALLOFF_M`、仮定: 上屋・入口・店の窓が照らすのは 1 階 4〜6 m）。和ではなく大きい方にしたのは、広場に面した店の壁は自分の窓か上屋で照らされ二重にはならないのと、和だと白い店の壁の足元が閾値を超えるため。
 - **1 階の灯り**: 広場の照度が `PLAZA_FLOOR_LIT_LUX` 5 lx 以上（点から terminal 約 290 m・major 約 210 m・general 約 70 m まで）の建物の 1 階（足の規則の下駄 y < 0 は除く）は、夜の間ずっと店と同じ白い灯りで窓が点く（駅のコンコース・入口・広場に面した店は遅くまで開いている、という仮定）。灯が点いている間だけ（`lampLight` が 0 の昼と `streetLights.enabled = false` では点けず、昼のガラスも前と同じ）。店の営業時間（`litShare`）は見ないので、深夜 1:30 でも点いたまま（仮定）。
 - 費用（最初の版。r6 の費用は下）: シェーダーの uniform 配列 1 つ（近い 4 つの広場、x・z・半径・照度）を 1 フレーム 1 回書き（`StationPlazas.update`、駅の点の地元座標はフレームが変わった時だけ計算し直すので再アンカーで遅れない）、断片ごとに距離 4 つと max。ライトの一覧もパスも増やしていない。オフラインのデータも足していない。
@@ -325,6 +331,33 @@ sources:
 
 - テスト: `tests/stationPlazas.test.ts`（面の種類、地下の判定、切り取り・凸包・連結・箱、駅ごとのまとめ、駅のバス停の名前（ケ・ヶ）、バス停のまとまり（八丁堀・水道橋の本数、二重に描いた標柱ではできない）、縁の帯、箱の選び方と絞り、出荷したデータ: 各行が駅の半径の内・種類が destinations と同じ・地下の 5 件が無い・千葉の視点の点と丸の内の広場が照度いっぱい・八丁堀・水道橋の点と丸の内三丁目が 0）、`tests/stationLight.test.ts`（箱の照度、1 階が点く範囲、スロット・再アンカー・12 個の上限）、`tests/nightSpill.test.ts`、`tests/log.test.ts`（`station_plazas_set`・`station_plazas_written`）。
 - 残る課題: OSM に広場の面もバス停のまとまりも無い駅は暗い（general の 179 駅、八丁堀などの 5 駅は正しく暗い）。バス停の名前で駅を決めるので、「○○駅」の名のバス停が 4 本以上並ぶ通り（広場でない）も照らしうる（一覧は見ていない）。L 字の面は箱の角も照らす。大きな歩行者の面（両国駅 30,500 m² の箱）は半径で切っても広い。上屋・高所照明の柱は描いていない。
+
+### 交差点の帯の重なりで斑が出た（2026-12-20、r6）
+
+けいさんの指摘: 夜の千葉駅東口（reference.night--ref-station-east）の車道に、数 m の角ばった明暗の斑がまだらに出る。昼は出ない（建物の影の他は一様）。
+
+- **原因**: 地理院の街路の帯（`roadSurface.ts`、街路ごとに幅員いっぱい、全部 `STREET_LIFT_M` の上）は交差点で重なり、同じ高さ（測った 7 点で差 1 mm 以下）で描かれる。どちらの三角形が深度テストに勝つかは画素ごとに入れ替わる（三角形の分け方が違うので、高さのわずかな差が面の中で入れ替わる）。最初の版の広場の光は「広場の照度 − その帯の平均」を足していて、平均は帯の幅（`aStreet.y`）で決まる（`farLuxNode`）。16 m の帯は幹線（`FAR_LUX.main` 25.4 lx）で足す量 0、9 m の帯は街路（12.4 lx）で 7.6 lx。重なりのどちらが描かれたかが、そのまま明るさの斑になった。昼と、広場の外の灯の届く範囲（遠くの平均の割合が 0）では、帯の見た目が同じなので出ない。
+- **確かめ方**[^night-road-run]: 車道の 7 点の下の三角形をページ内で数えた。6 点で asphalt の三角形が 2〜4 枚重なり（1 点は帯が無く地形だけ）、うち 2 点で 16 m（`aStreet.y` 8）と 9 m（4.5）の帯が重なっていた。地形はどの点も帯の 0.1 m 下で、地形の透けではない。同じ街路の三角形が番号 4 万台と 10 万台の 2 組ずつ出た（数え方が `drawRange` を見ていないので、古い索引か 2 回目の組み立てかは調べていない）。広場の照度を 0 にすると斑が消え、広場の照度はそのままで全部の帯の `aStreet.y` を 4.5 にしても斑が消えて車道は明るいまま。どちらも斑の条件が「広場の足し分が帯の幅で違うこと」だと示す。
+- **直し**（`streetLights.ts farLight`・`plazaRoadLux`）: 足す量を、その点の光だまり（並べた灯の照度の和。ループで集める）と遠くの平均に足りない分にし、広場の内では遠くの平均の代わりを広場の照度が受け持つ: `遠く = 平均 × 割合 × (1 − min(広場の照度 / 5 lx, 1))`、`遠く + max(広場の照度 − 光だまり − 遠く, 0)`（色の成分ごと。ナトリウム灯の光だまりは LED と色が違う）。光だまりと広場の照度は重なったどの帯でも同じなので、広場の照度が 5 lx 以上の所では帯の幅に依らない（灯の届く範囲でも、街灯の光 なし・並べた灯の外でも）。5 lx（`PLAZA_OWNS_FAR_LUX`、仮定）は 1 階を点ける広場の照度 `PLAZA_FLOOR_LIT_LUX` と同じで、そこから内を広場とみなす。広場の縁の帯（照度 5 → 0 lx）で道路の平均へ段なしに戻る。上の「地面と壁を広場の照度まで持ち上げる（足さない。max）」の規則どおりで、灯の真下の山には足さなくなった（白い区画線が閾値を超える側には動かない）。
+  - 最初は光だまりに対する max だけにした。既定の画質では斑が消えたが、街灯の光 なし（画質「低」の既定、遠くの平均の割合がどこでも 1）で撮ると 16 m の帯 25.4 lx・9 m の帯 20 lx の斑が残った（助言のレビューで指摘を受けて撮った）ので、広場の内の遠くの平均を広場の照度に置き換えた。街灯の光 0・8 とも斑は無い。
+  - 前の「幹線（23〜25 lx）は変わらず」は今は成り立たない（仮定の言い替え）: 広場の内の幹線も、灯と灯の間の光だまりが広場の照度に届かない所は広場の照度まで上がり、並べた灯の外・街灯の光 なしでは平均 25 lx でなく広場の照度 20 lx になる。広場の照明は場所全体の照度で決めるから、という最初の規則のままの仮定。
+  - 残る: 広場の外では、遠くの平均そのもの（幹線 25・街路 12.4 lx）が帯の幅で違うので、並べた灯の外と街灯の光 なしでは交差点の重なりで同じ入れ替わりが起きうる（前からの式）。街灯の光 0 で丸の内の交差点・高円寺・水道橋を撮ると、斑は見えなかった（丸の内は PLATEAU の車道部が帯の上 12 mm に載り、その幅は近い街路から取る。高円寺は横の道が帯の縁で区切られて見え、まだらではない）。千葉の広場の外は撮っていない。雨の水たまり・わだちも `aStreet` で決まるので、重なりで同じ入れ替わりが起きうる（撮っていない）。重なりそのものを無くす（幅の広い帯を数 mm 上にする）案は、帯は 15 m 格子の地形の折れ目の上で高さを補間するので重なりの高さの差が cm になりうり、数 mm の差では順番が決まらないので採らなかった。首都高の床版（porous）と WebGL 2 の描き方は直した後に撮っていない。
+- **前後**（夜 19:30、sRGB の箱の平均と標準偏差、[^night-road-run]）:
+
+| 視点                                               | 場所                     | 前                                                         | 後                      |
+| -------------------------------------------------- | ------------------------ | ---------------------------------------------------------- | ----------------------- |
+| reference.night--ref-station-east                  | 手前の車道（下 190 px）  | 49, 44, 41 sd 10                                           | 62, 56, 52 sd 7         |
+|                                                    | 奥の車道（横断歩道の右） | 69, 62, 57 sd 12                                           | 74, 67, 61 sd 8         |
+| reference.night--ref-station-east（街灯の光 なし） | 手前の車道               | 最初の直し（光だまりの max だけ）: 58, 53, 48 sd 6、斑あり | 50, 45, 42 sd 4、斑なし |
+| reference.day--ref-station-east                    | 手前の車道               | 93, 101, 112 sd 15                                         | 92, 101, 112 sd 15      |
+| sakaecho.night--myoken-driver（広場の外）          | 手前の車道               | 35, 31, 30 sd 7                                            | 同じ                    |
+| tokyo-station.night--marunouchi-plaza              | 車道                     | 65, 57, 51 sd 14                                           | 65, 58, 51 sd 14        |
+
+千葉駅東口の斑は消え、車道は 16 m の帯の所も広場の照度まで上がって明るくなった。昼・広場の外（栄町）・丸の内の広場の車道は同じ（丸の内の車道が変わらない理由は確かめていない）。
+
+- テスト: `tests/streetLights.test.ts`（灯の届く範囲では 5 つの幅の平均で同じ光、広場の内では並べた灯の外・街灯の光 なしでも同じ光、広場の縁で段なしに道路の平均へ戻る、光だまりが足りない分だけ広場の照度まで、光だまりが広場より明るい所は足さない、広場の外では遠くの平均のまま）。
+
+[^night-road-run]: 駅前広場の夜の車道の斑の前後
 
 [^jis-z9110-plaza]: 交通関係広場の照度（駅前広場・空港広場（交通量大）10〜75 lx、駅前広場（一般）2〜30 lx）
 
