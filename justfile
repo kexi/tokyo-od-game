@@ -122,6 +122,12 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
+# 保存済み地図の全出発地で無作為な行程を自動運転し、合図不履行・進路変更禁止を自分で記録しないことを検査する
+check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
+    @tail -n 1 .qa/mac/pilot-trips.jsonl
+
 # 出発地の地図（地理院の標準地図・遊べる範囲・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac

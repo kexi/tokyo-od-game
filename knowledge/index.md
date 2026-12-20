@@ -11,7 +11,7 @@ okf_version: "0.2"
 - [車の旋回、制動、接地と衝突を検証する](vehicle-physics.md) - Mac 版と Web 版の走行モデル、勾配と雨の影響、4 輪の支持、壁・合流・後退の再現試験。
 
 - [広域地図（走行中に 23 区の地図を広く見る）](wide-map.md) - Shift+O かツールバーの「広域地図」で開く dialog#wide-map（src/game/wideMap.ts）。スタート画面と共有した標準地図（tileMap.ts）に自車・カーナビの経路・目的地・自宅・駅・ランドマーク・都市高速の入口・拡大時のスポットを描き、開いている間はゲームを止める。タップか検索で選んだ場所を目的地にするか、そこへ移動する
-- [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) - M2 Max の 1080p 描画と地図の差し替えの計測、Core ML の精度、40 視点の画像、出発・到着と右折の検査、運転席視点を車体のロール・ピッチに乗せた検証（view.rollDeg）、ワイパー 4 段と雨量 mm/h・車体と一緒に傾くガラスの位置、ログからの再生
+- [Mac 版の描画、走行テスト、トレースの再生](metal-desktop.md) - M2 Max の 1080p 描画と地図の差し替えの計測、Core ML の精度、40 視点の画像、出発・到着と右折の検査、合図（第53条）の判定と自動運転の合図、運転席視点を車体のロール・ピッチに乗せた検証（view.rollDeg）、ワイパー 4 段と雨量 mm/h・車体と一緒に傾くガラスの位置、ログからの再生
 - [Mac 版のゲームの時計と日付](mac-game-clock.md) - 「いまの日付と時刻」を Game::moment() の 1 か所にまとめ、API の configure に任意の時刻 hour と日付 date（曜日は日付から）を足した。デスクトップは起動した日の日本の日付 + 「今日の運転を終える」の回数で保存しない。空は時刻だけの式のまま daylightAt に移し、灯火の暗さは Web の nightFactor と LAMPS_NIGHT を cmake で読む。日付で季節が変わる Web の太陽位置を採らなかった理由（固定のプリセットと時間帯規制）と季節ごとの太陽高度
 - [Mac 版の街路樹の季節](mac-street-tree-seasons.md) - Web の葉の暦 13 種・樹種の表・補いの並木の樹種を native/TreeRules.cmake でビルド時に読み、Game::moment() の日付から木ごとの葉の量と色を決める（12a、描画はまだ変えない）。モデルの無い種（シュロなど）は Web と同じく立てない。API の state.dayOfYear と inspect trees、ログ tree_species_read と scene_ready の treesPlanted・treesWithoutModel。Web と違う所（樹形は樹高のまま、木の番号のハッシュ、補いの並木の樹種の選び方）、cmake で SEASONS を読む落とし穴、測った数
 

@@ -810,7 +810,10 @@ Json Automation::state() const {
                       {"seconds", rounded(ticket.seconds)},
                       {"speedKmh", rounded(ticket.speedKmh)},
                       {"points", ticket.points},
-                      {"fine", ticket.fine}};
+                      {"fine", ticket.fine},
+                      {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
+                      {"article", ticket.article},
+                      {"criminal", ticket.criminal}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();

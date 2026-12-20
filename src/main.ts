@@ -59,10 +59,14 @@ import {
   isInTurn,
   isSignalOmitted,
   isTurnSignalOmitted,
+  LANE_COUNT_KMH,
   noteIndicators,
+  SIGNAL_COOLDOWN_MS,
   type SignalRecord,
   signalRecord,
   TURN_JUDGED_M,
+  TURN_WATCH_ALIGN,
+  TURN_WATCH_M,
   type TurnWatch,
   turnSignalSide,
 } from "./game/signalOmission";
@@ -5415,12 +5419,12 @@ async function main(): Promise<void> {
       }
       // 合図 (第53条): a turn at a junction, judged 25 m past it, needs the indicator for that
       // side to have been on in the last seconds (it cancels itself as the wheel comes back).
-      if (onRoad && Math.abs(align) > 0.7 && roadGraph) {
+      if (onRoad && Math.abs(align) > TURN_WATCH_ALIGN && roadGraph) {
         const dir = align > 0 ? 1 : -1;
         const node = dir === 1 ? onRoad.seg.to : onRoad.seg.from;
         const toNode = dir === 1 ? onRoad.seg.length - onRoad.s : onRoad.s;
         const isJunction = (roadGraph.nodes.get(node)?.length ?? 0) >= 3;
-        if (isJunction && toNode < 20 && !turnAt)
+        if (isJunction && toNode < TURN_WATCH_M && !turnAt)
           turnAt = {
             tIn: onRoad.dir.clone().multiplyScalar(dir),
             node: roadGraph.sample(onRoad.seg, dir === 1 ? onRoad.seg.length : 0).pos,
@@ -5436,7 +5440,7 @@ async function main(): Promise<void> {
           book(
             VIOLATIONS.signalOmission,
             now,
-            15000,
+            SIGNAL_COOLDOWN_MS,
             inJapanese(
               side === "left" ? "violationDetail.turnLeftNoSignal" : "violationDetail.turnRightNoSignal",
             ),
@@ -5448,14 +5452,20 @@ async function main(): Promise<void> {
       const roadAlong = onRoad ? onRoad.dir.clone().multiplyScalar(align >= 0 ? 1 : -1) : null;
       const isTurning = isInTurn(turnAt, carPos, roadAlong);
       const counted =
-        speed > 15 && !isTurning
+        speed > LANE_COUNT_KMH && !isTurning
           ? laneCountedIn(roadGraph, carPos, carForward, laneHeld, onRoad, carOnDeck, isCarSurface)
           : null;
       const changedTo = counted ? laneChangeSide(laneHeld, counted) : null;
       if (isSignalOmitted(changedTo, now, indicatorSeen))
-        book(VIOLATIONS.signalOmission, now, 15000, inJapanese("violationDetail.laneChangeNoSignal"), {
-          signal: signalRecord(indicatorSeen, now),
-        });
+        book(
+          VIOLATIONS.signalOmission,
+          now,
+          SIGNAL_COOLDOWN_MS,
+          inJapanese("violationDetail.laneChangeNoSignal"),
+          {
+            signal: signalRecord(indicatorSeen, now),
+          },
+        );
       laneHeld = counted;
       // 道路交通法 from the road and its signs (src/rules): 速度, 通行区分, 一方通行, 通行禁止, 徐行,
       // 転回禁止, 指定方向外進行禁止, 指定通行区分, 通行帯, 進路変更禁止, 信号と一時停止.
