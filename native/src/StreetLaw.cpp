@@ -27,6 +27,8 @@ bool withinJunction(const Graph& graph, Point p, int layer) {
         if (skip)
             return;
         for (const int n : {road.from, road.to}) {
+            if (n < 0)
+                continue;
             const auto& node = graph.nodes[n];
             within |= node.junction() && distance(node.p, p) < node.radius + junctionMarginM;
         }
