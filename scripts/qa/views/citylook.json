@@ -64,6 +64,25 @@
       ]
     },
     {
+      "id": "shinjuku-station",
+      "start": [35.6893, 139.7028],
+      "views": [
+        {
+          "id": "shinjuku-south-station",
+          "camera": "overhead",
+          "target": { "point": { "lat": 35.68963, "lon": 139.70064, "h": 10, "ref": "ground" } },
+          "altitudeM": 60,
+          "pitchDeg": 22,
+          "bearingDeg": 115,
+          "note": "新宿駅南口の駅ビル（PLATEAU の gml:name「新宿駅」、商業施設 20.7 m、139.70064, 35.68963）を東南東の上から見る",
+          "expect": {
+            "facade": "駅ビルの様式（ガラスの帯・パネル・看板帯・1 階のコンコース）。周りの商業施設は雑居・タイルのまま",
+            "night": "コンコースとガラスの帯が点く。看板は文字・ロゴの無い面だけ"
+          }
+        }
+      ]
+    },
+    {
       "id": "koenji",
       "start": [35.7045, 139.6497],
       "views": [
