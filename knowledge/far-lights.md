@@ -17,6 +17,10 @@ verified:
       by: "process:out/drive --script native/tests/farlights.jsonl + CheckFarLights.cmake",
       at: 2026-12-20T21:57:00+09:00,
     }
+  - {
+      by: "process:out/drive --script native/tests/farlights.jsonl --tiles .qa/mac/tiles（DEM あり）",
+      at: 2026-12-20T22:25:00+09:00,
+    }
 sources:
   - id: code
     resource: "src/world/farLights.ts・farLightsPlan.ts・farLightsRoads.ts・farLightsData.ts・farLightsAssumptions.ts、scripts/far-roads.ts、tests/farLights.test.ts（2026-12-13）"
@@ -150,7 +154,7 @@ Mac 版は枠の計画と流れの位相までを C++ に移した（描画は�
 | 位相     | `FarLights` が毎フレーム足す                           | `Game::farGone`（double）を tick で足す                                           | 撮影 1 枚・2 経路の比較で同じ車にするため。float だと 4096 近くで 1 ulp が 1 tick の進み（夜の一般道）の約 7 分の 1 になり、進みが丸まる                       |
 
 - 光っていない時（昼、雨の昼）は Web と同じく流れを止める。
-- 枠: 東京駅の街で 65,211（3.1〜3.8 ms、ログ `far_lights_laid`）。23 区を 0.04° おき（7 × 8 か所）に数えた最大は 66,967（上限 72,000）、簡易の到達で 25,798（上限 30,000）。`roads.json` は千葉市中央区を足して 971 本、都市高速のタイルは 11 枚。
+- 枠: 東京駅の街で 65,211（ログ `far_lights_laid`。オフラインの地面 0 で 1.4〜3.8 ms、保存済みの地図 `.qa/mac/tiles` の DEM で 10.8 ms。どちらも落とした枠・地面の無い枠は 0）。23 区を 0.04° おき（7 × 8 か所）に数えた最大は 66,967（上限 72,000）、簡易の到達で 25,798（上限 30,000）。`roads.json` は千葉市中央区を足して 971 本、都市高速のタイルは 11 枚。
 - API の `state.farLights` は `lit`・`reachM`・`fill`（CPU の値）。
 
 # 残る課題
