@@ -1846,10 +1846,36 @@ void checkPilotHorn(const Catalog& catalog) {
         joined({pieces({0, -200}, {0, 0}, 7, 1), under(pieces({0, 0}, {0, 200}, 7, 1), rules::hornCode),
                 pieces({0, 0}, {-200, 0}, 7, 1)}));
     Game g(catalog, city);
-    const auto trace = pilotTo(g, {1.75f, -120}, {0, 1}, {1.75f, 150});
-    const bool through = std::any_of(trace.at.begin(), trace.at.end(), [](Point p) { return p.z > 60; });
-    require(through && g.tickets.empty() && g.lastHornAt() > 0,
-            "the pilot taps the horn before a 警笛鳴らせ street and drives through it unbooked");
+    g.prefs.traffic = false;
+    g.traffic = {};
+    g.reset({1.75f, -120}, {0, 1});
+    g.setScreen(Screen::Road);
+    g.guideTo({{1.75f, 150}, "終点", "point", ""});
+    g.action(Action::Pilot);
+    require(g.automatic && !g.guide.route.empty(), "the test route can be driven by the pilot");
+    // When each tap began and where the car was, and when the car came onto the street (past the node).
+    vector<std::pair<float, float>> taps;
+    std::optional<float> entered;
+    bool sounding = false;
+    for (int tick = 0; tick < 90 * Game::frequency && g.automatic; ++tick) {
+        g.update(dt);
+        const float z = g.driver.car.p.z;
+        const bool rises = g.pilotHornSounding() && !sounding;
+        sounding = g.pilotHornSounding();
+        if (rises)
+            taps.push_back({g.seconds, z});
+        if (!entered && z > 0)
+            entered = g.seconds;
+    }
+    require(entered && g.driver.car.p.z > 60 && g.tickets.empty(),
+            "the pilot drives through a 警笛鳴らせ street unbooked");
+    const bool tappedBefore = std::any_of(taps.begin(), taps.end(), [&](auto tap) {
+        return tap.first <= *entered && tap.first >= *entered - law::hornBeforeMs / 1000;
+    });
+    const bool tappedInside =
+        std::any_of(taps.begin(), taps.end(), [](auto tap) { return tap.second > law::hornJudgeM; });
+    require(tappedBefore && !tappedInside,
+            "the pilot taps the horn within BEFORE_MS before the street, and not again once 30 m in");
 }
 
 void checkSignals(const Catalog& catalog) {

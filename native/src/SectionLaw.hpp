@@ -43,12 +43,10 @@ class HornLaw {
     bool step(const Graph& graph, const SectionSample& sample);
     // The horn is the law's at `now` (horn.ts isRequired).
     bool isRequired(float now) const { return now <= requiredUntil; }
-    // The chain of the street being judged, if one is entered and not judged yet: the autopilot sounds
-    // the horn before it enters any other (Game::pilotHorn).
-    std::optional<int> entered() const {
-        const bool open = entry && !entry->judged;
-        return open ? std::optional(entry->chain) : std::nullopt;
-    }
+    // The chain of the 警笛鳴らせ street the car has entered and not left, judged or not: the autopilot
+    // sounds the horn before it enters any other (Game::pilotHornAhead). Why judged ones too: once the
+    // entry is judged 30 m in, the street ahead is still the one entered, and a tap there is no entry's.
+    std::optional<int> enteredChain() const { return entry ? std::optional(entry->chain) : std::nullopt; }
     // A jump forgets the street entered (horn.ts jump).
     void reset() { entry.reset(); }
     // A new survey numbers the chains afresh: the street entered is found again by the next look on it.

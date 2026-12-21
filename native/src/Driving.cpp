@@ -261,11 +261,12 @@ void Game::pilotHornAhead() {
     const float lead = law::hornBeforeMs / 1000 * .5f;
     const bool moving = driver.speed > law::standingMps;
     const bool recent = seconds - hornAt <= lead;
-    if (!moving || recent || guide.route.empty())
+    // With the rules off nothing is judged (checkRules), and no entry would ever stop the taps.
+    if (!prefs.rules || !moving || recent || guide.route.empty())
         return;
     const auto& graph = city->graph;
     const auto at = ruleClock();
-    const auto entered = hornLaw.entered();
+    const auto entered = hornLaw.enteredChain();
     const float reach = driver.speed * lead;
     const int metres = int(reach);
     for (int ahead = 0; ahead <= metres; ++ahead) {
@@ -278,8 +279,8 @@ void Game::pilotHornAhead() {
         const auto& road = graph.roads[size_t(step.edge)];
         const bool along = std::abs(dot(guide.route.tangent(s), road.direction())) > law::hornAlign;
         const bool place = along && road.inForce(rules::hornCode, at);
-        const bool judged = entered && *entered == graph.chainOf(step.edge).chain;
-        if (place && !judged) {
+        const bool isEntered = entered && *entered == graph.chainOf(step.edge).chain;
+        if (place && !isEntered) {
             pilotHorn = std::min(lead, law::hornHeldS * .5f);
             return;
         }
