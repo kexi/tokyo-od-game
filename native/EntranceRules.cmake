@@ -1,7 +1,8 @@
 # The marks at a 都市高速 entrance (Entrance.cpp): the 立入防止カラー舗装, the two boards at the mouth, the
-# ETC gate and where a gate stands, and the bar a car lifts. The values belong to the Web's plan (world/entranceMarks.ts), its
-# assumptions (world/entranceAssumptions.ts), the 料金所 file (expressway/tollBooths.ts) and the credit in
-# i18n/ja.ts. Read them once at configure time so the two editions cannot mark an entrance differently.
+# ETC gate, where a gate stands, and the bar a car lifts. The values belong to the Web's plan
+# (world/entranceMarks.ts), its assumptions (world/entranceAssumptions.ts), the 料金所 file
+# (expressway/tollBooths.ts) and the credit in i18n/ja.ts. Read them once at configure time so the two
+# editions cannot mark an entrance differently.
 read_rules(xwMarks world/entranceMarks)
 read_rules(xwMarkValues world/entranceAssumptions)
 read_rules(xwBooths expressway/tollBooths)

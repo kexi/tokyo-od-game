@@ -1,6 +1,7 @@
 # The marks at the bundled 都市高速 entrances through the API (entrance-marks.jsonl): the checks and both
-# boards at 芝公園 and 汐留, none at 台場, whose mouth shares its slab, and a gate at the 料金所 on each ramp. Then the bar of 芝公園's gate:
-# up for the car, down behind it, each logged once, the same when the run is replayed.
+# boards at 芝公園 and 汐留, none at 台場, whose mouth shares its slab, and a gate at the 料金所 on each ramp.
+# Then the bar of 芝公園's gate: up for the car, down behind it, each logged once, the same when the run
+# is replayed.
 cmake_minimum_required(VERSION 3.24)
 file(MAKE_DIRECTORY "${DIR}")
 set(results "${DIR}/results.jsonl")
