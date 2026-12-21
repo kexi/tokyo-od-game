@@ -230,6 +230,46 @@ Json auditGuides(const StreetPlan& street, Point origin, Point center, float rad
     }
     return list;
 }
+// The 103-A・104 within `radius` of `center`, nearest first, each with a view 30 m before it.
+Json auditEntranceBoards(const StreetPlan& street, Point origin, Point center, float radius) {
+    vector<const entrance::StreetBoard*> nearby;
+    for (const auto& board : street.entranceBoards)
+        if (distance(board.pole, center) <= radius)
+            nearby.push_back(&board);
+    std::ranges::sort(nearby, {}, [&](const auto* board) { return distance(board->pole, center); });
+    auto list = Json::array();
+    for (const auto* board : nearby) {
+        const auto pole = unproject(board->pole);
+        const float middle = board->bottom() + board->size.height * .5f;
+        const auto face = geodetic(xyz(board->center(), middle));
+        // On the lane beside it, at a driver's height.
+        const auto eye = board->pole - board->travel * 30 - left(board->travel) * (board->setback + 2.5f);
+        const auto& text = board->text;
+        const bool isDirection = text.kind == entrance::BoardText::Kind::Direction;
+        auto& row =
+            list.emplace_back(Json{{"run", text.run},
+                                   {"kind", text.number()},
+                                   {"before", rounded(board->before)},
+                                   {"lat", pole.lat},
+                                   {"lon", pole.lon},
+                                   {"bearing", rounded(std::fmod(540. - yawOf(board->travel) / rad, 360.))},
+                                   {"arrowDeg", isDirection ? Json(text.arrowDeg) : Json(nullptr)},
+                                   {"distanceM", rounded(distance(board->pole, center))},
+                                   {"place", text.place.ja},
+                                   {"route", text.symbol},
+                                   {"letterCm", rounded(text.letter)},
+                                   {"widthM", rounded(board->size.width)},
+                                   {"heightM", rounded(board->size.height)},
+                                   {"sightClear", board->sightClear},
+                                   {"face", face}});
+        if (distance(eye, origin) < 449)
+            row["view"] = {{"eye", geodetic(xyz(eye, board->base + 1.2f))},
+                           {"lookAt", face},
+                           {"fov", 23},
+                           {"showCar", false}};
+    }
+    return list;
+}
 Json auditFurniture(const City& city, Point center, float radius, size_t limit, const string& filter) {
     vector<std::pair<float, size_t>> nearby;
     std::map<string, int> kinds;
@@ -577,6 +617,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"inBuilding", indoors},
             {"closePairs", close},
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
+            {"entranceBoards", auditEntranceBoards(city.street, city.center, center, radius)},
             {"furniture", auditFurniture(city, center, radius, limit, filter)},
             {"poles", auditPoles(city, center, radius, limit, poleSites)},
             {"posts", std::move(posts)}};

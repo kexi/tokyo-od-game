@@ -1,14 +1,18 @@
 ---
 type: Reference
 title: 区画線・道路標示・道路標識（法令と JARTIC）
-description: 命令（e-Gov 現行版）と道路標識設置基準で確かめた色・設置条件・取付角度（一方通行は平行に付ける、と訂正済み）、JARTIC の該当コードの読み方、ゲームでの描き方と、線が埋もれた・標識が上下逆になった落とし穴。2026-10-04 に別表第一の全番号の図柄カタログ（assets/signs/catalog.json）を追加し、302 に斜帯が無かった・326-B の幅・407-A の旧様式を訂正。2026-10-05 に案内標識（方面及び方向 108 系）を追加し、「案内標識は描いていない」を訂正（データの網羅状況、表示地名・英語表記・文字の大きさ・設置位置の規定、行き先の選び方、片持式の支柱）。 2026-11-11 に規制標識の板の高さ（交通規制基準 第2章 3）と、支柱の配置を src/signs/mount.ts に移したことを追記。 2026-11-11 に 105・106 を追加し（105 は「方面、方向及び距離」で著名地点ではない、と訂正）、108 の最終レイアウトをブラウザで見ていなかった件を解消した。 2026-11-11 に都市高速の板と 103・104 を立てた（G6、sign-system.md）。
+description: 命令（e-Gov 現行版）と道路標識設置基準で確かめた色・設置条件・取付角度（一方通行は平行に付ける、と訂正済み）、JARTIC の該当コードの読み方、ゲームでの描き方と、線が埋もれた・標識が上下逆になった落とし穴。2026-10-04 に別表第一の全番号の図柄カタログ（assets/signs/catalog.json）を追加し、302 に斜帯が無かった・326-B の幅・407-A の旧様式を訂正。2026-10-05 に案内標識（方面及び方向 108 系）を追加し、「案内標識は描いていない」を訂正（データの網羅状況、表示地名・英語表記・文字の大きさ・設置位置の規定、行き先の選び方、片持式の支柱）。 2026-11-11 に規制標識の板の高さ（交通規制基準 第2章 3）と、支柱の配置を src/signs/mount.ts に移したことを追記。 2026-11-11 に 105・106 を追加し（105 は「方面、方向及び距離」で著名地点ではない、と訂正）、108 の最終レイアウトをブラウザで見ていなかった件を解消した。 2026-11-11 に都市高速の板と 103・104 を立てた（G6、sign-system.md）。 2026-12-21 に Mac 版の 103-A・104 の置き方と Web との違いを追記。
 resource: https://laws.e-gov.go.jp/law/335M50004002003
 tags: [roads, traffic-law, opendata, rendering]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-04T19:45:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-13T08:15:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-21T17:05:00Z }
 verified:
+  - {
+      by: "process:drive-tests checkEntranceBoards（変異 10 種のうち見逃した 3 種は検査を足して落ちることを確認）、just check-mac-entrances・check-mac-streets、out/drive の capture 16 枚（芝公園・汐留の 103-A・104、昼夜、手前 30 m）の目視",
+      at: 2026-12-21T17:05:00Z,
+    }
   - { by: process:vitest, at: 2026-12-13T08:11:00Z }
   - { by: process:vitest, at: 2026-12-05T05:35:00Z }
   - { by: claude-opus-5-5, at: 2026-11-11T06:30:00Z }
@@ -105,6 +109,10 @@ sources:
   - id: catalog-run
     resource: uv run scripts/textures/sign_textures.py --sheet で 345 枚と catalog.json を生成し、群ごとのコンタクトシートを別表第二の図・道路標識一覧と並べて目視で確認、Blender のプレビューで菱形・五角形の UV を確認
     title: 図柄カタログの生成と確認
+  - id: mac-entrance-boards
+    resource: "native/src/EntranceBoards.cpp・EntranceBoardArt.cpp、native/EntranceBoardRules.cmake、native/tests/EntranceBoards.cpp・CheckEntranceBoards.cmake（2026-12-21）。括り出しの前後は、layoutBoard と resolveMount の結果を JSON に書いて cmp した"
+    title: Mac 版の 103-A・104 の実装と確認
+    author: claude-opus-5-5
   - id: side-evidence
     resource: public/data/regs の区間規制を重複を除いて読み、片側の行ごとに 5〜40 m 横の逆向きの片側の行（同じコード）と、4 m 内の JARTIC の一方通行の線の向きを数えた（判定担当の使い捨てのスクリプト judge-pairs.mts・judge-side.mts、依頼元の scratchpad の triage/w/、git の外、2026-12-05）。標識と 81 の側が同じことは tests/regulations.test.ts
     title: 片側の行の側（座標順の左）の確かめ
@@ -420,6 +428,29 @@ sources:
 - 文字の大きさの規定（備考一(五)2）の表は 105・106 にも掛かる（除外の列に 105・106 は無い）。108の3・108の4 は除外の列にあり、矢印外の文字だけが (五)3 で 2 の規定による。
 - ゲームでの立て方・距離の求め方・件数は [sign-system.md](sign-system.md)「案内標識のレイアウタ（G5）」。基準地「東京」（rank 0）は 106 の確認標識にだけ出し、位置は日本橋（日本国道路元標）とした。
 
+## Mac 版の 103-A・104（2026-12-21、07-5）
+
+Mac 版は `src/world/entranceBoards.ts` の計画を native/src/EntranceBoards.cpp に、`layoutEntrance` と `guideArt.ts` の板面を native/src/EntranceBoardArt.cpp に移した。距離の候補・避ける距離・さかのぼる街路の数・文字の高さの表・柱と板の寸法・路線記号の書式・事業者名・「入口」は native/EntranceBoardRules.cmake がビルド時に TS から読む。式の中の名前の無い寸法は、値を変えずに `ENTRANCE_SHAPE`・`ARROW_SHAPE`・`NAME_SHAPE`・`NAME_BLOCK`（`src/signs/board/`）、`ROUTE_SYMBOL_SHAPE`・`RIM_SHAPE`（`guideArt.ts`）、`WIDE_POST_SHARE`・`GUIDE_RAIL_STANDOFF`（`mount.ts`）に括り出した（18 通りの入口の板・出口の板・支柱の計算結果が前後でバイト一致）。[^mac-entrance-boards]
+
+結果（保存済みの公開地図、`just check-mac-entrances`）:
+
+| 入口   | 103-A                                                             | 104        |
+| ------ | ----------------------------------------------------------------- | ---------- |
+| 芝公園 | 15 m 手前、矢印は左 100°。`sightClear: false`（どの距離も柱が前） | 150 m 手前 |
+| 汐留   | 22 m 手前、矢印は直進                                             | 50 m 手前  |
+| 台場   | 立たない（`no_site`）                                             | 同左       |
+
+Web と違う所と理由:
+
+- **歩道の縁から測る**。Web は GSI の幅の半分 + 0.9 m に立てる。Mac は 108 と同じ `kerbFoot` で PLATEAU の歩道の縁を探し、無い所だけ幅から測る。Mac は測った縁石を描くので、幅だけで置くと車道の上に立つ所があるため。
+- **立てる前に場所を確かめる**。2 本の足と板の下を、車道・横断歩道の口・建物・上の床版・ほかの柱について 108 の柱と同じ条件で見て、だめなら次の距離を試す。Web は立ててから建物や床版に当たる板を隠す。台場は、どの距離でも足が PLATEAU の車道の面に乗るので立たない（Web は車道の面を見ないので、そこに立てる作り。Web の画面では未確認）。
+- **柱の 6 m と視線は、板の付いた柱と横断歩道だけで見る**。Mac は電柱と街路灯を先に立てるが、Web で 103・104 を計画する時にはどちらもまだ無い。6 m を街路灯と電柱にも掛けた版では汐留が全部の距離で落ちた。街路灯・電柱とは柱どうしの間隔（0.6 m）だけを取る。このため汐留の 103-A の手前に街路灯が 1 本入る（板の右端に重なる構図がある）。
+- **さかのぼる街路の数は交差点の間で数える**（`Graph` の 2 本だけの節点は通り抜ける）。Mac は線を 18 m ごとに切るので、切れ端で数えると 4 つでは予告の距離に届かない。
+- **板 1 枚に 512 × 512 の層を 1 枚**（6 枚まで）。板は 2.4 × 2.3 m とほぼ正方形で、108 の半ページ（512 × 256）では 1 cm が 1.1 px しか無い。板の幅は中身で変わり、描く時に伸ばす。
+- 芝公園の手前の道は、Web では 79 m で途切れる（`ENTRANCE_BEFORE` の理由の欄）が、Mac では 150 m まで届いた。街路の節点のまとめ方の違いと思われるが、確かめていない。
+- **書体は 108 と同じヒラギノ角ゴ**。Web の M PLUS 1・Overpass はブラウザ用のサブセット（woff2）のため。文字幅が違うので板の幅も Web と少し違う。行の上端から基線までの距離は Web の 2 書体の値を使う（ヒラギノの値だと英語の行が下の地名に付いた）。
+- 立てられない理由は Web の `no_street`・`one_way`・`street_ends`・`street_turns_or_ends` に、`no_site`（距離には届くが立つ場所が無い）と `no_page`（層が足りない）を足した。Web が `street_turns_or_ends` に付ける、さかのぼった道の説明は書かない。
+
 ## まだやっていないこと
 
 - 108の2-B（矢印を分けた型）、118-B・C、119 の単独の通称名標識。105・106 は 2026-11-11 に立てた（上）。
@@ -472,5 +503,7 @@ sources:
 [^plateau-frn]: PLATEAU 都市設備モデルの集計
 
 [^guide-run]: 案内標識のゲーム内・オフラインの確認
+
+[^mac-entrance-boards]: Mac 版の 103-A・104 の実装と確認
 
 [^side-evidence]: 片側の行の側（座標順の左）の確かめ

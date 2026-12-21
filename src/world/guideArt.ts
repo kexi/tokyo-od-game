@@ -161,22 +161,36 @@ function drawPrefecturalShield(ctx: Ctx, cx: number, cy: number, size: number, n
 }
 
 /**
+ * The route symbol's frame: its width in shares of the size, the rest in shares of its height. The Mac
+ * build reads it (native/EntranceRules.cmake).
+ */
+const ROUTE_SYMBOL_SHAPE = {
+  ends: 0.45,
+  perFigure: 0.32,
+  corner: 0.22,
+  rim: 0.07,
+  fieldCorner: 0.18,
+  figure: 0.62,
+} as const;
+
+/**
  * An expressway's route symbol in the form of 118の3 高速道路番号: a rounded rectangle, white rim,
  * green field, white figures. Why not the operator's own shield (a circle, a hexagon): those are the
  * operator's marks, which the game does not draw (AGENTS.md).
  */
 function drawRouteSymbol(ctx: Ctx, cx: number, cy: number, size: number, number: string): void {
-  const w = size * Math.max(1, 0.45 + 0.32 * number.length);
+  const shape = ROUTE_SYMBOL_SHAPE;
+  const w = size * Math.max(1, shape.ends + shape.perFigure * number.length);
   const h = size * ROUTE_FRAME_ASPECT;
   ctx.fillStyle = WHITE;
-  roundRect(ctx, cx - w / 2, cy - h / 2, w, h, h * 0.22);
+  roundRect(ctx, cx - w / 2, cy - h / 2, w, h, h * shape.corner);
   ctx.fill();
-  const rim = Math.max(1, size * 0.07);
+  const rim = Math.max(1, size * shape.rim);
   ctx.fillStyle = GREEN;
-  roundRect(ctx, cx - w / 2 + rim, cy - h / 2 + rim, w - 2 * rim, h - 2 * rim, h * 0.18);
+  roundRect(ctx, cx - w / 2 + rim, cy - h / 2 + rim, w - 2 * rim, h - 2 * rim, h * shape.fieldCorner);
   ctx.fill();
   ctx.fillStyle = WHITE;
-  ctx.font = `700 ${Math.round(h * 0.62)}px ${LATIN}`;
+  ctx.font = `700 ${Math.round(h * shape.figure)}px ${LATIN}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   fitText(ctx, number, cx, cy + h * 0.02, w - 3 * rim);
@@ -216,15 +230,18 @@ function drawStreetBox(ctx: Ctx, name: string, cx: number, cy: number, letterPx:
   fitText(ctx, name, cx, cy + letterPx * 0.02, textW);
 }
 
+/** The rim: the corners of its outside and of the field, and its width, in letter heights (the Mac build reads it). */
+const RIM_SHAPE = { corner: 0.35, fieldCorner: 0.3, letterPerWidth: 14 } as const;
+
 /** White rim (縁, at least 1/20 of the letter height) round the field. */
 function drawBackground(ctx: Ctx, b: BackgroundBox, W: number, H: number, k: number): void {
   const h = b.letter;
   ctx.fillStyle = WHITE;
-  roundRect(ctx, 0, 0, W, H, 0.35 * h * k);
+  roundRect(ctx, 0, 0, W, H, RIM_SHAPE.corner * h * k);
   ctx.fill();
-  const rim = Math.max(2, (h / 14) * k);
+  const rim = Math.max(2, (h / RIM_SHAPE.letterPerWidth) * k);
   ctx.fillStyle = PAINT[b.field];
-  roundRect(ctx, rim, rim, W - 2 * rim, H - 2 * rim, 0.3 * h * k);
+  roundRect(ctx, rim, rim, W - 2 * rim, H - 2 * rim, RIM_SHAPE.fieldCorner * h * k);
   ctx.fill();
 }
 

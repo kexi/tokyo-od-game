@@ -1,4 +1,5 @@
 #pragma once
+#include "EntranceBoards.hpp"
 #include "GuidePlan.hpp"
 #include "UtilityPoles.hpp"
 #include <map>
@@ -40,6 +41,8 @@ struct StreetPlan {
     vector<StreetSign> signs;
     vector<SignalSitePlan> heads;
     vector<GuideBoard> guides;
+    // The 103-A・104 before the 都市高速's entrances.
+    vector<entrance::StreetBoard> entranceBoards;
     // The 電柱, planned before every post above, which keeps off them, and stood after them, before
     // the kerbside (City.cpp). Pole i stands as posts[utilityFrom + i] once poles::install() has run.
     poles::Plan utility;

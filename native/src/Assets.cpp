@@ -350,7 +350,7 @@ Assets::Assets(const Catalog& catalog) {
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
     Import guide(*this, root, "models/guide_signs.glb");
-    for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuideBoard"})
+    for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuidePost", "GuideBoard"})
         guide.part(member, member);
     textures.panel = std::move(models.extract("GuideBoard").mapped());
     Import street(*this, root, "models/kerbside.glb");

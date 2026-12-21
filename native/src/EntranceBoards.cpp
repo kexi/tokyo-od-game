@@ -1,0 +1,260 @@
+#include "EntranceBoards.hpp"
+#include "City.hpp"
+#include "Data.hpp"
+#include "EntranceBoardRules.hpp"
+#include <chrono>
+#include <regex>
+
+namespace tokyo::entrance {
+using namespace rules::board;
+namespace {
+// The city is rebuilt once the car is recentreDistance off its centre: the boards of an entrance further
+// off than that, their range and its longest 予告 are never in sight.
+float planReach() {
+    return StreetBoard::range + recentreDistance + float(*std::ranges::max_element(advanceBefore));
+}
+// Off the expressway: no deck of it, nor the way at grade up to a ramp's foot (roadClass.ts).
+bool isStreet(const Road& road) {
+    return road.chunk < 0 && !road.connector;
+}
+float letterOf(float limitKmh, int lanes) {
+    const float speed = std::max(LETTER_LEAST_KMH, limitKmh);
+    const float base = speed <= LOW_KMH   ? letter_upTo30
+                       : speed < HIGH_KMH ? letter_from40to60
+                                          : letter_atLeast70;
+    const bool wide = float(lanes) >= wide_minLanes && speed < wide_belowSpeed;
+    const double times = wide ? wide_times : 1;
+    // A step the 命令 does not list would be a misread rule: the nearest smaller one.
+    double step = 1;
+    for (const double s : letterEnlargements)
+        if (s <= times)
+            step = s;
+    return base * float(step);
+}
+// The symbol in the frame of 118の3 (roadNames.ts routeSymbol), empty for a ref that is none.
+string symbolOf(const string& ref) {
+    static const std::regex pattern(ROUTE_SYMBOL_PATTERN);
+    return std::regex_match(ref, pattern) ? ref : string();
+}
+struct Mouth {
+    int edge = -1;
+    Point p;
+    float gap = STREET_REACH_M;
+};
+// The street at grade nearest the ramp's ground end.
+Mouth streetAt(const Graph& graph, Point mouth) {
+    Mouth best;
+    graph.edges.visit(mouth, STREET_REACH_M, [&](int id) {
+        const auto& road = graph.roads[size_t(id)];
+        if (road.layer() != 0 || !isStreet(road))
+            return;
+        const auto q = nearest(mouth, road.a, road.b);
+        const float gap = distance(q, mouth);
+        if (gap < best.gap)
+            best = {id, q, gap};
+    });
+    return best;
+}
+// Whether something at `at` keeps a board off `pole`: too close, or, with `keepSight`, before it in
+// the sight of the traffic heading `travel`.
+bool blocks(Point at, Point pole, Point travel, bool keepSight) {
+    const auto offset = pole - at;
+    const float ahead = dot(offset, travel), across = std::abs(cross(offset, travel));
+    const bool inSight = ahead > 0 && ahead < SIGHT_BEFORE_M && across < SIGHT_ACROSS_M;
+    return length(offset) < CLEAR_OF_M || (keepSight && inSight);
+}
+// Whether the board hangs clear of the buildings and of whatever runs over the pavement, its posts'
+// feet where one may stand. Why look before it stands: the Web stands it and hides it when it runs into
+// a wall (guideSigns.ts); the next distance keeps the sign.
+bool fits(const City& city, const Room& room, const StreetBoard& board) {
+    const auto feet = board.feet();
+    for (size_t i = 0; i < feet.size(); ++i)
+        if (!room.foot(feet[i], board.top() - board.ground[i]))
+            return false;
+    for (int i = 0; i <= 8; ++i) {
+        const auto q = board.across(board.middle() + (float(i) / 8 - .5f) * board.size.width);
+        const bool walled = city.inBuilding(q, board.bottom()) || city.inBuilding(q, board.top()) ||
+                            city.ceiling(q, .25f) < board.top();
+        if (walled || !room.open(q))
+            return false;
+    }
+    return true;
+}
+class Siting {
+    const City& city;
+    Room room;
+    vector<StreetBoard> boards;
+
+    void refuse(const BoardText& text, const char* reason, std::int64_t spentUs) const {
+        log("entrance_board_unplaced",
+            {{"run", text.run}, {"kind", text.number()}, {"reason", reason}, {"durationUs", spentUs}});
+    }
+    std::optional<StreetBoard> stand(const BoardText& text, const Match& spot, float before,
+                                     bool keepSight) const {
+        const auto& road = city.graph.roads[size_t(spot.step.edge)];
+        // A board of a bridge or a viaduct would need its own fitting on the parapet.
+        const bool atGrade = road.layer() == 0 && !road.bridge && !road.elevation;
+        if (!atGrade)
+            return {};
+        const auto travel = road.direction(spot.step.sign);
+        const auto foot = kerbFoot(city, road, spot.p, left(travel));
+        if (!foot)
+            return {};
+        const bool blocked = std::ranges::any_of(
+            room.standing, [&](Point at) { return blocks(at, foot->p, travel, keepSight); });
+        if (blocked)
+            return {};
+        StreetBoard board{.text = text,
+                          .size = sizeOf(text),
+                          .pole = foot->p,
+                          .travel = travel,
+                          .base = foot->base,
+                          .before = before,
+                          .setback = foot->setback,
+                          .kerb = foot->kerb,
+                          .sightClear = keepSight};
+        const auto feet = board.feet();
+        std::ranges::transform(feet, board.ground.begin(), [&](Point p) { return footHeight(city, p); });
+        if (!fits(city, room, board))
+            return {};
+        return board;
+    }
+    // The first of `distances` with the drivers' sight clear; failing all, the first clear of the posts
+    // themselves (a street lined with posts: a plate may stand before the board).
+    void place(BoardText text, Step way, float along, std::span<const int> distances) {
+        const auto began = std::chrono::steady_clock::now();
+        const auto spent = [&] {
+            return std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - began)
+                                    .count());
+        };
+        if (boards.size() == entrancePages) {
+            refuse(text, "no_page", spent());
+            return;
+        }
+        const bool advance = text.kind == BoardText::Kind::Advance;
+        bool reached = false;
+        for (const bool keepSight : {true, false})
+            for (const int before : distances) {
+                const auto spot = walkBack(city.graph, way, along, float(before));
+                if (!spot)
+                    continue;
+                reached = true;
+                if (advance)
+                    text.distance = before;
+                auto board = stand(text, *spot, float(before), keepSight);
+                if (!board)
+                    continue;
+                for (const auto foot : board->feet())
+                    room.standing.push_back(foot);
+                boards.push_back(std::move(*board));
+                log("entrance_board_placed", {{"run", text.run},
+                                              {"kind", text.number()},
+                                              {"before", before},
+                                              {"sightClear", keepSight},
+                                              {"durationUs", spent()}});
+                return;
+            }
+        refuse(text, reached ? "no_site" : advance ? "street_turns_or_ends" : "street_ends", spent());
+    }
+
+  public:
+    Siting(const City& c, Room given) : city(c), room(std::move(given)) {}
+    void plan(const DeckEntrance& entrance) {
+        const auto mouth = project(entrance.lon, entrance.lat);
+        if (distance(mouth, city.center) > planReach())
+            return;
+        BoardText text{.run = entrance.run,
+                       .symbol = symbolOf(entrance.route),
+                       .place = {entrance.name, entrance.nameEn},
+                       .route = {entrance.routeName, entrance.routeNameEn}};
+        const auto hit = streetAt(city.graph, mouth);
+        if (hit.edge < 0) {
+            refuse(text, "no_street", 0);
+            return;
+        }
+        const auto& street = city.graph.roads[size_t(hit.edge)];
+        const auto up = rampHeading(entrance), along = street.direction();
+        const bool aligned = std::abs(dot(along, up)) >= ALIGNED;
+        // Across the street: the travel that turns left into the ramp. Why not the right turn too: it
+        // crosses the oncoming lanes, and the board stands on the left kerb of the street it guides.
+        const int sign = dot(aligned ? along : left(along), up) >= 0 ? 1 : -1;
+        if (!street.lanes(sign)) {
+            refuse(text, "one_way", 0);
+            return;
+        }
+        text.arrowDeg = aligned ? 0 : arrowDeg(along * float(sign), up);
+        text.letter = letterOf(float(street.limit), street.lanes(sign));
+        const Step way{hit.edge, sign};
+        const float reached = distance(street.start(sign), hit.p);
+        place(text, way, reached, directionBefore);
+        text.kind = BoardText::Kind::Advance;
+        text.arrowDeg = 0;
+        place(text, way, reached, advanceBefore);
+    }
+    vector<StreetBoard> take() { return std::move(boards); }
+};
+} // namespace
+
+float StreetBoard::middle() const {
+    return setback - KERB_CLEAR - size.width * .5f;
+}
+std::array<Point, 2> StreetBoard::feet() const {
+    const float apart = WIDE_POST_SHARE * size.width;
+    return {across(middle() + apart), across(middle() - apart)};
+}
+float StreetBoard::bottom() const {
+    return base + ROADSIDE_BOTTOM;
+}
+int arrowDeg(Point travel, Point up) {
+    const auto deg = float(std::atan2(dot(left(travel), up), dot(travel, up)) / rad);
+    const float held = clamp(deg, -ARROW_MAX_DEG, ARROW_MAX_DEG);
+    return int(std::floor(held / ARROW_STEP_DEG + .5f) * ARROW_STEP_DEG);
+}
+Point rampHeading(const DeckEntrance& entrance) {
+    // Anticlockwise from east; z runs south.
+    return {std::cos(entrance.heading), -std::sin(entrance.heading)};
+}
+std::optional<Match> walkBack(const Graph& graph, Step from, float room, float back) {
+    auto step = from;
+    float before = back;
+    // Streets are counted from junction to junction, as the Web's segments: the graph cuts each into
+    // pieces of some 18 m, and WALK_SEGMENTS of those would never reach a 予告.
+    for (int street = 0; street < int(WALK_SEGMENTS);) {
+        const auto& road = graph.roads[size_t(step.edge)];
+        const auto travel = road.direction(step.sign);
+        if (before <= room)
+            return Match{step, road.start(step.sign) + travel * (room - before)};
+        before -= room;
+        const auto& legs = graph.nodes[size_t(road.endNode(-step.sign))].out;
+        const bool isBend = legs.size() == 2;
+        Step next;
+        float best = STRAIGHT_ON;
+        for (const auto leg : legs) {
+            const auto& other = graph.roads[size_t(leg.edge)];
+            const bool open = leg.edge != step.edge && isStreet(other) && other.lanes(-leg.sign) > 0;
+            if (!open)
+                continue;
+            const float straight = dot(other.direction(-leg.sign), travel);
+            // A bend of the same street is followed however sharp it is.
+            const bool onward = isBend || straight >= best;
+            if (!onward)
+                continue;
+            best = straight;
+            next = {leg.edge, -leg.sign};
+        }
+        if (!next)
+            return {};
+        step = next;
+        room = graph.roads[size_t(step.edge)].length();
+        street += int(!isBend);
+    }
+    return {};
+}
+vector<StreetBoard> planStreetBoards(const City& city, Room room) {
+    Siting site(city, std::move(room));
+    for (const auto& entrance : city.decks.entrances)
+        site.plan(entrance);
+    return site.take();
+}
+} // namespace tokyo::entrance
