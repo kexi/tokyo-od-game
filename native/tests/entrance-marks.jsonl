@@ -1,0 +1,12 @@
+{"op":"start"}
+{"op":"configure","traffic":false,"time":"day","weekday":1}
+{"op":"warp","lat":35.6534112,"lon":139.7498822,"bearing":90,"layer":"expressway","requestId":"shibakoen"}
+{"op":"expect","path":"/road/deck","eq":true}
+{"op":"inspect","entranceAudit":true,"limit":1,"requestId":"shibakoen-marks"}
+{"op":"warp","lat":35.6632505,"lon":139.7627599,"bearing":240,"layer":"expressway","requestId":"shiodome"}
+{"op":"expect","path":"/road/deck","eq":true}
+{"op":"inspect","entranceAudit":true,"limit":1,"requestId":"shiodome-marks"}
+{"op":"warp","lat":35.6334763,"lon":139.778439,"bearing":326,"layer":"expressway","requestId":"daiba"}
+{"op":"expect","path":"/road/deck","eq":true}
+{"op":"inspect","entranceAudit":true,"limit":1,"requestId":"daiba-marks"}
+{"op":"shutdown"}

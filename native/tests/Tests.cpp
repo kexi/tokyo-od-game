@@ -4215,6 +4215,7 @@ int main(int argc, char** argv) try {
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);
     checkDeckCuts(catalog);
+    checkEntrance(catalog, assets.textures);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     checkTideApi(catalog);

@@ -151,6 +151,34 @@
       "enum": ["start", "end"],
       "description": "Which end of the run: an entrance ramp's start or an exit ramp's end."
     },
+    "paving": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Blocks of the 立入防止カラー舗装 at an entrance's mouth (entrance_marks_planned)."
+    },
+    "roadText": {
+      "type": "boolean",
+      "description": "Whether 「ETC」 is on the lane before an entrance's gate (entrance_marks_planned)."
+    },
+    "boards": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Boards on the walls at an entrance's mouth (entrance_marks_planned)."
+    },
+    "gate": {
+      "type": "boolean",
+      "description": "Whether an ETC gate stands on the entrance's ramp (entrance_marks_planned)."
+    },
+    "atBooth": {
+      "type": "boolean",
+      "description": "The gate stands at an OSM 料金所 on the ramp, not in the assumed range (entrance_marks_planned)."
+    },
+    "d": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Metres up the ramp from its mouth to the gate (entrance_marks_planned)."
+    },
     "feet": {
       "type": "integer",
       "minimum": 0,
@@ -1290,6 +1318,10 @@
     {
       "properties": { "event": { "enum": ["buildings_cut_above_deck"] }, "level": { "const": "info" } },
       "required": ["features", "points", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["entrance_marks_planned"] }, "level": { "const": "info" } },
+      "required": ["run", "paving", "roadText", "boards", "gate", "durationUs"]
     },
     {
       "properties": { "event": { "enum": ["ramp_unattached"] }, "level": { "const": "info" } },

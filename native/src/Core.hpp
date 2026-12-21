@@ -225,5 +225,7 @@ struct Picture {
     explicit operator bool() const { return width > 0 && height > 0 && !rgba.empty(); }
 };
 Picture decodeImage(std::span<const uint8_t> data, int side = 0);
+// The region `px` (x, y from the top left, width, height) of a picture, drawn over `side` × `side`.
+Picture cropImage(const Picture& image, const std::array<int, 4>& px, int side);
 void writeImage(const fs::path& file, const Picture& image);
 } // namespace tokyo
