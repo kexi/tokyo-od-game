@@ -22,7 +22,7 @@ export const ja = {
   "title.aiCached":
     "ダウンロード済みのモデルを使います（再ダウンロード不要）。端末内で動き、会話は外部に送信されません。",
   "title.aiUnsupported": "この端末では会話 AI を使えません（{reason}）。定型応答で話せます。",
-  "title.voiceOption": "歩行者の声（日本語 sanoTTS-jp・約6MB）",
+  "title.voiceOption": "歩行者の声（日本語 chibi-tts・約10MB）",
   "title.godModeNote":
     "違反しても記録されず、パトカーに追われません。あとから設定 › 遊び方で切り替えられます。",
   "title.start": "スタート",
@@ -1518,7 +1518,7 @@ export const ja = {
   "talk.aiEnable": "会話 AI（Gemma 4）を使う",
   "talk.aiCancel": "ダウンロードを中止",
   "talk.voiceToggle": "音声で話す",
-  "talk.voiceToggleTitle": "選んだ言語で話します（日本語 sanoTTS-jp、英語・中国語 sanoTTS）",
+  "talk.voiceToggleTitle": "選んだ言語で話します（日本語 chibi-tts、英語・中国語 sanoTTS）",
   "talk.partnerSub": "{age}・{role}（{place}）",
   "talk.age": "{n}代",
   "talk.role.office": "会社員",
