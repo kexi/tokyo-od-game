@@ -63,6 +63,8 @@ export type Observation = {
 export const VISIBILITY = { clear: 25000, rain: 4000 };
 /** Scale height (m) of the haze under a clear sky and a full overcast (the cloud's share between). */
 export const HAZE_HEIGHT = { dry: 1100, overcast: 2500 };
+/** Share of the far ground's reach from which the linear floor starts to cover it (whole at the reach). */
+export const FLOOR_FROM = 0.75;
 
 const RAIN_DROPS = 5000;
 const RAIN_BOX = 90;
@@ -360,7 +362,7 @@ export class Environment {
     // The linear ramp only hides the end of the drawn world, the far ground's (≥ 31 km); the haze is
     // atmosphere.ts. Why not at the streamed world's end (2.2–4.2 km) as before: the far skyline and
     // ground carry on past it, and the ramp painted the town in front of them fog-coloured.
-    this.fog.near = FAR_GROUND_REACH * 0.75;
+    this.fog.near = FAR_GROUND_REACH * FLOOR_FROM;
     this.fog.far = FAR_GROUND_REACH;
     const extinction = extinctionFor(this.visibility(raining));
     const isExtinctionSet = this.extinction > 0 && !isFirstOrReplay;

@@ -151,8 +151,9 @@ string timeLabel(float hour) {
 vector<string> creditLines(const Catalog& catalog) {
     vector<string> sources = {
         "TOKYO OPEN DRIVE   © Kei Nakayama   /   MIT License",
-        "国土地理院　地理院タイル（標高タイル・ベクトルタイル提供実験、出発地の地図と広域地図の標準地図）　"
-        "https://maps.gsi.go.jp/development/ichiran.html",
+        "国土地理院　地理院タイル（" + string(rules::far::PHOTO_NAME) +
+            "・標高タイル・ベクトルタイル提供実験、出発地の地図と広域地図の標準地図）　"
+            "https://maps.gsi.go.jp/development/ichiran.html",
         "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
         "LOD2　https://www.mlit.go.jp/plateau/",
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",

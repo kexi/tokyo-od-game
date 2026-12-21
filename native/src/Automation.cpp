@@ -1290,8 +1290,14 @@ void Automation::prepareRenderer() {
     const bool upload = !renderer || !scene || scene->coverage.empty();
     if (!renderer)
         renderer = std::make_unique<Renderer>(catalog);
+    // Only here: a run without pictures never asks for the far ground.
+    const auto ground = upload && stream ? stream->far(city->center) : nullptr;
+    // A scene built for an audit has no rim to meet the far ground at.
+    const bool lacksRim = upload && scene && ground;
+    if (lacksRim)
+        scene.reset();
     if (!scene)
-        scene = std::make_unique<Scene>(*city, catalog, renderer->materials());
+        scene = std::make_unique<Scene>(*city, catalog, renderer->materials(), Scene::Usage::Render, ground);
     if (upload) {
         scene->prepareLighting(*city, catalog);
         renderer->setScene(*scene);

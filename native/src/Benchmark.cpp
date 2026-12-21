@@ -100,13 +100,15 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     const auto opt = options(args, int(catalog.starts.size()));
     const Point center = catalog.starts.at(opt.start).p;
     Survey survey;
+    std::shared_ptr<const far::FarGround> ground;
     if (!opt.tiles.empty()) {
         Stream stream(catalog, opt.tiles, true);
         survey = stream.load(center);
+        ground = stream.far(center);
     }
     const City city(catalog, center, std::move(survey), 780, 1);
     Renderer renderer(catalog, opt.mode);
-    const Scene scene(city, catalog, renderer.materials());
+    const Scene scene(city, catalog, renderer.materials(), Scene::Usage::Render, ground);
     renderer.setScene(scene);
     Game game(catalog, city);
     game.action(Action::Start);
@@ -177,7 +179,8 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                             {"tableWrites", histogram(results, &FrameStats::tableWrites)},
                             {"instanceBytes", histogram(results, &FrameStats::instanceBytes)},
                             {"glassPasses", histogram(results, &FrameStats::glassPasses)},
-                            {"farLightSlots", histogram(results, &FrameStats::farLightSlots)}};
+                            {"farLightSlots", histogram(results, &FrameStats::farLightSlots)},
+                            {"farGroundTiles", histogram(results, &FrameStats::farGroundTiles)}};
     Json result = {{"traceId", Trace::id()},
                    {"build", Trace::build()},
                    {"preset", opt.preset},
@@ -259,10 +262,15 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     const auto opt = options(args, int(catalog.starts.size()));
     const Point center = catalog.starts.at(opt.start).p;
     Survey survey;
+    // The horizon's cases stand on the made-up ring where no saved one is given, so they run offline too.
+    std::shared_ptr<const far::FarGround> ground;
     if (!opt.tiles.empty()) {
         Stream stream(catalog, opt.tiles, true);
         survey = stream.load(center);
+        ground = stream.far(center);
     }
+    if (!ground)
+        ground = far::patternGround(center);
     const City city(catalog, center, std::move(survey), 780, 1);
     Renderer direct(catalog, RenderMode::Direct), metal(catalog, RenderMode::Metal4);
     Scene scene(city, catalog, metal.materials());
@@ -290,15 +298,28 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // same ghosts, its five frames settling at 60 Hz from none (the flare off) as lensFlare.ts settles
     // them, so both paths blend the reading across frames alike. The added views go last, so the
     // sizes and the scene swap (by index) stay where they were; "high-tide" follows "flare". "farlights"
-    // looks north from 150 m above the car at night, over the city to the far traffic's lights.
-    const Shot cases[] = {{"day", 0, 1, 0, true},         {"night", 0, 3, 0, false, "low"},
-                          {"cabin", 1, 3, 2, true},       {"cabin-day", 1, 1, 0, false},
-                          {"overhead", 3, 1, 0, true},    {"bonnet", 2, 2, 1, false},
-                          {"far", 4, 0, 1, true},         {"back", 0, 3, 2, true},
-                          {"restore", 0, 1, 0, true},     {"sidewalk", 0, 2, 2, false, "off"},
-                          {"bare-trees", 4, 1, 0, false}, {"speed", 1, 3, 0, false},
-                          {"flare", 0, 0, 0, false},      {"high-tide", 3, 2, 0, false},
-                          {"farlights", 0, 3, 0, false}};
+    // looks north from 150 m above the car at night, over the city to the far traffic's lights. The
+    // "horizon" cases are the same view south-east over the ground to the horizon, by day, at night and in
+    // the rain, in a scene of its own: the thin haze and the ground's mesh, photos, sea and glow.
+    const Shot cases[] = {{"day", 0, 1, 0, true},
+                          {"night", 0, 3, 0, false, "low"},
+                          {"cabin", 1, 3, 2, true},
+                          {"cabin-day", 1, 1, 0, false},
+                          {"overhead", 3, 1, 0, true},
+                          {"bonnet", 2, 2, 1, false},
+                          {"far", 4, 0, 1, true},
+                          {"back", 0, 3, 2, true},
+                          {"restore", 0, 1, 0, true},
+                          {"sidewalk", 0, 2, 2, false, "off"},
+                          {"bare-trees", 4, 1, 0, false},
+                          {"speed", 1, 3, 0, false},
+                          {"flare", 0, 0, 0, false},
+                          {"high-tide", 3, 2, 0, false},
+                          {"farlights", 0, 3, 0, false},
+                          {"horizon-day", 0, 1, 0, false},
+                          {"horizon-night", 0, 3, 0, false},
+                          {"horizon-rain", 0, 1, 2, false}};
+    std::optional<Scene> wide;
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -350,11 +371,19 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {{"view",
                         {{"eye", geodetic(eye)}, {"lookAt", geodetic(eye + look * 1000.f)}, {"fov", fov}}}});
         }
-        const bool overFar = shot.name == "farlights";
+        const bool overGround = shot.name.starts_with("horizon");
+        if (overGround && !wide) {
+            wide.emplace(city, catalog, metal.materials(), Scene::Usage::Render, ground);
+            direct.setScene(*wide);
+            metal.setScene(*wide);
+        }
+        const Scene& drawn = overGround ? *wide : scene;
+        const bool overFar = shot.name == "farlights" || overGround;
         if (overFar) {
             const F3 eye = xyz(frame.car.p, city.surfaceHeight(frame.car.p) + 150);
-            // North, away from the bay: the most of the lit roads.
-            const Point north = frame.car.p + Point{0, -2000};
+            // North, away from the bay: the most of the lit roads. South-east for the ground, where land
+            // and sea meet.
+            const Point north = frame.car.p + (overGround ? Point{1400, 1400} : Point{0, -2000});
             frameView(frame, city, width, height,
                       {{"view",
                         {{"eye", geodetic(eye)},
@@ -400,16 +429,16 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                 auto unlit = frame;
                 unlit.effects.lensFlare = optics::flareIndex("off");
                 unlit.flareSettle = 1;
-                renderer.draw(scene, city, unlit, width, height);
+                renderer.draw(drawn, city, unlit, width, height);
             }
             for (int i = 0; i < 4; ++i) {
                 auto pending = renderer.hud(ui, game, width, height);
-                renderer.draw(scene, city, frame, width, height, &pending);
+                renderer.draw(drawn, city, frame, width, height, &pending);
             }
             Hud overlay;
             if (shot.hud)
                 overlay = renderer.hud(ui, game, width, height);
-            return renderer.draw(scene, city, frame, width, height, shot.hud ? &overlay : nullptr, true);
+            return renderer.draw(drawn, city, frame, width, height, shot.hud ? &overlay : nullptr, true);
         };
         const auto reference = render(direct);
         const auto image = render(metal);
@@ -419,14 +448,17 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto flare = optics::flareFor(frame, width, height);
         const auto expectedPasses =
             uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom), flare.ghosts > 0));
-        const auto farSlots = uint64_t(far::drawnSlots(scene.farLights, frame.far));
-        const bool farLights =
-            gpu.farLightSlots == farSlots && cpu.farLightSlots == farSlots && (!overFar || farSlots > 0);
+        const auto farSlots = uint64_t(far::drawnSlots(drawn.farLights, frame.far));
+        const bool lampsUp = frame.far.lit > 0;
+        const bool farLights = gpu.farLightSlots == farSlots && cpu.farLightSlots == farSlots &&
+                               (!overFar || !lampsUp || farSlots > 0);
+        const auto groundTiles = overGround ? uint64_t(ground->tiles()) : 0;
+        const bool farGround = gpu.farGroundTiles == groundTiles && cpu.farGroundTiles == groundTiles;
         const bool pipeline =
-            farLights && cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
-            gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 && gpu.visible <= gpu.candidates &&
-            gpu.indexedDraws >= gpu.visible && gpu.bindings < cpu.bindings && gpu.triangles > 0 &&
-            gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses &&
+            farLights && farGround && cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 &&
+            gpu.copiedBytes == 0 && gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
+            gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible && gpu.bindings < cpu.bindings &&
+            gpu.triangles > 0 && gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses &&
             gpu.glassPasses == cpu.glassPasses && gpu.glassPasses == uint64_t(glassWet(frame));
         // Lost traffic in a side mirror affects only a small part of a 1080p
         // frame. Keep the 8-level channel tolerance for subpixel edges.
@@ -458,7 +490,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {"indexedDraws", gpu.indexedDraws},
                       {"directIndexedDraws", cpu.draws},
                       {"farLightSlots", gpu.farLightSlots},
-                      {"directFarLightSlots", cpu.farLightSlots}};
+                      {"directFarLightSlots", cpu.farLightSlots},
+                      {"farGroundTiles", gpu.farGroundTiles},
+                      {"directFarGroundTiles", cpu.farGroundTiles}};
         log("renderer_comparison", entry);
         entry["traceId"] = Trace::id();
         entry["ok"] = pipeline && !visibleChange && blurred && sunAgrees;

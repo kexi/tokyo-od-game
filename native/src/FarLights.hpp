@@ -93,8 +93,14 @@ struct SlotCount {
     // Paths whose box reaches within `reach` of the centre (the ones whose places were looked at).
     int paths = 0;
 };
-// The ground's height (T.P. m) at a point, or none where it is not loaded.
-using GroundAt = std::function<std::optional<float>(Point)>;
+// The drawn ground at a point: its height (T.P. m) and the share of the far ground's carpet it is raised by
+// over that (FarGround::raisedAt; 0 on the city's own ground, whose height alone converts).
+struct Standing {
+    float height = 0, raised = 0;
+    Standing(float h, float share = 0) : height(h), raised(share) {}
+};
+// The ground there, or none where it is not loaded.
+using GroundAt = std::function<std::optional<Standing>(Point)>;
 // The lanes' slots within `reach` metres of `centre`, SLOT_FLOATS floats each (p0, p1, p2 in the city's
 // metres, then seed, slot, ends, kind), written into `out` until it is full (the rest counted as dropped).
 SlotCount laySlots(std::span<const LightPath> paths, Geo centre, double reach, const GroundAt& ground,
@@ -164,6 +170,11 @@ Haze hazeFor(bool raining);
 // The share of a light's radiance that comes through it from `away` metres off, `rise` above an eye at
 // `eyeHeight`.
 float lightThrough(const Haze& haze, float eyeHeight, float rise, float away);
+// Its optical depth on the way (atmosphere.ts opticalDepth).
+float opticalDepth(const Haze& haze, float eyeHeight, float rise, float away);
+// atmosphere.ts hazeCover: how much of the haze's colour covers a surface behind that depth, for the linear
+// floor's factor and the surface's brightness over the haze's (Drive.metal hazed's curve, for the tests).
+float hazeCover(float depth, float floorFactor, float brightness);
 
 // How far the lights are drawn (m from the player): the setting's reach, but no farther than the slots
 // were laid (farLights.ts update). The Mac's scene stays round its old centre while its next one is

@@ -167,6 +167,7 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - 統計: `FrameStats.postPasses`（探り・連鎖・isolate・compose の数。高 11、低 9、なし 2、夜に灯りのゴーストがあると +1）。画質から計算した値ではなく、各経路が全画面パスを描くところで数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中。resolve は含めない）。draws と executions には数えない（空と resolve も数えていない）。Metal 4 の `bindings` には表を設定した回数として足す。タイムスタンプは既存の「post」区間に全部入り、数は変えていない。
 - `just check-renderers` の 10 ケース（10b で speed、10c で flare を足して 12）は、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
 - 10e で遠くの車の光を街のパスの最後に足した（[夜に遠くを流れる車の光](far-lights.md) の「Mac 版」）。`farlights` を足して 15 ケースになり、夜のケースはどれも灯りが入る。比較の述語に「farLightSlots が両経路で等しく、`far::drawnSlots` とも等しい」を足した。`--benchmark` は `--far-lights full|simple|off`。
+- 10f で街と遠くの車の光の間に地平までの地面を 1 回描く（[遠景](far-skyline.md) の「Mac 版」）。`horizon-day`・`horizon-night`・`horizon-rain` を足して 18 ケースになり、比較の述語に「farGroundTiles が両経路で等しく、地面のある場面だけ 25」を足した。Metal 4 は灯りと同じく専用の表に持ち替え、ICB は使わない（executions の上限 9 は変わらない）。`--benchmark --tiles` は記録に遠い地面があれば描く。
 - `--benchmark` に `--bloom high|low|off` を足した（report の `bloom`）。測った費用は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」。
 - capture の `measure`（矩形ごとの平均輝度・最大輝度・平均 RGB・隣の画素との差 `detail`・表示値のしきい値以上の割合 `shareAbove`）は 8 bit の画像を CPU で数える。GPU のフレーム内では測らないので、後段の HUD も含む（測るときは `hud: false`）。
 

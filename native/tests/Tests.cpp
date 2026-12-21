@@ -8,6 +8,7 @@
 #include "Expressway.hpp"
 #include "ExpresswayMesh.hpp"
 #include "FacadeRules.hpp"
+#include "Fetch.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
 #include "GuideArt.hpp"
@@ -127,7 +128,7 @@ void checkOptics(const fs::path& root) {
     }();
     for (const char* anchor :
          {"float3(1.13,1.13,1.09),g.sun.w)*(1.25",
-          "sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))",
+          "sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+disc*sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))",
           "constant float3 sunTint=float3(1,.76,.52);", "constant float sunDisc=16.;",
           "horizon=mix(float3(.036,.048,.083)", "float3(1.,.96,.79)*(.07+v.lights.x*5.)",
           "float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8)", "g.sky.y*(.91+.68*(1.-g.sun.w)",
@@ -2547,6 +2548,260 @@ void checkFarLights(const Catalog& catalog) {
     require(fair > 0 && wet > fair && wet < 1,
             "far lights: at dusk they are half up, and rain has them on sooner");
 }
+// The ground to the horizon (tests/farCity.test.ts and the Mac's own flat world): the ring, its heights and
+// sea, the triangles read back, the carpet, the curve, the haze over it and the lights on it.
+void checkFarGround(const Catalog& catalog, const City& city) {
+    using namespace farcheck;
+    using far::FarGround;
+    constexpr int size = 256;
+    const float sea = std::numeric_limits<float>::quiet_NaN();
+    const auto tileOf = [&](auto value) {
+        vector<float> samples;
+        for (int j = 0; j < size; ++j)
+            for (int i = 0; i < size; ++i)
+                samples.push_back(value(i, j));
+        return samples;
+    };
+    {
+        const auto west = tileOf([](int i, int) { return float(i) * .1f; });
+        const auto east = tileOf([](int i, int) { return 25.6f + float(i) * .1f; });
+        bool meets = true;
+        for (const double y : {0., 37.5, 128., 255.})
+            meets &=
+                near(far::sampleDem(west, 256, y, &east).height, far::sampleDem(east, 0, y).height, 1e-4);
+        require(meets, "far ground: a tile's edge reads its neighbour's first pixel, so they meet");
+        const auto bay = tileOf([&](int i, int) { return i < 128 ? 4.f : sea; });
+        const auto wet = far::sampleDem(bay, 200, 100), dry = far::sampleDem(bay, 20, 100);
+        require(wet.height == rule::SEA_LEVEL && wet.sea == 1 && dry.height == 4 && dry.sea == 0,
+                "far ground: no height is the sea, at SEA_LEVEL");
+    }
+    const Point centre = project(139.586, 35.75);
+    const Tile middle = Tile::at(centre, rule::GROUND_ZOOM);
+    require(far::heightTiles(middle).size() == 36 && far::photoTiles(middle).size() == 25,
+            "far ground: 25 tiles, their heights with the east and south neighbours' 36");
+    require(far::hazeReach() > 31000 && far::hazeReach() > float(rule::REACH_M::full),
+            "far ground: the haze's floor ends past 31 km, beyond the lights' reach");
+    // Every tile its own height at each pixel, so a wrong neighbour shows as a step.
+    const auto plain = [&](Tile tile) {
+        return tileOf([&](int i, int j) {
+            const auto p = tile.point(double(i) / size, double(j) / size) - centre;
+            return p.x > 6000 && p.z > 2000 ? sea : 20 + p.x * .001f - p.z * .002f;
+        });
+    };
+    std::map<string, vector<float>> tiles;
+    for (const auto& tile : far::heightTiles(middle))
+        tiles[tile.key()] = plain(tile);
+    const auto heights = [&](Tile tile) {
+        const auto it = tiles.find(tile.key());
+        return it == tiles.end() ? nullptr : &it->second;
+    };
+    const auto noPhoto = [](Tile) { return Picture{}; };
+    const auto ground = far::buildFarGround(middle, heights, noPhoto);
+    require(ground && ground->triangles() == 25u * 32 * 32 * 2 && ground->photos == 0 &&
+                ground->photo.rgba.front() == ground->photo.rgba[1] && ground->photo.rgba.front() == 118,
+            "far ground: 25 tiles of 32 by 32 cells, the Web's grey land where a photo is missing");
+    {
+        // Each photo its own shade, the last tile's missing.
+        const auto own = far::photoTiles(middle);
+        const auto shaded = far::buildFarGround(middle, heights, [&](Tile tile) {
+            const auto index = std::find(own.begin(), own.end(), tile) - own.begin();
+            return index == 24 ? Picture{}
+                               : Picture{size, size, Bytes(size_t(size) * size * 4, uint8_t(index * 5))};
+        });
+        bool placed = shaded && shaded->photos == 24 && shaded->photo.width == 5 * size;
+        for (int i = 0; placed && i < 25; ++i) {
+            const size_t x = size_t(i % 5) * size, y = size_t(i / 5) * size;
+            const auto shade = [&](size_t px, size_t py) {
+                return shaded->photo.rgba[((y + py) * shaded->photo.width + x + px) * 4];
+            };
+            const int expected = i == 24 ? 118 : i * 5;
+            placed &= shade(0, 0) == expected && shade(size - 1, size - 1) == expected;
+        }
+        require(placed, "far ground: the photos lie side by side in one picture as their tiles do");
+    }
+    {
+        std::map<std::pair<long, long>, float> seen;
+        bool whole = true;
+        for (const auto& v : ground->vertices) {
+            const auto [it, added] = seen.try_emplace({std::lround(v.x), std::lround(v.z)}, v.y);
+            whole &= added || it->second == v.y;
+        }
+        require(whole && seen.size() == size_t(FarGround::line) * FarGround::line,
+                "far ground: tiles share their edges' vertices, height and all, so no crack opens");
+    }
+    // Read back inside a triangle of either half: the plane the fragments are drawn on.
+    {
+        bool reads = true;
+        for (size_t i = 0; i < ground->indices.size(); i += 6111) {
+            const size_t t = i - i % 3;
+            const auto &a = ground->vertices[ground->indices[t]],
+                       &b = ground->vertices[ground->indices[t + 1]],
+                       &c = ground->vertices[ground->indices[t + 2]];
+            const Point inside{a.x * .5f + b.x * .3f + c.x * .2f, a.z * .5f + b.z * .3f + c.z * .2f};
+            const auto height = ground->heightAt(inside);
+            reads &= height && near(*height, a.y * .5f + b.y * .3f + c.y * .2f, .02);
+        }
+        require(reads, "far ground: heightAt is the drawn triangles' own height");
+        require(!ground->heightAt(centre + Point{90000, 0}), "far ground: none beyond the ring");
+    }
+    require(ground->raisedAt(centre + Point{0, -1000}, centre) == 0 &&
+                near(ground->raisedAt(centre + Point{0, -4000}, centre), 1, 1e-4) &&
+                ground->raisedAt(centre + Point{12000, 9000}, centre) == 0 &&
+                near(ground->drawnAt(centre + Point{0, -4000}, centre),
+                     *ground->heightAt(centre + Point{0, -4000}) + rule::CARPET, 1e-3),
+            "far ground: the land is up by CARPET past the city's buildings, the sea and the city are not");
+    require(near(far::curveDrop(18000), 18000. * 18000 / (2 * rule::EARTH_M), .01) &&
+                near(far::curveDrop(18000), 25.4, .1),
+            "far ground: 18 km off it lies some 25 m under the eye's level, d²/2R");
+    {
+        // The middle tile's west edge at its middle height; a place `out` metres past it.
+        const auto past = [&](float out) { return middle.point(0, .5) - Point{out, 0}; };
+        require(ground->serves(past(-10)) && ground->serves(past(900)) && !ground->serves(past(1200)) &&
+                    !ground->serves(past(14000)),
+                "far ground: a car that crosses a tile's edge and back keeps its ring, one that goes on gets "
+                "the next");
+    }
+    tiles.erase(middle.offset(2, -1).key());
+    require(!far::buildFarGround(middle, heights, noPhoto),
+            "far ground: without one of its own tiles there is none, not one with a hole");
+    require(decodeFarTerrain({}).size() == size_t(size) * size && std::isnan(decodeFarTerrain({}).front()),
+            "far ground: a tile the server does not have is open sea");
+    // The city's own ground: the far one leaves exactly its cells empty, which hold all of its buildings'
+    // surroundings to 1,336 m.
+    {
+        bool exact = true;
+        for (int x = -1900; x <= 1900; x += 61)
+            for (int z = -1900; z <= 1900; z += 61) {
+                const Point p = centre + Point{float(x), float(z)};
+                const auto cell = far::NearGround::cellOf(centre, p);
+                const float gap = std::hypot(float(cell.x) * 144, float(cell.z) * 144);
+                exact &= far::NearGround::covers(centre, p) == (gap <= 1540);
+                exact &= length(p - centre) > 1336 || far::NearGround::covers(centre, p);
+            }
+        require(exact, "far ground: it starts where the city's own cells end");
+    }
+    // The haze (tests/farCity.test.ts): Beer–Lambert over a dark wall, a light that keeps 4 % through any
+    // depth, all haze at the end; and the clear day's 25 km covers a kilometre by some 15 %.
+    {
+        bool beer = true;
+        for (const float depth : {.1f, 1.f, 3.f, 8.f})
+            beer &= near(far::hazeCover(depth, 0, .5f), 1 - std::exp(-depth), 1e-6);
+        require(beer && 1 - far::hazeCover(7.4f, 0, 1.3f / .11f) > rule::LIGHT_FLOOR * .99f &&
+                    far::hazeCover(7.4f, 1, 20) == 1,
+                "far ground: the haze covers as the Web's does, dark walls whole and lights but for 4 %");
+        const auto clear = far::hazeFor(false), rain = far::hazeFor(true);
+        const float kilometre = far::hazeCover(far::opticalDepth(clear, 0, 0, 1000), 0, .5f);
+        const float wet = far::hazeCover(far::opticalDepth(rain, 0, 0, 1000), 0, .5f);
+        require(near(kilometre, 1 - std::exp(-3.912 / 25), 1e-4) && wet > 3 * kilometre && wet < .7f,
+                "far ground: a clear kilometre is covered by a seventh, a rainy one by over half");
+    }
+    // The lights over the raised ground (tests/farLights.test.ts): a street goes up with it, a low deck by
+    // what the ground would stand over it, a high one not at all, and none over the city's own ground.
+    {
+        const auto liftOf = [&](float deckOver, float raised) {
+            auto path = far::streetPaths({road()}).front();
+            path.heights.assign(path.cum.size(), 10.f);
+            const auto laid =
+                lay({path}, 8000, [&](Point) { return std::optional(far::Standing{10 - deckOver, raised}); });
+            return laid.slots.at(0).p[0].y - 10 - rule::LAMP_HEIGHT;
+        };
+        const auto street =
+            lay(far::streetPaths({road()}), 8000, [](Point) { return std::optional(far::Standing{12, 1}); });
+        require(near(street.slots.at(0).p[0].y, 12 + rule::CARPET + rule::LAMP_HEIGHT, 1e-4) &&
+                    near(liftOf(8, 1), rule::CARPET - 8, 1e-4) && near(liftOf(40, 1), 0, 1e-4) &&
+                    near(liftOf(8, 0), 0, 1e-4) && near(liftOf(-5, 0), 0, 1e-4),
+                "far ground: its lights stand on it, a low deck's over it and a high deck's at their own");
+    }
+    // The shader's numbers: what the culling's 256-byte views leave room for, and the air they name.
+    require(far::airIndex(false, true) == 0 && far::airIndex(true, false) == 1 &&
+                far::airIndex(true, true) == 2 &&
+                far::shaderPrefix().find("#define AIR_RAIN float4(") != string::npos,
+            "far ground: the old fog without it, the thin air of the weather with it");
+    // A scene round it: its lights lie on it, and the city's ground closes on it with a rim.
+    {
+        const auto around = far::patternGround(city.center);
+        const auto materials = Assets(catalog).textures;
+        const Scene bare(city, catalog, materials, Scene::Usage::Render),
+            wide(city, catalog, materials, Scene::Usage::Render, around);
+        const auto& slots = wide.farLights.slots;
+        int onGround = 0, over = 0;
+        for (size_t i = 0; i < slots.size(); i += size_t(rule::SLOT_FLOATS)) {
+            const Point p{slots[i], slots[i + 2]};
+            const bool street = slots[i + rule::SLOT_kind] == 0;
+            if (!street || far::NearGround::covers(city.center, p))
+                continue;
+            ++over;
+            const float above = slots[i + 1] - around->drawnAt(p, city.center) - rule::LAMP_HEIGHT;
+            // The lane lies metres beside the line whose height it takes; a bridge its layer over that.
+            onGround += above > -.5f ? 1 : 0;
+        }
+        require(over > 1000 && onGround > over * 99 / 100,
+                "far ground: the scene's street lights beyond the city stand on it, not in it");
+        size_t bareTriangles = 0, wideTriangles = 0;
+        for (const auto& chunk : bare.chunks)
+            bareTriangles += chunk.mesh.indices.size();
+        for (const auto& chunk : wide.chunks)
+            wideTriangles += chunk.mesh.indices.size();
+        require(wideTriangles > bareTriangles && !bare.farGround && wide.farGround == around,
+                "far ground: with it the city closes on it and draws every building loaded");
+    }
+}
+// A recording made before the far ground still loads its city, and is drawn without it.
+void checkFarStreamReplay(const Catalog& catalog) {
+    const auto folder = fs::temp_directory_path() / ("far-ground-" + Trace::id());
+    fs::create_directories(folder);
+    Stream replay(catalog, folder, true);
+    require(!replay.far({}) && !replay.far({}) && !replay.farHeld({}) && !replay.farCurrent({}),
+            "far ground: none from a recording without its tiles");
+    fs::remove_all(folder);
+}
+// A recording with the ring's tiles is drawn with it: the addresses read from config.ts, the GSI's height
+// PNG and the photo decoded, a tile with neither (a 404 is saved as no bytes) sea with the Web's grey, and
+// the ring kept while the place stays within FarGround::STAY_M of its middle tile, by the API's far() as
+// by the desktop's farCurrent().
+void checkFarStreamRing(const Catalog& catalog) {
+    namespace rule = rules::far;
+    const auto folder = fs::temp_directory_path() / ("far-ring-" + Trace::id());
+    const Point centre{};
+    const auto middle = Tile::at(centre, rule::GROUND_ZOOM);
+    const auto sea = middle.offset(far::FarGround::ring, far::FarGround::ring);
+    {
+        const Fetch names(folder);
+        const auto save = [&](const string& url, const Picture& picture) {
+            const auto file = names.snapshot(url);
+            if (picture) {
+                writeImage(file, picture);
+                return;
+            }
+            std::ofstream{file, std::ios::binary};
+        };
+        // 12.34 m as the GSI writes it: 1234 cm in the RGB's 24 bits.
+        Picture height{256, 256, Bytes(size_t(256) * 256 * 4)}, photo = height;
+        for (size_t i = 0; i < height.rgba.size(); i += 4) {
+            const std::array<uint8_t, 4> cm{0, 4, 210, 255}, grey{120, 120, 120, 255};
+            std::copy(cm.begin(), cm.end(), height.rgba.begin() + std::ptrdiff_t(i));
+            std::copy(grey.begin(), grey.end(), photo.rgba.begin() + std::ptrdiff_t(i));
+        }
+        for (const auto& tile : far::heightTiles(middle))
+            save(string(rule::DEM_URL) + tile.url() + rule::DEM_TYPE, tile == sea ? Picture{} : height);
+        for (const auto& tile : far::photoTiles(middle))
+            save(string(rule::PHOTO_URL) + tile.url() + rule::PHOTO_TYPE, tile == sea ? Picture{} : photo);
+    }
+    Stream replay(catalog, folder, true);
+    const auto ring = replay.far(centre);
+    const auto standing = ring ? ring->heightAt(middle.point(.5, .5)) : std::nullopt;
+    require(ring && ring->tiles() == 25 && ring->photos == 24 && ring->middle == middle && standing &&
+                std::abs(*standing - 12.34f) < 1e-3f && replay.far(centre) == ring,
+            "far ground: a recording's 25 height tiles and 24 photos make the ring, fetched once");
+    // Just inside and just outside the margin east of the middle tile, the next tile over either way.
+    const double width = far::tileWidth(rule::GROUND_ZOOM);
+    const auto east = [&](float metres) { return middle.point(1 + double(metres) / width, .5); };
+    const auto inside = east(far::FarGround::STAY_M - 100), outside = east(far::FarGround::STAY_M + 100);
+    require(replay.farCurrent(inside) && replay.far(inside) == ring && !replay.farCurrent(outside) &&
+                replay.farHeld(outside) == ring,
+            "far ground: the ring is kept to STAY_M past its middle tile, and held a tile further");
+    fs::remove_all(folder);
+}
 // The streams' phase is the game's, not the renderer's: the same ticks move the same cars, and they stand
 // still while the lights are out. The scene's layout round the start holds thousands of slots.
 void checkFarStream(const Catalog& catalog, const City& city) {
@@ -2607,7 +2862,7 @@ void checkFarStream(const Catalog& catalog, const City& city) {
             "far lights: they reach no farther than their slots when the player has driven past REBUILD_M");
     // What the shader is given: the frame's streams and the Web's values.
     going.player = {3, 4};
-    const auto u = far::uniformsFor(layout, going, false);
+    const auto u = far::uniformsFor(layout, going, false, false);
     require(u.phase.w == going.phase[3] && u.flow.y == going.fill[1] && u.flow.z == 1 && u.flow.w > 0 &&
                 u.near.x == 3 && u.near.y == 4 && u.near.z == rules::far::NEAR_FADE::from &&
                 u.glare.z == rules::far::LAMP_RADIANCE::head && u.red.w == rules::far::LEAST_SHOWN &&
@@ -4169,6 +4424,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkSettings(catalog, city);
     checkViewSwing(catalog, city);
     checkFarStream(catalog, city);
+    checkFarGround(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
@@ -4250,6 +4506,8 @@ int main(int argc, char** argv) try {
     checkBlur();
     checkFlare();
     checkFarLights(catalog);
+    checkFarStreamReplay(catalog);
+    checkFarStreamRing(catalog);
     checkFarHaze();
     checkProjection();
     checkClosures();

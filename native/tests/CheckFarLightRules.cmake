@@ -69,6 +69,16 @@ refuse(world/atmosphere "LEVEL_RISE = 0.001" "LEVEL_RISE = 1 / 1000")
 refuse(world/atmosphere "1200, 0, 1)" "1200, 0 + 0, 1)")
 refuse(world/environment "clear: 25000" "clear: 25 * 1000")
 refuse(world/environment "overcast: 2500" "overcast: 2500 - 100")
+refuse(world/environment "FLOOR_FROM = 0.75" "FLOOR_FROM = 3 / 4")
+refuse(world/farGround "CARPET = 12" "CARPET = LOW_CITY")
+refuse(world/farGround "seaFull: 0.7" "seaFull: 1 - 0.3")
+refuse(world/farGround "grey: [0.18, 0.18, 0.17]" "grey: [0.18, 0.18]")
+refuse(world/farGround "patchesPerTile: 3" "patchesPerTile: { x: 3 }")
+refuse(world/farGround "EQUATOR_M = 40_075_016.7;" "EQUATOR_M = 40_075 * 1000;")
+refuse(world/farGround "REACH_LAT = 35.68;" "REACH_LAT = 35 + 0.68;")
+refuse(world/farGround "MAX_CONCURRENT_LOADS = 2;" "MAX_CONCURRENT_LOADS = 1 + 1;")
+refuse(world/facade "FAR_DEPTH_PUSH = 1.001" "FAR_DEPTH_PUSH = 1 + 0.001")
+refuse(config "xyz/dem_png/" "xyz/dem10/$")
 
 # The structs C++ fills and the shader reads are written twice: the same names in the same order. Why not
 # leave it to the pictures: with the halogen's and the LED's white swapped they came out within 2 %.
@@ -88,8 +98,20 @@ list(LENGTH cpp count)
 if(NOT count EQUAL 14 OR NOT cpp STREQUAL msl)
     message(FATAL_ERROR "far::LightUniforms and the MSL FarLights differ:\n  ${cpp}\n  ${msl}")
 endif()
-# Optics.hpp asserts SLOT_INFO's order; this is the shader's side of it.
+# The far ground's two: its vertex, packed as ten floats, and its place.
+file(READ "${native}/src/FarGround.hpp" ground)
 file(READ "${native}/src/Drive.metal" shader)
+if(NOT ground MATCHES "struct GroundVertex {\n    float x, y, z, sea, nx, ny, nz, u, v;\n};" OR
+   NOT shader MATCHES "struct FarVertex {\n    packed_float3 point;\n    float sea;\n    packed_float3 normal;\n    packed_float2 uv;\n};")
+    message(FATAL_ERROR "far::GroundVertex and the MSL FarVertex differ")
+endif()
+fields(cpp Optics.hpp GroundUniforms "(F4|simd_uint4)")
+fields(msl Drive.metal FarPlace "(float4|uint4)")
+list(LENGTH cpp count)
+if(NOT count EQUAL 2 OR NOT cpp STREQUAL msl)
+    message(FATAL_ERROR "far::GroundUniforms and the MSL FarPlace differ:\n  ${cpp}\n  ${msl}")
+endif()
+# Optics.hpp asserts SLOT_INFO's order; this is the shader's side of it.
 if(NOT shader MATCHES "struct FarSlot {\n    packed_float3 p0,p1,p2;\n    float seed,slot,ends,kind;\n};")
     message(FATAL_ERROR "The MSL FarSlot does not hold the slot's floats in SLOT_INFO's order")
 endif()

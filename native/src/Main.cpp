@@ -216,6 +216,127 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
         throw std::runtime_error("The far lights show by day, near the player, through a wall or on the "
                                  "cabin, or not through the windscreen");
 }
+// The ground to the horizon (farGround.ts) and the thin haze over it, on the made-up ring, against the same
+// frame without either: from 150 m above the car looking south-east over land and sea. By day the ground
+// 2 to 8 km off stands darker than the old fog that was there, at night it glows warm where the sky's blue
+// showed; at its end it meets the sky without a line; and it is neither under the wheels, where the
+// city has its own ground, nor on the cabin. Without the lights, the bloom and the flare.
+void verifyFarGround(Renderer& renderer, const City& city, const Scene& scene, const Catalog& catalog,
+                     Game& game) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto prefs = game.prefs;
+    const int camera = game.camera;
+    game.prefs.bloom = optics::bloomIndex("off");
+    game.prefs.lensFlare = optics::flareIndex("off");
+    game.prefs.farLights = far::modeIndex("off");
+    const Scene wide(city, catalog, renderer.materials(), Scene::Usage::Render,
+                     far::patternGround(city.center));
+    const tokyo::Point car = game.driver.car.p, ahead = car + tokyo::Point{1400, 1400};
+    const float ground = city.surfaceHeight(car);
+    struct View {
+        F3 eye, at;
+    };
+    uint64_t tiles = 0;
+    // Without a view: from the driver's seat, lifted clear of the buildings.
+    auto shot = [&](const Scene& drawn, float hour, const std::optional<View>& view) {
+        game.prefs.clock = hour;
+        game.prefs.weather = 0;
+        auto frame = game.frame();
+        if (view) {
+            frameView(
+                frame, city, 960, 600,
+                {{"view", {{"eye", geodetic(view->eye)}, {"lookAt", geodetic(view->at)}, {"fov", 50}}}});
+        } else {
+            constexpr float lift = 150;
+            frame.car.height += lift;
+            frame.camera.eye.y += lift;
+            frame.camera.target.y += lift;
+        }
+        auto image = renderer.draw(drawn, city, frame, 960, 600, nullptr, true);
+        tiles = renderer.captureStats().farGroundTiles;
+        return image;
+    };
+    constexpr float night = 21.25f, day = 13;
+    const View over{xyz(car, ground + 150), xyz(ahead, city.surfaceHeight(ahead))};
+    const View down{xyz(car, ground + 40), xyz(car, ground)};
+    const auto pictures = [&](const Scene& drawn) {
+        renderer.setScene(drawn);
+        std::array<Picture, 4> out{
+            shot(drawn, day, over), shot(drawn, night, over), shot(drawn, day, down), {}};
+        game.camera = 1;
+        out[3] = shot(drawn, day, std::nullopt);
+        game.camera = camera;
+        return out;
+    };
+    const auto with = pictures(wide);
+    const auto drawnTiles = tiles;
+    const auto without = pictures(scene);
+    const auto bareTiles = tiles;
+    // The horizon is 4.3° over the middle of a 50° picture (v 0.419). The ground 2 to 8 km off; and a
+    // sliver on either side of the ground's end, some 40 km off and 0.4° under the horizon.
+    const std::array<double, 4> land{0, .44, 1, .49}, under{0, .428, 1, .432}, above{0, .419, 1, .423};
+    const std::array<double, 4> whole{0, 0, 1, 1}, dash{.38, .62, .62, .82};
+    const double dayLuma = measure(with[0], land, 0).meanLuma,
+                 fogLuma = measure(without[0], land, 0).meanLuma;
+    const auto warmth = [&](const Picture& image) {
+        const auto rgb = measure(image, land, 0).meanRgb;
+        return rgb[0] / std::max(rgb[2], 1e-6);
+    };
+    const double glow = warmth(with[1]), sky = warmth(without[1]);
+    const double nightLuma = measure(with[1], land, 0).meanLuma;
+    const auto step = [&](const Picture& image) {
+        return std::abs(measure(image, under, 0).meanLuma - measure(image, above, 0).meanLuma);
+    };
+    const double dayStep = step(with[0]), nightStep = step(with[1]);
+    const double wheelsApart =
+        std::abs(measure(with[2], whole, 0).meanLuma - measure(without[2], whole, 0).meanLuma);
+    const auto differs = [](const Picture& a, const Picture& b, std::array<double, 4> rect) {
+        int count = 0;
+        for (int y = int(rect[1] * a.height); y < int(rect[3] * a.height); ++y)
+            for (int x = int(rect[0] * a.width); x < int(rect[2] * a.width); ++x) {
+                const size_t i = (size_t(y) * a.width + x) * 4;
+                count += std::equal(a.rgba.begin() + i, a.rgba.begin() + i + 3, b.rgba.begin() + i) ? 0 : 1;
+            }
+        return count;
+    };
+    const int dashChange = differs(with[3], without[3], dash),
+              screenChange = differs(with[3], without[3], whole);
+    game.camera = camera;
+    game.prefs = prefs;
+    const auto elapsed = std::chrono::steady_clock::now() - began;
+    log("far_ground_verified",
+        {{"tiles", drawnTiles},
+         {"groundDayLuma", dayLuma},
+         {"groundFogLuma", fogLuma},
+         {"groundWarmth", glow},
+         {"groundSkyWarmth", sky},
+         {"groundNightLuma", nightLuma},
+         {"groundDayStep", dayStep},
+         {"groundNightStep", nightStep},
+         {"groundWheelsApart", wheelsApart},
+         {"groundSeatChanged", dashChange},
+         {"groundWindscreenChanged", screenChange},
+         {"backend", renderer.backend()},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
+    const bool drawn = drawnTiles == uint64_t(wide.farGround->tiles()) && bareTiles == 0;
+    if (!drawn)
+        throw std::runtime_error("The far ground must be drawn whole with a ring and not at all without");
+    // Round what was measured: 0.11 darker by day, warmth 0.73 against the sky's 0.57 and luma 0.31 at
+    // night (under the Web's own glow 0.49).
+    const bool standsOut = fogLuma - dayLuma >= .05 && fogLuma - dayLuma <= .25;
+    const bool glows = glow - sky >= .08 && nightLuma >= .2 && nightLuma <= .4;
+    if (!standsOut || !glows)
+        throw std::runtime_error("The far ground is lost in the haze by day, or its glow at night is out of "
+                                 "range");
+    const bool meetsSky = dayStep <= .012 && nightStep <= .016;
+    if (!meetsSky)
+        throw std::runtime_error("The far ground's end shows as a line against the sky");
+    // 0.014 apart by the haze alone: the old fog left on the city makes it 0, the hole filled 0.04.
+    const bool keepsOwn = wheelsApart >= .005 && wheelsApart <= .03 && dashChange == 0 && screenChange > 0;
+    if (!keepsOwn)
+        throw std::runtime_error("The far ground covers the city's own ground or the cabin, does not show "
+                                 "through the windscreen, or the city keeps the old fog under it");
+}
 int verify(const Catalog& catalog) {
     Renderer renderer(catalog);
     City city(catalog, {});
@@ -545,6 +666,7 @@ int verify(const Catalog& catalog) {
             "Lens flare drawn on the instruments, or the lamps' ghosts missing, drawn for "
             "a lit wall or on the instruments");
     verifyFarLights(renderer, city, scene, game);
+    verifyFarGround(renderer, city, scene, catalog, game);
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},
@@ -555,9 +677,11 @@ int verify(const Catalog& catalog) {
 int preview(const Catalog& catalog, const fs::path& folder, bool online) {
     Renderer renderer(catalog);
     Survey data;
+    std::shared_ptr<const far::FarGround> ground;
     if (online) {
         Stream stream(catalog, folder / "tiles");
         data = stream.load({});
+        ground = stream.far({});
         if (!data.online())
             throw std::runtime_error("No tiles");
     }
@@ -567,7 +691,7 @@ int preview(const Catalog& catalog, const fs::path& folder, bool online) {
     for (int i = 0; i < 210; i++)
         game.update(1.f / 60);
     log("traffic_tested", {{"cars", game.traffic.cars.size()}, {"pedestrians", game.traffic.people.size()}});
-    Scene scene(city, catalog, renderer.materials());
+    Scene scene(city, catalog, renderer.materials(), Scene::Usage::Render, ground);
     renderer.setScene(scene);
     Overlay overlay;
     for (const string look :

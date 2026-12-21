@@ -76,9 +76,11 @@ vector<std::optional<Place>> placesOf(const LightPath& path, Geo centre, double 
         const Point p = project(lon, lat);
         // A deck stands at its own height (T.P., as the Mac's ground is: no ellipsoid to convert to).
         const bool onDeck = !heights.empty();
-        const std::optional<float> height =
-            onDeck ? std::optional<float>(float(heights[v] + (heights[v + 1] - heights[v]) * t)) : ground(p);
-        if (!height) {
+        const auto under = ground(p);
+        const std::optional<float> deck =
+            onDeck ? std::optional<float>(float(heights[v] + (heights[v + 1] - heights[v]) * t))
+                   : std::nullopt;
+        if (!deck && !under) {
             ++total.unplaced;
             places.emplace_back();
             continue;
@@ -87,8 +89,15 @@ vector<std::optional<Place>> placesOf(const LightPath& path, Geo centre, double 
         const double dx = (coords[v * 2 + 2] - coords[v * 2]) * perLon;
         const double dz = -(coords[v * 2 + 3] - coords[v * 2 + 1]) * rule::LAT_M;
         const double len = std::max(1e-6, std::hypot(dx, dz));
-        // Why no raise as the Web's far ground has (CARPET): the Mac draws no far ground to stand over.
-        places.push_back(Place{{p.x, *height + section.lift + rule::LAMP_HEIGHT, p.z},
+        // A street goes up with the far ground; a deck only by what the raised ground would stand over it.
+        // Why here and not in the shader as the Web's: the carpet rises round the city's centre, which the
+        // slots are laid round too, where the Web's follows the player between two layings.
+        const float share = under ? under->raised : 0;
+        const float above = deck && under ? *deck - under->height : 0;
+        const float carpet = rule::CARPET * share;
+        const float raise = clamp(carpet - above, 0.f, carpet);
+        const float height = deck ? *deck : under->height;
+        places.push_back(Place{{p.x, height + raise + section.lift + rule::LAMP_HEIGHT, p.z},
                                Point{float(dz / len), float(-dx / len)},
                                section});
     }
@@ -371,13 +380,22 @@ Haze hazeFor(bool raining) {
     return {rule::VISIBILITY_DEPTH / std::max(rule::LEAST_VISIBILITY, visibility),
             raining ? rule::HAZE_HEIGHT_overcast : rule::HAZE_HEIGHT_dry, rule::HAZE_GROUND};
 }
-float lightThrough(const Haze& haze, float eyeHeight, float rise, float away) {
+float opticalDepth(const Haze& haze, float eyeHeight, float rise, float away) {
     const float k = rise / haze.height;
     const bool level = std::abs(k) <= rule::LEVEL_RISE;
     const float thinning = level ? 1 - k * .5f : (1 - std::exp(-k)) / k;
     const float base = std::exp(-std::max(eyeHeight - haze.ground, 0.f) / haze.height);
-    const float veil = 1 - std::exp(-haze.extinction * away * base * thinning);
+    return haze.extinction * away * base * thinning;
+}
+float lightThrough(const Haze& haze, float eyeHeight, float rise, float away) {
+    const float veil = 1 - std::exp(-opticalDepth(haze, eyeHeight, rise, away));
     return 1 - veil * (1 - rule::LIGHT_FLOOR);
+}
+float hazeCover(float depth, float floorFactor, float brightness) {
+    const float t = saturate((brightness - rule::PIERCE_FROM) / (rule::PIERCE_FULL - rule::PIERCE_FROM));
+    const float through = t * t * (3 - 2 * t);
+    const float veil = (1 - std::exp(-depth)) * (1 - rule::LIGHT_FLOOR * through);
+    return std::max(veil, floorFactor);
 }
 
 float drawnReach(const Layout& layout, const FarFrame& frame) {

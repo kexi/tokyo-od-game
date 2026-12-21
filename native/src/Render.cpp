@@ -10,6 +10,7 @@
 #include <bit>
 #include <chrono>
 #include <cstdlib>
+#include <mutex>
 
 namespace tokyo {
 using namespace gpu;
@@ -191,6 +192,7 @@ struct Renderer::Upload::Data {
     CityBuffers buffers;
     vector<ModelBuffer> chunks;
     Ref<MTL::Buffer> farSlots;
+    std::shared_ptr<const FarGroundBuffers> farGround;
 };
 Renderer::Upload::Upload() : data(std::make_unique<Data>()) {
 }
@@ -238,7 +240,8 @@ struct Renderer::Impl : gpu::Resources {
         auto code = readBytes(catalog.root / "Drive.metal");
         auto options = take(CompileOptions::alloc()->init(), "shader options");
         // The windshield's constants from rainGlass.ts on both paths (CabinRules.cmake).
-        const string constants = rain::glassShaderPrefix;
+        // and the far ground's and its haze's from farGround.ts and atmosphere.ts (FarLightRules.cmake).
+        const string constants = rain::glassShaderPrefix + far::shaderPrefix();
         code.insert(code.begin(), constants.begin(), constants.end());
         if (metal4) {
             const string prefix = "#define GPU_DRIVEN 1\n";
@@ -258,6 +261,7 @@ struct Renderer::Impl : gpu::Resources {
         samples = device->supportsTextureSampleCount(4) ? 4 : 1;
         sky = pipeline("fullscreen", "atmosphere", colorFormat, true, samples);
         farGlow = pipeline("farLight", "farGlow", colorFormat, true, samples, Blend::glow);
+        farLand = pipeline("farGround", "farLand", colorFormat, true, samples);
         world = pipeline("geometry", "lit", colorFormat, true, samples);
         probe = pipeline("geometry", "surroundings", colorFormat, true, 1);
         probeSky = pipeline("fullscreen", "atmosphere", colorFormat, true, 1);
@@ -528,6 +532,56 @@ struct Renderer::Impl : gpu::Resources {
              {"durationUs",
               std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count()}});
     }
+    // The ring last uploaded. prepareScene runs beside the drawing, so what it shares with the next one has
+    // a lock of its own.
+    std::mutex groundGate;
+    std::shared_ptr<const FarGroundBuffers> lastGround;
+    std::shared_ptr<const FarGroundBuffers> groundFor(const std::shared_ptr<const far::FarGround>& source) {
+        if (!source)
+            return nullptr;
+        const std::lock_guard guard(groundGate);
+        if (!lastGround || lastGround->source != source)
+            lastGround = uploadGround(source);
+        return lastGround;
+    }
+    std::shared_ptr<const FarGroundBuffers>
+    uploadGround(const std::shared_ptr<const far::FarGround>& source) const {
+        auto next = std::make_shared<FarGroundBuffers>();
+        next->source = source;
+        next->count = source->indices.size();
+        const size_t vertexBytes = source->vertices.size() * sizeof(far::GroundVertex),
+                     indexBytes = source->indices.size() * sizeof(uint32_t);
+        next->vertices = take(
+            device->newBuffer(source->vertices.data(), vertexBytes, ResourceStorageModeShared), "far ground");
+        next->indices = take(device->newBuffer(source->indices.data(), indexBytes, ResourceStorageModeShared),
+                             "far ground's triangles");
+        next->vertices->setLabel(str("Far ground"));
+        next->indices->setLabel(str("Far ground's triangles"));
+        const Picture& photo = source->photo;
+        const int levels = std::bit_width(unsigned(photo.width));
+        auto d = take(TextureDescriptor::alloc()->init(), "far ground's photo descriptor");
+        d->setTextureType(TextureType2D);
+        d->setPixelFormat(PixelFormatRGBA8Unorm_sRGB);
+        d->setStorageMode(StorageModeShared);
+        d->setWidth(NS::UInteger(photo.width));
+        d->setHeight(NS::UInteger(photo.height));
+        d->setMipmapLevelCount(NS::UInteger(levels));
+        d->setUsage(TextureUsageShaderRead);
+        next->photo = take(device->newTexture(d.get()), "far ground's photo");
+        next->photo->setLabel(str("Far ground's photo"));
+        next->bytes = vertexBytes + indexBytes;
+        // Halved here rather than by a blit: this runs off the render thread, which has the queue.
+        Picture half;
+        for (int i = 0; i < levels; ++i) {
+            if (i)
+                half = far::halved(i == 1 ? photo : half);
+            const Picture& level = i ? half : photo;
+            next->photo->replaceRegion(MTL::Region(0, 0, level.width, level.height), NS::UInteger(i),
+                                       level.rgba.data(), NS::UInteger(level.width) * 4);
+            next->bytes += level.rgba.size();
+        }
+        return next;
+    }
     void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
         probeHour = -1;
@@ -564,6 +618,7 @@ struct Renderer::Impl : gpu::Resources {
         }
         chunkCount = scene.chunks.size();
         farSlots = std::move(upload.farSlots);
+        farGround = std::move(upload.farGround);
         if (driven)
             driven->setScene(std::move(upload.buffers));
         else
@@ -702,6 +757,7 @@ struct Renderer::Impl : gpu::Resources {
         auto args = parameters(frame, city, w, h);
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
+        args.controls.w = far::airIndex(bool(farGround), isRaining(frame.rain));
         const bool refresh = updateProbe(frame, readback);
         const auto lensArgs = opticsFor(frame, w, h);
         const auto& mode = optics::bloomMode(frame.effects.bloom);
@@ -851,9 +907,23 @@ struct Renderer::Impl : gpu::Resources {
                 enc->setFragmentBytes(nearby.data(), std::max<size_t>(1, count) * sizeof(F4), 3);
                 enc->setFragmentBytes(contacts.data(), std::max<size_t>(1, used) * sizeof(F4), 4);
                 drawList(enc, false);
+                if (farGround) {
+                    const auto place = far::groundUniforms(city.center);
+                    enc->setRenderPipelineState(farLand.get());
+                    enc->setVertexBuffer(farGround->vertices.get(), 0, 0);
+                    enc->setVertexBytes(&place, sizeof(place), 2);
+                    enc->setFragmentBytes(&place, sizeof(place), 2);
+                    enc->setFragmentTexture(farGround->photo.get(), 0);
+                    enc->drawIndexedPrimitives(PrimitiveTypeTriangle, farGround->count, IndexTypeUInt32,
+                                               farGround->indices.get(), 0);
+                    counters.bindings += 4;
+                    counters.copiedBytes += 2 * sizeof(place);
+                    counters.farGroundTiles = uint64_t(farGround->source->tiles());
+                }
                 const int lights = far::drawnSlots(scene.farLights, frame.far);
                 if (lights > 0) {
-                    const auto far = far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain));
+                    const auto far =
+                        far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain), bool(farGround));
                     enc->setRenderPipelineState(farGlow.get());
                     enc->setDepthStencilState(behindDepth.get());
                     // The globals are still bound at 1 (drawList).
@@ -1077,6 +1147,8 @@ Renderer::Upload Renderer::prepareScene(const Scene& scene) const {
                          "far lights' slots");
     next.farSlots->setLabel(str("Far lights"));
     std::memcpy(next.farSlots->contents(), lights.data(), lightBytes);
+    next.farGround = impl->groundFor(scene.farGround);
+    next.bytes += next.farGround ? next.farGround->bytes : 0;
     next.prepareUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count();
     return pending;
 }
@@ -1161,6 +1233,7 @@ Json Renderer::captureReport() const {
             {"postPasses", stats.postPasses},
             {"glassPasses", stats.glassPasses},
             {"farLightSlots", stats.farLightSlots},
+            {"farGroundTiles", stats.farGroundTiles},
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles},

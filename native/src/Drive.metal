@@ -67,7 +67,9 @@ float clouds(float2 uv) {
 constant float3 sunTint=float3(1,.76,.52);
 constant float sunDisc=16.;
 constant float2 sunDiscEdge=float2(.99991,.99999);
-float3 skyColor(float3 ray,constant Globals& g) {
+// `disc`: 1 with the sun's disc, 0 without it, for the haze and the sea's gloss: the disc's radiance in the
+// air before a tower would shine through its walls.
+float3 skyWith(float disc,float3 ray,constant Globals& g) {
     float day=g.sun.w, dusk=g.sky.x, rain=g.up.w;
     float h=pow(saturate(ray.y),.6);
     float mu=saturate(dot(g.sun.xyz,ray));
@@ -75,8 +77,11 @@ float3 skyColor(float3 ray,constant Globals& g) {
     horizon=mix(horizon,float3(1.7,.66,.24),dusk*(.4+.6*mu));
     const float3 zenith=mix(float3(.002,.006,.024),float3(.075,.275,.63),day);
     float3 col=mix(horizon,zenith,saturate(h*1.27));
-    col+=sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))*day;
+    col+=sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+disc*sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))*day;
     return mix(col,mix(float3(.019,.027,.05),float3(.50,.58,.69),day)*(.95-.45*h),rain*.83);
+}
+float3 skyColor(float3 ray,constant Globals& g) {
+    return skyWith(1.,ray,g);
 }
 vertex Screen fullscreen(uint id [[vertex_id]]) {
     float2 uv=float2((id<<1)&2,id&2);
@@ -416,6 +421,43 @@ bool nextBit(thread uint3& bits,thread uint& result){
     return true;
 }
 #endif
+// atmosphere.ts opticalDepth: the air's extinction along a ray from an eye at that height, thinning with
+// height. haze: extinction, scale height, ground height.
+float opticalDepth(float3 ray,float eyeHeight,float3 haze) {
+    const float k=ray.y/haze.y;
+    const float rise=abs(k)>LEVEL_RISE?(1.-exp(-k))/k:1.-k*.5;
+    const float base=exp(-max(eyeHeight-haze.z,0.)/haze.y);
+    return haze.x*length(ray)*base*rise;
+}
+// The air over the far ground, or the old thick fog without it (far::airIndex, far::shaderPrefix).
+bool clearAir(constant Globals& g) {
+    return g.controls.w>.5;
+}
+// The haze's colour along a ray: the sky's own there, at the horizon for a ray below it, without the sun's
+// disc. Why not hazeTint's Mie lobes: the Mac's sky has its own round the sun, and what fades into the
+// haze must meet that sky without an edge. A downward ray is left short rather than made a unit again, so
+// the sun's lobe goes out under the eye instead of turning over it.
+float3 airlight(float3 toward,constant Globals& g) {
+    return skyWith(0.,float3(toward.x,max(toward.y,0.),toward.z),g);
+}
+// atmosphere.ts atmosphereFog: the surface under the haze. A light far brighter than the haze keeps
+// LIGHT_FLOOR of itself through any depth, and at the far ground's end all is haze (the linear floor).
+float3 hazed(float3 col,float3 ray,float3 air,constant Globals& g) {
+    const float4 haze=g.controls.w>1.5?AIR_RAIN:AIR_CLEAR;
+    const float3 luma=float3(.2126,.7152,.0722);
+    const float through=smoothstep(PIERCE_FROM,PIERCE_FULL,dot(col,luma)/max(dot(air,luma),1e-4));
+    const float veil=(1.-exp(-opticalDepth(ray,g.eye.y,haze.xyz)))*(1.-LIGHT_FLOOR*through);
+    const float floor=saturate((length(ray)-FLOOR_FROM*haze.w)/((1.-FLOOR_FROM)*haze.w));
+    return mix(col,air,max(veil,floor));
+}
+// The day's light on open ground, shared by the city and the far ground so the two meet in one tone.
+float3 sunColor(float dusk) {
+    return mix(float3(1.18,1.10,.96),float3(1.45,.64,.29),dusk);
+}
+float3 skylight(float up,float day,float rain) {
+    const float3 ambient=mix(float3(.095,.14,.24),float3(.46,.56,.71),day)*(.7+.3*saturate(up+.1));
+    return mix(ambient,float3(.44,.51,.58)*(.3+.7*day),rain*.6);
+}
 fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 #if GPU_DRIVEN
                     constant CityTextures& tex [[buffer(6)]],
@@ -606,9 +648,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     float direct=saturate(dot(n,sun));
     float sh=day>.01?shadowAt(p,n,g,shadowMap):1.;
     if(k==Foliage)direct=.33+direct*.67;
-    float3 directColor=mix(float3(1.18,1.10,.96),float3(1.45,.64,.29),dusk);
-    float3 ambient=mix(float3(.095,.14,.24),float3(.46,.56,.71),day)*(.7+.3*saturate(n.y+.1));
-    ambient=mix(ambient,float3(.44,.51,.58)*(.3+.7*day),rain*.6);
+    float3 directColor=sunColor(dusk);
+    float3 ambient=skylight(n.y,day,rain);
     if(pavement||k==Concrete||k==Foliage||k==Grass){
         const float2 cell=(p.xz-g.cityGrid.xy)*g.cityGrid.z;
         float blocked=coverage.sample(screenSampler,cell+.5).r;
@@ -716,6 +757,11 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         cone*=1.-smoothstep(-.055,g.travel.w>1.?.11:.015,fromCar.y/forward);
         col+=base*float3(1.,.95,.89)*.88*cone*blend;
     }
+    if(clearAir(g)){
+        // A tunnel keeps its own air's colour, the lamps on its walls.
+        const float3 air=bore?float3(.13,.118,.108):airlight(-view,g);
+        return float4(max(hazed(col,-delta,air,g),float3(0)),bore?.5:1.);
+    }
     float fog=1.-exp(-dist*(.00060+rain*.0019+night*.00031)*exp(-max(0.,p.y)*.0035));
     float3 haze=skyColor(normalize(float3(-view.x,.065,-view.z)),g);
     if(bore)haze=float3(.13,.118,.108);
@@ -742,7 +788,7 @@ struct FarLights {
     float4 red;    // the tail lamps' red, the least share drawn
     float4 point;  // least radius in pixels, least dimming, pull towards the eye: share and least metres
     float4 haze;   // extinction, scale height, ground height, the lights' floor
-    float4 level;  // the rise over the scale height below which a ray is level
+    float4 curve;  // the Earth's: the drop a metre off, 0 without the far ground
     uint4 cars;    // CAR_CYCLE, EXPRESSWAY_KIND, ENDS.first, ENDS.last
     uint4 pcg;     // multiplier, increment, word, output shift
     uint4 shift;   // the state's shift and its base
@@ -759,13 +805,10 @@ float carHash(uint seed,constant FarLights& f) {
     return float((word>>f.pcg.w)^word)*0x1p-32f;
 }
 // atmosphere.ts lightThrough: the share of a light's radiance the haze lets through along the ray.
-// Why not lit()'s fog: at night it is about six times the Web's and mixes the haze's own colour in,
-// which an additive quad would lay over the picture again (knowledge/far-lights.md).
+// Why not hazed(): it mixes the haze's own colour in, which an additive quad would lay over the picture
+// again; nor the old fog, about six times as thick at night (knowledge/far-lights.md).
 float lightThrough(float3 ray,float eyeHeight,constant FarLights& f) {
-    const float k=ray.y/f.haze.y;
-    const float rise=abs(k)>f.level.x?(1.-exp(-k))/k:1.-k*.5;
-    const float base=exp(-max(eyeHeight-f.haze.z,0.)/f.haze.y);
-    const float veil=1.-exp(-f.haze.x*length(ray)*base*rise);
+    const float veil=1.-exp(-opticalDepth(ray,eyeHeight,f.haze.xyz));
     return 1.-veil*(1.-f.haze.w);
 }
 // farLights.ts lights(): which car is in the slot now, where along the lane, whether the hour has it on
@@ -789,7 +832,10 @@ vertex FarVarying farLight(uint id [[vertex_id]],uint instance [[instance_id]],
     // Along the lane's two pieces from the slot's start.
     const float s=phase+jitter;
     const float3 from=s<1.?float3(a.p0):float3(a.p1),to=s<1.?float3(a.p1):float3(a.p2);
-    const float3 at=mix(from,to,fract(s)),way=normalize(to-from);
+    float3 at=mix(from,to,fract(s));
+    const float3 way=normalize(to-from);
+    // Down with the far ground they stand on, by the Earth's curve.
+    at.y-=distance_squared(at.xz,g.eye.xz)*f.curve.x;
     const float3 ray=at-g.eye.xyz;
     const float away=length(ray),fromPlayer=distance(at.xz,f.near.xy);
     // What it shows: the end towards the eye.
@@ -828,6 +874,78 @@ vertex FarVarying farLight(uint id [[vertex_id]],uint instance [[instance_id]],
 fragment float4 farGlow(FarVarying v [[stage_in]]) {
     const float disc=saturate(1.-dot(v.corner,v.corner));
     return float4(v.radiance*(disc*disc),0);
+}
+
+// ---- The ground to the horizon: src/world/farGround.ts's material ----
+// far::GroundVertex in FarGround.hpp, field for field.
+struct FarVertex {
+    packed_float3 point;
+    float sea;
+    packed_float3 normal;
+    packed_float2 uv;
+};
+// far::GroundUniforms in Optics.hpp, field for field.
+struct FarPlace {
+    float4 centre; // the city's centre x and z, where the carpet starts and is whole
+    float4 own;    // the city's own ground: its cells and their reach; the Earth's curve
+};
+struct FarSurface {
+    float4 position [[position]];
+    float3 point, normal; // on the raised ground, without the curve
+    float2 uv;
+    float sea;
+};
+// The Mac's own scales on the far ground's photo by day and its glow at night: under the Web's values it
+// came out white beside the near ground, and at night as bright as a desert at noon, where the Web's AgX
+// and its exposure (0.8 at night, here 1.59) hold both down (knowledge/far-skyline.md).
+constant float photoGain=.5,glowGain=.25;
+constexpr sampler photoSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(8));
+// The land goes up by CARPET where the city's buildings end: from afar the low blocks merge into a surface
+// that hides the foot of what stands behind. FAR_DEPTH_PUSH along the ray leaves the picture as it is and
+// gives the city whatever both draw.
+vertex FarSurface farGround(uint id [[vertex_id]],const device FarVertex* mesh [[buffer(0)]],
+                            constant Globals& g [[buffer(1)]],constant FarPlace& f [[buffer(2)]]) {
+    const FarVertex a=mesh[id];
+    FarSurface v;
+    v.point=a.point;
+    const float share=smoothstep(f.centre.z,f.centre.w,distance(v.point.xz,f.centre.xy));
+    v.point.y+=CARPET*share*(1.-smoothstep(FAR_seaFrom,FAR_seaFull,a.sea));
+    v.normal=a.normal;v.uv=a.uv;v.sea=a.sea;
+    float3 q=v.point-g.eye.xyz;
+    q.y-=dot(q.xz,q.xz)*f.own.z;
+    q*=FAR_DEPTH_PUSH;
+    v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
+    return v;
+}
+// NearGround::covers: the city's own ground is drawn here.
+bool ownGround(float2 p,constant FarPlace& f) {
+    const float2 corner=floor((p-f.centre.xy)/f.own.x)*f.own.x;
+    return length(corner)<=f.own.y;
+}
+fragment float4 farLand(FarSurface v [[stage_in]],constant Globals& g [[buffer(1)]],
+                        constant FarPlace& f [[buffer(2)]],texture2d<float> photo [[texture(0)]]) {
+    const float3 land=photo.sample(photoSampler,v.uv).rgb;
+    if(ownGround(v.point.xz,f))discard_fragment();
+    const float day=g.sun.w,dusk=g.sky.x,rain=g.up.w;
+    const float sea=smoothstep(FAR_seaFrom,FAR_seaFull,v.sea);
+    const float3 base=mix(land*photoGain,FAR_water,sea);
+    const float3 ray=v.point-g.eye.xyz;
+    const float3 view=-normalize(ray);
+    const float3 n=normalize(mix(normalize(v.normal),float3(0,1,0),sea));
+    const float3 sunlight=sunColor(dusk)*day*(1.-rain*.94);
+    float3 col=base*(skylight(n.y,day,rain)+sunlight*saturate(dot(n,g.sun.xyz)));
+    // The sea's gloss: the sky it faces, by Schlick's water, a rough sea never quite a mirror at the edge.
+    const float grazing=pow(1.-saturate(view.y),5.);
+    const float3 mirrored=airlight(reflect(-view,float3(0,1,0)),g);
+    col+=sea*mirrored*(.02+.98*grazing)*(1.-FAR_waterRoughness);
+    // The city's own light at night, over built-up land: not where the photo is green (parks, the palace,
+    // riverbanks), in patches of a few hundred metres, brighter over bright blocks.
+    const float greenness=land.g-max(land.r,land.b);
+    const float builtUp=(1.-smoothstep(0.,GLOW_greenest,greenness))*(1.-sea);
+    const float patches=noise(v.point.xz/FAR_TILE_M*GLOW_patchesPerTile)*GLOW_patchVary+GLOW_patchLeast;
+    const float gain=dot(land,float3(.2126,.7152,.0722))>GLOW_brightLuma?GLOW_brightGain:GLOW_darkGain;
+    col+=GLOW_tint*CITY_GLOW*glowGain*patches*gain*builtUp*(1.-day);
+    return float4(max(hazed(col,ray,airlight(-view,g),g),float3(0)),1.);
 }
 
 // The post-processing passes' parameters (OpticsUniforms in Optics.hpp, field for field).
