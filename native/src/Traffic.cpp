@@ -184,6 +184,9 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
         target = std::min(target, stoppingSpeed(std::max(0, offset - 7) + corner * corner / 7.4f));
         before = after;
     }
+    // One distance for both questions below: a car that went on for a yellow it could not stop at must
+    // not be asked to stop by the other once its nose is over the line.
+    const float stoppingM = speed * speed / 11;
     for (const auto& entry : lines) {
         const float gap = entry.at - along - nose;
         const bool nosePast = gap < -.16f;
@@ -202,14 +205,14 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
             // car's place. Why not on red alone: set off on a yellow about to end, it takes its centre
             // over the line on the red. Why not the other cars too: nobody books them, and holding them
             // on a crosswalk would change the queues the recorded runs meet.
-            const bool holds = light != Lamp::Green && speed * speed / 11 < centreGap;
+            const bool holds = light != Lamp::Green && stoppingM < centreGap;
             if (!holds)
                 continue;
             stoppingFor = entry.stop;
             target = 0;
             break;
         }
-        const bool brake = light == Lamp::Red || (light == Lamp::Yellow && speed * speed / 11 < gap);
+        const bool brake = light == Lamp::Red || (light == Lamp::Yellow && stoppingM < gap);
         if (!brake && (!stop.mandatory || entry.at <= clearedAt))
             continue;
         if (gap < 1.9f && speed < .16f && stop.mandatory && !brake) {

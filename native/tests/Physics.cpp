@@ -1319,12 +1319,23 @@ void checkStopLines(const Catalog& catalog) {
         require(booked(g, law::Kind::stopSign) == 1,
                 "一時停止: rolling over the line at 10 km/h is booked once");
     }
-    {
+    for (const bool rolling : {false, true}) {
+        const float kmh = law::stoodKmh + (rolling ? 1 : -1);
         auto g = start(before(3));
-        g.driver.speed = 2 / 3.6f;
-        roll(g, 2, 1);
-        require(!booked(g, law::Kind::stopSign),
-                "一時停止: creeping over the line at 2 km/h counts as having stood (under 3 km/h)");
+        roll(g, kmh, 1);
+        require(booked(g, law::Kind::stopSign) == rolling,
+                rolling ? "一時停止: rolling over the line just above STOOD_KMH is not having stood"
+                        : "一時停止: creeping over the line just under STOOD_KMH counts as having stood");
+    }
+    for (const bool beside : {false, true}) {
+        // The line is painted across its own approach only: past its end, on the oncoming side of the
+        // street, the car has not gone over it.
+        const float across = graph.stops[0].width * .5f + (beside ? .5f : -.5f);
+        auto g = start(before(16) - Point{across, 0});
+        roll(g, 10, 4);
+        require(booked(g, law::Kind::stopSign) == !beside,
+                beside ? "一時停止: passing beside the end of the line is not a crossing"
+                       : "一時停止: crossing just inside the end of the line is booked");
     }
     for (const bool stale : {false, true}) {
         // The stop ages by itself: the clock moved on while the car did not stand near the line again.
@@ -1493,12 +1504,14 @@ void checkRedLight(const Catalog& catalog) {
                 g.driver.speed = 20 / 3.6f;
                 g.update(dt);
             }
+            require(g.driver.car.p.z > 1, "the car goes over the signal's line");
         };
+        // One pass takes half a second, so the second comes half a second inside the cool-down.
         cross();
-        g.ticks += uint64_t(6 * Game::frequency);
+        g.ticks += uint64_t((law::redLightCooldownMs / 1000 - 1) * Game::frequency);
         cross();
-        require(reds(g) == 1, "赤信号: a second one 7 s on is within the 10 s cool-down");
-        g.ticks += uint64_t(10 * Game::frequency);
+        require(reds(g) == 1, "赤信号: a second one within the cool-down is not booked again");
+        g.ticks += uint64_t(Game::frequency);
         cross();
         require(reds(g) == 2, "赤信号: another after the cool-down is booked again");
     }
