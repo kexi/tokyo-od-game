@@ -2,6 +2,7 @@
 #include "Closures.hpp"
 #include "Data.hpp"
 #include "Expressway.hpp"
+#include "ExpresswayRules.hpp"
 #include "LaneClearance.hpp"
 #include "LawRules.hpp"
 #include "Traffic.hpp"
@@ -757,6 +758,14 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
                                   row.at(0).get<double>()});
     warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
     warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
+    // The expressway's spots last, found by 高速 / 都市高速 / expressway too (main.ts expresswayPlaces);
+    // the entrances among them are 広域地図's green dots. Both at the spot on the deck, as the Web.
+    for (const auto& spot : expressway) {
+        const atlas::Spot place{spot.name, spotKind(spot.role), "", rules::XW_AKA, spot.lat, spot.lon};
+        warpPlaces.push_back(place);
+        if (spot.role == DeckSpot::Role::Entrance)
+            entrances.push_back(place);
+    }
     starts = {{{}, "東京駅・丸の内", "station", "Tokyo Station"},
               {project(139.76759, 35.67039), "銀座四丁目", "landmark", "Ginza"},
               landmarks.at(0).location,
@@ -773,6 +782,23 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     // keep their numbers.
     for (const auto& station : atlas::START_STATIONS)
         starts.push_back({project(station.lon, station.lat), station.name, "station", station.ward});
+}
+const char* Catalog::spotKind(DeckSpot::Role role) {
+    using enum DeckSpot::Role;
+    return role == Entrance ? atlas::text::warp_kind_xwEntrance
+           : role == Exit   ? atlas::text::warp_kind_xwExit
+                            : atlas::text::warp_kind_xwRoute;
+}
+Place Catalog::spotPlace(int index, bool direct) const {
+    const auto& spot = expressway.at(size_t(index));
+    const bool atFoot = !direct && spot.role == DeckSpot::Role::Entrance && spot.approach;
+    return {atFoot ? spot.approach->p : spot.p, spot.name, "expressway", rules::XW_AKA, 0, index, direct};
+}
+int Catalog::spotNamed(const string& name) const {
+    for (size_t i = 0; i < expressway.size(); ++i)
+        if (expressway[i].name == name)
+            return int(i);
+    return -1;
 }
 std::optional<string> Catalog::routeName(const string& text) const {
     return tokyo::routeName(text, operatorWords);
