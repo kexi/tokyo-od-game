@@ -539,20 +539,31 @@ vector<Building> decodePlateau(Span bytes) {
 vector<Building> decodePlateau(Span bytes, const std::array<double, 16>& matrix, const Geoid& geoid) {
     return unpack(bytes, MatrixD{matrix}, geoid);
 }
-DEM decodeTerrain(Tile tile, Span bytes) {
+namespace {
+vector<float> demSamples(Span bytes) {
     auto image = decodeImage(bytes);
     if (image.width != 256 || image.height != 256)
         throw std::runtime_error("Invalid DEM tile");
-    DEM dem{tile, {}};
-    dem.samples.reserve(65536);
+    vector<float> samples;
+    samples.reserve(65536);
     for (size_t i = 0; i < image.rgba.size(); i += 4) {
         int v = (image.rgba[i] << 16) | (image.rgba[i + 1] << 8) | image.rgba[i + 2];
         if (v >= 0x800000)
             v -= 0x1000000;
-        dem.samples.push_back(v < -2500 || v > 100000 ? std::numeric_limits<float>::quiet_NaN() : v * 0.01f);
+        samples.push_back(v < -2500 || v > 100000 ? std::numeric_limits<float>::quiet_NaN() : v * 0.01f);
     }
+    return samples;
+}
+} // namespace
+DEM decodeTerrain(Tile tile, Span bytes) {
+    DEM dem{tile, demSamples(bytes)};
     dem.fillBlanks();
     return dem;
+}
+vector<float> decodeFarTerrain(Span bytes) {
+    if (bytes.empty())
+        return vector<float>(65536, std::numeric_limits<float>::quiet_NaN());
+    return demSamples(bytes);
 }
 void DEM::fillBlanks() {
     constexpr int size = 256;

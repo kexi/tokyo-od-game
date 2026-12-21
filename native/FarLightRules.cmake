@@ -1,6 +1,7 @@
 # The far traffic's lights (src/world/farLights*.ts): the assumptions, the slots' layout, the hour's
-# traffic, the darkness they come up at and the haze they shine through (atmosphere.ts, environment.ts),
-# read from the Web game at configure time. After OpticsRules.cmake, whose optics_row reads the 画質 row.
+# traffic, the darkness they come up at and the haze they shine through (atmosphere.ts, environment.ts);
+# and the ground they stand on to the horizon (farGround.ts), hazed by the same air.
+# Read from the Web game at configure time. After OpticsRules.cmake, whose optics_row reads the 画質 row.
 # Why not a build-time step: lint-mac only configures, and clang-tidy needs the header to exist.
 # Why a file of its own rather than StreetRules.cmake: the far-lights batches touch it, the streets do not.
 read_rules(farAssumptionsTs world/farLightsAssumptions)
@@ -11,6 +12,12 @@ read_rules(volumeTableTs world/trafficVolumeTable)
 read_rules(streetLightsTs world/streetLights)
 read_rules(atmosphereTs world/atmosphere)
 read_rules(environmentTs world/environment)
+read_rules(farGroundTs world/farGround)
+read_rules(farFacadeTs world/facade)
+read_rules(deviceTs device)
+read_rules(farConfigTs config)
+read_rules(ellipsoidTs geo/ellipsoid)
+read_rules(farJapanese i18n/ja)
 
 set(header "#pragma once\nnamespace tokyo::rules::far {\n")
 set(farNumber "(-?[0-9][0-9_]*([.][0-9]+)?([eE]-?[0-9]+)?)")
@@ -93,6 +100,7 @@ function(far_object prefix name source)
         message(FATAL_ERROR "Cannot read ${name} from ${source}")
     endif()
     far_fields(object ${name} "${CMAKE_MATCH_1}")
+    set(${prefix}_KEYS "${object_KEYS}" PARENT_SCOPE)
     foreach(key IN LISTS object_KEYS)
         set(${prefix}_${key} "${object_${key}}" PARENT_SCOPE)
     endforeach()
@@ -234,6 +242,8 @@ far_number(RAIN_DARKNESS streetLightsTs "export const RAIN_DARKNESS = ([0-9.]+);
 
 # The haze the lights shine through (atmosphere.ts lightThrough, environment.ts update), for their drawing.
 # Why not the Mac's own fog: at night it is about six times as thick, and would put out a lamp 5 km off.
+far_number(PIERCE_FROM atmosphereTs "export const PIERCE_FROM = ([0-9.]+);")
+far_number(PIERCE_FULL atmosphereTs "export const PIERCE_FULL = ([0-9.]+);")
 far_number(LIGHT_FLOOR atmosphereTs "export const LIGHT_FLOOR = ([0-9.]+);")
 far_number(VISIBILITY_DEPTH atmosphereTs "export const VISIBILITY_DEPTH = ([0-9.]+);")
 far_number(LEAST_VISIBILITY atmosphereTs "export const LEAST_VISIBILITY = ([0-9_.]+);")
@@ -248,6 +258,87 @@ far_object(hazeHeight HAZE_HEIGHT environmentTs)
 foreach(key dry overcast)
     far_number(HAZE_HEIGHT_${key} hazeHeight_${key} "^([0-9.]+)$")
 endforeach()
+
+# The far ground (farGround.ts): the ring and the grid of the 描画距離 中 (device.ts VIEW.medium, the Mac's
+# one distance), the carpet over the low city and its ramp, the sea and the Earth's radius for its curve.
+string(REGEX MATCH "\n  medium: [{]([^{}]+)[}]" medium "${deviceTs}")
+if(NOT medium)
+    message(FATAL_ERROR "Cannot read VIEW.medium from device.ts")
+endif()
+foreach(pair "ZOOM Zoom" "RING Ring" "SEGMENTS Segments")
+    string(REPLACE " " ";" pair "${pair}")
+    list(GET pair 0 name)
+    list(GET pair 1 key)
+    far_integer(GROUND_${name} medium "farGround${key}: ([0-9]+),")
+endforeach()
+far_number(CARPET farGroundTs "export const CARPET = ([0-9.]+);")
+far_number(CARPET_RAMP farGroundTs "export const CARPET_RAMP = ([0-9.]+);")
+far_object(groundLook FAR_LOOK farGroundTs)
+foreach(key seaFrom seaFull)
+    far_number(GROUND_${key} groundLook_${key} "^([0-9.]+)$")
+endforeach()
+far_number(SEA_LEVEL farGroundTs "export const SEA_LEVEL = (-?[0-9.]+);")
+far_double(EARTH_M ellipsoidTs "export const MEAN_EARTH_M = ([0-9.]+);")
+# The reach the haze's floor counts on: farGroundReach's tile width at its default latitude.
+far_double(EQUATOR_M farGroundTs "[(]([0-9_.]+) / 2 [*][*] zoom[)] [*] Math.cos")
+far_double(REACH_LAT farGroundTs "farGroundReach = [(]zoom: number, ring: number, lat = ([0-9.]+)[)]")
+far_integer(TERRAIN_ZOOM farConfigTs "export const TERRAIN_ZOOM = ([0-9]+);")
+# Its tiles: each layer's address up to the zoom, and its extension.
+foreach(pair "DEM dem10" "PHOTO photo")
+    string(REPLACE " " ";" pair "${pair}")
+    list(GET pair 0 name)
+    list(GET pair 1 key)
+    string(REGEX MATCH "\n  ${key}: [^`]+`(https://[^`$]+)[$]{z}/[$]{x}/[$]{y}([.][a-z]+)`" found "${farConfigTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read the address of ${key} from config.ts")
+    endif()
+    string(APPEND header "inline constexpr char ${name}_URL[] = \"${CMAKE_MATCH_1}\", ${name}_TYPE[] = \"${CMAKE_MATCH_2}\";\n")
+endforeach()
+# The photo's name in the sources screen, out of the Web's sentence.
+string(REGEX MATCH "\"credits[.]gsi[.]source\":[^\"]*\"出典：{tiles}（(全国最新写真（シームレス）)、" found "${farJapanese}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the seamless photo's name from credits.gsi.source")
+endif()
+string(APPEND header "inline constexpr char PHOTO_NAME[] = \"${CMAKE_MATCH_1}\";\n")
+
+# The constants the ground's and the haze's shading takes, put before Drive.metal as #defines (as the
+# windshield's glassShaderPrefix, CabinRules.cmake). Why not a uniform each as the lights' FarLights: every
+# lit pixel hazes, so these are part of the city's shader, whose argument table has no buffer left.
+set(farShader "")
+function(far_define name source pattern)
+    string(REGEX MATCH "${pattern}" found "${${source}}")
+    if(NOT found OR "${CMAKE_MATCH_1}" STREQUAL "")
+        message(FATAL_ERROR "Cannot read ${name} for the shader from ${source} (${pattern})")
+    endif()
+    set(farShader "${farShader}#define ${name} float(${CMAKE_MATCH_1})\\n" PARENT_SCOPE)
+endfunction()
+far_define(LIGHT_FLOOR atmosphereTs "export const LIGHT_FLOOR = ([0-9.]+);")
+far_define(PIERCE_FROM atmosphereTs "export const PIERCE_FROM = ([0-9.]+);")
+far_define(PIERCE_FULL atmosphereTs "export const PIERCE_FULL = ([0-9.]+);")
+far_define(LEVEL_RISE atmosphereTs "export const LEVEL_RISE = ([0-9.]+);")
+far_define(FLOOR_FROM environmentTs "export const FLOOR_FROM = ([0-9.]+);")
+far_define(CARPET farGroundTs "export const CARPET = ([0-9.]+);")
+far_define(CITY_GLOW farGroundTs "const CITY_GLOW = ([0-9.]+);")
+far_define(FAR_DEPTH_PUSH farFacadeTs "export const FAR_DEPTH_PUSH = ([0-9.]+);")
+foreach(pair "FAR FAR_LOOK" "GLOW GLOW_LOOK")
+    string(REPLACE " " ";" pair "${pair}")
+    list(GET pair 0 short)
+    list(GET pair 1 name)
+    far_object(look ${name} farGroundTs)
+    foreach(key IN LISTS look_KEYS)
+        string(REPLACE ", " ";" numbers "${look_${key}}")
+        list(LENGTH numbers count)
+        if(NOT count EQUAL 1 AND NOT count EQUAL 3)
+            message(FATAL_ERROR "${key} of ${name} holds ${count} numbers, neither one nor [r, g, b]")
+        endif()
+        set(type "float")
+        if(count EQUAL 3)
+            set(type "float3")
+        endif()
+        string(APPEND farShader "#define ${short}_${key} ${type}(${look_${key}})\\n")
+    endforeach()
+endforeach()
+string(APPEND header "inline constexpr char groundShaderPrefix[] = \"${farShader}\";\n")
 
 string(APPEND header "} // namespace tokyo::rules::far\n")
 file(WRITE "${CMAKE_BINARY_DIR}/FarLightRules.in" "${header}")

@@ -196,7 +196,7 @@ struct LightUniforms {
     F4 red{};           // LAMP_LOOK red, LEAST_SHOWN
     F4 point{};         // POINT minPx and leastDim, PULL share and leastM
     F4 haze{};          // Haze, LIGHT_FLOOR
-    F4 level{};         // LEVEL_RISE
+    F4 curve{};         // the Earth's: curveDrop a metre off, 0 without the far ground
     simd_uint4 cars{};  // CAR_CYCLE, EXPRESSWAY_KIND, ENDS first and last
     simd_uint4 pcg{};   // PCG_MULTIPLIER, PCG_INCREMENT, PCG_WORD, PCG_OUT_SHIFT
     simd_uint4 shift{}; // PCG_SHIFT, PCG_SHIFT_BASE
@@ -206,7 +206,26 @@ static_assert(sizeof(LightUniforms) == 224 && offsetof(LightUniforms, glare) == 
 // The slots go to the shader as laid: SLOT_INFO's places are the MSL struct FarSlot's, field for field.
 static_assert(rule::SLOT_FLOATS == 13 && rule::SLOT_seed == 9 && rule::SLOT_slot == 10 &&
               rule::SLOT_ends == 11 && rule::SLOT_kind == 12);
-LightUniforms uniformsFor(const Layout& layout, const FarFrame& frame, bool raining);
+// `curved`: over the far ground, which sinks by the Earth's curve, the lights sink with it.
+LightUniforms uniformsFor(const Layout& layout, const FarFrame& frame, bool raining, bool curved);
+// The far ground's own shader parameters, FarPlace in Drive.metal field for field (the Web's constants come
+// as shaderPrefix's #defines): what of the city's own it leaves empty and rises round.
+struct GroundUniforms {
+    F4 centre{}; // the city's centre x and z, where the carpet starts and is whole
+    F4 own{};    // NearGround's cell and reach, the Earth's curve
+};
+static_assert(sizeof(GroundUniforms) == 32);
+GroundUniforms groundUniforms(Point centre);
+// The far ground's and the haze's constants as #defines before Drive.metal: the Web's own
+// (groundShaderPrefix), a z15 tile's width for the glow's patches, and the air every lit pixel is seen
+// through over the far ground, AIR_CLEAR and AIR_RAIN: hazeFor's extinction, scale height and ground
+// height and the reach the linear floor ends at. The very numbers the lights shine through, so a light and
+// the ground by it fade alike.
+string shaderPrefix();
+// Which of them a frame takes (Globals.controls.w): 0 the old thick fog, which hides where the city's own
+// ground ends when there is no far one; 1 clear, 2 rain. Why not the numbers in the globals: they are full
+// at the 224 bytes that keep the culling's views 256 apart (Cull.metal).
+float airIndex(bool ground, bool raining);
 } // namespace far
 
 // Statistics of a rectangle of an 8-bit picture (display values), for the capture's measure.

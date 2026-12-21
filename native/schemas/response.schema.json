@@ -1017,6 +1017,11 @@
           "minimum": 0,
           "description": "The far traffic's lights: slots drawn as quads in the main pass (all the scene laid), 0 by day or with options.farLights off. Each quad's car may be missing at the hour or out of reach, which the shader decides"
         },
+        "farGroundTiles": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The ground to the horizon: its tiles, drawn in one draw of the main pass with the thin haze, 25 where the saved or live map holds them, else 0 with the old thick fog"
+        },
         "optics": {
           "type": "object",
           "description": "What the post-processing did in this captured frame, at its size and from its camera",
@@ -1077,6 +1082,7 @@
         "postPasses",
         "glassPasses",
         "farLightSlots",
+        "farGroundTiles",
         "optics"
       ],
       "additionalProperties": false

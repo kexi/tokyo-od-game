@@ -1,6 +1,8 @@
 #include "Optics.hpp"
 #include "Clock.hpp"
 #include "Projection.hpp"
+#include <iomanip>
+#include <sstream>
 
 namespace tokyo {
 namespace {
@@ -263,7 +265,25 @@ OpticsUniforms opticsFor(const Frame& frame, int width, int height) {
     return result;
 }
 
-far::LightUniforms far::uniformsFor(const Layout& layout, const FarFrame& frame, bool raining) {
+far::GroundUniforms far::groundUniforms(Point centre) {
+    return {F4{centre.x, centre.z, carpetFrom(), carpetFrom() + rule::CARPET_RAMP},
+            F4{NearGround::cell, NearGround::reach, curveDrop(1), 0}};
+}
+string far::shaderPrefix() {
+    std::ostringstream out;
+    out << rule::groundShaderPrefix << std::setprecision(std::numeric_limits<float>::max_digits10);
+    out << "#define FAR_TILE_M float(" << tileWidth(rule::TERRAIN_ZOOM) << ")\n";
+    for (const bool raining : {false, true}) {
+        const auto haze = hazeFor(raining);
+        out << "#define " << (raining ? "AIR_RAIN" : "AIR_CLEAR") << " float4(" << haze.extinction << ", "
+            << haze.height << ", " << haze.ground << ", " << hazeReach() << ")\n";
+    }
+    return out.str();
+}
+float far::airIndex(bool ground, bool raining) {
+    return !ground ? 0.f : raining ? 2.f : 1.f;
+}
+far::LightUniforms far::uniformsFor(const Layout& layout, const FarFrame& frame, bool raining, bool curved) {
     namespace r = rules::far;
     namespace look = r::LAMP_LOOK;
     const auto haze = hazeFor(raining);
@@ -279,7 +299,7 @@ far::LightUniforms far::uniformsFor(const Layout& layout, const FarFrame& frame,
     u.red = F4{look::red[0], look::red[1], look::red[2], r::LEAST_SHOWN};
     u.point = F4{r::POINT::minPx, r::POINT::leastDim, r::PULL::share, r::PULL::leastM};
     u.haze = F4{haze.extinction, haze.height, haze.ground, r::LIGHT_FLOOR};
-    u.level = F4{r::LEVEL_RISE, 0, 0, 0};
+    u.curve = F4{curved ? curveDrop(1) : 0.f, 0, 0, 0};
     u.cars = simd_uint4{unsigned(r::CAR_CYCLE), unsigned(r::EXPRESSWAY_KIND), unsigned(r::ENDS_first),
                         unsigned(r::ENDS_last)};
     u.pcg = simd_uint4{r::PCG_MULTIPLIER, r::PCG_INCREMENT, r::PCG_WORD, r::PCG_OUT_SHIFT};

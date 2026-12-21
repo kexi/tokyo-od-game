@@ -33,6 +33,14 @@ struct Lighting {
 void gatherLights(Lighting& lights, Uniforms& globals, const Scene& scene, const Frame& frame);
 Uniforms reflection(Uniforms globals, F3 center, int face);
 Uniforms mirror(Uniforms globals);
+// The far ground's mesh and photos on the GPU, kept by its CPU side: a region swapped in every few hundred
+// metres stands on the same ring for some 16 km.
+struct FarGroundBuffers {
+    std::shared_ptr<const far::FarGround> source;
+    Ref<MTL::Buffer> vertices, indices;
+    Ref<MTL::Texture> photos;
+    size_t count = 0, bytes = 0;
+};
 struct Resources {
     Ref<MTL::Device> device = take(MTL::CreateSystemDefaultDevice(), "が利用できません");
     Ref<CA::MetalLayer> layer;
@@ -44,6 +52,11 @@ struct Resources {
     // The far traffic's lights (farLights.ts), added onto the city in its own pass: its depth is not
     // kept, so a later pass could not hide them behind the buildings and the cabin.
     Ref<MTL::RenderPipelineState> farGlow;
+    // The ground to the horizon (farGround.ts), in the main pass after the city, whose depth hides most
+    // of it. Why not chunks of the city's own mesh: a Vertex has no room for the photo's layer beside the
+    // city's one array of 512² images, and the far ground is in no mirror, reflection or shadow.
+    Ref<MTL::RenderPipelineState> farLand;
+    std::shared_ptr<const FarGroundBuffers> farGround; // null without one
     // The scene's slots for them (far::Layout), one element at least; swapped with the scene.
     Ref<MTL::Buffer> farSlots;
     // behindDepth tests as nearDepth does and writes nothing: the lights do not hide one another.

@@ -213,6 +213,9 @@ struct FrameSlot {
     // not the main view's own table: its eight buffers are all taken by the indirect draws.
     Ref<MTL4::ArgumentTable> farLights;
     Ref<Buffer> farUniforms;
+    // The far ground's: its mesh, the main view's globals, where the city's own ends; its photos.
+    Ref<MTL4::ArgumentTable> farGround;
+    Ref<Buffer> farPlace;
     GlassSlot water;
     // One table per bloom level it reads, written only when the chain is reallocated: the down
     // and up passes read level i, the isolation of the lamps' ghosts reads level i with the optics,
@@ -288,6 +291,8 @@ struct FrameSlot {
         drops = table(device, 1, 0);
         farLights = table(device, 3, 0);
         farUniforms = shared(device, sizeof(far::LightUniforms), "Far lights' parameters");
+        farGround = table(device, 3, 1);
+        farPlace = shared(device, sizeof(far::GroundUniforms), "Far ground's place");
         water.create(device);
         prefilter = table(device, 3, 1);
         probe = table(device, 3, 1); // optics 2, the frame
@@ -483,8 +488,19 @@ struct GpuDriven::Impl {
               city.bounds.get(),     slot.globals.get(),     slot.glass.get(),       slot.lights.get(),
               slot.grid.get(),       slot.stats.get(),       slot.streams.get(),     slot.batches.get(),
               slot.instances.get(),  slot.visible.get(),     slot.textures.get(),    slot.counts.get(),
-              slot.optics.get(),     slot.water.drops.get(), slot.farUniforms.get(), r.farSlots.get()})
+              slot.optics.get(),     slot.water.drops.get(), slot.farUniforms.get(), r.farSlots.get(),
+              slot.farPlace.get()})
             set->addAllocation(buffer);
+        if (r.farGround) {
+            const auto& ground = *r.farGround;
+            set->addAllocation(ground.vertices.get());
+            set->addAllocation(ground.indices.get());
+            set->addAllocation(ground.photos.get());
+            slot.farGround->setAddress(ground.vertices->gpuAddress(), 0);
+            slot.farGround->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
+            slot.farGround->setAddress(slot.farPlace->gpuAddress(), 2);
+            slot.farGround->setTexture(ground.photos->gpuResourceID(), 0);
+        }
         for (auto* texture : {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(),
                               r.coverage.get(), r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(),
                               r.rearDepth.get(), r.lit.get(), r.glassCaps.get(), slot.water.field.get()})
@@ -559,7 +575,7 @@ struct GpuDriven::Impl {
             slot.compose[i]->setTexture(r.sunSeen->gpuResourceID(), 3);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 3 + 2 + 9 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 3 + 2 + 9 * r.bloom.size() + (r.farGround ? 4 : 0);
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -648,7 +664,15 @@ struct GpuDriven::Impl {
         else if (count)
             enc->executeCommandsInBuffer(view.commands.get(),
                                          slot.stats->gpuAddress() + index * sizeof(DrawStats));
-        // The far lights over the drawn city, hidden by its depth, with a table of their own.
+        // The ground beyond the city's, then the far lights over both, hidden by their depth. Each with a
+        // table of its own.
+        if (index == mainView && r.farGround) {
+            const auto& ground = *r.farGround;
+            enc->setRenderPipelineState(r.farLand.get());
+            enc->setArgumentTable(slot.farGround.get(), renderStages);
+            enc->drawIndexedPrimitives(PrimitiveTypeTriangle, ground.count, IndexTypeUInt32,
+                                       ground.indices->gpuAddress(), ground.indices->length());
+        }
         const bool lit = index == mainView && active.farLights > 0;
         if (lit) {
             enc->setRenderPipelineState(r.farGlow.get());
@@ -837,7 +861,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     // Written in place in this slot's shared buffer, which no frame in flight reads.
     *mapped<OpticsUniforms>(slot.optics.get()) = lens;
     *mapped<far::LightUniforms>(slot.farUniforms.get()) =
-        far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain));
+        far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain), bool(p.r.farGround));
+    *mapped<far::GroundUniforms>(slot.farPlace.get()) = far::groundUniforms(city.center);
     const auto& mode = optics::bloomMode(frame.effects.bloom);
     const bool ghosts = lens.flare.z > 0;
 
@@ -860,6 +885,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.postPasses = postPasses;
     stats.glassPasses = water ? 1 : 0;
     stats.farLightSlots = active.farLights;
+    stats.farGroundTiles = p.r.farGround ? uint64_t(p.r.farGround->source->tiles()) : 0;
     stats.bindings = active.count() + 2 + postPasses + stats.glassPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }

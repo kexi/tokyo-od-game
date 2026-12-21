@@ -230,7 +230,10 @@ class Builder {
     const Catalog& catalog;
     const Materials& tex;
     std::map<std::tuple<int, int, int>, int> cells;
-    static constexpr int terrainRange = 1700, surveyRange = 1350;
+    static constexpr int surveyRange = 1350;
+    // With the far ground round it, the city's own is drawn from however far a camera is sent: the far
+    // ground leaves its place empty (NearGround). Without it, the haze hides it past this as before.
+    const int terrainRange;
     int asphalt, paving;
     const Kerbs& kerbs;
     Mesh& cell(Point p, int range = 800) {
@@ -430,24 +433,61 @@ class Builder {
         });
         return fill;
     }
+    // The step between the city's ground and the far one where the first ends: the coarse heights (a point
+    // every 500 m) miss the fine ones by metres in the hills, and the sky showed through the slit. Lit as
+    // ground (normal up), so it reads as the slope it stands for, not as a wall.
+    template <class Ground> void farRim(const Ground& ground) {
+        using far::NearGround;
+        constexpr int cuts = 8, span = NearGround::span;
+        // Under the lower of the two, for the Earth's curve the far ground alone is given.
+        constexpr float below = 1;
+        const Point neighbours[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+        for (int z = -span; z <= span; ++z)
+            for (int x = -span; x <= span; ++x) {
+                if (!NearGround::holds({x, z}))
+                    continue;
+                const auto origin = city.center + Point{x * NearGround::cell, z * NearGround::cell};
+                auto& mesh = cell(origin, terrainRange);
+                for (const auto toward : neighbours) {
+                    const bool inner = NearGround::holds({x + int(toward.x), z + int(toward.z)});
+                    if (inner)
+                        continue;
+                    const Point along{std::abs(toward.z), std::abs(toward.x)};
+                    const auto from =
+                        origin + Point{std::max(0.f, toward.x), std::max(0.f, toward.z)} * NearGround::cell;
+                    const auto place = [&](int i) { return from + along * (NearGround::cell * i / cuts); };
+                    for (int i = 0; i < cuts; ++i) {
+                        const auto a = place(i), b = place(i + 1);
+                        const float nearA = ground(a), nearB = ground(b);
+                        const float farA = scene.farGround->drawnAt(a, city.center),
+                                    farB = scene.farGround->drawnAt(b, city.center);
+                        mesh.quad(xyz(a, std::min(nearA, farA) - below),
+                                  xyz(b, std::min(nearB, farB) - below), xyz(b, std::max(nearB, farB)),
+                                  xyz(a, std::max(nearA, farA)), rgb(0xb6b2a7), Pavement, up,
+                                  uint32_t(paving));
+                    }
+                }
+            }
+    }
     void terrain() {
         const Point center = city.center;
         const auto ground = [&](Point p) {
             return fillHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
         };
         auto divisions = [](int x, int z) {
-            const auto gap = length(Point{x * 144.f, z * 144.f});
+            const auto gap = length(Point{x * far::NearGround::cell, z * far::NearGround::cell});
             return gap < 340 ? 48 : gap < 700 ? 24 : 8;
         };
-        for (int z = -10; z <= 10; z++)
-            for (int x = -10; x <= 10; x++) {
-                const auto origin = center + Point{x * 144.f, z * 144.f};
-                const float gap = distance(origin, center);
-                if (gap > 1540)
+        constexpr float side = far::NearGround::cell;
+        constexpr int span = far::NearGround::span;
+        for (int z = -span; z <= span; z++)
+            for (int x = -span; x <= span; x++) {
+                if (!far::NearGround::holds({x, z}))
                     continue;
+                const auto origin = center + Point{x * side, z * side};
                 auto& mesh = cell(origin, terrainRange);
                 const int cuts = divisions(x, z);
-                const float step = 144.f / cuts;
+                const float step = side / cuts;
                 // A fine tile's boundary vertices must lie on the coarser tile's
                 // straight edges. Sampling the DEM at a midpoint would leave cracks.
                 auto vertexHeight = [&](int i, int j, Point p) {
@@ -495,6 +535,8 @@ class Builder {
                             mesh.indices.insert(mesh.indices.end(), {c, c - 1, a});
                     }
             }
+        if (scene.farGround)
+            farRim(ground);
         for (const auto& poly : city.polygons) {
             if (poly.rings.empty() || poly.rings[0].size() < 2)
                 continue;
@@ -583,7 +625,10 @@ class Builder {
         const Point p = b.box.center();
         const float height = b.top - b.bottom;
         const uint32_t seed = seedAt(p);
-        const int range = height > 48 ? 2250 : (height > 22 ? 1200 : 700);
+        // Over the far ground the air is thin, and the low blocks left out past 700 m bared a ring of open
+        // ground before it: every building loaded is drawn then, from anywhere up to the next recentring.
+        const int least = scene.farGround ? int(City::radius + 300) : 700;
+        const int range = height > 48 ? 2250 : std::max(least, height > 22 ? 1200 : 700);
         if (distance(p, city.center) > range + 440)
             return;
         auto& mesh = cell(p, range);
@@ -1081,7 +1126,8 @@ class Builder {
 
   public:
     Builder(Scene& output, const City& c, const Catalog& locations, const Materials& materials)
-        : scene(output), city(c), catalog(locations), tex(materials), asphalt(tex.find("asphalt")),
+        : scene(output), city(c), catalog(locations), tex(materials),
+          terrainRange(output.farGround ? int(far::hazeReach()) : 1700), asphalt(tex.find("asphalt")),
           paving(tex.find("paving")), kerbs(c.kerbs) {}
     void build() {
         terrain();
@@ -1131,10 +1177,22 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     coverage = sky::coverage(city, catalog, skyCenter);
     // Here, not in the constructor: the API may build an Inspect scene first and light it for a capture
     // later, and both ways end here once.
-    farLights = far::layAround(catalog.farPaths(), city.center,
-                               [&](Point p) { return std::optional(city.ground(p)); });
+    const auto ground = [&](Point p) -> std::optional<far::Standing> {
+        const bool own = !farGround || far::NearGround::covers(city.center, p);
+        if (own)
+            return city.ground(p);
+        // Its own triangles, coarse as they are: a light set by the finer heights would hang over them or
+        // under them.
+        const auto height = farGround->heightAt(p);
+        if (!height)
+            return std::nullopt;
+        return far::Standing{*height, farGround->raisedAt(p, city.center)};
+    };
+    farLights = far::layAround(catalog.farPaths(), city.center, ground);
 }
-Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
+Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage,
+             std::shared_ptr<const far::FarGround> ground)
+    : farGround(std::move(ground)) {
     static std::atomic<uint64_t> built{0};
     serial = ++built;
     Builder(*this, city, catalog, materials).build();

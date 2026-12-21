@@ -3,6 +3,7 @@
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <thread>
 #include <unordered_set>
@@ -171,10 +172,17 @@ struct Stream::Cache {
     std::map<string, string> streets;
     vector<Prefecture> roots;
     Geoid geoid;
+    // The far ground's own: a tile of it a recording lacks must not mark the survey incomplete, and its
+    // ring is held apart from the survey's memories. `farGate` has one fetch at a time; `farHeld` and the
+    // ring a replay was found without are read while one runs.
+    Fetch farFetch;
+    std::mutex farGate, farMutex;
+    std::shared_ptr<const far::FarGround> farHeld;
+    std::optional<Tile> farUnrecorded;
     Cache(const Catalog& source, fs::path folder, bool readOnly)
-        : catalog(source), fetch(std::move(folder), readOnly),
+        : catalog(source), fetch(folder, readOnly),
           roots(prefectures(catalog.root / "data/plateau/tileset.json")),
-          geoid(Geoid::read(catalog.root / "data/geoid.json")) {
+          geoid(Geoid::read(catalog.root / "data/geoid.json")), farFetch(std::move(folder), readOnly) {
         auto areas = readJson(catalog.root / "data/areas.json");
         std::ifstream file(catalog.root / "pavements.txt");
         for (const auto& ward : areas.at("wards")) {
@@ -243,6 +251,122 @@ Stream::Stream(const Catalog& catalog, fs::path replayFolder, bool readOnly)
 Stream::~Stream() = default;
 void Stream::cancel() {
     cache->stop = true;
+    cache->farFetch.stop = true;
+}
+
+namespace {
+struct FarTiles {
+    vector<Tile> tiles;
+    vector<vector<float>> heights;
+    const vector<float>* find(Tile tile) const {
+        const auto it = std::find(tiles.begin(), tiles.end(), tile);
+        const auto i = size_t(it - tiles.begin());
+        return it == tiles.end() || heights[i].empty() ? nullptr : &heights[i];
+    }
+};
+string farUrl(const char* layer, Tile tile, const char* type) {
+    return layer + tile.url() + type;
+}
+} // namespace
+std::shared_ptr<const far::FarGround> Stream::farHeld(Point center) const {
+    auto& c = *cache;
+    const auto middle = Tile::at(center, rules::far::GROUND_ZOOM);
+    const std::lock_guard guard(c.farMutex);
+    if (!c.farHeld)
+        return nullptr;
+    const auto held = c.farHeld->middle;
+    // A tile off the middle the ring still reaches a tile's width (16 km) every way. Why not the ring's
+    // edge tiles too: the world's end would come into sight there.
+    const bool covers = std::abs(held.x - middle.x) <= 1 && std::abs(held.y - middle.y) <= 1;
+    return covers ? c.farHeld : nullptr;
+}
+bool Stream::farCurrent(Point center) const {
+    const std::lock_guard guard(cache->farMutex);
+    return cache->farHeld && cache->farHeld->middle == Tile::at(center, rules::far::GROUND_ZOOM);
+}
+std::shared_ptr<const far::FarGround> Stream::far(Point center) {
+    namespace rule = rules::far;
+    auto& c = *cache;
+    const auto middle = Tile::at(center, rule::GROUND_ZOOM);
+    const std::lock_guard one(c.farGate);
+    {
+        const std::lock_guard guard(c.farMutex);
+        if (c.farHeld && c.farHeld->middle == middle)
+            return c.farHeld;
+    }
+    if (c.farUnrecorded == middle)
+        return nullptr;
+    const auto began = std::chrono::steady_clock::now();
+    const auto since = [&] {
+        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    };
+    auto& fetch = c.farFetch;
+    const auto photoTiles = far::photoTiles(middle);
+    FarTiles dem{far::heightTiles(middle), {}};
+    dem.heights.resize(dem.tiles.size());
+    vector<Picture> photos(photoTiles.size());
+    if (fetch.readOnly) {
+        const auto lost = std::count_if(photoTiles.begin(), photoTiles.end(), [&](Tile tile) {
+            return !fs::exists(fetch.snapshot(farUrl(rule::DEM_URL, tile, rule::DEM_TYPE)));
+        });
+        if (lost) {
+            // Once a ring: every capture of a recording made before the far ground would say it again.
+            c.farUnrecorded = middle;
+            log("far_ground_skipped",
+                {{"reason", "not_recorded"}, {"tilesFailed", lost}, {"durationUs", since()}});
+            return nullptr;
+        }
+    }
+    // A height tile of the ring that fails ends the fetch: the ground is drawn whole or not at all, and
+    // offline every one of them would wait for its time-out.
+    std::atomic<int> failed = 0, photosFailed = 0;
+    vector<Job> jobs;
+    for (size_t i = 0; i < dem.tiles.size(); ++i)
+        jobs.push_back([&, i] {
+            if (failed)
+                return;
+            const auto tile = dem.tiles[i];
+            const bool own = std::find(photoTiles.begin(), photoTiles.end(), tile) != photoTiles.end();
+            try {
+                dem.heights[i] = decodeFarTerrain(fetch.get(farUrl(rule::DEM_URL, tile, rule::DEM_TYPE)));
+            } catch (const std::exception&) {
+                failed += own ? 1 : 0;
+            }
+        });
+    for (size_t i = 0; i < photoTiles.size(); ++i)
+        jobs.push_back([&, i] {
+            if (failed)
+                return;
+            try {
+                const auto bytes = fetch.get(farUrl(rule::PHOTO_URL, photoTiles[i], rule::PHOTO_TYPE));
+                if (!bytes.empty())
+                    photos[i] = decodeImage(bytes);
+            } catch (const std::exception&) {
+                ++photosFailed;
+            }
+        });
+    process(jobs, fetch.stop, nullptr);
+    if (fetch.stop)
+        return nullptr;
+    const auto photoOf = [&](Tile tile) {
+        const auto it = std::find(photoTiles.begin(), photoTiles.end(), tile);
+        return std::move(photos[size_t(it - photoTiles.begin())]);
+    };
+    const auto ground = far::buildFarGround(middle, [&](Tile tile) { return dem.find(tile); }, photoOf);
+    if (!ground) {
+        log("far_ground_skipped",
+            {{"reason", "fetch_failed"}, {"tilesFailed", failed.load()}, {"durationUs", since()}});
+        return nullptr;
+    }
+    log("far_ground_ready", {{"tiles", ground->tiles()},
+                             {"triangles", ground->triangles()},
+                             {"bytes", ground->bytes()},
+                             {"photosFailed", photosFailed.load()},
+                             {"durationUs", since()}});
+    const std::lock_guard guard(c.farMutex);
+    c.farHeld = ground;
+    return ground;
 }
 
 vector<Tile> outerRoadTiles(Point center) {
